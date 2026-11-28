@@ -1,8 +1,6 @@
 # Simulation and scene construction are Dewy; the repository-owned physics
 # library provides the rigid-body solver.
-$runtime_checks
-
-import p"@lib/physics.jo" as physics
+import p"@lib/physics.dewy" as physics
 
 Scene:type = [world:physics.World fills:dict<int64 vec4> rope:physics.Joint? count:int64]
 
@@ -24,6 +22,13 @@ add_ball = (@scene:Scene at:vec2 radius:float64):>physics.Body => {
     return body
 }
 
+# a plank of the bridge, the i-th from the left
+add_plank = (@scene:Scene i:int64):>physics.Body => {
+    let plank = scene.world.add_box(vec2(181+42*(i as float64) 512) vec2(42 10) density=0.5)
+    paint(@scene plank rgb(0.62 0.45 0.28))
+    return plank
+}
+
 fresh = ():>Scene => {
     let scene = Scene[physics.World[] [] none 0]
     let stone = rgb(0.32 0.34 0.4)
@@ -42,10 +47,10 @@ fresh = ():>Scene => {
     paint(@scene first stone)
     let last = scene.world.add_box(vec2(610 600) vec2(60 180) kind=physics.BodyKind.fixed)
     paint(@scene last stone)
-    let previous = physics.ground
-    loop i in [0..10) {
-        let plank = scene.world.add_box(vec2(181+42*(i as float64) 512) vec2(42 10) density=0.5)
-        paint(@scene plank rgb(0.62 0.45 0.28))
+    let previous = add_plank(@scene 0)
+    scene.world.pin(physics.ground previous vec2(160 512));
+    loop i in [1..10) {
+        let plank = add_plank(@scene i)
         scene.world.pin(previous plank vec2(160+42*(i as float64) 512));
         previous = plank
     }

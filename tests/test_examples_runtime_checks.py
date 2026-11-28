@@ -12,8 +12,7 @@ from tests.support import compiler  # noqa: F401
 ROOT = Path(__file__).resolve().parents[1]
 TAG = re.compile(r'^\s*\$runtime_checks\b', re.M)
 
-# Physics handles may name a removed body: open decision D11c.
-NEEDS_THE_TAG = {'physics', 'physics_scene'}
+NEEDS_THE_TAG: set[str] = set()
 
 
 def test_examples_carry_no_new_opt_in(compiler, tmp_path):  # noqa: F811

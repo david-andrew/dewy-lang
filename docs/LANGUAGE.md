@@ -6271,7 +6271,7 @@ a path literal `p"..."` names a file explicitly. Within each folder, a Dewy impo
 `.dewy` and falls back to `.jo`; a Sloppy importer prefers `.jo`. The importing file
 itself is skipped, so `physics.dewy` can import the bundled `physics` library.
 Watch mode notices creation/removal of a preferred local module and reloads it.
-Use `import p"@lib/physics.jo" as physics` to select a bundled library explicitly,
+Use `import p"@lib/physics.dewy" as physics` to select a bundled library explicitly,
 even when a neighboring file has the same name. `@lib/` resolves inside the
 active toolchain's library directory and also works with selected imports.
 

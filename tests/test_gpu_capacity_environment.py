@@ -86,13 +86,13 @@ def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
     ('let b=gpu_buffer<int64>(-1)', 'a GPU buffer cannot have'),
     ('let b=gpu_buffer([1 2]); printl(b[2])', 'out of bounds for a GPU buffer'),
     ('let b=gpu_buffer([1 2]); upload(b [3] 2)', 'do not fit in a GPU buffer'),
-    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); w.remove(b); printl(w.pos(b))', 'this body was removed'),
+    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); w.remove(b); printl(w.pos(b))', 'is not in the container its contract names'),
 ])
 def test_api_misuse_is_still_a_panic(compiler, tmp_path, source, message):
-    (tmp_path / 'main.dewy').write_text('import p"@lib/physics.jo" as physics\nmain=()=>{' + source + '}\n')
+    (tmp_path / 'main.dewy').write_text('import p"@lib/physics.dewy" as physics\nmain=()=>{' + source + '}\n')
     checked = invoke(compiler, tmp_path, 'check', 'main.dewy')
     # (a panic of the callee's, or its stated contract unproven at the call)
     assert checked.returncode == 1 and ('may panic' in checked.stderr or 'cannot prove' in checked.stderr), checked.stdout + checked.stderr
-    (tmp_path / 'main.dewy').write_text('$runtime_checks\n\nimport p"@lib/physics.jo" as physics\nmain=()=>{' + source + '}\n')
+    (tmp_path / 'main.dewy').write_text('$runtime_checks\n\nimport p"@lib/physics.dewy" as physics\nmain=()=>{' + source + '}\n')
     ran = invoke(compiler, tmp_path, 'run', 'main.dewy', DEWY_NO_GPU='1')
     assert ran.returncode == 101 and message in ran.stderr, ran.stdout + ran.stderr

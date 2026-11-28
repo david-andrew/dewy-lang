@@ -1,0 +1,2088 @@
+# 2D physics: rigid bodies that fall, collide, bounce, slide and stack, held together by pins,
+# rods, ropes, springs, welds, sliders and wheels. `import physics`, then:
+#
+#   let w = physics.World[]                                  # gravity down, in pixels (as drawing)
+#   let floor = w.add_box(vec2(640 700) vec2(1280 40) kind=physics.BodyKind.fixed)
+#   let ball = w.add_circle(vec2(640 100) 24 bounce=0.6)
+#   update = (dt:float64):>void => { w.step(dt) }
+#   draw = ():>void => { circle(w.pos(ball) 24 WHITE) }      # (or physics.draw_debug(w))
+#
+# Bodies are `dynamic` (moved by forces and collisions), `fixed` (never move: floors, walls) or
+# `moving` (moved only by the velocity the game gives them: platforms, doors). Each has a
+# shape: a circle, a box or a polygon (a concave one is cut into convex parts), or several of
+# them held together (`w.add_body(pos [physics.CirclePart[vec2(0 -30) 12] physics.box_part(vec2(0 0)
+# vec2(40 20))])`).
+#
+# A Body is a handle, and a Joint too: ask the world about it (`w.pos(b)`, `w.angle(b)`,
+# `w.velocity(b)`) and change it (`w.push(b impulse)`). Each accessor requires the handle to be in
+# the world, `b:Body<(in? w)>`: what `add_box` and the other makers give is, and stays so until
+# it is removed; a handle kept elsewhere (a global, a record, an array) is tested with
+# `if b in? w`. `w.bodies()` and `w.bodies_at(p)` give plain handles for now: test each with
+# `in?` before asking about it (their elements carry no membership yet).
+#
+# Units: pixels, seconds, radians. A body's mass is its density times its area / 100 (a 40 x 40
+# box of density 1 weighs 16; `mass =` gives it outright), an impulse is mass times pixels a
+# second: a contact's `.impulse` divided by the lighter body's mass is the speed it took out.
+# Two bodies touching use the square root of their frictions multiplied, and the larger bounce.
+# A body that would cross more than half its size in a step is swept: it stops at what it
+# would have passed through (no tunneling at any speed). Circles roll on without slowing (there
+# is no rolling resistance): `w.set_damping(b 1.0)` lets one come to rest.
+#
+# Joints: `w.pin(a b at)` (a hinge at a point), `w.rod(a b at_a at_b)` (a fixed distance;
+# `spring = 4.0` makes it a spring of that many oscillations a second, `rope = true` lets it go
+# slack), `w.weld(a b at)` (one piece), `w.slider(a b at axis)` (along a line: a piston, a
+# lift), `w.wheel(car wheel at)` (sprung, turning, with a motor), `w.drag(b at)` and
+# `w.drag_to(j target)` (pulling a body by a point: the mouse).
+# `physics.ground` is the world's own fixed body, to attach things to the world (an Anchor is a
+# body or the ground). Two bodies joined by a joint do not collide with each other (the links of a
+# chain overlap where they are pinned). Removing a body removes its joints.
+#
+# Each step is the same for the same inputs (a fixed internal step, a fixed order), so a game
+# that steps it with a fixed dt can replay or roll back. Contacts: `w.contacts()` lists the
+# pairs touching after the step (`.started` on the step they met, `.impulse` how hard),
+# `w.separated()` those that stopped touching, and sensors
+# (`sensor = true`) report contacts without colliding: pickups, triggers. Collision layers:
+# bodies a and b collide when a.layer & b.mask and b.layer & a.mask are not 0.
+
+from p"units.dewy" import rad
+
+BodyKind:type = 'dynamic' | 'fixed' | 'moving'
+
+# (a handle on the world's pool of bodies: a removed body's handle is not taken for the next one
+# put in its place)
+Body:type = [h:Handle]
+Joint:type = [h:Handle]
+# the world's own fixed body: what joints attach to the world
+Ground:type = 'ground'
+const ground:Ground = 'ground'
+Anchor:type = Body | Ground
+
+# a body's number, for a dictionary of the game's own (a removed body's number is taken again)
+id = (b:Body):>int64 => b.h.slot
+
+# a pair of bodies touching after the last step
+Contact:type = [
+    a:Body b:Body point:vec2
+    normal:vec2                 # from a toward b
+    impulse:float32             # how hard they pushed on each other in the last step (0 for sensors)
+    started:bool                # they started touching in the last step (Jo's `new`, a reserved word here)
+]
+
+Hit:type = [
+    body:Body point:vec2 normal:vec2
+    fraction:float32            # how far along the ray, 0 to 1
+]
+
+__PBody:type = [
+    kind:BodyKind = 'dynamic'
+    pos:vec2 = vec2(0 0)
+    angle:float32 = 0.0
+    vel:vec2 = vec2(0 0)
+    spin:float32 = 0.0              # radians a second
+    inv_mass:float32 = 0.0
+    inv_inertia:float32 = 0.0       # (0 while its rotation is fixed: no impulse turns it)
+    free_inv_inertia:float32 = 0.0  # (what it is otherwise)
+    radius:float32 = -1.0           # a circle's (-1: not a circle)
+    verts:array<vec2> = []          # a polygon's corners, around its center of mass, counterclockwise
+    normals:array<vec2> = []
+    friction:float32 = 0.5
+    bounce:float32 = 0.0
+    force:vec2 = vec2(0 0)
+    torque:float32 = 0.0
+    layer:int64 = 1
+    mask:int64 = -1
+    sensor:bool = false
+    fixed_rotation:bool = false
+    damping:float32 = 0.0
+    lo:vec2 = vec2(0 0)             # bounds (after the last step)
+    hi:vec2 = vec2(0 0)
+    rot:vec2 = vec2(1 0)            # (cos, sin) of angle
+    wv:array<vec2> = []             # the corners and edge normals in the world (after the last step)
+    wn:array<vec2> = []
+    asleep:bool = false             # still for a while, with all it touches: left out until woken
+    still:float32 = 0.0
+    tag:int64 = 0
+    parts:array<__PPart> = []       # a body of several shapes: each one shape, in the body's frame
+    shape_outline:array<vec2> = []  # (a body cut from a concave polygon: that polygon, for outline)
+]
+
+# (one shape of a body of several: its fields are a body's, so what reads a shape reads either)
+__PPart:type = [
+    pos:vec2 = vec2(0 0)
+    angle:float32 = 0.0
+    radius:float32 = -1.0
+    verts:array<vec2> = []
+    normals:array<vec2> = []
+    lo:vec2 = vec2(0 0)
+    hi:vec2 = vec2(0 0)
+    rot:vec2 = vec2(1 0)
+    wv:array<vec2> = []
+    wn:array<vec2> = []
+    off:vec2 = vec2(0 0)            # (a circle's center from the body's)
+]
+
+# one of the shapes a body of several is made of (add_body), placed around the body's position
+CirclePart:type = [center:vec2 radius:float64]
+PolygonPart:type = [points:array<vec2>]
+Part:type = CirclePart | PolygonPart
+
+# a box among a body's parts
+box_part = (center:vec2 size:vec2 angle:float64 = 0.0):>Part => {
+    let h = size*0.5
+    let ps:array<vec2> = []
+    loop c in [vec2(-h.x -h.y) vec2(h.x -h.y) vec2(h.x h.y) vec2(-h.x h.y)] { ps.push(center + rotate(c angle)) }
+    PolygonPart[ps]
+}
+
+__PContact:type = [
+    point:vec2 = vec2(0 0)
+    normal:vec2 = vec2(0 0)
+    sep:float32 = 0.0
+    feature:int64 = 0
+    pn:float32 = 0.0                # impulses so far (kept from step to step: warm starting)
+    pt:float32 = 0.0
+    mass_n:float32 = 0.0
+    mass_t:float32 = 0.0
+    bias:float32 = 0.0
+    rest:float32 = 0.0              # (the speed apart a bounce asks for: all the relax pass aims at)
+    ra:vec2 = vec2(0 0)
+    rb:vec2 = vec2(0 0)
+]
+
+# (a and b: the bodies' places in the pool's items this step, a the one of the lower slot; key: the
+# pair's slots, kept from step to step)
+__Arb:type = [
+    a:int64 b:int64 ha:Handle hb:Handle key:int64
+    contacts:array<__PContact> friction:float32 bounce:float32 sensor:bool started:bool
+]
+
+__PJoint:type = [
+    kind:int64 = 0                  # 0 pin (or weld), 1 rod, 2 drag, 3 slider, 4 wheel
+    ha:Handle = Handle[]            # its bodies
+    hb:Handle = Handle[]
+    a:int64 = 0                     # (their places in the pool's items, this step)
+    b:int64 = 0
+    la:vec2 = vec2(0 0)             # the anchors, in each body's own frame
+    lb:vec2 = vec2(0 0)
+    length:float32 = 0.0
+    hz:float32 = 0.0                # spring (0: rigid)
+    damping:float32 = 0.0
+    rope:bool = false
+    on:bool = false                 # (this step: one of its bodies is awake)
+    target:vec2 = vec2(0 0)         # drag
+    max_force:float32 = 0.0
+    acc:vec2 = vec2(0 0)            # impulses so far
+    acc1:float32 = 0.0
+    # (a pin's limits and motor: angles of b against a, from where they were when pinned)
+    ref_angle:float32 = 0.0
+    lower:float32 = -1e9
+    upper:float32 = 1e9
+    motor_speed:float32 = 0.0
+    max_torque:float32 = 0.0
+    acc_motor:float32 = 0.0
+    acc_lower:float32 = 0.0
+    acc_upper:float32 = 0.0
+    weld:bool = false               # (a pin that does not turn either)
+    axis:vec2 = vec2(0 0)           # (a slider's or wheel's line, in a's frame)
+    angle:float32 = 0.0             # (per step; a slider's or wheel's: how far b is along the line)
+    axial:float32 = 0.0
+    # (per step)
+    ra:vec2 = vec2(0 0)
+    rb:vec2 = vec2(0 0)
+    m11:float32 = 0.0
+    m12:float32 = 0.0
+    m22:float32 = 0.0
+    bias:vec2 = vec2(0 0)
+    gamma:float32 = 0.0
+    u:vec2 = vec2(0 0)
+    mass:float32 = 0.0
+    bias1:float32 = 0.0
+    n:vec2 = vec2(0 0)              # (a slider's or wheel's line across, and its turning arms)
+    s1:float32 = 0.0
+    s2:float32 = 0.0
+    a1:float32 = 0.0
+    a2:float32 = 0.0
+]
+
+# (the ground is the first body of every world: the pool's first item, never removed, so its
+# place in the items stays 0)
+__ground_pool = ():>Pool<__PBody> => {
+    let p = Pool<__PBody>[]
+    p.add(__PBody[kind='fixed' radius=-1.0]);
+    p
+}
+
+World:type = [
+    gravity:vec2 = vec2(0 980)
+    iterations:int64 = 8            # solver passes each step (more: stiffer stacks and chains)
+    sleep:bool = true               # bodies that have come to rest are left out until something touches them
+    substep:float64 = 1.0/120.0     # the longest internal step, in seconds
+    bodies:Pool<__PBody> = __ground_pool()
+    joints:Pool<__PJoint> = Pool<__PJoint>[]
+    arbs:array<__Arb> = []
+    arb_index:dict<int64 int64> = dict<int64 int64>()
+    events:array<Contact> = []
+    ended:array<[Body Body]> = []
+]
+
+# A body or joint is in its world while it has not been removed: `if b in? w`.
+contains = (w:World b:Body):>bool => b.h in? w.bodies
+contains = (w:World j:Joint):>bool => j.h in? w.joints
+
+# (an anchor's place in the pool's items: the ground's is 0)
+__at = (w:World a:Body<(in? w)>|Ground):>int64 => if a is? Ground 0 else w.bodies.index_of(a.h)
+__ix = (w:World b:Body):>int64 => w.bodies.index_of(b.h)
+__jx = (w:World j:Joint):>int64 => w.joints.index_of(j.h)
+
+# ---------------- making bodies ----------------
+add_circle = (@w:World pos:vec2 radius:float64 kind:BodyKind = 'dynamic' density:float64 = 1.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let b = __PBody[kind=kind pos=pos radius=float32(radius) friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    let m = float32(density)*float32(PI*radius*radius)/100.0
+    __set_mass(@b m m*float32(radius*radius)/2.0)
+    __given_mass(@b mass)
+    __add(@w b)
+}
+
+# (mass = ...: that instead of the density's)
+__given_mass = (@b:__PBody mass:float64):>void => {
+    if mass >? 0.0 { __mass_on(@b mass) }
+}
+
+# every size is a box, the sign of a length ignored. A length of zero makes a line or a point:
+# it has no area and so no mass (`mass =` gives none), as `add_circle` with radius 0. Other bodies
+# hit it; gravity moves it, and nothing else does.
+add_box = (@w:World pos:vec2 size:vec2 angle:float64 = 0.0 kind:BodyKind = 'dynamic' density:float64 = 1.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let h = vec2(abs(size.x) abs(size.y))*0.5
+    let corners = [vec2(-h.x -h.y) vec2(h.x -h.y) vec2(h.x h.y) vec2(-h.x h.y)]
+    let normals:array<vec2> = if h.x =? 0.0 or h.y =? 0.0 [vec2(0 -1) vec2(1 0) vec2(0 1) vec2(-1 0)] else []
+    __add(@w __convex(pos corners angle kind density friction bounce sensor mass normals))
+}
+
+# points around pos, in order: a concave polygon is cut into convex parts (points not in order,
+# or crossing themselves: their convex hull)
+add_polygon = (@w:World pos:vec2 points:array<vec2> angle:float64 = 0.0 kind:BodyKind = 'dynamic' density:float64 = 1.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let pieces = __convex_pieces(points)
+    if pieces.length >? 1 {
+        let parts:array<Part> = []
+        loop pc in pieces { parts.push(PolygonPart[pc]) }
+        let b = __parts(pos parts angle kind density friction bounce sensor points)
+        __given_mass(@b mass)
+        return __add(@w b)
+    }
+    let vs = __hull(points)
+    if vs.length <? 3 { panic("a polygon needs 3 points not all in a line") }
+    __add(@w __convex(pos vs angle kind density friction bounce sensor mass []))
+}
+
+# (vs: at least 3 corners, counterclockwise; with no area between them, normals says which way
+# each edge faces, as a zero-length edge cannot)
+__convex = (pos:vec2 vs0:array<vec2> angle:float64 kind:BodyKind density:float64 friction:float64 bounce:float64 sensor:bool mass:float64 normals:array<vec2>):>__PBody => {
+    let vs = vs0
+    let n = vs.length
+    # (the body's position is its center of mass)
+    let area = 0.0
+    let c = vec2(0 0)
+    let inertia = 0.0
+    loop i in [0..n) {
+        let p = vs[i]
+        let q = vs[(i + 1) % n]
+        let cr = float64(cross(p q))
+        area += cr/2.0
+        c += (p + q)*float32(cr/6.0)
+    }
+    if area >? 0.0 { c = c*float32(1.0/area) }
+    loop @v in vs { v -= c }
+    loop i in [0..n) {
+        let p = vs[i]
+        let q = vs[(i + 1) % n]
+        inertia += float64(cross(p q))*float64(dot(p p) + dot(p q) + dot(q q))/12.0
+    }
+    let ns = normals
+    if ns.length =? 0 {
+        loop i in [0..n) { ns.push(normalize(perp(vs[i] - vs[(i + 1) % n]))) }
+    }
+    let b = __PBody[kind=kind pos=pos + rotate(c angle) angle=float32(angle) verts=vs normals=ns friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    let m = float32(density*area/100.0)
+    __set_mass(@b m float32(density*inertia/100.0))
+    __given_mass(@b mass)
+    b
+}
+
+# a body made of several shapes, held together as one: `CirclePart[center radius]`,
+# `PolygonPart[points]` and `box_part(center size)`, placed around pos (turned by angle). Its
+# frame is then at its center of mass, not at pos: w.pos(b), to_world and to_local use that
+# point (`w.to_world(b p - (w.pos(b) - pos))` places p as given around pos, before it turns)
+add_body = (@w:World pos:vec2 parts:array<Part> angle:float64 = 0.0 kind:BodyKind = 'dynamic' density:float64 = 1.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let b = __parts(pos parts angle kind density friction bounce sensor [])
+    __given_mass(@b mass)
+    __add(@w b)
+}
+
+__parts = (pos:vec2 parts0:array<Part> angle:float64 kind:BodyKind density:float64 friction:float64 bounce:float64 sensor:bool shape_outline:array<vec2>):>__PBody => {
+    if parts0.length =? 0 { panic("a body needs at least one part") }
+    # (polygons as convex pieces: each its corners, its area, its centroid)
+    let shapes:array<__PPart> = []
+    let areas:array<float64> = []
+    let cents:array<vec2> = []
+    let inertias:array<float64> = []      # (each about its own centroid, per unit of density)
+    loop pt in parts0 {
+        match pt {
+            cp:CirclePart => {
+                let r = cp.radius
+                shapes.push(__PPart[radius=float32(r) off=cp.center])
+                let a = PI*r*r
+                areas.push(a)
+                cents.push(cp.center)
+                inertias.push(a*r*r/2.0)
+            }
+            pp:PolygonPart => {
+                loop pc in __convex_pieces(pp.points) {
+                    let vs = __hull(pc)
+                    if vs.length <? 3 { panic("a polygon part needs 3 points not all in a line") }
+                    let [a c i0] = __poly_mass(vs)
+                    shapes.push(__PPart[radius=-1.0 verts=vs])
+                    areas.push(a)
+                    cents.push(c)
+                    inertias.push(i0)
+                }
+            }
+        }
+    }
+    let total = 0.0
+    let com = vec2(0 0)
+    loop i in [0..shapes.length) {
+        total += areas[i]
+        com += cents[i]*float32(areas[i])
+    }
+    com = com*float32(1.0/total)
+    let inertia = 0.0
+    loop i in [0..shapes.length) {
+        inertia += inertias[i] + areas[i]*float64(length_sq(cents[i] - com))
+    }
+    # (the parts around the body's center of mass)
+    loop @sh in shapes {
+        if sh.radius >=? 0.0 { sh.off -= com }
+        else {
+            loop @v in sh.verts { v -= com }
+            let ns:array<vec2> = []
+            let m = sh.verts.length
+            loop k in [0..m) { ns.push(normalize(perp(sh.verts[k] - sh.verts[(k + 1) % m]))) }
+            sh.normals = ns
+        }
+    }
+    let ol:array<vec2> = []
+    loop p in shape_outline { ol.push(p - com) }
+    let b = __PBody[kind=kind pos=pos + rotate(com angle) angle=float32(angle) radius=-1.0 parts=shapes shape_outline=ol friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    __set_mass(@b float32(density*total/100.0) float32(density*inertia/100.0))
+    b
+}
+
+# a convex polygon's area, centroid, and turning inertia about its centroid (per unit of density)
+__poly_mass = (vs:array<vec2>):>[float64 vec2 float64] => {
+    let n = vs.length
+    let area = 0.0
+    let c = vec2(0 0)
+    loop i in [0..n) {
+        let p = vs[i]
+        let q = vs[(i + 1) % n]
+        let cr = float64(cross(p q))
+        area += cr/2.0
+        c += (p + q)*float32(cr/6.0)
+    }
+    c = c*float32(1.0/area)
+    let inertia = 0.0
+    loop i in [0..n) {
+        let p = vs[i] - c
+        let q = vs[(i + 1) % n] - c
+        inertia += float64(cross(p q))*float64(dot(p p) + dot(p q) + dot(q q))/12.0
+    }
+    [area c inertia]
+}
+
+# a polygon's points as convex pieces: itself when convex (or not a simple polygon: its hull),
+# else cut into triangles, joined back while they stay convex (Hertel and Mehlhorn)
+__convex_pieces = (points:array<vec2>):>array<array<vec2>> => {
+    # (in order, counterclockwise, without repeated or in-line points)
+    let ps:array<vec2> = []
+    loop p in points {
+        if ps.length =? 0 or length_sq(p - ps[ps.length - 1]) >? 1e-8 { ps.push(p) }
+    }
+    if ps.length >? 1 and length_sq(ps[0] - ps[ps.length - 1]) <=? 1e-8 { ps.pop(); }
+    if ps.length <? 4 { return [points] }
+    let a2 = 0.0
+    loop i in [0..ps.length) { a2 += float64(cross(ps[i] ps[(i + 1) % ps.length])) }
+    if a2 <? 0.0 { ps = reversed(ps) }
+    let k = 0
+    loop k <? ps.length and ps.length >? 3 {
+        let m = ps.length
+        if abs(cross(ps[k] - ps[(k + m - 1) % m] ps[(k + 1) % m] - ps[k])) <? 1e-6 { ps.pop(k); }
+        else { k += 1 }
+    }
+    let n = ps.length
+    let convex = true
+    loop i in [0..n) {
+        if cross(ps[i] - ps[(i + n - 1) % n] ps[(i + 1) % n] - ps[i]) <? 0.0 { convex = false }
+    }
+    if convex or not __simple(ps) { return [points] }
+    # triangles, by cutting off ears
+    let idx = [loop i in [0..n) i]
+    let tris:array<array<int64>> = []
+    let guard = 0
+    loop idx.length >? 3 and guard <? n*n {
+        guard += 1
+        let m = idx.length
+        let cut = false
+        loop j in [0..m) {
+            let i0 = idx[(j + m - 1) % m]
+            let i1 = idx[j]
+            let i2 = idx[(j + 1) % m]
+            if cross(ps[i1] - ps[i0] ps[i2] - ps[i1]) <=? 0.0 { continue }
+            let inside = false
+            loop q in idx {
+                if q =? i0 or q =? i1 or q =? i2 { continue }
+                if __in_triangle(ps[q] ps[i0] ps[i1] ps[i2]) {
+                    inside = true
+                    break
+                }
+            }
+            if inside { continue }
+            tris.push([i0 i1 i2])
+            idx.pop(j);
+            cut = true
+            break
+        }
+        if not cut { return [points] }
+    }
+    tris.push(idx)
+    # joined across shared edges while the result stays convex
+    let merged = true
+    loop merged {
+        merged = false
+        loop a in [0..tris.length) {
+            if merged { break }
+            loop b in [a + 1..tris.length) {
+                let j = __join_convex(ps tris[a] tris[b])
+                if j.length >? 0 {
+                    tris[a] = j
+                    tris.pop(b);
+                    merged = true
+                    break
+                }
+            }
+        }
+    }
+    let out:array<array<vec2>> = []
+    loop t in tris {
+        let pc:array<vec2> = []
+        loop i in t { pc.push(ps[i]) }
+        out.push(pc)
+    }
+    out
+}
+
+__in_triangle = (p:vec2 a:vec2 b:vec2 c:vec2):>bool =>
+    cross(b - a p - a) >=? 0.0 and cross(c - b p - b) >=? 0.0 and cross(a - c p - c) >=? 0.0
+
+# no two edges cross (edges next to each other share only their corner)
+__simple = (ps:array<vec2>):>bool => {
+    let n = ps.length
+    loop i in [0..n) {
+        let a = ps[i]
+        let b = ps[(i + 1) % n]
+        loop j in [i + 2..n) {
+            if i =? 0 and j =? n - 1 { continue }
+            let c = ps[j]
+            let d = ps[(j + 1) % n]
+            if cross(b - a c - a)*cross(b - a d - a) <? 0.0 and cross(d - c a - c)*cross(d - c b - c) <? 0.0 { return false }
+        }
+    }
+    true
+}
+
+# two convex pieces (corner indices, counterclockwise) sharing an edge, as one if that is
+# convex (else [])
+__join_convex = (ps:array<vec2> p:array<int64> q:array<int64>):>array<int64> => {
+    loop i in [0..p.length) {
+        let u = p[i]
+        let v = p[(i + 1) % p.length]
+        loop j in [0..q.length) {
+            if q[j] not=? v or q[(j + 1) % q.length] not=? u { continue }
+            # p from v round to u, then q's corners after u up to before v
+            let out:array<int64> = []
+            loop k in [0..p.length) { out.push(p[(i + 1 + k) % p.length]) }
+            loop k in [2..q.length) { out.push(q[(j + k) % q.length]) }
+            let n = out.length
+            loop k in [0..n) {
+                if cross(ps[out[k]] - ps[out[(k + n - 1) % n]] ps[out[(k + 1) % n]] - ps[out[k]]) <? -1e-6 { return [] }
+            }
+            return out
+        }
+    }
+    []
+}
+
+# give a dynamic body another mass (its turning inertia changes with it)
+set_mass = (@w:World b:Body<(in? w)> m:float64):>void => {
+    if m <=? 0.0 { panic("a mass must be more than 0 (a body that never moves is `kind = BodyKind.fixed`)") }
+    let i = __ix(w b)
+    __mass_on(@w.bodies.items[i] m)
+}
+
+# (m more than 0)
+__mass_on = (@b:__PBody m:float64):>void => {
+    if b.kind not=? 'dynamic' or b.inv_mass =? 0.0 { return }
+    let k = float32(1.0/(float64(b.inv_mass)*m))
+    b.inv_mass = float32(1.0/m)
+    b.inv_inertia *= k
+    b.free_inv_inertia *= k
+}
+
+__set_mass = (@b:__PBody m:float32 i:float32):>void => {
+    if b.kind not=? 'dynamic' or m <=? 0.0 { return }
+    b.inv_mass = 1.0/m
+    b.inv_inertia = 1.0/i
+    b.free_inv_inertia = b.inv_inertia
+    if b.fixed_rotation { b.inv_inertia = 0.0 }
+}
+
+__add = (@w:World b0:__PBody):>Body<(in? w)> => {
+    let b = b0
+    __bounds(@b)
+    Body[w.bodies.add(b)]
+}
+
+# points' convex hull, counterclockwise (Andrew's monotone chain)
+__hull = (points:array<vec2>):>array<vec2> => {
+    let ps = points
+    ps.sort_with((p:vec2 q:vec2):>bool => p.x <? q.x or p.x =? q.x and p.y <? q.y)
+    let out:array<vec2> = []
+    loop pass in [0..2) {
+        let start = out.length
+        loop p in ps {
+            loop out.length >=? start + 2 and cross(out[out.length - 1] - out[out.length - 2] p - out[out.length - 1]) <=? 0.0 { out.pop(); }
+            out.push(p)
+        }
+        out.pop();
+        ps = reversed(ps)
+    }
+    out
+}
+
+# take b out of the world (and the joints it is in); its handle is then no longer in the world
+# (removing twice does nothing)
+remove = (@w:World b:Body):>void => {
+    let id = __ix(w b)
+    if id <=? 0 { return }
+    # (what rested on it, or hung from it, wakes up: near it, asleep, they keep no contacts)
+    let lo = w.bodies.items[id].lo - vec2(4 4)
+    let hi = w.bodies.items[id].hi + vec2(4 4)
+    let near:array<int64> = []
+    loop i in 0.. and o in w.bodies.items {
+        if o.asleep and o.lo.x <=? hi.x and o.hi.x >=? lo.x and o.lo.y <=? hi.y and o.hi.y >=? lo.y { near.push(i) }
+    }
+    loop i in near { __wake(@w i) }
+    let gone:array<Handle> = []
+    loop k in [0..w.joints.items.length) {
+        let ha = w.joints.items[k].ha
+        let hb = w.joints.items[k].hb
+        if ha =? b.h { __wake(@w __ix(w Body[hb])) }
+        else if hb =? b.h { __wake(@w __ix(w Body[ha])) }
+        if ha =? b.h or hb =? b.h { gone.push(w.joints.handles[k]) }
+    }
+    loop g in gone { w.joints.remove(g); }
+    # (the contacts from the last step forget it: what is read from them is still there)
+    w.events.retain((c:Contact):>bool => c.a.h not=? b.h and c.b.h not=? b.h)
+    w.bodies.remove(b.h);
+}
+
+remove = (@w:World j:Joint):>void => { w.joints.remove(j.h); }
+
+# whether b is still there: `b in? w`, also for the ground's handle
+alive = (w:World b:Body):>bool => b in? w and b.h.slot >? 0
+# the joint is still there (not removed, nor one of its bodies): `j in? w`
+joint_alive = (w:World j:Joint):>bool => j in? w
+
+# ---------------- asking and changing ----------------
+pos = (w:World b:Body<(in? w)>):>vec2 => w.bodies.items[__ix(w b)].pos
+angle = (w:World b:Body<(in? w)>):>float64 => float64(w.bodies.items[__ix(w b)].angle)
+velocity = (w:World b:Body<(in? w)>):>vec2 => w.bodies.items[__ix(w b)].vel
+spin = (w:World b:Body<(in? w)>):>float64 => float64(w.bodies.items[__ix(w b)].spin)
+mass = (w:World b:Body<(in? w)>):>float64 => {
+    let im = w.bodies.items[__ix(w b)].inv_mass
+    if im =? 0.0 { return 0.0 }
+    1.0/float64(im)
+}
+kind = (w:World b:Body<(in? w)>):>BodyKind => w.bodies.items[__ix(w b)].kind
+# a number of the game's own, kept with the body (what it is: a coin, an enemy's index...)
+tag = (w:World b:Body<(in? w)>):>int64 => w.bodies.items[__ix(w b)].tag
+set_tag = (@w:World b:Body<(in? w)> t:int64):>void => { w.bodies.items[__ix(w b)].tag = t }
+
+# every body there is (not ground), in the order of their numbers
+bodies = (w:World):>array<Body> => {
+    let out:array<Body> = []
+    let ordered = true
+    let last = 0
+    loop i in [1..w.bodies.items.length) {
+        if __shaped(w.bodies.items[i]) {
+            let h = w.bodies.handles[i]
+            if h.slot <? last { ordered = false }
+            last = h.slot
+            out.push(Body[h])
+        }
+    }
+    if not ordered { out.sort_with((p:Body q:Body):>bool => p.h.slot <? q.h.slot) }
+    out
+}
+
+# a circle's radius (0 for a polygon)
+radius = (w:World b:Body<(in? w)>):>float64 => max(float64(w.bodies.items[__ix(w b)].radius) 0.0)
+
+# a point of the body, in the world (from the body's own frame), and back
+to_world = (w:World b:Body<(in? w)> local:vec2):>vec2 => __to_world(w __ix(w b) local)
+to_local = (w:World b:Body<(in? w)> p:vec2):>vec2 => __to_local(w __ix(w b) p)
+__to_world = (w:World i:int64 local:vec2):>vec2 => w.bodies.items[i].pos + rotate(local float64(w.bodies.items[i].angle))
+__to_local = (w:World i:int64 p:vec2):>vec2 => rotate(p - w.bodies.items[i].pos -float64(w.bodies.items[i].angle))
+
+set_pos = (@w:World b:Body<(in? w)> p:vec2):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].pos = p
+    __bounds(@w.bodies.items[i])
+    __wake(@w i)
+}
+set_angle = (@w:World b:Body<(in? w)> a:float64):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].angle = float32(a)
+    __bounds(@w.bodies.items[i])
+    __wake(@w i)
+}
+set_velocity = (@w:World b:Body<(in? w)> v:vec2):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel = v
+    __wake(@w i)
+}
+set_spin = (@w:World b:Body<(in? w)> s:float64):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].spin = float32(s)
+    __wake(@w i)
+}
+# it is asleep: at rest with all it touches, left out of each step until something touches it
+sleeping = (w:World b:Body<(in? w)>):>bool => w.bodies.items[__ix(w b)].asleep
+
+__wake = (@w:World i:int64):>void => {
+    if w.bodies.items[i].asleep {
+        w.bodies.items[i].asleep = false
+        w.bodies.items[i].still = 0.0
+    }
+}
+# slowing down by itself (as through air or water): the share of its speed lost each second
+set_damping = (@w:World b:Body<(in? w)> d:float64):>void => { w.bodies.items[__ix(w b)].damping = float32(d) }
+# it never turns (a character's body)
+set_fixed_rotation = (@w:World b:Body<(in? w)> on:bool):>void => {
+    let k = __ix(w b)
+    w.bodies.items[k].fixed_rotation = on
+    if on {
+        w.bodies.items[k].spin = 0.0
+        w.bodies.items[k].inv_inertia = 0.0
+    } else { w.bodies.items[k].inv_inertia = w.bodies.items[k].free_inv_inertia }
+}
+set_friction = (@w:World b:Body<(in? w)> f:float64):>void => { w.bodies.items[__ix(w b)].friction = float32(f) }
+set_bounce = (@w:World b:Body<(in? w)> f:float64):>void => { w.bodies.items[__ix(w b)].bounce = float32(f) }
+set_layers = (@w:World b:Body<(in? w)> layer:int64 mask:int64 = -1):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].layer = layer
+    w.bodies.items[i].mask = mask
+}
+
+# a sudden change of motion (a jump, a hit), at a point of the world (its center: no turning)
+push = (@w:World b:Body<(in? w)> impulse:vec2):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel += impulse*w.bodies.items[i].inv_mass
+    __wake(@w i)
+}
+push = (@w:World b:Body<(in? w)> impulse:vec2 at:vec2):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel += impulse*w.bodies.items[i].inv_mass
+    w.bodies.items[i].spin += cross(at - w.bodies.items[i].pos impulse)*w.bodies.items[i].inv_inertia
+    __wake(@w i)
+}
+# a steady force for the next step (thrust, wind): give it every frame it acts
+apply_force = (@w:World b:Body<(in? w)> f:vec2):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].force += f
+    __wake(@w i)
+}
+apply_torque = (@w:World b:Body<(in? w)> t:float64):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].torque += float32(t)
+    __wake(@w i)
+}
+
+# ---------------- joints ----------------
+# (a new joint between the anchors at places ia and ib)
+__joint = (@w:World j0:__PJoint ia:int64 ib:int64):>Joint<(in? w)> => {
+    let j = j0
+    j.ha = w.bodies.handles[ia]
+    j.hb = w.bodies.handles[ib]
+    j.a = ia
+    j.b = ib
+    Joint[w.joints.add(j)]
+}
+
+# a hinge: a and b turn about the point at (in the world, now)
+# lower, upper: how far b may turn against a (radians, from how they are now); motor_speed: b
+# turned against a at that many radians a second, with up to max_torque (0: no motor)
+pin = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec2 lower:float64 = -1e9 upper:float64 = 1e9 motor_speed:float64 = 0.0 max_torque:float64 = 0.0):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint(@w __PJoint[kind=0 la=__to_local(w ia at) lb=__to_local(w ib at)
+                        ref_angle=w.bodies.items[ib].angle - w.bodies.items[ia].angle lower=float32(lower) upper=float32(upper)
+                        motor_speed=float32(motor_speed) max_torque=float32(max_torque)] ia ib)
+}
+
+# a and b held together at at, as one: neither moves or turns against the other (a joint that
+# can be undone, unlike one body of both shapes)
+weld = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec2):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint(@w __PJoint[kind=0 weld=true la=__to_local(w ia at) lb=__to_local(w ib at)
+                        ref_angle=w.bodies.items[ib].angle - w.bodies.items[ia].angle] ia ib)
+}
+
+# b slides against a along a line through at in the direction axis (in the world, now) and does
+# not turn against it: a piston, a sliding door, a lift. lower, upper: how far b may go along the
+# line from where it is now; motor_speed: driven along it at that many units a second, with up
+# to max_force (0: no motor)
+slider = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec2 axis:vec2 lower:float64 = -1e9 upper:float64 = 1e9 motor_speed:float64 = 0.0 max_force:float64 = 0.0):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint(@w __PJoint[kind=3 la=__to_local(w ia at) lb=__to_local(w ib at)
+                        axis=rotate(normalize(axis) -float64(w.bodies.items[ia].angle)) ref_angle=w.bodies.items[ib].angle - w.bodies.items[ia].angle
+                        lower=float32(lower) upper=float32(upper) motor_speed=float32(motor_speed) max_force=float32(max_force)] ia ib)
+}
+
+# a car's wheel: b (the wheel) held to a (the car) at at, free to move only along axis (the
+# suspension, in the world, now: up and down by default) on a spring of that many oscillations a
+# second (damping: 0 bounces on, 1 settles at once), and free to turn; motor_speed turns it at
+# that many radians a second, with up to max_torque (0: it rolls freely)
+wheel = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec2 axis:vec2 = vec2(0 1) spring:float64 = 4.0 damping:float64 = 0.7 motor_speed:float64 = 0.0 max_torque:float64 = 0.0):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint(@w __PJoint[kind=4 la=__to_local(w ia at) lb=__to_local(w ib at)
+                        axis=rotate(normalize(axis) -float64(w.bodies.items[ia].angle)) hz=float32(spring) damping=float32(damping)
+                        motor_speed=float32(motor_speed) max_torque=float32(max_torque)] ia ib)
+}
+
+# how far b is along a slider's or wheel's line from where it started
+joint_translation = (w:World j:Joint<(in? w)>):>float64 => {
+    let jd = w.joints.items[__jx(w j)]
+    let ka = w.bodies.index_of(jd.ha)
+    let kb = w.bodies.index_of(jd.hb)
+    let aa = float64(w.bodies.items[ka].angle)
+    let d = w.bodies.items[kb].pos + rotate(jd.lb float64(w.bodies.items[kb].angle)) - w.bodies.items[ka].pos - rotate(jd.la aa)
+    float64(dot(rotate(jd.axis aa) d))
+}
+
+# change a pin's or wheel's motor (b turns against a at speed radians a second, with up to
+# max_torque), or a slider's (b moves along it at speed units a second, with up to max_torque
+# as a force); 0: no motor
+set_motor = (@w:World j:Joint<(in? w)> speed:float64 max_torque:float64):>void => {
+    w.joints.items[__jx(w j)].motor_speed = float32(speed)
+    if w.joints.items[__jx(w j)].kind =? 3 { w.joints.items[__jx(w j)].max_force = float32(max_torque) }
+    else { w.joints.items[__jx(w j)].max_torque = float32(max_torque) }
+    __wake_joint(@w j)
+}
+# change how far a pin lets b turn against a (from lower to upper radians), or a slider lets it
+# move along its line
+set_limits = (@w:World j:Joint<(in? w)> lower:float64 upper:float64):>void => {
+    w.joints.items[__jx(w j)].lower = float32(lower)
+    w.joints.items[__jx(w j)].upper = float32(upper)
+    __wake_joint(@w j)
+}
+__wake_joint = (@w:World j:Joint<(in? w)>):>void => {
+    let ka = w.bodies.index_of(w.joints.items[__jx(w j)].ha)
+    let kb = w.bodies.index_of(w.joints.items[__jx(w j)].hb)
+    __wake(@w ka)
+    __wake(@w kb)
+}
+# how far b has turned against a since the joint was made, in radians
+joint_angle = (w:World j:Joint<(in? w)>):>float64 => {
+    let jd = w.joints.items[__jx(w j)]
+    float64(w.bodies.items[w.bodies.index_of(jd.hb)].angle - w.bodies.items[w.bodies.index_of(jd.ha)].angle - jd.ref_angle)
+}
+
+# the points at_a of a and at_b of b (in the world, now) kept as far apart as they are; with
+# spring > 0 a spring of that many oscillations a second (damping: 0 bounces on, 1 settles at
+# once); with rope, only as far apart at most
+rod = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at_a:vec2 at_b:vec2 spring:float64 = 0.0 damping:float64 = 0.5 rope:bool = false):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint(@w __PJoint[kind=1 la=__to_local(w ia at_a) lb=__to_local(w ib at_b) length=norm(at_b - at_a)
+                        hz=float32(spring) damping=float32(damping) rope=rope] ia ib)
+}
+
+# pulls the point at of b toward a target (drag_to), as a stiff spring: grabbing with the mouse
+drag = (@w:World b:Body<(in? w)> at:vec2 strength:float64 = 1000.0):>Joint<(in? w)> => {
+    let m = float32(w.mass(b))
+    let ib = __ix(w b)
+    __joint(@w __PJoint[kind=2 lb=__to_local(w ib at) target=at hz=5.0 damping=0.7 max_force=float32(strength)*m*max(norm(w.gravity) 100.0)] 0 ib)
+}
+
+drag_to = (@w:World j:Joint<(in? w)> target:vec2):>void => {
+    w.joints.items[__jx(w j)].target = target
+    __wake(@w w.bodies.index_of(w.joints.items[__jx(w j)].hb))
+}
+
+# where a joint's two ends are now: on a and on b (a rope or rod is drawn between them; a pin's
+# are its hinge as each body has it, one point unless it is stretched; a drag's: its target, and
+# the point it pulls)
+ends = (w:World j:Joint<(in? w)>):>[vec2 vec2] => {
+    let jd = w.joints.items[__jx(w j)]
+    let ka = w.bodies.index_of(jd.ha)
+    let kb = w.bodies.index_of(jd.hb)
+    let pa = if jd.kind =? 2 jd.target else w.bodies.items[ka].pos + __rot(w.bodies.items[ka].rot jd.la)
+    [pa w.bodies.items[kb].pos + __rot(w.bodies.items[kb].rot jd.lb)]
+}
+
+# set a rod's length (a winch)
+set_length = (@w:World j:Joint<(in? w)> l:float64):>void => { w.joints.items[__jx(w j)].length = float32(l) }
+
+# ---------------- stepping ----------------
+# move the world on by dt seconds (in steps of at most w.substep)
+step = (@w:World dt:float64):>void => {
+    if dt <=? 0.0 { return }
+    let n = clamp(int64(ceil(dt/w.substep - 1e-9)) 1 16)
+    let h = float32(dt/float64(n))
+    let was:dict<int64 [Body Body]> = dict<int64 [Body Body]>()
+    loop a in w.arbs {
+        if a.contacts.length >? 0 { was[a.key] = [Body[a.ha] Body[a.hb]] }
+    }
+    # (each joint's bodies' places in the items, for this step: nothing is removed during it)
+    loop @j in w.joints.items {
+        j.a = w.bodies.index_of(j.ha)
+        j.b = w.bodies.index_of(j.hb)
+    }
+    loop s in [0..n) { __step(@w h) }
+    w.events.clear()
+    w.ended.clear()
+    let now:dict<int64 bool> = dict<int64 bool>()
+    loop a in w.arbs {
+        if a.contacts.length >? 0 { now[a.key] = true }
+    }
+    loop [k pair] in was {
+        if k not in? now { w.ended.push(pair) }
+    }
+    loop a in w.arbs {
+        if a.contacts.length =? 0 { continue }
+        let imp:float32 = 0.0
+        loop c in a.contacts { imp += c.pn }
+        let c0 = a.contacts[0]
+        w.events.push(Contact[Body[a.ha] Body[a.hb] c0.point c0.normal imp a.key not in? was])
+    }
+    loop @b in w.bodies.items {
+        b.force = vec2(0 0)
+        b.torque = 0.0
+    }
+}
+
+# the pairs touching after the last step
+contacts = (w:World):>array<Contact> => w.events
+# the pairs that touched before the last step and no longer do (a ball leaving a trigger, a
+# foot leaving the ground)
+separated = (w:World):>array<[Body Body]> => w.ended
+# those that b is one of (each turned so that .a is b)
+contacts = (w:World b:Body):>array<Contact> => {
+    let out:array<Contact> = []
+    loop c in w.events {
+        if c.a =? b { out.push(c) }
+        else if c.b =? b { out.push(Contact[c.b c.a c.point -c.normal c.impulse c.started]) }
+    }
+    out
+}
+
+# (cos, sin) of an angle
+__turn = (a:float32):>vec2 => vec2(float32(cos(float64(a)*rad)) float32(sin(float64(a)*rad)))
+__rot = (r:vec2 v:vec2):>vec2 => vec2(r.x*v.x - r.y*v.y r.y*v.x + r.x*v.y)
+__unrot = (r:vec2 v:vec2):>vec2 => vec2(r.x*v.x + r.y*v.y r.x*v.y - r.y*v.x)
+
+# the bounds, and the shape where it is now
+__bounds = (@b:__PBody):>void => {
+    if b.parts.length >? 0 {
+        b.rot = __turn(b.angle)
+        let lo = vec2(1e30 1e30)
+        let hi = vec2(-1e30 -1e30)
+        let pos = b.pos
+        let rot = b.rot
+        let angle = b.angle
+        loop @pt in b.parts {
+            pt.pos = pos + __rot(rot pt.off)
+            pt.angle = angle
+            __shape_bounds(@pt)
+            lo = min(lo pt.lo)
+            hi = max(hi pt.hi)
+        }
+        b.lo = lo
+        b.hi = hi
+        return
+    }
+    __shape_bounds(@b)
+}
+
+# (a body of one shape, or a part)
+__shape_bounds = <S>(@b:S):>void => {
+    b.rot = __turn(b.angle)
+    if b.radius >=? 0.0 {
+        let r = vec2(b.radius b.radius)
+        b.lo = b.pos - r
+        b.hi = b.pos + r
+        return
+    }
+    if b.verts.length =? 0 {
+        b.lo = b.pos
+        b.hi = b.pos
+        return
+    }
+    let n = b.verts.length
+    if b.wv.length not=? n {
+        b.wv.resize(n)
+        b.wn.resize(n)
+    }
+    let lo = vec2(1e30 1e30)
+    let hi = vec2(-1e30 -1e30)
+    loop i in [0..n) {
+        let p = b.pos + __rot(b.rot b.verts[i])
+        b.wv[i] = p
+        b.wn[i] = __rot(b.rot b.normals[i])
+        lo = min(lo p)
+        hi = max(hi p)
+    }
+    b.lo = lo
+    b.hi = hi
+}
+
+__shaped = (b:__PBody):>bool => b.radius >=? 0.0 or b.verts.length >? 0 or b.parts.length >? 0
+
+__step = (@w:World h:float32):>void => {
+    # forces
+    let g = w.gravity
+    loop @b in w.bodies.items {
+        if b.kind not=? 'dynamic' or b.asleep { continue }
+        b.vel += (g + b.force*b.inv_mass)*h
+        b.spin += b.torque*b.inv_inertia*h
+        if b.damping >? 0.0 {
+            let k = max(1.0 - b.damping*h 0.0)
+            b.vel *= k
+            b.spin *= k
+        }
+        if b.fixed_rotation { b.spin = 0.0 }
+    }
+    __collide_all(@w)
+    let inv_h = 1.0/h
+    loop @a in w.arbs {
+        if not a.sensor { __arb_prepare(@a @w.bodies.items inv_h) }
+    }
+    # (a joint with one end awake wakes the other; one with neither is left out; a drag always pulls)
+    let wake:array<int64> = []
+    loop @j in w.joints.items {
+        j.on = j.kind =? 2 or __active(w.bodies.items[j.a]) or __active(w.bodies.items[j.b])
+        if j.on {
+            wake.push(j.a)
+            wake.push(j.b)
+        }
+    }
+    loop i in wake { __wake(@w i) }
+    loop @j in w.joints.items {
+        if j.on { __joint_prepare(@j @w.bodies.items h) }
+    }
+    loop it in [0..w.iterations) {
+        loop @a in w.arbs {
+            if not a.sensor { __arb_solve(@a @w.bodies.items false) }
+        }
+        # (joints are few, and pull on each other through the bodies: solved a few times each pass)
+        loop r in [0..3) {
+            loop @j in w.joints.items {
+                if j.on { __joint_solve(@j @w.bodies.items h) }
+            }
+        }
+    }
+    # (bodies that move more than half their size in a step: swept, so that a fast bullet does
+    # not pass through a wall between two steps)
+    let fast:array<[int64 vec2 float32]> = []
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if bd.kind not=? 'dynamic' or bd.asleep or bd.sensor or not __shaped(bd) { continue }
+        let size = bd.radius
+        if size <? 0.0 { size = min(bd.hi.x - bd.lo.x bd.hi.y - bd.lo.y)*0.5 }
+        if norm(bd.vel)*h >? size*0.5 { fast.push([i bd.pos size]) }
+    }
+    loop @b in w.bodies.items {
+        if b.kind =? 'fixed' or b.asleep { continue }
+        b.pos += b.vel*h
+        b.angle += b.spin*h
+        __bounds(@b)
+    }
+    loop r in [0..2) {
+        loop @a in w.arbs {
+            if not a.sensor { __arb_solve(@a @w.bodies.items true) }
+        }
+    }
+    loop fb in fast {
+        let [i start size] = fb
+        let hit = __raycast(w start w.bodies.items[i].pos w.bodies.items[i].mask i w.bodies.items[i].layer)
+        if hit is? Hit {
+            # (stopped at the surface it would have crossed, a little into it: the contact is
+            # made and solved next step, taking out the speed toward it. Just off the surface,
+            # no contact came, and the speed it kept carried it back each step, held there)
+            w.bodies.items[i].pos = hit.point + hit.normal*(size*0.97)
+            __bounds(@w.bodies.items[i])
+        }
+    }
+    # (then the joints' remaining stretch taken out of the positions themselves, as Box2D does:
+    # chains and long hangings stay their length without the speeds pushing it back)
+    if w.joints.items.length >? 0 {
+        loop r in [0..max(w.iterations//2 1)) {
+            loop @j in w.joints.items {
+                if j.on { __joint_position(@j @w.bodies.items) }
+            }
+        }
+        loop j in w.joints.items {
+            if j.on {
+                __bounds(@w.bodies.items[j.a])
+                __bounds(@w.bodies.items[j.b])
+            }
+        }
+    }
+    if w.sleep { __sleep2(@w h) }
+}
+
+# moving: awake and dynamic, or moving and given a velocity
+__active = (b:__PBody):>bool => b.kind =? 'dynamic' and not b.asleep or b.kind =? 'moving' and (length_sq(b.vel) >? 0.0 or b.spin not=? 0.0)
+
+# bodies still for half a second, with all they touch (through contacts and joints), go to
+# sleep together
+__sleep2 = (@w:World h:float32):>void => {
+    let n = w.bodies.items.length
+    loop @b in w.bodies.items {
+        if b.kind not=? 'dynamic' or b.asleep { continue }
+        if length_sq(b.vel) <? 9.0 and abs(b.spin) <? 0.05 { b.still += h }
+        else { b.still = 0.0 }
+    }
+    let root = [loop i in [0..n) i]
+    loop a in w.arbs {
+        if not a.sensor and w.bodies.items[a.a].kind =? 'dynamic' and w.bodies.items[a.b].kind =? 'dynamic' { __union(@root a.a a.b) }
+        if w.bodies.items[a.a].kind =? 'moving' { w.bodies.items[a.b].still = 0.0 }
+        if w.bodies.items[a.b].kind =? 'moving' { w.bodies.items[a.a].still = 0.0 }
+    }
+    loop j in w.joints.items {
+        if w.bodies.items[j.a].kind =? 'dynamic' and w.bodies.items[j.b].kind =? 'dynamic' { __union(@root j.a j.b) }
+        if j.kind =? 2 { w.bodies.items[j.b].still = 0.0 }
+    }
+    let least = fill(float32(1e9) n)
+    loop i in [1..n) {
+        if w.bodies.items[i].kind =? 'dynamic' and not w.bodies.items[i].asleep {
+            let r = __find(@root i)
+            least[r] = min(least[r] w.bodies.items[i].still)
+        }
+    }
+    loop i in [1..n) {
+        if w.bodies.items[i].kind not=? 'dynamic' or w.bodies.items[i].asleep { continue }
+        if least[__find(@root i)] >=? 0.5 {
+            w.bodies.items[i].asleep = true
+            w.bodies.items[i].vel = vec2(0 0)
+            w.bodies.items[i].spin = 0.0
+        }
+    }
+}
+
+__find = (@root:array<int64> i0:int64):>int64 => {
+    let r = i0
+    loop root[r] not=? r { r = root[r] }
+    let i = i0
+    loop root[i] not=? r {
+        let nx = root[i]
+        root[i] = r
+        i = nx
+    }
+    r
+}
+
+__union = (@root:array<int64> a:int64 b:int64):>void => {
+    let ra = __find(@root a)
+    let rb = __find(@root b)
+    if ra <? rb { root[rb] = ra }
+    else if rb <? ra { root[ra] = rb }
+}
+
+# ---------------- finding contacts ----------------
+__collide_all = (@w:World):>void => {
+    let count = w.bodies.items.length
+    # (each body's slot, the pair keys' and the tie's order, and the place of each slot)
+    let slots:array<int64> = []
+    let top = 0
+    loop hd in w.bodies.handles {
+        slots.push(hd.slot)
+        top = max(top hd.slot)
+    }
+    let at = fill(-1 top + 1)
+    loop i in [0..count) { at[slots[i]] = i }
+    # the bodies by the left edges of their bounds, then a sweep: pairs whose bounds overlap
+    let order:array<int64> = []
+    let left:array<float32> = []
+    loop i in 0.. and bd in w.bodies.items {
+        left.push(bd.lo.x)
+        if i >? 0 and __shaped(bd) { order.push(i) }
+    }
+    order.sort_with((i:int64 j:int64):>bool => left[i] <? left[j] or left[i] =? left[j] and slots[i] <? slots[j])
+    let pairs:array<int64> = []
+    let wake:array<int64> = []
+    # (bodies joined by a joint do not collide with each other: a chain's links overlap where
+    # they are pinned, and pushing apart there would fight the pin)
+    let joined:dict<int64 bool> = dict<int64 bool>()
+    loop jt in w.joints.items {
+        let sa = jt.ha.slot
+        let sb = jt.hb.slot
+        if sa not=? sb { joined[min(sa sb)*1000003 + max(sa sb)] = true }
+    }
+    let any_joined = joined.length >? 0
+    loop k in [0..order.length) {
+        let i = order[k]
+        let ilo = w.bodies.items[i].lo
+        let ihi = w.bodies.items[i].hi
+        loop m in [k + 1..order.length) {
+            let j = order[m]
+            if w.bodies.items[j].lo.x >? ihi.x { break }
+            if w.bodies.items[j].lo.y >? ihi.y or w.bodies.items[j].hi.y <? ilo.y { continue }
+            if w.bodies.items[i].kind not=? 'dynamic' and w.bodies.items[j].kind not=? 'dynamic' { continue }
+            let key = min(slots[i] slots[j])*1000003 + max(slots[i] slots[j])
+            if any_joined and key in? joined { continue }
+            # (two at rest, or at rest against something fixed: nothing to do)
+            # (a sensor keeps seeing what sleeps in it, and does not wake it)
+            let sensor = w.bodies.items[i].sensor or w.bodies.items[j].sensor
+            if not __active(w.bodies.items[i]) and not __active(w.bodies.items[j]) and not sensor { continue }
+            if (w.bodies.items[i].layer and w.bodies.items[j].mask) =? 0 or (w.bodies.items[j].layer and w.bodies.items[i].mask) =? 0 { continue }
+            if not sensor {
+                if w.bodies.items[i].asleep { wake.push(i) }
+                if w.bodies.items[j].asleep { wake.push(j) }
+            }
+            pairs.push(key)
+        }
+    }
+    loop i in wake { __wake(@w i) }
+    pairs.sort()                # (the same order each time: a fixed solving order)
+    let arbs:array<__Arb> = []
+    let index:dict<int64 int64> = dict<int64 int64>()
+    loop key in pairs {
+        let a = at[key//1000003]
+        let b = at[key%1000003]
+        let cs = __collide_parts(w.bodies.items[a] w.bodies.items[b])
+        if cs.length =? 0 { continue }
+        let ba = w.bodies.items[a]
+        let bb = w.bodies.items[b]
+        let arb = __Arb[a b w.bodies.handles[a] w.bodies.handles[b] key cs sqrt(ba.friction*bb.friction) max(ba.bounce bb.bounce) ba.sensor or bb.sensor true]
+        let old = w.arb_index.get(key)
+        if old isnt? none {
+            arb.started = false
+            # the same features as before keep their impulses (warm starting)
+            loop @c in arb.contacts {
+                loop oc in w.arbs[old].contacts {
+                    if oc.feature =? c.feature {
+                        c.pn = oc.pn
+                        c.pt = oc.pt
+                    }
+                }
+            }
+        }
+        index[key] = arbs.length
+        arbs.push(arb)
+    }
+    w.arbs = arbs
+    w.arb_index = index
+}
+
+# (bodies of several parts: each pair of parts whose bounds meet, their contacts told apart by
+# which parts they are of)
+__collide_parts = (a:__PBody b:__PBody):>array<__PContact> => {
+    if a.parts.length =? 0 and b.parts.length =? 0 { return __collide(a b) }
+    let out:array<__PContact> = []
+    if a.parts.length =? 0 {
+        loop j in [0..b.parts.length) { __collide_into(@out a b.parts[j] 0 j) }
+    } else if b.parts.length =? 0 {
+        loop i in [0..a.parts.length) { __collide_into(@out a.parts[i] b i 0) }
+    } else {
+        loop i in [0..a.parts.length) {
+            loop j in [0..b.parts.length) { __collide_into(@out a.parts[i] b.parts[j] i j) }
+        }
+    }
+    out
+}
+
+# (the contacts of shape pa (part i, 0 for a body of one) with pb (part j), when their bounds meet)
+__collide_into = <A B>(@out:array<__PContact> pa:A pb:B i:int64 j:int64):>void => {
+    if pa.lo.x >? pb.hi.x or pa.hi.x <? pb.lo.x or pa.lo.y >? pb.hi.y or pa.hi.y <? pb.lo.y { return }
+    loop c in __collide(pa pb) {
+        out.push(__contact(c.point c.normal c.sep (c.feature*64 + i)*64 + j))
+    }
+}
+
+__contact = (p:vec2 n:vec2 sep:float32 feature:int64):>__PContact => __PContact[point=p normal=n sep=sep feature=feature]
+
+__collide = <A B>(a:A b:B):>array<__PContact> => {
+    let out:array<__PContact> = []
+    if a.radius >=? 0.0 and b.radius >=? 0.0 {
+        let d = b.pos - a.pos
+        let dist = norm(d)
+        if dist >=? a.radius + b.radius { return out }
+        let n = vec2(0 1)
+        if dist >? 1e-6 { n = d*(1.0/dist) }
+        out.push(__contact(a.pos + n*(a.radius - (a.radius + b.radius - dist)*0.5) n dist - a.radius - b.radius 0))
+        return out
+    }
+    if a.radius <? 0.0 and b.radius >=? 0.0 { return __poly_circle(a b false) }
+    if a.radius >=? 0.0 and b.radius <? 0.0 { return __poly_circle(b a true) }
+    __poly_poly(a b)
+}
+
+# a polygon p and a circle c (flip: the circle is the first body: normals turned around)
+__poly_circle = <P C>(p:P c:C flip:bool):>array<__PContact> => {
+    let out:array<__PContact> = []
+    let cl = __unrot(p.rot c.pos - p.pos)
+    let best:float32 = -1e30
+    let bi = 0
+    loop i in [0..p.verts.length) {
+        let s = dot(p.normals[i] cl - p.verts[i])
+        if s >? c.radius { return out }
+        if s >? best {
+            best = s
+            bi = i
+        }
+    }
+    let v1 = p.verts[bi]
+    let v2 = p.verts[(bi + 1) % p.verts.length]
+    let n = p.normals[bi]
+    let sep = best - c.radius
+    if best >? 1e-6 {
+        # outside the edge: the nearest point may be a corner
+        if dot(cl - v1 v2 - v1) <=? 0.0 {
+            let d = cl - v1
+            if length_sq(d) >? c.radius*c.radius { return out }
+            n = normalize(d)
+            sep = norm(d) - c.radius
+        } else if dot(cl - v2 v1 - v2) <=? 0.0 {
+            let d = cl - v2
+            if length_sq(d) >? c.radius*c.radius { return out }
+            n = normalize(d)
+            sep = norm(d) - c.radius
+        }
+    }
+    let nw = __rot(p.rot n)
+    let pt = c.pos - nw*(c.radius + sep*0.5)
+    if flip { nw = -nw }
+    out.push(__contact(pt nw sep 0))
+    out
+}
+
+# the edge of a whose normal separates most from b's corners: (edge, separation)
+__max_sep = <A B>(a:A b:B):>[int64 float32] => {
+    let best:float32 = -1e30
+    let bi = 0
+    loop i in [0..a.wv.length) {
+        let n = a.wn[i]
+        let v = a.wv[i]
+        let s:float32 = 1e30
+        loop u in b.wv { s = min(s dot(n u - v)) }
+        if s >? best {
+            best = s
+            bi = i
+        }
+    }
+    [bi best]
+}
+
+__poly_poly = <A B>(a:A b:B):>array<__PContact> => {
+    let out:array<__PContact> = []
+    let [ea sa] = __max_sep(a b)
+    if sa >? 0.0 { return out }
+    let [eb sb] = __max_sep(b a)
+    if sb >? 0.0 { return out }
+    # the reference face: the one separating most (a, unless b's clearly more)
+    let flip = sb >? sa*0.98 + 0.1
+    if flip { __poly_clip(@out b a eb true) } else { __poly_clip(@out a b ea false) }
+    out
+}
+
+# (the contacts of the incident body inc against the reference body ref's edge)
+__poly_clip = <R I>(@out:array<__PContact> ref:R inc:I edge:int64 flip:bool):>void => {
+    let n = ref.wn[edge]
+    let v1 = ref.wv[edge]
+    let v2 = ref.wv[(edge + 1) % ref.wv.length]
+    # the incident edge: the other's most against n
+    let ie = 0
+    let lowest:float32 = 1e30
+    loop i in [0..inc.wn.length) {
+        let d = dot(inc.wn[i] n)
+        if d <? lowest {
+            lowest = d
+            ie = i
+        }
+    }
+    let ie2 = (ie + 1) % inc.verts.length
+    let p1 = inc.wv[ie]
+    let p2 = inc.wv[ie2]
+    # clipped to the reference edge's sides
+    let t = normalize(v2 - v1)
+    let [q1 f1 q2 f2 k] = __clip(p1 p2 ie ie2 -t -dot(t v1))
+    if k <? 2 { return }
+    let [r1 g1 r2 g2 k2] = __clip(q1 q2 f1 f2 t dot(t v2))
+    if k2 <? 2 { return }
+    let nn = if flip -n else n
+    let fl = if flip 1 else 0
+    let s1 = dot(n r1) - dot(n v1)
+    if s1 <=? 0.0 { out.push(__contact(r1 - n*(s1*0.5) nn s1 (edge*64 + g1)*2 + fl)) }
+    let s2 = dot(n r2) - dot(n v1)
+    if s2 <=? 0.0 { out.push(__contact(r2 - n*(s2*0.5) nn s2 (edge*64 + g2)*2 + fl)) }
+}
+
+# the segment p1 p2 (corners f1, f2) clipped to dot(n, x) <= off: the two ends and how many there are
+__clip = (p1:vec2 p2:vec2 f1:int64 f2:int64 n:vec2 off:float32):>[vec2 int64 vec2 int64 int64] => {
+    let d1 = dot(n p1) - off
+    let d2 = dot(n p2) - off
+    if d1 <=? 0.0 and d2 <=? 0.0 { return [p1 f1 p2 f2 2] }
+    if d1 *d2 <? 0.0 {
+        let t = d1/(d1 - d2)
+        let q = p1 + (p2 - p1)*t
+        if d1 <=? 0.0 { return [p1 f1 q f2 2] }
+        return [p2 f2 q f1 2]
+    }
+    [p1 f1 p2 f2 if d1 <=? 0.0 or d2 <=? 0.0 1 else 0]
+}
+
+# ---------------- solving ----------------
+# (bodies' velocities are read into locals and written back: copying a body would copy its arrays)
+__cr = (w:float32 r:vec2):>vec2 => vec2(-w*r.y w*r.x)
+
+__arb_prepare = (@a:__Arb @bs:array<__PBody> inv_h:float32):>void => {
+    let pa = bs[a.a].pos
+    let pb = bs[a.b].pos
+    let va = bs[a.a].vel
+    let vb = bs[a.b].vel
+    let wa = bs[a.a].spin
+    let wb = bs[a.b].spin
+    let ma = bs[a.a].inv_mass
+    let mb = bs[a.b].inv_mass
+    let ia = bs[a.a].inv_inertia
+    let ib = bs[a.b].inv_inertia
+    let bounce = a.bounce
+    loop @c in a.contacts {
+        c.ra = c.point - pa
+        c.rb = c.point - pb
+        let rna = cross(c.ra c.normal)
+        let rnb = cross(c.rb c.normal)
+        let kn = ma + mb + ia*rna*rna + ib*rnb*rnb
+        c.mass_n = 0.0
+        if kn >? 0.0 { c.mass_n = 1.0/kn }
+        let t = vec2(-c.normal.y c.normal.x)
+        let rta = cross(c.ra t)
+        let rtb = cross(c.rb t)
+        let kt = ma + mb + ia*rta*rta + ib*rtb*rtb
+        c.mass_t = 0.0
+        if kt >? 0.0 { c.mass_t = 1.0/kt }
+        # (overlap is pushed out a little each step; bouncing keeps the speed of approach)
+        c.bias = -0.2*inv_h*min(0.0 c.sep + 0.5)
+        let vn = dot(vb + __cr(wb c.rb) - va - __cr(wa c.ra) c.normal)
+        c.rest = 0.0
+        if vn <? -40.0 { c.rest = -bounce*vn }
+        c.bias = max(c.bias c.rest)
+        let p = c.normal*c.pn + t*c.pt
+        va -= p*ma
+        wa -= cross(c.ra p)*ia
+        vb += p*mb
+        wb += cross(c.rb p)*ib
+    }
+    bs[a.a].vel = va
+    bs[a.a].spin = wa
+    bs[a.b].vel = vb
+    bs[a.b].spin = wb
+}
+
+# (relax: aiming at the bounce alone, after the positions moved: the speed that pushed overlap
+# out is taken back, as Box2D's soft step does, so that bodies do not leave what they hit with
+# it: bounce = 0 stays put)
+__arb_solve = (@a:__Arb @bs:array<__PBody> relax:bool):>void => {
+    let va = bs[a.a].vel
+    let vb = bs[a.b].vel
+    let wa = bs[a.a].spin
+    let wb = bs[a.b].spin
+    let ma = bs[a.a].inv_mass
+    let mb = bs[a.b].inv_mass
+    let ia = bs[a.a].inv_inertia
+    let ib = bs[a.b].inv_inertia
+    let friction = a.friction
+    loop @c in a.contacts {
+        let dv = vb + __cr(wb c.rb) - va - __cr(wa c.ra)
+        let target = if relax c.rest else c.bias
+        let dpn = c.mass_n*(target - dot(dv c.normal))
+        let pn0 = c.pn
+        c.pn = max(pn0 + dpn 0.0)
+        let p = c.normal*(c.pn - pn0)
+        va -= p*ma
+        wa -= cross(c.ra p)*ia
+        vb += p*mb
+        wb += cross(c.rb p)*ib
+        # friction, up to friction times the push
+        let t = vec2(-c.normal.y c.normal.x)
+        let dv2 = vb + __cr(wb c.rb) - va - __cr(wa c.ra)
+        let dpt = -c.mass_t*dot(dv2 t)
+        let lim = friction*c.pn
+        let pt0 = c.pt
+        c.pt = clamp(pt0 + dpt -lim lim)
+        let p2 = t*(c.pt - pt0)
+        va -= p2*ma
+        wa -= cross(c.ra p2)*ia
+        vb += p2*mb
+        wb += cross(c.rb p2)*ib
+    }
+    bs[a.a].vel = va
+    bs[a.a].spin = wa
+    bs[a.b].vel = vb
+    bs[a.b].spin = wb
+}
+
+__apply = (@bs:array<__PBody> a:int64 b:int64 ra:vec2 rb:vec2 p:vec2):>void => {
+    bs[a].vel -= p*bs[a].inv_mass
+    bs[a].spin -= cross(ra p)*bs[a].inv_inertia
+    bs[b].vel += p*bs[b].inv_mass
+    bs[b].spin += cross(rb p)*bs[b].inv_inertia
+}
+
+__rel_vel = (bs:array<__PBody> a:int64 b:int64 ra:vec2 rb:vec2):>vec2 =>
+    bs[b].vel + __cr(bs[b].spin rb) - bs[a].vel - __cr(bs[a].spin ra)
+
+__joint_prepare = (@j:__PJoint @bs:array<__PBody> h:float32):>void => {
+    let ma = bs[j.a].inv_mass
+    let mb = bs[j.b].inv_mass
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    j.ra = __rot(bs[j.a].rot j.la)
+    j.rb = __rot(bs[j.b].rot j.lb)
+    if j.kind =? 1 {
+        let d = bs[j.b].pos + j.rb - bs[j.a].pos - j.ra
+        let l = norm(d)
+        j.u = vec2(0 0)
+        if l >? 1e-4 { j.u = d*(1.0/l) }
+        let cra = cross(j.ra j.u)
+        let crb = cross(j.rb j.u)
+        let k = ma + mb + ia*cra*cra + ib*crb*crb
+        j.mass = 0.0
+        if k >? 0.0 { j.mass = 1.0/k }
+        let cc = l - j.length
+        j.gamma = 0.0
+        j.bias1 = 0.0
+        if j.hz >? 0.0 and j.mass >? 0.0 {
+            let om = 2.0*float32(PI)*j.hz
+            let sk = j.mass*om*om
+            let sd = 2.0*j.mass*j.damping*om
+            j.gamma = 1.0/(h*(sd + h*sk))
+            j.bias1 = cc*h*sk*j.gamma
+            j.mass = 1.0/(k + j.gamma)
+        }
+        if j.rope and cc <? 0.0 {
+            # (slack: free to come closer, only kept from passing its length within the step)
+            j.gamma = 0.0
+            j.bias1 = cc/h
+            if k >? 0.0 { j.mass = 1.0/k }
+        }
+        __apply(@bs j.a j.b j.ra j.rb j.u*j.acc1)
+        return
+    }
+    if j.kind >=? 3 {
+        __line_prepare(@j @bs h)
+        return
+    }
+    # a point: pin (two bodies) or drag (one, toward the target)
+    let k11 = ma + mb + ia*j.ra.y*j.ra.y + ib*j.rb.y*j.rb.y
+    let k12 = -ia*j.ra.x*j.ra.y - ib*j.rb.x*j.rb.y
+    let k22 = ma + mb + ia*j.ra.x*j.ra.x + ib*j.rb.x*j.rb.x
+    j.gamma = 0.0
+    if j.kind =? 2 {
+        let m:float32 = 0.0
+        if mb >? 0.0 { m = 1.0/mb }
+        let om = 2.0*float32(PI)*j.hz
+        let sk = m*om*om
+        let sd = 2.0*m*j.damping*om
+        let g = h*(sd + h*sk)
+        if g >? 0.0 { j.gamma = 1.0/g }
+        k11 += j.gamma
+        k22 += j.gamma
+        j.bias = (bs[j.b].pos + j.rb - j.target)*(h*sk*j.gamma)
+    }
+    # (a pin's stretch is taken out of the positions, after the speeds: __joint_position)
+    else { j.bias = vec2(0 0) }
+    let det = k11*k22 - k12*k12
+    if det not=? 0.0 { det = 1.0/det }
+    j.m11 = det*k22
+    j.m12 = -det*k12
+    j.m22 = det*k11
+    __apply(@bs j.a j.b j.ra j.rb j.acc)
+    if j.kind =? 0 {
+        # (the turning: motor and limits, warm started)
+        j.axial = 0.0
+        if ia + ib >? 0.0 { j.axial = 1.0/(ia + ib) }
+        j.angle = bs[j.b].angle - bs[j.a].angle - j.ref_angle
+        if j.max_torque <=? 0.0 { j.acc_motor = 0.0 }
+        if j.lower <? -1e8 { j.acc_lower = 0.0 }
+        if j.upper >? 1e8 { j.acc_upper = 0.0 }
+        if not j.weld { j.acc1 = 0.0 }
+        let t = j.acc_motor + j.acc_lower - j.acc_upper + j.acc1
+        bs[j.a].spin -= ia*t
+        bs[j.b].spin += ib*t
+    }
+}
+
+# a slider or wheel: b's anchor kept on the line through a's (across: n; along: u)
+__line_prepare = (@j:__PJoint @bs:array<__PBody> h:float32):>void => {
+    let ma = bs[j.a].inv_mass
+    let mb = bs[j.b].inv_mass
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    let d = bs[j.b].pos + j.rb - bs[j.a].pos - j.ra
+    j.u = __rot(bs[j.a].rot j.axis)
+    j.n = vec2(-j.u.y j.u.x)
+    j.s1 = cross(d + j.ra j.n)
+    j.s2 = cross(j.rb j.n)
+    j.a1 = cross(d + j.ra j.u)
+    j.a2 = cross(j.rb j.u)
+    let k = ma + mb + ia*j.s1*j.s1 + ib*j.s2*j.s2
+    j.mass = 0.0
+    if k >? 0.0 { j.mass = 1.0/k }
+    let ka = ma + mb + ia*j.a1*j.a1 + ib*j.a2*j.a2
+    j.m11 = 0.0
+    if ka >? 0.0 { j.m11 = 1.0/ka }
+    j.axial = 0.0
+    if ia + ib >? 0.0 { j.axial = 1.0/(ia + ib) }
+    j.angle = dot(j.u d)
+    # (a wheel's spring, along the line)
+    j.gamma = 0.0
+    j.bias1 = 0.0
+    j.m22 = 0.0
+    if j.kind =? 4 and j.hz >? 0.0 and j.m11 >? 0.0 {
+        let om = 2.0*float32(PI)*j.hz
+        let sk = j.m11*om*om
+        let sd = 2.0*j.m11*j.damping*om
+        j.gamma = 1.0/(h*(sd + h*sk))
+        j.bias1 = j.angle*h*sk*j.gamma
+        j.m22 = 1.0/(ka + j.gamma)
+    } else { j.acc.x = 0.0 }
+    if j.kind =? 3 {
+        if j.max_force <=? 0.0 { j.acc_motor = 0.0 }
+        if j.lower <? -1e8 { j.acc_lower = 0.0 }
+        if j.upper >? 1e8 { j.acc_upper = 0.0 }
+    } else {
+        if j.max_torque <=? 0.0 { j.acc_motor = 0.0 }
+        j.acc_lower = 0.0
+        j.acc_upper = 0.0
+        j.acc.y = 0.0
+    }
+    # (warm started)
+    let along = j.acc.x + j.acc_lower - j.acc_upper
+    if j.kind =? 3 { along += j.acc_motor }
+    __line_apply(@bs j.a j.b j.n j.s1 j.s2 j.acc1)
+    __line_apply(@bs j.a j.b j.u j.a1 j.a2 along)
+    let turn = if j.kind =? 4 j.acc_motor else j.acc.y
+    bs[j.a].spin -= ia*turn
+    bs[j.b].spin += ib*turn
+}
+
+# an impulse imp along dir (with its turning arms on a and b)
+__line_apply = (@bs:array<__PBody> a:int64 b:int64 dir:vec2 la:float32 lb:float32 imp:float32):>void => {
+    bs[a].vel -= dir*(imp*bs[a].inv_mass)
+    bs[a].spin -= la*imp*bs[a].inv_inertia
+    bs[b].vel += dir*(imp*bs[b].inv_mass)
+    bs[b].spin += lb*imp*bs[b].inv_inertia
+}
+
+# how fast b moves along dir against a
+__line_speed = (bs:array<__PBody> a:int64 b:int64 dir:vec2 la:float32 lb:float32):>float32 =>
+    dot(dir bs[b].vel - bs[a].vel) + lb*bs[b].spin - la*bs[a].spin
+
+__line_solve = (@j:__PJoint @bs:array<__PBody> h:float32):>void => {
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    if j.kind =? 4 {
+        if j.m22 >? 0.0 {
+            let imp = -j.m22*(__line_speed(bs j.a j.b j.u j.a1 j.a2) + j.bias1 + j.gamma*j.acc.x)
+            j.acc.x += imp
+            __line_apply(@bs j.a j.b j.u j.a1 j.a2 imp)
+        }
+        if j.max_torque >? 0.0 {
+            let old = j.acc_motor
+            j.acc_motor = clamp(old - j.axial*(bs[j.b].spin - bs[j.a].spin - j.motor_speed) -j.max_torque*h j.max_torque*h)
+            let imp = j.acc_motor - old
+            bs[j.a].spin -= ia*imp
+            bs[j.b].spin += ib*imp
+        }
+    } else {
+        if j.max_force >? 0.0 {
+            let old = j.acc_motor
+            j.acc_motor = clamp(old - j.m11*(__line_speed(bs j.a j.b j.u j.a1 j.a2) - j.motor_speed) -j.max_force*h j.max_force*h)
+            __line_apply(@bs j.a j.b j.u j.a1 j.a2 j.acc_motor - old)
+        }
+        if j.lower >? -1e8 {
+            let c = j.angle - j.lower
+            let bias = if c <? 0.0 0.0 else c/h
+            let old = j.acc_lower
+            j.acc_lower = max(old - j.m11*(__line_speed(bs j.a j.b j.u j.a1 j.a2) + bias) 0.0)
+            __line_apply(@bs j.a j.b j.u j.a1 j.a2 j.acc_lower - old)
+        }
+        if j.upper <? 1e8 {
+            let c = j.upper - j.angle
+            let bias = if c <? 0.0 0.0 else c/h
+            let old = j.acc_upper
+            j.acc_upper = max(old - j.m11*(-__line_speed(bs j.a j.b j.u j.a1 j.a2) + bias) 0.0)
+            __line_apply(@bs j.a j.b j.u j.a1 j.a2 -(j.acc_upper - old))
+        }
+        if j.axial >? 0.0 {
+            let imp = -j.axial*(bs[j.b].spin - bs[j.a].spin)
+            j.acc.y += imp
+            bs[j.a].spin -= ia*imp
+            bs[j.b].spin += ib*imp
+        }
+    }
+    if j.mass >? 0.0 {
+        let imp = -j.mass*__line_speed(bs j.a j.b j.n j.s1 j.s2)
+        j.acc1 += imp
+        __line_apply(@bs j.a j.b j.n j.s1 j.s2 imp)
+    }
+}
+
+# a slider's or wheel's anchor moved back onto its line (and a slider's turning and limits)
+__line_position = (@j:__PJoint @bs:array<__PBody>):>void => {
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    if j.kind =? 3 and ia + ib >? 0.0 {
+        let c = bs[j.b].angle - bs[j.a].angle - j.ref_angle
+        let imp = -c/(ia + ib)
+        bs[j.a].angle -= ia*imp
+        bs[j.b].angle += ib*imp
+    }
+    let rta = __turn(bs[j.a].angle)
+    let ra = __rot(rta j.la)
+    let rb = __rot(__turn(bs[j.b].angle) j.lb)
+    let d = bs[j.b].pos + rb - bs[j.a].pos - ra
+    let u = __rot(rta j.axis)
+    let n = vec2(-u.y u.x)
+    __line_push(@bs j.a j.b n cross(d + ra n) cross(rb n) clamp(dot(n d) -20.0 20.0))
+    if j.kind =? 3 {
+        let t = dot(u d)
+        if t <? j.lower { __line_push(@bs j.a j.b u cross(d + ra u) cross(rb u) max(t - j.lower -20.0)) }
+        else if t >? j.upper { __line_push(@bs j.a j.b u cross(d + ra u) cross(rb u) min(t - j.upper 20.0)) }
+    }
+}
+
+# move the bodies (as much as their masses say) to take c out of b's place along dir
+__line_push = (@bs:array<__PBody> a:int64 b:int64 dir:vec2 la:float32 lb:float32 c:float32):>void => {
+    let k = bs[a].inv_mass + bs[b].inv_mass + bs[a].inv_inertia*la*la + bs[b].inv_inertia*lb*lb
+    if k <=? 0.0 or c =? 0.0 { return }
+    let imp = -c/k
+    bs[a].pos -= dir*(imp*bs[a].inv_mass)
+    bs[a].angle -= la*imp*bs[a].inv_inertia
+    bs[b].pos += dir*(imp*bs[b].inv_mass)
+    bs[b].angle += lb*imp*bs[b].inv_inertia
+}
+
+# a pin's two points brought together, a rigid rod's to its length, by moving the bodies (as
+# much as their masses say)
+__joint_position = (@j:__PJoint @bs:array<__PBody>):>void => {
+    if j.kind =? 2 or (j.kind =? 1 and (j.hz >? 0.0 or j.rope)) { return }
+    if j.kind >=? 3 {
+        __line_position(@j @bs)
+        return
+    }
+    let ma = bs[j.a].inv_mass
+    let mb = bs[j.b].inv_mass
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    if ma + mb + ia + ib =? 0.0 { return }
+    let ra = __rot(__turn(bs[j.a].angle) j.la)
+    let rb = __rot(__turn(bs[j.b].angle) j.lb)
+    let d = bs[j.b].pos + rb - bs[j.a].pos - ra
+    let p = vec2(0 0)
+    if j.kind =? 1 {
+        let l = norm(d)
+        if l <? 1e-4 { return }
+        let u = d*(1.0/l)
+        let c = clamp(l - j.length -20.0 20.0)
+        let cra = cross(ra u)
+        let crb = cross(rb u)
+        let k = ma + mb + ia*cra*cra + ib*crb*crb
+        if k <=? 0.0 { return }
+        p = u*(-c/k)
+    } else {
+        if length_sq(d) <? 1e-8 { return }
+        let k11 = ma + mb + ia*ra.y*ra.y + ib*rb.y*rb.y
+        let k12 = -ia*ra.x*ra.y - ib*rb.x*rb.y
+        let k22 = ma + mb + ia*ra.x*ra.x + ib*rb.x*rb.x
+        let det = k11*k22 - k12*k12
+        if det =? 0.0 { return }
+        let inv = 1.0/det
+        p = -vec2(inv*(k22*d.x - k12*d.y) inv*(k11*d.y - k12*d.x))
+    }
+    bs[j.a].pos -= p*ma
+    bs[j.a].angle -= cross(ra p)*ia
+    bs[j.b].pos += p*mb
+    bs[j.b].angle += cross(rb p)*ib
+    if j.weld and ia + ib >? 0.0 {
+        let c = bs[j.b].angle - bs[j.a].angle - j.ref_angle
+        bs[j.a].angle += ia*c/(ia + ib)
+        bs[j.b].angle -= ib*c/(ia + ib)
+    }
+}
+
+# a pin's motor and limits: on the turning of b against a
+__pin_turning = (@j:__PJoint @bs:array<__PBody> h:float32):>void => {
+    let ia = bs[j.a].inv_inertia
+    let ib = bs[j.b].inv_inertia
+    if j.weld {
+        let imp = -j.axial*(bs[j.b].spin - bs[j.a].spin)
+        j.acc1 += imp
+        bs[j.a].spin -= ia*imp
+        bs[j.b].spin += ib*imp
+        return
+    }
+    if j.max_torque >? 0.0 {
+        let cdot = bs[j.b].spin - bs[j.a].spin - j.motor_speed
+        let old = j.acc_motor
+        j.acc_motor = clamp(old - j.axial*cdot -j.max_torque*h j.max_torque*h)
+        let imp = j.acc_motor - old
+        bs[j.a].spin -= ia*imp
+        bs[j.b].spin += ib*imp
+    }
+    if j.lower >? -1e8 {
+        let c = j.angle - j.lower
+        let bias = if c <? 0.0 0.2*c/h else c/h
+        let imp = -j.axial*(bs[j.b].spin - bs[j.a].spin + bias)
+        let old = j.acc_lower
+        j.acc_lower = max(old + imp 0.0)
+        let imp2 = j.acc_lower - old
+        bs[j.a].spin -= ia*imp2
+        bs[j.b].spin += ib*imp2
+    }
+    if j.upper <? 1e8 {
+        let c = j.upper - j.angle
+        let bias = if c <? 0.0 0.2*c/h else c/h
+        let imp = -j.axial*(bs[j.a].spin - bs[j.b].spin + bias)
+        let old = j.acc_upper
+        j.acc_upper = max(old + imp 0.0)
+        let imp2 = j.acc_upper - old
+        bs[j.a].spin += ia*imp2
+        bs[j.b].spin -= ib*imp2
+    }
+}
+
+__joint_solve = (@j:__PJoint @bs:array<__PBody> h:float32):>void => {
+    if j.kind =? 1 {
+        if j.mass =? 0.0 { return }
+        let cdot = dot(__rel_vel(bs j.a j.b j.ra j.rb) j.u)
+        let imp = -j.mass*(cdot + j.bias1 + j.gamma*j.acc1)
+        if j.rope {
+            # (it only pulls)
+            let a0 = j.acc1
+            j.acc1 = min(a0 + imp 0.0)
+            imp = j.acc1 - a0
+        } else { j.acc1 += imp }
+        __apply(@bs j.a j.b j.ra j.rb j.u*imp)
+        return
+    }
+    if j.kind >=? 3 {
+        __line_solve(@j @bs h)
+        return
+    }
+    if j.kind =? 0 and j.axial >? 0.0 { __pin_turning(@j @bs h) }
+    let r = -(__rel_vel(bs j.a j.b j.ra j.rb) + j.bias + j.acc*j.gamma)
+    let imp = vec2(j.m11*r.x + j.m12*r.y j.m12*r.x + j.m22*r.y)
+    if j.kind =? 2 {
+        let a0 = j.acc
+        j.acc += imp
+        let lim = j.max_force*h
+        if norm(j.acc) >? lim { j.acc = j.acc*(lim/norm(j.acc)) }
+        imp = j.acc - a0
+    } else { j.acc += imp }
+    __apply(@bs j.a j.b j.ra j.rb imp)
+}
+
+# ---------------- queries ----------------
+# the first body a ray from a to b meets (only those whose layer & mask is not 0)
+raycast = (w:World a:vec2 b:vec2 mask:int64 = -1):>Hit? => __raycast(w a b mask -1 -1)
+
+# (skip: a body left out, the one moving; layer >= 0: only bodies whose mask takes it, as collisions)
+__raycast = (w:World a:vec2 b:vec2 mask:int64 skip:int64 layer:int64):>Hit? => {
+    let best:Hit? = none
+    let bf:float32 = 1.0
+    let d = b - a
+    let rlo = min(a b)
+    let rhi = max(a b)
+    loop i in [1..w.bodies.items.length) {
+        # (bounds first: most bodies are nowhere near the ray)
+        if w.bodies.items[i].lo.x >? rhi.x or w.bodies.items[i].hi.x <? rlo.x or w.bodies.items[i].lo.y >? rhi.y or w.bodies.items[i].hi.y <? rlo.y { continue }
+        if i =? skip or not __shaped(w.bodies.items[i]) or (w.bodies.items[i].layer and mask) =? 0 or w.bodies.items[i].sensor { continue }
+        if layer >=? 0 and (w.bodies.items[i].mask and layer) =? 0 { continue }
+        if w.bodies.items[i].parts.length =? 0 {
+            let [t n] = __ray_shape(w.bodies.items[i] a d bf)
+            if t >=? 0.0 {
+                bf = t
+                best = Hit[Body[w.bodies.handles[i]] a + d*t n t]
+            }
+            continue
+        }
+        loop k in [0..w.bodies.items[i].parts.length) {
+            let [t n] = __ray_shape(w.bodies.items[i].parts[k] a d bf)
+            if t >=? 0.0 {
+                bf = t
+                best = Hit[Body[w.bodies.handles[i]] a + d*t n t]
+            }
+        }
+    }
+    best
+}
+
+# a ray from a along d against one shape, no further than bf: how far along, and the normal
+# there (-1: it misses)
+__ray_shape = <S>(bd:S a:vec2 d:vec2 bf:float32):>[float32 vec2] => {
+    if bd.radius >=? 0.0 {
+        let m = a - bd.pos
+        let qa = dot(d d)
+        if qa =? 0.0 { return [-1.0 vec2(0 0)] }
+        let qb = dot(m d)
+        let qc = dot(m m) - bd.radius*bd.radius
+        let disc = qb*qb - qa*qc
+        if disc <? 0.0 { return [-1.0 vec2(0 0)] }
+        let t = (-qb - sqrt(disc))/qa
+        if t <? 0.0 or t >? bf { return [-1.0 vec2(0 0)] }
+        return [t normalize(a + d*t - bd.pos)]
+    }
+    # (a polygon: the ray clipped to each edge's side, in the shape's frame)
+    let la = rotate(a - bd.pos -float64(bd.angle))
+    let ld = rotate(d -float64(bd.angle))
+    let lo:float32 = 0.0
+    let hi = bf
+    let ni = -1
+    loop k in [0..bd.verts.length) {
+        let num = dot(bd.normals[k] bd.verts[k] - la)
+        let den = dot(bd.normals[k] ld)
+        if den =? 0.0 {
+            if num <? 0.0 { return [-1.0 vec2(0 0)] }
+        } else if den <? 0.0 and num <? lo*den {
+            lo = num/den
+            ni = k
+        } else if den >? 0.0 and num <? hi*den { hi = num/den }
+        if hi <? lo { return [-1.0 vec2(0 0)] }
+    }
+    if ni <? 0 { return [-1.0 vec2(0 0)] }
+    [lo rotate(bd.normals[ni] float64(bd.angle))]
+}
+
+# ---------------- overlaps ----------------
+# the bodies (sensors too) a circle or a box overlaps: what an explosion reaches, the zones
+# something stands in (bodies_at(p): those at a point)
+overlap_circle = (w:World center:vec2 radius:float64 mask:int64 = -1):>array<Body> =>
+    __overlap2(w __PBody[pos=center radius=float32(radius)] mask)
+overlap_box = (w:World center:vec2 size:vec2 angle:float64 = 0.0 mask:int64 = -1):>array<Body> => {
+    let h = size*0.5
+    let vs = [vec2(-h.x -h.y) vec2(h.x -h.y) vec2(h.x h.y) vec2(-h.x h.y)]
+    let ns:array<vec2> = []
+    loop k in [0..4) { ns.push(normalize(perp(vs[k] - vs[(k + 1) % 4]))) }
+    __overlap2(w __PBody[pos=center angle=float32(angle) verts=vs normals=ns] mask)
+}
+
+__overlap2 = (w:World probe0:__PBody mask:int64):>array<Body> => {
+    let probe = probe0
+    __bounds(@probe)
+    let out:array<Body> = []
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if not __shaped(bd) or (bd.layer and mask) =? 0 { continue }
+        if bd.lo.x >? probe.hi.x or bd.hi.x <? probe.lo.x or bd.lo.y >? probe.hi.y or bd.hi.y <? probe.lo.y { continue }
+        loop c in __collide_parts(probe bd) {
+            if c.sep <=? 0.0 {
+                out.push(Body[w.bodies.handles[i]])
+                break
+            }
+        }
+    }
+    out
+}
+
+# the first body a circle of radius r, moved from a to b, would touch: the hit's point is where
+# it touches, and fraction how far along the circle's center is then (a ray with thickness)
+circle_cast = (w:World a:vec2 b:vec2 r:float64 mask:int64 = -1):>Hit? => {
+    let rr = float32(r)
+    let best:Hit? = none
+    let bf:float32 = 1.0
+    let d = b - a
+    let lo = min(a b) - vec2(rr rr)
+    let hi = max(a b) + vec2(rr rr)
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if not __shaped(bd) or (bd.layer and mask) =? 0 or bd.sensor { continue }
+        if bd.lo.x >? hi.x or bd.hi.x <? lo.x or bd.lo.y >? hi.y or bd.hi.y <? lo.y { continue }
+        let f:float32 = -1.0
+        let n = vec2(0 0)
+        if bd.parts.length =? 0 {
+            let [g gn] = __cast_shape(bd a d rr)
+            f = g
+            n = gn
+        }
+        loop k in [0..bd.parts.length) {
+            let [g gn] = __cast_shape(bd.parts[k] a d rr)
+            if g >=? 0.0 and (f <? 0.0 or g <? f) {
+                f = g
+                n = gn
+            }
+        }
+        if f >=? 0.0 and f <? bf {
+            bf = f
+            best = Hit[Body[w.bodies.handles[i]] a + d*f - n*rr n f]
+        }
+    }
+    best
+}
+
+# a circle of radius rr moved from a along d against one shape: how far along it first touches,
+# and the normal there (-1: it does not)
+__cast_shape = <S>(bd:S a:vec2 d:vec2 rr:float32):>[float32 vec2] => {
+    if bd.radius >=? 0.0 { return __ray_circle(a d bd.pos bd.radius + rr) }
+    let f:float32 = -1.0
+    let n = vec2(0 0)
+    # (the polygon grown by r: its edges pushed out, and circles at its corners)
+    let nv = bd.wv.length
+    loop k in [0..nv) {
+        let p0 = bd.wv[k] + bd.wn[k]*rr
+        let p1 = bd.wv[(k + 1) % nv] + bd.wn[k]*rr
+        let g = __ray_seg(a d p0 p1 bd.wn[k])
+        if g >=? 0.0 and (f <? 0.0 or g <? f) {
+            f = g
+            n = bd.wn[k]
+        }
+        let [gc gn] = __ray_circle(a d bd.wv[k] rr)
+        if gc >=? 0.0 and (f <? 0.0 or gc <? f) {
+            f = gc
+            n = gn
+        }
+    }
+    [f n]
+}
+
+__ray_circle = (a:vec2 d:vec2 c:vec2 r:float32):>[float32 vec2] => {
+    let m = a - c
+    let qa = dot(d d)
+    if qa =? 0.0 { return [-1.0 vec2(0 0)] }
+    let qb = dot(m d)
+    let qc = dot(m m) - r*r
+    let disc = qb*qb - qa*qc
+    if disc <? 0.0 { return [-1.0 vec2(0 0)] }
+    let t = (-qb - sqrt(disc))/qa
+    if t <? 0.0 or t >? 1.0 { return [-1.0 vec2(0 0)] }
+    [t normalize(a + d*t - c)]
+}
+
+# a ray against the segment p0 p1 from the side its normal n faces (-1: not)
+__ray_seg = (a:vec2 d:vec2 p0:vec2 p1:vec2 n:vec2):>float32 => {
+    let den = dot(n d)
+    if den >=? 0.0 { return -1.0 }
+    let t = dot(n p0 - a)/den
+    if t <? 0.0 or t >? 1.0 { return -1.0 }
+    let q = a + d*t
+    let e = p1 - p0
+    let s = dot(q - p0 e)
+    if s <? 0.0 or s >? dot(e e) { return -1.0 }
+    t
+}
+
+# the bodies at the point p (the topmost first: the last made, the highest number)
+bodies_at = (w:World p:vec2):>array<Body> => {
+    let out:array<Body> = []
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if not __shaped(bd) or p.x <? bd.lo.x or p.y <? bd.lo.y or p.x >? bd.hi.x or p.y >? bd.hi.y { continue }
+        if bd.parts.length =? 0 {
+            if __inside(bd p) { out.push(Body[w.bodies.handles[i]]) }
+            continue
+        }
+        loop k in [0..bd.parts.length) {
+            if __inside(bd.parts[k] p) {
+                out.push(Body[w.bodies.handles[i]])
+                break
+            }
+        }
+    }
+    out.sort_with((a:Body b:Body):>bool => a.h.slot >? b.h.slot)
+    out
+}
+
+__inside = <S>(bd:S p:vec2):>bool => {
+    if bd.radius >=? 0.0 { return norm(p - bd.pos) <=? bd.radius }
+    let l = rotate(p - bd.pos -float64(bd.angle))
+    loop k in [0..bd.verts.length) {
+        if dot(bd.normals[k] l - bd.verts[k]) >? 0.0 { return false }
+    }
+    true
+}
+
+# a body's outline in the world (a circle's as 24 points; a concave polygon as it was given; a
+# body of parts from add_body: around all of them, so draw those with outlines)
+outline = (w:World b:Body<(in? w)>):>array<vec2> => {
+    let i = __ix(w b)
+    if w.bodies.items[i].parts.length =? 0 { return __outline(w.bodies.items[i]) }
+    let out:array<vec2> = []
+    if w.bodies.items[i].shape_outline.length >? 0 {
+        let pos = w.bodies.items[i].pos
+        let angle = float64(w.bodies.items[i].angle)
+        loop v in w.bodies.items[i].shape_outline { out.push(pos + rotate(v angle)) }
+        return out
+    }
+    let all:array<vec2> = []
+    loop pt in w.bodies.items[i].parts { all.extend(__outline(pt)) }
+    __hull(all)
+}
+
+# the outline of each of a body's parts (one, for a body of one shape)
+outlines = (w:World b:Body<(in? w)>):>array<array<vec2>> => {
+    let i = __ix(w b)
+    if w.bodies.items[i].parts.length =? 0 { return [__outline(w.bodies.items[i])] }
+    let out:array<array<vec2>> = []
+    loop pt in w.bodies.items[i].parts { out.push(__outline(pt)) }
+    out
+}
+
+__outline = <S>(bd:S):>array<vec2> => {
+    let out:array<vec2> = []
+    if bd.radius >=? 0.0 {
+        loop k in [0..24) { out.push(bd.pos + rotate(vec2(bd.radius 0) float64(bd.angle) + float64(k)*PI/12.0)) }
+        return out
+    }
+    loop v in bd.verts { out.push(bd.pos + rotate(v float64(bd.angle))) }
+    out
+}
+
+__draw_shape = <S>(pt:S thickness:float64 c:vec4):>void => {
+    let pts = __outline(pt)
+    polyline(pts thickness c closed=true)
+    if pt.radius >=? 0.0 and pts.length >? 0 { line(pt.pos pts[0] thickness c) }
+}
+
+# every body's outline and every joint, for seeing what the physics does
+draw_debug = (w:World thickness:float64 = 2.0):>void => {
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if not __shaped(bd) { continue }
+        let c = if bd.sensor rgba(1.0 0.85 0.3 0.7) else if bd.kind =? 'fixed' rgb(0.55 0.6 0.7) else if bd.kind =? 'moving' rgb(0.4 0.6 1.0) else rgb(0.4 0.85 0.5)
+        if bd.parts.length =? 0 { __draw_shape(bd thickness c) }
+        loop pt in bd.parts { __draw_shape(pt thickness c) }
+    }
+    loop j in w.joints.items {
+        let ka = w.bodies.index_of(j.ha)
+        let kb = w.bodies.index_of(j.hb)
+        let pa = if j.kind =? 2 j.target else w.bodies.items[ka].pos + rotate(j.la float64(w.bodies.items[ka].angle))
+        let pb = w.bodies.items[kb].pos + rotate(j.lb float64(w.bodies.items[kb].angle))
+        line(pa pb thickness rgb(0.95 0.5 0.4))
+        circle(pb thickness*1.5 rgb(0.95 0.5 0.4))
+    }
+}
