@@ -176,15 +176,32 @@ ref_pair_erased=(s:int64):>bool=>$unsafe {
     }
     true
 }
-ref_dependent_ancestor=(n:int64):>bool=>$unsafe {
+ref_dependent_ancestor=(n:int64 members_free:bool=false):>bool=>$unsafe {
     if ut_safe_used and ref_safe_path_ancestor(n) {return true}
     let value=ref_place_alias(n)
     loop nodes.ptr[value].kind =? 'field' or nodes.ptr[value].kind =? 'index' {
         value=RefineWord(nodes.ptr[value].a)
-        if ref_dependent_record(representation_type(ntype(value))) {return true}
+        let t=representation_type(ntype(value))
+        if ref_dependent_record(t) and not (members_free and ref_membership_record(t)) {return true}
         value=ref_place_alias(value)
     }
     false
+}
+# Whether every dependent field contract of record t is a membership,
+# `player:Body<(in? world)>`: a call may change `@level.world` alone, and the
+# facts check the contract after it (facts_membership mem_field_contracts). O(fields).
+ref_membership_record=(t0:int64):>bool=>$unsafe {
+    let t=prune(t0)
+    if tkind(t) not=? 'struct_' {return false}
+    let si=RefineWord(types.ptr[t].st)
+    loop i in [RefineWord(0)..RefineWord(structs.ptr[si].nfields)) {
+        let ft=prune(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type))
+        if types.ptr[ft].kind not=? 'refined' or not ref_has_fields(ft) {continue}
+        loop atom in ref_predicates[RefineWord(types.ptr[ft].st)] {
+            if atom.op not=? 'kw_in' {return false}
+        }
+    }
+    true
 }
 # Does a swap have the array itself, in place of a private candidate?
 ref_self_direct_place=(a:int64):>bool=>{
@@ -310,6 +327,12 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
                         if term.kind not=? 5 {continue}
                         let j=term.value
                         if j >=? count {fatal(pos "refinement field is outside its record");}
+                        # (a membership names its container, any value: `player:Body<(in? world)>`)
+                        if atom.op =? 'kw_in' {
+                            if j =? i {fatal(pos "a membership field contract names another field, its container")}
+                            if not done[j] {ready=false}
+                            continue
+                        }
                         # (an alias's free name met the field it types: written on the field,
                         # its own name is its value, but the alias cannot know that name)
                         if j =? i {

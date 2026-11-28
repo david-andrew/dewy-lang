@@ -24,6 +24,10 @@ from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM L
 from p"expr.jo" import (IN)
 from p"place_routes.dewy" import (place_path place_route)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_routes.dewy" import (fact_route fact_route_values)
+from p"refine.jo" import (ref_predicates)
+from p"refine_rare.dewy" import (ref_membership_fields)
+from p"refine_metadata.dewy" import (ref_dependent_record ref_membership_record representation_type)
 from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_control.dewy" import (effects_demand)
@@ -61,6 +65,7 @@ let mem_scanned:int64=0
 let mem_by_types:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
 
 const MEM_KEEPS:int64=1
+const MEM_ASSUMED_RANK:int64=1 << 39
 const MEM_UNLESS:int64=2
 const MEM_FORGETS:int64=3
 MemEffect:type=[kind:int64=3 key:MemPath=MemPath[]]
@@ -73,6 +78,8 @@ let mem_busy:dict<string bool>=dict<string bool>()
 let mem_fresh:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_pool_words:array<int64>=[]
 let mem_holders:dict<int64 bool>=dict<int64 bool>()
+# (record values before a call, for its field contracts: mem_field_before)
+let mem_field_saved:dict<int64 int64>=dict<int64 int64>()
 
 
 mem_reset=():>void=>{
@@ -317,6 +324,10 @@ mem_assume=(@s:FactState h:MemWord c:MemWord base:MemWord):>void=>$unsafe {
     let atom=mem_refined_atom(@s h c base)
     if atom =? 0 {return}
     fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('gt' atom fact_constant(@s 0))) true)
+    # (a member of unknown rank ranks below every handle an `add` gives from here,
+    # so a later fresh one is known to differ from it: facts_pools fact_pool_rank)
+    let b=fact_bound(s atom)
+    if not b.wide and b.lo >=? 1 and b.hi >? MEM_ASSUMED_RANK {fact_set_bound(@s atom FactBound(b.lo max(b.lo MEM_ASSUMED_RANK)))}
     let f=mem_find(fact_terms[c].type base)
     if f =? 0 {return}
     let predicate=fact_predicate_summary(f)
@@ -772,6 +783,11 @@ mem_after_call=(n:MemWord @s:FactState before:array<int64>):>void=>$unsafe {
         if after =? 0 and mem_holds(s before[i] 3) {after=fact_summary_actual(n i @s)}
         mem_keep_walk(n @s f i before[i] after [] before)
     }
+    loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
+        if not ref_membership_fields {break}
+        if MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM not=? 0 {mem_field_contracts(n kid(n i) @s)}
+    }
+    if mem_field_saved.length >? 0 {mem_field_saved=dict<int64 int64>()}
 }
 
 # Whether f's result is a fresh member of a parameter's Pool: its body ends in
@@ -858,4 +874,119 @@ mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsaf
     let member=fact_projection_find(s now key true)
     if member >=? 0 {fact_set_bound(@s s.projections[member].value FactBound(rank rank))}
     else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(now key true fact_constant(@s rank n)))}
+}
+
+# ---------------- field contracts (round1 §4.3) ----------------
+# `Level:type=[world:World player:Body<(in? world)>]`: the record's
+# constructor checks it, a read of `player` gives it, and a call that may
+# change `@level.world` alone (refine_metadata ref_membership_record) must
+# leave it holding: after such a call each membership contract of every record
+# on the argument's route is proven again on the record's new value, or the
+# call is an error naming the field. O(route depth x fields), at calls taking
+# a field of such a record with `@` only.
+mem_field_contracts=(n:MemWord arg:MemWord @s:FactState):>void=>$unsafe {
+    let e=arg
+    loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+    loop _ in [0..8) {
+        if nodes.ptr[e].kind not=? 'field' {return}
+        let parent=MemWord(nodes.ptr[e].a)
+        let rt=fact_type(representation_type(ntype(parent)))
+        if ref_membership_record(rt) and ref_dependent_record(rt) {mem_record_check(n parent rt @s)}
+        e=parent
+        loop nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+    }
+}
+# Before call n: the value of each record on an `@` argument's route that has
+# membership field contracts, when no other `@` argument shares its root.
+mem_field_before=(n:MemWord @s:FactState):>void=>$unsafe {
+    if mem_field_saved.length >? 0 {mem_field_saved=dict<int64 int64>()}
+    let f=MemWord(nodes.ptr[n].sym)
+    let roots:array<int64>=[]
+    loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
+        if MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
+        roots.push(place_route(kid(n i)).declaration)
+    }
+    loop i in [0..min(nkids(n) fns.ptr[f].params.length)) {
+        if MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
+        let root=place_route(kid(n i)).declaration
+        let shared=0
+        loop r in roots {
+            if r =? root {shared += 1}
+        }
+        if shared >? 1 {continue}
+        let e=kid(n i)
+        loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+        loop _ in [0..8) {
+            if nodes.ptr[e].kind not=? 'field' {break}
+            let parent=MemWord(nodes.ptr[e].a)
+            let rt=fact_type(representation_type(ntype(parent)))
+            if ref_membership_record(rt) and ref_dependent_record(rt) {
+                let values=fact_route_values(@s fact_route(parent @s))
+                if values.length >? 0 {
+                    mem_field_saved[parent]=values[values.length - 1]
+                    mem_record_assume(values[values.length - 1] rt @s)
+                }
+            }
+            e=parent
+            loop nodes.ptr[e].kind =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+        }
+    }
+}
+# The record's contracts hold of its value before the call (its constructor and
+# every change since checked them, and each read assumes them): as memberships
+# of its fields' values, which the call's summary then keeps or removes. O(fields).
+mem_record_assume=(record:MemWord rt:MemWord @s:FactState):>void=>$unsafe {
+    let si=MemWord(types.ptr[rt].st)
+    let base_field=MemWord(structs.ptr[si].fields)
+    loop k in [0..MemWord(structs.ptr[si].nfields)) {
+        let ft=prune(MemWord(fields.ptr[base_field + k].type))
+        if types.ptr[ft].kind not=? 'refined' {continue}
+        loop atom in ref_predicates[MemWord(types.ptr[ft].st)] {
+            if atom.op not=? 'kw_in' or atom.b.kind not=? 5 or atom.b.path.length not=? 0 {continue}
+            let j=atom.b.value
+            let held=fact_project(@s record MemWord(fields.ptr[base_field + k].name) false representation_type(ft))
+            let container=fact_project(@s record MemWord(fields.ptr[base_field + j].name) false MemWord(fields.ptr[base_field + j].type))
+            mem_assume(@s held container MemWord(types.ptr[ft].elem))
+        }
+    }
+}
+mem_record_check=(n:MemWord parent:MemWord rt:MemWord @s:FactState):>void=>$unsafe {
+    let values=fact_route_values(@s fact_route(parent @s))
+    if values.length =? 0 {return}
+    let record=values[values.length - 1]
+    let si=MemWord(types.ptr[rt].st)
+    let base_field=MemWord(structs.ptr[si].fields)
+    loop k in [0..MemWord(structs.ptr[si].nfields)) {
+        let ft=prune(MemWord(fields.ptr[base_field + k].type))
+        if types.ptr[ft].kind not=? 'refined' {continue}
+        loop atom in ref_predicates[MemWord(types.ptr[ft].st)] {
+            if atom.op not=? 'kw_in' or atom.b.kind not=? 5 {continue}
+            let j=atom.b.value
+            # (read as its plain type: a read as the contract's would assume what is
+            # checked; a field the call's effects gave no value yet keeps the one it had,
+            # when no other `@` argument of the call reaches this record)
+            let name=MemWord(fields.ptr[base_field + k].name)
+            let old=mem_field_saved.get(parent) ?? 0
+            let had=if old not=? 0 {fact_projection_find(s old name false)} else {-1}
+            if fact_projection_find(s record name false) <? 0 and had >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(record name false s.projections[had].value))}
+            let held=fact_project(@s record name false representation_type(ft))
+            let container=fact_project(@s record MemWord(fields.ptr[base_field + j].name) false MemWord(fields.ptr[base_field + j].type))
+            let ct=MemWord(fields.ptr[base_field + j].type)
+            loop selector in atom.b.path {
+                let found=fact_projection_find(s container selector false)
+                container=if found >=? 0 {s.projections[found].value} else {0}
+            }
+            let truth=if container =? 0 {-1} else {mem_truth(@s held container MemWord(types.ptr[ft].elem))}
+            if truth =? 1 {continue}
+            let r=wit_text(parent)
+            let field="{r}.{name_of(MemWord(fields.ptr[base_field + k].name))}"
+            let world="{r}.{name_of(MemWord(fields.ptr[base_field + j].name))}"
+            let call=wit_text(n)
+            wit_context(0)
+            err_notes.push([(-1) "note: `{field}` must stay in `{world}` after every change of it (its field contract), and nothing shows {if call not=? "" {"`{call}`"} else {"this call"}} keeps it there"])
+            err_notes.push([(-1) "help: show it differs from what the call removes (`if e not=? {field}`), or keep the handle in a plain field and test it with `in?` where it is used"])
+            wit_fail(nodes.ptr[n].pos (if truth =? 0 {"`{field}` is no longer in `{world}`"} else {"cannot prove `{field}` is still in `{world}`"}))
+            return
+        }
+    }
 }

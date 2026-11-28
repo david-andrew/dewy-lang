@@ -927,7 +927,11 @@ and gives the callee `contains`'s body as facts; `:>Body<(in? w)>` on a result
 establishes it after the call (for a `@w`, in `w`'s final value), and the callee's
 return is proven by that body too (`Key[0]` is in `b` once `b.xs.length >? 0`). On an
 optional or union arm, `:>Key<(in? b)> | none`, it holds once a test (`k isnt? none`)
-picks the arm. A generic `contains` serves every instance a contract names. A call keeps the
+picks the arm. A generic `contains` serves every instance a contract names. On a record
+field, `Level:type = [world:World player:Body<(in? world)>]`, it is a promise kept after
+every change of `world`: the constructor checks it, a read of `level.player` gives it, and
+a call changing `@level.world` alone must leave it holding, so one that may remove the
+player is an error at that call. A call keeps the
 caller's memberships when its callee, read from its body, cannot remove them (it
 only adds, changes items, or writes other fields); a removal keeps every member
 provably different from the removed one (each `add` result is fresh), and anything

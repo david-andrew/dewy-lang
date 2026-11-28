@@ -922,7 +922,7 @@ ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
 }
 ref_mutable_authority=(n:int64):>void=>$unsafe {
     if ut_safe_used and ref_safe_path_ancestor(n) {fatal(nodes.ptr[n].pos "a SafePath's representation cannot be exposed for mutation; replace the whole SafePath with a proven path");}
-    if ref_dependent_ancestor(n) {fatal(nodes.ptr[n].pos "mutable refinement access needs the full record invariant authority; pass the whole record with `@`");}
+    if ref_dependent_ancestor(n true) {fatal(nodes.ptr[n].pos "mutable refinement access needs the full record invariant authority; pass the whole record with `@`");}
 }
 # Structural record conversion checks target fields after one source capture.
 # Nominal records and mutable element-contract changes retain exact identity.
@@ -1171,6 +1171,8 @@ ref_span_copy=(source:int64 target:int64):>void=>{
 }
 # (a membership refinement was resolved: signatures instantiate their `contains`, checks_type_hooks)
 let ref_membership_seen:bool=false
+# (and one on a record field, `player:Body<(in? world)>`: calls check it, facts_membership)
+let ref_membership_fields:bool=false
 resolve_refinement=(n:int64):>int64=>$unsafe {
     if nodes.ptr[n].b =? 0 {return ref_self_resolve(n)}
     # (a refinement of a module whose declarations were not asked for yet, met another way)
@@ -1204,6 +1206,7 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
         # (a membership's container is any value: its `contains` decides, facts_membership)
         if atom.op =? 'kw_in' {
             ref_membership_seen=true
+            if refine_bindings.fields.length >? 0 {ref_membership_fields=true}
             if refine_bindings.fields.length >? 0 and atom.b.kind =? 2 {fatal(nodes.ptr[n].pos "record field refinement dependencies must name siblings or stable lexical bindings");}
             if atoms.length not=? 1 {fatal(nodes.ptr[n].pos "a membership refinement stands alone: `<(in? w)>`, with no other condition")}
             continue
@@ -1302,6 +1305,7 @@ ref_projection_type=(root:int64 path:array<int64> pos:int64):>int64=>$unsafe {
 # A fresh compilation's refinement state. Jo owns every table; each is replaced whole.
 refine_reset=():>void=>{
     ref_membership_seen=false
+    ref_membership_fields=false
     ref_named_locals=[]
     nd_contracts_reset()
     str_sets=[[]]
