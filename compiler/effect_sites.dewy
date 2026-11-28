@@ -46,23 +46,26 @@ effect_site_key=(kind:SiteWord q:SiteWord):>int64=>$unsafe {
     if p.root not=? 'local' {return 0}
     return p.declaration
 }
-es_build_kind_tab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
+es_build_tabs=():>array<uint8>=>$unsafe {
+    let tab=fill(uint8(0) 256)
     let tmp=[Node[kind='nil']]
     let tagp=tmp.ptr as ptr<uint32>
     tmp.ptr[0].kind='vardecl'; tab.ptr[int64(tagp[0])]=uint8(1)
     tmp.ptr[0].kind='assign'; tab.ptr[int64(tagp[0])]=uint8(1)
-    tmp.ptr[0].kind='call'; tab.ptr[int64(tagp[0])]=uint8(2)
-    tmp.ptr[0].kind='fnref'; tab.ptr[int64(tagp[0])]=uint8(2)
+    tmp.ptr[0].kind='call'; tab.ptr[128 + int64(tagp[0])]=uint8(1)
+    tmp.ptr[0].kind='fnref'; tab.ptr[128 + int64(tagp[0])]=uint8(2)
     tab
 }
-let es_kind_tab:array<uint8>=es_build_kind_tab()
-let es_kind_p:ptr<uint8>=$unsafe es_kind_tab.ptr
+let es_tabs:array<uint8>=es_build_tabs()
+let es_write_p:ptr<uint8>=$unsafe es_tabs.ptr
+let es_use_p:ptr<uint8>=$unsafe (es_tabs.ptr + 128)
+let es_uses_nodes:SiteWord=0
+let es_writes_nodes:SiteWord=0
 
 effect_index_build=(kind:SiteWord):>void=>$unsafe {
     # Classify appended nodes once, but construct only the requested chain.
-    # Other kinds replay these sparse candidates, never the whole syntax tree.
-    # O(new nodes + demanded candidates + new keys); at most three chains.
+    # Uses (kind 2) link directly in one pass; write kinds (0, 1) share one
+    # sparse candidate list without scanning call/fnref nodes.
     if effect_ix_nodes =? 0 {
         effect_ix_heads=[[] [] []]
         effect_ix_tails=[[] [] []]
@@ -70,60 +73,91 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
         effect_ix_writes=[]
         effect_ix_uses=[]
         effect_ix_built=[0 0 0]
+        es_uses_nodes=0
+        es_writes_nodes=0
     }
     let nlen:SiteWord=nodes.length
-    let start_q:SiteWord=if effect_ix_nodes >? 1 {effect_ix_nodes} else {1}
-    if start_q <? nlen {
-        if effect_ix_writes.length =? 0 {effect_ix_writes.reserve((nlen >> 3) + 64)}
-        if effect_ix_uses.length =? 0 {effect_ix_uses.reserve((nlen >> 3) + 64)}
-        let ktab=es_kind_p
+    if kind =? 2 {
+        if es_uses_nodes =? nlen {return}
+        let start_q:SiteWord=if es_uses_nodes >? 1 {es_uses_nodes} else {1}
+        let limit=SiteWord(fns.length) + 1
+        if effect_ix_heads.ptr[2].length <? limit {
+            effect_ix_heads.ptr[2].resize(limit);
+            effect_ix_tails.ptr[2].resize(limit);
+        }
+        effect_ix_next.ptr[2].reserve(nlen);
+        __set_len(effect_ix_next.ptr[2] nlen);
+        let hp=effect_ix_heads.ptr[2].ptr
+        let tp=effect_ix_tails.ptr[2].ptr
+        let nxtp=effect_ix_next.ptr[2].ptr
+        let hlen:SiteWord=effect_ix_heads.ptr[2].length
+        let utab=es_use_p
         let qp=nodes.ptr + start_q
         let qend=nodes.ptr + nlen
         let q:SiteWord=start_q
-        let wlen:SiteWord=effect_ix_writes.length
-        let wcap:SiteWord=cap(effect_ix_writes)
-        let wp=effect_ix_writes.ptr
-        let ulen:SiteWord=effect_ix_uses.length
-        let ucap:SiteWord=cap(effect_ix_uses)
-        let up=effect_ix_uses.ptr
         loop qp <? qend {
-            let cls=ktab[int64((qp as ptr<uint32>)[0])]
+            let cls=utab[int64((qp as ptr<uint32>)[0])]
             if cls not=? uint8(0) {
-                if cls =? uint8(1) {
-                    if wlen >=? wcap {
-                        __set_len(effect_ix_writes wlen)
-                        effect_ix_writes.push(q)
-                        wlen=effect_ix_writes.length
-                        wcap=cap(effect_ix_writes)
-                        wp=effect_ix_writes.ptr
-                    } else {
-                        wp[wlen]=q
-                        wlen+=1
-                    }
-                } else {
-                    if ulen >=? ucap {
-                        __set_len(effect_ix_uses ulen)
-                        effect_ix_uses.push(q)
-                        ulen=effect_ix_uses.length
-                        ucap=cap(effect_ix_uses)
-                        up=effect_ix_uses.ptr
-                    } else {
-                        up[ulen]=q
-                        ulen+=1
+                if cls =? uint8(2) or qp[0].aux =? 0 {
+                    let key=SiteWord(qp[0].sym)
+                    if key >? 0 {
+                        if key >=? hlen {
+                            effect_ix_heads.ptr[2].resize(key + 1);
+                            effect_ix_tails.ptr[2].resize(key + 1);
+                            hp=effect_ix_heads.ptr[2].ptr
+                            tp=effect_ix_tails.ptr[2].ptr
+                            hlen=effect_ix_heads.ptr[2].length
+                        }
+                        let tail=tp[key]
+                        if tail =? 0 {hp[key] = q}
+                        else {nxtp[tail] = q}
+                        nxtp[q] = 0
+                        tp[key] = q
                     }
                 }
             }
             qp+=1
             q+=1
         }
+        es_uses_nodes=nlen
+        effect_ix_nodes=nlen
+        effect_ix_locals=locals.length
+        return
+    }
+    let start_q:SiteWord=if es_writes_nodes >? 1 {es_writes_nodes} else {1}
+    if start_q <? nlen {
+        if effect_ix_writes.length =? 0 {effect_ix_writes.reserve((nlen >> 3) + 64)}
+        let wtab=es_write_p
+        let qp=nodes.ptr + start_q
+        let qend=nodes.ptr + nlen
+        let q:SiteWord=start_q
+        let wlen:SiteWord=effect_ix_writes.length
+        let wcap:SiteWord=cap(effect_ix_writes)
+        let wp=effect_ix_writes.ptr
+        loop qp <? qend {
+            if wtab[int64((qp as ptr<uint32>)[0])] not=? uint8(0) {
+                if wlen >=? wcap {
+                    __set_len(effect_ix_writes wlen)
+                    effect_ix_writes.push(q)
+                    wlen=effect_ix_writes.length
+                    wcap=cap(effect_ix_writes)
+                    wp=effect_ix_writes.ptr
+                } else {
+                    wp[wlen]=q
+                    wlen+=1
+                }
+            }
+            qp+=1
+            q+=1
+        }
         __set_len(effect_ix_writes wlen)
-        __set_len(effect_ix_uses ulen)
+        es_writes_nodes=nlen
     }
     effect_ix_nodes=nlen
     effect_ix_locals=locals.length
-    let candidates=if kind =? 2 {effect_ix_uses} else {effect_ix_writes}
-    if effect_ix_built.ptr[kind] =? candidates.length {return}
-    let limit=if kind =? 2 {SiteWord(fns.length) + 1} else {SiteWord(locals.length) + 1}
+    let clen:SiteWord=effect_ix_writes.length
+    if effect_ix_built.ptr[kind] =? clen {return}
+    let limit=SiteWord(locals.length) + 1
     if effect_ix_heads.ptr[kind].length <? limit {
         effect_ix_heads.ptr[kind].resize(limit);
         effect_ix_tails.ptr[kind].resize(limit);
@@ -134,17 +168,14 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
     let tp=effect_ix_tails.ptr[kind].ptr
     let nxtp=effect_ix_next.ptr[kind].ptr
     let hlen:SiteWord=effect_ix_heads.ptr[kind].length
-    let cp=candidates.ptr
-    let clen:SiteWord=candidates.length
+    let cp=effect_ix_writes.ptr
     let np=nodes.ptr
     loop i in [effect_ix_built.ptr[kind]..clen) {
         let q=cp[i]
         let key:SiteWord=0
         let nq=np + q
         let k=nq[0].kind
-        if kind =? 2 {
-            if (k =? 'call' and nq[0].aux =? 0 or k =? 'fnref') and nq[0].sym >? 0 {key=SiteWord(nq[0].sym)}
-        } else if k =? 'vardecl' {
+        if k =? 'vardecl' {
             if (SiteWord(nq[0].flags) & NF_GLOBAL) =? 0 and nq[0].sym >? 0 {key=SiteWord(nq[0].sym)}
         } else if k =? 'assign' {
             if kind =? 0 {

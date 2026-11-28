@@ -337,6 +337,8 @@ __backtrace_print = (fp0: int, pc: int, sp0: int, retpc: int, exe: u8[]):
         depth = if frames != 0: __backtrace_frame(exe, frames, at - text_addr) else: -1
         if depth == -2: break
         if depth >= 0:
+            if depth >= 0x20000000 and (depth & 0x1FFFFFFF) >= 16: fp = ((sp + (depth & 0x1FFFFFFF) - 16) as *int)[0]
+            depth &= 0x1FFFFFFF
             if sp == 0 or sp & 7 != 0 or depth > (1 << 23): break
             ret = ((sp + depth) as *int)[0]
             sp += depth + 8
@@ -353,7 +355,7 @@ __backtrace_print = (fp0: int, pc: int, sp0: int, retpc: int, exe: u8[]):
         n += 1
         # (frames of callers are above; another stack -- a thread's parent -- is not followed)
         if depth < 0:
-            if (next != 0 or frames == 0) and (next <= fp or next - fp > (1 << 23)): break
+            if (frames == 0 or __backtrace_frame(exe, frames, ret - 1 - text_addr) < 0) and (next != 0 or frames == 0) and (next <= fp or next - fp > (1 << 23)): break
             fp = next
         at = ret - 1
     if sym_off == 0 or lines_off == 0: return

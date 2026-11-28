@@ -453,22 +453,25 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let sk=sp[0].kind
     let ref=XEWord(sp[0].ref)
     if sk =? 'local' and c >=? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 {
-        let lp=xe_locals[0].ptr + ref
-        let fl=XEWord(lp[0].flags)
-        if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? cinst {
-            let t=XEWord(lp[0].type)
-            if xj_tk_special_p[int64(((xe_types[0].ptr + t) as ptr<uint32>)[0])] =? uint8(0) and not xl_exact_measure[0] {
-                let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
-                if nhdr not=? (uint64(0) as ptr<int64>) and nhdr[0] =? 1 {
-                    if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
-                    let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
-                    node[0].aux=int32<overflow='wrap'>(1)
-                    node[0].sym=int32<overflow='wrap'>(ref)
-                    node[0].type=int32<overflow='wrap'>(t)
-                    node[0].flags |= 128
-                    xl_last[0]=n
-                    if xe_temperature[0] or xe_values[0] {return xe_read(n t)}
-                    return t
+        let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+        if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
+            let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+            let fl=XEWord(lp[0].flags)
+            if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? cinst {
+                let t=XEWord(lp[0].type)
+                if xj_tk_special_p[int64(((xe_types[0].ptr + t) as ptr<uint32>)[0])] =? uint8(0) and not xl_exact_measure[0] {
+                    let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+                    if nhdr not=? (uint64(0) as ptr<int64>) and nhdr[0] =? 1 {
+                        if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                        let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
+                        node[0].aux=int32<overflow='wrap'>(1)
+                        node[0].sym=int32<overflow='wrap'>(ref)
+                        node[0].type=int32<overflow='wrap'>(t)
+                        node[0].flags |= 128
+                        xl_last[0]=n
+                        if xe_temperature[0] or xe_values[0] {return xe_read(n t)}
+                        return t
+                    }
                 }
             }
         }
@@ -481,6 +484,13 @@ xe_other=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let k=xe_nodes[0].ptr[n].kind
     let t:XEWord=0
     match k {
+        <'if_'> => {t=xf_if(n xl_expected(expected))}
+        <'index'> => {
+            live_body_indexes += 1
+            let it=xs_index(n expected)
+            if xe_watch[0].sibling_known not=? 0 {return expr_sibling(n it)}
+            return it
+        }
         <'float_lit' | 'bool_lit' | 'none_lit' | 'null_lit'> => {return xl_check_scalar(n expected)}
         <'dotname'> => {t=xv_check(n xl_expected(expected))}
         <'typeapply'> => {
@@ -615,13 +625,13 @@ xe_first=(b:XEWord):>XEWord=>$unsafe {
 # a secret, a quantity, text, an optional, a struct and every other pair to the host.
 xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let op=XEWord(node_op(xe_nodes[0].ptr[n].op_ext))
-    if op =? 85 {return check_dotted(n expected)}
+    if op =? 85 {return xl_finish(n check_dotted(n expected) expected)}
     if op =? 60 and (XEWord(xe_nodes[0].ptr[n].flags) & 536870912) not=? 0 {binary_juxt(n); }
-    if op =? 82 {return xe_xor(n expected)}
+    if op =? 82 {return xl_finish(n xe_xor(n expected) expected)}
     let a=XEWord(xe_nodes[0].ptr[n].a)
     let b=XEWord(xe_nodes[0].ptr[n].b)
     if op not=? 58 and op not=? 60 and xe_nodes[0].ptr[a].kind =? 'str_lit' {xe_char(n)}
-    if op =? 12 {return xe_in(n expected)}
+    if op =? 12 {return xl_finish(n xe_in(n expected) expected)}
     let is_cmp=op >=? 69 and op <=? 74
     let is_shift=op =? 67 or op =? 68
     let hint:XEWord=0
@@ -687,7 +697,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let tb0=XEWord(check_expr(b h))
         tb=if (XEWord(xe_types[0].ptr[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
     }
-    if xe_types[0].ptr[ta].kind =? 'secret' or xe_types[0].ptr[tb].kind =? 'secret' {return binary_secret(n a b)}
+    if xe_types[0].ptr[ta].kind =? 'secret' or xe_types[0].ptr[tb].kind =? 'secret' {return xl_finish(n binary_secret(n a b) expected)}
     # Static-width exact intermediates fused before scalar arithmetic is chosen.
     let mi=xe_math_int[0]
     if (ta =? mi or tb =? mi) and (XEWord(xe_nodes[0].ptr[a].type) =? mi or XEWord(xe_nodes[0].ptr[b].type) =? mi) and xe_dewy_at(xe_nodes[0].ptr[n].pos) {
@@ -713,10 +723,10 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         if (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
             let ak=xe_nodes[0].ptr[a].kind
             let bk2=xe_nodes[0].ptr[b].kind
-            if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {return xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp)}
+            if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {return xl_finish(n xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp) expected)}
         }
     }
-    binary_rest(n expected a b ta tb hint flags)
+    xl_finish(n binary_rest(n expected a b ta tb hint flags) expected)
 }
 # An integer type without an overflow policy (types.jo is_int, int_policy).
 xe_word=(t0:XEWord):>bool=>$unsafe {
@@ -978,6 +988,21 @@ xe_numeric_head=(n:XEWord):>bool=>$unsafe {
 # A function type that expresses several values (types.jo fn_type_pack).
 xe_fn_pack=(t:XEWord):>bool=>$unsafe {xe_types[0].ptr[t].kind =? 'fn_' and xe_types[0].ptr[t].sign}
 # Host records and Jo callers take machine words: the ABI of `(int, int) -> int`.
+check_expr_collected=(n:XEWord expected:XEWord):>int64=>$unsafe {
+    let contribution=collection_check(n expected)
+    if contribution >=? 0 {return contribution}
+    let nd2=xe_nodes[0].ptr + n
+    if nd2[0].type not=? 0 and (XEWord(nd2[0].flags) & 128) not=? 0 {return XEWord(nd2[0].type)}
+    match nd2[0].kind {
+        <'ident'> => {return xe_ident(n expected)}
+        <'int_lit'> => {return xl_check_int(n expected)}
+        <'binary'> => {return xe_binary(n expected)}
+        <'call'> => {return check_call_expr(n expected)}
+        <'field'> => {return xs_field(n expected)}
+        <'str_lit'> => {return xl_check_str(n expected)}
+        _ => {return xe_other(n expected)}
+    }
+}
 check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
     let n=XEWord(n0)
     let expected=XEWord(expected0)
@@ -985,33 +1010,22 @@ check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
     let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
     let nd=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
     let fl=XEWord(nd[0].flags)
-    let k=nd[0].kind
     if (fl & 8320) not=? 0 {
-        if (fl & 8192) not=? 0 {
-            let contribution=collection_check(n expected)
-            if contribution >=? 0 {return contribution}
-            let nd2=xe_nodes[0].ptr + n
-            if nd2[0].type not=? 0 and (XEWord(nd2[0].flags) & 128) not=? 0 {return XEWord(nd2[0].type)}
-            k=nd2[0].kind
-        } else if nd[0].type not=? 0 {
-            return XEWord(nd[0].type)
+        if (fl & 8192) =? 0 {
+            let t=XEWord(nd[0].type)
+            if t not=? 0 {return t}
+        } else {
+            return check_expr_collected(n expected)
         }
     }
-    match k {
-        <'ident'> => xe_ident(n expected)
-        <'int_lit'> => xl_check_int(n expected)
-        <'binary'> => xl_finish(n xe_binary(n expected) expected)
-        <'call'> => check_call_expr(n expected)
-        <'field'> => xs_field(n expected)
-        <'if_'> => xl_finish(n xf_if(n xl_expected(expected)) expected)
-        <'index'> => {
-            live_body_indexes += 1
-            let it=xs_index(n expected)
-            if xe_watch[0].sibling_known not=? 0 {return expr_sibling(n it)}
-            it
-        }
-        <'str_lit'> => xl_check_str(n expected)
-        _ => xe_other(n expected)
+    match nd[0].kind {
+        <'ident'> => {return xe_ident(n expected)}
+        <'int_lit'> => {return xl_check_int(n expected)}
+        <'binary'> => {return xe_binary(n expected)}
+        <'call'> => {return check_call_expr(n expected)}
+        <'field'> => {return xs_field(n expected)}
+        <'str_lit'> => {return xl_check_str(n expected)}
+        _ => {return xe_other(n expected)}
     }
 }
 # Intrinsic calls: the node made an intrinsic, its arguments checked, its type. The

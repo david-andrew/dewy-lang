@@ -28,10 +28,44 @@ TypeUnionInput:type=[
 ]
 let uu_inputs:ptr<TypeUnionInput>=$unsafe (uint64(0) as ptr<TypeUnionInput>)
 let uu_instances:dict<array<int64> int64>=[]
+let uu_pair_cache:dict<int64 int64>=[]
 let uu_candidates:array<int64>=[]
 let uu_alias_names:dict<int64 int64>=[]
-type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_candidates=[]; uu_alias_names=[]; 0}
+type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_alias_names=[]; 0}
 uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
+    if ms0.length =? 2 {
+        let inp=uu_inputs[0]
+        let a=UWord(ms0.ptr[0])
+        if inp.types[0].ptr[a].kind =? 'var' and inp.types[0].ptr[a].ref not=? 0 {a=tu_prune(a)}
+        let b=UWord(ms0.ptr[1])
+        if inp.types[0].ptr[b].kind =? 'var' and inp.types[0].ptr[b].ref not=? 0 {b=tu_prune(b)}
+        let nev=inp.never[0]
+        if a not=? nev and b not=? nev {
+            let tp=inp.types[0].ptr
+            let stp=inp.structs[0].ptr
+            let ta=tp + a
+            let tb=tp + b
+            let ka=ta[0].kind
+            let kb=tb[0].kind
+            if ka =? 'none_lit' {
+                if kb not=? 'none_lit' and kb not=? 'opt' and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
+                    return inp.host[0].mk_opt(b)
+                }
+            } else if kb =? 'none_lit' {
+                if ka not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) {
+                    return inp.host[0].mk_opt(a)
+                }
+            } else if ka not=? 'opt' and kb not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
+                if a =? b {return a}
+                if ((UWord(ta[0].flags) | UWord(tb[0].flags)) & 1) =? 0 {
+                    let lo=if a <? b {a} else {b}
+                    let hi=if a <? b {b} else {a}
+                    let hit=uu_pair_cache.get((lo << 32) | hi)
+                    if hit isnt? none {return hit as int64}
+                }
+            }
+        }
+    }
     let ms:array<int64>=[]
     let has_none=false
     let flattened_none=false
@@ -115,7 +149,7 @@ uu_union_inst=(ms:array<int64>):>UWord=>$unsafe {
     let stable=true
     let values=ms.ptr
     loop i in [UWord(0)..UWord(ms.length)) {
-        if (uu_inputs[0].types[0][values[i]].flags & 1) not=? 0 {stable=false}
+        if (uu_inputs[0].types[0].ptr[values[i]].flags & 1) not=? 0 {stable=false}
     }
     if stable {
         let cached=uu_instances.get(ms)
@@ -163,10 +197,14 @@ uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
     let flags:UWord=0
     if hv {flags=TF_HAS_VAR}
     uu_inputs[0].types[0].push(TypeInfo[kind='enum_'  st = int32(idx)  flags = int32(flags)])
-    uu_inputs[0].structs[0][idx].type = int32(uu_inputs[0].types[0].length - 1)
+    let res=uu_inputs[0].types[0].length - 1
+    uu_inputs[0].structs[0].ptr[idx].type = int32(res)
     uu_candidates.push(idx)
-    if stable {uu_instances[ms] = uu_inputs[0].types[0].length - 1}
-    uu_inputs[0].types[0].length - 1
+    if stable {
+        uu_instances[ms] = res
+        if ms.length =? 2 {uu_pair_cache[(UWord(ms.ptr[0]) << 32) | UWord(ms.ptr[1])] = res}
+    }
+    res
 }
 
 # Membership retains the original first structural match. No service can grow

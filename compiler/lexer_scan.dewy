@@ -618,8 +618,8 @@ lx_number_step=(i:LexScanWord cnt:LexScanWord):>LexScanWord=>$unsafe {
     lx_i
 }
 
-# Tight register-resident scan loop: 5 live locals (p, i, lim, sl, cls) fit in
-# the 5 callee-saved registers; cls pointer enables 1-instruction fused testb
+# Tight register-resident scan loop: 5 live locals (p, i, lim, sl, cls) plus c0
+# fit in the 6 callee-saved registers; cls pointer enables 1-instruction fused testb
 # in the inner ident loop; no short-lived locals cross any call.
 lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void=>$unsafe {
     let i:LexScanWord=i0
@@ -706,13 +706,12 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
             sl=sl + 4
             continue
         }
-        let c=p[i]
-        let om=LX_OP_MODE[c]
+        let om=LX_OP_MODE[c0]
         if om not=? 0 {
             if om =? 6 {
-                let k:LexScanUWord=LexScanUWord(LX_TOK1[c])
+                let k:LexScanUWord=LexScanUWord(LX_TOK1[c0])
                 let n:LexScanWord=1
-                if p[i + 1] =? 61 {k=LexScanUWord(LX_TOK_EQ[c]); n=2}
+                if p[i + 1] =? 61 {k=LexScanUWord(LX_TOK_EQ[c0]); n=2}
                 sl[0]=k
                 sl[1]=LexScanUWord(lx_at + i)
                 sl[2]=LexScanUWord(i) | (LexScanUWord(n) << 32)
@@ -722,7 +721,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 continue
             }
             if om =? 1 {
-                sl[0]=LexScanUWord(LX_TOK1[c])
+                sl[0]=LexScanUWord(LX_TOK1[c0])
                 sl[1]=LexScanUWord(lx_at + i)
                 let sl32=sl as ptr<int32>
                 sl32[4]=int32<overflow='wrap'>(i)
@@ -745,7 +744,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
             }
             if om =? 2 {
                 let tk:LexScanWord=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
-                sl[0]=LexScanUWord(LX_TOK1[c])
+                sl[0]=LexScanUWord(LX_TOK1[c0])
                 sl[1]=LexScanUWord(lx_at + i)
                 let sl32=sl as ptr<int32>
                 sl32[4]=int32<overflow='wrap'>(i)
@@ -764,12 +763,10 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            let c1=p[i]
-            let om1=LX_OP_MODE[c1]
-            if om1 =? 3 {
+            if om =? 3 {
                 let cn=lx_ctx_n
                 if cn <=? 1 or (lx_ctx_p[cn - 1] & 1) not=? 0 {
-                    lx_close_bracket_slow(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5) c1)
+                    lx_close_bracket_slow(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5) c0)
                     sl=(lx_slots + lx_count) as ptr<uint64>
                     cn=lx_ctx_n
                 }
@@ -787,7 +784,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om1 =? 4 {
+            if om =? 4 {
                 if lx_ctx_n >? 1 and (lx_ctx_p[lx_ctx_n - 1] & 1) not=? 0 {
                     lx_comma_block_slow(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
                     sl=(lx_slots + lx_count) as ptr<uint64>
@@ -802,7 +799,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om1 =? 5 {
+            if om =? 5 {
                 sl[0]=42
                 sl[1]=LexScanUWord(lx_at + i)
                 let sl32=sl as ptr<int32>
@@ -817,12 +814,11 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 continue
             }
             lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
-            i=lx_op_multi(p i om1 c1 lx_at)
+            i=lx_op_multi(p i om c0 lx_at)
             sl=(lx_slots + lx_count) as ptr<uint64>
             continue
         }
-        let c2=p[i]
-        if c2 =? 10 {
+        if c0 =? 10 {
             let base=lx_slots as ptr<uint64>
             if lx_ctx_n =? 1 and (not lx_lazy or (sl as LexScanUWord) =? (base as LexScanUWord) or ((sl - 4) as ptr<uint32>)[0] not=? 42) {
                 let q:LexScanWord=i + 1
@@ -855,12 +851,11 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
             sl=(lx_slots + lx_count) as ptr<uint64>
             continue
         }
-        let c3=p[i]
-        if c3 >=? 48 and c3 <=? 57 {
+        if c0 >=? 48 and c0 <=? 57 {
             let s:LexScanWord=i
             let d1=p[i + 1]
-            if not (c3 =? 48 and (d1 =? 120 or d1 =? 88 or d1 =? 98 or d1 =? 66 or d1 =? 111 or d1 =? 79)) {
-                let v:LexScanUWord=LexScanUWord(c3 - 48)
+            if not (c0 =? 48 and (d1 =? 120 or d1 =? 88 or d1 =? 98 or d1 =? 66 or d1 =? 111 or d1 =? 79)) {
+                let v:LexScanUWord=LexScanUWord(c0 - 48)
                 let q:LexScanWord=i + 1
                 loop true {
                     let dc=p[q]
@@ -886,7 +881,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
         }
         let cnt_tail:LexScanWord=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
         lx_count=cnt_tail
-        i=lx_tail_char(p i lim cnt_tail p[i])
+        i=lx_tail_char(p i lim cnt_tail c0)
         sl=(lx_slots + lx_count) as ptr<uint64>
     }
     lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
@@ -914,15 +909,16 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     lx_count=0
     lx_cap=ncap
     lx_cap_guard=ncap - 2
-    lx_indents.clear()
-    lx_indents.push(0)
-    lx_decl_lines.clear()
+    if cap(lx_indents) <? 16 {lx_indents.reserve(16)}
+    __set_len(lx_indents 1)
+    lx_indents.ptr[0]=0
+    if lx_decl_lines.length not=? 0 {__set_len(lx_decl_lines 0)}
     lx_line_tok0=0
     lx_tab_indent=false
     lx_space_indent=false
-    lx_ctx.clear()
     if cap(lx_ctx) <? 64 {lx_ctx.reserve(64)}
-    lx_ctx.push((1 << 1) | 1)
+    __set_len(lx_ctx 1)
+    lx_ctx.ptr[0]=3
     if lx_op_mode =? (uint64(0) as ptr<uint8>) {
         if kw_tok.length =? 0 {init_keywords()}
         if lx_cls =? (uint64(0) as ptr<uint8>) {lx_init_classes()}
@@ -963,7 +959,7 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
         lx_slots=lx_toks.ptr
     }
     mem_set((lx_slots + lx_count) as ptr<uint8> 0 LX_SPARE * size_of<Token>)
-    lx_toks.truncate(lx_count)
+    __set_len(lx_toks lx_count)
     lx_slots=uint64(0) as ptr<Token>
     let out=lx_toks
     lx_toks=[]

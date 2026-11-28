@@ -202,14 +202,21 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
     let nodes_p=xz_nodes[0].ptr
     let lists_p=xz_lists[0].ptr
     let types_p=xz_types[0].ptr
-    st[0]=int64(root)
-    let sp:XZWord=1
-    loop sp >? 0 {
-        sp=sp - 1
-        let n=XZWord(st[sp])
-        if Proofs =? 1 and n >=? FI_OPEN {fi_event(n); continue}
+    let sp:XZWord=0
+    let n=root
+    loop true {
+        if Proofs =? 1 and n >=? FI_OPEN {
+            fi_event(n)
+            if sp =? 0 {break}
+            sp=sp - 1
+            n=XZWord(st[sp])
+            continue
+        }
         if n <? 0 {
             if collect {xz_sites[0].push(int64(n))}
+            if sp =? 0 {break}
+            sp=sp - 1
+            n=XZWord(st[sp])
             continue
         }
         let node=nodes_p + n
@@ -223,7 +230,12 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             node[0].type=int32<overflow='wrap'>(zonked)
         }
         let kf=kf_p[int64((node as ptr<uint32>)[0])]
-        if kf =? uint8(1) {continue}
+        if kf =? uint8(1) {
+            if sp =? 0 {break}
+            sp=sp - 1
+            n=XZWord(st[sp])
+            continue
+        }
         let k=node[0].kind
         if kf not=? uint8(0) {
             if kf & uint8(4) not=? uint8(0) {
@@ -234,6 +246,9 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                     } else if aux =? 2 {
                         if not zonk_prelude(XZWord(xz_globals[0].ptr[XZWord(node[0].sym)].mod)) {xz_user_globals[0]=xz_user_globals[0] + 1}
                     }
+                    if sp =? 0 {break}
+                    sp=sp - 1
+                    n=XZWord(st[sp])
                     continue
                 }
                 if k =? 'index' or (k =? 'call' and node[0].aux =? 0 and node[0].nlist =? 3 and xz_swap_call(node[0].aux node[0].nlist node[0].sym)) {xz_indexes[0]=xz_indexes[0] + 1}
@@ -257,12 +272,20 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                     nodes_p=xz_nodes[0].ptr
                     lists_p=xz_lists[0].ptr
                     types_p=xz_types[0].ptr
+                    if sp =? 0 {break}
+                    sp=sp - 1
+                    n=XZWord(st[sp])
                     continue
                 }
             }
         }
         if kf & uint8(4) not=? uint8(0) {
-            if k =? 'lambda' or k =? 'lazy_' {continue}
+            if k =? 'lambda' or k =? 'lazy_' {
+                if sp =? 0 {break}
+                sp=sp - 1
+                n=XZWord(st[sp])
+                continue
+            }
             if k =? 'for_' or k =? 'while_' {
                 if sp + 1 >? cap {
                     cap=(sp + 1) * 2
@@ -276,15 +299,17 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
         # Every child, so the first pops first: the lists (second, then first), then d,
         # c, b and a, as a recursive walk visits them.
         let n1=XZWord(node[0].nlist)
-        let n2=XZWord(node_nlist2(node[0].op_ext))
-        let slots:XZWord=if Proofs =? 1 {7} else {4}
+        let ext=node[0].op_ext
+        let has_ext=(ext >> 8) not=? 0
+        let n2:XZWord=if has_ext {XZWord(node_nlist2(ext))} else {0}
+        let slots:XZWord=if Proofs =? 1 {6} else {3}
         if sp + n1 + n2 + slots >? cap {
             cap=(sp + n1 + n2 + slots) * 2
             xz_stack.resize(cap)
             st=xz_stack.ptr
         }
         if n2 >? 0 {
-            let l2=XZWord(node_list2(node[0].op_ext))
+            let l2=XZWord(node_list2(ext))
             let i=n2 - 1
             loop i >=? 0 {
                 let x=lists_p[l2 + i]
@@ -308,9 +333,12 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             }
         }
         if k not=? 'for_' {
-            if k not=? 'partial' and node_d(node[0].op_ext) not=? 0 {
-                st[sp]=int64(node_d(node[0].op_ext))
-                sp=sp + 1
+            if has_ext and k not=? 'partial' {
+                let nd=node_d(ext)
+                if nd not=? 0 {
+                    st[sp]=int64(nd)
+                    sp=sp + 1
+                }
             }
             if node[0].c not=? 0 {
                 st[sp]=int64(node[0].c)
@@ -327,10 +355,14 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             st[sp]=int64(node[0].b)
             sp=sp + 1
         }
-        if node[0].a not=? 0 {
-            st[sp]=int64(node[0].a)
-            sp=sp + 1
+        let ca=XZWord(node[0].a)
+        if ca not=? 0 {
+            n=ca
+            continue
         }
+        if sp =? 0 {break}
+        sp=sp - 1
+        n=XZWord(st[sp])
     }
 }
 xz_tree=(root:XZWord):>void=>{xz_walk<0>(root)}

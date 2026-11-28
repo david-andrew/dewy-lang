@@ -15,6 +15,7 @@ const R8 = 8
 const R9 = 9
 const R10 = 10
 const R11 = 11
+const FRAME = 98
 const RIPREL = 99
 const XMM = 16
 const VX = 4
@@ -51,7 +52,7 @@ indexed_base=(base:XWord disp:XWord imm:XWord):>[int64 int64]=>$unsafe {
 }
 rex=(w:bool r:XWord x:XWord bb0:XWord force:bool):>void=>$unsafe {
     let bb=bb0
-    if bb =? RIPREL {
+    if bb =? RIPREL or bb =? FRAME {
         bb = 0
     }
     let v:XWord=0x40
@@ -76,9 +77,12 @@ let rsp_extra:XWord=0
 mem=(reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     let base=base0
     let disp=disp0
-    if rsp_frame and base =? RBP {
-        base = RSP
-        disp += frame_size + rsp_extra
+    if base =? FRAME {
+        if rsp_frame {
+            base = RSP
+            disp += frame_size + rsp_extra
+        }
+        else {base = RBP}
     }
     let r=reg & 7
     if cur_index >=? 0 {
@@ -145,9 +149,12 @@ modrr=(reg:XWord rm:XWord):>void=>$unsafe {
 op_rm=(opc:XWord w:bool reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     let base=base0
     let disp=disp0
-    if rsp_frame and base =? RBP {
-        base = RSP
-        disp += frame_size + rsp_extra
+    if base =? FRAME {
+        if rsp_frame {
+            base = RSP
+            disp += frame_size + rsp_extra
+        }
+        else {base = RBP}
     }
     let r=reg & 7
     let pfx_base:XWord=0x40 | (if w {8} else {0}) | ((reg >> 1) & 4)
@@ -297,7 +304,7 @@ op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base=base0
     let disp=disp0
-    if base =? RBP {
+    if base =? FRAME {
         if not rsp_frame and not x_pad_track {
             let base_w:uint32=x_rbp8_base_p[reg] | (uint32<overflow='wrap'>(opc) << uint32(8))
             let dw=p as ptr<uint32>
@@ -316,45 +323,44 @@ op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
             base = RSP
             disp += frame_size + rsp_extra
         }
+        else {base = RBP}
     }
-    let prefix:XWord=0x48 | ((reg >> 1) & 4) | ((base >> 3) & 1)
-    let bs=base & 7
-    let rm=((reg & 7) << 3) | bs
+    let hdr:XWord=(0x48 | ((reg >> 1) & 4) | ((base >> 3) & 1)) | (opc << 8) | ((((reg & 7) << 3) | (base & 7)) << 16)
+    let bs_sh=hdr & 0x70000
     let end_:XWord=old
-    if disp =? 0 and bs not=? 5 {
-        if bs not=? 4 {
-            let w=p as ptr<uint16>
-            w[0]=uint16<overflow='wrap'>(prefix | (opc << 8))
-            p[2]=uint8<overflow='wrap'>(rm)
+    if disp =? 0 and bs_sh not=? 0x50000 {
+        if bs_sh not=? 0x40000 {
+            let dw=p as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(hdr)
             end_=old + 3
         } else {
             let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(prefix | (opc << 8) | (rm << 16) | 0x24000000)
+            dw[0]=uint32<overflow='wrap'>(hdr | 0x24000000)
             end_=old + 4
         }
     } else if disp >=? -128 and disp <=? 127 {
-        if bs not=? 4 {
+        if bs_sh not=? 0x40000 {
             let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(prefix | (opc << 8) | ((0x40 | rm) << 16) | ((disp & 255) << 24))
+            dw[0]=uint32<overflow='wrap'>(hdr | 0x00400000 | ((disp & 255) << 24))
             end_=old + 4
         } else {
             let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(prefix | (opc << 8) | ((0x40 | rm) << 16) | 0x24000000)
+            dw[0]=uint32<overflow='wrap'>(hdr | 0x24400000)
             p[4]=uint8<overflow='wrap'>(disp)
             end_=old + 5
         }
     } else {
-        let w=p as ptr<uint16>
-        w[0]=uint16<overflow='wrap'>(prefix | (opc << 8))
-        p[2]=uint8<overflow='wrap'>(0x80 | rm)
-        if bs not=? 4 {
-            let dw=(p + 3) as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(disp)
+        if bs_sh not=? 0x40000 {
+            let dw=p as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(hdr | 0x00800000)
+            let dw2=(p + 3) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(disp)
             end_=old + 7
         } else {
-            p[3]=0x24
-            let dw=(p + 4) as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(disp)
+            let dw=p as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(hdr | 0x24800000)
+            let dw2=(p + 4) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(disp)
             end_=old + 8
         }
     }
@@ -494,9 +500,12 @@ sse_rm=(prefix:XWord opc:XWord x:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     }
     let base=base0
     let disp=disp0
-    if rsp_frame and base =? RBP {
-        base = RSP
-        disp += frame_size + rsp_extra
+    if base =? FRAME {
+        if rsp_frame {
+            base = RSP
+            disp += frame_size + rsp_extra
+        }
+        else {base = RBP}
     }
     let q=(header as ptr<uint8>) + 24 + header[1]
     if prefix not=? 0 {q[0]=uint8<overflow='wrap'>(prefix); q=q + 1}
@@ -552,7 +561,7 @@ is_vreg_vec=(ty:XWord):>bool=>$unsafe {
 }
 vex=(reg:XWord vvvv:XWord rm:XWord map:XWord pp:XWord w:XWord l:XWord):>void=>$unsafe {
     let rb=rm
-    if rb =? RIPREL {
+    if rb =? RIPREL or rb =? FRAME {
         rb = 0
     }
     let x:XWord=0

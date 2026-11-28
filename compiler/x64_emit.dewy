@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ir_types.dewy" import (Ins IrFn Op)
 from p"backend_analysis.dewy" import (INLINE_COPY LOC_CONST LOC_FCONST LOC_GLOBAL LOC_NONE LOC_SLOT LOC_SPILL backend_call_like call_pos call_w v_live vcval vgkind vgoff vloc vslot vsoff x_has_any_call x_has_narrow32 x_has_overflow_pair x_has_slot)
-from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RCX RDI RDX RIPREL RSI RSP VX VY XMM XWord b b16 b24 b32 cur_index frame_size indexed_base is_vreg_vec jcc32 jmp32 jmp_back lea load_sized mem modrr mov_imm mov_mr mov_rm mov_rr nop_pad op_rm op_rr patch32 patch_branch patch_here patch_rel_here rel_fixup_lea rex rip_kind rsp_extra rsp_frame setcc setcc_reg sse_rm sse_rr store_sized use_index vec_esize vex vmov_mr vmov_rm vmov_rr x_abs_at1 x_abs_at2 x_abs_d1 x_abs_d2 x_absorb_recent x_bytes x_code x_data_fix x_encode_begin x_encode_end x_grow x_hdr x_pad0 x_pad1 x_pad2 x_pad_record x_pad_track x_padding_cmov x_padding_floor)
+from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P FRAME R10 R11 R8 R9 RAX RBP RCX RDI RDX RIPREL RSI RSP VX VY XMM XWord b b16 b24 b32 cur_index frame_size indexed_base is_vreg_vec jcc32 jmp32 jmp_back lea load_sized mem modrr mov_imm mov_mr mov_rm mov_rr nop_pad op_rm op_rr patch32 patch_branch patch_here patch_rel_here rel_fixup_lea rex rip_kind rsp_extra rsp_frame setcc setcc_reg sse_rm sse_rr store_sized use_index vec_esize vex vmov_mr vmov_rm vmov_rr x_abs_at1 x_abs_at2 x_abs_d1 x_abs_d2 x_absorb_recent x_bytes x_code x_data_fix x_encode_begin x_encode_end x_grow x_hdr x_pad0 x_pad1 x_pad2 x_pad_record x_pad_track x_padding_cmov x_padding_floor)
 from p"x64_allocate.dewy" import (callee_off live_start ra_on ra_saved_mask save_list slot_off vspill)
 
 # Whole-function x64 instruction selection, call preservation and source rows.
@@ -101,7 +101,11 @@ rsp_row=(depth:XWord):>void=>$unsafe {
 }
 rsp_adjust=(delta:XWord):>void=>$unsafe {
     rsp_extra += delta
-    if rsp_frame {rsp_row((if x_no_frame {0} else {frame_size + 8}) + rsp_extra)}
+    if rsp_frame {
+        let d=(if x_no_frame {0} else {frame_size + 8}) + rsp_extra
+        if (ra_saved_mask & (XWord(1) << 5)) not=? 0 {d |= 0x20000000}
+        rsp_row(d)
+    }
 }
 vec_opc=(op:XWord k:XWord):>XWord=>$unsafe {
     if k <? 2 {
@@ -190,13 +194,13 @@ ld=(r:XWord v:XWord):>void=>$unsafe {
     if l >=? 0 {
         if l not=? r {mov_rr(r  l)}
     }
-    else if l =? LOC_SPILL {mov_rm(r  RBP  xe_spill[v])}
+    else if l =? LOC_SPILL {mov_rm(r  FRAME  xe_spill[v])}
     else if l =? LOC_CONST or l =? LOC_FCONST {
         let cv=vcval[v]
         if cv =? 0 and fused_cc <? 0 and not x_flags_live {op_rr(0x31  false  r  r)}
         else {mov_imm(r  cv)}
     }
-    else if l =? LOC_SLOT {lea(r  RBP  slot_disp(v))}
+    else if l =? LOC_SLOT {lea(r  FRAME  slot_disp(v))}
     else if l =? LOC_GLOBAL {rel_fixup_lea(r  vgkind[v]  vgoff[v])}
     else if fused_cc <? 0 and not x_flags_live {op_rr(0x31  false  r  r)}
     else {mov_imm(r  0)}
@@ -216,7 +220,7 @@ st=(v:XWord r:XWord):>void=>$unsafe {
     if l >=? 0 {
         if l not=? r {mov_rr(l  r)}
     }
-    else if l =? LOC_SPILL {mov_mr(RBP  xe_spill[v]  r)}
+    else if l =? LOC_SPILL {mov_mr(FRAME  xe_spill[v]  r)}
 }
 
 # destination register for v (its own register, or scratch)
@@ -243,10 +247,10 @@ xzero=(x:XWord):>void=>$unsafe {
 lds=(x:XWord v:XWord ty:XWord):>void=>$unsafe {
     let l=vloc[v]
     if l >=? XMM {movsd_rr(x  l - XMM  ty)}
-    else if l =? LOC_SPILL and is_vreg_vec(ty) {vmov_rm(x  RBP  xe_spill[v]  ty)}
+    else if l =? LOC_SPILL and is_vreg_vec(ty) {vmov_rm(x  FRAME  xe_spill[v]  ty)}
     else if l =? LOC_SPILL {
-        if ty =? VS {sse_rm(0xF3  0x10  x  RBP  xe_spill[v])}
-        else {sse_rm(0xF2  0x10  x  RBP  xe_spill[v])}
+        if ty =? VS {sse_rm(0xF3  0x10  x  FRAME  xe_spill[v])}
+        else {sse_rm(0xF2  0x10  x  FRAME  xe_spill[v])}
     }
     else if l =? LOC_FCONST {
         if vcval[v] =? 0 {xzero(x)}
@@ -266,10 +270,10 @@ lds=(x:XWord v:XWord ty:XWord):>void=>$unsafe {
 sts=(v:XWord x:XWord ty:XWord):>void=>$unsafe {
     let l=vloc[v]
     if l >=? XMM {movsd_rr(l - XMM  x  ty)}
-    else if l =? LOC_SPILL and is_vreg_vec(ty) {vmov_mr(RBP  xe_spill[v]  x  ty)}
+    else if l =? LOC_SPILL and is_vreg_vec(ty) {vmov_mr(FRAME  xe_spill[v]  x  ty)}
     else if l =? LOC_SPILL {
-        if ty =? VS {sse_rm(0xF3  0x11  x  RBP  xe_spill[v])}
-        else {sse_rm(0xF2  0x11  x  RBP  xe_spill[v])}
+        if ty =? VS {sse_rm(0xF3  0x11  x  FRAME  xe_spill[v])}
+        else {sse_rm(0xF2  0x11  x  FRAME  xe_spill[v])}
     }
 }
 xreg_of=(v:XWord scratch:XWord ty:XWord):>XWord=>$unsafe {
@@ -319,7 +323,7 @@ alu_v=(opc_rr:XWord ext:XWord r:XWord v:XWord):>void=>$unsafe {
         }
         if x_pad_track {x_pad_record(st XWord(x_code[0].length))}
     }
-    else if l =? LOC_SPILL {op_rm(opc_rr + 2  true  r  RBP  xe_spill[v])}
+    else if l =? LOC_SPILL {op_rm(opc_rr + 2  true  r  FRAME  xe_spill[v])}
     else {
         ld(RCX  v)
         op_rr(opc_rr  true  RCX  r)
@@ -328,7 +332,7 @@ alu_v=(opc_rr:XWord ext:XWord r:XWord v:XWord):>void=>$unsafe {
 
 # memory base for an address vreg: returns (base register, displacement)
 addr_of=(v:XWord scratch:XWord):>[int64 int64]=>$unsafe {
-    if vloc[v] =? LOC_SLOT {return [RBP  slot_disp(v)]}
+    if vloc[v] =? LOC_SLOT {return [FRAME  slot_disp(v)]}
     if vloc[v] =? LOC_GLOBAL {
         rip_kind=vgkind[v]
         return [RIPREL  vgoff[v]]
@@ -338,7 +342,7 @@ addr_of=(v:XWord scratch:XWord):>[int64 int64]=>$unsafe {
 
 # like addr_of, but never rip-relative (for instructions with two memory operands)
 addr_reg=(v:XWord scratch:XWord):>[int64 int64]=>$unsafe {
-    if vloc[v] =? LOC_SLOT {return [RBP  slot_disp(v)]}
+    if vloc[v] =? LOC_SLOT {return [FRAME  slot_disp(v)]}
     [reg_of(v  scratch)  0]
 }
 
@@ -583,7 +587,7 @@ emit_prologue=():>void=>$unsafe {
         xe_uw_data[0].push(nsave)
         loop r in [0..16) {
             if xe_saved[r] not=? 0 {
-                mov_mr(RBP  xe_saved[r]  r)
+                mov_mr(FRAME  xe_saved[r]  r)
                 xe_uw_data[0].push(XWord(x_code[0].length) - start)
                 xe_uw_data[0].push(r)
                 xe_uw_data[0].push(xe_saved[r] + 16 * uw_fo)
@@ -607,11 +611,15 @@ emit_prologue=():>void=>$unsafe {
             if rsp_frame {rsp_row(frame_size + 8)}
         }
         if sm not=? 0 {
-            if sm & (XWord(1) << 3) not=? 0 {mov_mr(RBP  xe_saved[3]  3)}
-            if sm & (XWord(1) << 12) not=? 0 {mov_mr(RBP  xe_saved[12]  12)}
-            if sm & (XWord(1) << 13) not=? 0 {mov_mr(RBP  xe_saved[13]  13)}
-            if sm & (XWord(1) << 14) not=? 0 {mov_mr(RBP  xe_saved[14]  14)}
-            if sm & (XWord(1) << 15) not=? 0 {mov_mr(RBP  xe_saved[15]  15)}
+            if sm & (XWord(1) << 5) not=? 0 {
+                mov_mr(FRAME  xe_saved[5]  5)
+                if rsp_frame {rsp_row((frame_size + 8) | 0x20000000)}
+            }
+            if sm & (XWord(1) << 3) not=? 0 {mov_mr(FRAME  xe_saved[3]  3)}
+            if sm & (XWord(1) << 12) not=? 0 {mov_mr(FRAME  xe_saved[12]  12)}
+            if sm & (XWord(1) << 13) not=? 0 {mov_mr(FRAME  xe_saved[13]  13)}
+            if sm & (XWord(1) << 14) not=? 0 {mov_mr(FRAME  xe_saved[14]  14)}
+            if sm & (XWord(1) << 15) not=? 0 {mov_mr(FRAME  xe_saved[15]  15)}
         }
     }
     # Spill incoming registers before moving any; capture register sources in
@@ -635,10 +643,10 @@ emit_prologue=():>void=>$unsafe {
         if loc =? LOC_NONE {continue}
         if loc =? LOC_SPILL {
             if is_xmm(src) {
-                if ty =? VS {sse_rm(0xF3  0x11  src - XMM  RBP  xe_spill[p])}
-                else {sse_rm(0xF2  0x11  src - XMM  RBP  xe_spill[p])}
+                if ty =? VS {sse_rm(0xF3  0x11  src - XMM  FRAME  xe_spill[p])}
+                else {sse_rm(0xF2  0x11  src - XMM  FRAME  xe_spill[p])}
             }
-            else {mov_mr(RBP  xe_spill[p]  src)}
+            else {mov_mr(FRAME  xe_spill[p]  src)}
         }
         else {pmove_src(loc  p  src)}
     }
@@ -661,11 +669,11 @@ emit_prologue=():>void=>$unsafe {
         stack_k += 1
         if vloc[p] =? LOC_NONE {continue}
         if ty =? VI {
-            mov_rm(RAX  RBP  off)
+            mov_rm(RAX  FRAME  off)
             st(p  RAX)
         }
         else {
-            sse_rm(0xF2  0x10  0  RBP  off)
+            sse_rm(0xF2  0x10  0  FRAME  off)
             sts(p  0  ty)
         }
     }
@@ -673,11 +681,15 @@ emit_prologue=():>void=>$unsafe {
 emit_epilogue=():>void=>$unsafe {
     let sm=ra_saved_mask
     if sm not=? 0 {
-        if sm & (XWord(1) << 3) not=? 0 {mov_rm(3  RBP  xe_saved[3])}
-        if sm & (XWord(1) << 12) not=? 0 {mov_rm(12  RBP  xe_saved[12])}
-        if sm & (XWord(1) << 13) not=? 0 {mov_rm(13  RBP  xe_saved[13])}
-        if sm & (XWord(1) << 14) not=? 0 {mov_rm(14  RBP  xe_saved[14])}
-        if sm & (XWord(1) << 15) not=? 0 {mov_rm(15  RBP  xe_saved[15])}
+        if sm & (XWord(1) << 3) not=? 0 {mov_rm(3  FRAME  xe_saved[3])}
+        if sm & (XWord(1) << 12) not=? 0 {mov_rm(12  FRAME  xe_saved[12])}
+        if sm & (XWord(1) << 13) not=? 0 {mov_rm(13  FRAME  xe_saved[13])}
+        if sm & (XWord(1) << 14) not=? 0 {mov_rm(14  FRAME  xe_saved[14])}
+        if sm & (XWord(1) << 15) not=? 0 {mov_rm(15  FRAME  xe_saved[15])}
+        if sm & (XWord(1) << 5) not=? 0 {
+            mov_rm(5  FRAME  xe_saved[5])
+            if rsp_frame {rsp_row(frame_size + 8)}
+        }
     }
     if rsp_frame {
         if x_no_frame {
@@ -698,7 +710,7 @@ emit_epilogue=():>void=>$unsafe {
         rsp_row(0)
         b(0xC3)
         # Later blocks still enter with the function's frame allocated.
-        rsp_row(frame_size + 8)
+        rsp_row((frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {0x20000000} else {0}))
         return
     }
     # Empty frames leave rsp at rbp. Keep Windows' canonical unwind form.
@@ -798,7 +810,7 @@ emit_call_args=(start:XWord n:XWord extra:XWord extra_dst:XWord):>void=>$unsafe 
                 }
                 else if lv =? LOC_SPILL {
                     b(0xFF)
-                    mem(6  RBP  xe_spill[v])
+                    mem(6  FRAME  xe_spill[v])
                 }
                 else if lv =? LOC_CONST and fits32(vcval[v]) {
                     let cv=vcval[v]
@@ -1052,15 +1064,15 @@ int_bin=(opc_rr:XWord ext:XWord pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             if lb =? LOC_CONST and fits32(vcval[bb]) {
                 let cv=vcval[bb]
                 let short_c=cv >=? -128 and cv <=? 127
-                rex(true  0  0  RBP  false)
+                rex(true  0  0  FRAME  false)
                 b(if short_c {0x83} else {0x81})
-                mem(ext  RBP  xe_spill[d])
+                mem(ext  FRAME  xe_spill[d])
                 if short_c {b(cv)}
                 else {b32(cv)}
                 return
             }
             if lb >=? 0 and lb <? XMM {
-                op_rm(opc_rr  true  lb  RBP  xe_spill[d])
+                op_rm(opc_rr  true  lb  FRAME  xe_spill[d])
                 return
             }
         }
@@ -1181,7 +1193,7 @@ x_absorb_padding=(padding:XWord):>bool=>$unsafe {
     let at=XWord(x_code[0].length) - width
     if at <? x_padding_floor {return false}
     let p=x_code[0].ptr + at
-    if p[0] not=? uint8((0x48 | (r >> 3)) & 0xff) or p[1] not=? uint8((if narrow {0x83} else {0x81}) & 0xff) or p[2] not=? uint8((0xC0 | (ext << 3) | (r & 7)) & 0xff) {return false}
+    if p[0] not=? uint8((0x48 | (r >> 3)) & 0xff) or p[1] not=? uint8((if narrow {XWord(0x83)} else {XWord(0x81)}) & 0xff) or p[2] not=? uint8((0xC0 | (ext << 3) | (r & 7)) & 0xff) {return false}
     if narrow {
         if p[3] not=? uint8((value) & 0xff) {return false}
     }
@@ -1329,14 +1341,16 @@ cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
             if size =? 8 or r & 8 not=? 0 or(base not=? RIPREL and base & 8 not=? 0) or(ix >=? 0 and ix & 8 not=? 0) {span += 1}
             if base =? RIPREL {span += 4}
             else {
-                if ix >=? 0 or base & 7 =? 4 {span += 1}
-                if disp <? - 128 or disp >? 127 {span += 4}
-                else if disp not=? 0 or base & 7 =? 5 {span += 1}
+                let pbase:XWord=if base =? FRAME {if rsp_frame {RSP} else {RBP}} else {base}
+                let pdisp:XWord=disp + (if rsp_frame and base =? FRAME {frame_size + rsp_extra} else {XWord(0)})
+                if ix >=? 0 or pbase & 7 =? 4 {span += 1}
+                if pdisp <? - 128 or pdisp >? 127 {span += 4}
+                else if pdisp not=? 0 or pbase & 7 =? 5 {span += 1}
             }
             if immediate {
                 if size =? 2 {span += 1}
                 let value=vcval[other]
-                span += if size =? 1 or(value >=? - 128 and value <=? 127) {1} else {if size =? 2 {2} else {4}}
+                span += if size =? 1 or(value >=? - 128 and value <=? 127) {XWord(1)} else {if size =? 2 {XWord(2)} else {XWord(4)}}
             }
             cmp_branch_pad(span + 6)
         }
@@ -1346,13 +1360,13 @@ cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
             let short=value >=? - 128 and value <=? 127
             if size =? 2 {b(0x66)}
             rex(size =? 8  0  0  base  false)
-            b(if size =? 1 {0x80} else {if short {0x83} else {0x81}})
+            b(if size =? 1 {XWord(0x80)} else {if short {XWord(0x83)} else {XWord(0x81)}})
             mem(7  base  disp)
             if size =? 1 or short {b(value)}
             else if size =? 2 {b16(value)}
             else {b32(value)}
         }
-        else {op_rm((if left {0x39} else {0x3B})  true  r  base  disp)}
+        else {op_rm((if left {XWord(0x39)} else {XWord(0x3B)})  true  r  base  disp)}
         cur_index=-1
         return
     }
@@ -1378,13 +1392,13 @@ cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
             cmp_branch_pad(span + 6)
         }
         if immediate {
-            rex(true  0  0  RBP  false)
+            rex(true  0  0  FRAME  false)
             b(if short {0x83} else {0x81})
-            mem(7  RBP  xe_spill[a])
+            mem(7  FRAME  xe_spill[a])
             if short {b(vcval[bb])}
             else {b32(vcval[bb])}
         }
-        else {op_rm(0x39  true  other  RBP  xe_spill[a])}
+        else {op_rm(0x39  true  other  FRAME  xe_spill[a])}
         return
     }
     let ra=reg_of(a  RAX)
@@ -2148,9 +2162,9 @@ x_emit_iconst=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         return
     }
     if dl =? LOC_SPILL and fits32(ins[0].imm) {
-        rex(true  0  0  RBP  false)
+        rex(true  0  0  FRAME  false)
         b(0xC7)
-        mem(0  RBP  xe_spill[d])
+        mem(0  FRAME  xe_spill[d])
         b32(ins[0].imm)
     }
     else {
@@ -2172,9 +2186,9 @@ x_emit_mov=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             return
         }
         if dl =? LOC_SPILL and vloc[a] =? LOC_CONST and fits32(vcval[a]) {
-            rex(true  0  0  RBP  false)
+            rex(true  0  0  FRAME  false)
             b(0xC7)
-            mem(0  RBP  xe_spill[d])
+            mem(0  FRAME  xe_spill[d])
             b32(vcval[a])
         }
         else {
@@ -2193,7 +2207,7 @@ x_emit_slot=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     if vloc[d] not=? LOC_SLOT and vloc[d] not=? LOC_NONE {
         let r=dreg(d  RAX)
-        lea(r  RBP  xe_slots[XWord(ins[0].a)])
+        lea(r  FRAME  xe_slots[XWord(ins[0].a)])
         st(d  r)
     }
 }
@@ -2324,7 +2338,7 @@ x_emit_fconst=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     if vloc[d] =? LOC_NONE or vloc[d] =? LOC_FCONST {return}
     if vloc[d] >=? XMM {
-        let x=vloc[d] - XMM
+        let x:XWord=XWord(vloc[d]) - XMM
         if ins[0].imm =? 0 {xzero(x)}
         else {
             # float constants live in read-only data: one load, no integer register
@@ -2341,9 +2355,9 @@ x_emit_fconst=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
 # flags are identical to copying that source and multiplying in place.
 x_mul_immediate=(r:XWord a:XWord value:XWord):>void=>$unsafe {
     if vloc[a] =? LOC_SPILL {
-        rex(true  r  0  RBP  false)
+        rex(true  r  0  FRAME  false)
         b(0x69)
-        mem(r  RBP  xe_spill[a])
+        mem(r  FRAME  xe_spill[a])
     }
     else {
         let source=reg_of(a  RAX)
@@ -2437,7 +2451,7 @@ x_emit_narrow32=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
     else if op =? 'neg' or op =? 'not_' {
         rex(false  0  0  r  false)
         b(0xF7)
-        modrr((if op =? 'neg' {3} else {2})  r)
+        modrr((if op =? 'neg' {XWord(3)} else {XWord(2)})  r)
     }
     else if op =? 'mul' {
         if vloc[bb] =? LOC_CONST {
@@ -2460,14 +2474,14 @@ x_emit_narrow32=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
         let loc=vloc[bb]
         if loc >=? 0 and loc <? XMM {op_rr(opcode  false  loc  r)}
         else if loc =? LOC_CONST {
-            let value=vcval[bb] << 32 >> 32
+            let value:XWord=XWord(vcval[bb]) << 32 >> 32
             rex(false  0  0  r  false)
-            b(if value >=? - 128 and value <=? 127 {0x83} else {0x81})
+            b(if value >=? - 128 and value <=? 127 {XWord(0x83)} else {XWord(0x81)})
             modrr(ext  r)
             if value >=? - 128 and value <=? 127 {b(value)}
             else {b32(value)}
         }
-        else if loc =? LOC_SPILL {op_rm(opcode + 2  false  r  RBP  xe_spill[bb])}
+        else if loc =? LOC_SPILL {op_rm(opcode + 2  false  r  FRAME  xe_spill[bb])}
         else {
             ld(RCX  bb)
             op_rr(opcode  false  RCX  r)
@@ -2519,18 +2533,18 @@ x_emit_checked32=(ins:ptr<Ins>):>void=>$unsafe {
             let loc=vloc[bb]
             if loc >=? 0 and loc <? XMM {op_rr(opcode  false  loc  r)}
             else if loc =? LOC_CONST {
-                let value=vcval[bb] << 32 >> 32
+                let value:XWord=XWord(vcval[bb]) << 32 >> 32
                 rex(false  0  0  r  false)
-                b(if value >=? - 128 and value <=? 127 {0x83} else {0x81})
+                b(if value >=? - 128 and value <=? 127 {XWord(0x83)} else {XWord(0x81)})
                 modrr(ext  r)
                 if value >=? - 128 and value <=? 127 {b(value)}
                 else {b32(value)}
             }
-            else if loc =? LOC_SPILL {op_rm(opcode + 2  false  r  RBP  xe_spill[bb])}
+            else if loc =? LOC_SPILL {op_rm(opcode + 2  false  r  FRAME  xe_spill[bb])}
             else {op_rr(opcode  false  reg_of(bb  RCX)  r)}
         }
     }
-    x_int_fail.push(jcc32(if unsigned {2} else {0}))
+    x_int_fail.push(jcc32(if unsigned {XWord(2)} else {XWord(0)}))
     x_int_fail_fn=XWord(ins[0].imm)
     if not unsigned {rex(true  r  0  r  false)
     b(0x63)
@@ -2632,14 +2646,14 @@ x_test_ops=(a:XWord bb:XWord branch:bool):>void=>$unsafe {
         if branch and ra_on {
             let span:XWord=2
             if size =? 8 or r & 8 not=? 0 or base & 8 not=? 0 or (ix >=? 0 and ix & 8 not=? 0) {span += 1}
-            let pbase=if rsp_frame and base =? RBP {RSP} else {base}
-            let pdisp=disp + (if rsp_frame and base =? RBP {frame_size + rsp_extra} else {0})
+            let pbase:XWord=if base =? FRAME {if rsp_frame {RSP} else {RBP}} else {base}
+            let pdisp:XWord=disp + (if rsp_frame and base =? FRAME {frame_size + rsp_extra} else {XWord(0)})
             if ix >=? 0 or pbase & 7 =? 4 {span += 1}
             if pdisp <? - 128 or pdisp >? 127 {span += 4}
             else if pdisp not=? 0 or pbase & 7 =? 5 {span += 1}
             if immediate {
                 if size =? 2 {span += 1}
-                span += if size =? 1 {1} else if size =? 2 {2} else {4}
+                span += if size =? 1 {XWord(1)} else if size =? 2 {XWord(2)} else {XWord(4)}
             }
             cmp_branch_pad(span + 6)
         }
@@ -2648,7 +2662,7 @@ x_test_ops=(a:XWord bb:XWord branch:bool):>void=>$unsafe {
             let m=vcval[other]
             if size =? 2 {b(0x66)}
             rex(size =? 8  0  0  base  false)
-            b(if size =? 1 {0xF6} else {0xF7})
+            b(if size =? 1 {XWord(0xF6)} else {XWord(0xF7)})
             mem(0  base  disp)
             if size =? 1 {b(m)}
             else if size =? 2 {b16(m)}
@@ -2667,7 +2681,7 @@ x_test_ops=(a:XWord bb:XWord branch:bool):>void=>$unsafe {
     let immediate=vloc[right] =? LOC_CONST and fits32(vcval[right])
     let memory=vloc[left] =? LOC_SPILL
     let r:XWord=0
-    let base=RBP
+    let base=FRAME
     let disp:XWord=0
     if memory {disp=xe_spill[left]}
     else {base=reg_of(left  RAX)}
@@ -2838,9 +2852,9 @@ x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             let short_c=c >=? -128 and c <=? 127
             let opc:XWord=if short_c {0x6B} else {0x69}
             if vloc[a] =? LOC_SPILL {
-                rex(true  r  0  RBP  false)
+                rex(true  r  0  FRAME  false)
                 b(opc)
-                mem(r  RBP  xe_spill[a])
+                mem(r  FRAME  xe_spill[a])
             }
             else {
                 let src=reg_of(a  RAX)
@@ -2971,9 +2985,9 @@ x_emit_shl=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 let short_k=k <=? 6
                 let opc:XWord=if short_k {0x6B} else {0x69}
                 if la =? LOC_SPILL {
-                    rex(true  r  0  RBP  false)
+                    rex(true  r  0  FRAME  false)
                     b(opc)
-                    mem(r  RBP  xe_spill[a])
+                    mem(r  FRAME  xe_spill[a])
                 }
                 else {
                     rex(true  r  0  la  false)
@@ -3271,12 +3285,12 @@ x_emit_sext8=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let ret_dir=x_ret_direct(pos d)
     let r=if ret_dir {RAX} else {dreg(d  RAX)}
     if vloc[a] =? LOC_SPILL {
-        if op =? 'sext32' {op_rm(0x63  true  r  RBP  xe_spill[a])}
-        else if op =? 'zext32' {op_rm(0x8B  false  r  RBP  xe_spill[a])}
+        if op =? 'sext32' {op_rm(0x63  true  r  FRAME  xe_spill[a])}
+        else if op =? 'zext32' {op_rm(0x8B  false  r  FRAME  xe_spill[a])}
         else {
             let byte=op =? 'sext8' or op =? 'zext8'
             let signed=op =? 'sext8' or op =? 'sext16'
-            rex(true  r  0  RBP  false)
+            rex(true  r  0  FRAME  false)
             b(0x0F)
             if byte {
                 if signed {b(0xBE)}
@@ -3286,7 +3300,7 @@ x_emit_sext8=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 if signed {b(0xBF)}
                 else {b(0xB7)}
             }
-            mem(r  RBP  xe_spill[a])
+            mem(r  FRAME  xe_spill[a])
         }
         if ret_dir {ret_in_rax=pos + 1}
         else {st(d  r)}
@@ -3447,8 +3461,8 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                     let span:XWord=3
                     if size =? 2 {span += 1}
                     if size =? 8 or base & 8 not=? 0 or (ix >=? 0 and ix & 8 not=? 0) {span += 1}
-                    let pbase=if rsp_frame and base =? RBP {RSP} else {base}
-                    let pdisp=disp + (if rsp_frame and base =? RBP {frame_size + rsp_extra} else {0})
+                    let pbase:XWord=if base =? FRAME {if rsp_frame {RSP} else {RBP}} else {base}
+                    let pdisp:XWord=disp + (if rsp_frame and base =? FRAME {frame_size + rsp_extra} else {XWord(0)})
                     if ix >=? 0 or pbase & 7 =? 4 {span += 1}
                     if pdisp <? - 128 or pdisp >? 127 {span += 4}
                     else if pdisp not=? 0 or pbase & 7 =? 5 {span += 1}
@@ -3458,7 +3472,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 if ix >=? 0 {use_index(ix  (mode >> 8) & 3)}
                 if size =? 2 {b(0x66)}
                 rex(size =? 8  0  0  base  false)
-                b(if size =? 1 {0x80} else {0x83})
+                b(if size =? 1 {XWord(0x80)} else {XWord(0x83)})
                 mem(7  base  disp)
                 b(0)
                 if ix >=? 0 {cur_index=-1}
@@ -3505,7 +3519,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let base:XWord=0
     let disp:XWord=XWord(ins[0].imm)
     if al >=? 0 and al <? XMM {base=al}
-    else if al =? LOC_SLOT {base=RBP; disp += xe_slots[vslot[a]] + vsoff[a]}
+    else if al =? LOC_SLOT {base=FRAME; disp += xe_slots[vslot[a]] + vsoff[a]}
     else if al =? LOC_GLOBAL {rip_kind=vgkind[a]; base=RIPREL; disp += vgoff[a]}
     else {ld(RCX  a); base=RCX}
     let ix:XWord=-1
@@ -3545,7 +3559,7 @@ x_emit_store=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let base:XWord=0
     let disp:XWord=XWord(ins[0].imm)
     if al >=? 0 and al <? XMM {base=al}
-    else if al =? LOC_SLOT {base=RBP; disp += xe_slots[vslot[a]] + vsoff[a]}
+    else if al =? LOC_SLOT {base=FRAME; disp += xe_slots[vslot[a]] + vsoff[a]}
     else if al =? LOC_GLOBAL {rip_kind=vgkind[a]; base=RIPREL; disp += vgoff[a]}
     else {ld(RCX  a); base=RCX}
     let ix:XWord=-1
@@ -3954,7 +3968,7 @@ x_emit_zeroslots=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             let off=xe_slots[s]
             let j:XWord=0
             loop j <? size {
-                mov_mr(RBP  off + j  RAX)
+                mov_mr(FRAME  off + j  RAX)
                 j += 8
             }
         }
@@ -4149,11 +4163,11 @@ x_store_c_result=(code:XWord):>void=>$unsafe {
     loop i in [0..(code & 7)) {
         let e=(code >> (3 + 2 * i)) & 3
         if e =? 0 {
-            mov_mr(RBP  off  if ni =? 0 {RAX} else {RDX})
+            mov_mr(FRAME  off  if ni =? 0 {RAX} else {RDX})
             ni += 1
         }
         else {
-            sse_rm(0xF2  0x11  nf  RBP  off) # movsd [rbp + off], xmm(nf)
+            sse_rm(0xF2  0x11  nf  FRAME  off) # movsd [rbp + off], xmm(nf)
             nf += 1
         }
         off += 8
@@ -4204,6 +4218,11 @@ x_emit_loop=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     if ra_on {
         pad_moves=true # moving a function by 16 changes this entry pad
         let padding=(x_loop_line - XWord(x_code[0].length) % x_loop_line) % x_loop_line
+        if padding >? 0 {
+            if padding <=? 15 and x_absorb_padding(padding) {padding=0}
+            else if padding >? 15 and padding <=? 30 and x_absorb_padding(padding - 15) {padding=15}
+            else if padding =? 31 and x_absorb_padding(1) {padding=30}
+        }
         # A register conditional move immediately before the loop can absorb
         # two ignored CS prefixes. Check its complete four-byte encoding and
         # the last resolved entry before growing it; no relocation is moved.
@@ -4366,9 +4385,9 @@ x_emit_if_=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                     x_branch_pos=pos
                     if x_loop_depth >? 0 {cmp_branch_pad(14)}
                     x_branch_pos=-1
-                    rex(true  0  0  RBP  false)
+                    rex(true  0  0  FRAME  false)
                     b(0x83)
-                    mem(7  RBP  xe_spill[a])
+                    mem(7  FRAME  xe_spill[a])
                     b(0)
                 }
                 else {
@@ -4428,9 +4447,9 @@ x_emit_if_=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             x_branch_pos=pos
             if x_loop_depth >? 0 {cmp_branch_pad(14)}
             x_branch_pos=-1
-            rex(true  0  0  RBP  false)
+            rex(true  0  0  FRAME  false)
             b(0x83)
-            mem(7  RBP  xe_spill[a])
+            mem(7  FRAME  xe_spill[a])
             b(0)
         }
         else {
@@ -4467,9 +4486,9 @@ x_emit_brif=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     }
     else {
         if vloc[a] =? LOC_SPILL {
-            rex(true  0  0  RBP  false)
+            rex(true  0  0  FRAME  false)
             b(0x83)
-            mem(7  RBP  xe_spill[a])
+            mem(7  FRAME  xe_spill[a])
             b(0)
         }
         else {
@@ -4588,7 +4607,7 @@ x_emit_select=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     b(0x40 + cc)
     modrr(r  rb)
     st(d  r)
-    x_padding_cmov=if XWord(x_code[0].length) =? at + 4 {at} else {-1}
+    x_padding_cmov=if XWord(x_code[0].length) =? at + 4 {at} else {XWord(-1)}
 }
 
 # (DEWY_RASTAT: what the allocation costs, as loads and stores of spilled values and of values
@@ -4612,18 +4631,18 @@ save_around_call=(pos:XWord before:bool dst:XWord clob:XWord):>void=>$unsafe {
             let r=vloc[v]
             if r <? XMM {
                 if (clob & (XWord(1) << r)) =? 0 {continue}
-                if before {mov_mr(RBP  xe_spill[v]  r)}
-                else {mov_rm(r  RBP  xe_spill[v])}
+                if before {mov_mr(FRAME  xe_spill[v]  r)}
+                else {mov_rm(r  FRAME  xe_spill[v])}
             }
             else if clob =? -1 {
                 if is_vreg_vec(xe_vtype(v)) {
-                    if before {vmov_mr(RBP  xe_spill[v]  r - XMM  xe_vtype(v))}
-                    else {vmov_rm(r - XMM  RBP  xe_spill[v]  xe_vtype(v))}
+                    if before {vmov_mr(FRAME  xe_spill[v]  r - XMM  xe_vtype(v))}
+                    else {vmov_rm(r - XMM  FRAME  xe_spill[v]  xe_vtype(v))}
                 }
                 else {
                     let op:XWord=0x10
                     if before {op=0x11}
-                    sse_rm(fpre(xe_vtype(v))  op  r - XMM  RBP  xe_spill[v])
+                    sse_rm(fpre(xe_vtype(v))  op  r - XMM  FRAME  xe_spill[v])
                 }
             }
         }
@@ -4921,9 +4940,9 @@ x_ordered_scalar=(v:XWord):>void=>$unsafe {
         modrr(1  l - XMM)
     }
     else if l =? LOC_SPILL {
-        vex(1  0  RBP  1  3  0  0)
+        vex(1  0  FRAME  1  3  0  0)
         b(0x10)
-        mem(1  RBP  xe_spill[v])
+        mem(1  FRAME  xe_spill[v])
     }
     else if l =? LOC_FCONST {
         let saved=rip_kind
@@ -4983,9 +5002,9 @@ x_emit_ordered_fold=(ins:ptr<Ins>):>void=>$unsafe {
             modrr(dest - XMM  1)
         }
         else {
-            vex(1  0  RBP  1  3  0  0)
+            vex(1  0  FRAME  1  3  0  0)
             b(0x11)
-            mem(1  RBP  xe_spill[d])
+            mem(1  FRAME  xe_spill[d])
         }
     }
     else {sts(d  1  VF)}
@@ -5469,10 +5488,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 }
                             }
                             else if dl >=? 0 and dl <? XMM and al =? LOC_SPILL {
-                                rm_opc=0x8B; rm_reg=dl; rm_base=RBP; rm_disp=xe_spill[a]
+                                rm_opc=0x8B; rm_reg=dl; rm_base=FRAME; rm_disp=xe_spill[a]
                             }
                             else if dl =? LOC_SPILL and al >=? 0 and al <? XMM {
-                                rm_opc=0x89; rm_reg=al; rm_base=RBP; rm_disp=xe_spill[d]
+                                rm_opc=0x89; rm_reg=al; rm_base=FRAME; rm_disp=xe_spill[d]
                             }
                             else {x_emit_mov(pos  ins)}
                         }
@@ -5492,7 +5511,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 rm_opc=0x89; rm_reg=bl; rm_base=al; rm_disp=XWord(ins[0].imm)
                             }
                             else if al =? LOC_SLOT {
-                                rm_opc=0x89; rm_reg=bl; rm_base=RBP; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm)
+                                rm_opc=0x89; rm_reg=bl; rm_base=FRAME; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm)
                             }
                             else {x_emit_store(pos  ins)}
                         }
@@ -5556,7 +5575,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     let dl=vloc[d]
                     if dl >=? -1 {
                         if ins[0].op =? 'slot' and dl >=? 0 and dl <? XMM {
-                            rm_opc=0x8D; rm_reg=dl; rm_base=RBP; rm_disp=xe_slots[XWord(ins[0].a)]
+                            rm_opc=0x8D; rm_reg=dl; rm_base=FRAME; rm_disp=xe_slots[XWord(ins[0].a)]
                         } else {emit_ins(pos  ins)}
                     }
                 }
@@ -5581,7 +5600,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                     rm_opc=l_opc; rm_reg=dl; rm_base=al; rm_disp=XWord(ins[0].imm); handled=true
                                 }
                                 else if al =? LOC_SLOT {
-                                    rm_opc=l_opc; rm_reg=dl; rm_base=RBP; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm); handled=true
+                                    rm_opc=l_opc; rm_reg=dl; rm_base=FRAME; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm); handled=true
                                 }
                             }
                         }
@@ -5654,9 +5673,12 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
             if rm_opc not=? 0 {
                 let header=x_hdr
                 if header[1] + 9 >? header[2] {header=x_grow(9)}
-                if rsp_f and rm_base =? RBP {
-                    rm_base=RSP
-                    rm_disp += fsz + rsp_extra
+                if rm_base =? FRAME {
+                    if rsp_f {
+                        rm_base=RSP
+                        rm_disp += fsz + rsp_extra
+                    }
+                    else {rm_base=RBP}
                 }
                 let old=header[1]
                 let p=(header as ptr<uint8>) + 24 + old

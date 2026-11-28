@@ -85,6 +85,12 @@ coerce=(n:int64 target:int64):>int64=>$unsafe {
             if source_type not=? T_MATH_INT or not dbg_on and lit_fits(n to) {return coerce_int_literal(n to)}
         }
     }
+    coerce_slow(n target nt0 is_lit0 to)
+}
+
+coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:CoerceExpressionWord):>int64=>$unsafe {
+    let nk0=nodes.ptr[n].kind
+    let tk=types.ptr[to].kind
     if refine_active and tk =? 'refined' {return refine_coerce(n target)}
     let src_dirty=false
     if nk0 =? 'float_lit' and is_lit0 and tk =? 'struct_' and node_sval(nodes.ptr[n].op_ext) not=? 0 {
@@ -436,6 +442,12 @@ coerce=(n:int64 target:int64):>int64=>$unsafe {
         nodes[n].type = int32<overflow='wrap'>(to)
         return n
     }
+    coerce_mismatch_error(n source_type to)
+}
+
+coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    let fk=types.ptr[source_type].kind
+    let tk=types.ptr[to].kind
     if fk =? 'typeval' {fatal(nodes.ptr[n].pos "expected a value of type {dt(to)}, found a type name")}
     let why=variant_hint(n to)
     # (`let d:Duration = q`, q a time known at run time or a float: only a constant is known to fit)

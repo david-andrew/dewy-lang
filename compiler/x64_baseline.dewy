@@ -506,13 +506,18 @@ bl_norm=(r:XWord t0:BlWord):>void=>$unsafe {
     }
 }
 
-# Zero sz bytes at [base + off]. Clobbers RAX, RCX, RDI when sz > 64; only R11 when sz <= 64.
+# Zero sz bytes at [base + off]. Clobbers RAX, RCX, RDI when sz > 64; only R11/XMM15 when sz <= 64.
 bl_zero_mem=(base:XWord off:XWord sz:XWord):>void=>$unsafe {
     if sz <=? 0 {return}
     if sz <=? 64 {
-        b(0x45); b(0x31); b(0xDB) # xor r11d, r11d
         let i:XWord=0
-        loop i + 8 <=? sz {mov_mr(base  off + i  R11); i += 8}
+        if sz >=? 16 {
+            sse_rr(0x66  0xEF  15  15) # pxor xmm15, xmm15
+            loop i + 16 <=? sz {sse_rm(0xF3  0x7F  15  base  off + i); i += 16}
+            if i =? sz {return}
+        }
+        b(0x45); b(0x31); b(0xDB) # xor r11d, r11d
+        if i + 8 <=? sz {mov_mr(base  off + i  R11); i += 8}
         if i + 4 <=? sz {store_sized(base  off + i  R11  4); i += 4}
         if i + 2 <=? sz {store_sized(base  off + i  R11  2); i += 2}
         if i <? sz {store_sized(base  off + i  R11  1)}
@@ -525,12 +530,17 @@ bl_zero_mem=(base:XWord off:XWord sz:XWord):>void=>$unsafe {
     b16(0xAAF3) # rep stosb
 }
 
-# Copy sz bytes from [src] to [dst]. Clobbers R11 (or RDI/RSI/RCX when sz > 64).
+# Copy sz bytes from [src] to [dst]. Clobbers R11/XMM15 (or RDI/RSI/RCX when sz > 64).
 bl_copy_mem=(dst:XWord src:XWord sz:XWord):>void=>$unsafe {
     if sz <=? 0 {return}
     if sz <=? 64 {
         let i:XWord=0
-        loop i + 8 <=? sz {
+        loop i + 16 <=? sz {
+            sse_rm(0xF3  0x6F  15  src  i)
+            sse_rm(0xF3  0x7F  15  dst  i)
+            i += 16
+        }
+        if i + 8 <=? sz {
             mov_rm(R11  src  i)
             mov_mr(dst  i  R11)
             i += 8
@@ -9729,45 +9739,71 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_for_reg_active=false
     bl_for_inbounds_arr=-1
     bl_for_hoist_arr=-1
-    bl_scope_off.clear(); bl_scope_ty.clear(); bl_scope_agg.clear()
-    bl_temps_off.clear(); bl_temps_ty.clear(); bl_temps_agg.clear(); bl_frozen_node.clear(); bl_frozen_off.clear(); bl_snap_idx.clear()
-    bl_ret_patches.clear()
-    bl_cond_fails.clear()
-    bl_defer_nodes.clear(); bl_blk_smark.clear(); bl_blk_dmark.clear()
-    bl_loop_blk.clear(); bl_loop_tmark.clear(); bl_loop_smark.clear(); bl_loop_dmark.clear()
-    bl_loop_brk_pos.clear(); bl_loop_brk_depth.clear()
-    bl_loop_cont_pos.clear(); bl_loop_cont_depth.clear()
+    if bl_scope_off.length not=? 0 {__set_len(bl_scope_off 0); __set_len(bl_scope_ty 0); __set_len(bl_scope_agg 0)}
+    if bl_temps_off.length not=? 0 {__set_len(bl_temps_off 0); __set_len(bl_temps_ty 0); __set_len(bl_temps_agg 0)}
+    if bl_frozen_node.length not=? 0 {__set_len(bl_frozen_node 0); __set_len(bl_frozen_off 0)}
+    if bl_snap_idx.length not=? 0 {__set_len(bl_snap_idx 0)}
+    if bl_ret_patches.length not=? 0 {__set_len(bl_ret_patches 0)}
+    if bl_cond_fails.length not=? 0 {__set_len(bl_cond_fails 0)}
+    if bl_defer_nodes.length not=? 0 {__set_len(bl_defer_nodes 0)}
+    if bl_blk_smark.length not=? 0 {__set_len(bl_blk_smark 0); __set_len(bl_blk_dmark 0)}
+    if bl_loop_blk.length not=? 0 {__set_len(bl_loop_blk 0); __set_len(bl_loop_tmark 0); __set_len(bl_loop_smark 0); __set_len(bl_loop_dmark 0)}
+    if bl_loop_brk_pos.length not=? 0 {__set_len(bl_loop_brk_pos 0); __set_len(bl_loop_brk_depth 0)}
+    if bl_loop_cont_pos.length not=? 0 {__set_len(bl_loop_cont_pos 0); __set_len(bl_loop_cont_depth 0)}
 
     # Build dense local lookup table for fi without mutating locals[].
-    bl_loc_off.clear(); bl_loc_kind.clear(); bl_loc_src.clear(); bl_loc_len_of.clear(); bl_loc_inited.clear(); bl_loc_small_math.clear()
     bl_loc_base=0; bl_loc_span=0
     if nloc >? 0 {
-        let lo:BlWord=BlWord(fp[0].locals.ptr[0])
+        let floc_p=fp[0].locals.ptr
+        let lo:BlWord=BlWord(floc_p[0])
         let hi:BlWord=lo
-        loop i in [0..nloc) {
-            let l:BlWord=BlWord(fp[0].locals.ptr[i])
+        loop i in [1..nloc) {
+            let l:BlWord=BlWord(floc_p[i])
             if l <? lo {lo=l}
             if l >? hi {hi=l}
         }
         bl_loc_base=lo
         bl_loc_span=hi - lo + 1
-        if bl_loc_map.length <? bl_loc_span {bl_loc_map.resize(bl_loc_span)}
-        mem_set(bl_loc_map.ptr as ptr<uint8>  0  bl_loc_span * 4)
-        loop i in [0..nloc) {
-            let l:BlWord=BlWord(fp[0].locals.ptr[i])
-            bl_loc_map.ptr[l - lo]=int32<overflow='wrap'>(i + 1)
-            bl_loc_off.push(0)
-            bl_loc_kind.push(int8(0))
-            bl_loc_src.push(int32(-1))
-            bl_loc_len_of.push(int32(-1))
-            bl_loc_inited.push(false)
-            bl_loc_small_math.push(false)
+        if cap(bl_loc_map) <? bl_loc_span {bl_loc_map.reserve(max(bl_loc_span 64))}
+        __set_len(bl_loc_map bl_loc_span)
+        let lmap_p=bl_loc_map.ptr
+        mem_set(lmap_p as ptr<uint8>  0  bl_loc_span * 4)
+        if cap(bl_loc_off) <? nloc {
+            let nc=max(nloc 64)
+            bl_loc_off.reserve(nc); bl_loc_kind.reserve(nc)
+            bl_loc_src.reserve(nc); bl_loc_len_of.reserve(nc)
+            bl_loc_inited.reserve(nc); bl_loc_small_math.reserve(nc)
         }
+        __set_len(bl_loc_off nloc); __set_len(bl_loc_kind nloc)
+        __set_len(bl_loc_src nloc); __set_len(bl_loc_len_of nloc)
+        __set_len(bl_loc_inited nloc); __set_len(bl_loc_small_math nloc)
+        let loff_p=bl_loc_off.ptr
+        let lkind_p=bl_loc_kind.ptr
+        let lsrc_p=bl_loc_src.ptr
+        let linit_p=bl_loc_inited.ptr
+        mem_set(loff_p as ptr<uint8>  0  nloc * 8)
+        mem_set(lkind_p as ptr<uint8>  0  nloc)
+        mem_set(lsrc_p as ptr<uint8>  0xFF  nloc * 4)
+        mem_set(bl_loc_len_of.ptr as ptr<uint8>  0xFF  nloc * 4)
+        mem_set(linit_p as ptr<uint8>  0  nloc)
+        mem_set(bl_loc_small_math.ptr as ptr<uint8>  0  nloc)
+        loop i in [0..nloc) {
+            lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
+        }
+    } else if bl_loc_off.length not=? 0 {
+        __set_len(bl_loc_off 0); __set_len(bl_loc_kind 0)
+        __set_len(bl_loc_src 0); __set_len(bl_loc_len_of 0)
+        __set_len(bl_loc_inited 0); __set_len(bl_loc_small_math 0)
     }
 
     # Reserve sret slot if returning aggregate.
     let has_sret=bl_cur_ret not=? T_NEVER and vc(bl_cur_ret) =? VC_AGG
     if has_sret {bl_sret_off=bl_tmp_alloc(8)}
+
+    let loff_p=bl_loc_off.ptr
+    let lkind_p=bl_loc_kind.ptr
+    let lsrc_p=bl_loc_src.ptr
+    let linit_p=bl_loc_inited.ptr
 
     # Allocate parameter slots.
     let nparams=fp[0].params.length
@@ -9777,14 +9813,16 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         let pt=prune(BlWord(locals.ptr[p].type))
         let fl:BlWord=BlWord(locals.ptr[p].flags)
         let byptr=(fl & LF_MUTPARAM) not=? 0 or vc(pt) =? VC_AGG
-        bl_loc_off.ptr[idx]=bl_tmp_alloc(8)
-        bl_loc_kind.ptr[idx]=if byptr {int8(1)} else {int8(0)}
-        bl_loc_inited.ptr[idx]=true
+        loff_p[idx]=bl_tmp_alloc(8)
+        lkind_p[idx]=if byptr {int8(1)} else {int8(0)}
+        linit_p[idx]=true
     }
 
     # Detect read-only Dewy synthetic value-parameter prefix (aux2 == 1).
-    loop i in [0..nkids(body)) {
-        let s=kid(body i)
+    let body_n=BlWord(nodes.ptr[body].nlist)
+    let body_l0=BlWord(nodes.ptr[body].list)
+    loop i in [0..body_n) {
+        let s=BlWord(lists.ptr[body_l0 + i])
         if nodes.ptr[s].kind not=? 'vardecl' or node_aux2(nodes.ptr[s].op_ext) not=? 1 {break}
         if not bl_is_param_view_decl(s) {continue}
         let l:BlWord=BlWord(nodes.ptr[s].sym)
@@ -9792,29 +9830,29 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         let idx=bl_loc_idx(l)
         let sidx=bl_loc_idx(src)
         if idx >=? 0 and sidx >=? 0 {
-            bl_loc_off.ptr[idx]=bl_loc_off.ptr[sidx]
-            bl_loc_kind.ptr[idx]=bl_loc_kind.ptr[sidx]
-            bl_loc_src.ptr[idx]=int32<overflow='wrap'>(sidx)
-            bl_loc_inited.ptr[idx]=true
+            loff_p[idx]=loff_p[sidx]
+            lkind_p[idx]=lkind_p[sidx]
+            lsrc_p[idx]=int32<overflow='wrap'>(sidx)
+            linit_p[idx]=true
         }
     }
 
     # Allocate slots for remaining non-param, non-aliased locals.
     loop i in [0..nloc) {
-        if bl_loc_off.ptr[i] not=? 0 {continue}
+        if loff_p[i] not=? 0 {continue}
         let l:BlWord=BlWord(fp[0].locals.ptr[i])
         let fl:BlWord=BlWord(locals.ptr[l].flags)
         if (fl & LF_ALIAS) not=? 0 {
-            bl_loc_kind.ptr[i]=int8(2)
+            lkind_p[i]=int8(2)
             continue
         }
         if (fl & LF_BYREF) not=? 0 {
-            bl_loc_off.ptr[i]=bl_tmp_alloc(8)
-            bl_loc_kind.ptr[i]=int8(1)
+            loff_p[i]=bl_tmp_alloc(8)
+            lkind_p[i]=int8(1)
             continue
         }
         let t=prune(BlWord(locals.ptr[l].type))
-        bl_loc_off.ptr[i]=bl_tmp_alloc(XWord(tsize(t))  XWord(talign(t)))
+        loff_p[i]=bl_tmp_alloc(XWord(tsize(t))  XWord(talign(t)))
     }
 
     # Begin machine code emission.

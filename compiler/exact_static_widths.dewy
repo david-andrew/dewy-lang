@@ -170,9 +170,9 @@ exact_cached_index=(n:WidthWord):>WidthWord=>$unsafe {WidthWord(exact_type_width
 
 exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
     if n <? exact_type_widths.length and exact_type_widths[n] not=? 0 {
-        let cached=exact_type_widths[n]
+        let cached:WidthWord=WidthWord(exact_type_widths[n])
         if cached <? -1 {return -cached}
-        return if constant_only {-1} else {cached}
+        return if constant_only {WidthWord(-1)} else {cached}
     }
     if n >=? exact_type_widths.length {
         let need=max(int64(n + 1) nodes.length) + 2048
@@ -216,7 +216,7 @@ exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
             if index <? -1 and exact_constant_fits(width t) {
                 # A stored global is zero until its initializer runs. Its
                 # width includes zero, but it is not a singleton constant.
-                exact_type_widths[n]=if global {width} else {int64(index)}
+                exact_type_widths[n]=if global {int64(width)} else {int64(index)}
                 if not global {exact_type_values[n]=exact_type_values[initial]}
                 return width
             }
@@ -263,7 +263,9 @@ exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
         let bound=exact_count_bound(WidthWord(nodes.ptr[n].a))
         let lo=WidthWord(bound.lo)
         let hi=WidthWord(bound.hi)
-        let magnitude=max(if lo <? 0 {-(lo + 1)} else {lo} if hi <? 0 {-(hi + 1)} else {hi})
+        let lo_mag:WidthWord=if lo <? 0 {-(lo + 1)} else {lo}
+        let hi_mag:WidthWord=if hi <? 0 {-(hi + 1)} else {hi}
+        let magnitude:WidthWord=max(lo_mag hi_mag)
         result=exact_width_bits(WidthU64(magnitude)) * 2 + WidthWord(int64(lo >=? 0))
     } else if not exact_has_node(n) {
         if is_int(t) and t not=? T_MATH_INT {result=exact_storage_width(t)}
@@ -287,7 +289,7 @@ exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
         let op=exact_width_op(n)
         if op =? 'amp' {
             if a >? 0 and a & 1 not=? 0 {result=a}
-            if b >? 0 and b & 1 not=? 0 {result=if result <? 0 {b} else {min(result b)}}
+            if b >? 0 and b & 1 not=? 0 {result=if result <? 0 {b} else {WidthWord(min(result b))}}
         } else if a >? 0 and b >? 0 {
             if op =? 'plus' or op =? 'minus' {result=(max(a >> 1 b >> 1) + 1) * 2 + WidthWord(int64(op =? 'plus' and a & b & 1 not=? 0))}
             else if op =? 'star' {result=((a >> 1) + (b >> 1)) * 2 + (a & b & 1)}

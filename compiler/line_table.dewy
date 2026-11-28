@@ -67,6 +67,41 @@ line_starts=(src:string):>array<int64>=>$unsafe {
     ls
 }
 
+# Extend file's line starts incrementally until past target (or EOF).
+line_starts_extend=(@ls:array<int64> src:string target:LineWord):>void=>$unsafe {
+    let n=LineWord((src as array<uint8>).length)
+    let lcnt=LineWord(ls.length)
+    let lcap=LineWord(cap(ls))
+    if lcnt =? 0 {
+        let init_cap=LineWord(min((n >> 4) + 32 (target >> 4) + 64))
+        if init_cap <? 32 {init_cap=32}
+        ls.reserve(int64(init_cap))
+        __set_len(ls int64(init_cap))
+        lcap=LineWord(cap(ls))
+        ls.ptr[0]=0
+        lcnt=1
+    } else {
+        __set_len(ls int64(lcap))
+    }
+    let lp=ls.ptr
+    let i=LineWord(lp[lcnt - 1])
+    let sp=(src as array<uint8>).ptr
+    let stop=min(n target + 1024)
+    loop i <=? stop {
+        if i >=? n {break}
+        let j=LineWord(__find_newline(sp int64(i) int64(n)))
+        if j >=? n {break}
+        if lcnt >=? lcap {
+            lcap=line_starts_grow(@ls lcap)
+            lp=ls.ptr
+        }
+        lp[lcnt]=int64(j + 1)
+        lcnt += 1
+        i=j + 1
+    }
+    __set_len(ls int64(lcnt))
+}
+
 # the line and column (from 1) of byte off of file f, whose text is src
 line_col_in=(@t:LineTable f:int64 off:int64 src:string):>[int64 int64]=>$unsafe {
     if f =? t.file and off >=? t.start and off <? t.stop {return [t.line int64(LineWord(off) - LineWord(t.start) + 1)]}
@@ -74,10 +109,15 @@ line_col_in=(@t:LineTable f:int64 off:int64 src:string):>[int64 int64]=>$unsafe 
     if f >=? t.starts.length {
         loop t.starts.length <=? f {t.starts.push([])}
     }
-    if t.starts.ptr[f].length =? 0 {
-        t.starts[f]=line_starts(src)
-    }
+    let n=LineWord((src as array<uint8>).length)
     let ls_len=LineWord(t.starts.ptr[f].length)
+    if ls_len =? 0 or (off >=? t.starts.ptr[f].ptr[ls_len - 1] and t.starts.ptr[f].ptr[ls_len - 1] <? n) {
+        let cur=t.starts[f]
+        t.starts[f]=[]
+        line_starts_extend(@cur src LineWord(off))
+        t.starts[f]=cur
+        ls_len=LineWord(t.starts.ptr[f].length)
+    }
     let lp=t.starts.ptr[f].ptr
     # (line_starts begins every table with 0)
     $runtime_assert ls_len >? 0

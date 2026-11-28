@@ -21,7 +21,7 @@ from p"native_debug.dewy" import (LF_ALIAS LF_CAPTURE)
 from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off unwind_fns)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
-from p"x64_allocate.dewy" import (VI callee_off ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_spill_visits x64_allocate)
+from p"x64_allocate.dewy" import (VI callee_off ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
 from p"x64_module.dewy" import (nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 
 X64OpsWord:type=int64<overflow='wrap'>
@@ -154,11 +154,12 @@ x64_function=():>void=>$unsafe {
         xe_rc_dec_lf=-1
         xe_free_lf=-1
     }
-    x64_allocate(xf_ir priority dbg_on ra_stat)
+    let can_rsp=not dbg_on and not target_windows and not watch_build and not repl_image and not ir.cabi and not x_has_foreign_call
+    x64_allocate(xf_ir priority dbg_on ra_stat priority and can_rsp loop_s.length =? 0)
     # Large loop frames keep compact negative displacements and their established
-    # branch layout. RSP's SIB/disp32 expansion otherwise adds hot-loop padding.
+    # branch layout, unless RBP was allocated as a 6th callee-saved register.
     # Relocatable watch/repl images and foreign C boundaries retain their chain.
-    rsp_frame=not dbg_on and not target_windows and not watch_build and not repl_image and not ir.cabi and not x_has_foreign_call and not (frame_size >=? 64 and loop_s.length >? 0)
+    rsp_frame=can_rsp and ((ra_saved_mask & (X64OpsWord(1) << 5)) not=? 0 or not (frame_size >=? 64 and loop_s.length >? 0))
     # Function IDs and C ABI declarations are monotonic during a compilation;
     # extend the indexed policy only for Windows and only for new functions.
     if target_windows {

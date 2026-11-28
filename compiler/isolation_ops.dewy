@@ -207,8 +207,13 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
         loop edge in row.edges {edges.push(edge.callee);}
         return edges
     }
-    let todo=iso_todo_pool; iso_todo_pool=[]; todo.clear()
-    todo.push(IsolationWord(fns.ptr[f].body))
+    let root=IsolationWord(fns.ptr[f].body)
+    if root =? 0 {return edges}
+    if iso_todo_pool.length <? 256 {iso_todo_pool.resize(256)}
+    let todo=iso_todo_pool; iso_todo_pool=[]
+    let st=todo.ptr
+    let scap:IsolationWord=todo.length
+    let sp:IsolationWord=0
     if isolation_seen.length <? isolation_node_limit {isolation_seen=fill(0 isolation_node_limit)}
     let seen_p=isolation_seen.ptr
     let locals_p=locals.ptr
@@ -216,71 +221,101 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
     let has_own=ownership_decls.length not=? 0
     let child_p=iso_child_p
     let plain_p=iso_plain_p
-    loop todo.length >? 0 {
-        let n=todo.pop()
-        if n =? 0 {continue}
-        if n >=? isolation_node_limit {n=isolation_replayed.get(n) ?? n}
-        if n <? 0 or n >=? isolation_node_limit {
-            isolation_block(f IsolationReason.node n);
-            break
-        }
-        if seen_p[n] =? f {continue}
-        seen_p[n] = f;
-        let ktag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
-        if ktag <? 0 or ktag >=? 128 {
-            isolation_block(f IsolationReason.node n);
-            break
-        }
-        let k=nodes.ptr[n].kind
-        if k =? 'ident' {
-            if nodes.ptr[n].aux =? int32(2) {
-                isolation_block(f IsolationReason.global_ n);
-                break
-            }
-            if nodes.ptr[n].aux not=? int32(1) {
+    let n=root
+    loop true {
+        if n not=? 0 {
+            if n >=? isolation_node_limit {n=isolation_replayed.get(n) ?? n}
+            if n <? 0 or n >=? isolation_node_limit {
                 isolation_block(f IsolationReason.node n);
                 break
             }
-            let l:IsolationWord=IsolationWord(nodes.ptr[n].sym)
-            if l <? 0 or l >=? nlocals {
-                isolation_block(f IsolationReason.node n);
-                break
-            }
-            if IsolationWord(locals_p[l].flags) & (LF_CAPTURE | LF_ADDR) not=? 0 {
-                isolation_block(f IsolationReason.capture n);
-                break
+            if seen_p[n] not=? f {
+                seen_p[n] = f;
+                let nd=nodes.ptr + n
+                let ktag=int64((nd as ptr<uint32>)[0])
+                if ktag <? 0 or ktag >=? 128 {
+                    isolation_block(f IsolationReason.node n);
+                    break
+                }
+                let k=nd[0].kind
+                if k =? 'ident' {
+                    let aux=nd[0].aux
+                    if aux =? int32(2) {
+                        isolation_block(f IsolationReason.global_ n);
+                        break
+                    }
+                    if aux not=? int32(1) {
+                        isolation_block(f IsolationReason.node n);
+                        break
+                    }
+                    let l:IsolationWord=IsolationWord(nd[0].sym)
+                    if l <? 0 or l >=? nlocals {
+                        isolation_block(f IsolationReason.node n);
+                        break
+                    }
+                    if IsolationWord(locals_p[l].flags) & (LF_CAPTURE | LF_ADDR) not=? 0 {
+                        isolation_block(f IsolationReason.capture n);
+                        break
+                    }
+                }
+                if plain_p[ktag] =? uint8(0) {
+                    let reason=isolation_effect(n @edges)
+                    if reason not=? IsolationReason.none_ {
+                        isolation_block(f reason n);
+                        break
+                    }
+                    nd=nodes.ptr + n
+                }
+                if has_own {
+                    let held=if k =? 'vardecl' and nd[0].sym >? 0 and not has_flag(n NF_GLOBAL) {IsolationWord(locals_p[IsolationWord(nd[0].sym)].type)} else {ntype(n)}
+                    if not isolation_hooks(held @edges) or not isolation_hooks(ntype(n) @edges) {
+                        isolation_block(f IsolationReason.node n);
+                        break
+                    }
+                    nd=nodes.ptr + n
+                }
+                let mask=int64(child_p[ktag])
+                if mask >? 0 {
+                    let ca:IsolationWord=if mask & 1 not=? 0 {IsolationWord(nd[0].a)} else {0}
+                    if mask =? 1 {
+                        if ca not=? 0 {
+                            n=ca
+                            continue
+                        }
+                    } else {
+                        let nk:IsolationWord=if mask & 16 not=? 0 {IsolationWord(nd[0].nlist)} else {0}
+                        if sp + nk + 2 >? scap {
+                            scap=(sp + nk + 2) * 2
+                            todo.resize(scap)
+                            st=todo.ptr
+                        }
+                        if nk >? 0 {
+                            let l0=IsolationWord(nd[0].list)
+                            let lp=lists.ptr
+                            loop i in [0..nk) {
+                                let x=IsolationWord(lp[l0 + i])
+                                if x not=? 0 {st[sp]=int64(x); sp += 1}
+                            }
+                        }
+                        if mask & 4 not=? 0 {
+                            let cc=IsolationWord(nd[0].c)
+                            if cc not=? 0 {st[sp]=int64(cc); sp += 1}
+                        }
+                        if mask & 2 not=? 0 {
+                            let cb=IsolationWord(nd[0].b)
+                            if cb not=? 0 {st[sp]=int64(cb); sp += 1}
+                        }
+                        if ca not=? 0 {
+                            n=ca
+                            continue
+                        }
+                    }
+                }
             }
         }
-        if plain_p[ktag] =? uint8(0) {
-            let reason=isolation_effect(n @edges)
-            if reason not=? IsolationReason.none_ {
-                isolation_block(f reason n);
-                break
-            }
-        }
-        if has_own {
-            let held=if k =? 'vardecl' and nodes.ptr[n].sym >? 0 and not has_flag(n NF_GLOBAL) {IsolationWord(locals_p[IsolationWord(nodes.ptr[n].sym)].type)} else {ntype(n)}
-            if not isolation_hooks(held @edges) or not isolation_hooks(ntype(n) @edges) {
-                isolation_block(f IsolationReason.node n);
-                break
-            }
-        }
-        let mask=int64(child_p[ktag])
-        if mask >? 0 {
-            if mask & 1 not=? 0 {let ca=IsolationWord(nodes.ptr[n].a); if ca not=? 0 {todo.push(ca)}}
-            if mask & 2 not=? 0 {let cb=IsolationWord(nodes.ptr[n].b); if cb not=? 0 {todo.push(cb)}}
-            if mask & 4 not=? 0 {let cc=IsolationWord(nodes.ptr[n].c); if cc not=? 0 {todo.push(cc)}}
-            if mask & 16 not=? 0 {
-                let l0=IsolationWord(nodes.ptr[n].list)
-                let nk=IsolationWord(nodes.ptr[n].nlist)
-                loop i in [0..nk) {let x=IsolationWord(lists.ptr[l0 + i]); if x not=? 0 {todo.push(x)}}
-            }
-            if mask & 32 not=? 0 {
-                let l2=IsolationWord(node_list2(nodes.ptr[n].op_ext))
-                let nk2=IsolationWord(node_nlist2(nodes.ptr[n].op_ext))
-                loop i in [0..nk2) {let x=IsolationWord(lists.ptr[l2 + i]); if x not=? 0 {todo.push(x)}}
-            }
-        }
+        if sp =? 0 {break}
+        sp -= 1
+        n=IsolationWord(st[sp])
     }
     iso_todo_pool=todo
     return edges

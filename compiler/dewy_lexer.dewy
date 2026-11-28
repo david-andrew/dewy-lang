@@ -518,7 +518,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
 }
 
 # Tight register-resident Dewy scan loop: 5 live locals (bytes, i, stopw, sl, flags)
-# fit in the 5 callee-saved registers; short-lived values never span a call;
+# plus c0 fit in the 6 callee-saved registers; short-lived values never span a call;
 # cls pointer bound locally inside inner loops for fused testb; flags packs space (1)
 # and newline (256) directly into DewyLexeme's 4th qword.
 dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
@@ -555,7 +555,8 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 }
             }
         }
-        if DX_DISPATCH[c0] =? 1 {
+        let dk=DX_DISPATCH[c0]
+        if dk =? 1 {
             if c0 <? 0x80 and not (c0 =? b'r' and i + 1 <? stopw and (bytes[i + 1] =? b'"' or bytes[i + 1] =? b'\'')) {
                 let start:DxWord=i
                 i+=1
@@ -647,15 +648,13 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 flags=0
                 continue
             }
-            i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags bytes[i])
+            i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags c0)
             sl=(dx_g_slots + dx_g_count) as ptr<uint64>
             flags=dx_g_flags
             continue
         }
-        let c1=bytes[i]
-        let dk1=DX_DISPATCH[c1]
-        if dk1 =? 2 {
-            let sym_u64=DxUWord(DX_SOLO_TOK[c1])
+        if dk =? 2 {
+            let sym_u64=DxUWord(DX_SOLO_TOK[c0])
             sl[0]=1
             sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
             sl[3]=DxUWord(flags) | (sym_u64 << 32)
@@ -666,12 +665,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             }
             continue
         }
-        if dk1 =? 3 {
+        if dk =? 3 {
             let start:DxWord=i
             let next:uint8=if start + 1 <? stopw {bytes[start + 1]} else {0}
             let stag:DxWord=0
             if next <? 128 {
-                let idx=(DxWord(c1) << 7) | DxWord(next)
+                let idx=(DxWord(c0) << 7) | DxWord(next)
                 stag=DxWord(dx_g_sym_tags[idx])
                 if stag >=? 1 and stag <=? 25 {i+=1}
                 else if stag >=? 37 and stag <=? 56 {i+=2}
@@ -692,11 +691,9 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             }
             continue
         }
-        let c2=bytes[i]
-        let dk2=DX_DISPATCH[c2]
-        if dk2 =? 4 {
+        if dk =? 4 {
             let start:DxWord=i
-            if not (c2 =? b'0' and i + 1 <? stopw and (dx_cur_cls[bytes[i + 1]] & 1) not=? 0) {
+            if not (c0 =? b'0' and i + 1 <? stopw and (dx_cur_cls[bytes[i + 1]] & 1) not=? 0) {
                 i+=1
                 loop i <? stopw and b'0' <=? bytes[i] and bytes[i] <=? b'9' {i+=1}
                 if i >=? stopw or (bytes[i] not=? b'_' and bytes[i] not=? b'.' and bytes[i] not=? b'e' and bytes[i] not=? b'E' and bytes[i] not=? b'"' and bytes[i] not=? b'\'') {
@@ -710,7 +707,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             sl[3]=DxUWord(flags)
             sl=sl + 4; flags=0; continue
         }
-        i=dx_handle_other(bytes i stopw dk2 (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
+        i=dx_handle_other(bytes i stopw dk (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
         sl=(dx_g_slots + dx_g_count) as ptr<uint64>
         flags=dx_g_flags
     }
