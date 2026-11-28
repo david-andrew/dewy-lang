@@ -586,6 +586,17 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord):>MemEff
     out
 }
 
+# Whether an opaque event of a body's own at node w is one the walk reads: an
+# element write (`w.things[b.h].hp -= 1`), a record built there (`Thing[hp
+# []]`, which writes nothing but through its arguments), or an operation on
+# values whose cost the effect rows leave unclassified (`v*0.5` on a vec2, a
+# conversion), which writes no place: any call it hides is an edge of its own,
+# whose writes reach this summary as the callee's. O(1).
+mem_walked=(w:MemWord):>bool=>$unsafe {
+    let k=nodes.ptr[w].kind
+    k =? 'field' or k =? 'index' or k =? 'call' and nodes.ptr[w].aux =? 2 or k =? 'binary' or k =? 'unary' or k =? 'conv' or k =? 'cast'
+}
+
 # Parameter i's container at `path` across a call of f: keeps, keeps unless a
 # key, or forgets (step 1, then step 2). Cached; a cycle forgets.
 mem_summary=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord):>MemEffect=>$unsafe {
@@ -609,7 +620,14 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord):>Mem
             # built there, `Thing[hp []]`, which writes nothing but through its
             # arguments: the walk reads the target and the arguments)
             let w=event.witness
-            if event.via_fn =? 0 and w >? 0 and w <? nodes.length and (nodes.ptr[w].kind =? 'field' or nodes.ptr[w].kind =? 'index' or nodes.ptr[w].kind =? 'call' and nodes.ptr[w].aux =? 2) {
+            if event.via_fn =? 0 and w >? 0 and w <? nodes.length and mem_walked(w) {
+                reaches=true
+                continue
+            }
+            # (one of a callee at a direct call of the body, `__bounds(@b)`: the callee
+            # writes the container only through an `@` argument the walk reads)
+            let at=event.via
+            if kind =? 'opaque' and event.via_fn >? 0 and at >? 0 and at <? nodes.length and nodes.ptr[at].kind =? 'call' and nodes.ptr[at].aux =? 0 and nodes.ptr[at].sym >? 0 {
                 reaches=true
                 continue
             }

@@ -13,6 +13,7 @@ from p"checks_thin_expr.dewy" import (nd_elem)
 from p"ownership_types.dewy" import (ownership_scalar ownership_type)
 from p"ownership.jo" import (ownership_copies ownership_moves)
 from p"refine_metadata.dewy" import (representation_type)
+from p"refine_rare.dewy" import (ref_membership_seen)
 # Demanded value effect queries; shared state has one owner in effects.jo.
 ValueWord:type=int64<overflow='wrap'>
 # Residual implementation inventory used by check and both code generators.
@@ -176,10 +177,14 @@ effect_share_type=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
 }
 # A value whose copy is a share: a share, or a dynamic array of shares (copy on
 # write: a copy shares the storage; a later write's detach is that write's own
-# cost, as the growth intrinsics and element stores classify it).
+# cost, as the growth intrinsics and element stores classify it). In a program
+# with membership contracts, also an array of records of such values, a
+# physics World's bodies (its detach copies each record, sharing their arrays):
+# their callers' memberships are kept by summaries (facts_membership), and
+# programs without them pay nothing for the deeper walk.
 effect_value=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
     let t=representation_type(t0)
-    if tkind(t) =? 'array' {return effect_share(telem(t))}
+    if tkind(t) =? 'array' {return effect_share(telem(t)) or ref_membership_seen and depth <? 8 and effect_value_record(representation_type(telem(t)) depth + 1)}
     # The builtin tensor copies its two COW arrays; no element hook runs.
     if is_nd(t) {return effect_share(nd_elem(t))}
     if effect_share(t) {return true}
