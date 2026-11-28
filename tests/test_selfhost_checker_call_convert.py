@@ -103,6 +103,7 @@ path_key = (a: int) -> str: "path"
 path_forget = (key: str): events.push("forget:{key}")
 '''
 JO['refine.jo'] += r'''refine_arg_target = 0
+refine_arg_node = 0
 ref_mutable_authority = (a: int): events.push("authority:{a}")
 ref_nd_receivers: {int: bool} = {}
 ref_self_direct_place = (a: int) -> bool: false

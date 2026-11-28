@@ -4,7 +4,7 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
-from p"ast.jo" import (nodes)
+from p"ast.jo" import (lists nodes)
 from p"check.jo" import (FK_GENERATOR fns LF_MUTPARAM locals)
 from p"refine_transfers.dewy" import (ref_generator_copy)
 from p"checker_types.dewy" import (TypeInfo)
@@ -14,7 +14,7 @@ from p"host_binds.jo" import (ref_intern_host)
 from p"lower.jo" import (Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
 from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection)
-from p"refine.jo" import (ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
+from p"refine.jo" import (ref_arm_checks ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
@@ -77,10 +77,23 @@ str_set_const=(id:RefineOpWord i:RefineOpWord pos:RefineOpWord):>int64=>{
 ref_tagged_fits=(k:RefineOpWord):>bool=>{
     k >=? -4611686018427387904 and k <=? 4611686018427387903
 }
+# (a refined arm's value for a call's union parameter is checked with that call's
+# arguments, once all are made: refine_gen_args)
+let ref_arm_values:dict<int64 int64>=dict<int64 int64>()
 refine_gen=(n:RefineOpWord):>Val=>$unsafe {
     let value=gen_expr(RefineOpWord(nodes.ptr[n].a))
+    if ref_arm_checks.length >? 0 and ref_arm_checks.has(n) {
+        ref_arm_values[n]=value.v
+        return value
+    }
     ref_gen_check(n value.v refine_ir_entry fns.ptr[cur_fn].ptypes)
     value
+}
+# The check of argument n when it is a refined arm's value, else 0. O(1).
+ref_arm_check=(n:RefineOpWord):>RefineOpWord=>$unsafe {
+    if ref_arm_checks.length =? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 3 or nodes.ptr[n].nlist not=? 1 {return 0}
+    let c=RefineOpWord(lists[RefineOpWord(nodes.ptr[n].list)])
+    if ref_arm_checks.has(c) and ref_arm_values.has(c) {c} else {0}
 }
 ref_type_contains=(t0:RefineOpWord want:RefineOpWord depth:RefineOpWord):>bool=>{
     ref_types_contain(@types @structs @type_args t0 want depth)
@@ -366,7 +379,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let na=args.length
     loop k in [0..na) {
         let index=ap[k]
-        if nodes[index].kind =? 'conv' and nodes[index].aux =? int32(int64(CV.refinement)) {has_ref=true; break}
+        if nodes[index].kind =? 'conv' and nodes[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -375,14 +388,19 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     loop i in [offset..values.length) {captured.push(values[i])}
     let loaded=false
     loop i in 0.. and n in args {
-        if nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement)) {continue}
+        let arm=ref_arm_check(n)
+        if arm =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
             loop j in 0.. and t in arg_types {
                 if j <? 62 and mutmask & (1 << j) not=? 0 {captured[j]=load_val(representation_type(t) captured[j] 0)}
             }
         }
-        ref_gen_check(n captured[i] captured arg_types)
+        if arm not=? 0 {
+            ref_gen_check(arm ref_arm_values[arm] captured arg_types)
+            ref_arm_values.remove(arm);
+        }
+        else {ref_gen_check(n captured[i] captured arg_types)}
     }
 }
 refine_gen_entry=(f:int64):>void=>$unsafe {

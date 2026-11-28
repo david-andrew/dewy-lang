@@ -14,7 +14,7 @@ from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
 from p"facts_compare.dewy" import (fact_shortest)
 from p"facts_lengths.dewy" import (fact_difference)
-from p"facts_index_writes.dewy" import (fact_bind fact_new)
+from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
@@ -424,11 +424,22 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
         }
     }
 }
+# A call's argument made a refined arm of its parameter's union, `pin(w body
+# at)` for `a:Body<(in? w)>|Ground`: the member call around the arm's check,
+# whose contract names the call's arguments (coerce_expression). O(1).
+fact_arm_argument=(arg:ForkWord):>bool=>$unsafe {
+    if nodes.ptr[arg].kind not=? 'call' or nodes.ptr[arg].aux not=? 3 or nkids(arg) not=? 1 {return false}
+    let c=kid(arg 0)
+    nodes.ptr[c].kind =? 'conv' and nodes.ptr[c].aux =? int32(int64(CV.refinement))
+}
 # Both value-demanded and contract-only calls check actuals after their
 # effects, in the same source evaluation order and with the same entry.
 fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
     let values:array<int64>=fill(0 nkids(n))
     let pending=fact_pending.length
+    # (each refined arm's payload, checked with the others: fact_arm_argument)
+    let arms:array<int64>=[]
+    let call=nodes.ptr[n].aux not=? 3
     loop i in call_eval_order(n) {
         let arg=kid(n i)
         if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
@@ -436,6 +447,23 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
             fact_covered=fact_refinement_covers(arg)
             values[i]=fact_capture(ForkWord(nodes.ptr[arg].a) @s)
             fact_covered=outer
+        }
+        else if call and fact_arm_argument(arg) {
+            # (the member's value, its tag and payload, as fc_call builds it)
+            let c=kid(arg 0)
+            let outer=fact_covered
+            fact_covered=fact_refinement_covers(c)
+            let payload=fact_capture(ForkWord(nodes.ptr[c].a) @s)
+            fact_covered=outer
+            if ownership_decls.length not=? 0 {payload=fact_owner_value(c payload @s)}
+            let value=fact_new(@s FactBound() FactTerm(type=ntype(arg)))
+            if s.projections.length + 2 <? FACT_CAP {
+                fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s ForkWord(node_aux2(nodes.ptr[arg].op_ext)))))
+                fact_add_projection(@s FactProjection(value (-4) false payload))
+            }
+            values[i]=value
+            if arms.length =? 0 {arms=fill(0 nkids(n))}
+            arms[i]=payload
         }
         # (an `int` text index's narrowing is the index's own obligation, as an array's)
         else if i =? 1 and nodes.ptr[arg].kind =? 'conv' and fact_string_call(n) =? 2 {
@@ -451,6 +479,10 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
     nd_call_entry(n @s @values)
     loop i in [0..nkids(n)) {
         let arg=kid(n i)
+        if arms.length >? 0 and arms[i] not=? 0 {
+            ref_check(kid(arg 0) arms[i] values @s)
+            continue
+        }
         if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}
         # (a refined arm of this function's own result, made a union
         # member: its formals are this function's parameters)

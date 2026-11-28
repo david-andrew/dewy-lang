@@ -12,7 +12,7 @@ from p"sibling_ops.dewy" import (sibling_array_source sibling_to_array)
 from p"policy_value_queries.dewy" import (setting_value_target)
 from p"secret_checks.dewy" import (secret_coerce)
 from p"refine_metadata.dewy" import (representation_type)
-from p"refine.jo" import (refine_active str_sets)
+from p"refine.jo" import (ref_arm_checks refine_active refine_arg_node refine_arg_target str_sets)
 from p"refine_rare.dewy" import (ref_convert_record ref_record_conversion refine_coerce)
 from p"record_construction.dewy" import (record_int_conversion)
 from p"numeric_constants.dewy" import (rational_wrap)
@@ -56,7 +56,7 @@ from p"array_element_conversion.dewy" import (array_elems_subsume elem_subsumes)
 from p"expr_hints.dewy" import (array_elems_gap_text duration_hint regroup_note)
 from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_RAWPTR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune targ telem tkind type_eq types union_members)
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_fval)
-from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 add_flag clear_flag has_flag mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
 from p"refinement_types.dewy" import (FactRequest)
 from p"expr.jo" import (CV coerce_hint rational_constants rational_shown)
 from p"coercion_queries.dewy" import (can_coerce str_set_coerced)
@@ -343,7 +343,21 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if tk =? 'enum_' and not is_union(source_type) and is_union(to) {
         let vi=union_target(n source_type to)
         if vi <? 0 {fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{duration_hint(n source_type to)}")}
-        coerce(n union_members(to)[vi]);
+        let member=union_members(to)[vi]
+        # (a call's argument for a refined arm of its parameter, `pin(w body at)` for
+        # `a:Body<(in? w)>|Ground`: its contract names the call's other arguments, so
+        # it is checked as an argument is, facts_forks fact_call_arguments)
+        if refine_active and n =? refine_arg_node and refine_arg_target =? prune(to) and types.ptr[prune(member)].kind =? 'refined' {
+            refine_arg_target=prune(member)
+            coerce(n member);
+            refine_arg_target=prune(to)
+            let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
+            wrap_union(n vi to)
+            # (the check, now the member's payload)
+            if checked {ref_arm_checks[kid(n 0)]=true}
+            return n
+        }
+        coerce(n member);
         wrap_union(n vi to)
         return n
     }

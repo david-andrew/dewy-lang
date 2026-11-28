@@ -75,6 +75,19 @@ xi_brand_covers=(wanted:XIWord member:XIWord):>bool=>$unsafe {
     if tu_equal(wanted member) or tu_equal(wanted xi_representation(member)) {return true}
     xi_union(wanted) and (uu_index(wanted member) >=? 0 or uu_index(wanted xi_representation(member)) >=? 0)
 }
+# The one member of union u that is a refinement of t, or -1. O(members).
+xi_refined_arm=(u:XIWord t:XIWord):>XIWord=>$unsafe {
+    let si=XIWord(xi_types[0].ptr[tu_prune(u)].st)
+    let found:XIWord=-1
+    loop i in [0..XIWord(xi_structs[0].ptr[si].ntargs)) {
+        let m=tu_prune(tu_struct_targ(si i))
+        if xi_kind(m) =? 'refined' and tu_equal(xi_representation(m) tu_prune(t)) {
+            if found >=? 0 {return -1}
+            found=i
+        }
+    }
+    found
+}
 # The test's type: bool, or a rewrite's checked type. Errors (codes 1-3) never return.
 xi_check=(n:XIWord):>XIWord=>$unsafe {
     # A variable or field path, copied before checking: rewrites test it again.
@@ -146,6 +159,9 @@ xi_check=(n:XIWord):>XIWord=>$unsafe {
     }
     if xi_union(at) {
         let vi=uu_index(at tt)
+        # (a refined arm is tested by its type, `a is? Body` on `Body<(in? w)> | Ground`:
+        # narrowed to the arm, whose contract the value then has)
+        if vi <? 0 {vi=xi_refined_arm(at tt)}
         if vi <? 0 {xi_host[0].error(n at tt 1)}
         xi_nodes[0][n].aux=int32<overflow='wrap'>(vi)
     } else if xi_types[0].ptr[at].kind =? 'opt' {

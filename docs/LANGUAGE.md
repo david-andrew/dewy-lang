@@ -927,7 +927,11 @@ and gives the callee `contains`'s body as facts; `:>Body<(in? w)>` on a result
 establishes it after the call (for a `@w`, in `w`'s final value), and the callee's
 return is proven by that body too (`Key[0]` is in `b` once `b.xs.length >? 0`). On an
 optional or union arm, `:>Key<(in? b)> | none`, it holds once a test (`k isnt? none`)
-picks the arm. A generic `contains` serves every instance a contract names. On a record
+picks the arm; a parameter's arm, `a:Body<(in? w)> | Ground`, is required of a call's
+argument for that arm and holds in the callee once `a is? Body` (or `isnt? Body`) picks
+it. A helper with no result contract that returns such a call's result, `let b =
+scene.world.add_box(...)`, then only calls that keep the world's bodies, gives its
+caller the membership too. A generic `contains` serves every instance a contract names. On a record
 field, `Level:type = [world:World player:Body<(in? world)>]`, it is a promise kept after
 every change of `world`: the constructor checks it, a read of `level.player` gives it, and
 a call changing `@level.world` alone must leave it holding, so one that may remove the

@@ -287,9 +287,13 @@ result_publish=(f:ProofWord result:ProofWord values:array<int64> @s:FactState):>
 # xs.length> | none`): the arm's predicate holds of its payload once a test
 # establishes that arm. O(arms) per such call; nothing for any other call.
 ref_arm_publish=(f:ProofWord result:ProofWord values:array<int64> @s:FactState):>void=>$unsafe {
-    let rt=prune(ProofWord(fns.ptr[f].ret))
+    ref_arm_evidence(ProofWord(fns.ptr[f].ret) result values fns.ptr[f].ptypes @s)
+}
+# (and a parameter's, `a:Body<(in? w)> | Ground`, at its function's entry: values the entry's)
+ref_arm_evidence=(t0:ProofWord result:ProofWord values:array<int64> ptypes:array<int64> @s:FactState):>void=>$unsafe {
+    let rt=prune(t0)
     let k=types.ptr[rt].kind
-    if not ref_refined_arms(rt) {return}
+    if result =? 0 or not ref_refined_arms(rt) {return}
     let members:array<int64>=if k =? 'opt' {[int64(ProofWord(types.ptr[rt].elem))]} else {union_members(rt)}
     let selector:ProofWord=0
     loop i in [0..members.length) {
@@ -303,7 +307,7 @@ ref_arm_publish=(f:ProofWord result:ProofWord values:array<int64> @s:FactState):
         }
         let tag=if k =? 'opt' {1} else {i}
         let payload=fact_project(@s result (-4) false t)
-        s.conditional.push(ResultEvidence(selector tag ProofWord(types.ptr[t].st) values fns.ptr[f].ptypes payload ProofWord(types.ptr[t].elem)))
+        s.conditional.push(ResultEvidence(selector tag ProofWord(types.ptr[t].st) values ptypes payload ProofWord(types.ptr[t].elem)))
     }
 }
 ref_refined_arms=(t:ProofWord):>bool=>$unsafe {

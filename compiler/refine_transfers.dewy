@@ -25,7 +25,8 @@ from p"refine_siblings.dewy" import (ref_sib_assume ref_sib_fail ref_sib_literal
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefTerm)
 from p"string_domains.jo" import (int_domain_proven)
 from p"type_ops.dewy" import (zonk)
-from p"types.jo" import (T_BOOL T_INT T_U64 fields prune structs types)
+from p"types.jo" import (T_BOOL T_INT T_U64 fields is_union prune structs types)
+from p"proof_ops.dewy" import (ref_arm_evidence)
 from p"util.jo" import (err_notes)
 from p"witness.jo" import (wit_holder_text)
 from p"witness_nodes.dewy" import (wit_text)
@@ -260,6 +261,11 @@ refine_fact_entry=(f:int64 @s:FactState):>void=>$unsafe {
         checks_entry[0].push(value)
     }
     loop i in 0.. and t in fns.ptr[f].ptypes {ref_assume(t refine_entry[i] refine_entry @s)}
+    # (a union parameter's refined arm, `a:Body<(in? w)> | Ground`: its contract once a test
+    # establishes the arm)
+    loop i in 0.. and t in fns.ptr[f].ptypes {
+        if i <? refine_entry.length and is_union(prune(t)) {ref_arm_evidence(t refine_entry[i] refine_entry fns.ptr[f].ptypes @s)}
+    }
     if fns.ptr[f].caps.length >? 0 {ref_capture_entry(f @s)}
     nd_mutable_entry(f @s)
 }
