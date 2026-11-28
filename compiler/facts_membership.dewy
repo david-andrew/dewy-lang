@@ -27,7 +27,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_after fact_project
 from p"facts_routes.dewy" import (fact_route fact_route_values)
 from p"refine.jo" import (ref_predicates)
 from p"refine_rare.dewy" import (ref_membership_fields)
-from p"refine_metadata.dewy" import (ref_dependent_record ref_membership_record representation_type)
+from p"refine_metadata.dewy" import (ref_dependent_record ref_has_formals ref_membership_record representation_type)
 from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_control.dewy" import (effects_demand)
@@ -76,6 +76,7 @@ let mem_last_before:array<int64>=[]
 let mem_summaries:dict<string MemEffect>=dict<string MemEffect>()
 let mem_busy:dict<string bool>=dict<string bool>()
 let mem_fresh:dict<int64 MemPath>=dict<int64 MemPath>()
+let mem_delegated:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_pool_words:array<int64>=[]
 let mem_holders:dict<int64 bool>=dict<int64 bool>()
 # (record values before a call, for its field contracts: mem_field_before)
@@ -416,6 +417,7 @@ mem_clear_summaries=():>void=>{
     mem_summaries=dict<string MemEffect>()
     mem_busy=dict<string bool>()
     mem_fresh=dict<int64 MemPath>()
+    mem_delegated=dict<int64 MemPath>()
     mem_holders=dict<int64 bool>()
 }
 
@@ -533,10 +535,11 @@ mem_call_effect=(f:MemWord e:MemWord g:MemWord j:MemWord written:array<int64> pa
     MemEffect[MEM_UNLESS key]
 }
 
-# The body walk (step 2). O(body nodes), at most 4096.
-mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord):>MemEffect=>$unsafe {
+# The body walk (step 2), from the body or from some of its statements. O(nodes
+# walked), at most 4096.
+mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord roots:array<int64>=[]):>MemEffect=>$unsafe {
     let out=MemEffect[MEM_KEEPS]
-    let stack=[MemWord(fns.ptr[f].body)]
+    let stack=if roots.length >? 0 {roots} else {[MemWord(fns.ptr[f].body)]}
     let visits:MemWord=0
     loop stack.length >? 0 {
         let e=stack.pop()
@@ -864,12 +867,118 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     out
 }
 
+# Whether f's result is a member of a parameter's container by its last
+# statement's call: its body ends in a call whose written result contract is
+# `<(in? p)>` (`scene.world.add_box(...)`, as is or bound by a `let`), p that
+# call's argument at a path of f's parameter, and the statements after the call
+# keep that container's members (the summary walk) and leave the binding as it
+# is. The container's parameter and path, param -2 for none. Once per function:
+# at most 16 body steps, then the walk of the statements after the call.
+mem_delegated_of=(f:MemWord):>MemPath=>$unsafe {
+    let known=mem_delegated.get(f)
+    if known not=? none {return known}
+    let none_=MemPath[param=-2]
+    mem_delegated[f]=none_
+    if fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or ref_has_formals(MemWord(fns.ptr[f].ret)) {return none_}
+    let e=MemWord(fns.ptr[f].body)
+    let block:MemWord=0
+    loop _ in [0..16) {
+        if e <=? 0 {return none_}
+        let k=nodes.ptr[e].kind
+        if k =? 'return_' or k =? 'exprstmt' or k =? 'conv' {e=MemWord(nodes.ptr[e].a)}
+        else if k =? 'block' and nkids(e) >? 0 and block =? 0 {
+            block=e
+            e=kid(e nkids(e) - 1)
+        }
+        else {break}
+    }
+    let call=e
+    let bound:MemWord=0
+    let after:array<int64>=[]
+    if e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 and block not=? 0 {
+        # (`let plank = ...` earlier in the block, and what runs after it)
+        let l=MemWord(nodes.ptr[e].sym)
+        call=0
+        loop j in [0..nkids(block) - 1) {
+            let c=kid(block j)
+            if call not=? 0 {after.push(c)}
+            else if nodes.ptr[c].kind =? 'vardecl' and nkids(c) =? 0 and MemWord(nodes.ptr[c].sym) =? l and nodes.ptr[c].b not=? 0 {
+                call=MemWord(nodes.ptr[c].b)
+                bound=l
+            }
+        }
+        loop call >? 0 and nodes.ptr[call].kind =? 'conv' {call=MemWord(nodes.ptr[call].a)}
+    }
+    if call <=? 0 or nodes.ptr[call].kind not=? 'call' or nodes.ptr[call].aux not=? 0 or nodes.ptr[call].sym <=? 0 {return none_}
+    let g=MemWord(nodes.ptr[call].sym)
+    let rt=prune(MemWord(fns.ptr[g].ret))
+    if types.ptr[rt].kind not=? 'refined' {return none_}
+    let atoms=ref_predicates[MemWord(types.ptr[rt].st)]
+    if atoms.length not=? 1 or atoms[0].op not=? 'kw_in' or atoms[0].b.kind not=? 2 or atoms[0].b.value >=? nkids(call) {return none_}
+    let r=mem_root(f kid(call atoms[0].b.value))
+    if r.param <? 0 {return none_}
+    let path=r.path
+    loop selector in atoms[0].b.path {path.push(selector)}
+    if after.length >? 0 {
+        # (nothing after the call rebinds the result)
+        let stack=after
+        let visits:MemWord=0
+        loop stack.length >? 0 {
+            let x=stack.pop()
+            if x <=? 0 {continue}
+            visits += 1
+            if visits >? 4096 {return none_}
+            if nodes.ptr[x].kind =? 'assign' and place_route(MemWord(nodes.ptr[x].a)).declaration =? bound {return none_}
+            stack.push(MemWord(nodes.ptr[x].a))
+            stack.push(MemWord(nodes.ptr[x].b))
+            stack.push(kid_c(x))
+            stack.push(kid_d(x))
+            loop c in [0..nkids(x)) {stack.push(kid(x c))}
+        }
+        if bound =? 0 or MemWord(locals.ptr[bound].flags) & (LF_ALIAS | LF_BYREF | LF_CAPTURE) not=? 0 {return none_}
+        let ct=fact_type(MemWord(fns.ptr[f].ptypes[r.param]))
+        loop selector in path {
+            if types.ptr[ct].kind not=? 'struct_' {break}
+            ct=fact_type(mem_field_type(ct selector))
+        }
+        if mem_walk(f r.param path fact_pool_type(ct) 0 after).kind not=? MEM_KEEPS {return none_}
+    }
+    let out=MemPath[r.param path []]
+    mem_delegated[f]=out
+    out
+}
+# (the type of record t's field named `name`, 0 for none)
+mem_field_type=(t:MemWord name:MemWord):>MemWord=>$unsafe {
+    let si=MemWord(types.ptr[t].st)
+    loop j in [0..MemWord(structs.ptr[si].nfields)) {
+        let fi=MemWord(structs.ptr[si].fields) + j
+        if MemWord(fields.ptr[fi].name) =? name {return MemWord(fields.ptr[fi].type)}
+    }
+    0
+}
+
 # A fresh result (mem_fresh_of): its key's rank is above every member the
-# container held before the call, as Pool's `add` ranks. O(members).
+# container held before the call, as Pool's `add` ranks. A delegated one
+# (mem_delegated_of) is a member of the argument's container after the call. O(members).
 mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsafe {
     if mem_last_call not=? n {return}
     let before=mem_last_before
     mem_last_call=0
+    let delegated=mem_delegated_of(f)
+    if delegated.param >=? 0 and result not=? 0 {
+        let container=fact_summary_actual(n delegated.param @s true)
+        let ct=fact_type(MemWord(fns.ptr[f].ptypes[delegated.param]))
+        loop selector in delegated.path {
+            if container =? 0 or types.ptr[ct].kind not=? 'struct_' {
+                container=0
+                break
+            }
+            ct=mem_field_type(ct selector)
+            container=fact_project(@s container selector false ct)
+        }
+        if container not=? 0 {mem_assume(@s result container MemWord(fns.ptr[f].ret))}
+        return
+    }
     let fresh=mem_fresh_of(f)
     if fresh.param <? 0 or fresh.param >=? before.length or before[fresh.param] =? 0 or result =? 0 {return}
     let old=before[fresh.param]
