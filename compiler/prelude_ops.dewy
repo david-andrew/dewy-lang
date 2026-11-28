@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 
-from p"@lib/core/os.jo" import (cwd list_dir)
+from p"@lib/core/os.jo" import (cwd file_exists list_dir)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (ends_with rfind starts_with)
 from p"ast.jo" import (nodes)
@@ -11,7 +11,7 @@ from p"checker_contexts.dewy" import (setup_module_contexts)
 from p"checker_load_module.dewy" import (load_module)
 from p"checker_module_edges.dewy" import (module_added)
 from p"checker_registration.dewy" import (register_module)
-from p"checker_startup.dewy" import (load_game_prelude load_std_prelude std_file_route std_files_for target_const)
+from p"checker_startup.dewy" import (load_game_prelude load_std_prelude prelude_custom_lib std_file_route std_files_for target_const)
 from p"checks_imports.dewy" import (bind_from_imports)
 from p"checks_thin.dewy" import (module_path_key)
 from p"directives.jo" import (dir_runtime_caps dir_runtime_settings)
@@ -23,7 +23,7 @@ from p"intern.dewy" import (hash_bytes)
 from p"main.jo" import (repl_image)
 from p"module_paths.dewy" import (module_key path_dir path_stem)
 from p"parser_text.dewy" import (parse_span)
-from p"prelude.jo" import (PnEntry PnPost dp_by_name dp_loaded dp_mods dp_names dp_paths dp_scanned math_eval_loaded math_runtime_loaded pm_exports pn_entries pn_pending pn_posts pn_seen pn_slots prelude_game_hint prelude_known prelude_lazy prelude_new_decls prelude_std_pending pu_done pu_mod settings_frames_loaded settings_permits_loaded settings_rule_data_loaded settings_rules_loaded settings_runtime_loaded settings_values_loaded settings_zone_loaded std_file_init)
+from p"prelude.jo" import (DP_FILES_SPEC DP_FILE_SPEC DP_PREFIX_SPEC PnEntry PnPost dp_by_name dp_loaded dp_mods dp_names dp_paths dp_scanned math_eval_loaded math_runtime_loaded pm_exports pn_entries pn_pending pn_posts pn_seen pn_slots prelude_game_hint prelude_known prelude_lazy prelude_new_decls prelude_std_pending pu_done pu_mod settings_frames_loaded settings_permits_loaded settings_rule_data_loaded settings_rules_loaded settings_runtime_loaded settings_values_loaded settings_zone_loaded std_file_init)
 from p"refine.jo" import (refine_active)
 from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL sc_target su_end su_flags su_name0 su_name_at su_name_len su_start)
 from p"scan_index.dewy" import (scan_source)
@@ -78,17 +78,89 @@ order_prelude_globals=(@decls:array<int64>):>void=>{
         decls[j]=d
     }
 }
+let dp_disk_scanned:bool=false
+dp_file_count=():>PreludeWord=>$unsafe {
+    let raw=(DP_FILES_SPEC as array<uint8>).ptr
+    let n=PreludeWord((DP_FILES_SPEC as array<uint8>).length)
+    let i:PreludeWord=0
+    let count:PreludeWord=0
+    loop i <? n {
+        i += PreludeWord(raw[i]) + 1
+        count += 1
+    }
+    count
+}
+dp_file_name=(f:PreludeWord):>string=>$unsafe {
+    let raw=(DP_FILES_SPEC as array<uint8>).ptr
+    let n=PreludeWord((DP_FILES_SPEC as array<uint8>).length)
+    let i:PreludeWord=0
+    let cur:PreludeWord=0
+    loop i <? n {
+        let size=PreludeWord(raw[i])
+        if cur =? f {return __str_slice(DP_FILES_SPEC int64(i + 1) int64(i + 1 + size))}
+        i += size + 1
+        cur += 1
+    }
+    ""
+}
+dp_file_index=(file:string):>PreludeWord=>$unsafe {
+    let fn_=PreludeWord((file as array<uint8>).length)
+    if fn_ =? 0 {return -1}
+    let fp=(file as array<uint8>).ptr
+    let raw=(DP_FILES_SPEC as array<uint8>).ptr
+    let n=PreludeWord((DP_FILES_SPEC as array<uint8>).length)
+    let i:PreludeWord=0
+    let cur:PreludeWord=0
+    loop i <? n {
+        let size=PreludeWord(raw[i])
+        if size =? fn_ and __mem_eq(fp raw + i + 1 fn_) {return cur}
+        i += size + 1
+        cur += 1
+    }
+    -1
+}
+dp_file_route=(nm:string):>PreludeWord=>$unsafe {
+    let n=PreludeWord((nm as array<uint8>).length)
+    if n =? 0 {return -1}
+    let p=(nm as array<uint8>).ptr
+    let mask=(PreludeWord((DP_PREFIX_SPEC as array<uint8>).length) >> 1) - 2
+    let b=(17 * PreludeWord(p[0]) + 31 * PreludeWord(p[n >> 1]) + 7 * PreludeWord(p[n - 1]) + n) & mask
+    let off=(DP_PREFIX_SPEC as array<uint8>).ptr as ptr<uint16>
+    let i=PreludeWord(off[b])
+    let stop=PreludeWord(off[b + 1])
+    let r=(DP_FILE_SPEC as array<uint8>).ptr
+    loop i <? stop {
+        let size=PreludeWord(r[i])
+        if size =? n and __mem_eq(p r + i + 2 n) {return PreludeWord(r[i + 1])}
+        i += size + 2
+    }
+    -1
+}
+dp_init=():>void=>{
+    dp_scanned=true
+    let n=dp_file_count()
+    dp_paths=fill("" int64(n))
+    dp_mods=fill(-1 int64(n))
+}
 dewy_prelude_module=(name:int64):>int64=>{
-    if not dp_scanned {dp_scan()}
+    if not dp_scanned {dp_init()}
     if dp_by_name.length <=? name {dp_by_name.resize(name * 2 + 64)}
-    if dp_by_name[name] =? 0 {dp_by_name[name]=(dp_names.get(name_of(name)) ?? -1) + 2}
+    if dp_by_name[name] =? 0 {
+        let f:PreludeWord=if dp_disk_scanned {PreludeWord(dp_names.get(name_of(name)) ?? -1)} else {dp_file_route(name_of(name))}
+        dp_by_name[name]=int64(f) + 2
+    }
     let f=dp_by_name[name] - 2
     if f <? 0 {return -1}
     dp_load(f)
 }
 # The Dewy prelude module of the file named file (lib/prelude/mpmc.jo), loaded now, or -1
 dewy_prelude_file=(file:string):>int64=>{
-    if not dp_scanned {dp_scan()}
+    if not dp_scanned {dp_init()}
+    if not dp_disk_scanned {
+        let f=dp_file_index(file)
+        if f >=? 0 {return dp_load(f)}
+        return -1
+    }
     loop f in [0..dp_paths.length) {
         if ends_with(dp_paths[f] "/{file}") {return dp_load(f)}
     }
@@ -126,8 +198,10 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
     let eager:array<int64>=[]
     # (a unit's module and parsed mark; then its names posted to the index)
     if pu_mod.length <? r1 {
-        pu_mod.resize(r1)
-        pu_done.resize(r1)
+        let cap=if r1 >? pu_mod.length * 2 {r1} else {pu_mod.length * 2 + 256}
+        pu_mod.reserve(cap)
+        __set_len(pu_mod cap)
+        pu_done.resize(cap)
     }
     let mods=pu_mod.ptr
     loop k in [PreludeWord(r0)..PreludeWord(r1)) {mods[k]=mi}
@@ -155,7 +229,11 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
 # The index entry of the name at p[0..n), made if it is new
 pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
     # (room for the library's names without growing)
-    if pn_slots.length =? 0 {pn_slots=fill(int32(0) 1 << 14)}
+    if pn_slots.length =? 0 {
+        pn_slots=fill(int32(0) 1 << 12)
+        pn_entries.reserve(1024)
+        pn_posts.reserve(1024)
+    }
     let h=PreludeWord(hash_bytes(p n))
     let mask=PreludeWord(pn_slots.length) - 1
     let i=h & mask
@@ -190,10 +268,10 @@ pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
 pn_post=(e:PreludeWord u:PreludeWord):>void=>$unsafe {
     let entries=pn_entries.ptr
     let last=PreludeWord(entries[e].last)
-    if last >=? 0 and PreludeWord(pn_posts[last].unit) =? u {return}
+    if last >=? 0 and PreludeWord(pn_posts.ptr[last].unit) =? u {return}
     let k=PreludeI32(pn_posts.length)
     pn_posts.push(PnPost(PreludeI32(u) -1))
-    if last <? 0 {entries[e].post=k} else {pn_posts[last].next=k}
+    if last <? 0 {entries[e].post=k} else {pn_posts.ptr[last].next=k}
     entries[e].last=k
     if entries[e].done {
         entries[e].done=false
@@ -442,7 +520,16 @@ demand_prelude_name=(name:PreludeWord):>void=>$unsafe {
     if pn_pending >? 0 {prelude_demand_units(name)}
 }
 dp_scan=():>void=>{
+    if dp_disk_scanned {return}
     dp_scanned=true
+    dp_disk_scanned=true
+    let prev_mods=dict<string int64>()
+    loop i in [0..dp_paths.length) {
+        if dp_mods[i] >=? 0 and (dp_paths[i] as array<uint8>).length >? 0 {prev_mods[dp_paths[i]]=dp_mods[i]}
+    }
+    dp_paths=[]
+    dp_mods=[]
+    dp_names=dict<string int64>()
     let dir="{lib_dir}/prelude"
     let names_=list_dir(dir)
     names_.sort()
@@ -454,7 +541,7 @@ dp_scan=():>void=>{
         if src =? none {continue}
         let f=dp_paths.length
         dp_paths.push(path)
-        dp_mods.push(-1)
+        dp_mods.push(prev_mods.get(path) ?? -1)
         let [r0 r1]=scan_source(src)
         loop x in [PreludeWord(su_name0[r0])..PreludeWord(su_name0[r1])) {
             let at=PreludeWord(su_name_at[x])
@@ -463,18 +550,24 @@ dp_scan=():>void=>{
             if dp_names.get(name) =? none {dp_names[name]=f}
         }
     }
+    loop i in [0..dp_by_name.length) {dp_by_name[i]=0}
     ic_restore(icb)
 }
 # The module of the prelude's file f, loaded on first use
 dp_load=(f:PreludeWord):>int64=>{
     let m=dp_mods[f]
     if m <? 0 {
+        if (dp_paths[f] as array<uint8>).length =? 0 {
+            let fnm=dp_file_name(f)
+            if (fnm as array<uint8>).length =? 0 {return -1}
+            dp_paths[f]="{lib_dir}/prelude/{fnm}"
+        }
+        if not file_exists(dp_paths[f]) {return -1}
         # (`Reserved<T>`, a queue's permit, holds each kind's handle: the queue runtimes first,
         # when a program first reaches it)
         if ends_with(dp_paths[f] "/prelude/reserved.dewy") {
-            loop g in [PreludeWord(0)..PreludeWord(dp_paths.length)) {
-                if ends_with(dp_paths[g] "/prelude/mpmc.jo") or ends_with(dp_paths[g] "/prelude/spsc.jo") {dp_load(g);}
-            }
+            dewy_prelude_file("mpmc.jo");
+            dewy_prelude_file("spsc.jo");
         }
         let first_module=PreludeWord(modules.length)
         let first_import=PreludeWord(from_imports.length)
@@ -503,9 +596,17 @@ dp_load=(f:PreludeWord):>int64=>{
 # The file (under lib/) declaring the prelude's name, "" when the prelude has none: its
 # indexes only, so nothing is loaded or parsed (a splat import's shadowing warning)
 prelude_source=(name:PreludeWord):>string=>$unsafe {
-    if not dp_scanned {dp_scan()}
-    let f=dp_names.get(name_of(name))
-    if f not=? none {return prelude_shown_path(dp_paths[f])}
+    if not dp_scanned {dp_init()}
+    if not dp_disk_scanned {
+        let f=dp_file_route(name_of(name))
+        if f >=? 0 {
+            let fnm=dp_file_name(f)
+            if not prelude_custom_lib or file_exists("{lib_dir}/prelude/{fnm}") {return "lib/prelude/{fnm}"}
+        }
+    } else {
+        let f=dp_names.get(name_of(name))
+        if f not=? none {return prelude_shown_path(dp_paths[f])}
+    }
     let s=prelude.get(name)
     if s not=? none {
         if syms[s].decl not=? 0 {return prelude_shown_path(files[pos_file(nodes[PreludeWord(syms[s].decl)].pos)].path)}

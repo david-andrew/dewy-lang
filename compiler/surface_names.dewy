@@ -26,16 +26,44 @@ dewy_surface_table=():>dict<int64 string>=>$unsafe {
     dewy_surface_hints
 }
 
-dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
+let ds_flags:array<uint8>=[]
+
+ds_init=():>void=>$unsafe {
     if task_surface_names.length =? 0 {
         loop word in ["read_line" "read_stdin" "input" "input_int" "input_float" "open_file" "read_bytes" "exit"] {task_surface_names[intern(word)] = true}
     }
-    if task_surface_names.has(name) {
+    dewy_surface_table();
+    let max_id:SurfaceNamesWord=0
+    let t_ids:array<int64>=[]
+    loop word in ["read_line" "read_stdin" "input" "input_int" "input_float" "open_file" "read_bytes" "exit"] {
+        let id=SurfaceNamesWord(intern(word))
+        t_ids.push(int64(id))
+        if id >? max_id {max_id=id}
+    }
+    let h_ids:array<int64>=[]
+    loop word in ["read_file" "write_file" "read_bytes" "write_bytes" "append_file" "is_dir" "mkdir" "delete_file" "delete_dir" "list_dir" "run_program" "run_shell" "file_name" "dir_name" "extension" "without_extension" "join_path" "sort_by" "sorted_by" "eprint" "unix_time" "parse_date" "date_text" "utc_offset" "zip" "enumerate"] {
+        let id=SurfaceNamesWord(intern(word))
+        h_ids.push(int64(id))
+        if id >? max_id {max_id=id}
+    }
+    ds_flags=fill(uint8(0) int64(max_id + 1))
+    let fp=ds_flags.ptr
+    loop id in t_ids {fp[SurfaceNamesWord(id)] |= uint8(1)}
+    loop id in h_ids {fp[SurfaceNamesWord(id)] |= uint8(2)}
+}
+
+dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
+    if ds_flags.length =? 0 or task_surface_names.length =? 0 or dewy_surface_hints.length =? 0 {ds_init()}
+    let n=SurfaceNamesWord(name)
+    if n <? 0 or n >=? SurfaceNamesWord(ds_flags.length) {return 0}
+    let f=ds_flags.ptr[n]
+    if f =? uint8(0) {return 0}
+    if (f & uint8(1)) not=? uint8(0) {
         let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
         if path =? "{lib_dir}/std/task_input.jo" or path =? "{lib_dir}/std/files.jo" or path =? "{lib_dir}/prelude/process.dewy" {return 1}
         if path =? "{lib_dir}/core/os.jo" {return 2}
     }
-    if not dewy_surface_table().has(name) {return 0}
+    if (f & uint8(2)) =? uint8(0) {return 0}
     if dewy_renamed(name) {return 2}
     if files.ptr[pos_file(nodes.ptr[decl].pos)].path =? "{lib_dir}/std/files.jo" {return 1}
     if nkids(decl) =? 0 {return 0}

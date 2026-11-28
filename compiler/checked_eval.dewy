@@ -272,8 +272,50 @@ cx_exact_operand=(v:CWord e:CWord):>CWord=>$unsafe {
     if not cx_types[0].ptr[x.type].sign and x.i <? 0 {return cx_math_unpack(cx_math_runtime("__mi_unsigned"  [v]  e))}
     cx_int(cx_T_MATH_INT[0]  x.i)
 }
+cx_remap_str_set=(v:CWord xt:CWord tt:CWord e:CWord):>CWord=>$unsafe {
+    let x=cx_value(v)
+    let ss=cx_host[0].str_set_of(xt)
+    let ts=cx_host[0].str_set_of(tt)
+    if ss not=? 0 and ts not=? 0 and ss not=? ts {
+        let word=cx_str_sets[0][ss][x.i]
+        let k=cx_str_sets[0][ts].index_of(word) ?? -1
+        if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
+        return cx_add(CTValue[type = tt  i = k])
+    }
+    if cx_tkind(tt) =? 'opt' {
+        let et=cx_telem(tt)
+        let ets=cx_host[0].str_set_of(et)
+        if ets not=? 0 {
+            if cx_tkind(xt) =? 'opt' {
+                let es=cx_host[0].str_set_of(cx_telem(xt))
+                if es not=? 0 and es not=? ets {
+                    if x.i =? 0 or x.items.length =? 0 {return cx_add(CTValue[type = tt  i = 0])}
+                    let word=cx_str_sets[0][es][cx_value(x.items[0]).i]
+                    let k=cx_str_sets[0][ets].index_of(word) ?? -1
+                    if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
+                    return cx_add(CTValue[type = tt  i = 1  items = [cx_add(CTValue[type = et  i = k])]])
+                }
+            }
+            else if ss not=? 0 {
+                let word=cx_str_sets[0][ss][x.i]
+                let k=cx_str_sets[0][ets].index_of(word) ?? -1
+                if k <? 0 {cx_fail(e  "the value is not a member of {cx_dt(tt)}")}
+                return cx_add(CTValue[type = tt  i = 1  items = [cx_add(CTValue[type = et  i = k])]])
+            }
+        }
+    }
+    0
+}
 cx_store=(v:CWord t0:CWord e:CWord):>CWord=>$unsafe {
     let t=cx_host[0].representation_type(t0)
+    if v not=? 0 {
+        let xt=cx_prune(cx_value(v).type)
+        let tt=cx_prune(t)
+        if xt not=? tt {
+            let remapped=cx_remap_str_set(v xt tt e)
+            if remapped not=? 0 {return remapped}
+        }
+    }
     if cx_fixed_internal >? 0 or v =? 0 or not cx_host[0].exact_type(t  cx_nodes[0].ptr[e].pos) {return v}
     let x=cx_value(v)
     if x.type not=? cx_T_MATH_INT[0] {return v}
@@ -773,6 +815,11 @@ cx_convert=(e:CWord v:CWord):>CWord=>$unsafe {
         return cx_add(x)
     }
     if cv =? 'opt' {
+        let xt=cx_prune(x.type)
+        if xt not=? t {
+            let remapped=cx_remap_str_set(v xt t e)
+            if remapped not=? 0 {return remapped}
+        }
         if cx_tkind(x.type) =? 'opt' {x.type = t}
         else {x=CTValue[type = t  i = 1  items = [v]]}
         return cx_add(x)

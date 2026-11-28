@@ -1479,16 +1479,47 @@ rd_dc_binary_token=(op:DewyToken):>int64=>$unsafe {
     }
 }
 
+DcBoundBuf:type=[
+    n:int64=0
+    a0:int64=0
+    a1:int64=0
+    a2:int64=0
+    a3:int64=0
+    a4:int64=0
+    a5:int64=0
+    extra:array<int64>=[]
+]
+rd_dc_bound_add=(@bound:DcBoundBuf named:int64):>bool=>$unsafe {
+    let n=bound.n
+    if n =? 0 {bound.a0=named; bound.n=1; return true}
+    if bound.a0 =? named {return false}
+    if n =? 1 {bound.a1=named; bound.n=2; return true}
+    if bound.a1 =? named {return false}
+    if n =? 2 {bound.a2=named; bound.n=3; return true}
+    if bound.a2 =? named {return false}
+    if n =? 3 {bound.a3=named; bound.n=4; return true}
+    if bound.a3 =? named {return false}
+    if n =? 4 {bound.a4=named; bound.n=5; return true}
+    if bound.a4 =? named {return false}
+    if n =? 5 {bound.a5=named; bound.n=6; return true}
+    if bound.a5 =? named {return false}
+    let m=bound.extra.length
+    let ep=bound.extra.ptr
+    let i:int64<overflow='wrap'>=0
+    loop i <? m {
+        if ep[i] =? named {return false}
+        i += 1
+    }
+    bound.extra.push(named)
+    true
+}
+
 # A parameter's name bound once among the function's (`_` any number of times).
-rd_dc_bind_once=(@reader_ctx:ParserContext @bound:dict<int64 bool> named:int64):>bool=>$unsafe {
+rd_dc_bind_once=(@reader_ctx:ParserContext @bound:DcBoundBuf named:int64):>bool=>$unsafe {
     if ((named =? 0) or (rd_dc_word(@reader_ctx named) =? DC_HOLE)) {
         return true
     }
-    if bound.has(named) {
-        return false
-    }
-    bound[named] = true
-    true
+    rd_dc_bound_add(@bound named)
 }
 
 # The names of an unpacking pattern after its `[`, through its `]` (dw_binding_items): names,
@@ -5489,7 +5520,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     }
     let ps:array<int64>=[]
     let captures:array<int64>=[]
-    let bound:dict<int64 bool>=[]
+    let bound:DcBoundBuf=DcBoundBuf()
     # (`... by:int64`: a bare `...` ends the positional run; the parameters after it are named
     # only, dewy_param_kinds)
     let keyword_only:bool=false
@@ -5560,7 +5591,7 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             if ((((target.kind not=? 'identifier') or ((target.symbol not=? 'none') and (target.symbol not=? 'kw_test'))) or rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(target.name))) or (rd_dc_word(@reader_ctx int64<overflow='wrap'>(target.name)) =? DC_HOLE)) {
                 return 0
             }
-            if bound.has(int64<overflow='wrap'>(target.name)) {
+            if not rd_dc_bound_add(@bound int64<overflow='wrap'>(target.name)) {
                 # (dw_function's mistake; a method's member captures it checks apart)
                 if (reader_ctx.reach.scope.length =? 0) {
                     reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file target.start) "duplicate parameter binding '{rd_dn_payload(@reader_ctx target)}'");
@@ -5573,7 +5604,6 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             if place {
                 rd_add_flag(@reader_nodes cap NF_MUT);
             }
-            bound[int64<overflow='wrap'>(target.name)] = true
             captures.push(cap);
             continue
         }

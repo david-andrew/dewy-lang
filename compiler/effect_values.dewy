@@ -42,18 +42,28 @@ effect_count_literal=(n:ValueWord):>bool=>$unsafe {
 effect_word_op=(op:Tok):>bool=>$unsafe {
     return op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'kw_xor' or op =? 'shl' or op =? 'shr' or op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge'
 }
+let ep_fast:array<uint8>=[]
+let es_fast:array<uint8>=[]
+let ev_fast:array<uint8>=[]
+
 # Inline POD records use the same layout decision as lowering. A recursive
 # box, custom lifecycle or managed field is never certified as a free copy.
 effect_plain=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
     let t=representation_type(t0)
-    if effect_scalar(t) or effect_float(t) or is_vec(t) {return true}
+    let k=types.ptr[t].kind
+    if k =? 'bool_' or (k =? 'int_' and t not=? T_MATH_INT) or k =? 'float_' or is_vec(t) {return true}
     if depth =? 0 {
-        let k=tkind(t)
         if k =? 'struct_' or k =? 'enum_' or k =? 'tuple' or k =? 'fixed' or k =? 'opt' {
-            let known=effect_plain_cache.get(t)
-            if known not=? none {return known}
+            if effect_plain_cache.length =? 0 {
+                if ep_fast.length >? 0 {__set_len(ep_fast 0)}
+            } else if t <? ep_fast.length {
+                let cv=ep_fast.ptr[t]
+                if cv not=? uint8(0) {return cv =? uint8(2)}
+            }
             let answer=effect_plain_type(t)
             effect_plain_cache[t] = answer;
+            if ep_fast.length <=? t {ep_fast.resize(int64(t) + 256)}
+            ep_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
             return answer
         }
     }
@@ -113,16 +123,25 @@ effect_simple_enum=(t0:ValueWord):>bool=>$unsafe {
 # free (a recursive box still allocates, effect_access).
 effect_share=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
     let t=representation_type(t0)
+    let k=types.ptr[t].kind
+    if k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or is_vec(t) {return true}
+    if depth <=? 16 and (k =? 'struct_' or k =? 'enum_' or k =? 'tuple' or k =? 'opt') {
+        if effect_share_cache.length =? 0 {
+            if es_fast.length >? 0 {__set_len(es_fast 0)}
+        } else if t <? es_fast.length {
+            let cv=es_fast.ptr[t]
+            if cv not=? uint8(0) {return cv =? uint8(2)}
+        }
+    }
     if effect_plain(t) or ownership_scalar(t) {return true}
-    if types.ptr[t].kind =? 'str_' or t =? T_MATH_INT {return true}
-    let k=tkind(t)
     if depth >? 16 or k not=? 'struct_' and k not=? 'enum_' and k not=? 'tuple' and k not=? 'opt' {return false}
-    let known=effect_share_cache.get(t)
-    if known not=? none {return known}
     # (a recursive type is no share: its cycle goes through a box)
     effect_share_cache[t] = false;
+    if es_fast.length <=? t {es_fast.resize(int64(t) + 256)}
+    es_fast.ptr[t]=uint8(1)
     let answer=effect_share_type(t depth)
     effect_share_cache[t] = answer;
+    es_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
     return answer
 }
 effect_share_type=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
@@ -173,9 +192,15 @@ effect_value=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
 effect_value_record=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
     let k=tkind(t)
     if depth >? 8 or k not=? 'struct_' and k not=? 'tuple' and k not=? 'opt' {return false}
-    let known=effect_value_cache.get(t)
-    if known not=? none {return known}
+    if effect_value_cache.length =? 0 {
+        if ev_fast.length >? 0 {__set_len(ev_fast 0)}
+    } else if t <? ev_fast.length {
+        let cv=ev_fast.ptr[t]
+        if cv not=? uint8(0) {return cv =? uint8(2)}
+    }
     effect_value_cache[t] = false;
+    if ev_fast.length <=? t {ev_fast.resize(int64(t) + 256)}
+    ev_fast.ptr[t]=uint8(1)
     let answer=false
     if k =? 'opt' {answer=effect_value(ValueWord(types.ptr[t].elem) depth + 1)}
     else if k =? 'tuple' {
@@ -194,6 +219,7 @@ effect_value_record=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
         }
     }
     effect_value_cache[t] = answer;
+    ev_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
     return answer
 }
 # A record with a drop hook, no copy or move hook, and fields that are values

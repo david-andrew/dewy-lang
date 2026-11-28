@@ -34,11 +34,12 @@ from p"deadlock_graph.dewy" import (deadlock_finalize)
 from p"decimal_ops.dewy" import (decimal_writers_first)
 from p"dewy_methods.jo" import (dewy_methods)
 from p"dewy_method_ops.dewy" import (dewy_infer_methods dewy_resolve_inherited)
+from p"prelude.jo" import (prelude_lazy)
 from p"prelude_ops.dewy" import (dewy_prelude_file dewy_prelude_module order_prelude_globals)
 from p"definite.jo" import (dg_check_only dg_globals)
 from p"definite_walk.dewy" import dg_check_program
 from p"directive_ops.dewy" import (directives_reset)
-from p"util.jo" import (errors_only files intern pos_in_lib)
+from p"util.jo" import (errors_only file_in_lib files intern pos_in_lib)
 from p"exact_preparation.dewy" import (exact_prepare)
 from p"facts_lifecycle.dewy" import (facts_reset)
 from p"float_ops.dewy" import (float_keys_reset floats_notes_reset)
@@ -189,7 +190,7 @@ check_program=(main_path:string):>void=>$unsafe {
     check_pushers_first()
     decimal_writers_first()
     loop m in order {
-        if modules.ptr[m].is_prelude {continue}
+        if m not=? mainm and (modules.ptr[m].is_prelude or (prelude_lazy and file_in_lib(PGWord(modules.ptr[m].file)))) {continue}
         loop [nm s] in modules.ptr[m].names {
             let sk=syms.ptr[s].kind
             if (sk =? 'struct_' or sk =? 'enum_') and syms.ptr[s].decl not=? 0 and nkids2(PGWord(syms.ptr[s].decl)) =? 0 and (nodes.ptr[PGWord(syms.ptr[s].decl)].kind =? 'struct_' or nodes.ptr[PGWord(syms.ptr[s].decl)].kind =? 'enum_') {
@@ -235,8 +236,9 @@ check_program=(main_path:string):>void=>$unsafe {
     }
     if ide_on {ide_force=ide_find_file(ide_doc)}
     let settings_pending:array<int64>=[]
-    loop m in modules {
-        if m.is_prelude and PGWord(m.file) not=? ide_force {continue}
+    loop mi in [0..modules.length) {
+        let m=modules.ptr[mi]
+        if mi not=? mainm and (m.is_prelude or (prelude_lazy and file_in_lib(PGWord(m.file)))) and PGWord(m.file) not=? ide_force {continue}
         loop d in m.decls {
             if nodes.ptr[d].kind =? 'fn_' and not has_flag(d NF_EXTERN) and not fn_sig(d).generic and not decl_has_rest(d) {
                 if dir_code_any and dir_code_files.has(nodes.ptr[d].pos >> 40) {settings_pending.push(d)}
@@ -322,7 +324,7 @@ check_program=(main_path:string):>void=>$unsafe {
         if game_fn(mainm nm0) not=? none {runs=true}
     }
     loop mi in [0..modules.length) {
-        if modules.ptr[mi].is_prelude {continue}
+        if mi not=? mainm and (modules.ptr[mi].is_prelude or (prelude_lazy and file_in_lib(PGWord(modules.ptr[mi].file)))) {continue}
         loop [cn cs] in modules.ptr[mi].names {
             if syms.ptr[cs].kind =? 'const_' and syms.ptr[cs].decl not=? 0 {
                 let cg:PGWord=PGWord(syms.ptr[cs].ref)

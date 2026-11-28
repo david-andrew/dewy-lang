@@ -5058,6 +5058,206 @@ const X_OP_FLAGS:array<uint8 length=128>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
 
+x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWord):>void=>$unsafe {
+    let op=ins[0].op
+    # values in caller-saved registers live across this call (a sweep: calls come in order)
+    loop save_next <? nsaves and live_start(saves[save_next]) <? pos {
+        save_active.push(saves[save_next])
+        save_next += 1
+    }
+    let sa_n=XWord(save_active.length)
+    if sa_n >? 0 {
+        let sa_p=save_active.ptr
+        let k:XWord=0
+        loop k <? sa_n {
+            if XWord(v_live[sa_p[k]].last) <=? pos {
+                sa_n -= 1
+                sa_p[k]=sa_p[sa_n]
+            }
+            else {k += 1}
+        }
+        if sa_n not=? XWord(save_active.length) {__set_len(save_active sa_n)}
+    }
+    let clob:XWord=if op =? 'memset' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
+    else if op =? 'memcpy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
+    else {-1}
+    save_around_call(pos  true  -1  clob)
+    emit_ins(pos  ins)
+    let d:XWord=-1
+    if op =? 'call' or op =? 'calli' or op =? 'callc' or op =? 'syscall' or op =? 'intr' {d=XWord(ins[0].dst)}
+    save_around_call(pos  false  d  clob)
+    if ra_stat {
+        let cw=call_w.ptr[ci]
+        let sa_p2=save_active.ptr
+        let j:XWord=0
+        loop j <? XWord(save_active.length) {
+            if vloc[sa_p2[j]] >=? XMM {ra_save_x += 2 * cw}
+            else {ra_save_cost += 2 * cw}
+            j += 1
+        }
+    }
+}
+
+x64_emit_cold_ifs=(instructions:ptr<Ins> fused_flag:bool has_n32:bool has_ovp:bool):>void=>$unsafe {
+    x_in_cold=true
+    x_padding_floor=XWord(x_code[0].length)
+    let cp_cold=x_cold_ifs.ptr
+    let ci_cold:XWord=0
+    let nc_cold=XWord(x_cold_ifs.length)
+    loop ci_cold <? nc_cold {
+        let fix0=cp_cold[ci_cold]
+        let fix1=cp_cold[ci_cold + 1]
+        let cstart=cp_cold[ci_cold + 2]
+        let cend=cp_cold[ci_cold + 3]
+        let rpos=cp_cold[ci_cold + 4]
+        let rat=cp_cold[ci_cold + 5]
+        patch_here(fix0)
+        if fix1 >=? 0 {patch_here(fix1)}
+        fused_cc=-1
+        cmp_load=-1
+        cmp_reload=-1
+        cmp_reload_at=-1
+        fuse_skip=-1
+        fuse_skip2=-1
+        sel_fused=-1
+        store_val_skip=-1
+        ret_in_rax=-1
+        fold_load=-1
+        let cins=instructions + cstart
+        loop cpos in [cstart..cend) {
+            if cpos =? rat {emit_ins(cpos  instructions + rpos)}
+            let cipos=XWord(cins[0].pos)
+            if cipos not=? 0 and (cipos not=? row_pos or fused_flag) {line_row(cipos)}
+            if cpos not=? fuse_skip and cpos not=? fuse_skip2 {
+                let cofl=XWord(X_OP_FLAGS[int64((cins as ptr<uint32>)[0]) & 127])
+                if cofl =? 0 {
+                    if not has_n32 or cpos + 1 >=? cend or (cins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(cpos  cins) {
+                        emit_ins(cpos  cins)
+                    }
+                }
+                else if (cofl & 1) =? 0 {
+                    if (cofl & 2) not=? 0 and vloc[XWord(cins[0].dst)] <? -1 {
+                    }
+                    else if (not has_n32 or cpos + 1 >=? cend or (cins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(cpos  cins)) and (not has_ovp or (cofl & 4) =? 0 or not x_emit_overflow_pair(cpos  cins)) {
+                        emit_ins(cpos  cins)
+                    }
+                }
+            }
+            cins=cins + 1
+        }
+        if instructions[cend - 1].op not=? 'trap' {
+            b(0x0F)
+            b(0x0B)
+        }
+        ci_cold += 6
+    }
+    x_in_cold=false
+}
+
+x64_emit_cold_blks=(instructions:ptr<Ins> calls:ptr<XWord> ncalls:XWord saves:ptr<XWord> nsaves:XWord has_saves:bool fused_flag:bool has_n32:bool has_ovp:bool):>void=>$unsafe {
+    x_in_cold=true
+    x_padding_floor=XWord(x_code[0].length)
+    let bp_cold=x_cold_blks.ptr
+    let bi_cold:XWord=0
+    let nb_cold=XWord(x_cold_blks.length)
+    loop bi_cold <? nb_cold {
+        let bdepth=bp_cold[bi_cold]
+        let bf0=bp_cold[bi_cold + 1]
+        let bf1=bp_cold[bi_cold + 2]
+        let bf2=bp_cold[bi_cold + 3]
+        let bstart=bp_cold[bi_cold + 4]
+        let bend=bp_cold[bi_cold + 5]
+        let bresume=bp_cold[bi_cold + 6]
+        let bhere=XWord(x_code[0].length)
+        x_patch_fix_list(bf0)
+        loop xctl_n + bdepth >=? xctl_cap {xctl_grow()}
+        xctl_n=bdepth
+        xctl_p[0].kind=0; xctl_p[0].fix_head=-1; xctl_p[0].nifx=0; xctl_p[0].start=bhere
+        if bdepth =? 2 {
+            xctl_p[1].kind=0; xctl_p[1].fix_head=int32(bf1); xctl_p[1].nifx=0; xctl_p[1].start=bhere
+        }
+        else if bdepth =? 3 {
+            xctl_p[1].kind=0; xctl_p[1].fix_head=int32(bf2); xctl_p[1].nifx=0; xctl_p[1].start=bhere
+            xctl_p[2].kind=0; xctl_p[2].fix_head=int32(bf1); xctl_p[2].nifx=0; xctl_p[2].start=bhere
+        }
+        fused_cc=-1
+        cmp_load=-1
+        cmp_reload=-1
+        cmp_reload_at=-1
+        fuse_skip=-1
+        fuse_skip2=-1
+        sel_fused=-1
+        store_val_skip=-1
+        ret_in_rax=-1
+        fold_load=-1
+        let bins=instructions + bstart
+        loop bpos in [bstart..bend + 1) {
+            if bpos =? cmp_reload_at {
+                let original=cmp_reload
+                cmp_reload=-1
+                cmp_reload_at=-1
+                emit_ins(bpos  instructions + original)
+            }
+            let bipos=XWord(bins[0].pos)
+            if bipos not=? 0 and (bipos not=? row_pos or fused_flag) {line_row(bipos)}
+            if bpos not=? fuse_skip and bpos not=? fuse_skip2 {
+                if has_saves and x_in_call_pos(bpos  calls  ncalls) {
+                    let bop=bins[0].op
+                    save_active.clear()
+                    loop sk in [0..nsaves) {
+                        let sv=saves[sk]
+                        if live_start(sv) <? bpos and XWord(v_live[sv].last) >? bpos {save_active.push(sv)}
+                    }
+                    let bclob:XWord=if bop =? 'memset' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
+                    else if bop =? 'memcpy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
+                    else {-1}
+                    save_around_call(bpos  true  -1  bclob)
+                    emit_ins(bpos  bins)
+                    let bd:XWord=-1
+                    if bop =? 'call' or bop =? 'calli' or bop =? 'callc' or bop =? 'syscall' or bop =? 'intr' {bd=XWord(bins[0].dst)}
+                    save_around_call(bpos  false  bd  bclob)
+                }
+                else {
+                    let bofl=XWord(X_OP_FLAGS[int64((bins as ptr<uint32>)[0]) & 127])
+                    if bofl =? 0 {
+                        if not has_n32 or bpos + 1 >? bend or (bins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(bpos  bins) {
+                            emit_ins(bpos  bins)
+                        }
+                    }
+                    else if (bofl & 1) =? 0 {
+                        if (bofl & 2) not=? 0 and vloc[XWord(bins[0].dst)] <? -1 {
+                        }
+                        else if (not has_n32 or bpos + 1 >? bend or (bins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(bpos  bins)) and (not has_ovp or (bofl & 4) =? 0 or not x_emit_overflow_pair(bpos  bins)) {
+                            emit_ins(bpos  bins)
+                        }
+                    }
+                }
+            }
+            bins=bins + 1
+        }
+        jmp_back(bresume)
+        bi_cold += 7
+    }
+    x_in_cold=false
+}
+
+x64_emit_int_fail=():>void=>$unsafe {
+    let fp=x_int_fail.ptr
+    let n=XWord(x_int_fail.length)
+    let cur=XWord(x_code[0].length)
+    let i:XWord=0
+    loop i <? n {
+        let fix=fp[i]
+        patch32(fix  cur - fix - 4)
+        i += 1
+    }
+    b(0xE8)
+    b32(0)
+    call_fix.push([XWord(x_code[0].length) - 4  x_int_fail_fn])
+    b(0x0F)
+    b(0x0B) # unreachable if the failure helper returns
+}
+
 x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_active:XWord iat_base:XWord cabi:ptr<array<bool>> positions:ptr<array<int64>>):>XWord=>$unsafe {
     if x_hdr =? (uint64(0) as ptr<XWord>) {x_encode_begin(XWord(input[0].code.length) * 10 + 64)}
     x64_emitter_ir(input)
@@ -5102,16 +5302,20 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     row_pos=-1
     if xe_ir[0].decl_pos not=? 0 {line_row(xe_ir[0].decl_pos)}
     else {
-        loop row in xe_ir[0].code {
-            if row.pos not=? 0 {
-                line_row(XWord(row.pos))
+        let k:XWord=0
+        loop k <? xe_ncode {
+            let rpos=XWord(xe_instructions[k].pos)
+            if rpos not=? 0 {
+                line_row(rpos)
                 break
             }
+            k += 1
         }
     }
     emit_prologue()
     let body_start=x_hdr[1]
     if xe_debug and XWord(dbg_pos.length) <? xe_ncode + 1 {dbg_pos=fill(0  xe_ncode + 64)}
+    let dbg_p:ptr<int64>=if xe_debug {dbg_pos.ptr} else {uint64(0) as ptr<int64>}
     if dbg_epis.length >? 0 {dbg_epis.clear()}
     let ci:XWord=0
     if XWord(save_list.length) >? 1 {save_list.sort(key=(v:int64):>int64=>live_start(v))}
@@ -5133,6 +5337,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     let pad_track=x_pad_track
     let rsp_f=rsp_frame
     let fsz=frame_size
+    let icmp_cc=X_ICMP_CC.ptr
     let ins=instructions
     loop pos in [0..xe_ncode) {
         if allow_cold and x_skip_end >=? 0 {
@@ -5155,43 +5360,14 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         if (ofl & 8) not=? 0 and XWord(ins[0].c) & M_NULLF not=? 0 {nchk_begin(pos)}
         let ipos=XWord(ins[0].pos)
         if ipos not=? 0 and (ipos not=? row_pos or fused_flag) {line_row(ipos)}
-        if dbg {dbg_pos[pos] = x_hdr[1]; x_cur_pos=pos}
+        if dbg {dbg_p[pos] = x_hdr[1]; x_cur_pos=pos}
         if pos not=? fuse_skip and pos not=? fuse_skip2 {
             let rm_opc:XWord=0
             let rm_reg:XWord=0
             let rm_base:XWord=0
             let rm_disp:XWord=0
             if pos =? next_call {
-                if has_saves {
-                    let op=ins[0].op
-                    # values in caller-saved registers live across this call (a sweep: calls come in order)
-                    loop save_next <? nsaves and live_start(saves[save_next]) <? pos {
-                        save_active.push(saves[save_next])
-                        save_next += 1
-                    }
-                    let k:XWord=0
-                    loop k <? XWord(save_active.length) {
-                        if XWord(v_live[save_active[k]].last) <=? pos {
-                            save_active[k] = save_active[XWord(save_active.length) - 1]
-                            save_active.pop();
-                        }
-                        else {k += 1}
-                    }
-                    let clob:XWord=if op =? 'memset' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
-                    else if op =? 'memcpy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
-                    else {-1}
-                    save_around_call(pos  true  -1  clob)
-                    emit_ins(pos  ins)
-                    let d:XWord=-1
-                    if op =? 'call' or op =? 'calli' or op =? 'callc' or op =? 'syscall' or op =? 'intr' {d=XWord(ins[0].dst)}
-                    save_around_call(pos  false  d  clob)
-                    if ra_stat {
-                        loop v in save_active {
-                            if vloc[v] >=? XMM {ra_save_x += 2 * call_w[ci]}
-                            else {ra_save_cost += 2 * call_w[ci]}
-                        }
-                    }
-                }
+                if has_saves {x64_emit_call_saves(pos  ins  ci  saves  nsaves)}
                 else {emit_ins(pos  ins)}
                 ci += 1
                 next_call=if ci <? ncalls {calls[ci]} else {-1}
@@ -5339,7 +5515,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         p[0]=uint8<overflow='wrap'>(0x48 | ((bl >> 1) & 4) | ((al >> 3) & 1))
                         p[1]=0x39
                         p[2]=uint8<overflow='wrap'>(0xC0 | ((bl & 7) << 3) | (al & 7))
-                        fused_cc=X_ICMP_CC[tag - 19]
+                        fused_cc=icmp_cc[tag - 19]
                     }
                     else if al >=? 0 and al <? XMM and bl =? LOC_CONST and vcval[bb] >=? -2147483648 and vcval[bb] <=? 2147483647 {
                         let cv=vcval[bb]
@@ -5366,7 +5542,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             dw[0]=uint32<overflow='wrap'>(cv)
                         }
                         header[1]=end_
-                        fused_cc=X_ICMP_CC[tag - 19]
+                        fused_cc=icmp_cc[tag - 19]
                     }
                     else {x_emit_eq(pos  ins)}
                 }
@@ -5517,154 +5693,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         if nchk_open >=? 0 and x_hdr[1] >? nchk_start and fold_load <? 0 and cmp_load <? 0 {nchk_close()}
         ins=ins + 1
     }
-    if XWord(x_cold_ifs.length) >? 0 {
-        x_in_cold=true
-        x_padding_floor=XWord(x_code[0].length)
-        let ci_cold:XWord=0
-        let nc_cold=XWord(x_cold_ifs.length)
-        loop ci_cold <? nc_cold {
-            let fix0=x_cold_ifs[ci_cold]
-            let fix1=x_cold_ifs[ci_cold + 1]
-            let cstart=x_cold_ifs[ci_cold + 2]
-            let cend=x_cold_ifs[ci_cold + 3]
-            let rpos=x_cold_ifs[ci_cold + 4]
-            let rat=x_cold_ifs[ci_cold + 5]
-            patch_here(fix0)
-            if fix1 >=? 0 {patch_here(fix1)}
-            fused_cc=-1
-            cmp_load=-1
-            cmp_reload=-1
-            cmp_reload_at=-1
-            fuse_skip=-1
-            fuse_skip2=-1
-            sel_fused=-1
-            store_val_skip=-1
-            ret_in_rax=-1
-            fold_load=-1
-            let cins=instructions + cstart
-            loop cpos in [cstart..cend) {
-                if cpos =? rat {emit_ins(cpos  instructions + rpos)}
-                let cipos=XWord(cins[0].pos)
-                if cipos not=? 0 and (cipos not=? row_pos or fused_flag) {line_row(cipos)}
-                if cpos not=? fuse_skip and cpos not=? fuse_skip2 {
-                    let cofl=XWord(X_OP_FLAGS[int64((cins as ptr<uint32>)[0]) & 127])
-                    if cofl =? 0 {
-                        if not has_n32 or cpos + 1 >=? cend or (cins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(cpos  cins) {
-                            emit_ins(cpos  cins)
-                        }
-                    }
-                    else if (cofl & 1) =? 0 {
-                        if (cofl & 2) not=? 0 and vloc[XWord(cins[0].dst)] <? -1 {
-                        }
-                        else if (not has_n32 or cpos + 1 >=? cend or (cins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(cpos  cins)) and (not has_ovp or (cofl & 4) =? 0 or not x_emit_overflow_pair(cpos  cins)) {
-                            emit_ins(cpos  cins)
-                        }
-                    }
-                }
-                cins=cins + 1
-            }
-            if instructions[cend - 1].op not=? 'trap' {
-                b(0x0F)
-                b(0x0B)
-            }
-            ci_cold += 6
-        }
-        x_in_cold=false
-    }
-    if XWord(x_cold_blks.length) >? 0 {
-        x_in_cold=true
-        x_padding_floor=XWord(x_code[0].length)
-        let bi_cold:XWord=0
-        let nb_cold=XWord(x_cold_blks.length)
-        loop bi_cold <? nb_cold {
-            let bdepth=x_cold_blks[bi_cold]
-            let bf0=x_cold_blks[bi_cold + 1]
-            let bf1=x_cold_blks[bi_cold + 2]
-            let bf2=x_cold_blks[bi_cold + 3]
-            let bstart=x_cold_blks[bi_cold + 4]
-            let bend=x_cold_blks[bi_cold + 5]
-            let bresume=x_cold_blks[bi_cold + 6]
-            let bhere=XWord(x_code[0].length)
-            x_patch_fix_list(bf0)
-            loop xctl_n + bdepth >=? xctl_cap {xctl_grow()}
-            xctl_n=bdepth
-            xctl_p[0].kind=0; xctl_p[0].fix_head=-1; xctl_p[0].nifx=0; xctl_p[0].start=bhere
-            if bdepth =? 2 {
-                xctl_p[1].kind=0; xctl_p[1].fix_head=int32(bf1); xctl_p[1].nifx=0; xctl_p[1].start=bhere
-            }
-            else if bdepth =? 3 {
-                xctl_p[1].kind=0; xctl_p[1].fix_head=int32(bf2); xctl_p[1].nifx=0; xctl_p[1].start=bhere
-                xctl_p[2].kind=0; xctl_p[2].fix_head=int32(bf1); xctl_p[2].nifx=0; xctl_p[2].start=bhere
-            }
-            fused_cc=-1
-            cmp_load=-1
-            cmp_reload=-1
-            cmp_reload_at=-1
-            fuse_skip=-1
-            fuse_skip2=-1
-            sel_fused=-1
-            store_val_skip=-1
-            ret_in_rax=-1
-            fold_load=-1
-            let bins=instructions + bstart
-            loop bpos in [bstart..bend + 1) {
-                if bpos =? cmp_reload_at {
-                    let original=cmp_reload
-                    cmp_reload=-1
-                    cmp_reload_at=-1
-                    emit_ins(bpos  instructions + original)
-                }
-                let bipos=XWord(bins[0].pos)
-                if bipos not=? 0 and (bipos not=? row_pos or fused_flag) {line_row(bipos)}
-                if bpos not=? fuse_skip and bpos not=? fuse_skip2 {
-                    if has_saves and x_in_call_pos(bpos  calls  ncalls) {
-                        let bop=bins[0].op
-                        save_active.clear()
-                        loop sk in [0..nsaves) {
-                            let sv=saves[sk]
-                            if live_start(sv) <? bpos and XWord(v_live[sv].last) >? bpos {save_active.push(sv)}
-                        }
-                        let bclob:XWord=if bop =? 'memset' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
-                        else if bop =? 'memcpy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
-                        else {-1}
-                        save_around_call(bpos  true  -1  bclob)
-                        emit_ins(bpos  bins)
-                        let bd:XWord=-1
-                        if bop =? 'call' or bop =? 'calli' or bop =? 'callc' or bop =? 'syscall' or bop =? 'intr' {bd=XWord(bins[0].dst)}
-                        save_around_call(bpos  false  bd  bclob)
-                    }
-                    else {
-                        let bofl=XWord(X_OP_FLAGS[int64((bins as ptr<uint32>)[0]) & 127])
-                        if bofl =? 0 {
-                            if not has_n32 or bpos + 1 >? bend or (bins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(bpos  bins) {
-                                emit_ins(bpos  bins)
-                            }
-                        }
-                        else if (bofl & 1) =? 0 {
-                            if (bofl & 2) not=? 0 and vloc[XWord(bins[0].dst)] <? -1 {
-                            }
-                            else if (not has_n32 or bpos + 1 >? bend or (bins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(bpos  bins)) and (not has_ovp or (bofl & 4) =? 0 or not x_emit_overflow_pair(bpos  bins)) {
-                                emit_ins(bpos  bins)
-                            }
-                        }
-                    }
-                }
-                bins=bins + 1
-            }
-            jmp_back(bresume)
-            bi_cold += 7
-        }
-        x_in_cold=false
-    }
-    if XWord(x_int_fail.length) >? 0 {
-        loop fix in x_int_fail {patch32(fix  XWord(x_code[0].length) - fix - 4)}
-        b(0xE8)
-        b32(0)
-        call_fix.push([XWord(x_code[0].length) - 4  x_int_fail_fn])
-        b(0x0F)
-        b(0x0B) # unreachable if the failure helper returns
-    }
-    if debug {dbg_pos[input[0].code.length] = XWord(x_code[0].length)}
+    if XWord(x_cold_ifs.length) >? 0 {x64_emit_cold_ifs(instructions  fused_flag  has_n32  has_ovp)}
+    if XWord(x_cold_blks.length) >? 0 {x64_emit_cold_blks(instructions  calls  ncalls  saves  nsaves  has_saves  fused_flag  has_n32  has_ovp)}
+    if XWord(x_int_fail.length) >? 0 {x64_emit_int_fail()}
+    if dbg {dbg_p[xe_ncode] = XWord(x_code[0].length)}
     x_encode_end()
     body_start
 }

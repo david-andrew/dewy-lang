@@ -410,15 +410,47 @@ node_kids2=(@store:array<Node> @lists:array<int32> n:int64):>array<int64>=>$unsa
 # A deep copy of a subtree (generic functions are instantiated so): the copy's own fields
 # first, unchecked, then its children's copies, in order
 let node_clone_buf:array<int64>=[]
+node_clone_grow=(@store:array<Node>):>void=>$unsafe {
+    let oc=NodeWord(store.length)
+    let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
+    store.reserve(int64(nc))
+}
+node_clone_list_many=(@store:array<Node> @lists:array<int32> c:NodeWord l1:NodeWord nl1:NodeWord):>void=>$unsafe {
+    let base=NodeWord(node_clone_buf.length)
+    let i:NodeWord=0
+    loop i <? nl1 {
+        let child=node_clone(@store @lists int64(lists.ptr[l1 + i]))
+        node_clone_buf.push(child)
+        i+=1
+    }
+    let count=NodeWord(node_clone_buf.length) - base
+    let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
+    __set_len(node_clone_buf int64(base))
+    let dstc=store.ptr + c
+    dstc[0].list=int32<overflow='wrap'>(start)
+    dstc[0].nlist=int32<overflow='wrap'>(count)
+}
+node_clone_list2=(@store:array<Node> @lists:array<int32> c:NodeWord l2:NodeWord nl2:NodeWord):>void=>$unsafe {
+    let base=NodeWord(node_clone_buf.length)
+    let i:NodeWord=0
+    loop i <? nl2 {
+        let child=node_clone(@store @lists int64(lists.ptr[l2 + i]))
+        node_clone_buf.push(child)
+        i+=1
+    }
+    let count=NodeWord(node_clone_buf.length) - base
+    let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
+    __set_len(node_clone_buf int64(base))
+    let oe3=node_with_list2_pair(store.ptr[c].op_ext int32<overflow='wrap'>(start) int32<overflow='wrap'>(count))
+    store.ptr[c].op_ext=oe3
+}
 node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
     let n=NodeWord(n0)
     if n =? 0 {return 0}
     let sp=store.ptr
     let sh=(sp as ptr<int64>) - 3
     if sh[0] not=? 1 or NodeWord(sh[1]) >=? NodeWord(sh[2]) {
-        let oc=NodeWord(store.length)
-        let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
-        store.reserve(int64(nc))
+        node_clone_grow(@store)
         sp=store.ptr
         sh=(sp as ptr<int64>) - 3
     }
@@ -434,12 +466,12 @@ node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
     let nb=NodeWord(dst[0].b)
     let nc=NodeWord(dst[0].c)
     let ext=NodeWord(dst[0].op_ext >> uint32(8))
-    let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
     let nl1=NodeWord(dst[0].nlist)
+    if (na | nb | nc | nl1 | ext) =? 0 {return int64(c)}
+    let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
     let nl2:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].nlist2)}
     if (na | nb | nc | nd_ | nl1 | nl2) =? 0 {return int64(c)}
     let l1=NodeWord(dst[0].list)
-    let l2:NodeWord=if nl2 =? 0 {0} else {NodeWord(node_exts_p[ext].list2)}
     if na not=? 0 {let ra=int32<overflow='wrap'>(node_clone(@store @lists int64(na))); store.ptr[c].a=ra}
     if nb not=? 0 {let rb=int32<overflow='wrap'>(node_clone(@store @lists int64(nb))); store.ptr[c].b=rb}
     if nc not=? 0 {let rc=int32<overflow='wrap'>(node_clone(@store @lists int64(nc))); store.ptr[c].c=rc}
@@ -478,34 +510,11 @@ node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
             dstc[0].list=int32<overflow='wrap'>(start)
             dstc[0].nlist=int32(2)
         } else {
-            let base=NodeWord(node_clone_buf.length)
-            let i:NodeWord=0
-            loop i <? nl1 {
-                let child=node_clone(@store @lists int64(lists.ptr[l1 + i]))
-                node_clone_buf.push(child)
-                i+=1
-            }
-            let count=NodeWord(node_clone_buf.length) - base
-            let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
-            __set_len(node_clone_buf int64(base))
-            let dstc=store.ptr + c
-            dstc[0].list=int32<overflow='wrap'>(start)
-            dstc[0].nlist=int32<overflow='wrap'>(count)
+            node_clone_list_many(@store @lists c l1 nl1)
         }
     }
     if nl2 >? 0 {
-        let base=NodeWord(node_clone_buf.length)
-        let i:NodeWord=0
-        loop i <? nl2 {
-            let child=node_clone(@store @lists int64(lists.ptr[l2 + i]))
-            node_clone_buf.push(child)
-            i+=1
-        }
-        let count=NodeWord(node_clone_buf.length) - base
-        let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
-        __set_len(node_clone_buf int64(base))
-        let oe3=node_with_list2_pair(store.ptr[c].op_ext int32<overflow='wrap'>(start) int32<overflow='wrap'>(count))
-        store.ptr[c].op_ext=oe3
+        node_clone_list2(@store @lists c NodeWord(node_exts_p[ext].list2) nl2)
     }
     int64(c)
 }

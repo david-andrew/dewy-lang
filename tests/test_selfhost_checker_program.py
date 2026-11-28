@@ -123,7 +123,8 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
                 'dewy_prelude_module': 'dewy_prelude_module = (name: int) -> int: '
                                        'events.push("dewy_prelude_module"); 0',
                 'order_prelude_globals': 'order_prelude_globals = (decls: mut int[]): '
-                                         'events.push("order_prelude_globals"); return'},
+                                         'events.push("order_prelude_globals"); return',
+                'prelude_lazy': 'prelude_lazy = false'},
  'definite.jo': {'dg_check_program': 'dg_check_program = (inits: int[], main: int, later: int[]): '
                                      'events.push("dg_check_program"); return',
                  'dg_globals': 'dg_globals: int[]',
@@ -132,6 +133,7 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
  'effects.jo': {'effects_finalize': 'effects_finalize = (): events.push("effects_finalize"); return',
                 'effects_reset': 'effects_reset = (): events.push("effects_reset"); return'},
  'util.jo': {'errors_only': 'errors_only = false',
+             'file_in_lib': 'file_in_lib = (f: int) -> bool: false',
              'intern': 'intern = (s: str) -> int: events.push("intern"); 0',
              'pos_in_lib': 'pos_in_lib = (p: int) -> bool: events.push("pos_in_lib"); false'},
  'exact.jo': {'exact_prepare': 'exact_prepare = (): events.push("exact_prepare"); return'},

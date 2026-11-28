@@ -221,6 +221,7 @@ class Library:
     references: dict[Path, set[str]]
     optional: dict[str, dict[str, set[str]]]
     game_targets: dict[str, dict[str, int]]
+    dp_files: list[str]
 
 
 def read_library(root: Path, prelude: str) -> Library:
@@ -230,8 +231,9 @@ def read_library(root: Path, prelude: str) -> Library:
     std_files = set(re.findall(r'"([^"]+)"', policy[1]))
     files = {}
     references = {}
-    optional: dict[str, dict[str, set[str]]] = {'std': {}, 'game': {}}
+    optional: dict[str, dict[str, set[str]]] = {'std': {}, 'game': {}, 'dp': {}}
     game_targets = {}
+    dp_files: list[str] = []
     for folder in ('core', 'runtime', 'std', 'prelude', 'game'):
         directory = root / 'lib' / folder
         for path in sorted(directory.rglob('*')):
@@ -247,17 +249,23 @@ def read_library(root: Path, prelude: str) -> Library:
             files[relative] = names
             if folder != 'game':
                 references[relative] = words
-            # checker_startup implicitly loads top-level .jo files. Dewy
-            # prelude modules have a separate index, and signals.dewy is imported.
-            if path.parent != directory or path.suffix != '.jo':
+            if path.parent != directory:
+                continue
+            if folder == 'prelude':
+                dp_files.append(path.name)
+                optional['dp'][path.name] = {name for name in names if not name.startswith('_')}
+                continue
+            # checker_startup implicitly loads top-level .jo files; signals.dewy is imported.
+            if path.suffix != '.jo':
                 continue
             if (folder == 'std' and path.name in std_files) or folder == 'game':
                 optional[folder][path.name] = names
             if folder == 'game':
                 game_targets[path.name] = declared
+    dp_files.sort()
     if missing := std_files - optional['std'].keys():
         raise ValueError(f'optional std files missing: {", ".join(sorted(missing))}')
-    return Library(files, references, optional, game_targets)
+    return Library(files, references, optional, game_targets, dp_files)
 
 
 def bucket(name: bytes, count: int) -> int:
@@ -308,6 +316,41 @@ def encode(files: dict[str, set[str]], filenames: list[str], count: int,
     return bytes(rows), bytes(offsets)
 
 
+def encode_dp_files(filenames: list[str]) -> bytes:
+    out = bytearray()
+    for filename in filenames:
+        encoded = filename.encode()
+        if len(encoded) > 255:
+            raise ValueError(f'prelude filename is longer than one length byte: {filename}')
+        out += bytes((len(encoded),)) + encoded
+    return bytes(out)
+
+
+def encode_dp(files: dict[str, set[str]], filenames: list[str], count: int) -> tuple[bytes, bytes]:
+    if len(filenames) > 255:
+        raise ValueError('the Dewy prelude index has more than 255 file IDs')
+    seen: set[str] = set()
+    groups: list[list[tuple[str, bytes]]] = [[] for _ in range(count)]
+    for slot, filename in enumerate(filenames):
+        for name in sorted(files.get(filename, ())):
+            if name in seen:
+                continue
+            seen.add(name)
+            groups[bucket(name.encode(), count)].append((name, bytes((slot,))))
+    rows = bytearray()
+    offsets = bytearray()
+    for group in [*groups, []]:
+        if len(rows) > 0xffff:
+            raise ValueError('Dewy prelude index rows exceed the 16-bit bucket offsets')
+        offsets += len(rows).to_bytes(2, 'little')
+        for name, route in sorted(group):
+            symbol = name.encode()
+            if len(symbol) > 255:
+                raise ValueError(f'prelude symbol is longer than one length byte: {name}')
+            rows += bytes((len(symbol),)) + route + symbol
+    return bytes(rows), bytes(offsets)
+
+
 def jo_string(data: bytes) -> str:
     return '"' + ''.join(chr(byte) if 32 <= byte <= 126 and chr(byte) not in '"\\{}'
                          else f'\\x{byte:02x}' for byte in data) + '"'
@@ -338,6 +381,10 @@ def generated_block(library: Library) -> str:
         rows, offsets = encode(library.optional[kind], filenames, count, eager_names, targets, game_hooks)
         lines.append(f'const {kind.upper()}_FILE_SPEC = {jo_string(rows)}')
         lines.append(f'const {kind.upper()}_PREFIX_SPEC = {jo_string(offsets)}')
+    dp_rows, dp_offsets = encode_dp(library.optional['dp'], library.dp_files, 64)
+    lines.append(f'const DP_FILES_SPEC = {jo_string(encode_dp_files(library.dp_files))}')
+    lines.append(f'const DP_FILE_SPEC = {jo_string(dp_rows)}')
+    lines.append(f'const DP_PREFIX_SPEC = {jo_string(dp_offsets)}')
     return '\n'.join([*lines, END])
 
 
@@ -362,11 +409,22 @@ def read_index(source: str, *, game_target: str | None = None) -> dict[str, dict
     if file_array is None:
         raise ValueError('generated prelude index is missing PRELUDE_FILES')
     filenames = re.findall(r'"([^"]+)"', file_array[1])
+    dp_raw = value('DP_FILES_SPEC')
+    dp_filenames: list[str] = []
+    pos = 0
+    while pos < len(dp_raw):
+        size = dp_raw[pos]
+        end = pos + 1 + size
+        if not size or end > len(dp_raw):
+            raise ValueError(f'invalid dp prelude filename at {pos}')
+        dp_filenames.append(dp_raw[pos + 1:end].decode())
+        pos = end
     index: dict[str, dict[str, set[str]]] = {}
-    for kind in ('std', 'game'):
+    for kind in ('std', 'game', 'dp'):
         header = 3 if kind == 'game' else 2
         names = value(f'{kind.upper()}_FILE_SPEC')
         offsets = value(f'{kind.upper()}_PREFIX_SPEC')
+        kind_files = dp_filenames if kind == 'dp' else filenames
         starts = [int.from_bytes(offsets[i:i + 2], 'little') for i in range(0, len(offsets), 2)]
         count = len(starts) - 1
         if len(offsets) % 2 or count < 1 or count & (count - 1) or starts[0] != 0 or starts[-1] != len(names):
@@ -381,14 +439,14 @@ def read_index(source: str, *, game_target: str | None = None) -> dict[str, dict
                 end = start + header + size
                 if not size or end > stop:
                     raise ValueError(f'invalid {kind} prelude index record at {start}')
-                file = names[start + 1] & 127
-                if file >= len(filenames):
+                file = names[start + 1] if kind == 'dp' else (names[start + 1] & 127)
+                if file >= len(kind_files):
                     raise ValueError(f'invalid {kind} prelude index file ID at {start}')
                 name = names[start + header:end]
                 if bucket(name, count) != partition:
                     raise ValueError(f'{name.decode()} is in the wrong {kind} prelude index bucket')
-                if kind == 'std' or game_target is None or names[start + 2] & TARGET_BITS[game_target]:
-                    providers[name.decode()].add(filenames[file])
+                if kind != 'game' or game_target is None or names[start + 2] & TARGET_BITS[game_target]:
+                    providers[name.decode()].add(kind_files[file])
                 start = end
     return index
 
@@ -397,10 +455,21 @@ def coverage_errors(library: Library, index: dict[str, dict[str, set[str]]]) -> 
     """Check all declared providers and references, conservatively by spelling."""
     missing: dict[str, set[Path]] = defaultdict(set)
     for kind, files in library.optional.items():
+        folder = 'prelude' if kind == 'dp' else kind
+        if kind == 'dp':
+            seen_dp: set[str] = set()
+            for filename in library.dp_files:
+                for name in sorted(files.get(filename, ())):
+                    if name in seen_dp:
+                        continue
+                    seen_dp.add(name)
+                    if filename not in index['dp'].get(name, ()):
+                        missing[name].add(Path('lib', folder, filename))
+            continue
         for filename, names in files.items():
             for name in names:
                 if filename not in index[kind].get(name, ()):
-                    missing[name].add(Path('lib', kind, filename))
+                    missing[name].add(Path('lib', folder, filename))
     errors = []
     for name, providers in sorted(missing.items()):
         for provider in sorted(providers):

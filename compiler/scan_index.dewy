@@ -125,75 +125,91 @@ sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
     let j=j0
     let p=sc_p
     let n=sc_n
+    let cls=sc_cls
+    let fp=su_flags.ptr
+    let u=sc_unit
     let attrs=false
     loop j <? n and p[j] =? b'@' {
-        let e=sc_ident_end(j + 1)
+        let e=j + 1
+        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
         let a0=p[j + 1]
-        if a0 =? b'n' and sc_word_is(j + 1 "nominal") {su_flags[sc_unit] |= SU_NOMINAL}
-        if a0 =? b'e' and sc_word_is(j + 1 "export") {su_flags[sc_unit] |= SU_EXPORT}
+        if a0 =? b'n' and sc_word_is(j + 1 "nominal") {fp[u] |= SU_NOMINAL}
+        if a0 =? b'e' and sc_word_is(j + 1 "export") {fp[u] |= SU_EXPORT}
         j=e
         if j <? n and p[j] =? b'(' {
             let g=sc_group_end(j)
             if g <? 0 {
-                su_flags[sc_unit] |= SU_EAGER
+                fp[u] |= SU_EAGER
                 return false
             }
             j=g
         }
-        j=sc_spaces(j)
+        loop j <? n and (p[j] =? b' ' or p[j] =? b'\t') {j += 1}
         attrs=true
     }
     if j >=? n or p[j] =? b'\n' or p[j] =? b'#' or p[j] =? b'\r' {return attrs}
     # (keywords by their first letter: most lines start with a name)
     let c0=p[j]
     if c0 =? b'w' and sc_word_is(j "when") {
-        su_flags[sc_unit] |= SU_WHEN
+        fp[u] |= SU_WHEN
         return false
     }
     if (c0 =? b'c' and sc_word_is(j "const")) or (c0 =? b's' and sc_word_is(j "struct")) or (c0 =? b'e' and ((p[j + 1] =? b'n' and sc_word_is(j "enum")) or (p[j + 1] =? b'x' and sc_word_is(j "extern")))) {
-        let k=sc_spaces(sc_ident_end(j))
-        sc_name(k sc_ident_end(k))
+        let k=j
+        loop k <? n and cls[ScanWord(p[k])] & SC_NAME not=? 0 {k += 1}
+        loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
+        let e=k
+        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
+        if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
         return false
     }
     if c0 =? b't' and sc_word_is(j "type") {
-        let k=sc_spaces(sc_ident_end(j))
-        let e=sc_ident_end(k)
-        let a=sc_spaces(e)
-        if e >? k and a <? sc_n and (p[a] =? b'=' or p[a] =? b'[') {
-            sc_name(k e)
+        let k=j + 4
+        loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
+        let e=k
+        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
+        let a=e
+        loop a <? n and (p[a] =? b' ' or p[a] =? b'\t') {a += 1}
+        if e >? k and a <? n and (p[a] =? b'=' or p[a] =? b'[') {
+            su_name_at.push(k)
+            su_name_len.push(e - k)
             return false
         }
     }
-    if p[j] =? b'(' {
+    if c0 =? b'(' {
         # an operator's declaration: ([]=)[K, V] = ...
         let k=j + 1
-        loop k <? sc_n and p[k] not=? b')' and p[k] not=? b'\n' {k += 1}
-        if k <? sc_n and p[k] =? b')' {
+        loop k <? n and p[k] not=? b')' and p[k] not=? b'\n' {k += 1}
+        if k <? n and p[k] =? b')' {
             sc_name(j + 1 k)
             return false
         }
-        su_flags[sc_unit] |= SU_EAGER
+        fp[u] |= SU_EAGER
         return false
     }
-    if sc_ident_char(p[j]) and not (p[j] >=? b'0' and p[j] <=? b'9') {
+    if cls[ScanWord(c0)] & SC_NAME not=? 0 and not (c0 >=? b'0' and c0 <=? b'9') {
         # name [= | : | [T] =], or a, b = ...
         let first=su_name_at.length
         let k=j
         loop true {
-            let e=sc_ident_end(k)
-            sc_name(k e)
-            k=sc_spaces(e)
-            if k <? sc_n and p[k] =? b'[' {
+            let e=k
+            loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
+            if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+            k=e
+            loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
+            if k <? n and p[k] =? b'[' {
                 let g=sc_group_end(k)
                 if g <? 0 {break}
-                k=sc_spaces(g)
+                k=g
+                loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
             }
-            if k <? sc_n and p[k] =? b',' {
-                k=sc_spaces(k + 1)
-                if k <? sc_n and sc_ident_char(p[k]) {continue}
+            if k <? n and p[k] =? b',' {
+                k += 1
+                loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
+                if k <? n and cls[ScanWord(p[k])] & SC_NAME not=? 0 {continue}
                 break
             }
-            if k <? sc_n and ((p[k] =? b'=' and (k + 1 >=? sc_n or p[k + 1] not=? b'=')) or p[k] =? b':') {
+            if k <? n and ((p[k] =? b'=' and (k + 1 >=? n or p[k + 1] not=? b'=')) or p[k] =? b':') {
                 if (c0 =? b'u' and sc_word_is(j "use")) or (c0 =? b'f' and sc_word_is(j "from")) or (c0 =? b'i' and sc_word_is(j "import")) {break}
                 return false
             }
@@ -202,7 +218,7 @@ sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
         su_name_at.truncate(first)
         su_name_len.truncate(first)
     }
-    su_flags[sc_unit] |= SU_EAGER
+    fp[u] |= SU_EAGER
     false
 }
 sc_open=(at:ScanWord):>void=>$unsafe {
@@ -245,10 +261,10 @@ scan_source=(src:string):>[ScanWord ScanWord]=>$unsafe {
             continue
         }
         if c =? b'#' {
-            # (a comment's line: a run of them read one by one, then the search goes on)
+            # (a comment's line: a run of them or an unindented decl follows directly)
             i=__find_newline(p i n)
             if i >=? n {break}
-            if i + 1 <? n and p[i + 1] =? b'#' {i += 1}
+            if i + 1 <? n and p[i + 1] >? b' ' {i += 1}
             else {i=sc_next_line(i 0)}
             continue
         }
