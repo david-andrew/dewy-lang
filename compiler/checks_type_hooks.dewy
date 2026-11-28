@@ -7,10 +7,10 @@ from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym scop
 from p"proof_ops.dewy" import (result_signature)
 from p"proof_ops.dewy" import (proof_atom_type)
 from p"error_ops.dewy" import (nominal_descends)
-from p"refine_rare.dewy" import (ref_holder_candidate ref_atoms ref_generator_element_nonnegative)
+from p"refine_rare.dewy" import (ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type)
 from p"checks_thin.dewy" import (jd)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_EXTERN NF_LITERAL NF_MUT clone has_flag kid kid2 kids mk nkids nkids2 nodes)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone has_flag kid kid2 kids mk nkids nkids2 nodes set_list)
 from p"check.jo" import (FK_INIT FK_NORMAL check_scopes ctxs cx fns prelude refine_deferred syms target_wasm)
 from p"checker_symbol_spelling.dewy" import (sanitize)
 from p"checker_lazy_body.dewy" import (load_body)
@@ -50,6 +50,8 @@ from p"util.jo" import (err_notes files intern name_of pl_inst_decls pl_on pos_f
 from p"diagnostic_exit.dewy" import (fatal)
 from p"warn_if_ops.dewy" import (wi_read_decl)
 from p"refine_metadata.dewy" import (ref_storage_contract ref_validate_signature ref_intern)
+from p"refine.jo" import (ref_predicates)
+from p"type_inference.dewy" import (tu_has_var)
 from p"node_store.dewy" import (node_mod node_sval)
 
 TypeHookWord:type=int64<overflow='wrap'>
@@ -225,6 +227,7 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     if refine_active {
         sig.ret=int32(ref_generator_element_nonnegative(int64(sig.ret)))
         ref_validate_signature(sig.params int64(sig.ret) mask nodes.ptr[decl].pos)
+        if ref_membership_seen {membership_instances(sig.params int64(sig.ret) nodes.ptr[decl].pos)}
         if has_flag(decl NF_EXTERN) {
             # (a refined result is the unsafe declaration's claim, trusted like
             # `ptr<T>` being non-null; a parameter would be a claim about Dewy's values)
@@ -263,6 +266,39 @@ result_candidate=(leaf:int64 need_literal:bool):>CheckerResultCandidate=>{
 result_lookup=(name:int64):>int64=>{
     lookup(name)
 }
+# A membership contract `<(in? c)>` on a concrete signature: the container's
+# `contains` for these two types is called (as `c.contains(h)`, the way `in?`
+# resolves), so a generic one is instantiated for the facts and the run-time
+# check that use it (facts_membership mem_find), and counts as used. The call
+# is checked on typed placeholders and kept nowhere. O(atoms) per signature,
+# and only for a membership atom.
+membership_instances=(params:array<int64> ret:int64 pos:int64):>void=>$unsafe {
+    let ts=[params... ret]
+    loop t0 in ts {
+        let t=prune(t0)
+        loop types.ptr[t].kind =? 'opt' {t=prune(TypeHookWord(types.ptr[t].elem))}
+        if types.ptr[t].kind not=? 'refined' {continue}
+        loop atom in ref_predicates[TypeHookWord(types.ptr[t].st)] {
+            if atom.op not=? 'kw_in' or atom.b.kind not=? 2 or atom.b.value >=? params.length {continue}
+            let ct=ref_projection_type(params[atom.b.value] atom.b.path pos)
+            let ht=prune(TypeHookWord(types.ptr[t].elem))
+            if tu_has_var(ct) or tu_has_var(ht) {continue}
+            let call=mk('call' pos)
+            let callee=mk('field' pos)
+            let container=mk('conv' pos)
+            nodes[container].type=int32(ct)
+            add_flag(container NF_CHECKED)
+            let handle=mk('conv' pos)
+            nodes[handle].type=int32(ht)
+            add_flag(handle NF_CHECKED)
+            nodes[callee].a=int32(container)
+            nodes[callee].name=int32(intern("contains"))
+            nodes[call].a=int32(callee)
+            set_list(call [handle])
+            check_expr(call 0);
+        }
+    }
+}
 instance_preflight=(decl:int64 use_pos:int64):>void=>$unsafe {
     if has_flag(decl NF_EXTERN) {ffi_extern_use(decl use_pos)}
     if target_wasm and nodes.ptr[decl].c not=? 0 {no_web_check(decl use_pos)}
@@ -293,7 +329,10 @@ instance_load=(decl:int64 f:int64 generic:bool):>void=>{
     load_body(decl f)
 }
 instance_validate=(f:int64 sig:FnSig use_pos:int64):>void=>$unsafe {
-    if refine_active and sig.generic {ref_validate_signature(fns.ptr[f].ptypes TypeHookWord(fns.ptr[f].ret) int64(sig.mutmask) use_pos)}
+    if refine_active and sig.generic {
+        ref_validate_signature(fns.ptr[f].ptypes TypeHookWord(fns.ptr[f].ret) int64(sig.mutmask) use_pos)
+        if ref_membership_seen {membership_instances(fns.ptr[f].ptypes TypeHookWord(fns.ptr[f].ret) use_pos)}
+    }
     if sig.generic and pl_on {pl_inst_decls.push(TypeHookWord(fns.ptr[f].decl))}
 }
 instance_attributes=(decl:int64 f:int64 zt:array<int64> use_pos:int64):>void=>$unsafe {

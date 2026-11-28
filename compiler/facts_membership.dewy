@@ -33,8 +33,8 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FACT_CAP FactProjection FactState fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
-from p"facts_compare.dewy" import (fact_assume)
-from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_compare.dewy" import (fact_assume fact_compare)
+from p"facts_value_queries.dewy" import (fact_bound fact_truth)
 from p"facts_pools.dewy" import (fact_pool_keep fact_pool_rank fact_pool_type)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
 from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
@@ -325,15 +325,36 @@ mem_assume=(@s:FactState h:MemWord c:MemWord base:MemWord):>void=>$unsafe {
     if unfolded not=? 0 {fact_assume(@s unfolded true)}
 }
 
-# 1 proven, 0 refuted, -1 unknown.
-mem_truth=(@s:FactState h:MemWord c:MemWord base:MemWord):>MemWord=>{
+# 1 proven, 0 refuted, -1 unknown. An atom not known either way is decided
+# by the body of `contains` unfolded on the two values (its predicate
+# summary): `Key[0]` is in `b` where `b.xs.length >? 0` holds. O(atom + summary).
+mem_truth=(@s:FactState h:MemWord c:MemWord base:MemWord):>MemWord=>$unsafe {
     let atom=mem_refined_atom(@s h c base)
     if atom =? 0 {return -1}
     let b=fact_bound(s atom)
-    if b.wide {return -1}
-    if b.lo >=? 1 {return 1}
-    if b.hi <=? 0 {return 0}
-    -1
+    if not b.wide and b.lo >=? 1 {return 1}
+    if not b.wide and b.hi <=? 0 {return 0}
+    let f=mem_find(fact_terms[c].type base)
+    if f =? 0 or not mem_pure(f) {return -1}
+    let predicate=fact_predicate_summary(f)
+    if predicate =? 0 {return -1}
+    let unfolded=fact_predicate_apply(predicate [c h] @s)
+    if unfolded =? 0 {return -1}
+    if mem_holds_term(s unfolded 8) {1} else {-1}
+}
+
+# Whether the unfolded condition v holds: its conjunctions, disjunctions and
+# comparisons decided on the state's bounds and differences (fact_compare).
+# O(terms), at most `depth` levels.
+mem_holds_term=(s:FactState v:MemWord depth:MemWord):>bool=>$unsafe {
+    if v <=? 0 {return false}
+    let t=fact_terms[v]
+    if depth >? 0 and t.a not=? 0 and t.b not=? 0 {
+        if t.op =? 'kw_and' {return mem_holds_term(s t.a depth - 1) and mem_holds_term(s t.b depth - 1)}
+        if t.op =? 'kw_or' {return mem_holds_term(s t.a depth - 1) or mem_holds_term(s t.b depth - 1)}
+        if t.op =? 'lt' or t.op =? 'le' or t.op =? 'gt' or t.op =? 'ge' or t.op =? 'eq' or t.op =? 'ne' {return fact_compare(s t.op t.a t.b) =? 1}
+    }
+    fact_truth(s v) =? 1
 }
 
 # An unproven or refuted membership at check n (the converted value is n's
@@ -573,9 +594,11 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord):>Mem
                 reaches=true
                 continue
             }
-            # (an element write in the body itself, `w.things[b.h].hp -= 1`: the walk reads its target)
+            # (an element write in the body itself, `w.things[b.h].hp -= 1`, or a record
+            # built there, `Thing[hp []]`, which writes nothing but through its
+            # arguments: the walk reads the target and the arguments)
             let w=event.witness
-            if event.via_fn =? 0 and w >? 0 and w <? nodes.length and (nodes.ptr[w].kind =? 'field' or nodes.ptr[w].kind =? 'index') {
+            if event.via_fn =? 0 and w >? 0 and w <? nodes.length and (nodes.ptr[w].kind =? 'field' or nodes.ptr[w].kind =? 'index' or nodes.ptr[w].kind =? 'call' and nodes.ptr[w].aux =? 2) {
                 reaches=true
                 continue
             }
@@ -744,6 +767,9 @@ mem_after_call=(n:MemWord @s:FactState before:array<int64>):>void=>$unsafe {
     loop i in [0..min(before.length fns.ptr[f].params.length)) {
         if before[i] =? 0 or MemWord(locals.ptr[fns.ptr[f].params[i]].flags) & LF_MUTPARAM =? 0 {continue}
         let after=fact_summary_actual(n i @s true)
+        # (a place below a record, `@s.world`, whose new value the call's effects
+        # named no field of yet: named now, where memberships hang below it)
+        if after =? 0 and mem_holds(s before[i] 3) {after=fact_summary_actual(n i @s)}
         mem_keep_walk(n @s f i before[i] after [] before)
     }
 }

@@ -924,7 +924,10 @@ Any container states handle validity the same way: `h in? c` means `c`'s
 `contains(c h)` (a pure function of the two values), and a membership
 refinement carries it. `b:Body<(in? w)>` on a parameter requires it of the caller
 and gives the callee `contains`'s body as facts; `:>Body<(in? w)>` on a result
-establishes it after the call (for a `@w`, in `w`'s final value). A call keeps the
+establishes it after the call (for a `@w`, in `w`'s final value), and the callee's
+return is proven by that body too (`Key[0]` is in `b` once `b.xs.length >? 0`). On an
+optional or union arm, `:>Key<(in? b)> | none`, it holds once a test (`k isnt? none`)
+picks the arm. A generic `contains` serves every instance a contract names. A call keeps the
 caller's memberships when its callee, read from its body, cannot remove them (it
 only adds, changes items, or writes other fields); a removal keeps every member
 provably different from the removed one (each `add` result is fresh), and anything
