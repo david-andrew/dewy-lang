@@ -1,0 +1,22 @@
+# Compiler workarounds: candidates for first-class facilities
+
+The compile-speed work writes some hand-shaped Dewy to get performance the
+language can't yet express directly. Each entry is a pattern in the compiler's
+own source that a language or library facility could replace, so that ordinary
+code gets the same speed without the contortion. These are candidates to design
+later, not decisions. Add an entry when a new workaround appears, with where it
+was first seen.
+
+| # | Workaround in the compiler source | What it's for | Candidate facility | First seen |
+|---|---|---|---|---|
+| 1 | An impossible condition that calls the function itself, e.g. `if b.length <? 0 {put16_slow(@b 0); return}` (about 147 sites); earlier versions used constant guards like `v <? -999999999999`, one of which fired on `INT64_MIN` | Makes the function recursive so the inliner leaves it out of line | A way to mark a function "never inline" (and "always inline") | 28 (`fa1165678`), 34 (`ef148c1d1`) |
+| 2 | Hand-split `*_slow` / `*_fast` function pairs with the rare path moved out | Keeps hot functions small and spill-free | A "cold" or "unlikely" marking on a branch or function, with the compiler doing the outlining | 15 onward |
+| 3 | Raw string-header prefix checks repeated across checker files | Avoids retain/release on a read-only look | The compiler eliding reference counting for borrowed reads | 4 (`067659410`), 13 |
+| 4 | Reading array headers through raw pointers in `$unsafe` code (`(p as ptr<int64>) - 3`, checking refcount and capacity before writing in place) | An unchecked push or write when capacity and uniqueness are already known | Library calls such as "push within reserved capacity" and "is this array unique", proven safe by facts | 22 onward (`node_mk`, `put16`) |
+| 5 | `.ptr` raw-pointer loops in hot scanners (guarded by `tests/test_ptr_caches.py`) | Removes bounds checks and header reloads in loops | Proof-based check removal for cursor loops, or a checked slice/cursor type that compiles to a pointer walk | 2 onward |
+| 6 | Bit-packing by hand: `(tn << 8) \| fv` keys, packed type flags, 13-bit tagged slots, a symbol id stored in a padding hole | Smaller hot records and fewer loads | Packed or bitfield record layouts | 2, 11, 30 |
+| 7 | Generation-stamped "seen" arrays instead of clearing | O(1) reset of a visited set between walks | A library stamped-set or sparse-set type | 9 |
+| 8 | Pooled scratch arrays kept in globals and reused across calls | Avoids allocation per walk | Scratch or arena allocation scoped to a pass | 9 |
+| 9 | Hand-built byte lookup and jump tables (`RD_EXPR_MODE`, `PE_CONT`/`RD_CONT`) | Branch-free dispatch on a byte | Compile-time constant tables placed in read-only data, and dense `match` on bytes compiled to a table | 23, 30 |
+| 10 | Runtime-gated AVX2/SSE2 scanning helpers in the runtime | Fast byte and line scanning | SIMD in the library with run-time CPU dispatch (the same gap the target-name dogfood found) | 26 (`91d56f599`) |
+| 11 | Limiting a hot function to about seven locals, and hoisting globals into locals by hand | Avoids register spills | Better register allocation; nothing for the language | 21 |
