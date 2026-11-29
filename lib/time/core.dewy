@@ -829,7 +829,7 @@ _read_year=(@c:_Cursor):>int?=>{
     sign*v
 }
 read_fields=(@c:_Cursor):>Fields|ParseError=>{
-    let bad=ParseError["expected YYYY-MM-DD, then optionally Thh:mm:ss.fraction"]
+    let bad=ParseError["expected YYYY-MM-DD, then optionally Thh:mm:ss.fraction (or a space for the T)"]
     let year=_read_year(@c)
     if year is? none {return bad}
     if not _eat(@c 45) {return bad}
@@ -840,8 +840,10 @@ read_fields=(@c:_Cursor):>Fields|ParseError=>{
     if month <? 1 or month >? 12 {return ParseError["month {month} is not 1 to 12"]}
     if day <? 1 or day >? days_in_month(year month) {return ParseError["{_year_text(year)}-{pad(month 2)} has no day {day}"]}
     let f=Fields[year month day 0 0 0 0 false]
+    # (RFC 3339 lets a space stand for the `T`, where a time follows)
     let sep=_byte(c c.at)
-    if sep not=? 84 and sep not=? 116 {return f}
+    let spaced=sep =? 32 and _byte(c c.at+1) >=? 48 and _byte(c c.at+1) <=? 57
+    if sep not=? 84 and sep not=? 116 and not spaced {return f}
     c.at=c.at+1
     let hour=_digits(@c 2)
     if hour is? none or not _eat(@c 58) {return bad}
@@ -920,6 +922,9 @@ instant_parse=(text:string):>Instant|ParseError|OffGrid|OutsideCoverage|InvalidF
     let offset=read_offset(@c) or_throw
     if offset =? NO_OFFSET {return ParseError["an instant needs an offset, as `2026-10-24T12:00:00Z`; a local time is `zoned`"]}
     if not f.has_time {return ParseError["an instant needs a time of day, as `2026-10-24T12:00:00Z`; a date is `date`"]}
+    # (a zone in brackets is how `zoned` writes; reading it needs the zone rules, which an instant
+    # alone never links)
+    if _byte(c c.at) =? 91 {return ParseError["a zone in brackets is a zoned time: read it with `zoned(text)` and take its `.nominal`"]}
     if c.at not=? (text as array<uint8>).length {return ParseError["unexpected text after the instant"]}
     let axis=_axis_of(f offset) or_throw
     _instant(axis)

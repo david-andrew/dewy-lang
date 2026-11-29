@@ -1965,7 +1965,9 @@ The measure of a reversed, empty range is `0s`.
 checked while compiling: a date that does not exist, a leap second that never happened, a
 local time in a daylight-saving gap or repeated hour are compile errors that say what to
 write. Passing, they are plain values. The same calls on runtime text return the failure as
-a value (`Instant | ParseError | InvalidFields | OffGrid | OutsideCoverage`). `utc"..."` keeps a
+a value (`Instant | ParseError | InvalidFields | OffGrid | OutsideCoverage`). As RFC 3339 allows,
+a space may stand for the `T` before a time (`2026-10-24 12:00:00Z`). A zone in brackets, as
+`zoned` writes it, reads with `zoned(text)`; `instant(text)` says so rather than link the zone rules. `utc"..."` keeps a
 `:60` label, and `.nominal` gives its instant. A UTC label before 1961 is outside coverage, and
 such an `Instant` prints as a TT label.
 
