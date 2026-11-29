@@ -46,17 +46,17 @@ def assert_reported(status, err):
 def test_main_thread_stack_overflow_is_reported(compiler, tmp_path):
     binary = build_native(compiler, tmp_path, MAIN_OVERFLOW)
     assert run_native(binary, '1000')[:2] == (0, '1000 1001\n')
-    assert_reported(*run_native(binary, '1000000')[::2])
+    assert_reported(*run_native(binary, '100000000')[::2])
 
 
 def test_worker_stack_overflow_is_reported(compiler, tmp_path):
     binary = build_native(compiler, tmp_path, WORKER_OVERFLOW)
     assert run_native(binary, '1000')[:2] == (0, '16120\n')
     for _ in range(3):
-        assert_reported(*run_native(binary, '1000000')[::2])
+        assert_reported(*run_native(binary, '100000000')[::2])
 
 
 def test_task_stack_overflow_is_reported(compiler, tmp_path):
     binary = build_native(compiler, tmp_path, TASK_OVERFLOW)
     assert run_native(binary, '1000')[:2] == (0, '1000 1001\n')
-    assert_reported(*run_native(binary, '1000000')[::2])
+    assert_reported(*run_native(binary, '100000000')[::2])
