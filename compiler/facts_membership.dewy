@@ -1194,6 +1194,30 @@ mem_record_assume=(record:MemWord rt:MemWord @s:FactState):>void=>$unsafe {
         }
     }
 }
+# A read of field `selector` (value held) of record value `record` of type t0 whose
+# contract is a membership of a sibling, `level.player` for `player:Body<(in?
+# world)>`: the contract holds of the record's value (checked at construction and
+# after every change of the sibling), so the read assumes it. O(fields) of a record
+# with membership field contracts, nothing for others.
+mem_field_read=(@s:FactState record:MemWord t0:MemWord selector:MemWord held:MemWord):>void=>$unsafe {
+    if record =? 0 or held =? 0 {return}
+    let rt=fact_type(representation_type(t0))
+    if types.ptr[rt].kind not=? 'struct_' or not ref_membership_record(rt) or not ref_dependent_record(rt) {return}
+    let si=MemWord(types.ptr[rt].st)
+    let base_field=MemWord(structs.ptr[si].fields)
+    loop k in [0..MemWord(structs.ptr[si].nfields)) {
+        if MemWord(fields.ptr[base_field + k].name) not=? selector {continue}
+        let ft=prune(MemWord(fields.ptr[base_field + k].type))
+        if types.ptr[ft].kind not=? 'refined' {return}
+        loop atom in ref_predicates[MemWord(types.ptr[ft].st)] {
+            if atom.op not=? 'kw_in' or atom.b.kind not=? 5 or atom.b.path.length not=? 0 {continue}
+            let j=atom.b.value
+            let container=fact_project(@s record MemWord(fields.ptr[base_field + j].name) false MemWord(fields.ptr[base_field + j].type))
+            mem_assume(@s held container MemWord(types.ptr[ft].elem))
+        }
+        return
+    }
+}
 mem_record_check=(n:MemWord parent:MemWord rt:MemWord @s:FactState):>void=>$unsafe {
     let values=fact_route_values(@s fact_route(parent @s))
     if values.length =? 0 {return}

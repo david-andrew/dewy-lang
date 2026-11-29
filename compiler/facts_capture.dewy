@@ -38,7 +38,8 @@ from p"facts_maps.dewy" import (fact_ensured_close fact_keys_copy fact_keys_elem
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
 from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bitwise fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
-from p"facts_membership.dewy" import (mem_capture mem_contains_fn mem_handle_type mem_note mem_result_fresh mem_wanted)
+from p"facts_membership.dewy" import (mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_result_fresh mem_wanted)
+from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_pushes.dewy" import (fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes)
@@ -461,6 +462,9 @@ fc_field=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let selector=if nodes.ptr[n].aux =? -2 {CaptureWord(nodes.ptr[n].ival)} else {CaptureWord(nodes.ptr[n].name)}
         let stored=refine_storage(n ntype(n))
         let held=fact_project(@s base selector false stored)
+        # (a field whose contract is a membership of a sibling, `ship:Entity<(in? field)>`:
+        # the record keeps it after every change, so a read gives it, facts_membership)
+        if ref_membership_fields and nodes.ptr[n].aux >=? 0 {mem_field_read(@s base ntype(CaptureWord(nodes.ptr[n].a)) selector held)}
         if ref_self_active {
             ref_self_place_read(n held @s)
             # (a field a call or a sibling's store kept: the record holds its bound again)
