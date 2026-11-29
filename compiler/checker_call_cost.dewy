@@ -39,6 +39,125 @@ arg_cost=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
     }
     arg_cost_rest(a pat @binds)
 }
+ccc_ordered=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord ctx_mask:CCWord):>CCWord=>$unsafe {
+    if cd.args.length <? 0 {return ccc_ordered(@cd @recv_fits later lit_mask ctx_mask)}
+    let np=CCWord(cd.args.length)
+    let args_p=cd.args.ptr
+    let mutmask=CCWord(decl_infos.ptr[cd.di].sig.mutmask)
+    let order:array<int64>=[]
+    loop mutable_pass in [0..2) {
+        loop i in [0..np) {
+            let mutable_arg=(mutmask & (CCWord(1) << CCWord(i))) not=? 0
+            if mutable_arg =? (mutable_pass =? 0) {order.push(i)}
+        }
+    }
+    let cost:CCWord=0
+    let params_p=decl_infos.ptr[cd.di].sig.params.ptr
+    loop phase0 in [0..3) {
+        let phase=CCWord(phase0)
+        if phase >? 0 and (later & phase) =? 0 {continue}
+        loop i0 in [0..np) {
+            let i=CCWord(order.ptr[i0])
+            let a=CCWord(args_p[i])
+            if a =? 0 {continue}
+            let cls:CCWord=0
+            if later not=? 0 {
+                let bit=CCWord(1) << i
+                if (ctx_mask & bit) not=? 0 {cls=2}
+                else if (lit_mask & bit) not=? 0 {cls=1}
+            }
+            if cls not=? phase {continue}
+            let pt=CCWord(params_p[i])
+            if (mutmask & (CCWord(1) << i)) not=? 0 and cls not=? 2 {
+                let r=call_mutable_cost(a pt @cd.binds @recv_fits i =? 0)
+                if r <? 0 {return -(i + 1)}
+                cost+=r
+                continue
+            }
+            let r=if cls =? 0 {arg_cost_plain(a pt @cd.binds)} else {arg_cost(a pt @cd.binds)}
+            if i =? 0 and r >=? 0 {recv_fits=true}
+            if r <? 0 {return i + 1}
+            cost+=r
+        }
+    }
+    cd.ok=true
+    cd.cost=cost
+    0
+}
+# Fast exact-match scoring for arguments already proven non-literal and non-context-dependent.
+arg_cost_plain=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
+    let an=nodes.ptr + a
+    let nt=CCWord(an[0].type)
+    let ak=an[0].kind
+    if nt not=? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
+        let tp=types.ptr
+        let t=if nt =? pat and (CCWord(tp[pat].flags) & 1) =? 0 {pat} else {tu_prune(pat)}
+        if (nt =? t or tu_prune(nt) =? t) and (CCWord(tp[t].flags) & 1) =? 0 {
+            let tk=tp[t].kind
+            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
+                return 0
+            }
+        }
+    }
+    arg_cost_rest(a pat @binds)
+}
+# Positional <=64-arg candidate scoring with precomputed literal/context bitmasks.
+call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord ctx_mask:CCWord):>CCWord=>$unsafe {
+    let np=CCWord(cd.args.length)
+    cd.plain=later =? 0
+    let mutmask=CCWord(decl_infos.ptr[cd.di].sig.mutmask)
+    if refine_active and cd.binds.length >? 0 and mutmask not=? 0 {
+        return ccc_ordered(@cd @recv_fits later lit_mask ctx_mask)
+    }
+    let args_p=cd.args.ptr
+    let params_p=decl_infos.ptr[cd.di].sig.params.ptr
+    let cost:CCWord=0
+    if later =? 0 {
+        loop i in [CCWord(0)..np) {
+            let a=CCWord(args_p[i])
+            if a =? 0 {continue}
+            let pt=CCWord(params_p[i])
+            if (mutmask & (CCWord(1) << i)) not=? 0 {
+                let r=call_mutable_cost(a pt @cd.binds @recv_fits i =? 0)
+                if r <? 0 {return -(i + 1)}
+                cost+=r
+                continue
+            }
+            let r=arg_cost_plain(a pt @cd.binds)
+            if i =? 0 and r >=? 0 {recv_fits=true}
+            if r <? 0 {return i + 1}
+            cost+=r
+        }
+        cd.ok=true
+        cd.cost=cost
+        return 0
+    }
+    loop phase0 in [0..3) {
+        let phase=CCWord(phase0)
+        if phase >? 0 and (later & phase) =? 0 {continue}
+        loop i in [CCWord(0)..np) {
+            let a=CCWord(args_p[i])
+            if a =? 0 {continue}
+            let bit=CCWord(1) << i
+            let cls:CCWord=if (ctx_mask & bit) not=? 0 {2} else if (lit_mask & bit) not=? 0 {1} else {0}
+            if cls not=? phase {continue}
+            let pt=CCWord(params_p[i])
+            if (mutmask & bit) not=? 0 and cls not=? 2 {
+                let r=call_mutable_cost(a pt @cd.binds @recv_fits i =? 0)
+                if r <? 0 {return -(i + 1)}
+                cost+=r
+                continue
+            }
+            let r=if cls =? 0 {arg_cost_plain(a pt @cd.binds)} else {arg_cost(a pt @cd.binds)}
+            if i =? 0 and r >=? 0 {recv_fits=true}
+            if r <? 0 {return i + 1}
+            cost+=r
+        }
+    }
+    cd.ok=true
+    cd.cost=cost
+    0
+}
 # Zero means success; +/- (index + 1) identifies a value/mutable rejection.
 # The caller builds diagnostics only for rejected candidates, in its cold frame.
 call_candidate_cost=(@cd:Cand @recv_fits:bool):>CCWord=>$unsafe {

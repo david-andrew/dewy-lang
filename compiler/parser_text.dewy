@@ -13,7 +13,7 @@ from p"parser_cursor.dewy" import (cur_pos pk skip_newlines)
 from p"parser_decls.dewy" import (parse_toplevel)
 from p"parser_expr.dewy" import (parse_expr)
 from p"parser_stmts.dewy" import (parse_indented_block)
-from p"util.jo" import (files intern pl_on pl_reached pos_file)
+from p"util.jo" import (files intern intern_sub pl_on pl_reached pos_file)
 from p"node_store.dewy" import (node_with_sval)
 
 TextWord:type=int64<overflow='wrap'>
@@ -135,9 +135,38 @@ __utf8_len1=(t:string):>bool=>{
 
 parse_string_token=(t:TextWord):>int64=>$unsafe {
     let pos=p_toks[t].pos
-    let s=tok_src(t)
     let flags=TextWord(p_toks[t].flags)
     let raw=flags & STRF_RAW not=? 0
+    if flags & STRF_TRIPLE =? 0 {
+        let start=TextWord(p_toks[t].start)
+        let n_len=TextWord(p_toks[t].len)
+        let p=(p_src as array<uint8>).ptr + start
+        let plain=raw
+        if not plain {
+            plain=true
+            if not (n_len =? 1 and p[0] =? 123) {
+                let k:TextWord=0
+                loop k <? n_len {
+                    let c=p[k]
+                    if c =? 92 or c =? 123 or c =? 125 {
+                        plain=false
+                        break
+                    }
+                    k += 1
+                }
+            }
+        }
+        if plain {
+            let n=mk('str_lit' pos)
+            nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (int32<overflow='wrap'>(intern_sub(p_src start n_len))))
+            if n_len =? 1 or (n_len >=? 2 and n_len <=? 4 and ((p[0] >=? 0xc0 and p[0] <? 0xe0 and n_len =? 2) or (p[0] >=? 0xe0 and p[0] <? 0xf0 and n_len =? 3) or (p[0] >=? 0xf0 and n_len =? 4))) {
+                add_flag(n NF_CHARLIKE)
+                if flags & STRF_SINGLE not=? 0 {add_flag(n NF_SQUOTE)}
+            }
+            return n
+        }
+    }
+    let s=tok_src(t)
     if flags & STRF_TRIPLE not=? 0 {s=dedent_triple(s)}
     let sb=s as array<uint8>
     let n=mk('str_lit' pos)

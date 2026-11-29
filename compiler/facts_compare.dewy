@@ -3,13 +3,13 @@ $runtime_checks
 from p"ast.jo" import (kid nodes)
 from p"check.jo" import (fns)
 from p"checker_tokens.dewy" import (Tok)
-from p"facts.jo" import (FACT_CAP FACT_RECORD FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_RECORD FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_shared_literals fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_values.dewy" import (fact_domain fact_pair_key fact_project fact_signed_twin fact_twin_of fact_type)
 from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_named_mask fact_new fact_set_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
@@ -1003,6 +1003,20 @@ fact_record_value=(v:CompareWord):>bool=>$unsafe {
 }
 fact_distinct=(s:FactState a:CompareWord b:CompareWord):>bool=>a not=? 0 and b not=? 0 and fact_projection_find(s a FACT_DISTINCT - b false) >=? 0
 
+fact_anon_lit=(diff_mask:CompareWord v:CompareWord bnd:FactBound cmp_origin:CompareWord):>bool=>$unsafe {
+    if bnd.lo not=? bnd.hi or bnd.lo <=? FACT_MIN or bnd.hi >=? FACT_MAX {return false}
+    let fv=fact_terms.ptr + v
+    if fv[0].op not=? 'eof' or fv[0].a not=? 0 or fv[0].b not=? 0 or fv[0].type not=? 0 {return false}
+    if (diff_mask & (CompareWord(1) << (v & 63))) not=? 0 {return false}
+    let orig=CompareWord(fv[0].origin)
+    if orig =? 0 {return fact_shared_literals.length =? 0}
+    if cmp_origin <=? 0 or fact_shared_literals.length not=? 0 or nodes.ptr[cmp_origin].kind not=? 'binary' {return false}
+    if nodes.ptr[orig].kind not=? 'int_lit' {return false}
+    let na=CompareWord(nodes.ptr[cmp_origin].a)
+    let nb=CompareWord(nodes.ptr[cmp_origin].b)
+    orig =? na or orig =? nb or (na >? 0 and nodes.ptr[na].kind =? 'conv' and CompareWord(nodes.ptr[na].a) =? orig) or (nb >? 0 and nodes.ptr[nb].kind =? 'conv' and CompareWord(nodes.ptr[nb].a) =? orig)
+}
+
 fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
     if v =? 0 {return}
     let known:CompareWord=fact_truth(s v)
@@ -1157,8 +1171,11 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
     let y0=y
     let exact=false
     if op =? 'eq' {
-        fact_difference(@s a b 0 t.origin)
-        fact_difference(@s b a 0 t.origin)
+        let dm=CompareWord(s.diff_a_mask) | CompareWord(s.diff_b_mask) | CompareWord(fact_named_mask)
+        if not fact_anon_lit(dm a x t.origin) and not fact_anon_lit(dm b y t.origin) {
+            fact_difference(@s a b 0 t.origin)
+            fact_difference(@s b a 0 t.origin)
+        }
         let lo:CompareWord=max(x.lo y.lo)
         let hi:CompareWord=min(x.hi y.hi)
         x.lo=lo
@@ -1201,7 +1218,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
         let x_open=x.lo =? FACT_MIN and fact_open_endpoint(s a false)
         let y_open=y.hi =? FACT_MAX and fact_open_endpoint(s b true)
         # (a guard's own relation, written by the program: the wider cap)
-        fact_difference(@s a b (-d) t.origin 16)
+        let dm=CompareWord(s.diff_a_mask) | CompareWord(s.diff_b_mask) | CompareWord(fact_named_mask)
+        if not fact_anon_lit(dm a x t.origin) and not fact_anon_lit(dm b y t.origin) {
+            fact_difference(@s a b (-d) t.origin 16)
+        }
         # (two uint64 values, b the twin of an int64 such as a length: a is below
         # it too as an int64, `i <? xs.length` with i:uint64, for `xs[i]`)
         if fact_type(fact_terms[a].type) =? T_U64 and fact_type(fact_terms[b].type) =? T_U64 {fact_twin_below(@s a b d t.origin)}

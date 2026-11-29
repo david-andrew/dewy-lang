@@ -22,7 +22,7 @@ from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole subst_partial
 from p"checks_call_errors.dewy" import (call_type_arity call_rejection_text call_no_candidate call_resolve_error call_ide_ref call_capture_block)
 from p"member_replay.jo" import (member_record)
 from p"member_admit.dewy" import (member_candidates)
-from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost)
+from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost call_candidate_cost_pos)
 from p"checker_call_convert.dewy" import (call_mutable_cost)
 from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg check_args_untyped)
@@ -583,12 +583,34 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let positional=true
     let n_args=CRWord(args.length)
     let ap=args.ptr
-    let np0=nodes.ptr
+    let pos_later:CRWord=0
+    let pos_lit_mask:CRWord=0
+    let pos_ctx_mask:CRWord=0
     loop i in [CRWord(0)..n_args) {
         let arg=ap[i]
-        if arg =? 0 or np0[arg].kind =? 'namedarg' {
+        if arg =? 0 {
             positional=false
             break
+        }
+        let an=nodes.ptr + arg
+        let ak=an[0].kind
+        if ak =? 'namedarg' {
+            positional=false
+            break
+        }
+        if n_args <=? 64 {
+            let afl=CRWord(an[0].flags)
+            let is_ctx=false
+            if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and an[0].type not=? 0 and node_aux2(an[0].op_ext) not=? -1))) {
+                is_ctx=ctx_dependent(arg)
+            }
+            if is_ctx {
+                pos_later |= 2
+                pos_ctx_mask |= (CRWord(1) << i)
+            } else if (afl & 256) not=? 0 {
+                pos_later |= 1
+                pos_lit_mask |= (CRWord(1) << i)
+            }
         }
     }
     let cands:array<Cand>=[]
@@ -600,16 +622,21 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let a0i:CRWord=0
     let rat_on=rational_module_found >=? 0
     if decls.length >? 1 {
-        loop i in [0..args.length) and a in args {
+        loop i in [CRWord(0)..n_args) {
+            let a=CRWord(ap[i])
             let an=nodes.ptr + a
             let ak=an[0].kind
             if ak =? 'namedarg' {break}
             let nt=CRWord(an[0].type)
             let afl=CRWord(an[0].flags)
-            let a_op=an[0].op_ext
-            if nt =? 0 or is_lit(a) {continue}
-            if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and node_aux2(a_op) not=? -1))) {
-                if ctx_dependent(a) {continue}
+            if nt =? 0 or (afl & 256) not=? 0 {continue}
+            if positional and n_args <=? 64 {
+                if (pos_ctx_mask & (CRWord(1) << i)) not=? 0 {continue}
+            } else {
+                let a_op=an[0].op_ext
+                if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and node_aux2(a_op) not=? -1))) {
+                    if ctx_dependent(a) {continue}
+                }
             }
             let pt=prune(nt)
             if (CRWord(types.ptr[pt].flags) & 1) =? 0 {
@@ -625,7 +652,10 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let bpool=rfc_binds_pool
     rfc_binds_pool=[]
     let ntargs=targs_here.length
-    loop d in decls {
+    let dp=decls.ptr
+    let ndecls=CRWord(decls.length)
+    loop di0 in [CRWord(0)..ndecls) {
+        let d=CRWord(dp[di0])
         let np:CRWord=CRWord(nodes.ptr[d].nlist)
         let has_kinds=rfc_has_pk(d)
         if positional and n_args not=? np and not has_kinds and (rest_bundles.length =? 0 or not decl_has_rest(d)) {
@@ -654,11 +684,12 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             } else if a0k =? 'bool_' {
                 if pk0 =? 'array' or pk0 =? 'str_' or pk0 =? 'int_' or pk0 =? 'float_' or pk0 =? 'vec' or pk0 =? 'struct_' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
             } else if a0k =? 'struct_' {
-                if pk0 =? 'str_' or pk0 =? 'bool_' or pk0 =? 'vec' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+                if pk0 =? 'str_' or pk0 =? 'bool_' or pk0 =? 'vec' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' or (pk0 =? 'float_' and not rat_on) {continue}
             }
         }
         let cd=Cand[decl = d di = di]
-        if positional and n_args =? np and not has_kinds {
+        let pos_exact=positional and n_args =? np and not has_kinds
+        if pos_exact {
             cd.args = args
         }
         else {
@@ -668,15 +699,17 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         let sntp=CRWord(decl_infos.ptr[di].sig.ntp)
         if sntp >? 0 {
-            bpool.clear()
-            loop k in [CRWord(0)..sntp) {bpool.push(0)}
+            if cap(bpool) <? sntp {bpool.reserve(max(sntp 8))}
+            __set_len(bpool sntp)
+            let bpp=bpool.ptr
+            loop k in [CRWord(0)..sntp) {bpp[k]=0}
             cd.binds = bpool
             bpool = []
         }
         if ntargs >? 0 {
             loop i in [0..ntargs) and t in targs_here {cd.binds.ptr[i] = t}
         }
-        let failed=call_candidate_cost(@cd @recv_fits)
+        let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@cd @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@cd @recv_fits)}
         if failed not=? 0 {
             if sntp >? 0 {
                 bpool = cd.binds

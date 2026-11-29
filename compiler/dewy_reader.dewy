@@ -13283,7 +13283,28 @@ rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
     let i:int64=(int64<overflow='wrap'>(opening) + int64<overflow='wrap'>(width))
     let stop:int64=(int64<overflow='wrap'>(token.stop) - int64<overflow='wrap'>(width))
     if raw {
-        return rd_dn_text(@reader_ctx @reader_nodes reader_ctx.stores.host[0].bytes_slice(source i stop) token.start)
+        let n:int64=node_mk(@reader_nodes 'str_lit' rd_mkpos(reader_ctx.file token.start))
+        let sid:int64=reader_ctx.stores.host[0].intern_sub(source i int64<overflow='wrap'>(stop) - int64<overflow='wrap'>(i))
+        let oe:uint32=node_with_sval(reader_nodes.ptr[n].op_ext int32<overflow='wrap'>(sid))
+        reader_nodes.ptr[n].op_ext=oe
+        return n
+    }
+    if (reader_ctx.reader.dn_string_problem.message as array<uint8>).length =? 0 {
+        let sp=(source as array<uint8>).ptr
+        let scan:int64<overflow='wrap'>=i
+        let stopw:int64<overflow='wrap'>=stop
+        loop scan <? stopw {
+            let c=sp[scan]
+            if c =? b'\{' or c =? b'\\' {break}
+            scan += 1
+        }
+        if scan =? stopw {
+            let n:int64=node_mk(@reader_nodes 'str_lit' rd_mkpos(reader_ctx.file token.start))
+            let sid:int64=reader_ctx.stores.host[0].intern_sub(source i int64(stopw - int64<overflow='wrap'>(i)))
+            let oe:uint32=node_with_sval(reader_nodes.ptr[n].op_ext int32<overflow='wrap'>(sid))
+            reader_nodes.ptr[n].op_ext=oe
+            return n
+        }
     }
     let chunks:array<int64>=[]
     let bytes_:array<uint8>=[]

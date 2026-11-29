@@ -49,11 +49,20 @@ record_value_member=(t:ProtocolWord hashing:bool):>ProtocolWord=>$unsafe {
     f
 }
 
-check_value_members=(t0:ProtocolWord hashing:bool @seen:dict<int64 bool>):>void=>$unsafe {
+let cv_seen_gen:array<int32>=[]
+let cv_seen_cur:int32=0
+
+check_value_members=(t0:ProtocolWord hashing:bool):>void=>$unsafe {
     let t=prune(t0)
     let key=ProtocolWord(t) * 2 + int64(hashing)
-    if seen.has(key) or has_var(t) {return}
-    seen[key]=true
+    if key <? cv_seen_gen.length and cv_seen_gen.ptr[key] =? cv_seen_cur {return}
+    if has_var(t) {return}
+    if key >=? cv_seen_gen.length {
+        let need=max(key + 1 ProtocolWord(types.length) * 2)
+        let nc=max(need cv_seen_gen.length * 2 + 256)
+        cv_seen_gen.resize(nc)
+    }
+    cv_seen_gen.ptr[key]=cv_seen_cur
     if is_value_collection_type(t) {
         if hashing and not value_hash_fns.has(t) {
             value_hash_fns[t]=resolve_by_types(intern("hash") [t] 0 true)
@@ -73,7 +82,7 @@ check_value_members=(t0:ProtocolWord hashing:bool @seen:dict<int64 bool>):>void=
             if et =? T_STR or tkind(et) =? 'array' or tkind(et) =? 'fixed' or tkind(et) =? 'struct_' or tkind(et) =? 'tuple' {runtime_fn("__ct_str_eq");}
             if et =? T_MATH_INT or tkind(et) =? 'array' and quantity_base(telem(et)) =? T_MATH_INT {runtime_fn("__mi_ct_compare");}
         }
-        check_value_members(ProtocolWord(types.ptr[t].elem) hashing @seen)
+        check_value_members(ProtocolWord(types.ptr[t].elem) hashing)
         return
     }
     if k =? 'struct_' {
@@ -88,33 +97,37 @@ check_value_members=(t0:ProtocolWord hashing:bool @seen:dict<int64 bool>):>void=
         if f not=? 0 {return}
     }
     if k =? 'array' or k =? 'fixed' or k =? 'opt' {
-        check_value_members(ProtocolWord(types.ptr[t].elem) hashing @seen)
+        check_value_members(ProtocolWord(types.ptr[t].elem) hashing)
     } else if k =? 'tuple' {
-        loop i in [0..ProtocolWord(types.ptr[t].nargs)) {check_value_members(targ(t i) hashing @seen)}
+        loop i in [0..ProtocolWord(types.ptr[t].nargs)) {check_value_members(targ(t i) hashing)}
     } else if k =? 'struct_' or k =? 'enum_' {
         layout(t)
         let si=ProtocolWord(types.ptr[t].st)
         if k =? 'struct_' {
             loop i in [0..ProtocolWord(structs.ptr[si].nfields)) {
-                check_value_members(ProtocolWord(fields.ptr[ProtocolWord(structs.ptr[si].fields) + i].type) hashing @seen)
+                check_value_members(ProtocolWord(fields.ptr[ProtocolWord(structs.ptr[si].fields) + i].type) hashing)
             }
         } else {
             loop i in [0..ProtocolWord(structs.ptr[si].nvariants)) {
                 let vi=ProtocolWord(structs.ptr[si].variants) + i
                 loop j in [0..ProtocolWord(variants.ptr[vi].nfields)) {
-                    check_value_members(ProtocolWord(fields.ptr[ProtocolWord(variants.ptr[vi].fields) + j].type) hashing @seen)
+                    check_value_members(ProtocolWord(fields.ptr[ProtocolWord(variants.ptr[vi].fields) + j].type) hashing)
                 }
             }
         }
     }
 }
 
-prepare_value_helpers=():>bool=>{
+prepare_value_helpers=():>bool=>$unsafe {
     let before=fns.length
-    let seen=dict<int64 bool>()
+    if cv_seen_cur =? int32(2147483647) {
+        if cv_seen_gen.length >? 0 {mem_set(cv_seen_gen.ptr as ptr<uint8> 0 cv_seen_gen.length * 4)}
+        cv_seen_cur=int32(0)
+    }
+    cv_seen_cur=int32<overflow='wrap'>(int64(cv_seen_cur) + 1)
     loop [t demand] in value_helper_types {
-        if demand & 1 not=? 0 {check_value_members(t false @seen)}
-        if demand & 2 not=? 0 {check_value_members(t true @seen)}
+        if demand & 1 not=? 0 {check_value_members(t false)}
+        if demand & 2 not=? 0 {check_value_members(t true)}
     }
     fns.length >? before
 }

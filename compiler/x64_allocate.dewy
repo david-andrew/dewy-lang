@@ -273,8 +273,64 @@ ra_spill_reserve=(need:XWord):>void=>$unsafe {
     ra_spills_cap=ncap
 }
 
-# Call-free default-mode linear scan over compacted v_order[0..v_order_n).
-# Zero calls inside the loop keeps all hot state in both caller- and callee-saved regs.
+ra_fast_spill_victim=(v:XWord pos:XWord vlast:XWord np:XWord flags:XWord nactive:XWord):>XWord=>$unsafe {
+    if v <? -999999 {return ra_fast_spill_victim(v pos vlast np flags nactive)}
+    let vector=(flags & 1) not=? 0
+    let crosses=(flags & 2) not=? 0
+    let vl=v_live
+    let loc_arr=vloc
+    let active=ra_active_p
+    let byreg=ra_byreg8_p
+    let bits=ra_bit_p
+    let best:XWord=-1
+    let vlen:XWord=vlast - (if v <? np {-1} else {pos}) + 1
+    let vw:XWord=XWord(vl[v].weight)
+    let best_len:XWord=0
+    let best_w:XWord=0
+    let best_last:XWord=0
+    loop k in [0..nactive) {
+        let a:XWord=active[k]
+        let ra:XWord=loc_arr[a]
+        if (ra >=? XMM) not=? vector {continue}
+        let alast:XWord=XWord(vl[a].last)
+        let alen:XWord=alast - (if a <? np {-1} else {XWord(vl[a].first)}) + 1
+        let aw:XWord=XWord(vl[a].weight)
+        let xa:XWord=aw * vlen
+        let yv:XWord=vw * alen
+        if not (xa <? yv or (xa =? yv and alast >? vlast)) {continue}
+        if best <? 0 {
+            best = a; best_len = alen; best_w = aw; best_last = alast
+        } else {
+            let xb:XWord=aw * best_len
+            let yb:XWord=best_w * alen
+            if xb <? yb or (xb =? yb and alast >? best_last) {
+                best = a; best_len = alen; best_w = aw; best_last = alast
+            }
+        }
+    }
+    if best <? 0 {return -1}
+    let reg=loc_arr[best]
+    loc_arr[best] = LOC_SPILL
+    let sp_p=ra_spills_p
+    let sp_n=ra_spills_n
+    if vsave[best] {vsave[best] = false}
+    else {sp_p[sp_n] = int32<overflow='wrap'>(best); sp_n += 1}
+    let sv=crosses and (reg >=? XMM or (bits[reg] & 0xF008) =? 0)
+    if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
+    ra_spills_n = sp_n
+    let rk=XWord(byreg[reg])
+    byreg[reg] = int8(-1)
+    let na=nactive - 1
+    if rk <? na {
+        let moved:XWord=active[na]
+        active[rk] = moved
+        byreg[loc_arr[moved]] = int8<overflow='wrap'>(rk)
+    }
+    reg
+}
+
+# Default-mode linear scan over compacted v_order[0..v_order_n).
+# Cold spill-victim scan is outlined so Pass-1 release RA keeps hot loop state in callee-saved regs.
 allocate_fast=():>void=>$unsafe {
     let ord_n:XWord=XWord(v_order_n)
     ra_spills_n = 0
@@ -436,48 +492,11 @@ allocate_fast=():>void=>$unsafe {
                 if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
             }
             else {
-                let best:XWord=-1
-                let vlen:XWord=vlast - (if v <? np {-1} else {pos}) + 1
-                let vw:XWord=XWord(vl[v].weight)
-                let best_len:XWord=0
-                let best_w:XWord=0
-                let best_last:XWord=0
-                loop k in [0..nactive) {
-                    let a:XWord=active[k]
-                    let ra:XWord=loc_arr[a]
-                    if (ra >=? XMM) not=? vector {continue}
-                    let alast:XWord=XWord(vl[a].last)
-                    let alen:XWord=alast - (if a <? np {-1} else {XWord(vl[a].first)}) + 1
-                    let aw:XWord=XWord(vl[a].weight)
-                    let xa:XWord=aw * vlen
-                    let yv:XWord=vw * alen
-                    if not (xa <? yv or (xa =? yv and alast >? vlast)) {continue}
-                    if best <? 0 {
-                        best = a; best_len = alen; best_w = aw; best_last = alast
-                    } else {
-                        let xb:XWord=aw * best_len
-                        let yb:XWord=best_w * alen
-                        if xb <? yb or (xb =? yb and alast >? best_last) {
-                            best = a; best_len = alen; best_w = aw; best_last = alast
-                        }
-                    }
-                }
-                if best >=? 0 {
-                    reg = loc_arr[best]
-                    loc_arr[best] = LOC_SPILL
-                    if vsave[best] {vsave[best] = false}
-                    else {sp_p[sp_n] = int32<overflow='wrap'>(best); sp_n += 1}
-                    sv = crosses and (reg >=? XMM or (bits[reg] & 0xF008) =? 0)
-                    if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
-                    let rk=XWord(byreg[reg])
-                    byreg[reg] = int8(-1)
-                    nactive -= 1
-                    if rk <? nactive {
-                        let moved:XWord=active[nactive]
-                        active[rk] = moved
-                        byreg[loc_arr[moved]] = int8<overflow='wrap'>(rk)
-                    }
-                }
+                ra_spills_n = sp_n
+                let sfl:XWord=(if vector {1} else {0}) | (if crosses {2} else {0})
+                reg = ra_fast_spill_victim(v pos vlast np sfl nactive)
+                sp_n = ra_spills_n
+                if reg >=? 0 {nactive -= 1}
             }
         }
         if v <? np and not vector {int_param_i += 1}

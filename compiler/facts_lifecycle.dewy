@@ -243,104 +243,185 @@ fact_foreign_bound=(t0:LifeWord owner:LifeWord depth:LifeWord):>bool=>$unsafe {
     }
     fact_foreign_bound(LifeWord(types.ptr[t].elem) owner depth + 1)
 }
+let fact_deferred_bits:array<uint8>=[]
+let fact_deferred_count:LifeWord=0
+fact_terms_reset=():>void=>$unsafe {
+    if fact_terms.length =? 0 {fact_terms=[FactTerm()]}
+    else {
+        fact_terms.truncate(1)
+        fact_terms.ptr[0]=FactTerm()
+    }
+}
+
 facts_finalize=():>void=>$unsafe {
     draw_context_finalize()
     if proof_active {proof_prepare()}
     if loan_owners.length =? 0 and fact_requests.length =? 0 and fact_fixed_requests.length =? 0 and refine_requests.length =? 0 and wi_fact_requests.length =? 0 and proof_calls.length =? 0 and not proof_active and not result_active and fact_policy =? 'RuntimeAllowed' and exact_stores.length =? 0 and exact_owners.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 {return}
-    let demanded=dict<int64 bool>()
-    loop request in wi_fact_requests {demanded[request.owner]=true}
-    loop [f _] in loan_owners {demanded[f]=true}
+    let nf:LifeWord=fns.length
+    # bit 1: demanded, bit 2: mandatory, bit 4: seeded, bit 8: placed
+    let fflags:array<uint8>=fill(uint8(0) nf)
+    let ffp=fflags.ptr
+    let dlist:array<int64>=[]
+    let bad_list:array<int64>=[]
+    loop request in wi_fact_requests {
+        let f=LifeWord(request.owner)
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(3)
+        } else {bad_list.push(f)}
+    }
+    loop [f _] in loan_owners {
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(3)
+        } else {bad_list.push(f)}
+    }
     if proof_active {
-        loop call in proof_calls {demanded[call.owner]=true}
-        loop f in [1..fns.length) {
-            if proof_decls.has(LifeWord(fns.ptr[f].decl)) {demanded[f]=true}
+        loop call in proof_calls {
+            let f=LifeWord(call.owner)
+            if f >=? 0 and f <? nf {
+                if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+                ffp[f] |= uint8(3)
+            } else {bad_list.push(f)}
+        }
+        loop f in [1..nf) {
+            if proof_decls.has(LifeWord(fns.ptr[f].decl)) {
+                if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+                ffp[f] |= uint8(3)
+            }
         }
     }
-    loop request in fact_requests {demanded[request.owner]=true}
+    loop request in fact_requests {
+        let f=LifeWord(request.owner)
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(3)
+        } else {bad_list.push(f)}
+    }
     if result_active {
-        loop f in [1..fns.length) {
-            if result_contracts.has(LifeWord(fns.ptr[f].decl)) {demanded[f]=true}
+        loop f in [1..nf) {
+            if result_contracts.has(LifeWord(fns.ptr[f].decl)) {
+                if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+                ffp[f] |= uint8(3)
+            }
         }
     }
-    loop f in exact_shader_demand() {demanded[f]=true}
-    let mandatory=demanded
-    loop request in fact_fixed_requests {demanded[request.owner]=true}
-    loop request in refine_requests {
-        demanded[request.owner]=true
-        if ref_named_locals.length >? 0 and fact_foreign_bound(LifeWord(node_aux2(nodes.ptr[request.node].op_ext)) request.owner 0) {mandatory[request.owner]=true}
+    loop f in exact_shader_demand() {
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(3)
+        } else {bad_list.push(f)}
     }
-    loop [f _] in exact_proof_demands {demanded[f]=true}
+    loop request in fact_fixed_requests {
+        let f=LifeWord(request.owner)
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(1)
+        } else {bad_list.push(f)}
+    }
+    loop request in refine_requests {
+        let f=LifeWord(request.owner)
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(1)
+            if ref_named_locals.length >? 0 and fact_foreign_bound(LifeWord(node_aux2(nodes.ptr[request.node].op_ext)) f 0) {ffp[f] |= uint8(2)}
+        } else {bad_list.push(f)}
+    }
+    loop [f _] in exact_proof_demands {
+        if f >=? 0 and f <? nf {
+            if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+            ffp[f] |= uint8(1)
+        } else {bad_list.push(f)}
+    }
     if fact_policy =? 'RequireStatic' or dir_floats_any or ff_conversions.length >? 0 {
-        loop f in [1..fns.length) {
-            if (fact_policy =? 'RequireStatic' or dir_floats_any or ff_conversions.has(f)) and fns.ptr[f].body not=? 0 and fns.ptr[f].state =? 2 and not fn_in_lib(f) and fn_dewy(f) {demanded[f]=true}
+        loop f in [1..nf) {
+            if (fact_policy =? 'RequireStatic' or dir_floats_any or ff_conversions.has(f)) and fns.ptr[f].body not=? 0 and fns.ptr[f].state =? 2 and not fn_in_lib(f) and fn_dewy(f) {
+                if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
+                ffp[f] |= uint8(1)
+            }
         }
     }
     # (closures whose captured values their creator's facts describe: the creator runs first
     # and records them, fact_seed_closures; only where the closure's own body is decided here)
     fact_seed_reset()
-    let seeded=dict<int64 bool>()
-    let seed_creators=dict<int64 int64>()
+    let seed_creators:array<int64>=[]
+    let any_seeded=false
     if fact_policy =? 'RequireStatic' or refine_active {
         let collect=fact_panic_collect
         fact_panic_collect=false
         let seeds:array<[int64 int64 int64]>=[]
-        loop [f _] in demanded {
-            if f <=? 0 or f >=? fns.length or fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR or fns.ptr[f].caps.length =? 0 or fns.ptr[f].body =? 0 or fn_in_lib(f) {continue}
+        loop f in dlist {
+            if f <=? 0 or f >=? nf or fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR or fns.ptr[f].caps.length =? 0 or fns.ptr[f].body =? 0 or fn_in_lib(f) {continue}
             if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged(LifeWord(fns.ptr[f].body)) {continue}
             let creator=fact_seed_creator(f)
-            if creator >? 0 and creator <? fns.length and fns.ptr[creator].state =? 2 and not fn_in_lib(creator) {seeds.push([creator LifeWord(fns.ptr[f].decl) f])}
+            if creator >? 0 and creator <? nf and fns.ptr[creator].state =? 2 and not fn_in_lib(creator) {seeds.push([creator LifeWord(fns.ptr[f].decl) f])}
         }
         fact_panic_collect=collect
-        loop [creator lam f] in seeds {
-            demanded[creator]=true
-            mandatory[creator]=true
-            seeded[f]=true
-            seed_creators[f]=creator
-            fact_seed_note(creator lam)
+        if seeds.length >? 0 {
+            seed_creators=fill(int64(0) nf)
+            any_seeded=true
+            let scp=seed_creators.ptr
+            loop [creator lam f] in seeds {
+                if ffp[creator] & uint8(1) =? uint8(0) {dlist.push(creator)}
+                ffp[creator] |= uint8(3)
+                ffp[f] |= uint8(4)
+                scp[f]=creator
+                fact_seed_note(creator lam)
+            }
         }
     }
     # (an unproven obligation is held: every function's first is shown when the pass ends)
     err_held_on=more_errors and not ide_on and not quiet_errors and not wit_collect and not wit_tentative
     # (closures after the functions that create them: a fork's entry facts)
     let order:array<int64>=[]
-    loop [f _] in demanded {
-        if f >? 0 and f <? fns.length and fns.ptr[f].kind not=? FK_LAMBDA and not seeded.has(f) {order.push(f)}
+    order.reserve(dlist.length + bad_list.length)
+    loop f in dlist {
+        if f >? 0 and fns.ptr[f].kind not=? FK_LAMBDA and ffp[f] & uint8(4) =? uint8(0) {
+            order.push(f)
+            ffp[f] |= uint8(8)
+        }
     }
-    loop [f _] in demanded {
-        if f <=? 0 or f >=? fns.length or fns.ptr[f].kind =? FK_LAMBDA and not seeded.has(f) {order.push(f)}
+    loop f in dlist {
+        if (f <=? 0 or fns.ptr[f].kind =? FK_LAMBDA) and ffp[f] & uint8(4) =? uint8(0) {
+            order.push(f)
+            ffp[f] |= uint8(8)
+        }
     }
+    loop f in bad_list {order.push(f)}
     # (a seeded closure after the one creating it, `let p = (dx) => ...` in a parallel
     # body: each pass places those whose creator is placed. O(seeded closures x depth))
-    let placed=dict<int64 bool>()
-    loop f in order {placed[f]=true}
-    let waiting:array<int64>=[]
-    loop [f _] in demanded {
-        if seeded.has(f) and not placed.has(f) {waiting.push(f)}
-    }
-    loop waiting.length >? 0 {
-        let later:array<int64>=[]
-        loop f in waiting {
-            if placed.has(seed_creators.get(f) ?? 0) or not demanded.has(seed_creators.get(f) ?? 0) {
-                order.push(f)
-                placed[f]=true
-            } else {later.push(f)}
+    if any_seeded {
+        let scp=seed_creators.ptr
+        let waiting:array<int64>=[]
+        loop f in dlist {
+            if ffp[f] & uint8(4) not=? uint8(0) and ffp[f] & uint8(8) =? uint8(0) {waiting.push(f)}
         }
-        if later.length =? waiting.length {
-            loop f in later {order.push(f)}
-            break
+        loop waiting.length >? 0 {
+            let later:array<int64>=[]
+            loop f in waiting {
+                let cr=scp[f]
+                if cr <=? 0 or cr >=? nf or ffp[cr] & uint8(8) not=? uint8(0) or ffp[cr] & uint8(1) =? uint8(0) {
+                    order.push(f)
+                    ffp[f] |= uint8(8)
+                } else {later.push(f)}
+            }
+            if later.length =? waiting.length {
+                loop f in later {order.push(f)}
+                break
+            }
+            waiting=later
         }
-        waiting=later
     }
     loop f in order {
         # (another process's body: it decides its own; a body already
         # decided here is not decided again)
-        if effect_unavailable.has(f) or fact_decided.has(f) {continue}
+        if (effect_unavailable.length >? 0 and effect_unavailable.has(f)) or (fact_decided.length >? 0 and fact_decided.has(f)) {continue}
         fact_decided[f]=true
         if f <=? 0 or f >=? isolation_limit or fns.ptr[f].state not=? 2 {fatal((-1) "cannot prove assertion: unsettled checked body")}
         # (a body left out after an error, in the run for the next errors: not checked)
         if errors_only and wit_skipped.has(f) {continue}
         let icb=ic_fn(IC_FACTS f)
-        let run=fact_probe_runs.get(f)
+        let run=if fact_probe_runs.length >? 0 {fact_probe_runs.get(f)} else {none}
         if run not=? none {
             fact_owner=f
             if fact_probe_reusable(f run) {
@@ -354,34 +435,44 @@ facts_finalize=():>void=>$unsafe {
             }
         }
         fact_owner=f
-        fact_terms=[FactTerm()]
-        fact_constructor_actuals=dict<int64 array<int64>>()
-        let state=FactState()
         let previous_policy=fact_policy
         if proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl)) {fact_policy='RequireStatic'}
         # (a shader cannot run a check: a GPU function's obligations are proved)
-        if exact_shader_owners.has(f) {fact_policy='RequireStatic'}
+        if exact_shader_owners.length >? 0 and exact_shader_owners.has(f) {fact_policy='RequireStatic'}
         # (a body with no partial operation, assertion or contract has
         # nothing to decide: its loops and calls are not walked for it)
         fact_has_deferred=false
         fact_panic_collect=true
-        fact_panic_pending=[]
-        let uniform_defer=not dir_obligations and not ide_on and not dir_forced and not exact_proof_demands.has(f) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
-        if not mandatory.has(f) and not result_active and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and not loan_owners.has(f) and (uniform_defer or not fact_obliged(LifeWord(fns.ptr[f].body))) {
-            if not uniform_defer and fact_panic_collect {fact_panic_sites[f]=fact_panic_pending}
+        if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
+        let uniform_defer=not dir_obligations and not ide_on and not dir_forced and (exact_proof_demands.length =? 0 or not exact_proof_demands.has(f)) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
+        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not result_active and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged(LifeWord(fns.ptr[f].body))) {
+            if not uniform_defer and fact_panic_collect {
+                fact_panic_sites[f]=fact_panic_pending
+                if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
+            }
             fact_panic_collect=false
-            if uniform_defer or fact_has_deferred {fact_deferred[f]=true}
+            if uniform_defer or fact_has_deferred {
+                fact_deferred[f]=true
+                if f >=? fact_deferred_bits.length {fact_deferred_bits.resize(max(f + 1 nf))}
+                fact_deferred_bits.ptr[f]=uint8(1)
+                fact_deferred_count=fact_deferred.length
+            }
             member_uniform_owners[f]=true
             fact_policy=previous_policy
             ic_restore(icb)
             continue
         }
         fact_panic_collect=false
+        fact_terms_reset()
+        if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
         if fact_member_candidate(f) and fact_member_decide(f) {
             fact_policy=previous_policy
             ic_restore(icb)
             continue
         }
+        let state=FactState()
+        state.ids.reserve(32)
+        state.bounds.reserve(32)
         if refine_active or refine_requests.length >? 0 {refine_fact_entry(f @state)}
         if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {
             fact_fork_seed(f @state)
@@ -473,6 +564,8 @@ facts_reset=():>void=>{
     fact_key_params=dict<int64 FactKeyParam>()
     fact_decided=dict<int64 bool>()
     fact_deferred=dict<int64 bool>()
+    if fact_deferred_bits.length >? 0 {mem_set(fact_deferred_bits.ptr as ptr<uint8> 0 fact_deferred_bits.length)}
+    fact_deferred_count=0
     fact_deferred_checks=dict<int64 array<int64>>()
     fact_deferred_proving=false
     fact_panic_sites=dict<int64 array<int64>>()
@@ -564,8 +657,14 @@ fact_deferred_implicit=(f:LifeWord):>bool=>$unsafe {
 # Runtime-enabled bodies need no proof until a static caller asks whether
 # they can panic. Each deferred body is visited at most once on that demand.
 fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
-    if fact_deferred.length =? 0 or not fact_deferred.has(f) or fact_deferred_implicit(f) {return}
+    if fact_deferred.length =? 0 {return}
+    if fact_deferred_count =? fact_deferred.length {
+        if f <? 0 or f >=? fact_deferred_bits.length or fact_deferred_bits.ptr[f] =? uint8(0) {return}
+    } else if not fact_deferred.has(f) {return}
+    if fact_deferred_implicit(f) {return}
     fact_deferred.remove(f);
+    if f >=? 0 and f <? fact_deferred_bits.length {fact_deferred_bits.ptr[f]=uint8(0)}
+    fact_deferred_count=fact_deferred.length
     let previous_proving=fact_deferred_proving
     fact_deferred_proving=true
     fact_plan_forget(f);
@@ -602,9 +701,11 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         fact_panic_collect=false
     }
     fact_owner=f
-    fact_terms=[FactTerm()]
-    fact_constructor_actuals=dict<int64 array<int64>>()
+    fact_terms_reset()
+    if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
     let state=FactState()
+    state.ids.reserve(32)
+    state.bounds.reserve(32)
     # Width conversions request refinements without enabling declared contracts.
     # A summary/deferred walk still needs its own entry, never its caller's slots.
     refine_entry=[]

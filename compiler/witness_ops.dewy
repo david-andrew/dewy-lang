@@ -570,6 +570,33 @@ wit_guard=(s:FactState op:Tok a:WitWord b:WitWord):>WitWord=>{
         if (op =? 'lt' or op =? 'le') and wit_same(s row.a a) and wit_same(s row.b b) and row.limit <=? lt_limit {return row.at}
         if (op =? 'gt' or op =? 'ge') and wit_same(s row.a b) and wit_same(s row.b a) and row.limit <=? gt_limit {return row.at}
     }
+    loop v in s.ids {
+        if v <=? 0 or v >=? fact_terms.length {continue}
+        let t=fact_terms[v]
+        if t.origin <=? 0 {continue}
+        let vb=fact_bound(s v)
+        if vb.wide or vb.lo not=? vb.hi or (vb.lo not=? 0 and vb.lo not=? 1) {continue}
+        let eop=t.op
+        if vb.lo =? 0 {
+            eop=match eop {
+                <'lt'> => 'ge'
+                <'le'> => 'gt'
+                <'gt'> => 'le'
+                <'ge'> => 'lt'
+                _ => 'eof'
+            }
+        }
+        let ra:WitWord=0
+        let rb:WitWord=0
+        let rlim:WitWord=1
+        if eop =? 'lt' {ra=t.a; rb=t.b; rlim=-1}
+        else if eop =? 'le' {ra=t.a; rb=t.b; rlim=0}
+        else if eop =? 'gt' {ra=t.b; rb=t.a; rlim=-1}
+        else if eop =? 'ge' {ra=t.b; rb=t.a; rlim=0}
+        else {continue}
+        if (op =? 'lt' or op =? 'le') and wit_same(s ra a) and wit_same(s rb b) and rlim <=? lt_limit {return t.origin}
+        if (op =? 'gt' or op =? 'ge') and wit_same(s ra b) and wit_same(s rb a) and rlim <=? gt_limit {return t.origin}
+    }
     0
 }
 # Stored atoms read `a < b`; show a constrained value before a literal bound.

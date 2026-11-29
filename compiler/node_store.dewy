@@ -94,7 +94,7 @@ node_ext_reset=():>void=>$unsafe {
     }
 }
 node_ext_grow_impl=(cur:NodeWord):>void=>$unsafe {
-    let nc:NodeWord=if cur <? 256 {256} else {cur * 2}
+    let nc:NodeWord=if cur <? 2048 {2048} else {cur * 2}
     node_exts.reserve(int64(nc))
     node_exts_p=node_exts.ptr
 }
@@ -256,6 +256,20 @@ node_run=(@lists:array<int32> xs:array<int64>):>int64=>$unsafe {
     int64(start)
 }
 
+node_set_list_grow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64> start:NodeWord count:NodeWord):>void=>$unsafe {
+    let need=start + count
+    node_lists_grow(@lists need)
+    __set_len(lists int64(need))
+    let src=xs.ptr
+    let dst=lists.ptr + start
+    let i:NodeWord=0
+    loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=int32<overflow='wrap'>(count)
+    if need <? 0 {node_noinline_hook()}
+}
+
 # n's children (list) and its second list (list2) are xs, as a new run of lists
 node_set_list=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>$unsafe {
     let lp=lists.ptr
@@ -264,13 +278,11 @@ node_set_list=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>
     let count=NodeWord(xs.length)
     if count >? 0 {
         let need=start + count
-        if lh[0] =? 1 and need <=? NodeWord(lh[2]) {
-            lh[1]=int64(need)
-        } else {
-            node_lists_grow(@lists need)
-            __set_len(lists int64(need))
-            lp=lists.ptr
+        if lh[0] not=? 1 or need >? NodeWord(lh[2]) {
+            node_set_list_grow(@store @lists n xs start count)
+            return
         }
+        lh[1]=int64(need)
         let src=xs.ptr
         let dst=lp + start
         if count =? 1 {
@@ -332,24 +344,36 @@ node_append_raw=(@lists:array<int32> src:ptr<int64> count0:int64):>int64=>$unsaf
     int64(start)
 }
 
+node_set_list_span_grow=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<int64> base:NodeWord start:NodeWord count:NodeWord):>void=>$unsafe {
+    let need=start + count
+    node_lists_grow(@lists need)
+    __set_len(lists int64(need))
+    let src=buf.ptr + base
+    let dst=lists.ptr + start
+    let i:NodeWord=0
+    loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    __set_len(buf int64(base))
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=int32<overflow='wrap'>(count)
+    if need <? 0 {node_noinline_hook()}
+}
+
 node_set_list_span=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<int64> base0:int64)=>$unsafe {
     let base=NodeWord(base0)
     let bp=buf.ptr
     let bh=(bp as ptr<int64>) - 3
-    let blen=NodeWord(bh[1])
-    let count=blen - base
+    let count=NodeWord(bh[1]) - base
     let lp=lists.ptr
     let lh=(lp as ptr<int64>) - 3
     let start=NodeWord(lh[1])
     if count >? 0 {
         let need=start + count
-        if lh[0] =? 1 and need <=? NodeWord(lh[2]) {
-            lh[1]=int64(need)
-        } else {
-            node_lists_grow(@lists need)
-            __set_len(lists int64(need))
-            lp=lists.ptr
+        if lh[0] not=? 1 or need >? NodeWord(lh[2]) or bh[0] not=? 1 {
+            node_set_list_span_grow(@store @lists n @buf base start count)
+            return
         }
+        lh[1]=int64(need)
         let src=bp + base
         let dst=lp + start
         if count =? 1 {
@@ -361,7 +385,7 @@ node_set_list_span=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<in
             let i:NodeWord=0
             loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
         }
-        if bh[0] =? 1 {bh[1]=int64(base)} else {__set_len(buf int64(base))}
+        bh[1]=int64(base)
     }
     let nd=store.ptr + NodeWord(n)
     nd[0].list=int32<overflow='wrap'>(start)

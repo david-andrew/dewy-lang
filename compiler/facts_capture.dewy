@@ -28,7 +28,7 @@ from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_conditio
 from p"facts_elements.dewy" import (fact_fixed_check fact_permuted_elements fact_stepped)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_slice_capture)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_exact_sum_check fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_some_elements)
@@ -145,7 +145,11 @@ fact_index_success=(n:CaptureWord @s:FactState index:CaptureWord length:CaptureW
     if fact_speculating not=? 0 or fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC {return}
     if proof_active and fact_owner >? 0 and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {return}
     if index =? 0 or length =? 0 or not s.live {return}
-    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' fact_constant(@s 0) index n)) true)
+    let ib=fact_bound(s index)
+    let it_op=fact_terms.ptr[index].op
+    if ib.wide or ib.lo <? 0 or it_op =? 'plus' or it_op =? 'minus' {
+        fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' fact_constant(@s 0) index n)) true)
+    }
     fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('lt' index length n)) true)
 }
 # Capture representation obligations around the recursive value transfer.
@@ -1305,6 +1309,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if fact_speculating =? 0 and fact_compare(s 'ge' extra zero) =? 0 {
             loan_error(n "negative reservation")
         }
+        fact_mark_named(limit)
         capture_loans[0].push(FactLoan(place_route(kid(n 0)) limit))
         let result=fact_capture(kid(n 2) @s)
         capture_loans[0].pop();

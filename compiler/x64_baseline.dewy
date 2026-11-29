@@ -4407,114 +4407,48 @@ bl_eval_index=(ixn:BlWord):>void=>$unsafe {
     bl_eval_borrowed(ixn)
 }
 
-bl_place_addr=(e:BlWord write:bool):>void=>$unsafe {
-    if bl_bail {return}
-    let k=nodes.ptr[e].kind
+bl_place_addr_ident_slow=(e:BlWord write:bool):>void=>$unsafe {
+    if e <? -999999 {bl_place_addr_ident_slow(e write); return}
+    let aux=nodes.ptr[e].aux
     if bl_sp_mode {
-        if bl_fn_exact and not bl_sp_exact_check(e) {return}
-        if k =? 'ident' or k =? 'field' or k =? 'unwrap' or k =? 'narrow' or k =? 'index' {
-            bl_scan_nodes += 1
-        } else if write {
-            bl_bail=true; return
-        }
+        if uint64<overflow='wrap'>(BlWord(aux) - 1) >? uint64(1) {bl_bail=true; return}
+        let et0:BlWord=BlWord(nodes.ptr[e].type)
+        if (bl_ty_info.ptr[et0] & 1) =? 0 and bl_sp_tinfo_miss(et0) =? 0 {return}
     }
-    if k =? 'ident' {
-        let aux=nodes.ptr[e].aux
-        if bl_sp_mode {
-            if uint64<overflow='wrap'>(BlWord(aux) - 1) >? uint64(1) {bl_bail=true; return}
-            let et0:BlWord=BlWord(nodes.ptr[e].type)
-            if (bl_ty_info.ptr[et0] & 1) =? 0 and bl_sp_tinfo_miss(et0) =? 0 {return}
+    if aux =? 1 {
+        let l:BlWord=BlWord(nodes.ptr[e].sym)
+        if bl_sp_mode and bl_fn_has_alias {
+            let fl:BlWord=BlWord(locals.ptr[l].flags)
+            if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {bl_bail=true; return}
         }
-        if aux =? 1 {
-            let l:BlWord=BlWord(nodes.ptr[e].sym)
-            if bl_sp_mode and bl_fn_has_alias {
-                let fl:BlWord=BlWord(locals.ptr[l].flags)
-                if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {bl_bail=true; return}
-            }
-            let idx=bl_loc_idx(l)
-            if bl_sp_mode and idx <? 0 {bl_bail=true; return}
-            let lk=bl_loc_kind.ptr[idx]
-            if lk =? int8(2) {
-                let al:BlWord=BlWord(locals.ptr[l].alias)
-                if bl_sp_mode and (al <=? 0 or bl_scan_nodes >? 4096) {bl_bail=true; return}
-                bl_place_addr(al  write)
-                return
-            }
-            let off=XWord(bl_loc_off.ptr[idx])
-            if lk =? int8(1) {mov_rm_rbp(RAX  -off)}
-            else {lea_rbp(RAX  -off)}
+        let idx=bl_loc_idx(l)
+        if bl_sp_mode and idx <? 0 {bl_bail=true; return}
+        let lk=bl_loc_kind.ptr[idx]
+        if lk =? int8(2) {
+            let al:BlWord=BlWord(locals.ptr[l].alias)
+            if bl_sp_mode and (al <=? 0 or bl_scan_nodes >? 4096) {bl_bail=true; return}
+            bl_place_addr(al  write)
             return
         }
-        rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
+        let off=XWord(bl_loc_off.ptr[idx])
+        if lk =? int8(1) {mov_rm_rbp(RAX  -off)}
+        else {lea_rbp(RAX  -off)}
         return
     }
-    if k =? 'field' {
-        let a:BlWord=BlWord(nodes.ptr[e].a)
-        let aux=nodes.ptr[e].aux
-        if aux <? 0 {
-            if bl_sp_mode and not bl_sp_field_neg_ok(e  a  aux  write) {bl_bail=true; return}
-            let bt=prune(ntype(a))
-            if aux =? -3 {
-                bl_place_addr(a  write)
-                if bl_bail {return}
-                layout(bt)
-                let si:BlWord=BlWord(types.ptr[bt].st)
-                let f:BlWord=BlWord(variants.ptr[BlWord(structs.ptr[si].variants) + BlWord(node_aux2(nodes.ptr[e].op_ext))].fields) + BlWord(nodes.ptr[e].ival)
-                if fields.ptr[f].boxed {
-                    mov_rm(RAX  RAX  XWord(fields.ptr[f].offset))
-                    bl_box_val(BlWord(fields.ptr[f].type))
-                } else {
-                    bl_add_imm(RAX  XWord(fields.ptr[f].offset))
-                }
-                return
-            }
-            if types.ptr[bt].kind =? 'ptr' {
-                bl_eval_borrowed(a)
-                if bl_bail {return}
-                bt=prune(BlWord(types.ptr[bt].elem))
-            } else {
-                bl_place_addr(a  write)
-                if bl_bail {return}
-            }
-            layout(bt)
-            bl_add_imm(RAX  XWord(tuple_off(bt  nodes.ptr[e].ival)))
-            return
-        }
-        let at0:BlWord=BlWord(nodes.ptr[a].type)
-        let ainfo=bl_ty_info.ptr[at0]
-        if bl_sp_mode {
-            if (ainfo & 1) =? 0 {ainfo=bl_sp_tinfo_miss(at0); if ainfo =? 0 {return}}
-            let et0:BlWord=BlWord(nodes.ptr[e].type)
-            if (bl_ty_info.ptr[et0] & 1) =? 0 and bl_sp_tinfo_miss(et0) =? 0 {return}
-        } else if ainfo =? 0 {
-            ainfo=bl_tinfo_slow(at0)
-        }
-        let bt:BlWord=(ainfo >> 8) & 0xFFFFFF
-        if types.ptr[bt].kind =? 'ptr' {
-            let elem0:BlWord=BlWord(types.ptr[bt].elem)
-            let pinfo=bl_ty_info.ptr[elem0]
-            if bl_sp_mode {
-                if (pinfo & 1) =? 0 {pinfo=bl_sp_tinfo_miss(elem0); if pinfo =? 0 {return}}
-            } else if pinfo =? 0 {
-                pinfo=bl_tinfo_slow(elem0)
-            }
-            bt=(pinfo >> 8) & 0xFFFFFF
-            if bl_sp_mode and types.ptr[bt].kind not=? 'struct_' and types.ptr[bt].kind not=? 'tuple' {bl_bail=true; return}
-            bl_eval_borrowed(a)
-            if bl_bail {return}
-        } else {
-            if bl_sp_mode and types.ptr[bt].kind not=? 'struct_' and types.ptr[bt].kind not=? 'tuple' {bl_bail=true; return}
-            bl_place_addr(a  write)
-            if bl_bail {return}
-        }
+    rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
+}
+
+bl_place_addr_field_neg=(e:BlWord a:BlWord aux:int32 write:bool):>void=>$unsafe {
+    if e <? -999999 {bl_place_addr_field_neg(e a aux write); return}
+    if bl_sp_mode and not bl_sp_field_neg_ok(e  a  aux  write) {bl_bail=true; return}
+    let bt=prune(ntype(a))
+    if aux =? -3 {
+        bl_place_addr(a  write)
+        if bl_bail {return}
         layout(bt)
-        if types.ptr[bt].kind =? 'tuple' {
-            bl_add_imm(RAX  XWord(tuple_off(bt  nodes.ptr[e].ival)))
-            return
-        }
-        let f:BlWord=BlWord(structs.ptr[BlWord(types.ptr[bt].st)].fields) + BlWord(aux)
+        let si:BlWord=BlWord(types.ptr[bt].st)
+        let f:BlWord=BlWord(variants.ptr[BlWord(structs.ptr[si].variants) + BlWord(node_aux2(nodes.ptr[e].op_ext))].fields) + BlWord(nodes.ptr[e].ival)
         if fields.ptr[f].boxed {
-            if bl_sp_mode and write {bl_bail=true; return}
             mov_rm(RAX  RAX  XWord(fields.ptr[f].offset))
             bl_box_val(BlWord(fields.ptr[f].type))
         } else {
@@ -4522,6 +4456,71 @@ bl_place_addr=(e:BlWord write:bool):>void=>$unsafe {
         }
         return
     }
+    if types.ptr[bt].kind =? 'ptr' {
+        bl_eval_borrowed(a)
+        if bl_bail {return}
+        bt=prune(BlWord(types.ptr[bt].elem))
+    } else {
+        bl_place_addr(a  write)
+        if bl_bail {return}
+    }
+    layout(bt)
+    bl_add_imm(RAX  XWord(tuple_off(bt  nodes.ptr[e].ival)))
+}
+
+bl_place_addr_field=(e:BlWord write:bool):>void=>$unsafe {
+    if e <? -999999 {bl_place_addr_field(e write); return}
+    let a:BlWord=BlWord(nodes.ptr[e].a)
+    let aux=nodes.ptr[e].aux
+    if aux <? 0 {
+        bl_place_addr_field_neg(e a aux write)
+        return
+    }
+    let at0:BlWord=BlWord(nodes.ptr[a].type)
+    let ainfo=bl_ty_info.ptr[at0]
+    if bl_sp_mode {
+        if (ainfo & 1) =? 0 {ainfo=bl_sp_tinfo_miss(at0); if ainfo =? 0 {return}}
+        let et0:BlWord=BlWord(nodes.ptr[e].type)
+        if (bl_ty_info.ptr[et0] & 1) =? 0 and bl_sp_tinfo_miss(et0) =? 0 {return}
+    } else if ainfo =? 0 {
+        ainfo=bl_tinfo_slow(at0)
+    }
+    let bt:BlWord=(ainfo >> 8) & 0xFFFFFF
+    if types.ptr[bt].kind =? 'ptr' {
+        let elem0:BlWord=BlWord(types.ptr[bt].elem)
+        let pinfo=bl_ty_info.ptr[elem0]
+        if bl_sp_mode {
+            if (pinfo & 1) =? 0 {pinfo=bl_sp_tinfo_miss(elem0); if pinfo =? 0 {return}}
+        } else if pinfo =? 0 {
+            pinfo=bl_tinfo_slow(elem0)
+        }
+        bt=(pinfo >> 8) & 0xFFFFFF
+        if bl_sp_mode and types.ptr[bt].kind not=? 'struct_' and types.ptr[bt].kind not=? 'tuple' {bl_bail=true; return}
+        bl_eval_borrowed(a)
+        if bl_bail {return}
+    } else {
+        if bl_sp_mode and types.ptr[bt].kind not=? 'struct_' and types.ptr[bt].kind not=? 'tuple' {bl_bail=true; return}
+        bl_place_addr(a  write)
+        if bl_bail {return}
+    }
+    layout(bt)
+    if types.ptr[bt].kind =? 'tuple' {
+        bl_add_imm(RAX  XWord(tuple_off(bt  nodes.ptr[e].ival)))
+        return
+    }
+    let f:BlWord=BlWord(structs.ptr[BlWord(types.ptr[bt].st)].fields) + BlWord(aux)
+    if fields.ptr[f].boxed {
+        if bl_sp_mode and write {bl_bail=true; return}
+        mov_rm(RAX  RAX  XWord(fields.ptr[f].offset))
+        bl_box_val(BlWord(fields.ptr[f].type))
+    } else {
+        bl_add_imm(RAX  XWord(fields.ptr[f].offset))
+    }
+}
+
+bl_place_addr_other=(e:BlWord write:bool):>void=>$unsafe {
+    if e <? -999999 {bl_place_addr_other(e write); return}
+    let k=nodes.ptr[e].kind
     if k =? 'unwrap' {
         let a:BlWord=BlWord(nodes.ptr[e].a)
         if bl_sp_mode and not bl_sp_unwrap_ok(a) {bl_bail=true; return}
@@ -4754,6 +4753,33 @@ bl_place_addr=(e:BlWord write:bool):>void=>$unsafe {
         bl_save_res(t  toff)
         lea_rbp(RAX  -toff)
     }
+}
+
+bl_place_addr=(e:BlWord write:bool):>void=>$unsafe {
+    if bl_bail {return}
+    let k=nodes.ptr[e].kind
+    if bl_sp_mode {
+        if bl_fn_exact and not bl_sp_exact_check(e) {return}
+        if k =? 'ident' or k =? 'field' or k =? 'unwrap' or k =? 'narrow' or k =? 'index' {
+            bl_scan_nodes += 1
+        } else if write {
+            bl_bail=true; return
+        }
+    }
+    if k =? 'ident' {
+        if nodes.ptr[e].aux =? 1 and not (bl_sp_mode and (bl_fn_has_alias or (bl_ty_info.ptr[BlWord(nodes.ptr[e].type)] & 1) =? 0)) {
+            let idx=bl_loc_idx(BlWord(nodes.ptr[e].sym))
+            if idx >=? 0 {
+                let lk=bl_loc_kind.ptr[idx]
+                if lk =? int8(0) {lea_rbp(RAX  -XWord(bl_loc_off.ptr[idx])); return}
+                if lk =? int8(1) {mov_rm_rbp(RAX  -XWord(bl_loc_off.ptr[idx])); return}
+            }
+        }
+        bl_place_addr_ident_slow(e write)
+        return
+    }
+    if k =? 'field' {bl_place_addr_field(e write); return}
+    bl_place_addr_other(e write)
 }
 
 bl_eval_borrowed=(e:BlWord):>void=>$unsafe {
@@ -5179,112 +5205,96 @@ bl_math_shift_regs=(op:Tok signed_count:bool pos:BlWord):>void=>$unsafe {
     patch_here(done2)
 }
 
-bl_eval_binary=(e:BlWord):>void=>$unsafe {
-    if bl_bail {return}
-    let a:BlWord=BlWord(nodes.ptr[e].a)
-    let b0:BlWord=BlWord(nodes.ptr[e].b)
-    let aux:BlWord=BlWord(nodes.ptr[e].aux)
-    let op_tok:BlWord=BlWord(node_op(nodes.ptr[e].op_ext))
+bl_eval_binary_math=(e:BlWord a:BlWord b0:BlWord op_tok:BlWord lt:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_binary_math(e a b0 op_tok lt); return}
     let op=cx_token_values.ptr[op_tok]
-    let at0:BlWord=BlWord(nodes.ptr[a].type)
-    let et0:BlWord=BlWord(nodes.ptr[e].type)
-    let linfo=bl_ty_info.ptr[at0]
-    let rinfo=bl_ty_info.ptr[et0]
-    if bl_sp_mode {
-        if (aux | ((linfo & 77) ^ 5) | ((rinfo & (1 | BL_TI_SAT)) ^ 1)) not=? 0 {
-            if not bl_sp_binary_slow(e  aux  op_tok  at0  et0) {bl_bail=true; return}
-            linfo=bl_ty_info.ptr[at0]
-            rinfo=bl_ty_info.ptr[et0]
+    if (op =? 'shl' or op =? 'shr') and bl_is_small_math(a) and nodes.ptr[b0].kind =? 'int_lit' and not has_flag(b0 NF_U64) and nodes.ptr[b0].ival >=? 0 and nodes.ptr[b0].ival <? 64 and (op =? 'shr' or bl_is_small_math(e)) {
+        if bl_sp_mode {
+            if bl_fn_exact and not bl_sp_exact_check(b0) {return}
+            let bt0:BlWord=BlWord(nodes.ptr[b0].type)
+            if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
+            bl_scan_nodes += 1
         }
-    } else {
-        if linfo =? 0 {linfo=bl_tinfo_slow(at0)}
-        if rinfo =? 0 {rinfo=bl_tinfo_slow(et0)}
-    }
-    let lt:BlWord=(linfo >> 8) & 0xFFFFFF
-    if aux =? 0 and (linfo & 64) not=? 0 {
-        if (op =? 'shl' or op =? 'shr') and bl_is_small_math(a) and nodes.ptr[b0].kind =? 'int_lit' and not has_flag(b0 NF_U64) and nodes.ptr[b0].ival >=? 0 and nodes.ptr[b0].ival <? 64 and (op =? 'shr' or bl_is_small_math(e)) {
-            if bl_sp_mode {
-                if bl_fn_exact and not bl_sp_exact_check(b0) {return}
-                let bt0:BlWord=BlWord(nodes.ptr[b0].type)
-                if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
-                bl_scan_nodes += 1
-            }
-            bl_eval_borrowed(a)
-            let sh=XWord(nodes.ptr[b0].ival)
-            if op =? 'shr' {
-                bl_sh_imm(7  RAX  sh)
-                bl_alu_imm(4  RAX  -2)
-            } else {
-                bl_sh_imm(4  RAX  sh)
-            }
-            bl_last_owned=false
-            return
-        }
-        if not bl_is_pure_read(b0) {
-            bl_eval_owned(a)
-            if bl_bail {return}
-            bl_borrow(lt)
+        bl_eval_borrowed(a)
+        let sh=XWord(nodes.ptr[b0].ival)
+        if op =? 'shr' {
+            bl_sh_imm(7  RAX  sh)
+            bl_alu_imm(4  RAX  -2)
         } else {
-            bl_eval_borrowed(a)
-            if bl_bail {return}
+            bl_sh_imm(4  RAX  sh)
         }
-        let aoff=bl_tmp_alloc(8)
-        mov_mr_rbp(-aoff  RAX)
-        if op =? 'shl' or op =? 'shr' {
-            bl_eval_shift_count(b0  nodes.ptr[e].pos)
-            if bl_bail {return}
-            mov_rr(RCX  RAX)
-            mov_rm_rbp(RAX  -aoff)
-            bl_math_shift_regs(op  types.ptr[prune(ntype(b0))].sign  nodes.ptr[e].pos)
-            bl_last_owned=true
-            bl_last_slot=-1
-            return
-        }
-        bl_eval_borrowed(b0)
+        bl_last_owned=false
+        return
+    }
+    if not bl_is_pure_read(b0) {
+        bl_eval_owned(a)
+        if bl_bail {return}
+        bl_borrow(lt)
+    } else {
+        bl_eval_borrowed(a)
+        if bl_bail {return}
+    }
+    let aoff=bl_tmp_alloc(8)
+    mov_mr_rbp(-aoff  RAX)
+    if op =? 'shl' or op =? 'shr' {
+        bl_eval_shift_count(b0  nodes.ptr[e].pos)
         if bl_bail {return}
         mov_rr(RCX  RAX)
         mov_rm_rbp(RAX  -aoff)
-        let small_ab=bl_is_small_math(a) and bl_is_small_math(b0)
-        if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
-            let sec=secret_compares.length >? 0 and secret_compares.get(e) not=? none
-            if small_ab and not sec {
-                let cc:XWord=if op =? 'eq' {CC_E} else if op =? 'ne' {CC_NE} else if op =? 'lt' {CC_L} else if op =? 'le' {CC_LE} else if op =? 'gt' {CC_G} else {CC_GE}
-                op_rr(0x39  true  RCX  RAX)
-                setcc(cc)
-            } else {
-                bl_math_compare_regs(op  nodes.ptr[e].pos  sec)
-            }
-            bl_last_owned=false
-            return
-        }
-        if small_ab and (op =? 'amp' or op =? 'pipe' or op =? 'caret' or ((op =? 'plus' or op =? 'minus' or op =? 'star') and bl_is_small_math(e))) {
-            if op =? 'plus' {op_rr(0x01  true  RCX  RAX)}
-            else if op =? 'minus' {op_rr(0x29  true  RCX  RAX)}
-            else if op =? 'star' {bl_sh_imm(7  RAX  1); rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)}
-            else if op =? 'amp' {op_rr(0x21  true  RCX  RAX)}
-            else if op =? 'pipe' {op_rr(0x09  true  RCX  RAX)}
-            else {op_rr(0x31  true  RCX  RAX)}
-            bl_last_owned=false
-            return
-        }
-        bl_math_binary_regs(op  nodes.ptr[e].pos)
+        bl_math_shift_regs(op  types.ptr[prune(ntype(b0))].sign  nodes.ptr[e].pos)
         bl_last_owned=true
         bl_last_slot=-1
         return
     }
-    if aux =? 0 and (linfo & 12) =? 8 {
-        let aoff=bl_tmp_alloc(8)
-        bl_eval_borrowed(a)
-        if bl_bail {return}
-        bl_save_res(lt  aoff)
-        bl_eval_borrowed(b0)
-        if bl_bail {return}
-        sse_rr(0  0x28  1  0) # movaps xmm1, xmm0
-        bl_load_res(lt  aoff)
-        bl_emit_falu(op_tok  lt)
+    bl_eval_borrowed(b0)
+    if bl_bail {return}
+    mov_rr(RCX  RAX)
+    mov_rm_rbp(RAX  -aoff)
+    let small_ab=bl_is_small_math(a) and bl_is_small_math(b0)
+    if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
+        let sec=secret_compares.length >? 0 and secret_compares.get(e) not=? none
+        if small_ab and not sec {
+            let cc:XWord=if op =? 'eq' {CC_E} else if op =? 'ne' {CC_NE} else if op =? 'lt' {CC_L} else if op =? 'le' {CC_LE} else if op =? 'gt' {CC_G} else {CC_GE}
+            op_rr(0x39  true  RCX  RAX)
+            setcc(cc)
+        } else {
+            bl_math_compare_regs(op  nodes.ptr[e].pos  sec)
+        }
         bl_last_owned=false
         return
     }
+    if small_ab and (op =? 'amp' or op =? 'pipe' or op =? 'caret' or ((op =? 'plus' or op =? 'minus' or op =? 'star') and bl_is_small_math(e))) {
+        if op =? 'plus' {op_rr(0x01  true  RCX  RAX)}
+        else if op =? 'minus' {op_rr(0x29  true  RCX  RAX)}
+        else if op =? 'star' {bl_sh_imm(7  RAX  1); rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)}
+        else if op =? 'amp' {op_rr(0x21  true  RCX  RAX)}
+        else if op =? 'pipe' {op_rr(0x09  true  RCX  RAX)}
+        else {op_rr(0x31  true  RCX  RAX)}
+        bl_last_owned=false
+        return
+    }
+    bl_math_binary_regs(op  nodes.ptr[e].pos)
+    bl_last_owned=true
+    bl_last_slot=-1
+}
+
+bl_eval_binary_float=(a:BlWord b0:BlWord op_tok:BlWord lt:BlWord):>void=>$unsafe {
+    if a <? -999999 {bl_eval_binary_float(a b0 op_tok lt); return}
+    let aoff=bl_tmp_alloc(8)
+    bl_eval_borrowed(a)
+    if bl_bail {return}
+    bl_save_res(lt  aoff)
+    bl_eval_borrowed(b0)
+    if bl_bail {return}
+    sse_rr(0  0x28  1  0) # movaps xmm1, xmm0
+    bl_load_res(lt  aoff)
+    bl_emit_falu(op_tok  lt)
+    bl_last_owned=false
+}
+
+bl_eval_binary_aux=(e:BlWord a:BlWord b0:BlWord aux:BlWord op_tok:BlWord lt:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_binary_aux(e a b0 aux op_tok lt); return}
+    let op=cx_token_values.ptr[op_tok]
     if aux =? 1 {
         if byte_eq_type(lt) {
             let aoff=bl_tmp_alloc(8)
@@ -5378,42 +5388,70 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
-    if aux =? 2 {
-        # String concat / eq / cmp
-        if not bl_is_pure_read(b0) {
-            bl_eval_owned(a)
-            if bl_bail {return}
-            bl_borrow(lt)
-        } else {
-            bl_eval_borrowed(a)
-            if bl_bail {return}
-        }
-        let aoff=bl_tmp_alloc(8)
-        mov_mr_rbp(-aoff  RAX)
-        bl_eval_borrowed(b0)
+    # aux == 2: String concat / eq / cmp
+    if not bl_is_pure_read(b0) {
+        bl_eval_owned(a)
         if bl_bail {return}
-        mov_rr(RSI  RAX)
-        mov_rm_rbp(RDI  -aoff)
-        bl_set_pos(nodes.ptr[e].pos)
-        if op =? 'plus' {
-            bl_call_pos(rt("__str_concat"))
-            bl_last_owned=true
-            bl_last_slot=-1
-            return
-        }
-        if op =? 'eq' or op =? 'ne' {
-            bl_call_pos(rt("__str_eq"))
-            if op =? 'ne' {rex(false  0  0  RAX  false); b(0x83); modrr(6  RAX); b(1)} # xor eax, 1
-            bl_last_owned=false
-            return
-        }
-        bl_call_pos(rt("__str_cmp"))
-        bl_cmp_imm(RAX  0)
-        let cc:XWord=if op =? 'lt' {CC_L} else if op =? 'le' {CC_LE} else if op =? 'gt' {CC_G} else {CC_GE}
-        setcc(cc)
+        bl_borrow(lt)
+    } else {
+        bl_eval_borrowed(a)
+        if bl_bail {return}
+    }
+    let aoff=bl_tmp_alloc(8)
+    mov_mr_rbp(-aoff  RAX)
+    bl_eval_borrowed(b0)
+    if bl_bail {return}
+    mov_rr(RSI  RAX)
+    mov_rm_rbp(RDI  -aoff)
+    bl_set_pos(nodes.ptr[e].pos)
+    if op =? 'plus' {
+        bl_call_pos(rt("__str_concat"))
+        bl_last_owned=true
+        bl_last_slot=-1
+        return
+    }
+    if op =? 'eq' or op =? 'ne' {
+        bl_call_pos(rt("__str_eq"))
+        if op =? 'ne' {rex(false  0  0  RAX  false); b(0x83); modrr(6  RAX); b(1)} # xor eax, 1
         bl_last_owned=false
         return
     }
+    bl_call_pos(rt("__str_cmp"))
+    bl_cmp_imm(RAX  0)
+    let cc:XWord=if op =? 'lt' {CC_L} else if op =? 'le' {CC_LE} else if op =? 'gt' {CC_G} else {CC_GE}
+    setcc(cc)
+    bl_last_owned=false
+}
+
+bl_eval_binary=(e:BlWord):>void=>$unsafe {
+    if bl_bail {return}
+    let a:BlWord=BlWord(nodes.ptr[e].a)
+    let b0:BlWord=BlWord(nodes.ptr[e].b)
+    let aux:BlWord=BlWord(nodes.ptr[e].aux)
+    let op_tok:BlWord=BlWord(node_op(nodes.ptr[e].op_ext))
+    let at0:BlWord=BlWord(nodes.ptr[a].type)
+    let et0:BlWord=BlWord(nodes.ptr[e].type)
+    let linfo=bl_ty_info.ptr[at0]
+    let rinfo=bl_ty_info.ptr[et0]
+    if bl_sp_mode {
+        if (aux | ((linfo & 77) ^ 5) | ((rinfo & (1 | BL_TI_SAT)) ^ 1)) not=? 0 {
+            if not bl_sp_binary_slow(e  aux  op_tok  at0  et0) {bl_bail=true; return}
+            linfo=bl_ty_info.ptr[at0]
+            rinfo=bl_ty_info.ptr[et0]
+        }
+    } else {
+        if linfo =? 0 {linfo=bl_tinfo_slow(at0)}
+        if rinfo =? 0 {rinfo=bl_tinfo_slow(et0)}
+    }
+    let lt:BlWord=(linfo >> 8) & 0xFFFFFF
+    if aux =? 0 {
+        if (linfo & 64) not=? 0 {bl_eval_binary_math(e a b0 op_tok lt); return}
+        if (linfo & 12) =? 8 {bl_eval_binary_float(a b0 op_tok lt); return}
+    } else if aux =? 1 or aux =? 2 or aux =? 6 {
+        bl_eval_binary_aux(e a b0 aux op_tok lt)
+        return
+    }
+    let op=cx_token_values.ptr[op_tok]
     let is_floor=node_aux2(nodes.ptr[e].op_ext) =? -1
     let res_ty:BlWord=(rinfo >> 8) & 0xFFFFFF
     let sg=(linfo & 128) not=? 0
@@ -9297,59 +9335,244 @@ bl_eval_map_lit=(e:BlWord):>void=>$unsafe {
     bl_last_slot=off
 }
 
+bl_eval_exact_gate=(e:BlWord):>bool=>$unsafe {
+    if e <? -999999 {return bl_eval_exact_gate(e)}
+    if bl_sp_mode and not bl_sp_exact_check(e) {return true}
+    let k=nodes.ptr[e].kind
+    if exact_has_node(e) and not (k =? 'conv' and (nodes.ptr[e].aux as CV) =? CV.fixed_store) {
+        if bl_sp_mode {
+            if not bl_exact_low_ok(e) {bl_bail=true; return true}
+            if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
+            bl_sp_mode=false
+            bl_eval_exact_low(e)
+            bl_sp_mode=true
+            return true
+        }
+        bl_eval_exact_low(e)
+        return true
+    }
+    false
+}
+
+bl_eval_int_slow=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_int_slow(e); return}
+    let t0:BlWord=BlWord(nodes.ptr[e].type)
+    let tinfo=bl_ty_info.ptr[t0]
+    if tinfo =? 0 {tinfo=bl_tinfo_slow(t0)}
+    if bl_sp_mode and (tinfo & 13) not=? 5 {bl_bail=true; return}
+    if (tinfo & 64) not=? 0 {
+        let v=nodes.ptr[e].ival
+        if has_flag(e NF_U64) and v <? 0 {
+            mov_imm(RDI  XWord(v))
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__mi_unsigned"))
+            bl_last_owned=true
+            bl_last_slot=-1
+            return
+        }
+        if v >=? -4611686018427387904 and v <=? 4611686018427387903 {
+            mov_imm(RAX  XWord(v << 1))
+            return
+        }
+        mov_imm(RDI  XWord(v))
+        bl_set_pos(nodes.ptr[e].pos)
+        bl_call_pos(rt("__mi_word"))
+        bl_last_owned=true
+        bl_last_slot=-1
+        return
+    }
+    if (tinfo & 12) =? 8 {
+        bl_fconst(0  float64(nodes.ptr[e].ival)  bl_ti_size(tinfo) =? 4)
+        return
+    }
+    mov_imm(RAX  XWord(nodes.ptr[e].ival))
+}
+
+bl_eval_float=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_float(e); return}
+    let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
+    if bl_sp_mode {
+        bl_scan_has_float=true
+        if (tinfo & 13) not=? 9 {bl_bail=true; return}
+    }
+    bl_fconst(0  node_fval(nodes.ptr[e].op_ext)  bl_ti_size(tinfo) =? 4)
+}
+
+bl_eval_none=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_none(e); return}
+    let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
+    if bl_sp_mode and (tinfo & 1) =? 0 {bl_bail=true; return}
+    if (tinfo & 12) not=? 12 {
+        b16(0xC031)
+        return
+    }
+    let sz=bl_ti_size(tinfo)
+    let off=bl_tmp_alloc(sz  bl_ti_align(tinfo))
+    bl_zero_mem(RBP  -off  sz)
+    lea_rbp(RAX  -off)
+    bl_last_owned=true
+    bl_last_slot=off
+}
+
+bl_eval_fnref=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_fnref(e); return}
+    if bl_sp_mode {
+        if nodes.ptr[e].aux not=? 1 or nodes.ptr[e].sym <=? 0 or (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) =? 0 {bl_bail=true; return}
+    }
+    rex(true  RAX  0  0  false)
+    b(0x8D)
+    b(5)
+    b32(0)
+    call_fix.push([XWord(x_code[0].length) - 4  XWord(lf_of_inst(BlWord(nodes.ptr[e].sym)))])
+}
+
+bl_eval_dotname=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_dotname(e); return}
+    let t0:BlWord=BlWord(nodes.ptr[e].type)
+    if bl_sp_mode and (bl_tinfo(t0) & 1) =? 0 {bl_bail=true; return}
+    let t:BlWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
+    let si:BlWord=BlWord(types.ptr[t].st)
+    layout(t)
+    if structs.ptr[si].simple_enum {
+        mov_imm(RAX  XWord(variants.ptr[BlWord(structs.ptr[si].variants) + BlWord(nodes.ptr[e].aux)].value))
+        return
+    }
+    let sz=XWord(tsize(t))
+    let off=bl_tmp_alloc(sz  XWord(talign(t)))
+    bl_zero_mem(RBP  -off  sz)
+    mov_imm(RAX  XWord(nodes.ptr[e].aux))
+    store_sized(RBP  -off  RAX  4)
+    lea_rbp(RAX  -off)
+    bl_last_owned=true
+    bl_last_slot=off
+}
+
+bl_eval_ident_ref=(tinfo:BlWord off:XWord):>void=>$unsafe {
+    if off <? -999999 {bl_eval_ident_ref(tinfo off); return}
+    mov_rm_rbp(RAX  -off)
+    if (tinfo & 12) not=? 12 {bl_load_val_info(tinfo  RAX  0)}
+}
+
+bl_eval_ident_slow=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_ident_slow(e); return}
+    let t0:BlWord=BlWord(nodes.ptr[e].type)
+    let aux=nodes.ptr[e].aux
+    let tinfo=bl_ty_info.ptr[t0]
+    if bl_sp_mode {
+        if uint64<overflow='wrap'>(BlWord(aux) - 1) >? uint64(1) {bl_bail=true; return}
+        if (tinfo & 1) =? 0 {tinfo=bl_sp_tinfo_miss(t0); if tinfo =? 0 {return}}
+    } else if tinfo =? 0 {
+        tinfo=bl_tinfo_slow(t0)
+    }
+    if aux =? 1 {
+        let l:BlWord=BlWord(nodes.ptr[e].sym)
+        if bl_sp_mode and bl_fn_has_alias {
+            let fl:BlWord=BlWord(locals.ptr[l].flags)
+            if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {bl_bail=true; return}
+        }
+        let idx=bl_loc_idx(l)
+        if bl_sp_mode and idx <? 0 {bl_bail=true; return}
+        let lk=bl_loc_kind.ptr[idx]
+        if lk =? int8(2) {
+            let al:BlWord=BlWord(locals.ptr[l].alias)
+            if bl_sp_mode and (al <=? 0 or bl_scan_nodes >? 4096) {bl_bail=true; return}
+            let alk=nodes.ptr[al].kind
+            if alk =? 'ident' or alk =? 'field' or alk =? 'index' or alk =? 'unwrap' or alk =? 'narrow' {
+                bl_place_addr(al  false)
+                if bl_bail {return}
+                bl_load_val_info(tinfo  RAX  0)
+            } else {
+                bl_eval_borrowed(al)
+            }
+            return
+        }
+        if lk =? int8(3) {
+            mov_rr(RAX  R13)
+            return
+        }
+        let off=XWord(bl_loc_off.ptr[idx])
+        if lk =? int8(1) {
+            mov_rm_rbp(RAX  -off)
+            if (tinfo & 12) not=? 12 {bl_load_val_info(tinfo  RAX  0)}
+        } else {
+            bl_load_val_info(tinfo  RBP  -off)
+        }
+        return
+    }
+    rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
+    bl_load_val_info(tinfo  RAX  0)
+}
+
+bl_eval_istype=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_istype(e); return}
+    if bl_sp_mode and node_aux2(nodes.ptr[e].op_ext) not=? 0 {bl_bail=true; return}
+    let vi:BlWord=BlWord(nodes.ptr[e].aux)
+    if vi =? -3 {mov_imm(RAX  1); return}
+    let a:BlWord=BlWord(nodes.ptr[e].a)
+    if bl_sp_mode {
+        let ainfo=bl_tinfo(BlWord(nodes.ptr[a].type))
+        if (ainfo & 1) =? 0 {bl_bail=true; return}
+        let at0:BlWord=(ainfo >> 8) & 0xFFFFFF
+        if vi <? 0 and types.ptr[at0].kind not=? 'opt' {bl_bail=true; return}
+        if vi >=? 0 and (types.ptr[at0].kind not=? 'enum_' or structs.ptr[BlWord(types.ptr[at0].st)].simple_enum) {bl_bail=true; return}
+    }
+    let at=prune(ntype(a))
+    bl_eval_borrowed(a)
+    if bl_bail {return}
+    if vi <? 0 {
+        if not ptr_optional(at) {
+            load_sized(RAX  RAX  XWord(tsize(BlWord(types.ptr[at].elem)))  1  false)
+        }
+        bl_test_rr(RAX)
+        setcc(if vi =? -1 {CC_E} else {CC_NE})
+    } else {
+        layout(at)
+        load_sized(RAX  RAX  0  4  false)
+        bl_cmp_imm(RAX  XWord(vi))
+        setcc(CC_E)
+    }
+}
+
+bl_eval_block=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_block(e); return}
+    if bl_sp_mode {bl_scan_nodes -= 1}
+    let t0:BlWord=BlWord(nodes.ptr[e].type)
+    let t:BlWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
+    let tinfo:BlWord=if t not=? T_NEVER {bl_tinfo(t)} else {0}
+    if bl_sp_mode and t not=? T_NEVER and (tinfo & 1) =? 0 {bl_bail=true; return}
+    let is_val=t not=? T_NEVER and (tinfo & 12) not=? 0
+    let res_off:XWord=-1
+    if is_val {
+        let sz=bl_ti_size(tinfo)
+        res_off=bl_tmp_alloc(sz  bl_ti_align(tinfo))
+        bl_zero_mem(RBP  -res_off  sz)
+    }
+    bl_emit_block(e  res_off  t  1)
+    if bl_bail {return}
+    if is_val {
+        bl_load_val(t  RBP  -res_off)
+        bl_last_owned=(tinfo & 16) not=? 0 or (tinfo & 12) =? 12
+        bl_last_slot=if (tinfo & 12) =? 12 {res_off} else {-1}
+    }
+}
+
 bl_eval=(e:BlWord):>void=>$unsafe {
     if bl_bail {return}
     let k=nodes.ptr[e].kind
     bl_last_owned=false
     bl_last_slot=-1
     if bl_fn_exact {
-        if bl_sp_mode and not bl_sp_exact_check(e) {return}
-        if exact_has_node(e) and not (k =? 'conv' and (nodes.ptr[e].aux as CV) =? CV.fixed_store) {
-            if bl_sp_mode {
-                if not bl_exact_low_ok(e) {bl_bail=true; return}
-                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
-                bl_sp_mode=false
-                bl_eval_exact_low(e)
-                bl_sp_mode=true
-                return
-            }
-            bl_eval_exact_low(e)
-            return
-        }
+        if bl_eval_exact_gate(e) {return}
     }
     if bl_sp_mode {bl_scan_nodes += 1}
     match k {
         <'int_lit'> => {
-            let t0:BlWord=BlWord(nodes.ptr[e].type)
-            let tinfo=bl_ty_info.ptr[t0]
-            if tinfo =? 0 {tinfo=bl_tinfo_slow(t0)}
-            if bl_sp_mode and (tinfo & 13) not=? 5 {bl_bail=true; return}
-            if (tinfo & 64) not=? 0 {
-                let v=nodes.ptr[e].ival
-                if has_flag(e NF_U64) and v <? 0 {
-                    mov_imm(RDI  XWord(v))
-                    bl_set_pos(nodes.ptr[e].pos)
-                    bl_call_pos(rt("__mi_unsigned"))
-                    bl_last_owned=true
-                    bl_last_slot=-1
-                    return
-                }
-                if v >=? -4611686018427387904 and v <=? 4611686018427387903 {
-                    mov_imm(RAX  XWord(v << 1))
-                    return
-                }
-                mov_imm(RDI  XWord(v))
-                bl_set_pos(nodes.ptr[e].pos)
-                bl_call_pos(rt("__mi_word"))
-                bl_last_owned=true
-                bl_last_slot=-1
+            let tinfo=bl_ty_info.ptr[BlWord(nodes.ptr[e].type)]
+            if (tinfo & 77) =? 5 {
+                mov_imm(RAX  XWord(nodes.ptr[e].ival))
                 return
             }
-            if (tinfo & 12) =? 8 {
-                bl_fconst(0  float64(nodes.ptr[e].ival)  bl_ti_size(tinfo) =? 4)
-                return
-            }
-            mov_imm(RAX  XWord(nodes.ptr[e].ival))
+            bl_eval_int_slow(e)
         }
         <'bool_lit'> => {
             if bl_sp_mode {
@@ -9358,14 +9581,7 @@ bl_eval=(e:BlWord):>void=>$unsafe {
             }
             mov_imm(RAX  XWord(nodes.ptr[e].ival))
         }
-        <'float_lit'> => {
-            let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
-            if bl_sp_mode {
-                bl_scan_has_float=true
-                if (tinfo & 13) not=? 9 {bl_bail=true; return}
-            }
-            bl_fconst(0  node_fval(nodes.ptr[e].op_ext)  bl_ti_size(tinfo) =? 4)
-        }
+        <'float_lit'> => bl_eval_float(e)
         <'null_lit'> => {
             if bl_sp_mode {
                 let t0:BlWord=BlWord(nodes.ptr[e].type)
@@ -9373,104 +9589,34 @@ bl_eval=(e:BlWord):>void=>$unsafe {
             }
             b16(0xC031)
         }
-        <'none_lit'> => {
-            let tinfo=bl_tinfo(BlWord(nodes.ptr[e].type))
-            if bl_sp_mode and (tinfo & 1) =? 0 {bl_bail=true; return}
-            if (tinfo & 12) not=? 12 {
-                b16(0xC031)
-                return
-            }
-            let sz=bl_ti_size(tinfo)
-            let off=bl_tmp_alloc(sz  bl_ti_align(tinfo))
-            bl_zero_mem(RBP  -off  sz)
-            lea_rbp(RAX  -off)
-            bl_last_owned=true
-            bl_last_slot=off
-        }
+        <'none_lit'> => bl_eval_none(e)
         <'str_lit'> => {
             if nodes.ptr[e].aux not=? 0 {bl_eval_str_interp(e); return}
             rel_fixup_lea(RAX  0  XWord(str_data_id(BlWord(node_sval(nodes.ptr[e].op_ext)))))
         }
-        <'fnref'> => {
-            if bl_sp_mode {
-                if nodes.ptr[e].aux not=? 1 or nodes.ptr[e].sym <=? 0 or (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) =? 0 {bl_bail=true; return}
-            }
-            rex(true  RAX  0  0  false)
-            b(0x8D)
-            b(5)
-            b32(0)
-            call_fix.push([XWord(x_code[0].length) - 4  XWord(lf_of_inst(BlWord(nodes.ptr[e].sym)))])
-        }
+        <'fnref'> => bl_eval_fnref(e)
         <'array'> => bl_eval_array(e)
         <'tuple'> => bl_eval_tuple(e)
         <'coalesce'> => bl_eval_coalesce(e)
         <'iflet'> => bl_eval_iflet(e)
-        <'dotname'> => {
-            let t0:BlWord=BlWord(nodes.ptr[e].type)
-            if bl_sp_mode and (bl_tinfo(t0) & 1) =? 0 {bl_bail=true; return}
-            let t:BlWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
-            let si:BlWord=BlWord(types.ptr[t].st)
-            layout(t)
-            if structs.ptr[si].simple_enum {
-                mov_imm(RAX  XWord(variants.ptr[BlWord(structs.ptr[si].variants) + BlWord(nodes.ptr[e].aux)].value))
-                return
-            }
-            let sz=XWord(tsize(t))
-            let off=bl_tmp_alloc(sz  XWord(talign(t)))
-            bl_zero_mem(RBP  -off  sz)
-            mov_imm(RAX  XWord(nodes.ptr[e].aux))
-            store_sized(RBP  -off  RAX  4)
-            lea_rbp(RAX  -off)
-            bl_last_owned=true
-            bl_last_slot=off
-        }
+        <'dotname'> => bl_eval_dotname(e)
         <'ident'> => {
-            let t0:BlWord=BlWord(nodes.ptr[e].type)
-            let aux=nodes.ptr[e].aux
-            let tinfo=bl_ty_info.ptr[t0]
-            if bl_sp_mode {
-                if uint64<overflow='wrap'>(BlWord(aux) - 1) >? uint64(1) {bl_bail=true; return}
-                if (tinfo & 1) =? 0 {tinfo=bl_sp_tinfo_miss(t0); if tinfo =? 0 {return}}
-            } else if tinfo =? 0 {
-                tinfo=bl_tinfo_slow(t0)
-            }
-            if aux =? 1 {
-                let l:BlWord=BlWord(nodes.ptr[e].sym)
-                if bl_sp_mode and bl_fn_has_alias {
-                    let fl:BlWord=BlWord(locals.ptr[l].flags)
-                    if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {bl_bail=true; return}
-                }
-                let idx=bl_loc_idx(l)
-                if bl_sp_mode and idx <? 0 {bl_bail=true; return}
-                let lk=bl_loc_kind.ptr[idx]
-                if lk =? int8(2) {
-                    let al:BlWord=BlWord(locals.ptr[l].alias)
-                    if bl_sp_mode and (al <=? 0 or bl_scan_nodes >? 4096) {bl_bail=true; return}
-                    let alk=nodes.ptr[al].kind
-                    if alk =? 'ident' or alk =? 'field' or alk =? 'index' or alk =? 'unwrap' or alk =? 'narrow' {
-                        bl_place_addr(al  false)
-                        if bl_bail {return}
-                        bl_load_val_info(tinfo  RAX  0)
-                    } else {
-                        bl_eval_borrowed(al)
+            let tinfo=bl_ty_info.ptr[BlWord(nodes.ptr[e].type)]
+            if nodes.ptr[e].aux =? 1 and (tinfo & 1) not=? 0 and not (bl_sp_mode and bl_fn_has_alias) {
+                let idx=bl_loc_idx(BlWord(nodes.ptr[e].sym))
+                if idx >=? 0 {
+                    let lk=bl_loc_kind.ptr[idx]
+                    if lk =? int8(0) {
+                        bl_load_val_info(tinfo  RBP  -XWord(bl_loc_off.ptr[idx]))
+                        return
                     }
-                    return
+                    if lk =? int8(1) {
+                        bl_eval_ident_ref(tinfo  XWord(bl_loc_off.ptr[idx]))
+                        return
+                    }
                 }
-                if lk =? int8(3) {
-                    mov_rr(RAX  R13)
-                    return
-                }
-                let off=XWord(bl_loc_off.ptr[idx])
-                if lk =? int8(1) {
-                    mov_rm_rbp(RAX  -off)
-                    if (tinfo & 12) not=? 12 {bl_load_val_info(tinfo  RAX  0)}
-                } else {
-                    bl_load_val_info(tinfo  RBP  -off)
-                }
-                return
             }
-            rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
-            bl_load_val_info(tinfo  RAX  0)
+            bl_eval_ident_slow(e)
         }
         <'index'> => {
             if nodes.ptr[e].aux =? 1 {
@@ -9493,34 +9639,7 @@ bl_eval=(e:BlWord):>void=>$unsafe {
             bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
         }
         <'addr'> => bl_place_addr(BlWord(nodes.ptr[e].a)  true)
-        <'istype'> => {
-            if bl_sp_mode and node_aux2(nodes.ptr[e].op_ext) not=? 0 {bl_bail=true; return}
-            let vi:BlWord=BlWord(nodes.ptr[e].aux)
-            if vi =? -3 {mov_imm(RAX  1); return}
-            let a:BlWord=BlWord(nodes.ptr[e].a)
-            if bl_sp_mode {
-                let ainfo=bl_tinfo(BlWord(nodes.ptr[a].type))
-                if (ainfo & 1) =? 0 {bl_bail=true; return}
-                let at0:BlWord=(ainfo >> 8) & 0xFFFFFF
-                if vi <? 0 and types.ptr[at0].kind not=? 'opt' {bl_bail=true; return}
-                if vi >=? 0 and (types.ptr[at0].kind not=? 'enum_' or structs.ptr[BlWord(types.ptr[at0].st)].simple_enum) {bl_bail=true; return}
-            }
-            let at=prune(ntype(a))
-            bl_eval_borrowed(a)
-            if bl_bail {return}
-            if vi <? 0 {
-                if not ptr_optional(at) {
-                    load_sized(RAX  RAX  XWord(tsize(BlWord(types.ptr[at].elem)))  1  false)
-                }
-                bl_test_rr(RAX)
-                setcc(if vi =? -1 {CC_E} else {CC_NE})
-            } else {
-                layout(at)
-                load_sized(RAX  RAX  0  4  false)
-                bl_cmp_imm(RAX  XWord(vi))
-                setcc(CC_E)
-            }
-        }
+        <'istype'> => bl_eval_istype(e)
         <'unary'> => bl_eval_unary(e)
         <'not_'> => {
             bl_eval_borrowed(BlWord(nodes.ptr[e].a))
@@ -9538,27 +9657,7 @@ bl_eval=(e:BlWord):>void=>$unsafe {
         <'intrinsic'> => bl_eval_intrinsic(e)
         <'if_'> => bl_eval_if(e)
         <'match_'> => bl_eval_match(e)
-        <'block'> => {
-            if bl_sp_mode {bl_scan_nodes -= 1}
-            let t0:BlWord=BlWord(nodes.ptr[e].type)
-            let t:BlWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
-            let tinfo:BlWord=if t not=? T_NEVER {bl_tinfo(t)} else {0}
-            if bl_sp_mode and t not=? T_NEVER and (tinfo & 1) =? 0 {bl_bail=true; return}
-            let is_val=t not=? T_NEVER and (tinfo & 12) not=? 0
-            let res_off:XWord=-1
-            if is_val {
-                let sz=bl_ti_size(tinfo)
-                res_off=bl_tmp_alloc(sz  bl_ti_align(tinfo))
-                bl_zero_mem(RBP  -res_off  sz)
-            }
-            bl_emit_block(e  res_off  t  1)
-            if bl_bail {return}
-            if is_val {
-                bl_load_val(t  RBP  -res_off)
-                bl_last_owned=(tinfo & 16) not=? 0 or (tinfo & 12) =? 12
-                bl_last_slot=if (tinfo & 12) =? 12 {res_off} else {-1}
-            }
-        }
+        <'block'> => bl_eval_block(e)
         _ => {if bl_sp_mode {bl_bail=true}}
     }
 }
@@ -11217,6 +11316,29 @@ bl_emit_return_expr=(a:BlWord pos:BlWord):>void=>$unsafe {
     bl_ret_patches.push(jmp32())
 }
 
+bl_emit_exprstmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_exprstmt(s); return}
+    if bl_sp_mode and refine_active and ref_pair_erased(s) {bl_bail=true; return}
+    let a:BlWord=BlWord(nodes.ptr[s].a)
+    let ak=nodes.ptr[a].kind
+    if ak =? 'if_' or ak =? 'iflet' or ak =? 'match_' {
+        bl_eval(a)
+        if bl_bail {return}
+        if bl_last_owned and is_managed(ntype(a)) {
+            let tm=bl_temps_off.length
+            let sm=bl_sp
+            bl_borrow(ntype(a))
+            bl_stmt_end(tm  sm)
+        }
+        return
+    }
+    let tm=bl_temps_off.length
+    let sm=bl_sp
+    bl_eval_borrowed(a)
+    if bl_bail {return}
+    bl_stmt_end(tm  sm)
+}
+
 bl_emit_stmt=(s:BlWord):>void=>$unsafe {
     if bl_bail {return}
     let k=nodes.ptr[s].kind
@@ -11246,27 +11368,7 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
             if bl_bail {return}
             bl_stmt_end(tm  sm)
         }
-        <'exprstmt'> => {
-            if bl_sp_mode and refine_active and ref_pair_erased(s) {bl_bail=true; return}
-            let a:BlWord=BlWord(nodes.ptr[s].a)
-            let ak=nodes.ptr[a].kind
-            if ak =? 'if_' or ak =? 'iflet' or ak =? 'match_' {
-                bl_eval(a)
-                if bl_bail {return}
-                if bl_last_owned and is_managed(ntype(a)) {
-                    let tm=bl_temps_off.length
-                    let sm=bl_sp
-                    bl_borrow(ntype(a))
-                    bl_stmt_end(tm  sm)
-                }
-                return
-            }
-            let tm=bl_temps_off.length
-            let sm=bl_sp
-            bl_eval_borrowed(a)
-            if bl_bail {return}
-            bl_stmt_end(tm  sm)
-        }
+        <'exprstmt'> => bl_emit_exprstmt(s)
         <'if_'> => bl_eval_if(s)
         <'iflet'> => bl_eval_iflet(s)
         <'match_'> => bl_eval_match(s)

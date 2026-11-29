@@ -41,9 +41,12 @@ CopyWord:type=int64<overflow='wrap'>
 CopyU64:type=uint64<overflow='wrap'>
 let copy_cost_arr:array<uint8>=[]
 let copy_track_gen:array<int32>=[]
+let copy_track_bit:array<int32>=[]
 let copy_track_cur:int32=0
 let copy_track_on:bool=false
 let copy_has_owners:bool=false
+let copy_loop_after_b:array<CopyU64>=[]
+let copy_loop_back_b:array<CopyU64>=[]
 let copy_esc_gen:array<int32>=[]
 let copy_esc_bit:array<int32>=[]
 let copy_esc_cur:int32=0
@@ -810,6 +813,271 @@ copy_live=(n:CopyWord @live:dict<int64 bool>):>void=>$unsafe {
     if mask1 & 2 not=? 0 and nodes.ptr[n].b not=? 0 {copy_live(CopyWord(nodes.ptr[n].b) @live)}
     if mask1 & 1 not=? 0 and nodes.ptr[n].a not=? 0 {copy_live(CopyWord(nodes.ptr[n].a) @live)}
 }
+copy_mentions_call_bits=(n:CopyWord g_seen:int32 g_here:int32 seen_p:ptr<int32> here_p:ptr<int32> @live:CopyU64):>void=>$unsafe {
+    if n =? 0 {return}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'lambda' or k =? 'lazy_' {
+        let f=CopyWord(nd[0].sym)
+        if k =? 'lambda' and has_flag(n NF_GENERIC) {f=poly_families[CopyWord(nd[0].aux)].envfn}
+        let tg_len=copy_track_gen.length
+        let tgp=copy_track_gen.ptr
+        let tbp=copy_track_bit.ptr
+        let g=copy_track_cur
+        loop cap in fns.ptr[f].caps {
+            let l=int64(cap.outer)
+            if l <? 0 or l >=? tg_len or tgp[l] not=? g {continue}
+            if here_p[l] not=? g_here {
+                here_p[l]=g_here
+                if seen_p[l] =? g_seen {live |= CopyU64(1) << CopyU64(tbp[l])} else {seen_p[l]=g_seen}
+            }
+        }
+        return
+    }
+    if k =? 'ident' and nd[0].aux =? int32(1) {
+        let l=CopyWord(nd[0].sym)
+        if l >=? 0 and l <? copy_track_gen.length and copy_track_gen.ptr[l] =? copy_track_cur and here_p[l] not=? g_here {
+            here_p[l]=g_here
+            if seen_p[l] =? g_seen {live |= CopyU64(1) << CopyU64(copy_track_bit.ptr[l])} else {seen_p[l]=g_seen}
+        }
+        return
+    }
+    let mask=CopyWord(iso_child_p[int64((nd as ptr<uint32>)[0])])
+    if mask <=? 0 {return}
+    let ca=CopyWord(nd[0].a)
+    let cb=CopyWord(nd[0].b)
+    let cc=CopyWord(nd[0].c)
+    let lbase=CopyWord(nd[0].list)
+    let nk=CopyWord(nd[0].nlist)
+    if mask & 1 not=? 0 and ca not=? 0 {copy_mentions_call_bits(ca g_seen g_here seen_p here_p @live)}
+    if mask & 2 not=? 0 and cb not=? 0 {copy_mentions_call_bits(cb g_seen g_here seen_p here_p @live)}
+    if mask & 4 not=? 0 and cc not=? 0 {copy_mentions_call_bits(cc g_seen g_here seen_p here_p @live)}
+    if mask & 16 not=? 0 {
+        loop i in [CopyWord(0)..nk) {copy_mentions_call_bits(CopyWord(lists.ptr[lbase + i]) g_seen g_here seen_p here_p @live)}
+    }
+}
+copy_mentions_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
+    if n =? 0 {return}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'lambda' or k =? 'lazy_' {
+        let f=CopyWord(nd[0].sym)
+        if k =? 'lambda' and has_flag(n NF_GENERIC) {f=poly_families[CopyWord(nd[0].aux)].envfn}
+        let tg_len=copy_track_gen.length
+        let tgp=copy_track_gen.ptr
+        let tbp=copy_track_bit.ptr
+        let g=copy_track_cur
+        loop cap in fns.ptr[f].caps {
+            let l=int64(cap.outer)
+            if l >=? 0 and l <? tg_len and tgp[l] =? g {live |= CopyU64(1) << CopyU64(tbp[l])}
+        }
+        return
+    }
+    if k =? 'ident' and nd[0].aux =? int32(1) {
+        let l=CopyWord(nd[0].sym)
+        if l >=? 0 and l <? copy_track_gen.length and copy_track_gen.ptr[l] =? copy_track_cur {live |= CopyU64(1) << CopyU64(copy_track_bit.ptr[l])}
+        return
+    }
+    let mask=CopyWord(iso_child_p[int64((nd as ptr<uint32>)[0])])
+    if mask <=? 0 {return}
+    let ca=CopyWord(nd[0].a)
+    let cb=CopyWord(nd[0].b)
+    let cc=CopyWord(nd[0].c)
+    let lbase=CopyWord(nd[0].list)
+    let nk=CopyWord(nd[0].nlist)
+    if mask & 1 not=? 0 and ca not=? 0 {copy_mentions_bits(ca @live)}
+    if mask & 2 not=? 0 and cb not=? 0 {copy_mentions_bits(cb @live)}
+    if mask & 4 not=? 0 and cc not=? 0 {copy_mentions_bits(cc @live)}
+    if mask & 16 not=? 0 {
+        loop i in [CopyWord(0)..nk) {copy_mentions_bits(CopyWord(lists.ptr[lbase + i]) @live)}
+    }
+}
+copy_loop_locals_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
+    if n =? 0 {return}
+    let nd=nodes.ptr + n
+    if nd[0].kind =? 'vardecl' {
+        let l=CopyWord(nd[0].sym)
+        if l >=? 0 and l <? copy_track_gen.length and copy_track_gen.ptr[l] =? copy_track_cur {
+            live &= ~(CopyU64(1) << CopyU64(copy_track_bit.ptr[l]))
+        }
+    }
+    let mask=CopyWord(iso_child_p[int64((nd as ptr<uint32>)[0])])
+    if mask <=? 0 {return}
+    let ca=CopyWord(nd[0].a)
+    let cb=CopyWord(nd[0].b)
+    let cc=CopyWord(nd[0].c)
+    let lbase=CopyWord(nd[0].list)
+    let nk=CopyWord(nd[0].nlist)
+    if mask & 1 not=? 0 and ca not=? 0 {copy_loop_locals_bits(ca @live)}
+    if mask & 2 not=? 0 and cb not=? 0 {copy_loop_locals_bits(cb @live)}
+    if mask & 4 not=? 0 and cc not=? 0 {copy_loop_locals_bits(cc @live)}
+    if mask & 16 not=? 0 {
+        loop i in [CopyWord(0)..nk) {copy_loop_locals_bits(CopyWord(lists.ptr[lbase + i]) @live)}
+    }
+}
+copy_live_bits=(n:CopyWord @live:CopyU64):>void=>$unsafe {
+    if n =? 0 {return}
+    if copy_proof_budget =? 0 {return}
+    if copy_proof_budget >? 0 {copy_proof_budget -= 1}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if (k =? 'break_' or k =? 'continue_') and copy_loop_after_b.length >? 0 {
+        let depth=copy_loop_after_b.length - 1 - CopyWord(nd[0].ival)
+        live=if k =? 'break_' {copy_loop_after_b.ptr[depth]} else {copy_loop_back_b.ptr[depth]}
+        return
+    }
+    if k =? 'lambda' or k =? 'lazy_' {
+        let ids=copy_capture_ids(n)
+        let i=ids.length - 1
+        loop i >=? 0 {
+            copy_live_bits(ids.ptr[i] @live)
+            i -= 1
+        }
+        return
+    }
+    if k =? 'return_' or (k =? 'yield_' and (nd[0].aux =? 2 or nd[0].aux =? 3)) {live=CopyU64(0)}
+    if k =? 'ident' and nd[0].aux =? int32(1) {
+        let l=CopyWord(nd[0].sym)
+        if l <? 0 or l >=? copy_track_gen.length or copy_track_gen.ptr[l] not=? copy_track_cur {return}
+        let bit=CopyU64(1) << CopyU64(copy_track_bit.ptr[l])
+        if (live & bit) =? CopyU64(0) and (copy_blocked.length =? 0 or not copy_blocked.has(l)) {
+            let skip=LF_PARAM | LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_CAPTURED | LF_EXPOSED
+            if copy_inputs.length >? 0 and copy_inputs.has(l) {skip &= ~LF_PARAM}
+            if spawn_owned_capture(CopyWord(locals.ptr[l].owner) l) {skip &= ~LF_CAPTURE}
+            if tb_generators_seen and fns.ptr[CopyWord(locals.ptr[l].owner)].kind =? FK_GENERATOR and not is_shared(l) {skip &= ~LF_CAPTURE}
+            if (ownership_type(CopyWord(locals.ptr[l].type)) or (tb_generators_seen and gen_type_contains(CopyWord(locals.ptr[l].type)))) and not is_shared(l) and CopyWord(locals.ptr[l].flags) & LF_ADDR =? 0 {skip &= ~LF_CAPTURED}
+            if CopyWord(locals.ptr[l].flags) & skip =? 0 {
+                copy_moves[n]=true
+            }
+        }
+        live |= bit
+        return
+    }
+    if k =? 'assign' and node_op(nd[0].op_ext) =? int32(47) and nd[0].aux =? 0 {
+        let target=CopyWord(nd[0].a)
+        if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {
+            let tl=CopyWord(nodes.ptr[target].sym)
+            if tl >=? 0 and tl <? copy_track_gen.length and copy_track_gen.ptr[tl] =? copy_track_cur {
+                live &= ~(CopyU64(1) << CopyU64(copy_track_bit.ptr[tl]))
+            }
+            copy_live_bits(CopyWord(nd[0].b) @live)
+            return
+        }
+    }
+    if k =? 'vardecl' {
+        let vl=CopyWord(nd[0].sym)
+        if vl >=? 0 and vl <? copy_track_gen.length and copy_track_gen.ptr[vl] =? copy_track_cur {
+            live &= ~(CopyU64(1) << CopyU64(copy_track_bit.ptr[vl]))
+        }
+        copy_live_bits(CopyWord(nd[0].b) @live)
+        return
+    }
+    if k =? 'while_' or k =? 'for_' {
+        copy_loop_after_b.push(live)
+        copy_mentions_bits(n @live)
+        let inner=live
+        copy_loop_locals_bits(n @inner)
+        copy_loop_back_b.push(inner)
+        let nd0=nodes.ptr + n
+        let mask0=CopyWord(iso_child_p[int64((nd0 as ptr<uint32>)[0])])
+        if mask0 >? 0 {
+            let ca=CopyWord(nd0[0].a)
+            let cb=CopyWord(nd0[0].b)
+            let cc=CopyWord(nd0[0].c)
+            let lbase=CopyWord(nd0[0].list)
+            let nk=CopyWord(nd0[0].nlist)
+            if mask0 & 16 not=? 0 {
+                let i=nk - 1
+                loop i >=? 0 {
+                    copy_live_bits(CopyWord(lists.ptr[lbase + i]) @inner)
+                    i -= 1
+                }
+            }
+            if mask0 & 4 not=? 0 and cc not=? 0 {copy_live_bits(cc @inner)}
+            if mask0 & 2 not=? 0 and cb not=? 0 {copy_live_bits(cb @inner)}
+            if mask0 & 1 not=? 0 and ca not=? 0 {copy_live_bits(ca @inner)}
+        }
+        copy_loop_after_b.pop();
+        copy_loop_back_b.pop();
+        return
+    }
+    if k =? 'defer_' {
+        copy_mentions_bits(n @live)
+        return
+    }
+    if k =? 'if_' {
+        let ca=CopyWord(nd[0].a)
+        let cb=CopyWord(nd[0].b)
+        let cc=CopyWord(nd[0].c)
+        let left=live
+        copy_live_bits(cb @left)
+        if cc not=? 0 {
+            let right=live
+            copy_live_bits(cc @right)
+            live |= right
+        }
+        live |= left
+        copy_live_bits(ca @live)
+        return
+    }
+    if k =? 'call' {
+        let nk=CopyWord(nd[0].nlist)
+        let lbase=CopyWord(nd[0].list)
+        let ca=CopyWord(nd[0].a)
+        let cc=CopyWord(nd[0].c)
+        if nk >? 1 {
+            let need=locals.length
+            if copy_call_seen_gen.length <? need {
+                let sz=need + 64
+                copy_call_seen_gen.resize(sz)
+                copy_call_here_gen.resize(sz)
+            }
+            if int64(copy_call_gen) + nk + 2 >=? 2147483647 or copy_call_gen <? int32(0) {
+                mem_set(copy_call_seen_gen.ptr as ptr<uint8> 0 copy_call_seen_gen.length * 4)
+                mem_set(copy_call_here_gen.ptr as ptr<uint8> 0 copy_call_here_gen.length * 4)
+                copy_call_gen=int32(0)
+            }
+            copy_call_gen=int32<overflow='wrap'>(int64(copy_call_gen) + 1)
+            let g_seen=copy_call_gen
+            let seen_p=copy_call_seen_gen.ptr
+            let here_p=copy_call_here_gen.ptr
+            loop i in [CopyWord(0)..nk) {
+                let arg=CopyWord(lists.ptr[lbase + i])
+                if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.explicit_copy)) {continue}
+                copy_call_gen=int32<overflow='wrap'>(int64(copy_call_gen) + 1)
+                copy_mentions_call_bits(arg g_seen copy_call_gen seen_p here_p @live)
+            }
+        }
+        if cc not=? 0 {
+            let order=call_eval_order(n)
+            let i=order.length - 1
+            loop i >=? 0 {
+                copy_live_bits(kid(n order.ptr[i]) @live)
+                i -= 1
+            }
+            copy_live_bits(ca @live)
+            return
+        }
+    }
+    let nd1=nodes.ptr + n
+    let mask1=CopyWord(iso_child_p[int64((nd1 as ptr<uint32>)[0])])
+    if mask1 <=? 0 {return}
+    let ca=CopyWord(nd1[0].a)
+    let cb=CopyWord(nd1[0].b)
+    let cc=CopyWord(nd1[0].c)
+    let lbase=CopyWord(nd1[0].list)
+    let nk=CopyWord(nd1[0].nlist)
+    if mask1 & 16 not=? 0 {
+        let i=nk - 1
+        loop i >=? 0 {
+            copy_live_bits(CopyWord(lists.ptr[lbase + i]) @live)
+            i -= 1
+        }
+    }
+    if mask1 & 4 not=? 0 and cc not=? 0 {copy_live_bits(cc @live)}
+    if mask1 & 2 not=? 0 and cb not=? 0 {copy_live_bits(cb @live)}
+    if mask1 & 1 not=? 0 and ca not=? 0 {copy_live_bits(ca @live)}
+}
 copies_prepare=(f:CopyWord):>void=>$unsafe {
     copy_track_on=false
     copy_has_owners=false
@@ -820,6 +1088,8 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
     copy_noenv.clear()
     copy_loop_after=[]
     copy_loop_back=[]
+    copy_loop_after_b.clear()
+    copy_loop_back_b.clear()
     if copy_parts {copy_part_roots.clear()}
     copy_parts=false
     if copy_hidden {copy_owner_hidden=[]}
@@ -837,7 +1107,11 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
     if not copies_on {return}
     let body=CopyWord(fns.ptr[f].body)
     if body =? 0 or (not copy_strict(body) and not owners and not has_gens) {return}
-    if copy_track_gen.length <? locals.length {copy_track_gen.resize(locals.length + 64)}
+    if copy_track_gen.length <? locals.length {
+        let sz=locals.length + 64
+        copy_track_gen.resize(sz)
+        copy_track_bit.resize(sz)
+    }
     if copy_track_cur >=? int32(2147483640) or copy_track_cur <? int32(0) {
         mem_set(copy_track_gen.ptr as ptr<uint8> 0 copy_track_gen.length * 4)
         copy_track_cur=int32(0)
@@ -845,6 +1119,7 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
     copy_track_cur=int32<overflow='wrap'>(int64(copy_track_cur) + 1)
     let g=copy_track_cur
     let tgp=copy_track_gen.ptr
+    let tbp=copy_track_bit.ptr
     let tracked:CopyWord=0
     let check_owners=ownership_decls.length not=? 0
     let flocs=fns.ptr[f].locals
@@ -856,6 +1131,7 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
         if is_own {copy_has_owners=true}
         if is_own or costly_copy(lt) or (has_gens and gen_type_contains(lt)) {
             tgp[l]=g
+            tbp[l]=int32<overflow='wrap'>(tracked)
             tracked += 1
         }
     }
@@ -869,6 +1145,7 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
         if is_own {copy_has_owners=true}
         if is_own or costly_copy(lt) or (has_gens and gen_type_contains(lt)) {
             tgp[l]=g
+            tbp[l]=int32<overflow='wrap'>(tracked)
             tracked += 1
         }
     }
@@ -881,6 +1158,7 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
             if is_own {copy_has_owners=true}
             if is_own or costly_copy(lt) or (has_gens and gen_type_contains(lt)) {
                 tgp[l]=g
+                tbp[l]=int32<overflow='wrap'>(tracked)
                 tracked += 1
             }
         }
@@ -913,8 +1191,13 @@ copies_prepare=(f:CopyWord):>void=>$unsafe {
         return
     }
     copy_deferred(body)
-    let live=dict<int64 bool>()
-    copy_live(body @live)
+    if not copy_has_owners and not copy_parts and not copy_hidden and tracked <=? 64 {
+        let live_b:CopyU64=0
+        copy_live_bits(body @live_b)
+    } else {
+        let live=dict<int64 bool>()
+        copy_live(body @live)
+    }
     copy_track_on=false
     if copy_proof_budget =? 0 {copy_moves.clear()}
 }

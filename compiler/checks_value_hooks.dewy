@@ -9,7 +9,10 @@ from p"checked_expression_nodes.dewy" import (type_node_of)
 
 from p"error_ops.dewy" import (check_propagate)
 from p"checker_generators.dewy" import (check_lazy gen_check_fail_yield)
-from p"ast.jo" import (NF_BROADCAST NF_CABI NF_CHECKED NF_COMPREHENSION NF_MUT NF_SPREAD TUPLE_VALUES add_flag clear_flag has_flag kid kids mk nkids nodes set_kid set_list)
+from p"ast.jo" import (NF_BROADCAST NF_CABI NF_CHECKED NF_COMPREHENSION NF_LITERAL NF_MUT NF_SPREAD TUPLE_VALUES add_flag clear_flag has_flag kid kids lists mk nkids nodes set_kid set_list)
+from p"coercion_queries.dewy" import (can_coerce)
+from p"integer_conversions.dewy" import (lit_fits)
+from p"ir.jo" import (dbg_on)
 from p"check.jo" import (FK_LAMBDA assign_root fns spread_calls syms target_arm64 target_wasm)
 from p"checker_node_marks.dewy" import (node_mark)
 from p"checker_lambda_body.dewy" import (check_lambda_body)
@@ -405,24 +408,83 @@ aggregate_fixed=(n:int64 ex:int64):>void=>{
 }
 # ([1, "two", 3]: an array holds one kind of value)
 aggregate_coerce=(n:int64 elt:int64 spread:bool):>void=>$unsafe {
-    coerce_hint=jd(nodes.ptr[n].pos " (an array holds one kind of value, here {dt(elt)}; for values of several kinds, make a struct or a union)" " (an array holds one kind of value, here {dt(elt)}; for values of several kinds, use a record type or a union such as `array<int64|string>`)")
-    # ([name count], Python's tuple: a type per position says so)
-    if dewy_at(nodes.ptr[n].pos) and not spread and nkids(n) >=? 2 and nkids(n) <=? 4 {
-        let spelled:array<string>=[]
-        loop c in kids(n) {
-            if nodes.ptr[c].type not=? 0 {spelled.push(dt(ntype(c)))}
+    let nk=nkids(n)
+    if nk =? 0 {return}
+    let to:ValueHookWord=if elt not=? 0 and types.ptr[elt].kind =? 'var' and types.ptr[elt].ref not=? 0 {prune(elt)} else {elt}
+    let tk=types.ptr[to].kind
+    let list0=ValueHookWord(nodes.ptr[n].list)
+    if not spread and to not=? 0 and tk not=? 'refined' and tk not=? 'callable' {
+        let fast_ok=true
+        let any_lit=false
+        let i:ValueHookWord=0
+        loop i <? nk {
+            let c=ValueHookWord(lists.ptr[list0 + i])
+            let fl=ValueHookWord(nodes.ptr[c].flags)
+            if (fl & NF_SPREAD) not=? 0 {fast_ok=false; break}
+            let nt=ValueHookWord(nodes.ptr[c].type)
+            let nk0=nodes.ptr[c].kind
+            let is_lit0=(fl & NF_LITERAL) not=? 0
+            if not is_lit0 and (nk0 not=? 'str_lit' or tk =? 'str_') and nk0 not=? 'float_lit' {
+                if nt =? 0 {fast_ok=false; break}
+                let src0:ValueHookWord=if nt =? to {to} else if types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt}
+                if src0 not=? to {fast_ok=false; break}
+            } else if nk0 =? 'int_lit' and is_lit0 and tk =? 'int_' {
+                let src0:ValueHookWord=if nt not=? 0 and types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt}
+                if src0 =? 0 or types.ptr[src0].kind not=? 'int_' {fast_ok=false; break}
+                if to not=? T_MATH_INT and not ((src0 not=? T_MATH_INT or not dbg_on) and lit_fits(c to)) {fast_ok=false; break}
+                any_lit=true
+            } else {
+                fast_ok=false; break
+            }
+            i += 1
         }
-        if spelled.length =? nkids(n) {coerce_hint=" (an array holds one kind of value, here {dt(elt)}; a few values of their own kinds are a tuple, a type per position: `let pair:[{join(spelled " ")}] = ...`; for many, a record type or a union such as `array<int64|string>`)"}
+        if fast_ok {
+            if any_lit {
+                let j:ValueHookWord=0
+                loop j <? nk {
+                    let c=ValueHookWord(lists.ptr[list0 + j])
+                    if (ValueHookWord(nodes.ptr[c].flags) & NF_LITERAL) not=? 0 {
+                        nodes.ptr[c].type=int32<overflow='wrap'>(to)
+                        clear_flag(c NF_LITERAL)
+                    }
+                    j += 1
+                }
+            }
+            return
+        }
     }
-    # ([Bool[true] Null]: siblings of a minted family are held as their parent)
-    if nominal_parent.get(prune(elt) 0) not=? 0 and dewy_at(nodes.ptr[n].pos) {
-        coerce_hint=" (an array holds one kind of value, here {dt(elt)}, taken from the first element; for any member of its family, name the parent: `let values:array<{dt(nominal_parent[prune(elt)])}> = [...]`)"
+    let need_hint=false
+    if to not=? 0 and tk not=? 'refined' and tk not=? 'callable' {
+        let i:ValueHookWord=0
+        loop i <? nk {
+            let c=ValueHookWord(lists.ptr[list0 + i])
+            let target=if has_flag(c NF_SPREAD) {mk_array(elt)} else {elt}
+            if not can_coerce(c ntype(c) target) {need_hint=true; break}
+            i += 1
+        }
+    } else {
+        need_hint=true
     }
-    loop i in [0..nkids(n)) {
+    if need_hint {
+        coerce_hint=jd(nodes.ptr[n].pos " (an array holds one kind of value, here {dt(elt)}; for values of several kinds, make a struct or a union)" " (an array holds one kind of value, here {dt(elt)}; for values of several kinds, use a record type or a union such as `array<int64|string>`)")
+        # ([name count], Python's tuple: a type per position says so)
+        if dewy_at(nodes.ptr[n].pos) and not spread and nk >=? 2 and nk <=? 4 {
+            let spelled:array<string>=[]
+            loop c in kids(n) {
+                if nodes.ptr[c].type not=? 0 {spelled.push(dt(ntype(c)))}
+            }
+            if spelled.length =? nk {coerce_hint=" (an array holds one kind of value, here {dt(elt)}; a few values of their own kinds are a tuple, a type per position: `let pair:[{join(spelled " ")}] = ...`; for many, a record type or a union such as `array<int64|string>`)"}
+        }
+        # ([Bool[true] Null]: siblings of a minted family are held as their parent)
+        if nominal_parent.length >? 0 and nominal_parent.get(prune(elt) 0) not=? 0 and dewy_at(nodes.ptr[n].pos) {
+            coerce_hint=" (an array holds one kind of value, here {dt(elt)}, taken from the first element; for any member of its family, name the parent: `let values:array<{dt(nominal_parent[prune(elt)])}> = [...]`)"
+        }
+    }
+    loop i in [0..nk) {
         let c=kid(n i)
         if has_flag(c NF_SPREAD) {coerce(c mk_array(elt));} else {coerce(c elt);}
     }
-    coerce_hint=""
+    if need_hint {coerce_hint=""}
 }
 aggregate_error=(n:int64 code:int64 t:int64):>void=>$unsafe {
     if code =? 1 {aggregate_type_error(n)}

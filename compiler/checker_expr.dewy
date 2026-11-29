@@ -338,7 +338,8 @@ xe_fn_kind=(t:XEWord):>bool=>$unsafe {
     let k=xe_kind_of(t)
     k =? 'fn_' or k =? 'cfn' or k =? 'polyfn' or k =? 'callable'
 }
-xe_untyped=(a0:XEWord):>void=>$unsafe {
+xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
+    if a0 <? 0 {xe_untyped_slow(0); return}
     let a=a0
     let k=xe_nodes[0].ptr[a].kind
     if k =? 'namedarg' {
@@ -430,6 +431,53 @@ xe_untyped=(a0:XEWord):>void=>$unsafe {
     check_expr(a 0);
     xe_add_flag(a 128)
 }
+xe_untyped=(a0:XEWord):>void=>$unsafe {
+    let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
+    let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + a0
+    let k=node[0].kind
+    if k =? 'ident' {
+        if (XEWord(node[0].flags) & 128) not=? 0 {return}
+        let c=xe_context[0]
+        if c >=? 0 {
+            let nm=XEWord(node[0].name)
+            let sc=xe_scopes
+            if nm <? sc[0].top.length {
+                let i=sc[0].top.ptr[nm]
+                let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+                if i >=? XEWord(cp[0].floor) {
+                    let s=sc[0].syms.ptr[i]
+                    if s not=? 0 {
+                        let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
+                        if sp[0].kind =? 'local' and xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xe_temperature[0] and not xe_values[0] and not xl_exact_measure[0] {
+                            let ref=XEWord(sp[0].ref)
+                            let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+                            if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
+                                let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+                                let fl=XEWord(lp[0].flags)
+                                if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? XEWord(cp[0].inst) {
+                                    let t=XEWord(lp[0].type)
+                                    let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
+                                    if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) and nhdr0[0] =? 1 {
+                                        if (fl & 32768) =? 0 and a0 not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                                        node[0].aux=int32<overflow='wrap'>(1)
+                                        node[0].sym=int32<overflow='wrap'>(ref)
+                                        node[0].type=int32<overflow='wrap'>(t)
+                                        node[0].flags |= 128
+                                        xl_last[0]=a0
+                                        return
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (XEWord(node[0].flags) & 128) not=? 0 and k not=? 'namedarg' and k not=? 'call' and k not=? 'array' and k not=? 'record_lit' and k not=? 'map_lit' {
+        return
+    }
+    xe_untyped_slow(a0)
+}
 # A function named alone; or a Dewy function-typed local named alone, not with `@`
 # (NF_MUT 1): its parameter's type says whether that is a call or a mistaken `@`.
 xe_fnref=(a:XEWord base:XEWord):>void=>$unsafe {
@@ -478,9 +526,8 @@ xe_ident_miss=(n:XEWord expected:XEWord sk:SK ref:XEWord s:XEWord):>XEWord=>$uns
     if xe_temperature[0] or xe_values[0] {return xe_read(n t)}
     t
 }
-# A name read as a value: its scope binding above the current function's floor, else
-# the module's; the identifier leaf reads the binding.
-xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+xe_ident_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? 0 {return xe_ident_slow(0 expected)}
     let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
     let nm=XEWord(((((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n)[0].name)
     if xe_sentinel[0] not=? 0 and nm =? xe_sentinel[0] {xe_complete()}
@@ -526,6 +573,49 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         }
     }
     xe_ident_miss(n expected sk ref s)
+}
+# A name read as a value: call-free local fast path above the function's floor;
+# every module lookup, rare flag or non-local symbol goes to xe_ident_slow.
+xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    let c=xe_context[0]
+    if c >=? 0 {
+        let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
+        let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n
+        let nm=XEWord(node[0].name)
+        let sc=xe_scopes
+        if nm <? sc[0].top.length {
+            let i=sc[0].top.ptr[nm]
+            let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+            if i >=? XEWord(cp[0].floor) {
+                let s=sc[0].syms.ptr[i]
+                if s not=? 0 {
+                    let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
+                    if sp[0].kind =? 'local' and xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xl_exact_measure[0] and not xe_temperature[0] and not xe_values[0] {
+                        let ref=XEWord(sp[0].ref)
+                        let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+                        if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
+                            let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+                            let fl=XEWord(lp[0].flags)
+                            if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? XEWord(cp[0].inst) {
+                                let t=XEWord(lp[0].type)
+                                let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
+                                if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) and nhdr0[0] =? 1 {
+                                    if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                                    node[0].aux=int32<overflow='wrap'>(1)
+                                    node[0].sym=int32<overflow='wrap'>(ref)
+                                    node[0].type=int32<overflow='wrap'>(t)
+                                    node[0].flags |= 128
+                                    xl_last[0]=n
+                                    return t
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    xe_ident_slow(n expected)
 }
 # Kinds below the commonest: literals, operators, conversions and aggregates in their
 # leaves; lambdas, blocks, matches, ranges and the other rare kinds on the host.
@@ -703,10 +793,45 @@ xe_binary_exact_math=(n:XEWord @a:XEWord @b:XEWord @ta:XEWord @tb:XEWord is_shif
     }
     false
 }
-# Both operands checked here: the hint from the expected type (or a literal's other side),
-# then the second operand in the first's type. Two plain numbers go to the numeric leaf;
-# a secret, a quantity, text, an optional, a struct and every other pair to the host.
-xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+xe_binary_cmp_hint=(a:XEWord b:XEWord h0:XEWord):>XEWord=>$unsafe {
+    if a <? 0 {return xe_binary_cmp_hint(0 b h0)}
+    let akp=xe_nodes[0].ptr[a].kind
+    if (akp =? 'binary' or akp =? 'unary' or akp =? 'intrinsic' or akp =? 'conv' or akp =? 'if_' or akp =? 'iflet' or akp =? 'coalesce' or akp =? 'match_' or akp =? 'block' or akp =? 'exprstmt') and exact_potential(a) {
+        return if xe_flag(b 2097152) {xe_u64_type[0]} else {xe_int_type[0]}
+    }
+    h0
+}
+xe_binary_finish_slow=(n:XEWord expected:XEWord op:XEWord a0:XEWord b0:XEWord ta0:XEWord tb0:XEWord hint:XEWord is_cmp:bool):>XEWord=>$unsafe {
+    if n <? 0 {return xe_binary_finish_slow(0 expected op a0 b0 ta0 tb0 hint is_cmp)}
+    let a=a0
+    let b=b0
+    let ta=ta0
+    let tb=tb0
+    let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+    let fka=tp[ta].kind
+    let fkb=tp[tb].kind
+    if fka =? 'secret' or fkb =? 'secret' {return xl_finish(n binary_secret(n a b) expected)}
+    let mi=xe_math_int[0]
+    let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    if (ta =? mi or tb =? mi) and (ta not=? mi or np[a].kind =? 'int_lit' or np[a].kind =? 'conv') and (tb not=? mi or np[b].kind =? 'int_lit' or np[b].kind =? 'conv') {
+        if xe_binary_exact_math(n @a @b @ta @tb false) {
+            tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+            fka=tp[ta].kind
+            fkb=tp[tb].kind
+        }
+        np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    }
+    if ta not=? mi and tb not=? mi {
+        if (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
+            let ak=np[a].kind
+            let bk2=np[b].kind
+            if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {return xl_finish(n xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp) expected)}
+        }
+    }
+    xl_finish(n binary_rest(n expected a b ta tb hint 0) expected)
+}
+xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? 0 {return xe_binary_slow(0 expected)}
     let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let nd=np + n
     let op=XEWord(nd[0].op_ext & uint32(255))
@@ -815,6 +940,60 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     }
     xl_finish(n binary_rest(n expected a b ta tb hint flags) expected)
 }
+# Both operands checked here: lean fast path for plain arithmetic and comparisons
+# with simple operands; rare operators, quantities, strings and literals go to xe_binary_slow.
+xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    let nd=np + n
+    let op=XEWord(nd[0].op_ext & uint32(255))
+    if op >=? 58 and op <=? 74 and op not=? 60 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and xe_quantity_right[0] =? 0 {
+        let a=XEWord(nd[0].a)
+        let b=XEWord(nd[0].b)
+        let ak0=np[a].kind
+        let bk0=np[b].kind
+        let aok=(ak0 =? 'ident' or ak0 =? 'int_lit' or ak0 =? 'field' or ak0 =? 'index' or (ak0 =? 'binary' and (op >=? 61 or (np[a].op_ext & uint32(255)) not=? uint32(60))))
+        let bok=(bk0 =? 'ident' or bk0 =? 'int_lit' or bk0 =? 'field' or bk0 =? 'index' or (bk0 =? 'binary' and (op >=? 61 or (np[b].op_ext & uint32(255)) not=? uint32(60))))
+        if aok and bok {
+            let is_cmp=op >=? 69
+            let hint:XEWord=0
+            if not is_cmp and expected not=? 0 {
+                let tp0=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                let ek=if (XEWord(tp0[expected].flags) & 1) =? 0 {tp0[expected].kind} else {xe_kind_of(expected)}
+                if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' {hint=expected}
+                else if ek =? 'quantity' {return xe_binary_slow(n expected)}
+            }
+            let ta0=XEWord(check_expr(a hint))
+            let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+            let ta:XEWord=if (XEWord(tp[ta0].flags) & 1) =? 0 {ta0} else {tu_prune(ta0)}
+            np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+            let h:XEWord=0
+            let tk=tp[ta].kind
+            if (XEWord(np[a].flags) & 256) =? 0 and (tk =? 'int_' or tk =? 'float_') {
+                h=ta
+                if is_cmp and bk0 =? 'int_lit' {
+                    let akp=np[a].kind
+                    if akp not=? 'ident' and akp not=? 'int_lit' and akp not=? 'field' and akp not=? 'index' {h=xe_binary_cmp_hint(a b h)}
+                }
+            }
+            let tb0=XEWord(check_expr(b h))
+            tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+            let tb:XEWord=if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
+            let fka=tp[ta].kind
+            let fkb=tp[tb].kind
+            let mi=xe_math_int[0]
+            if ta not=? mi and tb not=? mi and (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
+                np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+                let ak=np[a].kind
+                let bk2=np[b].kind
+                if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {
+                    return xl_finish(n xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp) expected)
+                }
+            }
+            return xe_binary_finish_slow(n expected op a b ta tb hint is_cmp)
+        }
+    }
+    xe_binary_slow(n expected)
+}
 # An integer type without an overflow policy (types.jo is_int, int_policy).
 xe_word=(t0:XEWord):>bool=>$unsafe {
     let t=tu_prune(t0)
@@ -851,7 +1030,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             }
         }
     }
-    if is_unchecked_at(n) {
+    if xe_nodes[0].ptr[n].nlist =? 2 and xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[n].a)].kind =? 'ident' and is_unchecked_at(n) {
         let xs=xe_kid(n 0)
         let i=xe_kid(n 1)
         xe_nodes[0][n].kind='index'

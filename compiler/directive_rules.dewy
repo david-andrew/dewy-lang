@@ -64,8 +64,9 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
     if fact_owner >? 0 {owner=fact_owner}
     # (a pool update's own failure is its `__pool_index` membership, an obligation of its
     # own: the index it answers is the library's invariant, no panic of the caller's)
-    if (policy not=? DIR_IMPLICIT or not pos_in_lib(p)) and not lib_index {effect_panic_note(owner n what fact_deferred.has(owner))}
-    if fact_deferred.has(owner) {
+    let deferred=fact_deferred.length >? 0 and fact_deferred.has(owner)
+    if (policy not=? DIR_IMPLICIT or not pos_in_lib(p)) and not lib_index {effect_panic_note(owner n what deferred)}
+    if deferred {
         let pending=fact_deferred_checks.get(owner) ?? []
         pending.push(n)
         fact_deferred_checks[owner]=pending
@@ -108,7 +109,7 @@ dir_apply_rows=(first:DirRuleWord):>void=>$unsafe {
 # their function body's policy. Index only parameter syntax, never body nodes;
 # nested blocks keep their own scopes. O(signature nodes), once per declaration.
 dir_function_entry=(decl:DirRuleWord body:DirRuleWord):>void=>$unsafe {
-    if decl =? 0 or body =? 0 or not dir_mixed_files.has(pos_file(nodes.ptr[decl].pos)) or dir_entry_functions.has(decl) or not dewy_at(nodes.ptr[decl].pos) {return}
+    if decl =? 0 or body =? 0 or dir_mixed_files.length =? 0 or not dir_mixed_files.has(pos_file(nodes.ptr[decl].pos)) or dir_entry_functions.has(decl) or not dewy_at(nodes.ptr[decl].pos) {return}
     dir_entry_functions[decl]=true
     if dir_policy(nodes.ptr[body].pos) =? dir_policy(nodes.ptr[decl].pos) {return}
     let work:array<int64>=[]

@@ -282,24 +282,19 @@ pn_post=(e:PreludeWord u:PreludeWord):>void=>$unsafe {
         pn_pending += 1
     }
 }
-# The entry of an interned name, or -1 (looked for once per name)
-pn_find=(name:PreludeWord):>int64=>$unsafe {
-    if pn_pending =? 0 {return -1}
-    if name <? pn_seen.length and pn_seen.ptr[name] {return -1}
-    if pn_seen.length <=? name {pn_seen.resize(int64(name) * 2 + 64)}
-    pn_seen.ptr[name]=true
-    let slen=PreludeWord(pn_slots.length)
-    if slen =? 0 {return -1}
-    let h=PreludeWord(name_hash.ptr[name])
-    let mask=slen - 1
-    let i=h & mask
-    let slots=pn_slots.ptr
-    let s0=PreludeWord(slots[i])
-    if s0 =? 0 {return -1}
+pn_seen_grow=(name:PreludeWord):>void=>$unsafe {
+    if name <? 0 {pn_seen_grow(0); return}
+    pn_seen.resize(int64(name * 2 + 64))
+}
+pn_find_probe=(name:PreludeWord h:PreludeWord i0:PreludeWord s0_in:PreludeWord mask:PreludeWord):>int64=>$unsafe {
+    if name <? 0 {return pn_find_probe(0 h i0 s0_in mask)}
     let tag:PreludeWord=(h >> 16) & 0x1FFF
     let entries=pn_entries.ptr
+    let slots=pn_slots.ptr
     let sp:ptr<uint8>=uint64(0) as ptr<uint8>
     let n:PreludeWord=-1
+    let i=i0
+    let s0=s0_in
     loop true {
         if (s0 >> 18) =? tag {
             let e=(s0 & 0x3FFFF) - 1
@@ -318,6 +313,21 @@ pn_find=(name:PreludeWord):>int64=>$unsafe {
         if s0 =? 0 {return -1}
     }
     -1
+}
+# The entry of an interned name, or -1 (looked for once per name)
+pn_find=(name:PreludeWord):>int64=>$unsafe {
+    if pn_pending =? 0 {return -1}
+    if name <? pn_seen.length and pn_seen.ptr[name] {return -1}
+    if pn_seen.length <=? name {pn_seen_grow(name)}
+    pn_seen.ptr[name]=true
+    let slen=PreludeWord(pn_slots.length)
+    if slen =? 0 {return -1}
+    let h=PreludeWord(name_hash.ptr[name])
+    let mask=slen - 1
+    let i=h & mask
+    let s0=PreludeWord(pn_slots.ptr[i])
+    if s0 =? 0 {return -1}
+    pn_find_probe(name h i s0 mask)
 }
 # Parse units (of one module, in file order); their declarations
 prelude_parse_units=(us:array<int64>):>array<int64>=>{
@@ -351,17 +361,86 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
             }
             i += 1
         }
-        loop d in parse_span(f s0 e0) {out.push(d)}
+        let parsed=parse_span(f s0 e0)
+        if out.length =? 0 and i >=? n {return parsed}
+        loop d in parsed {out.push(d)}
     }
     out
+}
+prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
+    let add_n=PreludeWord(decls.length)
+    let decls_p=decls.ptr
+    let di:PreludeWord=0
+    loop di <? add_n {
+        prelude_new_decls.push(decls_p[di])
+        di += 1
+    }
+    # (the module's declarations stay in file order)
+    let old_n=PreludeWord(modules.ptr[m].decls.length)
+    let tot_n=old_n + add_n
+    modules.ptr[m].decls.reserve(int64(tot_n))
+    __set_len(modules.ptr[m].decls int64(tot_n))
+    let dp=modules.ptr[m].decls.ptr
+    let np=nodes.ptr
+    let cur_n=old_n
+    di=0
+    loop di <? add_n {
+        let d=decls_p[di]
+        let dpos=np[d].pos
+        if cur_n =? 0 or np[dp[cur_n - 1]].pos <=? dpos {
+            dp[cur_n]=d
+        } else {
+            let lo:PreludeWord=0
+            let hi=cur_n
+            loop lo <? hi {
+                let mid=(lo + hi) >> 1
+                if np[dp[mid]].pos <=? dpos {lo=mid + 1} else {hi=mid}
+            }
+            let sh=cur_n
+            loop sh >? lo {
+                dp[sh]=dp[sh - 1]
+                sh -= 1
+            }
+            dp[lo]=d
+        }
+        cur_n += 1
+        di += 1
+    }
 }
 prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
     if pn_entries.ptr[e].done {return}
     pn_entries.ptr[e].done=true
     pn_pending -= 1
-    let us:array<int64>=[]
     let k0=PreludeWord(pn_entries.ptr[e].post)
+    if k0 <? 0 {return}
     let posts_p=pn_posts.ptr
+    if PreludeWord(posts_p[k0].next) <? 0 {
+        let u=PreludeWord(posts_p[k0].unit)
+        let m=PreludeWord(pu_mod.ptr[u])
+        if pm_exports.get(m) =? none {
+            if pu_done.ptr[u] {return}
+            pu_done.ptr[u]=true
+            let icb=ic_switch(IC_LOAD IC_LIB)
+            let f=PreludeWord(modules.ptr[m].file)
+            let s0=PreludeWord(su_start.ptr[u])
+            let e0=PreludeWord(su_end.ptr[u])
+            if pl_on {
+                pl_units.push(f)
+                pl_units.push(s0)
+                pl_units.push(e0)
+            }
+            let decls=parse_span(f s0 e0)
+            if decls.length >? 0 {
+                prelude_merge_decls(m decls)
+                ic_restore(icb)
+                if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
+                return
+            }
+            ic_restore(icb)
+            return
+        }
+    }
+    let us:array<int64>=[]
     loop k0 >=? 0 {
         us.push(PreludeWord(posts_p[k0].unit))
         k0=PreludeWord(posts_p[k0].next)
@@ -414,45 +493,8 @@ prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
             }
         }
         let decls=prelude_parse_units(group)
-        let add_n=PreludeWord(decls.length)
-        if add_n =? 0 {continue}
-        let decls_p=decls.ptr
-        let di:PreludeWord=0
-        loop di <? add_n {
-            prelude_new_decls.push(decls_p[di])
-            di += 1
-        }
-        # (the module's declarations stay in file order)
-        let old_n=PreludeWord(modules.ptr[m].decls.length)
-        let tot_n=old_n + add_n
-        modules.ptr[m].decls.reserve(int64(tot_n))
-        __set_len(modules.ptr[m].decls int64(tot_n))
-        let dp=modules.ptr[m].decls.ptr
-        let np=nodes.ptr
-        let cur_n=old_n
-        di=0
-        loop di <? add_n {
-            let d=decls_p[di]
-            let dpos=np[d].pos
-            if cur_n =? 0 or np[dp[cur_n - 1]].pos <=? dpos {
-                dp[cur_n]=d
-            } else {
-                let lo:PreludeWord=0
-                let hi=cur_n
-                loop lo <? hi {
-                    let mid=(lo + hi) >> 1
-                    if np[dp[mid]].pos <=? dpos {lo=mid + 1} else {hi=mid}
-                }
-                let sh=cur_n
-                loop sh >? lo {
-                    dp[sh]=dp[sh - 1]
-                    sh -= 1
-                }
-                dp[lo]=d
-            }
-            cur_n += 1
-            di += 1
-        }
+        if decls.length =? 0 {continue}
+        prelude_merge_decls(m decls)
         ic_restore(icb)
         if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
         icb=ic_switch(IC_LOAD IC_LIB)

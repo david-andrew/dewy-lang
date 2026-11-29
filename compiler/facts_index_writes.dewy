@@ -38,6 +38,13 @@ let ft_bin_idx:array<int32>=[]
 let ft_bin_old:array<FactBinding>=[]
 let ft_diff_idx:array<int32>=[]
 let ft_diff_old:array<FactDifference>=[]
+let fact_named_mask:IndexWord=0
+fact_mark_named=(v:IndexWord):>void=>$unsafe {
+    if v >? 0 and v <? fact_terms.length {
+        let fv=fact_terms.ptr + v
+        if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (v & 63)}
+    }
+}
 
 ft_is_active=():>bool=>ft_active >? 0
 ft_depth=():>IndexWord=>ft_active
@@ -263,6 +270,9 @@ fact_add_value=(@s:FactState v:IndexWord b:FactBound):>void=>$unsafe {
 # O(P) queries while P < 32; expected O(1) indexed queries above that, with
 # O(P) promotion once per growing state. No new facts or budget are introduced.
 fact_add_projection=(@s:FactState p:FactProjection):>void=>{
+    fact_mark_named(IndexWord(p.value))
+    fact_mark_named(IndexWord(p.base))
+    if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
     let existing=fact_projection_find(s p.base p.selector p.element)
     if existing >=? 0 and s.projections[existing].value =? p.value {return}
     s.proj_base_mask=IndexWord(s.proj_base_mask) | (IndexWord(1) << (IndexWord(p.base) & 63))
@@ -352,12 +362,18 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>{
     if s.ids.length >=? FACT_CAP {return 0}
     let v:IndexWord=fact_terms.length
     if v >=? 0x80000000 {return 0}
-    if term.a not=? 0 and term.b not=? 0 and fact_comparison(term.op) {
-        let ta=IndexWord(term.a)
-        let tb=IndexWord(term.b)
-        let lo=if ta <=? tb {ta} else {tb}
-        let hi=if ta <=? tb {tb} else {ta}
-        s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (((lo * 2654435761) xor hi) & 63))
+    if v =? 1 {fact_named_mask=0}
+    if fact_comparison(term.op) {
+        if term.a not=? 0 and term.b not=? 0 {
+            let ta=IndexWord(term.a)
+            let tb=IndexWord(term.b)
+            let lo=if ta <=? tb {ta} else {tb}
+            let hi=if ta <=? tb {tb} else {ta}
+            s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (((lo * 2654435761) xor hi) & 63))
+        }
+    } else {
+        if term.a >? 0 {fact_mark_named(IndexWord(term.a))}
+        if term.b >? 0 {fact_mark_named(IndexWord(term.b))}
     }
     fact_terms.push(term)
     fact_add_value(@s v b)
@@ -437,6 +453,7 @@ fact_reindex=(@s:FactState):>void=>$unsafe {
 }
 fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>fact_new(@s FactBound(x x x not=? 0) FactTerm(origin=at))
 fact_bind=(@s:FactState p:PlaceIdentity v:IndexWord):>void=>$unsafe {
+    fact_mark_named(v)
     if p.declaration =? 0 {return}
     let i:IndexWord=fact_binding_ref(@s p)
     if i >=? 0 {
@@ -458,6 +475,7 @@ fact_bind=(@s:FactState p:PlaceIdentity v:IndexWord):>void=>$unsafe {
 }
 # A replacement keeps the replaced value as the route's single tombstone.
 fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWord):>void=>$unsafe {
+    fact_mark_named(v)
     if p.declaration =? 0 {return}
     let i:IndexWord=fact_binding_ref(@s p)
     if i >=? 0 {
