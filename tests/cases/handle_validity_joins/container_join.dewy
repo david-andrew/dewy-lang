@@ -1,0 +1,28 @@
+# A handle replaced on one path by a call that changes the container, and kept
+# on the other, is a member of the container each path leaves: the join merges
+# both, so a loop can carry `current = fs.rotate(current)`.
+Item:type=[n:int64]
+Ref:type=[h:Handle]
+Files:type=[open:Pool<Item>=Pool<Item>[]]
+contains=(fs:Files f:Ref):>bool => f.h in? fs.open
+start=(@fs:Files):>Ref<(in? fs)> => Ref[fs.open.add(Item[0])]
+bump=(@fs:Files f:Ref<(in? fs)>):>void => {fs.open[f.h].n += 1}
+size=(fs:Files f:Ref<(in? fs)>):>int64 => fs.open[f.h].n
+rotate=(@fs:Files f:Ref<(in? fs)>):>Ref<(in? fs)> => {
+    fs.open.remove(f.h);
+    fs.start()
+}
+main=():>void=>{
+    let fs=Files[]
+    let current=fs.start()
+    let rotations=0
+    loop i in [0..10) {
+        if fs.size(current) >=? 3 {
+            current=fs.rotate(current)
+            rotations += 1
+        }
+        fs.bump(current)
+    }
+    printl(rotations)
+    printl(fs.size(current))
+}

@@ -937,15 +937,21 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
 }
 # Memberships across a join (round1 §4.4): a handle holding another value on each
 # path, `best = e` on one and the old `best` on the other, is a member of a
-# container value both paths share where each path's value is: the merged handle
-# is, of the hull of the two ranks. An optional none on one path (tag 0) and some
+# container value both paths share, or of the container each path has where the
+# join merges the two (`current = fs.rotate(r current)` on one path): the merged
+# handle is a member of the merged container, of the hull of the two ranks. An optional none on one path (tag 0) and some
 # member on the other, `let best:Entity | none = none` then `best = e`, merges into
 # one whose payload, read where its tag says some, is that member. Demanded
 # (memberships held); O(renamed pairs + projections).
 fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> at:JoinWord):>void=>$unsafe {
     let changed:dict<int64 bool>=dict<int64 bool>()
+    # (a container renamed too, `fs` changed on one path: its pair's merged value)
+    let pair_of:dict<int64 int64>=dict<int64 int64>()
     loop i in [0..merged.length) {
-        if left[i] not=? right[i] {changed[left[i]]=true}
+        if left[i] not=? right[i] {
+            changed[left[i]]=true
+            if not pair_of.has(left[i]) {pair_of[left[i]]=i}
+        }
     }
     if changed.length =? 0 {return}
     let in_a=fj_members_by_handle(a)
@@ -960,9 +966,11 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
         let xs=in_a.get(lv) ?? []
         let ys=in_b.get(rv) ?? []
         loop x in xs {
-            if changed.has(x[0]) or fact_slot_ref(@s x[0]) <? 0 {continue}
+            let into=if not changed.has(x[0]) {x[0]} else if pair_of.has(x[0]) {merged[pair_of[x[0]]]} else {0}
+            let other=if not changed.has(x[0]) {x[0]} else if pair_of.has(x[0]) {right[pair_of[x[0]]]} else {0}
+            if into =? 0 or fact_slot_ref(@s into) <? 0 {continue}
             loop y in ys {
-                if y[0] =? x[0] {found.push(FactProjection(x[0] m true fact_new(@s fact_hull(fact_bound(a x[1]) fact_bound(b y[1]) at) FactTerm(type=T_INT))))}
+                if y[0] =? other {found.push(FactProjection(into m true fact_new(@s fact_hull(fact_bound(a x[1]) fact_bound(b y[1]) at) FactTerm(type=T_INT))))}
             }
         }
         loop side in [0 1] {
