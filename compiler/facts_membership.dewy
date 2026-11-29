@@ -498,6 +498,10 @@ mem_root=(f:MemWord e0:MemWord):>MemPath=>$unsafe {
             names.push(MemWord(nodes.ptr[e].name))
             e=MemWord(nodes.ptr[e].a)
         }
+        # (an alias, as a `loop @j in w.joints.items` element: a name for `w.joints.items[k]`)
+        else if k =? 'ident' and nodes.ptr[e].aux =? int32(1) and nodes.ptr[e].sym >? 0 and MemWord(locals.ptr[MemWord(nodes.ptr[e].sym)].flags) & LF_ALIAS not=? 0 and locals.ptr[MemWord(nodes.ptr[e].sym)].alias >? 0 {
+            e=MemWord(locals.ptr[MemWord(nodes.ptr[e].sym)].alias)
+        }
         else {break}
     }
     if nodes.ptr[e].kind not=? 'ident' {return MemPath[param=-2]}
@@ -646,6 +650,8 @@ mem_callback_pure=(f:MemWord):>bool=>$unsafe {
         if kind =? 'read' or kind =? 'alloc' or kind =? 'panic' {continue}
         if kind not=? 'opaque' or e.via_fn not=? 0 or e.witness <=? 0 or e.witness >=? nodes.length {return false}
         let w=nodes.ptr[e.witness].kind
+        # (or a captured value read, `left[i] <? left[j]` in a sort's key: no hook runs)
+        if w =? 'ident' and effect_value(ntype(MemWord(e.witness))) {continue}
         if w not=? 'field' and w not=? 'index' and w not=? 'binary' and w not=? 'unary' and w not=? 'conv' and w not=? 'cast' {return false}
     }
     let stack=[MemWord(fns.ptr[f].body)]
@@ -680,8 +686,18 @@ mem_callback_pure=(f:MemWord):>bool=>$unsafe {
 mem_walked=(w:MemWord):>bool=>$unsafe {
     let k=nodes.ptr[w].kind
     # (or a callback's captured copy of a plain value, `let b = b`, which runs no hook)
-    if k =? 'vardecl' {return nodes.ptr[w].b >? 0 and nodes.ptr[MemWord(nodes.ptr[w].b)].kind =? 'ident' and effect_value(ntype(MemWord(nodes.ptr[w].b)))}
-    k =? 'field' or k =? 'index' or k =? 'call' and nodes.ptr[w].aux =? 2 or k =? 'binary' or k =? 'unary' or k =? 'conv' or k =? 'cast'
+    # A local's declaration writes only that local, also one a callback captures
+    # (`let slots:array<int64> = []` read by a sort's key): its value is built
+    # (whatever builds it is an event of its own) or copied without a hook.
+    if k =? 'vardecl' {
+        let b=MemWord(nodes.ptr[w].b)
+        if b <=? 0 {return false}
+        let bk=nodes.ptr[b].kind
+        return bk =? 'array' or bk =? 'map_lit' or bk =? 'call' or bk =? 'record_lit' or effect_value(ntype(b))
+    }
+    # (a loop over an array, `loop @j in w.joints.items`, writes only through its element,
+    # a name the walk reads as that array's element)
+    k =? 'field' or k =? 'index' or k =? 'call' and nodes.ptr[w].aux =? 2 or k =? 'binary' or k =? 'unary' or k =? 'conv' or k =? 'cast' or k =? 'for_'
 }
 
 # Parameter i's container at `path` across a call of f: keeps, keeps unless a
