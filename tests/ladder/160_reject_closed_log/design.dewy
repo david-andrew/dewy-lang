@@ -1,0 +1,126 @@
+# A log rotator over a table of open files, with a use-after-close bug.
+#
+# Stdin is a stream of log lines. They go to `app.log` until it holds `limit`
+# lines; then the log rotates: the open file is closed, kept as `app.log.1`
+# (older ones move up a number, the oldest beyond `keep` is deleted), and a
+# fresh `app.log` is opened. Files live in a small table of open files: an
+# open file is a handle on a Pool, valid until it is closed.
+#
+# The bug: after a rotation the loop writes a note to the handle it had, which
+# `rotate` closed. Closing a file removes its handle from the table, so the
+# write names a file no longer open: rejected where it is written, with no
+# run-time check.
+
+Mode:type = 'write' | 'append'
+
+OpenFile:type = [path:string lines:array<string> = [] written:int = 0]
+FileId:type = [h:Handle]
+
+# The open files, and what is on disk (each path's lines).
+Files:type = [open:Pool<OpenFile> = Pool<OpenFile>[] disk:dict<string array<string>> = [] opened:int = 0 closed:int = 0]
+
+contains = (fs:Files f:FileId):>bool => f.h in? fs.open
+
+open = (@fs:Files path:string mode:Mode):>FileId<(in? fs)> => {
+    let start = if mode =? 'append' fs.disk.get(path) ?? [] else []
+    fs.opened += 1
+    FileId[fs.open.add(OpenFile[path start])]
+}
+
+write = (@fs:Files f:FileId<(in? fs)> line:string):>void => {
+    let file = fs.open[f.h]
+    file.lines.push(line)
+    file.written += 1
+    fs.open[f.h] = file
+}
+
+size = (fs:Files f:FileId<(in? fs)>):>int64 => fs.open[f.h].lines.length
+
+path_of = (fs:Files f:FileId<(in? fs)>):>string => fs.open[f.h].path
+
+# Close f: what it holds goes to disk, and the handle is no longer open.
+close = (@fs:Files f:FileId<(in? fs)>):>void => {
+    let file = fs.open[f.h]
+    fs.disk[file.path] = file.lines
+    fs.closed += 1
+    fs.open.remove(f.h);
+}
+
+delete = (@fs:Files path:string):>void => { fs.disk.pop(path default=[]); }
+
+rename = (@fs:Files from_path:string to_path:string):>void => {
+    let lines = fs.disk.pop(from_path default=[])
+    fs.disk[to_path] = lines
+}
+
+Rotation:type = [base:string limit:int64<(>=? 1)> keep:int64<n => 1 <=? n and n <=? 9>]
+
+# Close the current log, shift the kept ones up a number (dropping the
+# oldest), and open a fresh one.
+rotate = (@fs:Files r:Rotation current:FileId<(in? fs)>):>FileId<(in? fs)> => {
+    fs.close(current)
+    fs.delete("{r.base}.{r.keep}")
+    loop i in [1..r.keep) {
+        let n = r.keep - i
+        if "{r.base}.{n}" in? fs.disk fs.rename("{r.base}.{n}" "{r.base}.{n + 1}")
+    }
+    fs.rename(r.base "{r.base}.1")
+    fs.open(r.base 'write')
+}
+
+# A line's level, from its first word: what the summary counts.
+level = (line:string):>string => {
+    let words = line.split
+    if words.is_empty return "other"
+    match words[0] {
+        <"ERROR"> => "error"
+        <"WARN"> => "warn"
+        <"INFO"> => "info"
+        _ => "other"
+    }
+}
+
+Count:type = int64<n => 1 <=? n and n <=? 1000>
+
+parse_args = (argv:array<string>):>Rotation => {
+    let limit:Count = 4
+    let keep:int64<n => 1 <=? n and n <=? 9> = 2
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "limit" and n >=? 1 and n <=? 1000 limit = int64(n)
+        else if parts[0] =? "keep" and n >=? 1 and n <=? 9 keep = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    Rotation["app.log" limit keep]
+}
+
+main = (argv:array<string>) => {
+    let r = parse_args(argv)
+    let fs = Files[]
+    let current = fs.open(r.base 'append')
+    let levels:dict<string int> = []
+    let rotations = 0
+    loop raw in (read_stdin or_throw).lines {
+        let line = raw.trim
+        if line.is_empty continue
+        let kind = level(line)
+        if kind not in? levels levels[kind] = 0
+        levels[kind] += 1
+        if fs.size(current) >=? r.limit {
+            let next = fs.rotate(r current)
+            rotations += 1
+            # (the bug: the note goes to the file rotate closed; `current = next` comes too late)
+            fs.write(current "-- continued in {fs.path_of(next)} --")
+            current = next
+        }
+        fs.write(current line)
+    }
+    fs.close(current)
+    printl"{rotations} rotations, {fs.opened} files opened, {fs.closed} closed"
+    loop path in fs.disk.keys.sorted() {
+        let lines = fs.disk[path]
+        printl"{path}: {lines.length} lines, first `{lines.get(0) ?? ""}`"
+    }
+    loop kind in levels.keys.sorted() printl"{kind}: {levels[kind]}"
+}
