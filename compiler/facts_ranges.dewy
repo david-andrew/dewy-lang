@@ -31,7 +31,8 @@ from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_dem
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_pushes.dewy" import (fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums)
 from p"facts_summaries.dewy" import (fact_summary_payload)
-from p"facts_membership.dewy" import (MEM_LOOP_PASSES mem_loop_assume mem_loop_candidates mem_loop_kept mem_wanted)
+from p"facts_membership.dewy" import (MEM_LOOP_PASSES mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_routes_assume mem_routes_kept mem_wanted)
+from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
@@ -456,29 +457,40 @@ fact_range_length_rows=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:R
 # cut at MEM_LOOP_PASSES passes (unsettled: none kept). O(passes x body),
 # only where the header lost a membership the entry held. An array loop
 # passes its preparation (prep, base, pushes: facts_loops fact_loop_prepare).
+# A loop over a call's member elements (facts_loops fact_array_element) also keeps,
+# at its header, the entry value of each container route the body changes only on
+# paths that leave it (`w.drag(body at)` then `break`): such a route is unchanged at
+# every backedge (mem_loop_routes).
 fact_range_memberships=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:RangeWord prep:RangeWord=FACT_PREP_RANGE base:RangeWord=0 pushes:array<[int64 int64]>=[]):>void=>{
     if fact_loop_exhausted {return}
     let carried=mem_loop_candidates(pre s)
-    if carried.length =? 0 {return}
+    let routes=if base not=? 0 and fact_array_contracts and fact_projection_find(s base FACT_GENERATOR_ELEMENT false) >=? 0 {mem_loop_routes(pre s)} else {[]}
+    if carried.length =? 0 and routes.length =? 0 {return}
     let outer=fact_speculating
     fact_speculating += 1
     let settled=false
-    loop pass in [0..MEM_LOOP_PASSES) {
+    loop pass in [0..MEM_LOOP_PASSES + (if routes.length >? 0 {1} else {0})) {
         let trial=s
+        mem_routes_assume(@trial pre routes)
         mem_loop_assume(@trial carried)
         let body=if prep =? FACT_PREP_RANGE {fact_range_body(n trial lo hi)} else {trial}
         if prep not=? FACT_PREP_RANGE {fact_loop_prepare(n @body prep base pushes)}
         let edges=fact_loop_body(n @body)
         let kept=mem_loop_kept(carried [edges.back edges.exits])
-        if kept.length =? carried.length {
+        let unchanged=mem_routes_kept(pre routes edges.back)
+        if kept.length =? carried.length and unchanged.length =? routes.length {
             settled=true
             break
         }
         carried=kept
-        if carried.length =? 0 {break}
+        routes=unchanged
+        if carried.length =? 0 and routes.length =? 0 {break}
     }
     fact_speculating=outer
-    if settled and not fact_loop_exhausted {mem_loop_assume(@s carried)}
+    if settled and not fact_loop_exhausted {
+        mem_routes_assume(@s pre routes)
+        mem_loop_assume(@s carried)
+    }
 }
 fact_length_rows_assume=(@t:FactState rows:array<[PlaceIdentity PlaceIdentity bool bool int64]> at:RangeWord):>void=>{
     loop row in rows {

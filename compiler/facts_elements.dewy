@@ -302,6 +302,7 @@ fact_loop_index=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
 # An element of a key snapshot (FACT_KEYS_SOURCE) is a key besides, and one
 # of an array whose elements are below a value is below it: inside the body
 # the source is not empty, so the bound value is one of its elements.
+from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts fact_array_element)
 fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
     let l=ElementWord(nodes.ptr[n].sym)
     if nodes.ptr[n].aux not=? 1 or l <=? 0 or base =? 0 {return}
@@ -311,6 +312,7 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
     if below <? 0 and field_keys <? 0 and fact_projection_find(s base FACT_KEYS_SOURCE false) <? 0 {
         fact_loop_element(n base @s)
         if refine_active {fact_loop_stored(n place @s)}
+        if fact_array_contracts {fact_loop_contract(n base place @s)}
         return
     }
     let i=fact_binding(s place)
@@ -323,6 +325,19 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
     # (the element's field the dictionary took its keys from is a key of it)
     if field_keys >=? 0 {fact_field_keys(@s s.projections[field_keys].value value ElementWord(locals.ptr[l].type))}
     if refine_active {fact_loop_stored(n place @s)}
+    if fact_array_contracts {fact_loop_contract(n base place @s)}
+}
+# (an element of a call's array whose contract names the call's arguments, facts_loops
+# fact_array_element: the bound value, or a fresh one, holds it. O(atoms))
+fact_loop_contract=(n:ElementWord base:ElementWord place:PlaceIdentity @s:FactState):>void=>$unsafe {
+    if fact_projection_find(s base FACT_GENERATOR_ELEMENT false) <? 0 {return}
+    let i=fact_binding(s place)
+    let value=if i >=? 0 {s.bindings[i].value} else {0}
+    if value =? 0 {
+        value=fact_fresh(@s ElementWord(locals.ptr[ElementWord(nodes.ptr[n].sym)].type))
+        fact_bind(@s place value)
+    }
+    fact_array_element(@s base value)
 }
 # A loop's element holds its array's refined element type, every element having been
 # stored as it (`loop k in d.keys` of `dict<int64<(<? names.length)> V>`). O(atoms).

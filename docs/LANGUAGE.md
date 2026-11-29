@@ -1485,8 +1485,13 @@ unsupported. A generator result's element contract may name by-value parameters,
 `positions = (names:array<string>):>generator<addr<(<? names.length)>> => lazy ...`:
 each yield is checked against the arguments the call captured (a parameter the function
 assigns cannot be named), and a loop over the call's generator knows each element is below
-`names.length` of the argument while the caller's place still holds it. Other
-parameter-dependent contracts nested inside element types, and
+`names.length` of the argument while the caller's place still holds it. An array result's
+membership contract may too, `bodies = (w:World):>array<Body<(in? w)>> => [loop h in hs if h in? w.bodies
+Body[h]]`: the comprehension proves each element (a plain array cannot be converted), and
+each element the caller reads from the call's array holds it of the arguments as the call
+took them, so a body is in the world's value at the call while calls keep it (a loop over
+them that changes the world only on its way out, `w.drag(b at)` then `break`, keeps them).
+Other parameter-dependent contracts nested inside element types, and
 projected mutable postconditions with deferred cleanup, are conservatively
 rejected. There is no public strict-lane spelling.
 

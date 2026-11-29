@@ -16,7 +16,7 @@ from p"refine_queries.dewy" import (ref_types_nested_formals)
 from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"util.jo" import (err_notes name_of)
-from p"type_ops.dewy" import (dt mk_generator)
+from p"type_ops.dewy" import (dt mk_array mk_generator)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"refine_rare.dewy" import (ref_self_misplaced ref_sib_fields ref_projection_type)
 from p"type_refinement.dewy" import (tr_make)
@@ -40,6 +40,8 @@ refine_read_type=(t0:int64):>int64=>$unsafe {
     # (a call's generator whose element contract names the callee's parameters: the caller
     # sees plain elements, and the facts relate each to the call's arguments instead)
     if types.ptr[t].kind =? 'generator' and ref_nested_formals(t) {return mk_generator(representation_type(RefineWord(types.ptr[t].elem)))}
+    # (and an array's, `bodies = (w:World):>array<Body<(in? w)>>`: facts_loops fact_generator_call)
+    if types.ptr[t].kind =? 'array' and ref_nested_formals(t) {return mk_array(representation_type(RefineWord(types.ptr[t].elem)))}
     representation_type(t)
 }
 # the string set a type is, or 0
@@ -250,6 +252,16 @@ ref_signature_type=(params:array<int64> t0:int64 i:int64 mask:int64 pos:int64):>
     }
     true
 }
+# Whether array type t's elements carry memberships alone, `array<Body<(in? w)>>` (only
+# these may name parameters: each element read is a membership of the call's argument).
+ref_membership_elements=(t:int64):>bool=>$unsafe {
+    let e=prune(RefineWord(types.ptr[prune(t)].elem))
+    if types.ptr[e].kind not=? 'refined' {return false}
+    loop atom in ref_predicates[RefineWord(types.ptr[e].st)] {
+        if atom.op not=? 'kw_in' {return false}
+    }
+    true
+}
 ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>void=>$unsafe {
     loop t in params {
         if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority");}
@@ -260,11 +272,18 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
     # where no call binds them; a generator's elements are values the caller reads
     # one at a time, each checked against the by-value arguments the call captured:
     # `(names:array<string>):>generator<int64<(<? names.length)>>`)
-    let element=if types.ptr[result].kind =? 'generator' {prune(RefineWord(types.ptr[result].elem))} else {0}
+    # (an array's the same, built where it is returned and read in the caller as the call made
+    # it: `bodies = (w:World):>array<Body<(in? w)>>`)
+    let element=if types.ptr[result].kind =? 'generator' or types.ptr[result].kind =? 'array' and ref_membership_elements(result) {prune(RefineWord(types.ptr[result].elem))} else {0}
     if element not=? 0 and types.ptr[element].kind =? 'refined' and not ref_nested_formals(RefineWord(types.ptr[element].elem)) {
         loop atom in ref_predicates[RefineWord(types.ptr[element].st)] {
             loop term in [atom.a atom.b] {
-                if term.kind =? 2 and term.value <? params.length and mask & (RefineWord(1) << term.value) not=? 0 {fatal(pos "a generator's element contract can name only parameters passed by value: the caller reads its elements after the call, when a changed `@` argument no longer says what they were checked against");}
+                if term.kind =? 2 and term.value <? params.length and mask & (RefineWord(1) << term.value) not=? 0 {fatal(pos "a{if types.ptr[result].kind =? 'generator' {" generator's"} else {"n array result's"}} element contract can name only parameters passed by value: the caller reads its elements after the call, when a changed `@` argument no longer says what they were checked against");}
+                # (a membership names its container, any value: ref_signature_type)
+                if atom.op =? 'kw_in' {
+                    if term.kind =? 2 and term.value >=? params.length {fatal(pos "missing refinement parameter");}
+                    continue
+                }
                 ref_signature_term(params element params.length term mask pos)
             }
         }

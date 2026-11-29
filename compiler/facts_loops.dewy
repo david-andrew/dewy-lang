@@ -36,7 +36,7 @@ from p"nd_contract_ops.dewy" import (fact_nd_valid_held)
 from p"ownership.jo" import (ownership_fact_cleanup)
 from p"proofs.jo" import (ResultEvidence)
 from p"refine.jo" import (ref_predicates refine_active)
-from p"refine_metadata.dewy" import (ref_interval representation_type)
+from p"refine_metadata.dewy" import (ref_interval ref_nested_formals representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_STR T_U8 telem tkind types)
 
@@ -1223,14 +1223,44 @@ fact_loop_prepare=(n:LoopWord @body:FactState prep:LoopWord base:LoopWord pushes
 # captured (each at FACT_GENERATOR_ELEMENT - 1 - i), so each element relates to them, while
 # the caller's places still hold them. Only for such a result; O(arguments).
 const FACT_GENERATOR_ELEMENT = -300
+# (set by the first call returning an array whose element contract names its parameters)
+let fact_array_contracts:bool=false
 fact_generator_call=(@s:FactState result:LoopWord ret:LoopWord values:array<int64>):>void=>$unsafe {
     let g=prune(ret)
-    if result =? 0 or types.ptr[g].kind not=? 'generator' or tkind(prune(LoopWord(types.ptr[g].elem))) not=? 'refined' {return}
+    if result =? 0 or types.ptr[g].kind not=? 'generator' and types.ptr[g].kind not=? 'array' or tkind(prune(LoopWord(types.ptr[g].elem))) not=? 'refined' {return}
     if LoopWord(s.projections.length) + LoopWord(values.length) + 1 >=? FACT_CAP {return}
+    if types.ptr[g].kind =? 'array' {
+        # (only one naming the callee's parameters: an array's own contract is its type's)
+        if not ref_nested_formals(g) {return}
+        fact_array_contracts=true
+    }
     fact_add_projection(@s FactProjection(result FACT_GENERATOR_ELEMENT false fact_constant(@s prune(LoopWord(types.ptr[g].elem)))))
     loop i in 0.. and v in values {
         if v not=? 0 {fact_add_projection(@s FactProjection(result FACT_GENERATOR_ELEMENT - 1 - i false v))}
     }
+}
+# An array a call returned with an element contract naming the callee's by-value
+# parameters (`bodies = (w:World):>array<Body<(in? w)>>`, fact_generator_call): each
+# element read from that value (`loop b in w.bodies()`, `bs[i]`) holds the contract on the
+# arguments the call took, so a membership is in the world's value at the call and lasts
+# while calls keep it. Demanded: a flag set by the first such call, then O(1) per read
+# (an indexed lookup) and O(atoms) per element of such an array.
+fact_array_element=(@s:FactState base:LoopWord value:LoopWord):>void=>$unsafe {
+    if base =? 0 or value =? 0 or not s.live {return}
+    let held=fact_projection_find(s base FACT_GENERATOR_ELEMENT false)
+    if held <? 0 {return}
+    let et=LoopWord(fact_bound(s s.projections[held].value).lo)
+    let args:array<int64>=[]
+    loop atom in ref_predicates[LoopWord(types.ptr[et].st)] {
+        loop term in [atom.a atom.b] {
+            if term.kind not=? 2 {continue}
+            loop args.length <=? term.value {args.push(0)}
+            let at=fact_projection_find(s base FACT_GENERATOR_ELEMENT - 1 - term.value false)
+            if at <? 0 {return}
+            args[term.value]=s.projections[at].value
+        }
+    }
+    ref_assume(et value args @s)
 }
 # `loop v in g` over a generator of a refined element type (`generator<addr<(<? n)>>`): every
 # yield was checked against the type, so each element holds it. O(atoms) per iteration.

@@ -17,8 +17,8 @@
 # `w.velocity(b)`) and change it (`w.push(b impulse)`). Each accessor requires the handle to be in
 # the world, `b:Body<(in? w)>`: what `add_box` and the other makers give is, and stays so until
 # it is removed; a handle kept elsewhere (a global, a record, an array) is tested with
-# `if b in? w`. `w.bodies()` and `w.bodies_at(p)` give plain handles for now: test each with
-# `in?` before asking about it (their elements carry no membership yet).
+# `if b in? w`. What `w.bodies()` and `w.bodies_at(p)` give is in the world too, as it was at
+# the call, and stays so as other bodies do.
 #
 # Units: pixels, seconds, radians. A body's mass is its density times its area / 100 (a 40 x 40
 # box of density 1 weighs 16; `mass =` gives it outright), an impulse is mass times pixels a
@@ -618,8 +618,8 @@ tag = (w:World b:Body<(in? w)>):>int64 => w.bodies.items[__ix(w b)].tag
 set_tag = (@w:World b:Body<(in? w)> t:int64):>void => { w.bodies.items[__ix(w b)].tag = t }
 
 # every body there is (not ground), in the order of their numbers
-bodies = (w:World):>array<Body> => {
-    let out:array<Body> = []
+bodies = (w:World):>array<Body<(in? w)>> => {
+    let out:array<Handle> = []
     let ordered = true
     let last = 0
     loop i in [1..w.bodies.items.length) {
@@ -627,11 +627,11 @@ bodies = (w:World):>array<Body> => {
             let h = w.bodies.handles[i]
             if h.slot <? last { ordered = false }
             last = h.slot
-            out.push(Body[h])
+            out.push(h)
         }
     }
-    if not ordered { out.sort_with((p:Body q:Body):>bool => p.h.slot <? q.h.slot) }
-    out
+    if not ordered { out.sort_with((p:Handle q:Handle):>bool => p.slot <? q.slot) }
+    [loop h in out if h in? w.bodies Body[h]]
 }
 
 # a circle's radius (0 for a polygon)
@@ -1997,24 +1997,24 @@ __ray_seg = (a:vec2 d:vec2 p0:vec2 p1:vec2 n:vec2):>float32 => {
 }
 
 # the bodies at the point p (the topmost first: the last made, the highest number)
-bodies_at = (w:World p:vec2):>array<Body> => {
-    let out:array<Body> = []
+bodies_at = (w:World p:vec2):>array<Body<(in? w)>> => {
+    let out:array<Handle> = []
     loop i in [1..w.bodies.items.length) {
         let bd = w.bodies.items[i]
         if not __shaped(bd) or p.x <? bd.lo.x or p.y <? bd.lo.y or p.x >? bd.hi.x or p.y >? bd.hi.y { continue }
         if bd.parts.length =? 0 {
-            if __inside(bd p) { out.push(Body[w.bodies.handles[i]]) }
+            if __inside(bd p) { out.push(w.bodies.handles[i]) }
             continue
         }
         loop k in [0..bd.parts.length) {
             if __inside(bd.parts[k] p) {
-                out.push(Body[w.bodies.handles[i]])
+                out.push(w.bodies.handles[i])
                 break
             }
         }
     }
-    out.sort_with((a:Body b:Body):>bool => a.h.slot >? b.h.slot)
-    out
+    out.sort_with((a:Handle b:Handle):>bool => a.slot >? b.slot)
+    [loop h in out if h in? w.bodies Body[h]]
 }
 
 __inside = <S>(bd:S p:vec2):>bool => {
