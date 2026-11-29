@@ -8,7 +8,7 @@ from p"check.jo" import (LF_ALIAS globals locals)
 from p"checks_thin.dewy" import (readonly_global)
 from p"directive_queries.dewy" import (dir_index)
 from p"expr.jo" import (CV IN rational_constants)
-from p"checks_thin_expr.dewy" import (oversized_literal)
+from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
 from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_MAP_DENSE FACT_MAP_POSITIONS FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactProjection FactRoute FactState fact_constant_globals fact_covered fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
 from p"facts_capture.dewy" import (fact_capture fact_index_success)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
@@ -89,8 +89,9 @@ fact_replace=(@s:FactState base:RouteWord selector:RouteWord element:bool value:
             if fact_compare(s 'eq' row_length value_length) not=? 1 {continue}
         }
         if private and p.element {continue}
-        # (a record's memberships end where the write reaches what its `contains` reads)
-        if p.element and not element and selector >=? 0 and not fact_pool_type(t) and tkind(fact_type(t)) =? 'struct_' and mem_reads_field(t selector) {continue}
+        # (a record's memberships end where the write reaches what its `contains` reads;
+        # a dictionary's keys keep their own rules)
+        if p.element and not element and selector >=? 0 and not fact_pool_type(t) and tkind(fact_type(t)) =? 'struct_' and not is_map_type(fact_type(t)) and mem_reads_field(t selector) {continue}
         if private and p.selector =? FACT_POOL_POSITIONS {continue}
         if p.selector =? FACT_MAP_POSITIONS and not p.element and (element or selector not=? fact_name_vals) {continue}
         if p.selector =? FACT_MAP_DENSE and not p.element and (element or selector not=? fact_name_vals) {continue}
