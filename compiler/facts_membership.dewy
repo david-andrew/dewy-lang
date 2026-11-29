@@ -553,22 +553,39 @@ mem_holds_term=(s:FactState v:MemWord depth:MemWord):>bool=>$unsafe {
 
 # An unproven or refuted membership at check n (the converted value is n's
 # operand), named by the handle and the container as written (round1 §4.7).
-mem_fail=(n:MemWord container:string refuted:bool):>void=>$unsafe {
+mem_fail=(n:MemWord container:string refuted:bool ct:MemWord=0):>void=>$unsafe {
     let h=wit_text(MemWord(nodes.ptr[n].a))
     let named=h not=? "" and container not=? ""
+    # (`get` is offered only where the container has one)
+    let get=named and mem_has_get(ct)
     let shown=if h not=? "" {"`{h}`"} else {"this value"}
     let c=if container not=? "" {"`{container}`"} else {"its container"}
     wit_context(0)
     if refuted {
-        if named {err_notes.push([(-1) "help: `{container}.get({h})` gives none for a missing one"])}
+        if get {err_notes.push([(-1) "help: `{container}.get({h})` gives none for a missing one"])}
         wit_fail(nodes.ptr[n].pos "{shown} is no longer in {c}")
         return
     }
     let what="cannot prove {shown} is in {c}"
     if dir_defer(n what true) {return}
-    if named {err_notes.push([(-1) "help: test it with `if {h} in? {container}`, require it with a `<(in? {container})>` parameter, or take it as a value with `{container}.get({h})`"])}
+    if get {err_notes.push([(-1) "help: test it with `if {h} in? {container}`, require it with a `<(in? {container})>` parameter, or take it as a value with `{container}.get({h})`"])}
+    else if named {err_notes.push([(-1) "help: test it with `if {h} in? {container}`, or require it with a `<(in? {container})>` parameter"])}
     else {err_notes.push([(-1) "help: name it and test it with `in?`, or require it with a `<(in? ...)>` parameter"])}
     wit_fail(nodes.ptr[n].pos what)
+}
+
+# Whether a container of type t has a `get`: the bundled Pool, or a function
+# named `get` whose first parameter takes t. On the error path only: O(functions).
+mem_has_get=(t:MemWord):>bool=>$unsafe {
+    if t =? 0 {return false}
+    if fact_pool_type(t) {return true}
+    let key=mem_type_key(t)
+    let name=intern("get")
+    loop f in [1..fns.length) {
+        let d=MemWord(fns.ptr[f].decl)
+        if d not=? 0 and MemWord(nodes.ptr[d].name) =? name and fns.ptr[f].ptypes.length >? 0 and mem_type_key(fns.ptr[f].ptypes[0]) =? key {return true}
+    }
+    false
 }
 
 # ---------------- membership summaries (round1 §4.4-4.5) ----------------
