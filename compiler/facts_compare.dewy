@@ -959,19 +959,29 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
 # of the state), only where the cheaper tests left the question open.
 let fact_apart_on:bool=false
 fact_note_apart=():>void=>{fact_apart_on=true}
+# (the last pair shown apart by their elements, which a write then keeps as a
+# fact of its own: fact_replace, facts_routes)
+let fact_apart_hit:[int64 int64]=[0 0]
 fact_index_apart=(s:FactState a:CompareWord b:CompareWord):>bool=>{
+    if fact_distinct(s a b) {return true}
     loop p in s.projections {
         if not p.element or p.selector not=? a {continue}
         let q=fact_projection_find(s p.base b true)
         if q <? 0 {continue}
         let other=s.projections[q].value
-        if fact_bounds_apart(s p.value other) {return true}
+        if fact_bounds_apart(s p.value other) {
+            fact_apart_hit=[a b]
+            return true
+        }
         if p.value =? 0 or other =? 0 or fact_terms[p.value].type =? T_BOOL {continue}
         # (a field of the two elements)
         loop r in s.projections {
             if r.base not=? p.value or r.element or r.selector <? 0 {continue}
             let o=fact_projection_find(s other r.selector false)
-            if o >=? 0 and fact_bounds_apart(s r.value s.projections[o].value) {return true}
+            if o >=? 0 and fact_bounds_apart(s r.value s.projections[o].value) {
+                fact_apart_hit=[a b]
+                return true
+            }
         }
     }
     false

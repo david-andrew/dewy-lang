@@ -1,0 +1,33 @@
+# A slot map's `add` chooses its slot first, then writes it after the `if` that
+# may replace a slot that is not free: the slot's element facts on each path
+# meet at the join, so the slot is still known free there.
+Node:type=[slot:int64 gen:int]
+Slot:type=[x:int64=0 gen:int=0 live:bool=false]
+Graph:type=[slots:array<Slot>=[] free:array<int64>=[]]
+contains=(g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+add=(@g:Graph x:int64):>Node<(in? g)> => {
+    let slot=if g.free.length >? 0 {g.free.pop()} else {g.slots.length}
+    if slot <? 0 or slot >=? g.slots.length or g.slots[slot].live {
+        slot=g.slots.length
+        g.slots.push(Slot[])
+    }
+    g.slots[slot].x=x
+    g.slots[slot].gen += 1
+    g.slots[slot].live=true
+    Node[slot g.slots[slot].gen]
+}
+get=(g:Graph n:Node<(in? g)>):>int64 => g.slots[n.slot].x
+drop=(@g:Graph n:Node<(in? g)>):>void => {
+    g.slots[n.slot].live=false
+    g.free.push(n.slot)
+}
+main=():>void=>{
+    let g=Graph[]
+    let a=g.add(5)
+    let b=g.add(7)
+    printl(g.get(a) + g.get(b))
+    g.drop(b)
+    let c=g.add(9)
+    printl(g.get(a) + g.get(c))
+    printl("{b in? g} {c.slot} {c.gen}")
+}

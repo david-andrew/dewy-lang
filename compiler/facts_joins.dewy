@@ -5,7 +5,7 @@ from p"ast.jo" import (nodes)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_MAP_GROWN FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_empty_index fact_grown_roots fact_implications fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
-from p"facts_compare.dewy" import (fact_distance)
+from p"facts_compare.dewy" import (fact_apart_on fact_distance)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_rebind)
 from p"facts_index_writes.dewy" import (fact_add_difference fact_add_projection fact_add_value fact_index_put fact_index_sized)
@@ -42,6 +42,7 @@ let fj_chg_r_pool:array<int64>=[]
 let fj_chg_idx_pool:array<int64>=[]
 let fj_pairs_pool:array<int64>=[]
 let fj_elem_keys=dict<[int64 int64] int64>()
+let fj_renamed_at=dict<int64 int64>()
 
 fj_ensure_same=(need:JoinWord):>int32=>$unsafe {
     if fj_same_gen.length <? need {
@@ -790,6 +791,8 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         fj_join_non_aligned(@s a b aligned at term_cap sg same_gen_p same_idx_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
     }
     let binding_pairs=merged.length
+    # (the binding pairs by their value on a's path, built on a first need: fj_renamed_selector)
+    let renamed_ready=false
     if a.projections.length >? 0 and b.projections.length >? 0 {
         let cursor:JoinWord=0
         let element_keys_ready=false
@@ -810,7 +813,18 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
                 pi=fact_projection_after(a pi)
                 let selector:JoinWord=p.selector
                 let qi:JoinWord=fact_projection_find(b rv selector p.element)
-                if p.element and not fj_join_elem_proj(@s a b rv @selector @qi @element_keys_ready) {continue}
+                # (an element at an index each path names by its own value of one
+                # variable, `slot` reassigned on one path: the merged array's element at
+                # the merged index)
+                if p.element and not fj_join_elem_proj(@s a b rv @selector @qi @element_keys_ready) {qi=-1}
+                if qi <? 0 and p.element and renamed and fact_apart_on {
+                    selector=p.selector
+                    let k=fj_renamed_selector(left right binding_pairs selector @renamed_ready)
+                    if k >=? 0 {
+                        qi=fact_projection_find(b rv right.ptr[k] true)
+                        if qi >=? 0 {selector=merged.ptr[k]}
+                    }
+                }
                 if qi <? 0 {continue}
                 let q=bp_p[qi]
                 if merged.length + skipped_same >=? FACT_CAP {break}
@@ -961,6 +975,20 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
     fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
     fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
     s
+}
+# The binding pair whose value on a's path is v, renamed by the join (its value
+# on b's path differs): -1 for none. Demanded (memberships in play, an element
+# projection with no match at the same index); the index of the binding pairs by
+# a's value is built once per join, O(binding pairs), then O(1) a query.
+fj_renamed_selector=(left:array<int64> right:array<int64> count:JoinWord v:JoinWord @ready:bool):>JoinWord=>$unsafe {
+    if not ready {
+        fj_renamed_at.clear()
+        loop i in [JoinWord(0)..count) {
+            if left.ptr[i] not=? right.ptr[i] and not fj_renamed_at.has(left.ptr[i]) {fj_renamed_at[left.ptr[i]]=i}
+        }
+        ready=true
+    }
+    fj_renamed_at.get(v) ?? -1
 }
 # Memberships across a join (round1 §4.4): a handle holding another value on each
 # path, `best = e` on one and the old `best` on the other, is a member of a

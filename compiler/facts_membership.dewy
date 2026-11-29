@@ -22,6 +22,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (kid kid_c kid_d nkids nodes)
 from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns globals locals)
 from p"ownership.jo" import (ownership_decls)
+from p"ownership_types.dewy" import (ownership_fact_type)
 from p"expr.jo" import (IN)
 from p"place_routes.dewy" import (place_path place_route)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
@@ -39,8 +40,7 @@ from p"effect_values.dewy" import (effect_value)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_summaries)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_CAP FACT_STEPS FactProjection FactState FactSummary fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_hull_owner fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_slice fact_speculating fact_step_limit fact_summary_owner fact_terms)
-from p"facts_slice_builder.dewy" import (fact_slice_prepare)
+from p"facts.jo" import (FACT_CAP FACT_STEPS FactProjection FactSlice FactState FactSummary fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_hull_owner fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_slice fact_speculating fact_step_limit fact_summary_owner fact_terms)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_routes.dewy" import (fact_read)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
@@ -495,9 +495,7 @@ mem_assume=(@s:FactState h:MemWord c:MemWord base:MemWord):>void=>$unsafe {
     let f=mem_find(fact_terms[c].type base)
     mem_assume_atom(@s f c h);
     if f =? 0 {return}
-    let predicate=fact_predicate_summary(f)
-    if predicate =? 0 {return}
-    let unfolded=fact_predicate_apply(predicate [c h] @s)
+    let unfolded=mem_unfold(@s f c h)
     if unfolded not=? 0 {fact_assume(@s unfolded true)}
 }
 
@@ -529,10 +527,9 @@ mem_truth=(@s:FactState h:MemWord c:MemWord base:MemWord):>MemWord=>$unsafe {
     if not b.wide and b.lo >=? 1 {return 1}
     if not b.wide and b.hi <=? 0 {return 0}
     let f=mem_find(fact_terms[c].type base)
-    if f =? 0 or not mem_pure(f) {return -1}
-    let predicate=fact_predicate_summary(f)
-    if predicate =? 0 {return -1}
-    let unfolded=fact_predicate_apply(predicate [c h] @s)
+    if f =? 0 or not mem_pure(f) and mem_delegate(f).callee =? 0 {return -1}
+    # (through a delegation, `contains(p h) = has(p h)`: the predicate it ends in)
+    let unfolded=mem_unfold(@s f c h)
     if unfolded =? 0 {return -1}
     if mem_holds_term(s unfolded 8) {1} else {-1}
 }
@@ -1002,6 +999,20 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord):>Me
                 reaches=true
                 continue
             }
+            # (one at the function itself for taking or giving a value with an
+            # ownership representation, `add(@p x:T)` for T holding arrays: its
+            # copies and drops run no code of the program's unless a type has hooks)
+            if event.via_fn =? 0 and w =? MemWord(fns.ptr[f].decl) and w >? 0 and mem_plain_signature(f) {
+                reaches=true
+                continue
+            }
+            # (an access to a parameter or a local of its own whose value has an
+            # ownership representation, `has(p h)` on a Pool of arrays: a read, or a
+            # write the walk reads at its assignment or call, running no hook)
+            if event.via_fn =? 0 and w >? 0 and w <? nodes.length and nodes.ptr[w].kind =? 'ident' and nodes.ptr[w].aux =? int32(1) and mem_root_ident(f w).param >=? -1 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(w))) {
+                reaches=true
+                continue
+            }
             # (one of a callee at a direct call of the body, `__bounds(@b)`: the callee
             # writes the container only through an `@` argument the walk reads)
             let at=event.via
@@ -1024,12 +1035,31 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord):>Me
     }
     mem_busy[id]=true
     let out=mem_walk(f i path ct depth)
-    if out.kind =? MEM_FORGETS and depth <? 2 {out=mem_member_pass(f i path ct id)}
+    if out.kind =? MEM_FORGETS {
+        # (at most two member passes nested in one another; one refused for that is
+        # not cached, so a call met outside any pass still runs its own)
+        if mem_pass_nesting >=? 2 {
+            mem_busy.remove(id);
+            return out
+        }
+        out=mem_member_pass(f i path ct id)
+    }
     mem_busy.remove(id);
     mem_summaries[id]=out
     out
 }
 
+# Whether f's by-value parameters and result run no hook of the program's when
+# copied or dropped: no type of theirs has ownership hooks. O(parameters).
+mem_plain_signature=(f:MemWord):>bool=>$unsafe {
+    if fns.ptr[f].cabi or fns.ptr[f].caps.length not=? 0 {return false}
+    if ownership_decls.length =? 0 {return true}
+    if ownership_fact_type(MemWord(fns.ptr[f].ret)) {return false}
+    loop l in fns.ptr[f].params {
+        if MemWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and ownership_fact_type(MemWord(locals.ptr[l].type)) {return false}
+    }
+    true
+}
 # Keep, at a call n of f, the memberships held on `before` (parameter i's
 # argument, at `path` from it) in `after`, the same place's value after the
 # call, as f's summary says. Visits tracked record fields at most 4 deep.
@@ -1065,12 +1095,16 @@ mem_keep_walk=(n:MemWord @s:FactState f:MemWord i:MemWord before:MemWord after:M
         }
     }
     if path.length >=? 3 {return}
-    # (the record's fields: each one the call may have given a new value)
+    # (the record's fields: each one the call may have given a new value; read
+    # first, as naming a field below may compact the state)
+    let held:array<FactProjection>=[]
     let q2=fact_projection_first(s before)
     loop q2 >=? 0 {
         let p=s.projections[q2]
         q2=fact_projection_after(s q2)
-        if p.element or p.selector <? 0 {continue}
+        if not p.element and p.selector >=? 0 {held.push(p)}
+    }
+    loop p in held {
         let found=fact_projection_find(s after p.selector false)
         let next=if found >=? 0 {s.projections[found].value} else {0}
         # (a field the call's effects gave no value yet: named now, where memberships hang below it)
@@ -1871,6 +1905,7 @@ mem_probes_held=(probes:array<MemProbe> back:FactState):>array<MemProbe>=>$unsaf
 # lemma, checked once per `contains`). Each run is one fact pass over the
 # callee under the ordinary budgets, at most 1 + 2 x 4 runs, cached per
 # (callee, parameter, path) by mem_summary; a cycle forgets.
+let mem_pass_nesting:int64=0
 MemPass:type=[owner:int64=0 param:int64=-1 path:array<int64>=[] handle:int64=0 probe:int64=0 kept:bool=true fresh:bool=true exits:int64=0 key:int64=0 gone:bool=true]
 let mem_pass:MemPass=MemPass[]
 
@@ -1973,11 +2008,15 @@ mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:Me
     let state=FactState()
     if refine_active or refine_owners.has(f) {refine_fact_entry(f @state)}
     mem_pass=MemPass[f i path ht]
+    mem_pass_nesting += 1
     let c=mem_pass_container(@state f)
     let out:[bool bool]=[false false]
     if c not=? 0 {
         let probe=fact_new(@state FactBound() FactTerm(type=ht))
         mem_pass.probe=probe
+        # (rooted with the entry facts, as a parameter's value is: nothing of the
+        # body names the probe, so collection would end its facts)
+        refine_entry.push(probe)
         mem_assume(@state probe c ht)
         if key >=? 0 {
             let l=MemWord(fns.ptr[f].params[key])
@@ -1985,11 +2024,17 @@ mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:Me
             let ft=mem_field_type(fact_type(ht) field)
             let a=fact_project(@state probe field false ft)
             let b=fact_project(@state k field false ft)
-            fact_assume(@state fact_new(@state fact_domain(T_BOOL) FactTerm('ne' a b)) true)
-            fact_assume(@state fact_new(@state fact_domain(T_BOOL) FactTerm('ne' b a)) true)
+            let ab=fact_new(@state fact_domain(T_BOOL) FactTerm('ne' a b))
+            let ba=fact_new(@state fact_domain(T_BOOL) FactTerm('ne' b a))
+            fact_assume(@state ab true)
+            fact_assume(@state ba true)
+            refine_entry.push(ab)
+            refine_entry.push(ba)
             mem_pass.key=k
         }
-        fact_slice_prepare(f true)
+        # (no slice: what the pass asks of the body, the values written where
+        # `contains` reads, is no obligation a slice would keep)
+        fact_slice=FactSlice()
         if state.live {
             let r=fact_capture(MemWord(fns.ptr[f].body) @state)
             if state.live {mem_pass_exit(@state r)}
@@ -1998,6 +2043,7 @@ mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:Me
         out=[mem_pass.kept and done if key >=? 0 {mem_pass.gone and done} else {mem_pass.fresh and done}]
     }
     mem_pass=saved_pass
+    mem_pass_nesting -= 1
     mem_last_call=saved_last
     mem_last_before=saved_before
     fact_owner=saved[0]
@@ -2175,4 +2221,3 @@ mem_unfold=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>$unsafe {
     }
     0
 }
-

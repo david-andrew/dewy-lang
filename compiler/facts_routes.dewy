@@ -9,10 +9,10 @@ from p"checks_thin.dewy" import (readonly_global)
 from p"directive_queries.dewy" import (dir_index)
 from p"expr.jo" import (CV IN rational_constants)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
-from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_MAP_DENSE FACT_MAP_POSITIONS FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactProjection FactRoute FactState fact_constant_globals fact_covered fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_MAP_DENSE FACT_MAP_POSITIONS FACT_POOL_POSITIONS FACT_ROW_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactProjection FactRoute FactState fact_constant_globals fact_covered fact_owner fact_name_vals fact_policy fact_probe_on fact_query fact_route_reuse fact_route_selectors fact_speculating fact_terms)
 from p"facts_capture.dewy" import (fact_capture fact_index_success)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
-from p"facts_compare.dewy" import (fact_apart_on fact_compare)
+from p"facts_compare.dewy" import (fact_apart_hit fact_apart_on fact_compare fact_distinct_add)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_rebind fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
@@ -22,7 +22,7 @@ from p"facts_forgets.dewy" import (fact_forget fact_exposed)
 from p"facts_plans.dewy" import (fact_component_fact)
 from p"facts_library.dewy" import (fact_fill_remainder fact_heap_type)
 from p"facts_pools.dewy" import (fact_pool_type)
-from p"facts_membership.dewy" import (mem_reads_field)
+from p"facts_membership.dewy" import (mem_passing mem_reads_field)
 from p"facts_probes.dewy" import (fact_probe_route)
 from p"facts_text.dewy" import (fact_lines_call fact_split_call fact_words_call)
 from p"nd_contracts.jo" import (ND_STORAGE_VALID)
@@ -102,7 +102,14 @@ fact_replace=(@s:FactState base:RouteWord selector:RouteWord element:bool value:
         if p.element =? element {
             if not element and p.selector =? selector {continue}
             # Different selector identities do not prove different elements.
-            if element and fact_compare(s 'ne' p.selector selector) not=? 1 {
+            # (the written index itself: its old value is gone)
+            if element and p.selector =? selector {continue}
+            if element and fact_apart_on {fact_apart_hit=[0 0]}
+            let apart=if element {fact_compare(s 'ne' p.selector selector)} else {-1}
+            # (two indexes told apart by their elements, `slot` free and `h.slot` a
+            # member's: a fact of its own from here, which this write's value would end)
+            if apart =? 1 and fact_apart_on and fact_apart_hit[0] =? p.selector and fact_apart_hit[1] =? selector {fact_distinct_add(@s p.selector selector T_INT)}
+            if element and apart not=? 1 {
                 # (a weak update, once memberships are in play: the element at an index
                 # that may be the written one holds the old value or the new one)
                 if fact_apart_on and value not=? 0 and p.value not=? 0 and fact_scalar(fact_terms[p.value].type) and fact_scalar(fact_terms[value].type) {
@@ -393,6 +400,8 @@ fact_store_route=(@s:FactState route:FactRoute value0:RouteWord at:RouteWord bou
     let values=fact_route_values(@s route)
     if bounds and fact_speculating =? 0 and fact_probe_on {fact_probe_route(@s route values)}
     else if bounds and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {fact_route_bounds(@s route values)}
+    # (a member pass's path past a store is one where its indexes were in bounds)
+    else if bounds and fact_speculating >? 0 and mem_passing(fact_owner) {fact_route_success(@s route values)}
     if values.length >? 0 and s.conditional.length >? 0 {result_replaced(values[values.length - 1] at @s)}
     let value=value0
     let i=route.selectors.length - 1
@@ -447,6 +456,16 @@ fact_store_pattern=(@s:FactState target:RouteWord value:RouteWord at:RouteWord d
     }
     let route=fact_route(target @s)
     fact_store_route(@s route value at true)
+}
+# A store's element selectors in bounds, on the path past it. O(selectors).
+fact_route_success=(@s:FactState route:FactRoute values:array<int64>):>void=>$unsafe {
+    loop i in [0..route.selectors.length) {
+        let n=route.sites[i]
+        if n =? 0 or i >=? values.length {continue}
+        let t=fact_type(if i =? 0 {ntype(route.root)} else {route.types[i - 1]})
+        if types.ptr[t].kind not=? 'array' {continue}
+        fact_index_success(n @s route.selectors[i] fact_project(@s values[i] (-1) false T_INT))
+    }
 }
 # A store's element selectors carry the obligation a load's do (fact_capture's index).
 fact_route_bounds=(@s:FactState route:FactRoute values:array<int64>):>void=>$unsafe {

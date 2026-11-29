@@ -142,7 +142,10 @@ facts_capture_bind=(fact_comprehension_sources:ptr<dict<int64 int64>> fact_compr
 let capture_tokens:array<Tok>=[Tok.eof Tok.newline Tok.indent Tok.dedent Tok.ident Tok.int_lit Tok.float_lit Tok.str_lit Tok.kw_struct Tok.kw_enum Tok.kw_if Tok.kw_else Tok.kw_in Tok.kw_break Tok.kw_continue Tok.kw_return Tok.kw_match Tok.kw_import Tok.kw_as Tok.kw_const Tok.kw_true Tok.kw_false Tok.kw_none Tok.kw_null Tok.kw_and Tok.kw_or Tok.kw_not Tok.kw_mut Tok.kw_when Tok.kw_defer Tok.kw_extern Tok.kw_test Tok.kw_build Tok.kw_use Tok.kw_pass Tok.lparen Tok.rparen Tok.lbrack Tok.rbrack Tok.lbrace Tok.rbrace Tok.comma Tok.colon Tok.semi Tok.dot Tok.dotdot Tok.arrow Tok.assign Tok.pluseq Tok.minuseq Tok.stareq Tok.slasheq Tok.percenteq Tok.ampeq Tok.pipeeq Tok.careteq Tok.shleq Tok.shreq Tok.plus Tok.minus Tok.star Tok.slash Tok.percent Tok.amp Tok.pipe Tok.caret Tok.tilde Tok.shl Tok.shr Tok.eq Tok.ne Tok.lt Tok.le Tok.gt Tok.ge Tok.question Tok.qq Tok.bang Tok.at Tok.starstar Tok.kw_loop Tok.kw_let Tok.kw_xor Tok.kw_is Tok.ellipsis Tok.dotop Tok.lazy]
 CaptureWord:type=int64<overflow='wrap'>
 fact_index_success=(n:CaptureWord @s:FactState index:CaptureWord length:CaptureWord):>void=>$unsafe {
-    if fact_speculating not=? 0 or fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC {return}
+    # (a membership summary's member pass reads the callee's normal exits, which a
+    # failed check never reaches: facts_membership mem_pass_run)
+    let passing=fact_speculating not=? 0 and mem_passing(fact_owner)
+    if not passing and (fact_speculating not=? 0 or fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {return}
     if proof_active and fact_owner >? 0 and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {return}
     if index =? 0 or length =? 0 or not s.live {return}
     let ib=fact_bound(s index)
@@ -539,6 +542,8 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'fixed' {
             let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
             if fact_speculating =? 0 and fact_probe_on and fact_policy not=? 'RequireStatic' {fact_probe_index(n @s index length)}
+            # (a member pass's path past a read is one where the read was in bounds)
+            else if fact_speculating >? 0 and mem_passing(fact_owner) {fact_index_success(n @s index length)}
             # (an index the compiler generated in bounds, as an elementwise loop's reads)
             else if fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) and not has_flag(n NF_INBOUNDS) {
                 let zero=fact_constant(@s 0)
