@@ -7,25 +7,21 @@ let grab:physics.Joint? = none
 
 main = () => { window("Dewy / Physics" 1280 720) or_throw; }
 
-# the topmost dynamic body at a point, if there is one
-top_dynamic = (world:physics.World at:vec2):>physics.Body? => {
-    loop body in world.bodies_at(at) {
-        if body in? world and world.kind(body) =? physics.BodyKind.dynamic return body
-    }
-    none
-}
-
 update = (dt:float64):>void => {
     if key_pressed(Key.escape) quit()
     if key_pressed(Key.r) { scene = fresh() grab = none }
     let mouse = mouse_pos
     if mouse_pressed(Mouse.left) {
-        let picked = top_dynamic(scene.world mouse)
-        if picked is? physics.Body and picked in? scene.world { grab = scene.world.drag(picked mouse) }
+        loop body in scene.world.bodies_at(mouse) {
+            if body in? scene.world and scene.world.kind(body) =? physics.BodyKind.dynamic {
+                grab = scene.world.drag(body mouse)
+                break
+            }
+        }
     }
-    if grab is? physics.Joint {
-        if not mouse_down(Mouse.left) { scene.world.remove(grab) grab = none }
-        else if grab in? scene.world { scene.world.drag_to(grab mouse) }
+    if grab is? physics.Joint and grab in? scene.world {
+        if mouse_down(Mouse.left) scene.world.drag_to(grab mouse)
+        else { scene.world.remove(grab) grab = none }
     }
     if mouse_pressed(Mouse.right) { add_box(@scene mouse vec2(30+20*random() 30+20*random())); }
     if mouse_pressed(Mouse.middle) or key_pressed(Key.b) { add_ball(@scene mouse 12+14*random()); }
@@ -34,21 +30,20 @@ update = (dt:float64):>void => {
 
 draw = ():>void => {
     clear(rgb(0.1 0.11 0.14))
-    let world = scene.world
-    if scene.rope is? physics.Joint and scene.rope in? world {
-        let [anchor endpoint] = world.ends(scene.rope)
+    if scene.rope is? physics.Joint and scene.rope in? scene.world {
+        let [anchor endpoint] = scene.world.ends(scene.rope)
         line(anchor endpoint 3 rgb(0.6 0.6 0.55))
     }
-    loop body in world.bodies() {
-        if body not in? world continue
-        let points = world.outline(body)
+    loop body in scene.world.bodies() {
+        if body not in? scene.world continue
+        let points = scene.world.outline(body)
         let color = scene.fills.get(body.id WHITE)
         polygon(points color)
         polyline(points 2 darken(color 0.35) closed=true)
-        if world.radius(body) >? 0.0 and points.length >? 0 { line(world.pos(body) points[0] 2 darken(color 0.35)) }
+        if scene.world.radius(body) >? 0.0 and points.length >? 0 { line(scene.world.pos(body) points[0] 2 darken(color 0.35)) }
     }
-    if grab is? physics.Joint and grab in? world {
-        let [anchor endpoint] = world.ends(grab)
+    if grab is? physics.Joint and grab in? scene.world {
+        let [anchor endpoint] = scene.world.ends(grab)
         line(anchor endpoint 2 rgb(1.0 0.9 0.5))
         circle(endpoint 4 rgb(1.0 0.9 0.5))
     }
