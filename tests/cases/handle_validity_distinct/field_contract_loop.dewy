@@ -1,0 +1,28 @@
+# A record's field contract across a loop that reads the container, then
+# removes an element shown to differ from the promised handle.
+Kind:type='ship' | 'rock'
+Thing:type=[kind:Kind age:int64]
+Entity:type=[h:Handle]
+Field:type=[things:Pool<Thing>=Pool<Thing>[]]
+contains=(f:Field e:Entity):>bool => e.h in? f.things
+put=(@f:Field kind:Kind):>Entity<(in? f)> => Entity[f.things.add(Thing[kind 0])]
+despawn=(@f:Field e:Entity):>void=>{f.things.remove(e.h);}
+thing=(f:Field e:Entity<(in? f)>):>Thing=>f.things[e.h]
+all=(f:Field):>array<Entity<(in? f)>> => [loop h in f.things.handles if h in? f.things Entity[h]]
+Game:type=[field:Field ship:Entity<(in? field)>]
+expire=(@g:Game):>void=>{
+    loop p in g.field.all() {
+        if p not in? g.field continue
+        if g.field.thing(p).age >=? 0 and p not=? g.ship g.field.despawn(p)
+    }
+}
+main=():>void=>{
+    let f=Field[]
+    let s=f.put('ship')
+    let g=Game[f s]
+    g.field.put('rock');
+    g.field.put('rock');
+    g.expire()
+    printl(g.field.things.items.length)
+    printl(g.field.thing(g.ship).kind)
+}

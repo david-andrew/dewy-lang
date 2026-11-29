@@ -3,22 +3,24 @@ $runtime_checks
 from p"ast.jo" import (kid nodes)
 from p"check.jo" import (fns)
 from p"checker_tokens.dewy" import (Tok)
-from p"facts.jo" import (FACT_RECORD FactAffine FactDifference FactState fact_equal_arrays fact_name_starts_with fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_RECORD FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_values.dewy" import (fact_domain fact_pair_key fact_project fact_signed_twin fact_twin_of fact_type)
 from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
-from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
 from p"facts_text.dewy" import (fact_affix_call fact_affix_floor)
 from p"facts_value_queries.dewy" import (fact_bound fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_U64)
+from p"types.jo" import (T_BOOL T_INT T_U64 fields structs types)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
+from p"expression_types.dewy" import (ntype)
 
 CompareWord:type=int64<overflow='wrap'>
 
@@ -945,6 +947,39 @@ fact_open_endpoint=(s:FactState v:CompareWord upper:bool):>bool=>{
 fact_real_ends=(s:FactState v:CompareWord b:FactBound):>bool=>{
     (b.lo not=? FACT_MIN or not fact_open_endpoint(s v false)) and (b.hi not=? FACT_MAX or not fact_open_endpoint(s v true))
 }
+# Two record values known to differ (a true `p not=? g.ship` on handles, which
+# intervals cannot hold): a projection of each at FACT_DISTINCT less the other's
+# number. A record of one field, `Entity:type = [h:Handle]`, differs in that field
+# too (2 levels). Read by the membership transfer: a removal of one of two
+# members that differ keeps the other (facts_pools fact_pool_keep). O(1).
+const FACT_DISTINCT:int64=-(1 << 40)
+# (set by the first handle comparison captured, facts_capture fc_binary: nothing else pays)
+let fact_handle_compares:bool=false
+fact_note_handle_compare=():>void=>{fact_handle_compares=true}
+fact_distinct_add=(@s:FactState a:CompareWord b:CompareWord t0:CompareWord depth:CompareWord=0):>void=>$unsafe {
+    if a =? 0 or b =? 0 or a =? b or s.projections.length + 2 >=? FACT_CAP {return}
+    if not fact_distinct(s a b) {
+        let one=fact_constant(@s 1)
+        fact_add_projection(@s FactProjection(a FACT_DISTINCT - b false one))
+        fact_add_projection(@s FactProjection(b FACT_DISTINCT - a false one))
+    }
+    let t=fact_type(t0)
+    if depth >=? 1 or types.ptr[t].kind not=? 'struct_' {return}
+    let si=CompareWord(types.ptr[t].st)
+    if CompareWord(structs.ptr[si].nfields) not=? 1 {return}
+    let f=CompareWord(structs.ptr[si].fields)
+    let ft=CompareWord(fields.ptr[f].type)
+    let name=CompareWord(fields.ptr[f].name)
+    fact_distinct_add(@s fact_project(@s a name false ft) fact_project(@s b name false ft) ft depth + 1)
+}
+# (a value no interval describes: a record's, whose term has no number type)
+fact_record_value=(v:CompareWord):>bool=>$unsafe {
+    if v <=? 0 {return false}
+    let k=types.ptr[fact_type(fact_terms[v].type)].kind
+    k =? 'void_' or k =? 'struct_'
+}
+fact_distinct=(s:FactState a:CompareWord b:CompareWord):>bool=>a not=? 0 and b not=? 0 and fact_projection_find(s a FACT_DISTINCT - b false) >=? 0
+
 fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
     if v =? 0 {return}
     let known:CompareWord=fact_truth(s v)
@@ -1014,6 +1049,11 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
         a=t.b
         b=t.a
         op=if op =? 'gt' {'lt'} else {'le'}
+    }
+    # (records compared, `p not=? g.ship` on handles: fact_distinct_add, from the operands' type)
+    if fact_handle_compares and fact_record_value(a) and t.origin >? 0 and nodes.ptr[t.origin].kind =? 'binary' and fact_record_value(b) and types.ptr[fact_type(ntype(CompareWord(nodes.ptr[t.origin].a)))].kind =? 'struct_' {
+        if op =? 'ne' {fact_distinct_add(@s a b ntype(CompareWord(nodes.ptr[t.origin].a)))}
+        return
     }
     let x=fact_bound(s a)
     let y=fact_bound(s b)

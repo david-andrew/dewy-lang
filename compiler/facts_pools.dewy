@@ -12,6 +12,7 @@ from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
+from p"facts_compare.dewy" import (fact_distinct)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_first)
 from p"facts_forgets.dewy" import (fact_call_effects fact_forget fact_path_call_effects fact_written_root fact_exposed)
 from p"facts_routes.dewy" import (fact_receiver_route fact_replace fact_route_values fact_store_route)
@@ -64,7 +65,10 @@ fact_pool_member=(@s:FactState pool:PoolWord handle:PoolWord):>PoolWord=>{
     fact_project(@s pool handle true T_INT)
 }
 # (the members of `from`, by their projections, are members of `to`; with
-# `except`, only those provably another handle than it)
+# `except`, only those provably another handle than it: of another rank, or,
+# except being a member too, a handle known to differ from it, `if e not=?
+# level.player`: two members that differ as values differ in slot, since a
+# slot's generation is its member's own)
 fact_pool_keep=(@s:FactState source:PoolWord to:PoolWord except:PoolWord=0):>void=>{
     if source =? to or source =? 0 or to =? 0 {return}
     let gone=FactBound(0 0)
@@ -80,7 +84,7 @@ fact_pool_keep=(@s:FactState source:PoolWord to:PoolWord except:PoolWord=0):>voi
         if not q.element {continue}
         let b=fact_bound(s q.value)
         if b.lo <? 1 or b.wide {continue}
-        if gone.hi >? 0 and not (gone.lo >=? 1 and not gone.wide and (b.hi <? gone.lo or gone.hi <? b.lo)) {continue}
+        if gone.hi >? 0 and not (gone.lo >=? 1 and not gone.wide and (b.hi <? gone.lo or gone.hi <? b.lo or fact_distinct(s q.selector except))) {continue}
         kept.push(FactProjection(to q.selector true q.value))
     }
     loop q in kept {
