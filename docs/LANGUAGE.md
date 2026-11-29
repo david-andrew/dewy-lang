@@ -937,9 +937,15 @@ every change of `world`: the constructor checks it, a read of `level.player` giv
 a call changing `@level.world` alone must leave it holding, so one that may remove the
 player is an error at that call. A call keeps the
 caller's memberships when its callee, read from its body, cannot remove them (it
-only adds, changes items, or writes other fields); a removal keeps every member
-provably different from the removed one (each `add` result is fresh), and anything
-else forgets. A `contains` whose body is one membership of its fields,
+only adds, changes items, writes other fields, or passes a callback that writes
+nothing, `w.events.retain((c) => c.a.h not=? b.h)`); a removal keeps every member
+provably different from the removed one (each `add` result is fresh, also through a
+helper that returns one), and anything else forgets. A library function taking only
+plain values (`polygon(points color)`, `w.bodies_at(p)`, `printl`) cannot reach the
+program's places, so it keeps memberships on a global world. A loop keeps a
+membership held on entry, of a handle carried from one pass to the next (`previous =
+plank`) or of one a removal of another handle leaves, when every pass of its body
+keeps it. A `contains` whose body is one membership of its fields,
 `contains = (w:World b:Body):>bool => b.h in? w.bodies`, is that membership. An
 unproven one is an error naming the handle and the container; under `$runtime_checks`
 it is checked when it runs by calling `contains`, and a refuted one (`` `b` is no
