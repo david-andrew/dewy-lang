@@ -207,6 +207,10 @@ _date_parts=(d:Date):>pattern.Parts=>{
 date_pattern_error=(p:string):>string?=>pattern.pattern_error(p true false false)
 time_pattern_error=(p:string):>string?=>pattern.pattern_error(p false true false)
 local_pattern_error=(p:string):>string?=>pattern.pattern_error(p true true false)
+# (reading asks more of a pattern than writing: every field the value has, and `a` beside `h`)
+_date_read_pattern=(p:string):>string?=>pattern.read_error(p true false false)
+_time_read_pattern=(p:string):>string?=>pattern.read_error(p false true false)
+_local_read_pattern=(p:string):>string?=>pattern.read_error(p true true false)
 $check_constant date_pattern_error(p) "not a pattern"
 format=(d:Date p:string):>string|ParseError=>{
     let wrong=date_pattern_error(p)
@@ -229,19 +233,19 @@ format=(l:LocalDateTime p:string):>string|ParseError=>{
 # (the time fields of what a pattern read)
 _time_of_read=(r:pattern.Read):>TimeOfDay=>TimeOfDay[r.hour*3600000000000+r.minute*60000000000+r.second*1000000000+r.nanosecond]
 date_read=(text:string p:string):>Date|ParseError=>{
-    let wrong=date_pattern_error(p)
+    let wrong=_date_read_pattern(p)
     if wrong isnt? none {return ParseError[wrong]}
     let r=pattern.read_pattern(text p) or_throw
     date_of(r.year r.month r.day)
 }
 time_of_day_read=(text:string p:string):>TimeOfDay|ParseError=>{
-    let wrong=time_pattern_error(p)
+    let wrong=_time_read_pattern(p)
     if wrong isnt? none {return ParseError[wrong]}
     let r=pattern.read_pattern(text p) or_throw
     _time_of_read(r)
 }
 local_read=(text:string p:string):>LocalDateTime|ParseError=>{
-    let wrong=local_pattern_error(p)
+    let wrong=_local_read_pattern(p)
     if wrong isnt? none {return ParseError[wrong]}
     let r=pattern.read_pattern(text p) or_throw
     LocalDateTime<Gregorian>[date_of(r.year r.month r.day) _time_of_read(r)]
@@ -261,6 +265,6 @@ local_read_error=(text:string p:string):>string?=>match local_read(text p) {
     l:LocalDateTime=>none
     e:ParseError=>e.message
 }
-date_pattern_only=(p:string):>string?=>date_pattern_error(p) ?? ""
-time_pattern_only=(p:string):>string?=>time_pattern_error(p) ?? ""
-local_pattern_only=(p:string):>string?=>local_pattern_error(p) ?? ""
+date_pattern_only=(p:string):>string?=>_date_read_pattern(p) ?? ""
+time_pattern_only=(p:string):>string?=>_time_read_pattern(p) ?? ""
+local_pattern_only=(p:string):>string?=>_local_read_pattern(p) ?? ""

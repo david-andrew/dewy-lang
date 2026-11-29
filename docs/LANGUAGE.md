@@ -2030,10 +2030,17 @@ zone files when the program runs instead (under `TZDIR`, else `/usr/share/zonein
 `d.format("EEEE d MMMM y")` writes a value by a pattern of Unicode's date letters, in English: `y`
 year; `M` month, `MM` with a zero, `MMM` and `MMMM` by name; `d` day; `EEE` and `EEEE` weekday; `H`
 hour; `h` and `a` a twelve-hour hour and AM or PM; `m`, `s`; `S` fraction digits; on a zoned time
-`XXX` offset, `XXXXX` offset including seconds when needed, and `VV` zone name. Other letters go in quotes (`'T'`). A letter the value has no field
+the offset and `VV` zone name. The offset takes TR35's forms: `X` `-05` or `+0530`, `XX` `-0500`,
+`XXX` `-05:00`, `XXXX` and `XXXXX` the same with seconds when the offset has them, each `Z` at zero;
+`x` to `xxxxx` the same with `+00` for zero; `Z` to `ZZZ` `-0500`, `ZZZZ` `GMT-05:00` and `ZZZZZ`
+as `XXXXX`. Other letters go in quotes (`'T'`). A letter the value has no field
 for is an error, while compiling for a constant pattern. An `Instant` writes in UTC. `date(text
 "d/M/y")`, `time_of_day(text "h:mm a")` and `local(text pattern)` read by the same letters, all of
-the text, with no guess: `yy` is not a form, so a two-digit year does not read.
+the text, with no guess: `yy` is not a form, so a two-digit year does not read; a date reads only
+with its year, month and day, `h` only beside `a`, and a weekday the date does not fall on is an
+error. `instant(text "dd/MMM/y:HH:mm:ss xx")` reads text that gives its offset, and
+`zoned(text "y-MM-dd HH:mm" zone=z)` reads in `z` (or the zone the text names by `VV`, or the
+scope's), checking any offset against the zone, under the same `fold=` and `gap=` as `zoned(text)`.
 Historical offsets with seconds print those seconds in `XXXXX`, for example `-00:43:08`.
 
 A zoned time reads as `.date`, `.time_of_day`, `.local`, `.year`, `.month`, `.day`, `.hour`, `.minute`,

@@ -1015,3 +1015,24 @@ format=(t:Instant p:string):>string|ParseError|OutsideCoverage=>{
     let whole=seconds.to_int64() ?? 0
     pattern.render(pattern.Parts[true true true year month day weekday whole//3600 (whole%3600)//60 whole%60+(if inserted {1} else {0}) ((in_day%_NS).to_int64() ?? 0) 0 "UTC"] p)
 }
+# `instant(text "dd/MMM/y:HH:mm:ss xx")`: the text gives its offset, read by an `X`, `x` or `Z` field.
+instant_read_pattern=(p:string):>string?=>{
+    let wrong=pattern.read_error(p true true true)
+    if wrong isnt? none {return wrong}
+    if pattern.reads_zone(p) {return "an instant reads no zone name: read the text with `zoned(text pattern)` and take its `.nominal`"}
+    if pattern.offset_form(p) =? 0 {return "an instant's text gives its offset, read by an offset field such as `XXX`; text with none is `local(text pattern)`, or `zoned(text pattern zone=…)`"}
+    none
+}
+instant_read=(text:string p:string):>Instant|ParseError|OffGrid|OutsideCoverage|InvalidFields=>{
+    let wrong=instant_read_pattern(p)
+    if wrong isnt? none {return ParseError[wrong]}
+    let r=pattern.read_pattern(text p true) or_throw
+    let f=Fields[r.year r.month r.day r.hour r.minute r.second r.nanosecond true]
+    _instant(_axis_of(f r.offset) or_throw)
+}
+instant_read_error=(text:string p:string):>string?=>{
+    let r=instant_read(text p)
+    if r is? Instant {return none}
+    _message(r)
+}
+instant_read_pattern_only=(p:string):>string?=>instant_read_pattern(p) ?? ""

@@ -1,7 +1,10 @@
 # Writing and reading times by a pattern, with Unicode's date pattern letters (TR35), in English:
 #   y year  M month  d day  E weekday  H hour  h 12-hour hour  a AM or PM  m minute  s second
-#   S fraction of a second  XXX offset  VV zone name  'text' as written; other punctuation as itself
-# A letter's count picks its form: `M` 3, `MM` 03, `MMM` Mar, `MMMM` March. A pattern is checked
+#   S fraction of a second  X x Z offset  VV zone name  'text' as written; other punctuation as itself
+# A letter's count picks its form: `M` 3, `MM` 03, `MMM` Mar, `MMMM` March. Offsets follow TR35:
+# `X` -08 or +0530, `XX` -0800, `XXX` -08:00, `XXXX` -0800 or -004430, `XXXXX` -08:00 or -00:44:30,
+# each `Z` at zero; `x` to `xxxxx` the same with +00 for zero; `Z` to `ZZZ` -0800, `ZZZZ` GMT-08:00
+# and `ZZZZZ` as `XXXXX`. A pattern is checked
 # while compiling when it is a constant, and a letter the value has no field for is a mistake there.
 from p"core.dewy" import (_Cursor _byte days_in_month days_from_civil pad _year_text)
 
@@ -10,6 +13,10 @@ const _WEEKDAYS=["Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday" "
 
 # What a value offers: which groups of fields it has, and them.
 Parts:type=[has_date:bool has_time:bool has_zone:bool year:int month:int64 day:int64 weekday:int64 hour:int64 minute:int64 second:int64 nanosecond:int64 offset:int64 zone:string]
+# (an offset's letter: X x Z)
+_is_offset=(b:int64):>bool=>b =? 88 or b =? 120 or b =? 90
+# (an offset form that has no seconds field: X to XXX, x to xxx, Z to ZZZ)
+_offset_drops_seconds=(count:int64):>bool=>count <=? 3
 
 # (one run of a pattern: a letter and its count, or literal text)
 _is_letter=(b:int64):>bool=>(b >=? 65 and b <=? 90) or (b >=? 97 and b <=? 122)
@@ -42,7 +49,7 @@ _form=(letter:int64 count:int64):>int64=>{
     if letter =? 72 or letter =? 104 or letter =? 109 or letter =? 115 {return if count <=? 2 {2} else {0}} # H h m s
     if letter =? 83 {return if count <=? 9 {2} else {0}}                  # S
     if letter =? 97 {return if count =? 1 {2} else {0}}                   # a
-    if letter =? 88 {return if count =? 3 or count =? 5 {3} else {0}}     # XXX XXXXX
+    if _is_offset(letter) {return if count <=? 5 {3} else {0}}            # X to XXXXX, x, Z
     if letter =? 86 {return if count =? 2 {3} else {0}}                   # VV
     0
 }
@@ -65,7 +72,7 @@ pattern_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string
         let count=_run(pattern at)
         let shown=_slice(pattern at at+count)
         let group=_form(b count)
-        if group =? 0 {return "'{shown}' is not a pattern field: there are y M d E H h a m s S XXX XXXXX VV, and other text goes in quotes"}
+        if group =? 0 {return "'{shown}' is not a pattern field: there are y M d E H h a m s S X x Z VV, and other text goes in quotes"}
         if group =? 1 and not has_date {return "'{shown}' is part of a date, and this value has none"}
         if group =? 2 and not has_time {return "'{shown}' is part of a time of day, and this value has none"}
         if group =? 3 and not has_zone {return "'{shown}' is part of a zone, and this value has none"}
@@ -85,20 +92,28 @@ offset_loss_error=(pattern:string offset:int64):>string?=>$unsafe {
             at=_closing(pattern at)+1
             continue
         }
-        if b =? 88 {
+        if _is_offset(b) {
             let count=_run(pattern at)
-            if count =? 3 {return "XXX leaves out the seconds of this offset; write XXXXX to keep them"}
+            if _offset_drops_seconds(count) {return "{_slice(pattern at at+count)} leaves out the seconds of this offset; write XXXXX to keep them"}
             at=at+count
-        } else {at=at+1}
+        } else if _is_letter(b) {at=at+_run(pattern at)} else {at=at+1}
     }
     none
 }
 _two=(n:int64 count:int64):>string=>if count >=? 2 {pad(n 2)} else {"{n}"}
-_offset_text=(offset:int64 with_seconds:bool):>string=>{
-    if offset =? 0 {return "Z"}
+# (an offset by its letter and count; offset_loss_error has refused any seconds a form drops)
+_offset_text=(offset:int64 letter:int64 count:int64):>string=>{
+    if letter =? 90 and count =? 4 {return if offset =? 0 {"GMT"} else {"GMT{_offset_text(offset 88 5)}"}}
+    if offset =? 0 and (letter =? 88 or (letter =? 90 and count =? 5)) {return "Z"}
     let size=if offset <? 0 {-offset} else {offset}
-    let seconds=if not with_seconds or size%60 =? 0 {""} else {":{pad(size%60 2)}"}
-    "{if offset <? 0 {"-"} else {"+"}}{pad(size//3600 2)}:{pad((size%3600)//60 2)}{seconds}"
+    let colon=count =? 3 or count =? 5
+    let gap=if colon {":"} else {""}
+    let hours="{if offset <? 0 {"-"} else {"+"}}{pad(size//3600 2)}"
+    let minutes="{gap}{pad((size%3600)//60 2)}"
+    let seconds=if size%60 =? 0 or count <=? 3 {""} else {"{gap}{pad(size%60 2)}"}
+    if letter =? 90 and count <=? 3 {return "{hours}{minutes}"}
+    if count =? 1 {return if (size%3600)//60 =? 0 {hours} else {"{hours}{minutes}"}}
+    "{hours}{minutes}{seconds}"
 }
 # The value by the pattern. pattern_error names what this leaves out or writes as it stands.
 render=(p:Parts pattern:string):>string=>$unsafe {
@@ -130,7 +145,9 @@ render=(p:Parts pattern:string):>string=>$unsafe {
             <109>=>_two(p.minute count)
             <115>=>_two(p.second count)
             <83>=>pad(p.nanosecond 9)[0..count)
-            <88>=>_offset_text(p.offset count =? 5)
+            <88>=>_offset_text(p.offset b count)
+            <120>=>_offset_text(p.offset b count)
+            <90>=>_offset_text(p.offset b count)
             <86>=>p.zone
             _=>""
         }
@@ -141,7 +158,79 @@ render=(p:Parts pattern:string):>string=>$unsafe {
 }
 
 # ---------------- reading by a pattern ----------------
-Read:type=[year:int month:int64 day:int64 hour:int64 minute:int64 second:int64 nanosecond:int64 afternoon:int64]
+# (offset is NO_OFFSET and zone "" where the text gave none; weekday is -1 where it named none)
+Read:type=[year:int month:int64 day:int64 hour:int64 minute:int64 second:int64 nanosecond:int64 afternoon:int64 weekday:int64 offset:int64 zone:string]
+# What a pattern cannot read without guessing, for a value with these fields, or none: every
+# field it has must be read (a date's year, month and day; a time's hour), and `h` needs `a`.
+read_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string?=>$unsafe {
+    let wrong=pattern_error(pattern has_date has_time has_zone)
+    if wrong isnt? none {return wrong}
+    let bytes=pattern as array<uint8>
+    let year=false
+    let month=false
+    let day=false
+    let hour=false
+    let twelve=false
+    let half=false
+    let at:int64=0
+    loop at <? bytes.length {
+        let b=int64(bytes[at])
+        if b =? 39 {
+            at=_closing(pattern at)+1
+            continue
+        }
+        if not _is_letter(b) {
+            at=at+1
+            continue
+        }
+        if b =? 121 {year=true}
+        if b =? 77 {month=true}
+        if b =? 100 {day=true}
+        if b =? 72 {hour=true}
+        if b =? 104 {twelve=true}
+        if b =? 97 {half=true}
+        at=at+_run(pattern at)
+    }
+    if has_date and not (year and month and day) {return "reading a date needs its year, month and day (y, M and d), and a missing one is not guessed"}
+    if has_time and not (hour or twelve) {return "reading a time needs its hour (H, or h with a)"}
+    if twelve and not half {return "'h' is a twelve-hour hour, which reads only beside AM or PM: add 'a', or use 'H'"}
+    none
+}
+# (which offset letter a pattern reads, as letter*8+count, or 0 for none)
+offset_form=(pattern:string):>int64=>$unsafe {
+    let bytes=pattern as array<uint8>
+    let at:int64=0
+    loop at <? bytes.length {
+        let b=int64(bytes[at])
+        if b =? 39 {
+            at=_closing(pattern at)+1
+            continue
+        }
+        if not _is_letter(b) {
+            at=at+1
+            continue
+        }
+        let count=_run(pattern at)
+        if _is_offset(b) {return b*8+count}
+        at=at+count
+    }
+    0
+}
+# (does a pattern read a zone name?)
+reads_zone=(pattern:string):>bool=>$unsafe {
+    let bytes=pattern as array<uint8>
+    let at:int64=0
+    loop at <? bytes.length {
+        let b=int64(bytes[at])
+        if b =? 39 {
+            at=_closing(pattern at)+1
+            continue
+        }
+        if b =? 86 {return true}
+        at=at+1
+    }
+    false
+}
 # (digits, at most `most`, at least `least`: a value, or -1)
 _number=(@c:_Cursor least:int64 most:int64):>int64=>{
     let v:int64=0
@@ -170,11 +259,51 @@ _word=(@c:_Cursor word:string):>bool=>$unsafe {
     true
 }
 _bad=(text:string pattern:string wanted:string):>ParseError=>ParseError["'{text}' does not read as `{pattern}`: expected {wanted}"]
-# The fields of text read by a pattern, every byte of both used.
-read_pattern=(text:string pattern:string):>Read|ParseError=>$unsafe {
+# (an offset by its letter and count, in seconds east, or -1000000000 where the text has none)
+_read_offset=(@c:_Cursor letter:int64 count:int64):>int64=>{
+    let none_read:int64=-1000000000
+    if letter =? 90 and count =? 4 {
+        if not _word(@c "GMT") {return none_read}
+        let b=_byte(c c.at)
+        if b not=? 43 and b not=? 45 {return 0}
+        return _read_offset(@c 88 5)
+    }
+    let b=_byte(c c.at)
+    if (b =? 90 or b =? 122) and (letter =? 88 or (letter =? 90 and count =? 5)) {
+        c.at=c.at+1
+        return 0
+    }
+    if b not=? 43 and b not=? 45 {return none_read}
+    c.at=c.at+1
+    let colon=count =? 3 or count =? 5
+    let hours=_number(@c 2 2)
+    if hours <? 0 or hours >? 23 {return none_read}
+    let minutes:int64=0
+    let seconds:int64=0
+    if count =? 1 and letter not=? 90 {
+        if _byte(c c.at) >=? 48 and _byte(c c.at) <=? 57 {minutes=_number(@c 2 2)}
+    } else {
+        if colon and not _word(@c ":") {return none_read}
+        minutes=_number(@c 2 2)
+        let more=count >=? 4 and not (letter =? 90 and count <=? 3)
+        let next=_byte(c c.at)
+        if more and ((colon and next =? 58) or (not colon and next >=? 48 and next <=? 57)) {
+            if colon {c.at=c.at+1}
+            seconds=_number(@c 2 2)
+        }
+    }
+    if minutes <? 0 or minutes >? 59 or seconds <? 0 or seconds >? 59 {return none_read}
+    let size=hours*3600+minutes*60+seconds
+    if b =? 45 {-size} else {size}
+}
+# (an IANA zone name's bytes: letters, digits and `/ _ + -`)
+_zone_byte=(b:int64):>bool=>_is_letter(b) or (b >=? 48 and b <=? 57) or b =? 47 or b =? 95 or b =? 43 or b =? 45
+# The fields of text read by a pattern, every byte of both used. A `:60` second reads only where
+# `leap` says the value can hold one.
+read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$unsafe {
     let bytes=pattern as array<uint8>
     let c=_Cursor[text 0]
-    let r=Read[0 1 1 0 0 0 0 -1]
+    let r=Read[0 1 1 0 0 0 0 -1 -1 -1000000000 ""]
     let at:int64=0
     loop at <? bytes.length {
         let b=int64(bytes[at])
@@ -209,12 +338,13 @@ read_pattern=(text:string pattern:string):>Read|ParseError=>$unsafe {
             if found =? 0 {return _bad(text pattern "a month's name")}
             r.month=found
         } else if b =? 69 {
-            let found=false
+            let found:int64=-1
             loop i in [0..7) {
                 let name=if count =? 3 {_WEEKDAYS[i][0..3)} else {_WEEKDAYS[i]}
-                if not found and _word(@c name) {found=true}
+                if found <? 0 and _word(@c name) {found=i}
             }
-            if not found {return _bad(text pattern "a weekday's name")}
+            if found <? 0 {return _bad(text pattern "a weekday's name")}
+            r.weekday=found
         } else if b =? 97 {
             if _word(@c "AM") {r.afternoon=0} else if _word(@c "PM") {r.afternoon=1} else {return _bad(text pattern "AM or PM")}
         } else if b =? 83 {
@@ -223,8 +353,15 @@ read_pattern=(text:string pattern:string):>Read|ParseError=>$unsafe {
             let scale=9-count
             loop i in [0..scale) {v=v*10}
             r.nanosecond=v
-        } else if b =? 88 or b =? 86 {
-            return ParseError["a pattern for a value with no zone has no 'XXX' or 'VV'; read those with `zoned`"]
+        } else if _is_offset(b) {
+            let offset=_read_offset(@c b count)
+            if offset =? -1000000000 {return _bad(text pattern "an offset written as `{_slice(pattern at at+count)}`, as {_offset_text(-18000 b count)}")}
+            r.offset=offset
+        } else if b =? 86 {
+            let start=c.at
+            loop _zone_byte(_byte(c c.at)) {c.at=c.at+1}
+            if c.at =? start {return _bad(text pattern "a zone's name")}
+            r.zone=_slice(text start c.at)
         } else {
             let v=_number(@c count 2)
             if v <? 0 {return _bad(text pattern "a number")}
@@ -244,6 +381,10 @@ read_pattern=(text:string pattern:string):>Read|ParseError=>$unsafe {
     if r.afternoon =? 1 {r.hour=r.hour+12}
     if r.month <? 1 or r.month >? 12 {return ParseError["month {r.month} is not 1 to 12"]}
     if r.day <? 1 or r.day >? days_in_month(r.year r.month) {return ParseError["{_year_text(r.year)}-{pad(r.month 2)} has no day {r.day}"]}
-    if r.hour >? 23 or r.minute >? 59 or r.second >? 59 {return ParseError["{pad(r.hour 2)}:{pad(r.minute 2)}:{pad(r.second 2)} is not a time of day"]}
+    if r.hour >? 23 or r.minute >? 59 or r.second >? (if leap {60} else {59}) {return ParseError["{pad(r.hour 2)}:{pad(r.minute 2)}:{pad(r.second 2)} is not a time of day"]}
+    if r.weekday >=? 0 {
+        let actual=((days_from_civil(r.year r.month r.day)+3)%7).to_int64() ?? 0
+        if actual not=? r.weekday {return ParseError["'{text}' names {_WEEKDAYS[r.weekday]}, but {_year_text(r.year)}-{pad(r.month 2)}-{pad(r.day 2)} is a {_WEEKDAYS[actual]}"]}
+    }
     r
 }

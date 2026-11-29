@@ -994,6 +994,42 @@ format=(z:ZonedDateTime p:string):>string|ParseError=>{
     pattern.render(pattern.Parts[true true true year(z) month(z) day(z) weekday(z) hour(z) minute(z) second(z) nanosecond(z) int64(z.offset._seconds) name(z.zone)] p)
 }
 
+# Reading by a pattern: `zoned(text "yyyy-MM-dd HH:mm" zone=paris)`. The zone is the text's `VV`,
+# or `zone=`, or the scope's; an offset the text gives must be one that zone had then.
+_zoned_read_pattern=(p:string):>string?=>pattern.read_error(p true true true)
+zoned_read_one=(text:string p:string zone:Zone|none fold:_FoldPolicy|none gap:_GapPolicy|none scope:string|none running:bool=true):>ZonedDateTime|ParseError|Gap|Ambiguous|UnknownZone|MissingContext|OutsideCoverage|OffGrid|InvalidFields=>{
+    let wrong=_zoned_read_pattern(p)
+    if wrong isnt? none {return ParseError[wrong]}
+    let r=pattern.read_pattern(text p) or_throw
+    let written_zone:Zone|none=none
+    if r.zone not=? "" {written_zone=zone_parse(r.zone) or_throw}
+    let chosen=_zone_for(written_zone zone scope running) or_throw
+    let days=days_from_civil(r.year r.month r.day)
+    let local=(days*86400+int(r.hour)*3600+int(r.minute)*60+int(r.second)).to_int64() ?? 0
+    if r.offset not=? NO_OFFSET {
+        let moment=local-r.offset
+        if offset_at(chosen moment) not=? r.offset {return ParseError["{name(chosen)} was not at {_pair_text(r.offset)} then"]}
+        return _at(moment int(r.nanosecond) chosen r.offset)
+    }
+    _resolve_one(local int(r.nanosecond) chosen fold gap)
+}
+zoned_read_error_one=(text:string p:string zone:Zone|none fold:_FoldPolicy|none gap:_GapPolicy|none scope:string|none):>string?=>{
+    if _use_host {return _HOST_LITERAL}
+    match zoned_read_one(text p zone fold gap scope false) {
+        z:ZonedDateTime=>none
+        e:ParseError=>e.message
+        e:Gap=>e.message
+        e:Ambiguous=>e.message
+        e:UnknownZone=>e.message
+        e:MissingContext=>e.message
+        e:OutsideCoverage=>e.message
+        e:InvalidFields=>e.message
+        <OffGrid>=>"that label falls between nanoseconds under the UTC rate of its time"
+    }
+}
+zoned_read_text_error_one=(text:string p:string fold:_FoldPolicy|none gap:_GapPolicy|none scope:string|none):>string?=>zoned_read_error_one(text p none fold gap scope)
+zoned_read_pattern_only=(p:string):>string?=>_zoned_read_pattern(p) ?? ""
+
 # The scope's zone, for `today` and `strict_today` (who): a name known only when running, if
 # unknown, is said, and then the machine's zone is read instead.
 today_zone=(scope:string|none who:string):>Zone=>match scope_zone(scope) {

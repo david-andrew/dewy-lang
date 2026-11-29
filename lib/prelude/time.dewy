@@ -1,10 +1,10 @@
 # Dewy's prelude: time without an import. Each name loads lib/time only when named.
 import p"@lib/time/core.dewy" as core
-from p"@lib/time/core.dewy" import (instant_error utc_error)
+from p"@lib/time/core.dewy" import (instant_error utc_error instant_read_error instant_read_pattern_only)
 import p"@lib/time/civil.dewy" as civil
 from p"@lib/time/civil.dewy" import (date_error time_of_day_error local_error date_read_error time_read_error local_read_error date_pattern_only time_pattern_only local_pattern_only)
 import p"@lib/time/zones.dewy" as zones
-from p"@lib/time/zones.dewy" import (zone_error zoned_error zoned_text_error zoned_error_one zoned_text_error_one local_zone_error local_zone_error_one policy_gap _FoldPolicy _GapPolicy)
+from p"@lib/time/zones.dewy" import (zone_error zoned_error zoned_text_error zoned_error_one zoned_text_error_one local_zone_error local_zone_error_one policy_gap _FoldPolicy _GapPolicy zoned_read_error_one zoned_read_text_error_one zoned_read_pattern_only)
 
 Instant:type=core.Instant
 Duration:type=core.Duration
@@ -38,6 +38,10 @@ Duration_width_128:type=core.Duration
 # `instant"2026-10-24T12:00:00Z"`: checked while compiling, and then a plain value.
 $check_constant instant_error(text) "not an instant"
 instant=(text:string):>Instant|ParseError|OffGrid|OutsideCoverage|InvalidFields=>core.instant_parse(text)
+# By a pattern whose text gives its offset: `instant(text "dd/MMM/y:HH:mm:ss xx")`.
+$check_constant instant_read_error(text pattern) "not an instant"
+$check_constant instant_read_pattern_only(pattern) "not a pattern"
+instant=(text:string pattern:string):>Instant|ParseError|OffGrid|OutsideCoverage|InvalidFields=>core.instant_read(text pattern)
 $check_constant utc_error(text) "not a UTC label"
 utc=(text:string):>UtcLabel|ParseError|OffGrid|OutsideCoverage|InvalidFields=>core.utc_parse(text)
 
@@ -110,6 +114,15 @@ $warn_if scope is? none "`zoned` has no time zone here, so text that names none 
 zoned=(text:string fold:'all' gap:'skip' scope:string|none=$time.zone):>array<ZonedDateTime>|none|ParseError|Gap|Ambiguous|UnknownZone|MissingContext|OutsideCoverage|OffGrid|InvalidFields=>zones.zoned_parse_all_skip(text none scope)
 $check_constant zoned_error(text zone fold gap scope) "not a zoned time"
 zoned=(text:string zone:Zone|none fold:'all' gap:'skip' scope:string|none=$time.zone):>array<ZonedDateTime>|none|ParseError|Gap|Ambiguous|UnknownZone|MissingContext|OutsideCoverage|OffGrid|InvalidFields=>zones.zoned_parse_all_skip(text zone scope)
+
+# By a pattern: `zoned(text "yyyy-MM-dd HH:mm" zone=z)`, or with the zone's name in the text (`VV`).
+$check_constant zoned_read_text_error_one(text pattern fold gap scope) "not a zoned time"
+$check_constant zoned_read_pattern_only(pattern) "not a pattern"
+$warn_if scope is? none "`zoned` has no time zone here, so text that names none reads in the zone of the machine it runs on: say so with `$time.zone = 'system'`, pass `zone=`, or name one: `$time.zone = 'America/New_York'`"
+zoned=(text:string pattern:string fold:_FoldPolicy|none=$time.fold gap:_GapPolicy|none=$time.gap scope:string|none=$time.zone):>ZonedDateTime|ParseError|Gap|Ambiguous|UnknownZone|MissingContext|OutsideCoverage|OffGrid|InvalidFields=>zones.zoned_read_one(text pattern none fold gap scope)
+$check_constant zoned_read_error_one(text pattern zone fold gap scope) "not a zoned time"
+$check_constant zoned_read_pattern_only(pattern) "not a pattern"
+zoned=(text:string pattern:string zone:Zone|none fold:_FoldPolicy|none=$time.fold gap:_GapPolicy|none=$time.gap scope:string|none=$time.zone):>ZonedDateTime|ParseError|Gap|Ambiguous|UnknownZone|MissingContext|OutsideCoverage|OffGrid|InvalidFields=>zones.zoned_read_one(text pattern zone fold gap scope)
 
 import p"@lib/time/clock.dewy" as clock
 ClockReading:type=clock.ClockReading
