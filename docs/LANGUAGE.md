@@ -1989,6 +1989,9 @@ Adding either to a `Date` or `ZonedDateTime` applies each step in sequence; a mo
 the requested day still gives `InvalidDate`.
 `LocalDateTime` follows the same calendar steps and keeps its time of day; its
 `.add(1month overflow='clamp'|'next')` resolves a missing date explicitly.
+An elapsed time moves a `LocalDateTime` with no zone to meet: `local"2026-10-26T23:00" + 90minute`
+is `2026-10-27T00:30:00`, whole days carrying into the date. A `TimeOfDay` takes none, since a
+sum past midnight would have to guess its day.
 For a zoned month add, `.add(1month overflow='clamp')` takes the last day of the month and
 `overflow='next'` takes the first of the following month, keeping the local time.
 

@@ -2,7 +2,7 @@
 # Gregorian (arithmetic proleptic Gregorian, astronomical years, year zero) is the only calendar
 # so far. It maps no data.
 import p"format.dewy" as pattern
-from p"core.dewy" import (Instant Days Months _Recipe _DatePeriod days_from_civil civil_from_days days_in_month read_fields _Cursor Fields _year_text _fraction_text pad)
+from p"core.dewy" import (Instant Duration Days Months _Recipe _DatePeriod days_from_civil civil_from_days days_in_month read_fields _Cursor Fields _year_text _fraction_text pad ns_count duration_of _grid_error)
 
 # `_days` counts from 1970-01-01, and the calendar is part of the type: bare `Date` is `Date<Gregorian>`.
 Gregorian:type=[]
@@ -198,6 +198,22 @@ __add__=(l:LocalDateTime p:Days|Months|_Recipe|_DatePeriod):>LocalDateTime|Inval
     span:_DatePeriod=>LocalDateTime<Gregorian>[l.date+span l.time]
 }
 add=(l:LocalDateTime p:Months overflow:_Overflow):>LocalDateTime=>LocalDateTime<Gregorian>[add(l.date p overflow) l.time]
+# An elapsed time on a local time: no zone, so no clock change to meet, and whole days carry into
+# the date. `l + 90minute`; a constant off the nanosecond grid is a compile error, as on an instant.
+_shifted=(l:LocalDateTime ns:int):>LocalDateTime=>{
+    let total=int(l.time._ns)+ns
+    let days=total//int(_NS_PER_DAY)
+    let rest=(total-days*int(_NS_PER_DAY)).to_int64() ?? 0
+    LocalDateTime<Gregorian>[_of_days(int(l.date._days)+days) TimeOfDay[rest]]
+}
+__add__=(l:LocalDateTime d:Duration):>LocalDateTime=>_shifted(l ns_count(d))
+__sub__=(l:LocalDateTime d:Duration):>LocalDateTime=>_shifted(l -ns_count(d))
+__add__=(l:LocalDateTime q:int*Time):>LocalDateTime=>_shifted(l ns_count(duration_of(q)))
+__sub__=(l:LocalDateTime q:int*Time):>LocalDateTime=>_shifted(l -ns_count(duration_of(q)))
+$check_constant _grid_error(q) "off the nanosecond grid"
+__add__=(l:LocalDateTime q:rational*Time):>LocalDateTime|OffGrid=>_shifted(l ns_count(duration_of(q) or_throw))
+$check_constant _grid_error(q) "off the nanosecond grid"
+__sub__=(l:LocalDateTime q:rational*Time):>LocalDateTime|OffGrid=>_shifted(l -ns_count(duration_of(q) or_throw))
 
 # ---------------- by a pattern: `d.format("EEEE d MMMM y")`, `date(text "d/M/y")` ----------------
 _date_parts=(d:Date):>pattern.Parts=>{
