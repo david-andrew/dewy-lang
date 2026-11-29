@@ -66,6 +66,8 @@
   - D47 Q4: test clock names (`advance`, `simulate_suspend`, `simulate_wall_step`, `simulate_monotonic_reset`, `wake_order=`).
   - D48 Q7: `T.type_text` and the argparse names (`dispatch`, `Subcommand`, `env=`, `check=`, `Parsed`, `separator=`).
   - D54 Q1: `h in? c` for handle membership; `pool.has` goes.
+  - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
+  - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -2330,6 +2332,60 @@ Make `h in? c` the one spelling of "this handle is still in its container", as i
 - **Unblocks:** removing `has` when Pool moves to the general mechanism. Nothing else waits on it: the implementation uses `in?` either way.
 
 Dogfooded: 13 programs, 59 of 65 marks at 5. The six below 5 are explained: stored handles are tested on use, and cross-container invariants aren't facts. Names tested: three cold readers read every `in?` form correctly, and all three rated `pool.has` less clearly a proof than `in?`. Design, programs and grades: [proposals/handles/round1.md](proposals/handles/round1.md).
+
+### D55. POSIX timestamps: `time.from_posix` and `t.posix`
+
+```dewy
+let t = time.from_posix(1700000000)                    # 2023-11-14T22:13:20Z, folded while compiling
+let sent = time.from_posix(msg.ts unit=1ms)            # a JavaScript millisecond count
+let [s n] = now.nominal.posix                          # whole POSIX seconds and the nanoseconds after
+let ms = t.posix_count(1ms)
+```
+
+A POSIX count is a UTC label count (every day 86400 seconds), not elapsed time, so it converts through the UTC table and never mixes with `Duration`.
+- `time.from_posix(count unit=1s nanos=0)`: `unit` is a constant whole number of nanoseconds; `nanos` (named only) is added on the axis. It fails only before 1961 (no UTC), so it gives a plain `Instant` when the count is proven at or above that (a constant, an unsigned field, a refinement or a guard), else `Instant | OutsideCoverage`.
+- `t.posix` is total, `[seconds:int64 nanos]`: inside a leap second it repeats the previous second, as Linux does; before 1961 it counts the TT civil label, like `in_zone`. `t.posix_count(unit)` gives one floored integer.
+- `t.strict_posix` gives `[seconds nanos] | InLeapSecond | OutsideCoverage | OutOfRange` (prefix per D31 Q6).
+
+These are v5's POSIX codec with names, so only the names are asked.
+
+#### Q1 (c). POSIX names
+
+Use `time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix` and `InLeapSecond`?
+
+- **Rec:** yes. **Reversible:** yes.
+- **Unblocks:** epoch seconds from files, JWTs, databases and protocols, which today need label arithmetic by hand.
+- **Rejected:** `from_unix`/`t.unix` (cold readers took them for unexplained aliases); a `Duration` since the epoch (`a.posix - b.posix` would look like elapsed time and silently differ from `a - b` across a leap second).
+
+Dogfooded (13 programs; 10 at 5 on every axis, the rest inherent: POSIX cannot name a leap second, there is no UTC before 1961, untrusted input must be named). Names tested cold (two rounds, three readers each, every name read correctly). Design, programs and grades: [proposals/time/posix-round1.md](proposals/time/posix-round1.md).
+
+### D56. Allen relations and collision tests on ranges
+
+```dewy
+match intervals.relation(talk slot) {
+    'during' => fits(talk)
+    'overlaps' => printl"{talk} runs into {slot}"
+    r => printl(r)
+}
+if ranges.intersects(booking request) { refuse(request) }      # share a point; [a..b) and [b..c) do not
+if ranges.covers(shift break) { ok(break) }
+if ranges.touches(cur next) { cur = ranges.hull(cur next) }    # merge neighbours with no point missing
+```
+
+v5 §3's relations, by geometry: `intervals.relation(a b)` compares `first` and `last` only, so the inclusion flags never change the word and `[a..b)` meets `[b..c)`.
+- It gives one of the 13 words: `'before' 'meets' 'overlaps' 'starts' 'during' 'finishes' 'equals' 'after' 'met_by' 'overlapped_by' 'started_by' 'contains' 'finished_by'`, as the literal union `intervals.Relation`.
+- An empty operand gives `EmptyOperand`, a plain tag in the union (an `=?` test is just false), and a range proven non-empty drops it. A single point reuses the words: before, starts, during, finishes, after.
+- Collision is not `'overlaps'` (all three cold readers flagged it): it is `ranges.intersects`, and the set questions respect the flags and accept empty ranges: `intersects`, `covers`, `touches` (the merge test) and `hull`.
+
+#### Q1 (c). Relation and range-set names
+
+Use `intervals.relation`, `intervals.Relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `ranges.covers`, `ranges.touches` and `ranges.hull`?
+
+- **Rec:** yes. **Reversible:** yes.
+- **Unblocks:** booking conflicts, schedule checks and merging, which today build an intersection to answer yes or no.
+- **Open detail:** `relation` works over any ordered type, so it could live in `ranges` rather than the instant-only `intervals`; the recommendation keeps `intervals.relation` as cold-tested.
+
+Dogfooded (11 programs, 46 of 55 marks at 5; the rest inherent: 13 relations take 13 words, ranges have no total order, a degenerate result must be named, and two programs wait on `intervals.difference` over non-instants). Names tested cold (two rounds, three readers each; every word read correctly, `touches` at confidence 3). Design, programs and grades: [proposals/time/allen-round1.md](proposals/time/allen-round1.md).
 
 ---
 
