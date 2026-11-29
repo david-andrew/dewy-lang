@@ -2123,6 +2123,9 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     let hull=fact_hull_type(ntype(n) yes y s z)
     if not yes.live {result=fact_bound(s z); hull=fact_terms[z].type}
     if not s.live {result=fact_bound(yes y); hull=fact_terms[y].type}
+    # (a fallback that leaves, `?? return none`, of an optional handle: the result is the
+    # payload itself, with what holds of it, a membership of an `Entity<(in? f)> | none` arm)
+    let payload_only=k =? 'coalesce' and not s.live and yes.live and y not=? 0 and tkind(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))) =? 'opt' and mem_handle_type(telem(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))))
     let no=s
     if mark & FACT_VALUE =? 0 {
         fact_join_into(@yes @no n)
@@ -2132,8 +2135,8 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     }
     # (an owned binding ends here; its hook may write exposed storage)
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
-    let joined=fact_new(@s result FactTerm(type=hull))
-    if mark & FACT_VALUE not=? 0 {fact_join_length(@s joined yes y no z n)}
+    let joined=if payload_only and s.live {y} else {fact_new(@s result FactTerm(type=hull))}
+    if mark & FACT_VALUE not=? 0 and joined not=? y {fact_join_length(@s joined yes y no z n)}
     # (`d.get(k) ?? 0` of a refined payload type: the fallback was converted to that
     # type, so either arm holds its contract, as the payload alone did)
     if refine_active and k =? 'coalesce' {
