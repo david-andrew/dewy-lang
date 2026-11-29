@@ -357,13 +357,19 @@ fact_index_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     idx[0].difference_record.ptr[at1 + 1]=i
     s.differences.push(row)
 }
-fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>{
-    if s.ids.length >=? FACT_CAP and not s.full and ft_active =? 0 {fact_compact(@s)}
-    if s.ids.length >=? FACT_CAP {return 0}
+fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
+    let n:IndexWord=s.ids.length
+    if n >=? FACT_CAP {
+        if not s.full and ft_active =? 0 {
+            fact_compact(@s)
+            n=s.ids.length
+        }
+        if n >=? FACT_CAP {return 0}
+    }
     let v:IndexWord=fact_terms.length
     if v >=? 0x80000000 {return 0}
     if v =? 1 {fact_named_mask=0}
-    if fact_comparison(term.op) {
+    if term.op not=? 'eof' and fact_comparison(term.op) {
         if term.a not=? 0 and term.b not=? 0 {
             let ta=IndexWord(term.a)
             let tb=IndexWord(term.b)
@@ -372,11 +378,23 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>{
             s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (((lo * 2654435761) xor hi) & 63))
         }
     } else {
-        if term.a >? 0 {fact_mark_named(IndexWord(term.a))}
-        if term.b >? 0 {fact_mark_named(IndexWord(term.b))}
+        let ta=IndexWord(term.a)
+        let tb=IndexWord(term.b)
+        if ta >? 0 and ta <? v {
+            let fv=fact_terms.ptr + ta
+            if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (ta & 63)}
+        }
+        if tb >? 0 and tb <? v {
+            let fv=fact_terms.ptr + tb
+            if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
+        }
     }
-    fact_terms.push(term)
-    fact_add_value(@s v b)
+    let t2=term
+    t2.slot=n
+    fact_terms.push(t2)
+    if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
+    s.ids.push(v)
+    s.bounds.push(b)
     v
 }
 fact_reindex=(@s:FactState):>void=>$unsafe {

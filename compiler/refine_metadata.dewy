@@ -34,7 +34,8 @@ representation_type=(t0:int64):>int64=>$unsafe {
 }
 # Reads retain opaque storage brands, while numeric refinements keep their
 # existing value representation. This is metadata only, with the same layout.
-refine_read_type=(t0:int64):>int64=>$unsafe {
+refine_read_type_slow=(t0:int64):>int64=>$unsafe {
+    if t0 <? -999999 {return refine_read_type_slow(0)}
     let t=prune(t0)
     if types.ptr[t].kind =? 'refined' and types.ptr[t].bits =? -2 {return t}
     # (a call's generator whose element contract names the callee's parameters: the caller
@@ -43,6 +44,11 @@ refine_read_type=(t0:int64):>int64=>$unsafe {
     # (and an array's, `bodies = (w:World):>array<Body<(in? w)>>`: facts_loops fact_generator_call)
     if types.ptr[t].kind =? 'array' and ref_nested_formals(t) {return mk_array(representation_type(RefineWord(types.ptr[t].elem)))}
     representation_type(t)
+}
+refine_read_type=(t0:int64):>int64=>$unsafe {
+    let k=types.ptr[t0].kind
+    if k not=? 'var' and k not=? 'refined' and k not=? 'array' and k not=? 'generator' {return t0}
+    refine_read_type_slow(t0)
 }
 # the string set a type is, or 0
 str_set_of=(t0:int64):>int64=>$unsafe {

@@ -299,6 +299,7 @@ NamedFamily:type=[
     ndecls:int64=0
     hidden:int64=0
     nhidden:int64=0
+    decls_arr:array<int64>=[]
 ]
 CheckerCollectInput:type=[
     contexts:ptr<array<FnCtx>>
@@ -356,16 +357,27 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
     if s =? 0 {return}
     let cm=cl_cur_mod()
     let dewy=cm >=? 0 and (cl_in[0].mod_bits[0].ptr[cm] & 2) not=? 0
+    let count=out.length
+    let sp=cg_syms[0].ptr
+    if count =? 0 and sp[s].next =? 0 {
+        let d=CGWord(sp[s].decl)
+        let surface=CGWord(sp[s].surface)
+        if surface =? 0 or (surface =? 1 and dewy) or (surface not=? 1 and not dewy) {
+            out.push(d)
+        } else {
+            cl_in[0].surface_hidden[0].push(d)
+        }
+        return
+    }
     cl_pass=cl_pass + 1
     let i:CGWord=0
-    let count=out.length
     loop i <? count {
         cl_mark(out.ptr[i])
         i=i + 1
     }
     let o=s
     loop o not=? 0 {
-        let sym=cg_syms[0].ptr + o
+        let sym=sp + o
         let d=CGWord(sym[0].decl)
         let surface=CGWord(sym[0].surface)
         let hidden=false
@@ -533,52 +545,18 @@ cl_named_now=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
 # collect_fns (mod < 0) or collect_module(mod), with the Dewy module's own binding
 # shadowing, into an empty `out`: kept by name, module and current module while the
 # name's stamp stands. O(entries for the name) a hit, plus the declarations copied.
-collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
-    if out.length >? 0 or cl_in[0].ide[0] {
-        cl_named_now(name mod @out)
-        return
+collect_named_push_hidden=(start:CGWord nh:CGWord):>void=>$unsafe {
+    if start <? -999999 {collect_named_push_hidden(0 nh); return}
+    let hidden=cl_in[0].named_hidden
+    let j:CGWord=start
+    let stop:CGWord=start + nh
+    loop j <? stop {
+        cl_in[0].surface_hidden[0].push(hidden[0].ptr[j])
+        j=j + 1
     }
-    let cur=cl_cur_mod()
-    let gen=cl_stamp(name)
-    let fams=cl_in[0].named
-    let found:CGWord=-1
-    if name <? cl_in[0].named_first[0].length {
-        let e=cl_in[0].named_first[0].ptr[name]
-        loop e not=? 0 {
-            let f=fams[0].ptr + (e - 1)
-            if f[0].mod =? mod and f[0].cur =? cur {
-                if f[0].gen =? gen {
-                    let nd=CGWord(f[0].ndecls)
-                    if nd >? 0 {
-                        let start_d=CGWord(f[0].decls)
-                        if cap(out) <? nd or ((out.ptr as ptr<int64>) - 3)[0] not=? 1 {
-                            out=[]
-                            out.reserve(nd)
-                        }
-                        __set_len(out nd)
-                        let dst=out.ptr
-                        let src=cl_in[0].named_decls[0].ptr + start_d
-                        loop j in [0..nd) {dst[j]=src[j]}
-                    }
-                    let nh=CGWord(f[0].nhidden)
-                    if nh >? 0 {
-                        let hidden=cl_in[0].named_hidden
-                        let j:CGWord=CGWord(f[0].hidden)
-                        let stop:CGWord=j + nh
-                        loop j <? stop {
-                            cl_in[0].surface_hidden[0].push(hidden[0].ptr[j])
-                            j=j + 1
-                        }
-                    }
-                    return
-                }
-                found=e - 1
-                e=0
-            } else {
-                e=f[0].next
-            }
-        }
-    }
+}
+collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @out:array<int64>):>void=>$unsafe {
+    if name <? -999999 {collect_named_miss(0 mod cur gen found @out); return}
     let mark=cl_in[0].surface_hidden[0].length
     cl_named_now(name mod @out)
     if cl_stamp(name) not=? gen {return}
@@ -599,6 +577,7 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
     }
     let nd=out.length
     let nh=hidden[0].length - hstart
+    let fams=cl_in[0].named
     if found >=? 0 {
         let f=fams[0].ptr + found
         f[0].gen=gen
@@ -606,9 +585,42 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         f[0].ndecls=nd
         f[0].hidden=hstart
         f[0].nhidden=nh
+        f[0].decls_arr=out
         return
     }
     if name >=? cl_in[0].named_first[0].length {cl_in[0].host[0].named_grow(name)}
-    fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh])
+    fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh out])
     cl_in[0].named_first[0].ptr[name]=fams[0].length
+}
+collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
+    if out.length >? 0 or cl_in[0].ide[0] {
+        cl_named_now(name mod @out)
+        return
+    }
+    let cur=cl_cur_mod()
+    let gen=cl_stamp(name)
+    let fams=cl_in[0].named
+    let found:CGWord=-1
+    if name <? cl_in[0].named_first[0].length {
+        let e=cl_in[0].named_first[0].ptr[name]
+        if e not=? 0 {
+            let fp=(((fams as ptr<ptr<uint8>>)[0]) + 24) as ptr<NamedFamily>
+            loop e not=? 0 {
+                let f=fp + (e - 1)
+                if f[0].mod =? mod and f[0].cur =? cur {
+                    if f[0].gen =? gen {
+                        if f[0].ndecls >? 0 {out=f[0].decls_arr}
+                        let nh=CGWord(f[0].nhidden)
+                        if nh >? 0 {collect_named_push_hidden(CGWord(f[0].hidden) nh)}
+                        return
+                    }
+                    found=e - 1
+                    e=0
+                } else {
+                    e=f[0].next
+                }
+            }
+        }
+    }
+    collect_named_miss(name mod cur gen found @out)
 }

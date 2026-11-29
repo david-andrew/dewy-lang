@@ -151,11 +151,21 @@ rtn_other_sym=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord s0:TypeNameWor
     CheckerTypeName[]
 }
 
+rtn_init_names=():>void=>{
+    if rational_name <? -999999 {rtn_noinline_hook()}
+    if jo_type_names.length =? 0 {register_jo_type_names()}
+    if rational_name =? 0 {
+        rational_name=intern("rational")
+        generator_name=intern("generator")
+    }
+}
+
 resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
     let tnd=nodes.ptr + tn
     let taux=tnd[0].aux
     let nm=TypeNameWord(tnd[0].name)
-    let tsval=TypeNameWord(node_sval(tnd[0].op_ext))
+    let toe=tnd[0].op_ext
+    let tsval:TypeNameWord=if (toe >> uint32(8)) =? uint32(0) {0} else {TypeNameWord(node_sval(toe))}
     if taux =? -10 {return CheckerTypeName[0 stored_time_type(tn)]}
     if taux =? -8 {fatal(nodes.ptr[tn].pos "Effect row is not a value type")}
     let s:TypeNameWord=0
@@ -167,16 +177,12 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         if ide_sentinel not=? 0 and nm =? ide_sentinel {ide_complete_types()}
         s=lookup(nm)
         let bound=jo_type_names.length
-        if bound =? 0 {
-            register_jo_type_names()
+        if bound =? 0 or rational_name =? 0 {
+            rtn_init_names()
             bound=jo_type_names.length
         }
         if nm <? bound and jo_type_names.ptr[nm] and s not=? 0 {jo_type_spelling(nm s nodes.ptr[tn].pos)}
         if nm =? ut_safe_name {ut_note_type_name(nm nodes.ptr[tn].pos)}
-        if rational_name =? 0 {
-            rational_name=intern("rational")
-            generator_name=intern("generator")
-        }
         if nm =? rational_name or nm =? secret_name or nm =? generator_name {
             let sp=rtn_special_name(tn nm s)
             if sp.kind >=? 0 {return sp}
@@ -188,7 +194,8 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         if ide_on {ide_sym_ref(tn s)}
         let t=TypeNameWord(syms.ptr[s].ref)
         if nodes.ptr[tn].nlist =? 0 {
-            let tk=types.ptr[tu_prune(t)].kind
+            let tk=types.ptr[t].kind
+            if tk =? 'var' and types.ptr[t].ref not=? 0 {tk=types.ptr[tu_prune(t)].kind}
             if tk =? 'effect' {fatal(nodes.ptr[tn].pos "Effect row is not a value type")}
             if tk not=? 'struct_' {return CheckerTypeName[0 t]}
             return CheckerTypeName[0 nominal_family(t)]
@@ -199,10 +206,14 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         if ide_on {ide_sym_ref(tn s)}
         let d=TypeNameWord(syms.ptr[s].ref)
         let nl=nodes.ptr[tn].nlist
-        if nl =? 0 and node_nlist2(nodes.ptr[d].op_ext) =? 0 {return CheckerTypeName[0 nominal_family(tc_struct_inst_mono(d))]}
-        if bare_generic_ok and nl =? 0 and node_nlist2(nodes.ptr[d].op_ext) >? 0 and nodes.ptr[kid2(d 0)].b =? 0 {
-            let family=generic_family_type(d)
-            if family not=? 0 {return CheckerTypeName[0 family]}
+        if nl =? 0 {
+            let doe=nodes.ptr[d].op_ext
+            let dn2:int32=if (doe >> uint32(8)) =? uint32(0) {0} else {node_nlist2(doe)}
+            if dn2 =? 0 {return CheckerTypeName[0 nominal_family(tc_struct_inst_mono(d))]}
+            if bare_generic_ok and dn2 >? 0 and nodes.ptr[kid2(d 0)].b =? 0 {
+                let family=generic_family_type(d)
+                if family not=? 0 {return CheckerTypeName[0 family]}
+            }
         }
         return CheckerTypeName[2 d]
     }

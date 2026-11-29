@@ -65,11 +65,26 @@ CoerceExpressionWord:type=int64<overflow='wrap'>
 
 coerce=(n:int64 target:int64):>int64=>$unsafe {
     if target =? 0 {return n}
+    let nd=nodes.ptr + n
+    let nt0=CoerceExpressionWord(nd[0].type)
+    if nt0 =? target and (CoerceExpressionWord(nd[0].flags) & NF_LITERAL) =? 0 {
+        let nk0=nd[0].kind
+        if nk0 not=? 'str_lit' and nk0 not=? 'float_lit' {
+            let tk=types.ptr[target].kind
+            if tk not=? 'var' and tk not=? 'refined' and tk not=? 'callable' {return n}
+        }
+    }
+    coerce_mid(n target)
+}
+
+coerce_mid=(n:int64 target:int64):>int64=>$unsafe {
+    if n <? -999999 {return coerce_mid(0 target)}
     # (a settled value already of the type: none of the cases below applies but to literals,
     # refinements and callables)
-    let nt0=CoerceExpressionWord(nodes.ptr[n].type)
-    let fl0=CoerceExpressionWord(nodes.ptr[n].flags)
-    let nk0=nodes.ptr[n].kind
+    let nd=nodes.ptr + n
+    let nt0=CoerceExpressionWord(nd[0].type)
+    let fl0=CoerceExpressionWord(nd[0].flags)
+    let nk0=nd[0].kind
     let is_lit0=(fl0 & NF_LITERAL) not=? 0
     let to:CoerceExpressionWord=if types.ptr[target].kind =? 'var' and types.ptr[target].ref not=? 0 {prune(target)} else {target}
     let tk=types.ptr[to].kind
@@ -83,13 +98,15 @@ coerce=(n:int64 target:int64):>int64=>$unsafe {
         let source_type:CoerceExpressionWord=if nt0 not=? 0 and types.ptr[nt0].kind =? 'var' and types.ptr[nt0].ref not=? 0 {prune(nt0)} else {nt0}
         if source_type not=? 0 and types.ptr[source_type].kind =? 'int_' and tk =? 'int_' {
             if to =? T_MATH_INT {
-                nodes.ptr[n].type=int32<overflow='wrap'>(to)
-                clear_flag(n NF_LITERAL)
+                let nd2=nodes.ptr + n
+                nd2[0].type=int32<overflow='wrap'>(to)
+                nd2[0].flags &= int32<overflow='wrap'>(~NF_LITERAL)
                 return n
             }
             if (source_type not=? T_MATH_INT or not dbg_on) and lit_fits(n to) {
-                nodes.ptr[n].type=int32<overflow='wrap'>(to)
-                clear_flag(n NF_LITERAL)
+                let nd2=nodes.ptr + n
+                nd2[0].type=int32<overflow='wrap'>(to)
+                nd2[0].flags &= int32<overflow='wrap'>(~NF_LITERAL)
                 return n
             }
             if source_type not=? T_MATH_INT {return coerce_int_literal(n to)}

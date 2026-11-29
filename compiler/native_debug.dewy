@@ -140,6 +140,14 @@ x64_frame_table=():>array<uint8>=>$unsafe {
 # the ".dewy_lines" section: "SLN1", the files (u32 count, then u32 length and name each),
 # then u32 count and for each call site in address order: varints of the return address's
 # offset in .text since the previous one, the file and the line
+nd_put_varint_slow=(wp0:ptr<uint8> v0:NWord):>ptr<uint8>=>$unsafe {
+    if wp0 =? (uint64(0) as ptr<uint8>) {return nd_put_varint_slow(wp0 0)}
+    let wp=wp0
+    let v=v0
+    loop v >=? 128 {wp[0]=uint8<overflow='wrap'>((v & 127) | 128); wp+=1; v=v >> 7}
+    wp[0]=uint8<overflow='wrap'>(v)
+    wp + 1
+}
 x64_line_table=():>array<uint8>=>$unsafe {
     let nc=NWord(call_sites.length)
     let calls=call_sites.ptr
@@ -147,19 +155,23 @@ x64_line_table=():>array<uint8>=>$unsafe {
     let nf=NWord(dw_inputs[0].files[0].length)
     let positions=dw_inputs[0].ir_positions[0].ptr
     if nc =? 0 {return []}
-    let out:array<uint8>=[83  76  78  49]
     let fidx:array<int64>=fill(NWord(-1)  nf)
     let file_index=fidx.ptr
     let fnames:array<string>=[]
-    # Every call contributes at most three words. Fill one private buffer and
-    # borrow it for this walk; source filtering only shortens the final prefix.
-    let ents:array<int64>=fill(NWord(0) nc * 3 // 2)
-    let entries=ents.ptr
+    let fname_bytes:NWord=0
     let has_ir_lines=dw_inputs[0].ir_lines not=? (uint64(0) as ptr<array<int64>>)
     if has_ir_lines {dw_inputs[0].host[0].ir_line(0);}
     let ir_lines_p=if has_ir_lines {dw_inputs[0].ir_lines[0].ptr} else {uint64(0) as ptr<int64>}
     let ir_lines_n:NWord=if has_ir_lines {NWord(dw_inputs[0].ir_lines[0].length)} else {0}
-    let ne:NWord=0
+    let bcap:NWord=(nc >> 1) * 6 + 64
+    let body:array<uint8>=[]
+    body.reserve(bcap)
+    __set_len(body bcap)
+    let bp=body.ptr
+    let wp=bp
+    let wlim=bp + (bcap - 32)
+    let last:NWord=0
+    let n_entries:NWord=0
     let k:NWord=0
     loop k <? nc {
         let pos_id=calls[k + 1]
@@ -168,58 +180,62 @@ x64_line_table=():>array<uint8>=>$unsafe {
             k += 2
             continue
         }
-        if file_index[f] <? 0 {
-            file_index[f] = fnames.length
+        let fi=file_index[f]
+        if fi <? 0 {
+            fi = fnames.length
+            file_index[f] = fi
             let path=files[f].path
             let s=nd_rfind(path  47)
             if s >=? 0 {path=__str_slice(path s + 1  (path as array<uint8>).length)}
+            fname_bytes += NWord((path as array<uint8>).length) + 4
             fnames.push(path)
         }
-        entries[ne]=calls[k]
-        entries[ne + 1]=file_index[f]
-        entries[ne + 2]=if not has_ir_lines {dw_inputs[0].host[0].ir_line(pos_id)} else if pos_id >? 0 and pos_id <? ir_lines_n {ir_lines_p[pos_id]} else {0}
-        ne += 3
+        if wp >? wlim {
+            let used:NWord=(wp as NWord) - (bp as NWord)
+            bcap = bcap * 2 + 64
+            body.reserve(bcap)
+            __set_len(body bcap)
+            bp=body.ptr
+            wp=bp + used
+            wlim=bp + (bcap - 32)
+        }
+        let addr=calls[k]
+        let v0:NWord=addr - last
+        last=addr
+        if v0 >=? 0 and v0 <? 128 {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
+        else {wp=nd_put_varint_slow(wp v0)}
+        if fi >=? 0 and fi <? 128 {wp[0]=uint8<overflow='wrap'>(fi); wp+=1}
+        else {wp=nd_put_varint_slow(wp fi)}
+        let v2:NWord=if not has_ir_lines {dw_inputs[0].host[0].ir_line(pos_id)} else if pos_id >? 0 and pos_id <? ir_lines_n {ir_lines_p[pos_id]} else {0}
+        if v2 >=? 0 and v2 <? 128 {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
+        else {wp=nd_put_varint_slow(wp v2)}
+        n_entries += 1
         k += 2
     }
-    put32(@out  fnames.length)
-    loop nm in fnames {
-        put32(@out  NWord((nm as array<uint8>).length))
-        loop ch in (nm as array<uint8>) {out.push(ch)}
+    let body_len:NWord=(wp as NWord) - (bp as NWord)
+    let total_len:NWord=12 + fname_bytes + body_len
+    let out:array<uint8>=[]
+    out.reserve(total_len)
+    __set_len(out total_len)
+    let op=out.ptr
+    let o32=op as ptr<uint32>
+    o32[0]=uint32(0x314E4C53) # SLN1
+    o32[1]=uint32<overflow='wrap'>(fnames.length)
+    let off:NWord=8
+    let fn_p=fnames.ptr
+    let nfn=NWord(fnames.length)
+    loop i in [NWord(0)..nfn) {
+        let nb=fn_p[i] as array<uint8>
+        let nl=NWord(nb.length)
+        let q32=(op + off) as ptr<uint32>
+        q32[0]=uint32<overflow='wrap'>(nl)
+        off += 4
+        if nl >? 0 {mem_copy(op + off nb.ptr nl); off += nl}
     }
-    put32(@out  ne // 3)
-    let base_len:NWord=out.length
-    let max_bytes:NWord=base_len + ne * 10 + 16
-    if cap(out) <? max_bytes {out.reserve(max_bytes)}
-    __set_len(out max_bytes)
-    let wp=out.ptr + base_len
-    let last:NWord=0
-    k=0
-    loop k <? ne {
-        let v0:NWord=entries[k] - last
-        last=entries[k]
-        if v0 >=? 0 and v0 <? 128 {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
-        else {
-            let v=v0
-            loop v >=? 128 {wp[0]=uint8<overflow='wrap'>((v & 127) | 128); wp+=1; v=v >> 7}
-            wp[0]=uint8<overflow='wrap'>(v); wp+=1
-        }
-        let v1:NWord=entries[k + 1]
-        if v1 >=? 0 and v1 <? 128 {wp[0]=uint8<overflow='wrap'>(v1); wp+=1}
-        else {
-            let v=v1
-            loop v >=? 128 {wp[0]=uint8<overflow='wrap'>((v & 127) | 128); wp+=1; v=v >> 7}
-            wp[0]=uint8<overflow='wrap'>(v); wp+=1
-        }
-        let v2:NWord=entries[k + 2]
-        if v2 >=? 0 and v2 <? 128 {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
-        else {
-            let v=v2
-            loop v >=? 128 {wp[0]=uint8<overflow='wrap'>((v & 127) | 128); wp+=1; v=v >> 7}
-            wp[0]=uint8<overflow='wrap'>(v); wp+=1
-        }
-        k += 3
-    }
-    __set_len(out (wp - out.ptr))
+    let e32=(op + off) as ptr<uint32>
+    e32[0]=uint32<overflow='wrap'>(n_entries)
+    off += 4
+    if body_len >? 0 {mem_copy(op + off bp body_len)}
     out
 }
 
@@ -231,8 +247,9 @@ pe_backtrace_info=():>array<uint8>=>$unsafe {
     loop s in elf_syms {
         put32(@out  s[1])
         put32(@out  s[2])
-        put32(@out  NWord((s[0] as array<uint8>).length))
-        loop c in (s[0] as array<uint8>) {out.push(c)}
+        let nb=s[0] as array<uint8>
+        put32(@out  NWord(nb.length))
+        elf_append_bytes(@out  nb)
     }
     elf_append_bytes(@out  x64_line_table())
     out

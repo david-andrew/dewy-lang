@@ -8,15 +8,18 @@ from p"places.jo" import (place_index place_locked place_parents)
 from p"types.jo" import (tkind)
 
 RouteWord:type=int64<overflow='wrap'>
-place_scalar_root=(e:RouteWord):>PlaceIdentity=>$unsafe {
-    if e =? 0 {return PlaceIdentity('local' 0 0)}
-    if nodes.ptr[e].kind =? 'addr' {return place_scalar_root(RouteWord(nodes.ptr[e].a))}
-    if nodes.ptr[e].kind not=? 'ident' {return PlaceIdentity('local' 0 0)}
+place_scalar_root_slow=(e0:RouteWord):>PlaceIdentity=>$unsafe {
+    if e0 <? -999999 {return place_scalar_root_slow(0)}
+    let e=e0
+    loop e not=? 0 and nodes.ptr[e].kind =? 'addr' {e=RouteWord(nodes.ptr[e].a)}
+    if e =? 0 or nodes.ptr[e].kind not=? 'ident' {return PlaceIdentity('local' 0 0)}
+    let aux=nodes.ptr[e].aux
     let l=RouteWord(nodes.ptr[e].sym)
-    if nodes.ptr[e].aux =? int32(2) {return PlaceIdentity('global' 0 l)}
-    if nodes.ptr[e].aux not=? int32(1) {return PlaceIdentity('local' 0 0)}
+    if aux =? int32(2) {return PlaceIdentity('global' 0 l)}
+    if aux not=? int32(1) {return PlaceIdentity('local' 0 0)}
+    let has_locked=place_locked.length >? 0
     let depth=0
-    loop RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and not place_locked.has(l) {
+    loop RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and (not has_locked or not place_locked.has(l)) {
         let a=RouteWord(locals.ptr[l].alias)
         if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return PlaceIdentity('local' 0 0)}
         l=RouteWord(nodes.ptr[a].sym)
@@ -24,6 +27,26 @@ place_scalar_root=(e:RouteWord):>PlaceIdentity=>$unsafe {
         if depth >? 32 {return PlaceIdentity('local' 0 0)}
     }
     PlaceIdentity('local' RouteWord(locals.ptr[l].owner) l)
+}
+place_scalar_root=(e:RouteWord):>PlaceIdentity=>$unsafe {
+    if e =? 0 {return PlaceIdentity('local' 0 0)}
+    let nd=nodes.ptr + e
+    let k=nd[0].kind
+    if k =? 'ident' {
+        let aux=nd[0].aux
+        let l=RouteWord(nd[0].sym)
+        if aux =? int32(1) {
+            let lp=locals.ptr + l
+            if (RouteWord(lp[0].flags) & LF_ALIAS) =? 0 or lp[0].alias =? 0 {
+                return PlaceIdentity('local' RouteWord(lp[0].owner) l)
+            }
+            return place_scalar_root_slow(e)
+        }
+        if aux =? int32(2) {return PlaceIdentity('global' 0 l)}
+        return PlaceIdentity('local' 0 0)
+    }
+    if k =? 'addr' {return place_scalar_root_slow(RouteWord(nd[0].a))}
+    PlaceIdentity('local' 0 0)
 }
 places_reset=():>void=>{
     place_parents=[PlaceIdentity('local' 0 0)]

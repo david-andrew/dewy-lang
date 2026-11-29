@@ -200,6 +200,20 @@ fact_host_finite=(s:FactState v:JoinWord):>bool=>{
     if v =? 0 or fact_type(fact_terms[v].type) =? T_U64 {return false}
     fact_host_value(s v) or fact_host_endpoint(s v false) and fact_host_endpoint(s v true)
 }
+fact_join_into_hull_bounds=(@a:FactState bp:ptr<FactBound> start:JoinWord alen:JoinWord at:JoinWord):>void=>$unsafe {
+    if start <? -999999 {fact_join_into_hull_bounds(@a bp 0 alen at); return}
+    let reason=fact_hull_reason(at)
+    let xp0=a.bounds.ptr + start
+    let yp0=bp + start
+    a.bounds[start]=FactBound(min(xp0[0].lo yp0[0].lo) max(xp0[0].hi yp0[0].hi) (xp0[0].nz or xp0[0].lo >? 0 or xp0[0].hi <? 0) and (yp0[0].nz or yp0[0].lo >? 0 or yp0[0].hi <? 0) reason at xp0[0].wide or yp0[0].wide)
+    let ap=a.bounds.ptr
+    loop i in [start + 1..alen) {
+        let xp=ap + i
+        let yp=bp + i
+        if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
+        ap[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
+    }
+}
 # Consuming join: mutates @a in place when frames match or @b only extends @a
 # (zero FactState/index clones) and clears @b so refcounts drop immediately.
 fact_join_into=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
@@ -325,22 +339,14 @@ fact_join_into=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                     a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
                     a.full=false
                     let bp=b.bounds.ptr
-                    let ap=a.bounds.ptr
-                    if ap not=? bp {
-                        let reason=fact_hull_reason(at)
-                        let unique=false
+                    let ap0=a.bounds.ptr
+                    if ap0 not=? bp {
                         loop i in [0..alen) {
-                            let xp=ap + i
+                            let xp=ap0 + i
                             let yp=bp + i
                             if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-                            let h=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
-                            if not unique {
-                                a.bounds[i]=h
-                                ap=a.bounds.ptr
-                                unique=true
-                            } else {
-                                ap[i]=h
-                            }
+                            fact_join_into_hull_bounds(@a bp i alen at)
+                            break
                         }
                     }
                     b=FactState(live=false)

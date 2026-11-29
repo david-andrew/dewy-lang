@@ -5930,9 +5930,33 @@ bl_eval_call_release_snaps=(snap_mark:BlWord rtp:BlWord rinfo:BlWord has_sret:bo
     }
 }
 
+bl_eval_call_load_flt_args=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWord int_i0:BlWord base_off:XWord):>void=>$unsafe {
+    if sym <? -999999 {bl_eval_call_load_flt_args(0 na lbase npt mm int_i0 base_off); return}
+    let tip=bl_ty_info.ptr
+    let til:BlWord=BlWord(bl_ty_info.length)
+    let int_i:BlWord=int_i0
+    let flt_i:BlWord=0
+    loop i in [0..na) {
+        let disp:XWord=-base_off + XWord(i * 8)
+        let is_mut=(mm & (BlWord(1) << i)) not=? 0
+        let pinfo:BlWord=0
+        if not is_mut {
+            let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[BlWord(lists.ptr[lbase + i])].type)}
+            pinfo=if pt0 >? 0 and pt0 <? til {tip[pt0]} else {bl_tinfo(pt0)}
+        }
+        if not is_mut and (pinfo & 12) =? 8 {
+            if flt_i <? 8 {sse_rm(if bl_ti_size(pinfo) =? 4 {0xF3} else {0xF2}  0x10  XWord(flt_i)  RBP  disp)}
+            flt_i += 1
+        } else {
+            if int_i <? 6 {mov_rm_rbp(XWord(int_arg_regs.ptr[int_i])  disp)}
+            int_i += 1
+        }
+    }
+}
+
 bl_eval_call=(e:BlWord):>void=>$unsafe {
     if bl_bail {return}
-    if bl_sp_mode and once_slots.length >? 0 and once_slots.has(e) {bl_bail=true; return}
+    if bl_sp_mode and not bl_no_call_hooks and once_slots.length >? 0 and once_slots.has(e) {bl_bail=true; return}
     let aux=nodes.ptr[e].aux
     if aux not=? 0 {
         if aux =? 2 {bl_eval_call_struct(e  prune(ntype(e))); return}
@@ -5944,7 +5968,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     # Direct call (aux == 0)
     let sym:BlWord=BlWord(nodes.ptr[e].sym)
     if bl_sp_mode {
-        if ownership_prints.length >? 0 and ownership_prints.has(e) {bl_bail=true; return}
+        if not bl_no_call_hooks and ownership_prints.length >? 0 and ownership_prints.has(e) {bl_bail=true; return}
         if sym <=? 0 or ((sym =? runtime_memeq or sym =? runtime_streq) and not pos_in_lib(nodes.ptr[e].pos)) or fns.ptr[sym].cabi or fns.ptr[sym].has_env or fns.ptr[sym].parallel_api {bl_bail=true; return}
         bl_scan_calls += 1
         bl_scan_fn_calls += 1
@@ -5975,7 +5999,12 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
     let na:BlWord=BlWord(nodes.ptr[e].nlist)
     let lbase:BlWord=BlWord(nodes.ptr[e].list)
-    let mm=inst_mutmask(sym)
+    let sd:BlWord=BlWord(fns.ptr[sym].decl)
+    let mm:BlWord=0
+    if sd not=? 0 and nodes.ptr[sd].kind =? 'fn_' {
+        let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
+        mm=if sdi >? 0 and decl_infos.ptr[sdi].sig.done {BlWord(decl_infos.ptr[sdi].sig.mutmask)} else {inst_mutmask(sym)}
+    }
     if mm not=? 0 {bl_eval_call_mut_check(e  sym  na  lbase  mm)}
     let base_off:XWord=if na >? 0 {bl_tmp_alloc(XWord(na * 8))} else {0}
     let snap_mark=bl_snap_idx.length
@@ -5986,6 +6015,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         bl_eval_call_ordered_args(e  sym  na  mm  base_off)
         if bl_bail {return}
     } else {
+        let check_copy=copies_on and copy_inputs.length >? 0
         loop i in [0..na) {
             let arg=BlWord(lists.ptr[lbase + i])
             let disp:XWord=-base_off + XWord(i * 8)
@@ -6005,7 +6035,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
                     has_flt=true
                     if bl_sp_mode {bl_scan_has_float=true}
                 }
-                if copies_on and copy_consumes(sym  i) {
+                if check_copy and copy_consumes(sym  i) {
                     bl_eval_owned(arg)
                     if bl_bail {return}
                     bl_last_owned=false
@@ -6060,25 +6090,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             mov_rm_rbp(XWord(reg_p[i])  -base_off + XWord(i * 8))
         }
     } else {
-        let tip=bl_ty_info.ptr
-        let til:BlWord=BlWord(bl_ty_info.length)
-        let flt_i:BlWord=0
-        loop i in [0..na) {
-            let disp:XWord=-base_off + XWord(i * 8)
-            let is_mut=(mm & (BlWord(1) << i)) not=? 0
-            let pinfo:BlWord=0
-            if not is_mut {
-                let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[BlWord(lists.ptr[lbase + i])].type)}
-                pinfo=if pt0 >? 0 and pt0 <? til {tip[pt0]} else {bl_tinfo(pt0)}
-            }
-            if not is_mut and (pinfo & 12) =? 8 {
-                if flt_i <? 8 {sse_rm(if bl_ti_size(pinfo) =? 4 {0xF3} else {0xF2}  0x10  XWord(flt_i)  RBP  disp)}
-                flt_i += 1
-            } else {
-                if int_i <? 6 {mov_rm_rbp(XWord(int_arg_regs.ptr[int_i])  disp)}
-                int_i += 1
-            }
-        }
+        bl_eval_call_load_flt_args(sym  na  lbase  npt  mm  int_i  base_off)
     }
     let target_lf:BlWord=-1
     if bl_cur_has_cb {target_lf=callback_calls.get(callback_key(bl_cur_lf  e)) ?? (-1)}
@@ -6420,7 +6432,7 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
             let runtime_output=decl not=? 0 and source_file =? "{lib_dir}/core/rt.jo" and name_of(BlWord(nodes.ptr[decl].name)) =? "__write_fd"
             if not runtime_output and source_file not=? "{lib_dir}/std/tasks.jo" and source_file not=? "{lib_dir}/std/fork_join.jo" {
                 let number=nodes.ptr[arg0].ival
-                interruptible=number in? [0 1 2 7 16 17 19 20 35 42 43 44 45 46 47 61 74 75 202 288]
+                interruptible=(number >=? 0 and number <=? 2) or number =? 7 or number =? 16 or number =? 17 or number =? 19 or number =? 20 or number =? 35 or (number >=? 42 and number <=? 47) or number =? 61 or number =? 74 or number =? 75 or number =? 202 or number =? 288
             }
         }
         if interruptible {

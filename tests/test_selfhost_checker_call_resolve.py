@@ -148,6 +148,11 @@ cr_signature = (d: int) -> FnSig:
     events.push("signature:{d}")
     decl_infos[decl_info(d)].sig.done = true
     decl_infos[decl_info(d)].sig
+cr_signature_ensure = (d: int) -> int:
+    events.push("signature:{d}")
+    di = decl_info(d)
+    decl_infos[di].sig.done = true
+    di
 cr_check = (a: int, pt: int) -> int:
     events.push("check:{a}:{pt}"); nodes[a].type = i32(T_INT); T_INT
 cr_finish = (a: int, pt: int, mutable: bool): events.push("finish:{a}:{pt}:{mutable}:{place_method}")
@@ -219,8 +224,8 @@ save_call_order=(n:int64 xs:array<int64> fin:array<int64>):>void=>cr_order(n xs 
         'jo': "use 'services.jo'\nctx_dependent = (a: int) -> bool: cr_context(a)\ncheck_mutable_arguments = (xs: int[], mask: int, pos: int): cr_mutable(xs, mask, pos)\nsave_call_order = (n: int, xs: int[], fin: int[]): cr_order(n, xs, fin)\n",
     },
     'checker_signature': {
-        'dewy': 'from p"checker_state.dewy" import FnSig\nfrom p"services.jo" import cr_signature\nfn_sig=(d:int64):>FnSig=>cr_signature(d)\n',
-        'jo': "use 'checker_state.dewy'\nuse 'services.jo'\nfn_sig = (d: int) -> FnSig: cr_signature(d)\n",
+        'dewy': 'from p"checker_state.dewy" import FnSig\nfrom p"services.jo" import (cr_signature cr_signature_ensure)\nfn_sig=(d:int64):>FnSig=>cr_signature(d)\nfn_sig_ensure=(d:int64):>int64=>cr_signature_ensure(d)\n',
+        'jo': "use 'checker_state.dewy'\nuse 'services.jo'\nfn_sig = (d: int) -> FnSig: cr_signature(d)\nfn_sig_ensure = (d: int) -> int: cr_signature_ensure(d)\n",
     },
 }
 

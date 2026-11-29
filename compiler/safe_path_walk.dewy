@@ -264,10 +264,15 @@ ut_comp_text=(s:string):>bool=>{
 # the variable a name stands for: through captures and narrowings
 ut_root=(l0:PathWalkWord):>int64=>$unsafe {
     let l=l0
+    let lp=locals.ptr
     loop n in [0..64) {
-        let fl=PathWalkWord(locals.ptr[l].flags)
-        if fl & LF_CAPTURE not=? 0 and locals.ptr[l].outer not=? 0 {l=PathWalkWord(locals.ptr[l].outer)} else if narrowed_var(l) not=? 0 {l=narrowed_var(l)}
-        else {break}
+        let fl=PathWalkWord(lp[l].flags)
+        if (fl & (LF_CAPTURE | LF_ALIAS)) =? 0 {return l}
+        if fl & LF_CAPTURE not=? 0 and lp[l].outer not=? 0 {l=PathWalkWord(lp[l].outer)}
+        else {
+            let nv=narrowed_var(l)
+            if nv not=? 0 {l=nv} else {return l}
+        }
     }
     l
 }
@@ -543,7 +548,7 @@ ut_val=(n:PathWalkWord):>int64=>{
 # a local's fact, as the current function sees it
 ut_add_local=(l:PathWalkWord whole:bool field:PathWalkWord):>void=>$unsafe {
     let own=PathWalkWord(locals.ptr[l].owner)
-    let s=ut_slot(l)
+    let s:PathWalkWord=if l >? 0 and l <? ut_lmap.length and ut_lmap.ptr[l] not=? int32(0) {PathWalkWord(ut_lmap.ptr[l])} else {ut_slot_slow(l)}
     if own =? ut_cur {
         ut_lr.ptr[s]=ut_serial
     } else {

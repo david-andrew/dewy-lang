@@ -135,48 +135,31 @@ const PE_CONT:array<uint8 length=128>=[
 ]
 
 parse_binary=(minprec:ExprWord):>int64=>$unsafe {
-    let t0=ExprWord(ti)
-    let tp=p_toks + t0
+    let tp=p_toks + ExprWord(ti)
     if ExprWord(PE_CONT[int64(((tp + 1) as ptr<uint32>)[0]) & 127]) <=? minprec {
         let k0=tp[0].kind
-        if k0 =? 'ident' {
-            let iv=tp[0].ival
-            if p_id_underscore not=? 0 and iv not=? p_id_underscore and (iv not=? id_end or p_index.length =? 0) and iv not=? p_id_async and iv not=? p_id_await {
-                let np=ast_nodes_p
-                if np not=? (uint64(0) as ptr<array<Node>>) {
-                    let sh=(np as ptr<ptr<int64>>)[0]
-                    if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
-                        let idx=ExprWord(sh[1])
-                        if idx <? ExprWord(sh[2]) {
-                            ti=t0 + 1
-                            sh[1]=int64(idx + 1)
-                            let dst=((sh + 3) as ptr<Node>) + idx
-                            mem_set(dst as ptr<uint8> 0 size_of<Node>)
-                            dst[0].kind='ident'
-                            dst[0].pos=tp[0].pos
-                            dst[0].name=int32<overflow='wrap'>(iv)
-                            return int64(idx)
-                        }
-                    }
-                }
-            }
-        } else if k0 =? 'int_lit' {
+        let is_id=k0 =? 'ident'
+        let iv=tp[0].ival
+        if (is_id and p_id_underscore not=? 0 and iv not=? p_id_underscore and (iv not=? id_end or p_index.length =? 0) and iv not=? p_id_async and iv not=? p_id_await) or k0 =? 'int_lit' {
             let np=ast_nodes_p
             if np not=? (uint64(0) as ptr<array<Node>>) {
                 let sh=(np as ptr<ptr<int64>>)[0]
                 if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
                     let idx=ExprWord(sh[1])
                     if idx <? ExprWord(sh[2]) {
-                        ti=t0 + 1
+                        ti=ExprWord(ti) + 1
                         sh[1]=int64(idx + 1)
                         let dst=((sh + 3) as ptr<Node>) + idx
                         mem_set(dst as ptr<uint8> 0 size_of<Node>)
-                        dst[0].kind='int_lit'
                         dst[0].pos=tp[0].pos
-                        let iv=tp[0].ival
-                        dst[0].ival=iv
-                        let fl:ExprWord=if iv <? 0 {ExprWord(NF_LITERAL) | ExprWord(NF_U64)} else {ExprWord(NF_LITERAL)}
-                        dst[0].flags=int32<overflow='wrap'>(fl)
+                        if is_id {
+                            dst[0].kind='ident'
+                            dst[0].name=int32<overflow='wrap'>(iv)
+                        } else {
+                            dst[0].kind='int_lit'
+                            dst[0].ival=iv
+                            dst[0].flags=int32<overflow='wrap'>(if iv <? 0 {ExprWord(NF_LITERAL) | ExprWord(NF_U64)} else {ExprWord(NF_LITERAL)})
+                        }
                         return int64(idx)
                     }
                 }

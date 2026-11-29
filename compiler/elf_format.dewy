@@ -7,17 +7,62 @@ ElfWord:type=int64<overflow='wrap'>
 
 # Static ELF64 executable writer (Linux on x86-64 and arm64).
 const ELF_BASE=0x400000
-put16=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
+put16_slow=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
+    if b.length <? 0 {put16_slow(@b 0); return}
     b.push(uint8((v & 255) & 0xff))
     b.push(uint8(((v >> 8) & 255) & 0xff))
 }
+put16=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
+    let p=b.ptr
+    if p not=? (uint64(0) as ptr<uint8>) {
+        let h=(p as ptr<int64>) - 3
+        let n=h[1]
+        if h[0] =? 1 and n + 2 <=? h[2] {
+            let q=(p + n) as ptr<uint16>
+            q[0]=uint16<overflow='wrap'>(v)
+            h[1]=n + 2
+            return
+        }
+    }
+    put16_slow(@b v)
+}
+put32_slow=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
+    if b.length <? 0 {put32_slow(@b 0); return}
+    put16_slow(@b v)
+    put16_slow(@b v >> 16)
+}
 put32=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
-    put16(@b  v)
-    put16(@b  v >> 16)
+    let p=b.ptr
+    if p not=? (uint64(0) as ptr<uint8>) {
+        let h=(p as ptr<int64>) - 3
+        let n=h[1]
+        if h[0] =? 1 and n + 4 <=? h[2] {
+            let q=(p + n) as ptr<uint32>
+            q[0]=uint32<overflow='wrap'>(v)
+            h[1]=n + 4
+            return
+        }
+    }
+    put32_slow(@b v)
+}
+put64_slow=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
+    if b.length <? 0 {put64_slow(@b 0); return}
+    put32_slow(@b v)
+    put32_slow(@b v >> 32)
 }
 put64=(@b:array<uint8> v:ElfWord):>void=>$unsafe {
-    put32(@b  v)
-    put32(@b  v >> 32)
+    let p=b.ptr
+    if p not=? (uint64(0) as ptr<uint8>) {
+        let h=(p as ptr<int64>) - 3
+        let n=h[1]
+        if h[0] =? 1 and n + 8 <=? h[2] {
+            let q=(p + n) as ptr<uint64>
+            q[0]=uint64<overflow='wrap'>(v)
+            h[1]=n + 8
+            return
+        }
+    }
+    put64_slow(@b v)
 }
 
 # the machine (x86-64; arm64: 183) and the page size segments are aligned to (arm64: 64 KB,
@@ -47,8 +92,26 @@ elf_image=(text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord
     let text_off=ElfWord(xe_pair1[0])
     let ro_off=ElfWord(xe_pair1[1])
     let data_off=ElfWord(xe_pair1[2])
+    let nsyms=ElfWord(elf_syms.length)
+    let str_len:ElfWord=1
+    let extra_len:ElfWord=0
+    let shstr_est:ElfWord=33
+    if nsyms >? 0 {
+        let syms_p=elf_syms.ptr
+        loop i in [ElfWord(0)..nsyms) {
+            str_len += ElfWord((syms_p[i][0] as array<uint8>).length) + 1
+        }
+        let ex_p=elf_extra.ptr
+        let nex=ElfWord(elf_extra.length)
+        loop i in [ElfWord(0)..nex) {
+            extra_len += ElfWord(ex_p[i][1].length)
+            shstr_est += ElfWord((ex_p[i][0] as array<uint8>).length) + 1
+        }
+    }
+    let sym_len:ElfWord=if nsyms >? 0 {(nsyms + 1) * 24} else {0}
+    let total_est:ElfWord=ro_off + ElfWord(ro.length) + (if nsyms >? 0 {sym_len + str_len + extra_len + shstr_est + (5 + ElfWord(elf_extra.length)) * 64 + 32} else {0})
     let out:array<uint8>=[]
-    out.reserve(ro_off + ElfWord(ro.length))
+    out.reserve(total_est)
     # ELF header
     loop c in [uint8(0x7f) 69 76 70 2 1 1 0] {out.push(uint8((c) & 0xff))}
     loop i in [0..8) {out.push(0)}
@@ -99,22 +162,41 @@ elf_image=(text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord
     elf_append_bytes(@out  text)
     out.resize(ro_off)
     elf_append_bytes(@out  ro)
-    if ElfWord(elf_syms.length) >? 0 {
+    if nsyms >? 0 {
         # .symtab / .strtab / .shstrtab for debuggers
         loop ElfWord(out.length) % 8 not=? 0 {out.push(0)}
-        let strtab:array<uint8>=[0]
+        let strtab:array<uint8>=[]
+        strtab.reserve(str_len)
+        __set_len(strtab str_len)
+        let strp=strtab.ptr
+        strp[0]=uint8(0)
+        let str_off:ElfWord=1
         let symtab:array<uint8>=[]
-        loop i in [0..24) {symtab.push(0)}
-        loop sym in elf_syms {
-            let name_off=ElfWord(strtab.length)
-            loop c in (sym[0] as array<uint8>) {strtab.push(c)}
-            strtab.push(0)
-            put32(@symtab  name_off)
-            symtab.push(0x12) # STB_GLOBAL | STT_FUNC
-            symtab.push(0)
-            put16(@symtab  1) # section .text
-            put64(@symtab  ELF_BASE + text_off + sym[1])
-            put64(@symtab  sym[2])
+        symtab.reserve(sym_len)
+        __set_len(symtab sym_len)
+        let symp=symtab.ptr
+        mem_set(symp 0 24)
+        let syms_p=elf_syms.ptr
+        let text_base=ELF_BASE + text_off
+        let q=symp + 24
+        loop i in [ElfWord(0)..nsyms) {
+            let nb=syms_p[i][0] as array<uint8>
+            let nl=ElfWord(nb.length)
+            let name_off=str_off
+            if nl >? 0 {mem_copy(strp + str_off nb.ptr nl)}
+            str_off += nl
+            strp[str_off]=uint8(0)
+            str_off += 1
+            let q32=q as ptr<uint32>
+            q32[0]=uint32<overflow='wrap'>(name_off)
+            q[4]=uint8(0x12) # STB_GLOBAL | STT_FUNC
+            q[5]=uint8(0)
+            let q16=(q + 6) as ptr<uint16>
+            q16[0]=uint16(1) # section .text
+            let q64=(q + 8) as ptr<uint64>
+            q64[0]=uint64<overflow='wrap'>(text_base + syms_p[i][1])
+            q64[1]=uint64<overflow='wrap'>(syms_p[i][2])
+            q += 24
         }
         let symtab_off=ElfWord(out.length)
         elf_append_bytes(@out  symtab)
@@ -132,12 +214,16 @@ elf_image=(text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord
             shstr="{shstr}{x[0]}\0"
         }
         let shstr_off=ElfWord(out.length)
-        loop c in (shstr as array<uint8>) {out.push(c)}
+        elf_append_bytes(@out  shstr as array<uint8>)
         loop ElfWord(out.length) % 8 not=? 0 {out.push(0)}
         let sh=ElfWord(out.length)
-        loop k in [0..8) {out[shoff_pos + k] = uint8(((sh >> (8 * k)) & 255) & 0xff)}
+        let shp=(out.ptr + shoff_pos) as ptr<uint64>
+        shp[0]=uint64<overflow='wrap'>(sh)
         # null section
-        loop i in [0..64) {out.push(0)}
+        let cur_n=ElfWord(out.length)
+        if cap(out) <? cur_n + 64 {out.reserve(cur_n + 64)}
+        mem_set(out.ptr + cur_n 0 64)
+        __set_len(out cur_n + 64)
         # .text
         sec(@out  1  1  6  ELF_BASE + text_off  text_off  ElfWord(text.length)  0  0  16  0)
         # .symtab

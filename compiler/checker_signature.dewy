@@ -49,9 +49,10 @@ cs_written_refinement=(n:CSWord):>bool=>$unsafe {
     }
     false
 }
-fn_sig=(decl:CSWord):>FnSig=>$unsafe {
-    let di=cs_decl_info(decl)
-    if cs_input[0].declarations[0].ptr[di].sig.done {return cs_input[0].declarations[0].ptr[di].sig}
+fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
+    if decl <? -999999 {return fn_sig_slow(0 di0)}
+    let di=if di0 =? 0 {cs_decl_info(decl)} else {di0}
+    if cs_input[0].declarations[0].ptr[di].sig.done {return di}
     signature_resume(decl)
     let sig=FnSig[done=true]
     sig.nexplicit = node_nlist2(cs_input[0].nodes[0].ptr[decl].op_ext)
@@ -90,5 +91,15 @@ fn_sig=(decl:CSWord):>FnSig=>$unsafe {
     cs_input[0].binders[0].formals = old_formals
     cs_input[0].binders[0].self = old_self
     cs_input[0].declarations[0][di].sig = sig
-    sig
+    di
+}
+fn_sig_ensure=(decl:CSWord):>CSWord=>$unsafe {
+    let di=CSWord(cs_input[0].nodes[0].ptr[decl].sym)
+    if di not=? 0 and cs_input[0].declarations[0].ptr[di].sig.done {return di}
+    fn_sig_slow(decl di)
+}
+fn_sig=(decl:CSWord):>FnSig=>$unsafe {
+    let di=CSWord(cs_input[0].nodes[0].ptr[decl].sym)
+    if di =? 0 or not cs_input[0].declarations[0].ptr[di].sig.done {di=fn_sig_slow(decl di)}
+    cs_input[0].declarations[0].ptr[di].sig
 }

@@ -51,12 +51,12 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     let name=name_of(ClassWord(nodes.ptr[d].name))
     # Exact builtin declarations: these return shape/data snapshots or their
     # lengths, without element hooks or shape assertions.
-    if file =? "/std/nd.jo" and name in? ["__nd_length" "ndim" "size" "flatten"] and fns.ptr[g].params.length =? 1 {
+    if file =? "/std/nd.jo" and fns.ptr[g].params.length =? 1 and (name =? "__nd_length" or name =? "ndim" or name =? "size" or name =? "flatten") {
         let t=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
         if is_nd(t) and effect_share(nd_elem(t)) {return EffectClass.reads}
     }
     if file =? "/core/fmt.jo" or file =? "/math_int.jo" {
-        if name in? ["__fmt" "__dewy_fmt" "__fmt_elem" "__dewy_fmt_elem" "__fmt_u64" "__fmt_hex" "__fmt_float" "__fmt_fixed"] {
+        if name =? "__fmt" or name =? "__dewy_fmt" or name =? "__fmt_elem" or name =? "__dewy_fmt_elem" or name =? "__fmt_u64" or name =? "__fmt_hex" or name =? "__fmt_float" or name =? "__fmt_fixed" {
             # (an interpolation's writer, `"{name}{row}"`: it appends a leaf to
             # its own buffer, so a helper that formats keeps its caller's roots)
             if not effect_library_formatter(g) {return EffectClass.unclassified}
@@ -84,20 +84,20 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         return EffectClass.unclassified
     }
     if file =? "/core/rt.jo" {
-        if name in? ["__str_eq" "__str_cmp" "__mem_eq" "__str_hash" "__str_khash" "__hash_bytes"] {return EffectClass.reads}
+        if name =? "__str_eq" or name =? "__str_cmp" or name =? "__mem_eq" or name =? "__str_hash" or name =? "__str_khash" or name =? "__hash_bytes" {return EffectClass.reads}
         # (not __str_append or __buf_finish: they write through a raw pointer)
-        if name in? ["__str_concat" "__str_from_bytes" "__str_new" "__buf_append_str" "__buf_append_raw" "__buf_byte" "__buf_reserve"] {return EffectClass.allocates}
+        if name =? "__str_concat" or name =? "__str_from_bytes" or name =? "__str_new" or name =? "__buf_append_str" or name =? "__buf_append_raw" or name =? "__buf_byte" or name =? "__buf_reserve" {return EffectClass.allocates}
         return EffectClass.unclassified
     }
     if file =? "/core/str.jo" {
-        if name in? ["find" "rfind" "find_byte" "contains" "starts_with" "ends_with" "count" "hash" "__has_byte" "__has_char" "__memchr"] {return EffectClass.reads}
-        if name in? ["trim" "trim_start" "trim_end" "split" "words" "lines" "join" "replace" "upper" "lower" "__str_from" "__buf_finish_val" "__case_text" "to_int" "to_float"] {return EffectClass.allocates}
+        if name =? "find" or name =? "rfind" or name =? "find_byte" or name =? "contains" or name =? "starts_with" or name =? "ends_with" or name =? "count" or name =? "hash" or name =? "__has_byte" or name =? "__has_char" or name =? "__memchr" {return EffectClass.reads}
+        if name =? "trim" or name =? "trim_start" or name =? "trim_end" or name =? "split" or name =? "words" or name =? "lines" or name =? "join" or name =? "replace" or name =? "upper" or name =? "lower" or name =? "__str_from" or name =? "__buf_finish_val" or name =? "__case_text" or name =? "to_int" or name =? "to_float" {return EffectClass.allocates}
         return EffectClass.unclassified
     }
     if file =? "/math_runtime.jo" {
         if name =? "__mi_parse_word" {return EffectClass.reads}
         # (`to_int` on text: it writes only its result, so a helper that parses keeps its caller's roots)
-        if name in? ["__mi_parse" "__mi_parse_limited" "__mi_parse_slow"] {
+        if name =? "__mi_parse" or name =? "__mi_parse_limited" or name =? "__mi_parse_slow" {
             effect_class_text[g] = true;
             return EffectClass.allocates
         }
@@ -118,7 +118,7 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         if name =? "is_empty" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {return EffectClass.reads}
         # (a character class collects the text's graphemes and reads the
         # embedded Unicode table)
-        if name in? ["is_alpha" "is_digit" "is_space" "is_alnum"] and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {return EffectClass.allocates}
+        if fns.ptr[g].params.length =? 1 and (name =? "is_alpha" or name =? "is_digit" or name =? "is_space" or name =? "is_alnum") and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {return EffectClass.allocates}
         if name =? "remove_prefix" or name =? "remove_suffix" {return EffectClass.allocates}
         if name =? "__dewy_byte_slice" {return EffectClass.allocates_panics}
     # (a dictionary lookup by a word or text key hashes and compares the key
@@ -127,7 +127,7 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
     }
     # (its size and fresh arrays of word, text or share entries: it writes only its result, so a
     # helper with a dictionary of its own keeps its caller's roots)
-    if file =? "/core/map.jo" and name in? ["len" "is_empty" "keys" "values" "__map_entries"] and fns.ptr[g].params.length =? 1 {
+    if file =? "/core/map.jo" and fns.ptr[g].params.length =? 1 and (name =? "len" or name =? "is_empty" or name =? "keys" or name =? "values" or name =? "__map_entries") {
         let m=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
         if is_map_type(m) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 0)) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {
             if name =? "len" or name =? "is_empty" {return EffectClass.reads}
@@ -142,7 +142,7 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
             return EffectClass.allocates
         }
     }
-    if file =? "/core/map.jo" and name in? ["get" "contains" "has" "[]"] and fns.ptr[g].params.length =? 2 {
+    if file =? "/core/map.jo" and fns.ptr[g].params.length =? 2 and (name =? "get" or name =? "contains" or name =? "has" or name =? "[]") {
         let m=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
         let k=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[1]].type))
         if is_map_type(m) and (effect_scalar(k) or k =? T_STR) and effect_share(struct_targ(ClassWord(types.ptr[m].st) 1)) {

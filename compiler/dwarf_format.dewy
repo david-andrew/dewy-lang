@@ -146,18 +146,37 @@ DwLineState:type=[
     file:DWord
     last_pos_id:DWord
 ]
+dw_put_uleb_slow=(wp0:ptr<uint8> v0:DWord):>ptr<uint8>=>$unsafe {
+    if wp0 =? (uint64(0) as ptr<uint8>) {return dw_put_uleb_slow(wp0 0)}
+    let wp=wp0
+    let v=v0
+    loop true {
+        let b:DWord=v & 127
+        v = v >> 7
+        if v not=? 0 {wp[0]=uint8<overflow='wrap'>(b | 128); wp += 1}
+        else {wp[0]=uint8<overflow='wrap'>(b); return wp + 1}
+    }
+    wp
+}
+dw_put_sleb_slow=(wp0:ptr<uint8> d0:DWord):>ptr<uint8>=>$unsafe {
+    if wp0 =? (uint64(0) as ptr<uint8>) {return dw_put_sleb_slow(wp0 0)}
+    let wp=wp0
+    let d=d0
+    loop true {
+        let b:DWord=d & 127
+        d = d >> 7
+        if (d =? 0 and (b & 64) =? 0) or (d =? -1 and (b & 64) not=? 0) {wp[0]=uint8<overflow='wrap'>(b); return wp + 1}
+        wp[0]=uint8<overflow='wrap'>(b | 128); wp += 1
+    }
+    wp
+}
 dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let rp=st.rp
     let rend=st.rend
     let wp=st.wp
-    let wlim=st.wlim
-    if wp >? wlim {return}
-    let rows=st.rows
+    if wp >? st.wlim {return}
     let positions=st.positions
-    let sources_count=st.sources_count
-    let file_index=st.file_index
     let ir_lines_p=st.ir_lines_p
-    let ir_lines_n=st.ir_lines_n
     let addr=st.addr
     let line=st.line
     let file=st.file
@@ -174,52 +193,49 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         if pos_id not=? 0 {
             let pval:DWord=DWord(positions[pos_id]) >> 40
             if pval not=? last_raw_f {
-                f=if DUWord(pval) <? DUWord(sources_count) {DWord(file_index[pval])} else {0}
+                f=if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
                 if f =? 0 {
                     rp += 2
                     continue
                 }
             }
-            l=if DUWord(pos_id) <? DUWord(ir_lines_n) {DWord(ir_lines_p[pos_id])} else {0}
+            l=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(ir_lines_p[pos_id])} else {0}
             last_pos_id=pos_id
+            last_raw_f=pval
             if f =? file {
-                last_raw_f=pval
-                if l =? line and rp >? rows {
+                if l =? line and rp >? st.rows {
                     rp += 2
                     continue
                 }
-            } else {
-                last_raw_f=pval
+                let d:DWord=l - line
+                let rk:DWord=DWord(rp[0])
+                let v:DWord=rk - addr
+                if d not=? 0 and d >=? -64 and d <? 64 and v >? 0 and v <? 128 {
+                    let w32=wp as ptr<uint32>
+                    w32[0]=uint32<overflow='wrap'>(3 | ((d & 127) << 8) | (2 << 16) | (v << 24))
+                    wp[4]=1
+                    wp += 5
+                    line=l
+                    addr=rk
+                    rp += 2
+                    if wp >? st.wlim {break}
+                    continue
+                }
             }
         } else {
             last_pos_id=-1
         }
         if f not=? file {
             wp[0]=4; wp += 1
-            let v:DWord=f
-            if v <? 128 {wp[0]=uint8<overflow='wrap'>(v); wp += 1}
-            else {
-                loop true {
-                    let b:DWord=v & 127
-                    v = v >> 7
-                    if v not=? 0 {wp[0]=uint8<overflow='wrap'>(b | 128); wp += 1}
-                    else {wp[0]=uint8<overflow='wrap'>(b); wp += 1; break}
-                }
-            }
+            if f <? 128 {wp[0]=uint8<overflow='wrap'>(f); wp += 1}
+            else {wp=dw_put_uleb_slow(wp f)}
             file=f
         }
         if l not=? line {
             wp[0]=3; wp += 1
             let d:DWord=l - line
             if d >=? -64 and d <? 64 {wp[0]=uint8<overflow='wrap'>(d & 127); wp += 1}
-            else {
-                loop true {
-                    let b:DWord=d & 127
-                    d = d >> 7
-                    if (d =? 0 and (b & 64) =? 0) or (d =? -1 and (b & 64) not=? 0) {wp[0]=uint8<overflow='wrap'>(b); wp += 1; break}
-                    wp[0]=uint8<overflow='wrap'>(b | 128); wp += 1
-                }
-            }
+            else {wp=dw_put_sleb_slow(wp d)}
             line=l
         }
         let rk:DWord=DWord(rp[0])
@@ -227,19 +243,12 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
             wp[0]=2; wp += 1
             let v:DWord=rk - addr
             if v <? 128 {wp[0]=uint8<overflow='wrap'>(v); wp += 1}
-            else {
-                loop true {
-                    let b:DWord=v & 127
-                    v = v >> 7
-                    if v not=? 0 {wp[0]=uint8<overflow='wrap'>(b | 128); wp += 1}
-                    else {wp[0]=uint8<overflow='wrap'>(b); wp += 1; break}
-                }
-            }
+            else {wp=dw_put_uleb_slow(wp v)}
             addr=rk
         }
         wp[0]=1; wp += 1
         rp += 2
-        if wp >? wlim {break}
+        if wp >? st.wlim {break}
     }
     st.rp=rp
     st.wp=wp
@@ -381,6 +390,7 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
     let fnames:array<string>=[]
     let k:DWord=0
     let prev_pid:DWord=0
+    let last_f:DWord=-1
     loop k <? rows_count {
         let pid=rows[k + 1]
         if pid =? prev_pid {
@@ -393,9 +403,12 @@ dw_line_section=(text_addr:DWord text_len:DWord dir:string):>array<uint8>=>$unsa
             continue
         }
         let f=dw_pos_file(positions[pid])
-        if f >=? 0 and f <? sources_count and file_index[f] =? 0 {
-            fnames.push(dw_abs(dir  sources[f].path))
-            file_index[f] = DWord(fnames.length)
+        if f not=? last_f {
+            last_f=f
+            if f >=? 0 and f <? sources_count and file_index[f] =? 0 {
+                fnames.push(dw_abs(dir  sources[f].path))
+                file_index[f] = DWord(fnames.length)
+            }
         }
         k += 2
     }

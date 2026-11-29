@@ -1224,7 +1224,7 @@ rd_dc_atom_mistake=(@reader_ctx:ParserContext token:DewyLexeme):>int64=>$unsafe 
     # (`(from:int64)`, `let loop = 1`: a keyword where a name was meant)
     if (((((symbol =? 'colon') or (symbol =? 'assign')) and (reader_ctx.at >=? 2)) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].symbol not=? 'none')) and (not reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)].newline)) {
         let word:string=dn_token_text(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].symbol)
-        let named:bool=((symbol =? 'assign') or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].stop =? token.start) and (not (word in? ["else" "loop" "if" "match"]))))
+        let named:bool=((symbol =? 'assign') or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].stop =? token.start) and word not=? "else" and word not=? "loop" and word not=? "if" and word not=? "match"))
         if (((named and ((word as array<uint8>).length >? 0)) and ((word as array<uint8>)[0] >=? b'a')) and ((word as array<uint8>)[0] <=? b'z')) {
             return reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 2)].start "`{word}` is a keyword, so it cannot name a variable, parameter or field: choose another name")
         }
@@ -3519,22 +3519,24 @@ rd_dc_duplicate_parameter=(@reader_ctx:ParserContext @reader_nodes:array<Node> n
 # An effect atom where a type is (`Action<no mutates<Disk>>`, `twice<no_effects>(...)`): no_effects,
 # allocates, blocks, panics, `reads<...>`, `mutates<...>`, or one of these after `no` (dw_type's row).
 rd_dc_effect_atom_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
-    let token:DewyLexeme=reader_ctx.tokens[at]
-    if (token.symbol not=? 'none') {
+    let toks_p=reader_ctx.tokens.ptr
+    if toks_p[at].symbol not=? 'none' {
         return false
     }
-    let word:int64=rd_dc_word(@reader_ctx int64<overflow='wrap'>(token.name))
+    let id=int64<overflow='wrap'>(toks_p[at].name)
+    let word:int64=rd_dc_word(@reader_ctx id)
     if ((((word =? DC_NO_EFFECTS) or (word =? DC_ALLOCATES)) or (word =? DC_BLOCKS)) or (word =? DC_PANICS)) {
         return true
     }
     if ((word =? DC_READS) or (word =? DC_MUTATES)) {
-        return ((reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol =? 'langle') and (not reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].space))
+        let a1=int64<overflow='wrap'>(at) + 1
+        return ((toks_p[a1].symbol =? 'langle') and (not toks_p[a1].space))
     }
-    if (int64<overflow='wrap'>(token.name) not=? reader_ctx.reader.dn_no_id) {
+    if (id not=? reader_ctx.reader.dn_no_id) {
         return false
     }
-    let next:DewyLexeme=reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)]
-    let following:int64=(if ((next.kind =? 'identifier') and (next.symbol =? 'none')) rd_dc_word(@reader_ctx int64<overflow='wrap'>(next.name)) else int64(0))
+    let a1=int64<overflow='wrap'>(at) + 1
+    let following:int64=(if ((toks_p[a1].kind =? 'identifier') and (toks_p[a1].symbol =? 'none')) rd_dc_word(@reader_ctx int64<overflow='wrap'>(toks_p[a1].name)) else int64(0))
     (((((following =? DC_READS) or (following =? DC_MUTATES)) or (following =? DC_ALLOCATES)) or (following =? DC_BLOCKS)) or (following =? DC_PANICS))
 }
 
@@ -3918,6 +3920,24 @@ rd_mk_ident=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
         return idx
     }
     let n=node_mk(@reader_nodes 'ident' pos)
+    reader_nodes.ptr[n].name=rn
+    n
+}
+
+rd_mk_tname=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
+    let sp=reader_nodes.ptr
+    let sh=(sp as ptr<int64>) - 3
+    let idx=int64<overflow='wrap'>(sh[1])
+    if sh[0] =? 1 and idx <? int64<overflow='wrap'>(sh[2]) {
+        sh[1]=idx + 1
+        let dst=sp + idx
+        mem_set(dst as ptr<uint8> 0 size_of<Node>)
+        dst[0].kind='tname'
+        dst[0].pos=pos
+        dst[0].name=rn
+        return idx
+    }
+    let n=node_mk(@reader_nodes 'tname' pos)
     reader_nodes.ptr[n].name=rn
     n
 }
@@ -7070,7 +7090,8 @@ rd_dc_int_leaf=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
 }
 
 rd_dc_integer_name=(@reader_ctx:ParserContext id:int64):>bool=>$unsafe {
-    (rd_name_of(@reader_ctx id) in? ["int8" "int16" "int32" "int64" "uint8" "uint16" "uint32" "uint64"])
+    let nm=rd_name_of(@reader_ctx id)
+    nm =? "int64" or nm =? "int32" or nm =? "int16" or nm =? "int8" or nm =? "uint8" or nm =? "uint64" or nm =? "uint32" or nm =? "uint16"
 }
 
 # The operands of an intersection after its declaration's `=`: names, and one row list whose
@@ -9833,7 +9854,8 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
             deferred = reader_ctx.stores.host[0].dewy_deferred_here(file parent_name)
         }
         else {
-            deferred = (rd_name_of(@reader_ctx parent_name) not in? ["error" "exception" "any"])
+            let pnm=rd_name_of(@reader_ctx parent_name)
+            deferred = pnm not=? "error" and pnm not=? "exception" and pnm not=? "any"
         }
     }
     else if (parent not=? 0) {
@@ -9854,7 +9876,8 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
             members[reader_ctx.stores.host[0].dewy_inherited_key()] = struct_
         }
         loop name in names {
-            if (rd_name_of(@reader_ctx name) in? ["printl" "print" "int" "bigint" "__dewy_print" "__dewy_int"]) {
+            let mnm=rd_name_of(@reader_ctx name)
+            if mnm =? "printl" or mnm =? "print" or mnm =? "int" or mnm =? "bigint" or mnm =? "__dewy_print" or mnm =? "__dewy_int" {
                 return false
             }
             members[name] = receiver
@@ -11533,7 +11556,8 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                 }
                 if word =? 0 and setting not=? DC_OVERFLOW and args.length =? 0 and reader_nodes[n].kind =? 'tname' {
                     let option=rd_dn_payload(@reader_ctx reader_ctx.tokens[int64<overflow='wrap'>(reader_ctx.at)-2])
-                    if option =? "tick" and rd_name_of(@reader_ctx int64(reader_nodes[n].name)) in? ["Duration" "Instant"] {
+                    let tnm=rd_name_of(@reader_ctx int64(reader_nodes[n].name))
+                    if option =? "tick" and (tnm =? "Duration" or tnm =? "Instant") {
                         if reader_nodes[n].a not=? 0 {return rd_dc_hint(@reader_ctx pos "a stored time type takes one tick")}
                         let start=reader_ctx.at
                         reader_ctx.reader.dn_angles += 1
@@ -11542,7 +11566,8 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                         if tick =? 0 {return 0}
                         # Keep the existing integer-option lookup for a library's
                         # own Duration_tick_2. Stored time ticks have units.
-                        if reader_ctx.at =? start+1 and reader_nodes[n].ival =? 0 and rd_dc_closes(@reader_ctx) and reader_ctx.tokens[start].kind in? ['source_integer' 'integer'] {
+                        let sk=reader_ctx.tokens[start].kind
+                        if reader_ctx.at =? start+1 and reader_nodes[n].ival =? 0 and rd_dc_closes(@reader_ctx) and (sk =? 'source_integer' or sk =? 'integer') {
                             let base=rd_name_of(@reader_ctx int64(reader_nodes[n].name))
                             let chosen=rd_dn_payload(@reader_ctx reader_ctx.tokens[start])
                             reader_nodes[n].name=int32(reader_ctx.stores.host[0].intern("{base}_tick_{chosen}"))
@@ -11561,7 +11586,7 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                     let chosen:string=rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at])
                     let base:string=rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_nodes[n].name))
                     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-                    if option =? "width" and (reader_nodes[n].aux =? -10 or (base in? ["Duration" "Instant"] and rd_dc_named_next(@reader_ctx) and rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at]) =? "tick")) {
+                    if option =? "width" and (reader_nodes[n].aux =? -10 or ((base =? "Duration" or base =? "Instant") and rd_dc_named_next(@reader_ctx) and rd_dn_payload(@reader_ctx reader_ctx.tokens[reader_ctx.at]) =? "tick")) {
                         if reader_nodes[n].ival not=? 0 or (chosen not=? "64" and chosen not=? "128") {return rd_dc_hint(@reader_ctx pos "a stored time type takes one width, 64 or 128")}
                         reader_nodes[n].ival=if chosen =? "64" {64} else {128}
                         if not rd_dc_closes(@reader_ctx) and not rd_dc_named_next(@reader_ctx) {return rd_dc_hint(@reader_ctx pos "a stored time type takes tick= and width=")}
@@ -11993,56 +12018,71 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
     n
 }
 
-rd_dc_type_named=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
-    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
-    if (((token.kind not=? 'identifier') or ((token.symbol not=? 'none') and (token.symbol not=? 'kw_test'))) or (token.name =? 0)) {
-        return 0
-    }
-    let id:int64=int64<overflow='wrap'>(token.name)
-    # (`heart.<Tick>`: the type a wait gave, selected without a member, decisions.md batch 7)
-    if ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'dot') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'langle')) and (not reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].space) {
-        let selector:int64=node_mk(@reader_nodes 'tname' rd_mkpos(reader_ctx.file token.start))
-        reader_nodes[selector].op_ext=node_with_sval(reader_nodes[selector].op_ext (int32<overflow='wrap'>(reader_ctx.stores.host[0].intern(rd_dn_payload(@reader_ctx token)))))
-        reader_nodes[selector].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("<>"))
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 2)
-        return rd_dc_type_arguments(@reader_ctx @reader_nodes selector 0)
-    }
-    # `net.NetError`: a module's type (dw_type's `.`)
-    if (((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'dot') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 2)].symbol =? 'none')) {
-        return rd_dc_module_type(@reader_ctx @reader_nodes token)
+rd_dc_type_named_word=(@reader_ctx:ParserContext @reader_nodes:array<Node> at0:int64 id:int64 tstart:int64 word:int64):>int64=>$unsafe {
+    let toks_p=reader_ctx.tokens.ptr
+    let at1=int64<overflow='wrap'>(at0) + 1
+    let sym1=toks_p[at1].symbol
+    if sym1 =? 'dot' {
+        let at2=int64<overflow='wrap'>(at0) + 2
+        # (`heart.<Tick>`: the type a wait gave, selected without a member, decisions.md batch 7)
+        if toks_p[at2].symbol =? 'langle' and not toks_p[at2].space {
+            let selector:int64=node_mk(@reader_nodes 'tname' rd_mkpos(reader_ctx.file tstart))
+            reader_nodes[selector].op_ext=node_with_sval(reader_nodes[selector].op_ext (int32<overflow='wrap'>(reader_ctx.stores.host[0].intern(rd_dn_payload(@reader_ctx toks_p[at0])))))
+            reader_nodes[selector].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("<>"))
+            reader_ctx.at = at2
+            return rd_dc_type_arguments(@reader_ctx @reader_nodes selector 0)
+        }
+        # `net.NetError`: a module's type (dw_type's `.`)
+        if toks_p[at2].kind =? 'identifier' and toks_p[at2].symbol =? 'none' {
+            return rd_dc_module_type(@reader_ctx @reader_nodes toks_p[at0])
+        }
     }
     let spelled:int64=rd_dc_type_spelled(@reader_ctx id)
-    if (spelled <? 0) {
-        return rd_dc_unspelled(@reader_ctx token)
+    if spelled <? 0 {
+        return rd_dc_unspelled(@reader_ctx toks_p[at0])
     }
-    let word:int64=rd_dc_word(@reader_ctx id)
-    if (word =? DC_ADDR) {
+    if word =? DC_ADDR {
         reader_ctx.stores.host[0].g_refine_active_set(true)
     }
+    let space1=toks_p[at1].space
     # Parameter refinements use the existing annotation parser. Keeping the
     # declaration direct lets its body remain lazy instead of expanding it.
     # (an overflow policy alone, `uint32<overflow='wrap'>`, is no refinement)
-    if (((((reader_ctx.reader.dc_parameter_type and (word =? 0)) and (not reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].space)) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'langle')) and (not rd_dc_policy_only(@reader_ctx))) and rd_dc_integer_name(@reader_ctx id)) {
+    if reader_ctx.reader.dc_parameter_type and word =? 0 and not space1 and sym1 =? 'langle' and not rd_dc_policy_only(@reader_ctx) and rd_dc_integer_name(@reader_ctx id) {
         return rd_dc_refined_parameter(@reader_ctx @reader_nodes)
     }
-    reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-    let n:int64=node_mk(@reader_nodes 'tname' rd_mkpos(reader_ctx.file token.start))
-    reader_nodes[n].name = int32<overflow='wrap'>(spelled)
-    if reader_ctx.tokens[reader_ctx.at].space {
+    reader_ctx.at = at1
+    let n:int64=rd_mk_tname(@reader_nodes rd_mkpos(reader_ctx.file tstart) int32<overflow='wrap'>(spelled))
+    if space1 {
         return n
     }
-    if (reader_ctx.tokens[reader_ctx.at].symbol =? 'langle') {
+    if sym1 =? 'langle' {
         n = rd_dc_type_arguments(@reader_ctx @reader_nodes n word)
         # (`array<int64><0 <? length>`: a condition on the array type, dw_type's refined application)
-        if ((((n not=? 0) and (word =? DC_ARRAY)) and (rd_dn_peek(@reader_ctx) =? 'langle')) and (not reader_ctx.tokens[reader_ctx.at].space)) {
+        let atn=reader_ctx.at
+        let toks2=reader_ctx.tokens.ptr
+        if n not=? 0 and word =? DC_ARRAY and toks2[atn].symbol =? 'langle' and not toks2[atn].space {
             n = rd_dc_type_arguments(@reader_ctx @reader_nodes n 0)
         }
         return n
     }
-    if rd_dc_double_angle(@reader_ctx) {
+    if sym1 =? 'shl' and rd_dc_double_angle(@reader_ctx) {
         return rd_dc_type_arguments(@reader_ctx @reader_nodes n word true)
     }
     n
+}
+
+rd_dc_type_named=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
+    let toks_p=reader_ctx.tokens.ptr
+    let at0=reader_ctx.at
+    let tkind=toks_p[at0].kind
+    let tsym=toks_p[at0].symbol
+    let id=int64<overflow='wrap'>(toks_p[at0].name)
+    if tkind not=? 'identifier' or (tsym not=? 'none' and tsym not=? 'kw_test') or id =? 0 {
+        return 0
+    }
+    let word:int64=rd_dc_word(@reader_ctx id)
+    rd_dc_type_named_word(@reader_ctx @reader_nodes at0 id toks_p[at0].start word)
 }
 
 # `<T U>(` at `<`: a function's type parameters (dw_type_params), through the `(` opening its
@@ -12111,31 +12151,44 @@ rd_dc_type_power=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 po
 # A named type with optional type arguments, a grouped type `(A | B)`, a record type
 # `[x:T y:U]` or `[T U]`, or a function type `(T:>R)`; then `?` suffixes.
 rd_dc_type_primary=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
-    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    let toks_p=reader_ctx.tokens.ptr
+    let at0=reader_ctx.at
+    let tkind=toks_p[at0].kind
+    let tsym=toks_p[at0].symbol
+    let tstart=toks_p[at0].start
     let n:int64=0
-    if ((token.kind =? 'identifier') and rd_dc_effect_atom_at(@reader_ctx reader_ctx.at)) {
-        return rd_dc_effect_type(@reader_ctx @reader_nodes token)
+    if tkind =? 'identifier' {
+        let id=int64<overflow='wrap'>(toks_p[at0].name)
+        if tsym =? 'none' {
+            if id not=? 0 {
+                let word=rd_dc_word(@reader_ctx id)
+                if ((word >=? DC_NO_EFFECTS and word <=? DC_PANICS) or id =? reader_ctx.reader.dn_no_id) and rd_dc_effect_atom_at(@reader_ctx at0) {
+                    return rd_dc_effect_type(@reader_ctx @reader_nodes toks_p[at0])
+                }
+                n = rd_dc_type_named_word(@reader_ctx @reader_nodes at0 id tstart word)
+            }
+        }
+        else if tsym =? 'kw_test' and id not=? 0 {
+            n = rd_dc_type_named_word(@reader_ctx @reader_nodes at0 id tstart rd_dc_word(@reader_ctx id))
+        }
     }
-    if (token.kind =? 'identifier') {
-        n = rd_dc_type_named(@reader_ctx @reader_nodes)
+    else if (tsym =? 'lparen') and rd_dc_wait_qualified(@reader_ctx) {
+        n = rd_dc_wait_type(@reader_ctx @reader_nodes toks_p[at0])
     }
-    else if (token.symbol =? 'lparen') and rd_dc_wait_qualified(@reader_ctx) {
-        n = rd_dc_wait_type(@reader_ctx @reader_nodes token)
-    }
-    else if (((token.symbol =? 'lparen') and (reader_ctx.reader.dc_type_args >? 0)) and (reader_ctx.tokens[(int64<overflow='wrap'>(rd_dc_closing(@reader_ctx reader_ctx.at)) + 1)].symbol =? 'returns')) {
+    else if (((tsym =? 'lparen') and (reader_ctx.reader.dc_type_args >? 0)) and (toks_p[(int64<overflow='wrap'>(rd_dc_closing(@reader_ctx at0)) + 1)].symbol =? 'returns')) {
         # `array<():>int64>`: a type argument may be a function type without its own angle brackets
         n = rd_dc_function_type(@reader_ctx @reader_nodes false)
     }
-    else if (token.symbol =? 'lparen') {
+    else if (tsym =? 'lparen') {
         # (dw_type of its one element or a function type; a joined closer cannot end a type in it)
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+        reader_ctx.at = (int64<overflow='wrap'>(at0) + 1)
         let saved:int64=reader_ctx.reader.dc_type_args
         reader_ctx.reader.dc_type_args = 0
         let saved_literal:bool=reader_ctx.reader.dc_literal_seen
         reader_ctx.reader.dc_literal_seen = false
         n = rd_dc_type_inside(@reader_ctx @reader_nodes false)
         if ((n not=? 0) and (not rd_dn_accept(@reader_ctx 'rparen'))) {
-            n = rd_dc_type_group(@reader_ctx @reader_nodes n rd_mkpos(reader_ctx.file token.start))
+            n = rd_dc_type_group(@reader_ctx @reader_nodes n rd_mkpos(reader_ctx.file tstart))
         }
         reader_ctx.reader.dc_type_args = saved
         let literal:bool=(reader_ctx.reader.dc_literal_seen and ((n =? 0) or (reader_nodes[n].kind not=? 'tfn')))
@@ -12148,17 +12201,17 @@ rd_dc_type_primary=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=
         }
         reader_ctx.reader.dc_grouped = n
     }
-    else if (token.symbol =? 'lbrack') {
+    else if (tsym =? 'lbrack') {
         # (inside, a joined closer ends no type argument)
         let saved:int64=reader_ctx.reader.dc_type_args
         reader_ctx.reader.dc_type_args = 0
         n = rd_dc_record_type(@reader_ctx @reader_nodes)
         reader_ctx.reader.dc_type_args = saved
     }
-    else if (token.symbol =? 'langle') {
+    else if (tsym =? 'langle') {
         # `<int64 | string>`, `<'fast' | 1>`, `<(x:int64):>int64>`: `()` with the inside
         # constrained to be types, so that type (dw_type's `<>`)
-        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+        reader_ctx.at = (int64<overflow='wrap'>(at0) + 1)
         let saved:int64=reader_ctx.reader.dc_type_args
         reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(saved) + 1)
         n = rd_dc_type_inside(@reader_ctx @reader_nodes true)
@@ -12176,24 +12229,29 @@ rd_dc_type_primary=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=
     if (n =? 0) {
         return 0
     }
-    loop rd_dn_accept(@reader_ctx 'question') {
-        let optional:int64=node_mk(@reader_nodes 'topt' rd_mkpos(reader_ctx.file token.start))
-        reader_nodes[optional].a = int32<overflow='wrap'>(n)
+    let toks2=reader_ctx.tokens.ptr
+    let atn=reader_ctx.at
+    loop toks2[atn].symbol =? 'question' {
+        atn = int64<overflow='wrap'>(atn) + 1
+        reader_ctx.at = atn
+        let optional:int64=node_mk(@reader_nodes 'topt' rd_mkpos(reader_ctx.file tstart))
+        reader_nodes.ptr[optional].a = int32<overflow='wrap'>(n)
         n = optional
     }
     # (`x as float32 (y)`: a spaced group is the next operand's; among type arguments, a spaced
     # `<` opens the next, `dict<string <(x:int64):>int64>>`)
-    let next:DewyToken=reader_ctx.tokens[reader_ctx.at].symbol
+    let next:DewyToken=toks2[atn].symbol
     # (in a sequence pattern a spaced `<` opens the next part, `(a:int64 <string>)`)
-    if (((next =? 'dot') or ((next =? 'langle') and (((reader_ctx.reader.dc_type_args =? 0) and (not (reader_ctx.reader.dc_sequence_part and reader_ctx.tokens[reader_ctx.at].space))) or (not reader_ctx.tokens[reader_ctx.at].space)))) or (((next =? 'lbrack') or (next =? 'lparen')) and (not reader_ctx.tokens[reader_ctx.at].space))) {
+    if (((next =? 'dot') or ((next =? 'langle') and (((reader_ctx.reader.dc_type_args =? 0) and (not (reader_ctx.reader.dc_sequence_part and toks2[atn].space))) or (not toks2[atn].space)))) or (((next =? 'lbrack') or (next =? 'lparen')) and (not toks2[atn].space))) {
         return 0
     }
     n
 }
 
 rd_dc_type_spelled=(@reader_ctx:ParserContext id:int64):>int64=>$unsafe {
-    if ((id <? reader_ctx.reader.dc_type_spelling.length) and (reader_ctx.reader.dc_type_spelling[id] not=? 0)) {
-        return int64<overflow='wrap'>(reader_ctx.reader.dc_type_spelling[id])
+    if id <? reader_ctx.reader.dc_type_spelling.length {
+        let v=int64<overflow='wrap'>(reader_ctx.reader.dc_type_spelling.ptr[id])
+        if v not=? 0 {return v}
     }
     rd_dc_type_spelling_of(@reader_ctx id)
 }
@@ -12204,7 +12262,8 @@ rd_dc_type_spelling_of=(@reader_ctx:ParserContext id:int64):>int64=>$unsafe {
     }
     let name:string=rd_name_of(@reader_ctx id)
     let spelled:int64=(-1)
-    if (not (name in? ["type" "uint" "no_effects" "allocates" "blocks" "panics" "reads" "mutates" "no"])) {
+    let bad=name =? "type" or name =? "uint" or name =? "no_effects" or name =? "allocates" or name =? "blocks" or name =? "panics" or name =? "reads" or name =? "mutates" or name =? "no"
+    if not bad {
         let mapped:string=rd_dw_type_name(@reader_ctx name)
         spelled = (if (mapped =? name) id else reader_ctx.stores.host[0].intern(mapped))
     }

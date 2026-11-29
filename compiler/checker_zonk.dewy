@@ -296,7 +296,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                 n=XZWord(st[sp])
                 continue
             }
-            if k =? 'for_' or k =? 'while_' {
+            if collect and (k =? 'for_' or k =? 'while_') {
                 if sp + 1 >? cap {
                     cap=(sp + 1) * 2
                     xz_stack.resize(cap)
@@ -362,8 +362,20 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                 }
             }
             if node[0].c not=? 0 {
-                st[sp]=int64(node[0].c)
-                sp=sp + 1
+                let cc=XZWord(node[0].c)
+                let cn=nodes_p + cc
+                let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
+                let skip_c=false
+                if (ckf & uint8(17)) not=? uint8(0) {
+                    let ct=XZWord(cn[0].type)
+                    if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                        skip_c=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                    }
+                }
+                if not skip_c {
+                    st[sp]=int64(cc)
+                    sp=sp + 1
+                }
             }
         }
         if Proofs =? 1 and k =? 'for_' and node[0].b not=? 0 {

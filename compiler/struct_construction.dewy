@@ -153,26 +153,52 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
     let si=StructConstructionWord(types.ptr[prune(t)].st)
     check_struct_fields(si)
     let nf=StructConstructionWord(structs.ptr[si].nfields)
-    let pnames:array<int64>=[]
-    let hasdef:array<bool>=[]
-    loop i in [0..nf) {
-        pnames.push(StructConstructionWord(fields.ptr[StructConstructionWord(structs.ptr[si].fields) + i].name))
-        hasdef.push(true)
-    }
-    let mapped:array<int64>=[]
-    let err=map_args(pnames hasdef args @mapped)
-    if (err as array<uint8>).length >? 0 {fatal(nodes.ptr[n].pos "in {name_of(StructConstructionWord(nodes.ptr[decl].name))}(...): {err}")}
-    if not fills_zero and files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy {
-        # (a Dewy object is built from what is given and its defaults, never from invented zeros)
-        loop i in [0..nf) {
-            let fi=StructConstructionWord(structs.ptr[si].fields) + i
-            # (an optional field defaults to none)
-            if mapped[i] =? 0 and StructConstructionWord(fields.ptr[fi].defval) =? 0 and tkind(StructConstructionWord(fields.ptr[fi].type)) not=? 'opt' {
-                fatal(nodes.ptr[n].pos "{dt(t)} needs its field '{name_of(StructConstructionWord(fields.ptr[fi].name))}', which has no default")
-            }
+    let nargs=StructConstructionWord(args.length)
+    let positional=nargs <=? nf
+    if positional {
+        let ap=args.ptr
+        let np0=nodes.ptr
+        loop i in [StructConstructionWord(0)..nargs) {
+            if np0[ap[i]].kind =? 'namedarg' {positional=false; break}
         }
     }
-    missing_field_check(n decl si args mapped)
+    let mapped:array<int64>=[]
+    let all_given=false
+    if positional and nargs =? nf {
+        mapped=args
+        all_given=true
+    } else if positional {
+        mapped=fill(0 nf)
+        let mp=mapped.ptr
+        let ap=args.ptr
+        loop i in [StructConstructionWord(0)..nargs) {mp[i]=ap[i]}
+    } else {
+        let pnames:array<int64>=[]
+        let hasdef:array<bool>=[]
+        pnames.reserve(nf)
+        hasdef.reserve(nf)
+        let fbase=StructConstructionWord(structs.ptr[si].fields)
+        loop i in [0..nf) {
+            pnames.push(StructConstructionWord(fields.ptr[fbase + i].name))
+            hasdef.push(true)
+        }
+        let err=map_args(pnames hasdef args @mapped)
+        if (err as array<uint8>).length >? 0 {fatal(nodes.ptr[n].pos "in {name_of(StructConstructionWord(nodes.ptr[decl].name))}(...): {err}")}
+    }
+    let decl_dewy=files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
+    if not all_given {
+        if not fills_zero and decl_dewy {
+            # (a Dewy object is built from what is given and its defaults, never from invented zeros)
+            loop i in [0..nf) {
+                let fi=StructConstructionWord(structs.ptr[si].fields) + i
+                # (an optional field defaults to none)
+                if mapped.ptr[i] =? 0 and StructConstructionWord(fields.ptr[fi].defval) =? 0 and tkind(StructConstructionWord(fields.ptr[fi].type)) not=? 'opt' {
+                    fatal(nodes.ptr[n].pos "{dt(t)} needs its field '{name_of(StructConstructionWord(fields.ptr[fi].name))}', which has no default")
+                }
+            }
+        }
+        if nargs >? 0 {missing_field_check(n decl si args mapped)}
+    }
     if ide_on {
         let fts:array<int64>=[]
         loop i in [0..nf) {fts.push(StructConstructionWord(fields.ptr[StructConstructionWord(structs.ptr[si].fields) + i].type))}
@@ -184,17 +210,26 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
     # A default naming an earlier field takes the value this construction gives it:
     # explicit values are kept first, in written order, then defaults in field order.
     let dependent=false
-    if files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy {
-        let names:array<int64>=[]
+    if not all_given and decl_dewy {
+        let has_omitted_def=false
+        let fbase=StructConstructionWord(structs.ptr[si].fields)
         loop i in [0..nf) {
-            let fi=StructConstructionWord(structs.ptr[si].fields) + i
-            if mapped[i] =? 0 and default_uses_names(StructConstructionWord(fields.ptr[fi].defval) names) {dependent=true}
-            names.push(StructConstructionWord(fields.ptr[fi].name))
+            if mapped.ptr[i] =? 0 and StructConstructionWord(fields.ptr[fbase + i].defval) not=? 0 {has_omitted_def=true; break}
+        }
+        if has_omitted_def {
+            let names:array<int64>=[]
+            names.reserve(nf)
+            loop i in [0..nf) {
+                let fi=StructConstructionWord(structs.ptr[si].fields) + i
+                if mapped.ptr[i] =? 0 and default_uses_names(StructConstructionWord(fields.ptr[fi].defval) names) {dependent=true; break}
+                names.push(StructConstructionWord(fields.ptr[fi].name))
+            }
         }
     }
-    let captured:array<int64>=fill(0 nf)
+    let captured:array<int64>=[]
     let statements:array<int64>=[]
     if dependent {
+        captured=fill(0 nf)
         loop source in args {
             let a=unnamed(source)
             loop i in [0..nf) {
@@ -208,9 +243,10 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
         }
     }
     let fin:array<int64>=[]
+    if nf >? 0 {fin.reserve(nf)}
     loop i in [0..nf) {
         let fi=StructConstructionWord(structs.ptr[si].fields) + i
-        let a=mapped[i]
+        let a=mapped.ptr[i]
         if dependent and a not=? 0 {
             finish_arg(captured[i] StructConstructionWord(fields.ptr[fi].type) false)
             fin.push(captured[i])
@@ -251,7 +287,7 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
                     finish_arg(d StructConstructionWord(fields.ptr[fi].type) false)
                 }
                 finish_arg(d StructConstructionWord(fields.ptr[fi].type) false)
-                captured[i] = d
+                if dependent {captured[i] = d}
                 fin.push(d)
             }
             else {
@@ -261,7 +297,7 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
                     d=capture_value(d representation_type(StructConstructionWord(fields.ptr[fi].type)) @statements)
                     finish_arg(d StructConstructionWord(fields.ptr[fi].type) false)
                 }
-                captured[i] = d
+                if dependent {captured[i] = d}
                 fin.push(d)
             }
             continue

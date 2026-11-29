@@ -52,6 +52,10 @@ let copy_esc_bit:array<int32>=[]
 let copy_esc_cur:int32=0
 let copy_esc_hit:CopyU64=0
 let copy_esc_target:CopyU64=0
+let copy_in_bits:array<uint8>=[]
+let copy_in_bits_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let copy_in_lim:CopyWord=0
+let copy_in_len:CopyWord=-1
 copies_reset=():>void=>$unsafe {
     copies_on=false
     copy_track_on=false
@@ -63,6 +67,8 @@ copies_reset=():>void=>$unsafe {
     copy_blocked=dict<int64 bool>()
     copy_explicit=dict<int64 bool>()
     copy_inputs=dict<int64 bool>()
+    copy_in_len=-1
+    copy_in_lim=0
     copy_bindings=dict<int64 bool>()
     copy_noenv=dict<int64 bool>()
     copy_borrowed=dict<int64 bool>()
@@ -105,8 +111,28 @@ copies_reset=():>void=>$unsafe {
         }
     }
 }
+copy_in_sync=():>void=>$unsafe {
+    if copy_in_len <? -999999 {copy_in_sync(); return}
+    let dl=copy_inputs.length
+    copy_in_len=dl
+    if dl =? 0 {copy_in_lim=0; return}
+    let nbytes:CopyWord=(locals.length >> 3) + 8
+    if copy_in_bits.length <? nbytes {copy_in_bits.resize(max(nbytes copy_in_bits.length * 2 + 64))}
+    let bp=copy_in_bits.ptr
+    mem_set(bp 0 nbytes)
+    let lim=nbytes << 3
+    loop [k _] in copy_inputs {
+        if k >=? 0 and k <? lim {bp[k >> 3] |= uint8(1) << uint8(k & 7)}
+    }
+    copy_in_bits_p=bp
+    copy_in_lim=lim
+}
 copy_consumes=(f:CopyWord i:CopyWord):>bool=>$unsafe {
-    f >? 0 and i <? fns.ptr[f].params.length and copy_inputs.has(fns.ptr[f].params[i])
+    let dl=copy_inputs.length
+    if dl =? 0 or f <=? 0 or i >=? fns.ptr[f].params.length {return false}
+    if dl not=? copy_in_len {copy_in_sync()}
+    let p=CopyWord(fns.ptr[f].params.ptr[i])
+    p >=? 0 and p <? copy_in_lim and (copy_in_bits_p[p >> 3] & (uint8(1) << uint8(p & 7))) not=? uint8(0)
 }
 # Does this local cross an owning boundary? Scalar projections and read-only
 # direct calls do not. Unknown calls and escaping aggregate results fail closed.

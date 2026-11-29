@@ -35,12 +35,37 @@ from p"node_store.dewy" import (node_sval)
 CoercionQueriesWord:type=int64<overflow='wrap'>
 
 can_coerce=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
-    let source_type=prune(from0)
-    let to=prune(to0)
-    if source_type =? to or type_eq(source_type to) {return true}
+    if from0 =? to0 {return true}
+    let tp=types.ptr
+    let fk=tp[from0].kind
+    let tk=tp[to0].kind
+    if fk not=? 'var' and tk not=? 'var' {
+        if from0 =? T_NEVER {return true}
+        if fk =? 'int_' and tk =? 'int_' and (from0 =? T_MATH_INT or to0 =? T_MATH_INT) {return true}
+        if fk =? 'int_' and tk =? 'float_' {return true}
+        if fk =? 'float_' and tk =? 'float_' {return true}
+        if fk =? 'none_lit' and tk =? 'opt' and str_sets.length <=? 1 {return true}
+        if fk =? 'null_' and (tk =? 'ptr' or tk =? 'cfn') {return true}
+        if fk =? 'ptr' and tk =? 'ptr' and (to0 =? T_RAWPTR or from0 =? T_RAWPTR) {return true}
+        if fk not=? tk and str_sets.length <=? 1 {
+            if (fk =? 'int_' or fk =? 'float_' or fk =? 'bool_' or fk =? 'str_' or fk =? 'ptr' or fk =? 'array') and (tk =? 'bool_' or tk =? 'str_' or tk =? 'ptr') {return false}
+            if (fk =? 'int_' or fk =? 'float_' or fk =? 'bool_' or fk =? 'str_' or fk =? 'ptr') and tk =? 'array' {return false}
+            if (fk =? 'bool_' or fk =? 'str_' or fk =? 'ptr' or fk =? 'array') and (tk =? 'int_' or tk =? 'float_') {return false}
+        }
+    }
+    can_coerce_slow(n from0 to0)
+}
+
+can_coerce_slow=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
+    if n <? -999999 {return can_coerce_slow(0 from0 to0)}
+    let tp=types.ptr
+    let source_type:CoercionQueriesWord=if tp[from0].kind =? 'var' and tp[from0].ref not=? 0 {prune(from0)} else {from0}
+    let to:CoercionQueriesWord=if tp[to0].kind =? 'var' and tp[to0].ref not=? 0 {prune(to0)} else {to0}
+    if source_type =? to {return true}
+    if ((CoercionQueriesWord(tp[source_type].flags) | CoercionQueriesWord(tp[to].flags)) & 1) not=? 0 and type_eq(source_type to) {return true}
     if source_type =? T_NEVER {return true}
-    let fk=types.ptr[source_type].kind
-    let tk=types.ptr[to].kind
+    let fk=tp[source_type].kind
+    let tk=tp[to].kind
     if fk =? 'struct_' or tk =? 'struct_' {
         if tk =? 'struct_' and source_type =? T_MATH_INT and (math_rep_type(to) or (n not=? 0 and bundled_bigint_type(to))) {return true}
         if fk =? 'struct_' and to =? T_MATH_INT and (math_rep_type(source_type) or (n not=? 0 and bundled_bigint_type(source_type))) {return true}

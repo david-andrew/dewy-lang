@@ -302,6 +302,113 @@ is_fn_literal=(i:FormWord):>bool=>$unsafe {
     true
 }
 
+parse_postfix_dot_slow=(e:FormWord t:FormWord):>int64=>$unsafe {
+    if t <? -999999 {return parse_postfix_dot_slow(e 0)}
+    let tp=p_toks
+    let pos=tp[t].pos
+    let t1=t + 1
+    let k1=tp[t1].kind
+    ti=t1
+    if k1 =? 'lparen' {
+        let c=mk('call' pos)
+        nodes.ptr[c].a=int32<overflow='wrap'>(e)
+        nodes.ptr[c].flags |= int32<overflow='wrap'>(NF_BROADCAST)
+        ti=t + 2
+        parse_args(c)
+        return c
+    }
+    let f=mk('field' pos)
+    nodes.ptr[f].a=int32<overflow='wrap'>(e)
+    if k1 =? 'int_lit' {
+        let tt=advance()
+        nodes.ptr[f].name=int32<overflow='wrap'>(intern_sub(p_src FormWord(tp[tt].start) FormWord(tp[tt].len)))
+        nodes.ptr[f].aux=-2
+        nodes.ptr[f].ival=tp[tt].ival
+        return f
+    }
+    if k1 =? 'float_lit' {
+        let tt=advance()
+        let txt=tok_src(tt)
+        let d=find_byte(txt 46)
+        let ok=d >? 0 and d <? (txt as array<uint8>).length - 1
+        loop i in [0..(txt as array<uint8>).length) {
+            let c=(txt as array<uint8>)[i]
+            if i not=? d and (c <? 48 or c >? 57) {ok=false}
+        }
+        if not ok {fatal(tp[tt].pos "expected a field name or a tuple index after '.', found '{txt}'")}
+        nodes.ptr[f].name=int32<overflow='wrap'>(intern(txt[..d)))
+        nodes.ptr[f].aux=-2
+        nodes.ptr[f].ival=to_int(txt[..d)) ?? 0
+        let f2=mk('field' pos)
+        nodes.ptr[f2].a=int32<overflow='wrap'>(f)
+        nodes.ptr[f2].name=int32<overflow='wrap'>(intern(txt[d + 1..]))
+        nodes.ptr[f2].aux=-2
+        nodes.ptr[f2].ival=to_int(txt[d + 1..]) ?? 0
+        return f2
+    }
+    nodes.ptr[f].name=int32<overflow='wrap'>(expect_name("field name"))
+    f
+}
+
+parse_postfix_type_array=(e:FormWord pos:int64 t:FormWord):>int64=>$unsafe {
+    if t <? -999999 {return parse_postfix_type_array(e pos 0)}
+    ti=t + 2
+    let a=mk('array' pos)
+    set_list(a [e])
+    nodes.ptr[a].flags |= int32<overflow='wrap'>(NF_TYPE_EXPR)
+    a
+}
+
+parse_postfix_range_index=(ix:FormWord pos:int64 t:FormWord):>void=>$unsafe {
+    if t <? -999999 {parse_postfix_range_index(ix pos 0); return}
+    let tp=p_toks
+    ti=t + 2
+    let r=mk('range' pos)
+    add_flag(r NF_INCLUSIVE)
+    let k2=tp[ti].kind
+    if k2 not=? 'rbrack' and k2 not=? 'rparen' and k2 not=? 'comma' {nodes.ptr[r].b=int32<overflow='wrap'>(parse_expr())}
+    else {clear_flag(r NF_INCLUSIVE)}
+    if tp[ti].kind =? 'comma' {
+        let targs:array<int64>=[r]
+        loop accept('comma') {targs.push(parse_index_item())}
+        set_list(ix targs)
+        expect('rbrack' "");
+    }
+    else {
+        if tp[ti].kind =? 'rparen' {clear_flag(r NF_INCLUSIVE)}
+        nodes.ptr[ix].b=int32<overflow='wrap'>(r)
+        advance();
+    }
+}
+
+parse_postfix_index_tail=(ix:FormWord b:FormWord):>void=>$unsafe {
+    if b <? -999999 {parse_postfix_index_tail(ix 0); return}
+    let tp=p_toks
+    let kt=FormWord(ti)
+    let kk=tp[kt].kind
+    if kk =? 'rbrack' and not (nodes.ptr[b].kind =? 'range' and has_flag(b NF_BARE)) {
+        nodes.ptr[ix].b=int32<overflow='wrap'>(b)
+        ti=kt + 1
+    }
+    else if kk =? 'comma' {
+        let targs:array<int64>=[b]
+        loop accept('comma') {targs.push(parse_index_item())}
+        set_list(ix targs)
+        expect('rbrack' "");
+    }
+    else if nodes.ptr[b].kind =? 'range' and has_flag(b NF_BARE) {
+        if nodes.ptr[b].b =? 0 {clear_flag(b NF_INCLUSIVE)}
+        clear_flag(b NF_BARE)
+        if kk =? 'rparen' {clear_flag(b NF_INCLUSIVE); ti=kt + 1}
+        else {expect('rbrack' "");}
+        nodes.ptr[ix].b=int32<overflow='wrap'>(b)
+    }
+    else {
+        nodes.ptr[ix].b=int32<overflow='wrap'>(b)
+        expect('rbrack' "");
+    }
+}
+
 parse_postfix=(e0:FormWord):>int64=>$unsafe {
     let e=e0
     let tp=p_toks
@@ -309,58 +416,17 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
         let t=FormWord(ti)
         let k=tp[t].kind
         if k =? 'dot' {
-            let pos=tp[t].pos
             let t1=t + 1
-            let k1=tp[t1].kind
-            if k1 =? 'ident' {
+            if tp[t1].kind =? 'ident' {
+                let pos=tp[t].pos
                 ti=t + 2
                 let f=mk('field' pos)
                 nodes.ptr[f].a=int32<overflow='wrap'>(e)
                 nodes.ptr[f].name=int32<overflow='wrap'>(tp[t1].ival)
                 e=f
-                continue
+            } else {
+                e=parse_postfix_dot_slow(e t)
             }
-            ti=t1
-            if k1 =? 'lparen' {
-                let c=mk('call' pos)
-                nodes.ptr[c].a=int32<overflow='wrap'>(e)
-                nodes.ptr[c].flags |= int32<overflow='wrap'>(NF_BROADCAST)
-                ti=t + 2
-                parse_args(c)
-                e=c
-                continue
-            }
-            let f=mk('field' pos)
-            nodes.ptr[f].a=int32<overflow='wrap'>(e)
-            if k1 =? 'int_lit' {
-                let tt=advance()
-                nodes.ptr[f].name=int32<overflow='wrap'>(intern_sub(p_src FormWord(tp[tt].start) FormWord(tp[tt].len)))
-                nodes.ptr[f].aux=-2
-                nodes.ptr[f].ival=tp[tt].ival
-            }
-            else if k1 =? 'float_lit' {
-                let tt=advance()
-                let txt=tok_src(tt)
-                let d=find_byte(txt 46)
-                let ok=d >? 0 and d <? (txt as array<uint8>).length - 1
-                loop i in [0..(txt as array<uint8>).length) {
-                    let c=(txt as array<uint8>)[i]
-                    if i not=? d and (c <? 48 or c >? 57) {ok=false}
-                }
-                if not ok {fatal(tp[tt].pos "expected a field name or a tuple index after '.', found '{txt}'")}
-                nodes.ptr[f].name=int32<overflow='wrap'>(intern(txt[..d)))
-                nodes.ptr[f].aux=-2
-                nodes.ptr[f].ival=to_int(txt[..d)) ?? 0
-                let f2=mk('field' pos)
-                nodes.ptr[f2].a=int32<overflow='wrap'>(f)
-                nodes.ptr[f2].name=int32<overflow='wrap'>(intern(txt[d + 1..]))
-                nodes.ptr[f2].aux=-2
-                nodes.ptr[f2].ival=to_int(txt[d + 1..]) ?? 0
-                e=f2
-                continue
-            }
-            else {nodes.ptr[f].name=int32<overflow='wrap'>(expect_name("field name"))}
-            e=f
         }
         else if k =? 'lparen' {
             if p_matrix >? 0 and space_before(t) {return e}
@@ -381,11 +447,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             let pos=tp[t].pos
             let k1=tp[t + 1].kind
             if k1 =? 'rbrack' and not space_before(t) {
-                ti=t + 2
-                let a=mk('array' pos)
-                set_list(a [e])
-                nodes.ptr[a].flags |= int32<overflow='wrap'>(NF_TYPE_EXPR)
-                e=a
+                e=parse_postfix_type_array(e pos t)
                 continue
             }
             ti=t + 1
@@ -395,48 +457,15 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             p_matrix=0
             p_index.push(e)
             if k1 =? 'dotdot' and tp[t + 2].kind not=? 'comma' {
-                ti=t + 2
-                let r=mk('range' pos)
-                add_flag(r NF_INCLUSIVE)
-                let k2=tp[ti].kind
-                if k2 not=? 'rbrack' and k2 not=? 'rparen' and k2 not=? 'comma' {nodes.ptr[r].b=int32<overflow='wrap'>(parse_expr())}
-                else {clear_flag(r NF_INCLUSIVE)}
-                if tp[ti].kind =? 'comma' {
-                    let targs:array<int64>=[r]
-                    loop accept('comma') {targs.push(parse_index_item())}
-                    set_list(ix targs)
-                    expect('rbrack' "");
-                }
-                else {
-                    if tp[ti].kind =? 'rparen' {clear_flag(r NF_INCLUSIVE)}
-                    nodes.ptr[ix].b=int32<overflow='wrap'>(r)
-                    advance();
-                }
-            }
-            else {
+                parse_postfix_range_index(ix pos t)
+            } else {
                 let b=if k1 =? 'dotdot' {parse_index_item()} else {parse_expr()}
                 let kt=FormWord(ti)
-                let kk=tp[kt].kind
-                if kk =? 'rbrack' and not (nodes.ptr[b].kind =? 'range' and has_flag(b NF_BARE)) {
+                if tp[kt].kind =? 'rbrack' and nodes.ptr[b].kind not=? 'range' {
                     nodes.ptr[ix].b=int32<overflow='wrap'>(b)
                     ti=kt + 1
-                }
-                else if kk =? 'comma' {
-                    let targs:array<int64>=[b]
-                    loop accept('comma') {targs.push(parse_index_item())}
-                    set_list(ix targs)
-                    expect('rbrack' "");
-                }
-                else if nodes.ptr[b].kind =? 'range' and has_flag(b NF_BARE) {
-                    if nodes.ptr[b].b =? 0 {clear_flag(b NF_INCLUSIVE)}
-                    clear_flag(b NF_BARE)
-                    if kk =? 'rparen' {clear_flag(b NF_INCLUSIVE); ti=kt + 1}
-                    else {expect('rbrack' "");}
-                    nodes.ptr[ix].b=int32<overflow='wrap'>(b)
-                }
-                else {
-                    nodes.ptr[ix].b=int32<overflow='wrap'>(b)
-                    expect('rbrack' "");
+                } else {
+                    parse_postfix_index_tail(ix b)
                 }
             }
             p_index.pop();

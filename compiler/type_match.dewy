@@ -21,6 +21,23 @@ type_match_bind=(input:ptr<TypeInferenceInput> active:ptr<bool> never:ptr<int64>
 tm_quantity_base=(t:MWord):>MWord=>$unsafe {MWord(tm_types[0].ptr[tu_prune(t)].elem)}
 tm_match=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
     let tp=tm_types[0].ptr
+    if pat0 =? a0 {
+        let pi=tp + pat0
+        let pk0=pi[0].kind
+        if (MWord(pi[0].flags) & 1) =? 0 and pk0 not=? 'var' and pk0 not=? 'callable' and pk0 not=? 'param' {return 0}
+    }
+    if tp[pat0].kind =? 'param' and not tm_active[0] {
+        let ak=tp[a0].kind
+        if ak not=? 'var' and ak not=? 'callable' and a0 not=? 0 {
+            let cur=binds.ptr[MWord(tp[pat0].id)]
+            if cur =? a0 {return 0}
+        }
+    }
+    tm_match_slow(pat0 a0 @binds depth)
+}
+tm_match_slow=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
+    if depth <? -999999 {return tm_match_slow(pat0 a0 @binds 0)}
+    let tp=tm_types[0].ptr
     let pat=pat0
     let a=a0
     loop pat not=? 0 and tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {pat=MWord(tp[pat].ref)}
@@ -39,26 +56,28 @@ tm_match=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
 # array<T> with T a Pos, not an int64, so the instance stores and returns Pos values)
     let whole=a
     if tm_active[0] {
-        pat=tm_representation(pat)
-        a=tm_representation(a)
+        if tp[pat].kind =? 'refined' {pat=tm_representation(pat)}
+        if tp[a].kind =? 'refined' {a=tm_representation(a)}
     }
     if a =? tm_never[0] {return 0}
     let pk=tm_types[0].ptr[pat].kind
     let ak=tm_types[0].ptr[a].kind
     if pk =? 'param' {
         let id=MWord(tm_types[0].ptr[pat].id)
-        if binds[id] =? 0 {
+        let cur=binds.ptr[id]
+        if cur =? 0 {
             binds[id] = if depth >? 0 or (tm_types[0].ptr[whole].kind =? 'refined' and tm_types[0].ptr[whole].bits =? -2) {whole} else {a}
             if depth =? 0 {return 3}
             return 0
         }
-        if tu_equal(binds[id]  a) {return 0}
-        if tu_has_var(tu_prune(binds[id])) and tu_unify(binds[id]  a) {return 0}
-        if can_coerce(0  a  binds[id]) {return 1}
+        if cur =? a or (((MWord(tm_types[0].ptr[cur].flags) | MWord(tm_types[0].ptr[a].flags)) & 1) not=? 0 and tu_equal(cur  a)) {return 0}
+        let cp=if tm_types[0].ptr[cur].kind =? 'var' and tm_types[0].ptr[cur].ref not=? 0 {tu_prune(cur)} else {cur}
+        if tu_has_var(cp) and tu_unify(cur  a) {return 0}
+        if can_coerce(0  a  cur) {return 1}
         return - 1
     }
     if (tm_types[0].ptr[pat].flags & 1) =? 0 {
-        if pat =? a or tu_equal(pat  a) {return 0}
+        if pat =? a or ((MWord(tm_types[0].ptr[a].flags) & 1) not=? 0 and tu_equal(pat  a)) {return 0}
         if tu_has_var(a) {
             if ak =? 'var' {return 0}
             if ak =? pk and (ak =? 'array' or ak =? 'generator') and tm_match(MWord(tm_types[0].ptr[pat].elem)  MWord(tm_types[0].ptr[a].elem)  @binds  depth + 1) >=? 0 {return 0}

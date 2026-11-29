@@ -580,33 +580,40 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let c=xe_context[0]
     if c >=? 0 {
         let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
-        let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n
-        let nm=XEWord(node[0].name)
-        let sc=xe_scopes
-        if nm <? sc[0].top.length {
-            let i=sc[0].top.ptr[nm]
-            let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
-            if i >=? XEWord(cp[0].floor) {
-                let s=sc[0].syms.ptr[i]
-                if s not=? 0 {
-                    let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
-                    if sp[0].kind =? 'local' and xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xl_exact_measure[0] and not xe_temperature[0] and not xe_values[0] {
-                        let ref=XEWord(sp[0].ref)
-                        let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
-                        if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
-                            let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
-                            let fl=XEWord(lp[0].flags)
-                            if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? XEWord(cp[0].inst) {
-                                let t=XEWord(lp[0].type)
-                                let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
-                                if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) and nhdr0[0] =? 1 {
-                                    if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
-                                    node[0].aux=int32<overflow='wrap'>(1)
-                                    node[0].sym=int32<overflow='wrap'>(ref)
-                                    node[0].type=int32<overflow='wrap'>(t)
-                                    node[0].flags |= 128
-                                    xl_last[0]=n
-                                    return t
+        if nhdr0[0] =? 1 {
+            let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n
+            let nm=XEWord(node[0].name)
+            let sc=xe_scopes
+            if nm <? sc[0].top.length {
+                let i=sc[0].top.ptr[nm]
+                let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+                let inst=XEWord(cp[0].inst)
+                if i >=? XEWord(cp[0].floor) {
+                    let s=sc[0].syms.ptr[i]
+                    if s not=? 0 {
+                        let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
+                        if sp[0].kind =? 'local' {
+                            let ref=XEWord(sp[0].ref)
+                            if xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xl_exact_measure[0] and not xe_temperature[0] and not xe_values[0] {
+                                let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+                                if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
+                                    let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+                                    if XEWord(lp[0].owner) =? inst {
+                                        let fl=XEWord(lp[0].flags)
+                                        if (fl & 2056) =? 0 {
+                                            let t=XEWord(lp[0].type)
+                                            let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
+                                            if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) {
+                                                if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                                                node[0].aux=int32<overflow='wrap'>(1)
+                                                node[0].sym=int32<overflow='wrap'>(ref)
+                                                node[0].type=int32<overflow='wrap'>(t)
+                                                node[0].flags |= 128
+                                                xl_last[0]=n
+                                                return t
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1213,12 +1220,18 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
     let early=call_name_early(n name mod_scope args expected ufcs)
     if early >=? 0 {return early}
     let ii_raw=intrinsic_of(name)
-    let ii0=if ii_raw <? 0 {-1} else {call_name_intrinsic(n ii_raw)}
-    let hidden=ii0 =? -2
-    let ii:XEWord=if hidden {-1} else {ii0}
-    if ii >=? 0 and args.length >? 0 {
-        let arr=call_name_array(n name mod_scope args expected ufcs ii)
-        if arr >=? 0 {return arr}
+    let hidden=false
+    let ii:XEWord=-1
+    if ii_raw >=? 0 {
+        let ii0=call_name_intrinsic(n ii_raw)
+        if ii0 =? -2 {hidden=true}
+        else {
+            ii=ii0
+            if ii >=? 0 and args.length >? 0 {
+                let arr=call_name_array(n name mod_scope args expected ufcs ii)
+                if arr >=? 0 {return arr}
+            }
+        }
     }
     let decls=xe_decls_pop()
     if not ufcs {

@@ -306,8 +306,20 @@ instance_preflight=(decl:int64 use_pos:int64):>void=>$unsafe {
 instance_create=(decl:int64 use_pos:int64):>int64=>$unsafe {
     let f=new_inst(FK_NORMAL TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) sanitize(name_of(TypeHookWord(nodes.ptr[decl].name))))
     fns.ptr[f].decl=int32(decl)
-    fns.ptr[f].atomic_api=TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) =? concurrency_thread_module
-    fns.ptr[f].task_api=TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) =? concurrency_task_module and name_of(TypeHookWord(nodes.ptr[decl].name)) in? ["__task_spawn" "__item_spawn" "__item_spawn_failing" "within" "select"] or TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) =? concurrency_protocol_module and name_of(TypeHookWord(nodes.ptr[decl].name)) in? ["serve" "pipeline"] or TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) =? concurrency_first_ok_module and name_of(TypeHookWord(nodes.ptr[decl].name)) in? ["first_ok" "race"]
+    let dm=TypeHookWord(node_mod(nodes.ptr[decl].op_ext))
+    fns.ptr[f].atomic_api=dm =? concurrency_thread_module
+    let task_api=false
+    if dm =? concurrency_task_module {
+        let nm=name_of(TypeHookWord(nodes.ptr[decl].name))
+        task_api=nm =? "__task_spawn" or nm =? "__item_spawn" or nm =? "__item_spawn_failing" or nm =? "within" or nm =? "select"
+    } else if dm =? concurrency_protocol_module {
+        let nm=name_of(TypeHookWord(nodes.ptr[decl].name))
+        task_api=nm =? "serve" or nm =? "pipeline"
+    } else if dm =? concurrency_first_ok_module {
+        let nm=name_of(TypeHookWord(nodes.ptr[decl].name))
+        task_api=nm =? "first_ok" or nm =? "race"
+    }
+    fns.ptr[f].task_api=task_api
     fns.ptr[f].use_pos=use_pos
     if cx >=? 0 {fns.ptr[f].made_in=ctxs[cx].inst}
     f

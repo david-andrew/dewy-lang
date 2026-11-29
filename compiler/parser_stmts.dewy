@@ -6,7 +6,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"parse.jo" import (comp_count p_header p_list_buf p_matrix p_no_tuple p_ntoks p_src p_toks struct_body ti)
 from p"parser_ops.dewy" import (is_keyword_tok)
 from p"parser_shared.dewy" import (comp_ident expect expect_ident expect_name habit)
-from p"parser_text.dewy" import (tok_src word_in)
+from p"parser_text.dewy" import (tok_src)
 from p"parser_loops.dewy" import (desugar_loopx loop_unpack_many parse_loop_head)
 from p"parser_cursor.dewy" import (accept advance cur_pos is_assign_op is_soft_kw partner pk pkn space_before)
 from p"parser_decls.dewy" import (parse_type parse_when)
@@ -322,105 +322,70 @@ tuple_from=(first:StmtWord):>int64=>$unsafe {
     t
 }
 
-parse_simple_stmt=():>int64=>$unsafe {
+parse_simple_kw_slow=(k:Tok t:StmtWord pos:int64):>int64=>$unsafe {
+    if t <? -999999 {return parse_simple_kw_slow(k 0 pos)}
     let tp=p_toks
-    let t=StmtWord(ti)
-    let pos=tp[t].pos
-    let k=tp[t].kind
-    # (a struct's field named by a keyword: `build: Rect`, `when: f64`)
-    if (struct_body as array<uint8>).length not=? 0 and k not=? 'ident' and is_keyword_tok(k) and k not=? 'kw_pass' and (pkn(1) =? 'colon' or pkn(1) =? 'assign') {keyword_name_error(ti)}
-    if k not=? 'ident' {
-        if k =? 'kw_return' {
-            ti=t + 1
-            let r=mk('return_' pos)
-            let nk=tp[t + 1].kind
-            if nk not=? 'newline' and nk not=? 'semi' and nk not=? 'dedent' and nk not=? 'eof' and nk not=? 'kw_else' and nk not=? 'rparen' and nk not=? 'comma' {
-                let e=parse_expr()
-                if tp[ti].kind =? 'comma' and not p_no_tuple {e=tuple_from(e)}
-                nodes.ptr[r].a=int32<overflow='wrap'>(e)
-            }
-            return r
-        }
-        if k =? 'kw_break' {
-            ti=t + 1
-            if tp[t + 1].kind =? 'ident' {fatal(tp[t + 1].pos "loops have no labels: `break` leaves the innermost loop; to leave two at once, put them in a function and `return` from it, or set a flag the outer loop checks")}
-            return mk('break_' pos)
-        }
-        if k =? 'kw_continue' {ti=t + 1; return mk('continue_' pos)}
-        if k =? 'kw_pass' {ti=t + 1; return mk('block' pos)}
-        if k =? 'kw_defer' {
-            ti=t + 1
-            let d=mk('defer_' pos)
-            if tp[t + 1].kind =? 'colon' {
-                ti=t + 2
-                nodes.ptr[d].a=int32<overflow='wrap'>(parse_block())
-            }
-            else {nodes.ptr[d].a=int32<overflow='wrap'>(parse_simple_stmt())}
-            return d
-        }
-        if k =? 'kw_let' {
-            # always a new variable (shadows one of the same name)
-            ti=t + 1
-            let d=mk('vardecl' pos)
-            if tp[t + 1].kind =? 'ident' and tp[t + 2].kind =? 'comma' {
-                let names:array<int64>=[]
-                loop true {
-                    let v=mk('ident' tp[ti].pos)
-                    if tp[ti].kind =? 'ident' and tp[ti].len =? 1 and (p_src as array<uint8>)[tp[ti].start] =? 95 {
-                        ti=StmtWord(ti) + 1
-                        nodes.ptr[v].kind='hole'
-                    }
-                    else {nodes.ptr[v].name=int32<overflow='wrap'>(expect_ident("variable name"))}
-                    names.push(v)
-                    if not accept('comma') {break}
-                }
-                set_list(d names)
-            }
-            else {
-                nodes.ptr[d].name=int32<overflow='wrap'>(expect_ident("variable name"))
-                if tp[ti].kind =? 'colon' {ti=StmtWord(ti) + 1; nodes.ptr[d].a=int32<overflow='wrap'>(parse_type())}
-            }
-            if tp[ti].kind =? 'assign' {
-                ti=StmtWord(ti) + 1
-                let v=parse_expr()
-                if tp[ti].kind =? 'comma' {v=tuple_from(v)}
-                nodes.ptr[d].b=int32<overflow='wrap'>(v)
-            }
-            return d
-        }
+    if k =? 'kw_break' {
+        ti=t + 1
+        if tp[t + 1].kind =? 'ident' {fatal(tp[t + 1].pos "loops have no labels: `break` leaves the innermost loop; to leave two at once, put them in a function and `return` from it, or set a flag the outer loop checks")}
+        return mk('break_' pos)
     }
-    # typed declaration: name: Type [= expr]
-    if k =? 'ident' and tp[t + 1].kind =? 'colon' {
-        if tp[t + 2].kind =? 'newline' and word_in(tok_src(t) ["try" "except" "catch" "finally"]) {
-            fatal(pos "there are no exceptions: errors are values (a function gives `T | Error`, and `match` or `is` sees which came back; `panic` stops the program)")
+    if k =? 'kw_continue' {ti=t + 1; return mk('continue_' pos)}
+    if k =? 'kw_pass' {ti=t + 1; return mk('block' pos)}
+    if k =? 'kw_defer' {
+        ti=t + 1
+        let d=mk('defer_' pos)
+        if tp[t + 1].kind =? 'colon' {
+            ti=t + 2
+            nodes.ptr[d].a=int32<overflow='wrap'>(parse_block())
         }
-        let d=mk('vardecl' pos)
-        nodes.ptr[d].name=int32<overflow='wrap'>(tp[t].ival)
-        ti=t + 2
-        nodes.ptr[d].a=int32<overflow='wrap'>(parse_type())
-        if tp[ti].kind =? 'assign' {ti=StmtWord(ti) + 1; nodes.ptr[d].b=int32<overflow='wrap'>(parse_expr())}
+        else {nodes.ptr[d].a=int32<overflow='wrap'>(parse_simple_stmt())}
         return d
     }
-    let e=parse_expr()
-    let t2=StmtWord(ti)
-    let k2=tp[t2].kind
-    if k2 =? 'newline' or ((k2 =? 'dedent' or k2 =? 'semi' or k2 =? 'eof') and nodes.ptr[e].kind not=? 'tuple') {
-        let s=mk('exprstmt' pos)
-        nodes.ptr[s].a=int32<overflow='wrap'>(e)
-        if has_flag(e NF_TERMINATED) {nodes.ptr[s].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
-        return s
+    # kw_let: always a new variable (shadows one of the same name)
+    ti=t + 1
+    let d=mk('vardecl' pos)
+    if tp[t + 1].kind =? 'ident' and tp[t + 2].kind =? 'comma' {
+        let names:array<int64>=[]
+        loop true {
+            let v=mk('ident' tp[ti].pos)
+            if tp[ti].kind =? 'ident' and tp[ti].len =? 1 and (p_src as array<uint8>)[tp[ti].start] =? 95 {
+                ti=StmtWord(ti) + 1
+                nodes.ptr[v].kind='hole'
+            }
+            else {nodes.ptr[v].name=int32<overflow='wrap'>(expect_ident("variable name"))}
+            names.push(v)
+            if not accept('comma') {break}
+        }
+        set_list(d names)
     }
-    if k2 =? 'assign' {
-        let a=mk('assign' tp[t2].pos)
-        ti=t2 + 1
-        # Frozen Tok.assign ordinal.
-        nodes.ptr[a].op_ext=node_with_op(nodes.ptr[a].op_ext 47)
-        nodes.ptr[a].a=int32<overflow='wrap'>(e)
+    else {
+        nodes.ptr[d].name=int32<overflow='wrap'>(expect_ident("variable name"))
+        if tp[ti].kind =? 'colon' {ti=StmtWord(ti) + 1; nodes.ptr[d].a=int32<overflow='wrap'>(parse_type())}
+    }
+    if tp[ti].kind =? 'assign' {
+        ti=StmtWord(ti) + 1
         let v=parse_expr()
-        if tp[ti].kind =? 'comma' and not p_no_tuple {v=tuple_from(v)}
-        nodes.ptr[a].b=int32<overflow='wrap'>(v)
-        return a
+        if tp[ti].kind =? 'comma' {v=tuple_from(v)}
+        nodes.ptr[d].b=int32<overflow='wrap'>(v)
     }
+    d
+}
+
+parse_simple_check_try=(t:StmtWord pos:int64):>void=>$unsafe {
+    if t <? -999999 {parse_simple_check_try(0 pos); return}
+    let w=tok_src(t)
+    if w =? "try" or w =? "except" or w =? "catch" or w =? "finally" {
+        fatal(pos "there are no exceptions: errors are values (a function gives `T | Error`, and `match` or `is` sees which came back; `panic` stops the program)")
+    }
+}
+
+parse_simple_stmt_tail=(e0:StmtWord pos:int64 t20:StmtWord):>int64=>$unsafe {
+    if t20 <? -999999 {return parse_simple_stmt_tail(e0 pos 0)}
+    let tp=p_toks
+    let e=e0
+    let t2=t20
+    let k2=tp[t2].kind
     # (in a one-line lambda body a ',' ends the statement)
     if p_no_tuple and not is_assign_op(k2) {
         let s=mk('exprstmt' pos)
@@ -485,6 +450,62 @@ parse_simple_stmt=():>int64=>$unsafe {
     nodes.ptr[s].a=int32<overflow='wrap'>(e)
     if has_flag(e NF_TERMINATED) {nodes.ptr[s].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
     s
+}
+
+parse_simple_stmt=():>int64=>$unsafe {
+    let tp=p_toks
+    let t=StmtWord(ti)
+    let pos=tp[t].pos
+    let k=tp[t].kind
+    # (a struct's field named by a keyword: `build: Rect`, `when: f64`)
+    if (struct_body as array<uint8>).length not=? 0 and k not=? 'ident' and is_keyword_tok(k) and k not=? 'kw_pass' and (pkn(1) =? 'colon' or pkn(1) =? 'assign') {keyword_name_error(ti)}
+    if k not=? 'ident' {
+        if k =? 'kw_return' {
+            ti=t + 1
+            let r=mk('return_' pos)
+            let nk=tp[t + 1].kind
+            if nk not=? 'newline' and nk not=? 'semi' and nk not=? 'dedent' and nk not=? 'eof' and nk not=? 'kw_else' and nk not=? 'rparen' and nk not=? 'comma' {
+                let e=parse_expr()
+                if tp[ti].kind =? 'comma' and not p_no_tuple {e=tuple_from(e)}
+                nodes.ptr[r].a=int32<overflow='wrap'>(e)
+            }
+            return r
+        }
+        if k =? 'kw_break' or k =? 'kw_continue' or k =? 'kw_pass' or k =? 'kw_defer' or k =? 'kw_let' {
+            return parse_simple_kw_slow(k t pos)
+        }
+    }
+    # typed declaration: name: Type [= expr]
+    if k =? 'ident' and tp[t + 1].kind =? 'colon' {
+        if tp[t + 2].kind =? 'newline' {parse_simple_check_try(t pos)}
+        let d=mk('vardecl' pos)
+        nodes.ptr[d].name=int32<overflow='wrap'>(tp[t].ival)
+        ti=t + 2
+        nodes.ptr[d].a=int32<overflow='wrap'>(parse_type())
+        if tp[ti].kind =? 'assign' {ti=StmtWord(ti) + 1; nodes.ptr[d].b=int32<overflow='wrap'>(parse_expr())}
+        return d
+    }
+    let e=parse_expr()
+    let t2=StmtWord(ti)
+    let k2=tp[t2].kind
+    if k2 =? 'newline' or ((k2 =? 'dedent' or k2 =? 'semi' or k2 =? 'eof') and nodes.ptr[e].kind not=? 'tuple') {
+        let s=mk('exprstmt' pos)
+        nodes.ptr[s].a=int32<overflow='wrap'>(e)
+        if has_flag(e NF_TERMINATED) {nodes.ptr[s].flags |= int32<overflow='wrap'>(NF_TERMINATED)}
+        return s
+    }
+    if k2 =? 'assign' {
+        let a=mk('assign' tp[t2].pos)
+        ti=t2 + 1
+        # Frozen Tok.assign ordinal.
+        nodes.ptr[a].op_ext=node_with_op(nodes.ptr[a].op_ext 47)
+        nodes.ptr[a].a=int32<overflow='wrap'>(e)
+        let v=parse_expr()
+        if tp[ti].kind =? 'comma' and not p_no_tuple {v=tuple_from(v)}
+        nodes.ptr[a].b=int32<overflow='wrap'>(v)
+        return a
+    }
+    parse_simple_stmt_tail(e pos t2)
 }
 
 end_stmt=(s:StmtWord):>void=>$unsafe {

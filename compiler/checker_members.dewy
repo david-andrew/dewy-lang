@@ -102,32 +102,59 @@ xd_field=(si:XDWord name:XDWord):>XDWord=>$unsafe {
 }
 # A bypass returns directly: a rewrite, owner or bare call already published it.
 CheckerMemberResult:type=[type:int64 bypass:bool]
-# `spelled` marks the member's spelling: 1 `add`, 2 `length`, 4 `copy` (the caller
-# compares the text once).
-xd_member=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool):>CheckerMemberResult=>$unsafe {
-    let bt=tu_prune(member_receiver(n expected))
-    let fname=XDWord(xd_nodes[0].ptr[n].name)
-    if xd_types[0].ptr[bt].kind =? 'secret' {return [type=secret_member(n bt) bypass=true]}
+xd_member_field_tail=(n:XDWord bt:XDWord bk:TK si:XDWord fi:XDWord t0:XDWord tk:TK is_callee:bool expected:XDWord):>CheckerMemberResult=>$unsafe {
+    if n <? -999999 {return xd_member_field_tail(n bt bk si fi t0 tk is_callee expected)}
+    let t=t0
+    if xd_ide[0] {member_field_ref(n si fi t)}
+    # A method held in a field is called; a function-valued field read bare is too.
+    let method:XDWord=0
+    if tk =? 'polyfn' {method=dewy_method_field(t)}
+    if method not=? 0 and not is_callee {return [type=member_method_value(n method is_callee expected) bypass=true]}
+    if tk =? 'fn_' or tk =? 'cfn' or tk =? 'polyfn' or tk =? 'callable' {
+        let called=member_fn_value(n t is_callee expected)
+        if called >=? 0 {return [type=called bypass=true]}
+    }
+    if xd_path_narrows[0] >? 0 and n not=? xd_no_narrow_at[0] and bk =? 'struct_' {t=member_narrow_path(n t)}
+    [type=t bypass=false]
+}
+xd_member_missing=(n:XDWord bt:XDWord expected:XDWord):>CheckerMemberResult=>$unsafe {
+    if n <? -999999 {return xd_member_missing(n bt expected)}
+    let bypass=false
+    let t=member_missing(n bt expected @bypass)
+    [type=t bypass=bypass]
+}
+xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWord fname:XDWord bk0:TK):>CheckerMemberResult=>$unsafe {
+    if n <? -999999 {return xd_member_slow(n expected spelled is_callee bt0 fname bk0)}
+    let bt=bt0
+    let bk=bk0
+    if bk =? 'secret' {return [type=secret_member(n bt) bypass=true]}
     # A union of string literals is read as text.
-    if xd_set(bt) not=? 0 {
+    if bk =? 'enum_' and xd_structs[0].ptr[XDWord(xd_types[0].ptr[bt].st)].lit_set not=? 0 {
         coerce(XDWord(xd_nodes[0].ptr[n].a) xd_string_type[0]);
         bt=xd_string_type[0]
+        bk=xd_types[0].ptr[bt].kind
     }
-    if spelled & 1 not=? 0 and is_dewy_set_type(bt) and xd_dewy(n) {member_error(n 1 bt)}
-    if spelled & 4 not=? 0 {
-        let copied=member_copy(n bt)
-        if copied >=? 0 {return [type=copied bypass=true]}
+    if spelled not=? 0 {
+        if spelled & 1 not=? 0 and is_dewy_set_type(bt) and xd_dewy(n) {member_error(n 1 bt)}
+        if spelled & 4 not=? 0 {
+            let copied=member_copy(n bt)
+            if copied >=? 0 {return [type=copied bypass=true]}
+        }
     }
-    if xd_types[0].ptr[bt].kind =? 'refined' and xd_types[0].ptr[bt].bits =? -2 {bt=xd_representation(bt)}
-    if (xd_union(bt) or xd_kind(bt) =? 'opt') and xd_in_dewy(n) {return [type=member_forward(n bt expected) bypass=true]}
+    if bk =? 'refined' and xd_types[0].ptr[bt].bits =? -2 {
+        bt=tu_prune(XDWord(xd_types[0].ptr[bt].elem))
+        bk=xd_types[0].ptr[bt].kind
+    }
+    if ((bk =? 'enum_' and xd_structs[0].ptr[XDWord(xd_types[0].ptr[bt].st)].union_) or bk =? 'opt') and xd_in_dewy(n) {
+        return [type=member_forward(n bt expected) bypass=true]
+    }
     if xd_sentinel[0] not=? 0 and fname =? xd_sentinel[0] {ide_complete_members(bt)}
-    let bk=xd_types[0].ptr[bt].kind
     if fname =? xd_len_name[0] {member_len_check(n bt)}
     # Dewy's `xs.length` of a container is `xs.len()`; `xs.ptr` of an array is `xs.data()`.
     if spelled & 2 not=? 0 and (bk =? 'array' or bk =? 'fixed' or bk =? 'str_' or is_map_type(bt) or is_dewy_set_type(bt)) and xd_in_dewy(n) {
         return [type=member_call(n false expected) bypass=true]
     }
-    if xd_kind(xd_representation(bt)) =? 'array' and fname =? xd_ptr_name[0] and xd_in_dewy(n) {
+    if fname =? xd_ptr_name[0] and (bk =? 'array' or (bk =? 'refined' and xd_types[0].ptr[tu_prune(XDWord(xd_types[0].ptr[bt].elem))].kind =? 'array')) and xd_in_dewy(n) {
         return [type=member_call(n true expected) bypass=true]
     }
     if bk =? 'module' {return [type=member_module(n bt expected is_callee) bypass=true]}
@@ -158,23 +185,38 @@ xd_member=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool):>CheckerMembe
             if fi >=? 0 {
                 xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
                 t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
-                if xd_ide[0] {member_field_ref(n si fi t)}
-                # A method held in a field is called; a function-valued field read bare is too.
-                let method:XDWord=0
-                if xd_kind(t) =? 'polyfn' {method=dewy_method_field(t)}
-                if method not=? 0 and not is_callee {return [type=member_method_value(n method is_callee expected) bypass=true]}
-                if xd_fn_type(t) {
-                    let called=member_fn_value(n t is_callee expected)
-                    if called >=? 0 {return [type=called bypass=true]}
+                let tk=xd_types[0].ptr[tu_prune(t)].kind
+                if xd_ide[0] or tk =? 'polyfn' or tk =? 'fn_' or tk =? 'cfn' or tk =? 'callable' or (xd_path_narrows[0] >? 0 and n not=? xd_no_narrow_at[0] and bk =? 'struct_') {
+                    return xd_member_field_tail(n bt bk si fi t tk is_callee expected)
                 }
-                if xd_path_narrows[0] >? 0 and n not=? xd_no_narrow_at[0] and bk =? 'struct_' {t=member_narrow_path(n t)}
+                return [type=t bypass=false]
             }
         }
         if t =? 0 {
-            let bypass=false
-            t=member_missing(n bt expected @bypass)
-            if bypass {return [type=t bypass=true]}
+            return xd_member_missing(n bt expected)
         }
     }
     [type=t bypass=false]
+}
+# `spelled` marks the member's spelling: 1 `add`, 2 `length`, 4 `copy` (the caller
+# compares the text once).
+xd_member=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool):>CheckerMemberResult=>$unsafe {
+    let bt=tu_prune(member_receiver(n expected))
+    let fname=XDWord(xd_nodes[0].ptr[n].name)
+    let bk=xd_types[0].ptr[bt].kind
+    if bk =? 'struct_' and spelled =? 0 and xd_sentinel[0] =? 0 and fname not=? xd_len_name[0] and xd_nodes[0].ptr[n].aux not=? -2 {
+        let si=XDWord(xd_types[0].ptr[bt].st)
+        let fi=xd_field(si fname)
+        if fi >=? 0 {
+            xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
+            let t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
+            let tk=xd_types[0].ptr[tu_prune(t)].kind
+            if not xd_ide[0] and tk not=? 'polyfn' and tk not=? 'fn_' and tk not=? 'cfn' and tk not=? 'callable' and (xd_path_narrows[0] <=? 0 or n =? xd_no_narrow_at[0]) {
+                return [type=t bypass=false]
+            }
+            return xd_member_field_tail(n bt bk si fi t tk is_callee expected)
+        }
+        return xd_member_missing(n bt expected)
+    }
+    xd_member_slow(n expected spelled is_callee bt fname bk)
 }

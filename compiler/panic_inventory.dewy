@@ -511,86 +511,133 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
     let n=root
     let nodes_p=nodes.ptr
     let lists_p=lists.ptr
+    if (ktbl[int64(((nodes_p + n) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
     loop true {
         let nd=nodes_p + n
         let info=int64(ktbl[int64((nd as ptr<uint32>)[0])])
-        if (info & 64) =? 0 {
-            if (info & 160) not=? 0 {
-                if (info & 32) not=? 0 or nd[0].aux =? 1 {
-                    panic_site(f n);
-                    nodes_p=nodes.ptr
-                    lists_p=lists.ptr
-                    if panic_stop and panic_witness.ptr[f] not=? 0 {return}
-                    nd=nodes_p + n
-                }
+        if (info & 160) not=? 0 {
+            if (info & 32) not=? 0 or nd[0].aux =? 1 {
+                panic_site(f n);
+                nodes_p=nodes.ptr
+                lists_p=lists.ptr
+                if panic_stop and panic_witness.ptr[f] not=? 0 {return}
+                nd=nodes_p + n
             }
-            let mask=info & 31
-            if mask =? 1 {
-                let x=PanicWord(nd[0].a)
-                if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
-            } else if mask =? 3 {
-                let xb=PanicWord(nd[0].b)
-                let xa=PanicWord(nd[0].a)
-                let hb=xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
-                let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
-                if hb {
-                    if ha {
-                        if sp >=? cap {
-                            cap=cap * 2
-                            panic_walk_stack.resize(cap)
-                            st=panic_walk_stack.ptr
-                        }
-                        st[sp]=int32<overflow='wrap'>(xb); sp += 1
-                        n=xa; continue
+        }
+        let mask=info & 31
+        if mask =? 1 {
+            let x=PanicWord(nd[0].a)
+            if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
+        } else if mask =? 3 {
+            let xb=PanicWord(nd[0].b)
+            let xa=PanicWord(nd[0].a)
+            let hb=xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+            if hb {
+                if ha {
+                    if sp >=? cap {
+                        cap=cap * 2
+                        panic_walk_stack.resize(cap)
+                        st=panic_walk_stack.ptr
                     }
-                    n=xb; continue
+                    st[sp]=int32<overflow='wrap'>(xb); sp += 1
+                    n=xa; continue
                 }
-                if ha {n=xa; continue}
-            } else if mask =? 16 {
-                let nk=PanicWord(nd[0].nlist)
-                if nk >? 0 {
-                    let base=PanicWord(nd[0].list)
-                    if nk =? 1 {
-                        let x=PanicWord(lists_p[base])
-                        if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
-                    } else {
-                        if sp + nk >? cap {
-                            cap=(sp + nk) * 2
-                            panic_walk_stack.resize(cap)
-                            st=panic_walk_stack.ptr
-                        }
-                        let i=nk - 1
-                        loop i >=? 1 {
-                            let x=lists_p[base + i]
-                            if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
-                            i -= 1
-                        }
-                        let x0=PanicWord(lists_p[base])
-                        if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x0; continue}
+                n=xb; continue
+            }
+            if ha {n=xa; continue}
+        } else if mask =? 16 {
+            let nk=PanicWord(nd[0].nlist)
+            if nk >? 0 {
+                let base=PanicWord(nd[0].list)
+                if nk =? 1 {
+                    let x=PanicWord(lists_p[base])
+                    if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
+                } else {
+                    if sp + nk >? cap {
+                        cap=(sp + nk) * 2
+                        panic_walk_stack.resize(cap)
+                        st=panic_walk_stack.ptr
                     }
-                }
-            } else if mask not=? 0 {
-                let nk:PanicWord=if mask & 16 not=? 0 {PanicWord(nd[0].nlist)} else {0}
-                if sp + nk + 3 >? cap {
-                    cap=(sp + nk + 3) * 2
-                    panic_walk_stack.resize(cap)
-                    st=panic_walk_stack.ptr
-                }
-                if nk >? 0 {
-                    let base=PanicWord(nd[0].list)
                     let i=nk - 1
-                    loop i >=? 0 {
+                    loop i >=? 1 {
                         let x=lists_p[base + i]
                         if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
                         i -= 1
                     }
+                    let x0=PanicWord(lists_p[base])
+                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x0; continue}
                 }
-                if mask & 4 not=? 0 and nd[0].c not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].c)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].c; sp += 1}
-                if mask & 2 not=? 0 and nd[0].b not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].b)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].b; sp += 1}
-                if mask & 1 not=? 0 and nd[0].a not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].a)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {
-                    n=PanicWord(nd[0].a)
-                    continue
+            }
+        } else if mask =? 17 {
+            let nk=PanicWord(nd[0].nlist)
+            let xa=PanicWord(nd[0].a)
+            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+            if nk >? 0 {
+                let base=PanicWord(nd[0].list)
+                if nk =? 1 {
+                    let x0=PanicWord(lists_p[base])
+                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+                    if h0 {
+                        if ha {
+                            if sp >=? cap {
+                                cap=cap * 2
+                                panic_walk_stack.resize(cap)
+                                st=panic_walk_stack.ptr
+                            }
+                            st[sp]=int32<overflow='wrap'>(x0); sp += 1
+                            n=xa; continue
+                        }
+                        n=x0; continue
+                    }
+                    if ha {n=xa; continue}
+                } else {
+                    if sp + nk >? cap {
+                        cap=(sp + nk) * 2
+                        panic_walk_stack.resize(cap)
+                        st=panic_walk_stack.ptr
+                    }
+                    let i=nk - 1
+                    loop i >=? 1 {
+                        let x=lists_p[base + i]
+                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
+                        i -= 1
+                    }
+                    let x0=PanicWord(lists_p[base])
+                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+                    if h0 {
+                        if ha {
+                            st[sp]=int32<overflow='wrap'>(x0); sp += 1
+                            n=xa; continue
+                        }
+                        n=x0; continue
+                    }
+                    if ha {n=xa; continue}
                 }
+            } else if ha {
+                n=xa; continue
+            }
+        } else if mask not=? 0 {
+            let nk:PanicWord=if mask & 16 not=? 0 {PanicWord(nd[0].nlist)} else {0}
+            if sp + nk + 3 >? cap {
+                cap=(sp + nk + 3) * 2
+                panic_walk_stack.resize(cap)
+                st=panic_walk_stack.ptr
+            }
+            if nk >? 0 {
+                let base=PanicWord(nd[0].list)
+                let i=nk - 1
+                loop i >=? 0 {
+                    let x=lists_p[base + i]
+                    if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
+                    i -= 1
+                }
+            }
+            if mask & 4 not=? 0 and nd[0].c not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].c)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].c; sp += 1}
+            if mask & 2 not=? 0 and nd[0].b not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].b)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].b; sp += 1}
+            if mask & 1 not=? 0 and nd[0].a not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].a)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {
+                n=PanicWord(nd[0].a)
+                continue
             }
         }
         if sp =? 0 {break}

@@ -216,10 +216,10 @@ xl_word_fits=(n:XLWord t:XLWord):>bool=>$unsafe {
     if sign {return v >=? -(XLWord(1) << (bits - 1)) and v <? (XLWord(1) << (bits - 1))}
     v >=? 0 and v <? (XLWord(1) << bits)
 }
-xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+xl_check_int_slow=(n:XLWord expected:XLWord initial:XLWord):>XLWord=>$unsafe {
+    if n <? -999999 {return xl_check_int_slow(0 expected initial)}
     let nd=xl_nodes[0].ptr + n
     let fl=nd[0].flags | 256
-    let initial=if xl_files[0].ptr[nd[0].pos >> 40].is_dewy {xl_math_int[0]} else {xl_int_type[0]}
     nd[0].type=int32<overflow='wrap'>(initial)
     if expected =? 0 {
         nd[0].flags=fl | 128
@@ -254,6 +254,29 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
         t=XLWord(xl_nodes[0].ptr[n].type)
     } else {t=initial}
     xl_finish(n t expected)
+}
+xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
+    let initial=if xl_files[0].ptr[nd[0].pos >> 40].is_dewy {xl_math_int[0]} else {xl_int_type[0]}
+    if not xl_exact_measure[0] and hdr[0] =? 1 {
+        if expected =? 0 {
+            nd[0].type=int32<overflow='wrap'>(initial)
+            nd[0].flags |= 384
+            xl_last[0]=n
+            return initial
+        }
+        if expected =? initial and nd[0].kind =? 'int_lit' {
+            let ti=xl_types[0].ptr + initial
+            if ti[0].kind =? 'int_' and (initial =? xl_math_int[0] or (ti[0].st =? 0 and ti[0].bits >=? 64 and ti[0].sign)) {
+                nd[0].type=int32<overflow='wrap'>(initial)
+                nd[0].flags=(nd[0].flags & ~256) | 128
+                xl_last[0]=n
+                return initial
+            }
+        }
+    }
+    xl_check_int_slow(n expected initial)
 }
 xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
     let nd=xl_nodes[0].ptr + n

@@ -116,7 +116,12 @@ checker_vardecls_bind=(input:ptr<CheckerDeclInput>):>VWord=>$unsafe {
     vd_math_int_type=input[0].math_int_type
     0
 }
-vd_kind=(t:VWord):>TK=>$unsafe {vd_types[0].ptr[tu_prune(t)].kind}
+vd_kind=(t:VWord):>TK=>$unsafe {
+    let tp=vd_types[0].ptr
+    let k=tp[t].kind
+    if k =? 'var' and tp[t].ref not=? 0 {return tp[tu_prune(t)].kind}
+    k
+}
 vd_flag=(n:VWord f:VWord):>bool=>$unsafe {VWord(vd_nodes[0].ptr[n].flags) & f not=? 0}
 vd_kid=(n:VWord i:VWord):>VWord=>$unsafe {VWord(vd_lists[0][VWord(vd_nodes[0].ptr[n].list) + i])}
 vd_file_dewy=(pos:VWord):>bool=>$unsafe {vd_files[0].ptr[pos >> 40].is_dewy}
@@ -125,8 +130,9 @@ vd_dewy_at=(pos:VWord):>bool=>$unsafe {
     pos >? 0 and f <? vd_files[0].length and vd_files[0].ptr[f].is_dewy
 }
 vd_union=(t0:VWord):>bool=>$unsafe {
-    let t=tu_prune(t0)
-    vd_types[0].ptr[t].kind =? 'enum_' and vd_structs[0].ptr[VWord(vd_types[0].ptr[t].st)].union_
+    let tp=vd_types[0].ptr
+    let t:VWord=if tp[t0].kind =? 'var' and tp[t0].ref not=? 0 {tu_prune(t0)} else {t0}
+    tp[t].kind =? 'enum_' and vd_structs[0].ptr[VWord(tp[t].st)].union_
 }
 vd_or_flags=(l:VWord f:VWord):>void=>$unsafe {vd_locals[0][l].flags=int32<overflow='wrap'>(VWord(vd_locals[0].ptr[l].flags) | f)}
 # `n * unit` (or its negation) with a numeric literal n and a named unit, unchecked:
@@ -311,7 +317,8 @@ vd_decl=(s:VWord):>void=>$unsafe {
     }
     if vd_effects[0] and not typed {t=decl_storage(s t)}
     # (a value parameter's binding keeps its integer refinement: `s:-1|1` stays one)
-    if not typed and vd_refining[0] and node_aux2(vd_nodes[0].ptr[s].op_ext) =? 1 and vd_nodes[0].ptr[s].b not=? 0 {t=decl_value_param(s t)}
+    let soe0=vd_nodes[0].ptr[s].op_ext
+    if not typed and vd_refining[0] and (soe0 >> uint32(8)) not=? uint32(0) and node_aux2(soe0) =? 1 and vd_nodes[0].ptr[s].b not=? 0 {t=decl_value_param(s t)}
     if t =? 0 {decl_error(s 0 2)}
     if unit not=? 0 {t=decl_temperature(s t unit)}
     if t not=? tk_for {tk=vd_kind(t)}
@@ -327,7 +334,8 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let b=VWord(sn2[0].b)
     if unit not=? 0 or (b not=? 0 and vd_watch[0].quaternions >? 0) {vd_post_rare(s l b unit)}
     let sfl=VWord(sn2[0].flags)
-    let saux2=node_aux2(sn2[0].op_ext)
+    let soe=sn2[0].op_ext
+    let saux2:int32=if (soe >> uint32(8)) =? uint32(0) {0} else {node_aux2(soe)}
     let lfl:VWord=if (sfl & 33554432) not=? 0 {66048} else if (sfl & 262144) not=? 0 {197120} else {512}
     if saux2 =? 1 {lfl |= 524288}
     let lp=vd_locals[0].ptr + l

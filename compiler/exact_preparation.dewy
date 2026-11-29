@@ -412,8 +412,23 @@ exact_set_node_type=(n:PrepareWord t:int32):>void=>$unsafe {
     nodes.ptr[n].type = t
 }
 
-exact_push_lower_site=(n:PrepareWord):>void=>$unsafe {
+exact_push_lower_site_slow=(n:PrepareWord):>void=>$unsafe {
+    if n <? -999999 {exact_push_lower_site_slow(0); return}
     exact_lower_sites.push(n)
+}
+
+exact_push_lower_site=(n:PrepareWord):>void=>$unsafe {
+    let p=exact_lower_sites.ptr
+    if p not=? (uint64(0) as ptr<int64>) {
+        let h=(p as ptr<int64>) - 3
+        if h[0] =? 1 and h[1] <? h[2] {
+            let idx=h[1]
+            p[idx]=n
+            h[1]=idx + 1
+            return
+        }
+    }
+    exact_push_lower_site_slow(n)
 }
 
 exact_prep_push_control=(cond:PrepareWord):>PrepareWord=>$unsafe {
@@ -573,47 +588,60 @@ exact_prep_post=(n:PrepareWord owner:PrepareWord k:NK eflags:PrepareWord):>bool=
     false
 }
 
-exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
-    if n <=? 0 {return}
+exact_prep_revisited=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
+    if n <? -999999 {exact_prep_revisited(0 owner store); return}
+    if store and (exact_marks_p[n] & 3) =? 1 {exact_store(n owner)}
+}
+
+exact_prep_pre_rewrite=(n:PrepareWord k:NK):>PrepareWord=>$unsafe {
+    if n <? -999999 {return exact_prep_pre_rewrite(0 k)}
+    let nd=nodes.ptr + n
+    if k =? 'conv' and nd[0].aux =? int32(int64(CV.none_)) {
+        exact_prep_pre_conv(n)
+    }
+    else if k =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN {
+        exact_prep_pre_assign(n)
+    }
+    PrepareWord(((nodes.ptr + n) as ptr<uint32>)[0])
+}
+
+exact_prep_measure=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
+    if n <? -999999 {exact_prep_measure(0 owner store); return}
+    if store {exact_measure_boundary(n owner)}
+    else {exact_measure_visit(n owner false)}
+}
+
+exact_prep_rec=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
+    if n >=? exact_marks_len {exact_reserve(n)}
+    let em=exact_marks_p
+    let m=em[n]
+    if (m & 4) not=? 0 {
+        if store and (m & 3) =? 1 {exact_prep_revisited(n owner store)}
+        return
+    }
+    em[n]=m | 4
     let np=nodes.ptr
     let nd=np + n
     let ktag=PrepareWord((nd as ptr<uint32>)[0])
     let kfp=exact_kflags_p
     let kf=PrepareWord(kfp[ktag])
-    if (kf & 144) not=? 0 and ((kf & 16) not=? 0 or nd[0].nlist =? 0) {return}
-    if n >=? exact_marks_len {exact_reserve(n)}
-    let em=exact_marks_p
-    if em[n] & 4 not=? 0 {
-        if store and em[n] & 3 =? 1 {exact_store(n owner)}
-        return
-    }
-    em[n] |= 4
-    let k=nd[0].kind
     if (kf & 32) not=? 0 {
-        if k =? 'conv' and nd[0].aux =? int32(int64(CV.none_)) {
-            exact_prep_pre_conv(n)
-            np=nodes.ptr; nd=np + n
-            k=nd[0].kind
-            ktag=PrepareWord((nd as ptr<uint32>)[0])
-            kf=PrepareWord(kfp[ktag])
-        }
-        else if k =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN {
-            exact_prep_pre_assign(n)
-            np=nodes.ptr; nd=np + n
-        }
+        ktag=exact_prep_pre_rewrite(n nd[0].kind)
+        kf=PrepareWord(kfp[ktag])
+        np=nodes.ptr; nd=np + n
     }
     if (kf & 1) not=? 0 {
         if exact_collect_writes {exact_push_lower_site(n)}
         if (kf & 64) not=? 0 {return}
     }
     if exact_measure_on {
-        if store {exact_measure_boundary(n owner)}
-        else {exact_measure_visit(n owner false)}
+        exact_prep_measure(n owner store)
         np=nodes.ptr; nd=np + n
     }
     # eflags: 1=math, 2=operator, 4=cmp, 8=conversion, 16=policy, 32=control
     let eflags:PrepareWord=if (kf & 8) not=? 0 {32} else {0}
     let previous_control:PrepareWord=-1
+    let k=nd[0].kind
     if (kf & 2) not=? 0 {
         if k =? 'while_' or k =? 'for_' {
             previous_control=exact_prep_push_control(PrepareWord(nd[0].a))
@@ -631,7 +659,7 @@ exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
                 let cnd=np + ca
                 let ckf=PrepareWord(kfp[int64((cnd as ptr<uint32>)[0])])
                 if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                    exact_prepare_node(ca owner not ((eflags & 31) not=? 0 or k =? 'exprstmt' or (k =? 'match_' and exact_match_literals(n))))
+                    exact_prep_rec(ca owner not ((eflags & 31) not=? 0 or k =? 'exprstmt' or (k =? 'match_' and exact_match_literals(n))))
                     np=nodes.ptr
                 }
             }
@@ -642,7 +670,7 @@ exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
                 let cnd=np + cb
                 let ckf=PrepareWord(kfp[int64((cnd as ptr<uint32>)[0])])
                 if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                    exact_prepare_node(cb owner (eflags & 39) =? 0)
+                    exact_prep_rec(cb owner (eflags & 39) =? 0)
                     np=nodes.ptr
                 }
             }
@@ -653,7 +681,7 @@ exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
                 let cnd=np + cc
                 let ckf=PrepareWord(kfp[int64((cnd as ptr<uint32>)[0])])
                 if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                    exact_prepare_node(cc owner (eflags & 32) =? 0)
+                    exact_prep_rec(cc owner (eflags & 32) =? 0)
                     np=nodes.ptr
                 }
             }
@@ -669,7 +697,7 @@ exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
                         let cnd=np + ci
                         let ckf=PrepareWord(kfp[int64((cnd as ptr<uint32>)[0])])
                         if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                            exact_prepare_node(ci owner child_store)
+                            exact_prep_rec(ci owner child_store)
                             np=nodes.ptr
                         }
                     }
@@ -685,6 +713,14 @@ exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
     }
     if (exact_marks_p[n] & 3) =? 1 and (store or (k =? 'conv' and (PrepareWord(nodes.ptr[n].flags) & NF_EXPLICIT_INTEGER) not=? 0)) {exact_store(n owner)}
     if previous_control >=? 0 {exact_prep_pop_control(previous_control)}
+}
+
+exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
+    if n <=? 0 {return}
+    let nd=nodes.ptr + n
+    let kf=PrepareWord(exact_kflags_p[int64((nd as ptr<uint32>)[0])])
+    if (kf & 144) not=? 0 and ((kf & 16) not=? 0 or nd[0].nlist =? 0) {return}
+    exact_prep_rec(n owner store)
 }
 
 exact_pure_float_tree=(n:PrepareWord):>bool=>$unsafe {
@@ -737,14 +773,19 @@ exact_prepare=():>void=>$unsafe {
         # Each write/control boundary is recorded once, O(N+E); lowering
         # replays O(writes + controls) instead of walking the body again.
         prepare_collect_writes[0]=not fns.ptr[f].writes_ready
-        exact_lower_sites.clear()
+        if exact_lower_sites.length >? 0 {exact_lower_sites.clear()}
         exact_prepare_node(body f false)
         if exact_collect_writes {
-            fns.ptr[f].write_sites = exact_lower_sites
+            if exact_lower_sites.length >? 0 {
+                fns.ptr[f].write_sites = exact_lower_sites
+                exact_lower_sites = []
+            } else if fns.ptr[f].write_sites.length >? 0 {
+                fns.ptr[f].write_sites = []
+            }
             fns.ptr[f].writes_ready = true
         }
         prepare_collect_writes[0]=false
-        exact_lower_sites.clear()
+        if exact_lower_sites.length >? 0 {exact_lower_sites.clear()}
         if nodes.ptr[body].kind =? 'block' and nodes.ptr[body].aux not=? 0 {
             if exact_measure_on {exact_measure_boundary(block_value(body) f)}
             exact_store(block_value(body) f)

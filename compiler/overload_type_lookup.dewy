@@ -8,7 +8,8 @@ from p"call_argument_checks.dewy" import (match_type)
 from p"ide.jo" import (ide_on)
 from p"types.jo" import (has_var)
 from p"checker_type_entries.dewy" import (get_fn_inst)
-from p"checker_signature.dewy" import (fn_sig)
+from p"check.jo" import (decl_infos)
+from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (dt)
 from p"checker_contexts.dewy" import (cur_mod)
@@ -64,14 +65,16 @@ choose_from_types=(name:int64 decls:array<int64> ts:array<int64> pos:int64 requi
     let bestb:array<int64>=[]
     let bestgen=false
     loop k in 0.. and d in decls {
-        let sig=fn_sig(d)
         if nkids(d) not=? ts.length {continue}
-        let binds:array<int64>=fill(0 OverloadTypeLookupWord(sig.ntp))
+        let di=fn_sig_ensure(d)
+        let sntp=OverloadTypeLookupWord(decl_infos.ptr[di].sig.ntp)
+        let smm=OverloadTypeLookupWord(decl_infos.ptr[di].sig.mutmask)
+        let binds:array<int64>=if sntp >? 0 {fill(0 sntp)} else {[]}
         let cost:OverloadTypeLookupWord=0
         let ok=true
         loop i in 0.. and t in ts {
-            let r=match_type(sig.params[i] t @binds 0)
-            if r <? 0 or (OverloadTypeLookupWord(sig.mutmask) & (1 << i) not=? 0 and r =? 1) {
+            let r=match_type(decl_infos.ptr[di].sig.params.ptr[i] t @binds 0)
+            if r <? 0 or (smm & (1 << i) not=? 0 and r =? 1) {
                 ok=false
                 break
             }
@@ -79,11 +82,11 @@ choose_from_types=(name:int64 decls:array<int64> ts:array<int64> pos:int64 requi
         }
         if not ok {continue}
         # (a tie: the one without type parameters, as __fmt(m: f64[,]) over __fmt[T](m: T[,]))
-        if cost <? bestcost or (cost =? bestcost and sig.ntp =? 0 and bestgen) {
+        if cost <? bestcost or (cost =? bestcost and sntp =? 0 and bestgen) {
             best=k
             bestcost=cost
             bestb=binds
-            bestgen=sig.ntp >? 0
+            bestgen=sntp >? 0
         }
     }
     if best <? 0 {

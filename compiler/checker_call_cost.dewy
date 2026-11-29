@@ -29,9 +29,11 @@ arg_cost=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
     let afl=CCWord(an[0].flags)
     let ak=an[0].kind
     if nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
-        let t=if nt =? pat and (CCWord(types.ptr[pat].flags) & 1) =? 0 {pat} else {tu_prune(pat)}
-        if (nt =? t or tu_prune(nt) =? t) and (CCWord(types.ptr[t].flags) & 1) =? 0 {
-            let tk=types.ptr[t].kind
+        let tp=types.ptr
+        let t:CCWord=if tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {tu_prune(pat)} else {pat}
+        let nt1:CCWord=if nt =? t {t} else if tp[nt].kind =? 'var' and tp[nt].ref not=? 0 {tu_prune(nt)} else {nt}
+        if nt1 =? t and (CCWord(tp[t].flags) & 1) =? 0 {
+            let tk=tp[t].kind
             if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
                 if not ctx_dependent(a) {return 0}
             }
@@ -91,8 +93,9 @@ arg_cost_plain=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
     let ak=an[0].kind
     if nt not=? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
         let tp=types.ptr
-        let t=if nt =? pat and (CCWord(tp[pat].flags) & 1) =? 0 {pat} else {tu_prune(pat)}
-        if (nt =? t or tu_prune(nt) =? t) and (CCWord(tp[t].flags) & 1) =? 0 {
+        let t:CCWord=if tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {tu_prune(pat)} else {pat}
+        let nt1:CCWord=if nt =? t {t} else if tp[nt].kind =? 'var' and tp[nt].ref not=? 0 {tu_prune(nt)} else {nt}
+        if nt1 =? t and (CCWord(tp[t].flags) & 1) =? 0 {
             let tk=tp[t].kind
             if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
                 return 0
