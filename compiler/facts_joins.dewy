@@ -445,7 +445,7 @@ fj_join_elem_proj=(@s:FactState a:FactState b:FactState rv:JoinWord @selector:Jo
     fact_slot_ref(@s selector) >=? 0
 }
 
-fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> same_idx_p:ptr<int32> @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
+fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> same_idx_p:ptr<int32> proj_no_elem:bool @chg_bits:JoinWord @skipped_same:JoinWord @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
     if at <? 0 {fj_noinline_hook()}
     let abp=a.bindings.ptr
     let bbp=b.bindings.ptr
@@ -456,15 +456,28 @@ fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:Jo
         if j <? 0 {continue}
         let other=bbp[j].value
         let bval=binding.value
+        if bval =? other and bval >=? 0 and bval <? term_cap {
+            fact_bind(@s binding.place bval)
+            if bbp[j].event =? binding.event {fact_rebind(@s binding.place bval binding.event binding.prior)}
+            if same_gen_p[bval] not=? sg {
+                same_gen_p[bval]=sg
+                if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (bval & 63))) not=? 0) {
+                    same_idx_p[bval]=int32<overflow='wrap'>(left.length)
+                    left.push(bval)
+                    right.push(bval)
+                    merged.push(bval)
+                } else {
+                    same_idx_p[bval]=int32(-1)
+                    skipped_same += 1
+                }
+            }
+            continue
+        }
+        if bval not=? other {renamed=true}
         let v=bval
         let prior:JoinWord=-1
-        if bval =? other and bval >=? 0 and bval <? term_cap {
-            if same_gen_p[bval] =? sg {prior=JoinWord(same_idx_p[bval])}
-        } else {
-            if bval not=? other {renamed=true}
-            let cp=fact_pair_find(chg_l chg_r pairs bval other)
-            if cp >=? 0 {prior=chg_idx.ptr[cp]}
-        }
+        let cp=fact_pair_find(chg_l chg_r pairs bval other)
+        if cp >=? 0 {prior=chg_idx.ptr[cp]}
         if prior >=? 0 {v=merged.ptr[prior]}
         else if v not=? other {
             v=fact_new(@s fact_hull(fact_bound(a v) fact_bound(b other) at) fact_join_term(a v b other))
@@ -473,14 +486,10 @@ fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:Jo
         fact_bind(@s binding.place v)
         if v =? bval and bbp[j].event =? binding.event {fact_rebind(@s binding.place v binding.event binding.prior)}
         if prior <? 0 {
-            if bval =? other and bval >=? 0 and bval <? term_cap {
-                same_gen_p[bval]=sg
-                same_idx_p[bval]=int32<overflow='wrap'>(left.length)
-            } else {
-                let pair=fact_pair_key(bval other)
-                fact_pair_add(chg_l chg_r @pairs pair)
-                chg_l.push(bval); chg_r.push(other); chg_idx.push(left.length)
-            }
+            let pair=fact_pair_key(bval other)
+            fact_pair_add(chg_l chg_r @pairs pair)
+            chg_l.push(bval); chg_r.push(other); chg_idx.push(left.length)
+            if bval not=? other {chg_bits |= (JoinWord(1) << (bval & 63)) | (JoinWord(1) << (other & 63))}
             left.push(bval)
             right.push(other)
             merged.push(v)
@@ -696,6 +705,8 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         return s
     }
     let renamed=false
+    let chg_bits:JoinWord=0
+    let skipped_same:JoinWord=0
     let left=fj_left_pool; fj_left_pool=[]; left.clear()
     let right=fj_right_pool; fj_right_pool=[]; right.clear()
     let merged=fj_merged_pool; fj_merged_pool=[]; merged.clear()
@@ -731,10 +742,15 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             if bval >=? 0 and bval <? term_cap {
                 if same_gen_p[bval] not=? sg {
                     same_gen_p[bval]=sg
-                    same_idx_p[bval]=int32<overflow='wrap'>(left.length)
-                    left.push(bval)
-                    right.push(bval)
-                    merged.push(bval)
+                    if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (bval & 63))) not=? 0) {
+                        same_idx_p[bval]=int32<overflow='wrap'>(left.length)
+                        left.push(bval)
+                        right.push(bval)
+                        merged.push(bval)
+                    } else {
+                        same_idx_p[bval]=int32(-1)
+                        skipped_same += 1
+                    }
                 }
             } else {
                 let prior=fact_pair_find(chg_l chg_r pairs bval bval)
@@ -762,13 +778,14 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             let pair=fact_pair_key(bval other)
             fact_pair_add(chg_l chg_r @pairs pair)
             chg_l.push(bval); chg_r.push(other); chg_idx.push(left.length)
+            chg_bits |= (JoinWord(1) << (bval & 63)) | (JoinWord(1) << (other & 63))
             left.push(bval)
             right.push(other)
             merged.push(v)
         }
     }
     if aligned <? a.bindings.length {
-        fj_join_non_aligned(@s a b aligned at term_cap sg same_gen_p same_idx_p @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
+        fj_join_non_aligned(@s a b aligned at term_cap sg same_gen_p same_idx_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
     }
     let binding_pairs=merged.length
     if a.projections.length >? 0 and b.projections.length >? 0 {
@@ -778,7 +795,7 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         let bp_p=b.projections.ptr
         let a_pmask:JoinWord=a.proj_base_mask
         let b_pmask:JoinWord=b.proj_base_mask
-        loop cursor <? merged.length and merged.length <? FACT_CAP {
+        loop cursor <? merged.length and merged.length + skipped_same <? FACT_CAP {
             let lv=left.ptr[cursor]
             let rv=right.ptr[cursor]
             if (proj_no_elem and lv =? rv) or (a_pmask & (JoinWord(1) << (lv & 63))) =? 0 or (b_pmask & (JoinWord(1) << (rv & 63))) =? 0 {
@@ -794,30 +811,38 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
                 if p.element and not fj_join_elem_proj(@s a b rv @selector @qi @element_keys_ready) {continue}
                 if qi <? 0 {continue}
                 let q=bp_p[qi]
-                if merged.length >=? FACT_CAP {break}
+                if merged.length + skipped_same >=? FACT_CAP {break}
                 let pv=p.value
                 let qv=q.value
+                if pv =? qv and pv >=? 0 and pv <? term_cap {
+                    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(merged.ptr[cursor] selector p.element pv))}
+                    if same_gen_p[pv] not=? sg {
+                        same_gen_p[pv]=sg
+                        if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (pv & 63))) not=? 0) {
+                            same_idx_p[pv]=int32<overflow='wrap'>(left.length)
+                            left.push(pv)
+                            right.push(pv)
+                            merged.push(pv)
+                        } else {
+                            same_idx_p[pv]=int32(-1)
+                            skipped_same += 1
+                        }
+                    }
+                    continue
+                }
+                if pv not=? qv {renamed=true}
                 let v=pv
                 let prior:JoinWord=-1
-                if pv =? qv and pv >=? 0 and pv <? term_cap {
-                    if same_gen_p[pv] =? sg {prior=JoinWord(same_idx_p[pv])}
-                } else {
-                    if pv not=? qv {renamed=true}
-                    let cp=fact_pair_find(chg_l chg_r pairs pv qv)
-                    if cp >=? 0 {prior=chg_idx.ptr[cp]}
-                }
+                let cp=fact_pair_find(chg_l chg_r pairs pv qv)
+                if cp >=? 0 {prior=chg_idx.ptr[cp]}
                 if prior >=? 0 {v=merged.ptr[prior]}
                 else if v not=? qv {v=fact_new(@s fact_hull(fact_bound(a v) fact_bound(b qv) at) fact_join_term(a v b qv))}
                 if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(merged.ptr[cursor] selector p.element v))}
                 if prior <? 0 {
-                    if pv =? qv and pv >=? 0 and pv <? term_cap {
-                        same_gen_p[pv]=sg
-                        same_idx_p[pv]=int32<overflow='wrap'>(left.length)
-                    } else {
-                        let pair=fact_pair_key(pv qv)
-                        fact_pair_add(chg_l chg_r @pairs pair)
-                        chg_l.push(pv); chg_r.push(qv); chg_idx.push(left.length)
-                    }
+                    let pair=fact_pair_key(pv qv)
+                    fact_pair_add(chg_l chg_r @pairs pair)
+                    chg_l.push(pv); chg_r.push(qv); chg_idx.push(left.length)
+                    if pv not=? qv {chg_bits |= (JoinWord(1) << (pv & 63)) | (JoinWord(1) << (qv & 63))}
                     left.push(pv)
                     right.push(qv)
                     merged.push(v)

@@ -228,12 +228,24 @@ reject_spelled_jo_type=(nm:TypeNameWord pos:TypeNameWord):>void=>{
     fatal(pos "`{w}` is not a Dewy type name: write `{dewy_type_word(w)}`")
 }
 
-jo_type_spelling=(nm:TypeNameWord s:TypeNameWord pos:TypeNameWord):>void=>{
+let jo_type_univ_syms:array<int32>=[]
+let jo_type_univ_len:TypeNameWord=-1
+jo_type_spelling=(nm:TypeNameWord s:TypeNameWord pos:TypeNameWord):>void=>$unsafe {
     let bound=jo_type_names.length
     if bound =? 0 {
         register_jo_type_names()
         bound=jo_type_names.length
     }
-    if nm >=? bound or not jo_type_names[nm] or s =? 0 {return}
-    if dewy_at(pos) and (universe.get(nm) ?? 0) =? s {reject_spelled_jo_type(nm pos)}
+    if nm >=? bound or not jo_type_names.ptr[nm] or s =? 0 {return}
+    if syms.ptr[s].decl not=? 0 or syms.ptr[s].kind not=? 'type_' or not dewy_at(pos) {return}
+    if jo_type_univ_len not=? universe.length or jo_type_univ_syms.length <? bound {
+        jo_type_univ_len=universe.length
+        jo_type_univ_syms=fill(int32(0) bound)
+    }
+    let us=TypeNameWord(jo_type_univ_syms.ptr[nm])
+    if us =? 0 {
+        us=(universe.get(nm) ?? (-1))
+        jo_type_univ_syms.ptr[nm]=int32<overflow='wrap'>(us)
+    }
+    if us =? s {reject_spelled_jo_type(nm pos)}
 }

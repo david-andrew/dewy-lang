@@ -24,11 +24,16 @@ let tp_inputs:ptr<TypePropertyInput>=$unsafe (uint64(0) as ptr<TypePropertyInput
 let tp_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
 let tp_refine:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 let tp_has_fn_memo:array<uint8>=[]
+let tp_hf_stack:array<PWord>=[]
+let tp_hf_seen:array<uint32>=[]
+let tp_hf_gen:uint32=0
+let tp_hf_busy:bool=false
 type_property_bind=(input:ptr<TypePropertyInput>):>PWord=>$unsafe {
     tp_inputs=input
     tp_types=input[0].types
     tp_refine=input[0].refine_active
     tp_has_fn_memo=[]
+    tp_hf_busy=false
     0
 }
 tp_type_string=(t:PWord):>string=>tf_string(t false)
@@ -137,18 +142,7 @@ tp_plain_problem=(t0:PWord):>string=>$unsafe {
 }
 
 # Search the complete reachable type graph; memoize only the completed root.
-tp_type_has_fn=(t0:PWord):>bool=>$unsafe {
-    let root=tp_prune(t0)
-    if root <? tp_has_fn_memo.length {
-        let c=tp_has_fn_memo.ptr[root]
-        if c not=? 0 {return c =? 2}
-    }
-    let rk=tp_types[0].ptr[root].kind
-    match rk {
-        <'fn_'|'polyfn'|'callable'> => {return true}
-        <'array'|'opt'|'fixed'|'box'|'tuple'|'struct_'|'enum_'> => {}
-        _ => {return false}
-    }
+tp_type_has_fn_reentrant=(root:PWord):>bool=>$unsafe {
     let pending=[root]
     let seen:dict<int64 bool>=[]
     let found=false
@@ -188,6 +182,96 @@ tp_type_has_fn=(t0:PWord):>bool=>$unsafe {
             }
         }
     }
+    if root >=? tp_has_fn_memo.length {tp_has_fn_memo.resize(max(root + 1 tp_has_fn_memo.length * 2))}
+    tp_has_fn_memo.ptr[root] = if found {uint8(2)} else {uint8(3)}
+    found
+}
+tp_type_has_fn=(t0:PWord):>bool=>$unsafe {
+    let root=tp_prune(t0)
+    if root <? tp_has_fn_memo.length {
+        let c=tp_has_fn_memo.ptr[root]
+        if c not=? 0 {return c =? 2}
+    }
+    let rk=tp_types[0].ptr[root].kind
+    if rk =? 'fn_' or rk =? 'polyfn' or rk =? 'callable' {return true}
+    if rk =? 'array' or rk =? 'opt' or rk =? 'fixed' or rk =? 'box' {
+        let el=tp_prune(PWord(tp_types[0].ptr[root].elem))
+        if el <? tp_has_fn_memo.length {
+            let ec=tp_has_fn_memo.ptr[el]
+            if ec not=? 0 {
+                if root >=? tp_has_fn_memo.length {tp_has_fn_memo.resize(max(root + 1 tp_has_fn_memo.length * 2))}
+                tp_has_fn_memo.ptr[root] = ec
+                return ec =? 2
+            }
+        }
+        let ek=tp_types[0].ptr[el].kind
+        if ek =? 'fn_' or ek =? 'polyfn' or ek =? 'callable' {
+            if root >=? tp_has_fn_memo.length {tp_has_fn_memo.resize(max(root + 1 tp_has_fn_memo.length * 2))}
+            tp_has_fn_memo.ptr[root] = uint8(2)
+            return true
+        }
+        if ek not=? 'array' and ek not=? 'opt' and ek not=? 'fixed' and ek not=? 'box' and ek not=? 'tuple' and ek not=? 'struct_' and ek not=? 'enum_' {
+            if root >=? tp_has_fn_memo.length {tp_has_fn_memo.resize(max(root + 1 tp_has_fn_memo.length * 2))}
+            tp_has_fn_memo.ptr[root] = uint8(3)
+            return false
+        }
+    } else if rk not=? 'tuple' and rk not=? 'struct_' and rk not=? 'enum_' {
+        return false
+    }
+    if tp_hf_busy {return tp_type_has_fn_reentrant(root)}
+    tp_hf_busy=true
+    tp_hf_gen=uint32<overflow='wrap'>(uint64(tp_hf_gen) + 1)
+    if tp_hf_gen =? uint32(0) {
+        if tp_hf_seen.length >? 0 {mem_set(tp_hf_seen.ptr as ptr<uint8> 0 tp_hf_seen.length * 4)}
+        tp_hf_gen=uint32(1)
+    }
+    let gen=tp_hf_gen
+    tp_hf_stack.clear()
+    tp_hf_stack.push(root)
+    let found=false
+    loop tp_hf_stack.length >? 0 {
+        let t=tp_prune(tp_hf_stack.pop())
+        if t >=? tp_hf_seen.length {tp_hf_seen.resize(max(t + 64 max(tp_types[0].length + 64 tp_hf_seen.length * 2)))}
+        if tp_hf_seen.ptr[t] =? gen {continue}
+        tp_hf_seen.ptr[t] = gen
+        let k=tp_types[0].ptr[t].kind
+        if k =? 'fn_' or k =? 'polyfn' or k =? 'callable' {
+            found=true
+            break
+        }
+        if t <? tp_has_fn_memo.length {
+            let cached=tp_has_fn_memo.ptr[t]
+            if cached not=? 0 {
+                if cached =? 2 {
+                    found=true
+                    break
+                }
+                continue
+            }
+        }
+        if k =? 'array' or k =? 'opt' or k =? 'fixed' or k =? 'box' {tp_hf_stack.push(PWord(tp_types[0].ptr[t].elem))}
+        else if k =? 'tuple' {
+            loop i in [0..PWord(tp_types[0].ptr[t].nargs)) {tp_hf_stack.push(tp_targ(t  i))}
+        }
+        else if k =? 'struct_' or k =? 'enum_' {
+            let si=PWord(tp_types[0].ptr[t].st)
+            tp_inputs[0].host[0].check_struct_fields(si)
+            let sp=tp_inputs[0].structs[0].ptr + si
+            if sp[0].union_ {
+                loop i in [0..PWord(sp[0].ntargs)) {tp_hf_stack.push(tp_struct_targ(si  i))}
+            }
+            let fp=tp_inputs[0].fields[0].ptr
+            let f0=PWord(sp[0].fields)
+            loop i in [0..PWord(sp[0].nfields)) {tp_hf_stack.push(PWord(fp[f0 + i].type))}
+            let vp=tp_inputs[0].variants[0].ptr
+            let v0=PWord(sp[0].variants)
+            loop v in [0..PWord(sp[0].nvariants)) {
+                let vf0=PWord(vp[v0 + v].fields)
+                loop i in [0..PWord(vp[v0 + v].nfields)) {tp_hf_stack.push(PWord(fp[vf0 + i].type))}
+            }
+        }
+    }
+    tp_hf_busy=false
     # A back edge alone does not prove a subtree has no functions. Cache the
     # completed root result, never a provisional answer inside a recursive type.
     if root >=? tp_has_fn_memo.length {tp_has_fn_memo.resize(max(root + 1 tp_has_fn_memo.length * 2))}

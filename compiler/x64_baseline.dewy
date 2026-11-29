@@ -830,6 +830,36 @@ bl_emit_helper_arruniq=(lf:BlWord t:BlWord):>bool=>$unsafe {
 let bl_cur_lf:BlWord=0
 let bl_cur_fi:BlWord=0
 let bl_cur_ret:BlWord=0
+let bl_cur_has_cb:bool=false
+let bl_cb_lfuncs:array<uint8>=[]
+let bl_cb_seen_len:BlWord=-1
+let bl_cb_epoch:BlWord=-1
+let bl_exact_flags:array<uint8>=[]
+let bl_exact_seen_len:BlWord=-1
+let bl_exact_epoch:BlWord=-1
+bl_sync_exact_owners=():>void=>$unsafe {
+    let n:BlWord=fns.length
+    if bl_exact_flags.length <? n {bl_exact_flags.resize(n + 64)}
+    mem_set(bl_exact_flags.ptr  0  n)
+    let ep=bl_exact_flags.ptr
+    loop [f _] in exact_owners {
+        if f >=? 0 and f <? n {ep[f]=uint8(1)}
+    }
+    bl_exact_seen_len=exact_owners.length
+    bl_exact_epoch=lower_epoch
+}
+bl_sync_cb_lfuncs=():>void=>$unsafe {
+    let n:BlWord=lfuncs.length
+    if bl_cb_lfuncs.length <? n {bl_cb_lfuncs.resize(n + 64)}
+    mem_set(bl_cb_lfuncs.ptr  0  n)
+    let cp=bl_cb_lfuncs.ptr
+    loop [k _] in callback_calls {
+        let clf:BlWord=k >> 32
+        if clf >=? 0 and clf <? n {cp[clf]=uint8(1)}
+    }
+    bl_cb_seen_len=callback_calls.length
+    bl_cb_epoch=lower_epoch
+}
 let bl_sret_off:XWord=0
 let bl_sp:XWord=0
 let bl_frame_max:XWord=0
@@ -883,6 +913,7 @@ let bl_scan_managed:bool=false
 let bl_scan_syscall:bool=false
 let bl_scan_sret:bool=false
 let bl_scan_exact_in_loop:bool=false
+let bl_scan_ref_in_loop:bool=false
 let bl_scan_exact_wide_in_loop:bool=false
 let bl_scan_math_bit_in_loop:bool=false
 let bl_scan_dyn_loop:bool=false
@@ -1469,7 +1500,10 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
         }
         if op =? 'shl' or op =? 'shr' {
             let [known_c lit_c]=integer_constant(b0)
-            return known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 and bl_exact_2word_ok(a)
+            if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 {
+                return bl_exact_2word_ok(a)
+            }
+            return bl_exact_2word_ok(a) and bl_exact_2word_ok(b0)
         }
         if op =? 'slash' or op =? 'percent' {
             if dewy_at(nodes.ptr[n].pos) {
@@ -1562,10 +1596,12 @@ bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
         }
         if op =? 'shl' or op =? 'shr' {
             let b0:BlWord=BlWord(nodes.ptr[n].b)
-            let [known_c lit_c]=integer_constant(b0)
-            if not known_c or has_flag(b0 NF_U64) or lit_c <? 0 {return false}
             let a:BlWord=BlWord(nodes.ptr[n].a)
-            return (lit_c <? 64 and bl_exact_1word_ok(a)) or bl_exact_2word_ok(a)
+            let [known_c lit_c]=integer_constant(b0)
+            if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 {
+                return (lit_c <? 64 and bl_exact_1word_ok(a)) or bl_exact_2word_ok(a)
+            }
+            return bl_exact_2word_ok(a) and bl_exact_2word_ok(b0)
         }
         return false
     }
@@ -2243,7 +2279,10 @@ bl_scan_conv=(e:BlWord):>bool=>$unsafe {
             bl_scan_calls += 1
             return (bl_tinfo(to) & 13) =? 9 and bl_exact_float_ok(a)
         }
-        if exact_has_node(a) and cv =? CV.saturate_int {return false}
+        if exact_has_node(a) and cv =? CV.saturate_int {
+            let t=exact_representation(to)
+            return bl_type_ok(to) and is_int(t) and types.ptr[t].bits <=? 64 and (bl_exact_1word_ok(a) or bl_exact_2word_ok(a))
+        }
         if exact_has_node(a) and cv =? CV.wrap_int {
             return bl_type_ok(to) and is_int(exact_representation(to)) and (bl_exact_low_ok(a) or bl_exact_2word_ok(a))
         }
@@ -2304,7 +2343,8 @@ bl_scan_conv=(e:BlWord):>bool=>$unsafe {
     if cv =? CV.refinement {
         if (bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0 {return false}
         if nodes.ptr[e].ival not=? 1 {
-            if bl_scan_loops >? 0 or not bl_refinement_simple_ok(e) {return false}
+            if not bl_refinement_simple_ok(e) {return false}
+            if bl_scan_loops >? 0 {bl_scan_ref_in_loop=true}
             bl_scan_calls += 1
         }
         bl_scan_push(a)
@@ -3737,6 +3777,7 @@ bl_post_emit_ok=(fi:BlWord body:BlWord):>bool=>$unsafe {
     let rtp=bl_hdr_rtp
     let rinfo=bl_hdr_rinfo
     if not in_lib_fn and bl_scan_exact_in_loop and bl_scan_dyn_loop and (bl_scan_nodes <=? 110 or (bl_scan_exact_wide_in_loop and bl_scan_nodes <=? 210)) {return false}
+    if not in_lib_fn and bl_scan_ref_in_loop and bl_scan_max_loop_depth >=? 2 {return false}
     if not in_lib_fn and bl_scan_math_bit_in_loop and bl_scan_nodes <=? 120 {return false}
     if bl_scan_has_scan_loop and not in_lib_fn and bl_scan_fn_calls <=? 2 and bl_scan_nodes <=? 120 {return false}
     if (bl_scan_max_loop_depth >=? 3 and not in_lib_fn) or (bl_scan_has_while and bl_scan_mut_math and bl_scan_nodes <=? 96) {return false}
@@ -3776,7 +3817,11 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_fn_has_unscoped_block=false
     bl_fn_copies_maybe=copies_on and dir_index_file_has(dir_name_copies  pos_file(nodes.ptr[body].pos))
     bl_fn_copy_strict=bl_fn_copies_maybe and copy_strict(body)
-    bl_fn_exact=exact_owners.length >? 0 and exact_owners.has(fi)
+    bl_fn_exact=false
+    if exact_owners.length >? 0 {
+        if bl_exact_seen_len not=? exact_owners.length or bl_exact_epoch not=? lower_epoch {bl_sync_exact_owners()}
+        bl_fn_exact=fi <? bl_exact_flags.length and bl_exact_flags.ptr[fi] not=? uint8(0)
+    }
     bl_scan_rare=ff_checks_any or float_keys_any or bl_fn_exact
     bl_scan_rare_sets=ff_checks_any or float_keys_any or (bl_fn_exact and exact_join_blocks.length >? 0)
     bl_no_call_hooks=once_slots.length =? 0 and ownership_prints.length =? 0
@@ -3886,6 +3931,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_scan_has_while=false
     bl_scan_syscall=false
     bl_scan_exact_in_loop=false
+    bl_scan_ref_in_loop=false
     bl_scan_exact_wide_in_loop=false
     bl_scan_math_bit_in_loop=false
     bl_scan_dyn_loop=false
@@ -5978,7 +6024,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         }
     }
     let target_lf:BlWord=-1
-    if callback_calls.length >? 0 {target_lf=callback_calls.get(callback_key(bl_cur_lf  e)) ?? (-1)}
+    if bl_cur_has_cb {target_lf=callback_calls.get(callback_key(bl_cur_lf  e)) ?? (-1)}
     if target_lf <? 0 {target_lf=lf_of_inst(sym)}
     bl_set_pos(nodes.ptr[e].pos)
     bl_call_pos(target_lf)
@@ -7883,32 +7929,86 @@ bl_eval_exact_i128=(n:BlWord):>void=>$unsafe {
             return
         }
         if op =? 'shl' or op =? 'shr' {
-            let [_k lit_c]=integer_constant(b0)
-            bl_eval_exact_i128(a)
-            if op =? 'shl' {
-                if lit_c >=? 128 {
-                    b16(0xC031); b16(0xD231)
-                } else if lit_c >=? 64 {
-                    mov_rr(RDX  RAX)
-                    if lit_c >? 64 {bl_sh_imm(4  RDX  XWord(lit_c - 64))}
-                    b16(0xC031)
-                } else if lit_c >? 0 {
-                    rex(true  RAX  0  RDX  false); b(0x0F); b(0xA4); modrr(RAX  RDX); b(XWord(lit_c)) # shld rdx, rax, k
-                    bl_sh_imm(4  RAX  XWord(lit_c))
+            let [known_c lit_c]=integer_constant(b0)
+            if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 {
+                bl_eval_exact_i128(a)
+                if op =? 'shl' {
+                    if lit_c >=? 128 {
+                        b16(0xC031); b16(0xD231)
+                    } else if lit_c >=? 64 {
+                        mov_rr(RDX  RAX)
+                        if lit_c >? 64 {bl_sh_imm(4  RDX  XWord(lit_c - 64))}
+                        b16(0xC031)
+                    } else if lit_c >? 0 {
+                        rex(true  RAX  0  RDX  false); b(0x0F); b(0xA4); modrr(RAX  RDX); b(XWord(lit_c)) # shld rdx, rax, k
+                        bl_sh_imm(4  RAX  XWord(lit_c))
+                    }
+                } else {
+                    if lit_c >=? 128 {
+                        bl_sh_imm(7  RDX  63)
+                        mov_rr(RAX  RDX)
+                    } else if lit_c >=? 64 {
+                        mov_rr(RAX  RDX)
+                        if lit_c >? 64 {bl_sh_imm(7  RAX  XWord(lit_c - 64))}
+                        bl_sh_imm(7  RDX  63)
+                    } else if lit_c >? 0 {
+                        rex(true  RDX  0  RAX  false); b(0x0F); b(0xAC); modrr(RDX  RAX); b(XWord(lit_c)) # shrd rax, rdx, k
+                        bl_sh_imm(7  RDX  XWord(lit_c))
+                    }
                 }
-            } else {
-                if lit_c >=? 128 {
-                    bl_sh_imm(7  RDX  63)
-                    mov_rr(RAX  RDX)
-                } else if lit_c >=? 64 {
-                    mov_rr(RAX  RDX)
-                    if lit_c >? 64 {bl_sh_imm(7  RAX  XWord(lit_c - 64))}
-                    bl_sh_imm(7  RDX  63)
-                } else if lit_c >? 0 {
-                    rex(true  RDX  0  RAX  false); b(0x0F); b(0xAC); modrr(RDX  RAX); b(XWord(lit_c)) # shrd rax, rdx, k
-                    bl_sh_imm(7  RDX  XWord(lit_c))
-                }
+                bl_last_owned=false
+                return
             }
+            bl_eval_exact_i128(a)
+            let alo_off=bl_tmp_alloc(8)
+            let ahi_off=bl_tmp_alloc(8)
+            mov_mr_rbp(-alo_off  RAX)
+            mov_mr_rbp(-ahi_off  RDX)
+            if bl_exact_is_1word(b0) {
+                bl_eval_exact_low(b0)
+                mov_rr(RCX  RAX)
+            } else {
+                bl_eval_exact_i128(b0)
+                mov_rr(RCX  RAX)
+                bl_test_rr(RDX)
+                let hi_z=jcc32(CC_E)
+                mov_imm(RCX  -1)
+                patch_here(hi_z)
+            }
+            mov_rm_rbp(RAX  -alo_off)
+            mov_rm_rbp(RDX  -ahi_off)
+            bl_cmp_imm(RCX  64)
+            let ge64=jcc32(CC_AE)
+            if op =? 'shl' {
+                rex(true  RAX  0  RDX  false); b(0x0F); b(0xA5); modrr(RAX  RDX) # shld rdx, rax, cl
+                rex(true  0  0  RAX  false); b(0xD3); modrr(4  RAX) # shl rax, cl
+            } else {
+                rex(true  RDX  0  RAX  false); b(0x0F); b(0xAD); modrr(RDX  RAX) # shrd rax, rdx, cl
+                rex(true  0  0  RDX  false); b(0xD3); modrr(7  RDX) # sar rdx, cl
+            }
+            let done0=jmp32()
+            patch_here(ge64)
+            bl_cmp_imm(RCX  128)
+            let ge128=jcc32(CC_AE)
+            if op =? 'shl' {
+                mov_rr(RDX  RAX)
+                rex(true  0  0  RDX  false); b(0xD3); modrr(4  RDX) # shl rdx, cl
+                b16(0xC031) # xor eax, eax
+            } else {
+                mov_rr(RAX  RDX)
+                rex(true  0  0  RAX  false); b(0xD3); modrr(7  RAX) # sar rax, cl
+                bl_sh_imm(7  RDX  63) # sar rdx, 63
+            }
+            let done1=jmp32()
+            patch_here(ge128)
+            if op =? 'shl' {
+                b16(0xC031); b16(0xD231)
+            } else {
+                bl_sh_imm(7  RDX  63)
+                mov_rr(RAX  RDX)
+            }
+            patch_here(done0)
+            patch_here(done1)
             bl_last_owned=false
             return
         }
@@ -8052,8 +8152,8 @@ bl_eval_exact_low=(n:BlWord):>void=>$unsafe {
             return
         }
         if op =? 'shl' or op =? 'shr' {
-            let [_k lit_c]=integer_constant(b0)
-            if bl_exact_is_1word(a) and lit_c <? 64 and exact_bits(n) <=? 64 {
+            let [known_c lit_c]=integer_constant(b0)
+            if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 and bl_exact_is_1word(a) and lit_c <? 64 and exact_bits(n) <=? 64 {
                 bl_eval_exact_low(a)
                 bl_sh_imm(if op =? 'shl' {4} else {7}  RAX  XWord(lit_c))
             } else {
@@ -8394,7 +8494,84 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
     }
     if bl_sp_mode and bl_fn_exact and exact_map_active and exact_map_stores.has(e) {bl_bail=true; return}
     if bl_fn_exact and exact_has_node(a) {
-        if bl_sp_mode and cv =? CV.saturate_int {bl_bail=true; return}
+        if cv =? CV.saturate_int {
+            let t=exact_representation(to)
+            if bl_sp_mode {
+                if not (bl_type_ok(to) and is_int(t) and types.ptr[t].bits <=? 64 and (bl_exact_1word_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return}
+                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+            }
+            let bits:BlWord=BlWord(types.ptr[t].bits)
+            let to_sg=types.ptr[t].sign
+            let hi:BlWord=if to_sg {
+                if bits =? 64 {BlWord(9223372036854775807)} else {(BlWord(1) << (bits - 1)) - 1}
+            } else {
+                if bits =? 64 {-1} else {(BlWord(1) << bits) - 1}
+            }
+            let lo:BlWord=if to_sg {-hi - 1} else {0}
+            let ssp=bl_sp_mode; bl_sp_mode=false
+            if bl_exact_is_1word(a) {
+                bl_eval_exact_low(a)
+                bl_sp_mode=ssp
+                if not to_sg and bits =? 64 {
+                    bl_test_rr(RAX)
+                    let ok0=jcc32(CC_GE)
+                    b16(0xC031)
+                    patch_here(ok0)
+                } else if not (to_sg and bits =? 64) {
+                    mov_imm(RCX  XWord(lo))
+                    op_rr(0x39  true  RCX  RAX)
+                    let ok_lo=jcc32(CC_GE)
+                    mov_imm(RAX  XWord(lo))
+                    let done_s=jmp32()
+                    patch_here(ok_lo)
+                    mov_imm(RCX  XWord(hi))
+                    op_rr(0x39  true  RCX  RAX)
+                    let ok_hi=jcc32(CC_LE)
+                    mov_imm(RAX  XWord(hi))
+                    patch_here(ok_hi)
+                    patch_here(done_s)
+                }
+                bl_norm(RAX  t)
+                bl_last_owned=false
+                return
+            }
+            bl_eval_exact_i128(a)
+            bl_sp_mode=ssp
+            let done_lo:XWord=0
+            if to_sg {
+                bl_cmp_imm(RDX  -1)
+                let clamp_lo=jcc32(CC_L)
+                let check_hi1=jcc32(CC_G)
+                mov_imm(RCX  XWord(lo))
+                op_rr(0x39  true  RCX  RAX)
+                let check_hi2=jcc32(CC_AE)
+                patch_here(clamp_lo)
+                mov_imm(RAX  XWord(lo))
+                done_lo=jmp32()
+                patch_here(check_hi1)
+                patch_here(check_hi2)
+            } else {
+                bl_test_rr(RDX)
+                let check_hi0=jcc32(CC_GE)
+                b16(0xC031)
+                done_lo=jmp32()
+                patch_here(check_hi0)
+            }
+            bl_test_rr(RDX)
+            let done_neg=jcc32(CC_L)
+            let clamp_hi=jcc32(CC_G)
+            mov_imm(RCX  XWord(hi))
+            op_rr(0x39  true  RCX  RAX)
+            let done_ok=jcc32(CC_BE)
+            patch_here(clamp_hi)
+            mov_imm(RAX  XWord(hi))
+            patch_here(done_lo)
+            patch_here(done_neg)
+            patch_here(done_ok)
+            bl_norm(RAX  t)
+            bl_last_owned=false
+            return
+        }
         if cv =? CV.wrap_int {
             if bl_sp_mode {
                 if not (bl_type_ok(to) and is_int(exact_representation(to)) and (bl_exact_low_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return}
@@ -8484,7 +8661,8 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         if bl_sp_mode {
             if (bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0 {bl_bail=true; return}
             if nodes.ptr[e].ival not=? 1 {
-                if bl_scan_loops >? 0 or not bl_refinement_simple_ok(e) {bl_bail=true; return}
+                if not bl_refinement_simple_ok(e) {bl_bail=true; return}
+                if bl_scan_loops >? 0 {bl_scan_ref_in_loop=true}
                 bl_scan_calls += 1
             }
         }
@@ -11164,7 +11342,12 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     let nloc=fp[0].locals.length
     bl_cur_lf=lf
     bl_cur_fi=fi
-    bl_cur_ret=prune(BlWord(fp[0].ret))
+    bl_cur_ret=bl_hdr_rtp
+    bl_cur_has_cb=false
+    if callback_calls.length >? 0 {
+        if bl_cb_seen_len not=? callback_calls.length or bl_cb_epoch not=? lower_epoch {bl_sync_cb_lfuncs()}
+        bl_cur_has_cb=lf <? bl_cb_lfuncs.length and bl_cb_lfuncs.ptr[lf] not=? uint8(0)
+    }
     let sp_mode=bl_sp_mode
     let hdr_has_float=bl_scan_has_float
     let save_loop_regs=sp_mode or bl_scan_has_loop

@@ -171,6 +171,10 @@ fd_bfs_indexed=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:b
             let value:CompareWord=distance + rlim
             if ((distance xor value) & (rlim xor value)) <? 0 {continue}
             if ra =? a and value <=? limit {return true}
+            if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+                if x_ok and fd_gap_ok(s ra x_hi value limit) {return true}
+                continue
+            }
             let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
             if slot <? 0 {
                 if nterms >=? 32 {continue}
@@ -255,6 +259,10 @@ fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool
             let value:CompareWord=distance + rlim
             if ((distance xor value) & (rlim xor value)) <? 0 {continue}
             if ra =? a and value <=? limit {return true}
+            if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+                if x_ok and fd_gap_ok(s ra x_hi value limit) {return true}
+                continue
+            }
             let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
             if slot <? 0 {
                 if nterms >=? 32 {continue}
@@ -354,6 +362,17 @@ fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_
         i+=1
     }
     if first_ri <? 0 or (not x_ok and not has_a) {return false}
+    if first_ri =? last_ri {
+        let rp=diffs + first_ri
+        let ra:CompareWord=rp[0].a
+        if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+            if x_ok {
+                if not from_cmp and fd_gap_ok(s b x_hi 0 limit) {return true}
+                if fd_gap_ok(s ra x_hi CompareWord(rp[0].limit) limit) {return true}
+            }
+            return false
+        }
+    }
     fd_bfs_scan(s a b limit x_ok x_hi from_cmp first_ri last_ri)
 }
 # The smallest d found with a - b <= d (FACT_MAX: none), by fact_distance's
@@ -1134,6 +1153,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
         }
     }
     if x.wide or y.wide {return}
+    let x0=x
+    let y0=y
     let exact=false
     if op =? 'eq' {
         fact_difference(@s a b 0 t.origin)
@@ -1192,15 +1213,18 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
             if not x_open {y.lo=max(y.lo above)}
         }
     }
-    fact_set_bound(@s a x exact)
-    fact_set_bound(@s b y exact)
+    if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {fact_set_bound(@s a x exact)}
+    if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {fact_set_bound(@s b y exact)}
+    let ft=fact_terms.ptr
     if op =? 'lt' or op =? 'le' {
-        fact_offset_narrow(@s a x)
-        fact_offset_narrow(@s b y)
+        let ta_op=ft[a].op
+        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x)}
+        let tb_op=ft[b].op
+        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y)}
     }
     else {
-        fact_remainder_decided(@s a)
-        fact_remainder_decided(@s b)
+        if a >? 0 and ft[a].op =? 'eof' and ft[a].a not=? 0 and ft[a].b not=? 0 and ft[a].origin >? 0 {fact_remainder_decided(@s a)}
+        if b >? 0 and ft[b].op =? 'eof' and ft[b].a not=? 0 and ft[b].b not=? 0 and ft[b].origin >? 0 {fact_remainder_decided(@s b)}
     }
 }
 # (a <? b + 1 - d as uint64 values with b's twin bounded: a's twin, made below it. O(1))

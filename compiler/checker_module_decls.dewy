@@ -3,7 +3,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign)
 from p"@lib/core/os.jo" import (file_exists)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL add_flag has_flag kid kids mk nkids nodes)
-from p"check.jo" import (build_node export_decls from_imports globals lib_dir modules syms test_decls test_mode)
+from p"check.jo" import (build_node export_decls from_imports globals lib_dir modules name_first name_mod name_next name_sym syms test_decls test_mode)
 from p"checker_module_names.dewy" import (scope_add_module)
 from p"checker_assignment_decls.dewy" import (assign_declares assign_to_decl)
 from p"checker_binding_inputs.dewy" import (flatten_binding_leaves)
@@ -73,23 +73,38 @@ registration_import_path=(m:ModuleDeclWord d:ModuleDeclWord rel:string):>string=
     path
 }
 
-register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>{
+register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
+    let is_pre=modules.ptr[m].is_prelude
     loop d in decls {
-        nodes[d].op_ext=node_with_mod(nodes[d].op_ext (ModuleDeclI32(m)))
-        if nodes[d].kind =? 'assign' and assign_declares(d m) {assign_to_decl(d)}
-        let kind=nodes[d].kind
-        let name=ModuleDeclWord(nodes[d].name)
+        nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (ModuleDeclI32(m)))
+        if nodes.ptr[d].kind =? 'assign' and assign_declares(d m) {assign_to_decl(d)}
+        let kind=nodes.ptr[d].kind
+        let name=ModuleDeclWord(nodes.ptr[d].name)
         # A function assigned after a global callback declaration replaces its value.
-        if kind =? 'fn_' and not modules[m].is_prelude and not has_flag(d NF_EXTERN) {
-            let found=modules[m].names.get(name)
-            if found not=? none and syms[found].kind =? 'global' {
-                let lam=mk('lambda' nodes[d].pos)
-                nodes[lam]=nodes[d]
-                nodes[lam].kind='lambda'
-                nodes[lam].name=0
-                let assignment=bc_assign(bc_ident(name_of(name) nodes[d].pos) lam nodes[d].pos)
-                nodes[d]=nodes[assignment]
-                nodes[d].op_ext=node_with_mod(nodes[d].op_ext (ModuleDeclI32(m)))
+        if kind =? 'fn_' and not is_pre and not has_flag(d NF_EXTERN) {
+            let found:ModuleDeclWord=0
+            if name <? name_first.length {
+                let e=ModuleDeclWord(name_first.ptr[name])
+                if e not=? 0 {
+                    let mp=name_mod.ptr
+                    let np=name_next.ptr
+                    loop e not=? 0 {
+                        if mp[e - 1] =? m {
+                            found=ModuleDeclWord(name_sym.ptr[e - 1])
+                            break
+                        }
+                        e=ModuleDeclWord(np[e - 1])
+                    }
+                }
+            }
+            if found not=? 0 and syms.ptr[found].kind =? 'global' {
+                let lam=mk('lambda' nodes.ptr[d].pos)
+                nodes.ptr[lam]=nodes.ptr[d]
+                nodes.ptr[lam].kind='lambda'
+                nodes.ptr[lam].name=0
+                let assignment=bc_assign(bc_ident(name_of(name) nodes.ptr[d].pos) lam nodes.ptr[d].pos)
+                nodes.ptr[d]=nodes.ptr[assignment]
+                nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (ModuleDeclI32(m)))
                 modules[m].inits.push(d)
                 continue
             }

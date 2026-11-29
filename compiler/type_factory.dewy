@@ -27,14 +27,15 @@ TypeFactoryInput:type=[
     host:ptr<TypeFactoryHost>
 ]
 let tc_inputs:ptr<TypeFactoryInput>=$unsafe (uint64(0) as ptr<TypeFactoryInput>)
-let tc_nesting_memo:dict<int64 int64>=[]
-let tc_nesting_least:dict<int64 int64>=[]
+let tc_nest:array<int16>=[]
 let tc_instances:dict<StructInstanceKey int64>=[]
 let tc_instance_groups:array<array<int64>>=[]
 let tc_instance_group:dict<int64 int64>=[]
+let tc_group_arr:array<int32>=[]
 let tc_mono:dict<int64 int64>=[]
+let tc_mono_arr:array<int32>=[]
 type_factory_bind=(input:ptr<TypeFactoryInput>):>CWord=>{
-    tc_inputs=input; tc_nesting_memo=[]; tc_nesting_least=[]; tc_instances=[]; tc_instance_groups=[]; tc_instance_group=[]; tc_mono=[]; 0
+    tc_inputs=input; tc_nest=[]; tc_instances=[]; tc_instance_groups=[]; tc_instance_group=[]; tc_group_arr=[]; tc_mono=[]; tc_mono_arr=[]; 0
 }
 tc_type_string=(t:CWord):>string=>tf_string(t false)
 tc_soa_inst=(p:CWord):>CWord=>$unsafe {
@@ -71,77 +72,132 @@ tc_soa_inst=(p:CWord):>CWord=>$unsafe {
 tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
     if lim <=? 0 or t0 <=? 0 {return 0}
     let t=tu_prune(t0)
-    let exact=tc_nesting_memo.get(t)
-    if exact isnt? none {return min(exact as int64 lim)}
-    let least=tc_nesting_least.get(t)
-    if least isnt? none {
-        let m=least as int64
-        if m >=? lim {return lim}
+    if t <? tc_nest.length {
+        let nv=CWord(tc_nest.ptr[t])
+        if nv >? 0 {return min(nv lim)}
+        if nv <? 0 and -nv >=? lim {return lim}
     }
     let d:CWord=0
-    if CWord(tc_inputs[0].types[0].ptr[t].elem) >? 0 {d=tc_nesting(CWord(tc_inputs[0].types[0].ptr[t].elem)  lim - 1)}
-    loop i in [0..CWord(tc_inputs[0].types[0].ptr[t].nargs)) {d=max(d  tc_nesting(tu_targ(t  i)  lim - 1))}
-    if(tc_inputs[0].types[0].ptr[t].kind =? 'struct_' or tc_inputs[0].types[0].ptr[t].kind =? 'enum_') and CWord(tc_inputs[0].types[0].ptr[t].st) <? tc_inputs[0].structs[0].length {
+    let tp=tc_inputs[0].types[0].ptr + t
+    let elem=CWord(tp[0].elem)
+    if elem >? 0 {d=tc_nesting(elem  lim - 1)}
+    let nargs=CWord(tp[0].nargs)
+    loop i in [CWord(0)..nargs) {d=max(d  tc_nesting(tu_targ(t  i)  lim - 1))}
+    let tk=tc_inputs[0].types[0].ptr[t].kind
+    if (tk =? 'struct_' or tk =? 'enum_') and CWord(tc_inputs[0].types[0].ptr[t].st) <? tc_inputs[0].structs[0].length {
         let si=CWord(tc_inputs[0].types[0].ptr[t].st)
-        loop i in [0..CWord(tc_inputs[0].structs[0].ptr[si].ntargs)) {d=max(d  tc_nesting(tu_struct_targ(si  i)  lim - 1))}
+        let nta=CWord(tc_inputs[0].structs[0].ptr[si].ntargs)
+        loop i in [CWord(0)..nta) {d=max(d  tc_nesting(tu_struct_targ(si  i)  lim - 1))}
     }
     if CWord(tc_inputs[0].types[0].ptr[t].flags) & TF_HAS_VAR =? 0 {
-        if d + 1 <? lim {tc_nesting_memo[t] = d + 1}
-        else {tc_nesting_least[t] = lim} # (at least that deep: cut off there)
+        if t >=? tc_nest.length {tc_nest.resize(max(t + 64 max(tc_inputs[0].types[0].length + 64 tc_nest.length * 2)))}
+        if d + 1 <? lim {tc_nest.ptr[t]=int16<overflow='wrap'>(d + 1)}
+        else if CWord(tc_nest.ptr[t]) <=? 0 and -CWord(tc_nest.ptr[t]) <? lim {tc_nest.ptr[t]=int16<overflow='wrap'>(-lim)}
     }
     d + 1
 }
 tc_struct_inst_mono=(decl:CWord):>CWord=>$unsafe {
-    if tc_inputs[0].structs[0].length <=? 1 and tc_mono.length >? 0 {tc_mono.clear()}
-    let cached=tc_mono.get(decl)
-    if cached isnt? none {return cached as int64}
+    if tc_inputs[0].structs[0].length <=? 1 {
+        if tc_mono_arr.length >? 0 {tc_mono_arr.clear()}
+        if tc_mono.length >? 0 {tc_mono.clear()}
+    }
+    if decl >=? 0 {
+        if decl <? tc_mono_arr.length {
+            let c=CWord(tc_mono_arr.ptr[decl])
+            if c not=? 0 {return c}
+        }
+    } else {
+        let cached=tc_mono.get(decl)
+        if cached isnt? none {return cached as int64}
+    }
     tc_struct_inst(decl [])
 }
 tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     if decl =? 0 {return uu_mk_union(targs)}
     if decl =? tc_inputs[0].soa_decl[0] {return tc_soa_inst(targs[0])}
-    if targs.length =? 0 {
-        if tc_inputs[0].structs[0].length <=? 1 and tc_mono.length >? 0 {tc_mono.clear()}
-        let cached=tc_mono.get(decl)
-        if cached isnt? none {return cached as int64}
+    let nt:CWord=targs.length
+    if nt =? 0 {
+        if tc_inputs[0].structs[0].length <=? 1 {
+            if tc_mono_arr.length >? 0 {tc_mono_arr.clear()}
+            if tc_mono.length >? 0 {tc_mono.clear()}
+        }
+        if decl >=? 0 {
+            if decl <? tc_mono_arr.length {
+                let c=CWord(tc_mono_arr.ptr[decl])
+                if c not=? 0 {return c}
+            }
+        } else {
+            let cached=tc_mono.get(decl)
+            if cached isnt? none {return cached as int64}
+        }
     }
     let stable=true
-    loop t in targs {
+    let tap=targs.ptr
+    loop i in [CWord(0)..nt) {
         # Test the stored argument, not prune(t): a bound inference variable
         # still has a different ID from its eventual concrete type.
-        if tu_has_var(t) {stable=false}
+        if tu_has_var(tap[i]) {stable=false}
     }
-    let indexed=stable and targs.length >? 0
-    let group=tc_instance_group.get(decl) ?? - 1
-    let instances:array<int64>=[]
+    let indexed=stable and nt >? 0
+    let group:CWord=-1
+    if decl >=? 0 {
+        if decl <? tc_group_arr.length {group=CWord(tc_group_arr.ptr[decl]) - 1}
+    } else {
+        group=tc_instance_group.get(decl) ?? (-1)
+    }
     if indexed {
-        let found=tc_instances.get(StructInstanceKey[decl targs])
-        if found isnt? none {return CWord(tc_inputs[0].structs[0].ptr[found as int64].type)}
-    }
-    else if group >=? 0 {instances=tc_instance_groups[group]}
-    loop i in instances {
-        let si=tc_inputs[0].structs[0].ptr + i
-        if CWord(si[0].ntargs) not=? targs.length {continue}
-        let same=true
-        loop k in [0..targs.length) {
-            if not tu_equal(tu_struct_targ(i  k)  targs[k]) {
-                same=false
-                break
+        if group >=? 0 {
+            let ginst=tc_instance_groups.ptr[group]
+            let glen:CWord=ginst.length
+            if glen <=? 8 {
+                let gip=ginst.ptr
+                let stp=tc_inputs[0].structs[0].ptr
+                let typ=tc_inputs[0].types[0].ptr
+                loop gi in [CWord(0)..glen) {
+                    let i=CWord(gip[gi])
+                    let si=stp + i
+                    if CWord(si[0].ntargs) not=? nt {continue}
+                    let stype=CWord(si[0].type)
+                    if (CWord(typ[stype].flags) & TF_HAS_VAR) not=? 0 {continue}
+                    let same=true
+                    loop k in [CWord(0)..nt) {
+                        if tu_struct_targ(i  k) not=? tap[k] {same=false; break}
+                    }
+                    if same {return stype}
+                }
+            } else {
+                let found=tc_instances.get(StructInstanceKey[decl targs])
+                if found isnt? none {return CWord(tc_inputs[0].structs[0].ptr[found as int64].type)}
             }
         }
-        if same {return CWord(si[0].type)}
+    } else if group >=? 0 {
+        let ginst=tc_instance_groups.ptr[group]
+        let glen:CWord=ginst.length
+        loop gi in [CWord(0)..glen) {
+            let i=CWord(ginst.ptr[gi])
+            let si=tc_inputs[0].structs[0].ptr + i
+            if CWord(si[0].ntargs) not=? nt {continue}
+            let same=true
+            loop k in [CWord(0)..nt) {
+                if not tu_equal(tu_struct_targ(i  k)  tap[k]) {
+                    same=false
+                    break
+                }
+            }
+            if same {return CWord(si[0].type)}
+        }
     }
     # (a generic struct whose fields use it with bigger type arguments would expand without end)
-    loop t in targs {
-        if tc_nesting(t  MAX_TYPE_NESTING + 1) >? MAX_TYPE_NESTING {
+    loop i in [CWord(0)..nt) {
+        if tc_nesting(tap[i]  MAX_TYPE_NESTING + 1) >? MAX_TYPE_NESTING {
             tc_inputs[0].host[0].nesting_error(decl)
         }
     }
     let info=tc_inputs[0].host[0].declaration(decl)
-    let si=StructInfo[decl = int32(decl)  ntargs = int32(targs.length)  name = info.name  record_ = info.record]
+    let si=StructInfo[decl = int32(decl)  ntargs = int32(nt)  name = info.name  record_ = info.record]
     si.targs = int32(tc_inputs[0].args[0].length)
-    loop t in targs {
-        tc_inputs[0].args[0].push(int32(t))
+    loop i in [CWord(0)..nt) {
+        tc_inputs[0].args[0].push(int32(tap[i]))
     }
     let idx=tc_inputs[0].structs[0].length
     tc_inputs[0].structs[0].push(si)
@@ -150,17 +206,44 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     let flags:CWord=0
     if not stable {flags=TF_HAS_VAR}
     tc_inputs[0].types[0].push(TypeInfo[kind = kind  st = int32(idx)  flags = int32(flags)])
-    tc_inputs[0].structs[0][idx].type = int32(tc_inputs[0].types[0].length - 1)
+    let res=tc_inputs[0].types[0].length - 1
+    tc_inputs[0].structs[0][idx].type = int32(res)
     if group <? 0 {
         group=tc_instance_groups.length
         tc_instance_groups.push([])
-        tc_instance_group[decl] = group
+        if decl >=? 0 {
+            if decl >=? tc_group_arr.length {tc_group_arr.resize(max(decl + 64 tc_group_arr.length * 2 + 64))}
+            tc_group_arr.ptr[decl]=int32<overflow='wrap'>(group + 1)
+        } else {
+            tc_instance_group[decl] = group
+        }
     }
-    # Release the lookup snapshot before appending to the group's owned array.
-    instances=[]
     tc_instance_groups[group].push(idx)
-    if indexed {tc_instances[StructInstanceKey[decl  targs]] = idx}
-    let res=tc_inputs[0].types[0].length - 1
-    if targs.length =? 0 {tc_mono[decl]=res}
+    let new_glen:CWord=tc_instance_groups.ptr[group].length
+    if new_glen =? 9 {
+        let gip=tc_instance_groups.ptr[group].ptr
+        let stp=tc_inputs[0].structs[0].ptr
+        let typ=tc_inputs[0].types[0].ptr
+        loop gi in [CWord(0)..new_glen) {
+            let si_i=CWord(gip[gi])
+            let sinfo=stp + si_i
+            let snt=CWord(sinfo[0].ntargs)
+            if snt >? 0 and (CWord(typ[CWord(sinfo[0].type)].flags) & TF_HAS_VAR) =? 0 {
+                let kargs:array<int64>=[]
+                loop k in [CWord(0)..snt) {kargs.push(tu_struct_targ(si_i  k))}
+                tc_instances[StructInstanceKey[decl  kargs]]=si_i
+            }
+        }
+    } else if indexed and new_glen >? 9 {
+        tc_instances[StructInstanceKey[decl  targs]] = idx
+    }
+    if nt =? 0 {
+        if decl >=? 0 {
+            if decl >=? tc_mono_arr.length {tc_mono_arr.resize(max(decl + 64 tc_mono_arr.length * 2 + 64))}
+            tc_mono_arr.ptr[decl]=int32<overflow='wrap'>(res)
+        } else {
+            tc_mono[decl]=res
+        }
+    }
     res
 }

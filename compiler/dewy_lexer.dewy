@@ -367,18 +367,21 @@ let dx_ic_dirty:bool=false
 let dx_ic_min_len:DxWord=0
 let dx_ic_kw_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
 
-dx_intern_slow_g=(p:ptr<uint8> start:DxWord n:DxWord):>DxWord=>$unsafe {
-    let h:DxWord=hash_bytes(p n)
-    if dx_nmask >=? 0 {
-        let id:DxWord=name_find_raw(dx_nsp dx_nhp dx_ntp dx_nmask p n h)
-        if id >=? 0 {return id}
-    }
+dx_intern_new_h=(start:DxWord n:DxWord h:DxWord):>DxWord=>$unsafe {
     let id:DxWord=dx_g_host[0].new_name(dx_g_source start n h)
     dx_nsp=dx_g_state.names[0].ptr
     dx_nhp=dx_g_state.hashes[0].ptr
     dx_ntp=dx_g_state.texts[0].ptr as ptr<ptr<uint8>>
     dx_nmask=DxWord(dx_g_state.names[0].length) - 1
     id
+}
+dx_intern_slow_g=(p:ptr<uint8> start:DxWord n:DxWord):>DxWord=>$unsafe {
+    let h:DxWord=hash_bytes(p n)
+    if dx_nmask >=? 0 {
+        let id:DxWord=name_find_raw(dx_nsp dx_nhp dx_ntp dx_nmask p n h)
+        if id >=? 0 {return id}
+    }
+    dx_intern_new_h(start n h)
 }
 
 dx_grow_guard=(count:DxWord):>void=>$unsafe {
@@ -419,7 +422,8 @@ dx_intern_finish=(bytes:ptr<uint8> i0:DxWord stopw:DxWord flags:DxWord sl:ptr<ui
     let start:DxWord=DxWord(sl[1])
     let n:DxWord=i0 - start
     let id:DxWord=-1
-    if n <=? 8 and dx_nmask >=? 0 {
+    let mask=dx_nmask
+    if n <=? 8 and mask >=? 0 {
         let w0:DxUWord=if n >=? 4 {
             DxUWord(((bytes + start) as ptr<uint32>)[0]) | (DxUWord(((bytes + (i0 - 4)) as ptr<uint32>)[0]) << 32)
         } else {
@@ -427,41 +431,60 @@ dx_intern_finish=(bytes:ptr<uint8> i0:DxWord stopw:DxWord flags:DxWord sl:ptr<ui
         }
         let hu:DxUWord=((DxUWord(n) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
         let h:DxWord=(hu xor (hu >> 32)) transmute int64
-        let e0=DxWord(dx_nsp[h & dx_nmask])
-        if e0 not=? 0 {
+        let nsp=dx_nsp
+        let nhp=dx_nhp
+        let ntp=dx_ntp
+        let slot_i:DxWord=h & mask
+        loop true {
+            let e0=DxWord(nsp[slot_i])
+            if e0 =? 0 {
+                id=dx_intern_new_h(start n h)
+                break
+            }
             let id0=e0 - 1
-            if dx_nhp[id0] =? h {
-                let hdr=dx_ntp[id0]
+            if nhp[id0] =? h {
+                let hdr=ntp[id0]
                 if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
-                    hdr=hdr + 24
+                    let dp=hdr + 24
                     let hw:DxUWord=if n >=? 4 {
-                        DxUWord((hdr as ptr<uint32>)[0]) | (DxUWord(((hdr + (n - 4)) as ptr<uint32>)[0]) << 32)
+                        DxUWord((dp as ptr<uint32>)[0]) | (DxUWord(((dp + (n - 4)) as ptr<uint32>)[0]) << 32)
                     } else {
-                        DxUWord(hdr[0]) | (DxUWord(hdr[n >> 1]) << 8) | (DxUWord(hdr[n - 1]) << 16)
+                        DxUWord(dp[0]) | (DxUWord(dp[n >> 1]) << 8) | (DxUWord(dp[n - 1]) << 16)
                     }
-                    if hw =? w0 {id=id0}
+                    if hw =? w0 {id=id0; break}
                 }
             }
+            slot_i=(slot_i + 1) & mask
         }
-    } else if n <=? 16 and dx_nmask >=? 0 {
+    } else if n <=? 16 and mask >=? 0 {
         let w0:DxUWord=((bytes + start) as ptr<uint64>)[0]
         let w1:DxUWord=((bytes + (i0 - 8)) as ptr<uint64>)[0]
         let hu:DxUWord=((DxUWord(n) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
         hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
         let h:DxWord=(hu xor (hu >> 32)) transmute int64
-        let e0=DxWord(dx_nsp[h & dx_nmask])
-        if e0 not=? 0 {
+        let nsp=dx_nsp
+        let nhp=dx_nhp
+        let ntp=dx_ntp
+        let slot_i:DxWord=h & mask
+        loop true {
+            let e0=DxWord(nsp[slot_i])
+            if e0 =? 0 {
+                id=dx_intern_new_h(start n h)
+                break
+            }
             let id0=e0 - 1
-            if dx_nhp[id0] =? h {
-                let hdr=dx_ntp[id0]
+            if nhp[id0] =? h {
+                let hdr=ntp[id0]
                 if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
-                    hdr=hdr + 24
-                    if ((w0 xor (hdr as ptr<uint64>)[0]) | (w1 xor ((hdr + (n - 8)) as ptr<uint64>)[0])) =? 0 {id=id0}
+                    let dp=hdr + 24
+                    if ((w0 xor (dp as ptr<uint64>)[0]) | (w1 xor ((dp + (n - 8)) as ptr<uint64>)[0])) =? 0 {id=id0; break}
                 }
             }
+            slot_i=(slot_i + 1) & mask
         }
+    } else {
+        id=dx_intern_slow_g(bytes + start start n)
     }
-    if id <? 0 {id=dx_intern_slow_g(bytes + start start n)}
     if id <? dx_g_word_count {
         let sym_u64=DxUWord(dx_g_word_tags[id])
         let kind_u64:DxUWord=if id =? dx_g_state.true_id or id =? dx_g_state.false_id {3} else {2}

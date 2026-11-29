@@ -47,8 +47,44 @@ let panic_name_add:PanicWord=0
 let panic_name_sum:PanicWord=0
 let panic_name_mean:PanicWord=0
 let panic_exempt_kind:array<int8>=[]
-let panic_exempt_names:dict<int64 bool>=dict<int64 bool>()
-panic_init_paths=():>void=>{
+let panic_exempt_name_flags:array<uint8>=[]
+let panic_ex_bits:array<uint8>=[]
+let panic_ex_bits_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let panic_ex_nodes:PanicWord=0
+let panic_ex_any:bool=false
+let panic_ex_div_len:PanicWord=-1
+let panic_ex_cc_len:PanicWord=-1
+panic_sync_ex_bits=():>void=>$unsafe {
+    let dl=fact_divisors.length
+    let cl=cc_passed.length
+    panic_ex_div_len=dl
+    panic_ex_cc_len=cl
+    if dl =? 0 and cl =? 0 {
+        panic_ex_any=false
+        return
+    }
+    let nbytes:PanicWord=(nodes.length >> 3) + 8
+    if panic_ex_bits.length <? nbytes {
+        panic_ex_bits.resize(max(nbytes panic_ex_bits.length * 2 + 64))
+    }
+    let bp=panic_ex_bits.ptr
+    mem_set(bp 0 nbytes)
+    let lim=nbytes << 3
+    if dl >? 0 {
+        loop [dn _] in fact_divisors {
+            if dn >=? 0 and dn <? lim {bp[dn >> 3] |= uint8(1) << uint8(dn & 7)}
+        }
+    }
+    if cl >? 0 {
+        loop [cn _] in cc_passed {
+            if cn >=? 0 and cn <? lim {bp[cn >> 3] |= uint8(1) << uint8(cn & 7)}
+        }
+    }
+    panic_ex_bits_p=bp
+    panic_ex_nodes=lim
+    panic_ex_any=true
+}
+panic_init_paths=():>void=>$unsafe {
     if panic_path_fmt =? "" {
         panic_path_fmt="{lib_dir}/core/fmt.jo"
         panic_path_math="{lib_dir}/math_int.jo"
@@ -63,9 +99,13 @@ panic_init_paths=():>void=>{
         panic_name_sum=intern("sum")
         panic_name_mean=intern("mean")
     }
-    if panic_exempt_names.length =? 0 {
+    if panic_exempt_name_flags.length =? 0 {
         let names=["__dewy_string_length" "__dewy_string_index" "__dewy_string_slice" "__dewy_byte_slice" "__dewy_find" "find" "__bcast" "reshape" "__dewy_put_slice" "__dewy_pick_slice" "__pick" "__put" "__pick_indices" "__put_indices" "__pick_mask" "__put_mask" "swap" "__dewy_insert" "__dewy_read_u64" "__dewy_read_u32" "__dewy_read_u16" "reverse" "sort" "sort_by" "sort_with" "__floor_div" "__floor_mod" "__floor_div_pow2" "__floor_mod_pow2" "rational" "_fraction" "__dewy_power" "__dewy_policy_power" "pow" "__pow__" "format" "to" "add" "contains" "has" "[]" "__map_entry_present" "pop" "__map_entry" "[]=" "get" "__pool_index" "remove" "__dewy_range" "__nd_axis_slice" "__dewy_slice_range" "__dewy_open_range_iter" "peek" "peek_priority" "min" "max" "sum" "mean" "divmod" "atomic_add" "atomic_sub" "atomic_and" "atomic_or" "atomic_xor" "atomic_exchange" "atomic_min" "atomic_max" "atomic_compare_exchange"]
-        loop nm in names {panic_exempt_names[intern(nm)]=true}
+        loop nm in names {
+            let id=intern(nm)
+            if id >=? panic_exempt_name_flags.length {panic_exempt_name_flags.resize(max(id + 64 panic_exempt_name_flags.length * 2))}
+            panic_exempt_name_flags.ptr[id]=uint8(1)
+        }
     }
 }
 panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
@@ -84,7 +124,8 @@ panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
         panic_exempt_kind.ptr[callee]=int8(1)
         return false
     }
-    if panic_exempt_names.has(PanicWord(nodes.ptr[d].name)) {
+    let nm=PanicWord(nodes.ptr[d].name)
+    if nm >=? 0 and nm <? panic_exempt_name_flags.length and panic_exempt_name_flags.ptr[nm] not=? uint8(0) {
         panic_exempt_kind.ptr[callee]=int8(2)
         return true
     }
@@ -99,6 +140,10 @@ panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
 effect_panics_reset=():>void=>$unsafe {
     panic_path_fmt=""
     panic_exempt_kind.clear()
+    panic_exempt_name_flags.clear()
+    panic_ex_any=false
+    panic_ex_div_len=-1
+    panic_ex_cc_len=-1
     panic_calls_only=false
     effect_panics_demanded=false
     effect_panics_settled=false
@@ -367,7 +412,7 @@ panic_site=(f:PanicWord n:PanicWord):>void=>$unsafe {
         if callee >? 0 {
             let exempt=false
             if not panic_calls_only {
-                if (fact_divisors.length >? 0 and fact_divisors.has(n)) or (cc_passed.length >? 0 and cc_passed.has(n)) {
+                if panic_ex_any and n <? panic_ex_nodes and (panic_ex_bits_p[n >> 3] & (uint8(1) << uint8(n & 7))) not=? uint8(0) {
                     exempt=true
                 } else {
                     let maybe_ex=if callee <? panic_exempt_kind.length and panic_exempt_kind.ptr[callee] not=? int8(0) {panic_exempt_kind.ptr[callee] =? int8(2)} else {panic_lib_maybe_exempt(callee)}
@@ -553,14 +598,17 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
 }
 panic_scan=(f:PanicWord):>void=>$unsafe {
     fact_complete_deferred(f);
+    if panic_ex_div_len not=? fact_divisors.length or panic_ex_cc_len not=? cc_passed.length {panic_sync_ex_bits()}
     panic_edge_at.ptr[f] = panic_edges.length;
     panic_edge_end.ptr[f] = panic_edges.length;
     let d:PanicWord=PanicWord(fns.ptr[f].decl)
-    let cached_n=effect_panic_nodes.get(f)
-    if cached_n not=? none {
-        let n=cached_n
-        if dir_assume_local_asserts(nodes.ptr[n].pos) {panic_local.ptr[f] = n;}
-        else {panic_witness.ptr[f] = n;}
+    if effect_panic_nodes.length >? 0 {
+        let cached_n=effect_panic_nodes.get(f)
+        if cached_n not=? none {
+            let n=cached_n
+            if dir_assume_local_asserts(nodes.ptr[n].pos) {panic_local.ptr[f] = n;}
+            else {panic_witness.ptr[f] = n;}
+        }
     }
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or d not=? 0 and has_flag(d NF_EXTERN) {return}
     if panic_path_fmt =? "" {panic_init_paths()}
@@ -568,12 +616,16 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
     panic_lib=fn_in_lib(f)
     panic_draw=panic_lib and draw_context_guard not=? 0
     panic_stop=panic_lib and not panic_draw
-    let cached_sites=fact_panic_sites.get(f)
-    if cached_sites not=? none {
-        let sites=cached_sites
-        loop n in sites {panic_site(f n);}
+    if fact_panic_sites.length >? 0 {
+        let cached_sites=fact_panic_sites.get(f)
+        if cached_sites not=? none {
+            let sites=cached_sites
+            loop n in sites {panic_site(f n);}
+            panic_edge_end.ptr[f] = panic_edges.length;
+            return
+        }
     }
-    else {panic_node(f PanicWord(fns.ptr[f].body));}
+    panic_node(f PanicWord(fns.ptr[f].body));
     panic_edge_end.ptr[f] = panic_edges.length;
 }
 # The solver (Tarjan over scanned bodies) runs in effect_panics.dewy; these

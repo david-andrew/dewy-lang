@@ -4,8 +4,26 @@ from p"scan.jo" import SU_NOMINAL
 from p"scan.jo" import (SC_NAME SC_STR SU_EAGER SU_EXPORT SU_WHEN sc_attr_open sc_cls sc_n sc_p sc_src sc_target sc_unit sc_when_taken su_end su_flags su_name0 su_name_at su_name_len su_start)
 
 ScanWord:type=int64<overflow='wrap'>
+const SC_CLS_RO:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 2 0 0 0 0 2 0 0 0 0 0 0 0 0 \
+    1 1 1 1 1 1 1 1 1 1 0 0 0 0 0 0 \
+    0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
+    1 1 1 1 1 1 1 1 1 1 1 0 2 0 0 1 \
+    0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
+    1 1 1 1 1 1 1 1 1 1 1 2 0 2 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 sc_ident_char=(c:uint8):>bool=>$unsafe {
-    sc_cls[ScanWord(c)] & SC_NAME not=? 0
+    SC_CLS_RO[c] =? 1
 }
 # past the string whose quote is at i0, as lx_skip_str reads it; -1 if it does not end
 sc_skip_str=(i0:ScanWord raw:bool):>ScanWord=>$unsafe {
@@ -120,103 +138,157 @@ sc_name=(a:ScanWord b:ScanWord):>void=>$unsafe {
     }
 }
 # The declaration (or attributes) on the line at j: its names into the current unit; whether
-# the line held attributes alone (the declaration is on a later line)
+# the line held attributes alone (the declaration is on a later line).
+# p[n] is guaranteed 0 (NUL-terminated string), where SC_CLS_RO[0]==0, so inner byte scans
+# stop cleanly without per-byte bounds checks.
 sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
     let j=j0
     let p=sc_p
-    let n=sc_n
     let cls=sc_cls
     let fp=su_flags.ptr
     let u=sc_unit
     let attrs=false
-    loop j <? n and p[j] =? b'@' {
-        let e=j + 1
-        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
-        let a0=p[j + 1]
-        if a0 =? b'n' and sc_word_is(j + 1 "nominal") {fp[u] |= SU_NOMINAL}
-        if a0 =? b'e' and sc_word_is(j + 1 "export") {fp[u] |= SU_EXPORT}
-        j=e
-        if j <? n and p[j] =? b'(' {
-            let g=sc_group_end(j)
-            if g <? 0 {
+    if p[j] =? b'@' {
+        loop p[j] =? b'@' {
+            let e=j + 1
+            loop cls[p[e]] =? 1 {e += 1}
+            let alen=e - (j + 1)
+            let a0=p[j + 1]
+            if alen =? 7 and a0 =? b'n' and ((p + j + 1) as ptr<uint32>)[0] =? 0x696D6F6E and p[j + 5] =? b'n' and p[j + 6] =? b'a' and p[j + 7] =? b'l' {fp[u] |= SU_NOMINAL}
+            else if alen =? 6 and a0 =? b'e' and ((p + j + 1) as ptr<uint32>)[0] =? 0x6F707865 and p[j + 5] =? b'r' and p[j + 6] =? b't' {fp[u] |= SU_EXPORT}
+            j=e
+            if p[j] =? b'(' {
+                let g=sc_group_end(j)
+                if g <? 0 {
+                    fp[u] |= SU_EAGER
+                    return false
+                }
+                j=g
+            }
+            loop p[j] =? b' ' or p[j] =? b'\t' {j += 1}
+            attrs=true
+        }
+    }
+    let c0=p[j]
+    if c0 =? 0 or c0 =? b'\n' or c0 =? b'#' or c0 =? b'\r' {return attrs}
+    # Common path first: identifier starting a declaration or keyword.
+    if cls[c0] =? 1 and not (c0 >=? b'0' and c0 <=? b'9') {
+        let e0=j + 1
+        loop cls[p[e0]] =? 1 {e0 += 1}
+        let wlen=e0 - j
+        if wlen =? 4 {
+            let w4=((p + j) as ptr<uint32>)[0]
+            if w4 =? 0x6E656877 { # "when"
+                fp[u] |= SU_WHEN
+                return false
+            }
+            if w4 =? 0x6D756E65 { # "enum"
+                let k=e0
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                let e=k
+                loop cls[p[e]] =? 1 {e += 1}
+                if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+                return false
+            }
+            if w4 =? 0x65707974 { # "type"
+                let k=e0
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                let e=k
+                loop cls[p[e]] =? 1 {e += 1}
+                let a=e
+                loop p[a] =? b' ' or p[a] =? b'\t' {a += 1}
+                if e >? k and (p[a] =? b'=' or p[a] =? b'[') {
+                    su_name_at.push(k)
+                    su_name_len.push(e - k)
+                    return false
+                }
+            }
+        } else if wlen =? 5 {
+            if c0 =? b'c' and ((p + j) as ptr<uint32>)[0] =? 0x736E6F63 and p[j + 4] =? b't' { # "const"
+                let k=e0
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                let e=k
+                loop cls[p[e]] =? 1 {e += 1}
+                if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+                return false
+            }
+        } else if wlen =? 6 {
+            if (c0 =? b's' and ((p + j) as ptr<uint32>)[0] =? 0x75727473 and p[j + 4] =? b'c' and p[j + 5] =? b't') or (c0 =? b'e' and ((p + j) as ptr<uint32>)[0] =? 0x65747865 and p[j + 4] =? b'r' and p[j + 5] =? b'n') {
+                let k=e0
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                let e=k
+                loop cls[p[e]] =? 1 {e += 1}
+                if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+                return false
+            }
+        }
+        # Single-name fast path: name [= | : | [T] =]
+        let k=e0
+        loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+        if p[k] =? b'[' {
+            let g=sc_group_end(k)
+            if g <? 0 {fp[u] |= SU_EAGER; return false}
+            k=g
+            loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+        }
+        let ck=p[k]
+        if (ck =? b'=' and p[k + 1] not=? b'=') or ck =? b':' {
+            if (wlen =? 3 and c0 =? b'u' and p[j + 1] =? b's' and p[j + 2] =? b'e') or (wlen =? 4 and ((p + j) as ptr<uint32>)[0] =? 0x6D6F7266) or (wlen =? 6 and c0 =? b'i' and ((p + j) as ptr<uint32>)[0] =? 0x6F706D69 and p[j + 4] =? b'r' and p[j + 5] =? b't') {
                 fp[u] |= SU_EAGER
                 return false
             }
-            j=g
-        }
-        loop j <? n and (p[j] =? b' ' or p[j] =? b'\t') {j += 1}
-        attrs=true
-    }
-    if j >=? n or p[j] =? b'\n' or p[j] =? b'#' or p[j] =? b'\r' {return attrs}
-    # (keywords by their first letter: most lines start with a name)
-    let c0=p[j]
-    if c0 =? b'w' and sc_word_is(j "when") {
-        fp[u] |= SU_WHEN
-        return false
-    }
-    if (c0 =? b'c' and sc_word_is(j "const")) or (c0 =? b's' and sc_word_is(j "struct")) or (c0 =? b'e' and ((p[j + 1] =? b'n' and sc_word_is(j "enum")) or (p[j + 1] =? b'x' and sc_word_is(j "extern")))) {
-        let k=j
-        loop k <? n and cls[ScanWord(p[k])] & SC_NAME not=? 0 {k += 1}
-        loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
-        let e=k
-        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
-        if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
-        return false
-    }
-    if c0 =? b't' and sc_word_is(j "type") {
-        let k=j + 4
-        loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
-        let e=k
-        loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
-        let a=e
-        loop a <? n and (p[a] =? b' ' or p[a] =? b'\t') {a += 1}
-        if e >? k and a <? n and (p[a] =? b'=' or p[a] =? b'[') {
-            su_name_at.push(k)
-            su_name_len.push(e - k)
+            su_name_at.push(j)
+            su_name_len.push(wlen)
             return false
         }
+        if ck =? b',' {
+            let first=su_name_at.length
+            su_name_at.push(j)
+            su_name_len.push(wlen)
+            k += 1
+            loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+            if cls[p[k]] =? 1 {
+                loop true {
+                    let e=k
+                    loop cls[p[e]] =? 1 {e += 1}
+                    if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+                    k=e
+                    loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                    if p[k] =? b'[' {
+                        let g=sc_group_end(k)
+                        if g <? 0 {break}
+                        k=g
+                        loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                    }
+                    if p[k] =? b',' {
+                        k += 1
+                        loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                        if cls[p[k]] =? 1 {continue}
+                        break
+                    }
+                    if (p[k] =? b'=' and p[k + 1] not=? b'=') or p[k] =? b':' {
+                        if (wlen =? 3 and c0 =? b'u' and p[j + 1] =? b's' and p[j + 2] =? b'e') or (wlen =? 4 and ((p + j) as ptr<uint32>)[0] =? 0x6D6F7266) or (wlen =? 6 and c0 =? b'i' and ((p + j) as ptr<uint32>)[0] =? 0x6F706D69 and p[j + 4] =? b'r' and p[j + 5] =? b't') {break}
+                        return false
+                    }
+                    break
+                }
+            }
+            su_name_at.truncate(first)
+            su_name_len.truncate(first)
+        }
+        fp[u] |= SU_EAGER
+        return false
     }
     if c0 =? b'(' {
         # an operator's declaration: ([]=)[K, V] = ...
         let k=j + 1
-        loop k <? n and p[k] not=? b')' and p[k] not=? b'\n' {k += 1}
-        if k <? n and p[k] =? b')' {
+        loop p[k] not=? 0 and p[k] not=? b')' and p[k] not=? b'\n' {k += 1}
+        if p[k] =? b')' {
             sc_name(j + 1 k)
             return false
         }
         fp[u] |= SU_EAGER
         return false
-    }
-    if cls[ScanWord(c0)] & SC_NAME not=? 0 and not (c0 >=? b'0' and c0 <=? b'9') {
-        # name [= | : | [T] =], or a, b = ...
-        let first=su_name_at.length
-        let k=j
-        loop true {
-            let e=k
-            loop e <? n and cls[ScanWord(p[e])] & SC_NAME not=? 0 {e += 1}
-            if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
-            k=e
-            loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
-            if k <? n and p[k] =? b'[' {
-                let g=sc_group_end(k)
-                if g <? 0 {break}
-                k=g
-                loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
-            }
-            if k <? n and p[k] =? b',' {
-                k += 1
-                loop k <? n and (p[k] =? b' ' or p[k] =? b'\t') {k += 1}
-                if k <? n and cls[ScanWord(p[k])] & SC_NAME not=? 0 {continue}
-                break
-            }
-            if k <? n and ((p[k] =? b'=' and (k + 1 >=? n or p[k + 1] not=? b'=')) or p[k] =? b':') {
-                if (c0 =? b'u' and sc_word_is(j "use")) or (c0 =? b'f' and sc_word_is(j "from")) or (c0 =? b'i' and sc_word_is(j "import")) {break}
-                return false
-            }
-            break
-        }
-        su_name_at.truncate(first)
-        su_name_len.truncate(first)
     }
     fp[u] |= SU_EAGER
     false

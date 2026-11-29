@@ -17,17 +17,80 @@ LengthWord:type=int64<overflow='wrap'>
 
 # (cap: incident rows per term; a constant offset's exact rows get twice
 # the usual eight, so `b[p+1] … b[p+4]` after one guard all keep theirs)
-fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:LengthWord=0 cap:LengthWord=8):>void=>{
+fact_difference=(@s:FactState a:LengthWord b:LengthWord limit:LengthWord at:LengthWord=0 cap:LengthWord=8):>void=>$unsafe {
     if a =? 0 or b =? 0 or a =? b {return}
+    let n:LengthWord=s.differences.length
+    if s.index.ptr[0].difference_next.length =? 0 {
+        let amask:LengthWord=s.diff_a_mask
+        let bmask:LengthWord=s.diff_b_mask
+        let abit:LengthWord=LengthWord(1) << (a & 63)
+        let bbit:LengthWord=LengthWord(1) << (b & 63)
+        let pair_hit:bool=(amask & abit) not=? 0 and (bmask & bbit) not=? 0
+        if n <? cap {
+            if not pair_hit {
+                fact_add_difference(@s FactDifference(a b limit at))
+                return
+            }
+            let diffs=s.differences.ptr
+            let i:LengthWord=n - 1
+            loop i >=? 0 {
+                let rp=diffs + i
+                if rp[0].a =? a and rp[0].b =? b {
+                    if limit <? rp[0].limit {
+                        if ft_is_active() {ft_record_diff(i rp[0])}
+                        s.differences[i]=FactDifference(a b limit at)
+                    }
+                    return
+                }
+                i -= 1
+            }
+            fact_add_difference(@s FactDifference(a b limit at))
+            return
+        }
+        let abmask:LengthWord=amask | bmask
+        let a_hit:bool=(abmask & abit) not=? 0
+        let b_hit:bool=(abmask & bbit) not=? 0
+        if not a_hit and not b_hit {
+            fact_add_difference(@s FactDifference(a b limit at))
+            return
+        }
+        let diffs=s.differences.ptr
+        let inc_a:LengthWord=0
+        let inc_b:LengthWord=0
+        let i:LengthWord=n - 1
+        loop i >=? 0 {
+            let rp=diffs + i
+            let ra=rp[0].a
+            let rb=rp[0].b
+            if ra =? a and rb =? b {
+                if limit <? rp[0].limit {
+                    if ft_is_active() {ft_record_diff(i rp[0])}
+                    s.differences[i]=FactDifference(a b limit at)
+                }
+                return
+            }
+            if a_hit {
+                if ra =? a {inc_a += 1}
+                if rb =? a {inc_a += 1}
+            }
+            if b_hit {
+                if ra =? b {inc_b += 1}
+                if rb =? b {inc_b += 1}
+            }
+            i -= 1
+        }
+        if inc_a <? cap and inc_b <? cap {fact_add_difference(@s FactDifference(a b limit at))}
+        return
+    }
     let i:LengthWord=fact_row_find(s a b)
     if i >=? 0 {
-        if limit <? s.differences[i].limit {
-            if ft_is_active() {ft_record_diff(i s.differences[i])}
+        if limit <? s.differences.ptr[i].limit {
+            if ft_is_active() {ft_record_diff(i s.differences.ptr[i])}
             s.differences[i]=FactDifference(a b limit at)
         }
         return
     }
-    if s.differences.length <? 256 and max(0 fact_incident(s a)) <? cap and max(0 fact_incident(s b)) <? cap {fact_add_difference(@s FactDifference(a b limit at))}
+    if n <? 256 and max(0 fact_incident(s a)) <? cap and max(0 fact_incident(s b)) <? cap {fact_add_difference(@s FactDifference(a b limit at))}
 }
 # What held of every element of base holds of what a shrink left of them: its copy, hull and
 # bound, and a literal's inventory as a hull, positions being gone. O(inventory), only with a
