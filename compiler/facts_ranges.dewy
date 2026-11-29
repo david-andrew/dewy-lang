@@ -31,7 +31,7 @@ from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_dem
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_pushes.dewy" import (fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums)
 from p"facts_summaries.dewy" import (fact_summary_payload)
-from p"facts_membership.dewy" import (MEM_LOOP_PASSES mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_routes_assume mem_routes_kept mem_wanted)
+from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refine_metadata.dewy" import (representation_type)
@@ -469,26 +469,39 @@ fact_range_memberships=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:R
     let outer=fact_speculating
     fact_speculating += 1
     let settled=false
-    loop pass in [0..MEM_LOOP_PASSES + (if routes.length >? 0 {1} else {0})) {
+    # (routes that changed at a backedge are probed instead: mem_probes)
+    let probes:array<MemProbe>=[]
+    loop pass in [0..MEM_LOOP_PASSES + (if routes.length >? 0 {2} else {0})) {
         let trial=s
         mem_routes_assume(@trial pre routes)
+        mem_probes_assume(@trial base @probes true)
         mem_loop_assume(@trial carried)
         let body=if prep =? FACT_PREP_RANGE {fact_range_body(n trial lo hi)} else {trial}
         if prep not=? FACT_PREP_RANGE {fact_loop_prepare(n @body prep base pushes)}
         let edges=fact_loop_body(n @body)
         let kept=mem_loop_kept(carried [edges.back edges.exits])
         let unchanged=mem_routes_kept(pre routes edges.back)
-        if kept.length =? carried.length and unchanged.length =? routes.length {
+        let probed=mem_probes_held(probes edges.back)
+        if kept.length =? carried.length and unchanged.length =? routes.length and probed.length =? probes.length {
             settled=true
             break
         }
         carried=kept
+        probes=probed
+        if unchanged.length not=? routes.length {
+            loop r in routes {
+                if r not in? unchanged {
+                    loop c in mem_probes(n [r]) {probes.push(c)}
+                }
+            }
+        }
         routes=unchanged
-        if carried.length =? 0 and routes.length =? 0 {break}
+        if carried.length =? 0 and routes.length =? 0 and probes.length =? 0 {break}
     }
     fact_speculating=outer
     if settled and not fact_loop_exhausted {
         mem_routes_assume(@s pre routes)
+        mem_probes_assume(@s base @probes false)
         mem_loop_assume(@s carried)
     }
 }

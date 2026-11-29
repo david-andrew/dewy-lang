@@ -30,6 +30,7 @@ from p"refine_rare.dewy" import (ref_membership_fields)
 from p"refine_metadata.dewy" import (ref_dependent_record ref_has_formals ref_membership_record representation_type)
 from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"facts_changes.dewy" import (fact_changing)
+from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_element)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_lattice.dewy" import (place_base)
@@ -1475,6 +1476,103 @@ mem_routes_kept=(pre:FactState routes:array<PlaceIdentity> back:FactState):>arra
         let j=fact_binding(pre p)
         let i=fact_binding(back p)
         if j >=? 0 and (not back.live or i >=? 0 and back.bindings[i].value =? pre.bindings[j].value) {kept.push(p)}
+    }
+    kept
+}
+
+# A container route the body changes in a way that keeps its members (`g.field.things[m.h]
+# .target = t`, a step), in an array loop over a call's member elements: probed. The
+# header keeps its own (havocked) value of the route; each element is a member of that
+# value instead of the call's (the array's argument projections, FACT_GENERATOR_ELEMENT
+# - 1 - j, are made the header's); and a probe, a fresh handle assumed a member of it
+# (MEM_LOOP_PROBE on the array), must still be one at the backedge. When it is, every
+# member at the header is one at the backedge, so by induction every element of the
+# array, a member of the route's value at the call, is one of the route's value at
+# each pass. O(routes x arguments) per pass, demanded as the routes are.
+const MEM_LOOP_PROBE:int64=-290
+MemProbe:type=[route:PlaceIdentity arg:int64=0 path:array<int64>=[] types:array<int64>=[] probe:int64=0 handle:int64=0 key:int64=0]
+
+# The routes' probes: for each argument of the loop's call (the iterable of loop n)
+# that is a route, `g.field` of `g`, or the route itself, the path to it from the root.
+# O(arguments x path).
+mem_probes=(n:MemWord routes:array<PlaceIdentity>):>array<MemProbe>=>$unsafe {
+    let out:array<MemProbe>=[]
+    let e=MemWord(nodes.ptr[n].a)
+    loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'addr' {e=MemWord(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 {return out}
+    loop j in [0..nkids(e)) {
+        let names:array<int64>=[]
+        let tys:array<int64>=[]
+        let x=kid(e j)
+        loop nodes.ptr[x].kind =? 'conv' or nodes.ptr[x].kind =? 'addr' {x=MemWord(nodes.ptr[x].a)}
+        loop _ in [0..4) {
+            if nodes.ptr[x].kind not=? 'field' or tkind(ntype(MemWord(nodes.ptr[x].a))) not=? 'struct_' or nodes.ptr[x].aux <? 0 {break}
+            names.insert(MemWord(nodes.ptr[x].name) 0)
+            tys.insert(ntype(x) 0)
+            x=MemWord(nodes.ptr[x].a)
+            loop nodes.ptr[x].kind =? 'conv' {x=MemWord(nodes.ptr[x].a)}
+        }
+        if nodes.ptr[x].kind not=? 'ident' {continue}
+        let root=place_base(place_route(x))
+        loop r in routes {
+            if r.root =? root.root and r.owner =? root.owner and r.declaration =? root.declaration {out.push(MemProbe[r j names tys])}
+        }
+    }
+    out
+}
+# The route's value in state s, along the probe's path (named where `make`). O(path).
+mem_probe_value=(@s:FactState c:MemProbe make:bool):>MemWord=>{
+    let i=fact_binding(s c.route)
+    if i <? 0 {return 0}
+    let v=s.bindings[i].value
+    loop k in [0..c.path.length) {
+        if v =? 0 {return 0}
+        if make {v=fact_project(@s v c.path[k] false c.types[k])}
+        else {
+            let f=fact_projection_find(s v c.path[k] false)
+            v=if f >=? 0 {s.projections[f].value} else {0}
+        }
+    }
+    v
+}
+# Make the array's arguments the routes' values in s, and (probe) assume a fresh handle
+# a member of them, kept with the probes. O(probes).
+mem_probes_assume=(@s:FactState base:MemWord @probes:array<MemProbe> probe:bool):>void=>$unsafe {
+    if probes.length =? 0 {return}
+    loop c in probes {
+        let v=mem_probe_value(@s c true)
+        let at=fact_projection_find(s base FACT_GENERATOR_ELEMENT - 1 - c.arg false)
+        if v =? 0 or at <? 0 {continue}
+        s.projections[at].value=v
+    }
+    if not probe {return}
+    let held=fact_projection_find(s base FACT_GENERATOR_ELEMENT false)
+    if held <? 0 {return}
+    let et=MemWord(fact_bound(s s.projections[held].value).lo)
+    let ht=representation_type(MemWord(types.ptr[et].elem))
+    let h=fact_new(@s FactBound() FactTerm(type=ht))
+    fact_array_element(@s base h)
+    loop i in [0..probes.length) {
+        probes[i].probe=h
+        probes[i].handle=ht
+        # (the atom's handle side, `h.h` through a delegating `contains`: what the backedge
+        # looks up, the probe itself being no place's value there)
+        let v=mem_probe_value(@s probes[i] false)
+        probes[i].key=if v =? 0 {0} else {mem_atom_parts(@s mem_find(fact_terms[v].type ht) v h)[1]}
+    }
+}
+# The probes whose handle is still a member of its route's value at the backedge (a dead
+# backedge keeps them all). O(probes x atom).
+mem_probes_held=(probes:array<MemProbe> back:FactState):>array<MemProbe>=>$unsafe {
+    if not back.live {return probes}
+    let s=back
+    let kept:array<MemProbe>=[]
+    loop c in probes {
+        let v=mem_probe_value(@s c false)
+        if v =? 0 or c.key =? 0 {continue}
+        let at=mem_atom_parts(@s mem_find(fact_terms[v].type c.handle) v c.probe)[0]
+        let q=if at =? 0 {-1} else {fact_projection_find(s at c.key true)}
+        if q >=? 0 and fact_bound(s s.projections[q].value).lo >=? 1 and not fact_bound(s s.projections[q].value).wide {kept.push(c)}
     }
     kept
 }

@@ -1,0 +1,30 @@
+# A loop over a call's members whose body writes the container's items, and
+# a counter beside it, keeps every element a member: each pass keeps every
+# member it found (a probe handle shows it), so every element stays one.
+Thing:type=[x:int64 t:int64]
+Entity:type=[h:Handle]
+Field:type=[things:Pool<Thing>=Pool<Thing>[]]
+contains=(f:Field e:Entity):>bool => e.h in? f.things
+put=(@f:Field x:int64):>Entity<(in? f)> => Entity[f.things.add(Thing[x 0])]
+x=(f:Field e:Entity<(in? f)>):>int64=>f.things[e.h].x
+all=(f:Field):>array<Entity<(in? f)>> => [loop h in f.things.handles if h in? f.things Entity[h]]
+Tally:type=[marked:int=0]
+Game:type=[field:Field tally:Tally=Tally[]]
+mark=(@g:Game):>void=>{
+    loop e in g.field.all() {
+        let v=g.field.x(e)
+        g.tally.marked += 1
+        g.field.things[e.h].t = v % 7
+        g.field.put(v);
+    }
+}
+main=():>void=>{
+    let f=Field[]
+    f.put(3);
+    f.put(9);
+    let g=Game[f]
+    g.mark()
+    printl(g.tally.marked)
+    printl(g.field.things.items.length)
+    loop t in g.field.things.items {printl(t.t)}
+}
