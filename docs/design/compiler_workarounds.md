@@ -5,7 +5,8 @@ language can't yet express directly. Each entry is a pattern in the compiler's
 own source that a language or library facility could replace, so that ordinary
 code gets the same speed without the contortion. These are candidates to design
 later, not decisions. Add an entry when a new workaround appears, with where it
-was first seen.
+was first seen. Provisional designs: [round 1](proposals/compiler-facilities/round1.md)
+(entries 1–11).
 
 | # | Workaround in the compiler source | What it's for | Candidate facility | First seen |
 |---|---|---|---|---|
@@ -20,3 +21,6 @@ was first seen.
 | 9 | Hand-built byte lookup and jump tables (`RD_EXPR_MODE`, `PE_CONT`/`RD_CONT`) | Branch-free dispatch on a byte | Compile-time constant tables placed in read-only data, and dense `match` on bytes compiled to a table | 23, 30 |
 | 10 | Runtime-gated AVX2/SSE2 scanning helpers in the runtime | Fast byte and line scanning | SIMD in the library with run-time CPU dispatch (the same gap the target-name dogfood found) | 26 (`91d56f599`) |
 | 11 | Limiting a hot function to about seven locals, and hoisting globals into locals by hand | Avoids register spills | Better register allocation; nothing for the language | 21 |
+| 12 | Module tables shared as `ptr<array<T>>` globals (`checker_expr.dewy:99`, `checker_literals.dewy:38`) | Avoids copy-on-write and uniqueness checks on shared tables | Per-function write summaries with the unique-global analysis, so a plain module-level array or `@` parameter is as fast | facilities round 1 |
+| 13 | Hot/cold record split by hand (`NodeExt` behind `Node.op_ext`) | Keeps the hot record to one cache line | Automatic record splitting from access frequency (related to 6) | 20 (`a47d46ded`) |
+| 14 | Index invariants kept by convention ("every `Node.name` indexes `names`") | Lets the checker skip bounds checks it can't prove | A field refinement tied to a table's length (related to 3 and 5) | facilities round 1 |
