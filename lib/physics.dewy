@@ -1882,27 +1882,28 @@ __ray_shape = <S>(bd:S a:vec2 d:vec2 bf:float32):>[float32 vec2] => {
 # ---------------- overlaps ----------------
 # the bodies (sensors too) a circle or a box overlaps: what an explosion reaches, the zones
 # something stands in (bodies_at(p): those at a point)
-overlap_circle = (w:World center:vec2 radius:float64 mask:int64 = -1):>array<Body> =>
-    __overlap2(w __PBody[pos=center radius=float32(radius)] mask)
-overlap_box = (w:World center:vec2 size:vec2 angle:float64 = 0.0 mask:int64 = -1):>array<Body> => {
+overlap_circle = (w:World center:vec2 radius:float64 mask:int64 = -1):>array<Body<(in? w)>> =>
+    [loop h in __overlap2(w __PBody[pos=center radius=float32(radius)] mask) if h in? w.bodies Body[h]]
+overlap_box = (w:World center:vec2 size:vec2 angle:float64 = 0.0 mask:int64 = -1):>array<Body<(in? w)>> => {
     let h = size*0.5
     let vs = [vec2(-h.x -h.y) vec2(h.x -h.y) vec2(h.x h.y) vec2(-h.x h.y)]
     let ns:array<vec2> = []
     loop k in [0..4) { ns.push(normalize(perp(vs[k] - vs[(k + 1) % 4]))) }
-    __overlap2(w __PBody[pos=center angle=float32(angle) verts=vs normals=ns] mask)
+    [loop hd in __overlap2(w __PBody[pos=center angle=float32(angle) verts=vs normals=ns] mask) if hd in? w.bodies Body[hd]]
 }
 
-__overlap2 = (w:World probe0:__PBody mask:int64):>array<Body> => {
+# (the handles of the bodies the probe overlaps)
+__overlap2 = (w:World probe0:__PBody mask:int64):>array<Handle> => {
     let probe = probe0
     __bounds(@probe)
-    let out:array<Body> = []
+    let out:array<Handle> = []
     loop i in [1..w.bodies.items.length) {
         let bd = w.bodies.items[i]
         if not __shaped(bd) or (bd.layer and mask) =? 0 { continue }
         if bd.lo.x >? probe.hi.x or bd.hi.x <? probe.lo.x or bd.lo.y >? probe.hi.y or bd.hi.y <? probe.lo.y { continue }
         loop c in __collide_parts(probe bd) {
             if c.sep <=? 0.0 {
-                out.push(Body[w.bodies.handles[i]])
+                out.push(w.bodies.handles[i])
                 break
             }
         }
