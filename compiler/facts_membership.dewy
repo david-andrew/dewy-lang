@@ -88,8 +88,9 @@ const MEM_KEEPS:int64=1
 const MEM_ASSUMED_RANK:int64=1 << 39
 const MEM_UNLESS:int64=2
 const MEM_FORGETS:int64=3
-# (gone: the removal leaves the key itself no member, on every path)
-MemEffect:type=[kind:int64=3 key:MemPath=MemPath[] gone:bool=false]
+# (gone: the removal leaves the key itself no member, on every path; closed: no
+# handle that is no member before the call is one after it)
+MemEffect:type=[kind:int64=3 key:MemPath=MemPath[] gone:bool=false closed:bool=false]
 let mem_demanded:bool=false
 # (the call whose arguments' values before its effects mem_after_call kept, for its result)
 let mem_last_call:int64=0
@@ -683,12 +684,14 @@ mem_root_ident=(f:MemWord e:MemWord):>MemPath=>$unsafe {
 
 mem_join=(a:MemEffect b:MemEffect):>MemEffect=>{
     if a.kind =? MEM_FORGETS or b.kind =? MEM_FORGETS {return MemEffect[]}
+    let closed=a.closed and b.closed
     if a.kind =? MEM_UNLESS and b.kind =? MEM_UNLESS {
-        if a.key.param =? b.key.param and a.key.path =? b.key.path {return MemEffect[MEM_UNLESS a.key a.gone or b.gone]}
+        if a.key.param =? b.key.param and a.key.path =? b.key.path {return MemEffect[MEM_UNLESS a.key a.gone or b.gone closed]}
         return MemEffect[]
     }
-    if a.kind =? MEM_UNLESS {return a}
-    b
+    if a.kind =? MEM_UNLESS {return MemEffect[MEM_UNLESS a.key a.gone closed]}
+    if b.kind =? MEM_UNLESS {return MemEffect[MEM_UNLESS b.key b.gone closed]}
+    MemEffect[MEM_KEEPS closed=closed]
 }
 
 # A by-value parameter's projection, the key a removal names; param -2 when not one.
@@ -704,7 +707,7 @@ mem_key=(f:MemWord e:MemWord):>MemPath=>$unsafe {
 # i at `written`, on the container at `path` of it.
 mem_call_effect=(f:MemWord e:MemWord g:MemWord j:MemWord written:array<int64> path:array<int64> ct:MemWord depth:MemWord):>MemEffect=>$unsafe {
     if not mem_starts(path written) {
-        return if mem_public(written path ct) {MemEffect[MEM_KEEPS]} else {MemEffect[]}
+        return if mem_public(written path ct) {MemEffect[MEM_KEEPS closed=true]} else {MemEffect[]}
     }
     let sub:array<int64>=[]
     loop i in [written.length..path.length) {sub.push(path[i])}
@@ -716,7 +719,7 @@ mem_call_effect=(f:MemWord e:MemWord g:MemWord j:MemWord written:array<int64> pa
     if key.param <? 0 {return MemEffect[]}
     loop selector in inner.key.path {key.path.push(selector)}
     # (the key is gone after the call only where the call runs on every path: a statement of the body itself)
-    MemEffect[MEM_UNLESS key inner.gone and mem_unconditional(f e)]
+    MemEffect[MEM_UNLESS key inner.gone and mem_unconditional(f e) inner.closed]
 }
 # Whether call e is the body of f or one of its top-level statements (unwrapping
 # a return, an expression statement or a conversion). O(statements).
@@ -737,7 +740,7 @@ mem_unconditional=(f:MemWord e:MemWord):>bool=>$unsafe {
 # The body walk (step 2), from the body or from some of its statements. O(nodes
 # walked), at most 4096.
 mem_walk=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord roots:array<int64>=[]):>MemEffect=>$unsafe {
-    let out=MemEffect[MEM_KEEPS]
+    let out=MemEffect[MEM_KEEPS closed=true]
     let stack=if roots.length >? 0 {roots} else {[MemWord(fns.ptr[f].body)]}
     let visits:MemWord=0
     loop stack.length >? 0 {
@@ -1007,8 +1010,8 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord):>Me
         if mem_overlap(written path) and not mem_public(written path ct) {reaches=true}
     }
     if not reaches {
-        mem_summaries[id]=MemEffect[MEM_KEEPS]
-        return MemEffect[MEM_KEEPS]
+        mem_summaries[id]=MemEffect[MEM_KEEPS closed=true]
+        return MemEffect[MEM_KEEPS closed=true]
     }
     mem_busy[id]=true
     let out=mem_walk(f i path ct depth)
@@ -1057,7 +1060,7 @@ mem_keep_walk=(n:MemWord @s:FactState f:MemWord i:MemWord before:MemWord after:M
         let effect=mem_summary(f i path fact_type(fact_terms[before].type) 0)
         # (a handle known to be no member stays none: a call that keeps or removes
         # members adds only fresh ones, never an earlier handle)
-        if effect.kind not=? MEM_FORGETS {mem_keep_refuted(@s before after)}
+        if effect.closed {mem_keep_refuted(@s before after)}
         if effect.kind =? MEM_KEEPS {fact_pool_keep(@s before after)}
         else if effect.kind =? MEM_UNLESS and effect.key.param <? actuals.length and actuals[effect.key.param] not=? 0 {
             let key=actuals[effect.key.param]
@@ -1882,7 +1885,7 @@ mem_probes_held=(probes:array<MemProbe> back:FactState):>array<MemProbe>=>$unsaf
 # callee under the ordinary budgets, at most 1 + 2 x 4 runs, cached per
 # (callee, parameter, path) by mem_summary; a cycle forgets.
 let mem_pass_nesting:int64=0
-MemPass:type=[owner:int64=0 param:int64=-1 path:array<int64>=[] handle:int64=0 probe:int64=0 kept:bool=true fresh:bool=true exits:int64=0 key:int64=0 gone:bool=true]
+MemPass:type=[owner:int64=0 param:int64=-1 path:array<int64>=[] handle:int64=0 probe:int64=0 kept:bool=true fresh:bool=true exits:int64=0 key:int64=0 gone:bool=true negated:bool=false]
 let mem_pass:MemPass=MemPass[]
 
 # The `contains` taking a container of type t (the one with this container type), 0 for none.
@@ -1920,6 +1923,11 @@ mem_pass_exit=(@s:FactState r:MemWord):>void=>$unsafe {
     if mem_pass.owner =? 0 or mem_pass.owner not=? fact_owner or not s.live {return}
     mem_pass.exits += 1
     let c=mem_pass_container(@s mem_pass.owner)
+    # (a closedness run's probe, no member at entry: it must be none at every exit)
+    if mem_pass.negated {
+        if c =? 0 or not mem_gone(@s mem_pass.probe c mem_pass.handle) {mem_pass.kept=false}
+        return
+    }
     if c =? 0 or mem_truth(@s mem_pass.probe c mem_pass.handle) not=? 1 {mem_pass.kept=false}
     if mem_pass.key not=? 0 and (c =? 0 or not mem_gone(@s mem_pass.key c mem_pass.handle)) {mem_pass.gone=false}
     if not mem_pass.fresh {return}
@@ -1941,7 +1949,7 @@ mem_pass_exit=(@s:FactState r:MemWord):>void=>$unsafe {
 
 # One run of the pass: kept at every exit, and whether the result was fresh at every one.
 # `key` and `field`: assume the probe differs from parameter key in that field. O(one fact pass).
-mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:MemWord field:MemWord):>[bool bool]=>$unsafe {
+mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:MemWord field:MemWord negate:MemWord=-1):>[bool bool]=>$unsafe {
     let saved:[int64 int64 int64 int64 bool bool bool int64 bool bool]=[fact_owner fact_summary_owner fact_speculating fact_loop_steps fact_loop_exhausted proof_active result_active fact_pending_defers fact_probe_on fact_query]
     let saved_entry=refine_entry
     let saved_loops=fact_loops
@@ -1996,7 +2004,17 @@ mem_pass_run=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord key:Me
         # (rooted with the entry facts, as a parameter's value is: nothing of the
         # body names the probe, so collection would end its facts)
         refine_entry.push(probe)
-        mem_assume(@state probe c ht)
+        if negate <? 0 {mem_assume(@state probe c ht)}
+        else {
+            # (conjunct `negate` of the unfolded `contains` false, the others unknown)
+            mem_pass.negated=true
+            let parts=mem_conjuncts(mem_unfold(@state mem_find(fact_terms[c].type ht) c probe))
+            if negate >=? parts.length {c=0}
+            else {
+                fact_assume(@state parts[negate] false)
+                refine_entry.push(parts[negate])
+            }
+        }
         if key >=? 0 {
             let l=MemWord(fns.ptr[f].params[key])
             let k=fact_read(@state mk_ident_local(l MemWord(locals.ptr[l].pos)))
@@ -2063,7 +2081,7 @@ mem_member_pass=(f:MemWord i:MemWord path:array<int64> ct:MemWord id:string):>Me
     let plain=mem_pass_run(f i path ct ht (-1) 0)
     if plain[0] {
         if plain[1] {mem_pass_fresh[mem_fresh_key(f i path)]=true}
-        return MemEffect[MEM_KEEPS]
+        return MemEffect[MEM_KEEPS closed=mem_closed_pass(f i path ct ht cf)]
     }
     let hk=mem_type_key(ht)
     let si=MemWord(types.ptr[fact_type(ht)].st)
@@ -2078,10 +2096,43 @@ mem_member_pass=(f:MemWord i:MemWord path:array<int64> ct:MemWord id:string):>Me
             let run=mem_pass_run(f i path ct ht k name)
             if not run[0] {continue}
             if not mem_injective_on(cf ct ht name) {return MemEffect[]}
-            return MemEffect[MEM_UNLESS MemPath[k [] []] run[1]]
+            return MemEffect[MEM_UNLESS MemPath[k [] []] run[1] mem_closed_pass(f i path ct ht cf)]
         }
     }
     MemEffect[]
+}
+# Whether a call of f, which keeps parameter i's members, also keeps out every
+# handle that is no member before it (a call may add a key a hand-built handle
+# names: Pool's `add` reuses a free slot). Derived conjunct by conjunct: for
+# each conjunct of the unfolded `contains`, a member pass whose probe has only
+# that conjunct false must find the probe no member at every exit. At most 8
+# conjuncts, one fact pass each; once per summary, with the summary.
+mem_closed_pass=(f:MemWord i:MemWord path:array<int64> ct:MemWord ht:MemWord cf:MemWord):>bool=>$unsafe {
+    let s=FactState()
+    let c=fact_new(@s FactBound() FactTerm(type=ct))
+    let h=fact_new(@s FactBound() FactTerm(type=ht))
+    let count=mem_conjuncts(mem_unfold(@s cf c h)).length
+    if count =? 0 or count >? 8 {return false}
+    loop j in [0..count) {
+        if not mem_pass_run(f i path ct ht (-1) 0 j)[0] {return false}
+    }
+    true
+}
+# The conjuncts of an unfolded `contains` (its `and`s flattened). O(terms).
+mem_conjuncts=(v:MemWord):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
+    if v <=? 0 {return out}
+    let stack=[v]
+    loop stack.length >? 0 and out.length <=? 8 {
+        let x=stack.pop()
+        let t=fact_terms[x]
+        if t.op =? 'kw_and' and t.a not=? 0 and t.b not=? 0 {
+            stack.push(t.b)
+            stack.push(t.a)
+        }
+        else {out.push(x)}
+    }
+    out
 }
 # Whether g's result is a fresh member of its first parameter's container, by its
 # member pass (run on demand). O(one summary).
@@ -2209,7 +2260,7 @@ mem_pool_transfer=(n:MemWord @s:FactState before:MemWord after:MemWord values:ar
     let f=MemWord(nodes.ptr[n].sym)
     if before =? 0 or after =? 0 or before =? after {return}
     let effect=mem_summary(f 0 [] fact_type(fact_terms[before].type) 0)
-    if effect.kind not=? MEM_FORGETS {mem_keep_refuted(@s before after)}
+    if effect.closed {mem_keep_refuted(@s before after)}
     if effect.kind =? MEM_KEEPS {
         let rank=fact_pool_rank(s before) + 1
         fact_pool_keep(@s before after)
