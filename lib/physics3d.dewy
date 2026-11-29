@@ -1,0 +1,2111 @@
+# 3D physics: rigid bodies (spheres, boxes, capsules) that fall, collide, slide, roll and stack,
+# a level's triangles to stand on, joints, rays, and a character controller for walking.
+# `import physics3d`, then:
+#
+#   let w = physics3d.World[]                               # meters, y up, gravity 9.81 down
+#   w.add_box(vec3(0 -0.5 0) vec3(40 1 40) kind=physics3d.BodyKind.fixed)    # (a size: full lengths)
+#   let crate = w.add_box(vec3(0 3 0) vec3(1 1 1))
+#   let ball = w.add_sphere(vec3(0.3 6 0) 0.5 bounce=0.4)
+#   update = (dt:float64):>void => { w.step(dt) }
+#   draw = ():>void => { draw_mesh(cube w.transform(crate)) }   # (position and turn, as a mat4)
+#
+# Masses come from sizes and `density` (kilograms per cubic meter: 1000 is water's, so a ball of
+# radius 0.5 weighs 524 kg), or are given: `w.add_sphere(pos 0.5 mass=1.0)`, `w.set_mass(b 2.0)`.
+# Bodies are `dynamic`, `fixed` or `moving` (moved only by the velocity the game gives them),
+# with one shape each; `w.add_mesh(triangles)` adds fixed triangles (a level, from a model:
+# physics3d.triangles(model_data); a terrain_mesh: physics3d.terrain_triangles).
+#
+# A Body is a handle, and a Joint too: ask the world about it (`w.pos(b)`, `w.rotation(b)`,
+# `w.velocity(b)`) and change it (`w.push(b impulse)`). Each accessor requires the handle to be in
+# the world, `b:Body<(in? w)>`: what `add_box` and the other makers give is, and stays so until
+# it is removed; a handle kept elsewhere (a global, a record, an array) is tested with
+# `if b in? w`. What `w.bodies()` and the overlaps give is in the world too, as it was at the
+# call, and stays so as other bodies do.
+#
+# Joints: `w.ball(a b at)` (a ball and socket), `w.hinge(a b at axis)`, `w.rod(a b at_a at_b)`
+# (a distance, or a spring, or a rope). `physics3d.ground` is the world's own fixed body, to
+# attach things to the world (an Anchor is a body or the ground): `w.ball(physics3d.ground lamp
+# at)` hangs a lamp from a fixed point. Two bodies joined by a joint do not collide with each
+# other. Removing a body removes its joints. Rays: `w.raycast`, `w.sphere_cast`.
+# A character: `w.character(pos)` and `w.walk(@c velocity dt)`, a capsule that walks up slopes
+# and steps, slides down steeper ones, and is pushed by nothing but the level.
+# Contacts: `w.contacts(b)` after a step, each with `.started` on the step they met; a sensor
+# (`sensor = true`: a pickup, a trigger zone) collides with nothing but is in them too.
+# As in 2D, stepping is the same for the same inputs (for replays and rollback). A small, fast
+# body can pass through a thin wall in one step (there is no continuous collision yet): for
+# bullets, use w.raycast from where they were to where they are.
+
+from p"units.dewy" import rad
+
+BodyKind:type = 'dynamic' | 'fixed' | 'moving'
+Shape:type = 'none' | 'sphere' | 'box' | 'capsule' | 'triangles'
+
+# (a handle on the world's pool of bodies: a removed body's handle is not taken for the next one
+# put in its place)
+Body:type = [h:Handle]
+Joint:type = [h:Handle]
+# the world's own fixed body: what joints attach to the world
+Ground:type = 'ground'
+const ground:Ground = 'ground'
+Anchor:type = Body | Ground
+
+# a body's number, for a dictionary of the game's own (a removed body's number is taken again)
+id = (b:Body):>int64 => b.h.slot
+
+# a pair of bodies touching after the last step
+Contact:type = [
+    a:Body b:Body point:vec3
+    normal:vec3                 # from a toward b
+    impulse:float32             # how hard they pushed on each other in the last step (0 for sensors)
+    started:bool                # they started touching in the last step (Jo's `new`, a reserved word here)
+]
+
+Hit:type = [
+    body:Body point:vec3 normal:vec3
+    fraction:float32            # how far along the ray, 0 to 1
+]
+
+# ---------------- small 3x3 matrices (rows) ----------------
+__M3:type = [r0:vec3 = vec3(0 0 0) r1:vec3 = vec3(0 0 0) r2:vec3 = vec3(0 0 0)]
+
+__mv = (m:__M3 v:vec3):>vec3 => vec3(dot(m.r0 v) dot(m.r1 v) dot(m.r2 v))
+# (the rotation of a quaternion as rows)
+__qm = (q:vec4):>__M3 => {
+    let x = q.x
+    let y = q.y
+    let z = q.z
+    let w = q.w
+    __M3[vec3(1.0 - 2.0*(y*y + z*z) 2.0*(x*y - z*w) 2.0*(x*z + y*w))
+         vec3(2.0*(x*y + z*w) 1.0 - 2.0*(x*x + z*z) 2.0*(y*z - x*w))
+         vec3(2.0*(x*z - y*w) 2.0*(y*z + x*w) 1.0 - 2.0*(x*x + y*y))]
+}
+# R diag(d) Rᵀ
+__rdr = (r:__M3 d:vec3):>__M3 => __M3[__rdr_row(r.r0 d r) __rdr_row(r.r1 d r) __rdr_row(r.r2 d r)]
+__rdr_row = (ri:vec3 d:vec3 r:__M3):>vec3 => {
+    let x = ri*d
+    vec3(dot(x r.r0) dot(x r.r1) dot(x r.r2))
+}
+__col = (m:__M3 i:int64):>vec3 => {
+    if i =? 0 { return vec3(m.r0.x m.r1.x m.r2.x) }
+    if i =? 1 { return vec3(m.r0.y m.r1.y m.r2.y) }
+    vec3(m.r0.z m.r1.z m.r2.z)
+}
+__comp = (v:vec3 i:int64):>float32 => {
+    if i =? 0 { return v.x }
+    if i =? 1 { return v.y }
+    v.z
+}
+
+# ---------------- the world ----------------
+__B3:type = [
+    kind:BodyKind = 'dynamic'
+    shape:int64 = -1                # 0 sphere, 1 box, 2 capsule, 3 triangles (-1: none, the ground)
+    pos:vec3 = vec3(0 0 0)
+    rot:vec4 = vec4(0 0 0 1)
+    vel:vec3 = vec3(0 0 0)
+    spin:vec3 = vec3(0 0 0)         # radians a second, about each axis (world)
+    inv_mass:float32 = 0.0
+    inv_i:vec3 = vec3(0 0 0)        # 1 / inertia about the body's own axes
+    iw:__M3 = __M3[]                # the inverse inertia in the world (each step)
+    radius:float32 = 0.0            # sphere, capsule
+    half:vec3 = vec3(0 0 0)         # box: half its size; capsule: half the length of its middle in y
+    mesh:int64 = -1                 # triangles: its mesh
+    friction:float64 = 0.5
+    bounce:float64 = 0.0
+    damping:float32 = 0.0
+    layer:int64 = 1
+    mask:int64 = -1
+    sensor:bool = false
+    fixed_rotation:bool = false
+    tag:int64 = 0
+    force:vec3 = vec3(0 0 0)
+    torque:vec3 = vec3(0 0 0)
+    lo:vec3 = vec3(0 0 0)
+    hi:vec3 = vec3(0 0 0)
+    m:__M3 = __M3[]                 # (its rotation as a matrix, each step)
+    asleep:bool = false             # still for a while, with all it touches: left out until woken
+    still:float32 = 0.0             # (how long it has been nearly still)
+]
+
+__C3:type = [
+    point:vec3 = vec3(0 0 0)
+    normal:vec3 = vec3(0 0 0)
+    sep:float32 = 0.0
+    feature:int64 = 0
+    pn:float32 = 0.0                # impulses so far (kept from step to step: warm starting)
+    pt1:float32 = 0.0
+    pt2:float32 = 0.0
+    t1:vec3 = vec3(0 0 0)
+    t2:vec3 = vec3(0 0 0)
+    mass_n:float32 = 0.0
+    mass_t1:float32 = 0.0
+    mass_t2:float32 = 0.0
+    bias:float32 = 0.0
+    ra:vec3 = vec3(0 0 0)
+    rb:vec3 = vec3(0 0 0)
+]
+
+# (a and b: the bodies' places in the pool's items this step, a the one of the lower slot; key: the
+# pair's slots, kept from step to step)
+__Arb3:type = [
+    a:int64 b:int64 key:int64
+    contacts:array<__C3> friction:float32 bounce:float32 sensor:bool
+]
+
+__J3:type = [
+    kind:int64 = 0                  # 0 ball, 1 hinge, 2 rod
+    ha:Handle = Handle[]            # its bodies
+    hb:Handle = Handle[]
+    a:int64 = 0                     # (their places in the pool's items, this step)
+    b:int64 = 0
+    la:vec3 = vec3(0 0 0)
+    lb:vec3 = vec3(0 0 0)
+    axis_a:vec3 = vec3(0 0 0)       # hinge: its axis in each body's frame
+    axis_b:vec3 = vec3(0 0 0)
+    length:float32 = 0.0
+    hz:float32 = 0.0
+    damping:float32 = 0.0
+    rope:bool = false
+    on:bool = false                 # (this step: one of its bodies is awake)
+    acc:vec3 = vec3(0 0 0)
+    acc_ang:vec3 = vec3(0 0 0)
+    acc1:float32 = 0.0
+    # (a hinge's limits and motor: the angle about its axis, from where it was when made; ref_a and
+    # ref_b, at right angles to the axis in each body's frame, show it)
+    ref_a:vec3 = vec3(0 0 0)
+    ref_b:vec3 = vec3(0 0 0)
+    lower:float64 = -1e9
+    upper:float64 = 1e9
+    motor_speed:float32 = 0.0
+    max_torque:float32 = 0.0
+    acc_motor:float32 = 0.0
+    acc_lower:float32 = 0.0
+    acc_upper:float32 = 0.0
+    angle:float32 = 0.0
+    axial:float32 = 0.0
+    axis_w:vec3 = vec3(0 0 0)
+    ra:vec3 = vec3(0 0 0)
+    rb:vec3 = vec3(0 0 0)
+    u:vec3 = vec3(0 0 0)
+    mass1:float32 = 0.0
+    bias1:float32 = 0.0
+    gamma:float32 = 0.0
+]
+
+__Node3:type = [
+    lo:vec3 = vec3(0 0 0)
+    hi:vec3 = vec3(0 0 0)
+    left:int64 = -1                 # (-1: a leaf, with triangles order[first..first + count))
+    right:int64 = -1
+    first:int64 = 0
+    count:int64 = 0
+]
+
+__Mesh3:type = [
+    tris:array<vec3> = []           # three corners each
+    nodes:array<__Node3> = []       # a tree of boxes around them
+    order:array<int64> = []         # the triangles, as the tree's leaves hold them
+]
+
+# (the ground is the first body of every world: the pool's first item, never removed, so its
+# place in the items stays 0)
+__ground_pool = ():>Pool<__B3> => {
+    let p = Pool<__B3>[]
+    p.add(__B3[kind='fixed']);
+    p
+}
+
+World:type = [
+    gravity:vec3 = vec3(0 -9.81 0)
+    iterations:int64 = 10
+    sleep:bool = true               # bodies that have come to rest are left out until something touches them
+    substep:float64 = 1.0/120.0
+    bodies:Pool<__B3> = __ground_pool()
+    joints:Pool<__J3> = Pool<__J3>[]
+    meshes:array<__Mesh3> = []
+    arbs:array<__Arb3> = []
+    arb_index:dict<int64 int64> = dict<int64 int64>()
+    events:array<Contact> = []
+]
+
+# A body or joint is in its world while it has not been removed: `if b in? w`.
+contains = (w:World b:Body):>bool => b.h in? w.bodies
+contains = (w:World j:Joint):>bool => j.h in? w.joints
+
+# (an anchor's place in the pool's items: the ground's is 0)
+__at = (w:World a:Body<(in? w)>|Ground):>int64 => if a is? Ground 0 else w.bodies.index_of(a.h)
+__ix = (w:World b:Body):>int64 => w.bodies.index_of(b.h)
+__jx = (w:World j:Joint):>int64 => w.joints.index_of(j.h)
+
+# ---------------- making bodies ----------------
+add_sphere = (@w:World pos:vec3 radius:float64 kind:BodyKind = 'dynamic' density:float64 = 1000.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let b = __B3[kind=kind shape=0 pos=pos radius=float32(radius) friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    let m = density*4.0/3.0*PI*radius*radius*radius
+    let ii = 0.4*m*radius*radius
+    __set_mass(@b m vec3(float32(ii) float32(ii) float32(ii)) mass)
+    __add3(@w b)
+}
+
+# size: the box's full width, height and depth
+add_box = (@w:World pos:vec3 size:vec3 rot:vec4 = vec4(0 0 0 1) kind:BodyKind = 'dynamic' density:float64 = 1000.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let b = __B3[kind=kind shape=1 pos=pos rot=normalize(rot) half=size*0.5 friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    let m = density*float64(size.x*size.y*size.z)
+    let k = m/12.0
+    __set_mass(@b m vec3(float32(k*float64(size.y*size.y + size.z*size.z)) float32(k*float64(size.x*size.x + size.z*size.z)) float32(k*float64(size.x*size.x + size.y*size.y))) mass)
+    __add3(@w b)
+}
+
+# a capsule standing up: height from the bottom to the top of its round ends
+add_capsule = (@w:World pos:vec3 radius:float64 height:float64 rot:vec4 = vec4(0 0 0 1) kind:BodyKind = 'dynamic' density:float64 = 1000.0 friction:float64 = 0.5 bounce:float64 = 0.0 sensor:bool = false mass:float64 = 0.0):>Body<(in? w)> => {
+    let hh = max(height/2.0 - radius 0.0)
+    let b = __B3[kind=kind shape=2 pos=pos rot=normalize(rot) radius=float32(radius) half=vec3(0 float32(hh) 0) friction=float32(friction) bounce=float32(bounce) sensor=sensor]
+    let m = density*PI*radius*radius*(2.0*hh + 4.0/3.0*radius)
+    let iy = 0.5*m*radius*radius
+    let ix = m*(3.0*radius*radius + 4.0*hh*hh)/12.0 + 0.4*m*radius*radius*0.5
+    __set_mass(@b m vec3(float32(ix) float32(iy) float32(ix)) mass)
+    __add3(@w b)
+}
+
+# fixed triangles (three corners each, in the world): a level, the ground
+add_mesh = (@w:World triangles:array<vec3> friction:float64 = 0.6):>Body<(in? w)> => {
+    if triangles.length <? 3 { panic("add_mesh needs at least one triangle (three corners)") }
+    w.meshes.push(__build_mesh(triangles))
+    __add3(@w __B3[kind='fixed' shape=3 mesh=w.meshes.length - 1 friction=float32(friction)])
+}
+
+# a model's triangles, where its parts are (for add_mesh)
+triangles = (md:ModelData):>array<vec3> => {
+    let out:array<vec3> = []
+    loop m in md.meshes {
+        if m.indices.length >? 0 {
+            loop i in m.indices { out.push(transform_point(m.transform m.vertices[int64(i)].pos)) }
+        } else {
+            loop v in m.vertices { out.push(transform_point(m.transform v.pos)) }
+        }
+    }
+    out
+}
+
+# the triangles of terrain_mesh(size, divisions, height, ...), for add_mesh: the ground of the
+# terrain drawn with the same size, divisions and height
+terrain_triangles = (size:float64 divisions:int64 height:((float64 float64):>float64)):>array<vec3> => {
+    let n = divisions
+    let step = size/float64(n)
+    let half = size/2.0
+    let corners:array<vec3> = []
+    loop zi in [0..n + 1) {
+        loop xi in [0..n + 1) {
+            let x = -half + float64(xi)*step
+            let z = -half + float64(zi)*step
+            corners.push(vec3(float32(x) float32(height(x z)) float32(z)))
+        }
+    }
+    let out:array<vec3> = []
+    loop zi in [0..n) {
+        loop xi in [0..n) {
+            let a = zi*(n + 1) + xi
+            let b = a + n + 1
+            out.push(corners[a])
+            out.push(corners[b])
+            out.push(corners[a + 1])
+            out.push(corners[a + 1])
+            out.push(corners[b])
+            out.push(corners[b + 1])
+        }
+    }
+    out
+}
+
+# (want > 0: that mass instead of the density's, spread the same way)
+__set_mass = (@b:__B3 m0:float64 inertia0:vec3 want:float64):>void => {
+    let m = m0
+    let inertia = inertia0
+    if want >? 0.0 and m0 >? 0.0 {
+        inertia = inertia0*float32(want/m0)
+        m = want
+    }
+    if b.kind not=? 'dynamic' or m <=? 0.0 { return }
+    b.inv_mass = float32(1.0/m)
+    b.inv_i = vec3(1.0/inertia.x 1.0/inertia.y 1.0/inertia.z)
+}
+
+# give a dynamic body another mass, in kilograms (its turning inertia changes with it)
+set_mass = (@w:World b:Body<(in? w)> m:float64):>void => {
+    if m <=? 0.0 { panic("a mass must be more than 0 (a body that never moves is `kind = BodyKind.fixed`)") }
+    let i = __ix(w b)
+    if w.bodies.items[i].kind not=? 'dynamic' or w.bodies.items[i].inv_mass =? 0.0 { return }
+    let k = float32(1.0/(float64(w.bodies.items[i].inv_mass)*m))
+    w.bodies.items[i].inv_mass = float32(1.0/m)
+    w.bodies.items[i].inv_i *= k
+}
+
+__add3 = (@w:World b0:__B3):>Body<(in? w)> => {
+    let b = b0
+    __update3(@b w.meshes)
+    Body[w.bodies.add(b)]
+}
+
+# take b out of the world (and the joints it is in); its handle is then no longer in the world
+# (removing twice does nothing)
+remove = (@w:World b:Body):>void => {
+    let id = __ix(w b)
+    if id <=? 0 { return }
+    # (what rested on it, or hung from it, wakes up: near it, asleep, they keep no contacts)
+    let lo = w.bodies.items[id].lo - vec3(0.05 0.05 0.05)
+    let hi = w.bodies.items[id].hi + vec3(0.05 0.05 0.05)
+    let near:array<int64> = []
+    loop i in 0.. and o in w.bodies.items {
+        if o.asleep and o.lo.x <=? hi.x and o.hi.x >=? lo.x and o.lo.y <=? hi.y and o.hi.y >=? lo.y and o.lo.z <=? hi.z and o.hi.z >=? lo.z { near.push(i) }
+    }
+    loop i in near { __wake(@w i) }
+    let gone:array<Handle> = []
+    loop k in [0..w.joints.items.length) {
+        let ha = w.joints.items[k].ha
+        let hb = w.joints.items[k].hb
+        if ha =? b.h { __wake(@w __ix(w Body[hb])) }
+        else if hb =? b.h { __wake(@w __ix(w Body[ha])) }
+        if ha =? b.h or hb =? b.h { gone.push(w.joints.handles[k]) }
+    }
+    loop g in gone { w.joints.remove(g); }
+    # (the contacts from the last step forget it: what is read from them is still there)
+    w.events.retain((c:Contact):>bool => c.a.h not=? b.h and c.b.h not=? b.h)
+    w.bodies.remove(b.h);
+}
+
+remove = (@w:World j:Joint):>void => { w.joints.remove(j.h); }
+
+# whether b is still there: `b in? w`, also for the ground's handle
+alive = (w:World b:Body):>bool => b in? w and b.h.slot >? 0
+# the joint is still there (not removed, nor one of its bodies): `j in? w`
+joint_alive = (w:World j:Joint):>bool => j in? w
+
+# ---------------- asking and changing ----------------
+# every body there is (not ground), in the order of their numbers
+bodies = (w:World):>array<Body<(in? w)>> => {
+    let out:array<Handle> = []
+    let ordered = true
+    let last = 0
+    loop i in [1..w.bodies.items.length) {
+        if w.bodies.items[i].shape >=? 0 {
+            let h = w.bodies.handles[i]
+            if h.slot <? last { ordered = false }
+            last = h.slot
+            out.push(h)
+        }
+    }
+    if not ordered { out.sort_with((p:Handle q:Handle):>bool => p.slot <? q.slot) }
+    [loop h in out if h in? w.bodies Body[h]]
+}
+
+# its shape, and (for drawing it) its size: a box's full width, height and depth, a sphere's or
+# a capsule's width (and a capsule's height, end to end, in y)
+shape = (w:World b:Body<(in? w)>):>Shape => {
+    let s = w.bodies.items[__ix(w b)].shape
+    if s =? 0 { return 'sphere' }
+    if s =? 1 { return 'box' }
+    if s =? 2 { return 'capsule' }
+    if s =? 3 { return 'triangles' }
+    'none'
+}
+size = (w:World b:Body<(in? w)>):>vec3 => {
+    let bd = w.bodies.items[__ix(w b)]
+    if bd.shape =? 0 { return vec3(bd.radius bd.radius bd.radius)*2.0 }
+    if bd.shape =? 1 { return bd.half*2.0 }
+    if bd.shape =? 2 { return vec3(bd.radius*2.0 (bd.half.y + bd.radius)*2.0 bd.radius*2.0) }
+    vec3(0 0 0)
+}
+radius = (w:World b:Body<(in? w)>):>float64 => float64(w.bodies.items[__ix(w b)].radius)
+pos = (w:World b:Body<(in? w)>):>vec3 => w.bodies.items[__ix(w b)].pos
+rotation = (w:World b:Body<(in? w)>):>vec4 => w.bodies.items[__ix(w b)].rot
+velocity = (w:World b:Body<(in? w)>):>vec3 => w.bodies.items[__ix(w b)].vel
+spin = (w:World b:Body<(in? w)>):>vec3 => w.bodies.items[__ix(w b)].spin
+mass = (w:World b:Body<(in? w)>):>float64 => {
+    let im = w.bodies.items[__ix(w b)].inv_mass
+    if im =? 0.0 { return 0.0 }
+    1.0/float64(im)
+}
+kind = (w:World b:Body<(in? w)>):>BodyKind => w.bodies.items[__ix(w b)].kind
+# a number of the game's own, kept with the body (what it is: a coin, an enemy's index...)
+tag = (w:World b:Body<(in? w)>):>int64 => w.bodies.items[__ix(w b)].tag
+set_tag = (@w:World b:Body<(in? w)> t:int64):>void => { w.bodies.items[__ix(w b)].tag = t }
+# where and how it is turned, as a matrix for drawing (a box's or capsule's size not included)
+transform = (w:World b:Body<(in? w)>):>mat4 => {
+    let i = __ix(w b)
+    translation(w.bodies.items[i].pos)*quat_to_mat4(w.bodies.items[i].rot)
+}
+# a point of the body, in the world (from the body's own frame), and back
+to_world = (w:World b:Body<(in? w)> local:vec3):>vec3 => __to_world(w __ix(w b) local)
+to_local = (w:World b:Body<(in? w)> p:vec3):>vec3 => __to_local(w __ix(w b) p)
+__to_world = (w:World i:int64 local:vec3):>vec3 => w.bodies.items[i].pos + quat_rotate(w.bodies.items[i].rot local)
+__to_local = (w:World i:int64 p:vec3):>vec3 => {
+    let q = w.bodies.items[i].rot
+    quat_rotate(vec4(-q.x -q.y -q.z q.w) p - w.bodies.items[i].pos)
+}
+
+set_pos = (@w:World b:Body<(in? w)> p:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].pos = p
+    __update_at(@w i)
+    __wake(@w i)
+}
+set_rotation = (@w:World b:Body<(in? w)> q:vec4):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].rot = normalize(q)
+    __update_at(@w i)
+    __wake(@w i)
+}
+set_velocity = (@w:World b:Body<(in? w)> v:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel = v
+    __wake(@w i)
+}
+set_spin = (@w:World b:Body<(in? w)> s:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].spin = s
+    __wake(@w i)
+}
+# it is asleep: at rest with all it touches, left out of each step until something touches it
+sleeping = (w:World b:Body<(in? w)>):>bool => w.bodies.items[__ix(w b)].asleep
+
+__wake = (@w:World i:int64):>void => {
+    if w.bodies.items[i].asleep {
+        w.bodies.items[i].asleep = false
+        w.bodies.items[i].still = 0.0
+    }
+}
+# (the matrices and bounds of the body at place i, after it was moved or turned)
+__update_at = (@w:World i:int64):>void => {
+    let b = w.bodies.items[i]
+    __update3(@b w.meshes)
+    w.bodies.items[i] = b
+}
+# slowing down by itself (as through air or water): the share of its speed lost each second
+set_damping = (@w:World b:Body<(in? w)> d:float64):>void => { w.bodies.items[__ix(w b)].damping = float32(d) }
+# it never turns, whatever hits it (an upright enemy, a character's body)
+set_fixed_rotation = (@w:World b:Body<(in? w)> on:bool):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].fixed_rotation = on
+    if on { w.bodies.items[i].spin = vec3(0 0 0) }
+}
+set_friction = (@w:World b:Body<(in? w)> f:float64):>void => { w.bodies.items[__ix(w b)].friction = float32(f) }
+set_bounce = (@w:World b:Body<(in? w)> f:float64):>void => { w.bodies.items[__ix(w b)].bounce = float32(f) }
+# which layer a body is on (a bit: 1, 2, 4, 8...; every body starts on 1) and which layers it
+# touches (mask: bits or'ed together; -1, the start: all). Two bodies touch when each one's layer
+# is in the other's mask; rays, casts and overlaps take a mask too. For a collider only the
+# camera sees: `w.set_layers(crown 4)` and `w.sphere_cast(a b r mask=1 or 4)`, the player kept
+# out of it with `player.mask = 1 or 2` (a character's mask is its own)
+set_layers = (@w:World b:Body<(in? w)> layer:int64 mask:int64 = -1):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].layer = layer
+    w.bodies.items[i].mask = mask
+}
+
+# a sudden change of motion (a jump, a hit), at a point of the world (its center: no turning)
+push = (@w:World b:Body<(in? w)> impulse:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel += impulse*w.bodies.items[i].inv_mass
+    __wake(@w i)
+}
+push = (@w:World b:Body<(in? w)> impulse:vec3 at:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].vel += impulse*w.bodies.items[i].inv_mass
+    w.bodies.items[i].spin += __mv(w.bodies.items[i].iw cross(at - w.bodies.items[i].pos impulse))
+    __wake(@w i)
+}
+# a steady force for the next step (thrust, wind): give it every frame it acts
+apply_force = (@w:World b:Body<(in? w)> f:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].force += f
+    __wake(@w i)
+}
+apply_torque = (@w:World b:Body<(in? w)> t:vec3):>void => {
+    let i = __ix(w b)
+    w.bodies.items[i].torque += t
+    __wake(@w i)
+}
+
+# ---------------- joints ----------------
+# (a new joint between the anchors at places ia and ib)
+__joint3 = (@w:World j0:__J3 ia:int64 ib:int64):>Joint<(in? w)> => {
+    let j = j0
+    j.ha = w.bodies.handles[ia]
+    j.hb = w.bodies.handles[ib]
+    j.a = ia
+    j.b = ib
+    Joint[w.joints.add(j)]
+}
+
+# a ball and socket at the point at (in the world, now)
+ball = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec3):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint3(@w __J3[kind=0 la=__to_local(w ia at) lb=__to_local(w ib at)] ia ib)
+}
+
+# a hinge at at, turning about axis (in the world, now); lower, upper: how far b may turn
+# against a (radians, from how they are now; about axis, by the right hand); motor_speed: b
+# turned against a at that many radians a second, with up to max_torque (0: no motor)
+hinge = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at:vec3 axis:vec3 lower:float64 = -1e9 upper:float64 = 1e9 motor_speed:float64 = 0.0 max_torque:float64 = 0.0):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    let qa = w.bodies.items[ia].rot
+    let qb = w.bodies.items[ib].rot
+    let n = normalize(axis)
+    let ca = vec4(-qa.x -qa.y -qa.z qa.w)
+    let cb = vec4(-qb.x -qb.y -qb.z qb.w)
+    let [r r2] = __tangents(n)
+    __joint3(@w __J3[kind=1 la=__to_local(w ia at) lb=__to_local(w ib at)
+                     axis_a=quat_rotate(ca n) axis_b=quat_rotate(cb n) ref_a=quat_rotate(ca r) ref_b=quat_rotate(cb r)
+                     lower=float32(lower) upper=float32(upper) motor_speed=float32(motor_speed) max_torque=float32(max_torque)] ia ib)
+}
+
+# change a hinge's motor: b turns against a at speed radians a second, with up to max_torque (0: no motor)
+set_motor = (@w:World j:Joint<(in? w)> speed:float64 max_torque:float64):>void => {
+    let k = __jx(w j)
+    w.joints.items[k].motor_speed = float32(speed)
+    w.joints.items[k].max_torque = float32(max_torque)
+    __wake_joint(@w k)
+}
+# change how far a hinge lets b turn against a: from lower to upper radians
+set_limits = (@w:World j:Joint<(in? w)> lower:float64 upper:float64):>void => {
+    let k = __jx(w j)
+    w.joints.items[k].lower = float32(lower)
+    w.joints.items[k].upper = float32(upper)
+    __wake_joint(@w k)
+}
+__wake_joint = (@w:World k:int64):>void => {
+    let ka = w.bodies.index_of(w.joints.items[k].ha)
+    let kb = w.bodies.index_of(w.joints.items[k].hb)
+    __wake(@w ka)
+    __wake(@w kb)
+}
+# how far b has turned against a since the joint was made, in radians
+joint_angle = (w:World j:Joint<(in? w)>):>float64 => {
+    let jd = w.joints.items[__jx(w j)]
+    float64(__hinge_angle(jd w.bodies.items w.bodies.index_of(jd.ha) w.bodies.index_of(jd.hb)))
+}
+
+# (the bodies at places a and b)
+__hinge_angle = (j:__J3 bs:array<__B3> a:int64 b:int64):>float32 => {
+    let ax = quat_rotate(bs[a].rot j.axis_a)
+    let ra = quat_rotate(bs[a].rot j.ref_a)
+    let rb = quat_rotate(bs[b].rot j.ref_b)
+    float32(atan2(float64(dot(cross(ra rb) ax)) float64(dot(ra rb))))
+}
+
+# the points at_a of a and at_b of b kept as far apart as they are (spring: a spring of that
+# many oscillations a second; rope: only as far at most)
+rod = (@w:World a:Body<(in? w)>|Ground b:Body<(in? w)>|Ground at_a:vec3 at_b:vec3 spring:float64 = 0.0 damping:float64 = 0.5 rope:bool = false):>Joint<(in? w)> => {
+    let ia = __at(w a)
+    let ib = __at(w b)
+    __joint3(@w __J3[kind=2 la=__to_local(w ia at_a) lb=__to_local(w ib at_b) length=norm(at_b - at_a)
+                     hz=float32(spring) damping=float32(damping) rope=rope] ia ib)
+}
+
+# where a joint's two ends are now: on a and on b
+ends = (w:World j:Joint<(in? w)>):>[vec3 vec3] => {
+    let jd = w.joints.items[__jx(w j)]
+    let ka = w.bodies.index_of(jd.ha)
+    let kb = w.bodies.index_of(jd.hb)
+    [w.bodies.items[ka].pos + quat_rotate(w.bodies.items[ka].rot jd.la) w.bodies.items[kb].pos + quat_rotate(w.bodies.items[kb].rot jd.lb)]
+}
+
+# ---------------- stepping ----------------
+# move the world on by dt seconds (in steps of at most w.substep)
+step = (@w:World dt:float64):>void => {
+    if dt <=? 0.0 { return }
+    let n = clamp(int64(ceil(dt/w.substep - 1e-9)) 1 16)
+    let h = float32(dt/float64(n))
+    let was:dict<int64 bool> = dict<int64 bool>()
+    loop a in w.arbs { was[a.key] = true }
+    # (each joint's bodies' places in the items, for this step: nothing is removed during it)
+    loop @j in w.joints.items {
+        j.a = w.bodies.index_of(j.ha)
+        j.b = w.bodies.index_of(j.hb)
+    }
+    loop s in [0..n) { __step3(@w h) }
+    w.events.clear()
+    loop a in w.arbs {
+        if a.contacts.length =? 0 { continue }
+        let imp:float32 = 0.0
+        loop c in a.contacts { imp += c.pn }
+        let c0 = a.contacts[0]
+        w.events.push(Contact[Body[w.bodies.handles[a.a]] Body[w.bodies.handles[a.b]] c0.point c0.normal imp a.key not in? was])
+    }
+    loop @b in w.bodies.items {
+        b.force = vec3(0 0 0)
+        b.torque = vec3(0 0 0)
+    }
+}
+
+# the pairs touching after the last step
+contacts = (w:World):>array<Contact> => w.events
+# those that b is one of (each turned so that .a is b)
+contacts = (w:World b:Body):>array<Contact> => {
+    let out:array<Contact> = []
+    loop c in w.events {
+        if c.a =? b { out.push(c) }
+        else if c.b =? b { out.push(Contact[c.b c.a c.point -c.normal c.impulse c.started]) }
+    }
+    out
+}
+
+# its rotation matrix, inertia in the world and bounds
+__update3 = (@b:__B3 meshes:array<__Mesh3>):>void => {
+    b.m = __qm(b.rot)
+    # (a fixed rotation: no impulse turns it)
+    if b.fixed_rotation { b.iw = __rdr(b.m vec3(0 0 0)) }
+    else { b.iw = __rdr(b.m b.inv_i) }
+    if b.shape =? 0 {
+        let r = vec3(b.radius b.radius b.radius)
+        b.lo = b.pos - r
+        b.hi = b.pos + r
+    } else if b.shape =? 1 {
+        let e = vec3(abs(b.m.r0.x)*b.half.x + abs(b.m.r0.y)*b.half.y + abs(b.m.r0.z)*b.half.z
+                     abs(b.m.r1.x)*b.half.x + abs(b.m.r1.y)*b.half.y + abs(b.m.r1.z)*b.half.z
+                     abs(b.m.r2.x)*b.half.x + abs(b.m.r2.y)*b.half.y + abs(b.m.r2.z)*b.half.z)
+        b.lo = b.pos - e
+        b.hi = b.pos + e
+    } else if b.shape =? 2 {
+        let a = __col(b.m 1)*b.half.y
+        let r = vec3(b.radius b.radius b.radius)
+        b.lo = min(b.pos - a b.pos + a) - r
+        b.hi = max(b.pos - a b.pos + a) + r
+    } else if b.shape =? 3 {
+        b.lo = meshes[b.mesh].nodes[0].lo
+        b.hi = meshes[b.mesh].nodes[0].hi
+    }
+}
+
+__step3 = (@w:World h:float32):>void => {
+    let g = w.gravity
+    loop @b in w.bodies.items {
+        if b.kind not=? 'dynamic' or b.asleep { continue }
+        b.vel += (g + b.force*b.inv_mass)*h
+        b.spin += __mv(b.iw b.torque)*h
+        if b.damping >? 0.0 {
+            let k = max(1.0 - b.damping*h 0.0)
+            b.vel *= k
+            b.spin *= k
+        }
+        if b.fixed_rotation { b.spin = vec3(0 0 0) }
+    }
+    __collide3(@w)
+    let inv_h = 1.0/h
+    loop @a in w.arbs {
+        if not a.sensor { __arb3_prepare(@a @w.bodies.items inv_h) }
+    }
+    # (a joint with one end awake wakes the other; one with neither is left out)
+    let wake:array<int64> = []
+    loop @j in w.joints.items {
+        j.on = __active(w.bodies.items[j.a]) or __active(w.bodies.items[j.b])
+        if j.on {
+            wake.push(j.a)
+            wake.push(j.b)
+        }
+    }
+    loop i in wake { __wake(@w i) }
+    loop @j in w.joints.items {
+        if j.on { __j3_prepare(@j @w.bodies.items h) }
+    }
+    loop it in [0..w.iterations) {
+        # (joints are few, and pull on each other through the bodies: solved a few times each pass)
+        loop r in [0..3) {
+            loop @j in w.joints.items {
+                if j.on and j.kind =? 1 and j.axial >? 0.0 { __hinge_turning(@j @w.bodies.items h) }
+                if j.on { __j3_solve(@j @w.bodies.items) }
+            }
+        }
+        loop @a in w.arbs {
+            if not a.sensor { __arb3_solve(@a @w.bodies.items) }
+        }
+    }
+    let meshes = w.meshes
+    loop @b in w.bodies.items {
+        if b.kind =? 'fixed' or b.shape <? 0 or b.asleep { continue }
+        b.pos += b.vel*h
+        let s = b.spin*(0.5*h)
+        let q = b.rot
+        let dq = quat_mul(vec4(s.x s.y s.z 0) q)
+        b.rot = normalize(q + dq)
+        __update3(@b meshes)
+    }
+    if w.sleep { __sleep3(@w h) }
+}
+
+# moving: awake and dynamic, or moving and given a velocity
+__active = (b:__B3):>bool => b.kind =? 'dynamic' and not b.asleep or b.kind =? 'moving' and (length_sq(b.vel) >? 0.0 or length_sq(b.spin) >? 0.0)
+
+# bodies still for half a second, with all they touch (an island: through contacts and joints),
+# go to sleep together
+__sleep3 = (@w:World h:float32):>void => {
+    let n = w.bodies.items.length
+    loop @b in w.bodies.items {
+        if b.kind not=? 'dynamic' or b.asleep { continue }
+        if length_sq(b.vel) <? 0.0025 and length_sq(b.spin) <? 0.0025 { b.still += h }
+        else { b.still = 0.0 }
+    }
+    let root = [loop i in [0..n) i]
+    loop a in w.arbs {
+        if not a.sensor and w.bodies.items[a.a].kind =? 'dynamic' and w.bodies.items[a.b].kind =? 'dynamic' { __union(@root a.a a.b) }
+        # (on something moving: awake)
+        if w.bodies.items[a.a].kind =? 'moving' { w.bodies.items[a.b].still = 0.0 }
+        if w.bodies.items[a.b].kind =? 'moving' { w.bodies.items[a.a].still = 0.0 }
+    }
+    loop j in w.joints.items {
+        if w.bodies.items[j.a].kind =? 'dynamic' and w.bodies.items[j.b].kind =? 'dynamic' { __union(@root j.a j.b) }
+    }
+    let least = fill(float32(1e9) n)
+    loop i in [1..n) {
+        if w.bodies.items[i].kind =? 'dynamic' and not w.bodies.items[i].asleep {
+            let r = __find(@root i)
+            least[r] = min(least[r] w.bodies.items[i].still)
+        }
+    }
+    loop i in [1..n) {
+        if w.bodies.items[i].kind not=? 'dynamic' or w.bodies.items[i].asleep { continue }
+        if least[__find(@root i)] >=? 0.5 {
+            w.bodies.items[i].asleep = true
+            w.bodies.items[i].vel = vec3(0 0 0)
+            w.bodies.items[i].spin = vec3(0 0 0)
+        }
+    }
+}
+
+__find = (@root:array<int64> i0:int64):>int64 => {
+    let r = i0
+    loop root[r] not=? r { r = root[r] }
+    let i = i0
+    loop root[i] not=? r {
+        let nx = root[i]
+        root[i] = r
+        i = nx
+    }
+    r
+}
+
+__union = (@root:array<int64> a:int64 b:int64):>void => {
+    let ra = __find(@root a)
+    let rb = __find(@root b)
+    if ra <? rb { root[rb] = ra }
+    else if rb <? ra { root[ra] = rb }
+}
+
+# ---------------- finding contacts ----------------
+__collide3 = (@w:World):>void => {
+    let count = w.bodies.items.length
+    # (each body's slot, the pair keys' and the tie's order, and the place of each slot)
+    let slots:array<int64> = []
+    let top = 0
+    loop hd in w.bodies.handles {
+        slots.push(hd.slot)
+        top = max(top hd.slot)
+    }
+    let at = fill(-1 top + 1)
+    loop i in [0..count) { at[slots[i]] = i }
+    # the bodies by the left edges of their bounds, then a sweep: pairs whose bounds overlap
+    let order:array<int64> = []
+    let left:array<float32> = []
+    loop i in 0.. and bd in w.bodies.items {
+        left.push(bd.lo.x)
+        if i >? 0 and bd.shape >=? 0 { order.push(i) }
+    }
+    order.sort_with((i:int64 j:int64):>bool => left[i] <? left[j] or left[i] =? left[j] and slots[i] <? slots[j])
+    # (bodies joined by a joint do not collide with each other: links of a chain overlap where
+    # they are joined, and pushing apart there would fight the joint)
+    let joined:dict<int64 bool> = dict<int64 bool>()
+    loop jt in w.joints.items {
+        let sa = jt.ha.slot
+        let sb = jt.hb.slot
+        if sa not=? sb { joined[min(sa sb)*1000003 + max(sa sb)] = true }
+    }
+    let any_joined = joined.length >? 0
+    let wake:array<int64> = []
+    let pairs = __sweep(w.bodies.items order slots joined any_joined @wake)
+    loop i in wake { __wake(@w i) }
+    pairs.sort()                # (the same order each time: a fixed solving order)
+    let arbs:array<__Arb3> = []
+    let index:dict<int64 int64> = dict<int64 int64>()
+    loop key in pairs {
+        let a = at[key//1000003]
+        let b = at[key%1000003]
+        let cs = __collide_pair(w.bodies.items[a] w.bodies.items[b] w.meshes)
+        if cs.length =? 0 { continue }
+        let ba = w.bodies.items[a]
+        let bb = w.bodies.items[b]
+        let arb = __Arb3[a b key cs float32(sqrt(ba.friction*bb.friction)) float32(max(ba.bounce bb.bounce)) ba.sensor or bb.sensor]
+        let old = w.arb_index.get(key)
+        if old isnt? none {
+            # the same features as before keep their impulses (warm starting)
+            loop @c in arb.contacts {
+                loop oc in w.arbs[old].contacts {
+                    if oc.feature =? c.feature {
+                        c.pn = oc.pn
+                        c.pt1 = oc.pt1
+                        c.pt2 = oc.pt2
+                    }
+                }
+            }
+        }
+        index[key] = arbs.length
+        arbs.push(arb)
+    }
+    w.arbs = arbs
+    w.arb_index = index
+}
+
+# (the pairs whose bounds overlap, by the bodies' places in order of their left edges: their slots'
+# keys; wake: those asleep that a pair wakes)
+__sweep = (bs:array<__B3> order:array<int64> slots:array<int64> joined:dict<int64 bool> any_joined:bool @wake:array<int64>):>array<int64> => {
+    let pairs:array<int64> = []
+    loop k in [0..order.length) {
+        let i = order[k]
+        let ilo = bs[i].lo
+        let ihi = bs[i].hi
+        loop m in [k + 1..order.length) {
+            let j = order[m]
+            if bs[j].lo.x >? ihi.x { break }
+            if bs[j].lo.y >? ihi.y or bs[j].hi.y <? ilo.y or bs[j].lo.z >? ihi.z or bs[j].hi.z <? ilo.z { continue }
+            if bs[i].kind not=? 'dynamic' and bs[j].kind not=? 'dynamic' { continue }
+            let key = min(slots[i] slots[j])*1000003 + max(slots[i] slots[j])
+            if any_joined and key in? joined { continue }
+            # (two at rest, or at rest against something fixed: nothing to do)
+            let ai = __active(bs[i])
+            let aj = __active(bs[j])
+            # (a sensor keeps seeing what sleeps in it, and does not wake it)
+            let sensor = bs[i].sensor or bs[j].sensor
+            if not ai and not aj and not sensor { continue }
+            if (bs[i].layer and bs[j].mask) =? 0 or (bs[j].layer and bs[i].mask) =? 0 { continue }
+            if not sensor {
+                if bs[i].asleep { wake.push(i) }
+                if bs[j].asleep { wake.push(j) }
+            }
+            pairs.push(key)
+        }
+    }
+    pairs
+}
+
+__c3 = (p:vec3 n:vec3 sep:float32 feature:int64):>__C3 => __C3[point=p normal=n sep=sep feature=feature]
+
+# the contacts of a pair (a's slot below b's): normals from a toward b
+__collide_pair = (a:__B3 b:__B3 meshes:array<__Mesh3>):>array<__C3> => {
+    if a.shape >? b.shape { return __flip(__collide_pair_ordered(b a meshes)) }
+    __collide_pair_ordered(a b meshes)
+}
+
+__flip = (cs:array<__C3>):>array<__C3> => {
+    let out = cs
+    loop @c in out { c.normal = -c.normal }
+    out
+}
+
+# (a's shape number is not above b's)
+__collide_pair_ordered = (a:__B3 b:__B3 meshes:array<__Mesh3>):>array<__C3> => {
+    let out:array<__C3> = []
+    let sa = a.shape
+    let sb = b.shape
+    if sa =? 0 and sb =? 0 { return __spheres(a.pos a.radius b.pos b.radius 0) }
+    if sa =? 0 and sb =? 1 { return __flip(__box_sphere(b a.pos a.radius 0)) }
+    if sa =? 0 and sb =? 2 {
+        let p = __closest_on_seg(a.pos __seg0(b) __seg1(b))
+        return __spheres(a.pos a.radius p b.radius 0)
+    }
+    if sa =? 1 and sb =? 1 { return __boxes(a b) }
+    if sa =? 1 and sb =? 2 { return __flip(__capsule_box(b a)) }
+    if sa =? 2 and sb =? 2 { return __capsules(a b) }
+    if sb =? 3 { return __shape_mesh(a meshes[b.mesh]) }
+    out
+}
+
+__spheres = (pa:vec3 ra:float32 pb:vec3 rb:float32 feature:int64):>array<__C3> => {
+    let out:array<__C3> = []
+    let d = pb - pa
+    let dist = norm(d)
+    if dist >=? ra + rb { return out }
+    let n = vec3(0 1 0)
+    if dist >? 1e-6 { n = d*(1.0/dist) }
+    let pen = ra + rb - dist
+    out.push(__c3(pa + n*(ra - pen*0.5) n (-pen) feature))
+    out
+}
+
+# a box and a sphere: normals from the box toward the sphere
+__box_sphere = (b:__B3 c:vec3 r:float32 feature:int64):>array<__C3> => {
+    let out:array<__C3> = []
+    let d = c - b.pos
+    let l = vec3(dot(__col(b.m 0) d) dot(__col(b.m 1) d) dot(__col(b.m 2) d))
+    let q = clamp(l (-b.half) b.half)
+    let inside = q =? l
+    if inside {
+        # (the center inside: out through the nearest face)
+        let best = 1e30
+        let ax = 0
+        let sg:float32 = 1.0
+        loop i in [0..3) {
+            let gap = __comp(b.half i) - abs(__comp(l i))
+            if gap <? best {
+                best = gap
+                ax = i
+                sg = 1.0
+                if __comp(l i) <? 0.0 { sg = -1.0 }
+            }
+        }
+        let n = __col(b.m ax)*sg
+        out.push(__c3(c - n*r n (-(best + r)) feature))
+        return out
+    }
+    let p = b.pos + __col(b.m 0)*q.x + __col(b.m 1)*q.y + __col(b.m 2)*q.z
+    let dd = c - p
+    let dist = norm(dd)
+    if dist >=? r { return out }
+    let n = dd*(1.0/max(dist 1e-6))
+    out.push(__c3(p n dist - r feature))
+    out
+}
+
+__seg0 = (b:__B3):>vec3 => b.pos - __col(b.m 1)*b.half.y
+__seg1 = (b:__B3):>vec3 => b.pos + __col(b.m 1)*b.half.y
+
+__closest_on_seg = (p:vec3 a:vec3 b:vec3):>vec3 => {
+    let ab = b - a
+    let l2 = dot(ab ab)
+    if l2 <=? 1e-12 { return a }
+    a + ab*clamp(dot(p - a ab)/l2 0.0 1.0)
+}
+
+# the closest points of two segments
+__seg_seg = (p1:vec3 q1:vec3 p2:vec3 q2:vec3):>[vec3 vec3] => {
+    let d1 = q1 - p1
+    let d2 = q2 - p2
+    let r = p1 - p2
+    let a = dot(d1 d1)
+    let e = dot(d2 d2)
+    let f = dot(d2 r)
+    let s:float32 = 0.0
+    let t:float32 = 0.0
+    if a <=? 1e-12 and e <=? 1e-12 { return [p1 p2] }
+    if a <=? 1e-12 { t = clamp(f/e 0.0 1.0) }
+    else {
+        let c = dot(d1 r)
+        if e <=? 1e-12 { s = clamp(-c/a 0.0 1.0) }
+        else {
+            let b = dot(d1 d2)
+            let den = a*e - b*b
+            if den not=? 0.0 { s = clamp((b*f - c*e)/den 0.0 1.0) }
+            t = (b*s + f)/e
+            if t <? 0.0 {
+                t = 0.0
+                s = clamp(-c/a 0.0 1.0)
+            } else if t >? 1.0 {
+                t = 1.0
+                s = clamp((b - c)/a 0.0 1.0)
+            }
+        }
+    }
+    [p1 + d1*s p2 + d2*t]
+}
+
+__capsules = (a:__B3 b:__B3):>array<__C3> => {
+    let a0 = __seg0(a)
+    let a1 = __seg1(a)
+    let b0 = __seg0(b)
+    let b1 = __seg1(b)
+    let da = a1 - a0
+    let db = b1 - b0
+    # (side by side: a contact at each end of where they overlap, so they lie still)
+    if length_sq(da) >? 1e-8 and length_sq(db) >? 1e-8 and abs(dot(normalize(da) normalize(db))) >? 0.99 {
+        let out:array<__C3> = []
+        loop k in 0.. and p in [a0 a1] {
+            let q = __closest_on_seg(p b0 b1)
+            loop c in __spheres(p a.radius q b.radius k) { out.push(c) }
+        }
+        loop k in 0.. and p in [b0 b1] {
+            let q = __closest_on_seg(p a0 a1)
+            loop c in __spheres(q a.radius p b.radius k + 2) { out.push(c) }
+        }
+        if out.length >? 0 { return out }
+    }
+    let [pa pb] = __seg_seg(a0 a1 b0 b1)
+    __spheres(pa a.radius pb b.radius 0)
+}
+
+# a capsule and a box: its ends, and its nearest point, as spheres (normals from the capsule)
+__capsule_box = (c:__B3 b:__B3):>array<__C3> => {
+    let out:array<__C3> = []
+    let s0 = __seg0(c)
+    let s1 = __seg1(c)
+    loop k in 0.. and p in [s0 s1] {
+        loop x in __box_sphere(b p c.radius k) { out.push(x) }
+    }
+    if out.length =? 0 {
+        # (the middle: the segment's point nearest the box, by halving)
+        let lo:float32 = 0.0
+        let hi:float32 = 1.0
+        loop it in [0..20) {
+            let m1 = lo + (hi - lo)/3.0
+            let m2 = hi - (hi - lo)/3.0
+            if __box_dist(b s0 + (s1 - s0)*m1) <? __box_dist(b s0 + (s1 - s0)*m2) { hi = m2 }
+            else { lo = m1 }
+        }
+        loop x in __box_sphere(b s0 + (s1 - s0)*((lo + hi)*0.5) c.radius 2) { out.push(x) }
+    }
+    __flip(out)
+}
+
+__box_dist = (b:__B3 p:vec3):>float32 => {
+    let d = p - b.pos
+    let l = vec3(dot(__col(b.m 0) d) dot(__col(b.m 1) d) dot(__col(b.m 2) d))
+    norm(l - clamp(l (-b.half) b.half))
+}
+
+# ---------------- box and box ----------------
+# the axes that could separate them (faces of each, then each pair of edges): the one they are
+# most apart along, faces before edges when nearly as good; then the contact points
+__boxes = (a:__B3 b:__B3):>array<__C3> => {
+    let out:array<__C3> = []
+    let t = b.pos - a.pos
+    let best = -1e30
+    let best_axis = vec3(0 0 0)
+    let kind = -1                       # 0..2 a's faces, 3..5 b's, 6.. edges (3*i + j)
+    loop k in [0..15) {
+        let l = vec3(0 0 0)
+        if k <? 3 { l = __col(a.m k) }
+        else if k <? 6 { l = __col(b.m k - 3) }
+        else {
+            l = cross(__col(a.m (k - 6)//3) __col(b.m (k - 6)%3))
+            let ll = norm(l)
+            if ll <? 1e-5 { continue }
+            l = l*(1.0/ll)
+        }
+        let ra = abs(dot(l __col(a.m 0)))*a.half.x + abs(dot(l __col(a.m 1)))*a.half.y + abs(dot(l __col(a.m 2)))*a.half.z
+        let rb = abs(dot(l __col(b.m 0)))*b.half.x + abs(dot(l __col(b.m 1)))*b.half.y + abs(dot(l __col(b.m 2)))*b.half.z
+        let sep = abs(dot(t l)) - ra - rb
+        if sep >? 0.0 { return out }
+        # (an edge only when clearly better than the faces, which come first: faces give
+        # steadier contacts)
+        if k >=? 6 and sep <=? best*0.95 + 0.01 { continue }
+        if sep >? best {
+            best = sep
+            best_axis = l
+            kind = k
+        }
+    }
+    if kind <? 0 { return out }
+    let n = best_axis
+    if dot(n t) <? 0.0 { n = -n }
+    if kind <? 6 {
+        if kind <? 3 { return __box_face(a b kind n false) }
+        return __box_face(b a kind - 3 (-n) true)
+    }
+    # edge and edge: the closest points of the two edges that reach furthest toward each other
+    let i = (kind - 6)//3
+    let j = (kind - 6)%3
+    let pa = a.pos
+    let pb = b.pos
+    loop k in [0..3) {
+        if k not=? i {
+            let ax = __col(a.m k)
+            let sg:float32 = 1.0
+            if dot(ax n) <? 0.0 { sg = -1.0 }
+            pa += ax*(__comp(a.half k)*sg)
+        }
+        if k not=? j {
+            let bx = __col(b.m k)
+            let sg:float32 = 1.0
+            if dot(bx n) >? 0.0 { sg = -1.0 }
+            pb += bx*(__comp(b.half k)*sg)
+        }
+    }
+    let ea = __col(a.m i)*__comp(a.half i)
+    let eb = __col(b.m j)*__comp(b.half j)
+    let [ca cb] = __seg_seg(pa - ea pa + ea pb - eb pb + eb)
+    out.push(__c3((ca + cb)*0.5 n best 1000 + kind))
+    out
+}
+
+# a face of box r (its axis ax, the normal n toward box i) and the face of i most against it,
+# clipped to r's face (normals from the first body toward the second: flip when r is the second)
+__box_face = (r:__B3 i:__B3 ax:int64 n:vec3 flip:bool):>array<__C3> => {
+    let out:array<__C3> = []
+    # the incident face: i's face whose normal is most against n
+    let fi = 0
+    let fs:float32 = 1.0
+    let low = 1e30
+    loop k in [0..3) {
+        let d = dot(__col(i.m k) n)
+        if d <? low {
+            low = d
+            fi = k
+            fs = 1.0
+        }
+        if -d <? low {
+            low = -d
+            fi = k
+            fs = -1.0
+        }
+    }
+    let u = (fi + 1)%3
+    let v = (fi + 2)%3
+    let c = i.pos + __col(i.m fi)*(__comp(i.half fi)*fs)
+    let cu = __col(i.m u)*__comp(i.half u)
+    let cv = __col(i.m v)*__comp(i.half v)
+    let poly = [c + cu + cv c - cu + cv c - cu - cv c + cu - cv]
+    # clipped to the sides of r's face
+    let r1 = (ax + 1)%3
+    let r2 = (ax + 2)%3
+    loop side in [0..4) {
+        let k = r1
+        if side >=? 2 { k = r2 }
+        let dir = __col(r.m k)
+        if side%2 =? 1 { dir = -dir }
+        poly = __clip_poly(poly dir dot(dir r.pos) + __comp(r.half k))
+        if poly.length =? 0 { return out }
+    }
+    let face = dot(n r.pos) + __comp(r.half ax)
+    let nn = n
+    if flip { nn = -n }
+    loop k in 0.. and p in poly {
+        let sep = dot(n p) - face
+        if sep <=? 0.0 { out.push(__c3(p - n*(sep*0.5) nn sep ax*64 + fi*16 + k)) }
+    }
+    if out.length >? 4 { out = __four(out) }
+    out
+}
+
+# the polygon's part where dot(n, x) <= off
+__clip_poly = (poly:array<vec3> n:vec3 off:float32):>array<vec3> => {
+    let out:array<vec3> = []
+    loop k in [0..poly.length) {
+        let p = poly[k]
+        let q = poly[(k + 1)%poly.length]
+        let dp = dot(n p) - off
+        let dq = dot(n q) - off
+        if dp <=? 0.0 { out.push(p) }
+        if dp*dq <? 0.0 { out.push(p + (q - p)*(dp/(dp - dq))) }
+    }
+    out
+}
+
+# four of the contacts that span them best: the deepest, the furthest from it, then those that
+# widen the shape most
+__four = (cs:array<__C3>):>array<__C3> => {
+    let pick:array<int64> = []
+    let d = 0
+    loop k in [1..cs.length) {
+        if cs[k].sep <? cs[d].sep { d = k }
+    }
+    pick.push(d)
+    let f = d
+    loop k in [0..cs.length) {
+        if length_sq(cs[k].point - cs[d].point) >? length_sq(cs[f].point - cs[d].point) { f = k }
+    }
+    if f not=? d { pick.push(f) }
+    loop r in [0..2) {
+        let bk = -1
+        let ba:float32 = -1.0
+        loop k in [0..cs.length) {
+            if k in? pick { continue }
+            let area:float32 = 1e30
+            loop pi in pick { area = min(area length_sq(cs[k].point - cs[pi].point)) }
+            if area >? ba {
+                ba = area
+                bk = k
+            }
+        }
+        if bk >=? 0 { pick.push(bk) }
+    }
+    let out:array<__C3> = []
+    loop k in pick { out.push(cs[k]) }
+    out
+}
+
+# ---------------- triangles ----------------
+__build_mesh = (tris:array<vec3>):>__Mesh3 => {
+    let m = __Mesh3[tris=tris]
+    let n = tris.length//3
+    loop i in [0..n) { m.order.push(i) }
+    __node3(@m 0 n);
+    m
+}
+
+# a node over order[first..first + count): split at the middle of its longest side
+__node3 = (@m:__Mesh3 first:int64 count:int64):>int64 => {
+    let lo = vec3(1e30 1e30 1e30)
+    let hi = vec3(-1e30 -1e30 -1e30)
+    loop k in [first..first + count) {
+        let t = m.order[k]*3
+        loop c in [0..3) {
+            lo = min(lo m.tris[t + c])
+            hi = max(hi m.tris[t + c])
+        }
+    }
+    let id = m.nodes.length
+    m.nodes.push(__Node3[lo=lo hi=hi first=first count=count])
+    if count <=? 4 { return id }
+    let size = hi - lo
+    let ax = 0
+    if size.y >? size.x and size.y >=? size.z { ax = 1 }
+    else if size.z >? size.x and size.z >? size.y { ax = 2 }
+    let sub = m.order[first..first + count)
+    let tr = m.tris
+    sub.sort(key=(t:int64):>float32 => __comp(tr[t*3] + tr[t*3 + 1] + tr[t*3 + 2] ax))
+    loop k in [0..count) { m.order[first + k] = sub[k] }
+    let half = count//2
+    let l = __node3(@m first half)
+    let r = __node3(@m first + half count - half)
+    m.nodes[id].left = l
+    m.nodes[id].right = r
+    id
+}
+
+# the triangles whose bounds meet lo..hi
+__tris_in = (m:__Mesh3 lo:vec3 hi:vec3):>array<int64> => {
+    let out:array<int64> = []
+    let stack = [0]
+    loop stack.length >? 0 {
+        let k = stack.pop()
+        let nd = m.nodes[k]
+        if nd.lo.x >? hi.x or nd.hi.x <? lo.x or nd.lo.y >? hi.y or nd.hi.y <? lo.y or nd.lo.z >? hi.z or nd.hi.z <? lo.z { continue }
+        if nd.left <? 0 {
+            loop i in [nd.first..nd.first + nd.count) { out.push(m.order[i]) }
+        } else {
+            stack.push(nd.left)
+            stack.push(nd.right)
+        }
+    }
+    out
+}
+
+# the point of triangle a b c nearest p
+__closest_on_tri = (p:vec3 a:vec3 b:vec3 c:vec3):>vec3 => {
+    let ab = b - a
+    let ac = c - a
+    let ap = p - a
+    let d1 = dot(ab ap)
+    let d2 = dot(ac ap)
+    if d1 <=? 0.0 and d2 <=? 0.0 { return a }
+    let bp = p - b
+    let d3 = dot(ab bp)
+    let d4 = dot(ac bp)
+    if d3 >=? 0.0 and d4 <=? d3 { return b }
+    let vc = d1*d4 - d3*d2
+    if vc <=? 0.0 and d1 >=? 0.0 and d3 <=? 0.0 { return a + ab*(d1/(d1 - d3)) }
+    let cp = p - c
+    let d5 = dot(ab cp)
+    let d6 = dot(ac cp)
+    if d6 >=? 0.0 and d5 <=? d6 { return c }
+    let vb = d5*d2 - d1*d6
+    if vb <=? 0.0 and d2 >=? 0.0 and d6 <=? 0.0 { return a + ac*(d2/(d2 - d6)) }
+    let va = d3*d6 - d5*d4
+    if va <=? 0.0 and d4 - d3 >=? 0.0 and d5 - d6 >=? 0.0 { return b + (c - b)*((d4 - d3)/(d4 - d3 + d5 - d6)) }
+    let den = 1.0/(va + vb + vc)
+    a + ab*(vb*den) + ac*(vc*den)
+}
+
+# a sphere and a triangle: normal from the sphere toward the triangle (none when behind it);
+# faces: whether each is on the triangle's face (not an edge or corner)
+__sphere_tri = (c:vec3 r:float32 a:vec3 b:vec3 cc:vec3 feature:int64 @faces:array<bool>):>array<__C3> => {
+    let out:array<__C3> = []
+    let q = __closest_on_tri(c a b cc)
+    let d = q - c
+    let dist = norm(d)
+    if dist >=? r { return out }
+    let face = normalize(cross(b - a cc - a))
+    let n = face*-1.0
+    if dist >? 1e-6 {
+        n = d*(1.0/dist)
+        # (an edge or corner nearly along the face's normal: the face's, so seams between
+        # triangles do not bump what rolls over them)
+        if dot(n -face) >? 0.7 { n = -face }
+    }
+    if dot(c - a face) <? -r*0.5 and dot(n -face) >? 0.0 { return out }
+    out.push(__c3(q n dist - r feature))
+    faces.push(norm(q - (c - face*dot(c - a face))) <? 1e-4)
+    out
+}
+
+# a shape against the triangles near it: normals from the shape toward the triangles
+__shape_mesh = (s:__B3 m:__Mesh3):>array<__C3> => {
+    let out:array<__C3> = []
+    let faces:array<bool> = []
+    loop t in __tris_in(m s.lo s.hi) {
+        let a = m.tris[t*3]
+        let b = m.tris[t*3 + 1]
+        let c = m.tris[t*3 + 2]
+        if s.shape =? 0 {
+            loop x in __sphere_tri(s.pos s.radius a b c t*4 @faces) { out.push(x) }
+        } else if s.shape =? 2 {
+            let s0 = __seg0(s)
+            let s1 = __seg1(s)
+            let n0 = out.length
+            loop k in 0.. and p in [s0 s1] {
+                loop x in __sphere_tri(p s.radius a b c t*4 + k @faces) { out.push(x) }
+            }
+            # (its middle, where the segment comes nearest the triangle)
+            if out.length =? n0 {
+                loop x in __sphere_tri(__closest_on_seg(__closest_on_tri((s0 + s1)*0.5 a b c) s0 s1) s.radius a b c t*4 + 2 @faces) { out.push(x) }
+            }
+        } else if s.shape =? 1 {
+            loop x in __box_tri(s a b c t) {
+                out.push(x)
+                faces.push(true)
+            }
+        }
+    }
+    # (an edge or corner of one triangle where another's face already touches, nearly the same
+    # way: the seam between them, left out so that what rolls across it is not knocked aside)
+    let kept:array<__C3> = []
+    loop k in 0.. and x in out {
+        let seam = false
+        if not faces[k] {
+            loop j in 0.. and y in out {
+                if faces[j] and dot(x.normal y.normal) >? 0.7 { seam = true }
+            }
+        }
+        if not seam { kept.push(x) }
+    }
+    out = kept
+    if out.length >? 8 {
+        # (the deepest eight)
+        out.sort_with((x:__C3 y:__C3):>bool => x.sep <? y.sep)
+        out.truncate(8)
+    }
+    out
+}
+
+# a box and a triangle: the box's corners below the triangle (inside it, seen along its normal),
+# and the triangle's corners inside the box
+__box_tri = (bx:__B3 a:vec3 b:vec3 c:vec3 t:int64):>array<__C3> => {
+    let out:array<__C3> = []
+    let face = normalize(cross(b - a c - a))
+    let off = dot(face a)
+    # (only a box reaching the triangle from its front)
+    if dot(face bx.pos) - off <? 0.0 { return out }
+    loop k in [0..8) {
+        let p = bx.pos
+        loop i in [0..3) {
+            let sg:float32 = 1.0
+            if ((k >> i) and 1) =? 1 { sg = -1.0 }
+            p += __col(bx.m i)*(__comp(bx.half i)*sg)
+        }
+        let sep = dot(face p) - off
+        if sep >=? 0.0 or sep <? -__max3(bx.half)*2.0 { continue }
+        let q = p - face*sep
+        if __in_tri(q a b c face) { out.push(__c3(p - face*(sep*0.5) (-face) sep t*16 + k)) }
+    }
+    loop k in 0.. and p in [a b c] {
+        let d = p - bx.pos
+        let l = vec3(dot(__col(bx.m 0) d) dot(__col(bx.m 1) d) dot(__col(bx.m 2) d))
+        if abs(l.x) <? bx.half.x and abs(l.y) <? bx.half.y and abs(l.z) <? bx.half.z {
+            # (pushed out along the triangle's normal: how far the box reaches below the corner)
+            let reach = abs(dot(face __col(bx.m 0)))*bx.half.x + abs(dot(face __col(bx.m 1)))*bx.half.y + abs(dot(face __col(bx.m 2)))*bx.half.z
+            let sep = dot(face bx.pos) - reach - dot(face p)
+            out.push(__c3(p (-face) sep t*16 + 8 + k))
+        }
+    }
+    out
+}
+
+__max3 = (v:vec3):>float32 => max(v.x max(v.y v.z))
+
+__in_tri = (q:vec3 a:vec3 b:vec3 c:vec3 n:vec3):>bool =>
+    dot(cross(b - a q - a) n) >=? 0.0 and dot(cross(c - b q - b) n) >=? 0.0 and dot(cross(a - c q - c) n) >=? 0.0
+
+# ---------------- solving ----------------
+# two directions across a normal
+__tangents = (n:vec3):>[vec3 vec3] => {
+    let t1 = vec3(0 0 0)
+    if abs(n.x) >=? 0.57735 { t1 = normalize(vec3(n.y -n.x 0)) }
+    else { t1 = normalize(vec3(0 n.z -n.y)) }
+    [t1 cross(n t1)]
+}
+
+__kmass = (ma:float32 mb:float32 ia:__M3 ib:__M3 ra:vec3 rb:vec3 d:vec3):>float32 => {
+    let xa = cross(ra d)
+    let xb = cross(rb d)
+    let k = ma + mb + dot(xa __mv(ia xa)) + dot(xb __mv(ib xb))
+    if k <=? 0.0 { return 0.0 }
+    1.0/k
+}
+
+__arb3_prepare = (@a:__Arb3 @bs:array<__B3> inv_h:float32):>void => {
+    let pa = bs[a.a].pos
+    let pb = bs[a.b].pos
+    let va = bs[a.a].vel
+    let vb = bs[a.b].vel
+    let wa = bs[a.a].spin
+    let wb = bs[a.b].spin
+    let ma = bs[a.a].inv_mass
+    let mb = bs[a.b].inv_mass
+    let ia = bs[a.a].iw
+    let ib = bs[a.b].iw
+    let bounce = a.bounce
+    loop @c in a.contacts {
+        c.ra = c.point - pa
+        c.rb = c.point - pb
+        let [t1 t2] = __tangents(c.normal)
+        c.t1 = t1
+        c.t2 = t2
+        c.mass_n = __kmass(ma mb ia ib c.ra c.rb c.normal)
+        c.mass_t1 = __kmass(ma mb ia ib c.ra c.rb t1)
+        c.mass_t2 = __kmass(ma mb ia ib c.ra c.rb t2)
+        c.bias = -0.2*inv_h*min(0.0 c.sep + 0.005)
+        let vn = dot(vb + cross(wb c.rb) - va - cross(wa c.ra) c.normal)
+        if vn <? -1.0 { c.bias = max(c.bias -bounce*vn) }
+        let p = c.normal*c.pn + t1*c.pt1 + t2*c.pt2
+        va -= p*ma
+        wa -= __mv(ia cross(c.ra p))
+        vb += p*mb
+        wb += __mv(ib cross(c.rb p))
+    }
+    bs[a.a].vel = va
+    bs[a.a].spin = wa
+    bs[a.b].vel = vb
+    bs[a.b].spin = wb
+}
+
+__arb3_solve = (@a:__Arb3 @bs:array<__B3>):>void => {
+    let va = bs[a.a].vel
+    let vb = bs[a.b].vel
+    let wa = bs[a.a].spin
+    let wb = bs[a.b].spin
+    let ma = bs[a.a].inv_mass
+    let mb = bs[a.b].inv_mass
+    let ia = bs[a.a].iw
+    let ib = bs[a.b].iw
+    let friction = a.friction
+    loop @c in a.contacts {
+        # friction first (limited by the push of the last pass), then the push
+        let lim = friction*c.pn
+        let dv = vb + cross(wb c.rb) - va - cross(wa c.ra)
+        let p1 = c.pt1
+        c.pt1 = clamp(p1 - c.mass_t1*dot(dv c.t1) (-lim) lim)
+        let p2 = c.pt2
+        c.pt2 = clamp(p2 - c.mass_t2*dot(dv c.t2) (-lim) lim)
+        let p = c.t1*(c.pt1 - p1) + c.t2*(c.pt2 - p2)
+        va -= p*ma
+        wa -= __mv(ia cross(c.ra p))
+        vb += p*mb
+        wb += __mv(ib cross(c.rb p))
+        dv = vb + cross(wb c.rb) - va - cross(wa c.ra)
+        let pn0 = c.pn
+        c.pn = max(pn0 + c.mass_n*(c.bias - dot(dv c.normal)) 0.0)
+        let q = c.normal*(c.pn - pn0)
+        va -= q*ma
+        wa -= __mv(ia cross(c.ra q))
+        vb += q*mb
+        wb += __mv(ib cross(c.rb q))
+    }
+    bs[a.a].vel = va
+    bs[a.a].spin = wa
+    bs[a.b].vel = vb
+    bs[a.b].spin = wb
+}
+
+__apply3 = (@bs:array<__B3> a:int64 b:int64 ra:vec3 rb:vec3 p:vec3):>void => {
+    bs[a].vel -= p*bs[a].inv_mass
+    bs[a].spin -= __mv(bs[a].iw cross(ra p))
+    bs[b].vel += p*bs[b].inv_mass
+    bs[b].spin += __mv(bs[b].iw cross(rb p))
+}
+
+__rel3 = (bs:array<__B3> a:int64 b:int64 ra:vec3 rb:vec3):>vec3 =>
+    bs[b].vel + cross(bs[b].spin rb) - bs[a].vel - cross(bs[a].spin ra)
+
+__j3_prepare = (@j:__J3 @bs:array<__B3> h:float32):>void => {
+    j.ra = quat_rotate(bs[j.a].rot j.la)
+    j.rb = quat_rotate(bs[j.b].rot j.lb)
+    if j.kind =? 2 {
+        let d = bs[j.b].pos + j.rb - bs[j.a].pos - j.ra
+        let l = norm(d)
+        j.u = vec3(0 0 0)
+        if l >? 1e-6 { j.u = d*(1.0/l) }
+        let k0 = __kmass(bs[j.a].inv_mass bs[j.b].inv_mass bs[j.a].iw bs[j.b].iw j.ra j.rb j.u)
+        j.mass1 = k0
+        let cc = l - j.length
+        j.gamma = 0.0
+        j.bias1 = 0.2/h*cc
+        if j.hz >? 0.0 and k0 >? 0.0 {
+            let om = 2.0*float32(PI)*j.hz
+            let sk = k0*om*om
+            let sd = 2.0*k0*j.damping*om
+            j.gamma = 1.0/(h*(sd + h*sk))
+            j.bias1 = cc*h*sk*j.gamma
+            j.mass1 = 1.0/(1.0/k0 + j.gamma)
+        }
+        if j.rope and cc <? 0.0 {
+            j.gamma = 0.0
+            j.bias1 = cc/h
+            j.mass1 = k0
+        }
+        __apply3(@bs j.a j.b j.ra j.rb j.u*j.acc1)
+        return
+    }
+    # a point (ball, hinge): solved along each axis in turn, and for a hinge, the turning
+    # across its axis held back
+    j.u = (bs[j.b].pos + j.rb - bs[j.a].pos - j.ra)*(0.2/h)
+    __apply3(@bs j.a j.b j.ra j.rb j.acc)
+    if j.kind =? 1 {
+        bs[j.a].spin -= __mv(bs[j.a].iw j.acc_ang)
+        bs[j.b].spin += __mv(bs[j.b].iw j.acc_ang)
+        # (turning about the axis: motor and limits, warm started)
+        j.axis_w = quat_rotate(bs[j.a].rot j.axis_a)
+        let k = dot(j.axis_w __mv(bs[j.a].iw j.axis_w)) + dot(j.axis_w __mv(bs[j.b].iw j.axis_w))
+        j.axial = 0.0
+        if k >? 0.0 { j.axial = 1.0/k }
+        j.angle = __hinge_angle(j bs j.a j.b)
+        if j.max_torque <=? 0.0 { j.acc_motor = 0.0 }
+        if j.lower <? -1e8 { j.acc_lower = 0.0 }
+        if j.upper >? 1e8 { j.acc_upper = 0.0 }
+        let t = j.axis_w*(j.acc_motor + j.acc_lower - j.acc_upper)
+        bs[j.a].spin -= __mv(bs[j.a].iw t)
+        bs[j.b].spin += __mv(bs[j.b].iw t)
+    }
+}
+
+# a hinge's motor and limits: on the turning of b against a about the axis
+__hinge_turning = (@j:__J3 @bs:array<__B3> h:float32):>void => {
+    let ax = j.axis_w
+    if j.max_torque >? 0.0 {
+        let cdot = dot(bs[j.b].spin - bs[j.a].spin ax) - j.motor_speed
+        let old = j.acc_motor
+        j.acc_motor = clamp(old - j.axial*cdot (-j.max_torque*h) j.max_torque*h)
+        __turn3(@bs j.a j.b ax*(j.acc_motor - old))
+    }
+    if j.lower >? -1e8 {
+        let c = j.angle - j.lower
+        let bias = c/h
+        if c <? 0.0 { bias = 0.2*c/h }
+        let imp = -j.axial*(dot(bs[j.b].spin - bs[j.a].spin ax) + bias)
+        let old = j.acc_lower
+        j.acc_lower = max(old + imp 0.0)
+        __turn3(@bs j.a j.b ax*(j.acc_lower - old))
+    }
+    if j.upper <? 1e8 {
+        let c = j.upper - j.angle
+        let bias = c/h
+        if c <? 0.0 { bias = 0.2*c/h }
+        let imp = -j.axial*(dot(bs[j.a].spin - bs[j.b].spin ax) + bias)
+        let old = j.acc_upper
+        j.acc_upper = max(old + imp 0.0)
+        __turn3(@bs j.a j.b ax*-(j.acc_upper - old))
+    }
+}
+
+__turn3 = (@bs:array<__B3> a:int64 b:int64 t:vec3):>void => {
+    bs[a].spin -= __mv(bs[a].iw t)
+    bs[b].spin += __mv(bs[b].iw t)
+}
+
+__j3_solve = (@j:__J3 @bs:array<__B3>):>void => {
+    if j.kind =? 2 {
+        if j.mass1 =? 0.0 { return }
+        let cdot = dot(__rel3(bs j.a j.b j.ra j.rb) j.u)
+        let imp = -j.mass1*(cdot + j.bias1 + j.gamma*j.acc1)
+        if j.rope {
+            # (it only pulls)
+            let a0 = j.acc1
+            j.acc1 = min(a0 + imp 0.0)
+            imp = j.acc1 - a0
+        } else { j.acc1 += imp }
+        __apply3(@bs j.a j.b j.ra j.rb j.u*imp)
+        return
+    }
+    loop ax in [vec3(1 0 0) vec3(0 1 0) vec3(0 0 1)] {
+        let k = __kmass(bs[j.a].inv_mass bs[j.b].inv_mass bs[j.a].iw bs[j.b].iw j.ra j.rb ax)
+        if k =? 0.0 { continue }
+        let imp = -k*(dot(__rel3(bs j.a j.b j.ra j.rb) ax) + dot(j.u ax))
+        j.acc += ax*imp
+        __apply3(@bs j.a j.b j.ra j.rb ax*imp)
+    }
+    if j.kind =? 1 {
+        # (the hinge: the two bodies turn alike except about the axis; their axes kept together)
+        let axw = quat_rotate(bs[j.a].rot j.axis_a)
+        let bxw = quat_rotate(bs[j.b].rot j.axis_b)
+        let err = cross(axw bxw)
+        let [t1 t2] = __tangents(axw)
+        loop d in [t1 t2] {
+            let kk = dot(d __mv(bs[j.a].iw d)) + dot(d __mv(bs[j.b].iw d))
+            if kk <=? 0.0 { continue }
+            let rel = dot(bs[j.b].spin - bs[j.a].spin d) + dot(err d)*6.0
+            let imp = -rel/kk
+            j.acc_ang += d*imp
+            bs[j.a].spin -= __mv(bs[j.a].iw d*imp)
+            bs[j.b].spin += __mv(bs[j.b].iw d*imp)
+        }
+    }
+}
+
+# ---------------- overlaps ----------------
+# the bodies (sensors too) a sphere, a box or a character overlaps: the trigger zones and pickups
+# a character is in (it is not a body, so it makes no contacts), what an explosion reaches
+#   loop b in w.overlaps(hero) { if b in? w and w.tag(b) =? COIN { w.remove(b) } }
+overlap_sphere = (w:World center:vec3 radius:float64 mask:int64 = -1):>array<Body<(in? w)>> =>
+    [loop h in __overlap(w __B3[shape=0 pos=center radius=float32(radius)] mask) if h in? w.bodies Body[h]]
+overlap_box = (w:World center:vec3 size:vec3 rot:vec4 = vec4(0 0 0 1) mask:int64 = -1):>array<Body<(in? w)>> =>
+    [loop h in __overlap(w __B3[shape=1 pos=center rot=normalize(rot) half=size*0.5] mask) if h in? w.bodies Body[h]]
+overlaps = (w:World c:Character):>array<Body<(in? w)>> => {
+    let hh = max(c.height/2.0 - c.radius 0.0)
+    let probe = __B3[shape=2 pos=c.feet + vec3(0 float32(c.height/2.0) 0) radius=float32(c.radius) half=vec3(0 float32(hh) 0)]
+    [loop h in __overlap(w probe c.mask) if h in? w.bodies Body[h]]
+}
+
+# (the handles of the bodies the probe overlaps, in the order of their numbers)
+__overlap = (w:World probe0:__B3 mask:int64):>array<Handle> => {
+    let probe = probe0
+    __update3(@probe w.meshes)
+    let out:array<Handle> = []
+    let ordered = true
+    let last = 0
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if bd.shape <? 0 or (bd.layer and mask) =? 0 { continue }
+        if bd.lo.x >? probe.hi.x or bd.hi.x <? probe.lo.x or bd.lo.y >? probe.hi.y or bd.hi.y <? probe.lo.y or bd.lo.z >? probe.hi.z or bd.hi.z <? probe.lo.z { continue }
+        loop c in __collide_pair(probe bd w.meshes) {
+            if c.sep <=? 0.0 {
+                let h = w.bodies.handles[i]
+                if h.slot <? last { ordered = false }
+                last = h.slot
+                out.push(h)
+                break
+            }
+        }
+    }
+    if not ordered { out.sort_with((p:Handle q:Handle):>bool => p.slot <? q.slot) }
+    out
+}
+
+# ---------------- rays ----------------
+# (of hits as near, the body of the lower number: the same body whatever the pool's order)
+__nearer = (f:float32 bf:float32 slot:int64 best_slot:int64):>bool => f <? bf or f =? bf and best_slot >=? 0 and slot <? best_slot
+
+# the first body a ray from a to b meets (only those whose layer & mask is not 0; sensors are
+# passed through)
+raycast = (w:World a:vec3 b:vec3 mask:int64 = -1):>Hit? => {
+    let best:Hit? = none
+    let bf:float32 = 1.0
+    let best_slot = -1
+    let d = b - a
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if bd.shape <? 0 or (bd.layer and mask) =? 0 or bd.sensor { continue }
+        let slot = w.bodies.handles[i].slot
+        if bd.shape =? 3 {
+            let m = w.meshes[bd.mesh]
+            loop t in __tris_in(m min(a b) max(a b)) {
+                let p0 = m.tris[t*3]
+                let p1 = m.tris[t*3 + 1]
+                let p2 = m.tris[t*3 + 2]
+                let f = __ray_tri(a d p0 p1 p2)
+                if f >=? 0.0 and __nearer(f bf slot best_slot) {
+                    bf = f
+                    best_slot = slot
+                    let n = normalize(cross(p1 - p0 p2 - p0))
+                    if dot(n d) >? 0.0 { n = -n }
+                    best = Hit[Body[w.bodies.handles[i]] a + d*f n f]
+                }
+            }
+            continue
+        }
+        let [f n] = __ray_shape(bd a d)
+        if f >=? 0.0 and __nearer(f bf slot best_slot) {
+            bf = f
+            best_slot = slot
+            best = Hit[Body[w.bodies.handles[i]] a + d*f n f]
+        }
+    }
+    best
+}
+
+# a ray against a sphere, box or capsule: how far along (-1: not) and the normal there
+__ray_shape = (bd:__B3 a:vec3 d:vec3):>[float32 vec3] => {
+    if bd.shape =? 0 { return __ray_sphere(a d bd.pos bd.radius) }
+    let q = bd.rot
+    let inv = vec4(-q.x -q.y -q.z q.w)
+    let la = quat_rotate(inv a - bd.pos)
+    let ld = quat_rotate(inv d)
+    if bd.shape =? 1 {
+        let lo:float32 = 0.0
+        let hi:float32 = 1.0
+        let nax = -1
+        let nsg:float32 = 1.0
+        loop i in [0..3) {
+            let o = __comp(la i)
+            let dd = __comp(ld i)
+            let h = __comp(bd.half i)
+            if abs(dd) <? 1e-9 {
+                if abs(o) >? h { return [-1.0 vec3(0 0 0)] }
+                continue
+            }
+            let t1 = (-h - o)/dd
+            let t2 = (h - o)/dd
+            let sg:float32 = -1.0
+            if t1 >? t2 {
+                let tmp = t1
+                t1 = t2
+                t2 = tmp
+                sg = 1.0
+            }
+            if t1 >? lo {
+                lo = t1
+                nax = i
+                nsg = sg
+            }
+            hi = min(hi t2)
+            if lo >? hi { return [-1.0 vec3(0 0 0)] }
+        }
+        if nax <? 0 { return [-1.0 vec3(0 0 0)] }
+        return [lo __col(bd.m nax)*nsg]
+    }
+    # a capsule: its ends' spheres and its middle's cylinder (along its y)
+    let best:float32 = -1.0
+    let bn = vec3(0 0 0)
+    loop p in [__seg0(bd) __seg1(bd)] {
+        let [f n] = __ray_sphere(a d p bd.radius)
+        if f >=? 0.0 and (best <? 0.0 or f <? best) {
+            best = f
+            bn = n
+        }
+    }
+    let qa = ld.x*ld.x + ld.z*ld.z
+    if qa >? 1e-12 {
+        let qb = la.x*ld.x + la.z*ld.z
+        let qc = la.x*la.x + la.z*la.z - bd.radius*bd.radius
+        let disc = qb*qb - qa*qc
+        if disc >=? 0.0 {
+            let t = (-qb - sqrt(disc))/qa
+            let y = la.y + ld.y*t
+            if t >=? 0.0 and t <=? 1.0 and abs(y) <=? bd.half.y and (best <? 0.0 or t <? best) {
+                best = t
+                bn = quat_rotate(q normalize(vec3(la.x + ld.x*t 0 la.z + ld.z*t)))
+            }
+        }
+    }
+    [best bn]
+}
+
+__ray_sphere = (a:vec3 d:vec3 c:vec3 r:float32):>[float32 vec3] => {
+    let m = a - c
+    let qa = dot(d d)
+    if qa =? 0.0 { return [-1.0 vec3(0 0 0)] }
+    let qb = dot(m d)
+    let qc = dot(m m) - r*r
+    let disc = qb*qb - qa*qc
+    if disc <? 0.0 { return [-1.0 vec3(0 0 0)] }
+    let t = (-qb - sqrt(disc))/qa
+    if t <? 0.0 or t >? 1.0 { return [-1.0 vec3(0 0 0)] }
+    let p = a + d*t
+    [t normalize(p - c)]
+}
+
+# the first body a ball of radius r, moved from a to b, would touch: the hit's point is where it
+# touches, and fraction how far along the ball's center is then (a thick ray: bullets that are
+# not points, a camera kept out of walls, what is under a character's feet)
+sphere_cast = (w:World a:vec3 b:vec3 r:float64 mask:int64 = -1):>Hit? => {
+    let rr = float32(r)
+    let best:Hit? = none
+    let bf:float32 = 1.0
+    let best_slot = -1
+    let d = b - a
+    let lo = min(a b) - vec3(rr rr rr)
+    let hi = max(a b) + vec3(rr rr rr)
+    loop i in [1..w.bodies.items.length) {
+        let bd = w.bodies.items[i]
+        if bd.shape <? 0 or (bd.layer and mask) =? 0 or bd.sensor { continue }
+        if bd.lo.x >? hi.x or bd.hi.x <? lo.x or bd.lo.y >? hi.y or bd.hi.y <? lo.y or bd.lo.z >? hi.z or bd.hi.z <? lo.z { continue }
+        let slot = w.bodies.handles[i].slot
+        if bd.shape =? 3 {
+            let m = w.meshes[bd.mesh]
+            loop t in __tris_in(m lo hi) {
+                let [f n] = __sweep_tri(a d rr m.tris[t*3] m.tris[t*3 + 1] m.tris[t*3 + 2])
+                if f >=? 0.0 and __nearer(f bf slot best_slot) {
+                    bf = f
+                    best_slot = slot
+                    best = Hit[Body[w.bodies.handles[i]] a + d*f - n*rr n f]
+                }
+            }
+            continue
+        }
+        # (the shape grown by r: a ray against that)
+        let g = bd
+        if g.shape =? 1 { g.half = g.half + vec3(rr rr rr) }
+        else { g.radius = g.radius + rr }
+        let [f n] = __ray_shape(g a d)
+        if f >=? 0.0 and __nearer(f bf slot best_slot) {
+            bf = f
+            best_slot = slot
+            best = Hit[Body[w.bodies.handles[i]] a + d*f - n*rr n f]
+        }
+    }
+    best
+}
+
+# a ball of radius r moved along d from a, against a triangle: its face pushed out by r, its
+# edges grown into capsules, its corners into balls
+__sweep_tri = (a:vec3 d:vec3 r:float32 p0:vec3 p1:vec3 p2:vec3):>[float32 vec3] => {
+    let n = normalize(cross(p1 - p0 p2 - p0))
+    if dot(n d) >? 0.0 { n = -n }
+    let off = n*r
+    let best:float32 = -1.0
+    let bn = vec3(0 0 0)
+    let f = __ray_tri(a d p0 + off p1 + off p2 + off)
+    if f >=? 0.0 {
+        best = f
+        bn = n
+    }
+    loop k in [0..3) {
+        let e0 = [p0 p1 p2][k]
+        let e1 = [p1 p2 p0][k]
+        let [g gn] = __ray_capsule_seg(a d e0 e1 r)
+        if g >=? 0.0 and (best <? 0.0 or g <? best) {
+            best = g
+            bn = gn
+        }
+    }
+    [best bn]
+}
+
+# a ray against the points within r of the segment e0 e1
+__ray_capsule_seg = (a:vec3 d:vec3 e0:vec3 e1:vec3 r:float32):>[float32 vec3] => {
+    let best:float32 = -1.0
+    let bn = vec3(0 0 0)
+    loop p in [e0 e1] {
+        let [f n] = __ray_sphere(a d p r)
+        if f >=? 0.0 and (best <? 0.0 or f <? best) {
+            best = f
+            bn = n
+        }
+    }
+    # (the side: the ray's closest approach to the line, on the segment)
+    let ax = e1 - e0
+    let l = norm(ax)
+    if l <? 1e-6 { return [best bn] }
+    let u = ax*(1.0/l)
+    let ao = a - e0
+    let dp = d - u*dot(d u)
+    let op = ao - u*dot(ao u)
+    let qa = dot(dp dp)
+    if qa <? 1e-12 { return [best bn] }
+    let qb = dot(op dp)
+    let qc = dot(op op) - r*r
+    let disc = qb*qb - qa*qc
+    if disc <? 0.0 { return [best bn] }
+    let t = (-qb - sqrt(disc))/qa
+    if t <? 0.0 or t >? 1.0 { return [best bn] }
+    let p = a + d*t
+    let s = dot(p - e0 u)
+    if s <? 0.0 or s >? l { return [best bn] }
+    if best <? 0.0 or t <? best {
+        best = t
+        bn = normalize(p - (e0 + u*s))
+    }
+    [best bn]
+}
+
+# Möller–Trumbore: how far along d the ray from a meets the triangle (-1: not)
+__ray_tri = (a:vec3 d:vec3 p0:vec3 p1:vec3 p2:vec3):>float32 => {
+    let e1 = p1 - p0
+    let e2 = p2 - p0
+    let pv = cross(d e2)
+    let det = dot(e1 pv)
+    if abs(det) <? 1e-12 { return -1.0 }
+    let inv = 1.0/det
+    let tv = a - p0
+    let u = dot(tv pv)*inv
+    if u <? 0.0 or u >? 1.0 { return -1.0 }
+    let qv = cross(tv e1)
+    let v = dot(d qv)*inv
+    if v <? 0.0 or u + v >? 1.0 { return -1.0 }
+    let t = dot(e2 qv)*inv
+    if t <? 0.0 or t >? 1.0 { return -1.0 }
+    t
+}
+
+# ---------------- a character ----------------
+# A capsule that walks: it stands on what it can (slopes up to max_slope, steps up to step high),
+# slides down steeper slopes, stops at walls, and keeps to the ground going down slopes and
+# steps. It is not a body: the level and fixed and moving bodies stop it, and it shoves dynamic
+# ones out of its way (as hard as its mass against theirs, times push), which stops it as much
+# as they do not give way.
+Character:type = [
+    feet:vec3 = vec3(0 0 0)                 # the bottom of the capsule
+    radius:float64 = 0.3
+    height:float64 = 1.8
+    velocity:vec3 = vec3(0 0 0)             # as it moves (falling builds up here)
+    on_ground:bool = false
+    ground_normal:vec3 = vec3(0 1 0)
+    standing_on:Body = Body[Handle[]]       # the body it stands on (a moving platform carries it)
+    max_slope:float64 = 50.0*PI/180.0       # (radians)
+    step:float64 = 0.35
+    layer:int64 = 1
+    mask:int64 = -1
+    mass:float64 = 80.0                     # (kilograms: what it shoves)
+    push:float64 = 1.0
+]
+
+character = (w:World feet:vec3 radius:float64 = 0.3 height:float64 = 1.8):>Character =>
+    Character[feet=feet radius=float32(radius) height=float32(height)]
+
+# move c for dt seconds, at the velocity `move` along the ground (its y is not used), and
+# jumping at `jump` meters a second when on the ground and jump > 0
+walk = (@w:World @c:Character move:vec3 dt:float64 jump:float64 = 0.0):>void => {
+    let h = float32(dt)
+    # (the bodies by their numbers: what the character meets first, whatever the pool's order)
+    let order = __by_slot(w)
+    # (on something that moves, a platform or a lift: carried along, and turned with it)
+    let on = __ix(w c.standing_on)
+    if c.on_ground and on >? 0 {
+        let pb = w.bodies.items[on]
+        if pb.kind not=? 'fixed' {
+            c.feet += (pb.vel + cross(pb.spin c.feet - pb.pos))*h
+        }
+    }
+    let vy = c.velocity.y
+    if c.on_ground and jump >? 0.0 { vy = float32(jump) }
+    else if c.on_ground and vy <=? 0.0 { vy = 0.0 }
+    else { vy += w.gravity.y*h }
+    let was_ground = c.on_ground and jump <=? 0.0
+    let d = vec3(move.x vy move.z)*h
+    let n = clamp(int64(ceil(float64(norm(d)/(c.radius*0.5)))) 1 32)
+    let flat = vec3(d.x 0 d.z)*(1.0/float32(n))
+    c.on_ground = false
+    loop s in [0..n) {
+        c.feet.y += d.y/float32(n)
+        vy = __char_resolve(@w @c vy order)
+        let grounded = c.on_ground or was_ground
+        let start = c.feet
+        c.feet += flat
+        vy = __char_resolve(@w @c vy order)
+        # (held back while on the ground: a step, tried from step high and set down again)
+        let gone = dot(c.feet - start flat)
+        if grounded and length_sq(flat) >? 0.0 and gone <? dot(flat flat)*0.5 {
+            let first = c.feet
+            let first_ground = c.on_ground
+            c.feet = start + vec3(0 c.step 0)
+            if not __char_hits(w c order) {
+                c.feet += flat
+                __char_resolve(@w @c 0.0 order);
+                c.on_ground = false
+                __char_down(@w @c float32(c.step) order)
+                if not (c.on_ground and dot(c.feet - start flat) >? gone + 1e-4 and c.feet.y >=? start.y - 1e-4) {
+                    c.feet = first
+                    c.on_ground = first_ground
+                }
+            } else {
+                c.feet = first
+                c.on_ground = first_ground
+            }
+        }
+    }
+    # (going down a slope or a step: kept on the ground)
+    if was_ground and not c.on_ground and vy <=? 0.0 {
+        let before = c.feet
+        __char_down(@w @c float32(c.step) order)
+        if not c.on_ground { c.feet = before }
+    }
+    if c.on_ground and vy <? 0.0 { vy = 0.0 }
+    c.velocity = vec3(move.x vy move.z)
+}
+
+# (the places of the bodies, not ground, in the order of their numbers)
+__by_slot = (w:World):>array<int64> => {
+    let out:array<int64> = []
+    let ordered = true
+    let last = 0
+    loop i in [1..w.bodies.items.length) {
+        let s = w.bodies.handles[i].slot
+        if s <? last { ordered = false }
+        last = s
+        out.push(i)
+    }
+    if not ordered { out.sort_with((p:int64 q:int64):>bool => w.bodies.handles[p].slot <? w.bodies.handles[q].slot) }
+    out
+}
+
+# pushed out of what it overlaps; on the ground when something under it can be stood on
+__char_resolve = (@w:World @c:Character vy0:float32 order:array<int64>):>float32 => {
+    let vy = vy0
+    let cos_slope = float32(cos(c.max_slope*rad))
+    loop pass in [0..4) {
+        let cap = __char_body(c)
+        let moved = false
+        loop i in order {
+            let bd = w.bodies.items[i]
+            if bd.shape <? 0 or bd.sensor { continue }
+            if (bd.layer and c.mask) =? 0 or (c.layer and bd.mask) =? 0 { continue }
+            if bd.lo.x >? cap.hi.x or bd.hi.x <? cap.lo.x or bd.lo.y >? cap.hi.y or bd.hi.y <? cap.lo.y or bd.lo.z >? cap.hi.z or bd.hi.z <? cap.lo.z { continue }
+            let cs = if bd.shape <? 2 __flip(__collide_pair_ordered(bd cap w.meshes)) else __collide_pair_ordered(cap bd w.meshes)
+            loop ct in cs {
+                if ct.sep >=? -1e-4 { continue }
+                let up = -ct.normal             # (pointing from what it stands on toward the character)
+                if bd.kind =? 'dynamic' and bd.inv_mass >? 0.0 {
+                    # (shoved along the ground, as fast as the character comes, less as it is heavier)
+                    let n = vec3(ct.normal.x 0 ct.normal.z)
+                    if norm(n) >? 1e-4 {
+                        n = normalize(n)
+                        let into = dot(vec3(c.velocity.x 0 c.velocity.z) n)
+                        let m = 1.0/bd.inv_mass
+                        let want = into*c.push*c.mass/(c.mass + m)
+                        let gain = want - dot(w.bodies.items[i].vel n)
+                        if into >? 0.0 and gain >? 0.0 {
+                            w.bodies.items[i].vel += n*gain
+                            __wake(@w i)
+                        }
+                    }
+                }
+                let low = ct.point.y <? c.feet.y + c.step
+                if up.y >=? cos_slope or low and up.y >? 0.05 and c.velocity.y <=? 0.0 {
+                    # (stood on, or a step: lifted straight up, so it does not slide)
+                    c.feet.y += -ct.sep/max(up.y 0.3)
+                    c.on_ground = true
+                    c.ground_normal = up
+                    c.standing_on = Body[w.bodies.handles[i]]
+                    if vy <? 0.0 { vy = 0.0 }
+                } else {
+                    c.feet += up*(-ct.sep)
+                    if up.y <? -0.5 and vy >? 0.0 { vy = 0.0 }          # (a ceiling)
+                }
+                moved = true
+                break
+            }
+            if moved { break }
+        }
+        if not moved { break }
+    }
+    vy
+}
+
+# down by up to `by`, a little at a time, until it stands on something
+__char_down = (@w:World @c:Character by:float32 order:array<int64>):>void => {
+    let k = clamp(int64(ceil(float64(by/(c.radius*0.25)))) 1 16)
+    loop s in [0..k) {
+        c.feet.y -= by/float32(k)
+        __char_resolve(@w @c 0.0 order);
+        if c.on_ground { return }
+    }
+}
+
+# it overlaps something
+__char_hits = (w:World c:Character order:array<int64>):>bool => {
+    let cap = __char_body(c)
+    loop i in order {
+        let bd = w.bodies.items[i]
+        if bd.shape <? 0 or bd.sensor { continue }
+        if (bd.layer and c.mask) =? 0 or (c.layer and bd.mask) =? 0 { continue }
+        if bd.lo.x >? cap.hi.x or bd.hi.x <? cap.lo.x or bd.lo.y >? cap.hi.y or bd.hi.y <? cap.lo.y or bd.lo.z >? cap.hi.z or bd.hi.z <? cap.lo.z { continue }
+        let cs = if bd.shape <? 2 __collide_pair_ordered(bd cap w.meshes) else __collide_pair_ordered(cap bd w.meshes)
+        loop ct in cs {
+            if ct.sep <? -1e-3 { return true }
+        }
+    }
+    false
+}
+
+__char_body = (c:Character):>__B3 => {
+    let hh = max(c.height/2.0 - c.radius 0.0)
+    let b = __B3[kind='moving' shape=2 pos=c.feet + vec3(0 c.height/2.0 0) radius=c.radius half=vec3(0 hh 0)]
+    let meshes:array<__Mesh3> = []
+    __update3(@b meshes)
+    b
+}

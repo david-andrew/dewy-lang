@@ -11,7 +11,7 @@ from tests.support import compiler
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize('name', ['game', 'story'])
+@pytest.mark.parametrize('name', ['game', 'story', '3d'])
 def test_game_template_without_optins(compiler, tmp_path, name):
     source = (ROOT / 'lib/new/dewy' / (name + '.dewy')).read_text()
     assert '$runtime_checks' not in source and '$prototype' not in source
