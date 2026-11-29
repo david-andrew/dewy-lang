@@ -2184,6 +2184,44 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if ownership_fact_cleanup and s.live and ownership_fact_type(ntype(subject)) {fact_drop_forget(@s n fact_drop_footprint(ntype(subject)))}
     return fact_new(@s if first {fact_domain(ntype(n))} else {result})
 }
+fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
+    if n <? -999999 {return fc_break_continue(n @s is_break)}
+    if fact_pending_defers >? 0 {fact_forget(@s n 'write' true)}
+    # (the jump drops the crossed scopes' owners: at most the function's)
+    if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
+    let level=CaptureWord(fact_loops.length) - 1 - CaptureWord(nodes.ptr[n].ival)
+    if level >=? 0 {
+        if ft_is_active() {
+            if is_break {capture_loops[0][level].exits=fact_join(fact_loops[level].exits s n)}
+            else {capture_loops[0][level].back=fact_join(fact_loops[level].back s n)}
+        } else {
+            if is_break {
+                let dst=capture_loops[0][level].exits
+                capture_loops[0][level].exits=FactState[]
+                fact_join_into(@dst @s n)
+                capture_loops[0][level].exits=dst
+            } else {
+                let dst=capture_loops[0][level].back
+                capture_loops[0][level].back=FactState[]
+                fact_join_into(@dst @s n)
+                capture_loops[0][level].back=dst
+            }
+        }
+    }
+    s.live=false
+    0
+}
+fc_lambda_handle=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_lambda_handle(n @s)}
+    let k=nodes.ptr[n].kind
+    if nd_mutable_signatures.length not=? 0 and nd_mutable_handle(n) {fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "function handle checks its mutable shaped parameters on entry");}
+    if k =? 'lambda' and fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
+    if k =? 'lambda' and ownership_decls.length =? 0 {return 0}
+    fact_capture(CaptureWord(nodes.ptr[n].a) @s);
+    loop j in [CaptureWord(0)..nkids(n)) {fact_capture(kid(n j) @s);}
+    if k =? 'lambda' or k =? 'partial' and fact_partial_opaque(n) or k =? 'fnref' and fact_handle_opaque(n) {fact_forget(@s n 'call' k =? 'partial' and fact_partial_place(n))}
+    0
+}
 fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if not s.live {
         if refine_owners.length >? 0 {fact_refinements_unreachable(n)}
@@ -2205,27 +2243,28 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         if mark & FACT_MEMBER not=? 0 and mark & FACT_ACTIVE =? 0 {return 0}
     }
     let k=nodes.ptr[n].kind
-    if mark & FACT_MEMBER not=? 0 {
+    if (mark & (FACT_MEMBER | FACT_VALUE)) =? FACT_MEMBER {
         let control=match k { <'index'|'block'|'if_'|'iflet'|'match_'|'while_'|'for_'|'return_'|'break_'|'continue_'|'and_'|'or_'|'coalesce'> => true _ => false }
-        if not control and mark & FACT_VALUE =? 0 {return fact_slice_capture(n @s)}
+        if not control {return fact_slice_capture(n @s)}
     }
-    # (a lazy body created here, whose captures' facts seed it: fact_seed_lambdas)
-    if k =? 'lazy_' and fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
-    # (making a lazy body runs none of it, as making a closure does: its value snapshots are
-    # taken, which change nothing. Each step of it is an iteration's, fact_generator_element)
-    if k =? 'lazy_' and refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
     match k {
         <'ident'> => {
             return fact_read(@s n)
         }
         <'int_lit'|'bool_lit'> => {
-            loop shared in fact_shared_literals {
-                if shared[0] =? n and fact_slot(s shared[1]) >=? 0 {return shared[1]}
+            if fact_shared_literals.length >? 0 {
+                loop shared in fact_shared_literals {
+                    if shared[0] =? n and fact_slot(s shared[1]) >=? 0 {return shared[1]}
+                }
             }
             return fact_literal(@s n)
         }
         <'float_lit'|'null_lit'|'hole'> => {
             return 0
+        }
+        <'lazy_'> => {
+            if fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
+            if refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
         }
         <'dotname'> => {
             if tkind(ntype(n)) =? 'enum_' and simple_enum(ntype(n)) {
@@ -2270,15 +2309,7 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         <'addr'|'parallel_region'|'exprstmt'> => {
             return fact_capture(CaptureWord(nodes.ptr[n].a) @s)
         }
-        <'lambda'|'fnref'|'partial'> => {
-            if nd_mutable_signatures.length not=? 0 and nd_mutable_handle(n) {fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "function handle checks its mutable shaped parameters on entry");}
-            if k =? 'lambda' and fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
-            if k =? 'lambda' and ownership_decls.length =? 0 {return 0}
-            fact_capture(CaptureWord(nodes.ptr[n].a) @s);
-            loop j in [CaptureWord(0)..nkids(n)) {fact_capture(kid(n j) @s);}
-            if k =? 'lambda' or k =? 'partial' and fact_partial_opaque(n) or k =? 'fnref' and fact_handle_opaque(n) {fact_forget(@s n 'call' k =? 'partial' and fact_partial_place(n))}
-            return 0
-        }
+        <'lambda'|'fnref'|'partial'> => {return fc_lambda_handle(n @s)}
         <'unary'> => {
             let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
             if node_op(nodes.ptr[n].op_ext) =? int32(59) and fact_scalar(ntype(n)) {
@@ -2298,32 +2329,7 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
             s.live=false
             return r
         }
-        <'break_'|'continue_'> => {
-            if fact_pending_defers >? 0 {fact_forget(@s n 'write' true)}
-            # (the jump drops the crossed scopes' owners: at most the function's)
-            if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
-            let level=CaptureWord(fact_loops.length) - 1 - CaptureWord(nodes.ptr[n].ival)
-            if level >=? 0 {
-                if ft_is_active() {
-                    if k =? 'break_' {capture_loops[0][level].exits=fact_join(fact_loops[level].exits s n)}
-                    else {capture_loops[0][level].back=fact_join(fact_loops[level].back s n)}
-                } else {
-                    if k =? 'break_' {
-                        let dst=capture_loops[0][level].exits
-                        capture_loops[0][level].exits=FactState[]
-                        fact_join_into(@dst @s n)
-                        capture_loops[0][level].exits=dst
-                    } else {
-                        let dst=capture_loops[0][level].back
-                        capture_loops[0][level].back=FactState[]
-                        fact_join_into(@dst @s n)
-                        capture_loops[0][level].back=dst
-                    }
-                }
-            }
-            s.live=false
-            return 0
-        }
+        <'break_'|'continue_'> => {return fc_break_continue(n @s k =? 'break_')}
         <'vardecl'> => {return fc_vardecl(n @s)}
         <'assign'> => {return fc_assign(n @s)}
         <'if_'> => {return fc_if(n @s mark)}

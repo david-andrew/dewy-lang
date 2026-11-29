@@ -570,12 +570,14 @@ xe_quantity_literal=(e:XEWord):>bool=>$unsafe {
     false
 }
 xe_quantity_name=(e:XEWord):>bool=>$unsafe {
+    if e <? 0 {return xe_quantity_name(0)}
     if e =? 0 or xe_flag(e 128) {return false}
     let k=xe_nodes[0].ptr[e].kind
     k =? 'ident' or (k =? 'field' and xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[e].a)].kind =? 'ident')
 }
 # A collection literal operand of `=? not=? & | ^ -` in Dewy, which takes the other side's type.
 xe_literal_operand=(e:XEWord):>bool=>$unsafe {
+    if e <? 0 {return xe_literal_operand(0)}
     let k=xe_nodes[0].ptr[e].kind
     if k =? 'array' or k =? 'record_lit' or k =? 'map_lit' {return true}
     # (a set literal is the call `__dewy_set(...)`, not yet checked)
@@ -583,6 +585,7 @@ xe_literal_operand=(e:XEWord):>bool=>$unsafe {
 }
 # `a xor b`: not=? on bools, ^ on integers.
 xe_xor=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? 0 {return xe_xor(0 expected)}
     let ta=tu_prune(check_expr(xe_nodes[0].ptr[n].a 0))
     xe_nodes[0][n].a=int32<overflow='wrap'>(xe_last[0])
     xe_add_flag(XEWord(xe_nodes[0].ptr[n].a) 128)
@@ -591,6 +594,7 @@ xe_xor=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 }
 # 'a' =? c: the literal is a character code when the other side is an integer.
 xe_char=(n:XEWord):>void=>$unsafe {
+    if n <? 0 {xe_char(0); return}
     if not xe_charlike(XEWord(xe_nodes[0].ptr[n].a)) or xe_charlike(XEWord(xe_nodes[0].ptr[n].b)) {return}
     let tb=check_expr(xe_nodes[0].ptr[n].b 0)
     xe_nodes[0][n].b=int32<overflow='wrap'>(xe_last[0])
@@ -599,6 +603,7 @@ xe_char=(n:XEWord):>void=>$unsafe {
 }
 # `x in a..b` in its leaf, other memberships on the host.
 xe_in=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? 0 {return xe_in(0 expected)}
     let b=XEWord(xe_nodes[0].ptr[n].b)
     if xe_nodes[0].ptr[b].kind =? 'range' and not xe_flag(b 32768) {
         let ordered=range_membership_ordered(n expected)
@@ -609,19 +614,46 @@ xe_in=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 }
 # Cold requests out of the operator's frame.
 xe_decimals=(a:XEWord b:XEWord):>void=>$unsafe {
+    if a <? 0 {xe_decimals(0 b); return}
     binary_decimal(a)
     binary_decimal(b)
 }
 xe_literal_hint=(e:XEWord t:XEWord op:XEWord hint:XEWord):>XEWord=>$unsafe {
+    if e <? 0 {return xe_literal_hint(0 t op hint)}
     if not binary_context(e t op) {return hint}
     let p=tu_prune(t)
     if xe_types[0].ptr[p].kind =? 'opt' {return XEWord(xe_types[0].ptr[p].elem)}
     p
 }
 xe_first=(b:XEWord):>XEWord=>$unsafe {
+    if b <? 0 {return xe_first(0)}
     let t=tu_prune(check_expr(b 0))
     xe_add_flag(b 128)
     t
+}
+xe_binary_exact_math=(n:XEWord @a:XEWord @b:XEWord @ta:XEWord @tb:XEWord is_shift:bool):>bool=>$unsafe {
+    if n <? 0 {return xe_binary_exact_math(0 @a @b @ta @tb is_shift)}
+    let mi=xe_math_int[0]
+    let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    if not ((XEWord(np[a].type) =? mi or XEWord(np[b].type) =? mi) and xe_dewy_at(np[n].pos)) {return false}
+    let wa=XEWord(exact_math_operand(a))
+    let wb=XEWord(exact_math_operand(b))
+    np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    let ua=XEWord(np[wa].type)
+    let ub=XEWord(np[wb].type)
+    # Shifts keep their independent count type. Other operations need the
+    # int64 join to preserve exact arithmetic after peeling the int boundary.
+    if ua not=? mi and ub not=? mi and xe_word(ua) and xe_word(ub) and (is_shift or num_join(ua ub) =? xe_int_type[0]) {
+        a=wa
+        b=wb
+        np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+        np[n].a=int32<overflow='wrap'>(a)
+        np[n].b=int32<overflow='wrap'>(b)
+        ta=tu_prune(ua)
+        tb=tu_prune(ub)
+        return true
+    }
+    false
 }
 # Both operands checked here: the hint from the expected type (or a literal's other side),
 # then the second operand in the first's type. Two plain numbers go to the numeric leaf;
@@ -673,13 +705,11 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>); nd=np + n
         }
     }
-    let a_cand=ak0 =? 'array' or ak0 =? 'record_lit' or ak0 =? 'map_lit' or ak0 =? 'call'
-    let b_cand=bk0 =? 'array' or bk0 =? 'record_lit' or bk0 =? 'map_lit' or bk0 =? 'call'
     let a_literal=false
     let b_literal=false
-    if (a_cand or b_cand) and (op =? 69 or op =? 70 or op =? 63 or op =? 64 or op =? 65 or op =? 59) and xe_files[0].ptr[nd[0].pos >> 40].is_dewy {
-        if a_cand {a_literal=xe_literal_operand(a)}
-        if b_cand {b_literal=xe_literal_operand(b)}
+    if (op =? 69 or op =? 70 or op =? 63 or op =? 64 or op =? 65 or op =? 59) and xe_files[0].ptr[nd[0].pos >> 40].is_dewy {
+        if ak0 =? 'array' or ak0 =? 'record_lit' or ak0 =? 'map_lit' or ak0 =? 'call' {a_literal=xe_literal_operand(a)}
+        if bk0 =? 'array' or bk0 =? 'record_lit' or bk0 =? 'map_lit' or bk0 =? 'call' {b_literal=xe_literal_operand(b)}
     }
     # Type-checking the typed operand first supplies context without moving either
     # operand in the runtime expression or checking it twice.
@@ -717,28 +747,12 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if fka =? 'secret' or fkb =? 'secret' {return xl_finish(n binary_secret(n a b) expected)}
     # Static-width exact intermediates fused before scalar arithmetic is chosen.
     let mi=xe_math_int[0]
-    np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
-    if (ta =? mi or tb =? mi) and (XEWord(np[a].type) =? mi or XEWord(np[b].type) =? mi) and xe_dewy_at(np[n].pos) {
-        let wa=XEWord(exact_math_operand(a))
-        let wb=XEWord(exact_math_operand(b))
-        np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
-        let ua=XEWord(np[wa].type)
-        let ub=XEWord(np[wb].type)
-        # Shifts keep their independent count type. Other operations need the
-        # int64 join to preserve exact arithmetic after peeling the int boundary.
-        if ua not=? mi and ub not=? mi and xe_word(ua) and xe_word(ub) and (is_shift or num_join(ua ub) =? xe_int_type[0]) {
-            a=wa
-            b=wb
-            np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
-            np[n].a=int32<overflow='wrap'>(a)
-            np[n].b=int32<overflow='wrap'>(b)
-            ta=tu_prune(ua)
-            tb=tu_prune(ub)
-            tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
-            fka=tp[ta].kind
-            fkb=tp[tb].kind
-        }
+    if (ta =? mi or tb =? mi) and xe_binary_exact_math(n @a @b @ta @tb is_shift) {
+        tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+        fka=tp[ta].kind
+        fkb=tp[tb].kind
     }
+    np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     # Two plain numbers, neither a written fraction nor a character: the arithmetic.
     if not is_shift and ta not=? mi and tb not=? mi {
         if (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {

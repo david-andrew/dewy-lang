@@ -5639,6 +5639,22 @@ x64_emit_int_fail=():>void=>$unsafe {
     b(0x0B) # unreachable if the failure helper returns
 }
 
+x64_emit_prep_cold=():>void=>$unsafe {
+    if xe_ncode <? -999999 {x64_emit_prep_cold(); return}
+    if xe_debug and XWord(dbg_pos.length) <? xe_ncode + 1 {dbg_pos=fill(0  xe_ncode + 64)}
+    if XWord(save_list.length) >? 1 {save_list.sort(key=(v:int64):>int64=>live_start(v))}
+}
+
+x64_emit_finish_cold=():>void=>$unsafe {
+    if xe_ncode <? -999999 {x64_emit_finish_cold(); return}
+    if XWord(x_cold_ifs.length) >? 0 {x64_emit_cold_ifs(xe_instructions  xe_fused  x_has_narrow32  x_has_overflow_pair)}
+    if XWord(x_cold_blks.length) >? 0 {
+        let nsaves=XWord(save_list.length)
+        x64_emit_cold_blks(xe_instructions  call_pos.ptr as ptr<XWord>  XWord(call_pos.length)  save_list.ptr as ptr<XWord>  nsaves  nsaves >? 0  xe_fused  x_has_narrow32  x_has_overflow_pair)
+    }
+    if XWord(x_int_fail.length) >? 0 {x64_emit_int_fail()}
+}
+
 x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_active:XWord iat_base:XWord cabi:ptr<array<bool>> positions:ptr<array<int64>>):>XWord=>$unsafe {
     if x_hdr =? (uint64(0) as ptr<XWord>) {x_encode_begin(XWord(input[0].code.length) * 10 + 64)}
     x64_emitter_ir(input)
@@ -5695,36 +5711,20 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     }
     emit_prologue()
     let body_start=x_hdr[1]
-    if xe_debug and XWord(dbg_pos.length) <? xe_ncode + 1 {dbg_pos=fill(0  xe_ncode + 64)}
-    let dbg_p:ptr<int64>=if xe_debug {dbg_pos.ptr} else {uint64(0) as ptr<int64>}
+    if xe_debug or XWord(save_list.length) >? 1 {x64_emit_prep_cold()}
     if dbg_epis.length >? 0 {dbg_epis.clear()}
     let ci:XWord=0
-    if XWord(save_list.length) >? 1 {save_list.sort(key=(v:int64):>int64=>live_start(v))}
     save_next=0
     if save_active.length >? 0 {save_active.clear()}
-    let instructions=xe_instructions
-    let calls=call_pos.ptr as ptr<XWord>
-    let ncalls=XWord(call_pos.length)
-    let saves=save_list.ptr as ptr<XWord>
-    let nsaves=XWord(save_list.length)
-    let has_saves=nsaves >? 0
-    let next_call:XWord=if ncalls >? 0 {calls[0]} else {-1}
-    let fused_flag=xe_fused
-    let dbg=xe_debug
+    let next_call:XWord=if call_pos.length >? 0 {(call_pos.ptr as ptr<XWord>)[0]} else {-1}
     nchk_open=-1
-    let has_n32=x_has_narrow32
-    let has_ovp=x_has_overflow_pair
-    let allow_cold=x_loop_line =? 32 and not dbg
-    let pad_track=x_pad_track
-    let rsp_f=rsp_frame
-    let fsz=frame_size
-    let icmp_cc=X_ICMP_CC.ptr
-    let ins=instructions
-    loop pos in [0..xe_ncode) {
-        if allow_cold and x_skip_end >=? 0 {
+    let ncode=xe_ncode
+    let ins=xe_instructions
+    loop pos in [0..ncode) {
+        if x_skip_end >=? 0 and x_loop_line =? 32 and not xe_debug {
             if pos =? next_call {
                 ci += 1
-                next_call=if ci <? ncalls {calls[ci]} else {-1}
+                next_call=if ci <? XWord(call_pos.length) {(call_pos.ptr as ptr<XWord>)[ci]} else {-1}
             }
             if pos =? x_skip_end {x_skip_end=-1}
             ins=ins + 1
@@ -5734,24 +5734,25 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
             let original=cmp_reload
             cmp_reload=-1
             cmp_reload_at=-1
-            emit_ins(pos  instructions + original)
+            emit_ins(pos  xe_instructions + original)
         }
         let tag=int64((ins as ptr<uint32>)[0])
         let ofl=XWord(X_OP_FLAGS[tag & 127])
         if (ofl & 8) not=? 0 and XWord(ins[0].c) & M_NULLF not=? 0 {nchk_begin(pos)}
         let ipos=XWord(ins[0].pos)
-        if ipos not=? 0 and (ipos not=? row_pos or fused_flag) {line_row(ipos)}
-        if dbg {dbg_p[pos] = x_hdr[1]; x_cur_pos=pos}
+        if ipos not=? 0 and (ipos not=? row_pos or xe_fused) {line_row(ipos)}
+        if xe_debug {dbg_pos.ptr[pos] = x_hdr[1]; x_cur_pos=pos}
         if pos not=? fuse_skip and pos not=? fuse_skip2 {
             let rm_opc:XWord=0
             let rm_reg:XWord=0
             let rm_base:XWord=0
             let rm_disp:XWord=0
             if pos =? next_call {
-                if has_saves {x64_emit_call_saves(pos  ins  ci  saves  nsaves)}
+                let nsaves=XWord(save_list.length)
+                if nsaves >? 0 {x64_emit_call_saves(pos  ins  ci  save_list.ptr as ptr<XWord>  nsaves)}
                 else {emit_ins(pos  ins)}
                 ci += 1
-                next_call=if ci <? ncalls {calls[ci]} else {-1}
+                next_call=if ci <? XWord(call_pos.length) {(call_pos.ptr as ptr<XWord>)[ci]} else {-1}
             }
             else if ofl =? 0 {
                 let op=ins[0].op
@@ -5786,7 +5787,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         cp[0].nifx=0
                     }
                 }
-                else if op =? 'if_' and not allow_cold and fused_cc >=? 0 and fused_cc <? 100 {
+                else if op =? 'if_' and not (x_loop_line =? 32 and not xe_debug) and fused_cc >=? 0 and fused_cc <? 100 {
                     let cc=fused_cc
                     fused_cc=-1
                     if xctl_n >=? xctl_cap {xctl_grow()}
@@ -5817,7 +5818,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     dw[0]=uint32(0)
                     xctl_add_fix(xctl_n - 1 - XWord(ins[0].imm)  old + 2)
                 }
-                else if op =? 'br' and not allow_cold and xctl_p[xctl_n - 1 - XWord(ins[0].imm)].kind not=? 1 {
+                else if op =? 'br' and not (x_loop_line =? 32 and not xe_debug) and xctl_p[xctl_n - 1 - XWord(ins[0].imm)].kind not=? 1 {
                     let header=x_hdr
                     if header[1] + 5 >? header[2] {header=x_grow(5)}
                     let old=header[1]
@@ -5832,7 +5833,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     let d=XWord(ins[0].dst)
                     let dl=vloc[d]
                     if dl not=? LOC_NONE {
-                        if XWord(xe_types[d]) =? 0 and (pos + 1 >=? xe_ncode or (ins + 1)[0].op not=? 'ret') {
+                        if XWord(xe_types[d]) =? 0 and (pos + 1 >=? ncode or (ins + 1)[0].op not=? 'ret') {
                             let a=XWord(ins[0].a)
                             let al=vloc[a]
                             if dl >=? 0 and dl <? XMM and al >=? 0 and al <? XMM {
@@ -5846,7 +5847,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                     p[0]=uint8<overflow='wrap'>(0x48 | ((al >> 1) & 4) | ((dl >> 3) & 1))
                                     p[1]=0x89
                                     p[2]=uint8<overflow='wrap'>(0xC0 | ((al & 7) << 3) | (dl & 7))
-                                    if pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+                                    if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
                                 }
                             }
                             else if dl >=? 0 and dl <? XMM and al =? LOC_SPILL {
@@ -5881,7 +5882,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     }
                     else {x_emit_store(pos  ins)}
                 }
-                else if tag >=? 19 and tag <=? 28 and cmp_load <? 0 and x_loop_depth =? 0 and x_mach_loop =? 0 and pos + 1 <? xe_ncode and v_live[XWord(ins[0].dst)].nuse =? 1 and ((ins + 1)[0].op =? 'if_' or (ins + 1)[0].op =? 'brif') and (ins + 1)[0].a =? ins[0].dst {
+                else if tag >=? 19 and tag <=? 28 and cmp_load <? 0 and x_loop_depth =? 0 and x_mach_loop =? 0 and pos + 1 <? ncode and v_live[XWord(ins[0].dst)].nuse =? 1 and ((ins + 1)[0].op =? 'if_' or (ins + 1)[0].op =? 'brif') and (ins + 1)[0].a =? ins[0].dst {
                     let a=XWord(ins[0].a)
                     let bb=XWord(ins[0].b)
                     let al=vloc[a]
@@ -5896,7 +5897,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         p[0]=uint8<overflow='wrap'>(0x48 | ((bl >> 1) & 4) | ((al >> 3) & 1))
                         p[1]=0x39
                         p[2]=uint8<overflow='wrap'>(0xC0 | ((bl & 7) << 3) | (al & 7))
-                        fused_cc=icmp_cc[tag - 19]
+                        fused_cc=X_ICMP_CC.ptr[tag - 19]
                     }
                     else if al >=? 0 and al <? XMM and bl =? LOC_CONST and vcval[bb] >=? -2147483648 and vcval[bb] <=? 2147483647 {
                         let cv=vcval[bb]
@@ -5923,11 +5924,11 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             dw[0]=uint32<overflow='wrap'>(cv)
                         }
                         header[1]=end_
-                        fused_cc=icmp_cc[tag - 19]
+                        fused_cc=X_ICMP_CC.ptr[tag - 19]
                     }
                     else {x_emit_eq(pos  ins)}
                 }
-                else if not has_n32 or pos + 1 >=? xe_ncode or (ins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(pos  ins) {
+                else if not x_has_narrow32 or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(pos  ins) {
                     emit_ins(pos  ins)
                 }
             }
@@ -5950,7 +5951,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         let l_opc:XWord=if (mode & (M_FLOAT | M_INDEX | 15)) =? 8 {0x8B} else if (mode & (M_FLOAT | M_INDEX | M_SIGNED | 15)) =? (4 | M_SIGNED) {0x63} else {0}
                         if l_opc not=? 0 and dl >=? 0 and dl <? XMM {
                             let fuse_cand=false
-                            if pos + 1 <? xe_ncode {
+                            if pos + 1 <? ncode {
                                 let ntag=int64(((ins + 1) as ptr<uint32>)[0])
                                 let nop=(ins + 1)[0].op
                                 if (ntag >=? 19 and ntag <=? 28) or nop =? 'and_' or nop =? 'if_' or nop =? 'brif' or nop =? 'ret' {fuse_cand=true}
@@ -5969,13 +5970,13 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         if not handled {x_emit_load(pos  ins)}
                     }
                 }
-                else if not has_ovp and (not has_n32 or pos + 1 >=? xe_ncode or (ins + 1)[0].op not=? 'zext32') and (ins[0].op =? 'add' or ins[0].op =? 'sub') {
+                else if not x_has_overflow_pair and (not x_has_narrow32 or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'zext32') and (ins[0].op =? 'add' or ins[0].op =? 'sub') {
                     let op=ins[0].op
                     let d=XWord(ins[0].dst)
                     let dl=vloc[d]
                     if dl not=? LOC_NONE and (op =? 'sub' or dl not=? LOC_SLOT) {
                         let handled=false
-                        if dl >=? 0 and dl <? XMM and (pos + 1 >=? xe_ncode or (ins + 1)[0].op not=? 'ret') {
+                        if dl >=? 0 and dl <? XMM and (pos + 1 >=? ncode or (ins + 1)[0].op not=? 'ret') {
                             let a=XWord(ins[0].a)
                             let bb=XWord(ins[0].b)
                             let al=vloc[a]
@@ -5995,7 +5996,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 p[0]=uint8<overflow='wrap'>(0x48 | ((bl >> 1) & 4) | ((dl >> 3) & 1))
                                 p[1]=if op =? 'add' {0x01} else {0x29}
                                 p[2]=uint8<overflow='wrap'>(0xC0 | ((bl & 7) << 3) | (dl & 7))
-                                if pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+                                if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
                                 handled=true
                             } else if al =? dl and bl =? LOC_CONST and vcval[bb] >=? -2147483648 and vcval[bb] <=? 2147483647 {
                                 let cv=vcval[bb]
@@ -6019,7 +6020,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                     end_=old + 7
                                 }
                                 header[1]=end_
-                                if pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+                                if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
                                 handled=true
                             }
                         }
@@ -6028,7 +6029,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         }
                     }
                 }
-                else if (not has_n32 or pos + 1 >=? xe_ncode or (ins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(pos  ins)) and (not has_ovp or not x_emit_overflow_pair(pos  ins)) {
+                else if (not x_has_narrow32 or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(pos  ins)) and (not x_has_overflow_pair or not x_emit_overflow_pair(pos  ins)) {
                     emit_ins(pos  ins)
                 }
             }
@@ -6036,9 +6037,9 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                 let header=x_hdr
                 if header[1] + 9 >? header[2] {header=x_grow(9)}
                 if rm_base =? FRAME {
-                    if rsp_f {
+                    if rsp_frame {
                         rm_base=RSP
-                        rm_disp += fsz + rsp_extra
+                        rm_disp += frame_size + rsp_extra
                     }
                     else {rm_base=RBP}
                 }
@@ -6071,16 +6072,14 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     }
                 }
                 header[1]=end_
-                if pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+                if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
             }
         }
         if nchk_open >=? 0 and x_hdr[1] >? nchk_start and fold_load <? 0 and cmp_load <? 0 {nchk_close()}
         ins=ins + 1
     }
-    if XWord(x_cold_ifs.length) >? 0 {x64_emit_cold_ifs(instructions  fused_flag  has_n32  has_ovp)}
-    if XWord(x_cold_blks.length) >? 0 {x64_emit_cold_blks(instructions  calls  ncalls  saves  nsaves  has_saves  fused_flag  has_n32  has_ovp)}
-    if XWord(x_int_fail.length) >? 0 {x64_emit_int_fail()}
-    if dbg {dbg_p[xe_ncode] = XWord(x_code[0].length)}
+    if (x_cold_ifs.length | x_cold_blks.length | x_int_fail.length) not=? 0 {x64_emit_finish_cold()}
+    if xe_debug {dbg_pos.ptr[xe_ncode] = XWord(x_code[0].length)}
     x_encode_end()
     body_start
 }

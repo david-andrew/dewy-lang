@@ -50,23 +50,25 @@ from p"effect_contracts.dewy" import (callable_base mk_callable_contract callabl
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
+rfc_with_targs=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
+    if n <? 0 {return rfc_with_targs(0 name decls args expected closure ufcs)}
+    let targs_here=call_targs
+    call_targs=[]
+    if args.length >? 0 {check_args_untyped(args)}
+    if targs_here.length =? 1 and args.length =? 1 and decls.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? int32(AUX2_PARTIAL) {
+        let grid=grid_convert_call(n name decls.ptr[0] args.ptr[0] targs_here.ptr[0])
+        if grid >=? 0 {return grid}
+    }
+    resolve_fn_call_slow(n name decls args expected closure ufcs targs_here)
+}
+
 resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     if rational_module_found >=? 0 and exact_family_name(name) {
         let family=exact_members_for(decls name args)
         if family.length >? decls.length {return resolve_fn_call(n name family args expected closure ufcs)}
     }
     if member_record >=? 0 {member_candidates(decls)}
-    let has_targs=call_targs.length >? 0
-    if has_targs {
-        let targs_here=call_targs
-        call_targs=[]
-        if args.length >? 0 {check_args_untyped(args)}
-        if targs_here.length =? 1 and args.length =? 1 and decls.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? int32(AUX2_PARTIAL) {
-            let grid=grid_convert_call(n name decls[0] args[0] targs_here[0])
-            if grid >=? 0 {return grid}
-        }
-        return resolve_fn_call_slow(n name decls args expected closure ufcs targs_here)
-    }
+    if call_targs.length >? 0 {return rfc_with_targs(n name decls args expected closure ufcs)}
     let n_args=CRWord(args.length)
     if n_args >? 0 {check_args_untyped(args)}
     if decls.length =? 1 and closure =? 0 and node_aux2(nodes.ptr[n].op_ext) not=? int32(AUX2_PARTIAL) {
@@ -184,11 +186,8 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
     let no_targs:array<int64>=[]
     resolve_fn_call_slow(n name decls args expected closure ufcs no_targs)
 }
-rfc_noinline_noop=():>void=>{}
-let rfc_noinline_hook:<():>void>=@rfc_noinline_noop
-
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit)}
     # (overloads told apart by their constant checks: the argument chooses, constant_checks.dewy)
     if cc_any {
         let ds:array<int64>=[]
@@ -234,7 +233,7 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
 }
 
 rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord targs_here:array<int64> partial:bool):>void=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {rfc_resolve_binds(0 name @cd expected closure targs_here partial); return}
     let decl=cd.decl
     let np:CRWord=nkids(decl)
     # Bind holes, context-dependent arguments and expected result types.
@@ -371,7 +370,7 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
 }
 
 rfc_finish_missing=(n:CRWord name:CRWord decl:CRWord f:CRWord partial:bool @cd:Cand args:array<int64> @fin:array<int64> @statements:array<int64> @refined_array:RefArrayCall):>bool=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {return rfc_finish_missing(0 name decl f partial @cd args @fin @statements @refined_array)}
     let np=CRWord(cd.args.length)
     let mutmask=CRWord(decl_infos.ptr[cd.di].sig.mutmask)
     let capture_defaults=false
@@ -435,14 +434,14 @@ rfc_finish_missing=(n:CRWord name:CRWord decl:CRWord f:CRWord partial:bool @cd:C
 }
 
 rfc_no_cand=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord ufcs:bool recv_fits:bool @failure:CallFailure targs_here:array<int64>):>CRWord=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {return rfc_no_cand(0 name decls args expected ufcs recv_fits @failure targs_here)}
     if failure.rejected.length >? 0 {call_rejection_text(@failure)}
     call_targs=targs_here
     call_no_candidate(n name decls args expected ufcs recv_fits @failure)
 }
 
 rfc_plain_bind_slow=(n:CRWord name:CRWord decl:CRWord @first:Cand i:CRWord partial:bool):>void=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {rfc_plain_bind_slow(0 name decl @first i partial); return}
     let b=first.binds.ptr[i]
     if b =? 0 {
         let nsp=decl_infos.ptr[first.di].sig.params.length
@@ -459,7 +458,7 @@ rfc_plain_bind_slow=(n:CRWord name:CRWord decl:CRWord @first:Cand i:CRWord parti
 }
 
 rfc_finish_rare=(n:CRWord f:CRWord decl:CRWord closure:CRWord partial:bool capture_defaults:bool positional:bool first_missing:bool args:array<int64> fin:array<int64> mutmask:CRWord refined_array:RefArrayCall @statements:array<int64>):>CRWord=>$unsafe {
-    if n <? 0 {rfc_noinline_hook()}
+    if n <? 0 {return rfc_finish_rare(0 f decl closure partial capture_defaults positional first_missing args fin mutmask refined_array @statements)}
     if closure not=? 0 {
         let reference=poly_fnref(closure f)
         nodes.ptr[n].a = int32<overflow='wrap'>(reference)
@@ -486,6 +485,7 @@ rfc_finish_rare=(n:CRWord f:CRWord decl:CRWord closure:CRWord partial:bool captu
 }
 
 resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool targs_here:array<int64>):>CRWord=>$unsafe {
+    if n <? 0 {return resolve_fn_call_slow(0 name decls args expected closure ufcs targs_here)}
     let positional=true
     let n_args=CRWord(args.length)
     let ap=args.ptr

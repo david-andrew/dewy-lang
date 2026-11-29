@@ -279,7 +279,7 @@ facts_slice_marks_bind=(_stamp:ptr<array<int64>> _flags:ptr<array<int64>> _head:
 facts_slice_marks_begin=():>void=>$unsafe {
     fsp_cur_plan=-1
     let nn:SlicePrepWord=nodes.length
-    if fsp_mark_stamp.length <? nn {
+    if fsp_mark_stamp.length <? nn + 64 {
         let need=nn + 2048
         fsp_mark_stamp.resize(need)
         if cap(fsp_mark_flags) <? need {fsp_mark_flags.reserve(need)}
@@ -397,6 +397,7 @@ fsp_init_i32=(@a:array<int32> min_cap:SlicePrepWord):>ptr<SlicePrepWord>=>$unsaf
     (a.ptr as ptr<SlicePrepWord>) - 3
 }
 fsp_grow_buf=(which:SlicePrepWord v:SlicePrepWord v2:SlicePrepWord):>void=>$unsafe {
+    if which <? 0 {fsp_grow_buf(0 v v2); return}
     if which =? 0 {
         fsp_mark_touched.push(int32<overflow='wrap'>(v))
         fsp_mt_h=(fsp_mark_touched.ptr as ptr<SlicePrepWord>) - 3
@@ -623,6 +624,7 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
 }
 
 fsp_l1_vardecl=(n:SlicePrepWord @writers:FactSliceEdges has_own:bool):>void=>$unsafe {
+    if n <? 0 {fsp_l1_vardecl(0 @writers has_own); return}
     let locals_p=locals.ptr
     if has_own and nodes.ptr[n].b not=? 0 and ownership_fact_type(ntype(SlicePrepWord(nodes.ptr[n].b))) {fsp_push_act(n)}
     let l=SlicePrepWord(nodes.ptr[n].sym)
@@ -640,6 +642,7 @@ fsp_l1_vardecl=(n:SlicePrepWord @writers:FactSliceEdges has_own:bool):>void=>$un
 }
 
 fsp_l1_assign=(n:SlicePrepWord f:SlicePrepWord @writers:FactSliceEdges @exposed_writes:array<int64> @opaque_writes:array<int64> demand_static:bool):>bool=>$unsafe {
+    if n <? 0 {return fsp_l1_assign(0 f @writers @exposed_writes @opaque_writes demand_static)}
     let carried=false
     let target=SlicePrepWord(nodes.ptr[n].a)
     if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {
@@ -663,6 +666,7 @@ fsp_l1_assign=(n:SlicePrepWord f:SlicePrepWord @writers:FactSliceEdges @exposed_
 }
 
 fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @exposed_writes:array<int64> @forks:array<int64> @callees:array<int64> @versions:array<int64> @psites:array<int64>):>bool=>$unsafe {
+    if n <? 0 {return fsp_l1_call(0 f flags @writers @exposed_writes @forks @callees @versions @psites)}
     let demand_static=(flags & 1) not=? 0
     let share=(flags & 4) not=? 0
     let has_nd_mut=(flags & 8) not=? 0
@@ -743,6 +747,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
 }
 
 fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @exposed_writes:array<int64> @opaque_writes:array<int64> @psites:array<int64>):>bool=>$unsafe {
+    if n <? 0 {return fsp_l1_intrinsic(0 flags @writers @exposed_writes @opaque_writes @psites)}
     let collect_panic=(flags & 1) not=? 0
     let summary=(flags & 2) not=? 0
     let rows=(flags & 4) not=? 0
@@ -768,6 +773,7 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
 }
 
 fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64> wnodes_p:ptr<int64> wnext_p:ptr<int64>):>SlicePrepWord=>$unsafe {
+    if n <? 0 {return fsp_l2_ident(0 flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
     let any_root=(flags & 1) not=? 0
     let any_exposed=(flags & 2) not=? 0
     let p=fact_place(n)
@@ -819,6 +825,7 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
 }
 
 fsp_l2_call=(n:SlicePrepWord):>void=>$unsafe {
+    if n <? 0 {fsp_l2_call(0); return}
     let nk=SlicePrepWord(nodes.ptr[n].nlist)
     let l0=SlicePrepWord(nodes.ptr[n].list)
     let callee=SlicePrepWord(nodes.ptr[n].sym)
@@ -859,6 +866,7 @@ fsp_l2_call=(n:SlicePrepWord):>void=>$unsafe {
 }
 
 fsp_l2_intrinsic=(n:SlicePrepWord):>void=>$unsafe {
+    if n <? 0 {fsp_l2_intrinsic(0); return}
     let aux=nodes.ptr[n].aux
     let l0=SlicePrepWord(nodes.ptr[n].list)
     if aux =? int32(int64(IN.remove)) or aux =? int32(int64(IN.extend)) or aux =? int32(int64(IN.truncate)) or aux =? int32(int64(IN.resize)) or aux =? int32(int64(IN.setlen)) {
@@ -877,6 +885,7 @@ fsp_l2_intrinsic=(n:SlicePrepWord):>void=>$unsafe {
 }
 
 fsp_l1_parallel=(n:SlicePrepWord demand_static:bool):>void=>$unsafe {
+    if n <? 0 {fsp_l1_parallel(0 demand_static); return}
     if dir_assumed_bounds_any {
         let ca=SlicePrepWord(nodes.ptr[n].a)
         if ca not=? 0 {fsp_visit_child(ca n)}
@@ -896,6 +905,7 @@ fsp_l1_parallel=(n:SlicePrepWord demand_static:bool):>void=>$unsafe {
 }
 
 fsp_l1_rare=(n:SlicePrepWord mask:SlicePrepWord demand_static:bool has_own:bool collect_panic:bool @writers:FactSliceEdges @exposed_writes:array<int64> @opaque_writes:array<int64> @psites:array<int64>):>void=>$unsafe {
+    if n <? 0 {fsp_l1_rare(0 mask demand_static has_own collect_panic @writers @exposed_writes @opaque_writes @psites); return}
     let k=nodes.ptr[n].kind
     match k {
         <'for_'> => {
@@ -941,6 +951,7 @@ fsp_l1_rare=(n:SlicePrepWord mask:SlicePrepWord demand_static:bool has_own:bool 
 }
 
 fsp_l1_forks=(forks:array<int64> writers:FactSliceEdges):>void=>$unsafe {
+    if forks.length <? 0 {fsp_l1_forks(forks writers); return}
     loop lam in forks {
         fsp_push_val(lam)
         loop cap_ in fns.ptr[SlicePrepWord(nodes.ptr[lam].sym)].caps {
@@ -959,6 +970,7 @@ fsp_l1_forks=(forks:array<int64> writers:FactSliceEdges):>void=>$unsafe {
 }
 
 fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64>):>void=>$unsafe {
+    if writers.nodes.length <? 0 {fsp_loop2(@writers @roots @exposed_writes @opaque_writes); return}
     let mstamp=mark_stamp_p
     let mflags=mark_flags_p
     let mhead=mark_head_p
@@ -984,7 +996,8 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             mflags[n]=uint8<overflow='wrap'>(mark | FACT_ACTIVE)
             let edge:SlicePrepWord=SlicePrepWord(mhead[n])
             loop edge >=? 0 {
-                fsp_push_act(pnodes_p[edge])
+                let pn=pnodes_p[edge]
+                if pn >? 0 and (mstamp[pn] not=? mgen or (SlicePrepWord(mflags[pn]) & FACT_ACTIVE) =? 0) {fsp_push_act(pn)}
                 edge=pnext_p[edge]
             }
             let k=nodes.ptr[n].kind
@@ -1020,7 +1033,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             fsp_push_mt(n)
         }
         mflags[n]=uint8<overflow='wrap'>(mark | FACT_VALUE)
-        fsp_push_act(n)
+        if (mark & FACT_ACTIVE) =? 0 {fsp_push_act(n)}
         let k=nodes.ptr[n].kind
         match k {
             <'ident'> => {id_flags=fsp_l2_ident(n id_flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
@@ -1045,6 +1058,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
 }
 
 fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64>):>void=>$unsafe {
+    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes); return}
     let mflags=mark_flags_p
     let lo:SlicePrepWord=nodes.length
     let hi:SlicePrepWord=-1

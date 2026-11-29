@@ -43,6 +43,13 @@ let ra_byreg_storage:array<int64>=fill(-1 32)
 let ra_byreg8_storage:array<int8>=fill(int8(-1) 32)
 let ra_byreg8_p:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let ra_ctz_tab:array<int64>=[0 1 28 2 29 14 24 3 30 22 20 15 25 17 4 8 31 27 13 23 21 19 16 7 26 12 18 6 11 5 10 9]
+let ra_bit_tab:array<int64>=[ \
+    1 2 4 8 16 32 64 128 \
+    256 512 1024 2048 4096 8192 16384 32768 \
+    65536 131072 262144 524288 1048576 2097152 4194304 8388608 \
+    16777216 33554432 67108864 134217728 268435456 536870912 1073741824 2147483648 \
+]
+let ra_bit_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 const VI = 0
 let xr_ir:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
 let xr_debug = false
@@ -97,6 +104,7 @@ hint_op_init=():>void=>$unsafe {
     if callee_off.length <? 16 {callee_off.resize(16)}
     ra_saved_flags_p=is_callee.ptr
     ra_ctz_p=ra_ctz_tab.ptr
+    ra_bit_p=ra_bit_tab.ptr
     ra_htab_p=hint_op_tab.ptr
     ra_ctab_p=comm_op_tab.ptr
     ra_active_p=ra_active_storage.ptr
@@ -274,9 +282,9 @@ allocate_fast=():>void=>$unsafe {
     if ord_n =? 0 {return}
     if ra_spills_cap <? ord_n {ra_spill_reserve(ord_n)}
     let ord_p=v_order
+    let ord_end=ord_p + ord_n
     let vl=v_live
     let loc_arr=vloc
-    let save_arr=vsave
     let sp_p=ra_spills_p
     let sp_n:XWord=0
     let np:XWord=xr_ir[0].nparams
@@ -286,6 +294,7 @@ allocate_fast=():>void=>$unsafe {
     let free:XWord=0x7FFCFFC8
     let active=ra_active_p
     let byreg=ra_byreg8_p
+    let bits=ra_bit_p
     let byw=byreg as ptr<int64>
     byw[0]=-1; byw[1]=-1; byw[2]=-1; byw[3]=-1
     let nactive:XWord=0
@@ -295,10 +304,9 @@ allocate_fast=():>void=>$unsafe {
     let cur_call:XWord=param_call
     let int_param_i:XWord=0
     let smask:XWord=0
-    let idx:XWord=0
-    loop idx <? ord_n {
-        let v:XWord=XWord(ord_p[idx])
-        idx += 1
+    loop ord_p <? ord_end {
+        let v:XWord=XWord(ord_p[0])
+        ord_p += 1
         let pos:XWord=XWord(vl[v].first)
         if cur_call <=? pos {
             loop call_next <? ncalls and calls[call_next] <=? pos {
@@ -314,7 +322,7 @@ allocate_fast=():>void=>$unsafe {
                 let alast:XWord=XWord(vl[a].last)
                 if alast <? pos {
                     let r:XWord=loc_arr[a]
-                    free |= 1 << r
+                    free |= bits[r]
                     byreg[r] = int8(-1)
                     nactive -= 1
                     if k <? nactive {
@@ -369,7 +377,7 @@ allocate_fast=():>void=>$unsafe {
         let sv:bool=false
         if h >=? 0 {
             let hl:XWord=loc_arr[h]
-            if not (crosses and hl <? XMM and ((XWord(1) << hl) & 0xF008) =? 0) {
+            if not (crosses and hl <? XMM and (bits[hl] & 0xF008) =? 0) {
                 let rk=XWord(byreg[hl])
                 if rk >=? 0 and active[rk] =? h {
                     reg = hl
@@ -380,9 +388,8 @@ allocate_fast=():>void=>$unsafe {
                         active[rk] = moved
                         byreg[loc_arr[moved]] = int8<overflow='wrap'>(rk)
                     }
-                    sv = crosses and (reg >=? XMM or ((XWord(1) << reg) & 0xF008) =? 0)
-                    save_arr[v] = sv
-                    if sv {sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
+                    sv = crosses and (reg >=? XMM or (bits[reg] & 0xF008) =? 0)
+                    if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
                 }
             }
         }
@@ -391,7 +398,7 @@ allocate_fast=():>void=>$unsafe {
                 if not crosses {
                     if v <? np and int_param_i <? 6 {
                         let pr=param_pref_pool.ptr[int_param_i]
-                        if free & (1 << pr) not=? 0 {reg = pr}
+                        if (free & bits[pr]) not=? 0 {reg = pr}
                     }
                     if reg <? 0 {
                         let avail=free & 0x0FC0
@@ -426,8 +433,7 @@ allocate_fast=():>void=>$unsafe {
                 }
             }
             if reg >=? 0 {
-                save_arr[v] = sv
-                if sv {sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
+                if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
             }
             else {
                 let best:XWord=-1
@@ -459,11 +465,10 @@ allocate_fast=():>void=>$unsafe {
                 if best >=? 0 {
                     reg = loc_arr[best]
                     loc_arr[best] = LOC_SPILL
-                    if save_arr[best] {save_arr[best] = false}
+                    if vsave[best] {vsave[best] = false}
                     else {sp_p[sp_n] = int32<overflow='wrap'>(best); sp_n += 1}
-                    sv = crosses and (reg >=? XMM or ((XWord(1) << reg) & 0xF008) =? 0)
-                    save_arr[v] = sv
-                    if sv {sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
+                    sv = crosses and (reg >=? XMM or (bits[reg] & 0xF008) =? 0)
+                    if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
                     let rk=XWord(byreg[reg])
                     byreg[reg] = int8(-1)
                     nactive -= 1
@@ -478,16 +483,16 @@ allocate_fast=():>void=>$unsafe {
         if v <? np and not vector {int_param_i += 1}
         if reg >=? 0 {
             loc_arr[v] = reg
-            free &= ((1 << reg) xor -1)
+            let rbit=bits[reg]
+            free &= (rbit xor -1)
             byreg[reg] = int8<overflow='wrap'>(nactive)
             active[nactive] = v
             nactive += 1
             if vlast <? min_end {min_end = vlast}
-            if reg <? XMM {smask |= (XWord(1) << reg) & 0xF008}
+            if reg <? XMM {smask |= rbit & 0xF008}
         }
         else {
             loc_arr[v] = LOC_SPILL
-            save_arr[v] = false
             sp_p[sp_n] = int32<overflow='wrap'>(v)
             sp_n += 1
         }

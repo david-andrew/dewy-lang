@@ -265,6 +265,21 @@ let lx_slots_guard:ptr<Token>=$unsafe (uint64(0) as ptr<Token>)
 let lx_kw_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
 let lx_kw_n:LexScanWord=0
 let lx_at:LexScanWord=0
+const LX_LEN_MASK:array<uint64 length=16>=[
+    0 0xFF 0xFFFF 0xFFFFFF 0xFFFFFFFF 0xFFFFFFFFFF 0xFFFFFFFFFFFF 0xFFFFFFFFFFFFFF \
+    0xFFFFFFFFFFFFFFFF 0 0 0 0 0 0 0
+]
+
+let lx_id1_arr:array<int32>=[]
+let lx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let lx_id1_sample_id:LexScanWord=0
+let lx_id1_sample_ptr:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let lx_ic_arr:array<LexScanUWord>=[]
+let lx_ic_p:ptr<LexScanUWord>=$unsafe (uint64(0) as ptr<LexScanUWord>)
+let lx_ic_dirty:bool=false
+let lx_ic_min_len:LexScanWord=0
+let lx_ic_kw_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let lx_ic_kw_n:LexScanWord=-1
 
 lx_init_op_tables=():>void=>$unsafe {
     lx_tok1_arr=fill(Tok.eof 256)
@@ -321,6 +336,7 @@ lx_hash_check=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord):>void
 }
 
 lx_grow_guard=(cnt:LexScanWord):>void=>$unsafe {
+    if cnt <? 0 {lx_grow_guard(0); return}
     lx_count=cnt
     lx_grow()
     lx_cap_guard=LexScanWord(lx_cap) - 2
@@ -328,6 +344,7 @@ lx_grow_guard=(cnt:LexScanWord):>void=>$unsafe {
 }
 
 lx_op_multi=(p:ptr<uint8> i:LexScanWord om:uint8 c:uint8 at:LexScanWord):>LexScanWord=>$unsafe {
+    if i <? 0 {return lx_op_multi(p 0 om c at)}
     let c1=p[i + 1]
     let k=lx_tok1[c]
     let n:LexScanWord=1
@@ -501,11 +518,13 @@ lx_newline_dispatch=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord)
     lx_i
 }
 lx_ctx_push_slow=(entry:LexScanWord):>void=>$unsafe {
+    if lx_ctx_n <? 0 {lx_ctx_push_slow(entry); return}
     __set_len(lx_ctx lx_ctx_n)
     lx_ctx.push(entry)
     lx_ctx_p=lx_ctx.ptr; lx_ctx_cap=cap(lx_ctx); lx_ctx_n=lx_ctx.length
 }
 lx_close_bracket_slow=(i:LexScanWord cnt:LexScanWord c:uint8):>void=>$unsafe {
+    if i <? 0 {lx_close_bracket_slow(0 cnt c); return}
     if lx_ctx_n >? 1 and (lx_ctx_p[lx_ctx_n - 1] & 1) not=? 0 {
         __set_len(lx_ctx lx_ctx_n)
         lx_i=i; lx_count=cnt
@@ -521,6 +540,7 @@ lx_close_bracket_slow=(i:LexScanWord cnt:LexScanWord c:uint8):>void=>$unsafe {
     lx_slots_guard=lx_slots + lx_cap_guard
 }
 lx_comma_block_slow=(i:LexScanWord cnt:LexScanWord):>void=>$unsafe {
+    if i <? 0 {lx_comma_block_slow(0 cnt); return}
     __set_len(lx_ctx lx_ctx_n)
     lx_count=cnt
     if lx_line_closes(i + 1) {
@@ -534,6 +554,7 @@ lx_comma_block_slow=(i:LexScanWord cnt:LexScanWord):>void=>$unsafe {
     }
 }
 lx_colon_bracket_slow=(p:ptr<uint8> i:LexScanWord lim:LexScanWord):>void=>$unsafe {
+    if i <? 0 {lx_colon_bracket_slow(p 0 lim); return}
     let q:LexScanWord=i
     loop p[q] =? 32 or p[q] =? 9 or p[q] =? 13 {q += 1}
     if p[q] =? 35 {
@@ -574,16 +595,78 @@ lx_intern_slow=(ps:ptr<uint8> ln:LexScanWord):>LexScanWord=>$unsafe {
     lx_nmask=LexScanWord(name_tab.length) - 1
     id
 }
-lx_intern_finish=(p:ptr<uint8> sl:ptr<uint64>):>void=>$unsafe {
+lx_intern_finish=(p:ptr<uint8> lim:LexScanWord sl:ptr<uint64>):>void=>$unsafe {
+    if lx_kw_n <? 0 {lx_intern_finish(p lim sl); return}
     let w:LexScanUWord=sl[2]
     let s:LexScanWord=LexScanWord(w & 0xFFFFFFFF)
     let ln:LexScanWord=LexScanWord(w >> 32)
-    let id:LexScanWord=lx_intern_slow(p + s ln)
+    let id:LexScanWord=-1
+    if ln <=? 8 {
+        let w0:LexScanUWord=if ln >=? 4 {
+            LexScanUWord(((p + s) as ptr<uint32>)[0]) | (LexScanUWord(((p + (s + ln - 4)) as ptr<uint32>)[0]) << 32)
+        } else {
+            LexScanUWord(p[s]) | (LexScanUWord(p[s + (ln >> 1)]) << 8) | (LexScanUWord(p[s + ln - 1]) << 16)
+        }
+        let hu:LexScanUWord=((LexScanUWord(ln) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
+        let h:LexScanWord=(hu xor (hu >> 32)) transmute int64
+        let e0=LexScanWord(lx_nsp[h & lx_nmask])
+        if e0 not=? 0 {
+            let id0=e0 - 1
+            if lx_nhp[id0] =? h {
+                let hdr=lx_ntp[id0]
+                if (hdr as ptr<int64>)[1] =? ln {
+                    hdr=hdr + 24
+                    let hw:LexScanUWord=if ln >=? 4 {
+                        LexScanUWord((hdr as ptr<uint32>)[0]) | (LexScanUWord(((hdr + (ln - 4)) as ptr<uint32>)[0]) << 32)
+                    } else {
+                        LexScanUWord(hdr[0]) | (LexScanUWord(hdr[ln >> 1]) << 8) | (LexScanUWord(hdr[ln - 1]) << 16)
+                    }
+                    if hw =? w0 {id=id0}
+                }
+            }
+        }
+    } else if ln <=? 16 {
+        let w0:LexScanUWord=((p + s) as ptr<uint64>)[0]
+        let w1:LexScanUWord=((p + (s + ln - 8)) as ptr<uint64>)[0]
+        let hu:LexScanUWord=((LexScanUWord(ln) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
+        hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
+        let h:LexScanWord=(hu xor (hu >> 32)) transmute int64
+        let e0=LexScanWord(lx_nsp[h & lx_nmask])
+        if e0 not=? 0 {
+            let id0=e0 - 1
+            if lx_nhp[id0] =? h {
+                let hdr=lx_ntp[id0]
+                if (hdr as ptr<int64>)[1] =? ln {
+                    hdr=hdr + 24
+                    if ((w0 xor (hdr as ptr<uint64>)[0]) | (w1 xor ((hdr + (ln - 8)) as ptr<uint64>)[0])) =? 0 {id=id0}
+                }
+            }
+        }
+    }
+    if id <? 0 {id=lx_intern_slow(p + s ln)}
     let k:LexScanUWord=if id <? lx_kw_n {LexScanUWord(lx_kw_p[id])} else {4}
+    if ln =? 1 and p[s] <? 128 and id >=? lx_kw_n and id >? 0 {
+        lx_id1_p[p[s]]=int32<overflow='wrap'>(id)
+        if lx_id1_sample_id =? 0 {
+            lx_id1_sample_id=id
+            lx_id1_sample_ptr=lx_ntp[id]
+        }
+    } else if ln >=? 2 and ln <=? 8 and s + 8 <=? lim {
+        let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & LX_LEN_MASK[ln & 15]
+        let slot=lx_ic_p + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
+        slot[0]=key
+        slot[1]=(k << 32) | LexScanUWord(uint32<overflow='wrap'>(id))
+        lx_ic_dirty=true
+        if lx_id1_sample_id =? 0 and id >=? lx_kw_n and id >? 0 {
+            lx_id1_sample_id=id
+            lx_id1_sample_ptr=lx_ntp[id]
+        }
+    }
     sl[0]=k
     sl[3]=LexScanUWord(id)
 }
 lx_tail_char=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord c:uint8):>LexScanWord=>$unsafe {
+    if i <? 0 {return lx_tail_char(p 0 lim cnt c)}
     if c =? 34 or c =? 39 {
         lx_i=i
         lx_count=cnt
@@ -602,6 +685,7 @@ lx_tail_char=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord c:uint8
     i + 1
 }
 lx_raw_string_step=(i:LexScanWord cnt:LexScanWord):>LexScanWord=>$unsafe {
+    if i <? 0 {return lx_raw_string_step(0 cnt)}
     lx_i=i + 1
     lx_count=cnt
     lx_string(true)
@@ -610,6 +694,7 @@ lx_raw_string_step=(i:LexScanWord cnt:LexScanWord):>LexScanWord=>$unsafe {
     lx_i
 }
 lx_number_step=(i:LexScanWord cnt:LexScanWord):>LexScanWord=>$unsafe {
+    if i <? 0 {return lx_number_step(0 cnt)}
     lx_i=i
     lx_count=cnt
     lx_number()
@@ -632,83 +717,69 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
         let c0=p[i]
         if c0 =? 32 {
             i += 1
-            loop p[i] =? 32 {i += 1}
-            if i >=? lim {break}
             c0=p[i]
+            if c0 =? 32 {
+                i += 1
+                loop p[i] =? 32 {i += 1}
+                c0=p[i]
+            }
+            if i >=? lim {break}
         }
         if cls[c0] & 1 not=? 0 {
-            if c0 =? 114 and (p[i + 1] =? 34 or p[i + 1] =? 39) {
-                i=lx_raw_string_step(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
-                sl=(lx_slots + lx_count) as ptr<uint64>
+            let c1=p[i + 1]
+            if (cls[c1] & 2) =? 0 {
+                if c0 =? 114 and (c1 =? 34 or c1 =? 39) {
+                    i=lx_raw_string_step(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
+                    sl=(lx_slots + lx_count) as ptr<uint64>
+                    continue
+                }
+                if c0 <? 128 {
+                    let id1=LexScanWord(lx_id1_p[c0])
+                    if id1 >? 0 {
+                        sl[0]=4
+                        sl[1]=LexScanUWord(lx_at + i)
+                        let sl32=sl as ptr<int32>
+                        sl32[4]=int32<overflow='wrap'>(i)
+                        sl32[5]=1
+                        sl[3]=LexScanUWord(id1)
+                        sl=sl + 4
+                        i += 1
+                        continue
+                    }
+                }
+                sl[1]=LexScanUWord(lx_at + i)
+                let sl32=sl as ptr<int32>
+                sl32[4]=int32<overflow='wrap'>(i)
+                sl32[5]=1
+                lx_intern_finish(p lim sl)
+                sl=sl + 4
+                i += 1
                 continue
             }
             let s:LexScanWord=i
-            i += 1
+            i += 2
             loop cls[p[i]] & 2 not=? 0 {i += 1}
             let ln:LexScanWord=i - s
             sl[1]=LexScanUWord(lx_at + s)
             sl[2]=LexScanUWord(s) | (LexScanUWord(ln) << 32)
-            if ln <=? 8 {
-                let w0:LexScanUWord=if ln >=? 4 {
-                    LexScanUWord(((p + s) as ptr<uint32>)[0]) | (LexScanUWord(((p + (i - 4)) as ptr<uint32>)[0]) << 32)
-                } else {
-                    LexScanUWord(p[s]) | (LexScanUWord(p[s + (ln >> 1)]) << 8) | (LexScanUWord(p[i - 1]) << 16)
-                }
-                let hu:LexScanUWord=((LexScanUWord(ln) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
-                let h:LexScanWord=(hu xor (hu >> 32)) transmute int64
-                let e0=LexScanWord(lx_nsp[h & lx_nmask])
-                if e0 not=? 0 {
-                    let id0=e0 - 1
-                    if lx_nhp[id0] =? h {
-                        let hdr=lx_ntp[id0]
-                        if (hdr as ptr<int64>)[1] =? ln {
-                            hdr=hdr + 24
-                            let hw:LexScanUWord=if ln >=? 4 {
-                                LexScanUWord((hdr as ptr<uint32>)[0]) | (LexScanUWord(((hdr + (ln - 4)) as ptr<uint32>)[0]) << 32)
-                            } else {
-                                LexScanUWord(hdr[0]) | (LexScanUWord(hdr[ln >> 1]) << 8) | (LexScanUWord(hdr[ln - 1]) << 16)
-                            }
-                            if hw =? w0 {
-                                let k:LexScanUWord=if id0 <? lx_kw_n {LexScanUWord(lx_kw_p[id0])} else {4}
-                                sl[0]=k
-                                sl[3]=LexScanUWord(id0)
-                                sl=sl + 4
-                                continue
-                            }
-                        }
-                    }
-                }
-            } else if ln <=? 16 {
-                let w0:LexScanUWord=((p + s) as ptr<uint64>)[0]
-                let w1:LexScanUWord=((p + (i - 8)) as ptr<uint64>)[0]
-                let hu:LexScanUWord=((LexScanUWord(ln) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
-                hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
-                let h:LexScanWord=(hu xor (hu >> 32)) transmute int64
-                let e0=LexScanWord(lx_nsp[h & lx_nmask])
-                if e0 not=? 0 {
-                    let id0=e0 - 1
-                    if lx_nhp[id0] =? h {
-                        let hdr=lx_ntp[id0]
-                        if (hdr as ptr<int64>)[1] =? ln {
-                            hdr=hdr + 24
-                            if ((w0 xor (hdr as ptr<uint64>)[0]) | (w1 xor ((hdr + (ln - 8)) as ptr<uint64>)[0])) =? 0 {
-                                let k:LexScanUWord=if id0 <? lx_kw_n {LexScanUWord(lx_kw_p[id0])} else {4}
-                                sl[0]=k
-                                sl[3]=LexScanUWord(id0)
-                                sl=sl + 4
-                                continue
-                            }
-                        }
-                    }
+            if ln <=? 8 and s + 8 <=? lim {
+                let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & LX_LEN_MASK[ln & 15]
+                let slot=lx_ic_p + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
+                if slot[0] =? key {
+                    let v=slot[1]
+                    sl[0]=v >> 32
+                    sl[3]=v & 0xFFFFFFFF
+                    sl=sl + 4
+                    continue
                 }
             }
-            lx_intern_finish(p sl)
+            lx_intern_finish(p lim sl)
             sl=sl + 4
             continue
         }
-        let om=LX_OP_MODE[c0]
-        if om not=? 0 {
-            if om =? 6 {
+        match LX_OP_MODE[c0] {
+            <0> => {}
+            <6> => {
                 let k:LexScanUWord=LexScanUWord(LX_TOK1[c0])
                 let n:LexScanWord=1
                 if p[i + 1] =? 61 {k=LexScanUWord(LX_TOK_EQ[c0]); n=2}
@@ -720,7 +791,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += n
                 continue
             }
-            if om =? 1 {
+            <1> => {
                 sl[0]=LexScanUWord(LX_TOK1[c0])
                 sl[1]=LexScanUWord(lx_at + i)
                 let sl32=sl as ptr<int32>
@@ -731,18 +802,24 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om =? 12 and cls[p[i + 1]] not=? 0 {
-                sl[0]=44
-                sl[1]=LexScanUWord(lx_at + i)
-                let sl32=sl as ptr<int32>
-                sl32[4]=int32<overflow='wrap'>(i)
-                sl32[5]=1
-                sl[3]=0
-                sl=sl + 4
-                i += 1
+            <12> => {
+                if cls[p[i + 1]] not=? 0 {
+                    sl[0]=44
+                    sl[1]=LexScanUWord(lx_at + i)
+                    let sl32=sl as ptr<int32>
+                    sl32[4]=int32<overflow='wrap'>(i)
+                    sl32[5]=1
+                    sl[3]=0
+                    sl=sl + 4
+                    i += 1
+                    continue
+                }
+                lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
+                i=lx_op_multi(p i 12 c0 lx_at)
+                sl=(lx_slots + lx_count) as ptr<uint64>
                 continue
             }
-            if om =? 2 {
+            <2> => {
                 let tk:LexScanWord=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
                 sl[0]=LexScanUWord(LX_TOK1[c0])
                 sl[1]=LexScanUWord(lx_at + i)
@@ -763,7 +840,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om =? 3 {
+            <3> => {
                 let cn=lx_ctx_n
                 if cn <=? 1 or (lx_ctx_p[cn - 1] & 1) not=? 0 {
                     lx_close_bracket_slow(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5) c0)
@@ -784,7 +861,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om =? 4 {
+            <4> => {
                 if lx_ctx_n >? 1 and (lx_ctx_p[lx_ctx_n - 1] & 1) not=? 0 {
                     lx_comma_block_slow(i (((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5))
                     sl=(lx_slots + lx_count) as ptr<uint64>
@@ -799,7 +876,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 i += 1
                 continue
             }
-            if om =? 5 {
+            <5> => {
                 sl[0]=42
                 sl[1]=LexScanUWord(lx_at + i)
                 let sl32=sl as ptr<int32>
@@ -813,10 +890,12 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
                 }
                 continue
             }
-            lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
-            i=lx_op_multi(p i om c0 lx_at)
-            sl=(lx_slots + lx_count) as ptr<uint64>
-            continue
+            _ => {
+                lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
+                i=lx_op_multi(p i LX_OP_MODE[c0] c0 lx_at)
+                sl=(lx_slots + lx_count) as ptr<uint64>
+                continue
+            }
         }
         if c0 =? 10 {
             let base=lx_slots as ptr<uint64>
@@ -935,10 +1014,31 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     lx_nhp=name_hash.ptr
     lx_ntp=names.ptr as ptr<ptr<uint8>>
     lx_nmask=LexScanWord(name_tab.length) - 1
+    if lx_id1_arr.length <? 128 {
+        lx_id1_arr=fill(int32(0) 128)
+        lx_id1_p=lx_id1_arr.ptr
+        lx_id1_sample_id=0
+    }
+    if lx_ic_arr.length <? 4096 {
+        lx_ic_arr=fill(LexScanUWord(0) 4096)
+        lx_ic_p=lx_ic_arr.ptr
+        lx_ic_dirty=false
+        lx_ic_min_len=0
+        lx_ic_kw_p=lx_kw_p
+        lx_ic_kw_n=lx_kw_n
+    } else if (lx_ic_dirty or lx_id1_sample_id >? 0) and (names.length <? lx_ic_min_len or lx_kw_p not=? lx_ic_kw_p or lx_kw_n not=? lx_ic_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr))) {
+        mem_set(lx_id1_p as ptr<uint8> 0 512)
+        mem_set(lx_ic_p as ptr<uint8> 0 32768)
+        lx_id1_sample_id=0
+        lx_ic_dirty=false
+        lx_ic_kw_p=lx_kw_p
+        lx_ic_kw_n=lx_kw_n
+    }
     lx_ctx_p=lx_ctx.ptr
     lx_ctx_n=lx_ctx.length
     lx_ctx_cap=cap(lx_ctx)
     lex_scan_loop(lx_p lx_i lx_n lx_cls)
+    lx_ic_min_len=names.length
     __set_len(lx_ctx lx_ctx_n)
     lx_close_block_ctx(lx_i)
     if lx_ctx.length >? 1 {
