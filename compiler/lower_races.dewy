@@ -104,17 +104,39 @@ type_as_value=(e:LRWord):>void=>$unsafe {
     if tkind(ntype(e)) =? 'module' {what="a module"}
     fatal(nodes.ptr[e].pos "this is {what}, not a value (a value of a type is made by calling it: `T()`)");
 }
+let lr_lib_dir:string=""
+let lr_lib_slash:string=""
+let lr_in_lib_cache:array<int8>=[]
+in_lib_slow=(fi:LRWord):>bool=>$unsafe {
+    if lr_lib_dir not=? lib_dir {
+        lr_lib_dir=lib_dir
+        lr_lib_slash="{lib_dir}/"
+        if lr_in_lib_cache.length >? 0 {__set_len(lr_in_lib_cache 0)}
+    }
+    if fi >=? lr_in_lib_cache.length {lr_in_lib_cache.resize(max(fi + 64 lr_in_lib_cache.length * 2))}
+    let v=starts_with(files.ptr[fi].path lr_lib_slash)
+    lr_in_lib_cache.ptr[fi]=if v {int8(2)} else {int8(1)}
+    v
+}
 in_lib=(pos:LRWord):>bool=>$unsafe {
     let fi=pos_file(pos)
-    return fi >=? 0 and fi <? files.length and starts_with(files.ptr[fi].path "{lib_dir}/")
+    if fi <? 0 or fi >=? files.length {return false}
+    if fi <? lr_in_lib_cache.length and (lib_dir as array<uint8>).ptr =? (lr_lib_dir as array<uint8>).ptr {
+        let c=lr_in_lib_cache.ptr[fi]
+        if c not=? int8(0) {return c =? int8(2)}
+    }
+    in_lib_slow(fi)
 }
 race_named=(f:LRWord who:string):>void=>$unsafe {
     if race_done.has(f) or fns.ptr[f].body =? 0 {return}
     race_done[f] = true;
     # (the core and standard libraries take care of threads themselves)
     if fns.ptr[f].decl not=? 0 {
-        let fi=pos_file(LRWord(nodes.ptr[LRWord(fns.ptr[f].decl)].pos))
-        if fi >=? 0 and fi <? files.length and starts_with(files.ptr[fi].path "{lib_dir}/") and ((find(files.ptr[fi].path "/core/") ?? -1) >=? 0 or (find(files.ptr[fi].path "/std/") ?? -1) >=? 0) {return}
+        let dpos=LRWord(nodes.ptr[LRWord(fns.ptr[f].decl)].pos)
+        if in_lib(dpos) {
+            let fi=pos_file(dpos)
+            if (find(files.ptr[fi].path "/core/") ?? -1) >=? 0 or (find(files.ptr[fi].path "/std/") ?? -1) >=? 0 {return}
+        }
     }
     race_scan(LRWord(fns.ptr[f].body) f who false);
 }

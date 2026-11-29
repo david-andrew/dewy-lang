@@ -30,8 +30,17 @@ is_import=(lf:WasmWord):>bool=>$unsafe {
 }
 # Checker ABI facts are demanded once for imports and exported adapters.
 # The Dewy owner controls module emission, source tables and HTML assembly.
+wo_lf_name=(lf:WasmWord):>string=>$unsafe {
+    let l=lfuncs.ptr + lf
+    if (l[0].name as array<uint8>).length >? 0 or l[0].kind not=? LK_INST {return l[0].name}
+    let f=fns.ptr + l[0].inst
+    if f[0].sym_id >? int32(0) {"f_{f[0].sym}_{f[0].sym_id}"} else {f[0].sym}
+}
 wm_read_js=(part:string):>string=>read_file("{lib_dir}/web/{part}") ?? ""
-wasm_collect=():>void=>{wasm_collect_function(ir)}
+wasm_collect=():>void=>{
+    if (ir.name as array<uint8>).length =? 0 {ir.name=wo_lf_name(ir.fn_index)}
+    wasm_collect_function(ir)
+}
 wasm_module=(inits:array<int64> main_lf:WasmWord frame_lf:WasmWord):>array<uint8>=>$unsafe {
     let nf=lfuncs.length
     wm_abi=fill(WasmABI() nf)
@@ -56,7 +65,7 @@ wasm_module=(inits:array<int64> main_lf:WasmWord frame_lf:WasmWord):>array<uint8
     let image=wasm_image(inits main_lf main_code main_exit_lf rodata data_size mt_active_off)
     if wm_error =? 1 {ice("native-only instructions in wasm code")}
     if wm_error =? 2 {ice("native overflow predicate reached wasm lowering")}
-    if wm_error =? 3 {ice("function {lfuncs.ptr[wm_error_lf].name} used as a value but not generated")}
+    if wm_error =? 3 {ice("function {wo_lf_name(wm_error_lf)} used as a value but not generated")}
     image
 }
 html_page=(wasm:array<uint8> title:string icon:array<uint8>):>string=>{

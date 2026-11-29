@@ -4,16 +4,17 @@ from p"arm64_allocate.dewy" import (A_V a_save_off a_saved)
 from p"arm64_emit.dewy" import (a_emit_error a_emit_lines a_emit_sites a_epis a_fix_marks a_fix_rollback a_frame_size a_positions a_row_pos a_slots a_spill arm64_emit)
 from p"arm64_encode.dewy" import (a_far_begin a_far_missed a_put_lits w32)
 from p"arm64_module.dewy" import (arm64_emit_entry arm64_emit_entry_mac arm64_emit_stubs arm64_patch_module)
-from p"check.jo" import (target_macos watch_build)
+from p"check.jo" import (fns target_macos watch_build)
 from p"fused.jo" import (fz_layout)
 from p"ir_types.dewy" import (IrFn)
+from p"lower_primitives.dewy" import (lf_full_name)
 from p"native_debug.dewy" import (dbg_cfi sym_name)
 from p"x64_allocate.dewy" import (slot_off vspill)
 from p"x64_encode.dewy" import (frame_size)
 from p"x64_ops.dewy" import (backend_debug_bindings dbg_function)
 from p"elf_format.dewy" import (elf_syms)
 from p"ir.jo" import (dbg_on ir ir_operand_layout ir_positions main_code)
-from p"lower.jo" import (lfuncs mt_active_off)
+from p"lower.jo" import (LK_INST lfuncs mt_active_off)
 from p"diagnostic_exit.dewy" import (ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len row_line)
 from p"x64_emit.dewy" import (call_sites dbg_epis dbg_pos line_rows ra_stat row_pos)
@@ -48,7 +49,7 @@ arm64_entry_mac=(inits:array<int64> main_lf:Arm64OpsWord):>int64=>{
 }
 arm64_resolve=(text_addr:Arm64OpsWord ro_addr:Arm64OpsWord data_addr:Arm64OpsWord):>void=>$unsafe {
     let missing=arm64_patch_module(text_addr ro_addr data_addr @fn_addr @stub_addr)
-    if missing >=? 0 {ice("unresolved function {lfuncs.ptr[missing].name}")}
+    if missing >=? 0 {ice("unresolved function {lf_full_name(missing)}")}
 }
 # arm64.jo's function, bound once: the emitter takes its address
 let af_ir:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
@@ -67,13 +68,14 @@ arm64_function=():>void=>$unsafe {
     if dbg_on {backend_debug_bindings()}
     let marks=a_fix_marks()
     a_far_begin(false)
-    let body_start=Arm64OpsWord(arm64_emit(af_ir @ir_operand_layout @ir_positions fz_layout dbg_on target_macos ra_stat mt_active_off lfuncs[ir.fn_index].name))
+    let fnm=if ra_stat {lf_full_name(ir.fn_index)} else {lfuncs.ptr[ir.fn_index].name}
+    let body_start=Arm64OpsWord(arm64_emit(af_ir @ir_operand_layout @ir_positions fz_layout dbg_on target_macos ra_stat mt_active_off fnm))
     if a_emit_error =? "" and a_far_missed() {
         # (over 1 MB: again, every conditional branch able to reach 128 MB)
         code.truncate(fn_start)
         a_fix_rollback(marks)
         a_far_begin(true)
-        body_start=Arm64OpsWord(arm64_emit(af_ir @ir_operand_layout @ir_positions fz_layout dbg_on target_macos ra_stat mt_active_off lfuncs[ir.fn_index].name))
+        body_start=Arm64OpsWord(arm64_emit(af_ir @ir_operand_layout @ir_positions fz_layout dbg_on target_macos ra_stat mt_active_off fnm))
         a_far_begin(false)
     }
     if a_emit_error not=? "" {ice(a_emit_error)}
@@ -90,7 +92,8 @@ arm64_function=():>void=>$unsafe {
         a_dbg(fn_start body_start)
     }
     a_put_lits()
-    elf_syms.push([sym_name(ir.name) fn_start Arm64OpsWord(code.length) - fn_start])
+    let esym=if (ir.name as array<uint8>).length =? 0 and lfuncs.ptr[ir.fn_index].kind =? LK_INST {fns.ptr[lfuncs.ptr[ir.fn_index].inst].sym} else {sym_name(ir.name)}
+    elf_syms.push([esym fn_start Arm64OpsWord(code.length) - fn_start])
     fn_len[ir.fn_index]=Arm64OpsWord(code.length) - fn_start
 }
 # (dewy build -g) where the variables are (registers by DWARF's numbers: x0-x30 as they are,

@@ -58,6 +58,8 @@ lx_decl_line=():>bool=>$unsafe {
     }
     false
 }
+let lx_decl_depth:LexLineWord=0
+lx_decl_reset=():>void=>{lx_decl_depth=0}
 # A module's `when` branches contain declarations too. Headers at each depth
 # distinguish them from local runtime functions when lazy bodies are enabled.
 lx_decl_context=():>bool=>$unsafe {
@@ -65,11 +67,13 @@ lx_decl_context=():>bool=>$unsafe {
     let first=LexLineWord(lx_line_tok0)
     if first >=? lx_count {return false}
     let kind=lx_slots[first].kind
-    if kind =? 'kw_else' and depth <=? lx_decl_lines.length and lx_decl_lines[depth - 1] =? 'kw_when' {kind='kw_when'}
-    lx_decl_lines.resize(depth)
-    lx_decl_lines[depth - 1]=kind
+    let cur_depth=if lx_decl_lines.length <? lx_decl_depth {LexLineWord(lx_decl_lines.length)} else {lx_decl_depth}
+    if kind =? 'kw_else' and depth <=? cur_depth and lx_decl_lines.ptr[depth - 1] =? 'kw_when' {kind='kw_when'}
+    if depth >? lx_decl_lines.length {lx_decl_lines.resize(max(depth 16))}
+    lx_decl_depth=depth
+    lx_decl_lines.ptr[depth - 1]=kind
     loop i in [0..depth - 1) {
-        if lx_decl_lines[i] not=? 'kw_when' {return false}
+        if lx_decl_lines.ptr[i] not=? 'kw_when' {return false}
     }
     true
 }

@@ -102,7 +102,9 @@ bl_fn_begin=(lf:BlWord est:BlWord):>BlWord=>$unsafe {
 bl_fn_end=(lf:BlWord fn_start:BlWord):>void=>$unsafe {
     x_encode_end()
     let flen=BlWord(code.length) - fn_start
-    elf_syms.push([sym_name(lfuncs.ptr[lf].name) fn_start flen])
+    let lfp=lfuncs.ptr + lf
+    let esym=if lfp[0].kind =? LK_INST and (lfp[0].name as array<uint8>).length =? 0 {fns.ptr[lfp[0].inst].sym} else {sym_name(lfp[0].name)}
+    elf_syms.push([esym fn_start flen])
     fn_len[lf]=flen
 }
 
@@ -961,7 +963,7 @@ bl_is_small_math_neg_safe=(e:BlWord):>bool=>$unsafe {
     if k =? 'int_lit' {
         return not has_flag(e NF_U64) and nodes.ptr[e].ival >? -4611686018427387904 and nodes.ptr[e].ival <=? 4611686018427387903
     }
-    if e <? exact_ranges.length and exact_ranges.ptr[e] >? 0 and exact_ranges.ptr[e] <=? 62 {return true}
+    if e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) and exact_ranges.ptr[e] <=? int8(62) {return true}
     if bl_fn_exact and exact_has_node(e) and exact_bits(e) <=? 62 {return true}
     let te=prune(ntype(e))
     if types.ptr[te].kind =? 'refined' {
@@ -992,7 +994,7 @@ bl_is_small_math=(e:BlWord):>bool=>$unsafe {
         let idx=bl_loc_idx(BlWord(nodes.ptr[e].sym))
         if idx >=? 0 and bl_loc_small_math.ptr[idx] {return true}
     }
-    if e <? exact_ranges.length and exact_ranges.ptr[e] >? 0 and exact_ranges.ptr[e] <=? 63 {return true}
+    if e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) and exact_ranges.ptr[e] <=? int8(63) {return true}
     if bl_fn_exact and exact_has_node(e) and exact_bits(e) <=? 63 {return true}
     let te=prune(ntype(e))
     if types.ptr[te].kind =? 'refined' {

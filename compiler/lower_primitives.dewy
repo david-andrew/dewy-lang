@@ -1,5 +1,6 @@
 $runtime_checks
 from p"checker_runtime_functions.dewy" import (runtime_fn)
+from p"checks_thin.dewy" import (fn_inst_sym)
 from p"expression_types.dewy" import (ntype)
 
 from p"@lib/core/rt.jo" import (__str_slice)
@@ -48,12 +49,18 @@ lf_of_inst=(f:LPWord):>int64=>$unsafe {
             return cached
         }
     }
-    lfuncs.push(LFunc[LK_INST f HK.drop 0 fns.ptr[f].sym]);
+    lfuncs.push(LFunc[LK_INST f HK.drop 0 ""]);
     let x=lfuncs.length - 1
     if f >=? inst_lf_fast.length {inst_lf_fast.resize(max(f + 1 inst_lf_fast.length * 2))}
     inst_lf_fast.ptr[f]=int32<overflow='wrap'>(x + 1)
     if fused_on {fz_note(0 x f 0 0);}
     return x
+}
+lf_full_name=(lf:LPWord):>string=>$unsafe {
+    let l=lfuncs.ptr + lf
+    let nm=l[0].name
+    if (nm as array<uint8>).length =? 0 and l[0].kind =? LK_INST {return fn_inst_sym(LPWord(l[0].inst))}
+    nm
 }
 lf_helper=(hk:HK t0:LPWord p:LPWord):>int64=>$unsafe {
     # (a secret's helpers are its value's: secrets.jo)

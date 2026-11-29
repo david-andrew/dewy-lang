@@ -5,6 +5,7 @@ from p"@lib/core/rt.jo" import (__olen __write_fd __out_flush)
 from p"@lib/core/os.jo" import (__zstr env eprint exit time)
 from p"ast.jo" import (NF_EXTERN has_flag kids nkids nodes)
 from p"check.jo" import (FK_LAMBDA FK_PARTIAL fns globals modules prelude syms target_arm64 target_macos target_wasm target_windows watch_build)
+from p"checks_thin.dewy" import (fn_inst_sym)
 from p"driver_pipeline.dewy" import (emit_now emit_queue emit_queue_rel queue_emit)
 from p"elf_format.dewy" import (elf_syms)
 from p"fused.jo" import (FzRec fz_trace_fd fused_on fz_by_helper fz_by_inst fz_d0 fz_j fz_kdt fz_kro fz_layout fz_lf0 fz_mdt fz_mlf fz_mrc fz_mro fz_pinit fz_qrec fz_r0 fz_raws fz_rd fz_ready fz_recs fz_ro fz_texts fzw_f0 fzw_g0 fzw_have fzw_recs fzw_t0)
@@ -219,10 +220,10 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
             }
             eprint("fused: records {fz_recs.length}: not owned {nn}, tainted {nt}, no code {nc}, invalid {na}")
             loop x in fz_recs {
-                if x.owned and x.lkind =? LK_INST and x.kind not=? 0 and not fz_small(x.ka) {eprint("  leaf not small: {fns.ptr[x.ka].sym} kind {x.kind} kids {nkids(FusedWord(fns.ptr[x.ka].body))} locals {fns.ptr[x.ka].locals.length} body {nodes.ptr[FusedWord(fns.ptr[x.ka].body)].kind}")}
+                if x.owned and x.lkind =? LK_INST and x.kind not=? 0 and not fz_small(x.ka) {eprint("  leaf not small: {fn_inst_sym(x.ka)} kind {x.kind} kids {nkids(FusedWord(fns.ptr[x.ka].body))} locals {fns.ptr[x.ka].locals.length} body {nodes.ptr[FusedWord(fns.ptr[x.ka].body)].kind}")}
             }
             loop x in fz_recs {
-                if x.owned and x.taint and x.lkind =? LK_INST {eprint("  tainted {fns.ptr[x.ka].sym}")}
+                if x.owned and x.taint and x.lkind =? LK_INST {eprint("  tainted {fn_inst_sym(x.ka)}")}
                 if x.owned and not x.taint and x.chunk >=? 0 and not x.valid {
                     let bad:array<int64>=[]
                     loop f in x.assumed {
@@ -236,7 +237,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
                         let ext=d not=? 0 and has_flag(d NF_EXTERN)
                         let kind:FusedWord=-1
                         if o >=? 0 {kind=fz_recs[o].kind}
-                        why="{why} {fns.ptr[f].sym}(owner {o} kind {kind} ext {ext} cand {fz_cand(f fz_pinit)})"
+                        why="{why} {fn_inst_sym(f)}(owner {o} kind {kind} ext {ext} cand {fz_cand(f fz_pinit)})"
                     }
                     eprint("  invalid w{x.w} lf{x.lf} k{x.lkind}:{x.ka}: assumed {x.assumed.length} uses {x.uses.length} bad:{why}")
                 }
@@ -654,7 +655,11 @@ fz_place=(x:FzRec lf:FusedWord):>void=>$unsafe {
         nchk_rows.push(v)
         nchk_rows.push(off)
     }
-    if pr(@fz_rd[w]) not=? 0 {elf_syms.push([sym_name(lfuncs.ptr[lf].name) base nc])}
+    if pr(@fz_rd[w]) not=? 0 {
+        let lfp=lfuncs.ptr + lf
+        let esym=if lfp[0].kind =? LK_INST and (lfp[0].name as array<uint8>).length =? 0 {fns.ptr[lfp[0].inst].sym} else {sym_name(lfp[0].name)}
+        elf_syms.push([esym base nc])
+    }
     loop c in calls {call_fix.push([c[0] fz_map_lf(x.w c[1])])}
     loop d in datas {
         let off=d[2]

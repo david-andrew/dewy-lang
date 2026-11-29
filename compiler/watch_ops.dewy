@@ -18,7 +18,7 @@ from p"lower.jo" import (BOX_HDR HK LFunc LK_HELPER LK_INST VC_AGG ctl data_size
 from p"lower_closures.dewy" import (env_layout)
 from p"lower_functions.dewy" import (begin_fn lower_function)
 from p"lower_helpers.dewy" import (field_list helper_params)
-from p"lower_primitives.dewy" import (e_gaddr lf_of_inst rt)
+from p"lower_primitives.dewy" import (e_gaddr lf_full_name lf_of_inst rt)
 from p"lower_scalars.dewy" import (push_i64)
 from p"lower_storage.dewy" import (blk br_to brif_to copy_at endc field_store_type hdr_load iff is_shared load_val lop mem_mode store_type store_val vc vt_of)
 from p"macho_format.dewy" import (MACHO_WATCH_AT MACHO_WATCH_CODE MACHO_WATCH_SIZE)
@@ -109,9 +109,11 @@ wk_mod=(m:WatchWord):>string=>{
 wk_inst=(f:WatchWord):>string=>$unsafe {
     let s=fns.ptr[f].sym
     let base=s
-    if starts_with(base "f_") {base=base.byte_slice(2 (base as array<uint8>).length)}
-    let u=byte_rfind(base "_")
-    if u >? 0 {base=base.byte_slice(0 u)}
+    if fns.ptr[f].sym_id <=? int32(0) {
+        if starts_with(base "f_") {base=base.byte_slice(2 (base as array<uint8>).length)}
+        let u=byte_rfind(base "_")
+        if u >? 0 {base=base.byte_slice(0 u)}
+    }
     let t=""
     if fns.ptr[f].fntype not=? 0 {t=wk_sig(WatchWord(fns.ptr[f].fntype) 0)}
     let ta=""
@@ -177,7 +179,7 @@ wk_fn_keys=():>array<string>=>$unsafe {
             continue
         }
         let k=""
-        if w_mig_lfs.get(i) not=? none {k="watch-mig|{lfuncs.ptr[i].name}"} else if lfuncs.ptr[i].kind =? LK_HELPER {
+        if w_mig_lfs.get(i) not=? none {k="watch-mig|{lf_full_name(i)}"} else if lfuncs.ptr[i].kind =? LK_HELPER {
             k="h|{lfuncs.ptr[i].hkind}|{wk_sig(lfuncs.ptr[i].htype 0)}"
             if lfuncs.ptr[i].inst >=? 0 and lfuncs.ptr[i].inst <? fns.length and (lfuncs.ptr[i].hkind =? HK.thunk or lfuncs.ptr[i].hkind =? HK.partial or lfuncs.ptr[i].hkind =? HK.envdrop or lfuncs.ptr[i].hkind =? HK.envcopy) {k="{k}|{wk_inst(lfuncs.ptr[i].inst)}"}
         }

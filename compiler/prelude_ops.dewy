@@ -235,21 +235,24 @@ pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
         pn_posts.reserve(1024)
     }
     let h=PreludeWord(hash_bytes(p n))
+    let tag:PreludeWord=(h >> 16) & 0x1FFF
     let mask=PreludeWord(pn_slots.length) - 1
     let i=h & mask
     let slots=pn_slots.ptr
     let entries=pn_entries.ptr
     loop true {
-        let e=PreludeWord(slots[i])
-        if e =? 0 {break}
-        e -= 1
-        if entries[e].hash =? h and entries[e].len =? n and __mem_eq(entries[e].at p n) {return e}
+        let s0=PreludeWord(slots[i])
+        if s0 =? 0 {break}
+        if (s0 >> 18) =? tag {
+            let e=(s0 & 0x3FFFF) - 1
+            if entries[e].hash =? h and entries[e].len =? n and __mem_eq(entries[e].at p n) {return e}
+        }
         i=(i + 1) & mask
     }
     let e=PreludeWord(pn_entries.length)
     pn_entries.push(PnEntry(h p n -1 -1 false))
     pn_pending += 1
-    slots[i]=PreludeI32(e + 1)
+    slots[i]=PreludeI32((tag << 18) | (e + 1))
     if PreludeWord(pn_entries.length) * 2 >? PreludeWord(pn_slots.length) {
         # (grown: every entry placed again)
         pn_slots=fill(int32(0) pn_slots.length * 2)
@@ -257,9 +260,10 @@ pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
         slots=pn_slots.ptr
         entries=pn_entries.ptr
         loop k in [0..PreludeWord(pn_entries.length)) {
-            let j=PreludeWord(entries[k].hash) & mask
+            let kh=PreludeWord(entries[k].hash)
+            let j=kh & mask
             loop slots[j] not=? 0 {j=(j + 1) & mask}
-            slots[j]=PreludeI32(k + 1)
+            slots[j]=PreludeI32((((kh >> 16) & 0x1FFF) << 18) | (k + 1))
         }
     }
     e
@@ -287,21 +291,31 @@ pn_find=(name:PreludeWord):>int64=>$unsafe {
     let slen=PreludeWord(pn_slots.length)
     if slen =? 0 {return -1}
     let h=PreludeWord(name_hash.ptr[name])
-    let tp=names.ptr as ptr<ptr<uint8>>
-    let hdr=tp[name]
-    let n:PreludeWord=if hdr =? (uint64(0) as ptr<uint8>) {0} else {PreludeWord((hdr as ptr<int64>)[1])}
-    let sp=if n =? 0 {hdr} else {hdr + 24}
     let mask=slen - 1
     let i=h & mask
     let slots=pn_slots.ptr
+    let s0=PreludeWord(slots[i])
+    if s0 =? 0 {return -1}
+    let tag:PreludeWord=(h >> 16) & 0x1FFF
     let entries=pn_entries.ptr
+    let sp:ptr<uint8>=uint64(0) as ptr<uint8>
+    let n:PreludeWord=-1
     loop true {
-        let e=PreludeWord(slots[i])
-        if e =? 0 {return -1}
-        e -= 1
-        let ep=entries + e
-        if ep[0].hash =? h and ep[0].len =? n and (n =? 0 or __mem_eq(ep[0].at sp n)) {return e}
+        if (s0 >> 18) =? tag {
+            let e=(s0 & 0x3FFFF) - 1
+            let ep=entries + e
+            if ep[0].hash =? h {
+                if n <? 0 {
+                    let hdr=(names.ptr as ptr<ptr<uint8>>)[name]
+                    n=if hdr =? (uint64(0) as ptr<uint8>) {0} else {PreludeWord((hdr as ptr<int64>)[1])}
+                    sp=if n =? 0 {hdr} else {hdr + 24}
+                }
+                if ep[0].len =? n and (n =? 0 or __mem_eq(ep[0].at sp n)) {return e}
+            }
+        }
         i=(i + 1) & mask
+        s0=PreludeWord(slots[i])
+        if s0 =? 0 {return -1}
     }
     -1
 }
@@ -615,17 +629,20 @@ prelude_source=(name:PreludeWord):>string=>$unsafe {
         let nm=names[name]
         let n=PreludeWord((nm as array<uint8>).length)
         let h=PreludeWord(name_hash.ptr[name])
+        let tag:PreludeWord=(h >> 16) & 0x1FFF
         let mask=PreludeWord(pn_slots.length) - 1
         let i=h & mask
         loop true {
-            let e=PreludeWord(pn_slots[i])
-            if e =? 0 {break}
-            e -= 1
-            if pn_entries[e].hash =? h and pn_entries[e].len =? n and __mem_eq(pn_entries[e].at data(nm) n) {
-                let post=PreludeWord(pn_entries[e].post)
-                if post <? 0 {break}
-                let mi=pu_mod[PreludeWord(pn_posts[post].unit)]
-                return prelude_shown_path(files[PreludeWord(modules[mi].file)].path)
+            let s0=PreludeWord(pn_slots[i])
+            if s0 =? 0 {break}
+            if (s0 >> 18) =? tag {
+                let e=(s0 & 0x3FFFF) - 1
+                if pn_entries[e].hash =? h and pn_entries[e].len =? n and __mem_eq(pn_entries[e].at data(nm) n) {
+                    let post=PreludeWord(pn_entries[e].post)
+                    if post <? 0 {break}
+                    let mi=pu_mod[PreludeWord(pn_posts[post].unit)]
+                    return prelude_shown_path(files[PreludeWord(modules[mi].file)].path)
+                }
             }
             i=(i + 1) & mask
         }

@@ -107,16 +107,26 @@ native_debug_function=(input:ptr<IrFn> code_end:NWord start:NWord body:NWord dwr
     dbg_raw[count_at] = nv
 }
 sym_name=(n:string):>string=>$unsafe {
-    if not n.startswith("f_") {return n}
-    let s=__str_slice(n 2  (n as array<uint8>).length)
-    let u=nd_rfind(s  95)
-    if u >? 0 {
-        loop c in (__str_slice(s u + 1  (s as array<uint8>).length) as array<uint8>) {
-            if c <? 48 or c >? 57 {return s}
-        }
-        return __str_slice(s 0  u)
+    let nb=n as array<uint8>
+    let nlen=NWord(nb.length)
+    if nlen <? 2 or nb.ptr[0] not=? uint8(102) or nb.ptr[1] not=? uint8(95) {return n}
+    let p=nb.ptr
+    let u=nlen - 1
+    loop u >=? 2 {
+        if p[u] =? uint8(95) {break}
+        u -= 1
     }
-    s
+    if u >? 2 {
+        let i=u + 1
+        let digits=true
+        loop i <? nlen {
+            let c=p[i]
+            if c <? uint8(48) or c >? uint8(57) {digits=false; break}
+            i += 1
+        }
+        if digits {return __str_slice(n 2 u)}
+    }
+    __str_slice(n 2 nlen)
 }
 x64_frame_table=():>array<uint8>=>$unsafe {
     let out=fill(uint8((0) & 0xff)  8 + 4 * rsp_rows.length)

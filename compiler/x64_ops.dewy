@@ -6,7 +6,7 @@ from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vr
 from p"check.jo" import (fns locals prelude syms target_wasm target_windows watch_build)
 from p"checker_state.dewy" import (SK)
 from p"util.jo" import (intern)
-from p"lower_primitives.dewy" import (global_addr_off rt)
+from p"lower_primitives.dewy" import (global_addr_off lf_full_name rt)
 from p"fused.jo" import (fz_layout)
 from p"ir_builders.dewy" import (vtype)
 from p"lower_storage.dewy" import (lower_free_target lower_rc_dec_target st_rc_only vc)
@@ -21,7 +21,7 @@ from p"native_debug.dewy" import (LF_ALIAS LF_CAPTURE)
 from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off unwind_fns)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
-from p"x64_allocate.dewy" import (VI callee_off ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
+from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
 from p"x64_module.dewy" import (nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 
 X64OpsWord:type=int64<overflow='wrap'>
@@ -46,7 +46,7 @@ x64_cabi_adapter=(lf:X64OpsWord ptypes:array<int64>):>int64=>$unsafe {
     loop t in ptypes {
         if t =? VI {nin += 1}
     }
-    if nin >? 6 or ptypes.length - nin >? 8 {fatal(0 "a @cabi function called from C on Windows takes at most 6 integer and 8 float parameters ({lfuncs.ptr[lf].name} takes {ptypes.length})")}
+    if nin >? 6 or ptypes.length - nin >? 8 {fatal(0 "a @cabi function called from C on Windows takes at most 6 integer and 8 float parameters ({lf_full_name(lf)} takes {ptypes.length})")}
     x64_emit_adapter(lf ptypes)
 }
 x64_entry=(inits:array<int64> main_lf:X64OpsWord):>int64=>{
@@ -98,8 +98,8 @@ lf_is_cabi=(lf:X64OpsWord):>bool=>$unsafe {
 x64_resolve=(text_addr:X64OpsWord ro_addr:X64OpsWord data_addr:X64OpsWord):>void=>$unsafe {
     let [error lf]=x64_patch_module(text_addr ro_addr data_addr @fn_addr)
     if error =? 1 {ice("stubs not emitted")}
-    if error =? 2 {ice("no adapter for {lfuncs.ptr[lf].name}")}
-    if error =? 3 {ice("unresolved function {lfuncs.ptr[lf].name}")}
+    if error =? 2 {ice("no adapter for {lf_full_name(lf)}")}
+    if error =? 3 {ice("unresolved function {lf_full_name(lf)}")}
 }
 # x64.jo's function, C ABI flags and positions, bound once: the emitters take their addresses
 let xf_ir:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
@@ -143,7 +143,8 @@ x64_function=():>void=>$unsafe {
         ra_peak_gpr=0
         ra_peak_xmm=0
     }
-    let priority=opt_release and ra_prio and not dbg_on and ((ra_only as array<uint8>).length =? 0 or ir.name =? ra_only)
+    if (ra_dump as array<uint8>).length >? 0 and (ir.name as array<uint8>).length =? 0 {ir.name=lf_full_name(ir.fn_index)}
+    let priority=opt_release and ra_prio and not dbg_on and ((ra_only as array<uint8>).length =? 0 or lf_full_name(ir.fn_index) =? ra_only)
     if dbg_on {backend_debug_bindings()}
     backend_analyze(@ir @ir_operand_layout dbg_on target_wasm ra_stat ra_on or priority priority)
     nchk_fn=panic_bounds_lf
@@ -191,7 +192,8 @@ x64_function=():>void=>$unsafe {
     }
     if rsp_frame {rsp_row(-1)}
     rsp_frame=false
-    elf_syms.push([sym_name(ir.name) fn_start X64OpsWord(code.length) - fn_start])
+    let esym=if (ir.name as array<uint8>).length =? 0 and lfuncs.ptr[ir.fn_index].kind =? LK_INST {fns.ptr[lfuncs.ptr[ir.fn_index].inst].sym} else {sym_name(ir.name)}
+    elf_syms.push([esym fn_start X64OpsWord(code.length) - fn_start])
     fn_len[ir.fn_index]=X64OpsWord(code.length) - fn_start
     if target_windows {
         if uw_fo >? 0 {unwind_fns.push([fn_start code.length UW_SAVES uw_at])} else {unwind_fns.push([fn_start code.length UW_FRAME frame_size])}
@@ -208,7 +210,7 @@ x64_function=():>void=>$unsafe {
             loop v in [X64OpsWord(0)..X64OpsWord(ir.vtypes.length)) {
                 if vloc[v] =? LOC_SPILL {sp += v_live[v].weight}
             }
-            eprint("  {ir.name}: spill {sp}, save {ra_save_cost + ra_save_x - ra_fn_base}; pressure {ra_peak_gpr} gpr {ra_peak_xmm} xmm, loop visits {ra_loop_visits}, expire visits {ra_expire_visits}, spill visits {ra_spill_visits}\n")
+            eprint("  {lf_full_name(ir.fn_index)}: spill {sp}, save {ra_save_cost + ra_save_x - ra_fn_base}; pressure {ra_peak_gpr} gpr {ra_peak_xmm} xmm, loop visits {ra_loop_visits}, expire visits {ra_expire_visits}, spill visits {ra_spill_visits}\n")
             ra_fn_base=ra_save_cost + ra_save_x
         }
         loop v in [X64OpsWord(0)..X64OpsWord(ir.vtypes.length)) {

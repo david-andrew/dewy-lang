@@ -143,6 +143,19 @@ const RD_CHAIN:array<uint8 length=128>=[
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
 ]
+# Expression-loop fast dispatch indexed by DewyToken ordinal (0..127):
+# 1=unconditional stop, 2=dot, 3=lparen, 4=lbrack, 5=plus/minus,
+# 6=plain non-chained op binop, 7=plain chained cmp (not gt), 8=kw_or/xor/and, 9=none, 0=general.
+const RD_EXPR_MODE:array<uint8 length=128>=[
+      9   3   1   4   1   0   1   0   1   0   2   0   1   0   5   5 \
+      6   0   0   1   0   6   0   0   1   1   7   7   7   7   7   7 \
+      7   0   0   0   0   0   0   0   7   0   7   0   0   0   0   0 \
+      0   0   0   6   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   8   8   8   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+]
 const RD_HEX:array<int8 length=256>=[
     -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
     -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
@@ -4553,8 +4566,6 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
     let chain:int64=(-1)
     loop true {
         let tok_p=toks_p + reader_ctx.at
-        let tok_sym:DewyToken=tok_p[0].symbol
-        let op:DewyToken=tok_sym
         let op_ord:int64=int64((tok_p as ptr<uint32>)[7])
         if ((chain >=? 0) and (not rd_dc_chain_goes_on(@reader_ctx tok_p[0] minimum))) {
             left = rd_dc_chain_build(@reader_ctx @reader_nodes chain pos)
@@ -4564,7 +4575,153 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             }
         }
         let tok_space:bool=tok_p[0].space
-        if (tok_space and int64(RD_CONT[op_ord]) <=? minimum) or op_ord =? 2 or op_ord =? 4 or op_ord =? 6 or op_ord =? 12 {break}
+        match RD_EXPR_MODE[op_ord] {
+            <1> => {
+                if chain <? 0 {
+                    reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
+                    return left
+                }
+                break
+            }
+            <9> => {
+                if tok_space {
+                    if chain <? 0 {
+                        reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
+                        return left
+                    }
+                    break
+                }
+            }
+            <2> => {
+                if tok_p[0].newline or minimum >? 170 {break}
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                let member_p=toks_p + reader_ctx.at
+                if (((member_p[0].symbol =? 'lparen') and (not member_p[0].space)) or (member_p[0].kind =? 'metatag')) {
+                    left = rd_dc_dot_form(@reader_ctx @reader_nodes left (left =? last_call) pos)
+                    if (left =? 0) {return 0}
+                    if (reader_nodes.ptr[left].kind =? 'call') {juxt_head = false}
+                    continue
+                }
+                if (member_p[0].kind not=? 'identifier') {
+                    return rd_dc_member_mistake(@reader_ctx member_p[0])
+                }
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                if ((((reader_ctx.reader.dc_targets_made >? 0) and (left =? (int64<overflow='wrap'>(reader_nodes.length) - 1))) and (rd_dc_target_of(@reader_ctx @reader_nodes left) =? 0)) and rd_dc_target_member(@reader_ctx @reader_nodes left member_p[0])) {
+                    continue
+                }
+                let n:int64=rd_mk_field(@reader_nodes pos left member_p[0].name)
+                if (left =? last_call) {rd_add_flag(@reader_nodes n NF_JUXT);}
+                if int64(member_p[0].name) =? reader_ctx.reader.dn_len_id {
+                    reader_ctx.stores.host[0].dewy_note_member(n);
+                }
+                left = n
+                continue
+            }
+            <3> => {
+                if tok_space or tok_p[0].newline {break}
+                let pk:DewyKind=(tok_p - 1)[0].kind
+                if left =? group or pk =? 'source_integer' or pk =? 'source_real' or pk =? 'integer' {
+                    let jr=rd_dc_expr_juxt_slow(@reader_ctx @reader_nodes left group @last_call open_start pos minimum)
+                    if jr =? 0 {return 0}
+                    if jr =? -2 {break}
+                    if jr >? 0 {
+                        left = jr
+                        juxt_head = false
+                        continue
+                    }
+                }
+                if minimum >? 170 {break}
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                let n:int64=rd_mk_call(@reader_nodes pos left)
+                if juxt_head {rd_add_flag(@reader_nodes n NF_JUXT);}
+                if (reader_nodes.ptr[left].kind =? 'field') {
+                    rd_add_flag(@reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[left].a) NF_MUT);
+                }
+                if (((toks_p[reader_ctx.at].symbol =? 'langle') and (reader_nodes.ptr[left].kind =? 'ident')) and rd_dc_named_members(@reader_ctx @reader_nodes left)) {
+                    if (not rd_dc_members_type(@reader_ctx @reader_nodes n)) {return 0}
+                    left = n
+                    last_call = n
+                    juxt_head = false
+                    continue
+                }
+                if (not rd_dc_arguments(@reader_ctx @reader_nodes n 'rparen')) {return 0}
+                if (int64<overflow='wrap'>(reader_nodes.ptr[n].nlist) =? 0) {
+                    let after_p=toks_p + reader_ctx.at
+                    let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
+                    if not joined {rd_set_aux2(@reader_nodes n int32<overflow='wrap'>(AUX2_EMPTY_PARENS))}
+                }
+                left = n
+                last_call = n
+                juxt_head = false
+                continue
+            }
+            <4> => {
+                if tok_space or tok_p[0].newline or minimum >? 170 {break}
+                left = rd_dc_expr_lbrack(@reader_ctx @reader_nodes left last_call pos)
+                if (left =? 0) {return 0}
+                juxt_head = false
+                continue
+            }
+            <5> => {
+                if minimum >? 120 {break}
+                if tok_space and (not toks_p[int64<overflow='wrap'>(reader_ctx.at) + 1].space) {break}
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                let right:int64=rd_dc_expr(@reader_ctx @reader_nodes 121)
+                if right =? 0 {return 0}
+                left = rd_mk_bin(@reader_nodes 'binary' pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
+                compared = false
+                juxt_head = false
+                continue
+            }
+            <6> => {
+                let power:int64=int64(RD_POWER[op_ord])
+                if power <? minimum {break}
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                let right:int64=rd_dc_expr(@reader_ctx @reader_nodes power + 1)
+                if right =? 0 {return 0}
+                left = rd_mk_bin(@reader_nodes 'binary' pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
+                compared = false
+                juxt_head = false
+                continue
+            }
+            <7> => {
+                if minimum >? 80 {break}
+                let scalar_ord:int64=int64(RD_UNINVERT[op_ord])
+                let tok_sym:DewyToken=tok_p[0].symbol
+                if compared {
+                    if rd_dc_expr_chain_step(@reader_ctx @reader_nodes tok_sym op_ord tok_sym scalar_ord left 80 pos first_at compared_op compared_at @chain) =? 0 {return 0}
+                    continue
+                }
+                reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                compared_op = tok_sym
+                compared_at = reader_ctx.at
+                let right:int64=rd_dc_expr(@reader_ctx @reader_nodes 81)
+                if right =? 0 {return 0}
+                let bn:int64=rd_mk_bin(@reader_nodes 'binary' pos int32<overflow='wrap'>(RD_BINOP[scalar_ord]) left right)
+                if scalar_ord not=? op_ord {bn = rd_mk_not(@reader_nodes pos bn)}
+                left = bn
+                compared = true
+                juxt_head = false
+                continue
+            }
+            <8> => {
+                if tok_space {
+                    let power:int64=int64(RD_POWER[op_ord])
+                    if power <? minimum {break}
+                    reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+                    let right:int64=rd_dc_expr(@reader_ctx @reader_nodes power + 1)
+                    if right =? 0 {return 0}
+                    left = rd_mk_bin(@reader_nodes (if op_ord =? 78 {'and_'} else if op_ord =? 76 {'or_'} else {'binary'}) pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
+                    compared = false
+                    juxt_head = false
+                    continue
+                }
+            }
+            _ => {}
+        }
+        let tok_sym:DewyToken=tok_p[0].symbol
+        let op:DewyToken=tok_sym
+        if tok_space and int64(RD_CONT[op_ord]) <=? minimum {break}
         let tok_kind:DewyKind=tok_p[0].kind
         if (tok_kind =? 'eof') {
             break
@@ -4576,7 +4733,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         if ((reader_ctx.reader.dn_angles >? 0) and ((((op =? 'shr') or (op =? 'shr_assign')) or (op =? 'angle_assign')) or ((op =? 'gt') and (not tok_space)))) {
             break
         }
-        if ((not tok_space) and (((((tok_kind =? 'identifier') or (op =? 'lparen')) or (tok_kind =? 'source_integer')) or (tok_kind =? 'source_real')) or (tok_kind =? 'integer'))) {
+        if ((not tok_space) and ((((tok_kind =? 'identifier') or (tok_kind =? 'source_integer')) or (tok_kind =? 'source_real')) or (tok_kind =? 'integer'))) {
             let jr=rd_dc_expr_juxt_slow(@reader_ctx @reader_nodes left group @last_call open_start pos minimum)
             if jr =? 0 {return 0}
             if jr =? -2 {break}
@@ -4585,69 +4742,6 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                 juxt_head = false
                 continue
             }
-        }
-        if ((op =? 'dot') and (minimum <=? 170)) {
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-            let member_p=toks_p + reader_ctx.at
-            if (((member_p[0].symbol =? 'lparen') and (not member_p[0].space)) or (member_p[0].kind =? 'metatag')) {
-                left = rd_dc_dot_form(@reader_ctx @reader_nodes left (left =? last_call) pos)
-                if (left =? 0) {
-                    return 0
-                }
-                if (reader_nodes.ptr[left].kind =? 'call') {
-                    juxt_head = false
-                }
-                continue
-            }
-            if (member_p[0].kind not=? 'identifier') {
-                return rd_dc_member_mistake(@reader_ctx member_p[0])
-            }
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-            if ((((reader_ctx.reader.dc_targets_made >? 0) and (left =? (int64<overflow='wrap'>(reader_nodes.length) - 1))) and (rd_dc_target_of(@reader_ctx @reader_nodes left) =? 0)) and rd_dc_target_member(@reader_ctx @reader_nodes left member_p[0])) {
-                continue
-            }
-            let n:int64=rd_mk_field(@reader_nodes pos left member_p[0].name)
-            if (left =? last_call) {
-                rd_add_flag(@reader_nodes n NF_JUXT);
-            }
-            if int64(member_p[0].name) =? reader_ctx.reader.dn_len_id {
-                reader_ctx.stores.host[0].dewy_note_member(n);
-            }
-            left = n
-            continue
-        }
-        if (((not tok_space) and (op =? 'lparen')) and (minimum <=? 170)) {
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-            let n:int64=rd_mk_call(@reader_nodes pos left)
-            if juxt_head {
-                rd_add_flag(@reader_nodes n NF_JUXT);
-            }
-            if (reader_nodes.ptr[left].kind =? 'field') {
-                rd_add_flag(@reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[left].a) NF_MUT);
-            }
-            if (((toks_p[reader_ctx.at].symbol =? 'langle') and (reader_nodes.ptr[left].kind =? 'ident')) and rd_dc_named_members(@reader_ctx @reader_nodes left)) {
-                if (not rd_dc_members_type(@reader_ctx @reader_nodes n)) {
-                    return 0
-                }
-                left = n
-                last_call = n
-                juxt_head = false
-                continue
-            }
-            if (not rd_dc_arguments(@reader_ctx @reader_nodes n 'rparen')) {
-                return 0
-            }
-            if (int64<overflow='wrap'>(reader_nodes.ptr[n].nlist) =? 0) {
-                let after_p=toks_p + reader_ctx.at
-                let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
-                if not joined {
-                    rd_set_aux2(@reader_nodes n int32<overflow='wrap'>(AUX2_EMPTY_PARENS))
-                }
-            }
-            left = n
-            last_call = n
-            juxt_head = false
-            continue
         }
         if (not tok_space) and op =? 'lbrace' and minimum <=? 170 and left not=? group and (reader_nodes.ptr[left].kind =? 'ident' or reader_nodes.ptr[left].kind =? 'field') {
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
@@ -4660,12 +4754,6 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             }
             left = n
             last_call = n
-            juxt_head = false
-            continue
-        }
-        if (((not tok_space) and (op =? 'lbrack')) and (minimum <=? 170)) {
-            left = rd_dc_expr_lbrack(@reader_ctx @reader_nodes left last_call pos)
-            if (left =? 0) {return 0}
             juxt_head = false
             continue
         }
