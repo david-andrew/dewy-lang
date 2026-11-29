@@ -25,9 +25,12 @@ struct Pool[T]:
 
 # add x: its handle
 add[T] = (p: mut Pool[T], x: T) -> Handle:
-    slot = 0
+    slot = p.__where.len()
     if p.__free.len() > 0: slot = p.__free.pop()
-    else:
+    # (a slot off the free list is taken only while it is free: an O(1) test that
+    # never fails while the list is right, and shows the new handle's slot is no
+    # member's, so `add` keeps every handle given before and gives a fresh one)
+    if slot < 0 or slot >= p.__where.len() or p.__where[slot] >= 0:
         slot = p.__where.len()
         p.__where.push(-1)
         p.__gen.push(0)
@@ -38,8 +41,9 @@ add[T] = (p: mut Pool[T], x: T) -> Handle:
     p.handles.push(h)
     h
 
-# whether h's thing is still there
-has[T] = (p: Pool[T], h: Handle) -> bool: h.slot >= 0 and h.slot < p.__where.len() and p.__gen[h.slot] == h.gen and p.__where[h.slot] >= 0
+# whether h's thing is still there (both tables' lengths are tested: `add` grows them
+# together, which the compiler does not know)
+has[T] = (p: Pool[T], h: Handle) -> bool: h.slot >= 0 and h.slot < p.__where.len() and h.slot < p.__gen.len() and p.__gen[h.slot] == h.gen and p.__where[h.slot] >= 0
 
 # the index of h's thing in items now (-1 when it is gone)
 index_of[T] = (p: Pool[T], h: Handle) -> int: if has(p, h): p.__where[h.slot] else: -1

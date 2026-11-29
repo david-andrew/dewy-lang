@@ -99,7 +99,6 @@ let mem_busy:dict<string bool>=dict<string bool>()
 let mem_fresh:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_delegated:dict<int64 MemPath>=dict<int64 MemPath>()
 let mem_holders:dict<int64 bool>=dict<int64 bool>()
-let mem_pool_words:array<int64>=[]
 # (record values before a call, for its field contracts: mem_field_before)
 let mem_field_saved:dict<int64 int64>=dict<int64 int64>()
 
@@ -258,8 +257,7 @@ mem_call=(n:MemWord):>bool=>$unsafe {
 
 # Whether a membership `contains` is a function of its two values alone: it
 # writes nothing, does no I/O and reads no global (its settled effect row).
-# A delegating one is as pure as its delegate; the bundled Pool's is reviewed
-# (docs/design/assumptions.md). O(events), once per function.
+# A delegating one is as pure as its delegate. O(events), once per function.
 mem_pure=(f:MemWord):>bool=>$unsafe {
     let known=mem_purity.get(f)
     if known not=? none {return known}
@@ -464,6 +462,10 @@ mem_find=(ct:MemWord ht:MemWord):>MemWord=>$unsafe {
             }
             found=f
         }
+    }
+    if found =? 0 and fact_pool_type(ct) {
+        found=mem_pool_has(ct)
+        if found not=? 0 and mem_type_key(fns.ptr[found].ptypes[1]) not=? hk {found=0}
     }
     mem_by_types[[ck hk]]=found
     found
@@ -701,18 +703,6 @@ mem_key=(f:MemWord e:MemWord):>MemPath=>$unsafe {
 # The effect of call e (of g, in f's body) whose argument j is f's parameter
 # i at `written`, on the container at `path` of it.
 mem_call_effect=(f:MemWord e:MemWord g:MemWord j:MemWord written:array<int64> path:array<int64> ct:MemWord depth:MemWord):>MemEffect=>$unsafe {
-    # (the bundled Pool's own add, `[]=` and remove: its reviewed model, docs/design/assumptions.md)
-    if mem_pool_fn(g) and j =? 0 {
-        if written not=? path {return MemEffect[]}
-        let w=mem_words()
-        let name=MemWord(nodes.ptr[MemWord(fns.ptr[g].decl)].name)
-        if name =? w[0] or name =? w[1] {return MemEffect[MEM_KEEPS]}
-        if name =? w[2] and nkids(e) =? 2 {
-            let key=mem_key(f kid(e 1))
-            if key.param >=? 0 {return MemEffect[MEM_UNLESS key mem_unconditional(f e)]}
-        }
-        return MemEffect[]
-    }
     if not mem_starts(path written) {
         return if mem_public(written path ct) {MemEffect[MEM_KEEPS]} else {MemEffect[]}
     }
@@ -727,14 +717,6 @@ mem_call_effect=(f:MemWord e:MemWord g:MemWord j:MemWord written:array<int64> pa
     loop selector in inner.key.path {key.path.push(selector)}
     # (the key is gone after the call only where the call runs on every path: a statement of the body itself)
     MemEffect[MEM_UNLESS key inner.gone and mem_unconditional(f e)]
-}
-mem_words=():>array<int64>=>{
-    if mem_pool_words.length =? 0 {mem_pool_words=[intern("add") intern("[]=") intern("remove")]}
-    mem_pool_words
-}
-mem_pool_fn=(g:MemWord):>bool=>$unsafe {
-    let d=MemWord(fns.ptr[g].decl)
-    d not=? 0 and fns.ptr[g].ptypes.length >? 0 and fact_pool_type(fns.ptr[g].ptypes[0]) and pos_in_lib(nodes.ptr[d].pos)
 }
 # Whether call e is the body of f or one of its top-level statements (unwrapping
 # a return, an expression statement or a conversion). O(statements).
@@ -986,12 +968,6 @@ mem_summary=(f:MemWord i:MemWord path:array<int64> ct:MemWord depth:MemWord):>Me
     loop event in effect_summaries.ptr[f].events {
         let kind=event.atom.kind
         if kind =? 'opaque' or kind =? 'escape' {
-            # (one inside the bundled Pool's own functions is its reviewed model's to
-            # decide, docs/design/assumptions.md: the walk reads those calls)
-            if event.via_fn >? 0 and event.via_fn <? fns.length and mem_pool_fn(event.via_fn) {
-                reaches=true
-                continue
-            }
             # (an element write in the body itself, `w.things[b.h].hp -= 1`, or a record
             # built there, `Thing[hp []]`, which writes nothing but through its
             # arguments: the walk reads the target and the arguments)
@@ -1269,8 +1245,7 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     }
     if add =? 0 or nodes.ptr[add].aux not=? 0 or nodes.ptr[add].sym <=? 0 or nkids(add) <? 1 {return none_}
     let g=MemWord(nodes.ptr[add].sym)
-    let pool_add=mem_pool_fn(g) and MemWord(nodes.ptr[MemWord(fns.ptr[g].decl)].name) =? mem_words()[0]
-    if field <? 0 and not pool_add and not mem_fresh_derived(g) {
+    if field <? 0 and not mem_fresh_derived(g) {
         # (the result of a call whose own result is fresh, `add_box` ending in
         # `__add(@w ...)`: the same key, at that call's argument's path; a cycle
         # meets the none_ above)
@@ -1282,7 +1257,7 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
         mem_fresh[f]=out
         return out
     }
-    if not pool_add and not mem_fresh_derived(g) {return none_}
+    if not mem_fresh_derived(g) {return none_}
     let r=mem_root(f kid(add 0))
     if r.param <? 0 {return none_}
     # (the result's own path to its key, after the container's path)
@@ -1912,6 +1887,9 @@ let mem_pass:MemPass=MemPass[]
 
 # The `contains` taking a container of type t (the one with this container type), 0 for none.
 mem_contains_of=(t:MemWord):>MemWord=>$unsafe {
+    # (a Pool's own membership is its `has`, which its `contains` delegates to; a
+    # program's `contains` taking a Pool and a record of its own is another one)
+    if fact_pool_type(t) {return mem_pool_has(t)}
     mem_scan_named()
     let key=mem_type_key(t)
     let found:MemWord=0
@@ -2222,4 +2200,24 @@ mem_unfold=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>$unsafe {
         f=d.callee
     }
     0
+}
+
+
+# A call of the bundled Pool's `[]=`, add or remove (facts_pools): the pool's
+# members after it, by the call's derived summary. O(one summary, then members).
+mem_pool_transfer=(n:MemWord @s:FactState before:MemWord after:MemWord values:array<int64> result:MemWord):>void=>$unsafe {
+    let f=MemWord(nodes.ptr[n].sym)
+    if before =? 0 or after =? 0 or before =? after {return}
+    let effect=mem_summary(f 0 [] fact_type(fact_terms[before].type) 0)
+    if effect.kind not=? MEM_FORGETS {mem_keep_refuted(@s before after)}
+    if effect.kind =? MEM_KEEPS {
+        let rank=fact_pool_rank(s before) + 1
+        fact_pool_keep(@s before after)
+        if result not=? 0 and mem_pass_fresh.has(mem_fresh_key(f 0 [])) and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after result true fact_constant(@s rank n)))}
+    }
+    else if effect.kind =? MEM_UNLESS and effect.key.param <? values.length and effect.key.path.length =? 0 {
+        let key=values[effect.key.param]
+        fact_pool_keep(@s before after key)
+        if effect.gone and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after key true fact_constant(@s 0 n)))}
+    }
 }

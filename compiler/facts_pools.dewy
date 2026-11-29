@@ -23,6 +23,8 @@ from p"ownership_types.dewy" import (ownership_fact_type)
 from p"refinement_types.dewy" import (FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT prune struct_targ structs types)
 from p"type_ops.dewy" import (mk_array)
+from p"facts_membership.dewy" import (mem_pool_transfer)
+from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
 from p"util.jo" import (err_notes intern pos_in_lib)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_context wit_fail wit_help)
@@ -41,7 +43,8 @@ fact_pool_call=(n:PoolWord):>PoolWord=>$unsafe {
         if fact_pool_names[i] =? name {k=i + 1}
     }
     if k =? 0 or nkids(n) not=? (if k =? 4 {3} else {2}) or not pos_in_lib(nodes.ptr[d].pos) {return 0}
-    # (the bundled Pool's own function, by binding identity: docs/design/assumptions.md)
+    # (the bundled Pool's own function, by binding identity: its calls' requirement,
+    # `has`, and its derived membership summaries, facts_membership)
     if not pool_library_decl(d) {return 0}
     k
 }
@@ -131,8 +134,8 @@ fact_pool_check=(n:PoolWord @s:FactState pool:PoolWord handle:PoolWord):>void=>$
     wit_fail(nodes.ptr[n].pos "cannot prove the handle is in the pool")
 }
 # A loop's havoc of `pool[h] = x` or `pool.add(x)` (fact_changes): the pool
-# local's new value keeps its memberships, as the call's own transfer does.
-# O(members).
+# local's new value keeps its memberships where the call's derived summary
+# does (facts_membership mem_pool_transfer). O(one summary, then members).
 fact_pool_store_changes=(n:PoolWord @s:FactState):>void=>$unsafe {
     let e=kid(n 0)
     loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=PoolWord(nodes.ptr[e].a)}
@@ -140,7 +143,7 @@ fact_pool_store_changes=(n:PoolWord @s:FactState):>void=>$unsafe {
     let before=if i >=? 0 {s.bindings[i].value} else {0}
     fact_call_effects(n @s)
     i=if before not=? 0 {fact_binding(s fact_place(e))} else {-1}
-    if i >=? 0 {fact_pool_keep(@s before s.bindings[i].value)}
+    if i >=? 0 {mem_pool_transfer(n @s before s.bindings[i].value [] 0)}
 }
 # The local or global a pool call's receiver is (a field or element of it
 # included), or none.
@@ -211,7 +214,14 @@ fact_pool_capture=(n:PoolWord @s:FactState values:array<int64> kind:PoolWord):>P
         }
         else {fact_path_call_effects(n @s)}
     }
-    if kind =? 1 {return fact_new(@s fact_domain(T_BOOL) FactTerm('gt' fact_pool_member(@s before values[1]) fact_constant(@s 0)))}
+    if kind =? 1 {
+        let member=fact_new(@s fact_domain(T_BOOL) FactTerm('gt' fact_pool_member(@s before values[1]) fact_constant(@s 0)))
+        # (and its body, unfolded: a member's slot entries, as any membership's, facts_membership)
+        let predicate=fact_predicate_summary(PoolWord(nodes.ptr[n].sym))
+        let unfolded=if predicate not=? 0 {fact_predicate_apply(predicate [before values[1]] @s)} else {0}
+        if unfolded =? 0 {return member}
+        return fact_new(@s fact_domain(T_BOOL) FactTerm('kw_in' member unfolded))
+    }
     if kind =? 2 or kind =? 3 {
         let t=fact_type(ntype(kid(n 0)))
         if ownership_decls.length =? 0 or not ownership_fact_type(t) {
@@ -233,16 +243,7 @@ fact_pool_capture=(n:PoolWord @s:FactState values:array<int64> kind:PoolWord):>P
         fact_store_route(@s route after n)
     }
     let result=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
-    if kind =? 4 {fact_pool_keep(@s before after)}
-    else if kind =? 5 {
-        let rank=fact_pool_rank(s before) + 1
-        fact_pool_keep(@s before after)
-        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after result true fact_constant(@s rank n)))}
-    }
-    else {
-        fact_pool_keep(@s before after values[1])
-        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after values[1] true fact_constant(@s 0 n)))}
-    }
+    mem_pool_transfer(n @s before after values result)
     fact_pool_values(n @s before after values result kind)
     result
 }
