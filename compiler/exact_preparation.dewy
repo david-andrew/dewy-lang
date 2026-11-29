@@ -335,24 +335,39 @@ exact_prep_post_vardecl=(n:PrepareWord):>void=>$unsafe {
     }
 }
 
+let exact_fn_mutparam:array<int8>=[]
+let exact_fn_mutparam_fns:PrepareWord=0
+
 exact_prep_post_call=(n:PrepareWord):>void=>$unsafe {
-    if nodes[n].aux =? 0 and nodes[n].sym >? 0 {
-        let called=PrepareWord(nodes[n].sym)
+    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        let called=PrepareWord(nodes.ptr[n].sym)
         # (`m[k] = (m.get(k) ?? 0) + 1`: a counter stored through the entry setter)
-        if nodes[n].nlist =? 3 {exact_progress_assignments.push(n)}
-        let np=min(PrepareWord(nodes[n].nlist) fns.ptr[called].params.length)
+        if nodes.ptr[n].nlist =? 3 {exact_progress_assignments.push(n)}
+        let np=min(PrepareWord(nodes.ptr[n].nlist) fns.ptr[called].params.length)
         if np >? 0 {
-            let lbase=PrepareWord(nodes[n].list)
+            if fns.length <? exact_fn_mutparam_fns {
+                if exact_fn_mutparam.length >? 0 {mem_set(exact_fn_mutparam.ptr as ptr<uint8> 0 exact_fn_mutparam.length)}
+                exact_fn_mutparam_fns=0
+            }
+            if called <? exact_fn_mutparam.length and exact_fn_mutparam.ptr[called] =? int8(1) {return}
+            let lbase=PrepareWord(nodes.ptr[n].list)
             let pp=fns.ptr[called].params.ptr
             let locp=locals.ptr
+            let any_mut=false
             loop i in [0..np) {
                 if PrepareWord(locp[pp[i]].flags) & LF_MUTPARAM =? 0 {continue}
-                let root=fact_progress_root(PrepareWord(lists[lbase + i]))
-                if nodes[root].kind =? 'ident' and nodes[root].aux =? PREP_SK_LOCAL {
-                    let l=PrepareWord(nodes[root].sym)
+                any_mut=true
+                let root=fact_progress_root(PrepareWord(lists.ptr[lbase + i]))
+                if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
+                    let l=PrepareWord(nodes.ptr[root].sym)
                     if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(locals.length)}
                     exact_progress_opaque.ptr[l] = true
                 }
+            }
+            if not any_mut and np =? fns.ptr[called].params.length {
+                if called >=? exact_fn_mutparam.length {exact_fn_mutparam.resize(max(called + 64 fns.length + 64))}
+                if fns.length >? exact_fn_mutparam_fns {exact_fn_mutparam_fns=fns.length}
+                exact_fn_mutparam.ptr[called]=int8(1)
             }
         }
     }
@@ -461,9 +476,30 @@ exact_prep_pre=(n:PrepareWord owner:PrepareWord k:NK):>PrepareWord=>$unsafe {
 }
 
 exact_prep_post=(n:PrepareWord owner:PrepareWord k:NK eflags:PrepareWord):>bool=>$unsafe {
+    if k =? 'vardecl' {exact_prep_post_vardecl(n); return false}
+    if k =? 'assign' {exact_prep_post_assign(n); return false}
+    if k =? 'for_' {exact_prep_post_for(n owner); return false}
     let np=nodes.ptr
     let nd=np + n
-    if (k =? 'call' or k =? 'binary' or k =? 'unary') and nd[0].aux =? 0 {
+    if k =? 'exprstmt' {
+        let na=PrepareWord(nd[0].a)
+        if na <? exact_marks_len and (exact_marks_p[na] & 1) not=? 0 and nd[0].type not=? 0 and exact_type(PrepareWord(nd[0].type) nd[0].pos) {exact_mark(n)}
+        return false
+    }
+    if k =? 'call' {
+        if nd[0].aux =? 0 {
+            let nt=PrepareWord(nd[0].type)
+            if nt =? T_MATH_INT or (nt not=? 0 and types.ptr[nt].kind =? 'var' and prune(nt) =? T_MATH_INT) {
+                if exact_prepare_math(n) {
+                    exact_marks_p[n] &= 251
+                    return true
+                }
+            }
+        }
+        exact_prep_post_call(n)
+        return false
+    }
+    if (k =? 'binary' or k =? 'unary') and nd[0].aux =? 0 {
         let nt=PrepareWord(nd[0].type)
         if nt =? T_MATH_INT or (nt not=? 0 and types.ptr[nt].kind =? 'var' and prune(nt) =? T_MATH_INT) {
             if exact_prepare_math(n) {
@@ -502,10 +538,6 @@ exact_prep_post=(n:PrepareWord owner:PrepareWord k:NK eflags:PrepareWord):>bool=
                 expanded=tail <? eml2 and (em2[tail] & 1) not=? 0
             }
         }
-        else if k =? 'exprstmt' {
-            let na=PrepareWord(nd[0].a)
-            expanded=na <? eml2 and (em2[na] & 1) not=? 0
-        }
         else if k =? 'if_' or k =? 'iflet' {
             let nb=PrepareWord(nd[0].b)
             let nc=PrepareWord(nd[0].c)
@@ -537,11 +569,7 @@ exact_prep_post=(n:PrepareWord owner:PrepareWord k:NK eflags:PrepareWord):>bool=
             if nt =? T_MATH_INT or (nt not=? 0 and types.ptr[nt].kind =? 'var' and prune(nt) =? T_MATH_INT) {exact_prep_post_shl_rep(n owner)}
         }
     }
-    else if k =? 'for_' {exact_prep_post_for(n owner)}
-    else if k =? 'vardecl' {exact_prep_post_vardecl(n)}
-    else if k =? 'call' {exact_prep_post_call(n)}
     else if k =? 'intrinsic' {exact_prep_post_intrinsic(n)}
-    else if k =? 'assign' {exact_prep_post_assign(n)}
     false
 }
 

@@ -12,7 +12,7 @@ from p"ir.jo" import (M_HDR M_NULLF VI ir)
 from p"types.jo" import (align_up prune secrets_seen talign targ tsize types)
 from p"type_ops.dewy" import (secret_repr)
 from p"lower_storage.dewy" import (arr_len endc hdr_load iff is_shared load_val)
-from p"util.jo" import (files intern pos_file pos_in_lib)
+from p"util.jo" import (files intern names pos_file pos_in_lib)
 from p"intern.dewy" import (hash_bytes same_bytes)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (ice)
@@ -193,6 +193,9 @@ let str_tab_strs:array<string>=[]
 let str_tab_offs:array<int32>=[]
 let str_tab_ro_len:LPWord=0
 let str_off_mirror:bool=false
+let str_id_off:array<int32>=[]
+let str_id_gen:array<int32>=[]
+let str_id_epoch:int32=1
 str_tab_reset=():>void=>$unsafe {
     empty_str_off=-1
     str_tab_slots.clear()
@@ -201,6 +204,31 @@ str_tab_reset=():>void=>$unsafe {
     str_tab_offs.clear()
     str_tab_ro_len=0
     str_off_mirror=false
+    str_id_epoch=int32<overflow='wrap'>(int64(str_id_epoch) + 1)
+    if str_id_epoch =? 0 {
+        if str_id_gen.length >? 0 {mem_set(str_id_gen.ptr as ptr<uint8> 0 str_id_gen.length * 4)}
+        str_id_epoch=1
+    }
+}
+str_data_id=(id:LPWord):>int64=>$unsafe {
+    let rlen:LPWord=rodata.length
+    if rlen =? 0 or rlen <? str_tab_ro_len {str_tab_reset()}
+    if id >=? 0 and id <? str_id_gen.length and str_id_gen.ptr[id] =? str_id_epoch {
+        let o=LPWord(str_id_off.ptr[id])
+        if fused_on and o >=? fz_r0 {fz_note_text(2 o names.ptr[id]);}
+        return o
+    }
+    let o=str_data(names.ptr[id])
+    if id >=? 0 {
+        if id >=? str_id_gen.length {
+            let nc=max(id + 64 LPWord(names.length) + 64)
+            str_id_gen.resize(nc)
+            str_id_off.resize(nc)
+        }
+        str_id_gen.ptr[id]=str_id_epoch
+        str_id_off.ptr[id]=int32<overflow='wrap'>(o)
+    }
+    o
 }
 str_tab_grow=():>void=>$unsafe {
     let ncap:LPWord=if str_tab_slots.length =? 0 {256} else {LPWord(str_tab_slots.length) * 2}

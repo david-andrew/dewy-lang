@@ -12,25 +12,37 @@ from p"checker_expr.dewy" import (lookup)
 from p"checks_thin.dewy" import (decl_shadowable is_private prelude_module readonly_global)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"source_queries.dewy" import (line_col pos_str)
-from p"util.jo" import (files name_of pos_file pos_in_lib)
+from p"util.jo" import (files intern name_of names pos_file pos_in_lib)
 from p"node_store.dewy" import (node_op)
 
 AssignmentDeclWord:type=int64<overflow='wrap'>
+let ad_ui_style:AssignmentDeclWord=0
+let ad_hud_style:AssignmentDeclWord=0
+ad_style_name=(nm:AssignmentDeclWord):>bool=>$unsafe {
+    if ad_ui_style =? 0 or ad_ui_style >=? names.length or ad_hud_style >=? names.length {
+        ad_ui_style=intern("ui_style")
+        ad_hud_style=intern("hud_style")
+    }
+    nm =? ad_ui_style or nm =? ad_hud_style
+}
 
 # `x = value` where no variable x exists yet is a declaration
 # (m >= 0: at the top level of module m, where only that module's globals count)
-assign_declares=(s:AssignmentDeclWord m:AssignmentDeclWord):>bool=>{
+assign_declares=(s:AssignmentDeclWord m:AssignmentDeclWord):>bool=>$unsafe {
     # The checked node stores the frozen Tok.assign ordinal.
-    if nodes[s].kind not=? 'assign' or node_op(nodes[s].op_ext) not=? 47 {return false}
-    let lhs=AssignmentDeclWord(nodes[s].a)
-    let kind=nodes[lhs].kind
-    if kind =? 'ident' {return not name_assignable(AssignmentDeclWord(nodes[lhs].name) m)}
+    let sn=nodes.ptr + s
+    if sn[0].kind not=? 'assign' or node_op(sn[0].op_ext) not=? 47 {return false}
+    let lhs=AssignmentDeclWord(sn[0].a)
+    let ln=nodes.ptr + lhs
+    let kind=ln[0].kind
+    if kind =? 'ident' {return not name_assignable(AssignmentDeclWord(ln[0].name) m)}
     if kind not=? 'tuple' {return false}
     let any_name=false
     loop child in flatten_binding_leaves(kids(lhs)) {
-        let ck=nodes[child].kind
+        let cn=nodes.ptr + child
+        let ck=cn[0].kind
         if ck =? 'hole' {continue}
-        if ck not=? 'ident' or name_assignable(AssignmentDeclWord(nodes[child].name) m) {return false}
+        if ck not=? 'ident' or name_assignable(AssignmentDeclWord(cn[0].name) m) {return false}
         any_name=true
     }
     any_name
@@ -40,85 +52,89 @@ assign_declares=(s:AssignmentDeclWord m:AssignmentDeclWord):>bool=>{
 # library, as in a function: `ui_style = ...` there changes the library's, not a new one)
 # Another module's __ name (its own state) is not changed so: the line makes one of this module's
 # (and in the library, whose modules share their names, it is an error to have two)
-name_assignable=(nm:AssignmentDeclWord m:AssignmentDeclWord):>bool=>{
+name_assignable=(nm:AssignmentDeclWord m:AssignmentDeclWord):>bool=>$unsafe {
     if m <? 0 {return var_visible(nm)}
     let gok=@game_lookup_ok
     let prev=gok
-    if prelude_game_pending or prelude_std_pending {
-        let w=name_of(nm)
-        let wl=(w as array<uint8>).length
-        gok=(wl =? 8 and w =? "ui_style") or (wl =? 9 and w =? "hud_style")
-    }
+    if prelude_game_pending or prelude_std_pending {gok=ad_style_name(nm)}
     let s=module_lookup(m nm)
     gok=prev
-    if s =? 0 or syms[s].kind not=? 'global' {return false}
-    let g=AssignmentDeclWord(syms[s].ref)
-    if globals[g].mod not=? m and shadowable_const(s) {return false}
-    not is_private(nm) or globals[g].mod =? m
+    if s =? 0 or syms.ptr[s].kind not=? 'global' {return false}
+    let g=AssignmentDeclWord(syms.ptr[s].ref)
+    if globals.ptr[g].mod not=? m and shadowable_const(s) {return false}
+    not is_private(nm) or globals.ptr[g].mod =? m
 }
 
 # a `$shadowable` (or prelude) const global: a plain `name = ...` makes a new binding
-shadowable_const=(s:AssignmentDeclWord):>bool=>{
-    let g=AssignmentDeclWord(syms[s].ref)
-    let d=AssignmentDeclWord(syms[s].decl)
-    readonly_global(g) and (shadowable_decls.has(d) or prelude_module(AssignmentDeclWord(globals[g].mod)))
+shadowable_const=(s:AssignmentDeclWord):>bool=>$unsafe {
+    let sp=syms.ptr + s
+    let g=AssignmentDeclWord(sp[0].ref)
+    let d=AssignmentDeclWord(sp[0].decl)
+    readonly_global(g) and ((shadowable_decls.length >? 0 and shadowable_decls.has(d)) or prelude_module(AssignmentDeclWord(globals.ptr[g].mod)))
 }
 
 # is there a variable of this name in scope (assigning to it changes it)?
-var_visible=(nm:AssignmentDeclWord):>bool=>{
+var_visible=(nm:AssignmentDeclWord):>bool=>$unsafe {
     let gok=@game_lookup_ok
     let prev=gok
-    if prelude_game_pending or prelude_std_pending {
-        let w=name_of(nm)
-        let wl=(w as array<uint8>).length
-        gok=(wl =? 8 and w =? "ui_style") or (wl =? 9 and w =? "hud_style")
-    }
+    if prelude_game_pending or prelude_std_pending {gok=ad_style_name(nm)}
     let s=lookup(nm)
     gok=prev
     if s =? 0 {return false}
-    let kind=syms[s].kind
+    let kind=syms.ptr[s].kind
     kind =? 'local' or (kind =? 'global' and not shadowable_const(s))
 }
 
-assign_to_decl=(s:AssignmentDeclWord):>void=>{
-    let lhs=AssignmentDeclWord(nodes[s].a)
+assign_to_decl=(s:AssignmentDeclWord):>void=>$unsafe {
+    let lhs=AssignmentDeclWord(nodes.ptr[s].a)
     let gok=@game_lookup_ok
     let prev_game_ok=gok
     gok=false
-    if nodes[lhs].kind =? 'ident' and files[pos_file(nodes[s].pos)].is_dewy {
-        let cs=lookup(AssignmentDeclWord(nodes[lhs].name))
-        # (the universe's constants, the prelude's time units among them, are the prelude's)
-        if cs not=? 0 and syms[cs].kind =? 'const_' and not decl_shadowable(AssignmentDeclWord(syms[cs].decl)) and (universe.get(AssignmentDeclWord(nodes[lhs].name)) ?? 0) not=? cs {
-            gok=prev_game_ok
-            fatal(nodes[lhs].pos "cannot modify const '{name_of(AssignmentDeclWord(nodes[lhs].name))}'; use let to declare a new binding")
-        }
-        # Module functions are const bindings too. Plain assignment can shadow a
-        # function only when its declaration allows it.
-        if cs not=? 0 and syms[cs].kind =? 'fns' and syms[cs].decl not=? 0 and not decl_shadowable(AssignmentDeclWord(syms[cs].decl)) and cx >=? 0 {
-            gok=prev_game_ok
-            fatal(nodes[lhs].pos "'{name_of(AssignmentDeclWord(nodes[lhs].name))}' is a function ({pos_str(nodes[AssignmentDeclWord(syms[cs].decl)].pos)}): it cannot be shadowed by assignment; use let to declare a new binding")
-        }
-    }
-    if nodes[lhs].kind =? 'ident' and cx >=? 0 and AssignmentDeclWord(nodes[lhs].name) <? own_consts.length and own_consts[AssignmentDeclWord(nodes[lhs].name)] {
-        let cs=lookup(AssignmentDeclWord(nodes[lhs].name))
-        if cs not=? 0 and syms[cs].kind =? 'const_' and syms[cs].decl not=? 0 and not decl_shadowable(AssignmentDeclWord(syms[cs].decl)) {
-            gok=prev_game_ok
-            let name=name_of(AssignmentDeclWord(nodes[lhs].name))
-            let cp=nodes[AssignmentDeclWord(syms[cs].decl)].pos
-            if pos_in_lib(cp) {fatal(nodes[lhs].pos "'{name}' is a constant of the library: it cannot change (`let {name} = ...` makes a variable of that name)")}
-            let [line _]=line_col(cp)
-            fatal(nodes[lhs].pos "'{name}' is a constant (`const` on line {line}): it cannot change; to change it as the game runs, make it a variable there, without `const`")
+    let is_id=nodes.ptr[lhs].kind =? 'ident'
+    if is_id {
+        let nm=AssignmentDeclWord(nodes.ptr[lhs].name)
+        let is_dewy=files.ptr[pos_file(nodes.ptr[s].pos)].is_dewy
+        let check_own=cx >=? 0 and nm <? own_consts.length and own_consts.ptr[nm]
+        if is_dewy or check_own {
+            let cs=lookup(nm)
+            if cs not=? 0 {
+                let csk=syms.ptr[cs].kind
+                let csd=AssignmentDeclWord(syms.ptr[cs].decl)
+                if is_dewy {
+                    # (the universe's constants, the prelude's time units among them, are the prelude's)
+                    if csk =? 'const_' and not decl_shadowable(csd) and (universe.get(nm) ?? 0) not=? cs {
+                        gok=prev_game_ok
+                        fatal(nodes.ptr[lhs].pos "cannot modify const '{name_of(nm)}'; use let to declare a new binding")
+                    }
+                    # Module functions are const bindings too. Plain assignment can shadow a
+                    # function only when its declaration allows it.
+                    if csk =? 'fns' and csd not=? 0 and not decl_shadowable(csd) and cx >=? 0 {
+                        gok=prev_game_ok
+                        fatal(nodes.ptr[lhs].pos "'{name_of(nm)}' is a function ({pos_str(nodes.ptr[csd].pos)}): it cannot be shadowed by assignment; use let to declare a new binding")
+                    }
+                }
+                if check_own and csk =? 'const_' and csd not=? 0 and not decl_shadowable(csd) {
+                    gok=prev_game_ok
+                    let name=name_of(nm)
+                    let cp=nodes.ptr[csd].pos
+                    if pos_in_lib(cp) {fatal(nodes.ptr[lhs].pos "'{name}' is a constant of the library: it cannot change (`let {name} = ...` makes a variable of that name)")}
+                    let [line _]=line_col(cp)
+                    fatal(nodes.ptr[lhs].pos "'{name}' is a constant (`const` on line {line}): it cannot change; to change it as the game runs, make it a variable there, without `const`")
+                }
+            }
         }
     }
     gok=prev_game_ok
-    nodes[s].kind='vardecl'
-    nodes[s].a=0
-    if nodes[lhs].kind =? 'ident' {
-        nodes[s].name=nodes[lhs].name
-        nodes[s].pos=nodes[lhs].pos
+    let sn=nodes.ptr + s
+    let ln=nodes.ptr + lhs
+    sn[0].kind='vardecl'
+    sn[0].a=0
+    if is_id {
+        sn[0].name=ln[0].name
+        sn[0].pos=ln[0].pos
     } else {
-        nodes[s].list=nodes[lhs].list
-        nodes[s].nlist=nodes[lhs].nlist
+        sn[0].list=ln[0].list
+        sn[0].nlist=ln[0].nlist
     }
 }
 
@@ -126,8 +142,12 @@ assign_to_decl=(s:AssignmentDeclWord):>void=>{
 # operand's exact value, not a fixed-width store: `a <? b + c <? d` compares
 # the exact sum. O(1) unless the value is fixed-width arithmetic.
 decl_observed=(s:AssignmentDeclWord t:AssignmentDeclWord):>AssignmentDeclWord=>$unsafe {
-    let v=AssignmentDeclWord(nodes.ptr[s].b)
-    if v =? 0 or t =? T_MATH_INT or not exact_type(t nodes.ptr[s].pos) or not exact_potential(v) {return t}
-    if not starts_with(name_of(AssignmentDeclWord(nodes.ptr[s].name)) "$chain") {return t}
+    let sn=nodes.ptr + s
+    let nm=AssignmentDeclWord(sn[0].name)
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[nm]
+    if hdr =? (uint64(0) as ptr<uint8>) or (hdr as ptr<int64>)[1] <? 6 or hdr[24] not=? uint8(36) {return t}
+    let v=AssignmentDeclWord(sn[0].b)
+    if v =? 0 or t =? T_MATH_INT or not exact_type(t sn[0].pos) or not exact_potential(v) {return t}
+    if not starts_with(names.ptr[nm] "$chain") {return t}
     exact_int_result(v true)
 }

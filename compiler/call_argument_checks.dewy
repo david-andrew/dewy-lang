@@ -39,6 +39,9 @@ from p"types.jo" import (T_STR prune types)
 from p"node_store.dewy" import (node_aux2 node_mod node_sval)
 
 CallArgWord:type=int64<overflow='wrap'>
+CallArgU64:type=uint64<overflow='wrap'>
+let cac_used_bits:array<CallArgU64>=[]
+let cac_used_count:int64=0
 
 unnamed=(a:int64):>int64=>$unsafe {
     if nodes.ptr[a].kind =? 'namedarg' {return int64(nodes.ptr[a].a)}
@@ -207,8 +210,11 @@ call_decl_checks=(n:int64 name:int64 decl:int64 args:array<int64> cd_args:array<
         }
         if self_call_is_body(n decl args) and caller_dewy() {self_call_error(n name ufcs args)}
     }
-    let na2=node_aux2(nodes.ptr[n].op_ext)
-    if na2 =? int32<overflow='wrap'>(AUX2_PLACE) or na2 =? int32<overflow='wrap'>(AUX2_PLACE_TAKEN) or (place_methods.length >? 0 and place_methods.has(decl)) {place_call_seen(n decl)}
+    let n_oe=nodes.ptr[n].op_ext
+    if (n_oe >> uint32(8)) not=? uint32(0) {
+        let na2=node_aux2(n_oe)
+        if na2 =? int32<overflow='wrap'>(AUX2_PLACE) or na2 =? int32<overflow='wrap'>(AUX2_PLACE_TAKEN) or (place_methods.length >? 0 and place_methods.has(decl)) {place_call_seen(n decl)}
+    } else if place_methods.length >? 0 and place_methods.has(decl) {place_call_seen(n decl)}
     let bundled=decl_in_prelude(decl)
     if bundled {
         if (name =? id_rgb or name =? id_rgba) and np >=? 3 {rgb_check(n cd_args)}
@@ -242,7 +248,25 @@ call_decl_checks=(n:int64 name:int64 decl:int64 args:array<int64> cd_args:array<
         }
     } else if cx >=? 0 and not self_call {
         # (make_world never called: a function of the program's, used from somewhere else)
+        if fn_used.length <? cac_used_count {
+            cac_used_bits=[]
+            cac_used_count=0
+        }
+        if decl >=? 0 {
+            let wi=decl >> 6
+            let bit=CallArgU64(1) << CallArgU64(decl & 63)
+            if wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {return}
+            if wi >=? cac_used_bits.length {
+                let old=cac_used_bits.length
+                let nl=if old =? 0 {64} else {old * 2}
+                loop nl <=? wi {nl=nl * 2}
+                cac_used_bits.resize(nl)
+                if nl >? old {mem_set(cac_used_bits.ptr + old 0 (nl - old) * 8)}
+            }
+            cac_used_bits.ptr[wi] |= bit
+        }
         fn_used[decl] = true
+        cac_used_count=fn_used.length
     }
 }
 

@@ -304,21 +304,21 @@ op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base=base0
     let disp=disp0
-    if base =? FRAME {
-        if not rsp_frame and not x_pad_track {
-            let base_w:uint32=x_rbp8_base_p[reg] | (uint32<overflow='wrap'>(opc) << uint32(8))
-            let dw=p as ptr<uint32>
-            if disp >=? -128 and disp <=? 127 {
-                dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
-                header[1]=old + 4
-                return
-            }
-            dw[0]=base_w xor uint32(0x00C00000)
-            let dw2=(p + 3) as ptr<uint32>
-            dw2[0]=uint32<overflow='wrap'>(disp)
-            header[1]=old + 7
+    if (base =? RBP or (base =? FRAME and not rsp_frame)) and not x_pad_track {
+        let base_w:uint32=x_rbp8_base_p[reg] | (uint32<overflow='wrap'>(opc) << uint32(8))
+        let dw=p as ptr<uint32>
+        if disp >=? -128 and disp <=? 127 {
+            dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
+            header[1]=old + 4
             return
         }
+        dw[0]=base_w xor uint32(0x00C00000)
+        let dw2=(p + 3) as ptr<uint32>
+        dw2[0]=uint32<overflow='wrap'>(disp)
+        header[1]=old + 7
+        return
+    }
+    if base =? FRAME {
         if rsp_frame {
             base = RSP
             disp += frame_size + rsp_extra
@@ -430,11 +430,12 @@ mov_imm=(r:XWord v:XWord):>void=>$unsafe {
 }
 load_sized=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe {
     if size =? 8 {
-        mov_rm(r  base  disp)
+        if base =? RBP and not x_pad_track and cur_index <? 0 {mov_rm_rbp(r  disp)}
+        else {mov_rm(r  base  disp)}
     }
     else if size =? 4 {
         if signed {
-            op_rm(0x63  true  r  base  disp)
+            op_rm64(0x63  r  base  disp)
         }
         else {
             op_rm(0x8B  false  r  base  disp)
@@ -469,7 +470,8 @@ load_sized=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe
 }
 store_sized=(base:XWord disp:XWord r:XWord size:XWord):>void=>$unsafe {
     if size =? 8 {
-        mov_mr(base  disp  r)
+        if base =? RBP and not x_pad_track and cur_index <? 0 {mov_mr_rbp(disp  r)}
+        else {mov_mr(base  disp  r)}
     }
     else if size =? 4 {
         op_rm(0x89  false  r  base  disp)

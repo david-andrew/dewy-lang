@@ -256,19 +256,26 @@ call_ident_special=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     let nm=CDWord(nodes.ptr[callee].name)
     let nfl=CDWord(nd[0].flags)
     let nl=CDWord(nd[0].nlist)
-    if (nfl & NF_JUXT) =? 0 and (cd_name_flags(nm) & uint8(1)) =? uint8(0) {
-        if nl =? 0 or nodes.ptr[kid(n 0)].kind not=? 'array' {return -1}
-        return type_sequence_call(n expected)
-    }
-    if (nfl & NF_JUXT) not=? 0 {
-        if juxt_head_numeric(n) {
-            juxt_product(n)
-            return check_expr(n expected)
+    let sp_flag=(cd_name_flags(nm) & uint8(1)) not=? uint8(0)
+    if (nfl & NF_JUXT) not=? 0 and nl >? 0 and (nfl & NF_CHECKED) =? 0 {
+        let s=lookup(nm)
+        if s not=? 0 {
+            let sk=syms.ptr[s].kind
+            if sk =? 'local' or sk =? 'global' or sk =? 'const_' {
+                if juxt_head_numeric(n) {
+                    juxt_product(n)
+                    return check_expr(n expected)
+                }
+            }
         }
-        if nm =? ci(5 "__dewy_power") and nl =? 2 and nodes.ptr[kid(n 0)].kind =? 'call' and juxt_chain_numeric(kid(n 0)) {
+        if sp_flag and nm =? ci(5 "__dewy_power") and nl =? 2 and nodes.ptr[kid(n 0)].kind =? 'call' and juxt_chain_numeric(kid(n 0)) {
             juxt_power(n)
             return check_expr(n expected)
         }
+    }
+    if not sp_flag {
+        if nl =? 0 or nodes.ptr[kid(n 0)].kind not=? 'array' {return -1}
+        return type_sequence_call(n expected)
     }
     if id_len =? 0 {id_len=intern("len")}
     if nl =? 1 and nm =? id_len {
@@ -557,6 +564,31 @@ call_name_array=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expecte
 }
 call_name_sym=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<int64> expected:CDWord hidden_assert:bool @decls:array<int64>):>CDWord=>$unsafe {
     let sk=syms.ptr[s].kind
+    if sk =? 'fns' {
+        if args.length =? 1 {
+            if (cd_name_flags(name) & uint8(32)) =? uint8(0) {return -1}
+            if nodes.ptr[args.ptr[0]].kind not=? 'namedarg' {
+                let usym=cd_univ_lookup(name)
+                if usym not=? 0 {
+                    let at:CDWord=prune(check_expr(args.ptr[0] 0))
+                    add_flag(args.ptr[0] NF_CHECKED)
+                    let fd:array<int64>=[]
+                    collect_fns(name @fd)
+                    let takes=false
+                    loop d in fd {
+                        let sig=fn_sig(d)
+                        if sig.params.length >=? 1 and (sig.generic or can_coerce(args.ptr[0] at sig.params.ptr[0])) {takes=true}
+                    }
+                    if not takes {return conversion(n CDWord(syms.ptr[usym].ref) args)}
+                }
+            }
+            return -1
+        }
+        if args.length =? 2 and name =? take_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return take_call(n args)}
+        if args.length =? 3 and name =? relocate_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return relocate_call(n args)}
+        if args.length =? 2 and name =? release_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return release_call(n args expected)}
+        return -1
+    }
     if ide_on and (sk =? 'struct_' or sk =? 'type_' or sk =? 'enum_') and nodes.ptr[n].a not=? 0 {ide_sym_ref(CDWord(nodes.ptr[n].a) s)}
     if sk =? 'local' or sk =? 'global' {
         let vt:CDWord=0
@@ -595,22 +627,6 @@ call_name_sym=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<int64> 
         if types.ptr[bound].kind =? 'struct_' and dewy_at(nodes.ptr[n].pos) {return struct_ctor(n bound CDWord(structs.ptr[CDWord(types.ptr[bound].st)].decl) args expected)}
         return conversion(n CDWord(syms.ptr[s].ref) args)
     }
-    else if sk =? 'fns' and args.length =? 1 and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and cd_univ_lookup(name) not=? 0 {
-        let usym=cd_univ_lookup(name)
-        let at:CDWord=prune(check_expr(args.ptr[0] 0))
-        add_flag(args.ptr[0] NF_CHECKED)
-        let fd:array<int64>=[]
-        collect_fns(name @fd)
-        let takes=false
-        loop d in fd {
-            let sig=fn_sig(d)
-            if sig.params.length >=? 1 and (sig.generic or can_coerce(args.ptr[0] at sig.params.ptr[0])) {takes=true}
-        }
-        if not takes {return conversion(n CDWord(syms.ptr[usym].ref) args)}
-    }
-    else if sk =? 'fns' and args.length =? 2 and name =? take_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return take_call(n args)}
-    else if sk =? 'fns' and args.length =? 3 and name =? relocate_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return relocate_call(n args)}
-    else if sk =? 'fns' and args.length =? 2 and name =? release_name and (prelude.get(name) ?? 0) =? s and pos_in_lib(nodes.ptr[n].pos) {return release_call(n args expected)}
     else if sk =? 'const_' or sk =? 'module' {call_dispatch_error(9 n name 0 0 0 0 0 0)}
     else if sk =? 'builtin' and not hidden_assert {
         collect_fns(name @decls)
@@ -633,13 +649,13 @@ call_name_collect=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expec
         return -1
     }
     if surface_hidden.length >? 0 {surface_hidden.clear()}
-    if prelude_std_pending and args.length =? 1 and (name =? ci(61 "sum") or name =? ci(44 "min") or name =? ci(45 "max")) {load_std_file("nd.jo");}
+    let has_c4=(cd_name_flags(name) & uint8(4)) not=? uint8(0)
+    if prelude_std_pending and has_c4 and args.length =? 1 and (name =? ci(61 "sum") or name =? ci(44 "min") or name =? ci(45 "max")) {load_std_file("nd.jo");}
     if ufcs {
         if mod_scope >=? 0 {collect_module(mod_scope name @decls)}
         else {collect_fns(name @decls)}
     }
     else {collect_named(name mod_scope @decls)}
-    let has_c4=(cd_name_flags(name) & uint8(4)) not=? uint8(0)
     if has_c4 and name =? ci(7 "to_int") and mod_scope <? 0 and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not bound_here(name) {
         let own=false
         loop d in decls {

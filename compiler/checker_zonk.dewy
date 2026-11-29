@@ -189,8 +189,9 @@ xz_init_kflags=():>void=>$unsafe {
     xz_set_kf(p @tmp ['int_lit' 'bool_lit' 'float_lit' 'none_lit' 'null_lit' 'dotname'] uint8(1))
     # bit 2 = collect site
     xz_set_kf(p @tmp ['vardecl' 'assign' 'return_' 'break_' 'continue_'] uint8(2))
-    # bit 4 = special handling; combined with bit 2 where applicable
-    xz_set_kf(p @tmp ['ident' 'index' 'call' 'fn_'] uint8(4))
+    # bit 4 = special handling; bit 16 = ident (eligible for settled leaf skip)
+    xz_set_kf(p @tmp ['index' 'call' 'fn_'] uint8(4))
+    xz_set_kf(p @tmp ['ident'] uint8(4 | 16))
     xz_set_kf(p @tmp ['lambda' 'lazy_' 'for_' 'while_'] uint8(2 | 4))
     xz_kflags_p=p
 }
@@ -206,6 +207,9 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
     let nodes_p=xz_nodes[0].ptr
     let lists_p=xz_lists[0].ptr
     let types_p=xz_types[0].ptr
+    let locals_p=xz_locals[0].ptr
+    let idx_delta:XZWord=0
+    let ug_delta:XZWord=0
     let sp:XZWord=0
     let n=root
     loop true {
@@ -230,6 +234,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             nodes_p=xz_nodes[0].ptr
             lists_p=xz_lists[0].ptr
             types_p=xz_types[0].ptr
+            locals_p=xz_locals[0].ptr
             node=nodes_p + n
             node[0].type=int32<overflow='wrap'>(zonked)
         }
@@ -246,16 +251,16 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                 if k =? 'ident' {
                     let aux=node[0].aux
                     if aux =? 1 {
-                        if (XZWord(xz_locals[0].ptr[XZWord(node[0].sym)].flags) & 8) not=? 0 {xz_user_globals[0]=xz_user_globals[0] + 1}
+                        if (XZWord(locals_p[XZWord(node[0].sym)].flags) & 8) not=? 0 {ug_delta=ug_delta + 1}
                     } else if aux =? 2 {
-                        if not zonk_prelude(XZWord(xz_globals[0].ptr[XZWord(node[0].sym)].mod)) {xz_user_globals[0]=xz_user_globals[0] + 1}
+                        if not zonk_prelude(XZWord(xz_globals[0].ptr[XZWord(node[0].sym)].mod)) {ug_delta=ug_delta + 1}
                     }
                     if sp =? 0 {break}
                     sp=sp - 1
                     n=XZWord(st[sp])
                     continue
                 }
-                if k =? 'index' or (k =? 'call' and node[0].aux =? 0 and node[0].nlist =? 3 and xz_swap_call(node[0].aux node[0].nlist node[0].sym)) {xz_indexes[0]=xz_indexes[0] + 1}
+                if k =? 'index' or (k =? 'call' and node[0].aux =? 0 and node[0].nlist =? 3 and xz_swap_call(node[0].aux node[0].nlist node[0].sym)) {idx_delta=idx_delta + 1}
                 if k =? 'fn_' {
                     collect=false
                     xz_collect[0]=false
@@ -276,6 +281,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                     nodes_p=xz_nodes[0].ptr
                     lists_p=xz_lists[0].ptr
                     types_p=xz_types[0].ptr
+                    locals_p=xz_locals[0].ptr
                     if sp =? 0 {break}
                     sp=sp - 1
                     n=XZWord(st[sp])
@@ -328,8 +334,19 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             let l1=XZWord(node[0].list)
             let i=n1 - 1
             loop i >=? 0 {
-                let x=lists_p[l1 + i]
+                let x=XZWord(lists_p[l1 + i])
                 if x not=? 0 {
+                    let cn=nodes_p + x
+                    let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
+                    if (ckf & uint8(17)) not=? uint8(0) {
+                        let ct=XZWord(cn[0].type)
+                        if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                            if ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0) {
+                                i=i - 1
+                                continue
+                            }
+                        }
+                    }
                     st[sp]=int64(x)
                     sp=sp + 1
                 }
@@ -356,18 +373,43 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             st[sp+3]=FI_OPEN
             sp=sp+4
         } else if node[0].b not=? 0 {
-            st[sp]=int64(node[0].b)
-            sp=sp + 1
+            let cb=XZWord(node[0].b)
+            let cn=nodes_p + cb
+            let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
+            let skip_b=false
+            if (ckf & uint8(17)) not=? uint8(0) {
+                let ct=XZWord(cn[0].type)
+                if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                    skip_b=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                }
+            }
+            if not skip_b {
+                st[sp]=int64(cb)
+                sp=sp + 1
+            }
         }
         let ca=XZWord(node[0].a)
         if ca not=? 0 {
-            n=ca
-            continue
+            let cn=nodes_p + ca
+            let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
+            let skip_a=false
+            if (ckf & uint8(17)) not=? uint8(0) {
+                let ct=XZWord(cn[0].type)
+                if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                    skip_a=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                }
+            }
+            if not skip_a {
+                n=ca
+                continue
+            }
         }
         if sp =? 0 {break}
         sp=sp - 1
         n=XZWord(st[sp])
     }
+    if idx_delta not=? 0 {xz_indexes[0]=xz_indexes[0] + idx_delta}
+    if ug_delta not=? 0 {xz_user_globals[0]=xz_user_globals[0] + ug_delta}
 }
 xz_tree=(root:XZWord):>void=>{xz_walk<0>(root)}
 # Frozen FK_NORMAL ordinal 0 and LF_ASSIGNED 16.

@@ -1,19 +1,84 @@
 $runtime_checks
 
 from p"@lib/core/str.jo" import starts_with
-from p"intern.dewy" import (hash_bytes name_add name_find)
+from p"intern.dewy" import (hash_bytes name_add name_find name_find_raw same_bytes)
 from p"util.jo" import (files lib_root name_hash name_tab names)
 
 UtilWord:type=int64<overflow='wrap'>
+UtilUWord:type=uint64<overflow='wrap'>
 
 util_intern=(s:string):>int64=>util_intern_sub(s 0 (s as array<uint8>).length)
 
 # Borrow the input bytes for the probe. A hit needs no substring allocation.
 util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
     let p=(s as array<uint8>).ptr + start
-    let h=hash_bytes(p n)
-    let id=name_find(@names @name_hash @name_tab p n h)
-    if id >=? 0 {return id}
+    let nw=UtilWord(n)
+    let h:int64=0
+    if nw <=? 8 {
+        let hu:UtilUWord=UtilUWord(n) * 0x9E3779B97F4A7C15
+        if nw >=? 4 {
+            let w0=uint64((p as ptr<uint32>)[0])
+            let w1=uint64(((p + (nw - 4)) as ptr<uint32>)[0])
+            hu=(hu xor w0 xor (w1 << 32)) * 0xBF58476D1CE4E5B9
+            h=(hu xor (hu >> 32)) transmute int64
+            let sz=UtilWord(name_tab.length)
+            if sz >? 0 {
+                let mask=sz - 1
+                let sp=name_tab.ptr
+                let hp=name_hash.ptr
+                let tp=names.ptr as ptr<ptr<uint8>>
+                let i=UtilWord(h) & mask
+                loop true {
+                    let e=UtilWord(sp[i])
+                    if e =? 0 {break}
+                    let id=e - 1
+                    if hp[id] =? h {
+                        let hdr=tp[id]
+                        if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
+                            let sp2=hdr + 24
+                            if uint64((sp2 as ptr<uint32>)[0]) =? w0 and uint64(((sp2 + (nw - 4)) as ptr<uint32>)[0]) =? w1 {return int64(id)}
+                        }
+                    }
+                    i=(i + 1) & mask
+                }
+            }
+            return util_intern_new(s start n h)
+        }
+        if nw >? 0 {hu=hu xor uint64(p[0]) xor (uint64(p[nw >> 1]) << 8) xor (uint64(p[nw - 1]) << 16)}
+        hu=hu * 0xBF58476D1CE4E5B9
+        h=(hu xor (hu >> 32)) transmute int64
+        let sz=UtilWord(name_tab.length)
+        if sz >? 0 {
+            let mask=sz - 1
+            let sp=name_tab.ptr
+            let hp=name_hash.ptr
+            let tp=names.ptr as ptr<ptr<uint8>>
+            let i=UtilWord(h) & mask
+            loop true {
+                let e=UtilWord(sp[i])
+                if e =? 0 {break}
+                let id=e - 1
+                if hp[id] =? h {
+                    let hdr=tp[id]
+                    if hdr =? (uint64(0) as ptr<uint8>) {
+                        if nw =? 0 {return int64(id)}
+                    } else if (hdr as ptr<int64>)[1] =? n {
+                        let sp2=hdr + 24
+                        let ok=if nw >=? 2 {(sp2 as ptr<uint16>)[0] =? (p as ptr<uint16>)[0] and ((sp2 + (nw - 2)) as ptr<uint16>)[0] =? ((p + (nw - 2)) as ptr<uint16>)[0]} else if nw >? 0 {sp2[0] =? p[0]} else {true}
+                        if ok {return int64(id)}
+                    }
+                }
+                i=(i + 1) & mask
+            }
+        }
+        return util_intern_new(s start n h)
+    }
+    h=hash_bytes(p n)
+    let sz=UtilWord(name_tab.length)
+    if sz >? 0 {
+        let id=name_find_raw(name_tab.ptr name_hash.ptr names.ptr as ptr<ptr<uint8>> sz - 1 p n h)
+        if id >=? 0 {return id}
+    }
     util_intern_new(s start n h)
 }
 

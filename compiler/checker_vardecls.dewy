@@ -231,7 +231,16 @@ vd_post_rare=(s:VWord l:VWord b:VWord unit:VWord):>void=>$unsafe {
 # 197120, a loop count's 66048; NF_RDONLY 262144, NF_LOOPCOUNT 33554432, NF_LITERAL
 # 256. The commonest tests are written out: a call costs more than they do.)
 vd_decl=(s:VWord):>void=>$unsafe {
-    if vd_forms(s) {return}
+    let sn0=vd_nodes[0].ptr + s
+    let sfl0=VWord(sn0[0].flags)
+    let sb0=VWord(sn0[0].b)
+    let sa0=VWord(sn0[0].a)
+    let need_forms=(sfl0 & 8521728) not=? 0 or sn0[0].nlist >? 0 or (sa0 not=? 0 and sb0 not=? 0 and vd_nodes[0].ptr[sa0].kind =? 'tarray')
+    if not need_forms and sb0 not=? 0 {
+        let bn0=vd_nodes[0].ptr + sb0
+        need_forms=(VWord(bn0[0].flags) & 1) not=? 0 or (bn0[0].op_ext >> uint32(8)) not=? uint32(0) or bn0[0].kind =? 'propagate'
+    }
+    if need_forms and vd_forms(s) {return}
     let sn=vd_nodes[0].ptr + s
     let pos=VWord(sn[0].pos)
     let typed=sn[0].a not=? 0
@@ -239,12 +248,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let dewy=pos >? 0 and pf <? vd_files[0].length and vd_files[0].ptr[pf].is_dewy
     let t:VWord=0
     if typed {t=decl_binding_type(s)}
-    let no_value=vd_nodes[0].ptr[s].b =? 0
-    if no_value and t not=? 0 and vd_refining[0] and vd_kind(t) =? 'refined' {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
-    # (Dewy's `let x:T` without a value: given one on every path before it is read)
-    let unset=no_value and t not=? 0 and dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
-    # (x: T, a struct with default field values: it starts with them, as T() would)
-    if vd_nodes[0].ptr[s].b =? 0 and t not=? 0 {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    let unset=false
+    if vd_nodes[0].ptr[s].b =? 0 and t not=? 0 {
+        if vd_refining[0] and vd_kind(t) =? 'refined' {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+        # (Dewy's `let x:T` without a value: given one on every path before it is read)
+        unset=dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
+        # (x: T, a struct with default field values: it starts with them, as T() would)
+        if vd_nodes[0].ptr[s].b =? 0 {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    }
     let literal_init=false
     let unit:VWord=0
     let tk_for:VWord=-1

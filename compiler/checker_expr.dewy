@@ -369,6 +369,52 @@ xe_untyped=(a0:XEWord):>void=>$unsafe {
         return
     }
     if (XEWord(xe_nodes[0].ptr[a].flags) & 128) not=? 0 {return}
+    if k =? 'ident' and xe_sentinel[0] =? 0 {
+        let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
+        let node0=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + a
+        let nm=XEWord(node0[0].name)
+        let c=xe_context[0]
+        let floor:XEWord=0
+        let cinst:XEWord=0
+        if c >=? 0 {
+            let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+            floor=XEWord(cp[0].floor)
+            cinst=XEWord(cp[0].inst)
+        }
+        let sc=xe_scopes
+        let si:XEWord=if nm <? sc[0].top.length {sc[0].top.ptr[nm]} else {-1}
+        let s:XEWord=if si >=? floor {sc[0].syms.ptr[si]} else {xe_module(nm)}
+        if s not=? 0 {
+            let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
+            let sk=sp[0].kind
+            if sk =? 'fns' {xe_add_flag(a 4096); return}
+            if sk =? 'local' and c >=? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xe_temperature[0] and not xe_values[0] and not xl_exact_measure[0] {
+                let ref=XEWord(sp[0].ref)
+                let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+                if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
+                    let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+                    let fl=XEWord(lp[0].flags)
+                    if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? cinst {
+                        let t=XEWord(lp[0].type)
+                        let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
+                        if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) {
+                            let nhdr=if si >=? floor {nhdr0} else {(xe_nodes as ptr<ptr<int64>>)[0]}
+                            if nhdr not=? (uint64(0) as ptr<int64>) and nhdr[0] =? 1 {
+                                if (fl & 32768) =? 0 and a not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                                let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + a
+                                node[0].aux=int32<overflow='wrap'>(1)
+                                node[0].sym=int32<overflow='wrap'>(ref)
+                                node[0].type=int32<overflow='wrap'>(t)
+                                node[0].flags |= 128
+                                xl_last[0]=a
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let base=a
     if k =? 'typeapply' {base=XEWord(xe_nodes[0].ptr[a].a)}
     let bk=xe_nodes[0].ptr[base].kind
@@ -463,7 +509,7 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 let t=XEWord(lp[0].type)
                 let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
                 if xj_tk_special_p[int64((tp as ptr<uint32>)[0])] =? uint8(0) and not xl_exact_measure[0] {
-                    let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+                    let nhdr=if i >=? floor {nhdr0} else {(xe_nodes as ptr<ptr<int64>>)[0]}
                     if nhdr not=? (uint64(0) as ptr<int64>) and nhdr[0] =? 1 {
                         if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                         let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
@@ -637,13 +683,15 @@ xe_binary_exact_math=(n:XEWord @a:XEWord @b:XEWord @ta:XEWord @tb:XEWord is_shif
     let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     if not ((XEWord(np[a].type) =? mi or XEWord(np[b].type) =? mi) and xe_dewy_at(np[n].pos)) {return false}
     let wa=XEWord(exact_math_operand(a))
-    let wb=XEWord(exact_math_operand(b))
     np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let ua=XEWord(np[wa].type)
+    if ua =? mi {return false}
+    let wb=XEWord(exact_math_operand(b))
+    np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let ub=XEWord(np[wb].type)
     # Shifts keep their independent count type. Other operations need the
     # int64 join to preserve exact arithmetic after peeling the int boundary.
-    if ua not=? mi and ub not=? mi and xe_word(ua) and xe_word(ub) and (is_shift or num_join(ua ub) =? xe_int_type[0]) {
+    if ub not=? mi and xe_word(ua) and xe_word(ub) and (is_shift or num_join(ua ub) =? xe_int_type[0]) {
         a=wa
         b=wb
         np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
@@ -661,7 +709,7 @@ xe_binary_exact_math=(n:XEWord @a:XEWord @b:XEWord @ta:XEWord @tb:XEWord is_shif
 xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let nd=np + n
-    let op=XEWord(node_op(nd[0].op_ext))
+    let op=XEWord(nd[0].op_ext & uint32(255))
     if op =? 85 {return xl_finish(n check_dotted(n expected) expected)}
     if op =? 60 and (XEWord(nd[0].flags) & 536870912) not=? 0 {binary_juxt(n); np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>); nd=np + n}
     if op =? 82 {return xl_finish(n xe_xor(n expected) expected)}
@@ -673,7 +721,8 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let is_shift=op =? 67 or op =? 68
     let hint:XEWord=0
     if not is_cmp and expected not=? 0 {
-        let ek=xe_kind_of(expected)
+        let tp0=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+        let ek=if (XEWord(tp0[expected].flags) & 1) =? 0 {tp0[expected].kind} else {xe_kind_of(expected)}
         if ek =? 'int_' or ek =? 'float_' or ek =? 'vec' {hint=expected}
         else if ek =? 'quantity' {hint=binary_quantity_hint(expected)}
     }
@@ -747,12 +796,15 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if fka =? 'secret' or fkb =? 'secret' {return xl_finish(n binary_secret(n a b) expected)}
     # Static-width exact intermediates fused before scalar arithmetic is chosen.
     let mi=xe_math_int[0]
-    if (ta =? mi or tb =? mi) and xe_binary_exact_math(n @a @b @ta @tb is_shift) {
-        tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
-        fka=tp[ta].kind
-        fkb=tp[tb].kind
-    }
     np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    if (ta =? mi or tb =? mi) and (ta not=? mi or np[a].kind =? 'int_lit' or np[a].kind =? 'conv') and (tb not=? mi or np[b].kind =? 'int_lit' or np[b].kind =? 'conv') {
+        if xe_binary_exact_math(n @a @b @ta @tb is_shift) {
+            tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+            fka=tp[ta].kind
+            fkb=tp[tb].kind
+        }
+        np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+    }
     # Two plain numbers, neither a written fraction nor a character: the arithmetic.
     if not is_shift and ta not=? mi and tb not=? mi {
         if (fka =? 'int_' or fka =? 'float_') and (fkb =? 'int_' or fkb =? 'float_') and not (op =? 69 and fka =? 'float_') {
@@ -823,11 +875,9 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             return typed
         }
     }
-    if xe_nodes[0].ptr[n].nlist >? 0 and node_aux2(xe_nodes[0].ptr[n].op_ext) =? 0 and xe_dewy_at(xe_nodes[0].ptr[n].pos) and not xe_numeric_head(n) {
-        if not values_settled(n) {
-            let vt=values_call(n expected)
-            if vt >=? 0 {return xl_finish(n vt expected)}
-        }
+    if xe_nodes[0].ptr[n].nlist >? 0 and node_aux2(xe_nodes[0].ptr[n].op_ext) =? 0 and xe_dewy_at(xe_nodes[0].ptr[n].pos) and not values_settled(n) and not xe_numeric_head(n) {
+        let vt=values_call(n expected)
+        if vt >=? 0 {return xl_finish(n vt expected)}
     }
     let t=check_call(n expected)
     # (a call the check replaced, `int64(x)` of an int64 now x itself: its sym is not a function)
