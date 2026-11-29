@@ -86,7 +86,7 @@ def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
     ('let b=gpu_buffer<int64>(-1)', 'a GPU buffer cannot have'),
     ('let b=gpu_buffer([1 2]); printl(b[2])', 'out of bounds for a GPU buffer'),
     ('let b=gpu_buffer([1 2]); upload(b [3] 2)', 'do not fit in a GPU buffer'),
-    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); w.remove(b); printl(w.pos(b))', 'is not in the container its contract names'),
+    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); if random() <? 2.0 {w.remove(b)}; printl(w.pos(b))', 'is not in the container its contract names'),
 ])
 def test_api_misuse_is_still_a_panic(compiler, tmp_path, source, message):
     (tmp_path / 'main.dewy').write_text('import p"@lib/physics.dewy" as physics\nmain=()=>{' + source + '}\n')
