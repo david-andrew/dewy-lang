@@ -1,0 +1,248 @@
+# A rock field: a ship in the middle of a wrapping grid fires shots and
+# homing missiles at rocks that drift in. Every thing in the field (the ship,
+# rocks, shots, missiles) lives in one Pool and is known by a handle. A hit
+# rock splits into two smaller ones; a missile keeps its target's handle
+# across frames and finds a new one when its target is gone; a rock that
+# reaches the ship hurts it. Every so many frames the run prints a digest of
+# the field: what is in it and a fingerprint of every thing's state.
+#
+# Usage: rock_field [frames=N] [seed=N] [every=N] [fire=N] [report=N]
+
+import argparse
+
+Count:type = int64<n => 1 <=? n and n <=? 10000>
+
+Args:type = [
+    frames = argparse.Named<Count>(default=120 help="frames to run")
+    seed = argparse.Named<uint64>(default=1 help="seed for the rocks")
+    every = argparse.Named<Count>(default=6 help="frames between rocks")
+    fire = argparse.Named<Count>(default=4 help="frames between shots")
+    report = argparse.Named<Count>(default=30 help="frames between digests")
+]
+
+const WIDTH:int = 48
+const HEIGHT:int = 24
+const LIFETIME:int = 14
+# the eight directions shots go in, turning each shot
+const DIRS:array<[int int]> = [[1 0] [1 1] [0 1] [-1 1] [-1 0] [-1 -1] [0 -1] [1 -1]]
+
+Word:type = uint64<overflow='wrap'>
+
+Kind:type = 'ship' | 'rock' | 'shot' | 'missile'
+const FLYING:array<Kind> = ['shot' 'missile']
+const KINDS:array<Kind> = ['ship' 'rock' 'shot' 'missile']
+Thing:type = [serial:int kind:Kind x:int y:int vx:int vy:int hp:int size:int age:int = 0 target:Entity? = none]
+Entity:type = [h:Handle]
+
+# The field: every thing in it, numbered in the order they came, and the dice.
+Field:type = [things:Pool<Thing> = Pool<Thing>[] made:int = 0 dice:Word = 1]
+contains = (f:Field e:Entity):>bool => e.h in? f.things
+
+# A pseudo-random number in [0..n), from a 64-bit linear congruential step.
+roll = (@f:Field n:int64<(>=? 1)>):>int => {
+    f.dice = f.dice * 6364136223846793005 + 1442695040888963407
+    int((f.dice >> 33) % Word(n))
+}
+
+put = (@f:Field kind:Kind x:int y:int vx:int vy:int hp:int size:int):>Entity<(in? f)> => {
+    f.made += 1
+    Entity[f.things.add(Thing[f.made kind x y vx vy hp size])]
+}
+despawn = (@f:Field e:Entity):>void => { f.things.remove(e.h); }
+thing = (f:Field e:Entity<(in? f)>):>Thing => f.things[e.h]
+
+# Every thing of a kind, oldest first.
+all_of = (f:Field kind:Kind):>array<Entity<(in? f)>> => {
+    let found:array<[int Handle]> = []
+    loop t in f.things.items and h in f.things.handles {
+        if t.kind =? kind found.push([t.serial h])
+    }
+    [loop [_ h] in found.sorted(key=(p) => p[0]) if h in? f.things Entity[h]]
+}
+
+# The shorter way around the wrap, from a to b.
+delta = (a:int b:int size:int):>int => {
+    if size <? 1 return 0
+    let d = (b - a + size) % size
+    if d * 2 >? size d - size else d
+}
+apart = (a:Thing b:Thing):>int => max(abs(delta(a.x b.x WIDTH)) abs(delta(a.y b.y HEIGHT)))
+heading = (n:int):>int => if n >? 0 1 else if n <? 0 -1 else 0
+
+Tally:type = [rocks:int = 0 shots:int = 0 missiles:int = 0 broken:int = 0 splits:int = 0 retargets:int = 0 hits:int = 0]
+
+# The game: the ship stays in the field whatever else is removed.
+Game:type = [field:Field ship:Entity<(in? field)> score:int = 0 fired:int = 0 tally:Tally = Tally[]]
+
+new_game = (seed:uint64):>Game => {
+    let f = Field[dice=Word(seed)]
+    let ship = f.put('ship' WIDTH // 2 HEIGHT // 2 0 0 10 1)
+    Game[f ship]
+}
+
+# A rock at a random place away from the ship, drifting one way or another.
+add_rock = (@g:Game):>void => {
+    let x = g.field.roll(48)
+    let y = g.field.roll(24)
+    let vx = g.field.roll(3) - 1
+    let vy = g.field.roll(3) - 1
+    if vx =? 0 and vy =? 0 { vx = 1 }
+    let size = 1 + g.field.roll(3)
+    let s = g.field.thing(g.ship)
+    if abs(delta(s.x x WIDTH)) <? 8 and abs(delta(s.y y HEIGHT)) <? 6 { y = 0 }
+    g.field.put('rock' x y vx vy size size);
+    g.tally.rocks += 1
+}
+
+# The rock nearest a place (ties to the older), or none.
+nearest_rock = (f:Field at:Thing):>Entity<(in? f)> | none => {
+    let best:Entity | none = none
+    let best_d:int = 0
+    loop r in f.all_of('rock') {
+        let d = apart(at f.thing(r))
+        if best is? none or d <? best_d {
+            best = r
+            best_d = d
+        }
+    }
+    best
+}
+
+# Every third shot is a missile, sent after the nearest rock.
+fire = (@g:Game):>void => {
+    let s = g.field.thing(g.ship)
+    let [dx dy] = DIRS[int64(g.fired % 8)]
+    g.fired += 1
+    if g.fired % 3 =? 0 {
+        let target = nearest_rock(g.field s)
+        let m = g.field.put('missile' s.x s.y dx dy 2 1)
+        g.field.things[m.h].target = target
+        g.tally.missiles += 1
+    } else {
+        g.field.put('shot' s.x s.y dx * 2 dy * 2 1 1);
+        g.tally.shots += 1
+    }
+}
+
+# A missile turns toward its target while the target is there, and finds the
+# nearest rock when it is gone.
+steer = (@g:Game):>void => {
+    loop m in g.field.all_of('missile') {
+        let t = g.field.thing(m)
+        let target = t.target
+        if target is? none or target not in? g.field {
+            target = nearest_rock(g.field t)
+            if target isnt? none { g.tally.retargets += 1 }
+        }
+        g.field.things[m.h].target = target
+        if target isnt? none and target in? g.field {
+            let r = g.field.thing(target)
+            g.field.things[m.h].vx = heading(delta(t.x r.x WIDTH))
+            g.field.things[m.h].vy = heading(delta(t.y r.y HEIGHT))
+        }
+    }
+}
+
+move_all = (@f:Field):>void => {
+    loop @t in f.things.items {
+        if t.kind =? 'ship' continue
+        t.x = (t.x + t.vx + WIDTH) % WIDTH
+        t.y = (t.y + t.vy + HEIGHT) % HEIGHT
+        t.age += 1
+    }
+}
+
+# Shots and missiles that flew too long are gone.
+expire = (@g:Game):>void => {
+    loop kind in FLYING {
+        loop p in g.field.all_of(kind) {
+            if p not in? g.field continue
+            if g.field.thing(p).age >? LIFETIME and p not=? g.ship g.field.despawn(p)
+        }
+    }
+}
+
+# Each shot or missile, oldest first, hits the oldest rock it touches.
+hits = (@g:Game):>void => {
+    loop kind in FLYING {
+        loop p in g.field.all_of(kind) {
+            if p not in? g.field continue
+            let shot = g.field.thing(p)
+            loop r in g.field.all_of('rock') {
+                let rock = g.field.thing(r)
+                if apart(shot rock) >? rock.size - 1 continue
+                g.tally.hits += 1
+                let hp = rock.hp - shot.hp
+                if p not=? g.ship g.field.despawn(p)
+                if hp >? 0 {
+                    if r in? g.field { g.field.things[r.h].hp = hp }
+                } else {
+                    g.score += 10 * rock.size
+                    g.tally.broken += 1
+                    if r not=? g.ship g.field.despawn(r)
+                    if rock.size >? 1 {
+                        g.tally.splits += 1
+                        g.field.put('rock' rock.x rock.y rock.vy -rock.vx rock.size - 1 rock.size - 1);
+                        g.field.put('rock' rock.x rock.y -rock.vy rock.vx rock.size - 1 rock.size - 1);
+                    }
+                }
+                break
+            }
+        }
+    }
+}
+
+# A rock that reaches the ship is spent on it.
+crashes = (@g:Game):>void => {
+    loop r in g.field.all_of('rock') {
+        if r not in? g.field continue
+        let rock = g.field.thing(r)
+        if apart(rock g.field.thing(g.ship)) >? rock.size - 1 continue
+        g.field.things[g.ship.h].hp -= rock.size
+        if r not=? g.ship g.field.despawn(r)
+    }
+}
+
+# FNV-1a over every thing's state, oldest first.
+fingerprint = (f:Field):>Word => {
+    let h:Word = 14695981039346656037
+    loop kind in KINDS {
+        loop e in f.all_of(kind) {
+            let t = f.thing(e)
+            loop b in ("{t.serial} {t.kind} {t.x} {t.y} {t.vx} {t.vy} {t.hp} {t.size} {t.age};" as array<uint8>) {
+                h = (h xor Word(b)) * 1099511628211
+            }
+        }
+    }
+    h
+}
+
+digest = (g:Game):>string => {
+    let counts = [loop kind in KINDS[1..] "{g.field.all_of(kind).length} {kind}s"].join(", ")
+    "{counts}; ship hp {g.field.thing(g.ship).hp}, score {g.score}, fingerprint {fmt'016x'(g.field.fingerprint)}"
+}
+
+main = (argv:array<string>) => {
+    let args = argparse.parse(Args argv about="a rock field, shot at")
+    let g = new_game(args.seed)
+    let ran = 0
+    loop frame in [1..args.frames] {
+        if frame % args.every =? 1 or args.every =? 1 g.add_rock()
+        if frame % args.fire =? 0 g.fire()
+        g.steer()
+        g.field.move_all()
+        g.expire()
+        g.hits()
+        g.crashes()
+        ran = frame
+        if frame % args.report =? 0 printl"frame {frame}: {g.digest}"
+        if g.field.thing(g.ship).hp <=? 0 {
+            printl"the ship is lost at frame {frame}"
+            break
+        }
+    }
+    let t = g.tally
+    printl"{ran} frames: {t.rocks} rocks came, {t.shots} shots and {t.missiles} missiles fired"
+    printl"{t.hits} hits broke {t.broken} rocks ({t.splits} split), missiles found {t.retargets} new targets"
+    printl"final: {g.digest}"
+}
