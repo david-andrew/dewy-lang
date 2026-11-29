@@ -100,25 +100,32 @@ fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
 }
 # Every value's interval hulled at once: the reason is the join point's.
+fact_hull_all_slow=(@s:FactState a:FactState b:FactState start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
+    if start <? -999999 {fact_hull_all_slow(@s a b 0 count at); return}
+    let ap=a.bounds.ptr
+    let bp=b.bounds.ptr
+    let reason=fact_hull_reason(at)
+    let xp0=ap + start
+    let yp0=bp + start
+    s.bounds[start]=FactBound(min(xp0[0].lo yp0[0].lo) max(xp0[0].hi yp0[0].hi) (xp0[0].nz or xp0[0].lo >? 0 or xp0[0].hi <? 0) and (yp0[0].nz or yp0[0].lo >? 0 or yp0[0].hi <? 0) reason at xp0[0].wide or yp0[0].wide)
+    let sp=s.bounds.ptr
+    loop i in [start + 1..count) {
+        let xp=ap + i
+        let yp=bp + i
+        if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
+        sp[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
+    }
+}
 fact_hull_all=(@s:FactState a:FactState b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
     let ap=a.bounds.ptr
     let bp=b.bounds.ptr
     if ap =? bp {return}
-    let reason=fact_hull_reason(at)
-    let unique=false
-    let sp:ptr<FactBound>=uint64(0) as ptr<FactBound>
     loop i in [0..count) {
         let xp=ap + i
         let yp=bp + i
         if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        let h=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
-        if not unique {
-            s.bounds[i]=h
-            sp=s.bounds.ptr
-            unique=true
-        } else {
-            sp[i]=h
-        }
+        fact_hull_all_slow(@s a b i count at)
+        return
     }
 }
 # A phi keeps a shared representation, including a fixed word's finite
@@ -505,16 +512,13 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
     # on a captured guard need not rebuild every immutable projection index.
     let same_ids=a.ids.length =? b.ids.length and (a.ids.ptr =? b.ids.ptr or a.ids =? b.ids)
     let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
-    let same_bind=false
-    let bind_checked=false
-    let same_proj=false
-    let proj_checked=false
+    let flags:JoinWord=(if same_ids {1} else {0}) | (if same_cond {2} else {0})
     if same_ids and same_cond {
-        same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
-        bind_checked=true
+        let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
+        flags |= 8 | (if same_bind {4} else {0})
         if same_bind {
-            same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
-            proj_checked=true
+            let same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
+            flags |= 32 | (if same_proj {16} else {0})
             if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
                 let s=a
                 s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
@@ -524,6 +528,17 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
             }
         }
     }
+    fact_join_full(a b at flags)
+}
+
+fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>$unsafe {
+    if at <? -999999 {return fact_join_full(a b 0 flags)}
+    let same_ids=(flags & 1) not=? 0
+    let same_cond=(flags & 2) not=? 0
+    let same_bind=(flags & 4) not=? 0
+    let bind_checked=(flags & 8) not=? 0
+    let same_proj=(flags & 16) not=? 0
+    let proj_checked=(flags & 32) not=? 0
     let s=FactState(index=fact_empty_index)
     s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
     # (both paths usually inherit one list: keep it without hashing)
