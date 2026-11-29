@@ -146,16 +146,16 @@ main = ():
     summary("bound nothing", list(.block, [no_source, lit(1)]))
     outside = bind(90); nodes[nodes[outside].b].sym = 1
     summary("bound outside", list(.block, [outside, lit(1)]))
-    # The budget: 32 nodes, then nothing; a failed summary leaves no nodes behind.
+    # The budget: 48 nodes, then nothing; a failed summary leaves no nodes behind.
     deep = lit(1)
-    loop i in [0..30): deep = n_(.not_, deep)
-    summary("31 nodes", deep)
+    loop i in [0..46): deep = n_(.not_, deep)
+    summary("47 nodes", deep)
     deep = n_(.not_, n_(.not_, deep))
     before = fact_predicate_nodes.len()
-    summary("33 nodes", deep)
+    summary("49 nodes", deep)
     assert(fact_predicate_nodes.len() == before, "a failed summary is dropped")
     many: int[]
-    loop i in [0..33): many.push(bind(90))
+    loop i in [0..49): many.push(bind(90))
     many.push(p(90))
     summary("too many bindings", list(.block, many))
     # What keeps a function from having one, and the memo.
