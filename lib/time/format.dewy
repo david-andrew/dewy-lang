@@ -1,18 +1,23 @@
 # Writing and reading times by a pattern, with Unicode's date pattern letters (TR35), in English:
-#   y year  M month  d day  E weekday  H hour  h 12-hour hour  a AM or PM  m minute  s second
-#   S fraction of a second  X x Z offset  VV zone name  'text' as written; other punctuation as itself
-# A letter's count picks its form: `M` 3, `MM` 03, `MMM` Mar, `MMMM` March. Offsets follow TR35:
+#   y year  M L month  d day  D day of the year  E c weekday  H hour  h 12-hour hour  k hour 1-24
+#   K 12-hour hour 0-11  a AM or PM  m minute  s second  S fraction of a second  X x Z O offset
+#   VV zone name  'text' as written; other punctuation as itself
+# A letter's count picks its form: `M` 3, `MM` 03, `MMM` Mar, `MMMM` March, `MMMMM` M (narrow, which
+# writes but does not read); `E` to `EEE` Tue, `EEEE` Tuesday, `EEEEE` T, `EEEEEE` Tu. `L` and `c`
+# are `M` and `E` (English has no standalone forms). `O` GMT-5, `OOOO` GMT-05:00. Offsets follow TR35:
 # `X` -08 or +0530, `XX` -0800, `XXX` -08:00, `XXXX` -0800 or -004430, `XXXXX` -08:00 or -00:44:30,
 # each `Z` at zero; `x` to `xxxxx` the same with +00 for zero; `Z` to `ZZZ` -0800, `ZZZZ` GMT-08:00
 # and `ZZZZZ` as `XXXXX`. A pattern is checked
 # while compiling when it is a constant, and a letter the value has no field for is a mistake there.
-from p"core.dewy" import (_Cursor _byte days_in_month days_from_civil pad _year_text)
+from p"core.dewy" import (_Cursor _byte days_in_month days_from_civil civil_from_days pad _year_text)
 
 const _MONTHS=["January" "February" "March" "April" "May" "June" "July" "August" "September" "October" "November" "December"]
 const _WEEKDAYS=["Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday" "Sunday"]
 
 # What a value offers: which groups of fields it has, and them.
 Parts:type=[has_date:bool has_time:bool has_zone:bool year:int month:int64 day:int64 weekday:int64 hour:int64 minute:int64 second:int64 nanosecond:int64 offset:int64 zone:string]
+# (a standalone letter as its format twin: L as M, c as E)
+_canon=(b:int64):>int64=>if b =? 76 {77} else {if b =? 99 {69} else {b}}
 # (an offset's letter: X x Z)
 _is_offset=(b:int64):>bool=>b =? 88 or b =? 120 or b =? 90
 # (an offset form that has no seconds field: X to XXX, x to xxx, Z to ZZZ)
@@ -41,12 +46,16 @@ _slice=(text:string a:int64 b:int64):>string=>$unsafe {
 }
 
 # (is this letter, this many times, a form of a field? which group: 1 date, 2 time, 3 zone; 0 no)
-_form=(letter:int64 count:int64):>int64=>{
+_form=(written:int64 count:int64):>int64=>{
+    if written =? 99 and count <? 3 {return 0}                            # c's numbers need a week rule
+    let letter=_canon(written)
     if letter =? 121 {return if count =? 1 or count =? 4 {1} else {0}}    # y yyyy
-    if letter =? 77 {return if count <=? 4 {1} else {0}}                  # M to MMMM
+    if letter =? 77 {return if count <=? 5 {1} else {0}}                  # M to MMMMM
     if letter =? 100 {return if count <=? 2 {1} else {0}}                 # d dd
-    if letter =? 69 {return if count =? 3 or count =? 4 {1} else {0}}     # EEE EEEE
-    if letter =? 72 or letter =? 104 or letter =? 109 or letter =? 115 {return if count <=? 2 {2} else {0}} # H h m s
+    if letter =? 68 {return if count <=? 3 {1} else {0}}                  # D to DDD
+    if letter =? 69 {return if count <=? 6 {1} else {0}}                  # E to EEEEEE
+    if letter =? 72 or letter =? 104 or letter =? 107 or letter =? 75 or letter =? 109 or letter =? 115 {return if count <=? 2 {2} else {0}} # H h k K m s
+    if letter =? 79 {return if count =? 1 or count =? 4 {3} else {0}}     # O OOOO
     if letter =? 83 {return if count <=? 9 {2} else {0}}                  # S
     if letter =? 97 {return if count =? 1 {2} else {0}}                   # a
     if _is_offset(letter) {return if count <=? 5 {3} else {0}}            # X to XXXXX, x, Z
@@ -72,7 +81,7 @@ pattern_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string
         let count=_run(pattern at)
         let shown=_slice(pattern at at+count)
         let group=_form(b count)
-        if group =? 0 {return "'{shown}' is not a pattern field: there are y M d E H h a m s S X x Z VV, and other text goes in quotes"}
+        if group =? 0 {return "'{shown}' is not a pattern field: there are y M L d D E c H h k K a m s S X x Z O VV, and other text goes in quotes"}
         if group =? 1 and not has_date {return "'{shown}' is part of a date, and this value has none"}
         if group =? 2 and not has_time {return "'{shown}' is part of a time of day, and this value has none"}
         if group =? 3 and not has_zone {return "'{shown}' is part of a zone, and this value has none"}
@@ -104,6 +113,14 @@ _two=(n:int64 count:int64):>string=>if count >=? 2 {pad(n 2)} else {"{n}"}
 # (an offset by its letter and count; offset_loss_error has refused any seconds a form drops)
 _offset_text=(offset:int64 letter:int64 count:int64):>string=>{
     if letter =? 90 and count =? 4 {return if offset =? 0 {"GMT"} else {"GMT{_offset_text(offset 88 5)}"}}
+    if letter =? 79 {
+        if count =? 4 {return _offset_text(offset 90 4)}
+        if offset =? 0 {return "GMT"}
+        let size=if offset <? 0 {-offset} else {offset}
+        let minutes=if size%3600 =? 0 {""} else {":{pad((size%3600)//60 2)}"}
+        let seconds=if size%60 =? 0 {""} else {":{pad(size%60 2)}"}
+        return "GMT{if offset <? 0 {"-"} else {"+"}}{size//3600}{minutes}{seconds}"
+    }
     if offset =? 0 and (letter =? 88 or (letter =? 90 and count =? 5)) {return "Z"}
     let size=if offset <? 0 {-offset} else {offset}
     let colon=count =? 3 or count =? 5
@@ -134,13 +151,20 @@ render=(p:Parts pattern:string):>string=>$unsafe {
             continue
         }
         let count=_run(pattern at)
-        let piece=match b {
+        let piece=match _canon(b) {
             <121>=>_year_text(p.year)
-            <77>=>if count =? 3 {_MONTHS[p.month-1][0..3)} else {if count =? 4 {_MONTHS[p.month-1]} else {_two(p.month count)}}
+            <77>=>if count =? 3 {_MONTHS[p.month-1][0..3)} else {if count =? 4 {_MONTHS[p.month-1]} else {if count =? 5 {_MONTHS[p.month-1][0..1)} else {_two(p.month count)}}}
+            <68>=>{
+                let n=(days_from_civil(p.year p.month p.day)-days_from_civil(p.year 1 1)+1).to_int64() ?? 0
+                pad(n count)
+            }
             <100>=>_two(p.day count)
-            <69>=>if count =? 3 {_WEEKDAYS[p.weekday][0..3)} else {_WEEKDAYS[p.weekday]}
+            <69>=>if count <=? 3 {_WEEKDAYS[p.weekday][0..3)} else {if count =? 4 {_WEEKDAYS[p.weekday]} else {_WEEKDAYS[p.weekday][0..count-4)}}
             <72>=>_two(p.hour count)
             <104>=>_two(if p.hour%12 =? 0 {12} else {p.hour%12} count)
+            <107>=>_two(if p.hour =? 0 {24} else {p.hour} count)
+            <75>=>_two(p.hour%12 count)
+            <79>=>_offset_text(p.offset b count)
             <97>=>if p.hour <? 12 {"AM"} else {"PM"}
             <109>=>_two(p.minute count)
             <115>=>_two(p.second count)
@@ -172,6 +196,7 @@ read_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string?=>
     let hour=false
     let twelve=false
     let half=false
+    let yday=false
     let at:int64=0
     loop at <? bytes.length {
         let b=int64(bytes[at])
@@ -183,17 +208,21 @@ read_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string?=>
             at=at+1
             continue
         }
+        let count=_run(pattern at)
+        let letter=_canon(b)
+        if (letter =? 77 or letter =? 69) and count =? 5 {return "'{_slice(pattern at at+count)}' is a narrow name, one letter that several share, so it writes but does not read"}
         if b =? 121 {year=true}
-        if b =? 77 {month=true}
+        if letter =? 77 {month=true}
         if b =? 100 {day=true}
-        if b =? 72 {hour=true}
-        if b =? 104 {twelve=true}
+        if b =? 68 {yday=true}
+        if b =? 72 or b =? 107 {hour=true}
+        if b =? 104 or b =? 75 {twelve=true}
         if b =? 97 {half=true}
-        at=at+_run(pattern at)
+        at=at+count
     }
-    if has_date and not (year and month and day) {return "reading a date needs its year, month and day (y, M and d), and a missing one is not guessed"}
+    if has_date and not (year and ((month and day) or yday)) {return "reading a date needs its year, month and day (y, M and d, or y and D), and a missing one is not guessed"}
     if has_time and not (hour or twelve) {return "reading a time needs its hour (H, or h with a)"}
-    if twelve and not half {return "'h' is a twelve-hour hour, which reads only beside AM or PM: add 'a', or use 'H'"}
+    if twelve and not half {return "'h' and 'K' are twelve-hour hours, which read only beside AM or PM: add 'a', or use 'H'"}
     none
 }
 # (which offset letter a pattern reads, as letter*8+count, or 0 for none)
@@ -211,7 +240,7 @@ offset_form=(pattern:string):>int64=>$unsafe {
             continue
         }
         let count=_run(pattern at)
-        if _is_offset(b) {return b*8+count}
+        if _is_offset(b) or b =? 79 {return b*8+count}
         at=at+count
     }
     0
@@ -304,9 +333,11 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
     let bytes=pattern as array<uint8>
     let c=_Cursor[text 0]
     let r=Read[0 1 1 0 0 0 0 -1 -1 -1000000000 ""]
+    let yday:int64=0
+    let month_or_day=false
     let at:int64=0
     loop at <? bytes.length {
-        let b=int64(bytes[at])
+        let b=_canon(int64(bytes[at]))
         if b =? 39 {
             let close=_closing(pattern at)
             if close >=? bytes.length {return ParseError["a quote in a pattern closes with a quote"]}
@@ -337,10 +368,11 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
             }
             if found =? 0 {return _bad(text pattern "a month's name")}
             r.month=found
+            month_or_day=true
         } else if b =? 69 {
             let found:int64=-1
             loop i in [0..7) {
-                let name=if count =? 3 {_WEEKDAYS[i][0..3)} else {_WEEKDAYS[i]}
+                let name=if count <=? 3 {_WEEKDAYS[i][0..3)} else {if count =? 4 {_WEEKDAYS[i]} else {_WEEKDAYS[i][0..2)}}
                 if found <? 0 and _word(@c name) {found=i}
             }
             if found <? 0 {return _bad(text pattern "a weekday's name")}
@@ -353,6 +385,26 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
             let scale=9-count
             loop i in [0..scale) {v=v*10}
             r.nanosecond=v
+        } else if b =? 79 {
+            if not _word(@c "GMT") {return _bad(text pattern "an offset written as `{_slice(pattern at at+count)}`, as {_offset_text(-18000 b count)}")}
+            let sign=_byte(c c.at)
+            if sign =? 43 or sign =? 45 {
+                c.at=c.at+1
+                let hours=_number(@c if count =? 4 {2} else {1} 2)
+                let minutes:int64=0
+                let seconds:int64=0
+                if _byte(c c.at) =? 58 {
+                    c.at=c.at+1
+                    minutes=_number(@c 2 2)
+                    if _byte(c c.at) =? 58 {
+                        c.at=c.at+1
+                        seconds=_number(@c 2 2)
+                    }
+                } else if count =? 4 {minutes=-1}
+                if hours <? 0 or hours >? 23 or minutes <? 0 or minutes >? 59 or seconds <? 0 or seconds >? 59 {return _bad(text pattern "an offset written as `{_slice(pattern at at+count)}`, as {_offset_text(-18000 b count)}")}
+                let size=hours*3600+minutes*60+seconds
+                r.offset=if sign =? 45 {-size} else {size}
+            } else {r.offset=0}
         } else if _is_offset(b) {
             let offset=_read_offset(@c b count)
             if offset =? -1000000000 {return _bad(text pattern "an offset written as `{_slice(pattern at at+count)}`, as {_offset_text(-18000 b count)}")}
@@ -363,11 +415,24 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
             if c.at =? start {return _bad(text pattern "a zone's name")}
             r.zone=_slice(text start c.at)
         } else {
-            let v=_number(@c count 2)
+            let v=_number(@c count if b =? 68 {3} else {2})
             if v <? 0 {return _bad(text pattern "a number")}
+            if b =? 77 or b =? 100 {month_or_day=true}
             if b =? 77 {r.month=v}
             else if b =? 100 {r.day=v}
+            else if b =? 68 {
+                if v <? 1 {return ParseError["'{text}' has day {v} of the year, which counts from 1"]}
+                yday=v
+            }
             else if b =? 72 {r.hour=v}
+            else if b =? 107 {
+                if v <? 1 or v >? 24 {return ParseError["'{text}' has hour {v}, which `k` reads as 1 to 24"]}
+                r.hour=v%24
+            }
+            else if b =? 75 {
+                if v >? 11 {return ParseError["'{text}' has hour {v}, which `K` reads as 0 to 11"]}
+                r.hour=v
+            }
             else if b =? 104 {
                 if v <? 1 or v >? 12 {return ParseError["'{text}' has hour {v}, which `h` reads as 1 to 12"]}
                 r.hour=if v =? 12 {0} else {v}
@@ -379,6 +444,15 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
     }
     if c.at not=? (text as array<uint8>).length {return ParseError["'{text}' has more than `{pattern}` reads"]}
     if r.afternoon =? 1 {r.hour=r.hour+12}
+    if yday >? 0 {
+        let start=days_from_civil(r.year 1 1)
+        let length=(days_from_civil(r.year+1 1 1)-start).to_int64() ?? 0
+        if yday >? length {return ParseError["{_year_text(r.year)} has no day {yday}"]}
+        let [y m d]=civil_from_days(start+yday-1)
+        if month_or_day and (m not=? r.month or d not=? r.day) {return ParseError["'{text}' names day {yday} of {_year_text(r.year)}, which is {_year_text(r.year)}-{pad(m 2)}-{pad(d 2)}, not {_year_text(r.year)}-{pad(r.month 2)}-{pad(r.day 2)}"]}
+        r.month=m
+        r.day=d
+    }
     if r.month <? 1 or r.month >? 12 {return ParseError["month {r.month} is not 1 to 12"]}
     if r.day <? 1 or r.day >? days_in_month(r.year r.month) {return ParseError["{_year_text(r.year)}-{pad(r.month 2)} has no day {r.day}"]}
     if r.hour >? 23 or r.minute >? 59 or r.second >? (if leap {60} else {59}) {return ParseError["{pad(r.hour 2)}:{pad(r.minute 2)}:{pad(r.second 2)} is not a time of day"]}
