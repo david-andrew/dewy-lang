@@ -23,7 +23,7 @@ from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_se
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_single_bcast_call fact_slice_elements)
 from p"facts_changes.dewy" import (fact_changes fact_enum_cast fact_handle_opaque fact_length_comparison fact_partial_opaque fact_partial_place fact_pure_binary fact_pure_conversion fact_pure_intrinsic fact_unit_erased)
 from p"facts_collect.dewy" import (fact_collect)
-from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
+from p"facts_compare.dewy" import (fact_apart_on fact_add_fits fact_assume fact_compare fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
 from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_condition_in fact_pattern_tag fact_tag)
 from p"facts_elements.dewy" import (fact_fixed_check fact_permuted_elements fact_stepped)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
@@ -38,7 +38,7 @@ from p"facts_maps.dewy" import (fact_ensured_close fact_keys_copy fact_keys_elem
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
 from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bitwise fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
-from p"facts_membership.dewy" import (mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_result_fresh mem_wanted)
+from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_contains_fn mem_field_read mem_handle_type mem_note mem_result_fresh mem_wanted)
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
@@ -756,7 +756,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
     # backedge: skip evaluating that arm and assume the surviving branch in place.
-    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and s.conditional.length =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active {
+    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not mem_passing(fact_owner) and not ownership_fact_cleanup and ownership_decls.length =? 0 and s.conditional.length =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active {
         let tb=CaptureWord(nodes.ptr[n].b)
         let ec=CaptureWord(nodes.ptr[n].c)
         let back_only=ft_back_only()
@@ -1436,8 +1436,11 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # (a sibling bound's elements stay below a length that only grew, though it was a constant)
             else if old.lo =? old.hi and delta >? 0 and ref_self_active {fact_difference(@s length size 0 n)}
         }
-        if plain and id =? IN.push and position not=? 0 and fact_loops.length =? 0 and tkind(fact_type(ntype(kid(n 1)))) =? 'array' {
-            let appended=fact_replace(@s base length true position ntype(a))
+        # (once memberships are in play, any push keeps the elements below the old length:
+        # a slot table's members, facts_membership)
+        if plain and id =? IN.push and (position not=? 0 or fact_apart_on) and fact_loops.length =? 0 and (tkind(fact_type(ntype(kid(n 1)))) =? 'array' or fact_apart_on) {
+            let pushed=if position not=? 0 {position} else {fact_fresh(@s ntype(kid(n 1)))}
+            let appended=fact_replace(@s base length true pushed ntype(a))
             fresh=fact_replace(@s appended (-1) false size ntype(a))
         }
         else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false size))}
@@ -2348,6 +2351,8 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
             if proof_active and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {proof_exit(fact_owner n @s)}
             if result_active {result_exit(fact_owner r n @s)}
             if fact_summary_owner not=? 0 and fact_summary_owner =? fact_owner {fact_summary_record(@s r)}
+            # (a membership summary's member pass reads every exit: facts_membership)
+            else if fact_speculating >? 0 and mem_passing(fact_owner) {mem_pass_exit(@s r)}
             s.live=false
             return r
         }

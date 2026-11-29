@@ -1,0 +1,22 @@
+# A per-frame arena whose validity is an epoch: `alloc` pushes an item, which
+# keeps every reference (the member pass shows the epoch is not written and
+# the items only grow), so a reference made before a loop of allocations
+# stays usable in it.
+Ref:type=[index:int64 epoch:int64]
+Arena:type=[items:array<int64>=[] epoch:int64=0]
+contains=(a:Arena r:Ref):>bool => r.epoch =? a.epoch and r.index >=? 0 and r.index <? a.items.length
+alloc=(@a:Arena x:int64):>Ref<(in? a)> => {
+    a.items.push(x)
+    Ref[a.items.length - 1 a.epoch]
+}
+at=(a:Arena r:Ref<(in? a)>):>int64 => a.items[r.index]
+main=():>void=>{
+    let a=Arena[]
+    let root=a.alloc(10)
+    let total:int=0
+    loop i in [0..4) {
+        let s=a.alloc(i)
+        total += a.at(root) + a.at(s)
+    }
+    printl(total)
+}

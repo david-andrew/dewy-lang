@@ -946,10 +946,41 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
             if fact_product_compare(s a b lim) {return 1}
         }
     }
+    if op =? 'eq' and fact_apart_on and fact_index_apart(s a b) {return int64(invert)}
     if ta_op not=? 'plus' and ta_op not=? 'minus' and ta_op not=? 'star' and tb_op not=? 'plus' and tb_op not=? 'minus' and tb_op not=? 'star' {return -1}
     let aff=fact_affine_compare(s op a b)
     if invert and aff >=? 0 {return 1 - aff}
     aff
+}
+# Disequality from element facts (handles round1 §4.5): two indexes of one
+# array value whose elements have disjoint known intervals, or a field of
+# them does (`slots[slot].live` false, `slots[h.slot].live` true), differ.
+# Demanded: on once memberships are in play (fact_note_apart). O(projections
+# of the state), only where the cheaper tests left the question open.
+let fact_apart_on:bool=false
+fact_note_apart=():>void=>{fact_apart_on=true}
+fact_index_apart=(s:FactState a:CompareWord b:CompareWord):>bool=>{
+    loop p in s.projections {
+        if not p.element or p.selector not=? a {continue}
+        let q=fact_projection_find(s p.base b true)
+        if q <? 0 {continue}
+        let other=s.projections[q].value
+        if fact_bounds_apart(s p.value other) {return true}
+        if p.value =? 0 or other =? 0 or fact_terms[p.value].type =? T_BOOL {continue}
+        # (a field of the two elements)
+        loop r in s.projections {
+            if r.base not=? p.value or r.element or r.selector <? 0 {continue}
+            let o=fact_projection_find(s other r.selector false)
+            if o >=? 0 and fact_bounds_apart(s r.value s.projections[o].value) {return true}
+        }
+    }
+    false
+}
+fact_bounds_apart=(s:FactState x:CompareWord y:CompareWord):>bool=>{
+    if x =? 0 or y =? 0 {return false}
+    let a=fact_bound(s x)
+    let b=fact_bound(s y)
+    not a.wide and not b.wide and (a.hi <? b.lo or b.hi <? a.lo)
 }
 fact_inverse=(op:Tok):>Tok=>{
     if op =? 'eq' {return 'ne'}

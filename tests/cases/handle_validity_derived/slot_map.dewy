@@ -1,0 +1,41 @@
+# A slot map of the program's own: `add` and `drop` write the slot table that
+# `contains` reads, and their membership summaries are derived from their
+# bodies (the member pass): `add` keeps every member and gives a fresh one, as
+# it reuses a slot only while it is free; `drop(n)` keeps every member whose
+# slot differs from n's.
+Node:type=[slot:int64 gen:int]
+Slot:type=[x:int64=0 gen:int=0 live:bool=false]
+Graph:type=[slots:array<Slot>=[] free:array<int64>=[]]
+contains=(g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+add=(@g:Graph x:int64):>Node<(in? g)> => {
+    if not g.free.is_empty {
+        let slot=g.free.pop()
+        if slot >=? 0 and slot <? g.slots.length and not g.slots[slot].live {
+            g.slots[slot].x=x
+            g.slots[slot].gen += 1
+            g.slots[slot].live=true
+            return Node[slot g.slots[slot].gen]
+        }
+    }
+    let slot=g.slots.length
+    g.slots.push(Slot[x])
+    g.slots[slot].gen=1
+    g.slots[slot].live=true
+    Node[slot 1]
+}
+get=(g:Graph n:Node<(in? g)>):>int64 => g.slots[n.slot].x
+drop=(@g:Graph n:Node<(in? g)>):>void => {
+    g.slots[n.slot].live=false
+    g.free.push(n.slot)
+}
+main=():>void=>{
+    let g=Graph[]
+    let a=g.add(5)
+    let b=g.add(7)
+    printl(g.get(a) + g.get(b))
+    g.drop(b)
+    printl(g.get(a))
+    let c=g.add(9)
+    printl(g.get(a) + g.get(c))
+    printl("{b in? g} {c.slot} {c.gen}")
+}
