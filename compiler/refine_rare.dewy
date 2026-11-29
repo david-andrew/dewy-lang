@@ -41,7 +41,7 @@ from p"lower_group.dewy" import (gen_expr)
 from p"lower_storage.dewy" import (arr_len release endc iff)
 from p"math_ops.dewy" import (math_call math_word)
 from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_op)
-from p"refine.jo" import (RefArrayCall ref_arm_checks ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals ref_pair_hints ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
+from p"refine.jo" import (RefArrayCall ref_arm_checks ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals ref_pair_hints ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_has_formals mk_refined ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested)
@@ -56,7 +56,8 @@ from p"string_domains.jo" import (string_domain_conversion_stops string_domain_p
 from p"type_ops.dewy" import (dt mk_array mk_generator)
 from p"type_refinement.dewy" import (tr_limit)
 from p"type_value_arguments.dewy" import (integer_parameter_literal integer_parameter_type)
-from p"types.jo" import (T_I16 T_I32 T_I8 T_INT T_MATH_INT T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int prune struct_targ structs tkind type_eq types)
+from p"types.jo" import (T_I16 T_I32 T_I8 T_INT T_MATH_INT T_STR T_U16 T_U32 T_U64 T_U8 T_VOID fields has_var is_int prune struct_targ structs tkind type_eq types union_members)
+from p"union_conversion_nodes.dewy" import (union_arm_holder union_arms_within)
 from p"util.jo" import (files name_of names pos_file pos_off pos_in_lib err_notes)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"safe_paths.jo" import (ut_safe_used)
@@ -1293,6 +1294,32 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
     refine_owners[owner]=true
     n
 }
+# A call's union argument made its parameter's union through refined arms, `pin(w
+# previous at)` for `previous:Body|Ground` and `a:Body<(in? w)>|Ground`: the re-tagging
+# conversion, and per such arm a check of its contract on the payload (a node outside the
+# tree), which the call's facts decide where the tag picks the arm (facts_forks
+# fact_call_arguments) and, unproven under `$runtime_checks`, lowering tests where it runs
+# (refine_ops refine_gen_args). O(members^2).
+ref_union_arm_checks=(n:int64 source:int64 to:int64):>bool=>$unsafe {
+    if not union_arms_within(source to) {return false}
+    wrap_conv(n CV.union_ to)
+    let operand=RefineRareWord(nodes.ptr[n].a)
+    let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
+    let arms:array<int64>=[]
+    let targets=union_members(to)
+    loop i in 0.. and m in union_members(source) {
+        let t=prune(targets[union_arm_holder(to m)])
+        if type_eq(t m) {continue}
+        let c=RefineRareWord(nodes.length)
+        nodes.push(Node(kind='conv' pos=nodes.ptr[n].pos a=int32(operand) aux=int32(int64(CV.refinement)) type=int32(m) flags=int32(NF_CHECKED) op_ext=node_with_aux2(uint32(0) int32(t))))
+        arms.push(i)
+        arms.push(c)
+        refine_requests.push(FactRequest(c owner))
+    }
+    refine_owners[owner]=true
+    ref_union_arms[n]=arms
+    true
+}
 # Resolve a projection against its concrete binder before publishing a contract.
 ref_projection_type=(root:int64 path:array<int64> pos:int64):>int64=>$unsafe {
     if path.length =? 1 and path[0] <=? -2 and is_nd(representation_type(root)) {return T_INT}
@@ -1311,6 +1338,7 @@ refine_reset=():>void=>{
     str_sets=[[]]
     total_literals=dict<int64 bool>()
     ref_arm_checks=dict<int64 bool>()
+    ref_union_arms=dict<int64 array<int64>>()
     str_set_types=[0]
     ref_predicates=[[]]
     refine_active=false

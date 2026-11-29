@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_BELOW FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner)
+from p"facts.jo" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_BELOW FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -35,7 +35,7 @@ from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"refine_transfers.dewy" import (ref_assume ref_capture_links ref_check ref_fact_current_entry)
 from p"refine_rare.dewy" import (ref_named_locals)
-from p"refine.jo" import (ref_predicates ref_self_active)
+from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms)
 from p"refine_metadata.dewy" import (refine_storage)
 from p"refine_siblings.dewy" import (ref_sib_atom ref_sib_contract ref_sib_limit)
 from p"refine_rare.dewy" import (ref_signature_has)
@@ -432,6 +432,32 @@ fact_arm_argument=(arg:ForkWord):>bool=>$unsafe {
     let c=kid(arg 0)
     nodes.ptr[c].kind =? 'conv' and nodes.ptr[c].aux =? int32(int64(CV.refinement))
 }
+# A call's union argument reaching refined arms of its parameter, `pin(w previous at)`
+# for `previous:Body|Ground` (refine_rare ref_union_arm_checks): the re-tagging
+# conversion. O(1).
+fact_union_arms_argument=(arg:ForkWord):>bool=>$unsafe {
+    ref_union_arms.length >? 0 and nodes.ptr[arg].kind =? 'conv' and ref_union_arms.has(arg)
+}
+# Each such arm's contract, on the payload of the union value u where its tag picks
+# the arm: proven outright when u's tag is another member's. O(arms).
+fact_union_arms_check=(arg:ForkWord u:ForkWord values:array<int64> @s:FactState):>void=>$unsafe {
+    let arms=ref_union_arms[arg]
+    loop k in [0..arms.length >> 1) {
+        let c=arms[2 * k + 1]
+        let found=if u =? 0 {-1} else {fact_projection_find(s u (-3) false)}
+        if found >=? 0 {
+            let tag=fact_bound(s s.projections[found].value)
+            if not tag.wide and (tag.hi <? arms[2 * k] or tag.lo >? arms[2 * k]) {
+                nodes.ptr[c].ival=1
+                fact_validated[c]=true
+                continue
+            }
+        }
+        let payload=if u =? 0 or not s.live {0} else {fact_project(@s u (-4) false ForkWord(nodes.ptr[c].type))}
+        if payload =? 0 {payload=fact_new(@s FactBound() FactTerm(type=ForkWord(nodes.ptr[c].type)))}
+        ref_check(c payload values @s)
+    }
+}
 # Both value-demanded and contract-only calls check actuals after their
 # effects, in the same source evaluation order and with the same entry.
 fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
@@ -439,6 +465,7 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
     let pending=fact_pending.length
     # (each refined arm's payload, checked with the others: fact_arm_argument)
     let arms:array<int64>=[]
+    let unions:array<int64>=[]
     let call=nodes.ptr[n].aux not=? 3
     loop i in call_eval_order(n) {
         let arg=kid(n i)
@@ -447,6 +474,14 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
             fact_covered=fact_refinement_covers(arg)
             values[i]=fact_capture(ForkWord(nodes.ptr[arg].a) @s)
             fact_covered=outer
+        }
+        else if call and fact_union_arms_argument(arg) {
+            # (the union as passed: its arms are checked with the other arguments)
+            let u=fact_capture(ForkWord(nodes.ptr[arg].a) @s)
+            values[i]=fact_new(@s FactBound() FactTerm(type=ntype(arg)))
+            if unions.length =? 0 {unions=fill(0 nkids(n))}
+            unions[i]=u
+            if u =? 0 {unions[i]=-1}
         }
         else if call and fact_arm_argument(arg) {
             # (the member's value, its tag and payload, as fc_call builds it)
@@ -481,6 +516,10 @@ fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
         let arg=kid(n i)
         if arms.length >? 0 and arms[i] not=? 0 {
             ref_check(kid(arg 0) arms[i] values @s)
+            continue
+        }
+        if unions.length >? 0 and unions[i] not=? 0 {
+            fact_union_arms_check(arg (if unions[i] <? 0 {0} else {unions[i]}) values @s)
             continue
         }
         if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}

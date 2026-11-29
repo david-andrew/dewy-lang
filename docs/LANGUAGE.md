@@ -929,7 +929,8 @@ return is proven by that body too (`Key[0]` is in `b` once `b.xs.length >? 0`). 
 optional or union arm, `:>Key<(in? b)> | none`, it holds once a test (`k isnt? none`)
 picks the arm; a parameter's arm, `a:Body<(in? w)> | Ground`, is required of a call's
 argument for that arm and holds in the callee once `a is? Body` (or `isnt? Body`) picks
-it. A helper with no result contract that returns such a call's result, `let b =
+it. A union argument holding either arm, `previous:physics.Anchor` (`Body | Ground`),
+needs it of its payload only where its tag is `Body`. A helper with no result contract that returns such a call's result, `let b =
 scene.world.add_box(...)`, then only calls that keep the world's bodies, gives its
 caller the membership too. A generic `contains` serves every instance a contract names. On a record
 field, `Level:type = [world:World player:Body<(in? world)>]`, it is a promise kept after
@@ -944,7 +945,8 @@ helper that returns one), and anything else forgets. A library function taking o
 plain values (`polygon(points color)`, `w.bodies_at(p)`, `printl`) cannot reach the
 program's places, so it keeps memberships on a global world. A loop keeps a
 membership held on entry, of a handle carried from one pass to the next (`previous =
-plank`) or of one a removal of another handle leaves, when every pass of its body
+plank`, also into a union first holding the other arm, `let previous:physics.Anchor =
+physics.ground`) or of one a removal of another handle leaves, when every pass of its body
 keeps it. A `contains` whose body is one membership of its fields,
 `contains = (w:World b:Body):>bool => b.h in? w.bodies`, is that membership. An
 unproven one is an error naming the handle and the container; under `$runtime_checks`

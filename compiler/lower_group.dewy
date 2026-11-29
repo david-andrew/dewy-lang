@@ -78,7 +78,8 @@ from p"place_routes.dewy" import (place_route)
 from p"poly_closure.jo" import (poly_families)
 from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"units.jo" import (quantity_base)
-from p"refine.jo" import (refine_active)
+from p"refine.jo" import (ref_union_arms refine_active)
+from p"union_conversion_nodes.dewy" import (union_arm_holder)
 from p"refine_metadata.dewy" import (ref_pair_erased representation_type)
 from p"refine_ops.dewy" import (ref_gen_check refine_gen refine_gen_args)
 from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_has_defer uq_lambda uq_returned uq_scan uq_written)
@@ -3423,13 +3424,17 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
         loop i in [0..union_members(source_type).length) and m in union_members(source_type) {
             iff(e_bin('eq' VI tag e_iconst(i)));
             let j=union_holder(to m false)
+            # (a refined arm a checked argument reaches, refine_rare ref_union_arm_checks: the
+            # same representation)
+            let armed=j <? 0 and ref_union_arms.length >? 0 and ref_union_arms.has(e)
+            if armed {j=union_arm_holder(to m)}
             if j <? 0 {e_call_nr1(rt("__panic_narrow") e_daddr(loc_data(nodes.ptr[e].pos)) -1);}
             else {
                 e_store(d 0 e_iconst(j) 4);
                 let fo:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[fsi].variants) + i].fields)].offset)
                 let to_off:LGWord=LGWord(fields.ptr[LGWord(variants.ptr[LGWord(structs.ptr[tsi].variants) + j].fields)].offset)
                 let tm=union_members(to)[j]
-                if not type_eq(tm m) {e_store(d to_off set_word_moved(e_load(VI src fo tsize(m)) m tm nodes.ptr[e].pos) tsize(tm));}
+                if not armed and not type_eq(tm m) {e_store(d to_off set_word_moved(e_load(VI src fo tsize(m)) m tm nodes.ptr[e].pos) tsize(tm));}
                 else if tsize(m) >? 0 {e_copy(e_addi(d to_off) e_addi(src fo) tsize(m));}
             }
             endc();

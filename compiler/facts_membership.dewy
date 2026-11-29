@@ -44,7 +44,7 @@ from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_truth)
 from p"facts_pools.dewy" import (fact_pool_handle_type fact_pool_keep fact_pool_rank fact_pool_type)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
 from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
-from p"types.jo" import (T_BOOL T_INT fields prune structs tkind types)
+from p"types.jo" import (T_BOOL T_INT fields is_union prune structs tkind types union_members)
 from p"util.jo" import (err_notes intern name_of pos_in_lib)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_context wit_fail)
@@ -1231,7 +1231,10 @@ mem_record_check=(n:MemWord parent:MemWord rt:MemWord @s:FactState):>void=>$unsa
 # transfer: Pool's model and the call summaries. Demanded: a function whose
 # facts hold memberships; O(bindings x holder routes) to choose, at most
 # MEM_LOOP_CANDIDATES.
-MemCarried:type=[handle:PlaceIdentity container:PlaceIdentity path:array<int64>=[] types:array<int64>=[] f:int64=0]
+# A union local holding a handle in one arm, `previous:Body|Ground`, carries the
+# membership of that arm's payload: held where its tag is another member's, so
+# `previous = physics.ground` before the loop and `previous = plank` in it keep it.
+MemCarried:type=[handle:PlaceIdentity container:PlaceIdentity path:array<int64>=[] types:array<int64>=[] f:int64=0 arm:int64=-1 payload:int64=0]
 const MEM_LOOP_CANDIDATES:int64=8
 const MEM_LOOP_PASSES:int64=3
 let mem_handles:dict<int64 bool>=dict<int64 bool>()
@@ -1284,7 +1287,8 @@ mem_carried_atom=(@s:FactState c:MemCarried):>MemWord=>$unsafe {
     let i=fact_binding(s c.handle)
     let j=fact_binding(s c.container)
     if i <? 0 or j <? 0 {return 0}
-    let h=s.bindings[i].value
+    let h=mem_carried_handle(@s c s.bindings[i].value)
+    if h <? 0 {return -1}
     let v=s.bindings[j].value
     loop k in [0..c.path.length) {
         if v =? 0 {return 0}
@@ -1292,8 +1296,20 @@ mem_carried_atom=(@s:FactState c:MemCarried):>MemWord=>$unsafe {
     }
     mem_atom(@s c.f v h)
 }
+# The handle a candidate names in value h: h, or a union arm's payload; -1 when h's
+# tag is known to be another member's (nothing to hold). O(projections of h).
+mem_carried_handle=(@s:FactState c:MemCarried h:MemWord):>MemWord=>$unsafe {
+    if c.arm <? 0 or h =? 0 {return h}
+    let found=fact_projection_find(s h (-3) false)
+    if found >=? 0 {
+        let tag=fact_bound(s s.projections[found].value)
+        if not tag.wide and (tag.hi <? c.arm or tag.lo >? c.arm) {return -1}
+    }
+    fact_project(@s h (-4) false c.payload)
+}
 mem_carried_held=(@s:FactState c:MemCarried):>bool=>{
     let atom=mem_carried_atom(@s c)
+    if atom <? 0 {return true}
     if atom =? 0 {return false}
     let b=fact_bound(s atom)
     b.lo >=? 1 and not b.wide
@@ -1305,12 +1321,23 @@ mem_loop_candidates=(pre:FactState s:FactState):>array<MemCarried>=>$unsafe {
     if not mem_demanded or not pre.live or not s.live {return out}
     let handles:array<PlaceIdentity>=[]
     let handle_types:array<int64>=[]
+    let handle_arms:array<int64>=[]
     loop b in pre.bindings {
         if b.place.root not=? 'local' or b.place.projection not=? 'root' {continue}
         let t=MemWord(locals.ptr[b.place.declaration].type)
         if mem_handle_type(t) {
             handles.push(b.place)
             handle_types.push(t)
+            handle_arms.push(-1)
+        }
+        else if is_union(fact_type(t)) {
+            loop i in 0.. and m in union_members(fact_type(t)) {
+                if mem_handle_type(m) {
+                    handles.push(b.place)
+                    handle_types.push(m)
+                    handle_arms.push(i)
+                }
+            }
         }
     }
     if handles.length =? 0 {return out}
@@ -1319,7 +1346,14 @@ mem_loop_candidates=(pre:FactState s:FactState):>array<MemCarried>=>$unsafe {
         if b.place.projection not=? 'root' or b.place.root not=? 'local' and b.place.root not=? 'global' {continue}
         let t=if b.place.root =? 'local' {MemWord(locals.ptr[b.place.declaration].type)} else {MemWord(globals.ptr[b.place.declaration].type)}
         if not mem_holder_type(t 0) {continue}
-        loop k in [0..handles.length) {mem_routes(t handle_types[k] handles[k] b.place [] [] @routes)}
+        loop k in [0..handles.length) {
+            let first=routes.length
+            mem_routes(t handle_types[k] handles[k] b.place [] [] @routes)
+            loop r in [first..routes.length) {
+                routes[r].arm=handle_arms[k]
+                routes[r].payload=handle_types[k]
+            }
+        }
     }
     if routes.length =? 0 {return out}
     let at_entry=pre
@@ -1341,7 +1375,8 @@ mem_loop_assume=(@s:FactState cands:array<MemCarried>):>void=>$unsafe {
             if v =? 0 {break}
             v=fact_project(@s v c.path[k] false c.types[k])
         }
-        if v not=? 0 {mem_assume_atom(@s c.f v s.bindings[i].value);}
+        let h=mem_carried_handle(@s c s.bindings[i].value)
+        if v not=? 0 and h >? 0 {mem_assume_atom(@s c.f v h);}
     }
 }
 # The candidates held in every live state of `ends` (a backedge and the exits).

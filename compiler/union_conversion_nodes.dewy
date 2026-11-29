@@ -1,12 +1,13 @@
 $runtime_checks
 from p"coercion_queries.dewy" import (can_coerce)
-from p"refine.jo" import (str_sets)
+from p"refine.jo" import (refine_active str_sets)
 from p"literal_context.dewy" import (is_lit union_text_target)
 from p"literal_context.dewy" import (lit_default)
-from p"types.jo" import (T_STR prune type_eq union_members)
+from p"types.jo" import (T_STR prune type_eq types union_members)
 from p"ast.jo" import (NF_CHECKED nodes set_list)
 from p"facts.jo" import (fact_divisors fact_fixed_requests)
 from p"node_store.dewy" import (Node node_with_aux2)
+from p"type_ops.dewy" import (union_holder)
 
 UnionConvWord:type=int64<overflow='wrap'>
 
@@ -49,4 +50,31 @@ union_target=(n:int64 source_type:int64 u:int64):>int64=>$unsafe {
         if can_coerce(n source_type m) {return i}
     }
     -1
+}
+
+# The member of union u a value of member type m becomes: m's own, or else u's one
+# refined arm of m, `Body<(in? w)>` in `Body<(in? w)> | Ground` for a `Body` (whose
+# contract is then checked: refine_rare ref_union_arm_checks), or -1. O(members).
+union_arm_holder=(u:UnionConvWord m:UnionConvWord):>int64=>$unsafe {
+    let j=union_holder(u m true)
+    if j >=? 0 or not refine_active {return j}
+    let found:int64=-1
+    loop i in 0.. and x in union_members(u) {
+        let t=prune(x)
+        if types.ptr[t].kind =? 'refined' and types.ptr[t].bits >=? 0 and type_eq(UnionConvWord(types.ptr[t].elem) m) {
+            if found >=? 0 {return -1}
+            found=i
+        }
+    }
+    found
+}
+# Whether every member of union a has a holder in union b, some through a refined arm. O(members^2).
+union_arms_within=(a:UnionConvWord b:UnionConvWord):>bool=>{
+    let refined=false
+    loop m in union_members(a) {
+        let j=union_arm_holder(b m)
+        if j <? 0 {return false}
+        if not type_eq(union_members(b)[j] m) {refined=true}
+    }
+    refined
 }

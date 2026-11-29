@@ -26,7 +26,7 @@ from p"facts_arrays.dewy" import (fact_array_call)
 from p"facts_changes.dewy" import (fact_enum_cast fact_handle_opaque fact_partial_opaque fact_pure_binary fact_pure_conversion fact_pure_intrinsic)
 from p"facts_forgets.dewy" import (fact_exposed fact_fn_in_lib fact_own_local fact_pointer_cast fact_written_root)
 from p"refine_rare.dewy" import (ref_named_locals)
-from p"facts_forks.dewy" import (fact_arm_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_seed_lambdas)
+from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
 from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call)
 from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call)
@@ -51,7 +51,7 @@ from p"places.jo" import (place_locked)
 from p"predicate_summaries.dewy" import (fact_predicate_summary)
 from p"proof_ops.dewy" import (ref_refined_result)
 from p"proofs.jo" import (proof_active result_active)
-from p"refine.jo" import (ref_predicates ref_self_active refine_active)
+from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 is_int prune struct_targ structs tkind types)
 from p"util.jo" import (intern)
@@ -705,6 +705,16 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
                 mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
                 fsp_push_val(arg)
                 fact_slice_contract_actuals(n kid(arg 0))
+            } else {fsp_push_val(n)}
+        }
+        # (a union reaching refined arms of the parameter's: each arm's check, facts_forks
+        # fact_union_arms_argument)
+        else if fact_union_arms_argument(arg) {
+            if direct {
+                mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                fsp_push_val(arg)
+                let arms=ref_union_arms[arg]
+                loop k in [0..arms.length >> 1) {fact_slice_contract_actuals(n arms[2 * k + 1])}
             } else {fsp_push_val(n)}
         }
     }

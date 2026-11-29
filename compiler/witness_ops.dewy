@@ -32,7 +32,7 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_narrowing ref_spans)
+from p"refine.jo" import (ref_narrowing ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
@@ -1149,8 +1149,16 @@ wit_ref_side=(term:RefTerm value:WitWord n:WitWord self:string):>WitSide=>$unsaf
 }
 # The call one of whose arguments is n, in the analyzed function; 0 for none.
 # O(function size), on the error path only.
-wit_call_holding=(n:WitWord):>WitWord=>$unsafe {
+wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
     if fact_owner <=? 0 or fact_owner >=? fns.length or fns.ptr[fact_owner].body =? 0 {return 0}
+    # (a refined arm's check on a union argument stands for that argument: refine_rare
+    # ref_union_arm_checks)
+    let n=n0
+    loop [conversion arms] in ref_union_arms {
+        loop k in [0..arms.length >> 1) {
+            if arms[2 * k + 1] =? n0 {n=conversion}
+        }
+    }
     let stack=[WitWord(fns.ptr[fact_owner].body)]
     let visits:WitWord=0
     loop stack.length >? 0 and visits <? 200000 {

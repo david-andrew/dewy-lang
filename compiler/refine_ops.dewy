@@ -14,7 +14,7 @@ from p"host_binds.jo" import (ref_intern_host)
 from p"lower.jo" import (Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
 from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection)
-from p"refine.jo" import (ref_arm_checks ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
+from p"refine.jo" import (ref_arm_checks ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
@@ -31,7 +31,8 @@ from p"util.jo" import (files name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff release)
 from p"ir.jo" import (VI)
-from p"ir_builders.dewy" import (e_bin e_call e_iconst)
+from p"ir_builders.dewy" import (e_bin e_call e_iconst e_load)
+from p"union_conversion_nodes.dewy" import (union_arm_holder)
 from p"ir_types.dewy" import (Op)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr lf_of_inst loc_data rt str_data)
 from p"facts_membership.dewy" import (mem_find)
@@ -379,7 +380,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let na=args.length
     loop k in [0..na) {
         let index=ap[k]
-        if nodes[index].kind =? 'conv' and nodes[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 {has_ref=true; break}
+        if nodes[index].kind =? 'conv' and nodes[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and ref_union_arms.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -389,18 +390,38 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let loaded=false
     loop i in 0.. and n in args {
         let arm=ref_arm_check(n)
-        if arm =? 0 and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
+        let arms=ref_union_arms.length >? 0 and ref_union_arms.has(n)
+        if arm =? 0 and not arms and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
             loop j in 0.. and t in arg_types {
                 if j <? 62 and mutmask & (1 << j) not=? 0 {captured[j]=load_val(representation_type(t) captured[j] 0)}
             }
         }
-        if arm not=? 0 {
+        if arms {ref_gen_union_arms(n captured[i] captured arg_types)}
+        else if arm not=? 0 {
             ref_gen_check(arm ref_arm_values[arm] captured arg_types)
             ref_arm_values.remove(arm);
         }
         else {ref_gen_check(n captured[i] captured arg_types)}
+    }
+}
+# A union argument reaching refined arms of its parameter (refine_rare
+# ref_union_arm_checks): each arm the facts left unproven is checked on the payload
+# where the converted value's tag picks it. O(arms).
+ref_gen_union_arms=(n:RefineOpWord value:RefineOpWord args:array<int64> arg_types:array<int64>):>void=>$unsafe {
+    let to=prune(ntype(n))
+    let arms=ref_union_arms[n]
+    let tsi=RefineOpWord(types.ptr[to].st)
+    loop k in [0..arms.length >> 1) {
+        let c=arms[2 * k + 1]
+        if nodes.ptr[c].ival =? 1 {continue}
+        let m=RefineOpWord(nodes.ptr[c].type)
+        let j=union_arm_holder(to m)
+        let offset=RefineOpWord(fields.ptr[RefineOpWord(variants.ptr[RefineOpWord(structs.ptr[tsi].variants) + j].fields)].offset)
+        iff(e_bin('eq' VI e_load(VI value 0 4) e_iconst(j)));
+        ref_gen_check(c load_val(representation_type(m) value offset) args arg_types)
+        endc();
     }
 }
 refine_gen_entry=(f:int64):>void=>$unsafe {
