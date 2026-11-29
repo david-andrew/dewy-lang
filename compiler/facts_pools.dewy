@@ -52,6 +52,14 @@ fact_pool_type=(t0:PoolWord):>bool=>$unsafe {
     if structs.ptr[st].name not=? "Pool" {return false}
     pool_library_decl(PoolWord(structs.ptr[st].decl))
 }
+# The bundled Pool's Handle type. O(1).
+fact_pool_handle_type=(t0:PoolWord):>bool=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'struct_' {return false}
+    let st=PoolWord(types.ptr[t].st)
+    if structs.ptr[st].name not=? "Handle" {return false}
+    pool_library_decl(PoolWord(structs.ptr[st].decl))
+}
 fact_pool_member=(@s:FactState pool:PoolWord handle:PoolWord):>PoolWord=>{
     fact_project(@s pool handle true T_INT)
 }
@@ -118,8 +126,9 @@ fact_pool_check=(n:PoolWord @s:FactState pool:PoolWord handle:PoolWord):>void=>$
     if dir_defer(n "cannot prove the handle is in the pool" true) {return}
     wit_fail(nodes.ptr[n].pos "cannot prove the handle is in the pool")
 }
-# A loop's havoc of `pool[h] = x` (fact_changes): the pool local's new value
-# keeps its memberships, as the call's own transfer does. O(members).
+# A loop's havoc of `pool[h] = x` or `pool.add(x)` (fact_changes): the pool
+# local's new value keeps its memberships, as the call's own transfer does.
+# O(members).
 fact_pool_store_changes=(n:PoolWord @s:FactState):>void=>$unsafe {
     let e=kid(n 0)
     loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=PoolWord(nodes.ptr[e].a)}

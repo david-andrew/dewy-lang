@@ -27,10 +27,11 @@ from p"facts_changes.dewy" import (fact_changes)
 from p"facts_elements.dewy" import (fact_found_payload fact_index_carried)
 from p"facts_joins.dewy" import (fact_join fact_known_none)
 from p"facts_library.dewy" import (fact_clamped)
-from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds)
+from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare)
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_pushes.dewy" import (fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums)
 from p"facts_summaries.dewy" import (fact_summary_payload)
+from p"facts_membership.dewy" import (MEM_LOOP_PASSES mem_loop_assume mem_loop_candidates mem_loop_kept mem_wanted)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
@@ -448,6 +449,37 @@ fact_range_length_rows=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:R
     fact_speculating=outer
     if settled and not fact_loop_exhausted {fact_length_rows_assume(@s rows n)}
 }
+# Memberships the loop keeps on routes it changes (facts_membership
+# mem_loop_candidates): each held at entry and lost by the header is assumed
+# there, and kept when every backedge and exit of a speculative body pass
+# still holds it. The candidates only shrink, so this is Houdini's fixpoint,
+# cut at MEM_LOOP_PASSES passes (unsettled: none kept). O(passes x body),
+# only where the header lost a membership the entry held. An array loop
+# passes its preparation (prep, base, pushes: facts_loops fact_loop_prepare).
+fact_range_memberships=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:RangeWord prep:RangeWord=FACT_PREP_RANGE base:RangeWord=0 pushes:array<[int64 int64]>=[]):>void=>{
+    if fact_loop_exhausted {return}
+    let carried=mem_loop_candidates(pre s)
+    if carried.length =? 0 {return}
+    let outer=fact_speculating
+    fact_speculating += 1
+    let settled=false
+    loop pass in [0..MEM_LOOP_PASSES) {
+        let trial=s
+        mem_loop_assume(@trial carried)
+        let body=if prep =? FACT_PREP_RANGE {fact_range_body(n trial lo hi)} else {trial}
+        if prep not=? FACT_PREP_RANGE {fact_loop_prepare(n @body prep base pushes)}
+        let edges=fact_loop_body(n @body)
+        let kept=mem_loop_kept(carried [edges.back edges.exits])
+        if kept.length =? carried.length {
+            settled=true
+            break
+        }
+        carried=kept
+        if carried.length =? 0 {break}
+    }
+    fact_speculating=outer
+    if settled and not fact_loop_exhausted {mem_loop_assume(@s carried)}
+}
 fact_length_rows_assume=(@t:FactState rows:array<[PlaceIdentity PlaceIdentity bool bool int64]> at:RangeWord):>void=>{
     loop row in rows {
         let i=fact_binding(t row[0])
@@ -515,6 +547,7 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     loop l in found {fact_found_payload(@s l lo hi)}
     if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_invariants(n pre @s lo hi)}
     if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_length_rows(n pre @s lo hi)}
+    if s.live and mem_wanted() {fact_range_memberships(n pre @s lo hi)}
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands FACT_PREP_RANGE 0 lo hi [pushes... growers...])
     let after=s
     let body=fact_range_body(n s lo hi)

@@ -20,7 +20,7 @@ $runtime_checks
 # the functions named `contains`), then O(1) per (container, handle) type pair.
 from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (kid kid_c kid_d nkids nodes)
-from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns locals)
+from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SOAELEM LF_SOAMUT LF_VALUEPARAM fns globals locals)
 from p"expr.jo" import (IN)
 from p"place_routes.dewy" import (place_path place_route)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
@@ -32,14 +32,15 @@ from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_lattice.dewy" import (place_base)
+from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_summaries)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FACT_CAP FactProjection FactState fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
 from p"facts_compare.dewy" import (fact_assume fact_compare)
-from p"facts_value_queries.dewy" import (fact_bound fact_truth)
-from p"facts_pools.dewy" import (fact_pool_keep fact_pool_rank fact_pool_type)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_truth)
+from p"facts_pools.dewy" import (fact_pool_handle_type fact_pool_keep fact_pool_rank fact_pool_type)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
 from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
 from p"types.jo" import (T_BOOL T_INT fields prune structs tkind types)
@@ -244,12 +245,19 @@ mem_follow=(@s:FactState p:MemPath c:MemWord h:MemWord):>MemWord=>{
 
 # The atom `h in? c` for the membership function f (0 when f is unknown: an
 # opaque atom on the two values). Delegations are followed at most 4 deep.
-mem_atom=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>$unsafe {
+mem_atom=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>{
+    let parts=mem_atom_parts(@s f0 c0 h0)
+    if parts[0] =? 0 or parts[1] =? 0 {return 0}
+    mem_demanded=true
+    fact_project(@s parts[0] parts[1] true T_INT)
+}
+# The container and handle values the atom is the element projection of. O(delegation).
+mem_atom_parts=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>[int64 int64]=>$unsafe {
     let f=f0
     let c=c0
     let h=h0
     loop depth in [0..4) {
-        if c =? 0 or h =? 0 {return 0}
+        if c =? 0 or h =? 0 {return [0 0]}
         if f =? 0 {break}
         let d=mem_delegate(f)
         if d.callee =? 0 {break}
@@ -259,9 +267,22 @@ mem_atom=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>$unsafe {
         h=h2
         f=d.callee
     }
-    if c =? 0 or h =? 0 {return 0}
-    mem_demanded=true
-    fact_project(@s c h true T_INT)
+    [c h]
+}
+# The highest rank of a member of container value c other than `atom` (0 for
+# none): an assumed member ranks at most this, so it is never shown to differ
+# from one added earlier. O(projections of c).
+mem_rank_top=(s:FactState c:MemWord atom:MemWord):>MemWord=>{
+    let top:MemWord=0
+    let q=fact_projection_first(s c)
+    loop q >=? 0 {
+        let p=s.projections[q]
+        q=fact_projection_after(s q)
+        if not p.element or p.value =? atom {continue}
+        let b=fact_bound(s p.value)
+        if b.lo >=? 1 and not b.wide {top=max(top b.hi)}
+    }
+    top
 }
 
 # The value of a call of the membership `contains` f: true exactly when the
@@ -322,19 +343,31 @@ mem_refined_atom=(@s:FactState h:MemWord c:MemWord base:MemWord):>MemWord=>$unsa
 # A refinement assumed: the atom is at least 1, and the body of the container's
 # `contains` holds as facts (its predicate summary), so its own indexing proves.
 mem_assume=(@s:FactState h:MemWord c:MemWord base:MemWord):>void=>$unsafe {
-    let atom=mem_refined_atom(@s h c base)
-    if atom =? 0 {return}
-    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('gt' atom fact_constant(@s 0))) true)
-    # (a member of unknown rank ranks below every handle an `add` gives from here,
-    # so a later fresh one is known to differ from it: facts_pools fact_pool_rank)
-    let b=fact_bound(s atom)
-    if not b.wide and b.lo >=? 1 and b.hi >? MEM_ASSUMED_RANK {fact_set_bound(@s atom FactBound(b.lo max(b.lo MEM_ASSUMED_RANK)))}
+    if h =? 0 or c =? 0 {return}
     let f=mem_find(fact_terms[c].type base)
+    mem_assume_atom(@s f c h);
     if f =? 0 {return}
     let predicate=fact_predicate_summary(f)
     if predicate =? 0 {return}
     let unfolded=fact_predicate_apply(predicate [c h] @s)
     if unfolded not=? 0 {fact_assume(@s unfolded true)}
+}
+
+# The atom of `h in? c` for membership f (0: the bundled Pool's) is at least
+# 1. A member of unknown rank ranks below every handle an `add` gives from
+# here, so a later fresh one is known to differ from it (facts_pools
+# fact_pool_rank), and at least every member known so far, so it is never
+# shown to differ from one of them. O(members of the container).
+mem_assume_atom=(@s:FactState f:MemWord c:MemWord h:MemWord):>MemWord=>{
+    let parts=mem_atom_parts(@s f c h)
+    if parts[0] =? 0 or parts[1] =? 0 {return 0}
+    mem_demanded=true
+    let atom=fact_project(@s parts[0] parts[1] true T_INT)
+    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('gt' atom fact_constant(@s 0))) true)
+    let b=fact_bound(s atom)
+    let cap=max(MEM_ASSUMED_RANK mem_rank_top(s parts[0] atom))
+    if not b.wide and b.lo >=? 1 and b.hi >? cap {fact_set_bound(@s atom FactBound(b.lo max(b.lo cap)))}
+    atom
 }
 
 # 1 proven, 0 refuted, -1 unknown. An atom not known either way is decided
@@ -1116,4 +1149,145 @@ mem_record_check=(n:MemWord parent:MemWord rt:MemWord @s:FactState):>void=>$unsa
             return
         }
     }
+}
+
+# ---------------- loop-carried memberships (round1 §4.4, joins) ----------------
+# A loop's header forgets a membership on a route the body changes: a handle
+# local carried around (`previous = plank`), or a container a removal of
+# another handle rewrites. Each membership the entry state holds on a handle
+# local and a container route, and the header lost, is a candidate. The loop
+# (facts_ranges, facts_capture) assumes every candidate at the header and
+# runs the body once speculatively, keeping those still held at the backedge
+# and at every exit: Houdini's fixpoint, whose candidate set only shrinks, so
+# it settles in at most candidates + 1 passes; it is cut at MEM_LOOP_PASSES,
+# unsettled keeping none. What keeps a membership in the body is the ordinary
+# transfer: Pool's model and the call summaries. Demanded: a function whose
+# facts hold memberships; O(bindings x holder routes) to choose, at most
+# MEM_LOOP_CANDIDATES.
+MemCarried:type=[handle:PlaceIdentity container:PlaceIdentity path:array<int64>=[] types:array<int64>=[] f:int64=0]
+const MEM_LOOP_CANDIDATES:int64=8
+const MEM_LOOP_PASSES:int64=3
+let mem_handles:dict<int64 bool>=dict<int64 bool>()
+
+# Whether a value of type t is a handle a membership takes: the second
+# parameter of some membership `contains`, or the bundled Pool's Handle.
+# Cached per type.
+mem_handle_type=(t0:MemWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    let known=mem_handles.get(t)
+    if known not=? none {return known}
+    let held=fact_pool_handle_type(t)
+    if not held {
+        if mem_name =? 0 {mem_name=intern("contains")}
+        loop mem_scanned <? fns.length {
+            let d=MemWord(fns.ptr[mem_scanned].decl)
+            if d not=? 0 and MemWord(nodes.ptr[d].name) =? mem_name {mem_named.push(mem_scanned)}
+            mem_scanned += 1
+        }
+        let key=mem_type_key(t)
+        loop f in mem_named {
+            if fns.ptr[f].ptypes.length =? 2 and mem_type_key(fns.ptr[f].ptypes[1]) =? key and mem_contains_fn(f) {held=true}
+        }
+    }
+    mem_handles[t]=held
+    held
+}
+
+# The routes below a value of type t (at most 3 fields deep) holding a
+# container whose membership takes handles of type ht. O(fields).
+mem_routes=(t0:MemWord ht:MemWord handle:PlaceIdentity root:PlaceIdentity path:array<int64> tys:array<int64> @out:array<MemCarried>):>void=>$unsafe {
+    let t=fact_type(t0)
+    if out.length >=? MEM_LOOP_CANDIDATES * 2 or not mem_holder_type(t 0) {return}
+    let f=if types.ptr[t].kind =? 'struct_' and not is_map_type(t) {mem_find(t ht)} else {0}
+    if f not=? 0 or fact_pool_type(t) and fact_pool_handle_type(ht) {
+        out.push(MemCarried[handle root path tys f])
+        return
+    }
+    if path.length >=? 3 or types.ptr[t].kind not=? 'struct_' or is_map_type(t) {return}
+    let si=MemWord(types.ptr[t].st)
+    loop j in [0..MemWord(structs.ptr[si].nfields)) {
+        let fi=MemWord(structs.ptr[si].fields) + j
+        mem_routes(MemWord(fields.ptr[fi].type) ht handle root [path... MemWord(fields.ptr[fi].name)] [tys... MemWord(fields.ptr[fi].type)] @out)
+    }
+}
+
+# The candidate's atom in state s (0 when a place has no value there); the
+# route's fields are named where s has none yet. O(path + delegation).
+mem_carried_atom=(@s:FactState c:MemCarried):>MemWord=>$unsafe {
+    let i=fact_binding(s c.handle)
+    let j=fact_binding(s c.container)
+    if i <? 0 or j <? 0 {return 0}
+    let h=s.bindings[i].value
+    let v=s.bindings[j].value
+    loop k in [0..c.path.length) {
+        if v =? 0 {return 0}
+        v=fact_project(@s v c.path[k] false c.types[k])
+    }
+    mem_atom(@s c.f v h)
+}
+mem_carried_held=(@s:FactState c:MemCarried):>bool=>{
+    let atom=mem_carried_atom(@s c)
+    if atom =? 0 {return false}
+    let b=fact_bound(s atom)
+    b.lo >=? 1 and not b.wide
+}
+
+# The memberships held at entry (pre) and lost by the header s.
+mem_loop_candidates=(pre:FactState s:FactState):>array<MemCarried>=>$unsafe {
+    let out:array<MemCarried>=[]
+    if not mem_demanded or not pre.live or not s.live {return out}
+    let handles:array<PlaceIdentity>=[]
+    let handle_types:array<int64>=[]
+    loop b in pre.bindings {
+        if b.place.root not=? 'local' or b.place.projection not=? 'root' {continue}
+        let t=MemWord(locals.ptr[b.place.declaration].type)
+        if mem_handle_type(t) {
+            handles.push(b.place)
+            handle_types.push(t)
+        }
+    }
+    if handles.length =? 0 {return out}
+    let routes:array<MemCarried>=[]
+    loop b in pre.bindings {
+        if b.place.projection not=? 'root' or b.place.root not=? 'local' and b.place.root not=? 'global' {continue}
+        let t=if b.place.root =? 'local' {MemWord(locals.ptr[b.place.declaration].type)} else {MemWord(globals.ptr[b.place.declaration].type)}
+        if not mem_holder_type(t 0) {continue}
+        loop k in [0..handles.length) {mem_routes(t handle_types[k] handles[k] b.place [] [] @routes)}
+    }
+    if routes.length =? 0 {return out}
+    let at_entry=pre
+    let at_head=s
+    loop c in routes {
+        if out.length >=? MEM_LOOP_CANDIDATES {break}
+        if mem_carried_held(@at_entry c) and not mem_carried_held(@at_head c) {out.push(c)}
+    }
+    out
+}
+# Assume each candidate at a header. O(candidates x members).
+mem_loop_assume=(@s:FactState cands:array<MemCarried>):>void=>$unsafe {
+    loop c in cands {
+        let i=fact_binding(s c.handle)
+        let j=fact_binding(s c.container)
+        if i <? 0 or j <? 0 {continue}
+        let v=s.bindings[j].value
+        loop k in [0..c.path.length) {
+            if v =? 0 {break}
+            v=fact_project(@s v c.path[k] false c.types[k])
+        }
+        if v not=? 0 {mem_assume_atom(@s c.f v s.bindings[i].value);}
+    }
+}
+# The candidates held in every live state of `ends` (a backedge and the exits).
+mem_loop_kept=(cands:array<MemCarried> ends:array<FactState>):>array<MemCarried>=>{
+    let kept:array<MemCarried>=[]
+    loop c in cands {
+        let held=true
+        loop e in ends {
+            if not e.live {continue}
+            let t=e
+            if not mem_carried_held(@t c) {held=false}
+        }
+        if held {kept.push(c)}
+    }
+    kept
 }
