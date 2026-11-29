@@ -1,0 +1,37 @@
+# The usual search for the best member: an optional handle, none before the
+# loop and a member in it, is a member wherever it is not none, also as the
+# result's optional arm.
+Thing:type=[x:int64]
+Entity:type=[h:Handle]
+Field:type=[things:Pool<Thing>=Pool<Thing>[]]
+contains=(f:Field e:Entity):>bool => e.h in? f.things
+put=(@f:Field x:int64):>Entity<(in? f)> => Entity[f.things.add(Thing[x])]
+x=(f:Field e:Entity<(in? f)>):>int64=>f.things[e.h].x
+all=(f:Field):>array<Entity<(in? f)>> => [loop h in f.things.handles if h in? f.things Entity[h]]
+largest=(f:Field):>Entity<(in? f)> | none => {
+    let best:Entity | none = none
+    let top:int64 = 0
+    loop e in f.all() {
+        if best is? none or f.x(e) >? top {
+            best = e
+            top = f.x(e)
+        }
+    }
+    best
+}
+either=(f:Field e:Entity<(in? f)> n:int64):>Entity<(in? f)> | none => {
+    let found:Entity | none = none
+    if n >? 3 { found = e }
+    found
+}
+main=():>void=>{
+    let f=Field[]
+    let a=f.put(3)
+    f.put(9);
+    let b=f.largest()
+    if b isnt? none printl(f.x(b))
+    let c=f.either(a 1)
+    printl(c is? none)
+    let d=f.either(a 5)
+    if d isnt? none printl(f.x(d))
+}

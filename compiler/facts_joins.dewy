@@ -16,6 +16,7 @@ from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_conditions.dewy" import (fact_implication)
 from p"facts_loops.dewy" import (fact_entails)
 from p"facts_summaries.dewy" import (fact_summary_payload)
+from p"facts_membership.dewy" import (mem_wanted)
 from p"proofs.jo" import (ResultEvidence)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind)
@@ -829,6 +830,7 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         loop i in [0..binding_pairs) {
             if left.ptr[i] not=? right.ptr[i] {fact_join_payload(@s a left.ptr[i] b right.ptr[i] merged.ptr[i] left right merged FactBound() false)}
         }
+        if mem_wanted() {fj_join_members(@s a b left right merged at)}
     }
     if a.differences.length =? 0 and b.differences.length =? 0 {
         fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
@@ -932,6 +934,80 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
     fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
     fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
     s
+}
+# Memberships across a join (round1 §4.4): a handle holding another value on each
+# path, `best = e` on one and the old `best` on the other, is a member of a
+# container value both paths share where each path's value is: the merged handle
+# is, of the hull of the two ranks. An optional none on one path (tag 0) and some
+# member on the other, `let best:Entity | none = none` then `best = e`, merges into
+# one whose payload, read where its tag says some, is that member. Demanded
+# (memberships held); O(renamed pairs + projections).
+fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> at:JoinWord):>void=>$unsafe {
+    let changed:dict<int64 bool>=dict<int64 bool>()
+    loop i in [0..merged.length) {
+        if left[i] not=? right[i] {changed[left[i]]=true}
+    }
+    if changed.length =? 0 {return}
+    let in_a=fj_members_by_handle(a)
+    let in_b=fj_members_by_handle(b)
+    if in_a.length =? 0 and in_b.length =? 0 {return}
+    let found:array<FactProjection>=[]
+    loop i in [0..merged.length) {
+        let lv=left[i]
+        let rv=right[i]
+        let m=merged[i]
+        if lv =? rv {continue}
+        let xs=in_a.get(lv) ?? []
+        let ys=in_b.get(rv) ?? []
+        loop x in xs {
+            if changed.has(x[0]) or fact_slot_ref(@s x[0]) <? 0 {continue}
+            loop y in ys {
+                if y[0] =? x[0] {found.push(FactProjection(x[0] m true fact_new(@s fact_hull(fact_bound(a x[1]) fact_bound(b y[1]) at) FactTerm(type=T_INT))))}
+            }
+        }
+        loop side in [0 1] {
+            let none_on=if side =? 0 {a} else {b}
+            let some_on=if side =? 0 {b} else {a}
+            let nv=if side =? 0 {lv} else {rv}
+            let sv=if side =? 0 {rv} else {lv}
+            let tag=fact_projection_find(none_on nv (-3) false)
+            if tag <? 0 {continue}
+            let tb=fact_bound(none_on none_on.projections[tag].value)
+            if tb.wide or tb.lo not=? 0 or tb.hi not=? 0 {continue}
+            let payload=fact_projection_find(some_on sv (-4) false)
+            if payload <? 0 or fact_projection_find(s m (-4) false) >=? 0 {continue}
+            let p=some_on.projections[payload].value
+            # (a payload both paths know, a parameter's or an earlier value: it is the merged
+            # one's, with what holds of it, its memberships through its fields too)
+            if fact_slot_ref(@s p) >=? 0 {
+                found.push(FactProjection(m (-4) false p))
+                continue
+            }
+            let held=(if side =? 0 {in_b} else {in_a}).get(p) ?? []
+            if held.length =? 0 {continue}
+            let pv=fact_new(@s FactBound() FactTerm())
+            found.push(FactProjection(m (-4) false pv))
+            loop h in held {
+                if changed.has(h[0]) or fact_slot_ref(@s h[0]) <? 0 {continue}
+                found.push(FactProjection(h[0] pv true fact_new(@s fact_bound(some_on h[1]) FactTerm(type=T_INT))))
+            }
+        }
+    }
+    loop p in found {
+        if s.projections.length <? FACT_CAP and fact_projection_find(s p.base p.selector p.element) <? 0 {fact_add_projection(@s p)}
+    }
+}
+# A state's members by handle value: each handle's [container rank] pairs. O(projections).
+fj_members_by_handle=(s:FactState):>dict<int64 array<[int64 int64]>>=>{
+    let out:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
+    loop p in s.projections {
+        if not p.element {continue}
+        let x=fact_bound(s p.value)
+        if x.lo <? 1 or x.wide {continue}
+        if not out.has(p.selector) {out[p.selector]=[]}
+        out[p.selector].push([p.base p.value])
+    }
+    out
 }
 fj_join_diff_side=(@s:FactState src:FactState peer:FactState common_rows:JoinWord chg_mask:JoinWord m_gen_p:ptr<int32> m_val_p:ptr<int32> r_gen_p:ptr<int32> r_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
     let dp=src.differences.ptr
