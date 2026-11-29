@@ -32,6 +32,7 @@ from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_lattice.dewy" import (place_base)
+from p"effect_values.dewy" import (effect_value)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_summaries)
 from p"checks_thin_expr.dewy" import (is_map_type)
@@ -55,9 +56,11 @@ MemPath:type=[param:int64=-1 path:array<int64>=[] types:array<int64>=[]]
 # A delegating `contains`: the membership it is, and its two operands.
 MemDelegate:type=[callee:int64=0 container:MemPath=MemPath[] handle:MemPath=MemPath[]]
 
-# (per function: 1 a membership `contains`, 2 not one; a pure one also 3 when
-# its effects were read: 3 pure, 4 not)
+# (per function: 1 a membership `contains`, 2 not one; and whether its
+# settled effects are a pure function's, once they were read)
 let mem_kinds:dict<int64 int64>=dict<int64 int64>()
+let mem_purity:dict<int64 bool>=dict<int64 bool>()
+let mem_callbacks:dict<int64 bool>=dict<int64 bool>()
 let mem_delegates:dict<int64 MemDelegate>=dict<int64 MemDelegate>()
 let mem_name:int64=0
 # (the functions named `contains`, scanned up to mem_scanned, and the answer per type pair)
@@ -86,6 +89,8 @@ let mem_field_saved:dict<int64 int64>=dict<int64 int64>()
 
 mem_reset=():>void=>{
     mem_kinds=dict<int64 int64>()
+    mem_purity=dict<int64 bool>()
+    mem_callbacks=dict<int64 bool>()
     mem_delegates=dict<int64 MemDelegate>()
     mem_named=[]
     mem_scanned=0
@@ -136,8 +141,8 @@ mem_call=(n:MemWord):>bool=>$unsafe {
 # A delegating one is as pure as its delegate; the bundled Pool's is reviewed
 # (docs/design/assumptions.md). O(events), once per function.
 mem_pure=(f:MemWord):>bool=>$unsafe {
-    let known=mem_kinds.get(f) ?? 0
-    if known >=? 3 {return known =? 3}
+    let known=mem_purity.get(f)
+    if known not=? none {return known}
     if fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or not effects_demand(f true) {return false}
     let ok=true
     loop e in effect_summaries.ptr[f].events {
@@ -147,7 +152,7 @@ mem_pure=(f:MemWord):>bool=>$unsafe {
         }
         else if kind not=? 'alloc' and kind not=? 'panic' {ok=false}
     }
-    mem_kinds[f]=if ok {3} else {4}
+    mem_purity[f]=ok
     ok
 }
 
@@ -580,6 +585,10 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord roots:ar
         visits += 1
         if visits >? 4096 {return MemEffect[]}
         let k=nodes.ptr[e].kind
+        # (a callback that writes nothing and reads no global, `w.events.retain((c) =>
+        # c.a.h not=? b.h)`: whatever calls it writes only through its own `@`
+        # arguments, which this walk reads at that call)
+        if k =? 'lambda' and nodes.ptr[e].sym >? 0 and mem_callback_pure(MemWord(nodes.ptr[e].sym)) {continue}
         if k =? 'lambda' or k =? 'lazy_' or k =? 'parallel_region' {return MemEffect[]}
         if k =? 'call' {
             if nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 {
@@ -622,6 +631,46 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord roots:ar
     out
 }
 
+# Whether callback f writes nothing but its own locals: its settled effects
+# read, allocate or panic, and its own opaque events are reads and pure
+# operations (`c.a.h not=? b.h`, a captured handle's field), which no
+# assignment, mutating intrinsic or `@` argument in its body could make writes.
+# Cached; O(events + body nodes), at most 512 nodes.
+mem_callback_pure=(f:MemWord):>bool=>$unsafe {
+    let known=mem_callbacks.get(f)
+    if known not=? none {return known}
+    mem_callbacks[f]=false
+    if fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or not effects_demand(f true) {return false}
+    loop e in effect_summaries.ptr[f].events {
+        let kind=e.atom.kind
+        if kind =? 'read' or kind =? 'alloc' or kind =? 'panic' {continue}
+        if kind not=? 'opaque' or e.via_fn not=? 0 or e.witness <=? 0 or e.witness >=? nodes.length {return false}
+        let w=nodes.ptr[e.witness].kind
+        if w not=? 'field' and w not=? 'index' and w not=? 'binary' and w not=? 'unary' and w not=? 'conv' and w not=? 'cast' {return false}
+    }
+    let stack=[MemWord(fns.ptr[f].body)]
+    let visits:MemWord=0
+    loop stack.length >? 0 {
+        let e=stack.pop()
+        if e <=? 0 {continue}
+        visits += 1
+        if visits >? 512 {return false}
+        let k=nodes.ptr[e].kind
+        if k =? 'assign' or k =? 'lambda' or k =? 'lazy_' or k =? 'parallel_region' or k =? 'addr' {return false}
+        if k =? 'intrinsic' {
+            let id=nodes.ptr[e].aux
+            if id =? int32(int64(IN.push)) or id =? int32(int64(IN.pop)) or id =? int32(int64(IN.insert)) or id =? int32(int64(IN.remove)) or id =? int32(int64(IN.clear)) or id =? int32(int64(IN.extend)) or id =? int32(int64(IN.truncate)) or id =? int32(int64(IN.resize)) or id =? int32(int64(IN.reserve)) or id =? int32(int64(IN.setlen)) {return false}
+        }
+        stack.push(MemWord(nodes.ptr[e].a))
+        stack.push(MemWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop c in [0..nkids(e)) {stack.push(kid(e c))}
+    }
+    mem_callbacks[f]=true
+    true
+}
+
 # Whether an opaque event of a body's own at node w is one the walk reads: an
 # element write (`w.things[b.h].hp -= 1`), a record built there (`Thing[hp
 # []]`, which writes nothing but through its arguments), or an operation on
@@ -630,6 +679,8 @@ mem_walk=(f:MemWord i:MemWord path:array<int64> pool:bool depth:MemWord roots:ar
 # whose writes reach this summary as the callee's. O(1).
 mem_walked=(w:MemWord):>bool=>$unsafe {
     let k=nodes.ptr[w].kind
+    # (or a callback's captured copy of a plain value, `let b = b`, which runs no hook)
+    if k =? 'vardecl' {return nodes.ptr[w].b >? 0 and nodes.ptr[MemWord(nodes.ptr[w].b)].kind =? 'ident' and effect_value(ntype(MemWord(nodes.ptr[w].b)))}
     k =? 'field' or k =? 'index' or k =? 'call' and nodes.ptr[w].aux =? 2 or k =? 'binary' or k =? 'unary' or k =? 'conv' or k =? 'cast'
 }
 
@@ -845,8 +896,9 @@ mem_after_call=(n:MemWord @s:FactState before:array<int64>):>void=>$unsafe {
 }
 
 # Whether f's result is a fresh member of a parameter's Pool: its body ends in
-# that Pool's `add`, or a record built with one (the field's path). Once per
-# function, at most 16 body steps.
+# that Pool's `add`, a record built with one (the field's path), or a call of
+# a function whose result is one. Once per function, at most 16 body steps
+# per function on the chain.
 mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     let known=mem_fresh.get(f)
     if known not=? none {return known}
@@ -891,6 +943,18 @@ mem_fresh_of=(f:MemWord):>MemPath=>$unsafe {
     }
     if add =? 0 or nodes.ptr[add].aux not=? 0 or nodes.ptr[add].sym <=? 0 or nkids(add) <? 1 {return none_}
     let g=MemWord(nodes.ptr[add].sym)
+    if field <? 0 and not mem_pool_fn(g) {
+        # (the result of a call whose own result is fresh, `add_box` ending in
+        # `__add(@w ...)`: the same key, at that call's argument's path; a cycle
+        # meets the none_ above)
+        let inner=mem_fresh_of(g)
+        if inner.param <? 0 or inner.param >=? nkids(add) {return none_}
+        let r=mem_root(f kid(add inner.param))
+        if r.param <? 0 {return none_}
+        let out=MemPath[r.param [r.path... inner.path...] inner.types]
+        mem_fresh[f]=out
+        return out
+    }
     if not mem_pool_fn(g) or MemWord(nodes.ptr[MemWord(fns.ptr[g].decl)].name) not=? mem_words()[0] {return none_}
     let r=mem_root(f kid(add 0))
     if r.param <? 0 {return none_}
@@ -1016,12 +1080,15 @@ mem_result_fresh=(n:MemWord @s:FactState f:MemWord result:MemWord):>void=>$unsaf
     if fresh.param <? 0 or fresh.param >=? before.length or before[fresh.param] =? 0 or result =? 0 {return}
     let old=before[fresh.param]
     let now=fact_summary_actual(n fresh.param @s true)
+    # (a container no fact named yet is named now: it has no known member, so the
+    # fresh key ranks first)
+    let ct=fact_type(MemWord(fns.ptr[f].ptypes[fresh.param]))
     loop selector in fresh.path {
-        let a=fact_projection_find(s old selector false)
-        let b=if now not=? 0 {fact_projection_find(s now selector false)} else {-1}
-        if a <? 0 or b <? 0 {return}
-        old=s.projections[a].value
-        now=s.projections[b].value
+        if now =? 0 or types.ptr[ct].kind not=? 'struct_' {return}
+        let ft=mem_field_type(ct selector)
+        old=fact_project(@s old selector false ft)
+        now=fact_project(@s now selector false ft)
+        ct=fact_type(ft)
     }
     let key=result
     if fresh.types[0] >=? 0 {
