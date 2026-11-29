@@ -52,6 +52,10 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    scopes, metatag placement, `tasks`), D10 safety tags, D11 game APIs, D21
    packages. Remaining user-facing environment variables wait for their metatag
    names (inventory: 31 knobs, mostly `$window.*` under D11).
+7. **First-class facilities for compiler workarounds** (David, 11-29; later design):
+   [compiler_workarounds.md](docs/design/compiler_workarounds.md) lists hand-shaped
+   patterns the speed work uses that a language or library facility could replace,
+   e.g. self-recursive guards that only block inlining (~147 sites).
 
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
