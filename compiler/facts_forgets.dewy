@@ -29,7 +29,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_find fact_projecti
 from p"facts_changes.dewy" import (fact_change_route)
 from p"facts_joins.dewy" import (fact_field_node fact_payload_node)
 from p"facts_pools.dewy" import (fact_pool_type)
-from p"facts_membership.dewy" import (mem_after_call mem_field_before mem_wanted)
+from p"facts_membership.dewy" import (mem_after_call mem_field_before mem_global_free mem_holder_type mem_wanted)
 from p"effect_values.dewy" import (effect_value)
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_note)
@@ -398,6 +398,9 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     # color)` or `w.bodies_at(p)` sorting with its own callback: the program's
     # places are out of its reach, where memberships are held: fact_reach_free)
     if nodes.ptr[n].aux =? 0 and mem_wanted() and fact_reach_free(f) {fact_forget(@s n 'call' lib_only=true); return}
+    # (and a program's function given only values that writes no place of the program's,
+    # `nearest_rock(g.field t)`: facts_membership mem_global_free)
+    if nodes.ptr[n].aux =? 0 and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (a callee opaque by its signature forgets the same exposed roots its
     # summary would: its call tree is not visited for it)
     if nodes.ptr[n].aux =? 0 and f >? 0 and f <? fns.length and not (fns.ptr[f].body not=? 0 and fns.ptr[f].state not=? 2) and effect_signature_opaque(f) {
@@ -645,6 +648,25 @@ fact_reach_free=(f:ForgetWord):>bool=>$unsafe {
     true
 }
 let fact_reach_free_fns:dict<int64 bool>=dict<int64 bool>()
+# Whether an exposed root s binds may hold memberships (a Pool, a container some
+# `contains` takes, or a record of them): what the rule above keeps. O(bindings).
+fact_exposed_holder=(s:FactState):>bool=>$unsafe {
+    loop i in [0..s.bindings.length) {
+        let p=s.bindings.ptr[i].place
+        if p.projection not=? 'root' or not fact_exposed(p) {continue}
+        let t=if p.root =? 'local' {ForgetWord(locals.ptr[p.declaration].type)} else if p.root =? 'global' {ForgetWord(globals.ptr[p.declaration].type)} else {0}
+        if t not=? 0 and mem_holder_type(t 0) {return true}
+    }
+    false
+}
+# Whether f's settled effect row has an opaque or escaping event (an unknown write). O(events).
+fact_opaque_callee=(f:ForgetWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].body =? 0 or fns.ptr[f].state not=? 2 or not effects_demand(f true) {return false}
+    loop e in effect_summaries.ptr[f].events {
+        if e.atom.kind =? 'opaque' or e.atom.kind =? 'escape' {return true}
+    }
+    false
+}
 fact_text_sink=(f:ForgetWord):>bool=>$unsafe {
     if f <=? 0 or f >=? fns.length {return false}
     let known=fact_text_sinks.get(f)
