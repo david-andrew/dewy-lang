@@ -941,13 +941,20 @@ caller's memberships when its callee, read from its body, cannot remove them (it
 only adds, changes items, writes other fields, or passes a callback that writes
 nothing, `w.events.retain((c) => c.a.h not=? b.h)`); a removal keeps every member
 provably different from the removed one (each `add` result is fresh, also through a
-helper that returns one), and anything else forgets. A library function taking only
+helper that returns one, and a handle tested to differ, `if e not=? level.player`), and
+anything else forgets. A library function taking only
 plain values (`polygon(points color)`, `w.bodies_at(p)`, `printl`) cannot reach the
-program's places, so it keeps memberships on a global world. A loop keeps a
+program's places, so it keeps memberships on a global world, and so does a function of the
+program's given only values whose body writes none of the program's places
+(`nearest_rock(g.field at)`). A loop keeps a
 membership held on entry, of a handle carried from one pass to the next (`previous =
 plank`, also into a union first holding the other arm, `let previous:physics.Anchor =
-physics.ground`) or of one a removal of another handle leaves, when every pass of its body
-keeps it. A `contains` whose body is one membership of its fields,
+physics.ground`, or an optional first none, `let best:Entity | none = none`) or of one a
+removal of another handle leaves, when every pass of its body
+keeps it. Where paths join, a handle that is a member on each path stays one (`if d <? best_d
+{ best = r }`, `current = fs.rotate(r current)` on one path), and `?? return` leaves the
+payload with its membership. A `contains` may read its handle's slot in records
+(`g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live`). A `contains` whose body is one membership of its fields,
 `contains = (w:World b:Body):>bool => b.h in? w.bodies`, is that membership. An
 unproven one is an error naming the handle and the container; under `$runtime_checks`
 it is checked when it runs by calling `contains`, and a refuted one (`` `b` is no
@@ -1490,7 +1497,10 @@ membership contract may too, `bodies = (w:World):>array<Body<(in? w)>> => [loop 
 Body[h]]`: the comprehension proves each element (a plain array cannot be converted), and
 each element the caller reads from the call's array holds it of the arguments as the call
 took them, so a body is in the world's value at the call while calls keep it (a loop over
-them that changes the world only on its way out, `w.drag(b at)` then `break`, keeps them).
+them that changes the world only on its way out, `w.drag(b at)` then `break`, keeps them,
+and so does one whose every pass keeps the world's members, `w.set_tag(b 1)`). A pass
+that removes one of them leaves the others unproven: the array could hold a handle twice,
+so the rest are tested with `in?`.
 Other parameter-dependent contracts nested inside element types, and
 projected mutable postconditions with deferred cleanup, are conservatively
 rejected. There is no public strict-lane spelling.
