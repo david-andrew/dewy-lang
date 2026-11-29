@@ -545,6 +545,24 @@ ut_val=(n:PathWalkWord):>int64=>{
     ut_acc(n)
     ut_o
 }
+ut_add_local_fields=(l:PathWalkWord whole:bool field:PathWalkWord @o:PathWalkWord @m:PathWalkWord):>void=>$unsafe {
+    if l <? 0 {ut_add_local_fields(0 whole field @o @m); return}
+    if whole {
+        let fs=ut_field_names.get(l)
+        if fs not=? none {
+            loop f in fs {
+                let key:[int64 int64]=[l f]
+                if o =? 0 {o=ut_fields.get(key) ?? 0}
+                m |= ut_fmask.get(key) ?? 0
+            }
+        }
+    }
+    else if field not=? 0 {
+        let key:[int64 int64]=[l field]
+        if o =? 0 {o=ut_fields.get(key) ?? 0}
+        m |= ut_fmask.get(key) ?? 0
+    }
+}
 # a local's fact, as the current function sees it
 ut_add_local=(l:PathWalkWord whole:bool field:PathWalkWord):>void=>$unsafe {
     let own=PathWalkWord(locals.ptr[l].owner)
@@ -555,26 +573,10 @@ ut_add_local=(l:PathWalkWord whole:bool field:PathWalkWord):>void=>$unsafe {
         ut_read(0 l)
     }
     let m:PathWalkWord=0
-    let o=ut_lo.ptr[s]
+    let o:PathWalkWord=PathWalkWord(ut_lo.ptr[s])
     if own =? ut_cur and ut_lp.ptr[s] not=? 0 {m=PathWalkWord(1) << (ut_lp.ptr[s] - 1)}
     m |= ut_lm.ptr[s]
-    if ut_lf.ptr[s] not=? 0 {
-        if whole {
-            let fs=ut_field_names.get(l)
-            if fs not=? none {
-                loop f in fs {
-                    let key:[int64 int64]=[l f]
-                    if o =? 0 {o=ut_fields.get(key) ?? 0}
-                    m |= ut_fmask.get(key) ?? 0
-                }
-            }
-        }
-        else if field not=? 0 {
-            let key:[int64 int64]=[l field]
-            if o =? 0 {o=ut_fields.get(key) ?? 0}
-            m |= ut_fmask.get(key) ?? 0
-        }
-    }
+    if ut_lf.ptr[s] not=? 0 {ut_add_local_fields(l whole field @o @m)}
     if own not=? ut_cur {
         if o =? 0 {o=ut_concrete(own m)}
         m=0

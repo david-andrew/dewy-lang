@@ -671,7 +671,10 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 if c0 <=? 32 {
                     if c0 =? b' ' {
                         i+=1
-                        loop bytes[i] =? b' ' {i+=1}
+                        loop bytes[i] =? b' ' {
+                            if bytes[i + 1] not=? b' ' {i+=1; break}
+                            i+=2
+                        }
                         c0=bytes[i]
                     }
                     if i >=? stopw {break}
@@ -679,7 +682,10 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                         if c0 =? b'\n' {
                             flags |= 256
                             i+=1
-                            loop bytes[i] =? b' ' {i+=1}
+                            loop bytes[i] =? b' ' {
+                                if bytes[i + 1] not=? b' ' {i+=1; break}
+                                i+=2
+                            }
                             if i >=? stopw {break}
                             c0=bytes[i]
                             if c0 <=? 32 {continue}
@@ -701,7 +707,10 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             } else if c0 =? b'\n' {
                 flags |= 257
                 i+=1
-                loop bytes[i] =? b' ' {i+=1}
+                loop bytes[i] =? b' ' {
+                    if bytes[i + 1] not=? b' ' {i+=1; break}
+                    i+=2
+                }
                 if i >=? stopw {break}
                 c0=bytes[i]
                 if c0 <=? 32 {continue}
@@ -727,12 +736,15 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             if (icls[c1] & 2) not=? 0 {
                 let start:DxWord=i
                 i+=2
-                loop (icls[bytes[i]] & 2) not=? 0 {i+=1}
+                loop (icls[bytes[i]] & 2) not=? 0 {
+                    if (icls[bytes[i + 1]] & 2) =? 0 {i+=1; break}
+                    i+=2
+                }
                 let n:DxWord=i - start
                 sl[1]=DxUWord(start)
                 sl[2]=DxUWord(i)
                 if n <=? 8 and start + 8 <=? stopw {
-                    let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & DX_LEN_MASK[n & 15]
+                    let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & DX_LEN_MASK[n]
                     let slot=dx_ic_p + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
                     if slot[0] =? key {
                         let v=slot[1]

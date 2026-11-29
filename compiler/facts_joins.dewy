@@ -214,11 +214,20 @@ fact_join_into_hull_bounds=(@a:FactState bp:ptr<FactBound> start:JoinWord alen:J
         ap[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
     }
 }
+fact_join_into_take=(@a:FactState @b:FactState):>void=>$unsafe {
+    if a.ids.length <? 0 {fj_noinline_hook()}
+    a=b
+    b=FactState(live=false)
+}
 # Consuming join: mutates @a in place when frames match or @b only extends @a
 # (zero FactState/index clones) and clears @b so refcounts drop immediately.
 fact_join_into=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
-    if not a.live {a=b; b=FactState(live=false); return}
     if not b.live {return}
+    if not a.live {fact_join_into_take(@a @b); return}
+    fact_join_into_live(@a @b at)
+}
+fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
+    if a.ids.length <? 0 {fj_noinline_hook()}
     let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
     if same_cond {
         let alen:JoinWord=a.ids.length

@@ -53,6 +53,24 @@ let xl_exact_nk:array<uint8>=[]
 let xl_exact_nk_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let xl_tk_flags:array<uint8>=[]
 let xl_tk_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+# Frozen NK ordinals: binary=13 (1), unary=12 (2), conv=33 (3), intrinsic=36 (4).
+const XL_EXACT_NK:array<uint8 length=128>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 2 1 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 3 0 0 4 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+# Frozen TK ordinals: refined=26 (1), fn_=7 / var=12 / cfn=20 / polyfn=23 (2).
+const XL_TK_FLAGS:array<uint8 length=64>=[
+    0 0 0 0 0 0 0 2 0 0 0 0 2 0 0 0 \
+    0 0 0 0 2 0 0 2 0 0 1 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 # 2: always exact-candidate binary op (63,64,65); 1: exact-candidate if aux==0 and non-excluded type (<=61, 67, 79).
 const XL_BIN_EXACT:array<uint8 length=256>=[
     1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
@@ -155,7 +173,7 @@ xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
 }
 xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     let node=xl_nodes[0].ptr + n
-    let ek=xl_exact_nk_p[int64((node as ptr<uint32>)[0])]
+    let ek=XL_EXACT_NK[int64((node as ptr<uint32>)[0]) & 127]
     if ek =? uint8(1) {
         let btag=XL_BIN_EXACT[int64(node_op(node[0].op_ext))]
         if btag =? uint8(2) {return xl_finish_slow(n t0 expected)}
@@ -180,16 +198,16 @@ xl_finish=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
     if xl_refine[0] or (expected not=? 0 and xl_effects[0]) {
         let thdr=(xl_types as ptr<ptr<uint8>>)[0]
-        let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint32>)[0])
-        if xl_tk_flags_p[tk] not=? uint8(0) {
+        let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint32>)[0]) & 63
+        if XL_TK_FLAGS[tk] not=? uint8(0) {
             return xl_finish_slow(n t0 expected)
         }
     }
     let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
     if hdr[0] not=? 1 {return xl_finish_slow(n t0 expected)}
     let node=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    let nk=int64((node as ptr<uint32>)[0])
-    if xl_exact_nk_p[nk] not=? uint8(0) {
+    let nk=int64((node as ptr<uint32>)[0]) & 127
+    if XL_EXACT_NK[nk] not=? uint8(0) {
         return xl_finish_exact(n t0 expected)
     }
     node[0].type=int32<overflow='wrap'>(t0)

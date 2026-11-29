@@ -483,6 +483,16 @@ panic_is_site=(k:NK):>bool=>match k {
 }
 let panic_ktbl_arr:array<uint8>=[]
 let panic_ktbl_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let panic_walk_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let panic_walk_cap:PanicWord=0
+panic_walk_grow=(need:PanicWord):>ptr<int32>=>$unsafe {
+    if need <? 0 {return panic_walk_grow(0)}
+    let nc=if need <? 256 {256} else {need * 2}
+    panic_walk_stack.resize(nc)
+    panic_walk_p=panic_walk_stack.ptr
+    panic_walk_cap=nc
+    panic_walk_p
+}
 panic_init_ktbl=():>void=>$unsafe {
     panic_ktbl_arr=fill(uint8(0) 256)
     let p=panic_ktbl_arr.ptr
@@ -498,20 +508,18 @@ panic_init_ktbl=():>void=>$unsafe {
         p[int64(kp[i])]=uint8<overflow='wrap'>(v)
     }
     panic_ktbl_p=p
+    if panic_walk_cap <? 256 {panic_walk_grow(256);}
 }
-# The full walk is needed only when fact demand did not inventory the body.
-panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
-    if root =? 0 or panic_stop and panic_witness.ptr[f] not=? 0 {return}
+panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if panic_ktbl_p =? (uint64(0) as ptr<uint8>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
-    if panic_walk_stack.length <? 256 {panic_walk_stack.resize(256)}
-    let st=panic_walk_stack.ptr
-    let cap=panic_walk_stack.length
+    let nodes_p=nodes.ptr
+    if (ktbl[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
+    let st=panic_walk_p
+    let cap=panic_walk_cap
     let sp:PanicWord=0
     let n=root
-    let nodes_p=nodes.ptr
     let lists_p=lists.ptr
-    if (ktbl[int64(((nodes_p + n) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
     loop true {
         let nd=nodes_p + n
         let info=int64(ktbl[int64((nd as ptr<uint32>)[0])])
@@ -536,9 +544,8 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
             if hb {
                 if ha {
                     if sp >=? cap {
-                        cap=cap * 2
-                        panic_walk_stack.resize(cap)
-                        st=panic_walk_stack.ptr
+                        st=panic_walk_grow(cap)
+                        cap=panic_walk_cap
                     }
                     st[sp]=int32<overflow='wrap'>(xb); sp += 1
                     n=xa; continue
@@ -555,9 +562,8 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
                 } else {
                     if sp + nk >? cap {
-                        cap=(sp + nk) * 2
-                        panic_walk_stack.resize(cap)
-                        st=panic_walk_stack.ptr
+                        st=panic_walk_grow(sp + nk)
+                        cap=panic_walk_cap
                     }
                     let i=nk - 1
                     loop i >=? 1 {
@@ -581,9 +587,8 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     if h0 {
                         if ha {
                             if sp >=? cap {
-                                cap=cap * 2
-                                panic_walk_stack.resize(cap)
-                                st=panic_walk_stack.ptr
+                                st=panic_walk_grow(cap)
+                                cap=panic_walk_cap
                             }
                             st[sp]=int32<overflow='wrap'>(x0); sp += 1
                             n=xa; continue
@@ -593,9 +598,8 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     if ha {n=xa; continue}
                 } else {
                     if sp + nk >? cap {
-                        cap=(sp + nk) * 2
-                        panic_walk_stack.resize(cap)
-                        st=panic_walk_stack.ptr
+                        st=panic_walk_grow(sp + nk)
+                        cap=panic_walk_cap
                     }
                     let i=nk - 1
                     loop i >=? 1 {
@@ -620,9 +624,8 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
         } else if mask not=? 0 {
             let nk:PanicWord=if mask & 16 not=? 0 {PanicWord(nd[0].nlist)} else {0}
             if sp + nk + 3 >? cap {
-                cap=(sp + nk + 3) * 2
-                panic_walk_stack.resize(cap)
-                st=panic_walk_stack.ptr
+                st=panic_walk_grow(sp + nk + 3)
+                cap=panic_walk_cap
             }
             if nk >? 0 {
                 let base=PanicWord(nd[0].list)
@@ -644,6 +647,13 @@ panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
         sp -= 1
         n=PanicWord(st[sp])
     }
+}
+# The full walk is needed only when fact demand did not inventory the body.
+panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
+    if root =? 0 or (panic_stop and panic_witness.ptr[f] not=? 0) {return}
+    let ktbl=panic_ktbl_p
+    if ktbl not=? (uint64(0) as ptr<uint8>) and (ktbl[int64(((nodes.ptr + root) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
+    panic_node_walk(f root)
 }
 panic_scan=(f:PanicWord):>void=>$unsafe {
     fact_complete_deferred(f);

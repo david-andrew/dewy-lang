@@ -3,7 +3,7 @@ $runtime_checks
 from p"ir_types.dewy" import (Ins IrFn Op)
 from p"backend_analysis.dewy" import (INLINE_COPY LOC_CONST LOC_CONST64 LOC_FCONST LOC_GLOBAL LOC_NONE LOC_SLOT LOC_SPILL backend_call_like call_pos call_w v_live vcval vgkind vgoff vloc vslot vsoff x_has_any_call x_has_narrow32 x_has_overflow_pair x_has_slot)
 from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P FRAME R10 R11 R8 R9 RAX RBP RCX RDI RDX RIPREL RSI RSP VX VY XMM XWord b b16 b24 b32 cur_index frame_size indexed_base is_vreg_vec jcc32 jmp32 jmp_back lea load_sized mem modrr mov_imm mov_mr mov_rm mov_rr nop_pad op_rm op_rr patch32 patch_branch patch_here patch_rel_here rel_fixup_lea rex rip_kind rsp_extra rsp_frame setcc setcc_reg sse_rm sse_rr store_sized use_index vec_esize vex vmov_mr vmov_rm vmov_rr x_abs_at1 x_abs_at2 x_abs_d1 x_abs_d2 x_absorb_recent x_bytes x_code x_data_fix x_encode_begin x_encode_end x_grow x_hdr x_pad0 x_pad1 x_pad2 x_pad_record x_pad_track x_padding_cmov x_padding_floor)
-from p"x64_allocate.dewy" import (callee_off live_start ra_on ra_saved_mask save_list slot_off vspill)
+from p"x64_allocate.dewy" import (callee_off live_start ra_has_spill ra_on ra_saved_mask save_list slot_off vspill)
 
 # Whole-function x64 instruction selection, call preservation and source rows.
 # Final IR and module policy are borrowed for one sequential emission. Arena
@@ -102,7 +102,7 @@ rsp_row=(depth:XWord):>void=>$unsafe {
 rsp_adjust=(delta:XWord):>void=>$unsafe {
     rsp_extra += delta
     if rsp_frame {
-        let d:XWord=(if x_no_frame {XWord(0)} else {frame_size + 8}) + rsp_extra
+        let d:XWord=(if x_no_frame {XWord(0)} else {x_rsp_depth}) + rsp_extra
         if (ra_saved_mask & (XWord(1) << 5)) not=? 0 {d |= 0x20000000}
         rsp_row(d)
     }
@@ -544,9 +544,13 @@ let uw_fo:XWord=0 # (Windows: the function's rbp is rsp + 16 uw_fo, its unwind c
 let uw_at:XWord=0
 let x_no_frame:bool=false
 let x_rsp_nsave:XWord=0
+let x_rsp_sub:XWord=0
+let x_rsp_depth:XWord=0
 emit_prologue=():>void=>$unsafe {
     let sm=ra_saved_mask
     x_no_frame=rsp_frame and frame_size =? 0 and sm =? 0 and not x_has_any_call and not x_has_slot and xe_nparams <=? 6 and not xe_windows and not xe_debug
+    x_rsp_sub=0
+    x_rsp_depth=0
     if not rsp_frame {b(0x55)} # push rbp
     uw_fo=0
     if xe_windows and sm not=? 0 {
@@ -606,7 +610,9 @@ emit_prologue=():>void=>$unsafe {
                 if sm & (XWord(1) << 14) not=? 0 {b16(0x5641); x_rsp_nsave += 1}
                 if sm & (XWord(1) << 15) not=? 0 {b16(0x5741); x_rsp_nsave += 1}
             }
-            let sub_b:XWord=(frame_size + 8) - 8 * x_rsp_nsave
+            let sub_b:XWord=if not x_has_any_call and not x_has_slot and not ra_has_spill and xe_nparams <=? 6 and xe_ir[0].slot_size.length =? 0 and not xe_windows and not xe_debug {XWord(0)} else {(frame_size + 8) - 8 * x_rsp_nsave}
+            x_rsp_sub=sub_b
+            x_rsp_depth=8 * x_rsp_nsave + sub_b
             if sub_b >? 0 {
                 rex(true  0  0  RSP  false)
                 if sub_b <=? 127 {
@@ -620,7 +626,7 @@ emit_prologue=():>void=>$unsafe {
                     b32(sub_b)
                 }
             }
-            let depth_row:XWord=(frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)})
+            let depth_row:XWord=x_rsp_depth | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)})
             rsp_row(depth_row)
         }
     }
@@ -711,7 +717,7 @@ emit_epilogue=():>void=>$unsafe {
             b(0xC3)
             return
         }
-        let sub_b:XWord=(frame_size + 8) - 8 * x_rsp_nsave
+        let sub_b:XWord=x_rsp_sub
         if sub_b >? 0 {
             rex(true  0  0  RSP  false)
             if sub_b <=? 127 {
@@ -736,7 +742,7 @@ emit_epilogue=():>void=>$unsafe {
         rsp_row(0)
         b(0xC3)
         # Later blocks still enter with the function's frame allocated.
-        rsp_row((frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)}))
+        rsp_row(x_rsp_depth | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)}))
         return
     }
     if sm not=? 0 {
@@ -3794,7 +3800,6 @@ x_emit_f2bits=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
 }
 x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
-    if vloc[d] =? LOC_NONE {return}
     let a=XWord(ins[0].a)
     let mode=XWord(ins[0].c)
     let size=mode & 15
@@ -3880,6 +3885,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             }
         }
     }
+    if vloc[d] =? LOC_NONE {return}
     if mode & M_FLOAT not=? 0 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
         # a float load used only as the second operand of the next arithmetic: that
         # instruction reads the memory itself
@@ -5986,6 +5992,9 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             }
                         }
                         if not handled {x_emit_load(pos  ins)}
+                    }
+                    else if not xe_debug and v_live[d].nuse =? 1 and pos + 1 <? ncode {
+                        x_emit_load(pos  ins)
                     }
                 }
                 else if not x_has_overflow_pair and (not x_has_narrow32 or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'zext32') and (ins[0].op =? 'add' or ins[0].op =? 'sub') {
