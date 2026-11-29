@@ -24,12 +24,17 @@ Cand:type=[
 # A settled argument of exactly its parameter's type needs no conversion. Literal,
 # optional, refinement, callable and word-fraction cases retain the full service.
 arg_cost=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
-    let nt=CCWord(nodes.ptr[a].type)
-    if nt not=? 0 and (CCWord(nodes.ptr[a].flags) & 256) =? 0 and nodes.ptr[a].kind not=? 'str_lit' and nodes.ptr[a].kind not=? 'float_lit' {
+    let an=nodes.ptr + a
+    let nt=CCWord(an[0].type)
+    let afl=CCWord(an[0].flags)
+    let ak=an[0].kind
+    if nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
         let t=if nt =? pat and (CCWord(types.ptr[pat].flags) & 1) =? 0 {pat} else {tu_prune(pat)}
         if (nt =? t or tu_prune(nt) =? t) and (CCWord(types.ptr[t].flags) & 1) =? 0 {
             let tk=types.ptr[t].kind
-            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) and not ctx_dependent(a) {return 0}
+            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
+                if not ctx_dependent(a) {return 0}
+            }
         }
     }
     arg_cost_rest(a pat @binds)
@@ -48,7 +53,7 @@ call_candidate_cost=(@cd:Cand @recv_fits:bool):>CCWord=>$unsafe {
             let a=CCWord(args_p[i])
             if a =? 0 {continue}
             if ctx_dependent(a) {later|=2; ctx_mask|=(CCWord(1) << i)}
-            else if (CCWord(nodes[a].flags) & 256) not=? 0 {later|=1; lit_mask|=(CCWord(1) << i)}
+            else if (CCWord(nodes.ptr[a].flags) & 256) not=? 0 {later|=1; lit_mask|=(CCWord(1) << i)}
         }
     } else {
         loop i in [0..np) {

@@ -873,21 +873,25 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
     }
     if a =? 0 or b =? 0 {return -1}
     let cm:CompareWord=s.cmp_mask
-    if (cm & (CompareWord(1) << (a & 63))) not=? 0 and (cm & (CompareWord(1) << (b & 63))) not=? 0 {
-        let nids=s.ids.length
-        let idp=s.ids.ptr
-        let bp=s.bounds.ptr
-        let tp=fact_terms.ptr
-        loop i in [CompareWord(0)..nids) {
-            let blo:CompareWord=bp[i].lo
-            if blo not=? CompareWord(bp[i].hi) or (blo & (-2)) not=? 0 {continue}
-            let term=tp + idp[i]
-            let top=term[0].op
-            if top =? op0 and term[0].a =? a0 and term[0].b =? b0 {
-                return int64(blo not=? 0)
-            } else if op0 not=? op and top =? op and term[0].a =? a and term[0].b =? b {
-                let r:int64=int64(blo not=? 0)
-                return if invert {1 - r} else {r}
+    if cm not=? 0 {
+        let c_lo=if a <=? b {a} else {b}
+        let c_hi=if a <=? b {b} else {a}
+        if (cm & (CompareWord(1) << (((c_lo * 2654435761) xor c_hi) & 63))) not=? 0 {
+            let nids=s.ids.length
+            let idp=s.ids.ptr
+            let bp=s.bounds.ptr
+            let tp=fact_terms.ptr
+            loop i in [CompareWord(0)..nids) {
+                let blo:CompareWord=bp[i].lo
+                if blo not=? CompareWord(bp[i].hi) or (blo & (-2)) not=? 0 {continue}
+                let term=tp + idp[i]
+                let top=term[0].op
+                if top =? op0 and term[0].a =? a0 and term[0].b =? b0 {
+                    return int64(blo not=? 0)
+                } else if op0 not=? op and top =? op and term[0].a =? a and term[0].b =? b {
+                    let r:int64=int64(blo not=? 0)
+                    return if invert {1 - r} else {r}
+                }
             }
         }
     }

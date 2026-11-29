@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"node_store.dewy" import (Node call_waits_hook call_waits_never node_aux2 node_op)
+from p"node_store.dewy" import (NK Node call_waits_hook call_waits_never node_aux2 node_op)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (FnInst Sym FnCtx)
 # Questions the call checker asks of a call's names and arguments: which intrinsic a
@@ -53,6 +53,19 @@ let cg_name_mod:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let cg_name_sym:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let cg_name_next:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let cg_habit_names:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
+let cg_ctx_tbl:array<uint8>=[]
+let cg_ctx_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+cg_init_ctx_tbl=():>void=>$unsafe {
+    cg_ctx_tbl=fill(uint8(0) 256)
+    let p=cg_ctx_tbl.ptr
+    let k1:array<NK>=['ident' 'field' 'typeapply']
+    let k1p=k1.ptr as ptr<uint32>
+    loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
+    let k2:array<NK>=['unary' 'dotname' 'lambda' 'none_lit' 'hole' 'record_lit' 'if_' 'match_' 'block' 'parallel_region' 'map_lit' 'call' 'array']
+    let k2p=k2.ptr as ptr<uint32>
+    loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
+    cg_ctx_p=p
+}
 checker_call_queries_bind=(input:ptr<CheckerCallQueryInput>):>CGWord=>$unsafe {
     cg_nodes=input[0].nodes
     cg_lists=input[0].lists
@@ -70,6 +83,7 @@ checker_call_queries_bind=(input:ptr<CheckerCallQueryInput>):>CGWord=>$unsafe {
     cg_name_sym=input[0].name_sym
     cg_name_next=input[0].name_next
     cg_habit_names=input[0].habit_names
+    if cg_ctx_p =? (uint64(0) as ptr<uint8>) {cg_init_ctx_tbl()}
     0
 }
 # The intrinsic (its index in the table) an interned name names, or -1.
@@ -123,10 +137,9 @@ ctx_dependent_array=(a:CGWord):>bool=>$unsafe {
     }
     false
 }
-ctx_dependent=(a:CGWord):>bool=>$unsafe {
+ctx_dependent_slow=(a:CGWord):>bool=>$unsafe {
     let nd=cg_nodes[0].ptr + a
     match nd[0].kind {
-        <'ident'|'field'|'typeapply'> => (CGWord(nd[0].flags) & 4096) not=? 0
         <'unary'> => node_op(nd[0].op_ext) =? 59 and cg_oversized(CGWord(nd[0].a))
         <'dotname'> => nd[0].type =? 0
         <'lambda'|'none_lit'|'hole'|'record_lit'> => true
@@ -139,6 +152,13 @@ ctx_dependent=(a:CGWord):>bool=>$unsafe {
         <'array'> => ctx_dependent_array(a)
         _ => false
     }
+}
+ctx_dependent=(a:CGWord):>bool=>$unsafe {
+    let nd=cg_nodes[0].ptr + a
+    let cls=cg_ctx_p[CGWord((nd as ptr<uint32>)[0])]
+    if cls =? 0 {return false}
+    if cls =? 1 {return (CGWord(nd[0].flags) & 4096) not=? 0}
+    ctx_dependent_slow(a)
 }
 cg_unnamed=(a:CGWord):>CGWord=>$unsafe {
     let nd=cg_nodes[0].ptr + a

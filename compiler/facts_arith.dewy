@@ -351,11 +351,15 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
     let value=fact_new(@s fact_open_bound(lo hi lo_open and lo =? FACT_MIN hi_open and hi =? FACT_MAX) FactTerm(op a b n term_type))
     # (a difference of values a guard keeps apart is nonzero, `if hi =? lo return` before
     # `hi - lo`, so a closure capturing it knows. O(1) unless both have comparisons)
-    if op =? 'minus' and value not=? 0 and a not=? 0 and b not=? 0 and (s.cmp_mask & (ArithWord(1) << (a & 63))) not=? 0 and (s.cmp_mask & (ArithWord(1) << (b & 63))) not=? 0 {
-        let held=fact_bound(s value)
-        if not held.nz and held.lo <=? 0 and held.hi >=? 0 and fact_compare(s 'ne' a b) =? 1 {
-            held.nz=true
-            fact_set_bound(@s value held)
+    if op =? 'minus' and value not=? 0 and a not=? 0 and b not=? 0 {
+        let c_lo=if a <=? b {a} else {b}
+        let c_hi=if a <=? b {b} else {a}
+        if (ArithWord(s.cmp_mask) & (ArithWord(1) << (((c_lo * 2654435761) xor c_hi) & 63))) not=? 0 {
+            let held=fact_bound(s value)
+            if not held.nz and held.lo <=? 0 and held.hi >=? 0 and fact_compare(s 'ne' a b) =? 1 {
+                held.nz=true
+                fact_set_bound(@s value held)
+            }
         }
     }
     # (zero plus or minus a nonzero value is nonzero: `-s` of an `s:-1|1`. O(1))

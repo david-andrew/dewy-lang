@@ -9,7 +9,7 @@ let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 from p"x64_encode.dewy" import (XWord XMM RBX RBP RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
-from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vsave dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w)
+from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
@@ -1158,8 +1158,13 @@ layout_frame=():>void=>$unsafe {
     if XWord(vspill.length) not=? nv {__set_len(vspill nv)}
     let spill=vspill.ptr as ptr<XWord>
     let loc_arr=vloc
+    let cval_arr=vcval
     let save_arr=vsave
     let types=xr_types
+    let np_lay:XWord=xr_ir[0].nparams
+    let nc_lay:XWord=XWord(xr_ir[0].code.length)
+    let vl_lay=v_live
+    let code_lay=xr_code
     if save_list.length >? 0 {save_list.clear()}
     if ra_use_spills {
         let sp_n=ra_spills_n
@@ -1168,6 +1173,14 @@ layout_frame=():>void=>$unsafe {
             loop i in [0..sp_n) {
                 let v=XWord(sp_p[i])
                 let lv=loc_arr[v]
+                if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? 2 {
+                    let dp=XWord(vl_lay[v].first)
+                    if dp >=? 0 and dp <? nc_lay and code_lay[dp].op =? 'iconst' and XWord(code_lay[dp].dst) =? v {
+                        loc_arr[v]=LOC_CONST64
+                        cval_arr[v]=code_lay[dp].imm
+                        continue
+                    }
+                }
                 if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v]) {
                     off += 8
                     let vt=XWord(types[v])
@@ -1184,6 +1197,14 @@ layout_frame=():>void=>$unsafe {
         let sp_cap=ra_spills_cap
         loop v in [0..nv) {
             let lv=loc_arr[v]
+            if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? 2 {
+                let dp=XWord(vl_lay[v].first)
+                if dp >=? 0 and dp <? nc_lay and code_lay[dp].op =? 'iconst' and XWord(code_lay[dp].dst) =? v {
+                    loc_arr[v]=LOC_CONST64
+                    cval_arr[v]=code_lay[dp].imm
+                    continue
+                }
+            }
             if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v]) {
                 off += 8
                 let vt=XWord(types[v])

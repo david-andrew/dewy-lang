@@ -33,6 +33,7 @@ let uu_candidates:array<int64>=[]
 let uu_alias_names:dict<int64 int64>=[]
 type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_alias_names=[]; 0}
 uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
+    let pair_key:UWord=0
     if ms0.length =? 2 {
         let inp=uu_inputs[0]
         let a=UWord(ms0.ptr[0])
@@ -47,22 +48,27 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             let tb=tp + b
             let ka=ta[0].kind
             let kb=tb[0].kind
+            if ((UWord(ta[0].flags) | UWord(tb[0].flags)) & 1) =? 0 {
+                let lo=if a <? b {a} else {b}
+                let hi=if a <? b {b} else {a}
+                pair_key=(lo << 32) | hi
+                let hit=uu_pair_cache.get(pair_key)
+                if hit isnt? none {return hit as int64}
+            }
             if ka =? 'none_lit' {
                 if kb not=? 'none_lit' and kb not=? 'opt' and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
-                    return inp.host[0].mk_opt(b)
+                    let r=inp.host[0].mk_opt(b)
+                    if pair_key not=? 0 {uu_pair_cache[pair_key]=r}
+                    return r
                 }
             } else if kb =? 'none_lit' {
                 if ka not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) {
-                    return inp.host[0].mk_opt(a)
+                    let r=inp.host[0].mk_opt(a)
+                    if pair_key not=? 0 {uu_pair_cache[pair_key]=r}
+                    return r
                 }
             } else if ka not=? 'opt' and kb not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
                 if a =? b {return a}
-                if ((UWord(ta[0].flags) | UWord(tb[0].flags)) & 1) =? 0 {
-                    let lo=if a <? b {a} else {b}
-                    let hi=if a <? b {b} else {a}
-                    let hit=uu_pair_cache.get((lo << 32) | hi)
-                    if hit isnt? none {return hit as int64}
-                }
             }
         }
     }
@@ -143,6 +149,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     # Explicit none is already in a preserved optional. Only a flattened
     # optional needs the common wrapper restored for its value coercions.
     if has_none and (not payload_none or flattened_none) and ms.length >? 0 {r=uu_inputs[0].host[0].mk_opt(r)}
+    if pair_key not=? 0 {uu_pair_cache[pair_key]=r}
     r
 }
 uu_union_inst=(ms:array<int64>):>UWord=>$unsafe {

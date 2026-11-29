@@ -50,6 +50,7 @@ from p"effect_contracts.dewy" import (callable_base mk_callable_contract callabl
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
+let rfc_binds_pool:array<int64>=[]
 rfc_with_targs=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
     if n <? 0 {return rfc_with_targs(0 name decls args expected closure ufcs)}
     let targs_here=call_targs
@@ -484,25 +485,10 @@ rfc_finish_rare=(n:CRWord f:CRWord decl:CRWord closure:CRWord partial:bool captu
     result_type
 }
 
-resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool targs_here:array<int64>):>CRWord=>$unsafe {
-    if n <? 0 {return resolve_fn_call_slow(0 name decls args expected closure ufcs targs_here)}
-    let positional=true
+rfc_collect_no_cand=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord ufcs:bool targs_here:array<int64> positional:bool):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)
-    let ap=args.ptr
-    let np0=nodes.ptr
-    loop i in [CRWord(0)..n_args) {
-        let arg=ap[i]
-        if arg =? 0 or np0[arg].kind =? 'namedarg' {
-            positional=false
-            break
-        }
-    }
-    let cands:array<Cand>=[]
-    let first=Cand[]
-    let nfit:CRWord=0
     let failure=CallFailure[]
     let recv_fits=false
-    # A settled numeric argument can rule out overloads before signature work.
     let a0t:CRWord=0
     let a0i:CRWord=0
     if decls.length >? 1 {
@@ -521,7 +507,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         let np:CRWord=nkids(d)
         let has_kinds=dewy_param_kinds.length >? 0 and dewy_param_kinds.has(d)
         if positional and n_args not=? np and not has_kinds and (rest_bundles.length =? 0 or not decl_has_rest(d)) {
-            if (nfit >? 0 or (not ufcs and failure.last_err_arg not=? 0)) and (n_args >? np or nodes.ptr[kid(d n_args)].b =? 0) {
+            if not ufcs and failure.last_err_arg not=? 0 and (n_args >? np or nodes.ptr[kid(d n_args)].b =? 0) {
                 continue
             }
         }
@@ -537,7 +523,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             if rational_module_found >=? 0 and pk0 =? 'struct_' and tkind(a0t) =? 'float_' and (bundled_rational_type(p0) or bundled_word_rational_type(p0)) {continue}
         }
         if targs_here.length >? 0 and positional and n_args =? np and not has_kinds and nkids2(d) not=? targs_here.length {
-            if nfit =? 0 {call_type_arity(name d targs_here @failure)}
+            call_type_arity(name d targs_here @failure)
             recv_fits=true
             continue
         }
@@ -553,7 +539,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         if sntp >? 0 {cd.binds = fill(0 sntp)}
         if targs_here.length >? 0 {
             if nkids2(d) not=? targs_here.length {
-                if nfit =? 0 {call_type_arity(name d targs_here @failure)}
+                call_type_arity(name d targs_here @failure)
                 recv_fits=true
                 continue
             }
@@ -561,7 +547,117 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         let failed=call_candidate_cost(@cd @recv_fits)
         if failed not=? 0 {
-            if nfit =? 0 {call_reject_candidate(cd failed @failure)}
+            call_reject_candidate(cd failed @failure)
+            continue
+        }
+    }
+    rfc_no_cand(n name decls args expected ufcs recv_fits @failure targs_here)
+}
+
+resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool targs_here:array<int64>):>CRWord=>$unsafe {
+    if n <? 0 {return resolve_fn_call_slow(0 name decls args expected closure ufcs targs_here)}
+    let positional=true
+    let n_args=CRWord(args.length)
+    let ap=args.ptr
+    let np0=nodes.ptr
+    loop i in [CRWord(0)..n_args) {
+        let arg=ap[i]
+        if arg =? 0 or np0[arg].kind =? 'namedarg' {
+            positional=false
+            break
+        }
+    }
+    let cands:array<Cand>=[]
+    let first=Cand[]
+    let nfit:CRWord=0
+    let recv_fits=false
+    # A settled concrete argument can rule out incompatible overloads before cost/binding work.
+    let a0t:CRWord=0
+    let a0i:CRWord=0
+    let rat_on=rational_module_found >=? 0
+    if decls.length >? 1 {
+        loop i in [0..args.length) and a in args {
+            let an=nodes.ptr + a
+            let ak=an[0].kind
+            if ak =? 'namedarg' {break}
+            let nt=CRWord(an[0].type)
+            let afl=CRWord(an[0].flags)
+            let a_op=an[0].op_ext
+            if nt =? 0 or is_lit(a) {continue}
+            if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and node_aux2(a_op) not=? -1))) {
+                if ctx_dependent(a) {continue}
+            }
+            let pt=prune(nt)
+            if (CRWord(types.ptr[pt].flags) & 1) =? 0 {
+                let k=types.ptr[pt].kind
+                if k =? 'int_' or k =? 'float_' or k =? 'vec' or k =? 'array' or k =? 'str_' or k =? 'bool_' or k =? 'struct_' {
+                    a0t=pt
+                    a0i=i
+                }
+            }
+            break
+        }
+    }
+    let bpool=rfc_binds_pool
+    rfc_binds_pool=[]
+    let ntargs=targs_here.length
+    loop d in decls {
+        let np:CRWord=CRWord(nodes.ptr[d].nlist)
+        let has_kinds=dewy_param_kinds.length >? 0 and dewy_param_kinds.has(d)
+        if positional and n_args not=? np and not has_kinds and (rest_bundles.length =? 0 or not decl_has_rest(d)) {
+            if n_args >? np or nodes.ptr[kid(d n_args)].b =? 0 {continue}
+        }
+        if ntargs >? 0 and nkids2(d) not=? ntargs {continue}
+        let di:CRWord=decl_info(d)
+        if not decl_infos.ptr[di].sig.done {
+            if a0t not=? 0 and types.ptr[a0t].kind =? 'float_' and written_int_param(d a0i) {continue}
+            fn_sig(d);
+        }
+        if a0t not=? 0 and not has_kinds and (rest_bundles.length =? 0 or not decl_has_rest(d)) and decl_infos.ptr[di].sig.params.length >? a0i {
+            let p0:CRWord=prune(decl_infos.ptr[di].sig.params.ptr[a0i])
+            let pk0=types.ptr[p0].kind
+            let a0k=types.ptr[a0t].kind
+            if a0k =? 'int_' or a0k =? 'float_' or a0k =? 'vec' {
+                if pk0 =? 'array' or pk0 =? 'str_' or pk0 =? 'bool_' or pk0 =? 'tuple' or pk0 =? 'fixed' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+                if not decl_infos.ptr[di].sig.generic {
+                    if p0 not=? a0t and (pk0 =? 'vec' or pk0 =? 'int_' or pk0 =? 'float_') and not can_coerce(0 a0t p0) {continue}
+                    if rat_on and pk0 =? 'struct_' and a0k =? 'float_' and (bundled_rational_type(p0) or bundled_word_rational_type(p0)) {continue}
+                }
+            } else if a0k =? 'array' {
+                if pk0 =? 'str_' or pk0 =? 'int_' or pk0 =? 'float_' or pk0 =? 'bool_' or pk0 =? 'vec' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+            } else if a0k =? 'str_' {
+                if pk0 =? 'array' or pk0 =? 'int_' or pk0 =? 'float_' or pk0 =? 'bool_' or pk0 =? 'vec' or pk0 =? 'struct_' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+            } else if a0k =? 'bool_' {
+                if pk0 =? 'array' or pk0 =? 'str_' or pk0 =? 'int_' or pk0 =? 'float_' or pk0 =? 'vec' or pk0 =? 'struct_' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+            } else if a0k =? 'struct_' {
+                if pk0 =? 'str_' or pk0 =? 'bool_' or pk0 =? 'vec' or pk0 =? 'fixed' or pk0 =? 'tuple' or pk0 =? 'ptr' or pk0 =? 'fn_' or pk0 =? 'callable' {continue}
+            }
+        }
+        let cd=Cand[decl = d di = di]
+        if positional and n_args =? np and not has_kinds {
+            cd.args = args
+        }
+        else {
+            let dummy_fail=CallFailure[]
+            let kinds:array<int64>=if has_kinds {dewy_param_kinds.get(d) ?? []} else {[]}
+            if not call_map_candidate(d args @cd kinds ufcs @recv_fits @dummy_fail) {continue}
+        }
+        let sntp=CRWord(decl_infos.ptr[di].sig.ntp)
+        if sntp >? 0 {
+            bpool.clear()
+            loop k in [CRWord(0)..sntp) {bpool.push(0)}
+            cd.binds = bpool
+            bpool = []
+        }
+        if ntargs >? 0 {
+            loop i in [0..ntargs) and t in targs_here {cd.binds.ptr[i] = t}
+        }
+        let failed=call_candidate_cost(@cd @recv_fits)
+        if failed not=? 0 {
+            if sntp >? 0 {
+                bpool = cd.binds
+                cd.binds = []
+            }
             continue
         }
         if nfit =? 0 {first=cd}
@@ -571,26 +667,37 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         nfit += 1
     }
+    if bpool.length >? 0 and rfc_binds_pool.length =? 0 {rfc_binds_pool = bpool}
     # Settle comprehensions before comparing multiple surviving candidates.
     if nfit >? 1 and comprehension_settle(args) {
         call_targs=targs_here
         return resolve_fn_call(n name decls args expected closure ufcs)
     }
-    if nfit =? 0 {return rfc_no_cand(n name decls args expected ufcs recv_fits @failure targs_here)}
+    if nfit =? 0 {return rfc_collect_no_cand(n name decls args expected ufcs targs_here positional)}
     if nfit >? 1 {rfc_pick_best(n name args @cands @first @nfit);}
     let decl=first.decl
-    let np:CRWord=nkids(decl)
+    let np:CRWord=CRWord(nodes.ptr[decl].nlist)
     call_decl_checks(n name decl args first.args np ufcs)
     let partial=(not first.plain and has_hole(args)) or node_aux2(nodes.ptr[n].op_ext) =? int32(AUX2_PARTIAL)
-    if not first.plain or partial or first.missing or closure not=? 0 or targs_here.length >? 0 or (expected not=? 0 and decl_infos.ptr[first.di].sig.ret not=? 0) {
+    let sret=CRWord(decl_infos.ptr[first.di].sig.ret)
+    let sntp=CRWord(decl_infos.ptr[first.di].sig.ntp)
+    let need_rb=not first.plain or partial or first.missing or closure not=? 0 or ntargs >? 0
+    if not need_rb and expected not=? 0 and sret not=? 0 {
+        if ((CRWord(types.ptr[sret].flags) | CRWord(types.ptr[expected].flags)) & 1) not=? 0 {need_rb=true}
+        else if sntp >? 0 {
+            loop a in first.args {
+                if a not=? 0 and nodes.ptr[a].kind =? 'str_lit' and nodes.ptr[a].aux not=? 1 {need_rb=true; break}
+            }
+        }
+    }
+    if need_rb {
         rfc_resolve_binds(n name @first expected closure targs_here partial)
         decl=first.decl
         np=CRWord(first.args.length)
     } else {
-        let ntp=CRWord(decl_infos.ptr[first.di].sig.ntp)
-        if ntp >? 0 {
+        if sntp >? 0 {
             let bp=first.binds.ptr
-            loop i in [0..ntp) {
+            loop i in [0..sntp) {
                 let b=bp[i]
                 if b =? 0 or (CRWord(types.ptr[b].flags) & 1) not=? 0 or types.ptr[b].kind =? 'var' or (refine_active and types.ptr[b].kind =? 'refined') {
                     rfc_plain_bind_slow(n name decl @first i partial)
@@ -617,12 +724,27 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         loop i in [0..np) {
             let a=first.args.ptr[i]
             let is_mut=if i <? 31 {mutmask & (CRWord(1) << CRWord(i)) not=? 0} else {has_flag(kid(decl i) NF_MUT)}
-            if i =? 0 and is_mut and dewy_is_method(decl) and place_method =? 0 {
+            let fpt=CRWord(fns.ptr[f].ptypes.ptr[i])
+            if not is_mut {
+                if first.plain {
+                    let an=nodes.ptr + a
+                    let ak=an[0].kind
+                    if CRWord(an[0].type) =? fpt and fpt not=? 0 and (CRWord(an[0].flags) & 385) =? 128 and ak not=? 'str_lit' and ak not=? 'float_lit' and ak not=? 'hole' {
+                        let pti=types.ptr + fpt
+                        if (CRWord(pti[0].flags) & 1) =? 0 {
+                            let tk=pti[0].kind
+                            if tk not=? 'refined' and tk not=? 'callable' {continue}
+                        }
+                    }
+                }
+                finish_arg(a fpt false)
+            } else if i =? 0 and dewy_is_method(decl) and place_method =? 0 {
                 place_method=if nodes.ptr[decl].kind =? 'fn_' {CRWord(nodes.ptr[decl].name)} else {dewy_literal_method_name}
-                finish_arg(a fns.ptr[f].ptypes.ptr[i] is_mut)
+                finish_arg(a fpt true)
                 place_method=0
+            } else {
+                finish_arg(a fpt true)
             }
-            else {finish_arg(a fns.ptr[f].ptypes.ptr[i] is_mut)}
         }
         fin=first.args
     }
