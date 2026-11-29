@@ -70,6 +70,7 @@ let mem_name:int64=0
 let mem_named:array<int64>=[]
 let mem_scanned:int64=0
 let mem_by_types:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
+let mem_reads:dict<int64 array<int64>>=dict<int64 array<int64>>()
 
 const MEM_KEEPS:int64=1
 const MEM_ASSUMED_RANK:int64=1 << 39
@@ -98,7 +99,93 @@ mem_reset=():>void=>{
     mem_named=[]
     mem_scanned=0
     mem_by_types=dict<[int64 int64] int64>()
+    mem_reads=dict<int64 array<int64>>()
     mem_clear_summaries()
+}
+
+# ---------------- read sets (round1 §4.4) ----------------
+# The fields of a container that its membership reads: what its `contains`
+# reads of its first parameter, through calls passing that parameter whole
+# (`has(p h)`), at most 4 deep and 256 body nodes a function. [-1] for every
+# field (an unknown use of it, or no `contains` for the type). Cached per type.
+mem_read_set=(t0:MemWord):>array<int64>=>$unsafe {
+    let t=fact_type(t0)
+    let key=mem_type_key(t)
+    let known=mem_reads.get(key)
+    if known not=? none {return known}
+    mem_scan_named()
+    let out:array<int64>=[]
+    let found=false
+    loop f in mem_named {
+        if not mem_contains_fn(f) or mem_type_key(fns.ptr[f].ptypes[0]) not=? key {continue}
+        found=true
+        if not mem_fn_reads(f 0 0 @out) {out=[-1]}
+        if out.length >? 0 and out[0] =? -1 {break}
+    }
+    if not found {out=[-1]}
+    mem_reads[key]=out
+    out
+}
+mem_scan_named=():>void=>$unsafe {
+    if mem_name =? 0 {mem_name=intern("contains")}
+    loop mem_scanned <? fns.length {
+        let d=MemWord(fns.ptr[mem_scanned].decl)
+        if d not=? 0 and MemWord(nodes.ptr[d].name) =? mem_name {mem_named.push(mem_scanned)}
+        mem_scanned += 1
+    }
+}
+# Whether field `name` of a container of type t is one its membership reads. O(1) after the first.
+mem_reads_field=(t:MemWord name:MemWord):>bool=>{
+    let r=mem_read_set(t)
+    r.length >? 0 and r[0] =? -1 or name in? r
+}
+# The fields f's body reads of its parameter j, added to out; false for any
+# other use of it. O(body nodes), at most 256.
+mem_fn_reads=(f:MemWord j:MemWord depth:MemWord @out:array<int64>):>bool=>$unsafe {
+    if depth >? 4 or f <=? 0 or f >=? fns.length or fns.ptr[f].body =? 0 or j >=? fns.ptr[f].params.length {return false}
+    let l=MemWord(fns.ptr[f].params[j])
+    let stack=[MemWord(fns.ptr[f].body)]
+    let visits:MemWord=0
+    loop stack.length >? 0 {
+        let e=stack.pop()
+        if e <=? 0 {continue}
+        visits += 1
+        if visits >? 256 {return false}
+        let k=nodes.ptr[e].kind
+        if k =? 'field' {
+            let b=MemWord(nodes.ptr[e].a)
+            loop nodes.ptr[b].kind =? 'conv' or nodes.ptr[b].kind =? 'addr' {b=MemWord(nodes.ptr[b].a)}
+            if nodes.ptr[b].kind =? 'ident' and nodes.ptr[b].aux =? 1 and mem_param_ident(f b l) {
+                let name=MemWord(nodes.ptr[e].name)
+                if name not in? out {out.push(name)}
+                continue
+            }
+        }
+        else if k =? 'call' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 {
+            let g=MemWord(nodes.ptr[e].sym)
+            loop i in [0..nkids(e)) {
+                let a=kid(e i)
+                loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'addr' {a=MemWord(nodes.ptr[a].a)}
+                if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? 1 and mem_param_ident(f a l) {
+                    if g =? f or not mem_fn_reads(g i depth + 1 @out) {return false}
+                }
+                else {stack.push(kid(e i))}
+            }
+            continue
+        }
+        else if k =? 'ident' and nodes.ptr[e].aux =? 1 and mem_param_ident(f e l) {return false}
+        stack.push(MemWord(nodes.ptr[e].a))
+        stack.push(MemWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop c in [0..nkids(e)) {stack.push(kid(e c))}
+    }
+    true
+}
+# Whether identifier e names f's parameter l (a by-value parameter's own binding included).
+mem_param_ident=(f:MemWord e:MemWord l:MemWord):>bool=>$unsafe {
+    let x=MemWord(nodes.ptr[e].sym)
+    x =? l or MemWord(locals.ptr[x].flags) & LF_VALUEPARAM not=? 0 and MemWord(locals.ptr[x].owner) =? f and locals.ptr[x].name =? locals.ptr[l].name
 }
 
 # A record type's identity for matching (an instance's struct), or the pruned type.
