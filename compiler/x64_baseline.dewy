@@ -50,7 +50,7 @@ from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"lower_races.dewy" import (in_lib)
 from p"lower_scalars.dewy" import (all_const byte_eq_type const_array is_slice match_arm_constant pat_int shift_count_bound)
 from p"lower_storage.dewy" import (box_dflt_off boxed_field_of field_store_type is_shared note_mt_active st_rc_only vc)
-from p"lower_views.dewy" import (is_uniq_array)
+from p"lower_views.dewy" import (is_forced_fresh_array is_uniq_array)
 from p"math_ops.dewy" import (math_default_formatter math_payload_type)
 from p"member_admit.dewy" import (member_seen_owners)
 from p"member_replay.jo" import (member_compact_enabled member_compact_owners member_trace)
@@ -1672,6 +1672,8 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
     let st=bl_scan_stack.ptr
     let tip=bl_ty_info.ptr
     let np=nodes.ptr
+    let rare=bl_scan_rare
+    let ncnt=bl_scan_nodes
     let e=e0
     let ok=true
     loop true {
@@ -1686,10 +1688,13 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
             e=BlWord(st[sp])
             continue
         }
-        if bl_scan_rare {
-            if bl_scan_rare_sets or (e <? exact_marks.length and (BlWord(exact_marks.ptr[e]) & 131) not=? 0) or (np[e].kind =? 'conv' and np[e].aux =? int32(int64(CV.fixed_store))) {
+        let nd=np + e
+        if rare {
+            if bl_scan_rare_sets or (e <? exact_marks.length and (BlWord(exact_marks.ptr[e]) & 131) not=? 0) or (nd[0].kind =? 'conv' and nd[0].aux =? int32(int64(CV.fixed_store))) {
                 bl_scan_sp=sp
+                bl_scan_nodes=ncnt
                 let rr=bl_scan_rare_node(e)
+                ncnt=bl_scan_nodes
                 if rr =? 0 {ok=false; break}
                 if rr =? 2 {
                     sp=bl_scan_sp; cap=BlWord(bl_scan_stack.length); st=bl_scan_stack.ptr; np=nodes.ptr
@@ -1699,28 +1704,29 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                     sp -= 1; e=BlWord(st[sp]); continue
                 }
                 np=nodes.ptr
+                nd=np + e
             }
         }
-        bl_scan_nodes += 1
-        let k=np[e].kind
+        ncnt += 1
+        let k=nd[0].kind
         match k {
             <'ident'> => {
-                let aux=np[e].aux
+                let aux=nd[0].aux
                 if uint64<overflow='wrap'>(BlWord(aux) - 1) >? uint64(1) {ok=false; break}
-                let t0:BlWord=BlWord(np[e].type)
+                let t0:BlWord=BlWord(nd[0].type)
                 let info:BlWord=tip[t0]
                 if (info & 1) =? 0 {
                     if info not=? 0 {ok=false; break}
-                    info=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr
+                    info=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                     if (info & 1) =? 0 {ok=false; break}
                 }
                 if aux =? 1 and bl_fn_has_alias {
-                    let l:BlWord=BlWord(np[e].sym)
+                    let l:BlWord=BlWord(nd[0].sym)
                     let fl:BlWord=BlWord(locals.ptr[l].flags)
                     if fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {ok=false; break}
                     if fl & LF_ALIAS not=? 0 {
                         let al:BlWord=BlWord(locals.ptr[l].alias)
-                        if al <=? 0 or bl_scan_nodes >? 4096 {ok=false; break}
+                        if al <=? 0 or ncnt >? 4096 {ok=false; break}
                         e=al
                         continue
                     }
@@ -1729,7 +1735,7 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 sp -= 1; e=BlWord(st[sp]); continue
             }
             <'int_lit'> => {
-                let t0:BlWord=BlWord(np[e].type)
+                let t0:BlWord=BlWord(nd[0].type)
                 let info:BlWord=tip[t0]
                 if (info & 13) not=? 5 {
                     if info not=? 0 {ok=false; break}
@@ -1740,7 +1746,7 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 sp -= 1; e=BlWord(st[sp]); continue
             }
             <'bool_lit' | 'null_lit' | 'none_lit' | 'dotname'> => {
-                let t0:BlWord=BlWord(np[e].type)
+                let t0:BlWord=BlWord(nd[0].type)
                 let info:BlWord=tip[t0]
                 if (info & 1) =? 0 {
                     if info not=? 0 {ok=false; break}
@@ -1751,27 +1757,27 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 sp -= 1; e=BlWord(st[sp]); continue
             }
             <'str_lit'> => {
-                if np[e].aux =? 0 {
+                if nd[0].aux =? 0 {
                     if sp <=? sp0 {break}
                     sp -= 1; e=BlWord(st[sp]); continue
                 }
             }
             <'exprstmt'> => {
                 if refine_active and ref_pair_erased(e) {ok=false; break}
-                e=BlWord(np[e].a)
+                e=BlWord(nd[0].a)
                 continue
             }
             <'not_' | 'defer_'> => {
-                e=BlWord(np[e].a)
+                e=BlWord(nd[0].a)
                 continue
             }
             <'and_' | 'or_'> => {
-                let b0:BlWord=BlWord(np[e].b)
+                let b0:BlWord=BlWord(nd[0].b)
                 if b0 not=? 0 {
                     if sp >=? cap {cap=cap * 2 + 64; bl_scan_stack.resize(cap); st=bl_scan_stack.ptr}
                     st[sp]=int32<overflow='wrap'>(b0); sp += 1
                 }
-                e=BlWord(np[e].a)
+                e=BlWord(nd[0].a)
                 continue
             }
             <'break_' | 'continue_'> => {
@@ -1780,7 +1786,7 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 sp -= 1; e=BlWord(st[sp]); continue
             }
             <'return_'> => {
-                let a:BlWord=BlWord(np[e].a)
+                let a:BlWord=BlWord(nd[0].a)
                 if a =? 0 {
                     if sp <=? sp0 {break}
                     sp -= 1; e=BlWord(st[sp]); continue
@@ -1799,40 +1805,40 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 continue
             }
             <'vardecl'> => {
-                if not bl_fn_copies_maybe and np[e].nlist =? 0 and (BlWord(np[e].flags) & NF_GLOBAL) =? 0 {
-                    let a2=node_aux2(np[e].op_ext)
+                if not bl_fn_copies_maybe and nd[0].nlist =? 0 and (BlWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+                    let a2=node_aux2(nd[0].op_ext)
                     if uint64<overflow='wrap'>(BlWord(a2)) <=? uint64(1) {
-                        let l:BlWord=BlWord(np[e].sym)
+                        let l:BlWord=BlWord(nd[0].sym)
                         if l >=? 0 and (not bl_fn_has_alias or (BlWord(locals.ptr[l].flags) & LF_ALIAS) =? 0) {
                             let lt0:BlWord=BlWord(locals.ptr[l].type)
                             let linfo:BlWord=tip[lt0]
                             if (linfo & 1) =? 0 {
                                 if linfo not=? 0 {ok=false; break}
-                                linfo=bl_tinfo_slow(lt0); tip=bl_ty_info.ptr; np=nodes.ptr
+                                linfo=bl_tinfo_slow(lt0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                                 if (linfo & 1) =? 0 {ok=false; break}
                             }
                             if (linfo & 12) =? 0 {ok=false; break}
-                            e=BlWord(np[e].b)
+                            e=BlWord(nd[0].b)
                             continue
                         }
                     }
                 }
             }
             <'assign'> => {
-                if not bl_fn_copies_maybe and np[e].aux =? 0 and node_op(np[e].op_ext) =? 47 {
-                    let a:BlWord=BlWord(np[e].a)
+                if not bl_fn_copies_maybe and nd[0].aux =? 0 and node_op(nd[0].op_ext) =? 47 {
+                    let a:BlWord=BlWord(nd[0].a)
                     if np[a].kind =? 'ident' and np[a].aux =? 1 {
                         if not bl_fn_has_alias or (BlWord(locals.ptr[BlWord(np[a].sym)].flags) & LF_ALIAS) =? 0 {
                             let at0:BlWord=BlWord(np[a].type)
                             let ainfo:BlWord=tip[at0]
                             if (ainfo & 1) =? 0 {
                                 if ainfo not=? 0 {ok=false; break}
-                                ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr
+                                ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                                 if (ainfo & 1) =? 0 {ok=false; break}
                             }
                             if (ainfo & 12) =? 0 {ok=false; break}
                             if (ainfo & 16) not=? 0 {bl_scan_managed=true}
-                            let b0:BlWord=BlWord(np[e].b)
+                            let b0:BlWord=BlWord(nd[0].b)
                             if b0 not=? 0 {
                                 if sp >=? cap {cap=cap * 2 + 64; bl_scan_stack.resize(cap); st=bl_scan_stack.ptr}
                                 st[sp]=int32<overflow='wrap'>(b0); sp += 1
@@ -1844,8 +1850,8 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 }
             }
             <'call'> => {
-                if np[e].aux =? 0 and bl_no_call_hooks {
-                    let sym:BlWord=BlWord(np[e].sym)
+                if nd[0].aux =? 0 and bl_no_call_hooks {
+                    let sym:BlWord=BlWord(nd[0].sym)
                     if sym >? 0 {
                         let fp2=fns.ptr + sym
                         if not fp2[0].cabi and not fp2[0].has_env and not fp2[0].parallel_api and sym not=? runtime_memeq and sym not=? runtime_streq {
@@ -1858,12 +1864,12 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                             }
                             if mut0 {
                                 let rtp0:BlWord=BlWord(fp2[0].ret)
-                                let nt0:BlWord=BlWord(np[e].type)
+                                let nt0:BlWord=BlWord(nd[0].type)
                                 let rinfo:BlWord=tip[rtp0]
                                 let ninfo:BlWord=tip[nt0]
                                 if (rinfo & 1) not=? 0 and (ninfo & 1) not=? 0 and ((rinfo >> 8) & 0xFFFFFF) not=? T_NEVER and ((ninfo >> 8) & 0xFFFFFF) not=? T_NEVER {
-                                    let na:BlWord=BlWord(np[e].nlist)
-                                    let lbase:BlWord=BlWord(np[e].list)
+                                    let na:BlWord=BlWord(nd[0].nlist)
+                                    let lbase:BlWord=BlWord(nd[0].list)
                                     let lp=lists.ptr
                                     let npt:BlWord=BlWord(fp2[0].ptypes.length)
                                     let ptp=fp2[0].ptypes.ptr
@@ -1905,34 +1911,34 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 }
             }
             <'unary'> => {
-                let op=node_op(np[e].op_ext)
-                let t0:BlWord=BlWord(np[e].type)
+                let op=node_op(nd[0].op_ext)
+                let t0:BlWord=BlWord(nd[0].type)
                 let info:BlWord=tip[t0]
                 if (info & 1) =? 0 {
                     if info not=? 0 {ok=false; break}
-                    info=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr
+                    info=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                     if (info & 1) =? 0 {ok=false; break}
                 }
                 let vc_b=info & 12
                 if vc_b =? 8 {
                     bl_scan_has_float=true
                     if op not=? 58 and op not=? 59 {ok=false; break}
-                    e=BlWord(np[e].a)
+                    e=BlWord(nd[0].a)
                     continue
                 }
                 if (op not=? 58 and op not=? 59 and op not=? 66) or vc_b not=? 4 or (op =? 59 and (info & BL_TI_SAT) not=? 0) {ok=false; break}
-                e=BlWord(np[e].a)
+                e=BlWord(nd[0].a)
                 continue
             }
             <'binary'> => {
-                if np[e].aux =? 0 {
-                    let a:BlWord=BlWord(np[e].a)
-                    let b0:BlWord=BlWord(np[e].b)
+                if nd[0].aux =? 0 {
+                    let a:BlWord=BlWord(nd[0].a)
+                    let b0:BlWord=BlWord(nd[0].b)
                     let lt0:BlWord=BlWord(np[a].type)
                     let linfo:BlWord=tip[lt0]
-                    if linfo =? 0 {linfo=bl_tinfo_slow(lt0); tip=bl_ty_info.ptr; np=nodes.ptr}
+                    if linfo =? 0 {linfo=bl_tinfo_slow(lt0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e}
                     if (linfo & (77 | BL_TI_SAT)) =? 5 {
-                        let rt0:BlWord=BlWord(np[e].type)
+                        let rt0:BlWord=BlWord(nd[0].type)
                         let rinfo:BlWord=tip[rt0]
                         if (rinfo & (1 | BL_TI_SAT)) not=? 1 {
                             if rinfo not=? 0 {ok=false; break}
@@ -1949,19 +1955,19 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 }
             }
             <'field'> => {
-                if np[e].aux >=? 0 {
-                    let a:BlWord=BlWord(np[e].a)
+                if nd[0].aux >=? 0 {
+                    let a:BlWord=BlWord(nd[0].a)
                     let at0:BlWord=BlWord(np[a].type)
                     let ainfo:BlWord=tip[at0]
                     if (ainfo & 1) =? 0 {
                         if ainfo not=? 0 {ok=false; break}
-                        ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr
+                        ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                         if (ainfo & 1) =? 0 {ok=false; break}
                     }
                     let aq:BlWord=(ainfo >> 8) & 0xFFFFFF
                     let bk=types.ptr[aq].kind
                     if bk =? 'struct_' or bk =? 'tuple' {
-                        let et0:BlWord=BlWord(np[e].type)
+                        let et0:BlWord=BlWord(nd[0].type)
                         let einfo:BlWord=tip[et0]
                         if (einfo & 1) =? 0 {
                             if einfo not=? 0 {ok=false; break}
@@ -1974,20 +1980,20 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 }
             }
             <'index'> => {
-                if np[e].aux =? 0 {
-                    let a:BlWord=BlWord(np[e].a)
-                    let b0:BlWord=BlWord(np[e].b)
+                if nd[0].aux =? 0 {
+                    let a:BlWord=BlWord(nd[0].a)
+                    let b0:BlWord=BlWord(nd[0].b)
                     let at0:BlWord=BlWord(np[a].type)
                     let ainfo:BlWord=tip[at0]
                     if (ainfo & 1) =? 0 {
                         if ainfo not=? 0 {ok=false; break}
-                        ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr
+                        ainfo=bl_tinfo_slow(at0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                         if (ainfo & 1) =? 0 {ok=false; break}
                     }
                     let aq:BlWord=(ainfo >> 8) & 0xFFFFFF
                     let bk=types.ptr[aq].kind
                     if bk not=? 'array' and bk not=? 'str_' and bk not=? 'ptr' and bk not=? 'fixed' {ok=false; break}
-                    let et0:BlWord=BlWord(np[e].type)
+                    let et0:BlWord=BlWord(nd[0].type)
                     let einfo:BlWord=tip[et0]
                     if (einfo & 1) =? 0 {
                         if einfo not=? 0 {ok=false; break}
@@ -2003,29 +2009,29 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 }
             }
             <'block'> => {
-                let is_unscoped=(BlWord(np[e].flags) & NF_UNSCOPED) not=? 0 or np[e].aux =? 5
+                let is_unscoped=(BlWord(nd[0].flags) & NF_UNSCOPED) not=? 0 or nd[0].aux =? 5
                 if is_unscoped {
                     if dir_runtime_settings {ok=false; break}
                     bl_fn_has_unscoped_block=true
                 }
-                let t0:BlWord=BlWord(np[e].type)
+                let t0:BlWord=BlWord(nd[0].type)
                 let tinfo:BlWord=0
                 if t0 >? 0 {
                     tinfo=tip[t0]
                     if (tinfo & 1) =? 0 {
                         if tinfo not=? 0 {ok=false; break}
-                        tinfo=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr
+                        tinfo=bl_tinfo_slow(t0); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                         if (tinfo & 1) =? 0 {ok=false; break}
                     }
                 }
-                let nb:BlWord=BlWord(np[e].nlist)
+                let nb:BlWord=BlWord(nd[0].nlist)
                 if nb =? 0 {
                     if sp <=? sp0 {break}
                     sp -= 1; e=BlWord(st[sp]); continue
                 }
-                let lbase:BlWord=BlWord(np[e].list)
+                let lbase:BlWord=BlWord(nd[0].list)
                 let lp=lists.ptr
-                if bl_fn_copies_maybe and np[e].aux not=? 0 and t0 >? 0 and (tinfo & 12) not=? 0 and (tinfo & 32) not=? 0 {
+                if bl_fn_copies_maybe and nd[0].aux not=? 0 and t0 >? 0 and (tinfo & 12) not=? 0 and (tinfo & 32) not=? 0 {
                     let last:BlWord=BlWord(lp[lbase + nb - 1])
                     if np[last].kind =? 'exprstmt' {
                         let cok=bl_copy_own_ok(BlWord(np[last].a)  t0)
@@ -2046,21 +2052,21 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
                 continue
             }
             <'if_'> => {
-                if (BlWord(np[e].flags) & NF_STMT) =? 0 {
-                    let t0:BlWord=BlWord(np[e].type)
+                if (BlWord(nd[0].flags) & NF_STMT) =? 0 {
+                    let t0:BlWord=BlWord(nd[0].type)
                     let t:BlWord=if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
                     if t not=? T_NEVER {
                         let info:BlWord=tip[t]
                         if (info & 1) =? 0 {
                             if info not=? 0 {ok=false; break}
-                            info=bl_tinfo_slow(t); tip=bl_ty_info.ptr; np=nodes.ptr
+                            info=bl_tinfo_slow(t); tip=bl_ty_info.ptr; np=nodes.ptr; nd=np + e
                             if (info & 1) =? 0 {ok=false; break}
                         }
                     }
                 }
-                let a:BlWord=BlWord(np[e].a)
-                let b0:BlWord=BlWord(np[e].b)
-                let ec:BlWord=BlWord(np[e].c)
+                let a:BlWord=BlWord(nd[0].a)
+                let b0:BlWord=BlWord(nd[0].b)
+                let ec:BlWord=BlWord(nd[0].c)
                 if sp + 2 >? cap {cap=cap * 2 + 64; bl_scan_stack.resize(cap); st=bl_scan_stack.ptr}
                 if ec not=? 0 {st[sp]=int32<overflow='wrap'>(ec); sp += 1}
                 if b0 not=? 0 {st[sp]=int32<overflow='wrap'>(b0); sp += 1}
@@ -2069,10 +2075,10 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
             }
             <'conv'> => {
                 if not bl_fn_exact {
-                    let cv=np[e].aux as CV
+                    let cv=nd[0].aux as CV
                     if cv =? CV.none_ or cv =? CV.quantity_const or cv =? CV.ptr or cv =? CV.int_ or cv =? CV.wrap_int or cv =? CV.bits {
-                        let a:BlWord=BlWord(np[e].a)
-                        let to0:BlWord=BlWord(np[e].type)
+                        let a:BlWord=BlWord(nd[0].a)
+                        let to0:BlWord=BlWord(nd[0].type)
                         let fr0:BlWord=BlWord(np[a].type)
                         let to_i:BlWord=tip[to0]
                         if (to_i & 1) =? 0 {
@@ -2097,7 +2103,9 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
             _ => {}
         }
         bl_scan_sp=sp
-        if not bl_scan_node_slow(e) {ok=false; break}
+        bl_scan_nodes=ncnt
+        if not bl_scan_node_slow(e) {ok=false; ncnt=bl_scan_nodes; break}
+        ncnt=bl_scan_nodes
         sp=bl_scan_sp; cap=BlWord(bl_scan_stack.length); st=bl_scan_stack.ptr; np=nodes.ptr
         if bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
         tip=bl_ty_info.ptr
@@ -2105,6 +2113,7 @@ bl_scan_node=(e0:BlWord):>bool=>$unsafe {
         sp -= 1
         e=BlWord(st[sp])
     }
+    bl_scan_nodes=ncnt
     bl_scan_sp=sp0
     if not ok {bl_scan_loops=loops0}
     ok
@@ -4672,10 +4681,11 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
         # Power-of-two floor/unsigned division and remainder without idiv.
         if (op =? 'slash' or op =? 'percent') and (is_floor or not sg) {
             let [known divisor]=integer_constant(b0)
-            if known and divisor >? 0 and (divisor & (divisor - 1)) =? 0 {
+            let dw=BlWord(divisor)
+            if known and dw >? 0 and (dw & (dw - 1)) =? 0 {
                 bl_eval_borrowed(a)
                 if op =? 'percent' {
-                    let mask=divisor - 1
+                    let mask=dw - 1
                     if mask <=? 2147483647 {
                         bl_alu_imm(4  RAX  XWord(mask))
                     } else {
@@ -4683,7 +4693,7 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
                         op_rr(0x21  true  RCX  RAX)
                     }
                 } else {
-                    bl_sh_imm(if sg {7} else {5}  RAX  bl_ctz_pow2(divisor))
+                    bl_sh_imm(if sg {7} else {5}  RAX  bl_ctz_pow2(dw))
                 }
                 if int_policy(res_ty) =? 1 {bl_norm(RAX  res_ty)}
                 bl_last_owned=false
@@ -4697,7 +4707,7 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
             if (op =? 'plus' and fits32) or (op =? 'minus' and v >=? -2147483647 and v <=? 2147483647) or ((op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'star') and fits32) or ((op =? 'shl' or op =? 'shr') and v >=? 0 and v <? 64) or ((op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge') and fits32) {
                 bl_eval_borrowed(a)
                 if op =? 'plus' {bl_add_imm(RAX  XWord(v))}
-                else if op =? 'minus' {bl_add_imm(RAX  XWord(-v))}
+                else if op =? 'minus' {bl_add_imm(RAX  0 - XWord(v))}
                 else if op =? 'amp' {bl_alu_imm(4  RAX  XWord(v))}
                 else if op =? 'pipe' {bl_alu_imm(1  RAX  XWord(v))}
                 else if op =? 'caret' {bl_alu_imm(6  RAX  XWord(v))}
@@ -6202,7 +6212,7 @@ bl_eval_array=(e:BlWord):>void=>$unsafe {
         bl_last_slot=-1
         return
     }
-    if all_const(e et) {
+    if all_const(e et) and not is_forced_fresh_array(e) {
         rel_fixup_lea(RAX  0  XWord(const_array(e et)))
         bl_last_owned=false
         return

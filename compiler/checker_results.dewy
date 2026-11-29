@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"node_store.dewy" import (Node node_kids)
+from p"node_store.dewy" import (NK Node node_kids)
 from p"source_types.dewy" import SrcFile
 # Demand-only walks: O(visited nodes + child edges), plus pending-name scans
 # and requested host checking. Arena headers are borrowed across reentrant calls.
@@ -27,8 +27,45 @@ cr_kids=(n:CRWord):>array<int64>=>$unsafe {node_kids(@cr_nodes[0] @cr_lists[0] n
 cr_has_flag=(n:CRWord flag:CRWord):>bool=>$unsafe {(CRWord(cr_nodes[0].ptr[n].flags) & flag) not=? 0}
 # This walk and cr_has_propagate cannot invoke hosts or grow either arena.
 let cr_stack:array<int64>=[]
+let cr_st_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let cr_st_cap:CRWord=0
+let cr_skip_tab:array<uint8>=[]
+let cr_skip_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+cr_noinline_noop=():>void=>{}
+let cr_noinline_hook:<():>void>=@cr_noinline_noop
+cr_stack_grow=(need:CRWord):>ptr<int64>=>$unsafe {
+    let nc:CRWord=if cr_st_cap <? 64 {64} else {cr_st_cap * 2}
+    if nc <? need {nc=need}
+    cr_stack.reserve(int64(nc))
+    __set_len(cr_stack int64(nc))
+    cr_st_p=cr_stack.ptr
+    cr_st_cap=nc
+    if need <? 0 {cr_noinline_hook()}
+    cr_st_p
+}
+cr_skip_init=():>ptr<uint8>=>$unsafe {
+    if cr_skip_tab.length =? 0 {
+        cr_skip_tab=fill(uint8(0) 128)
+        let p=cr_skip_tab.ptr
+        let tmp=[Node[kind='nil']]
+        let tagp=tmp.ptr as ptr<uint32>
+        let ks:array<NK>=['lambda' 'tname' 'tmap' 'ttuple' 'topt' 'tptr' 'tfn' 'tunion' 'trecord' 'tquantity' 'typealias' 'pwild' 'plit' 'prange' 'pvariant' 'ptype' 'pshape' 'pseq']
+        loop k in ks {
+            tmp.ptr[0].kind=k
+            p[int64(tagp[0])]=uint8(1)
+        }
+        cr_skip_p=p
+    }
+    if cr_skip_tab.length <? 0 {cr_noinline_hook()}
+    cr_skip_p
+}
 cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
     if n0 =? 0 {return false}
+    let skip=cr_skip_p
+    if skip =? (uint64(0) as ptr<uint8>) {skip=cr_skip_init()}
+    let stp=cr_st_p
+    let scap=cr_st_cap
+    if scap <? 64 {stp=cr_stack_grow(64); scap=cr_st_cap}
     let np=cr_nodes[0].ptr
     let lp=cr_lists[0].ptr
     let nd0=np + n0
@@ -36,58 +73,61 @@ cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
     if k0 =? 'return_' {return nd0[0].a not=? 0}
     if k0 =? 'lambda' {return false}
     if (nd0[0].a | nd0[0].b | nd0[0].c | nd0[0].nlist) =? 0 {return false}
-    let st=cr_stack; cr_stack=[]
-    if cap(st) <? 64 {st.reserve(64)}
-    __set_len(st 1)
-    st.ptr[0]=int64(n0)
-    let found=false
-    loop st.length >? 0 {
-        let top=CRWord(st.length) - 1
-        let n=CRWord(st.ptr[top])
-        __set_len(st top)
+    stp[0]=int64(n0)
+    let top:CRWord=1
+    loop top >? 0 {
+        top -= 1
+        let n=CRWord(stp[top])
         let nd=np + n
         let k=nd[0].kind
         let a=CRWord(nd[0].a)
+        let b=CRWord(nd[0].b)
+        let c=if k =? 'for_' {CRWord(0)} else {CRWord(nd[0].c)}
+        let nl=CRWord(nd[0].nlist)
+        let base=CRWord(nd[0].list)
+        if top + nl + 3 >? scap {
+            stp=cr_stack_grow(top + nl + 3); scap=cr_st_cap
+            np=cr_nodes[0].ptr; lp=cr_lists[0].ptr
+        }
         if a not=? 0 {
             let an=np + a
             let ak=an[0].kind
-            if ak =? 'return_' {if an[0].a not=? 0 {found=true; break}}
-            else if ak not=? 'lambda' and (an[0].a | an[0].b | an[0].c | an[0].nlist) not=? 0 {st.push(int64(a))}
+            if ak =? 'return_' {if an[0].a not=? 0 {return true}}
+            else if skip[int64((an as ptr<uint32>)[0])] =? uint8(0) and (an[0].a | an[0].b | an[0].c | an[0].nlist) not=? 0 {
+                stp[top]=int64(a); top += 1
+            }
         }
-        let b=CRWord(nd[0].b)
         if b not=? 0 {
             let bn=np + b
             let bk=bn[0].kind
-            if bk =? 'return_' {if bn[0].a not=? 0 {found=true; break}}
-            else if bk not=? 'lambda' and (bn[0].a | bn[0].b | bn[0].c | bn[0].nlist) not=? 0 {st.push(int64(b))}
-        }
-        if k not=? 'for_' {
-            let c=CRWord(nd[0].c)
-            if c not=? 0 {
-                let cn=np + c
-                let ck=cn[0].kind
-                if ck =? 'return_' {if cn[0].a not=? 0 {found=true; break}}
-                else if ck not=? 'lambda' and (cn[0].a | cn[0].b | cn[0].c | cn[0].nlist) not=? 0 {st.push(int64(c))}
+            if bk =? 'return_' {if bn[0].a not=? 0 {return true}}
+            else if skip[int64((bn as ptr<uint32>)[0])] =? uint8(0) and (bn[0].a | bn[0].b | bn[0].c | bn[0].nlist) not=? 0 {
+                stp[top]=int64(b); top += 1
             }
         }
-        let nl=CRWord(nd[0].nlist)
+        if c not=? 0 {
+            let cn=np + c
+            let ck=cn[0].kind
+            if ck =? 'return_' {if cn[0].a not=? 0 {return true}}
+            else if skip[int64((cn as ptr<uint32>)[0])] =? uint8(0) and (cn[0].a | cn[0].b | cn[0].c | cn[0].nlist) not=? 0 {
+                stp[top]=int64(c); top += 1
+            }
+        }
         if nl >? 0 {
-            let base=CRWord(nd[0].list)
             loop i in [CRWord(0)..nl) {
                 let x=CRWord(lp[base + i])
                 if x not=? 0 {
                     let xn=np + x
                     let xk=xn[0].kind
-                    if xk =? 'return_' {if xn[0].a not=? 0 {found=true; break}}
-                    else if xk not=? 'lambda' and (xn[0].a | xn[0].b | xn[0].c | xn[0].nlist) not=? 0 {st.push(int64(x))}
+                    if xk =? 'return_' {if xn[0].a not=? 0 {return true}}
+                    else if skip[int64((xn as ptr<uint32>)[0])] =? uint8(0) and (xn[0].a | xn[0].b | xn[0].c | xn[0].nlist) not=? 0 {
+                        stp[top]=int64(x); top += 1
+                    }
                 }
             }
-            if found {break}
         }
     }
-    __set_len(st 0)
-    cr_stack=st
-    found
+    false
 }
 cr_value_leaves=(n:CRWord @out:array<int64>):>void=>$unsafe {
     if n =? 0 {return}
@@ -137,6 +177,11 @@ cr_syntactic_void=(body:CRWord):>bool=>$unsafe {
 }
 cr_has_propagate=(n0:CRWord):>bool=>$unsafe {
     if n0 =? 0 {return false}
+    let skip=cr_skip_p
+    if skip =? (uint64(0) as ptr<uint8>) {skip=cr_skip_init()}
+    let stp=cr_st_p
+    let scap=cr_st_cap
+    if scap <? 64 {stp=cr_stack_grow(64); scap=cr_st_cap}
     let np=cr_nodes[0].ptr
     let lp=cr_lists[0].ptr
     let nd0=np + n0
@@ -144,58 +189,143 @@ cr_has_propagate=(n0:CRWord):>bool=>$unsafe {
     if k0 =? 'propagate' {return true}
     if k0 =? 'lambda' {return false}
     if (nd0[0].a | nd0[0].b | nd0[0].c | nd0[0].nlist) =? 0 {return false}
-    let st=cr_stack; cr_stack=[]
-    if cap(st) <? 64 {st.reserve(64)}
-    __set_len(st 1)
-    st.ptr[0]=int64(n0)
-    let found=false
-    loop st.length >? 0 {
-        let top=CRWord(st.length) - 1
-        let n=CRWord(st.ptr[top])
-        __set_len(st top)
+    stp[0]=int64(n0)
+    let top:CRWord=1
+    loop top >? 0 {
+        top -= 1
+        let n=CRWord(stp[top])
         let nd=np + n
         let k=nd[0].kind
         let a=CRWord(nd[0].a)
+        let b=CRWord(nd[0].b)
+        let c=if k =? 'for_' {CRWord(0)} else {CRWord(nd[0].c)}
+        let nl=CRWord(nd[0].nlist)
+        let base=CRWord(nd[0].list)
+        if top + nl + 3 >? scap {
+            stp=cr_stack_grow(top + nl + 3); scap=cr_st_cap
+            np=cr_nodes[0].ptr; lp=cr_lists[0].ptr
+        }
         if a not=? 0 {
             let an=np + a
             let ak=an[0].kind
-            if ak =? 'propagate' {found=true; break}
-            else if ak not=? 'lambda' and (an[0].a | an[0].b | an[0].c | an[0].nlist) not=? 0 {st.push(int64(a))}
+            if ak =? 'propagate' {return true}
+            else if skip[int64((an as ptr<uint32>)[0])] =? uint8(0) and (an[0].a | an[0].b | an[0].c | an[0].nlist) not=? 0 {
+                stp[top]=int64(a); top += 1
+            }
         }
-        let b=CRWord(nd[0].b)
         if b not=? 0 {
             let bn=np + b
             let bk=bn[0].kind
-            if bk =? 'propagate' {found=true; break}
-            else if bk not=? 'lambda' and (bn[0].a | bn[0].b | bn[0].c | bn[0].nlist) not=? 0 {st.push(int64(b))}
-        }
-        if k not=? 'for_' {
-            let c=CRWord(nd[0].c)
-            if c not=? 0 {
-                let cn=np + c
-                let ck=cn[0].kind
-                if ck =? 'propagate' {found=true; break}
-                else if ck not=? 'lambda' and (cn[0].a | cn[0].b | cn[0].c | cn[0].nlist) not=? 0 {st.push(int64(c))}
+            if bk =? 'propagate' {return true}
+            else if skip[int64((bn as ptr<uint32>)[0])] =? uint8(0) and (bn[0].a | bn[0].b | bn[0].c | bn[0].nlist) not=? 0 {
+                stp[top]=int64(b); top += 1
             }
         }
-        let nl=CRWord(nd[0].nlist)
+        if c not=? 0 {
+            let cn=np + c
+            let ck=cn[0].kind
+            if ck =? 'propagate' {return true}
+            else if skip[int64((cn as ptr<uint32>)[0])] =? uint8(0) and (cn[0].a | cn[0].b | cn[0].c | cn[0].nlist) not=? 0 {
+                stp[top]=int64(c); top += 1
+            }
+        }
         if nl >? 0 {
-            let base=CRWord(nd[0].list)
             loop i in [CRWord(0)..nl) {
                 let x=CRWord(lp[base + i])
                 if x not=? 0 {
                     let xn=np + x
                     let xk=xn[0].kind
-                    if xk =? 'propagate' {found=true; break}
-                    else if xk not=? 'lambda' and (xn[0].a | xn[0].b | xn[0].c | xn[0].nlist) not=? 0 {st.push(int64(x))}
+                    if xk =? 'propagate' {return true}
+                    else if skip[int64((xn as ptr<uint32>)[0])] =? uint8(0) and (xn[0].a | xn[0].b | xn[0].c | xn[0].nlist) not=? 0 {
+                        stp[top]=int64(x); top += 1
+                    }
                 }
             }
-            if found {break}
         }
     }
-    __set_len(st 0)
-    cr_stack=st
-    found
+    false
+}
+# Equivalent to cr_syntactic_void(body) and not (cr_may_express(body) or cr_has_propagate(body)),
+# checking cheap statement-skeleton tests first and combining return_/propagate into one pass.
+cr_dewy_syntactic_void=(body:CRWord):>bool=>$unsafe {
+    if body =? 0 {return true}
+    let bnl=CRWord(cr_nodes[0].ptr[body].nlist)
+    if bnl =? 0 {
+        if cr_nodes[0].ptr[body].kind =? 'block' {return true}
+        return not cr_may_express(body) and not cr_has_propagate(body)
+    }
+    let last=CRWord(cr_lists[0].ptr[CRWord(cr_nodes[0].ptr[body].list) + bnl - 1])
+    let lk=cr_nodes[0].ptr[last].kind
+    if lk =? 'exprstmt' {return false}
+    if (lk =? 'if_' or lk =? 'iflet') and cr_nodes[0].ptr[last].c not=? 0 {return false}
+    if cr_may_express(body) {return false}
+    let skip=cr_skip_p
+    if skip =? (uint64(0) as ptr<uint8>) {skip=cr_skip_init()}
+    let stp=cr_st_p
+    let scap=cr_st_cap
+    if scap <? 64 {stp=cr_stack_grow(64); scap=cr_st_cap}
+    let np=cr_nodes[0].ptr
+    let lp=cr_lists[0].ptr
+    let bnd=np + body
+    let k0=bnd[0].kind
+    if k0 =? 'propagate' {return false}
+    if k0 =? 'return_' {return bnd[0].a =? 0}
+    if k0 =? 'lambda' {return true}
+    stp[0]=int64(body)
+    let top:CRWord=1
+    loop top >? 0 {
+        top -= 1
+        let n=CRWord(stp[top])
+        let nd=np + n
+        let k=nd[0].kind
+        let a=CRWord(nd[0].a)
+        let b=CRWord(nd[0].b)
+        let c=if k =? 'for_' {CRWord(0)} else {CRWord(nd[0].c)}
+        let nl=CRWord(nd[0].nlist)
+        let base=CRWord(nd[0].list)
+        if top + nl + 3 >? scap {
+            stp=cr_stack_grow(top + nl + 3); scap=cr_st_cap
+            np=cr_nodes[0].ptr; lp=cr_lists[0].ptr
+        }
+        if a not=? 0 {
+            let an=np + a
+            let ak=an[0].kind
+            if ak =? 'propagate' or (ak =? 'return_' and an[0].a not=? 0) {return false}
+            if ak not=? 'return_' and skip[int64((an as ptr<uint32>)[0])] =? uint8(0) and (an[0].a | an[0].b | an[0].c | an[0].nlist) not=? 0 {
+                stp[top]=int64(a); top += 1
+            }
+        }
+        if b not=? 0 {
+            let bn=np + b
+            let bk=bn[0].kind
+            if bk =? 'propagate' or (bk =? 'return_' and bn[0].a not=? 0) {return false}
+            if bk not=? 'return_' and skip[int64((bn as ptr<uint32>)[0])] =? uint8(0) and (bn[0].a | bn[0].b | bn[0].c | bn[0].nlist) not=? 0 {
+                stp[top]=int64(b); top += 1
+            }
+        }
+        if c not=? 0 {
+            let cn=np + c
+            let ck=cn[0].kind
+            if ck =? 'propagate' or (ck =? 'return_' and cn[0].a not=? 0) {return false}
+            if ck not=? 'return_' and skip[int64((cn as ptr<uint32>)[0])] =? uint8(0) and (cn[0].a | cn[0].b | cn[0].c | cn[0].nlist) not=? 0 {
+                stp[top]=int64(c); top += 1
+            }
+        }
+        if nl >? 0 {
+            loop i in [CRWord(0)..nl) {
+                let x=CRWord(lp[base + i])
+                if x not=? 0 {
+                    let xn=np + x
+                    let xk=xn[0].kind
+                    if xk =? 'propagate' or (xk =? 'return_' and xn[0].a not=? 0) {return false}
+                    if xk not=? 'return_' and skip[int64((xn as ptr<uint32>)[0])] =? uint8(0) and (xn[0].a | xn[0].b | xn[0].c | xn[0].nlist) not=? 0 {
+                        stp[top]=int64(x); top += 1
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 cr_may_express=(n:CRWord):>bool=>$unsafe {
     if n =? 0 {return false}

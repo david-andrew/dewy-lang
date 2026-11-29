@@ -151,11 +151,19 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let rend=st.rend
     let wp=st.wp
     let wlim=st.wlim
+    if wp >? wlim {return}
+    let rows=st.rows
+    let positions=st.positions
+    let sources_count=st.sources_count
+    let file_index=st.file_index
+    let ir_lines_p=st.ir_lines_p
+    let ir_lines_n=st.ir_lines_n
     let addr=st.addr
     let line=st.line
     let file=st.file
     let last_pos_id=st.last_pos_id
-    loop rp <? rend and wp <=? wlim {
+    let last_raw_f:DWord=-1
+    loop rp <? rend {
         let pos_id:DWord=DWord(rp[1])
         if pos_id =? last_pos_id {
             rp += 2
@@ -164,17 +172,24 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         let f:DWord=file
         let l:DWord=0
         if pos_id not=? 0 {
-            let pval:DWord=DWord(st.positions[pos_id]) >> 40
-            f=if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
-            if f =? 0 {
-                rp += 2
-                continue
+            let pval:DWord=DWord(positions[pos_id]) >> 40
+            if pval not=? last_raw_f {
+                f=if DUWord(pval) <? DUWord(sources_count) {DWord(file_index[pval])} else {0}
+                if f =? 0 {
+                    rp += 2
+                    continue
+                }
             }
-            l=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(st.ir_lines_p[pos_id])} else {0}
+            l=if DUWord(pos_id) <? DUWord(ir_lines_n) {DWord(ir_lines_p[pos_id])} else {0}
             last_pos_id=pos_id
-            if f =? file and l =? line and rp >? st.rows {
-                rp += 2
-                continue
+            if f =? file {
+                last_raw_f=pval
+                if l =? line and rp >? rows {
+                    rp += 2
+                    continue
+                }
+            } else {
+                last_raw_f=pval
             }
         } else {
             last_pos_id=-1
@@ -224,6 +239,7 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         }
         wp[0]=1; wp += 1
         rp += 2
+        if wp >? wlim {break}
     }
     st.rp=rp
     st.wp=wp

@@ -2,7 +2,7 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"coercion_queries.dewy" import (join_types num_join)
 
-from p"node_store.dewy" import (Node node_fval node_op node_with_fval)
+from p"node_store.dewy" import (NK Node node_fval node_op node_with_fval)
 from p"checker_types.dewy" import (TypeInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
@@ -97,12 +97,26 @@ xw_int_default=(n:XWWord):>XWWord=>$unsafe {
     if xw_in_dewy(n) {return xw_math_int[0]}
     xw_int_type[0]
 }
+xw_build_pot_tab=():>array<uint8>=>$unsafe {
+    let tab=fill(uint8(0) 128)
+    let tmp=[Node[kind='nil']]
+    let tagp=tmp.ptr as ptr<uint32>
+    let ks:array<NK>=['intrinsic' 'unary' 'binary' 'conv' 'if_' 'iflet' 'coalesce' 'match_' 'block' 'exprstmt']
+    loop k in ks {
+        tmp.ptr[0].kind=k
+        tab.ptr[int64(tagp[0])]=uint8(1)
+    }
+    tab
+}
+let xw_pot_tab:array<uint8>=xw_build_pot_tab()
+let xw_pot_p:ptr<uint8>=$unsafe xw_pot_tab.ptr
+
 # Only these kinds can hold exact arithmetic (exact_potential): any other operand,
 # a name, literal, field, index or call, cannot, and needs no request.
 xw_exact_potential=(n:XWWord):>bool=>$unsafe {
     if n <=? 0 {return false}
-    let k=xw_nodes[0].ptr[n].kind
-    if k not=? 'intrinsic' and k not=? 'unary' and k not=? 'binary' and k not=? 'conv' and k not=? 'if_' and k not=? 'iflet' and k not=? 'coalesce' and k not=? 'match_' and k not=? 'block' and k not=? 'exprstmt' {return false}
+    let nd=xw_nodes[0].ptr + n
+    if xw_pot_p[int64((nd as ptr<uint32>)[0])] =? uint8(0) {return false}
     exact_potential(n)
 }
 # Two values of one number type, neither a literal, join as that type (join_types'
@@ -186,19 +200,28 @@ xw_fix_exact_lit=(operand:XWWord other:XWWord):>void=>$unsafe {
         nd[0].flags=nd[0].flags & ~256
     }
 }
-xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool):>XWWord=>$unsafe {
+xw_set_type=(n:XWWord t:int32):>void=>$unsafe {
+    xw_nodes[0].ptr[n].type=t
+}
+xw_numeric_slow=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool):>XWWord=>$unsafe {
     let pos=xw_nodes[0].ptr[n].pos
     let pf=pos >> 40
     let dewy_file=xw_files[0].ptr[pf].is_dewy
-    let tak=xw_types[0].ptr[ta].kind
-    let tbk=xw_types[0].ptr[tb].kind
+    let tp=xw_types[0].ptr
+    let tak=tp[ta].kind
+    let tbk=tp[tb].kind
     if op =? 61 and tak =? 'int_' and tbk =? 'int_' and dewy_file {numeric_error(n 1)}
-    let fa=XWWord(xw_nodes[0].ptr[a].flags)
-    let fb=XWWord(xw_nodes[0].ptr[b].flags)
+    let np=xw_nodes[0].ptr
+    let nd_a=np + a
+    let nd_b=np + b
+    let fa=XWWord(nd_a[0].flags)
+    let fb=XWWord(nd_b[0].flags)
     let a_lit=(fa & 256) not=? 0
     let b_lit=(fb & 256) not=? 0
-    let ak=xw_nodes[0].ptr[a].kind
-    let bk=xw_nodes[0].ptr[b].kind
+    let ak=nd_a[0].kind
+    let bk=nd_b[0].kind
+    let ak_tag=int64((nd_a as ptr<uint32>)[0])
+    let bk_tag=int64((nd_b as ptr<uint32>)[0])
     if a_lit and b_lit and not is_cmp {
         # High unsigned Dewy literals go through typed lowering: the untyped fold uses
         # signed division and shifts and would lose their unsigned meaning.
@@ -216,12 +239,13 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
     let is_dewy=pos >? 0 and pf <? xw_files[0].length and dewy_file
     if is_cmp and tak =? 'int_' and tbk =? 'int_' {
         if (ta not=? mi or a_lit) and (tb not=? mi or b_lit) {
-            let a_pot=(ak =? 'binary' or ak =? 'unary' or ak =? 'intrinsic' or ak =? 'conv' or ak =? 'if_' or ak =? 'iflet' or ak =? 'coalesce' or ak =? 'match_' or ak =? 'block' or ak =? 'exprstmt') and exact_potential(a)
-            let b_pot=not a_pot and (bk =? 'binary' or bk =? 'unary' or bk =? 'intrinsic' or bk =? 'conv' or bk =? 'if_' or bk =? 'iflet' or bk =? 'coalesce' or bk =? 'match_' or bk =? 'block' or bk =? 'exprstmt') and exact_potential(b)
+            let pot=xw_pot_p
+            let a_pot=pot[ak_tag] not=? uint8(0) and exact_potential(a)
+            let b_pot=not a_pot and pot[bk_tag] not=? uint8(0) and exact_potential(b)
             if a_pot or b_pot {
                 xw_fix_exact_lit(a b)
                 xw_fix_exact_lit(b a)
-                xw_nodes[0].ptr[n].type=int32<overflow='wrap'>(xw_bool_type[0])
+                xw_set_type(n int32<overflow='wrap'>(xw_bool_type[0]))
                 return xw_bool_type[0]
             }
         }
@@ -242,8 +266,53 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
         numeric_warn_percent(n a)
     }
     let res:XWWord=if is_cmp {xw_bool_type[0]} else {j}
-    xw_nodes[0].ptr[n].type=int32<overflow='wrap'>(res)
+    xw_set_type(n int32<overflow='wrap'>(res))
     # Semantic int64 arithmetic gives the exact semantic integer in Dewy.
     if not is_cmp and res =? xw_int_type[0] and is_dewy {return numeric_exact(n)}
     res
+}
+xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool):>XWWord=>$unsafe {
+    if ta =? tb {
+        let np=xw_nodes[0].ptr
+        let nd_a=np + a
+        let nd_b=np + b
+        if ((XWWord(nd_a[0].flags) | XWWord(nd_b[0].flags)) & 256) =? 0 {
+            let tak=xw_types[0].ptr[ta].kind
+            if tak =? 'int_' {
+                let ak=nd_a[0].kind
+                let bk=nd_b[0].kind
+                if ak not=? 'str_lit' and bk not=? 'str_lit' {
+                    if is_cmp {
+                        let pot=xw_pot_p
+                        if ta =? xw_math_int[0] or (pot[int64((nd_a as ptr<uint32>)[0])] | pot[int64((nd_b as ptr<uint32>)[0])]) =? uint8(0) {
+                            let pos=np[n].pos
+                            let pf=pos >> 40
+                            let is_dewy=pos >? 0 and pf <? xw_files[0].length and xw_files[0].ptr[pf].is_dewy
+                            if not is_dewy or ta =? xw_math_int[0] or num_join(ta tb) not=? 0 {
+                                let bt=xw_bool_type[0]
+                                xw_set_type(n int32<overflow='wrap'>(bt))
+                                return bt
+                            }
+                        }
+                    } else if op not=? 60 or ak not=? 'binary' {
+                        let pos=np[n].pos
+                        let pf=pos >> 40
+                        let dewy_file=xw_files[0].ptr[pf].is_dewy
+                        if op not=? 61 or not dewy_file {
+                            xw_set_type(n int32<overflow='wrap'>(ta))
+                            if ta =? xw_int_type[0] and pos >? 0 and pf <? xw_files[0].length and dewy_file {return numeric_exact(n)}
+                            return ta
+                        }
+                    }
+                }
+            } else if tak =? 'float_' and op not=? 63 and op not=? 64 and op not=? 65 {
+                if nd_a[0].kind not=? 'str_lit' and nd_b[0].kind not=? 'str_lit' {
+                    let res:XWWord=if is_cmp {xw_bool_type[0]} else {ta}
+                    xw_set_type(n int32<overflow='wrap'>(res))
+                    return res
+                }
+            }
+        }
+    }
+    xw_numeric_slow(n op a b ta tb is_cmp)
 }

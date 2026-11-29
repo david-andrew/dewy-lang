@@ -88,6 +88,7 @@ begin_fn=(name:string idx:LFnWord):>void=>$unsafe {
     env_v=-1
     gen_reset_lower()
 }
+let line_scan_id:LFnWord=-1
 find_bytes_set=(name:LFnWord):>int64=>$unsafe {
     if find_ids.length =? 0 {
         loop nm in ["__find_delim" "__find_newline" "__find_line_delim" "__find_line_delim4" "__find_line_delim8" "__memchr"] {find_ids.push(intern(nm));}
@@ -170,10 +171,49 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         }
         if set >=? 0 {
             ir.raw_mem = true;
-            let result=vreg(VI)
-            emit('findb' VI result 0 1 2 set);
-            e_ret(result);
+            if want_cpu_flag {
+                e_if(rt_global("__cpu_avx2"));
+                let r1=vreg(VI)
+                emit('findb' VI r1 0 1 2 (set | (LFnWord(1) << 40)));
+                e_ret(r1);
+                e_else();
+                let r2=vreg(VI)
+                emit('findb' VI r2 0 1 2 set);
+                e_ret(r2);
+                e_end();
+            } else {
+                let result=vreg(VI)
+                emit('findb' VI result 0 1 2 set);
+                e_ret(result);
+            }
             return
+        }
+    }
+    if fns.ptr[f].decl not=? 0 and not target_arm64 and not target_wasm and not dbg_on and ir.nparams =? 1 and ir.ret =? VI {
+        if line_scan_id <? 0 {line_scan_id=intern("__line_scan_chunk")}
+        let decl=LFnWord(fns.ptr[f].decl)
+        if LFnWord(nodes.ptr[decl].name) =? line_scan_id {
+            let sf=pos_file(nodes.ptr[decl].pos)
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith("/line_table.dewy") or files.ptr[sf].path =? "line_table.dewy") {
+                ir.raw_mem = true;
+                ir.noinline = true;
+                if want_cpu_flag {
+                    e_if(rt_global("__cpu_avx2"));
+                    let r1=vreg(VI)
+                    emit('findb' VI r1 0 0 0 -4);
+                    e_ret(r1);
+                    e_else();
+                    let r2=vreg(VI)
+                    emit('findb' VI r2 0 0 0 -3);
+                    e_ret(r2);
+                    e_end();
+                } else {
+                    let result=vreg(VI)
+                    emit('findb' VI result 0 0 0 -3);
+                    e_ret(result);
+                }
+                return
+            }
         }
     }
     if (f =? runtime_memeq or f =? runtime_streq) and not target_arm64 and not target_wasm and not dbg_on {

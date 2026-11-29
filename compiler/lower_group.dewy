@@ -9,7 +9,7 @@ from p"refine_metadata.dewy" import (str_set_of)
 from p"lower_primitives.dewy" import (rt_const rt_global rt_global_word bounds_check call_eval_order data_writable e_call_nr e_call_nr1 e_call_nr2 e_call_nr3 e_call_nr4 e_daddr e_faddr e_gaddr fixed_index_domain fmt_field global_addr_off inst_mutmask json_field json_key lf_helper lf_of_inst lit loc_data loc_str null_check rt set_text_table set_word_moved str_data tuple_off)
 from p"lower_closures.dewy" import (closure_env_shareable closure_scalar_environment closure_size drop_stack_closure env_layout partial_layout spawn_body spawn_owned_capture stack_closure_local stack_closure_target)
 from p"lower_scalars.dewy" import (all_const byte_eq_type byte_offset_plain const_array f2i_i32 float_op gen_eq gen_match_lookup gen_value_dotname gen_value_float_lit gen_value_int_lit gen_value_none_lit int_op is_plain_ctor is_slice math_int_guard negate_cmp never_after never_value pat_int positive_modulus range_cmp range_tail same_range_read saturate_binary saturate_shift sdiv_wrap stepped_done text_source vec_comps wide_shift)
-from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end held_encode_addr held_opt_reg is_uniq_array plain_read reserve_comprehension simple_cond uq_end)
+from p"lower_views.dewy" import (bounded_open_for declared_in_scope fixed_path_of fp_end held_encode_addr held_opt_reg is_forced_fresh_array is_uniq_array plain_read reserve_comprehension simple_cond uq_end)
 from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_val blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through index_stable lm_change_at lm_resizing_call lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_may_reach path_within place_steps place_text place_var same_var shares_mut_root unchanged_by write_root)
 from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end)
@@ -22,7 +22,7 @@ from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted is_m
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER fns globals lib_dir locals target_macos target_wasm target_windows)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
-from p"ir.jo" import (M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
+from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
 from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.jo" import (T_F32 T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
@@ -2511,6 +2511,7 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         ir_cold=was
         if not pl.mem {e_mov(pl.v e_load(VI sa 0 ptr_size));}
         endc();
+        if opt_release and not uniq {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
     }
     if in_place {
         let ce=arg1
@@ -2626,7 +2627,7 @@ gen_intrinsic_remove=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let sz=owner_stride(et)
     let pl=gen_place(arg0 true)
     let idx=gen_expr(arg1).v
-    if not is_uniq_array(arg0) {arr_unique(pl at);}
+    if not is_uniq_array(arg0) {arr_unique(pl at); note_uniq_expr(arg0);}
     let p=read_place(pl at)
     bounds_check(p idx nodes.ptr[e].pos);
     let ea=e_bin('add' VI e_addi(p 24) e_bin('mul' VI idx e_iconst(sz)))
@@ -2668,6 +2669,8 @@ gen_intrinsic_clear=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     write_place(pl at e_iconst(0));
     endc();
     endc();
+    if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
+    note_uniq_expr(arg0);
     return V(-1 false)
 }
 gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
@@ -2766,10 +2769,11 @@ gen_intrinsic_reserve=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let at=prune(ntype(arg0))
     let pl=gen_place(arg0 true)
     let n=gen_expr(arg1).v
-    if not is_uniq_array(arg0) {arr_unique(pl at);}
+    if not is_uniq_array(arg0) {arr_unique(pl at); note_uniq_expr(arg0);}
     let sa=place_addr(pl at)
     e_call3(rt("__arr_reserve") sa e_iconst(owner_stride(LGWord(types.ptr[at].elem))) n -1);
     if not pl.mem {e_mov(pl.v e_load(VI sa 0 ptr_size));}
+    if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
     return V(-1 false)
 }
 gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
@@ -2786,7 +2790,7 @@ gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         e_call_nr1(rt("__panic") e_daddr(str_data("{loc_str(nodes.ptr[arg1].pos)}: truncate keeps a count of elements, which cannot be negative")) -1);
         endc();
     }
-    if not is_uniq_array(arg0) {arr_unique(pl at);}
+    if not is_uniq_array(arg0) {arr_unique(pl at); note_uniq_expr(arg0);}
     # (elements past an array's length are not zeroed: for elements that hold references
     # the new ones are zeroed, as the stores that write them drop what they replace)
     if id =? IN.setlen and not is_managed(et) {
@@ -2825,6 +2829,7 @@ gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let sa=place_addr(pl at)
     e_call3(rt("__arr_resize") sa e_iconst(owner_stride(et)) n -1);
     if not pl.mem {e_mov(pl.v e_load(VI sa 0 ptr_size));}
+    if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
     return V(-1 false)
 }
 gen_intrinsic_arrdata=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
@@ -2860,6 +2865,7 @@ arrdata_header=(e:LGWord arg_start:LGWord):>LGWord=>$unsafe {
     if id =? IN.arrdata and types.ptr[at].kind =? 'array' and data_writable(a0) and not is_uniq_array(a0) and not ptr_read_only(e) {
         let pl=gen_place(a0 true)
         p=arr_unique_val(pl at)
+        note_uniq_expr(a0);
     }
     else {p=gen_borrowed(a0).v}
     return p
@@ -4330,7 +4336,7 @@ gen_array=(e:LGWord t:LGWord):>Val=>$unsafe {
     }
     let n=nkids(e)
     if n =? 0 {return V(e_iconst(0) true)}
-    if all_const(e et) {
+    if all_const(e et) and not is_forced_fresh_array(e) {
         # immutable static array: lives in rodata, copied on first write
         return V(e_daddr(const_array(e et)) false)
     }

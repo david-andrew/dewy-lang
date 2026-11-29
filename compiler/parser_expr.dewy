@@ -10,7 +10,7 @@ from p"parser_forms.dewy" import (parse_postfix parse_primary)
 from p"parser_cursor.dewy" import (accept advance cur_pos dotop_prec pk pkn space_before word_assign_ahead)
 from p"util.jo" import (intern)
 from p"ast_access.dewy" import (ast_nodes_p)
-from p"node_store.dewy" import (Node node_aux2 node_fval node_with_aux2 node_with_fval node_with_op)
+from p"node_store.dewy" import (NK Node node_aux2 node_fval node_with_aux2 node_with_fval node_with_op)
 
 ExprWord:type=int64<overflow='wrap'>
 
@@ -235,6 +235,126 @@ parse_istype_tail=(lhs:ExprWord pos:int64):>int64=>$unsafe {
     n
 }
 
+pe_mk_ident=(pos:int64 iv:int64):>int64=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let idx=ExprWord(sh[1])
+            if idx <? ExprWord(sh[2]) {
+                sh[1]=int64(idx + 1)
+                let dst=((sh + 3) as ptr<Node>) + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind='ident'
+                dst[0].pos=pos
+                dst[0].name=int32<overflow='wrap'>(iv)
+                return int64(idx)
+            }
+        }
+    }
+    let n=mk('ident' pos)
+    nodes.ptr[n].name=int32<overflow='wrap'>(iv)
+    n
+}
+pe_mk_int=(pos:int64 iv:int64):>int64=>$unsafe {
+    let fl:ExprWord=if iv <? 0 {ExprWord(NF_LITERAL) | ExprWord(NF_U64)} else {ExprWord(NF_LITERAL)}
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let idx=ExprWord(sh[1])
+            if idx <? ExprWord(sh[2]) {
+                sh[1]=int64(idx + 1)
+                let dst=((sh + 3) as ptr<Node>) + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind='int_lit'
+                dst[0].pos=pos
+                dst[0].ival=iv
+                dst[0].flags=int32<overflow='wrap'>(fl)
+                return int64(idx)
+            }
+        }
+    }
+    let n=mk('int_lit' pos)
+    nodes.ptr[n].ival=iv
+    nodes.ptr[n].flags=int32<overflow='wrap'>(fl)
+    n
+}
+pe_mk_a=(kind:NK pos:int64 a:ExprWord):>int64=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let idx=ExprWord(sh[1])
+            if idx <? ExprWord(sh[2]) {
+                sh[1]=int64(idx + 1)
+                let dst=((sh + 3) as ptr<Node>) + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind=kind
+                dst[0].pos=pos
+                dst[0].a=int32<overflow='wrap'>(a)
+                return int64(idx)
+            }
+        }
+    }
+    let n=mk(kind pos)
+    nodes.ptr[n].a=int32<overflow='wrap'>(a)
+    n
+}
+pe_mk_ab=(kind:NK pos:int64 op:int32 a:ExprWord b:ExprWord):>int64=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let idx=ExprWord(sh[1])
+            if idx <? ExprWord(sh[2]) {
+                sh[1]=int64(idx + 1)
+                let dst=((sh + 3) as ptr<Node>) + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind=kind
+                dst[0].pos=pos
+                dst[0].a=int32<overflow='wrap'>(a)
+                dst[0].b=int32<overflow='wrap'>(b)
+                if op not=? 0 {dst[0].op_ext=uint32<overflow='wrap'>(op) & uint32(255)}
+                return int64(idx)
+            }
+        }
+    }
+    let n=mk(kind pos)
+    if op not=? 0 {nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext op)}
+    nodes.ptr[n].a=int32<overflow='wrap'>(a)
+    nodes.ptr[n].b=int32<overflow='wrap'>(b)
+    n
+}
+pe_set_a=(n:ExprWord a:ExprWord):>void=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let dst=((sh + 3) as ptr<Node>) + n
+            dst[0].a=int32<overflow='wrap'>(a)
+            return
+        }
+    }
+    nodes.ptr[n].a=int32<overflow='wrap'>(a)
+}
+pe_set_b=(n:ExprWord b:ExprWord):>void=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let dst=((sh + 3) as ptr<Node>) + n
+            dst[0].b=int32<overflow='wrap'>(b)
+            return
+        }
+    }
+    nodes.ptr[n].b=int32<overflow='wrap'>(b)
+}
+pe_set_dotop=(b:ExprWord aux:int32 tlen:int32):>void=>$unsafe {
+    nodes.ptr[b].aux=aux
+    if tlen =? 3 {nodes.ptr[b].op_ext=node_with_aux2(nodes.ptr[b].op_ext 1)}
+}
+
 parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     let toks_p=p_toks
     let t0=ExprWord(ti)
@@ -243,8 +363,8 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     if k0 =? 'kw_not' and minprec <=? 2 {
         let pos=toks_p[t0].pos
         ti=t0 + 1
-        let n=mk('not_' pos)
-        nodes.ptr[n].a=int32<overflow='wrap'>(parse_binary(2))
+        let n=ExprWord(pe_mk_a('not_' pos 0))
+        pe_set_a(n ExprWord(parse_binary(2)))
         lhs=n
     } else if k0 =? 'minus' or k0 =? 'tilde' or k0 =? 'amp' {
         lhs=parse_prefix()
@@ -252,16 +372,14 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     } else {
         if k0 =? 'ident' and p_id_underscore not=? 0 and toks_p[t0].ival not=? p_id_underscore and (toks_p[t0].ival not=? id_end or p_index.length =? 0) and toks_p[t0].ival not=? p_id_async and toks_p[t0].ival not=? p_id_await {
             let iv=toks_p[t0].ival
+            let pos=toks_p[t0].pos
             ti=t0 + 1
-            lhs=mk('ident' toks_p[t0].pos)
-            nodes.ptr[lhs].name=int32<overflow='wrap'>(iv)
+            lhs=pe_mk_ident(pos iv)
         } else if k0 =? 'int_lit' {
-            ti=t0 + 1
-            lhs=mk('int_lit' toks_p[t0].pos)
             let iv=toks_p[t0].ival
-            nodes.ptr[lhs].ival=iv
-            let fl:ExprWord=if iv <? 0 {ExprWord(NF_LITERAL) | ExprWord(NF_U64)} else {ExprWord(NF_LITERAL)}
-            nodes.ptr[lhs].flags=int32<overflow='wrap'>(fl)
+            let pos=toks_p[t0].pos
+            ti=t0 + 1
+            lhs=pe_mk_int(pos iv)
         } else {
             lhs=parse_primary()
         }
@@ -291,10 +409,10 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
         if k =? 'kw_not' and tp[cur_t + 1].kind =? 'kw_in' {k='kw_in'; prec=2}
         if prec <? minprec {
             if minprec <=? 1 and k =? 'kw_and' and not word_assign_ahead() {
-                let n=mk('and_' tp[cur_t].pos)
+                let pos=tp[cur_t].pos
                 ti=cur_t + 1
-                nodes.ptr[n].a=int32<overflow='wrap'>(lhs)
-                nodes.ptr[n].b=int32<overflow='wrap'>(parse_binary(2))
+                let n=ExprWord(pe_mk_ab('and_' pos 0 lhs 0))
+                pe_set_b(n ExprWord(parse_binary(2)))
                 lhs=n
                 continue
             }
@@ -302,16 +420,13 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
                 let pos=tp[cur_t].pos
                 ti=cur_t + 1
                 if k =? 'kw_xor' {
-                    let n=mk('binary' pos)
-                    nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext 82)
-                    nodes.ptr[n].a=int32<overflow='wrap'>(lhs)
-                    nodes.ptr[n].b=int32<overflow='wrap'>(parse_binary(1))
+                    let n=ExprWord(pe_mk_ab('binary' pos 82 lhs 0))
+                    pe_set_b(n ExprWord(parse_binary(1)))
                     lhs=n
                 }
                 else {
-                    let n=mk('or_' pos)
-                    nodes.ptr[n].a=int32<overflow='wrap'>(lhs)
-                    nodes.ptr[n].b=int32<overflow='wrap'>(parse_binary(1))
+                    let n=ExprWord(pe_mk_ab('or_' pos 0 lhs 0))
+                    pe_set_b(n ExprWord(parse_binary(1)))
                     lhs=n
                 }
                 continue
@@ -341,24 +456,13 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
         }
         let rp=prec + 1
         if k =? 'qq' or (k =? 'dotop' and tp[optok].ival =? 94) {rp=prec}
-        let rhs=parse_binary(rp)
-        let b:ExprWord=0
-        if k =? 'qq' {b=mk('coalesce' pos)}
-        else {
-            b=mk('binary' pos)
-            nodes.ptr[b].op_ext=node_with_op(nodes.ptr[b].op_ext (((tp + optok) as ptr<int32>)[0]))
-            if k =? 'dotop' {
-                nodes.ptr[b].aux=tp[optok].ival
-                if tp[optok].len =? 3 {nodes.ptr[b].op_ext=node_with_aux2(nodes.ptr[b].op_ext 1)}
-            }
-        }
-        nodes.ptr[b].a=int32<overflow='wrap'>(lhs)
-        nodes.ptr[b].b=int32<overflow='wrap'>(rhs)
-        if negate {
-            let nn=mk('not_' pos)
-            nodes.ptr[nn].a=int32<overflow='wrap'>(b)
-            b=nn
-        }
+        let op_ord=((tp + optok) as ptr<int32>)[0]
+        let dot_aux:int32=if k =? 'dotop' {int32<overflow='wrap'>(tp[optok].ival)} else {0}
+        let dot_len:int32=if k =? 'dotop' {int32<overflow='wrap'>(tp[optok].len)} else {0}
+        let rhs=ExprWord(parse_binary(rp))
+        let b:ExprWord=if k =? 'qq' {ExprWord(pe_mk_ab('coalesce' pos 0 lhs rhs))} else {ExprWord(pe_mk_ab('binary' pos op_ord lhs rhs))}
+        if k =? 'dotop' {pe_set_dotop(b dot_aux dot_len)}
+        if negate {b=ExprWord(pe_mk_a('not_' pos b))}
         lhs=b
     }
     lhs

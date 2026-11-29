@@ -17,9 +17,12 @@ let callee_off:array<int64>=fill(0 16)
 let ra_saved_mask:XWord=0
 let ra_spills_storage:array<int32>=[]
 let ra_spills_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let ra_spill_keys_storage:array<int64>=[]
+let ra_spill_keys_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let ra_spills_cap:XWord=0
 let ra_spills_n:XWord=0
 let ra_use_spills:bool=false
+let ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
 let ra_on = true
@@ -44,6 +47,7 @@ const VI = 0
 let xr_ir:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
 let xr_debug = false
 let xr_stats = false
+let ra_can_rsp = false
 xr_vtype=(v:XWord):>XWord=>$unsafe {
     let t:XWord=XWord(xr_types[v])
     if t =? 3 {
@@ -116,7 +120,7 @@ ra_materialize_starts=():>void=>$unsafe {
         i -= 1
     }
 }
-x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool=false no_loops:bool=false):>void=>$unsafe {
+x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool=false no_loops:bool=false can_rsp:bool=false):>void=>$unsafe {
     if hint_op_tab.length =? 0 {hint_op_init()}
     xr_ir = input
     xr_types=input[0].vtypes.ptr
@@ -126,6 +130,7 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     xr_stats = stats
     ra_allow_rbp = allow_rbp
     ra_no_loops = no_loops
+    ra_can_rsp = can_rsp
     ra_saved_mask = 0
     ra_use_spills = false
     if priority {
@@ -254,6 +259,9 @@ ra_spill_reserve=(need:XWord):>void=>$unsafe {
     if cap(ra_spills_storage) <? ncap {ra_spills_storage.reserve(ncap)}
     __set_len(ra_spills_storage ncap)
     ra_spills_p=ra_spills_storage.ptr
+    if cap(ra_spill_keys_storage) <? ncap {ra_spill_keys_storage.reserve(ncap)}
+    __set_len(ra_spill_keys_storage ncap)
+    ra_spill_keys_p=ra_spill_keys_storage.ptr
     ra_spills_cap=ncap
 }
 
@@ -1114,6 +1122,9 @@ layout_frame=():>void=>$unsafe {
     } else if ra_use_spills {
         saved[5]=0; saved[3]=0; saved[12]=0; saved[13]=0; saved[14]=0; saved[15]=0
     }
+    let save_end=off
+    let rsp_pack=ra_can_rsp and save_end >? 0 and ((sm & (XWord(1) << 5)) not=? 0 or ra_no_loops)
+    if rsp_pack {off = save_end - 8}
     let ns:XWord=XWord(xr_ir[0].slot_size.length)
     let scap:XWord=cap(slot_off)
     if scap <? ns or (scap >? 0 and ((slot_off.ptr as ptr<XWord>) - 3)[0] not=? 1) {
@@ -1162,6 +1173,10 @@ layout_frame=():>void=>$unsafe {
             }
         }
     } else {
+        let off0=off
+        let cnt:XWord=0
+        let sp_p=ra_spills_p
+        let sp_cap=ra_spills_cap
         loop v in [0..nv) {
             let lv=loc_arr[v]
             if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v]) {
@@ -1170,6 +1185,51 @@ layout_frame=():>void=>$unsafe {
                 if vt =? 4 or vt =? 5 {off += 24}
                 spill[v] = -off
                 if lv >=? 0 {save_list.push(v)}
+                if cnt >=? sp_cap {
+                    ra_spill_reserve(cnt + 1)
+                    sp_p=ra_spills_p
+                    sp_cap=ra_spills_cap
+                }
+                sp_p[cnt] = int32<overflow='wrap'>(v)
+                cnt += 1
+            }
+        }
+        let rsp_hot_last=ra_can_rsp and ((sm & (XWord(1) << 5)) not=? 0 or ra_no_loops)
+        let need_sort=cnt >? 1 and ((rsp_hot_last and (off - off0 >? 120 or (not rsp_bottom and ns >? 0))) or (not rsp_hot_last and off >? 128))
+        if need_sort {
+            let vl=v_live
+            let sk_p=ra_spill_keys_p
+            loop i in [0..cnt) {
+                let v=XWord(sp_p[i])
+                let vt=XWord(types[v])
+                let w=XWord(vl[v].weight)
+                let k:XWord=if vt =? 4 or vt =? 5 {w >> 2} else {w}
+                sk_p[i] = if rsp_hot_last {k} else {-k}
+            }
+            let gaps=ra_shell_gaps.ptr
+            loop gi in [XWord(0)..XWord(7)) {
+                let gap=XWord(gaps[gi])
+                if gap >=? cnt {continue}
+                loop i in [gap..cnt) {
+                    let kv=sk_p[i]
+                    let vv=sp_p[i]
+                    let j=i
+                    loop j >=? gap and sk_p[j - gap] >? kv {
+                        sk_p[j] = sk_p[j - gap]
+                        sp_p[j] = sp_p[j - gap]
+                        j -= gap
+                    }
+                    sk_p[j] = kv
+                    sp_p[j] = vv
+                }
+            }
+            off = off0
+            loop i in [0..cnt) {
+                let v=XWord(sp_p[i])
+                off += 8
+                let vt=XWord(types[v])
+                if vt =? 4 or vt =? 5 {off += 24}
+                spill[v] = -off
             }
         }
     }
@@ -1183,6 +1243,9 @@ layout_frame=():>void=>$unsafe {
             off = (off + sz + al - 1) & ((al - 1) xor -1)
             slots[s] = -off
         }
+    }
+    if not rsp_pack and ra_can_rsp and save_end >? 0 and off =? save_end {
+        off = save_end - 8
     }
     frame_size = (off + 15) & -16
 }

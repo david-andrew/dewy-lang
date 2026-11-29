@@ -102,7 +102,7 @@ rsp_row=(depth:XWord):>void=>$unsafe {
 rsp_adjust=(delta:XWord):>void=>$unsafe {
     rsp_extra += delta
     if rsp_frame {
-        let d=(if x_no_frame {0} else {frame_size + 8}) + rsp_extra
+        let d:XWord=(if x_no_frame {XWord(0)} else {frame_size + 8}) + rsp_extra
         if (ra_saved_mask & (XWord(1) << 5)) not=? 0 {d |= 0x20000000}
         rsp_row(d)
     }
@@ -543,10 +543,11 @@ let call_stack_bytes:XWord=0
 let uw_fo:XWord=0 # (Windows: the function's rbp is rsp + 16 uw_fo, its unwind codes at uw_at)
 let uw_at:XWord=0
 let x_no_frame:bool=false
+let x_rsp_nsave:XWord=0
 emit_prologue=():>void=>$unsafe {
-    x_no_frame=rsp_frame and frame_size =? 0 and not x_has_any_call and not x_has_slot and xe_nparams <=? 6 and not xe_windows and not xe_debug
-    if not rsp_frame {b(0x55)} # push rbp
     let sm=ra_saved_mask
+    x_no_frame=rsp_frame and frame_size =? 0 and sm =? 0 and not x_has_any_call and not x_has_slot and xe_nparams <=? 6 and not xe_windows and not xe_debug
+    if not rsp_frame {b(0x55)} # push rbp
     uw_fo=0
     if xe_windows and sm not=? 0 {
         let nsave:XWord=0
@@ -594,27 +595,52 @@ emit_prologue=():>void=>$unsafe {
             }
         }
     }
+    else if rsp_frame {
+        x_rsp_nsave=0
+        if not x_no_frame {
+            if sm not=? 0 {
+                if sm & (XWord(1) << 5) not=? 0 {b(0x55); x_rsp_nsave += 1}
+                if sm & (XWord(1) << 3) not=? 0 {b(0x53); x_rsp_nsave += 1}
+                if sm & (XWord(1) << 12) not=? 0 {b16(0x5441); x_rsp_nsave += 1}
+                if sm & (XWord(1) << 13) not=? 0 {b16(0x5541); x_rsp_nsave += 1}
+                if sm & (XWord(1) << 14) not=? 0 {b16(0x5641); x_rsp_nsave += 1}
+                if sm & (XWord(1) << 15) not=? 0 {b16(0x5741); x_rsp_nsave += 1}
+            }
+            let sub_b:XWord=(frame_size + 8) - 8 * x_rsp_nsave
+            if sub_b >? 0 {
+                rex(true  0  0  RSP  false)
+                if sub_b <=? 127 {
+                    b(0x83)
+                    modrr(5  RSP)
+                    b(sub_b)
+                }
+                else {
+                    b(0x81)
+                    modrr(5  RSP)
+                    b32(sub_b)
+                }
+            }
+            let depth_row:XWord=(frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)})
+            rsp_row(depth_row)
+        }
+    }
     else {
-        if not rsp_frame {mov_rr(RBP  RSP)}
-        if frame_size >? 0 or (rsp_frame and not x_no_frame) {
+        mov_rr(RBP  RSP)
+        if frame_size >? 0 {
             rex(true  0  0  RSP  false)
-            if rsp_frame and frame_size =? 0 {
+            if frame_size <=? 127 and not xe_windows {
                 b(0x83)
                 modrr(5  RSP)
-                b(8) # Same four-byte entry span as push rbp / mov rbp,rsp.
+                b(frame_size)
             }
             else {
                 b(0x81)
                 modrr(5  RSP)
-                b32(frame_size + (if rsp_frame {8} else {0})) # sub rsp, frame
+                b32(frame_size)
             }
-            if rsp_frame {rsp_row(frame_size + 8)}
         }
         if sm not=? 0 {
-            if sm & (XWord(1) << 5) not=? 0 {
-                mov_mr(FRAME  xe_saved[5]  5)
-                if rsp_frame {rsp_row((frame_size + 8) | 0x20000000)}
-            }
+            if sm & (XWord(1) << 5) not=? 0 {mov_mr(FRAME  xe_saved[5]  5)}
             if sm & (XWord(1) << 3) not=? 0 {mov_mr(FRAME  xe_saved[3]  3)}
             if sm & (XWord(1) << 12) not=? 0 {mov_mr(FRAME  xe_saved[12]  12)}
             if sm & (XWord(1) << 13) not=? 0 {mov_mr(FRAME  xe_saved[13]  13)}
@@ -680,38 +706,46 @@ emit_prologue=():>void=>$unsafe {
 }
 emit_epilogue=():>void=>$unsafe {
     let sm=ra_saved_mask
+    if rsp_frame {
+        if x_no_frame {
+            b(0xC3)
+            return
+        }
+        let sub_b:XWord=(frame_size + 8) - 8 * x_rsp_nsave
+        if sub_b >? 0 {
+            rex(true  0  0  RSP  false)
+            if sub_b <=? 127 {
+                b(0x83)
+                modrr(0  RSP)
+                b(sub_b)
+            }
+            else {
+                b(0x81)
+                modrr(0  RSP)
+                b32(sub_b)
+            }
+        }
+        if sm not=? 0 {
+            if sm & (XWord(1) << 15) not=? 0 {b16(0x5F41)}
+            if sm & (XWord(1) << 14) not=? 0 {b16(0x5E41)}
+            if sm & (XWord(1) << 13) not=? 0 {b16(0x5D41)}
+            if sm & (XWord(1) << 12) not=? 0 {b16(0x5C41)}
+            if sm & (XWord(1) << 3) not=? 0 {b(0x5B)}
+            if sm & (XWord(1) << 5) not=? 0 {b(0x5D)}
+        }
+        rsp_row(0)
+        b(0xC3)
+        # Later blocks still enter with the function's frame allocated.
+        rsp_row((frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)}))
+        return
+    }
     if sm not=? 0 {
         if sm & (XWord(1) << 3) not=? 0 {mov_rm(3  FRAME  xe_saved[3])}
         if sm & (XWord(1) << 12) not=? 0 {mov_rm(12  FRAME  xe_saved[12])}
         if sm & (XWord(1) << 13) not=? 0 {mov_rm(13  FRAME  xe_saved[13])}
         if sm & (XWord(1) << 14) not=? 0 {mov_rm(14  FRAME  xe_saved[14])}
         if sm & (XWord(1) << 15) not=? 0 {mov_rm(15  FRAME  xe_saved[15])}
-        if sm & (XWord(1) << 5) not=? 0 {
-            mov_rm(5  FRAME  xe_saved[5])
-            if rsp_frame {rsp_row(frame_size + 8)}
-        }
-    }
-    if rsp_frame {
-        if x_no_frame {
-            b(0xC3)
-            return
-        }
-        rex(true  0  0  RSP  false)
-        if frame_size =? 0 {
-            b(0x83)
-            modrr(0  RSP)
-            b(8) # Same five-byte exit span as the compact RBP epilogue.
-        }
-        else {
-            b(0x81)
-            modrr(0  RSP)
-            b32(frame_size + 8)
-        }
-        rsp_row(0)
-        b(0xC3)
-        # Later blocks still enter with the function's frame allocated.
-        rsp_row((frame_size + 8) | (if (sm & (XWord(1) << 5)) not=? 0 {0x20000000} else {0}))
-        return
+        if sm & (XWord(1) << 5) not=? 0 {mov_rm(5  FRAME  xe_saved[5])}
     }
     # Empty frames leave rsp at rbp. Keep Windows' canonical unwind form.
     let compact=frame_size =? 0 and not xe_windows
@@ -1958,13 +1992,213 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
 # 33..39: w; w = 0 also takes a tab for indentation): compiler/scan.jo's search for the next line
 # that is not part of a body. Allocation treats it as a call (backend_call_like): it uses rax, rcx, rdx,
 # xmm0-xmm9 and its destination.
+x_vex_bcast=(y:XWord val:XWord scratch:XWord):>void=>$unsafe {
+    mov_imm(scratch val)
+    sse_rr(0x66 0x6E y scratch) # movd xmm_y, scratch
+    vex(y 0 y 2 1 0 1)
+    b(0x78) # vpbroadcastb ymm_y, xmm_y
+    modrr(y y)
+}
+
+emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
+    let d=XWord(ins[0].dst)
+    if vloc[d] =? LOC_NONE {return}
+    x_mach_loop += 1
+    ld(RDI XWord(ins[0].a))
+    # LineScan: [sp:0, i:8, lim:16, lp:24, lcnt:32, lcap:40]
+    mov_rm(RCX RDI 0) # sp
+    mov_rm(RAX RDI 8) # i
+    mov_rm(RDX RDI 16) # lim
+    mov_rm(R8 RDI 24) # lp
+    mov_rm(R9 RDI 32) # lcnt
+    mov_rm(R11 RDI 40) # lcap
+    op_rr(0x01 true RAX RCX) # rcx = sp + i
+    let step:XWord=if wide {64} else {32}
+    if wide {
+        x_vex_bcast(4 0x0A RSI)
+    } else {
+        mov_imm(RSI 0x0A0A0A0A)
+        sse_rr(0x66 0x6E 4 RSI)
+        sse_rr(0x66 0x70 4 4)
+        b(0)
+    }
+    lea(RDX RDX -step)
+    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+    let top=XWord(x_code[0].length)
+    op_rr(0x39 true RDX RAX) # cmp rax, lim - step
+    let to_tail=jcc32(CC_G)
+    if wide {
+        vex(0 4 RCX 1 1 0 1)
+        b(0x74) # vpcmpeqb ymm0, ymm4, [rcx]
+        mem(0 RCX 0)
+        vex(RSI 0 0 1 1 0 1)
+        b(0xD7) # vpmovmskb esi, ymm0
+        modrr(RSI 0)
+        vex(1 4 RCX 1 1 0 1)
+        b(0x74) # vpcmpeqb ymm1, ymm4, [rcx + 32]
+        mem(1 RCX 32)
+        vex(RDI 0 1 1 1 0 1)
+        b(0xD7) # vpmovmskb edi, ymm1
+        modrr(RDI 1)
+        rex(true 0 0 RDI false)
+        b(0xC1)
+        modrr(4 RDI)
+        b(32) # shl rdi, 32
+        op_rr(0x09 true RDI RSI) # or rsi, rdi (sets ZF)
+    } else {
+        sse_rm(0xF3 0x6F 0 RCX 0)
+        sse_rr(0x66 0x74 0 4)
+        sse_rr(0x66 0xD7 RSI 0)
+        sse_rm(0xF3 0x6F 1 RCX 16)
+        sse_rr(0x66 0x74 1 4)
+        sse_rr(0x66 0xD7 RDI 1)
+        b(0xC1)
+        modrr(4 RDI)
+        b(16) # shl edi, 16
+        op_rr(0x09 false RDI RSI) # or esi, edi (zero-extends to rsi, sets ZF)
+    }
+    let hit=jcc32(CC_NE)
+    let next_blk=XWord(x_code[0].length)
+    lea(RAX RAX step)
+    lea(RCX RCX step)
+    jmp_back(top)
+    patch_here(hit)
+    lea(RDI R9 step)
+    op_rr(0x39 true R11 RDI) # cmp lcnt + step, lcap
+    let hit_chk=jcc32(CC_G)
+    let bit_loop=XWord(x_code[0].length)
+    rex(true R10 0 RSI false)
+    b16(0xBC0F)
+    modrr(R10 RSI) # bsf r10, rsi
+    use_index(R10 0)
+    rex(true RDI 0 RAX false)
+    b(0x8D)
+    mem(RDI RAX 1) # lea rdi, [rax + r10 + 1]
+    cur_index=-1
+    use_index(R9 3)
+    rex(true RDI 0 R8 false)
+    b(0x89)
+    mem(RDI R8 0) # mov [r8 + r9*8], rdi
+    cur_index=-1
+    lea(R9 R9 1)
+    lea(R10 RSI -1)
+    op_rr(0x21 true R10 RSI) # and rsi, r10 (clear lowest bit, sets ZF)
+    patch_branch(jcc32(CC_NE) bit_loop)
+    jmp_back(next_blk)
+    patch_here(hit_chk)
+    let chk_loop=XWord(x_code[0].length)
+    op_rr(0x39 true R11 R9) # cmp lcnt, lcap
+    let done_chk=jcc32(CC_GE)
+    rex(true R10 0 RSI false)
+    b16(0xBC0F)
+    modrr(R10 RSI)
+    use_index(R10 0)
+    rex(true RDI 0 RAX false)
+    b(0x8D)
+    mem(RDI RAX 1)
+    cur_index=-1
+    use_index(R9 3)
+    rex(true RDI 0 R8 false)
+    b(0x89)
+    mem(RDI R8 0)
+    cur_index=-1
+    lea(R9 R9 1)
+    lea(R10 RSI -1)
+    op_rr(0x21 true R10 RSI)
+    patch_branch(jcc32(CC_NE) chk_loop)
+    jmp_back(next_blk)
+    patch_here(to_tail)
+    lea(RDX RDX step) # restore lim
+    let done_tail_wide:XWord=-1
+    if wide {
+        # 16-byte SSE/AVX tail before scalar so scalar only runs on 0..15 bytes
+        lea(RDX RDX -16)
+        let t16=XWord(x_code[0].length)
+        op_rr(0x39 true RDX RAX)
+        let to_s=jcc32(CC_G)
+        vex(0 4 RCX 1 1 0 0)
+        b(0x74) # vpcmpeqb xmm0, xmm4, [rcx]
+        mem(0 RCX 0)
+        vex(RSI 0 0 1 1 0 0)
+        b(0xD7) # vpmovmskb esi, xmm0
+        modrr(RSI 0)
+        op_rr(0x85 false RSI RSI)
+        let t16_hit=jcc32(CC_NE)
+        let t16_next=XWord(x_code[0].length)
+        lea(RAX RAX 16)
+        lea(RCX RCX 16)
+        jmp_back(t16)
+        patch_here(t16_hit)
+        let t16_bl=XWord(x_code[0].length)
+        op_rr(0x39 true R11 R9)
+        done_tail_wide=jcc32(CC_GE)
+        rex(true R10 0 RSI false)
+        b16(0xBC0F)
+        modrr(R10 RSI)
+        use_index(R10 0)
+        rex(true RDI 0 RAX false)
+        b(0x8D)
+        mem(RDI RAX 1)
+        cur_index=-1
+        use_index(R9 3)
+        rex(true RDI 0 R8 false)
+        b(0x89)
+        mem(RDI R8 0)
+        cur_index=-1
+        lea(R9 R9 1)
+        lea(R10 RSI -1)
+        op_rr(0x21 true R10 RSI)
+        patch_branch(jcc32(CC_NE) t16_bl)
+        jmp_back(t16_next)
+        patch_here(to_s)
+        lea(RDX RDX 16)
+        b24(0x77F8C5) # vzeroupper
+    }
+    let tail_loop=XWord(x_code[0].length)
+    op_rr(0x39 true RDX RAX) # cmp i, lim
+    let done_lim=jcc32(CC_GE)
+    op_rr(0x39 true R11 R9) # cmp lcnt, lcap
+    let done_cap=jcc32(CC_GE)
+    load_sized(RSI RCX 0 1 false)
+    b(0x83)
+    modrr(7 RSI)
+    b(0x0A) # cmp esi, 0x0A
+    let tail_next=jcc32(CC_NE)
+    lea(RDI RAX 1)
+    use_index(R9 3)
+    rex(true RDI 0 R8 false)
+    b(0x89)
+    mem(RDI R8 0) # mov [r8 + r9*8], rdi
+    cur_index=-1
+    lea(R9 R9 1)
+    patch_here(tail_next)
+    lea(RAX RAX 1)
+    lea(RCX RCX 1)
+    jmp_back(tail_loop)
+    let skip_vzu=jmp32()
+    patch_here(done_chk)
+    if done_tail_wide >=? 0 {patch_here(done_tail_wide)}
+    if wide {b24(0x77F8C5)} # vzeroupper
+    patch_here(skip_vzu)
+    patch_here(done_lim)
+    patch_here(done_cap)
+    mov_rr(RAX R9)
+    st(d RAX)
+    x_mach_loop -= 1
+}
+
 emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let p=XWord(ins[0].a)
     let i=XWord(ins[0].b)
     let n=XWord(ins[0].c)
     let set0=XWord(ins[0].imm)
+    if set0 =? -3 or set0 =? -4 {
+        emit_line_scan_chunk(ins set0 =? -4)
+        return
+    }
     if vloc[d] =? LOC_NONE {return}
+    let wide=set0 & (XWord(1) << 40) not=? 0
     let lines=set0 & (XWord(1) << 32) not=? 0
     let w=(set0 >> 33) & 127
     let set=set0 & 0xFFFFFFFF
@@ -1983,108 +2217,236 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     # (w = 0: a line end counts unless a byte above space follows it, so blank lines do not;
     # '"' and '#' are one compare (their bytes differ only in bit 0))
     let plain=lines and w =? 0
-    mov_imm(mask  if merged {0xFE27220A} else {set})
-    sse_rr(0x66  0x6E  2  mask) # movd xmm2, mask
-    if not single {
-        sse_rr(0x66  0x60  2  2) # punpcklbw: each byte twice
-        sse_rr(0x66  0x61  2  2) # punpcklwd: four times
-    }
-    loop k in [0..(if single {1} else {4})) {
-        sse_rr(0x66  0x70  4 + k  2) # pshufd xmm4+k, xmm2: byte k in all sixteen
-        b(k * 0x55)
-    }
-    if plain {
-        mov_imm(mask  0x20)
-        sse_rr(0x66  0x6E  2  mask)
-        sse_rr(0x66  0x60  2  2)
-        sse_rr(0x66  0x61  2  2)
-        sse_rr(0x66  0x70  8  2)
-        b(0)
-    }
-    else if lines {
-        mov_imm(mask  0x0920) # space, tab
-        sse_rr(0x66  0x6E  2  mask)
-        sse_rr(0x66  0x60  2  2)
-        sse_rr(0x66  0x61  2  2)
-        sse_rr(0x66  0x70  8  2)
-        b(0)
-        sse_rr(0x66  0x70  9  2)
-        b(0x55)
-    }
-    let margin:XWord=if lines {17 + w} else {16}
-    lea(RDX  RDX  -margin)
-    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
-    let top=XWord(x_code[0].length)
-    op_rr(0x39  true  RDX  RAX) # cmp rax, rdx (i > n - margin)
-    let tail=jcc32(CC_G)
-    sse_rm(0xF3  0x6F  0  RCX  0) # movdqu xmm0, [rcx]
-    if single {
-        sse_rr(0x66  0x74  0  4) # one byte class, one comparison
-    }
-    else {
-        sse_rr(0x66  0x6F  1  0)
-        sse_rr(0x66  0x74  1  4)
-    }
-    if plain {
-        sse_rm(0xF3  0x6F  3  RCX  1) # movdqu xmm3, [rcx + 1]
-        sse_rr(0x66  0x6F  2  3)
-        sse_rr(0x66  0xDA  2  8) # pminub xmm2, xmm8
-        sse_rr(0x66  0x74  2  3) # (the byte after is at most a space)
-        sse_rr(0x66  0xDF  2  1) # pandn: line ends before others
-        sse_rr(0x66  0x6F  1  0)
-        sse_rr(0x66  0xDB  1  7) # pand xmm1, 0xFE
-        sse_rr(0x66  0x74  1  5) # '"' or '#'
-        sse_rr(0x66  0xEB  2  1)
-        sse_rr(0x66  0x74  0  6) # '\''
-        sse_rr(0x66  0xEB  0  2)
-    }
-    else if lines {
-        # xmm3: the w + 1 bytes after each are indentation (spaces; at w = 0 a tab too)
-        sse_rm(0xF3  0x6F  3  RCX  1) # movdqu xmm3, [rcx + 1]
-        if w =? 0 {
+    let margin:XWord=if wide {if lines {33 + w} else {32}} else {if lines {17 + w} else {16}}
+    let found:XWord=0
+    let tail:XWord=0
+    if wide {
+        if single {
+            x_vex_bcast(4 (set & 255) mask)
+        } else {
+            let s4:XWord=if merged {0xFE27220A} else {set}
+            loop k in [0..4) {x_vex_bcast(4 + k ((s4 >> (8 * k)) & 255) mask)}
+        }
+        if plain {
+            x_vex_bcast(8 0x20 mask)
+        } else if lines {
+            x_vex_bcast(8 0x20 mask)
+            if w =? 0 {x_vex_bcast(9 0x09 mask)}
+        }
+        lea(RDX RDX -margin)
+        nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+        let top=XWord(x_code[0].length)
+        op_rr(0x39 true RDX RAX) # cmp rax, rdx (i > n - margin)
+        tail=jcc32(CC_G)
+        if single {
+            vex(0 4 RCX 1 1 0 1)
+            b(0x74) # vpcmpeqb ymm0, ymm4, [rcx]
+            mem(0 RCX 0)
+        } else {
+            vex(0 0 RCX 1 2 0 1)
+            b(0x6F) # vmovdqu ymm0, [rcx]
+            mem(0 RCX 0)
+            vex(1 0 4 1 1 0 1)
+            b(0x74) # vpcmpeqb ymm1, ymm0, ymm4
+            modrr(1 4)
+            if plain {
+                vex(3 0 RCX 1 2 0 1)
+                b(0x6F) # vmovdqu ymm3, [rcx + 1]
+                mem(3 RCX 1)
+                vex(2 3 8 1 1 0 1)
+                b(0xDA) # vpminub ymm2, ymm3, ymm8
+                modrr(2 8)
+                vex(2 2 3 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm2, ymm2, ymm3
+                modrr(2 3)
+                vex(2 2 1 1 1 0 1)
+                b(0xDF) # vpandn ymm2, ymm2, ymm1
+                modrr(2 1)
+                vex(1 0 7 1 1 0 1)
+                b(0xDB) # vpand ymm1, ymm0, ymm7
+                modrr(1 7)
+                vex(1 1 5 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm1, ymm1, ymm5
+                modrr(1 5)
+                vex(2 2 1 1 1 0 1)
+                b(0xEB) # vpor ymm2, ymm2, ymm1
+                modrr(2 1)
+                vex(0 0 6 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm0, ymm0, ymm6
+                modrr(0 6)
+                vex(0 0 2 1 1 0 1)
+                b(0xEB) # vpor ymm0, ymm0, ymm2
+                modrr(0 2)
+            } else if lines {
+                vex(3 8 RCX 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm3, ymm8, [rcx + 1]
+                mem(3 RCX 1)
+                if w =? 0 {
+                    vex(2 9 RCX 1 1 0 1)
+                    b(0x74)
+                    mem(2 RCX 1)
+                    vex(3 3 2 1 1 0 1)
+                    b(0xEB)
+                    modrr(3 2)
+                }
+                loop off in [2..w + 2) {
+                    vex(2 8 RCX 1 1 0 1)
+                    b(0x74) # vpcmpeqb ymm2, ymm8, [rcx + off]
+                    mem(2 RCX off)
+                    vex(3 3 2 1 1 0 1)
+                    b(0xDB) # vpand ymm3, ymm3, ymm2
+                    modrr(3 2)
+                }
+                vex(1 3 1 1 1 0 1)
+                b(0xDF) # vpandn ymm1, ymm3, ymm1
+                modrr(1 1)
+            }
+            if not plain and merged {
+                vex(3 0 7 1 1 0 1)
+                b(0xDB) # vpand ymm3, ymm0, ymm7
+                modrr(3 7)
+                vex(3 3 5 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm3, ymm3, ymm5
+                modrr(3 5)
+                vex(1 1 3 1 1 0 1)
+                b(0xEB) # vpor ymm1, ymm1, ymm3
+                modrr(1 3)
+                vex(0 0 6 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm0, ymm0, ymm6
+                modrr(0 6)
+                vex(0 0 1 1 1 0 1)
+                b(0xEB) # vpor ymm0, ymm0, ymm1
+                modrr(0 1)
+            } else if not plain and not single {
+                loop k in [1..3) {
+                    vex(3 0 (4 + k) 1 1 0 1)
+                    b(0x74)
+                    modrr(3 (4 + k))
+                    vex(1 1 3 1 1 0 1)
+                    b(0xEB)
+                    modrr(1 3)
+                }
+                vex(0 0 7 1 1 0 1)
+                b(0x74)
+                modrr(0 7)
+                vex(0 0 1 1 1 0 1)
+                b(0xEB)
+                modrr(0 1)
+            }
+        }
+        vex(mask 0 0 1 1 0 1)
+        b(0xD7) # vpmovmskb mask32, ymm0
+        modrr(mask 0)
+        op_rr(0x85 false mask mask)
+        found=jcc32(CC_NE)
+        lea(RAX RAX 32)
+        lea(RCX RCX 32)
+        jmp_back(top)
+    } else {
+        mov_imm(mask  if merged {0xFE27220A} else {set})
+        sse_rr(0x66  0x6E  2  mask) # movd xmm2, mask
+        if not single {
+            sse_rr(0x66  0x60  2  2) # punpcklbw: each byte twice
+            sse_rr(0x66  0x61  2  2) # punpcklwd: four times
+        }
+        loop k in [0..(if single {1} else {4})) {
+            sse_rr(0x66  0x70  4 + k  2) # pshufd xmm4+k, xmm2: byte k in all sixteen
+            b(k * 0x55)
+        }
+        if plain {
+            mov_imm(mask  0x20)
+            sse_rr(0x66  0x6E  2  mask)
+            sse_rr(0x66  0x60  2  2)
+            sse_rr(0x66  0x61  2  2)
+            sse_rr(0x66  0x70  8  2)
+            b(0)
+        }
+        else if lines {
+            mov_imm(mask  0x0920) # space, tab
+            sse_rr(0x66  0x6E  2  mask)
+            sse_rr(0x66  0x60  2  2)
+            sse_rr(0x66  0x61  2  2)
+            sse_rr(0x66  0x70  8  2)
+            b(0)
+            sse_rr(0x66  0x70  9  2)
+            b(0x55)
+        }
+        lea(RDX  RDX  -margin)
+        nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+        let top=XWord(x_code[0].length)
+        op_rr(0x39  true  RDX  RAX) # cmp rax, rdx (i > n - margin)
+        tail=jcc32(CC_G)
+        sse_rm(0xF3  0x6F  0  RCX  0) # movdqu xmm0, [rcx]
+        if single {
+            sse_rr(0x66  0x74  0  4) # one byte class, one comparison
+        }
+        else {
+            sse_rr(0x66  0x6F  1  0)
+            sse_rr(0x66  0x74  1  4)
+        }
+        if plain {
+            sse_rm(0xF3  0x6F  3  RCX  1) # movdqu xmm3, [rcx + 1]
             sse_rr(0x66  0x6F  2  3)
-            sse_rr(0x66  0x74  2  9)
+            sse_rr(0x66  0xDA  2  8) # pminub xmm2, xmm8
+            sse_rr(0x66  0x74  2  3) # (the byte after is at most a space)
+            sse_rr(0x66  0xDF  2  1) # pandn: line ends before others
+            sse_rr(0x66  0x6F  1  0)
+            sse_rr(0x66  0xDB  1  7) # pand xmm1, 0xFE
+            sse_rr(0x66  0x74  1  5) # '"' or '#'
+            sse_rr(0x66  0xEB  2  1)
+            sse_rr(0x66  0x74  0  6) # '\''
+            sse_rr(0x66  0xEB  0  2)
         }
-        sse_rr(0x66  0x74  3  8)
-        if w =? 0 {sse_rr(0x66  0xEB  3  2)} # por
-        loop off in [2..w + 2) {
-            sse_rm(0xF3  0x6F  2  RCX  off)
-            sse_rr(0x66  0x74  2  8)
-            sse_rr(0x66  0xDB  3  2) # pand
+        else if lines {
+            # xmm3: the w + 1 bytes after each are indentation (spaces; at w = 0 a tab too)
+            sse_rm(0xF3  0x6F  3  RCX  1) # movdqu xmm3, [rcx + 1]
+            if w =? 0 {
+                sse_rr(0x66  0x6F  2  3)
+                sse_rr(0x66  0x74  2  9)
+            }
+            sse_rr(0x66  0x74  3  8)
+            if w =? 0 {sse_rr(0x66  0xEB  3  2)} # por
+            loop off in [2..w + 2) {
+                sse_rm(0xF3  0x6F  2  RCX  off)
+                sse_rr(0x66  0x74  2  8)
+                sse_rr(0x66  0xDB  3  2) # pand
+            }
+            sse_rr(0x66  0xDF  3  1) # pandn: line ends before others
+            sse_rr(0x66  0x6F  1  3)
         }
-        sse_rr(0x66  0xDF  3  1) # pandn: line ends before others
-        sse_rr(0x66  0x6F  1  3)
-    }
-    if not plain and merged {
-        sse_rr(0x66  0x6F  3  0)
-        sse_rr(0x66  0xDB  3  7) # merge double quote and comment marker
-        sse_rr(0x66  0x74  3  5)
-        sse_rr(0x66  0xEB  1  3)
-        sse_rr(0x66  0x74  0  6) # single quote
-        sse_rr(0x66  0xEB  0  1)
-    }
-    else if not plain and not single {
-        loop k in [1..3) {
+        if not plain and merged {
             sse_rr(0x66  0x6F  3  0)
-            sse_rr(0x66  0x74  3  4 + k)
-            sse_rr(0x66  0xEB  1  3) # por xmm1, xmm3
+            sse_rr(0x66  0xDB  3  7) # merge double quote and comment marker
+            sse_rr(0x66  0x74  3  5)
+            sse_rr(0x66  0xEB  1  3)
+            sse_rr(0x66  0x74  0  6) # single quote
+            sse_rr(0x66  0xEB  0  1)
         }
-        sse_rr(0x66  0x74  0  7)
-        sse_rr(0x66  0xEB  0  1)
+        else if not plain and not single {
+            loop k in [1..3) {
+                sse_rr(0x66  0x6F  3  0)
+                sse_rr(0x66  0x74  3  4 + k)
+                sse_rr(0x66  0xEB  1  3) # por xmm1, xmm3
+            }
+            sse_rr(0x66  0x74  0  7)
+            sse_rr(0x66  0xEB  0  1)
+        }
+        sse_rr(0x66  0xD7  mask  0) # pmovmskb mask, xmm0
+        op_rr(0x85  false  mask  mask) # test
+        found=jcc32(CC_NE)
+        lea(RAX  RAX  16)
+        lea(RCX  RCX  16)
+        jmp_back(top)
     }
-    sse_rr(0x66  0xD7  mask  0) # pmovmskb mask, xmm0
-    op_rr(0x85  false  mask  mask) # test
-    let found=jcc32(CC_NE)
-    lea(RAX  RAX  16)
-    lea(RCX  RCX  16)
-    jmp_back(top)
     patch_here(found)
+    if wide {b24(0x77F8C5)} # vzeroupper
     rex(false  mask  0  mask  false)
     b16(0xBC0F)
     modrr(mask  mask) # bsf mask, mask
     op_rr(0x01  true  mask  RAX) # add rax, mask
     let done=jmp32()
     patch_here(tail)
+    if wide {b24(0x77F8C5)} # vzeroupper
     lea(RDX  RDX  margin) # restore n
     let bytes_top=XWord(x_code[0].length)
     op_rr(0x39  true  RDX  RAX) # cmp rax, rdx
@@ -4574,7 +4936,7 @@ x_emit_select=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
     # d = a != 0 ? b : c (integers): rax = c; test a; cmovne rax, b
-    let cc=CC_NE
+    let cc:XWord=XWord(CC_NE)
     let rb:XWord=0
     let r:XWord=0
     if sel_fused =? pos {
@@ -5103,7 +5465,7 @@ x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWo
     save_around_call(pos  true  -1  clob)
     emit_ins(pos  ins)
     let d:XWord=-1
-    if op =? 'call' or op =? 'calli' or op =? 'callc' or op =? 'syscall' or op =? 'intr' {d=XWord(ins[0].dst)}
+    if op =? 'call' or op =? 'calli' or op =? 'callc' or op =? 'syscall' or op =? 'intr' or op =? 'findb' or op =? 'scanbytes' {d=XWord(ins[0].dst)}
     save_around_call(pos  false  d  clob)
     if ra_stat {
         let cw=call_w.ptr[ci]
@@ -5233,7 +5595,7 @@ x64_emit_cold_blks=(instructions:ptr<Ins> calls:ptr<XWord> ncalls:XWord saves:pt
                     save_around_call(bpos  true  -1  bclob)
                     emit_ins(bpos  bins)
                     let bd:XWord=-1
-                    if bop =? 'call' or bop =? 'calli' or bop =? 'callc' or bop =? 'syscall' or bop =? 'intr' {bd=XWord(bins[0].dst)}
+                    if bop =? 'call' or bop =? 'calli' or bop =? 'callc' or bop =? 'syscall' or bop =? 'intr' or bop =? 'findb' or bop =? 'scanbytes' {bd=XWord(bins[0].dst)}
                     save_around_call(bpos  false  bd  bclob)
                 }
                 else {

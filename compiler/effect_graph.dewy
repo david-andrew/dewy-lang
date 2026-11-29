@@ -176,6 +176,63 @@ effect_merge_callbacks=(f:GraphWord edge:EffectEdge):>bool=>$unsafe {
     }
     return effect_summaries.ptr[f].changed_at not=? before
 }
+effect_add_body_panic=(event:EffectEvent):>void=>$unsafe {
+    effect_body_panics.push(event);
+}
+effect_grow_mask=(f:GraphWord):>void=>$unsafe {
+    eg_placeless_mask.resize(max(f + 64 effect_limit))
+}
+effect_add_overflow=(f:GraphWord event:EffectEvent covered:bool root:PlaceIdentity budget:GraphWord):>bool=>$unsafe {
+    let es=effect_summaries.ptr + f
+    # Past the budget every place event widens to its whole root, still an
+    # upper bound: a kernel touching many fields of one record stays exact
+    # about which records it reads and writes.
+    let kept:array<EffectEvent>=[]
+    loop old0 in es[0].events {
+        let old=old0
+        if effect_place_atom(old.atom) and old.atom.place.parent not=? 0 {old.atom.place = place_base(old.atom.place);}
+        let seen=false
+        loop k in kept {
+            if k.atom =? old.atom {seen=true}
+        }
+        if not seen {kept.push(old);}
+    }
+    let wide=event
+    if covered {wide.atom.place = root;}
+    loop k in kept {
+        if k.atom =? wide.atom {
+            es[0].events = kept;
+            effect_restamp(f);
+            return true
+        }
+    }
+    if kept.length <? budget {
+        kept.push(wide);
+        es[0].events = kept;
+        effect_restamp(f);
+        return true
+    }
+    es[0].events = kept;
+    effect_restamp(f);
+    es[0].capped = true;
+    effect_mark_other(f);
+    if (eg_placeless_mask.ptr[f] & uint16(16)) not=? uint16(0) {return false}
+    es[0].events.push(EffectEvent[EffectAtom['opaque'] event.witness event.via]);
+    eg_placeless_mask.ptr[f] |= uint16(16)
+    true
+}
+effect_add_commit=(f:GraphWord event:EffectEvent pbit:uint16):>bool=>$unsafe {
+    let es=effect_summaries.ptr + f
+    if es[0].stamp =? 0 {
+        effect_stamps = GraphWord(effect_stamps) + 1;
+        es[0].stamp = -GraphWord(effect_stamps) - 1;
+    }
+    es[0].events.push(event);
+    if pbit not=? uint16(0) {eg_placeless_mask.ptr[f] |= pbit}
+    effect_ticks = GraphWord(effect_ticks) + 1;
+    es[0].changed_at = effect_ticks;
+    true
+}
 effect_add=(f:GraphWord event:EffectEvent):>bool=>$unsafe {
     let kind=event.atom.kind
     if kind =? 'opaque' or kind =? 'escape' {
@@ -189,12 +246,13 @@ effect_add=(f:GraphWord event:EffectEvent):>bool=>$unsafe {
         }
     }
     else if effect_footprints_only and kind not=? 'write' and kind not=? 'remainder' {return false}
-    if f =? effect_body_owner and kind =? 'panic' {effect_body_panics.push(event);}
+    if f =? effect_body_owner and kind =? 'panic' {effect_add_body_panic(event)}
     # (allocation proven within an arena's acquired capacity is not hidden: arena.jo)
     if arena_fns.length >? 0 and arena_capacity_exempt(event) {return false}
     let es=effect_summaries.ptr + f
+    if es[0].capped {return false}
     let n=es[0].events.length
-    if f >=? eg_placeless_mask.length {eg_placeless_mask.resize(max(f + 64 effect_limit))}
+    if f >=? eg_placeless_mask.length {effect_grow_mask(f)}
     if n =? 0 {eg_placeless_mask.ptr[f]=uint16(0)}
     let erow=event.atom.row
     let ep_decl=event.atom.place.declaration
@@ -203,71 +261,28 @@ effect_add=(f:GraphWord event:EffectEvent):>bool=>$unsafe {
     let root=event.atom.place
     if pbit not=? uint16(0) {
         if (eg_placeless_mask.ptr[f] & pbit) not=? uint16(0) {return false}
-        if es[0].capped {return false}
-    } else {
-        if es[0].capped {return false}
+    } else if n >? 0 {
         covered=(kind =? 'read' or kind =? 'write') and ep_decl not=? 0
         if covered and root.parent not=? 0 {root=place_base(root)}
+        let check_root=covered and (erow not=? 0 or event.atom.place.parent not=? 0)
         let ep=es[0].events.ptr
         let epl=event.atom.place
         loop i in [0..n) {
-            let oa=ep[i].atom
-            if oa.kind not=? kind {continue}
-            if oa.row =? erow and oa.place.declaration =? ep_decl and oa.place.root =? epl.root and oa.place.owner =? epl.owner and oa.place.parent =? epl.parent and oa.place.projection =? epl.projection and oa.place.selector =? epl.selector {return false}
-            if covered and oa.row =? 0 and oa.place.declaration =? root.declaration and oa.place.root =? root.root and oa.place.owner =? root.owner and oa.place.parent =? root.parent and oa.place.projection =? root.projection and oa.place.selector =? root.selector {return false}
+            let oap=ep + i
+            if oap[0].atom.kind not=? kind {continue}
+            let od=oap[0].atom.place.declaration
+            if od =? ep_decl and oap[0].atom.row =? erow and oap[0].atom.place.root =? epl.root and oap[0].atom.place.owner =? epl.owner and oap[0].atom.place.parent =? epl.parent and oap[0].atom.place.projection =? epl.projection and oap[0].atom.place.selector =? epl.selector {return false}
+            if check_root and od =? root.declaration and oap[0].atom.row =? 0 and oap[0].atom.place.root =? root.root and oap[0].atom.place.owner =? root.owner and oap[0].atom.place.parent =? root.parent and oap[0].atom.place.projection =? root.projection and oap[0].atom.place.selector =? root.selector {return false}
         }
     }
     # (the one placeless possible failure takes no room: discharging it never
     # changes how the summary widens)
     let budget:GraphWord=32
-    if n >=? 32 and (kind =? 'panic' or (eg_placeless_mask.ptr[f] & uint16(4)) not=? uint16(0)) {budget=33}
-    if n >=? budget {
-        # Past the budget every place event widens to its whole root, still an
-        # upper bound: a kernel touching many fields of one record stays exact
-        # about which records it reads and writes.
-        let kept:array<EffectEvent>=[]
-        loop old0 in es[0].events {
-            let old=old0
-            if effect_place_atom(old.atom) and old.atom.place.parent not=? 0 {old.atom.place = place_base(old.atom.place);}
-            let seen=false
-            loop k in kept {
-                if k.atom =? old.atom {seen=true}
-            }
-            if not seen {kept.push(old);}
-        }
-        let wide=event
-        if covered {wide.atom.place = root;}
-        loop k in kept {
-            if k.atom =? wide.atom {
-                es[0].events = kept;
-                effect_restamp(f);
-                return true
-            }
-        }
-        if kept.length <? budget {
-            kept.push(wide);
-            es[0].events = kept;
-            effect_restamp(f);
-            return true
-        }
-        es[0].events = kept;
-        effect_restamp(f);
-        es[0].capped = true;
-        effect_mark_other(f);
-        if (eg_placeless_mask.ptr[f] & uint16(16)) not=? uint16(0) {return false}
-        es[0].events.push(EffectEvent[EffectAtom['opaque'] event.witness event.via]);
-        eg_placeless_mask.ptr[f] |= uint16(16)
-        return true
+    if n >=? 32 {
+        if kind =? 'panic' or (eg_placeless_mask.ptr[f] & uint16(4)) not=? uint16(0) {budget=33}
+        if n >=? budget {return effect_add_overflow(f event covered root budget)}
     }
-    if es[0].stamp =? 0 {
-        effect_stamps = GraphWord(effect_stamps) + 1;
-        es[0].stamp = -GraphWord(effect_stamps) - 1;
-    }
-    es[0].events.push(event);
-    if pbit not=? uint16(0) {eg_placeless_mask.ptr[f] |= pbit}
-    effect_ticks = GraphWord(effect_ticks) + 1;
-    es[0].changed_at = effect_ticks;
-    return true
+    effect_add_commit(f event pbit)
 }
 effect_opaque=(f:GraphWord n:GraphWord):>bool=>$unsafe {
     return effect_add(f EffectEvent[EffectAtom['opaque'] n])

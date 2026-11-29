@@ -23,23 +23,45 @@ LineTable:type=[
 LineWord:type=int64<overflow='wrap'>
 LineU64:type=uint64<overflow='wrap'>
 
-line_starts_grow_impl=(@ls:array<int64> lcap:LineWord):>LineWord=>$unsafe {
-    let nc=lcap * 2
-    ls.reserve(int64(nc))
-    __set_len(ls int64(nc))
-    nc
-}
-let line_starts_grow_hook:<(@ls:array<int64> lcap:LineWord):>LineWord>=@line_starts_grow_impl
+line_starts_noinline_noop=():>void=>{}
+let line_starts_noinline_hook:<():>void>=@line_starts_noinline_noop
 line_starts_grow=(@ls:array<int64> lcap:LineWord):>LineWord=>$unsafe {
     let nc=lcap * 2
     ls.reserve(int64(nc))
     __set_len(ls int64(nc))
-    if lcap <? 0 {return line_starts_grow_hook(@ls lcap)}
+    if lcap <? 0 {line_starts_noinline_hook()}
     nc
 }
 
-# where each line of src starts: 0, then the offset after each newline. Scans with
-# hardware-accelerated __find_newline (AVX2 on x86-64); O(bytes).
+LineScan:type=[
+    sp:ptr<uint8>
+    i:int64
+    lim:int64
+    lp:ptr<int64>
+    lcnt:int64
+    lcap:int64
+]
+
+# Bulk newline-offset scanner: x86-64 release lowers this to a 64B AVX2 / 32B SSE2 loop;
+# bootstrap, debug, ARM64 and WASM run this fallback body directly.
+__line_scan_chunk=(@st:LineScan):>int64=>$unsafe {
+    let sp=st.sp
+    let i=LineWord(st.i)
+    let lim=LineWord(st.lim)
+    let lp=st.lp
+    let lcnt=LineWord(st.lcnt)
+    let lcap=LineWord(st.lcap)
+    loop i <? lim and lcnt <? lcap {
+        let j=LineWord(__find_newline(sp int64(i) int64(lim)))
+        if j >=? lim {break}
+        lp[lcnt]=int64(j + 1)
+        lcnt += 1
+        i=j + 1
+    }
+    int64(lcnt)
+}
+
+# where each line of src starts: 0, then the offset after each newline. O(bytes).
 line_starts=(src:string):>array<int64>=>$unsafe {
     let n=LineWord((src as array<uint8>).length)
     let ls:array<int64>=[]
@@ -53,15 +75,13 @@ line_starts=(src:string):>array<int64>=>$unsafe {
     let sp=(src as array<uint8>).ptr
     let i:LineWord=0
     loop i <? n {
-        let j=LineWord(__find_newline(sp int64(i) int64(n)))
-        if j >=? n {break}
-        if lcnt >=? lcap {
-            lcap=line_starts_grow(@ls lcap)
-            lp=ls.ptr
-        }
-        lp[lcnt]=int64(j + 1)
-        lcnt += 1
-        i=j + 1
+        let scan=LineScan(sp int64(i) int64(n) lp int64(lcnt) int64(lcap))
+        lcnt=LineWord(__line_scan_chunk(@scan))
+        if lcnt <? lcap {break}
+        i=LineWord(lp[lcnt - 1])
+        if i >=? n {break}
+        lcap=line_starts_grow(@ls lcap)
+        lp=ls.ptr
     }
     __set_len(ls int64(lcnt))
     ls
@@ -73,8 +93,10 @@ line_starts_extend=(@ls:array<int64> src:string target:LineWord):>void=>$unsafe 
     let lcnt=LineWord(ls.length)
     let lcap=LineWord(cap(ls))
     if lcnt =? 0 {
-        let init_cap=LineWord(min((n >> 4) + 32 (target >> 4) + 64))
-        if init_cap <? 32 {init_cap=32}
+        let c1:LineWord=(n >> 4) + 64
+        let c2:LineWord=(target >> 4) + 512
+        let init_cap:LineWord=if c1 <? c2 {c1} else {c2}
+        if init_cap <? 64 {init_cap=64}
         ls.reserve(int64(init_cap))
         __set_len(ls int64(init_cap))
         lcap=LineWord(cap(ls))
@@ -86,18 +108,29 @@ line_starts_extend=(@ls:array<int64> src:string target:LineWord):>void=>$unsafe 
     let lp=ls.ptr
     let i=LineWord(lp[lcnt - 1])
     let sp=(src as array<uint8>).ptr
-    let stop=min(n target + 1024)
-    loop i <=? stop {
-        if i >=? n {break}
-        let j=LineWord(__find_newline(sp int64(i) int64(n)))
-        if j >=? n {break}
-        if lcnt >=? lcap {
-            lcap=line_starts_grow(@ls lcap)
-            lp=ls.ptr
+    let stop0:LineWord=target + 16384
+    let stop:LineWord=if stop0 <? n {stop0} else {n}
+    let scan_lim:LineWord=if stop <? n {stop + 1} else {n}
+    loop i <? scan_lim {
+        let scan=LineScan(sp int64(i) int64(scan_lim) lp int64(lcnt) int64(lcap))
+        lcnt=LineWord(__line_scan_chunk(@scan))
+        if lcnt <? lcap {break}
+        i=LineWord(lp[lcnt - 1])
+        if i >=? scan_lim {break}
+        lcap=line_starts_grow(@ls lcap)
+        lp=ls.ptr
+    }
+    i=LineWord(lp[lcnt - 1])
+    if i <=? stop and scan_lim <? n {
+        let j=LineWord(__find_newline(sp int64(scan_lim) int64(n)))
+        if j <? n {
+            if lcnt >=? lcap {
+                lcap=line_starts_grow(@ls lcap)
+                lp=ls.ptr
+            }
+            lp[lcnt]=int64(j + 1)
+            lcnt += 1
         }
-        lp[lcnt]=int64(j + 1)
-        lcnt += 1
-        i=j + 1
     }
     __set_len(ls int64(lcnt))
 }

@@ -6,15 +6,15 @@ from p"expression_types.dewy" import (ntype)
 from p"lower_scalars.dewy" import (all_const)
 from p"lower.jo" import (BOX_HDR LF_ELEMENTVIEW LF_HELDVIEW VC_AGG VC_INT comprehension_push_index cur_fn fixed_paths held_views hv_bad hv_cand hv_given hv_lambda opt_release scope_locals uniq_globals uniq_locals)
 from p"expr.jo" import (IN)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
-from p"ast.jo" import (NF_ALIASDECL NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns global_ids globals init_fns locals modules)
+from p"ast.jo" import (NF_ALIASDECL NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"types.jo" import (TF_BOXED)
-from p"types.jo" import (T_INT T_MATH_INT is_int prune telem tkind type_eq types)
+from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind type_args type_eq types variants)
 from p"type_ops.dewy" import (is_managed type_has_fn)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"ir.jo" import (VI dbg_on)
 from p"callback_ops.dewy" import (callback_local)
-from p"lower_analysis.dewy" import (checked_call_mutmask lpath_key lpath_root path_within place_var raw_view)
+from p"lower_analysis.dewy" import (checked_call_mutmask lpath_key lpath_root may_write_root path_within place_var raw_view)
 from p"copies.jo" import (copies_on copy_bindings copy_inputs)
 from p"copy_ops.dewy" import (copy_strict)
 from p"facts_index_proofs.dewy" import (fixed_array_len stable_loop_index word_integer_value)
@@ -393,6 +393,83 @@ ug_fresh=(n:LVWord t:LVWord):>bool=>$unsafe {
 }
 let ug_rem:LVWord=-1
 let ug_stack:array<int64>=[]
+let ug_ptr_uniq:array<bool>=[]
+let ug_param_uniq:array<bool>=[]
+let ug_forced_fresh:array<bool>=[]
+let ug_in_gen:bool=false
+let ug_need_ext:bool=false
+let ug_addr_used:array<bool>=[]
+let ug_ptr_cand:array<bool>=[]
+let ug_g_param_g:array<int32>=[]
+is_forced_fresh_array=(e:LVWord):>bool=>$unsafe {
+    e >? 0 and e <? ug_forced_fresh.length and ug_forced_fresh.ptr[e]
+}
+ug_body_has_ptr_write=(root:LVWord):>bool=>$unsafe {
+    if root =? 0 {return false}
+    let st:array<int32>=[int32<overflow='wrap'>(root)]
+    let np=nodes.ptr
+    let lp=lists.ptr
+    loop st.length >? 0 {
+        let n:LVWord=LVWord(st.pop())
+        let nd=np + n
+        let k=nd[0].kind
+        if k =? 'lambda' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'break_' or k =? 'continue_' or k =? 'dotname' or k =? 'ident' {continue}
+        if k =? 'str_lit' and nd[0].aux =? 0 {continue}
+        if k =? 'assign' {
+            let a:LVWord=LVWord(nd[0].a)
+            let x=a
+            loop x >? 0 and (np[x].kind =? 'field' or np[x].kind =? 'index' or np[x].kind =? 'unwrap' or np[x].kind =? 'narrow') {
+                if tkind(ntype(LVWord(np[x].a))) =? 'ptr' {return true}
+                x=LVWord(np[x].a)
+            }
+        } else if k =? 'intrinsic' and nd[0].nlist >? 0 {
+            let id=nd[0].aux as IN
+            if id =? IN.memcpy or id =? IN.memset or id =? IN.syscall or id =? IN.callc {return true}
+            if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen {
+                let x:LVWord=LVWord(lp[LVWord(nd[0].list)])
+                loop x >? 0 and (np[x].kind =? 'field' or np[x].kind =? 'index' or np[x].kind =? 'unwrap' or np[x].kind =? 'narrow') {
+                    if tkind(ntype(LVWord(np[x].a))) =? 'ptr' {return true}
+                    x=LVWord(np[x].a)
+                }
+            }
+        }
+        let a:LVWord=LVWord(nd[0].a); if a not=? 0 {st.push(int32<overflow='wrap'>(a))}
+        let b:LVWord=LVWord(nd[0].b); if b not=? 0 {st.push(int32<overflow='wrap'>(b))}
+        if k not=? 'for_' {
+            let c:LVWord=LVWord(nd[0].c); if c not=? 0 {st.push(int32<overflow='wrap'>(c))}
+            if k not=? 'partial' {
+                let d:LVWord=LVWord(node_d(nd[0].op_ext)); if d not=? 0 {st.push(int32<overflow='wrap'>(d))}
+            }
+        }
+        let nk:LVWord=LVWord(nd[0].nlist)
+        if nk >? 0 {
+            let base:LVWord=LVWord(nd[0].list)
+            loop i in [0..nk) {
+                let ci=lp[base + i]
+                if ci not=? 0 {st.push(ci)}
+            }
+        }
+        let nk2:LVWord=LVWord(node_nlist2(nd[0].op_ext))
+        if nk2 >? 0 {
+            let base2:LVWord=LVWord(node_list2(nd[0].op_ext))
+            loop i in [0..nk2) {
+                let ci=lp[base2 + i]
+                if ci not=? 0 {st.push(ci)}
+            }
+        }
+    }
+    false
+}
+ug_direct_callee=(n:LVWord):>LVWord=>$unsafe {
+    let nd=nodes.ptr + n
+    if nd[0].aux not=? 0 {return 0}
+    let callee:LVWord=LVWord(nd[0].sym)
+    if callee <=? 0 or callee >=? fns.length {return 0}
+    let fp=fns.ptr + callee
+    if fp[0].state not=? 2 or fp[0].cabi or fp[0].has_env or fp[0].decl =? 0 {return 0}
+    if has_flag(LVWord(fp[0].decl) NF_EXTERN) {return 0}
+    callee
+}
 ug_scan=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
     # 0: value can escape, 1: only its storage is inspected/changed,
     # -1: an address or mutable argument can expose the containing storage.
@@ -543,42 +620,861 @@ ug_scan=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
         if a not=? 0 {st[sp]=int64((a << 2) | sub_tag); sp += 1}
     }
 }
+ug_scan_ext_p1=(root:LVWord root_ctx:LVWord):>void=>$unsafe {
+    if root =? 0 or ug_rem =? 0 {return}
+    if ug_stack.length <? 256 {ug_stack.resize(256)}
+    let st=ug_stack.ptr
+    let scap=ug_stack.length
+    let locp=locals.ptr
+    let ugp=uniq_globals.ptr
+    let uglen:LVWord=uniq_globals.length
+    let np=nodes.ptr
+    let lp=lists.ptr
+    let sp:LVWord=1
+    st[0]=int64((root << 2) | (root_ctx + 1))
+    loop sp >? 0 and ug_rem not=? 0 {
+        sp -= 1
+        let item:LVWord=st[sp]
+        let n:LVWord=item >> 2
+        let ctx:LVWord=(item & 3) - 1
+        let nd=np + n
+        let k=nd[0].kind
+        match k {
+            <'lambda'|'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'break_'|'continue_'|'dotname'> => {continue}
+            <'str_lit'> => {if nd[0].aux =? 0 {continue}}
+            <'ident'> => {
+                if nd[0].aux =? int32<overflow='wrap'>(2) {
+                    let g:LVWord=LVWord(nd[0].sym)
+                    if ctx not=? 1 and g <? uglen and ugp[g] {
+                        ugp[g] = false
+                        if ug_rem >? 0 {ug_rem -= 1}
+                    }
+                }
+                else if nd[0].aux =? int32<overflow='wrap'>(1) {
+                    let sym:LVWord=LVWord(nd[0].sym)
+                    if (LVWord(locp[sym].flags) & LF_ALIAS) not=? 0 {
+                        let g=alias_global(sym)
+                        if g >=? 0 and g <? uglen and ugp[g] {
+                            ugp[g] = false
+                            if ug_rem >? 0 {ug_rem -= 1}
+                        }
+                    }
+                }
+                continue
+            }
+            <'index'> => {
+                if sp + 2 >? scap {scap=(sp + 2) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                let b:LVWord=LVWord(nd[0].b)
+                if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
+                let a:LVWord=LVWord(nd[0].a)
+                if a not=? 0 {
+                    let ac:LVWord=if nd[0].aux =? 1 {if ctx =? -1 {0} else {1}} else if ctx =? -1 and tkind(ntype(a)) not=? 'array' {0} else {2}
+                    st[sp]=int64((a << 2) | ac); sp += 1
+                }
+                continue
+            }
+            <'addr'> => {
+                let a:LVWord=LVWord(nd[0].a)
+                if a not=? 0 {
+                    if np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(2) {
+                        let g:LVWord=LVWord(np[a].sym)
+                        if g <? uglen and ugp[g] {
+                            ug_addr_used.ptr[g] = true
+                            let at=prune(LVWord(globals.ptr[g].type))
+                            ug_ptr_cand.ptr[at] = true
+                            ug_need_ext = true
+                            continue
+                        }
+                    }
+                    if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                    st[sp]=int64(a << 2); sp += 1
+                }
+                continue
+            }
+            <'assign'> => {
+                if sp + 2 >? scap {scap=(sp + 2) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                let a:LVWord=LVWord(nd[0].a)
+                let b:LVWord=LVWord(nd[0].b)
+                if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
+                if a not=? 0 {
+                    let ac:LVWord=if np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(2) and tkind(ntype(a)) =? 'array' and ug_fresh(b ntype(a)) {2} else {1}
+                    st[sp]=int64((a << 2) | ac); sp += 1
+                }
+                continue
+            }
+            <'vardecl'> => {
+                if (LVWord(nd[0].flags) & NF_ALIASDECL) not=? 0 {
+                    let b:LVWord=LVWord(nd[0].b)
+                    if b not=? 0 {
+                        if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                        st[sp]=int64(b << 2); sp += 1
+                    }
+                    continue
+                }
+            }
+            <'intrinsic'> => {
+                let id=nd[0].aux as IN
+                let nk:LVWord=LVWord(nd[0].nlist)
+                if nk >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen) {
+                    if sp + nk >? scap {scap=(sp + nk) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                    let base:LVWord=LVWord(nd[0].list)
+                    let i:LVWord=nk - 1
+                    loop i >=? 1 {
+                        let arg:LVWord=LVWord(lp[base + i])
+                        if arg not=? 0 {st[sp]=int64((arg << 2) | 1); sp += 1}
+                        i -= 1
+                    }
+                    let arg0:LVWord=LVWord(lp[base])
+                    if arg0 not=? 0 {
+                        let c0:LVWord=if ctx =? -1 {0} else {2}
+                        st[sp]=int64((arg0 << 2) | c0); sp += 1
+                    }
+                    continue
+                }
+            }
+            <'for_'> => {
+                if not ug_in_gen and nd[0].aux =? 1 and not has_flag(n NF_MUT) {
+                    let a:LVWord=LVWord(nd[0].a)
+                    let b:LVWord=LVWord(nd[0].b)
+                    if a >? 0 and np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(2) {
+                        let g:LVWord=LVWord(np[a].sym)
+                        if g <? uglen and ugp[g] {
+                            let safe=b =? 0 or (not may_write_root(b a) and not ug_body_has_ptr_write(b))
+                            np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; ugp=uniq_globals.ptr; nd=np + n
+                            if safe {
+                                if b not=? 0 {
+                                    if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                                    let sub_tag0:LVWord=if ctx =? -1 {0} else {1}
+                                    st[sp]=int64((b << 2) | sub_tag0); sp += 1
+                                }
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let sub_tag:LVWord=if ctx =? -1 {0} else {1}
+        let nk:LVWord=LVWord(nd[0].nlist)
+        let nk2:LVWord=LVWord(node_nlist2(nd[0].op_ext))
+        if sp + nk + nk2 + 4 >? scap {
+            scap=(sp + nk + nk2 + 4) * 2
+            ug_stack.resize(scap)
+            st=ug_stack.ptr
+        }
+        if nk2 >? 0 {
+            let base2:LVWord=LVWord(node_list2(nd[0].op_ext))
+            let i:LVWord=nk2 - 1
+            loop i >=? 0 {
+                let arg:LVWord=LVWord(lp[base2 + i])
+                if arg not=? 0 {st[sp]=int64((arg << 2) | 1); sp += 1}
+                i -= 1
+            }
+        }
+        if nk >? 0 {
+            let mm=if k =? 'call' or k =? 'pair' {checked_call_mutmask(n)} else {0}
+            let callee:LVWord=if k =? 'call' and mm not=? 0 and ctx not=? -1 {ug_direct_callee(n)} else {0}
+            let base:LVWord=LVWord(nd[0].list)
+            let i:LVWord=nk - 1
+            loop i >=? 0 {
+                let arg:LVWord=LVWord(lp[base + i])
+                if arg not=? 0 {
+                    let is_mut=(mm & (LVWord(1) << i)) not=? 0
+                    if is_mut and callee >? 0 and i <? fns.ptr[callee].params.length and np[arg].kind =? 'ident' and np[arg].aux =? int32<overflow='wrap'>(2) {
+                        let g:LVWord=LVWord(np[arg].sym)
+                        if g <? uglen and ugp[g] {
+                            ug_g_param_g.push(int32<overflow='wrap'>(g))
+                            ug_need_ext = true
+                            i -= 1
+                            continue
+                        }
+                    }
+                    let tag:LVWord=if ctx =? -1 or is_mut {0} else {1}
+                    st[sp]=int64((arg << 2) | tag); sp += 1
+                }
+                i -= 1
+            }
+        }
+        if k not=? 'for_' {
+            if k not=? 'partial' {
+                let d:LVWord=LVWord(node_d(nd[0].op_ext))
+                if d not=? 0 {st[sp]=int64((d << 2) | sub_tag); sp += 1}
+            }
+            let c:LVWord=LVWord(nd[0].c)
+            if c not=? 0 {st[sp]=int64((c << 2) | sub_tag); sp += 1}
+        }
+        let b:LVWord=LVWord(nd[0].b)
+        if b not=? 0 {st[sp]=int64((b << 2) | sub_tag); sp += 1}
+        let a:LVWord=LVWord(nd[0].a)
+        if a not=? 0 {st[sp]=int64((a << 2) | sub_tag); sp += 1}
+    }
+}
+ug_ptr_elem=(t:LVWord cand_p:ptr<bool> ntypes:LVWord):>LVWord=>$unsafe {
+    if t <=? 0 {return 0}
+    let pt=prune(t)
+    if types.ptr[pt].kind not=? 'ptr' {return 0}
+    let et=prune(LVWord(types.ptr[pt].elem))
+    if et >? 0 and et <? ntypes and cand_p[et] {et} else {0}
+}
+ug_is_zero_int=(e0:LVWord):>bool=>$unsafe {
+    let e=e0
+    let np=nodes.ptr
+    loop e >? 0 and np[e].kind =? 'conv' {
+        let t=prune(ntype(e))
+        if types.ptr[t].kind not=? 'int_' and types.ptr[t].kind not=? 'ptr' {return false}
+        e=LVWord(np[e].a)
+    }
+    if e <=? 0 {return false}
+    let k=np[e].kind
+    if k =? 'null_lit' {return true}
+    k =? 'int_lit' and np[e].ival =? 0
+}
+ug_poison_type_ptrs=(t0:LVWord cand_p:ptr<bool> safe_p:ptr<bool> only_p:ptr<bool> seen_p:ptr<bool> ntypes:LVWord):>void=>$unsafe {
+    if t0 <=? 0 {return}
+    let t=prune(t0)
+    if t <=? 0 or t >=? ntypes or seen_p[t] {return}
+    seen_p[t]=true
+    let tk=types.ptr[t].kind
+    if tk =? 'ptr' {
+        let et=prune(LVWord(types.ptr[t].elem))
+        if et >? 0 and et <? ntypes and cand_p[et] {
+            safe_p[et]=false
+            only_p[et]=false
+        }
+        ug_poison_type_ptrs(et cand_p safe_p only_p seen_p ntypes)
+        return
+    }
+    if tk =? 'array' or tk =? 'opt' or tk =? 'fixed' or tk =? 'box' or tk =? 'secret' or tk =? 'refined' or tk =? 'generator' {
+        ug_poison_type_ptrs(LVWord(types.ptr[t].elem) cand_p safe_p only_p seen_p ntypes)
+        return
+    }
+    if tk =? 'struct_' {
+        let si:LVWord=LVWord(types.ptr[t].st)
+        let fbase:LVWord=LVWord(structs.ptr[si].fields)
+        let nf:LVWord=LVWord(structs.ptr[si].nfields)
+        loop i in [0..nf) {ug_poison_type_ptrs(LVWord(fields.ptr[fbase + i].type) cand_p safe_p only_p seen_p ntypes)}
+        return
+    }
+    if tk =? 'enum_' {
+        let si:LVWord=LVWord(types.ptr[t].st)
+        let vbase:LVWord=LVWord(structs.ptr[si].variants)
+        let nv:LVWord=LVWord(structs.ptr[si].nvariants)
+        loop i in [0..nv) {
+            let vi=vbase + i
+            let fbase:LVWord=LVWord(variants.ptr[vi].fields)
+            let nf:LVWord=LVWord(variants.ptr[vi].nfields)
+            loop j in [0..nf) {ug_poison_type_ptrs(LVWord(fields.ptr[fbase + j].type) cand_p safe_p only_p seen_p ntypes)}
+        }
+        return
+    }
+    if tk =? 'tuple' or tk =? 'fn_' or tk =? 'cfn' {
+        let abase:LVWord=LVWord(types.ptr[t].args)
+        let na:LVWord=LVWord(types.ptr[t].nargs)
+        loop i in [0..na) {ug_poison_type_ptrs(LVWord(type_args.ptr[abase + i]) cand_p safe_p only_p seen_p ntypes)}
+        if tk =? 'fn_' or tk =? 'cfn' {ug_poison_type_ptrs(LVWord(types.ptr[t].elem) cand_p safe_p only_p seen_p ntypes)}
+    }
+}
+ug_verify_ext=():>void=>$unsafe {
+    let uglen:LVWord=uniq_globals.length
+    let ugp=uniq_globals.ptr
+    let ntypes:LVWord=types.length
+    let nlocals:LVWord=locals.length
+    # Keep only pointer candidates that still belong to a surviving unique global.
+    let ptr_cand:array<bool>=[]
+    ptr_cand.resize(ntypes)
+    let has_ptr=false
+    loop g in [0..uglen) {
+        if ugp[g] and ug_addr_used.ptr[g] {
+            let at=prune(LVWord(globals.ptr[g].type))
+            ptr_cand.ptr[at]=true
+            has_ptr=true
+        }
+    }
+    let has_param=false
+    loop g32 in ug_g_param_g {
+        let g:LVWord=LVWord(g32)
+        if g <? uglen and ugp[g] {has_param=true; break}
+    }
+    if not has_ptr and not has_param {return}
+    let ptr_safe:array<bool>=[]
+    let ptr_only:array<bool>=[]
+    ptr_safe.resize(ntypes)
+    ptr_only.resize(ntypes)
+    if has_ptr {
+        loop t in [0..ntypes) {
+            if ptr_cand.ptr[t] {
+                ptr_safe.ptr[t]=true
+                ptr_only.ptr[t]=true
+            }
+        }
+    }
+    let param_arr:array<bool>=[]
+    let param_poison:array<bool>=[]
+    let param_bad_caller:array<bool>=[]
+    let param_has_caller:array<bool>=[]
+    param_arr.resize(nlocals)
+    param_poison.resize(nlocals)
+    param_bad_caller.resize(nlocals)
+    param_has_caller.resize(nlocals)
+    let seen_ty:array<bool>=[]
+    if has_ptr {seen_ty.resize(ntypes)}
+    loop fi in [0..fns.length) {
+        let fp=fns.ptr + fi
+        if fp[0].state not=? 2 {continue}
+        let is_ext=fp[0].cabi or (fp[0].decl not=? 0 and has_flag(LVWord(fp[0].decl) NF_EXTERN))
+        if is_ext {
+            if has_ptr {
+                ug_poison_type_ptrs(LVWord(fp[0].ret) ptr_cand.ptr ptr_safe.ptr ptr_only.ptr seen_ty.ptr ntypes)
+                loop pt in fp[0].ptypes {ug_poison_type_ptrs(LVWord(pt) ptr_cand.ptr ptr_safe.ptr ptr_only.ptr seen_ty.ptr ntypes)}
+            }
+            loop l in fp[0].params {
+                if l >=? 0 and l <? nlocals {param_poison.ptr[l]=true; param_bad_caller.ptr[l]=true}
+            }
+            continue
+        }
+        loop l in fp[0].params {
+            if l <? 0 or l >=? nlocals {continue}
+            let fl:LVWord=LVWord(locals.ptr[l].flags)
+            if (fl & LF_MUTPARAM) =? 0 {continue}
+            let pt=prune(LVWord(locals.ptr[l].type))
+            if types.ptr[pt].kind not=? 'array' {continue}
+            param_arr.ptr[l]=true
+            if (fl & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ALIAS | LF_ELEMALIAS)) not=? 0 {
+                param_poison.ptr[l]=true
+            }
+            if fp[0].has_env {param_bad_caller.ptr[l]=true}
+        }
+    }
+    if has_ptr {
+        loop g in global_ids {
+            let d:LVWord=LVWord(globals.ptr[g].decl)
+            if d not=? 0 and has_flag(d NF_EXTERN) {
+                ug_poison_type_ptrs(LVWord(globals.ptr[g].type) ptr_cand.ptr ptr_safe.ptr ptr_only.ptr seen_ty.ptr ntypes)
+            }
+        }
+    }
+    # Edges for fixed-point propagation.
+    # pe_kind: 0 param->global, 1 param->param, 2 param->ptr, 3 ptr->param
+    let pe_kind:array<uint8>=[]
+    let pe_from:array<int32>=[]
+    let pe_to:array<int32>=[]
+    # ce_kind: 0 global->param, 1 param->param, 2 ptr->param
+    let ce_kind:array<uint8>=[]
+    let ce_q:array<int32>=[]
+    let ce_src:array<int32>=[]
+    # Provenance of &g for ptr_only[at]
+    let ps_at:array<int32>=[]
+    let ps_g:array<int32>=[]
+    let cand_p=ptr_cand.ptr
+    let safe_p=ptr_safe.ptr
+    let only_p=ptr_only.ptr
+    let parr_p=param_arr.ptr
+    let ppoi_p=param_poison.ptr
+    let pbad_p=param_bad_caller.ptr
+    let phas_p=param_has_caller.ptr
+    let np=nodes.ptr
+    let lp=lists.ptr
+    if ug_stack.length <? 256 {ug_stack.resize(256)}
+    let st=ug_stack.ptr
+    let scap=ug_stack.length
+    # Walk all init_fns and all live fns once.
+    let n_init:LVWord=init_fns.length
+    let n_fns:LVWord=fns.length
+    let total_roots:LVWord=n_init + n_fns
+    loop ri in [0..total_roots) {
+        let fi:LVWord=if ri <? n_init {LVWord(init_fns.ptr[ri])} else {ri - n_init}
+        if ri >=? n_init and fns.ptr[fi].state not=? 2 {continue}
+        let body:LVWord=LVWord(fns.ptr[fi].body)
+        if body =? 0 {continue}
+        let sp:LVWord=1
+        st[0]=int64((body << 2) | 1)
+        loop sp >? 0 {
+            sp -= 1
+            let item:LVWord=st[sp]
+            let n:LVWord=item >> 2
+            let tag0:LVWord=item & 3
+            let ctx:LVWord=tag0 - 1
+            let nd=np + n
+            let k=nd[0].kind
+            match k {
+                <'lambda'|'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'break_'|'continue_'|'dotname'> => {continue}
+                <'str_lit'> => {if nd[0].aux =? 0 {continue}}
+                <'ident'> => {
+                    if nd[0].aux =? int32<overflow='wrap'>(1) {
+                        let l:LVWord=LVWord(nd[0].sym)
+                        if l <? nlocals and parr_p[l] and ctx not=? 1 {ppoi_p[l]=true}
+                    }
+                    continue
+                }
+                <'fnref'> => {
+                    let sym:LVWord=LVWord(nd[0].sym)
+                    if sym >? 0 and sym <? n_fns {
+                        loop pl in fns.ptr[sym].params {
+                            if pl >=? 0 and pl <? nlocals {pbad_p[pl]=true}
+                        }
+                    }
+                }
+                <'conv'|'cast'> => {
+                    let a:LVWord=LVWord(nd[0].a)
+                    if has_ptr {
+                        let nt=prune(ntype(n))
+                        let at:LVWord=if a >? 0 {prune(ntype(a))} else {0}
+                        let et_out=ug_ptr_elem(nt cand_p ntypes)
+                        let et_in=ug_ptr_elem(at cand_p ntypes)
+                        if et_out not=? 0 and et_out not=? et_in and not ug_is_zero_int(a) {
+                            safe_p[et_out]=false; only_p[et_out]=false
+                        }
+                        if et_in not=? 0 and et_in not=? et_out {
+                            safe_p[et_in]=false; only_p[et_in]=false
+                        }
+                        if k =? 'cast' {
+                            let ntk=types.ptr[nt].kind
+                            let atk=if at >? 0 {types.ptr[at].kind} else {'void_'}
+                            let null_ptr_cast=ntk =? 'ptr' and ug_is_zero_int(a)
+                            if not null_ptr_cast and ((ntk not=? 'int_' and ntk not=? 'float_' and ntk not=? 'bool_' and ntk not=? 'void_' and ntk not=? 'enum_' and ntk not=? 'ptr') or (atk not=? 'int_' and atk not=? 'float_' and atk not=? 'bool_' and atk not=? 'void_' and atk not=? 'enum_' and atk not=? 'ptr')) {
+                                ug_poison_type_ptrs(nt cand_p safe_p only_p seen_ty.ptr ntypes)
+                                if at >? 0 {ug_poison_type_ptrs(at cand_p safe_p only_p seen_ty.ptr ntypes)}
+                            }
+                        }
+                    }
+                    if a not=? 0 {
+                        if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                        let ac:LVWord=if ctx =? -1 {0} else {1}
+                        st[sp]=int64((a << 2) | ac); sp += 1
+                    }
+                    continue
+                }
+                <'addr'> => {
+                    let a:LVWord=LVWord(nd[0].a)
+                    if a not=? 0 {
+                        if has_ptr {
+                            let at=prune(ntype(a))
+                            if at >? 0 and at <? ntypes and cand_p[at] {
+                                if np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(2) {
+                                    ps_at.push(int32<overflow='wrap'>(at))
+                                    ps_g.push(np[a].sym)
+                                    continue
+                                }
+                                if np[a].kind =? 'ident' and np[a].aux =? int32<overflow='wrap'>(1) {
+                                    let l:LVWord=LVWord(np[a].sym)
+                                    if l <? nlocals and parr_p[l] {
+                                        only_p[at]=false
+                                        pe_kind.push(3); pe_from.push(int32<overflow='wrap'>(at)); pe_to.push(int32<overflow='wrap'>(l))
+                                        continue
+                                    }
+                                }
+                                only_p[at]=false
+                            }
+                            let et_a=ug_ptr_elem(at cand_p ntypes)
+                            if et_a not=? 0 {safe_p[et_a]=false; only_p[et_a]=false}
+                        }
+                        if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                        st[sp]=int64(a << 2); sp += 1
+                    }
+                    continue
+                }
+                <'index'> => {
+                    if sp + 2 >? scap {scap=(sp + 2) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                    let a:LVWord=LVWord(nd[0].a)
+                    let b:LVWord=LVWord(nd[0].b)
+                    if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
+                    if a not=? 0 {
+                        if has_ptr {
+                            if (ctx =? 0 or ctx =? 1) and nd[0].aux =? 0 and b >? 0 and np[b].kind =? 'int_lit' and np[b].ival =? 0 and (np[a].kind =? 'conv' or np[a].kind =? 'cast') {
+                                let ca:LVWord=LVWord(np[a].a)
+                                if ca >? 0 {
+                                    let et_in=ug_ptr_elem(prune(ntype(ca)) cand_p ntypes)
+                                    if et_in not=? 0 {
+                                        let ct=prune(ntype(a))
+                                        if types.ptr[ct].kind =? 'ptr' {
+                                            let pt1=prune(LVWord(types.ptr[ct].elem))
+                                            if types.ptr[pt1].kind =? 'ptr' {
+                                                let k2=types.ptr[prune(LVWord(types.ptr[pt1].elem))].kind
+                                                if k2 =? 'int_' or k2 =? 'float_' or k2 =? 'bool_' or k2 =? 'void_' {
+                                                    st[sp]=int64((ca << 2) | 1); sp += 1
+                                                    continue
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let et=ug_ptr_elem(prune(ntype(a)) cand_p ntypes)
+                            if et not=? 0 {
+                                if nd[0].aux not=? 0 or ctx not=? 1 {
+                                    safe_p[et]=false; only_p[et]=false
+                                } else if not (b >? 0 and np[b].kind =? 'int_lit' and np[b].ival =? 0) {
+                                    only_p[et]=false
+                                }
+                                st[sp]=int64((a << 2) | 1); sp += 1
+                                continue
+                            }
+                        }
+                        let ac:LVWord=if nd[0].aux =? 1 {if ctx =? -1 {0} else {1}} else if ctx =? -1 and tkind(ntype(a)) not=? 'array' {0} else {2}
+                        st[sp]=int64((a << 2) | ac); sp += 1
+                    }
+                    continue
+                }
+                <'field'> => {
+                    let a:LVWord=LVWord(nd[0].a)
+                    if a not=? 0 {
+                        if has_ptr {
+                            let et=ug_ptr_elem(prune(ntype(a)) cand_p ntypes)
+                            if et not=? 0 {safe_p[et]=false; only_p[et]=false}
+                        }
+                        if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                        let ac:LVWord=if ctx =? -1 {0} else {1}
+                        st[sp]=int64((a << 2) | ac); sp += 1
+                    }
+                    continue
+                }
+                <'binary'> => {
+                    let a:LVWord=LVWord(nd[0].a)
+                    let b:LVWord=LVWord(nd[0].b)
+                    if has_ptr {
+                        let ea:LVWord=if a >? 0 {ug_ptr_elem(prune(ntype(a)) cand_p ntypes)} else {0}
+                        let eb:LVWord=if b >? 0 {ug_ptr_elem(prune(ntype(b)) cand_p ntypes)} else {0}
+                        if (ea not=? 0 or eb not=? 0) and tkind(ntype(n)) not=? 'bool_' {
+                            if ea not=? 0 {safe_p[ea]=false; only_p[ea]=false}
+                            if eb not=? 0 {safe_p[eb]=false; only_p[eb]=false}
+                        }
+                    }
+                    if sp + 2 >? scap {scap=(sp + 2) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                    if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
+                    if a not=? 0 {st[sp]=int64((a << 2) | 1); sp += 1}
+                    continue
+                }
+                <'assign'> => {
+                    if sp + 2 >? scap {scap=(sp + 2) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                    let a:LVWord=LVWord(nd[0].a)
+                    let b:LVWord=LVWord(nd[0].b)
+                    if b not=? 0 {st[sp]=int64((b << 2) | 1); sp += 1}
+                    if a not=? 0 {
+                        let fresh_ok=false
+                        let ta=prune(ntype(a))
+                        if types.ptr[ta].kind =? 'array' and ug_fresh(b ta) {
+                            if np[a].kind =? 'ident' and (np[a].aux =? int32<overflow='wrap'>(2) or np[a].aux =? int32<overflow='wrap'>(1)) {fresh_ok=true}
+                            else if has_ptr and np[a].kind =? 'index' and np[a].aux =? 0 and np[a].a >? 0 and ug_ptr_elem(prune(ntype(LVWord(np[a].a))) cand_p ntypes) not=? 0 {fresh_ok=true}
+                        }
+                        let ac:LVWord=if fresh_ok {2} else {3}
+                        st[sp]=int64((a << 2) | ac); sp += 1
+                    }
+                    continue
+                }
+                <'vardecl'> => {
+                    if (LVWord(nd[0].flags) & NF_ALIASDECL) not=? 0 {
+                        let b:LVWord=LVWord(nd[0].b)
+                        if b not=? 0 {
+                            if sp + 1 >? scap {scap=(sp + 1) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                            st[sp]=int64(b << 2); sp += 1
+                        }
+                        continue
+                    }
+                }
+                <'intrinsic'> => {
+                    let id=nd[0].aux as IN
+                    let nk:LVWord=LVWord(nd[0].nlist)
+                    if nk >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend or id =? IN.arrdata or id =? IN.setlen) {
+                        if sp + nk >? scap {scap=(sp + nk) * 2; ug_stack.resize(scap); st=ug_stack.ptr}
+                        let base:LVWord=LVWord(nd[0].list)
+                        let i:LVWord=nk - 1
+                        loop i >=? 1 {
+                            let arg:LVWord=LVWord(lp[base + i])
+                            if arg not=? 0 {st[sp]=int64((arg << 2) | 1); sp += 1}
+                            i -= 1
+                        }
+                        let arg0:LVWord=LVWord(lp[base])
+                        if arg0 not=? 0 {
+                            let c0:LVWord=if ctx =? -1 {0} else {2}
+                            st[sp]=int64((arg0 << 2) | c0); sp += 1
+                        }
+                        continue
+                    }
+                    if has_ptr and nk >? 0 {
+                        let base:LVWord=LVWord(nd[0].list)
+                        loop i in [0..nk) {
+                            let arg:LVWord=LVWord(lp[base + i])
+                            if arg >? 0 {
+                                let ea=ug_ptr_elem(prune(ntype(arg)) cand_p ntypes)
+                                if ea not=? 0 {safe_p[ea]=false; only_p[ea]=false}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let sub_tag:LVWord=if ctx =? -1 {0} else {1}
+            let nk:LVWord=LVWord(nd[0].nlist)
+            let nk2:LVWord=LVWord(node_nlist2(nd[0].op_ext))
+            if sp + nk * 2 + nk2 + 4 >? scap {
+                scap=(sp + nk * 2 + nk2 + 4) * 2
+                ug_stack.resize(scap)
+                st=ug_stack.ptr
+            }
+            if nk2 >? 0 {
+                let base2:LVWord=LVWord(node_list2(nd[0].op_ext))
+                let i:LVWord=nk2 - 1
+                loop i >=? 0 {
+                    let arg:LVWord=LVWord(lp[base2 + i])
+                    if arg not=? 0 {st[sp]=int64((arg << 2) | 1); sp += 1}
+                    i -= 1
+                }
+            }
+            if nk >? 0 {
+                let mm=if k =? 'call' or k =? 'pair' {checked_call_mutmask(n)} else {0}
+                let callee:LVWord=if k =? 'call' {ug_direct_callee(n)} else {0}
+                let base:LVWord=LVWord(nd[0].list)
+                let i:LVWord=nk - 1
+                loop i >=? 0 {
+                    let arg:LVWord=LVWord(lp[base + i])
+                    if arg not=? 0 {
+                        if has_ptr and k =? 'call' and nd[0].aux =? 4 {
+                            let ea=ug_ptr_elem(prune(ntype(arg)) cand_p ntypes)
+                            if ea not=? 0 {safe_p[ea]=false; only_p[ea]=false}
+                        }
+                        let is_mut=(mm & (LVWord(1) << i)) not=? 0
+                        if is_mut and k =? 'call' and callee >? 0 and i <? fns.ptr[callee].params.length {
+                            let q:LVWord=LVWord(fns.ptr[callee].params.ptr[i])
+                            if q >=? 0 and q <? nlocals and parr_p[q] {
+                                phas_p[q]=true
+                                if ctx not=? -1 {
+                                    if np[arg].kind =? 'ident' and np[arg].aux =? int32<overflow='wrap'>(2) {
+                                        let g:LVWord=LVWord(np[arg].sym)
+                                        pe_kind.push(0); pe_from.push(int32<overflow='wrap'>(q)); pe_to.push(int32<overflow='wrap'>(g))
+                                        ce_kind.push(0); ce_q.push(int32<overflow='wrap'>(q)); ce_src.push(int32<overflow='wrap'>(g))
+                                        i -= 1; continue
+                                    }
+                                    if np[arg].kind =? 'ident' and np[arg].aux =? int32<overflow='wrap'>(1) {
+                                        let l:LVWord=LVWord(np[arg].sym)
+                                        if l <? nlocals and parr_p[l] {
+                                            pe_kind.push(1); pe_from.push(int32<overflow='wrap'>(q)); pe_to.push(int32<overflow='wrap'>(l))
+                                            ce_kind.push(1); ce_q.push(int32<overflow='wrap'>(q)); ce_src.push(int32<overflow='wrap'>(l))
+                                            i -= 1; continue
+                                        }
+                                    }
+                                    if has_ptr and np[arg].kind =? 'index' and np[arg].aux =? 0 {
+                                        let pa:LVWord=LVWord(np[arg].a)
+                                        let pb:LVWord=LVWord(np[arg].b)
+                                        let et:LVWord=if pa >? 0 {ug_ptr_elem(prune(ntype(pa)) cand_p ntypes)} else {0}
+                                        if et not=? 0 {
+                                            pe_kind.push(2); pe_from.push(int32<overflow='wrap'>(q)); pe_to.push(int32<overflow='wrap'>(et))
+                                            if pb >? 0 and np[pb].kind =? 'int_lit' and np[pb].ival =? 0 {
+                                                ce_kind.push(2); ce_q.push(int32<overflow='wrap'>(q)); ce_src.push(int32<overflow='wrap'>(et))
+                                            } else {
+                                                only_p[et]=false
+                                                pbad_p[q]=true
+                                            }
+                                            if pb not=? 0 {st[sp]=int64((pb << 2) | 1); sp += 1}
+                                            st[sp]=int64((pa << 2) | 1); sp += 1
+                                            i -= 1; continue
+                                        }
+                                    }
+                                }
+                                pbad_p[q]=true
+                            }
+                        }
+                        let tag:LVWord=if ctx =? -1 or is_mut {0} else {1}
+                        st[sp]=int64((arg << 2) | tag); sp += 1
+                    }
+                    i -= 1
+                }
+            }
+            if k not=? 'for_' {
+                if k not=? 'partial' {
+                    let d:LVWord=LVWord(node_d(nd[0].op_ext))
+                    if d not=? 0 {st[sp]=int64((d << 2) | sub_tag); sp += 1}
+                }
+                let c:LVWord=LVWord(nd[0].c)
+                if c not=? 0 {st[sp]=int64((c << 2) | sub_tag); sp += 1}
+            }
+            let b:LVWord=LVWord(nd[0].b)
+            if b not=? 0 {st[sp]=int64((b << 2) | sub_tag); sp += 1}
+            let a:LVWord=LVWord(nd[0].a)
+            if a not=? 0 {st[sp]=int64((a << 2) | sub_tag); sp += 1}
+        }
+    }
+    # Fixed-point poison propagation.
+    let npe:LVWord=pe_kind.length
+    let changed=true
+    loop changed {
+        changed=false
+        if has_ptr {
+            loop g in [0..uglen) {
+                if ugp[g] and ug_addr_used.ptr[g] {
+                    let at=prune(LVWord(globals.ptr[g].type))
+                    if not safe_p[at] {ugp[g]=false; changed=true}
+                }
+            }
+        }
+        loop ei in [0..npe) {
+            let pk=pe_kind.ptr[ei]
+            let fr:LVWord=LVWord(pe_from.ptr[ei])
+            let to:LVWord=LVWord(pe_to.ptr[ei])
+            if pk =? 0 {
+                if ppoi_p[fr] and to <? uglen and ugp[to] {ugp[to]=false; changed=true}
+            } else if pk =? 1 {
+                if ppoi_p[fr] and not ppoi_p[to] {ppoi_p[to]=true; changed=true}
+            } else if pk =? 2 {
+                if ppoi_p[fr] and safe_p[to] {safe_p[to]=false; only_p[to]=false; changed=true}
+            } else {
+                if not safe_p[fr] and not ppoi_p[to] {ppoi_p[to]=true; changed=true}
+            }
+        }
+    }
+    # Compute ptr<array<T>> uniqueness (only when every &x of type array<T> is a unique global).
+    let any_ptr_uniq=false
+    if has_ptr {
+        loop i in [0..ps_at.length) {
+            let at:LVWord=LVWord(ps_at.ptr[i])
+            let g:LVWord=LVWord(ps_g.ptr[i])
+            if g >=? uglen or not ugp[g] {only_p[at]=false}
+        }
+        loop t in [0..ntypes) {
+            if cand_p[t] and safe_p[t] and only_p[t] {any_ptr_uniq=true}
+            else {only_p[t]=false}
+        }
+        if any_ptr_uniq {
+            ug_ptr_uniq=ptr_only
+        }
+    }
+    # Compute @param uniqueness (all callers pass unique globals, unique ptrs, or unique params).
+    let param_uniq:array<bool>=[]
+    param_uniq.resize(nlocals)
+    let pu_p=param_uniq.ptr
+    let any_pu=false
+    loop l in [0..nlocals) {
+        if parr_p[l] and not ppoi_p[l] and phas_p[l] and not pbad_p[l] {
+            pu_p[l]=true
+            any_pu=true
+        }
+    }
+    if any_pu {
+        let nce:LVWord=ce_kind.length
+        let uptr_p=if ug_ptr_uniq.length >? 0 {ug_ptr_uniq.ptr} else {only_p}
+        changed=true
+        loop changed {
+            changed=false
+            loop ei in [0..nce) {
+                let q:LVWord=LVWord(ce_q.ptr[ei])
+                if not pu_p[q] {continue}
+                let ck=ce_kind.ptr[ei]
+                let src:LVWord=LVWord(ce_src.ptr[ei])
+                let ok=if ck =? 0 {src <? uglen and ugp[src]} else if ck =? 1 {pu_p[src]} else {any_ptr_uniq and uptr_p[src]}
+                if not ok {pu_p[q]=false; changed=true}
+            }
+        }
+        let still_pu=false
+        loop l in [0..nlocals) {
+            if pu_p[l] {still_pu=true; break}
+        }
+        if still_pu {ug_param_uniq=param_uniq}
+    }
+}
 find_unique_globals=(closed:bool):>void=>$unsafe {
     uniq_globals.clear();
+    ug_ptr_uniq.clear();
+    ug_param_uniq.clear();
+    ug_forced_fresh.clear();
     # Future interactive code can introduce copies. Late runtime helpers may
     # reference prelude globals, so those are excluded from this closed world.
     if not closed {return}
     uniq_globals.resize(globals.length);
     ug_rem=0
+    let ext_on=opt_release
+    let any_const_init=false
     loop g in global_ids {
         if globals.ptr[g].state not=? 2 or globals.ptr[g].is_const or modules.ptr[LVWord(globals.ptr[g].mod)].is_prelude {continue}
         let t=prune(LVWord(globals.ptr[g].type))
         let d:LVWord=LVWord(globals.ptr[g].decl)
         if types.ptr[t].kind not=? 'array' or nkids(d) not=? 0 {continue}
-        if ug_fresh(LVWord(nodes.ptr[d].b) t) {
+        let iv:LVWord=LVWord(nodes.ptr[d].b)
+        if ug_fresh(iv t) {
             uniq_globals.ptr[g] = true;
             ug_rem += 1
+        } else if ext_on and iv >? 0 and nodes.ptr[iv].kind =? 'array' {
+            uniq_globals.ptr[g] = true;
+            ug_rem += 1
+            any_const_init = true
         }
     }
     if ug_rem <=? 0 {ug_rem=-1; return}
-    # Initializers commonly expose every candidate (for example by passing a
-    # global array to a function). Disprove those before walking other bodies.
+    ug_need_ext=false
+    ug_in_gen=false
+    if ext_on {
+        ug_addr_used.clear(); ug_addr_used.resize(globals.length)
+        ug_ptr_cand.clear(); ug_ptr_cand.resize(types.length)
+        ug_g_param_g.clear()
+        loop fi in init_fns {
+            if ug_rem <=? 0 {ug_rem=-1; return}
+            ug_scan_ext_p1(LVWord(fns.ptr[fi].body) 0);
+        }
+        if ug_rem <=? 0 {ug_rem=-1; return}
+        loop fi in [0..fns.length) {
+            if ug_rem <=? 0 {ug_rem=-1; return}
+            let fp=fns.ptr + fi
+            if fp[0].state =? 2 and not fp[0].no_user_globals {
+                ug_in_gen=fp[0].ret >? 0 and types.ptr[prune(LVWord(fp[0].ret))].kind =? 'generator'
+                ug_scan_ext_p1(LVWord(fp[0].body) 0);
+            }
+        }
+        ug_in_gen=false
+        if ug_rem >? 0 and ug_need_ext {ug_verify_ext()}
+        if any_const_init {
+            let need_forced=false
+            loop g in global_ids {
+                if g <? uniq_globals.length and uniq_globals.ptr[g] {
+                    let d:LVWord=LVWord(globals.ptr[g].decl)
+                    let iv:LVWord=LVWord(nodes.ptr[d].b)
+                    if iv >? 0 and nodes.ptr[iv].kind =? 'array' and not ug_fresh(iv prune(LVWord(globals.ptr[g].type))) {
+                        if not need_forced {
+                            ug_forced_fresh.resize(nodes.length)
+                            need_forced=true
+                        }
+                        ug_forced_fresh.ptr[iv]=true
+                    }
+                }
+            }
+        }
+        ug_addr_used.clear()
+        ug_ptr_cand.clear()
+        ug_g_param_g.clear()
+        ug_rem=-1
+        return
+    }
     loop fi in init_fns {
         if ug_rem <=? 0 {ug_rem=-1; return}
         ug_scan(LVWord(fns.ptr[fi].body) 0);
     }
     if ug_rem <=? 0 {ug_rem=-1; return}
-    loop f in fns {
+    loop fi in [0..fns.length) {
         if ug_rem <=? 0 {ug_rem=-1; return}
-        if f.state =? 2 and not f.no_user_globals {ug_scan(LVWord(f.body) 0);}
+        let fp=fns.ptr + fi
+        if fp[0].state =? 2 and not fp[0].no_user_globals {ug_scan(LVWord(fp[0].body) 0);}
     }
     ug_rem=-1
 }
 is_uniq_array=(e:LVWord):>bool=>$unsafe {
-    if nodes.ptr[e].kind not=? 'ident' {return false}
-    let r:LVWord=LVWord(nodes.ptr[e].sym)
-    if nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {return uniq_locals.contains(r)}
-    return nodes.ptr[e].aux =? int32<overflow='wrap'>(2) and r <? uniq_globals.length and uniq_globals.ptr[r]
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' {
+        let r:LVWord=LVWord(nodes.ptr[e].sym)
+        if nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
+            return uniq_locals.contains(r) or (r <? ug_param_uniq.length and ug_param_uniq.ptr[r])
+        }
+        return nodes.ptr[e].aux =? int32<overflow='wrap'>(2) and r <? uniq_globals.length and uniq_globals.ptr[r]
+    }
+    if k =? 'index' and ug_ptr_uniq.length >? 0 and nodes.ptr[e].aux =? 0 {
+        let a:LVWord=LVWord(nodes.ptr[e].a)
+        let bt=prune(ntype(a))
+        if types.ptr[bt].kind =? 'ptr' {
+            let et=prune(LVWord(types.ptr[bt].elem))
+            if et <? ug_ptr_uniq.length and ug_ptr_uniq.ptr[et] {
+                let b:LVWord=LVWord(nodes.ptr[e].b)
+                return b >? 0 and nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival =? 0
+            }
+        }
+    }
+    false
 }
 simple_cond=(e:LVWord):>bool=>$unsafe {
     let k=nodes.ptr[e].kind

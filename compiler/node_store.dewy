@@ -195,18 +195,8 @@ call_waits_bind=(f:<(node:int64):>int64>):>int64=>{
     call_waits_hook=@f
     0
 }
-node_mk_grow_impl=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
-    let oc=NodeWord(store.length)
-    let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
-    store.reserve(int64(nc))
-    __set_len(store int64(oc + 1))
-    let dst=store.ptr + oc
-    mem_set(dst as ptr<uint8> 0 size_of<Node>)
-    dst[0].kind=kind
-    dst[0].pos=pos
-    int64(oc)
-}
-let node_mk_grow_hook:<(@store:array<Node> kind:NK pos:int64):>int64>=@node_mk_grow_impl
+node_noinline_noop=():>void=>{}
+let node_noinline_hook:<():>void>=@node_noinline_noop
 node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     # Indirect dispatch keeps this cold growth path out-of-line so node_mk/mk stay tiny.
     let oc=NodeWord(store.length)
@@ -217,7 +207,7 @@ node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     mem_set(dst as ptr<uint8> 0 size_of<Node>)
     dst[0].kind=kind
     dst[0].pos=pos
-    if oc <? 0 {return node_mk_grow_hook(@store kind pos)}
+    if oc <? 0 {node_noinline_hook()}
     int64(oc)
 }
 node_mk=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
@@ -235,19 +225,12 @@ node_mk=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     node_mk_slow(@store kind pos)
 }
 
-node_lists_grow_impl=(@lists:array<int32> need:NodeWord):>void=>$unsafe {
-    let cur=NodeWord(cap(lists))
-    let nc:NodeWord=if cur <? 256 {256} else {cur * 2}
-    if nc <? need {nc=need}
-    lists.reserve(int64(nc))
-}
-let node_lists_grow_hook:<(@lists:array<int32> need:NodeWord):>void>=@node_lists_grow_impl
 node_lists_grow=(@lists:array<int32> need:NodeWord):>void=>$unsafe {
     let cur=NodeWord(cap(lists))
     let nc:NodeWord=if cur <? 256 {256} else {cur * 2}
     if nc <? need {nc=need}
     lists.reserve(int64(nc))
-    if need <? 0 {node_lists_grow_hook(@lists need)}
+    if need <? 0 {node_noinline_hook()}
 }
 
 # xs as a new run of lists; its start
@@ -414,6 +397,20 @@ node_clone_grow=(@store:array<Node>):>void=>$unsafe {
     let oc=NodeWord(store.length)
     let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
     store.reserve(int64(nc))
+    if oc <? 0 {node_noinline_hook()}
+}
+node_clone_push1_slow=(@lists:array<int32> c0:int32):>NodeWord=>$unsafe {
+    let start=NodeWord(lists.length)
+    lists.push(c0)
+    if start <? 0 {node_noinline_hook()}
+    start
+}
+node_clone_push2_slow=(@lists:array<int32> c0:int32 c1:int32):>NodeWord=>$unsafe {
+    let start=NodeWord(lists.length)
+    lists.push(c0)
+    lists.push(c1)
+    if start <? 0 {node_noinline_hook()}
+    start
 }
 node_clone_list_many=(@store:array<Node> @lists:array<int32> c:NodeWord l1:NodeWord nl1:NodeWord):>void=>$unsafe {
     let base=NodeWord(node_clone_buf.length)
@@ -489,7 +486,7 @@ node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
             if lh[0] =? 1 and start <? NodeWord(lh[2]) {
                 lh[1]=int64(start + 1)
                 lp[start]=c0
-            } else {lists.push(c0)}
+            } else {start=node_clone_push1_slow(@lists c0)}
             let dstc=store.ptr + c
             dstc[0].list=int32<overflow='wrap'>(start)
             dstc[0].nlist=int32(1)
@@ -505,7 +502,7 @@ node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
                 lh[1]=int64(start + 2)
                 lp[start]=c0
                 lp[start + 1]=c1
-            } else {lists.push(c0); lists.push(c1)}
+            } else {start=node_clone_push2_slow(@lists c0 c1)}
             let dstc=store.ptr + c
             dstc[0].list=int32<overflow='wrap'>(start)
             dstc[0].nlist=int32(2)
