@@ -1887,7 +1887,9 @@ A stored time can name its own positive, exact tick. For example,
 `Instant`. `Duration<tick=1ns/3>` stores differences on that grid. Equivalent
 ticks name the same type. Both use 128 bits by default, and adding `width=64`
 selects an eight-byte count. Comparisons across grids are exact, including at
-the limits of either width.
+the limits of either width. Such an instant prints exactly: a decimal tick extends RFC 3339's
+digits (`2026-10-24T12:00:00.00000000025Z`), and any other tick prints the whole nanoseconds and the
+exact rest (`2026-10-24T12:00:00Z + 1/3ns`), as does a label before 1972, when UTC ran at another rate.
 
 ```dewy
 const t = instant"2026-10-24T12:00:00Z"
