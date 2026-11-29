@@ -1,0 +1,27 @@
+# A record's field contract across a loop whose body adds a handle, reads the
+# container, then removes the added (fresh) one: the loop's havoc of the body
+# does not check the call, the body's own pass does.
+Thing:type=[age:int64]
+Entity:type=[h:Handle]
+Field:type=[things:Pool<Thing>=Pool<Thing>[]]
+contains=(f:Field e:Entity):>bool => e.h in? f.things
+put=(@f:Field):>Entity<(in? f)> => Entity[f.things.add(Thing[0])]
+despawn=(@f:Field e:Entity):>void=>{f.things.remove(e.h);}
+age=(f:Field e:Entity<(in? f)>):>int64=>f.things[e.h].age
+Game:type=[field:Field ship:Entity<(in? field)>]
+churn=(@g:Game):>int64=>{
+    let total:int64=0
+    loop i in [0..3) {
+        let e=g.field.put()
+        total=g.field.age(e)
+        g.field.despawn(e)
+    }
+    total
+}
+main=():>void=>{
+    let f=Field[]
+    let s=f.put()
+    let g=Game[f s]
+    printl(g.churn())
+    printl(g.field.things.items.length)
+}
