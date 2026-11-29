@@ -1,0 +1,36 @@
+# A slot map of the program's own, its slots records: `contains` reads a slot's
+# fields, so a requirement gives the callee the slot's bounds, a guard gives
+# the caller the membership, and a result is checked by the same body.
+Node:type=[slot:int64 gen:int]
+Slot:type=[x:int64=0 gen:int=0 live:bool=false]
+Graph:type=[slots:array<Slot>=[] free:array<int64>=[]]
+contains=(g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+add=(@g:Graph x:int64):>Node<(in? g)> => {
+    let slot=g.slots.length
+    if not g.free.is_empty {slot=g.free.pop()}
+    if slot <? 0 or slot >=? g.slots.length {
+        slot=g.slots.length
+        g.slots.push(Slot[x])
+    }
+    g.slots[slot].x=x
+    g.slots[slot].gen += 1
+    g.slots[slot].live=true
+    Node[slot g.slots[slot].gen]
+}
+get=(g:Graph n:Node<(in? g)>):>int64 => g.slots[n.slot].x
+drop=(@g:Graph n:Node<(in? g)>):>void => {
+    g.slots[n.slot].live=false
+    g.free.push(n.slot)
+}
+main=():>void=>{
+    let g=Graph[]
+    let a=g.add(5)
+    printl(g.get(a))
+    let b=g.add(7)
+    printl(g.get(b))
+    g.drop(b)
+    let c=g.add(9)
+    printl(b in? g)
+    if a in? g printl(g.get(a))
+    printl("{c.slot} {c.gen}")
+}
