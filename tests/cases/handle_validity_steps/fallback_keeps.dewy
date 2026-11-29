@@ -1,0 +1,25 @@
+# A callee choosing a value with a fallback, `fs.disk.get(path) ?? []`, writes
+# nothing by it: its summary keeps the other members and refutes the removed one.
+Item:type=[lines:array<string>]
+Ref:type=[h:Handle]
+Files:type=[open:Pool<Item>=Pool<Item>[] disk:dict<string array<string>>=[]]
+contains=(fs:Files f:Ref):>bool => f.h in? fs.open
+open=(@fs:Files path:string):>Ref<(in? fs)> => {
+    let lines=fs.disk.get(path) ?? []
+    Ref[fs.open.add(Item[lines])]
+}
+close=(@fs:Files f:Ref<(in? fs)>):>void => {fs.open.remove(f.h);}
+reopen=(@fs:Files f:Ref<(in? fs)> path:string):>Ref<(in? fs)> => {
+    fs.close(f)
+    fs.open(path)
+}
+size=(fs:Files f:Ref<(in? fs)>):>int64 => fs.open[f.h].lines.length
+main=():>void=>{
+    let fs=Files[]
+    fs.disk["a"]=["x" "y"]
+    let a=fs.open("a")
+    let b=fs.open("b")
+    let c=fs.reopen(b "a")
+    printl(fs.size(a) + fs.size(c))
+    printl(b in? fs)
+}
