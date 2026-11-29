@@ -29,17 +29,15 @@ Wire:type = [source:Node target:Node serial:int]
 
 contains = (g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
 
-# A node in a free slot (the last one freed), or a new slot.
+# A node in a free slot (the last one freed), or a new slot. A slot off the free
+# list is taken only while it is free, so the new node is no other node's.
 add_node = (@g:Graph d:NodeData):>Node<(in? g)> => {
-    let slot = g.slots.length
-    if not g.free.is_empty { slot = g.free.pop() }
-    if slot <? 0 or slot >=? g.slots.length {
+    let slot = if g.free.is_empty g.slots.length else g.free.pop()
+    if slot <? 0 or slot >=? g.slots.length or g.slots[slot].live {
         slot = g.slots.length
         g.slots.push(Slot[d])
     }
-    g.slots[slot].data = d
-    g.slots[slot].gen += 1
-    g.slots[slot].live = true
+    g.slots[slot] = Slot[d g.slots[slot].gen + 1 true]
     Node[slot g.slots[slot].gen]
 }
 
