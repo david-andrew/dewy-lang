@@ -1,0 +1,196 @@
+# A node editor's history, replayed. Stdin holds the commands a user gave a
+# visual dataflow editor, one per line:
+#
+#   add NAME KIND [VALUE]      a node: `const` (with its number), `add`, `mul`,
+#                              `neg` or `out`
+#   connect FROM TO            wire FROM's output into TO's next input
+#   remove NAME                take a node out, with its wires
+#   rename OLD NEW             the same node under a new name
+#   disconnect FROM TO         take the wire out
+#   eval                       evaluate every `out` node
+#
+# The editor keeps its nodes in a slot map of its own (a generation per slot,
+# so a removed node's handle never names the node put in its place) and its
+# wires in a Pool. Names are looked up in a dictionary of handles, which may be
+# stale. A wire that would close a cycle, a node a command names that is gone,
+# and a node with too many inputs are refused, each with its line.
+#
+# Usage: node_editor < commands
+
+Kind:type = 'const' | 'add' | 'mul' | 'neg' | 'out'
+
+Node:type = [slot:int64 gen:int]
+NodeData:type = [name:string kind:Kind value:int = 0]
+
+# The slot map: each slot's node, whether it is live, and how many times it was given out.
+Slot:type = [data:NodeData gen:int = 0 live:bool = false]
+Graph:type = [slots:array<Slot> = [] free:array<int64> = [] wires:Pool<Wire> = Pool<Wire>[]]
+Wire:type = [source:Node target:Node serial:int]
+
+contains = (g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+
+# A node in a free slot (the last one freed), or a new slot.
+add_node = (@g:Graph d:NodeData):>Node<(in? g)> => {
+    let slot = g.slots.length
+    if not g.free.is_empty { slot = g.free.pop() }
+    if slot <? 0 or slot >=? g.slots.length {
+        slot = g.slots.length
+        g.slots.push(Slot[d])
+    }
+    g.slots[slot].data = d
+    g.slots[slot].gen += 1
+    g.slots[slot].live = true
+    Node[slot g.slots[slot].gen]
+}
+
+node = (g:Graph n:Node<(in? g)>):>NodeData => g.slots[n.slot].data
+
+remove_node = (@g:Graph n:Node<(in? g)>):>void => {
+    g.slots[n.slot].live = false
+    g.free.push(n.slot)
+    g.wires.retain((w:Wire):>bool => w.source not=? n and w.target not=? n)
+}
+
+# The wires into a node, in the order they were made.
+inputs = (g:Graph n:Node):>array<Node> => {
+    let found:array<[int Node]> = []
+    loop w in g.wires.items {
+        if w.target =? n found.push([w.serial w.source])
+    }
+    [loop [_ source] in found.sorted(key=(p) => p[0]) source]
+}
+
+# Whether `goal` is reached from `start` along wires (a wire back would close a cycle).
+reaches = (g:Graph start:Node goal:Node):>bool => {
+    let seen:array<Node> = []
+    let todo = [start]
+    loop not todo.is_empty {
+        let at = todo.pop()
+        if at =? goal return true
+        if at in? seen continue
+        seen.push(at)
+        loop w in g.wires.items {
+            if w.source =? at todo.push(w.target)
+        }
+    }
+    false
+}
+
+arity = (k:Kind):>int64 => match k {
+    <'const'> => 0
+    <'neg'> => 1
+    <'out'> => 1
+    _ => 2
+}
+
+# A node's value: its inputs' values combined (a missing input counts as 0).
+value = (g:Graph n:Node<(in? g)> depth:int64):>int => {
+    let d = g.node(n)
+    if d.kind =? 'const' return d.value
+    if depth >? 64 return 0
+    let xs:array<int> = []
+    loop i in g.inputs(n) {
+        if i in? g xs.push(value(g i depth + 1))
+    }
+    let a = xs.get(0) ?? 0
+    let b = xs.get(1) ?? 0
+    match d.kind {
+        <'add'> => a + b
+        <'mul'> => a * b
+        <'neg'> => -a
+        _ => a
+    }
+}
+
+Editor:type = [graph:Graph = Graph[] names:dict<string Node> = [] refused:int = 0 wired:int = 0]
+
+# The node a name stands for now, or none (never named, or its node is gone).
+lookup = (e:Editor name:string):>Node<(in? e.graph)> | none => {
+    let n = e.names.get(name) ?? return none
+    if n not in? e.graph return none
+    n
+}
+
+refuse = (@e:Editor line:int why:string):>void => {
+    printl"line {line}: {why}"
+    e.refused += 1
+}
+
+run = (@e:Editor line:int words:array<string>):>void => {
+    let cmd = words.get(0) ?? return
+    if cmd =? "add" and (words.length =? 3 or words.length =? 4) {
+        let kind:Kind = match words[1] {
+            <"const"> => 'const'
+            <"add"> => 'add'
+            <"mul"> => 'mul'
+            <"neg"> => 'neg'
+            <"out"> => 'out'
+            _ => {
+                e.refuse(line "no node kind `{words[1]}`")
+                return
+            }
+        }
+        let name = words[2]
+        if lookup(e name) isnt? none { e.refuse(line "{name} is already a node"); return }
+        let v = if words.length =? 4 to_int(words[3]) ?? { e.refuse(line "`{words[3]}` is not a number"); return } else 0
+        let n = e.graph.add_node(NodeData[name kind v])
+        e.names[name] = n
+        return
+    }
+    if cmd =? "connect" and words.length =? 3 {
+        let a = lookup(e words[1]) ?? { e.refuse(line "no node {words[1]}"); return }
+        let b = lookup(e words[2]) ?? { e.refuse(line "no node {words[2]}"); return }
+        if a =? b or reaches(e.graph b a) { e.refuse(line "wiring {words[1]} into {words[2]} would close a cycle"); return }
+        if e.graph.node(a).kind =? 'out' { e.refuse(line "{words[1]} is an output: nothing reads it"); return }
+        if e.graph.inputs(b).length >=? arity(e.graph.node(b).kind) { e.refuse(line "{words[2]} takes no more inputs"); return }
+        e.wired += 1
+        e.graph.wires.add(Wire[a b e.wired]);
+        return
+    }
+    if cmd =? "disconnect" and words.length =? 3 {
+        let a = lookup(e words[1]) ?? { e.refuse(line "no node {words[1]}"); return }
+        let b = lookup(e words[2]) ?? { e.refuse(line "no node {words[2]}"); return }
+        let before = e.graph.wires.items.length
+        e.graph.wires.retain((w:Wire):>bool => not (w.source =? a and w.target =? b))
+        if e.graph.wires.items.length =? before e.refuse(line "{words[1]} is not wired into {words[2]}")
+        return
+    }
+    if cmd =? "remove" and words.length =? 2 {
+        let n = lookup(e words[1]) ?? { e.refuse(line "no node {words[1]}"); return }
+        e.graph.remove_node(n)
+        e.names.pop(words[1] default=n);
+        return
+    }
+    if cmd =? "rename" and words.length =? 3 {
+        let n = lookup(e words[1]) ?? { e.refuse(line "no node {words[1]}"); return }
+        if lookup(e words[2]) isnt? none { e.refuse(line "{words[2]} is already a node"); return }
+        e.graph.slots[n.slot].data.name = words[2]
+        e.names.pop(words[1] default=n);
+        e.names[words[2]] = n
+        return
+    }
+    if cmd =? "eval" and words.length =? 1 {
+        loop name in e.names.keys.sorted() {
+            let n = lookup(e name) ?? continue
+            if e.graph.node(n).kind =? 'out' printl"line {line}: {name} = {value(e.graph n 0)}"
+        }
+        return
+    }
+    e.refuse(line "cannot read `{words.join(" ")}`")
+}
+
+main = () => {
+    let e = Editor[]
+    loop n in 1.. and raw in (read_stdin or_throw).lines {
+        let words = raw.trim.split
+        if words.is_empty or words[0].startswith("#") continue
+        run(@e n words)
+    }
+    printl"{e.names.length} nodes, {e.graph.wires.items.length} wires, {e.refused} commands refused"
+    loop name in e.names.keys.sorted() {
+        let n = lookup(e name) ?? continue
+        let d = e.graph.node(n)
+        let ins = [loop i in e.graph.inputs(n) if i in? e.graph e.graph.node(i).name]
+        printl"  {name} ({d.kind}{if d.kind =? 'const' " {d.value}" else ""}) <- [{ins.join(" ")}] at slot {n.slot} generation {n.gen}"
+    }
+}
