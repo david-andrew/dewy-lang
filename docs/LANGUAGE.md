@@ -942,7 +942,12 @@ only adds, changes items, writes other fields, or passes a callback that writes
 nothing, `w.events.retain((c) => c.a.h not=? b.h)`); a removal keeps every member
 provably different from the removed one (each `add` result is fresh, also through a
 helper that returns one, and a handle tested to differ, `if e not=? level.player`), and
-anything else forgets. A library function taking only
+anything else forgets. A container of the program's own gets the same from its functions'
+bodies: an `add` that writes the slot table `contains` reads keeps every member when it
+reuses a slot only after testing it free (`not g.slots[slot].live`) and writes it in that
+branch, and gives a fresh member; a `drop(n)` keeps every member in another slot. A write
+in the program's own code to a field `contains` reads (`g.slots[n.slot].live = false`)
+forgets the container's memberships. A library function taking only
 plain values (`polygon(points color)`, `w.bodies_at(p)`, `printl`) cannot reach the
 program's places, so it keeps memberships on a global world, and so does a function of the
 program's given only values whose body writes none of the program's places
