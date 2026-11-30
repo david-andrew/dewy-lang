@@ -14,7 +14,7 @@ from p"types.jo" import (T_FLOAT T_INT T_MATH_INT is_int prune telem tsize types
 from p"type_ops.dewy" import (mk_array)
 from p"checker_tokens.dewy" import (Tok)
 from p"checked_eval.dewy" import (cx_token_values)
-from p"lower_storage.dewy" import (V blk borrow br_to brif_to drop_at els endc freeze_scalar iff lop new_temp norm read_place release retain scope_add_local scope_push stmt_begin stmt_end vc vt_of write_place)
+from p"lower_storage.dewy" import (V blk borrow br_to brif_to drop_at els endc enter_cond freeze_scalar iff leave_cond lop new_temp norm read_place release retain scope_add_local scope_push stmt_begin stmt_end vc vt_of write_place)
 from p"ir.jo" import (VF VI VS dbg_on ir ir_cold)
 from p"ir_builders.dewy" import (e_addi e_bin e_call e_iconst e_load e_mov e_ret e_slot e_store e_un e_zero emit is_kv kv_of vreg)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr lf_of_inst rt str_data)
@@ -432,12 +432,15 @@ math_static_value=(n:MathWord):>array<int64>=>$unsafe {
     }
     let out:array<int64>=[]
     loop i in [0..count) {out.push(vreg(VI));}
+    # Each arm runs conditionally: a temporary it holds is zeroed at its statement's start.
     iff(gen_expr(MathWord(nodes.ptr[n].a)).v);
+    enter_cond();
     let yes=exact_extend(math_static_value(MathWord(nodes.ptr[n].b)) count)
     loop i in [0..count) {e_mov(out.ptr[i] yes[i]);}
     els();
     let no=exact_extend(math_static_value(MathWord(nodes.ptr[n].c)) count)
     loop i in [0..count) {e_mov(out.ptr[i] no[i]);}
+    leave_cond();
     endc();
     return out
 }
@@ -707,9 +710,11 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
     if k =? 'if_' {
         let result=vreg(VI)
         iff(gen_expr(MathWord(nodes.ptr[e].a)).v);
+        enter_cond();
         e_mov(result math_word_expr(MathWord(nodes.ptr[e].b)));
         els();
         e_mov(result math_word_expr(MathWord(nodes.ptr[e].c)));
+        leave_cond();
         endc();
         return result
     }
