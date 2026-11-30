@@ -34,6 +34,7 @@ from p"facts_values.dewy" import (fact_domain)
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_progress.dewy" import (fact_progress_strip)
 from p"refinement_types.dewy" import (FACT_MIN)
+from p"directives.jo" import (dir_name_assumed_bounds dir_scopes dir_value)
 from p"util.jo" import (files name_of pos_file)
 from p"lower_group.dewy" import (gen_borrowed gen_expr gen_for gen_loop_body gen_owned gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (helper_params)
@@ -1251,12 +1252,14 @@ math_word_local_decl=(s:MathWord):>bool=>$unsafe {
         if limit <? 0 {limit=math_length_counter_limit(s writes)}
         if limit <? 0 {limit=math_recurrence_limit(s writes)}
         if limit <? 0 and not math_decrement_counter(s writes) {
+            let ok=true
             loop pair in writes {
                 let w=pair[0]
-                if node_op(nodes.ptr[w].op_ext) not=? int32<overflow='wrap'>(47) or nodes.ptr[w].aux not=? 0 {return false}
+                if node_op(nodes.ptr[w].op_ext) not=? int32<overflow='wrap'>(47) or nodes.ptr[w].aux not=? 0 {ok=false; break}
                 let rhs=MathWord(nodes.ptr[w].b)
-                if not math_guarded_word(rhs l) and not math_masked_word(rhs math_write_loop.get(w) ?? 0) {return false}
+                if not math_guarded_word(rhs l) and not math_masked_word(rhs math_write_loop.get(w) ?? 0) {ok=false; break}
             }
+            if not ok and not math_progress_counter(s writes) {return false}
         }
     }
     let word=vreg(VI)
@@ -1264,6 +1267,57 @@ math_word_local_decl=(s:MathWord):>bool=>$unsafe {
     math_word_regs[l] = word;
     if limit >=? 0 {math_word_limits[l] = limit;}
     loop pair in writes {math_word_updates[MathWord(nodes.ptr[pair[0]].b)] = true;}
+    return true
+}
+const MATH_PROGRESS_INIT_LIMIT:int64=72057594037927936
+const MATH_PROGRESS_STEP_LIMIT:int64=1048576
+math_progress_bounded=(e:MathWord max_abs:int64):>bool=>$unsafe {
+    let b=exact_count_bound(e)
+    if not b.wide and b.lo >=? -max_abs and b.hi <=? max_abs {return true}
+    let pb=positive_bound(e true)
+    return pb >=? 0 and pb <=? max_abs
+}
+math_progress_write_ok=(rhs0:MathWord l:MathWord depth:MathWord=0):>bool=>$unsafe {
+    if rhs0 =? 0 or depth >? 16 {return false}
+    let rhs=rhs0
+    loop nodes.ptr[rhs].kind =? 'conv' and (nodes.ptr[rhs].aux =? int32<overflow='wrap'>(0) or nodes.ptr[rhs].aux =? int32<overflow='wrap'>(1) or nodes.ptr[rhs].aux =? int32<overflow='wrap'>(21)) {rhs=MathWord(nodes.ptr[rhs].a)}
+    let k=nodes.ptr[rhs].kind
+    if k =? 'block' and nodes.ptr[rhs].aux not=? 0 {
+        if nkids(rhs) not=? 1 {return false}
+        return math_progress_write_ok(block_value(rhs) l depth + 1)
+    }
+    if k =? 'if_' and nodes.ptr[rhs].b >? 0 and nodes.ptr[rhs].c >? 0 {
+        return math_progress_write_ok(MathWord(nodes.ptr[rhs].b) l depth + 1) and math_progress_write_ok(MathWord(nodes.ptr[rhs].c) l depth + 1)
+    }
+    if math_local_is(rhs l) {return true}
+    if k =? 'binary' and nodes.ptr[rhs].aux =? 0 {
+        let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[rhs].op_ext))]
+        if op =? 'plus' or op =? 'minus' {
+            let a=MathWord(nodes.ptr[rhs].a)
+            let b=MathWord(nodes.ptr[rhs].b)
+            let step:MathWord=0
+            if math_local_is(fact_progress_strip(a) l) {step=b}
+            else if op =? 'plus' and math_local_is(fact_progress_strip(b) l) {step=a}
+            if step not=? 0 {
+                return math_proven_word(step) and math_progress_bounded(step MATH_PROGRESS_STEP_LIMIT)
+            }
+        }
+    }
+    return math_proven_word(rhs) and math_progress_bounded(rhs MATH_PROGRESS_INIT_LIMIT)
+}
+math_progress_counter=(s:MathWord writes:array<[int64 int64]>):>bool=>$unsafe {
+    let l:MathWord=MathWord(nodes.ptr[s].sym)
+    if MathWord(locals.ptr[l].flags) & LF_CAPTURED not=? 0 {return false}
+    if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[s].pos) =? 1 {return false}
+    let init:MathWord=MathWord(nodes.ptr[s].b)
+    if not math_progress_bounded(init MATH_PROGRESS_INIT_LIMIT) {return false}
+    loop pair in writes {
+        if pair[1] =? -2 {return false}
+        let w=pair[0]
+        if node_op(nodes.ptr[w].op_ext) not=? int32<overflow='wrap'>(47) or nodes.ptr[w].aux not=? 0 {return false}
+        if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[w].pos) =? 1 {return false}
+        if not math_progress_write_ok(MathWord(nodes.ptr[w].b) l) {return false}
+    }
     return true
 }
 math_decrement_counter=(s:MathWord writes:array<[int64 int64]>):>bool=>$unsafe {
@@ -1282,10 +1336,21 @@ math_decrement_guard=(cond:MathWord l:MathWord depth:MathWord=0):>bool=>$unsafe 
         return math_decrement_guard(MathWord(nodes.ptr[cond].a) l depth + 1) or math_decrement_guard(MathWord(nodes.ptr[cond].b) l depth + 1)
     }
     if nodes.ptr[cond].kind not=? 'binary' or nodes.ptr[cond].aux not=? 0 {return false}
+    let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[cond].op_ext))]
     let a=word_integer_value(MathWord(nodes.ptr[cond].a))
     let b=word_integer_value(MathWord(nodes.ptr[cond].b))
-    if node_op(nodes.ptr[cond].op_ext) =? int32<overflow='wrap'>(73) {return math_local_is(a l) and math_proven_word(b)}
-    if node_op(nodes.ptr[cond].op_ext) =? int32<overflow='wrap'>(71) {return math_local_is(b l) and math_proven_word(a)}
+    if op =? 'gt' {return math_local_is(a l) and math_proven_word(b)}
+    if op =? 'lt' {return math_local_is(b l) and math_proven_word(a)}
+    if op =? 'ge' and math_local_is(a l) {
+        if positive_bound(b true) >=? 0 {return true}
+        let bb=exact_count_bound(b)
+        return not bb.wide and bb.lo >? FACT_MIN
+    }
+    if op =? 'le' and math_local_is(b l) {
+        if positive_bound(a true) >=? 0 {return true}
+        let ab=exact_count_bound(a)
+        return not ab.wide and ab.lo >? FACT_MIN
+    }
     return false
 }
 math_float_binary=(e:MathWord to:MathWord):>int64=>$unsafe {
