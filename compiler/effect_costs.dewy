@@ -189,11 +189,14 @@ effect_failure=(f:EffectCostsWord n:EffectCostsWord):>void=>$unsafe {
 effect_map_write=(f:EffectCostsWord):>bool=>$unsafe {
     let d:EffectCostsWord=EffectCostsWord(fns.ptr[f].decl)
     if d =? 0 or fns.ptr[f].params.length <? 2 or EffectCostsWord(locals.ptr[fns.ptr[f].params.ptr[0]].flags) & LF_MUTPARAM =? 0 {return false}
-    # (a dictionary's own entry writes, `d[k] = v`, `d[k] += 1`: hashing word or text keys runs no hook)
+    # (a dictionary's own entry writes, `d[k] = v`, `d[k] += 1`, and Dewy's
+    # `d.pop(k default=v)`, which takes the value out and removes its entry:
+    # hashing word or text keys runs no hook)
     let name=name_of(EffectCostsWord(nodes.ptr[d].name))
-    if name not=? "remove" and name not=? "[]=" and name not=? "__map_entry" and name not=? "__map_entry_present" and name not=? "insert_if_absent" {return false}
+    let home=if name =? "pop" {"/std/dewy.jo"} else {"/core/map.jo"}
+    if name not=? "remove" and name not=? "[]=" and name not=? "__map_entry" and name not=? "__map_entry_present" and name not=? "insert_if_absent" and name not=? "pop" {return false}
     let mp=files.ptr[pos_file(nodes.ptr[d].pos)].path
-    if (mp as array<uint8>).length not=? (lib_dir as array<uint8>).length + 12 or not starts_with(mp lib_dir) or not ends_with(mp "/core/map.jo") {return false}
+    if (mp as array<uint8>).length not=? (lib_dir as array<uint8>).length + 12 or not starts_with(mp lib_dir) or not ends_with(mp home) {return false}
     let m=representation_type(EffectCostsWord(locals.ptr[fns.ptr[f].params.ptr[0]].type))
     if not is_map_type(m) {return false}
     let key=representation_type(EffectCostsWord(locals.ptr[fns.ptr[f].params.ptr[1]].type))

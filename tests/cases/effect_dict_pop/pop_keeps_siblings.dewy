@@ -1,0 +1,21 @@
+# Popping a name out of a dictionary writes only the dictionary: what the
+# caller knew of the record's other fields survives, here a node's slot.
+Node:type = [slot:int64 gen:int64]
+Slot:type = [gen:int64 = 0 live:bool = false]
+Graph:type = [slots:array<Slot> = []]
+contains = (g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+Editor:type = [graph:Graph = Graph[] names:dict<string Node> = []]
+rename = (@e:Editor n:Node<(in? e.graph)> old:string to:string):>void => {
+    e.names.pop(old default=n);
+    e.names[to] = n
+    e.graph.slots[n.slot].gen += 1
+}
+main = ():>void => {
+    let e = Editor[]
+    e.graph.slots.push(Slot[1 true])
+    let n = Node[0 1]
+    e.names["a"] = n
+    if n in? e.graph { rename(@e n "a" "b") }
+    printl(e.names)
+    printl(e.graph.slots)
+}
