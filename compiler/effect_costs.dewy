@@ -214,6 +214,15 @@ effect_array_reader=(f:EffectCostsWord):>bool=>$unsafe {
     let ap=files.ptr[pos_file(nodes.ptr[d].pos)].path
     return (ap as array<uint8>).length =? (lib_dir as array<uint8>).length + 14 and starts_with(ap lib_dir) and ends_with(ap "/core/array.jo")
 }
+# The bundled Pool's functions, whose bodies read and write only their arguments: visited like
+# the program's own (effect_visit's value checks still apply), so a `retain` with a pure callback
+# keeps the caller's other roots. O(1).
+effect_pool_fn=(f:EffectCostsWord):>bool=>$unsafe {
+    let d:EffectCostsWord=EffectCostsWord(fns.ptr[f].decl)
+    if d =? 0 {return false}
+    let ap=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    return (ap as array<uint8>).length =? (lib_dir as array<uint8>).length + 12 and starts_with(ap lib_dir) and ends_with(ap "/std/pool.jo")
+}
 # (a reviewed text operation's class is its summary: it writes only its own
 # mutable parameters, so its callers keep their roots. Asked only of a library
 # function its signature would make opaque: a reader, or a text member a
@@ -241,7 +250,7 @@ effect_signature_opaque_by_type=(f:EffectCostsWord):>bool=>$unsafe {
     # (a program with membership contracts walks a library function on values,
     # `(w:World b:Body<(in? w)>)`: a call that keeps its container's members
     # is known to by its summary, facts_membership; others pay nothing)
-    let own=not fn_in_lib(f) or effect_array_reader(f) or ref_membership_seen
+    let own=not fn_in_lib(f) or effect_array_reader(f) or ref_membership_seen or effect_pool_fn(f)
     let ret:EffectCostsWord=EffectCostsWord(fns.ptr[f].ret)
     if not effect_signature_value(ret) and ret not=? T_VOID and not (own and (effect_value(ret) or effect_owner_record(ret))) {return true}
     loop i in [0..fns.ptr[f].params.length) {
