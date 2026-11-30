@@ -49,6 +49,7 @@ from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_effe
 from p"type_constructors.dewy" import (tb_generators_seen)
 from p"checker_generators.dewy" import (GenFusePlan gen_fuse_plan)
 from p"util.jo" import (files intern pos_file)
+from p"facts_membership.dewy" import (mem_contains_candidates)
 # Demanded body and place scanning; shared state has one owner in effects.jo.
 EffectScanWord:type=int64<overflow='wrap'>
 # Locals never cross call edges. Externally visible roots use owner-qualified
@@ -155,6 +156,40 @@ effect_self_contract=(t0:EffectScanWord):>bool=>$unsafe {
         }
     }
     return true
+}
+# A contract on a value whose terms are the value, constants, type limits and other values
+# (a function's parameters, or a call's arguments where it converts one), with memberships
+# `x in? c` of the value itself: its check, where it runs, reads those values and calls the
+# `contains` its two types name, writing nothing. Each `contains` that may be the one is an
+# edge of f (it takes plain values: what it reads is its own), and f's `@` parameters are
+# read. O(atoms + contains functions), only for such a contract.
+effect_member_contract=(f:EffectScanWord n:EffectScanWord t0:EffectScanWord):>bool=>$unsafe {
+    let t=zonk(t0)
+    if types.ptr[t].kind not=? 'refined' {return false}
+    let formal=false
+    let calls:array<int64>=[]
+    loop atom in ref_predicates.ptr[EffectScanWord(types.ptr[t].st)] {
+        loop term in [atom.a atom.b] {
+            if term.kind =? 2 {formal=true}
+            else if term.kind not=? 0 and term.kind not=? 1 and term.kind not=? 4 {return false}
+        }
+        if atom.op =? 'kw_in' {
+            if atom.a.kind not=? 0 or atom.a.path.length not=? 0 {return false}
+            let found=mem_contains_candidates(EffectScanWord(types.ptr[t].elem))
+            if found.length =? 0 {return false}
+            loop g in found {
+                if not effect_value(EffectScanWord(fns.ptr[g].ptypes[0])) or not effect_value(EffectScanWord(fns.ptr[g].ptypes[1])) {return false}
+                calls.push(g)
+            }
+        }
+    }
+    loop g in calls {effect_summaries.ptr[f].edges.push(EffectEdge[g n [PlaceIdentity['local' 0 0] PlaceIdentity['local' 0 0]]]);}
+    if formal {
+        loop l in fns.ptr[f].params {
+            if EffectScanWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {effect_add(f EffectEvent[EffectAtom['read' effect_export(f PlaceIdentity['local' f l])] n]);}
+        }
+    }
+    true
 }
 # The value a narrowing alias reads: an optional's payload, a union's member,
 # or the union's remaining members re-tagged in place; n itself otherwise.
@@ -1399,6 +1434,12 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         # constants; it reads only that value and writes nothing, though an
         # `int` comparison may make a big constant: an allocation)
         if not supported and effect_value(ntype(n)) and effect_self_contract(EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {
+            supported=true
+            if not type_eq(ntype(EffectScanWord(nodes.ptr[n].a)) EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {effect_plan_cost(f n 1 << 2);}
+        }
+        # (a contract naming other values and memberships, `Node<(in? g)>`: its check reads them
+        # and asks a `contains`, effect_member_contract)
+        if not supported and effect_value(ntype(n)) and effect_member_contract(f n EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {
             supported=true
             if not type_eq(ntype(EffectScanWord(nodes.ptr[n].a)) EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {effect_plan_cost(f n 1 << 2);}
         }

@@ -471,6 +471,23 @@ mem_find=(ct:MemWord ht:MemWord):>MemWord=>$unsafe {
     mem_by_types[[ck hk]]=found
     found
 }
+# Every `contains` taking a handle of type ht, whatever its container, and the bundled Pool's
+# `has` instances when ht is its Handle: what an unproven `<(in? c)>` check may call
+# (effect_scan effect_member_contract). Indexed as mem_find; O(contains functions) per ask.
+mem_contains_candidates=(ht:MemWord):>array<int64>=>$unsafe {
+    let hk=mem_type_key(ht)
+    if mem_name =? 0 {mem_name=intern("contains")}
+    loop mem_scanned <? fns.length {
+        let d=MemWord(fns.ptr[mem_scanned].decl)
+        if d not=? 0 and MemWord(nodes.ptr[d].name) =? mem_name {mem_named.push(mem_scanned)}
+        mem_scanned += 1
+    }
+    let out:array<int64>=[]
+    loop f in mem_named {
+        if mem_contains_fn(f) and mem_type_key(fns.ptr[f].ptypes[1]) =? hk {out.push(f)}
+    }
+    out
+}
 # The bundled Pool's `has` instance for pool type t, the membership its `contains`
 # delegates to (0 when not instantiated). Indexed: each function is looked at once.
 mem_pool_has=(t:MemWord):>MemWord=>$unsafe {

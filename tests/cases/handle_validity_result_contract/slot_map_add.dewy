@@ -1,0 +1,29 @@
+# A slot map's `add_node` whose result carries its membership, `:>Node<(in? g)>`
+# (ladder 159): the check that result needs reads values and asks `contains`,
+# writing nothing else, so its callers keep their other facts, such as a
+# global's length.
+Node:type = [slot:int64 gen:int]
+NodeData:type = [name:string value:int = 0]
+Slot:type = [data:NodeData gen:int = 0 live:bool = false]
+Graph:type = [slots:array<Slot> = [] free:array<int64> = []]
+contains = (g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+add_node = (@g:Graph d:NodeData):>Node<(in? g)> => {
+    let slot = if g.free.is_empty g.slots.length else g.free.pop()
+    if slot <? 0 or slot >=? g.slots.length or g.slots[slot].live {
+        slot = g.slots.length
+        g.slots.push(Slot[d])
+    }
+    g.slots[slot] = Slot[d g.slots[slot].gen + 1 true]
+    Node[slot g.slots[slot].gen]
+}
+node = (g:Graph n:Node<(in? g)>):>NodeData => g.slots[n.slot].data
+let table:array<int64> = [1 2 3]
+main = () => {
+    let g = Graph[]
+    let i = 2
+    if i >=? table.length return
+    let a = g.add_node(NodeData["a" 1])
+    let b = g.add_node(NodeData["b" 2])
+    printl(table[i])
+    printl("{g.node(a).name} {g.node(b).name}")
+}
