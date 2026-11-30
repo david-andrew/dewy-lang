@@ -5,7 +5,7 @@ from p"storage_place_checks.dewy" import (raw_globals)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
-from p"facts_summaries.dewy" import fact_record_arrays
+from p"facts_summaries.dewy" import (fact_record_arrays fact_record_direct_arrays fact_nested_field fact_record_field fact_record_field_known)
 from p"effect_library.jo" import EffectClass
 from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL has_flag kid nkids nodes)
 from p"check.jo" import (LF_ASSIGNED LF_CONST LF_PARAM LF_VALUECAP LF_VALUEITER map_loop_values FK_INIT LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals lib_dir locals modules runtime_insts)
@@ -280,8 +280,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         loop entry in record_lengths {
             let v=fact_summary_actual(n entry[0] @s true)
             if v =? 0 {need_summary=true; break}
-            let p=fact_projection_find(s v entry[1] false)
-            if p <? 0 or s.projections[p].value not=? entry[3] {need_summary=true; break}
+            if fact_record_field_known(s v entry[1]) not=? entry[3] {need_summary=true; break}
         }
     }
     if not need_summary {return}
@@ -338,7 +337,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         let v=fact_summary_actual(n entry[0] @s)
         if v =? 0 {continue}
         let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[ForgetWord(nodes.ptr[n].sym)].params[entry[0]]].type))
-        let field=fact_project(@s v entry[1] false fact_call_field_type(pt entry[1]))
+        let field=fact_record_field(@s v pt entry[1])
         if field =? 0 or field =? entry[3] {continue}
         if mode =? 1 {fact_add_projection(@s FactProjection(field (-1) false entry[2]))}
         else {
@@ -383,6 +382,18 @@ fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactStat
         let fv=s.projections[p].value
         let q=fact_projection_find(s fv (-1) false)
         if q >=? 0 {out.push([i name s.projections[q].value fv])}
+        # (a record field's own array fields, `e.graph.slots`: facts_summaries fact_nested_field)
+        let ft=fact_call_field_type(pt name)
+        if ft =? 0 or not fact_record_direct_arrays(fact_type(ft)) {continue}
+        let fsi=ForgetWord(types.ptr[fact_type(ft)].st)
+        loop j in [0..min(ForgetWord(structs.ptr[fsi].nfields) 8)) {
+            let inner=ForgetWord(fields.ptr[ForgetWord(structs.ptr[fsi].fields) + j].name)
+            let r=fact_projection_find(s fv inner false)
+            if r <? 0 {continue}
+            let av=s.projections[r].value
+            let lq=fact_projection_find(s av (-1) false)
+            if lq >=? 0 {out.push([i fact_nested_field(name inner) s.projections[lq].value av])}
+        }
     }
 }
 # A settled summary can preserve exposed roots across read-only calls.

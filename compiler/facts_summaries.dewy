@@ -39,6 +39,7 @@ from p"refine_transfers.dewy" import (refine_fact_entry)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
 from p"types.jo" import (T_INT T_MATH_INT T_U64 T_VOID fields is_int structs tkind type_args types)
 from p"refine_metadata.dewy" import (ref_intern)
+from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
 from p"util.jo" import (pos_in_lib)
 
 SummaryWord:type=int64<overflow='wrap'>
@@ -175,6 +176,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         # (or a record parameter's array field, when no array parameter holds it)
         if upper <? 0 {
             loop entry in fact_summary_fields {
+                if fact_is_nested_field(entry[1]) {continue}
                 if fact_summary_acc.seen and (fact_summary_acc.upper not=? entry[0] or fact_summary_acc.upper_field not=? entry[1]) {continue}
                 let limit=if not fact_summary_acc.seen or fact_summary_acc.upper_delta =? -1 {-1} else {0}
                 let holds=fact_entails(s r entry[2] limit)
@@ -212,7 +214,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         if post <? 0 {
             loop entry in fact_summary_fields {
                 let l=fns.ptr[fact_summary_owner].params[entry[0]]
-                if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {continue}
+                if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 or fact_is_nested_field(entry[1]) {continue}
                 if fact_summary_acc.seen and (fact_summary_acc.post not=? entry[0] or fact_summary_acc.post_field not=? entry[1]) {continue}
                 let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
                 if b <? 0 {continue}
@@ -296,7 +298,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
             if b <? 0 {continue}
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
-            let field=fact_project(@s s.bindings[b].value entry[1] false fact_call_field_type(pt entry[1]))
+            let field=fact_record_field(@s s.bindings[b].value pt entry[1])
             if field =? 0 {continue}
             let current=fact_project(@s field (-1) false T_INT)
             if current not=? entry[2] and not fact_entails(s entry[2] current 0) {continue}
@@ -523,6 +525,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     fact_summary_assumed=[]
     fact_summary_used=false
     let saved_forced=fact_length_forced
+    let saved_member_call=mem_last_save()
     fact_length_forced=strict
     fact_owner=f
     fact_summary_owner=f
@@ -599,6 +602,31 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
                 let length=fact_project(@state fact_project(@state value name false ft) (-1) false T_INT)
                 if length not=? 0 {fact_summary_fields.push([i name length])}
             }
+            # (a record field's own array fields, `e.graph.slots`)
+            loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
+                let name=SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name)
+                let ft=fact_call_field_type(pt name)
+                if ft =? 0 or not fact_record_direct_arrays(fact_type(ft)) {continue}
+                let fsi=SummaryWord(types.ptr[fact_type(ft)].st)
+                loop j in [0..SummaryWord(structs.ptr[fsi].nfields)) {
+                    if fact_summary_fields.length >=? 8 {break}
+                    let inner=SummaryWord(fields.ptr[SummaryWord(structs.ptr[fsi].fields) + j].name)
+                    let it=fact_call_field_type(fact_type(ft) inner)
+                    if it =? 0 or tkind(fact_type(it)) not=? 'array' {continue}
+                    if value =? 0 {
+                        let place=PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l)
+                        let b=fact_binding(state place)
+                        if b >=? 0 {value=state.bindings[b].value}
+                        else {
+                            value=fact_new(@state FactBound() FactTerm(type=pt))
+                            fact_bind(@state place value)
+                        }
+                    }
+                    let id=fact_nested_field(name inner)
+                    let length=fact_project(@state fact_record_field(@state value pt id) (-1) false T_INT)
+                    if length not=? 0 {fact_summary_fields.push([i id length])}
+                }
+            }
         }
     }
     # A global may be written without feeding the return or a mutable formal.
@@ -636,6 +664,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
         fact_shape_summaries[f]=if result.seen {fact_summary_shape_mask} else {0}
     }
     fact_length_forced=saved_forced
+    mem_last_restore(saved_member_call)
     fact_owner=saved[0]
     fact_summary_owner=saved[1]
     fact_speculating=saved[2]
@@ -720,9 +749,59 @@ fact_record_arrays=(t:SummaryWord):>bool=>$unsafe {
     loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
         let ft=fact_call_field_type(t SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name))
         if ft not=? 0 and tkind(fact_type(ft)) =? 'array' {found=true; break}
+        # (or a record field's own array field, `e.graph.slots`: fact_nested_field)
+        if ft not=? 0 and fact_record_direct_arrays(fact_type(ft)) {found=true; break}
     }
     fact_record_array_types[t]=found
     found
+}
+fact_record_direct_arrays=(t:SummaryWord):>bool=>$unsafe {
+    if tkind(t) not=? 'struct_' or is_nd(t) or is_map_type(t) or fact_pool_type(t) {return false}
+    let si=SummaryWord(types.ptr[t].st)
+    loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
+        let ft=fact_call_field_type(t SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name))
+        if ft not=? 0 and tkind(fact_type(ft)) =? 'array' {return true}
+    }
+    false
+}
+# A record field's own array field (`graph.slots` of an `@e:Editor`) as one summary field: an id
+# above every interned name, standing for the two names. O(1).
+let fact_nested_ids:dict<[int64 int64] int64>=dict<[int64 int64] int64>()
+let fact_nested_parts:array<[int64 int64]>=[]
+const FACT_NESTED_BASE:int64=1 << 40
+fact_nested_field=(outer:SummaryWord inner:SummaryWord):>SummaryWord=>{
+    let known=fact_nested_ids.get([outer inner])
+    if known not=? none {return known}
+    let id=FACT_NESTED_BASE + fact_nested_parts.length
+    fact_nested_parts.push([outer inner])
+    fact_nested_ids[[outer inner]]=id
+    id
+}
+fact_is_nested_field=(id:SummaryWord):>bool=>id >=? FACT_NESTED_BASE
+# (the value of record field id of value, of record type pt, projected)
+fact_record_field=(@s:FactState value:SummaryWord pt:SummaryWord id:SummaryWord):>SummaryWord=>$unsafe {
+    if id <? FACT_NESTED_BASE {return fact_project(@s value id false fact_call_field_type(pt id))}
+    let [outer inner]=fact_nested_parts[id - FACT_NESTED_BASE]
+    let ot=fact_call_field_type(pt outer)
+    if ot =? 0 {return 0}
+    let mid=fact_project(@s value outer false ot)
+    if mid =? 0 {return 0}
+    fact_project(@s mid inner false fact_call_field_type(fact_type(ot) inner))
+}
+# (the same, only where this state already projects it: 0 otherwise)
+fact_record_field_known=(s:FactState value:SummaryWord id:SummaryWord):>SummaryWord=>$unsafe {
+    let at=value
+    let names:array<int64>=[id]
+    if id >=? FACT_NESTED_BASE {
+        let [outer inner]=fact_nested_parts[id - FACT_NESTED_BASE]
+        names=[outer inner]
+    }
+    loop name in names {
+        let p=fact_projection_find(s at name false)
+        if p <? 0 {return 0}
+        at=s.projections[p].value
+    }
+    at
 }
 # The length a summary relates its result to: argument value's own, or its
 # record field's (field != 0, parameter i of f). O(1).
