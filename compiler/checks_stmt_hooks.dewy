@@ -74,7 +74,7 @@ from p"refinement_types.dewy" import (FactRequest)
 from p"reflect_ops.dewy" import (reflect_bind reflect_loop)
 from p"reflection.jo" import (reflect_active)
 from p"temperature_ops.dewy" import (temperature_binding)
-from p"types.jo" import (T_INT structs fields T_FLOAT T_NEVER is_int prune telem tkind types)
+from p"types.jo" import (T_INT T_MATH_INT structs fields T_FLOAT T_NEVER is_int prune telem tkind types)
 from p"type_ops.dewy" import (dt is_soa type_has_fn)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (files intern name_of pos_file)
@@ -399,12 +399,24 @@ decl_pattern=(s:int64 t:int64 code:int64):>int64=>$unsafe {
     ix
 }
 decl_binding_type=(s:int64):>int64=>$unsafe {
+    let tn=StmtHookWord(nodes.ptr[s].a)
+    if nodes.ptr[tn].aux =? -14 and nodes.ptr[tn].kind =? 'tname' {return decl_local_int_type(s tn)}
     let previous_self=refine_bindings.self
     refine_bindings.self=StmtHookWord(nodes.ptr[s].name)
     ref_holder_arm(StmtHookWord(nodes.ptr[s].a) StmtHookWord(nodes.ptr[s].name));
     let t=resolve_binding_type(StmtHookWord(nodes.ptr[s].a))
     refine_bindings.self=previous_self
     t
+}
+# A combined loop's range counter (tname aux -14, from desugar_loopx): the
+# fixed-width integer type of its end, as a single loop's counter has; 0 (the
+# value's own type, the annotation dropped) for `int` and refined ends.
+decl_local_int_type=(s:int64 tn:StmtHookWord):>int64=>$unsafe {
+    check_expr(StmtHookWord(nodes.ptr[tn].a) 0);
+    let t=prune(ntype(last_checked))
+    if is_int(t) and t not=? T_MATH_INT {return t}
+    nodes.ptr[s].a=0
+    0
 }
 # (1: `let shapes = [Circle[...] Square[...]]`, 2: `let s = Circle[...]`, later given a Square)
 decl_storage=(s:int64 t:int64):>int64=>$unsafe {

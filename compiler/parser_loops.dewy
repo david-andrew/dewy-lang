@@ -16,6 +16,11 @@ from p"node_store.dewy" import (node_op node_sval node_with_aux2 node_with_op no
 
 LoopWord:type=int64<overflow='wrap'>
 
+# A range-led loop's counter and start, from which its sequence partners read
+# their position.
+let lx_led_counter:string=""
+let lx_led_start:int64=0
+
 # Loop heads read the Jo parser's EOF-terminated token stream and node arena
 # directly; lowering builds with the shared Jo builders. Reacquire node slots
 # after builders or recursive calls, which may grow the arena.
@@ -235,6 +240,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
             loop t in terms {
                 if node_op(nodes.ptr[t].op_ext) =? 1 and has_flag(t NF_MUT) {fatal(nodes.ptr[t].pos "a mutable element (`@x in xs`) combines with counters from 0 and conditions over one array (`loop i in 0.. and @x in xs`); write other combinations as separate loops")}
             }
+            if range_led(terms) {return lx_range_led(lx terms tag pos)}
         }
     }
     # general form: snapshots and counters, advanced at the top of each iteration
@@ -251,6 +257,77 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
     loop i in [0..nkids(body)) {head.push(kid(body i))}
     nodes.ptr[wl].b=int32<overflow='wrap'>(lx_block(head pos))
     setup.push(wl)
+    let blk=lx_block(setup pos)
+    add_flag(blk NF_LOOP_SETUP)
+    let st=mk('exprstmt' pos)
+    nodes.ptr[st].a=int32<overflow='wrap'>(blk)
+    st
+}
+
+# `i in [0..n) and x in xs ...`: a leading bounded range with a literal start,
+# then other binders. Partners that are calls (most often generators, which
+# fuse with the general form) keep it.
+range_led=(terms:array<int64>):>bool=>$unsafe {
+    let first=LoopWord(terms[0])
+    if node_op(nodes.ptr[first].op_ext) not=? 1 or has_flag(first NF_MUT) or nkids(first) not=? 1 or nodes.ptr[kid(first 0)].kind =? 'tuple' {return false}
+    let it=LoopWord(nodes.ptr[first].a)
+    if nodes.ptr[it].kind not=? 'range' or nodes.ptr[it].b =? 0 or has_flag(it NF_STEP) or nodes.ptr[LoopWord(nodes.ptr[it].a)].kind not=? 'int_lit' {return false}
+    let partners:LoopWord=0
+    loop i in [1..terms.length) {
+        let t=LoopWord(terms[i])
+        if node_op(nodes.ptr[t].op_ext) =? 1 {
+            if lx_called(LoopWord(nodes.ptr[t].a)) {return false}
+            partners += 1
+        }
+    }
+    partners >? 0
+}
+
+# Is a loop's source made by a call (past Dewy's `__dewy_iter` wrapper)?
+lx_called=(e:LoopWord):>bool=>$unsafe {
+    if nodes.ptr[e].kind not=? 'call' {return false}
+    let callee=LoopWord(nodes.ptr[e].a)
+    if nkids(e) =? 1 and nodes.ptr[callee].kind =? 'ident' and name_of(LoopWord(nodes.ptr[callee].name)) =? "__dewy_iter" {return lx_called(kid(e 0))}
+    true
+}
+
+# A counted loop over the leading range, which counts in its element type
+# exactly as a single loop does; the other terms advance and test at the top of
+# each iteration, in order, each sequence at the counter's distance from the start.
+lx_range_led=(lx:LoopWord terms:array<int64> tag:string pos:LoopWord):>int64=>$unsafe {
+    let first=LoopWord(terms[0])
+    let it=LoopWord(nodes.ptr[first].a)
+    lx_bcount += 1
+    let id="{tag}_{lx_bcount}"
+    let counter="$range{id}"
+    let end_name="$range_end{id}"
+    let lo=LoopWord(nodes.ptr[it].a)
+    # (a literal end stays in the range, which then counts as a literal one does)
+    let hi=LoopWord(nodes.ptr[it].b)
+    let setup:array<int64>=[]
+    if nodes.ptr[hi].kind not=? 'int_lit' {
+        setup.push(lx_let(intern(end_name) hi pos))
+        hi=lx_ident(end_name pos)
+    }
+    let head:array<int64>=[lx_let(LoopWord(nodes.ptr[kid(first 0)].name) lx_ident(counter pos) pos)]
+    let tail:array<int64>=[]
+    lx_led_counter=counter
+    lx_led_start=nodes.ptr[lo].ival
+    loop i in [1..terms.length) {lx_lower_head(LoopWord(terms[i]) tag @setup @head @tail pos)}
+    lx_led_counter=""
+    loop t in tail {head.push(t)}
+    let body=LoopWord(nodes.ptr[lx].b)
+    loop i in [0..nkids(body)) {head.push(kid(body i))}
+    let r=mk('range' pos)
+    nodes.ptr[r].a=int32<overflow='wrap'>(lo)
+    nodes.ptr[r].b=int32<overflow='wrap'>(hi)
+    if has_flag(it NF_INCLUSIVE) {add_flag(r NF_INCLUSIVE)}
+    let f=mk('for_' pos)
+    nodes.ptr[f].op_ext=node_with_sval(nodes.ptr[f].op_ext (node_sval(nodes.ptr[lx].op_ext)))
+    nodes.ptr[f].a=int32<overflow='wrap'>(r)
+    set_list(f [lx_ident(counter pos)])
+    nodes.ptr[f].b=int32<overflow='wrap'>(lx_block(head pos))
+    setup.push(f)
     let blk=lx_block(setup pos)
     add_flag(blk NF_LOOP_SETUP)
     let st=mk('exprstmt' pos)
@@ -332,12 +409,20 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
     if nodes.ptr[it].kind =? 'range' {
         if has_flag(it NF_STEP) {fatal(nodes.ptr[it].pos "stepped ranges are only supported in single loops for now")}
         let cur="$range{id}"
-        setup.push(lx_let(intern(cur) LoopWord(nodes.ptr[it].a) pos))
+        let end_name="$range_end{id}"
+        # (`i in [0..xs.length) and x in xs`: i counts in the range's element
+        # type, as in a single loop. A literal start has no effect to order,
+        # so the end is evaluated first and the counter takes its type.)
+        let end_typed=nodes.ptr[it].b not=? 0 and files[pos_file(pos)].is_dewy and nodes.ptr[LoopWord(nodes.ptr[it].a)].kind =? 'int_lit'
+        if end_typed {
+            setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))
+            setup.push(lx_typed_let(intern(cur) lx_type_of_local(end_name pos) LoopWord(nodes.ptr[it].a) pos))
+        }
+        else {setup.push(lx_let(intern(cur) LoopWord(nodes.ptr[it].a) pos))}
         if nodes.ptr[it].b not=? 0 and not optional {
             # Test, bind, then step: the step needs `cur <? end`, so it
             # cannot wrap, and the binding carries the end as a fact.
-            let end_name="$range_end{id}"
-            setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))
+            if not end_typed {setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))}
             let inc=lx_assign(lx_ident(cur pos) 'pluseq' lx_int(1 pos) pos)
             if has_flag(it NF_INCLUSIVE) {
                 # The endpoint may be the integer maximum: stop after it
@@ -382,9 +467,8 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
         let steps:array<int64>=[]
         let cond:int64=0
         if nodes.ptr[it].b not=? 0 {
-            let end_name="$range_end{id}"
             let done_name="$range_done{id}"
-            setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))
+            if not end_typed {setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))}
             let inclusive=has_flag(it NF_INCLUSIVE)
             let cmp:Tok=if inclusive {'gt'} else {'ge'}
             setup.push(lx_let(intern(done_name) lx_bin(cmp lx_ident(cur pos) lx_ident(end_name pos) pos) pos))
@@ -428,9 +512,19 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
     let seq="__s{id}"
     let k="__k{id}"
     setup.push(lx_let(intern(seq) it pos))
-    let k0:int64=if optional {0} else {-1}
-    setup.push(lx_let(intern(k) lx_int(k0 pos) pos))
-    if not optional {head.push(lx_assign(lx_ident(k pos) 'pluseq' lx_int(1 pos) pos))}
+    let led=not optional and lx_led_counter not=? ""
+    if led {
+        # (each partner's own name for it: a generator's pulled value is kept by name)
+        let at=if lx_led_start =? 0 {lx_ident(lx_led_counter pos)} else {lx_bin('minus' lx_ident(lx_led_counter pos) lx_int(lx_led_start pos) pos)}
+        head.push(lx_let(intern(k) at pos))
+    }
+    else {
+        let k0:int64=if optional {0} else {-1}
+        # (the hidden position stays below the sequence's length: a machine word)
+        if files[pos_file(pos)].is_dewy {setup.push(lx_typed_let(intern(k) lx_type_name("int64" pos) lx_int(k0 pos) pos))}
+        else {setup.push(lx_let(intern(k) lx_int(k0 pos) pos))}
+    }
+    if not optional and not led {head.push(lx_assign(lx_ident(k pos) 'pluseq' lx_int(1 pos) pos))}
     let done=lx_bin('ge' lx_ident(k pos) lx_len(lx_ident(seq pos) pos) pos)
     let value=lx_index(lx_ident(seq pos) lx_ident(k pos) pos)
     if files[pos_file(pos)].is_dewy {
@@ -462,6 +556,28 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
     # An exhausted side stays put, so a step always follows `k <? length`.
     head.push(lx_if(lx_ident(name_of(has) pos) lx_assign(lx_ident(k pos) 'pluseq' lx_int(1 pos) pos) pos))
     has
+}
+
+lx_typed_let=(name:LoopWord t:LoopWord v:LoopWord pos:LoopWord):>int64=>$unsafe {
+    let d=lx_let(name v pos)
+    nodes.ptr[d].a=int32<overflow='wrap'>(t)
+    d
+}
+
+lx_type_name=(name:string pos:LoopWord):>int64=>$unsafe {
+    let t=mk('tname' pos)
+    nodes.ptr[t].name=int32<overflow='wrap'>(intern(name))
+    t
+}
+
+# The type of local `name`, as the checker finds it (tname aux -14: the
+# binding's own fixed-width integer type, or its value's type otherwise).
+lx_type_of_local=(name:string pos:LoopWord):>int64=>$unsafe {
+    let t=mk('tname' pos)
+    nodes.ptr[t].aux=-14
+    let local=lx_ident(name pos)
+    nodes.ptr[t].a=int32<overflow='wrap'>(local)
+    t
 }
 
 # Is there an `in` at the top level of the loop header starting at token i?
