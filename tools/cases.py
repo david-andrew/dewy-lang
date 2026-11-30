@@ -488,7 +488,9 @@ class Runner:
             with scratch_space.run_dir('case', Path(command[-1]).parent) as cwd:
                 if self.container:
                     # (the container mounts the scratch and run directories at their own paths)
+                    forwarded = [f'{k}={env[k]}' for k in ('DISPLAY', 'WAYLAND_DISPLAY', 'DEWY_NO_AUDIO') if k in env]
                     command = ['podman', 'exec', '-i', '-w', str(cwd), '-e', 'LANG=C.UTF-8',
+                               *[arg for pair in forwarded for arg in ('-e', pair)],
                                *(['-e', f'DEWY_CASE={select}'] if select is not None else []),
                                self.container, *CROSS_IMAGES[self.target][1], *command]
                 ran = subprocess.run([*command, *args], cwd=cwd, env=env,

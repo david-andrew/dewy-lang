@@ -1,8 +1,9 @@
 """Every golden case's native modes cross-built for arm64 Linux and for Windows, run in the
 target's container (tools/cases.py --target): each must print its golden (x86-64) output.
 
-On Windows, cases calling C (their libraries are Linux's), testing the target itself, or
-testing POSIX processes, permissions or the container's display are left out."""
+The containers run as root, so a file's permission bits restrict nothing: that case is left out.
+On Windows, so are cases calling C (their libraries are Linux's), testing the target itself, or
+testing POSIX processes or the X display."""
 import re
 import shutil
 import subprocess
@@ -15,13 +16,14 @@ from tools import cases
 pytestmark = pytest.mark.nightly
 
 TARGET_SPECIFIC = re.compile(r'\$extern|\$target\b|\$supported_targets')
-POSIX_ONLY = ('process/', 'coverlib/process_capture_status', 'path/file_permissions', 'game/headless_window')
+POSIX_ONLY = ('process/', 'coverlib/process_capture_status', 'game/headless_window')
 
 
 def chosen(target: str) -> list[cases.Case]:
+    every = [case for case in cases.discover() if case.name != 'path/file_permissions']
     if target != 'x86_64-windows':
-        return cases.discover()
-    return [case for case in cases.discover() if not case.name.startswith(POSIX_ONLY)
+        return every
+    return [case for case in every if not case.name.startswith(POSIX_ONLY)
             and not TARGET_SPECIFIC.search(case.path.read_text())]
 
 
