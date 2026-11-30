@@ -819,17 +819,31 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
             sense=not sense
         }
         let ck=nodes.ptr[cn].kind
-        if ck not=? 'and_' and ck not=? 'or_' and ck not=? 'block' and not (membership and string_set_tests.has(cn)) and fact_simple_diverges(CaptureWord(nodes.ptr[n].b)) {
-            let v=fact_capture(cn @s)
-            if not s.live {return 0}
-            let cp=ft_begin(s)
-            fact_assume(@s v sense)
-            fact_capture(CaptureWord(nodes.ptr[n].b) @s);
-            ft_rollback(@s cp)
-            fact_assume(@s v (not sense))
+        if ck not=? 'and_' and ck not=? 'or_' and ck not=? 'block' and not (membership and string_set_tests.has(cn)) {
+            let tb=CaptureWord(nodes.ptr[n].b)
             let ec=CaptureWord(nodes.ptr[n].c)
-            if ec not=? 0 {fact_capture(ec @s);}
-            return 0
+            if fact_simple_diverges(tb) {
+                let v=fact_capture(cn @s)
+                if not s.live {return 0}
+                let cp=ft_begin(s)
+                fact_assume(@s v sense)
+                fact_capture(tb @s);
+                ft_rollback(@s cp)
+                fact_assume(@s v (not sense))
+                if ec not=? 0 {fact_capture(ec @s);}
+                return 0
+            }
+            if ec not=? 0 and fact_simple_diverges(ec) {
+                let v=fact_capture(cn @s)
+                if not s.live {return 0}
+                let cp=ft_begin(s)
+                fact_assume(@s v (not sense))
+                fact_capture(ec @s);
+                ft_rollback(@s cp)
+                fact_assume(@s v sense)
+                fact_capture(tb @s);
+                return 0
+            }
         }
         if sense and ck =? 'or_' and not membership and (if fact_speculating >? 0 {fact_simple_diverges(CaptureWord(nodes.ptr[n].b))} else {fact_trivial_diverges(CaptureWord(nodes.ptr[n].b))}) {
             let leaves:array<int64>=[]

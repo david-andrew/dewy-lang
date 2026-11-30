@@ -132,24 +132,24 @@ let ir_lr_li:IRWord=0
 let ir_lr_lo:IRWord=0
 let ir_lr_hi:IRWord=0
 ir_line_run=(pos_p:ptr<int64> line_p:ptr<int64> k0:IRWord npos:IRWord ls_p:ptr<int64> ls_n:IRWord):>IRWord=>$unsafe {
-    let lf:IRWord=ir_lr_lf
-    let hi_eof:IRWord=ir_lr_hieof
+    let base:IRWord=ir_lr_lf << 40
     let li:IRWord=ir_lr_li
-    let cur_lo:IRWord=ir_lr_lo
-    let cur_hi:IRWord=ir_lr_hi
-    let mask:IRWord=0xFFFFFFFFFF
+    let lo_key:IRWord=base + ir_lr_lo
+    let span:uint64<overflow='wrap'>=uint64<overflow='wrap'>(ir_lr_hi - ir_lr_lo)
+    let line_no:IRWord=li + 1
     let k:IRWord=k0
     loop k <? npos {
         let p:IRWord=pos_p[k]
-        let f:IRWord=p >> 40
-        if f not=? lf {break}
-        let off:IRWord=p & mask
-        if off >=? cur_lo and off <? cur_hi {
-            line_p[k]=li + 1
+        if uint64<overflow='wrap'>(p - lo_key) <? span {
+            line_p[k]=line_no
             k += 1
             continue
         }
-        if off >=? hi_eof {break}
+        let f:IRWord=p >> 40
+        if f not=? ir_lr_lf {break}
+        let off:IRWord=p - base
+        if off >=? ir_lr_hieof {break}
+        let cur_hi:IRWord=lo_key - base + IRWord(span)
         if off >=? cur_hi and li + 1 <? ls_n {
             let lim:IRWord=li + 5
             if lim >? ls_n {lim=ls_n}
@@ -168,21 +168,24 @@ ir_line_run=(pos_p:ptr<int64> line_p:ptr<int64> k0:IRWord npos:IRWord ls_p:ptr<i
             }
         } else {
             let lo:IRWord=0
-            let hi:IRWord=if off <? cur_lo {li} else {ls_n}
+            let hi:IRWord=if off <? lo_key - base {li} else {ls_n}
             loop lo + 1 <? hi {
                 let mid:IRWord=(lo + hi) >> 1
                 if ls_p[mid] <=? off {lo=mid} else {hi=mid}
             }
             li=lo
         }
-        cur_lo=ls_p[li]
-        cur_hi=if li + 1 <? ls_n {ls_p[li + 1]} else {hi_eof}
-        line_p[k]=li + 1
+        let new_lo:IRWord=ls_p[li]
+        let new_hi:IRWord=if li + 1 <? ls_n {ls_p[li + 1]} else {ir_lr_hieof}
+        lo_key=base + new_lo
+        span=uint64<overflow='wrap'>(new_hi - new_lo)
+        line_no=li + 1
+        line_p[k]=line_no
         k += 1
     }
     ir_lr_li=li
-    ir_lr_lo=cur_lo
-    ir_lr_hi=cur_hi
+    ir_lr_lo=lo_key - base
+    ir_lr_hi=ir_lr_lo + IRWord(span)
     k
 }
 ir_line_fill=():>void=>$unsafe {
@@ -217,7 +220,7 @@ ir_line_fill=():>void=>$unsafe {
             ls_p=src_lines.starts.ptr[f].ptr
             ls_n=src_lines.starts.ptr[f].length
             let ls_last:IRWord=ls_p[ls_n - 1]
-            let hi_eof:IRWord=if off >=? ls_last {1 << 62} else {ls_last}
+            let hi_eof:IRWord=if off >=? ls_last {IRWord(1) << 40} else {ls_last}
             ir_lr_hieof=hi_eof
             let li=ir_lr_li
             ir_lr_hi=if li + 1 <? ls_n {ls_p[li + 1]} else {hi_eof}
@@ -229,7 +232,7 @@ ir_line_fill=():>void=>$unsafe {
             ls_p=src_lines.starts.ptr[f].ptr
             ls_n=src_lines.starts.ptr[f].length
             let ls_last:IRWord=ls_p[ls_n - 1]
-            let hi_eof:IRWord=if off >=? ls_last {1 << 62} else {ls_last}
+            let hi_eof:IRWord=if off >=? ls_last {IRWord(1) << 40} else {ls_last}
             lf=f
             ir_lr_lf=f
             ir_lr_hieof=hi_eof

@@ -594,6 +594,52 @@ fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsaf
         fsp_grow_buf(1 c 0)
     }
 }
+fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsafe {
+    let mstamp=mark_stamp_p
+    let mgen=mark_gen
+    let mhead=mark_head_p
+    let mflags=mark_flags_p
+    let mh=fsp_mt_h
+    let wh=fsp_wk_h
+    let l1_k_p=fsp_l1_k_p
+    let np=nodes.ptr
+    let lp=lists.ptr
+    let i:SlicePrepWord=0
+    loop i <? walk {
+        let c=SlicePrepWord(lp[l0 + i])
+        i += 1
+        if c =? 0 {continue}
+        if mstamp[c] =? mgen {
+            fsp_visit_dag(c n)
+            continue
+        }
+        mstamp[c]=mgen
+        mhead[c]=int32<overflow='wrap'>(n)
+        let mn=mh[1]
+        if mn <? mh[2] {
+            mh[1]=mn + 1
+            let md=(mh + 3) as ptr<int32>
+            md[mn]=int32<overflow='wrap'>(c)
+        } else {
+            fsp_grow_buf(0 c 0)
+            mh=fsp_mt_h
+        }
+        if skip_leaves and l1_k_p[int64(((np + c) as ptr<uint32>)[0])] =? uint8(0) {
+            mflags[c]=uint8(FACT_MEMBER)
+            continue
+        }
+        mflags[c]=uint8(0)
+        let wn=wh[1]
+        if wn <? wh[2] {
+            wh[1]=wn + 1
+            let wd=(wh + 3) as ptr<int64>
+            wd[wn]=c
+        } else {
+            fsp_grow_buf(1 c 0)
+            wh=fsp_wk_h
+        }
+    }
+}
 fsp_push_children_val=(n:SlicePrepWord):>void=>$unsafe {
     let nd=nodes.ptr + n
     let mask:SlicePrepWord=int64(iso_child_p[int64((nd as ptr<uint32>)[0])])
@@ -1411,6 +1457,8 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
     let psites:array<int64>=[]
     let iso_p=iso_child_p
     let l1_k_p=fsp_l1_k_p
+    let em_p=exact_marks.ptr
+    let em_n=SlicePrepWord(exact_marks.length)
     let cursor:SlicePrepWord=0
     loop cursor <? fsp_wk_h[1] {
         let n:SlicePrepWord=((fsp_wk_h + 3) as ptr<int64>)[cursor]; cursor += 1
@@ -1418,11 +1466,17 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
         mflags[n]=uint8(FACT_MEMBER)
         let nd=nodes.ptr + n
         if exact {
-            if fact_exact_demand(n) {
+            let em:uint8=if n <? em_n {em_p[n]} else {uint8(0)}
+            if (em & uint8(128)) not=? uint8(0) {
                 fsp_push_val(n)
                 if share {exact_demands.push(n)}
+            } else if (em & uint8(10)) =? uint8(2) {
+                if fact_exact_demand(n) {
+                    fsp_push_val(n)
+                    if share {exact_demands.push(n)}
+                }
+                nd=nodes.ptr + n
             } else if representation and n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {fsp_push_val(n)}
-            nd=nodes.ptr + n
         }
         let tag=int64((nd as ptr<uint32>)[0])
         let lk=l1_k_p[tag]
@@ -1454,12 +1508,7 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
             if (mask & 16) not=? 0 {
                 let walk:SlicePrepWord=SlicePrepWord(nd[0].nlist)
                 if members and lk =? uint8(2) and walk >? 1 and fact_member_admit(n) {walk=1}
-                let l0:SlicePrepWord=SlicePrepWord(nd[0].list)
-                let lists_p=lists.ptr
-                loop i in [SlicePrepWord(0)..walk) {
-                    let ci=SlicePrepWord(lists_p[l0 + i])
-                    if ci not=? 0 {fsp_visit_child(ci n skip_leaves)}
-                }
+                if walk >? 0 {fsp_visit_list(SlicePrepWord(nd[0].list) walk n skip_leaves)}
             }
         }
         if lk =? uint8(1) {

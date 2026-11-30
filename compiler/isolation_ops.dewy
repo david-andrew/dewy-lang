@@ -17,13 +17,14 @@ from p"lower_analysis.dewy" import (raw_view)
 from p"lower_helpers.dewy" import (value_helper_calls)
 # Demanded ambient-isolation proofs; shared state has one owner in isolation.jo.
 IsolationWord:type=int64<overflow='wrap'>
+let iso_seen:array<int32>=[]
 # Run after check_program's checking/helper fixed point, once per compilation,
 # including watch/repl. Do not publish init bodies, which lowering still edits,
 # or any instances discovered after this boundary. No incremental invalidation.
 isolation_reset=():>void=>$unsafe {
     isolation_rows=[]
     if isolation_replayed.length >? 0 {isolation_replayed.clear()}
-    isolation_seen=[]
+    iso_seen=[]
     if isolation_stack.length >? 0 {isolation_stack.clear()}
     isolation_serial=0
     isolation_limit=fns.length
@@ -232,8 +233,9 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
     let scap:IsolationWord=todo.length
     let sp:IsolationWord=0
     let limit:IsolationWord=isolation_node_limit
-    if isolation_seen.length <? limit {isolation_seen=fill(0 limit)}
-    let seen_p=isolation_seen.ptr
+    if iso_seen.length <? limit {iso_seen.resize(limit)}
+    let seen_p=iso_seen.ptr
+    let f32=int32<overflow='wrap'>(f)
     let nodes_p=nodes.ptr
     let lists_p=lists.ptr
     let locals_p=locals.ptr
@@ -248,8 +250,8 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                 isolation_block(f IsolationReason.node n);
                 break
             }
-            if seen_p[n] not=? f {
-                seen_p[n] = f;
+            if seen_p[n] not=? f32 {
+                seen_p[n] = f32;
                 let nd=nodes_p + n
                 let ktag=int64((nd as ptr<uint32>)[0])
                 if ktag <? 0 or ktag >=? 128 {
@@ -328,7 +330,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                                 if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {continue}
                                             }
                                         }
-                                        if seen_p[x] =? f {continue}
+                                        if seen_p[x] =? f32 {continue}
                                     }
                                     st[sp]=int64(x); sp += 1
                                 }
@@ -352,7 +354,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                             if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {skip_b=true}
                                         }
                                     }
-                                    if not skip_b and seen_p[cb] =? f {skip_b=true}
+                                    if not skip_b and seen_p[cb] =? f32 {skip_b=true}
                                 }
                                 if not skip_b {st[sp]=int64(cb); sp += 1}
                             }

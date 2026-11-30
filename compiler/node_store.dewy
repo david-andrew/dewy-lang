@@ -425,183 +425,226 @@ node_kids2=(@store:array<Node> @lists:array<int32> n:int64):>array<int64>=>$unsa
 # A deep copy of a subtree (generic functions are instantiated so): the copy's own fields
 # first, unchecked, then its children's copies, in order
 let node_has_when:bool=true
-let node_clone_buf:array<int64>=[]
+let node_clone_buf:array<int32>=[]
+let node_clone_stk:array<int64>=[]
 node_clone_grow=(@store:array<Node>):>void=>$unsafe {
     let oc=NodeWord(store.length)
     let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
     store.reserve(int64(nc))
     if oc <? 0 {node_noinline_hook()}
 }
-node_clone_push1_slow=(@lists:array<int32> c0:int32):>NodeWord=>$unsafe {
+node_clone_stk_grow=(need:NodeWord):>void=>$unsafe {
+    let nc:NodeWord=NodeWord(node_clone_stk.length) * 2
+    if nc <? 256 {nc=256}
+    if nc <? need {nc=need}
+    node_clone_stk.resize(int64(nc))
+    if need <? 0 {node_noinline_hook()}
+}
+node_clone_buf_grow=(need:NodeWord):>void=>$unsafe {
+    let nc:NodeWord=NodeWord(node_clone_buf.length) * 2
+    if nc <? 256 {nc=256}
+    if nc <? need {nc=need}
+    node_clone_buf.resize(int64(nc))
+    if need <? 0 {node_noinline_hook()}
+}
+node_clone_append_i32=(@lists:array<int32> src:ptr<int32> count:NodeWord):>NodeWord=>$unsafe {
     let start=NodeWord(lists.length)
-    lists.push(c0)
-    if start <? 0 {node_noinline_hook()}
-    start
-}
-node_clone_push2_slow=(@lists:array<int32> c0:int32 c1:int32):>NodeWord=>$unsafe {
-    let start=NodeWord(lists.length)
-    lists.push(c0)
-    lists.push(c1)
-    if start <? 0 {node_noinline_hook()}
-    start
-}
-node_clone_leaf=(@store:array<Node> ch:NodeWord):>NodeWord=>$unsafe {
-    if ch =? 0 {return 0}
-    let sp=store.ptr
-    let src=sp + ch
-    if (NodeWord(src[0].a) | NodeWord(src[0].b) | NodeWord(src[0].c) | NodeWord(src[0].nlist) | NodeWord(src[0].op_ext >> uint32(8))) not=? 0 {return -1}
-    let sh=(sp as ptr<int64>) - 3
-    let cc=NodeWord(sh[1])
-    if sh[0] not=? 1 or cc >=? NodeWord(sh[2]) {return -1}
-    sh[1]=int64(cc + 1)
-    let dst=sp + cc
-    mem_copy(dst src size_of<Node>)
-    let k=dst[0].kind
-    if k not=? 'fn_' and k not=? 'struct_' and k not=? 'enum_' {dst[0].sym=0}
-    if k not=? 'conv' {dst[0].type=0}
-    dst[0].flags=int32<overflow='wrap'>(dst[0].flags and not NODE_CHECKED)
-    cc
-}
-node_clone_list_many=(@store:array<Node> @lists:array<int32> c:NodeWord l1:NodeWord nl1:NodeWord):>void=>$unsafe {
-    let base=NodeWord(node_clone_buf.length)
-    let i:NodeWord=0
-    loop i <? nl1 {
-        let ch=NodeWord(lists.ptr[l1 + i])
-        let leaf=node_clone_leaf(@store ch)
-        let child=if leaf >=? 0 {int64(leaf)} else {node_clone(@store @lists int64(ch))}
-        let bp=node_clone_buf.ptr
-        if bp not=? (uint64(0) as ptr<int64>) {
-            let bh=bp - 3
-            if bh[0] =? 1 and bh[1] <? bh[2] {
-                let k=bh[1]; bh[1]=k + 1; bp[k]=child
-            } else {node_clone_buf.push(child)}
-        } else {node_clone_buf.push(child)}
-        i+=1
-    }
-    let count=NodeWord(node_clone_buf.length) - base
     let lp=lists.ptr
-    let start:NodeWord=0
     if lp not=? (uint64(0) as ptr<int32>) {
         let lh=(lp as ptr<int64>) - 3
-        let st=NodeWord(lh[1])
-        if lh[0] =? 1 and st + count <=? NodeWord(lh[2]) {
-            lh[1]=int64(st + count)
-            let src=node_clone_buf.ptr + base
-            let dst=lp + st
-            let j:NodeWord=0
-            loop j <? count {dst[j]=int32<overflow='wrap'>(src[j]); j+=1}
-            start=st
-        } else {start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))}
-    } else {start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))}
-    __set_len(node_clone_buf int64(base))
-    let dstc=store.ptr + c
-    dstc[0].list=int32<overflow='wrap'>(start)
-    dstc[0].nlist=int32<overflow='wrap'>(count)
-}
-node_clone_list2=(@store:array<Node> @lists:array<int32> c:NodeWord l2:NodeWord nl2:NodeWord):>void=>$unsafe {
-    let base=NodeWord(node_clone_buf.length)
-    let i:NodeWord=0
-    loop i <? nl2 {
-        let child=node_clone(@store @lists int64(lists.ptr[l2 + i]))
-        node_clone_buf.push(child)
-        i+=1
+        if lh[0] =? 1 and start + count <=? NodeWord(lh[2]) {
+            lh[1]=int64(start + count)
+            mem_copy(lp + start src int64(count * 4))
+            return start
+        }
     }
-    let count=NodeWord(node_clone_buf.length) - base
-    let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
-    __set_len(node_clone_buf int64(base))
+    let need=start + count
+    let nc:NodeWord=if start <? 128 {128} else {start * 2}
+    if nc <? need {nc=need}
+    lists.reserve(int64(nc))
+    let lp2=lists.ptr
+    let lh2=(lp2 as ptr<int64>) - 3
+    lh2[1]=int64(need)
+    mem_copy(lp2 + start src int64(count * 4))
+    if count <? 0 {node_noinline_hook()}
+    start
+}
+node_clone_finish_l2=(@store:array<Node> @lists:array<int32> c:NodeWord base:NodeWord count:NodeWord):>void=>$unsafe {
+    if c <? -999999 {node_noinline_hook(); return}
+    let start=node_clone_append_i32(@lists node_clone_buf.ptr + base count)
     let oe3=node_with_list2_pair(store.ptr[c].op_ext int32<overflow='wrap'>(start) int32<overflow='wrap'>(count))
     store.ptr[c].op_ext=oe3
 }
-node_clone_d_slow=(@store:array<Node> @lists:array<int32> c:NodeWord nd_:NodeWord):>void=>$unsafe {
-    if c <? -999999 {node_noinline_hook(); return}
-    let rd=int32<overflow='wrap'>(node_clone(@store @lists int64(nd_)))
-    let oe2=node_with_d(store.ptr[c].op_ext rd)
-    store.ptr[c].op_ext=oe2
-}
-node_clone_tree=(@store:array<Node> @lists:array<int32> n:NodeWord):>int64=>$unsafe {
-    if n <? -999999 {return node_clone_tree(@store @lists 0)}
+node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>$unsafe {
+    if root0 <? -999999 {return node_clone_tree(@store @lists 0)}
+    if node_clone_stk.length <? 256 {node_clone_stk_grow(256)}
+    if node_clone_buf.length <? 256 {node_clone_buf_grow(256)}
+    let stk=node_clone_stk.ptr
+    let scap:NodeWord=NodeWord(node_clone_stk.length)
+    let bp=node_clone_buf.ptr
+    let bcap:NodeWord=NodeWord(node_clone_buf.length)
+    let top:NodeWord=0
+    let blen:NodeWord=0
     let sp=store.ptr
     let sh=(sp as ptr<int64>) - 3
-    if sh[0] not=? 1 or NodeWord(sh[1]) >=? NodeWord(sh[2]) {
-        node_clone_grow(@store)
-        sp=store.ptr
-        sh=(sp as ptr<int64>) - 3
-    }
-    let c=NodeWord(sh[1])
-    sh[1]=int64(c + 1)
-    let dst=sp + c
-    mem_copy(dst sp + n size_of<Node>)
-    let k=dst[0].kind
-    if k not=? 'fn_' and k not=? 'struct_' and k not=? 'enum_' {dst[0].sym=0}
-    if k not=? 'conv' {dst[0].type=0}
-    dst[0].flags=int32<overflow='wrap'>(dst[0].flags and not NODE_CHECKED)
-    let na=NodeWord(dst[0].a)
-    let nb=NodeWord(dst[0].b)
-    let nc=NodeWord(dst[0].c)
-    let ext=NodeWord(dst[0].op_ext >> uint32(8))
-    let nl1=NodeWord(dst[0].nlist)
-    if (na | nb | nc | nl1 | ext) =? 0 {return int64(c)}
-    let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
-    let nl2:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].nlist2)}
-    if (na | nb | nc | nd_ | nl1 | nl2) =? 0 {return int64(c)}
-    let l1=NodeWord(dst[0].list)
-    if na not=? 0 {
-        let la=node_clone_leaf(@store na)
-        let ra=if la >=? 0 {int32<overflow='wrap'>(la)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists na))}
-        store.ptr[c].a=ra
-    }
-    if nb not=? 0 {
-        let lb=node_clone_leaf(@store nb)
-        let rb=if lb >=? 0 {int32<overflow='wrap'>(lb)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists nb))}
-        store.ptr[c].b=rb
-    }
-    if nc not=? 0 {
-        let lc=node_clone_leaf(@store nc)
-        let rc=if lc >=? 0 {int32<overflow='wrap'>(lc)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists nc))}
-        store.ptr[c].c=rc
-    }
-    if nd_ not=? 0 {node_clone_d_slow(@store @lists c nd_)}
-    if nl1 >? 0 {
-        if nl1 =? 1 {
-            let k0=NodeWord(lists.ptr[l1])
-            let l0=node_clone_leaf(@store k0)
-            let c0=if l0 >=? 0 {int32<overflow='wrap'>(l0)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists k0))}
+    let cur_n=NodeWord(sh[1])
+    let cap_n=NodeWord(sh[2])
+    let shared=sh[0] not=? 1
+    let root_c:NodeWord=0
+    let tag:NodeWord=7
+    let dst_id:NodeWord=0
+    let src_id:NodeWord=root0
+    loop true {
+        if tag =? 5 {
+            let count=blen - src_id
+            blen=src_id
             let lp=lists.ptr
-            let lh=(lp as ptr<int64>) - 3
-            let start=NodeWord(lh[1])
-            if lh[0] =? 1 and start <? NodeWord(lh[2]) {
-                lh[1]=int64(start + 1)
-                lp[start]=c0
-            } else {start=node_clone_push1_slow(@lists c0)}
-            let dstc=store.ptr + c
+            let start:NodeWord=0
+            if lp not=? (uint64(0) as ptr<int32>) {
+                let lh=(lp as ptr<int64>) - 3
+                let st=NodeWord(lh[1])
+                if lh[0] =? 1 and st + count <=? NodeWord(lh[2]) {
+                    lh[1]=int64(st + count)
+                    mem_copy(lp + st bp + src_id int64(count * 4))
+                    start=st
+                } else {
+                    sh[1]=int64(cur_n)
+                    start=node_clone_append_i32(@lists bp + src_id count)
+                    sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+                }
+            } else {
+                sh[1]=int64(cur_n)
+                start=node_clone_append_i32(@lists bp + src_id count)
+                sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+            }
+            let dstc=sp + dst_id
             dstc[0].list=int32<overflow='wrap'>(start)
-            dstc[0].nlist=int32(1)
-        } else if nl1 =? 2 {
-            let k0=NodeWord(lists.ptr[l1])
-            let k1=NodeWord(lists.ptr[l1 + 1])
-            let l0=node_clone_leaf(@store k0)
-            let c0=if l0 >=? 0 {int32<overflow='wrap'>(l0)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists k0))}
-            let l1c=node_clone_leaf(@store k1)
-            let c1=if l1c >=? 0 {int32<overflow='wrap'>(l1c)} else {int32<overflow='wrap'>(node_clone_tree(@store @lists k1))}
-            let lp=lists.ptr
-            let lh=(lp as ptr<int64>) - 3
-            let start=NodeWord(lh[1])
-            if lh[0] =? 1 and start + 2 <=? NodeWord(lh[2]) {
-                lh[1]=int64(start + 2)
-                lp[start]=c0
-                lp[start + 1]=c1
-            } else {start=node_clone_push2_slow(@lists c0 c1)}
-            let dstc=store.ptr + c
-            dstc[0].list=int32<overflow='wrap'>(start)
-            dstc[0].nlist=int32(2)
-        } else {
-            node_clone_list_many(@store @lists c l1 nl1)
+            dstc[0].nlist=int32<overflow='wrap'>(count)
+            if top =? 0 {break}
+            top -= 1
+            let item=NodeWord(stk[top])
+            tag=item & 7
+            dst_id=(item >> 3) & 0x1FFFFFFF
+            src_id=item >> 32
+            continue
         }
+        if tag =? 6 {
+            let count=blen - src_id
+            blen=src_id
+            sh[1]=int64(cur_n)
+            node_clone_finish_l2(@store @lists dst_id src_id count)
+            sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+            if top =? 0 {break}
+            top -= 1
+            let item=NodeWord(stk[top])
+            tag=item & 7
+            dst_id=(item >> 3) & 0x1FFFFFFF
+            src_id=item >> 32
+            continue
+        }
+        if shared or cur_n >=? cap_n {
+            sh[1]=int64(cur_n)
+            node_clone_grow(@store)
+            sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+        }
+        let c=cur_n
+        cur_n += 1
+        let dst=sp + c
+        mem_copy(dst sp + src_id size_of<Node>)
+        let k=dst[0].kind
+        if k not=? 'fn_' and k not=? 'struct_' and k not=? 'enum_' {dst[0].sym=0}
+        if k not=? 'conv' {dst[0].type=0}
+        dst[0].flags=int32<overflow='wrap'>(dst[0].flags and not NODE_CHECKED)
+        if tag =? 0 {
+            sp[dst_id].a=int32<overflow='wrap'>(c)
+        } else if tag =? 1 {
+            sp[dst_id].b=int32<overflow='wrap'>(c)
+        } else if tag =? 2 {
+            sp[dst_id].c=int32<overflow='wrap'>(c)
+        } else if tag =? 4 {
+            bp[dst_id]=int32<overflow='wrap'>(c)
+        } else if tag =? 7 {
+            root_c=c
+        } else {
+            sh[1]=int64(cur_n)
+            let oe2=node_with_d(sp[dst_id].op_ext int32<overflow='wrap'>(c))
+            sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+            sp[dst_id].op_ext=oe2
+            dst=sp + c
+        }
+        let na=NodeWord(dst[0].a)
+        let nb=NodeWord(dst[0].b)
+        let nc=NodeWord(dst[0].c)
+        let ext=NodeWord(dst[0].op_ext >> uint32(8))
+        let nl1=NodeWord(dst[0].nlist)
+        if (na | nb | nc | nl1 | ext) not=? 0 {
+            let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
+            let nl2:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].nlist2)}
+            let need_s=top + nl1 + nl2 + 6
+            if need_s >? scap {
+                sh[1]=int64(cur_n)
+                node_clone_stk_grow(need_s)
+                stk=node_clone_stk.ptr; scap=NodeWord(node_clone_stk.length)
+                sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+                dst=sp + c
+            }
+            if nl1 + nl2 >? 0 {
+                let need_b=blen + nl1 + nl2
+                if need_b >? bcap {
+                    sh[1]=int64(cur_n)
+                    node_clone_buf_grow(need_b)
+                    bp=node_clone_buf.ptr; bcap=NodeWord(node_clone_buf.length)
+                    sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+                    dst=sp + c
+                }
+            }
+            if nl2 >? 0 {
+                let l2=NodeWord(node_exts_p[ext].list2)
+                let base2=blen
+                blen += nl2
+                stk[top]=int64((base2 << 32) | (c << 3) | 6); top += 1
+                let lp=lists.ptr
+                let i:NodeWord=nl2
+                loop i >? 0 {
+                    i -= 1
+                    let ch=NodeWord(lp[l2 + i])
+                    if ch =? 0 {bp[base2 + i]=int32(0)} else {
+                        stk[top]=int64((ch << 32) | ((base2 + i) << 3) | 4); top += 1
+                    }
+                }
+            }
+            if nl1 >? 0 {
+                let l1=NodeWord(dst[0].list)
+                let base1=blen
+                blen += nl1
+                stk[top]=int64((base1 << 32) | (c << 3) | 5); top += 1
+                let lp=lists.ptr
+                let i:NodeWord=nl1
+                loop i >? 0 {
+                    i -= 1
+                    let ch=NodeWord(lp[l1 + i])
+                    if ch =? 0 {bp[base1 + i]=int32(0)} else {
+                        stk[top]=int64((ch << 32) | ((base1 + i) << 3) | 4); top += 1
+                    }
+                }
+            }
+            if nd_ not=? 0 {stk[top]=int64((nd_ << 32) | (c << 3) | 3); top += 1}
+            if nc not=? 0 {stk[top]=int64((nc << 32) | (c << 3) | 2); top += 1}
+            if nb not=? 0 {stk[top]=int64((nb << 32) | (c << 3) | 1); top += 1}
+            if na not=? 0 {
+                tag=0; dst_id=c; src_id=na
+                continue
+            }
+        }
+        if top =? 0 {break}
+        top -= 1
+        let item=NodeWord(stk[top])
+        tag=item & 7
+        dst_id=(item >> 3) & 0x1FFFFFFF
+        src_id=item >> 32
     }
-    if nl2 >? 0 {
-        node_clone_list2(@store @lists c NodeWord(node_exts_p[ext].list2) nl2)
-    }
-    int64(c)
+    sh[1]=int64(cur_n)
+    int64(root_c)
 }
 node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
     let n=NodeWord(n0)

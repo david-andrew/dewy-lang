@@ -15,7 +15,7 @@ from p"parser_stmts.dewy" import (parse_block parse_comprehension parse_if parse
 from p"parser_decls.dewy" import (parse_type)
 from p"parser_cursor.dewy" import (accept advance cur_pos partner pk pkn space_before)
 from p"parser_errors.dewy" import (keyword_name_error)
-from p"parser_expr.dewy" import (parse_args parse_expr)
+from p"parser_expr.dewy" import (parse_args parse_expr pe_special_hi)
 from p"parser_positions.dewy" import (index_end line_indent nk_is nl_before prev_end)
 from p"parser_units.dewy" import (apply_unit is_unit_group)
 from p"util.jo" import (intern intern_sub name_of pos_in_lib)
@@ -24,25 +24,56 @@ from p"@lib/core/str.jo" import (find_byte)
 
 FormWord:type=int64<overflow='wrap'>
 
+parse_primary_err=(t:FormWord pos:int64 k:Tok):>int64=>$unsafe {
+    if t <? -999999 {return parse_primary_err(0 pos k)}
+    habit(t 'eof')
+    if k =? 'ident' or k =? 'int_lit' {fatal(pos "unexpected '{tok_src(t)}'")}
+    if k =? 'indent' {
+        if mixed_indent_note() not=? "" {fatal(pos "unexpected indentation{mixed_indent_note()}")}
+        if t >? 1 and p_toks[t - 1].kind =? 'newline' and p_toks[t - 2].kind not=? 'colon' {
+            let here=line_indent(p_toks[t + 1].pos)
+            let above=line_indent(p_toks[t - 2].pos)
+            if here >? above and here - above <=? 2 {fatal(pos "this line is indented more than the line above ({here} spaces, the line above has {above})")}
+            fatal(pos "unexpected indentation (does the line above need a `:` at its end?)")
+        }
+        fatal(pos "unexpected indentation (this line is indented deeper than the lines around it)")
+    }
+    if k =? 'newline' or k =? 'eof' {fatal(prev_end() "expected an expression here")}
+    if k =? 'colon' and t >=? 2 and p_toks[t - 1].kind =? 'assign' and p_toks[t - 2].kind =? 'ident' {fatal(pos "a function is written `{tok_src(t - 2)} = ():` (its parameters, maybe none, in brackets before the colon)")}
+    if k =? 'star' {fatal(pos "what a pointer points at is `p[0]` (its fields: `p.x`); there is no `*` before a value")}
+    if k =? 'kw_loop' {fatal(pos "a loop cannot follow a `:` on the same line: put it on a line of its own, indented below")}
+    if t >=? 2 and p_toks[t - 1].kind =? 'lparen' and p_toks[t - 2].kind =? 'ident' and tok_src(t - 2) =? "for" {fatal(p_toks[t - 2].pos "loops are `loop i in [0..8):` (i from 0 to 7) and `loop g in gems:` (each element)")}
+    if (k =? 'lt' or k =? 'gt' or k =? 'le' or k =? 'ge' or k =? 'eq' or k =? 'ne') and t >=? 1 and (p_toks[t - 1].kind =? 'kw_and' or p_toks[t - 1].kind =? 'kw_or') {fatal(pos "after `{tok_src(t - 1)}`, write the whole comparison again: `score > 10 and score < 20`")}
+    if nk_is(t 'assign') and keywords.get(tok_src(t)) not=? none {fatal(pos "'{tok_src(t)}' is a word Dewy keeps for itself, so it cannot name an argument or a variable (call it something else)")}
+    fatal(pos "expected an expression, found {tok_name(k)}")
+}
+
 # The Jo parser owns the EOF-terminated token stream and node arena. These
 # recursive forms read its indexed state directly and reacquire node slots after
 # builders or recursive calls, which may grow the arena.
 parse_primary=():>int64=>$unsafe {
-    let t=ti
-    let pos=cur_pos()
-    let k=pk()
+    let tp=p_toks
+    let t=FormWord(ti)
+    let pos=tp[t].pos
+    let k=tp[t].kind
     match k {
         <'ident'> => {
+            let iv=tp[t].ival
+            if FormWord(iv) >? pe_special_hi {
+                ti=t + 1
+                let n=mk('ident' pos)
+                nodes.ptr[n].name=int32<overflow='wrap'>(iv)
+                return n
+            }
             if p_id_async =? 0 {
                 p_id_async=intern("async")
                 p_id_await=intern("await")
                 p_id_underscore=intern("_")
             }
-            let iv=p_toks[t].ival
-            if (iv =? p_id_async and p_toks[t + 1].kind =? 'lparen' and partner(t + 1) >? t and (p_toks[partner(t + 1) + 1].kind =? 'colon' or p_toks[partner(t + 1) + 1].kind =? 'arrow')) or (iv =? p_id_await and p_toks[t + 1].kind =? 'ident') {
+            if (iv =? p_id_async and tp[t + 1].kind =? 'lparen' and partner(t + 1) >? t and (tp[partner(t + 1) + 1].kind =? 'colon' or tp[partner(t + 1) + 1].kind =? 'arrow')) or (iv =? p_id_await and tp[t + 1].kind =? 'ident') {
                 fatal(pos "there is no async or await: something that takes time is a state changed a little in update each frame, or steps in `Actions` (`steps.then(0.3, (): drop())`, `steps.update(dt)` in update)")
             }
-            advance();
+            ti=t + 1
             if iv =? p_id_underscore {return mk('hole' pos)}
             if iv =? id_end and p_index.length >? 0 {return index_end(pos)}
             let n=mk('ident' pos)
@@ -50,46 +81,58 @@ parse_primary=():>int64=>$unsafe {
             return n
         }
         <'int_lit'> => {
-            advance();
+            ti=t + 1
             let n=mk('int_lit' pos)
-            let iv=p_toks[t].ival
-            nodes.ptr[n].ival=iv
-            add_flag(n NF_LITERAL)
-            if iv <? 0 {add_flag(n NF_U64)}
+            let iv=tp[t].ival
+            let nd=nodes.ptr + n
+            nd[0].ival=iv
+            nd[0].flags=int32<overflow='wrap'>(if iv <? 0 {FormWord(NF_LITERAL) | FormWord(NF_U64)} else {FormWord(NF_LITERAL)})
             return n
         }
         <'float_lit'> => {
-            advance();
+            ti=t + 1
+            let fv=f64_from_bits(uint64<overflow='wrap'>(tp[t].ival))
             let n=mk('float_lit' pos)
-            nodes.ptr[n].op_ext=node_with_fval(nodes.ptr[n].op_ext (f64_from_bits(uint64<overflow='wrap'>(p_toks[t].ival))))
-            add_flag(n NF_LITERAL)
+            nodes.ptr[n].op_ext=node_with_fval(nodes.ptr[n].op_ext fv)
+            nodes.ptr[n].flags |= int32<overflow='wrap'>(NF_LITERAL)
             return n
         }
-        <'str_lit'> => {advance(); return parse_string_token(t)}
+        <'str_lit'> => {ti=t + 1; return parse_string_token(t)}
         <'kw_true'|'kw_false'> => {
-            advance();
+            ti=t + 1
             let n=mk('bool_lit' pos)
             if k =? 'kw_true' {nodes.ptr[n].ival=1}
             return n
         }
-        <'kw_none'> => {advance(); return mk('none_lit' pos)}
-        <'kw_null'> => {advance(); return mk('null_lit' pos)}
+        <'kw_none'> => {ti=t + 1; return mk('none_lit' pos)}
+        <'kw_null'> => {ti=t + 1; return mk('null_lit' pos)}
         <'dot'> => {
-            advance();
-            if pk() =? 'int_lit' and p_toks[ti].ival >=? 0 and p_toks[ti].ival <=? 9 {fatal(cur_pos() "the key {p_toks[ti].ival} is `.n{p_toks[ti].ival}` (a name cannot start with a digit)")}
+            ti=t + 1
+            if tp[t + 1].kind =? 'ident' {
+                ti=t + 2
+                let n=mk('dotname' pos)
+                nodes.ptr[n].name=int32<overflow='wrap'>(tp[t + 1].ival)
+                return n
+            }
+            if tp[t + 1].kind =? 'int_lit' and tp[t + 1].ival >=? 0 and tp[t + 1].ival <=? 9 {fatal(tp[t + 1].pos "the key {tp[t + 1].ival} is `.n{tp[t + 1].ival}` (a name cannot start with a digit)")}
             let n=mk('dotname' pos)
             nodes.ptr[n].name=int32<overflow='wrap'>(expect_name("name after '.'"))
             return n
         }
         <'lparen'> => {
-            if is_fn_literal(ti) {return parse_fn_literal('lambda' 0 pos)}
-            advance();
-            if accept('rparen') {return mk('tuple' pos)}
+            if is_fn_literal(t) {return parse_fn_literal('lambda' 0 pos)}
+            ti=t + 1
+            if tp[t + 1].kind =? 'rparen' {ti=t + 2; return mk('tuple' pos)}
             let saved_m=p_matrix
             p_matrix=0
             let e=parse_expr()
             p_matrix=saved_m
-            if pk() =? 'comma' {
+            let k2=tp[ti].kind
+            if k2 =? 'rparen' and not (nodes.ptr[e].kind =? 'range' and (nodes.ptr[e].flags & int32<overflow='wrap'>(NF_BARE)) not=? 0) {
+                ti=FormWord(ti) + 1
+                return e
+            }
+            if k2 =? 'comma' {
                 let n=mk('tuple' pos)
                 let base=p_list_buf.length
                 p_list_buf.push(e)
@@ -103,7 +146,7 @@ parse_primary=():>int64=>$unsafe {
                 set_list_span(n @p_list_buf base)
                 return n
             }
-            if nodes.ptr[e].kind =? 'range' and has_flag(e NF_BARE) and (pk() =? 'rparen' or pk() =? 'rbrack') {
+            if nodes.ptr[e].kind =? 'range' and has_flag(e NF_BARE) and (k2 =? 'rparen' or k2 =? 'rbrack') {
                 range_close(e pos false)
                 return e
             }
@@ -112,8 +155,8 @@ parse_primary=():>int64=>$unsafe {
         }
         <'lbrack'> => {return parse_bracket()}
         <'lbrace'> => {
-            advance();
-            if pk() =? 'kw_loop' {return parse_comprehension(pos true)}
+            ti=t + 1
+            if tp[t + 1].kind =? 'kw_loop' {return parse_comprehension(pos true)}
             let n=mk('map_lit' pos)
             let base=p_list_buf.length
             let saved_m=p_matrix
@@ -137,26 +180,7 @@ parse_primary=():>int64=>$unsafe {
         <'kw_match'> => {return parse_match()}
         _ => {}
     }
-    habit(t 'eof')
-    if k =? 'ident' or k =? 'int_lit' {fatal(pos "unexpected '{tok_src(t)}'")}
-    if k =? 'indent' {
-        if mixed_indent_note() not=? "" {fatal(pos "unexpected indentation{mixed_indent_note()}")}
-        if t >? 1 and p_toks[t - 1].kind =? 'newline' and p_toks[t - 2].kind not=? 'colon' {
-            let here=line_indent(p_toks[t + 1].pos)
-            let above=line_indent(p_toks[t - 2].pos)
-            if here >? above and here - above <=? 2 {fatal(pos "this line is indented more than the line above ({here} spaces, the line above has {above})")}
-            fatal(pos "unexpected indentation (does the line above need a `:` at its end?)")
-        }
-        fatal(pos "unexpected indentation (this line is indented deeper than the lines around it)")
-    }
-    if k =? 'newline' or k =? 'eof' {fatal(prev_end() "expected an expression here")}
-    if k =? 'colon' and t >=? 2 and p_toks[t - 1].kind =? 'assign' and p_toks[t - 2].kind =? 'ident' {fatal(pos "a function is written `{tok_src(t - 2)} = ():` (its parameters, maybe none, in brackets before the colon)")}
-    if k =? 'star' {fatal(pos "what a pointer points at is `p[0]` (its fields: `p.x`); there is no `*` before a value")}
-    if k =? 'kw_loop' {fatal(pos "a loop cannot follow a `:` on the same line: put it on a line of its own, indented below")}
-    if t >=? 2 and p_toks[t - 1].kind =? 'lparen' and p_toks[t - 2].kind =? 'ident' and tok_src(t - 2) =? "for" {fatal(p_toks[t - 2].pos "loops are `loop i in [0..8):` (i from 0 to 7) and `loop g in gems:` (each element)")}
-    if (k =? 'lt' or k =? 'gt' or k =? 'le' or k =? 'ge' or k =? 'eq' or k =? 'ne') and t >=? 1 and (p_toks[t - 1].kind =? 'kw_and' or p_toks[t - 1].kind =? 'kw_or') {fatal(pos "after `{tok_src(t - 1)}`, write the whole comparison again: `score > 10 and score < 20`")}
-    if nk_is(t 'assign') and keywords.get(tok_src(t)) not=? none {fatal(pos "'{tok_src(t)}' is a word Dewy keeps for itself, so it cannot name an argument or a variable (call it something else)")}
-    fatal(pos "expected an expression, found {tok_name(k)}")
+    parse_primary_err(t pos k)
 }
 
 parse_index_item=():>int64=>$unsafe {

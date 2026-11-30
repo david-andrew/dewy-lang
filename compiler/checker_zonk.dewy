@@ -181,6 +181,14 @@ xz_set_kf=(p:ptr<uint8> @tmp:array<Node> ks:array<NK> v:uint8):>void=>$unsafe {
         p[int64(tagp[0])]=v
     }
 }
+xz_stack_grow=(need:XZWord):>ptr<int64>=>$unsafe {
+    if need <? -999999 {return xz_stack_grow(0)}
+    let ncap:XZWord=XZWord(xz_stack.length) * 2
+    if ncap <? 256 {ncap=256}
+    if ncap <? need {ncap=need}
+    xz_stack.resize(ncap)
+    xz_stack.ptr
+}
 xz_init_kflags=():>void=>$unsafe {
     xz_kflags_arr=fill(uint8(0) 128)
     let p=xz_kflags_arr.ptr
@@ -194,13 +202,13 @@ xz_init_kflags=():>void=>$unsafe {
     xz_set_kf(p @tmp ['ident'] uint8(4 | 16))
     xz_set_kf(p @tmp ['lambda' 'lazy_' 'for_' 'while_'] uint8(2 | 4))
     xz_kflags_p=p
+    if xz_stack.length <? 256 {xz_stack_grow(256);}
 }
 
 # Mode bits: bit 1 = fixed-index proofs (fi_*), bit 2 = zonk type variables.
 xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
     if root =? 0 {return}
-    if xz_kflags_arr.length =? 0 {xz_init_kflags()}
-    if xz_stack.length <? 256 {xz_stack.resize(256)}
+    if xz_kflags_p =? (uint64(0) as ptr<uint8>) {xz_init_kflags()}
     let kf_p=xz_kflags_p
     let st=xz_stack.ptr
     let cap=xz_stack.length
@@ -209,8 +217,6 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
     let lists_p=xz_lists[0].ptr
     let types_p:ptr<TypeInfo>=if (Mode & 2) not=? 0 {xz_types[0].ptr} else {uint64(0) as ptr<TypeInfo>}
     let locals_p=xz_locals[0].ptr
-    let idx_delta:XZWord=0
-    let ug_delta:XZWord=0
     let sp:XZWord=0
     let n=root
     loop true {
@@ -254,16 +260,16 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
                 if k =? 'ident' {
                     let aux=node[0].aux
                     if aux =? 1 {
-                        if (XZWord(locals_p[XZWord(node[0].sym)].flags) & 8) not=? 0 {ug_delta=ug_delta + 1}
+                        if (XZWord(locals_p[XZWord(node[0].sym)].flags) & 8) not=? 0 {xz_user_globals[0]=xz_user_globals[0] + 1}
                     } else if aux =? 2 {
-                        if not zonk_prelude(XZWord(xz_globals[0].ptr[XZWord(node[0].sym)].mod)) {ug_delta=ug_delta + 1}
+                        if not zonk_prelude(XZWord(xz_globals[0].ptr[XZWord(node[0].sym)].mod)) {xz_user_globals[0]=xz_user_globals[0] + 1}
                     }
                     if sp =? 0 {break}
                     sp=sp - 1
                     n=XZWord(st[sp])
                     continue
                 }
-                if k =? 'index' or (k =? 'call' and node[0].aux =? 0 and node[0].nlist =? 3 and xz_swap_call(node[0].aux node[0].nlist node[0].sym)) {idx_delta=idx_delta + 1}
+                if k =? 'index' or (k =? 'call' and node[0].aux =? 0 and node[0].nlist =? 3 and xz_swap_call(node[0].aux node[0].nlist node[0].sym)) {xz_indexes[0]=xz_indexes[0] + 1}
                 if k =? 'fn_' {
                     collect=false
                     xz_collect[0]=false
@@ -279,9 +285,8 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
                 }
                 if collect and (k =? 'for_' or k =? 'while_') {
                     if sp + 1 >? cap {
-                        cap=(sp + 1) * 2
-                        xz_stack.resize(cap)
-                        st=xz_stack.ptr
+                        st=xz_stack_grow(sp + 1)
+                        cap=xz_stack.length
                     }
                     st[sp]=int64(0 - n)
                     sp=sp + 1
@@ -317,9 +322,8 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
         let n2:XZWord=if has_ext {XZWord(node_nlist2(ext))} else {0}
         let slots:XZWord=if (Mode & 1) not=? 0 {6} else {3}
         if sp + n1 + n2 + slots >? cap {
-            cap=(sp + n1 + n2 + slots) * 2
-            xz_stack.resize(cap)
-            st=xz_stack.ptr
+            st=xz_stack_grow(sp + n1 + n2 + slots)
+            cap=xz_stack.length
         }
         if n2 >? 0 {
             let l2=XZWord(node_list2(ext))
@@ -441,8 +445,6 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
         sp=sp - 1
         n=XZWord(st[sp])
     }
-    if idx_delta not=? 0 {xz_indexes[0]=xz_indexes[0] + idx_delta}
-    if ug_delta not=? 0 {xz_user_globals[0]=xz_user_globals[0] + ug_delta}
 }
 xz_tree=(root:XZWord):>void=>{xz_walk<2>(root)}
 # Frozen FK_NORMAL ordinal 0 and LF_ASSIGNED 16.

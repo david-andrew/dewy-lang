@@ -158,6 +158,8 @@ fact_cond_flatten=(n:ConditionWord op_is_and:bool membership_owner:bool @out:arr
     true
 }
 
+let fco_leaves_pool:array<int64>=[]
+
 # In-place condition evaluation: @state holds the entry state and receives the
 # `sense` branch; @other receives the `not sense` branch when `need_other`.
 # Avoids FactPaths triple-FactState copies and drops on the hot non-query path.
@@ -173,7 +175,7 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         if same_side {
             let want_bit:ConditionWord=if sense {2} else {1}
             if need_other and not ownership_fact_cleanup and state.conditional.length =? 0 {
-                let leaves:array<int64>=[]
+                let leaves=fco_leaves_pool; fco_leaves_pool=[]; if leaves.length >? 0 {__set_len(leaves 0)}
                 if fact_cond_flatten(n (k =? 'and_') membership_owner @leaves) and leaves.length >=? 2 and (fact_speculating >? 0 or (fact_either_wanted & want_bit) =? 0 or leaves.length >=? 3) {
                     let sv=fact_cond_single_var(leaves.ptr[0] state membership_owner)
                     if sv[0] >? 0 {
@@ -190,12 +192,14 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
                             let r0=fact_bound_ref(@state v0)
                             if not state.live {
                                 if other.live {other=FactState(live=false)}
+                                fco_leaves_pool=leaves
                                 return FactCondMeta(r0 0)
                             }
                             let tr0=fact_truth_ref(@state v0)
                             if (tr0 =? 0 and s0) or (tr0 =? 1 and not s0) {
                                 other=state
                                 state=FactState(live=false)
+                                fco_leaves_pool=leaves
                                 return FactCondMeta(r0 0)
                             }
                             if tr0 <? 0 {
@@ -226,11 +230,13 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
                                 if not need_state {state=FactState(live=false)}
                                 other=entry
                                 if not can_fail and state.live {fact_assume(@other v0 (not s0) tr0)}
+                                fco_leaves_pool=leaves
                                 return FactCondMeta(r0 0)
                             }
                         }
                     }
                 }
+                fco_leaves_pool=leaves
             }
             let ma=fact_cond_out(ConditionWord(nodes.ptr[n].a) @state @other true need_other sense)
             let a_cont_live=state.live
@@ -256,7 +262,7 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         }
         let want_bit:ConditionWord=if sense {1} else {2}
         if need_state and not ownership_fact_cleanup and state.conditional.length =? 0 {
-            let leaves:array<int64>=[]
+            let leaves=fco_leaves_pool; fco_leaves_pool=[]; if leaves.length >? 0 {__set_len(leaves 0)}
             if fact_cond_flatten(n (k =? 'and_') membership_owner @leaves) and leaves.length >=? 2 and (fact_speculating >? 0 or (fact_either_wanted & want_bit) =? 0 or leaves.length >=? 3) {
                 let sv=fact_cond_single_var(leaves.ptr[0] state membership_owner)
                 if sv[0] >? 0 {
@@ -273,11 +279,13 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
                         let r0=fact_bound_ref(@state v0)
                         if not state.live {
                             if need_other and other.live {other=FactState(live=false)}
+                            fco_leaves_pool=leaves
                             return FactCondMeta(r0 0)
                         }
                         let tr0=fact_truth_ref(@state v0)
                         if (tr0 =? 1 and s0) or (tr0 =? 0 and not s0) {
                             if need_other and other.live {other=FactState(live=false)}
+                            fco_leaves_pool=leaves
                             return FactCondMeta(r0 0)
                         }
                         if tr0 <? 0 {
@@ -309,11 +317,13 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
                             if need_other {other=cont}
                             state=entry
                             if not can_sc and cont.live {fact_assume(@state v0 s0 tr0)}
+                            fco_leaves_pool=leaves
                             return FactCondMeta(r0 0)
                         }
                     }
                 }
             }
+            fco_leaves_pool=leaves
         }
         let sc_a=FactState(live=false)
         let ma=fact_cond_out(ConditionWord(nodes.ptr[n].a) @state @sc_a true need_state (not sense))
