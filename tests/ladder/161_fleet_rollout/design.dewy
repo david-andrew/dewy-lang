@@ -1,0 +1,214 @@
+# Tier 5 / 161 / milestone 18
+# Acceptance: Roll a release out to a fleet in waves read from stdin. Each wave
+# is a pipeline: a feeder task queues the hosts on a bounded channel, workers
+# take them, fetch the artifact from the first mirror that answers
+# (`first_ok`), probe health under a per-probe deadline (`within`) with
+# retries, and send outcomes on channels of their own that the wave drains as
+# one `merged` inbox. A failed migration fails its worker, which cancels the
+# wave's other tasks; a wave over its own deadline is cut off by an outer
+# `within`; a wave past the failure budget is stopped by `cancel(g)`. Later
+# waves are skipped once one rolls back. Every listing is sorted, so the order
+# tasks finish in never shows.
+
+Mirror:type = [name:string wait:Duration | none]   # none: the mirror is down
+Host:type = [
+    name:string
+    mirrors:array<Mirror>
+    probes:array<Duration>          # how long each probe takes to answer
+    drain:Duration                  # time spent draining connections
+    fatal:string | none             # a migration that fails
+]
+Wave:type = [number:int64 hosts:array<Host>]
+
+Outcome:type = [host:string worker:int note:string healthy:bool probes:int timeouts:int]
+Rollback:type = type of error & [host:string reason:string]
+Unreachable:type = type of error
+Failed:type = type of error & [why:string]
+
+PROBE_LIMIT = 100ms
+WAVE_LIMIT = 1s
+RETRIES = 3
+WORKERS = 2
+
+# --- reading the plan --------------------------------------------------------
+
+Problem:type = [line:int64 text:string]
+Bad:type = type of error & [reason:string]
+
+delay = (text:string):>Duration | Bad => {
+    let d = Duration(text) ?? return Bad["'{text}' is not a time like 20ms"]
+    if d <? 0s or d >? 5s return Bad["'{text}' is outside 0s to 5s"]
+    d
+}
+
+mirror_in = (word:string):>Mirror | Bad => {
+    let parts = word.split("=")
+    if parts.length not=? 2 return Bad["expected MIRROR=TIME, got '{word}'"]
+    if parts[1] =? "down" return Mirror[parts[0] none]
+    Mirror[parts[0] delay(parts[1]) or_throw]
+}
+
+host_in = (words:array<string>):>Host | Bad => {
+    if words.length <? 2 return Bad["a host needs a name"]
+    let host = Host[words[1] [] [] 0s none]
+    loop word in words[2..] {
+        if word.startswith("fatal=") host.fatal = word[6..].replace("_" " ")
+        else if word.startswith("drain=") host.drain = delay(word[6..]) or_throw
+        else if word.startswith("probes=") {
+            loop part in word[7..].split(",") { host.probes.push(delay(part) or_throw) }
+        } else host.mirrors.push(mirror_in(word) or_throw)
+    }
+    if host.mirrors.length =? 0 return Bad["{host.name} has no mirror"]
+    if host.probes.length =? 0 return Bad["{host.name} has no probe"]
+    host
+}
+
+plan_in = (text:string @problems:array<Problem>):>array<Wave> => {
+    let waves:array<Wave> = []
+    loop raw in text.split("\n") and n in 1.. {
+        let line = raw.trim
+        if line =? "" or line.startswith("#") continue
+        let words = line.split
+        if words.length =? 0 continue
+        if words[0] =? "wave" {
+            waves.push(Wave[waves.length + 1 []])
+        } else if words[0] =? "host" {
+            if waves.length =? 0 { problems.push(Problem[n "a host before any wave"]); continue }
+            match host_in(words) {
+                bad:Bad => problems.push(Problem[n bad.reason])
+                host:Host => waves[waves.length - 1].hosts.push(host)
+            }
+        } else {
+            problems.push(Problem[n "unknown command '{words[0]}'"])
+        }
+    }
+    waves
+}
+
+# --- one host ----------------------------------------------------------------
+
+fetch = (m:Mirror):>string | Unreachable | Canceled => {
+    sleep(m.wait ?? return Unreachable) or_throw
+    m.name
+}
+
+probe = (answer:Duration):>Duration | Canceled => {
+    sleep(answer) or_throw
+    answer
+}
+
+deploy = (host:Host worker:int):>Outcome | Rollback | Canceled => {
+    if host.mirrors.length =? 0 or host.probes.length =? 0 return Outcome[host.name worker "nothing to do" false 0 0]
+    let source = first_ok(@fetch.(host.mirrors)...)
+    let mirror = match source {
+        name:string => name
+        <Canceled> => return Canceled
+        _ => return Outcome[host.name worker "no artifact: every mirror is down" false 0 0]
+    }
+    if host.fatal is? string return Rollback[host.name host.fatal]
+    sleep(host.drain) or_throw
+    let timeouts = 0
+    loop attempt in [0..RETRIES) {
+        let answer = host.probes.get(attempt) ?? host.probes.last
+        match within(PROBE_LIMIT @probe(answer)) {
+            <Timeout> => { timeouts += 1 }
+            <Canceled> => return Canceled
+            _ => return Outcome[host.name worker "from {mirror}, healthy on probe {attempt + 1}" true attempt + 1 timeouts]
+        }
+    }
+    Outcome[host.name worker "from {mirror}, unhealthy: {timeouts} probes timed out" false RETRIES timeouts]
+}
+
+# --- one wave ----------------------------------------------------------------
+
+feed = (queue:Channel<Host> hosts:array<Host>):>void | Unsent<Host> => {
+    loop host in hosts { queue.send(host) or_throw }
+    queue.close()
+}
+
+work = (queue:Channel<Host> out:Channel<Outcome> worker:int):>void | Rollback | Canceled | Unsent<Outcome> => {
+    loop true {
+        let next = queue.receive
+        if next is? Closed break
+        let host = next or_throw
+        out.send(deploy(host worker) or_throw) or_throw
+    }
+    out.close()
+}
+
+Ledger:type = [done:array<Outcome> stopped:bool]
+
+run_wave = (wave:Wave budget:int64 ledger:Mutex<Ledger>):>void | Rollback | Failed | Canceled => {
+    let queue = channel<Host>(2)
+    let outs = [loop _ in [0..WORKERS) channel<Outcome>(2)]
+    let failures = 0
+    let result = concurrent g {
+        spawn feed(queue wave.hosts)
+        loop out in outs and worker in 1.. spawn work(queue out worker)
+        # (a wave that fails is canceled: the loop then ends, and the group gives the failure)
+        loop outcome in merged([loop out in outs @out.receive]...) {
+            if outcome is? Canceled break
+            let book = @(ledger.lock())
+            book.done.push(outcome)
+            if not outcome.healthy failures += 1
+            if failures >? budget {
+                book.stopped = true
+                cancel(g)
+                break
+            }
+        }
+    }
+    let book = @(ledger.lock())
+    match result {
+        r:Rollback => return r
+        <Canceled> => { if not book.stopped return Canceled }
+        e:exception => return Failed["{e}"]
+        _ => {}
+    }
+}
+
+main = (argv:array<string>) => {
+    let budget = 1
+    loop word in argv[$clamp 1..] {
+        if word.startswith("budget=") budget = int64(word[7..]) ?? 1
+    }
+    let text = read_stdin() or_throw
+    let problems:array<Problem> = []
+    let waves = plan_in(text @problems)
+    loop p in problems printl"line {p.line}: {p.text}"
+    let hosts = 0
+    loop w in waves hosts += w.hosts.length
+    printl"{waves.length} waves, {hosts} hosts, failure budget {budget} per wave"
+
+    let healthy = 0
+    let unhealthy = 0
+    let probes = 0
+    let timeouts = 0
+    let rolled_back = false
+    loop wave in waves {
+        if rolled_back { printl"wave {wave.number}: skipped after the rollback"; continue }
+        let ledger = mutex(Ledger[[] false])
+        let ended = within(WAVE_LIMIT @run_wave(wave budget ledger))
+        let book = @(ledger.lock())
+        let done = book.done.sorted(key=(o) => o.host)
+        let finished = set[loop o in done o.host]
+        let unfinished = [loop h in wave.hosts if h.name not in? finished h.name].sorted
+        let headline = match ended {
+            <Timeout> => "over its {WAVE_LIMIT} deadline"
+            r:Rollback => { rolled_back = true; "rolled back: {r.host} {r.reason}" }
+            e:exception => "failed: {e}"
+            _ => if book.stopped "stopped past the failure budget" else "done"
+        }
+        printl"wave {wave.number}: {wave.hosts.length} hosts, {headline}"
+        if not rolled_back {
+            loop o in done {
+                printl"  {o.host} {o.note}"
+                if o.healthy healthy += 1 else unhealthy += 1
+                probes += o.probes
+                timeouts += o.timeouts
+            }
+            if unfinished.length >? 0 printl"  unfinished: {unfinished.join(" ")}"
+        }
+    }
+    printl"healthy {healthy}, unhealthy {unhealthy}, probes {probes} ({timeouts} timed out)"
+}
