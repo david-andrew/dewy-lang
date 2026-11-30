@@ -8,6 +8,16 @@ HERE = Path(__file__).parent
 MASK = (1 << 64) - 1
 
 
+def fixed(x, places):
+    """an exact fraction to `places` decimals, half away from zero, as Dewy's fmt rounds one"""
+    scaled = abs(x) * 10**places
+    n = scaled.numerator // scaled.denominator
+    if scaled - n >= Fraction(1, 2):
+        n += 1
+    sign = '-' if x < 0 and n else ''
+    return f'{sign}{n // 10**places}.{n % 10**places:0{places}d}'
+
+
 def command_line():
     words = json.loads((HERE.parent / 'ladder.json').read_text())['programs'][HERE.name]['args']
     opts = dict(cells=60, cars=18, steps=30, limit=5, dawdle=25, seed=7, light=None, red=6, green=9)
@@ -83,7 +93,7 @@ def run():
             longest, stopped_at = queue, t
     out.append(f"{cars} cars on {n} cells for {o['steps']} steps, limit {o['limit']}, dawdle {o['dawdle']}%")
     mean = Fraction(moved, cars * o['steps'])
-    out.append(f"mean speed {float(mean):.3f} cells per step ({float(mean * 100 / o['limit']):.1f}% of the limit)")
+    out.append(f"mean speed {fixed(mean, 3)} cells per step ({fixed(mean * 100 / o['limit'], 1)}% of the limit)")
     if light is not None:
         out.append(f'{passed} cars past the light at cell {light}')
     out.append(f'longest queue {longest} cars, at step {stopped_at}')

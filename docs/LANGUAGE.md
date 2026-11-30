@@ -2187,8 +2187,9 @@ value made from written fractions (`1/3`, `rational(1 4)`) prints as
 digits end, otherwise as a fraction: `19.99*(8/100)` is `1.5992`, `1/3+0.5` is
 `5/6`. How a value prints never changes the value: `0.5 =? 1/2`, and both are
 the same dictionary key. `rational<int64>` prints the same way. Under `fmt`, a width alone adds
-no digits, `fmt'>7'(rational(120))` being `    120`; a precision formats it as
-a `float64`, `fmt'.2f'(x)`.
+no digits, `fmt'>7'(rational(120))` being `    120`. A fixed-point pattern (`f`, `%`) rounds
+it exactly, half away from zero, to the decimals it shows, so `fmt'.2f'(rational("0.075"))` is
+`0.08`; `e` and `g` format the `float64` it converts to.
 
 A `rational` binding without an annotation that a loop carries through `*`, `/`
 or `^` gets a warning: its parts can grow every iteration (`balance *= 1.05`,

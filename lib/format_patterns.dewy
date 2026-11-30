@@ -79,6 +79,31 @@ _fmt_problem=(p:string):>string|none=>{
     none
 }
 
+# How many decimals of the value a fixed-point pattern shows: its precision (six when it has none)
+# for `f` and, for `%`, two more, since it shows a hundred times the value; none for the other types
+# (`e`, `g`, a precision with no type). The pattern reads.
+_fmt_fixed_decimals=(p:string):>int64|none=>{
+    let b=p as array<uint8>
+    let n=b.length
+    if n =? 0 or (b[n - 1] not=? b'f' and b[n - 1] not=? b'%') {return none}
+    let decimals:int64=6
+    # (the precision's digits, after the '.' and before the type, past any fill and alignment)
+    let i:int64=0
+    if n >=? 2 and _fmt_align(b[1]) {i=2}
+    else if _fmt_align(b[0]) {i=1}
+    loop i <? n - 1 and b[i] not=? b'.' {i+=1}
+    if i <? n - 1 {
+        decimals=0
+        i+=1
+        loop i <? n - 1 and b[i] >=? b'0' and b[i] <=? b'9' and decimals <? 100000000 {
+            decimals=decimals*10+int64(b[i]-b'0')
+            i+=1
+        }
+    }
+    if b[n - 1] =? b'%' {decimals+=2}
+    decimals
+}
+
 # The pattern from byte i on, from the start of a character (malformed text may have stray bytes there).
 _fmt_rest=(p:string i:int64):>string=>{
     let b=p as array<uint8>

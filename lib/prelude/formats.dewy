@@ -1,4 +1,4 @@
-from p"../format_patterns.dewy" import (_fmt_integer _fmt_number _fmt_text _fmt_layout _fmt_on_integer _fmt_on_float _fmt_on_text _fmt_on_fraction _fmt_on_fraction_text _fmt_problem _fmt_kind _fmt_right)
+from p"../format_patterns.dewy" import (_fmt_integer _fmt_number _fmt_text _fmt_layout _fmt_on_integer _fmt_on_float _fmt_on_text _fmt_on_fraction _fmt_on_fraction_text _fmt_problem _fmt_kind _fmt_right _fmt_fixed_decimals)
 
 # Dewy's prelude: `fmt`, the one formatter. `fmt'.2f'` is a function that writes a number with
 # two decimals: `printl'{fmt'.2f'(x)}'`, or made once and used often, `let f2=fmt'.2f'` and then
@@ -64,10 +64,22 @@ $check_constant _fmt_on_float(p) "cannot format this value"
 _fmt_apply=(p:string x:float32):>string=>__format_valid(x p)
 $check_constant _fmt_on_text(p) "cannot format this value"
 _fmt_apply=(p:string x:string):>string=>__format_valid(x p)
-# (an exact fraction, chosen for one alone (checker_call_values.dewy): its own text under fill,
-# alignment and width alone, on the right as a number's; else the float64 it converts to)
+# (an exact fraction, chosen for one alone (call_forward.dewy): its own text under fill,
+# alignment and width alone, on the right as a number's; else the float64 it converts to, which
+# a fixed-point pattern first rounds exactly, half away from zero as exact values round (D31), to
+# the decimals it shows, so `fmt'.2f'(0.075)` is 0.08: the float64 nearest that grid value prints
+# its digits while they fit a float64's 15)
 $check_constant _fmt_on_fraction(p) "cannot format this value"
-_fmt_apply=<R>(p:string x:R):>string=>__format_valid(x as float64 p)
+_fmt_apply=<R>(p:string x:R):>string=>{
+    let wide:rational=x
+    __format_valid(_fmt_fraction_float(p wide) p)
+}
+_fmt_fraction_float=(p:string x:rational):>float64=>{
+    let decimals=_fmt_fixed_decimals(p) ?? return x as float64
+    let scale:int=1
+    loop _ in [0..decimals) {scale*=10}
+    (round(x*scale)/scale) as float64
+}
 $check_constant _fmt_on_fraction_text(p) "cannot format this value"
 _fmt_apply=<R>(p:string x:R):>string=>__format_valid("{x}" _fmt_right(p))
 # (the function's own types, when it is used as a value: its pattern was checked by `fmt`)
