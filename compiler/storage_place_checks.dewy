@@ -11,7 +11,7 @@ from p"checks_loop_copies.dewy" import (loop_copy_write)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_thin_expr.dewy" import (is_map_type place_fatal)
 from p"map_entry_places.dewy" import (is_map_get map_elem_place)
-from p"util.jo" import (intern name_of)
+from p"util.jo" import (err_notes intern name_of)
 from p"string_domain_ops.dewy" import (int_domain_write string_domain_write)
 from p"expr_error_context.dewy" import (implicit_capture_write)
 from p"expr_cold_queries.dewy" import (implicit_capture)
@@ -27,6 +27,25 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CON
 from p"node_store.dewy" import (node_mod)
 
 StoragePlaceChecksWord:type=int64<overflow='wrap'>
+# Bindings a contract names (`let best:Entity<(in? f)>`), by local: the
+# contract's position and the binding it constrains. A write of one is an
+# error, so a contract always names its binding's one value. Per compilation.
+let place_stable_deps:dict<int64 array<int64>>=[]
+place_stable_reset=():>void=>{
+    if place_stable_deps.length >? 0 {place_stable_deps=[]}
+}
+place_stable_note=(l:StoragePlaceChecksWord at:StoragePlaceChecksWord declaring:StoragePlaceChecksWord):>void=>$unsafe {
+    if not place_stable_deps.has(l) {place_stable_deps[l]=[at declaring]}
+}
+place_stable_write=(l:StoragePlaceChecksWord pos:StoragePlaceChecksWord):>void=>$unsafe {
+    if not place_stable_deps.has(l) {return}
+    let dep=place_stable_deps[l]
+    let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name))
+    let whose=if dep[1] not=? 0 {" of '{name_of(dep[1])}'"} else {""}
+    err_notes.push([dep[0] "note: the contract{whose} names '{nm}' here"])
+    err_notes.push([(-1) "help: a contract names a binding the function never changes: copy it first, `let fixed = {nm}`, and name the copy"])
+    fatal(pos "'{nm}' is changed here, but a contract names it")
+}
 # Globals whose storage a raw address reached (`exposed` also counts ones only lent to
 # an `@` call, which keeps no view of them once it returns)
 let raw_globals:set<int64>=set[]
@@ -92,6 +111,10 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
             if rf & LF_PARAM not=? 0 and rf & LF_MUTPARAM =? 0 and not consumed_receiver(r) {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify parameter '{nm}' (parameters are read-only; {jd(nodes.ptr[n].pos "mark it `mut`" "take it by place, `@{nm}`,")} or copy it with `let {nm} = {nm}`)")}
             if rf & LF_BYREF not=? 0 and via_closure {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); fatal(nodes.ptr[n].pos "cannot modify loop variable '{nm}', a copy of an element, and the function changing it runs later: change the element by its position, `loop i in 0.. and {nm} in xs:` and then `(): xs[i]...` in the function")}
             if rf & LF_BYREF not=? 0 {place_fatal(nodes.ptr[n].pos "cannot modify loop variable '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' (use `{mutable_loop_syntax(nodes.ptr[n].pos)}` to modify elements)")}
+            if place_stable_deps.length >? 0 {
+                place_stable_write(l nodes.ptr[n].pos)
+                place_stable_write(r nodes.ptr[n].pos)
+            }
             let nf=f | LF_ASSIGNED
             if cp_inner_slot =? 0 {nf |= LF_RESIZED}
             if for_mut and f & LF_CAPTURE =? 0 {nf |= LF_ADDR}

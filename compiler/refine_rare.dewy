@@ -1,6 +1,6 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
-from p"storage_place_checks.dewy" import (check_place)
+from p"storage_place_checks.dewy" import (check_place place_stable_note place_stable_reset)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"integer_conversions.dewy" import (wrap_conv)
 from p"numeric_library_types.dewy" import (is_nd)
@@ -15,7 +15,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value typ
 from p"expr.jo" import (CV)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
-from p"check.jo" import (FK_GENERATOR LF_CONST LF_MUTPARAM ctxs cx fns globals locals syms lib_dir refine_deferred)
+from p"check.jo" import (FK_GENERATOR LF_ADDR LF_ASSIGNED LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
 from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
@@ -184,7 +184,18 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     if sym not=? 0 and syms.ptr[sym].kind =? 'local' {
         let l=RefineRareWord(syms.ptr[sym].ref)
         if cx <? 0 or locals.ptr[l].owner not=? ctxs[cx].inst {fatal(nodes.ptr[n].pos "captured refinement dependencies await closure invariant checking")}
-        if RefineRareWord(locals.ptr[l].flags) & LF_CONST =? 0 {fatal(nodes.ptr[n].pos "refinement dependency must be a stable binding")}
+        # (a parameter or local the function never changes is stable: a later
+        # write of it is an error, storage_place_checks place_stable_write)
+        if RefineRareWord(locals.ptr[l].flags) & LF_CONST =? 0 {
+            let nm=name_of(name)
+            if RefineRareWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 {
+                err_notes.push([(-1) "help: a contract names a binding the function never changes: copy it first, `let fixed = {nm}`, and name the copy"])
+                fatal(nodes.ptr[n].pos "'{nm}' is changed in this function, so a contract cannot name it")
+            }
+            place_stable_note(l nodes.ptr[n].pos ref_declaring)
+            # (a contract's check reads it)
+            locals.ptr[l].flags |= int32<overflow='wrap'>(LF_READ)
+        }
         ref_named_locals[l]=true
         return RefTerm(3 l)
     }
@@ -1334,6 +1345,7 @@ refine_reset=():>void=>{
     ref_membership_seen=false
     ref_membership_fields=false
     ref_named_locals=[]
+    place_stable_reset()
     nd_contracts_reset()
     str_sets=[[]]
     total_literals=dict<int64 bool>()

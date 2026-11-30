@@ -55,7 +55,7 @@ def test_refinement_proven_erasure(compiler, tmp_path, release):
     ('main=()=>{let x:int64<i => i >? 0>; printl(x)}', 'is read before it is given a value'),
     ('main=()=>{let x:int64<i => i >? 0>=1; x=0; printl(x)}', 'refinement refuted'),
     ('$runtime_checks\n\nf=(x:int64):>int64<i => i =? x>=>{x=0; return x}\nmain=()=>printl(f(3))\n', None),
-    ('main=()=>{let limit:int64=5; let x:int64<i => i <? limit>=1; printl(x)}', 'stable binding'),
+    ('main=()=>{let limit:int64=5; let x:int64<i => i <? limit>=1; limit=0; printl(x)}', 'is changed here, but a contract names it'),
     ('f=(@x:int64)=>{x=0}\nmain=()=>{let x:int64<i => i >? 0>=1; f(@x)}', 'mutable refinement'),
     ('f=(x:int64<i => i*i >? 0>)=>printl(x)\nmain=()=>f(2)', 'unsupported refinement term'),
     ('f=(x:int64<i => i >? 0>):>int64=>x\nmain=()=>{let cb:(x:int64:>int64)=@f; printl(cb(2))}', 'type mismatch'),

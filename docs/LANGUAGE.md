@@ -1284,7 +1284,8 @@ one-direction comparison chains, scalar exclusion (`int64 & ~0`), and membership
 supported. Bounds may use integer literals, module consts (`const N = NAMES.length`), fixed-width `.min`/`.max`, other
 scalar value parameters of the same representation, an array or string
 parameter's length (`i:uint64<(<? b.length)>`, `n:uint64<(<=? text.length)>`), or
-stable local bindings, and on a signed integer each may add or subtract a
+stable bindings: locals and value parameters the function never changes (a
+later change of one is an error), and on a signed integer each may add or subtract a
 constant (`at:int64<0 <=? at and at+4 <=? b.length>`). A string is refined by its length in graphemes
 (`nonempty = string<length >? 0>`); an ASCII literal's length is known when compiling.
 Predicates cannot contain calls or other arithmetic.
