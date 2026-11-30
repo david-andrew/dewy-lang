@@ -6,7 +6,7 @@ own source that a language or library facility could replace, so that ordinary
 code gets the same speed without the contortion. These are candidates to design
 later, not decisions. Add an entry when a new workaround appears, with where it
 was first seen. Provisional designs: [round 1](proposals/compiler-facilities/round1.md)
-(entries 1–11).
+(entries 1–11), [round 2](proposals/compiler-facilities/round2.md) (entry 15).
 
 | # | Workaround in the compiler source | What it's for | Candidate facility | First seen |
 |---|---|---|---|---|
