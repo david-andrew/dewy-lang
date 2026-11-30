@@ -191,6 +191,9 @@ let nz_locals:array<int64>=[]
 let ib_arrs:array<int64>=[]
 let ib_idxs:array<int64>=[]
 let ib_offs:array<int64>=[]
+let zip_hoisted_ifs:array<int64>=[]
+let zip_hoisted_arrs:array<int64>=[]
+let zip_hoisted_idxs:array<int64>=[]
 let ib_len_fn:LGWord=0
 let ib_len_var:array<int64>=[]
 let ib_len_arr:array<int64>=[]
@@ -5431,6 +5434,132 @@ gen_comprehension_reserve=(s:LGWord count:LGWord):>void=>$unsafe {
     if has_flag(s NF_INBOUNDS) {hdr_store(read_place(pl at) 8 count);}
     endc();
 }
+zip_strip_conv=(n0:LGWord):>LGWord=>$unsafe {
+    let n=n0
+    loop n >? 0 and nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? LGI32(0) or nodes.ptr[n].aux =? LGI32(1) or nodes.ptr[n].aux =? LGI32(21)) {
+        n=LGWord(nodes.ptr[n].a)
+    }
+    n
+}
+zip_is_break0=(n:LGWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    if nodes.ptr[n].kind =? 'break_' {return nodes.ptr[n].ival =? 0}
+    if nodes.ptr[n].kind =? 'block' and nkids(n) =? 1 {
+        let s0=kid(n 0)
+        return nodes.ptr[s0].kind =? 'break_' and nodes.ptr[s0].ival =? 0
+    }
+    false
+}
+zip_expr_is_offset=(e0:LGWord l:LGWord lo_val:LGWord):>bool=>$unsafe {
+    let e=zip_strip_conv(e0)
+    if e <=? 0 {return false}
+    if lo_val =? 0 {
+        return nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? LGI32(1) and LGWord(nodes.ptr[e].sym) =? l
+    }
+    if nodes.ptr[e].kind =? 'binary' and nodes.ptr[e].aux =? 0 and cx_token_values.ptr[LGWord(node_op(nodes.ptr[e].op_ext))] =? 'minus' {
+        let a=zip_strip_conv(LGWord(nodes.ptr[e].a))
+        let b=zip_strip_conv(LGWord(nodes.ptr[e].b))
+        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) and LGWord(nodes.ptr[a].sym) =? l {
+            let [kb kv]=integer_constant(b)
+            return kb and not has_flag(b NF_U64) and kv =? lo_val
+        }
+    }
+    false
+}
+zip_match_partner_guard=(ifn:LGWord k_locals:array<int64>):>[int64 int64]=>$unsafe {
+    if nodes.ptr[ifn].kind not=? 'if_' or nodes.ptr[ifn].c not=? 0 or not zip_is_break0(LGWord(nodes.ptr[ifn].b)) {return [0 0]}
+    let cond=LGWord(nodes.ptr[ifn].a)
+    if cond <=? 0 or nodes.ptr[cond].kind not=? 'binary' or nodes.ptr[cond].aux not=? 0 {return [0 0]}
+    let op=cx_token_values.ptr[LGWord(node_op(nodes.ptr[cond].op_ext))]
+    let lhs:LGWord=0
+    let rhs:LGWord=0
+    if op =? 'ge' {lhs=zip_strip_conv(LGWord(nodes.ptr[cond].a)); rhs=zip_strip_conv(LGWord(nodes.ptr[cond].b))}
+    else if op =? 'le' {lhs=zip_strip_conv(LGWord(nodes.ptr[cond].b)); rhs=zip_strip_conv(LGWord(nodes.ptr[cond].a))}
+    else {return [0 0]}
+    if lhs <=? 0 or nodes.ptr[lhs].kind not=? 'ident' or nodes.ptr[lhs].aux not=? LGI32(1) {return [0 0]}
+    let kl=LGWord(nodes.ptr[lhs].sym)
+    if not k_locals.contains(kl) {return [0 0]}
+    if rhs <=? 0 or nodes.ptr[rhs].kind not=? 'intrinsic' or (nodes.ptr[rhs].aux as IN) not=? IN.len or nkids(rhs) not=? 1 {return [0 0]}
+    let arr=zip_strip_conv(kid(rhs 0))
+    if arr <=? 0 or nodes.ptr[arr].kind not=? 'ident' or nodes.ptr[arr].aux not=? LGI32(1) {return [0 0]}
+    let al=LGWord(nodes.ptr[arr].sym)
+    if al <=? 0 or is_shared(al) {return [0 0]}
+    let fl=LGWord(locals.ptr[al].flags)
+    if fl & (LF_ASSIGNED | LF_RESIZED | LF_MUTPARAM | LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED) not=? 0 {return [0 0]}
+    let at=prune(LGWord(locals.ptr[al].type))
+    if types.ptr[at].kind not=? 'array' and types.ptr[at].kind not=? 'fixed' {return [0 0]}
+    [al kl]
+}
+zip_collect_hoists=(body:LGWord l:LGWord lo_val:LGWord):>array<[int64 int64 int64]>=>$unsafe {
+    let out:array<[int64 int64 int64]>=[]
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' {return out}
+    let nb=nkids(body)
+    if nb <? 2 {return out}
+    let k_locals:array<int64>=[]
+    if lo_val =? 0 {k_locals.push(l)}
+    let hoisted_arrs:array<int64>=[]
+    let last_val_local:LGWord=0
+    loop i in [0..nb) {
+        let st=kid(body i)
+        let sk=nodes.ptr[st].kind
+        if sk =? 'vardecl' and nkids(st) =? 0 and not has_flag(st NF_GLOBAL) {
+            let vl=LGWord(nodes.ptr[st].sym)
+            let init=LGWord(nodes.ptr[st].b)
+            let vfl=LGWord(locals.ptr[vl].flags)
+            if zip_expr_is_offset(init l lo_val) {
+                if vfl & (LF_ASSIGNED | LF_MUTPARAM | LF_ADDR | LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED) =? 0 and not is_shared(vl) {
+                    k_locals.push(vl)
+                }
+                last_val_local=0
+                continue
+            }
+            let init_s=zip_strip_conv(init)
+            if init_s >? 0 and nodes.ptr[init_s].kind =? 'ident' and nodes.ptr[init_s].aux =? LGI32(1) and LGWord(nodes.ptr[init_s].sym) =? l {
+                last_val_local=0
+                continue
+            }
+            if hoisted_arrs.length >? 0 and init_s >? 0 and nodes.ptr[init_s].kind =? 'index' and nodes.ptr[init_s].aux =? 0 {
+                let ia=zip_strip_conv(LGWord(nodes.ptr[init_s].a))
+                let ib=zip_strip_conv(LGWord(nodes.ptr[init_s].b))
+                if ia >? 0 and nodes.ptr[ia].kind =? 'ident' and nodes.ptr[ia].aux =? LGI32(1) and hoisted_arrs.contains(LGWord(nodes.ptr[ia].sym)) and ib >? 0 and nodes.ptr[ib].kind =? 'ident' and nodes.ptr[ib].aux =? LGI32(1) and k_locals.contains(LGWord(nodes.ptr[ib].sym)) {
+                    last_val_local=vl
+                    continue
+                }
+            }
+            break
+        }
+        if sk =? 'assign' and nodes.ptr[st].aux =? LGI32(1) and last_val_local not=? 0 {
+            let rhs=zip_strip_conv(LGWord(nodes.ptr[st].b))
+            if rhs >? 0 and nodes.ptr[rhs].kind =? 'ident' and nodes.ptr[rhs].aux =? LGI32(1) and LGWord(nodes.ptr[rhs].sym) =? last_val_local {
+                last_val_local=0
+                continue
+            }
+            break
+        }
+        let ifn=if sk =? 'exprstmt' {LGWord(nodes.ptr[st].a)} else {st}
+        let [al kl]=zip_match_partner_guard(ifn k_locals)
+        if al >? 0 {
+            out.push([ifn al kl])
+            if not hoisted_arrs.contains(al) {hoisted_arrs.push(al)}
+            last_val_local=0
+            continue
+        }
+        break
+    }
+    out
+}
+zip_take_hoisted_if=(ifn:LGWord):>bool=>$unsafe {
+    if zip_hoisted_ifs.length =? 0 {return false}
+    let i=zip_hoisted_ifs.length - 1
+    loop i >=? 0 {
+        if zip_hoisted_ifs.ptr[i] =? ifn {
+            ib_push(zip_hoisted_arrs.ptr[i] zip_hoisted_idxs.ptr[i] 1)
+            return true
+        }
+        i -= 1
+    }
+    false
+}
 gen_for=(s:LGWord):>void=>$unsafe {
     if eg_stack.length >? 0 {eg_loop();}
     if nz_locals.length >? 0 {nz_clear()}
@@ -5511,6 +5640,36 @@ gen_for=(s:LGWord):>void=>$unsafe {
             remaining=vreg(VI)
             e_mov(remaining e_addi(e_bin('sub' VI endv ctr) 1));
         }
+        let zh_mark=zip_hoisted_ifs.length
+        if aux =? 0 and not open_end and stable_loop_index(l) {
+            let it:LGWord=LGWord(nodes.ptr[s].a)
+            let start_n:LGWord=LGWord(nodes.ptr[it].a)
+            if nodes.ptr[start_n].kind =? 'int_lit' and not has_flag(start_n NF_U64) {
+                let lo_val=nodes.ptr[start_n].ival
+                let hoists=zip_collect_hoists(LGWord(nodes.ptr[s].b) l lo_val)
+                loop h in hoists {
+                    let al=h[1]
+                    let st=prune(LGWord(locals.ptr[al].type))
+                    let plen=if types.ptr[st].kind =? 'fixed' {e_iconst(fixed_len(st))} else {arr_len(read_place(local_place(al false) st))}
+                    brif_to(e_bin('eq' VI plen e_iconst(0)) brk);
+                    if counted {
+                        let shorter=e_bin('or_' VI e_bin('eq' VI remaining e_iconst(0)) e_bin('ltu' VI plen remaining))
+                        iff(shorter);
+                        e_mov(remaining plen);
+                        endc();
+                    }
+                    else {
+                        let span=if lo_val =? 0 {endv} else {e_bin('sub' VI endv ctr)}
+                        iff(e_bin('ltu' VI plen span));
+                        e_mov(endv if lo_val =? 0 {plen} else {e_bin('add' VI ctr plen)});
+                        endc();
+                    }
+                    zip_hoisted_ifs.push(h[0]);
+                    zip_hoisted_arrs.push(al);
+                    zip_hoisted_idxs.push(h[2]);
+                }
+            }
+        }
         lop();
         let top=ctl
         if not direct {
@@ -5527,6 +5686,11 @@ gen_for=(s:LGWord):>void=>$unsafe {
         let cont=ctl
         loops.push(LoopInfo[brk cont scope_locals.length tl_items.length building.length]);
         gen_loop_body(LGWord(nodes.ptr[s].b));
+        if zip_hoisted_ifs.length >? zh_mark {
+            zip_hoisted_ifs.truncate(zh_mark);
+            zip_hoisted_arrs.truncate(zh_mark);
+            zip_hoisted_idxs.truncate(zh_mark);
+        }
         math_word_regs.remove(l);
         loops.pop();
         range_facts_end(facts);
@@ -6065,6 +6229,7 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
             return
         }
         if ak =? 'match_' or ak =? 'if_' or ak =? 'iflet' {
+            if ak =? 'if_' and zip_take_hoisted_if(a) {return}
             let val=gen_expr(a)
             if val.owned and is_managed(ntype(a)) {
                 stmt_begin();
@@ -6078,7 +6243,10 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
         borrow(val ntype(a));
         stmt_end();
     }
-    else if k =? 'if_' or k =? 'iflet' {gen_expr(s);}
+    else if k =? 'if_' or k =? 'iflet' {
+        if k =? 'if_' and zip_take_hoisted_if(s) {return}
+        gen_expr(s);
+    }
     else if k =? 'while_' or k =? 'for_' {
         let n=uq_begin(s)
         if k =? 'while_' {if not gen_fuse_try_while(s) {gen_while(s);}}
