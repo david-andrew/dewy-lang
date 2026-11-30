@@ -199,6 +199,18 @@ def main():
         out.append(f"  {shown.strftime('%H:%M:%S')}  {e['source']:<6}  {e['message']}")
         previous = e['at']
 
+    per_hour = {}
+    for e in entries:
+        shown = e['at'].astimezone(view)
+        hour = f"{DAYS[shown.weekday()]} {shown.hour:02d}:00"
+        per_hour[hour] = per_hour.get(hour, 0) + 1
+    busiest = ''
+    for hour, count in per_hour.items():
+        if busiest == '' or count > per_hour[busiest]:
+            busiest = hour
+    if busiest:
+        out.append(f'busiest hour: {busiest} with {per_hour[busiest]} lines')
+
     out.append('spans:')
     started = {}
     for e in entries:

@@ -1,0 +1,185 @@
+# Tier 5 / 163 / milestone 27
+# Acceptance: Simulate a day of a home battery in exact arithmetic. An hourly
+# profile of solar power, household load and the grid price comes from stdin;
+# the battery's capacity, power limit, one-way efficiency and reserve come from
+# the command line with their units. Each quarter hour takes the trapezoid of
+# the linearly interpolated powers, so every energy is an exact quantity. Three
+# strategies run over the same day: no battery, solar self-consumption, and a
+# tariff-aware one that also charges from the grid in cheap hours and holds
+# the charge there. Each reports its grid energy, losses, cost against no
+# battery, its peak import and its cycles, and checks that energy balances
+# exactly: solar + import = load + export + stored + losses.
+
+from units import kW, kWh
+
+Energy:type = rational * Mass * Length^2 / Time^2
+Power:type = rational * Mass * Length^2 / Time^3
+Hour:type = [solar:Power load:Power price:rational]   # price in cents per kWh
+
+Battery:type = [capacity:Energy rate:Power efficiency:rational reserve:rational target:rational]
+Strategy:type = 'none' | 'solar' | 'tariff'
+
+Tally:type = [
+    solar:Energy load:Energy imported:Energy exported:Energy losses:Energy
+    cost:rational credit:rational peak:Power peak_at:int throughput:Energy
+    stored:Energy level_at:array<rational>
+]
+
+Bad:type = type of error & [reason:string]
+
+const STEP = 15minute
+const STEPS = 96
+const EXPORT_CENTS = 5
+
+# --- reading -------------------------------------------------------------------
+
+# A number with its unit written after it: "13.5kWh", "5kW", "95%".
+number_before = (text:string unit:string):>rational | Bad => {
+    if not text.endswith(unit) return Bad["'{text}' should end in {unit}"]
+    let digits = text.remove_suffix(unit)
+    let n = rational(digits) ?? return Bad["'{digits}' is not a number"]
+    if n <? 0 return Bad["'{text}' is negative"]
+    n
+}
+
+battery_in = (words:array<string>):>Battery | Bad => {
+    let b = Battery[27/2 * 1kWh 5kW 19/20 1/10 1/2]
+    loop word in words {
+        let parts = word.split("=")
+        if parts.length not=? 2 return Bad["expected NAME=VALUE, got '{word}'"]
+        let value = parts[1]
+        match parts[0] {
+            <"capacity"> => { b.capacity = number_before(value "kWh") or_throw * 1kWh }
+            <"rate"> => { b.rate = number_before(value "kW") or_throw * 1kW }
+            <"efficiency"> => { b.efficiency = number_before(value "%") or_throw / 100 }
+            <"reserve"> => { b.reserve = number_before(value "%") or_throw / 100 }
+            <"target"> => { b.target = number_before(value "%") or_throw / 100 }
+            _ => return Bad["unknown setting '{parts[0]}'"]
+        }
+    }
+    if b.capacity =? 0kWh return Bad["a battery holds some energy"]
+    if b.efficiency =? 0 or b.efficiency >? 1 return Bad["efficiency is above 0% and at most 100%"]
+    if b.reserve >=? 1 or b.target >? 1 return Bad["the reserve is below 100% and the target at most 100%"]
+    b
+}
+
+Day:type = array<Hour length=24>
+
+day_in = (text:string):>Day | Bad => {
+    let hours:array<Hour> = []
+    loop raw in text.split("\n") and n in 1.. {
+        let line = raw.trim
+        if line =? "" or line.startswith("#") continue
+        let w = line.split
+        if w.length not=? 4 return Bad["line {n}: expected HOUR SOLAR_KW LOAD_KW CENTS"]
+        if int64(w[0]) not=? hours.length return Bad["line {n}: hour {w[0]} out of order"]
+        let solar = rational(w[1]) ?? return Bad["line {n}: '{w[1]}' is not a number"]
+        let load = rational(w[2]) ?? return Bad["line {n}: '{w[2]}' is not a number"]
+        let price = rational(w[3]) ?? return Bad["line {n}: '{w[3]}' is not a number"]
+        hours.push(Hour[solar * 1kW load * 1kW price])
+    }
+    if hours.length not=? 24 return Bad["a day has 24 hours, not {hours.length}"]
+    hours
+}
+
+# --- one day ---------------------------------------------------------------------
+
+# Power at quarter q of the day (0 to 96), on the line between the hours around it.
+at = (hours:Day q:int pick:(Hour:>Power)):>Power => {
+    let h = q // 4 % 24
+    let next = (h + 1) % 24
+    let part = (q % 4) / 4
+    pick(hours[h]) + (pick(hours[next]) - pick(hours[h])) * part
+}
+
+simulate = (hours:Day b:Battery strategy:Strategy):>Tally | Bad => {
+    # (battery_in checked these too; a quantity's refinement cannot say so yet, D52 Q1)
+    if b.capacity <=? 0kWh or b.efficiency <=? 0 return Bad["a battery holds energy and returns some"]
+    let t = Tally[0kWh 0kWh 0kWh 0kWh 0kWh 0 0 0kW 0 0kWh 0kWh []]
+    let stored = b.capacity / 2
+    let floor = b.capacity * b.reserve
+    let limit = b.rate * STEP
+    let start = stored
+    loop q in [0..STEPS) {
+        if q % 4 =? 0 t.level_at.push(stored / b.capacity)
+        let solar = (at(hours q (h) => h.solar) + at(hours q + 1 (h) => h.solar)) / 2 * STEP
+        let load = (at(hours q (h) => h.load) + at(hours q + 1 (h) => h.load)) / 2 * STEP
+        let price = hours[q // 4].price
+        let cheap = strategy =? 'tariff' and price <=? 15
+        let imported:Energy = 0kWh
+        let exported:Energy = 0kWh
+        let charged:Energy = 0kWh     # energy into the battery's terminals
+        let drawn:Energy = 0kWh       # energy taken out of storage
+        if strategy =? 'none' {
+            if solar >? load exported = solar - load else imported = load - solar
+        } else if solar >=? load {
+            charged = min(solar - load limit (b.capacity - stored) / b.efficiency)
+            exported = solar - load - charged
+        } else if cheap {
+            imported = load - solar
+        } else {
+            let need = load - solar
+            drawn = max(min(need / b.efficiency limit stored - floor) 0kWh)
+            imported = need - drawn * b.efficiency
+        }
+        # (in a cheap hour the grid tops the battery up to its target)
+        let goal = b.capacity * b.target
+        if cheap and charged <? limit and stored + charged * b.efficiency <? goal {
+            let more = min(limit - charged (goal - stored) / b.efficiency - charged)
+            if more >? 0kWh {
+                charged += more
+                imported += more
+            }
+        }
+        stored += charged * b.efficiency - drawn
+        t.losses += charged * (1 - b.efficiency) + drawn * (1 - b.efficiency)
+        t.throughput += charged + drawn
+        t.solar += solar
+        t.load += load
+        t.imported += imported
+        t.exported += exported
+        t.cost += imported / 1kWh * price / 100
+        t.credit += exported / 1kWh * EXPORT_CENTS / 100
+        if imported / STEP >? t.peak {
+            t.peak = imported / STEP
+            t.peak_at = q
+        }
+    }
+    t.stored = stored - start
+    t
+}
+
+clock = (q:int):>string => "{fmt'02'(q // 4)}:{fmt'02'(q % 4 * 15)}"
+kwh = (e:Energy):>string => "{fmt'.2f'(e / 1kWh)} kWh"
+money = (cents:rational):>string => if cents <? 0 "-${fmt'.2f'(-cents)}" else "${fmt'.2f'(cents)}"
+
+main = (argv:array<string>) => {
+    let b = match battery_in(argv[$clamp 1..]) {
+        bad:Bad => { printl"usage: {bad.reason}"; exit(2) }
+        b:Battery => b
+    }
+    let day = match day_in(read_stdin() or_throw) {
+        bad:Bad => { printl"profile: {bad.reason}"; exit(1) }
+        d:Day => d
+    }
+    printl"battery {b.capacity as kWh}, {b.rate as kW}, {fmt'.0%'(b.efficiency)} each way, {fmt'.0%'(b.reserve)} reserve, cheap-hour target {fmt'.0%'(b.target)}"
+    let base = simulate(day b 'none') or_throw
+    let net_base = base.cost - base.credit
+    let strategies:array<Strategy> = ['none' 'solar' 'tariff']
+    loop strategy in strategies {
+        let t = if strategy =? 'none' base else simulate(day b strategy) or_throw
+        let net = t.cost - t.credit
+        printl"{strategy}:"
+        printl"  solar {kwh(t.solar)}, load {kwh(t.load)}, imported {kwh(t.imported)}, exported {kwh(t.exported)}"
+        let cycles = if b.capacity >? 0kWh t.throughput / b.capacity / 2 else 0
+        let change = if t.stored <? 0kWh "{kwh(-t.stored)} lower" else "{kwh(t.stored)} higher"
+        printl"  battery ends {change}, losses {kwh(t.losses)}, {fmt'.3f'(cycles)} cycles"
+        printl"  cost {money(t.cost)} less {money(t.credit)} credit: {money(net)}, saving {money(net_base - net)}"
+        if t.peak >? 0kW printl"  peak import {fmt'.2f'(t.peak / 1kW)} kW at {clock(t.peak_at)}" else printl"  no import"
+        let balanced = t.solar + t.imported =? t.load + t.exported + t.stored + t.losses
+        printl"  energy {if balanced "balances exactly" else "does not balance"}"
+        if strategy not=? 'none' {
+            printl"  charge by hour: {[loop l in t.level_at[$clamp 0..24) and i in 0.. if i % 3 =? 0 fmt'.0%'(l)].join(" ")}"
+        }
+    }
+}
