@@ -185,8 +185,11 @@ mut_plain_root=(r:LAWord):>bool=>$unsafe {
     return fl & (LF_MUTPARAM | LF_SHARED | LF_BYREF | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ELEMALIAS | LF_SOAELEM | LF_ELEMENTVIEW | LF_OWNERBORROW) =? 0 and not is_shared(l) and not held_views.contains(l)
 }
 mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe {
-    loop i in [0..args.length) and a in args {
-        if mutmask & (LAWord(1) << LAWord(i)) =? 0 {continue}
+    let ap=args.ptr
+    let na:LAWord=LAWord(args.length)
+    loop i in [LAWord(0)..na) {
+        if mutmask & (LAWord(1) << i) =? 0 {continue}
+        let a:LAWord=LAWord(ap[i])
         let r=elem_root(a)
         if r =? 0 {continue}
         # (a place only in a box, not an array: the box is kept while the call runs, call_args)
@@ -195,9 +198,10 @@ mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe 
         if in_arr {hint=" (pass the index instead)"}
         let sa=place_steps(a)
         let nm=name_of(LAWord(nodes.ptr[r].name))
-        loop j in [0..args.length) and b in args {
+        loop j in [LAWord(0)..na) {
             if j =? i {continue}
-            let bmut=mutmask & (LAWord(1) << LAWord(j)) not=? 0
+            let b:LAWord=LAWord(ap[j])
+            let bmut=mutmask & (LAWord(1) << j) not=? 0
             let w=place_var(b)
             # (another place that holds this one or is inside it: xs and xs[0], xs[0] and
             # xs[0][0]; other elements and fields are fine, as in swap(xs[i], xs[j]), and so is

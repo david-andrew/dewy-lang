@@ -4660,11 +4660,12 @@ bl_eval_scalar_index=(e:BlWord):>void=>$unsafe {
 }
 
 bl_frozen_off_of=(n:BlWord):>XWord=>$unsafe {
-    let k=bl_frozen_node.length
+    let k:BlWord=BlWord(bl_frozen_node.length)
     if k >? 0 {
-        let i=k - 1
+        let i:BlWord=k - 1
+        let np=bl_frozen_node.ptr
         loop i >=? 0 {
-            if bl_frozen_node.ptr[i] =? n {return XWord(bl_frozen_off.ptr[i])}
+            if BlWord(np[i]) =? n {return XWord(bl_frozen_off.ptr[i])}
             i -= 1
         }
     }
@@ -9907,14 +9908,66 @@ bl_eval_block=(e:BlWord):>void=>$unsafe {
     }
 }
 
-bl_eval=(e:BlWord):>void=>$unsafe {
-    if bl_bail {return}
-    let k=nodes.ptr[e].kind
-    bl_last_owned=false
-    bl_last_slot=-1
-    if bl_fn_exact {
-        if bl_eval_exact_gate(e) {return}
+bl_eval_bool_sp_miss=(e:BlWord t0:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_bool_sp_miss(0 0); return}
+    if bl_sp_tinfo_miss(t0) =? 0 {return}
+    mov_imm(RAX  XWord(nodes.ptr[e].ival))
+}
+
+bl_eval_null_sp_miss=(t0:BlWord):>void=>$unsafe {
+    if t0 <? -999999 {bl_eval_null_sp_miss(0); return}
+    if bl_sp_tinfo_miss(t0) =? 0 {return}
+    b16(0xC031)
+}
+
+bl_eval_str=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_str(0); return}
+    let nd=nodes.ptr + e
+    if nd[0].aux not=? 0 {bl_eval_str_interp(e); return}
+    rel_fixup_lea(RAX  0  XWord(str_data_id(BlWord(node_sval(nd[0].op_ext)))))
+}
+
+bl_eval_index_expr=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_index_expr(0); return}
+    let aux=nodes.ptr[e].aux
+    if aux =? 1 {
+        bl_eval_slice(e)
+        return
     }
+    if aux =? 0 and bl_is_simple_scalar_index(e) {
+        bl_eval_scalar_index(e)
+        return
+    }
+    if bl_sp_mode {bl_scan_nodes -= 1}
+    bl_place_addr(e  false)
+    if bl_bail {return}
+    bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
+}
+
+bl_eval_place=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_place(0); return}
+    if bl_sp_mode {bl_scan_nodes -= 1}
+    bl_place_addr(e  false)
+    if bl_bail {return}
+    bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
+}
+
+bl_eval_not=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_not(0); return}
+    bl_eval_borrowed(BlWord(nodes.ptr[e].a))
+    if bl_bail {return}
+    bl_test_rr(RAX)
+    setcc(CC_E)
+}
+
+bl_eval_exact=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_exact(0); return}
+    if bl_eval_exact_gate(e) {return}
+    bl_eval_dispatch(e)
+}
+
+bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
+    let k=nodes.ptr[e].kind
     if bl_sp_mode {bl_scan_nodes += 1}
     match k {
         <'int_lit'> => {
@@ -9929,7 +9982,7 @@ bl_eval=(e:BlWord):>void=>$unsafe {
         <'bool_lit'> => {
             if bl_sp_mode {
                 let t0:BlWord=BlWord(nodes.ptr[e].type)
-                if (bl_ty_info.ptr[t0] & 1) =? 0 and bl_sp_tinfo_miss(t0) =? 0 {return}
+                if (bl_ty_info.ptr[t0] & 1) =? 0 {bl_eval_bool_sp_miss(e  t0); return}
             }
             mov_imm(RAX  XWord(nodes.ptr[e].ival))
         }
@@ -9937,16 +9990,12 @@ bl_eval=(e:BlWord):>void=>$unsafe {
         <'null_lit'> => {
             if bl_sp_mode {
                 let t0:BlWord=BlWord(nodes.ptr[e].type)
-                if (bl_ty_info.ptr[t0] & 1) =? 0 and bl_sp_tinfo_miss(t0) =? 0 {return}
+                if (bl_ty_info.ptr[t0] & 1) =? 0 {bl_eval_null_sp_miss(t0); return}
             }
             b16(0xC031)
         }
         <'none_lit'> => bl_eval_none(e)
-        <'str_lit'> => {
-            let nd=nodes.ptr + e
-            if nd[0].aux not=? 0 {bl_eval_str_interp(e); return}
-            rel_fixup_lea(RAX  0  XWord(str_data_id(BlWord(node_sval(nd[0].op_ext)))))
-        }
+        <'str_lit'> => bl_eval_str(e)
         <'fnref'> => bl_eval_fnref(e)
         <'array'> => bl_eval_array(e)
         <'tuple'> => bl_eval_tuple(e)
@@ -9973,36 +10022,12 @@ bl_eval=(e:BlWord):>void=>$unsafe {
             }
             bl_eval_ident_slow(e)
         }
-        <'index'> => {
-            let aux=nodes.ptr[e].aux
-            if aux =? 1 {
-                bl_eval_slice(e)
-                return
-            }
-            if aux =? 0 and bl_is_simple_scalar_index(e) {
-                bl_eval_scalar_index(e)
-                return
-            }
-            if bl_sp_mode {bl_scan_nodes -= 1}
-            bl_place_addr(e  false)
-            if bl_bail {return}
-            bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
-        }
-        <'field' | 'unwrap' | 'narrow'> => {
-            if bl_sp_mode {bl_scan_nodes -= 1}
-            bl_place_addr(e  false)
-            if bl_bail {return}
-            bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
-        }
+        <'index'> => bl_eval_index_expr(e)
+        <'field' | 'unwrap' | 'narrow'> => bl_eval_place(e)
         <'addr'> => bl_place_addr(BlWord(nodes.ptr[e].a)  true)
         <'istype'> => bl_eval_istype(e)
         <'unary'> => bl_eval_unary(e)
-        <'not_'> => {
-            bl_eval_borrowed(BlWord(nodes.ptr[e].a))
-            if bl_bail {return}
-            bl_test_rr(RAX)
-            setcc(CC_E)
-        }
+        <'not_'> => bl_eval_not(e)
         <'and_'> => bl_eval_logic(e  false)
         <'or_'> => bl_eval_logic(e  true)
         <'binary'> => bl_eval_binary(e)
@@ -10016,6 +10041,14 @@ bl_eval=(e:BlWord):>void=>$unsafe {
         <'block'> => bl_eval_block(e)
         _ => {if bl_sp_mode {bl_bail=true}}
     }
+}
+
+bl_eval=(e:BlWord):>void=>$unsafe {
+    if bl_bail {return}
+    bl_last_owned=false
+    bl_last_slot=-1
+    if bl_fn_exact {bl_eval_exact(e); return}
+    bl_eval_dispatch(e)
 }
 
 bl_emit_assign=(s:BlWord):>void=>$unsafe {
@@ -11876,11 +11909,11 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         let hi:BlWord=bl_hdr_loc_hi
         bl_loc_base=lo
         bl_loc_span=hi - lo + 1
-        if cap(bl_loc_map) <? bl_loc_span {bl_loc_map.reserve(max(bl_loc_span 64))}
+        if cap(bl_loc_map) <? bl_loc_span {bl_loc_map.reserve(if bl_loc_span >? 64 {bl_loc_span} else {64})}
         __set_len(bl_loc_map bl_loc_span)
         let lmap_p=bl_loc_map.ptr
         if bl_loc_span not=? nloc {mem_set(lmap_p as ptr<uint8>  0  bl_loc_span * 4)}
-        if cap(bl_locs) <? nloc {bl_locs.reserve(max(nloc 64))}
+        if cap(bl_locs) <? nloc {bl_locs.reserve(if nloc >? 64 {nloc} else {64})}
         __set_len(bl_locs nloc)
         mem_set(bl_locs.ptr as ptr<uint8>  0  nloc * 16)
         loop i in [0..nloc) {

@@ -2,7 +2,7 @@ $runtime_checks
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_SQUOTE NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MAP_KEY NF_PRIVATE_SETLEN NF_STEP NF_STMT NF_UNSCOPED RANGE_EXHAUSTION UNPACK_OBLIGATION has_flag kid lists nkids nodes set_list)
-from p"check.jo" import (LF_MUTPARAM LF_PARAM fns globals index_update_arrays index_update_sources locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns globals index_update_arrays index_update_sources locals)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_static.dewy" import (assertion_refuted)
@@ -334,6 +334,15 @@ fact_no_state_replace_stmt=(st:CaptureWord @budget:CaptureWord):>bool=>$unsafe {
         if has_flag(st NF_GLOBAL) or nkids(st) not=? 0 {return false}
         return fact_no_state_replace(CaptureWord(nodes.ptr[st].b) @budget)
     }
+    if k =? 'assign' {
+        let a=CaptureWord(nodes.ptr[st].a)
+        if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? int32(1) {return false}
+        let l=CaptureWord(nodes.ptr[a].sym)
+        if l <=? 0 or (CaptureWord(locals.ptr[l].flags) & (LF_ALIAS | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_BYREF | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED)) not=? 0 {return false}
+        let op=capture_tokens[node_op(nodes.ptr[st].op_ext)]
+        if op not=? 'assign' and not (nodes.ptr[st].aux =? 0 and (op =? 'pluseq' or op =? 'minuseq')) {return false}
+        return fact_no_state_replace(CaptureWord(nodes.ptr[st].b) @budget)
+    }
     false
 }
 fact_pure_lit=(a:CaptureWord):>bool=>$unsafe {
@@ -382,6 +391,22 @@ fact_simple_diverges=(b:CaptureWord):>bool=>$unsafe {
     }
     false
 }
+fact_capture_value_slow=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fact_capture_value_slow(0 @s)}
+    let mark:CaptureWord=fact_slice_flags(n)
+    if fact_speculating =? 0 {
+        if mark & FACT_MEMBER not=? 0 {
+            if mark & FACT_ACTIVE =? 0 {return 0}
+        }
+        if (mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0 {
+            let k=nodes.ptr[n].kind
+            if k =? 'ident' {return fact_read(@s n)}
+            if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+            if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
+        }
+    }
+    fact_capture_value_body(n @s mark)
+}
 fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n =? 0 {return 0}
     if not s.live {
@@ -392,9 +417,9 @@ fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let base:CaptureWord=fact_slice.base
     if base >=? 0 {
         let fi:CaptureWord=n - base
-        if fi >=? 0 and fi <? fact_slice.flags.length {mark=fact_slice.flags.ptr[fi]}
+        if fi >=? 0 and fi <? CaptureWord(fact_slice.flags.length) {mark=CaptureWord(fact_slice.flags.ptr[fi])}
     } else if fact_slice.flags.length >? 0 {
-        mark=fact_slice_flags(n)
+        return fact_capture_value_slow(n @s)
     }
     if fact_speculating =? 0 {
         if mark & FACT_MEMBER not=? 0 {
@@ -646,9 +671,11 @@ fc_block=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let pending=fact_pending_defers
     let first=s.bindings.length
     let boundary=fact_terms.length
-    let collect_at=max(32 CaptureWord(s.ids.length) * 2)
-    let long_block=nkids(n) >? 32
-    loop j in [CaptureWord(0)..nkids(n)) {
+    let ids2:CaptureWord=CaptureWord(s.ids.length) * 2
+    let collect_at:CaptureWord=if ids2 >? 32 {ids2} else {32}
+    let nk:CaptureWord=CaptureWord(nkids(n))
+    let long_block=nk >? 32
+    loop j in [CaptureWord(0)..nk) {
         let c=kid(n j)
         if nodes.ptr[c].kind =? 'defer_' {
             defers.push(CaptureWord(nodes.ptr[c].a))
@@ -666,13 +693,15 @@ fc_block=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # A statement's end drops its temporaries and replaced
             # owners: forget what their hooks may write (facts_forgets).
             if ownership_fact_cleanup and s.live {fact_drop_forget(@s c fact_drop_statement(c))}
-            if long_block and s.live and s.ids.length >=? collect_at {
+            if long_block and s.live and CaptureWord(s.ids.length) >=? collect_at {
                 fact_collect(@s boundary r)
-                collect_at=CaptureWord(s.ids.length) + max(32 s.ids.length)
+                let slen:CaptureWord=CaptureWord(s.ids.length)
+                collect_at=slen + (if slen >? 32 {slen} else {32})
             }
         }
     }
-    loop i in [CaptureWord(0)..defers.length) {fact_capture(defers[CaptureWord(defers.length) - 1 - i] @s);}
+    let ndef:CaptureWord=CaptureWord(defers.length)
+    loop i in [CaptureWord(0)..ndef) {fact_capture(defers.ptr[ndef - 1 - i] @s);}
     capture_pending_defers[0]=pending
     # (then the block's own owners drop; an unscoped `( ... )` block's belong to the
     # enclosing block, as do its bindings)
@@ -1011,7 +1040,11 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         else {
             let base_length=fact_project(@s base (-1) false T_INT)
             let b=fact_bound(s base_length)
-            if not b.wide {trips=max(0 min(trips b.hi))}
+            if not b.wide {
+                let b_hi:CaptureWord=CaptureWord(b.hi)
+                let t2:CaptureWord=if trips <? b_hi {trips} else {b_hi}
+                trips=if t2 >? 0 {t2} else {0}
+            }
         }
         sums=fact_counted_sums(n s trips)
     }
@@ -1347,7 +1380,8 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # (a float square root, rounding, min/max or vector constructor reads
     # its operands and writes nothing)
     if fact_pure_intrinsic(id) {
-        loop j in [CaptureWord(0)..nkids(n)) {fact_capture(kid(n j) @s);}
+        let nk:CaptureWord=CaptureWord(nkids(n))
+        loop j in [CaptureWord(0)..nk) {fact_capture(kid(n j) @s);}
         return fact_fresh(@s ntype(n))
     }
     # (`bytes(text)`, which `text as array<uint8>` is: the text's byte view)
@@ -1395,7 +1429,8 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         # Intrinsics lower value/selector operands before reacquiring the
         # receiver. Insertion evaluates its position before its value.
         let position:CaptureWord=0
-        loop i in [CaptureWord(1)..nkids(n)) {
+        let nk:CaptureWord=CaptureWord(nkids(n))
+        loop i in [CaptureWord(1)..nk) {
             let captured=fact_capture(kid(n i) @s)
             if i =? 1 or id not=? IN.insert {position=captured}
         }
@@ -1420,9 +1455,15 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if id =? IN.clear {size=fact_constant(@s 0)}
         else {
             let old=fact_bound(s length)
-            let delta=if id =? IN.push or id =? IN.insert {1} else {-1}
+            let delta:CaptureWord=if id =? IN.push or id =? IN.insert {1} else {-1}
             if old.lo >=? 0 and (delta <? 0 or old.hi <? FACT_MAX) {
-                size=fact_new(@s FactBound(max(0 CaptureWord(old.lo) + delta) min(fact_length_max() max(0 CaptureWord(old.hi) + delta))))
+                let lim:CaptureWord=fact_length_max()
+                let nlo:CaptureWord=CaptureWord(old.lo) + delta
+                if nlo <? 0 {nlo=0}
+                let nhi:CaptureWord=CaptureWord(old.hi) + delta
+                if nhi <? 0 {nhi=0}
+                if nhi >? lim {nhi=lim}
+                size=fact_new(@s FactBound(nlo nhi))
             }
             # (the new length is the old one plus or minus one exactly: a
             # row where an interval cannot say it (`let i=xs.length`,
@@ -1431,7 +1472,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # (and in a run changing a record's tied fields, which its end checks together)
             if old.lo not=? old.hi and (fact_loops.length =? 0 or delta <? 0 or fact_pair_transient) {
                 fact_difference(@s size length delta n)
-                fact_difference(@s length size (-delta) n)
+                fact_difference(@s length size (CaptureWord(0) - delta) n)
             }
             # (in a loop, an insertion's row only says it grew: a head keeps a length the backedge
             # holds at least at entry's, fact_loop_shape)
@@ -1470,7 +1511,11 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 if c not=? 1 {wit_operation(n @s 'ge' wit_side(operand kid(n 1)) WitSide(zero 0 "0" false true) c "truncate's count is negative" "truncate's count is nonnegative")}
             }
             let count=fact_bound(s operand)
-            size=fact_new(@s FactBound(min(old.lo max(0 count.lo)) min(old.hi max(0 count.hi)) reason='write' witness=n))
+            let clo:CaptureWord=if count.lo >? 0 {CaptureWord(count.lo)} else {0}
+            let chi:CaptureWord=if count.hi >? 0 {CaptureWord(count.hi)} else {0}
+            let tlo:CaptureWord=if CaptureWord(old.lo) <? clo {CaptureWord(old.lo)} else {clo}
+            let thi:CaptureWord=if CaptureWord(old.hi) <? chi {CaptureWord(old.hi)} else {chi}
+            size=fact_new(@s FactBound(tlo thi reason='write' witness=n))
             fact_difference(@s size length 0 n)
             # (a count known within the length is the new length exactly: `truncate(half)`)
             if not count.wide and count.lo >=? 0 and fact_compare(s 'le' operand length) =? 1 {
@@ -1482,20 +1527,27 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let ot=fact_type(ntype(kid(n 1)))
             let added=if tkind(ot) =? 'fixed' {fact_constant(@s fixed_len(ot))} else if tkind(ot) =? 'array' {fact_project(@s operand (-1) false T_INT)} else {0}
             let grown=if added not=? 0 {fact_bound(s added)} else {FactBound(0 fact_length_max())}
-            let lo=if old.lo >=? 0 and grown.lo >=? 0 and fact_add_fits(old.lo grown.lo) {min(CaptureWord(old.lo) + grown.lo fact_length_max())} else {0}
-            let hi=if old.hi >=? 0 and grown.hi >=? 0 and fact_add_fits(old.hi grown.hi) {min(CaptureWord(old.hi) + grown.hi fact_length_max())} else {fact_length_max()}
+            let lim:CaptureWord=fact_length_max()
+            let lo:CaptureWord=if old.lo >=? 0 and grown.lo >=? 0 and fact_add_fits(old.lo grown.lo) {
+                let s0:CaptureWord=CaptureWord(old.lo) + CaptureWord(grown.lo)
+                if s0 <? lim {s0} else {lim}
+            } else {0}
+            let hi:CaptureWord=if old.hi >=? 0 and grown.hi >=? 0 and fact_add_fits(old.hi grown.hi) {
+                let s1:CaptureWord=CaptureWord(old.hi) + CaptureWord(grown.hi)
+                if s1 <? lim {s1} else {lim}
+            } else {lim}
             size=fact_new(@s FactBound(lo hi reason='write' witness=n))
             fact_difference(@s length size 0 n)
             if added not=? 0 and grown.lo =? grown.hi {
                 fact_difference(@s size length grown.lo n)
-                fact_difference(@s length size (-grown.lo) n)
+                fact_difference(@s length size (CaptureWord(0) - CaptureWord(grown.lo)) n)
             }
             # (an empty receiver, as `[s...]`'s: the new length is the operand's)
             else if added not=? 0 and old.lo =? 0 and old.hi =? 0 {size=added}
             # (a receiver of known length, as `[x ys...]`'s: the operand's length plus it)
             else if added not=? 0 and not old.wide and old.lo =? old.hi and old.lo >? 0 {
                 fact_difference(@s size added old.lo n)
-                fact_difference(@s added size (-old.lo) n)
+                fact_difference(@s added size (CaptureWord(0) - CaptureWord(old.lo)) n)
             }
         }
         let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
@@ -1774,8 +1826,11 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
             let old=fact_bound(s length)
             let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
-            let size=fact_new(@s FactBound(min(fact_length_max() CaptureWord(old.lo) + 1) fact_length_max()))
-            if old.hi <? fact_length_max() {fact_set_bound(@s size FactBound(CaptureWord(old.lo) + 1 CaptureWord(old.hi) + 1))}
+            let lim:CaptureWord=fact_length_max()
+            let lo1:CaptureWord=CaptureWord(old.lo) + 1
+            let slo:CaptureWord=if lo1 <? lim {lo1} else {lim}
+            let size=fact_new(@s FactBound(slo lim))
+            if old.hi <? lim {fact_set_bound(@s size FactBound(CaptureWord(old.lo) + 1 CaptureWord(old.hi) + 1))}
             # (one longer exactly: `xs.insert(xs.pop() 0)` keeps the length)
             if old.lo not=? old.hi {
                 fact_difference(@s size length 1 n)
@@ -1893,8 +1948,12 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[n].aux =? 2 {
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         let si=CaptureWord(types.ptr[fact_type(ntype(n))].st)
-        loop i in CaptureWord(0).. and captured in values {
-            let name=CaptureWord(fields.ptr[CaptureWord(structs.ptr[si].fields) + i].name)
+        let f0=CaptureWord(structs.ptr[si].fields)
+        let vp=values.ptr
+        let nv:CaptureWord=CaptureWord(values.length)
+        loop i in [CaptureWord(0)..nv) {
+            let captured:CaptureWord=CaptureWord(vp[i])
+            let name=CaptureWord(fields.ptr[f0 + i].name)
             let value=if kid(n i) =? 0 {fact_constant(@s 0)} else {captured}
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result name false value))}
         }
@@ -1939,7 +1998,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if not fact_search_reads_only(n) and floor =? 0 {fact_path_call_effects(n @s)}
         if heap_length not=? 0 {
             let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
-            let delta=if heap =? 1 {1} else {-1}
+            let delta:CaptureWord=if heap =? 1 {1} else {-1}
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false fact_heap_length(@s heap_length delta n)))}
             fact_store_route(@s heap_route fresh n)
         }
@@ -1964,7 +2023,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if result not=? 0 and not power_base.wide and (power_base.nz or power_base.lo >? 0 or power_base.hi <? 0) {
         let bound=fact_bound(s result)
         bound.nz=true
-        if power_base.lo >=? 1 {bound.lo=max(bound.lo 1)}
+        if power_base.lo >=? 1 and bound.lo <? 1 {bound.lo=1}
         fact_set_bound(@s result bound)
     }
     if result not=? 0 and fact_constructor_calls.has(n) {
@@ -1974,8 +2033,11 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
         let f=CaptureWord(nodes.ptr[n].sym)
         let entry=values
-        loop i in [CaptureWord(0)..values.length) {
-            if i <? fns[f].params.length and CaptureWord(locals.ptr[fns[f].params[i]].flags) & LF_MUTPARAM not=? 0 {values[i]=fact_after_call(n kid(n i) @s)}
+        let nv:CaptureWord=CaptureWord(values.length)
+        let nparams:CaptureWord=CaptureWord(fns.ptr[f].params.length)
+        let pp=fns.ptr[f].params.ptr
+        loop i in [CaptureWord(0)..nv) {
+            if i <? nparams and CaptureWord(locals.ptr[pp[i]].flags) & LF_MUTPARAM not=? 0 {values[i]=fact_after_call(n kid(n i) @s)}
         }
         ref_assume(CaptureWord(fns.ptr[f].ret) result values @s)
         if mem_wanted() {mem_result_fresh(n @s f result)}
@@ -2025,7 +2087,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 let source=fact_bound(s source_length)
                 let length=fact_project(@s result (-1) false T_INT)
                 let bound=fact_bound(s length)
-                if source.lo >? 0 {bound.lo=max(1 bound.lo)}
+                if source.lo >? 0 and bound.lo <? 1 {bound.lo=1}
                 if source.hi =? 0 {bound.hi=0}
                 fact_set_bound(@s length bound)
                 contracted=true
@@ -2035,7 +2097,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 if fact_bound(s separator).lo >? 0 {
                     let length=fact_project(@s result (-1) false T_INT)
                     let bound=fact_bound(s length)
-                    bound.lo=max(1 bound.lo)
+                    if bound.lo <? 1 {bound.lo=1}
                     fact_set_bound(@s length bound)
                 }
                 contracted=true
@@ -2055,22 +2117,33 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             else if tkind(fact_type(CaptureWord(fns.ptr[f].ret))) =? 'array' {
                 let length=fact_project(@s result (-1) false T_INT)
                 let b=fact_bound(s length)
-                fact_set_bound(@s length FactBound(max(b.lo summary.length.lo) min(b.hi summary.length.hi)))
+                let slo0:CaptureWord=if b.lo >? summary.length.lo {CaptureWord(b.lo)} else {CaptureWord(summary.length.lo)}
+                let shi0:CaptureWord=if b.hi <? summary.length.hi {CaptureWord(b.hi)} else {CaptureWord(summary.length.hi)}
+                fact_set_bound(@s length FactBound(slo0 shi0))
                 if summary.same >=? 0 and summary.same <? entry.length {
                     let at=fact_type(ntype(kid(n summary.same)))
                     let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else {fact_project(@s entry[summary.same] (-1) false T_INT)}
-                    fact_difference(@s length other summary.delta n)
-                    fact_difference(@s other length (-summary.delta) n)
+                    let sdelta:CaptureWord=CaptureWord(summary.delta)
+                    fact_difference(@s length other sdelta n)
+                    fact_difference(@s other length (CaptureWord(0) - sdelta) n)
                     let o=fact_bound(s other)
                     b=fact_bound(s length)
-                    let lo=if o.lo >=? 0 and fact_add_fits(o.lo summary.delta) {max(b.lo CaptureWord(o.lo) + summary.delta)} else {b.lo}
-                    let hi=if o.hi <=? fact_length_max() and fact_add_fits(o.hi summary.delta) {min(b.hi CaptureWord(o.hi) + summary.delta)} else {b.hi}
+                    let lo:CaptureWord=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {
+                        let c:CaptureWord=CaptureWord(o.lo) + sdelta
+                        if CaptureWord(b.lo) >? c {CaptureWord(b.lo)} else {c}
+                    } else {CaptureWord(b.lo)}
+                    let hi:CaptureWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {
+                        let c:CaptureWord=CaptureWord(o.hi) + sdelta
+                        if CaptureWord(b.hi) <? c {CaptureWord(b.hi)} else {c}
+                    } else {CaptureWord(b.hi)}
                     fact_set_bound(@s length FactBound(lo hi))
                 }
             }
             else {
                 let b=fact_bound(s result)
-                fact_set_bound(@s result FactBound(max(b.lo summary.value.lo) min(b.hi summary.value.hi) b.nz or summary.value.nz))
+                let rlo:CaptureWord=if b.lo >? summary.value.lo {CaptureWord(b.lo)} else {CaptureWord(summary.value.lo)}
+                let rhi:CaptureWord=if b.hi <? summary.value.hi {CaptureWord(b.hi)} else {CaptureWord(summary.value.hi)}
+                fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz))
                 if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
                 if summary.upper >=? 0 and summary.upper <? entry.length {
                     let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)

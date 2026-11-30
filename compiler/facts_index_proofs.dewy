@@ -439,6 +439,14 @@ positive_cache_grow=(n:IndexWord):>void=>$unsafe {
     __set_len(positive_place_cache[0] need)
     positive_place_stamp[0].resize(need)
 }
+positive_bound_miss=(n:IndexWord):>IndexWord=>$unsafe {
+    if n <? -999999 {return positive_bound_miss(0)}
+    if n >=? IndexWord(positive_cache.length) {positive_cache_grow(n)}
+    let value=positive_bound_value(n true)
+    positive_place_cache[0].ptr[n]=value
+    positive_place_stamp[0].ptr[n]=positive_epoch
+    value
+}
 positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
     if not use_locals {return positive_bound_value(n false)}
     if n =? 0 {return -1}
@@ -449,12 +457,8 @@ positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
         if (t0 =? T_INT or t0 =? T_MATH_INT) and not has_flag(n NF_U64) and nodes.ptr[n].ival >=? 0 {return nodes.ptr[n].ival}
         return -1
     }
-    if n >=? IndexWord(positive_cache.length) {positive_cache_grow(n)}
-    if positive_stamp.ptr[n] =? positive_epoch {return positive_cache.ptr[n]}
-    let value=positive_bound_value(n true)
-    positive_place_cache[0].ptr[n]=value
-    positive_place_stamp[0].ptr[n]=positive_epoch
-    value
+    if n <? IndexWord(positive_cache.length) and positive_stamp.ptr[n] =? positive_epoch {return positive_cache.ptr[n]}
+    positive_bound_miss(n)
 }
 # One cache entry per expression in a lowering context. Statements and range
 # scopes advance the epoch; no facts are reused across changed loop assumptions.

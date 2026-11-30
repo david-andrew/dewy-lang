@@ -331,7 +331,12 @@ x64_emit_stubs=():>void=>$unsafe {
     row_pos=0
     # setjmp(rdi = buf): save callee-saved registers, stack pointer and return address
     stub_addr[2] = XWord(x_code[0].length)
-    loop i in 0.. and r in [RBX  RBP  12  13  14  15] {mov_mr(RDI  8 * i  r)}
+    mov_mr(RDI  0  RBX)
+    mov_mr(RDI  8  RBP)
+    mov_mr(RDI  16  12)
+    mov_mr(RDI  24  13)
+    mov_mr(RDI  32  14)
+    mov_mr(RDI  40  15)
     lea(RAX  RSP  8)
     mov_mr(RDI  48  RAX)
     mov_rm(RAX  RSP  0)
@@ -341,7 +346,12 @@ x64_emit_stubs=():>void=>$unsafe {
     # longjmp(rdi = buf, rsi = value)
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
     stub_addr[3] = XWord(x_code[0].length)
-    loop i in 0.. and r in [RBX  RBP  12  13  14  15] {mov_rm(r  RDI  8 * i)}
+    mov_rm(RBX  RDI  0)
+    mov_rm(RBP  RDI  8)
+    mov_rm(12  RDI  16)
+    mov_rm(13  RDI  24)
+    mov_rm(14  RDI  32)
+    mov_rm(15  RDI  40)
     mov_rm(RSP  RDI  48)
     mov_rr(RAX  RSI)
     rex(false  0  0  RDI  false)
@@ -457,36 +467,37 @@ x64_patch_module=(text_addr:XWord ro_addr:XWord data_addr:XWord @fn_addr:array<i
     }
     let cbytes=x_code[0].ptr
     let clim=XWord(x_code[0].length) - 4
+    let uclim:uint64<overflow='wrap'>=uint64<overflow='wrap'>(clim)
     let fixes1=stub_fix.ptr as ptr<[XWord XWord]>
     let n1=XWord(stub_fix.length)
     loop i in [XWord(0)..n1) {
-        let f=fixes1[i]
-        let pos=f[0]
-        if pos <? 0 or pos >? clim {panic("fixup outside x_code[0] buffer")}
+        let fp=fixes1 + i
+        let pos=fp[0][0]
+        if clim <? 0 or uint64<overflow='wrap'>(pos) >? uclim {panic("fixup outside x_code[0] buffer")}
         let word=(cbytes + pos) as ptr<uint32>
-        word[0]=uint32<overflow='wrap'>(stubs[f[1]] - (pos + 4))
+        word[0]=uint32<overflow='wrap'>(stubs[fp[0][1]] - (pos + 4))
     }
     let fixes2=call_fix.ptr as ptr<[XWord XWord]>
     let n2=XWord(call_fix.length)
     loop i in [XWord(0)..n2) {
-        let f=fixes2[i]
-        let target=targets[f[1]]
-        if target <? 0 {return [3  f[1]]}
-        let pos=f[0]
-        if pos <? 0 or pos >? clim {panic("fixup outside x_code[0] buffer")}
+        let fp=fixes2 + i
+        let target=targets[fp[0][1]]
+        if target <? 0 {return [3  fp[0][1]]}
+        let pos=fp[0][0]
+        if clim <? 0 or uint64<overflow='wrap'>(pos) >? uclim {panic("fixup outside x_code[0] buffer")}
         let word=(cbytes + pos) as ptr<uint32>
         word[0]=uint32<overflow='wrap'>(target - (pos + 4))
     }
     let fixes3=x_data_fix[0].ptr as ptr<[XWord XWord XWord]>
     let n3=XWord(x_data_fix[0].length)
     loop i in [XWord(0)..n3) {
-        let f=fixes3[i]
-        let fk=f[1]
+        let fp=fixes3 + i
+        let fk=fp[0][1]
         let base=if (fk & 3) =? 1 {data_addr} else {ro_addr}
-        let pos=f[0]
-        if pos <? 0 or pos >? clim {panic("fixup outside x_code[0] buffer")}
+        let pos=fp[0][0]
+        if clim <? 0 or uint64<overflow='wrap'>(pos) >? uclim {panic("fixup outside x_code[0] buffer")}
         let word=(cbytes + pos) as ptr<uint32>
-        word[0]=uint32<overflow='wrap'>((base + f[2]) - (text_addr + pos + 4 + (fk >> 2)))
+        word[0]=uint32<overflow='wrap'>((base + fp[0][2]) - (text_addr + pos + 4 + (fk >> 2)))
     }
     [0  -1]
 }

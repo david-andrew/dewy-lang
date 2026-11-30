@@ -43,46 +43,68 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
     } else {
         if target_wasm or target_arm64 or target_windows or target_macos or opt_release or dbg_on or watch_build or repl_image or lower_only or host_ir or ra_stat or (ra_dump as array<uint8>).length >? 0 or not queue_emit {return false}
         fz_pinit=lfuncs.ptr[pinit_lf].inst
+        let forced=env("DEWY_EMIT_FORCE") not=? none
+        let par_time=env("DEWY_PAR_TIME") not=? none
+        let nfns:FusedWord=FusedWord(fns.length)
+        if not pc_active and not par_time and emit_workers() <? 2 {
+            if forced {
+                fz_layout=true
+                return false
+            }
+            let root:FusedWord=0
+            loop f in [FusedWord(1)..nfns) {
+                if modules.ptr[FusedWord(fns.ptr[f].mod)].is_prelude or not fz_cand(f fz_pinit) {continue}
+                root += FusedWord(fz_weight(f))
+                if root >=? 40000 {
+                    fz_layout=true
+                    return false
+                }
+            }
+            return false
+        }
         let cands:array<int64>=[]
         let ws:array<int64>=[]
         let total:FusedWord=0
-        loop f in [1..fns.length) {
+        let root:FusedWord=0
+        loop f in [FusedWord(1)..nfns) {
             if not fz_cand(f fz_pinit) {continue}
             cands.push(f)
-            let w=fz_weight(f)
+            let w:FusedWord=FusedWord(fz_weight(f))
             ws.push(w)
             total += w
+            if not modules.ptr[FusedWord(fns.ptr[f].mod)].is_prelude {root += w}
         }
-        let root:FusedWord=0
-        loop k in 0.. and f in cands {
-            if not modules[FusedWord(fns.ptr[f].mod)].is_prelude {root += ws[k]}
-        }
-        if env("DEWY_PAR_TIME") not=? none {eprint("fused: weight {total}, root {root}")}
-        let forced=env("DEWY_EMIT_FORCE") not=? none
+        if par_time {eprint("fused: weight {total}, root {root}")}
         # (library-heavy programs, games among them, have many small functions that workers
         # would each lower to inline: there the code is made as before, emission alone in parallel)
         fz_layout=forced or root // 20000 >=? 2
         if not fz_layout or (env("DEWY_FUSED") ?? "") =? "0" {return false}
-        let n=emit_workers()
-        if pc_active {n=pc_workers}
-        else if not forced {n=min(n root // 20000)}
-        if n <? 2 or cands.length <? n {return false}
+        let n:FusedWord=FusedWord(emit_workers())
+        if pc_active {n=FusedWord(pc_workers)}
+        else if not forced {
+            let rdiv:FusedWord=root // 20000
+            if rdiv <? n {n=rdiv}
+        }
+        let ncands:FusedWord=FusedWord(cands.length)
+        if n <? 2 or ncands <? n {return false}
         # (closure layouts are settled by whichever function needs one first: settle them here)
-        loop f in [1..fns.length) {
+        loop f in [FusedWord(1)..nfns) {
             if fns.ptr[f].kind =? FK_LAMBDA {env_layout(f)}
             else if fns.ptr[f].kind =? FK_PARTIAL {
                 let offsets=partial_layout(FusedWord(fns.ptr[f].partial))
-                fns.ptr[f].env_size=int32(offsets[offsets.length - 1])
+                fns.ptr[f].env_size=int32(offsets[FusedWord(offsets.length) - 1])
             }
         }
         let cuts=[0]
         let acc:FusedWord=0
-        loop k in [0..cands.length) {
-            acc += ws[k]
-            if acc * n >=? total * cuts.length and cuts.length <? n and k + 1 <? cands.length {cuts.push(k + 1)}
+        let wsp=ws.ptr
+        loop k in [FusedWord(0)..ncands) {
+            acc += FusedWord(wsp[k])
+            let clen:FusedWord=FusedWord(cuts.length)
+            if acc * n >=? total * clen and clen <? n and k + 1 <? ncands {cuts.push(k + 1)}
         }
-        cuts.push(cands.length)
-        let tm=env("DEWY_PAR_TIME") not=? none
+        cuts.push(ncands)
+        let tm=par_time
         str_off_enable_mirror()
         fz_lf0=lfuncs.length
         fz_r0=rodata.length
@@ -94,13 +116,16 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
             if pc_child >=? 0 {
                 let mine:array<int64>=[]
                 let next:FusedWord=0
-                loop f in cands {
-                    let owner=pc_owner.get(f) ?? -1
+                let cp=cands.ptr
+                let pcw:FusedWord=FusedWord(pc_workers)
+                loop ci in [FusedWord(0)..ncands) {
+                    let f:FusedWord=FusedWord(cp[ci])
+                    let owner:FusedWord=FusedWord(pc_owner.get(f) ?? -1)
                     if owner <? 0 {
-                        owner=next % pc_workers
+                        owner=next % pcw
                         next += 1
                     }
-                    if owner =? pc_child {mine.push(f)}
+                    if owner =? FusedWord(pc_child) {mine.push(f)}
                 }
                 if (env("DEWY_FUSED_FAIL_WORKER") ?? "") =? "{pc_child}" {exit(1)}
                 fz_worker(mine 0 mine.length pc_emit)
@@ -108,8 +133,8 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
             pids=pc_pids
             fds=pc_fds
         }
-        let nfork=if pc_active {0} else {cuts.length - 1}
-        loop w in [0..nfork) {
+        let nfork:FusedWord=if pc_active {0} else {FusedWord(cuts.length) - 1}
+        loop w in [FusedWord(0)..nfork) {
             let pfd=ps_pipe(true)
             if pfd[0] <? 0 {
                 pids.push(-1)

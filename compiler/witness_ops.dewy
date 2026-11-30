@@ -16,7 +16,7 @@ from p"checks_stmt_hooks.dewy" import (stmt_terminates)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.jo" import (DIR_STATIC)
 from p"directive_queries.dewy" import (dir_policy)
-from p"directive_rules.dewy" import (dir_defer)
+from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"exact.jo" import (exact_shader_owners)
 from p"expr.jo" import (CV IN intrinsics)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
@@ -678,20 +678,24 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
 }
 # Unknown obligations: a reason, the retained cause, context and a repair.
 wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" missing:string="" runtime:bool=true divisor:WitWord=0):>void=>$unsafe {
-    wit_cause(b n)
-    wit_context(contract)
-    wit_help(relation runtime contract)
-    wit_counter_help(n b)
-    wit_unsigned_length_help(n)
-    wit_int_parameter_help(n)
-    wit_int_global_help(n)
-    wit_field_divisor_help(divisor)
+    let deferrable=runtime and what not=? "assertion"
+    if dir_defer_silent(n deferrable) {return}
+    if not dir_will_defer(n deferrable) {
+        wit_cause(b n)
+        wit_context(contract)
+        wit_help(relation runtime contract)
+        wit_counter_help(n b)
+        wit_unsigned_length_help(n)
+        wit_int_parameter_help(n)
+        wit_int_global_help(n)
+        wit_field_divisor_help(divisor)
+    }
     # (a loop's or an unsupported operation's part is a note at its span: the
     # headline names the bound the relation lacks)
     let why=if missing not=? "" and (b.reason =? 'missing' or b.reason =? 'loop_' or b.reason =? 'unsupported') {"missing {missing}"} else {wit_reason(b)}
     # (`q` is nonempty: the relation it lacks, not the analysis's word for it)
     if missing =? "" and b.reason =? 'missing' and relation not=? "" {why="nothing establishes `{relation}` here"}
-    if dir_defer(n "cannot prove {what}: {why}" runtime and what not=? "assertion") {return}
+    if dir_defer(n "cannot prove {what}: {why}" deferrable) {return}
     wit_fail(nodes.ptr[n].pos "cannot prove {what}: {why}")
 }
 # (`i // g.columns` with `columns:int`: a refined field holds its contract at
@@ -898,6 +902,8 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
 }
 # A builtin index: refuted (some bound is false) or unknown (some is missing).
 wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord=-1 index_node:WitWord=-1 inclusive:bool=false):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    let deferring=dir_will_defer(n true)
     # (`pool[h].hp -= 1` indexes the pool's storage `items` at `__pool_index`'s
     # answer: what it needs is the handle's membership, said as the user wrote it)
     if has_flag(n NF_LIB_INDEX) {
@@ -905,9 +911,11 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
         loop storage >? 0 and (nodes.ptr[storage].kind =? 'addr' or nodes.ptr[storage].kind =? 'narrow') {storage=WitWord(nodes.ptr[storage].a)}
         let pool=if nodes.ptr[storage].kind =? 'field' {wit_text(WitWord(nodes.ptr[storage].a))} else {""}
         let what=if pool not=? "" {"the handle is in the pool `{pool}` for this update of its entry"} else {"the handle is in the pool for this update of its entry"}
-        wit_context(0)
-        let shown_pool=if pool not=? "" {pool} else {"pool"}
-        err_notes.push([(-1) "help: establish `{shown_pool}.has(handle)` with a current guard, or copy the entry out, change it and store it back (`let e = pool[h]` ... `pool[h] = e`)"])
+        if not deferring {
+            wit_context(0)
+            let shown_pool=if pool not=? "" {pool} else {"pool"}
+            err_notes.push([(-1) "help: establish `{shown_pool}.has(handle)` with a current guard, or copy the entry out, change it and store it back (`let e = pool[h]` ... `pool[h] = e`)"])
+        }
         if dir_defer(n "cannot prove {what}" true) {return}
         wit_fail(nodes.ptr[n].pos "cannot prove {what}")
         return
@@ -921,6 +929,18 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
     # (an update's captured selector, `xs[u] += 1`, is the source's own index)
     let update=index_update_sources.length >? 0 and nodes.ptr[WitWord(nodes.ptr[n].b)].kind =? 'ident' and index_update_sources.has(WitWord(nodes.ptr[WitWord(nodes.ptr[n].b)].name))
     if wit_hidden_read(n) and not positions and not update {read=if base not=? "" {"the loop's read of `{base}`"} else {"the loop's element read"}}
+    if deferring {
+        if lo =? 0 or hi =? 0 {
+            if dir_defer(n "{read} is not in bounds" true) {return}
+        }
+        let b=fact_bound(s index)
+        if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
+            wit_unknown(n b "{read} is in bounds" 0 "")
+            return
+        }
+        let which=if lo not=? 1 and hi not=? 1 {"lower and upper bounds"} else if lo not=? 1 {"lower bound"} else {"upper bound"}
+        if dir_defer(n "cannot prove {read} is in bounds: missing {which}" true) {return}
+    }
     let shown_index=if index_node >=? 0 {index_node} else {WitWord(nodes.ptr[n].b)}
     let i=wit_side(index shown_index)
     let zero=WitSide(fact_constant(@s 0) 0 "0" false true)
@@ -1000,6 +1020,13 @@ wit_position_help=(n:WitWord index0:WitWord base0:WitWord):>void=>$unsafe {
 }
 # `d[k]`, `d[k] += 1` or `d.pop(k)` where k may be missing (facts.jo fact_map_check).
 wit_key=(n:WitWord):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    if dir_will_defer(n true) {
+        if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {
+            if dir_defer(n "cannot prove the value is in the set" true) {return}
+        }
+        else if dir_defer(n "cannot prove the key is in the dictionary" true) {return}
+    }
     # (an update's receiver is its place: `d[k][j] += 1` reads `d[k]` at `@`)
     let receiver=kid(n 0)
     loop receiver >? 0 and nodes.ptr[receiver].kind =? 'addr' {receiver=WitWord(nodes.ptr[receiver].a)}
@@ -1063,6 +1090,18 @@ wit_constant_keys=(r0:WitWord):>string=>$unsafe {
 # A builtin operation's precondition `a op b` (`xs.length >? 0` for pop, a
 # truncate count `>=? 0`), refuted (c = 0) or unknown: one lower bound.
 wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refuted:string what:string):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    if dir_will_defer(n true) {
+        if c =? 0 {
+            if dir_defer(n refuted true) {return}
+        }
+        let bound=fact_bound(s a0.value)
+        if bound.reason =? 'unsupported' or bound.reason =? 'budget' or bound.reason =? 'callee' {
+            wit_unknown(n bound what 0 "")
+            return
+        }
+        if dir_defer(n "cannot prove {what}: missing lower bound" true) {return}
+    }
     let a=a0
     if a.text =? "" {a.text=wit_held_name(s a.value)}
     let relation=wit_relation_text(op a b)
@@ -1124,8 +1163,19 @@ wit_clamp_help=(base:string lo_node:WitWord hi_node:WitWord):>void=>{
     err_notes.push([(-1) "help: or truncate it to `{base}` as Python's slices do: `{base}[$clamp {range}`"])
 }
 wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord refuted:bool):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    let deferring=dir_will_defer(n true)
+    if deferring and refuted {
+        if dir_defer(n "divisor refuted: zero" true) {return}
+    }
     let side=wit_side(divisor operand)
     let nil=WitSide(zero 0 "0" false true)
+    if deferring {
+        let rel=wit_relation_text('ne' side nil)
+        let miss=if rel not=? "" {"bound"} else {""}
+        wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 rel miss divisor=operand)
+        return
+    }
     let missing=wit_relation(s s 'ne' side nil refuted)
     wit_context(0)
     if refuted {
@@ -1209,6 +1259,8 @@ wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
 }
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
+    if not refuted and dir_defer_silent(n true) {return}
+    let deferring=not refuted and dir_will_defer(n true)
     let shown=wit_text(WitWord(nodes.ptr[n].a))
     if shown =? "" {shown="the value"}
     let x=wit_ref_side(atom.a a n shown)
@@ -1229,20 +1281,23 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     }
     # (a narrowing's check is the conversion's own, not a declared contract
     # that happens to share its interned predicate)
-    let contract=if ref_narrowing.has(n) {0} else {ref_spans.get(WitWord(types.ptr[t].st)) ?? 0}
-    # An argument's contract written on its parameter is the parameter's: an
-    # interned predicate's first span may be any declaration with the same
-    # predicate. (A named refinement keeps its own declaration.)
-    if contract not=? 0 or nd_shape_predicates.has(WitWord(types.ptr[t].st)) {
-        let call=wit_call_holding(n)
-        let d=if call >? 0 and nodes.ptr[call].aux =? 0 and nodes.ptr[call].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[call].sym)].decl)} else {0}
-        if d not=? 0 and nodes.ptr[d].kind =? 'fn_' {
-            loop i in [0..min(nkids(call) nkids(d))) {
-                let p=kid(d i)
-                if kid(call i) not=? n {continue}
-                # (a shape contract: the parameter itself, as its relation is said)
-                if nd_shape_predicates.has(WitWord(types.ptr[t].st)) {contract=nodes.ptr[p].pos}
-                else if nodes.ptr[p].kind =? 'param' and nodes.ptr[p].a not=? 0 and nodes.ptr[WitWord(nodes.ptr[p].a)].kind =? 'trefined' {contract=nodes.ptr[WitWord(nodes.ptr[p].a)].pos}
+    let contract:WitWord=0
+    if not deferring {
+        contract=if ref_narrowing.has(n) {0} else {ref_spans.get(WitWord(types.ptr[t].st)) ?? 0}
+        # An argument's contract written on its parameter is the parameter's: an
+        # interned predicate's first span may be any declaration with the same
+        # predicate. (A named refinement keeps its own declaration.)
+        if contract not=? 0 or nd_shape_predicates.has(WitWord(types.ptr[t].st)) {
+            let call=wit_call_holding(n)
+            let d=if call >? 0 and nodes.ptr[call].aux =? 0 and nodes.ptr[call].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[call].sym)].decl)} else {0}
+            if d not=? 0 and nodes.ptr[d].kind =? 'fn_' {
+                loop i in [0..min(nkids(call) nkids(d))) {
+                    let p=kid(d i)
+                    if kid(call i) not=? n {continue}
+                    # (a shape contract: the parameter itself, as its relation is said)
+                    if nd_shape_predicates.has(WitWord(types.ptr[t].st)) {contract=nodes.ptr[p].pos}
+                    else if nodes.ptr[p].kind =? 'param' and nodes.ptr[p].a not=? 0 and nodes.ptr[WitWord(nodes.ptr[p].a)].kind =? 'trefined' {contract=nodes.ptr[WitWord(nodes.ptr[p].a)].pos}
+                }
             }
         }
     }
@@ -1270,8 +1325,13 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
         }
     }
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
-    if relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
-    let missing=if storage {""} else {wit_relation(s s op x y refuted)}
+    if not deferring and relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
+    let missing=if storage {""} else if deferring {
+        if relation =? "" {""}
+        else if op =? 'eq' or op =? 'ne' {"bound"}
+        else if (op =? 'lt' or op =? 'le') not=? wit_constant(s x.value) {"upper bound"}
+        else {"lower bound"}
+    } else {wit_relation(s s op x y refuted)}
     if refuted {
         wit_context(contract)
         wit_help(relation formal=wit_formal_relation(n atom))

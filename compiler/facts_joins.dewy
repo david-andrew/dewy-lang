@@ -96,37 +96,42 @@ fj_ren_lookup_raw=(v:JoinWord gen_p:ptr<int32> val_p:ptr<int32> rg:int32 cap:Joi
 }
 
 fact_hull=(a:FactBound b:FactBound at:JoinWord):>FactBound=>{
-    FactBound(min(a.lo b.lo) max(a.hi b.hi) (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) fact_hull_reason(at) at a.wide or b.wide)
+    let lo:JoinWord=if a.lo <? b.lo {JoinWord(a.lo)} else {JoinWord(b.lo)}
+    let hi:JoinWord=if a.hi >? b.hi {JoinWord(a.hi)} else {JoinWord(b.hi)}
+    FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) fact_hull_reason(at) at a.wide or b.wide)
 }
 fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
 }
 # Every value's interval hulled at once: the reason is the join point's.
-fact_hull_all_slow=(@s:FactState @a:FactState @b:FactState start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
-    if start <? -999999 {fact_hull_all_slow(@s @a @b 0 count at); return}
-    let ap=a.bounds.ptr
-    let bp=b.bounds.ptr
+fact_hull_all_slow=(@s:FactState ap:ptr<FactBound> bp:ptr<FactBound> start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
+    if start <? -999999 {fact_hull_all_slow(@s ap bp 0 count at); return}
     let reason=fact_hull_reason(at)
     let xp0=ap + start
     let yp0=bp + start
-    s.bounds[start]=FactBound(min(xp0[0].lo yp0[0].lo) max(xp0[0].hi yp0[0].hi) (xp0[0].nz or xp0[0].lo >? 0 or xp0[0].hi <? 0) and (yp0[0].nz or yp0[0].lo >? 0 or yp0[0].hi <? 0) reason at xp0[0].wide or yp0[0].wide)
+    let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
+    let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
+    s.bounds[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
     let sp=s.bounds.ptr
+    let ap2=if ap =? sp {sp} else {ap}
     loop i in [start + 1..count) {
-        let xp=ap + i
+        let xp=ap2 + i
         let yp=bp + i
-        if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        sp[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
+        let xlo=JoinWord(xp[0].lo); let ylo=JoinWord(yp[0].lo)
+        let xhi=JoinWord(xp[0].hi); let yhi=JoinWord(yp[0].hi)
+        if xlo =? ylo and xhi =? yhi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
+        sp[i]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
     }
 }
 fact_hull_all=(@s:FactState @a:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
-    let ap=a.bounds.ptr
+    let ap=s.bounds.ptr
     let bp=b.bounds.ptr
     if ap =? bp {return}
-    loop i in [0..count) {
+    loop i in [JoinWord(0)..count) {
         let xp=ap + i
         let yp=bp + i
         if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        fact_hull_all_slow(@s @a @b i count at)
+        fact_hull_all_slow(@s ap bp i count at)
         return
     }
 }
@@ -215,13 +220,17 @@ fact_join_into_hull_bounds=(@a:FactState bp:ptr<FactBound> start:JoinWord alen:J
     let reason=fact_hull_reason(at)
     let xp0=a.bounds.ptr + start
     let yp0=bp + start
-    a.bounds[start]=FactBound(min(xp0[0].lo yp0[0].lo) max(xp0[0].hi yp0[0].hi) (xp0[0].nz or xp0[0].lo >? 0 or xp0[0].hi <? 0) and (yp0[0].nz or yp0[0].lo >? 0 or yp0[0].hi <? 0) reason at xp0[0].wide or yp0[0].wide)
+    let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
+    let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
+    a.bounds[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
     let ap=a.bounds.ptr
     loop i in [start + 1..alen) {
         let xp=ap + i
         let yp=bp + i
-        if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        ap[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
+        let xlo=JoinWord(xp[0].lo); let ylo=JoinWord(yp[0].lo)
+        let xhi=JoinWord(xp[0].hi); let yhi=JoinWord(yp[0].hi)
+        if xlo =? ylo and xhi =? yhi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
+        ap[i]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
     }
 }
 fact_join_into_take=(@a:FactState @b:FactState):>void=>$unsafe {
@@ -593,10 +602,12 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     let ids_match_b=same_ids
     let a_sorted_hi:JoinWord=-1
     let b_sorted_hi:JoinWord=-1
+    let can_detach_a_bounds=take and same_bind and a.differences.length =? 0 and b.differences.length =? 0 and (a.projections.length =? 0 or b.projections.length =? 0 or (a.projections.length =? b.projections.length and a.projections.ptr =? b.projections.ptr))
     if same_ids {
         s.ids=a.ids
         if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
         s.bounds=a.bounds
+        if can_detach_a_bounds {a.bounds=[]}
         fact_hull_all(@s @a @b s.bounds.length at)
     }
     else {
@@ -605,7 +616,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         let k:JoinWord=0
         let alen:JoinWord=a.ids.length
         let blen:JoinWord=b.ids.length
-        let common=min(alen blen)
+        let common:JoinWord=if alen <? blen {alen} else {blen}
         let aids=a.ids.ptr
         let bids=b.ids.ptr
         loop k <? common and aids[k] =? bids[k] {k += 1}
@@ -627,6 +638,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
             else {
                 s.ids=a.ids
                 s.bounds=a.bounds
+                if can_detach_a_bounds {a.bounds=[]}
                 ids_match_a=true
             }
             if k =? blen {ids_match_b=true}
@@ -1061,24 +1073,51 @@ fj_renamed_selector=(left:array<int64> right:array<int64> count:JoinWord v:JoinW
 # one whose payload, read where its tag says some, is that member. Demanded
 # (memberships held); O(renamed pairs + projections).
 fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> at:JoinWord):>void=>$unsafe {
+    let nm:JoinWord=JoinWord(merged.length)
+    let lp=left.ptr
+    let rp=right.ptr
+    let any_chg=false
+    loop i in [JoinWord(0)..nm) {
+        if lp[i] not=? rp[i] {any_chg=true; break}
+    }
+    if not any_chg {return}
+    let has_elem=false
+    let ap=a.projections.ptr
+    let na:JoinWord=JoinWord(a.projections.length)
+    loop i in [JoinWord(0)..na) {
+        if ap[i].element {
+            let x=fact_bound(a ap[i].value)
+            if x.lo >=? 1 and not x.wide {has_elem=true; break}
+        }
+    }
+    if not has_elem {
+        let bp=b.projections.ptr
+        let nb:JoinWord=JoinWord(b.projections.length)
+        loop i in [JoinWord(0)..nb) {
+            if bp[i].element {
+                let x=fact_bound(b bp[i].value)
+                if x.lo >=? 1 and not x.wide {has_elem=true; break}
+            }
+        }
+    }
+    if not has_elem {return}
     let changed:dict<int64 bool>=dict<int64 bool>()
     # (a container renamed too, `fs` changed on one path: its pair's merged value)
     let pair_of:dict<int64 int64>=dict<int64 int64>()
-    loop i in [0..merged.length) {
-        if left[i] not=? right[i] {
-            changed[left[i]]=true
-            if not pair_of.has(left[i]) {pair_of[left[i]]=i}
+    loop i in [JoinWord(0)..nm) {
+        if lp[i] not=? rp[i] {
+            changed[lp[i]]=true
+            if not pair_of.has(lp[i]) {pair_of[lp[i]]=i}
         }
     }
-    if changed.length =? 0 {return}
     let in_a=fj_members_by_handle(a)
     let in_b=fj_members_by_handle(b)
     if in_a.length =? 0 and in_b.length =? 0 {return}
     let found:array<FactProjection>=[]
-    loop i in [0..merged.length) {
-        let lv=left[i]
-        let rv=right[i]
-        let m=merged[i]
+    loop i in [JoinWord(0)..nm) {
+        let lv=lp[i]
+        let rv=rp[i]
+        let m=merged.ptr[i]
         if lv =? rv {continue}
         let xs=in_a.get(lv) ?? []
         let ys=in_b.get(rv) ?? []
@@ -1090,7 +1129,7 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
                 if y[0] =? other {found.push(FactProjection(into m true fact_new(@s fact_hull(fact_bound(a x[1]) fact_bound(b y[1]) at) FactTerm(type=T_INT))))}
             }
         }
-        loop side in [0 1] {
+        loop side in [JoinWord(0)..JoinWord(2)) {
             let none_on=if side =? 0 {a} else {b}
             let some_on=if side =? 0 {b} else {a}
             let nv=if side =? 0 {lv} else {rv}
@@ -1192,34 +1231,39 @@ fj_join_diff_side=(@s:FactState @src:FactState @peer:FactState common_rows:JoinW
 # merged value keeps the tightest bound both prove (`i <=? n`). Only for
 # such pairs, where an `if` joins its branches (a loop's own analysis carries
 # its counters); O(rows of the common value x the steps' spread).
-fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> count:JoinWord):>void=>{
+fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> count:JoinWord):>void=>$unsafe {
     let found:array<int64>=[]
-    loop i in [0..count) {
-        let lv=left[i]
-        let rv=right[i]
+    let lp=left.ptr
+    let rp=right.ptr
+    let mp=merged.ptr
+    loop i in [JoinWord(0)..count) {
+        let lv:JoinWord=JoinWord(lp[i])
+        let rv:JoinWord=JoinWord(rp[i])
         if lv =? rv {continue}
         let [base ka]=fj_offset(@a lv)
         let [other kb]=fj_offset(@b rv)
         if base =? 0 or base not=? other or ka =? kb or fact_slot_ref(@s base) <? 0 {continue}
-        let lo=min(ka kb)
-        let hi=max(ka kb)
+        let lo:JoinWord=if ka <? kb {ka} else {kb}
+        let hi:JoinWord=if ka >? kb {ka} else {kb}
         if hi - lo >? 8 {continue}
-        let m=merged[i]
+        let m:JoinWord=JoinWord(mp[i])
         found.clear()
         # (stepping up risks only the upper bounds, stepping down the lower ones)
         let direction:JoinWord=if lo >=? 0 {1} else if hi <=? 0 {0} else {-1}
         if direction >=? 0 {
             let ri=fact_difference_head(s base direction)
             loop ri >=? 0 {
-                let row=s.differences[ri]
+                let row=s.differences.ptr[ri]
                 ri=fact_difference_next(s ri direction)
                 # (direction 1: base - c <= L; direction 0: c - base <= L)
-                let c=if direction =? 1 {row.b} else {row.a}
-                if c =? base or c =? m or found.length >? 24 {continue}
+                let c:JoinWord=if direction =? 1 {JoinWord(row.b)} else {JoinWord(row.a)}
+                if c =? base or c =? m or JoinWord(found.length) >? 24 {continue}
                 # (the tightest d both prove, from the loosest that can still prove
                 # an index or a slice, d <= 0: a failure leaves every smaller d unproved)
-                let first:JoinWord=if direction =? 1 {row.limit + lo} else {row.limit - hi}
-                let d:JoinWord=min(0 (if direction =? 1 {row.limit + hi} else {row.limit - lo}))
+                let rl:JoinWord=JoinWord(row.limit)
+                let first:JoinWord=if direction =? 1 {rl + lo} else {rl - hi}
+                let d0:JoinWord=if direction =? 1 {rl + hi} else {rl - lo}
+                let d:JoinWord=if d0 <? 0 {d0} else {0}
                 let best:JoinWord=1
                 loop d >=? first {
                     let both=if direction =? 1 {fact_distance_ref(@a lv c d) and fact_distance_ref(@b rv c d)} else {fact_distance_ref(@a c lv d) and fact_distance_ref(@b c rv d)}
@@ -1234,10 +1278,14 @@ fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:
                 }
             }
         }
-        loop k in [0..found.length // 3) {
-            let c=found[3 * k + 1]
-            let d=found[3 * k + 2]
-            if found[3 * k] =? 1 {fact_difference(@s m c d)} else {fact_difference(@s c m d)}
+        let nf:JoinWord=JoinWord(found.length)
+        let fp=found.ptr
+        let k:JoinWord=0
+        loop k + 2 <? nf {
+            let c:JoinWord=JoinWord(fp[k + 1])
+            let d:JoinWord=JoinWord(fp[k + 2])
+            if fp[k] =? 1 {fact_difference(@s m c d)} else {fact_difference(@s c m d)}
+            k += 3
         }
     }
 }

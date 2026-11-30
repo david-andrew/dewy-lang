@@ -985,11 +985,20 @@ allocate_release=():>void=>$unsafe {
         let s:XWord=live_start(v) + 1
         let e:XWord=XWord(v_live[v].last) + 1
         let reg:XWord=-1
-        loop ri in [XWord(0)..ncallee) {
-            let r:XWord=xr_callee_pool[ri]
-            if ra_free(r s e) {
-                reg = r
-                break
+        if v >=? np_rel {
+            let ph:XWord=hint_operand(v  XWord(v_live[v].first))
+            if ph >=? 0 and placed[ph] {
+                let hr:XWord=vloc[ph]
+                if hr >=? 0 and hr <? XMM and saved_flags[hr] and ra_free(hr s + 1 e) {reg = hr}
+            }
+        }
+        if reg <? 0 {
+            loop ri in [XWord(0)..ncallee) {
+                let r:XWord=xr_callee_pool[ri]
+                if ra_free(r s e) {
+                    reg = r
+                    break
+                }
             }
         }
         if reg >=? 0 {
@@ -1047,18 +1056,23 @@ allocate_release=():>void=>$unsafe {
             let caller_ok=c =? 0 or c <? v_live[v].weight
             let reg:XWord=-1
             let h:XWord=hint_operand(v  pos)
-            if h >=? 0 and byreg[vloc[h]] >=? 0 and active[byreg[vloc[h]]] =? h {
+            if h >=? 0 {
                 let r:XWord=vloc[h]
-                let ok=ra_free(r  s + 1  e)
-                if r <? XMM and not saved_flags[r] and not caller_ok {
-                    ok = false
+                if byreg[r] >=? 0 and active[byreg[r]] =? h {
+                    let ok=ra_free(r  s + 1  e)
+                    if r <? XMM and not saved_flags[r] and not caller_ok {
+                        ok = false
+                    }
+                    if r >=? XMM and not caller_ok {
+                        ok = false
+                    }
+                    if ok {
+                        reg = r
+                        nactive = ra_remove(active  byreg  nactive  reg)
+                    }
                 }
-                if r >=? XMM and not caller_ok {
-                    ok = false
-                }
-                if ok {
+                else if placed[h] and (free & (1 << r)) not=? 0 and ra_free(r  s + 1  e) {
                     reg = r
-                    nactive = ra_remove(active  byreg  nactive  reg)
                 }
             }
             if reg <? 0 {

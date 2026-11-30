@@ -37,18 +37,18 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
 
             # Raw Tok ordinals keep the width walk on the node representation.
             let op=node_op(nodes.ptr[n].op_ext)
-            width=max(a b)
+            width=if a >? b {a} else {b}
             if op =? 58 or op =? 59 {width += 1}
             else if op =? 60 {width=a + b}
             else if op =? 61 {width=a + FinalWidth(int64(exact_range_flags(FinalWidth(nodes.ptr[n].a)) & 2 =? 0))}
-            else if op =? 62 {width=if dewy_at(nodes.ptr[n].pos) {b} else {min(a b)}}
+            else if op =? 62 {width=if dewy_at(nodes.ptr[n].pos) {b} else if a <? b {a} else {b}}
             else if op =? 68 {width=a}
             else if op =? 67 or op =? 79 {
-                let limit:FinalWidth=exact_shifts.get(n) ?? -1
+                let limit:FinalWidth=FinalWidth(exact_shifts.get(n) ?? -1)
                 if not exact_shifts.has(n) {
                     let [known literal]=integer_constant(FinalWidth(nodes.ptr[n].b))
                     if literal <? 0 and not types.ptr[exact_representation(ntype(FinalWidth(nodes.ptr[n].b)))].sign {known=false}
-                    if known and literal <? 1048576 {limit=max(0 literal)}
+                    if known and literal <? 1048576 {limit=if literal >? 0 {FinalWidth(literal)} else {0}}
                 }
                 let [fixed_base base]=integer_constant(FinalWidth(nodes.ptr[n].a))
                 let independent=fixed_base and (op =? 67 and base =? 0 or op =? 79 and base >=? -1 and base <=? 1 and (base >=? 0 or types.ptr[exact_representation(ntype(FinalWidth(nodes.ptr[n].a)))].sign))
@@ -57,35 +57,56 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
                     err_notes.push([(-1) "help: bound the shift count or exponent with a guard, compute in explicit int, or choose an overflow policy type"])
                     fatal(nodes.ptr[n].pos "cannot prove a finite machine width for exact shift or power");
                 }
-                width=if op =? 79 {max(2 a * limit + 1)} else {a + limit}
+                if op =? 79 {
+                    let pbits:FinalWidth=a * limit + 1
+                    width=if pbits >? 2 {pbits} else {2}
+                } else {width=a + limit}
             }
         }
         else if k =? 'unary' {width=exact_bits(FinalWidth(nodes.ptr[n].a)) + 1}
         else if k =? 'intrinsic' {width=exact_bits(kid(n 0)) + 1}
         else if k =? 'conv' or k =? 'exprstmt' {width=exact_bits(FinalWidth(nodes.ptr[n].a))}
-        else if k =? 'if_' or k =? 'iflet' {width=max(exact_bits(FinalWidth(nodes.ptr[n].b)) exact_bits(FinalWidth(nodes.ptr[n].c)))}
+        else if k =? 'if_' or k =? 'iflet' {
+            let wb=exact_bits(FinalWidth(nodes.ptr[n].b))
+            let wc=exact_bits(FinalWidth(nodes.ptr[n].c))
+            width=if wb >? wc {wb} else {wc}
+        }
         else if k =? 'block' {width=exact_bits(block_value(n))}
-        else if k =? 'coalesce' {width=max(width exact_bits(FinalWidth(nodes.ptr[n].b)))}
+        else if k =? 'coalesce' {
+            let wb=exact_bits(FinalWidth(nodes.ptr[n].b))
+            if wb >? width {width=wb}
+        }
         else if k =? 'match_' {
-            loop arm in kids(n) {width=max(width exact_bits(FinalWidth(nodes.ptr[arm].b)))}
+            loop arm in kids(n) {
+                let wa=exact_bits(FinalWidth(nodes.ptr[arm].b))
+                if wa >? width {width=wa}
+            }
         }
     }
     let syntax=FinalWidth(exact_type_width(n))
     if syntax >? 0 {
         let syntax_bits:FinalWidth=syntax >> 1
-        width=min(width syntax_bits)
+        if syntax_bits <? width {width=syntax_bits}
     }
-    if n <? exact_ranges.length and exact_ranges.ptr[n] >? int8(0) {width=min(width FinalWidth(exact_ranges.ptr[n]))}
+    if n <? FinalWidth(exact_ranges.length) and exact_ranges.ptr[n] >? int8(0) {
+        let rw:FinalWidth=FinalWidth(exact_ranges.ptr[n])
+        if rw <? width {width=rw}
+    }
     if width >? 64 and exact_has_node(n) {
         let cb=exact_count_bound(n)
         if not cb.wide {
-            let low:FinalWidth=if cb.lo <? 0 {-(FinalWidth(cb.lo) + 1)} else {cb.lo}
-            let high:FinalWidth=if cb.hi <? 0 {-(FinalWidth(cb.hi) + 1)} else {cb.hi}
-            let cb_bits:FinalWidth=FinalWidth(exact_width_bits(uint64<overflow='wrap'>(max(low high))))
-            width=min(width cb_bits)
+            let low:FinalWidth=if cb.lo <? 0 {-(FinalWidth(cb.lo) + 1)} else {FinalWidth(cb.lo)}
+            let high:FinalWidth=if cb.hi <? 0 {-(FinalWidth(cb.hi) + 1)} else {FinalWidth(cb.hi)}
+            let hi_lh:FinalWidth=if low >? high {low} else {high}
+            let cb_bits:FinalWidth=FinalWidth(exact_width_bits(uint64<overflow='wrap'>(hi_lh)))
+            if cb_bits <? width {width=cb_bits}
         }
     }
-    if n >=? exact_widths.length {exact_widths.resize(max(n + 1 nodes.length) + 2048)}
+    if n >=? FinalWidth(exact_widths.length) {
+        let n1:FinalWidth=n + 1
+        let nl:FinalWidth=FinalWidth(nodes.length)
+        exact_widths.resize((if n1 >? nl {n1} else {nl}) + 2048)
+    }
     exact_widths[n]=width
     width
 }

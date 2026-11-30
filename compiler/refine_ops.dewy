@@ -377,25 +377,31 @@ ref_gen_check=(n:int64 self:int64 args:array<int64> arg_types:array<int64>):>voi
 refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int64=0):>void=>$unsafe {
     let has_ref=false
     let ap=args.ptr
-    let na=args.length
-    loop k in [0..na) {
-        let index=ap[k]
-        if nodes[index].kind =? 'conv' and nodes[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and ref_union_arms.has(index) {has_ref=true; break}
+    let na:RefineOpWord=RefineOpWord(args.length)
+    loop k in [RefineOpWord(0)..na) {
+        let index:RefineOpWord=RefineOpWord(ap[k])
+        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and ref_union_arms.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
     let arg_types:array<int64>=[]
-    loop arg in args {arg_types.push(ntype(arg))}
-    loop i in [offset..values.length) {captured.push(values[i])}
+    loop k in [RefineOpWord(0)..na) {arg_types.push(ntype(RefineOpWord(ap[k])))}
+    let nv:RefineOpWord=RefineOpWord(values.length)
+    let vp=values.ptr
+    loop i in [RefineOpWord(offset)..nv) {captured.push(vp[i])}
     let loaded=false
-    loop i in 0.. and n in args {
+    let mm:RefineOpWord=RefineOpWord(mutmask)
+    loop i in [RefineOpWord(0)..na) {
+        let n:RefineOpWord=RefineOpWord(ap[i])
         let arm=ref_arm_check(n)
         let arms=ref_union_arms.length >? 0 and ref_union_arms.has(n)
         if arm =? 0 and not arms and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
-            loop j in 0.. and t in arg_types {
-                if j <? 62 and mutmask & (1 << j) not=? 0 {captured[j]=load_val(representation_type(t) captured[j] 0)}
+            let atp=arg_types.ptr
+            let nat:RefineOpWord=RefineOpWord(arg_types.length)
+            loop j in [RefineOpWord(0)..nat) {
+                if j <? 62 and mm & (RefineOpWord(1) << j) not=? 0 {captured[j]=load_val(representation_type(RefineOpWord(atp[j])) captured[j] 0)}
             }
         }
         if arms {ref_gen_union_arms(n captured[i] captured arg_types)}

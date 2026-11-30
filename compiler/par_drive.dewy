@@ -26,34 +26,41 @@ from p"x64_module.dewy" import (cabi_adapter)
 
 ParWord:type=int64<overflow='wrap'>
 # true when the queued functions' code was made in parallel (and joined)
-emit_parallel=(q:array<IrFn> fin:array<bool>):>bool=>{
+emit_parallel=(q:array<IrFn> fin:array<bool>):>bool=>$unsafe {
     if $target.os =? 'windows' or $target.arch =? 'wasm32' {
         return false
     } else {
         if target_wasm or target_arm64 or ra_stat or watch_build or repl_image or (ra_dump as array<uint8>).length >? 0 {return false}
-        let total:ParWord=0
-        loop f in q {total += f.code.length}
-        let n=emit_workers()
-        # (each worker should have enough to make the fork worth it)
-        n=min(n total // 20000)
+        let ew:ParWord=ParWord(emit_workers())
         let forced=env("DEWY_EMIT_FORCE") not=? none
-        if forced {n=max(emit_workers() 1)}
-        if (n <? 2 and not forced) or q.length <? n {return false}
+        if ew <? 2 and not forced {return false}
+        let total:ParWord=0
+        let nq:ParWord=ParWord(q.length)
+        let qp=q.ptr
+        loop qi in [ParWord(0)..nq) {total += ParWord(qp[qi].code.length)}
+        let n:ParWord=ew
+        # (each worker should have enough to make the fork worth it)
+        let tdiv:ParWord=total // 20000
+        if tdiv <? n {n=tdiv}
+        if forced {n=if ew >? 1 {ew} else {1}}
+        if (n <? 2 and not forced) or nq <? n {return false}
         # runs of consecutive functions with about the same amount of IR each
         let cuts=[0]
         let acc:ParWord=0
-        loop k in 0.. and f in q {
-            acc += f.code.length
-            if acc * n >=? total * cuts.length and cuts.length <? n and k + 1 <? q.length {cuts.push(k + 1)}
+        loop k in [ParWord(0)..nq) {
+            acc += ParWord(qp[k].code.length)
+            let clen:ParWord=ParWord(cuts.length)
+            if acc * n >=? total * clen and clen <? n and k + 1 <? nq {cuts.push(k + 1)}
         }
-        cuts.push(q.length)
+        cuts.push(nq)
         # (forked one by one and read in order: each pipe holds what a worker writes until read)
         let r0=rodata.length
         let tm=env("DEWY_PAR_TIME") not=? none
         let ta=time()
         let pids:array<int64>=[]
         let fds:array<int64>=[]
-        loop w in [0..cuts.length - 1) {
+        let nfork:ParWord=ParWord(cuts.length) - 1
+        loop w in [ParWord(0)..nfork) {
             let pfd=ps_pipe(true)
             if pfd[0] <? 0 {
                 pids.push(-1)

@@ -344,12 +344,13 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         return FactCondMeta(reason 0)
     }
     if fact_condition_block(n) {
-        let first=state.bindings.length
-        loop i in [0..nkids(n) - 1) {fact_capture(kid(n i) @state);}
-        let last=kid(n nkids(n) - 1)
+        let first:ConditionWord=ConditionWord(state.bindings.length)
+        let last_i:ConditionWord=ConditionWord(nkids(n)) - 1
+        loop i in [ConditionWord(0)..last_i) {fact_capture(kid(n i) @state);}
+        let last=kid(n last_i)
         let m=fact_cond_out((if nodes.ptr[last].kind =? 'exprstmt' {ConditionWord(nodes.ptr[last].a)} else {last}) @state @other need_state need_other sense)
-        if need_state and state.live and state.bindings.length >? first {fact_scope_exit(@state n first)}
-        if need_other and other.live and other.bindings.length >? first {fact_scope_exit(@other n first)}
+        if need_state and state.live and ConditionWord(state.bindings.length) >? first {fact_scope_exit(@state n first)}
+        if need_other and other.live and ConditionWord(other.bindings.length) >? first {fact_scope_exit(@other n first)}
         return m
     }
     let v=if membership {fact_string_set(n @state)} else {fact_capture(n @state)}
@@ -459,12 +460,13 @@ fact_condition_in=(n:ConditionWord @base:FactState need_yes:bool=true need_no:bo
     # its last expression does; the temporaries leave scope on both paths.
     # O(block statements))
     if fact_condition_block(n) {
-        let first=base.bindings.length
-        loop i in [0..nkids(n) - 1) {fact_capture(kid(n i) @base);}
-        let last=kid(n nkids(n) - 1)
+        let first:ConditionWord=ConditionWord(base.bindings.length)
+        let last_i:ConditionWord=ConditionWord(nkids(n)) - 1
+        loop i in [ConditionWord(0)..last_i) {fact_capture(kid(n i) @base);}
+        let last=kid(n last_i)
         let p=fact_condition_in((if nodes.ptr[last].kind =? 'exprstmt' {ConditionWord(nodes.ptr[last].a)} else {last}) @base need_yes need_no)
-        if need_yes and p.yes.live and p.yes.bindings.length >? first {fact_scope_exit(@p.yes n first)}
-        if need_no and p.no.live and p.no.bindings.length >? first {fact_scope_exit(@p.no n first)}
+        if need_yes and p.yes.live and ConditionWord(p.yes.bindings.length) >? first {fact_scope_exit(@p.yes n first)}
+        if need_no and p.no.live and ConditionWord(p.no.bindings.length) >? first {fact_scope_exit(@p.no n first)}
         return p
     }
     let v=if membership {fact_string_set(n @base)} else {fact_capture(n @base)}
@@ -505,8 +507,11 @@ fact_condition_in=(n:ConditionWord @base:FactState need_yes:bool=true need_no:bo
 }
 # A block of local declarations ending in its value: a condition's temporaries.
 fact_condition_block=(n:ConditionWord):>bool=>$unsafe {
-    if nodes.ptr[n].kind not=? 'block' or nkids(n) <? 2 or nkids(n) >? 8 {return false}
-    loop i in [0..nkids(n) - 1) {
+    if nodes.ptr[n].kind not=? 'block' {return false}
+    let nk:ConditionWord=ConditionWord(nkids(n))
+    if nk <? 2 or nk >? 8 {return false}
+    let last_i:ConditionWord=nk - 1
+    loop i in [ConditionWord(0)..last_i) {
         let c=kid(n i)
         if nodes.ptr[c].kind not=? 'vardecl' or has_flag(c NF_GLOBAL) or nkids(c) not=? 0 {return false}
     }

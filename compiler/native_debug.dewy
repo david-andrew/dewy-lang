@@ -172,23 +172,30 @@ x64_line_table=():>array<uint8>=>$unsafe {
     let wlim=bp + (bcap - 32)
     let last:NWord=0
     let n_entries:NWord=0
+    let prev_f:NWord=-1
+    let prev_fi:NWord=-1
     let k:NWord=0
     loop k <? nc {
-        let pos_id=calls[k + 1]
-        let f=dw_pos_file(positions[pos_id])
-        if f <? 0 or f >=? nf {
-            k += 2
-            continue
-        }
-        let fi=file_index[f]
-        if fi <? 0 {
-            fi = fnames.length
-            file_index[f] = fi
-            let path=files[f].path
-            let s=nd_rfind(path  47)
-            if s >=? 0 {path=__str_slice(path s + 1  (path as array<uint8>).length)}
-            fname_bytes += NWord((path as array<uint8>).length) + 4
-            fnames.push(path)
+        let pos_id:NWord=NWord(calls[k + 1])
+        let f:NWord=NWord(dw_pos_file(positions[pos_id]))
+        let fi:NWord=prev_fi
+        if f not=? prev_f {
+            if f <? 0 or f >=? nf {
+                k += 2
+                continue
+            }
+            fi=NWord(file_index[f])
+            if fi <? 0 {
+                fi = NWord(fnames.length)
+                file_index[f] = fi
+                let path=files[f].path
+                let s=nd_rfind(path  47)
+                if s >=? 0 {path=__str_slice(path s + 1  (path as array<uint8>).length)}
+                fname_bytes += NWord((path as array<uint8>).length) + 4
+                fnames.push(path)
+            }
+            prev_f=f
+            prev_fi=fi
         }
         if wp >? wlim {
             let used:NWord=(wp as NWord) - (bp as NWord)
@@ -199,16 +206,23 @@ x64_line_table=():>array<uint8>=>$unsafe {
             wp=bp + used
             wlim=bp + (bcap - 32)
         }
-        let addr=calls[k]
+        let addr:NWord=NWord(calls[k])
         let v0:NWord=addr - last
         last=addr
-        if v0 >=? 0 and v0 <? 128 {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
-        else {wp=nd_put_varint_slow(wp v0)}
-        if fi >=? 0 and fi <? 128 {wp[0]=uint8<overflow='wrap'>(fi); wp+=1}
-        else {wp=nd_put_varint_slow(wp fi)}
-        let v2:NWord=if not has_ir_lines {dw_inputs[0].host[0].ir_line(pos_id)} else if pos_id >? 0 and pos_id <? ir_lines_n {ir_lines_p[pos_id]} else {0}
-        if v2 >=? 0 and v2 <? 128 {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
-        else {wp=nd_put_varint_slow(wp v2)}
+        let v2:NWord=if not has_ir_lines {NWord(dw_inputs[0].host[0].ir_line(pos_id))} else if pos_id >? 0 and pos_id <? ir_lines_n {NWord(ir_lines_p[pos_id])} else {0}
+        if uint64<overflow='wrap'>(v0 | fi | v2) <? uint64(128) {
+            wp[0]=uint8<overflow='wrap'>(v0)
+            wp[1]=uint8<overflow='wrap'>(fi)
+            wp[2]=uint8<overflow='wrap'>(v2)
+            wp+=3
+        } else {
+            if uint64<overflow='wrap'>(v0) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
+            else {wp=nd_put_varint_slow(wp v0)}
+            if uint64<overflow='wrap'>(fi) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(fi); wp+=1}
+            else {wp=nd_put_varint_slow(wp fi)}
+            if uint64<overflow='wrap'>(v2) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
+            else {wp=nd_put_varint_slow(wp v2)}
+        }
         n_entries += 1
         k += 2
     }

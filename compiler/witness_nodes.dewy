@@ -16,7 +16,7 @@ from p"facts_maps.dewy" import fact_map_call
 from p"facts_pools.dewy" import fact_pool_call
 from p"facts_ranges.dewy" import fact_floor_call
 from p"facts_text.dewy" import fact_string_call
-from p"directive_rules.dewy" import dir_defer
+from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
 from p"witness.jo" import WitSide
 from p"witness_ops.dewy" import (wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
 from p"witness_text.dewy" import wit_hidden_name
@@ -150,6 +150,19 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
 }
 
 wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    if dir_will_defer(n true) {
+        let refuted=checks.contains(0)
+        if refuted {
+            if dir_defer(n "slice is not in bounds" true) {return}
+        }
+        let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]
+        let missing:array<string>=[]
+        loop at in [WitnessNodeWord(0)..3) {
+            if checks[at] not=? 1 {missing.push(labels[at])}
+        }
+        if dir_defer(n "cannot prove slice is in bounds: missing {join(missing " and ")}" true) {return}
+    }
     let base=wit_text(receiver)
     let start=if lo_node not=? 0 {wit_side(lo lo_node)} else {WitSide(lo 0 "0" false true)}
     let stop=if hi_node not=? 0 {wit_side(hi hi_node)} else {WitSide(hi 0 (if base not=? "" {"{base}.length"} else {""}) true)}

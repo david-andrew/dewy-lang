@@ -142,16 +142,9 @@ checker_expr_bind=(input:ptr<CheckerExprInput>):>XEWord=>$unsafe {
 }
 # A name bound in the module (not a scope above the function's floor): the lookup
 # cache's entry while its stamp for the name holds, else the host's lookup.
-xe_module=(name:XEWord):>XEWord=>$unsafe {
-    let c=xe_context[0]
-    let m:XEWord=if c >=? 0 {XEWord(xe_contexts[0].ptr[c].mod)} else {-1}
-    if name <? ml_slots_n and xe_ml_at[0].length =? 0 {
-        let e=ml_slots_p + name
-        let stamp=int32<overflow='wrap'>(xe_ml_struct[0])
-        let tk=e[0].tick
-        if tk >? stamp {stamp=tk}
-        if e[0].at =? stamp and e[0].mod =? int32<overflow='wrap'>(m) {return XEWord(e[0].sym)}
-    } else if name <? xe_ml_at[0].length {
+xe_module_miss=(m:XEWord name:XEWord):>XEWord=>$unsafe {
+    if name <? -999999 {return xe_module_miss(m 0)}
+    if name <? xe_ml_at[0].length {
         let stamp=xe_ml_struct[0]
         if name <? xe_ml_tick[0].length {
             let tk=xe_ml_tick[0].ptr[name]
@@ -160,6 +153,18 @@ xe_module=(name:XEWord):>XEWord=>$unsafe {
         if xe_ml_at[0].ptr[name] =? stamp and xe_ml_mod[0].ptr[name] =? m {return xe_ml_sym[0].ptr[name]}
     }
     expr_module(m name)
+}
+xe_module=(name:XEWord):>XEWord=>$unsafe {
+    let c=xe_context[0]
+    let m:XEWord=if c >=? 0 {XEWord(xe_contexts[0].ptr[c].mod)} else {-1}
+    if name <? ml_slots_n {
+        let e=ml_slots_p + name
+        let stamp=int32<overflow='wrap'>(xe_ml_struct[0])
+        let tk=e[0].tick
+        if tk >? stamp {stamp=tk}
+        if e[0].at =? stamp and e[0].mod =? int32<overflow='wrap'>(m) {return XEWord(e[0].sym)}
+    }
+    xe_module_miss(m name)
 }
 # A name from the current context: its scope binding above the function's floor, else
 # the module's. Jo callers call it directly.

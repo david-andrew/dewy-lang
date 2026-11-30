@@ -902,7 +902,7 @@ fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$u
         let c_lo=if a <=? b {a} else {b}
         let c_hi=if a <=? b {b} else {a}
         if (cm & (CompareWord(1) << (((c_lo * 2654435761) xor c_hi) & 63))) not=? 0 {
-            let nids=s.ids.length
+            let nids:CompareWord=CompareWord(s.ids.length)
             let idp=s.ids.ptr
             let bp=s.bounds.ptr
             let tp=fact_terms.ptr
@@ -914,8 +914,7 @@ fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$u
                 if top =? op0 and term[0].a =? a0 and term[0].b =? b0 {
                     return int64(blo not=? 0)
                 } else if op0 not=? op and top =? op and term[0].a =? a and term[0].b =? b {
-                    let r:int64=int64(blo not=? 0)
-                    return if invert {1 - r} else {r}
+                    return int64((blo not=? 0) not=? invert)
                 }
             }
         }
@@ -954,9 +953,9 @@ fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$u
     }
     if op =? 'eq' and fact_apart_on and fact_index_apart(@s a b) {return int64(invert)}
     if ta_op not=? 'plus' and ta_op not=? 'minus' and ta_op not=? 'star' and tb_op not=? 'plus' and tb_op not=? 'minus' and tb_op not=? 'star' {return -1}
-    let aff=fact_affine_compare(@s op a b)
-    if invert and aff >=? 0 {return 1 - aff}
-    aff
+    let aff:CompareWord=CompareWord(fact_affine_compare(@s op a b))
+    if invert and aff >=? 0 {return int64(1 - aff)}
+    int64(aff)
 }
 fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
     fact_compare_ref(@s op0 a0 b0)
@@ -1177,10 +1176,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         # (each bounded on its far end, `top <=? bottom` after `top = max(1 ..)` and
         # `bottom = min(n-2 ..)`: the pair lies between those ends, so neither is wide)
         if x.wide and y.wide and (x.lo not=? FACT_MIN or not fact_open_endpoint(s a false)) and (y.hi not=? FACT_MAX or not fact_open_endpoint(s b true)) {
-            x.hi=min(x.hi y.hi)
+            x.hi=if CompareWord(x.hi) <? CompareWord(y.hi) {x.hi} else {y.hi}
             x.wide=false
             fact_set_bound(@s a x not fact_open_endpoint(s b true))
-            y.lo=max(y.lo x.lo)
+            y.lo=if CompareWord(y.lo) >? CompareWord(x.lo) {y.lo} else {x.lo}
             y.wide=false
             fact_set_bound(@s b y not fact_open_endpoint(s a false))
             x=fact_bound_ref(@s a)
@@ -1246,8 +1245,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
             fact_difference(@s a b 0 t_origin)
             fact_difference(@s b a 0 t_origin)
         }
-        let lo:CompareWord=max(x.lo y.lo)
-        let hi:CompareWord=min(x.hi y.hi)
+        let lo:CompareWord=if CompareWord(x.lo) >? CompareWord(y.lo) {x.lo} else {y.lo}
+        let hi:CompareWord=if CompareWord(x.hi) <? CompareWord(y.hi) {x.hi} else {y.hi}
         x.lo=lo
         y.lo=lo
         x.hi=hi
@@ -1303,8 +1302,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         else {
             let below:CompareWord=if CompareWord(y.hi) =? FACT_MIN {FACT_MIN} else {CompareWord(y.hi) - d}
             let above:CompareWord=if CompareWord(x.lo) =? FACT_MAX {FACT_MAX} else {CompareWord(x.lo) + d}
-            if not y_open {x.hi=min(x.hi below)}
-            if not x_open {y.lo=max(y.lo above)}
+            if not y_open {x.hi=if CompareWord(x.hi) <? below {x.hi} else {below}}
+            if not x_open {y.lo=if CompareWord(y.lo) >? above {y.lo} else {above}}
         }
     }
     if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {fact_set_bound(@s a x exact)}

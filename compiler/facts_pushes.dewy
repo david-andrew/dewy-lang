@@ -636,19 +636,23 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         else if induction not=? 0 and nodes.ptr[rhs].kind =? 'ident' and nodes.ptr[rhs].aux =? int32(1) and PushWord(nodes.ptr[rhs].sym) =? induction {delta=bounds}
         else if fact_type(ntype(rhs)) =? T_MATH_INT {continue}
         if entry.wide or delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {continue}
-        let low=min(0 delta.lo)
-        let high=max(0 delta.hi)
+        let dlo:PushWord=PushWord(delta.lo)
+        let dhi:PushWord=PushWord(delta.hi)
+        let low:PushWord=if dlo <? 0 {dlo} else {0}
+        let high:PushWord=if dhi >? 0 {dhi} else {0}
         if node_op(nodes.ptr[e].op_ext) =? int32(59) {
-            low=min(0 (-delta.hi))
-            high=max(0 (-delta.lo))
+            let ndhi:PushWord=PushWord(0) - dhi
+            let ndlo:PushWord=PushWord(0) - dlo
+            low=if ndhi <? 0 {ndhi} else {0}
+            high=if ndlo >? 0 {ndlo} else {0}
         }
-        if count >? 0 and (-low >? FACT_MAX // count or high >? FACT_MAX // count) {continue}
+        if count >? 0 and ((PushWord(0) - low) >? FACT_MAX // count or high >? FACT_MAX // count) {continue}
         low *= count
         high *= count
         # (a mathematical int's endpoint sentinels mean unbounded: keep them)
         if low not=? 0 and entry.lo =? FACT_MIN or high not=? 0 and entry.hi =? FACT_MAX {continue}
         if not fact_add_fits(entry.lo low) or not fact_add_fits(entry.hi high) {continue}
-        out.push([l FactBound(entry.lo + low entry.hi + high)])
+        out.push([l FactBound(PushWord(entry.lo) + low PushWord(entry.hi) + high)])
     }
     out
 }

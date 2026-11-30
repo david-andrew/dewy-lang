@@ -63,20 +63,21 @@ cr_skip_init=():>ptr<uint8>=>$unsafe {
     if cr_skip_tab.length <? 0 {cr_noinline_hook()}
     cr_skip_p
 }
-cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
-    if n0 =? 0 {return false}
+cr_has_value_return_walk=(n0:CRWord):>bool=>$unsafe {
     let skip=cr_skip_p
-    if skip =? (uint64(0) as ptr<uint8>) {skip=cr_skip_init()}
+    if skip =? (uint64(0) as ptr<uint8>) {
+        skip=cr_skip_init()
+        let nd0=cr_nodes[0].ptr + n0
+        let sk0=skip[int64((nd0 as ptr<uint32>)[0])]
+        if sk0 =? uint8(1) {return false}
+        if sk0 =? uint8(2) {return nd0[0].a not=? 0}
+        if (nd0[0].a | nd0[0].b | nd0[0].c | nd0[0].nlist) =? 0 {return false}
+    }
     let stp=cr_st_p
     let scap=cr_st_cap
     if scap <? 64 {stp=cr_stack_grow(64); scap=cr_st_cap}
     let np=cr_nodes[0].ptr
     let lp=cr_lists[0].ptr
-    let nd0=np + n0
-    let sk0=skip[int64((nd0 as ptr<uint32>)[0])]
-    if sk0 =? uint8(1) {return false}
-    if sk0 =? uint8(2) {return nd0[0].a not=? 0}
-    if (nd0[0].a | nd0[0].b | nd0[0].c | nd0[0].nlist) =? 0 {return false}
     stp[0]=int64(n0)
     let top:CRWord=1
     loop top >? 0 {
@@ -132,6 +133,17 @@ cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
         }
     }
     false
+}
+cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
+    if n0 =? 0 {return false}
+    let skip=cr_skip_p
+    if skip =? (uint64(0) as ptr<uint8>) {return cr_has_value_return_walk(n0)}
+    let nd0=cr_nodes[0].ptr + n0
+    let sk0=skip[int64((nd0 as ptr<uint32>)[0])]
+    if sk0 =? uint8(1) {return false}
+    if sk0 =? uint8(2) {return nd0[0].a not=? 0}
+    if (nd0[0].a | nd0[0].b | nd0[0].c | nd0[0].nlist) =? 0 {return false}
+    cr_has_value_return_walk(n0)
 }
 cr_value_leaves=(n:CRWord @out:array<int64>):>void=>$unsafe {
     if n =? 0 {return}
