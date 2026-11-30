@@ -6,11 +6,12 @@ from p"checks_assign_hooks.dewy" import (block_value)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"exact.jo" import (exact_measure_on exact_nodes exact_owners exact_ranges exact_shifts exact_stores exact_widths)
 from p"exact_check_hooks.dewy" import (exact_representation)
+from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"exact_fact_transfer.dewy" import (exact_fact_store)
 from p"exact_guards.jo" import (eg_demanded)
 from p"exact_marks.dewy" import (exact_decided exact_has_node exact_proved exact_range_flags)
 from p"exact_measure.dewy" import (exact_measure_report)
-from p"exact_static_widths.dewy" import (exact_type_width)
+from p"exact_static_widths.dewy" import (exact_type_width exact_width_bits)
 from p"expression_types.dewy" import (ntype)
 from p"facts.jo" import (FactState fact_retry_owner fact_terms)
 from p"integer_conversions.dewy" import (integer_constant)
@@ -75,6 +76,15 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
         width=min(width syntax_bits)
     }
     if n <? exact_ranges.length and exact_ranges.ptr[n] >? int8(0) {width=min(width FinalWidth(exact_ranges.ptr[n]))}
+    if width >? 64 and exact_has_node(n) {
+        let cb=exact_count_bound(n)
+        if not cb.wide {
+            let low:FinalWidth=if cb.lo <? 0 {-(FinalWidth(cb.lo) + 1)} else {cb.lo}
+            let high:FinalWidth=if cb.hi <? 0 {-(FinalWidth(cb.hi) + 1)} else {cb.hi}
+            let cb_bits:FinalWidth=FinalWidth(exact_width_bits(uint64<overflow='wrap'>(max(low high))))
+            width=min(width cb_bits)
+        }
+    }
     if n >=? exact_widths.length {exact_widths.resize(max(n + 1 nodes.length) + 2048)}
     exact_widths[n]=width
     width

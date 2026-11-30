@@ -32,15 +32,30 @@ exact_local_width=(l:RawWord depth:RawWord=0):>int64=>$unsafe {
     if width <=? 0 or width >? 256 {return 0}
     let at:RawWord=if l <? exact_write_heads.length {exact_write_heads[l]} else {0}
     if flags & LF_ASSIGNED not=? 0 and at =? 0 {return 0}
-    loop at >? 0 {
-        let target=exact_write_targets[at - 1]
-        if not exact_write_plain[at - 1] {return 0}
+    let has_self=false
+    let scan=at
+    loop scan >? 0 {
+        let target=exact_write_targets[scan - 1]
+        if not exact_write_plain[scan - 1] {return 0}
         if nodes.ptr[target].kind not=? 'ident' or nodes.ptr[target].sym not=? int32(l) {return 0}
-        let w=exact_plan_bits(exact_write_values[at - 1] depth + 1)
-        if w <=? 0 or w >? width {return 0}
-        at=exact_write_next[at - 1]
+        let w=exact_plan_bits(exact_write_values[scan - 1] depth + 1)
+        if w <=? 0 {has_self=true}
+        else if w >? 256 {return 0}
+        else if w >? width {width=w}
+        scan=exact_write_next[scan - 1]
     }
     exact_local_widths[l]=width
+    if has_self {
+        scan=at
+        loop scan >? 0 {
+            let w=exact_plan_bits(exact_write_values[scan - 1] depth + 1)
+            if w <=? 0 or w >? width {
+                exact_local_widths[l]=-1
+                return 0
+            }
+            scan=exact_write_next[scan - 1]
+        }
+    }
     width
 }
 exact_plan_bits=(n:RawWord depth:RawWord=0):>int64=>$unsafe {

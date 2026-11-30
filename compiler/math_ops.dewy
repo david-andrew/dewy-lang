@@ -22,7 +22,7 @@ from p"exact.jo" import (exact_ranges)
 from p"exact_finalization.dewy" import (exact_bits)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_static_widths.dewy" import (exact_type_width)
-from p"exact_emit.dewy" import (exact_value)
+from p"exact_emit.dewy" import (exact_low_word exact_value)
 from p"exact_count_bounds.dewy" import (exact_count_bound exact_small_math)
 from p"exact_raw_plans.dewy" import (exact_local_width)
 from p"exact_words.dewy" import (exact_add exact_extend exact_mul exact_neg exact_shift_literal)
@@ -33,6 +33,7 @@ from p"facts_index_proofs.dewy" import (stable_loop_index word_integer_value)
 from p"facts_values.dewy" import (fact_domain)
 from p"facts_ranges.dewy" import (fact_floor_call)
 from p"facts_progress.dewy" import (fact_progress_strip)
+from p"refinement_types.dewy" import (FACT_MIN)
 from p"util.jo" import (files name_of pos_file)
 from p"lower_group.dewy" import (gen_borrowed gen_expr gen_for gen_loop_body gen_owned gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (helper_params)
@@ -530,22 +531,30 @@ math_static_local_decl=(s:MathWord):>bool=>$unsafe {
     let init:MathWord=MathWord(nodes.ptr[s].b)
     let width=math_static_bits(init)
     if width <=? 0 or width >? 256 {return false}
-    math_static_widths[l] = width;
     if fl & LF_ASSIGNED not=? 0 {
         math_prepare_writes();
         let writes=math_writes.get(l) ?? []
-        if writes.length =? 0 {
-            math_static_widths.remove(l);
-            return false
-        }
+        if writes.length =? 0 {return false}
+        let has_self=false
         loop pair in writes {
+            if node_op(nodes.ptr[pair[0]].op_ext) not=? int32<overflow='wrap'>(47) or nodes.ptr[pair[0]].aux not=? 0 {return false}
             let w=math_static_bits(MathWord(nodes.ptr[pair[0]].b))
-            if node_op(nodes.ptr[pair[0]].op_ext) not=? int32<overflow='wrap'>(47) or nodes.ptr[pair[0]].aux not=? 0 or w <=? 0 or w >? width {
-                math_static_widths.remove(l);
-                return false
+            if w <=? 0 {has_self=true}
+            else if w >? 256 {return false}
+            else if w >? width {width=w}
+        }
+        math_static_widths[l] = width;
+        if has_self {
+            loop pair in writes {
+                let w=math_static_bits(MathWord(nodes.ptr[pair[0]].b))
+                if w <=? 0 or w >? width {
+                    math_static_widths.remove(l);
+                    return false
+                }
             }
         }
     }
+    else {math_static_widths[l] = width;}
     let words=exact_extend(math_static_value(init) (width + 63) // 64)
     let regs:array<int64>=[]
     loop word in words {
@@ -580,12 +589,34 @@ math_static_narrow=(n:MathWord to:MathWord):>Val=>$unsafe {
     return V(normalized false)
 }
 math_proven_word=(e:MathWord):>bool=>$unsafe {
+    if e <=? 0 {return false}
     if math_word_updates.has(e) {return true}
     if math_word_bound(e) {return true}
-    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) and math_word_regs.has(MathWord(nodes.ptr[e].sym)) {return true}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
+        let sym=MathWord(nodes.ptr[e].sym)
+        if math_word_regs.has(sym) {return true}
+        let sw=math_static_widths.get(sym)
+        if sw not=? none and sw <=? 64 {return true}
+    }
     if positive_bound(e true) >=? 0 {return true}
     if math_word_helper(e) >? 0 {return true}
-    if nodes.ptr[e].kind =? 'binary' and nodes.ptr[e].aux =? 0 {
+    if k =? 'conv' and (nodes.ptr[e].aux =? int32<overflow='wrap'>(0) or nodes.ptr[e].aux =? int32<overflow='wrap'>(1)) {
+        return math_proven_word(MathWord(nodes.ptr[e].a))
+    }
+    if k =? 'block' and nodes.ptr[e].aux not=? 0 {
+        let bv=block_value(e)
+        return bv >? 0 and math_proven_word(bv)
+    }
+    if k =? 'if_' and nodes.ptr[e].b >? 0 and nodes.ptr[e].c >? 0 {
+        return math_proven_word(MathWord(nodes.ptr[e].b)) and math_proven_word(MathWord(nodes.ptr[e].c))
+    }
+    if k =? 'unary' {
+        let uop=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
+        if uop =? 'tilde' {return math_proven_word(MathWord(nodes.ptr[e].a))}
+        if uop =? 'minus' {return positive_bound(MathWord(nodes.ptr[e].a) true) >=? 0}
+    }
+    if k =? 'binary' and nodes.ptr[e].aux =? 0 {
         let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
         if op =? 'amp' or op =? 'pipe' or op =? 'caret' {
             return math_proven_word(MathWord(nodes.ptr[e].a)) and math_proven_word(MathWord(nodes.ptr[e].b))
@@ -645,19 +676,63 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
     if cached_words not=? none {let words=cached_words;return words.ptr[0]}
         if math_word_captures.has(l) {return read_place(local_place(l false) T_INT)}
     }
-    if k =? 'conv' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {return math_word_expr(MathWord(nodes.ptr[e].a))}
-    if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32<overflow='wrap'>(59) {return e_un('neg' VI math_word_expr(MathWord(nodes.ptr[e].a)))}
+    if k =? 'conv' and (nodes.ptr[e].aux =? int32<overflow='wrap'>(0) or nodes.ptr[e].aux =? int32<overflow='wrap'>(1)) {return math_word_expr(MathWord(nodes.ptr[e].a))}
+    if k =? 'unary' {
+        let uop=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
+        if uop =? 'minus' {return e_un('neg' VI math_word_expr(MathWord(nodes.ptr[e].a)))}
+        if uop =? 'tilde' {return e_un('not_' VI math_word_expr(MathWord(nodes.ptr[e].a)))}
+    }
+    if k =? 'block' and nodes.ptr[e].aux not=? 0 {
+        let n=nkids(e)
+        if n =? 1 {
+            let s0=kid(e 0)
+            if nodes.ptr[s0].kind =? 'exprstmt' {return math_word_expr(MathWord(nodes.ptr[s0].a))}
+        }
+        scope_push();
+        let result=vreg(VI)
+        loop i in [0..n) {
+            let statement=kid(e i)
+            if i =? n - 1 {
+                stmt_begin();
+                let val_node=if nodes.ptr[statement].kind =? 'exprstmt' {MathWord(nodes.ptr[statement].a)} else {statement}
+                e_mov(result math_word_expr(val_node));
+                stmt_end();
+            }
+            else {gen_stmt(statement);}
+        }
+        scope_pop();
+        return result
+    }
     if k =? 'if_' {
         let result=vreg(VI)
         iff(gen_expr(MathWord(nodes.ptr[e].a)).v);
-        e_mov(result math_word_expr(math_value_arm(MathWord(nodes.ptr[e].b))));
+        e_mov(result math_word_expr(MathWord(nodes.ptr[e].b)));
         els();
-        e_mov(result math_word_expr(math_value_arm(MathWord(nodes.ptr[e].c))));
+        e_mov(result math_word_expr(MathWord(nodes.ptr[e].c)));
         endc();
         return result
     }
     let helper=math_word_helper(e)
     if helper >? 0 {
+        if helper =? 5 or helper =? 6 {
+            let a=freeze_scalar(math_word_expr(kid(e 0)) T_INT)
+            let bv=freeze_scalar(math_word_expr(kid(e 1)) T_INT)
+            let result=vreg(VI)
+            e_mov(result bv);
+            iff(e_bin((if helper =? 5 {Op.lts} else {Op.gts}) VI a bv));
+            e_mov(result a);
+            endc();
+            return result
+        }
+        if helper =? 7 {
+            let a=freeze_scalar(math_word_expr(kid(e 0)) T_INT)
+            let result=vreg(VI)
+            e_mov(result a);
+            iff(e_bin('lts' VI a e_iconst(0)));
+            e_mov(result e_un('neg' VI a));
+            endc();
+            return result
+        }
         let a=if helper =? 1 {math_low_word(kid(e 0))} else {math_word_expr(kid(e 0))}
         let b=e_iconst(nodes.ptr[kid(e 1)].ival)
         if helper =? 1 {return e_bin('and_' VI a b)}
@@ -701,14 +776,27 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
     return math_signed(value)
 }
 math_word_helper=(e:MathWord):>int64=>$unsafe {
-    if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 or nkids(e) not=? 2 {return 0}
+    if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 {return 0}
+    let na=nkids(e)
+    if na not=? 1 and na not=? 2 {return 0}
     let f:MathWord=MathWord(nodes.ptr[e].sym)
     if f <=? 0 or prune(MathWord(fns.ptr[f].ret)) not=? T_MATH_INT {return 0}
     let d:MathWord=MathWord(fns.ptr[f].decl)
     if d =? 0 or files.ptr[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/math_int.jo" {return 0}
+    let name=name_of(MathWord(nodes.ptr[d].name))
+    if na =? 1 {
+        if name =? "abs" {
+            let b=exact_count_bound(kid(e 0))
+            if (not b.wide and b.lo >? FACT_MIN) or positive_bound(kid(e 0) true) >=? 0 {return 7}
+        }
+        return 0
+    }
+    if name =? "min" or name =? "max" {
+        if math_proven_word(kid(e 0)) and math_proven_word(kid(e 1)) {return if name =? "min" {5} else {6}}
+        return 0
+    }
     let b=kid(e 1)
     if nodes.ptr[b].kind not=? 'int_lit' or nodes.ptr[b].ival <? 0 or has_flag(b NF_U64) {return 0}
-    let name=name_of(MathWord(nodes.ptr[d].name))
     if name =? "__floor_mod_pow2" {return 1}
     if not math_proven_word(kid(e 0)) {return 0}
     if name =? "__floor_div_pow2" {return 2}
@@ -719,7 +807,24 @@ math_word_helper=(e:MathWord):>int64=>$unsafe {
 }
 math_low_word=(e:MathWord):>int64=>$unsafe {
     if math_proven_word(e) {return math_word_expr(e)}
-    if prune(ntype(e)) =? T_MATH_INT and nodes.ptr[e].kind =? 'binary' and nodes.ptr[e].aux =? 0 {
+    if prune(ntype(e)) not=? T_MATH_INT {
+        if exact_has_node(e) {return exact_low_word(e)}
+        return gen_expr(e).v
+    }
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
+        let cached_words=math_static_regs.get(MathWord(nodes.ptr[e].sym))
+        if cached_words not=? none {return cached_words.ptr[0]}
+    }
+    if k =? 'conv' and (nodes.ptr[e].aux =? int32<overflow='wrap'>(0) or nodes.ptr[e].aux =? int32<overflow='wrap'>(1)) {
+        return math_low_word(MathWord(nodes.ptr[e].a))
+    }
+    if k =? 'unary' {
+        let uop=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
+        if uop =? 'minus' {return e_un('neg' VI math_low_word(MathWord(nodes.ptr[e].a)))}
+        if uop =? 'tilde' {return e_un('not_' VI math_low_word(MathWord(nodes.ptr[e].a)))}
+    }
+    if k =? 'binary' and nodes.ptr[e].aux =? 0 {
         let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
         if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' {
             let a=freeze_scalar(math_low_word(MathWord(nodes.ptr[e].a)) T_INT)
@@ -1132,6 +1237,10 @@ math_word_local_decl=(s:MathWord):>bool=>$unsafe {
     let init:MathWord=MathWord(nodes.ptr[s].b)
     if init =? 0 or not math_proven_word(init) {return false}
     let limit=positive_bound(init true)
+    if limit <? 0 {
+        let b=exact_count_bound(init)
+        if not b.wide and b.lo >=? 0 {limit=b.hi}
+    }
     let writes:array<[int64 int64]>=[]
     if fl & LF_ASSIGNED not=? 0 {
         if cur_block =? 0 or kid(cur_block cur_block_i) not=? s {return false}
