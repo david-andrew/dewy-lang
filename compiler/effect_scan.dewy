@@ -48,7 +48,7 @@ from p"effect_owners.dewy" import (effect_owner_init)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_effect isolation_intrinsic)
 from p"type_constructors.dewy" import (tb_generators_seen)
 from p"checker_generators.dewy" import (GenFusePlan gen_fuse_plan)
-from p"util.jo" import (intern)
+from p"util.jo" import (files intern pos_file)
 # Demanded body and place scanning; shared state has one owner in effects.jo.
 EffectScanWord:type=int64<overflow='wrap'>
 # Locals never cross call edges. Externally visible roots use owner-qualified
@@ -59,7 +59,7 @@ effect_export=(f:EffectScanWord p0:PlaceIdentity):>PlaceIdentity=>$unsafe {
         let l=p.declaration
         if l <=? 0 or l >=? locals.length {return PlaceIdentity['local' 0 0]}
         let fl:EffectScanWord=EffectScanWord(locals.ptr[l].flags)
-        if fl & (LF_CAPTURE | LF_SHARED | LF_CAPTURED) not=? 0 {return PlaceIdentity['local' 0 0]}
+        if fl & (LF_CAPTURE | LF_SHARED | LF_CAPTURED) not=? 0 and not effect_snapshot_captured(l) {return PlaceIdentity['local' 0 0]}
         if fl & LF_MUTPARAM not=? 0 {
             loop i in [0..fns.ptr[f].params.length) {
                 if fns.ptr[f].params.ptr[i] =? l {return place_append(PlaceIdentity['formal' f i + 1] p0)}
@@ -99,7 +99,17 @@ effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe 
         # remaining members: the test proved the tag)
         return effect_place_inventory(effect_narrowed(EffectScanWord(locals.ptr[l].alias)) depth + 1)
     }
-    return flags & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_EXPOSED) =? 0
+    # (a closure's own snapshot of a value it captured, never written,
+    # shared or exposed: inline storage of the closure, effect_copy_capture.
+    # A write footprint only; full summaries keep environments opaque)
+    if effect_footprints_only and flags & (LF_CAPTURE | LF_VALUECAP) =? (LF_CAPTURE | LF_VALUECAP) and flags & (LF_ASSIGNED | LF_RESIZED | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_ALIAS | LF_BYREF | LF_CAPTURED | LF_PARTBORROW | LF_OWNERBORROW) =? 0 {return true}
+    return flags & (LF_CAPTURE | LF_SHARED | LF_BYREF | LF_EXPOSED) =? 0 and (flags & LF_CAPTURED =? 0 or effect_snapshot_captured(l))
+}
+# A Dewy local whose closures capture it by value only: each takes its own
+# snapshot, so the local stays private storage (checker_captures). A write
+# footprint only. O(1).
+effect_snapshot_captured=(l:EffectScanWord):>bool=>$unsafe {
+    effect_footprints_only and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED | LF_MUTPARAM | LF_PARTBORROW) =? 0 and files[pos_file(locals.ptr[l].pos)].is_dewy
 }
 # `mk(i).x`, `rect(i).w`: a field of a direct call's result reads the
 # temporary only, never a place. Every level is an inline value (no hook,
@@ -164,6 +174,22 @@ effect_fixed_index=(n:EffectScanWord):>bool=>$unsafe {
     if not effect_single_index(n) {return false}
     let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
     return tkind(t) =? 'fixed' and effect_plain(EffectScanWord(types.ptr[t].elem)) and effect_word(EffectScanWord(nodes.ptr[n].b))
+}
+# The element a target names through inline record fields, `xs[i].a.b`
+# (xs[i] itself when the target is one), or the target. O(depth).
+effect_element_of=(n0:EffectScanWord):>int64=>$unsafe {
+    let n=n0
+    loop depth in [0..16) {
+        if nodes.ptr[n].kind not=? 'field' or nodes.ptr[n].aux <? 0 {return n}
+        let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
+        if tkind(t) not=? 'struct_' {return n0}
+        layout(t);
+        if fields.ptr[EffectScanWord(structs.ptr[EffectScanWord(types.ptr[t].st)].fields) + EffectScanWord(nodes.ptr[n].aux)].boxed {return n0}
+        let a=EffectScanWord(nodes.ptr[n].a)
+        if nodes.ptr[a].kind =? 'index' {return a}
+        n=a
+    }
+    n0
 }
 # A read-only element read: a fixed array's, or an array of shares' (a
 # shared immutable view; reading it neither detaches nor allocates).
@@ -985,6 +1011,14 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         effect_failure(f n);
         return
     }
+    # (the library's `__take_at(xs i)` moves an element out of xs: a write of
+    # xs's route, as a pop's, with no hook. A write footprint only; full
+    # summaries keep it opaque)
+    if k =? 'intrinsic' and effect_footprints_only and (nodes.ptr[n].aux as IN) =? IN.take_slot and nkids(n) =? 2 {
+        effect_access(f kid(n 0) true);
+        effect_scan_node(f kid(n 1));
+        return
+    }
     if k =? 'intrinsic' {
         let cost=effect_intrinsic_cost(nodes.ptr[n].aux as IN)
         effect_plan_cost(f n cost);
@@ -1101,11 +1135,16 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
     # allocate/detach; indexing may fail. Hooks and unsupported selectors keep
     # the ordinary opaque fallback.
     }
-    if k =? 'assign' and node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(47) {
-        let target:EffectScanWord=EffectScanWord(nodes.ptr[n].a)
-        if nodes.ptr[target].kind =? 'index' and (nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'field' or nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'ident') and effect_index_read(target) and tkind(representation_type(ntype(EffectScanWord(nodes.ptr[target].a)))) =? 'array' {
+    if k =? 'assign' {
+        # (a field of such an element, `g.slots[i].live = false`, writes the
+        # same array route: the element is inline storage of it)
+        let plain_assign=node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(47)
+        let target:EffectScanWord=effect_element_of(EffectScanWord(nodes.ptr[n].a))
+        if not plain_assign and (target =? EffectScanWord(nodes.ptr[n].a) or not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) or not effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a)))) {target=0}
+        if target not=? 0 and nodes.ptr[target].kind =? 'index' and (nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'field' or nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'ident') and effect_index_read(target) and tkind(representation_type(ntype(EffectScanWord(nodes.ptr[target].a)))) =? 'array' {
             effect_target_parts(f EffectScanWord(nodes.ptr[target].a));
             effect_access(f EffectScanWord(nodes.ptr[target].a) true);
+            if not plain_assign {effect_access(f EffectScanWord(nodes.ptr[target].a) false);}
             effect_scan_node(f EffectScanWord(nodes.ptr[target].b));
             loop j in [0..nkids(target)) {effect_scan_node(f kid(target j));}
             effect_bounds(f target);
@@ -1177,6 +1216,15 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         es_push(effect_field_root(n));
         return
     }
+    # (a field of an element of shares, `g.slots[i].live`: a read of the
+    # element's array, effect_index_read)
+    if k =? 'field' {
+        let element=effect_element_of(n)
+        if element not=? n and nodes.ptr[element].kind =? 'index' and effect_index_read(element) {
+            es_push(element);
+            return
+        }
+    }
     if k =? 'ident' or k =? 'field' {
         effect_access(f n false);
         return
@@ -1233,6 +1281,11 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
         if effect_readonly_binding(n) {return}
         supported=l >? 0 and (effect_moved_out.has(n) or effect_value(EffectScanWord(locals.ptr[l].type)) or is_fn_type(EffectScanWord(locals.ptr[l].type)) and effect_bare(EffectScanWord(nodes.ptr[n].b))) and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0
+        # (a Dewy binding its closures capture by value: each takes its own
+        # snapshot, so the binding is still a private local, checker_captures)
+        if not supported and l >? 0 and effect_snapshot_captured(l) {
+            supported=effect_moved_out.has(n) or effect_value(EffectScanWord(locals.ptr[l].type))
+        }
         # (a value parameter's own binding of f's callback: effect_own_callback)
         if not supported and l >? 0 and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0 and is_fn_type(EffectScanWord(locals.ptr[l].type)) {supported=effect_callback(f n effect_own_callback(f EffectScanWord(nodes.ptr[n].b)))}
     }
@@ -1273,6 +1326,12 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         if not supported and nodes.ptr[n].aux =? 2 and types.ptr[representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))].kind =? 'str_' and types.ptr[representation_type(ntype(EffectScanWord(nodes.ptr[n].b)))].kind =? 'str_' {
             supported=fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58)
             if node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58) {effect_plan_cost(f n 1 << 2);}
+        }
+        # (a value compared with another by its members, `w.source =? n`:
+        # reads both; any `==` of a member is a hidden edge below. A write
+        # footprint only; full summaries keep it opaque)
+        if not supported and effect_footprints_only and nodes.ptr[n].aux =? 1 and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(69) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(70)) {
+            supported=effect_value(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_value(ntype(EffectScanWord(nodes.ptr[n].b)))
         }
         if not supported and nodes.ptr[n].aux =? 0 and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) {supported=true}
         if not supported and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(59) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(60)) {

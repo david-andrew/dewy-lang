@@ -1,0 +1,25 @@
+# A Pool's retain whose callback reads a captured node and compares records
+# keeps the caller's other facts: the callback reads its own snapshot and
+# writes nothing, so the call writes only the pool.
+Node:type = [slot:int64 gen:int]
+Slot:type = [gen:int = 0 live:bool = false]
+Wire:type = [source:Node target:Node]
+Graph:type = [slots:array<Slot> = [] free:array<int64> = [] wires:Pool<Wire> = Pool<Wire>[]]
+contains = (g:Graph n:Node):>bool => n.slot >=? 0 and n.slot <? g.slots.length and g.slots[n.slot].gen =? n.gen and g.slots[n.slot].live
+remove_node = (@g:Graph n:Node<(in? g)>):>void => {
+    g.wires.retain((w:Wire):>bool => w.source not=? n and w.target not=? n)
+    g.slots[n.slot].live = false
+    g.free.push(n.slot)
+}
+main = ():>void => {
+    let g = Graph[]
+    g.slots.push(Slot[1 true])
+    g.slots.push(Slot[1 true])
+    let a = Node[0 1]
+    let b = Node[1 1]
+    g.wires.add(Wire[a b]);
+    g.wires.add(Wire[b b]);
+    if a in? g { remove_node(@g a) }
+    printl(g.wires.items.length)
+    printl(g.free)
+}
