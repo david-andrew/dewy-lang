@@ -1,6 +1,6 @@
 """Run golden-file language cases from tests/cases/<area>/<name>.dewy.
 
-    python3 -m tools.core cases [-k WORDS] [--quick] [--update] [-n N]
+    python3 -m tools.core cases [-k WORDS] [--quick] [--update] [-n N] [--target T]
 
 A case passes when, in each of its modes, it exits with the expected code and
 prints exactly `<name>.out` (missing means no output). A case with `<name>.err`

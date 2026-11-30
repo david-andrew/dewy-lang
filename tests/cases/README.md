@@ -24,6 +24,8 @@ python3 -m tools.core cases                      # all cases, all their modes
 python3 -m tools.core cases -k 'closure and not copy'
 python3 -m tools.core cases -k string/new_case --update   # record a new case's output
 python3 -m tools.core cases --update             # re-record changed outputs of existing .out files
+python3 -m tools.core cases --target aarch64-linux # native modes cross-built, run in the arm64 container
+python3 -m tools.core cases --target x86_64-windows # ... or under Wine (podman images sloppy-arm64, sloppy-wine)
 ```
 
 `main` returns `void` or errors, as in any program. A case that checks a

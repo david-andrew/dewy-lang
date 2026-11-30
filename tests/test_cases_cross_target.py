@@ -1,0 +1,35 @@
+"""Every golden case's native modes cross-built for arm64 Linux and for Windows, run in the
+target's container (tools/cases.py --target): each must print its golden (x86-64) output.
+
+On Windows, cases calling C (their libraries are Linux's), testing the target itself, or
+testing POSIX processes, permissions or the container's display are left out."""
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from tests.support import compiler  # noqa: F401 (fixture)
+from tools import cases
+
+pytestmark = pytest.mark.nightly
+
+TARGET_SPECIFIC = re.compile(r'\$extern|\$target\b|\$supported_targets')
+POSIX_ONLY = ('process/', 'coverlib/process_capture_status', 'path/file_permissions', 'game/headless_window')
+
+
+def chosen(target: str) -> list[cases.Case]:
+    if target != 'x86_64-windows':
+        return cases.discover()
+    return [case for case in cases.discover() if not case.name.startswith(POSIX_ONLY)
+            and not TARGET_SPECIFIC.search(case.path.read_text())]
+
+
+@pytest.mark.parametrize('target', list(cases.CROSS_IMAGES))
+def test_golden_cases_on_target(compiler, target):
+    podman = shutil.which('podman')
+    image = cases.CROSS_IMAGES[target][0]
+    if podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
+                                        timeout=60).returncode:
+        pytest.skip(f'needs podman and {image}')
+    assert cases.run(compiler, chosen(target), workers=2, target=target, verbose=False) == 0

@@ -13,9 +13,11 @@ failures go to build/dewy-fuzz-failures/ (untracked).
 from __future__ import annotations
 
 import argparse
+import atexit
 import concurrent.futures
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -115,14 +117,26 @@ def first_error(text: str) -> str:
 
 
 class Fuzzer:
-    def __init__(self, compiler: Path, modes, workers: int, scratch: Path):
+    def __init__(self, compiler: Path, modes, workers: int, scratch: Path, target: str | None = None):
         node = shutil.which('node')
         if node is None and any(m.startswith('web') for m in modes):
             raise RuntimeError('web modes need Node; pass --modes native native-release')
+        if target is not None and any(m.startswith('web') for m in modes):
+            raise RuntimeError('--target cross-builds the native modes; pass --modes native native-release')
         self.modes = tuple(modes)
         self.workers = workers
         self.scratch = scratch
-        self.runner = cases.Runner(compiler, scratch, cases.clean_environment(), node)
+        self.runner = cases.Runner(compiler, scratch, cases.clean_environment(), node, target)
+        if target is not None:
+            self.runner.container = cases.start_container(target, scratch)
+            if self.runner.container is None and (target != 'aarch64-linux' or shutil.which('qemu-aarch64') is None):
+                raise RuntimeError(f'--target {target} needs podman and {cases.CROSS_IMAGES[target][0]}')
+            atexit.register(self.close)
+
+    def close(self):
+        container, self.runner.container = self.runner.container, None
+        if container:
+            subprocess.run(['podman', 'rm', '-f', '-t', '0', container], capture_output=True, timeout=120)
 
     # Single programs -----------------------------------------------------------
 
@@ -304,14 +318,14 @@ def parse(stdout: str) -> tuple[dict[int, str], int | None]:
 
 def fuzz(compiler: Path, *, seed: int = 1, count: int | None = None, minutes: float | None = None,
          modes=MODES, workers: int = 2, batch_size: int = 8, shrink: int = 6, failures_dir: Path = FAILURES,
-         features=None, quiet: bool = False, work: Path = SCRATCH) -> int:
+         features=None, quiet: bool = False, work: Path = SCRATCH, target: str | None = None) -> int:
     started = time.monotonic()
     if count is None and minutes is None:
         count = 50
     deadline = started + minutes * 60 if minutes is not None else None
     work.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix='run-', dir=work))
-    fuzzer = Fuzzer(compiler, modes, workers, scratch)
+    fuzzer = Fuzzer(compiler, modes, workers, scratch, target)
     stats = Stats()
     number = seed
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers))
@@ -385,6 +399,7 @@ def fuzz(compiler: Path, *, seed: int = 1, count: int | None = None, minutes: fl
           + (f' ({detail})' if detail else '') + (f', {len(tracked)} tracked ({known})' if tracked else '')
           + f' in {elapsed:.0f} s, {stats.programs / max(elapsed, 1e-9):.2f} programs/s'
           + (f'; see {failures_dir}' if saved else ''), flush=True)
+    fuzzer.close()
     shutil.rmtree(scratch, ignore_errors=True)
     return 1 if len(groups) > len(tracked) else 0
 
@@ -395,7 +410,9 @@ def arguments(argv):
     cli.add_argument('--seed', type=int, default=1, help='first seed (default 1)')
     cli.add_argument('--count', type=int, help='number of seeds (default 50 unless --minutes is given)')
     cli.add_argument('--minutes', type=float, help='stop starting new batches after this long')
-    cli.add_argument('--modes', nargs='+', choices=MODES, default=list(MODES))
+    cli.add_argument('--modes', nargs='+', choices=MODES, default=None)
+    cli.add_argument('--target', choices=list(cases.CROSS_IMAGES),
+                     help='cross-build the native modes for this target and run them in its container')
     cli.add_argument('-n', '--workers', type=int, default=2, help='parallel builds/runs (default 2)')
     cli.add_argument('--batch', type=int, default=8, help='seeds compiled together per build (default 8)')
     cli.add_argument('--shrink', type=int, default=6, help='distinct failures to minimize (default 6)')
@@ -421,9 +438,9 @@ def main(argv=None, compiler: Path | None = None) -> int:
         return 2
     try:
         return fuzz(Path(compiler).resolve(), seed=options.seed, count=options.count, minutes=options.minutes,
-                    modes=options.modes, workers=options.workers, batch_size=options.batch, shrink=options.shrink,
+                    modes=options.modes or (MODES if options.target is None else MODES[:2]), workers=options.workers, batch_size=options.batch, shrink=options.shrink,
                     failures_dir=options.failures.expanduser().resolve(), features=options.features,
-                    quiet=options.quiet, work=options.work.expanduser().resolve())
+                    quiet=options.quiet, work=options.work.expanduser().resolve(), target=options.target)
     except RuntimeError as error:
         print(f'fuzz: {error}', file=sys.stderr)
         return 2
