@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"arm64_allocate.dewy" import (A_V a_save_off a_saved)
 from p"arm64_emit.dewy" import (a_emit_error a_emit_lines a_emit_sites a_epis a_fix_marks a_fix_rollback a_frame_size a_positions a_row_pos a_slots a_spill arm64_emit)
-from p"arm64_encode.dewy" import (a_far_begin a_far_missed a_put_lits w32)
+from p"arm64_encode.dewy" import (a_far_begin a_far_missed a_lits_far a_put_lits w32)
 from p"arm64_module.dewy" import (arm64_emit_entry arm64_emit_entry_mac arm64_emit_stubs arm64_patch_module)
 from p"check.jo" import (fns target_macos watch_build)
 from p"fused.jo" import (fz_layout)
@@ -70,8 +70,9 @@ arm64_function=():>void=>$unsafe {
     a_far_begin(false)
     let fnm=if ra_stat {lf_full_name(ir.fn_index)} else {lfuncs.ptr[ir.fn_index].name}
     let body_start=Arm64OpsWord(arm64_emit(af_ir @ir_operand_layout @ir_positions fz_layout dbg_on target_macos ra_stat mt_active_off fnm))
-    if a_emit_error =? "" and a_far_missed() {
-        # (over 1 MB: again, every conditional branch able to reach 128 MB)
+    if a_emit_error =? "" and (a_far_missed() or a_lits_far()) {
+        # (over 1 MB: again, every conditional branch able to reach 128 MB, float constants built
+        # in registers)
         code.truncate(fn_start)
         a_fix_rollback(marks)
         a_far_begin(true)
