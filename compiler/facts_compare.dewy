@@ -1104,17 +1104,22 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
                 fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' t_a t_b)) true)
                 # (equal int arrays of a small known length have equal elements: `m.length =? [33 33]`)
                 # (by node: its latest evaluation, the one this value names; term numbers are reused)
-                let pair=fact_equal_arrays.get(t_origin) ?? [0 0 0]
-                if pair[0] =? v {
-                    let x=fact_bound_ref(@s t_a)
-                    let y=fact_bound_ref(@s t_b)
-                    let count:CompareWord=if x.lo =? x.hi {x.lo} else if y.lo =? y.hi {y.lo} else {-1}
-                    if count >=? 0 and count <=? 4 {
-                        loop axis in [0..count) {
-                            let index:CompareWord=fact_constant(@s axis)
-                            let left=fact_project(@s pair[1] index true T_INT)
-                            let right=fact_project(@s pair[2] index true T_INT)
-                            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' left right)) true)
+                if fact_equal_arrays.length >? 0 {
+                    let pair_opt=fact_equal_arrays.get(t_origin)
+                    if pair_opt not=? none {
+                        let pair=pair_opt
+                        if pair[0] =? v {
+                            let x=fact_bound_ref(@s t_a)
+                            let y=fact_bound_ref(@s t_b)
+                            let count:CompareWord=if x.lo =? x.hi {x.lo} else if y.lo =? y.hi {y.lo} else {-1}
+                            if count >=? 0 and count <=? 4 {
+                                loop axis in [0..count) {
+                                    let index:CompareWord=fact_constant(@s axis)
+                                    let left=fact_project(@s pair[1] index true T_INT)
+                                    let right=fact_project(@s pair[2] index true T_INT)
+                                    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' left right)) true)
+                                }
+                            }
                         }
                     }
                 }
@@ -1130,15 +1135,17 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         }
         # Byte-prefix/suffix success on a nonempty pattern implies at least
         # one grapheme, even when combining marks merge at the boundary.
-        if truth and t_origin not=? 0 and fact_affix_call(t_origin) and fact_bound_ref(@s t_b).lo >? 0 {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' t_a fact_constant(@s fact_affix_floor(kid(t_origin 1))))) true)
-        }
         # A byte prefix has no more graphemes than its text: a boundary is
         # decided by the scalars before it and the one after, so the prefix's
         # inner boundaries are the text's, and its end is at most the text's.
         # (Not a suffix: `ZWJ emoji` alone splits where `emoji ZWJ emoji` joins.)
-        if truth and t_origin not=? 0 and fact_affix_call(t_origin) and nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t_origin].sym)].decl)].name =? int32(fact_name_starts_with) {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' t_b t_a)) true)
+        if truth and t_origin not=? 0 and fact_affix_call(t_origin) {
+            if fact_bound_ref(@s t_b).lo >? 0 {
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' t_a fact_constant(@s fact_affix_floor(kid(t_origin 1))))) true)
+            }
+            if nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t_origin].sym)].decl)].name =? int32(fact_name_starts_with) {
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' t_b t_a)) true)
+            }
         }
         return
     }

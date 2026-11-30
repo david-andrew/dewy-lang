@@ -53,24 +53,32 @@ iso_build_child_tab=():>array<int8>=>$unsafe {
 }
 let iso_child_tab:array<int8>=iso_build_child_tab()
 let iso_child_p:ptr<int8>=$unsafe iso_child_tab.ptr
-iso_build_plain_tab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
+# Per-NK byte: bits 0..4 = child mask (0..23), bit 5 (32) = plain (no effect),
+# bit 6 (64) = pure leaf (no effect, no children), bit 7 (128) = unknown kind.
+iso_build_meta_tab=():>array<uint8>=>$unsafe {
+    let tab=fill(uint8(128) 128)
+    loop i in [0..128) {
+        let c=int64(iso_child_tab.ptr[i])
+        if c >=? 0 {tab.ptr[i]=uint8(c)}
+    }
     let tmp=[Node[kind='nil']]
     let tagp=tmp.ptr as ptr<uint32>
     let ks:array<NK>=['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'dotname' 'hole' 'break_' 'continue_' 'pwild' 'str_lit' 'block' 'tuple' 'matrix' 'unary' 'not_' 'unwrap' 'narrow' 'exprstmt' 'return_' 'defer_' 'yield_' 'plit' 'and_' 'or_' 'coalesce' 'assign' 'while_' 'for_' 'prange' 'if_' 'iflet' 'range' 'vardecl' 'array' 'match_' 'arm' 'pvariant']
     loop k in ks {
         tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=uint8(1)
+        let t=int64(tagp[0])
+        tab.ptr[t]=tab.ptr[t] | uint8(32)
     }
     let leaves:array<NK>=['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'dotname' 'hole' 'break_' 'continue_' 'pwild']
     loop k in leaves {
         tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=uint8(3)
+        let t=int64(tagp[0])
+        tab.ptr[t]=tab.ptr[t] | uint8(64)
     }
     tab
 }
-let iso_plain_tab:array<uint8>=iso_build_plain_tab()
-let iso_plain_p:ptr<uint8>=$unsafe iso_plain_tab.ptr
+let iso_meta_tab:array<uint8>=iso_build_meta_tab()
+let iso_meta_p:ptr<uint8>=$unsafe iso_meta_tab.ptr
 let iso_todo_pool:array<int64>=[]
 isolation_node_children=(n:IsolationWord):>int64=>$unsafe {
     let tag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
@@ -114,7 +122,7 @@ isolation_intrinsic=(id:IN):>bool=>$unsafe {
 isolation_effect=(n:IsolationWord @edges:array<int64>):>IsolationReason=>$unsafe {
     let ktag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
     if ktag <? 0 or ktag >=? 128 {return IsolationReason.node}
-    if iso_plain_p[ktag] not=? uint8(0) {return IsolationReason.none_}
+    if (int64(iso_meta_p[ktag]) & 32) not=? 0 {return IsolationReason.none_}
     let k=nodes.ptr[n].kind
     match k {
         <'lambda' | 'lazy_' | 'partial'> => {return IsolationReason.indirect}
@@ -231,8 +239,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
     let locals_p=locals.ptr
     let nlocals:IsolationWord=locals.length
     let has_own=ownership_decls.length not=? 0
-    let child_p=iso_child_p
-    let plain_p=iso_plain_p
+    let meta_p=iso_meta_p
     let n=root
     loop true {
         if n not=? 0 {
@@ -249,6 +256,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                     isolation_block(f IsolationReason.node n);
                     break
                 }
+                let meta=int64(meta_p[ktag])
                 let k=nd[0].kind
                 if k =? 'ident' {
                     let aux=nd[0].aux
@@ -270,7 +278,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                         break
                     }
                 }
-                if plain_p[ktag] =? uint8(0) {
+                if (meta & 32) =? 0 {
                     let reason=isolation_effect(n @edges)
                     if reason not=? IsolationReason.none_ {
                         isolation_block(f reason n);
@@ -290,7 +298,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                     lists_p=lists.ptr
                     nd=nodes_p + n
                 }
-                let mask=int64(child_p[ktag])
+                let mask=meta & 31
                 if mask >? 0 {
                     let ca:IsolationWord=if mask & 1 not=? 0 {IsolationWord(nd[0].a)} else {0}
                     if mask =? 1 {
@@ -311,16 +319,16 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                 let x=IsolationWord(lists_p[l0 + i])
                                 if x not=? 0 {
                                     if not has_own and x >=? 0 and x <? limit {
-                                        if seen_p[x] =? f {continue}
                                         let xn=nodes_p + x
                                         let xt=int64((xn as ptr<uint32>)[0])
                                         if xt >=? 0 and xt <? 128 {
-                                            if (plain_p[xt] & uint8(2)) not=? uint8(0) {continue}
+                                            if (int64(meta_p[xt]) & 64) not=? 0 {continue}
                                             if xn[0].kind =? 'ident' and xn[0].aux =? int32(1) {
                                                 let xl=IsolationWord(xn[0].sym)
                                                 if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {continue}
                                             }
                                         }
+                                        if seen_p[x] =? f {continue}
                                     }
                                     st[sp]=int64(x); sp += 1
                                 }
@@ -335,18 +343,16 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                             if cb not=? 0 {
                                 let skip_b=false
                                 if not has_own and cb >=? 0 and cb <? limit {
-                                    if seen_p[cb] =? f {skip_b=true}
-                                    else {
-                                        let xn=nodes_p + cb
-                                        let xt=int64((xn as ptr<uint32>)[0])
-                                        if xt >=? 0 and xt <? 128 {
-                                            if (plain_p[xt] & uint8(2)) not=? uint8(0) {skip_b=true}
-                                            else if xn[0].kind =? 'ident' and xn[0].aux =? int32(1) {
-                                                let xl=IsolationWord(xn[0].sym)
-                                                if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {skip_b=true}
-                                            }
+                                    let xn=nodes_p + cb
+                                    let xt=int64((xn as ptr<uint32>)[0])
+                                    if xt >=? 0 and xt <? 128 {
+                                        if (int64(meta_p[xt]) & 64) not=? 0 {skip_b=true}
+                                        else if xn[0].kind =? 'ident' and xn[0].aux =? int32(1) {
+                                            let xl=IsolationWord(xn[0].sym)
+                                            if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {skip_b=true}
                                         }
                                     }
+                                    if not skip_b and seen_p[cb] =? f {skip_b=true}
                                 }
                                 if not skip_b {st[sp]=int64(cb); sp += 1}
                             }
@@ -438,7 +444,7 @@ isolation_operation=(n:IsolationWord):>bool=>$unsafe {
     if n <=? 0 or n >=? nodes.length {return false}
     let ktag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
     if ktag <? 0 or ktag >=? 128 {return false}
-    if iso_plain_p[ktag] not=? uint8(0) {return true}
+    if (int64(iso_meta_p[ktag]) & 32) not=? 0 {return true}
     let k=nodes.ptr[n].kind
     if k =? 'call' {
         let aux=nodes.ptr[n].aux

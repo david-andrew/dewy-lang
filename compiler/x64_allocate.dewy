@@ -26,6 +26,8 @@ let ra_use_spills:bool=false
 let ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
+let ra_cand_v_storage:array<int32>=[]
+let ra_cand_k_storage:array<int64>=[]
 let ra_on = true
 let ra_prio = true
 let ra_allow_rbp:bool=false
@@ -431,13 +433,16 @@ allocate_fast=():>void=>$unsafe {
         let vlast:XWord=XWord(vl[v].last)
         let crosses=(if v <? np {param_call} else {cur_call}) <? vlast
         let reg:XWord=-1
+        let rbit:XWord=0
         let sv:bool=false
         if h >=? 0 {
             let hl:XWord=loc_arr[h]
-            if not (crosses and hl <? XMM and (bits[hl] & 0xF008) =? 0) {
+            let hbit=bits[hl]
+            if not (crosses and hl <? XMM and (hbit & 0xF008) =? 0) {
                 let rk=XWord(byreg[hl])
                 if rk >=? 0 and active[rk] =? h {
                     reg = hl
+                    rbit = hbit
                     byreg[hl] = int8(-1)
                     nactive -= 1
                     if rk <? nactive {
@@ -445,7 +450,7 @@ allocate_fast=():>void=>$unsafe {
                         active[rk] = moved
                         byreg[loc_arr[moved]] = int8<overflow='wrap'>(rk)
                     }
-                    sv = crosses and (reg >=? XMM or (bits[reg] & 0xF008) =? 0)
+                    sv = crosses and (reg >=? XMM or (hbit & 0xF008) =? 0)
                     if sv {vsave[v] = true; sp_p[sp_n] = int32<overflow='wrap'>(v); sp_n += 1}
                 }
             }
@@ -455,13 +460,15 @@ allocate_fast=():>void=>$unsafe {
                 if not crosses {
                     if v <? np and int_param_i <? 6 {
                         let pr=param_pref_pool.ptr[int_param_i]
-                        if (free & bits[pr]) not=? 0 {reg = pr}
+                        let pbit=bits[pr]
+                        if (free & pbit) not=? 0 {reg = pr; rbit = pbit}
                     }
                     if reg <? 0 {
                         let avail=free & 0x0FC0
                         if avail not=? 0 {
                             let bit=avail & (0 - avail)
                             reg = ra_ctz_p[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                            rbit = bit
                         }
                     }
                 }
@@ -470,6 +477,7 @@ allocate_fast=():>void=>$unsafe {
                     if avail not=? 0 {
                         let bit=avail & (0 - avail)
                         reg = ra_ctz_p[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                        rbit = bit
                     }
                 }
                 if reg <? 0 and crosses {
@@ -477,6 +485,7 @@ allocate_fast=():>void=>$unsafe {
                     if avail not=? 0 {
                         let bit=avail & (0 - avail)
                         reg = ra_ctz_p[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                        rbit = bit
                         sv = true
                     }
                 }
@@ -486,6 +495,7 @@ allocate_fast=():>void=>$unsafe {
                 if avail not=? 0 {
                     let bit=avail & (0 - avail)
                     reg = ra_ctz_p[(((bit * 0x077CB531) & 0xFFFFFFFF) >> 27)]
+                    rbit = bit
                     sv = crosses
                 }
             }
@@ -497,13 +507,12 @@ allocate_fast=():>void=>$unsafe {
                 let sfl:XWord=(if vector {1} else {0}) | (if crosses {2} else {0})
                 reg = ra_fast_spill_victim(v pos vlast np sfl nactive)
                 sp_n = ra_spills_n
-                if reg >=? 0 {nactive -= 1}
+                if reg >=? 0 {rbit = bits[reg]; nactive -= 1}
             }
         }
         if v <? np and not vector {int_param_i += 1}
         if reg >=? 0 {
             loc_arr[v] = reg
-            let rbit=bits[reg]
             free &= (rbit xor -1)
             byreg[reg] = int8<overflow='wrap'>(nactive)
             active[nactive] = v
@@ -775,6 +784,7 @@ ra_free=(r:XWord s:XWord e:XWord):>bool=>$unsafe {
     true
 }
 ra_take=(r:XWord s:XWord e:XWord):>void=>$unsafe {
+    if s >? e {return}
     let occupied=ra_occ.ptr as ptr<XWord>
     let base:XWord=r * ra_words
     let ws:XWord=s >> 6
@@ -929,92 +939,74 @@ allocate_release=():>void=>$unsafe {
     if ra_placed_storage.length <? nv {ra_placed_storage.resize(nv)}
     let placed=ra_placed_storage.ptr
     if nv >? 0 {mem_set(placed as ptr<uint8> 0 nv)}
-    let active=ra_active_storage.ptr
-    let byreg=ra_byreg_storage.ptr
-    mem_set(byreg as ptr<uint8> 255 256)
-    let nactive:XWord=0
+    if ra_cand_v_storage.length <? nv {ra_cand_v_storage.resize(nv)}
+    if ra_cand_k_storage.length <? nv {ra_cand_k_storage.resize(nv)}
+    let cand_v=ra_cand_v_storage.ptr
+    let cand_k=ra_cand_k_storage.ptr
+    let gaps=ra_shell_gaps.ptr
     let ncallee:XWord=if ra_allow_rbp {6} else {5}
-    let free:XWord=if ra_allow_rbp {0xF028} else {0xF008}
+    # Pass 1: weight-sorted greedy interval coloring of call-crossing VI vregs into callee-saved regs.
+    # Highest-weight intervals claim callee-saved slots first, packing non-overlapping intervals cleanly.
+    let n1:XWord=0
     loop pos in [0..n) {
         let v:XWord=v_start[pos]
-        if v <? 0 {
-            continue
-        }
-        let k:XWord=0
-        if xr_stats {
-            ra_expire_visits += nactive
-        }
-        loop k <? nactive {
-            let a:XWord=active[k]
-            if XWord(v_live[a].last) <? pos {
-                let r:XWord=vloc[a]
-                free |= 1 << r
-                byreg[r] = -1
-                nactive -= 1
-                if k <? nactive {
-                    active[k] = active[nactive]
-                    byreg[vloc[active[k]]] = k
-                }
-            }
-            else {
-                k += 1
-            }
-        }
         loop v >=? 0 {
-            if (cross[v] >? 1 or cross[v] =? -1 and v <? xr_ir[0].nparams and v_live[v].weight >? 8 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
-                let reg:XWord=-1
-                loop ri in [XWord(0)..ncallee) {
-                    let r:XWord=xr_callee_pool[ri]
-                    if free & (1 << r) not=? 0 {
-                        reg = r
-                        break
-                    }
-                }
-                if reg <? 0 {
-                    let best:XWord=-1
-                    if xr_stats {
-                        ra_spill_visits += nactive
-                    }
-                    loop k in [0..nactive) {
-                        let a:XWord=active[k]
-                        if v_live[a].weight <? v_live[v].weight and (best <? 0 or v_live[a].weight <? v_live[best].weight) {
-                            best = a
-                        }
-                    }
-                    if best >=? 0 {
-                        reg = vloc[best]
-                        vloc[best] = LOC_SPILL
-                        placed[best] = false
-                        nactive = ra_remove(active  byreg  nactive  reg)
-                    }
-                }
-                if reg >=? 0 {
-                    vloc[v] = reg
-                    placed[v] = true
-                    free &= ((1 << reg) xor -1)
-                    byreg[reg] = nactive
-                    active[nactive] = v
-                    nactive += 1
-                    if xr_stats {
-                        ra_peak_gpr = max(ra_peak_gpr  nactive)
-                    }
-                }
+            if (cross[v] >? 1 or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 8 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
+                let w:XWord=XWord(v_live[v].weight)
+                let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
+                let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
+                cand_v[n1]=int32<overflow='wrap'>(v)
+                cand_k[n1]=(w << 20) | inv_span
+                n1 += 1
             }
             v = XWord(v_live[v].next_start)
         }
     }
-    loop v in [0..nv) {
-        if placed[v] {
-            ra_take(vloc[v]  live_start(v) + 1  XWord(v_live[v].last) + 1)
-            callee_off[vloc[v]] = 1
-            ra_saved_mask |= (XWord(1) << vloc[v])
+    if n1 >? 1 {
+        loop gi in [XWord(0)..XWord(7)) {
+            let gap=XWord(gaps[gi])
+            if gap >=? n1 {continue}
+            loop i in [gap..n1) {
+                let kv=cand_k[i]
+                let vv=cand_v[i]
+                let j=i
+                loop j >=? gap and cand_k[j - gap] <? kv {
+                    cand_k[j]=cand_k[j - gap]
+                    cand_v[j]=cand_v[j - gap]
+                    j -= gap
+                }
+                cand_k[j]=kv
+                cand_v[j]=vv
+            }
         }
     }
-    free = if ra_allow_rbp {0x7FFCFFE8} else {0x7FFCFFC8}
+    loop i in [XWord(0)..n1) {
+        let v:XWord=XWord(cand_v[i])
+        let s:XWord=live_start(v) + 1
+        let e:XWord=XWord(v_live[v].last) + 1
+        let reg:XWord=-1
+        loop ri in [XWord(0)..ncallee) {
+            let r:XWord=xr_callee_pool[ri]
+            if ra_free(r s e) {
+                reg = r
+                break
+            }
+        }
+        if reg >=? 0 {
+            vloc[v] = reg
+            placed[v] = true
+            ra_take(reg s e)
+            callee_off[reg] = 1
+            ra_saved_mask |= (XWord(1) << reg)
+        }
+    }
+    let active=ra_active_storage.ptr
+    let byreg=ra_byreg_storage.ptr
+    let free:XWord=if ra_allow_rbp {0x7FFCFFE8} else {0x7FFCFFC8}
     loop r in [0..32) {
         byreg[r] = -1
     }
-    nactive = 0
+    let nactive:XWord=0
     let min_end:XWord=INF_POS
     loop pos in [0..n) {
         let v:XWord=v_start[pos]
@@ -1083,7 +1075,7 @@ allocate_release=():>void=>$unsafe {
                 else {
                     if c >? 0 {
                         loop ri in [XWord(0)..ncallee) {
-                    let r:XWord=xr_callee_pool[ri]
+                            let r:XWord=xr_callee_pool[ri]
                             if free & (1 << r) not=? 0 and (c >? 1 or callee_off[r] not=? 0) and ra_free(r  s  e) {
                                 reg = r
                                 break
@@ -1103,7 +1095,7 @@ allocate_release=():>void=>$unsafe {
                         }
                         if reg <? 0 {
                             loop ri in [XWord(0)..XWord(6)) {
-                        let r:XWord=xr_caller_pool[ri]
+                                let r:XWord=xr_caller_pool[ri]
                                 if free & (1 << r) not=? 0 and ra_free(r  s  e) {
                                     reg = r
                                     break
