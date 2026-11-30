@@ -26,7 +26,7 @@ from p"ownership_types.dewy" import (ownership_fact_type)
 from p"expr.jo" import (IN)
 from p"place_routes.dewy" import (place_path place_route)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_routes.dewy" import (fact_route fact_route_values)
+from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"refine.jo" import (ref_predicates)
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"refine_metadata.dewy" import (ref_dependent_record ref_has_formals ref_membership_record representation_type)
@@ -1459,10 +1459,10 @@ mem_field_before=(n:MemWord @s:FactState):>void=>$unsafe {
             let parent=MemWord(nodes.ptr[e].a)
             let rt=fact_type(representation_type(ntype(parent)))
             if ref_membership_record(rt) and ref_dependent_record(rt) {
-                let values=fact_route_values(@s fact_route(parent @s))
-                if values.length >? 0 {
-                    mem_field_saved[parent]=values[values.length - 1]
-                    mem_record_assume(values[values.length - 1] rt @s)
+                let val=fact_route_last(@s fact_route(parent @s))
+                if val not=? 0 {
+                    mem_field_saved[parent]=val
+                    mem_record_assume(val rt @s)
                 }
             }
             e=parent
@@ -1513,9 +1513,8 @@ mem_field_read=(@s:FactState record:MemWord t0:MemWord selector:MemWord held:Mem
     }
 }
 mem_record_check=(n:MemWord parent:MemWord rt:MemWord @s:FactState):>void=>$unsafe {
-    let values=fact_route_values(@s fact_route(parent @s))
-    if values.length =? 0 {return}
-    let record=values[values.length - 1]
+    let record=fact_route_last(@s fact_route(parent @s))
+    if record =? 0 {return}
     let si=MemWord(types.ptr[rt].st)
     let base_field=MemWord(structs.ptr[si].fields)
     loop k in [0..MemWord(structs.ptr[si].nfields)) {

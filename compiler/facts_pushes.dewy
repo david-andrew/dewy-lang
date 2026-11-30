@@ -215,15 +215,25 @@ fact_push_flow=(n:PushWord l:PushWord trips:dict<int64 FactBound>=dict<int64 Fac
     let mask=isolation_children(k)
     if mask <? 0 {return [(-1) (-1)]}
     let total:[int64 int64]=[0 (-2)]
-    let parts:array<int64>=[]
-    if mask & 1 not=? 0 {parts.push(PushWord(nodes.ptr[n].a))}
-    if mask & 2 not=? 0 {parts.push(PushWord(nodes.ptr[n].b))}
-    if mask & 4 not=? 0 {parts.push(PushWord(nodes.ptr[n].c))}
-    if mask & 16 not=? 0 {parts.extend(kids(n))}
-    loop c in parts {
-        if total[0] =? -2 {break}
-        total=fact_push_then(total fact_push_flow(c l trips minimum))
+    if mask & 1 not=? 0 {
+        total=fact_push_then(total fact_push_flow(PushWord(nodes.ptr[n].a) l trips minimum))
         if total[0] =? -1 or total[1] =? -1 {return [(-1) (-1)]}
+    }
+    if total[0] not=? -2 and mask & 2 not=? 0 {
+        total=fact_push_then(total fact_push_flow(PushWord(nodes.ptr[n].b) l trips minimum))
+        if total[0] =? -1 or total[1] =? -1 {return [(-1) (-1)]}
+    }
+    if total[0] not=? -2 and mask & 4 not=? 0 {
+        total=fact_push_then(total fact_push_flow(PushWord(nodes.ptr[n].c) l trips minimum))
+        if total[0] =? -1 or total[1] =? -1 {return [(-1) (-1)]}
+    }
+    if total[0] not=? -2 and mask & 16 not=? 0 {
+        let nk=nkids(n)
+        loop i in [PushWord(0)..nk) {
+            if total[0] =? -2 {break}
+            total=fact_push_then(total fact_push_flow(kid(n i) l trips minimum))
+            if total[0] =? -1 or total[1] =? -1 {return [(-1) (-1)]}
+        }
     }
     total
 }
@@ -286,7 +296,10 @@ fact_nested_push_trips=(body:PushWord s:FactState):>dict<int64 FactBound>=>$unsa
         if mask & 1 not=? 0 {work.push(PushWord(nodes.ptr[n].a))}
         if mask & 2 not=? 0 {work.push(PushWord(nodes.ptr[n].b))}
         if mask & 4 not=? 0 {work.push(PushWord(nodes.ptr[n].c))}
-        if mask & 16 not=? 0 {work.extend(kids(n))}
+        if mask & 16 not=? 0 {
+            let nk=nkids(n)
+            loop i in [PushWord(0)..nk) {work.push(kid(n i))}
+        }
     }
     if nested.length =? 0 {return result}
     let stable=s

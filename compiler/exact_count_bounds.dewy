@@ -48,18 +48,75 @@ exact_count_fits=(lo:CountWord hi:CountWord t:CountWord):>bool=>$unsafe {
     if types.ptr[t].sign {return sa_fits(lo t) and sa_fits(hi t)}
     lo >=? 0 and (types.ptr[t].bits =? 64 or hi <? CountWord(1) << CountWord(types.ptr[t].bits))
 }
+let ecb_keys:array<int32>=[]
+let ecb_vals:array<int32>=[]
+let ecb_keys_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let ecb_vals_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let ecb_mask:CountWord=0
+let ecb_used:CountWord=0
+ecb_grow=():>void=>$unsafe {
+    if ecb_mask <? -999999 {ecb_grow(); return}
+    let old_n:CountWord=if ecb_mask =? 0 {0} else {ecb_mask + 1}
+    let new_n:CountWord=if old_n =? 0 {256} else {old_n * 2}
+    let new_mask=new_n - 1
+    let nk=fill(int32(0) int64(new_n))
+    let nv=fill(int32(0) int64(new_n))
+    let nkp=nk.ptr
+    let nvp=nv.ptr
+    if old_n >? 0 {
+        let okp=ecb_keys_p
+        let ovp=ecb_vals_p
+        loop i in [CountWord(0)..old_n) {
+            let k=CountWord(okp[i])
+            if k not=? 0 {
+                let h=(k xor (k >> 8)) & new_mask
+                loop nkp[h] not=? int32(0) {h=(h + 1) & new_mask}
+                nkp[h]=int32<overflow='wrap'>(k)
+                nvp[h]=ovp[i]
+            }
+        }
+    }
+    ecb_keys=nk
+    ecb_vals=nv
+    ecb_keys_p=nkp
+    ecb_vals_p=nvp
+    ecb_mask=new_mask
+}
+ecb_clear=():>void=>$unsafe {
+    if ecb_mask <? -999999 {ecb_clear(); return}
+    let n=ecb_mask + 1
+    loop i in [CountWord(0)..n) {ecb_keys_p[i]=int32(0)}
+    ecb_used=0
+}
 exact_count_bound=(n:CountWord):>FactBound=>$unsafe {
     if n =? 0 {return FactBound(wide=true)}
     if nodes.ptr[n].kind =? 'int_lit' {
         if has_flag(n NF_U64) and nodes.ptr[n].ival <? 0 {return FactBound(wide=true)}
         return FactBound(nodes.ptr[n].ival nodes.ptr[n].ival)
     }
-    if n <? exact_count_index.length and exact_count_index.ptr[n] not=? int32(0) {return exact_count_bounds.ptr[CountWord(exact_count_index.ptr[n]) - 1]}
+    if exact_count_bounds.length =? 0 and ecb_used >? 0 {ecb_clear()}
+    if ecb_mask >? 0 {
+        let mask=ecb_mask
+        let kp=ecb_keys_p
+        let h=(n xor (n >> 8)) & mask
+        loop true {
+            let k=CountWord(kp[h])
+            if k =? 0 {break}
+            if k =? n {return exact_count_bounds.ptr[CountWord(ecb_vals_p[h]) - 1]}
+            h=(h + 1) & mask
+        }
+    }
     let out=FactBound(wide=true)
-    if n >=? exact_count_index.length {exact_count_index.resize(max(max(int64(n + 1) nodes.length) + 2048 exact_count_index.length * 2))}
+    if (ecb_used + 1) * 2 >? ecb_mask + 1 {ecb_grow()}
     let slot=exact_count_bounds.length
     exact_count_bounds.push(out)
-    exact_count_index.ptr[n]=int32<overflow='wrap'>(slot + 1)
+    let mask=ecb_mask
+    let kp=ecb_keys_p
+    let h=(n xor (n >> 8)) & mask
+    loop kp[h] not=? int32(0) {h=(h + 1) & mask}
+    kp[h]=int32<overflow='wrap'>(n)
+    ecb_vals_p[h]=int32<overflow='wrap'>(slot + 1)
+    ecb_used += 1
     let k=nodes.ptr[n].kind
     let t=exact_representation(ntype(n))
     if k =? 'int_lit' and not (has_flag(n NF_U64) and nodes.ptr[n].ival <? 0) {out=FactBound(nodes.ptr[n].ival nodes.ptr[n].ival)} else if k =? 'ident' and nodes.ptr[n].aux =? int32(2) {

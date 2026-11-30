@@ -461,13 +461,18 @@ fact_union_arms_check=(arg:ForkWord u:ForkWord values:array<int64> @s:FactState)
 # Both value-demanded and contract-only calls check actuals after their
 # effects, in the same source evaluation order and with the same entry.
 fact_call_arguments=(n:ForkWord @s:FactState):>array<int64>=>$unsafe {
-    let values:array<int64>=fill(0 nkids(n))
+    let nk:ForkWord=nkids(n)
+    let values:array<int64>=if nk >? 0 {fill(0 nk)} else {[]}
     let pending=fact_pending.length
     # (each refined arm's payload, checked with the others: fact_arm_argument)
     let arms:array<int64>=[]
     let unions:array<int64>=[]
     let call=nodes.ptr[n].aux not=? 3
-    loop i in call_eval_order(n) {
+    let has_ord=nodes.ptr[n].c not=? 0
+    let ord:array<int64>=if has_ord {call_eval_order(n)} else {[]}
+    let n_ord:ForkWord=if has_ord {ord.length} else {nk}
+    loop oi in [ForkWord(0)..n_ord) {
+        let i:ForkWord=if has_ord {ForkWord(ord.ptr[oi])} else {oi}
         let arg=kid(n i)
         if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
             let outer=fact_covered
@@ -541,10 +546,19 @@ fact_slice_capture=(n:ForkWord @s:FactState):>ForkWord=>$unsafe {
         fact_capture(ForkWord(nodes.ptr[n].a) @s);
         if fact_slice_flags(n) & FACT_CONTRACT not=? 0 {fact_call_arguments(n @s);}
         else {
-            loop i in call_eval_order(n) {
-                let arg=kid(n i)
-                let value=fact_capture(arg @s)
-                if ownership_decls.length not=? 0 and not (i =? 0 and fact_borrowed_receiver(n)) {fact_owner_value(arg value @s);}
+            if nodes.ptr[n].c =? 0 {
+                let nk:ForkWord=nkids(n)
+                loop i in [ForkWord(0)..nk) {
+                    let arg=kid(n i)
+                    let value=fact_capture(arg @s)
+                    if ownership_decls.length not=? 0 and not (i =? 0 and fact_borrowed_receiver(n)) {fact_owner_value(arg value @s);}
+                }
+            } else {
+                loop i in call_eval_order(n) {
+                    let arg=kid(n i)
+                    let value=fact_capture(arg @s)
+                    if ownership_decls.length not=? 0 and not (i =? 0 and fact_borrowed_receiver(n)) {fact_owner_value(arg value @s);}
+                }
             }
         }
         let nd=fact_nd_call(n)

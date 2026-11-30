@@ -51,6 +51,7 @@ from p"effect_contracts.dewy" import (callable_base mk_callable_contract callabl
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
 let rfc_binds_pool:array<int64>=[]
+let rfc_cands_pool:array<Cand>=[]
 let rfc_pk_bits:array<uint8>=[]
 let rfc_pk_bits_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let rfc_pk_lim:CRWord=0
@@ -615,7 +616,9 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             }
         }
     }
-    let cands:array<Cand>=[]
+    let cands=rfc_cands_pool
+    rfc_cands_pool=[]
+    cands.clear()
     let first=Cand[]
     let nfit:CRWord=0
     let recv_fits=false
@@ -742,14 +745,22 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         cd_has_args = false
         nfit += 1
     }
-    if bpool.length >? 0 and rfc_binds_pool.length =? 0 {rfc_binds_pool = bpool}
+    if cap(rfc_binds_pool) <? cap(bpool) {bpool.clear(); rfc_binds_pool = bpool}
     # Settle comprehensions before comparing multiple surviving candidates.
     if nfit >? 1 and comprehension_settle(args) {
+        cands.clear()
+        if cap(rfc_cands_pool) <? cap(cands) {rfc_cands_pool = cands}
         call_targs=targs_here
         return resolve_fn_call(n name decls args expected closure ufcs)
     }
-    if nfit =? 0 {return rfc_collect_no_cand(n name decls args expected ufcs targs_here positional)}
+    if nfit =? 0 {
+        cands.clear()
+        if cap(rfc_cands_pool) <? cap(cands) {rfc_cands_pool = cands}
+        return rfc_collect_no_cand(n name decls args expected ufcs targs_here positional)
+    }
     if nfit >? 1 {rfc_pick_best(n name args @cands @first @nfit);}
+    cands.clear()
+    if cap(rfc_cands_pool) <? cap(cands) {rfc_cands_pool = cands}
     let decl=first.decl
     let np:CRWord=CRWord(nodes.ptr[decl].nlist)
     call_decl_checks(n name decl args first.args np ufcs)
@@ -783,6 +794,12 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     }
     let inst_binds=if rest_bundles.length >? 0 {rest_inst_binds(decl first.args decl_infos.ptr[first.di].sig.params first.binds)} else {first.binds}
     let f:CRWord=get_fn_inst(decl inst_binds nodes.ptr[n].pos)
+    inst_binds=[]
+    if first.binds.length >? 0 {
+        let fb=first.binds
+        first.binds=[]
+        if cap(rfc_binds_pool) <? cap(fb) {fb.clear(); rfc_binds_pool = fb}
+    }
     if ide_on {call_ide_ref(n name args decl f)}
     let mutmask=CRWord(decl_infos.ptr[first.di].sig.mutmask)
     let capture_defaults=false

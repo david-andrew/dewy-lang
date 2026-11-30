@@ -21,6 +21,8 @@ let xe_positions:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let xe_cabi:ptr<array<bool>>=$unsafe (uint64(0) as ptr<array<bool>>)
 let xe_start:XWord=0
 let xe_debug=false
+let xe_release=true
+let xe_has_loop=true
 let x_cur_pos:XWord=-1
 let xe_windows=false
 let xe_fused=false
@@ -1597,6 +1599,7 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
     let enclosing_depth=x_loop_depth
     x_loop_depth=0
     x_mach_loop += 1
+    x_pad_track=ra_on
     let mask=dreg(d  R11)
     let saved=vloc[d] <? 0
     if saved {
@@ -1728,6 +1731,7 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
             rsp_adjust(-8)
         }
         x_mach_loop -= 1
+        x_pad_track=ra_on and xe_has_loop
         x_loop_depth=enclosing_depth
         return
     }
@@ -1747,6 +1751,7 @@ emit_memeq=(d:XWord a:XWord bb:XWord count:XWord flags:bool=false strings:bool=f
     }
     st(d  RAX)
     x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
     x_loop_depth=enclosing_depth
 }
 
@@ -1777,6 +1782,7 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     let wide=ins[0].imm & 2 not=? 0
     if vloc[d] =? LOC_NONE {return}
     x_mach_loop += 1
+    x_pad_track=ra_on
     let mask=dreg(d  R11)
     let saved=vloc[d] <? 0
     if saved {
@@ -1991,6 +1997,7 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     }
     st(d  RAX)
     x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
 }
 
 # The first k in [i, n) whose byte p[k] is one of four (set: packed, low byte first), or n:
@@ -2011,6 +2018,7 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     if vloc[d] =? LOC_NONE {return}
     x_mach_loop += 1
+    x_pad_track=ra_on
     ld(RDI XWord(ins[0].a))
     # LineScan: [sp:0, i:8, lim:16, lp:24, lcnt:32, lcap:40]
     mov_rm(RCX RDI 0) # sp
@@ -2192,6 +2200,7 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     mov_rr(RAX R9)
     st(d RAX)
     x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
 }
 
 emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
@@ -2551,7 +2560,7 @@ x_emit_mov=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let a=XWord(ins[0].a)
     if xe_vtype(d) =? VI {
         let pcur=pos
-        if not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
+        if xe_release and not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
             let nx=ins + 1
             if nx[0].op =? 'mov' and XWord(nx[0].a) =? d and xe_vtype(XWord(nx[0].dst)) =? VI {
                 d=XWord(nx[0].dst)
@@ -2990,7 +2999,7 @@ x_emit_add=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     if vloc[d] =? LOC_NONE or vloc[d] =? LOC_SLOT {return}
     if lea_add(pos  d  a  bb  1) {return}
     int_bin(0x01  0  pos  ins)
-    x_logic_flag_branch(pos  d  true)
+    if xe_release and not xe_debug {x_logic_flag_branch(pos  d  true)}
 }
 x_emit_sub=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
@@ -2999,7 +3008,7 @@ x_emit_sub=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     if vloc[d] =? LOC_NONE {return}
     if vloc[bb] =? LOC_CONST and lea_add(pos  d  a  bb  -1) {return}
     int_bin(0x29  5  pos  ins)
-    x_logic_flag_branch(pos  d  true)
+    if xe_release and not xe_debug {x_logic_flag_branch(pos  d  true)}
 }
 
 # A mask tested for zero needs flags, not an intermediate integer result.
@@ -3209,17 +3218,17 @@ x_logic_flag_branch=(pos:XWord d:XWord only_zf:bool=false):>void=>$unsafe {
     fuse_skip=p1
 }
 x_emit_and_=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
-    if x_mask_test(pos  ins) {return}
+    if xe_release and not xe_debug and x_mask_test(pos  ins) {return}
     int_bin(0x21  4  pos  ins)
-    x_logic_flag_branch(pos  XWord(ins[0].dst))
+    if xe_release and not xe_debug {x_logic_flag_branch(pos  XWord(ins[0].dst))}
 }
 x_emit_or_=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     int_bin(0x09  1  pos  ins)
-    x_logic_flag_branch(pos  XWord(ins[0].dst))
+    if xe_release and not xe_debug {x_logic_flag_branch(pos  XWord(ins[0].dst))}
 }
 x_emit_xor=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     int_bin(0x31  6  pos  ins)
-    x_logic_flag_branch(pos  XWord(ins[0].dst))
+    if xe_release and not xe_debug {x_logic_flag_branch(pos  XWord(ins[0].dst))}
 }
 x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
@@ -3580,7 +3589,7 @@ x_emit_eq=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         if p1 =? pos + 1 and x_compare_fused(pos  ins) {return}
     }
     cmp_ops(a  bb)
-    if not xe_debug and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode and xe_instructions[pos + 1].op =? 'ret' and XWord(xe_instructions[pos + 1].a) =? d {
+    if xe_release and not xe_debug and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode and xe_instructions[pos + 1].op =? 'ret' and XWord(xe_instructions[pos + 1].a) =? d {
         setcc_reg(cc  RAX)
         ret_in_rax=pos + 1
         return
@@ -3860,7 +3869,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 return
             }
         }
-        if v_live[d].nuse =? 1 {
+        if xe_release and v_live[d].nuse =? 1 {
             let nop=nx[0].op
             if (nop =? 'if_' or nop =? 'brif') and XWord(nx[0].a) =? d {
                 let xe_zp=addr_of(a  RCX)
@@ -3928,7 +3937,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             }
         }
     }
-    if not xe_debug and not x_in_cold and nchk_open <? 0 and mode & M_FLOAT =? 0 and (size =? 1 or size =? 4 or size =? 8) and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 2 <? xe_ncode {
+    if xe_release and not xe_debug and not x_in_cold and nchk_open <? 0 and mode & M_FLOAT =? 0 and (size =? 1 or size =? 4 or size =? 8) and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 2 <? xe_ncode {
         let p1=x_next_emitted(pos + 1)
         if p1 <? xe_ncode {
             let n1=xe_instructions + p1
@@ -4050,7 +4059,7 @@ x_emit_load=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     else {
         let ld_dst=d
         let ld_pos=pos
-        if not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
+        if xe_release and not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
             let nx=ins + 1
             if nx[0].op =? 'mov' and XWord(nx[0].a) =? d and xe_vtype(XWord(nx[0].dst)) =? VI and vloc[XWord(nx[0].dst)] not=? LOC_NONE {
                 ld_dst=XWord(nx[0].dst)
@@ -4655,7 +4664,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     if d >=? 0 and vloc[d] not=? LOC_NONE {
         let ty=xe_vtype(d)
         if ty =? VI {
-            if not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
+            if xe_release and not xe_debug and not x_in_cold and v_live[d].ndef =? 1 and v_live[d].nuse =? 1 and pos + 1 <? xe_ncode {
                 let p1=x_next_emitted(pos + 1)
                 if p1 <? xe_ncode {
                     let nx=xe_instructions + p1
@@ -5366,6 +5375,7 @@ emit_scanbytes=(ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     if vloc[d] =? LOC_NONE {return}
     x_mach_loop += 1
+    x_pad_track=ra_on
     let offset=(ins[0].imm >> 2) - 1
     let invert=ins[0].imm & 1 not=? 0
     let counting=ins[0].imm & 2 not=? 0
@@ -5465,6 +5475,7 @@ emit_scanbytes=(ins:ptr<Ins>):>void=>$unsafe {
     else {patch_here(absent)}
     st(d  RAX)
     x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
 }
 x_emit_record_load=(ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
@@ -5892,7 +5903,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     x64_emitter_ir(input)
     xe_start=start
     xe_debug=debug
-    x_pad_track=ra_on
+    x_pad_track=ra_on and xe_has_loop
     x_cur_pos=-1
     xe_windows=windows
     xe_fused=fused
@@ -5953,8 +5964,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     nchk_open=-1
     let ncode=xe_ncode
     let ins=xe_instructions
+    let not_dbg=not xe_debug
+    let is_rel=xe_release and not_dbg
     loop pos in [0..ncode) {
-        if x_skip_end >=? 0 and x_loop_line =? 32 and not xe_debug {
+        if x_skip_end >=? 0 and x_loop_line =? 32 and not_dbg {
             if pos =? next_call {
                 ci += 1
                 next_call=if ci <? XWord(call_pos.length) {(call_pos.ptr as ptr<XWord>)[ci]} else {-1}
@@ -6020,7 +6033,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         cp[0].nifx=0
                     }
                 }
-                else if op =? 'if_' and not (x_loop_line =? 32 and not xe_debug) and fused_cc >=? 0 and fused_cc <? 100 {
+                else if op =? 'if_' and not (x_loop_line =? 32 and not_dbg) and fused_cc >=? 0 and fused_cc <? 100 {
                     let cc=fused_cc
                     fused_cc=-1
                     if xctl_n >=? xctl_cap {xctl_grow()}
@@ -6051,7 +6064,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     dw[0]=uint32(0)
                     xctl_add_fix(xctl_n - 1 - XWord(ins[0].imm)  old + 2)
                 }
-                else if op =? 'br' and not (x_loop_line =? 32 and not xe_debug) and xctl_p[xctl_n - 1 - XWord(ins[0].imm)].kind not=? 1 {
+                else if op =? 'br' and not (x_loop_line =? 32 and not_dbg) and xctl_p[xctl_n - 1 - XWord(ins[0].imm)].kind not=? 1 {
                     let header=x_hdr
                     if header[1] + 5 >? header[2] {header=x_grow(5)}
                     let old=header[1]
@@ -6066,7 +6079,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     let d=XWord(ins[0].dst)
                     let dl=vloc[d]
                     if dl not=? LOC_NONE {
-                        if XWord(xe_types[d]) =? 0 and (pos + 1 >=? ncode or ((ins + 1)[0].op not=? 'ret' and (xe_debug or (ins + 1)[0].op not=? 'mov'))) {
+                        if XWord(xe_types[d]) =? 0 and (not is_rel or pos + 1 >=? ncode or ((ins + 1)[0].op not=? 'ret' and (ins + 1)[0].op not=? 'mov')) {
                             let a=XWord(ins[0].a)
                             let al=vloc[a]
                             if dl >=? 0 and dl <? XMM and al >=? 0 and al <? XMM {
@@ -6186,8 +6199,11 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             let fuse_cand=false
                             if pos + 1 <? ncode {
                                 let ntag=int64(((ins + 1) as ptr<uint32>)[0])
-                                let nop=(ins + 1)[0].op
-                                if (ntag >=? 19 and ntag <=? 28) or nop =? 'and_' or nop =? 'if_' or nop =? 'brif' or nop =? 'ret' or (not xe_debug and v_live[d].nuse =? 1 and (nop =? 'mov' or nop =? 'add' or nop =? 'sub' or nop =? 'or_' or nop =? 'xor' or nop =? 'iconst')) {fuse_cand=true}
+                                if ntag >=? 19 and ntag <=? 28 {fuse_cand=true}
+                                else if is_rel {
+                                    let nop=(ins + 1)[0].op
+                                    if nop =? 'and_' or nop =? 'if_' or nop =? 'brif' or nop =? 'ret' or (v_live[d].nuse =? 1 and (nop =? 'mov' or nop =? 'add' or nop =? 'sub' or nop =? 'or_' or nop =? 'xor' or nop =? 'iconst')) {fuse_cand=true}
+                                }
                             }
                             if not fuse_cand {
                                 let a=XWord(ins[0].a)
@@ -6202,7 +6218,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         }
                         if not handled {x_emit_load(pos  ins)}
                     }
-                    else if not xe_debug and v_live[d].nuse =? 1 and pos + 1 <? ncode {
+                    else if not_dbg and v_live[d].nuse =? 1 and pos + 1 <? ncode {
                         x_emit_load(pos  ins)
                     }
                 }
@@ -6212,7 +6228,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     let dl=vloc[d]
                     if dl not=? LOC_NONE and (op =? 'sub' or dl not=? LOC_SLOT) {
                         let handled=false
-                        if dl >=? 0 and dl <? XMM and (pos + 1 >=? ncode or (ins + 1)[0].op not=? 'ret') {
+                        if dl >=? 0 and dl <? XMM and (not is_rel or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'ret') {
                             let a=XWord(ins[0].a)
                             let bb=XWord(ins[0].b)
                             let al=vloc[a]

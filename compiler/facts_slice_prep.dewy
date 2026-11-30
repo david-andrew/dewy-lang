@@ -103,33 +103,33 @@ fact_slice_flags=(n:SlicePrepWord):>int64=>$unsafe {
     if i <? 0 or i >=? fact_slice.flags.length {return 0}
     fact_slice.flags.ptr[i]
 }
-let fsp_wr_gen:array<int32>=[]
+let fsp_wr_gen:array<uint16>=[]
 let fsp_wr_head:array<int32>=[]
-let fsp_rt_gen:array<int32>=[]
-let fsp_acc_gen:array<int32>=[]
-let fsp_dep_gen:array<int32>=[]
-let fsp_pw_gen:array<int32>=[]
-let fsp_sw_gen:array<int32>=[]
-let fsp_wr_g:int32=0
+let fsp_rt_gen:array<uint16>=[]
+let fsp_acc_gen:array<uint16>=[]
+let fsp_dep_gen:array<uint16>=[]
+let fsp_pw_gen:array<uint16>=[]
+let fsp_sw_gen:array<uint16>=[]
+let fsp_wr_g:uint16=0
 let fsp_in_prepare:bool=false
 
-fsp_zero_i32=(@a:array<int32>):>void=>$unsafe {
-    if a.length >? 0 {mem_set(a.ptr as ptr<uint8> 0 a.length * 4)}
+fsp_zero_u16=(@a:array<uint16>):>void=>$unsafe {
+    if a.length >? 0 {mem_set(a.ptr as ptr<uint8> 0 a.length * 2)}
 }
 fsp_wr_reset=():>void=>$unsafe {
-    fsp_wr_g=int32<overflow='wrap'>(int64(fsp_wr_g) + 1)
-    if fsp_wr_g =? 0 {
-        fsp_zero_i32(@fsp_wr_gen); fsp_zero_i32(@fsp_rt_gen); fsp_zero_i32(@fsp_acc_gen)
-        fsp_zero_i32(@fsp_dep_gen); fsp_zero_i32(@fsp_pw_gen); fsp_zero_i32(@fsp_sw_gen)
-        fsp_wr_g=1
+    fsp_wr_g=uint16<overflow='wrap'>(int64(fsp_wr_g) + 1)
+    if fsp_wr_g =? uint16(0) {
+        fsp_zero_u16(@fsp_wr_gen); fsp_zero_u16(@fsp_rt_gen); fsp_zero_u16(@fsp_acc_gen)
+        fsp_zero_u16(@fsp_dep_gen); fsp_zero_u16(@fsp_pw_gen); fsp_zero_u16(@fsp_sw_gen)
+        fsp_wr_g=uint16(1)
     }
 }
-fsp_set_mark=(@arr:array<int32> idx:SlicePrepWord):>void=>$unsafe {
+fsp_set_mark=(@arr:array<uint16> idx:SlicePrepWord):>void=>$unsafe {
     if idx <? 0 {return}
     if idx >=? arr.length {arr.resize(max(idx + 64 arr.length * 2 + 256))}
     arr.ptr[idx]=fsp_wr_g
 }
-fsp_has_mark=(@arr:array<int32> idx:SlicePrepWord):>bool=>$unsafe {
+fsp_has_mark=(@arr:array<uint16> idx:SlicePrepWord):>bool=>$unsafe {
     idx >=? 0 and idx <? arr.length and arr.ptr[idx] =? fsp_wr_g
 }
 fsp_wr_get=(key:SlicePrepWord):>int64=>$unsafe {
@@ -148,7 +148,8 @@ fact_slice_writer=(@writers:FactSliceEdges p:PlaceIdentity n:SlicePrepWord):>voi
         if key >=? fsp_wr_gen.length {
             let need=max(key + 64 fsp_wr_gen.length * 2 + 256)
             fsp_wr_gen.resize(need)
-            fsp_wr_head.resize(need)
+            if cap(fsp_wr_head) <? need {fsp_wr_head.reserve(need)}
+            __set_len(fsp_wr_head need)
         }
         let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
         writers.next.push(prev)
@@ -264,16 +265,16 @@ fact_slice_local_writers=(t:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe
         }
     }
 }
-# Pure-Dewy compact node-indexed mark arrays: int32 stamp, uint8 flags, int32 head.
+# Pure-Dewy compact node-indexed mark arrays: uint16 stamp, uint8 flags, int32 head.
 # Always uniquely owned here, so direct pointer writes need no COW/bounds checks.
-let fsp_mark_stamp:array<int32>=[]
+let fsp_mark_stamp:array<uint16>=[]
 let fsp_mark_flags:array<uint8>=[]
 let fsp_mark_head:array<int32>=[]
 let fsp_mark_touched:array<int32>=[]
-let mark_stamp_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let mark_stamp_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let mark_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let mark_head_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
-let mark_gen:int32=0
+let mark_gen:uint16=0
 let fsp_cur_plan:SlicePrepWord=-1
 facts_slice_marks_bind=(_stamp:ptr<array<int64>> _flags:ptr<array<int64>> _head:ptr<array<int64>> _touched:ptr<array<int64>>):>int64=>0
 facts_slice_marks_begin=():>void=>$unsafe {
@@ -287,10 +288,10 @@ facts_slice_marks_begin=():>void=>$unsafe {
         if cap(fsp_mark_head) <? need {fsp_mark_head.reserve(need)}
         __set_len(fsp_mark_head need)
     }
-    mark_gen=int32<overflow='wrap'>(int64(mark_gen) + 1)
-    if mark_gen =? int32(0) {
-        mem_set(fsp_mark_stamp.ptr as ptr<uint8> 0 fsp_mark_stamp.length * 4)
-        mark_gen=int32(1)
+    mark_gen=uint16<overflow='wrap'>(int64(mark_gen) + 1)
+    if mark_gen =? uint16(0) {
+        mem_set(fsp_mark_stamp.ptr as ptr<uint8> 0 fsp_mark_stamp.length * 2)
+        mark_gen=uint16(1)
     }
     fsp_mark_touched.clear()
     mark_stamp_p=fsp_mark_stamp.ptr

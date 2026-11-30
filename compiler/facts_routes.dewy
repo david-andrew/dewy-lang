@@ -371,8 +371,22 @@ fact_after_call=(n:RouteWord arg:RouteWord @s:FactState):>RouteWord=>$unsafe {
     fact_route_reuse=n
     let route=fact_route(target @s)
     fact_route_reuse=outer
-    let held=fact_route_values(@s route)
-    if held.length >? 0 {held[held.length - 1]} else {fact_fresh(@s ntype(arg))}
+    let held=fact_route_last(@s route)
+    if held not=? 0 {held} else {fact_fresh(@s ntype(arg))}
+}
+fact_route_last=(@s:FactState route:FactRoute):>int64=>$unsafe {
+    if route.root =? 0 {return 0}
+    let v=fact_read(@s route.root)
+    let n=route.selectors.length
+    if n >? 0 {
+        let sp=route.selectors.ptr
+        let ep=route.elements.ptr
+        let tp=route.types.ptr
+        loop i in [0..n) {
+            v=fact_project(@s v sp[i] ep[i] tp[i])
+        }
+    }
+    v
 }
 fact_route_values=(@s:FactState route:FactRoute):>array<int64>=>{
     if route.root =? 0 {return []}

@@ -7,8 +7,17 @@ from p"check.jo" import (game_lookup_ok ml_tick ml_name_tick ml_struct modules d
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"secrets.jo" import (secret_name)
 from p"util.jo" import (name_of)
+from p"checker_state.dewy" import (MlSlot ml_slots ml_slots_p ml_slots_n)
 
 CheckerModuleLookupWord:type=int64<overflow='wrap'>
+
+ml_slots_grow=(name:CheckerModuleLookupWord):>void=>$unsafe {
+    if name <? -999999 {ml_slots_grow(0); return}
+    let grown=name * 2 + 64
+    ml_slots.resize(grown)
+    ml_slots_p=ml_slots.ptr
+    ml_slots_n=ml_slots.length
+}
 
 game_lookup_skip=(name:CheckerModuleLookupWord):>bool=>$unsafe {
     if intrinsic_of(name) >=? 0 or name =? secret_name {return true}
@@ -17,15 +26,22 @@ game_lookup_skip=(name:CheckerModuleLookupWord):>bool=>$unsafe {
     w =? "none" or w =? "rational" or w =? "members" or w =? "__dewy_divide" or w =? "__dewy_power" or w =? "__floor_div" or w =? "__floor_mod" or (wb.length >? 0 and wb[0] =? b'$')
 }
 
-ml_bump_name=(name:CheckerModuleLookupWord):>void=>{
+ml_bump_name=(name:CheckerModuleLookupWord):>void=>$unsafe {
     let tick=@ml_tick
     tick=CheckerModuleLookupWord(tick) + 1
     if ml_name_tick.length <=? name {ml_name_tick.resize(name * 2 + 64)}
     ml_name_tick[name]=tick
+    if ml_slots_n <=? name {ml_slots_grow(name)}
+    ml_slots_p[name].tick=int32<overflow='wrap'>(tick)
 }
 
 ml_stamp=(name:CheckerModuleLookupWord):>CheckerModuleLookupWord=>$unsafe {
-    if name <? ml_name_tick.length and ml_name_tick.ptr[name] >? ml_struct {return ml_name_tick.ptr[name]}
+    if name <? ml_slots_n {
+        let tk=CheckerModuleLookupWord(ml_slots_p[name].tick)
+        if tk >? ml_struct {return tk}
+    } else if name <? ml_name_tick.length and ml_name_tick.ptr[name] >? ml_struct {
+        return ml_name_tick.ptr[name]
+    }
     ml_struct
 }
 
@@ -37,18 +53,23 @@ demand_name=(name:int64):>void=>$unsafe {
 }
 
 module_lookup=(m:CheckerModuleLookupWord name:CheckerModuleLookupWord):>CheckerModuleLookupWord=>$unsafe {
-    if name <? ml_at.length and ml_at.ptr[name] =? ml_stamp(name) and ml_mod.ptr[name] =? m {return ml_sym.ptr[name]}
+    if name <? ml_slots_n {
+        let e=ml_slots_p + name
+        let st=int32<overflow='wrap'>(ml_struct)
+        let tk=e[0].tick
+        if tk >? st {st=tk}
+        if e[0].at =? st and e[0].mod =? int32<overflow='wrap'>(m) {return CheckerModuleLookupWord(e[0].sym)}
+    }
     let s=module_lookup_now(m name)
     if not ide_on and (s not=? 0 or (not prelude_std_pending and not prelude_game_pending) or (game_lookup_ok and (m <? 0 or not modules[m].is_prelude) and not game_lookup_skip(name))) {
-        if ml_at.length <=? name {
-            let grown=name * 2 + 64
-            ml_at.resize(grown)
-            ml_mod.resize(grown)
-            ml_sym.resize(grown)
-        }
-        ml_at[name]=ml_stamp(name)
-        ml_mod[name]=m
-        ml_sym[name]=s
+        if ml_slots_n <=? name {ml_slots_grow(name)}
+        let e=ml_slots_p + name
+        let st=int32<overflow='wrap'>(ml_struct)
+        let tk=e[0].tick
+        if tk >? st {st=tk}
+        e[0].at=st
+        e[0].mod=int32<overflow='wrap'>(m)
+        e[0].sym=int32<overflow='wrap'>(s)
     }
     s
 }

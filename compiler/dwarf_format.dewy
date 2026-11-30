@@ -174,9 +174,14 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let rp=st.rp
     let rend=st.rend
     let wp=st.wp
-    if wp >? st.wlim {return}
+    let wlim=st.wlim
+    if wp >? wlim {return}
+    let rows=st.rows
     let positions=st.positions
+    let sources_count=DUWord(st.sources_count)
+    let file_index=st.file_index
     let ir_lines_p=st.ir_lines_p
+    let ir_lines_n=DUWord(st.ir_lines_n)
     let addr=st.addr
     let line=st.line
     let file=st.file
@@ -193,17 +198,17 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         if pos_id not=? 0 {
             let pval:DWord=DWord(positions[pos_id]) >> 40
             if pval not=? last_raw_f {
-                f=if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
+                f=if DUWord(pval) <? sources_count {DWord(file_index[pval])} else {0}
                 if f =? 0 {
                     rp += 2
                     continue
                 }
             }
-            l=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(ir_lines_p[pos_id])} else {0}
+            l=if DUWord(pos_id) <? ir_lines_n {DWord(ir_lines_p[pos_id])} else {0}
             last_pos_id=pos_id
             last_raw_f=pval
             if f =? file {
-                if l =? line and rp >? st.rows {
+                if l =? line and rp >? rows {
                     rp += 2
                     continue
                 }
@@ -218,7 +223,7 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                     line=l
                     addr=rk
                     rp += 2
-                    if wp >? st.wlim {break}
+                    if wp >? wlim {break}
                     continue
                 }
             }
@@ -248,7 +253,7 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         }
         wp[0]=1; wp += 1
         rp += 2
-        if wp >? st.wlim {break}
+        if wp >? wlim {break}
     }
     st.rp=rp
     st.wp=wp

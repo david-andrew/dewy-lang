@@ -449,18 +449,27 @@ source_receiver=(n0:SelectWord):>int64=>$unsafe {
 # select can take, chosen by the winner the call records (`__select_winner`), each on the
 # outcomes of that wait: a source pattern stays in its wait's match as its plain type, a plain
 # one in every match whose outcomes it meets. -1 when m has no source pattern (O(patterns)).
+let sc_select_id:SelectWord=0
 source_match=(m:SelectWord expected:SelectWord):>int64=>$unsafe {
     let original=SelectWord(nodes.ptr[m].a)
     loop nodes.ptr[original].kind =? 'conv' or nodes.ptr[original].kind =? 'propagate' {original=SelectWord(nodes.ptr[original].a)}
     if nodes.ptr[original].kind =? 'call' {
         let callee=SelectWord(nodes.ptr[original].a)
-        if nodes.ptr[callee].kind =? 'ident' and nodes.ptr[callee].name =? int32(intern("select")) {select_source_calls[m]=original}
+        if nodes.ptr[callee].kind =? 'ident' {
+            if sc_select_id =? 0 {sc_select_id=intern("select")}
+            if nodes.ptr[callee].name =? int32(sc_select_id) {select_source_calls[m]=original}
+        }
     }
     let first:SelectWord=0
-    loop arm in kids(m) {
-        loop p in kids(arm) {
-            if first =? 0 and source_qualifier(p) not=? 0 {first=p}
+    let narms=nkids(m)
+    loop ai in [SelectWord(0)..narms) {
+        let arm=kid(m ai)
+        let np=nkids(arm)
+        loop pi in [SelectWord(0)..np) {
+            let p=kid(arm pi)
+            if source_qualifier(p) not=? 0 {first=p; break}
         }
+        if first not=? 0 {break}
     }
     if first =? 0 {return -1}
     let sc=SelectWord(nodes.ptr[m].a)
@@ -474,8 +483,11 @@ source_match=(m:SelectWord expected:SelectWord):>int64=>$unsafe {
         let receiver=source_receiver(SelectWord(nodes.ptr[head].a))
         let inner=inbox_sources(SelectWord(nodes.ptr[head].a) name_of(SelectWord(nodes.ptr[head].name)))
         if inner.length >? 0 {return inbox_source_match(m sc inner expected)}
-        loop arm in kids(m) {
-            loop p in kids(arm) {
+        loop ai in [SelectWord(0)..narms) {
+            let arm=kid(m ai)
+            let np=nkids(arm)
+            loop pi in [SelectWord(0)..np) {
+                let p=kid(arm pi)
                 let q=source_qualifier(p)
                 if q not=? 0 and q not=? receiver {fatal(nodes.ptr[p].pos "this pattern names {name_of(q)}, but the match is on another wait: only what that wait gives can match here (write the plain type, or match on {name_of(q)}'s own wait)")}
             }

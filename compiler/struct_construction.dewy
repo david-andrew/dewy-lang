@@ -34,6 +34,10 @@ from p"unit_rare.dewy" import (time_core_type)
 from p"checker_state.dewy" import (FnCtx)
 
 StructConstructionWord:type=int64<overflow='wrap'>
+let sc_mapped_pool:array<int64>=[]
+let sc_pnames_pool:array<int64>=[]
+let sc_hasdef_pool:array<bool>=[]
+let sc_fin_pool:array<int64>=[]
 
 # `Duration(text)`, also as `T(text)` and through the prelude's alias: the time library's text
 # reader, `Duration | ValidationError`. -1 when this is not that call. O(1).
@@ -163,26 +167,47 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
         }
     }
     let mapped:array<int64>=[]
+    let mapped_pooled=false
     let all_given=false
     if positional and nargs =? nf {
         mapped=args
         all_given=true
     } else if positional {
-        mapped=fill(0 nf)
-        let mp=mapped.ptr
-        let ap=args.ptr
-        loop i in [StructConstructionWord(0)..nargs) {mp[i]=ap[i]}
+        mapped=sc_mapped_pool
+        sc_mapped_pool=[]
+        mapped.clear()
+        if nf >? 0 {
+            if cap(mapped) <? nf {mapped.reserve(nf)}
+            mapped.resize(nf)
+            let mp=mapped.ptr
+            let ap=args.ptr
+            loop i in [StructConstructionWord(0)..nargs) {mp[i]=ap[i]}
+            loop i in [nargs..nf) {mp[i]=0}
+        }
+        mapped_pooled=true
     } else {
-        let pnames:array<int64>=[]
-        let hasdef:array<bool>=[]
-        pnames.reserve(nf)
-        hasdef.reserve(nf)
+        mapped=sc_mapped_pool
+        sc_mapped_pool=[]
+        mapped.clear()
+        mapped_pooled=true
+        let pnames=sc_pnames_pool
+        sc_pnames_pool=[]
+        pnames.clear()
+        let hasdef=sc_hasdef_pool
+        sc_hasdef_pool=[]
+        hasdef.clear()
+        if cap(pnames) <? nf {pnames.reserve(nf)}
+        if cap(hasdef) <? nf {hasdef.reserve(nf)}
         let fbase=StructConstructionWord(structs.ptr[si].fields)
         loop i in [0..nf) {
             pnames.push(StructConstructionWord(fields.ptr[fbase + i].name))
             hasdef.push(true)
         }
         let err=map_args(pnames hasdef args @mapped)
+        pnames.clear()
+        if cap(sc_pnames_pool) <? cap(pnames) {sc_pnames_pool=pnames}
+        hasdef.clear()
+        if cap(sc_hasdef_pool) <? cap(hasdef) {sc_hasdef_pool=hasdef}
         if (err as array<uint8>).length >? 0 {fatal(nodes.ptr[n].pos "in {name_of(StructConstructionWord(nodes.ptr[decl].name))}(...): {err}")}
     }
     let decl_dewy=files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
@@ -242,8 +267,10 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
             }
         }
     }
-    let fin:array<int64>=[]
-    if nf >? 0 {fin.reserve(nf)}
+    let fin=sc_fin_pool
+    sc_fin_pool=[]
+    fin.clear()
+    if nf >? 0 and cap(fin) <? nf {fin.reserve(nf)}
     loop i in [0..nf) {
         let fi=StructConstructionWord(structs.ptr[si].fields) + i
         let a=mapped.ptr[i]
@@ -315,6 +342,12 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
     nodes[n].aux = 2
     if not dependent {save_call_order(n args fin)}
     set_list(n fin)
+    fin.clear()
+    if cap(sc_fin_pool) <? cap(fin) {sc_fin_pool=fin}
+    if mapped_pooled {
+        mapped.clear()
+        if cap(sc_mapped_pool) <? cap(mapped) {sc_mapped_pool=mapped}
+    }
     nodes[n].type = int32<overflow='wrap'>(t)
     nodes[n].a = 0
     if dependent {

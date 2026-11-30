@@ -29,6 +29,7 @@ from p"x64_emit.dewy" import (ra_stat)
 from p"node_store.dewy" import (node_aux2 node_mod)
 
 DirectWord:type=int64<overflow='wrap'>
+let dc_prefix_pool:array<int64>=[]
 
 dc_report=(pos:int64 msg:string):>void=>{
     rd_dc_report(@dc_parser pos msg)
@@ -147,13 +148,21 @@ dc_force_body=(d:int64):>void=>$unsafe {
     dir_apply_rows(node_start)
     let bnk=nkids(b)
     if bnk >? 0 {
-        let prefix=kids(b)
+        let prefix=dc_prefix_pool
+        dc_prefix_pool=[]
+        prefix.clear()
         let bdnk=nkids(body)
+        prefix.reserve(bnk + bdnk)
+        let bl0=DirectWord(nodes.ptr[b].list)
+        let lp=lists.ptr
+        loop j in [DirectWord(0)..bnk) {prefix.push(DirectWord(lp[bl0 + j]))}
         if bdnk >? 0 {
-            prefix.reserve(bnk + bdnk)
-            loop j in [0..bdnk) {prefix.push(kid(body j))}
+            let bdl0=DirectWord(nodes.ptr[body].list)
+            loop j in [DirectWord(0)..bdnk) {prefix.push(DirectWord(lp[bdl0 + j]))}
         }
         set_list(body prefix)
+        prefix.clear()
+        if dc_prefix_pool.length =? 0 {dc_prefix_pool=prefix}
     }
     nodes[b]=nodes.ptr[body]
     dc_parser.tokens=saved_tokens

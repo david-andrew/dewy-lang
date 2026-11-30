@@ -196,7 +196,8 @@ xz_init_kflags=():>void=>$unsafe {
     xz_kflags_p=p
 }
 
-xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
+# Mode bits: bit 1 = fixed-index proofs (fi_*), bit 2 = zonk type variables.
+xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
     if root =? 0 {return}
     if xz_kflags_arr.length =? 0 {xz_init_kflags()}
     if xz_stack.length <? 256 {xz_stack.resize(256)}
@@ -206,14 +207,14 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
     let collect=xz_collect[0]
     let nodes_p=xz_nodes[0].ptr
     let lists_p=xz_lists[0].ptr
-    let types_p=xz_types[0].ptr
+    let types_p:ptr<TypeInfo>=if (Mode & 2) not=? 0 {xz_types[0].ptr} else {uint64(0) as ptr<TypeInfo>}
     let locals_p=xz_locals[0].ptr
     let idx_delta:XZWord=0
     let ug_delta:XZWord=0
     let sp:XZWord=0
     let n=root
     loop true {
-        if Proofs =? 1 and n >=? FI_OPEN {
+        if (Mode & 1) not=? 0 and n >=? FI_OPEN {
             fi_event(n)
             if sp =? 0 {break}
             sp=sp - 1
@@ -228,15 +229,17 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             continue
         }
         let node=nodes_p + n
-        let t=XZWord(node[0].type)
-        if t not=? 0 and XZWord(types_p[t].flags) & 1 not=? 0 {
-            let zonked=tu_zonk(t)
-            nodes_p=xz_nodes[0].ptr
-            lists_p=xz_lists[0].ptr
-            types_p=xz_types[0].ptr
-            locals_p=xz_locals[0].ptr
-            node=nodes_p + n
-            node[0].type=int32<overflow='wrap'>(zonked)
+        if (Mode & 2) not=? 0 {
+            let t=XZWord(node[0].type)
+            if t not=? 0 and XZWord(types_p[t].flags) & 1 not=? 0 {
+                let zonked=tu_zonk(t)
+                nodes_p=xz_nodes[0].ptr
+                lists_p=xz_lists[0].ptr
+                types_p=xz_types[0].ptr
+                locals_p=xz_locals[0].ptr
+                node=nodes_p + n
+                node[0].type=int32<overflow='wrap'>(zonked)
+            }
         }
         let kf=kf_p[int64((node as ptr<uint32>)[0])]
         if kf =? uint8(1) {
@@ -268,7 +271,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             }
             if collect and (kf & uint8(2) not=? uint8(0)) {xz_sites[0].push(int64(n))}
         }
-        if Proofs =? 1 {
+        if (Mode & 1) not=? 0 {
             if k =? 'fn_' {fi_template()}
             if k =? 'index' {fi_index(n)}
             if k =? 'vardecl' {fi_declaration(n)}
@@ -280,7 +283,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                     cap=xz_stack.length
                     nodes_p=xz_nodes[0].ptr
                     lists_p=xz_lists[0].ptr
-                    types_p=xz_types[0].ptr
+                    if (Mode & 2) not=? 0 {types_p=xz_types[0].ptr}
                     locals_p=xz_locals[0].ptr
                     if sp =? 0 {break}
                     sp=sp - 1
@@ -312,7 +315,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
         let ext=node[0].op_ext
         let has_ext=(ext >> 8) not=? 0
         let n2:XZWord=if has_ext {XZWord(node_nlist2(ext))} else {0}
-        let slots:XZWord=if Proofs =? 1 {6} else {3}
+        let slots:XZWord=if (Mode & 1) not=? 0 {6} else {3}
         if sp + n1 + n2 + slots >? cap {
             cap=(sp + n1 + n2 + slots) * 2
             xz_stack.resize(cap)
@@ -339,12 +342,18 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                     let cn=nodes_p + x
                     let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
                     if (ckf & uint8(17)) not=? uint8(0) {
-                        let ct=XZWord(cn[0].type)
-                        if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
-                            if ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0) {
-                                i=i - 1
-                                continue
+                        let skip_x=false
+                        if (Mode & 2) not=? 0 {
+                            let ct=XZWord(cn[0].type)
+                            if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                                skip_x=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
                             }
+                        } else {
+                            skip_x=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                        }
+                        if skip_x {
+                            i=i - 1
+                            continue
                         }
                     }
                     st[sp]=int64(x)
@@ -367,8 +376,12 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                 let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
                 let skip_c=false
                 if (ckf & uint8(17)) not=? uint8(0) {
-                    let ct=XZWord(cn[0].type)
-                    if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                    if (Mode & 2) not=? 0 {
+                        let ct=XZWord(cn[0].type)
+                        if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                            skip_c=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                        }
+                    } else {
                         skip_c=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
                     }
                 }
@@ -378,7 +391,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
                 }
             }
         }
-        if Proofs =? 1 and k =? 'for_' and node[0].b not=? 0 {
+        if (Mode & 1) not=? 0 and k =? 'for_' and node[0].b not=? 0 {
             st[sp]=FI_CLOSE
             st[sp+1]=int64(node[0].b)
             st[sp+2]=int64(FI_RANGE + n)
@@ -390,8 +403,12 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
             let skip_b=false
             if (ckf & uint8(17)) not=? uint8(0) {
-                let ct=XZWord(cn[0].type)
-                if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                if (Mode & 2) not=? 0 {
+                    let ct=XZWord(cn[0].type)
+                    if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                        skip_b=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                    }
+                } else {
                     skip_b=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
                 }
             }
@@ -406,8 +423,12 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
             let ckf=kf_p[int64((cn as ptr<uint32>)[0])]
             let skip_a=false
             if (ckf & uint8(17)) not=? uint8(0) {
-                let ct=XZWord(cn[0].type)
-                if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                if (Mode & 2) not=? 0 {
+                    let ct=XZWord(cn[0].type)
+                    if ct =? 0 or (XZWord(types_p[ct].flags) & 1) =? 0 {
+                        skip_a=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
+                    }
+                } else {
                     skip_a=ckf =? uint8(1) or (cn[0].aux =? 1 and (XZWord(locals_p[XZWord(cn[0].sym)].flags) & 8) =? 0)
                 }
             }
@@ -423,7 +444,7 @@ xz_walk=<Proofs>(root:XZWord):>void=>$unsafe {
     if idx_delta not=? 0 {xz_indexes[0]=xz_indexes[0] + idx_delta}
     if ug_delta not=? 0 {xz_user_globals[0]=xz_user_globals[0] + ug_delta}
 }
-xz_tree=(root:XZWord):>void=>{xz_walk<0>(root)}
+xz_tree=(root:XZWord):>void=>{xz_walk<2>(root)}
 # Frozen FK_NORMAL ordinal 0 and LF_ASSIGNED 16.
 xz_finalize=(f:XZWord vars0:XZWord binds0:XZWord exposed0:XZWord da_mark:XZWord):>void=>$unsafe {
     let body=XZWord(xz_fns[0].ptr[f].body)
@@ -451,12 +472,13 @@ xz_finalize=(f:XZWord vars0:XZWord binds0:XZWord exposed0:XZWord da_mark:XZWord)
     }
     # A normal body checked without making or binding a type variable, nor taking a
     # result still being worked out, has no type a zonk would change.
-    let quiet=normal and not xz_collect[0] and xz_var_counter[0] =? vars0 and xz_type_binds[0] =? binds0 and xz_type_exposures[0] =? exposed0
+    let no_tvars=xz_var_counter[0] =? vars0 and xz_type_binds[0] =? binds0 and xz_type_exposures[0] =? exposed0
+    let quiet=normal and not xz_collect[0] and no_tvars
     let no_idx=false
     let no_ug=false
     if normal and fi_begin(f) {
         fi_event(FI_OPEN)
-        xz_walk<1>(body)
+        if no_tvars {xz_walk<1>(body)} else {xz_walk<3>(body)}
         fi_finish()
         no_idx=xz_indexes[0] =? index_mark
         no_ug=xz_user_globals[0] =? global_mark
@@ -464,7 +486,7 @@ xz_finalize=(f:XZWord vars0:XZWord binds0:XZWord exposed0:XZWord da_mark:XZWord)
         no_idx=live_body_indexes =? 0
         no_ug=live_body_user_globals =? 0 and (live_body_global_mod <? 0 or zonk_prelude(live_body_global_mod))
     } else {
-        xz_tree(body)
+        if normal and no_tvars {xz_walk<0>(body)} else {xz_walk<2>(body)}
         no_idx=normal and xz_indexes[0] =? index_mark
         no_ug=normal and xz_user_globals[0] =? global_mark
     }

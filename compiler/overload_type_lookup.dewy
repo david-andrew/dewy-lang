@@ -16,6 +16,8 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"expr.jo" import (ByTypesChoice ByTypesKey by_types_binds by_types_decl by_types_seen surface_hidden)
 
 OverloadTypeLookupWord:type=int64<overflow='wrap'>
+let otl_decls_pool:array<int64>=[]
+let otl_binds_pool:array<int64>=[]
 
 resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only:bool=false):>int64=>$unsafe {
     let by_types_binds_slot=@by_types_binds
@@ -41,14 +43,18 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
     }
     let gen=ml_stamp(name)
     let hidden_mark=surface_hidden.length
-    let decls:array<int64>=[]
+    let decls=otl_decls_pool
+    otl_decls_pool=[]
+    if decls.length >? 0 {decls.clear()}
     collect_fns(name @decls)
     collect_in(-1 name 0 @decls)
     if ts.length >? 0 {
         let tm=module_of_type(ts[ts.length - 1])
         if tm >=? 0 {collect_module(tm name @decls)}
     }
-    if not choose_from_types(name decls ts pos required) {return 0}
+    let ok=choose_from_types(name decls ts pos required)
+    if cap(otl_decls_pool) =? 0 {otl_decls_pool=decls}
+    if not ok {return 0}
     let decl=by_types_decl_slot
     let binds=by_types_binds_slot
     if settled and ml_stamp(name) =? gen {by_types_seen[key] = ByTypesChoice(gen decl binds surface_hidden[hidden_mark..])}
@@ -64,31 +70,56 @@ choose_from_types=(name:int64 decls:array<int64> ts:array<int64> pos:int64 requi
     let bestcost:OverloadTypeLookupWord=1 << 30
     let bestb:array<int64>=[]
     let bestgen=false
+    let bpool=otl_binds_pool
+    otl_binds_pool=[]
+    let tlen=ts.length
+    let tp=ts.ptr
     loop k in 0.. and d in decls {
-        if nkids(d) not=? ts.length {continue}
+        if nkids(d) not=? tlen {continue}
         let di=fn_sig_ensure(d)
         let sntp=OverloadTypeLookupWord(decl_infos.ptr[di].sig.ntp)
         let smm=OverloadTypeLookupWord(decl_infos.ptr[di].sig.mutmask)
-        let binds:array<int64>=if sntp >? 0 {fill(0 sntp)} else {[]}
+        let binds:array<int64>=[]
+        if sntp >? 0 {
+            if bpool.length <? sntp {bpool.resize(sntp)}
+            else {__set_len(bpool sntp)}
+            mem_set(bpool.ptr as ptr<uint8> 0 sntp * 8)
+            binds=bpool
+            bpool=[]
+        }
         let cost:OverloadTypeLookupWord=0
         let ok=true
-        loop i in 0.. and t in ts {
-            let r=match_type(decl_infos.ptr[di].sig.params.ptr[i] t @binds 0)
+        let pp=decl_infos.ptr[di].sig.params.ptr
+        loop i in [0..tlen) {
+            let r=match_type(pp[i] tp[i] @binds 0)
             if r <? 0 or (smm & (1 << i) not=? 0 and r =? 1) {
                 ok=false
                 break
             }
             cost += r
         }
-        if not ok {continue}
+        if not ok {
+            if sntp >? 0 {bpool=binds}
+            continue
+        }
         # (a tie: the one without type parameters, as __fmt(m: f64[,]) over __fmt[T](m: T[,]))
         if cost <? bestcost or (cost =? bestcost and sntp =? 0 and bestgen) {
             best=k
             bestcost=cost
-            bestb=binds
+            if sntp >? 0 {
+                let prev=bestb
+                bestb=binds
+                if prev.length >? 0 {bpool=prev}
+            } else {
+                if bestb.length >? 0 and cap(bpool) =? 0 {bpool=bestb}
+                bestb=[]
+            }
             bestgen=sntp >? 0
+        } else if sntp >? 0 {
+            bpool=binds
         }
     }
+    if cap(otl_binds_pool) =? 0 and cap(bpool) >? 0 {otl_binds_pool=bpool}
     if best <? 0 {
         if not required {return false}
         let last="()"

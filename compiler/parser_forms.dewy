@@ -5,7 +5,8 @@ from p"checker_tokens.dewy" import (Tok)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"lex.jo" import (keywords)
 from p"lexer_errors.dewy" import (mixed_indent_note tok_name)
-from p"node_store.dewy" import (NK node_with_fval node_with_op)
+from p"ast_access.dewy" import (ast_nodes_p)
+from p"node_store.dewy" import (NK Node node_with_fval node_with_op)
 from p"parse.jo" import (id_end id_void p_header p_id_async p_id_await p_id_underscore p_index p_list_buf p_matrix p_no_tuple p_ntoks p_src p_toks p_top_decl ti)
 from p"parser_ops.dewy" import (is_keyword_tok)
 from p"parser_shared.dewy" import (expect expect_ident expect_name habit)
@@ -409,6 +410,30 @@ parse_postfix_index_tail=(ix:FormWord b:FormWord):>void=>$unsafe {
     }
 }
 
+pf_mk_a=(kind:NK pos:int64 a:FormWord name:int64):>FormWord=>$unsafe {
+    let np=ast_nodes_p
+    if np not=? (uint64(0) as ptr<array<Node>>) {
+        let sh=(np as ptr<ptr<int64>>)[0]
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+            let idx=FormWord(sh[1])
+            if idx <? FormWord(sh[2]) {
+                sh[1]=int64(idx + 1)
+                let dst=((sh + 3) as ptr<Node>) + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind=kind
+                dst[0].pos=pos
+                dst[0].a=int32<overflow='wrap'>(a)
+                if name not=? 0 {dst[0].name=int32<overflow='wrap'>(name)}
+                return idx
+            }
+        }
+    }
+    let n=mk(kind pos)
+    nodes.ptr[n].a=int32<overflow='wrap'>(a)
+    if name not=? 0 {nodes.ptr[n].name=int32<overflow='wrap'>(name)}
+    n
+}
+
 parse_postfix=(e0:FormWord):>int64=>$unsafe {
     let e=e0
     let tp=p_toks
@@ -420,10 +445,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             if tp[t1].kind =? 'ident' {
                 let pos=tp[t].pos
                 ti=t + 2
-                let f=mk('field' pos)
-                nodes.ptr[f].a=int32<overflow='wrap'>(e)
-                nodes.ptr[f].name=int32<overflow='wrap'>(tp[t1].ival)
-                e=f
+                e=pf_mk_a('field' pos e tp[t1].ival)
             } else {
                 e=parse_postfix_dot_slow(e t)
             }
@@ -437,8 +459,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
             }
             let pos=tp[t].pos
             ti=t + 1
-            let c=mk('call' pos)
-            nodes.ptr[c].a=int32<overflow='wrap'>(e)
+            let c=pf_mk_a('call' pos e 0)
             parse_args(c)
             e=c
         }
@@ -451,8 +472,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                 continue
             }
             ti=t + 1
-            let ix=mk('index' pos)
-            nodes.ptr[ix].a=int32<overflow='wrap'>(e)
+            let ix=pf_mk_a('index' pos e 0)
             let saved_m=p_matrix
             p_matrix=0
             p_index.push(e)
@@ -475,9 +495,7 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
         else if k =? 'bang' {
             let pos=tp[t].pos
             ti=t + 1
-            let u=mk('unwrap' pos)
-            nodes.ptr[u].a=int32<overflow='wrap'>(e)
-            e=u
+            e=pf_mk_a('unwrap' pos e 0)
         }
         else {return e}
     }

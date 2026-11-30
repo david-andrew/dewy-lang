@@ -258,16 +258,29 @@ concurrency_task_globals_node=(n:TaskWord @seen:dict<int64 bool>):>void=>$unsafe
     if k =? 'call' and nodes.ptr[n].aux =? 0 {concurrency_task_globals(TaskWord(nodes.ptr[n].sym) @seen);}
     # (a closure or function value made here may run here, through a library's callback call)
     if (k =? 'lambda' or k =? 'fnref' or k =? 'partial' and nodes.ptr[n].aux not=? 1) and nodes.ptr[n].sym >? 0 {concurrency_task_globals(TaskWord(nodes.ptr[n].sym) @seen);}
-    loop f in value_helper_calls(n) {concurrency_task_globals(f @seen);}
+    if (k =? 'intrinsic' and nodes.ptr[n].aux =? int32(24)) or (k =? 'binary' and nodes.ptr[n].aux =? int32(1)) {
+        loop f in value_helper_calls(n) {concurrency_task_globals(f @seen);}
+    }
     let mask=isolation_children(k)
     if mask <? 0 {return}
-    if mask & 1 not=? 0 {concurrency_task_globals_node(TaskWord(nodes.ptr[n].a) @seen);}
-    if mask & 2 not=? 0 {concurrency_task_globals_node(TaskWord(nodes.ptr[n].b) @seen);}
-    if mask & 4 not=? 0 {concurrency_task_globals_node(TaskWord(nodes.ptr[n].c) @seen);}
-    if mask & 16 not=? 0 {
-        loop i in [0..nkids(n)) {concurrency_task_globals_node(kid(n i) @seen);}
+    if mask & 1 not=? 0 {
+        let ca=TaskWord(nodes.ptr[n].a)
+        if ca not=? 0 {concurrency_task_globals_node(ca @seen);}
     }
-    if mask & 32 not=? 0 {
-        loop i in [0..nkids2(n)) {concurrency_task_globals_node(kid2(n i) @seen);}
+    if mask & 2 not=? 0 {
+        let cb=TaskWord(nodes.ptr[n].b)
+        if cb not=? 0 {concurrency_task_globals_node(cb @seen);}
+    }
+    if mask & 4 not=? 0 {
+        let cc=TaskWord(nodes.ptr[n].c)
+        if cc not=? 0 {concurrency_task_globals_node(cc @seen);}
+    }
+    if mask & 16 not=? 0 {
+        let nk=nkids(n)
+        loop i in [TaskWord(0)..nk) {concurrency_task_globals_node(kid(n i) @seen);}
+    }
+    if mask & 32 not=? 0 and (nodes.ptr[n].op_ext >> uint32(8)) not=? uint32(0) {
+        let nk2=nkids2(n)
+        loop i in [TaskWord(0)..nk2) {concurrency_task_globals_node(kid2(n i) @seen);}
     }
 }

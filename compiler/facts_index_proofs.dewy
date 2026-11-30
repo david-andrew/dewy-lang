@@ -211,19 +211,68 @@ index_safety=(arr:IndexWord idx0:IndexWord):>IndexWord=>$unsafe {
     }
     0
 }
-let oi_seen_gen:array<int32>=[]
+let oi_keys:array<int32>=[]
+let oi_gens:array<int32>=[]
+let oi_keys_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let oi_gens_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let oi_mask:IndexWord=0
+let oi_used:IndexWord=0
 let oi_gen:int32=0
-oi_next_gen=():>int32=>$unsafe {
-    let nn:IndexWord=nodes.length
-    if oi_seen_gen.length <? nn {
-        oi_seen_gen.resize(max(nn + 1024 IndexWord(oi_seen_gen.length) * 2))
+oi_grow=(gen:int32):>void=>$unsafe {
+    if oi_mask <? -999999 {oi_grow(gen); return}
+    let old_n:IndexWord=if oi_mask =? 0 {0} else {oi_mask + 1}
+    let new_n:IndexWord=if old_n =? 0 {256} else {old_n * 2}
+    let new_mask=new_n - 1
+    let nk=fill(int32(0) int64(new_n))
+    let ng=fill(int32(0) int64(new_n))
+    let nkp=nk.ptr
+    let ngp=ng.ptr
+    if old_n >? 0 {
+        let okp=oi_keys_p
+        let ogp=oi_gens_p
+        loop i in [IndexWord(0)..old_n) {
+            if ogp[i] =? gen {
+                let k=IndexWord(okp[i])
+                let h=(k xor (k >> 8)) & new_mask
+                loop ngp[h] =? gen {h=(h + 1) & new_mask}
+                ngp[h]=gen
+                nkp[h]=int32<overflow='wrap'>(k)
+            }
+        }
     }
+    oi_keys=nk
+    oi_gens=ng
+    oi_keys_p=nkp
+    oi_gens_p=ngp
+    oi_mask=new_mask
+}
+oi_next_gen=():>int32=>$unsafe {
+    if oi_mask =? 0 {oi_grow(int32(0))}
     oi_gen=int32<overflow='wrap'>(int64(oi_gen) + 1)
     if oi_gen =? int32(0) {
-        mem_set(oi_seen_gen.ptr as ptr<uint8> 0 oi_seen_gen.length * 4)
+        mem_set(oi_gens_p as ptr<uint8> 0 int64(oi_mask + 1) * 4)
         oi_gen=int32(1)
     }
+    oi_used=0
     oi_gen
+}
+oi_mark_seen=(n:IndexWord gen:int32):>bool=>$unsafe {
+    if (oi_used + 1) * 2 >? oi_mask + 1 {oi_grow(gen)}
+    let mask=oi_mask
+    let kp=oi_keys_p
+    let gp=oi_gens_p
+    let h=(n xor (n >> 8)) & mask
+    loop true {
+        if gp[h] not=? gen {
+            gp[h]=gen
+            kp[h]=int32<overflow='wrap'>(n)
+            oi_used += 1
+            return false
+        }
+        if IndexWord(kp[h]) =? n {return true}
+        h=(h + 1) & mask
+    }
+    false
 }
 # does the loop body index array local a with anything but the loop variables in `ok`
 # (this loop's, and those of nested loops that are in bounds for a too)?
@@ -262,8 +311,7 @@ other_index_of=(n:IndexWord a:IndexWord ok:array<int64> @seen:array<bool>):>bool
     false
 }
 other_index_of_gen=(n:IndexWord a:IndexWord ok:array<int64> gen:int32):>bool=>$unsafe {
-    if n <=? 0 or n >=? oi_seen_gen.length or oi_seen_gen.ptr[n] =? gen {return false}
-    oi_seen_gen.ptr[n]=gen
+    if n <=? 0 or n >=? nodes.length or oi_mark_seen(n gen) {return false}
     let k=nodes.ptr[n].kind
     let ca=IndexWord(nodes.ptr[n].a)
     let cb=IndexWord(nodes.ptr[n].b)

@@ -13,7 +13,7 @@ from p"lower.jo" import (race_done race_item)
 from p"types.jo" import (tkind)
 from p"lower_helpers.dewy" import (value_helper_calls)
 from p"concurrency_parsafe.dewy" import (parsafe_demand_task parsafe_is_param parsafe_vouched)
-from p"node_store.dewy" import (node_d)
+from p"node_store.dewy" import (NK node_d)
 # Direct recursive lowering; shared state has one owner in lower.jo.
 LRWord:type=int64<overflow='wrap'>
 race_check=(callee:LRWord args:array<int64> pos:LRWord):>void=>$unsafe {
@@ -158,55 +158,150 @@ race_target=(t:LRWord f:LRWord who:string captures:bool pos:LRWord):>void=>$unsa
         }
     }
 }
-race_scan=(n:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
-    if n =? 0 {return}
-    loop called in value_helper_calls(n) {race_named(called who);}
-    let k=nodes.ptr[n].kind
-    # (a closure or function value made here may run here, through a library's callback call,
-    # which the scan does not follow; its own captures are checked where the task takes them)
-    if k =? 'lambda' {
-        let inner:LRWord=LRWord(nodes.ptr[n].sym)
-        if inner >? 0 {race_scan(LRWord(fns.ptr[inner].body) inner who false);}
-        return
-    }
-    if (k =? 'fnref' or k =? 'partial' and nodes.ptr[n].aux not=? 1) and nodes.ptr[n].sym >? 0 {race_named(LRWord(nodes.ptr[n].sym) who);}
-    if k =? 'assign' {race_target(LRWord(nodes.ptr[n].a) f who captures nodes.ptr[n].pos);}
-    else if k =? 'intrinsic' and nkids(n) >? 0 {
-        let id:LRWord=LRWord(nodes.ptr[n].aux)
-        if id =? int64(IN.push) or id =? int64(IN.pop) or id =? int64(IN.insert) or id =? int64(IN.remove) or id =? int64(IN.clear) or id =? int64(IN.reserve) or id =? int64(IN.resize) or id =? int64(IN.truncate) or id =? int64(IN.extend) {
-            race_target(kid(n 0) f who captures nodes.ptr[n].pos);
+let lr_stack:array<int32>=[]
+let lr_stack_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let lr_stack_cap:LRWord=0
+let lr_sp:LRWord=0
+lr_stack_grow=(need:LRWord):>ptr<int32>=>$unsafe {
+    if need <? -999999 {return lr_stack_grow(0)}
+    let nc:LRWord=if need <? 256 {256} else {need * 2}
+    lr_stack.reserve(int64(nc))
+    __set_len(lr_stack int64(nc))
+    lr_stack_p=lr_stack.ptr
+    lr_stack_cap=nc
+    lr_stack_p
+}
+lr_is_leaf=(k:NK):>bool=>match k {
+    <'ident'|'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'dotname'|'break_'|'continue_'|'nil'|'hole'|'tname'> => true
+    _ => false
+}
+race_scan=(n0:LRWord f:LRWord who:string captures:bool):>void=>$unsafe {
+    if n0 =? 0 {return}
+    let np=nodes.ptr
+    if lr_is_leaf(np[n0].kind) {return}
+    let sp0=lr_sp
+    let sp=sp0
+    let st=lr_stack_p
+    let cap=lr_stack_cap
+    if cap <? sp + 64 {st=lr_stack_grow(sp + 64); cap=lr_stack_cap}
+    let n=n0
+    loop true {
+        let nd=np + n
+        let k=nd[0].kind
+        if (k =? 'intrinsic' and nd[0].aux =? int32(24)) or (k =? 'binary' and nd[0].aux =? int32(1)) {
+            lr_sp=sp
+            loop called in value_helper_calls(n) {race_named(called who);}
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
         }
-    }
-    else if k =? 'call' {
-        let mm=checked_call_mutmask(n)
-        loop i in [0..nkids(n)) {
-            if mm & (1 << i) not=? 0 {race_target(kid(n i) f who captures nodes.ptr[kid(n i)].pos);}
+        # (a closure or function value made here may run here, through a library's callback call,
+        # which the scan does not follow; its own captures are checked where the task takes them)
+        if k =? 'lambda' {
+            let inner:LRWord=LRWord(nd[0].sym)
+            if inner >? 0 {
+                lr_sp=sp
+                race_scan(LRWord(fns.ptr[inner].body) inner who false);
+                sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr
+            }
+            if sp <=? sp0 {break}
+            sp -= 1
+            n=LRWord(st[sp])
+            continue
         }
-        let aux:LRWord=LRWord(nodes.ptr[n].aux)
-        if aux =? 0 and nodes.ptr[n].sym >? 0 {
-            race_named(LRWord(nodes.ptr[n].sym) who);
-            if not in_lib(nodes.ptr[n].pos) {
-                loop a in kids(n) {
-                    if tkind(ntype(a)) =? 'fn_' {race_given(a who);}
-                }
+        if (k =? 'fnref' or (k =? 'partial' and nd[0].aux not=? 1)) and nd[0].sym >? 0 {
+            lr_sp=sp
+            race_named(LRWord(nd[0].sym) who);
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
+        }
+        if k =? 'assign' {
+            lr_sp=sp
+            race_target(LRWord(nd[0].a) f who captures nd[0].pos);
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
+        }
+        else if k =? 'intrinsic' and nd[0].nlist >? 0 {
+            let id:LRWord=LRWord(nd[0].aux)
+            if id =? int64(IN.push) or id =? int64(IN.pop) or id =? int64(IN.insert) or id =? int64(IN.remove) or id =? int64(IN.clear) or id =? int64(IN.reserve) or id =? int64(IN.resize) or id =? int64(IN.truncate) or id =? int64(IN.extend) {
+                lr_sp=sp
+                race_target(kid(n 0) f who captures nd[0].pos);
+                sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
             }
         }
-        # (calling a function value: which one, the compiler cannot tell unless a local of f holds a
-        # literal race_scan checks where it is written; the library's are its own,
-        # and a callback parameter's are its function's callers' to check, which a task's call demands)
-        else if aux =? 1 and not in_lib(nodes.ptr[n].pos) and not parsafe_vouched(LRWord(nodes.ptr[n].a)) and not race_direct_param(LRWord(nodes.ptr[n].a)) and local_literal_fn(LRWord(nodes.ptr[n].a) f) =? 0 and not (who.startswith("spawn") and parsafe_demand_task(LRWord(nodes.ptr[n].a) n)) {
-            fatal(nodes.ptr[n].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it cannot do through a call of a function value it cannot trace to its caller: call a function by name, or take the function as a parameter, so each call's argument is checked");
+        else if k =? 'call' {
+            lr_sp=sp
+            let mm=checked_call_mutmask(n)
+            if mm not=? 0 {
+                let nk_m=LRWord(nd[0].nlist)
+                loop i in [LRWord(0)..nk_m) {
+                    if mm & (LRWord(1) << i) not=? 0 {
+                        let ki=kid(n i)
+                        race_target(ki f who captures nodes.ptr[ki].pos);
+                    }
+                }
+            }
+            let aux:LRWord=LRWord(nodes.ptr[n].aux)
+            if aux =? 0 and nodes.ptr[n].sym >? 0 {
+                race_named(LRWord(nodes.ptr[n].sym) who);
+                if not in_lib(nodes.ptr[n].pos) {
+                    let nk_c=nkids(n)
+                    loop i in [LRWord(0)..nk_c) {
+                        let a=kid(n i)
+                        if tkind(ntype(a)) =? 'fn_' {race_given(a who);}
+                    }
+                }
+            }
+            # (calling a function value: which one, the compiler cannot tell unless a local of f holds a
+            # literal race_scan checks where it is written; the library's are its own,
+            # and a callback parameter's are its function's callers' to check, which a task's call demands)
+            else if aux =? 1 and not in_lib(nodes.ptr[n].pos) and not parsafe_vouched(LRWord(nodes.ptr[n].a)) and not race_direct_param(LRWord(nodes.ptr[n].a)) and local_literal_fn(LRWord(nodes.ptr[n].a) f) =? 0 and not (who.startswith("spawn") and parsafe_demand_task(LRWord(nodes.ptr[n].a) n)) {
+                fatal(nodes.ptr[n].pos "{who} runs this code on many threads at once, so the compiler checks it for data races, which it cannot do through a call of a function value it cannot trace to its caller: call a function by name, or take the function as a parameter, so each call's argument is checked");
+            }
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
         }
+        else if k =? 'for_' and has_flag(n NF_MUT) {
+            lr_sp=sp
+            race_target(LRWord(nd[0].a) f who captures nd[0].pos);
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
+        }
+        # (a part of "...{x}...": formatted by a __fmt function, which may be the program's)
+        else if k =? 'pair' and nd[0].sym >? 0 {
+            lr_sp=sp
+            race_named(LRWord(nd[0].sym) who);
+            sp=lr_sp; st=lr_stack_p; cap=lr_stack_cap; np=nodes.ptr; nd=np + n
+        }
+        let ca=LRWord(nd[0].a)
+        let cb=LRWord(nd[0].b)
+        let cc:LRWord=if k =? 'for_' {0} else {LRWord(nd[0].c)}
+        let oe=nd[0].op_ext
+        let has_ext=(oe >> uint32(8)) not=? uint32(0)
+        let cd:LRWord=if has_ext and k not=? 'for_' and k not=? 'partial' {LRWord(node_d(oe))} else {0}
+        let nk1=LRWord(nd[0].nlist)
+        let nk2:LRWord=if has_ext {nkids2(n)} else {0}
+        if sp + nk1 + nk2 + 4 >? cap {st=lr_stack_grow(sp + nk1 + nk2 + 4); cap=lr_stack_cap}
+        if nk2 >? 0 {
+            let i=nk2 - 1
+            loop i >=? 0 {
+                let x=kid2(n i)
+                if x not=? 0 and not lr_is_leaf(np[x].kind) {st[sp]=int32<overflow='wrap'>(x); sp += 1}
+                i -= 1
+            }
+        }
+        if nk1 >? 0 {
+            let i=nk1 - 1
+            loop i >=? 0 {
+                let x=kid(n i)
+                if x not=? 0 and not lr_is_leaf(np[x].kind) {st[sp]=int32<overflow='wrap'>(x); sp += 1}
+                i -= 1
+            }
+        }
+        if cd not=? 0 and not lr_is_leaf(np[cd].kind) {st[sp]=int32<overflow='wrap'>(cd); sp += 1}
+        if cc not=? 0 and not lr_is_leaf(np[cc].kind) {st[sp]=int32<overflow='wrap'>(cc); sp += 1}
+        if cb not=? 0 and not lr_is_leaf(np[cb].kind) {st[sp]=int32<overflow='wrap'>(cb); sp += 1}
+        if ca not=? 0 and not lr_is_leaf(np[ca].kind) {
+            n=ca
+            continue
+        }
+        if sp <=? sp0 {break}
+        sp -= 1
+        n=LRWord(st[sp])
     }
-    else if k =? 'for_' and has_flag(n NF_MUT) {race_target(LRWord(nodes.ptr[n].a) f who captures nodes.ptr[n].pos);}
-    # (a part of "...{x}...": formatted by a __fmt function, which may be the program's)
-    else if k =? 'pair' and nodes.ptr[n].sym >? 0 {race_named(LRWord(nodes.ptr[n].sym) who);}
-    race_scan(LRWord(nodes.ptr[n].a) f who captures);
-    race_scan(LRWord(nodes.ptr[n].b) f who captures);
-    if k not=? 'for_' {
-        race_scan(LRWord(nodes.ptr[n].c) f who captures);
-        if k not=? 'partial' {race_scan(LRWord(node_d(nodes.ptr[n].op_ext)) f who captures);}
-    }
-    loop i in [0..nkids(n)) {race_scan(kid(n i) f who captures);}
-    loop i in [0..nkids2(n)) {race_scan(kid2(n i) f who captures);}
+    lr_sp=sp0
 }

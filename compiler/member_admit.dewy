@@ -52,13 +52,17 @@ member_dependencies=(n:MemberWord name:MemberWord @memo:dict<int64 bool>):>bool=
     let known=memo.get(n)
     if known not=? none {return known}
     let found=nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].name =? int32(name)
-    loop child in [MemberWord(nodes.ptr[n].a) MemberWord(nodes.ptr[n].b) kid_c(n) kid_d(n)] {
-        let value=member_dependencies(child name @memo)
-        found=found or value
-    }
-    loop child in kids(n) {
-        let value=member_dependencies(child name @memo)
-        found=found or value
+    let a=MemberWord(nodes.ptr[n].a)
+    if a not=? 0 and member_dependencies(a name @memo) {found=true}
+    let b=MemberWord(nodes.ptr[n].b)
+    if b not=? 0 and member_dependencies(b name @memo) {found=true}
+    let c=kid_c(n)
+    if c not=? 0 and member_dependencies(c name @memo) {found=true}
+    let d=kid_d(n)
+    if d not=? 0 and member_dependencies(d name @memo) {found=true}
+    let nk=nkids(n)
+    loop i in [MemberWord(0)..nk) {
+        if member_dependencies(kid(n i) name @memo) {found=true}
     }
     memo[n]=found
     found
@@ -244,8 +248,9 @@ member_checked_fast=(n:MemberWord @t:MemberTemplate @seen:dict<int64 bool>):>boo
     if mask & 2 not=? 0 and not member_checked_fast(MemberWord(nodes[n].b) @t @seen) {return false}
     if mask & 4 not=? 0 and not member_checked_fast(MemberWord(nodes[n].c) @t @seen) {return false}
     if mask & 16 not=? 0 {
-        loop child in kids(n) {
-            if not member_checked_fast(child @t @seen) {return false}
+        let nk=nkids(n)
+        loop i in [MemberWord(0)..nk) {
+            if not member_checked_fast(kid(n i) @t @seen) {return false}
         }
     }
     true

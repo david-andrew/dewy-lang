@@ -49,10 +49,6 @@ let xl_bool_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xl_null_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xl_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xl_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
-let xl_exact_nk:array<uint8>=[]
-let xl_exact_nk_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
-let xl_tk_flags:array<uint8>=[]
-let xl_tk_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 # Frozen NK ordinals: binary=13 (1), unary=12 (2), conv=33 (3), intrinsic=36 (4).
 const XL_EXACT_NK:array<uint8 length=128>=[
     0 0 0 0 0 0 0 0 0 0 0 0 2 1 0 0 \
@@ -90,18 +86,6 @@ const XL_BIN_EXACT:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-xl_set_ek=(k:NK tag:uint8):>void=>$unsafe {
-    let d=[Node()]
-    d.ptr[0].kind=k
-    let ord=int64((d.ptr as ptr<uint32>)[0])
-    if ord >=? 0 and ord <? xl_exact_nk.length {xl_exact_nk.ptr[ord]=tag}
-}
-xl_set_tk=(k:TK tag:uint8):>void=>$unsafe {
-    let d=[TypeInfo()]
-    d.ptr[0].kind=k
-    let ord=int64((d.ptr as ptr<uint32>)[0])
-    if ord >=? 0 and ord <? xl_tk_flags.length {xl_tk_flags.ptr[ord]=tag}
-}
 checker_literals_bind=(input:ptr<CheckerLiteralInput>):>XLWord=>$unsafe {
     xl_nodes=input[0].nodes
     xl_lists=input[0].lists
@@ -117,19 +101,6 @@ checker_literals_bind=(input:ptr<CheckerLiteralInput>):>XLWord=>$unsafe {
     xl_null_type=input[0].null_type
     xl_int_type=input[0].int_type
     xl_math_int=input[0].math_int
-    if xl_exact_nk.length =? 0 {
-        xl_exact_nk.reserve(128);
-        loop xl_exact_nk.length <? 128 {xl_exact_nk.push(uint8(0))}
-        xl_set_ek('binary' uint8(1)); xl_set_ek('unary' uint8(2)); xl_set_ek('conv' uint8(3)); xl_set_ek('intrinsic' uint8(4))
-        xl_exact_nk_p=xl_exact_nk.ptr
-    }
-    if xl_tk_flags.length =? 0 {
-        xl_tk_flags.reserve(128);
-        loop xl_tk_flags.length <? 128 {xl_tk_flags.push(uint8(0))}
-        xl_set_tk('refined' uint8(1))
-        xl_set_tk('fn_' uint8(2)); xl_set_tk('cfn' uint8(2)); xl_set_tk('polyfn' uint8(2)); xl_set_tk('var' uint8(2))
-        xl_tk_flags_p=xl_tk_flags.ptr
-    }
     0
 }
 xl_representation=(t0:XLWord):>XLWord=>$unsafe {
@@ -154,6 +125,7 @@ xl_publish=(@node:Node t:XLWord):>void=>{
     node.flags |= 128
 }
 xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
+    if n <? -999999 {return xl_finish_slow(0 t0 expected)}
     let t=t0
     if xl_refine[0] {
         let ti=xl_types[0].ptr + t
@@ -172,6 +144,7 @@ xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     t
 }
 xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
+    if n <? -999999 {return xl_finish_exact(0 t0 expected)}
     let node=xl_nodes[0].ptr + n
     let ek=XL_EXACT_NK[int64((node as ptr<uint32>)[0]) & 127]
     if ek =? uint8(1) {
@@ -189,6 +162,23 @@ xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     } else {
         if node[0].aux =? 89 {return xl_finish_slow(n t0 expected)}
     }
+    node[0].type=int32<overflow='wrap'>(t0)
+    node[0].flags |= 128
+    xl_last[0]=n
+    t0
+}
+xl_finish_plain=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
+    if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
+    if xl_refine[0] or (expected not=? 0 and xl_effects[0]) {
+        let thdr=(xl_types as ptr<ptr<uint8>>)[0]
+        let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint32>)[0]) & 63
+        if XL_TK_FLAGS[tk] not=? uint8(0) {
+            return xl_finish_slow(n t0 expected)
+        }
+    }
+    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    if hdr[0] not=? 1 {return xl_finish_slow(n t0 expected)}
+    let node=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
     node[0].type=int32<overflow='wrap'>(t0)
     node[0].flags |= 128
     xl_last[0]=n
@@ -324,7 +314,7 @@ xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
             fmt_part(part xl_nodes[0].ptr[part].pos)
         }
     }
-    xl_finish(n xl_string_type[0] expected)
+    xl_finish_plain(n xl_string_type[0] expected)
 }
 # Called only for float/bool/none/null literals by the existing kind dispatcher.
 xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
@@ -339,7 +329,7 @@ xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
             xl_last[0]=n
             return bt
         }
-        return xl_finish(n xl_bool_type[0] expected)
+        return xl_finish_plain(n xl_bool_type[0] expected)
     }
     let ex=xl_expected(expected)
     let exk:TK='void_'
@@ -362,5 +352,5 @@ xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
     } else {
         if ex not=? 0 and (exk =? 'ptr' or exk =? 'cfn') {t=ex} else {t=xl_null_type[0]}
     }
-    xl_finish(n t expected)
+    xl_finish_plain(n t expected)
 }

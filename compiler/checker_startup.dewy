@@ -19,7 +19,7 @@ from p"prelude.jo" import (GAME_FILE_SPEC GAME_PREFIX_SPEC STD_FILE_SPEC STD_PRE
 from p"prelude_ops.dewy" import (defer_prelude prelude_known_names prelude_lazy_setup)
 from p"util.jo" import (files intern name_of)
 
-from p"checker_state.dewy" import Global
+from p"checker_state.dewy" import (Global cd_fast_mask_p)
 from p"check.jo" import (demanded globals icon_node program_name release_build target_arm64 universe watch_build)
 from p"checks_thin.dewy" import ml_bump
 from p"error_ops.dewy" import exception_builtins
@@ -112,15 +112,17 @@ runtime_ffi_demand=():>bool=>$unsafe {
     }
     false
 }
-register_universe_type=(name:string ty:int64):>void=>{
+register_universe_type=(name:string ty:int64):>void=>$unsafe {
     let nm = intern(name)
     universe[nm] = new_sym(nm 'type_' ty 0)
+    cd_fast_mask_p=uint64(0) as ptr<uint8>
 }
 
-register_universe_constant=(name:string value:int64 ty:int64):>void=>{
+register_universe_constant=(name:string value:int64 ty:int64):>void=>$unsafe {
     let nm = intern(name)
     globals.push(Global(name=int32<overflow='wrap'>(nm) is_const=true init=int32<overflow='wrap'>(value) state=2 type=int32<overflow='wrap'>(ty)))
     universe[nm] = new_sym(nm 'const_' (StartupWord(globals.length) - 1) 0)
+    cd_fast_mask_p=uint64(0) as ptr<uint8>
 }
 
 add_universe=():>void=>{
@@ -175,6 +177,7 @@ add_universe=():>void=>{
     nodes[order].name = int32<overflow='wrap'>(intern("MemoryOrder"))
     nodes[order].aux = -7
     universe[intern("MemoryOrder")] = new_sym(intern("MemoryOrder") 'alias_' order order)
+    $unsafe {cd_fast_mask_p=uint64(0) as ptr<uint8>}
     let tv = mk('str_lit' 0)
     nodes[tv].op_ext=node_with_sval(nodes[tv].op_ext (int32<overflow='wrap'>(intern(target_const()))))
     let av = mk('str_lit' 0)

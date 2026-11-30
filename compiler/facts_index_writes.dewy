@@ -269,12 +269,12 @@ fact_add_value=(@s:FactState v:IndexWord b:FactBound):>void=>$unsafe {
 # on the first insertion reaching FACT_PROJECTION_SCAN, then maintain them.
 # O(P) queries while P < 32; expected O(1) indexed queries above that, with
 # O(P) promotion once per growing state. No new facts or budget are introduced.
-fact_add_projection=(@s:FactState p:FactProjection):>void=>{
+fact_add_projection=(@s:FactState p:FactProjection):>void=>$unsafe {
     fact_mark_named(IndexWord(p.value))
     fact_mark_named(IndexWord(p.base))
     if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
     let existing=fact_projection_find(s p.base p.selector p.element)
-    if existing >=? 0 and s.projections[existing].value =? p.value {return}
+    if existing >=? 0 and s.projections.ptr[existing].value =? p.value {return}
     s.proj_base_mask=IndexWord(s.proj_base_mask) | (IndexWord(1) << (IndexWord(p.base) & 63))
     if not fact_projections_indexed(s) {
         if s.projections.length + 1 <? FACT_PROJECTION_SCAN {
@@ -311,18 +311,34 @@ fact_difference_touch=(@s:FactState v:IndexWord):>int64=>$unsafe {
     if r <? 0 {
         r=idx[0].difference_record.length // FACT_RECORD
         fact_index_put(@idx[0].difference_value v r)
-        # (pushed one by one: `+=` would copy the whole record list)
-        idx[0].difference_record.push(0)
-        idx[0].difference_record.push(-1)
-        idx[0].difference_record.push(-1)
-        idx[0].difference_record.push(-1)
-        idx[0].difference_record.push(-1)
+        let rlen:IndexWord=idx[0].difference_record.length
+        if cap(idx[0].difference_record) <? rlen + 5 {idx[0].difference_record.reserve(max(rlen + 5 cap(idx[0].difference_record) * 2))}
+        let rp=idx[0].difference_record.ptr
+        if rp not=? (uint64(0) as ptr<int64>) {
+            let rh=rp - 3
+            if rh[0] =? 1 and rlen + 5 <=? rh[2] {
+                rh[1]=rlen + 5
+                rp[rlen]=0; rp[rlen + 1]=-1; rp[rlen + 2]=-1; rp[rlen + 3]=-1; rp[rlen + 4]=-1
+            } else {
+                idx[0].difference_record.push(0)
+                idx[0].difference_record.push(-1)
+                idx[0].difference_record.push(-1)
+                idx[0].difference_record.push(-1)
+                idx[0].difference_record.push(-1)
+            }
+        } else {
+            idx[0].difference_record.push(0)
+            idx[0].difference_record.push(-1)
+            idx[0].difference_record.push(-1)
+            idx[0].difference_record.push(-1)
+            idx[0].difference_record.push(-1)
+        }
     }
     let count:IndexWord=r * FACT_RECORD
     idx[0].difference_record.ptr[count]=IndexWord(idx[0].difference_record.ptr[count]) + 1
     r
 }
-fact_add_difference=(@s:FactState row:FactDifference):>void=>{
+fact_add_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     s.diff_a_mask=IndexWord(s.diff_a_mask) | (IndexWord(1) << (IndexWord(row.a) & 63))
     s.diff_b_mask=IndexWord(s.diff_b_mask) | (IndexWord(1) << (IndexWord(row.b) & 63))
     if not fact_rows_indexed(s) {
@@ -341,9 +357,24 @@ fact_add_difference=(@s:FactState row:FactDifference):>void=>{
 }
 fact_index_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     let i:IndexWord=s.differences.length
-    s.index[0].difference_next.push(-1)
     let idx=s.index.ptr
-    idx[0].difference_next.push(-1)
+    let np=idx[0].difference_next.ptr
+    let pushed_next=false
+    if np not=? (uint64(0) as ptr<int64>) {
+        let nh=np - 3
+        if nh[0] =? 1 and nh[1] + 2 <=? nh[2] {
+            let nl=nh[1]
+            nh[1]=nl + 2
+            np[nl]=-1
+            np[nl + 1]=-1
+            pushed_next=true
+        }
+    }
+    if not pushed_next {
+        s.index[0].difference_next.push(-1)
+        idx=s.index.ptr
+        idx[0].difference_next.push(-1)
+    }
     fact_index_put(@idx[0].difference_index fact_pair_key(row.a row.b) i)
     let ra:IndexWord=fact_difference_touch(@s row.a)
     let rb:IndexWord=fact_difference_touch(@s row.b)

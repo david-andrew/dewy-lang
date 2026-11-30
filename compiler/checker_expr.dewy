@@ -18,8 +18,8 @@ from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
-from p"checker_state.dewy" import (FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes)
-from p"checker_literals.dewy" import (xl_expected xl_finish xl_check_int xl_check_str xl_check_scalar xl_exact_measure xl_effects xl_last)
+from p"checker_state.dewy" import (FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes cd_fast_mask_p cd_fast_mask_len ml_slots_p ml_slots_n)
+from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_check_int xl_check_str xl_check_scalar xl_exact_measure xl_effects xl_last)
 from p"checker_idents.dewy" import (xj_ident xj_ident_slow xj_ide xj_tk_special_p XJ_TK_SPECIAL xj_assign_root)
 from p"checker_conditionals.dewy" import (xf_if xf_iflet)
 from p"checker_receivers.dewy" import (xs_field xs_index)
@@ -37,7 +37,7 @@ from p"checker_in_range.dewy" import xy_check
 from p"checker_numeric.dewy" import xw_numeric
 from p"checker_exact.dewy" import (exact_potential exact_math_operand)
 from p"checker_coerce.dewy" import cq_settled
-from p"checker_call_queries.dewy" import (ctx_dependent map_float_key habit_call_check intrinsic_of)
+from p"checker_call_queries.dewy" import (collect_named_clean ctx_dependent map_float_key habit_call_check intrinsic_of)
 from p"expr.jo" import (take_name relocate_name release_name type_receiver_at)
 from p"member_receivers.dewy" import (dewy_len_check expr_module receiver_literal_hint)
 from p"call_lookup_context.dewy" import (is_unchecked_at path_literal_module)
@@ -145,7 +145,13 @@ checker_expr_bind=(input:ptr<CheckerExprInput>):>XEWord=>$unsafe {
 xe_module=(name:XEWord):>XEWord=>$unsafe {
     let c=xe_context[0]
     let m:XEWord=if c >=? 0 {XEWord(xe_contexts[0].ptr[c].mod)} else {-1}
-    if name <? xe_ml_at[0].length {
+    if name <? ml_slots_n and xe_ml_at[0].length =? 0 {
+        let e=ml_slots_p + name
+        let stamp=int32<overflow='wrap'>(xe_ml_struct[0])
+        let tk=e[0].tick
+        if tk >? stamp {stamp=tk}
+        if e[0].at =? stamp and e[0].mod =? int32<overflow='wrap'>(m) {return XEWord(e[0].sym)}
+    } else if name <? xe_ml_at[0].length {
         let stamp=xe_ml_struct[0]
         if name <? xe_ml_tick[0].length {
             let tk=xe_ml_tick[0].ptr[name]
@@ -1086,7 +1092,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         if nnlist >=? 1 and xe_functions[0].ptr[called].float_key_checked not=? uint8(1) and xe_dewy_at(xe_nodes[0].ptr[n].pos) {map_float_key(n)}
         if xe_functions[0].ptr[called].pack not=? 0 {sink_pack_call(n)}
     } else if naux =? 1 and xe_fn_pack(callable_base(tu_prune(XEWord(xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[n].a)].type)))) {sink_pack_call(n)}
-    xl_finish(n t expected)
+    xl_finish_plain(n t expected)
 }
 # A call by its callee's kind: the head checks every call gets, then a type application,
 # a name (its juxtaposed and len forms, the habit checks outside the library, the
@@ -1260,7 +1266,8 @@ xe_decls_put=(@buf:array<int64>):>void=>$unsafe {
     }
     xe_decls_put_slow(@buf)
 }
-check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+check_call_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? -999999 {return check_call_slow(0 expected)}
     let head=call_head(n expected)
     if head >=? 0 {return head}
     let callee=XEWord(xe_nodes[0].ptr[n].a)
@@ -1284,6 +1291,27 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         if indexed >=? 0 {return indexed}
     }
     call_value(n expected)
+}
+check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
+    let fm=cd_fast_mask_p
+    let nd=xe_nodes[0].ptr + n
+    let callee=XEWord(nd[0].a)
+    let cn=xe_nodes[0].ptr + callee
+    if cn[0].kind =? 'ident' and fm not=? (uint64(0) as ptr<uint8>) {
+        let name=XEWord(cn[0].name)
+        let bits:uint8=if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint8(0)}
+        # NF_PRIVATE_COORD 8 | NF_JUXT 536870912 = 536870920
+        if (XEWord(nd[0].flags) & 536870920) =? 0 and (bits & uint8(1)) =? uint8(0) {
+            if nd[0].nlist =? 0 or xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd[0].list)])].kind not=? 'array' {
+                let args=xe_args_pop(n)
+                if (bits & uint8(8)) not=? uint8(0) and not pos_in_lib(xe_nodes[0].ptr[n].pos) {habit_call_check(n name args)}
+                let r=call_by_name(n name -1 args expected false)
+                xe_args_put(@args)
+                return r
+            }
+        }
+    }
+    check_call_slow(n expected)
 }
 # Receiver checking and member dispatch; O(arguments) plus the services. Save the
 # type-receiver context across recursion, then use the receiver checking produced.
@@ -1333,8 +1361,14 @@ call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # its families and the overload picked from them; no function of the name is an intrinsic
 # or a diagnostic. The steps are services; O(1) here plus theirs.
 call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:XEWord ufcs:bool):>XEWord=>$unsafe {
-    let early=call_name_early(n name mod_scope args expected ufcs)
-    if early >=? 0 {return early}
+    let fm=cd_fast_mask_p
+    let bits:uint8=if fm not=? (uint64(0) as ptr<uint8>) {
+        if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint8(0)}
+    } else {uint8(255)}
+    if bits =? uint8(255) or xe_sentinel[0] not=? 0 or (bits & uint8(2)) not=? uint8(0) {
+        let early=call_name_early(n name mod_scope args expected ufcs)
+        if early >=? 0 {return early}
+    }
     let ii_raw=intrinsic_of(name)
     let hidden=false
     let ii:XEWord=-1
@@ -1349,18 +1383,31 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
             }
         }
     }
-    let decls=xe_decls_pop()
+    let decls:array<int64>=if ufcs {xe_decls_pop()} else {[]}
     if not ufcs {
         let s=if mod_scope >=? 0 {module_lookup(mod_scope name)} else {lookup(name)}
         # (a function family's symbol matters only for a type's conversion of one argument
         # and the library's take, release and relocate)
-        if s not=? 0 and (xe_syms[0].ptr[s].kind not=? 'fns' or xe_fns_special(name args.length)) {
-            let named=call_name_sym(n name mod_scope s args expected hidden @decls)
-            if named >=? 0 {xe_decls_put(@decls); return named}
+        if s not=? 0 {
+            let sk=xe_syms[0].ptr[s].kind
+            if sk not=? 'fns' or (args.length =? 1 and (cd_fast_mask_p =? (uint64(0) as ptr<uint8>) or (bits & uint8(32)) not=? uint8(0))) or (args.length =? 2 and (name =? take_name or name =? release_name)) or (args.length =? 3 and name =? relocate_name) {
+                let named=call_name_sym(n name mod_scope s args expected hidden @decls)
+                if named >=? 0 {xe_decls_put(@decls); return named}
+            }
         }
     }
-    let collected=call_name_collect(n name mod_scope args expected ufcs @decls)
-    if collected >=? 0 {xe_decls_put(@decls); return collected}
+    let need_slow_col=true
+    if not ufcs and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) and (bits & uint8(4)) =? uint8(0) {
+        let cn=xe_nodes[0].ptr + XEWord(xe_nodes[0].ptr[n].a)
+        if cn[0].kind not=? 'ident' or node_aux2(cn[0].op_ext) not=? 1797 {
+            if collect_named_clean(name mod_scope @decls) {need_slow_col=false}
+            else {decls=[]}
+        }
+    }
+    if need_slow_col {
+        let collected=call_name_collect(n name mod_scope args expected ufcs @decls)
+        if collected >=? 0 {xe_decls_put(@decls); return collected}
+    }
     if decls.length =? 0 {xe_decls_put(@decls); return call_name_unknown(n name mod_scope args expected ufcs ii hidden)}
     let r=resolve_fn_call(n name decls args expected 0 ufcs)
     xe_decls_put(@decls)

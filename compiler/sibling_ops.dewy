@@ -6,7 +6,7 @@ from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
-from p"ast.jo" import (NF_CHECKED NF_MUT add_flag has_flag kid kid_c kid_d kids kids2 mk nkids nkids2 nodes set_kid set_list)
+from p"ast.jo" import (NF_CHECKED NF_MUT add_flag has_flag kid kid_c kid_d kids kids2 mk nkids nodes set_kid set_list)
 from p"check.jo" import (LF_ADDR LF_CAPTURE LF_SHARED ctxs cx locals statement_watch syms)
 from p"checks_thin.dewy" import (check_stmt narrow_invalidate resolve_type)
 from p"checker_call_queries.dewy" import (ctx_dependent)
@@ -241,7 +241,7 @@ sibling_syntax_type=(v:SiblingWord):>SiblingWord=>$unsafe {
     let sk=syms.ptr[s].kind
     let d=SiblingWord(syms.ptr[s].ref)
     if sk =? 'alias_' or sk =? 'struct_' {
-        if nkids2(d) not=? 0 {return 0}
+        if (nodes.ptr[d].op_ext >> uint32(8)) not=? uint32(0) and kids2(d).length not=? 0 {return 0}
     }
     else if sk not=? 'type_' {return 0}
     let tn=mk('tname' nodes.ptr[callee].pos)
@@ -268,7 +268,8 @@ sibling_scalar_scan=(n:SiblingWord name:SiblingWord in_fn:bool @out:array<int64>
     sibling_scalar_scan(SiblingWord(nodes.ptr[n].b) name inner @out @escapes)
     sibling_scalar_scan(kid_c(n) name inner @out @escapes)
     sibling_scalar_scan(kid_d(n) name inner @out @escapes)
-    loop c in kids(n) {sibling_scalar_scan(c name inner @out @escapes)}
+    let nk=nkids(n)
+    loop i in [SiblingWord(0)..nk) {sibling_scalar_scan(kid(n i) name inner @out @escapes)}
     if k not=? 'lambda' and k not=? 'fn_' {
         loop c in kids2(n) {sibling_scalar_scan(c name inner @out @escapes)}
     }

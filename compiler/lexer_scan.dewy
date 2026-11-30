@@ -420,6 +420,7 @@ lx_newline_dispatch=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord)
         let ok_nl=true
         loop true {
             let line0=q
+            loop q + 4 <=? lim and ((p + q) as ptr<uint32>)[0] =? uint32(0x20202020) {q += 4}
             loop p[q] =? 32 {q += 1}
             if q >=? lim {ok_nl=false; break}
             let nc=p[q]
@@ -442,6 +443,7 @@ lx_newline_dispatch=(p:ptr<uint8> i:LexScanWord lim:LexScanWord cnt:LexScanWord)
         let ind:LexScanWord=0
         loop true {
             let line0=q
+            loop q + 4 <=? lim and ((p + q) as ptr<uint32>)[0] =? uint32(0x20202020) {q += 4}
             loop p[q] =? 32 {q += 1}
             if q >=? lim {break}
             let nc=p[q]
@@ -1003,6 +1005,30 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8>):>void
     lx_i=i
 }
 
+lx_init_caches_slow=():>void=>$unsafe {
+    if lx_kw_n <? -999999 {lx_init_caches_slow(); return}
+    if lx_id1_arr.length <? 128 {
+        lx_id1_arr=fill(int32(0) 128)
+        lx_id1_p=lx_id1_arr.ptr
+        lx_id1_sample_id=0
+    }
+    if lx_ic_arr.length <? 4096 {
+        lx_ic_arr=fill(LexScanUWord(0) 4096)
+        lx_ic_p=lx_ic_arr.ptr
+        lx_ic_dirty=false
+        lx_ic_min_len=0
+        lx_ic_kw_p=lx_kw_p
+        lx_ic_kw_n=lx_kw_n
+    } else {
+        mem_set(lx_id1_p as ptr<uint8> 0 512)
+        mem_set(lx_ic_p as ptr<uint8> 0 32768)
+        lx_id1_sample_id=0
+        lx_ic_dirty=false
+        lx_ic_kw_p=lx_kw_p
+        lx_ic_kw_n=lx_kw_n
+    }
+}
+
 # A requested byte span retains its original source positions (lazy bodies).
 lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array<Token>=>$unsafe {
     lx_file=file
@@ -1050,49 +1076,58 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     lx_nhp=name_hash.ptr
     lx_ntp=names.ptr as ptr<ptr<uint8>>
     lx_nmask=LexScanWord(name_tab.length) - 1
-    if lx_id1_arr.length <? 128 {
-        lx_id1_arr=fill(int32(0) 128)
-        lx_id1_p=lx_id1_arr.ptr
-        lx_id1_sample_id=0
-    }
-    if lx_ic_arr.length <? 4096 {
-        lx_ic_arr=fill(LexScanUWord(0) 4096)
-        lx_ic_p=lx_ic_arr.ptr
-        lx_ic_dirty=false
-        lx_ic_min_len=0
-        lx_ic_kw_p=lx_kw_p
-        lx_ic_kw_n=lx_kw_n
-    } else if (lx_ic_dirty or lx_id1_sample_id >? 0) and (names.length <? lx_ic_min_len or lx_kw_p not=? lx_ic_kw_p or lx_kw_n not=? lx_ic_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr))) {
-        mem_set(lx_id1_p as ptr<uint8> 0 512)
-        mem_set(lx_ic_p as ptr<uint8> 0 32768)
-        lx_id1_sample_id=0
-        lx_ic_dirty=false
-        lx_ic_kw_p=lx_kw_p
-        lx_ic_kw_n=lx_kw_n
+    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or ((lx_ic_dirty or lx_id1_sample_id >? 0) and (names.length <? lx_ic_min_len or lx_kw_p not=? lx_ic_kw_p or lx_kw_n not=? lx_ic_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)))) {
+        lx_init_caches_slow()
     }
     lx_ctx_p=lx_ctx.ptr
     lx_ctx_n=lx_ctx.length
     lx_ctx_cap=cap(lx_ctx)
     lex_scan_loop(lx_p lx_i lx_n lx_cls)
     lx_ic_min_len=names.length
-    __set_len(lx_ctx lx_ctx_n)
-    lx_close_block_ctx(lx_i)
-    if lx_ctx.length >? 1 {
-        lx_err(lx_ctx[LexScanWord(lx_ctx.length) - 1] >> 24 "this bracket is never closed")
+    if lx_ctx_n >? 1 {
+        __set_len(lx_ctx lx_ctx_n)
+        lx_close_block_ctx(lx_i)
+        if lx_ctx.length >? 1 {
+            lx_err(lx_ctx[LexScanWord(lx_ctx.length) - 1] >> 24 "this bracket is never closed")
+        }
     }
-    lx_emit_newline()
-    loop lx_indents.length >? 1 {
-        lx_indents.pop();
-        lx_emit('dedent' lx_i 0)
-    }
-    lx_emit('eof' lx_i 0)
-    # (the parser looks up to LX_SPARE tokens ahead without bounds checks: zeroed slots after
-    # the eof read as more eofs, also when the tokens fill the array exactly)
-    if LexScanWord(lx_cap) - LexScanWord(lx_count) <? LX_SPARE {
-        lx_cap=LexScanWord(lx_count) + LX_SPARE
-        if cap(lx_toks) <? lx_cap {lx_toks.reserve(lx_cap)}
-        __set_len(lx_toks lx_cap)
-        lx_slots=lx_toks.ptr
+    if lx_indents.length =? 1 and LexScanWord(lx_count) + 2 + LX_SPARE <=? LexScanWord(lx_cap) {
+        let cnt=LexScanWord(lx_count)
+        let slots=lx_slots as ptr<uint64>
+        let pos_eof=LexScanUWord(lx_at + lx_i)
+        let start_eof=LexScanUWord(lx_i)
+        if cnt >? 0 {
+            let lk=((slots + ((cnt - 1) << 2)) as ptr<uint32>)[0]
+            if lk not=? 1 and lk not=? 2 and lk not=? 3 {
+                let nl=slots + (cnt << 2)
+                nl[0]=1
+                nl[1]=pos_eof
+                nl[2]=start_eof
+                nl[3]=0
+                cnt += 1
+            }
+        }
+        let ef=slots + (cnt << 2)
+        ef[0]=0
+        ef[1]=pos_eof
+        ef[2]=start_eof
+        ef[3]=0
+        lx_count=cnt + 1
+    } else {
+        lx_emit_newline()
+        loop lx_indents.length >? 1 {
+            lx_indents.pop();
+            lx_emit('dedent' lx_i 0)
+        }
+        lx_emit('eof' lx_i 0)
+        # (the parser looks up to LX_SPARE tokens ahead without bounds checks: zeroed slots after
+        # the eof read as more eofs, also when the tokens fill the array exactly)
+        if LexScanWord(lx_cap) - LexScanWord(lx_count) <? LX_SPARE {
+            lx_cap=LexScanWord(lx_count) + LX_SPARE
+            if cap(lx_toks) <? lx_cap {lx_toks.reserve(lx_cap)}
+            __set_len(lx_toks lx_cap)
+            lx_slots=lx_toks.ptr
+        }
     }
     mem_set((lx_slots + lx_count) as ptr<uint8> 0 LX_SPARE * size_of<Token>)
     __set_len(lx_toks lx_count)

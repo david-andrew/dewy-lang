@@ -44,7 +44,7 @@ from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_pushes.dewy" import (fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
-from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_values fact_store_pattern fact_store_route)
+from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
 from p"facts_summaries.dewy" import (fact_constructor_join fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record)
@@ -1380,8 +1380,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let a=kid(n 0)
         let index=fact_capture(kid(n 1) @s)
         let route=fact_route(a @s)
-        let values=fact_route_values(@s route)
-        let base=if values.length >? 0 {values[CaptureWord(values.length) - 1]} else {0}
+        let base=fact_route_last(@s route)
         let at=fact_type(ntype(a))
         let et=if types.ptr[at].kind =? 'array' {CaptureWord(types.ptr[at].elem)} else {ntype(n)}
         let result=fact_project(@s base index true et)
@@ -1402,8 +1401,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         if id =? IN.push and fact_push_frames.length >? 0 {fact_push_record(n @s position)}
         let route=fact_route(a @s)
-        let values=fact_route_values(@s route)
-        let base=if values.length >? 0 {values[CaptureWord(values.length) - 1]} else {0}
+        let base=fact_route_last(@s route)
         let length=fact_project(@s base (-1) false T_INT)
         if id =? IN.reserve {return 0}
         if (id =? IN.pop or id =? IN.remove) and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {fact_removal(n @s position length)}
@@ -1460,8 +1458,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let operand=fact_capture(kid(n 1) @s)
         let a=kid(n 0)
         let route=fact_route(a @s)
-        let values=fact_route_values(@s route)
-        let base=if values.length >? 0 {values[CaptureWord(values.length) - 1]} else {0}
+        let base=fact_route_last(@s route)
         let length=fact_project(@s base (-1) false T_INT)
         let old=fact_bound(s length)
         let size:CaptureWord=0
@@ -1720,8 +1717,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         else if fact_exact_sum_call(n) {fact_exact_sum_check(n @s values)}
         if array =? 4 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
             let route=fact_receiver_route(n @s)
-            let held=fact_route_values(@s route)
-            let base=if held.length >? 0 {held[CaptureWord(held.length) - 1]} else {values[0]}
+            let held=fact_route_last(@s route)
+            let base=if held not=? 0 {held} else {values[0]}
             let t=ntype(kid(n 0))
             let element=telem(fact_type(t))
             let left=fact_project(@s base values[1] true element)
@@ -1752,8 +1749,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # writes nothing: only the permutation itself changes it)
             let unexposed=p.declaration not=? 0 and (not fact_exposed(p) or callback and fact_callback_writes_nothing(kid(n 1)))
             if p.declaration not=? 0 and (plain or reverse or unexposed) {
-                let held=fact_route_values(@s route)
-                let length=fact_project(@s held[CaptureWord(held.length) - 1] (-1) false T_INT)
+                let held=fact_route_last(@s route)
+                let length=fact_project(@s held (-1) false T_INT)
                 if checked_call_mutmask(n) =? 1 {fact_call_effects(n @s)}
                 else {fact_path_call_effects(n @s)}
                 let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
@@ -1764,8 +1761,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 # Its ordinary effects above still invalidate other roots; key
                 # provenance names the old dictionary, never its replacement.
                 if plain or reverse or callback and (fact_scalar(element) or element =? T_STR) and unexposed {
-                    fact_keys_copy(@s held[CaptureWord(held.length) - 1] fresh)
-                    fact_permuted_elements(@s held[CaptureWord(held.length) - 1] fresh)
+                    fact_keys_copy(@s held fresh)
+                    fact_permuted_elements(@s held fresh)
                 }
                 fact_store_route(@s route fresh n)
                 return 0
@@ -1773,8 +1770,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         if array =? 5 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
             let route=fact_receiver_route(n @s)
-            let held=fact_route_values(@s route)
-            let length=fact_project(@s (if held.length >? 0 {held[CaptureWord(held.length) - 1]} else {values[0]}) (-1) false T_INT)
+            let held=fact_route_last(@s route)
+            let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
             let old=fact_bound(s length)
             let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
             let size=fact_new(@s FactBound(min(fact_length_max() CaptureWord(old.lo) + 1) fact_length_max()))
@@ -1792,8 +1789,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # (a slice assignment changes elements, not the length)
             let a=kid(n 0)
             let route=fact_receiver_route(n @s)
-            let held=fact_route_values(@s route)
-            let length=fact_project(@s (if held.length >? 0 {held[CaptureWord(held.length) - 1]} else {values[0]}) (-1) false T_INT)
+            let held=fact_route_last(@s route)
+            let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
             let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false length))}
             fact_store_route(@s route fresh n true)
@@ -1933,8 +1930,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if heap not=? 0 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
             heap_route=fact_receiver_route(n @s)
             if heap_route.root not=? 0 and fact_place(heap_route.root).declaration not=? 0 and not fact_exposed(fact_place(heap_route.root)) {
-                let held=fact_route_values(@s heap_route)
-                heap_length=fact_project(@s held[CaptureWord(held.length) - 1] (-1) false T_INT)
+                let held=fact_route_last(@s heap_route)
+                heap_length=fact_project(@s held (-1) false T_INT)
             }
         }
         # (the library's floor helpers are arithmetic: they write no place of the caller)
