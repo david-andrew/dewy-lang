@@ -87,15 +87,19 @@ shadowed_unit_in=(x:UnitRareWord):>int64=>$unsafe {
     }
     0
 }
+# (`sleep(ms*1ms)` with a local `ms`: the variable below x hiding a unit, for an error at x; "" when none)
+hidden_unit_in=(x:UnitRareWord):>string=>$unsafe {
+    let found=shadowed_unit_in(x)
+    if found =? 0 {return ""}
+    let [ln c]=line_col(locals.ptr[UnitRareWord(nodes.ptr[found].sym)].pos)
+    let nm=name_of(UnitRareWord(nodes.ptr[found].name))
+    " (`{nm}` in a product with a number is your variable from line {ln} (type {dt(ntype(found))}), which hides the unit `{nm}`: rename the variable to use the unit)"
+}
 # (`0s` with a local `s`: what a unit written against a number means here, for an operator's error)
 hidden_unit_why=(n:UnitRareWord a:UnitRareWord b:UnitRareWord):>string=>$unsafe {
-    let found=shadowed_unit_in(a)
-    if found =? 0 {found=shadowed_unit_in(b)}
-    if found not=? 0 {
-        let [ln c]=line_col(locals.ptr[UnitRareWord(nodes.ptr[found].sym)].pos)
-        let nm=name_of(UnitRareWord(nodes.ptr[found].name))
-        return " (`{nm}` in a product with a number is your variable from line {ln} (type {dt(ntype(found))}), which hides the unit `{nm}`: rename the variable to use the unit)"
-    }
+    let found=hidden_unit_in(a)
+    if found =? "" {found=hidden_unit_in(b)}
+    if found not=? "" {return found}
     if not has_flag(n NF_JUXT) or nodes.ptr[a].kind not=? 'int_lit' and nodes.ptr[a].kind not=? 'float_lit' or nodes.ptr[b].kind not=? 'ident' or nodes.ptr[b].aux not=? int32(1) or is_numeric(ntype(b)) {return ""}
     let made=locals.ptr[UnitRareWord(nodes.ptr[b].sym)].pos
     let [ln c]=line_col(made)
