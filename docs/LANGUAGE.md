@@ -1016,6 +1016,8 @@ arithmetic; their widths describe storage. Plain `int64` arithmetic yields `int`
 including negation, `abs`, floor division, remainder, powers and shifts.
 An unannotated arithmetic local therefore stays `int`: `let total = a+b` does
 not require the sum to fit `int64`, even when both operands are `int64`.
+Narrower arithmetic binds the same way: `let r = u * 2` with `u:uint8` is an
+`int` in 0..510, stored in a machine word.
 Only narrowing into a fixed-width binding, field, element, parameter or return
 requires a fit proof. Constant expressions can supply that proof even when an
 intermediate exceeds the destination, such as
@@ -2913,7 +2915,9 @@ an array of bools (`all(flags)`; the idiom for numbers is a comparison per
 element, `all(xs .>? 0)`, part of the planned elementwise operators). There is no
 `zip` or `enumerate`: a compound loop walks several sources in step,
 `loop x in xs and y in ys {...}`, and `loop i in 0.. and x in xs {...}` counts
-alongside (`[loop x in xs and y in ys [x y]]` collects pairs).
+alongside (`[loop x in xs and y in ys [x y]]` collects pairs). A range counts in
+its element type, as it does alone: `i` in `loop i in [0..xs.length) and x in xs`
+is an `int64`.
 
 Records compose similarly: `let tuned:Settings = [defaults... speed=12]`.
 Later fields or record spreads replace earlier fields with the same name.
