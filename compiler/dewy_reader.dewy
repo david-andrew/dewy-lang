@@ -12654,7 +12654,43 @@ rd_dc_untyped=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
     if (((token.symbol not=? 'none') and (token.kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(at) + 1)].symbol =? 'assign')) {
         return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file token.start) rd_dc_keyword_text(token.symbol))
     }
+    # (`Rules:type = [spawn:int64 = 3]`: a keyword naming a field of the record)
+    let field:int64=rd_dc_keyword_field(@reader_ctx at)
+    if (field >=? 0) {
+        return rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[field].start) rd_dc_keyword_text(reader_ctx.tokens[field].symbol))
+    }
     rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file token.start) "Dewy does not yet support this type expression")
+}
+
+# The first keyword written as a field's name, `spawn:` or `spawn =`, in the record type
+# that opens within two tokens after at, or -1. O(the record's tokens), on the error path only.
+rd_dc_keyword_field=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
+    let i:int64=at
+    let open:int64=-1
+    loop i <? at + 3 and i + 1 <? reader_ctx.tokens.length {
+        if reader_ctx.tokens[i].symbol =? 'lbrack' {
+            open=i
+            break
+        }
+        i += 1
+    }
+    if open <? 0 {return -1}
+    let depth:int64=0
+    let j:int64=open
+    loop j + 1 <? reader_ctx.tokens.length {
+        let symbol:DewyToken=reader_ctx.tokens[j].symbol
+        if symbol =? 'lbrack' or symbol =? 'lparen' or symbol =? 'lbrace' {depth += 1}
+        else if symbol =? 'rbrack' or symbol =? 'rparen' or symbol =? 'rbrace' {
+            depth -= 1
+            if depth <=? 0 {return -1}
+        }
+        else if depth =? 1 and reader_ctx.tokens[j].kind =? 'identifier' and symbol not=? 'none' {
+            let next:DewyToken=reader_ctx.tokens[j + 1].symbol
+            if (next =? 'colon' or next =? 'assign') and reader_ctx.tokens[j].stop =? reader_ctx.tokens[j + 1].start or next =? 'assign' {return j}
+        }
+        j += 1
+    }
+    -1
 }
 
 # `(count += 1)` is next: parentheses holding an update at their top.
