@@ -24,6 +24,7 @@ from p"type_ops.dewy" import (mk_array mk_fn)
 from p"@lib/core/str.jo" import (join)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"comptime_ops.dewy" import (checked_const_init)
 
 DomainWord:type=int64<overflow='wrap'>
 string_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
@@ -37,6 +38,21 @@ string_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
         string_domains[binding]=values
         statement_watch.text_domains=string_domains.length
     }
+}
+# (a binding of each element of an array literal of string literals, as `loop s in ['a' 'b']` or over
+# a constant one: those literals; O(elements), only for an array literal)
+string_domain_elements=(binding:DomainWord array:DomainWord):>void=>$unsafe {
+    let a=domain_leaf(array)
+    if a not=? 0 and nodes.ptr[a].kind =? 'ident' and (nodes.ptr[a].aux =? int32(1) or nodes.ptr[a].aux =? int32(2) or nodes.ptr[a].aux =? int32(6)) {
+        a=domain_leaf(checked_const_init(DomainWord(nodes.ptr[a].aux) DomainWord(nodes.ptr[a].sym) nodes.ptr[a].pos))
+    }
+    if a =? 0 or nodes.ptr[a].kind not=? 'array' or nkids(a) =? 0 {return}
+    let values:array<int64>=[]
+    loop e in kids(a) {
+        if not domain_literals(e true @values) {return}
+    }
+    string_domains[binding]=values
+    statement_watch.text_domains=string_domains.length
 }
 string_domain_binding=(n:DomainWord):>DomainWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'ident' {return 0}

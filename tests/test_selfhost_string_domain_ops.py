@@ -37,6 +37,7 @@ str_sets: str[][] = [[], ["n1", "n2"], ["n1"]]
 names: {str: int} = {}
 name_texts: str[] = [""]
 allowed_known = true
+checked_const_init = (kind: int, sym: int, pos: int) -> int: 0
 kid = (n: int, i: int) -> int: int(lists[int(nodes[n].list) + i])
 kids = (n: int) -> int[]: node_kids(nodes, lists, n)
 nkids = (n: int) -> int: int(nodes[n].nlist)
@@ -344,7 +345,7 @@ def test_string_domain_twins(compiler, tmp_path, release):  # noqa: F811
                              ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'literal_domains', 'int_domains', 'intervals', 'text_domains', 'string_domain_ops'), DRIVER,
                              doubles={'services.jo': SERVICES, 'string_domains.jo': "use 'services.jo'\nuse 'node_store.dewy'\nuse 'checker_tokens.dewy'\nuse 'literal_domains.dewy'\nuse 'int_domains.dewy'\n" + state},
                              invocations=(((), 0), *(((case,), 3) for case, _ in FAILS)),
-                             services=('ast', 'check', 'checker_expr', 'expr', 'facts', 'lex', 'refine', 'types', 'util'))
+                             services=('ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'lex', 'refine', 'types', 'util'))
     assert outputs[0].endswith(b'all ok\n')
     for output, (_, text) in zip(outputs[1:], FAILS):
         assert text in output, (text, output)
