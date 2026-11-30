@@ -14,7 +14,7 @@ from p"checker_call_services.dewy" import (call_head call_typeapply call_ident_s
 from p"checker_call_convert.dewy" import arg_finish_rest
 from p"checker_call_resolve.dewy" import resolve_fn_call
 from p"node_store.dewy" import (Node node_aux2 node_kids node_op node_set_list node_with_aux2 node_with_op)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
@@ -370,7 +370,7 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
         return
     }
     if (XEWord(xe_nodes[0].ptr[a].flags) & 128) not=? 0 {return}
-    if k =? 'ident' and xe_sentinel[0] =? 0 {
+    if k =? 'ident' and (ident_cold_flags & 1) =? 0 {
         let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
         let node0=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + a
         let nm=XEWord(node0[0].name)
@@ -389,7 +389,7 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
             let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
             let sk=sp[0].kind
             if sk =? 'fns' {xe_add_flag(a 4096); return}
-            if sk =? 'local' and c >=? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xe_temperature[0] and not xe_values[0] and not xl_exact_measure[0] {
+            if sk =? 'local' and c >=? 0 and ident_cold_flags =? 0 {
                 let ref=XEWord(sp[0].ref)
                 let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
                 if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
@@ -448,17 +448,17 @@ xe_untyped=(a0:XEWord):>void=>$unsafe {
                     let s=sc[0].syms.ptr[i]
                     if s not=? 0 {
                         let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
-                        if sp[0].kind =? 'local' and xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xe_temperature[0] and not xe_values[0] and not xl_exact_measure[0] {
+                        if sp[0].kind =? 'local' and ident_cold_flags =? 0 {
                             let ref=XEWord(sp[0].ref)
                             let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
                             if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
                                 let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
                                 let fl=XEWord(lp[0].flags)
                                 if (fl & 2056) =? 0 and XEWord(lp[0].owner) =? XEWord(cp[0].inst) {
+                                    if (fl & 32768) =? 0 and a0 not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                                     let t=XEWord(lp[0].type)
                                     let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
                                     if XJ_TK_SPECIAL[int64((tp as ptr<uint32>)[0]) & 63] =? uint8(0) and nhdr0[0] =? 1 {
-                                        if (fl & 32768) =? 0 and a0 not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                                         node[0].aux=int32<overflow='wrap'>(1)
                                         node[0].sym=int32<overflow='wrap'>(ref)
                                         node[0].type=int32<overflow='wrap'>(t)
@@ -577,34 +577,34 @@ xe_ident_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # A name read as a value: call-free local fast path above the function's floor;
 # every module lookup, rare flag or non-local symbol goes to xe_ident_slow.
 xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
-    let c=xe_context[0]
-    if c >=? 0 {
-        let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
-        if nhdr0[0] =? 1 {
-            let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n
-            let nm=XEWord(node[0].name)
-            let sc=xe_scopes
-            if nm <? sc[0].top.length {
-                let i=sc[0].top.ptr[nm]
-                let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
-                let inst=XEWord(cp[0].inst)
-                if i >=? XEWord(cp[0].floor) {
-                    let s=sc[0].syms.ptr[i]
-                    if s not=? 0 {
-                        let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
-                        if sp[0].kind =? 'local' {
-                            let ref=XEWord(sp[0].ref)
-                            if xe_sentinel[0] =? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and not xl_exact_measure[0] and not xe_temperature[0] and not xe_values[0] {
+    if ident_cold_flags =? 0 {
+        let c=xe_context[0]
+        if c >=? 0 {
+            let nhdr0=(xe_nodes as ptr<ptr<int64>>)[0]
+            if nhdr0[0] =? 1 {
+                let node=(((nhdr0 as ptr<uint8>) + 24) as ptr<Node>) + n
+                let nm=XEWord(node[0].name)
+                let sc=xe_scopes
+                if nm <? sc[0].top.length {
+                    let i=sc[0].top.ptr[nm]
+                    let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+                    let inst=XEWord(cp[0].inst)
+                    if i >=? XEWord(cp[0].floor) {
+                        let s=sc[0].syms.ptr[i]
+                        if s not=? 0 {
+                            let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
+                            if sp[0].kind =? 'local' {
+                                let ref=XEWord(sp[0].ref)
                                 let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
                                 if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
                                     let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
                                     if XEWord(lp[0].owner) =? inst {
                                         let fl=XEWord(lp[0].flags)
                                         if (fl & 2056) =? 0 {
+                                            if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                                             let t=XEWord(lp[0].type)
                                             let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
                                             if XJ_TK_SPECIAL[int64((tp as ptr<uint32>)[0]) & 63] =? uint8(0) {
-                                                if (fl & 32768) =? 0 and n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
                                                 node[0].aux=int32<overflow='wrap'>(1)
                                                 node[0].sym=int32<overflow='wrap'>(ref)
                                                 node[0].type=int32<overflow='wrap'>(t)
@@ -1093,10 +1093,14 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # function picked by name, from a `p"..."` module when it names one), an enum variant,
 # a member, a type or generic index, else the callee as a value. The named path runs
 # here; the rest are services. O(arguments) plus the services.
-let xe_args_pool:array<array<int64>>=[]
-let xe_decls_pool:array<array<int64>>=[]
-xe_args_pop=(n:XEWord):>array<int64>=>$unsafe {
-    let out:array<int64>=if xe_args_pool.length >? 0 {xe_args_pool.pop()} else {[]}
+XEPoolBox:type=[
+    args:array<array<int64>>=[]
+    decls:array<array<int64>>=[]
+]
+let xe_pool_box:array<XEPoolBox>=[XEPoolBox[]]
+xe_args_pop_slow=(n:XEWord):>array<int64>=>$unsafe {
+    if n <? 0 {return xe_args_pop_slow(0)}
+    let out:array<int64>=if xe_pool_box[0].args.length >? 0 {xe_pool_box[0].args.pop()} else {[]}
     let nd=xe_nodes[0].ptr + n
     let count=XEWord(nd[0].nlist)
     if count >? 0 {
@@ -1109,8 +1113,35 @@ xe_args_pop=(n:XEWord):>array<int64>=>$unsafe {
     }
     out
 }
-xe_args_pop_prepend=(recv:XEWord args:array<int64>):>array<int64>=>$unsafe {
-    let out:array<int64>=if xe_args_pool.length >? 0 {xe_args_pool.pop()} else {[]}
+xe_args_pop=(n:XEWord):>array<int64>=>$unsafe {
+    let nd=xe_nodes[0].ptr + n
+    let count=XEWord(nd[0].nlist)
+    let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[0]
+    if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
+        let plen=ph[1]
+        if plen >? 0 {
+            let slot=((ph as ptr<uint8>) + 24) as ptr<ptr<XEWord>>
+            let bh=slot[plen - 1]
+            if bh not=? (uint64(0) as ptr<XEWord>) and bh[0] =? 1 and bh[2] >=? count {
+                let out=(slot as ptr<array<int64>>)[plen - 1]
+                slot[plen - 1]=uint64(0) as ptr<XEWord>
+                ph[1]=plen - 1
+                bh[0]=1
+                bh[1]=count
+                if count >? 0 {
+                    let dst=(((bh as ptr<uint8>) + 24) as ptr<int64>)
+                    let src=xe_lists[0].ptr + XEWord(nd[0].list)
+                    loop i in [0..count) {dst[i]=int64(src[i])}
+                }
+                return out
+            }
+        }
+    }
+    xe_args_pop_slow(n)
+}
+xe_args_pop_prepend_slow=(recv:XEWord args:array<int64>):>array<int64>=>$unsafe {
+    if recv <? 0 {return xe_args_pop_prepend_slow(0 args)}
+    let out:array<int64>=if xe_pool_box[0].args.length >? 0 {xe_pool_box[0].args.pop()} else {[]}
     let count=args.length + 1
     if cap(out) <? count {out.reserve(count)}
     __set_len(out count)
@@ -1120,29 +1151,114 @@ xe_args_pop_prepend=(recv:XEWord args:array<int64>):>array<int64>=>$unsafe {
     loop i in [0..args.length) {dst[i + 1]=src[i]}
     out
 }
-xe_args_put=(@buf:array<int64>):>void=>$unsafe {
-    if cap(buf) >? 0 and xe_args_pool.length <? 32 {
+xe_args_pop_prepend=(recv:XEWord args:array<int64>):>array<int64>=>$unsafe {
+    let alen=XEWord(args.length)
+    let count=alen + 1
+    let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[0]
+    if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
+        let plen=ph[1]
+        if plen >? 0 {
+            let slot=((ph as ptr<uint8>) + 24) as ptr<ptr<XEWord>>
+            let bh=slot[plen - 1]
+            if bh not=? (uint64(0) as ptr<XEWord>) and bh[0] =? 1 and bh[2] >=? count {
+                let out=(slot as ptr<array<int64>>)[plen - 1]
+                slot[plen - 1]=uint64(0) as ptr<XEWord>
+                ph[1]=plen - 1
+                bh[0]=1
+                bh[1]=count
+                let dst=(((bh as ptr<uint8>) + 24) as ptr<int64>)
+                dst[0]=int64(recv)
+                if alen >? 0 {
+                    let src=args.ptr
+                    loop i in [0..alen) {dst[i + 1]=src[i]}
+                }
+                return out
+            }
+        }
+    }
+    xe_args_pop_prepend_slow(recv args)
+}
+xe_args_put_slow=(@buf:array<int64>):>void=>$unsafe {
+    if buf.length <? 0 {xe_args_put_slow(@buf); return}
+    if cap(buf) >? 0 and xe_pool_box[0].args.length <? 32 {
         let p=buf.ptr as ptr<int64>
         if (p - 3)[0] =? 1 {
             __set_len(buf 0)
-            xe_args_pool.push(buf)
+            xe_pool_box[0].args.push(buf)
             buf=[]
         }
     }
+}
+xe_args_put=(@buf:array<int64>):>void=>$unsafe {
+    if cap(buf) <=? 0 {return}
+    let rp=(buf.ptr as ptr<XEWord>) - 3
+    if rp[0] not=? 1 {return}
+    let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[0]
+    if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
+        let plen=ph[1]
+        if plen <? 32 and plen <? ph[2] {
+            let bp=(buf.ptr as ptr<XEWord>) - 3
+            bp[1]=0
+            bp[0]=2
+            let slot=((ph as ptr<uint8>) + 24) as ptr<ptr<XEWord>>
+            slot[plen]=bp
+            ph[1]=plen + 1
+            buf=[]
+            return
+        }
+        if plen >=? 32 {return}
+    }
+    xe_args_put_slow(@buf)
 }
 xe_decls_pop=():>array<int64>=>$unsafe {
-    if xe_decls_pool.length >? 0 {return xe_decls_pool.pop()}
+    let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[1]
+    if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
+        let plen=ph[1]
+        if plen >? 0 {
+            let slot=((ph as ptr<uint8>) + 24) as ptr<ptr<XEWord>>
+            let bh=slot[plen - 1]
+            if bh not=? (uint64(0) as ptr<XEWord>) and bh[0] =? 1 {
+                let out=(slot as ptr<array<int64>>)[plen - 1]
+                slot[plen - 1]=uint64(0) as ptr<XEWord>
+                ph[1]=plen - 1
+                bh[0]=1
+                return out
+            }
+        }
+    }
     []
 }
-xe_decls_put=(@buf:array<int64>):>void=>$unsafe {
-    if cap(buf) >? 0 and xe_decls_pool.length <? 32 {
+xe_decls_put_slow=(@buf:array<int64>):>void=>$unsafe {
+    if buf.length <? 0 {xe_decls_put_slow(@buf); return}
+    if cap(buf) >? 0 and xe_pool_box[0].decls.length <? 32 {
         let p=buf.ptr as ptr<int64>
         if (p - 3)[0] =? 1 {
             __set_len(buf 0)
-            xe_decls_pool.push(buf)
+            xe_pool_box[0].decls.push(buf)
             buf=[]
         }
     }
+}
+xe_decls_put=(@buf:array<int64>):>void=>$unsafe {
+    if cap(buf) <=? 0 {return}
+    let rp=(buf.ptr as ptr<XEWord>) - 3
+    if rp[0] not=? 1 {return}
+    let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[1]
+    if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
+        let plen=ph[1]
+        if plen <? 32 and plen <? ph[2] {
+            let bp=(buf.ptr as ptr<XEWord>) - 3
+            bp[1]=0
+            bp[0]=2
+            let slot=((ph as ptr<uint8>) + 24) as ptr<ptr<XEWord>>
+            slot[plen]=bp
+            ph[1]=plen + 1
+            buf=[]
+            return
+        }
+        if plen >=? 32 {return}
+    }
+    xe_decls_put_slow(@buf)
 }
 check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let head=call_head(n expected)

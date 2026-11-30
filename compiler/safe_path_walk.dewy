@@ -584,6 +584,76 @@ ut_add_local=(l:PathWalkWord whole:bool field:PathWalkWord):>void=>$unsafe {
     if ut_o =? 0 {ut_o=o}
     ut_m |= m
 }
+ut_acc_str_interp=(n:PathWalkWord):>void=>$unsafe {
+    if n <? 0 {ut_acc_str_interp(0); return}
+    let l0=PathWalkWord(nodes.ptr[n].list)
+    let nk=PathWalkWord(nodes.ptr[n].nlist)
+    let pieces:array<int64>=[]
+    pieces.reserve(nk)
+    loop i in [PathWalkWord(0)..nk) {
+        let x=PathWalkWord(lists.ptr[l0 + i])
+        ut_acc(x)
+        pieces.push(x)
+    }
+    ut_joined(pieces n)
+}
+ut_acc_str_concat=(n:PathWalkWord):>void=>$unsafe {
+    if n <? 0 {ut_acc_str_concat(0); return}
+    let pieces:array<int64>=[]
+    ut_pieces(n @pieces)
+    loop x in pieces {ut_acc(x)}
+    ut_joined(pieces n)
+}
+ut_acc_call=(n:PathWalkWord):>void=>$unsafe {
+    if n <? 0 {ut_acc_call(0); return}
+    let f=PathWalkWord(nodes.ptr[n].sym)
+    let d:PathWalkWord=if f >? 0 and f <? fns.length {PathWalkWord(fns.ptr[f].decl)} else {0}
+    if d not=? 0 {
+        if ut_safe_result(PathWalkWord(fns.ptr[f].ret)) >? 0 {return}
+        let is_u=if f <? ut_fu.length and ut_fu.ptr[f] not=? 0 {ut_fu.ptr[f] =? 1} else {ut_user_fn(f)}
+        if is_u {
+            # (its result's own origin, the arguments its result holds, and the ones it joins
+            # to a base: a traversal where the argument is unproven)
+            ut_read(2 f)
+            if ut_ret.length >? 0 {
+                let r0=ut_ret.get(f)
+                if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
+            }
+            let rm:PathWalkWord=if ut_rmask.length >? 0 {ut_rmask.get(f) ?? 0} else {0}
+            if rm not=? 0 {
+                let l0=PathWalkWord(nodes.ptr[n].list)
+                let na=PathWalkWord(nodes.ptr[n].nlist)
+                loop i in [PathWalkWord(0)..min(na UT_PARAMS)) {
+                    if rm & (PathWalkWord(1) << (UT_JOIN + i)) not=? 0 {
+                        let x=PathWalkWord(lists.ptr[l0 + i])
+                        let bits=ut_arg_bits(x)
+                        if bits <? 0 {ut_add(ut_origin_call(n d 2) 0)} else {ut_m |= bits}
+                    }
+                    if rm & (PathWalkWord(1) << i) not=? 0 {ut_acc(PathWalkWord(lists.ptr[l0 + i]))}
+                }
+            }
+            return
+        }
+    }
+    # (a library function, a constructor, a conversion, a call of a function value: what its
+    # arguments hold, and what the functions it is given return)
+    let ca=PathWalkWord(nodes.ptr[n].a)
+    let l0=PathWalkWord(nodes.ptr[n].list)
+    let nk=PathWalkWord(nodes.ptr[n].nlist)
+    if ca not=? 0 {ut_acc(ca)}
+    loop i in [PathWalkWord(0)..nk) {
+        let x=PathWalkWord(lists.ptr[l0 + i])
+        if nodes.ptr[x].kind =? 'lambda' and nodes.ptr[x].sym >? 0 and PathWalkWord(nodes.ptr[x].sym) <? fns.length {
+            let lf=PathWalkWord(nodes.ptr[x].sym)
+            ut_read(2 lf)
+            if ut_ret.length >? 0 {
+                let r0=ut_ret.get(lf)
+                if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
+            }
+        }
+        else {ut_acc(x)}
+    }
+}
 # the origin (position + 1) of a traversal n's value may hold, and the parameters it holds or
 # joins, added to ut_o and ut_m
 ut_acc=(n0:PathWalkWord):>void=>$unsafe {
@@ -600,24 +670,12 @@ ut_acc=(n0:PathWalkWord):>void=>$unsafe {
         }
         if k =? 'str_lit' {
             if nodes.ptr[n].aux =? 0 {return}
-            let l0=PathWalkWord(nodes.ptr[n].list)
-            let nk=PathWalkWord(nodes.ptr[n].nlist)
-            let pieces:array<int64>=[]
-            pieces.reserve(nk)
-            loop i in [PathWalkWord(0)..nk) {
-                let x=PathWalkWord(lists.ptr[l0 + i])
-                ut_acc(x)
-                pieces.push(x)
-            }
-            ut_joined(pieces n)
+            ut_acc_str_interp(n)
             return
         }
         if k =? 'binary' and nodes.ptr[n].aux =? 0 and node_op(nodes.ptr[n].op_ext) =? int32(58) and prune(t) =? T_STR {
             # (`"{base}/" + name`: the pieces, as an interpolation's)
-            let pieces:array<int64>=[]
-            ut_pieces(n @pieces)
-            loop x in pieces {ut_acc(x)}
-            ut_joined(pieces n)
+            ut_acc_str_concat(n)
             return
         }
         if k =? 'pair' {
@@ -648,53 +706,7 @@ ut_acc=(n0:PathWalkWord):>void=>$unsafe {
             continue
         }
         if k =? 'call' {
-            let f=PathWalkWord(nodes.ptr[n].sym)
-            let d:PathWalkWord=if f >? 0 and f <? fns.length {PathWalkWord(fns.ptr[f].decl)} else {0}
-            if d not=? 0 {
-                if ut_safe_result(PathWalkWord(fns.ptr[f].ret)) >? 0 {return}
-                let is_u=if f <? ut_fu.length and ut_fu.ptr[f] not=? 0 {ut_fu.ptr[f] =? 1} else {ut_user_fn(f)}
-                if is_u {
-                    # (its result's own origin, the arguments its result holds, and the ones it joins
-                    # to a base: a traversal where the argument is unproven)
-                    ut_read(2 f)
-                    if ut_ret.length >? 0 {
-                        let r0=ut_ret.get(f)
-                        if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
-                    }
-                    let rm:PathWalkWord=if ut_rmask.length >? 0 {ut_rmask.get(f) ?? 0} else {0}
-                    if rm not=? 0 {
-                        let l0=PathWalkWord(nodes.ptr[n].list)
-                        let na=PathWalkWord(nodes.ptr[n].nlist)
-                        loop i in [PathWalkWord(0)..min(na UT_PARAMS)) {
-                            if rm & (PathWalkWord(1) << (UT_JOIN + i)) not=? 0 {
-                                let x=PathWalkWord(lists.ptr[l0 + i])
-                                let bits=ut_arg_bits(x)
-                                if bits <? 0 {ut_add(ut_origin_call(n d 2) 0)} else {ut_m |= bits}
-                            }
-                            if rm & (PathWalkWord(1) << i) not=? 0 {ut_acc(PathWalkWord(lists.ptr[l0 + i]))}
-                        }
-                    }
-                    return
-                }
-            }
-            # (a library function, a constructor, a conversion, a call of a function value: what its
-            # arguments hold, and what the functions it is given return)
-            let ca=PathWalkWord(nodes.ptr[n].a)
-            let l0=PathWalkWord(nodes.ptr[n].list)
-            let nk=PathWalkWord(nodes.ptr[n].nlist)
-            if ca not=? 0 {ut_acc(ca)}
-            loop i in [PathWalkWord(0)..nk) {
-                let x=PathWalkWord(lists.ptr[l0 + i])
-                if nodes.ptr[x].kind =? 'lambda' and nodes.ptr[x].sym >? 0 and PathWalkWord(nodes.ptr[x].sym) <? fns.length {
-                    let lf=PathWalkWord(nodes.ptr[x].sym)
-                    ut_read(2 lf)
-                    if ut_ret.length >? 0 {
-                        let r0=ut_ret.get(lf)
-                        if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
-                    }
-                }
-                else {ut_acc(x)}
-            }
+            ut_acc_call(n)
             return
         }
         if k =? 'if_' {
@@ -1234,6 +1246,102 @@ ut_visit_list=(b:PathWalkWord):>void=>$unsafe {
     }
     if ut_narrowed.length >? mark {ut_narrowed.truncate(mark)}
 }
+ut_warn_declared=(v:PathWalkWord nm:PathWalkWord):>void=>$unsafe {
+    if v <? 0 {ut_warn_declared(0 0); return}
+    ut_unproven(v "`{name_of(nm)}` is declared a SafePath")
+}
+ut_visit_vardecl=(n:PathWalkWord):>void=>$unsafe {
+    if n <? 0 {ut_visit_vardecl(0); return}
+    let v=PathWalkWord(nodes.ptr[n].b)
+    if v not=? 0 {
+        let vk=nodes.ptr[v].kind
+        if vk not=? 'ident' and vk not=? 'int_lit' and vk not=? 'bool_lit' {ut_visit(v)}
+    }
+    let id=PathWalkWord(nodes.ptr[n].sym)
+    if v =? 0 or id <=? 0 {return}
+    let global=ut_global_decl(n id)
+    let vt=PathWalkWord(nodes.ptr[v].type)
+    if not global {
+        let lt=PathWalkWord(locals.ptr[id].type)
+        let v_text=vt =? 0 or ((if vt <? ut_tb8.length and ut_tb8.ptr[vt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[vt])} else {ut_type_bits(vt)}) & UT_T_TEXT) not=? 0
+        let l_text=lt =? 0 or ((if lt <? ut_tb8.length and ut_tb8.ptr[lt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[lt])} else {ut_type_bits(lt)}) & UT_T_TEXT) not=? 0
+        if not v_text and not l_text {return}
+        let o=if v_text {ut_val(v)} else {0}
+        let m=if v_text {ut_m} else {0}
+        if o not=? 0 or m not=? 0 {ut_flow_with(id v o m)}
+        if not ut_first {return}
+        let ids=ut_slot(id)
+        if ut_safe_used and ut_names_safe(PathWalkWord(nodes.ptr[n].a)) and node_aux2(nodes.ptr[n].op_ext) not=? 1 and ut_safe_contract(lt) {
+            ut_ls.ptr[ids] |= UT_L_DECLARED
+            if not ut_safe(v) {ut_warn_declared(v PathWalkWord(nodes.ptr[n].name))}
+        }
+        if (PathWalkWord(locals.ptr[id].flags) & LF_ASSIGNED) =? 0 {
+            ut_linit.ptr[ids]=v
+            if ut_safe_result(lt) not=? 0 and ut_safe(v) {ut_ls.ptr[ids] |= UT_L_SAFE}
+            if prune(lt) =? T_STR {
+                let c=PathWalkWord(ut_text_class(v))
+                ut_ls.ptr[ids]=int64(PathWalkWord(ut_ls.ptr[ids]) | (c << 2))
+            }
+        }
+        return
+    }
+    let o=ut_val(v)
+    let m=ut_m
+    ut_mark_global(id o m)
+    if ut_first and ut_global_single(id) {
+        if ut_is_path(PathWalkWord(globals.ptr[id].type)) and ut_safe(v) {ut_safe_globals[id]=true} else if prune(PathWalkWord(globals.ptr[id].type)) =? T_STR {
+            let c=ut_text_class(v)
+            if c not=? 0 {ut_text_globals[id]=c}
+        }
+    }
+}
+ut_visit_assign=(n:PathWalkWord):>void=>$unsafe {
+    if n <? 0 {ut_visit_assign(0); return}
+    let a=PathWalkWord(nodes.ptr[n].a)
+    let b=PathWalkWord(nodes.ptr[n].b)
+    if a not=? 0 {
+        let ak=nodes.ptr[a].kind
+        if ak not=? 'ident' and ak not=? 'int_lit' and ak not=? 'bool_lit' {ut_visit(a)}
+    }
+    if b not=? 0 {
+        let bk=nodes.ptr[b].kind
+        if bk not=? 'ident' and bk not=? 'int_lit' and bk not=? 'bool_lit' {ut_visit(b)}
+    }
+    let target=a
+    let field:PathWalkWord=0
+    loop target not=? 0 and (nodes.ptr[target].kind =? 'field' or nodes.ptr[target].kind =? 'index') {
+        field=if nodes.ptr[target].kind =? 'field' {PathWalkWord(nodes.ptr[target].name)} else {0}
+        target=PathWalkWord(nodes.ptr[target].a)
+    }
+    if target =? 0 or nodes.ptr[target].kind not=? 'ident' {return}
+    let bt=if b not=? 0 {PathWalkWord(nodes.ptr[b].type)} else {0}
+    let b_text=bt =? 0 or ((if bt <? ut_tb8.length and ut_tb8.ptr[bt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[bt])} else {ut_type_bits(bt)}) & UT_T_TEXT) not=? 0
+    if not b_text {
+        if nodes.ptr[target].aux =? int32(1) and nodes.ptr[target].sym >? 0 and ut_first and ut_safe_used and target =? a {
+            let l=PathWalkWord(nodes.ptr[target].sym)
+            if (ut_ls.ptr[ut_slot(l)] | ut_ls.ptr[ut_slot(ut_root(l))]) & UT_L_DECLARED not=? 0 and not ut_safe(b) {
+                ut_warn_declared(b PathWalkWord(nodes.ptr[target].name))
+            }
+        }
+        return
+    }
+    let o=ut_val(b)
+    let m=ut_m
+    if nodes.ptr[target].aux =? int32(1) and nodes.ptr[target].sym >? 0 {
+        let l=PathWalkWord(nodes.ptr[target].sym)
+        if o not=? 0 or m not=? 0 {
+            # (`x.f = v`: that field; `x = v`: all of it; an element: all of it)
+            if field not=? 0 {ut_mark_field(l field o m)} else if target =? a {ut_flow_with(l b o m)}
+            else {ut_mark_local(l o m)}
+        }
+        if ut_first and target =? a and (ut_ls.ptr[ut_slot(l)] | ut_ls.ptr[ut_slot(ut_root(l))]) & UT_L_DECLARED not=? 0 and not ut_safe(b) {
+            ut_warn_declared(b PathWalkWord(nodes.ptr[target].name))
+        }
+    }
+    else if nodes.ptr[target].aux =? int32(2) {
+        ut_mark_global(PathWalkWord(nodes.ptr[target].sym) o m)
+    }
+}
 ut_visit=(n0:PathWalkWord):>void=>$unsafe {
     let n=n0
     loop true {
@@ -1261,95 +1369,11 @@ ut_visit=(n0:PathWalkWord):>void=>$unsafe {
                 continue
             }
             <'vardecl'> => {
-                let v=PathWalkWord(nodes.ptr[n].b)
-                if v not=? 0 {
-                    let vk=nodes.ptr[v].kind
-                    if vk not=? 'ident' and vk not=? 'int_lit' and vk not=? 'bool_lit' {ut_visit(v)}
-                }
-                let id=PathWalkWord(nodes.ptr[n].sym)
-                if v =? 0 or id <=? 0 {return}
-                let global=ut_global_decl(n id)
-                let vt=PathWalkWord(nodes.ptr[v].type)
-                if not global {
-                    let lt=PathWalkWord(locals.ptr[id].type)
-                    let v_text=vt =? 0 or ((if vt <? ut_tb8.length and ut_tb8.ptr[vt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[vt])} else {ut_type_bits(vt)}) & UT_T_TEXT) not=? 0
-                    let l_text=lt =? 0 or ((if lt <? ut_tb8.length and ut_tb8.ptr[lt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[lt])} else {ut_type_bits(lt)}) & UT_T_TEXT) not=? 0
-                    if not v_text and not l_text {return}
-                    let o=if v_text {ut_val(v)} else {0}
-                    let m=if v_text {ut_m} else {0}
-                    if o not=? 0 or m not=? 0 {ut_flow_with(id v o m)}
-                    if not ut_first {return}
-                    let ids=ut_slot(id)
-                    if ut_safe_used and ut_names_safe(PathWalkWord(nodes.ptr[n].a)) and node_aux2(nodes.ptr[n].op_ext) not=? 1 and ut_safe_contract(lt) {
-                        ut_ls.ptr[ids] |= UT_L_DECLARED
-                        if not ut_safe(v) {ut_unproven(v "`{name_of(PathWalkWord(nodes.ptr[n].name))}` is declared a SafePath")}
-                    }
-                    if (PathWalkWord(locals.ptr[id].flags) & LF_ASSIGNED) =? 0 {
-                        ut_linit.ptr[ids]=v
-                        if ut_safe_result(lt) not=? 0 and ut_safe(v) {ut_ls.ptr[ids] |= UT_L_SAFE}
-                        if prune(lt) =? T_STR {
-                            let c=ut_text_class(v)
-                            ut_ls.ptr[ids] |= c << 2
-                        }
-                    }
-                    return
-                }
-                let o=ut_val(v)
-                let m=ut_m
-                ut_mark_global(id o m)
-                if ut_first and ut_global_single(id) {
-                    if ut_is_path(PathWalkWord(globals.ptr[id].type)) and ut_safe(v) {ut_safe_globals[id]=true} else if prune(PathWalkWord(globals.ptr[id].type)) =? T_STR {
-                        let c=ut_text_class(v)
-                        if c not=? 0 {ut_text_globals[id]=c}
-                    }
-                }
+                ut_visit_vardecl(n)
                 return
             }
             <'assign'> => {
-                let a=PathWalkWord(nodes.ptr[n].a)
-                let b=PathWalkWord(nodes.ptr[n].b)
-                if a not=? 0 {
-                    let ak=nodes.ptr[a].kind
-                    if ak not=? 'ident' and ak not=? 'int_lit' and ak not=? 'bool_lit' {ut_visit(a)}
-                }
-                if b not=? 0 {
-                    let bk=nodes.ptr[b].kind
-                    if bk not=? 'ident' and bk not=? 'int_lit' and bk not=? 'bool_lit' {ut_visit(b)}
-                }
-                let target=a
-                let field:PathWalkWord=0
-                loop target not=? 0 and (nodes.ptr[target].kind =? 'field' or nodes.ptr[target].kind =? 'index') {
-                    field=if nodes.ptr[target].kind =? 'field' {PathWalkWord(nodes.ptr[target].name)} else {0}
-                    target=PathWalkWord(nodes.ptr[target].a)
-                }
-                if target =? 0 or nodes.ptr[target].kind not=? 'ident' {return}
-                let bt=if b not=? 0 {PathWalkWord(nodes.ptr[b].type)} else {0}
-                let b_text=bt =? 0 or ((if bt <? ut_tb8.length and ut_tb8.ptr[bt] not=? uint8(0) {PathWalkWord(ut_tb8.ptr[bt])} else {ut_type_bits(bt)}) & UT_T_TEXT) not=? 0
-                if not b_text {
-                    if nodes.ptr[target].aux =? int32(1) and nodes.ptr[target].sym >? 0 and ut_first and ut_safe_used and target =? a {
-                        let l=PathWalkWord(nodes.ptr[target].sym)
-                        if (ut_ls.ptr[ut_slot(l)] | ut_ls.ptr[ut_slot(ut_root(l))]) & UT_L_DECLARED not=? 0 and not ut_safe(b) {
-                            ut_unproven(b "`{name_of(PathWalkWord(nodes.ptr[target].name))}` is declared a SafePath")
-                        }
-                    }
-                    return
-                }
-                let o=ut_val(b)
-                let m=ut_m
-                if nodes.ptr[target].aux =? int32(1) and nodes.ptr[target].sym >? 0 {
-                    let l=PathWalkWord(nodes.ptr[target].sym)
-                    if o not=? 0 or m not=? 0 {
-                        # (`x.f = v`: that field; `x = v`: all of it; an element: all of it)
-                        if field not=? 0 {ut_mark_field(l field o m)} else if target =? a {ut_flow_with(l b o m)}
-                        else {ut_mark_local(l o m)}
-                    }
-                    if ut_first and target =? a and (ut_ls.ptr[ut_slot(l)] | ut_ls.ptr[ut_slot(ut_root(l))]) & UT_L_DECLARED not=? 0 and not ut_safe(b) {
-                        ut_unproven(b "`{name_of(PathWalkWord(nodes.ptr[target].name))}` is declared a SafePath")
-                    }
-                }
-                else if nodes.ptr[target].aux =? int32(2) {
-                    ut_mark_global(PathWalkWord(nodes.ptr[target].sym) o m)
-                }
+                ut_visit_assign(n)
                 return
             }
             <'return_'> => {

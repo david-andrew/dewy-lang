@@ -2,7 +2,7 @@ $runtime_checks
 
 # Direct reader entry points and lazy token expansion.
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (kids lists nodes set_list)
+from p"ast.jo" import (kid kids lists nkids nodes set_list)
 from p"check.jo" import (check_all target_arm64 target_macos target_wasm target_windows test_mode watch_build)
 from p"dewy_context.jo" import (dc_parser)
 from p"dewy_direct.jo" import (DC_LAZY_BODY)
@@ -145,9 +145,16 @@ dc_force_body=(d:int64):>void=>$unsafe {
         i-=1
     }
     dir_apply_rows(node_start)
-    let prefix=kids(b)
-    loop st in kids(body) {prefix.push(st)}
-    set_list(body prefix)
+    let bnk=nkids(b)
+    if bnk >? 0 {
+        let prefix=kids(b)
+        let bdnk=nkids(body)
+        if bdnk >? 0 {
+            prefix.reserve(bnk + bdnk)
+            loop j in [0..bdnk) {prefix.push(kid(body j))}
+        }
+        set_list(body prefix)
+    }
     nodes[b]=nodes.ptr[body]
     dc_parser.tokens=saved_tokens
     dc_parser.at=saved_at

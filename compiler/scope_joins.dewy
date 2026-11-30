@@ -4,7 +4,7 @@ from p"checker_binding_inputs.dewy" import (binding_leaves)
 from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym)
 from p"checked_expression_nodes.dewy" import (bc_assign mk_ident_local)
 
-from p"ast.jo" import (NF_CHECKED NF_UNSCOPED add_flag has_flag kids mk nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_UNSCOPED add_flag has_flag kid kids mk nkids nodes set_list)
 from p"check.jo" import (LF_DECL locals)
 from p"checker_state.dewy" import SK
 from p"type_ops.dewy" import (dt mk_var unify)
@@ -56,7 +56,8 @@ scope_join_scan=(n:SJWord @join:ScopeJoin):>dict<int64 int64>=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'block' {
         if has_flag(n NF_UNSCOPED) {
-            loop child in kids(n) {
+            loop i in [0..nkids(n)) {
+                let child=kid(n i)
                 scope_join_merge(@bindings scope_join_scan(child @join) false @join)
                 if not join.loop_body and stmt_terminates(child) {return dict<int64 int64>()}
             }
@@ -84,7 +85,7 @@ scope_join_scan=(n:SJWord @join:ScopeJoin):>dict<int64 int64>=>$unsafe {
     if k =? 'match_' {
         bindings=scope_join_scan(SJWord(nodes.ptr[n].a) @join)
         let branches=dict<int64 int64>()
-        loop arm in kids(n) {scope_join_merge(@branches scope_join_scan(SJWord(nodes.ptr[arm].b) @join) true @join)}
+        loop i in [0..nkids(n)) {scope_join_merge(@branches scope_join_scan(SJWord(nodes.ptr[kid(n i)].b) @join) true @join)}
         scope_join_merge(@bindings branches false @join)
         return bindings
     }
@@ -93,7 +94,7 @@ scope_join_scan=(n:SJWord @join:ScopeJoin):>dict<int64 int64>=>$unsafe {
         if fields_ & 1 not=? 0 {scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[n].a) @join) false @join)}
         if fields_ & 2 not=? 0 {scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[n].b) @join) false @join)}
         if fields_ & 4 not=? 0 {scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[n].c) @join) false @join)}
-        if fields_ & 16 not=? 0 {loop child in kids(n) {scope_join_merge(@bindings scope_join_scan(child @join) false @join)}}
+        if fields_ & 16 not=? 0 {loop i in [0..nkids(n)) {scope_join_merge(@bindings scope_join_scan(kid(n i) @join) false @join)}}
     }
     if (k =? 'vardecl' or k =? 'const_') and nodes.ptr[n].nlist >? 0 {
         loop leaf in binding_leaves(kids(n)) {
@@ -122,10 +123,11 @@ scope_join_scan=(n:SJWord @join:ScopeJoin):>dict<int64 int64>=>$unsafe {
 scope_join_needed=(body:SJWord):>bool=>$unsafe {
     if body =? 0 or not has_flag(body NF_UNSCOPED) {return false}
     if node_aux2(nodes.ptr[body].op_ext) not=? 1794 {return true}
-    loop child in kids(body) {
+    loop i in [0..nkids(body)) {
+        let child=kid(body i)
         let control=if nodes.ptr[child].kind =? 'exprstmt' {SJWord(nodes.ptr[child].a)} else {child}
         if nodes.ptr[control].kind =? 'match_' {
-            loop arm in kids(control) {if scope_join_needed(SJWord(nodes.ptr[arm].b)) {return true}}
+            loop j in [0..nkids(control)) {if scope_join_needed(SJWord(nodes.ptr[kid(control j)].b)) {return true}}
         } else if scope_join_needed(SJWord(nodes.ptr[control].b)) or scope_join_needed(SJWord(nodes.ptr[control].c)) {return true}
     }
     false
@@ -133,13 +135,13 @@ scope_join_needed=(body:SJWord):>bool=>$unsafe {
 scope_join_begin=(n:SJWord):>SJWord=>$unsafe {
     let needed=false
     if nodes.ptr[n].kind =? 'match_' {
-        loop arm in kids(n) {if scope_join_needed(SJWord(nodes.ptr[arm].b)) {needed=true;break}}
+        loop i in [0..nkids(n)) {if scope_join_needed(SJWord(nodes.ptr[kid(n i)].b)) {needed=true;break}}
     } else {needed=scope_join_needed(SJWord(nodes.ptr[n].b)) or scope_join_needed(SJWord(nodes.ptr[n].c))}
     if not needed {return 0}
     let join=ScopeJoin[loop_body=nodes.ptr[n].kind =? 'while_']
     let bindings=dict<int64 int64>()
     if nodes.ptr[n].kind =? 'match_' {
-        loop arm in kids(n) {scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[arm].b) @join) true @join)}
+        loop i in [0..nkids(n)) {scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[kid(n i)].b) @join) true @join)}
     } else {
         bindings=scope_join_scan(SJWord(nodes.ptr[n].b) @join)
         scope_join_merge(@bindings scope_join_scan(SJWord(nodes.ptr[n].c) @join) true @join)

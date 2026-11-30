@@ -730,10 +730,21 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             }
         }
         let dk=DX_DISPATCH[c0]
+        if dk =? 2 {
+            let sym_u64=DxUWord(DX_SOLO_TOK[c0])
+            sl[0]=1
+            sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
+            sl[3]=DxUWord(flags) | (sym_u64 << 32)
+            sl=sl + 4; flags=0; i+=1
+            if dx_g_skip {
+                if sym_u64 =? 1 or sym_u64 =? 3 or sym_u64 =? 5 {dx_g_nesting+=1}
+                else if sym_u64 =? 2 or sym_u64 =? 4 or sym_u64 =? 6 {dx_g_nesting-=1}
+            }
+            continue
+        }
         if dk =? 1 {
             let icls=dx_cur_cls
-            let c1=bytes[i + 1]
-            if (icls[c1] & 2) not=? 0 {
+            if (icls[bytes[i + 1]] & 2) not=? 0 {
                 let start:DxWord=i
                 i+=2
                 loop (icls[bytes[i]] & 2) not=? 0 {
@@ -744,7 +755,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 sl[1]=DxUWord(start)
                 sl[2]=DxUWord(i)
                 if n <=? 8 and start + 8 <=? stopw {
-                    let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & DX_LEN_MASK[n]
+                    let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & DX_LEN_MASK[n & 15]
                     let slot=dx_ic_p + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
                     if slot[0] =? key {
                         let v=slot[1]
@@ -769,11 +780,14 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 flags=0
                 continue
             }
-            if c0 =? b'r' and (c1 =? b'"' or c1 =? b'\'') {
-                i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags c0)
-                sl=(dx_g_slots + dx_g_count) as ptr<uint64>
-                flags=dx_g_flags
-                continue
+            if c0 =? b'r' {
+                let q1=bytes[i + 1]
+                if q1 =? b'"' or q1 =? b'\'' {
+                    i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags c0)
+                    sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+                    flags=dx_g_flags
+                    continue
+                }
             }
             let id1=DxWord(dx_id1_p[c0])
             if id1 >? 0 {
@@ -793,42 +807,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             flags=0
             continue
         }
-        if dk =? 2 {
-            let sym_u64=DxUWord(DX_SOLO_TOK[c0])
-            sl[0]=1
-            sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
-            sl[3]=DxUWord(flags) | (sym_u64 << 32)
-            sl=sl + 4; flags=0; i+=1
-            if dx_g_skip {
-                if sym_u64 =? 1 or sym_u64 =? 3 or sym_u64 =? 5 {dx_g_nesting+=1}
-                else if sym_u64 =? 2 or sym_u64 =? 4 or sym_u64 =? 6 {dx_g_nesting-=1}
-            }
-            continue
-        }
-        if dk =? 3 {
-            let start:DxWord=i
-            let next=bytes[start + 1]
-            let stag:DxWord=0
-            if next <? 128 {
-                let idx=(DxUWord(c0) << 7) | DxUWord(next)
-                stag=DxWord(dx_g_sym_tags[idx])
-            }
-            if stag not=? 0 {
-                i+=if stag <=? 25 {1} else {2}
-                sl[0]=1
-                sl[1]=DxUWord(start); sl[2]=DxUWord(i)
-                sl[3]=DxUWord(flags) | (DxUWord(stag) << 32)
-            } else {
-                i=dx_handle_op_slow(bytes start stopw flags sl)
-            }
-            sl=sl + 4; flags=0
-            if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
-                i=dx_handle_lazy_body(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
-                sl=(dx_g_slots + dx_g_count) as ptr<uint64>
-            }
-            continue
-        }
-        if dk =? 4 {
+        if b'0' <=? c0 and c0 <=? b'9' {
             let start:DxWord=i
             if not (c0 =? b'0' and (dx_cur_cls[bytes[i + 1]] & 1) not=? 0) {
                 i+=1
@@ -845,7 +824,31 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             sl[3]=DxUWord(flags)
             sl=sl + 4; flags=0; continue
         }
-        i=dx_handle_other(bytes i stopw dk (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
+        if DX_DISPATCH[c0] =? 3 {
+            let start:DxWord=i
+            let next=bytes[start + 1]
+            let stag:DxWord=0
+            if next <? 128 {
+                let idx=(DxWord(c0) << 7) | DxWord(next)
+                stag=DxWord(dx_g_sym_tags[idx])
+            }
+            if stag not=? 0 {
+                i+=if stag <=? 25 {1} else {2}
+                sl[0]=1
+                sl[1]=DxUWord(start); sl[2]=DxUWord(i)
+                sl[3]=DxUWord(flags) | (DxUWord(stag) << 32)
+                sl=sl + 4; flags=0
+                if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
+                    i=dx_handle_lazy_body(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
+                    sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+                }
+            } else {
+                i=dx_handle_op_slow(bytes start stopw flags sl)
+                sl=sl + 4; flags=0
+            }
+            continue
+        }
+        i=dx_handle_other(bytes i stopw DX_DISPATCH[c0] (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
         sl=(dx_g_slots + dx_g_count) as ptr<uint64>
         flags=dx_g_flags
     }
@@ -923,7 +926,7 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
     let stopw=DxWord(stop)
     let end_c:uint8=if stopw <? slen {bytes[stopw]} else {0}
     let tmp_bytes:array<uint8>=[]
-    if end_c not=? 0 and end_c not=? b'}' and end_c not=? b')' and end_c not=? b']' and end_c not=? b';' and end_c not=? b',' {
+    if end_c not=? 0 and end_c not=? b'\n' and end_c not=? b'\r' and end_c not=? b'\t' and end_c not=? b'}' and end_c not=? b')' and end_c not=? b']' and end_c not=? b';' and end_c not=? b',' {
         tmp_bytes.reserve(stopw + 1)
         __set_len(tmp_bytes stopw + 1)
         if stopw >? 0 {mem_copy(tmp_bytes.ptr bytes stopw)}

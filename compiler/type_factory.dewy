@@ -30,12 +30,80 @@ let tc_inputs:ptr<TypeFactoryInput>=$unsafe (uint64(0) as ptr<TypeFactoryInput>)
 let tc_nest:array<int16>=[]
 let tc_instances:dict<StructInstanceKey int64>=[]
 let tc_instance_groups:array<array<int64>>=[]
-let tc_instance_group:dict<int64 int64>=[]
-let tc_group_arr:array<int32>=[]
-let tc_mono:dict<int64 int64>=[]
-let tc_mono_arr:array<int32>=[]
+let tc_ht_keys:array<int64>=[]
+let tc_ht_grp:array<int32>=[]
+let tc_ht_mono:array<int32>=[]
+let tc_ht_count:CWord=0
+let tc_ht_mono_any:bool=false
 type_factory_bind=(input:ptr<TypeFactoryInput>):>CWord=>{
-    tc_inputs=input; tc_nest=[]; tc_instances=[]; tc_instance_groups=[]; tc_instance_group=[]; tc_group_arr=[]; tc_mono=[]; tc_mono_arr=[]; 0
+    tc_inputs=input; tc_nest=[]; tc_instances=[]; tc_instance_groups=[]
+    tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; 0
+}
+tc_ht_find=(decl:CWord):>CWord=>$unsafe {
+    let cap=CWord(tc_ht_keys.length)
+    if cap =? 0 or decl =? 0 {return -1}
+    let mask=cap - 1
+    let h=(decl xor (decl >> 16)) * 2654435761
+    let slot=(h xor (h >> 16)) & mask
+    let kp=tc_ht_keys.ptr
+    loop true {
+        let k=CWord(kp[slot])
+        if k =? decl {return slot}
+        if k =? 0 {return -1}
+        slot=(slot + 1) & mask
+    }
+    -1
+}
+tc_ht_grow=(new_cap:CWord):>void=>$unsafe {
+    let old_cap=CWord(tc_ht_keys.length)
+    let nk:array<int64>=[]
+    let ng:array<int32>=[]
+    let nm:array<int32>=[]
+    nk.resize(new_cap)
+    ng.resize(new_cap)
+    nm.resize(new_cap)
+    if old_cap >? 0 {
+        let mask=new_cap - 1
+        let okp=tc_ht_keys.ptr
+        let ogp=tc_ht_grp.ptr
+        let omp=tc_ht_mono.ptr
+        let nkp=nk.ptr
+        let ngp=ng.ptr
+        let nmp=nm.ptr
+        loop i in [CWord(0)..old_cap) {
+            let k=CWord(okp[i])
+            if k not=? 0 {
+                let h=(k xor (k >> 16)) * 2654435761
+                let slot=(h xor (h >> 16)) & mask
+                loop nkp[slot] not=? 0 {slot=(slot + 1) & mask}
+                nkp[slot]=int64(k)
+                ngp[slot]=ogp[i]
+                nmp[slot]=omp[i]
+            }
+        }
+    }
+    tc_ht_keys=nk
+    tc_ht_grp=ng
+    tc_ht_mono=nm
+}
+tc_ht_slot=(decl:CWord):>CWord=>$unsafe {
+    if tc_ht_keys.length =? 0 {tc_ht_grow(256)}
+    else if (tc_ht_count + 1) * 2 >? CWord(tc_ht_keys.length) {tc_ht_grow(CWord(tc_ht_keys.length) * 2)}
+    let mask=CWord(tc_ht_keys.length) - 1
+    let h=(decl xor (decl >> 16)) * 2654435761
+    let slot=(h xor (h >> 16)) & mask
+    let kp=tc_ht_keys.ptr
+    loop true {
+        let k=CWord(kp[slot])
+        if k =? decl {return slot}
+        if k =? 0 {
+            kp[slot]=int64(decl)
+            tc_ht_count += 1
+            return slot
+        }
+        slot=(slot + 1) & mask
+    }
+    0
 }
 tc_type_string=(t:CWord):>string=>tf_string(t false)
 tc_soa_inst=(p:CWord):>CWord=>$unsafe {
@@ -97,18 +165,14 @@ tc_nesting=(t0:CWord lim:CWord):>CWord=>$unsafe {
     d + 1
 }
 tc_struct_inst_mono=(decl:CWord):>CWord=>$unsafe {
-    if tc_inputs[0].structs[0].length <=? 1 {
-        if tc_mono_arr.length >? 0 {tc_mono_arr.clear()}
-        if tc_mono.length >? 0 {tc_mono.clear()}
+    if tc_inputs[0].structs[0].length <=? 1 and tc_ht_mono_any {
+        if tc_ht_mono.length >? 0 {mem_set(tc_ht_mono.ptr as ptr<uint8> 0 tc_ht_mono.length * 4)}
+        tc_ht_mono_any=false
     }
-    if decl >=? 0 {
-        if decl <? tc_mono_arr.length {
-            let c=CWord(tc_mono_arr.ptr[decl])
-            if c not=? 0 {return c}
-        }
-    } else {
-        let cached=tc_mono.get(decl)
-        if cached isnt? none {return cached as int64}
+    let sl=tc_ht_find(decl)
+    if sl >=? 0 {
+        let c=CWord(tc_ht_mono.ptr[sl])
+        if c not=? 0 {return c}
     }
     tc_struct_inst(decl [])
 }
@@ -116,20 +180,14 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     if decl =? 0 {return uu_mk_union(targs)}
     if decl =? tc_inputs[0].soa_decl[0] {return tc_soa_inst(targs[0])}
     let nt:CWord=targs.length
-    if nt =? 0 {
-        if tc_inputs[0].structs[0].length <=? 1 {
-            if tc_mono_arr.length >? 0 {tc_mono_arr.clear()}
-            if tc_mono.length >? 0 {tc_mono.clear()}
-        }
-        if decl >=? 0 {
-            if decl <? tc_mono_arr.length {
-                let c=CWord(tc_mono_arr.ptr[decl])
-                if c not=? 0 {return c}
-            }
-        } else {
-            let cached=tc_mono.get(decl)
-            if cached isnt? none {return cached as int64}
-        }
+    if nt =? 0 and tc_inputs[0].structs[0].length <=? 1 and tc_ht_mono_any {
+        if tc_ht_mono.length >? 0 {mem_set(tc_ht_mono.ptr as ptr<uint8> 0 tc_ht_mono.length * 4)}
+        tc_ht_mono_any=false
+    }
+    let sl=tc_ht_find(decl)
+    if nt =? 0 and sl >=? 0 {
+        let c=CWord(tc_ht_mono.ptr[sl])
+        if c not=? 0 {return c}
     }
     let stable=true
     let tap=targs.ptr
@@ -139,12 +197,7 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
         if tu_has_var(tap[i]) {stable=false}
     }
     let indexed=stable and nt >? 0
-    let group:CWord=-1
-    if decl >=? 0 {
-        if decl <? tc_group_arr.length {group=CWord(tc_group_arr.ptr[decl]) - 1}
-    } else {
-        group=tc_instance_group.get(decl) ?? (-1)
-    }
+    let group:CWord=if sl >=? 0 {CWord(tc_ht_grp.ptr[sl]) - 1} else {-1}
     if indexed {
         if group >=? 0 {
             let ginst=tc_instance_groups.ptr[group]
@@ -211,12 +264,8 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
     if group <? 0 {
         group=tc_instance_groups.length
         tc_instance_groups.push([])
-        if decl >=? 0 {
-            if decl >=? tc_group_arr.length {tc_group_arr.resize(max(decl + 64 tc_group_arr.length * 2 + 64))}
-            tc_group_arr.ptr[decl]=int32<overflow='wrap'>(group + 1)
-        } else {
-            tc_instance_group[decl] = group
-        }
+        let gsl=tc_ht_slot(decl)
+        tc_ht_grp.ptr[gsl]=int32<overflow='wrap'>(group + 1)
     }
     tc_instance_groups[group].push(idx)
     let new_glen:CWord=tc_instance_groups.ptr[group].length
@@ -238,12 +287,9 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
         tc_instances[StructInstanceKey[decl  targs]] = idx
     }
     if nt =? 0 {
-        if decl >=? 0 {
-            if decl >=? tc_mono_arr.length {tc_mono_arr.resize(max(decl + 64 tc_mono_arr.length * 2 + 64))}
-            tc_mono_arr.ptr[decl]=int32<overflow='wrap'>(res)
-        } else {
-            tc_mono[decl]=res
-        }
+        let msl=tc_ht_slot(decl)
+        tc_ht_mono.ptr[msl]=int32<overflow='wrap'>(res)
+        tc_ht_mono_any=true
     }
     res
 }

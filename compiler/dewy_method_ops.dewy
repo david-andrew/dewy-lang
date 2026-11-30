@@ -157,8 +157,8 @@ dewy_infer_methods=():>void=>$unsafe {
             let decl=dewy_methods[i].decl
             let receiver=MethodWord(nodes.ptr[kid(decl 0)].name)
             let changes=dewy_changes(MethodWord(nodes.ptr[decl].b) receiver i false)
-            loop param in kids(decl) {
-                if dewy_changes(MethodWord(nodes.ptr[param].b) receiver i false) {changes=true}
+            loop pi in [0..nkids(decl)) {
+                if dewy_changes(MethodWord(nodes.ptr[kid(decl pi)].b) receiver i false) {changes=true}
             }
             # (a `$__consume__` method owns its object: writing it changes no caller's place)
             if changes and not ownership_consumers.has(decl) {
@@ -182,8 +182,8 @@ dewy_infer_methods=():>void=>$unsafe {
             let decl=dewy_methods[i].decl
             let receiver=MethodWord(nodes.ptr[kid(decl 0)].name)
             let reads=ownership_hooks.has(decl) or dewy_reads(MethodWord(nodes.ptr[decl].b) receiver i)
-            loop param in kids(decl) {
-                if dewy_reads(MethodWord(nodes.ptr[param].b) receiver i) {reads=true}
+            loop pi in [0..nkids(decl)) {
+                if dewy_reads(MethodWord(nodes.ptr[kid(decl pi)].b) receiver i) {reads=true}
             }
             if reads {
                 dewy_methods[i].reads=true
@@ -212,12 +212,14 @@ dewy_reads=(n:MethodWord receiver:MethodWord i:MethodWord):>bool=>$unsafe {
     }
     if dewy_reads(MethodWord(nodes.ptr[n].a) receiver i) or dewy_reads(MethodWord(nodes.ptr[n].b) receiver i) {return true}
     if dewy_reads(kid_c(n) receiver i) or dewy_reads(kid_d(n) receiver i) {return true}
-    loop child in kids(n) {
-        if dewy_reads(child receiver i) {return true}
+    let nk=nkids(n)
+    loop ci in [0..nk) {
+        if dewy_reads(kid(n ci) receiver i) {return true}
     }
     if k not=? 'lambda' and k not=? 'fn_' {
-        loop child in kids2(n) {
-            if dewy_reads(child receiver i) {return true}
+        let nk2=nkids2(n)
+        loop ci in [0..nk2) {
+            if dewy_reads(kid2(n ci) receiver i) {return true}
         }
     }
     false

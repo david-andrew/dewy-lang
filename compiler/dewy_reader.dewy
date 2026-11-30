@@ -2030,15 +2030,15 @@ rd_dc_body_within=(@reader_ctx:ParserContext @reader_nodes:array<Node> open:Dewy
             break
         }
     }
-    let scount:int64=int64<overflow='wrap'>(rd_stmt_buf.length) - base
-    let slstart:int64=reader_ctx.stores.lists[0].length
+    let scount=int64<overflow='wrap'>(rd_stmt_buf.length) - int64<overflow='wrap'>(base)
+    let slstart=int64<overflow='wrap'>(reader_ctx.stores.lists[0].length)
     if scount >? 0 {
-        let sneed:int64=slstart + scount
+        let sneed=slstart + scount
         if cap(reader_ctx.stores.lists[0]) <? sneed {reader_ctx.stores.lists[0].reserve(sneed)}
         __set_len(reader_ctx.stores.lists[0] sneed)
         let ssrc=rd_stmt_buf.ptr + base
         let sdst=reader_ctx.stores.lists[0].ptr + slstart
-        loop i in [0..scount) {sdst[i]=int32<overflow='wrap'>(ssrc[i])}
+        loop i in [int64<overflow='wrap'>(0)..scount) {sdst[i]=int32<overflow='wrap'>(ssrc[i])}
         __set_len(rd_stmt_buf base)
     }
     reader_nodes.ptr[n].list = int32<overflow='wrap'>(slstart)
@@ -4491,6 +4491,22 @@ rd_dc_expr_end_spread=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:
     left
 }
 
+rd_dc_expr_lambda_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node> open_sym:DewyToken opening:DewyLexeme):>int64=>$unsafe {
+    if reader_ctx.at <? -999999 {return rd_dc_expr_lambda_atom(@reader_ctx @reader_nodes open_sym opening)}
+    let type_params:array<int64>=[]
+    if (open_sym =? 'langle') {
+        type_params = rd_dc_type_params(@reader_ctx @reader_nodes)
+        if (type_params.length =? 0) {
+            return 0
+        }
+    }
+    else {
+        reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    }
+    reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 3)
+    rd_dc_function_literal(@reader_ctx @reader_nodes int32<overflow='wrap'>(rd_dc_empty_name(@reader_ctx)) opening type_params true)
+}
+
 rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
     reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
     if ((int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) >? 256) {
@@ -4552,18 +4568,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         left = rd_dc_wide_integer(@reader_ctx @reader_nodes opening_p[0] pos)
     } else if minimum <=? 30 and ((open_sym =? 'lparen' and rd_dc_lambda_next(@reader_ctx)) or (open_sym =? 'langle' and rd_dc_generic_lambda_next(@reader_ctx))) {
         lambda = true
-        let type_params:array<int64>=[]
-        if (open_sym =? 'langle') {
-            type_params = rd_dc_type_params(@reader_ctx @reader_nodes)
-            if (type_params.length =? 0) {
-                return 0
-            }
-        }
-        else {
-            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-        }
-        reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 3)
-        left = rd_dc_function_literal(@reader_ctx @reader_nodes int32<overflow='wrap'>(rd_dc_empty_name(@reader_ctx)) opening_p[0] type_params true)
+        left = rd_dc_expr_lambda_atom(@reader_ctx @reader_nodes open_sym opening_p[0])
     } else {
         left = rd_dc_atom(@reader_ctx @reader_nodes)
     }

@@ -19,7 +19,8 @@ CheckerSignatureInput:type=[
     void_type:ptr<int64>
 ]
 let cs_input:ptr<CheckerSignatureInput>=$unsafe (uint64(0) as ptr<CheckerSignatureInput>)
-checker_signature_bind=(input:ptr<CheckerSignatureInput>):>CSWord=>{cs_input=input;0}
+let cs_formals_pool:array<int64>=[]
+checker_signature_bind=(input:ptr<CheckerSignatureInput>):>CSWord=>{cs_input=input; cs_formals_pool=[]; 0}
 cs_decl_info=(decl:CSWord):>CSWord=>$unsafe {
     if cs_input[0].nodes[0].ptr[decl].sym =? 0 {
         cs_input[0].declarations[0].push(DeclInfo[])
@@ -60,11 +61,18 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
     let ntp=CSWord(node_nlist2(cs_input[0].nodes[0].ptr[decl].op_ext))
     let old_formals=cs_input[0].binders[0].formals
     let old_self=cs_input[0].binders[0].self
-    cs_input[0].binders[0].formals = []
     let nparams=cs_nkids(decl)
+    let used_pool=false
     if cs_input[0].refine[0] and nparams >? 0 {
-        cs_input[0].binders[0].formals.reserve(nparams)
-        loop i in [0..nparams) {cs_input[0].binders[0].formals.push(CSWord(cs_input[0].nodes[0].ptr[cs_kid(decl i)].name))}
+        let formals=cs_formals_pool
+        cs_formals_pool=[]
+        formals.clear()
+        formals.reserve(nparams)
+        loop i in [0..nparams) {formals.push(CSWord(cs_input[0].nodes[0].ptr[cs_kid(decl i)].name))}
+        cs_input[0].binders[0].formals = formals
+        used_pool=true
+    } else {
+        cs_input[0].binders[0].formals = []
     }
     let mm:CSWord=0
     let shaped=cs_has_shape(CSWord(cs_input[0].nodes[0].ptr[decl].a))
@@ -88,7 +96,13 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
     else if cs_has_flag(decl 4194304) {sig.ret = int32<overflow='wrap'>(cs_input[0].void_type[0])}
     signature_finish(decl @sig shaped mm)
     signature_leave(scope)
-    cs_input[0].binders[0].formals = old_formals
+    if used_pool {
+        let ret_formals=cs_input[0].binders[0].formals
+        cs_input[0].binders[0].formals = old_formals
+        if cs_formals_pool.length =? 0 {cs_formals_pool = ret_formals}
+    } else {
+        cs_input[0].binders[0].formals = old_formals
+    }
     cs_input[0].binders[0].self = old_self
     cs_input[0].declarations[0][di].sig = sig
     di
