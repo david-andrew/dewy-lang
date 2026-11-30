@@ -201,8 +201,12 @@ fmt_hidden=(ft:ThinExprWord aux2:int32):>bool=>{
 # a minted Dewy type (`type of error & [...]`): its values print with its name, Name[x=1]
 fmt_minted=(si:ThinExprWord):>bool=>$unsafe {
     let d=ThinExprWord(structs.ptr[si].decl)
-    # (a Dewy `type of` declaration, or a library type with `@nominal` metadata)
-    d not=? 0 and nodes.ptr[d].kind =? 'struct_' and nodes.ptr[d].a not=? 0
+    if d =? 0 or nodes.ptr[d].kind not=? 'struct_' {return false}
+    # (a Dewy `type of` declaration, a library type with `@nominal` metadata, or one of the
+    # built-in exceptions, declared at no position: Canceled, Timeout, OutOfMemory)
+    if nodes.ptr[d].a not=? 0 {return true}
+    let n=structs.ptr[si].name
+    nodes.ptr[d].pos =? 0 and (n =? "Canceled" or n =? "Timeout" or n =? "OutOfMemory")
 }
 # the library's last-resort __fmt, (buf, x): __fmt_fields(buf, x), rather than one for the type
 fmt_fallback=(inst:ThinExprWord):>bool=>$unsafe {
