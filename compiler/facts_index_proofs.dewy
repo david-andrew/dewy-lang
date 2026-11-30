@@ -427,6 +427,18 @@ facts_positive_bind=(positive_cache:ptr<array<int64>> positive_stamp:ptr<array<i
 # Upper bound of a nonnegative integer expression, or -1 when unknown.
 # The bound itself must fit the analysis host word; wider results are unknown.
 # During write collection, do not use local bounds (no circular assumptions).
+positive_cache_grow=(n:IndexWord):>void=>$unsafe {
+    if n <? -999999 {positive_cache_grow(0); return}
+    let cur_len=IndexWord(positive_cache.length)
+    let a1:IndexWord=n + 1
+    let nl:IndexWord=IndexWord(nodes.length)
+    let m1:IndexWord=(if a1 >? nl {a1} else {nl}) + 1024
+    let m2:IndexWord=cur_len + (cur_len >> 2)
+    let need:IndexWord=if m1 >? m2 {m1} else {m2}
+    positive_place_cache[0].reserve(need)
+    __set_len(positive_place_cache[0] need)
+    positive_place_stamp[0].resize(need)
+}
 positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
     if not use_locals {return positive_bound_value(n false)}
     if n =? 0 {return -1}
@@ -437,13 +449,7 @@ positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
         if (t0 =? T_INT or t0 =? T_MATH_INT) and not has_flag(n NF_U64) and nodes.ptr[n].ival >=? 0 {return nodes.ptr[n].ival}
         return -1
     }
-    if n >=? positive_cache.length {
-        let cur_len=IndexWord(positive_cache.length)
-        let need=max(max(n + 1 IndexWord(nodes.length)) + 1024 cur_len + (cur_len >> 2))
-        positive_place_cache[0].reserve(need)
-        __set_len(positive_place_cache[0] need)
-        positive_place_stamp[0].resize(need)
-    }
+    if n >=? IndexWord(positive_cache.length) {positive_cache_grow(n)}
     if positive_stamp.ptr[n] =? positive_epoch {return positive_cache.ptr[n]}
     let value=positive_bound_value(n true)
     positive_place_cache[0].ptr[n]=value

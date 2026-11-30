@@ -5613,21 +5613,50 @@ nchk_close=():>void=>$unsafe {
 # (code offset, position) where the source position changes: the line table of debuggers
 # (dwarf.jo)
 let line_rows:array<int64>=[]
+line_row_slow=(pos:XWord):>void=>$unsafe {
+    if pos <? -999999 {line_row_slow(0); return}
+    line_rows.push(XWord(x_code[0].length))
+    line_rows.push(pos)
+}
 line_row=(pos:XWord):>void=>$unsafe {
     if pos =? 0 {return}
     # (fused.jo's programs: by source position, not by id, as ids for one position depend on
     # what was lowered before)
-    let at=pos
-    if xe_fused {at=xe_positions[0][pos]}
+    let at=if xe_fused {xe_positions[0].ptr[pos]} else {pos}
     if at =? row_pos {return}
     row_pos=at
-    line_rows.push(XWord(x_code[0].length))
-    line_rows.push(pos)
+    let lp=line_rows.ptr
+    if lp not=? (uint64(0) as ptr<int64>) {
+        let lh=(lp as ptr<XWord>) - 3
+        let n=lh[1]
+        if lh[0] =? 1 and n + 2 <=? lh[2] {
+            lh[1]=n + 2
+            lp[n]=x_hdr[1]
+            lp[n + 1]=pos
+            return
+        }
+    }
+    line_row_slow(pos)
+}
+call_site_pos_slow=(p:XWord):>void=>$unsafe {
+    if p <? -999999 {call_site_pos_slow(0); return}
+    call_sites.push(XWord(x_code[0].length))
+    call_sites.push(p)
 }
 call_site_pos=(p:XWord):>void=>$unsafe {
     if p =? 0 {return}
-    call_sites.push(XWord(x_code[0].length))
-    call_sites.push(p)
+    let cp=call_sites.ptr
+    if cp not=? (uint64(0) as ptr<int64>) {
+        let ch=(cp as ptr<XWord>) - 3
+        let n=ch[1]
+        if ch[0] =? 1 and n + 2 <=? ch[2] {
+            ch[1]=n + 2
+            cp[n]=x_hdr[1]
+            cp[n + 1]=p
+            return
+        }
+    }
+    call_site_pos_slow(p)
 }
 call_site=(ins:Ins):>void=>$unsafe {
     call_site_pos(XWord(ins.pos))
@@ -6192,6 +6221,51 @@ x64_emit_finish_cold=():>void=>$unsafe {
     if XWord(x_int_fail.length) >? 0 {x64_emit_int_fail()}
 }
 
+x_emit_rm_fast=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
+    if opc <? -999999 {x_emit_rm_fast(0 0 0 0); return}
+    let header=x_hdr
+    if header[1] + 9 >? header[2] {header=x_grow(9)}
+    let base=base0
+    let disp=disp0
+    if base =? FRAME {
+        if rsp_frame {
+            base=RSP
+            disp += frame_size + rsp_extra
+        }
+        else {base=RBP}
+    }
+    let old=header[1]
+    let p=(header as ptr<uint8>) + 24 + old
+    p[0]=uint8<overflow='wrap'>(0x48 | ((reg >> 1) & 4) | ((base >> 3) & 1))
+    p[1]=uint8<overflow='wrap'>(opc)
+    let bs=base & 7
+    let rm=((reg & 7) << 3) | bs
+    let end_:XWord=old
+    if disp =? 0 and bs not=? 5 {
+        p[2]=uint8<overflow='wrap'>(rm)
+        if bs =? 4 {p[3]=0x24; end_=old + 4}
+        else {end_=old + 3}
+    } else if disp >=? -128 and disp <=? 127 {
+        p[2]=uint8<overflow='wrap'>(0x40 | rm)
+        if bs =? 4 {p[3]=0x24; p[4]=uint8<overflow='wrap'>(disp); end_=old + 5}
+        else {p[3]=uint8<overflow='wrap'>(disp); end_=old + 4}
+    } else {
+        p[2]=uint8<overflow='wrap'>(0x80 | rm)
+        if bs =? 4 {
+            p[3]=0x24
+            let dw=(p + 4) as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(disp)
+            end_=old + 8
+        } else {
+            let dw=(p + 3) as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>(disp)
+            end_=old + 7
+        }
+    }
+    header[1]=end_
+    if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+}
+
 x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_active:XWord iat_base:XWord cabi:ptr<array<bool>> positions:ptr<array<int64>>):>XWord=>$unsafe {
     if x_hdr =? (uint64(0) as ptr<XWord>) {x_encode_begin(XWord(input[0].code.length) * 10 + 64)}
     x64_emitter_ir(input)
@@ -6284,10 +6358,6 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         if ipos not=? 0 and (ipos not=? row_pos or xe_fused) {line_row(ipos)}
         if xe_debug {dbg_pos.ptr[pos] = x_hdr[1]; x_cur_pos=pos}
         if pos not=? fuse_skip and pos not=? fuse_skip2 {
-            let rm_opc:XWord=0
-            let rm_reg:XWord=0
-            let rm_base:XWord=0
-            let rm_disp:XWord=0
             if pos =? next_call {
                 let nsaves=XWord(save_list.length)
                 if nsaves >? 0 {x64_emit_call_saves(pos  ins  ci  save_list.ptr as ptr<XWord>  nsaves)}
@@ -6392,10 +6462,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 }
                             }
                             else if dl >=? 0 and dl <? XMM and al =? LOC_SPILL {
-                                rm_opc=0x8B; rm_reg=dl; rm_base=FRAME; rm_disp=xe_spill[a]
+                                x_emit_rm_fast(0x8B dl FRAME xe_spill[a])
                             }
                             else if dl =? LOC_SPILL and al >=? 0 and al <? XMM {
-                                rm_opc=0x89; rm_reg=al; rm_base=FRAME; rm_disp=xe_spill[d]
+                                x_emit_rm_fast(0x89 al FRAME xe_spill[d])
                             }
                             else {x_emit_mov(pos  ins)}
                         }
@@ -6412,10 +6482,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             let a=XWord(ins[0].a)
                             let al=vloc[a]
                             if al >=? 0 and al <? XMM {
-                                rm_opc=0x89; rm_reg=bl; rm_base=al; rm_disp=XWord(ins[0].imm)
+                                x_emit_rm_fast(0x89 bl al XWord(ins[0].imm))
                             }
                             else if al =? LOC_SLOT {
-                                rm_opc=0x89; rm_reg=bl; rm_base=FRAME; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm)
+                                x_emit_rm_fast(0x89 bl FRAME xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm))
                             }
                             else {x_emit_store(pos  ins)}
                         }
@@ -6479,7 +6549,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     let dl=vloc[d]
                     if dl >=? -1 {
                         if ins[0].op =? 'slot' and dl >=? 0 and dl <? XMM {
-                            rm_opc=0x8D; rm_reg=dl; rm_base=FRAME; rm_disp=xe_slots[XWord(ins[0].a)]
+                            x_emit_rm_fast(0x8D dl FRAME xe_slots[XWord(ins[0].a)])
                         } else {emit_ins(pos  ins)}
                     }
                 }
@@ -6504,10 +6574,10 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 let a=XWord(ins[0].a)
                                 let al=vloc[a]
                                 if al >=? 0 and al <? XMM {
-                                    rm_opc=l_opc; rm_reg=dl; rm_base=al; rm_disp=XWord(ins[0].imm); handled=true
+                                    x_emit_rm_fast(l_opc dl al XWord(ins[0].imm)); handled=true
                                 }
                                 else if al =? LOC_SLOT {
-                                    rm_opc=l_opc; rm_reg=dl; rm_base=FRAME; rm_disp=xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm); handled=true
+                                    x_emit_rm_fast(l_opc dl FRAME xe_slots[vslot[a]] + vsoff[a] + XWord(ins[0].imm)); handled=true
                                 }
                             }
                         }
@@ -6529,9 +6599,9 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                             let al=vloc[a]
                             let bl=vloc[bb]
                             if al >=? 0 and al <? XMM and al not=? dl and bl =? LOC_CONST {
-                                let k=if op =? 'add' {vcval[bb]} else {-vcval[bb]}
+                                let k:XWord=if op =? 'add' {XWord(vcval[bb])} else {-XWord(vcval[bb])}
                                 if k >=? -2147483648 and k <=? 2147483647 {
-                                    rm_opc=0x8D; rm_reg=dl; rm_base=al; rm_disp=k; handled=true
+                                    x_emit_rm_fast(0x8D dl al k); handled=true
                                 }
                             } else if al =? dl and bl >=? 0 and bl <? XMM {
                                 let header=x_hdr
@@ -6541,7 +6611,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 header[1]=end_
                                 let p=(header as ptr<uint8>) + 24 + old
                                 p[0]=uint8<overflow='wrap'>(0x48 | ((bl >> 1) & 4) | ((dl >> 3) & 1))
-                                p[1]=if op =? 'add' {0x01} else {0x29}
+                                p[1]=if op =? 'add' {uint8(0x01)} else {uint8(0x29)}
                                 p[2]=uint8<overflow='wrap'>(0xC0 | ((bl & 7) << 3) | (dl & 7))
                                 if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
                                 handled=true
@@ -6551,17 +6621,17 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                                 if header[1] + 7 >? header[2] {header=x_grow(7)}
                                 let old=header[1]
                                 let p=(header as ptr<uint8>) + 24 + old
-                                let ext:XWord=if op =? 'add' {0xC0} else {0xE8}
+                                let ext:XWord=if op =? 'add' {XWord(0xC0)} else {XWord(0xE8)}
                                 let end_:XWord=old
                                 p[0]=uint8<overflow='wrap'>(0x48 | ((dl >> 3) & 1))
                                 if cv >=? -128 and cv <=? 127 {
                                     p[1]=0x83
-                                    p[2]=uint8<overflow='wrap'>(ext | (dl & 7))
+                                    p[2]=uint8<overflow='wrap'>(ext | (XWord(dl) & 7))
                                     p[3]=uint8<overflow='wrap'>(cv)
                                     end_=old + 4
                                 } else {
                                     p[1]=0x81
-                                    p[2]=uint8<overflow='wrap'>(ext | (dl & 7))
+                                    p[2]=uint8<overflow='wrap'>(ext | (XWord(dl) & 7))
                                     let dw=(p + 3) as ptr<uint32>
                                     dw[0]=uint32<overflow='wrap'>(cv)
                                     end_=old + 7
@@ -6579,47 +6649,6 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                 else if (not x_has_narrow32 or pos + 1 >=? ncode or (ins + 1)[0].op not=? 'zext32' or not x_emit_narrow32(pos  ins)) and (not x_has_overflow_pair or not x_emit_overflow_pair(pos  ins)) {
                     emit_ins(pos  ins)
                 }
-            }
-            if rm_opc not=? 0 {
-                let header=x_hdr
-                if header[1] + 9 >? header[2] {header=x_grow(9)}
-                if rm_base =? FRAME {
-                    if rsp_frame {
-                        rm_base=RSP
-                        rm_disp += frame_size + rsp_extra
-                    }
-                    else {rm_base=RBP}
-                }
-                let old=header[1]
-                let p=(header as ptr<uint8>) + 24 + old
-                p[0]=uint8<overflow='wrap'>(0x48 | ((rm_reg >> 1) & 4) | ((rm_base >> 3) & 1))
-                p[1]=uint8<overflow='wrap'>(rm_opc)
-                let bs=rm_base & 7
-                let rm=((rm_reg & 7) << 3) | bs
-                let end_:XWord=old
-                if rm_disp =? 0 and bs not=? 5 {
-                    p[2]=uint8<overflow='wrap'>(rm)
-                    if bs =? 4 {p[3]=0x24; end_=old + 4}
-                    else {end_=old + 3}
-                } else if rm_disp >=? -128 and rm_disp <=? 127 {
-                    p[2]=uint8<overflow='wrap'>(0x40 | rm)
-                    if bs =? 4 {p[3]=0x24; p[4]=uint8<overflow='wrap'>(rm_disp); end_=old + 5}
-                    else {p[3]=uint8<overflow='wrap'>(rm_disp); end_=old + 4}
-                } else {
-                    p[2]=uint8<overflow='wrap'>(0x80 | rm)
-                    if bs =? 4 {
-                        p[3]=0x24
-                        let dw=(p + 4) as ptr<uint32>
-                        dw[0]=uint32<overflow='wrap'>(rm_disp)
-                        end_=old + 8
-                    } else {
-                        let dw=(p + 3) as ptr<uint32>
-                        dw[0]=uint32<overflow='wrap'>(rm_disp)
-                        end_=old + 7
-                    }
-                }
-                header[1]=end_
-                if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
             }
         }
         if nchk_open >=? 0 and x_hdr[1] >? nchk_start and fold_load <? 0 and cmp_load <? 0 {nchk_close()}

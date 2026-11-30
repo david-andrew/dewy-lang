@@ -39,20 +39,18 @@ ow_is_kv=(v:int64):>bool=>$unsafe {
     (int64(opt_vtypes[v]) =? 3)
 }
 
-ow_k_vreg=(v:int64):>int64=>$unsafe {
-    let slot=(((v xor ((v >> 8)))) & 255)
-    if ((opt_kc_epoch[slot] =? opt_kc_fn) and (opt_kc_val[slot] =? v)) {
-        return opt_kc_reg[slot]
-    }
-    let d=opt_ir[0].vtypes.length
+ow_k_vreg_slow=(v:int64 slot:int64):>int64=>$unsafe {
+    if slot <? -999999 {return ow_k_vreg_slow(0 0)}
+    let d:OptWord=OptWord(opt_ir[0].vtypes.length)
     opt_ir[0].vtypes.push(int8(3))
     opt_vtypes=opt_ir[0].vtypes.ptr
-    let old=opt_ir[0].kval.length
+    let old:OptWord=OptWord(opt_ir[0].kval.length)
     if old <=? d {
-        let need=d + 1
+        let need:OptWord=d + 1
         let kp=opt_ir[0].kval.ptr
-        if kp =? (uint64(0) as ptr<int64>) or (kp - 3)[0] not=? 1 or (kp - 3)[2] <? need {
-            opt_ir[0].kval.reserve(max(need cap(opt_ir[0].kval) * 2))
+        if kp =? (uint64(0) as ptr<int64>) or (kp - 3)[0] not=? 1 or OptWord((kp - 3)[2]) <? need {
+            let c2:OptWord=OptWord(cap(opt_ir[0].kval)) * 2
+            opt_ir[0].kval.reserve(if need >? c2 {need} else {c2})
             kp=opt_ir[0].kval.ptr
         }
         if d >? old {mem_set((kp + old) as ptr<uint8> 0 (d - old) * 8)}
@@ -66,6 +64,14 @@ ow_k_vreg=(v:int64):>int64=>$unsafe {
     opt_kc_val[slot]=v
     opt_kc_reg[slot]=d
     d
+}
+
+ow_k_vreg=(v:int64):>int64=>$unsafe {
+    let slot=(((v xor ((v >> 8)))) & 255)
+    if ((opt_kc_epoch[slot] =? opt_kc_fn) and (opt_kc_val[slot] =? v)) {
+        return opt_kc_reg[slot]
+    }
+    ow_k_vreg_slow(v slot)
 }
 
 # ABI ordinals: eq..geu are 19..28; load is 59. The exhaustive operand

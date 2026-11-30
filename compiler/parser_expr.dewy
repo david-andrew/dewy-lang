@@ -457,56 +457,64 @@ pe_set_dotop=(b:ExprWord aux:int32 tlen:int32):>void=>$unsafe {
     if tlen =? 3 {nodes.ptr[b].op_ext=node_with_aux2(nodes.ptr[b].op_ext 1)}
 }
 
+pe_init_special_hi=():>void=>$unsafe {
+    if p_id_underscore <? -999999 {pe_init_special_hi(); return}
+    if pe_special_hi =? 0x7FFFFFFFFFFFFFFF and id_end not=? 0 {
+        let hi=ExprWord(p_id_underscore)
+        if ExprWord(p_id_async) >? hi {hi=ExprWord(p_id_async)}
+        if ExprWord(p_id_await) >? hi {hi=ExprWord(p_id_await)}
+        if ExprWord(id_end) >? hi {hi=ExprWord(id_end)}
+        pe_special_hi=hi
+    }
+}
+
 parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     let toks_p=p_toks
     let t0=ExprWord(ti)
     let k0=toks_p[t0].kind
     let lhs:ExprWord=0
-    if k0 =? 'kw_not' and minprec <=? 2 {
+    let done_lhs=false
+    if k0 =? 'ident' {
+        let iv=toks_p[t0].ival
+        if ExprWord(iv) >? pe_special_hi {
+            let pos=toks_p[t0].pos
+            ti=t0 + 1
+            lhs=pe_mk_ident(pos iv)
+        } else {
+            let pu=p_id_underscore
+            if pu not=? 0 {
+                if pe_special_hi =? 0x7FFFFFFFFFFFFFFF {pe_init_special_hi()}
+                if iv not=? pu and (iv not=? id_end or p_index.length =? 0) and iv not=? p_id_async and iv not=? p_id_await {
+                    let pos=toks_p[t0].pos
+                    ti=t0 + 1
+                    lhs=pe_mk_ident(pos iv)
+                } else {
+                    lhs=parse_primary()
+                }
+            } else {
+                lhs=parse_primary()
+            }
+        }
+    } else if k0 =? 'int_lit' {
+        let iv=toks_p[t0].ival
+        let pos=toks_p[t0].pos
+        ti=t0 + 1
+        lhs=pe_mk_int(pos iv)
+    } else if k0 =? 'kw_not' and minprec <=? 2 {
         let pos=toks_p[t0].pos
         ti=t0 + 1
         let n=ExprWord(pe_mk_a('not_' pos 0))
         pe_set_a(n ExprWord(parse_binary(2)))
         lhs=n
+        done_lhs=true
     } else if k0 =? 'minus' or k0 =? 'tilde' or k0 =? 'amp' {
         lhs=parse_prefix()
         if p_toks[ti].kind =? 'kw_as' {lhs=parse_as_tail(lhs)}
+        done_lhs=true
     } else {
-        if k0 =? 'ident' {
-            let iv=toks_p[t0].ival
-            if ExprWord(iv) >? pe_special_hi {
-                let pos=toks_p[t0].pos
-                ti=t0 + 1
-                lhs=pe_mk_ident(pos iv)
-            } else {
-                let pu=p_id_underscore
-                if pu not=? 0 {
-                    if pe_special_hi =? 0x7FFFFFFFFFFFFFFF and id_end not=? 0 {
-                        let hi=ExprWord(pu)
-                        if ExprWord(p_id_async) >? hi {hi=ExprWord(p_id_async)}
-                        if ExprWord(p_id_await) >? hi {hi=ExprWord(p_id_await)}
-                        if ExprWord(id_end) >? hi {hi=ExprWord(id_end)}
-                        pe_special_hi=hi
-                    }
-                    if iv not=? pu and (iv not=? id_end or p_index.length =? 0) and iv not=? p_id_async and iv not=? p_id_await {
-                        let pos=toks_p[t0].pos
-                        ti=t0 + 1
-                        lhs=pe_mk_ident(pos iv)
-                    } else {
-                        lhs=parse_primary()
-                    }
-                } else {
-                    lhs=parse_primary()
-                }
-            }
-        } else if k0 =? 'int_lit' {
-            let iv=toks_p[t0].ival
-            let pos=toks_p[t0].pos
-            ti=t0 + 1
-            lhs=pe_mk_int(pos iv)
-        } else {
-            lhs=parse_primary()
-        }
+        lhs=parse_primary()
+    }
+    if not done_lhs {
         let tp1=p_toks
         let ti1=ExprWord(ti)
         let c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127])

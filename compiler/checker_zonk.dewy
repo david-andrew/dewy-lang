@@ -242,14 +242,14 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
             }
         }
         let kf=kf_p[int64((node as ptr<uint32>)[0])]
-        if kf =? uint8(1) {
-            if sp =? 0 {break}
-            sp=sp - 1
-            n=XZWord(st[sp])
-            continue
-        }
         let k=node[0].kind
         if kf not=? uint8(0) {
+            if kf =? uint8(1) {
+                if sp =? 0 {break}
+                sp=sp - 1
+                n=XZWord(st[sp])
+                continue
+            }
             if kf & uint8(4) not=? uint8(0) {
                 if k =? 'ident' {
                     let aux=node[0].aux
@@ -270,6 +270,23 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
                 }
             }
             if collect and (kf & uint8(2) not=? uint8(0)) {xz_sites[0].push(int64(n))}
+            if kf & uint8(4) not=? uint8(0) {
+                if k =? 'lambda' or k =? 'lazy_' {
+                    if sp =? 0 {break}
+                    sp=sp - 1
+                    n=XZWord(st[sp])
+                    continue
+                }
+                if collect and (k =? 'for_' or k =? 'while_') {
+                    if sp + 1 >? cap {
+                        cap=(sp + 1) * 2
+                        xz_stack.resize(cap)
+                        st=xz_stack.ptr
+                    }
+                    st[sp]=int64(0 - n)
+                    sp=sp + 1
+                }
+            }
         }
         if (Mode & 1) not=? 0 {
             if k =? 'fn_' {fi_template()}
@@ -290,23 +307,6 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
                     n=XZWord(st[sp])
                     continue
                 }
-            }
-        }
-        if kf & uint8(4) not=? uint8(0) {
-            if k =? 'lambda' or k =? 'lazy_' {
-                if sp =? 0 {break}
-                sp=sp - 1
-                n=XZWord(st[sp])
-                continue
-            }
-            if collect and (k =? 'for_' or k =? 'while_') {
-                if sp + 1 >? cap {
-                    cap=(sp + 1) * 2
-                    xz_stack.resize(cap)
-                    st=xz_stack.ptr
-                }
-                st[sp]=int64(0 - n)
-                sp=sp + 1
             }
         }
         # Every child, so the first pops first: the lists (second, then first), then d,

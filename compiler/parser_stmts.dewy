@@ -508,12 +508,10 @@ parse_simple_stmt=():>int64=>$unsafe {
     parse_simple_stmt_tail(e pos t2)
 }
 
-end_stmt=(s:StmtWord):>void=>$unsafe {
+end_stmt_slow=(s:StmtWord t:StmtWord):>void=>$unsafe {
+    if t <? -999999 {end_stmt_slow(0 0); return}
     let tp=p_toks
-    let t=StmtWord(ti)
     let k=tp[t].kind
-    if k =? 'newline' {ti=t + 1; return}
-    if k =? 'dedent' or k =? 'eof' {return}
     # (foreach (x in xs):, switch (a):, while (x < 3) { ...: other languages' statements, which
     # parse as a call up to there)
     if k =? 'colon' or k =? 'lbrace' {
@@ -532,6 +530,15 @@ end_stmt=(s:StmtWord):>void=>$unsafe {
     }
     if t >? 0 and tp[t - 1].kind =? 'dedent' {return}
     expect('newline' "end of statement");
+}
+
+end_stmt=(s:StmtWord):>void=>$unsafe {
+    let tp=p_toks
+    let t=StmtWord(ti)
+    let k=tp[t].kind
+    if k =? 'newline' {ti=t + 1; return}
+    if k =? 'dedent' or k =? 'eof' {return}
+    end_stmt_slow(s t)
 }
 
 parse_stmt=():>int64=>$unsafe {

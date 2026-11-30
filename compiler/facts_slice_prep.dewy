@@ -141,17 +141,21 @@ fact_slice_edge=(@edges:FactSliceEdges key:SlicePrepWord node:SlicePrepWord):>vo
     fact_index_put(@edges.heads key edges.nodes.length)
     edges.nodes.push(node)
 }
+fsp_wr_grow=(key:SlicePrepWord):>void=>$unsafe {
+    if key <? -999999 {fsp_wr_grow(0); return}
+    let n1:SlicePrepWord=key + 64
+    let n2:SlicePrepWord=SlicePrepWord(fsp_wr_gen.length) * 2 + 256
+    let need:SlicePrepWord=if n1 >? n2 {n1} else {n2}
+    fsp_wr_gen.resize(need)
+    if SlicePrepWord(cap(fsp_wr_head)) <? need {fsp_wr_head.reserve(need)}
+    __set_len(fsp_wr_head need)
+}
 fact_slice_writer=(@writers:FactSliceEdges p:PlaceIdentity n:SlicePrepWord):>void=>$unsafe {
     if p.declaration =? 0 {return}
     let key=fact_root_key(p)
     if fsp_in_prepare and key >=? 0 and key <? 262144 {
-        if key >=? fsp_wr_gen.length {
-            let need=max(key + 64 fsp_wr_gen.length * 2 + 256)
-            fsp_wr_gen.resize(need)
-            if cap(fsp_wr_head) <? need {fsp_wr_head.reserve(need)}
-            __set_len(fsp_wr_head need)
-        }
-        let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+        if key >=? SlicePrepWord(fsp_wr_gen.length) {fsp_wr_grow(key)}
+        let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {SlicePrepWord(-1)}
         writers.next.push(prev)
         fsp_wr_gen.ptr[key]=fsp_wr_g
         fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
@@ -238,17 +242,25 @@ fact_type_names_formals=(g0:SlicePrepWord):>bool=>$unsafe {
 }
 # Whether type t names such a local, memoized by interned type: O(1) after its first query.
 let fsp_type_locals:array<int8>=[]
+fact_type_names_locals_slow=(t:SlicePrepWord):>bool=>$unsafe {
+    if t <? -999999 {return fact_type_names_locals_slow(0)}
+    let deps:array<int64>=[]
+    fact_slice_term_locals(t @deps 0)
+    if t >=? SlicePrepWord(fsp_type_locals.length) {
+        let n1:SlicePrepWord=t + 64
+        let n2:SlicePrepWord=SlicePrepWord(fsp_type_locals.length) * 2
+        fsp_type_locals.resize(if n1 >? n2 {n1} else {n2})
+    }
+    fsp_type_locals.ptr[t]=if deps.length >? 0 {int8(2)} else {int8(1)}
+    deps.length >? 0
+}
 fact_type_names_locals=(t0:SlicePrepWord):>bool=>$unsafe {
     if t0 <=? 0 {return false}
     let t=prune(t0)
     let k=types.ptr[t].kind
     if k =? 'int_' or k =? 'str_' or k =? 'bool_' or k =? 'float_' or k =? 'var' {return false}
-    if t <? fsp_type_locals.length and fsp_type_locals.ptr[t] not=? int8(0) {return fsp_type_locals.ptr[t] =? int8(2)}
-    let deps:array<int64>=[]
-    fact_slice_term_locals(t @deps 0)
-    if t >=? fsp_type_locals.length {fsp_type_locals.resize(max(t + 64 SlicePrepWord(fsp_type_locals.length) * 2))}
-    fsp_type_locals.ptr[t]=if deps.length >? 0 {int8(2)} else {int8(1)}
-    deps.length >? 0
+    if t <? SlicePrepWord(fsp_type_locals.length) and fsp_type_locals.ptr[t] not=? int8(0) {return fsp_type_locals.ptr[t] =? int8(2)}
+    fact_type_names_locals_slow(t)
 }
 fact_slice_local_writers=(t:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
     if ref_named_locals.length =? 0 or not fact_type_names_locals(t) {return}
@@ -871,15 +883,22 @@ fsp_l1_intrinsic=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @e
     rows
 }
 
+fsp_rt_gen_grow=(root:SlicePrepWord):>void=>$unsafe {
+    if root <? -999999 {fsp_rt_gen_grow(0); return}
+    let want:SlicePrepWord=SlicePrepWord(fsp_rt_gen.length) * 2 + 256
+    if root + 64 >? want {want=root + 64}
+    fsp_rt_gen.resize(want)
+}
+
 fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64> wnodes_p:ptr<int64> wnext_p:ptr<int64>):>SlicePrepWord=>$unsafe {
     if n <? 0 {return fsp_l2_ident(0 flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
     let any_root=(flags & 1) not=? 0
     let any_exposed=(flags & 2) not=? 0
     let p=fact_place(n)
-    let root=fact_root_key(p)
+    let root:SlicePrepWord=SlicePrepWord(fact_root_key(p))
     let seen_root=false
     if root >=? 0 and root <? 262144 {
-        if root >=? fsp_rt_gen.length {fsp_rt_gen.resize(max(root + 64 fsp_rt_gen.length * 2 + 256))}
+        if root >=? SlicePrepWord(fsp_rt_gen.length) {fsp_rt_gen_grow(root)}
         if fsp_rt_gen.ptr[root] =? fsp_wr_g {seen_root=true}
         else {fsp_rt_gen.ptr[root]=fsp_wr_g}
     } else {

@@ -211,23 +211,47 @@ init_keywords=():>void=>{
     }
 }
 
+# Special bytes in a quoted string body: `"` (34), `'` (39), `\` (92), `{` (123).
+const LX_STR_SPEC:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+
 # The lazy body extends through deeper lines and quoted text.
 lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
     let p=lx_p
+    let n:LexHelpWord=lx_n
     let i=from_
     let first=true
-    loop i <? lx_n {
+    loop i <? n {
         let j=i
         let ind:LexHelpWord=0
-        loop j <? lx_n and (p[j] =? 32 or p[j] =? 9 or p[j] =? 13) {
-            if p[j] =? 32 {ind += 1}
-            else if p[j] =? 9 {ind=(ind + 4) & ~3}
+        loop j + 4 <=? n and ((p + j) as ptr<uint32>)[0] =? uint32(0x20202020) {j += 4; ind += 4}
+        loop j <? n {
+            let sc=p[j]
+            if sc =? 32 {ind += 1}
+            else if sc =? 9 {ind=(ind + 4) & ~3}
+            else if sc not=? 13 {break}
             j += 1
         }
-        if j >=? lx_n {return lx_n}
+        if j >=? n {return n}
         let c=p[j]
         if c =? 10 or c =? 35 {
-            i=__find_newline(p j lx_n) + 1
+            i=__find_newline(p j n) + 1
             continue
         }
         if ind <=? header_indent {
@@ -236,15 +260,15 @@ lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
         }
         first=false
         loop true {
-            if header_indent =? 0 {j=__find_line_delim(p j lx_n)}
-            else if header_indent =? 4 {j=__find_line_delim4(p j lx_n)}
-            else if header_indent =? 8 {j=__find_line_delim8(p j lx_n)}
-            else {j=__find_delim(p j lx_n)}
-            if j >=? lx_n {return lx_n}
+            if header_indent =? 0 {j=__find_line_delim(p j n)}
+            else if header_indent =? 4 {j=__find_line_delim4(p j n)}
+            else if header_indent =? 8 {j=__find_line_delim8(p j n)}
+            else {j=__find_delim(p j n)}
+            if j >=? n {return n}
             let c2=p[j]
             if c2 =? 10 {break}
             if c2 =? 35 {
-                j=__find_newline(p j lx_n)
+                j=__find_newline(p j n)
                 continue
             }
             let raw=j >? 0 and p[j - 1] =? 114 and (j <? 2 or not is_ident_char(p[j - 2]))
@@ -253,25 +277,65 @@ lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
         }
         i=j + 1
     }
-    lx_n
+    n
 }
 
 lx_skip_str=(i0:LexHelpWord raw:bool):>int64=>$unsafe {
     let p=lx_p
+    let n:LexHelpWord=lx_n
     let q=p[i0]
-    let triple=q =? 34 and i0 + 2 <? lx_n and p[i0 + 1] =? 34 and p[i0 + 2] =? 34
+    let triple=q =? 34 and i0 + 2 <? n and p[i0 + 1] =? 34 and p[i0 + 2] =? 34
     let i=i0 + 1
-    if triple {i=i0 + 3}
+    if not triple {
+        if raw {
+            loop i <? n {
+                if p[i] =? q {return i + 1}
+                i += 1
+            }
+            return -1
+        }
+        loop i <? n {
+            loop i + 4 <=? n {
+                if (LX_STR_SPEC[p[i]] | LX_STR_SPEC[p[i + 1]] | LX_STR_SPEC[p[i + 2]] | LX_STR_SPEC[p[i + 3]]) not=? 0 {break}
+                i += 4
+            }
+            loop i <? n and LX_STR_SPEC[p[i]] =? 0 {i += 1}
+            if i >=? n {return -1}
+            let c=p[i]
+            if c =? q {return i + 1}
+            if c =? 92 {i += 2; continue}
+            if c =? 123 {
+                if i + 1 <? n and p[i + 1] =? 123 {i += 2; continue}
+                let depth:LexHelpWord=1
+                i += 1
+                loop i <? n and depth >? 0 {
+                    let ic=p[i]
+                    if ic =? 123 {depth += 1}
+                    else if ic =? 125 {depth -= 1}
+                    else if ic =? 34 or ic =? 39 {
+                        let e=lx_skip_str(i false)
+                        if e <? 0 {return -1}
+                        i=e
+                        continue
+                    }
+                    i += 1
+                }
+                if depth >? 0 {return -1}
+                continue
+            }
+            i += 1
+        }
+        return -1
+    }
+    i=i0 + 3
     let depth:LexHelpWord=0
-    loop i <? lx_n {
+    loop i <? n {
         let c=p[i]
         if depth =? 0 {
             if c =? 92 and not raw {i += 2; continue}
-            if triple {
-                if c =? 34 and i + 2 <? lx_n and p[i + 1] =? 34 and p[i + 2] =? 34 {return i + 3}
-            } else if c =? q {return i + 1}
+            if c =? 34 and i + 2 <? n and p[i + 1] =? 34 and p[i + 2] =? 34 {return i + 3}
             if not raw and c =? 123 {
-                if i + 1 <? lx_n and p[i + 1] =? 123 {i += 2; continue}
+                if i + 1 <? n and p[i + 1] =? 123 {i += 2; continue}
                 depth=1
             }
         } else {

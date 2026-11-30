@@ -160,7 +160,8 @@ rtn_init_names=():>void=>{
     }
 }
 
-resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
+resolve_type_name_slow=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
+    if tn <? 0 {rtn_noinline_hook()}
     let tnd=nodes.ptr + tn
     let taux=tnd[0].aux
     let nm=TypeNameWord(tnd[0].name)
@@ -218,6 +219,63 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         return CheckerTypeName[2 d]
     }
     rtn_other_sym(tn nm tsval s)
+}
+
+resolve_type_name_sym=(tn:TypeNameWord nm:TypeNameWord s:TypeNameWord):>CheckerTypeName=>$unsafe {
+    if tn <? 0 {rtn_noinline_hook()}
+    let sk=syms.ptr[s].kind
+    if sk =? 'type_' {
+        let t=TypeNameWord(syms.ptr[s].ref)
+        let tk=types.ptr[t].kind
+        if tk =? 'var' and types.ptr[t].ref not=? 0 {tk=types.ptr[tu_prune(t)].kind}
+        if tk =? 'effect' {fatal(nodes.ptr[tn].pos "Effect row is not a value type")}
+        if tk not=? 'struct_' {return CheckerTypeName[0 t]}
+        return CheckerTypeName[0 nominal_family(t)]
+    }
+    if sk =? 'struct_' or sk =? 'enum_' {
+        let d=TypeNameWord(syms.ptr[s].ref)
+        let nl=nodes.ptr[tn].nlist
+        if nl =? 0 {
+            let doe=nodes.ptr[d].op_ext
+            let dn2:int32=if (doe >> uint32(8)) =? uint32(0) {0} else {node_nlist2(doe)}
+            if dn2 =? 0 {return CheckerTypeName[0 nominal_family(tc_struct_inst_mono(d))]}
+            if bare_generic_ok and dn2 >? 0 and nodes.ptr[kid2(d 0)].b =? 0 {
+                let family=generic_family_type(d)
+                if family not=? 0 {return CheckerTypeName[0 family]}
+            }
+        }
+        return CheckerTypeName[2 d]
+    }
+    rtn_other_sym(tn nm 0 s)
+}
+
+resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
+    let tnd=nodes.ptr + tn
+    let taux=tnd[0].aux
+    if taux not=? -10 and taux not=? -8 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on {
+        let bound=jo_type_names.length
+        let nm=TypeNameWord(tnd[0].name)
+        if bound >? 0 and rational_name not=? 0 and nm not=? ut_safe_name and nm not=? rational_name and nm not=? secret_name and nm not=? generator_name {
+            let pos=TypeNameWord(tnd[0].pos)
+            if nm >=? bound or not jo_type_names.ptr[nm] or pos <=? 0 or not files.ptr[pos >> 40].is_dewy {
+                let s=lookup(nm)
+                if s =? 0 {return rtn_missing(tn nm)}
+                let sp=syms.ptr + s
+                let sk=sp[0].kind
+                if sk =? 'type_' {
+                    let t=TypeNameWord(sp[0].ref)
+                    if nodes.ptr[tn].nlist =? 0 {
+                        let tk=types.ptr[t].kind
+                        if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return CheckerTypeName[0 t]}
+                    } else {
+                        return CheckerTypeName[3 t]
+                    }
+                }
+                return resolve_type_name_sym(tn nm s)
+            }
+        }
+    }
+    resolve_type_name_slow(tn)
 }
 
 register_jo_type_names=():>void=>{

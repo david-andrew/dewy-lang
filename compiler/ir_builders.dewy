@@ -45,11 +45,13 @@ ir_begin=(name:string fn_index:IRWord):>void=>$unsafe {
     kc_fn = IRWord(kc_fn) + 1
 }
 ir_vreg_slow=(ty:IRWord):>int64=>$unsafe {
+    if ty <? -999999 {return ir_vreg_slow(0)}
     let idx=ir.vtypes.length
     ir.vtypes.push(int8<overflow='wrap'>(ty))
     idx
 }
 ir_code_slow=(op:Op ty:IRWord dst:IRWord a:IRWord b:IRWord c:IRWord imm:IRWord):>int64=>$unsafe {
+    if dst <? -999999 {return ir_code_slow(op ty 0 a b c imm)}
     let idx=ir.code.length
     ir.code.push(Ins[op int32<overflow='wrap'>(ty) int32<overflow='wrap'>(dst) int32<overflow='wrap'>(a) int32<overflow='wrap'>(b) int32<overflow='wrap'>(c) imm int32<overflow='wrap'>(ir_pos)])
     idx
@@ -83,15 +85,21 @@ k_vreg=(v:IRWord):>int64=>$unsafe {
     if kc_epoch.ptr[slot] =? kc_fn and kc_val.ptr[slot] =? v {return kc_reg.ptr[slot]}
     k_vreg_new(v slot)
 }
+k_vreg_kval_grow=(need:IRWord):>void=>$unsafe {
+    if need <? -999999 {k_vreg_kval_grow(0); return}
+    let want:IRWord=IRWord(cap(ir.kval)) * 2
+    if need >? want {want=need}
+    ir.kval.reserve(want)
+}
 k_vreg_new=(v:IRWord slot:IRWord=-1):>int64=>$unsafe {
-    let d=ir.vtypes.length
+    let d:IRWord=IRWord(ir.vtypes.length)
     ir.vtypes.push(int8<overflow='wrap'>(VK));
-    let old=ir.kval.length
+    let old:IRWord=IRWord(ir.kval.length)
     if old <=? d {
-        let need=d + 1
+        let need:IRWord=d + 1
         let kp=ir.kval.ptr
-        if kp =? (uint64(0) as ptr<int64>) or (kp - 3)[0] not=? 1 or (kp - 3)[2] <? need {
-            ir.kval.reserve(max(need cap(ir.kval) * 2))
+        if kp =? (uint64(0) as ptr<int64>) or (kp - 3)[0] not=? 1 or IRWord((kp - 3)[2]) <? need {
+            k_vreg_kval_grow(need)
             kp=ir.kval.ptr
         }
         if d >? old {mem_set((kp + old) as ptr<uint8> 0 (d - old) * 8)}
@@ -118,73 +126,30 @@ new_slot=(size:IRWord align:IRWord):>int64=>$unsafe {
     ir.slot_align.push(int32<overflow='wrap'>(a));
     return IRWord(ir.slot_size.length) - 1
 }
-ir_line_fill=():>void=>$unsafe {
-    let npos:IRWord=ir_positions.length
-    let old_n:IRWord=ir_lines.length
-    if old_n >? npos {
-        ir_lines.clear()
-        old_n=0
-    }
-    if old_n >=? npos {return}
-    if cap(ir_lines) <? npos {
-        let nc:IRWord=cap(ir_lines) * 2
-        if nc <? 512 {nc=512}
-        if nc <? npos {nc=npos}
-        ir_lines.reserve(nc)
-    }
-    __set_len(ir_lines npos)
-    if old_n =? 0 and npos >? 0 {ir_lines.ptr[0]=0}
-    let lf:IRWord=-1
-    let li:IRWord=0
-    let cur_lo:IRWord=0
-    let cur_hi:IRWord=0
-    let ls_p:ptr<int64>=uint64(0) as ptr<int64>
-    let ls_n:IRWord=0
-    let ls_last:IRWord=0
-    let eof_f=false
-    let pos_p=ir_positions.ptr
-    let line_p=ir_lines.ptr
-    let nfiles:IRWord=files.length
-    let start_k:IRWord=if old_n >? 1 {old_n} else {1}
-    loop k in [start_k..npos) {
+let ir_lr_lf:IRWord=-1
+let ir_lr_hieof:IRWord=0
+let ir_lr_li:IRWord=0
+let ir_lr_lo:IRWord=0
+let ir_lr_hi:IRWord=0
+ir_line_run=(pos_p:ptr<int64> line_p:ptr<int64> k0:IRWord npos:IRWord ls_p:ptr<int64> ls_n:IRWord):>IRWord=>$unsafe {
+    let lf:IRWord=ir_lr_lf
+    let hi_eof:IRWord=ir_lr_hieof
+    let li:IRWord=ir_lr_li
+    let cur_lo:IRWord=ir_lr_lo
+    let cur_hi:IRWord=ir_lr_hi
+    let mask:IRWord=0xFFFFFFFFFF
+    let k:IRWord=k0
+    loop k <? npos {
         let p:IRWord=pos_p[k]
         let f:IRWord=p >> 40
-        let off:IRWord=p & 0xFFFFFFFFFF
-        if f =? lf {
-            if off >=? cur_lo and off <? cur_hi {
-                line_p[k]=li + 1
-                continue
-            }
-            if not eof_f and off >=? ls_last {
-                line_col(p);
-                ls_p=src_lines.starts.ptr[f].ptr
-                ls_n=src_lines.starts.ptr[f].length
-                ls_last=ls_p[ls_n - 1]
-                eof_f=off >=? ls_last
-                cur_hi=if li + 1 <? ls_n {ls_p[li + 1]} else if eof_f {1 << 62} else {ls_last}
-                if off >=? cur_lo and off <? cur_hi {
-                    line_p[k]=li + 1
-                    continue
-                }
-            }
-        } else {
-            if f <? 0 or f >=? nfiles {line_p[k]=0; continue}
-            if f >=? src_lines.starts.length or src_lines.starts.ptr[f].length =? 0 or off >=? src_lines.starts.ptr[f].ptr[IRWord(src_lines.starts.ptr[f].length) - 1] {
-                line_col(p);
-            }
-            ls_p=src_lines.starts.ptr[f].ptr
-            ls_n=src_lines.starts.ptr[f].length
-            ls_last=ls_p[ls_n - 1]
-            lf=f
-            li=0
-            eof_f=off >=? ls_last
-            cur_lo=ls_p[0]
-            cur_hi=if ls_n >? 1 {ls_p[1]} else if eof_f {1 << 62} else {ls_last}
-            if off <? cur_hi {
-                line_p[k]=1
-                continue
-            }
+        if f not=? lf {break}
+        let off:IRWord=p & mask
+        if off >=? cur_lo and off <? cur_hi {
+            line_p[k]=li + 1
+            k += 1
+            continue
         }
+        if off >=? hi_eof {break}
         if off >=? cur_hi and li + 1 <? ls_n {
             let lim:IRWord=li + 5
             if lim >? ls_n {lim=ls_n}
@@ -211,8 +176,68 @@ ir_line_fill=():>void=>$unsafe {
             li=lo
         }
         cur_lo=ls_p[li]
-        cur_hi=if li + 1 <? ls_n {ls_p[li + 1]} else if eof_f {1 << 62} else {ls_last}
-        line_p[k] = li + 1;
+        cur_hi=if li + 1 <? ls_n {ls_p[li + 1]} else {hi_eof}
+        line_p[k]=li + 1
+        k += 1
+    }
+    ir_lr_li=li
+    ir_lr_lo=cur_lo
+    ir_lr_hi=cur_hi
+    k
+}
+ir_line_fill=():>void=>$unsafe {
+    let npos:IRWord=ir_positions.length
+    let old_n:IRWord=ir_lines.length
+    if old_n >? npos {
+        ir_lines.clear()
+        old_n=0
+    }
+    if old_n >=? npos {return}
+    if cap(ir_lines) <? npos {
+        let nc:IRWord=cap(ir_lines) * 2
+        if nc <? 512 {nc=512}
+        if nc <? npos {nc=npos}
+        ir_lines.reserve(nc)
+    }
+    __set_len(ir_lines npos)
+    if old_n =? 0 and npos >? 0 {ir_lines.ptr[0]=0}
+    let lf:IRWord=-1
+    let ls_p:ptr<int64>=uint64(0) as ptr<int64>
+    let ls_n:IRWord=0
+    let pos_p=ir_positions.ptr
+    let line_p=ir_lines.ptr
+    let nfiles:IRWord=files.length
+    let k:IRWord=if old_n >? 1 {old_n} else {1}
+    loop k <? npos {
+        let p:IRWord=pos_p[k]
+        let f:IRWord=p >> 40
+        let off:IRWord=p & 0xFFFFFFFFFF
+        if f =? lf {
+            line_col(p);
+            ls_p=src_lines.starts.ptr[f].ptr
+            ls_n=src_lines.starts.ptr[f].length
+            let ls_last:IRWord=ls_p[ls_n - 1]
+            let hi_eof:IRWord=if off >=? ls_last {1 << 62} else {ls_last}
+            ir_lr_hieof=hi_eof
+            let li=ir_lr_li
+            ir_lr_hi=if li + 1 <? ls_n {ls_p[li + 1]} else {hi_eof}
+        } else {
+            if f <? 0 or f >=? nfiles {line_p[k]=0; k += 1; continue}
+            if f >=? src_lines.starts.length or src_lines.starts.ptr[f].length =? 0 or off >=? src_lines.starts.ptr[f].ptr[IRWord(src_lines.starts.ptr[f].length) - 1] {
+                line_col(p);
+            }
+            ls_p=src_lines.starts.ptr[f].ptr
+            ls_n=src_lines.starts.ptr[f].length
+            let ls_last:IRWord=ls_p[ls_n - 1]
+            let hi_eof:IRWord=if off >=? ls_last {1 << 62} else {ls_last}
+            lf=f
+            ir_lr_lf=f
+            ir_lr_hieof=hi_eof
+            ir_lr_li=0
+            ir_lr_lo=ls_p[0]
+            ir_lr_hi=if ls_n >? 1 {ls_p[1]} else {hi_eof}
+        }
+        k=ir_line_run(pos_p line_p k npos ls_p ls_n)
     }
 }
 ir_line=(i:int64):>int64=>$unsafe {

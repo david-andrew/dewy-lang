@@ -39,24 +39,36 @@ helper_slot=(hk:HK t:LPWord p:LPWord):>int64=>$unsafe {
     }
     return i
 }
-lf_of_inst=(f:LPWord):>int64=>$unsafe {
+lf_of_inst_slow=(f:LPWord):>int64=>$unsafe {
+    if f <? -999999 {return lf_of_inst_slow(0)}
     if parallel_serial and not modules.ptr[LPWord(fns.ptr[f].mod)].is_prelude and fns.ptr[f].kind not=? FK_PARTIAL and fns.ptr[f].body not=? 0 {
         return lf_helper(HK.parallel_serial 0 f)
     }
     if lfuncs.length =? 0 and inst_lf_fast.length >? 0 {inst_lf_fast.clear()}
-    if f <? inst_lf_fast.length {
-        let cached=LPWord(inst_lf_fast.ptr[f]) - 1
+    if f <? LPWord(inst_lf_fast.length) {
+        let cached:LPWord=LPWord(inst_lf_fast.ptr[f]) - 1
         if cached >=? 0 {
-            if fused_on and cached >=? fz_lf0 {fz_note(0 cached f 0 0);}
+            if fused_on and cached >=? LPWord(fz_lf0) {fz_note(0 cached f 0 0);}
             return cached
         }
     }
     lfuncs.push(LFunc[LK_INST f HK.drop 0 ""]);
-    let x=lfuncs.length - 1
-    if f >=? inst_lf_fast.length {inst_lf_fast.resize(max(f + 1 inst_lf_fast.length * 2))}
+    let x:LPWord=LPWord(lfuncs.length) - 1
+    if f >=? LPWord(inst_lf_fast.length) {
+        let want:LPWord=LPWord(inst_lf_fast.length) * 2
+        if f + 1 >? want {want=f + 1}
+        inst_lf_fast.resize(want)
+    }
     inst_lf_fast.ptr[f]=int32<overflow='wrap'>(x + 1)
     if fused_on {fz_note(0 x f 0 0);}
     return x
+}
+lf_of_inst=(f:LPWord):>int64=>$unsafe {
+    if not parallel_serial and not fused_on and lfuncs.length >? 0 and f <? LPWord(inst_lf_fast.length) {
+        let cached:LPWord=LPWord(inst_lf_fast.ptr[f]) - 1
+        if cached >=? 0 {return cached}
+    }
+    lf_of_inst_slow(f)
 }
 lf_full_name=(lf:LPWord):>string=>$unsafe {
     let l=lfuncs.ptr + lf
@@ -395,18 +407,16 @@ set_text_table=(id:LPWord):>int64=>$unsafe {
     return o
 }
 let global_off_fast:array<int32>=[]
-global_addr_off=(g:LPWord):>int64=>$unsafe {
+global_addr_off_slow=(g:LPWord):>int64=>$unsafe {
+    if g <? -999999 {return global_addr_off_slow(0)}
     if global_off.length =? 0 and global_off_fast.length >? 0 {global_off_fast.clear()}
-    if g <? global_off_fast.length {
-        let cached=LPWord(global_off_fast.ptr[g]) - 1
-        if cached >=? 0 {
-            if fused_on and cached >=? fz_d0 {fz_note(3 cached g 0 0);}
-            return cached
-        }
-    }
     let o=global_off.get(g)
     if o not=? none {
-        if g >=? global_off_fast.length {global_off_fast.resize(max(g + 1 global_off_fast.length * 2))}
+        if g >=? LPWord(global_off_fast.length) {
+            let n1:LPWord=g + 1
+            let n2:LPWord=LPWord(global_off_fast.length) * 2
+            global_off_fast.resize(if n1 >? n2 {n1} else {n2})
+        }
         global_off_fast.ptr[g]=int32<overflow='wrap'>(o + 1)
         if fused_on and o >=? fz_d0 {fz_note(3 o g 0 0);}
         return o
@@ -420,10 +430,25 @@ global_addr_off=(g:LPWord):>int64=>$unsafe {
     if sz <? 8 {sz=8}
     data_size += sz;
     global_off[g] = o;
-    if g >=? global_off_fast.length {global_off_fast.resize(max(g + 1 global_off_fast.length * 2))}
+    if g >=? LPWord(global_off_fast.length) {
+        let n1:LPWord=g + 1
+        let n2:LPWord=LPWord(global_off_fast.length) * 2
+        global_off_fast.resize(if n1 >? n2 {n1} else {n2})
+    }
     global_off_fast.ptr[g]=int32<overflow='wrap'>(o + 1)
     if fused_on {fz_note(3 o g 0 0);}
     return o
+}
+global_addr_off=(g:LPWord):>int64=>$unsafe {
+    if global_off.length >? 0 and g <? LPWord(global_off_fast.length) {
+        let cached=LPWord(global_off_fast.ptr[g]) - 1
+        if cached >=? 0 {
+            if not fused_on or cached <? fz_d0 {return cached}
+            fz_note(3 cached g 0 0);
+            return cached
+        }
+    }
+    global_addr_off_slow(g)
 }
 bounds_check=(arr:LPWord idx:LPWord pos:LPWord):>void=>$unsafe {
     # arr: array object pointer (may be null), idx: index

@@ -386,6 +386,20 @@ mov_rm=(r:XWord base:XWord disp:XWord):>void=>$unsafe {
 mov_mr=(base:XWord disp:XWord r:XWord):>void=>$unsafe {
     op_rm64(0x89  r  base  disp)
 }
+mov_rr_slow=(d:XWord s:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header =? (uint64(0) as ptr<XWord>) or header[1] + 3 >? header[2] {header=x_grow(3)}
+    let rx:XWord=if cur_index >=? 0 and cur_index & 8 not=? 0 {XWord(2)} else {XWord(0)}
+    let prefix:XWord=0x48 | ((s >> 1) & 4) | ((d >> 3) & 1) | rx
+    let old=header[1]
+    let end_=old + 3
+    header[1]=end_
+    let p=(header as ptr<uint8>) + 24 + old
+    p[0]=uint8<overflow='wrap'>(prefix)
+    p[1]=0x89
+    p[2]=uint8<overflow='wrap'>(0xC0 | ((s & 7) << 3) | (d & 7))
+    if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+}
 mov_rr=(d:XWord s:XWord):>void=>$unsafe {
     let header=x_hdr
     if cur_index <? 0 and uint64<overflow='wrap'>(s | d) <? uint64(16) and header not=? (uint64(0) as ptr<XWord>) {
@@ -399,24 +413,15 @@ mov_rr=(d:XWord s:XWord):>void=>$unsafe {
             return
         }
     }
-    if header =? (uint64(0) as ptr<XWord>) or header[1] + 3 >? header[2] {header=x_grow(3)}
-    let prefix:XWord=0x48 | ((s >> 1) & 4) | ((d >> 3) & 1) | (if cur_index >=? 0 and cur_index & 8 not=? 0 {2} else {0})
-    let old=header[1]
-    let end_=old + 3
-    header[1]=end_
-    let p=(header as ptr<uint8>) + 24 + old
-    p[0]=uint8<overflow='wrap'>(prefix)
-    p[1]=0x89
-    p[2]=uint8<overflow='wrap'>(0xC0 | ((s & 7) << 3) | (d & 7))
-    if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+    mov_rr_slow(d s)
 }
 lea=(r:XWord base:XWord disp:XWord):>void=>$unsafe {
     op_rm64(0x8D  r  base  disp)
 }
-mov_imm=(r:XWord v:XWord):>void=>$unsafe {
+mov_imm_slow=(r:XWord v:XWord):>void=>$unsafe {
     let header=x_hdr
     if header =? (uint64(0) as ptr<XWord>) or header[1] + 10 >? header[2] {header=x_grow(10)}
-    let rx:XWord=if cur_index >=? 0 and cur_index & 8 not=? 0 {2} else {0}
+    let rx:XWord=if cur_index >=? 0 and cur_index & 8 not=? 0 {XWord(2)} else {XWord(0)}
     let old=header[1]
     let p=(header as ptr<uint8>) + 24 + old
     if v >=? 0 and v <=? 0xFFFFFFFF {
@@ -451,6 +456,31 @@ mov_imm=(r:XWord v:XWord):>void=>$unsafe {
         q[0]=v
     }
     if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(header[1] << 32) | old}
+}
+mov_imm=(r:XWord v:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if cur_index <? 0 and uint64<overflow='wrap'>(r) <? uint64(16) and uint64<overflow='wrap'>(v) <=? uint64(0xFFFFFFFF) and header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 6 <=? header[2] {
+            let p=(header as ptr<uint8>) + 24 + old
+            let end_:XWord=if r <? 8 {old + 5} else {old + 6}
+            header[1]=end_
+            if r <? 8 {
+                p[0]=uint8<overflow='wrap'>(0xB8 + r)
+                let q=(p + 1) as ptr<uint32>
+                q[0]=uint32<overflow='wrap'>(v)
+            }
+            else {
+                p[0]=0x41
+                p[1]=uint8<overflow='wrap'>(0xB8 + (r & 7))
+                let q=(p + 2) as ptr<uint32>
+                q[0]=uint32<overflow='wrap'>(v)
+            }
+            if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+            return
+        }
+    }
+    mov_imm_slow(r v)
 }
 load_sized=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe {
     if size =? 8 {
@@ -749,7 +779,8 @@ patch_branch_track=(is_jmp:bool offset:XWord delta:XWord):>void=>$unsafe {
         if alt >=? 26 and (alt <? 30 or delta <? 0) and alt_short >=? -128 and alt_short <=? 127 {x_patch_moves=true}
     }
 }
-patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
+patch_branch_slow=(pos:XWord target:XWord):>void=>$unsafe {
+    if pos <? -999999 {patch_branch_slow(0 0); return}
     let header=x_hdr
     let bytes:ptr<uint8>=uint64(0) as ptr<uint8>
     let clen:XWord=0
@@ -767,10 +798,6 @@ patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
         let op16=((bytes + pos - 2) as ptr<uint16>)[0]
         if (op16 & uint16(0xF0FF)) =? uint16(0x800F) {
             let offset=(pos - 2) & 31
-            if offset <? 26 and not x_track_patch_moves {
-                q[0]=uint32<overflow='wrap'>(delta - 4)
-                return
-            }
             if offset >=? 26 and (offset <? 30 or delta <? 0) {
                 let pad:XWord=if offset >=? 30 {32 - offset} else {0}
                 let short=delta - pad
@@ -785,10 +812,6 @@ patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
         }
         if (op16 >> uint16(8)) =? uint16(0xE9) {
             let offset=(pos - 1) & 31
-            if offset <? 27 and not x_track_patch_moves {
-                q[0]=uint32<overflow='wrap'>(delta - 4)
-                return
-            }
             if offset >=? 27 {
                 let pad:XWord=if offset >=? 30 {32 - offset} else {0}
                 let short=delta - 1 - pad
@@ -808,6 +831,28 @@ patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
         if x_track_patch_moves and not x_patch_moves {patch_branch_track(true 0 delta)}
     }
     q[0]=uint32<overflow='wrap'>(delta - 4)
+}
+patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header =? (uint64(0) as ptr<XWord>) or pos <? 2 or pos >? header[1] - 4 or x_track_patch_moves {
+        patch_branch_slow(pos target)
+        return
+    }
+    let bytes=(header as ptr<uint8>) + 24
+    let op16=((bytes + pos - 2) as ptr<uint16>)[0]
+    if (op16 & uint16(0xF0FF)) =? uint16(0x800F) {
+        if ((pos - 2) & 31) >=? 26 {
+            patch_branch_slow(pos target)
+            return
+        }
+    } else if (op16 >> uint16(8)) =? uint16(0xE9) {
+        if ((pos - 1) & 31) >=? 27 {
+            patch_branch_slow(pos target)
+            return
+        }
+    }
+    let q=(bytes + pos) as ptr<uint32>
+    q[0]=uint32<overflow='wrap'>(target - pos - 4)
 }
 let x_padding_floor:XWord=0
 let x_padding_cmov:XWord=-1
@@ -908,13 +953,13 @@ const CC_A = 7
 const CC_P = 0xA
 const CC_NP = 0xB
 nop_pad=(n0:XWord):>void=>$unsafe {
-    let n=n0
+    let n:XWord=n0
     loop n >? 0 {
-        let k=min(n  15)
+        let k:XWord=if n <? 15 {n} else {15}
         let p=x_bytes(k)
         if k >? 9 {
-            let pre=k - 8
-            loop i in [0..pre) {p[i]=0x66}
+            let pre:XWord=k - 8
+            loop i in [XWord(0)..pre) {p[i]=0x66}
             let q=(p + pre) as ptr<uint64>
             q[0]=uint64(0x0000000000841F0F)
         }

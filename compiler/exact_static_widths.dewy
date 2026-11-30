@@ -169,15 +169,23 @@ exact_storage_width=(t:WidthWord):>WidthWord=>$unsafe {
 exact_cached_index=(n:WidthWord):>WidthWord=>$unsafe {WidthWord(exact_type_widths[n])}
 
 exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
-    if n <? exact_type_widths.length and exact_type_widths.ptr[n] not=? 0 {
+    if n <? WidthWord(exact_type_widths.length) and exact_type_widths.ptr[n] not=? 0 {
         let cached:WidthWord=WidthWord(exact_type_widths.ptr[n])
         if cached <? -1 {return -cached}
         return if constant_only {WidthWord(-1)} else {cached}
     }
-    if n >=? exact_type_widths.length {
-        let need=WidthWord(max(max(int64(n + 1) nodes.length) + 2048 exact_type_widths.length * 2))
+    exact_type_width_slow(n constant_only)
+}
+exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
+    if n <? -999999 {return exact_type_width_slow(0 false)}
+    if n >=? WidthWord(exact_type_widths.length) {
+        let a1:WidthWord=n + 1
+        let nl:WidthWord=WidthWord(nodes.length)
+        let m1:WidthWord=(if a1 >? nl {a1} else {nl}) + 2048
+        let m2:WidthWord=WidthWord(exact_type_widths.length) * 2
+        let need:WidthWord=if m1 >? m2 {m1} else {m2}
         exact_type_widths.resize(int64(need))
-        if cap(exact_type_values) <? int64(need) {exact_type_values.reserve(int64(need))}
+        if WidthWord(cap(exact_type_values)) <? need {exact_type_values.reserve(int64(need))}
         __set_len(exact_type_values int64(need))
     }
     let k=nodes.ptr[n].kind
@@ -265,7 +273,7 @@ exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
         let hi=WidthWord(bound.hi)
         let lo_mag:WidthWord=if lo <? 0 {-(lo + 1)} else {lo}
         let hi_mag:WidthWord=if hi <? 0 {-(hi + 1)} else {hi}
-        let magnitude:WidthWord=max(lo_mag hi_mag)
+        let magnitude:WidthWord=if lo_mag >? hi_mag {lo_mag} else {hi_mag}
         result=exact_width_bits(WidthU64(magnitude)) * 2 + WidthWord(int64(lo >=? 0))
     } else if not exact_has_node(n) {
         if is_int(t) and t not=? T_MATH_INT {result=exact_storage_width(t)}

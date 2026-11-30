@@ -271,7 +271,6 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
         if expected =? 0 {
             nd[0].type=int32<overflow='wrap'>(initial)
             nd[0].flags |= 384
-            xl_last[0]=n
             return initial
         }
         if expected =? initial and nd[0].kind =? 'int_lit' {
@@ -279,25 +278,15 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
             if ti[0].kind =? 'int_' and (initial =? xl_math_int[0] or (ti[0].st =? 0 and ti[0].bits >=? 64 and ti[0].sign)) {
                 nd[0].type=int32<overflow='wrap'>(initial)
                 nd[0].flags=(nd[0].flags & ~256) | 128
-                xl_last[0]=n
                 return initial
             }
         }
     }
     xl_check_int_slow(n expected initial)
 }
-xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+xl_check_str_slow=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+    if n <? -999999 {return xl_check_str_slow(0 expected)}
     let nd=xl_nodes[0].ptr + n
-    if expected =? 0 and nd[0].aux =? 0 and not xl_exact_measure[0] {
-        let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
-        if hdr[0] =? 1 {
-            let st=xl_string_type[0]
-            nd[0].type=int32<overflow='wrap'>(st)
-            nd[0].flags |= 128
-            xl_last[0]=n
-            return st
-        }
-    }
     let ex=xl_expected(expected)
     if (XLWord(nd[0].flags) & 512) not=? 0 and ex not=? 0 and xl_types[0].ptr[tu_prune(ex)].kind =? 'int_' {
         charlike_to_int(n)
@@ -316,21 +305,22 @@ xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
     }
     xl_finish_plain(n xl_string_type[0] expected)
 }
-# Called only for float/bool/none/null literals by the existing kind dispatcher.
-xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+xl_check_str=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
+    let st=xl_string_type[0]
+    if (expected =? 0 or (expected =? st and (XLWord(nd[0].flags) & 512) =? 0)) and nd[0].aux =? 0 and not xl_exact_measure[0] and hdr[0] =? 1 {
+        nd[0].type=int32<overflow='wrap'>(st)
+        nd[0].flags |= 128
+        return st
+    }
+    xl_check_str_slow(n expected)
+}
+xl_check_scalar_slow=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+    if n <? -999999 {return xl_check_scalar_slow(0 expected)}
     let nd=xl_nodes[0].ptr + n
     let k=nd[0].kind
-    if k =? 'bool_lit' {
-        let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
-        if hdr[0] =? 1 and not xl_exact_measure[0] {
-            let bt=xl_bool_type[0]
-            nd[0].type=int32<overflow='wrap'>(bt)
-            nd[0].flags |= 128
-            xl_last[0]=n
-            return bt
-        }
-        return xl_finish_plain(n xl_bool_type[0] expected)
-    }
+    if k =? 'bool_lit' {return xl_finish_plain(n xl_bool_type[0] expected)}
     let ex=xl_expected(expected)
     let exk:TK='void_'
     if ex not=? 0 {exk=xl_types[0].ptr[ex].kind}
@@ -353,4 +343,16 @@ xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
         if ex not=? 0 and (exk =? 'ptr' or exk =? 'cfn') {t=ex} else {t=xl_null_type[0]}
     }
     xl_finish_plain(n t expected)
+}
+# Called only for float/bool/none/null literals by the existing kind dispatcher.
+xl_check_scalar=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
+    let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
+    let nd=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
+    if nd[0].kind =? 'bool_lit' and hdr[0] =? 1 and not xl_exact_measure[0] {
+        let bt=xl_bool_type[0]
+        nd[0].type=int32<overflow='wrap'>(bt)
+        nd[0].flags |= 128
+        return bt
+    }
+    xl_check_scalar_slow(n expected)
 }

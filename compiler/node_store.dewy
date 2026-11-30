@@ -511,6 +511,12 @@ node_clone_list2=(@store:array<Node> @lists:array<int32> c:NodeWord l2:NodeWord 
     let oe3=node_with_list2_pair(store.ptr[c].op_ext int32<overflow='wrap'>(start) int32<overflow='wrap'>(count))
     store.ptr[c].op_ext=oe3
 }
+node_clone_d_slow=(@store:array<Node> @lists:array<int32> c:NodeWord nd_:NodeWord):>void=>$unsafe {
+    if c <? -999999 {node_noinline_hook(); return}
+    let rd=int32<overflow='wrap'>(node_clone(@store @lists int64(nd_)))
+    let oe2=node_with_d(store.ptr[c].op_ext rd)
+    store.ptr[c].op_ext=oe2
+}
 node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
     let n=NodeWord(n0)
     if n =? 0 {return 0}
@@ -549,12 +555,12 @@ node_clone=(@store:array<Node> @lists:array<int32> n0:int64):>int64=>$unsafe {
         let rb=if lb >=? 0 {int32<overflow='wrap'>(lb)} else {int32<overflow='wrap'>(node_clone(@store @lists int64(nb)))}
         store.ptr[c].b=rb
     }
-    if nc not=? 0 {let rc=int32<overflow='wrap'>(node_clone(@store @lists int64(nc))); store.ptr[c].c=rc}
-    if nd_ not=? 0 {
-        let rd=int32<overflow='wrap'>(node_clone(@store @lists int64(nd_)))
-        let oe2=node_with_d(store.ptr[c].op_ext rd)
-        store.ptr[c].op_ext=oe2
+    if nc not=? 0 {
+        let lc=node_clone_leaf(@store nc)
+        let rc=if lc >=? 0 {int32<overflow='wrap'>(lc)} else {int32<overflow='wrap'>(node_clone(@store @lists int64(nc)))}
+        store.ptr[c].c=rc
     }
+    if nd_ not=? 0 {node_clone_d_slow(@store @lists c nd_)}
     if nl1 >? 0 {
         if nl1 =? 1 {
             let k0=NodeWord(lists.ptr[l1])

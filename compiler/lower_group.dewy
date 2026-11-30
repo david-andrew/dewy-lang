@@ -112,7 +112,7 @@ gen_borrowed=(e:LGWord):>Val=>$unsafe {
 }
 emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
     let ds=scope_defers.ptr[i]
-    let k=ds.length - 1
+    let k:LGWord=LGWord(ds.length) - 1
     loop k >=? 0 {
         let d=ds.ptr[k]
         let saved=scope_defers.ptr[i]
@@ -121,7 +121,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
         if nodes.ptr[d].kind =? 'block' {
             scope_push();
             gen_block_stmts(d);
-            emit_scope_exit(scope_locals.length - 1);
+            emit_scope_exit(LGWord(scope_locals.length) - 1);
             scope_locals.pop();
             scope_defers.pop();
             zero_ctls.pop();
@@ -132,10 +132,10 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
         k -= 1;
     }
     let ls=scope_locals.ptr[i]
-    k=ls.length - 1
+    k=LGWord(ls.length) - 1
     loop k >=? 0 {
         let l=ls.ptr[k]
-        if l =? skip_local {k -= 1; continue}
+        if LGWord(l) =? skip_local {k -= 1; continue}
         let t=store_type(l)
         if parallel_owned.has(l) {
             loop value in parallel_scalars[l] {
@@ -146,7 +146,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
         else if exm_drop_local(l) {}
         else if locals.ptr[l].offset >=? 0 {
             let a=e_slot(LGWord(locals.ptr[l].offset))
-            let target=if tkind(t) =? 'fn_' or tkind(t) =? 'polyfn' {stack_closure_target(l)} else {-1}
+            let target:LGWord=if tkind(t) =? 'fn_' or tkind(t) =? 'polyfn' {LGWord(stack_closure_target(l))} else {LGWord(-1)}
             if target >=? 0 {drop_stack_closure(a target);}
             else {drop_at(a t);}
             if target <? 0 or not closure_scalar_environment(target) {e_zero(a tsize(t));}
@@ -849,20 +849,27 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
     return Place[false val.v]
 }
 call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64> callee:LGWord=0 order:array<int64>=[] slots:array<int64>=[]):>void=>$unsafe {
-    if order.length >? 0 {
+    let norder:LGWord=LGWord(order.length)
+    if norder >? 0 {
         let ordered_args:array<int64>=[]
         let ordered_types:array<int64>=[]
         let ordered_mut:LGWord=0
-        loop i in [0..order.length) and slot in order {
+        let op=order.ptr
+        loop i in [LGWord(0)..norder) {
+            let slot=op[i]
             ordered_args.push(args.ptr[slot]);
             ordered_types.push(ptypes.ptr[slot]);
-            if mutmask & (LGWord(1) << LGWord(slot)) not=? 0 {ordered_mut |= LGWord(1) << LGWord(i);}
+            if mutmask & (LGWord(1) << LGWord(slot)) not=? 0 {ordered_mut |= LGWord(1) << i;}
         }
         let values:array<int64>=[]
         call_args(ordered_args ordered_types ordered_mut @values callee slots = order);
-        let base=out.length
-        out.resize(base + order.length);
-        loop i in [0..order.length) and slot in order {out.ptr[base + slot] = values.ptr[i];}
+        let base:LGWord=LGWord(out.length)
+        out.resize(base + norder);
+        let op2=order.ptr
+        loop i in [LGWord(0)..norder) {
+            let slot=op2[i]
+            out.ptr[base + LGWord(slot)] = values.ptr[i];
+        }
         return
     }
     let any_mut=mutmask not=? 0
@@ -872,8 +879,13 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
     # parameters, so the caller must give them an independent callable value.
     let dewy_entry=callee >? 0 and fns.ptr[callee].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LGWord(fns.ptr[callee].decl)].pos)].is_dewy
     if any_mut {mut_alias_check(args mutmask callee);}
-    loop i in [0..args.length) and a in args {
-        if mutmask & (LGWord(1) << LGWord(i)) not=? 0 {
+    let nargs:LGWord=LGWord(args.length)
+    let nptypes:LGWord=LGWord(ptypes.length)
+    let nslots:LGWord=LGWord(slots.length)
+    let ap=args.ptr
+    loop i in [LGWord(0)..nargs) {
+        let a=ap[i]
+        if mutmask & (LGWord(1) << i) not=? 0 {
             if partition_slice(a) {fatal(nodes.ptr[a].pos "mutable slices require a direct nonescaping call");}
             if copy_through(a callee) {
                 out.push(copy_in(a));
@@ -893,9 +905,9 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
             continue
         }
         let pt=ntype(a)
-        if i <? ptypes.length {pt=ptypes.ptr[i]}
+        if i <? nptypes {pt=ptypes.ptr[i]}
+        let parameter:LGWord=if nslots =? 0 {i} else {LGWord(slots.ptr[i])}
         if copies_on {
-            let parameter=if slots.length =? 0 {i} else {slots.ptr[i]}
             if copy_consumes(callee parameter) {
                 let val=gen_owned(a)
                 out.push(val.v);
@@ -904,16 +916,15 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
         }
         let value_node=a
         if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? LGI32(14) {value_node=LGWord(nodes.ptr[a].a)}
-        let parameter=if slots.length =? 0 {i} else {slots.ptr[i]}
         let literal=nodes.ptr[value_node].kind =? 'lambda' and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy and not has_flag(value_node NF_GENERIC)
         let stack=literal and closure_env_shareable(LGWord(nodes.ptr[value_node].sym)) and closure_borrow_param(callee parameter)
         let val=if stack {gen_lambda(value_node true)} else {gen_expr(value_node)}
         # A scalar can live in a local's mutable vreg. Capture its value before
         # a later argument reassigns that local, just as we retain managed data.
-        if i + 1 <? args.length and vc(pt) not=? VC_AGG {val.v = freeze_scalar(val.v pt);}
-        if not val.owned and (not dewy_entry or i + 1 <? args.length) and type_has_fn(pt) and not callback_arg_borrow(value_node args i callee parameter) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {val=own_at(a val pt)}
+        if i + 1 <? nargs and vc(pt) not=? VC_AGG {val.v = freeze_scalar(val.v pt);}
+        if not val.owned and (not dewy_entry or i + 1 <? nargs) and type_has_fn(pt) and not callback_arg_borrow(value_node args i callee parameter) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {val=own_at(a val pt)}
         let mut_snapshot=any_mut
-        if copies_on and (copy_strict(a) or ownership_type(pt)) {mut_snapshot=any_mut and shares_mut_root(a args mutmask (if slots.length =? 0 {callee} else {-1}))}
+        if copies_on and (copy_strict(a) or ownership_type(pt)) {mut_snapshot=any_mut and shares_mut_root(a args mutmask (if nslots =? 0 {callee} else {LGWord(-1)}))}
         else if any_mut {mut_snapshot=mut_may_reach(a args mutmask)}
         let snapshot=false
         if not val.owned and is_managed(pt) and (mut_snapshot or borrow_may_change(a args i callee)) {
@@ -931,7 +942,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
         }
         if stack {reg_temp_slot(val.slot pt LGWord(nodes.ptr[value_node].sym));}
         else {
-            let held=tl_values.length
+            let held:LGWord=LGWord(tl_values.length)
             # A spawn's callable parameter hides its capture ownership. Keep
             # the actual temporary's cleanup authority through the call: normal
             # statement cleanup unlinks it, and panic cleanup can still find it.
@@ -945,7 +956,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
                 }
             }
             borrow(val cleanup_type);
-            if snapshot and not ownership_type(pt) and tl_items.length >? 0 and tl_values.length =? held + 1 {
+            if snapshot and not ownership_type(pt) and tl_items.length >? 0 and LGWord(tl_values.length) =? held + 1 {
                 arg_snapshots.push(tl_values.ptr[held]);
             }
         }
@@ -6071,10 +6082,10 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
     }
     else if k =? 'return_' {gen_return(s);}
     else if k =? 'break_' or k =? 'continue_' {
-        let lp=loops.ptr[loops.length - 1 - LGWord(nodes.ptr[s].ival)]
+        let lp=loops.ptr[LGWord(loops.length) - 1 - LGWord(nodes.ptr[s].ival)]
         drop_held(lp.items lp.built);
-        let target_scope=if k =? 'break_' and gen_fuse_active() {gen_fuse_brk_scope(lp.brk lp.scope)} else {lp.scope}
-        let i=scope_locals.length - 1
+        let target_scope:LGWord=if k =? 'break_' and gen_fuse_active() {LGWord(gen_fuse_brk_scope(lp.brk lp.scope))} else {LGWord(lp.scope)}
+        let i:LGWord=LGWord(scope_locals.length) - 1
         loop i >=? target_scope {
             emit_scope_exit(i);
             i -= 1;

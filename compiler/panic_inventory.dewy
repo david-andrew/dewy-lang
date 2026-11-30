@@ -146,13 +146,14 @@ panic_init_paths=():>void=>$unsafe {
         }
     }
 }
-panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
-    if callee <? panic_exempt_kind.length {
-        let tag=panic_exempt_kind.ptr[callee]
-        if tag not=? int8(0) {return tag =? int8(2)}
-    }
+panic_lib_maybe_exempt_slow=(callee:PanicWord):>bool=>$unsafe {
+    if callee <? -999999 {return panic_lib_maybe_exempt_slow(0)}
     if panic_path_fmt =? "" {panic_init_paths()}
-    if callee >=? panic_exempt_kind.length {panic_exempt_kind.resize(max(callee + 64 fns.length + 64))}
+    if callee >=? PanicWord(panic_exempt_kind.length) {
+        let n1:PanicWord=callee + 64
+        let n2:PanicWord=PanicWord(fns.length) + 64
+        panic_exempt_kind.resize(if n1 >? n2 {n1} else {n2})
+    }
     if not fn_in_lib(callee) {
         panic_exempt_kind.ptr[callee]=int8(1)
         return false
@@ -163,7 +164,7 @@ panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
         return false
     }
     let nm=PanicWord(nodes.ptr[d].name)
-    if nm >=? 0 and nm <? panic_exempt_name_flags.length and panic_exempt_name_flags.ptr[nm] not=? uint8(0) {
+    if nm >=? 0 and nm <? PanicWord(panic_exempt_name_flags.length) and panic_exempt_name_flags.ptr[nm] not=? uint8(0) {
         panic_exempt_kind.ptr[callee]=int8(2)
         return true
     }
@@ -174,6 +175,13 @@ panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
     }
     panic_exempt_kind.ptr[callee]=int8(1)
     false
+}
+panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
+    if callee <? PanicWord(panic_exempt_kind.length) {
+        let tag=panic_exempt_kind.ptr[callee]
+        if tag not=? int8(0) {return tag =? int8(2)}
+    }
+    panic_lib_maybe_exempt_slow(callee)
 }
 effect_panics_reset=():>void=>$unsafe {
     panic_path_fmt=""
@@ -567,11 +575,13 @@ panic_init_ktbl=():>void=>$unsafe {
     panic_ktbl_p=p
     if panic_walk_cap <? 256 {panic_walk_grow(256);}
 }
+let panic_cur_f:PanicWord=0
 panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
     let nodes_p=nodes.ptr
     if (ktbl[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint16(64)) not=? uint16(0) {return}
+    panic_cur_f=f
     let st=panic_walk_p
     let cap=panic_walk_cap
     let sp:PanicWord=0
@@ -582,10 +592,11 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         let info=int64(ktbl[int64((nd as ptr<uint32>)[0])])
         if (info & 160) not=? 0 {
             if ((info & 256) not=? 0 and nd[0].aux =? 0) or ((info & 256) =? 0 and ((info & 32) not=? 0 or nd[0].aux =? 1)) {
-                panic_site(f n);
+                let cf=panic_cur_f
+                panic_site(cf n);
                 nodes_p=nodes.ptr
                 lists_p=lists.ptr
-                if panic_stop and panic_witness.ptr[f] not=? 0 {return}
+                if panic_stop and panic_witness.ptr[cf] not=? 0 {return}
                 nd=nodes_p + n
             }
         }
@@ -719,7 +730,7 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
     let fps_after=fact_panic_sites.length
     if fps_after not=? panic_fps_seen {
         if fps_after =? fps_before + 1 and f >=? 0 and fact_panic_sites.has(f) {
-            if f >=? panic_fn_flags.length {panic_ensure_fn_flags(f + 1)}
+            if f >=? PanicWord(panic_fn_flags.length) {panic_ensure_fn_flags(f + 1)}
             panic_fn_flags.ptr[f] |= uint8(2)
             panic_fps_seen=fps_after
         } else {
@@ -732,7 +743,7 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
     let d:PanicWord=PanicWord(fns.ptr[f].decl)
     if effect_panic_nodes.length >? 0 {
         if panic_epn_seen not=? effect_panic_nodes.length or panic_epn_epoch_seen not=? panic_epn_epoch {panic_sync_epn()}
-        if f >=? 0 and f <? panic_fn_flags.length and (panic_fn_flags.ptr[f] & uint8(1)) not=? uint8(0) {
+        if f >=? 0 and f <? PanicWord(panic_fn_flags.length) and (panic_fn_flags.ptr[f] & uint8(1)) not=? uint8(0) {
             let cached_n=effect_panic_nodes.get(f)
             if cached_n not=? none {
                 let n=cached_n
@@ -744,9 +755,13 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or d not=? 0 and has_flag(d NF_EXTERN) {return}
     if panic_path_fmt =? "" {panic_init_paths()}
     if d not=? 0 and modules.ptr[PanicWord(fns.ptr[f].mod)].is_prelude {
-        let fi=pos_file(nodes.ptr[d].pos)
+        let fi:PanicWord=PanicWord(pos_file(nodes.ptr[d].pos))
         if fi >=? 0 {
-            if fi >=? panic_rt_file_flags.length {panic_rt_file_flags.resize(max(fi + 16 files.length + 16))}
+            if fi >=? PanicWord(panic_rt_file_flags.length) {
+                let n1:PanicWord=fi + 16
+                let n2:PanicWord=PanicWord(files.length) + 16
+                panic_rt_file_flags.resize(if n1 >? n2 {n1} else {n2})
+            }
             let rf=panic_rt_file_flags.ptr[fi]
             if rf =? int8(0) {
                 rf=if files.ptr[fi].path =? panic_path_rt {int8(2)} else {int8(1)}
@@ -758,7 +773,7 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
     panic_lib=fn_in_lib(f)
     panic_draw=panic_lib and draw_context_guard not=? 0
     panic_stop=panic_lib and not panic_draw
-    if fps_after >? 0 and f >=? 0 and f <? panic_fn_flags.length and (panic_fn_flags.ptr[f] & uint8(2)) not=? uint8(0) {
+    if fps_after >? 0 and f >=? 0 and f <? PanicWord(panic_fn_flags.length) and (panic_fn_flags.ptr[f] & uint8(2)) not=? uint8(0) {
         let cached_sites=fact_panic_sites.get(f)
         if cached_sites not=? none {
             let sites=cached_sites

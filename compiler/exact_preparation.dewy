@@ -343,30 +343,37 @@ exact_prep_post_call=(n:PrepareWord):>void=>$unsafe {
         let called=PrepareWord(nodes.ptr[n].sym)
         # (`m[k] = (m.get(k) ?? 0) + 1`: a counter stored through the entry setter)
         if nodes.ptr[n].nlist =? 3 {exact_progress_assignments.push(n)}
-        let np=min(PrepareWord(nodes.ptr[n].nlist) fns.ptr[called].params.length)
+        let nl:PrepareWord=PrepareWord(nodes.ptr[n].nlist)
+        let fpl:PrepareWord=PrepareWord(fns.ptr[called].params.length)
+        let np:PrepareWord=if nl <? fpl {nl} else {fpl}
         if np >? 0 {
-            if fns.length <? exact_fn_mutparam_fns {
+            let fns_len:PrepareWord=PrepareWord(fns.length)
+            if fns_len <? exact_fn_mutparam_fns {
                 if exact_fn_mutparam.length >? 0 {mem_set(exact_fn_mutparam.ptr as ptr<uint8> 0 exact_fn_mutparam.length)}
                 exact_fn_mutparam_fns=0
             }
-            if called <? exact_fn_mutparam.length and exact_fn_mutparam.ptr[called] =? int8(1) {return}
+            if called <? PrepareWord(exact_fn_mutparam.length) and exact_fn_mutparam.ptr[called] =? int8(1) {return}
             let lbase=PrepareWord(nodes.ptr[n].list)
             let pp=fns.ptr[called].params.ptr
             let locp=locals.ptr
             let any_mut=false
-            loop i in [0..np) {
+            loop i in [PrepareWord(0)..np) {
                 if PrepareWord(locp[pp[i]].flags) & LF_MUTPARAM =? 0 {continue}
                 any_mut=true
                 let root=fact_progress_root(PrepareWord(lists.ptr[lbase + i]))
                 if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
                     let l=PrepareWord(nodes.ptr[root].sym)
-                    if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(locals.length)}
+                    if l >=? PrepareWord(exact_progress_opaque.length) {exact_progress_opaque.resize(locals.length)}
                     exact_progress_opaque.ptr[l] = true
                 }
             }
-            if not any_mut and np =? fns.ptr[called].params.length {
-                if called >=? exact_fn_mutparam.length {exact_fn_mutparam.resize(max(called + 64 fns.length + 64))}
-                if fns.length >? exact_fn_mutparam_fns {exact_fn_mutparam_fns=fns.length}
+            if not any_mut and np =? fpl {
+                if called >=? PrepareWord(exact_fn_mutparam.length) {
+                    let c1:PrepareWord=called + 64
+                    let c2:PrepareWord=fns_len + 64
+                    exact_fn_mutparam.resize(if c1 >? c2 {c1} else {c2})
+                }
+                if fns_len >? exact_fn_mutparam_fns {exact_fn_mutparam_fns=fns_len}
                 exact_fn_mutparam.ptr[called]=int8(1)
             }
         }
