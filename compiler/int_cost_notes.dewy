@@ -1,0 +1,114 @@
+$runtime_checks
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (fns locals)
+from p"directives.jo" import (dir_name_assumed_bounds dir_scopes dir_value)
+from p"expression_types.dewy" import (ntype)
+from p"node_store.dewy" import (node_op)
+from p"types.jo" import (T_MATH_INT prune)
+from p"util.jo" import (err_notes name_of)
+from p"@lib/core/str.jo" import (starts_with)
+
+# Why an allocation that `$no_hidden_costs` rejects comes from an `int`
+# binding, and how to keep it in a machine word: notes for the effect
+# contract's error. Only the error path runs it: O(the function's body).
+IntCostWord:type=int64<overflow='wrap'>
+
+# The `int` local an allocating operation reads or writes, or -1.
+int_cost_local=(n:IntCostWord):>IntCostWord=>$unsafe {
+    if n <=? 0 {return -1}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        if nodes.ptr[n].aux =? int32(1) and prune(IntCostWord(locals.ptr[IntCostWord(nodes.ptr[n].sym)].type)) =? T_MATH_INT {return IntCostWord(nodes.ptr[n].sym)}
+        return -1
+    }
+    if k =? 'vardecl' {
+        let l=IntCostWord(nodes.ptr[n].sym)
+        if l >? 0 and prune(IntCostWord(locals.ptr[l].type)) =? T_MATH_INT {return l}
+        return int_cost_local(IntCostWord(nodes.ptr[n].b))
+    }
+    if k not=? 'assign' and k not=? 'binary' and k not=? 'unary' and k not=? 'conv' {return -1}
+    let a=int_cost_local(IntCostWord(nodes.ptr[n].a))
+    if a >=? 0 {return a}
+    int_cost_local(IntCostWord(nodes.ptr[n].b))
+}
+
+IntCostWrite:type=[node:int64=0 looped:bool=false]
+
+# The first write of local l under n that most explains its growth: an
+# update in a loop first, then any write in a loop, then the declaration.
+int_cost_writes=(n:IntCostWord l:IntCostWord depth:IntCostWord @found:array<IntCostWrite>):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    let deeper=if k =? 'for_' or k =? 'while_' {depth + 1} else {depth}
+    if k =? 'assign' {
+        let target=IntCostWord(nodes.ptr[n].a)
+        if nodes.ptr[target].kind =? 'ident' and IntCostWord(nodes.ptr[target].sym) =? l {found.push(IntCostWrite[node=n looped=depth >? 0])}
+    }
+    if k =? 'vardecl' and IntCostWord(nodes.ptr[n].sym) =? l {found.push(IntCostWrite[node=n looped=false])}
+    int_cost_writes(IntCostWord(nodes.ptr[n].a) l deeper @found)
+    int_cost_writes(IntCostWord(nodes.ptr[n].b) l deeper @found)
+    int_cost_writes(IntCostWord(nodes.ptr[n].c) l deeper @found)
+    loop i in [0..nkids(n)) {int_cost_writes(kid(n i) l deeper @found)}
+}
+
+# An update `x op= v`, which checking writes `x = x op v`: its operator and
+# v, or no operator. (Frozen Tok ordinals: assign 47, pluseq 48 to shreq 57; plus 58,
+# minus 59, star 60, slash 61, percent 62, amp 63, pipe 64, caret 65, shl
+# 67, shr 68.)
+IntCostUpdate:type=[op:string="" step:int64=0]
+int_cost_update=(s:IntCostWord l:IntCostWord):>IntCostUpdate=>$unsafe {
+    let op=IntCostWord(node_op(nodes.ptr[s].op_ext))
+    let compound=["+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "<<=" ">>="]
+    if op >=? 48 and op <=? 57 {return IntCostUpdate[op=compound[op - 48] step=IntCostWord(nodes.ptr[s].b)]}
+    let v=IntCostWord(nodes.ptr[s].b)
+    if op not=? 47 or nodes.ptr[v].kind not=? 'binary' {return IntCostUpdate[]}
+    let left=IntCostWord(nodes.ptr[v].a)
+    if nodes.ptr[left].kind not=? 'ident' or IntCostWord(nodes.ptr[left].sym) not=? l {return IntCostUpdate[]}
+    let bop=IntCostWord(node_op(nodes.ptr[v].op_ext))
+    let binary=["+=" "-=" "*=" "/=" "%=" "&=" "|=" "^=" "" "<<=" ">>="]
+    if bop <? 58 or bop >? 68 or binary[bop - 58] =? "" {return IntCostUpdate[]}
+    IntCostUpdate[op=binary[bop - 58] step=IntCostWord(nodes.ptr[v].b)]
+}
+
+int_cost_operand=(n:IntCostWord):>string=>$unsafe {
+    let k=nodes.ptr[n].kind
+    if k =? 'conv' {return int_cost_operand(IntCostWord(nodes.ptr[n].a))}
+    if k =? 'int_lit' {return "{nodes.ptr[n].ival}"}
+    if k =? 'ident' {return name_of(IntCostWord(nodes.ptr[n].name))}
+    "..."
+}
+
+# Notes for an allocation at witness w in function f, when an `int` local
+# causes it: which binding, why it is `int`, and the ways to keep it a word.
+int_cost_notes=(f:IntCostWord w:IntCostWord):>void=>$unsafe {
+    let l=int_cost_local(w)
+    if l <? 0 or f <=? 0 {return}
+    let name=name_of(IntCostWord(locals.ptr[l].name))
+    if name =? "" or starts_with(name "$") or starts_with(name "__") {return}
+    let found:array<IntCostWrite>=[]
+    int_cost_writes(IntCostWord(fns.ptr[f].body) l 0 @found)
+    let why="its value has no bound that fits a machine word"
+    let declared:IntCostWord=-1
+    let best:IntCostWord=0
+    loop write in found {
+        let s=IntCostWord(write.node)
+        if nodes.ptr[s].kind =? 'vardecl' and declared <? 0 {declared=nodes.ptr[s].pos}
+        if not write.looped or nodes.ptr[s].kind not=? 'assign' {continue}
+        let update=int_cost_update(s l)
+        let op=update.op
+        let step=IntCostWord(update.step)
+        let rank:IntCostWord=if op =? "" {1} else {2}
+        if rank <=? best {continue}
+        best=rank
+        if rank =? 1 {
+            why="`{name}` is given values with no common bound (`{name} = ...` in a loop)"
+            continue
+        }
+        let shown="`{name} {op} {int_cost_operand(step)}`"
+        let unassumed=dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[s].pos) =? 1
+        why=if nodes.ptr[step].kind =? 'int_lit' and unassumed {"`{name}` counts without a bound ({shown} in a loop), and `$no_assumed_bounds` turns off the counter-progress axiom that would keep it in a word"} else {"`{name}` grows without a bound ({shown} in a loop)"}
+    }
+    err_notes.push([declared "`{name}` is `int` (arbitrary precision), stored as a big integer that may allocate: {why}"])
+    let checked=if dir_scopes.length >? 0 and dir_value(dir_name_assumed_bounds declared) =? 1 {"checked at run time under `$runtime_checks`"} else {"checked: the counter-progress axiom covers sums and counters"}
+    err_notes.push([(-1) "help: keep `{name}` in a machine word: annotate it `{name}:int64<overflow='wrap'>` (wraps), or `{name}:int64` ({checked}); or bound it with a refinement or a guard; or accept the cost with `$no_hidden_costs=false` at the top of the function's body"])
+}

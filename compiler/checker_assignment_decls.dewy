@@ -1,8 +1,8 @@
 $runtime_checks
-from p"@lib/core/str.jo" import (starts_with)
 from p"checker_exact.dewy" import (exact_potential)
-from p"exact_check_hooks.dewy" import (exact_type exact_int_result)
-from p"types.jo" import (T_MATH_INT)
+from p"exact_check_hooks.dewy" import (exact_representation exact_type exact_int_result)
+from p"types.jo" import (T_MATH_INT types)
+from p"@lib/core/str.jo" import (starts_with)
 from p"checker_module_lookup.dewy" import (module_lookup)
 from p"ast.jo" import (kids nodes shadowable_decls)
 from p"check.jo" import (cx game_lookup_ok globals own_consts syms universe)
@@ -138,16 +138,20 @@ assign_to_decl=(s:AssignmentDeclWord):>void=>$unsafe {
     }
 }
 
-# A comparison chain's temporary (dewy_node_builds dw_chain_temp) holds its
-# operand's exact value, not a fixed-width store: `a <? b + c <? d` compares
-# the exact sum. O(1) unless the value is fixed-width arithmetic.
+# An unannotated binding of narrow fixed-width arithmetic holds its exact
+# value, as `int` with the operation's range (a word, so free), not a
+# fixed-width store: `let r = u * 2` with `u:uint8` is an `int` in 0..510.
+# A comparison chain's temporary (dewy_node_builds dw_chain_temp) compares
+# `a <? b + c <? d` on the exact sum, at any width; other hidden temporaries
+# keep their value's type. O(1) unless the value is fixed-width arithmetic.
 decl_observed=(s:AssignmentDeclWord t:AssignmentDeclWord):>AssignmentDeclWord=>$unsafe {
     let sn=nodes.ptr + s
-    let nm=AssignmentDeclWord(sn[0].name)
-    let hdr=(names.ptr as ptr<ptr<uint8>>)[nm]
-    if hdr =? (uint64(0) as ptr<uint8>) or (hdr as ptr<int64>)[1] <? 6 or hdr[24] not=? uint8(36) {return t}
     let v=AssignmentDeclWord(sn[0].b)
     if v =? 0 or t =? T_MATH_INT or not exact_type(t sn[0].pos) or not exact_potential(v) {return t}
-    if not starts_with(names.ptr[nm] "$chain") {return t}
+    let nm=AssignmentDeclWord(sn[0].name)
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[nm]
+    let hidden=hdr =? (uint64(0) as ptr<uint8>) or (hdr as ptr<int64>)[1] =? 0 or hdr[24] =? uint8(36) or hdr[24] =? uint8(95) and (hdr as ptr<int64>)[1] >? 1 and hdr[25] =? uint8(95)
+    if hidden and not starts_with(names.ptr[nm] "$chain") {return t}
+    if not hidden and types.ptr[exact_representation(t)].bits >=? 64 {return t}
     exact_int_result(v true)
 }
