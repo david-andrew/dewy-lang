@@ -10,12 +10,12 @@ from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_named_mask fact_new fact_set_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
 from p"facts_text.dewy" import (fact_affix_call fact_affix_floor)
-from p"facts_value_queries.dewy" import (fact_bound fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth)
+from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth fact_truth_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_U64 fields structs types)
 from p"word_overflow.dewy" import (math_word_overflow)
@@ -60,8 +60,8 @@ fd_slot_raw=(v:CompareWord gterms:ptr<FactTerm> ngterms:CompareWord ids:ptr<int6
     }
     fact_slot_slow_raw(slots_p slots_n v n_ids ids)
 }
-fd_gap_slow=(s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord limit:CompareWord):>bool=>$unsafe {
-    if v <? -999999 {return fd_gap_slow(s 0 x_hi distance limit)}
+fd_gap_slow=(@s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord limit:CompareWord):>bool=>$unsafe {
+    if v <? -999999 {return fd_gap_slow(@s 0 x_hi distance limit)}
     let n_ids:CompareWord=s.ids.length
     if n_ids =? 0 {return false}
     let idx=s.index.ptr
@@ -76,7 +76,7 @@ fd_gap_slow=(s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord lim
     let tot:CompareWord=gap + distance
     ((gap xor tot) & (distance xor tot)) >=? 0 and tot <=? limit
 }
-fd_gap_ok=(s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord limit:CompareWord):>bool=>$unsafe {
+fd_gap_ok=(@s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord limit:CompareWord):>bool=>$unsafe {
     let n_ids:CompareWord=s.ids.length
     if n_ids =? 0 {return false}
     if v >? 0 and v <? fact_terms.length {
@@ -92,14 +92,14 @@ fd_gap_ok=(s:FactState v:CompareWord x_hi:CompareWord distance:CompareWord limit
             return ((gap xor tot) & (distance xor tot)) >=? 0 and tot <=? limit
         }
     }
-    fd_gap_slow(s v x_hi distance limit)
+    fd_gap_slow(@s v x_hi distance limit)
 }
 fd_init_scratch=():>void=>$unsafe {
     fd_terms.resize(32)
     fd_distances.resize(32)
     fd_pending.resize(320)
 }
-fd_bfs_indexed=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool x_hi:CompareWord from_cmp:bool first_ri:CompareWord):>bool=>$unsafe {
+fd_bfs_indexed=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool x_hi:CompareWord from_cmp:bool first_ri:CompareWord):>bool=>$unsafe {
     if fd_terms.length <? 32 {fd_init_scratch()}
     let need_g:CompareWord=fact_terms.length + 1
     let gen:int32=int32(0)
@@ -151,7 +151,7 @@ fd_bfs_indexed=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:b
                         if ((gap xor tot) & (distance xor tot)) >=? 0 and tot <=? limit {return true}
                     }
                 }
-            } else if fd_gap_slow(s source x_hi distance limit) {return true}
+            } else if fd_gap_slow(@s source x_hi distance limit) {return true}
         }
         if cursor >? 1 and (bmask & (CompareWord(1) << (source & 63))) =? 0 {continue}
         let ri:CompareWord=-1
@@ -172,7 +172,7 @@ fd_bfs_indexed=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:b
             if ((distance xor value) & (rlim xor value)) <? 0 {continue}
             if ra =? a and value <=? limit {return true}
             if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
-                if x_ok and fd_gap_ok(s ra x_hi value limit) {return true}
+                if x_ok and fd_gap_ok(@s ra x_hi value limit) {return true}
                 continue
             }
             let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
@@ -195,7 +195,7 @@ fd_bfs_indexed=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:b
     }
     false
 }
-fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool x_hi:CompareWord from_cmp:bool first_ri:CompareWord last_ri:CompareWord):>bool=>$unsafe {
+fd_bfs_scan=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool x_hi:CompareWord from_cmp:bool first_ri:CompareWord last_ri:CompareWord):>bool=>$unsafe {
     if fd_terms.length <? 32 {fd_init_scratch()}
     let need_g:CompareWord=fact_terms.length + 1
     let gen:int32=int32(0)
@@ -243,7 +243,7 @@ fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool
                         if ((gap xor tot) & (distance xor tot)) >=? 0 and tot <=? limit {return true}
                     }
                 }
-            } else if fd_gap_slow(s source x_hi distance limit) {return true}
+            } else if fd_gap_slow(@s source x_hi distance limit) {return true}
         }
         if cursor >? 1 and (bmask & (CompareWord(1) << (source & 63))) =? 0 {continue}
         let k:CompareWord=if cursor =? 1 {first_ri} else {0}
@@ -260,7 +260,7 @@ fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool
             if ((distance xor value) & (rlim xor value)) <? 0 {continue}
             if ra =? a and value <=? limit {return true}
             if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
-                if x_ok and fd_gap_ok(s ra x_hi value limit) {return true}
+                if x_ok and fd_gap_ok(@s ra x_hi value limit) {return true}
                 continue
             }
             let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
@@ -283,7 +283,7 @@ fd_bfs_scan=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool
     }
     false
 }
-fact_distance=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>$unsafe {
+fact_distance_ref=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>$unsafe {
     if a =? 0 or b =? 0 {return false}
     if a =? b {return limit >=? 0}
     if s.differences.length =? 0 {return false}
@@ -292,9 +292,12 @@ fact_distance=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=
         if (CompareWord(s.diff_a_mask) & bbit) =? 0 {return false}
         if s.index.ptr[0].difference_next.length =? 0 {return false}
     }
-    fact_distance_slow(s a b limit FACT_MIN)
+    fact_distance_slow_ref(@s a b limit FACT_MIN)
 }
-fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_hi_hint:CompareWord):>bool=>$unsafe {
+fact_distance=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>$unsafe {
+    fact_distance_ref(@s a b limit)
+}
+fact_distance_slow_ref=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_hi_hint:CompareWord):>bool=>$unsafe {
     let from_cmp=x_hi_hint not=? FACT_MIN
     let ndiffs:CompareWord=s.differences.length
     let amask:CompareWord=s.diff_a_mask
@@ -341,9 +344,9 @@ fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_
         let first_ri:CompareWord=drec[rv0 * FACT_RECORD + 1]
         if first_ri <? 0 {
             if from_cmp {return false}
-            return x_ok and fd_gap_ok(s b x_hi 0 limit)
+            return x_ok and fd_gap_ok(@s b x_hi 0 limit)
         }
-        return fd_bfs_indexed(s a b limit x_ok x_hi from_cmp first_ri)
+        return fd_bfs_indexed(@s a b limit x_ok x_hi from_cmp first_ri)
     }
     let first_ri:CompareWord=-1
     let last_ri:CompareWord=-1
@@ -367,13 +370,16 @@ fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_
         let ra:CompareWord=rp[0].a
         if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
             if x_ok {
-                if not from_cmp and fd_gap_ok(s b x_hi 0 limit) {return true}
-                if fd_gap_ok(s ra x_hi CompareWord(rp[0].limit) limit) {return true}
+                if not from_cmp and fd_gap_ok(@s b x_hi 0 limit) {return true}
+                if fd_gap_ok(@s ra x_hi CompareWord(rp[0].limit) limit) {return true}
             }
             return false
         }
     }
-    fd_bfs_scan(s a b limit x_ok x_hi from_cmp first_ri last_ri)
+    fd_bfs_scan(@s a b limit x_ok x_hi from_cmp first_ri last_ri)
+}
+fact_distance_slow=(s:FactState a:CompareWord b:CompareWord limit:CompareWord x_hi_hint:CompareWord):>bool=>$unsafe {
+    fact_distance_slow_ref(@s a b limit x_hi_hint)
 }
 # The smallest d found with a - b <= d (FACT_MAX: none), by fact_distance's
 # bounded relaxation.
@@ -538,7 +544,7 @@ fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>
 # Compose two independently bounded operands only when a comparison needs
 # them. No speculative rows consume the ordinary graph's incident budgets.
 # O(active terms), with bounded indexed distance queries, no state changes.
-fact_sum_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>$unsafe {
+fact_sum_compare=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>$unsafe {
     if a =? 0 or b =? 0 {return false}
     let ft=fact_terms.ptr
     let sum=ft + a
@@ -596,7 +602,7 @@ fact_sum_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bo
     false
 }
 # y - h <= d: the shortest row path, else the operands' intervals. FACT_MAX: none.
-fact_gap=(s:FactState y:CompareWord h:CompareWord):>int64=>{
+fact_gap=(@s:FactState y:CompareWord h:CompareWord):>int64=>{
     if y =? h {return 0}
     let best:CompareWord=fact_shortest(s y h)
     let p=fact_signed_bound(s y)
@@ -607,8 +613,8 @@ fact_gap=(s:FactState y:CompareWord h:CompareWord):>int64=>{
 # v - b <= d: a bounded row path, else v's interval or one row from v to an
 # interval, against b's lower end (`h*w <=? INT64_MAX` through
 # `xs.length =? h*w`). O(fact_distance + 16 incident rows).
-fact_below=(s:FactState v:CompareWord b:CompareWord d:CompareWord):>bool=>{
-    if fact_distance(s v b d) {return true}
+fact_below=(@s:FactState v:CompareWord b:CompareWord d:CompareWord):>bool=>{
+    if fact_distance_ref(@s v b d) {return true}
     let low=fact_signed_bound(s b)
     let top=fact_signed_bound(s v)
     if low.wide or top.wide or low.lo =? FACT_MIN {return false}
@@ -634,12 +640,12 @@ fact_below=(s:FactState v:CompareWord b:CompareWord d:CompareWord):>bool=>{
 # once, `(k*n + col) + j`), gets here.
 # O(active terms) per factor order, plus two bounded relaxations and 16
 # incident rows per retained product sharing w.
-fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
+fact_product_compare=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
     if a =? 0 or b =? 0 {return false}
     let t=fact_terms[a]
     if t.a =? 0 or t.b =? 0 {return false}
     if t.op not=? 'star' and t.op not=? 'plus' {return false}
-    if fact_bound(s a).wide {return false}
+    if fact_bound_ref(@s a).wide {return false}
     # (the product and up to two addends: `p`, `p + x`, `(p + x) + x2`)
     loop pick in [0..6) {
         let p=a
@@ -662,7 +668,7 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
         }
         let pt=fact_terms[p]
         if pt.op not=? 'star' or pt.a =? 0 or pt.b =? 0 {continue}
-        if fact_bound(s p).wide {continue}
+        if fact_bound_ref(@s p).wide {continue}
         let xb=if x =? 0 {FactBound(0 0)} else {fact_signed_bound(s x)}
         if x2 not=? 0 {
             let extra=fact_signed_bound(s x2)
@@ -678,7 +684,7 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
             let wb=fact_signed_bound(s w)
             if wb.wide {continue}
             let wl:CompareWord=wb.lo
-            let dx:CompareWord=if x =? 0 {FACT_MAX} else if x2 =? 0 {fact_gap(s x w)} else {fact_pair_gap(s x x2 w)}
+            let dx:CompareWord=if x =? 0 {FACT_MAX} else if x2 =? 0 {fact_gap(@s x w)} else {fact_pair_gap(@s x x2 w)}
             # (x <= w + dx with x >= x.lo: w >= x.lo - dx)
             if wl <? 0 and dx not=? FACT_MAX and dx not=? FACT_MIN and CompareWord(xb.lo) not=? FACT_MIN and fact_add_fits(CompareWord(xb.lo) (-dx)) {wl=max(wl CompareWord(xb.lo) - dx)}
             if wl <? 0 {continue}
@@ -686,8 +692,8 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
                 let tt=fact_terms[v]
                 if tt.op not=? 'star' or tt.a not=? w and tt.b not=? w {continue}
                 let h:CompareWord=if tt.a =? w {tt.b} else {tt.a}
-                if h =? 0 or fact_bound(s v).wide {continue}
-                let dy:CompareWord=fact_gap(s y h)
+                if h =? 0 or fact_bound_ref(@s v).wide {continue}
+                let dy:CompareWord=fact_gap(@s y h)
                 if dy =? FACT_MAX or dy >? 0 or math_word_overflow(2 dy wl) {continue}
                 let up:CompareWord=FACT_MAX
                 if x =? 0 {up=dy * wl}
@@ -696,7 +702,7 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
                     if dy <=? -1 and dx not=? FACT_MAX and not math_word_overflow(2 dy + 1 wl) and fact_add_fits((dy + 1) * wl dx) {up=min(up (dy + 1) * wl + dx)}
                 }
                 if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(limit (-up)) {continue}
-                if fact_below(s v b limit - up) {return true}
+                if fact_below(@s v b limit - up) {return true}
             }
         }
     }
@@ -705,7 +711,7 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
 # x + x2 - w <= d with no term for x + x2: through a retained w - x
 # (`j <? n - col` bounds `col + j` below n), else the intervals.
 # O(active terms) plus one bounded relaxation per such difference.
-fact_pair_gap=(s:FactState x:CompareWord x2:CompareWord w:CompareWord):>int64=>{
+fact_pair_gap=(@s:FactState x:CompareWord x2:CompareWord w:CompareWord):>int64=>{
     let best:CompareWord=FACT_MAX
     let p=fact_signed_bound(s x)
     let q=fact_signed_bound(s x2)
@@ -714,7 +720,7 @@ fact_pair_gap=(s:FactState x:CompareWord x2:CompareWord w:CompareWord):>int64=>{
     loop v in s.ids {
         let m=fact_terms[v]
         if m.op not=? 'minus' or m.a not=? w or m.b not=? x and m.b not=? x2 {continue}
-        let d:CompareWord=fact_gap(s (if m.b =? x {x2} else {x}) v)
+        let d:CompareWord=fact_gap(@s (if m.b =? x {x2} else {x}) v)
         if d <? best {best=d}
     }
     best
@@ -725,7 +731,7 @@ fact_pair_gap=(s:FactState x:CompareWord x2:CompareWord w:CompareWord):>int64=>{
 # algebra is the mathematical one; a uint64's biased terms are never composed.
 # Only a compare whose left side is a sum gets here. O(active terms) with two
 # bounded distance queries per difference of an operand.
-fact_guard_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
+fact_guard_compare=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord):>bool=>{
     if a =? 0 or b =? 0 {return false}
     let sum=fact_terms[a]
     if sum.op not=? 'plus' or sum.a =? 0 or sum.b =? 0 or fact_type(sum.type) =? T_U64 or fact_type(fact_terms[b].type) =? T_U64 {return false}
@@ -742,16 +748,16 @@ fact_guard_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord):>
     }
     false
 }
-fact_affine=(s:FactState v:CompareWord @budget:CompareWord):>FactAffine=>{
+fact_affine=(@s:FactState v:CompareWord @budget:CompareWord):>FactAffine=>{
     budget -= 1
     if v =? 0 or budget <? 0 {return FactAffine(valid=false)}
-    let bound=fact_bound(s v)
+    let bound=fact_bound_ref(@s v)
     # (a wide singleton is an `int` beyond int64, not that constant)
     if bound.lo =? bound.hi and not bound.wide {return FactAffine(offset=bound.lo)}
     let t=fact_terms[v]
     if t.op not=? 'plus' and t.op not=? 'minus' and t.op not=? 'star' {return FactAffine(v 1)}
-    let a=fact_affine(s t.a @budget)
-    let b=fact_affine(s t.b @budget)
+    let a=fact_affine(@s t.a @budget)
+    let b=fact_affine(@s t.b @budget)
     if not a.valid or not b.valid {return FactAffine(valid=false)}
     if t.op =? 'star' {
         if a.root =? 0 {
@@ -771,7 +777,7 @@ fact_affine=(s:FactState v:CompareWord @budget:CompareWord):>FactAffine=>{
     if not fact_add_fits(a.scale b.scale) or not fact_add_fits(a.offset b.offset) {return FactAffine(valid=false)}
     FactAffine((if a.root not=? 0 {a.root} else {b.root}) CompareWord(a.scale) + CompareWord(b.scale) CompareWord(a.offset) + CompareWord(b.offset))
 }
-fact_affine_compare=(s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
+fact_affine_compare=(@s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
     # A sum relative to one of its captured operands needs only the other
     # operand's sign, even if that operand has no difference rows. Query
     # existing indexed terms only: O(1), no new rows or body walk. Retained
@@ -782,7 +788,7 @@ fact_affine_compare=(s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
         if base =? 0 or sum.op not=? 'plus' or sum.a not=? base and sum.b not=? base {continue}
         let other:CompareWord=if sum.a =? base {sum.b} else {sum.a}
         if other =? 0 {continue}
-        let bound=fact_bound(s other)
+        let bound=fact_bound_ref(@s other)
         if bound.wide {continue}
         if op =? 'eq' {
             if bound.lo =? 0 and bound.hi =? 0 {return 1}
@@ -810,14 +816,14 @@ fact_affine_compare=(s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
         }
     }
     let budget:CompareWord=32
-    let a=fact_affine(s av @budget)
-    let b=fact_affine(s bv @budget)
+    let a=fact_affine(@s av @budget)
+    let b=fact_affine(@s bv @budget)
     if not a.valid or not b.valid or a.root not=? b.root {return -1}
     if b.scale =? FACT_MIN or b.offset =? FACT_MIN {return -1}
     if not fact_add_fits(CompareWord(a.scale) (-CompareWord(b.scale))) or not fact_add_fits(CompareWord(a.offset) (-CompareWord(b.offset))) {return -1}
     let scale:CompareWord=CompareWord(a.scale) - CompareWord(b.scale)
     let offset:CompareWord=CompareWord(a.offset) - CompareWord(b.offset)
-    let domain=if a.root =? 0 {FactBound(0 0)} else {fact_bound(s a.root)}
+    let domain=if a.root =? 0 {FactBound(0 0)} else {fact_bound_ref(@s a.root)}
     if domain.wide and scale not=? 0 {return -1}
     # (an open `int` end of the root is infinite: that side of the difference is unbounded)
     let lo_open=scale not=? 0 and domain.lo =? FACT_MIN and fact_open_endpoint(s a.root false)
@@ -846,7 +852,7 @@ fact_affine_compare=(s:FactState op:Tok av:CompareWord bv:CompareWord):>int64=>{
     }
     -1
 }
-fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
+fact_compare_ref=(@s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
     let op=op0
     let a=a0
     let b=b0
@@ -854,20 +860,20 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
     if op =? 'gt' {op='lt'; let t=a; a=b; b=t}
     else if op =? 'ge' {op='le'; let t=a; a=b; b=t}
     else if op =? 'ne' {op='eq'; invert=true}
-    let x=fact_bound(s a)
-    let y=fact_bound(s b)
+    let x=fact_bound_ref(@s a)
+    let y=fact_bound_ref(@s b)
     # (`a - b` or `a * b` against zero: a difference is zero only where its operands are
     # equal, a product only where a factor is. On demand, O(the operands' comparisons))
     if op =? 'eq' and a not=? 0 and not x.nz and not y.wide and y.lo =? 0 and y.hi =? 0 and (x.wide or x.lo <=? 0 and x.hi >=? 0) {
         let t=fact_terms.ptr[a]
         if t.op =? 'minus' and t.a not=? 0 and t.b not=? 0 {
-            let r=fact_compare(s 'eq' t.a t.b)
+            let r=fact_compare_ref(@s 'eq' t.a t.b)
             if r >=? 0 {return if invert {1 - r} else {r}}
         }
-        else if t.op =? 'star' and t.a not=? 0 and t.b not=? 0 and fact_compare(s 'eq' t.a b) =? 0 and fact_compare(s 'eq' t.b b) =? 0 {return int64(invert)}
+        else if t.op =? 'star' and t.a not=? 0 and t.b not=? 0 and fact_compare_ref(@s 'eq' t.a b) =? 0 and fact_compare_ref(@s 'eq' t.b b) =? 0 {return int64(invert)}
     }
     if x.wide or y.wide {
-        if (op =? 'lt' or op =? 'le') and fact_guard_compare(s a b (if op =? 'lt' {-1} else {0})) {return 1}
+        if (op =? 'lt' or op =? 'le') and fact_guard_compare(@s a b (if op =? 'lt' {-1} else {0})) {return 1}
         # (a wide value marked nonzero still differs from a zero)
         if op =? 'eq' and (x.nz and not y.wide and y.lo =? 0 and y.hi =? 0 or y.nz and not x.wide and x.lo =? 0 and x.hi =? 0) {return int64(invert)}
         return -1
@@ -917,19 +923,19 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
     if s.differences.length >? 0 {
         let bmask:CompareWord=s.diff_b_mask
         if op =? 'lt' {
-            if (bmask & (CompareWord(1) << (b & 63))) not=? 0 and fact_distance_slow(s a b (-1) CompareWord(x.hi)) {return 1}
-            if (bmask & (CompareWord(1) << (a & 63))) not=? 0 and fact_distance_slow(s b a 0 CompareWord(y.hi)) {return 0}
+            if (bmask & (CompareWord(1) << (b & 63))) not=? 0 and fact_distance_slow_ref(@s a b (-1) CompareWord(x.hi)) {return 1}
+            if (bmask & (CompareWord(1) << (a & 63))) not=? 0 and fact_distance_slow_ref(@s b a 0 CompareWord(y.hi)) {return 0}
         }
         else if op =? 'le' {
-            if (bmask & (CompareWord(1) << (b & 63))) not=? 0 and fact_distance_slow(s a b 0 CompareWord(x.hi)) {return 1}
-            if (bmask & (CompareWord(1) << (a & 63))) not=? 0 and fact_distance_slow(s b a (-1) CompareWord(y.hi)) {return 0}
+            if (bmask & (CompareWord(1) << (b & 63))) not=? 0 and fact_distance_slow_ref(@s a b 0 CompareWord(x.hi)) {return 1}
+            if (bmask & (CompareWord(1) << (a & 63))) not=? 0 and fact_distance_slow_ref(@s b a (-1) CompareWord(y.hi)) {return 0}
         }
         else if op =? 'eq' {
-            if fact_distance(s a b 0) {
-                if fact_distance(s b a 0) {return if invert {0} else {1}}
-                if fact_distance(s a b (-1)) {return if invert {1} else {0}}
+            if fact_distance_ref(@s a b 0) {
+                if fact_distance_ref(@s b a 0) {return if invert {0} else {1}}
+                if fact_distance_ref(@s a b (-1)) {return if invert {1} else {0}}
             } else {
-                if fact_distance(s b a (-1)) {return if invert {1} else {0}}
+                if fact_distance_ref(@s b a (-1)) {return if invert {1} else {0}}
             }
         }
     }
@@ -939,18 +945,21 @@ fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe
     if op =? 'lt' or op =? 'le' {
         let lim:CompareWord=if op =? 'lt' {-1} else {0}
         if ta_op =? 'plus' {
-            if fact_sum_compare(s a b lim) {return 1}
-            if fact_product_compare(s a b lim) {return 1}
-            if fact_guard_compare(s a b lim) {return 1}
+            if fact_sum_compare(@s a b lim) {return 1}
+            if fact_product_compare(@s a b lim) {return 1}
+            if fact_guard_compare(@s a b lim) {return 1}
         } else if ta_op =? 'star' {
-            if fact_product_compare(s a b lim) {return 1}
+            if fact_product_compare(@s a b lim) {return 1}
         }
     }
-    if op =? 'eq' and fact_apart_on and fact_index_apart(s a b) {return int64(invert)}
+    if op =? 'eq' and fact_apart_on and fact_index_apart(@s a b) {return int64(invert)}
     if ta_op not=? 'plus' and ta_op not=? 'minus' and ta_op not=? 'star' and tb_op not=? 'plus' and tb_op not=? 'minus' and tb_op not=? 'star' {return -1}
-    let aff=fact_affine_compare(s op a b)
+    let aff=fact_affine_compare(@s op a b)
     if invert and aff >=? 0 {return 1 - aff}
     aff
+}
+fact_compare=(s:FactState op0:Tok a0:CompareWord b0:CompareWord):>int64=>$unsafe {
+    fact_compare_ref(@s op0 a0 b0)
 }
 # Disequality from element facts (handles round1 §4.5): two indexes of one
 # array value whose elements have disjoint known intervals, or a field of
@@ -962,14 +971,14 @@ fact_note_apart=():>void=>{fact_apart_on=true}
 # (the last pair shown apart by their elements, which a write then keeps as a
 # fact of its own: fact_replace, facts_routes)
 let fact_apart_hit:[int64 int64]=[0 0]
-fact_index_apart=(s:FactState a:CompareWord b:CompareWord):>bool=>{
-    if fact_distinct(s a b) {return true}
+fact_index_apart=(@s:FactState a:CompareWord b:CompareWord):>bool=>{
+    if fact_distinct_ref(@s a b) {return true}
     loop p in s.projections {
         if not p.element or p.selector not=? a {continue}
-        let q=fact_projection_find(s p.base b true)
+        let q=fact_projection_find_ref(@s p.base b true)
         if q <? 0 {continue}
         let other=s.projections[q].value
-        if fact_bounds_apart(s p.value other) {
+        if fact_bounds_apart(@s p.value other) {
             fact_apart_hit=[a b]
             return true
         }
@@ -977,8 +986,8 @@ fact_index_apart=(s:FactState a:CompareWord b:CompareWord):>bool=>{
         # (a field of the two elements)
         loop r in s.projections {
             if r.base not=? p.value or r.element or r.selector <? 0 {continue}
-            let o=fact_projection_find(s other r.selector false)
-            if o >=? 0 and fact_bounds_apart(s r.value s.projections[o].value) {
+            let o=fact_projection_find_ref(@s other r.selector false)
+            if o >=? 0 and fact_bounds_apart(@s r.value s.projections[o].value) {
                 fact_apart_hit=[a b]
                 return true
             }
@@ -986,10 +995,10 @@ fact_index_apart=(s:FactState a:CompareWord b:CompareWord):>bool=>{
     }
     false
 }
-fact_bounds_apart=(s:FactState x:CompareWord y:CompareWord):>bool=>{
+fact_bounds_apart=(@s:FactState x:CompareWord y:CompareWord):>bool=>{
     if x =? 0 or y =? 0 {return false}
-    let a=fact_bound(s x)
-    let b=fact_bound(s y)
+    let a=fact_bound_ref(@s x)
+    let b=fact_bound_ref(@s y)
     not a.wide and not b.wide and (a.hi <? b.lo or b.hi <? a.lo)
 }
 fact_inverse=(op:Tok):>Tok=>{
@@ -1022,7 +1031,7 @@ let fact_handle_compares:bool=false
 fact_note_handle_compare=():>void=>{fact_handle_compares=true}
 fact_distinct_add=(@s:FactState a:CompareWord b:CompareWord t0:CompareWord depth:CompareWord=0):>void=>$unsafe {
     if a =? 0 or b =? 0 or a =? b or s.projections.length + 2 >=? FACT_CAP {return}
-    if not fact_distinct(s a b) {
+    if not fact_distinct_ref(@s a b) {
         let one=fact_constant(@s 1)
         fact_add_projection(@s FactProjection(a FACT_DISTINCT - b false one))
         fact_add_projection(@s FactProjection(b FACT_DISTINCT - a false one))
@@ -1042,6 +1051,7 @@ fact_record_value=(v:CompareWord):>bool=>$unsafe {
     let k=types.ptr[fact_type(fact_terms[v].type)].kind
     k =? 'void_' or k =? 'struct_'
 }
+fact_distinct_ref=(@s:FactState a:CompareWord b:CompareWord):>bool=>a not=? 0 and b not=? 0 and fact_projection_find_ref(@s a FACT_DISTINCT - b false) >=? 0
 fact_distinct=(s:FactState a:CompareWord b:CompareWord):>bool=>a not=? 0 and b not=? 0 and fact_projection_find(s a FACT_DISTINCT - b false) >=? 0
 
 fact_anon_lit=(diff_mask:CompareWord v:CompareWord bnd:FactBound cmp_origin:CompareWord):>bool=>$unsafe {
@@ -1058,42 +1068,46 @@ fact_anon_lit=(diff_mask:CompareWord v:CompareWord bnd:FactBound cmp_origin:Comp
     orig =? na or orig =? nb or (na >? 0 and nodes.ptr[na].kind =? 'conv' and CompareWord(nodes.ptr[na].a) =? orig) or (nb >? 0 and nodes.ptr[nb].kind =? 'conv' and CompareWord(nodes.ptr[nb].a) =? orig)
 }
 
-fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
+fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=>$unsafe {
     if v =? 0 {return}
-    let known:CompareWord=fact_truth(s v)
+    let known:CompareWord=if known0 >=? -1 {known0} else {fact_truth_ref(@s v)}
     if known >=? 0 and (known =? 1) not=? truth {s.live=false}
-    let t=fact_terms[v]
+    let tp=fact_terms.ptr + v
+    let t_op=tp[0].op
+    let t_a=CompareWord(tp[0].a)
+    let t_b=CompareWord(tp[0].b)
+    let t_origin=CompareWord(tp[0].origin)
     fact_set_bound(@s v FactBound(int64(truth) int64(truth) truth))
-    if t.op =? 'kw_and' and truth or t.op =? 'kw_or' and not truth {
-        fact_assume(@s t.a truth)
-        fact_assume(@s t.b truth)
+    if t_op =? 'kw_and' and truth or t_op =? 'kw_or' and not truth {
+        fact_assume(@s t_a truth)
+        fact_assume(@s t_b truth)
         return
     }
-    if t.op =? 'kw_not' {
-        fact_assume(@s t.a not truth)
+    if t_op =? 'kw_not' {
+        fact_assume(@s t_a not truth)
         return
     }
     # (a membership's value, `h in? c` or a `contains` call: its atom, and its body
     # unfolded, which holds exactly when the atom does. False, the atom alone says
     # h is no member (facts_membership mem_capture))
-    if t.op =? 'kw_in' {
-        fact_assume(@s t.a truth)
-        if truth {fact_assume(@s t.b true)}
+    if t_op =? 'kw_in' {
+        fact_assume(@s t_a truth)
+        if truth {fact_assume(@s t_b true)}
         return
     }
-    if not fact_comparison(t.op) {
+    if not fact_comparison(t_op) {
         # This Boolean remembers the evaluated operands' lengths, not their
         # mutable source places. Reassigning either operand cannot reuse it.
-        if t.origin not=? 0 and fact_length_comparison(t.origin) {
-            let equal=truth =? (node_op(nodes.ptr[t.origin].op_ext) =? int32(69))
+        if t_origin not=? 0 and fact_length_comparison(t_origin) {
+            let equal=truth =? (node_op(nodes.ptr[t_origin].op_ext) =? int32(69))
             if equal {
-                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' t.a t.b)) true)
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' t_a t_b)) true)
                 # (equal int arrays of a small known length have equal elements: `m.length =? [33 33]`)
                 # (by node: its latest evaluation, the one this value names; term numbers are reused)
-                let pair=fact_equal_arrays.get(t.origin) ?? [0 0 0]
+                let pair=fact_equal_arrays.get(t_origin) ?? [0 0 0]
                 if pair[0] =? v {
-                    let x=fact_bound(s t.a)
-                    let y=fact_bound(s t.b)
+                    let x=fact_bound_ref(@s t_a)
+                    let y=fact_bound_ref(@s t_b)
                     let count:CompareWord=if x.lo =? x.hi {x.lo} else if y.lo =? y.hi {y.lo} else {-1}
                     if count >=? 0 and count <=? 4 {
                         loop axis in [0..count) {
@@ -1106,43 +1120,43 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
                 }
             }
             else {
-                let x=fact_bound(s t.a)
-                let y=fact_bound(s t.b)
+                let x=fact_bound_ref(@s t_a)
+                let y=fact_bound_ref(@s t_b)
                 if x.lo =? 0 and x.hi =? 0 or y.lo =? 0 and y.hi =? 0 {
-                    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ne' t.a t.b)) true)
+                    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ne' t_a t_b)) true)
                 }
             }
             return
         }
         # Byte-prefix/suffix success on a nonempty pattern implies at least
         # one grapheme, even when combining marks merge at the boundary.
-        if truth and t.origin not=? 0 and fact_affix_call(t.origin) and fact_bound(s t.b).lo >? 0 {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' t.a fact_constant(@s fact_affix_floor(kid(t.origin 1))))) true)
+        if truth and t_origin not=? 0 and fact_affix_call(t_origin) and fact_bound_ref(@s t_b).lo >? 0 {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' t_a fact_constant(@s fact_affix_floor(kid(t_origin 1))))) true)
         }
         # A byte prefix has no more graphemes than its text: a boundary is
         # decided by the scalars before it and the one after, so the prefix's
         # inner boundaries are the text's, and its end is at most the text's.
         # (Not a suffix: `ZWJ emoji` alone splits where `emoji ZWJ emoji` joins.)
-        if truth and t.origin not=? 0 and fact_affix_call(t.origin) and nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t.origin].sym)].decl)].name =? int32(fact_name_starts_with) {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' t.b t.a)) true)
+        if truth and t_origin not=? 0 and fact_affix_call(t_origin) and nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t_origin].sym)].decl)].name =? int32(fact_name_starts_with) {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' t_b t_a)) true)
         }
         return
     }
-    let op=if truth {t.op} else {fact_inverse(t.op)}
-    let a=t.a
-    let b=t.b
+    let op=if truth {t_op} else {fact_inverse(t_op)}
+    let a=t_a
+    let b=t_b
     if op =? 'gt' or op =? 'ge' {
-        a=t.b
-        b=t.a
+        a=t_b
+        b=t_a
         op=if op =? 'gt' {'lt'} else {'le'}
     }
     # (records compared, `p not=? g.ship` on handles: fact_distinct_add, from the operands' type)
-    if fact_handle_compares and fact_record_value(a) and t.origin >? 0 and nodes.ptr[t.origin].kind =? 'binary' and fact_record_value(b) and types.ptr[fact_type(ntype(CompareWord(nodes.ptr[t.origin].a)))].kind =? 'struct_' {
-        if op =? 'ne' {fact_distinct_add(@s a b ntype(CompareWord(nodes.ptr[t.origin].a)))}
+    if fact_handle_compares and fact_record_value(a) and t_origin >? 0 and nodes.ptr[t_origin].kind =? 'binary' and fact_record_value(b) and types.ptr[fact_type(ntype(CompareWord(nodes.ptr[t_origin].a)))].kind =? 'struct_' {
+        if op =? 'ne' {fact_distinct_add(@s a b ntype(CompareWord(nodes.ptr[t_origin].a)))}
         return
     }
-    let x=fact_bound(s a)
-    let y=fact_bound(s b)
+    let x=fact_bound_ref(@s a)
+    let y=fact_bound_ref(@s b)
     # A true comparison can bring an exact offset back into the host domain.
     # Require its opposite endpoint to be strictly inside that domain: an
     # endpoint at MIN/MAX may stand for an unbounded side of a wide value.
@@ -1162,34 +1176,34 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
             y.lo=max(y.lo x.lo)
             y.wide=false
             fact_set_bound(@s b y not fact_open_endpoint(s a false))
-            x=fact_bound(s a)
-            y=fact_bound(s b)
+            x=fact_bound_ref(@s a)
+            y=fact_bound_ref(@s b)
         }
         if x.wide and not y.wide and x.lo >? FACT_MIN and (y.hi not=? FACT_MAX or not fact_open_endpoint(s b true)) {
             x.hi=y.hi
             x.wide=false
             # (below a real MAX, at least MAX is exactly MAX)
             fact_set_bound(@s a x not fact_open_endpoint(s b true))
-            x=fact_bound(s a)
+            x=fact_bound_ref(@s a)
         }
         if y.wide and not x.wide and y.hi <? FACT_MAX and (x.lo not=? FACT_MIN or not fact_open_endpoint(s a false)) {
             y.lo=x.lo
             y.wide=false
             fact_set_bound(@s b y not fact_open_endpoint(s a false))
-            y=fact_bound(s b)
+            y=fact_bound_ref(@s b)
         }
         # A first guard may bound only one end of a wide result. Keep its
         # captured relation so a later guard can establish the other end.
         if x.wide or y.wide {
             if not y.wide and (y.hi not=? FACT_MAX or fact_host_value(s b)) or not x.wide and (x.lo not=? FACT_MIN or fact_host_value(s a)) {
-                fact_difference(@s a b (if op =? 'lt' {-1} else {0}) t.origin)
+                fact_difference(@s a b (if op =? 'lt' {-1} else {0}) t_origin)
             }
-            if x.wide {fact_guarded_word(@s a); x=fact_bound(s a)}
-            if y.wide {fact_guarded_word(@s b); y=fact_bound(s b)}
+            if x.wide {fact_guarded_word(@s a); x=fact_bound_ref(@s a)}
+            if y.wide {fact_guarded_word(@s b); y=fact_bound_ref(@s b)}
         }
         # (below an `int` literal in [2^63, 2^64): a row, the only place
         # that ceiling fits, for a conversion to uint64)
-        if y.wide and not x.wide and fact_u64_literal(b) <? 0 {fact_difference(@s a b (if op =? 'lt' {-1} else {0}) t.origin)}
+        if y.wide and not x.wide and fact_u64_literal(b) <? 0 {fact_difference(@s a b (if op =? 'lt' {-1} else {0}) t_origin)}
     }
     # Excluding zero does not require a host-word interval. Keep this fact
     # for a 65-bit difference or an arbitrarily wide mathematical integer.
@@ -1221,9 +1235,9 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
     let exact=false
     if op =? 'eq' {
         let dm=CompareWord(s.diff_a_mask) | CompareWord(s.diff_b_mask) | CompareWord(fact_named_mask)
-        if not fact_anon_lit(dm a x t.origin) and not fact_anon_lit(dm b y t.origin) {
-            fact_difference(@s a b 0 t.origin)
-            fact_difference(@s b a 0 t.origin)
+        if not fact_anon_lit(dm a x t_origin) and not fact_anon_lit(dm b y t_origin) {
+            fact_difference(@s a b 0 t_origin)
+            fact_difference(@s b a 0 t_origin)
         }
         let lo:CompareWord=max(x.lo y.lo)
         let hi:CompareWord=min(x.hi y.hi)
@@ -1243,8 +1257,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
         # A disequality tightens an already ordered symbolic pair too.
         # The existing bounded indexed path query supplies the ordering.
         if x.lo not=? x.hi and y.lo not=? y.hi {
-            if fact_distance(s a b 0) {fact_difference(@s a b (-1) t.origin)}
-            else if fact_distance(s b a 0) {fact_difference(@s b a (-1) t.origin)}
+            if fact_distance_ref(@s a b 0) {fact_difference(@s a b (-1) t_origin)}
+            else if fact_distance_ref(@s b a 0) {fact_difference(@s b a (-1) t_origin)}
         }
         if y.lo =? 0 and y.hi =? 0 {x.nz=true}
         if x.lo =? 0 and x.hi =? 0 {y.nz=true}
@@ -1268,12 +1282,16 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
         let y_open=y.hi =? FACT_MAX and fact_open_endpoint(s b true)
         # (a guard's own relation, written by the program: the wider cap)
         let dm=CompareWord(s.diff_a_mask) | CompareWord(s.diff_b_mask) | CompareWord(fact_named_mask)
-        if not fact_anon_lit(dm a x t.origin) and not fact_anon_lit(dm b y t.origin) {
-            fact_difference(@s a b (-d) t.origin 16)
+        if not fact_anon_lit(dm a x t_origin) and not fact_anon_lit(dm b y t_origin) {
+            fact_difference(@s a b (-d) t_origin 16)
         }
         # (two uint64 values, b the twin of an int64 such as a length: a is below
         # it too as an int64, `i <? xs.length` with i:uint64, for `xs[i]`)
-        if fact_type(fact_terms[a].type) =? T_U64 and fact_type(fact_terms[b].type) =? T_U64 {fact_twin_below(@s a b d t.origin)}
+        let ta_t=CompareWord(fact_terms.ptr[a].type)
+        if ta_t not=? 0 and ta_t not=? T_INT and ta_t not=? T_BOOL and fact_type(ta_t) =? T_U64 {
+            let tb_t=CompareWord(fact_terms.ptr[b].type)
+            if tb_t not=? 0 and tb_t not=? T_INT and tb_t not=? T_BOOL and fact_type(tb_t) =? T_U64 {fact_twin_below(@s a b d t_origin)}
+        }
         if d =? 1 and (y.hi =? FACT_MIN and not x_open or x.lo =? FACT_MAX and not y_open) {s.live=false}
         else {
             let below:CompareWord=if CompareWord(y.hi) =? FACT_MIN {FACT_MIN} else {CompareWord(y.hi) - d}
@@ -1300,8 +1318,8 @@ fact_assume=(@s:FactState v:CompareWord truth:bool):>void=>$unsafe {
 fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:CompareWord):>void=>{
     let tb=fact_twin_of(s b)
     if tb =? 0 {return}
-    let y=fact_bound(s tb)
-    let x=fact_bound(s a)
+    let y=fact_bound_ref(@s tb)
+    let x=fact_bound_ref(@s a)
     # (b's number fits int64, so a's below it does: a's encoded low end is below 2^63)
     if y.wide or x.wide or y.hi <? d or x.lo >=? 0 {return}
     let ta=fact_signed_twin(@s a FactBound(x.lo xor FACT_MIN y.hi - d))
@@ -1312,11 +1330,11 @@ fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:Compa
 fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
     let t=fact_terms[v]
     if t.op not=? 'plus' and t.op not=? 'minus' or t.a =? 0 or t.b =? 0 {return}
-    let c=fact_bound(s t.b)
+    let c=fact_bound_ref(@s t.b)
     let operand:CompareWord=t.a
     # (`k + x`, the constant first, is the same offset of x)
     if (c.lo not=? c.hi or c.lo =? FACT_MIN or c.lo =? FACT_MAX) and t.op =? 'plus' {
-        c=fact_bound(s t.a)
+        c=fact_bound_ref(@s t.a)
         operand=t.b
     }
     if c.lo not=? c.hi or c.lo =? FACT_MIN or c.lo =? FACT_MAX {
@@ -1324,7 +1342,7 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
         return
     }
     let k:CompareWord=if t.op =? 'plus' {c.lo} else {-CompareWord(c.lo)}
-    let x=fact_bound(s operand)
+    let x=fact_bound_ref(@s operand)
     if x.reason =? 'budget' and x.lo =? FACT_MIN and x.hi =? FACT_MAX {return}
     if CompareWord(b.hi) not=? FACT_MAX and fact_add_fits(CompareWord(b.hi) (-k)) {x.hi=min(CompareWord(x.hi) CompareWord(b.hi) - k)}
     if CompareWord(b.lo) not=? FACT_MIN and fact_add_fits(CompareWord(b.lo) (-k)) {x.lo=max(CompareWord(x.lo) CompareWord(b.lo) - k)}
@@ -1344,8 +1362,8 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
 # relation is claimed between the operands); O(1).
 fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound):>void=>{
     if b.wide {return}
-    let x=fact_bound(s t.a)
-    let y=fact_bound(s t.b)
+    let x=fact_bound_ref(@s t.a)
+    let y=fact_bound_ref(@s t.b)
     if x.wide or y.wide or x.reason =? 'budget' or y.reason =? 'budget' {return}
     let plus=t.op =? 'plus'
     # (v = a + b: a <= v.hi - b.lo and a >= v.lo - b.hi; v = a - b: a <= v.hi + b.hi, a >= v.lo + b.lo)

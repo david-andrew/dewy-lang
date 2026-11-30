@@ -119,7 +119,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         if types.ptr[lt].kind =? 'array' {has_arr_loc=true; break}
     }
     cur_fn_has_array_local=has_arr_loc
-    exact_lower_active=exact_owners.has(f)
+    exact_lower_active=exact_owners.length >? 0 and exact_owners.has(f)
     eg_active=f <? eg_demanded.length and eg_demanded.ptr[f]
     cur_ret=LFnWord(fns.ptr[f].ret)
     ir.cabi = fns.ptr[f].cabi;
@@ -273,7 +273,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         if t =? T_MATH_INT and fl & LF_ASSIGNED not=? 0 {math_has_mutable=true}
         if fl & (LF_CAPTURE | LF_ALIAS) not=? 0 {continue}
         if fl & LF_PARAM not=? 0 {
-            if copy_inputs.has(l) and (not files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy or ownership_consumers.length not=? 0 and ownership_consumers.has(LFnWord(fns.ptr[f].decl))) {
+            if copy_inputs.length >? 0 and copy_inputs.has(l) and (not files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy or ownership_consumers.length not=? 0 and ownership_consumers.has(LFnWord(fns.ptr[f].decl))) {
                 let s=new_temp(t)
                 # (a place parameter's vreg is the caller's address: the value copied from there)
                 let v=LFnWord(locals.ptr[l].vreg)
@@ -372,13 +372,13 @@ lower_inst_body=(f:LFnWord body:LFnWord):>void=>$unsafe {
     let uq_mark=uq_fn_prepare(body)
     scope_push();
     owner_enter_captures(f);
-    if ownership_decls.length not=? 0 and fns.ptr[f].decl not=? 0 and not files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy {
+    if ownership_decls.length not=? 0 and copy_inputs.length >? 0 and fns.ptr[f].decl not=? 0 and not files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy {
         loop p in fns.ptr[f].params {
             if copy_inputs.has(p) {scope_add_local(p);}
     # (a `$__consume__` method owns its receiver, which no binding of Dewy's takes)
         }
     }
-    else if ownership_consumers.length not=? 0 and fns.ptr[f].params.length >? 0 and ownership_consumers.has(LFnWord(fns.ptr[f].decl)) and copy_inputs.has(fns.ptr[f].params.ptr[0]) {scope_add_local(fns.ptr[f].params.ptr[0]);}
+    else if ownership_consumers.length not=? 0 and copy_inputs.length >? 0 and fns.ptr[f].params.length >? 0 and ownership_consumers.has(LFnWord(fns.ptr[f].decl)) and copy_inputs.has(fns.ptr[f].params.ptr[0]) {scope_add_local(fns.ptr[f].params.ptr[0]);}
     # (a `$export` function's string parameters are its own copies of C's `char *`: released on exit)
     if fns.ptr[f].cabi and fns.ptr[f].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy {
         loop p in fns.ptr[f].params {

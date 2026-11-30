@@ -364,29 +364,37 @@ node_set_list_span=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<in
     let bp=buf.ptr
     let bh=(bp as ptr<int64>) - 3
     let count=NodeWord(bh[1]) - base
+    if count =? 0 {
+        let nd=store.ptr + NodeWord(n)
+        nd[0].list=int32<overflow='wrap'>(lists.length)
+        nd[0].nlist=int32(0)
+        return
+    }
     let lp=lists.ptr
     let lh=(lp as ptr<int64>) - 3
     let start=NodeWord(lh[1])
-    if count >? 0 {
-        let need=start + count
-        if lh[0] not=? 1 or need >? NodeWord(lh[2]) or bh[0] not=? 1 {
-            node_set_list_span_grow(@store @lists n @buf base start count)
-            return
-        }
-        lh[1]=int64(need)
-        let src=bp + base
-        let dst=lp + start
-        if count =? 1 {
-            dst[0]=int32<overflow='wrap'>(src[0])
-        } else if count =? 2 {
-            dst[0]=int32<overflow='wrap'>(src[0])
-            dst[1]=int32<overflow='wrap'>(src[1])
-        } else {
-            let i:NodeWord=0
-            loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
-        }
-        bh[1]=int64(base)
+    let need=start + count
+    if lh[0] not=? 1 or need >? NodeWord(lh[2]) or bh[0] not=? 1 {
+        node_set_list_span_grow(@store @lists n @buf base start count)
+        return
     }
+    lh[1]=int64(need)
+    let src=bp + base
+    let dst=lp + start
+    if count =? 1 {
+        dst[0]=int32<overflow='wrap'>(src[0])
+    } else if count =? 2 {
+        dst[0]=int32<overflow='wrap'>(src[0])
+        dst[1]=int32<overflow='wrap'>(src[1])
+    } else if count =? 3 {
+        dst[0]=int32<overflow='wrap'>(src[0])
+        dst[1]=int32<overflow='wrap'>(src[1])
+        dst[2]=int32<overflow='wrap'>(src[2])
+    } else {
+        let i:NodeWord=0
+        loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    }
+    bh[1]=int64(base)
     let nd=store.ptr + NodeWord(n)
     nd[0].list=int32<overflow='wrap'>(start)
     nd[0].nlist=int32<overflow='wrap'>(count)
@@ -460,11 +468,30 @@ node_clone_list_many=(@store:array<Node> @lists:array<int32> c:NodeWord l1:NodeW
         let ch=NodeWord(lists.ptr[l1 + i])
         let leaf=node_clone_leaf(@store ch)
         let child=if leaf >=? 0 {int64(leaf)} else {node_clone(@store @lists int64(ch))}
-        node_clone_buf.push(child)
+        let bp=node_clone_buf.ptr
+        if bp not=? (uint64(0) as ptr<int64>) {
+            let bh=bp - 3
+            if bh[0] =? 1 and bh[1] <? bh[2] {
+                let k=bh[1]; bh[1]=k + 1; bp[k]=child
+            } else {node_clone_buf.push(child)}
+        } else {node_clone_buf.push(child)}
         i+=1
     }
     let count=NodeWord(node_clone_buf.length) - base
-    let start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))
+    let lp=lists.ptr
+    let start:NodeWord=0
+    if lp not=? (uint64(0) as ptr<int32>) {
+        let lh=(lp as ptr<int64>) - 3
+        let st=NodeWord(lh[1])
+        if lh[0] =? 1 and st + count <=? NodeWord(lh[2]) {
+            lh[1]=int64(st + count)
+            let src=node_clone_buf.ptr + base
+            let dst=lp + st
+            let j:NodeWord=0
+            loop j <? count {dst[j]=int32<overflow='wrap'>(src[j]); j+=1}
+            start=st
+        } else {start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))}
+    } else {start=node_append_raw(@lists node_clone_buf.ptr + base int64(count))}
     __set_len(node_clone_buf int64(base))
     let dstc=store.ptr + c
     dstc[0].list=int32<overflow='wrap'>(start)

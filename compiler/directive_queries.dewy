@@ -100,15 +100,41 @@ dir_static_walk=(n:DirWord):>bool=>$unsafe {
 # A module with no nested trap-policy override has one policy throughout.
 # Cache on first demand: O(scopes) once per file, O(1) thereafter. Updating
 # a setting invalidates its file, including lazily parsed declarations.
-dir_uniform_runtime=(p:DirWord):>bool=>{
+let dir_unif_cache:array<int8>=[]
+let dir_unif_gen:DirWord=-1
+let dir_unif_seen:DirWord=-1
+dir_uniform_runtime=(p:DirWord):>bool=>$unsafe {
     if p <=? 0 {return false}
-    let file=pos_file(p)
+    let file:DirWord=p >> 40
     if dir_mixed_files.length >? 0 and dir_mixed_files.has(file) {return false}
-    let cached=dir_uniform_files.get(file)
-    if cached not=? none {return cached}
+    let ulen=dir_uniform_files.length
+    if dir_unif_gen not=? dir_scopes_gen or dir_unif_seen not=? ulen {
+        if dir_unif_cache.length >? 0 {dir_unif_cache.clear()}
+        dir_unif_gen=dir_scopes_gen
+        dir_unif_seen=ulen
+    }
+    if file >=? 0 and file <? dir_unif_cache.length {
+        let c=dir_unif_cache.ptr[file]
+        if c not=? int8(0) {return c =? int8(2)}
+    }
+    if ulen >? 0 {
+        let cached=dir_uniform_files.get(file)
+        if cached not=? none {
+            if file >=? 0 {
+                if file >=? dir_unif_cache.length {dir_unif_cache.resize(max(file + 32 files.length + 32))}
+                dir_unif_cache.ptr[file]=if cached {int8(2)} else {int8(1)}
+            }
+            return cached
+        }
+    }
     if dir_code_any and dir_code_by_inst.length not=? 0 and dir_code_current not=? 0 {return false}
     let policy=dir_policy(p)
     let runtime=policy =? DIR_RUNTIME or policy =? DIR_IMPLICIT
     dir_uniform_files[file]=runtime
+    dir_unif_seen=dir_uniform_files.length
+    if file >=? 0 {
+        if file >=? dir_unif_cache.length {dir_unif_cache.resize(max(file + 32 files.length + 32))}
+        dir_unif_cache.ptr[file]=if runtime {int8(2)} else {int8(1)}
+    }
     runtime
 }

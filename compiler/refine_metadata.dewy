@@ -269,18 +269,30 @@ ref_membership_elements=(t:int64):>bool=>$unsafe {
     true
 }
 ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>void=>$unsafe {
-    loop t in params {
-        if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority");}
+    let tp=types.ptr
+    let np=params.length
+    let pp=params.ptr
+    let any_param_refined=false
+    loop i in [RefineWord(0)..np) {
+        let t=pp[i]
+        let tk=tp[t].kind
+        if tk =? 'refined' or tk =? 'var' {
+            any_param_refined=true
+            if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
+        } else if tk =? 'array' or tk =? 'fixed' or tk =? 'opt' or tk =? 'generator' or tk =? 'tuple' {
+            if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
+        }
     }
-    let result=prune(ret)
-    loop types.ptr[result].kind =? 'opt' {result=prune(RefineWord(types.ptr[result].elem))}
+    let result=if tp[ret].kind =? 'var' and tp[ret].ref not=? 0 {prune(ret)} else {ret}
+    loop tp[result].kind =? 'opt' {result=prune(RefineWord(tp[result].elem))}
+    let rk=tp[result].kind
     # (an element contract on formals would escape into the caller's storage,
     # where no call binds them; a generator's elements are values the caller reads
     # one at a time, each checked against the by-value arguments the call captured:
     # `(names:array<string>):>generator<int64<(<? names.length)>>`)
     # (an array's the same, built where it is returned and read in the caller as the call made
     # it: `bodies = (w:World):>array<Body<(in? w)>>`)
-    let element=if types.ptr[result].kind =? 'generator' or types.ptr[result].kind =? 'array' and ref_membership_elements(result) {prune(RefineWord(types.ptr[result].elem))} else {0}
+    let element=if rk =? 'generator' or (rk =? 'array' and ref_membership_elements(result)) {prune(RefineWord(tp[result].elem))} else {0}
     if element not=? 0 and types.ptr[element].kind =? 'refined' and not ref_nested_formals(RefineWord(types.ptr[element].elem)) {
         loop atom in ref_predicates[RefineWord(types.ptr[element].st)] {
             loop term in [atom.a atom.b] {
@@ -294,12 +306,16 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
             }
         }
     }
-    else if ref_nested_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
+    else if (rk =? 'refined' or rk =? 'array' or rk =? 'fixed' or rk =? 'opt' or rk =? 'generator' or rk =? 'tuple') and ref_nested_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
     let refined=false
-    loop i in 0.. and t in params {
-        if ref_signature_type(params t i mask pos) {refined=true}
+    if any_param_refined {
+        loop i in [RefineWord(0)..np) {
+            let t=pp[i]
+            let tk=types.ptr[t].kind
+            if (tk =? 'refined' or tk =? 'var') and ref_signature_type(params t i mask pos) {refined=true}
+        }
     }
-    ref_signature_type(params result params.length mask pos);
+    if types.ptr[result].kind =? 'refined' {ref_signature_type(params result np mask pos);}
     # Dependency cycles cannot define a self-justifying set of contracts.
     # (with no refined parameter, every parameter is ready at once)
     if not refined {return}

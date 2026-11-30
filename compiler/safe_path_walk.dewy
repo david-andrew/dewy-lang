@@ -92,9 +92,11 @@ ut_reset=():>void=>{
     ut_types=dict<int64 int64>()
     ut_global=dict<int64 int64>()
     ut_ret=dict<int64 int64>()
+    ut_ret_a.clear()
     ut_fields=dict<[int64 int64] int64>()
     ut_fmask=dict<[int64 int64] int64>()
     ut_rmask=dict<int64 int64>()
+    ut_rmask_a.clear()
     ut_field_names=dict<int64 array<int64>>()
     ut_rhead=dict<int64 int64>()
     ut_rfn=[]
@@ -442,16 +444,33 @@ ut_mark_global=(g:PathWalkWord origin:PathWalkWord mask:PathWalkWord):>void=>{
     ut_global[g]=o
     ut_wake(1 g)
 }
-ut_mark_ret=(f:PathWalkWord origin:PathWalkWord mask:PathWalkWord):>void=>{
+let ut_ret_a:array<int64>=[]
+let ut_rmask_a:array<int64>=[]
+ut_mark_ret=(f:PathWalkWord origin:PathWalkWord mask:PathWalkWord):>void=>$unsafe {
+    if origin =? 0 and mask =? 0 {return}
     let changed=false
-    if origin not=? 0 and not ut_ret.has(f) {
-        ut_ret[f]=origin
-        changed=true
+    if origin not=? 0 {
+        let has_ret=if f >=? 0 and f <? ut_ret_a.length {ut_ret_a.ptr[f] not=? 0} else {ut_ret.has(f)}
+        if not has_ret {
+            ut_ret[f]=origin
+            if f >=? 0 {
+                if f >=? ut_ret_a.length {ut_ret_a.resize(max(f + 64 fns.length + 64))}
+                ut_ret_a.ptr[f]=origin
+            }
+            changed=true
+        }
     }
-    let old=ut_rmask.get(f) ?? 0
-    if mask & ~old not=? 0 {
-        ut_rmask[f]=old | mask
-        changed=true
+    if mask not=? 0 {
+        let old:PathWalkWord=if f >=? 0 and f <? ut_rmask_a.length {ut_rmask_a.ptr[f]} else if ut_rmask.length >? 0 {ut_rmask.get(f) ?? 0} else {0}
+        if mask & ~old not=? 0 {
+            let nv=old | mask
+            ut_rmask[f]=nv
+            if f >=? 0 {
+                if f >=? ut_rmask_a.length {ut_rmask_a.resize(max(f + 64 fns.length + 64))}
+                ut_rmask_a.ptr[f]=nv
+            }
+            changed=true
+        }
     }
     if changed {ut_wake(2 f)}
 }
@@ -615,11 +634,11 @@ ut_acc_call=(n:PathWalkWord):>void=>$unsafe {
             # (its result's own origin, the arguments its result holds, and the ones it joins
             # to a base: a traversal where the argument is unproven)
             ut_read(2 f)
-            if ut_ret.length >? 0 {
-                let r0=ut_ret.get(f)
-                if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
+            if ut_o =? 0 and ut_ret.length >? 0 {
+                let r0:PathWalkWord=if f <? ut_ret_a.length {ut_ret_a.ptr[f]} else {ut_ret.get(f) ?? 0}
+                if r0 not=? 0 {ut_o=r0}
             }
-            let rm:PathWalkWord=if ut_rmask.length >? 0 {ut_rmask.get(f) ?? 0} else {0}
+            let rm:PathWalkWord=if ut_rmask.length >? 0 {if f <? ut_rmask_a.length {ut_rmask_a.ptr[f]} else {ut_rmask.get(f) ?? 0}} else {0}
             if rm not=? 0 {
                 let l0=PathWalkWord(nodes.ptr[n].list)
                 let na=PathWalkWord(nodes.ptr[n].nlist)
@@ -646,9 +665,9 @@ ut_acc_call=(n:PathWalkWord):>void=>$unsafe {
         if nodes.ptr[x].kind =? 'lambda' and nodes.ptr[x].sym >? 0 and PathWalkWord(nodes.ptr[x].sym) <? fns.length {
             let lf=PathWalkWord(nodes.ptr[x].sym)
             ut_read(2 lf)
-            if ut_ret.length >? 0 {
-                let r0=ut_ret.get(lf)
-                if r0 isnt? none and ut_o =? 0 {ut_o=r0 as int64}
+            if ut_o =? 0 and ut_ret.length >? 0 {
+                let r0:PathWalkWord=if lf <? ut_ret_a.length {ut_ret_a.ptr[lf]} else {ut_ret.get(lf) ?? 0}
+                if r0 not=? 0 {ut_o=r0}
             }
         }
         else {ut_acc(x)}

@@ -253,9 +253,11 @@ xe_one_value=(a:XEWord):>bool=>$unsafe {
 # checked or wait for their parameter, none spreading, packed or naming several values;
 # `members(U)` arguments are the host's). O(arguments).
 values_settled=(n:XEWord):>bool=>$unsafe {
-    let callee=XEWord(xe_nodes[0].ptr[n].a)
-    if xe_nodes[0].ptr[callee].kind =? 'ident' {
-        let nid=XEWord(xe_nodes[0].ptr[callee].name)
+    let np=xe_nodes[0].ptr
+    let nd=np + n
+    let callee=XEWord(nd[0].a)
+    if np[callee].kind =? 'ident' {
+        let nid=XEWord(np[callee].name)
         let hdr=(xe_names[0].ptr as ptr<ptr<uint8>>)[nid]
         if hdr not=? (uint64(0) as ptr<uint8>) {
             let nlen=(hdr as ptr<int64>)[1]
@@ -265,31 +267,37 @@ values_settled=(n:XEWord):>bool=>$unsafe {
             }
         }
     }
-    let count=XEWord(xe_nodes[0].ptr[n].nlist)
-    let base=XEWord(xe_nodes[0].ptr[n].list)
+    let count=XEWord(nd[0].nlist)
+    let base=XEWord(nd[0].list)
+    let lp=xe_lists[0].ptr
     let i:XEWord=0
     loop i <? count {
-        let original=XEWord(xe_lists[0].ptr[base + i])
+        let original=XEWord(lp[base + i])
         i=i + 1
-        let named=xe_nodes[0].ptr[original].kind =? 'namedarg'
-        let a=original
-        if named {a=XEWord(xe_nodes[0].ptr[original].a)}
-        let k=xe_nodes[0].ptr[a].kind
-        let flags=XEWord(xe_nodes[0].ptr[a].flags)
-        if k =? 'block' and node_aux2(xe_nodes[0].ptr[a].op_ext) =? 1796 {return false}
+        let on=np + original
+        let named=on[0].kind =? 'namedarg'
+        let a=if named {XEWord(on[0].a)} else {original}
+        let an=np + a
+        let k=an[0].kind
+        let flags=XEWord(an[0].flags)
+        if k =? 'block' and (an[0].op_ext >> uint32(8)) not=? uint32(0) and node_aux2(an[0].op_ext) =? 1796 {return false}
         if k =? 'call' {
             let m=xe_members_name[0]
-            if m =? 0 or XEWord(xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[a].a)].name) =? m {return false}
+            if m =? 0 or XEWord(np[XEWord(an[0].a)].name) =? m {return false}
         }
         if not named {
-            if k =? 'tuple' and xe_nodes[0].ptr[a].aux =? 7 {return false}
+            if k =? 'tuple' and an[0].aux =? 7 {return false}
             if (flags & 1024) not=? 0 or xe_marked(xe_values_hit a) {return false}
         }
         if (flags & 128) =? 0 {
             if k =? 'ident' {
                 if not named and not xe_one_value(a) {return false}
+                np=xe_nodes[0].ptr
+                lp=xe_lists[0].ptr
             } else if k =? 'call' {
                 if not ctx_dependent(a) and not xe_marked(xe_spread_call a) {return false}
+                np=xe_nodes[0].ptr
+                lp=xe_lists[0].ptr
             }
         }
     }
@@ -953,6 +961,17 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     }
     xl_finish(n binary_rest(n expected a b ta tb hint flags) expected)
 }
+# NK fast-operand table for xe_binary: 1=int_lit(1)/ident(7)/field(8)/index(11), 2=binary(13).
+const XE_BIN_OK:array<uint8 length=128>=[
+    0 1 0 0 0 0 0 1 1 0 0 1 0 2 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 # Both operands checked here: lean fast path for plain arithmetic and comparisons
 # with simple operands; rare operators, quantities, strings and literals go to xe_binary_slow.
 xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
@@ -962,12 +981,13 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if op >=? 58 and op <=? 74 and op not=? 60 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and xe_quantity_right[0] =? 0 {
         let a=XEWord(nd[0].a)
         let b=XEWord(nd[0].b)
-        let ak0=np[a].kind
-        let bk0=np[b].kind
-        let aok=(ak0 =? 'ident' or ak0 =? 'int_lit' or ak0 =? 'field' or ak0 =? 'index' or (ak0 =? 'binary' and (op >=? 61 or (np[a].op_ext & uint32(255)) not=? uint32(60))))
-        let bok=(bk0 =? 'ident' or bk0 =? 'int_lit' or bk0 =? 'field' or bk0 =? 'index' or (bk0 =? 'binary' and (op >=? 61 or (np[b].op_ext & uint32(255)) not=? uint32(60))))
+        let acls=XE_BIN_OK[int64(((np + a) as ptr<uint32>)[0]) & 127]
+        let bcls=XE_BIN_OK[int64(((np + b) as ptr<uint32>)[0]) & 127]
+        let aok=acls =? uint8(1) or (acls =? uint8(2) and (op >=? 61 or (np[a].op_ext & uint32(255)) not=? uint32(60)))
+        let bok=bcls =? uint8(1) or (bcls =? uint8(2) and (op >=? 61 or (np[b].op_ext & uint32(255)) not=? uint32(60)))
         if aok and bok {
             let is_cmp=op >=? 69
+            let bk0=np[b].kind
             let hint:XEWord=0
             if not is_cmp and expected not=? 0 {
                 let tp0=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
@@ -984,8 +1004,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             if (XEWord(np[a].flags) & 256) =? 0 and (tk =? 'int_' or tk =? 'float_') {
                 h=ta
                 if is_cmp and bk0 =? 'int_lit' {
-                    let akp=np[a].kind
-                    if akp not=? 'ident' and akp not=? 'int_lit' and akp not=? 'field' and akp not=? 'index' {h=xe_binary_cmp_hint(a b h)}
+                    if XE_BIN_OK[int64(((np + a) as ptr<uint32>)[0]) & 127] not=? uint8(1) {h=xe_binary_cmp_hint(a b h)}
                 }
             }
             let tb0=XEWord(check_expr(b h))
@@ -1019,17 +1038,23 @@ xe_word=(t0:XEWord):>bool=>$unsafe {
 # O(1) here plus the services; services may grow every arena, so nodes are reread by ID.
 check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let ex:XEWord=if expected =? 0 {0} else {xl_expected(expected)}
-    if node_aux2(xe_nodes[0].ptr[n].op_ext) =? -1 {
+    let np0=xe_nodes[0].ptr
+    let nd0=np0 + n
+    let oe0=nd0[0].op_ext
+    let aux2:int32=if (oe0 >> uint32(8)) =? uint32(0) {int32(0)} else {node_aux2(oe0)}
+    if aux2 =? int32(-1) {
         let r=call_int_literal(n ex)
         if r >=? 0 {return r}
+        np0=xe_nodes[0].ptr
+        nd0=np0 + n
     }
     # NF_BROADCAST 16384
-    if xe_flag(n 16384) {return check_dotted(n expected)}
-    let callee=XEWord(xe_nodes[0].ptr[n].a)
-    if ex not=? 0 and xe_nodes[0].ptr[callee].kind =? 'ident' {
-        let count=XEWord(xe_nodes[0].ptr[n].nlist)
-        if count =? 1 or count =? 2 {
-            let nid=XEWord(xe_nodes[0].ptr[callee].name)
+    if (XEWord(nd0[0].flags) & 16384) not=? 0 {return check_dotted(n expected)}
+    let callee=XEWord(nd0[0].a)
+    let count=XEWord(nd0[0].nlist)
+    if np0[callee].kind =? 'ident' {
+        if ex not=? 0 and (count =? 1 or count =? 2) {
+            let nid=XEWord(np0[callee].name)
             let hdr=(xe_names[0].ptr as ptr<ptr<uint8>>)[nid]
             if hdr not=? (uint64(0) as ptr<uint8>) {
                 let nlen=(hdr as ptr<int64>)[1]
@@ -1038,28 +1063,34 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                     if count =? 2 and cname =? "__shape_value" and (xe_types[0].ptr[ex].kind =? 'array' or is_nd(ex)) {
                         check_expr(xe_kid(n 0) ex);
                         xe_set_kid(n 0 xe_last[0])
-                    } else if count =? 1 and cname =? "__map_of" {call_map_rows(n ex)}
+                        np0=xe_nodes[0].ptr
+                        nd0=np0 + n
+                    } else if count =? 1 and cname =? "__map_of" {
+                        call_map_rows(n ex)
+                        np0=xe_nodes[0].ptr
+                        nd0=np0 + n
+                    }
                 }
             }
         }
-    }
-    if xe_nodes[0].ptr[n].nlist =? 2 and xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[n].a)].kind =? 'ident' and is_unchecked_at(n) {
-        let xs=xe_kid(n 0)
-        let i=xe_kid(n 1)
-        xe_nodes[0][n].kind='index'
-        xe_nodes[0][n].a=int32<overflow='wrap'>(xs)
-        xe_nodes[0][n].b=int32<overflow='wrap'>(i)
-        # NF_INBOUNDS 524288
-        xe_add_flag(n 524288)
-        return check_expr(n expected)
+        if count =? 2 and is_unchecked_at(n) {
+            let xs=xe_kid(n 0)
+            let i=xe_kid(n 1)
+            xe_nodes[0][n].kind='index'
+            xe_nodes[0][n].a=int32<overflow='wrap'>(xs)
+            xe_nodes[0][n].b=int32<overflow='wrap'>(i)
+            # NF_INBOUNDS 524288
+            xe_add_flag(n 524288)
+            return check_expr(n expected)
+        }
     }
     # AUX2_PARTIAL -10, AUX2_EMPTY_PARENS -13 (`f()` with no arguments: a style hint may follow); NF_JUXT 536870912
-    if node_aux2(xe_nodes[0].ptr[n].op_ext) <=? -10 {
-        if node_aux2(xe_nodes[0].ptr[n].op_ext) =? -10 {
+    if aux2 <=? int32(-10) {
+        if aux2 =? int32(-10) {
             if xe_flag(n 536870912) and juxt_head_numeric(n) {juxt_factor(n);}
             return dewy_partial(n expected)
         }
-        if node_aux2(xe_nodes[0].ptr[n].op_ext) =? -13 {
+        if aux2 =? int32(-13) {
             xe_nodes[0][n].op_ext=node_with_aux2(xe_nodes[0][n].op_ext 0)
             let style=call_style_form(n)
             let typed=check_expr(n expected)
@@ -1067,7 +1098,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             return typed
         }
     }
-    if xe_nodes[0].ptr[n].nlist >? 0 and node_aux2(xe_nodes[0].ptr[n].op_ext) =? 0 and xe_dewy_at(xe_nodes[0].ptr[n].pos) and not values_settled(n) and not xe_numeric_head(n) {
+    if count >? 0 and aux2 =? int32(0) and xe_dewy_at(xe_nodes[0].ptr[n].pos) and not values_settled(n) and not xe_numeric_head(n) {
         let vt=values_call(n expected)
         if vt >=? 0 {return xl_finish(n vt expected)}
     }
@@ -1080,17 +1111,22 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let called:XEWord=if naux =? 0 and nnd[0].sym >? 0 {XEWord(nnd[0].sym)} else {0}
     if naux =? 2 and nnlist >? 1 and not xe_dewy_at(nnd[0].pos) {dewy_data_after_give(n)}
     if called >? 0 {
-        if xe_functions[0].ptr[called].atomic_api {concurrency_atomic_call(n)}
-        if xe_functions[0].ptr[called].task_api {
+        let fp=xe_functions[0].ptr + called
+        if fp[0].atomic_api {concurrency_atomic_call(n); fp=xe_functions[0].ptr + called}
+        if fp[0].task_api {
             concurrency_tasks.push(n)
             concurrency_runtime_needed=true
         }
-        if nnlist =? 2 and xe_functions[0].ptr[called].parallel_api {
+        if nnlist =? 2 and fp[0].parallel_api {
             concurrency_calls.push(n)
             parallel_prepare(n)
+            fp=xe_functions[0].ptr + called
         }
-        if nnlist >=? 1 and xe_functions[0].ptr[called].float_key_checked not=? uint8(1) and xe_dewy_at(xe_nodes[0].ptr[n].pos) {map_float_key(n)}
-        if xe_functions[0].ptr[called].pack not=? 0 {sink_pack_call(n)}
+        if nnlist >=? 1 and fp[0].float_key_checked not=? uint8(1) and xe_dewy_at(xe_nodes[0].ptr[n].pos) {
+            map_float_key(n)
+            fp=xe_functions[0].ptr + called
+        }
+        if fp[0].pack not=? 0 {sink_pack_call(n)}
     } else if naux =? 1 and xe_fn_pack(callable_base(tu_prune(XEWord(xe_nodes[0].ptr[XEWord(xe_nodes[0].ptr[n].a)].type)))) {sink_pack_call(n)}
     xl_finish_plain(n t expected)
 }

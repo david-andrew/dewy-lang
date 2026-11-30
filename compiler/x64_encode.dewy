@@ -204,10 +204,44 @@ op_rm=(opc:XWord w:bool reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     mem(reg  base0  disp0)
     if x_pad_track and base0 not=? RIPREL {x_pad_record(start  XWord(x_code[0].length))}
 }
+let x_rr64:array<uint32>=[]
+let x_rm0:array<uint32>=[]
+let x_rr64_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let x_rm0_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+x_tables_init=():>void=>$unsafe {
+    x_rr64.resize(256)
+    x_rm0.resize(256)
+    let rrp=x_rr64.ptr
+    let rmp=x_rm0.ptr
+    loop reg in [XWord(0)..XWord(16)) {
+        let rr_hi:XWord=0x48 | ((reg >> 1) & 4)
+        let r7:XWord=(reg & 7) << 3
+        let base_i:XWord=reg << 4
+        loop rm in [XWord(0)..XWord(16)) {
+            let rex_b:XWord=rr_hi | ((rm >> 3) & 1)
+            let m0:XWord=r7 | (rm & 7)
+            rrp[base_i | rm]=uint32<overflow='wrap'>(rex_b | ((0xC0 | m0) << 16))
+            rmp[base_i | rm]=uint32<overflow='wrap'>(rex_b | (m0 << 16))
+        }
+    }
+    x_rr64_p=rrp
+    x_rm0_p=rmp
+}
 op_rr=(opc:XWord w:bool reg:XWord rm:XWord):>void=>$unsafe {
     # One reservation for the complete register encoding. Keep rex's indexed
     # flag behavior even when the caller has left an address index selected.
     let header=x_hdr
+    if w and cur_index <? 0 and uint64<overflow='wrap'>(reg | rm) <? uint64(16) and header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 4 <=? header[2] {
+            let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
+            dw[0]=x_rr64_p[(reg << 4) | rm] | (uint32<overflow='wrap'>(opc) << uint32(8))
+            let end_=old + 3
+            header[1]=end_
+            if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+            return
+        }
+    }
     if header =? (uint64(0) as ptr<XWord>) or header[1] + 3 >? header[2] {header=x_grow(3)}
     let prefix:XWord=0x40 | (if w {8} else {0}) | ((reg >> 1) & 4) | (if rm not=? RIPREL {(rm >> 3) & 1} else {0})
     if cur_index >=? 0 and cur_index & 8 not=? 0 {prefix |= 2}
@@ -241,7 +275,7 @@ mov_rm_rbp=(r:XWord disp:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base_w:uint32=x_rbp8_rm_p[r]
     let dw=p as ptr<uint32>
-    if disp >=? -128 and disp <=? 127 {
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
         dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
         header[1]=old + 4
         return
@@ -261,7 +295,7 @@ mov_mr_rbp=(disp:XWord r:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base_w:uint32=x_rbp8_mr_p[r]
     let dw=p as ptr<uint32>
-    if disp >=? -128 and disp <=? 127 {
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
         dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
         header[1]=old + 4
         return
@@ -281,7 +315,7 @@ lea_rbp=(r:XWord disp:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base_w:uint32=x_rbp8_lea_p[r]
     let dw=p as ptr<uint32>
-    if disp >=? -128 and disp <=? 127 {
+    if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
         dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
         header[1]=old + 4
         return
@@ -304,20 +338,6 @@ op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     let p=(header as ptr<uint8>) + 24 + old
     let base=base0
     let disp=disp0
-    if (base =? RBP or (base =? FRAME and not rsp_frame)) and not x_pad_track {
-        let base_w:uint32=x_rbp8_base_p[reg] | (uint32<overflow='wrap'>(opc) << uint32(8))
-        let dw=p as ptr<uint32>
-        if disp >=? -128 and disp <=? 127 {
-            dw[0]=base_w | (uint32<overflow='wrap'>(disp) << uint32(24))
-            header[1]=old + 4
-            return
-        }
-        dw[0]=base_w xor uint32(0x00C00000)
-        let dw2=(p + 3) as ptr<uint32>
-        dw2[0]=uint32<overflow='wrap'>(disp)
-        header[1]=old + 7
-        return
-    }
     if base =? FRAME {
         if rsp_frame {
             base = RSP
@@ -325,40 +345,33 @@ op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
         }
         else {base = RBP}
     }
-    let hdr:XWord=(0x48 | ((reg >> 1) & 4) | ((base >> 3) & 1)) | (opc << 8) | ((((reg & 7) << 3) | (base & 7)) << 16)
-    let bs_sh=hdr & 0x70000
+    let hdr:uint32=x_rm0_p[(reg << 4) | base] | (uint32<overflow='wrap'>(opc) << uint32(8))
+    let dw=p as ptr<uint32>
+    let bs=base & 7
     let end_:XWord=old
-    if disp =? 0 and bs_sh not=? 0x50000 {
-        if bs_sh not=? 0x40000 {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr)
+    if bs not=? 4 {
+        if disp =? 0 and bs not=? 5 {
+            dw[0]=hdr
             end_=old + 3
-        } else {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr | 0x24000000)
-            end_=old + 4
-        }
-    } else if disp >=? -128 and disp <=? 127 {
-        if bs_sh not=? 0x40000 {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr | 0x00400000 | ((disp & 255) << 24))
+        } else if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+            dw[0]=hdr | uint32(0x00400000) | (uint32<overflow='wrap'>(disp) << uint32(24))
             end_=old + 4
         } else {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr | 0x24400000)
-            p[4]=uint8<overflow='wrap'>(disp)
-            end_=old + 5
-        }
-    } else {
-        if bs_sh not=? 0x40000 {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr | 0x00800000)
+            dw[0]=hdr | uint32(0x00800000)
             let dw2=(p + 3) as ptr<uint32>
             dw2[0]=uint32<overflow='wrap'>(disp)
             end_=old + 7
+        }
+    } else {
+        if disp =? 0 {
+            dw[0]=hdr | uint32(0x24000000)
+            end_=old + 4
+        } else if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+            dw[0]=hdr | uint32(0x24400000)
+            p[4]=uint8<overflow='wrap'>(disp)
+            end_=old + 5
         } else {
-            let dw=p as ptr<uint32>
-            dw[0]=uint32<overflow='wrap'>(hdr | 0x24800000)
+            dw[0]=hdr | uint32(0x24800000)
             let dw2=(p + 4) as ptr<uint32>
             dw2[0]=uint32<overflow='wrap'>(disp)
             end_=old + 8
@@ -375,6 +388,17 @@ mov_mr=(base:XWord disp:XWord r:XWord):>void=>$unsafe {
 }
 mov_rr=(d:XWord s:XWord):>void=>$unsafe {
     let header=x_hdr
+    if cur_index <? 0 and uint64<overflow='wrap'>(s | d) <? uint64(16) and header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 4 <=? header[2] {
+            let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
+            dw[0]=x_rr64_p[(s << 4) | d] | uint32(0x00008900)
+            let end_=old + 3
+            header[1]=end_
+            if x_pad_track {x_pad0=x_pad1; x_pad1=x_pad2; x_pad2=(end_ << 32) | old}
+            return
+        }
+    }
     if header =? (uint64(0) as ptr<XWord>) or header[1] + 3 >? header[2] {header=x_grow(3)}
     let prefix:XWord=0x48 | ((s >> 1) & 4) | ((d >> 3) & 1) | (if cur_index >=? 0 and cur_index & 8 not=? 0 {2} else {0})
     let old=header[1]
@@ -727,39 +751,62 @@ patch_branch_track=(is_jmp:bool offset:XWord delta:XWord):>void=>$unsafe {
 }
 patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
     let header=x_hdr
-    let bytes:ptr<uint8>=if header not=? (uint64(0) as ptr<XWord>) {(header as ptr<uint8>) + 24} else {x_code[0].ptr}
-    let clen:XWord=if header not=? (uint64(0) as ptr<XWord>) {header[1]} else {XWord(x_code[0].length)}
+    let bytes:ptr<uint8>=uint64(0) as ptr<uint8>
+    let clen:XWord=0
+    if header not=? (uint64(0) as ptr<XWord>) {
+        bytes=(header as ptr<uint8>) + 24
+        clen=header[1]
+    } else {
+        bytes=x_code[0].ptr
+        clen=XWord(x_code[0].length)
+    }
     if pos <? 0 or pos >? clen - 4 {panic("fixup outside x_code[0] buffer")}
     let delta=target - pos
-    let b1=bytes[pos - 1]
-    if b1 =? 0xE9 {
-        let offset=(pos - 1) & 31
-        if offset >=? 27 {
-            let pad:XWord=if offset >=? 30 {32 - offset} else {0}
-            let short=delta - 1 - pad
-            if short >=? -128 and short <=? 127 {
-                patch_branch_short_jmp(bytes pos pad short)
+    let q=(bytes + pos) as ptr<uint32>
+    if pos >=? 2 {
+        let op16=((bytes + pos - 2) as ptr<uint16>)[0]
+        if (op16 & uint16(0xF0FF)) =? uint16(0x800F) {
+            let offset=(pos - 2) & 31
+            if offset <? 26 and not x_track_patch_moves {
+                q[0]=uint32<overflow='wrap'>(delta - 4)
                 return
             }
+            if offset >=? 26 and (offset <? 30 or delta <? 0) {
+                let pad:XWord=if offset >=? 30 {32 - offset} else {0}
+                let short=delta - pad
+                if uint64<overflow='wrap'>(short + 128) <? uint64(256) {
+                    patch_branch_short_jcc(bytes clen pos pad short)
+                    return
+                }
+            }
+            if x_track_patch_moves and not x_patch_moves {patch_branch_track(false offset delta)}
+            q[0]=uint32<overflow='wrap'>(delta - 4)
+            return
         }
-        if x_track_patch_moves and not x_patch_moves {patch_branch_track(true offset delta)}
-        let q=(bytes + pos) as ptr<uint32>
+        if (op16 >> uint16(8)) =? uint16(0xE9) {
+            let offset=(pos - 1) & 31
+            if offset <? 27 and not x_track_patch_moves {
+                q[0]=uint32<overflow='wrap'>(delta - 4)
+                return
+            }
+            if offset >=? 27 {
+                let pad:XWord=if offset >=? 30 {32 - offset} else {0}
+                let short=delta - 1 - pad
+                if uint64<overflow='wrap'>(short + 128) <? uint64(256) {
+                    patch_branch_short_jmp(bytes pos pad short)
+                    return
+                }
+            }
+            if x_track_patch_moves and not x_patch_moves {patch_branch_track(true offset delta)}
+            q[0]=uint32<overflow='wrap'>(delta - 4)
+            return
+        }
         q[0]=uint32<overflow='wrap'>(delta - 4)
         return
     }
-    if pos >=? 2 and bytes[pos - 2] =? 0x0F and b1 >=? 0x80 and b1 <=? 0x8F {
-        let offset=(pos - 2) & 31
-        if offset >=? 26 and (offset <? 30 or delta <? 0) {
-            let pad:XWord=if offset >=? 30 {32 - offset} else {0}
-            let short=delta - pad
-            if short >=? -128 and short <=? 127 {
-                patch_branch_short_jcc(bytes clen pos pad short)
-                return
-            }
-        }
-        if x_track_patch_moves and not x_patch_moves {patch_branch_track(false offset delta)}
+    if pos =? 1 and bytes[0] =? 0xE9 {
+        if x_track_patch_moves and not x_patch_moves {patch_branch_track(true 0 delta)}
     }
-    let q=(bytes + pos) as ptr<uint32>
     q[0]=uint32<overflow='wrap'>(delta - 4)
 }
 let x_padding_floor:XWord=0
@@ -964,6 +1011,7 @@ rel_fixup_lea=(r:XWord kind:XWord off:XWord):>void=>$unsafe {
 
 let x_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 x_encode_begin=(est:XWord=64):>void=>$unsafe {
+    if x_rr64_p =? (uint64(0) as ptr<uint32>) {x_tables_init()}
     let need=if est >? 64 {est} else {64}
     let h=x_hdr
     if h =? (uint64(0) as ptr<XWord>) {h=(x_code as ptr<ptr<XWord>>)[0]}

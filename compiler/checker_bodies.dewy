@@ -111,50 +111,59 @@ cb_check_measured=(f:CBWord):>void=>$unsafe {
     ic_restore(icb)
 }
 cb_check_body_now=(f:CBWord):>void=>$unsafe {
-    cb_input[0].functions[0].ptr[f].state=1
-    let vars0=cb_input[0].vars[0]
-    let binds0=cb_input[0].binds[0]
-    let exposed0=cb_input[0].exposures[0]
-    let decl=CBWord(cb_input[0].functions[0].ptr[f].decl)
+    let inp=cb_input
+    let fp0=inp[0].functions[0].ptr + f
+    fp0[0].state=1
+    let vars0=inp[0].vars[0]
+    let binds0=inp[0].binds[0]
+    let exposed0=inp[0].exposures[0]
+    let decl=CBWord(fp0[0].decl)
     if decl not=? 0 {body_force(decl f)}
-    let saved=cb_input[0].context[0]
-    cb_input[0].contexts[0].push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 cb_input[0].functions[0].ptr[f].mod int32<overflow='wrap'>(cb_input[0].scopes[0].names.length)])
-    let cur_ctx=cb_input[0].contexts[0].length - 1
-    cb_input[0].context[0]=cur_ctx
-    let mark=cb_input[0].scopes[0].names.length
-    let da_mark=cb_input[0].definite_decls[0].length
-    if decl not=? 0 and cb_input[0].nodes[0].ptr[decl].kind =? 'fn_' {
-        push_type_params(decl cb_input[0].functions[0].ptr[f].targs)
-        let npt=cb_input[0].functions[0].ptr[f].ptypes.length
+    let saved=inp[0].context[0]
+    inp[0].contexts[0].push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 inp[0].functions[0].ptr[f].mod int32<overflow='wrap'>(inp[0].scopes[0].names.length)])
+    let cur_ctx=inp[0].contexts[0].length - 1
+    inp[0].context[0]=cur_ctx
+    let mark=inp[0].scopes[0].names.length
+    let da_mark=inp[0].definite_decls[0].length
+    if decl not=? 0 and inp[0].nodes[0].ptr[decl].kind =? 'fn_' {
+        push_type_params(decl inp[0].functions[0].ptr[f].targs)
+        let npt=inp[0].functions[0].ptr[f].ptypes.length
         if npt >? 0 {
-            cb_input[0].functions[0].ptr[f].params.reserve(npt)
-            if cb_input[0].functions[0].ptr[f].locals.length =? 0 {cb_input[0].functions[0].ptr[f].locals.reserve(npt + 8)}
+            let fp1=inp[0].functions[0].ptr + f
+            fp1[0].params.reserve(npt)
+            if fp1[0].locals.length =? 0 {fp1[0].locals.reserve(npt + 8)}
             loop i in [0..npt) {
-                let p=CBWord(cb_input[0].lists[0].ptr[CBWord(cb_input[0].nodes[0].ptr[decl].list) + i])
-                let l=new_local(CBWord(cb_input[0].nodes[0].ptr[p].name) cb_input[0].functions[0].ptr[f].ptypes.ptr[i] cb_input[0].nodes[0].ptr[p].pos)
+                let p=CBWord(inp[0].lists[0].ptr[CBWord(inp[0].nodes[0].ptr[decl].list) + i])
+                let np_p=inp[0].nodes[0].ptr + p
+                let l=new_local(CBWord(np_p[0].name) inp[0].functions[0].ptr[f].ptypes.ptr[i] np_p[0].pos)
                 let fl:CBWord=1
-                if (CBWord(cb_input[0].nodes[0].ptr[p].flags) & 1) not=? 0 {fl |= 2}
-                cb_input[0].locals[0].ptr[l].flags=int32<overflow='wrap'>(fl)
-                cb_input[0].functions[0].ptr[f].params.push(l)
+                if (CBWord(inp[0].nodes[0].ptr[p].flags) & 1) not=? 0 {fl |= 2}
+                inp[0].locals[0].ptr[l].flags=int32<overflow='wrap'>(fl)
+                inp[0].functions[0].ptr[f].params.push(l)
             }
         }
     }
-    if decl not=? 0 and ((CBWord(cb_input[0].nodes[0].ptr[decl].flags) & 4) not=? 0 or body_skip(decl)) {
-        if cb_input[0].functions[0].ptr[f].ret =? 0 {
-            cb_input[0].functions[0].ptr[f].ret=int32<overflow='wrap'>(cb_input[0].never_type[0])
-            if (CBWord(cb_input[0].nodes[0].ptr[decl].flags) & 4) =? 0 {cb_input[0].skipped_never[0]=true}
+    if decl not=? 0 {
+        let dfl=CBWord(inp[0].nodes[0].ptr[decl].flags)
+        if (dfl & 4) not=? 0 or body_skip(decl) {
+            let fp2=inp[0].functions[0].ptr + f
+            if fp2[0].ret =? 0 {
+                fp2[0].ret=int32<overflow='wrap'>(inp[0].never_type[0])
+                if (dfl & 4) =? 0 {inp[0].skipped_never[0]=true}
+            }
+            fp2[0].state=2
+            scope_reset(mark)
+            inp[0].contexts[0].pop();
+            inp[0].context[0]=saved
+            return
         }
-        cb_input[0].functions[0].ptr[f].state=2
-        scope_reset(mark)
-        cb_input[0].contexts[0].pop();
-        cb_input[0].context[0]=saved
-        return
     }
-    if cb_input[0].functions[0].ptr[f].ret not=? 0 {cb_input[0].contexts[0].ptr[cur_ctx].ret=cb_input[0].functions[0].ptr[f].ret}
+    let f_ret=inp[0].functions[0].ptr[f].ret
+    if f_ret not=? 0 {inp[0].contexts[0].ptr[cur_ctx].ret=f_ret}
     else {
         let ret=tb_mk_var()
-        cb_input[0].contexts[0].ptr[cur_ctx].ret=int32<overflow='wrap'>(ret)
-        cb_input[0].contexts[0].ptr[cur_ctx].infer_ret=true
+        inp[0].contexts[0].ptr[cur_ctx].ret=int32<overflow='wrap'>(ret)
+        inp[0].contexts[0].ptr[cur_ctx].infer_ret=true
         body_infer(f decl)
     }
     let saved_lbi=live_body_indexes
@@ -168,8 +177,8 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     live_body_indexes=saved_lbi
     live_body_user_globals=saved_lbg
     live_body_global_mod=saved_lbm
-    cb_input[0].functions[0].ptr[f].state=2
+    inp[0].functions[0].ptr[f].state=2
     scope_reset(mark)
-    cb_input[0].contexts[0].pop();
-    cb_input[0].context[0]=saved
+    inp[0].contexts[0].pop();
+    inp[0].context[0]=saved
 }

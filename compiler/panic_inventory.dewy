@@ -54,6 +54,44 @@ let panic_ex_nodes:PanicWord=0
 let panic_ex_any:bool=false
 let panic_ex_div_len:PanicWord=-1
 let panic_ex_cc_len:PanicWord=-1
+let panic_fn_flags:array<uint8>=[]
+let panic_epn_seen:PanicWord=-1
+let panic_epn_epoch:PanicWord=0
+let panic_epn_epoch_seen:PanicWord=-1
+let panic_fps_seen:PanicWord=-1
+let panic_rt_file_flags:array<int8>=[]
+panic_ensure_fn_flags=(need:PanicWord):>void=>$unsafe {
+    if panic_fn_flags.length <? need {
+        panic_fn_flags.resize(max(need panic_fn_flags.length * 2 + 64))
+    }
+}
+panic_sync_epn=():>void=>$unsafe {
+    let nf=max(fns.length panic_fn_flags.length)
+    panic_ensure_fn_flags(nf)
+    let fp=panic_fn_flags.ptr
+    loop i in [PanicWord(0)..panic_fn_flags.length) {fp[i] &= uint8(254)}
+    loop [k _] in effect_panic_nodes {
+        if k >=? 0 {
+            if k >=? panic_fn_flags.length {panic_ensure_fn_flags(k + 1); fp=panic_fn_flags.ptr}
+            fp[k] |= uint8(1)
+        }
+    }
+    panic_epn_seen=effect_panic_nodes.length
+    panic_epn_epoch_seen=panic_epn_epoch
+}
+panic_sync_fps=():>void=>$unsafe {
+    let nf=max(fns.length panic_fn_flags.length)
+    panic_ensure_fn_flags(nf)
+    let fp=panic_fn_flags.ptr
+    loop i in [PanicWord(0)..panic_fn_flags.length) {fp[i] &= uint8(253)}
+    loop [k _] in fact_panic_sites {
+        if k >=? 0 {
+            if k >=? panic_fn_flags.length {panic_ensure_fn_flags(k + 1); fp=panic_fn_flags.ptr}
+            fp[k] |= uint8(2)
+        }
+    }
+    panic_fps_seen=fact_panic_sites.length
+}
 panic_sync_ex_bits=():>void=>$unsafe {
     let dl=fact_divisors.length
     let cl=cc_passed.length
@@ -144,6 +182,12 @@ effect_panics_reset=():>void=>$unsafe {
     panic_ex_any=false
     panic_ex_div_len=-1
     panic_ex_cc_len=-1
+    panic_fn_flags.clear()
+    panic_epn_seen=-1
+    panic_epn_epoch += 1
+    panic_epn_epoch_seen=-1
+    panic_fps_seen=-1
+    panic_rt_file_flags.clear()
     panic_calls_only=false
     effect_panics_demanded=false
     effect_panics_settled=false
@@ -182,6 +226,7 @@ effect_panic_note=(f:PanicWord n:PanicWord what:string provisional:bool=false):>
     else {effect_panic_pending.remove(f);}
     effect_panic_nodes[f] = n;
     effect_panic_texts[f] = what;
+    panic_epn_epoch += 1
 }
 # The exhaustive-match fallback cannot run. A marked range check is decided
 # by facts as an obligation; message text never exempts an exhaustion panic.
@@ -394,6 +439,17 @@ k_call_args=(n:PanicWord):>int64=>$unsafe {
 }
 panic_edge=(f:PanicWord g:PanicWord n:PanicWord):>void=>$unsafe {
     if g <=? 0 or g >=? fns.length or g =? f {return}
+    let ep=panic_edges.ptr
+    if ep not=? (uint64(0) as ptr<int64>) {
+        let eh=ep - 3
+        if eh[0] =? 1 and eh[1] + 2 <=? eh[2] {
+            let idx=eh[1]
+            eh[1]=idx + 2
+            ep[idx]=g
+            ep[idx + 1]=n
+            return
+        }
+    }
     panic_edges.push(g);
     panic_edges.push(n);
 }
@@ -481,8 +537,8 @@ panic_is_site=(k:NK):>bool=>match k {
     <'call'|'intrinsic'|'fnref'|'lambda'|'lazy_'|'pair'|'partial'> => true
     _ => false
 }
-let panic_ktbl_arr:array<uint8>=[]
-let panic_ktbl_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let panic_ktbl_arr:array<uint16>=[]
+let panic_ktbl_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let panic_walk_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let panic_walk_cap:PanicWord=0
 panic_walk_grow=(need:PanicWord):>ptr<int32>=>$unsafe {
@@ -494,7 +550,7 @@ panic_walk_grow=(need:PanicWord):>ptr<int32>=>$unsafe {
     panic_walk_p
 }
 panic_init_ktbl=():>void=>$unsafe {
-    panic_ktbl_arr=fill(uint8(0) 256)
+    panic_ktbl_arr=fill(uint16(0) 256)
     let p=panic_ktbl_arr.ptr
     let all_nk:array<NK>=['nil' 'int_lit' 'float_lit' 'str_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'field' 'dotname' 'call' 'index' 'unary' 'binary' 'and_' 'or_' 'not_' 'coalesce' 'unwrap' 'lambda' 'array' 'map_lit' 'tuple' 'if_' 'match_' 'cast' 'range' 'addr' 'hole' 'namedarg' 'pair' 'block' 'iflet' 'conv' 'fnref' 'partial' 'intrinsic' 'vardecl' 'assign' 'exprstmt' 'while_' 'for_' 'return_' 'break_' 'continue_' 'defer_' 'when_' 'arm' 'fn_' 'param' 'struct_' 'enum_' 'variant' 'const_' 'import_' 'test_' 'build_' 'tname' 'tarray' 'tmap' 'ttuple' 'topt' 'tptr' 'tfn' 'pwild' 'plit' 'prange' 'pvariant' 'tunion' 'istype' 'loopx' 'lhead' 'narrow' 'typealias' 'ptype' 'record_lit' 'matrix' 'trecord' 'propagate' 'unit_lit' 'tquantity' 'reflect_scope' 'record_loop' 'trefined' 'typeapply' 'pshape' 'pseq' 'parallel_region' 'new_axis' 'lazy_' 'yield_']
     let kp=all_nk.ptr as ptr<uint32>
@@ -505,16 +561,17 @@ panic_init_ktbl=():>void=>$unsafe {
         if panic_is_site(k) {v |= 32}
         if panic_is_leaf(k) or v =? 0 {v |= 64}
         if k =? 'binary' {v |= 128}
-        p[int64(kp[i])]=uint8<overflow='wrap'>(v)
+        if k =? 'call' {v |= 256}
+        p[int64(kp[i])]=uint16<overflow='wrap'>(v)
     }
     panic_ktbl_p=p
     if panic_walk_cap <? 256 {panic_walk_grow(256);}
 }
 panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
-    if panic_ktbl_p =? (uint64(0) as ptr<uint8>) {panic_init_ktbl()}
+    if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
     let nodes_p=nodes.ptr
-    if (ktbl[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
+    if (ktbl[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint16(64)) not=? uint16(0) {return}
     let st=panic_walk_p
     let cap=panic_walk_cap
     let sp:PanicWord=0
@@ -524,7 +581,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         let nd=nodes_p + n
         let info=int64(ktbl[int64((nd as ptr<uint32>)[0])])
         if (info & 160) not=? 0 {
-            if (info & 32) not=? 0 or nd[0].aux =? 1 {
+            if ((info & 256) not=? 0 and nd[0].aux =? 0) or ((info & 256) =? 0 and ((info & 32) not=? 0 or nd[0].aux =? 1)) {
                 panic_site(f n);
                 nodes_p=nodes.ptr
                 lists_p=lists.ptr
@@ -535,12 +592,12 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         let mask=info & 31
         if mask =? 1 {
             let x=PanicWord(nd[0].a)
-            if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
+            if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
         } else if mask =? 3 {
             let xb=PanicWord(nd[0].b)
             let xa=PanicWord(nd[0].a)
-            let hb=xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
-            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+            let hb=xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
+            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
             if hb {
                 if ha {
                     if sp >=? cap {
@@ -559,7 +616,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                 let base=PanicWord(nd[0].list)
                 if nk =? 1 {
                     let x=PanicWord(lists_p[base])
-                    if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x; continue}
+                    if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
                 } else {
                     if sp + nk >? cap {
                         st=panic_walk_grow(sp + nk)
@@ -568,22 +625,22 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     let i=nk - 1
                     loop i >=? 1 {
                         let x=lists_p[base + i]
-                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
+                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                         i -= 1
                     }
                     let x0=PanicWord(lists_p[base])
-                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {n=x0; continue}
+                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
                 }
             }
         } else if mask =? 17 {
             let nk=PanicWord(nd[0].nlist)
             let xa=PanicWord(nd[0].a)
-            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+            let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
             if nk >? 0 {
                 let base=PanicWord(nd[0].list)
                 if nk =? 1 {
                     let x0=PanicWord(lists_p[base])
-                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
                     if h0 {
                         if ha {
                             if sp >=? cap {
@@ -604,11 +661,11 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     let i=nk - 1
                     loop i >=? 1 {
                         let x=lists_p[base + i]
-                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
+                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                         i -= 1
                     }
                     let x0=PanicWord(lists_p[base])
-                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0)
+                    let h0=x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
                     if h0 {
                         if ha {
                             st[sp]=int32<overflow='wrap'>(x0); sp += 1
@@ -632,13 +689,13 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                 let i=nk - 1
                 loop i >=? 0 {
                     let x=lists_p[base + i]
-                    if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=x; sp += 1}
+                    if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                     i -= 1
                 }
             }
-            if mask & 4 not=? 0 and nd[0].c not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].c)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].c; sp += 1}
-            if mask & 2 not=? 0 and nd[0].b not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].b)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {st[sp]=nd[0].b; sp += 1}
-            if mask & 1 not=? 0 and nd[0].a not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].a)) as ptr<uint32>)[0])] & uint8(64)) =? uint8(0) {
+            if mask & 4 not=? 0 and nd[0].c not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].c)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=nd[0].c; sp += 1}
+            if mask & 2 not=? 0 and nd[0].b not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].b)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=nd[0].b; sp += 1}
+            if mask & 1 not=? 0 and nd[0].a not=? 0 and (ktbl[int64(((nodes_p + PanicWord(nd[0].a)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
                 n=PanicWord(nd[0].a)
                 continue
             }
@@ -652,30 +709,56 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
 panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if root =? 0 or (panic_stop and panic_witness.ptr[f] not=? 0) {return}
     let ktbl=panic_ktbl_p
-    if ktbl not=? (uint64(0) as ptr<uint8>) and (ktbl[int64(((nodes.ptr + root) as ptr<uint32>)[0])] & uint8(64)) not=? uint8(0) {return}
+    if ktbl not=? (uint64(0) as ptr<uint16>) and (ktbl[int64(((nodes.ptr + root) as ptr<uint32>)[0])] & uint16(64)) not=? uint16(0) {return}
     panic_node_walk(f root)
 }
 panic_scan=(f:PanicWord):>void=>$unsafe {
+    let fps_before=fact_panic_sites.length
+    if fps_before not=? panic_fps_seen {panic_sync_fps()}
     fact_complete_deferred(f);
+    let fps_after=fact_panic_sites.length
+    if fps_after not=? panic_fps_seen {
+        if fps_after =? fps_before + 1 and f >=? 0 and fact_panic_sites.has(f) {
+            if f >=? panic_fn_flags.length {panic_ensure_fn_flags(f + 1)}
+            panic_fn_flags.ptr[f] |= uint8(2)
+            panic_fps_seen=fps_after
+        } else {
+            panic_sync_fps()
+        }
+    }
     if panic_ex_div_len not=? fact_divisors.length or panic_ex_cc_len not=? cc_passed.length {panic_sync_ex_bits()}
     panic_edge_at.ptr[f] = panic_edges.length;
     panic_edge_end.ptr[f] = panic_edges.length;
     let d:PanicWord=PanicWord(fns.ptr[f].decl)
     if effect_panic_nodes.length >? 0 {
-        let cached_n=effect_panic_nodes.get(f)
-        if cached_n not=? none {
-            let n=cached_n
-            if dir_assume_local_asserts(nodes.ptr[n].pos) {panic_local.ptr[f] = n;}
-            else {panic_witness.ptr[f] = n;}
+        if panic_epn_seen not=? effect_panic_nodes.length or panic_epn_epoch_seen not=? panic_epn_epoch {panic_sync_epn()}
+        if f >=? 0 and f <? panic_fn_flags.length and (panic_fn_flags.ptr[f] & uint8(1)) not=? uint8(0) {
+            let cached_n=effect_panic_nodes.get(f)
+            if cached_n not=? none {
+                let n=cached_n
+                if dir_assume_local_asserts(nodes.ptr[n].pos) {panic_local.ptr[f] = n;}
+                else {panic_witness.ptr[f] = n;}
+            }
         }
     }
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or d not=? 0 and has_flag(d NF_EXTERN) {return}
     if panic_path_fmt =? "" {panic_init_paths()}
-    if d not=? 0 and modules.ptr[PanicWord(fns.ptr[f].mod)].is_prelude and files.ptr[pos_file(nodes.ptr[d].pos)].path =? panic_path_rt {return}
+    if d not=? 0 and modules.ptr[PanicWord(fns.ptr[f].mod)].is_prelude {
+        let fi=pos_file(nodes.ptr[d].pos)
+        if fi >=? 0 {
+            if fi >=? panic_rt_file_flags.length {panic_rt_file_flags.resize(max(fi + 16 files.length + 16))}
+            let rf=panic_rt_file_flags.ptr[fi]
+            if rf =? int8(0) {
+                rf=if files.ptr[fi].path =? panic_path_rt {int8(2)} else {int8(1)}
+                panic_rt_file_flags.ptr[fi]=rf
+            }
+            if rf =? int8(2) {return}
+        }
+    }
     panic_lib=fn_in_lib(f)
     panic_draw=panic_lib and draw_context_guard not=? 0
     panic_stop=panic_lib and not panic_draw
-    if fact_panic_sites.length >? 0 {
+    if fps_after >? 0 and f >=? 0 and f <? panic_fn_flags.length and (panic_fn_flags.ptr[f] & uint8(2)) not=? uint8(0) {
         let cached_sites=fact_panic_sites.get(f)
         if cached_sites not=? none {
             let sites=cached_sites

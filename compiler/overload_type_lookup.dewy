@@ -6,7 +6,7 @@ from p"checker_method_receiver.dewy" import (module_of_type)
 from p"checker_module_lookup.dewy" import (ml_stamp)
 from p"call_argument_checks.dewy" import (match_type)
 from p"ide.jo" import (ide_on)
-from p"types.jo" import (has_var)
+from p"types.jo" import (has_var types)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"check.jo" import (decl_infos)
 from p"checker_signature.dewy" import (fn_sig_ensure)
@@ -16,22 +16,75 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"expr.jo" import (ByTypesChoice ByTypesKey by_types_binds by_types_decl by_types_seen surface_hidden)
 
 OverloadTypeLookupWord:type=int64<overflow='wrap'>
+OtlUWord:type=uint64<overflow='wrap'>
+OtlCacheEntry:type=[
+    name:int64=0
+    mod:int64=0
+    tlen:int64=0
+    t0:int64=0
+    t1:int64=0
+    t2:int64=0
+    gen:int64=0
+    decl:int64=0
+    binds:array<int64>=[]
+]
 let otl_decls_pool:array<int64>=[]
 let otl_binds_pool:array<int64>=[]
+let otl_cache:array<OtlCacheEntry>=[]
+let otl_cache_used:bool=false
 
 resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only:bool=false):>int64=>$unsafe {
     let by_types_binds_slot=@by_types_binds
     let by_types_decl_slot=@by_types_decl
     let settled=not ide_on
-    loop t in ts {
-        if has_var(t) {settled=false}
-    }
-    let key=ByTypesKey(name cur_mod() ts)
+    let tlen=OverloadTypeLookupWord(ts.length)
     if settled {
+        let tp=ts.ptr
+        let typ=types.ptr
+        loop i in [OverloadTypeLookupWord(0)..tlen) {
+            if (OverloadTypeLookupWord(typ[tp[i]].flags) & 1) not=? 0 and has_var(tp[i]) {settled=false; break}
+        }
+    }
+    let cm=cur_mod()
+    let use_fast=settled and tlen >=? 1 and tlen <=? 3
+    let fslot:OverloadTypeLookupWord=0
+    let ft0:OverloadTypeLookupWord=0
+    let ft1:OverloadTypeLookupWord=0
+    let ft2:OverloadTypeLookupWord=0
+    if use_fast {
+        if by_types_seen.length =? 0 and otl_cache_used {
+            otl_cache.clear()
+            otl_cache_used=false
+        }
+        let tp=ts.ptr
+        ft0=tp[0]
+        if tlen >=? 2 {ft1=tp[1]}
+        if tlen >=? 3 {ft2=tp[2]}
+        let h:OtlUWord=(OtlUWord(name) * OtlUWord(0x9E3779B97F4A7C15)) xor (OtlUWord(cm) * OtlUWord(0x517CC1B727220A95)) xor (OtlUWord(ft0) * OtlUWord(0x2545F4914F6CDD1D)) xor (OtlUWord(ft1) * OtlUWord(0x94D049BB133111EB)) xor (OtlUWord(ft2) * OtlUWord(0xBF58476D1CE4E5B9)) xor OtlUWord(tlen)
+        fslot=OverloadTypeLookupWord(((h >> 48) xor (h >> 24) xor h) & OtlUWord(255))
+        if otl_cache.length =? 256 {
+            let e=otl_cache.ptr + fslot
+            if e[0].decl not=? 0 and e[0].name =? name and e[0].mod =? cm and e[0].tlen =? tlen and e[0].t0 =? ft0 and e[0].t1 =? ft1 and e[0].t2 =? ft2 and e[0].gen =? ml_stamp(name) {
+                if choice_only {
+                    by_types_decl_slot=e[0].decl
+                    by_types_binds_slot=e[0].binds
+                    return e[0].decl
+                }
+                return get_fn_inst(e[0].decl e[0].binds pos)
+            }
+        }
+    }
+    if settled and by_types_seen.length >? 0 {
+        let key=ByTypesKey(name cm ts)
         let c=by_types_seen.get(key)
         if c isnt? none {
             if c.gen =? ml_stamp(name) {
                 loop d in c.hidden {surface_hidden.push(d)}
+                if use_fast and c.hidden.length =? 0 {
+                    if otl_cache.length <? 256 {otl_cache.resize(256)}
+                    otl_cache[fslot]=OtlCacheEntry(name cm tlen ft0 ft1 ft2 c.gen c.decl c.binds)
+                    otl_cache_used=true
+                }
                 if choice_only {
                     by_types_decl_slot=c.decl
                     by_types_binds_slot=c.binds
@@ -48,8 +101,8 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
     if decls.length >? 0 {decls.clear()}
     collect_fns(name @decls)
     collect_in(-1 name 0 @decls)
-    if ts.length >? 0 {
-        let tm=module_of_type(ts[ts.length - 1])
+    if tlen >? 0 {
+        let tm=module_of_type(ts.ptr[tlen - 1])
         if tm >=? 0 {collect_module(tm name @decls)}
     }
     let ok=choose_from_types(name decls ts pos required)
@@ -57,7 +110,15 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
     if not ok {return 0}
     let decl=by_types_decl_slot
     let binds=by_types_binds_slot
-    if settled and ml_stamp(name) =? gen {by_types_seen[key] = ByTypesChoice(gen decl binds surface_hidden[hidden_mark..])}
+    if settled and ml_stamp(name) =? gen {
+        let key=ByTypesKey(name cm ts)
+        by_types_seen[key] = ByTypesChoice(gen decl binds surface_hidden[hidden_mark..])
+        if use_fast and surface_hidden.length =? hidden_mark {
+            if otl_cache.length <? 256 {otl_cache.resize(256)}
+            otl_cache[fslot]=OtlCacheEntry(name cm tlen ft0 ft1 ft2 gen decl binds)
+            otl_cache_used=true
+        }
+    }
     if choice_only {decl} else {get_fn_inst(decl binds pos)}
 }
 

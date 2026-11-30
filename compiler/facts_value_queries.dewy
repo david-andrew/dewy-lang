@@ -106,6 +106,23 @@ fact_slot=(s:FactState v:ValueWord):>int64=>$unsafe {
     }
     fact_slot_slow(s v n ids)
 }
+fact_bound_slow_ref=(@s:FactState v:ValueWord):>FactBound=>$unsafe {
+    let n:ValueWord=s.ids.length
+    if n =? 0 {return FactBound(reason='budget' wide=true)}
+    let ids=s.ids.ptr
+    let idx=s.index.ptr
+    let i:ValueWord=fact_slot_slow_raw(idx[0].slots.ptr idx[0].slots.length v n ids)
+    if i <? 0 {return FactBound(reason='budget' wide=true)}
+    s.bounds.ptr[i]
+}
+fact_bound_ref=(@s:FactState v:ValueWord):>FactBound=>$unsafe {
+    let n:ValueWord=s.ids.length
+    if v >? 0 and v <? fact_terms.length {
+        let hint:ValueWord=fact_terms.ptr[v].slot
+        if hint >=? 0 and hint <? n and s.ids.ptr[hint] =? v {return s.bounds.ptr[hint]}
+    }
+    fact_bound_slow_ref(@s v)
+}
 fact_bound_slow=(s:FactState v:ValueWord):>FactBound=>$unsafe {
     let n:ValueWord=s.ids.length
     if n =? 0 {return FactBound(reason='budget' wide=true)}
@@ -187,6 +204,12 @@ fact_binding=(s:FactState p:PlaceIdentity):>int64=>$unsafe {
         let bp=s.bindings.ptr + i
         if bp[0].place.declaration =? p.declaration and bp[0].place.root =? p.root and bp[0].place.owner =? p.owner and bp[0].place.parent =? p.parent and bp[0].place.projection =? p.projection and bp[0].place.selector =? p.selector {return i}
     }
+    -1
+}
+fact_truth_ref=(@s:FactState v:ValueWord):>int64=>$unsafe {
+    let b=fact_bound_ref(@s v)
+    if b.lo =? 0 and b.hi =? 0 {return 0}
+    if b.nz or b.lo >? 0 or b.hi <? 0 {return 1}
     -1
 }
 fact_truth=(s:FactState v:ValueWord):>int64=>{

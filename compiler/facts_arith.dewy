@@ -14,7 +14,7 @@ from p"facts_values.dewy" import (fact_domain fact_literal fact_type fact_unmode
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint fact_shortest fact_sum_rows fact_add_fits)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
-from p"facts_value_queries.dewy" import (fact_bound fact_slot)
+from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_loops.dewy" import (fact_entails)
@@ -183,8 +183,8 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
     if fact_type(ntype(n)) =? T_U64 {return exact_unsigned_fact(@s n op a b)}
     # Captured term identity is stronger than intervals, even for wide integers.
     if op =? 'minus' and a not=? 0 and a =? b {return fact_constant(@s 0)}
-    let x=fact_bound(s a)
-    let y=fact_bound(s b)
+    let x=fact_bound_ref(@s a)
+    let y=fact_bound_ref(@s b)
     # (a ceiling division's dividend `m + c - 1`: the wide sum minus one stays a
     # term, so fact_ceiling_operand can read it. Only a quotient's own dividend)
     if x.wide and not y.wide and op =? 'minus' and n =? fact_sum_operand and y.lo =? 1 and y.hi =? 1 and exact_has_node(n) and fact_terms[a].op =? 'plus' {
@@ -195,7 +195,7 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         let unknown=fact_unmodeled(@s n 'unsupported')
         # (exact `int` factors that are both nonzero, however large: so is their product)
         if op =? 'star' and unknown not=? 0 and fact_type(ntype(n)) =? T_MATH_INT and (x.nz or not x.wide and (x.lo >? 0 or x.hi <? 0)) and (y.nz or not y.wide and (y.lo >? 0 or y.hi <? 0)) {
-            let held=fact_bound(s unknown)
+            let held=fact_bound_ref(@s unknown)
             held.nz=true
             fact_set_bound(@s unknown held)
         }

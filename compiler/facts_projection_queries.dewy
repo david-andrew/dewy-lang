@@ -9,6 +9,17 @@ ProjectionWord:type=int64<overflow='wrap'>
 # FACT_PROJECTION_SCAN records a state has no indexes and is scanned in order;
 # the indexes, once built, give the same first records.
 fact_projections_indexed=(s:FactState):>bool=>$unsafe {s.index.ptr[0].projection_next.length not=? 0}
+fact_projection_find_ref=(@s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
+    if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
+    let idx=s.index.ptr
+    if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_index.ptr idx[0].projection_index.length fact_projection_key(base selector element))}
+    let ps=s.projections.ptr
+    let n:ProjectionWord=s.projections.length
+    loop i in [0..n) {
+        if ps[i].base =? base and ps[i].selector =? selector and ps[i].element =? element {return i}
+    }
+    -1
+}
 fact_projection_find=(s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
     let idx=s.index.ptr
@@ -20,6 +31,17 @@ fact_projection_find=(s:FactState base:ProjectionWord selector:ProjectionWord el
     }
     -1
 }
+fact_projection_first_ref=(@s:FactState base:ProjectionWord):>int64=>$unsafe {
+    if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
+    let idx=s.index.ptr
+    if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_head.ptr idx[0].projection_head.length base)}
+    let ps=s.projections.ptr
+    let n:ProjectionWord=s.projections.length
+    loop i in [0..n) {
+        if ps[i].base =? base {return i}
+    }
+    -1
+}
 fact_projection_first=(s:FactState base:ProjectionWord):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
     let idx=s.index.ptr
@@ -28,6 +50,17 @@ fact_projection_first=(s:FactState base:ProjectionWord):>int64=>$unsafe {
     let n:ProjectionWord=s.projections.length
     loop i in [0..n) {
         if ps[i].base =? base {return i}
+    }
+    -1
+}
+fact_projection_after_ref=(@s:FactState i:ProjectionWord):>int64=>$unsafe {
+    let idx=s.index.ptr
+    if idx[0].projection_next.length not=? 0 {return idx[0].projection_next.ptr[i]}
+    let ps=s.projections.ptr
+    let base=ps[i].base
+    let n:ProjectionWord=s.projections.length
+    loop j in [i + 1..n) {
+        if ps[j].base =? base {return j}
     }
     -1
 }

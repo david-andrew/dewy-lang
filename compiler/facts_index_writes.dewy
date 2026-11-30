@@ -5,7 +5,7 @@ from p"facts.jo" import (FACT_CAP FACT_PROJECTION_SCAN FACT_RECORD FACT_ROW_SCAN
 from p"facts_slice_builder.dewy" import (fact_comparison fact_root_key)
 from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_collect.dewy" import (fact_compact)
-from p"facts_projection_queries.dewy" import (fact_projection_find fact_projections_indexed)
+from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref fact_projections_indexed)
 from p"facts_row_queries.dewy" import (fact_rows_indexed)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_index_get fact_index_get_raw fact_index_hash fact_slot fact_slot_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
@@ -273,10 +273,10 @@ fact_add_projection=(@s:FactState p:FactProjection):>void=>$unsafe {
     fact_mark_named(IndexWord(p.value))
     fact_mark_named(IndexWord(p.base))
     if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
-    let existing=fact_projection_find(s p.base p.selector p.element)
+    let existing=fact_projection_find_ref(@s p.base p.selector p.element)
     if existing >=? 0 and s.projections.ptr[existing].value =? p.value {return}
     s.proj_base_mask=IndexWord(s.proj_base_mask) | (IndexWord(1) << (IndexWord(p.base) & 63))
-    if not fact_projections_indexed(s) {
+    if s.index.ptr[0].projection_next.length =? 0 {
         if s.projections.length + 1 <? FACT_PROJECTION_SCAN {
             s.projections.push(p)
             return
@@ -341,7 +341,7 @@ fact_difference_touch=(@s:FactState v:IndexWord):>int64=>$unsafe {
 fact_add_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     s.diff_a_mask=IndexWord(s.diff_a_mask) | (IndexWord(1) << (IndexWord(row.a) & 63))
     s.diff_b_mask=IndexWord(s.diff_b_mask) | (IndexWord(1) << (IndexWord(row.b) & 63))
-    if not fact_rows_indexed(s) {
+    if s.index.ptr[0].difference_next.length =? 0 {
         if s.differences.length + 1 <? FACT_ROW_SCAN {
             s.differences.push(row)
             return
@@ -506,6 +506,7 @@ fact_bind=(@s:FactState p:PlaceIdentity v:IndexWord):>void=>$unsafe {
     if p.declaration =? 0 {return}
     let i:IndexWord=fact_binding_ref(@s p)
     if i >=? 0 {
+        if s.bindings.ptr[i].value =? v {return}
         if ft_active >? 0 {ft_record_bind(i s.bindings.ptr[i])}
         s.bindings[i].value=v
     } else if s.bindings.length <? FACT_CAP {
@@ -528,12 +529,11 @@ fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWo
     if p.declaration =? 0 {return}
     let i:IndexWord=fact_binding_ref(@s p)
     if i >=? 0 {
-        if ft_active >? 0 {ft_record_bind(i s.bindings.ptr[i])}
-        s.bindings[i].value=v
-        if at not=? 0 {
-            s.bindings[i].event=at
-            s.bindings[i].prior=prior
-        }
+        let cur=s.bindings.ptr + i
+        if cur[0].value =? v and (at =? 0 or (cur[0].event =? at and cur[0].prior =? prior)) {return}
+        if ft_active >? 0 {ft_record_bind(i cur[0])}
+        if at not=? 0 {s.bindings[i]=FactBinding(cur[0].place v at prior)}
+        else {s.bindings[i].value=v}
     } else if s.bindings.length <? FACT_CAP {
         let idx:IndexWord=s.bindings.length
         if s.index.ptr[0].roots.length not=? 0 {

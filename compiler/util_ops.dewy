@@ -72,6 +72,34 @@ util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
             }
         }
         return util_intern_new(s start n h)
+    } else if nw <=? 16 {
+        let w0=(p as ptr<uint64>)[0]
+        let w1=((p + (nw - 8)) as ptr<uint64>)[0]
+        let hu:UtilUWord=((UtilUWord(n) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
+        hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
+        h=(hu xor (hu >> 32)) transmute int64
+        let sz=UtilWord(name_tab.length)
+        if sz >? 0 {
+            let mask=sz - 1
+            let sp=name_tab.ptr
+            let hp=name_hash.ptr
+            let tp=names.ptr as ptr<ptr<uint8>>
+            let i=UtilWord(h) & mask
+            loop true {
+                let e=UtilWord(sp[i])
+                if e =? 0 {break}
+                let id=e - 1
+                if hp[id] =? h {
+                    let hdr=tp[id]
+                    if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
+                        let sp2=hdr + 24
+                        if ((w0 xor (sp2 as ptr<uint64>)[0]) | (w1 xor ((sp2 + (nw - 8)) as ptr<uint64>)[0])) =? 0 {return int64(id)}
+                    }
+                }
+                i=(i + 1) & mask
+            }
+        }
+        return util_intern_new(s start n h)
     }
     h=hash_bytes(p n)
     let sz=UtilWord(name_tab.length)

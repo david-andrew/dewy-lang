@@ -5,12 +5,12 @@ from p"ast.jo" import (nodes)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_MAP_GROWN FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_empty_index fact_grown_roots fact_implications fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
-from p"facts_compare.dewy" import (fact_apart_on fact_distance)
+from p"facts_compare.dewy" import (fact_apart_on fact_distance fact_distance_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_rebind)
 from p"facts_index_writes.dewy" import (fact_add_difference fact_add_projection fact_add_value fact_index_put fact_index_sized)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_index_get fact_slot fact_slot_ref fact_slot_slow_raw)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_bound_ref fact_index_get fact_slot fact_slot_ref fact_slot_slow_raw)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_after_ref fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_first_ref)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_conditions.dewy" import (fact_implication)
@@ -102,8 +102,8 @@ fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
 }
 # Every value's interval hulled at once: the reason is the join point's.
-fact_hull_all_slow=(@s:FactState a:FactState b:FactState start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
-    if start <? -999999 {fact_hull_all_slow(@s a b 0 count at); return}
+fact_hull_all_slow=(@s:FactState @a:FactState @b:FactState start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
+    if start <? -999999 {fact_hull_all_slow(@s @a @b 0 count at); return}
     let ap=a.bounds.ptr
     let bp=b.bounds.ptr
     let reason=fact_hull_reason(at)
@@ -118,7 +118,7 @@ fact_hull_all_slow=(@s:FactState a:FactState b:FactState start:JoinWord count:Jo
         sp[i]=FactBound(min(xp[0].lo yp[0].lo) max(xp[0].hi yp[0].hi) (xp[0].nz or xp[0].lo >? 0 or xp[0].hi <? 0) and (yp[0].nz or yp[0].lo >? 0 or yp[0].hi <? 0) reason at xp[0].wide or yp[0].wide)
     }
 }
-fact_hull_all=(@s:FactState a:FactState b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
+fact_hull_all=(@s:FactState @a:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
     let ap=a.bounds.ptr
     let bp=b.bounds.ptr
     if ap =? bp {return}
@@ -126,7 +126,7 @@ fact_hull_all=(@s:FactState a:FactState b:FactState count:JoinWord at:JoinWord):
         let xp=ap + i
         let yp=bp + i
         if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        fact_hull_all_slow(@s a b i count at)
+        fact_hull_all_slow(@s @a @b i count at)
         return
     }
 }
@@ -158,9 +158,9 @@ fact_join_length=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y:J
     }
     fact_add_projection(@s FactProjection(v (-1) false fact_new(@s bound FactTerm(type=T_INT))))
 }
-fact_join_term=(sa:FactState a:JoinWord sb:FactState b:JoinWord):>FactTerm=>{
-    let t=fact_terms[a].type
-    if t =? fact_terms[b].type {return FactTerm(type=t)}
+fact_join_term=(@sa:FactState a:JoinWord @sb:FactState b:JoinWord):>FactTerm=>$unsafe {
+    let t=fact_terms.ptr[a].type
+    if t =? fact_terms.ptr[b].type {return FactTerm(type=t)}
     # (finite through a guard row too, as fact_hull_type: an untyped hull's MIN/MAX would be open)
     FactTerm(type=(if fact_host_finite(sa a) and fact_host_finite(sb b) {T_INT} else {0}))
 }
@@ -175,17 +175,27 @@ fact_hull_type=(t:JoinWord sa:FactState a:JoinWord sb:FactState b:JoinWord):>Joi
 # A dictionary one path grew by adding keys (`if c d[k] = x`) from the
 # comprehension dictionary the other kept, or both grew from one: the merge
 # holds every key that dictionary held. O(1) indexed lookups per renamed binding.
-fact_join_grown=(@s:FactState a:FactState va:JoinWord b:FactState vb:JoinWord merged:JoinWord):>void=>{
-    let ra=fact_grown_root(a va)
-    if ra =? 0 or ra not=? fact_grown_root(b vb) or fact_slot(s ra) <? 0 or s.projections.length >=? FACT_CAP {return}
+fj_grown_root_ref=(@s:FactState map:JoinWord):>JoinWord=>$unsafe {
+    if fact_grown_roots.length >? 0 and fact_grown_roots.has(map) {return map}
+    let g=fact_projection_find_ref(@s map FACT_MAP_GROWN false)
+    if g <? 0 {return 0}
+    s.projections.ptr[g].value
+}
+fj_join_grown_ref=(@s:FactState @a:FactState va:JoinWord @b:FactState vb:JoinWord merged:JoinWord):>void=>$unsafe {
+    if fact_grown_roots.length =? 0 and (a.projections.length =? 0 or b.projections.length =? 0) {return}
+    let ra=fj_grown_root_ref(@a va)
+    if ra =? 0 or ra not=? fj_grown_root_ref(@b vb) or fact_slot_ref(@s ra) <? 0 or s.projections.length >=? FACT_CAP {return}
     fact_add_projection(@s FactProjection(merged FACT_MAP_GROWN false ra))
 }
+fact_join_grown=(@s:FactState a:FactState va:JoinWord b:FactState vb:JoinWord merged:JoinWord):>void=>{
+    fj_join_grown_ref(@s @a va @b vb merged)
+}
 # The comprehension dictionary map is or grew from, or 0. O(1).
-fact_grown_root=(s:FactState map:JoinWord):>JoinWord=>{
-    if fact_grown_roots.has(map) {return map}
+fact_grown_root=(s:FactState map:JoinWord):>JoinWord=>$unsafe {
+    if fact_grown_roots.length >? 0 and fact_grown_roots.has(map) {return map}
     let g=fact_projection_find(s map FACT_MAP_GROWN false)
     if g <? 0 {return 0}
-    s.projections[g].value
+    s.projections.ptr[g].value
 }
 # After a key-adding store: after holds every key of before's root, or of
 # before itself when its key positions are known (a comprehension's after
@@ -229,10 +239,12 @@ fact_join_into=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
 fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
     if a.ids.length <? 0 {fj_noinline_hook()}
     let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
+    let flags:JoinWord=if same_cond {2} else {0}
     if same_cond {
         let alen:JoinWord=a.ids.length
         let blen:JoinWord=b.ids.length
         let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
+        flags |= 8 | (if same_bind {4} else {0})
         if same_bind {
             let same_ids=alen =? blen and (a.ids.ptr =? b.ids.ptr or a.ids =? b.ids)
             let a_prefix_ids=same_ids
@@ -327,7 +339,7 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                         if common =? adlen {
                             loop i in [common..bdlen) {
                                 let row=bdp[i]
-                                if fact_slot_ref(@a row.a) >=? 0 and fact_slot_ref(@a row.b) >=? 0 and fact_distance(a row.a row.b row.limit) {
+                                if fact_slot_ref(@a row.a) >=? 0 and fact_slot_ref(@a row.b) >=? 0 and fact_distance_ref(@a row.a row.b row.limit) {
                                     fact_difference(@a row.a row.b row.limit row.at)
                                 }
                             }
@@ -342,7 +354,7 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                                 a.index[0].difference_record=[]
                                 a.index[0].difference_next=[]
                             }
-                            fact_join_shared_rows(@a a_snap b)
+                            fact_join_shared_rows(@a @a_snap @b)
                         }
                     }
                     a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
@@ -364,13 +376,13 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
             }
         }
     }
-    a=fact_join(a b at)
+    a=fact_join_full(@a @b at flags true)
     b=FactState(live=false)
 }
 fj_noinline_noop=():>void=>{}
 let fj_noinline_hook:<():>void>=@fj_noinline_noop
 
-fj_intersect_cond=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
+fj_intersect_cond=(@s:FactState @a:FactState @b:FactState):>void=>$unsafe {
     if a.conditional.length <? 0 {fj_noinline_hook()}
     let evidence_index=dict<ResultEvidence bool>()
     loop evidence in b.conditional {evidence_index[evidence]=true}
@@ -379,7 +391,7 @@ fj_intersect_cond=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
     }
 }
 
-fj_copy_proj_index=(@s:FactState src:FactState):>void=>$unsafe {
+fj_copy_proj_index=(@s:FactState @src:FactState):>void=>$unsafe {
     s.projections=src.projections
     s.proj_base_mask=src.proj_base_mask
     if src.index.ptr[0].projection_next.length not=? 0 {
@@ -394,7 +406,7 @@ fj_copy_proj_index=(@s:FactState src:FactState):>void=>$unsafe {
     if src.projections.length <? 0 {fj_noinline_hook()}
 }
 
-fj_copy_diff_index=(@s:FactState src:FactState):>void=>$unsafe {
+fj_copy_diff_index=(@s:FactState @src:FactState):>void=>$unsafe {
     s.differences=src.differences
     s.diff_a_mask=src.diff_a_mask
     s.diff_b_mask=src.diff_b_mask
@@ -409,7 +421,7 @@ fj_copy_diff_index=(@s:FactState src:FactState):>void=>$unsafe {
     if src.differences.length <? 0 {fj_noinline_hook()}
 }
 
-fj_join_non_prefix_ids=(@s:FactState a:FactState b:FactState at:JoinWord):>void=>$unsafe {
+fj_join_non_prefix_ids=(@s:FactState @a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
     if at <? 0 {fj_noinline_hook()}
     let aids=a.ids.ptr
     let alen:JoinWord=a.ids.length
@@ -418,12 +430,12 @@ fj_join_non_prefix_ids=(@s:FactState a:FactState b:FactState at:JoinWord):>void=
     let abp=a.bounds.ptr
     let bbp=b.bounds.ptr
     loop i in [JoinWord(0)..alen) {
-        let j=fact_slot(b aids[i])
+        let j=fact_slot_ref(@b aids[i])
         if j >=? 0 {fact_add_value(@s aids[i] fact_hull(abp[i] bbp[j] at))}
     }
 }
 
-fj_join_proj_fallback=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
+fj_join_proj_fallback=(@s:FactState @a:FactState @b:FactState):>void=>$unsafe {
     if a.projections.length <? 0 {fj_noinline_hook()}
     let ap=a.projections.ptr
     let bp=b.projections.ptr
@@ -432,18 +444,18 @@ fj_join_proj_fallback=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
         let p=ap[i]
         if (b_pmask0 & (JoinWord(1) << (JoinWord(p.base) & 63))) =? 0 {continue}
         if fact_slot_ref(@s p.base) <? 0 or fact_slot_ref(@s p.value) <? 0 {continue}
-        let qi=fact_projection_first(b p.base)
+        let qi=fact_projection_first_ref(@b p.base)
         loop qi >=? 0 {
             if bp[qi] =? p {break}
-            qi=fact_projection_after(b qi)
+            qi=fact_projection_after_ref(@b qi)
         }
         if qi >=? 0 {fact_add_projection(@s p)}
     }
 }
 
-fj_join_elem_proj=(@s:FactState a:FactState b:FactState rv:JoinWord @selector:JoinWord @qi:JoinWord @element_keys_ready:bool):>bool=>$unsafe {
+fj_join_elem_proj=(@s:FactState @a:FactState @b:FactState rv:JoinWord @selector:JoinWord @qi:JoinWord @element_keys_ready:bool):>bool=>$unsafe {
     if rv <? 0 {fj_noinline_hook()}
-    let key=fact_bound(a selector)
+    let key=fact_bound_ref(@a selector)
     if key.lo =? key.hi and not key.wide {
         if not element_keys_ready {
             fj_elem_keys.clear()
@@ -451,7 +463,7 @@ fj_join_elem_proj=(@s:FactState a:FactState b:FactState rv:JoinWord @selector:Jo
             loop j in [JoinWord(0)..b.projections.length) {
                 let candidate=bp_p[j]
                 if not candidate.element {continue}
-                let cb=fact_bound(b candidate.selector)
+                let cb=fact_bound_ref(@b candidate.selector)
                 if cb.lo =? cb.hi and not cb.wide {fj_elem_keys[[candidate.base cb.lo]]=j}
             }
             element_keys_ready=true
@@ -463,14 +475,14 @@ fj_join_elem_proj=(@s:FactState a:FactState b:FactState rv:JoinWord @selector:Jo
     fact_slot_ref(@s selector) >=? 0
 }
 
-fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> same_idx_p:ptr<int32> proj_no_elem:bool @chg_bits:JoinWord @skipped_same:JoinWord @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
+fj_join_non_aligned=(@s:FactState @a:FactState @b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> same_idx_p:ptr<int32> proj_no_elem:bool @chg_bits:JoinWord @skipped_same:JoinWord @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
     if at <? 0 {fj_noinline_hook()}
     let abp=a.bindings.ptr
     let bbp=b.bindings.ptr
     let alen:JoinWord=a.bindings.length
     loop ai in [aligned..alen) {
         let binding=abp[ai]
-        let j=fact_binding(b binding.place)
+        let j=fact_binding_ref(@b binding.place)
         if j <? 0 {continue}
         let other=bbp[j].value
         let bval=binding.value
@@ -498,8 +510,8 @@ fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:Jo
         if cp >=? 0 {prior=chg_idx.ptr[cp]}
         if prior >=? 0 {v=merged.ptr[prior]}
         else if v not=? other {
-            v=fact_new(@s fact_hull(fact_bound(a v) fact_bound(b other) at) fact_join_term(a v b other))
-            fact_join_grown(@s a bval b other v)
+            v=fact_new(@s fact_hull(fact_bound_ref(@a v) fact_bound_ref(@b other) at) fact_join_term(@a v @b other))
+            fj_join_grown_ref(@s @a bval @b other v)
         }
         fact_bind(@s binding.place v)
         if v =? bval and bbp[j].event =? binding.event {fact_rebind(@s binding.place v binding.event binding.prior)}
@@ -515,7 +527,7 @@ fj_join_non_aligned=(@s:FactState a:FactState b:FactState aligned:JoinWord at:Jo
     }
 }
 
-fj_join_shadowed=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> lm_gen_p:ptr<int32> lm_val_p:ptr<int32> rm_gen_p:ptr<int32> rm_val_p:ptr<int32> lr_gen_p:ptr<int32> lr_val_p:ptr<int32> rl_gen_p:ptr<int32> rl_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
+fj_join_shadowed=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> lm_gen_p:ptr<int32> lm_val_p:ptr<int32> rm_gen_p:ptr<int32> rm_val_p:ptr<int32> lr_gen_p:ptr<int32> lr_val_p:ptr<int32> rl_gen_p:ptr<int32> rl_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
     if rcap <? 0 {fj_noinline_hook()}
     let aids_p=a.ids.ptr; let an_ids:JoinWord=a.ids.length
     let aslots_p=a.index.ptr[0].slots.ptr; let aslots_n:JoinWord=a.index.ptr[0].slots.length
@@ -528,8 +540,8 @@ fj_join_shadowed=(@s:FactState a:FactState b:FactState left:array<int64> right:a
     let ml:JoinWord=merged.length
     loop i in [JoinWord(0)..ml) {
         if lp2[i] =? rp2[i] {continue}
-        if fj_ren_lookup(rp2[i] rm_gen_p rm_val_p rg rcap @s) not=? mp2[i] {fj_join_pair_rows_fast(@s b a rp2[i] lp2[i] mp2[i] rl_gen_p rl_val_p rm_gen_p rm_val_p rg rcap aids_p an_ids aslots_p aslots_n gterms ngterms)}
-        if fj_ren_lookup(lp2[i] lm_gen_p lm_val_p rg rcap @s) not=? mp2[i] {fj_join_pair_rows_fast(@s a b lp2[i] rp2[i] mp2[i] lr_gen_p lr_val_p lm_gen_p lm_val_p rg rcap bids_p bn_ids bslots_p bslots_n gterms ngterms)}
+        if fj_ren_lookup(rp2[i] rm_gen_p rm_val_p rg rcap @s) not=? mp2[i] {fj_join_pair_rows_fast(@s @b @a rp2[i] lp2[i] mp2[i] rl_gen_p rl_val_p rm_gen_p rm_val_p rg rcap aids_p an_ids aslots_p aslots_n gterms ngterms)}
+        if fj_ren_lookup(lp2[i] lm_gen_p lm_val_p rg rcap @s) not=? mp2[i] {fj_join_pair_rows_fast(@s @a @b lp2[i] rp2[i] mp2[i] lr_gen_p lr_val_p lm_gen_p lm_val_p rg rcap bids_p bn_ids bslots_p bslots_n gterms ngterms)}
     }
 }
 
@@ -551,27 +563,30 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
                 let s=a
                 s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
                 s.full=false
-                fact_hull_all(@s a b s.bounds.length at)
+                fact_hull_all(@s @a @b s.bounds.length at)
                 return s
             }
         }
     }
-    fact_join_full(a b at flags)
+    fact_join_full(@a @b at flags false)
 }
 
-fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>$unsafe {
-    if at <? -999999 {return fact_join_full(a b 0 flags)}
+fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):>FactState=>$unsafe {
+    if at <? -999999 {return fact_join_full(@a @b 0 flags take)}
     let same_ids=(flags & 1) not=? 0
     let same_cond=(flags & 2) not=? 0
     let same_bind=(flags & 4) not=? 0
     let bind_checked=(flags & 8) not=? 0
     let same_proj=(flags & 16) not=? 0
     let proj_checked=(flags & 32) not=? 0
-    let s=FactState(index=fact_empty_index)
+    let aidx=a.index.ptr
+    let bidx=b.index.ptr
+    let need_idx=aidx[0].slots.length not=? 0 or aidx[0].roots.length not=? 0 or aidx[0].projection_next.length not=? 0 or bidx[0].projection_next.length not=? 0 or aidx[0].difference_next.length not=? 0 or bidx[0].difference_next.length not=? 0
+    let s=if need_idx {FactState(index=[FactIndexes()])} else {FactState(index=fact_empty_index)}
     s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
     # (both paths usually inherit one list: keep it without hashing)
     if same_cond {s.conditional=a.conditional}
-    else if a.conditional.length >? 0 and b.conditional.length >? 0 {fj_intersect_cond(@s a b)}
+    else if a.conditional.length >? 0 and b.conditional.length >? 0 {fj_intersect_cond(@s @a @b)}
     # Keep immutable evaluations shared by both paths, including snapshots.
     let shared=true
     let ids_match_a=same_ids
@@ -582,7 +597,7 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         s.ids=a.ids
         if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
         s.bounds=a.bounds
-        fact_hull_all(@s a b s.bounds.length at)
+        fact_hull_all(@s @a @b s.bounds.length at)
     }
     else {
         # Both paths usually extend one entry frame with their own values: the
@@ -600,7 +615,7 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             let disjoint=sorted and (k =? blen or aids[alen - 1] <? bids[k] or aids[k] >? bids[blen - 1])
             if not disjoint {
                 loop i in [k..alen) {
-                    if fact_slot(b aids[i]) >=? 0 {prefix=false; break}
+                    if fact_slot_ref(@b aids[i]) >=? 0 {prefix=false; break}
                 }
             }
         }
@@ -620,11 +635,11 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
                 if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
             }
             if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
-            fact_hull_all(@s a b k at)
+            fact_hull_all(@s @a @b k at)
         }
         else {
             shared=false
-            fj_join_non_prefix_ids(@s a b at)
+            fj_join_non_prefix_ids(@s @a @b at)
         }
     }
     # When one path's projections are the other's first ones (the other path
@@ -683,9 +698,9 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             }
         }
     }
-    if from_ =? 1 {fj_copy_proj_index(@s b)}
-    else if from_ =? 0 {fj_copy_proj_index(@s a)}
-    else if b.projections.length >? 0 {fj_join_proj_fallback(@s a b)}
+    if from_ =? 1 {fj_copy_proj_index(@s @b)}
+    else if from_ =? 0 {fj_copy_proj_index(@s @a)}
+    else if b.projections.length >? 0 {fj_join_proj_fallback(@s @a @b)}
     let proj_prefix_ok=same_proj
     let proj_no_elem=same_proj
     if not proj_prefix_ok and from_ >=? 0 {
@@ -718,8 +733,9 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
     }
     if (proj_prefix_ok and (from_ <=? 0 or proj_no_elem)) and (same_bind or (not bind_checked and a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings))) {
         s.bindings=a.bindings
+        if take {a.bindings=[]}
         if a.index.ptr[0].roots.length not=? 0 {s.index[0].roots=a.index.ptr[0].roots}
-        fact_join_shared_rows(@s a b)
+        fact_join_shared_rows(@s @a @b)
         return s
     }
     let renamed=false
@@ -737,16 +753,32 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
     let same_gen_p=fj_same_gen.ptr
     let same_idx_p=fj_same_idx.ptr
     let aligned:JoinWord=0
+    let has_opt_diff=false
     let abp=a.bindings.ptr
     let bbp=b.bindings.ptr
     let common=min(a.bindings.length b.bindings.length)
+    let ftp0=fact_terms.ptr
     loop aligned <? common {
         let ap=abp + aligned
         let bp=bbp + aligned
         if ap[0].place.declaration not=? bp[0].place.declaration or ap[0].place.root not=? bp[0].place.root or ap[0].place.owner not=? bp[0].place.owner or ap[0].place.parent not=? bp[0].place.parent or ap[0].place.projection not=? bp[0].place.projection or ap[0].place.selector not=? bp[0].place.selector {break}
+        if not has_opt_diff and ap[0].value not=? bp[0].value {
+            let ta=JoinWord(ftp0[ap[0].value].type)
+            if ta not=? 0 and ta =? JoinWord(ftp0[bp[0].value].type) and fact_summary_payload(fact_type(ta)) not=? 0 {has_opt_diff=true}
+        }
         aligned += 1
     }
-    if aligned <? a.bindings.length {s.bindings=a.bindings[0..aligned)} else {s.bindings=a.bindings}
+    let moved_a_bind=false
+    if aligned <? a.bindings.length {
+        s.bindings=a.bindings[0..aligned)
+    } else {
+        s.bindings=a.bindings
+        if take and not has_opt_diff {
+            a.bindings=[]
+            moved_a_bind=true
+            abp=s.bindings.ptr
+        }
+    }
     if a.index.ptr[0].roots.length not=? 0 {s.index[0].roots=a.index.ptr[0].roots}
     loop i in [0..aligned) {
         let ap=abp + i
@@ -755,7 +787,9 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         let other=bp[0].value
         if bval =? other {
             if ap[0].event not=? 0 and bp[0].event not=? ap[0].event {
-                s.bindings[i]=FactBinding(ap[0].place bval)
+                let place=ap[0].place
+                s.bindings[i]=FactBinding(place bval)
+                if moved_a_bind {abp=s.bindings.ptr}
             }
             if bval >=? 0 and bval <? term_cap {
                 if same_gen_p[bval] not=? sg {
@@ -786,11 +820,13 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         let prior=fact_pair_find(chg_l chg_r pairs bval other)
         if prior >=? 0 {v=merged.ptr[chg_idx.ptr[prior]]}
         else {
-            v=fact_new(@s fact_hull(fact_bound(a v) fact_bound(b other) at) fact_join_term(a v b other))
-            fact_join_grown(@s a bval b other v)
+            v=fact_new(@s fact_hull(fact_bound_ref(@a v) fact_bound_ref(@b other) at) fact_join_term(@a v @b other))
+            fj_join_grown_ref(@s @a bval @b other v)
         }
         if v not=? bval or (ap[0].event not=? 0 and bp[0].event not=? ap[0].event) {
-            s.bindings[i]=FactBinding(ap[0].place v)
+            let place=ap[0].place
+            s.bindings[i]=FactBinding(place v)
+            if moved_a_bind {abp=s.bindings.ptr}
         }
         if prior <? 0 {
             let pair=fact_pair_key(bval other)
@@ -802,9 +838,10 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             merged.push(v)
         }
     }
-    if aligned <? a.bindings.length {
-        fj_join_non_aligned(@s a b aligned at term_cap sg same_gen_p same_idx_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
+    if not moved_a_bind and aligned <? a.bindings.length {
+        fj_join_non_aligned(@s @a @b aligned at term_cap sg same_gen_p same_idx_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
     }
+    if moved_a_bind {b.bindings=[]}
     let binding_pairs=merged.length
     # (the binding pairs by their value on a's path, built on a first need: fj_renamed_selector)
     let renamed_ready=false
@@ -822,21 +859,21 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
                 cursor += 1
                 continue
             }
-            let pi=fact_projection_first(a lv)
+            let pi=fact_projection_first_ref(@a lv)
             loop pi >=? 0 {
                 let p=ap_p[pi]
-                pi=fact_projection_after(a pi)
+                pi=fact_projection_after_ref(@a pi)
                 let selector:JoinWord=p.selector
-                let qi:JoinWord=fact_projection_find(b rv selector p.element)
+                let qi:JoinWord=fact_projection_find_ref(@b rv selector p.element)
                 # (an element at an index each path names by its own value of one
                 # variable, `slot` reassigned on one path: the merged array's element at
                 # the merged index)
-                if p.element and not fj_join_elem_proj(@s a b rv @selector @qi @element_keys_ready) {qi=-1}
+                if p.element and not fj_join_elem_proj(@s @a @b rv @selector @qi @element_keys_ready) {qi=-1}
                 if qi <? 0 and p.element and renamed and fact_apart_on {
                     selector=p.selector
                     let k=fj_renamed_selector(left right binding_pairs selector @renamed_ready)
                     if k >=? 0 {
-                        qi=fact_projection_find(b rv right.ptr[k] true)
+                        qi=fact_projection_find_ref(@b rv right.ptr[k] true)
                         if qi >=? 0 {selector=merged.ptr[k]}
                     }
                 }
@@ -867,7 +904,7 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
                 let cp=fact_pair_find(chg_l chg_r pairs pv qv)
                 if cp >=? 0 {prior=chg_idx.ptr[cp]}
                 if prior >=? 0 {v=merged.ptr[prior]}
-                else if v not=? qv {v=fact_new(@s fact_hull(fact_bound(a v) fact_bound(b qv) at) fact_join_term(a v b qv))}
+                else if v not=? qv {v=fact_new(@s fact_hull(fact_bound_ref(@a v) fact_bound_ref(@b qv) at) fact_join_term(@a v @b qv))}
                 if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(merged.ptr[cursor] selector p.element v))}
                 if prior <? 0 {
                     let pair=fact_pair_key(pv qv)
@@ -883,8 +920,18 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         }
     }
     if renamed {
-        loop i in [0..binding_pairs) {
-            if left.ptr[i] not=? right.ptr[i] {fact_join_payload(@s a left.ptr[i] b right.ptr[i] merged.ptr[i] left right merged FactBound() false)}
+        if s.live and s.conditional.length + 4 <=? 32 {
+            let ftp=fact_terms.ptr
+            loop i in [0..binding_pairs) {
+                if left.ptr[i] not=? right.ptr[i] {
+                    let mv=merged.ptr[i]
+                    let mt=JoinWord(ftp[mv].type)
+                    if mt not=? 0 and fact_summary_payload(fact_type(mt)) not=? 0 {
+                        fact_join_payload(@s a left.ptr[i] b right.ptr[i] mv left right merged FactBound() false)
+                        ftp=fact_terms.ptr
+                    }
+                }
+            }
         }
         if mem_wanted() {fj_join_members(@s a b left right merged at)}
     }
@@ -963,8 +1010,8 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
             common_rows += 1
         }
     }
-    if common_rows =? a.differences.length {fj_copy_diff_index(@s a)}
-    else if common_rows =? b.differences.length {fj_copy_diff_index(@s b)}
+    if common_rows =? a.differences.length {fj_copy_diff_index(@s @a)}
+    else if common_rows =? b.differences.length {fj_copy_diff_index(@s @b)}
     else {
         loop i in [0..common_rows) {fact_add_difference(@s adp[i])}
     }
@@ -972,21 +1019,21 @@ fact_join_full=(a:FactState b:FactState at:JoinWord flags:JoinWord):>FactState=>
         loop ri in [common_rows..a.differences.length) {
             let row=adp[ri]
             let ok_s=ids_match_a or (if a_sorted_hi >=? 0 {row.a <=? a_sorted_hi and row.b <=? a_sorted_hi} else {fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0})
-            if ok_s and fact_distance(b row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
+            if ok_s and fact_distance_ref(@b row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
         }
         loop ri in [common_rows..b.differences.length) {
             let row=bdp[ri]
             let ok_s=ids_match_b or (if b_sorted_hi >=? 0 {row.a <=? b_sorted_hi and row.b <=? b_sorted_hi} else {fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0})
-            if ok_s and fact_distance(a row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
+            if ok_s and fact_distance_ref(@a row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
         }
         fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
         fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
         return s
     }
-    fj_join_diff_side(@s a b common_rows l_chg_mask lm_gen_p lm_val_p lr_gen_p lr_val_p rg rcap)
-    fj_join_diff_side(@s b a common_rows r_chg_mask rm_gen_p rm_val_p rl_gen_p rl_val_p rg rcap)
-    if nodes.ptr[at].kind =? 'if_' {fj_join_offsets(@s a b left right merged binding_pairs)}
-    fj_join_shadowed(@s a b left right merged lm_gen_p lm_val_p rm_gen_p rm_val_p lr_gen_p lr_val_p rl_gen_p rl_val_p rg rcap)
+    fj_join_diff_side(@s @a @b common_rows l_chg_mask lm_gen_p lm_val_p lr_gen_p lr_val_p rg rcap)
+    fj_join_diff_side(@s @b @a common_rows r_chg_mask rm_gen_p rm_val_p rl_gen_p rl_val_p rg rcap)
+    if nodes.ptr[at].kind =? 'if_' {fj_join_offsets(@s @a @b left right merged binding_pairs)}
+    fj_join_shadowed(@s @a @b left right merged lm_gen_p lm_val_p rm_gen_p rm_val_p lr_gen_p lr_val_p rl_gen_p rl_val_p rg rcap)
     fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
     fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
     s
@@ -1087,7 +1134,7 @@ fj_members_by_handle=(s:FactState):>dict<int64 array<[int64 int64]>>=>{
     }
     out
 }
-fj_join_diff_side=(@s:FactState src:FactState peer:FactState common_rows:JoinWord chg_mask:JoinWord m_gen_p:ptr<int32> m_val_p:ptr<int32> r_gen_p:ptr<int32> r_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
+fj_join_diff_side=(@s:FactState @src:FactState @peer:FactState common_rows:JoinWord chg_mask:JoinWord m_gen_p:ptr<int32> m_val_p:ptr<int32> r_gen_p:ptr<int32> r_val_p:ptr<int32> rg:int32 rcap:JoinWord):>void=>$unsafe {
     let dp=src.differences.ptr
     let ndiffs:JoinWord=src.differences.length
     let start_ri:JoinWord=if (chg_mask & (JoinWord(src.diff_a_mask) | JoinWord(src.diff_b_mask))) =? 0 {common_rows} else {0}
@@ -1097,30 +1144,34 @@ fj_join_diff_side=(@s:FactState src:FactState peer:FactState common_rows:JoinWor
     let pids=peer.ids.ptr; let pn_ids:JoinWord=peer.ids.length
     let pslots=peer.index.ptr[0].slots.ptr; let pslots_n:JoinWord=peer.index.ptr[0].slots.length
     let gterms=fact_terms.ptr; let ngterms:JoinWord=fact_terms.length
-    loop ri in [start_ri..ndiffs) {
+    let common_end:JoinWord=if common_rows <? ndiffs {common_rows} else {ndiffs}
+    loop ri in [start_ri..common_end) {
         let row=dp[ri]
         let ra0:JoinWord=row.a
         let rb0:JoinWord=row.b
-        if ri <? common_rows {
-            let am=ra0 >=? 0 and ra0 <? rcap and m_gen_p[ra0] =? rg
-            let bm=rb0 >=? 0 and rb0 <? rcap and m_gen_p[rb0] =? rg
-            if not am and not bm {continue}
-            let aa:JoinWord=if am {JoinWord(m_val_p[ra0])} else if sn_ids >? 0 and ((ra0 >? 0 and ra0 <? ngterms and gterms[ra0].slot >=? 0 and gterms[ra0].slot <? sn_ids and sids[gterms[ra0].slot] =? ra0) or fact_slot_slow_raw(sslots sslots_n ra0 sn_ids sids) >=? 0) {ra0} else {0}
-            if aa =? 0 {continue}
-            let bb:JoinWord=if bm {JoinWord(m_val_p[rb0])} else if sn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? sn_ids and sids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(sslots sslots_n rb0 sn_ids sids) >=? 0) {rb0} else {0}
-            if bb =? 0 or (aa =? ra0 and bb =? rb0) {continue}
-            let ra:JoinWord=if ra0 >=? 0 and ra0 <? rcap and r_gen_p[ra0] =? rg {JoinWord(r_val_p[ra0])} else if pn_ids >? 0 and ((ra0 >? 0 and ra0 <? ngterms and gterms[ra0].slot >=? 0 and gterms[ra0].slot <? pn_ids and pids[gterms[ra0].slot] =? ra0) or fact_slot_slow_raw(pslots pslots_n ra0 pn_ids pids) >=? 0) {ra0} else {0}
-            if ra =? 0 {continue}
-            let rb:JoinWord=if rb0 >=? 0 and rb0 <? rcap and r_gen_p[rb0] =? rg {JoinWord(r_val_p[rb0])} else if pn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? pn_ids and pids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(pslots pslots_n rb0 pn_ids pids) >=? 0) {rb0} else {0}
-            if rb =? 0 {continue}
-            if fact_distance(peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
-            else if aa not=? ra0 and bb =? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
-            continue
-        }
+        if (chg_mask & ((JoinWord(1) << (ra0 & 63)) | (JoinWord(1) << (rb0 & 63)))) =? 0 {continue}
+        let am=ra0 >=? 0 and ra0 <? rcap and m_gen_p[ra0] =? rg
+        let bm=rb0 >=? 0 and rb0 <? rcap and m_gen_p[rb0] =? rg
+        if not am and not bm {continue}
+        let aa:JoinWord=if am {JoinWord(m_val_p[ra0])} else if sn_ids >? 0 and ((ra0 >? 0 and ra0 <? ngterms and gterms[ra0].slot >=? 0 and gterms[ra0].slot <? sn_ids and sids[gterms[ra0].slot] =? ra0) or fact_slot_slow_raw(sslots sslots_n ra0 sn_ids sids) >=? 0) {ra0} else {0}
+        if aa =? 0 {continue}
+        let bb:JoinWord=if bm {JoinWord(m_val_p[rb0])} else if sn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? sn_ids and sids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(sslots sslots_n rb0 sn_ids sids) >=? 0) {rb0} else {0}
+        if bb =? 0 or (aa =? ra0 and bb =? rb0) {continue}
+        let ra:JoinWord=if ra0 >=? 0 and ra0 <? rcap and r_gen_p[ra0] =? rg {JoinWord(r_val_p[ra0])} else if pn_ids >? 0 and ((ra0 >? 0 and ra0 <? ngterms and gterms[ra0].slot >=? 0 and gterms[ra0].slot <? pn_ids and pids[gterms[ra0].slot] =? ra0) or fact_slot_slow_raw(pslots pslots_n ra0 pn_ids pids) >=? 0) {ra0} else {0}
+        if ra =? 0 {continue}
+        let rb:JoinWord=if rb0 >=? 0 and rb0 <? rcap and r_gen_p[rb0] =? rg {JoinWord(r_val_p[rb0])} else if pn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? pn_ids and pids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(pslots pslots_n rb0 pn_ids pids) >=? 0) {rb0} else {0}
+        if rb =? 0 {continue}
+        if fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
+        else if aa not=? ra0 and bb =? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
+    }
+    loop ri in [common_end..ndiffs) {
+        let row=dp[ri]
+        let ra0:JoinWord=row.a
+        let rb0:JoinWord=row.b
         let a_in_s=sn_ids >? 0 and ((ra0 >? 0 and ra0 <? ngterms and gterms[ra0].slot >=? 0 and gterms[ra0].slot <? sn_ids and sids[gterms[ra0].slot] =? ra0) or fact_slot_slow_raw(sslots sslots_n ra0 sn_ids sids) >=? 0)
         let b_in_s=sn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? sn_ids and sids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(sslots sslots_n rb0 sn_ids sids) >=? 0)
         let in_s=a_in_s and b_in_s
-        let kept=in_s and fact_distance(peer ra0 rb0 row.limit)
+        let kept=in_s and fact_distance_ref(@peer ra0 rb0 row.limit)
         if kept {fact_difference(@s ra0 rb0 row.limit row.at)}
         let aa:JoinWord=if ra0 >=? 0 and ra0 <? rcap and m_gen_p[ra0] =? rg {JoinWord(m_val_p[ra0])} else if a_in_s {ra0} else {0}
         if aa =? 0 {continue}
@@ -1131,7 +1182,7 @@ fj_join_diff_side=(@s:FactState src:FactState peer:FactState common_rows:JoinWor
         let rb:JoinWord=if rb0 >=? 0 and rb0 <? rcap and r_gen_p[rb0] =? rg {JoinWord(r_val_p[rb0])} else if pn_ids >? 0 and ((rb0 >? 0 and rb0 <? ngterms and gterms[rb0].slot >=? 0 and gterms[rb0].slot <? pn_ids and pids[gterms[rb0].slot] =? rb0) or fact_slot_slow_raw(pslots pslots_n rb0 pn_ids pids) >=? 0) {rb0} else {0}
         if rb =? 0 {continue}
         let same_dist=not kept and in_s and ra =? ra0 and rb =? rb0
-        if not same_dist and fact_distance(peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
+        if not same_dist and fact_distance_ref(@peer ra rb row.limit) {fact_difference(@s aa bb row.limit row.at)}
         else if aa not=? ra0 and bb =? rb0 and ra =? rb and row.limit <? 0 {fact_difference(@s aa bb 0 row.at)}
     }
 }
@@ -1141,14 +1192,14 @@ fj_join_diff_side=(@s:FactState src:FactState peer:FactState common_rows:JoinWor
 # merged value keeps the tightest bound both prove (`i <=? n`). Only for
 # such pairs, where an `if` joins its branches (a loop's own analysis carries
 # its counters); O(rows of the common value x the steps' spread).
-fj_join_offsets=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> count:JoinWord):>void=>{
+fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> count:JoinWord):>void=>{
     let found:array<int64>=[]
     loop i in [0..count) {
         let lv=left[i]
         let rv=right[i]
         if lv =? rv {continue}
-        let [base ka]=fj_offset(a lv)
-        let [other kb]=fj_offset(b rv)
+        let [base ka]=fj_offset(@a lv)
+        let [other kb]=fj_offset(@b rv)
         if base =? 0 or base not=? other or ka =? kb or fact_slot_ref(@s base) <? 0 {continue}
         let lo=min(ka kb)
         let hi=max(ka kb)
@@ -1171,7 +1222,7 @@ fj_join_offsets=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
                 let d:JoinWord=min(0 (if direction =? 1 {row.limit + hi} else {row.limit - lo}))
                 let best:JoinWord=1
                 loop d >=? first {
-                    let both=if direction =? 1 {fact_distance(a lv c d) and fact_distance(b rv c d)} else {fact_distance(a c lv d) and fact_distance(b c rv d)}
+                    let both=if direction =? 1 {fact_distance_ref(@a lv c d) and fact_distance_ref(@b rv c d)} else {fact_distance_ref(@a c lv d) and fact_distance_ref(@b c rv d)}
                     if not both {break}
                     best=d
                     d -= 1
@@ -1192,15 +1243,15 @@ fj_join_offsets=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
 }
 # v as a common value plus a constant: `x + 2` is [x 2], `x - 1` [x -1],
 # anything else [v 0].
-fj_offset=(s:FactState v:JoinWord):>[JoinWord JoinWord]=>{
+fj_offset=(@s:FactState v:JoinWord):>[JoinWord JoinWord]=>{
     if v <=? 0 or v >=? fact_terms.length {return [v 0]}
     let t=fact_terms[v]
     if t.op not=? 'plus' and t.op not=? 'minus' or t.a =? 0 or t.b =? 0 {return [v 0]}
-    let c=fact_bound(s t.b)
+    let c=fact_bound_ref(@s t.b)
     if c.lo not=? c.hi or c.wide or c.lo =? FACT_MIN or c.lo =? FACT_MAX or c.lo >? 64 or c.lo <? -64 {return [v 0]}
     [t.a (if t.op =? 'plus' {c.lo} else {-c.lo})]
 }
-fj_join_pair_rows_fast=(@s:FactState from_:FactState peer:FactState v:JoinWord w:JoinWord m:JoinWord to_theirs_g:ptr<int32> to_theirs_v:ptr<int32> to_merged_g:ptr<int32> to_merged_v:ptr<int32> rg:int32 rcap:JoinWord pids:ptr<int64> pn_ids:JoinWord pslots:ptr<int64> pslots_n:JoinWord gterms:ptr<FactTerm> ngterms:JoinWord):>void=>$unsafe {
+fj_join_pair_rows_fast=(@s:FactState @from_:FactState @peer:FactState v:JoinWord w:JoinWord m:JoinWord to_theirs_g:ptr<int32> to_theirs_v:ptr<int32> to_merged_g:ptr<int32> to_merged_v:ptr<int32> rg:int32 rcap:JoinWord pids:ptr<int64> pn_ids:JoinWord pslots:ptr<int64> pslots_n:JoinWord gterms:ptr<FactTerm> ngterms:JoinWord):>void=>$unsafe {
     loop direction in [0..2) {
         let ri=fact_difference_head(from_ v direction)
         loop ri >=? 0 {
@@ -1212,8 +1263,8 @@ fj_join_pair_rows_fast=(@s:FactState from_:FactState peer:FactState v:JoinWord w
             if o =? 0 {continue}
             let po=fj_ren_lookup_raw(other to_theirs_g to_theirs_v rg rcap pids pn_ids pslots pslots_n gterms ngterms)
             if po =? 0 {continue}
-            if direction =? 0 and fact_distance(peer po w row.limit) {fact_difference(@s o m row.limit row.at)}
-            if direction =? 1 and fact_distance(peer w po row.limit) {fact_difference(@s m o row.limit row.at)}
+            if direction =? 0 and fact_distance_ref(@peer po w row.limit) {fact_difference(@s o m row.limit row.at)}
+            if direction =? 1 and fact_distance_ref(@peer w po row.limit) {fact_difference(@s m o row.limit row.at)}
         }
     }
 }
@@ -1423,7 +1474,7 @@ fact_field_node=(e:JoinWord):>bool=>$unsafe {
 }
 # Branches often change only intervals and guard rows. Their storage identities
 # need no phi pairs or projection matching, only the common relation facts.
-fact_join_shared_rows=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
+fact_join_shared_rows=(@s:FactState @a:FactState @b:FactState):>void=>$unsafe {
     let common:JoinWord=0
     let adp=a.differences.ptr
     let bdp=b.differences.ptr
@@ -1432,7 +1483,7 @@ fact_join_shared_rows=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
     let same_a=s.ids.length =? a.ids.length and s.ids.ptr =? a.ids.ptr
     let same_b=s.ids.length =? b.ids.length and s.ids.ptr =? b.ids.ptr
     if same_a and alen =? blen and adp =? bdp {
-        fj_copy_diff_index(@s a)
+        fj_copy_diff_index(@s @a)
         return
     }
     let mindiff=min(alen blen)
@@ -1441,17 +1492,17 @@ fact_join_shared_rows=(@s:FactState a:FactState b:FactState):>void=>$unsafe {
         if row not=? bdp[common] or (not same_a and (fact_slot_ref(@s row.a) <? 0 or fact_slot_ref(@s row.b) <? 0)) {break}
         common += 1
     }
-    if common =? alen {fj_copy_diff_index(@s a)}
-    else if common =? blen {fj_copy_diff_index(@s b)}
+    if common =? alen {fj_copy_diff_index(@s @a)}
+    else if common =? blen {fj_copy_diff_index(@s @b)}
     else {
         loop i in [0..common) {fact_add_difference(@s adp[i])}
     }
     loop i in [common..alen) {
         let row=adp[i]
-        if (same_a or (fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0)) and fact_distance(b row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
+        if (same_a or (fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0)) and fact_distance_ref(@b row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
     }
     loop i in [common..blen) {
         let row=bdp[i]
-        if (same_b or (fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0)) and fact_distance(a row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
+        if (same_b or (fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0)) and fact_distance_ref(@a row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
     }
 }

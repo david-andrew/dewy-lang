@@ -558,30 +558,36 @@ from p"effect_sources.dewy" import (effect_infer_callable)
 # refinement. Read-value erasure remains correct for by-value inference.
 call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiver:bool):>CVWord=>$unsafe {
     let actual=ntype(a)
-    if not refine_active and pt =? actual and actual not=? 0 and (CVWord(types.ptr[pt].flags) & 1) =? 0 {
-        if receiver {recv_fits=true}
-        return 0
+    if refine_active {actual=refine_storage(a actual)}
+    let pt_flags=CVWord(types.ptr[pt].flags)
+    if pt =? actual and actual not=? 0 and (pt_flags & 1) =? 0 {
+        let pk0=types.ptr[pt].kind
+        if pk0 not=? 'var' and pk0 not=? 'callable' and pk0 not=? 'param' {
+            if receiver {recv_fits=true}
+            return 0
+        }
     }
     let depth:CVWord=0
     let unbound=false
     if refine_active {
-        actual=refine_storage(a actual)
         depth=1
-        let p=prune(pt)
+        let p=if types.ptr[pt].kind =? 'var' and types.ptr[pt].ref not=? 0 {prune(pt)} else {pt}
         unbound=types.ptr[p].kind =? 'param' and binds.ptr[CVWord(types.ptr[p].id)] =? 0
     }
     let r=match_type(pt actual @binds depth)
     if unbound and r >=? 0 {r += 3}
     if r <? 0 {return -1}
     if receiver {recv_fits=true}
-    let shape=subst(pt binds)
+    let shape=if (CVWord(types.ptr[pt].flags) & 1) not=? 0 {subst(pt binds)} else {pt}
     if refine_active {actual=representation_type(actual); shape=representation_type(shape)}
-    if not has_var(prune(shape)) and not has_var(prune(actual)) and not type_eq(shape actual) {return -1}
+    if shape not=? actual and not has_var(prune(shape)) and not has_var(prune(actual)) and not type_eq(shape actual) {return -1}
     r
 }
 # Finish only arguments that still need checking, a conversion or mutable access.
 arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
-    if is_mut and refine_active and not ref_nd_receivers.has(a) {
+    let is_nd_recv=is_mut and refine_active and ref_nd_receivers.length >? 0 and ref_nd_receivers.has(a)
+    let cached_storage:CVWord=0
+    if is_mut and refine_active and not is_nd_recv {
         # (a call of a function value has not checked its arguments yet)
         if nodes.ptr[a].type =? 0 and nodes.ptr[a].kind not=? 'hole' {
             check_expr(a 0);
@@ -589,7 +595,8 @@ arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
         }
         ref_mutable_authority(a)
         let storage=refine_storage(a ntype(a))
-        if not type_eq(storage pt) and (ref_storage_contract(storage) or ref_storage_contract(pt)) and not ref_self_direct_place(a) {
+        cached_storage=storage
+        if storage not=? pt and not type_eq(storage pt) and (ref_storage_contract(storage) or ref_storage_contract(pt)) and not ref_self_direct_place(a) {
             let total=is_total_dict(storage) and type_eq(CVWord(types.ptr[prune(storage)].elem) pt)
             if not total {call_argument_error(1 a pt)}
         }
@@ -599,20 +606,27 @@ arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
         nodes.ptr[a].type=int32(pt)
         return
     }
+    let rechecked=false
     if not has_flag(a NF_CHECKED) or nodes.ptr[a].type =? 0 {
         check_expr(a pt);
         add_flag(a NF_CHECKED)
+        rechecked=true
     }
     if not is_mut and has_flag(a NF_MUT) and not is_fn_type(ntype(a)) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy and written_at(a) {call_argument_error(3 a pt)}
     if is_mut {
         if partition_slice(a) {partition_active=true}
         check_place(a true)
         if path_narrows >? 0 and path_rooted(a) {path_forget(path_key(a))}
-        let actual=if refine_active {refine_storage(a ntype(a))} else {ntype(a)}
-        if refine_active and is_total_dict(actual) {actual=CVWord(types.ptr[prune(actual)].elem)}
-        if refine_active and ref_nd_receivers.has(a) {actual=representation_type(actual)}
-        if ref_self_direct_place(a) {actual=representation_type(actual)}
-        if not type_eq(actual pt) and not unify(actual pt) {call_argument_error(4 a pt)}
+        let actual:CVWord=if refine_active {
+            if cached_storage not=? 0 and not rechecked {cached_storage} else {refine_storage(a ntype(a))}
+        } else {ntype(a)}
+        let ak=types.ptr[actual].kind
+        if refine_active and (ak =? 'refined' or ak =? 'var') {
+            if is_total_dict(actual) {actual=CVWord(types.ptr[prune(actual)].elem); ak=types.ptr[actual].kind}
+            if is_nd_recv {actual=representation_type(actual); ak=types.ptr[actual].kind}
+        }
+        if (ak =? 'refined' or ak =? 'var') and ref_self_direct_place(a) {actual=representation_type(actual)}
+        if actual not=? pt and not type_eq(actual pt) and not unify(actual pt) {call_argument_error(4 a pt)}
         add_flag(a NF_MUT)
         return
     }

@@ -417,20 +417,82 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
 }
 
 bl_push=(r:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 2 <=? header[2] {
+            let p=(header as ptr<uint8>) + 24 + old
+            if r >=? 8 {
+                p[0]=0x41
+                p[1]=uint8<overflow='wrap'>(0x50 + (r & 7))
+                header[1]=old + 2
+                return
+            }
+            p[0]=uint8<overflow='wrap'>(0x50 + r)
+            header[1]=old + 1
+            return
+        }
+    }
     if r >=? 8 {b(0x41)}
     b(0x50 + (r & 7))
 }
 
 bl_pop=(r:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 2 <=? header[2] {
+            let p=(header as ptr<uint8>) + 24 + old
+            if r >=? 8 {
+                p[0]=0x41
+                p[1]=uint8<overflow='wrap'>(0x58 + (r & 7))
+                header[1]=old + 2
+                return
+            }
+            p[0]=uint8<overflow='wrap'>(0x58 + r)
+            header[1]=old + 1
+            return
+        }
+    }
     if r >=? 8 {b(0x41)}
     b(0x58 + (r & 7))
 }
 
 bl_test_rr=(r:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 4 <=? header[2] {
+            let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
+            let r7=r & 7
+            dw[0]=uint32<overflow='wrap'>((if r >=? 8 {0x00C0854D} else {0x00C08548}) | ((r7 * 9) << 16))
+            header[1]=old + 3
+            return
+        }
+    }
     op_rr(0x85  true  r  r)
 }
 
 bl_alu_imm=(ext:XWord r:XWord imm:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 7 <=? header[2] {
+            let p=(header as ptr<uint8>) + 24 + old
+            let base_w:XWord=(0x48 | ((r >> 3) & 1)) | ((0xC0 | ((ext & 7) << 3) | (r & 7)) << 16)
+            let dw=p as ptr<uint32>
+            if uint64<overflow='wrap'>(imm + 128) <? uint64(256) {
+                dw[0]=uint32<overflow='wrap'>(base_w | 0x8300 | ((imm & 255) << 24))
+                header[1]=old + 4
+                return
+            }
+            dw[0]=uint32<overflow='wrap'>(base_w | 0x8100)
+            let dw2=(p + 3) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(imm)
+            header[1]=old + 7
+            return
+        }
+    }
     if imm >=? -128 and imm <=? 127 {
         rex(true  0  0  r  false)
         b(0x83)
@@ -483,6 +545,19 @@ bl_cmp_m64_imm=(base:XWord disp:XWord imm:XWord):>void=>$unsafe {
 }
 
 bl_test_r_imm=(r:XWord imm:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 7 <=? header[2] {
+            let p=(header as ptr<uint8>) + 24 + old
+            let dw=p as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>((0x48 | ((r >> 3) & 1)) | 0xF700 | ((0xC0 | (r & 7)) << 16))
+            let dw2=(p + 3) as ptr<uint32>
+            dw2[0]=uint32<overflow='wrap'>(imm)
+            header[1]=old + 7
+            return
+        }
+    }
     rex(true  0  0  r  false)
     b(0xF7)
     modrr(0  r)
@@ -491,6 +566,16 @@ bl_test_r_imm=(r:XWord imm:XWord):>void=>$unsafe {
 
 bl_sh_imm=(ext:XWord r:XWord sh:XWord):>void=>$unsafe {
     if sh =? 0 {return}
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 4 <=? header[2] {
+            let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
+            dw[0]=uint32<overflow='wrap'>((0x48 | ((r >> 3) & 1)) | 0xC100 | ((0xC0 | ((ext & 7) << 3) | (r & 7)) << 16) | ((sh & 63) << 24))
+            header[1]=old + 4
+            return
+        }
+    }
     rex(true  0  0  r  false)
     b(0xC1)
     modrr(ext  r)
@@ -3899,7 +3984,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
     let tip=bl_ty_info.ptr
     if ownership_decls.length not=? 0 and decl not=? 0 {
-        if ownership_consumers.has(decl) or (ownership_hooks.get(decl) ?? 0) >? 1 {return false}
+        if (ownership_consumers.length >? 0 and ownership_consumers.has(decl)) or (ownership_hooks.length >? 0 and (ownership_hooks.get(decl) ?? 0) >? 1) {return false}
     }
     if decl not=? 0 and modules.ptr[BlWord(fp[0].mod)].is_prelude {
         if find_bytes_set(BlWord(nodes.ptr[decl].name)) not=? -1 {return false}
@@ -6030,7 +6115,8 @@ bl_eval_call_load_flt_args=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWo
 bl_eval_call=(e:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_sp_mode and not bl_no_call_hooks and once_slots.length >? 0 and once_slots.has(e) {bl_bail=true; return}
-    let aux=nodes.ptr[e].aux
+    let nd0=nodes.ptr + e
+    let aux=nd0[0].aux
     if aux not=? 0 {
         if aux =? 2 {bl_eval_call_struct(e  prune(ntype(e))); return}
         if aux =? 3 {bl_eval_call_enum(e  prune(ntype(e))); return}
@@ -6039,14 +6125,17 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         return
     }
     # Direct call (aux == 0)
-    let sym:BlWord=BlWord(nodes.ptr[e].sym)
+    let sym:BlWord=BlWord(nd0[0].sym)
     if bl_sp_mode {
         if not bl_no_call_hooks and ownership_prints.length >? 0 and ownership_prints.has(e) {bl_bail=true; return}
-        if sym <=? 0 or ((sym =? runtime_memeq or sym =? runtime_streq) and not pos_in_lib(nodes.ptr[e].pos)) or fns.ptr[sym].cabi or fns.ptr[sym].has_env or fns.ptr[sym].parallel_api {bl_bail=true; return}
+        if sym <=? 0 or ((sym =? runtime_memeq or sym =? runtime_streq) and not pos_in_lib(nd0[0].pos)) {bl_bail=true; return}
+        let fp0=fns.ptr + sym
+        if fp0[0].cabi or fp0[0].has_env or fp0[0].parallel_api {bl_bail=true; return}
         bl_scan_calls += 1
         bl_scan_fn_calls += 1
     }
-    let rtp0:BlWord=BlWord(fns.ptr[sym].ret)
+    let fp=fns.ptr + sym
+    let rtp0:BlWord=BlWord(fp[0].ret)
     let rtp:BlWord=if types.ptr[rtp0].kind =? 'var' {prune(rtp0)} else {rtp0}
     let rinfo:BlWord=0
     if rtp not=? T_NEVER {
@@ -6066,13 +6155,16 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         }
         if rtp not=? T_NEVER and (rinfo & 80) =? 16 {bl_scan_managed=true}
     }
-    if fns.ptr[sym].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos)}
+    let fp1=fns.ptr + sym
+    if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
     let has_sret=rtp not=? T_NEVER and (rinfo & 12) =? 12
     let rslot:XWord=-1
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
-    let na:BlWord=BlWord(nodes.ptr[e].nlist)
-    let lbase:BlWord=BlWord(nodes.ptr[e].list)
-    let sd:BlWord=BlWord(fns.ptr[sym].decl)
+    let nd1=nodes.ptr + e
+    let na:BlWord=BlWord(nd1[0].nlist)
+    let lbase:BlWord=BlWord(nd1[0].list)
+    let ordered_c=nd1[0].c
+    let sd:BlWord=BlWord(fp1[0].decl)
     let mm:BlWord=0
     if sd not=? 0 and nodes.ptr[sd].kind =? 'fn_' {
         let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
@@ -6083,7 +6175,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let snap_mark=bl_snap_idx.length
     let npt:BlWord=BlWord(fns.ptr[sym].ptypes.length)
     let has_flt=false
-    if nodes.ptr[e].c not=? 0 {
+    if ordered_c not=? 0 {
         has_flt=true
         bl_eval_call_ordered_args(e  sym  na  mm  base_off)
         if bl_bail {return}

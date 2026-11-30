@@ -225,7 +225,9 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         proof_predicates[decl]=ref_intern(atoms)
     }
     if refine_active {
-        sig.ret=int32(ref_generator_element_nonnegative(int64(sig.ret)))
+        let sr=int64(sig.ret)
+        let srk=types.ptr[sr].kind
+        if srk =? 'generator' or srk =? 'var' {sig.ret=int32(ref_generator_element_nonnegative(sr))}
         ref_validate_signature(sig.params int64(sig.ret) mask nodes.ptr[decl].pos)
         if ref_membership_seen {membership_instances(sig.params int64(sig.ret) nodes.ptr[decl].pos)}
         if has_flag(decl NF_EXTERN) {
@@ -240,7 +242,8 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         let seen:array<int64>=[]
         if effect_qualified_type(int64(sig.ret) @seen) {fatal(nodes.ptr[decl].pos "extern callable effect contracts require a checked implementation")}
     }
-    if node_sval(nodes.ptr[decl].op_ext) not=? 0 {sig.contract=int32(effect_decl_contract(decl sig.params))}
+    let doe=nodes.ptr[decl].op_ext
+    if (doe >> uint32(8)) not=? uint32(0) and node_sval(doe) not=? 0 {sig.contract=int32(effect_decl_contract(decl sig.params))}
     if nodes.ptr[decl].c not=? 0 and nodes.ptr[decl].kind =? 'fn_' {
         wi_read_decl(decl)
         cc_read_decl(decl)
