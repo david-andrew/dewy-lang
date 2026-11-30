@@ -1,0 +1,146 @@
+# Tier 5 / 162 / milestone 12
+# Acceptance: Merge log lines from sources that each write time their own way.
+# A source names its pattern of TR35 letters and, when its text carries no
+# offset, the zone its clock shows. Local times are read with `local(text
+# pattern)` and placed with `in_zone(z fold='all' gap='skip')`: a time in a
+# repeated hour is resolved as the first reading not before the source's
+# previous line, and a time in a skipped hour is reported. Text with its own
+# offset is read with `instant(text pattern)`. The merged timeline prints in
+# the viewer's zone, a day header per local date, with quiet stretches longer
+# than a `Duration` read from the command line and a summary per source.
+
+Source:type = [name:string zone:Zone | none pattern:string]
+Entry:type = [at:Instant source:string message:string order:int]
+Seen:type = [lines:int resolved:int first:Instant | none last:Instant | none]
+
+Bad:type = type of error & [reason:string]
+
+Options:type = [view:Zone since:Instant | none until:Instant | none quiet:Duration]
+
+options_in = (words:array<string>):>Options | Bad => {
+    let opts = Options[zone"UTC" none none 1hour]
+    loop word in words {
+        let parts = word.split("=")
+        if parts.length not=? 2 return Bad["expected NAME=VALUE, got '{word}'"]
+        let [name value] = [parts[0] parts[1]]
+        if name =? "view" opts.view = zone(value) ?? return Bad["unknown zone '{value}'"]
+        else if name =? "since" opts.since = instant(value) ?? return Bad["'{value}' is not an RFC 3339 time"]
+        else if name =? "until" {
+            # (a wall time and the zone it is read in: 2026-11-02T04:00@Asia/Tokyo)
+            let z = zoned(value "yyyy-MM-dd'T'HH:mm'@'VV" fold='earlier' gap='next') ?? return Bad["'{value}' is not a time like 2026-11-02T04:00@Asia/Tokyo"]
+            opts.until = z.nominal
+        } else if name =? "quiet" opts.quiet = Duration(value) ?? return Bad["'{value}' is not a time like 20min"]
+        else return Bad["unknown option '{name}'"]
+    }
+    opts
+}
+
+source_in = (words:array<string>):>Source | Bad => {
+    if words.length <? 4 return Bad["expected source NAME ZONE|- PATTERN"]
+    let pattern = words[3..].join(" ")
+    if words[2] =? "-" return Source[words[1] none pattern]
+    Source[words[1] zone(words[2]) ?? return Bad["unknown zone '{words[2]}'"] pattern]
+}
+
+# The instant a line's time means, given the source's previous one, and how many
+# instants its local time could have meant.
+Placed:type = [at:Instant readings:int]
+
+place = (src:Source text:string previous:Instant | none):>Placed | Bad => {
+    let z = match src.zone {
+        <none> => return Placed[instant(text src.pattern) ?? return Bad["'{text}' does not match '{src.pattern}'"] 1]
+        z:Zone => z
+    }
+    let l = local(text src.pattern) ?? return Bad["'{text}' does not match '{src.pattern}'"]
+    let candidates = l.in_zone(z fold='all' gap='skip') ?? return Bad["{l} never happened in {z}"]
+    loop c in candidates {
+        let at = c.nominal
+        if previous is? none or at >=? previous return Placed[at candidates.length]
+    }
+    Bad["{l} goes back in time"]
+}
+
+main = (argv:array<string>) => {
+    let opts = match options_in(argv[$clamp 1..]) {
+        bad:Bad => { printl"usage: {bad.reason}"; exit(2) }
+        o:Options => o
+    }
+    let sources:dict<string Source> = []
+    let seen:dict<string Seen> = []
+    let entries:array<Entry> = []
+    let skipped = 0
+    loop raw in (read_stdin() or_throw).split("\n") and n in 1.. {
+        let line = raw.trim
+        if line =? "" or line.startswith("#") continue
+        if line.startswith("source ") {
+            match source_in(line.split) {
+                bad:Bad => printl"line {n}: {bad.reason}"
+                src:Source => { sources[src.name] = src; seen[src.name] = Seen[0 0 none none] }
+            }
+            continue
+        }
+        let parts = [loop p in line.split("|") p.trim]
+        if parts.length not=? 3 { printl"line {n}: expected SOURCE | TIME | MESSAGE"; continue }
+        if parts[2] =? "" { printl"line {n}: empty message"; continue }
+        let src = sources.get(parts[0]) ?? { printl"line {n}: unknown source '{parts[0]}'"; continue }
+        let mine = seen.get(src.name) ?? Seen[0 0 none none]
+        match place(src parts[1] mine.last) {
+            bad:Bad => printl"line {n}: {src.name}: {bad.reason}"
+            p:Placed => {
+                let at = p.at
+                if p.readings >? 1 and src.zone is? Zone {
+                    mine.resolved += 1
+                    printl"line {n}: {src.name}: '{parts[1]}' repeats in {src.zone}, read as {at.in_zone(src.zone).format("HH:mm:ss xxx")}"
+                }
+                mine.lines += 1
+                if mine.first is? none mine.first = at
+                mine.last = at
+                seen[src.name] = mine
+                if opts.since is? Instant and at <? opts.since or opts.until is? Instant and at >=? opts.until { skipped += 1; continue }
+                entries.push(Entry[at src.name parts[2] entries.length])
+            }
+        }
+    }
+
+    entries.sort(key=(e):>[Instant int] => [e.at e.order])
+    printl"{entries.length} lines shown in {opts.view}, {skipped} outside the window"
+    let day:Date | none = none
+    let previous:Instant | none = none
+    loop e in entries {
+        let shown = e.at.in_zone(opts.view)
+        if previous is? Instant and e.at - previous >? opts.quiet {
+            let start = previous.in_zone(opts.view)
+            printl"  -- quiet for {e.at - previous}, {start.format("HH:mm")} to {shown.format("HH:mm")}"
+        }
+        if day is? none or shown.date not=? day {
+            day = shown.date
+            printl(shown.format("EEEE d MMMM y (xxx)"))
+        }
+        printl"  {shown.format("HH:mm:ss")}  {fmt'<6'(e.source)}  {e.message}"
+        previous = e.at
+    }
+
+    # Work that logs `X started` and later `X finished`, from any sources.
+    printl"spans:"
+    let open:dict<string Entry> = []
+    loop e in entries {
+        if e.message.endswith(" started") open[e.message[..e.message.length - 8)] = e
+        else if e.message.endswith(" finished") {
+            let what = e.message[..e.message.length - 9)
+            let began = open.get(what) ?? { printl"  {what}: finished with no start"; continue }
+            let took = e.at - began.at
+            let note = if took >? opts.quiet " (longer than {opts.quiet})" else ""
+            printl"  {what}: {took}, {began.at.in_zone(opts.view).format("h:mm a")} to {e.at.in_zone(opts.view).format("h:mm a")}{note}"
+            open.remove(what);
+        }
+    }
+    loop [what e] in open printl"  {what}: started {e.at.format("HH:mm'Z'")}, still running"
+
+    printl"sources:"
+    loop [name s] in seen {
+        match (s.first s.last) {
+            (first:Instant last:Instant) => printl"  {fmt'<6'(name)} {s.lines} lines over {last - first}, {s.resolved} repeated times resolved, last {last.format("EEE HH:mm:ss'Z'")}"
+            _ => printl"  {fmt'<6'(name)} no lines"
+        }
+    }
+}
