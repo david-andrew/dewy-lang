@@ -15,6 +15,10 @@ use 'refinement_types.dewy'
 # - integer comparisons of parameters (and their `.length`) and constants, joined by `and`, `or`
 #   and `not` where the negation stays a conjunction: the facts at the call
 #   (compiler/facts.jo) must prove the negation, as they prove a refined parameter.
+# Any of these may be joined by `and` to guards: calls of a library predicate on parameters,
+# `f(x)` or `not f(x)`, run while compiling (as a constant check's validator) where every
+# argument is a constant. A guard proven false proves the condition false: `zoned` with a
+# pattern warns of no zone unless the constant pattern reads one.
 # Demand-driven: nothing is read unless a declaration has one, and the facts pass visits only
 # the functions that call such a declaration. Cost: O(condition) per declaration, O(1) per
 # call while checking, and one comparison per atom where the facts pass meets the call.
@@ -35,6 +39,11 @@ const WI_TYPE = 1
 const WI_FACTS = 2
 const WI_PATH = 3
 
+struct WarnGuard:
+    params: int[]         # the parameters the predicate takes, in order
+    validator: int        # the predicate's declaration: (values) -> bool
+    negated: bool = false # `not f(x)`
+
 struct WarnIf:
     kind: int
     param: int = -1       # WI_TYPE, WI_PATH: the parameter tested
@@ -43,6 +52,7 @@ struct WarnIf:
     type: int = 0         # WI_TYPE: the type tested
     atoms: RefAtom[]      # WI_FACTS: a conjunction proving the condition false
     message: str = ""
+    guards: WarnGuard[]   # conjuncts run while compiling: one proven false proves this false
 
 wi_decls: {int: WarnIf[]} = {}
 wi_any = false

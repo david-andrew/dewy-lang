@@ -17,8 +17,11 @@ from p"util.jo" import (intern name_of pos_file pos_in_lib)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"directives.jo" import (dir_find dir_module_start dir_runtime_policies dir_scopes)
-from p"warn_if.jo" import (WI_FACTS WI_PATH WI_TYPE WarnIf wi_any wi_decls wi_fact_calls wi_fact_requests wi_fact_targs)
+from p"warn_if.jo" import (WI_FACTS WI_PATH WI_TYPE WarnGuard WarnIf wi_any wi_decls wi_fact_calls wi_fact_requests wi_fact_targs)
 from p"node_store.dewy" import (node_op node_sval)
+from p"checker_expr.dewy" import (lookup)
+from p"check.jo" import (syms)
+from p"constant_checks.dewy" import (cc_guard)
 
 WarnWord:type=int64<overflow='wrap'>
 wi_reset=():>void=>{
@@ -58,6 +61,43 @@ wi_unsupported=(n:WarnWord):>void=>$unsafe {
     fatal(nodes.ptr[n].pos "unsupported `$warn_if` condition: a parameter's type test (`x isnt? T`), or integer comparisons of parameters and constants whose negation is a conjunction")
 }
 wi_read=(decl:WarnWord cond:WarnWord):>WarnIf=>$unsafe {
+    let guards:array<WarnGuard>=[]
+    let rest=wi_guards(decl cond @guards)
+    if rest <? 0 {wi_unsupported(cond)}
+    let w=wi_read_one(decl if rest <? 0 {cond} else {rest})
+    w.guards=guards
+    w
+}
+# The conjuncts of c that are guards, into guards; what is left (one condition, else c), or -1.
+wi_guards=(decl:WarnWord c:WarnWord @guards:array<WarnGuard>):>WarnWord=>$unsafe {
+    if nodes.ptr[c].kind =? 'and_' {
+        let a=wi_guards(decl WarnWord(nodes.ptr[c].a) @guards)
+        let b=wi_guards(decl WarnWord(nodes.ptr[c].b) @guards)
+        if a <? 0 {return b}
+        if b <? 0 {return a}
+        return c
+    }
+    let call=c
+    let negated=false
+    if nodes.ptr[c].kind =? 'not_' {
+        call=WarnWord(nodes.ptr[c].a)
+        negated=true
+    }
+    if nodes.ptr[call].kind not=? 'call' or nkids(call) <? 1 or nodes.ptr[call].a =? 0 {return c}
+    let callee=WarnWord(nodes.ptr[call].a)
+    if nodes.ptr[callee].kind not=? 'ident' or WarnWord(nodes.ptr[callee].name) =? ut_p_name {return c}
+    let params:array<int64>=[]
+    loop i in [0..nkids(call)) {
+        let param=wi_param(decl kid(call i))
+        if param <? 0 {return c}
+        params.push(param)
+    }
+    let s=lookup(WarnWord(nodes.ptr[callee].name))
+    if s =? 0 or syms.ptr[s].kind not=? 'fns' {return c}
+    guards.push(WarnGuard(params WarnWord(syms.ptr[s].decl) negated))
+    -1
+}
+wi_read_one=(decl:WarnWord cond:WarnWord):>WarnIf=>$unsafe {
     let c=cond
     let negated=false
     if nodes.ptr[c].kind =? 'not_' and nodes.ptr[WarnWord(nodes.ptr[c].a)].kind =? 'istype' {
@@ -138,6 +178,7 @@ wi_call=(n:WarnWord f:WarnWord decl:WarnWord):>void=>$unsafe {
     if pos_in_lib(nodes.ptr[n].pos) {return}
     if not wi_decls.has(decl) {return}
     loop w in wi_decls[decl] {
+        if wi_guarded(n w) {continue}
         if w.kind =? WI_PATH {
             ut_paths_used=true
             continue
@@ -158,6 +199,14 @@ wi_call=(n:WarnWord f:WarnWord decl:WarnWord):>void=>$unsafe {
         # (a parameter's default is the caller's to fix: at the call)
         warn(if pos_in_lib(nodes.ptr[x].pos) {nodes.ptr[n].pos} else {nodes.ptr[x].pos} w.message)
     }
+}
+# (a guard of w proven false at the call n: the condition is false, nothing to warn of)
+wi_guarded=(n:WarnWord w:WarnIf):>bool=>{
+    loop g in w.guards {
+        let r=cc_guard(n g.params g.validator)
+        if r >=? 0 and (r =? 1) =? g.negated {return true}
+    }
+    false
 }
 # A setting a function inherits at run time (`$time.zone` read where no scope of its own sets
 # it) falls back to the entry file's name, so it is never none unless some scope sets the zone

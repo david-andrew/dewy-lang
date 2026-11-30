@@ -257,6 +257,25 @@ cc_arguments=(xs:array<int64> c:CheckConstant open_none:bool=false):>array<int64
     }
     args
 }
+# A `$warn_if` guard (warn_if_ops.dewy) at the call n: its predicate run now on the call's
+# constant arguments, 1 true or 0 false; -1 when an argument is not a constant. One run for each
+# predicate and constant text.
+cc_guard=(n:ConstantWord params:array<int64> validator:ConstantWord):>ConstantWord=>$unsafe {
+    let c=CheckConstant(params validator "")
+    let args=cc_arguments(kids(n) c)
+    if args.length not=? params.length {return -1}
+    let key=if args.length =? 1 and nodes.ptr[args[0]].kind =? 'str_lit' {"?{validator}:{name_of(ConstantWord(node_sval(nodes.ptr[args[0]].op_ext)))}"} else {""}
+    if key not=? "" and cc_verdicts.has(key) {return if cc_verdicts[key] =? "1" {1} else {0}}
+    let v=get_fn_inst(validator [] nodes.ptr[n].pos)
+    let run=mk('call' nodes.ptr[n].pos)
+    nodes.ptr[run].sym=int32(v)
+    nodes.ptr[run].type=fns.ptr[v].ret
+    add_flag(run NF_CHECKED)
+    set_list(run args)
+    let r:ConstantWord=if ct_values[ct_run(run)].i not=? 0 {1} else {0}
+    if key not=? "" {cc_verdicts[key]=if r =? 1 {"1"} else {"0"}}
+    r
+}
 # A call that cannot fail: its type without the exceptions, or its value when that is one plain record.
 cc_narrow=(n:ConstantWord only:string=""):>ConstantWord=>$unsafe {
     # (it cannot fail: what is left of the result once its exceptions are gone)

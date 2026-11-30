@@ -89,6 +89,26 @@ pattern_error=(pattern:string has_date:bool has_time:bool has_zone:bool):>string
     }
     none
 }
+# Does a pattern read a zone's name (`VV`)? Then text it reads names its own zone.
+names_zone=(pattern:string):>bool=>$unsafe {
+    let bytes=pattern as array<uint8>
+    let at:int64=0
+    loop at <? bytes.length {
+        let b=int64(bytes[at])
+        if b =? 39 {
+            at=_closing(pattern at)+1
+            continue
+        }
+        if not _is_letter(b) {
+            at=at+1
+            continue
+        }
+        let count=_run(pattern at)
+        if b =? 86 and count =? 2 {return true}
+        at=at+count
+    }
+    false
+}
 # `XXX` has no seconds field. A historical offset with seconds needs `XXXXX`, so formatting
 # it with `XXX` would silently change the offset rather than merely shorten its display.
 offset_loss_error=(pattern:string offset:int64):>string?=>$unsafe {

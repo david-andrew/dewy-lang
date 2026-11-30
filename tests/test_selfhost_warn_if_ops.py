@@ -25,6 +25,9 @@ const T_NONEV = 11
 nodes: Node[] = [Node()]
 lists: i32[]
 fns: FnInst[] = [FnInst(), FnInst()]
+syms: Sym[] = [Sym()]
+lookup = (name: int) -> int: 0
+cc_guard = (n: int, params: int[], validator: int) -> int: -1
 ctxs: FnCtx[] = [FnCtx(), FnCtx(inst=12)]
 cx = -1
 types: TypeInfo[] = [TypeInfo(), TypeInfo(), TypeInfo(kind=.str_), TypeInfo(kind=.opt), TypeInfo(), TypeInfo(), TypeInfo(), TypeInfo(), TypeInfo(), TypeInfo(), TypeInfo(), TypeInfo(kind=.none_lit)]
@@ -292,7 +295,7 @@ def test_warn_if_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'refinement_types', 'refine_predicates', 'warn_if_ops'), DRIVER,
                             doubles={'services.jo': SERVICES, 'warn_if.jo': "use 'services.jo'\nuse 'refinement_types.dewy'\n" + state},
-                            services=('ast', 'check', 'checked_eval', 'directives', 'expr', 'facts', 'safe_paths', 'types', 'util'))
+                            services=('ast', 'check', 'checked_eval', 'checker_expr', 'constant_checks', 'directives', 'expr', 'facts', 'safe_paths', 'types', 'util'))
     assert output.endswith(b'warn_if ok\n')
     for text in (b'unsupported `$warn_if` condition', b'a soft precondition takes', b'warn 900: t is', b"'name62'", b'name65'):
         assert text in output, text

@@ -5540,6 +5540,10 @@ a parameter (`x isnt? Small`, decided from the argument's checked and narrowed
 type), integer comparisons of parameters, their `.length` and constants whose
 negation is a conjunction (`i <? 0 or i >=? xs.length`, decided from the facts
 at the call, as a refined parameter is), or `p isnt? SafePath` (see "Contained paths").
+Any of these may be joined by `and` to calls of a predicate on parameters,
+`f(x)` or `not f(x)`: where every argument is a constant, the predicate runs while
+compiling, and a false conjunct proves the condition false (`zoned(text pattern)`
+warns of no zone only when the pattern does not read one with `VV`).
 General compile-time execution has no mandatory step limit or termination proof.
 It cannot read runtime locals or mutable globals, mutate global state, perform
 I/O, call external functions, or access host memory. Bounded read-only views of
