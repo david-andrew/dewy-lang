@@ -277,7 +277,115 @@ a_epilogue=():>void=>$unsafe {
 a_on_stack=(ins:Ins k:ArmWord):>bool=>$unsafe {
     a_macos and ins.op =? 'callc' and ArmWord(ins.imm) >? 0 and k >=? ArmWord(ins.imm) - 1
 }
+# A call that ends the program (a panic's) is no call point to the allocator, so a value it
+# reads can be in another argument's register (x0-x7, v0-v7): one written before that value
+# is read has the arguments moved in parallel instead. O(arguments) to test; the moves are
+# O(arguments^2), only for such calls.
+a_args_overlap=(ins:Ins):>bool=>$unsafe {
+    let start=ArmWord(ins.a)
+    let ni:ArmWord=0
+    let nf:ArmWord=0
+    let written:ArmWord=0
+    loop k in [0..ArmWord(ins.b)) {
+        let v=ArmWord(a_arguments[start + k])
+        let l=ArmWord(vloc[v])
+        if l >=? 0 and l <? 8 and written & (1 << l) not=? 0 {return true}
+        if l >=? A_V and l <? A_V + 8 and written & (256 << (l - A_V)) not=? 0 {return true}
+        if not a_on_stack(ins  k) {
+            if a_vtype(v) =? VI {
+                if ni <? 8 {written=written | (1 << ni)}
+                ni += 1
+            }
+            else {
+                if nf <? 8 {written=written | (256 << nf)}
+                nf += 1
+            }
+        }
+    }
+    false
+}
+# Stack arguments first (through x9 and v16, before any argument register is written), then
+# each register move whose target no pending move still reads; a cycle parks a source in x16/v16.
+a_call_args_parallel=(ins:Ins):>void=>$unsafe {
+    let start=ArmWord(ins.a)
+    let ni:ArmWord=0
+    let nf:ArmWord=0
+    let ns:ArmWord=0
+    let targets:array<int64>=[]
+    let values:array<int64>=[]
+    loop k in [0..ArmWord(ins.b)) {
+        let v=ArmWord(a_arguments[start + k])
+        let ty=a_vtype(v)
+        let stack=a_on_stack(ins  k) or (ty =? VI and ni >=? 8) or (ty not=? VI and nf >=? 8)
+        if stack {
+            if ty =? VI {a_ld(9  v)}
+            else if a_on_stack(ins  k) {
+                a_lds(16  v  ty)
+                if ty =? VS {w32(0x1E22C210)}
+                w32(0x9E660209)
+            }
+            if ty =? VI or a_on_stack(ins  k) {a_str(9  A_SP  8 * ns)}
+            else {
+                a_lds(16  v  ty)
+                a_mem(false  16  A_SP  8 * ns  8  false  true)
+            }
+            ns += 1
+        }
+        else if ty =? VI {
+            targets.push(ni)
+            values.push(v)
+            ni += 1
+        }
+        else {
+            targets.push(A_V + nf)
+            values.push(v)
+            nf += 1
+        }
+    }
+    let parked:array<[int64 int64]>=[]
+    let left:ArmWord=ArmWord(targets.length)
+    loop left >? 0 {
+        let pick:ArmWord=-1
+        let reader:ArmWord=-1
+        loop i in [0..ArmWord(targets.length)) {
+            if targets[i] <? 0 {continue}
+            reader=-1
+            loop j in [0..ArmWord(targets.length)) {
+                if j not=? i and targets[j] >=? 0 and ArmWord(vloc[values[j]]) =? targets[i] {reader=j}
+            }
+            if reader <? 0 {
+                pick=i
+                break
+            }
+        }
+        if pick <? 0 {
+            let v=ArmWord(values[reader])
+            let l=ArmWord(vloc[v])
+            parked.push([v l])
+            if l >=? A_V {
+                a_fun(AF_MOV  a_vtype(v)  16  l - A_V)
+                vloc[v]=A_V + 16
+            }
+            else {
+                a_mov(16  l)
+                vloc[v]=16
+            }
+            continue
+        }
+        let t=ArmWord(targets[pick])
+        let v=ArmWord(values[pick])
+        if t >=? A_V {a_lds(t - A_V  v  a_vtype(v))}
+        else {a_ld(t  v)}
+        targets[pick]=-1
+        left -= 1
+    }
+    loop p in parked {vloc[p[0]]=p[1]}
+}
 a_call_args=(ins:Ins):>void=>$unsafe {
+    if a_args_overlap(ins) {
+        a_call_args_parallel(ins)
+        return
+    }
     let start=ArmWord(ins.a)
     let n=ArmWord(ins.b)
     let ni:ArmWord=0
