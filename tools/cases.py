@@ -58,6 +58,12 @@ PANIC_BATCH_SIZE = {'native': 32, 'web': 32 if USE_NODE_WORKER else 4}
 MARK = '@@dewy-case@@'
 BUILD_TIMEOUT = 120
 RUN_TIMEOUT = 10
+# `--target`: native modes cross-built for another target and run in its container, each case
+# against the same golden output: arm64 Fedora (qemu-user through binfmt; it has the libc that
+# foreign calls load, else plain qemu-aarch64), or Wine.
+CROSS_IMAGES = {'aarch64-linux': ('localhost/sloppy-arm64:latest', []),
+                'x86_64-windows': ('localhost/sloppy-wine:latest', ['wine'])}
+CROSS_SLOWDOWN = 6
 
 # Persistent per-worker Node runner: executes generated `.cjs` web runners in
 # isolated vm contexts while caching the compiled WebAssembly.Module across
@@ -409,6 +415,8 @@ class Runner:
     scratch: Path
     env: dict = field(default_factory=dict)
     node: str | None = None
+    target: str | None = None  # a CROSS_IMAGES target for native modes, else the host
+    container: str | None = None  # the target's running container
     builds: int = 0
     runs: int = 0
     # Case path -> 'value' or 'void', once a build has settled how to call its main.
@@ -443,7 +451,8 @@ class Runner:
 
     def flags(self, mode: str) -> list[str]:
         flags = ['--release'] if mode.endswith('-release') else []
-        return flags + (['--target', 'wasm32'] if mode.startswith('web') else [])
+        target = 'wasm32' if mode.startswith('web') else self.target
+        return flags + (['--target', target] if target else [])
 
     def build(self, source: Path, output: Path, mode: str):
         self.builds += 1
@@ -455,6 +464,8 @@ class Runner:
         if not mode.startswith('web'):
             if not output.exists() and output.with_suffix('.exe').exists():
                 output = output.with_suffix('.exe')
+            if self.target == 'aarch64-linux' and self.container is None:
+                return [shutil.which('qemu-aarch64') or 'qemu-aarch64', str(output)]
             return [str(output)]
         scripts = Scripts()
         scripts.feed(output.with_suffix('.html').read_text())
@@ -466,6 +477,8 @@ class Runner:
                 timeout: float = RUN_TIMEOUT, select: int | None = None) -> tuple[int | str, str, str]:
         self.runs += 1
         env = self.env if select is None else {**self.env, 'DEWY_CASE': str(select)}
+        if self.target:
+            timeout *= CROSS_SLOWDOWN
         if USE_NODE_WORKER and self.node and stdin is None and len(command) == 2 and command[0] == self.node:
             with scratch_space.run_dir('case', Path(command[-1]).parent) as cwd:
                 result = self._node_worker().run(command[1], tuple(args), str(cwd), env, timeout)
@@ -473,6 +486,11 @@ class Runner:
                     return result
         try:
             with scratch_space.run_dir('case', Path(command[-1]).parent) as cwd:
+                if self.container:
+                    # (the container mounts the scratch and run directories at their own paths)
+                    command = ['podman', 'exec', '-i', '-w', str(cwd), '-e', 'LANG=C.UTF-8',
+                               *(['-e', f'DEWY_CASE={select}'] if select is not None else []),
+                               self.container, *CROSS_IMAGES[self.target][1], *command]
                 ran = subprocess.run([*command, *args], cwd=cwd, env=env,
                                      input=stdin if stdin is not None else b'', capture_output=True,
                                      timeout=timeout, check=False)
@@ -879,7 +897,7 @@ def needs_own_process(case: Case) -> bool:
         or ALLOCATION_COUNTER.search(source) is not None or EXIT_HANDLER.search(source) is not None
 
 
-def plan(cases: list[Case], node: bool) -> list[tuple[str, str, list[Case]]]:
+def plan(cases: list[Case], node: bool, modes: tuple[str, ...] = MODES) -> list[tuple[str, str, list[Case]]]:
     units = []
     sources = {c.path: c.path.read_text() for c in cases if c.kind != 'reject'}
     alone = {
@@ -895,7 +913,7 @@ def plan(cases: list[Case], node: bool) -> list[tuple[str, str, list[Case]]]:
     }
     direct_exit = {p for p, src in sources.items() if p not in alone and exits_process(src)}
     checked_paths = {p for p, src in sources.items() if p not in alone and needs_runtime_checks(src)}
-    for mode in MODES:
+    for mode in modes:
         if mode.startswith('web') and not node:
             continue
         chosen = [case for case in cases if mode in case.modes]
@@ -921,18 +939,41 @@ def clean_environment() -> dict:
     return dict(headless({key: value for key, value in os.environ.items() if not key.startswith('DEWY_')}))
 
 
+def start_container(target: str, scratch: Path) -> str | None:
+    """The target's container for this run, mounting its scratch and program run directories."""
+    podman = shutil.which('podman')
+    image = CROSS_IMAGES[target][0]
+    if podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
+                                        timeout=60).returncode:
+        return None
+    name = f'dewy-cases-{target}-{os.getpid()}'
+    mounts = [scratch] + ([scratch_space.SHM] if scratch_space.SHM.is_dir() else [])
+    started = subprocess.run([podman, 'run', '-d', '--rm', '--name', name, '--security-opt', 'label=disable',
+                              *[arg for path in mounts for arg in ('-v', f'{path}:{path}')],
+                              image, 'sleep', 'infinity'], capture_output=True, text=True, timeout=120)
+    return name if started.returncode == 0 else None
+
+
 def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = False,
-        explicit: bool = False, verbose: bool = True, root: Path = CASES) -> int:
+        explicit: bool = False, verbose: bool = True, root: Path = CASES, target: str | None = None) -> int:
     started = time.perf_counter()
+    if target is not None:
+        cases = [case for case in cases if any(not m.startswith('web') for m in case.modes)]
     if not cases:
         print('cases: none selected', file=sys.stderr)
         return 0
     node = shutil.which('node')
-    if node is None and any(m.startswith('web') for c in cases for m in c.modes):
+    if target is None and node is None and any(m.startswith('web') for c in cases for m in c.modes):
         print('cases: Node is not available; skipping web modes', file=sys.stderr)
     scratch = Path(tempfile.mkdtemp(prefix='dewy-cases-'))
-    runner = Runner(compiler, scratch, clean_environment(), node)
-    units = plan(cases, node is not None)
+    runner = Runner(compiler, scratch, clean_environment(), node, target)
+    if target is not None:
+        runner.container = start_container(target, scratch)
+        if runner.container is None and (target != 'aarch64-linux' or shutil.which('qemu-aarch64') is None):
+            print(f'cases: --target {target} needs podman and {CROSS_IMAGES[target][0]}'
+                  + (', or qemu-aarch64' if target == 'aarch64-linux' else ''), file=sys.stderr)
+            return 2
+    units = plan(cases, node is not None, MODES if target is None else ('native', 'native-release'))
     outcomes: list[Outcome] = []
     # Run native batches first so `settled` and `unbatchable` are populated before
     # native-release, web, and web-release batches build, avoiding duplicate retries.
@@ -950,6 +991,8 @@ def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = F
                     outcomes.extend(future.result())
     finally:
         runner.close()
+        if runner.container:
+            subprocess.run(['podman', 'rm', '-f', '-t', '0', runner.container], capture_output=True, timeout=120)
     by_case: dict[str, list[Outcome]] = {}
     for outcome in outcomes:
         by_case.setdefault(outcome.case.name, []).append(outcome)
@@ -1018,6 +1061,8 @@ def arguments(argv: list[str] | None = None):
                      help='record actual output in existing .out files (new ones need -k)')
     cli.add_argument('-n', dest='workers', type=int, default=None, help='parallel workers (default: up to 4)')
     cli.add_argument('--compiler', type=Path, help='use this compiler instead of the cached build')
+    cli.add_argument('--target', choices=list(CROSS_IMAGES),
+                     help='build the native modes for this target and run them emulated (no web modes)')
     return cli.parse_args(argv)
 
 
@@ -1036,9 +1081,12 @@ def main(argv: list[str] | None = None, compiler: Path | None = None) -> int:
     except CaseError as error:
         print(f'cases: {error}', file=sys.stderr)
         return 2
+    if options.target and options.update:
+        print('cases: --update records host output; drop --target', file=sys.stderr)
+        return 2
     workers = options.workers if options.workers is not None else default_workers()
     return run(Path(compiler).resolve(), cases, workers=workers or 1, update=options.update,
-               explicit=bool(options.keyword))
+               explicit=bool(options.keyword), target=options.target)
 
 
 if __name__ == '__main__':
