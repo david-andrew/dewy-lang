@@ -5,7 +5,7 @@ from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"checker_source_positions.dewy" import (dewy_at)
 
 from p"error_ops.dewy" import (exception_member)
-from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT add_flag clone has_flag kid kids lists mk nkids nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_SPREAD add_flag clone has_flag kid kids lists mk nkids nodes set_list)
 from p"checker_update_selectors.dewy" import (pool_update_read)
 from p"checks_thin.dewy" import (jd)
 from p"checker_expr.dewy" import (check_expr)
@@ -23,7 +23,7 @@ from p"types.jo" import (T_NONE is_union prune structs telem tkind types union_m
 from p"type_ops.dewy" import (dt mk_typeval)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"node_store.dewy" import (node_sval node_with_sval)
+from p"node_store.dewy" import (node_sval node_with_aux2 node_with_sval)
 
 IndexHookWord:type=int64<overflow='wrap'>
 # The receiver prelude of `x[i]` runs in checker_receivers.dewy; these are its services.
@@ -113,6 +113,16 @@ receiver_error=(n:int64 bt:int64 code:int64):>void=>$unsafe {
 let ih_args_pool:array<int64>=[]
 index_construct=(n:int64 bt:int64 expected:int64):>int64=>$unsafe {
     let target=prune(telem(bt))
+    # (`Order[o... qty=2]`: the record literal `[o... qty=2]` of that type)
+    if target not=? 0 and types.ptr[target].kind =? 'struct_' and index_spreads(n) {
+        nodes.ptr[n].kind='array'
+        nodes.ptr[n].a=0
+        nodes.ptr[n].b=0
+        nodes.ptr[n].aux=0
+        nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext 0)
+        nodes.ptr[n].type=0
+        return check_expr(n target)
+    }
     nodes.ptr[n].kind='call'
     nodes.ptr[n].b=0
     if target not=? 0 and types.ptr[target].kind =? 'struct_' {
@@ -135,6 +145,14 @@ index_construct=(n:int64 bt:int64 expected:int64):>int64=>$unsafe {
         return t
     }
     check_expr(n expected)
+}
+# Whether an index's items spread one (`Order[o... qty=2]`). O(items).
+index_spreads=(n:int64):>bool=>$unsafe {
+    let l0:IndexHookWord=IndexHookWord(nodes.ptr[n].list)
+    loop i in [IndexHookWord(0)..IndexHookWord(nodes.ptr[n].nlist)) {
+        if has_flag(IndexHookWord(lists.ptr[l0 + i]) NF_SPREAD) {return true}
+    }
+    false
 }
 index_type_value=(n:int64):>int64=>{
     mk_typeval(expr_as_type(n))
@@ -190,6 +208,7 @@ index_error=(n:int64 code:int64 bt:int64):>void=>$unsafe {
     }
     if code =? 3 {fatal(nodes.ptr[n].pos "invalid index")}
     if code =? 4 {fatal(nodes.ptr[n].pos "index {nodes.ptr[n].ival} is out of bounds for {dt(bt)}")}
+    if code =? 6 {fatal(nodes.ptr[n].pos "spread is supported inside array or record literals, a record type's constructor and call arguments: `[values... item]`, `Order[base... field=value]`, `add(pair...)`")}
     if tkind(bt) =? 'generator' {fatal(nodes.ptr[n].pos "indexing or slicing a generator ({dt(bt)}) is not decided yet; pull from it with a loop (`loop x in g`) or collect with `[g...]`")}
     if tkind(bt) =? 'tuple' {fatal(nodes.ptr[n].pos "a tuple's parts are `t.0`, `t.1` (an index in brackets is for arrays)")}
     if tkind(bt) =? 'opt' and dewy_at(nodes.ptr[n].pos) {

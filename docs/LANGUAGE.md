@@ -2927,7 +2927,8 @@ Every operand still runs once in source order, including overwritten values;
 changes made by a later operand do not change an earlier captured record.
 `[left... right...]` can combine records without any individually written fields.
 The literal can infer an anonymous record shape, or take a named record type
-from an annotation, function parameter, or return type, as other record literals do.
+from an annotation, function parameter, or return type, as other record literals do;
+the type's constructor names it directly, `Settings[defaults... speed=12]`.
 
 Inside an index or slice, `end` is the receiver's last index: `xs[end]`,
 `xs[end-2..end]` and `xs[end,end-2..0]`. Nested brackets use their own receiver.
