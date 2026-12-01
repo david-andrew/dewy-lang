@@ -1,0 +1,155 @@
+# A monthly expense report from a spreadsheet's CSV export on stdin:
+#
+#   date,category,description,amount,currency
+#   2026-01-03,travel,"Taxi, airport",42.50,USD
+#
+# Fields may be quoted, with `""` for a quote inside. Amounts are exact
+# decimals with at most two places (a minus sign is a refund); dates are
+# ISO calendar dates that must exist. Foreign amounts convert to dollars at
+# the command line's rates, rounded to the cent half away from zero, once
+# per row, as a ledger would. The report lists rejected rows, each month
+# against the budget, the categories by spending with their share, the
+# weekdays, the largest expense and the average per calendar day.
+#
+# Usage: expense_report [budget=AMOUNT] [eur=RATE] [gbp=RATE]
+
+Row:type = [line:int64 day:Date category:string description:string usd:rational shown:string]
+
+const WEEKDAYS = ["Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"]
+
+# The fields of one line, or why it does not split.
+fields = (line:string):>array<string> | string => {
+    let out:array<string> = []
+    let field = ""
+    let quoted = false
+    let was_quoted = false
+    let i = 0
+    loop i <? line.length {
+        let c = line[i]
+        i += 1
+        if quoted {
+            if c not=? "\"" field = "{field}{c}"
+            else if line.get(i) =? "\"" {
+                field = "{field}\""
+                i += 1
+            } else quoted = false
+        } else if c =? "," {
+            out.push(field)
+            field = ""
+            was_quoted = false
+        } else if c =? "\"" {
+            if not field.is_empty or was_quoted return "a quote inside an unquoted field"
+            quoted = true
+            was_quoted = true
+        } else if was_quoted return "text after a closing quote"
+        else field = "{field}{c}"
+    }
+    if quoted return "unterminated quote"
+    out.push(field)
+    out
+}
+
+# An amount with at most two decimal places.
+amount = (text:string):>rational | string => {
+    let body = text.remove_prefix("-")
+    let parts = body.split(".")
+    let whole = parts[0]
+    let fraction = parts.get(1) ?? ""
+    if parts.length >? 2 or whole.is_empty or not whole.is_digit or parts.length =? 2 and not fraction.is_digit return "amount `{text}` is not a number"
+    if fraction.length >? 2 return "amount `{text}` has more than two decimals"
+    let value = rational(text) ?? return "amount `{text}` is not a number"
+    value
+}
+
+# To the cent, half away from zero.
+to_cents = (r:rational):>rational => {
+    let n = r.numerator * 100
+    let d = r.denominator
+    let q = (2 * abs(n) + d) // (2 * d)
+    rational(if n <? 0 -q else q 100)
+}
+
+money = (r:rational):>string => fmt'.2f'(r)
+
+main = (argv:array<string>) => {
+    let budget:rational = 2000
+    let rates:dict<string rational> = ["USD"->1]
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let value = rational(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "budget" and value >=? 0 budget = value
+        else if (parts[0] =? "eur" or parts[0] =? "gbp") and value >? 0 rates[upper(parts[0])] = value
+        else printl"ignored `{arg}`"
+    }
+    let rows:array<Row> = []
+    let rejected = 0
+    loop n in 1.. and line in (read_stdin or_throw).lines {
+        if n =? 1 or line.trim.is_empty continue
+        let reject = ($capture @rejected why:string) => {
+            printl"rejected line {n}: {why}"
+            rejected += 1
+        }
+        let f = match fields(line) {
+            f:array<string> => f
+            why:string => { reject(why); continue }
+        }
+        if f.length not=? 5 { reject("{f.length} fields, expected 5"); continue }
+        let day = match date(f[0] "y-MM-dd") {
+            d:Date => d
+            _:ParseError => { reject("`{f[0]}` is not a calendar date"); continue }
+        }
+        let value = match amount(f[3]) {
+            r:rational => r
+            why:string => { reject(why); continue }
+        }
+        let rate = rates.get(f[4]) ?? { reject("no rate for `{f[4]}`"); continue }
+        let category = if f[1].trim.is_empty "other" else lower(f[1].trim)
+        let shown = if f[4] =? "USD" "" else " ({money(value)} {f[4]})"
+        rows.push(Row[n day category f[2] to_cents(value * rate) shown])
+    }
+    if rows.is_empty {
+        printl"no rows"
+        return
+    }
+    let first = rows.min_by((r) => r.day).day
+    let last = rows.max_by((r) => r.day).day
+    let days = max((last - first).total_days + 1 1)
+    let total = rows.reduce(rational(0) (sum:rational r:Row) => sum + r.usd)
+    printl"{rows.length} rows, {rejected} rejected, {first} to {last} ({days} days), {money(total)} USD"
+
+    printl"month     spent    budget      left"
+    let months:dict<string rational> = []
+    loop r in rows {
+        let m = r.day.format("y-MM")
+        months[m] = (months.get(m) ?? 0) + r.usd
+    }
+    loop m in months.keys.sorted {
+        let spent = months[m]
+        let left = budget - spent
+        let over = if left <? 0 "  over" else ""
+        printl"{m} {fmt'>9.2f'(spent)} {fmt'>9.2f'(budget)} {fmt'>9.2f'(left)}{over}"
+    }
+
+    printl"by category"
+    let categories:dict<string rational> = []
+    loop r in rows categories[r.category] = (categories.get(r.category) ?? 0) + r.usd
+    let order = categories.keys.sorted(key=(c):>[rational string] => [-categories[c] c])
+    loop c in order {
+        let share = if total =? 0 "-" else "{fmt'.1f'(categories[c] * 100 / total)}%"
+        printl"  {c.pad_end(12)}{fmt'>9.2f'(categories[c])} {share.pad_start(6)}"
+    }
+
+    printl"by weekday"
+    loop k in [0..7) {
+        let those = rows.filter((r) => r.day.weekday =? k)
+        if those.is_empty continue
+        let spent = those.reduce(rational(0) (sum:rational r:Row) => sum + r.usd)
+        printl"  {WEEKDAYS[k]} {those.length} rows {fmt'>9.2f'(spent)}"
+    }
+
+    let biggest = rows.max_by((r) => r.usd)
+    printl"largest: {biggest.day} {biggest.category} \"{biggest.description}\" {money(biggest.usd)} USD{biggest.shown}"
+    let refunds = rows.filter((r) => r.usd <? 0)
+    if not refunds.is_empty printl"refunds: {refunds.length}, {money(-refunds.reduce(rational(0) (sum:rational r:Row) => sum + r.usd))} USD back"
+    printl"per day: {money(to_cents(total / days))} USD over {days} days"
+}
