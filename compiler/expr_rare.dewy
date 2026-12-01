@@ -39,6 +39,25 @@ dewy_positional_fits=(n:RareExprWord target:RareExprWord):>bool=>$unsafe {
     }
     true
 }
+# `[a b]` where an anonymous record of two or more fields is expected: its fields are in name
+# order, the one order every site writing the shape shares, so a positional literal would fill
+# them in an order the annotation need not show (`[symbol:uint8 depth:int64] = [a b]` sets
+# depth to a). An error naming them, O(fields).
+dewy_positional_anonymous=(n:RareExprWord target:RareExprWord):>void=>$unsafe {
+    let si=RareExprWord(types.ptr[target].st)
+    if not structs.ptr[si].record_ {return}
+    check_struct_fields(si)
+    let count=RareExprWord(structs.ptr[si].nfields)
+    if count <? 2 or nkids(n) =? 0 {return}
+    let names:array<string>=[]
+    let named:array<string>=[]
+    loop i in [0..count) {
+        let name=name_of(RareExprWord(fields.ptr[RareExprWord(structs.ptr[si].fields) + i].name))
+        names.push(name)
+        named.push("{name}=…")
+    }
+    fatal(nodes.ptr[n].pos "a positional literal cannot fill the anonymous record {dt(target)}: its fields {names.join(", ")} are in name order, not as written; give them by name, `[{named.join(" ")}]`, or declare the record as a type")
+}
 # Expand record fields for overload scoring, or capture operands in source
 # order for construction. Later entries replace earlier fields; even overwritten
 # operands are evaluated. Captured records retain their independent values.

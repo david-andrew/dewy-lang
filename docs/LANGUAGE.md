@@ -2415,7 +2415,9 @@ parameter's, annotated binding's, field's or declared result's contract gives it
 plain type, as does a contract naming another binding, and `c as int64` keeps a field plain.
 Anonymous record types agree by field names and types, even
 when written in a different order, so one prints, like its JSON, with its fields in name
-order wherever it was written: `printl([y=2 x=1])` prints `[x=1 y=2]`. One converts to a shape whose integer fields
+order wherever it was written: `printl([y=2 x=1])` prints `[x=1 y=2]`. So a positional
+literal cannot fill one of two or more fields, whose written order its type does not keep:
+`let e:[symbol:uint8 depth:int64] = [a b]` is an error asking for `[symbol=a depth=b]`. One converts to a shape whose integer fields
 differ only in width (`[x:int]` where `[x:int64]` is wanted), each such field the
 proven narrowing a scalar `int` gets, or are floats (`[x:float64]`), each converted
 as a scalar integer is. Their shape can also be written directly in
