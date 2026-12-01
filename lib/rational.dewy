@@ -275,6 +275,26 @@ __as__ = ((value:Rational):>string=>{
         return "{value.numerator}/{value.denominator}"
     })
 
+# JSON's text for a rational (to_json): an exact number when its decimal ends (`3`, `0.75`),
+# else the fraction as a string (`"1/3"`). JSON numbers carry no repeating digits.
+_json_text=(value:Rational):>string=>{
+    if value.denominator =? 1 return "{value.numerator}"
+    let text=_decimal_text(value.numerator value.denominator false)
+    if "/" in? text return "\"{text}\""
+    text
+}
+_json_text_word=(value:RationalWord):>string=>_json_text(_widen(value))
+# (from_json: a number's text or a string's, `0.75`, `1e-3` or `"1/3"`; none when it is neither)
+_json_read=(text:string):>Rational?=>_parse(text)
+_json_read_word=(text:string):>RationalWord?=>{
+    let value=_parse(text)
+    if value is? none return none
+    match _narrow(value) {
+        w:RationalWord => w
+        _ => none
+    }
+}
+
 # n/d (reduced, d >? 1) in decimal. With d = 2^a 5^b m, the first max(a b) digits
 # never repeat and, when m >? 1, the next ones repeat with the period of 10
 # modulo m: the remainder comes back to where the period started. Without

@@ -55,8 +55,9 @@ from p"call_lookup_context.dewy" import (ci program_str_fn)
 from p"literal_context.dewy" import (check_to finalize_literal is_lit)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
-from p"rational_types.dewy" import (bundled_rational_type)
-from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_ident bc_int bc_map_keys bc_method bc_stmt bc_str)
+from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
+from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_map_keys bc_method bc_stmt bc_str)
+from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin)
 from p"checks_static.dewy" import (assertion_refuted static_truth)
 from p"collection_checks.dewy" import (as_conversion)
@@ -599,6 +600,18 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         }
         arg_type(args 2 T_INT);
         arg_type(args 3 T_INT);
+        # (a rational is a number, not its parts: an exact JSON number when its decimal ends,
+        # else the fraction as a string, lib/rational.dewy _json_text)
+        let word_rational=bundled_word_rational_type(t)
+        if word_rational or bundled_rational_type(t) {
+            let pos=nodes.ptr[n].pos
+            ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
+            let text=mk('call' pos)
+            nodes.ptr[text].a=int32(bc_field(bc_ident("$dewy_rational" pos) (if word_rational {"_json_text_word"} else {"_json_text"}) pos))
+            set_list(text [args[1]])
+            nodes[n] = nodes.ptr[bc_call("__json_put" [args[0] text] pos)]
+            return check_expr(n expected)
+        }
         let k=types.ptr[t].kind
         let fts:array<int64>=[]
         if k =? 'fixed' {fts.push(IntrinsicExpressionsWord(types.ptr[t].elem))}

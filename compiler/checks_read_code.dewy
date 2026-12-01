@@ -17,6 +17,8 @@ from p"node_store.dewy" import (NK)
 from p"types.jo" import (T_F32 T_I32 T_MAT4 fields is_float is_int is_union prune structs tkind ts_params types union_members variants)
 from p"type_ops.dewy" import (dt fixed_len mk_opt type_str)
 from p"refine_metadata.dewy" import (representation_type)
+from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
+from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"util.jo" import (files intern name_of pos_file pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 
@@ -147,6 +149,26 @@ dewy_call_text_in=(d:CodeWord):>string=>$unsafe {
 # ---------------- reading values from text (lib/std/text.jo) ----------------
 # __read_fields(r, x) for a value of type t: statements that read it with r (a __TextIn)
 read_code=(t:CodeWord rn:string xn:string pos:CodeWord):>array<int64>=>$unsafe {
+    let word_rational=bundled_word_rational_type(t)
+    if word_rational or bundled_rational_type(t) {
+        # JSON writes a rational as a number, or a string "n/d" (to_json): either is read whole
+        # by the rational's own reader, lib/rational.dewy _json_read; to_text's fields otherwise
+        ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
+        let reader=mk('call' pos)
+        nodes.ptr[reader].a=int32(bc_field(bc_ident("$dewy_rational" pos) (if word_rational {"_json_read_word"} else {"_json_read"}) pos))
+        set_list(reader [bc_ident("__rt" pos)])
+        let test=mk('iflet' pos)
+        nodes.ptr[test].name=int32(intern("__rq"))
+        nodes.ptr[test].a=int32(reader)
+        nodes.ptr[test].b=int32(bc_block([bc_assign(bc_ident(xn pos) bc_ident("__rq" pos) pos)] pos))
+        nodes.ptr[test].c=int32(bc_block([rcall("__tx_bad" rn [bc_str("expected a rational number, as 0.75 or \"1/3\"" pos)] pos)] pos))
+        add_flag(test 16)
+        let json=[bc_let("__rt" bc_call("__tx_word" [bc_ident(rn pos) bc_bool(true pos)] pos) pos) test]
+        return [bc_if(bc_field(bc_ident(rn pos) "json" pos) json read_code_plain(t rn xn pos) pos)]
+    }
+    read_code_plain(t rn xn pos)
+}
+read_code_plain=(t:CodeWord rn:string xn:string pos:CodeWord):>array<int64>=>$unsafe {
     let k=types.ptr[t].kind
     let st:array<int64>=[]
     if k =? 'struct_' {
