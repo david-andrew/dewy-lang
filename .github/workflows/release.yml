@@ -1,10 +1,23 @@
 name: Release toolchain
 
 # Publishes the toolchains CI built and tested for one commit as an immutable
-# prerelease, then rebuilds the website so its toolchain channel names it.
+# prerelease, then rebuilds the website so its nightly channel names it.
 # Nothing is rebuilt here: the four packages come from the certified CI run.
-# See docs/DEVELOPMENT.md, "Releases and installers".
+# nightly.yml calls it every day. See docs/DEVELOPMENT.md, "Releases and installers".
 "on":
+  workflow_call:
+    inputs:
+      sha:
+        required: true
+        type: string
+      branch:
+        required: false
+        default: master
+        type: string
+      site_ref:
+        required: false
+        default: master
+        type: string
   workflow_dispatch:
     inputs:
       sha:
@@ -88,6 +101,7 @@ jobs:
           done
       - name: Verify package revisions and payload hashes; assemble the assets
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN: ${{ steps.identity.outputs.run }}
         run: |
           python -m tools.compiler.release assemble "$SHA" artifacts dist
@@ -245,9 +259,9 @@ jobs:
             gh release delete "$TAG" --yes
           fi
 
-  # The website owns toolchain-channel.txt; its build writes it with
+  # The website owns the channel files; its build writes the nightly one with
   # `python -m tools.compiler.channel --tag TAG`. A failure here leaves the
-  # previous channel installable; rerun this job or dispatch the site.
+  # previous channels installable; rerun this job or dispatch the site.
   channel:
     needs: [prepare, publish]
     if: inputs.site_ref != ''
@@ -269,5 +283,5 @@ jobs:
         run: |
           python -m tools.compiler.channel --tag "$TAG" --repo "$GH_REPO" | tee toolchain-channel.txt
           { echo '```'; cat toolchain-channel.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Rebuild the website with the new channel
-        run: gh workflow run deploy-site.yml --ref "$SITE_REF" -f toolchain_release="$TAG"
+      - name: Rebuild the website with the new nightly channel
+        run: gh workflow run deploy-site.yml --ref "$SITE_REF" -f nightly_release="$TAG"

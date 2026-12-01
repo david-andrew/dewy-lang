@@ -1,9 +1,17 @@
-"""Write the toolchain channel pointer (toolchain-channel.txt) for a published release.
+"""Toolchain channels: the website's pointers to published releases.
 
     python3 -m tools.compiler.channel --tag dewy-0.0.0-dev.20261020.0123456789ab --output site/dist/toolchain-channel.txt
-    python3 -m tools.compiler.channel --latest --output site/dist/toolchain-channel.txt
+    python3 -m tools.compiler.channel --latest --output site/dist/toolchain-nightly.txt
+    python3 -m tools.compiler.channel --index --output site/dist/toolchain-releases.txt
+    python3 -m tools.compiler.channel --promote dewy-0.0.0-dev.20261020.0123456789ab
 
-The pointer names one published release and the SHA-256 of each asset an
+The website publishes two channel pointers: toolchain-channel.txt (stable,
+the release named by the DEWY_STABLE_TAG repository variable) and
+toolchain-nightly.txt (the newest published release), plus the release
+index toolchain-releases.txt. --promote checks a published release, makes
+it stable and redeploys the website; nothing is rebuilt.
+
+A pointer names one published release and the SHA-256 of each asset an
 installer may download. Format version 1, ASCII, LF line endings, at most
 64 lines; anything else is invalid:
 
@@ -15,6 +23,13 @@ installer may download. Format version 1, ASCII, LF line endings, at most
 Installers read it line by line and never evaluate it. The digests come from
 the release's SHA256SUMS and must agree with GitHub's own asset digests; the
 release must be published and carry every platform archive and installer.
+
+The index lists every published toolchain release, newest commit date
+first, in the same plain style:
+
+    dewy-toolchain-releases 1
+    release <tag>                          (zero or more lines)
+    end
 """
 from __future__ import annotations
 
@@ -22,6 +37,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -33,6 +49,8 @@ ARCHIVES = tuple(f'dewy-core-{platform}.tar.gz' for platform in PLATFORMS)
 INSTALLERS = ('install.sh', 'install.ps1')
 ASSETS = ARCHIVES + INSTALLERS
 HEADER = 'dewy-toolchain-channel 1'
+INDEX_HEADER = 'dewy-toolchain-releases 1'
+STABLE_VARIABLE = 'DEWY_STABLE_TAG'
 TAG = re.compile(r'dewy-[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{8}\.[0-9a-f]{12}')
 ASSET = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -91,6 +109,32 @@ def parse(text: str) -> tuple[str, dict[str, str]]:
     return lines[1][8:], sums
 
 
+def render_index(tags: list[str]) -> str:
+    for tag in tags:
+        if not TAG.fullmatch(tag):
+            raise ChannelError(f'not a toolchain release tag: {tag!r}')
+    if len(set(tags)) != len(tags):
+        raise ChannelError('the release index repeats a tag')
+    text = '\n'.join([INDEX_HEADER, *(f'release {tag}' for tag in tags), 'end']) + '\n'
+    parse_index(text)
+    return text
+
+
+def parse_index(text: str) -> list[str]:
+    """The reference parser for toolchain-releases.txt."""
+    if not text.isascii() or '\r' in text or not text.endswith('\n'):
+        raise ChannelError('release index must be ASCII with LF line endings')
+    lines = text[:-1].split('\n')
+    if lines[0] != INDEX_HEADER or lines[-1] != 'end' or len(lines) < 2:
+        raise ChannelError('malformed release index')
+    tags = []
+    for line in lines[1:-1]:
+        if not line.startswith('release ') or not TAG.fullmatch(line[8:]):
+            raise ChannelError(f'malformed release index line: {line!r}')
+        tags.append(line[8:])
+    return tags
+
+
 def fetch(url: str, *, api: bool = False) -> bytes:
     headers = {'User-Agent': 'dewy-channel'}
     token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
@@ -100,6 +144,24 @@ def fetch(url: str, *, api: bool = False) -> bytes:
             headers['Authorization'] = f'Bearer {token}'
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
         return response.read()
+
+
+def newest_first(release: dict) -> tuple[str, str]:
+    """Order by the commit date in the tag, then by publication time."""
+    return release['tag_name'].split('.')[-2], release.get('published_at') or ''
+
+
+def published_releases(repo: str) -> list[dict]:
+    """Every published toolchain release, newest first."""
+    releases, page = [], 1
+    while True:
+        batch = json.loads(fetch(f'https://api.github.com/repos/{repo}/releases?per_page=100&page={page}', api=True))
+        releases += batch
+        if len(batch) < 100:
+            break
+        page += 1
+    found = [r for r in releases if not r['draft'] and TAG.fullmatch(r['tag_name'])]
+    return sorted(found, key=newest_first, reverse=True)
 
 
 def published(repo: str, tag: str | None) -> dict:
@@ -114,11 +176,10 @@ def published(repo: str, tag: str | None) -> dict:
                 raise ChannelError(f'{tag} is not a published release of {repo}') from error
             raise
     else:
-        releases = json.loads(fetch(f'https://api.github.com/repos/{repo}/releases?per_page=100', api=True))
-        candidates = [r for r in releases if not r['draft'] and TAG.fullmatch(r['tag_name'])]
+        candidates = published_releases(repo)
         if not candidates:
             raise ChannelError(f'{repo} has no published toolchain release')
-        release = max(candidates, key=lambda r: r['published_at'])
+        release = candidates[0]
     if release.get('draft') or release['tag_name'] != (tag or release['tag_name']):
         raise ChannelError(f'{release["tag_name"]} is not published')
     return release
@@ -142,11 +203,33 @@ def channel_for(repo: str, tag: str | None, sums_text: str | None = None) -> str
     return render(tag, sums)
 
 
+def gh(*args: str) -> str:
+    result = subprocess.run(['gh', *args], capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ChannelError(f'gh {" ".join(args)}: {result.stderr.strip()}')
+    return result.stdout
+
+
+def promote(repo: str, tag: str, ref: str = 'master') -> str:
+    """Make a published, complete release stable and redeploy the website."""
+    channel_for(repo, tag)
+    try:
+        before = gh('variable', 'get', STABLE_VARIABLE, '--repo', repo).strip()
+    except ChannelError:
+        before = 'unset'
+    gh('variable', 'set', STABLE_VARIABLE, '--body', tag, '--repo', repo)
+    gh('workflow', 'run', 'deploy-site.yml', '--ref', ref, '--repo', repo)
+    return (f'Stable is now {tag} (was {before}). The website deploy that publishes it is running:\n'
+            f'  gh run list --repo {repo} --workflow deploy-site.yml --limit 1\n')
+
+
 def main(argv: list[str] | None = None) -> int:
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     which = cli.add_mutually_exclusive_group(required=True)
     which.add_argument('--tag', help='published release tag')
     which.add_argument('--latest', action='store_true', help='the newest published toolchain release')
+    which.add_argument('--index', action='store_true', help='the index of every published toolchain release')
+    which.add_argument('--promote', metavar='TAG', help=f'make TAG stable ({STABLE_VARIABLE}) and redeploy the website')
     cli.add_argument('--sums', type=Path, help='use this SHA256SUMS instead of downloading it (requires --tag)')
     cli.add_argument('--repo', default=REPO)
     cli.add_argument('--output', type=Path, help='write here instead of stdout')
@@ -154,7 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.sums and not args.tag:
         cli.error('--sums requires --tag')
     try:
-        text = channel_for(args.repo, args.tag, args.sums.read_text() if args.sums else None)
+        if args.promote:
+            text = promote(args.repo, args.promote)
+        elif args.index:
+            text = render_index([r['tag_name'] for r in published_releases(args.repo)])
+        else:
+            text = channel_for(args.repo, args.tag, args.sums.read_text() if args.sums else None)
     except (ChannelError, OSError, KeyError, json.JSONDecodeError) as error:
         print(f'channel: {error}', file=sys.stderr)
         return 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import tarfile
@@ -204,3 +205,69 @@ def test_assemble_rejects_a_package_for_another_host(artifacts):
     archive = artifacts / 'macos-arm64' / 'dewy-core-macos-arm64.tar.gz'
     with pytest.raises(release.ReleaseError, match='not a linux-arm64 package'):
         release.check_archive(archive, SHA, 'linux-arm64', VERSION)
+
+
+def test_release_index_round_trip():
+    tags = [TAG, TAG.replace('20261020', '20261019')]
+    text = channel.render_index(tags)
+    assert text == f'dewy-toolchain-releases 1\nrelease {tags[0]}\nrelease {tags[1]}\nend\n'
+    assert channel.parse_index(text) == tags
+    assert channel.parse_index(channel.render_index([])) == []
+    for bad in ('', text.replace('\n', '\r\n'), text.replace('end\n', ''), text.replace('release dewy', 'release $(x) dewy'),
+                'dewy-toolchain-releases 2\nend\n'):
+        with pytest.raises(channel.ChannelError):
+            channel.parse_index(bad)
+    with pytest.raises(channel.ChannelError):
+        channel.render_index([TAG, TAG])
+
+
+def test_channel_releases_are_newest_commit_date_first():
+    releases = [{'tag_name': 'dewy-0.0.0-dev.20261125.aaaaaaaaaaaa', 'published_at': '2026-12-01T00:00:00Z'},
+                {'tag_name': 'dewy-0.0.0-dev.20261201.bbbbbbbbbbbb', 'published_at': '2026-12-01T01:00:00Z'},
+                {'tag_name': 'dewy-0.0.0-dev.20261201.cccccccccccc', 'published_at': '2026-12-01T02:00:00Z'}]
+    ordered = sorted(releases, key=channel.newest_first, reverse=True)
+    assert [r['tag_name'][-1] for r in ordered] == ['c', 'b', 'a']
+
+
+def nightly_case(passed, released=(), uncertified=(), differ=()):
+    commits = [f'{n:040x}' for n in range(5, 0, -1)]  # newest first: ...5, ...4, ...
+    def certify_one(sha):
+        if sha in uncertified:
+            raise release.ReleaseError(f'{sha} is not certified: artifacts expired')
+    tags = [f'dewy-0.0.0-dev.20261201.{sha[:12]}' for sha in released]
+    return release.pick_nightly(commits, set(passed), tags, certify_one, lambda sha: sha in differ)
+
+
+def test_nightly_picks_the_newest_certified_commit():
+    c = [f'{n:040x}' for n in range(6)]
+    assert nightly_case({c[2], c[4]}) == (c[4], f'releasing {c[4]}, master\'s newest certified commit')
+    # A certification failure (expired artifacts) falls back to the next certified commit.
+    assert nightly_case({c[2], c[4]}, uncertified={c[4]})[0] == c[2]
+    sha, reason = nightly_case({c[2], c[4]}, released={c[4]})
+    assert sha is None and 'already has a release' in reason
+    sha, reason = nightly_case({c[4]}, differ={c[4]})
+    assert sha is None and 'workflows differ' in reason
+    sha, reason = nightly_case(set())
+    assert sha is None and 'no certified commit' in reason
+
+
+def test_notes_list_the_commits_since_the_previous_release(tmp_path, monkeypatch):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    def run(*args):
+        return subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True, text=True,
+                              env={**os.environ, 'GIT_AUTHOR_NAME': 'a', 'GIT_AUTHOR_EMAIL': 'a@a',
+                                   'GIT_COMMITTER_NAME': 'a', 'GIT_COMMITTER_EMAIL': 'a@a'}).stdout.strip()
+    run('init', '-q')
+    shas = []
+    for subject in ('First', 'Released one', 'Add a thing', 'Fix a thing'):
+        run('commit', '-q', '--allow-empty', '-m', subject)
+        shas.append(run('rev-parse', 'HEAD'))
+    monkeypatch.setattr(release, 'ROOT', repo)
+    tags = [f'dewy-0.0.0-dev.20261201.{shas[1][:12]}', f'dewy-0.0.0-dev.20261201.{shas[0][:12]}']
+    text = release.changes(shas[3], tags)
+    assert text.splitlines()[0] == f'Changes since {shas[1][:12]}:'
+    assert [line.split(' ', 2)[2] for line in text.splitlines() if line.startswith('- ')] == ['Fix a thing', 'Add a thing']
+    assert release.changes(shas[3], []) == ''
+    monkeypatch.setattr(release, 'MAX_CHANGES', 1)
+    assert release.changes(shas[3], tags).strip().splitlines()[-1] == '- ... and 1 more'

@@ -42,16 +42,33 @@ def copy_install_scripts():
         source = REPO_ROOT/name
         if source.exists(): shutil.copy2(source,DIST/name)
         else: print(f'warning: {name} is absent; installer agent must supply it',file=sys.stderr)
-    channel = REPO_ROOT/'tools/compiler/channel.py'
-    tag = os.environ.get('DEWY_CHANNEL_TAG')
-    if channel.is_file() and (tag or os.environ.get('CI')):
-        # A deploy names its release; other CI builds point at the newest published toolchain.
-        which=['--tag',tag] if tag else ['--latest']
-        if subprocess.call([sys.executable,'-m','tools.compiler.channel',*which,'--output',str(DIST/'toolchain-channel.txt')],cwd=REPO_ROOT):
-            if tag: sys.exit(f'error: cannot write the channel for {tag}')
-            print('warning: no toolchain-channel.txt: no published toolchain release yet',file=sys.stderr)
-    else:
-        print('warning: no toolchain-channel.txt: supply channel.py and DEWY_CHANNEL_TAG after publishing a complete release',file=sys.stderr)
+    write_channels()
+
+
+# (file, selection, what it is) for each published pointer; see tools/compiler/channel.py.
+CHANNEL_FILES = (('toolchain-channel.txt','DEWY_STABLE_TAG','stable'),
+                 ('toolchain-nightly.txt','DEWY_NIGHTLY_TAG','nightly'),
+                 ('toolchain-releases.txt',None,'release index'))
+
+
+def write_channels():
+    """Stable is the DEWY_STABLE_TAG repository variable; nightly is the newest
+    published release unless DEWY_NIGHTLY_TAG names it. A deploy must publish
+    all three files (DEWY_REQUIRE_CHANNELS); other builds skip what they can't."""
+    required = os.environ.get('DEWY_REQUIRE_CHANNELS') == 'true'
+    if not (os.environ.get('CI') or os.environ.get('DEWY_STABLE_TAG')):
+        print('warning: no toolchain channels: a CI build or DEWY_STABLE_TAG writes them',file=sys.stderr)
+        return
+    for name,variable,what in CHANNEL_FILES:
+        tag = os.environ.get(variable) if variable else None
+        if what=='stable' and not tag:
+            if required: sys.exit('error: the DEWY_STABLE_TAG repository variable names no stable release; see docs/DEVELOPMENT.md')
+            print('warning: no toolchain-channel.txt: DEWY_STABLE_TAG is unset',file=sys.stderr)
+            continue
+        which = ['--tag',tag] if tag else ['--latest'] if what=='nightly' else ['--index']
+        if subprocess.call([sys.executable,'-m','tools.compiler.channel',*which,'--output',str(DIST/name)],cwd=REPO_ROOT):
+            if required or tag: sys.exit(f'error: cannot write {name}')
+            print(f'warning: no {name}: no published toolchain release yet',file=sys.stderr)
 
 
 def channel_release(identity):
@@ -60,14 +77,26 @@ def channel_release(identity):
     return parse(identity)[0]
 
 
-def channel_html(identity):
-    """Install-page availability text: the channel's release, or the checkout fallback."""
-    if identity is None:
+def read_channel(name):
+    path=DIST/name
+    return path.read_text() if path.is_file() else None
+
+
+def channel_html(stable, nightly):
+    """Install-page channel table: each channel's release, or the checkout fallback."""
+    if stable is None and nightly is None:
         return '<p class="notice">No toolchain release is attached to this website build. Use the <a href="#checkout">checkout instructions</a> below.</p>'
-    tag=channel_release(identity)
-    return (f'<p>Current release: <code>{html.escape(tag)}</code>. The installers below download it and verify every archive against the '
-            '<a href="/toolchain-channel.txt">published toolchain channel</a>.</p><details><summary>Release identity and digests</summary><pre>'
-            +html.escape(identity)+'</pre></details>')
+    rows=[]
+    for label,identity,name,how,note in (
+            ('Stable',stable,'toolchain-channel.txt','the default','Moves at language milestones.'),
+            ('Nightly',nightly,'toolchain-nightly.txt','<code>--nightly</code> (<code>-Nightly</code> on Windows)','Master\'s newest tested commit, published daily.')):
+        if identity is None: continue
+        tag=html.escape(channel_release(identity))
+        rows.append(f'<tr><th scope="row">{label}</th><td><a href="https://github.com/david-andrew/dewy-lang/releases/tag/{tag}"><code>{tag}</code></a></td>'
+                    f'<td>{how}</td><td>{note} <a href="/{name}">Digests</a>.</td></tr>')
+    return ('<div class="coverage-scroll"><table><thead><tr><th>Channel</th><th>Release</th><th>Installer option</th><th>Notes</th></tr></thead><tbody>'+''.join(rows)+'</tbody></table></div>'
+            '<p>The installers verify every archive against the channel\'s digests. Every published release stays installable: '
+            '<code>dewy update --list</code> shows them, and <a href="/toolchain-releases.txt">the release index</a> lists them.</p>')
 
 
 def show_outputs(markdown):
@@ -224,7 +253,7 @@ def main(argv=None):
     dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=REPO_ROOT,text=True))
     run_url=(f'{os.environ.get("GITHUB_SERVER_URL","https://github.com")}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}' if os.environ.get('GITHUB_RUN_ID') else None)
     coverage.update({'schema':1,'revision':revision,'source_dirty':dirty,'generated_at':datetime.now(timezone.utc).isoformat(),
-                     'release_tag':os.environ.get('DEWY_CHANNEL_TAG'),'run_url':run_url,'examples':examples})
+                     'release_tag':os.environ.get('DEWY_STABLE_TAG'),'run_url':run_url,'examples':examples})
     playground,web=build_playground(compiler,scratch,node);coverage['web']=web
     ladder=coverage['ladder'];rows=ladder['results']
     def esc(s):return html.escape(str(s))
@@ -235,15 +264,16 @@ def main(argv=None):
             f'<li><code>{esc(r["program"])}</code>: {esc(r["error"])}</li>' for r in failures)+'</ul>'
     counts={m:sum(e['mode']==m for e in examples) for m in ('run','test','check','reject','design-only')}
     example_html='<p>'+', '.join(f'{v} {k}' for k,v in counts.items())+'. Check/reject rows measure diagnostics and checking; only run and test rows compare stdout.</p><details><summary>Exact snippet IDs</summary><ul>'+''.join(f'<li>{esc(e["id"])}: {e["mode"]} — {e["status"]}</li>' for e in examples)+'</ul></details>'
-    channel_exists=(DIST/'toolchain-channel.txt').is_file()
-    channel_identity = (DIST/'toolchain-channel.txt').read_text() if channel_exists else None
+    channel_identity = read_channel('toolchain-channel.txt'); nightly_identity = read_channel('toolchain-nightly.txt')
+    channel_exists = channel_identity is not None
     coverage['channel_identity'] = channel_identity
     if channel_exists: coverage['release_tag'] = channel_release(channel_identity)
+    coverage['nightly_tag'] = channel_release(nightly_identity) if nightly_identity else None
     (DIST/'coverage/index.json').write_text(json.dumps(coverage,indent=2)+'\n')
     REPLACEMENTS.update({
       'coverage':site_coverage.render(coverage,revision),
-      'revisions':f'<p>Website source: <code>{revision}</code>{" (working tree modified)" if dirty else ""}. Generated {esc(coverage["generated_at"])}.</p><p>Compiler SHA-256: <code class="digest">{ladder["compiler_sha256"]}</code>. Target: native-release on {esc(ladder["host"])}.</p><p>Downloadable release: {esc(coverage["release_tag"]) if channel_exists else "no channel generated by this build"}.</p>'+ ('<details><summary>Downloadable release identity and digests</summary><pre>'+esc(channel_identity)+'</pre></details>' if channel_exists else '')+ (f'<p><a href="{esc(run_url)}">Build run</a></p>' if run_url else '<p>Local build; no CI run attached.</p>')+'<p><a href="/coverage/index.json">Machine-readable coverage</a> · <a href="/coverage/ladder.json">Fresh ladder results</a></p>',
-      'channel':channel_html(channel_identity),
+      'revisions':f'<p>Website source: <code>{revision}</code>{" (working tree modified)" if dirty else ""}. Generated {esc(coverage["generated_at"])}.</p><p>Compiler SHA-256: <code class="digest">{ladder["compiler_sha256"]}</code>. Target: native-release on {esc(ladder["host"])}.</p><p>Downloadable releases: stable {esc(coverage["release_tag"]) if channel_exists else "(no channel generated by this build)"}, nightly {esc(coverage["nightly_tag"] or "(none)")}.</p>'+ ('<details><summary>Stable release identity and digests</summary><pre>'+esc(channel_identity)+'</pre></details>' if channel_exists else '')+ (f'<p><a href="{esc(run_url)}">Build run</a></p>' if run_url else '<p>Local build; no CI run attached.</p>')+'<p><a href="/coverage/index.json">Machine-readable coverage</a> · <a href="/coverage/ladder.json">Fresh ladder results</a></p>',
+      'channel':channel_html(channel_identity,nightly_identity),
       'examples':example_html,'ladder':ladder_html,'playground':playground,
       'web':'<ul>'+''.join(f'<li>{esc(r["id"])}: tested example · wasm-release · {esc(r["runner"])}</li>' for r in web)+'</ul>'})
     for p in DIST.rglob('*.html'):

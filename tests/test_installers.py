@@ -63,8 +63,8 @@ def revision_for(label: str) -> str:
     return hashlib.sha1(label.encode()).hexdigest()
 
 
-def tag_for(revision: str) -> str:
-    return f'dewy-0.0.0-dev.{DATE}.{revision[:12]}'
+def tag_for(revision: str, date: str = DATE) -> str:
+    return f'dewy-0.0.0-dev.{date}.{revision[:12]}'
 
 
 def fake_compiler(label: str, behavior: str = '') -> bytes:
@@ -130,16 +130,22 @@ def fake_archive(path: Path, platform_name: str, revision: str, label: str, *,
 
 
 class Releases:
-    """A release download root (<root>/<tag>/<asset>) and a channel file."""
+    """A release download root (<root>/<tag>/<asset>) and a website with the
+    stable and nightly channel files, the release index and install.sh."""
 
     def __init__(self, root: Path):
         self.root = root / 'served'
         self.root.mkdir(parents=True)
         self.channel = root / 'toolchain-channel.txt'
+        self.nightly = root / 'toolchain-nightly.txt'
+        self.index = root / 'toolchain-releases.txt'
+        self.tags: list[str] = []
+        shutil.copyfile(ROOT / 'install.sh', root / 'install.sh')
 
-    def publish(self, label: str, *, archive=None, revision: str | None = None, **fake) -> str:
+    def publish(self, label: str, *, archive=None, revision: str | None = None, date: str = DATE,
+                installer: bytes | None = None, **fake) -> str:
         revision = revision or revision_for(label)
-        tag = tag_for(revision)
+        tag = tag_for(revision, date)
         directory = self.root / tag
         directory.mkdir()
         for platform_name in channel.PLATFORMS:
@@ -151,14 +157,20 @@ class Releases:
             asset.with_name(asset.name + '.sha256').write_text(f'{sha256(asset)}  {asset.name}\n', newline='\n')
         for name in channel.INSTALLERS:
             shutil.copyfile(ROOT / name, directory / name)
+        if installer is not None:
+            (directory / 'install.sh').write_bytes(installer)
         # Release files are LF everywhere, as release.py writes them on Linux.
         (directory / 'SHA256SUMS').write_text(
             ''.join(f'{sha256(directory / name)}  {name}\n' for name in channel.ASSETS), newline='\n')
+        self.tags.append(tag)
+        # Newest commit date first, then the later publication.
+        order = sorted(range(len(self.tags)), key=lambda i: (self.tags[i].split('.')[-2], i), reverse=True)
+        self.index.write_text(channel.render_index([self.tags[i] for i in order]), newline='\n')
         return tag
 
-    def point(self, tag: str) -> None:
+    def point(self, tag: str, which: str = 'stable') -> None:
         sums = channel.parse_sums((self.root / tag / 'SHA256SUMS').read_text())
-        self.channel.write_text(channel.render(tag, sums), newline='\n')
+        (self.channel if which == 'stable' else self.nightly).write_text(channel.render(tag, sums), newline='\n')
 
 
 class Server:
@@ -587,6 +599,139 @@ def test_interruption_at_any_point_leaves_a_working_toolchain(world):
     assert [p.name for p in (world.prefix / 'libexec').iterdir()] == ['dewy-install.sh']
 
 
+def channel_of(prefix: Path) -> str:
+    return (prefix / 'toolchains/channel').read_text()
+
+
+@posix_only
+def test_channels_switch_pin_and_list(world):
+    a = world.releases.publish('a')
+    b = world.releases.publish('b')
+    world.releases.point(a)
+    world.releases.point(b, 'nightly')
+    out = install(world, '--no-modify-path').stdout
+    assert 'following stable' in out
+    assert pointer(world.prefix) == [a, ''] and channel_of(world.prefix) == 'stable\n'
+    assert launch(world.prefix, 'version', env=world.env).stdout == f'{a} (stable)\n'
+    assert launch(world.prefix, '--version', env=world.env).stdout == f'{a}\n'
+
+    launch(world.prefix, 'update', '--nightly', env=world.env)
+    assert pointer(world.prefix) == [b, a]
+    assert launch(world.prefix, 'version', env=world.env).stdout == f'{b} (nightly)\n'
+    c = world.releases.publish('c')
+    world.releases.point(c, 'nightly')
+    launch(world.prefix, 'update', env=world.env)  # follows nightly
+    assert pointer(world.prefix) == [c, b]
+
+    listing = launch(world.prefix, 'update', '--list', env=world.env).stdout.splitlines()
+    assert f'  {c}  (nightly, installed)' in listing
+    assert f'  {b}  (previous)' in listing and f'  {a}  (stable)' in listing
+    assert listing.index(f'  {c}  (nightly, installed)') < listing.index(f'  {a}  (stable)')
+    assert f'Installed: {c}, following nightly.' in listing
+
+    # Pinning: a plain update keeps the pinned release until a channel is chosen again.
+    launch(world.prefix, 'update', '--release', b, env=world.env)
+    assert pointer(world.prefix) == [b, c] and channel_of(world.prefix) == 'pinned\n'
+    assert launch(world.prefix, 'version', env=world.env).stdout == f'{b} (pinned)\n'
+    before = snapshot(world.prefix)
+    out = launch(world.prefix, 'update', env=world.env).stdout
+    assert f'pinned to {b}' in out and 'dewy update --stable' in out
+    assert snapshot(world.prefix) == before
+
+    launch(world.prefix, 'update', '--stable', env=world.env)
+    assert pointer(world.prefix) == [a, b] and channel_of(world.prefix) == 'stable\n'
+    # Switching to a channel whose release is already active only records the channel.
+    world.releases.point(a, 'nightly')
+    out = launch(world.prefix, 'update', '--nightly', env=world.env).stdout
+    assert out == f'Dewy is up to date ({a}), now following nightly (dewy update installs its newest release).\n'
+    assert channel_of(world.prefix) == 'nightly\n' and pointer(world.prefix) == [a, b]
+    # Rollback keeps the channel.
+    launch(world.prefix, 'rollback', env=world.env)
+    assert pointer(world.prefix) == [b, a] and channel_of(world.prefix) == 'nightly\n'
+
+    conflict = launch(world.prefix, 'update', '--stable', '--nightly', env=world.env, check=False)
+    assert conflict.returncode != 0 and 'choose one of' in conflict.stderr
+    bad = launch(world.prefix, 'rollback', '--nightly', env=world.env, check=False)
+    assert bad.returncode != 0 and pointer(world.prefix) == [b, a]
+
+
+@posix_only
+def test_fresh_nightly_install_and_listing_without_install(world):
+    a = world.releases.publish('a')
+    b = world.releases.publish('b')
+    world.releases.point(a)
+    world.releases.point(b, 'nightly')
+    listing = install(world, '--list').stdout.splitlines()
+    assert f'  {b}  (nightly)' in listing and f'  {a}  (stable)' in listing
+    assert any(line.startswith('Nothing is installed') for line in listing)
+    assert not world.prefix.exists()
+    install(world, '--nightly', '--no-modify-path', stdin=(ROOT / 'install.sh').read_text())
+    assert pointer(world.prefix) == [b, ''] and channel_of(world.prefix) == 'nightly\n'
+    # A plain install, like the website's one-liner, follows stable.
+    install(world, '--no-modify-path')
+    assert pointer(world.prefix) == [a, b] and channel_of(world.prefix) == 'stable\n'
+    world.releases.nightly.unlink()
+    result = install(world, '--nightly', check=False)
+    assert result.returncode != 0 and 'toolchain-nightly.txt' in result.stderr
+    assert pointer(world.prefix) == [a, b]
+
+
+@posix_only
+def test_release_by_date_or_commit(world):
+    a = world.releases.publish('a', revision='abcdef1' + '1' * 33, date='20261020')
+    b = world.releases.publish('b', revision='abcdef2' + '2' * 33, date='20261021')
+    c = world.releases.publish('c', revision='0123456' + '3' * 33, date='20261021')
+    world.releases.point(a)
+    install(world, '--release', '2026-10-21', '--no-modify-path')
+    assert pointer(world.prefix) == [c, '']  # that day's newest release
+    launch(world.prefix, 'update', '--release', 'abcdef1', env=world.env)
+    assert pointer(world.prefix) == [a, c]
+    launch(world.prefix, 'update', '--release', 'abcdef2' + '2' * 33, env=world.env)
+    assert pointer(world.prefix) == [b, a] and channel_of(world.prefix) == 'pinned\n'
+    for query, problem in [('abcdef', 'not a Dewy toolchain release tag'), ('2026-10-22', 'no published release matches'),
+                           ('1111111', 'no published release matches')]:
+        result = launch(world.prefix, 'update', '--release', query, env=world.env, check=False)
+        assert result.returncode != 0 and problem in result.stderr, result.stderr
+    world.releases.publish('d', revision='abcdef1' + '4' * 33)
+    result = launch(world.prefix, 'update', '--release', 'abcdef1', env=world.env, check=False)
+    assert result.returncode != 0 and 'matches several releases' in result.stderr
+    world.releases.index.write_text('dewy-toolchain-releases 1\nrelease $(touch pwned)\nend\n')
+    result = launch(world.prefix, 'update', '--list', env=world.env, check=False)
+    assert result.returncode != 0 and 'invalid release index' in result.stderr
+    assert pointer(world.prefix) == [b, a] and not list(world.tmp.rglob('pwned'))
+
+
+OLD_INSTALLER = (ROOT / 'install.sh').read_text().replace('# dewy-installer-revision 2\n', '').replace(
+    'main() {\n', 'main() {\n    echo "older installer ran" >&2\n', 1).encode()
+
+
+@posix_only
+@pytest.mark.parametrize('piped', [False, True], ids=['file', 'piped'])
+def test_an_older_release_installer_never_becomes_the_updater(world, piped):
+    # Releases from before channels carry installers that cannot switch them.
+    old = world.releases.publish('old', installer=OLD_INSTALLER)
+    new = world.releases.publish('new')
+    world.releases.point(old)
+    world.releases.point(new, 'nightly')
+    result = install(world, '--no-modify-path', stdin=(ROOT / 'install.sh').read_text() if piped else None)
+    assert 'older installer ran' not in result.stderr
+    updater = world.prefix / 'libexec/dewy-install.sh'
+    assert sha256(updater) == sha256(ROOT / 'install.sh')
+    result = launch(world.prefix, 'update', '--nightly', env=world.env)
+    assert 'older installer ran' not in result.stderr and pointer(world.prefix) == [new, old]
+    result = launch(world.prefix, 'update', '--release', old, env=world.env)
+    assert 'older installer ran' not in result.stderr and pointer(world.prefix) == [old, new]
+    assert sha256(updater) == sha256(ROOT / 'install.sh')
+    assert launch(world.prefix, 'version', env=world.env).stdout == f'{old} (pinned)\n'
+
+
+def test_installer_revision_line_matches_the_code():
+    text = (ROOT / 'install.sh').read_text()
+    assert text.splitlines()[2] == '# dewy-installer-revision 2' and '    installer_revision=2\n' in text
+    ps = (ROOT / 'install.ps1').read_text()
+    assert ps.splitlines()[1] == '# dewy-installer-revision 2' and "$InstallerRevision = 2\n" in ps
+
+
 @pytest.mark.nightly
 @posix_only
 def test_waits_for_a_running_installer(world):
@@ -726,7 +871,7 @@ esac''', TOOLCHAIN_LOCK=str(world.prefix / 'toolchains/.lock'), CHANNEL_FILE=str
         assert not world.releases.channel.exists()
     assert pointer(world.prefix) == [b, a]
     assert sha256(updater) == sha256(world.releases.root / b / 'install.sh')
-    assert launch(world.prefix, 'version', env=world.env).stdout == f'{b}\n'
+    assert launch(world.prefix, 'version', env=world.env).stdout == f'{b} ({"pinned" if explicit else "stable"})\n'
     launch(world.prefix, 'rollback', env=world.env)
     assert launch(world.prefix, '--version', env=world.env).stdout == f'{a}\n'
 
@@ -842,14 +987,42 @@ def test_powershell_install_update_and_rollback(ps_world, real_toolchain, shell,
     cmd(prefix, 'update', env=env)
     assert pointer(prefix) == [b, a]
     assert sha256(updater) == sha256(target_installer)
-    for query in ('version', '--version'):
-        assert cmd(prefix, query, env=env).stdout == f'{b}\n'
+    assert cmd(prefix, '--version', env=env).stdout == f'{b}\n'
+    assert cmd(prefix, 'version', env=env).stdout == f'{b} (stable)\n'
     cmd(prefix, 'rollback', env=env)
     assert pointer(prefix) == [a, b]
     c = releases.publish('real c', archive=real_archive(real_toolchain))
     cmd(prefix, 'update', '--release', c, env=env)
     assert pointer(prefix) == [c, a]
     assert toolchains(prefix) == sorted([a, c])
+    assert cmd(prefix, 'version', env=env).stdout == f'{c} (pinned)\n'
+
+
+@windows_only
+def test_powershell_channels(ps_world, real_toolchain):
+    releases, env, prefix = ps_world
+    shell = POWERSHELLS[0]
+    a = releases.publish('real a', archive=real_archive(real_toolchain))
+    b = releases.publish('real b', archive=real_archive(real_toolchain), date='20261021')
+    releases.point(a)
+    releases.point(b, 'nightly')
+    powershell(shell, '-Nightly', '-Prefix', str(prefix), '-NoModifyPath', env=env)
+    assert pointer(prefix) == [b, '']
+    assert cmd(prefix, 'version', env=env).stdout == f'{b} (nightly)\n'
+    cmd(prefix, 'update', '--stable', env=env)
+    assert pointer(prefix) == [a, b]
+    assert cmd(prefix, 'version', env=env).stdout == f'{a} (stable)\n'
+    cmd(prefix, 'update', '--release', '2026-10-21', env=env)
+    assert cmd(prefix, 'version', env=env).stdout == f'{b} (pinned)\n'
+    before = snapshot(prefix)
+    assert 'pinned' in cmd(prefix, 'update', env=env).stdout
+    assert snapshot(prefix) == before
+    listing = cmd(prefix, 'update', '--list', env=env).stdout
+    assert f'{b}  (nightly, installed)' in listing and f'{a}  (stable, previous)' in listing
+    assert 'now following nightly' in cmd(prefix, 'update', '--nightly', env=env).stdout
+    assert cmd(prefix, 'version', env=env).stdout == f'{b} (nightly)\n'
+    cmd(prefix, 'rollback', env=env)
+    assert pointer(prefix) == [a, b]
 
 
 @windows_only

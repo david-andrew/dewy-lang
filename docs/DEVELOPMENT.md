@@ -294,11 +294,29 @@ holds `dewy-core/` with `bin/`, `lib/`, `PACKAGE.json` (payload hashes) and
 `RELEASE`, plain text: `dewy-toolchain-release 1`, then `version`, `platform`
 and `revision` lines.
 
+Two channels name releases. **Nightly** is the newest published release:
+`.github/workflows/nightly.yml` runs daily at 05:30 UTC (or by hand:
+`gh workflow run nightly.yml`), picks master's newest first-parent commit
+with a successful push run of CI that certifies (`release nightly`), and
+calls `release.yml` for it. It publishes nothing when that commit already
+has a release, or when the commit's `.github/workflows` differ from master's
+head (GitHub refuses such a release; a commit that changes only paths CI
+ignores is never certified, so the nightly waits for the next one).
+**Stable** is the `DEWY_STABLE_TAG` repository variable, moved at language
+milestones with one command, which checks that the release is published and
+complete, sets the variable and redeploys the site; nothing is rebuilt:
+
 ```sh
-gh workflow run release.yml -f sha=<40-digit commit> -f branch=master [-f site_ref=master]
+python3 -m tools.compiler.channel --promote TAG
+gh workflow run release.yml -f sha=<40-digit commit> -f branch=master [-f site_ref=master]   # one release by hand
 ```
 
-`.github/workflows/release.yml`, in order:
+(A repository variable, not a tracked file: a workflow's built-in token
+cannot write variables, but a commit pushed by a workflow would race
+`land.sh`'s local fast-forward of master. Promotion runs from a maintainer's
+`gh`.)
+
+`.github/workflows/release.yml` (dispatched, or called by `nightly.yml`), in order:
 
 1. Requires the commit to be on `branch` and a successful push run of CI for
    that exact commit in which every job passed, including the speed gate and all
@@ -311,24 +329,31 @@ gh workflow run release.yml -f sha=<40-digit commit> -f branch=master [-f site_r
 4. Installs the draft's assets on all four hosts, then builds and runs a
    program natively and for the web.
 5. Publishes the release as a prerelease with `--latest=false`. A failed run
-   deletes its unpublished draft.
-6. Dispatches `deploy-site.yml` on `site_ref` with input `toolchain_release`
+   deletes its unpublished draft. The notes list the commit subjects since
+   the newest earlier release the commit descends from (`release notes`).
+6. Dispatches `deploy-site.yml` on `site_ref` with input `nightly_release`
    (leave `site_ref` empty to skip this).
 
-Install, update and roll back:
+Install, switch, update and roll back:
 
 ```sh
-curl -fsSL https://dewy-lang.org/install.sh | bash        # [-s -- --release TAG --prefix DIR --no-modify-path]
-dewy update [--release TAG]
+curl -fsSL https://dewy-lang.org/install.sh | bash        # stable; [-s -- --nightly | --release TAG, --prefix DIR --no-modify-path]
+dewy update                      # the installed channel's newest release
+dewy update --stable | --nightly # switch channel and update
+dewy update --release TAG        # install and pin; TAG may be a date YYYY-MM-DD (that day's newest) or a commit
+dewy update --list               # all releases, marking stable, nightly, installed and previous
+dewy version                     # active tag and channel: "<tag> (stable|nightly|pinned)"; --version prints the tag only
 dewy rollback
-dewy version
 ```
 
-On Windows, `install.ps1 [-Release TAG] [-Prefix DIR] [-NoModifyPath]` does the
-same and changes only the user PATH. The installers support Linux
-x86_64/aarch64, macOS arm64 and Windows x86_64, and stop on any other host
-before changing anything. Without `--release` they install the release named by
-the site's channel; with it, they check the release's own `SHA256SUMS`.
+On Windows, `install.ps1 [-Stable|-Nightly|-Release TAG] [-Prefix DIR]
+[-NoModifyPath] [-List]` does the same and changes only the user PATH. The
+installers support Linux x86_64/aarch64, macOS arm64 and Windows x86_64, and
+stop on any other host before changing anything. A channel install checks the
+channel file's digests; `--release` checks the release's own `SHA256SUMS`.
+`PREFIX/toolchains/channel` records `stable`, `nightly` or `pinned`; a plain
+update of a pinned install changes nothing and says how to follow a channel
+again. Rollback leaves the channel as it is.
 
 Each install runs as one transaction:
 
@@ -343,8 +368,12 @@ An interrupted install leaves the previous toolchain active; a lock serializes
 installers. `PREFIX/bin` holds the launchers `dewy` and `dewy-core` (`.cmd` on
 Windows). Both run the active `bin/dewy-core` and handle `update`/`rollback`
 themselves with the saved installer (`PREFIX/libexec`). On update, it verifies
-and runs the target release's installer before taking the lock. A download
-failure warns and falls back to the saved installer. `dewy version` and
+and runs the target release's installer before taking the lock, unless that
+installer is older: each installer carries a `dewy-installer-revision` line,
+and the saved installer is always the newest one that has seen the prefix
+(a piped install of a release with an older installer fetches the site's
+installer for it). Releases from before the channels have revision 1. A
+download failure warns and falls back to the saved installer. `dewy version` and
 `dewy --version` print the active release tag. A failed install or update can
 be retried with the install command above, or
 `irm https://dewy-lang.org/install.ps1 | iex` on Windows.
@@ -357,15 +386,20 @@ retired. `DEWY_INSTALL_CHANNEL_URL` and `DEWY_INSTALL_DOWNLOAD_URL` (default
 or a local directory. `tests/test_installers.py` covers the transactions with
 fake releases; its PowerShell checks run on Windows CI.
 
-`toolchain-channel.txt` is the website's pointer to the current release. The
-site build writes it from a published tag:
+The website publishes `toolchain-channel.txt` (stable, from
+`DEWY_STABLE_TAG`; a master deploy fails without it), `toolchain-nightly.txt`
+(the newest release, or the `nightly_release` input) and
+`toolchain-releases.txt` (every published release, newest commit date first:
+`dewy-toolchain-releases 1`, `release <tag>` lines, `end`). Installers find
+the nightly file and the index next to the channel file. The site build
+writes them:
 
 ```sh
-python3 -m tools.compiler.channel --tag TAG --output dist/toolchain-channel.txt   # or --latest
+python3 -m tools.compiler.channel --tag TAG --output dist/toolchain-channel.txt   # or --latest; --index
 ```
 
 The digests come from the release's `SHA256SUMS`, cross-checked against
-GitHub's. Format version 1:
+GitHub's. Channel format version 1:
 
 - ASCII with LF line endings, at most 64 lines;
 - first `dewy-toolchain-channel 1`, then `release <tag>`;

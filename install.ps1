@@ -1,22 +1,28 @@
 # Install, update or roll back the Dewy toolchain on Windows x86_64.
+# dewy-installer-revision 2
 #
 #   irm https://dewy-lang.org/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://dewy-lang.org/install.ps1))) -Nightly
 #   & ([scriptblock]::Create((irm https://dewy-lang.org/install.ps1))) -Release TAG
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Release TAG] [-Prefix DIR] [-NoModifyPath]
+#   powershell -ExecutionPolicy Bypass -File install.ps1 [-Stable|-Nightly|-Release TAG] [-Prefix DIR] [-NoModifyPath] [-List]
 #
 # Works in Windows PowerShell 5.1 and PowerShell 7 and changes no execution
-# policy. Without -Release it installs the release named by
-# https://dewy-lang.org/toolchain-channel.txt. The layout and transaction
-# match install.sh, under PREFIX (default $HOME\.dewy):
+# policy. By default it installs the stable release named by
+# https://dewy-lang.org/toolchain-channel.txt; -Nightly follows
+# toolchain-nightly.txt, and -Release pins one release (a tag, a date
+# YYYY-MM-DD or a commit, looked up in toolchain-releases.txt). The layout
+# and transaction match install.sh, under PREFIX (default $HOME\.dewy):
 #   toolchains\<release>\    immutable verified toolchains (bin\, lib\, RELEASE)
 #   toolchains\current       two lines: the active and the previous release
+#   toolchains\channel       what `dewy update` follows: stable, nightly or pinned
 #   bin\dewy.cmd, bin\dewy-core.cmd   launchers; `dewy update`, `dewy rollback`
 #   libexec\dewy-install.ps1 the verified installer of the active release
 # Everything is downloaded and verified (Get-FileHash) before anything
 # changes; the toolchain is staged under PREFIX\toolchains, smoke-tested,
 # renamed into place and activated by atomically replacing toolchains\current.
 # Only the user PATH changes. DEWY_INSTALL_CHANNEL_URL and
-# DEWY_INSTALL_DOWNLOAD_URL (a URL or a local directory) select a mirror.
+# DEWY_INSTALL_DOWNLOAD_URL (a URL or a local directory) select a mirror; the
+# nightly channel and the release index sit next to the channel file.
 
 & {
 param([object[]]$argv)
@@ -25,12 +31,18 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 $ProgressPreference = 'SilentlyContinue'
 
+# (matches the revision line at the top: an updater never hands over to an
+# older installer)
+$InstallerRevision = 2
 $TagPattern = '^dewy-[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{8}\.([0-9a-f]{12})$'
+$DatePattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+$CommitPattern = '^[0-9a-f]{7,40}$'
 $NamePattern = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
 $MemberPattern = '^dewy-core(/[A-Za-z0-9_+@-][A-Za-z0-9._+@-]*)*/?$'
 $Platform = 'windows-x86_64'
 $Asset = "dewy-core-$Platform.tar.gz"
-$State = @{ Staging = $null; Lock = $null; FetchDir = $null; Recover = $true; ExitCode = 0 }
+# (Recover is set once the arguments are valid: a usage error needs no reinstall)
+$State = @{ Staging = $null; Lock = $null; FetchDir = $null; Recover = $false; ExitCode = 0 }
 
 function Fail([string]$message) { throw [System.InvalidOperationException]::new($message) }
 function Test-IOException($record) {
@@ -48,15 +60,23 @@ function Show-Usage {
     Info @'
 Install the Dewy toolchain.
 
-Usage: install.ps1 [-Release TAG] [-Prefix DIR] [-NoModifyPath]
+Usage: install.ps1 [-Stable | -Nightly | -Release TAG] [-Prefix DIR] [-NoModifyPath]
+       install.ps1 -List
 
-  -Release TAG     install this release (dewy-0.0.0-dev.YYYYMMDD.<commit>)
-                   instead of the one the dewy-lang.org channel names
+  -Stable          install the stable release (the default)
+  -Nightly         install the newest nightly release and follow nightlies
+  -Release TAG     install this release and stay on it; TAG is a full tag
+                   (dewy-0.0.0-dev.YYYYMMDD.<commit>), a date YYYY-MM-DD
+                   (that day's newest release) or a commit
+  -List            list the published releases, marking stable, nightly
+                   and the installed ones
   -Prefix DIR      install into DIR instead of $HOME\.dewy
   -NoModifyPath    do not add DIR\bin to the user PATH
 
-Afterwards `dewy update [--release TAG]` installs a newer toolchain and
-`dewy rollback` switches back to the previous one.
+Afterwards `dewy update` follows the installed channel; `dewy update
+--stable`, `--nightly` or `--release TAG` switches, `dewy update --list`
+lists the releases, `dewy version` shows the channel and `dewy rollback`
+switches back to the previous toolchain.
 '@
 }
 
@@ -121,6 +141,109 @@ function Read-Channel([string]$path) {
         $sums[$Matches[2]] = $Matches[1]
     }
     return @{ Tag = $tag; Sums = $sums }
+}
+
+# toolchain-releases.txt: `dewy-toolchain-releases 1`, then one
+# `release <tag>` line per published release, newest first, then `end`.
+function Read-Index([string]$path) {
+    $lines = Read-PlainLines $path
+    if ($null -eq $lines -or $lines.Count -lt 2 -or $lines[0] -cne 'dewy-toolchain-releases 1' -or $lines[$lines.Count - 1] -cne 'end') { return $null }
+    $tags = New-Object System.Collections.Generic.List[string]
+    for ($i = 1; $i -lt $lines.Count - 1; $i++) {
+        if ($lines[$i] -cnotmatch '^release (.+)$') { return $null }
+        if ($Matches[1] -cnotmatch $TagPattern) { return $null }
+        $tags.Add($lines[$i].Substring(8))
+    }
+    return , $tags.ToArray()
+}
+
+function Get-Index($urls) {
+    $path = Join-Path $State.FetchDir 'releases.txt'
+    Get-Download $urls.Index $path
+    $tags = Read-Index $path
+    if ($null -eq $tags) { Fail "invalid release index at $($urls.Index)" }
+    return , $tags
+}
+
+# A date names that day's newest release; a commit must match exactly one.
+function Resolve-Alias([string]$want, $urls) {
+    $found = @()
+    foreach ($tag in (Get-Index $urls)) {
+        if ($tag -cnotmatch $TagPattern) { continue }
+        $hex = $Matches[1]
+        $day = $tag.Split('.')[-2]
+        if ($want -cmatch $DatePattern) {
+            if ($day -ceq $want.Replace('-', '') -and $found.Count -eq 0) { $found = @($tag) }
+        } else {
+            $prefix = $want
+            if ($prefix.Length -gt 12) { $prefix = $prefix.Substring(0, 12) }
+            if ($hex.StartsWith($prefix, [StringComparison]::Ordinal)) { $found += $tag }
+        }
+    }
+    if ($found.Count -eq 0) { Fail "no published release matches $want (dewy update --list shows them)" }
+    if ($found.Count -gt 1) { Fail "$want matches several releases: $($found -join ' '); give the full tag" }
+    return $found[0]
+}
+
+# toolchains\channel: what a plain `dewy update` follows (stable when absent).
+function Read-Mode([string]$toolchains) {
+    $path = Join-Path $toolchains 'channel'
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $lines = @([IO.File]::ReadAllLines($path))
+        if ($lines.Count -ge 1 -and $lines[0] -cin @('stable', 'nightly', 'pinned')) { return $lines[0] }
+    }
+    return 'stable'
+}
+
+function Write-Mode([string]$toolchains, [string]$mode) {
+    $next = Join-Path $toolchains ".channel.$PID"
+    [IO.File]::WriteAllText($next, "$mode`r`n", [Text.Encoding]::ASCII)
+    Set-FileAtomically $next (Join-Path $toolchains 'channel')
+}
+
+function Get-ModeText([string]$mode) {
+    if ($mode -ceq 'pinned') { return 'pinned to this release (dewy update --stable or --nightly follows a channel again)' }
+    return "following $mode (dewy update installs its newest release)"
+}
+
+# The dewy-installer-revision line near the top of an installer (1 if absent).
+function Get-InstallerRevision([string]$path) {
+    $lines = [IO.File]::ReadAllLines($path)
+    for ($i = 0; $i -lt [Math]::Min(5, $lines.Count); $i++) {
+        if ($lines[$i] -cmatch '^# dewy-installer-revision ([0-9]{1,4})$') { return [int]$Matches[1] }
+    }
+    return 1
+}
+
+function Show-Releases([string]$toolchains, $urls) {
+    $tags = Get-Index $urls
+    $marked = @{}
+    foreach ($which in @(@('stable', $urls.Stable), @('nightly', $urls.Nightly))) {
+        $path = Join-Path $State.FetchDir "$($which[0]).txt"
+        try { Get-Download $which[1] $path } catch { continue }
+        $channel = Read-Channel $path
+        if ($null -ne $channel) { $marked[$which[0]] = $channel.Tag }
+    }
+    $pointer = @{ Current = ''; Previous = '' }
+    if (Test-Path -LiteralPath $toolchains) { $pointer = Read-Pointer $toolchains }
+    Info 'Published Dewy toolchain releases, newest first:'
+    foreach ($tag in $tags) {
+        $marks = @()
+        if ($marked['stable'] -ceq $tag) { $marks += 'stable' }
+        if ($marked['nightly'] -ceq $tag) { $marks += 'nightly' }
+        if ($pointer.Current -ceq $tag) { $marks += 'installed' }
+        if ($pointer.Previous -ceq $tag) { $marks += 'previous' }
+        if ($marks.Count -gt 0) { Info "  $tag  ($($marks -join ', '))" } else { Info "  $tag" }
+    }
+    $mode = Read-Mode $toolchains
+    if (-not $pointer.Current) {
+        Info "Nothing is installed in $(Split-Path -Parent $toolchains)."
+    } elseif ($mode -ceq 'pinned') {
+        Info "Installed: $($pointer.Current), pinned."
+    } else {
+        Info "Installed: $($pointer.Current), following $mode."
+    }
+    Info 'Switch with: dewy update --stable, --nightly or --release TAG (a tag, a date YYYY-MM-DD or a commit)'
 }
 
 function Resolve-Release([string]$release, [string]$channelUrl, [string]$metadata) {
@@ -292,7 +415,8 @@ function Write-Launcher([string]$prefix, [string]$name) {
     $content = @"
 @echo off
 rem Dewy launcher written by the Dewy installer: runs the active toolchain's
-rem compiler. "$name update [--release TAG]" and "$name rollback" manage toolchains.
+rem compiler. "$name update [--stable|--nightly|--release TAG|--list]",
+rem "$name rollback" and "$name version" manage toolchains.
 setlocal DisableDelayedExpansion
 set "DEWY_ROOT=$prefix"
 if /i "%~1"=="update" goto manage
@@ -301,11 +425,18 @@ set "DEWY_TOOLCHAIN="
 if exist "%DEWY_ROOT%\toolchains\current" set /p DEWY_TOOLCHAIN=<"%DEWY_ROOT%\toolchains\current"
 if not defined DEWY_TOOLCHAIN goto missing
 if /i "%~1"=="version" goto version
-if /i "%~1"=="--version" goto version
+if /i "%~1"=="--version" goto tag
 endlocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%DEWY_ROOT%\toolchains\%DEWY_TOOLCHAIN%\bin\dewy-core.exe" %*
 :manage
 endlocal & goto #_undefined_# 2>NUL || title %COMSPEC% & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEWY_ROOT%\libexec\dewy-install.ps1" -Prefix "%DEWY_ROOT%" %*
 :version
+set "DEWY_CHANNEL="
+if exist "%DEWY_ROOT%\toolchains\channel" set /p DEWY_CHANNEL=<"%DEWY_ROOT%\toolchains\channel"
+if not defined DEWY_CHANNEL goto tag
+setlocal EnableDelayedExpansion
+echo(!DEWY_TOOLCHAIN! (!DEWY_CHANNEL!)
+exit /b 0
+:tag
 setlocal EnableDelayedExpansion
 echo(!DEWY_TOOLCHAIN!
 exit /b 0
@@ -368,30 +499,44 @@ function Install-Dewy([object[]]$arguments) {
     $prefix = ''
     $modifyPath = $true
     $action = 'install'
+    $mode = ''
+    $list = $false
     for ($i = 0; $i -lt $arguments.Count; $i++) {
         $arg = [string]$arguments[$i]
+        $chosen = ''
         if ($arg -in @('-Release', '--release', '-Prefix', '--prefix')) {
             if ($i + 1 -ge $arguments.Count) { Fail "$arg needs a value" }
             $i++
-            if ($arg -like '*release') { $release = [string]$arguments[$i] } else { $prefix = [string]$arguments[$i] }
+            if ($arg -like '*release') { $release = [string]$arguments[$i]; $chosen = 'pinned' } else { $prefix = [string]$arguments[$i] }
+        } elseif ($arg -in @('-Stable', '--stable')) {
+            $chosen = 'stable'
+        } elseif ($arg -in @('-Nightly', '--nightly')) {
+            $chosen = 'nightly'
+        } elseif ($arg -in @('-List', '--list')) {
+            $list = $true
         } elseif ($arg -in @('-NoModifyPath', '--no-modify-path')) {
             $modifyPath = $false
         } elseif ($arg -in @('update', '-Update', '--update')) {
             $action = 'update'
             $modifyPath = $false
-            $State.Recover = $true
         } elseif ($arg -in @('rollback', '-Rollback', '--rollback')) {
             $action = 'rollback'
-            $State.Recover = $false
         } elseif ($arg -in @('-h', '--help', '-Help')) {
             Show-Usage
             return
         } else {
             Fail "unknown option: $arg (see -Help)"
         }
+        if ($chosen) {
+            if ($mode -and $mode -cne $chosen) { Fail 'choose one of -Stable, -Nightly and -Release' }
+            $mode = $chosen
+        }
     }
-    if ($release -and $release -cnotmatch $TagPattern) { Fail "not a Dewy toolchain release tag: $release" }
-    if ($action -eq 'rollback' -and $release) { Fail 'rollback takes no release; it switches to the previous toolchain' }
+    if ($release -and $release -cnotmatch $TagPattern -and $release -cnotmatch $DatePattern -and $release -cnotmatch $CommitPattern) {
+        Fail "not a Dewy toolchain release tag, date (YYYY-MM-DD) or commit: $release"
+    }
+    if ($action -eq 'rollback' -and ($mode -or $list)) { Fail 'rollback takes no release or channel; it switches to the previous toolchain' }
+    $State.Recover = ($action -ne 'rollback' -and -not $list)
 
     $onWindows = ($PSVersionTable.PSVersion.Major -lt 6) -or (Get-Variable -Name IsWindows -ValueOnly)
     if (-not $onWindows) { Fail 'install.ps1 is for Windows; use install.sh on Linux and macOS' }
@@ -405,6 +550,20 @@ function Install-Dewy([object[]]$arguments) {
     if ($prefix -match '[%"!^]') { Fail "the prefix must not contain % `" ! or ^: $prefix" }
     $toolchains = Join-Path $prefix 'toolchains'
 
+    $channelUrl = $env:DEWY_INSTALL_CHANNEL_URL
+    if (-not $channelUrl) { $channelUrl = 'https://dewy-lang.org/toolchain-channel.txt' }
+    $siteSeparator = '/'
+    if ($channelUrl -notmatch '^[A-Za-z][A-Za-z0-9+.-]+://') { $siteSeparator = '\' }
+    $site = $channelUrl.Substring(0, [Math]::Max(0, $channelUrl.LastIndexOfAny([char[]]@('/', '\'))))
+    $urls = @{ Stable = $channelUrl; Nightly = "$site${siteSeparator}toolchain-nightly.txt"
+               Index = "$site${siteSeparator}toolchain-releases.txt"; Installer = "$site${siteSeparator}install.ps1" }
+
+    if ($list) {
+        $State.FetchDir = Join-Path ([IO.Path]::GetTempPath()) ('dewy-install.' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $State.FetchDir | Out-Null
+        Show-Releases $toolchains $urls
+        return
+    }
     if ($action -eq 'rollback') {
         if (-not (Test-Path -LiteralPath $toolchains)) { Fail "no Dewy toolchains are installed in $prefix" }
         Enter-Lock $toolchains
@@ -412,8 +571,22 @@ function Install-Dewy([object[]]$arguments) {
         return
     }
 
-    $channelUrl = $env:DEWY_INSTALL_CHANNEL_URL
-    if (-not $channelUrl) { $channelUrl = 'https://dewy-lang.org/toolchain-channel.txt' }
+    # A plain install follows stable; a plain update follows the recorded
+    # channel and leaves a pinned release alone.
+    if (-not $mode) {
+        $mode = 'stable'
+        if ($action -eq 'update') { $mode = Read-Mode $toolchains }
+    }
+    if ($mode -ceq 'pinned' -and -not $release) {
+        $pinned = 'a release'
+        if (Test-Path -LiteralPath $toolchains) { $current = (Read-Pointer $toolchains).Current; if ($current) { $pinned = $current } }
+        Info "Dewy is pinned to $pinned (dewy update --release); nothing was changed."
+        Info 'Follow a channel again with: dewy update --stable (or --nightly)'
+        return
+    }
+    $modeUrl = $channelUrl
+    if ($mode -ceq 'nightly') { $modeUrl = $urls.Nightly }
+
     $downloadUrl = $env:DEWY_INSTALL_DOWNLOAD_URL
     if (-not $downloadUrl) { $downloadUrl = 'https://github.com/david-andrew/dewy-lang/releases/download' }
     $downloadUrl = $downloadUrl.TrimEnd('/', '\')
@@ -441,7 +614,8 @@ function Install-Dewy([object[]]$arguments) {
         $State.FetchDir = Join-Path ([IO.Path]::GetTempPath()) ('dewy-install.' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $State.FetchDir | Out-Null
         $metadata = Join-Path $State.FetchDir 'release.txt'
-        $url = $channelUrl
+        if ($release -and $release -cnotmatch $TagPattern) { $release = Resolve-Alias $release $urls }
+        $url = $modeUrl
         if ($release) { $url = "$downloadRoot$release${separator}SHA256SUMS" }
         try {
             Get-Download $url $metadata
@@ -450,7 +624,13 @@ function Install-Dewy([object[]]$arguments) {
             throw
         }
     }
-    $resolved = Resolve-Release $release $channelUrl $metadata
+    if ($release -and $release -cnotmatch $TagPattern) {
+        # (the update process this one replaced already checked the index)
+        $State.FetchDir = Join-Path ([IO.Path]::GetTempPath()) ('dewy-install.' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $State.FetchDir | Out-Null
+        $release = Resolve-Alias $release $urls
+    }
+    $resolved = Resolve-Release $release $modeUrl $metadata
     $tag = $resolved.Tag
     $short = $resolved.Short
     $installerSum = $resolved.InstallerSum
@@ -468,7 +648,8 @@ function Install-Dewy([object[]]$arguments) {
             }
             if ($installer) {
                 Assert-Sum $installer $installerSum 'install.ps1'
-                if ($runningSum -cne $installerSum) {
+                # (an older release's installer cannot switch channels: this one installs it)
+                if ($runningSum -cne $installerSum -and (Get-InstallerRevision $installer) -ge $InstallerRevision) {
                     $env:DEWY_INSTALL_REEXEC = $installerSum
                     try {
                         $global:LASTEXITCODE = 0
@@ -489,7 +670,7 @@ function Install-Dewy([object[]]$arguments) {
     }
     Enter-Lock $toolchains
     # Leftovers from interrupted runs; the lock guarantees none is active.
-    Get-ChildItem -LiteralPath $toolchains -Force | Where-Object { $_.Name -match '^\.(staging|trash|current)\.' } |
+    Get-ChildItem -LiteralPath $toolchains -Force | Where-Object { $_.Name -match '^\.(staging|trash|current|channel)\.' } |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     $State.Staging = Join-Path $toolchains ('.staging.' + [Guid]::NewGuid().ToString('N').Substring(0, 12))
     New-Item -ItemType Directory -Path $State.Staging | Out-Null
@@ -497,7 +678,12 @@ function Install-Dewy([object[]]$arguments) {
     # (an intact current toolchain is left alone; a damaged one is reinstalled)
     if ($action -eq 'update' -and $tag -ceq $pointer.Current -and
         $null -eq (Test-Toolchain (Join-Path $toolchains $tag) $short)) {
-        Info "Dewy is up to date ($tag)."
+        if ((Read-Mode $toolchains) -cne $mode) {
+            Write-Mode $toolchains $mode
+            Info "Dewy is up to date ($tag), now $(Get-ModeText $mode)."
+        } else {
+            Info "Dewy is up to date ($tag)."
+        }
         return
     }
 
@@ -506,6 +692,24 @@ function Install-Dewy([object[]]$arguments) {
         $installer = Join-Path $State.Staging 'install.ps1'
         Get-Download $installerUrl $installer
         Assert-Sum $installer $installerSum 'install.ps1'
+    }
+    # The newest installer that has seen a release stays the updater, so an
+    # older release's installer never takes over channel switching. A piped
+    # install fetches this installer from the website again.
+    if ((Get-InstallerRevision $installer) -lt $InstallerRevision) {
+        $siteCopy = Join-Path $State.Staging 'site-install.ps1'
+        if ($PSCommandPath -and (Get-InstallerRevision $PSCommandPath) -ge $InstallerRevision) {
+            $installer = Join-Path $State.Staging 'updater.ps1'
+            Copy-Item -LiteralPath $PSCommandPath -Destination $installer
+        } else {
+            $fetched = $true
+            try { Get-Download $urls.Installer $siteCopy } catch { $fetched = $false }
+            if ($fetched -and (Get-InstallerRevision $siteCopy) -ge $InstallerRevision) {
+                $installer = $siteCopy
+            } else {
+                Write-Warning "$tag has an older installer; dewy update may not switch channels until you reinstall"
+            }
+        }
     }
 
     # 3. Reuse a verified toolchain, or download, verify, extract and test one.
@@ -531,7 +735,7 @@ function Install-Dewy([object[]]$arguments) {
     Write-Launcher $prefix 'dewy'
     Write-Launcher $prefix 'dewy-core'
     $updater = Join-Path $prefix 'libexec\dewy-install.ps1'
-    if (-not (Test-Path -LiteralPath $updater) -or (Get-Sha256 $updater) -cne $installerSum) {
+    if (-not (Test-Path -LiteralPath $updater) -or (Get-Sha256 $updater) -cne (Get-Sha256 $installer)) {
         $next = Join-Path $prefix "libexec\.dewy-install.ps1.$PID"
         Copy-Item -LiteralPath $installer -Destination $next
         Set-FileAtomically $next $updater
@@ -541,6 +745,7 @@ function Install-Dewy([object[]]$arguments) {
     $previous = $pointer.Current
     if ($previous -ceq $tag) { $previous = $pointer.Previous }
     Write-Pointer $toolchains $tag $previous
+    Write-Mode $toolchains $mode
     $State.Recover = $false
     Remove-Unused $toolchains @{ Current = $tag; Previous = $previous }
 
@@ -553,6 +758,7 @@ function Install-Dewy([object[]]$arguments) {
     Info "Installed Dewy toolchain $tag ($Platform, revision $revision)"
     Info "  compiler:  $target\bin\dewy-core.exe"
     Info "  launchers: $bin\dewy.cmd, $bin\dewy-core.cmd"
+    Info "  channel:   $(Get-ModeText $mode)"
     if ($previous) { Info "  previous:  $previous (dewy rollback switches back)" }
     if (-not $modifyPath) { Info "Add $bin to PATH, or run $bin\dewy.cmd directly." }
 }

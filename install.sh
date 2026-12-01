@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 # Install, update or roll back the Dewy toolchain.
+# dewy-installer-revision 2
 #
 #   curl -fsSL https://dewy-lang.org/install.sh | bash
+#   curl -fsSL https://dewy-lang.org/install.sh | bash -s -- --nightly
 #   curl -fsSL https://dewy-lang.org/install.sh | bash -s -- --release TAG
-#   bash install.sh [--release TAG] [--prefix DIR] [--no-modify-path]
+#   bash install.sh [--stable|--nightly|--release TAG] [--prefix DIR] [--no-modify-path] [--list]
 #
 # Supports Linux x86_64/aarch64 and macOS arm64 (Windows: install.ps1) and
-# needs bash, curl, tar and sha256sum or shasum. Without --release it installs
-# the release named by https://dewy-lang.org/toolchain-channel.txt.
+# needs bash, curl, tar and sha256sum or shasum. By default it installs the
+# stable release named by https://dewy-lang.org/toolchain-channel.txt;
+# --nightly follows toolchain-nightly.txt instead, and --release pins one
+# release (a tag, a date YYYY-MM-DD or a commit, looked up in
+# toolchain-releases.txt).
 #
 # Layout under PREFIX (default ~/.dewy):
 #   toolchains/<release>/   immutable verified toolchains (bin/, lib/, RELEASE)
 #   toolchains/current      two lines: the active and the previous release
+#   toolchains/channel      what `dewy update` follows: stable, nightly or pinned
 #   bin/dewy, bin/dewy-core launchers; `dewy update` and `dewy rollback`
 #   bin/udewy               explains that µDewy is retired
 #   libexec/dewy-install.sh the verified installer of the active release
@@ -22,45 +28,60 @@
 # toolchain is staged under PREFIX/toolchains, smoke-tested, renamed into
 # place and activated by atomically replacing toolchains/current; an
 # interrupted or failed run leaves the previous toolchain active.
-# DEWY_INSTALL_CHANNEL_URL and DEWY_INSTALL_DOWNLOAD_URL select a mirror.
+# DEWY_INSTALL_CHANNEL_URL and DEWY_INSTALL_DOWNLOAD_URL select a mirror; the
+# nightly channel and the release index sit next to the channel file.
 set -euo pipefail
 
 main() {
     umask 022
     local repo='david-andrew/dewy-lang'
+    # (matches the revision line at the top: an updater never hands over to an
+    # older installer)
+    installer_revision=2
     channel_url=${DEWY_INSTALL_CHANNEL_URL:-https://dewy-lang.org/toolchain-channel.txt}
+    site_url=${channel_url%/*}
+    nightly_url="$site_url/toolchain-nightly.txt"
+    index_url="$site_url/toolchain-releases.txt"
     download_url=${DEWY_INSTALL_DOWNLOAD_URL:-https://github.com/${repo}/releases/download}
     tag_re='^dewy-[0-9]+\.[0-9]+\.[0-9]+-dev\.[0-9]{8}\.([0-9a-f]{12})$'
     name_re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+    date_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    commit_re='^[0-9a-f]{7,40}$'
     staging=''
     lock_dir=''
     fetch_dir=''
-    recover=1
+    # (set once the arguments are valid: a usage error needs no reinstall)
+    recover=0
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM HUP
 
-    local release='' prefix='' modify_path=1 action=install
+    local release='' prefix='' modify_path=1 action=install list=0
+    mode=''
     local original_args=("$@")
     while [ $# -gt 0 ]; do
         case $1 in
-            --release) [ $# -ge 2 ] || fail '--release needs a release tag'; release=$2; shift 2 ;;
-            --release=*) release=${1#*=}; shift ;;
+            --release) [ $# -ge 2 ] || fail '--release needs a release tag'; set_mode pinned; release=$2; shift 2 ;;
+            --release=*) set_mode pinned; release=${1#*=}; shift ;;
+            --stable) set_mode stable; shift ;;
+            --nightly) set_mode nightly; shift ;;
+            --list) list=1; shift ;;
             --prefix) [ $# -ge 2 ] || fail '--prefix needs a directory'; prefix=$2; shift 2 ;;
             --prefix=*) prefix=${1#*=}; shift ;;
             --no-modify-path) modify_path=0; shift ;;
-            --update) action=update; modify_path=0; recover=1; shift ;;
-            --rollback) action=rollback; recover=0; shift ;;
+            --update) action=update; modify_path=0; shift ;;
+            --rollback) action=rollback; shift ;;
             -h|--help) usage; return 0 ;;
             *) fail "unknown option: $1 (see --help)" ;;
         esac
     done
-    if [ -n "$release" ] && ! [[ $release =~ $tag_re ]]; then
-        fail "not a Dewy toolchain release tag: $release"
+    if [ -n "$release" ] && ! [[ $release =~ $tag_re || $release =~ $date_re || $release =~ $commit_re ]]; then
+        fail "not a Dewy toolchain release tag, date (YYYY-MM-DD) or commit: $release"
     fi
-    if [ "$action" = rollback ] && [ -n "$release" ]; then
-        fail 'rollback takes no release; it switches to the previous toolchain'
+    if [ "$action" = rollback ] && { [ -n "$mode" ] || [ "$list" = 1 ]; }; then
+        fail 'rollback takes no release or channel; it switches to the previous toolchain'
     fi
+    if [ "$action" != rollback ] && [ "$list" = 0 ]; then recover=1; fi
 
     detect_platform
     if [ "$action" != rollback ]; then
@@ -79,11 +100,28 @@ main() {
     esac
     toolchains="$prefix/toolchains"
 
+    if [ "$list" = 1 ]; then
+        list_releases
+        return 0
+    fi
     if [ "$action" = rollback ]; then
         [ -d "$toolchains" ] || fail "no Dewy toolchains are installed in $prefix"
         acquire_lock
         rollback
         return 0
+    fi
+
+    # A plain install follows stable; a plain update follows the recorded
+    # channel and leaves a pinned release alone.
+    if [ -z "$mode" ]; then
+        mode=stable
+        if [ "$action" = update ]; then mode=$(read_mode); fi
+    fi
+    if [ "$mode" = pinned ] && [ -z "$release" ]; then
+        read_pointer
+        info "Dewy is pinned to ${current_name:-a release} (dewy update --release); nothing was changed."
+        info 'Follow a channel again with: dewy update --stable (or --nightly)'
+        exit 0
     fi
 
     # Resolve and refresh before taking the lock. Keep the running copy in a
@@ -105,6 +143,9 @@ main() {
         metadata="$fetch_dir/release.txt"
     fi
     asset="dewy-core-${platform}.tar.gz"
+    if [ -n "$release" ] && ! [[ $release =~ $tag_re ]]; then
+        resolve_alias "$release"
+    fi
     resolve_release "$release" "$metadata"
     local installer_url="${download_url}/${tag}/install.sh"
     if [ "$action" = update ]; then
@@ -113,7 +154,9 @@ main() {
         elif fetch "$installer_url" "$fetch_dir/install.sh" 2>/dev/null; then
             installer="$fetch_dir/install.sh"
             check_sum "$installer" "$installer_sum" install.sh
-            if [ "$running_sum" != "$installer_sum" ]; then
+            # (an older release's installer cannot switch channels: this one installs it)
+            if [ "$running_sum" != "$installer_sum" ] &&
+                [ "$(revision_of "$installer")" -ge "$installer_revision" ]; then
                 # The parent only cleans up the download and forwards the result.
                 recover=0
                 (DEWY_INSTALL_REEXEC=$installer_sum exec "$BASH" "$installer" "${original_args[@]}")
@@ -127,7 +170,7 @@ main() {
     mkdir -p -- "$toolchains" "$prefix/bin" "$prefix/libexec"
     acquire_lock
     # Leftovers from interrupted runs; the lock guarantees none is active.
-    rm -rf -- "$toolchains"/.staging.* "$toolchains"/.trash.* "$toolchains"/.current.* \
+    rm -rf -- "$toolchains"/.staging.* "$toolchains"/.trash.* "$toolchains"/.current.* "$toolchains"/.channel.* \
         "$prefix"/bin/.dewy.* "$prefix"/bin/.dewy-core.* "$prefix"/bin/.udewy.* \
         "$prefix"/libexec/.dewy-install.sh.*
     staging=$(mktemp -d "$toolchains/.staging.XXXXXX")
@@ -136,7 +179,12 @@ main() {
     # (an intact current toolchain is left alone; a damaged one is reinstalled)
     if [ "$action" = update ] && [ "$tag" = "$current_name" ] &&
         check_toolchain "$toolchains/$tag" "$short" 2>/dev/null; then
-        info "Dewy is up to date ($tag)."
+        if [ "$(read_mode)" != "$mode" ]; then
+            write_mode "$mode"
+            info "Dewy is up to date ($tag), now $(describe_mode)."
+        else
+            info "Dewy is up to date ($tag)."
+        fi
         exit 0
     fi
 
@@ -146,6 +194,7 @@ main() {
         download "$installer_url" "$installer"
         check_sum "$installer" "$installer_sum" install.sh
     fi
+    choose_updater
 
     # 3. Reuse a verified toolchain, or download, verify, extract and test one.
     local target="$toolchains/$tag"
@@ -174,6 +223,7 @@ main() {
     local previous=$current_name
     if [ "$previous" = "$tag" ]; then previous=$previous_name; fi
     write_pointer "$tag" "$previous"
+    write_mode "$mode"
     recover=0
     current_name=$tag
     previous_name=$previous
@@ -188,6 +238,7 @@ main() {
     info "Installed Dewy toolchain $tag ($platform, revision $revision)"
     info "  compiler:  $target/bin/dewy-core"
     info "  launchers: $prefix/bin/dewy, $prefix/bin/dewy-core"
+    info "  channel:   $(describe_mode)"
     if [ -n "$previous" ]; then
         info "  previous:  $previous (dewy rollback switches back)"
     fi
@@ -204,15 +255,23 @@ usage() {
     cat <<'EOF'
 Install the Dewy toolchain.
 
-Usage: install.sh [--release TAG] [--prefix DIR] [--no-modify-path]
+Usage: install.sh [--stable | --nightly | --release TAG] [--prefix DIR] [--no-modify-path]
+       install.sh --list
 
-  --release TAG     install this release (dewy-0.0.0-dev.YYYYMMDD.<commit>)
-                    instead of the one the dewy-lang.org channel names
+  --stable          install the stable release (the default)
+  --nightly         install the newest nightly release and follow nightlies
+  --release TAG     install this release and stay on it; TAG is a full tag
+                    (dewy-0.0.0-dev.YYYYMMDD.<commit>), a date YYYY-MM-DD
+                    (that day's newest release) or a commit
+  --list            list the published releases, marking stable, nightly
+                    and the installed ones
   --prefix DIR      install into DIR instead of ~/.dewy
   --no-modify-path  do not add DIR/bin to PATH in shell startup files
 
-Afterwards `dewy update [--release TAG]` installs a newer toolchain and
-`dewy rollback` switches back to the previous one.
+Afterwards `dewy update` follows the installed channel; `dewy update
+--stable`, `--nightly` or `--release TAG` switches, `dewy update --list`
+lists the releases, `dewy version` shows the channel and `dewy rollback`
+switches back to the previous toolchain.
 EOF
 }
 
@@ -278,8 +337,161 @@ download() {
     fetch "$1" "$2" || fail "could not download $1"
 }
 
+set_mode() {
+    if [ -n "$mode" ] && [ "$mode" != "$1" ]; then
+        fail 'choose one of --stable, --nightly and --release'
+    fi
+    mode=$1
+}
+
+# toolchains/channel: what a plain `dewy update` follows (stable when absent).
+read_mode() {
+    local recorded=''
+    if [ -f "$toolchains/channel" ]; then
+        IFS= read -r recorded < "$toolchains/channel" || :
+    fi
+    case $recorded in
+        stable|nightly|pinned) printf '%s\n' "$recorded" ;;
+        *) printf 'stable\n' ;;
+    esac
+}
+
+write_mode() {
+    local next="$toolchains/.channel.$$"
+    printf '%s\n' "$1" > "$next"
+    mv -f -- "$next" "$toolchains/channel"
+}
+
+describe_mode() {
+    case $mode in
+        pinned) printf 'pinned to this release (dewy update --stable or --nightly follows a channel again)' ;;
+        *) printf 'following %s (dewy update installs its newest release)' "$mode" ;;
+    esac
+}
+
+# The newest installer that has seen a release stays the updater, so an older
+# release's installer never takes over channel switching. A piped install
+# fetches this installer from the website again.
+choose_updater() {
+    local self=${BASH_SOURCE[0]:-} site="$staging/site-install.sh"
+    [ "$(revision_of "$installer")" -lt "$installer_revision" ] || return 0
+    if [ -f "$self" ] && [ "$(revision_of "$self")" -ge "$installer_revision" ]; then
+        cp -- "$self" "$staging/updater.sh"
+        installer="$staging/updater.sh"
+    elif fetch "$site_url/install.sh" "$site" 2>/dev/null && [ "$(revision_of "$site")" -ge "$installer_revision" ]; then
+        installer=$site
+    else
+        printf '%s\n' "dewy install: warning: $tag has an older installer; dewy update may not switch channels until you reinstall" >&2
+    fi
+}
+
+# The dewy-installer-revision line near the top of an installer (1 if absent).
+revision_of() {
+    local line count=0
+    while [ "$count" -lt 5 ] && IFS= read -r line; do
+        count=$((count + 1))
+        case $line in
+            '# dewy-installer-revision '*)
+                line=${line#'# dewy-installer-revision '}
+                if [[ $line =~ ^[0-9]{1,4}$ ]]; then
+                    printf '%s\n' "$((10#$line))"
+                    return 0
+                fi ;;
+        esac
+    done < "$1"
+    printf '1\n'
+}
+
+# toolchain-releases.txt: `dewy-toolchain-releases 1`, then one
+# `release <tag>` line per published release, newest first, then `end`.
+parse_index() {
+    local line state=header
+    index_tags=''
+    plain_text "$1" || return 1
+    while IFS= read -r line; do
+        case $state in
+            header) [ "$line" = 'dewy-toolchain-releases 1' ] || return 1; state=releases ;;
+            releases)
+                if [ "$line" = end ]; then
+                    state=done
+                else
+                    case $line in 'release '*) ;; *) return 1 ;; esac
+                    [[ ${line#release } =~ $tag_re ]] || return 1
+                    index_tags="${index_tags}${line#release }
+"
+                fi ;;
+            *) return 1 ;;
+        esac
+    done < "$1"
+    [ "$state" = done ]
+}
+
+fetch_index() {
+    [ -n "$fetch_dir" ] || fetch_dir=$(mktemp -d "${TMPDIR:-/tmp}/dewy-install.XXXXXX")
+    fetch "$index_url" "$fetch_dir/releases.txt" || fail "could not download $index_url"
+    parse_index "$fetch_dir/releases.txt" || fail "invalid release index at $index_url"
+}
+
+# A date names that day's newest release; a commit must match exactly one.
+resolve_alias() {
+    local want=$1 found='' count=0 tag day hex
+    fetch_index
+    while IFS= read -r tag; do
+        [[ $tag =~ $tag_re ]] || continue
+        hex=${BASH_REMATCH[1]}
+        day=${tag%.*}
+        day=${day##*.}
+        if [[ $want =~ $date_re ]]; then
+            if [ "$day" = "${want//-/}" ] && [ -z "$found" ]; then found=" $tag"; count=1; fi
+        elif [ "${want:0:12}" = "${hex:0:${#want}}" ]; then
+            found="$found $tag"
+            count=$((count + 1))
+        fi
+    done <<EOF
+$index_tags
+EOF
+    [ "$count" -gt 0 ] || fail "no published release matches $want (dewy update --list shows them)"
+    [ "$count" -eq 1 ] || fail "$want matches several releases:$found; give the full tag"
+    release=${found# }
+}
+
+list_releases() {
+    local stable_tag='' nightly_tag='' tag marks
+    fetch_index
+    if fetch "$channel_url" "$fetch_dir/stable.txt" 2>/dev/null && parse_channel "$fetch_dir/stable.txt"; then
+        stable_tag=$channel_tag
+    fi
+    if fetch "$nightly_url" "$fetch_dir/nightly.txt" 2>/dev/null && parse_channel "$fetch_dir/nightly.txt"; then
+        nightly_tag=$channel_tag
+    fi
+    current_name=''
+    previous_name=''
+    if [ -d "$toolchains" ]; then read_pointer; fi
+    info 'Published Dewy toolchain releases, newest first:'
+    while IFS= read -r tag; do
+        [ -n "$tag" ] || continue
+        marks=''
+        if [ "$tag" = "$stable_tag" ]; then marks="$marks, stable"; fi
+        if [ "$tag" = "$nightly_tag" ]; then marks="$marks, nightly"; fi
+        if [ "$tag" = "$current_name" ]; then marks="$marks, installed"; fi
+        if [ "$tag" = "$previous_name" ]; then marks="$marks, previous"; fi
+        info "  $tag${marks:+  (${marks#, })}"
+    done <<EOF
+$index_tags
+EOF
+    if [ -z "$current_name" ]; then
+        info "Nothing is installed in $prefix."
+    elif [ "$(read_mode)" = pinned ]; then
+        info "Installed: $current_name, pinned."
+    else
+        info "Installed: $current_name, following $(read_mode)."
+    fi
+    info 'Switch with: dewy update --stable, --nightly or --release TAG (a tag, a date YYYY-MM-DD or a commit)'
+}
+
 resolve_release() {
     local release=$1 metadata=$2 url=$channel_url
+    if [ "$mode" = nightly ]; then url=$nightly_url; fi
     if [ -z "$guard" ]; then
         if [ -n "$release" ]; then url="${download_url}/${release}/SHA256SUMS"; fi
         if ! fetch "$url" "$metadata"; then
@@ -292,7 +504,7 @@ resolve_release() {
         archive_sum=$(sums_lookup "$metadata" "$asset") || fail "SHA256SUMS of $tag does not list $asset"
         installer_sum=$(sums_lookup "$metadata" install.sh) || fail "SHA256SUMS of $tag does not list install.sh"
     else
-        parse_channel "$metadata" || fail "invalid toolchain channel at $channel_url"
+        parse_channel "$metadata" || fail "invalid toolchain channel at $url"
         tag=$channel_tag
         archive_sum=$(channel_lookup "$asset") || fail "the channel lists no $asset"
         installer_sum=$(channel_lookup install.sh) || fail 'the channel lists no install.sh'
@@ -528,7 +740,8 @@ write_launcher() {
     cat > "$staging/launcher" <<EOF
 #!/bin/sh
 # Dewy launcher written by the Dewy installer: runs the active toolchain's
-# compiler. \`$1 update [--release TAG]\` and \`$1 rollback\` manage toolchains.
+# compiler. \`$1 update [--stable|--nightly|--release TAG|--list]\`,
+# \`$1 rollback\` and \`$1 version\` manage toolchains.
 root=$root
 case \${1-} in
     update|rollback)
@@ -546,7 +759,17 @@ case \$current in
         exit 1 ;;
 esac
 case \${1-} in
-    version|--version) printf '%s\\n' "\$current"; exit 0 ;;
+    --version) printf '%s\\n' "\$current"; exit 0 ;;
+    version)
+        channel=
+        if [ -r "\$root/toolchains/channel" ]; then
+            IFS= read -r channel < "\$root/toolchains/channel" || :
+        fi
+        case \$channel in
+            stable|nightly|pinned) printf '%s (%s)\\n' "\$current" "\$channel" ;;
+            *) printf '%s\\n' "\$current" ;;
+        esac
+        exit 0 ;;
 esac
 exec "\$root/toolchains/\$current/bin/dewy-core" "\$@"
 EOF

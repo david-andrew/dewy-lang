@@ -1,0 +1,57 @@
+name: Nightly toolchain
+
+# Every day, releases master's newest commit that has a certified push run of
+# CI (the certification release.yml requires) through release.yml, which then
+# points the website's nightly channel at it. A day whose commit already has
+# a release publishes nothing. See docs/DEVELOPMENT.md, "Releases and installers".
+"on":
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toolchain-nightly
+  cancel-in-progress: false
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Pick master's newest certified commit without a release
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          python -m tools.compiler.release nightly --repo "$GITHUB_REPOSITORY" 2> reason.txt >> "$GITHUB_OUTPUT" || status=$?
+          cat reason.txt
+          cat reason.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  release:
+    needs: pick
+    if: needs.pick.outputs.sha != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      sha: ${{ needs.pick.outputs.sha }}
+      branch: master
+      site_ref: master
+    permissions:
+      contents: write
+      actions: write

@@ -3,8 +3,9 @@
     python3 -m tools.compiler.release tag SHA
     python3 -m tools.compiler.release certify SHA                    # prints the CI run id
     python3 -m tools.compiler.release assemble SHA ARTIFACTS DIST    # ARTIFACTS/<platform>/dewy-core-<platform>.tar.gz
-    python3 -m tools.compiler.release notes SHA RUN_ID
+    python3 -m tools.compiler.release notes SHA RUN_ID               # lists the commits since the previous release
     python3 -m tools.compiler.release compare DIST DOWNLOADED        # the draft holds exactly DIST
+    python3 -m tools.compiler.release nightly                        # prints sha=<commit> to release today, if any
 
 `.github/workflows/release.yml` runs these; see docs/DEVELOPMENT.md. Tags
 are `dewy-<language version>-dev.<commit date, UTC>.<12-digit commit>`, so
@@ -110,6 +111,51 @@ def certify(sha: str, repo: str = REPO) -> int:
     return certified_run(sha, runs, jobs, artifacts)
 
 
+NIGHTLY_DEPTH = 300
+
+
+def pick_nightly(commits: list[str], passed: set[str], tags: list[str], certify_one,
+                 workflows_differ) -> tuple[str | None, str]:
+    """The commit the nightly releases, or None, and why.
+
+    `commits` is master's first-parent history, newest first; `passed` holds
+    the commits with a successful push run of CI. The newest of those that
+    certifies is the candidate; it is skipped when it already has a release, or
+    when its workflows differ from master's head (GitHub refuses the release).
+    """
+    released = {tag.rsplit('.', 1)[1] for tag in tags if TAG.fullmatch(tag)}
+    problems = []
+    for sha in commits:
+        if sha not in passed:
+            continue
+        try:
+            certify_one(sha)
+        except ReleaseError as error:
+            problems.append(str(error))
+            if len(problems) >= 5:
+                break
+            continue
+        if sha[:12] in released:
+            return None, f'{sha} is master\'s newest certified commit and already has a release; nothing to publish'
+        if workflows_differ(sha):
+            return None, (f'{sha} is master\'s newest certified commit, but its .github/workflows differ from '
+                          f'master\'s head, so GitHub would refuse the release; skipping until a newer commit is certified')
+        return sha, f'releasing {sha}, master\'s newest certified commit'
+    detail = f' ({"; ".join(problems)})' if problems else ''
+    return None, f'no certified commit among master\'s last {len(commits)} commits{detail}'
+
+
+def nightly(repo: str = REPO, head: str = 'HEAD') -> tuple[str | None, str]:
+    commits = git('rev-list', '--first-parent', f'--max-count={NIGHTLY_DEPTH}', head).split()
+    runs = gh_api(f'repos/{repo}/actions/workflows/ci.yml/runs?branch=master&event=push&status=success&per_page=100')
+    passed = {run['head_sha'] for run in runs['workflow_runs']}
+
+    def workflows_differ(sha: str) -> bool:
+        return subprocess.run(['git', 'diff', '--quiet', sha, commits[0], '--', '.github/workflows'],
+                              cwd=ROOT).returncode != 0
+    return pick_nightly(commits, passed, published_tags(repo), lambda sha: certify(sha, repo), workflows_differ)
+
+
 def check_archive(path: Path, sha: str, platform: str, version: str) -> None:
     """The CI package for `platform`, built from `sha`, exactly as package.py wrote it."""
     name = path.name
@@ -174,10 +220,35 @@ def assemble(sha: str, artifacts: Path, dist: Path, installers: Path | None = No
     return sorted(dist.iterdir())
 
 
-def notes(sha: str, run_id: str, repo: str = REPO) -> str:
+MAX_CHANGES = 40
+
+
+def published_tags(repo: str = REPO) -> list[str]:
+    result = subprocess.run(['gh', 'release', 'list', '--repo', repo, '--limit', '1000', '--exclude-drafts',
+                             '--json', 'tagName', '--jq', '.[].tagName'], capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ReleaseError(f'gh release list: {result.stderr.strip()}')
+    return [tag for tag in result.stdout.split() if TAG.fullmatch(tag)]
+
+
+def changes(sha: str, tags: list[str]) -> str:
+    """Commit subjects since the newest published release that `sha` descends from."""
+    released = {tag.rsplit('.', 1)[1] for tag in tags if TAG.fullmatch(tag)}
+    previous = next((c for c in git('rev-list', sha).split()[1:] if c[:12] in released), None)
+    if previous is None:
+        return ''
+    subjects = git('log', '--no-merges', '--format=%h %s', f'{previous}..{sha}').splitlines()
+    shown = [f'- {line}' for line in subjects[:MAX_CHANGES]]
+    if len(subjects) > MAX_CHANGES:
+        shown.append(f'- ... and {len(subjects) - MAX_CHANGES} more')
+    return f'Changes since {previous[:12]}:\n\n' + '\n'.join(shown) + '\n\n'
+
+
+def notes(sha: str, run_id: str, repo: str = REPO, tags: list[str] | None = None) -> str:
     tag = tag_for(sha)
     base = f'https://github.com/{repo}/releases/download/{tag}'
-    return f"""Development toolchain of the current Dewy compiler (language version {version_at(sha)}), \
+    since = changes(sha, published_tags(repo) if tags is None else tags)
+    return since + f"""Development toolchain of the current Dewy compiler (language version {version_at(sha)}), \
 built from {sha} and certified by CI run https://github.com/{repo}/actions/runs/{run_id}.
 
 Linux x86_64/aarch64 and macOS arm64:
@@ -220,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
     compare_cli = commands.add_parser('compare')
     compare_cli.add_argument('dist', type=Path)
     compare_cli.add_argument('downloaded', type=Path)
+    commands.add_parser('nightly').add_argument('--repo', default=REPO)
     args = cli.parse_args(argv)
     try:
         if args.command == 'tag':
@@ -231,6 +303,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(path)
         elif args.command == 'notes':
             sys.stdout.write(notes(args.sha, args.run_id, args.repo))
+        elif args.command == 'nightly':
+            sha, reason = nightly(args.repo)
+            print(f'nightly: {reason}', file=sys.stderr)
+            print(f'sha={sha or ""}')
         else:
             compare(args.dist, args.downloaded)
     except (ReleaseError, subprocess.CalledProcessError, OSError, KeyError, json.JSONDecodeError,

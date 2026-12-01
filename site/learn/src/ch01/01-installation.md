@@ -18,9 +18,9 @@ The installer downloads a toolchain for your system, checks its digest, and puts
 dewy --version
 ```
 
-Later, `dewy update` installs the newest toolchain and `dewy rollback` returns to the previous one. The [installation guide](/install/) covers custom locations, pinned releases and what the installer changes.
+Later, `dewy update` installs the newest release of your channel and `dewy rollback` returns to the previous one. The [installation guide](/install/) covers custom locations, pinned releases and what the installer changes.
 
-Dewy has no stable release yet: the installer follows the development channel, and the language can still change between versions.
+The installer follows the stable channel; add `-s -- --nightly` after `bash` (or use `dewy update --nightly` later) for the newest nightly release. Dewy is still at language version 0.0.0, so the language can change between releases.
 
 ## From a checkout
 
