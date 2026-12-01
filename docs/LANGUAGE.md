@@ -5736,7 +5736,8 @@ Success with a known nonempty pattern proves the text is nonempty, so
 `text.remove_prefix(prefix)` and `text.remove_suffix(suffix)` give the text without
 that end when it has it (once), and the text unchanged otherwise.
 `text.trim_start` and `text.trim_end` drop whitespace from one end (`trim` both;
-`text.trim(chars)` drops any of the characters in `chars` from both ends instead),
+`text.trim(chars)` drops any of the graphemes in `chars` from both ends instead,
+whole graphemes as indexing counts them, so `"x\u0301".trim("x")` keeps its accented `x`),
 `text.split(sep)` gives the pieces between separators (`"a,,b".split(",")` is
 `["a" "" "b"]`) and `text.split` the words between runs of whitespace (none for
 blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
