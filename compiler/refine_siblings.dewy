@@ -363,6 +363,19 @@ ref_sib_lists=(t0:RefineSibWord):>bool=>$unsafe {
     }
     false
 }
+# Does a field's contract still hold inside a run changing the record's tied fields
+# (fact_pair_transient)? When it only bounds the field's elements by siblings no run changes
+# (untied fields): a push, insert or extension of the field in a run checks its value as it runs
+# (ref_sib_run_value), and stores are checked anyway. A run that shrinks a tied sibling is
+# checked at its end instead, as are a field's lists bounded by a sibling. O(atoms x fields).
+ref_sib_steady=(stored0:RefineSibWord record:RefineSibWord):>bool=>$unsafe {
+    let stored=prune(stored0)
+    if types.ptr[stored].kind not=? 'refined' or tkind(record) not=? 'struct_' {return false}
+    loop atom in ref_predicates[RefineSibWord(types.ptr[stored].st)] {
+        if not ref_sib_atom(atom) or ref_pair_tied(record atom.b.value).length >? 0 {return false}
+    }
+    true
+}
 # The record field a sibling-bounded place is: the place itself, or for a list of such a field,
 # `g.edges[i]`, the field holding it; else 0. O(alias depth).
 ref_sib_place_field=(place0:RefineSibWord):>int64=>$unsafe {
@@ -901,6 +914,25 @@ ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>b
     }
     if types.ptr[prune(t)].kind =? 'refined' or not ref_sib_only_bounds(record at) {return false}
     id =? IN.push or id =? IN.insert or id =? IN.extend
+}
+# Is place a field whose contract ref_sib_steady keeps in a run? O(atoms x fields).
+ref_sib_run_checked=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
+    let place=ref_place_alias(place0)
+    if nodes.ptr[place].kind not=? 'field' or nodes.ptr[place].aux <? 0 {return false}
+    ref_sib_steady(t representation_type(ntype(RefineSibWord(nodes.ptr[place].a))))
+}
+# A push, insert or extension of a field whose elements a sibling bounds, in a run changing the
+# record's tied fields (ref_pair_role): the value is checked against the sibling's length as it
+# runs, as in place, so the run's closing check may assume the bound (ref_sib_steady).
+# O(atoms x fields).
+ref_sib_run_value=(n:RefineSibWord id:IN place:RefineSibWord t:RefineSibWord):>void=>$unsafe {
+    if nkids(n) <? 2 or not ref_sib_run_checked(place t) {return}
+    if id =? IN.push or id =? IN.insert {ref_self_value(kid(n 1) t 0 place)}
+    else if id =? IN.extend {
+        let value=kid(n 1)
+        refine_coerce(value ref_sib_extension(t));
+        nodes.ptr[value].b=int32(ref_holder_place(place))
+    }
 }
 # A change to a field whose lists a sibling bounds, in place, when no other contract names the
 # field: a list pushed or inserted is checked whole against the sibling's length, lists extended
