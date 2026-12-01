@@ -1060,8 +1060,8 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let callee=XEWord(nd0[0].a)
     let count=XEWord(nd0[0].nlist)
     if np0[callee].kind =? 'ident' {
+        let nid=XEWord(np0[callee].name)
         if ex not=? 0 and (count =? 1 or count =? 2) {
-            let nid=XEWord(np0[callee].name)
             let hdr=(xe_names[0].ptr as ptr<ptr<uint8>>)[nid]
             if hdr not=? (uint64(0) as ptr<uint8>) {
                 let nlen=(hdr as ptr<int64>)[1]
@@ -1080,7 +1080,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 }
             }
         }
-        if count =? 2 and is_unchecked_at(n) {
+        if count =? 2 and (cd_fast_mask_p =? (uint64(0) as ptr<uint8>) or (nid >=? 0 and nid <? cd_fast_mask_len and (cd_fast_mask_p[nid] & uint8(128)) not=? uint8(0))) and is_unchecked_at(n) {
             let xs=xe_kid(n 0)
             let i=xe_kid(n 1)
             xe_nodes[0][n].kind='index'
@@ -1154,7 +1154,8 @@ xe_args_pop_slow=(n:XEWord):>array<int64>=>$unsafe {
     let count=XEWord(nd[0].nlist)
     if count >? 0 {
         let start=XEWord(nd[0].list)
-        if cap(out) <? count {out.reserve(count)}
+        let want=if count + 1 >? 8 {count + 1} else {8}
+        if cap(out) <? want {out.reserve(want)}
         __set_len(out count)
         let dst=out.ptr
         let src=xe_lists[0].ptr + start
@@ -1359,6 +1360,27 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # Receiver checking and member dispatch; O(arguments) plus the services. Save the
 # type-receiver context across recursion, then use the receiver checking produced.
 # Cold services retain diagnostics, type values, callable fields and name rewrites.
+xe_args_prepend_inplace=(recv:XEWord @args:array<int64>):>void=>$unsafe {
+    let alen=XEWord(args.length)
+    let count=alen + 1
+    if cap(args) >=? count {
+        let bh=(args.ptr as ptr<XEWord>) - 3
+        if bh[0] =? 1 {
+            __set_len(args count)
+            let p=args.ptr
+            let i=alen
+            loop i >? 0 {
+                p[i]=p[i - 1]
+                i -= 1
+            }
+            p[0]=int64(recv)
+            return
+        }
+    }
+    let nl=xe_args_pop_prepend(recv args)
+    xe_args_put(@args)
+    args=nl
+}
 call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let callee=XEWord(xe_nodes[0].ptr[n].a)
     let args=xe_args_pop(n)
@@ -1390,11 +1412,10 @@ call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let tail=call_member_tail(n callee recv rt @fname @args expected)
     if tail >=? 0 {xe_args_put(@args); return tail}
     xe_add_flag(recv 128)
-    let nl=xe_args_pop_prepend(recv args)
+    xe_args_prepend_inplace(recv @args)
+    node_set_list(@xe_nodes[0] @xe_lists[0] n args)
+    let r=call_by_name(n fname -1 args expected true)
     xe_args_put(@args)
-    node_set_list(@xe_nodes[0] @xe_lists[0] n nl)
-    let r=call_by_name(n fname -1 nl expected true)
-    xe_args_put(@nl)
     r
 }
 
@@ -1426,7 +1447,7 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
             }
         }
     }
-    let decls:array<int64>=if ufcs {xe_decls_pop()} else {[]}
+    let decls:array<int64>=if ufcs and cd_fast_mask_p =? (uint64(0) as ptr<uint8>) {xe_decls_pop()} else {[]}
     if not ufcs {
         let s=if mod_scope >=? 0 {module_lookup(mod_scope name)} else {lookup(name)}
         # (a function family's symbol matters only for a type's conversion of one argument

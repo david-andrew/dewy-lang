@@ -19,8 +19,10 @@ method_decl_for=(decl:MethodReceiverWord rt:MethodReceiverWord):>bool=>{
     types[p].kind =? types[rt].kind or type_eq(p rt) or family_annotation(p) and value_members(p).contains(rt)
 }
 
+let mr_mod1:array<array<int64>>=[]
+
 module_of_type=(t0:MethodReceiverWord):>MethodReceiverWord=>$unsafe {
-    let t=prune(t0)
+    let t:MethodReceiverWord=if types.ptr[t0].kind =? 'var' and types.ptr[t0].ref not=? 0 {prune(t0)} else {t0}
     let k=types.ptr[t].kind
     if k =? 'struct_' or k =? 'enum_' {return MethodReceiverWord(node_mod(nodes.ptr[MethodReceiverWord(structs.ptr[MethodReceiverWord(types.ptr[t].st)].decl)].op_ext))}
     -1
@@ -28,7 +30,19 @@ module_of_type=(t0:MethodReceiverWord):>MethodReceiverWord=>$unsafe {
 
 # The modules whose functions are methods of t: its own, then those of the types it is
 # minted under (a minted child has its parents' methods, wherever they were declared)
-method_modules=(t0:MethodReceiverWord):>array<int64>=>{
+method_modules=(t0:MethodReceiverWord):>array<int64>=>$unsafe {
+    if nominal_parent.length =? 0 {
+        let t:MethodReceiverWord=if types.ptr[t0].kind =? 'var' and types.ptr[t0].ref not=? 0 {prune(t0)} else {t0}
+        let k=types.ptr[t].kind
+        if k not=? 'struct_' and k not=? 'enum_' {return []}
+        let m=MethodReceiverWord(node_mod(nodes.ptr[MethodReceiverWord(structs.ptr[MethodReceiverWord(types.ptr[t].st)].decl)].op_ext))
+        if m <? 0 {return []}
+        if m <? mr_mod1.length and mr_mod1.ptr[m].length =? 1 {return mr_mod1.ptr[m]}
+        if m >=? mr_mod1.length {mr_mod1.resize(m + 32)}
+        let single:array<int64>=[int64(m)]
+        mr_mod1[m]=single
+        return single
+    }
     let out:array<int64>=[]
     let t=prune(t0)
     loop t not=? 0 {

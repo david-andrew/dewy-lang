@@ -73,6 +73,8 @@ let cd_mask_ptr:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let cd_mask_len:CDWord=0
 let cd_mask_bp:CDWord=0
 let cd_mask_ulen:CDWord=-1
+let cd_member_ready:bool=false
+let cd_console_t:CDWord=-1
 let cd_univ_syms:array<int64>=[]
 let cd_univ_len:CDWord=0
 
@@ -152,10 +154,37 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(intern("__relocate_at") uint8(16))
     # bit 32: universe names (1-arg fns conversion check)
     loop [k _] in universe {cd_mark_name(CDWord(k) uint8(32))}
+    # bit 64: call_member_prepare / call_member_tail special names
+    let id_copy=intern("copy")
+    let id_pop=intern("pop")
+    cd_mark_name(id_copy uint8(64))
+    cd_mark_name(id_pop uint8(64))
+    cd_mark_name(intern("clear") uint8(64))
+    cd_mark_name(intern("wrap") uint8(64))
+    cd_mark_name(intern("bitcast") uint8(64))
+    cd_mark_name(intern("insert") uint8(64))
+    cd_mark_name(id_index_of uint8(64))
+    cd_mark_name(intern("remove") uint8(64))
+    cd_mark_name(intern("any") uint8(64))
+    cd_mark_name(intern("all") uint8(64))
+    cd_mark_name(id_chars uint8(64))
+    cd_mark_name(id_find uint8(64))
+    cd_mark_name(id_rfind uint8(64))
+    cd_mark_name(intern("byte_slice") uint8(64))
+    cd_mark_name(intern("startswith") uint8(64))
+    cd_mark_name(intern("starts_with") uint8(64))
+    cd_mark_name(intern("endswith") uint8(64))
+    cd_mark_name(intern("ends_with") uint8(64))
+    cd_mark_name(intern("add") uint8(64))
+    cd_mark_name(intern("keys") uint8(64))
+    # bit 128: __at (is_unchecked_at)
+    cd_mark_name(intern("__at") uint8(128))
     cd_mask_ptr=cd_name_mask.ptr
     cd_mask_len=cd_name_mask.length
     cd_mask_bp=id_breakpoint
     cd_mask_ulen=universe.length
+    cd_member_ready=id_copy >? 0 and id_copy not=? id_pop
+    cd_console_t=-1
     cd_fast_mask_p=cd_mask_ptr
     cd_fast_mask_len=cd_mask_len
 }
@@ -338,6 +367,18 @@ call_dotname=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
 call_member_prepare=(n:CDWord callee:CDWord recv:CDWord @receiver_type:int64 args:array<int64> expected:CDWord):>CDWord=>$unsafe {
     let rt=receiver_type
     let fname:CDWord=CDWord(nodes.ptr[callee].name)
+    if cd_member_ready and ide_sentinel =? 0 and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) {
+        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint8(64)) =? uint8(0) {
+            if types.ptr[rt].kind not=? 'struct_' {return -1}
+            let ct:CDWord=cd_console_t
+            if ct <=? 0 {
+                ct=console_type()
+                if ct >? 0 {cd_console_t=ct}
+            }
+            if rt =? ct and dewy_at(nodes.ptr[n].pos) {return dewy_console_call(n name_of(fname) args expected)}
+            return -1
+        }
+    }
     if refine_active and call_totaldict_member(fname) and is_total_dict(refine_storage(recv 0)) {
         call_dispatch_error(5 n 0 0 0 0 fname 0 0)
     }
@@ -391,6 +432,9 @@ call_member_callable=(n:CDWord callee:CDWord recv:CDWord rt:CDWord fname:CDWord 
 }
 call_member_tail=(n:CDWord callee:CDWord recv:CDWord rt:CDWord @member_name:int64 @args:array<int64> expected:CDWord):>CDWord=>$unsafe {
     let fname=member_name
+    if cd_member_ready and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) {
+        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint8(64)) =? uint8(0) {return -1}
+    }
     if call_numeric_member(fname) and args.length =? 1 and (is_numeric(rt) or rt =? T_MATH_INT) and dewy_at(nodes.ptr[n].pos) {
         call_dispatch_error(7 n 0 0 0 0 fname 0 0)
     }
@@ -473,7 +517,7 @@ call_own_sequence_fn=(name:CDWord):>bool=>$unsafe {
     let cm=cur_mod()
     if cm <? 0 or modules.ptr[cm].is_prelude {return false}
     let all_d:array<int64>=[]
-    collect_module(cm name @all_d)
+    if cd_member_ready {collect_named(name -(cm + 1000000) @all_d)} else {collect_module(cm name @all_d)}
     loop d in all_d {
         if not decl_in_prelude(d) and takes_seq(d) {return true}
     }
@@ -581,7 +625,7 @@ call_name_array=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expecte
         let cm=cur_mod()
         if (not ufcs or mod_scope <? 0) and cm >=? 0 and not modules.ptr[cm].is_prelude {
             let all_d:array<int64>=[]
-            collect_module(cm name @all_d)
+            if cd_member_ready {collect_named(name -(cm + 1000000) @all_d)} else {collect_module(cm name @all_d)}
             loop d in all_d {
                 if not decl_in_prelude(d) and args_fit(d args.length) and takes_seq(d) {own.push(d)}
             }
@@ -722,7 +766,10 @@ call_name_collect_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> 
             add_flag(args.ptr[0] NF_CHECKED)
         }
         let tms=method_modules(ntype(args.ptr[0]))
-        loop tm in tms {collect_module(tm name @decls)}
+        let skip_m:CDWord=if mod_scope >=? 0 {mod_scope} else if ufcs {cur_mod()} else {-1}
+        loop tm in tms {
+            if tm not=? skip_m {collect_module(tm name @decls)}
+        }
         let tm=if tms.length >? 0 {tms[0]} else {-1}
         if indexed {
             let protocol_text=if name =? ci(11 "[]") {"__index__"} else {"__setindex__"}
@@ -736,14 +783,31 @@ call_name_collect_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> 
     -1
 }
 call_name_collect=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool @decls:array<int64>):>CDWord=>$unsafe {
-    if not ufcs and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
+    if id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
         if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint8(4)) =? uint8(0) {
             let cn=nodes.ptr + CDWord(nodes.ptr[n].a)
             if cn[0].kind not=? 'ident' or node_aux2(cn[0].op_ext) not=? 1797 {
-                if surface_hidden.length >? 0 {surface_hidden.clear()}
-                collect_named(name mod_scope @decls)
-                if surface_hidden.length >? 0 {dewy_surface_check(n name)}
-                return -1
+                if not ufcs {
+                    if surface_hidden.length >? 0 {surface_hidden.clear()}
+                    collect_named(name mod_scope @decls)
+                    if surface_hidden.length >? 0 {dewy_surface_check(n name)}
+                    return -1
+                }
+                if cd_member_ready and mod_scope <? 0 and args.length >? 0 {
+                    let tms=method_modules(ntype(args.ptr[0]))
+                    let ntms=tms.length
+                    if ntms <=? 1 {
+                        let enc:CDWord=-2
+                        if ntms =? 1 {
+                            let tm=tms.ptr[0]
+                            if tm >=? 0 and tm not=? cur_mod() {enc=-(tm + 3)}
+                        }
+                        if surface_hidden.length >? 0 {surface_hidden.clear()}
+                        collect_named(name enc @decls)
+                        if surface_hidden.length >? 0 {dewy_surface_check(n name)}
+                        return -1
+                    }
+                }
             }
         }
     }
