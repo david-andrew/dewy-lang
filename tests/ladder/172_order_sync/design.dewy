@@ -1,0 +1,86 @@
+# Orders arrive as JSON lines from a shop's export. Each line reads into
+# typed records with `from_json`, so a line that does not fit the types is
+# refused with the path to the mistake; the rest are checked (quantities,
+# prices with at most two decimals, repeated order numbers), normalized
+# (customer email in lower case, tags lowered, deduplicated and sorted) and
+# written back with `to_json`. A summary of every accepted order is written
+# indented, read back with `from_json` and compared with what was written.
+#
+# Usage: order_sync [currency=CODE]
+
+Item:type = [sku:string qty:int64 price:string]
+Customer:type = [name:string email:string? = none]
+Status:type = 'open' | 'paid' | 'refunded'
+Order:type = [id:uint64 customer:Customer items:array<Item> status:Status = 'open' tags:array<string> = [] note:string? = none]
+Summary:type = [id:uint64 customer:string units:int64 total:string currency:string status:Status]
+
+# A price as an exact number of currency units, or why it is not one.
+price = (text:string):>rational | string => {
+    let parts = text.split(".")
+    let whole = parts[0]
+    let cents = parts.get(1) ?? "00"
+    if parts.length >? 2 or not whole.is_digit or not cents.is_digit or cents.length not=? 2 return "price `{text}` is not like 12.34"
+    rational(text) ?? "price `{text}` is not like 12.34"
+}
+
+main = (argv:array<string>) => {
+    let currency = "EUR"
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        if parts[0] =? "currency" and parts.length =? 2 and parts[1].length =? 3 currency = upper(parts[1])
+        else printl"ignored `{arg}`"
+    }
+    let seen:set<uint64> = []
+    let summaries:array<Summary> = []
+    loop n in 1.. and line in (read_stdin or_throw).lines {
+        if line.trim.is_empty continue
+        let order = match from_json<Order>(line) {
+            o:Order => o
+            e:TextError => {
+                printl"line {n}: refused at {if e.path.is_empty "the top" else e.path}"
+                continue
+            }
+        }
+        if order.id in? seen {
+            printl"line {n}: order {order.id} again"
+            continue
+        }
+        let total:rational = 0
+        let units:int64 = 0
+        let problem = ""
+        loop item in order.items {
+            if item.qty <? 1 or item.qty >? 1000 {
+                problem = "{item.sku} has quantity {item.qty}"
+                break
+            }
+            match price(item.price) {
+                p:rational => { total += item.qty * p }
+                why:string => {
+                    problem = "{item.sku}: {why}"
+                    break
+                }
+            }
+            units += item.qty
+        }
+        if order.items.is_empty problem = "no items"
+        if not problem.is_empty {
+            printl"line {n}: order {order.id}: {problem}"
+            continue
+        }
+        seen.push(order.id)
+        let tags = set[loop t in order.tags if not t.trim.is_empty lower(t.trim)]
+        let email = match order.customer.email {
+            e:string => lower(e.trim)
+            _ => none
+        }
+        let clean:Order = [order... customer=Customer[order.customer.name.trim email] tags=tags.sorted]
+        printl(to_json(clean))
+        summaries.push(Summary[order.id clean.customer.name units fmt'.2f'(total) currency order.status])
+    }
+    let text = to_json(summaries 2)
+    printl(text)
+    match from_json<array<Summary>>(text) {
+        back:array<Summary> => printl"{back.length} summaries read back {if back =? summaries "unchanged" else "CHANGED"}"
+        e:TextError => printl"summaries do not read back: {e.message}"
+    }
+}
