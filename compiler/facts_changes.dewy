@@ -2,8 +2,8 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (kid nkids nodes)
-from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns lib_dir locals)
+from p"ast.jo" import (NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_SHARED LF_SOAELEM fns lib_dir locals)
 from p"effect_values.dewy" import (effect_value)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
@@ -34,9 +34,9 @@ from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"places.jo" import (place_locked)
 from p"refine_metadata.dewy" import (refine_storage representation_type)
-from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_store fact_sequence_store_call)
-from p"types.jo" import (T_INT T_STR T_U64 is_int prune struct_targ tkind types)
+from p"types.jo" import (T_INT T_MATH_INT T_STR T_U64 is_int prune struct_targ tkind types)
 from p"type_ops.dewy" import (simple_enum)
 from p"util.jo" import (files intern name_of pos_file)
 from p"node_store.dewy" import (node_aux2 node_op)
@@ -361,6 +361,146 @@ fc_mark_killed=(l:ChangeWord):>void=>$unsafe {
 fc_is_killed=(l:ChangeWord):>bool=>$unsafe {
     l >? 0 and l <? fc_killed_gen.length and fc_killed_gen.ptr[l] =? fc_cur_gen
 }
+# A loop's havoc of `x = e` for a private integer local x keeps the hull of
+# x's entry bound and e's context-free bound (fact_write_bound): x holds its
+# entry value or one of the values written, at every head and at the exit.
+# Each further write hulls again; one without such a bound (or any other
+# change: a call, `x += 1`) havocs as usual. O(e) per write, depth <= 8.
+fact_written_change=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason):>bool=>$unsafe {
+    if node_op(nodes.ptr[n].op_ext) not=? int32(47) {return false}
+    let target=ChangeWord(nodes.ptr[n].a)
+    if nodes.ptr[target].kind not=? 'ident' or nodes.ptr[target].aux not=? int32(1) {return false}
+    let t=fact_type(ntype(target))
+    if t =? T_U64 or not is_int(t) {return false}
+    let l=ChangeWord(nodes.ptr[target].sym)
+    if l <=? 0 or ChangeWord(locals.ptr[l].flags) & (LF_ALIAS | LF_BYREF | LF_ADDR | LF_CAPTURED | LF_SHARED | LF_MUTPARAM | LF_EXPOSED | LF_ELEMALIAS | LF_SOAELEM) not=? 0 {return false}
+    let p=fact_place(target)
+    if p.declaration not=? l or fact_exposed(p) {return false}
+    let i=fact_binding(s p)
+    if i <? 0 {return false}
+    let old=fact_bound(s s.bindings[i].value)
+    if old.wide or old.lo =? FACT_MIN or old.hi =? FACT_MAX {return false}
+    let w=fact_write_bound(ChangeWord(nodes.ptr[n].b) @s 0)
+    if w.lo =? FACT_MIN or w.hi =? FACT_MAX or not fact_fits_type(w t) {return false}
+    fact_change_route(@s target false at reason)
+    i=fact_binding(s p)
+    if i >=? 0 {
+        # (meet with what the havoc keeps: a refined type's contract)
+        let kept=fact_bound(s s.bindings[i].value)
+        let b=fact_hull(old w at)
+        b.lo=max(b.lo kept.lo)
+        b.hi=min(b.hi kept.hi)
+        if b.lo <=? b.hi {fact_set_bound(@s s.bindings[i].value b)}
+    }
+    true
+}
+# Locals the current havoc walk declared whose value has a fixed source: an
+# unassigned private `let` (its initializer) or a range loop's counter (the
+# loop: its range). Indexed by local, stamped with the walk's generation;
+# O(1) per declaration, bounded lazily by fact_write_bound.
+let fc_fixed_gen:array<int32>=[]
+let fc_fixed_node:array<int64>=[]
+fc_note_fixed=(l:ChangeWord source:ChangeWord):>void=>$unsafe {
+    if l <=? 0 or source <=? 0 or not fact_fixed_local(l) {return}
+    if l >=? fc_fixed_gen.length {
+        let size=max(l + 64 fc_fixed_gen.length * 2 + 256)
+        fc_fixed_gen.resize(size)
+        fc_fixed_node.resize(size)
+    }
+    fc_fixed_gen.ptr[l]=fc_cur_gen
+    fc_fixed_node.ptr[l]=source
+}
+# A private local nothing writes after its declaration.
+fact_fixed_local=(l:ChangeWord):>bool=>$unsafe {
+    ChangeWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_MUTPARAM | LF_EXPOSED | LF_ELEMALIAS | LF_SOAELEM) =? 0
+}
+# A range loop's counter lies in [lo, hi) (or [lo, hi]) whenever its body runs.
+fact_counter_bound=(n:ChangeWord @s:FactState depth:ChangeWord):>FactBound=>$unsafe {
+    let it=ChangeWord(nodes.ptr[n].a)
+    if it =? 0 or nodes.ptr[it].kind not=? 'range' or nodes.ptr[it].b =? 0 or has_flag(it NF_STEP) {return FactBound()}
+    let lo=fact_write_bound(ChangeWord(nodes.ptr[it].a) @s depth + 1)
+    let hi=fact_write_bound(ChangeWord(nodes.ptr[it].b) @s depth + 1)
+    if lo.lo =? FACT_MIN or hi.hi =? FACT_MAX {return FactBound()}
+    let top=if has_flag(it NF_INCLUSIVE) {hi.hi} else {hi.hi - 1}
+    if lo.lo >? top {return FactBound()}
+    FactBound(lo.lo top)
+}
+# Whether b lies in integer type t's values, so arithmetic in t giving a
+# value in b neither wraps nor traps.
+fact_fits_type=(b:FactBound t0:ChangeWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    if t =? T_MATH_INT or t =? T_INT {return true}
+    if types.ptr[t].kind not=? 'int_' {return false}
+    if not types.ptr[t].sign and b.lo <? 0 {return false}
+    if types.ptr[t].bits >=? 64 {return true}
+    let d=fact_domain(t)
+    b.lo >=? d.lo and b.hi <=? d.hi
+}
+# A context-free bound of integer expression e: literals; + - * and unary -
+# of such; value-preserving conversions; a narrow type's values; an
+# unassigned private local's bound in s (it keeps its entry value); a local
+# the walk declared (fc_note_fixed). Unknown is FactBound(). Endpoints stay
+# within +-2^61 (factors within +-2^31). Depth <= 8; O(e).
+const FC_SPAN:int64=2305843009213693952
+fact_write_bound=(e:ChangeWord @s:FactState depth:ChangeWord):>FactBound=>$unsafe {
+    let none_=FactBound()
+    if e <=? 0 or depth >? 8 {return none_}
+    let t=fact_type(ntype(e))
+    if t =? T_U64 or not is_int(t) {return none_}
+    let k=nodes.ptr[e].kind
+    let r=none_
+    if k =? 'int_lit' {
+        if oversized_literal(e) {return none_}
+        r=FactBound(nodes.ptr[e].ival nodes.ptr[e].ival)
+    }
+    else if k =? 'conv' {
+        let cv=nodes.ptr[e].aux
+        if cv =? int32(int64(CV.wrap_int)) or cv =? int32(int64(CV.saturate_int)) {r=fact_domain(t)}
+        else if cv =? int32(int64(CV.none_)) or cv =? int32(int64(CV.int_)) or cv =? int32(int64(CV.big2math)) or cv =? int32(int64(CV.math2big)) or cv =? int32(int64(CV.refinement)) {r=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)}
+    }
+    else if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {
+        let a=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)
+        if a.lo not=? FACT_MIN and a.hi not=? FACT_MAX {r=FactBound(-a.hi -a.lo)}
+    }
+    else if k =? 'binary' and nodes.ptr[e].aux =? 0 {
+        let op=node_op(nodes.ptr[e].op_ext)
+        if op not=? int32(58) and op not=? int32(59) and op not=? int32(60) {return none_}
+        let a=fact_write_bound(ChangeWord(nodes.ptr[e].a) @s depth + 1)
+        if a.lo =? FACT_MIN or a.hi =? FACT_MAX {return none_}
+        let b=fact_write_bound(ChangeWord(nodes.ptr[e].b) @s depth + 1)
+        if b.lo =? FACT_MIN or b.hi =? FACT_MAX {return none_}
+        if op =? int32(58) {r=FactBound(a.lo + b.lo a.hi + b.hi)}
+        else if op =? int32(59) {r=FactBound(a.lo - b.hi a.hi - b.lo)}
+        else {
+            let small=2147483648
+            if a.lo <? -small or a.hi >? small or b.lo <? -small or b.hi >? small {return none_}
+            let x=a.lo * b.lo
+            let y=a.lo * b.hi
+            let z=a.hi * b.lo
+            let w=a.hi * b.hi
+            r=FactBound(min(min(x y) min(z w)) max(max(x y) max(z w)))
+        }
+    }
+    else if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+        let l=ChangeWord(nodes.ptr[e].sym)
+        if l >? 0 and l <? fc_fixed_gen.length and fc_fixed_gen.ptr[l] =? fc_cur_gen and fc_cur_gen not=? int32(0) {
+            let source=ChangeWord(fc_fixed_node.ptr[l])
+            r=if nodes.ptr[source].kind =? 'for_' {fact_counter_bound(source @s depth)} else {fact_write_bound(source @s depth + 1)}
+        }
+        else if l >? 0 and fact_fixed_local(l) {
+            let p=fact_place(e)
+            let i=if p.declaration =? l {fact_binding(s p)} else {-1}
+            if i >=? 0 {
+                let b=fact_bound(s s.bindings[i].value)
+                if not b.wide {r=FactBound(b.lo b.hi)}
+            }
+        }
+        if r.lo =? FACT_MIN or r.hi =? FACT_MAX {r=fact_domain(t)}
+    }
+    else {r=fact_domain(t)}
+    if r.lo =? FACT_MIN or r.hi =? FACT_MAX or r.lo <? -FC_SPAN or r.hi >? FC_SPAN or not fact_fits_type(r t) {return none_}
+    r
+}
 fact_changes=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='loop_'):>void=>$unsafe {
     if ownership_fact_cleanup {fact_drop_forget(@s at fact_drop_region(n))}
     let saved=fc_cur_gen
@@ -418,6 +558,7 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
         <'vardecl'> => {
             let b=ChangeWord(nodes.ptr[n].b)
             if b not=? 0 {fact_changes_walk(b @s at reason)}
+            if b not=? 0 and nkids(n) =? 0 and not has_flag(n NF_GLOBAL) {fc_note_fixed(ChangeWord(nodes.ptr[n].sym) b)}
             return
         }
         <'if_'|'iflet'|'range'> => {
@@ -469,7 +610,7 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
                 }
             }
             if not skip_kill {
-                if not fact_bounded_change(n @s at reason) {
+                if not fact_bounded_change(n @s at reason) and not fact_written_change(n @s at reason) {
                     fact_change_route(@s target false at reason)
                     if mark_l >? 0 {fc_mark_killed(mark_l)}
                 }
@@ -483,6 +624,7 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
     if k =? 'for_' and nodes.ptr[n].aux =? int32(5) {
         fact_forget(@s at 'call')
     }
+    if k =? 'for_' {fc_note_fixed(ChangeWord(nodes.ptr[n].sym) n)}
     if (k =? 'intrinsic' or k =? 'call') and nkids(n) >=? 2 and fact_balanced_resize(n) not=? 0 {
         fact_balanced_changes(n @s at reason)
         return
