@@ -5739,7 +5739,10 @@ that end when it has it (once), and the text unchanged otherwise.
 `text.trim(chars)` drops any of the characters in `chars` from both ends instead),
 `text.split(sep)` gives the pieces between separators (`"a,,b".split(",")` is
 `["a" "" "b"]`) and `text.split` the words between runs of whitespace (none for
-blank text), `text.lines` gives the lines without their breaks (a final break adds no empty
+blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
+`is_space` counts, a grapheme at a time: Unicode's spaces such as U+00A0 and
+U+3000 as well as ASCII's, a space with combining marks over it included;
+`text.lines` gives the lines without their breaks (a final break adds no empty
 line), `text.chars` its graphemes (as `graphemes(text)`), `text.count(part)` the
 nonoverlapping occurrences and `text.is_empty` whether it has none (when it is
 false, `text.length` is positive).

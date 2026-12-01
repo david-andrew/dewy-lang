@@ -140,13 +140,36 @@ ends_with = (s: str, suffix: str) -> bool:
     if m > n: return false
     __mem_eq(data(s) + n - m, data(suffix), m)
 
-# remove spaces, tabs and line breaks from both ends
+# remove whitespace from both ends: what `is_space` counts, Unicode's included (U+00A0, U+3000),
+# a grapheme at a time (a space with combining marks over it goes with them)
 trim = (s: str) -> str:
+    a = __trim_start_at(s)
+    s[a..__trim_end_at(s, a))
+
+# (ASCII whitespace as Unicode's White_Space and `is_space` count it: tab to carriage return,
+# the four separators 28 to 31, and space)
+__ascii_space = (c: u8) -> bool: c == 32 or (c >= 9 and c <= 13) or (c >= 28 and c <= 31)
+
+# Where trim and trim_start keep from: ASCII whitespace a byte at a time; past the first
+# byte of a wider character (or one a space before it may join, a combining mark), graphemes
+# from the last boundary, the space before it (std/graphemes.jo). O(bytes trimmed).
+__trim_start_at = (s: str) -> int:
+    n = len(s)
     a = 0
+    loop a < n and s[a] < 128 and __ascii_space(s[a]): a += 1
+    if a < n and s[a] >= 128:
+        from = a - 1
+        if from < 0: from = 0
+        a = __space_skip(s, from)
+    a
+
+# Where trim and trim_end stop, from a grapheme boundary a: ASCII whitespace a byte at a time;
+# text ending in a wider character is read by graphemes from a (O(bytes after a)).
+__trim_end_at = (s: str, a: int) -> int:
     b = len(s)
-    loop a < b and is_space(s[a]): a += 1
-    loop b > a and is_space(s[b - 1]): b -= 1
-    s[a..b)
+    loop b > a and s[b - 1] < 128 and __ascii_space(s[b - 1]): b -= 1
+    if b > a and s[b - 1] >= 128: return __space_trail(s, a)
+    b
 
 # remove any of the characters in `chars` from both ends (whole characters: "—" never takes a
 # byte of another character that shares one)
@@ -181,15 +204,9 @@ __has_byte = (s: str, c: u8) -> bool:
         if x == c: return true
     false
 
-trim_start = (s: str) -> str:
-    a = 0
-    loop a < len(s) and is_space(s[a]): a += 1
-    s[a..]
+trim_start = (s: str) -> str: s[__trim_start_at(s)..]
 
-trim_end = (s: str) -> str:
-    b = len(s)
-    loop b > 0 and is_space(s[b - 1]): b -= 1
-    s[..b)
+trim_end = (s: str) -> str: s[..__trim_end_at(s, 0))
 
 # the parts of s between the separators (split("a,b", ",") is ["a", "b"]; with "", the characters)
 split = (s: str, sep: str) -> str[]:
@@ -281,11 +298,13 @@ capitalize = (s: str) -> str:
     loop n < len(s) and s[n] & 0xC0 == 0x80: n += 1
     upper(s[..n)) + s[n..]
 
-# split on runs of whitespace
+# split on runs of whitespace (what `is_space` counts: text that is not all ASCII is read a
+# grapheme at a time, std/graphemes.jo)
 words = (s: str) -> str[]:
-    out: str[]
     p = data(s)
     n = len(s)
+    if not __ascii_only(p, n): return __space_words(s)
+    out: str[]
     i = 0
     loop i < n:
         # (most bytes are above ' ': one compare each)
@@ -297,7 +316,18 @@ words = (s: str) -> str[]:
         i = j
     out
 
-__space_byte = (c: u8) -> bool: c == 32 or c == 10 or c == 9 or c == 13
+# (whether p[0..n) is all ASCII: eight bytes at a time)
+__ascii_only = (p: *u8, n: int) -> bool:
+    i = 0
+    loop i + 8 <= n:
+        if ((p + i) as *u64)[0] & 0x8080808080808080 != 0: return false
+        i += 8
+    loop i < n:
+        if p[i] >= 128: return false
+        i += 1
+    true
+
+__space_byte = (c: u8) -> bool: __ascii_space(c)
 
 # a new string of the n bytes at p
 __str_from = (p: *u8, n: int) -> str:

@@ -299,3 +299,75 @@ get = (s: str, index: int) -> str?:
         if at == index: return s[start..next_byte)
         at += 1
     none
+
+# Whitespace by graphemes, as `is_space` counts it, for trim and words beyond ASCII: a grapheme
+# is whitespace when its first scalar is (Unicode's White_Space) and any after it are combining
+# marks. A byte the cursor cannot read is one grapheme of its own, never whitespace. Each
+# helper is O(bytes read), one cursor step and one decode per grapheme.
+__space_grapheme = (s: str, x: int, y: int) -> bool:
+    table = embed("unicode/classification.bin")
+    i = x
+    loop i < y:
+        first = int(s[i])
+        scalar = first
+        count = 1
+        if first >= 0xf0: scalar = first & 0x07; count = 4
+        else if first >= 0xe0: scalar = first & 0x0f; count = 3
+        else if first >= 0xc0: scalar = first & 0x1f; count = 2
+        loop k in [1..count): scalar = (scalar << 6) + (int(s[i + k]) & 0x3f)
+        bits = __grapheme_property(table, scalar)
+        if i == x:
+            if bits & 4 == 0: return false
+        else if bits & 8 == 0: return false
+        i += count
+    y > x
+
+# The end of the grapheme starting at the cursor (a lone unreadable byte when it fails;
+# the cursor restarts after it)
+__space_step = (s: str, c: mut __GraphemeCursor) -> int:
+    start = c.offset
+    next_byte = __grapheme_next(s, c)
+    if next_byte > start: return next_byte
+    c.previous = 0
+    c.regional_run = 0
+    c.indic_context = 0
+    c.pictographic_chain = false
+    c.zwj_after_pictographic = false
+    c.offset = start + 1
+    -1
+
+# From grapheme boundary a: where the whitespace there ends (trim_start)
+__space_skip = (s: str, a: int) -> int:
+    c = __GraphemeCursor()
+    c.offset = a
+    loop c.offset < len(s):
+        start = c.offset
+        next_byte = __space_step(s, c)
+        if next_byte < 0 or not __space_grapheme(s, start, next_byte): return start
+    len(s)
+
+# From grapheme boundary a: the end of the last grapheme that is not whitespace, or a (trim_end)
+__space_trail = (s: str, a: int) -> int:
+    c = __GraphemeCursor()
+    c.offset = a
+    last = a
+    loop c.offset < len(s):
+        start = c.offset
+        next_byte = __space_step(s, c)
+        if next_byte < 0 or not __space_grapheme(s, start, next_byte): last = c.offset
+    last
+
+# The words between runs of whitespace graphemes (words and split() of text not all ASCII)
+__space_words = (s: str) -> str[]:
+    out: str[]
+    c = __GraphemeCursor()
+    word = -1
+    loop c.offset < len(s):
+        start = c.offset
+        next_byte = __space_step(s, c)
+        if next_byte >= 0 and __space_grapheme(s, start, next_byte):
+            if word >= 0: out.push(s[word..start))
+            word = -1
+        else if word < 0: word = start
+    if word >= 0: out.push(s[word..])
+    out

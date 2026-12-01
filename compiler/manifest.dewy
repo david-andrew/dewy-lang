@@ -21,6 +21,19 @@ PkgSpec:type=[
     dir:string      # where the build block naming it is (relative directories are from there)
 ]
 
+# The manifest's trimming, on bytes: spaces, tabs and line breaks only, whatever else
+# text's own `trim` counts as whitespace. O(bytes trimmed) plus the copy.
+pkg_trim=(s:string):>string=>{
+    let b=s as array<uint8>
+    let a:int64=0
+    let e:int64=b.length
+    loop a <? e and pkg_blank(b[a]) {a += 1}
+    loop e >? a and pkg_blank(b[e - 1]) {e -= 1}
+    if a =? 0 and e =? b.length {return s}
+    __str_slice(s a e)
+}
+pkg_blank=(c:uint8):>bool=>c =? 32 or c =? 9 or c =? 10 or c =? 13
+
 # where the build block starts: a line `build:` (-1: none)
 pkg_block_at=(src:string):>int64=>{
     if src.startswith("build:") {return 0}
@@ -55,16 +68,16 @@ pkg_scan_at=(@specs:array<PkgSpec> path:string src:string at:int64):>void=>{
         if j >? i + 1 and b[i + 1] >=? 0x80 {break}
         let line=__str_slice(src i + 1 j)
         i=j
-        let t=line.trim
+        let t=pkg_trim(line)
         if t.is_empty or t.startswith("#") {continue}
         if not (line.startswith(" ") or line.startswith("\t")) {break}
         let sides=t.split("=" 1)
         if sides.length <? 2 {continue}
-        let val=sides[1].trim
+        let val=pkg_trim(sides[1])
         if not val.startswith("package(") {continue}
         let args=pkg_strings(val.remove_prefix("package("))
         if args.is_empty {continue}
-        pkg_add(@specs [name=sides[0].trim src=args[0] ref=if args.length >? 1 args[1] else "" dir=d])
+        pkg_add(@specs [name=pkg_trim(sides[0]) src=args[0] ref=if args.length >? 1 args[1] else "" dir=d])
     }
 }
 
@@ -133,7 +146,7 @@ pkg_ls_remote_names=(out:string want:string):>array<string>=>{
     loop line in out.split("\n") {
         let sides=line.split("\t" 1)
         if sides.length <? 2 or not pkg_is_commit(sides[0]) {continue}
-        let name=sides[1].trim.remove_suffix("^\{}")
+        let name=pkg_trim(sides[1]).remove_suffix("^\{}")
         let exact=name =? want or name =? "refs/{want}" or name =? "refs/tags/{want}" or name =? "refs/heads/{want}"
         if exact and name not in? refs {refs.push(name)}
     }
@@ -149,7 +162,7 @@ pkg_ls_remote_commit=(out:string want:string):>string=>{
     loop line in out.split("\n") {
         let sides=line.split("\t" 1)
         if sides.length <? 2 or not pkg_is_commit(sides[0]) {continue}
-        let name=sides[1].trim
+        let name=pkg_trim(sides[1])
         if name =? "{refs[0]}^\{}" {return sides[0]}
         if name =? refs[0] and found.is_empty {found=sides[0]}
     }
@@ -161,7 +174,7 @@ pkg_ls_remote_commit=(out:string want:string):>string=>{
 pkg_lock_read=(text:string):>dict<string string>=>{
     let locked:dict<string string>=[]
     loop line in text.split("\n") {
-        let t=line.trim
+        let t=pkg_trim(line)
         if t.is_empty or t.startswith("#") {continue}
         let parts=t.split(" ")
         if parts.length =? 4 and pkg_is_commit(parts[3]) {
