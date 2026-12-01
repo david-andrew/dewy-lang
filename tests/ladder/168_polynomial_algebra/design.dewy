@@ -1,0 +1,404 @@
+# Polynomials in x with exact rational coefficients. Stdin names polynomials
+# and asks about them:
+#
+#   let NAME = EXPR        define a polynomial
+#   show EXPR              print one
+#   div EXPR ; EXPR        quotient and remainder
+#   gcd EXPR ; EXPR        the monic greatest common divisor
+#   diff EXPR              the derivative
+#   at EXPR ; VALUE        the value at a rational point
+#   roots EXPR             rational roots with their multiplicities
+#   fit X Y X Y ...        the polynomial through the points (Lagrange)
+#
+# An expression adds, subtracts and multiplies terms: numbers (`3`, `1/2`,
+# `0.25`), `x`, names, parentheses and whole powers (`(x - 1)^3`); a number,
+# name or parenthesis next to another multiplies it (`3x^2`, `2(x + 1)`).
+# Polynomials are kept sparse, as terms in falling degree with no zero
+# coefficient, so `x^1000 + 1` is two terms.
+#
+# Usage: polynomial_algebra [max_degree=N]
+
+# Degrees stay small enough that a product's degree fits too.
+Degree:type = int64<d => 0 <=? d and d <=? 1000000>
+Term:type = [degree:Degree coef:rational]
+Poly:type = array<Term>
+Token:type = [kind:string text:string]
+
+const MAX_POWER = 100000
+
+# A coefficient as a fraction, never a decimal, however it was written.
+num = (q:rational):>string => if q.denominator =? 1 "{q.numerator}" else "{q.numerator}/{q.denominator}"
+
+show = (p:Poly):>string => {
+    if p.is_empty return "0"
+    let out = ""
+    loop t in p {
+        let c = t.coef.abs
+        let sign = if t.coef <? 0 (if out.is_empty "-" else " - ") else if out.is_empty "" else " + "
+        let x = if t.degree =? 0 "" else if t.degree =? 1 "x" else "x^{t.degree}"
+        let k = if c =? 1 and t.degree >? 0 "" else num(c)
+        out = "{out}{sign}{k}{x}"
+    }
+    out
+}
+
+# Terms from degree -> coefficient, falling, zeros dropped.
+normal = (terms:dict<int64 rational>):>Poly => {
+    let degrees = terms.keys.sorted.reversed
+    [loop d in degrees if 0 <=? d and d <=? 1000000 and terms[d] not=? 0 Term[d terms[d]]]
+}
+
+add = (a:Poly b:Poly sign:rational = 1):>Poly => {
+    let sum:dict<int64 rational> = []
+    loop t in a sum[t.degree] = t.coef
+    loop t in b sum[t.degree] = (sum.get(t.degree) ?? 0) + sign * t.coef
+    normal(sum)
+}
+
+mul = (a:Poly b:Poly):>Poly => {
+    let prod:dict<int64 rational> = []
+    loop s in a {
+        loop t in b {
+            let d = s.degree + t.degree
+            prod[d] = (prod.get(d) ?? 0) + s.coef * t.coef
+        }
+    }
+    normal(prod)
+}
+
+constant = (c:rational):>Poly => if c =? 0 [] else [Term[0 c]]
+degree = (p:Poly):>int64 => if p.is_empty -1 else p[0].degree
+
+# Long division: (quotient remainder), or none for a zero divisor.
+divide = (a:Poly b:Poly):>[Poly Poly] | none => {
+    if b.is_empty return none
+    let lead = b[0]
+    if lead.coef =? 0 return none
+    let q:Poly = []
+    let r = a
+    loop not r.is_empty and r[0].degree >=? lead.degree {
+        let step = [Term[r[0].degree - lead.degree r[0].coef / lead.coef]]
+        q = add(q step)
+        r = add(r mul(step b) -1)
+    }
+    [q r]
+}
+
+monic = (p:Poly):>Poly => {
+    if p.is_empty return p
+    let lead = p[0].coef
+    if lead =? 0 return p
+    [loop t in p Term[t.degree t.coef / lead]]
+}
+
+gcd = (a:Poly b:Poly):>Poly => {
+    let x = a
+    let y = b
+    loop not y.is_empty {
+        let [_ r] = divide(x y) ?? break
+        x = y
+        y = r
+    }
+    monic(x)
+}
+
+derive = (p:Poly):>Poly => [loop t in p if t.degree >? 0 Term[t.degree - 1 t.coef * t.degree]]
+
+# Horner's rule over the sparse terms.
+at = (p:Poly v:rational):>rational => {
+    let total:rational = 0
+    let last = degree(p)
+    loop t in p {
+        loop last >? t.degree {
+            total *= v
+            last -= 1
+        }
+        total += t.coef
+    }
+    loop last >? 0 {
+        total *= v
+        last -= 1
+    }
+    total
+}
+
+# The positive divisors of n, for n up to a million; none beyond.
+divisors = (n:int):>array<int<(>=? 1)>> | none => {
+    let m = n.abs
+    if m >? 1000000 return none
+    let out:array<int<(>=? 1)>> = [loop d in [1..m] if m % d =? 0 d]
+    out
+}
+
+# Rational roots by the rational root theorem on the polynomial scaled to
+# integer coefficients, each divided out as often as it divides.
+roots = (p0:Poly):>array<[rational int64]> | string => {
+    let out:array<[rational int64]> = []
+    let p = p0
+    if p.is_empty return "every number is a root of 0"
+    # (x^k: zero is a root k times)
+    let low = p[p.length - 1].degree
+    if low >? 0 {
+        out.push([0 low])
+        p = [loop t in p if t.degree >=? low Term[t.degree - low t.coef]]
+    }
+    if p.is_empty return out
+    let scale:int = 1
+    loop t in p scale = scale * t.coef.denominator // gcd_int(scale t.coef.denominator)
+    let lead = (p[0].coef * scale).numerator
+    let last = (p[p.length - 1].coef * scale).numerator
+    let tops = divisors(last) ?? return "coefficients too large to search"
+    let bottoms = divisors(lead) ?? return "coefficients too large to search"
+    let tried:set<rational> = []
+    let found:array<rational> = []
+    loop a in tops {
+        loop b in bottoms {
+            loop s in [1 -1] {
+                let c = rational(s * a b)
+                if c in? tried continue
+                tried.push(c)
+                if at(p c) =? 0 found.push(c)
+            }
+        }
+    }
+    loop c in found.sorted {
+        let k:int64 = 0
+        loop true {
+            let [q r] = divide(p [Term[1 1] Term[0 -c]]) ?? break
+            if not r.is_empty break
+            p = q
+            k += 1
+        }
+        if k >? 0 out.push([c k])
+    }
+    out.sort(key=(r) => r[0])
+    out
+}
+
+gcd_int = (a:int b:int):>int => {
+    let x = a.abs
+    let y = b.abs
+    loop y not=? 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    if x =? 0 1 else x
+}
+
+# The polynomial through points with distinct x, or a message.
+fit = (xs:array<rational> ys:array<rational length =? xs.length>):>Poly | string => {
+    let total:Poly = []
+    loop i in [0..xs.length) {
+        let basis = constant(ys[i])
+        loop j in [0..xs.length) {
+            if j =? i continue
+            let gap = xs[i] - xs[j]
+            if gap =? 0 return "two points share x = {num(xs[i])}"
+            basis = mul(basis [Term[1 1 / gap] Term[0 -xs[j] / gap]])
+        }
+        total = add(total basis)
+    }
+    total
+}
+
+Parser:type = [tokens:array<Token> at:int64<(>=? 0)> names:dict<string Poly> limit:Degree error:string]
+
+tokens = (text:string):>array<Token> | string => {
+    let out:array<Token> = []
+    let word = ""
+    let kind = ""
+    loop c in [text.graphemes... " "] {
+        let digit = "0" <=? c and c <=? "9"
+        let letter = "a" <=? c and c <=? "z" or c =? "_"
+        if kind =? "num" and (digit or c =? "." or c =? "/") or kind =? "name" and (letter or digit) {
+            word = "{word}{c}"
+            continue
+        }
+        if not kind.is_empty out.push(Token[kind word])
+        kind = ""
+        word = ""
+        if digit {
+            kind = "num"
+            word = c
+        } else if letter {
+            kind = "name"
+            word = c
+        } else if c in? ["+" "-" "*" "^" "(" ")"] {
+            out.push(Token[c c])
+        } else if c not=? " " {
+            return "unexpected `{c}`"
+        }
+    }
+    out
+}
+
+peek = (ps:Parser):>Token => ps.tokens.get(ps.at) ?? Token["end" ""]
+advance = (@ps:Parser):>void => if ps.at <? ps.tokens.length ps.at += 1
+
+fail = (@ps:Parser message:string):>Poly => {
+    if ps.error.is_empty ps.error = message
+    []
+}
+
+expr = (@ps:Parser):>Poly => {
+    let total = product(@ps)
+    loop ps.error.is_empty {
+        let op = peek(ps).kind
+        if op not=? "+" and op not=? "-" break
+        advance(@ps)
+        total = add(total product(@ps) if op =? "+" 1 else -1)
+    }
+    total
+}
+
+# Factors joined by `*` or written side by side.
+product = (@ps:Parser):>Poly => {
+    let total = factor(@ps)
+    loop ps.error.is_empty {
+        let next = peek(ps).kind
+        if next =? "*" advance(@ps)
+        else if next not=? "num" and next not=? "name" and next not=? "(" break
+        total = mul(total factor(@ps))
+        if degree(total) >? ps.limit return fail(@ps "degree above {ps.limit}")
+    }
+    total
+}
+
+factor = (@ps:Parser):>Poly => {
+    if peek(ps).kind =? "-" {
+        advance(@ps)
+        return mul(constant(-1) factor(@ps))
+    }
+    let base = atom(@ps)
+    if peek(ps).kind not=? "^" return base
+    advance(@ps)
+    let n = to_int(peek(ps).text) ?? -1
+    if peek(ps).kind not=? "num" or n <? 0 or n >? MAX_POWER return fail(@ps "a power is a whole number up to {MAX_POWER}")
+    advance(@ps)
+    if degree(base) * n >? ps.limit return fail(@ps "degree above {ps.limit}")
+    if base.length =? 1 {
+        let d = base[0].degree * n
+        if d <=? ps.limit return [Term[d base[0].coef ^ n]]
+    }
+    let out = constant(1)
+    loop _ in [0..n) out = mul(out base)
+    out
+}
+
+atom = (@ps:Parser):>Poly => {
+    let t = peek(ps)
+    advance(@ps)
+    if t.kind =? "num" {
+        let c = rational(t.text) ?? return fail(@ps "`{t.text}` is not a number")
+        return constant(c)
+    }
+    if t.kind =? "name" {
+        if t.text =? "x" return [Term[1 1]]
+        return ps.names.get(t.text) ?? fail(@ps "`{t.text}` is not defined")
+    }
+    if t.kind =? "(" {
+        let inner = expr(@ps)
+        if peek(ps).kind not=? ")" return fail(@ps "missing `)`")
+        advance(@ps)
+        return inner
+    }
+    fail(@ps if t.kind =? "end" "unexpected end" else "unexpected `{t.text}`")
+}
+
+# A whole expression, or why it is not one.
+parse = (text:string names:dict<string Poly> limit:Degree):>Poly | string => {
+    let ts = match tokens(text) {
+        ts:array<Token> => ts
+        message:string => return message
+    }
+    let ps = Parser[ts 0 names limit ""]
+    let p = expr(@ps)
+    if ps.error.is_empty and ps.at <? ps.tokens.length ps.error = "unexpected `{ps.tokens[ps.at].text}`"
+    if ps.error.is_empty p else ps.error
+}
+
+main = (argv:array<string>) => {
+    let limit:Degree = 4096
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "max_degree" and 1 <=? n and n <=? 10000 limit = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    let names:dict<string Poly> = []
+    loop n in 1.. and raw in (read_stdin or_throw).lines {
+        let line = raw.trim
+        if line.is_empty or line.startswith("#") continue
+        let space = line.find(" ") ?? line.length
+        let verb = line[$clamp ..space)
+        let rest = line[$clamp space..].trim
+        let halves = [loop h in rest.split(";") h.trim]
+        let one = (text:string):>Poly | none => match parse(text names limit) {
+            p:Poly => p
+            message:string => {
+                printl"line {n}: {message}"
+                none
+            }
+        }
+        if verb =? "let" {
+            let eq = rest.find("=") ?? -1
+            let name = if eq >? 0 rest[$clamp ..eq).trim else ""
+            if name.is_empty or name =? "x" or [loop c in name if c <? "a" or c >? "z" c].length >? 0 {
+                printl"line {n}: expected `let NAME = EXPR`"
+                continue
+            }
+            let p = one(rest[$clamp eq + 1..]) ?? continue
+            names[name] = p
+            printl"{name} = {show(p)}"
+        } else if verb =? "show" {
+            let p = one(rest) ?? continue
+            printl"{rest} = {show(p)} (degree {degree(p)}, {p.length} terms)"
+        } else if verb =? "diff" {
+            let p = one(rest) ?? continue
+            printl"d/dx {rest} = {show(derive(p))}"
+        } else if (verb =? "div" or verb =? "gcd" or verb =? "at") and halves.length =? 2 {
+            let a = one(halves[0]) ?? continue
+            if verb =? "at" {
+                let v = rational(halves[1]) ?? {
+                    printl"line {n}: `{halves[1]}` is not a number"
+                    continue
+                }
+                printl"{halves[0]} at {num(v)} = {num(at(a v))}"
+                continue
+            }
+            let b = one(halves[1]) ?? continue
+            if verb =? "gcd" {
+                printl"gcd({show(a)}; {show(b)}) = {show(gcd(a b))}"
+                continue
+            }
+            let [q r] = divide(a b) ?? {
+                printl"line {n}: division by zero"
+                continue
+            }
+            printl"({show(a)}) / ({show(b)}) = {show(q)} rem {show(r)}"
+        } else if verb =? "roots" {
+            let p = one(rest) ?? continue
+            match roots(p) {
+                found:array<[rational int64]> => printl"roots of {show(p)}: {if found.is_empty "none rational" else [loop [c k] in found if k =? 1 num(c) else "{num(c)} (x{k})"].join(", ")}"
+                message:string => printl"line {n}: {message}"
+            }
+        } else if verb =? "fit" {
+            let words = rest.split
+            let values = [loop w in words rational(w)]
+            if words.is_empty or words.length % 2 not=? 0 or values.any((v) => v is? none) {
+                printl"line {n}: expected pairs of numbers"
+                continue
+            }
+            let xs = [loop i in [0..values.length) if i % 2 =? 0 values[i] ?? 0]
+            let ys = [loop i in [0..values.length) if i % 2 =? 1 values[i] ?? 0]
+            if ys.length not=? xs.length continue
+            match fit(xs ys) {
+                p:Poly => printl"fit {xs.length} points: {show(p)}"
+                message:string => printl"line {n}: {message}"
+            }
+        } else {
+            printl"line {n}: `{line}` not understood"
+        }
+    }
+}
