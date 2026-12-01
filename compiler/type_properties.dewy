@@ -229,14 +229,8 @@ tp_type_has_fn_slow=(root:PWord):>bool=>$unsafe {
     tp_hf_stack.push(root)
     let found=false
     loop tp_hf_stack.length >? 0 {
-        let t=tp_prune(PWord(tp_hf_stack.pop()))
-        if t >=? PWord(tp_hf_seen.length) {
-            let want:PWord=PWord(tp_hf_seen.length) * 2
-            let nt:PWord=PWord(tp_types[0].length) + 64
-            if nt >? want {want=nt}
-            if t + 64 >? want {want=t + 64}
-            tp_hf_seen.resize(want)
-        }
+        let t=tp_prune(tp_hf_stack.pop())
+        if t >=? tp_hf_seen.length {tp_hf_seen.resize(max(t + 64 max(tp_types[0].length + 64 tp_hf_seen.length * 2)))}
         if tp_hf_seen.ptr[t] =? gen {continue}
         tp_hf_seen.ptr[t] = gen
         let k=tp_types[0].ptr[t].kind
@@ -244,7 +238,7 @@ tp_type_has_fn_slow=(root:PWord):>bool=>$unsafe {
             found=true
             break
         }
-        if t <? PWord(tp_has_fn_memo.length) {
+        if t <? tp_has_fn_memo.length {
             let cached=tp_has_fn_memo.ptr[t]
             if cached not=? 0 {
                 if cached =? 2 {
@@ -256,23 +250,23 @@ tp_type_has_fn_slow=(root:PWord):>bool=>$unsafe {
         }
         if k =? 'array' or k =? 'opt' or k =? 'fixed' or k =? 'box' {tp_hf_stack.push(PWord(tp_types[0].ptr[t].elem))}
         else if k =? 'tuple' {
-            loop i in [PWord(0)..PWord(tp_types[0].ptr[t].nargs)) {tp_hf_stack.push(tp_targ(t  i))}
+            loop i in [0..PWord(tp_types[0].ptr[t].nargs)) {tp_hf_stack.push(tp_targ(t  i))}
         }
         else if k =? 'struct_' or k =? 'enum_' {
             let si=PWord(tp_types[0].ptr[t].st)
             tp_inputs[0].host[0].check_struct_fields(si)
             let sp=tp_inputs[0].structs[0].ptr + si
             if sp[0].union_ {
-                loop i in [PWord(0)..PWord(sp[0].ntargs)) {tp_hf_stack.push(tp_struct_targ(si  i))}
+                loop i in [0..PWord(sp[0].ntargs)) {tp_hf_stack.push(tp_struct_targ(si  i))}
             }
             let fp=tp_inputs[0].fields[0].ptr
             let f0=PWord(sp[0].fields)
-            loop i in [PWord(0)..PWord(sp[0].nfields)) {tp_hf_stack.push(PWord(fp[f0 + i].type))}
+            loop i in [0..PWord(sp[0].nfields)) {tp_hf_stack.push(PWord(fp[f0 + i].type))}
             let vp=tp_inputs[0].variants[0].ptr
             let v0=PWord(sp[0].variants)
-            loop v in [PWord(0)..PWord(sp[0].nvariants)) {
+            loop v in [0..PWord(sp[0].nvariants)) {
                 let vf0=PWord(vp[v0 + v].fields)
-                loop i in [PWord(0)..PWord(vp[v0 + v].nfields)) {tp_hf_stack.push(PWord(fp[vf0 + i].type))}
+                loop i in [0..PWord(vp[v0 + v].nfields)) {tp_hf_stack.push(PWord(fp[vf0 + i].type))}
             }
         }
     }
@@ -284,7 +278,7 @@ tp_type_has_fn_slow=(root:PWord):>bool=>$unsafe {
 }
 tp_type_has_fn=(t0:PWord):>bool=>$unsafe {
     let root:PWord=if tp_types[0].ptr[t0].kind =? 'var' and tp_types[0].ptr[t0].ref not=? 0 {tp_prune(t0)} else {t0}
-    if root <? PWord(tp_has_fn_memo.length) {
+    if root <? tp_has_fn_memo.length {
         let c=tp_has_fn_memo.ptr[root]
         if c not=? 0 {return c =? 2}
     }
