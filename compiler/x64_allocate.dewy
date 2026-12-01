@@ -820,6 +820,37 @@ ra_cross_w=(s:XWord e:XWord):>XWord=>$unsafe {
     }
     XWord(ra_cw[lo]) - XWord(ra_cw[a])
 }
+ra_next_real=(start:XWord nc:XWord):>XWord=>$unsafe {
+    let p=start
+    loop p <? nc {
+        let op=xr_code[p].op
+        if op not=? 'block' and op not=? 'nop' and op not=? 'assume' {return p}
+        p += 1
+    }
+    nc
+}
+ra_cmp_not_swallowed=(p0:XWord ins0:ptr<Ins>):>bool=>$unsafe {
+    let a0=XWord(ins0[0].a)
+    let b0=XWord(ins0[0].b)
+    let other:XWord=-1
+    if a0 >=? 0 and b0 >=? 0 {
+        if vloc[b0] =? LOC_CONST and vcval[b0] =? 0 {other=a0}
+        else if vloc[a0] =? LOC_CONST and vcval[a0] =? 0 {other=b0}
+    }
+    if other <? 0 {return true}
+    let q=p0 - 1
+    loop q >=? 0 {
+        let qop=xr_code[q].op
+        if qop not=? 'block' and qop not=? 'nop' and qop not=? 'assume' {
+            if XWord(xr_code[q].dst) =? other and (qop =? 'and_' or qop =? 'or_' or qop =? 'xor' or qop =? 'add' or qop =? 'sub') {
+                return false
+            }
+            return true
+        }
+        q -= 1
+    }
+    true
+}
 allocate_release=():>void=>$unsafe {
     let xr_callee_pool=callee_pool.ptr as ptr<XWord>
     let xr_caller_pool=caller_pool.ptr as ptr<XWord>
@@ -871,6 +902,37 @@ allocate_release=():>void=>$unsafe {
                             cross[v] = 0
                             continue
                         }
+                        if nop0 =? 'select' and XWord(nx0[0].a) =? v and XWord(nx0[0].b) not=? v and XWord(nx0[0].c) not=? v and ra_cmp_not_swallowed(p0  ins0) {
+                            vloc[v] = LOC_NONE
+                            cross[v] = 0
+                            continue
+                        }
+                        if nop0 =? 'ret' and XWord(nx0[0].a) =? v and ra_cmp_not_swallowed(p0  ins0) {
+                            vloc[v] = LOC_NONE
+                            cross[v] = 0
+                            continue
+                        }
+                        if nop0 =? 'eq' and XWord(nx0[0].a) =? v and vloc[XWord(nx0[0].b)] =? LOC_CONST and vcval[XWord(nx0[0].b)] =? 0 and p0 + 2 <? nc_rel and ra_cmp_not_swallowed(p0  ins0) {
+                            let t1=XWord(nx0[0].dst)
+                            let n2=xr_code + p0 + 2
+                            if v_live[t1].nuse =? 1 and (n2[0].op =? 'if_' or n2[0].op =? 'brif') and XWord(n2[0].a) =? t1 {
+                                vloc[v] = LOC_NONE
+                                cross[v] = 0
+                                continue
+                            }
+                        }
+                        if nop0 =? 'block' or nop0 =? 'nop' or nop0 =? 'assume' {
+                            let p1=ra_next_real(p0 + 2  nc_rel)
+                            if p1 <? nc_rel {
+                                let nx1=xr_code + p1
+                                let nop1=nx1[0].op
+                                if (nop1 =? 'if_' or nop1 =? 'brif') and XWord(nx1[0].a) =? v {
+                                    vloc[v] = LOC_NONE
+                                    cross[v] = 0
+                                    continue
+                                }
+                            }
+                        }
                     }
                     else if ins0[0].op =? 'load' and (XWord(ins0[0].c) & 32) =? 0 {
                         if (nop0 =? 'if_' or nop0 =? 'brif') and XWord(nx0[0].a) =? v {
@@ -911,6 +973,33 @@ allocate_release=():>void=>$unsafe {
                                 }
                             }
                         }
+                        else if nop0 =? 'and_' and p0 + 2 <? nc_rel {
+                            let na0=XWord(nx0[0].a)
+                            let nb0=XWord(nx0[0].b)
+                            let nd0=XWord(nx0[0].dst)
+                            if (na0 =? v) not=? (nb0 =? v) and v_live[nd0].ndef =? 1 and v_live[nd0].nuse =? 1 {
+                                let oth0=if na0 =? v {nb0} else {na0}
+                                let sz0=XWord(ins0[0].c) & 15
+                                let ok0=false
+                                if vloc[oth0] =? LOC_CONST {
+                                    let mv0=vcval[oth0]
+                                    if sz0 =? 1 {ok0=mv0 >=? 0 and mv0 <=? 255}
+                                    else if sz0 =? 2 {ok0=mv0 >=? 0 and mv0 <=? 65535}
+                                    else if sz0 =? 4 {ok0=mv0 >=? 0 and mv0 <=? 0xFFFFFFFF}
+                                    else {ok0=mv0 >=? -2147483648 and mv0 <=? 2147483647}
+                                }
+                                else if sz0 =? 8 {ok0=true}
+                                if ok0 {
+                                    let n2=ins0 + 2
+                                    let n2op=n2[0].op
+                                    if ((n2op =? 'if_' or n2op =? 'brif') and XWord(n2[0].a) =? nd0) or ((n2op =? 'eq' or n2op =? 'ne') and ((XWord(n2[0].a) =? nd0 and vloc[XWord(n2[0].b)] =? LOC_CONST and vcval[XWord(n2[0].b)] =? 0) or (XWord(n2[0].b) =? nd0 and vloc[XWord(n2[0].a)] =? LOC_CONST and vcval[XWord(n2[0].a)] =? 0))) {
+                                        vloc[v] = LOC_NONE
+                                        cross[v] = 0
+                                        continue
+                                    }
+                                }
+                            }
+                        }
                     }
                     else if ins0[0].op =? 'and_' {
                         if (nop0 =? 'if_' or nop0 =? 'brif') and XWord(nx0[0].a) =? v {
@@ -921,6 +1010,38 @@ allocate_release=():>void=>$unsafe {
                         if nop0 =? 'eq' or nop0 =? 'ne' {
                             let oth0=if XWord(nx0[0].a) =? v {XWord(nx0[0].b)} else if XWord(nx0[0].b) =? v {XWord(nx0[0].a)} else {XWord(-1)}
                             if oth0 >=? 0 and vloc[oth0] =? LOC_CONST and vcval[oth0] =? 0 {
+                                vloc[v] = LOC_NONE
+                                cross[v] = 0
+                                continue
+                            }
+                        }
+                        if nop0 =? 'block' or nop0 =? 'nop' or nop0 =? 'assume' {
+                            let p1=ra_next_real(p0 + 2  nc_rel)
+                            if p1 <? nc_rel {
+                                let nx1=xr_code + p1
+                                let nop1=nx1[0].op
+                                if (nop1 =? 'if_' or nop1 =? 'brif') and XWord(nx1[0].a) =? v {
+                                    vloc[v] = LOC_NONE
+                                    cross[v] = 0
+                                    continue
+                                }
+                                if nop1 =? 'eq' or nop1 =? 'ne' {
+                                    let oth0=if XWord(nx1[0].a) =? v {XWord(nx1[0].b)} else if XWord(nx1[0].b) =? v {XWord(nx1[0].a)} else {XWord(-1)}
+                                    if oth0 >=? 0 and vloc[oth0] =? LOC_CONST and vcval[oth0] =? 0 {
+                                        vloc[v] = LOC_NONE
+                                        cross[v] = 0
+                                        continue
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if nop0 =? 'store' and XWord(nx0[0].b) =? v and XWord(nx0[0].a) not=? v {
+                        let op0=ins0[0].op
+                        let esize0:XWord=if op0 =? 'zext32' or op0 =? 'sext32' {4} else if op0 =? 'zext16' or op0 =? 'sext16' {2} else if op0 =? 'zext8' or op0 =? 'sext8' {1} else {0}
+                        if esize0 >? 0 {
+                            let nmode0=XWord(nx0[0].c)
+                            if (nmode0 & 15) <=? esize0 and ((nmode0 & 128) =? 0 or XWord(nx0[0].dst) not=? v) and (op0 not=? 'zext32' or p0 =? 0 or XWord((ins0 - 1)[0].dst) not=? XWord(ins0[0].a)) {
                                 vloc[v] = LOC_NONE
                                 cross[v] = 0
                                 continue

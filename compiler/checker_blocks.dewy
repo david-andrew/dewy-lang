@@ -97,8 +97,10 @@ bk_flag=(n:BWord f:BWord):>bool=>$unsafe {BWord(bk_nodes[0].ptr[n].flags) & f no
 # `x = value`: `_ = value` drops it, a first `x = value` declares x (Tok.assign 47; a
 # spawn's call aux2 17).
 bk_assign=(s:BWord):>void=>$unsafe {
-    let lhs=BWord(bk_nodes[0].ptr[s].a)
+    if s <? -999999 {bk_assign(0); return}
     let op=int32<overflow='wrap'>(bk_nodes[0].ptr[s].op_ext & uint32(255))
+    if bk_exact[0] and op not=? 47 and bk_context[0] >=? 0 {stmt_special(s 1)}
+    let lhs=BWord(bk_nodes[0].ptr[s].a)
     let lk=bk_nodes[0].ptr[lhs].kind
     if lk =? 'hole' and op =? 47 {st_drop(s); return}
     if op =? 47 and (lk =? 'ident' or lk =? 'tuple') {
@@ -142,6 +144,10 @@ bk_stmt_loop_plain=(b:BWord n:BWord):>void=>$unsafe {
         i=i + 1
     }
 }
+bk_stmt_err=(s:BWord code:BWord):>void=>$unsafe {
+    if s <? -999999 {bk_stmt_err(0 code); return}
+    stmt_error(s code)
+}
 # One statement (NF_CHECKED 128: a quantity constant settled before its module's code
 # ran; a shaped parameter's dimension is aux2 1789).
 bk_stmt=(s:BWord):>void=>$unsafe {
@@ -152,10 +158,7 @@ bk_stmt=(s:BWord):>void=>$unsafe {
             if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s); return}
             if BWord(bk_nodes[0].ptr[s].flags) & 128 =? 0 {vd_decl(s)}
         }
-        <'assign'> => {
-            if bk_exact[0] and int32<overflow='wrap'>(bk_nodes[0].ptr[s].op_ext & uint32(255)) not=? 47 and bk_context[0] >=? 0 {stmt_special(s 1)}
-            bk_assign(s)
-        }
+        <'assign'> => {bk_assign(s)}
         <'if_'> => {bk_if(s)}
         <'return_'> => {xt_return(s)}
         <'for_'> => {fl_for(s)}
@@ -167,14 +170,15 @@ bk_stmt=(s:BWord):>void=>$unsafe {
         <'when_'> => {st_when(s)}
         <'block'> => {bk_block(s 0 false);}
         <'reflect_scope'> => {stmt_special(s 3)}
-        <'fn_' | 'struct_' | 'enum_' | 'import_'> => {stmt_error(s 1)}
+        <'fn_' | 'struct_' | 'enum_' | 'import_'> => {bk_stmt_err(s 1)}
         <'test_' | 'build_'> => {}
-        _ => {stmt_error(s 2)}
+        _ => {bk_stmt_err(s 2)}
     }
 }
 # An `if` statement (NF_STMT 16); one checked before (NF_CHECKED 128 with its type) goes
 # to the host whole. (A frame of its own: the dispatcher's stays as small as it was.)
 bk_if=(s:BWord):>void=>$unsafe {
+    if s <? -999999 {bk_if(0); return}
     let f=BWord(bk_nodes[0].ptr[s].flags)
     if f & 128 not=? 0 and bk_nodes[0].ptr[s].type not=? 0 {
         stmt_special(s 4)

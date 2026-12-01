@@ -704,48 +704,71 @@ fw_global=(n:LAWord @w:FnWrites):>void=>$unsafe {
 }
 fw_scan=(n:LAWord @w:FnWrites):>void=>$unsafe {
     if n <=? 0 {return}
-    let k=nodes[n].kind
-    if k =? 'lambda' or k =? 'lazy_' {return}
-    if (k =? 'binary' and nodes[n].aux =? int32(1)) or (k =? 'intrinsic' and nodes[n].aux =? int32(24)) {
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or k =? 'lazy_' {return}
+    if k =? 'ident' {
+        if nd[0].aux =? int32(2) {
+            let sym=LAWord(nd[0].sym)
+            if not w.mentions.contains(sym) {w.mentions.push(sym);}
+        }
+        return
+    }
+    let a=LAWord(nd[0].a)
+    let b=LAWord(nd[0].b)
+    let c=if k =? 'for_' {0} else {LAWord(nd[0].c)}
+    let oe=nd[0].op_ext
+    let d=if oe =? uint32(0) or k =? 'for_' or k =? 'partial' {0} else {LAWord(node_d(oe))}
+    let n1=LAWord(nd[0].nlist)
+    let l1=LAWord(nd[0].list)
+    let aux0=nd[0].aux
+    let sym0=LAWord(nd[0].sym)
+    let fl0=LAWord(nd[0].flags)
+    let n2=if oe =? uint32(0) {0} else {LAWord(node_nlist2(oe))}
+    let l2=if n2 >? 0 {LAWord(node_list2(oe))} else {0}
+    if (k =? 'binary' and aux0 =? int32(1)) or (k =? 'intrinsic' and aux0 =? int32(24)) {
         loop f in value_helper_calls(n) {
             if not w.calls.contains(f) {w.calls.push(f);}
         }
     }
-    if k =? 'ident' {
-        if nodes[n].aux =? int32(2) and not w.mentions.contains(LAWord(nodes[n].sym)) {w.mentions.push(LAWord(nodes[n].sym));}
-        return
-    }
-    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'break_' or k =? 'continue_' {return}
-    if k =? 'assign' {fw_global(LAWord(nodes[n].a) @w);}
-    else if k =? 'intrinsic' and nodes[n].nlist >? 0 {
-        let id=nodes[n].aux as IN
+    if k =? 'assign' {fw_global(a @w);}
+    else if k =? 'intrinsic' and n1 >? 0 {
+        let id=aux0 as IN
         if id =? IN.fmt_struct or id =? IN.json_fields {w.all = true;}
-        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fw_global(kid(n 0) @w);}
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fw_global(LAWord(lists.ptr[l1]) @w);}
     }
-    else if k =? 'for_' and has_flag(n NF_MUT) {fw_global(LAWord(nodes[n].a) @w);}
-    else if k =? 'call' or (k =? 'pair' and nodes[n].sym >? 0) {
+    else if k =? 'for_' and (fl0 & NF_MUT) not=? 0 {fw_global(a @w);}
+    else if k =? 'call' or (k =? 'pair' and sym0 >? 0) {
         let mm=checked_call_mutmask(n)
         if mm not=? 0 {
-            loop i in [0..LAWord(nodes[n].nlist)) {
-                if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(kid(n i) @w);}
+            loop i in [0..n1) {
+                if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lists.ptr[l1 + i]) @w);}
             }
         }
-        let aux=if k =? 'pair' {0} else {LAWord(nodes[n].aux)}
+        let aux=if k =? 'pair' {0} else {LAWord(aux0)}
         if aux =? 1 or aux =? 4 {w.all = true;}
-        else if aux =? 0 and not w.calls.contains(LAWord(nodes[n].sym)) {w.calls.push(LAWord(nodes[n].sym));}
+        else if aux =? 0 and not w.calls.contains(sym0) {w.calls.push(sym0);}
     }
-    let a=LAWord(nodes[n].a)
-    let b=LAWord(nodes[n].b)
-    let c=kid_c(n)
-    let d=kid_d(n)
-    let n1=LAWord(nodes[n].nlist)
-    let n2=LAWord(node_nlist2(nodes[n].op_ext))
     if a >? 0 {fw_scan(a @w);}
     if b >? 0 {fw_scan(b @w);}
     if c >? 0 {fw_scan(c @w);}
     if d >? 0 {fw_scan(d @w);}
-    if n1 >? 0 {loop i in [0..n1) {fw_scan(kid(n i) @w);}}
-    if n2 >? 0 {loop i in [0..n2) {fw_scan(kid2(n i) @w);}}
+    if n1 >? 0 {
+        let i:LAWord=0
+        loop i <? n1 {
+            let ch=LAWord(lists.ptr[l1 + i])
+            if ch >? 0 {fw_scan(ch @w);}
+            i += 1
+        }
+    }
+    if n2 >? 0 {
+        let i:LAWord=0
+        loop i <? n2 {
+            let ch=LAWord(lists.ptr[l2 + i])
+            if ch >? 0 {fw_scan(ch @w);}
+            i += 1
+        }
+    }
 }
 fn_resizes=(f:LAWord):>array<int64>=>$unsafe {
     let cached_r=fr_total.get(f)
@@ -779,35 +802,59 @@ fr_root=(n:LAWord @out:array<int64>):>void=>$unsafe {
 }
 fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
     if n <=? 0 {return}
-    let k=nodes.ptr[n].kind
-    if k =? 'lambda' or k =? 'lazy_' {return}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or k =? 'lazy_' {return}
+    let a=LAWord(nd[0].a)
+    let b=LAWord(nd[0].b)
+    let c=if k =? 'for_' {0} else {LAWord(nd[0].c)}
+    let oe=nd[0].op_ext
+    let d=if oe =? uint32(0) or k =? 'for_' or k =? 'partial' {0} else {LAWord(node_d(oe))}
+    let n1=LAWord(nd[0].nlist)
+    let l1=LAWord(nd[0].list)
+    let aux0=nd[0].aux
+    let n2=if oe =? uint32(0) {0} else {LAWord(node_nlist2(oe))}
+    let l2=if n2 >? 0 {LAWord(node_list2(oe))} else {0}
     if k =? 'assign' {
         # (a whole value replaced, not an element's field: g.enemies = [], g = Game())
-        let t:LAWord=LAWord(nodes.ptr[n].a)
-        let whole=true
-        let u=t
+        let u=a
         loop nodes.ptr[u].kind =? 'field' {
             u=LAWord(nodes.ptr[u].a)
         }
-        if nodes.ptr[u].kind not=? 'ident' {whole=false}
-        if whole {fr_root(t @out);}
+        if nodes.ptr[u].kind =? 'ident' {fr_root(a @out);}
     }
-    if k =? 'intrinsic' and nkids(n) >? 0 {
-        let id=nodes.ptr[n].aux as IN
-        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fr_root(kid(n 0) @out);}
+    else if k =? 'intrinsic' and n1 >? 0 {
+        let id=aux0 as IN
+        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fr_root(LAWord(lists.ptr[l1]) @out);}
     }
-    if k =? 'call' {
+    else if k =? 'call' {
         let mm=checked_call_mutmask(n)
-        loop i in [0..nkids(n)) {
-            if mm & (LAWord(1) << LAWord(i)) not=? 0 {fr_root(kid(n i) @out);}
+        if mm not=? 0 {
+            loop i in [0..n1) {
+                if mm & (LAWord(1) << LAWord(i)) not=? 0 {fr_root(LAWord(lists.ptr[l1 + i]) @out);}
+            }
         }
     }
-    fr_scan(LAWord(nodes.ptr[n].a) @out);
-    fr_scan(LAWord(nodes.ptr[n].b) @out);
-    fr_scan(kid_c(n) @out);
-    fr_scan(kid_d(n) @out);
-    loop i in [0..nkids(n)) {fr_scan(kid(n i) @out);}
-    loop i in [0..nkids2(n)) {fr_scan(kid2(n i) @out);}
+    if a >? 0 {fr_scan(a @out);}
+    if b >? 0 {fr_scan(b @out);}
+    if c >? 0 {fr_scan(c @out);}
+    if d >? 0 {fr_scan(d @out);}
+    if n1 >? 0 {
+        let i:LAWord=0
+        loop i <? n1 {
+            let ch=LAWord(lists.ptr[l1 + i])
+            if ch >? 0 {fr_scan(ch @out);}
+            i += 1
+        }
+    }
+    if n2 >? 0 {
+        let i:LAWord=0
+        loop i <? n2 {
+            let ch=LAWord(lists.ptr[l2 + i])
+            if ch >? 0 {fr_scan(ch @out);}
+            i += 1
+        }
+    }
 }
 lm_resizing_call=(n:LAWord g:LAWord):>LAWord=>$unsafe {
     if n <=? 0 {return 0}

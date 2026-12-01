@@ -4104,8 +4104,9 @@ let rd_sp_tab:array<uint8>=[]
 let rd_sp_tp:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let rd_sp_end:int64=-1
 
-rd_dc_expr_ident_rare=(@reader_ctx:ParserContext @reader_nodes:array<Node> at:int64 minimum:int64):>int64=>$unsafe {
-    if at <? -999999 {return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes 0 minimum)}
+rd_dc_expr_ident_rare=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes 0)}
+    let at=int64<overflow='wrap'>(reader_ctx.at)
     let opening_p=reader_ctx.tokens.ptr + at
     let open_name:int32=opening_p[0].name
     let nm=int64(open_name)
@@ -4146,47 +4147,54 @@ rd_dc_expr_ident_rare=(@reader_ctx:ParserContext @reader_nodes:array<Node> at:in
     rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
 }
 
+rd_dc_expr_int=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_int(@reader_ctx @reader_nodes 0)}
+    let at=int64<overflow='wrap'>(reader_ctx.at)
+    let opening_p=reader_ctx.tokens.ptr + at
+    let first:int64<overflow='wrap'>=opening_p[0].start
+    let stop:int64<overflow='wrap'>=opening_p[0].stop
+    let slen:int64<overflow='wrap'>=stop - first
+    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+    if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+        let value:uint64<overflow='wrap'>=0
+        let ok=true
+        let k:int64<overflow='wrap'>=first
+        loop k <? stop {
+            let c:uint8=bytes[k]
+            if c =? b'_' {ok=false; break}
+            value = value * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+            k += 1
+        }
+        if ok {
+            let pos:int64=rd_mkpos(reader_ctx.file first)
+            reader_ctx.at = at + 1
+            return rd_mk_int(@reader_nodes pos (value transmute int64) int32<overflow='wrap'>(NF_LITERAL))
+        }
+    }
+    rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+}
+
 rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
     if (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) <? 256 {
-        let at=int64<overflow='wrap'>(reader_ctx.at)
-        let toks_p=reader_ctx.tokens.ptr
-        let next_p=toks_p + (at + 1)
-        let next_ord:int64=int64((next_p as ptr<uint32>)[7]) & 127
-        if (next_p[0].space and int64(RD_CONT[next_ord]) <=? minimum) or RD_EXPR_MODE[next_ord] =? uint8(1) or next_p[0].kind =? 'eof' {
-            let opening_p=toks_p + at
+        let opening_p=reader_ctx.tokens.ptr + int64<overflow='wrap'>(reader_ctx.at)
+        let next_ord:int64=int64(((opening_p + 1) as ptr<uint32>)[7]) & 127
+        if (opening_p[1].space and int64(RD_CONT[next_ord]) <=? minimum) or RD_EXPR_MODE[next_ord] =? uint8(1) or opening_p[1].kind =? 'eof' {
             let open_kind:DewyKind=opening_p[0].kind
-            if open_kind =? 'identifier' {
-                let open_sym:DewyToken=opening_p[0].symbol
-                if open_sym =? 'none' or open_sym =? 'kw_test' {
-                    let open_name:int32=opening_p[0].name
-                    if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(open_name) & 255] =? uint8(0) {
-                        let pos:int64=rd_mkpos(reader_ctx.file opening_p[0].start)
-                        reader_ctx.at = at + 1
-                        return rd_mk_ident(@reader_nodes pos open_name)
-                    }
-                    return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes at minimum)
+            if open_kind not=? 'identifier' {
+                if open_kind =? 'source_integer' {
+                    return rd_dc_expr_int(@reader_ctx @reader_nodes minimum)
                 }
-            } else if open_kind =? 'source_integer' {
-                let first:int64<overflow='wrap'>=opening_p[0].start
-                let stop:int64<overflow='wrap'>=opening_p[0].stop
-                let slen:int64<overflow='wrap'>=stop - first
-                let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
-                if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
-                    let value:uint64<overflow='wrap'>=0
-                    let ok=true
-                    let k:int64<overflow='wrap'>=first
-                    loop k <? stop {
-                        let c:uint8=bytes[k]
-                        if c =? b'_' {ok=false; break}
-                        value = value * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
-                        k += 1
-                    }
-                    if ok {
-                        let pos:int64=rd_mkpos(reader_ctx.file first)
-                        reader_ctx.at = at + 1
-                        return rd_mk_int(@reader_nodes pos (value transmute int64) int32<overflow='wrap'>(NF_LITERAL))
-                    }
+                return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+            }
+            let open_sym:DewyToken=opening_p[0].symbol
+            if open_sym =? 'none' or open_sym =? 'kw_test' {
+                let open_name:int32=opening_p[0].name
+                if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(open_name) & 255] =? uint8(0) {
+                    let pos:int64=rd_mkpos(reader_ctx.file opening_p[0].start)
+                    reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1
+                    return rd_mk_ident(@reader_nodes pos open_name)
                 }
+                return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes minimum)
             }
         }
     }

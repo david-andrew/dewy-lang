@@ -104,35 +104,47 @@ fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
 }
 # Every value's interval hulled at once: the reason is the join point's.
-fact_hull_all_slow=(@s:FactState ap:ptr<FactBound> bp:ptr<FactBound> start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
-    if start <? -999999 {fact_hull_all_slow(@s ap bp 0 count at); return}
+fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord at:JoinWord):>void=>$unsafe {
+    if start <? -999999 {fact_hull_all_slow(@s (uint64(0) as ptr<FactBound>) 0 count at); return}
     let reason=fact_hull_reason(at)
-    let xp0=ap + start
+    let sp=s.bounds.ptr
+    let xp0=sp + start
     let yp0=bp + start
     let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
     let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
-    s.bounds[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
-    let sp=s.bounds.ptr
-    let ap2=if ap =? sp {sp} else {ap}
-    loop i in [start + 1..count) {
-        let xp=ap2 + i
-        let yp=bp + i
-        let xlo=JoinWord(xp[0].lo); let ylo=JoinWord(yp[0].lo)
-        let xhi=JoinWord(xp[0].hi); let yhi=JoinWord(yp[0].hi)
-        if xlo =? ylo and xhi =? yhi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        sp[i]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
+    sp[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
+    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
+    let xq=(sp + (start + 1)) as ptr<JoinWord>
+    let yq=(bp + (start + 1)) as ptr<JoinWord>
+    let xend=(sp + count) as ptr<JoinWord>
+    loop xq <? xend {
+        if ((xq[0] xor yq[0]) | (xq[1] xor yq[1]) | (xq[3] xor yq[3]) | ((xq[2] xor yq[2]) & qmask) | ((xq[4] xor yq[4]) & JoinWord(0xFF))) not=? 0 {
+            let xp=xq as ptr<FactBound>
+            let yp=yq as ptr<FactBound>
+            let xlo=xq[0]; let ylo=yq[0]
+            let xhi=xq[1]; let yhi=yq[1]
+            xp[0]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
+        }
+        xq += 5
+        yq += 5
     }
 }
-fact_hull_all=(@s:FactState @a:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
+fact_hull_all=(@s:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
     let ap=s.bounds.ptr
     let bp=b.bounds.ptr
     if ap =? bp {return}
-    loop i in [JoinWord(0)..count) {
-        let xp=ap + i
-        let yp=bp + i
-        if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        fact_hull_all_slow(@s ap bp i count at)
-        return
+    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
+    let xq=ap as ptr<JoinWord>
+    let yq=bp as ptr<JoinWord>
+    let i:JoinWord=0
+    loop i <? count {
+        if ((xq[0] xor yq[0]) | (xq[1] xor yq[1]) | (xq[3] xor yq[3]) | ((xq[2] xor yq[2]) & qmask) | ((xq[4] xor yq[4]) & JoinWord(0xFF))) not=? 0 {
+            fact_hull_all_slow(@s bp i count at)
+            return
+        }
+        xq += 5
+        yq += 5
+        i += 1
     }
 }
 # A phi keeps a shared representation, including a fixed word's finite
@@ -214,24 +226,6 @@ fact_map_grew=(@s:FactState before:JoinWord after:JoinWord):>void=>{
 fact_host_finite=(s:FactState v:JoinWord):>bool=>{
     if v =? 0 or fact_type(fact_terms[v].type) =? T_U64 {return false}
     fact_host_value(s v) or fact_host_endpoint(s v false) and fact_host_endpoint(s v true)
-}
-fact_join_into_hull_bounds=(@a:FactState bp:ptr<FactBound> start:JoinWord alen:JoinWord at:JoinWord):>void=>$unsafe {
-    if start <? -999999 {fact_join_into_hull_bounds(@a bp 0 alen at); return}
-    let reason=fact_hull_reason(at)
-    let xp0=a.bounds.ptr + start
-    let yp0=bp + start
-    let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
-    let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
-    a.bounds[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
-    let ap=a.bounds.ptr
-    loop i in [start + 1..alen) {
-        let xp=ap + i
-        let yp=bp + i
-        let xlo=JoinWord(xp[0].lo); let ylo=JoinWord(yp[0].lo)
-        let xhi=JoinWord(xp[0].hi); let yhi=JoinWord(yp[0].hi)
-        if xlo =? ylo and xhi =? yhi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-        ap[i]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
-    }
 }
 fact_join_into_take=(@a:FactState @b:FactState):>void=>$unsafe {
     if a.ids.length <? 0 {fj_noinline_hook()}
@@ -368,17 +362,7 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                     }
                     a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
                     a.full=false
-                    let bp=b.bounds.ptr
-                    let ap0=a.bounds.ptr
-                    if ap0 not=? bp {
-                        loop i in [0..alen) {
-                            let xp=ap0 + i
-                            let yp=bp + i
-                            if xp[0].lo =? yp[0].lo and xp[0].hi =? yp[0].hi and xp[0].nz =? yp[0].nz and xp[0].wide =? yp[0].wide and xp[0].reason =? yp[0].reason and xp[0].witness =? yp[0].witness {continue}
-                            fact_join_into_hull_bounds(@a bp i alen at)
-                            break
-                        }
-                    }
+                    fact_hull_all(@a @b alen at)
                     b=FactState(live=false)
                     return
                 }
@@ -569,15 +553,39 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
             let same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
             flags |= 32 | (if same_proj {16} else {0})
             if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
-                let s=a
-                s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
-                s.full=false
-                fact_hull_all(@s @a @b s.bounds.length at)
-                return s
+                a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
+                a.full=false
+                fact_hull_all(@a @b a.bounds.length at)
+                return a
             }
         }
     }
     fact_join_full(@a @b at flags false)
+}
+
+fact_join_take=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
+    if not a.live {let r=b; b=FactState(live=false); return r}
+    if not b.live {let r=a; a=FactState(live=false); return r}
+    let same_ids=a.ids.length =? b.ids.length and (a.ids.ptr =? b.ids.ptr or a.ids =? b.ids)
+    let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
+    let flags:JoinWord=(if same_ids {1} else {0}) | (if same_cond {2} else {0})
+    if same_ids and same_cond {
+        let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
+        flags |= 8 | (if same_bind {4} else {0})
+        if same_bind {
+            let same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
+            flags |= 32 | (if same_proj {16} else {0})
+            if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
+                a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
+                a.full=false
+                fact_hull_all(@a @b a.bounds.length at)
+                let r=a
+                a=FactState(live=false)
+                return r
+            }
+        }
+    }
+    fact_join_full(@a @b at flags true)
 }
 
 fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):>FactState=>$unsafe {
@@ -590,7 +598,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     let proj_checked=(flags & 32) not=? 0
     let aidx=a.index.ptr
     let bidx=b.index.ptr
-    let need_idx=aidx[0].slots.length not=? 0 or aidx[0].roots.length not=? 0 or aidx[0].projection_next.length not=? 0 or bidx[0].projection_next.length not=? 0 or aidx[0].difference_next.length not=? 0 or bidx[0].difference_next.length not=? 0
+    let need_idx=aidx[0].slots.length not=? 0 or bidx[0].slots.length not=? 0 or aidx[0].roots.length not=? 0 or aidx[0].projection_next.length not=? 0 or bidx[0].projection_next.length not=? 0 or aidx[0].difference_next.length not=? 0 or bidx[0].difference_next.length not=? 0
     let s=if need_idx {FactState(index=[FactIndexes()])} else {FactState(index=fact_empty_index)}
     s.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
     # (both paths usually inherit one list: keep it without hashing)
@@ -608,7 +616,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
         s.bounds=a.bounds
         if can_detach_a_bounds {a.bounds=[]}
-        fact_hull_all(@s @a @b s.bounds.length at)
+        fact_hull_all(@s @b s.bounds.length at)
     }
     else {
         # Both paths usually extend one entry frame with their own values: the
@@ -631,29 +639,48 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
             }
         }
         if prefix {
-            if k <? alen {
-                s.ids=a.ids[0..k)
-                if can_detach_a_bounds and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((a.bounds.ptr as ptr<int64>) - 3)[0] =? 1 {
-                    __set_len(a.bounds k)
-                    s.bounds=a.bounds
-                    a.bounds=[]
-                } else {
-                    s.bounds=a.bounds[0..k)
+            if k <? alen and k =? blen {
+                s.ids=b.ids
+                s.bounds=b.bounds
+                if can_detach_a_bounds {b.bounds=[]}
+                ids_match_b=true
+                if k >? 0 {
+                    if a.index.ptr[0].slots.length =? 0 {a_sorted_hi=aids[k - 1]}
+                    if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
                 }
+                if b.index.ptr[0].slots.length not=? 0 {s.index[0].slots=b.index.ptr[0].slots}
+                fact_hull_all(@s @a k at)
+            } else {
+                if k <? alen {
+                    if can_detach_a_bounds and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((aids as ptr<int64>) - 3)[0] =? 1 {
+                        __set_len(a.ids k)
+                        s.ids=a.ids
+                        a.ids=[]
+                    } else {
+                        s.ids=a.ids[0..k)
+                    }
+                    if can_detach_a_bounds and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((a.bounds.ptr as ptr<int64>) - 3)[0] =? 1 {
+                        __set_len(a.bounds k)
+                        s.bounds=a.bounds
+                        a.bounds=[]
+                    } else {
+                        s.bounds=a.bounds[0..k)
+                    }
+                }
+                else {
+                    s.ids=a.ids
+                    s.bounds=a.bounds
+                    if can_detach_a_bounds {a.bounds=[]}
+                    ids_match_a=true
+                }
+                if k =? blen {ids_match_b=true}
+                if k >? 0 {
+                    if a.index.ptr[0].slots.length =? 0 {a_sorted_hi=aids[k - 1]}
+                    if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
+                }
+                if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
+                fact_hull_all(@s @b k at)
             }
-            else {
-                s.ids=a.ids
-                s.bounds=a.bounds
-                if can_detach_a_bounds {a.bounds=[]}
-                ids_match_a=true
-            }
-            if k =? blen {ids_match_b=true}
-            if k >? 0 {
-                if a.index.ptr[0].slots.length =? 0 {a_sorted_hi=aids[k - 1]}
-                if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
-            }
-            if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
-            fact_hull_all(@s @a @b k at)
         }
         else {
             shared=false
@@ -953,11 +980,15 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         }
         if mem_wanted() {fj_join_members(@s a b left right merged at)}
     }
-    if a.differences.length =? 0 and b.differences.length =? 0 {
-        fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
-        fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
-        return s
+    if a.differences.length >? 0 or b.differences.length >? 0 {
+        fj_join_diffs_tail(@s @a @b at renamed ids_match_a ids_match_b a_sorted_hi b_sorted_hi left right merged binding_pairs)
     }
+    fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
+    fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
+    s
+}
+fj_join_diffs_tail=(@s:FactState @a:FactState @b:FactState at:JoinWord renamed:bool ids_match_a:bool ids_match_b:bool a_sorted_hi:JoinWord b_sorted_hi:JoinWord left:array<int64> right:array<int64> merged:array<int64> binding_pairs:JoinWord):>void=>$unsafe {
+    if at <? -999999 {fj_join_diffs_tail(@s @a @b 0 renamed ids_match_a ids_match_b a_sorted_hi b_sorted_hi left right merged binding_pairs); return}
     let rcap:JoinWord=0
     let rg:int32=0
     let lm_gen_p:ptr<int32>=uint64(0) as ptr<int32>
@@ -1044,17 +1075,12 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
             let ok_s=ids_match_b or (if b_sorted_hi >=? 0 {row.a <=? b_sorted_hi and row.b <=? b_sorted_hi} else {fact_slot_ref(@s row.a) >=? 0 and fact_slot_ref(@s row.b) >=? 0})
             if ok_s and fact_distance_ref(@a row.a row.b row.limit) {fact_difference(@s row.a row.b row.limit row.at)}
         }
-        fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
-        fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
-        return s
+        return
     }
     fj_join_diff_side(@s @a @b common_rows l_chg_mask lm_gen_p lm_val_p lr_gen_p lr_val_p rg rcap)
     fj_join_diff_side(@s @b @a common_rows r_chg_mask rm_gen_p rm_val_p rl_gen_p rl_val_p rg rcap)
     if nodes.ptr[at].kind =? 'if_' {fj_join_offsets(@s @a @b left right merged binding_pairs)}
     fj_join_shadowed(@s @a @b left right merged lm_gen_p lm_val_p rm_gen_p rm_val_p lr_gen_p lr_val_p rl_gen_p rl_val_p rg rcap)
-    fj_left_pool=left; fj_right_pool=right; fj_merged_pool=merged
-    fj_chg_l_pool=chg_l; fj_chg_r_pool=chg_r; fj_chg_idx_pool=chg_idx; fj_pairs_pool=pairs
-    s
 }
 # The binding pair whose value on a's path is v, renamed by the join (its value
 # on b's path differs): -1 for none. Demanded (memberships in play, an element

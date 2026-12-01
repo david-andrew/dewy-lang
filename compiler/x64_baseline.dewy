@@ -7,7 +7,7 @@ $runtime_checks
 # the ordinary IR lowering pipeline with identical semantics.
 
 from p"arena.jo" import (arena_runtime_ready)
-from p"ast.jo" import (NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kids lists nkids nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.jo" import (callback_calls)
 from p"check.jo" import (FK_INIT FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq want_loop_watch)
@@ -16,6 +16,7 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_tokens.dewy" import (Tok)
+from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted)
 from p"concurrency.jo" import (concurrency_runtime_needed)
 from p"copies.jo" import (copies_on copy_bindings copy_blocked copy_explicit copy_inputs copy_moves copy_noenv)
 from p"copy_ops.dewy" import (copies_prepare copy_consumes copy_movable copy_strict costly_copy)
@@ -32,7 +33,7 @@ from p"exact_finalization.dewy" import (exact_bits)
 from p"exact_loop.jo" import (exact_map_active exact_map_stores)
 from p"exact_marks.dewy" import (exact_has_node exact_match_literals exact_proved)
 from p"exact_static_widths.dewy" import (exact_type_width)
-from p"expr.jo" import (CV IN format_word_inst)
+from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"expression_types.dewy" import (ntype)
 from p"facts_elements.dewy" import (fact_fixed_comprehension)
 from p"facts_index_proofs.dewy" import (positive_bound)
@@ -1131,6 +1132,10 @@ BlLocSlot:type=[
 ]
 let bl_loc_map:array<int32>=[]
 let bl_locs:array<BlLocSlot>=[]
+let bl_locs_p:ptr<BlLocSlot>=$unsafe (uint64(0) as ptr<BlLocSlot>)
+let bl_em_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let bl_em_n:BlWord=0
+let bl_sp_has_joins:bool=false
 let bl_for_reg_active:bool=false
 let bl_for_inbounds_arr:BlWord=-1
 let bl_for_hoist_arr:BlWord=-1
@@ -1197,7 +1202,7 @@ let bl_arg_offs:array<int64>=[0 0 0 0 0 0 0 0]
 const BL_TI_SAT:BlWord=BlWord(1) << 56
 
 bl_init_hot_ids=():>void=>$unsafe {
-    let hnames=["__alloc_z" "__alloc_raw" "__alloc_slow" "__alloc_size" "__grow_alloc" "__free" "__free_obj" "__rc_dec" "__rc_inc" "__arr_new_raw" "__arr_grow" "__arr_grow_more" "__arr_push_slot" "__arr_bytes" "__buf_append_raw" "__buf_byte" "__str_cmp" "__case_text" "contains" "__map_entry" "__map_entry_present" "__map_find" "__map_probe" "__map_add" "__map_rehash" "__map_slot_equal" "__map_hash" "__hk_word" "__hk_mix" "__hk_mum" "__hk_bytes" "__arena_alloc" "find_byte" "__bcast_offset" "__mi_parse" "__mi_sum" "to_int" "sum"]
+    let hnames=["__alloc_z" "__alloc_raw" "__alloc" "__alloc_slow" "__alloc_size" "__grow_alloc" "__ts" "__free" "__rc_dec" "__rc_inc" "__arr_new_raw" "__arr_grow" "__arr_grow_more" "__arr_push_slot" "__arr_bytes" "__str_cmp" "__case_text" "contains" "__map_entry" "__map_entry_present" "__map_find" "__map_probe" "__map_add" "__map_rehash" "__map_slot_equal" "__map_hash" "__map_tag" "__hk_word" "__hk_mix" "__hk_mum" "__hk_bytes" "__arena_alloc" "find_byte" "__bcast_offset" "__bcast_index" "__mi_parse" "__mi_sum" "to_int" "sum" "max" "__size_class" "__is_align"]
     loop nm in hnames {
         let id=intern(nm)
         if id >=? bl_hot_ids.length {bl_hot_ids.resize(id + 64)}
@@ -2800,6 +2805,130 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
     false
 }
 
+bl_fnref_ok=(fn_i:BlWord):>bool=>$unsafe {
+    if fn_i <=? 0 {return false}
+    let fp=fns.ptr + fn_i
+    not fp[0].cabi and not fp[0].has_env and not fp[0].parallel_api and not fp[0].deterministic
+}
+
+bl_json_fields_ok=(e:BlWord):>bool=>$unsafe {
+    if e <? -999999 {return bl_json_fields_ok(0)}
+    if nkids(e) not=? 4 {return false}
+    let a0=kid(e 0)
+    let a1=kid(e 1)
+    if (bl_tinfo(BlWord(nodes.ptr[a0].type)) & 1) =? 0 {return false}
+    let tinfo=bl_tinfo(BlWord(nodes.ptr[a1].type))
+    if (tinfo & 1) =? 0 {return false}
+    let t:BlWord=(tinfo >> 8) & 0xFFFFFF
+    let k=types.ptr[t].kind
+    if k not=? 'struct_' and k not=? 'fixed' and k not=? 'tuple' and k not=? 'enum_' {return false}
+    let n2=nkids2(e)
+    loop i in [0..n2) {
+        if not bl_fnref_ok(BlWord(nodes.ptr[kid2(e i)].sym)) {return false}
+    }
+    if k =? 'struct_' {
+        layout(t)
+        let si:BlWord=BlWord(types.ptr[t].st)
+        let f0:BlWord=BlWord(structs.ptr[si].fields)
+        loop i in [0..BlWord(structs.ptr[si].nfields)) {
+            let fi=bl_tinfo(BlWord(fields.ptr[f0 + i].type))
+            if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+            if (fi & 12) =? 8 {bl_scan_has_float=true}
+        }
+    } else if k =? 'fixed' {
+        let fi=bl_tinfo(BlWord(types.ptr[t].elem))
+        if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+        if (fi & 12) =? 8 {bl_scan_has_float=true}
+    } else if k =? 'tuple' {
+        layout(t)
+        loop i in [0..BlWord(types.ptr[t].nargs)) {
+            let fi=bl_tinfo(targ(t i))
+            if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+            if (fi & 12) =? 8 {bl_scan_has_float=true}
+        }
+    } else {
+        layout(t)
+        let si:BlWord=BlWord(types.ptr[t].st)
+        let v0:BlWord=BlWord(structs.ptr[si].variants)
+        loop v in [0..BlWord(structs.ptr[si].nvariants)) {
+            let vi=v0 + v
+            let f0:BlWord=BlWord(variants.ptr[vi].fields)
+            loop j in [0..BlWord(variants.ptr[vi].nfields)) {
+                let fi=bl_tinfo(BlWord(fields.ptr[f0 + j].type))
+                if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+                if (fi & 12) =? 8 {bl_scan_has_float=true}
+            }
+        }
+    }
+    bl_scan_calls += 1
+    bl_scan_managed=true
+    true
+}
+
+bl_fmt_struct_ok=(e:BlWord):>bool=>$unsafe {
+    if e <? -999999 {return bl_fmt_struct_ok(0)}
+    if nkids(e) not=? 2 {return false}
+    let a0=kid(e 0)
+    let a1=kid(e 1)
+    if (bl_tinfo(BlWord(nodes.ptr[a0].type)) & 1) =? 0 {return false}
+    let tinfo=bl_tinfo(BlWord(nodes.ptr[a1].type))
+    if (tinfo & 1) =? 0 {return false}
+    let t:BlWord=(tinfo >> 8) & 0xFFFFFF
+    let k=types.ptr[t].kind
+    if k not=? 'struct_' and k not=? 'tuple' and k not=? 'enum_' {return false}
+    let n2=nkids2(e)
+    loop i in [0..n2) {
+        if not bl_fnref_ok(BlWord(nodes.ptr[kid2(e i)].sym)) {return false}
+    }
+    let aux2=node_aux2(nodes.ptr[e].op_ext)
+    if k =? 'struct_' {
+        layout(t)
+        let si:BlWord=BlWord(types.ptr[t].st)
+        let f0:BlWord=BlWord(structs.ptr[si].fields)
+        loop i in fmt_field_order(si) {
+            let ft:BlWord=BlWord(fields.ptr[f0 + i].type)
+            if fmt_hidden(ft aux2) {continue}
+            let fi=bl_tinfo(ft)
+            if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+            if (fi & 12) =? 8 {bl_scan_has_float=true}
+        }
+    } else if k =? 'tuple' {
+        layout(t)
+        loop i in [0..BlWord(types.ptr[t].nargs)) {
+            let fi=bl_tinfo(targ(t i))
+            if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+            if (fi & 12) =? 8 {bl_scan_has_float=true}
+        }
+    } else {
+        layout(t)
+        let si:BlWord=BlWord(types.ptr[t].st)
+        let v0:BlWord=BlWord(structs.ptr[si].variants)
+        let is_u=structs.ptr[si].union_
+        loop v in [0..BlWord(structs.ptr[si].nvariants)) {
+            let vi=v0 + v
+            if is_u {
+                let f:BlWord=BlWord(variants.ptr[vi].fields)
+                let ft:BlWord=BlWord(fields.ptr[f].type)
+                if tkind(ft) =? 'void_' {continue}
+                if fields.ptr[f].boxed {return false}
+                let fi=bl_tinfo(ft)
+                if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+                if (fi & 12) =? 8 {bl_scan_has_float=true}
+                continue
+            }
+            let f0:BlWord=BlWord(variants.ptr[vi].fields)
+            loop j in [0..BlWord(variants.ptr[vi].nfields)) {
+                let fi=bl_tinfo(BlWord(fields.ptr[f0 + j].type))
+                if (fi & 1) =? 0 or (fi & 12) =? 0 {return false}
+                if (fi & 12) =? 8 {bl_scan_has_float=true}
+            }
+        }
+    }
+    bl_scan_calls += 1
+    bl_scan_managed=true
+    true
+}
+
 bl_scan_intrinsic=(e:BlWord):>bool=>$unsafe {
     let id=nodes.ptr[e].aux as IN
     let na=nkids(e)
@@ -2810,7 +2939,13 @@ bl_scan_intrinsic=(e:BlWord):>bool=>$unsafe {
         bl_scan_calls += 1
         return na =? 0
     }
-    if id =? IN.atomic_add {
+    if id =? IN.setjmp {
+        bl_scan_calls += 1
+        if na not=? 1 {return false}
+        bl_scan_push(kid(e 0))
+        return true
+    }
+    if id =? IN.longjmp or id =? IN.jump or id =? IN.atomic_add {
         bl_scan_calls += 1
         if na not=? 2 {return false}
         bl_scan_push(kid(e 1)); bl_scan_push(kid(e 0))
@@ -3019,6 +3154,16 @@ bl_scan_intrinsic=(e:BlWord):>bool=>$unsafe {
         bl_scan_calls += 1
         bl_scan_managed=true
         bl_scan_push(kid(e 2)); bl_scan_push(kid(e 1)); bl_scan_push(a0)
+        return true
+    }
+    if id =? IN.json_fields {
+        if na not=? 4 or not bl_can_mut_place(kid(e 0)) or not bl_json_fields_ok(e) {return false}
+        bl_scan_push(kid(e 3)); bl_scan_push(kid(e 2)); bl_scan_push(kid(e 1)); bl_scan_push(kid(e 0))
+        return true
+    }
+    if id =? IN.fmt_struct {
+        if na not=? 2 or not bl_can_mut_place(kid(e 0)) or not bl_fmt_struct_ok(e) {return false}
+        bl_scan_push(kid(e 1)); bl_scan_push(kid(e 0))
         return true
     }
     false
@@ -3762,17 +3907,20 @@ bl_sp_tuple_vardecl_ok=(s:BlWord iv:BlWord):>bool=>$unsafe {
 
 bl_sp_exact_check_slow=(e:BlWord):>bool=>$unsafe {
     if e <? -999999 {return bl_sp_exact_check_slow(0)}
-    if e <? exact_marks.length {
-        let em:BlWord=BlWord(exact_marks.ptr[e])
+    if e <? bl_em_n {
+        let em:BlWord=BlWord(bl_em_p[e])
         if (em & 128) not=? 0 {bl_bail=true; return false}
-        if bl_scan_loops >? 0 and (em & 3) not=? 0 {bl_scan_exact_in_loop=true}
+        if bl_scan_loops >? 0 and (em & 3) not=? 0 {
+            bl_scan_exact_in_loop=true
+            if exact_bits(e) >? 64 {bl_scan_exact_wide_in_loop=true}
+        }
     }
-    if exact_join_blocks.length >? 0 and exact_join_blocks.has(e) {bl_bail=true; return false}
+    if bl_sp_has_joins and exact_join_blocks.has(e) {bl_bail=true; return false}
     true
 }
 
 bl_sp_exact_check=(e:BlWord):>bool=>$unsafe {
-    if (e <? exact_marks.length and (exact_marks.ptr[e] & uint8(131)) not=? uint8(0)) or exact_join_blocks.length >? 0 {
+    if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
         return bl_sp_exact_check_slow(e)
     }
     true
@@ -3803,7 +3951,8 @@ bl_sp_intrinsic_ok=(e:BlWord):>bool=>$unsafe {
     if id =? IN.embed {return na =? 1}
     if id =? IN.argv {return na =? 0}
     if id =? IN.stack_ptr or id =? IN.cpu_features {bl_scan_calls += 1; return na =? 0}
-    if id =? IN.atomic_add {bl_scan_calls += 1; return na =? 2}
+    if id =? IN.setjmp {bl_scan_calls += 1; return na =? 1}
+    if id =? IN.longjmp or id =? IN.jump or id =? IN.atomic_add {bl_scan_calls += 1; return na =? 2}
     if id =? IN.atomic_cas {bl_scan_calls += 1; return na =? 3}
     if id =? IN.sqrt {
         bl_scan_has_float=true
@@ -3912,6 +4061,8 @@ bl_sp_intrinsic_ok=(e:BlWord):>bool=>$unsafe {
         bl_scan_managed=true
         return true
     }
+    if id =? IN.json_fields {return bl_json_fields_ok(e)}
+    if id =? IN.fmt_struct {return bl_fmt_struct_ok(e)}
     false
 }
 
@@ -4058,7 +4209,7 @@ bl_post_emit_ok=(fi:BlWord body:BlWord):>bool=>$unsafe {
     # 1-call wrappers, and pure constant lookup-table or dense-dispatch match leaves.
     if fp[0].kind =? FK_NORMAL and not (fp[0].noinline and in_lib_fn) and not bl_scan_syscall {
         if bl_scan_calls =? 0 and not bl_scan_managed {
-            if bl_scan_nodes <=? (if bl_scan_has_float {96} else if in_lib_fn {16} else {32}) {return false}
+            if not in_lib_fn and bl_scan_nodes <=? (if bl_scan_has_float {96} else {32}) {return false}
             if not bl_scan_has_loop {
                 let first:BlWord=0
                 let nb=nkids(body)
@@ -4070,7 +4221,7 @@ bl_post_emit_ok=(fi:BlWord body:BlWord):>bool=>$unsafe {
                 }
             }
         }
-        if bl_scan_calls =? 1 and bl_scan_nodes <=? (if in_lib_fn {16} else {32}) and not bl_scan_managed and not bl_scan_sret and rtp not=? T_NEVER and (rinfo & 12) not=? 0 {return false}
+        if not in_lib_fn and bl_scan_calls =? 1 and bl_scan_nodes <=? 32 and not bl_scan_managed and not bl_scan_sret and rtp not=? T_NEVER and (rinfo & 12) not=? 0 {return false}
     }
     true
 }
@@ -6476,6 +6627,328 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     }
 }
 
+bl_emit_lit=(ba_off:XWord s:string):>void=>$unsafe {
+    mov_rm_rbp(RDI  -ba_off)
+    rel_fixup_lea(RSI  0  XWord(str_data(s)))
+    bl_call_pos(rt("__buf_append_str"))
+}
+
+bl_emit_json_key=(ba_off:XWord name:string ind_off:XWord lvl_off:XWord index:XWord):>void=>$unsafe {
+    mov_rm_rbp(RDI  -ba_off)
+    rel_fixup_lea(RSI  0  XWord(str_data(name)))
+    mov_rm_rbp(RDX  -ind_off)
+    mov_rm_rbp(RCX  -lvl_off)
+    mov_imm(R8  index)
+    bl_call_pos(rt("__json_key"))
+}
+
+bl_emit_json_sep=(ba_off:XWord ind_off:XWord lvl_off:XWord lvl_add:XWord idx_imm:XWord idx_off:XWord):>void=>$unsafe {
+    mov_rm_rbp(RDI  -ba_off)
+    mov_rm_rbp(RSI  -ind_off)
+    mov_rm_rbp(RDX  -lvl_off)
+    if lvl_add not=? 0 {bl_add_imm(RDX  lvl_add)}
+    if idx_off >? 0 {mov_rm_rbp(RCX  -idx_off)} else {mov_imm(RCX  idx_imm)}
+    bl_call_pos(rt("__json_sep"))
+}
+
+bl_emit_json_newline=(ba_off:XWord ind_off:XWord lvl_off:XWord lvl_add:XWord):>void=>$unsafe {
+    mov_rm_rbp(RDI  -ba_off)
+    mov_rm_rbp(RSI  -ind_off)
+    mov_rm_rbp(RDX  -lvl_off)
+    if lvl_add not=? 0 {bl_add_imm(RDX  lvl_add)}
+    bl_call_pos(rt("__json_newline"))
+}
+
+bl_emit_field_addr=(va_off:XWord f:BlWord):>void=>$unsafe {
+    mov_rm_rbp(RAX  -va_off)
+    if fields.ptr[f].boxed {
+        mov_rm(RAX  RAX  XWord(fields.ptr[f].offset))
+        bl_box_val(BlWord(fields.ptr[f].type))
+    } else {
+        let fo=XWord(fields.ptr[f].offset)
+        if fo not=? 0 {bl_add_imm(RAX  fo)}
+    }
+}
+
+bl_emit_fmt_field=(ba_off:XWord f_inst:BlWord ft0:BlWord):>void=>$unsafe {
+    let info=bl_ty_info.ptr[ft0]
+    if info =? 0 {info=bl_tinfo_slow(ft0)}
+    bl_load_val_info(info  RAX  0)
+    if (info & 12) =? 8 {
+        mov_rm_rbp(RDI  -ba_off)
+    } else {
+        mov_rr(RSI  RAX)
+        mov_rm_rbp(RDI  -ba_off)
+    }
+    bl_call_pos(lf_of_inst(f_inst))
+}
+
+bl_emit_json_field=(ba_off:XWord f_inst:BlWord ft0:BlWord ind_off:XWord lvl_off:XWord lvl_add:XWord):>void=>$unsafe {
+    let info=bl_ty_info.ptr[ft0]
+    if info =? 0 {info=bl_tinfo_slow(ft0)}
+    bl_load_val_info(info  RAX  0)
+    if (info & 12) =? 8 {
+        mov_rm_rbp(RDI  -ba_off)
+        mov_rm_rbp(RSI  -ind_off)
+        mov_rm_rbp(RDX  -lvl_off)
+        if lvl_add not=? 0 {bl_add_imm(RDX  lvl_add)}
+    } else {
+        mov_rr(RSI  RAX)
+        mov_rm_rbp(RDI  -ba_off)
+        mov_rm_rbp(RDX  -ind_off)
+        mov_rm_rbp(RCX  -lvl_off)
+        if lvl_add not=? 0 {bl_add_imm(RCX  lvl_add)}
+    }
+    bl_call_pos(lf_of_inst(f_inst))
+}
+
+bl_eval_fmt_struct=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_fmt_struct(0); return}
+    let a0=kid(e 0)
+    let a1=kid(e 1)
+    let t=prune(ntype(a1))
+    let ba_off=bl_tmp_alloc(8)
+    let va_off=bl_tmp_alloc(8)
+    bl_place_addr(a0  true)
+    if bl_bail {return}
+    mov_mr_rbp(-ba_off  RAX)
+    bl_place_addr(a1  false)
+    if bl_bail {return}
+    mov_mr_rbp(-va_off  RAX)
+    bl_set_pos(nodes.ptr[e].pos)
+    let fi:BlWord=0
+    let k=types.ptr[t].kind
+    let aux2=node_aux2(nodes.ptr[e].op_ext)
+    let dewy=(BlWord(aux2) & FMT_DEWY) not=? 0
+    if k =? 'struct_' {
+        let si:BlWord=BlWord(types.ptr[t].st)
+        layout(t)
+        let name=if not dewy or fmt_minted(si) {structs.ptr[si].name} else {""}
+        let shown=nkids2(e)
+        if dewy and shown =? 0 and name not=? "" {bl_emit_lit(ba_off  name)}
+        else if dewy {bl_emit_lit(ba_off  "{name}[")}
+        else {bl_emit_lit(ba_off  "{name}(")}
+        loop i in fmt_field_order(si) {
+            let f:BlWord=BlWord(structs.ptr[si].fields) + i
+            let ft:BlWord=BlWord(fields.ptr[f].type)
+            if fmt_hidden(ft  aux2) {continue}
+            let sep=if fi >? 0 and dewy {" "} else if fi >? 0 {", "} else {""}
+            bl_emit_lit(ba_off  "{sep}{name_of(BlWord(fields.ptr[f].name))}=")
+            bl_emit_field_addr(va_off  f)
+            bl_emit_fmt_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  ft)
+            fi += 1
+        }
+        if not dewy {bl_emit_lit(ba_off  ")")}
+        else if shown >? 0 or name =? "" {bl_emit_lit(ba_off  "]")}
+    } else if k =? 'tuple' {
+        bl_emit_lit(ba_off  if dewy {"["} else {"("})
+        let tsep=if dewy {" "} else {", "}
+        layout(t)
+        loop i in [0..BlWord(types.ptr[t].nargs)) {
+            if i >? 0 {bl_emit_lit(ba_off  tsep)}
+            mov_rm_rbp(RAX  -va_off)
+            let toff=XWord(tuple_off(t i))
+            if toff not=? 0 {bl_add_imm(RAX  toff)}
+            bl_emit_fmt_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  targ(t i))
+            fi += 1
+        }
+        bl_emit_lit(ba_off  if dewy {"]"} else {")"})
+    } else if k =? 'enum_' {
+        let si:BlWord=BlWord(types.ptr[t].st)
+        layout(t)
+        let tag_off=bl_tmp_alloc(8)
+        mov_rm_rbp(RAX  -va_off)
+        load_sized(RAX  RAX  0  4  false)
+        mov_mr_rbp(-tag_off  RAX)
+        let nvar:BlWord=BlWord(structs.ptr[si].nvariants)
+        let done_j:array<int64>=[]
+        loop v in [0..nvar) {
+            let vi:BlWord=BlWord(structs.ptr[si].variants) + v
+            let want:BlWord=if structs.ptr[si].simple_enum {BlWord(variants.ptr[vi].value)} else {v}
+            mov_rm_rbp(RAX  -tag_off)
+            if want >=? -2147483648 and want <=? 2147483647 {
+                bl_cmp_imm(RAX  XWord(want))
+            } else {
+                mov_imm(RCX  XWord(want))
+                op_rr(0x39  true  RCX  RAX)
+            }
+            let skip_v=jcc32(CC_NE)
+            let nf:BlWord=BlWord(variants.ptr[vi].nfields)
+            if structs.ptr[si].union_ {
+                let f:BlWord=BlWord(variants.ptr[vi].fields)
+                let ft:BlWord=BlWord(fields.ptr[f].type)
+                if tkind(ft) =? 'void_' {
+                    bl_emit_lit(ba_off  "void")
+                } else {
+                    mov_rm_rbp(RAX  -va_off)
+                    let fo=XWord(fields.ptr[f].offset)
+                    if fo not=? 0 {bl_add_imm(RAX  fo)}
+                    bl_emit_fmt_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  ft)
+                }
+                fi += 1
+            } else {
+                if structs.ptr[si].lit_set not=? 0 and dewy and (BlWord(aux2) & 1) not=? 0 {
+                    bl_emit_lit(ba_off  __test_jq(name_of(BlWord(variants.ptr[vi].name))))
+                } else {
+                    bl_emit_lit(ba_off  name_of(BlWord(variants.ptr[vi].name)))
+                }
+                if nf >? 0 {
+                    bl_emit_lit(ba_off  "(")
+                    loop j in [0..nf) {
+                        if j >? 0 {bl_emit_lit(ba_off  ", ")}
+                        let f:BlWord=BlWord(variants.ptr[vi].fields) + j
+                        bl_emit_field_addr(va_off  f)
+                        bl_emit_fmt_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  BlWord(fields.ptr[f].type))
+                        fi += 1
+                    }
+                    bl_emit_lit(ba_off  ")")
+                }
+            }
+            if v + 1 <? nvar {done_j.push(jmp32())}
+            patch_here(skip_v)
+        }
+        loop p in done_j {patch_here(XWord(p))}
+    }
+    bl_last_owned=false
+    bl_last_slot=-1
+}
+
+bl_eval_json_fields=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_json_fields(0); return}
+    let a0=kid(e 0)
+    let a1=kid(e 1)
+    let a2=kid(e 2)
+    let a3=kid(e 3)
+    let t=prune(ntype(a1))
+    let ba_off=bl_tmp_alloc(8)
+    let va_off=bl_tmp_alloc(8)
+    let ind_off=bl_tmp_alloc(8)
+    let lvl_off=bl_tmp_alloc(8)
+    bl_place_addr(a0  true)
+    if bl_bail {return}
+    mov_mr_rbp(-ba_off  RAX)
+    bl_place_addr(a1  false)
+    if bl_bail {return}
+    mov_mr_rbp(-va_off  RAX)
+    bl_eval_borrowed(a2)
+    if bl_bail {return}
+    mov_mr_rbp(-ind_off  RAX)
+    bl_eval_borrowed(a3)
+    if bl_bail {return}
+    mov_mr_rbp(-lvl_off  RAX)
+    bl_set_pos(nodes.ptr[e].pos)
+    let fi:BlWord=0
+    let k=types.ptr[t].kind
+    if k =? 'struct_' {
+        let si:BlWord=BlWord(types.ptr[t].st)
+        layout(t)
+        bl_emit_lit(ba_off  "\{")
+        let nf:BlWord=BlWord(structs.ptr[si].nfields)
+        loop i in [0..nf) {
+            let f:BlWord=BlWord(structs.ptr[si].fields) + i
+            bl_emit_json_key(ba_off  name_of(BlWord(fields.ptr[f].name))  ind_off  lvl_off  XWord(i))
+            bl_emit_field_addr(va_off  f)
+            bl_emit_json_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  BlWord(fields.ptr[f].type)  ind_off  lvl_off  1)
+            fi += 1
+        }
+        if nf >? 0 {bl_emit_json_newline(ba_off  ind_off  lvl_off  0)}
+        bl_emit_lit(ba_off  "}")
+    } else if k =? 'fixed' {
+        bl_emit_lit(ba_off  "[")
+        let flen=XWord(fixed_len(t))
+        if flen >? 0 {
+            let et:BlWord=BlWord(types.ptr[t].elem)
+            let esz=XWord(tsize(et))
+            let f_inst:BlWord=BlWord(nodes.ptr[kid2(e 0)].sym)
+            let ioff=bl_tmp_alloc(8)
+            b16(0xC031) # xor eax, eax
+            mov_mr_rbp(-ioff  RAX)
+            let ltop=XWord(x_code[0].length)
+            bl_emit_json_sep(ba_off  ind_off  lvl_off  0  0  ioff)
+            mov_rm_rbp(RAX  -ioff)
+            if esz not=? 1 {bl_imul_imm(RAX  esz)}
+            mov_rm_rbp(RCX  -va_off)
+            op_rr(0x01  true  RCX  RAX)
+            bl_emit_json_field(ba_off  f_inst  et  ind_off  lvl_off  1)
+            mov_rm_rbp(RAX  -ioff)
+            bl_add_imm(RAX  1)
+            mov_mr_rbp(-ioff  RAX)
+            mov_imm(RCX  flen)
+            op_rr(0x39  true  RCX  RAX)
+            let back=jcc32(CC_L)
+            patch_branch(back  ltop)
+            bl_emit_json_newline(ba_off  ind_off  lvl_off  0)
+        }
+        bl_emit_lit(ba_off  "]")
+    } else if k =? 'tuple' {
+        let count:BlWord=BlWord(types.ptr[t].nargs)
+        layout(t)
+        bl_emit_lit(ba_off  "[")
+        loop i in [0..count) {
+            bl_emit_json_sep(ba_off  ind_off  lvl_off  0  XWord(i)  0)
+            mov_rm_rbp(RAX  -va_off)
+            let toff=XWord(tuple_off(t i))
+            if toff not=? 0 {bl_add_imm(RAX  toff)}
+            bl_emit_json_field(ba_off  BlWord(nodes.ptr[kid2(e i)].sym)  targ(t i)  ind_off  lvl_off  1)
+        }
+        if count >? 0 {bl_emit_json_newline(ba_off  ind_off  lvl_off  0)}
+        bl_emit_lit(ba_off  "]")
+    } else if k =? 'enum_' {
+        let si:BlWord=BlWord(types.ptr[t].st)
+        layout(t)
+        let tag_off=bl_tmp_alloc(8)
+        mov_rm_rbp(RAX  -va_off)
+        load_sized(RAX  RAX  0  4  false)
+        mov_mr_rbp(-tag_off  RAX)
+        let nvar:BlWord=BlWord(structs.ptr[si].nvariants)
+        let done_j:array<int64>=[]
+        loop v in [0..nvar) {
+            let vi:BlWord=BlWord(structs.ptr[si].variants) + v
+            let want:BlWord=if structs.ptr[si].simple_enum {BlWord(variants.ptr[vi].value)} else {v}
+            mov_rm_rbp(RAX  -tag_off)
+            if want >=? -2147483648 and want <=? 2147483647 {
+                bl_cmp_imm(RAX  XWord(want))
+            } else {
+                mov_imm(RCX  XWord(want))
+                op_rr(0x39  true  RCX  RAX)
+            }
+            let skip_v=jcc32(CC_NE)
+            let nf:BlWord=BlWord(variants.ptr[vi].nfields)
+            let name=name_of(BlWord(variants.ptr[vi].name))
+            if structs.ptr[si].union_ {
+                let f:BlWord=BlWord(variants.ptr[vi].fields)
+                bl_emit_field_addr(va_off  f)
+                bl_emit_json_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  BlWord(fields.ptr[f].type)  ind_off  lvl_off  0)
+                fi += 1
+            } else if nf =? 0 {
+                mov_rm_rbp(RDI  -ba_off)
+                rel_fixup_lea(RSI  0  XWord(str_data(name)))
+                bl_call_pos(rt("__json_write_str"))
+            } else {
+                bl_emit_lit(ba_off  "\{")
+                bl_emit_json_key(ba_off  name  ind_off  lvl_off  0)
+                bl_emit_lit(ba_off  "[")
+                loop j in [0..nf) {
+                    bl_emit_json_sep(ba_off  ind_off  lvl_off  1  XWord(j)  0)
+                    let f:BlWord=BlWord(variants.ptr[vi].fields) + j
+                    bl_emit_field_addr(va_off  f)
+                    bl_emit_json_field(ba_off  BlWord(nodes.ptr[kid2(e fi)].sym)  BlWord(fields.ptr[f].type)  ind_off  lvl_off  2)
+                    fi += 1
+                }
+                bl_emit_json_newline(ba_off  ind_off  lvl_off  1)
+                bl_emit_lit(ba_off  "]")
+                bl_emit_json_newline(ba_off  ind_off  lvl_off  0)
+                bl_emit_lit(ba_off  "}")
+            }
+            if v + 1 <? nvar {done_j.push(jmp32())}
+            patch_here(skip_v)
+        }
+        loop p in done_j {patch_here(XWord(p))}
+    }
+    bl_last_owned=false
+    bl_last_slot=-1
+}
+
 bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_sp_mode and not bl_sp_intrinsic_ok(e) {bl_bail=true; return}
@@ -6494,14 +6967,16 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
-    if id =? IN.atomic_add or id =? IN.atomic_cas or id =? IN.stack_ptr or id =? IN.cpu_features {
+    if id =? IN.setjmp or id =? IN.longjmp or id =? IN.jump or id =? IN.atomic_add or id =? IN.atomic_cas or id =? IN.stack_ptr or id =? IN.cpu_features {
         let base_off:XWord=if na >? 0 {bl_tmp_alloc(XWord(na * 8))} else {0}
         loop i in [0..na) {
             bl_eval_borrowed(kid(e i))
+            if bl_bail {return}
             mov_mr_rbp(-base_off + XWord(i * 8)  RAX)
         }
         loop i in [0..na) {mov_rm_rbp(XWord(int_arg_regs.ptr[i])  -base_off + XWord(i * 8))}
-        let code:XWord=if id =? IN.atomic_add {6} else if id =? IN.atomic_cas {7} else if id =? IN.stack_ptr {8} else {9}
+        let code:XWord=if id =? IN.setjmp {2} else if id =? IN.longjmp {3} else if id =? IN.jump {4} else if id =? IN.atomic_add {6} else if id =? IN.atomic_cas {7} else if id =? IN.stack_ptr {8} else {9}
+        if code <=? 4 {bl_set_pos(nodes.ptr[e].pos)}
         b(0xE8)
         b32(0)
         stub_fix.push([XWord(x_code[0].length) - 4  code])
@@ -7299,6 +7774,8 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
+    if id =? IN.json_fields {bl_eval_json_fields(e); return}
+    if id =? IN.fmt_struct {bl_eval_fmt_struct(e); return}
 }
 
 bl_eval_str_interp=(e:BlWord):>void=>$unsafe {
@@ -8912,7 +9389,10 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
             if not bl_exact_store_ok(e) {bl_bail=true; return}
             if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
             bl_sp_mode=false
+            let saved_sj=bl_sp_has_joins
+            bl_sp_has_joins=false
             bl_eval_exact_store(e)
+            bl_sp_has_joins=saved_sj
             bl_sp_mode=true
             return
         }
@@ -9725,7 +10205,10 @@ bl_eval_exact_gate=(e:BlWord):>bool=>$unsafe {
             if not bl_exact_low_ok(e) {bl_bail=true; return true}
             if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
             bl_sp_mode=false
+            let saved_sj=bl_sp_has_joins
+            bl_sp_has_joins=false
             bl_eval_exact_low(e)
+            bl_sp_has_joins=saved_sj
             bl_sp_mode=true
             return true
         }
@@ -9992,7 +10475,7 @@ bl_eval_not=(e:BlWord):>void=>$unsafe {
 
 bl_eval_exact=(e:BlWord):>void=>$unsafe {
     if e <? -999999 {bl_eval_exact(0); return}
-    if (e <? exact_marks.length and (exact_marks.ptr[e] & uint8(131)) not=? uint8(0)) or (bl_sp_mode and exact_join_blocks.length >? 0) {
+    if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
         if bl_eval_exact_gate(e) {return}
     }
     bl_eval_dispatch(e)
@@ -10036,23 +10519,16 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
         <'dotname'> => bl_eval_dotname(e)
         <'ident'> => {
             let nd=nodes.ptr + e
-            let tinfo=bl_ty_info.ptr[BlWord(nd[0].type)]
-            if nd[0].aux =? 1 and (tinfo & 1) not=? 0 and not (bl_sp_mode and bl_fn_has_alias) {
-                let idx=bl_loc_idx(BlWord(nd[0].sym))
-                if idx >=? 0 {
-                    let ls=bl_locs.ptr + idx
-                    let lk=ls[0].kind
-                    if lk =? int8(0) {
-                        if (tinfo & BlWord(0xFFFF0000000C)) =? BlWord(0x000800000004) {
+            if nd[0].aux =? 1 and not (bl_sp_mode and bl_fn_has_alias) {
+                let tinfo=bl_ty_info.ptr[BlWord(nd[0].type)]
+                if (tinfo & 13) =? 5 and ((tinfo >> 32) & 65535) =? 8 {
+                    let idx=bl_loc_idx(BlWord(nd[0].sym))
+                    if idx >=? 0 {
+                        let ls=bl_locs_p + idx
+                        if ls[0].kind =? int8(0) {
                             mov_rm_rbp(RAX  -XWord(ls[0].off))
-                        } else {
-                            bl_load_val_slow(tinfo  RBP  -XWord(ls[0].off))
+                            return
                         }
-                        return
-                    }
-                    if lk =? int8(1) {
-                        bl_eval_ident_ref(tinfo  XWord(ls[0].off))
-                        return
                     }
                 }
             }
@@ -11852,6 +12328,43 @@ bl_emit_exprstmt=(s:BlWord):>void=>$unsafe {
     if bl_temps_off.length >? tm {bl_stmt_end(tm  sm)} else {bl_sp=sm}
 }
 
+bl_emit_vardecl_stmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_vardecl_stmt(0); return}
+    let tm=bl_temps_off.length
+    let sm=bl_sp
+    bl_emit_vardecl(s)
+    if bl_bail {return}
+    if bl_temps_off.length >? tm {bl_stmt_end(tm  sm)} else {bl_sp=sm}
+}
+
+bl_emit_assign_stmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_assign_stmt(0); return}
+    let tm=bl_temps_off.length
+    let sm=bl_sp
+    bl_emit_assign(s)
+    if bl_bail {return}
+    if bl_temps_off.length >? tm {bl_stmt_end(tm  sm)} else {bl_sp=sm}
+}
+
+bl_emit_const_stmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_const_stmt(0); return}
+    if bl_sp_mode {
+        let ct0:BlWord=BlWord(nodes.ptr[s].type)
+        if ct0 >? 0 and (bl_tinfo(ct0) & 12) =? 8 {bl_scan_has_float=true}
+    }
+}
+
+bl_emit_defer_stmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_defer_stmt(0); return}
+    bl_defer_nodes.push(BlWord(nodes.ptr[s].a))
+}
+
+bl_emit_return_stmt=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_return_stmt(0); return}
+    let nd=nodes.ptr + s
+    bl_emit_return_expr(BlWord(nd[0].a)  BlWord(nd[0].pos))
+}
+
 bl_emit_stmt=(s:BlWord):>void=>$unsafe {
     if bl_bail {return}
     let nd0=nodes.ptr + s
@@ -11863,26 +12376,9 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
     }
     if sp not=? 0 and sp not=? bl_last_src_pos {bl_set_pos(sp)}
     match k {
-        <'const_'> => {
-            if bl_sp_mode {
-                let ct0:BlWord=BlWord(nodes.ptr[s].type)
-                if ct0 >? 0 and (bl_tinfo(ct0) & 12) =? 8 {bl_scan_has_float=true}
-            }
-        }
-        <'vardecl'> => {
-            let tm=bl_temps_off.length
-            let sm=bl_sp
-            bl_emit_vardecl(s)
-            if bl_bail {return}
-            if bl_temps_off.length >? tm {bl_stmt_end(tm  sm)} else {bl_sp=sm}
-        }
-        <'assign'> => {
-            let tm=bl_temps_off.length
-            let sm=bl_sp
-            bl_emit_assign(s)
-            if bl_bail {return}
-            if bl_temps_off.length >? tm {bl_stmt_end(tm  sm)} else {bl_sp=sm}
-        }
+        <'const_'> => bl_emit_const_stmt(s)
+        <'vardecl'> => bl_emit_vardecl_stmt(s)
+        <'assign'> => bl_emit_assign_stmt(s)
         <'exprstmt'> => bl_emit_exprstmt(s)
         <'if_'> => bl_eval_if(s)
         <'iflet'> => bl_eval_iflet(s)
@@ -11891,8 +12387,8 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
         <'for_'> => bl_emit_for(s)
         <'break_'> => bl_emit_break_continue(s  true)
         <'continue_'> => bl_emit_break_continue(s  false)
-        <'defer_'> => {bl_defer_nodes.push(BlWord(nodes.ptr[s].a))}
-        <'return_'> => bl_emit_return_expr(BlWord(nodes.ptr[s].a)  sp)
+        <'defer_'> => bl_emit_defer_stmt(s)
+        <'return_'> => bl_emit_return_stmt(s)
         <'block'> => bl_emit_block(s  -1  0  2)
         _ => {if bl_sp_mode {bl_bail=true}}
     }
@@ -11987,6 +12483,9 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         bl_cur_has_cb=lf <? bl_cb_lfuncs.length and bl_cb_lfuncs.ptr[lf] not=? uint8(0)
     }
     let sp_mode=bl_sp_mode
+    bl_em_n=if bl_fn_exact {BlWord(exact_marks.length)} else {0}
+    bl_em_p=if bl_em_n >? 0 {exact_marks.ptr} else {uint64(0) as ptr<uint8>}
+    bl_sp_has_joins=sp_mode and bl_fn_exact and exact_join_blocks.length >? 0
     let hdr_has_float=bl_scan_has_float
     let save_loop_regs=sp_mode or bl_scan_has_loop
     bl_sp=if save_loop_regs {40} else {16}
@@ -12035,6 +12534,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     if has_sret {bl_sret_off=bl_tmp_alloc(8)}
 
     let locs_p=bl_locs.ptr
+    bl_locs_p=locs_p
     let tip=bl_ty_info.ptr
 
     # Allocate parameter slots.
@@ -12304,7 +12804,7 @@ x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
         if bl_can_emit_header(lf  fi) {
             let fp=fns.ptr + fi
             let body:BlWord=BlWord(fp[0].body)
-            let tiny_leaf=fp[0].kind =? FK_NORMAL and not (fp[0].noinline and bl_hdr_in_lib) and not bl_scan_managed and not bl_scan_sret and fp[0].locals.length <=? (if bl_hdr_in_lib {4} else {6}) and nkids(body) <=? (if bl_hdr_in_lib {2} else {3})
+            let tiny_leaf=not bl_hdr_in_lib and fp[0].kind =? FK_NORMAL and not bl_scan_managed and not bl_scan_sret and fp[0].locals.length <=? 6 and nkids(body) <=? 3
             let use_twopass=ff_checks_any or float_keys_any or bl_fn_copies_maybe or fused_on or (bl_fn_exact and not bl_hdr_in_lib) or (bl_scan_has_float and not bl_hdr_in_lib) or tiny_leaf
             if use_twopass {
                 if bl_scan_node(body) and bl_post_emit_ok(fi  body) {
