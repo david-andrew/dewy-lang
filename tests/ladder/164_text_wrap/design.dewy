@@ -1,0 +1,202 @@
+# A paragraph formatter for text in any script. Stdin holds a `# Title` line
+# and paragraphs separated by blank lines: accents written precomposed or as
+# combining marks, Vietnamese stacked marks, Devanagari conjuncts, Hangul,
+# Japanese without spaces, emoji with skin tones, ZWJ sequences, keycaps and
+# flags. Widths count grapheme clusters, so a family emoji or a flag is one
+# column, and so is `é` however it is spelled.
+#
+# Each paragraph is wrapped greedily to `width` and aligned left, right,
+# center or justified (spare spaces go to the leftmost gaps; a paragraph's
+# last line stays left). A word longer than a line is broken between
+# graphemes, each piece but the last ending in `-`. A report follows: counts
+# per paragraph, previews cut to `preview` graphemes, the most frequent words
+# (lowercased with full case mapping, edge punctuation trimmed), and where
+# `find` occurs, as paragraph and grapheme column.
+#
+# Usage: text_wrap [width=N] [align=left|right|center|justify] [preview=N] [find=TEXT]
+
+Width:type = int64<w => 8 <=? w and w <=? 80>
+Options:type = [width:Width align:string preview:int64<p => 4 <=? p and p <=? 80> find:string]
+Paragraph:type = [text:string words:array<string length >? 0>]
+
+const PUNCTUATION = ".,;:!?«»\"“”()।"
+
+options = (argv:array<string>):>Options => {
+    let opts = Options[24 "justify" 16 ""]
+    loop arg in argv[$clamp 1..] {
+        let eq = arg.find("=") ?? -1
+        if eq <? 0 or eq >=? arg.length {
+            printl"ignored `{arg}`: expected NAME=VALUE"
+            continue
+        }
+        let name = arg[..eq)
+        let value = arg[eq + 1..]
+        let n = to_int(value) ?? 0
+        if name =? "width" and 8 <=? n and n <=? 80 opts.width = n
+        else if name =? "preview" and 4 <=? n and n <=? 80 opts.preview = n
+        else if name =? "align" and value in? ["left" "right" "center" "justify"] opts.align = value
+        else if name =? "find" and not value.is_empty opts.find = value
+        else printl"ignored `{arg}`"
+    }
+    opts
+}
+
+# The paragraphs of the body, with whitespace runs read as one space.
+paragraphs = (lines:array<string>):>array<Paragraph> => {
+    let out:array<Paragraph> = []
+    let words:array<string> = []
+    loop line in [lines... ""] {
+        let ws = line.split
+        if ws.is_empty {
+            if not words.is_empty out.push(Paragraph[words.join(" ") words])
+            words = []
+        } else {
+            words.extend(ws)
+        }
+    }
+    out
+}
+
+# Words no wider than `width`: a longer one becomes pieces of `width - 1`
+# graphemes and a `-`, then what is left.
+pieces = (words:array<string> width:Width):>array<string> => {
+    let out:array<string> = []
+    loop w in words {
+        let rest = w
+        loop rest.length >? width {
+            out.push("{rest[..width - 1)}-")
+            rest = rest[width - 1..]
+        }
+        out.push(rest)
+    }
+    out
+}
+
+# Greedy lines: a word joins the line while the line, a space and the word fit.
+wrap = (words:array<string> width:Width):>array<array<string>> => {
+    let lines:array<array<string>> = []
+    let line:array<string> = []
+    let used = 0
+    loop w in pieces(words width) {
+        if not line.is_empty and used + 1 + w.length >? width {
+            lines.push(line)
+            line = []
+            used = 0
+        }
+        used += if line.is_empty w.length else 1 + w.length
+        line.push(w)
+    }
+    if not line.is_empty lines.push(line)
+    lines
+}
+
+# Spaces spread over the gaps, the leftmost gaps taking one more.
+justify = (line:array<string> width:Width):>string => {
+    if line.length <? 2 return line.join(" ")
+    let gaps = line.length - 1
+    let spare = width
+    loop w in line spare -= w.length
+    let out = line[0]
+    loop i in [1..line.length) {
+        let n = spare // gaps + (if i <=? spare % gaps 1 else 0)
+        out = "{out}{" " * n}{line[i]}"
+    }
+    out
+}
+
+layout = (line:array<string> last:bool opts:Options):>string => {
+    let text = line.join(" ")
+    if opts.align =? "justify" and not last return justify(line opts.width)
+    if opts.align =? "right" return text.pad_start(opts.width)
+    if opts.align =? "center" return text.pad_center(opts.width)
+    text
+}
+
+# At most `n` graphemes, the last an ellipsis when something was cut.
+preview = (text:string n:int64<(>=? 4)>):>string => {
+    if text.length <=? n return text
+    "{text[..n - 1).trim_end}…"
+}
+
+# Where `part` starts in `text`, as grapheme columns.
+columns = (text:string part:string):>array<int64> => {
+    let found:array<int64> = []
+    let start = 0
+    loop start <=? text.length {
+        let at = text.find(part start) ?? break
+        found.push(at)
+        start = at + 1
+    }
+    found
+}
+
+main = (argv:array<string>) => {
+    let opts = options(argv)
+    let lines = (read_stdin or_throw).lines
+    let title = if not lines.is_empty and lines[0].startswith("# ") lines[0][2..].trim else "Untitled"
+    let body = if title =? "Untitled" lines else lines[$clamp 1..]
+    let w = opts.width
+
+    printl(upper(title).pad_center(w))
+    printl("=" * upper(title).length)
+    printl"reversed: {[loop g in title g].reversed.join("")}"
+    printl""
+
+    let paras = paragraphs(body)
+    loop p in paras {
+        let lines = wrap(p.words w)
+        loop i in [0..lines.length) {
+            printl"|{layout(lines[i] i =? lines.length - 1 opts).pad_end(w)}|"
+        }
+        printl""
+    }
+
+    # The emoji paragraph once more in the other alignments.
+    let emoji = paras.get(3)
+    if emoji isnt? none {
+        loop align in ["left" "right" "center"] {
+            if align =? opts.align continue
+            let other = Options[w align opts.preview opts.find]
+            let lines = wrap(emoji.words w)
+            loop i in [0..lines.length) printl"|{layout(lines[i] i =? lines.length - 1 other).pad_end(w)}|"
+            printl""
+        }
+    }
+
+    printl"{paras.length} paragraphs at width {w}, {opts.align}"
+    loop n in [0..paras.length) {
+        let p = paras[n]
+        let longest = p.words.max_by((x) => x.length)
+        let label = "¶{n + 1}".pad_end(4)
+        printl"{label}{fmt'>4'(p.text.length)} graphemes {fmt'>4'((p.text as array<uint8>).length)} bytes {fmt'>3'(p.words.length)} words {fmt'>2'(wrap(p.words w).length)} lines; longest {longest} ({longest.length})"
+    }
+    printl""
+    if not paras.is_empty printl"lowercased: {lower(paras.last.text)}"
+    printl"previews:"
+    loop p in paras printl"  {preview(p.text opts.preview)}"
+
+    let counts:dict<string int64> = []
+    loop p in paras {
+        loop word in p.words {
+            let key = lower(word.trim(PUNCTUATION))
+            if key.is_empty continue
+            counts[key] = (counts.get(key) ?? 0) + 1
+        }
+    }
+    let ranked = counts.keys.sorted.sorted(key=(k) => -counts[k])
+    printl""
+    printl"{counts.length} distinct words; most frequent:"
+    loop k in ranked[$clamp ..6) printl"  {k.pad_end(10 ".")}{fmt'>3'(counts[k])}"
+
+    if not opts.find.is_empty {
+        printl""
+        let total = 0
+        loop n in [0..paras.length) {
+            let at = columns(paras[n].text opts.find)
+            if at.is_empty continue
+            total += at.length
+            printl"`{opts.find}` in ¶{n + 1} at {at}"
+        }
+        printl"`{opts.find}` found {total} times ({opts.find.length} graphemes, {(opts.find as array<uint8>).length} bytes)"
+    }
+}
