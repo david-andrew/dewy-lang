@@ -1,0 +1,22 @@
+# from_json reads a refined field's base value, then tests its contract: a value outside it is
+# a TextError naming the field, as a wrong type is.
+Qty:type = int64<q => 1 <=? q and q <=? 1000>
+Item:type = [sku:string qty:Qty]
+Order:type = [items:array<Item> limit:Qty = 10]
+
+show = (text:string) => {
+    match from_json<Order>(text) {
+        o:Order => printl"{o.items.length} items, qty {[loop i in o.items i.qty]}, limit {o.limit}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+}
+
+main = () => {
+    show("\{\"items\":[\{\"sku\":\"A\",\"qty\":3},\{\"sku\":\"B\",\"qty\":1000}]}")
+    show("\{\"items\":[\{\"sku\":\"A\",\"qty\":3}],\"limit\":7}")
+    show("\{\"items\":[\{\"sku\":\"A\",\"qty\":0}]}")
+    show("\{\"items\":[\{\"sku\":\"A\",\"qty\":5},\{\"sku\":\"B\",\"qty\":1001}]}")
+    show("\{\"items\":[],\"limit\":0}")
+    show("\{\"items\":[\{\"sku\":\"A\"}]}")
+    show("\{\"items\":[\{\"sku\":\"A\",\"qty\":2.5}]}")
+}

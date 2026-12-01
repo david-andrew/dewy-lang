@@ -4497,7 +4497,9 @@ objects, arrays and tuples become arrays, dictionaries become objects with strin
 keys, and `none` becomes `null`. Typed writing preserves all signed and unsigned
 integer values through 64 bits, plus round-tripping finite float representations
 including negative zero. Readers in other languages must also support the number
-range if they need to preserve large IDs exactly.
+range if they need to preserve large IDs exactly. A refined integer field (`qty:Qty`) is
+read as its integer and then checked: a value outside the contract is a `TextError`
+naming the field, as in `items[0].qty: must be from 1 to 1000, found 0`.
 
 `parse_json(text)` and `json_value(value)` instead produce the dynamic `Json`
 tree, whose numbers are `float64`; conversion to that tree can round large integers.

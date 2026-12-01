@@ -24,7 +24,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields type_param_default
 from p"check.jo" import (check_scopes ctxs cx)
 from p"checker_expr.dewy" import (check_args_untyped check_expr finish_arg)
 from p"checked_expression_nodes.dewy" import (capture_value)
-from p"types.jo" import (T_STR T_VOID fields has_var prune struct_targ structs tkind types)
+from p"types.jo" import (T_STR T_VOID fields has_var is_int prune struct_targ structs tkind types)
 from p"node_store.dewy" import (Node node_mod)
 from p"ast.jo" import (NF_CHECKED add_flag clone dewy_param_kinds kid kid2 mk nkids nkids2 nodes set_list)
 from p"ide.jo" import (IK_FIELD ide_on)
@@ -318,6 +318,14 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
                 fin.push(d)
             }
             else {
+                # (a library's placeholder for a Dewy record, `x: T` before from_json reads it: a
+                # refined integer field it must be given starts as zero, no value of its type,
+                # which the reader replaces or reports missing)
+                if fills_zero and decl_dewy and tkind(StructConstructionWord(fields.ptr[fi].type)) =? 'refined' and is_int(prune(representation_type(StructConstructionWord(fields.ptr[fi].type)))) {
+                    concurrency_require_zero(n StructConstructionWord(fields.ptr[fi].type))
+                    fin.push(0)
+                    continue
+                }
                 let d=struct_default(StructConstructionWord(fields.ptr[fi].type) nodes.ptr[n].pos)
                 if d =? 0 {concurrency_require_zero(n StructConstructionWord(fields.ptr[fi].type))}
                 if dependent and d not=? 0 {
