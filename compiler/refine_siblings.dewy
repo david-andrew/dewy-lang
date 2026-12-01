@@ -371,10 +371,32 @@ ref_sib_lists=(t0:RefineSibWord):>bool=>$unsafe {
 ref_sib_steady=(stored0:RefineSibWord record:RefineSibWord):>bool=>$unsafe {
     let stored=prune(stored0)
     if types.ptr[stored].kind not=? 'refined' or tkind(record) not=? 'struct_' {return false}
+    let bounded=false
     loop atom in ref_predicates[RefineSibWord(types.ptr[stored].st)] {
+        # (the field's own length contract is the run's to keep: ref_sib_bounds_assume)
+        if ref_length_atom(atom) {continue}
         if not ref_sib_atom(atom) or ref_pair_tied(record atom.b.value).length >? 0 {return false}
+        bounded=true
+    }
+    bounded
+}
+# `length =? head.length`: an atom relating lengths only (the field's own, a sibling's, a
+# constant), as a field contract beside a sibling bound has. O(1).
+ref_length_atom=(atom:RefAtom):>bool=>{
+    loop term in [atom.a atom.b] {
+        if term.kind =? 1 {continue}
+        if term.kind not=? 0 and term.kind not=? 5 or term.path.length not=? 1 or term.path[0] not=? -1 {return false}
     }
     true
+}
+# The sibling bounds of a field read inside a run, without its length contract, which the run
+# may break until it ends (ref_sib_steady). O(atoms).
+ref_sib_bounds_assume=(t0:RefineSibWord self:RefineSibWord args:array<int64> @s:FactState):>void=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'refined' {return}
+    loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
+        if ref_sib_atom(atom) or ref_sib_list_atom(atom) {ref_sib_assume(@s self atom args)}
+    }
 }
 # The record field a sibling-bounded place is: the place itself, or for a list of such a field,
 # `g.edges[i]`, the field holding it; else 0. O(alias depth).
@@ -411,9 +433,19 @@ ref_sib_field=(ft0:RefineSibWord name:RefineSibWord pos:RefineSibWord):>int64=>$
     if types.ptr[holder].kind not=? 'array' {return 0}
     let element=prune(RefineSibWord(types.ptr[holder].elem))
     if types.ptr[element].kind not=? 'refined' {return 0}
-    let made=ref_sib_bound(element name pos holder not=? ft)
+    let made=ref_sib_bound(element name pos false)
     if made[0] =? 0 {return 0}
-    let out=mk_refined(mk_array(made[0]) made[1])
+    let predicate=made[1]
+    if holder not=? ft {
+        # (`tail:array<int64<(<? names.length)> length =? head.length>`: the bound and the field's
+        # own contract, one predicate)
+        let atoms:array<RefAtom>=[]
+        loop atom in ref_predicates[made[1]] {atoms.push(atom)}
+        loop atom in ref_predicates[RefineSibWord(types.ptr[ft].st)] {atoms.push(atom)}
+        predicate=ref_intern(atoms)
+        ref_span_copy(RefineSibWord(types.ptr[ft].st) predicate)
+    }
+    let out=mk_refined(mk_array(made[0]) predicate)
     ref_self_elements[prune(out)]=made[2]
     out
 }

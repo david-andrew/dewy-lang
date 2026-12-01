@@ -3388,6 +3388,9 @@ its own lower bound. Construction and replacing either field check every element
 pushing or inserting into `next` checks the value against `nodes.length`, and `next.extend(xs)`
 checks every element of `xs` once; and every read knows
 the bound, so `g.nodes[g.next[i]]` and `loop e in g.next printl(g.nodes[e])` check no bounds.
+Such a field can also carry a length contract, as an edge list's
+`tail:array<int64<(<? names.length)> length =? head.length>`: it changes with `head` in runs,
+each pushed or inserted value checked against `names.length` as the run goes.
 The bound can also be on the elements of a field's lists, as an adjacency list's
 `Graph:type = [names:array<string> edges:array<array<int64<(<? names.length)>>>]`:
 construction and replacing a field check every element of every list; `g.edges[i].push(j)`,
