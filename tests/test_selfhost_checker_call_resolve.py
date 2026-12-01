@@ -325,6 +325,7 @@ JO['checker_call_convert.jo'] += "call_mutable_cost = (a: int, p: int, bs: mut i
 # (the library `sum` test reads the library's path; kept out of JO, which other twins extend)
 JO_RESOLVE = dict(JO)
 JO_RESOLVE['check.jo'] += 'lib_dir = "/lib"\n'
+JO_RESOLVE['check.jo'] += 'resolve_type = (t: int) -> int: t\n'
 JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\n'
 
 

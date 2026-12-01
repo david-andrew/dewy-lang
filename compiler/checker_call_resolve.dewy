@@ -47,6 +47,7 @@ from p"constant_checks.dewy" import (cc_call cc_choose)
 from p"types.jo" import (types tkind prune has_var type_eq targ T_BOOL T_STR T_NEVER T_VOID)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"effect_contracts.dewy" import (callable_base mk_callable_contract callable_contract)
+from p"checks_thin.dewy" import (resolve_type)
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
@@ -297,6 +298,21 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
     best
 }
 
+# Binds each unbound type parameter that is a whole parameter type of function type p to the
+# type lambda a annotates that parameter with. O(lambda parameters).
+lambda_param_binds=(a:CRWord p0:CRWord @binds:array<int64>):>void=>$unsafe {
+    let p=p0
+    if types.ptr[p].kind =? 'callable' {p=prune(callable_base(p))}
+    if types.ptr[p].kind not=? 'fn_' or CRWord(types.ptr[p].nargs) not=? nkids(a) {return}
+    loop j in [0..nkids(a)) {
+        let pn=kid(a j)
+        if nodes.ptr[pn].a =? 0 {continue}
+        let pt=prune(targ(p j))
+        if types.ptr[pt].kind not=? 'param' or binds.ptr[CRWord(types.ptr[pt].id)] not=? 0 {continue}
+        let at=prune(resolve_type(CRWord(nodes.ptr[pn].a)))
+        if not has_var(at) {binds.ptr[CRWord(types.ptr[pt].id)]=at}
+    }
+}
 rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord targs_here:array<int64> partial:bool):>void=>$unsafe {
     if n <? 0 {rfc_resolve_binds(0 name @cd expected closure targs_here partial); return}
     let decl=cd.decl
@@ -324,6 +340,13 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
     }
     if not cd.plain and not partial and expected not=? 0 and decl_infos.ptr[cd.di].sig.ret not=? 0 and decl_infos.ptr[cd.di].sig.ntp >? 0 {expected_binds(@cd expected targs_here)}
     if not cd.plain {
+        # (a lambda's annotated parameter gives its type parameter before a literal's default
+        # would: `xs.reduce(0 (sum:int64 x) => ...)` accumulates in int64)
+        loop i in [0..np) {
+            let a=cd.args.ptr[i]
+            if a =? 0 or nodes.ptr[a].kind not=? 'lambda' {continue}
+            lambda_param_binds(a prune(decl_infos.ptr[cd.di].sig.params.ptr[i]) @cd.binds)
+        }
         loop i in [0..np) {
             let a=cd.args.ptr[i]
             if a =? 0 or not is_lit(a) {continue}
