@@ -1,0 +1,241 @@
+# A PNG writer and chunk walker for 8-bit grey images. The writer draws a
+# pattern, filters each row with one of the five PNG filters in turn, packs
+# the rows into a zlib stream of stored (uncompressed) blocks with its
+# Adler-32, cuts the stream into IDAT chunks, adds a text chunk, and writes
+# every chunk with its CRC-32. The walker reads a file back: the signature,
+# each chunk's length, type and CRC (a damaged ancillary chunk is skipped, a
+# damaged critical one stops the read), the header, the zlib stream's blocks
+# and checksum, and the filtered rows, which it undoes. It reads the file it
+# wrote, compares the pixels, and reads a sample file given on the command line.
+#
+# Usage: png_chunks SAMPLE.png
+
+const SIGNATURE:array<uint8> = [137 80 78 71 13 10 26 10]
+const SHADES = " .:-=+*#%@"
+
+Image:type = [width:int64<w => 1 <=? w and w <=? 4096> height:int64<h => 1 <=? h and h <=? 4096> pixels:array<uint8>]
+BadPng:type = type of error & [message:string]
+
+crc32 = (bytes:array<uint8>):>uint32 => {
+    let c:uint32 = 0xFFFFFFFF
+    loop b in bytes {
+        c = c xor b
+        loop _ in [0..8) c = if (c and 1) =? 1 (c >> 1) xor 0xEDB88320 else c >> 1
+    }
+    c xor 0xFFFFFFFF
+}
+
+adler32 = (bytes:array<uint8>):>uint32 => {
+    let a:uint32 = 1
+    let b:uint32 = 0
+    loop x in bytes {
+        a = (a + x) % 65521
+        b = (b + a) % 65521
+    }
+    b * 65536 + a
+}
+
+# (big-endian, as PNG writes numbers; a length past 32 bits keeps its low ones)
+be32 = (n:int):>array<uint8> => [uint8(n // 16777216 % 256) uint8(n // 65536 % 256) uint8(n // 256 % 256) uint8(n % 256)]
+
+read_be32 = (bytes:array<uint8> at:int64):>uint32 | none => {
+    if at <? 0 or at + 4 >? bytes.length return none
+    uint32(bytes[at]) * 16777216 + uint32(bytes[at + 1]) * 65536 + uint32(bytes[at + 2]) * 256 + uint32(bytes[at + 3])
+}
+
+paeth = (a:uint8 b:uint8 c:uint8):>uint8 => {
+    let p = int64(a) + int64(b) - int64(c)
+    let pa = abs(p - a)
+    let pb = abs(p - b)
+    let pc = abs(p - c)
+    if pa <=? pb and pa <=? pc return a
+    if pb <=? pc return b
+    c
+}
+
+# The value a filter predicts for pixel x of row y: left, above, upper left.
+predict = (kind:int64 a:uint8 b:uint8 c:uint8):>uint8 => {
+    if kind =? 1 return a
+    if kind =? 2 return b
+    if kind =? 3 return uint8((int64(a) + int64(b)) // 2)
+    if kind =? 4 return paeth(a b c)
+    0
+}
+
+# The pixel at (x, y), or 0 outside the image (as the filters see it).
+at = (img:Image x:int64 y:int64):>uint8 => {
+    if x <? 0 or y <? 0 or x >=? img.width return 0
+    img.pixels.get(y * img.width + x) ?? 0
+}
+
+# Rows with a filter byte each, row y filtered with filter y % 5.
+filtered = (img:Image):>array<uint8> => {
+    let out:array<uint8> = []
+    loop y in [0..img.height) {
+        let kind = y % 5
+        out.push(uint8(kind))
+        loop x in [0..img.width) {
+            let guess = predict(kind at(img x - 1 y) at(img x y - 1) at(img x - 1 y - 1))
+            out.push(uint8((int64(at(img x y)) - guess) % 256))
+        }
+    }
+    out
+}
+
+# A zlib stream of stored blocks of at most `block` bytes.
+zlib_stored = (data:array<uint8> block:int64<b => 1 <=? b and b <=? 65535>):>array<uint8> => {
+    let out:array<uint8> = [0x78 0x01]
+    let start = 0
+    loop true {
+        let stop = min(start + block data.length)
+        let n = stop - start
+        out.push(if stop =? data.length 1 else 0)
+        out.extend([uint8(n % 256) uint8(n // 256 % 256) uint8((65535 - n) % 256) uint8((65535 - n) // 256 % 256)])
+        out.extend(data[$clamp start..stop))
+        start = stop
+        if start >=? data.length break
+    }
+    out.extend(be32(adler32(data)))
+    out
+}
+
+chunk = (kind:string data:array<uint8>):>array<uint8> => {
+    let body = [(kind as array<uint8>)... data...]
+    [be32(data.length)... body... be32(crc32(body))...]
+}
+
+encode = (img:Image text:string):>array<uint8> => {
+    let header = [be32(img.width)... be32(img.height)... 8 0 0 0 0]
+    let stream = zlib_stored(filtered(img) 100)
+    let note = [b"Comment"... uint8(0) (text as array<uint8>)...]
+    let out = [SIGNATURE... chunk("IHDR" header)... chunk("tEXt" note)...]
+    let start = 0
+    loop start <? stream.length {
+        out.extend(chunk("IDAT" stream[$clamp start..start + 64)))
+        start += 64
+    }
+    out.extend(chunk("IEND" []))
+    out
+}
+
+# The stored blocks of a zlib stream, checked against its Adler-32.
+inflate_stored = (z:array<uint8>):>array<uint8> | BadPng => {
+    if z.length <? 6 or (int64(z[0]) * 256 + z[1]) % 31 not=? 0 or z[0] % 16 not=? 8 return BadPng["not a zlib stream"]
+    let out:array<uint8> = []
+    let blocks = 0
+    let at = 2
+    loop true {
+        if at + 5 >? z.length return BadPng["the zlib stream ends inside a block header"]
+        let head = z[at]
+        if head // 2 % 4 not=? 0 return BadPng["block {blocks + 1} is compressed; only stored blocks are read"]
+        let n = int64(z[at + 1]) + int64(z[at + 2]) * 256
+        let check = int64(z[at + 3]) + int64(z[at + 4]) * 256
+        if n + check not=? 65535 return BadPng["block {blocks + 1}'s length and its complement disagree"]
+        if at + 5 + n >? z.length return BadPng["block {blocks + 1} runs past the stream"]
+        out.extend(z[at + 5..at + 5 + n))
+        at += 5 + n
+        blocks += 1
+        if head % 2 =? 1 break
+    }
+    let sum = read_be32(z at) ?? return BadPng["the zlib stream has no checksum"]
+    if sum not=? adler32(out) return BadPng["Adler-32 {sum} but the data gives {adler32(out)}"]
+    printl"  zlib: {blocks} stored blocks, {out.length} bytes, adler32 {sum}"
+    out
+}
+
+# Undo the row filters of `raw` into an image.
+unfilter = (raw:array<uint8> width:int64<w => 1 <=? w and w <=? 4096> height:int64<h => 1 <=? h and h <=? 4096>):>Image | BadPng => {
+    if raw.length not=? height * (width + 1) return BadPng["{raw.length} bytes of rows, not {height * (width + 1)}"]
+    let img = Image[width height fill(uint8(0) width * height)]
+    let kinds:array<int64> = []
+    loop y in [0..height) {
+        let kind = int64(raw[y * (width + 1)])
+        if kind >? 4 return BadPng["row {y} has filter {kind}"]
+        kinds.push(kind)
+        loop x in [0..width) {
+            let guess = predict(kind at(img x - 1 y) at(img x y - 1) at(img x - 1 y - 1))
+            img.pixels[y * width + x] = uint8((int64(raw.get(y * (width + 1) + 1 + x) ?? 0) + guess) % 256)
+        }
+    }
+    printl"  filters {[loop k in kinds string(k)].join(" ")}"
+    img
+}
+
+decode = (bytes:array<uint8>):>Image | BadPng => {
+    if bytes.length <? 8 or bytes[..8) not=? SIGNATURE return BadPng["no PNG signature"]
+    let at = 8
+    let idat:array<uint8> = []
+    let header:array<uint8> = []
+    loop true {
+        let n = read_be32(bytes at) ?? return BadPng["the file ends inside a chunk at {at}"]
+        if at + 12 + n >? bytes.length return BadPng["chunk at {at} runs past the end"]
+        let kind = bytes[at + 4..at + 8) as string ?? "????"
+        let body = bytes[at + 4..at + 8 + n)
+        let crc = read_be32(bytes at + 8 + n) ?? 0
+        let ok = crc =? crc32(body)
+        let critical = (body[0] and 32) =? 0
+        printl"  {kind} {fmt'>4'(n)} bytes crc {if ok "ok" else "BAD"}{if critical "" else " (ancillary)"}"
+        at += 12 + n
+        if not ok {
+            if critical return BadPng["critical chunk {kind} is damaged"]
+            continue
+        }
+        if kind =? "IHDR" header = body[4..]
+        else if kind =? "IDAT" idat.extend(body[4..])
+        else if kind =? "tEXt" {
+            let words = body[4..]
+            let zero = words.index_of(0) ?? -1
+            if zero >=? 0 printl"    {words[..zero) as string ?? "?"}: {words[zero + 1..] as string ?? "?"}"
+        }
+        else if kind =? "IEND" break
+    }
+    if header.length not=? 13 return BadPng["no IHDR"]
+    let w = int64(read_be32(header 0) ?? 0)
+    let h = int64(read_be32(header 4) ?? 0)
+    if w <? 1 or w >? 4096 or h <? 1 or h >? 4096 return BadPng["a {w}x{h} image is not read here"]
+    if header[8] not=? 8 or header[9] not=? 0 return BadPng["only 8-bit grey images are read here"]
+    printl"  {w}x{h}, 8-bit grey, {idat.length} bytes of IDAT"
+    let raw = inflate_stored(idat)
+    match raw {
+        bad:BadPng => bad
+        rows:array<uint8> => unfilter(rows w h)
+    }
+}
+
+show = (img:Image):>void => {
+    loop y in [0..img.height) {
+        printl"  |{[loop x in [0..img.width) SHADES[int64(at(img x y)) * 10 // 256]].join("")}|"
+    }
+    let total = 0
+    loop p in img.pixels total += p
+    printl"  pixel sum {total}, crc32 {crc32(img.pixels)}"
+}
+
+main = (argv:array<string>) => {
+    let w = 24
+    let h = 10
+    let pattern = Image[w h [loop y in [0..h) loop x in [0..w) uint8((x * x + 3 * x * y + 7 * y) % 256)]]
+    let bytes = encode(pattern "a pattern from Dewy")
+    let written = p"pattern.png".write_bytes(bytes) or_throw
+    printl"pattern.png: {written} bytes, crc32 of the file {crc32(bytes)}"
+    let back = p"pattern.png".read_bytes or_throw
+    match decode(back) {
+        img:Image => {
+            show(img)
+            printl"  round trip {if img.pixels =? pattern.pixels "exact" else "DIFFERS"}"
+        }
+        bad:BadPng => printl"  error: {bad.message}"
+    }
+    loop name in argv[$clamp 1..] {
+        printl""
+        printl"{p(name).name}:"
+        let data = p(name).read_bytes ?? {
+            printl"  cannot read it"
+            continue
+        }
+        match decode(data) {
+            img:Image => show(img)
+            bad:BadPng => printl"  error: {bad.message}"
+        }
+    }
+}
