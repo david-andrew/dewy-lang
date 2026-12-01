@@ -44,8 +44,8 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    proof. Default builds already inline known callbacks (checked 11-20). Next:
    dictionary helpers.
 5. **Decided surface still to build** ([decisions.md](docs/design/decisions.md)):
-   the rest of the time system; nested self-length lists (D17's common uses and
-   R-values work, 11-28); examples needing `$runtime_checks`: none of 32 (11-29: handle validity, `h in? c`
+   the rest of the time system (decided parts built 11-30; the rest waits on D29, D31,
+   D35, D37, D47, D52); D17 done (one nesting level, 12-01); examples needing `$runtime_checks`: none of 32 (11-29: handle validity, `h in? c`
    contracts, stage 1; 2D and 3D physics ported to Dewy on Pools).
 6. **Generators (D45) are decided and being built** (Neon, `~/dev/tmp/generators-v1/brief.md`;
    undecided edges are compile errors). **In David's other design rounds, build nothing:** D4 parallel (`select`, cancel
