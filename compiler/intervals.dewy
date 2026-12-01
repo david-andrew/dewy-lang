@@ -12,11 +12,12 @@ interval_gaps=(lo:int64 hi:int64 gaps0:array<int64>):>array<int64>=>{
     let start=lo
     loop g in gaps {
         if g <? start or g >? hi {continue}
-        if g >? start {out.extend([start g - 1])}
+        if g >? start {out.push(start); out.push(g - 1)}
         if g =? hi {return out}
         start=g + 1
     }
-    out.extend([start hi])
+    out.push(start)
+    out.push(hi)
     out
 }
 
@@ -28,7 +29,7 @@ interval_meet=(a:array<int64> b:array<int64>):>array<int64>=>{
     loop i <? a.length and j <? b.length {
         let lo=max(a[i] b[j])
         let hi=min(a[i + 1] b[j + 1])
-        if lo <=? hi {out.extend([lo hi])}
+        if lo <=? hi {out.push(lo); out.push(hi)}
         if a[i + 1] <? b[j + 1] {i+=2} else {j+=2}
     }
     out
@@ -38,11 +39,22 @@ interval_meet=(a:array<int64> b:array<int64>):>array<int64>=>{
 # overlapping coverage. Endpoint guards precede every +/-1 operation.
 interval_missing=(want:array<int64> have0:array<int64>):>array<int64>=>{
     let have:array<int64>=[]
-    loop k in [0..have0.length // 2) {
-        let at:int64=0
-        loop at <? have.length and have[at] <=? have0[2 * k] {at+=2}
-        have.insert(have0[2 * k + 1] at)
-        have.insert(have0[2 * k] at)
+    if have0.length >? 0 {
+        have.reserve(have0.length)
+        loop k in [0..have0.length // 2) {
+            let a=have0[2 * k]
+            let b=have0[2 * k + 1]
+            let at:int64=have.length
+            have.push(a)
+            have.push(b)
+            loop at >=? 2 and have[at - 2] >? a {
+                have[at]=have[at - 2]
+                have[at + 1]=have[at - 1]
+                at -= 2
+            }
+            have[at]=a
+            have[at + 1]=b
+        }
     }
     let out:array<int64>=[]
     loop k in [0..want.length // 2) {
@@ -52,11 +64,11 @@ interval_missing=(want:array<int64> have0:array<int64>):>array<int64>=>{
         loop h in [0..have.length // 2) {
             if done or have[2 * h + 1] <? cur {continue}
             if have[2 * h] >? hi {break}
-            if have[2 * h] >? cur {out.extend([cur have[2 * h] - 1])}
+            if have[2 * h] >? cur {out.push(cur); out.push(have[2 * h] - 1)}
             if have[2 * h + 1] >=? hi {done=true}
             else {cur=have[2 * h + 1] + 1}
         }
-        if not done {out.extend([cur hi])}
+        if not done {out.push(cur); out.push(hi)}
     }
     out
 }
@@ -65,7 +77,18 @@ interval_missing=(want:array<int64> have0:array<int64>):>array<int64>=>{
 # preserving its order and repetitions for match-arm diagnostics.
 interval_meet_all=(xs:array<int64> domain:array<int64>):>array<int64>=>{
     let out:array<int64>=[]
-    loop k in [0..xs.length // 2) {out.extend(interval_meet([xs[2 * k] xs[2 * k + 1]] domain))}
+    loop k in [0..xs.length // 2) {
+        let xlo=xs[2 * k]
+        let xhi=xs[2 * k + 1]
+        let j:int64=0
+        loop j <? domain.length {
+            let lo=max(xlo domain[j])
+            let hi=min(xhi domain[j + 1])
+            if lo <=? hi {out.push(lo); out.push(hi)}
+            if xhi <? domain[j + 1] {break}
+            j += 2
+        }
+    }
     out
 }
 

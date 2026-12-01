@@ -8,6 +8,7 @@ from p"checker_scope_symbols.dewy" import (new_local new_sym position_guard_note
 from p"expression_types.dewy" import (ntype)
 from p"type_ops.dewy" import (mk_opt mk_union union_index)
 from p"checks_thin.dewy" import (narrow_invalidate)
+from p"@lib/core/rt.jo" import (__str_from_bytes)
 from p"@lib/core/str.jo" import (starts_with)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"checker_expr.dewy" import (lookup)
@@ -242,15 +243,65 @@ path_forget=(key:string same_type:PathNarrowWord=0):>void=>{
     }
 }
 
+pn_tag_id=(tag:uint8 id0:PathNarrowWord):>string=>$unsafe {
+    if id0 <? 0 {return if tag =? uint8(76) {"#L{id0}"} else {"#G{id0}"}}
+    let v=id0
+    let dl:PathNarrowWord=1
+    loop v >=? 10 {v=v // 10; dl += 1}
+    let tot=2 + dl
+    let buf:array<uint8>=[]
+    buf.reserve(int64(tot + 1))
+    __set_len(buf int64(tot))
+    let p=buf.ptr
+    p[0]=uint8(35)
+    p[1]=tag
+    let u=id0
+    let k=tot - 1
+    p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+    u=u // 10
+    loop u >? 0 {
+        k -= 1
+        p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+        u=u // 10
+    }
+    __str_from_bytes(buf)
+}
+
+pn_dot_id=(b:string id0:PathNarrowWord):>string=>$unsafe {
+    if id0 <? 0 {return "{b}.{id0}"}
+    let bb=b as array<uint8>
+    let bl:PathNarrowWord=PathNarrowWord(bb.length)
+    let v=id0
+    let dl:PathNarrowWord=1
+    loop v >=? 10 {v=v // 10; dl += 1}
+    let tot=bl + 1 + dl
+    let buf:array<uint8>=[]
+    buf.reserve(int64(tot + 1))
+    __set_len(buf int64(tot))
+    let p=buf.ptr
+    if bl >? 0 {mem_copy(p bb.ptr int64(bl))}
+    p[bl]=uint8(46)
+    let u=id0
+    let k=tot - 1
+    p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+    u=u // 10
+    loop u >? 0 {
+        k -= 1
+        p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+        u=u // 10
+    }
+    __str_from_bytes(buf)
+}
+
 path_key=(n:int64):>string=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'ident' {
         if nodes.ptr[n].aux =? 1 {
             let a=path_decl_alias(PathNarrowWord(nodes.ptr[n].sym))
             if a not=? 0 {return path_key(a)}
-            return "#L{nodes[n].sym}"
+            return pn_tag_id(uint8(76) PathNarrowWord(nodes.ptr[n].sym))
         }
-        if nodes.ptr[n].aux =? 2 {return "#G{nodes[n].sym}"}
+        if nodes.ptr[n].aux =? 2 {return pn_tag_id(uint8(71) PathNarrowWord(nodes.ptr[n].sym))}
         return ""
     }
     if k =? 'field' and nodes.ptr[n].aux >=? 0 and nodes.ptr[n].a not=? 0 {
@@ -258,7 +309,7 @@ path_key=(n:int64):>string=>$unsafe {
         if tkind(ntype(a)) not=? 'struct_' {return ""}
         let b=path_key(a)
         if (b as array<uint8>).length =? 0 {return ""}
-        return "{b}.{nodes[n].aux}"
+        return pn_dot_id(b PathNarrowWord(nodes.ptr[n].aux))
     }
     ""
 }

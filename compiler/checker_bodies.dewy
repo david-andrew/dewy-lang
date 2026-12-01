@@ -86,19 +86,35 @@ cb_check_fn_body=(f:CBWord):>void=>$unsafe {
         }
         return
     }
+    let fns_p=cb_input[0].functions[0].ptr
+    let g1=CBWord(fns_p[f].made_in)
+    if g1 <=? 0 or fns_p[g1].targs.length =? 0 or fns_p[g1].decl =? 0 {
+        cb_input[0].trail[0].push(fns_p[f].use_pos)
+        cb_input[0].trail_names[0].push(cb_input[0].names[0][CBWord(cb_input[0].nodes[0].ptr[CBWord(fns_p[f].decl)].name)])
+        cb_input[0].trail_fns[0].push(f)
+        cb_check_measured(f)
+        cb_input[0].trail[0].pop();
+        cb_input[0].trail_names[0].pop();
+        cb_input[0].trail_fns[0].pop();
+        return
+    }
     let chain:array<int64>=[]
+    chain.reserve(8)
     let g=f
     loop g >? 0 and chain.length <? 32 and cb_input[0].functions[0].ptr[g].targs.length >? 0 and cb_input[0].functions[0].ptr[g].decl not=? 0 {
-        chain.insert(g 0)
+        chain.push(g)
         g=CBWord(cb_input[0].functions[0].ptr[g].made_in)
     }
-    loop g2 in chain {
+    let ci:CBWord=CBWord(chain.length) - 1
+    loop ci >=? 0 {
+        let g2=CBWord(chain.ptr[ci])
         cb_input[0].trail[0].push(cb_input[0].functions[0].ptr[g2].use_pos)
         cb_input[0].trail_names[0].push(cb_input[0].names[0][CBWord(cb_input[0].nodes[0].ptr[CBWord(cb_input[0].functions[0].ptr[g2].decl)].name)])
         cb_input[0].trail_fns[0].push(g2)
+        ci -= 1
     }
     cb_check_measured(f)
-    loop item in chain {
+    loop _ in [0..chain.length) {
         cb_input[0].trail[0].pop();
         cb_input[0].trail_names[0].pop();
         cb_input[0].trail_fns[0].pop();

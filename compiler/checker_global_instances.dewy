@@ -1,4 +1,5 @@
 $runtime_checks
+from p"@lib/core/rt.jo" import (__str_from_bytes)
 from p"check.jo" import (global_ids globals inst_counter)
 from p"checker_state.dewy" import (Global)
 from p"util.jo" import (name_of)
@@ -6,10 +7,38 @@ from p"util.jo" import (name_of)
 GlobalInstWord:type=int64<overflow='wrap'>
 GlobalInstI32:type=int32<overflow='wrap'>
 
+gi_global_sym=(nm:string c0:GlobalInstWord):>string=>$unsafe {
+    if c0 <? 0 {return "g_{nm}_{c0}"}
+    let nb=nm as array<uint8>
+    let nl:GlobalInstWord=GlobalInstWord(nb.length)
+    let v=c0
+    let dl:GlobalInstWord=1
+    loop v >=? 10 {v=v // 10; dl += 1}
+    let tot=3 + nl + dl
+    let buf:array<uint8>=[]
+    buf.reserve(int64(tot + 1))
+    __set_len(buf int64(tot))
+    let p=buf.ptr
+    p[0]=uint8(103)
+    p[1]=uint8(95)
+    if nl >? 0 {mem_copy(p + 2 nb.ptr int64(nl))}
+    p[2 + nl]=uint8(95)
+    let u=c0
+    let k=tot - 1
+    p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+    u=u // 10
+    loop u >? 0 {
+        k -= 1
+        p[k]=uint8<overflow='wrap'>(48 + (u % 10))
+        u=u // 10
+    }
+    __str_from_bytes(buf)
+}
+
 new_global=(name:GlobalInstWord decl:GlobalInstWord m:GlobalInstWord):>GlobalInstWord=>{
     let counter = @inst_counter
     counter += 1
-    globals.push(Global(name=GlobalInstI32(name) decl=GlobalInstI32(decl) mod=GlobalInstI32(m) sym="g_{name_of(name)}_{counter}"))
+    globals.push(Global(name=GlobalInstI32(name) decl=GlobalInstI32(decl) mod=GlobalInstI32(m) sym=gi_global_sym(name_of(name) counter)))
     let g=GlobalInstWord(globals.length) - 1
     global_ids.push(g)
     g

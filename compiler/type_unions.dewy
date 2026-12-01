@@ -181,13 +181,35 @@ uu_union_inst=(ms:array<int64>):>UWord=>$unsafe {
 # Name rendering can reenter and grow storage; only a missing canonical union
 # enters this worker. The read-only candidate probe retains no record snapshots.
 uu_create=(ms:array<int64> stable:bool):>UWord=>$unsafe {
+    let nm=int64(ms.length)
     let name=""
     let hv=false
-    loop i in [0..int64(ms.length)) {
-        let m=ms[i]
-        if i >? 0 {name="{name} | "}
-        name="{name}{uu_inputs[0].host[0].type_str_postfix(m)}"
-        if tu_has_var(tu_prune(m)) {hv=true}
+    if nm =? 2 {
+        let m0=ms[0]
+        let m1=ms[1]
+        let s0=uu_inputs[0].host[0].type_str_postfix(m0)
+        if tu_has_var(tu_prune(m0)) {hv=true}
+        let s1=uu_inputs[0].host[0].type_str_postfix(m1)
+        if tu_has_var(tu_prune(m1)) {hv=true}
+        name="{s0} | {s1}"
+    } else if nm =? 3 {
+        let m0=ms[0]; let m1=ms[1]; let m2=ms[2]
+        let s0=uu_inputs[0].host[0].type_str_postfix(m0)
+        if tu_has_var(tu_prune(m0)) {hv=true}
+        let s1=uu_inputs[0].host[0].type_str_postfix(m1)
+        if tu_has_var(tu_prune(m1)) {hv=true}
+        let s2=uu_inputs[0].host[0].type_str_postfix(m2)
+        if tu_has_var(tu_prune(m2)) {hv=true}
+        name="{s0} | {s1} | {s2}"
+    } else if nm >? 0 {
+        let parts:array<string>=[]
+        parts.reserve(nm)
+        loop i in [0..nm) {
+            let m=ms[i]
+            parts.push(uu_inputs[0].host[0].type_str_postfix(m))
+            if tu_has_var(tu_prune(m)) {hv=true}
+        }
+        name=parts.join(" | ")
     }
     let si=StructInfo[decl = 0  ntargs = int32(ms.length)  name = name  union_ = true  resolved = true]
     si.targs = int32(uu_inputs[0].args[0].length)

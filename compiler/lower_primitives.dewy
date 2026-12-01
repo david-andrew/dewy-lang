@@ -3,7 +3,7 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checks_thin.dewy" import (fn_inst_sym)
 from p"expression_types.dewy" import (ntype)
 
-from p"@lib/core/rt.jo" import (__str_slice)
+from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"checker_state.dewy" import (SK)
 from p"check.jo" import (FK_PARTIAL LF_ALIAS LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM LF_VALUECAP decl_infos fns globals locals modules nchk_wanted prelude syms target_arm64 target_wasm)
 from p"lower.jo" import (HK LFunc LK_HELPER LK_INST data_size global_off helper_count helper_lf helper_slots inst_lf inst_lf_fast lfuncs loc_last_file loc_last_line loc_last_off opt_release panic_bounds_lf ro_starts rodata set_text_tables str_off)
@@ -76,6 +76,67 @@ lf_full_name=(lf:LPWord):>string=>$unsafe {
     if (nm as array<uint8>).length =? 0 and l[0].kind =? LK_INST {return fn_inst_sym(LPWord(l[0].inst))}
     nm
 }
+lp_hk_name=(hk:HK):>string=>match int64(hk) {
+    <0> => "drop"
+    <1> => "copy"
+    <2> => "move"
+    <3> => "arrrel"
+    <4> => "arruniq"
+    <5> => "arrcopy"
+    <6> => "eq"
+    <7> => "hash"
+    <8> => "thunk"
+    <9> => "envdrop"
+    <10> => "partial"
+    <11> => "envcopy"
+    <12> => "stackenvdrop"
+    <13> => "boxrel"
+    <14> => "boxdrop"
+    <15> => "boxuniq"
+    <16> => "math_main"
+    <17> => "owner_boxcopy"
+    <18> => "parallel_serial"
+    <19> => "parallel_job"
+    <20> => "partition"
+    <21> => "promote"
+    <22> => "reset_words"
+    <23> => "capture_drop"
+    <24> => "gen_step"
+    _ => "gen_drop"
+}
+lp_u64_digits=(v0:LPWord):>LPWord=>$unsafe {
+    let v=v0
+    let d:LPWord=1
+    loop v >=? 10 {v=v // 10; d += 1}
+    d
+}
+lp_write_u64=(p:ptr<uint8> end_:LPWord v0:LPWord):>void=>$unsafe {
+    let v=v0
+    let k=end_ - 1
+    p[k]=uint8<overflow='wrap'>(48 + (v % 10))
+    v=v // 10
+    loop v >? 0 {
+        k -= 1
+        p[k]=uint8<overflow='wrap'>(48 + (v % 10))
+        v=v // 10
+    }
+}
+lp_helper_name=(hk:HK id:LPWord):>string=>$unsafe {
+    let tag=lp_hk_name(hk)
+    let tb=tag as array<uint8>
+    let tl=LPWord(tb.length)
+    let dl=lp_u64_digits(id)
+    let tot=5 + tl + dl
+    let buf:array<uint8>=[]
+    buf.reserve(int64(tot + 1))
+    __set_len(buf int64(tot))
+    let p=buf.ptr
+    p[0]=uint8(95); p[1]=uint8(95); p[2]=uint8(104); p[3]=uint8(95)
+    mem_copy(p + 4 tb.ptr int64(tl))
+    p[4 + tl]=uint8(95)
+    lp_write_u64(p tot id)
+    __str_from_bytes(buf)
+}
 lf_helper=(hk:HK t0:LPWord p:LPWord):>int64=>$unsafe {
     # (a secret's helpers are its value's: secrets.jo)
     let t=if secrets_seen and hk not=? HK.eq {secret_repr(t0)} else {t0}
@@ -86,7 +147,7 @@ lf_helper=(hk:HK t0:LPWord p:LPWord):>int64=>$unsafe {
         if fused_on and x >=? fz_lf0 {fz_note(1 x LPWord(int64(hk)) t p);}
         return x
     }
-    lfuncs.push(LFunc[LK_HELPER p hk t "__h_{hk}_{lfuncs.length}"]);
+    lfuncs.push(LFunc[LK_HELPER p hk t lp_helper_name(hk LPWord(lfuncs.length))]);
     let x=lfuncs.length - 1
     helper_slots.ptr[slot] = int32<overflow='wrap'>(x + 1);
     helper_count += 1;
@@ -484,6 +545,42 @@ null_check=(arr:LPWord idx:LPWord pos:LPWord):>void=>$unsafe {
     e_call_nr3(rt("__panic_bounds") idx e_iconst(0) e_daddr(loc_data(pos)) -1);
     endc();
 }
+let loc_base_path:array<string>=[]
+let loc_base_name:array<string>=[]
+loc_file_base=(f:LPWord):>string=>$unsafe {
+    let path=files.ptr[f].path
+    if f <? LPWord(loc_base_path.length) and (loc_base_path.ptr[f] as array<uint8>).ptr =? (path as array<uint8>).ptr {
+        return loc_base_name.ptr[f]
+    }
+    let bytes=path as array<uint8>
+    let s:LPWord=LPWord(bytes.length) - 1
+    loop s >=? 0 and bytes.ptr[s] not=? b'/' {s -= 1;}
+    let base=if s >=? 0 {__str_slice(path s + 1 bytes.length)} else {path}
+    if f >=? LPWord(loc_base_path.length) {
+        let need=f + 16
+        loc_base_path.resize(int64(need))
+        loc_base_name.resize(int64(need))
+    }
+    loc_base_path[int64(f)]=path
+    loc_base_name[int64(f)]=base
+    base
+}
+loc_str_fl=(f:LPWord l:LPWord):>string=>$unsafe {
+    let base=loc_file_base(f)
+    let bb=base as array<uint8>
+    let bl=LPWord(bb.length)
+    let dl=lp_u64_digits(if l <? 0 {0} else {l})
+    if l <? 0 {return "{base}:{l}"}
+    let tot=bl + 1 + dl
+    let buf:array<uint8>=[]
+    buf.reserve(int64(tot + 1))
+    __set_len(buf int64(tot))
+    let p=buf.ptr
+    if bl >? 0 {mem_copy(p bb.ptr int64(bl))}
+    p[bl]=uint8(58)
+    lp_write_u64(p tot l)
+    __str_from_bytes(buf)
+}
 loc_data=(pos:LPWord):>int64=>$unsafe {
     if pos_in_lib(pos) {return str_data("")}
     let f=pos_file(pos)
@@ -491,19 +588,14 @@ loc_data=(pos:LPWord):>int64=>$unsafe {
     if f =? loc_last_file and l =? loc_last_line and not fused_on {return loc_last_off}
     loc_last_file=f
     loc_last_line=l
-    loc_last_off=str_data(loc_str(pos))
+    loc_last_off=str_data(loc_str_fl(LPWord(f) LPWord(l)))
     return loc_last_off
 }
 loc_str=(pos:LPWord):>string=>$unsafe {
     if pos_in_lib(pos) {return ""}
     let f=pos_file(pos)
-    let path=files.ptr[f].path
-    let bytes=path as array<uint8>
-    let s:LPWord=LPWord(bytes.length) - 1
-    loop s >=? 0 and bytes.ptr[s] not=? b'/' {s -= 1;}
-    if s >=? 0 {path=__str_slice(path s + 1 bytes.length)}
     let [l c]=line_col(pos)
-    return "{path}:{l}"
+    loc_str_fl(LPWord(f) LPWord(l))
 }
 e_daddr=(off:LPWord):>int64=>$unsafe {
     let d=vreg(VI)

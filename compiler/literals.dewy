@@ -369,6 +369,24 @@ literal_packed=(@p:LiteralProblem text:string):>array<uint8>=>{
     []
 }
 
+lit_append_bytes=(@out:array<uint8> b:array<uint8> run:int64 i:int64):>void=>$unsafe {
+    let n=i - run
+    if n <=? 0 {return}
+    let c=cap(out)
+    if c >? 0 and ((out.ptr as ptr<int64>) - 3)[0] not=? 1 {
+        out.extend(b[run..i))
+        return
+    }
+    let cur=out.length
+    let need=cur + n
+    if c <? need {
+        let grow=c * 2
+        out.reserve(if grow >? need {grow} else {need})
+    }
+    __set_len(out need)
+    mem_copy(out.ptr + cur b.ptr + run n)
+}
+
 # A string's text s[i..stop) onto out, its escapes read, up to its next interpolation: where
 # it stopped, at that interpolation's `{` or at stop (stop after a mistake, in p)
 literal_string_text=(@p:LiteralProblem @out:array<uint8> s:string i0:int64 stop:int64):>int64=>{
@@ -379,12 +397,12 @@ literal_string_text=(@p:LiteralProblem @out:array<uint8> s:string i0:int64 stop:
         let c=b[i]
         if c =? b'\{' {break}
         if c =? b'\\' {
-            out.extend(b[run..i))
+            lit_append_bytes(@out b run i)
             i=literal_escape(@p @out s i stop)
             run=i
         } else {i+=1}
     }
-    if run <? i {out.extend(b[run..i))}
+    if run <? i {lit_append_bytes(@out b run i)}
     i
 }
 

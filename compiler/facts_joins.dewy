@@ -241,9 +241,21 @@ fact_join_into=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
 }
 fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
     if a.ids.length <? 0 {fj_noinline_hook()}
-    let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
+    let aclen:JoinWord=a.conditional.length
+    let bclen:JoinWord=b.conditional.length
+    let same_cond=aclen =? bclen and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
+    # cond_trunc >= 0 means the intersection is a.conditional[0..cond_trunc) (prefix case).
+    let cond_trunc:JoinWord=if same_cond {aclen} else if aclen =? 0 or bclen =? 0 {0} else {-1}
+    if cond_trunc <? 0 {
+        let minc:JoinWord=if aclen <? bclen {aclen} else {bclen}
+        let acp=a.conditional.ptr
+        let bcp=b.conditional.ptr
+        let ci:JoinWord=0
+        loop ci <? minc and acp[ci] =? bcp[ci] {ci += 1}
+        if ci =? minc {cond_trunc=minc}
+    }
     let flags:JoinWord=if same_cond {2} else {0}
-    if same_cond {
+    if cond_trunc >=? 0 {
         let alen:JoinWord=a.ids.length
         let blen:JoinWord=b.ids.length
         let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
@@ -310,6 +322,35 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                             alen=k
                             a_prefix_ids=true
                         }
+                    } else if a.index.ptr[0].projection_next.length =? 0 and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
+                        let ap0=a.projections.ptr
+                        let bp0=b.projections.ptr
+                        let minp:JoinWord=if aplen0 <? bplen0 {aplen0} else {bplen0}
+                        let kp:JoinWord=0
+                        let hi_id=aids[k - 1]
+                        loop kp <? minp and ap0[kp] =? bp0[kp] and ap0[kp].base <=? hi_id and ap0[kp].value <=? hi_id {kp += 1}
+                        let okp=true
+                        loop j in [kp..aplen0) {
+                            if ap0[j].element or (ap0[j].base <=? hi_id and ap0[j].value <=? hi_id) {okp=false; break}
+                        }
+                        if okp {
+                            loop j in [kp..bplen0) {
+                                if bp0[j].element {okp=false; break}
+                            }
+                        }
+                        if okp {
+                            if kp <? aplen0 {
+                                a.projections.truncate(kp)
+                                let pmask:JoinWord=0
+                                let app=a.projections.ptr
+                                loop pi in [JoinWord(0)..kp) {pmask |= JoinWord(1) << (JoinWord(app[pi].base) & 63)}
+                                a.proj_base_mask=pmask
+                            }
+                            a.ids.truncate(k)
+                            a.bounds.truncate(k)
+                            alen=k
+                            a_prefix_ids=true
+                        }
                     }
                 }
             }
@@ -331,6 +372,7 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                     }
                 }
                 if a_prefix_proj {
+                    if not same_cond and a.conditional.length >? cond_trunc {a.conditional.truncate(cond_trunc)}
                     let adlen:JoinWord=a.differences.length
                     let bdlen:JoinWord=b.differences.length
                     if not (adlen =? bdlen and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences)) {
@@ -610,13 +652,14 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     let ids_match_b=same_ids
     let a_sorted_hi:JoinWord=-1
     let b_sorted_hi:JoinWord=-1
-    let can_detach_a_bounds=take and same_bind and a.differences.length =? 0 and b.differences.length =? 0 and (a.projections.length =? 0 or b.projections.length =? 0 or (a.projections.length =? b.projections.length and a.projections.ptr =? b.projections.ptr))
+    let hull_mode:JoinWord=0
+    let hull_k:JoinWord=0
+    let can_detach_a_ids=take and same_bind and a.differences.length =? 0 and b.differences.length =? 0 and (a.projections.length =? 0 or b.projections.length =? 0 or (a.projections.length =? b.projections.length and a.projections.ptr =? b.projections.ptr))
     if same_ids {
         s.ids=a.ids
         if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
-        s.bounds=a.bounds
-        if can_detach_a_bounds {a.bounds=[]}
-        fact_hull_all(@s @b s.bounds.length at)
+        hull_mode=1
+        hull_k=a.bounds.length
     }
     else {
         # Both paths usually extend one entry frame with their own values: the
@@ -641,37 +684,31 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         if prefix {
             if k <? alen and k =? blen {
                 s.ids=b.ids
-                s.bounds=b.bounds
-                if can_detach_a_bounds {b.bounds=[]}
                 ids_match_b=true
                 if k >? 0 {
                     if a.index.ptr[0].slots.length =? 0 {a_sorted_hi=aids[k - 1]}
                     if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
                 }
                 if b.index.ptr[0].slots.length not=? 0 {s.index[0].slots=b.index.ptr[0].slots}
-                fact_hull_all(@s @a k at)
+                hull_mode=2
+                hull_k=k
             } else {
                 if k <? alen {
-                    if can_detach_a_bounds and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((aids as ptr<int64>) - 3)[0] =? 1 {
+                    if can_detach_a_ids and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((aids as ptr<int64>) - 3)[0] =? 1 {
                         __set_len(a.ids k)
                         s.ids=a.ids
                         a.ids=[]
                     } else {
                         s.ids=a.ids[0..k)
                     }
-                    if can_detach_a_bounds and k >? 0 and a.index.ptr[0].slots.length =? 0 and ((a.bounds.ptr as ptr<int64>) - 3)[0] =? 1 {
-                        __set_len(a.bounds k)
-                        s.bounds=a.bounds
-                        a.bounds=[]
-                    } else {
-                        s.bounds=a.bounds[0..k)
-                    }
+                    hull_mode=3
+                    hull_k=k
                 }
                 else {
                     s.ids=a.ids
-                    s.bounds=a.bounds
-                    if can_detach_a_bounds {a.bounds=[]}
                     ids_match_a=true
+                    hull_mode=1
+                    hull_k=k
                 }
                 if k =? blen {ids_match_b=true}
                 if k >? 0 {
@@ -679,7 +716,6 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                     if b.index.ptr[0].slots.length =? 0 {b_sorted_hi=bids[k - 1]}
                 }
                 if a.index.ptr[0].slots.length not=? 0 {s.index[0].slots=a.index.ptr[0].slots}
-                fact_hull_all(@s @b k at)
             }
         }
         else {
@@ -781,7 +817,35 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         if take {a.bindings=[]}
         if a.index.ptr[0].roots.length not=? 0 {s.index[0].roots=a.index.ptr[0].roots}
         fact_join_shared_rows(@s @a @b)
+        if hull_mode =? 1 {
+            s.bounds=a.bounds
+            if take {a.bounds=[]}
+            fact_hull_all(@s @b hull_k at)
+        } else if hull_mode =? 2 {
+            s.bounds=b.bounds
+            if take {b.bounds=[]}
+            fact_hull_all(@s @a hull_k at)
+        } else if hull_mode =? 3 {
+            if take and hull_k >? 0 and a.index.ptr[0].slots.length =? 0 and ((a.bounds.ptr as ptr<int64>) - 3)[0] =? 1 {
+                __set_len(a.bounds hull_k)
+                s.bounds=a.bounds
+                a.bounds=[]
+            } else {
+                s.bounds=a.bounds[0..hull_k)
+            }
+            fact_hull_all(@s @b hull_k at)
+        }
         return s
+    }
+    if hull_mode =? 1 {
+        s.bounds=a.bounds
+        fact_hull_all(@s @b hull_k at)
+    } else if hull_mode =? 2 {
+        s.bounds=b.bounds
+        fact_hull_all(@s @a hull_k at)
+    } else if hull_mode =? 3 {
+        s.bounds=a.bounds[0..hull_k)
+        fact_hull_all(@s @b hull_k at)
     }
     let renamed=false
     let chg_bits:JoinWord=0

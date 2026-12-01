@@ -801,5 +801,70 @@ main=():>void=>{
     assert r_def.stdout.strip() == 'abr:99:4|cd:77:20|55:6'
 
 
+def test_x64_baseline_closures_callable_mutparam_matches_release(compiler, tmp_path):  # noqa: F811
+    source = tmp_path / 'baseline_closures.dewy'
+    source.write_text('''$runtime_checks
+
+Pair:type=[label:string count:int64]
+
+bump_mut=(@n:int64 delta:int64):>int64=>{
+    n += delta
+    n * 2
+}
+
+apply_fn=(f:(int64:>int64) x:int64):>int64=>f(x)
+
+make_adder=(tag:string base:int64):>(int64:>string)=>{
+    let p=Pair[label=tag count=base]
+    (x:int64):>string=>"{p.label}:{p.count + x}"
+}
+
+run_closures=(k:int):>string=>{
+    # Non-escaping local closure (stack closure env) with managed + int captures
+    let prefix="val"
+    let local_fn=(x:int64):>string=>"{prefix}={x + int64(k)}"
+    let s1=local_fn(5)
+
+    # Escaping closure returned as callable
+    let adder=make_adder("sum" 10)
+    let s2=adder(7)
+
+    # Callable parameter passed to another function
+    let offset:int64=3
+    let inc=(v:int64):>int64=>v + offset
+    let a=apply_fn(@inc 11)
+
+    # Capturing exact math int inside loop (tests math_word_captures parity)
+    let bias:int=k + 2
+    let total:int=0
+    loop i in [0..4) {
+        let step=(x:int):>int=>x + bias
+        total += step(i)
+    }
+
+    # Single-mutparam call
+    let m:int64=4
+    let r=bump_mut(@m 6)
+    "{s1}|{s2}|{a}|{total}|{m}:{r}"
+}
+
+main=():>void=>{
+    printl"{run_closures(3)}"
+}
+''')
+    outputs = []
+    for tag, flags in (('default', []), ('release', ['--release'])):
+        binary = tmp_path / f'cl_{tag}'
+        built = subprocess.run([compiler, 'build', source, *flags, '-o', binary],
+                               capture_output=True, text=True, timeout=60)
+        assert built.returncode == 0, built.stdout + built.stderr
+        ran = subprocess.run([binary], capture_output=True, text=True, timeout=10)
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        outputs.append(ran.stdout)
+    assert outputs[0] == outputs[1]
+    assert outputs[0] == 'val=8|sum:17|14|26|10:20\n'
+
+
+
 
 

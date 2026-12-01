@@ -34,12 +34,15 @@ word_in=(w:string words:array<string>):>bool=>{
     false
 }
 
+pt_ascii_space=(c:uint8):>bool=>c =? 32 or (c >=? 9 and c <=? 13) or (c >=? 28 and c <=? 31)
+
 decode_str=(s:string pos:TextWord raw:bool):>string=>{
     if raw {return s}
     if find_byte(s 92) <? 0 and find(s "\{\{") <? 0 and find_byte(s 125) <? 0 {return s}
     let b=s as array<uint8>
-    let buf:array<uint8>=[]
     let n:TextWord=b.length
+    let buf:array<uint8>=[]
+    buf.reserve(n + 1)
     let i:TextWord=0
     loop i <? n {
         let c=b[i]
@@ -223,19 +226,26 @@ parse_string_token=(t:TextWord):>int64=>$unsafe {
             let eend=if colon >=? 0 {colon} else {j}
             let expr_src=__str_slice(s i + 1 eend)
             # (C, GLSL or CSS in a string, "void main() { x = 1; }": braces of the text)
-            let inner=__str_slice(s i + 1 j)
-            if find(inner ";") >=? 0 and find(inner "\"") <? 0 {fatal(pos "`\{` in a string puts in a value, and this text is not one: for braces in the text, write \{\{ and \}\}, or make it a raw string, r\"...\" (a shader's or a page's code)")}
+            let inner=if colon >=? 0 {__str_slice(s i + 1 j)} else {expr_src}
+            if find_byte(inner 59) >=? 0 and find_byte(inner 34) <? 0 {fatal(pos "`\{` in a string puts in a value, and this text is not one: for braces in the text, write \{\{ and \}\}, or make it a raw string, r\"...\" (a shader's or a page's code)")}
             # ({n == 1 ? "" : "s"}: C's choice, as outside a string)
             if find(expr_src " ? ") >? 0 {fatal(pos "a choice between two values is `if c: a else: b`, as \"\{if n == 1: \"\" else: \"s\"\}\"")}
             # ({x=}: the text "x=" and then x's value, as Python's f-strings)
             let shown=""
-            let te=trim_end(expr_src)
+            let eb0=expr_src as array<uint8>
+            let en0:TextWord=eb0.length
+            let te=if en0 >? 0 and eb0[en0 - 1] <? 128 and not pt_ascii_space(eb0[en0 - 1]) {expr_src} else {trim_end(expr_src)}
             let tb=te as array<uint8>
             if tb.length >=? 2 and tb[tb.length - 1] =? 61 and not __has_byte("=!<>" tb[tb.length - 2]) {
                 shown=expr_src
                 expr_src=__str_slice(te 0 tb.length - 1)
             }
-            if (trim(expr_src) as array<uint8>).length =? 0 {
+            let eb1=expr_src as array<uint8>
+            let en1:TextWord=eb1.length
+            let need_l=en1 >? 0 and (eb1[0] >=? 128 or pt_ascii_space(eb1[0]))
+            let need_r=en1 >? 0 and (eb1[en1 - 1] >=? 128 or pt_ascii_space(eb1[en1 - 1]))
+            let es=if not need_l and not need_r {expr_src} else {trim(expr_src)}
+            if (es as array<uint8>).length =? 0 {
                 if colon >=? 0 {fatal(pos "the value goes inside the braces, with its format after a colon: \"\{x:.2f\}\" (there is no .format)")}
                 fatal(pos "'\{' in a string starts an interpolation like \"\{x\}\"; write \{\{ and \}\} for literal braces")
             }
@@ -248,17 +258,19 @@ parse_string_token=(t:TextWord):>int64=>$unsafe {
             let saved_file=p_file
             let saved_base=p_base
             # ({/i}, {color=#ff0}: tags as Ren'Py's, not values; the text needs its braces doubled)
-            let es=trim(expr_src)
             let eb=es as array<uint8>
-            let eq=find(es "=")
+            let eq=find_byte(es 61)
             if eb.length >? 0 and (eb[0] =? 47 or (eq >? 0 and eq + 1 <? eb.length and eb[eq + 1] not=? 61 and eb[eq - 1] not=? 33 and eb[eq - 1] not=? 60 and eb[eq - 1] not=? 62 and eb[eq - 1] not=? 61 and is_ident_plain(__str_slice(es 0 eq)))) {
                 fatal(pos "`\{{es}\}` in a string puts in the value of what is inside the braces, and this is not one; for the braces in the text (a tag, as Ren'Py's), write `\{\{{es}\}\}`, or make it a raw string, r\"...\"")
             }
             # (a string inside an interpolation: its tokens' starts are within that one's source;
             # spaces before the value are not an indented line)
-            let whole=(expr_src as array<uint8>).length
-            let ws=TextWord(whole) - TextWord((trim_start(expr_src) as array<uint8>).length)
-            expr_src=__str_slice(expr_src ws whole)
+            let ws:TextWord=0
+            if need_l {
+                let ts=trim_start(expr_src)
+                ws=en1 - TextWord((ts as array<uint8>).length)
+                expr_src=ts
+            }
             p_base=TextWord(p_base) + TextWord(p_toks[t].start) + i + 1 + ws
             lx_base=p_base
             p_lex_unit(p_file expr_src)

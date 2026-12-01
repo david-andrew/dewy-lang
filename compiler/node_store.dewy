@@ -580,60 +580,155 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
         if (na | nb | nc | nl1 | ext) not=? 0 {
             let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
             let nl2:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].nlist2)}
-            let need_s=top + nl1 + nl2 + 6
-            if need_s >? scap {
-                sh[1]=int64(cur_n)
-                node_clone_stk_grow(need_s)
-                stk=node_clone_stk.ptr; scap=NodeWord(node_clone_stk.length)
-                sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
-                dst=sp + c
+            let pre_done:bool=not shared
+            if pre_done and na not=? 0 {
+                let cn=sp + na
+                if cur_n <? cap_n and (NodeWord(cn[0].a) | NodeWord(cn[0].b) | NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8))) =? 0 {
+                    let c2=cur_n
+                    cur_n += 1
+                    let d2=sp + c2
+                    mem_copy(d2 cn size_of<Node>)
+                    let k2=d2[0].kind
+                    if k2 not=? 'fn_' and k2 not=? 'struct_' and k2 not=? 'enum_' {d2[0].sym=0}
+                    if k2 not=? 'conv' {d2[0].type=0}
+                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    dst[0].a=int32<overflow='wrap'>(c2)
+                    na=0
+                } else {pre_done=false}
             }
-            if nl1 + nl2 >? 0 {
-                let need_b=blen + nl1 + nl2
-                if need_b >? bcap {
+            if pre_done and nb not=? 0 {
+                let cn=sp + nb
+                if cur_n <? cap_n and (NodeWord(cn[0].a) | NodeWord(cn[0].b) | NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8))) =? 0 {
+                    let c2=cur_n
+                    cur_n += 1
+                    let d2=sp + c2
+                    mem_copy(d2 cn size_of<Node>)
+                    let k2=d2[0].kind
+                    if k2 not=? 'fn_' and k2 not=? 'struct_' and k2 not=? 'enum_' {d2[0].sym=0}
+                    if k2 not=? 'conv' {d2[0].type=0}
+                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    dst[0].b=int32<overflow='wrap'>(c2)
+                    nb=0
+                } else {pre_done=false}
+            }
+            if pre_done and nc not=? 0 {
+                let cn=sp + nc
+                if cur_n <? cap_n and (NodeWord(cn[0].a) | NodeWord(cn[0].b) | NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8))) =? 0 {
+                    let c2=cur_n
+                    cur_n += 1
+                    let d2=sp + c2
+                    mem_copy(d2 cn size_of<Node>)
+                    let k2=d2[0].kind
+                    if k2 not=? 'fn_' and k2 not=? 'struct_' and k2 not=? 'enum_' {d2[0].sym=0}
+                    if k2 not=? 'conv' {d2[0].type=0}
+                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    dst[0].c=int32<overflow='wrap'>(c2)
+                    nc=0
+                } else {pre_done=false}
+            }
+            if pre_done and nd_ not=? 0 {pre_done=false}
+            if pre_done and nl1 >? 0 and nl1 <=? 8 and cur_n + nl1 <=? cap_n {
+                let lp=lists.ptr
+                if lp not=? (uint64(0) as ptr<int32>) {
+                    let lh=(lp as ptr<int64>) - 3
+                    let st=NodeWord(lh[1])
+                    if lh[0] =? 1 and st + nl1 <=? NodeWord(lh[2]) {
+                        let l1=NodeWord(dst[0].list)
+                        let all_leaf=true
+                        let i0:NodeWord=0
+                        loop i0 <? nl1 {
+                            let ch=NodeWord(lp[l1 + i0])
+                            if ch not=? 0 {
+                                let cn=sp + ch
+                                if (NodeWord(cn[0].a) | NodeWord(cn[0].b) | NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8))) not=? 0 {
+                                    all_leaf=false; break
+                                }
+                            }
+                            i0 += 1
+                        }
+                        if all_leaf {
+                            lh[1]=int64(st + nl1)
+                            let i1:NodeWord=0
+                            loop i1 <? nl1 {
+                                let ch=NodeWord(lp[l1 + i1])
+                                if ch =? 0 {
+                                    lp[st + i1]=int32(0)
+                                } else {
+                                    let c2=cur_n
+                                    cur_n += 1
+                                    let d2=sp + c2
+                                    mem_copy(d2 sp + ch size_of<Node>)
+                                    let k2=d2[0].kind
+                                    if k2 not=? 'fn_' and k2 not=? 'struct_' and k2 not=? 'enum_' {d2[0].sym=0}
+                                    if k2 not=? 'conv' {d2[0].type=0}
+                                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                                    lp[st + i1]=int32<overflow='wrap'>(c2)
+                                }
+                                i1 += 1
+                            }
+                            dst[0].list=int32<overflow='wrap'>(st)
+                            dst[0].nlist=int32<overflow='wrap'>(nl1)
+                            nl1=0
+                        }
+                    }
+                }
+            }
+            if (na | nb | nc | nd_ | nl1 | nl2) not=? 0 {
+                let need_s=top + nl1 + nl2 + 6
+                if need_s >? scap {
                     sh[1]=int64(cur_n)
-                    node_clone_buf_grow(need_b)
-                    bp=node_clone_buf.ptr; bcap=NodeWord(node_clone_buf.length)
+                    node_clone_stk_grow(need_s)
+                    stk=node_clone_stk.ptr; scap=NodeWord(node_clone_stk.length)
                     sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
                     dst=sp + c
                 }
-            }
-            if nl2 >? 0 {
-                let l2=NodeWord(node_exts_p[ext].list2)
-                let base2=blen
-                blen += nl2
-                stk[top]=int64((base2 << 32) | (c << 3) | 6); top += 1
-                let lp=lists.ptr
-                let i:NodeWord=nl2
-                loop i >? 0 {
-                    i -= 1
-                    let ch=NodeWord(lp[l2 + i])
-                    if ch =? 0 {bp[base2 + i]=int32(0)} else {
-                        stk[top]=int64((ch << 32) | ((base2 + i) << 3) | 4); top += 1
+                if nl1 + nl2 >? 0 {
+                    let need_b=blen + nl1 + nl2
+                    if need_b >? bcap {
+                        sh[1]=int64(cur_n)
+                        node_clone_buf_grow(need_b)
+                        bp=node_clone_buf.ptr; bcap=NodeWord(node_clone_buf.length)
+                        sp=store.ptr; sh=(sp as ptr<int64>) - 3; cur_n=NodeWord(sh[1]); cap_n=NodeWord(sh[2]); shared=sh[0] not=? 1
+                        dst=sp + c
                     }
                 }
-            }
-            if nl1 >? 0 {
-                let l1=NodeWord(dst[0].list)
-                let base1=blen
-                blen += nl1
-                stk[top]=int64((base1 << 32) | (c << 3) | 5); top += 1
-                let lp=lists.ptr
-                let i:NodeWord=nl1
-                loop i >? 0 {
-                    i -= 1
-                    let ch=NodeWord(lp[l1 + i])
-                    if ch =? 0 {bp[base1 + i]=int32(0)} else {
-                        stk[top]=int64((ch << 32) | ((base1 + i) << 3) | 4); top += 1
+                if nl2 >? 0 {
+                    let l2=NodeWord(node_exts_p[ext].list2)
+                    let base2=blen
+                    blen += nl2
+                    stk[top]=int64((base2 << 32) | (c << 3) | 6); top += 1
+                    let lp=lists.ptr
+                    let i:NodeWord=nl2
+                    loop i >? 0 {
+                        i -= 1
+                        let ch=NodeWord(lp[l2 + i])
+                        if ch =? 0 {bp[base2 + i]=int32(0)} else {
+                            stk[top]=int64((ch << 32) | ((base2 + i) << 3) | 4); top += 1
+                        }
                     }
                 }
-            }
-            if nd_ not=? 0 {stk[top]=int64((nd_ << 32) | (c << 3) | 3); top += 1}
-            if nc not=? 0 {stk[top]=int64((nc << 32) | (c << 3) | 2); top += 1}
-            if nb not=? 0 {stk[top]=int64((nb << 32) | (c << 3) | 1); top += 1}
-            if na not=? 0 {
-                tag=0; dst_id=c; src_id=na
-                continue
+                if nl1 >? 0 {
+                    let l1=NodeWord(dst[0].list)
+                    let base1=blen
+                    blen += nl1
+                    stk[top]=int64((base1 << 32) | (c << 3) | 5); top += 1
+                    let lp=lists.ptr
+                    let i:NodeWord=nl1
+                    loop i >? 0 {
+                        i -= 1
+                        let ch=NodeWord(lp[l1 + i])
+                        if ch =? 0 {bp[base1 + i]=int32(0)} else {
+                            stk[top]=int64((ch << 32) | ((base1 + i) << 3) | 4); top += 1
+                        }
+                    }
+                }
+                if nd_ not=? 0 {stk[top]=int64((nd_ << 32) | (c << 3) | 3); top += 1}
+                if nc not=? 0 {stk[top]=int64((nc << 32) | (c << 3) | 2); top += 1}
+                if nb not=? 0 {stk[top]=int64((nb << 32) | (c << 3) | 1); top += 1}
+                if na not=? 0 {
+                    tag=0; dst_id=c; src_id=na
+                    continue
+                }
             }
         }
         if top =? 0 {break}

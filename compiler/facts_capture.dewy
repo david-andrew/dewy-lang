@@ -63,7 +63,7 @@ from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"place_routes.dewy" import (place_route)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
-from p"proof_ops.dewy" import (proof_call proof_exit ref_arm_publish result_exit result_publish)
+from p"proof_ops.dewy" import (proof_call proof_exit ref_arm_publish result_activate result_exit result_publish)
 from p"proofs.jo" import (proof_active proof_decls result_active)
 from p"refine.jo" import (fact_pair_transient ref_pair_stmts ref_self_active refine_active refine_owners)
 from p"refine_transfers.dewy" import (ref_assume ref_check ref_fact_current_entry)
@@ -222,17 +222,96 @@ fact_parallel_range_count=(r:CaptureWord @s:FactState):>int64=>$unsafe {
     if nodes.ptr[a].ival not=? 0 or inclusive {return 0}
     fact_clamped(@s fact_capture(b @s) r)
 }
-# Pure straight-line expression that cannot call fact_forget/fact_compact or replace FactState.
-fact_no_state_replace=(n:CaptureWord @budget:CaptureWord):>bool=>$unsafe {
+fc_cond_implications_only=(s:FactState):>bool=>$unsafe {
+    let nc:CaptureWord=s.conditional.length
+    if nc =? 0 {return true}
+    let cp=s.conditional.ptr
+    loop i in [CaptureWord(0)..nc) {
+        if cp[i].tag not=? -2 {return false}
+    }
+    true
+}
+# Pure straight-line expression that cannot call fact_compact or replace FactState.
+fact_no_state_replace=(n:CaptureWord @budget:CaptureWord allow_call:bool=false):>bool=>$unsafe {
     if n <=? 0 {return true}
     if budget <=? 0 {return false}
     budget -= 1
     let nd=nodes.ptr + n
     let k=nd[0].kind
     match k {
-        <'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'dotname'|'str_lit'|'ident'> => {return true}
-        <'not_'|'conv'|'unary'|'field'> => {return fact_no_state_replace(CaptureWord(nd[0].a) @budget)}
-        <'binary'|'index'> => {return fact_no_state_replace(CaptureWord(nd[0].a) @budget) and fact_no_state_replace(CaptureWord(nd[0].b) @budget)}
+        <'int_lit'|'float_lit'|'bool_lit'|'none_lit'|'null_lit'|'dotname'|'ident'> => {return true}
+        <'str_lit'> => {
+            if nd[0].aux =? 0 {return true}
+            let l0=CaptureWord(nd[0].list)
+            let nk=CaptureWord(nd[0].nlist)
+            loop i in [CaptureWord(0)..nk) {
+                let part=CaptureWord(lists.ptr[l0 + i])
+                if nodes.ptr[part].kind =? 'pair' and not fact_no_state_replace(CaptureWord(nodes.ptr[part].a) @budget allow_call) {return false}
+            }
+            return true
+        }
+        <'not_'|'conv'|'unary'|'field'|'istype'|'narrow'|'unwrap'|'addr'|'cast'> => {return fact_no_state_replace(CaptureWord(nd[0].a) @budget allow_call)}
+        <'binary'|'index'> => {
+            let a=CaptureWord(nd[0].a)
+            let b=CaptureWord(nd[0].b)
+            return fact_no_state_replace(a @budget allow_call) and fact_no_state_replace(b @budget allow_call)
+        }
+        <'tuple'> => {
+            let l0=CaptureWord(nd[0].list)
+            let nk=CaptureWord(nd[0].nlist)
+            loop i in [CaptureWord(0)..nk) {
+                if not fact_no_state_replace(CaptureWord(lists.ptr[l0 + i]) @budget allow_call) {return false}
+            }
+            return true
+        }
+        <'array'> => {
+            if nd[0].aux not=? 0 or nd[0].b not=? 0 {return false}
+            let l0=CaptureWord(nd[0].list)
+            let nk=CaptureWord(nd[0].nlist)
+            loop i in [CaptureWord(0)..nk) {
+                if not fact_no_state_replace(CaptureWord(lists.ptr[l0 + i]) @budget allow_call) {return false}
+            }
+            return true
+        }
+        <'intrinsic'> => {
+            let aux=nd[0].aux
+            if aux not=? int32(int64(IN.panic)) and aux not=? int32(int64(IN.unreachable)) and aux not=? int32(int64(IN.len)) {return false}
+            let l0=CaptureWord(nd[0].list)
+            let nk=CaptureWord(nd[0].nlist)
+            loop i in [CaptureWord(0)..nk) {
+                if not fact_no_state_replace(CaptureWord(lists.ptr[l0 + i]) @budget allow_call) {return false}
+            }
+            return true
+        }
+        <'call'> => {
+            let aux=nd[0].aux
+            if aux =? 3 {
+                if nd[0].nlist =? 0 {return true}
+                return fact_no_state_replace(CaptureWord(lists.ptr[CaptureWord(nd[0].list)]) @budget allow_call)
+            }
+            if aux =? 2 {
+                let l0=CaptureWord(nd[0].list)
+                let nk=CaptureWord(nd[0].nlist)
+                loop i in [CaptureWord(0)..nk) {
+                    if not fact_no_state_replace(CaptureWord(lists.ptr[l0 + i]) @budget allow_call) {return false}
+                }
+                return true
+            }
+            if allow_call and aux =? 0 and not mem_wanted() and nd[0].sym >? 0 {
+                let sym=CaptureWord(nd[0].sym)
+                let a=CaptureWord(nd[0].a)
+                let l0=CaptureWord(nd[0].list)
+                let nk=CaptureWord(nd[0].nlist)
+                if not fact_fn_in_lib(sym) and checked_call_mutmask(n) =? 0 {
+                    if not fact_no_state_replace(a @budget true) {return false}
+                    loop i in [CaptureWord(0)..nk) {
+                        if not fact_no_state_replace(CaptureWord(lists.ptr[l0 + i]) @budget true) {return false}
+                    }
+                    return true
+                }
+            }
+            return false
+        }
         _ => {return false}
     }
 }
@@ -361,7 +440,7 @@ fact_trivial_diverges=(b:CaptureWord):>bool=>$unsafe {
     if k =? 'break_' or k =? 'continue_' {return true}
     if k =? 'return_' {
         let a=CaptureWord(nodes.ptr[b].a)
-        return a <=? 0 or (refine_owners.length =? 0 and fact_pure_lit(a))
+        return a <=? 0 or fact_pure_lit(a)
     }
     if k =? 'block' and CaptureWord(nodes.ptr[b].nlist) =? 1 {
         return fact_trivial_diverges(CaptureWord(lists.ptr[CaptureWord(nodes.ptr[b].list)]))
@@ -371,10 +450,10 @@ fact_trivial_diverges=(b:CaptureWord):>bool=>$unsafe {
 fact_simple_diverges=(b:CaptureWord):>bool=>$unsafe {
     if b <=? 0 {return false}
     let k=nodes.ptr[b].kind
-    let budget:CaptureWord=24
+    let budget:CaptureWord=32
     if k =? 'break_' or k =? 'continue_' {return true}
     if k =? 'return_' {
-        return fact_no_state_replace(CaptureWord(nodes.ptr[b].a) @budget)
+        return fact_no_state_replace(CaptureWord(nodes.ptr[b].a) @budget true)
     }
     if k =? 'block' {
         let nk=CaptureWord(nodes.ptr[b].nlist)
@@ -386,7 +465,7 @@ fact_simple_diverges=(b:CaptureWord):>bool=>$unsafe {
         loop i in [CaptureWord(0)..nk - 1) {
             if not fact_no_state_replace_stmt(CaptureWord(lists.ptr[l0 + i]) @budget) {return false}
         }
-        if lk =? 'return_' {return fact_no_state_replace(CaptureWord(nodes.ptr[last].a) @budget)}
+        if lk =? 'return_' {return fact_no_state_replace(CaptureWord(nodes.ptr[last].a) @budget true)}
         return true
     }
     false
@@ -794,14 +873,13 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
     # backedge: skip evaluating that arm and assume the surviving branch in place.
-    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not mem_passing(fact_owner) and not ownership_fact_cleanup and ownership_decls.length =? 0 and s.conditional.length =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active {
+    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not mem_passing(fact_owner) and not ownership_fact_cleanup and ownership_decls.length =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active {
         let tb=CaptureWord(nodes.ptr[n].b)
         let ec=CaptureWord(nodes.ptr[n].c)
         let back_only=ft_back_only()
         if fact_spec_dead_arm(tb back_only) {
-            let no_s=FactState(live=false)
-            fact_cond_out(CaptureWord(nodes.ptr[n].a) @s @no_s false true true);
-            s=no_s
+            let dummy_s=FactState(live=false)
+            fact_cond_out(CaptureWord(nodes.ptr[n].a) @s @dummy_s true false false);
             if ec not=? 0 {fact_capture(ec @s);}
             return 0
         }
@@ -814,7 +892,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     # Fast zero-clone trailed path for statement `if cond { ... return/break/continue }`:
     # mutate @s in place for the diverging then-arm and roll back for the else/fallthrough.
-    if (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and s.conditional.length =? 0 and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
+    if (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
         let cn=CaptureWord(nodes.ptr[n].a)
         let sense=true
         let membership=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
@@ -831,9 +909,11 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 if not s.live {return 0}
                 let cp=ft_begin(s)
                 fact_assume(@s v sense)
+                if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                 fact_capture(tb @s);
                 ft_rollback(@s cp)
                 fact_assume(@s v (not sense))
+                if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                 if ec not=? 0 {fact_capture(ec @s);}
                 return 0
             }
@@ -842,9 +922,11 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 if not s.live {return 0}
                 let cp=ft_begin(s)
                 fact_assume(@s v (not sense))
+                if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                 fact_capture(ec @s);
                 ft_rollback(@s cp)
                 fact_assume(@s v sense)
+                if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                 fact_capture(tb @s);
                 return 0
             }
@@ -862,17 +944,19 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                     loop lv in leaves {
                         let v=fact_capture(lv @s)
                         if not s.live {return 0}
-                        let tr=fact_truth(s v)
+                        let tr=fact_truth_ref(@s v)
                         if tr not=? 0 {
                             let cp=ft_begin(s)
-                            fact_assume(@s v true)
+                            fact_assume(@s v true tr)
+                            if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                             fact_capture(tb @s);
                             ft_rollback(@s cp)
                             if tr =? 1 {
                                 s.live=false
                                 return 0
                             }
-                            fact_assume(@s v false)
+                            fact_assume(@s v false tr)
+                            if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                             if not s.live {return 0}
                         }
                     }
@@ -891,33 +975,55 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                     if not fact_pure_cond(lv @cb) {all_pure=false; break}
                 }
                 if all_pure {
-                    let cp=ft_begin(s)
-                    let unknown_count:CaptureWord=0
+                    let nlv:CaptureWord=leaves.length
+                    let first_unk:CaptureWord=0
+                    let v_first:CaptureWord=0
                     let dead=false
-                    loop lv in leaves {
-                        let v=fact_capture(lv @s)
+                    loop first_unk <? nlv {
+                        let v=fact_capture(leaves.ptr[first_unk] @s)
+                        if not s.live {return 0}
+                        let tr=fact_truth_ref(@s v)
+                        if tr =? 0 {dead=true; break}
+                        if tr <? 0 {v_first=v; break}
+                        if s.conditional.length >? 0 {result_activate(@s v)}
+                        first_unk += 1
+                    }
+                    if dead {
+                        let ec=CaptureWord(nodes.ptr[n].c)
+                        if ec not=? 0 {fact_capture(ec @s);}
+                        return 0
+                    }
+                    if first_unk =? nlv {
+                        fact_capture(CaptureWord(nodes.ptr[n].b) @s);
+                        s.live=false
+                        return 0
+                    }
+                    let cp=ft_begin(s)
+                    let more_unk:CaptureWord=0
+                    fact_assume(@s v_first true (-1))
+                    if s.live and s.conditional.length >? 0 {result_activate(@s v_first)}
+                    if not s.live {dead=true}
+                    let li:CaptureWord=first_unk + 1
+                    loop li <? nlv and not dead {
+                        let v=fact_capture(leaves.ptr[li] @s)
                         if not s.live {dead=true; break}
-                        let tr=fact_truth(s v)
+                        let tr=fact_truth_ref(@s v)
                         if tr =? 0 {dead=true; break}
                         if tr <? 0 {
-                            unknown_count += 1
-                            fact_assume(@s v true)
+                            more_unk += 1
+                            fact_assume(@s v true tr)
+                            if s.live and s.conditional.length >? 0 {result_activate(@s v)}
                             if not s.live {dead=true; break}
+                        } else if s.conditional.length >? 0 {
+                            result_activate(@s v)
                         }
+                        li += 1
                     }
                     if not dead {fact_capture(CaptureWord(nodes.ptr[n].b) @s);}
                     ft_rollback(@s cp)
-                    if not dead {
-                        if unknown_count =? 0 {
-                            s.live=false
-                            return 0
-                        }
-                        if unknown_count =? 1 {
-                            loop lv in leaves {
-                                let v=fact_capture(lv @s)
-                                if fact_truth(s v) <? 0 {fact_assume(@s v false); break}
-                            }
-                        }
+                    if not dead and more_unk =? 0 {
+                        fact_assume(@s v_first false (-1))
+                        if s.live and s.conditional.length >? 0 {result_activate(@s v_first)}
                     }
                     let ec=CaptureWord(nodes.ptr[n].c)
                     if ec not=? 0 {fact_capture(ec @s);}
@@ -2307,6 +2413,10 @@ fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
     if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
     let level=CaptureWord(fact_loops.length) - 1 - CaptureWord(nodes.ptr[n].ival)
     if level >=? 0 {
+        if is_break and ft_back_only() and nodes.ptr[n].ival =? 0 {
+            s.live=false
+            return 0
+        }
         if ft_is_active() {
             if is_break {capture_loops[0][level].exits=fact_join(fact_loops[level].exits s n)}
             else {capture_loops[0][level].back=fact_join(fact_loops[level].back s n)}
