@@ -1312,6 +1312,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     }
     if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {fact_set_bound(@s a x exact)}
     if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {fact_set_bound(@s b y exact)}
+    if (op =? 'lt' or op =? 'le') and s.differences.length >? 0 {
+        if x.hi <? x0.hi {fact_row_narrow(@s a true)}
+        if y.lo >? y0.lo {fact_row_narrow(@s b false)}
+    }
     let ft=fact_terms.ptr
     if op =? 'lt' or op =? 'le' {
         let ta_op=ft[a].op
@@ -1322,6 +1326,42 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
     else {
         if a >? 0 and ft[a].op =? 'eof' and ft[a].a not=? 0 and ft[a].b not=? 0 and ft[a].origin >? 0 {fact_remainder_decided(@s a)}
         if b >? 0 and ft[b].op =? 'eof' and ft[b].a not=? 0 and ft[b].b not=? 0 and ft[b].origin >? 0 {fact_remainder_decided(@s b)}
+    }
+}
+# A guard that lowered v's upper end (or raised its lower one) lowers it for the values rows
+# hold below v (raises it for those above), one step: `if b <? a return` then `if b >? 255
+# return` gives a <=? 255 as well. At most 8 rows. O(rows of v).
+fact_row_narrow=(@s:FactState v:CompareWord upper:bool):>void=>$unsafe {
+    let now=fact_bound_ref(@s v)
+    if now.wide or now.lo >? now.hi or upper and now.hi =? FACT_MAX or not upper and now.lo =? FACT_MIN {return}
+    let direction:CompareWord=if upper {0} else {1}
+    let ri=fact_difference_head(s v direction)
+    let seen:CompareWord=0
+    loop ri >=? 0 and seen <? 8 {
+        let row=s.differences[ri]
+        ri=fact_difference_next(s ri direction)
+        seen += 1
+        let other=if upper {row.a} else {row.b}
+        if other =? v or other =? 0 {continue}
+        let o=fact_bound_ref(@s other)
+        if o.wide {continue}
+        if upper {
+            # (other - v <= limit)
+            if not fact_add_fits(now.hi row.limit) {continue}
+            let cap:CompareWord=CompareWord(now.hi) + CompareWord(row.limit)
+            if cap <? CompareWord(o.hi) and cap >=? CompareWord(o.lo) {
+                o.hi=cap
+                fact_set_bound(@s other o)
+            }
+        } else {
+            # (v - other <= limit)
+            if row.limit =? FACT_MIN or not fact_add_fits(now.lo (-CompareWord(row.limit))) {continue}
+            let floor:CompareWord=CompareWord(now.lo) - CompareWord(row.limit)
+            if floor >? CompareWord(o.lo) and floor <=? CompareWord(o.hi) {
+                o.lo=floor
+                fact_set_bound(@s other o)
+            }
+        }
     }
 }
 # (a <? b + 1 - d as uint64 values with b's twin bounded: a's twin, made below it. O(1))
