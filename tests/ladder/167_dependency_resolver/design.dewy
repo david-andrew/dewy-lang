@@ -1,0 +1,251 @@
+# A package resolver over semantic versions. Stdin lists releases and asks
+# questions:
+#
+#   release NAME VERSION [DEP CONSTRAINT]...   a release and what it needs
+#   resolve NAME [CONSTRAINT]                  pick one release of everything
+#   versions NAME                              every release, in precedence order
+#   yank NAME VERSION                          later resolves skip the release
+#
+# Versions are `MAJOR.MINOR.PATCH` with an optional pre-release (`2.0.0-rc.1`),
+# ordered by semver precedence: numeric identifiers compare as numbers and
+# below alphanumeric ones, and a release outranks its pre-releases. A
+# constraint is a comma-separated conjunction of `^1.2` (the same leftmost
+# nonzero part), `~1.4` (the same minor), `>=`, `>`, `<=`, `<`, `=` and `*`;
+# a missing minor or patch is 0. A pre-release satisfies only a constraint
+# whose bounds name a pre-release of the same version.
+#
+# Resolution is depth-first: the first package still unchosen, in the order
+# packages were first required, takes its newest release meeting every
+# constraint gathered so far; a release whose needs contradict a chosen
+# release is skipped, and a dead end backtracks. When nothing fits, the
+# first package found with no candidate is reported with what asked for it.
+#
+# Usage: dependency_resolver [limit=STEPS]
+
+Part:type = int64<p => 0 <=? p and p <=? 999999>
+Version:type = [major:Part minor:Part patch:Part pre:array<string>]
+Bound:type = [op:string at:Version]
+Need:type = [name:string bounds:array<Bound> text:string]
+Release:type = [version:Version needs:array<Need> yanked:bool]
+Ask:type = [by:string need:Need]
+State:type = [
+    asks:dict<string array<Ask>>
+    order:array<string>
+    chosen:dict<string Version>
+    steps:int64
+    conflict:string
+]
+
+parse_version = (text:string):>Version | none => {
+    let dash = text.find("-") ?? text.length
+    let core = text[$clamp ..dash).split(".")
+    if core.length <? 1 or core.length >? 3 return none
+    let parts:array<Part> = []
+    loop p in core {
+        let n = numeric(p) ?? return none
+        if n <? 0 or n >? 999999 return none
+        parts.push(n)
+    }
+    loop parts.length <? 3 parts.push(0)
+    let pre = if dash <? text.length text[dash + 1..].split(".") else []
+    if pre.any((p) => p.is_empty) return none
+    Version[parts[0] parts[1] parts[2] pre]
+}
+
+# The value of a run of ASCII digits; none for anything else.
+numeric = (text:string):>int | none => {
+    if text.is_empty or [loop c in text if c <? "0" or c >? "9" c].length >? 0 return none
+    to_int(text) ?? none
+}
+
+show = (v:Version):>string => {
+    let core = "{v.major}.{v.minor}.{v.patch}"
+    if v.pre.is_empty core else "{core}-{v.pre.join(".")}"
+}
+
+# Semver precedence: -1, 0 or 1.
+compare = (a:Version b:Version):>int64 => {
+    let ka = [a.major a.minor a.patch]
+    let kb = [b.major b.minor b.patch]
+    loop i in [0..3) {
+        if ka[i] not=? kb[i] return if ka[i] <? kb[i] -1 else 1
+    }
+    if a.pre.is_empty or b.pre.is_empty {
+        if a.pre.is_empty and b.pre.is_empty return 0
+        return if a.pre.is_empty 1 else -1
+    }
+    loop i in [0..min(a.pre.length b.pre.length)) {
+        let x = a.pre[i]
+        let y = b.pre[i]
+        if x =? y continue
+        let nx = numeric(x)
+        let ny = numeric(y)
+        if nx isnt? none and ny isnt? none return if (nx ?? 0) <? (ny ?? 0) -1 else 1
+        if nx isnt? none return -1
+        if ny isnt? none return 1
+        return if x <? y -1 else 1
+    }
+    if a.pre.length =? b.pre.length 0 else if a.pre.length <? b.pre.length -1 else 1
+}
+
+# `^1.2`, `~1.4.0`, `>=1.0,<2`: the bounds every version must meet.
+parse_need = (name:string text:string):>Need | string => {
+    let bounds:array<Bound> = []
+    loop part in text.split(",") {
+        let p = part.trim
+        if p =? "*" continue
+        let op = ""
+        loop o in ["^" "~" ">=" "<=" ">" "<" "="] {
+            if op.is_empty and p.startswith(o) op = o
+        }
+        let v = parse_version(p[$clamp op.length..]) ?? return "`{p}` is not a version constraint"
+        if v.major >=? 999999 or v.minor >=? 999999 or v.patch >=? 999999 return "`{p}` is too large"
+        if op =? "^" {
+            let top = if v.major >? 0 Version[v.major + 1 0 0 []] else if v.minor >? 0 Version[0 v.minor + 1 0 []] else Version[0 0 v.patch + 1 []]
+            bounds.extend([Bound[">=" v] Bound["<" top]])
+        } else if op =? "~" {
+            bounds.extend([Bound[">=" v] Bound["<" Version[v.major v.minor + 1 0 []]]])
+        } else {
+            bounds.push(Bound[if op.is_empty "=" else op v])
+        }
+    }
+    Need[name bounds text]
+}
+
+meets = (v:Version need:Need):>bool => {
+    if not v.pre.is_empty and not need.bounds.any((b) => not b.at.pre.is_empty and [b.at.major b.at.minor b.at.patch] =? [v.major v.minor v.patch]) return false
+    loop b in need.bounds {
+        let c = compare(v b.at)
+        let ok = if b.op =? ">=" c >=? 0 else if b.op =? ">" c >? 0 else if b.op =? "<=" c <=? 0 else if b.op =? "<" c <? 0 else c =? 0
+        if not ok return false
+    }
+    true
+}
+
+# Releases of `name`, newest first.
+newest_first = (releases:array<Release>):>array<Release> => {
+    let out:array<Release> = []
+    loop r in releases {
+        let at = 0
+        loop at <? out.length and compare(out[at].version r.version) >? 0 at += 1
+        out.insert(r at)
+    }
+    out
+}
+
+# Depth-first search over the first unchosen package; true once every
+# required package has a release.
+solve = (registry:dict<string array<Release>> @st:State limit:int64):>bool => {
+    let next = ""
+    loop name in st.order {
+        if next.is_empty and not st.chosen.has(name) next = name
+    }
+    if next.is_empty return true
+    let asks = st.asks.get(next) ?? []
+    let candidates = [loop r in newest_first(registry.get(next) ?? []) if not r.yanked and asks.all((a) => meets(r.version a.need)) r]
+    if candidates.is_empty {
+        if st.conflict.is_empty {
+            let why = [loop a in asks "{a.need.text} from {a.by}"]
+            st.conflict = if registry.has(next) "no release of {next} meets {why.join(" and ")}" else "{next} is unknown (needed by {[loop a in asks a.by].join(", ")})"
+        }
+        return false
+    }
+    loop r in candidates {
+        if st.steps >=? limit return false
+        st.steps += 1
+        let by = "{next} {show(r.version)}"
+        if r.needs.any((n) => n.name in? st.chosen and not meets(st.chosen[n.name] n)) continue
+        st.chosen[next] = r.version
+        let added = st.order.length
+        loop n in r.needs {
+            if n.name not in? st.asks st.asks[n.name] = []
+            st.asks[n.name].push(Ask[by n])
+            if n.name not in? st.order st.order.push(n.name)
+        }
+        if solve(registry @st limit) return true
+        loop n in r.needs {
+            if n.name in? st.asks and not st.asks[n.name].is_empty st.asks[n.name].pop();
+        }
+        st.order.truncate(added)
+        st.chosen.remove(next);
+    }
+    false
+}
+
+main = (argv:array<string>) => {
+    let limit = 1000
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "limit" and 1 <=? n and n <=? 100000 limit = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    let registry:dict<string array<Release>> = []
+    loop n in 1.. and raw in (read_stdin or_throw).lines {
+        let w = raw.split
+        if w.is_empty or w[0].startswith("#") continue
+        let verb = w[0]
+        if verb =? "release" and w.length >=? 3 and w.length % 2 =? 1 {
+            let v = parse_version(w[2]) ?? {
+                printl"line {n}: `{w[2]}` is not a version"
+                continue
+            }
+            let needs:array<Need> = []
+            let bad = ""
+            loop i in [3..w.length) if i % 2 =? 1 {
+                match parse_need(w[i] w.get(i + 1) ?? "") {
+                    need:Need => needs.push(need)
+                    message:string => if bad.is_empty bad = message
+                }
+            }
+            if not bad.is_empty {
+                printl"line {n}: {bad}"
+                continue
+            }
+            if w[1] not in? registry registry[w[1]] = []
+            if registry[w[1]].any((r) => compare(r.version v) =? 0) {
+                printl"line {n}: {w[1]} {show(v)} is already listed"
+                continue
+            }
+            registry[w[1]].push(Release[v needs false])
+        } else if verb =? "versions" and w.length =? 2 {
+            let all = newest_first(registry.get(w[1]) ?? []).reversed
+            printl"{w[1]}: {if all.is_empty "none" else [loop r in all "{show(r.version)}{if r.yanked "(yanked)" else ""}"].join(" ")}"
+        } else if verb =? "yank" and w.length =? 3 {
+            let v = parse_version(w[2]) ?? {
+                printl"line {n}: `{w[2]}` is not a version"
+                continue
+            }
+            let releases = registry.get(w[1]) ?? []
+            let found = false
+            loop i in [0..releases.length) {
+                if compare(releases[i].version v) =? 0 {
+                    releases[i].yanked = true
+                    found = true
+                }
+            }
+            if found registry[w[1]] = releases
+            printl(if found "yanked {w[1]} {show(v)}" else "line {n}: no release {w[1]} {w[2]}")
+        } else if verb =? "resolve" and (w.length =? 2 or w.length =? 3) {
+            let root = match parse_need(w[1] w.get(2) ?? "*") {
+                need:Need => need
+                message:string => {
+                    printl"line {n}: {message}"
+                    continue
+                }
+            }
+            let query = w[1..].join(" ")
+            let st = State[[w[1]->[Ask["request" root]]] [w[1]] [] 0 ""]
+            if solve(registry @st limit) {
+                let names = st.chosen.keys.sorted
+                printl"resolve {query}: {[loop k in names "{k} {show(st.chosen[k])}"].join(", ")} ({st.steps} step{if st.steps =? 1 "" else "s"})"
+            } else if st.steps >=? limit {
+                printl"resolve {query}: gave up after {st.steps} steps"
+            } else {
+                printl"resolve {query}: {st.conflict} ({st.steps} step{if st.steps =? 1 "" else "s"})"
+            }
+        } else {
+            printl"line {n}: `{raw.trim}` not understood"
+        }
+    }
+}
