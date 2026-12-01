@@ -1,0 +1,364 @@
+# A stack machine whose bytecode is verified before it runs. Stdin assembles
+# functions and asks about them:
+#
+#   func NAME ARGS LOCALS     start a function (arguments are its first locals)
+#   OP [OPERAND]              one instruction; `LABEL:` names the next one
+#   end                       assemble the function into bytes
+#   verify NAME               check the bytes; print the deepest stack
+#   run NAME ARG...           verify, then execute and print the result
+#   patch NAME BYTE VALUE     overwrite one byte of the code
+#   dump NAME                 the code in hex
+#
+# Instructions are one opcode byte and their operand: `push` a signed 32-bit
+# little-endian number, `load`/`store` a local's byte, `jmp`/`jz` a 16-bit
+# target, `call` a function's byte. The verifier decodes every instruction,
+# requires jumps to land on instruction starts, follows every path with the
+# stack's height, which must agree where paths meet, never underflow and
+# stay within the limit, checks locals and calls, and requires each path to
+# end in `ret` with exactly one value. Running checks only what bytes cannot
+# say: division by zero, 64-bit overflow, call depth and fuel.
+#
+# Usage: bytecode_verifier [fuel=STEPS]
+
+# Argument and local counts, stack effects and heights: a byte's worth.
+Count:type = int64<n => 0 <=? n and n <=? 255>
+Func:type = [name:string args:Count locals:Count code:array<uint8> defined:bool]
+Trap:type = [message:string]
+
+const OPS:dict<string uint8> = ["push"->0x01 "load"->0x02 "store"->0x03 "add"->0x10 "sub"->0x11 "mul"->0x12 "div"->0x13 "mod"->0x14 "neg"->0x15 "lt"->0x20 "eq"->0x21 "jmp"->0x30 "jz"->0x31 "call"->0x40 "ret"->0x41 "print"->0x50 "dup"->0x51 "pop"->0x52 "swap"->0x53]
+const MAX_STACK = 16
+const MAX_DEPTH = 64
+
+# Operand bytes after each opcode, or none for an unknown opcode.
+operand_size = (op:uint8):>Count | none => {
+    if op =? 0x01 return 4
+    if op =? 0x02 or op =? 0x03 or op =? 0x40 return 1
+    if op =? 0x30 or op =? 0x31 return 2
+    if op in? [0x10 0x11 0x12 0x13 0x14 0x15 0x20 0x21 0x41 0x50 0x51 0x52 0x53] return 0
+    none
+}
+
+# The stack effect of an opcode as (values taken, values given).
+effect = (op:uint8 funcs:array<Func> callee:int64):>[Count Count] => {
+    if op =? 0x01 or op =? 0x02 return [0 1]
+    if op =? 0x03 or op =? 0x31 or op =? 0x50 or op =? 0x52 return [1 0]
+    if op =? 0x15 return [1 1]
+    if op =? 0x51 return [1 2]
+    if op =? 0x53 return [2 2]
+    if op =? 0x30 return [0 0]
+    if op =? 0x41 return [1 0]
+    if op =? 0x40 return [(funcs.get(callee) ?? Func["" 0 0 [] false]).args 1]
+    [2 1]
+}
+
+# Little-endian operands; a read past the end gives 0 (the verifier has refused it).
+read16 = (code:array<uint8> at:int64):>int64 => {
+    if at <? 0 or at >=? code.length - 1 return 0
+    int64(code[at]) + 256 * int64(code[at + 1])
+}
+
+read32 = (code:array<uint8> at:int64):>int64 => {
+    if at <? 0 or at >=? code.length - 3 return 0
+    let u = read16(code at) + 65536 * read16(code at + 2)
+    if u >=? 0x80000000 u - 0x100000000 else u
+}
+
+# A signed 64-bit number written in decimal, or none.
+word = (text:string):>int64 | none => {
+    let v = to_int(text) ?? return none
+    if v <? int64.min or v >? int64.max return none
+    int64(v)
+}
+
+hex = (b:uint8):>string => {
+    let digits = "0123456789abcdef"
+    "{digits[int64(b) // 16]}{digits[int64(b) % 16]}"
+}
+
+# `push -3`, `jz done`, `call f`: the bytes, or why the line is wrong.
+assemble = (words:array<string> labels:dict<string int> @funcs:array<Func> @index:dict<string int64>):>array<uint8> | string => {
+    if words.is_empty return "no instruction"
+    let op = OPS.get(words[0]) ?? return "unknown instruction `{words[0]}`"
+    let size = operand_size(op) ?? 0
+    if size =? 0 {
+        if words.length not=? 1 return "`{words[0]}` takes no operand"
+        return [op]
+    }
+    if words.length not=? 2 return "`{words[0]}` takes one operand"
+    let text = words[1]
+    let value:int = 0
+    if op =? 0x30 or op =? 0x31 {
+        value = labels.get(text) ?? return "no label `{text}`"
+    } else if op =? 0x40 {
+        if text not in? index {
+            index[text] = funcs.length
+            funcs.push(Func[text 0 0 [] false])
+        }
+        value = index[text]
+    } else {
+        value = to_int(text) ?? return "`{text}` is not a number"
+    }
+    let limit:int = if size =? 4 2 ^ 31 else 2 ^ (8 * size)
+    let low:int = if size =? 4 -limit else 0
+    if value <? low or value >=? limit return "`{text}` does not fit {size} bytes"
+    let u = if value <? 0 value + 2 ^ 32 else value
+    [op loop i in [0..size) uint8(u // 2 ^ (8 * i) % 256)]
+}
+
+# Every instruction start, or the first byte that does not decode.
+starts = (code:array<uint8>):>array<int64> | string => {
+    let out:array<int64> = []
+    let at = 0
+    loop at <? code.length {
+        let op = code[at]
+        let size = operand_size(op) ?? return "byte {at}: unknown opcode {hex(op)}"
+        if at + size >=? code.length return "byte {at}: operand runs past the end"
+        out.push(at)
+        at += 1 + size
+    }
+    out
+}
+
+# Abstract interpretation of the stack height along every path.
+verify = (funcs:array<Func> f:Func):>int64 | string => {
+    if not f.defined return "{f.name} is not defined"
+    let code = f.code
+    let at_starts = match starts(code) {
+        s:array<int64> => s
+        message:string => return message
+    }
+    let is_start:set<int64> = set[at_starts...]
+    let height:dict<int64 Count> = [0->0]
+    let todo:array<int64> = [0]
+    let deepest = 0
+    loop not todo.is_empty {
+        let at = todo.pop
+        let h = height.get(at) ?? 0
+        if at <? 0 or at >=? code.length return "byte {at}: execution runs off the end"
+        let op = code[at]
+        let size = operand_size(op) ?? 0
+        let callee = int64(code.get(at + 1) ?? 0)
+        if (op =? 0x02 or op =? 0x03) and callee >=? f.locals return "byte {at}: local {callee} of {f.locals}"
+        if op =? 0x40 and (callee >=? funcs.length or not funcs[callee].defined) return "byte {at}: call to undefined {(funcs.get(callee) ?? Func["?" 0 0 [] false]).name}"
+        let [taken given] = effect(op funcs callee)
+        if h <? taken return "byte {at}: stack underflow ({h} < {taken})"
+        let after = h - taken + given
+        if after >? MAX_STACK return "byte {at}: stack deeper than {MAX_STACK}"
+        deepest = max(deepest after)
+        if op =? 0x41 {
+            if h not=? 1 return "byte {at}: ret with {h} values"
+            continue
+        }
+        let next:array<int64> = []
+        if op =? 0x30 or op =? 0x31 {
+            let target = read16(code at + 1)
+            if target not in? is_start return "byte {at}: jump to {target}, not an instruction"
+            next.push(target)
+        }
+        if op not=? 0x30 next.push(at + 1 + size)
+        loop n in next {
+            match height.get(n) {
+                known:Count => if known not=? after return "byte {n}: stack height {known} or {after}"
+                _ => {
+                    height[n] = after
+                    todo.push(n)
+                }
+            }
+        }
+    }
+    deepest
+}
+
+Vm:type = [fuel:int64 depth:int64 printed:array<string>]
+
+# Runs a verified function; the operand stack and locals are checked as
+# they are used, so even a mistaken verifier could only trap.
+exec = (funcs:array<Func> fi:int64 args:array<int64> @vm:Vm):>int64 | Trap => {
+    let f = funcs.get(fi) ?? return Trap["no function {fi}"]
+    if vm.depth >=? MAX_DEPTH return Trap["calls deeper than {MAX_DEPTH} in {f.name}"]
+    vm.depth += 1
+    let locals:array<int64> = fill(0 max(f.locals args.length))
+    loop i in [0..args.length) locals[i] = args[i]
+    let stack:array<int64> = []
+    let at = 0
+    loop at >=? 0 and at <? f.code.length {
+        if vm.fuel <=? 0 return Trap["out of fuel in {f.name} at byte {at}"]
+        vm.fuel -= 1
+        let op = f.code[at]
+        let size = operand_size(op) ?? return Trap["bad opcode in {f.name} at byte {at}"]
+        let arg = int64(f.code.get(at + 1) ?? 0)
+        let here = at
+        at += 1 + size
+        if op =? 0x01 { stack.push(read32(f.code here + 1)); continue }
+        if op =? 0x02 { stack.push(locals.get(arg) ?? 0); continue }
+        if op =? 0x30 { at = read16(f.code here + 1); continue }
+        if op =? 0x40 {
+            let callee = funcs.get(arg) ?? return Trap["no function {arg}"]
+            if stack.length <? callee.args return Trap["stack underflow in {f.name}"]
+            let passed = stack[stack.length - callee.args..]
+            stack.truncate(stack.length - callee.args)
+            match exec(funcs arg passed @vm) {
+                v:int64 => stack.push(v)
+                t:Trap => return t
+            }
+            continue
+        }
+        if stack.is_empty return Trap["stack underflow in {f.name} at byte {here}"]
+        let b = stack.pop
+        if op =? 0x03 { if arg <? locals.length locals[arg] = b; continue }
+        if op =? 0x31 { if b =? 0 at = read16(f.code here + 1); continue }
+        if op =? 0x41 {
+            vm.depth -= 1
+            return b
+        }
+        if op =? 0x50 { vm.printed.push("{b}"); continue }
+        if op =? 0x52 continue
+        if op =? 0x15 {
+            if b =? int64.min return Trap["overflow in {f.name} at byte {here}"]
+            stack.push(-b)
+            continue
+        }
+        if op =? 0x51 { stack.push(b); stack.push(b); continue }
+        if stack.is_empty return Trap["stack underflow in {f.name} at byte {here}"]
+        let a = stack.pop
+        if op =? 0x53 { stack.push(b); stack.push(a); continue }
+        let exact:int = if op =? 0x10 int(a) + b else if op =? 0x11 int(a) - b else if op =? 0x12 int(a) * b else if op =? 0x13 or op =? 0x14 {
+            if b =? 0 return Trap["division by zero in {f.name} at byte {here}"]
+            if op =? 0x13 int(a) // b else int(a) % b
+        } else if op =? 0x20 (if a <? b 1 else 0) else (if a =? b 1 else 0)
+        if exact <? int64.min or exact >? int64.max return Trap["overflow in {f.name} at byte {here}"]
+        stack.push(int64(exact))
+    }
+    Trap["{f.name} ran off its code"]
+}
+
+main = (argv:array<string>) => {
+    let fuel = 10000
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "fuel" and 1 <=? n and n <=? 1000000 fuel = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    let funcs:array<Func> = []
+    let index:dict<string int64> = []
+    let open = -1
+    let body:array<[int64 array<string>]> = []
+    loop n in 1.. and raw in (read_stdin or_throw).lines {
+        let w = raw.split
+        if w.is_empty or w[0].startswith("#") continue
+        if open >=? 0 and w[0] not=? "end" {
+            body.push([n w])
+            continue
+        }
+        let verb = w[0]
+        if verb =? "func" and w.length =? 4 {
+            let args = to_int(w[2]) ?? -1
+            let locals = to_int(w[3]) ?? -1
+            if args <? 0 or locals <? args or locals >? 255 {
+                printl"line {n}: expected `func NAME ARGS LOCALS` with ARGS <= LOCALS <= 255"
+                continue
+            }
+            if w[1] not in? index {
+                index[w[1]] = funcs.length
+                funcs.push(Func[w[1] 0 0 [] false])
+            }
+            let fi = index[w[1]]
+            if fi <? 0 or fi >=? funcs.length continue
+            funcs[fi].args = args
+            funcs[fi].locals = locals
+            open = fi
+            body = []
+        } else if verb =? "end" and open >=? 0 {
+            # Labels first, at the byte each following instruction starts.
+            let labels:dict<string int> = []
+            let at:int = 0
+            loop [_ words] in body {
+                let first = words.get(0) ?? ""
+                if first.endswith(":") labels[first[$clamp ..first.length - 1)] = at
+                else at += 1 + (operand_size(OPS.get(first) ?? 0) ?? 0)
+            }
+            let code:array<uint8> = []
+            let bad = false
+            loop [line words] in body {
+                if (words.get(0) ?? "").endswith(":") continue
+                match assemble(words labels @funcs @index) {
+                    bytes:array<uint8> => code.extend(bytes)
+                    message:string => {
+                        printl"line {line}: {message}"
+                        bad = true
+                    }
+                }
+            }
+            if not bad and open <? funcs.length {
+                funcs[open].code = code
+                funcs[open].defined = true
+                printl"{funcs[open].name}: {code.length} bytes"
+            }
+            open = -1
+        } else if verb =? "verify" and w.length =? 2 {
+            let f = funcs.get(index.get(w[1]) ?? -1) ?? { printl"line {n}: no function {w[1]}"; continue }
+            match verify(funcs f) {
+                deepest:int64 => printl"verify {f.name}: ok, stack up to {deepest}"
+                message:string => printl"verify {f.name}: {message}"
+            }
+        } else if verb =? "run" and w.length >=? 2 {
+            let fi = index.get(w[1]) ?? -1
+            let f = funcs.get(fi) ?? { printl"line {n}: no function {w[1]}"; continue }
+            let args = [loop a in w[2..] word(a)]
+            if args.length not=? f.args or args.any((a) => a is? none) {
+                printl"line {n}: {f.name} takes {f.args} numbers"
+                continue
+            }
+            # (every function it can reach is verified too: each call runs only checked code)
+            let problem = ""
+            let seen:set<int64> = set[fi]
+            let todo = [fi]
+            loop problem.is_empty and not todo.is_empty {
+                let g = funcs.get(todo.pop) ?? break
+                match verify(funcs g) {
+                    message:string => {problem = if g.name =? f.name message else "{g.name}: {message}"}
+                    _ => {
+                        let at_starts = match starts(g.code) {
+                            s:array<int64> => s
+                            _ => []
+                        }
+                        loop at in at_starts {
+                            let callee = int64(g.code.get(at + 1) ?? 0)
+                            if g.code.get(at) =? 0x40 and callee not in? seen {
+                                seen.push(callee)
+                                todo.push(callee)
+                            }
+                        }
+                    }
+                }
+            }
+            if not problem.is_empty {
+                printl"run {w[1..].join(" ")}: refused, {problem}"
+                continue
+            }
+            let vm = Vm[fuel 0 []]
+            let result = exec(funcs fi [loop a in args a ?? 0] @vm)
+            let shown = if vm.printed.is_empty "" else " printing {vm.printed.join(" ")}"
+            match result {
+                v:int64 => printl"run {w[1..].join(" ")}: {v}{shown} ({fuel - vm.fuel} steps)"
+                t:Trap => printl"run {w[1..].join(" ")}: trap: {t.message}{shown}"
+            }
+        } else if verb =? "patch" and w.length =? 4 {
+            let fi = index.get(w[1]) ?? -1
+            let at = to_int(w[2]) ?? -1
+            let v = to_int(w[3]) ?? -1
+            if fi <? 0 or fi >=? funcs.length or at <? 0 or at >=? funcs[fi].code.length or v <? 0 or v >? 255 {
+                printl"line {n}: expected `patch NAME BYTE VALUE` within the code"
+                continue
+            }
+            funcs[fi].code[at] = uint8(v)
+            printl"patched {w[1]} byte {at} to {hex(uint8(v))}"
+        } else if verb =? "dump" and w.length =? 2 {
+            let f = funcs.get(index.get(w[1]) ?? -1) ?? { printl"line {n}: no function {w[1]}"; continue }
+            printl"{f.name}: {[loop b in f.code hex(b)].join(" ")}"
+        } else {
+            printl"line {n}: `{raw.trim}` not understood"
+        }
+    }
+}
