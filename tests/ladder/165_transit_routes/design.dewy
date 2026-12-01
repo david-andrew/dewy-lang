@@ -1,0 +1,261 @@
+# A transit planner. Stdin describes lines and asks questions:
+#
+#   line NAME STATION MIN STATION MIN STATION ...   both ways between neighbors
+#   oneway NAME STATION MIN STATION ...             only in the order written
+#   route FROM TO                                   the quickest trip
+#   reach FROM MINUTES                              every station within reach
+#   close STATION / open STATION                    later trips avoid it, or not
+#
+# Changing lines costs `transfer` minutes. The network keeps its edges in
+# parallel lists and each station's outgoing and incoming edges as lists of
+# edge numbers, all bounded by their siblings' lengths, so walking it checks
+# no bounds. Routes are found by Dijkstra over edges (an edge's state knows
+# its line, so transfers are priced exactly); a report closes with the
+# stations each one-way loop traps and the stations whose closing would cut
+# the network in two.
+#
+# Usage: transit_routes [transfer=MINUTES]
+
+Net:type = [
+    names:array<string>
+    head:array<int64<(<? names.length)>>
+    minutes:array<int64<(>=? 1)> length =? head.length>
+    line:array<string length =? head.length>
+    out:array<array<int64<(<? head.length)>>>
+    back:array<array<int64<(<? names.length)>>>
+]
+
+# A trip: where it starts, the edges taken and the minutes they take with
+# transfers.
+Trip:type = [start:int64 edges:array<int64> minutes:int]
+
+station = (@net:Net name:string):>int64 => {
+    let at = net.names.index_of(name) ?? -1
+    if 0 <=? at and at <? net.names.length return at
+    net.names.push(name)
+    net.out.push([])
+    net.back.push([])
+    net.names.length - 1
+}
+
+link = (@net:Net a:int64 b:int64 minutes:int64<(>=? 1)> line:string):>void => {
+    if a <? 0 or a >=? net.names.length or b <? 0 or b >=? net.names.length return
+    net.head.push(b)
+    net.minutes.push(minutes)
+    net.line.push(line)
+    let e = net.head.length - 1
+    if a <? net.out.length net.out[a].push(e)
+    if b <? net.back.length net.back[b].push(a)
+}
+
+# `line Red A 3 B 4 C`: the stations and the minutes between them.
+add_line = (@net:Net words:array<string> both:bool):>string | none => {
+    if words.length <? 4 or words.length % 2 not=? 1 return "expected NAME STATION MIN STATION ..."
+    let name = words[1]
+    let prev = station(@net words[2])
+    let i = 3
+    loop i + 1 <? words.length {
+        let m = to_int(words[i]) ?? return "`{words[i]}` is not a number of minutes"
+        if m <? 1 or m >? 600 return "a hop takes 1 to 600 minutes, not {m}"
+        let next = station(@net words[i + 1])
+        link(@net prev next int64(m) name)
+        if both link(@net next prev int64(m) name)
+        prev = next
+        i += 2
+    }
+    none
+}
+
+# The quickest trip from `a` to `b` avoiding closed stations, or none. Ties
+# go to the lower edge number, so trips are reproducible.
+quickest = (net:Net a:int64 b:int64 closed:set<int64> transfer:int64):>Trip | none => {
+    if a =? b return Trip[a [] 0]
+    let n = net.head.length
+    let dist = fill(-1 n)
+    let prev:array<int64> = fill(-1 n)
+    let heap:Heap<int64> = []
+    let scale = float64(n + 1)
+    if 0 <=? a and a <? net.out.length {
+        loop e in net.out[a] {
+            if net.head[e] in? closed continue
+            dist[e] = net.minutes[e]
+            heap.push(e float64(net.minutes[e]) * scale + float64(e))
+        }
+    }
+    let settled = fill(false n)
+    loop heap.length >? 0 {
+        let e = heap.pop
+        if e <? 0 or e >=? n or settled[e] continue
+        settled[e] = true
+        let here = net.head[e]
+        if here =? b {
+            let path:array<int64> = []
+            let at = e
+            loop at >=? 0 and at <? n {
+                path.push(at)
+                at = prev[at]
+            }
+            return Trip[a path.reversed dist[e]]
+        }
+        if here >=? net.out.length continue
+        loop f in net.out[here] {
+            if settled[f] or net.head[f] in? closed or net.head[f] =? a continue
+            let cost = dist[e] + net.minutes[f] + (if net.line[f] =? net.line[e] 0 else transfer)
+            if dist[f] <? 0 or cost <? dist[f] {
+                dist[f] = cost
+                prev[f] = e
+                heap.push(f float64(cost) * scale + float64(f))
+            }
+        }
+    }
+    none
+}
+
+# The trip as rides on one line each: `Red A→C 7`.
+rides = (net:Net trip:Trip):>array<string> => {
+    let out:array<string> = []
+    let here = net.names.get(trip.start) ?? "?"
+    let i = 0
+    loop i <? trip.edges.length {
+        let first = trip.edges[i]
+        if first <? 0 or first >=? net.head.length break
+        let last = first
+        let minutes = 0
+        loop i <? trip.edges.length {
+            let e = trip.edges[i]
+            if e <? 0 or e >=? net.head.length or net.line[e] not=? net.line[first] break
+            minutes += net.minutes[e]
+            last = e
+            i += 1
+        }
+        let to = net.names[net.head[last]]
+        out.push("{net.line[first]} {here}→{to} {minutes}")
+        here = to
+    }
+    out
+}
+
+# Stations reachable from `s` over open stations: along edges, against them,
+# or both ways.
+reachable = (net:Net s:int64 along:bool against:bool closed:set<int64>):>set<int64> => {
+    let seen:set<int64> = set[s]
+    let todo = [s]
+    loop not todo.is_empty {
+        let v = todo.pop
+        if v <? 0 or v >=? net.back.length continue
+        if along and v <? net.out.length {
+            loop e in net.out[v] {
+                let w = net.head[e]
+                if w in? seen or w in? closed continue
+                seen.push(w)
+                todo.push(w)
+            }
+        }
+        if against {
+            loop w in net.back[v] {
+                if w in? seen or w in? closed continue
+                seen.push(w)
+                todo.push(w)
+            }
+        }
+    }
+    seen
+}
+
+main = (argv:array<string>) => {
+    let transfer = 4
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "transfer" and 0 <=? n and n <=? 60 transfer = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    let net = Net[[] [] [] [] [] []]
+    let closed:set<int64> = []
+    let n = 0
+    loop raw in (read_stdin or_throw).lines {
+        n += 1
+        let w = raw.split
+        if w.is_empty or w[0].startswith("#") continue
+        let verb = w[0]
+        if verb =? "line" or verb =? "oneway" {
+            let bad = add_line(@net w verb =? "line")
+            if bad isnt? none printl"line {n}: {bad}"
+            continue
+        }
+        if w.length not=? (if verb =? "close" or verb =? "open" 2 else 3) {
+            printl"line {n}: `{raw.trim}` not understood"
+            continue
+        }
+        let a = net.names.index_of(w[1]) ?? -1
+        if a <? 0 {
+            printl"line {n}: no station {w[1]}"
+            continue
+        }
+        if verb =? "close" or verb =? "open" {
+            if verb =? "close" closed.push(a) else closed.remove(a);
+            printl"{verb} {w[1]}"
+        } else if verb =? "route" {
+            let to = w.get(2) ?? ""
+            let b = net.names.index_of(to) ?? -1
+            if b <? 0 {
+                printl"line {n}: no station {to}"
+                continue
+            }
+            match quickest(net a b closed transfer) {
+                t:Trip => {
+                    let parts = rides(net t)
+                    printl"route {w[1]} → {to}: {t.minutes} min, {max(0 parts.length - 1)} changes: {parts.join(", ")}"
+                }
+                _ => printl"route {w[1]} → {to}: no way"
+            }
+        } else if verb =? "reach" {
+            let limit = to_int(w.get(2) ?? "") ?? -1
+            let within:array<string> = []
+            loop b in [0..net.names.length) {
+                if b =? a or b in? closed continue
+                let t = quickest(net a b closed transfer) ?? continue
+                if t.minutes <=? limit within.push("{net.names[b]} {t.minutes}")
+            }
+            printl"reach {w[1]} in {limit} min: {if within.is_empty "nowhere" else within.join(", ")}"
+        } else {
+            printl"line {n}: `{verb}` not understood"
+        }
+    }
+
+    printl""
+    printl"{net.names.length} stations, {net.head.length} edges"
+    let none_closed:set<int64> = []
+    # Where one-way lines trap travellers: stations that others reach but that
+    # cannot get back to them.
+    loop t in [0..net.names.length) {
+        let ahead = reachable(net t true false none_closed)
+        let behind = reachable(net t false true none_closed)
+        let stuck = [loop s in [0..net.names.length) if s in? behind and s not in? ahead net.names[s]]
+        if not stuck.is_empty printl"{net.names[t]} is a trap: no way back to {stuck.length} stations, {stuck.sorted[$clamp ..3).join(" ")}…"
+    }
+    # Stations whose closing cuts the others apart, ignoring direction.
+    let critical:array<string> = []
+    loop s in [0..net.names.length) {
+        let others = [loop t in [0..net.names.length) if t not=? s t]
+        if others.is_empty continue
+        let cut:set<int64> = set[s]
+        let joined = reachable(net others[0] true true cut)
+        if joined.length <? others.length critical.push(net.names[s])
+    }
+    printl"critical stations: {if critical.is_empty "none" else critical.join(" ")}"
+    # The station with the most edges in and out, the first by name on a tie.
+    let busiest = ""
+    let best = ""
+    let most = -1
+    loop s in [0..net.names.length) {
+        let out = (net.out.get(s) ?? []).length
+        let back = (net.back.get(s) ?? []).length
+        if out + back >? most or out + back =? most and net.names[s] <? best {
+            best = net.names[s]
+            busiest = "{best} with {out} out and {back} in"
+            most = out + back
+        }
+    }
+    printl"busiest: {busiest}"
+}
