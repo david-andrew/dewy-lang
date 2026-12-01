@@ -37,7 +37,7 @@ from p"ownership.jo" import (ownership_fact_cleanup)
 from p"proofs.jo" import (ResultEvidence)
 from p"refine.jo" import (ref_predicates refine_active)
 from p"refine_metadata.dewy" import (ref_interval ref_nested_formals representation_type)
-from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom)
 from p"types.jo" import (T_BOOL T_INT T_STR T_U8 telem tkind types)
 
 LoopWord:type=int64<overflow='wrap'>
@@ -1191,9 +1191,10 @@ from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"facts_index_writes.dewy" import (fact_constant)
 from p"facts_compare.dewy" import (fact_compare)
 from p"refine_metadata.dewy" import (refine_storage)
-from p"refine_transfers.dewy" import (ref_assume)
+from p"refine_transfers.dewy" import (ref_assume ref_project)
+from p"type_ops.dewy" import (zonk)
 from p"types.jo" import (is_int prune)
-from p"node_store.dewy" import (node_op)
+from p"node_store.dewy" import (node_aux2 node_op)
 
 # Jo owns the speculation and shared step budget. Bind their places once;
 # nested attempts retain direct reads and restore only the original fields.
@@ -1297,6 +1298,7 @@ fact_generator_element=(n:LoopWord source:LoopWord @body:FactState):>void=>$unsa
 
 # Checked arena IDs; paths may have conversion/field wrappers. No view escapes.
 fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
+    if nodes.ptr[m].kind =? 'conv' {return fact_loop_contract_local(m)}
     if tkind(fact_type(ntype(LoopWord(nodes.ptr[m].a)))) not=? 'array' {return 0}
     let a:LoopWord=LoopWord(nodes.ptr[m].a)
     loop fact_field_node(a) {a=LoopWord(nodes.ptr[a].a)}
@@ -1306,6 +1308,53 @@ fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
     # SK.local is the frozen node-ABI ordinal 1.
     if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[x].aux not=? 1 {return 0}
     LoopWord(nodes.ptr[x].sym)
+}
+
+# `use(net prev)` against `a:addr<(<? net.names.length)>`: a refined argument that is a local,
+# bounded by a length another argument (a name or its fields) projects, is demanded as an
+# index `net.names[prev]` is, so a loop carrying the local keeps it below that length
+# (fact_loop_bounds). Registered by slice preparation per call. O(atoms).
+let fact_loop_contracts:dict<int64 int64>=dict<int64 int64>()
+fact_loop_contract_atom=(m:LoopWord):>RefAtom | none=>$unsafe {
+    let call=fact_loop_contracts.get(m) ?? return none
+    let t=prune(zonk(LoopWord(node_aux2(nodes.ptr[m].op_ext))))
+    if types.ptr[t].kind not=? 'refined' {return none}
+    loop atom in ref_predicates[LoopWord(types.ptr[t].st)] {
+        let path=atom.b.path
+        if atom.op =? 'lt' and atom.a.kind =? 0 and atom.a.path.length =? 0 and atom.a.offset =? 0 and atom.b.kind =? 2 and atom.b.offset =? 0 and path.length >? 0 and path[path.length - 1] =? -1 and 0 <=? atom.b.value and atom.b.value <? nkids(call) {return atom}
+    }
+    none
+}
+fact_loop_contract_local=(m:LoopWord):>LoopWord=>$unsafe {
+    if not fact_loop_contracts.has(m) or nodes.ptr[m].aux not=? int32(int64(CV.refinement)) {return 0}
+    let x=LoopWord(nodes.ptr[m].a)
+    loop nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
+    if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[x].aux not=? 1 {return 0}
+    if fact_loop_contract_atom(m) is? none {return 0}
+    LoopWord(nodes.ptr[x].sym)
+}
+# Registers call n's refined arguments that can be loop demands. O(arguments).
+fact_loop_contract_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
+    loop i in [0..nkids(n)) {
+        let arg=kid(n i)
+        if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}
+        fact_loop_contracts[arg]=n
+        let atom=fact_loop_contract_atom(arg) ?? continue
+        # (the bounding argument: a name or fields of one, which reading changes nothing)
+        let e=kid(n atom.b.value)
+        loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'field' {e=LoopWord(nodes.ptr[e].a)}
+        if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? 1 and fact_loop_contract_local(arg) >? 0 {out.push(arg)}
+    }
+}
+# The length a registered argument's contract bounds it by, in s; else 0.
+fact_loop_contract_length=(@s:FactState m:LoopWord):>LoopWord=>$unsafe {
+    let call=fact_loop_contracts.get(m) ?? return 0
+    let atom=fact_loop_contract_atom(m) ?? return 0
+    let e=kid(call atom.b.value)
+    loop nodes.ptr[e].kind =? 'addr' {e=LoopWord(nodes.ptr[e].a)}
+    let held=fact_route_last(@s fact_route(e @s))
+    if held =? 0 {return 0}
+    ref_project(atom.b held @s)
 }
 
 # Preserve ordered demand selection, duplicates and the four-candidate cap.
@@ -1357,6 +1406,10 @@ fact_loop_bound_terms=(@s:FactState m:LoopWord):>[int64 int64]=>$unsafe {
     let l=fact_loop_index_local(m)
     let i=fact_binding(s PlaceIdentity('local' LoopWord(locals.ptr[l].owner) l))
     if i <? 0 {return [0 0]}
+    if nodes.ptr[m].kind =? 'conv' {
+        let length=fact_loop_contract_length(@s m)
+        return if length =? 0 {[0 0]} else {[s.bindings[i].value length]}
+    }
     let held=fact_route_last(@s fact_route(LoopWord(nodes.ptr[m].a) @s))
     if held =? 0 {return [0 0]}
     [s.bindings[i].value fact_project(@s held (-1) false T_INT)]
@@ -1369,20 +1422,21 @@ fact_loop_bound_entry=(demands:array<int64> @s:FactState):>array<int64>=>{
     }
     kept
 }
-fact_loop_bound_holds=(@s:FactState m:LoopWord):>bool=>{
+fact_loop_bound_holds=(@s:FactState m:LoopWord):>bool=>$unsafe {
     if not s.live {return true}
     let terms=fact_loop_bound_terms(@s m)
     if terms[0] =? 0 {return false}
+    # (an argument's contract bounds it from above only: fact_loop_contracts)
     let zero=fact_constant(@s 0)
-    fact_compare(s 'le' zero terms[0]) =? 1 and fact_compare(s 'lt' terms[0] terms[1]) =? 1
+    (nodes.ptr[m].kind =? 'conv' or fact_compare(s 'le' zero terms[0]) =? 1) and fact_compare(s 'lt' terms[0] terms[1]) =? 1
 }
-fact_loop_bound_assume=(@s:FactState m:LoopWord at:LoopWord):>void=>{
+fact_loop_bound_assume=(@s:FactState m:LoopWord at:LoopWord):>void=>$unsafe {
     let terms=fact_loop_bound_terms(@s m)
     if terms[0] =? 0 {return}
     fact_difference(@s terms[0] terms[1] (-1) at)
     let b=fact_bound(s terms[0])
     let h:LoopWord=fact_bound(s terms[1]).hi
-    b.lo=max(b.lo 0)
+    if nodes.ptr[m].kind not=? 'conv' {b.lo=max(b.lo 0)}
     if h >? 0 and h not=? FACT_MAX {b.hi=min(b.hi h - 1)}
     fact_set_bound(@s terms[0] b)
 }
