@@ -151,7 +151,14 @@ __tx_eat = (r: mut __TextIn, c: u8) -> bool:
     false
 
 __tx_want = (r: mut __TextIn, c: u8):
-    if not __tx_eat(r, c): __tx_fail(r, "expected '{chr(c)}'")
+    if not __tx_eat(r, c): __tx_fail(r, "expected '{__tx_mark(r, c)}'")
+
+# (a mark as the text being read writes it: JSON lists for tuples and vectors, ':' for '=')
+__tx_mark = (r: __TextIn, c: u8) -> str:
+    if r.json and c == '(': return "["
+    if r.json and c == ')': return "]"
+    if r.json and c == '=': return ":"
+    chr(c)
 
 # JSON wraps a payload variant as {"variant": [fields]}; text keeps variant(fields).
 __tx_enum_open = (r: mut __TextIn) -> bool:
@@ -206,7 +213,10 @@ __tx_open = (r: mut __TextIn):
             if r.s[r.i] == '[': depth += 1
             else if r.s[r.i] == ']': depth -= 1
             r.i += 1
-    __tx_want(r, '(')
+    if not r.json: __tx_want(r, '(')
+    else if not __tx_eat(r, '('):
+        __tx_fail(r, "expected an object")
+        return
     if r.json:
         r.objects.push(r.names.len())
         r.objects.push(r.nobjects)
@@ -243,7 +253,8 @@ __tx_field = (r: mut __TextIn) -> bool:
             r.objects.truncate(r.objects.len() - 2)
         return false
     if r.i >= len(r.s):
-        __tx_fail(r, "expected ')'")
+        if r.json: __tx_fail(r, "expected '}}'")
+        else: __tx_fail(r, "expected ')'")
         return false
     __tx_word_at(r, false)
     if r.n1 == r.n0:
