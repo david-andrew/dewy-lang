@@ -56,6 +56,12 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    [compiler_workarounds.md](docs/design/compiler_workarounds.md) lists hand-shaped
    patterns the speed work uses that a language or library facility could replace,
    e.g. self-recursive guards that only block inlining (~147 sites).
+8. **After the moonshot** (David, 12-01; not before it ends, since it owns codegen and
+   storage layout): (a) more targets, at the current x86-64 compile speed and code
+   quality, under the final target names (waits on D46); (b) cross-compiling from any
+   host to any supported target; (c) fully bootstrapped in Dewy: no Jo modules left
+   (94 today), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
+   David may add two Raspberry Pis (3B, 4) for native aarch64 and 32-bit ARM runs.
 
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
