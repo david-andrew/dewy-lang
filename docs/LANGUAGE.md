@@ -2830,7 +2830,10 @@ a `[int64 int64|float64]`, and on a `[int64 int64|string]` is an error naming
 position 1. A dominating `i =? 0` holds it to position 0, so `if i =? 0 {t[i] = 42}` works on a
 `[int64 string]`. `.length` is the number of positions,
 and `let [n name] = entry` unpacks it. It prints as an array, `[7 "seven"]`, and
-is how implementation-language tuples such as `(str, u8[])` appear in Dewy.
+is how implementation-language tuples such as `(str, u8[])` appear in Dewy. A
+callback's literal result of values of different kinds, where the callee's type
+parameter takes it, is such a tuple without an annotation: `rows.sorted(key=(r) =>
+[-r.total r.name])` sorts by a `[rational string]` key.
 
 A literal of sibling records (types minted in one family) keeps their
 positions: with `Circle` and `Square` minted from `Shape`,

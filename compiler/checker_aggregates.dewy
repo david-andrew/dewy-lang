@@ -5,7 +5,7 @@ from p"node_store.dewy" import (Node node_sval)
 from p"checker_types.dewy" import (TypeInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
-from p"type_constructors.dewy" import (tb_mk_array tb_mk_var)
+from p"type_constructors.dewy" import (tb_mk_array tb_mk_tuple tb_mk_var)
 # Array and record literals own their reading: positional records, fixed and
 # repeated arrays, tuples and dictionaries written as arrays, element typing with
 # spreads and multi-value packs, and the element type a literal defaults to.
@@ -210,6 +210,15 @@ xr_elements=(n:XRWord expected:XRWord ex:XRWord et:XRWord):>CheckerAggregateResu
         else if xr_in_dewy(n) {elt=xr_math_int[0]}
         else {elt=xr_int_type[0]}
     }
+    # `sorted(key=(r) => [-r.v r.name])`: a callback's result (134217728, NF_RECORD, marked by
+    # check_lambda_body) where a type parameter's value goes: values of their own kinds are a
+    # tuple, a type per position (an array holds one kind)
+    if xr_flag(n 134217728) and ex not=? 0 and xr_kind(ex) =? 'var' and not spread and xr_count(n) >=? 2 and xr_in_dewy(n) and xr_mixed(n) {
+        let parts:array<int64>=[]
+        loop i in [0..xr_count(n)) {parts.push(tu_prune(xr_host[0].finalize(xr_kid(n i))))}
+        xr_nodes[0][n].kind='tuple'
+        return [type=tb_mk_tuple(parts) bypass=false]
+    }
     xr_host[0].coerce_elements(n elt spread)
     if spread {xr_nodes[0][n].aux=2}
     if et not=? 0 and xr_kind(et) not=? 'var' {return [type=ex bypass=false]}
@@ -279,6 +288,21 @@ xr_array=(n:XRWord expected:XRWord ex:XRWord exk:TK):>CheckerAggregateResult=>$u
         return [type=tb_mk_array(tb_mk_var()) bypass=false]
     }
     xr_elements(n expected ex et)
+}
+# Whether a literal's typed elements are of different kinds (a number, text, a truth value or
+# another type each its own kind; numeric literals take any number's). O(elements).
+xr_mixed=(n:XRWord):>bool=>$unsafe {
+    let first:XRWord=0
+    loop i in [0..xr_count(n)) {
+        let c=xr_kid(n i)
+        let t=tu_prune(XRWord(xr_nodes[0].ptr[c].type))
+        if t =? 0 or xr_flag(c 256) {continue}
+        let k=xr_types[0].ptr[t].kind
+        let kind:XRWord=if k =? 'int_' or k =? 'float_' {-1} else if k =? 'str_' {-2} else if k =? 'bool_' {-3} else if k =? 'var' {0} else {t}
+        if kind =? 0 {continue}
+        if first =? 0 {first=kind} else if kind not=? first {return true}
+    }
+    false
 }
 # An empty literal where a dictionary is expected, in Dewy: `[]` is an empty one.
 xr_dewy_map=(n:XRWord ex:XRWord):>bool=>$unsafe {xr_host[0].map_type(ex) and xr_in_dewy(n)}

@@ -5,7 +5,7 @@ from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_block_entries.dewy" import (check_block)
 from p"checker_scope_symbols.dewy" import (new_local scope_mark scope_reset)
-from p"ast.jo" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_VOID clone has_flag kid kids nkids nodes)
+from p"ast.jo" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_RECORD NF_VOID add_flag clone has_flag kid kids nkids nodes)
 from p"ast_rest.dewy" import (lambda_captures)
 from p"check.jo" import (LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms)
 from p"checker_place_escapes.dewy" import (returned_place)
@@ -108,6 +108,17 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     let want=infer or tkind(LambdaBodyWord(ctxs[context].ret)) not=? 'void_'
     let exp:LambdaBodyWord=0
     if not infer {exp=LambdaBodyWord(ctxs[context].ret)}
+    # (`key=(r) => [-r.v r.name]`: a literal result where a type parameter goes says so, and its
+    # values of different kinds are a tuple, checker_aggregates xr_elements; NF_RECORD marks
+    # such an array literal)
+    else if ret_hint not=? 0 and tkind(ret_hint) =? 'var' and nkids(body) >? 0 {
+        let last=kid(body (LambdaBodyWord(nkids(body)) - 1))
+        let result=LambdaBodyWord(nodes[last].a)
+        if nodes[last].kind =? 'exprstmt' and nodes[result].kind =? 'array' and not has_flag(lam NF_LANG_BODY) {
+            exp=LambdaBodyWord(ctxs[context].ret)
+            add_flag(result NF_RECORD)
+        }
+    }
     if want and nkids(body) >? 0 and nodes[kid(body (LambdaBodyWord(nkids(body)) - 1))].kind =? 'exprstmt' {returned_place(LambdaBodyWord(nodes[kid(body (LambdaBodyWord(nkids(body)) - 1))].a))}
     let sink = @sink_fn
     let mode = @sink_body_mode
