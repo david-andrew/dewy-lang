@@ -1316,7 +1316,8 @@ fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
 # (fact_loop_bounds). Registered by slice preparation per call. O(atoms).
 let fact_loop_contracts:dict<int64 int64>=dict<int64 int64>()
 fact_loop_contract_atom=(m:LoopWord):>RefAtom | none=>$unsafe {
-    let call=fact_loop_contracts.get(m) ?? return none
+    if not fact_loop_contracts.has(m) {return none}
+    let call=fact_loop_contracts[m]
     let t=prune(zonk(LoopWord(node_aux2(nodes.ptr[m].op_ext))))
     if types.ptr[t].kind not=? 'refined' {return none}
     loop atom in ref_predicates[LoopWord(types.ptr[t].st)] {
@@ -1339,7 +1340,9 @@ fact_loop_contract_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
         let arg=kid(n i)
         if nodes.ptr[arg].kind not=? 'conv' or nodes.ptr[arg].aux not=? int32(int64(CV.refinement)) {continue}
         fact_loop_contracts[arg]=n
-        let atom=fact_loop_contract_atom(arg) ?? continue
+        let found=fact_loop_contract_atom(arg)
+        if found is? none {continue}
+        let atom:RefAtom=found
         # (the bounding argument: a name or fields of one, which reading changes nothing)
         let e=kid(n atom.b.value)
         loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'field' {e=LoopWord(nodes.ptr[e].a)}
@@ -1348,8 +1351,11 @@ fact_loop_contract_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
 }
 # The length a registered argument's contract bounds it by, in s; else 0.
 fact_loop_contract_length=(@s:FactState m:LoopWord):>LoopWord=>$unsafe {
-    let call=fact_loop_contracts.get(m) ?? return 0
-    let atom=fact_loop_contract_atom(m) ?? return 0
+    if not fact_loop_contracts.has(m) {return 0}
+    let call=fact_loop_contracts[m]
+    let found=fact_loop_contract_atom(m)
+    if found is? none {return 0}
+    let atom:RefAtom=found
     let e=kid(call atom.b.value)
     loop nodes.ptr[e].kind =? 'addr' {e=LoopWord(nodes.ptr[e].a)}
     let held=fact_route_last(@s fact_route(e @s))
