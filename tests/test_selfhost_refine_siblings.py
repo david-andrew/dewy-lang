@@ -6,7 +6,7 @@ import pytest
 
 pytestmark = pytest.mark.nightly
 
-DIRS = ('record_paired_fields', 'sibling_length', 'dict_sibling', 'self_length')
+DIRS = ('record_paired_fields', 'sibling_length', 'sibling_lists', 'dict_sibling', 'self_length')
 
 
 def test_refine_siblings_match_twin(compiler, tmp_path, monkeypatch):

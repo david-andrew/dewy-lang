@@ -20,7 +20,7 @@ CASES = [
 ]
 # Field stores and length changes on dependent records and refined storage, paired runs,
 # private candidates and structural record conversions.
-PATTERNS = ('record_paired_fields/*.dewy', 'sibling_length/*.dewy', 'dict_sibling/*.dewy',
+PATTERNS = ('record_paired_fields/*.dewy', 'sibling_length/*.dewy', 'sibling_lists/*.dewy', 'dict_sibling/*.dewy',
             'length_in_place/*.dewy', 'refine_dependent_alias/*.dewy', 'record_field_shape/*.dewy',
             'refinement_aggregates/*.dewy', 'self_length/runtime_*.dewy', 'self_length/grow*.dewy',
             'decided_path_contracts/*.dewy', 'conversion/*record*.dewy')

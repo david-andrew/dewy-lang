@@ -98,7 +98,7 @@ def test_refine_transfers_state_twins(compiler, tmp_path, release):
 
 def test_refine_transfers_program_twins(compiler, tmp_path, monkeypatch):
     patterns = ('refinements/*.dewy', 'refine_proven_rows/*.dewy',
-                'self_length/*.dewy', 'sibling_length/*.dewy', 'dict_sibling/*.dewy',
+                'self_length/*.dewy', 'sibling_length/*.dewy', 'sibling_lists/*.dewy', 'dict_sibling/*.dewy',
                 'record_paired_fields/*.dewy', 'uint64_ceiling/*.dewy',
                 'refine_length_helpers/*.dewy', 'nd_contracts/*.dewy')
     cases = sorted({str(p.relative_to(ROOT / 'tests/cases'))[:-5]

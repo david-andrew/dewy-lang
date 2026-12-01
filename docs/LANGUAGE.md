@@ -3388,17 +3388,23 @@ its own lower bound. Construction and replacing either field check every element
 pushing or inserting into `next` checks the value against `nodes.length`, and `next.extend(xs)`
 checks every element of `xs` once; and every read knows
 the bound, so `g.nodes[g.next[i]]` and `loop e in g.next printl(g.nodes[e])` check no bounds.
-The bound is on the field's direct elements only: for lists of indexes, as an adjacency list,
-name a constant (`const n = names.length`, then `array<array<addr<(<? n)>>>`) or keep one entry
-per edge. A key callback reading the record (`t.order.sort(key=(i) => t.words[i])`) knows its
-parameter is below the sibling's length.
+The bound can also be on the elements of a field's lists, as an adjacency list's
+`Graph:type = [names:array<string> edges:array<array<int64<(<? names.length)>>>]`:
+construction and replacing a field check every element of every list; `g.edges[i].push(j)`,
+`g.edges[i].insert(j at)` and `g.edges[i][k] = j` check `j` against `names.length`;
+`g.edges[i] = row`, `g.edges.push(row)` and `g.edges[i].extend(row)` check every element of
+`row` once; and every read knows the bound, so `g.names[g.edges[i][k]]`,
+`loop e in g.edges[i] printl(g.names[e])` and `loop row in g.edges loop e in row ...` check no
+bounds. A list's selector is a name, literal or arithmetic, as for any checked store. Deeper
+nesting is a declaration error. A key callback reading the record
+(`t.order.sort(key=(i) => t.words[i])`) knows its parameter is below the sibling's length.
 Growing `nodes` (an element read before or after a call that rewrote `next` stays a valid index; `nodes`
 may be self-length itself, its pushed values checked against its own length), permuting either field (`swap`, `reverse`, the `sort` family) and shrinking
-or clearing `next` keep the bound and work in place. Making
+or clearing `next`, or `edges` or one of its lists, keep the bound and work in place. Making
 `nodes` shorter (`pop`, `truncate`, `remove`, `clear`, a shorter replacement, also through an
 alias) is a compile error unless the elements are known to fit, as after clearing or emptying
-`next` first; under `$runtime_checks` it checks every element of `next`, O(n), before changing
-the record. A dictionary field's values can have the same bound,
+`next` first; under `$runtime_checks` it checks every element of `next` (of every list of
+`edges`), O(n), before changing the record. A dictionary field's values can have the same bound,
 `Trie:type = [terminal:array<bool> edges:dict<string int64<(<? terminal.length)>>]`: a literal's
 values are checked when the record is built, a store or `insert_if_absent` checks the value
 against `terminal.length`, and `t.edges[k]` and the value of `t.edges.get(k)` are known to be

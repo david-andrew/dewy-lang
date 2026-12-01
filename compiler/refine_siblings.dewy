@@ -14,7 +14,8 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN last_checked)
-from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_SELF_BOUND FACT_SIB_BOUND FactProjection FactState)
+from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FACT_SELF_BOUND FACT_SIB_BOUND FACT_SIB_NESTED FactProjection FactState)
+from p"facts_plans.dewy" import (fact_component_selector)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare)
 from p"facts_lengths.dewy" import (fact_difference)
@@ -64,7 +65,7 @@ ref_pair_tied=(t:RefineSibWord at:RefineSibWord):>array<int64>=>$unsafe {
         if types.ptr[ft].kind =? 'refined' {
             loop atom in ref_predicates[RefineSibWord(types.ptr[ft].st)] {
                 # (a bound on elements leaves the lengths free: ref_sib_in_place)
-                if ref_sib_atom(atom) {continue}
+                if ref_sib_atom(atom) or ref_sib_list_atom(atom) {continue}
                 loop term in [atom.a atom.b] {
                     if term.kind =? 5 and term.value =? at and term.path.length =? 1 and term.path[0] =? -1 {named=true}
                 }
@@ -72,7 +73,7 @@ ref_pair_tied=(t:RefineSibWord at:RefineSibWord):>array<int64>=>$unsafe {
         }
         if types.ptr[own].kind =? 'refined' {
             loop atom in ref_predicates[RefineSibWord(types.ptr[own].st)] {
-                if ref_sib_atom(atom) {continue}
+                if ref_sib_atom(atom) or ref_sib_list_atom(atom) {continue}
                 loop term in [atom.a atom.b] {
                     if term.kind =? 5 and term.value =? i and term.path.length =? 1 and term.path[0] =? -1 {named=true}
                 }
@@ -349,6 +350,31 @@ ref_pair_op_name=(id:IN):>string=>{
 ref_sib_atom=(atom:RefAtom):>bool=>{
     atom.a.kind =? 6 and atom.b.kind =? 5
 }
+# Every element of every list a field holds, bounded by a sibling (ref_sib_nested), or by the
+# array a value goes into (term kind 6, ref_sib_extension).
+ref_sib_list_atom=(atom:RefAtom):>bool=>{
+    atom.a.kind =? 9 and (atom.b.kind =? 5 or atom.b.kind =? 6)
+}
+ref_sib_lists=(t0:RefineSibWord):>bool=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'refined' {return false}
+    loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
+        if ref_sib_list_atom(atom) {return true}
+    }
+    false
+}
+# The record field a sibling-bounded place is: the place itself, or for a list of such a field,
+# `g.edges[i]`, the field holding it; else 0. O(alias depth).
+ref_sib_place_field=(place0:RefineSibWord):>int64=>$unsafe {
+    let place=ref_place_alias(place0)
+    if nodes.ptr[place].kind =? 'index' and nodes.ptr[place].aux =? 0 {
+        let field=ref_place_alias(RefineSibWord(nodes.ptr[place].a))
+        if nodes.ptr[field].kind =? 'field' and nodes.ptr[field].aux >=? 0 and ref_sib_lists(refine_storage(field ntype(field))) {return field}
+        return 0
+    }
+    if nodes.ptr[place].kind not=? 'field' or nodes.ptr[place].aux <? 0 {return 0}
+    place
+}
 # The element a value with a sibling or self-length bound holds: an array's element, or a
 # dictionary's value.
 ref_held_element=(t:RefineSibWord):>int64=>$unsafe {
@@ -378,9 +404,49 @@ ref_sib_field=(ft0:RefineSibWord name:RefineSibWord pos:RefineSibWord):>int64=>$
     ref_self_elements[prune(out)]=made[2]
     out
 }
-# (a sibling's length named deeper than a field's direct element, as an adjacency list's
-# `edges:array<array<int64<(<? names.length)>>>`: no one array's length change could keep it)
-ref_sib_nested=(t0:RefineSibWord name:RefineSibWord at:RefineSibWord pos:RefineSibWord depth:RefineSibWord):>void=>$unsafe {
+# `edges:array<array<int64<(<? names.length)>>>`: every element of every list a field holds
+# bounded by a sibling's length, as the field's contract, every element of every element (term
+# kind 9) op the sibling's length. Each list is held as a sibling-bounded field's array is
+# (ref_self_elements gives that type for `g.edges[i]`), so a store, push or loop through a list
+# reuses that route, the list's place standing for the field (ref_sib_place_field). Deeper
+# nesting, or a contract between the levels, is a declaration error. Returns the field's type;
+# else 0. O(atoms) once per record type.
+ref_sib_nested=(t0:RefineSibWord name:RefineSibWord at:RefineSibWord pos:RefineSibWord):>int64=>$unsafe {
+    let ft=prune(t0)
+    let outer=ft
+    if types.ptr[ft].kind =? 'refined' {outer=prune(RefineSibWord(types.ptr[ft].elem))}
+    if types.ptr[outer].kind =? 'array' {
+        let list=prune(RefineSibWord(types.ptr[outer].elem))
+        let element=if types.ptr[list].kind =? 'array' {prune(RefineSibWord(types.ptr[list].elem))} else {0}
+        if element not=? 0 and types.ptr[element].kind =? 'refined' and not ref_sib_names(element at) {
+            let made=ref_sib_bound(element name pos outer not=? ft)
+            if made[0] not=? 0 {
+                let held=mk_refined(mk_array(made[0]) made[1])
+                ref_self_elements[prune(held)]=made[2]
+                let atoms:array<RefAtom>=[]
+                loop atom in ref_predicates[made[1]] {atoms.push(RefAtom(atom.op RefTerm(9) atom.b))}
+                let predicate=ref_intern(atoms)
+                ref_span_copy(made[1] predicate)
+                let out=mk_refined(mk_array(mk_array(made[0])) predicate)
+                ref_self_elements[prune(out)]=held
+                runtime_fn("__first_list_element_above");
+                return out
+            }
+        }
+    }
+    ref_sib_too_deep(t0 name at pos 0)
+    0
+}
+# Does a refinement name field at's own length? O(atoms).
+ref_sib_names=(t:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
+    loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
+        if atom.a.kind =? 5 and atom.a.value =? at or atom.b.kind =? 5 and atom.b.value =? at {return true}
+    }
+    false
+}
+# (a sibling's length named deeper than the elements of a field's lists, or between the levels:
+# no one array's length change could keep it)
+ref_sib_too_deep=(t0:RefineSibWord name:RefineSibWord at:RefineSibWord pos:RefineSibWord depth:RefineSibWord):>void=>$unsafe {
     let t=prune(t0)
     let k=types.ptr[t].kind
     if depth >? 16 or k not=? 'array' and k not=? 'fixed' and k not=? 'opt' and k not=? 'refined' {return}
@@ -388,11 +454,11 @@ ref_sib_nested=(t0:RefineSibWord name:RefineSibWord at:RefineSibWord pos:RefineS
         loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
             # (the field's own length is a self-length contract's, whose declaration says why)
             if atom.b.kind =? 5 and atom.b.value not=? at and ref_path_length(atom.b.path) or atom.a.kind =? 5 and atom.a.value not=? at and ref_path_length(atom.a.path) {
-                fatal(pos "field '{name_of(name)}': a sibling's length can bound the field's direct elements, or a dictionary field's values, and nothing nested deeper; for lists of indexes, as an adjacency list, name a constant length (`const n = names.length`, then `array<array<addr<(<? n)>>>`) or keep one entry per edge in arrays bounded by the sibling (`targets:array<int64<(<? names.length)>>`)")
+                fatal(pos "field '{name_of(name)}': a sibling's length can bound the field's elements, a dictionary field's values, or the elements of a field's lists (`array<array<int64<(<? names.length)>>>`), and nothing nested deeper; name a constant length (`const n = names.length`, then `array<array<array<addr<(<? n)>>>>`) or flatten one level into lists bounded by the sibling")
             }
         }
     }
-    ref_sib_nested(RefineSibWord(types.ptr[t].elem) name at pos depth + 1)
+    ref_sib_too_deep(RefineSibWord(types.ptr[t].elem) name at pos depth + 1)
 }
 # `edges:dict<string int64<(<? terminal.length)>>`: the values of a dictionary field bounded by a
 # sibling's length, as the field's contract over its values, as for an array's elements; else 0.
@@ -479,6 +545,11 @@ ref_sib_assume=(@s:FactState self:RefineSibWord atom:RefAtom args:array<int64>):
     if self =? 0 {return}
     let limit=ref_sib_limit(atom args @s)
     if limit =? 0 {return}
+    if atom.a.kind =? 9 {ref_sib_lists_hold(@s self limit)}
+    else {ref_sib_hold(@s self limit)}
+}
+# Every element of value is at most limit: its projection, and rows for elements read before.
+ref_sib_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>{
     let count:RefineSibWord=0
     let j=fact_projection_first(s self)
     loop j >=? 0 {
@@ -498,12 +569,37 @@ ref_sib_assume=(@s:FactState self:RefineSibWord atom:RefAtom args:array<int64>):
         if p.element {fact_difference(@s p.value limit 0 0 16)}
     }
 }
+# Every element of every list value holds is at most limit (FACT_SIB_NESTED); lists read before
+# hold it as a sibling-bounded field's value does. O(projections of the value).
+ref_sib_lists_hold=(@s:FactState self:RefineSibWord limit:RefineSibWord):>void=>{
+    let count:RefineSibWord=0
+    let j=fact_projection_first(s self)
+    loop j >=? 0 {
+        let p=s.projections[j]
+        j=fact_projection_after(s j)
+        if p.element or p.selector not=? FACT_SIB_NESTED {continue}
+        if p.value =? limit or fact_compare(s 'le' p.value limit) =? 1 {return}
+        count += 1
+    }
+    if count >=? 4 or s.projections.length >=? FACT_CAP {return}
+    fact_add_projection(@s FactProjection(self FACT_SIB_NESTED false limit))
+    let lists:array<int64>=[]
+    j=fact_projection_first(s self)
+    loop j >=? 0 {
+        let p=s.projections[j]
+        j=fact_projection_after(s j)
+        if p.element {lists.push(p.value)}
+    }
+    loop list in lists {ref_sib_hold(@s list limit)}
+}
 # An element read from a value known to hold sibling bounds: O(bounds).
 ref_sib_element_row=(@s:FactState base:RefineSibWord v:RefineSibWord):>void=>{
     let j=fact_projection_first(s base)
     loop j >=? 0 {
         let p=s.projections[j]
         j=fact_projection_after(s j)
+        # (a list of a field whose lists a sibling bounds: its elements are below the bound)
+        if not p.element and p.selector =? FACT_SIB_NESTED {ref_sib_hold(@s v p.value)}
         if not p.element and p.selector =? FACT_SIB_BOUND {
             fact_difference(@s v p.value 0 0 16)
             # (and below the bound's ceiling, which a comparison with a constant reads:
@@ -549,6 +645,9 @@ ref_sib_truth=(@s:FactState value:RefineSibWord atom:RefAtom args:array<int64>):
     if value =? 0 {return -1}
     let limit=ref_sib_limit(atom args @s)
     if limit =? 0 {return -1}
+    ref_sib_truth_at(@s value limit atom args)
+}
+ref_sib_truth_at=(@s:FactState value:RefineSibWord limit:RefineSibWord atom:RefAtom args:array<int64>):>int64=>{
     let j=fact_projection_first(s value)
     loop j >=? 0 {
         let p=s.projections[j]
@@ -582,6 +681,42 @@ ref_sib_truth=(@s:FactState value:RefineSibWord atom:RefAtom args:array<int64>):
         let most=ref_sib_limit(atom args @s 1)
         if fact_compare(s 'le' s.projections[below].value most) =? 1 {return 1}
     }
+    -1
+}
+# Does every element of every list of the value stay within the sibling bound? 1, 0 refuted, -1
+# unknown: a value known to hold it, an empty one, a literal's lists each, one list repeated
+# (`fill`), or the hull or bound of every row's elements that recorded pushes keep. O(inventory).
+ref_sib_lists_truth=(@s:FactState value:RefineSibWord atom:RefAtom args:array<int64>):>int64=>{
+    if value =? 0 {return -1}
+    let limit=ref_sib_limit(atom args @s)
+    if limit =? 0 {return -1}
+    let j=fact_projection_first(s value)
+    loop j >=? 0 {
+        let p=s.projections[j]
+        j=fact_projection_after(s j)
+        if not p.element and p.selector =? FACT_SIB_NESTED and fact_compare(s 'le' p.value limit) =? 1 {return 1}
+    }
+    let length=fact_project(@s value (-1) false T_INT)
+    if length not=? 0 and fact_bound(s length).hi =? 0 {return 1}
+    let parts=fact_inventory(s value)
+    if parts.length >? 0 {
+        let truth:RefineSibWord=1
+        loop part in parts {
+            let one=ref_sib_truth_at(@s part limit atom args)
+            if one =? 0 {return 0}
+            if one <? 0 {truth=-1}
+        }
+        return truth
+    }
+    let copy=fact_projection_find(s value FACT_ELEMENT_COPY false)
+    if copy >=? 0 and ref_sib_truth_at(@s s.projections[copy].value limit atom args) =? 1 {return 1}
+    let hull=fact_projection_find(s value fact_component_selector(FACT_ROW_ELEMENTS false) false)
+    if hull >=? 0 {
+        let hi=fact_bound(s s.projections[hull].value).hi
+        if hi <? FACT_MAX and fact_compare(s 'le' fact_constant(@s hi) limit) =? 1 {return 1}
+    }
+    let below=fact_projection_find(s value fact_component_selector(FACT_ROW_ELEMENTS true) false)
+    if below >=? 0 and fact_compare(s 'le' s.projections[below].value ref_sib_limit(atom args @s 1)) =? 1 {return 1}
     -1
 }
 # A dictionary literal's values against the bound: each an integer literal; else -1. O(entries).
@@ -619,6 +754,10 @@ ref_sib_fail=(n:RefineSibWord t:RefineSibWord atom:RefAtom refuted:bool):>void=>
     if dict {
         item="value"
         one="a value"
+    }
+    if atom.a.kind =? 9 {
+        item="element of every list"
+        one="an element of a list"
     }
     let what="cannot prove every {item} of {shown} is a valid index of {sibling}"
     if refuted {what="refinement refuted: {one} of {shown} is not a valid index of {sibling}"}
@@ -663,25 +802,33 @@ ref_sib_gen=(n:RefineSibWord t:RefineSibWord atom:RefAtom self:RefineSibWord arg
         }
         at=e_call(rt("__first_live_value_above") [vals gone bound] VI)
     }
+    else if atom.a.kind =? 9 {at=e_call(rt("__first_list_element_above") [self bound] VI)}
     else {at=e_call(rt("__first_element_above") [self bound] VI)}
     iff(e_bin('les' VI e_iconst(0) at));
     let message="refinement failed: an element is not a valid index of its sibling array"
+    let where="the position of the element"
     if is_map_type(map) {message="refinement failed: a value is not a valid index of its sibling array"}
-    e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data("the position of the element")) at e_daddr(str_data("the bound")) bound] (-1));
+    if atom.a.kind =? 9 {
+        message="refinement failed: an element of a list is not a valid index of its sibling array"
+        where="the position of the list"
+    }
+    e_call_nr(rt("__requirement_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[n].pos)) e_daddr(str_data(where)) at e_daddr(str_data("the bound")) bound] (-1));
     endc();
 }
 # The sibling an element of field place is checked against, read again by the check; else 0.
 ref_sib_holder=(place0:RefineSibWord):>int64=>$unsafe {
     let place=ref_place_alias(place0)
     let t=prune(refine_storage(place ntype(place)))
-    if not ref_sib_contract(t) or nodes.ptr[place].kind not=? 'field' or nodes.ptr[place].aux <? 0 {return 0}
-    let parent=RefineSibWord(nodes.ptr[place].a)
+    if not ref_sib_contract(t) and not ref_sib_lists(t) {return 0}
+    let field=ref_sib_place_field(place)
+    if field =? 0 {return 0}
+    let parent=RefineSibWord(nodes.ptr[field].a)
     let rt0=representation_type(ntype(parent))
     if tkind(rt0) not=? 'struct_' {return 0}
     let si=RefineSibWord(types.ptr[rt0].st)
     let j:RefineSibWord=-1
     loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
-        if ref_sib_atom(atom) {j=atom.b.value}
+        if ref_sib_atom(atom) or ref_sib_list_atom(atom) and atom.b.kind =? 5 {j=atom.b.value}
     }
     if j <? 0 or j >=? RefineSibWord(structs.ptr[si].nfields) {return 0}
     let field=bc_field(copy_place(parent) name_of(RefineSibWord(fields.ptr[RefineSibWord(structs.ptr[si].fields) + j].name)) nodes.ptr[place].pos)
@@ -714,7 +861,7 @@ ref_sib_only_bounds=(t:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
         loop atom in ref_predicates[RefineSibWord(types.ptr[ft].st)] {
             loop term in [atom.a atom.b] {
                 if term.kind not=? 5 or term.value not=? at {continue}
-                if not ref_sib_atom(atom) {return false}
+                if not ref_sib_atom(atom) and not ref_sib_list_atom(atom) {return false}
                 seen=true
             }
         }
@@ -728,7 +875,8 @@ ref_sib_only_bounds=(t:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
 ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let record=ref_sib_record(place0)
     if record =? 0 {return false}
-    let at=RefineSibWord(nodes.ptr[ref_place_alias(place0)].aux)
+    let at=RefineSibWord(nodes.ptr[ref_sib_place_field(place0)].aux)
+    if ref_sib_lists(t) {return ref_sib_lists_in_place(n id place0 t record at)}
     if ref_sib_contract(t) {
         loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
             if not ref_sib_atom(atom) {return false}
@@ -754,6 +902,38 @@ ref_sib_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord):>b
     if types.ptr[prune(t)].kind =? 'refined' or not ref_sib_only_bounds(record at) {return false}
     id =? IN.push or id =? IN.insert or id =? IN.extend
 }
+# A change to a field whose lists a sibling bounds, in place, when no other contract names the
+# field: a list pushed or inserted is checked whole against the sibling's length, lists extended
+# likewise, each against the length after the operands ran; removing lists keeps the bound. O(atoms).
+ref_sib_lists_in_place=(n:RefineSibWord id:IN place0:RefineSibWord t:RefineSibWord record:RefineSibWord at:RefineSibWord):>bool=>$unsafe {
+    loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
+        if not ref_sib_list_atom(atom) {return false}
+    }
+    if not ref_sib_unnamed(record at) {return false}
+    if id =? IN.pop or id =? IN.truncate or id =? IN.remove or id =? IN.clear {return true}
+    if (id =? IN.push or id =? IN.insert or id =? IN.extend) and nkids(n) >=? 2 {
+        if id =? IN.extend {
+            let value=kid(n 1)
+            refine_coerce(value ref_sib_extension(t));
+            nodes.ptr[value].b=int32(ref_holder_place(place0))
+        }
+        else {ref_sib_value(kid(n 1) t place0)}
+        return true
+    }
+    false
+}
+# A value going into a field bounded by a sibling, as a push or an insertion: an element checked
+# against the sibling's length, or a list whose every element is. O(1).
+ref_sib_value=(value:RefineSibWord t:RefineSibWord place:RefineSibWord):>void=>$unsafe {
+    let held=if ref_sib_lists(t) {ref_self_elements.get(prune(t))} else {none}
+    if held =? none {
+        ref_self_value(value t 0 place)
+        return
+    }
+    let list:RefineSibWord=held
+    refine_coerce(value ref_sib_extension(list));
+    nodes.ptr[value].b=int32(ref_holder_place(place))
+}
 # A push or extend of a self-length field another field's elements are bounded by
 # (`next:array<int64<(<? next.length)>>` with `head:array<int64<(<? next.length)>>`):
 # growing keeps both contracts, so it grows in place as a lone self-length array does,
@@ -765,7 +945,7 @@ ref_sib_self_grows=(id:IN place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
         if atom.a.kind not=? 6 or atom.b.kind =? 5 or atom.b.kind =? 6 {return false}
     }
-    let at=RefineSibWord(nodes.ptr[ref_place_alias(place0)].aux)
+    let at=RefineSibWord(nodes.ptr[ref_sib_place_field(place0)].aux)
     ref_sib_unnamed(record at) or ref_sib_only_bounds(record at)
 }
 # `g.targets.extend(more)` with `more:array<int64>`: its elements admit negatives, so no fact
@@ -785,7 +965,7 @@ ref_sib_extend_plain=(place0:RefineSibWord value:RefineSibWord):>void=>$unsafe {
     let si=RefineSibWord(types.ptr[record].st)
     loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
         if ref_sib_atom(atom) and atom.b.value <? RefineSibWord(structs.ptr[si].nfields) {
-            let parent=wit_text(RefineSibWord(nodes.ptr[ref_place_alias(place0)].a))
+            let parent=wit_text(RefineSibWord(nodes.ptr[ref_sib_place_field(place0)].a))
             let field=name_of(RefineSibWord(fields.ptr[RefineSibWord(structs.ptr[si].fields) + atom.b.value].name))
             sibling=if parent not=? "" {"`{parent}.{field}`"} else {"`{field}`"}
         }
@@ -801,7 +981,7 @@ ref_sib_extension=(t0:RefineSibWord):>int64=>$unsafe {
     let t=prune(t0)
     let atoms:array<RefAtom>=[]
     loop atom in ref_predicates[RefineSibWord(types.ptr[t].st)] {
-        atoms.push(RefAtom(atom.op RefTerm(6) RefTerm(6 path=[-1] offset=atom.b.offset)))
+        atoms.push(RefAtom(atom.op RefTerm(atom.a.kind) RefTerm(6 path=[-1] offset=atom.b.offset)))
     }
     let predicate=ref_intern(atoms)
     ref_span_copy(RefineSibWord(types.ptr[t].st) predicate)
@@ -809,8 +989,8 @@ ref_sib_extension=(t0:RefineSibWord):>int64=>$unsafe {
 }
 # The record type whose field place is, when no contract above that record holds it; else 0.
 ref_sib_record=(place0:RefineSibWord):>int64=>$unsafe {
-    let place=ref_place_alias(place0)
-    if nodes.ptr[place].kind not=? 'field' or nodes.ptr[place].aux <? 0 {return 0}
+    let place=ref_sib_place_field(place0)
+    if place =? 0 {return 0}
     let parent=RefineSibWord(nodes.ptr[place].a)
     let record=representation_type(ntype(parent))
     if tkind(record) not=? 'struct_' or not ref_dependent_record(record) or ref_dependent_ancestor(parent) {return 0}
@@ -820,11 +1000,11 @@ ref_sib_record=(place0:RefineSibWord):>int64=>$unsafe {
 # contract names? Then its changes keep the record's contract when its new elements are checked.
 ref_sib_free=(place0:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let record=ref_sib_record(place0)
-    if record =? 0 or not ref_sib_contract(t) {return false}
+    if record =? 0 or not ref_sib_contract(t) and not ref_sib_lists(t) {return false}
     loop atom in ref_predicates[RefineSibWord(types.ptr[prune(t)].st)] {
-        if not ref_sib_atom(atom) {return false}
+        if not ref_sib_atom(atom) and not ref_sib_list_atom(atom) {return false}
     }
-    ref_sib_unnamed(record RefineSibWord(nodes.ptr[ref_place_alias(place0)].aux))
+    ref_sib_unnamed(record RefineSibWord(nodes.ptr[ref_sib_place_field(place0)].aux))
 }
 # A loop's element of an array with a sibling bound is below it too. O(1) past the loop's own.
 ref_sib_loop_elements=(n:RefineSibWord base:RefineSibWord @s:FactState):>void=>$unsafe {
@@ -837,6 +1017,17 @@ ref_sib_loop_elements=(n:RefineSibWord base:RefineSibWord @s:FactState):>void=>$
     let i=fact_binding(s place)
     let before=if i >=? 0 {s.bindings[i].value} else {0}
     fact_loop_elements(n base @s)
+    # (a list of a field whose lists a sibling bounds: its elements are below the bound)
+    if fact_projection_find(s base FACT_SIB_NESTED false) >=? 0 and tkind(fact_type(RefineSibWord(locals.ptr[l].type))) =? 'array' {
+        i=fact_binding(s place)
+        let list=if i >=? 0 {s.bindings[i].value} else {0}
+        if list =? 0 or list =? before {
+            list=fact_new(@s fact_domain(RefineSibWord(locals.ptr[l].type)) FactTerm(type=RefineSibWord(locals.ptr[l].type)))
+            fact_bind(@s place list)
+        }
+        ref_sib_element_row(@s base list)
+        return
+    }
     # (an element of a self-length array is below that array's length too)
     let sib=fact_projection_find(s base FACT_SIB_BOUND false) >=? 0
     if not sib and fact_projection_find(s base FACT_SELF_BOUND false) <? 0 or not is_int(fact_type(RefineSibWord(locals.ptr[l].type))) {return}
@@ -862,6 +1053,6 @@ ref_sib_loop_elements=(n:RefineSibWord base:RefineSibWord @s:FactState):>void=>$
 ref_sib_permutable=(place:RefineSibWord t:RefineSibWord):>bool=>$unsafe {
     let record=ref_sib_record(place)
     if record =? 0 {return false}
-    if ref_sib_contract(t) {return ref_sib_free(place t)}
-    types.ptr[prune(t)].kind not=? 'refined' and ref_sib_only_bounds(record RefineSibWord(nodes.ptr[ref_place_alias(place)].aux))
+    if ref_sib_contract(t) or ref_sib_lists(t) {return ref_sib_free(place t)}
+    types.ptr[prune(t)].kind not=? 'refined' and ref_sib_only_bounds(record RefineSibWord(nodes.ptr[ref_sib_place_field(place)].aux))
 }

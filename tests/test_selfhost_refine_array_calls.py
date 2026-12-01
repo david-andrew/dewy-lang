@@ -8,7 +8,7 @@ pytestmark = pytest.mark.nightly
 LEAVES = ('refine_rare',)
 # Holder marking: self-length declarations, misplaced and doubled contracts, paired inserts,
 # sibling permutations, private candidates and in-place swaps.
-PATTERNS = ('self_length/*.dewy', 'sibling_length/*.dewy', 'dict_sibling/*.dewy',
+PATTERNS = ('self_length/*.dewy', 'sibling_length/*.dewy', 'sibling_lists/*.dewy', 'dict_sibling/*.dewy',
             'record_paired_fields/*.dewy', 'length_in_place/*.dewy', 'refine_length_helpers/*.dewy',
             'sort/*.dewy')
 
