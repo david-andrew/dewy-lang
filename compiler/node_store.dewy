@@ -344,7 +344,10 @@ node_append_raw=(@lists:array<int32> src:ptr<int64> count0:int64):>int64=>$unsaf
     int64(start)
 }
 
-node_set_list_span_grow=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<int64> base:NodeWord start:NodeWord count:NodeWord):>void=>$unsafe {
+node_set_list_span_grow=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<int64> base0:int64):>void=>$unsafe {
+    let base=NodeWord(base0)
+    let count=NodeWord(buf.length) - base
+    let start=NodeWord(lists.length)
     let need=start + count
     node_lists_grow(@lists need)
     __set_len(lists int64(need))
@@ -352,7 +355,7 @@ node_set_list_span_grow=(@store:array<Node> @lists:array<int32> n:int64 @buf:arr
     let dst=lists.ptr + start
     let i:NodeWord=0
     loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
-    __set_len(buf int64(base))
+    buf.resize(int64(base))
     let nd=store.ptr + NodeWord(n)
     nd[0].list=int32<overflow='wrap'>(start)
     nd[0].nlist=int32<overflow='wrap'>(count)
@@ -375,7 +378,7 @@ node_set_list_span=(@store:array<Node> @lists:array<int32> n:int64 @buf:array<in
     let start=NodeWord(lh[1])
     let need=start + count
     if lh[0] not=? 1 or need >? NodeWord(lh[2]) or bh[0] not=? 1 {
-        node_set_list_span_grow(@store @lists n @buf base start count)
+        node_set_list_span_grow(@store @lists n @buf base0)
         return
     }
     lh[1]=int64(need)
@@ -552,13 +555,12 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
     node_clone_blen=0
     let item:NodeWord=(root0 << 32) | 5
     loop true {
-        let tag=item & 7
-        if tag >=? 6 {
+        if (item & 7) >=? 6 {
             let dst_id=(item >> 3) & 0x1FFFFFFF
             let base=item >> 32
             let count=node_clone_blen - base
             node_clone_blen=base
-            if tag =? 6 {
+            if (item & 7) =? 6 {
                 let lh=(lp as ptr<int64>) - 3
                 let st=NodeWord(lh[1])
                 let start:NodeWord=st
@@ -598,13 +600,14 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
         mem_copy(dst src size_of<Node>)
         let dq=dst as ptr<int64>
         dq[6]=0
-        let kd=uint64<overflow='wrap'>(int64((dst as ptr<uint32>)[0])) - uint64(33)
+        let kd=uint64<overflow='wrap'>(int64((src as ptr<uint32>)[0])) - uint64(33)
         if kd <=? uint64(18) {
-            let k=dst[0].kind
+            let k=src[0].kind
             if k =? 'conv' {dst[0].type=src[0].type}
             else if k =? 'fn_' or k =? 'struct_' or k =? 'enum_' {dst[0].sym=src[0].sym}
         }
-        dst[0].flags=int32<overflow='wrap'>(dst[0].flags and not NODE_CHECKED)
+        dst[0].flags=int32<overflow='wrap'>(src[0].flags and not NODE_CHECKED)
+        let tag=item & 7
         if tag <=? 2 {
             let pf=((sp + ((item >> 3) & 0x1FFFFFFF)) as ptr<int32>) + 6
             pf[tag]=int32<overflow='wrap'>(c)
@@ -615,12 +618,14 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             sp=store.ptr
             lp=lists.ptr
             dst=sp + c
+            src=sp + (item >> 32)
         }
-        let ab=(dst as ptr<uint64>)[3]
-        let nc=NodeWord(dst[0].c)
-        let nl1=NodeWord(dst[0].nlist)
-        let ext=NodeWord(dst[0].op_ext >> uint32(8))
+        let ab=(src as ptr<uint64>)[3]
+        let nc=NodeWord(src[0].c)
+        let nl1=NodeWord(src[0].nlist)
+        let ext=NodeWord(src[0].op_ext >> uint32(8))
         if (ab | uint64<overflow='wrap'>(nc | nl1 | ext)) not=? uint64(0) {
+            let l1_orig=NodeWord(src[0].list)
             let na=NodeWord(uint32<overflow='wrap'>(ab))
             let nb=NodeWord(ab >> uint64(32))
             let nd_:NodeWord=if ext =? 0 {0} else {NodeWord(node_exts_p[ext].d)}
@@ -635,13 +640,13 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                     mem_copy(d2 cn size_of<Node>)
                     let d2q=d2 as ptr<int64>
                     d2q[6]=0
-                    let kd2=uint64<overflow='wrap'>(int64((d2 as ptr<uint32>)[0])) - uint64(33)
+                    let kd2=uint64<overflow='wrap'>(int64((cn as ptr<uint32>)[0])) - uint64(33)
                     if kd2 <=? uint64(18) {
-                        let k2=d2[0].kind
+                        let k2=cn[0].kind
                         if k2 =? 'conv' {d2[0].type=cn[0].type}
                         else if k2 =? 'fn_' or k2 =? 'struct_' or k2 =? 'enum_' {d2[0].sym=cn[0].sym}
                     }
-                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    d2[0].flags=int32<overflow='wrap'>(cn[0].flags and not NODE_CHECKED)
                     dst[0].a=int32<overflow='wrap'>(c2)
                     na=0
                 } else {pre_done=false}
@@ -655,13 +660,13 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                     mem_copy(d2 cn size_of<Node>)
                     let d2q=d2 as ptr<int64>
                     d2q[6]=0
-                    let kd2=uint64<overflow='wrap'>(int64((d2 as ptr<uint32>)[0])) - uint64(33)
+                    let kd2=uint64<overflow='wrap'>(int64((cn as ptr<uint32>)[0])) - uint64(33)
                     if kd2 <=? uint64(18) {
-                        let k2=d2[0].kind
+                        let k2=cn[0].kind
                         if k2 =? 'conv' {d2[0].type=cn[0].type}
                         else if k2 =? 'fn_' or k2 =? 'struct_' or k2 =? 'enum_' {d2[0].sym=cn[0].sym}
                     }
-                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    d2[0].flags=int32<overflow='wrap'>(cn[0].flags and not NODE_CHECKED)
                     dst[0].b=int32<overflow='wrap'>(c2)
                     nb=0
                 } else {pre_done=false}
@@ -675,13 +680,13 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                     mem_copy(d2 cn size_of<Node>)
                     let d2q=d2 as ptr<int64>
                     d2q[6]=0
-                    let kd2=uint64<overflow='wrap'>(int64((d2 as ptr<uint32>)[0])) - uint64(33)
+                    let kd2=uint64<overflow='wrap'>(int64((cn as ptr<uint32>)[0])) - uint64(33)
                     if kd2 <=? uint64(18) {
-                        let k2=d2[0].kind
+                        let k2=cn[0].kind
                         if k2 =? 'conv' {d2[0].type=cn[0].type}
                         else if k2 =? 'fn_' or k2 =? 'struct_' or k2 =? 'enum_' {d2[0].sym=cn[0].sym}
                     }
-                    d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                    d2[0].flags=int32<overflow='wrap'>(cn[0].flags and not NODE_CHECKED)
                     dst[0].c=int32<overflow='wrap'>(c2)
                     nc=0
                 } else {pre_done=false}
@@ -690,11 +695,10 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                 let lh=(lp as ptr<int64>) - 3
                 let st=NodeWord(lh[1])
                 if st + nl1 <=? NodeWord(lh[2]) {
-                    let l1=NodeWord(dst[0].list)
                     let all_leaf=true
                     let i0:NodeWord=0
                     loop i0 <? nl1 {
-                        let ch=NodeWord(lp[l1 + i0])
+                        let ch=NodeWord(lp[l1_orig + i0])
                         if ch not=? 0 {
                             let cn=sp + ch
                             if ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) not=? uint64(0) {
@@ -707,7 +711,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                         lh[1]=int64(st + nl1)
                         let i1:NodeWord=0
                         loop i1 <? nl1 {
-                            let ch=NodeWord(lp[l1 + i1])
+                            let ch=NodeWord(lp[l1_orig + i1])
                             if ch =? 0 {
                                 lp[st + i1]=int32(0)
                             } else {
@@ -718,13 +722,13 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                                 mem_copy(d2 cn size_of<Node>)
                                 let d2q=d2 as ptr<int64>
                                 d2q[6]=0
-                                let kd2=uint64<overflow='wrap'>(int64((d2 as ptr<uint32>)[0])) - uint64(33)
+                                let kd2=uint64<overflow='wrap'>(int64((cn as ptr<uint32>)[0])) - uint64(33)
                                 if kd2 <=? uint64(18) {
-                                    let k2=d2[0].kind
+                                    let k2=cn[0].kind
                                     if k2 =? 'conv' {d2[0].type=cn[0].type}
                                     else if k2 =? 'fn_' or k2 =? 'struct_' or k2 =? 'enum_' {d2[0].sym=cn[0].sym}
                                 }
-                                d2[0].flags=int32<overflow='wrap'>(d2[0].flags and not NODE_CHECKED)
+                                d2[0].flags=int32<overflow='wrap'>(cn[0].flags and not NODE_CHECKED)
                                 lp[st + i1]=int32<overflow='wrap'>(c2)
                             }
                             i1 += 1
@@ -752,11 +756,10 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                     node_clone_blen=need_b
                     let bp=node_clone_buf_p
                     stk[top]=int64((base1 << 32) | (c << 3) | 6); top += 1
-                    let l1=NodeWord(dst[0].list)
                     let i:NodeWord=nl1
                     loop i >? 0 {
                         i -= 1
-                        let ch=NodeWord(lp[l1 + i])
+                        let ch=NodeWord(lp[l1_orig + i])
                         if ch =? 0 {bp[base1 + i]=int32(0)} else {
                             stk[top]=int64((ch << 32) | ((base1 + i) << 3) | 4); top += 1
                         }

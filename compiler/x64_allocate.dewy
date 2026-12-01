@@ -5,6 +5,8 @@ $runtime_checks
 # Linear scan is O(N + V*R), with R <= 24; priority reservation additionally
 # scans occupied span words. Its call index is demanded only for priority mode.
 from p"ir_types.dewy" import (IrFn Ins Op)
+from p"ir_operands.dewy" import (ir_operand_layouts IR_DEF IR_ARGS IR_INDEX IR_STORE IR_INDIRECT IR_RETURN IR_CALL)
+let ra_op_layout:array<int64>=ir_operand_layouts()
 let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
@@ -23,6 +25,7 @@ let ra_spill_keys_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let ra_spills_cap:XWord=0
 let ra_spills_n:XWord=0
 let ra_use_spills:bool=false
+let ra_any_tail:bool=false
 let ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
@@ -32,7 +35,7 @@ let ra_on = true
 let ra_prio = true
 let ra_allow_rbp:bool=false
 let ra_no_loops:bool=false
-let callee_pool:array<int64>= [RBX  12  13  14  15  RBP]
+let callee_pool:array<int64>= [RBX  14  15  13  12  RBP]
 let is_callee = [false  false  false  true  false  true  false  false  false  false  false  false  true  true  true  true]
 let caller_pool:array<int64>= [R10  R11  R8  R9  RSI  RDI]
 let param_pref_pool:array<int64>= [RDI  RSI  R10  R11  R8  R9]
@@ -144,6 +147,7 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     ra_can_rsp = can_rsp
     ra_saved_mask = 0
     ra_use_spills = false
+    ra_any_tail = false
     if priority {
         if v_order_ready and not stats {ra_materialize_starts()}
         allocate_release()
@@ -219,6 +223,13 @@ crosses_call=(s:XWord e:XWord):>bool=>$unsafe {
         }
     }
     lo <? call_pos.length and call_pos[lo] <? e
+}
+spills_before_rel=(a:XWord b:XWord):>bool=>$unsafe {
+    let la:XWord=XWord(v_live[a].last) - live_start(a) + 16
+    let lb:XWord=XWord(v_live[b].last) - live_start(b) + 16
+    let x:XWord=XWord(v_live[a].weight) * lb
+    let y:XWord=XWord(v_live[b].weight) * la
+    x <? y or (x =? y and v_live[a].last >? v_live[b].last)
 }
 spills_before=(a:XWord b:XWord):>bool=>$unsafe {
     let la:XWord=XWord(v_live[a].last) - live_start(a) + 1
@@ -803,6 +814,521 @@ ra_take=(r:XWord s:XWord e:XWord):>void=>$unsafe {
         w += 1
     }
 }
+let ra_arm_end_arr:array<int32>=[]
+let ra_rend_arr:array<int32>=[]
+let ra_ldepth_arr:array<int32>=[]
+let ra_iloop_arr:array<int32>=[]
+let ra_bend_arr:array<int32>=[]
+let ra_stk_kind:array<int8>=[]
+let ra_stk_pos:array<int32>=[]
+let ra_stk_else:array<int32>=[]
+let ra_stk_ploop:array<int32>=[]
+let ra_ct_kind:array<int8>=[]
+let ra_ct_t0:array<int32>=[]
+let ra_ct_t1:array<int32>=[]
+let ra_ct_u0:array<int32>=[]
+let ra_ct_u1:array<int32>=[]
+let ra_tail_uses:array<int32>=[]
+let ra_tu_tmp:array<int32>=fill(int32(0) 256)
+let ra_nt_cw:array<int64>=[]
+let ra_nt_cnt:array<int32>=[]
+let ra_nt_cold:array<int32>=[]
+let ra_tcut:array<int32>=[]
+let ra_tci:array<int32>=[]
+let ra_has_loop:bool=false
+let ra_tc_t0:XWord=0
+let ra_tc_t1:XWord=0
+
+ra_stk_grow=(scap:XWord):>XWord=>$unsafe {
+    if scap <? -999999 {return ra_stk_grow(0)}
+    let nsc=if scap =? 0 {64} else {scap * 2}
+    ra_stk_kind.reserve(nsc); __set_len(ra_stk_kind nsc)
+    ra_stk_pos.reserve(nsc); __set_len(ra_stk_pos nsc)
+    ra_stk_else.reserve(nsc); __set_len(ra_stk_else nsc)
+    ra_stk_ploop.reserve(nsc); __set_len(ra_stk_ploop nsc)
+    nsc
+}
+
+ra_tu_commit=(nt:XWord):>void=>$unsafe {
+    if nt <=? 0 {return}
+    let n=ra_tail_uses.length
+    let need=n + nt
+    if need >? cap(ra_tail_uses) {
+        let nc2=if cap(ra_tail_uses) <? 128 {256} else {cap(ra_tail_uses) * 2}
+        if nc2 <? need {nc2=need}
+        ra_tail_uses.reserve(nc2)
+    }
+    mem_copy((ra_tail_uses.ptr + n) as ptr<uint8> ra_tu_tmp.ptr as ptr<uint8> nt * 4)
+    __set_len(ra_tail_uses need)
+}
+
+ra_tail_scan_call=(pos:XWord cur_sp0:XWord nc:XWord):>int8=>$unsafe {
+    if nc <? -999999 {return ra_tail_scan_call(0 0 0)}
+    let code=xr_code
+    let layouts=ra_op_layout.ptr
+    let args=xr_ir[0].args.ptr
+    let bend=ra_bend_arr.ptr
+    let sk_p=ra_stk_kind.ptr
+    let sp_p=ra_stk_pos.ptr
+    let tmp=ra_tu_tmp.ptr
+    let nt:XWord=0
+    let kind:int8=int8(0)
+    let t0:XWord=0
+    let t1:XWord=0
+    let cur_sp=cur_sp0
+    let if_depth:XWord=0
+    let q=pos + 1
+    let steps:XWord=0
+    loop q <? nc and steps <? 48 {
+        if nt >=? 252 {kind=int8(0); break}
+        steps += 1
+        let qins=code + q
+        let qtag=int64((qins as ptr<uint32>)[0])
+        let mode:int64=0
+        if if_depth >? 0 {
+            if qtag >=? 76 and qtag <=? 84 {
+                if qtag =? 78 {
+                    tmp[nt]=qins[0].a; nt += 1
+                    if_depth += 1
+                    q += 1
+                    continue
+                }
+                else if qtag =? 76 {
+                    if_depth += 1
+                    q += 1
+                    continue
+                }
+                else if qtag =? 79 {
+                    q += 1
+                    continue
+                }
+                else if qtag =? 80 {
+                    if_depth -= 1
+                    q += 1
+                    continue
+                }
+                else if qtag =? 83 or qtag =? 84 {
+                    if qtag =? 83 and qins[0].a >=? 0 {tmp[nt]=qins[0].a; nt += 1}
+                    q += 1
+                    continue
+                }
+                else if qtag =? 81 or qtag =? 82 {
+                    let depth=XWord(qins[0].imm)
+                    if depth >=? 0 and depth <? if_depth {
+                        if qtag =? 82 {tmp[nt]=qins[0].a; nt += 1}
+                        q += 1
+                        continue
+                    }
+                    break
+                }
+                break
+            }
+            mode=layouts[qtag]
+            if qtag =? 87 or qtag =? 69 or (mode & IR_CALL) not=? 0 {
+                break
+            }
+        }
+        else {
+            if qtag >=? 76 and qtag <=? 84 {
+                if qtag =? 83 or qtag =? 84 {
+                    if qtag =? 83 and qins[0].a >=? 0 {tmp[nt]=qins[0].a; nt += 1}
+                    kind=int8(1)
+                    break
+                }
+                else if qtag =? 80 {
+                    if cur_sp <=? 0 or sk_p[cur_sp - 1] =? int8(1) {break}
+                    cur_sp -= 1
+                    q += 1
+                    continue
+                }
+                else if qtag =? 79 {
+                    let tgt=XWord(bend[q])
+                    if cur_sp <=? 0 or tgt <=? q {break}
+                    if kind =? int8(0) or (kind =? int8(2) and tgt >? t0) {kind=int8(2); t0=tgt}
+                    cur_sp -= 1
+                    q=tgt + 1
+                    continue
+                }
+                else if qtag =? 81 {
+                    let depth=XWord(qins[0].imm)
+                    let idx=cur_sp - 1 - depth
+                    if idx <? 0 {break}
+                    let skind=XWord(sk_p[idx])
+                    let spos=XWord(sp_p[idx])
+                    let send=XWord(bend[spos])
+                    if skind =? 1 {
+                        kind=int8(3)
+                        t0=spos
+                        t1=send
+                        break
+                    }
+                    else if send >? q {
+                        if kind =? int8(0) or (kind =? int8(2) and send >? t0) {kind=int8(2); t0=send}
+                        cur_sp=idx
+                        q=send + 1
+                        continue
+                    }
+                    break
+                }
+                else if qtag =? 82 {
+                    let depth=XWord(qins[0].imm)
+                    if depth =? 0 and cur_sp >? 0 and sk_p[cur_sp - 1] =? int8(1) and q + 1 <? nc and int64(((code + q + 1) as ptr<uint32>)[0]) =? 80 {
+                        tmp[nt]=qins[0].a; nt += 1
+                        kind=int8(3)
+                        t0=XWord(sp_p[cur_sp - 1])
+                        t1=XWord(bend[t0])
+                    }
+                    break
+                }
+                else if qtag =? 78 {
+                    tmp[nt]=qins[0].a; nt += 1
+                    if_depth=1
+                    q += 1
+                    continue
+                }
+                else if qtag =? 76 {
+                    if_depth=1
+                    q += 1
+                    continue
+                }
+                break
+            }
+            mode=layouts[qtag]
+            if qtag =? 87 or qtag =? 69 or (mode & IR_CALL) not=? 0 {
+                break
+            }
+        }
+        let nuses=mode & 3
+        if mode & (IR_ARGS | IR_STORE | IR_INDEX | IR_RETURN) not=? 0 {
+            if mode & IR_ARGS not=? 0 {
+                let a0=XWord(qins[0].a)
+                let na=XWord(qins[0].b)
+                if nt + na + 1 >? 256 {kind=int8(0); break}
+                loop ak in [0..na) {tmp[nt]=args[a0 + ak]; nt += 1}
+                if mode & IR_INDIRECT not=? 0 {tmp[nt]=qins[0].c; nt += 1}
+            }
+            else if mode & IR_STORE not=? 0 {
+                if nt + 3 >? 256 {kind=int8(0); break}
+                tmp[nt]=qins[0].a; nt += 1
+                tmp[nt]=qins[0].b; nt += 1
+                if mode & IR_INDEX =? 0 or (int64(qins[0].c) & 128) not=? 0 {tmp[nt]=qins[0].dst; nt += 1}
+            }
+            else if mode & IR_INDEX not=? 0 {
+                if nt + 2 >? 256 {kind=int8(0); break}
+                tmp[nt]=qins[0].a; nt += 1
+                if (int64(qins[0].c) & 128) not=? 0 {tmp[nt]=qins[0].b; nt += 1}
+            }
+        }
+        else {
+            if nt + 3 >? 256 {kind=int8(0); break}
+            if nuses >=? 1 {tmp[nt]=qins[0].a; nt += 1}
+            if nuses >=? 2 {tmp[nt]=qins[0].b; nt += 1}
+            if nuses >=? 3 {tmp[nt]=qins[0].c; nt += 1}
+        }
+        q += 1
+    }
+    if kind not=? int8(0) {
+        ra_tc_t0=t0
+        ra_tc_t1=t1
+        if nt >? 0 {ra_tu_commit(nt)}
+    }
+    kind
+}
+
+ra_scan_ctrl=(nc:XWord):>bool=>$unsafe {
+    if nc <? -999999 {return ra_scan_ctrl(0)}
+    ra_has_loop=false
+    let arm_end=ra_arm_end_arr.ptr
+    let ldepth=ra_ldepth_arr.ptr
+    let iloop=ra_iloop_arr.ptr
+    let bend=ra_bend_arr.ptr
+    let ins_a=xr_code
+    let ld:XWord=0
+    let cur_loop:XWord=-1
+    let sp:XWord=0
+    let scap:XWord=ra_stk_kind.length
+    let sk_p=ra_stk_kind.ptr
+    let sp_p=ra_stk_pos.ptr
+    let se_p=ra_stk_else.ptr
+    let spl_p=ra_stk_ploop.ptr
+    let has_ctrl=false
+    loop pos in [0..nc) {
+        let tag=int64((ins_a as ptr<uint32>)[0])
+        ins_a=ins_a + 1
+        if tag >=? 76 and tag <=? 80 {
+            if tag =? 80 {
+                if sp >? 0 {
+                    sp -= 1
+                    let spos=XWord(sp_p[sp])
+                    let skind=XWord(sk_p[sp])
+                    let epos=XWord(se_p[sp])
+                    bend[spos]=int32<overflow='wrap'>(pos)
+                    if epos >=? 0 {
+                        bend[epos]=int32<overflow='wrap'>(pos)
+                        arm_end[spos]=int32<overflow='wrap'>(epos)
+                    }
+                    else {
+                        arm_end[spos]=int32<overflow='wrap'>(pos)
+                    }
+                    if skind =? 1 {
+                        ld -= 1
+                        cur_loop=XWord(spl_p[sp])
+                    }
+                }
+                ldepth[pos]=int32<overflow='wrap'>(ld)
+                if ld >? 0 {iloop[pos]=int32<overflow='wrap'>(cur_loop)}
+            }
+            else if tag =? 79 {
+                if sp >? 0 {se_p[sp - 1]=int32<overflow='wrap'>(pos)}
+            }
+            else {
+                has_ctrl=true
+                if sp >=? scap {
+                    scap=ra_stk_grow(scap)
+                    sk_p=ra_stk_kind.ptr
+                    sp_p=ra_stk_pos.ptr
+                    se_p=ra_stk_else.ptr
+                    spl_p=ra_stk_ploop.ptr
+                }
+                let sk:int8=if tag =? 77 {int8(1)} else if tag =? 78 {int8(2)} else {int8(0)}
+                sk_p[sp]=sk
+                sp_p[sp]=int32<overflow='wrap'>(pos)
+                se_p[sp]=int32(-1)
+                spl_p[sp]=int32<overflow='wrap'>(cur_loop)
+                sp += 1
+                if sk =? int8(1) {
+                    ra_has_loop=true
+                    ld += 1
+                    cur_loop=pos
+                }
+            }
+        }
+    }
+    has_ctrl
+}
+
+ra_record_call=(ci:XWord pos:XWord sp:XWord nc:XWord):>void=>$unsafe {
+    if nc <? -999999 {ra_record_call(0 0 0 0); return}
+    let u0:XWord=ra_tail_uses.length
+    let kind=ra_tail_scan_call(pos sp nc)
+    let nw=ra_nt_cw.ptr[ci]
+    let nn=XWord(ra_nt_cnt.ptr[ci])
+    let ncd=XWord(ra_nt_cold.ptr[ci])
+    let ntc=XWord(ra_tcut.ptr[ci])
+    if kind =? int8(0) {
+        nw += call_w.ptr[ci]
+        nn += 1
+        let cins=xr_code + pos
+        if cins[0].op =? 'call' and cins[0].c =? 2 {ncd += 1}
+    }
+    else {
+        ra_any_tail=true
+        ra_tci.ptr[ntc]=int32<overflow='wrap'>(ci)
+        ntc += 1
+    }
+    ra_ct_kind.ptr[ci]=kind
+    ra_ct_t0.ptr[ci]=int32<overflow='wrap'>(ra_tc_t0)
+    ra_ct_t1.ptr[ci]=int32<overflow='wrap'>(ra_tc_t1)
+    ra_ct_u0.ptr[ci]=int32<overflow='wrap'>(u0)
+    ra_ct_u1.ptr[ci]=int32<overflow='wrap'>(ra_tail_uses.length)
+    ra_nt_cw.ptr[ci + 1]=nw
+    ra_nt_cnt.ptr[ci + 1]=int32<overflow='wrap'>(nn)
+    ra_nt_cold.ptr[ci + 1]=int32<overflow='wrap'>(ncd)
+    ra_tcut.ptr[ci + 1]=int32<overflow='wrap'>(ntc)
+}
+
+ra_build_call_tails=(nc:XWord):>void=>$unsafe {
+    ra_any_tail=false
+    let ncalls:XWord=call_pos.length
+    if ncalls =? 0 or xr_debug or nc <=? 0 {return}
+    if ra_arm_end_arr.length <? nc {
+        if cap(ra_arm_end_arr) <? nc {ra_arm_end_arr.reserve(nc)}
+        __set_len(ra_arm_end_arr nc)
+        if cap(ra_rend_arr) <? nc {ra_rend_arr.reserve(nc)}
+        __set_len(ra_rend_arr nc)
+        if cap(ra_ldepth_arr) <? nc {ra_ldepth_arr.reserve(nc)}
+        __set_len(ra_ldepth_arr nc)
+        if cap(ra_iloop_arr) <? nc {ra_iloop_arr.reserve(nc)}
+        __set_len(ra_iloop_arr nc)
+        if cap(ra_bend_arr) <? nc {ra_bend_arr.reserve(nc)}
+        __set_len(ra_bend_arr nc)
+    }
+    let nc1=ncalls + 1
+    if ra_ct_kind.length <? ncalls {
+        if cap(ra_ct_kind) <? ncalls {ra_ct_kind.reserve(ncalls)}
+        __set_len(ra_ct_kind ncalls)
+        if cap(ra_ct_t0) <? ncalls {ra_ct_t0.reserve(ncalls)}
+        __set_len(ra_ct_t0 ncalls)
+        if cap(ra_ct_t1) <? ncalls {ra_ct_t1.reserve(ncalls)}
+        __set_len(ra_ct_t1 ncalls)
+        if cap(ra_ct_u0) <? ncalls {ra_ct_u0.reserve(ncalls)}
+        __set_len(ra_ct_u0 ncalls)
+        if cap(ra_ct_u1) <? ncalls {ra_ct_u1.reserve(ncalls)}
+        __set_len(ra_ct_u1 ncalls)
+        if cap(ra_tci) <? ncalls {ra_tci.reserve(ncalls)}
+        __set_len(ra_tci ncalls)
+    }
+    if ra_nt_cw.length <? nc1 {
+        if cap(ra_nt_cw) <? nc1 {ra_nt_cw.reserve(nc1)}
+        __set_len(ra_nt_cw nc1)
+        if cap(ra_nt_cnt) <? nc1 {ra_nt_cnt.reserve(nc1)}
+        __set_len(ra_nt_cnt nc1)
+        if cap(ra_nt_cold) <? nc1 {ra_nt_cold.reserve(nc1)}
+        __set_len(ra_nt_cold nc1)
+        if cap(ra_tcut) <? nc1 {ra_tcut.reserve(nc1)}
+        __set_len(ra_tcut nc1)
+    }
+    if ra_tail_uses.length >? 0 {ra_tail_uses.clear()}
+    let has_ctrl=ra_scan_ctrl(nc)
+    let calls=call_pos.ptr
+    ra_nt_cw.ptr[0]=0; ra_nt_cnt.ptr[0]=int32(0); ra_nt_cold.ptr[0]=int32(0); ra_tcut.ptr[0]=int32(0)
+    if not has_ctrl {
+        loop ci in [0..ncalls) {ra_record_call(ci XWord(calls[ci]) 0 nc)}
+        return
+    }
+    let ci:XWord=0
+    let next_c=XWord(calls[0])
+    let sp:XWord=0
+    let nc32=int32<overflow='wrap'>(nc)
+    let cur_rend=nc32
+    let ins_b=xr_code
+    let do_rend=ra_has_loop
+    let rend=ra_rend_arr.ptr
+    loop pos in [0..nc) {
+        if do_rend {rend[pos]=cur_rend}
+        if pos =? next_c {
+            ra_record_call(ci pos sp nc)
+            ci += 1
+            if ci >=? ncalls {break}
+            next_c=XWord(calls[ci])
+        }
+        let btag=int64((ins_b as ptr<uint32>)[0])
+        ins_b=ins_b + 1
+        if btag >=? 76 and btag <=? 80 {
+            if btag =? 80 {
+                if sp >? 0 {
+                    sp -= 1
+                    cur_rend=if sp >? 0 {ra_stk_else.ptr[sp - 1]} else {nc32}
+                }
+            }
+            else if btag =? 79 {
+                if sp >? 0 {
+                    cur_rend=ra_bend_arr.ptr[pos]
+                    ra_stk_else.ptr[sp - 1]=cur_rend
+                }
+            }
+            else {
+                ra_stk_kind.ptr[sp]=if btag =? 77 {int8(1)} else if btag =? 78 {int8(2)} else {int8(0)}
+                ra_stk_pos.ptr[sp]=int32<overflow='wrap'>(pos)
+                cur_rend=if btag =? 78 {ra_arm_end_arr.ptr[pos]} else {ra_bend_arr.ptr[pos]}
+                ra_stk_else.ptr[sp]=cur_rend
+                sp += 1
+            }
+        }
+    }
+}
+
+ra_vdef_clean=(v:XWord vf:XWord):>bool=>$unsafe {
+    let ins=xr_code + vf
+    let mode=ra_op_layout.ptr[int64((ins as ptr<uint32>)[0])]
+    if (mode & IR_DEF) =? 0 or XWord(ins[0].dst) not=? v {return false}
+    let nuses=mode & 3
+    if mode & (IR_ARGS | IR_STORE | IR_INDEX | IR_RETURN) not=? 0 {
+        if mode & IR_ARGS not=? 0 {
+            let args=xr_ir[0].args.ptr
+            let a0=XWord(ins[0].a)
+            loop ak in [0..XWord(ins[0].b)) {
+                if XWord(args[a0 + ak]) =? v {return false}
+            }
+            if mode & IR_INDIRECT not=? 0 and XWord(ins[0].c) =? v {return false}
+        }
+        else if mode & IR_INDEX not=? 0 {
+            if XWord(ins[0].a) =? v {return false}
+            if (int64(ins[0].c) & 128) not=? 0 and XWord(ins[0].b) =? v {return false}
+        }
+        return true
+    }
+    if nuses >=? 1 and XWord(ins[0].a) =? v {return false}
+    if nuses >=? 2 and XWord(ins[0].b) =? v {return false}
+    if nuses >=? 3 and XWord(ins[0].c) =? v {return false}
+    true
+}
+
+ra_loop_top_def=(v:XWord lpos:XWord e:XWord np_rel:XWord):>bool=>$unsafe {
+    if v <? np_rel {return false}
+    let vf=XWord(v_live[v].first)
+    if vf <=? lpos or vf >=? XWord(ra_bend_arr.ptr[lpos]) {return false}
+    if e <? XWord(ra_rend_arr.ptr[vf]) {return ra_vdef_clean(v vf)}
+    false
+}
+
+ra_live_across_call=(v:XWord ci:XWord e:XWord np_rel:XWord):>bool=>$unsafe {
+    let k=ra_ct_kind.ptr[ci]
+    if k =? int8(0) {return true}
+    let u0=XWord(ra_ct_u0.ptr[ci])
+    let u1=XWord(ra_ct_u1.ptr[ci])
+    if u0 <? u1 {
+        let up=ra_tail_uses.ptr
+        loop ui in [u0..u1) {
+            if XWord(up[ui]) =? v {return true}
+        }
+    }
+    if k =? int8(1) {return false}
+    if k =? int8(2) {
+        let tgt=XWord(ra_ct_t0.ptr[ci])
+        if e >=? tgt {return true}
+        if not ra_has_loop or ra_ldepth_arr.ptr[tgt] =? int32(0) {return false}
+        let il=XWord(ra_iloop_arr.ptr[tgt])
+        if ra_loop_top_def(v il e np_rel) {return false}
+        return true
+    }
+    let lpos=XWord(ra_ct_t0.ptr[ci])
+    if ra_loop_top_def(v lpos e np_rel) {return false}
+    true
+}
+
+ra_cross_w_v=(v:XWord s:XWord e:XWord np_rel:XWord):>XWord=>$unsafe {
+    if call_pos.length =? 0 {return 0}
+    let a:XWord=XWord(ra_call_cut[s + 1])
+    let lo:XWord=XWord(ra_call_cut[e])
+    if lo <=? a {return 0}
+    if not ra_any_tail {
+        if lo =? a + 1 {
+            let call=xr_code[call_pos[a]]
+            if call.op =? 'call' and call.c =? 2 {return -1}
+        }
+        return XWord(ra_cw[lo]) - XWord(ra_cw[a])
+    }
+    let t0=XWord(ra_tcut.ptr[a])
+    let t1=XWord(ra_tcut.ptr[lo])
+    if t0 =? t1 {
+        if lo =? a + 1 and XWord(ra_nt_cold.ptr[lo]) - XWord(ra_nt_cold.ptr[a]) >? 0 {return -1}
+        return XWord(ra_cw[lo]) - XWord(ra_cw[a])
+    }
+    let cwp=call_w.ptr
+    let tcip=ra_tci.ptr
+    let sum:XWord=ra_nt_cw.ptr[lo] - ra_nt_cw.ptr[a]
+    let nlive:XWord=XWord(ra_nt_cnt.ptr[lo]) - XWord(ra_nt_cnt.ptr[a])
+    let last_ci:XWord=-1
+    loop ti in [t0..t1) {
+        let ci=XWord(tcip[ti])
+        if ra_live_across_call(v ci e np_rel) {
+            sum += cwp[ci]
+            nlive += 1
+            last_ci=ci
+        }
+    }
+    if nlive =? 0 {return 0}
+    if nlive =? 1 {
+        if last_ci >=? 0 {
+            let call=xr_code[call_pos[last_ci]]
+            if call.op =? 'call' and call.c =? 2 {return -1}
+        }
+        else if XWord(ra_nt_cold.ptr[lo]) - XWord(ra_nt_cold.ptr[a]) >? 0 {return -1}
+    }
+    sum
+}
+
 ra_cross_w=(s:XWord e:XWord):>XWord=>$unsafe {
     if call_pos.length =? 0 {
         return 0
@@ -883,6 +1409,7 @@ allocate_release=():>void=>$unsafe {
     let cross=ra_cross_storage.ptr as ptr<XWord>
     let nc_rel:XWord=XWord(xr_ir[0].code.length)
     let np_rel:XWord=xr_ir[0].nparams
+    ra_build_call_tails(nc_rel)
     loop v in [0..nv) {
         if vloc[v] not=? LOC_SPILL {
             cross[v] = 0
@@ -1051,7 +1578,7 @@ allocate_release=():>void=>$unsafe {
                 }
             }
         }
-        cross[v] = ra_cross_w(live_start(v)  XWord(v_live[v].last))
+        cross[v] = ra_cross_w_v(v  live_start(v)  XWord(v_live[v].last)  np_rel)
     }
     ra_words = (n + 1) // 64 + 1
     let nocc:XWord=32 * ra_words
@@ -1261,7 +1788,7 @@ allocate_release=():>void=>$unsafe {
                     if (ra >=? XMM) not=? (xr_vtype(v) not=? VI) {
                         continue
                     }
-                    if not spills_before(a  v) {
+                    if not spills_before_rel(a  v) {
                         continue
                     }
                     if (ra >=? XMM or not saved_flags[ra]) and not caller_ok {
@@ -1270,7 +1797,7 @@ allocate_release=():>void=>$unsafe {
                     if not ra_free(ra  s  e) {
                         continue
                     }
-                    if best <? 0 or spills_before(a  best) {
+                    if best <? 0 or spills_before_rel(a  best) {
                         best = a
                     }
                 }

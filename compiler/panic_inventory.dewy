@@ -578,6 +578,38 @@ panic_init_ktbl=():>void=>$unsafe {
     if panic_walk_cap <? 256 {panic_walk_grow(256);}
 }
 let panic_cur_f:PanicWord=0
+panic_walk_site=(n:PanicWord info:PanicWord):>bool=>$unsafe {
+    if n <? -999999 {return panic_walk_site(0 info)}
+    let nd=nodes.ptr + n
+    let do_site=false
+    if (info & 128) not=? 0 {
+        do_site=nd[0].aux =? 1
+    } else if (info & 32) not=? 0 {
+        if nd[0].aux =? 0 {
+            let callee=PanicWord(nd[0].sym)
+            if callee >? 0 {
+                if panic_calls_only or callee >=? panic_answer.length or panic_answer.ptr[callee] not=? 1 or (draw_context_guard not=? 0 and (callee =? draw_context_guard or (callee <? draw_required.length and draw_required.ptr[callee]))) {
+                    do_site=true
+                }
+            }
+        }
+    } else if (info & 256) not=? 0 {
+        let callee=PanicWord(nd[0].sym)
+        if callee >? 0 {
+            if panic_calls_only or callee >=? panic_answer.length or panic_answer.ptr[callee] not=? 1 or (draw_context_guard not=? 0 and (callee =? draw_context_guard or (callee <? draw_required.length and draw_required.ptr[callee]))) {
+                do_site=true
+            }
+        }
+    } else {
+        do_site=true
+    }
+    if do_site {
+        let cf=panic_cur_f
+        panic_site(cf n);
+        if panic_stop and panic_witness.ptr[cf] not=? 0 {return true}
+    }
+    false
+}
 panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
@@ -587,39 +619,13 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
     let st=panic_walk_p
     let sp:PanicWord=0
     let n=root
-    let lists_p=lists.ptr
     loop true {
         let nd=nodes_p + n
         let info=int64(ktbl[int64((nd as ptr<uint32>)[0])])
         if info >=? 32 {
-            let do_site=false
-            if (info & 128) not=? 0 {
-                do_site=nd[0].aux =? 1
-            } else if (info & 32) not=? 0 {
-                if nd[0].aux =? 0 {
-                    let callee=PanicWord(nd[0].sym)
-                    if callee >? 0 {
-                        if panic_calls_only or callee >=? panic_answer.length or panic_answer.ptr[callee] not=? 1 or (draw_context_guard not=? 0 and (callee =? draw_context_guard or (callee <? draw_required.length and draw_required.ptr[callee]))) {
-                            do_site=true
-                        }
-                    }
-                }
-            } else if (info & 256) not=? 0 {
-                let callee=PanicWord(nd[0].sym)
-                if callee >? 0 {
-                    if panic_calls_only or callee >=? panic_answer.length or panic_answer.ptr[callee] not=? 1 or (draw_context_guard not=? 0 and (callee =? draw_context_guard or (callee <? draw_required.length and draw_required.ptr[callee]))) {
-                        do_site=true
-                    }
-                }
-            } else {
-                do_site=true
-            }
-            if do_site {
-                let cf=panic_cur_f
-                panic_site(cf n);
+            if (info & 128) =? 0 or nd[0].aux =? 1 {
+                if panic_walk_site(n info) {return}
                 nodes_p=nodes.ptr
-                lists_p=lists.ptr
-                if panic_stop and panic_witness.ptr[cf] not=? 0 {return}
                 nd=nodes_p + n
             }
         }
@@ -646,6 +652,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
             let xa=PanicWord(nd[0].a)
             let ha=xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0)
             if nk >? 0 {
+                let lists_p=lists.ptr
                 let base=PanicWord(nd[0].list)
                 if nk =? 1 {
                     let x0=PanicWord(lists_p[base])
@@ -684,6 +691,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         } else if mask =? 16 {
             let nk=PanicWord(nd[0].nlist)
             if nk >? 0 {
+                let lists_p=lists.ptr
                 let base=PanicWord(nd[0].list)
                 if nk =? 1 {
                     let x=PanicWord(lists_p[base])
@@ -708,6 +716,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
             let xa=nd[0].a
             if sp + nk + 3 >? panic_walk_cap {st=panic_walk_grow(sp + nk + 3)}
             if nk >? 0 {
+                let lists_p=lists.ptr
                 let i=nk - 1
                 loop i >=? 0 {
                     let x=lists_p[base + i]

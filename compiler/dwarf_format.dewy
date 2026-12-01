@@ -161,6 +161,7 @@ DwLineState:type=[
     line:DWord
     file:DWord
     last_pos_id:DWord
+    last_raw_f:DWord
 ]
 dw_put_uleb_slow=(wp0:ptr<uint8> v0:DWord):>ptr<uint8>=>$unsafe {
     if wp0 =? (uint64(0) as ptr<uint8>) {return dw_put_uleb_slow(wp0 0)}
@@ -186,16 +187,16 @@ dw_put_sleb_slow=(wp0:ptr<uint8> d0:DWord):>ptr<uint8>=>$unsafe {
     }
     wp
 }
-dw_line_row_slow=(@st:DwLineState rp:ptr<int64> wp0:ptr<uint8> pos_id:DWord @last_raw_f:DWord):>ptr<uint8>=>$unsafe {
-    if pos_id <? -999999 {return dw_line_row_slow(@st (uint64(0) as ptr<int64>) wp0 0 @last_raw_f)}
+dw_line_row_slow=(@st:DwLineState rp:ptr<int64> wp0:ptr<uint8> pos_id:DWord):>ptr<uint8>=>$unsafe {
+    if pos_id <? -999999 {return dw_line_row_slow(@st (uint64(0) as ptr<int64>) wp0 0)}
     let wp=wp0
     if pos_id not=? 0 {
         let pval:DWord=DWord(st.positions[pos_id]) >> 40
-        let f:DWord=if pval =? last_raw_f {st.file} else if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
+        let f:DWord=if pval =? st.last_raw_f {st.file} else if DUWord(pval) <? DUWord(st.sources_count) {DWord(st.file_index[pval])} else {0}
         if f =? 0 {return wp}
         let l:DWord=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(st.ir_lines_p[pos_id])} else {0}
         st.last_pos_id=pos_id
-        last_raw_f=pval
+        st.last_raw_f=pval
         if f =? st.file and l =? st.line and rp >? st.rows {return wp}
         if f not=? st.file {
             wp[0]=4; wp += 1
@@ -246,47 +247,53 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     if wp >? wlim {return}
     let positions=st.positions
     let ir_lines_p=st.ir_lines_p
+    let ir_lines_n=st.ir_lines_n
     let addr=st.addr
     let line=st.line
     let last_pos_id=st.last_pos_id
-    let last_raw_f:DWord=-1
+    let last_raw_f=st.last_raw_f
     loop rp <? rend {
         let pos_id:DWord=DWord(rp[1])
         if pos_id =? last_pos_id {
             rp += 2
             continue
         }
-        if pos_id not=? 0 and (DWord(positions[pos_id]) >> 40) =? last_raw_f {
-            let l:DWord=if DUWord(pos_id) <? DUWord(st.ir_lines_n) {DWord(ir_lines_p[pos_id])} else {0}
+        if pos_id =? 0 or DUWord(pos_id) >=? DUWord(ir_lines_n) or (DWord(positions[pos_id]) >> 40) not=? last_raw_f {break}
+        let l:DWord=DWord(ir_lines_p[pos_id])
+        let d:DWord=l - line
+        if d =? 0 {
             last_pos_id=pos_id
-            let d:DWord=l - line
-            let rk:DWord=DWord(rp[0])
-            let v:DWord=rk - addr
-            if d not=? 0 and DUWord(d + 64) <? DUWord(128) and DUWord(v - 1) <? DUWord(127) {
+            rp += 2
+            continue
+        }
+        let rk:DWord=DWord(rp[0])
+        let v:DWord=rk - addr
+        if DUWord(d + 64) <? DUWord(128) {
+            if DUWord(v - 1) <? DUWord(127) {
                 let w32=wp as ptr<uint32>
                 w32[0]=uint32<overflow='wrap'>(3 | ((d & 127) << 8) | (2 << 16) | (v << 24))
                 wp[4]=1
                 wp += 5
+                last_pos_id=pos_id
                 line=l
                 addr=rk
                 rp += 2
                 if wp >? wlim {break}
                 continue
             }
-            if d =? 0 and rp >? st.rows {
+            if v =? 0 {
+                wp[0]=3
+                wp[1]=uint8<overflow='wrap'>(d & 127)
+                wp[2]=1
+                wp += 3
+                last_pos_id=pos_id
+                line=l
                 rp += 2
+                if wp >? wlim {break}
                 continue
             }
         }
-        st.addr=addr
-        st.line=line
-        st.last_pos_id=last_pos_id
-        wp=dw_line_row_slow(@st rp wp pos_id @last_raw_f)
-        addr=st.addr
-        line=st.line
-        last_pos_id=st.last_pos_id
-        rp += 2
-        if wp >? wlim {break}
+        break
     }
     st.rp=rp
     st.wp=wp
@@ -312,15 +319,22 @@ dw_line_encode_fast=(rows:ptr<int64> rows_count:DWord positions:ptr<int64> sourc
         line=1
         file=1
         last_pos_id=-1
+        last_raw_f=-1
     )
-    dw_line_chunk(@st)
     loop st.rp <? st.rend {
-        let pu:DWord=(st.wp as DWord) - (pp as DWord)
-        pcap=pcap * 2 + 128
-        pp=dw_line_grow(@line_sec pcap)
-        st.wp=pp + pu
-        st.wlim=pp + (pcap - 40)
+        if st.wp >? st.wlim {
+            let pu:DWord=(st.wp as DWord) - (pp as DWord)
+            pcap=pcap * 2 + 128
+            pp=dw_line_grow(@line_sec pcap)
+            st.wp=pp + pu
+            st.wlim=pp + (pcap - 40)
+        }
         dw_line_chunk(@st)
+        if st.rp <? st.rend and st.wp <=? st.wlim {
+            let pid:DWord=DWord(st.rp[1])
+            st.wp=dw_line_row_slow(@st st.rp st.wp pid)
+            st.rp += 2
+        }
     }
     out_addr=st.addr
     out_pcap=pcap

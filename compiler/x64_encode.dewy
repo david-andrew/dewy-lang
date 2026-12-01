@@ -328,52 +328,65 @@ lea_rbp=(r:XWord disp:XWord):>void=>$unsafe {
 op_rm64_slow=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
     op_rm(opc  true  reg  base0  disp0)
 }
+op_rm64_frame=(opc:XWord reg:XWord disp0:XWord):>void=>$unsafe {
+    if opc <? 0 {op_rm64_frame(0 reg disp0); return}
+    let base:XWord=RBP
+    let disp=disp0
+    if rsp_frame {
+        base = RSP
+        disp += frame_size + rsp_extra
+    }
+    op_rm64(opc  reg  base  disp)
+}
 op_rm64=(opc:XWord reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
+    if base0 >=? FRAME {
+        if base0 =? FRAME {
+            op_rm64_frame(opc  reg  disp0)
+            return
+        }
+        op_rm(opc true reg base0 disp0)
+        return
+    }
     let header=x_hdr
-    if cur_index >=? 0 or base0 =? RIPREL or header =? (uint64(0) as ptr<XWord>) or header[1] + 9 >? header[2] {
+    if cur_index >=? 0 or header =? (uint64(0) as ptr<XWord>) {
         op_rm(opc true reg base0 disp0)
         return
     }
     let old=header[1]
-    let p=(header as ptr<uint8>) + 24 + old
-    let base=base0
-    let disp=disp0
-    if base =? FRAME {
-        if rsp_frame {
-            base = RSP
-            disp += frame_size + rsp_extra
-        }
-        else {base = RBP}
+    if old + 9 >? header[2] {
+        op_rm(opc true reg base0 disp0)
+        return
     }
-    let hdr:uint32=x_rm0_p[(reg << 4) | base] | (uint32<overflow='wrap'>(opc) << uint32(8))
+    let p=(header as ptr<uint8>) + 24 + old
+    let hdr:uint32=x_rm0_p[(reg << 4) | base0] | uint32<overflow='wrap'>(opc << 8)
     let dw=p as ptr<uint32>
-    let bs=base & 7
-    let end_:XWord=old
+    let bs=base0 & 7
+    let end_:XWord=0
     if bs not=? 4 {
-        if disp =? 0 and bs not=? 5 {
+        if disp0 =? 0 and bs not=? 5 {
             dw[0]=hdr
             end_=old + 3
-        } else if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
-            dw[0]=hdr | uint32(0x00400000) | (uint32<overflow='wrap'>(disp) << uint32(24))
+        } else if uint64<overflow='wrap'>(disp0 + 128) <? uint64(256) {
+            dw[0]=hdr | uint32(0x00400000) | (uint32<overflow='wrap'>(disp0) << uint32(24))
             end_=old + 4
         } else {
             dw[0]=hdr | uint32(0x00800000)
             let dw2=(p + 3) as ptr<uint32>
-            dw2[0]=uint32<overflow='wrap'>(disp)
+            dw2[0]=uint32<overflow='wrap'>(disp0)
             end_=old + 7
         }
     } else {
-        if disp =? 0 {
+        if disp0 =? 0 {
             dw[0]=hdr | uint32(0x24000000)
             end_=old + 4
-        } else if uint64<overflow='wrap'>(disp + 128) <? uint64(256) {
+        } else if uint64<overflow='wrap'>(disp0 + 128) <? uint64(256) {
             dw[0]=hdr | uint32(0x24400000)
-            p[4]=uint8<overflow='wrap'>(disp)
+            p[4]=uint8<overflow='wrap'>(disp0)
             end_=old + 5
         } else {
             dw[0]=hdr | uint32(0x24800000)
             let dw2=(p + 4) as ptr<uint32>
-            dw2[0]=uint32<overflow='wrap'>(disp)
+            dw2[0]=uint32<overflow='wrap'>(disp0)
             end_=old + 8
         }
     }
@@ -482,6 +495,19 @@ mov_imm=(r:XWord v:XWord):>void=>$unsafe {
     }
     mov_imm_slow(r v)
 }
+load_sized_narrow=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe {
+    if size <? 0 {load_sized_narrow(r base disp 0 signed); return}
+    let st=XWord(x_code[0].length)
+    rex(true  r  0  base  false)
+    b(0x0F)
+    if size =? 2 {
+        b(if signed {0xBF} else {0xB7})
+    } else {
+        b(if signed {0xBE} else {0xB6})
+    }
+    mem(r  base  disp)
+    if x_pad_track and base not=? RIPREL {x_pad_record(st XWord(x_code[0].length))}
+}
 load_sized=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe {
     if size =? 8 {
         if base =? RBP and not x_pad_track and cur_index <? 0 {mov_rm_rbp(r  disp)}
@@ -495,31 +521,21 @@ load_sized=(r:XWord base:XWord disp:XWord size:XWord signed:bool):>void=>$unsafe
             op_rm(0x8B  false  r  base  disp)
         }
     }
-    else if size =? 2 {
-        let st=XWord(x_code[0].length)
-        rex(true  r  0  base  false)
-        b(0x0F)
-        if signed {
-            b(0xBF)
-        }
-        else {
-            b(0xB7)
-        }
-        mem(r  base  disp)
-        if x_pad_track and base not=? RIPREL {x_pad_record(st XWord(x_code[0].length))}
+    else {
+        load_sized_narrow(r  base  disp  size  signed)
+    }
+}
+store_sized_narrow=(base:XWord disp:XWord r:XWord size:XWord):>void=>$unsafe {
+    if size <? 0 {store_sized_narrow(base disp r 0); return}
+    if size =? 2 {
+        b(0x66)
+        op_rm(0x89  false  r  base  disp)
+        x_pad2=-1
     }
     else {
-        let st=XWord(x_code[0].length)
-        rex(true  r  0  base  false)
-        b(0x0F)
-        if signed {
-            b(0xBE)
-        }
-        else {
-            b(0xB6)
-        }
+        rex(false  r  0  base  r >=? 4)
+        b(0x88)
         mem(r  base  disp)
-        if x_pad_track and base not=? RIPREL {x_pad_record(st XWord(x_code[0].length))}
     }
 }
 store_sized=(base:XWord disp:XWord r:XWord size:XWord):>void=>$unsafe {
@@ -530,15 +546,8 @@ store_sized=(base:XWord disp:XWord r:XWord size:XWord):>void=>$unsafe {
     else if size =? 4 {
         op_rm(0x89  false  r  base  disp)
     }
-    else if size =? 2 {
-        b(0x66)
-        op_rm(0x89  false  r  base  disp)
-        x_pad2=-1
-    }
     else {
-        rex(false  r  0  base  r >=? 4)
-        b(0x88)
-        mem(r  base  disp)
+        store_sized_narrow(base  disp  r  size)
     }
 }
 sse_rm_slow=(prefix:XWord opc:XWord x:XWord base0:XWord disp0:XWord):>void=>$unsafe {

@@ -1191,12 +1191,255 @@ let o_nonnegative_remainder:int64=-1
 let o_cur_pos:int64=-1
 let o_sel_t:array<int64>=fill(0 32)
 let o_sel_h:array<bool>=fill(false 32)
+let o_sel_bad_ready:bool=false
+let o_sel_bad:array<uint8>=[]
+let o_sel_head:array<int32>=[]
+let o_sel_esrc:array<int32>=[]
+let o_sel_ekind:array<uint8>=[]
+let o_sel_enext:array<int32>=[]
+let o_sel_q:array<int32>=[]
 
-ow_sel_has=(st:ptr<int64> nt:OptWord v:int64):>bool=>$unsafe {
-    loop k in [OptWord(0)..nt) {
-        if st[k] =? v {return true}
+# Demand-driven O(N) whole-function safety analysis for dropping select(p!=0, p, empty_str).
+# o_sel_bad[v]: bit 0 = bad0 (unsafe at base offset 0), bit 1 = bad24 (unsafe after +24).
+ow_sel_build_bad=():>void=>$unsafe {
+    o_sel_bad_ready=true
+    let nv:OptWord=opt_ir[0].vtypes.length
+    let n:OptWord=opt_input_count
+    if nv <=? 0 {return}
+    if o_sel_bad.length <? nv {
+        if cap(o_sel_bad) <? nv {o_sel_bad.reserve(nv)}
+        __set_len(o_sel_bad nv)
     }
-    false
+    if o_sel_head.length <? nv {
+        if cap(o_sel_head) <? nv {o_sel_head.reserve(nv)}
+        __set_len(o_sel_head nv)
+    }
+    let qcap=nv * 2
+    if o_sel_q.length <? qcap {
+        if cap(o_sel_q) <? qcap {o_sel_q.reserve(qcap)}
+        __set_len(o_sel_q qcap)
+    }
+    let max_e=n * 2
+    if max_e >? 0 and o_sel_esrc.length <? max_e {
+        if cap(o_sel_esrc) <? max_e {o_sel_esrc.reserve(max_e)}
+        __set_len(o_sel_esrc max_e)
+        if cap(o_sel_ekind) <? max_e {o_sel_ekind.reserve(max_e)}
+        __set_len(o_sel_ekind max_e)
+        if cap(o_sel_enext) <? max_e {o_sel_enext.reserve(max_e)}
+        __set_len(o_sel_enext max_e)
+    }
+    let bad=o_sel_bad.ptr
+    let head=o_sel_head.ptr
+    let esrc=o_sel_esrc.ptr
+    let ekind=o_sel_ekind.ptr
+    let enext=o_sel_enext.ptr
+    let qbuf=o_sel_q.ptr
+    mem_set(bad 0 nv)
+    mem_set(head as ptr<uint8> 255 nv * 4)
+    let inp=opt_input
+    let regs=o_regs
+    let dec=opt_decode
+    let args=opt_args
+    let ne:OptWord=0
+    loop q in [OptWord(0)..n) {
+        let qins=inp + q
+        let qop=qins[0].op
+        let qdw=dec[oc_tag(qins)]
+        let mask=(qdw >> 8) & 255
+        if mask =? 0 or qop =? 'assume' {continue}
+        if qop =? 'load' {
+            let qa=int64(qins[0].a)
+            let sz=int64(qins[0].c) & 15
+            let qi=qins[0].imm
+            let idxed=(int64(qins[0].c) & 128) not=? 0
+            if idxed {bad[int64(qins[0].b)]=uint8(3)}
+            if not (qi >=? 0 and (sz >=? 2 or qi >=? 1)) {bad[qa] |= uint8(2)}
+            if not (not idxed and (qi >=? 25 or (qi >=? 0 and qi + sz >? 25))) {bad[qa] |= uint8(1)}
+        }
+        else if qop =? 'store' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let idxed=(int64(qins[0].c) & 128) not=? 0
+            bad[qb]=uint8(3)
+            if idxed {bad[int64(qins[0].dst)]=uint8(3)}
+            if qins[0].imm <? 0 {bad[qa]=uint8(3)}
+        }
+        else if qop =? 'copy' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let sz=qins[0].imm
+            if sz <? 1 {bad[qa]=uint8(3)}
+            if sz <? 2 {bad[qb] |= uint8(2)}
+            if sz <=? 25 {bad[qb] |= uint8(1)}
+        }
+        else if qop =? 'zero' {
+            if qins[0].imm <? 1 {bad[int64(qins[0].a)]=uint8(3)}
+        }
+        else if qop =? 'mov' {
+            let qa=int64(qins[0].a)
+            let qd=int64(qins[0].dst)
+            if qd >=? 0 and qd not=? qa {
+                esrc[ne]=OptIndex(qa)
+                ekind[ne]=uint8(0)
+                enext[ne]=head[qd]
+                head[qd]=OptIndex(ne)
+                ne += 1
+            }
+        }
+        else if qop =? 'add' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let qd=int64(qins[0].dst)
+            if qa =? qb or qd <? 0 {
+                bad[qa]=uint8(3)
+                bad[qb]=uint8(3)
+            }
+            else {
+                # Edge for qa (with other = qb)
+                let kb:OptWord=0
+                let hb=false
+                if regs[qb].constant {kb=regs[qb].cval; hb=true}
+                else {
+                    let bdp=int64(regs[qb].defpos)
+                    if ow_stable(qb) and bdp >=? 0 and bdp <? n and inp[bdp].op =? 'iconst' {
+                        kb=inp[bdp].imm
+                        hb=true
+                    }
+                }
+                if hb {
+                    if kb <? 0 {bad[qa]=uint8(3)}
+                    else {
+                        esrc[ne]=OptIndex(qa)
+                        ekind[ne]=if kb >=? 24 {uint8(1)} else {uint8(0)}
+                        enext[ne]=head[qd]
+                        head[qd]=OptIndex(ne)
+                        ne += 1
+                    }
+                }
+                else {
+                    bad[qa] |= uint8(1)
+                    if qd not=? qa {
+                        esrc[ne]=OptIndex(qa)
+                        ekind[ne]=uint8(2)
+                        enext[ne]=head[qd]
+                        head[qd]=OptIndex(ne)
+                        ne += 1
+                    }
+                }
+                # Edge for qb (with other = qa)
+                let ka:OptWord=0
+                let ha=false
+                if regs[qa].constant {ka=regs[qa].cval; ha=true}
+                else {
+                    let adp=int64(regs[qa].defpos)
+                    if ow_stable(qa) and adp >=? 0 and adp <? n and inp[adp].op =? 'iconst' {
+                        ka=inp[adp].imm
+                        ha=true
+                    }
+                }
+                if ha {
+                    if ka <? 0 {bad[qb]=uint8(3)}
+                    else {
+                        esrc[ne]=OptIndex(qb)
+                        ekind[ne]=if ka >=? 24 {uint8(1)} else {uint8(0)}
+                        enext[ne]=head[qd]
+                        head[qd]=OptIndex(ne)
+                        ne += 1
+                    }
+                }
+                else {
+                    bad[qb] |= uint8(1)
+                    if qd not=? qb {
+                        esrc[ne]=OptIndex(qb)
+                        ekind[ne]=uint8(2)
+                        enext[ne]=head[qd]
+                        head[qd]=OptIndex(ne)
+                        ne += 1
+                    }
+                }
+            }
+        }
+        else if mask =? 1 {
+            bad[int64(qins[0].a)]=uint8(3)
+        }
+        else if mask =? 3 {
+            bad[int64(qins[0].a)]=uint8(3)
+            bad[int64(qins[0].b)]=uint8(3)
+        }
+        else if mask =? 7 {
+            bad[int64(qins[0].a)]=uint8(3)
+            bad[int64(qins[0].b)]=uint8(3)
+            bad[int64(qins[0].c)]=uint8(3)
+        }
+        else if mask =? 11 {
+            bad[int64(qins[0].a)]=uint8(3)
+            bad[int64(qins[0].b)]=uint8(3)
+            bad[int64(qins[0].dst)]=uint8(3)
+        }
+        else if mask =? 16 or mask =? 20 {
+            let a0=int64(qins[0].a)
+            let a1=a0 + int64(qins[0].b)
+            loop ak in [a0..a1) {
+                bad[int64(args[ak])]=uint8(3)
+            }
+            if mask =? 20 {bad[int64(qins[0].c)]=uint8(3)}
+        }
+        else if mask =? 32 {
+            if qins[0].a >=? 0 {bad[int64(qins[0].a)]=uint8(3)}
+        }
+        else {
+            mem_set(bad 3 nv)
+            return
+        }
+    }
+    let qt:OptWord=0
+    loop v in [OptWord(0)..nv) {
+        if head[v] <? OptIndex(0) {continue}
+        let bv=bad[v]
+        if (bv & uint8(1)) not=? uint8(0) {qbuf[qt]=OptIndex(v << 1); qt += 1}
+        if (bv & uint8(2)) not=? uint8(0) {qbuf[qt]=OptIndex((v << 1) | 1); qt += 1}
+    }
+    let qh:OptWord=0
+    loop qh <? qt {
+        let item=int64(qbuf[qh])
+        qh += 1
+        let v=item >> 1
+        let bit=item & 1
+        let e=int64(head[v])
+        loop e >=? 0 {
+            let src=int64(esrc[e])
+            let k=ekind[e]
+            let sb=bad[src]
+            if bit =? 0 {
+                if k =? uint8(0) and (sb & uint8(1)) =? uint8(0) {
+                    bad[src]=sb | uint8(1)
+                    qbuf[qt]=OptIndex(src << 1)
+                    qt += 1
+                }
+            }
+            else {
+                if k =? uint8(1) {
+                    if (sb & uint8(1)) =? uint8(0) {
+                        sb |= uint8(1)
+                        qbuf[qt]=OptIndex(src << 1)
+                        qt += 1
+                    }
+                    if (sb & uint8(2)) =? uint8(0) {
+                        sb |= uint8(2)
+                        qbuf[qt]=OptIndex((src << 1) | 1)
+                        qt += 1
+                    }
+                    bad[src]=sb
+                }
+                else if (sb & uint8(2)) =? uint8(0) {
+                    bad[src]=sb | uint8(2)
+                    qbuf[qt]=OptIndex((src << 1) | 1)
+                    qt += 1
+                }
+            }
+            e=int64(enext[e])
+        }
+    }
 }
 
 # Returns 2 if d is unconditionally dereferenced in this basic block past empty_str_off
@@ -1215,6 +1458,7 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
     let regs=o_regs
     let dec=opt_decode
     let q=o_cur_pos + 1
+    let d_known_bad=false
     loop q <? lim {
         let qins=inp + q
         let qop=qins[0].op
@@ -1224,6 +1468,7 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
             let sz=int64(qins[0].c) & 15
             let qi=qins[0].imm
             let idxed=(int64(qins[0].c) & 128) not=? 0
+            if (idxed and int64(qins[0].b) =? d) or (qa =? d and not (not idxed and (qi >=? 25 or (qi >=? 0 and qi + sz >? 25)))) {d_known_bad=true}
             loop k in [OptWord(0)..nt) {
                 if st[k] =? qa {
                     if sh[k] {
@@ -1237,7 +1482,34 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
         }
         else if qop =? 'store' {
             let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let idxed=(int64(qins[0].c) & 128) not=? 0
+            if qb =? d or (idxed and int64(qins[0].dst) =? d) or (qa =? d and qins[0].imm <? 0) {d_known_bad=true}
             if qins[0].imm >=? 0 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa {return 2}
+                }
+            }
+        }
+        else if qop =? 'copy' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let sz=qins[0].imm
+            if (qa =? d and sz <? 1) or (qb =? d and sz <=? 25) {d_known_bad=true}
+            if sz >=? 1 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa {return 2}
+                    if st[k] =? qb {
+                        if sh[k] {if sz >=? 2 {return 2}}
+                        else if sz >? 25 {return 2}
+                    }
+                }
+            }
+        }
+        else if qop =? 'zero' {
+            let qa=int64(qins[0].a)
+            if qa =? d and qins[0].imm <? 1 {d_known_bad=true}
+            if qins[0].imm >=? 1 {
                 loop k in [OptWord(0)..nt) {
                     if st[k] =? qa {return 2}
                 }
@@ -1282,7 +1554,20 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
                 }
             }
         }
-        else if qop =? 'block' or qop =? 'loop' or qop =? 'if_' or qop =? 'else_' or qop =? 'end' or qop =? 'br' or qop =? 'brif' or qop =? 'brtable' or qop =? 'ret' or qop =? 'trap' or qop =? 'call' or qop =? 'calli' or qop =? 'callc' or qop =? 'syscall' or qop =? 'intr' or qop =? 'divs' or qop =? 'divu' or qop =? 'rems' or qop =? 'remu' or qop =? 'checked_add' or qop =? 'checked_sub' or qop =? 'checked_mul' {
+        else if qop =? 'if_' or qop =? 'else_' or qop =? 'end' or qop =? 'br' or qop =? 'brif' or qop =? 'brtable' or qop =? 'ret' or qop =? 'trap' or qop =? 'call' or qop =? 'calli' or qop =? 'callc' or qop =? 'syscall' or qop =? 'intr' or qop =? 'divs' or qop =? 'divu' or qop =? 'rems' or qop =? 'remu' or qop =? 'checked_add' or qop =? 'checked_sub' or qop =? 'checked_mul' {
+            if not d_known_bad {
+                let bmask=(qdw >> 8) & 255
+                if bmask =? 16 or bmask =? 20 {
+                    let a0=int64(qins[0].a)
+                    let a1=a0 + int64(qins[0].b)
+                    let args=opt_args
+                    loop ak in [a0..a1) {if int64(args[ak]) =? d {d_known_bad=true; break}}
+                    if bmask =? 20 and int64(qins[0].c) =? d {d_known_bad=true}
+                }
+                else if bmask =? 32 and int64(qins[0].a) =? d {d_known_bad=true}
+                else if bmask =? 1 and int64(qins[0].a) =? d {d_known_bad=true}
+                else if bmask =? 3 and (int64(qins[0].a) =? d or int64(qins[0].b) =? d) {d_known_bad=true}
+            }
             break
         }
         if (qdw & 1) not=? 0 {
@@ -1293,149 +1578,10 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
         }
         q += 1
     }
-    if not ow_stable(d) {return 0}
-    let ilast=o_input_last
-    let end_lim=int64(ilast[d]) + 1
-    if end_lim <=? o_cur_pos + 1 {return 1}
-    if end_lim - o_cur_pos >? 2048 {return 0}
-    if end_lim >? opt_input_count {end_lim=opt_input_count}
-    st[0]=d
-    sh[0]=false
-    nt=1
-    let args=opt_args
-    q=o_cur_pos + 1
-    loop q <? end_lim {
-        let qins=inp + q
-        let qop=qins[0].op
-        let qdw=dec[oc_tag(qins)]
-        let mask=(qdw >> 8) & 255
-        if mask =? 0 {q += 1; continue}
-        if qop =? 'load' {
-            let qa=int64(qins[0].a)
-            let idxed=(int64(qins[0].c) & 128) not=? 0
-            if idxed and ow_sel_has(st nt int64(qins[0].b)) {return 0}
-            loop k in [OptWord(0)..nt) {
-                if st[k] =? qa {
-                    let sz=int64(qins[0].c) & 15
-                    let qi=qins[0].imm
-                    if sh[k] {
-                        if not (qi >=? 0 and (sz >=? 2 or qi >=? 1)) {return 0}
-                    } else if not (not idxed and (qi >=? 25 or (qi >=? 0 and qi + sz >? 25))) {
-                        return 0
-                    }
-                    break
-                }
-            }
-        }
-        else if qop =? 'store' {
-            let idxed=(int64(qins[0].c) & 128) not=? 0
-            if ow_sel_has(st nt int64(qins[0].b)) {return 0}
-            if idxed and ow_sel_has(st nt int64(qins[0].dst)) {return 0}
-            if ow_sel_has(st nt int64(qins[0].a)) {
-                if qins[0].imm <? 0 {return 0}
-            }
-        }
-        else if qop =? 'mov' {
-            let qa=int64(qins[0].a)
-            loop k in [OptWord(0)..nt) {
-                if st[k] =? qa {
-                    let qd=int64(qins[0].dst)
-                    if not ow_stable(qd) {return 0}
-                    let slot=nt
-                    if slot >=? 32 {
-                        slot=-1
-                        loop j in [OptWord(0)..nt) {
-                            if int64(ilast[st[j]]) <? q {slot=j; break}
-                        }
-                        if slot <? 0 {return 0}
-                    } else {nt += 1}
-                    st[slot]=qd
-                    sh[slot]=sh[k]
-                    let ql=int64(ilast[qd]) + 1
-                    if ql >? end_lim {
-                        if ql - o_cur_pos >? 2048 {return 0}
-                        end_lim=min(ql opt_input_count)
-                    }
-                    break
-                }
-            }
-        }
-        else if qop =? 'add' {
-            let qa=int64(qins[0].a)
-            let qb=int64(qins[0].b)
-            let ma:OptWord=-1
-            let mb:OptWord=-1
-            loop k in [OptWord(0)..nt) {
-                if st[k] =? qa {ma=k}
-                if st[k] =? qb {mb=k}
-            }
-            if ma >=? 0 and mb >=? 0 {return 0}
-            if ma >=? 0 or mb >=? 0 {
-                let mk=if ma >=? 0 {ma} else {mb}
-                let other=if ma >=? 0 {qb} else {qa}
-                let qd=int64(qins[0].dst)
-                if not ow_stable(qd) {return 0}
-                let ge24=sh[mk]
-                let kval:OptWord=0
-                let has_k=false
-                if ow_is_k(other) {kval=regs[other].cval; has_k=true}
-                else {
-                    let odp=int64(regs[other].defpos)
-                    if ow_stable(other) and odp >=? 0 and odp <? opt_input_count and inp[odp].op =? 'iconst' {
-                        kval=inp[odp].imm
-                        has_k=true
-                    }
-                }
-                if has_k {
-                    if kval <? 0 {return 0}
-                    if kval >=? 24 {ge24=true}
-                }
-                let slot=nt
-                if slot >=? 32 {
-                    slot=-1
-                    loop j in [OptWord(0)..nt) {
-                        if int64(ilast[st[j]]) <? q {slot=j; break}
-                    }
-                    if slot <? 0 {return 0}
-                } else {nt += 1}
-                st[slot]=qd
-                sh[slot]=ge24
-                let ql=int64(ilast[qd]) + 1
-                if ql >? end_lim {
-                    if ql - o_cur_pos >? 2048 {return 0}
-                    end_lim=min(ql opt_input_count)
-                }
-            }
-        }
-        else {
-            if mask =? 1 {
-                if ow_sel_has(st nt int64(qins[0].a)) {return 0}
-            }
-            else if mask =? 3 {
-                if ow_sel_has(st nt int64(qins[0].a)) or ow_sel_has(st nt int64(qins[0].b)) {return 0}
-            }
-            else if mask =? 7 {
-                if ow_sel_has(st nt int64(qins[0].a)) or ow_sel_has(st nt int64(qins[0].b)) or ow_sel_has(st nt int64(qins[0].c)) {return 0}
-            }
-            else if mask =? 11 {
-                if ow_sel_has(st nt int64(qins[0].a)) or ow_sel_has(st nt int64(qins[0].b)) or ow_sel_has(st nt int64(qins[0].dst)) {return 0}
-            }
-            else if mask =? 16 or mask =? 20 {
-                let a0=int64(qins[0].a)
-                let a1=a0 + int64(qins[0].b)
-                loop ak in [a0..a1) {
-                    if ow_sel_has(st nt int64(args[ak])) {return 0}
-                }
-                if mask =? 20 and ow_sel_has(st nt int64(qins[0].c)) {return 0}
-            }
-            else if mask =? 32 {
-                if qins[0].a >=? 0 and ow_sel_has(st nt int64(qins[0].a)) {return 0}
-            }
-            else {return 0}
-        }
-        q += 1
-    }
-    1
+    if d_known_bad {return 0}
+    if not o_sel_bad_ready {ow_sel_build_bad()}
+    if (o_sel_bad.ptr[d] & uint8(1)) =? uint8(0) {return 1}
+    0
 }
 # Is v's current value known nonnegative? A bounded look back over the output for
 # its nearest definition: a nonnegative mask, directly or through copies. Entering
@@ -4636,6 +4782,7 @@ opt_rewrite=():>void=>$unsafe {
     ow_flow_begin()
     opt_has_loops=lp_first.length >? 0
     o_cse=opt_allow_cse or opt_has_loops
+    o_sel_bad_ready=false
     if o_cse {ow_ht_setup((OptWord(if opt_allow_cse {opt_input_count} else {lp_insns}) + OptWord(int64(16))))}
     # 0 normal, 1 if(true), 2 if(false), 3 block; keep each control's facts together.
     o_ctl.clear()

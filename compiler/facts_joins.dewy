@@ -23,7 +23,6 @@ from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind)
 
 JoinWord:type=int64<overflow='wrap'>
 let fj_same_gen:array<int32>=[]
-let fj_same_idx:array<int32>=[]
 let fj_same_g:int32=0
 let fj_ren_g:int32=0
 let fj_lm_gen:array<int32>=[]
@@ -48,7 +47,6 @@ fj_ensure_same=(need:JoinWord):>int32=>$unsafe {
     if fj_same_gen.length <? need {
         let sz=need + 256
         fj_same_gen.resize(sz)
-        fj_same_idx.resize(sz)
     }
     fj_same_g=int32<overflow='wrap'>(int64(fj_same_g) + 1)
     if fj_same_g =? int32(0) {
@@ -510,7 +508,7 @@ fj_join_elem_proj=(@s:FactState @a:FactState @b:FactState rv:JoinWord @selector:
     fact_slot_ref(@s selector) >=? 0
 }
 
-fj_join_non_aligned=(@s:FactState @a:FactState @b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> same_idx_p:ptr<int32> proj_no_elem:bool @chg_bits:JoinWord @skipped_same:JoinWord @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
+fj_join_non_aligned=(@s:FactState @a:FactState @b:FactState aligned:JoinWord at:JoinWord term_cap:JoinWord sg:int32 same_gen_p:ptr<int32> proj_no_elem:bool @chg_bits:JoinWord @skipped_same:JoinWord @renamed:bool @left:array<int64> @right:array<int64> @merged:array<int64> @chg_l:array<int64> @chg_r:array<int64> @chg_idx:array<int64> @pairs:array<int64>):>void=>$unsafe {
     if at <? 0 {fj_noinline_hook()}
     let abp=a.bindings.ptr
     let bbp=b.bindings.ptr
@@ -527,12 +525,10 @@ fj_join_non_aligned=(@s:FactState @a:FactState @b:FactState aligned:JoinWord at:
             if same_gen_p[bval] not=? sg {
                 same_gen_p[bval]=sg
                 if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (bval & 63))) not=? 0) {
-                    same_idx_p[bval]=int32<overflow='wrap'>(left.length)
                     left.push(bval)
                     right.push(bval)
                     merged.push(bval)
                 } else {
-                    same_idx_p[bval]=int32(-1)
                     skipped_same += 1
                 }
             }
@@ -623,6 +619,7 @@ fact_join_take=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
                 fact_hull_all(@a @b a.bounds.length at)
                 let r=a
                 a=FactState(live=false)
+                b=FactState(live=false)
                 return r
             }
         }
@@ -860,7 +857,6 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     let term_cap:JoinWord=fact_terms.length + 1
     let sg=fj_ensure_same(term_cap)
     let same_gen_p=fj_same_gen.ptr
-    let same_idx_p=fj_same_idx.ptr
     let aligned:JoinWord=0
     let has_opt_diff=false
     let abp=a.bindings.ptr
@@ -904,12 +900,10 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                 if same_gen_p[bval] not=? sg {
                     same_gen_p[bval]=sg
                     if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (bval & 63))) not=? 0) {
-                        same_idx_p[bval]=int32<overflow='wrap'>(left.length)
                         left.push(bval)
                         right.push(bval)
                         merged.push(bval)
                     } else {
-                        same_idx_p[bval]=int32(-1)
                         skipped_same += 1
                     }
                 }
@@ -948,7 +942,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         }
     }
     if not moved_a_bind and aligned <? a.bindings.length {
-        fj_join_non_aligned(@s @a @b aligned at term_cap sg same_gen_p same_idx_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
+        fj_join_non_aligned(@s @a @b aligned at term_cap sg same_gen_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)
     }
     if moved_a_bind {b.bindings=[]}
     let binding_pairs=merged.length
@@ -996,12 +990,10 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                     if same_gen_p[pv] not=? sg {
                         same_gen_p[pv]=sg
                         if not proj_no_elem or (renamed and (chg_bits & (JoinWord(1) << (pv & 63))) not=? 0) {
-                            same_idx_p[pv]=int32<overflow='wrap'>(left.length)
                             left.push(pv)
                             right.push(pv)
                             merged.push(pv)
                         } else {
-                            same_idx_p[pv]=int32(-1)
                             skipped_same += 1
                         }
                     }
