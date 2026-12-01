@@ -36,6 +36,9 @@ let fd_distances:array<CompareWord>=[]
 let fd_pending:array<CompareWord>=[]
 let fd_seen_gen:array<int32>=[]
 let fd_seen_slot:array<int32>=[]
+let fd_adj_gen:array<int32>=[]
+let fd_adj_head:array<int32>=[]
+let fd_adj_next:array<int32>=[]
 let fd_gen:int32=0
 
 fd_next_gen=(need:CompareWord):>int32=>$unsafe {
@@ -44,10 +47,13 @@ fd_next_gen=(need:CompareWord):>int32=>$unsafe {
         let sz=max(need + 256 fd_seen_gen.length * 2 + 256)
         fd_seen_gen.resize(sz)
         fd_seen_slot.resize(sz)
+        fd_adj_gen.resize(sz)
+        fd_adj_head.resize(sz)
     }
     fd_gen=int32<overflow='wrap'>(int64(fd_gen) + 1)
     if fd_gen =? int32(0) {
         mem_set(fd_seen_gen.ptr as ptr<uint8> 0 fd_seen_gen.length * 4)
+        mem_set(fd_adj_gen.ptr as ptr<uint8> 0 fd_adj_gen.length * 4)
         fd_gen=int32(1)
     }
     fd_gen
@@ -98,6 +104,7 @@ fd_init_scratch=():>void=>$unsafe {
     fd_terms.resize(32)
     fd_distances.resize(32)
     fd_pending.resize(320)
+    fd_adj_next.resize(64)
 }
 fd_bfs_indexed=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:bool x_hi:CompareWord from_cmp:bool first_ri:CompareWord):>bool=>$unsafe {
     if fd_terms.length <? 32 {fd_init_scratch()}
@@ -213,20 +220,54 @@ fd_bfs_scan=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:boo
     let diffs=s.differences.ptr
     let ndiffs:CompareWord=s.differences.length
     let bmask:CompareWord=s.diff_b_mask
+    if x_ok and not from_cmp and fd_gap_ok(@s b x_hi 0 limit) {return true}
     terms[0]=b
     distances[0]=0
     pending[0]=0
     seen_g[b]=gen; seen_s[b]=0
     let nterms:CompareWord=1
     let npend:CompareWord=1
-    let cursor:CompareWord=0
     let visits:CompareWord=0
-    loop cursor <? npend and visits <? 256 {
-        let index:CompareWord=pending[cursor]
-        cursor += 1
+    let rp0=diffs + first_ri
+    let rp0end=diffs + (last_ri + 1)
+    loop rp0 <? rp0end {
+        let cur=rp0
+        rp0 += 1
+        if cur[0].b not=? b {continue}
+        let ra:CompareWord=cur[0].a
+        let rlim:CompareWord=cur[0].limit
+        visits += 1
+        if visits >? 256 {return false}
+        if ra =? a and rlim <=? limit {return true}
+        if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+            if x_ok and fd_gap_ok(@s ra x_hi rlim limit) {return true}
+            continue
+        }
+        let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
+        if slot <? 0 {
+            if nterms >=? 32 {continue}
+            slot=nterms
+            nterms += 1
+            terms[slot]=ra
+            distances[slot]=rlim
+            pending[npend]=slot
+            npend += 1
+            seen_g[ra]=gen; seen_s[ra]=int32<overflow='wrap'>(slot)
+        }
+        else if rlim <? distances[slot] {
+            distances[slot]=rlim
+            pending[npend]=slot
+            npend += 1
+        }
+    }
+    if npend <=? 1 or visits >=? 256 {return false}
+    let cursor:CompareWord=1
+    if npend =? 2 {
+        let index:CompareWord=pending[1]
+        cursor=2
         let source:CompareWord=terms[index]
         let distance:CompareWord=distances[index]
-        if x_ok and (not from_cmp or cursor >? 1) {
+        if x_ok {
             let hit_si:CompareWord=-1
             if source >? 0 and source <? fact_terms.length {
                 let h:CompareWord=fact_terms.ptr[source].slot
@@ -245,16 +286,11 @@ fd_bfs_scan=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:boo
                 }
             } else if fd_gap_slow(@s source x_hi distance limit) {return true}
         }
-        if cursor >? 1 and (bmask & (CompareWord(1) << (source & 63))) =? 0 {continue}
-        let rp=diffs
-        let rpend=diffs + ndiffs
-        if cursor =? 1 {
-            rp=diffs + first_ri
-            rpend=diffs + (last_ri + 1)
-        }
-        loop rp <? rpend {
-            let cur=rp
-            rp+=1
+        let rp1=diffs
+        let rp1end=diffs + ndiffs
+        loop rp1 <? rp1end {
+            let cur=rp1
+            rp1 += 1
             if cur[0].b not=? source {continue}
             let ra:CompareWord=cur[0].a
             let rlim:CompareWord=cur[0].limit
@@ -264,6 +300,81 @@ fd_bfs_scan=(@s:FactState a:CompareWord b:CompareWord limit:CompareWord x_ok:boo
             if ((distance xor value) & (rlim xor value)) <? 0 {continue}
             if ra =? a and value <=? limit {return true}
             if (bmask & (CompareWord(1) << (ra & 63))) =? 0 {
+                if x_ok and fd_gap_ok(@s ra x_hi value limit) {return true}
+                continue
+            }
+            let slot:CompareWord=if seen_g[ra] =? gen {CompareWord(seen_s[ra])} else {-1}
+            if slot <? 0 {
+                if nterms >=? 32 {continue}
+                slot=nterms
+                nterms += 1
+                terms[slot]=ra
+                distances[slot]=value
+                pending[npend]=slot
+                npend += 1
+                seen_g[ra]=gen; seen_s[ra]=int32<overflow='wrap'>(slot)
+            }
+            else if value <? distances[slot] {
+                distances[slot]=value
+                pending[npend]=slot
+                npend += 1
+            }
+        }
+        if cursor >=? npend or visits >=? 256 {return false}
+    }
+    if ndiffs >? fd_adj_next.length {fd_adj_next.resize(max(ndiffs + 32 fd_adj_next.length * 2))}
+    let adj_g=fd_adj_gen.ptr
+    let adj_head=fd_adj_head.ptr
+    let adj_next=fd_adj_next.ptr
+    let bi:CompareWord=ndiffs - 1
+    loop bi >=? 0 {
+        let rb:CompareWord=diffs[bi].b
+        if adj_g[rb] =? gen {
+            adj_next[bi]=adj_head[rb]
+        } else {
+            adj_g[rb]=gen
+            adj_next[bi]=int32(-1)
+        }
+        adj_head[rb]=int32<overflow='wrap'>(bi)
+        bi -= 1
+    }
+    loop cursor <? npend and visits <? 256 {
+        let index:CompareWord=pending[cursor]
+        cursor += 1
+        let source:CompareWord=terms[index]
+        let distance:CompareWord=distances[index]
+        if x_ok {
+            let hit_si:CompareWord=-1
+            if source >? 0 and source <? fact_terms.length {
+                let h:CompareWord=fact_terms.ptr[source].slot
+                if h >=? 0 and h <? s.ids.length and s.ids.ptr[h] =? source {hit_si=h}
+            }
+            if hit_si >=? 0 {
+                let yp=s.bounds.ptr + hit_si
+                let ylo=CompareWord(yp[0].lo)
+                if not yp[0].wide and ylo not=? FACT_MIN {
+                    let neg_ylo:CompareWord=-ylo
+                    let gap:CompareWord=x_hi + neg_ylo
+                    if ((x_hi xor gap) & (neg_ylo xor gap)) >=? 0 {
+                        let tot:CompareWord=gap + distance
+                        if ((gap xor tot) & (distance xor tot)) >=? 0 and tot <=? limit {return true}
+                    }
+                }
+            } else if fd_gap_slow(@s source x_hi distance limit) {return true}
+        }
+        if adj_g[source] not=? gen {continue}
+        let ri:CompareWord=CompareWord(adj_head[source])
+        loop ri >=? 0 {
+            let cur=diffs + ri
+            ri=CompareWord(adj_next[ri])
+            let ra:CompareWord=cur[0].a
+            let rlim:CompareWord=cur[0].limit
+            visits += 1
+            if visits >? 256 {return false}
+            let value:CompareWord=distance + rlim
+            if ((distance xor value) & (rlim xor value)) <? 0 {continue}
+            if ra =? a and value <=? limit {return true}
+            if adj_g[ra] not=? gen {
                 if x_ok and fd_gap_ok(@s ra x_hi value limit) {return true}
                 continue
             }

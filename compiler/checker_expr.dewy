@@ -601,7 +601,9 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if ident_cold_flags =? 0 {
         let c=xe_context[0]
         if c >=? 0 {
-            let nm=XEWord(xe_nodes[0].ptr[n].name)
+            let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+            let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
+            let nm=XEWord(node[0].name)
             let sc=xe_scopes
             let th=(sc as ptr<ptr<int64>>)[3]
             if th not=? (uint64(0) as ptr<int64>) and nm <? th[1] {
@@ -624,9 +626,7 @@ xe_ident=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                                         let t=XEWord(lp[0].type)
                                         let tp=((((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>) + t)
                                         if XJ_TK_SPECIAL[int64((tp as ptr<uint32>)[0]) & 63] =? uint8(0) {
-                                            let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
                                             if nhdr[0] =? 1 {
-                                                let node=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
                                                 node[0].aux=int32<overflow='wrap'>(1)
                                                 node[0].sym=int32<overflow='wrap'>(ref)
                                                 node[0].type=int32<overflow='wrap'>(t)
@@ -1166,6 +1166,7 @@ xe_args_pop_slow=(n:XEWord):>array<int64>=>$unsafe {
 xe_args_pop=(n:XEWord):>array<int64>=>$unsafe {
     let nd=xe_nodes[0].ptr + n
     let count=XEWord(nd[0].nlist)
+    if count =? 0 {return []}
     let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[0]
     if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
         let plen=ph[1]
@@ -1178,9 +1179,14 @@ xe_args_pop=(n:XEWord):>array<int64>=>$unsafe {
                 ph[1]=plen - 1
                 bh[0]=1
                 bh[1]=count
-                if count >? 0 {
-                    let dst=(((bh as ptr<uint8>) + 24) as ptr<int64>)
-                    let src=xe_lists[0].ptr + XEWord(nd[0].list)
+                let dst=(((bh as ptr<uint8>) + 24) as ptr<int64>)
+                let src=xe_lists[0].ptr + XEWord(nd[0].list)
+                if count =? 1 {
+                    dst[0]=int64(src[0])
+                } else if count =? 2 {
+                    dst[0]=int64(src[0])
+                    dst[1]=int64(src[1])
+                } else {
                     loop i in [0..count) {dst[i]=int64(src[i])}
                 }
                 return out
@@ -1240,9 +1246,8 @@ xe_args_put_slow=(@buf:array<int64>):>void=>$unsafe {
     }
 }
 xe_args_put=(@buf:array<int64>):>void=>$unsafe {
-    if cap(buf) <=? 0 {return}
     let rp=(buf.ptr as ptr<XEWord>) - 3
-    if rp[0] not=? 1 {return}
+    if rp[0] not=? 1 or rp[2] <=? 0 {return}
     let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[0]
     if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
         let plen=ph[1]
@@ -1261,6 +1266,7 @@ xe_args_put=(@buf:array<int64>):>void=>$unsafe {
     xe_args_put_slow(@buf)
 }
 xe_decls_pop=():>array<int64>=>$unsafe {
+    if cd_fast_mask_len <? -999999 {return xe_decls_pop()}
     let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[1]
     if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
         let plen=ph[1]
@@ -1290,9 +1296,8 @@ xe_decls_put_slow=(@buf:array<int64>):>void=>$unsafe {
     }
 }
 xe_decls_put=(@buf:array<int64>):>void=>$unsafe {
-    if cap(buf) <=? 0 {return}
     let rp=(buf.ptr as ptr<XEWord>) - 3
-    if rp[0] not=? 1 {return}
+    if rp[0] not=? 1 or rp[2] <=? 0 {return}
     let ph=(xe_pool_box.ptr as ptr<ptr<XEWord>>)[1]
     if ph not=? (uint64(0) as ptr<XEWord>) and ph[0] =? 1 {
         let plen=ph[1]
@@ -1346,7 +1351,13 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let bits:uint8=if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint8(0)}
         # NF_PRIVATE_COORD 8 | NF_JUXT 536870912 = 536870920
         if (XEWord(nd[0].flags) & 536870920) =? 0 and (bits & uint8(1)) =? uint8(0) {
-            if nd[0].nlist =? 0 or xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd[0].list)])].kind not=? 'array' {
+            let nlist=XEWord(nd[0].nlist)
+            if nlist =? 0 {
+                let empty_args:array<int64>=[]
+                if (bits & uint8(8)) not=? uint8(0) and not pos_in_lib(xe_nodes[0].ptr[n].pos) {habit_call_check(n name empty_args)}
+                return call_by_name(n name -1 empty_args expected false)
+            }
+            if xe_nodes[0].ptr[XEWord(xe_lists[0].ptr[XEWord(nd[0].list)])].kind not=? 'array' {
                 let args=xe_args_pop(n)
                 if (bits & uint8(8)) not=? uint8(0) and not pos_in_lib(xe_nodes[0].ptr[n].pos) {habit_call_check(n name args)}
                 let r=call_by_name(n name -1 args expected false)
@@ -1361,21 +1372,20 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # type-receiver context across recursion, then use the receiver checking produced.
 # Cold services retain diagnostics, type values, callable fields and name rewrites.
 xe_args_prepend_inplace=(recv:XEWord @args:array<int64>):>void=>$unsafe {
-    let alen=XEWord(args.length)
+    let bh=(args.ptr as ptr<XEWord>) - 3
+    let alen=bh[1]
     let count=alen + 1
-    if cap(args) >=? count {
-        let bh=(args.ptr as ptr<XEWord>) - 3
-        if bh[0] =? 1 {
-            __set_len(args count)
-            let p=args.ptr
-            let i=alen
-            loop i >? 0 {
-                p[i]=p[i - 1]
-                i -= 1
-            }
-            p[0]=int64(recv)
-            return
+    if bh[0] =? 1 and bh[2] >=? count {
+        let p=args.ptr
+        let wh=(p as ptr<XEWord>) - 3
+        wh[1]=count
+        let i=alen
+        loop i >? 0 {
+            p[i]=p[i - 1]
+            i -= 1
         }
+        p[0]=int64(recv)
+        return
     }
     let nl=xe_args_pop_prepend(recv args)
     xe_args_put(@args)
@@ -1472,9 +1482,12 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
         let collected=call_name_collect(n name mod_scope args expected ufcs @decls)
         if collected >=? 0 {xe_decls_put(@decls); return collected}
     }
-    if decls.length =? 0 {xe_decls_put(@decls); return call_name_unknown(n name mod_scope args expected ufcs ii hidden)}
+    if decls.length =? 0 {
+        if need_slow_col {xe_decls_put(@decls)}
+        return call_name_unknown(n name mod_scope args expected ufcs ii hidden)
+    }
     let r=resolve_fn_call(n name decls args expected 0 ufcs)
-    xe_decls_put(@decls)
+    if need_slow_col {xe_decls_put(@decls)}
     r
 }
 # Could a function family's symbol answer a call of count arguments (call_name_sym's kinds)?

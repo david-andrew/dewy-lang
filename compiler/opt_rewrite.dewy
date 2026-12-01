@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ir_types.dewy" import (Op Ins IrFn)
 from p"opt_workspace.dewy" import (
-    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div opt_ir ht_entries ht_mask ht_storage lp_defs
+    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_release_mode opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div opt_ir ht_entries ht_mask ht_storage lp_defs
     lp_first lp_kills lp_limit lp_next lp_open lp_parent o_capacity o_count o_cse o_dead_first
     o_dead_limit o_dead_start o_depth o_epoch o_fact_nbr o_fact_scope o_flow o_flow_at
     o_flow_at_storage o_flow_count o_flow_dead o_flow_depth o_flow_level o_flow_open
@@ -1699,6 +1699,38 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             break
         }
         let k=o_regs[bb].cval
+        if opt_release_mode and ((k =? 0 and (op =? 'eq' or op =? 'ne')) or (k =? 1 and (op =? 'eq' or op =? 'ne' or op =? 'xor'))) {
+            let adop=int64(o_regs[a].dop)
+            if adop >=? 19 and adop <=? 28 and ow_def_is(a adop) {
+                if (op =? 'ne' and k =? 0) or (op =? 'eq' and k =? 1) {
+                    let opos=ins[0].pos
+                    ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(a) 0 0 0)
+                    ins[0].pos=opos
+                    continue
+                }
+                let neg_op:Op=match adop {
+                    <19> => 'ne'
+                    <20> => 'eq'
+                    <21> => 'ges'
+                    <22> => 'gts'
+                    <23> => 'les'
+                    <24> => 'lts'
+                    <25> => 'geu'
+                    <26> => 'gtu'
+                    <27> => 'leu'
+                    _ => 'ltu'
+                }
+                let opos=ins[0].pos
+                ins[0]=Ins(neg_op 0 OptIndex(d) o_regs[a].da o_regs[a].db 0 0)
+                ins[0].pos=opos
+                continue
+            } else if ((op =? 'ne' and k =? 0) or (op =? 'eq' and k =? 1)) and adop >=? 41 and adop <=? 46 and ow_def_is(a adop) {
+                let opos=ins[0].pos
+                ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(a) 0 0 0)
+                ins[0].pos=opos
+                continue
+            }
+        }
         if k =? 0 and opt_allow_cse and (op =? 'ne' or op =? 'eq') and ow_fact_true(a) {
             ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 (if op =? 'ne' {1} else {0}))
             continue

@@ -23,6 +23,7 @@ from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
 from p"x64_module.dewy" import (nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
+from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_strip_dead_blocks)
 
 X64OpsWord:type=int64<overflow='wrap'>
 backend_debug_bindings=():>void=>$unsafe {
@@ -146,6 +147,13 @@ x64_function=():>void=>$unsafe {
     if (ra_dump as array<uint8>).length >? 0 and (ir.name as array<uint8>).length =? 0 {ir.name=lf_full_name(ir.fn_index)}
     let priority=opt_release and ra_prio and not dbg_on and ((ra_only as array<uint8>).length =? 0 or lf_full_name(ir.fn_index) =? ra_only)
     if dbg_on {backend_debug_bindings()}
+    if opt_release and not dbg_on {
+        if opt_strip_dead_blocks(@ir.code) {
+            if opt_bool_branch_fold(@ir) {
+                opt_strip_dead_blocks(@ir.code);
+            }
+        }
+    }
     backend_analyze(@ir @ir_operand_layout dbg_on target_wasm ra_stat ra_on or priority priority)
     nchk_fn=panic_bounds_lf
     xe_has_loop=loop_s.length >? 0
