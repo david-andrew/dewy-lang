@@ -1,0 +1,214 @@
+# Canonical Huffman coding of bytes. Stdin asks for one thing a line:
+#
+#   encode TEXT     the code table, the packed stream in hex, and a round trip
+#   decode HEX      a packed stream back to its text, or why it is broken
+#
+# A packed stream is the symbol count (16 bits, little-endian), then each
+# symbol's byte and code length, then the number of coded bits (32 bits),
+# then the bits, first bit in a byte's high bit, padded with zeros. Codes
+# are canonical: shorter codes first, then lower bytes, each the previous
+# plus one, shifted left as the length grows; so lengths alone rebuild them.
+# The tree merges the two lightest nodes, the earlier-made first on ties,
+# leaves made in byte order. A single symbol gets the one-bit code 0.
+#
+# Usage: huffman_codec [max_length=BITS]
+
+Length:type = int64<n => 1 <=? n and n <=? 32>
+Entry:type = [symbol:uint8 length:Length]
+Code:type = [symbol:uint8 length:Length bits:int]
+Broken:type = [message:string]
+
+const DIGITS = "0123456789abcdef"
+
+hex = (bytes:array<uint8>):>string => [loop b in bytes "{DIGITS[int64(b) // 16]}{DIGITS[int64(b) % 16]}"].join("")
+
+shown = (b:uint8):>string => if b >? 32 and b <? 127 and b not=? 92 "{[b] as string ?? "?"}" else if b =? 32 "' '" else "\\x{hex([b])}"
+
+# A subtree while the tree is built: its weight, when it was made, and its
+# leaves with their depth below it.
+Leaf:type = [symbol:uint8 depth:int64]
+Group:type = [weight:int made:int64 leaves:array<Leaf>]
+
+# Each present byte's code length, by building the tree with weights.
+lengths = (text:array<uint8>):>array<Entry> | Broken => {
+    let counts:array<int> = fill(0 256)
+    loop b in text counts[b] += 1
+    let alive:array<Group> = []
+    loop b in [0..256) {
+        if counts[b] >? 0 alive.push(Group[counts[b] alive.length [Leaf[uint8(b) 0]]])
+    }
+    let made = alive.length
+    loop alive.length >=? 2 {
+        # (the two lightest last; ties go to the group made first)
+        alive.sort(key=(g) => g.weight * 1024 + g.made reverse=true)
+        let picked = [alive.pop alive.pop]
+        let leaves = [loop g in picked loop [symbol depth] in g.leaves Leaf[symbol min(depth + 1 255)]]
+        alive.push(Group[picked[0].weight + picked[1].weight made leaves])
+        made += 1
+    }
+    let out:array<Entry> = []
+    loop [symbol depth] in (alive.get(0) ?? return []).leaves.sorted(key=(l) => l.symbol) {
+        if depth >? 32 return Broken["codes longer than 32 bits"]
+        out.push(Entry[symbol max(depth 1)])
+    }
+    out
+}
+
+# Canonical codes from lengths, or why the lengths cannot be a prefix code.
+canonical = (entries:array<Entry>):>array<Code> | Broken => {
+    let ordered = entries.sorted(key=(e) => e.length * 256 + int64(e.symbol))
+    let codes:array<Code> = []
+    let next:int = 0
+    let width = 0
+    loop e in ordered {
+        if e.length <? width return Broken["lengths out of order"]
+        next = next << (e.length - width)
+        width = e.length
+        if next >=? 1 << width return Broken["codes oversubscribed at length {width}"]
+        codes.push(Code[e.symbol e.length next])
+        next += 1
+    }
+    # (complete: the last code is all ones, unless one symbol uses `0`)
+    if codes.length >? 1 and next not=? 1 << width return Broken["codes incomplete"]
+    if codes.length =? 1 and codes[0].length not=? 1 return Broken["a lone symbol needs a one-bit code"]
+    codes
+}
+
+pack = (entries:array<Entry> codes:array<Code> text:array<uint8>):>array<uint8> => {
+    let table:dict<uint8 Code> = []
+    loop c in codes table[c.symbol] = c
+    let bits:array<bool> = []
+    loop b in text {
+        let c = table.get(b) ?? continue
+        loop k in [0..c.length) bits.push((c.bits >> (c.length - 1 - k)) & 1 =? 1)
+    }
+    let count = min(entries.length 256)
+    let out:array<uint8> = [uint8(count % 256) uint8(count // 256)]
+    loop e in entries out.extend([e.symbol uint8(e.length)])
+    let n = bits.length
+    loop i in [0..4) out.push(uint8((n >> (8 * i)) & 255))
+    loop k in [0..(n + 7) // 8) {
+        let byte:uint8 = 0
+        loop j in [0..8) {
+            if bits.get(8 * k + j) ?? false byte |= uint8(128 >> j)
+        }
+        out.push(byte)
+    }
+    out
+}
+
+unpack = (data:array<uint8> max_length:Length):>array<uint8> | Broken => {
+    if data.length <? 2 return Broken["truncated header"]
+    let count = int64(data[0]) + 256 * int64(data[1])
+    if count >? 256 return Broken["{count} symbols"]
+    let at = 2
+    let entries:array<Entry> = []
+    let seen:set<uint8> = []
+    loop _ in [0..count) {
+        let symbol = data.get(at) ?? return Broken["truncated header"]
+        let length = int64(data.get(at + 1) ?? return Broken["truncated header"])
+        at += 2
+        if length <? 1 or length >? max_length return Broken["code length {length} for {shown(symbol)}"]
+        if symbol in? seen return Broken["{shown(symbol)} listed twice"]
+        seen.push(symbol)
+        entries.push(Entry[symbol length])
+    }
+    if data.length <? at + 4 return Broken["truncated header"]
+    let n = 0
+    loop i in [0..4) n += int64(data[at + i]) << (8 * i)
+    at += 4
+    let payload = data[at..]
+    if n >? 8 * payload.length return Broken["{n} bits but {8 * payload.length} in the payload"]
+    if (n + 7) // 8 <? payload.length return Broken["payload longer than {n} bits"]
+    if count =? 0 and n >? 0 return Broken["bits without symbols"]
+    let codes = match canonical(entries) {
+        c:array<Code> => c
+        b:Broken => return b
+    }
+    # (a code by its length and bits, so a partial code finds nothing)
+    let lookup:dict<int Code> = []
+    loop c in codes lookup[(c.length << 32) | c.bits] = c
+    let text:array<uint8> = []
+    let code:int = 0
+    let width = 0
+    loop k in 0.. and byte in payload {
+        loop j in [0..8) {
+            let i = 8 * k + j
+            let bit = (int64(byte) >> (7 - j)) & 1
+            if i >=? n {
+                if bit =? 1 return Broken["nonzero padding"]
+                continue
+            }
+            code = code * 2 + bit
+            width += 1
+            if width >? 32 return Broken["no code by bit {i}"]
+            match lookup.get((width << 32) | code) {
+                c:Code => {
+                    text.push(c.symbol)
+                    code = 0
+                    width = 0
+                }
+                _ => {}
+            }
+        }
+    }
+    if width >? 0 return Broken["the stream ends inside a code"]
+    text
+}
+
+from_hex = (text:string):>array<uint8> | none => {
+    if text.length % 2 not=? 0 return none
+    let out:array<uint8> = []
+    loop i in [0..text.length // 2) {
+        let high = DIGITS.find(text[2 * i]) ?? return none
+        let low = DIGITS.find(text[2 * i + 1]) ?? return none
+        if high >=? 16 or low >=? 16 return none
+        out.push(uint8(high * 16 + low))
+    }
+    out
+}
+
+main = (argv:array<string>) => {
+    let max_length:Length = 15
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "max_length" and 1 <=? n and n <=? 32 max_length = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    loop n in 1.. and line in (read_stdin or_throw).lines {
+        if line.is_empty or line.startswith("#") continue
+        let space = line.find(" ") ?? line.length
+        let verb = line[..space)
+        let rest = if space <? line.length line[space + 1..] else ""
+        if verb =? "encode" {
+            let text = rest as array<uint8>
+            let entries = match lengths(text) {
+                e:array<Entry> => e
+                b:Broken => { printl"line {n}: {b.message}"; continue }
+            }
+            let codes = match canonical(entries) {
+                c:array<Code> => c
+                b:Broken => { printl"line {n}: {b.message}"; continue }
+            }
+            let longest = 0
+            loop c in codes longest = max(longest c.length)
+            printl"encode \"{rest}\": {text.length} bytes, {codes.length} symbols, codes up to {longest} bits"
+            loop c in codes printl"  {shown(c.symbol)} {[loop k in [0..c.length) if (c.bits >> (c.length - 1 - k)) & 1 =? 1 "1" else "0"].join("")}"
+            let packed = pack(entries codes text)
+            printl"  {packed.length} bytes: {hex(packed)}"
+            match unpack(packed max_length) {
+                back:array<uint8> => printl"  round trip {if back =? text "ok" else "MISMATCH"}"
+                b:Broken => printl"  round trip: {b.message}"
+            }
+        } else if verb =? "decode" {
+            let data = from_hex(rest) ?? { printl"line {n}: not hex"; continue }
+            match unpack(data max_length) {
+                text:array<uint8> => printl"decode: \"{text as string ?? "(not UTF-8)"}\""
+                b:Broken => printl"decode: {b.message}"
+            }
+        } else {
+            printl"line {n}: `{line}` not understood"
+        }
+    }
+}
