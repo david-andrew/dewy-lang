@@ -1,14 +1,15 @@
 # Orders arrive as JSON lines from a shop's export. Each line reads into
-# typed records with `from_json`, so a line that does not fit the types is
-# refused with the path to the mistake; the rest are checked (quantities,
-# prices with at most two decimals, repeated order numbers), normalized
-# (customer email in lower case, tags lowered, deduplicated and sorted) and
-# written back with `to_json`. A summary of every accepted order is written
-# indented, read back with `from_json` and compared with what was written.
+# typed records with `from_json`, so a line that does not fit the types (a
+# quantity outside 1 to 1000 included) is refused with the path to the
+# mistake; the rest are checked (prices with two decimals, repeated order
+# numbers), normalized (customer email in lower case, tags lowered,
+# deduplicated and sorted) and written back with `to_json`. A summary of
+# every accepted order is written indented, read back with `from_json` and compared with what was written.
 #
 # Usage: order_sync [currency=CODE]
 
-Item:type = [sku:string qty:int64 price:string]
+Qty:type = int64<q => 1 <=? q and q <=? 1000>
+Item:type = [sku:string qty:Qty price:string]
 Customer:type = [name:string email:string? = none]
 Status:type = 'open' | 'paid' | 'refunded'
 Order:type = [id:uint64 customer:Customer items:array<Item> status:Status = 'open' tags:array<string> = [] note:string? = none]
@@ -49,10 +50,6 @@ main = (argv:array<string>) => {
         let units:int64 = 0
         let problem = ""
         loop item in order.items {
-            if item.qty <? 1 or item.qty >? 1000 {
-                problem = "{item.sku} has quantity {item.qty}"
-                break
-            }
             match price(item.price) {
                 p:rational => { total += item.qty * p }
                 why:string => {
@@ -73,7 +70,7 @@ main = (argv:array<string>) => {
             e:string => lower(e.trim)
             _ => none
         }
-        let clean:Order = [order... customer=Customer[order.customer.name.trim email] tags=tags.sorted]
+        let clean = Order[order... customer=Customer[order.customer.name.trim email] tags=tags.sorted]
         printl(to_json(clean))
         summaries.push(Summary[order.id clean.customer.name units fmt'.2f'(total) currency order.status])
     }

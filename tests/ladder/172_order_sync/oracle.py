@@ -69,7 +69,7 @@ def status(v, path):
 
 
 def item(v, path):
-    return record(v, path, {'sku': (text, True, None), 'qty': (lambda x, p: whole(x, p, -2**63, 2**63 - 1), True, None), 'price': (text, True, None)})
+    return record(v, path, {'sku': (text, True, None), 'qty': (lambda x, p: whole(x, p, 1, 1000), True, None), 'price': (text, True, None)})
 
 
 def customer(v, path):
@@ -124,9 +124,6 @@ def run(stdin, argv):
             continue
         total, units, problem = Decimal(0), 0, ''
         for it in o['items']:
-            if not 1 <= it['qty'] <= 1000:
-                problem = f'{it["sku"]} has quantity {it["qty"]}'
-                break
             try:
                 total += it['qty'] * price(it['price'])
             except ValueError as e:
