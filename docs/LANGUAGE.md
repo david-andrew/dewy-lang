@@ -4478,8 +4478,8 @@ are in flight, so neither side ever waits to send.
 reads it into a type and returns either that value or a `TextError` with a message,
 line and column. Record fields may arrive in any order; missing fields keep their
 declared defaults (`none` for an optional field) and unknown fields are skipped.
-A field named twice in one object, and a `\u` escape of half a surrogate pair
-without its other half, are errors here and in `parse_json`. A missing field
+A field named twice in one object, a missing, leading or trailing comma, and a `\u`
+escape of half a surrogate pair without its other half, are errors here and in `parse_json`. A missing field
 without a default is a `TextError` naming it:
 
 ```dewy

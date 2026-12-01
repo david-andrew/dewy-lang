@@ -202,6 +202,49 @@ __tx_word_at = (r: mut __TextIn, number: bool):
 __tx_name_is = (r: __TextIn, name: str) -> bool:
     r.n1 - r.n0 == len(name) and __mem_eq(data(r.s) + r.n0, data(name), len(name))
 
+# Before the next item of a list, map or object: in text a ',' may come before any item; in JSON
+# one ',' separates two items, and none comes first or before the closing mark (close as
+# __tx_eat takes it, mark as the text writes it). False after a mistake.
+__tx_comma = (r: mut __TextIn, close: u8, mark: str) -> bool:
+    if not r.json:
+        __tx_eat(r, ',')
+        return true
+    __tx_space(r)
+    if __tx_after_open(r):
+        if r.i < len(r.s) and r.s[r.i] == ',':
+            __tx_fail(r, "expected a value or '{mark}', found ','")
+            return false
+        return true
+    # (the end: the reader says which mark it wanted)
+    if r.i >= len(r.s) or __tx_closes(r, close): return true
+    if r.s[r.i] != ',':
+        __tx_fail_found(r, "expected ',' or '{mark}'")
+        return false
+    comma = r.i
+    r.i += 1
+    if __tx_closes(r, close):
+        r.i = comma
+        __tx_fail(r, "a ',' before '{mark}': JSON has no trailing commas")
+        return false
+    true
+
+# (whether the last mark before r.i, past spaces, opens a list or object: no item read yet)
+__tx_after_open = (r: __TextIn) -> bool:
+    k = r.i - 1
+    loop k >= 0 and (r.s[k] == ' ' or r.s[k] == '\n' or r.s[k] == '\t' or r.s[k] == '\r'): k -= 1
+    k >= 0 and (r.s[k] == '[' or r.s[k] == '{{')
+
+# (whether the closing mark is next; nothing is read)
+__tx_closes = (r: mut __TextIn, close: u8) -> bool:
+    at = r.i
+    closed = __tx_eat(r, close)
+    r.i = at
+    closed
+
+# (after a tuple's, vector's or variant's last value: text may end it with a ',', JSON may not)
+__tx_trail = (r: mut __TextIn):
+    if not r.json: __tx_eat(r, ',')
+
 # Name( or ( : the start of a struct, the name (any: a renamed type still reads) left out
 __tx_open = (r: mut __TextIn):
     __tx_word_at(r, false)
@@ -246,7 +289,7 @@ __tx_twice = (r: mut __TextIn) -> bool:
 # the next field's name= (in r.name), or false at the closing ')'
 __tx_field = (r: mut __TextIn) -> bool:
     if len(r.err) > 0: return false
-    __tx_eat(r, ',')
+    if not __tx_comma(r, ')', "}}"): return false
     if __tx_eat(r, ')'):
         if r.json and r.objects.len() >= 2:
             r.names.truncate(r.objects[r.objects.len() - 2])
@@ -459,7 +502,7 @@ __read[T] = (r: mut __TextIn, xs: mut T[]):
     xs.clear()
     __tx_want(r, '[')
     loop len(r.err) == 0:
-        __tx_eat(r, ',')
+        if not __tx_comma(r, ']', "]"): return
         if __tx_eat(r, ']'): return
         v: T
         __default_init(v)
@@ -472,7 +515,7 @@ __read[T] = (r: mut __TextIn, xs: mut soa T[]):
     xs.clear()
     __tx_want(r, '[')
     loop len(r.err) == 0:
-        __tx_eat(r, ',')
+        if not __tx_comma(r, ']', "]"): return
         if __tx_eat(r, ']'): return
         v: T
         __default_init(v)
@@ -492,7 +535,7 @@ __read[K, V] = (r: mut __TextIn, m: mut Map[K, V]):
     m.clear()
     __tx_want(r, '{{')
     loop len(r.err) == 0:
-        __tx_eat(r, ',')
+        if not __tx_comma(r, '}}', "}}"): return
         if __tx_eat(r, '}}'): return
         k: K
         __default_init(k)
