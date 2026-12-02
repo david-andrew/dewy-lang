@@ -338,9 +338,9 @@ arguments warns, and the editor names the parameters it fills.
 Module code drops what it expresses. A body written `:>void` expresses nothing:
 a value there (`xs.pop()` as a statement) is an error, so attach `;` to discard
 it, `xs.pop();`, or change the result type. A result that is `void | E` expresses
-`E` when it fails: as the last statement of a `:>void | E` body it is the result,
-and elsewhere it is an error unless it is propagated (`or_throw`), handled, or
-discarded with `;`. See the [design](design/multi_expressions.md).
+`E` when it fails: as the last statement of a `:>void | E` body it is the result.
+Elsewhere, unless it is propagated (`or_throw`), handled (`??`, `match`) or
+discarded (`_ = f()`, `f();`), the failure is dropped with a warning naming its kinds. See the [design](design/multi_expressions.md).
 
 One bare parameter name may omit the parentheses: `x => x+1`, as in
 `apply(x => x*2 21)`, where the lambda ends at the next argument. The name is

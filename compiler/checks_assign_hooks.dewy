@@ -84,13 +84,19 @@ sink_void_error=(s:int64 t:int64):>void=>$unsafe {
         if d not=? 0 and nodes.ptr[d].kind =? 'fn_' and nodes.ptr[d].name >? 0 {fname="'{oom_written_name(AssignHookWord(nodes.ptr[d].name))}'"}
     }
     if union_has_void(t) {
-        let e=sink_failures(t)
-        fatal(nodes.ptr[v].pos "this gives nothing when it succeeds and expresses {e} when it fails, which is not taken here: propagate the failure with `or_throw`, handle it (`match`, `is?`), or attach `;` to discard it, as in `f();`")
+        sink_failure_warning(s t)
+        return
     }
     void_written_error(nodes.ptr[v].pos)
     let rt=prune(AssignHookWord(ctxs[cx].ret))
     let gives=if union_has_void(rt) {"nothing, or the errors it returns"} else {"nothing"}
     fatal(nodes.ptr[v].pos "this expresses {a_type(t)}, and {fname} is written `:>{dt(rt)}`, so its body gives {gives}: attach `;` to discard the value, as in `f();`, or change the result type")
+}
+# Exprstmt s gives `void | E` where nothing is expressed: the failure is dropped, as `_ =`
+# drops it, with a warning naming its kinds. The caller keeps nothing from s.
+sink_failure_warning=(s:int64 t:int64):>void=>$unsafe {
+    let v=AssignHookWord(nodes.ptr[s].a)
+    warn(nodes.ptr[v].pos "this gives nothing when it succeeds and {sink_failures(t)} when it fails, and the failure is ignored here: propagate it with `or_throw`, handle it with `??`, or write `_ = f()` to ignore it on purpose")
 }
 # (`_ => void`: the type written where nothing is meant, at pos)
 void_written_error=(pos:int64):>void=>$unsafe {
