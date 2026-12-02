@@ -1,0 +1,110 @@
+# Narrowing or unwrapping an exact `int | none` field produces a decoded `int`,
+# never a held view of the encoded optional word (`v ^ 1`).
+Count:type = [low:int high:int | none]
+Node:type = [val:int | none next:Node | none]
+Hold:type = [v:int | none]
+Empty:type = []
+Wrap:type = Hold | Empty
+
+narrow_is = (c:Count):>int => {
+    if c.high is? int {
+        let x = c.high
+        return x - c.low
+    }
+    -1
+}
+
+narrow_ne = (c:Count):>int => {
+    if c.high not=? none {
+        let x = c.high
+        return x - c.low
+    }
+    -1
+}
+
+narrow_held_opt = (c:Count):>int => {
+    let h = c.high
+    if h not=? none {
+        let x = h
+        return x - c.low
+    }
+    -1
+}
+
+assign_narrow = (c:Count):>int => {
+    let x = c.low
+    if c.high not=? none {
+        x = c.high
+    }
+    x
+}
+
+match_narrow = (c:Count):>int => {
+    if c.high is? int {
+        match c.high {
+            <3> => return 30
+            <0> => return 100
+            _ => return c.high + 1
+        }
+    }
+    -1
+}
+
+coalesce_held = (c:Count):>int => {
+    let h = c.high
+    (h ?? -9) + (c.high ?? -9)
+}
+
+sum_nodes = (head:Node | none):>int => {
+    let cur = head
+    let total = 0
+    loop cur not=? none {
+        if cur.val is? int {
+            let v = cur.val
+            total += v
+        }
+        cur = cur.next
+    }
+    total
+}
+
+read_wrap = (w:Wrap):>int => {
+    match w {
+        h:Hold => {
+            if h.v is? int {
+                let x = h.v
+                return x * 3
+            }
+            -2
+        }
+        <Empty> => -1
+    }
+}
+
+read_pair = (p:[int int | none]):>int => {
+    let v = p[1]
+    if v is? int {
+        let x = v
+        return x - p[0]
+    }
+    -1
+}
+
+main = () => {
+    let big = 123456789012345678901234567890
+    let c1 = Count[1 3]
+    let c2 = Count[2 none]
+    let c3 = Count[0 0]
+    let c4 = Count[5 -7]
+    let c5 = Count[0 big]
+    printl("{narrow_is(c1)} {narrow_is(c2)} {narrow_is(c3)} {narrow_is(c4)} {narrow_is(c5)}")
+    printl("{narrow_ne(c1)} {narrow_ne(c2)} {narrow_ne(c3)} {narrow_ne(c4)} {narrow_ne(c5)}")
+    printl("{narrow_held_opt(c1)} {narrow_held_opt(c2)} {narrow_held_opt(c3)} {narrow_held_opt(c4)} {narrow_held_opt(c5)}")
+    printl("{assign_narrow(c1)} {assign_narrow(c2)} {assign_narrow(c3)} {assign_narrow(c4)} {assign_narrow(c5)}")
+    printl("{match_narrow(c1)} {match_narrow(c2)} {match_narrow(c3)} {match_narrow(c4)} {match_narrow(c5)}")
+    printl("{coalesce_held(c1)} {coalesce_held(c2)} {coalesce_held(c5)}")
+    let list:Node | none = Node[3 Node[none Node[big Node[-7 none]]]]
+    printl(sum_nodes(list))
+    printl("{read_wrap(Empty[])} {read_wrap(Hold[none])} {read_wrap(Hold[14])} {read_wrap(Hold[big])}")
+    printl("{read_pair([1 3])} {read_pair([2 none])} {read_pair([0 big])}")
+}
