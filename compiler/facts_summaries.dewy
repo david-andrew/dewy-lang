@@ -17,7 +17,7 @@ from p"facts_slice_prep.dewy" import (fact_slice_push_children)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_pair_key fact_place fact_project)
 from p"facts_compare.dewy" import (fact_distance fact_add_fits)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max fact_length_strict)
-from p"facts_index_writes.dewy" import (fact_bind fact_new fact_set_bound)
+from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
@@ -40,9 +40,19 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAt
 from p"types.jo" import (T_INT T_MATH_INT T_U64 T_VOID fields is_int structs tkind type_args types)
 from p"refine_metadata.dewy" import (ref_intern)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_guarding)
+from p"type_ops.dewy" import (fixed_len)
 from p"util.jo" import (pos_in_lib)
 
 SummaryWord:type=int64<overflow='wrap'>
+# Guard summaries: each parameter's entry value (by-value), -1 for an `@`
+# parameter read at each exit, 0 untracked; and the hull over every return
+# of what holds of it, a sized value's length or an integer's range.
+let fact_guard_entry:array<int64>=[]
+let fact_guard_acc:array<FactBound>=[]
+let fact_guard_seen:bool=false
+let fact_guard_last:array<FactBound>=[]
+let fact_summary_vacuous_at:int64=-1
 # Summarize only a demanded array field or integer tuple slot, over every
 # return. Expected O(1) lookup; at most 32 syntax nodes per callee, 128 transfer visits per field query.
 fact_constructor_field=(@s:FactState base:SummaryWord selector:SummaryWord v:SummaryWord):>void=>$unsafe {
@@ -107,10 +117,28 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         if mode =? 0 {fact_loop_exhausted=true}
         return
     }
+    if fact_guard_entry.length >? 0 {fact_guard_record(@s)}
     let t=fact_type(SummaryWord(fns.ptr[fact_summary_owner].ret))
     let r=r0
     if fact_summary_places_only {t=T_VOID; r=0}
     let payload=fact_summary_payload(t)
+    # (a union's or optional's one sized or integer member: a return holding
+    # another member adds nothing; a pass-through union keeps a payload bound
+    # only when its (-4) projection already holds that exact member type)
+    let member:[int64 int64]=if fact_call_facts_on and payload =? 0 and fact_summary_field =? 0 {fact_guard_member(t)} else {[0 (-1)]}
+    if member[0] not=? 0 {
+        if r not=? 0 {
+            let tag=fact_bound(s fact_project(@s r (-3) false T_INT))
+            if not tag.wide and (tag.hi <? member[1] or tag.lo >? member[1]) {return}
+            if not tag.wide and tag.lo =? member[1] and tag.hi =? member[1] {
+                r=fact_project(@s r (-4) false member[0])
+            } else {
+                let pi=fact_projection_find(s r (-4) false)
+                r=if pi >=? 0 and fact_type(fact_terms[s.projections[pi].value].type) =? member[0] {s.projections[pi].value} else {0}
+            }
+        }
+        t=member[0]
+    }
     if payload not=? 0 and fact_summary_field =? 0 {
         # (a present return's payload; a known `none` adds nothing)
         if r not=? 0 {
@@ -136,7 +164,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     let value=FactBound()
     let same:SummaryWord=-1
     let delta:SummaryWord=0
-    if r not=? 0 and tkind(t) =? 'array' {
+    if r not=? 0 and (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {
         let lv=fact_project(@s r (-1) false T_INT)
         length=fact_bound(s lv)
         if fact_summary_entry.length >? 0 {
@@ -313,7 +341,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # not, and no argument-length relation survives (once lost, it stays
     # lost), the rest of the run cannot bound anything a caller asks: stop it
     # (an unbounded summary counts the same as none).
-    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and fact_summary_shape_mask =? 0 and fact_summary_vacuous(fact_summary_acc t) {
+    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and fact_summary_shape_mask =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
+        fact_summary_vacuous_at=fact_loop_steps
         fact_loop_steps=FACT_STEPS + 1
         fact_loop_exhausted=true
     }
@@ -345,7 +374,7 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
     if acc.lengths.length >? 0 or acc.kept_fields.length >? 0 {return false}
-    if tkind(t) =? 'array' {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
+    if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
 }
@@ -474,37 +503,57 @@ fact_body_has_while=(root:SummaryWord):>bool=>$unsafe {
 }
 fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=>$unsafe {
     let strict=dir_assumed_bounds_any and fact_length_strict()
-    # Payload bounds describe only present returns. A caller's array facts
-    # must also hold on absent returns; cache that demand independently.
-    let places_only=places and field =? 0 and fact_summary_payload(fact_type(SummaryWord(fns.ptr[f].ret))) not=? 0
+    let call_facts=fact_call_facts_on
+    let ret_t=fact_type(SummaryWord(fns.ptr[f].ret))
+    # Payload bounds describe only present/member returns. A caller's array facts
+    # must also hold on absent/error returns; cache that demand independently.
+    let places_only=places and field =? 0 and (fact_summary_payload(ret_t) not=? 0 or call_facts and fact_guard_member(ret_t)[0] not=? 0)
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
-    let known=fact_summaries.get(key)
-    if known not=? none {return known}
+    let guarding=call_facts and not places_only and field =? 0 and fact_guard_callee(f)
+    if guarding {fact_guard_last=[]}
+    let known=if call_facts {fact_call_summaries.get(key)} else {fact_summaries.get(key)}
+    if known not=? none {
+        if guarding {fact_guard_last=fact_guard_cached(key)}
+        return known
+    }
     let unknown=FactSummary(FactBound() FactBound())
     let d=SummaryWord(fns.ptr[f].decl)
-    let t=fact_type(SummaryWord(fns.ptr[f].ret))
+    let t=ret_t
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or fns.ptr[f].caps.length not=? 0 or d not=? 0 and has_flag(d NF_EXTERN) or effect_unavailable.has(f) {return unknown}
+    let in_lib=d not=? 0 and pos_in_lib(nodes.ptr[d].pos)
     if field >? 0 {t=fact_summary_field_type(t field)}
     else if fact_summary_payload(t) not=? 0 {t=fact_summary_payload(t)}
-    if tkind(t) not=? 'array' and not (fact_scalar(t) and is_int(t)) and not places {return unknown}
+    else if call_facts and not in_lib and fact_guard_member(t)[0] not=? 0 {t=fact_guard_member(t)[0]}
+    let sized=if call_facts and not in_lib {fact_guard_sized(t)} else {tkind(t) =? 'array'}
+    if not sized and not (fact_scalar(t) and is_int(t)) and not places and not guarding {return unknown}
+    if call_facts and fact_call_budget >=? 0 and (fact_speculating >=? 3 or fact_call_budget <=? 0) {return unknown}
     if (field not=? 0 or fact_constructor_budget >=? 0) and not fact_constructor_body(f) {
-        if field not=? 0 {fact_summaries[key]=unknown}
+        if field not=? 0 {
+            if call_facts {fact_call_summaries[key]=unknown} else {fact_summaries[key]=unknown}
+        }
         return unknown
     }
     if not places and field =? 0 and tkind(t) =? 'array' and d not=? 0 and pos_in_lib(nodes.ptr[d].pos) and not fact_constructor_body(f) and fact_body_has_while(SummaryWord(fns.ptr[f].body)) {
-        fact_summaries[key]=unknown
+        if call_facts {fact_call_summaries[key]=unknown} else {fact_summaries[key]=unknown}
         return unknown
     }
-    fact_summaries[key]=unknown
+    if call_facts {
+        fact_call_summaries[key]=unknown
+        if guarding {fact_guard_drop(key)}
+    } else {
+        fact_summaries[key]=unknown
+    }
     let constructor_root=field not=? 0 and fact_constructor_budget <? 0
     if constructor_root {fact_constructor_budget=128}
     let saved_places=fact_summary_places_only
     fact_summary_places_only=places_only
+    let saved_guarding=fact_summary_guarding
+    fact_summary_guarding=guarding
     let saved_field=fact_summary_field
     let saved_limit=fact_step_limit
-    fact_step_limit=if field not=? 0 {128} else {FACT_STEPS}
+    fact_step_limit=if field not=? 0 {128} else if call_facts and fact_call_budget >=? 0 and fact_call_budget <? FACT_STEPS {fact_call_budget} else {FACT_STEPS}
     fact_summary_field=field
     let saved:[int64 int64 int64 int64 bool bool bool int64 bool bool]=[fact_owner fact_summary_owner fact_speculating fact_loop_steps fact_loop_exhausted proof_active result_active fact_pending_defers fact_probe_on fact_query]
     let saved_entry=refine_entry
@@ -522,6 +571,14 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     fact_summary_shape_mask=0
     let saved_assumed=fact_summary_assumed
     let saved_used=fact_summary_used
+    let saved_guard_entry=fact_guard_entry
+    let saved_guard_acc=fact_guard_acc
+    let saved_guard_seen=fact_guard_seen
+    let saved_vacuous_at=fact_summary_vacuous_at
+    fact_guard_entry=[]
+    fact_guard_acc=[]
+    fact_guard_seen=false
+    fact_summary_vacuous_at=-1
     fact_summary_assumed=[]
     fact_summary_used=false
     let saved_forced=fact_length_forced
@@ -552,11 +609,11 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
         fact_bind(@state PlaceIdentity('global' 0 g) v)
         fact_summary_entry.push(fact_project(@state v (-1) false T_INT))
     }
-    else if places or tkind(t) =? 'array' or fact_scalar(t) and is_int(t) and t not=? T_U64 {
+    else if places or sized or fact_scalar(t) and is_int(t) and t not=? T_U64 {
         loop l in fns.ptr[f].params {
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
             let v:SummaryWord=0
-            if tkind(pt) =? 'array' {
+            if (if call_facts {fact_guard_sized(pt)} else {tkind(pt) =? 'array'}) {
                 let place=PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l)
                 let i=fact_binding(state place)
                 if i >=? 0 {v=state.bindings[i].value}
@@ -567,7 +624,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
                 v=fact_project(@state v (-1) false T_INT)
             }
             # (a count parameter: the result may be max(0, n) long, `fill(x n)`)
-            else if tkind(t) =? 'array' and fact_scalar(pt) and is_int(pt) and pt not=? T_U64 {
+            else if sized and fact_scalar(pt) and is_int(pt) and pt not=? T_U64 {
                 v=fact_clamped(@state fact_read(@state mk_ident_local(l locals.ptr[l].pos)))
             }
             fact_summary_entry.push(v)
@@ -638,6 +695,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
             fact_summary_assumed.push(if fact_summary_entry[i] not=? 0 and tkind(fact_type(SummaryWord(locals.ptr[l].type))) =? 'array' and SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {1} else {0})
         }
     }
+    if guarding {fact_guard_begin(f @state)}
     let entry=state
     let r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
     if state.live {fact_summary_record(@state r)}
@@ -655,11 +713,19 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
         fact_summary_used=false
         fact_summary_acc=FactSummary()
         fact_summary_shape_mask=0
+        fact_guard_seen=false
         state=entry
         r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
         if state.live {fact_summary_record(@state r)}
     }
     let result=if fact_loop_exhausted or fact_constructor_budget =? 0 or not fact_summary_acc.seen {unknown} else {fact_summary_acc}
+    let guard_result=if fact_loop_exhausted or fact_constructor_budget =? 0 or not fact_guard_seen {[]} else {fact_guard_acc}
+    let budget_cut=false
+    if call_facts and fact_call_budget >=? 0 {
+        let spent=if fact_summary_vacuous_at >=? 0 {fact_summary_vacuous_at} else if fact_loop_exhausted and fact_loop_steps >? fact_step_limit {fact_step_limit} else {fact_loop_steps}
+        fact_call_budget=max(0 fact_call_budget - spent)
+        if fact_loop_exhausted and fact_summary_vacuous_at <? 0 and fact_step_limit <? FACT_STEPS and field =? 0 {budget_cut=true}
+    }
     if fact_summary_shapes.length >? 0 and fact_constructor_budget <? 0 and field =? 0 {
         fact_shape_summaries[f]=if result.seen {fact_summary_shape_mask} else {0}
     }
@@ -687,15 +753,157 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     fact_summary_shape_mask=saved_shape_mask
     fact_summary_assumed=saved_assumed
     fact_summary_used=saved_used
+    fact_guard_entry=saved_guard_entry
+    fact_guard_acc=saved_guard_acc
+    fact_guard_seen=saved_guard_seen
+    fact_summary_vacuous_at=saved_vacuous_at
     fact_summary_places_only=saved_places
+    fact_summary_guarding=saved_guarding
     fact_summary_field=saved_field
     fact_step_limit=saved_limit
     # A constructor's tighter budget must not poison an ordinary summary
     # requested independently later. Keep its recursion sentinel only while running.
-    if fact_constructor_budget >=? 0 and field =? 0 {fact_summaries.remove(key);}
+    if fact_constructor_budget >=? 0 and field =? 0 or budget_cut {
+        if call_facts {fact_call_summaries.remove(key);} else {fact_summaries.remove(key);}
+    }
+    else if call_facts {
+        fact_call_summaries[key]=result
+        if guarding {fact_guard_store(key guard_result)}
+    }
     else {fact_summaries[key]=result}
     if constructor_root {fact_constructor_budget=-1}
+    if guarding {fact_guard_last=guard_result}
     result
+}
+# O(parameters): bind every guard-typed parameter at entry so exposed writes
+# forget `@` parameters even before they are read, and record by-value entry
+# snapshots alongside `-1` markers for `@` parameters read at exit.
+fact_guard_begin=(f:SummaryWord @state:FactState):>void=>$unsafe {
+    loop l in fns.ptr[f].params {
+        let pt=fact_type(SummaryWord(locals.ptr[l].type))
+        let v:SummaryWord=0
+        if fact_guard_type(pt) {
+            let place=PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l)
+            let i=fact_binding(state place)
+            if i >=? 0 {v=state.bindings[i].value}
+            else {
+                v=fact_new(@state fact_domain(pt) FactTerm(type=pt))
+                fact_bind(@state place v)
+            }
+            if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {v=-1}
+        }
+        fact_guard_entry.push(v)
+        fact_guard_acc.push(FactBound())
+    }
+}
+# At a return: hull what this exit knows of each tracked parameter. A by-value
+# parameter's facts are its entry value's, whatever the body later binds to it;
+# an `@` parameter's are its exit value's, unless cleanup still runs. O(parameters).
+fact_guard_record=(@s:FactState):>void=>$unsafe {
+    let f=fact_summary_owner
+    let pending=fact_pending_defers not=? 0 or fact_drop_pending(f)
+    loop i in [0..fact_guard_entry.length) {
+        let e=fact_guard_entry[i]
+        if e =? 0 {continue}
+        let l=fns.ptr[f].params[i]
+        let pt=fact_type(SummaryWord(locals.ptr[l].type))
+        let v:SummaryWord=if e >? 0 {e} else {0}
+        if e <? 0 and not pending {
+            let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
+            if b >=? 0 {v=s.bindings[b].value}
+        }
+        let bound=FactBound()
+        if v not=? 0 {bound=if fact_guard_sized(pt) {fact_bound(s fact_project(@s v (-1) false T_INT))} else {fact_bound(s v)}}
+        fact_guard_acc[i]=if fact_guard_seen {fact_hull(fact_guard_acc[i] bound 0)} else {bound}
+    }
+    fact_guard_seen=true
+}
+fact_guard_useful=():>bool=>$unsafe {
+    if not fact_guard_seen {return false}
+    loop i in [0..fact_guard_entry.length) {
+        if fact_guard_entry[i] not=? 0 and not fact_guard_vacuous(fact_guard_acc[i] SummaryWord(locals.ptr[fns.ptr[fact_summary_owner].params[i]].type)) {return true}
+    }
+    false
+}
+fact_guard_vacuous=(b:FactBound t:SummaryWord):>bool=>{
+    if fact_guard_sized(t) {return b.lo <=? 0 and b.hi >=? fact_length_max()}
+    let d=fact_domain(fact_type(t))
+    b.lo <=? d.lo and b.hi >=? d.hi and not b.nz
+}
+# A guard callee's facts at its call: by-value arguments as evaluated, `@`
+# arguments as the call left them. Every bound narrows, never widens. O(arguments).
+fact_guard_apply=(_n:SummaryWord f:SummaryWord entry:array<int64> after:array<int64> @s:FactState):>void=>$unsafe {
+    let bounds=fact_guard_last
+    let count=min(min(bounds.length entry.length) fns.ptr[f].params.length)
+    loop i in [0..count) {
+        let l=fns.ptr[f].params[i]
+        let pt=fact_type(SummaryWord(locals.ptr[l].type))
+        let b=bounds[i]
+        if not fact_guard_type(pt) or fact_guard_vacuous(b pt) or b.wide {continue}
+        let v=if SummaryWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {after[i]} else {entry[i]}
+        if v =? 0 or not s.live {continue}
+        let target=if fact_guard_sized(pt) {fact_project(@s v (-1) false T_INT)} else {v}
+        if target =? 0 {continue}
+        let old=fact_bound(s target)
+        if old.wide {continue}
+        fact_set_bound(@s target FactBound(max(old.lo b.lo) min(old.hi b.hi) old.nz or b.nz))
+    }
+}
+# A returned union's or optional's member, sized or an integer: what every
+# return holding it establishes, on the call's payload. O(1).
+fact_guard_result=(n:SummaryWord f:SummaryWord result:SummaryWord entry:array<int64> summary:FactSummary @s:FactState):>void=>$unsafe {
+    let member=fact_guard_member(fact_type(SummaryWord(fns.ptr[f].ret)))
+    if member[0] =? 0 or result =? 0 or not s.live {return}
+    let payload=fact_project(@s result (-4) false member[0])
+    if payload =? 0 {return}
+    if fact_guard_sized(member[0]) {
+        let length=fact_project(@s payload (-1) false T_INT)
+        let b=fact_bound(s length)
+        fact_set_bound(@s length FactBound(max(b.lo summary.length.lo) min(b.hi summary.length.hi)))
+        if summary.same >=? 0 and summary.same <? entry.length and summary.same <? nkids(n) {
+            let at=fact_type(ntype(kid(n summary.same)))
+            let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else if fact_guard_sized(at) {fact_project(@s entry[summary.same] (-1) false T_INT)} else {0}
+            if other not=? 0 {
+                let sdelta:SummaryWord=SummaryWord(summary.delta)
+                fact_difference(@s length other sdelta n)
+                fact_difference(@s other length (SummaryWord(0) - sdelta) n)
+                let o=fact_bound(s other)
+                b=fact_bound(s length)
+                let lo:SummaryWord=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {max(b.lo o.lo + sdelta)} else {b.lo}
+                let hi:SummaryWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {min(b.hi o.hi + sdelta)} else {b.hi}
+                fact_set_bound(@s length FactBound(lo hi))
+            }
+        }
+        return
+    }
+    let b=fact_bound(s payload)
+    if not b.wide and not summary.value.wide {
+        fact_set_bound(@s payload FactBound(max(b.lo summary.value.lo) min(b.hi summary.value.hi) b.nz or summary.value.nz))
+    }
+    if summary.host {fact_terms[payload].type=T_INT}
+    if summary.upper >=? 0 and summary.upper <? entry.length {
+        let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
+        fact_difference(@s payload other summary.upper_delta n)
+    }
+    if summary.global_post >? 0 {
+        let g=summary.global_post
+        let place=PlaceIdentity('global' 0 g)
+        let binding_index=fact_binding(s place)
+        let after:SummaryWord=0
+        if binding_index >=? 0 {after=s.bindings[binding_index].value}
+        else {
+            after=fact_new(@s FactBound() FactTerm(type=SummaryWord(globals.ptr[g].type)))
+            fact_bind(@s place after)
+        }
+        fact_difference(@s payload fact_project(@s after (-1) false T_INT) (-1) n)
+    }
+    if summary.post >=? 0 {
+        let after=fact_summary_actual(n summary.post @s)
+        if after not=? 0 {
+            let length=fact_summary_length(@s after summary.post_field f summary.post)
+            fact_difference(@s payload length (-1) n)
+        }
+    }
 }
 # A present payload of an optional integer result lies in its summary's
 # interval and below the related argument's entry length: conditional

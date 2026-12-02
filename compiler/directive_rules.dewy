@@ -10,6 +10,7 @@ from p"directive_queries.dewy" import (dir_policy)
 from p"exact.jo" import (exact_shader_owners)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panics_demanded effect_syntax effects_active)
 from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_query fact_retry_owner)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
@@ -105,6 +106,11 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
     let lib_index=nodes.ptr[n].kind =? 'index' and has_flag(n NF_LIB_INDEX)
     let policy=if lib_index {DIR_IMPLICIT} else {dir_policy(p)}
     if policy =? DIR_STATIC {return false}
+    if fact_call_retry_armed and (dir_obligations or ide_on or effect_panics_demanded or policy =? DIR_PROTOTYPE) {
+        fact_call_retry_needed=true
+        err_notes=[]
+        return true
+    }
     err_notes=[]
     dir_sites.push(DirSite(p what policy))
     let owner=fact_retry_owner

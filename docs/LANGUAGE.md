@@ -1533,6 +1533,31 @@ only when a settled effect summary rules out interference. Small tuple-returning
 functions can supply integer bounds and array lengths for each demanded
 component, provided every return establishes them.
 
+A call also carries what its callee establishes on every return. The length of an
+array, string, dictionary or set result, or a signed integer result's range, holds
+of the call's value, and so does that of the one such member of a union or optional
+result (including through `or_throw` and `??`):
+```dewy
+get_counts = ():>dict<int int> | Short => {
+    let counts: dict<int int> = []
+    ...
+    $runtime_assert counts.length >=? 3, "need three values"
+    return counts
+}
+counts = get_counts() or_throw
+best = counts.keys.sorted(key=k=>counts[k] reverse=true)[..3)   # proven
+```
+A guard function that asserts or panics (directly or through a helper guard)
+establishes its facts for its arguments too: after `check_length(counts)`, whose
+body is `$runtime_assert counts.length >=? 3`, the caller's `counts` has at least
+three entries. A by-value argument keeps the facts of the value passed; an `@`
+argument carries those of its value when the call returns, so a later write (or
+`defer` or aliased write) in the callee ends them, just as a later write in the
+caller does. Only facts that hold at every return count: an assertion on only some
+paths, a recursive call whose return is unconstrained, or an error return that does
+not assert supplies nothing; returning an error member adds nothing to the value
+member of a union result.
+
 `$proof` marks an erased procedure. Its fact-only result is checked at every
 normal exit, including bare returns:
 

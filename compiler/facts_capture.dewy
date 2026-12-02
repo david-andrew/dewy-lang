@@ -47,7 +47,8 @@ from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnega
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
-from p"facts_summaries.dewy" import (fact_constructor_join fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record)
+from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized)
 from p"facts_text.dewy" import (fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_values.dewy" import (fact_bcast_common fact_domain fact_literal fact_place fact_project fact_scalar fact_signed_twin fact_string_set fact_twin_link fact_type fact_unmodeled)
@@ -74,7 +75,8 @@ from p"refine_siblings.dewy" import (ref_sib_bounds_assume ref_sib_contract ref_
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"string_domains.jo" import (string_set_obligations string_set_owners string_set_tests)
 from p"type_ops.dewy" import (dt fixed_len simple_enum)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_NEVER T_STR T_U64 fields is_int is_union is_vec prune struct_targ structs telem tkind type_eq types variants)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_NEVER T_STR T_U64 fields is_int is_union is_vec prune struct_targ structs telem tkind type_eq types union_members variants)
+from p"type_unions.dewy" import (uu_index)
 from p"util.jo" import (files intern name_of pos_file)
 from p"warn_if.jo" import wi_fact_calls
 from p"warn_if_facts.dewy" import wi_fact_check
@@ -1314,6 +1316,48 @@ fact_present_value=(s:FactState v:CaptureWord):>bool=>{
     let tag=fact_bound(s s.projections[i].value)
     tag.lo =? 1 and tag.hi =? 1 and not tag.wide
 }
+fc_union_member=(n:CaptureWord a:CaptureWord @s:FactState):>int64=>$unsafe {
+    let to=fact_type(ntype(n))
+    if not is_union(to) or CaptureWord(s.projections.length) + 2 >=? FACT_CAP {return 0}
+    let from_=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
+    let member=from_
+    let payload=a
+    if is_union(from_) {
+        if a =? 0 {return 0}
+        let tag=fact_bound(s fact_project(@s a (-3) false T_INT))
+        let members=union_members(from_)
+        if not tag.wide and tag.lo =? tag.hi and tag.lo >=? 0 and tag.lo <? members.length {
+            member=members[tag.lo]
+            payload=fact_project(@s a (-4) false member)
+        } else {
+            let lo:CaptureWord=FACT_MAX
+            let hi:CaptureWord=-1
+            loop m in members {
+                let idx=uu_index(to m)
+                if idx <? 0 {return 0}
+                if idx <? lo {lo=idx}
+                if idx >? hi {hi=idx}
+            }
+            if hi <? lo {return 0}
+            let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+            fact_add_projection(@s FactProjection(value (-3) false fact_new(@s FactBound(lo hi lo >? 0) FactTerm(type=T_INT))))
+            let gm=fact_guard_member(to)[0]
+            if gm not=? 0 and fact_guard_member(from_)[0] =? gm {
+                let pi=fact_projection_find(s a (-4) false)
+                if pi >=? 0 and fact_type(capture_terms[0][s.projections[pi].value].type) =? gm {
+                    fact_add_projection(@s FactProjection(value (-4) false s.projections[pi].value))
+                }
+            }
+            return value
+        }
+    }
+    let k=uu_index(to member)
+    if k <? 0 {return 0}
+    let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s k)))
+    if payload not=? 0 {fact_add_projection(@s FactProjection(value (-4) false payload))}
+    value
+}
 fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if rational_constants.length >? 0 {
         let fraction=rational_constants.get(n)
@@ -1352,6 +1396,13 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
         ref_check(n a ref_fact_current_entry(@s) @s)
         return a
+    }
+    # (a member made a union, `return counts` from `:>dict<int int> | Oops`, or
+    # a union widened/retagged, `or_throw`'s forwarded failure: its tag and
+    # payload, as an optional's; no hook runs. O(members))
+    if fact_call_facts_on and nodes.ptr[n].aux =? int32(int64(CV.union_)) and fact_pure_conversion(n) {
+        let made=fc_union_member(n a @s)
+        if made not=? 0 {return made}
     }
     if nodes.ptr[n].aux =? int32(int64(CV.explicit_copy)) {
         if ownership_decls.length not=? 0 and ownership_fact_type(ntype(n)) {
@@ -1742,7 +1793,13 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         capture_query[0]=true
         let paths=fact_condition(kid(n 0) s)
         capture_query[0]=false
-        if (not paths.yes.live or paths.no.live) and string_set_obligations.has(n) {fatal(nodes.ptr[n].pos "cannot prove this value is {dt(string_set_obligations[n])}; test it with `is?`, or read it with the literal-union type constructor");}
+        if (not paths.yes.live or paths.no.live) and string_set_obligations.has(n) {
+            if fact_call_retry_armed {
+                fact_call_retry_needed=true
+                return 0
+            }
+            fatal(nodes.ptr[n].pos "cannot prove this value is {dt(string_set_obligations[n])}; test it with `is?`, or read it with the literal-union type constructor");
+        }
         if not paths.yes.live or paths.no.live {wit_assertion(kid(n 0) (if nkids(n) >? 1 {kid(n 1)} else {0}) paths s)}
         return 0
     }
@@ -2263,12 +2320,16 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 contracted=true
             }
         }
+        let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let summary=if contracted {FactSummary()} else {fact_summary(f)}
+        if guarded {fact_guard_apply(n f entry values @s)}
         if summary.seen {
             fact_summary_kept_upper(n f entry summary @s)
-            let payload=fact_summary_payload(fact_type(CaptureWord(fns.ptr[f].ret)))
+            let rt=fact_type(CaptureWord(fns.ptr[f].ret))
+            let payload=fact_summary_payload(rt)
             if payload not=? 0 {fact_summary_payload_publish(f result entry payload summary @s)}
-            else if tkind(fact_type(CaptureWord(fns.ptr[f].ret))) =? 'array' {
+            else if fact_call_facts_on and fact_guard_member(rt)[0] not=? 0 {fact_guard_result(n f result entry summary @s)}
+            else if (if fact_call_facts_on {fact_guard_sized(rt)} else {tkind(rt) =? 'array'}) {
                 let length=fact_project(@s result (-1) false T_INT)
                 let b=fact_bound(s length)
                 let slo0:CaptureWord=if b.lo >? summary.length.lo {CaptureWord(b.lo)} else {CaptureWord(summary.length.lo)}
@@ -2396,6 +2457,9 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let exits=FactState(live=false)
     let result=FactBound()
     let first=true
+    let len_ok=fact_call_facts_on and fact_guard_sized(ntype(n))
+    let len_bound=FactBound()
+    let len_seen=false
     loop j in [CaptureWord(0)..nkids(n)) {
         let arm=kid(n j)
         let wild=false
@@ -2424,6 +2488,18 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if path.live {
             result=if first {fact_bound(path r)} else {fact_hull(result fact_bound(path r) n)}
             first=false
+            if len_ok {
+                let pi=if r not=? 0 {fact_projection_find(path r (-1) false)} else {-1}
+                if pi <? 0 {len_ok=false}
+                else {
+                    let lb=fact_bound(path path.projections[pi].value)
+                    if lb.wide {len_ok=false}
+                    else {
+                        len_bound=if len_seen {fact_hull(len_bound lb n)} else {lb}
+                        len_seen=true
+                    }
+                }
+            }
         }
         fact_join_into(@exits @path n)
         if wild {s.live=false}
@@ -2434,7 +2510,11 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     s=exits
     # (an arm's owned binding, or the subject the match owns, ends here)
     if ownership_fact_cleanup and s.live and ownership_fact_type(ntype(subject)) {fact_drop_forget(@s n fact_drop_footprint(ntype(subject)))}
-    return fact_new(@s if first {fact_domain(ntype(n))} else {result})
+    let out=fact_new(@s if first {fact_domain(ntype(n))} else {result} FactTerm(type=ntype(n)))
+    if len_ok and len_seen and s.projections.length <? FACT_CAP {
+        fact_add_projection(@s FactProjection(out (-1) false fact_new(@s len_bound FactTerm(type=T_INT))))
+    }
+    return out
 }
 fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
     if n <? -999999 {return fc_break_continue(n @s is_break)}

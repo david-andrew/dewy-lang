@@ -1,0 +1,171 @@
+$runtime_checks
+from p"ast.jo" import (NF_EXTERN has_flag kid nkids nodes)
+from p"check.jo" import (FK_INIT fns locals)
+from p"checks_thin_expr.dewy" import (is_map_type)
+from p"expr.jo" import (IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FactSlice FactSummary)
+from p"facts_values.dewy" import (fact_scalar fact_type)
+from p"isolation_ops.dewy" import (iso_child_p)
+from p"refinement_types.dewy" import (FactBound)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
+from p"types.jo" import (T_NEVER T_U64 is_int is_union telem tkind union_members)
+from p"util.jo" import (pos_in_lib)
+
+# Facts that cross a call boundary: a guard callee's facts about its arguments,
+# and a returned union's, optional's, or sized value's bounds. Enabled on demand
+# only for bodies whose local proof pass left an obligation unproven, keeping
+# locally-proven bodies free of cross-function summary cost.
+GuardWord:type=int64<overflow='wrap'>
+
+let fact_call_facts_on:bool=false
+let fact_call_retry_armed:bool=false
+let fact_call_retry_needed:bool=false
+let fact_call_retry_unproven:array<int64>=[]
+let fact_call_retry_exact:array<int64>=[]
+let fact_summary_guarding:bool=false
+let fact_call_budget:int64=-1
+let fact_call_summaries:dict<int64 FactSummary>=dict<int64 FactSummary>()
+let fact_call_slice_cache:dict<int64 FactSlice>=dict<int64 FactSlice>()
+let fact_guard_results:dict<int64 array<FactBound>>=dict<int64 array<FactBound>>()
+let fact_guard_kinds:array<int8>=[]
+let fact_guard_work:array<int64>=[]
+
+fact_call_retry_begin=():>void=>{
+    fact_call_retry_armed=true
+    fact_call_retry_needed=false
+    if fact_call_retry_unproven.length >? 0 {fact_call_retry_unproven.clear()}
+    if fact_call_retry_exact.length >? 0 {fact_call_retry_exact.clear()}
+}
+# A value a cross-call summary can describe: a sized value's length (-1) or a
+# signed integer's range. O(1).
+fact_guard_sized=(t0:GuardWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    let k=tkind(t)
+    k =? 'array' or k =? 'str_' or is_map_type(t) or is_dewy_set_type(t)
+}
+fact_guard_type=(t0:GuardWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    fact_guard_sized(t) or fact_scalar(t) and is_int(t) and t not=? T_U64
+}
+# The one member of a union (or an optional's sized payload) a summary
+# describes, and its tag, as `[member tag]`; `[0 (-1)]` for none. Because the
+# (-4) payload is shared across union arms, no other member may read what it
+# carries: no fixed array beside a sized member, and no scalar, enum, float or
+# fixed array beside an integer. O(members).
+fact_guard_member=(t0:GuardWord):>[int64 int64]=>$unsafe {
+    let t=fact_type(t0)
+    if tkind(t) =? 'opt' {
+        let e=fact_type(telem(t))
+        if fact_guard_sized(e) {return [e 1]}
+        return [0 (-1)]
+    }
+    if not is_union(t) {return [0 (-1)]}
+    let members=union_members(t)
+    let found:GuardWord=0
+    let tag:GuardWord=-1
+    loop i in [0..members.length) {
+        let m=fact_type(members[i])
+        if fact_guard_type(m) {
+            if found not=? 0 {return [0 (-1)]}
+            found=m
+            tag=i
+        }
+    }
+    if found =? 0 {return [0 (-1)]}
+    if fact_guard_sized(found) {
+        loop m in members {
+            let mt=fact_type(m)
+            if mt not=? found and tkind(mt) =? 'fixed' {return [0 (-1)]}
+        }
+    } else {
+        loop m in members {
+            let mt=fact_type(m)
+            if mt =? found {continue}
+            let mk=tkind(mt)
+            if fact_scalar(mt) or mk =? 'enum_' or mk =? 'fixed' or mk =? 'float_' {return [0 (-1)]}
+        }
+    }
+    [found tag]
+}
+# Whether a program callee can establish facts about at least one guard-typed
+# parameter on every normal return: it asserts, panics, calls a never-returning
+# function, or calls another guard callee (depth <= 4). Cached per function;
+# O(params) fast reject when no parameter is guard-typed, else one bounded
+# 512-node walk reusing a scratch stack.
+fact_guard_callee=(f:GuardWord):>bool=>fact_guard_callee_depth(f 0)
+fact_guard_callee_depth=(f:GuardWord depth:GuardWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return false}
+    if f >=? fact_guard_kinds.length {fact_guard_kinds.resize(max(f + 64 fact_guard_kinds.length * 2))}
+    let known=fact_guard_kinds.ptr[f]
+    if known not=? 0 {return known =? 2}
+    let d=GuardWord(fns.ptr[f].decl)
+    if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or fns.ptr[f].caps.length not=? 0 or d not=? 0 and (has_flag(d NF_EXTERN) or pos_in_lib(nodes.ptr[d].pos)) {
+        fact_guard_kinds.ptr[f]=3
+        return false
+    }
+    let has_param=false
+    loop l in fns.ptr[f].params {
+        if fact_guard_type(GuardWord(locals.ptr[l].type)) {has_param=true; break}
+    }
+    if not has_param {
+        fact_guard_kinds.ptr[f]=3
+        return false
+    }
+    # Sentinel 1 breaks recursive cycles while scanning nested guard helpers.
+    fact_guard_kinds.ptr[f]=1
+    let found=fact_guard_body(GuardWord(fns.ptr[f].body) depth)
+    fact_guard_kinds.ptr[f]=if found {2} else {3}
+    found
+}
+fact_guard_body=(root:GuardWord depth:GuardWord):>bool=>$unsafe {
+    if root =? 0 {return false}
+    let base=fact_guard_work.length
+    fact_guard_work.push(root)
+    let steps:GuardWord=0
+    let found=false
+    loop fact_guard_work.length >? base and steps <? 512 {
+        steps += 1
+        let n=fact_guard_work.pop()
+        if n <=? 0 {continue}
+        let k=nodes.ptr[n].kind
+        if k =? 'lambda' or k =? 'lazy_' {continue}
+        if k =? 'intrinsic' {
+            let id=nodes.ptr[n].aux as IN
+            if id =? IN.runtime_assert or id =? IN.assert or id =? IN.panic or id =? IN.unreachable {found=true; break}
+        }
+        if k =? 'call' {
+            if ntype(n) =? T_NEVER {found=true; break}
+            if depth <? 4 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+                if fact_guard_callee_depth(GuardWord(nodes.ptr[n].sym) depth + 1) {found=true; break}
+            }
+        }
+        let mask:GuardWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint32>)[0])])
+        if mask <=? 0 {continue}
+        if mask & 1 not=? 0 {fact_guard_work.push(GuardWord(nodes.ptr[n].a))}
+        if mask & 2 not=? 0 {fact_guard_work.push(GuardWord(nodes.ptr[n].b))}
+        if mask & 4 not=? 0 {fact_guard_work.push(GuardWord(nodes.ptr[n].c))}
+        if mask & 16 not=? 0 {
+            loop i in [GuardWord(0)..nkids(n)) {fact_guard_work.push(kid(n i))}
+        }
+    }
+    fact_guard_work.truncate(base)
+    found
+}
+fact_guard_cached=(key:GuardWord):>array<FactBound>=>fact_guard_results.get(key) ?? []
+fact_guard_store=(key:GuardWord bounds:array<FactBound>):>void=>{fact_guard_results[key]=bounds}
+fact_guard_drop=(key:GuardWord):>void=>{fact_guard_results.remove(key);}
+fact_guard_reset=():>void=>{
+    fact_call_facts_on=false
+    fact_call_retry_armed=false
+    fact_call_retry_needed=false
+    if fact_call_retry_unproven.length >? 0 {fact_call_retry_unproven.clear()}
+    if fact_call_retry_exact.length >? 0 {fact_call_retry_exact.clear()}
+    fact_summary_guarding=false
+    fact_call_budget=-1
+    if fact_call_summaries.length >? 0 {fact_call_summaries=dict<int64 FactSummary>()}
+    if fact_call_slice_cache.length >? 0 {fact_call_slice_cache=dict<int64 FactSlice>()}
+    if fact_guard_results.length >? 0 {fact_guard_results=dict<int64 array<FactBound>>()}
+    if fact_guard_kinds.length >? 0 {fact_guard_kinds=[]}
+    if fact_guard_work.length >? 0 {fact_guard_work.clear()}
+}

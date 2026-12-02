@@ -16,6 +16,7 @@ from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"expr.jo" import (IN)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts.jo" import (FACT_MEMBER FACT_VALUE FactState fact_speculating fact_terms)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed)
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
 from p"facts_index_proofs.dewy" import (positive_bound)
@@ -162,6 +163,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     }
     if fact_speculating =? 0 {
         if exact_decided(n) {ok=ok and exact_proved(n)}
+        if not ok and fact_call_retry_armed {fact_call_retry_exact.push(n)}
         exact_decide(n ok)
         if exact_measure_on {
             let site=exact_measure_sites[n]
@@ -173,28 +175,33 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
         if not ok {
             let what="cannot prove exact integer result fits {dt(t)}"
             if not dir_defer(n what true) {
-                let shown=wit_text(n)
-                let inner=n
-                loop inner not=? 0 and nodes.ptr[inner].kind =? 'conv' {inner=TransferWord(nodes.ptr[inner].a)}
-                let guard=exact_operand_guard(inner t)
-                if shown not=? "" {
-                    err_notes.push([(-1) "note: nothing bounds `{shown}` within {dt(t)} here"])
-                    if guard =? "" and dewy_at(nodes.ptr[n].pos) {
-                        let operand=wit_unsupported(inner)
-                        if operand not=? "this operation is outside the fact language" {err_notes.push([(-1) "note: {operand}"])}
+                if fact_call_retry_armed {
+                    fact_call_retry_needed=true
+                    err_notes=[]
+                } else {
+                    let shown=wit_text(n)
+                    let inner=n
+                    loop inner not=? 0 and nodes.ptr[inner].kind =? 'conv' {inner=TransferWord(nodes.ptr[inner].a)}
+                    let guard=exact_operand_guard(inner t)
+                    if shown not=? "" {
+                        err_notes.push([(-1) "note: nothing bounds `{shown}` within {dt(t)} here"])
+                        if guard =? "" and dewy_at(nodes.ptr[n].pos) {
+                            let operand=wit_unsupported(inner)
+                            if operand not=? "this operation is outside the fact language" {err_notes.push([(-1) "note: {operand}"])}
+                        }
+                        wit_operand_changed(int64(nodes.ptr[n].a) s)
                     }
-                    wit_operand_changed(int64(nodes.ptr[n].a) s)
+                    if guard not=? "" {wit_help(guard)}
+                    else if shown not=? "" {wit_help("{dt(t)}.min <=? ({shown}) and ({shown}) <=? {dt(t)}.max")}
+                    if t not=? stored {err_notes.push([(-1) "note: GPU code holds {dt(stored)} values in 32-bit words, so this must fit {dt(t)}"])}
+                    if shader {err_notes.push([(-1) "help: state the domain as a refinement or prove it with a guard before the operation, or choose `overflow='wrap'` (GPU code cannot check it)"])}
+                    else {
+                        let width=dt(t)
+                        err_notes.push([(-1) "help: widen the destination to `int` or state the domain as a refinement. For wrapping use `{width}<overflow='wrap'>`. For saturation use `{width}<overflow='saturate'>`"])
+                        err_notes.push([(-1) "help: {dir_panic_fix(nodes.ptr[n].pos true)}"])
+                    }
+                    fatal(nodes.ptr[n].pos what)
                 }
-                if guard not=? "" {wit_help(guard)}
-                else if shown not=? "" {wit_help("{dt(t)}.min <=? ({shown}) and ({shown}) <=? {dt(t)}.max")}
-                if t not=? stored {err_notes.push([(-1) "note: GPU code holds {dt(stored)} values in 32-bit words, so this must fit {dt(t)}"])}
-                if shader {err_notes.push([(-1) "help: state the domain as a refinement or prove it with a guard before the operation, or choose `overflow='wrap'` (GPU code cannot check it)"])}
-                else {
-                    let width=dt(t)
-                    err_notes.push([(-1) "help: widen the destination to `int` or state the domain as a refinement. For wrapping use `{width}<overflow='wrap'>`. For saturation use `{width}<overflow='saturate'>`"])
-                    err_notes.push([(-1) "help: {dir_panic_fix(nodes.ptr[n].pos true)}"])
-                }
-                fatal(nodes.ptr[n].pos what)
             }
         }
     }

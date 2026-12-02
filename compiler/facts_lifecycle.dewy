@@ -16,12 +16,12 @@ from p"facts.jo" import (FactForkEntry)
 from p"ast.jo" import (NF_GLOBAL NF_INBOUNDS has_flag kid lists nkids nodes set_list)
 from p"node_store.dewy" import (Node)
 from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals locals)
-from p"directives.jo" import (dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_value)
+from p"directives.jo" import (dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_sites dir_value)
 from p"directive_queries.dewy" import (dir_index dir_uniform_runtime)
 from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
-from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_unavailable loan_owners)
+from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_unavailable loan_owners)
 from p"exact.jo" import (exact_marks exact_owners exact_proof_demands exact_shader_owners exact_stores)
 from p"exact_finalization.dewy" import (exact_finish)
 from p"exact_lifecycle.dewy" import (exact_reset)
@@ -37,7 +37,8 @@ from p"facts_slice_prep.dewy" import (fact_slice_push_children fsp_is_lib_sp fsp
 from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
-from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_note fact_seed_reset)
+from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
 from p"facts_probes.dewy" import (fact_probe_record fact_probe_reusable)
@@ -253,12 +254,52 @@ fact_terms_reset=():>void=>$unsafe {
     }
 }
 
+fact_decide_body=(f:LifeWord):>void=>$unsafe {
+    let state=FactState()
+    state.ids.reserve(32)
+    state.bounds.reserve(32)
+    if refine_active or refine_requests.length >? 0 {refine_fact_entry(f @state)}
+    if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {
+        fact_fork_seed(f @state)
+        if ref_named_locals.length >? 0 and fns.ptr[f].caps.length >? 0 {ref_capture_links(f @state)}
+    }
+    fact_slice_prepare(f)
+    let result=fact_capture(LifeWord(fns.ptr[f].body) @state)
+    # (falling off the end drops the owned parameters too)
+    if ownership_fact_cleanup and state.live {fact_drop_forget(@state LifeWord(fns.ptr[f].body) fact_drop_exit(f))}
+    if result_active {result_exit(f result LifeWord(fns.ptr[f].body) @state)}
+    if proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl)) {proof_exit(f LifeWord(fns.ptr[f].body) @state)}
+}
+fact_retry_rollback=(f:LifeWord saved_sites:LifeWord had_panic:bool):>void=>$unsafe {
+    if dir_sites.length >? saved_sites {dir_sites.truncate(saved_sites)}
+    loop un in fact_call_retry_unproven {dir_proven.remove(un);}
+    if fact_call_retry_unproven.length >? 0 {fact_call_retry_unproven.clear()}
+    loop ex in fact_call_retry_exact {exact_marks[ex] &= 231}
+    if fact_call_retry_exact.length >? 0 {fact_call_retry_exact.clear()}
+    if fact_seed_lambdas.length >? 0 {
+        let seeded=fact_seed_lambdas.get(f)
+        if seeded not=? none {
+            loop lam in seeded {fact_fork_entries.remove(lam);}
+        }
+    }
+    if not had_panic and effect_panic_nodes.has(f) {
+        effect_panic_nodes.remove(f);
+        effect_panic_texts.remove(f);
+        effect_panic_pending.remove(f);
+        fact_deferred_checks.remove(f);
+    }
+    err_notes=[]
+    refine_entry=[]
+    fact_terms_reset()
+    if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+}
+
 facts_finalize=():>void=>$unsafe {
     draw_context_finalize()
     if proof_active {proof_prepare()}
     if loan_owners.length =? 0 and fact_requests.length =? 0 and fact_fixed_requests.length =? 0 and refine_requests.length =? 0 and wi_fact_requests.length =? 0 and proof_calls.length =? 0 and not proof_active and not result_active and fact_policy =? 'RuntimeAllowed' and exact_stores.length =? 0 and exact_owners.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 {return}
     let nf:LifeWord=fns.length
-    # bit 1: demanded, bit 2: mandatory, bit 4: seeded, bit 8: placed
+    # bit 1: demanded, bit 2: mandatory, bit 4: seeded, bit 8: placed, bit 16: warn_if
     let fflags:array<uint8>=fill(uint8(0) nf)
     let ffp=fflags.ptr
     let dlist:array<int64>=[]
@@ -267,7 +308,7 @@ facts_finalize=():>void=>$unsafe {
         let f=LifeWord(request.owner)
         if f >=? 0 and f <? nf {
             if ffp[f] & uint8(1) =? uint8(0) {dlist.push(f)}
-            ffp[f] |= uint8(3)
+            ffp[f] |= uint8(19)
         } else {bad_list.push(f)}
     }
     loop [f0 _] in loan_owners {
@@ -486,20 +527,57 @@ facts_finalize=():>void=>$unsafe {
             ic_restore(icb)
             continue
         }
-        let state=FactState()
-        state.ids.reserve(32)
-        state.bounds.reserve(32)
-        if refine_active or refine_requests.length >? 0 {refine_fact_entry(f @state)}
-        if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {
-            fact_fork_seed(f @state)
-            if ref_named_locals.length >? 0 and fns.ptr[f].caps.length >? 0 {ref_capture_links(f @state)}
+        if f >=? 0 and f <? nf and ffp[f] & uint8(16) not=? uint8(0) {
+            fact_call_facts_on=true
+            fact_call_budget=8192
+            fact_decide_body(f)
+            fact_call_budget=-1
+            fact_call_facts_on=false
+        } else {
+            let saved_sites:LifeWord=dir_sites.length
+            let had_panic=effect_panic_nodes.length >? 0 and effect_panic_nodes.has(f)
+            fact_call_retry_begin()
+            fact_decide_body(f)
+            fact_call_retry_armed=false
+            if fact_call_retry_needed {
+                fact_call_retry_needed=false
+                fact_retry_rollback(f saved_sites had_panic)
+                fact_call_facts_on=true
+                fact_call_budget=8192
+                if any_seeded and f >? 0 and f <? nf and seed_creators.ptr[f] >? 0 {
+                    let chain:array<int64>=[]
+                    let cr:LifeWord=seed_creators.ptr[f]
+                    loop cr >? 0 and cr <? nf and chain.length <? 8 {
+                        chain.push(cr)
+                        cr=seed_creators.ptr[cr]
+                    }
+                    let ci:LifeWord=chain.length - 1
+                    loop ci >=? 0 {
+                        let owner=chain[ci]
+                        ci -= 1
+                        let seeded=fact_seed_lambdas.get(owner)
+                        if seeded not=? none {
+                            loop lam in seeded {fact_fork_entries.remove(lam);}
+                        }
+                        let saved_pol=fact_policy
+                        fact_owner=owner
+                        fact_policy=previous_policy
+                        refine_entry=[]
+                        fact_terms_reset()
+                        if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+                        fact_decide_body(owner)
+                        fact_policy=saved_pol
+                    }
+                    fact_owner=f
+                    refine_entry=[]
+                    fact_terms_reset()
+                    if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+                }
+                fact_decide_body(f)
+                fact_call_budget=-1
+                fact_call_facts_on=false
+            }
         }
-        fact_slice_prepare(f)
-        let result=fact_capture(LifeWord(fns.ptr[f].body) @state)
-        # (falling off the end drops the owned parameters too)
-        if ownership_fact_cleanup and state.live {fact_drop_forget(@state LifeWord(fns.ptr[f].body) fact_drop_exit(f))}
-        if result_active {result_exit(f result LifeWord(fns.ptr[f].body) @state)}
-        if proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl)) {proof_exit(f LifeWord(fns.ptr[f].body) @state)}
         fact_policy=previous_policy
         ic_restore(icb)
     }
@@ -599,6 +677,7 @@ facts_reset=():>void=>{
     fact_grown_roots=dict<int64 bool>()
     fact_owner=0
     fact_summaries=dict<int64 FactSummary>()
+    fact_guard_reset()
     fact_selector_sources=dict<int64 int64>()
     fact_shape_summaries=dict<int64 int64>()
     fact_summary_shape_mask=0
@@ -719,6 +798,9 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
     fact_owner=f
     fact_terms_reset()
     if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+    let saved_sites:LifeWord=dir_sites.length
+    let had_panic=effect_panic_nodes.length >? 0 and effect_panic_nodes.has(f)
+    if effect_panics_demanded {fact_call_retry_begin()}
     let state=FactState()
     state.ids.reserve(32)
     state.bounds.reserve(32)
@@ -729,6 +811,22 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
     if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {fact_fork_seed(f @state)}
     fact_slice_prepare(f)
     fact_capture(LifeWord(fns.ptr[f].body) @state);
+    fact_call_retry_armed=false
+    if fact_call_retry_needed {
+        fact_call_retry_needed=false
+        fact_retry_rollback(f saved_sites had_panic)
+        fact_call_facts_on=true
+        fact_call_budget=8192
+        state=FactState()
+        state.ids.reserve(32)
+        state.bounds.reserve(32)
+        if refine_active or refine_owners.has(f) {refine_fact_entry(f @state)}
+        if fact_fork_entries.length >? 0 or fact_parallel_bounds.length >? 0 {fact_fork_seed(f @state)}
+        fact_slice_prepare(f)
+        fact_capture(LifeWord(fns.ptr[f].body) @state);
+        fact_call_budget=-1
+        fact_call_facts_on=false
+    }
     # Evidence-free retries have no function entry to refresh, but retain
     # their owner for any panic obligation they cannot prove.
     fact_owner=0

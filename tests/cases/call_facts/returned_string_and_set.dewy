@@ -1,0 +1,33 @@
+# Cross-call facts cover strings, sets, and pass-through widened unions.
+ErrA:type=type of error & []
+ErrB:type=type of error & []
+get_str=(s:string):>string | ErrA=>{
+    if s.length <? 3 return ErrA[]
+    return s
+}
+check_str=(s:string)=>$runtime_assert s.length >=? 3, "short"
+get_set=(ok:bool):>set<int> | ErrA=>{
+    if not ok return ErrA[]
+    let s:set<int>=set[]
+    s.push(1); s.push(2); s.push(3)
+    $runtime_assert s.length >=? 3, "short"
+    return s
+}
+check_set=(s:set<int>)=>$runtime_assert s.length >=? 3, "short"
+widen_set=(ok:bool):>set<int> | ErrA | ErrB=>{
+    if not ok return ErrB[]
+    return get_set(true)
+}
+main=()=>{
+    let a=get_str("abcd") or_throw
+    printl(a[2])
+    let b="wxyz"
+    check_str(b)
+    printl(b[2])
+    let s=widen_set(true) or_throw
+    printl(s.sorted[..3)[0])
+    let s2:set<int>=set[]
+    s2.push(4); s2.push(5); s2.push(6)
+    check_set(s2)
+    printl(s2.sorted[..3)[0])
+}

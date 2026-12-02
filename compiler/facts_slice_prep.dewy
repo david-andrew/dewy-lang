@@ -40,6 +40,7 @@ from p"facts_membership.dewy" import (mem_call mem_handle_type mem_holder_call)
 from p"facts_pushes.dewy" import (fact_carried_type fact_push_receiver fact_row_array)
 from p"facts_ranges.dewy" import (fact_floor_call fact_open_range fact_range_call fact_range_first fact_stepped_loop)
 from p"facts_summaries.dewy" import (fact_constructor_body fact_constructor_type fact_record_arrays fact_summary_payload)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_slice_cache fact_guard_callee fact_guard_member fact_guard_sized fact_guard_type fact_summary_guarding)
 from p"facts_text.dewy" import (fact_affix_call fact_lines_call fact_regex_call fact_search_call fact_split_call fact_string_call fact_words_call)
 from p"facts_value_queries.dewy" import (fact_index_get fact_index_get_raw)
 from p"float_ops.dewy" import (ff_integer_demand)
@@ -270,7 +271,10 @@ fact_slice_local_writers=(t:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe
         loop edge >=? 0 {
             let definition=writers.nodes.ptr[edge]
             edge=writers.next.ptr[edge]
-            if nodes.ptr[definition].kind =? 'call' {fsp_push_act(definition)}
+            if nodes.ptr[definition].kind =? 'call' {
+                if fact_call_facts_on and nodes.ptr[definition].aux =? 0 and nodes.ptr[definition].sym >? 0 and fact_guard_callee(SlicePrepWord(nodes.ptr[definition].sym)) {fsp_push_val(definition)}
+                else {fsp_push_act(definition)}
+            }
             else {fsp_push_val(definition)}
         }
     }
@@ -885,6 +889,21 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
         versions.push(fact_plan_version(callee))
     }
     if direct and ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {fsp_push_val(n)}
+    # (on demand: a guard callee may establish facts about an argument place, so
+    # a downstream obligation on that place pulls this call into fc_call)
+    if fact_call_facts_on and direct and not in_lib and fact_guard_callee(callee) {
+        let nparams=SlicePrepWord(fns.ptr[callee].params.length)
+        let lim=if nk <? nparams {nk} else {nparams}
+        loop j in [SlicePrepWord(0)..lim) {
+            if not fact_guard_type(SlicePrepWord(locals.ptr[fns.ptr[callee].params[j]].type)) {continue}
+            let arg=SlicePrepWord(lists.ptr[l0 + j])
+            let e=arg
+            loop e not=? 0 and (nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv') {e=SlicePrepWord(nodes.ptr[e].a)}
+            if e =? 0 or (nodes.ptr[e].kind not=? 'ident' and nodes.ptr[e].kind not=? 'field') {continue}
+            let p=fact_slice_root(e)
+            if p.declaration not=? 0 {fact_slice_writer(@writers p n)}
+        }
+    }
     if direct and callee <? effect_summaries.length and effect_summaries.ptr[callee].done {
         let opaque=false
         loop event in effect_summaries.ptr[callee].events {
@@ -964,7 +983,10 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
         loop edge >=? 0 {
             let definition=wnodes_p[edge]
             edge=wnext_p[edge]
-            if nodes.ptr[definition].kind =? 'call' {fsp_push_act(definition)}
+            if nodes.ptr[definition].kind =? 'call' {
+                if fact_call_facts_on and nodes.ptr[definition].aux =? 0 and nodes.ptr[definition].sym >? 0 and fact_guard_callee(SlicePrepWord(nodes.ptr[definition].sym)) {fsp_push_val(definition)}
+                else {fsp_push_act(definition)}
+            }
             else {fsp_push_val(definition)}
         }
     }
@@ -1020,17 +1042,25 @@ fsp_l2_call=(n:SlicePrepWord):>void=>$unsafe {
     } else if direct and not result_active and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and (not fact_fn_in_lib(callee) or (not fact_rational_constructor(n) and not fact_rational_promotion(n) and not fact_rational_divmod(n) and fact_floor_call(n) =? 0 and fact_string_call(n) =? 0 and not fact_extremum_call(n) and not fact_abs_call(n) and not fact_mod_call(n) and not fact_empty_array_call(n) and not fact_entry_count_call(n) and not fact_split_call(n) and not fact_words_call(n) and not fact_lines_call(n) and not fact_search_call(n) and not fact_affix_call(n) and not fact_parallel_array(n))) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
         push_summary_args=true
     } else {fsp_push_children_val(n)}
+    if fact_call_facts_on and direct and not lib_sp and fact_guard_callee(callee) {
+        let nparams=SlicePrepWord(fns.ptr[callee].params.length)
+        let lim=if nk <? nparams {nk} else {nparams}
+        loop j in [SlicePrepWord(0)..lim) {
+            if fact_guard_type(SlicePrepWord(locals.ptr[fns.ptr[callee].params[j]].type)) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
+        }
+    }
     if push_summary_args {
         let ret=fact_type(SlicePrepWord(fns.ptr[callee].ret))
         let constructor=(types.ptr[ret].kind =? 'struct_' or types.ptr[ret].kind =? 'tuple') and fact_constructor_type(ret) and fact_constructor_body(callee)
         if constructor {fact_constructor_calls[n]=true}
-        let array_result=tkind(ret) =? 'array' or constructor
-        if array_result or fact_scalar(ret) and is_int(ret) and ret not=? T_U64 or fact_summary_payload(ret) not=? 0 {
+        let eff=if fact_call_facts_on and fact_guard_member(ret)[0] not=? 0 {fact_guard_member(ret)[0]} else {ret}
+        let array_result=(if fact_call_facts_on {fact_guard_sized(eff)} else {tkind(eff) =? 'array'}) or constructor
+        if array_result or fact_scalar(eff) and is_int(eff) and eff not=? T_U64 or fact_summary_payload(ret) not=? 0 {
             loop j in [SlicePrepWord(0)..nk) {
                 let arg=SlicePrepWord(lists.ptr[l0 + j])
                 let at=fact_type(ntype(arg))
                 let atk=tkind(at)
-                if atk =? 'array' or atk =? 'fixed' or array_result and fact_scalar(at) and is_int(at) and at not=? T_U64 {fsp_push_val(arg)}
+                if atk =? 'array' or atk =? 'fixed' or fact_call_facts_on and fact_guard_sized(at) or array_result and fact_scalar(at) and is_int(at) and at not=? T_U64 {fsp_push_val(arg)}
                 else if not array_result and fact_record_arrays(at) {fsp_push_val(arg)}
             }
         }
@@ -1380,7 +1410,10 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
         if fsp_has_mark(@fsp_pw_gen x) and not fsp_has_mark(@fsp_sw_gen x) {fact_slice.loop_indexes.push(m)}
     }
     if share {fact_slice.float_context=dir_floats_any or ff_conversions.has(fact_owner)}
-    if not members or fact_member_admitted.length =? 0 {fact_slice_cache[key]=fact_slice}
+    if not members or fact_member_admitted.length =? 0 {
+        if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
+        else {fact_slice_cache[key]=fact_slice}
+    }
 }
 
 fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
@@ -1388,9 +1421,15 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
         member_expand_owner(f)
     }
     let key:SlicePrepWord=(f << 4) | SlicePrepWord(int64(summary)) | (SlicePrepWord(int64(fact_probe_on)) << 1) | (SlicePrepWord(int64(fact_policy =? 'RequireStatic')) << 2) | (SlicePrepWord(int64(result_active or proof_active)) << 3)
-    let cached0=fact_slice_cache.get(key)
-    if cached0 not=? none {fact_slice=cached0; return}
-    let share=not summary and fact_policy =? 'RequireStatic'
+    if fact_call_facts_on {
+        key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
+        let cached0=fact_call_slice_cache.get(key)
+        if cached0 not=? none {fact_slice=cached0; return}
+    } else {
+        let cached0=fact_slice_cache.get(key)
+        if cached0 not=? none {fact_slice=cached0; return}
+    }
+    let share=not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
     let peer:SlicePrepWord=key xor 2
     if share {
         let cached1=fact_slice_cache.get(peer)
@@ -1460,7 +1499,8 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
     if summary {
         loop l in fns.ptr[f].params {
             let lt=SlicePrepWord(locals.ptr[l].type)
-            if SlicePrepWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 and (tkind(fact_type(lt)) =? 'array' or is_nd(fact_type(lt)) or fact_record_arrays(fact_type(lt))) {
+            let mut=SlicePrepWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0
+            if mut and (tkind(fact_type(lt)) =? 'array' or is_nd(fact_type(lt)) or fact_record_arrays(fact_type(lt))) or fact_summary_guarding and fact_guard_type(lt) {
                 fsp_push_val(mk_ident_local(l locals.ptr[l].pos))
             }
         }
