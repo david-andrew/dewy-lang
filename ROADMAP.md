@@ -33,7 +33,9 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    [moonshot-round1](docs/design/proposals/compile-speed/moonshot-round1.md)): it owns
    compiler storage/AST/IR layout, walk structure and code generation, including
    replacing the remaining Jo storage modules with Dewy. No other compile-speed work;
-   route compiler changes in those areas around it.
+   route compiler changes in those areas around it. Then (David, 12-02): 1M lines/s in
+   real wall time: same panel, processed lines and rules, whole-process wall on redfox
+   (220k on 12-02, ~40 ms for the panel); Neon may pursue both goals in any order.
 3. **Self-hosting** ([readiness](docs/design/self_hosting.md)): milestones 1 and 3
    done 11-24: Dewy runs the driver and every subsystem walk; the 609 frozen twins are
    deleted and the compiler bootstraps from C through the pinned source capsule
