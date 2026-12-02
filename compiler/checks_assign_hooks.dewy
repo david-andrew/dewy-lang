@@ -51,13 +51,14 @@ from p"sibling_ops.dewy" import (sibling_flow_assign)
 from p"string_domain_ops.dewy" import (int_domain_write string_domain_write)
 from p"string_domains.jo" import (string_domains)
 from p"temperature_ops.dewy" import (temperature_write)
-from p"types.jo" import (T_MATH_INT T_NEVER T_STR T_VOID is_numeric is_union prune targ tkind type_eq types union_members)
+from p"types.jo" import (T_MATH_INT T_NEVER T_NONE T_STR T_VOID is_numeric is_union prune targ tkind type_eq types union_members)
 from p"type_ops.dewy" import (dt is_soa mk_tuple union_index)
 from p"unit_ops.dewy" import (quantity_compound)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib pos_off word_of_text)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"error_ops.dewy" import (exception_member)
 from p"directive_ops.dewy" import (dir_no_ignored_errors)
 from p"node_store.dewy" import (node_aux2 node_op node_sval node_with_op)
 
@@ -75,6 +76,16 @@ sink_failures=(t:int64):>string=>{
     }
     out
 }
+# For a statement giving t, a value or failures: how to keep it, `or_throw;` first, as the
+# failure is most often meant to go on, and the silent `;` last ("" when t has no failure).
+# O(t's members).
+sink_keep_help=(t:int64):>string=>{
+    if not is_union(t) {return ""}
+    loop m in union_members(t) {
+        if m not=? T_NONE and exception_member(m) {return "propagate the failure with `or_throw;`, as in `f() or_throw;`, handle it with `??`, or discard the value and the failure with `f();`"}
+    }
+    ""
+}
 # Exprstmt s gives t, in a statement where nothing may be expressed (SINK_VOID), or t is
 # `void | E`, which expresses its failure: say how to keep the statement.
 sink_void_error=(s:int64 t:int64):>void=>$unsafe {
@@ -91,6 +102,8 @@ sink_void_error=(s:int64 t:int64):>void=>$unsafe {
     void_written_error(nodes.ptr[v].pos)
     let rt=prune(AssignHookWord(ctxs[cx].ret))
     let gives=if union_has_void(rt) {"nothing, or the errors it returns"} else {"nothing"}
+    let keep=sink_keep_help(t)
+    if keep not=? "" {fatal(nodes.ptr[v].pos "this expresses {a_type(t)}, and {fname} is written `:>{dt(rt)}`, so its body gives {gives}: {keep}")}
     fatal(nodes.ptr[v].pos "this expresses {a_type(t)}, and {fname} is written `:>{dt(rt)}`, so its body gives {gives}: attach `;` to discard the value, as in `f();`, or change the result type")
 }
 # Exprstmt s gives `void | E` where nothing is expressed: the failure is dropped, as `f();`
@@ -152,6 +165,16 @@ sink_main_value=(i:int64 pos:int64):>void=>$unsafe {
     let first=AssignHookWord(sinks[i].first)
     if first =? 0 {first=pos}
     void_written_error(first)
+    main_value_error(first)
+}
+# The type of the first value a function body expresses, by its position (checker_sinks
+# sets a body sink's first): what main_value_error says how to keep.
+let sink_first_types:dict<int64 int64>=[]
+# (a value expressed in main's body, at position first: main gives back none)
+main_value_error=(first:int64):>void=>$unsafe {
+    let t=prune(sink_first_types.get(first) ?? 0)
+    let keep=if t >? 0 {sink_keep_help(t)} else {""}
+    if keep not=? "" {fatal(first "this expresses {a_type(t)} before main's end, and main gives back nothing (or the errors that reach it): {keep}")}
     fatal(first "this expresses a value before main's end, and main gives back nothing (or the errors that reach it): attach `;` to discard it, as in `f();`")
 }
 # (how a block's values go: a function body's, a collector's, an arm's, a binding's, or
@@ -678,7 +701,7 @@ sink_close_body_error=(i:int64 first:int64):>void=>$unsafe {
     let d=AssignHookWord(fns.ptr[AssignHookWord(ctxs[cx].inst)].decl)
     if d not=? 0 and nodes.ptr[d].kind =? 'fn_' and name_of(AssignHookWord(nodes.ptr[d].name)) =? "main" {
         void_written_error(first)
-        fatal(first "this expresses a value before main's end, and main gives back nothing (or the errors that reach it): attach `;` to discard it, as in `f();`")
+        main_value_error(first)
     }
 }
 sink_acc_name=():>int64=>{
