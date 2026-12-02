@@ -894,6 +894,7 @@ it (checked at run time, `[9223372036854775807 1 -1]` sums to its first element;
 running sum from the elements' bounds times the length's (a literal's
 elements one by one, a comprehension's values, a fill), so `sum([loop i in [1..4] i])`
 cannot panic while `sum(xs)` of an unbounded `array<int64>` parameter needs `$runtime_checks`.
+`prod(xs)` multiplies the elements of any number array, exact `int`s as well as floats (`prod([2 3 4])` is 24; an empty array gives 1).
 A rational `a.divmod(b)` needs `b not=? 0`, as `a // b` does. `xs.swap(i j)` and
 `xs.insert(value i)` need their positions in bounds, and `text.find(part start)`
 needs `0 <=? start <=? text.length`, so a guarded call cannot panic. `d[k]`, `d[k] += 1` and `d.pop(k)` need the key present, proven by a
