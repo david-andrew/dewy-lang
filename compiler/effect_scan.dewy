@@ -200,6 +200,8 @@ effect_narrowed=(n:EffectScanWord):>int64=>$unsafe {
 }
 # `xs[i]`: one index. The checker keeps the written selector as the only kid
 # (a compound update reads a captured copy); scanning both is conservative.
+# A scalar index evaluates b. Its bracket argument list may still name the
+# unchecked template syntax after the checked operand has been cloned.
 effect_single_index=(n:EffectScanWord):>bool=>$unsafe {
     return nodes.ptr[n].kind =? 'index' and nodes.ptr[n].b not=? 0 and nkids(n) <=? 1
 }
@@ -257,7 +259,6 @@ effect_target_parts=(f:EffectScanWord n:EffectScanWord depth:EffectScanWord=0):>
     let k=nodes.ptr[n].kind
     if effect_fixed_index(n) {
         effect_scan_node(f EffectScanWord(nodes.ptr[n].b));
-        loop i in [0..nkids(n)) {effect_scan_node(f kid(n i));}
         effect_bounds(f n);
     }
     if k =? 'addr' or k =? 'field' or effect_fixed_index(n) {effect_target_parts(f EffectScanWord(nodes.ptr[n].a) depth + 1);}
@@ -1212,7 +1213,6 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
             effect_access(f EffectScanWord(nodes.ptr[target].a) true);
             if not plain_assign {effect_access(f EffectScanWord(nodes.ptr[target].a) false);}
             effect_scan_node(f EffectScanWord(nodes.ptr[target].b));
-            loop j in [0..nkids(target)) {effect_scan_node(f kid(target j));}
             effect_bounds(f target);
             effect_plan_cost(f n (1 << 2) | (1 << 3));
             es_push(EffectScanWord(nodes.ptr[n].b));
@@ -1308,7 +1308,6 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
     if effect_index_read(n) {
         effect_scan_node(f EffectScanWord(nodes.ptr[n].a));
         effect_scan_node(f EffectScanWord(nodes.ptr[n].b));
-        loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         effect_bounds(f n);
         return
     }
