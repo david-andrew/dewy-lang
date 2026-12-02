@@ -25,7 +25,6 @@
   - D31 Q1: default gap and fold policies;
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
-  - D48 Q1: builtin types read text (`int64(text)`), and `to_int`/`to_float` go, ahead of D38;
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
 - **(b) New syntax or surface:**
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
@@ -47,7 +46,7 @@
   - D51 Q1: `...args` ends a variadic C function's parameters (`printf = (format:string ...args):>int32`).
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
-  - D57 Q1, Q3–Q5: `MessageError["…"]` for one-off failures (exit code 1); `int(text base=16)`; `$no_discarded_failures` makes a bare failing call an error; debug builds report a dropped failure.
+  - D57 Q1, Q4: one-off errors without a declared kind (being redesigned after your answer); `$no_discarded_errors` makes a bare failing call an error.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -69,7 +68,6 @@
   - D54 Q1: `h in? c` for handle membership; `pool.has` goes.
   - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
-  - D57 Q2: `product` replaces `prod`.
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -1548,21 +1546,6 @@ Dogfooded (13 programs; three criteria at 4, all run-time features next to namin
 
 `import argparse` reads `main`'s `argv` into a typed record (landed 2026-11-27, provisional where these questions say). Each value is read by its type's text reader `T(text)`, so `level=10` for an `int64<n => 1 <=? n and n <=? 9>` is a usage error and the field keeps its refinement. These questions settle the readers it rests on, and add what every comparable library has and Dewy's lacks: subcommands, environment fallbacks, rules across arguments and a name for the parsed record. The error name is D11 Q5's `ValidationError`, and a user type's reader is D11 Q3.
 
-#### Q1 (a). Builtin types read text
-
-```dewy
-let jobs = int64(text)              # int64 | ValidationError: "must be a whole number", "must be from … to …"
-let ratio = float64(text)           # bool(text) takes only true or false
-let level = Level(text)             # Level:type = int64<n => 1 <=? n and n <=? 9>: read, then tested
-read = <T>(text:string) => T(text)  # through a type parameter too, which argparse needs
-```
-
-Give every builtin number type and `bool` the text reader `T(text)` now, and remove `to_int` and `to_float` in the same change? `int(text max_digits=…)` keeps the digit limit, and `NotAnInteger` and `TooManyDigits` become kinds of `ValidationError`, so `??<TooManyDigits>` still works. This takes the `int(text)` rename you held for D38 (2026-11-07) early, and replaces LANGUAGE.md's "`bigint("12")` is an error".
-
-- **Rec:** yes. Generic code can't call `to_int` for an `int64` or `uint8` field, and every other type already reads through `T(text)` (convention 7). The rename changes a word, not a separator, so D38's answer can't change it. **Reversible:** yes.
-- **Unblocks:** argparse fields of any number type, `from_json<T>` and `input_field` numbers.
-- **You give up:** `to_int` and `to_float` as names.
-
 #### Q2 (b). Subcommands
 
 ```dewy
@@ -1765,65 +1748,31 @@ Dogfooded (13 programs; 3.38 today, 4.85 with these answers; the two 4s left are
 
 ---
 
-### D57. Advent of Code day 1: message-only errors, `product`, `int(text base=)`, strict bare calls
+### D57. Advent of Code day 1: one-off errors and a strict tag for bare failing calls
 
 ```dewy
+$no_discarded_errors                                   # Q4: a bare call that may fail is an error
 let get_counts = () => {
-    let counts: dict<int int> = []
-    loop line in p"input".read_text.trim.split'\n' or_throw {
-        value = int(line) ?? continue                 # D14's `?? continue`: skip lines that aren't numbers
-        counts[value] = (counts.get(value) ?? 0) + 1
-    }
-    if counts.length <? 3 return MessageError["only {counts.length} distinct values"]
+    …
+    if counts.length <? 3 return error"only {counts.length} distinct values"     # Q1, one candidate
     counts
 }
-counts = get_counts or_throw
-printl(product(counts.keys.sorted[..3)))
-mask = int(line base=2) or_throw
 ```
 
-From your day 1 notes. `or_continue`/`or_break` need nothing new: `x ?? continue`, `?? break` and `?? return v` (D14) already do it, and `or_continue`, `or_break` and `or_return` will get a "did you mean". Your decided items (chains across lines, typed declaration, the warning, `prod` on integers, facts across calls, hover help) are being built.
+From your day 1 notes; Q2, Q3 and Q5 are decided (batch 13 in [decisions.md](decisions.md)).
 
-#### Q1 (b). A message-only error kind
+#### Q1 (b). One-off errors without a declared kind
 
-`MessageError["…"]` is a prelude error kind with one `message` field, for one-off failures that don't deserve a declared kind. Callers match `is? MessageError`. `main` prints only the message and exits with code 1 (an exception to the sequential exit codes, which gave it 2, 8 or 9 depending on the program, and 2 clashed with argparse's usage error). `"{e}"` shows the message. `error("…")` gets a "did you mean `MessageError[…]`".
-
-- **Rec:** yes. **Reversible:** yes.
-- **Unblocks:** one-off failures in helpers without declaring a kind (your note).
-- **Not recommended:** an `error"…"` shorthand. Signatures and `is?` would still say `MessageError`, so it adds a second name for one kind. And under D48, `T(text)` reads a `T` from text, so `error(text)` would build an error where `int(text)` parses one.
-
-#### Q2 (c). `product` replaces `prod`
-
-`product(xs)` multiplies all elements, the partner of `sum`. An integer array of any width gives an exact `int` with nothing to prove (the common products are of lengths and counts, which are `int64`), and an empty array gives 1. `prod` goes with no alias; its "did you mean" points to `product`. (`sum` of a runtime `array<int64>` not compiling is a bug being fixed the same way.)
-
-- **Rec:** yes. **Reversible:** yes.
-
-#### Q3 (b). `int(text base=16)`
-
-With D48 Q1 (`int(text)` reads text and `to_int` goes), add `base=` (2 to 36). Strict like Rust, Go and Swift: no `0x` prefix and no `_`. Reading Dewy's own literal forms (`0xff`, `1_000`) is a later question. Parse failures name the bad text (`'2x' is not a whole number`); that part is being built.
-
-- **Rec:** yes, together with D48 Q1. **Reversible:** yes.
+Being redesigned after your answer: no `MessageError`. The new round covers `error"msg"` as sugar, `error & [field=value …]` as an anonymous error instance with any fields, and the two together (type shown, matching, `main`'s output and exit code). It will come back here as a replacement question.
 
 #### Q4 (b). A strict tag for bare calls that may fail
 
-You decided that a bare `check(rows)`, where `check` may fail, is a warning by default; the failure is dropped, as with `check(rows);`, which stays silent. Under `$no_discarded_failures`, in `$bulletproof`, the bare call is an error. It's the tag D44 Q7 proposes for `race`'s losers, widened to cover this too.
+You decided that a bare `check(rows)`, where `check` may fail, is a warning by default; the failure is dropped, as with `check(rows);`, which stays silent. Under `$no_discarded_errors`, in `$bulletproof`, the bare call is an error.
 
-- **Rec:** yes, with this name. **Reversible:** yes.
-- **Alternative** read correctly cold: `$no_ignored_failures`.
+- **Rec:** yes, your name: all three cold readers read it correctly (confidence 3, 4 and 5). **Reversible:** yes.
+- **Also:** D44 Q7 proposes `$no_discarded_failures` for `race`'s discarded losers. Answering yes here suggests renaming that one to `$no_discarded_errors` too, as one tag covering both.
 
-#### Q5 (b). Debug builds report a dropped failure
-
-In the dogfood, all four natural bare calls (two validators, a report writer, your `p1()`) wanted `or_throw`, and dropping the failure turned a validator's clear message into an unrelated panic later. In debug builds, a failure dropped by a warned bare call (not by an explicit `;`) prints one line on stderr where it happens, and the program continues:
-
-```
-warning: day01.dewy:12: dropped MessageError: only 2 distinct values
-```
-
-Release builds stay silent. The warning itself will suggest `or_throw` first and `;` last; that part is being built.
-
-- **Rec:** yes. **Reversible:** yes.
-
-Dogfooded (15 programs: 12 Advent-of-Code puzzles and 3 command-line tools); the changes it asked for are in: exit code 1, no shorthand, an exact `int` from `product`, a strict `base=`, and Q5. Names tested cold (three readers): `MessageError`, `product`, `base=` and `$no_discarded_failures` were read correctly by all three. `Failure` was read as the umbrella of every failure by two of the three, and all three read `prod` as possibly "production". Notes, design, names and programs: [proposals/advent-of-code/](proposals/advent-of-code/).
+Dogfooded (15 programs: 12 Advent-of-Code puzzles and 3 command-line tools). Names tested cold in two rounds of three readers. Notes, design, names and programs: [proposals/advent-of-code/](proposals/advent-of-code/).
 
 ---
 

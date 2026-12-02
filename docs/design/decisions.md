@@ -795,3 +795,21 @@ section linked. ROADMAP.md lists them in one line each.
     advance.
   - **Who reports a generator's failed close** (Q6): not decided here; folded into reopened D40 Q1
     in [open_decisions.md](open_decisions.md).
+- Batch 13 (David, 2026-12-02), from D57 and D48 Q1, after Advent of Code day 1
+  ([proposals/advent-of-code/](proposals/advent-of-code/)):
+  - **`product` replaces `prod`** (D57 Q2): multiplies all elements, the partner of `sum`. An
+    integer array of any width gives an exact `int` with nothing to prove; an empty array gives 1.
+    No alias: `prod` gets a "did you mean". Rejected: keeping `prod` (all three cold readers
+    also read it as "production").
+  - **Builtin types read text, with `base=`** (D57 Q3, approved with D48 Q1): every builtin
+    number type and `bool` read text as `T(text)` (`int(line)`, `int64(text)`, `float64(text)`);
+    `to_int` and `to_float` go in the same change, with no alias. `int(text max_digits=…)` keeps
+    the digit limit, and `NotAnInteger` and `TooManyDigits` become kinds of `ValidationError`.
+    `int(text base=16)` takes bases 2 to 36 and is strict, like Rust, Go and Swift: no `0x`
+    prefix and no `_`. Reading Dewy's own literal forms is a later question. Rejected:
+    `int.parse`, `int.from`, `parse<int>`, `radix=`.
+  - **Debug builds report a dropped failure** (D57 Q5): a failure dropped by a warned bare call
+    (not by an explicit `;`) prints one line on stderr where it happens, and the program
+    continues. Release builds stay silent at run time. The compile-time warning (David's
+    decision on day 1: a bare call that may fail is a warning by default) is printed in every
+    build mode and in the editor.
