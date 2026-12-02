@@ -8,7 +8,7 @@ from p"type_ops.dewy" import (layout math_optional)
 from p"checker_tokens.dewy" import (Tok)
 from p"arena.jo" import (arena_fns)
 from p"arena_ops.dewy" import (arena_handle)
-from p"effects.jo" import (effect_plain_cache effect_share_cache effect_value_cache)
+from p"effects.jo" import (effect_plain_cache effect_share_cache effect_tree_facts effect_value_cache)
 from p"checks_thin_expr.dewy" import (nd_elem)
 from p"ownership_types.dewy" import (ownership_scalar ownership_type)
 from p"ownership.jo" import (ownership_copies ownership_moves)
@@ -180,9 +180,12 @@ effect_share_type=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
 # cost, as the growth intrinsics and element stores classify it). In a program
 # with membership contracts, also an array of records of such values, a
 # physics World's bodies (its detach copies each record, sharing their arrays):
-# their callers' memberships are kept by summaries (facts_membership), and
-# programs without them pay nothing for the deeper walk.
-effect_value=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
+# their callers' memberships are kept by summaries (facts_membership). A
+# failed caller proof can request the cycle-safe tree query for other records.
+effect_value=(t0:ValueWord):>bool=>{
+    effect_base_value(t0) or effect_tree_facts and effect_tree_value(t0)
+}
+effect_base_value=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
     let t=representation_type(t0)
     if tkind(t) =? 'array' {return effect_share(telem(t)) or ref_membership_seen and depth <? 8 and effect_value_record(representation_type(telem(t)) depth + 1)}
     # The builtin tensor copies its two COW arrays; no element hook runs.
@@ -207,11 +210,11 @@ effect_value_record=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
     if ev_fast.length <=? t {ev_fast.resize(int64(t) + 256)}
     ev_fast.ptr[t]=uint8(1)
     let answer=false
-    if k =? 'opt' {answer=effect_value(ValueWord(types.ptr[t].elem) depth + 1)}
+    if k =? 'opt' {answer=effect_base_value(ValueWord(types.ptr[t].elem) depth + 1)}
     else if k =? 'tuple' {
         answer=true
         loop i in [0..ValueWord(types.ptr[t].nargs)) {
-            if not effect_value(targ(t i) depth + 1) {answer=false}
+            if not effect_base_value(targ(t i) depth + 1) {answer=false}
         }
     }
     else if not ownership_type(t) {
@@ -220,12 +223,57 @@ effect_value_record=(t:ValueWord depth:ValueWord):>bool=>$unsafe {
         answer=structs.ptr[si].drop_fn =? 0
         loop i in [0..ValueWord(structs.ptr[si].nfields)) {
             let fi:ValueWord=ValueWord(structs.ptr[si].fields) + i
-            if fields.ptr[fi].boxed or not effect_value(ValueWord(fields.ptr[fi].type) depth + 1) {answer=false}
+            if fields.ptr[fi].boxed or not effect_base_value(ValueWord(fields.ptr[fi].type) depth + 1) {answer=false}
         }
     }
     effect_value_cache[t] = answer;
     ev_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
     return answer
+}
+# A program function can take an ordinary tree by value: its arrays share
+# storage, and each detach copies only value fields. The signature and reads
+# of such a parameter ask only after the ordinary value inventory failed.
+# The negative cache key distinguishes this deeper query. On a miss, visit
+# each reachable aggregate once, O(types + fields), regardless of cycles.
+effect_tree_value=(t0:ValueWord):>bool=>$unsafe {
+    let t=representation_type(t0)
+    let k=tkind(t)
+    if k not=? 'struct_' and k not=? 'array' {return false}
+    let known=effect_value_cache.get(-t)
+    if known isnt? none {return known}
+    if effect_value_cache.length =? 0 and ev_fast.length >? 0 {__set_len(ev_fast 0)}
+    let result=not ownership_type(t) and effect_tree_fields(t)
+    effect_value_cache[-t]=result
+    result
+}
+effect_tree_fields=(root:ValueWord):>bool=>$unsafe {
+    let seen=dict<int64 bool>()
+    let pending=[root]
+    loop pending.length >? 0 {
+        let t=representation_type(pending.pop())
+        if seen.has(t) {continue}
+        seen[t]=true
+        if effect_base_value(t) {continue}
+        let k=tkind(t)
+        if k =? 'array' {
+            t=representation_type(telem(t))
+            if tkind(t) not=? 'struct_' {return false}
+            pending.push(t)
+        } else if k =? 'opt' {pending.push(telem(t))}
+        else if k =? 'tuple' {
+            loop i in [0..ValueWord(types.ptr[t].nargs)) {pending.push(targ(t i))}
+        } else if k =? 'struct_' {
+            layout(t)
+            let si=ValueWord(types.ptr[t].st)
+            if structs.ptr[si].drop_fn not=? 0 {return false}
+            loop i in [0..ValueWord(structs.ptr[si].nfields)) {
+                let fi=ValueWord(structs.ptr[si].fields) + i
+                if fields.ptr[fi].boxed {return false}
+                pending.push(ValueWord(fields.ptr[fi].type))
+            }
+        } else {return false}
+    }
+    true
 }
 # A record with a drop hook, no copy or move hook, and fields that are values
 # (`[fd:int64 path:string]` closed by its hook). A method borrows it: reading

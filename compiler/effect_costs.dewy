@@ -13,7 +13,8 @@ from p"types.jo" import (T_MATH_INT T_STR T_VOID fields prune struct_targ struct
 from p"type_ops.dewy" import (fixed_len layout)
 from p"effect_graph.dewy" import (effect_add effect_declared_row effect_opaque)
 from p"effect_classifiers.dewy" import (effect_library_class)
-from p"effect_values.dewy" import (effect_owner_record effect_scalar effect_signature_value effect_value)
+from p"effect_control.dewy" import (effects_enable_tree_facts)
+from p"effect_values.dewy" import (effect_owner_record effect_scalar effect_signature_value effect_tree_value effect_value)
 
 from p"facts_ranges.dewy" import (fact_range_assumed)
 from p"facts_changes.dewy" import (fact_pure_intrinsic)
@@ -229,13 +230,13 @@ effect_pool_fn=(f:EffectCostsWord):>bool=>$unsafe {
 # function its signature would make opaque: a reader, or a text member a
 # program calls; the runtime's and formatting's helpers stay opaque, which
 # keeps their library callers from walking whole call trees)
-effect_signature_opaque=(f:EffectCostsWord):>bool=>$unsafe {
-    if not effect_signature_opaque_by_type(f) {return false}
+effect_signature_opaque=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsafe {
+    if not effect_signature_opaque_by_type(f demand_trees) {return false}
     if not fn_in_lib(f) {return true}
     let c=effect_library_class(f)
     return c =? EffectClass.unclassified or c not=? EffectClass.reads and not effect_class_text.has(f)
 }
-effect_signature_opaque_by_type=(f:EffectCostsWord):>bool=>$unsafe {
+effect_signature_opaque_by_type=(f:EffectCostsWord demand_trees:bool=false):>bool=>$unsafe {
     if effect_map_write(f) {return false}
     let d:EffectCostsWord=EffectCostsWord(fns.ptr[f].decl)
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT or (d not=? 0 and has_flag(d NF_EXTERN)) {
@@ -253,13 +254,17 @@ effect_signature_opaque_by_type=(f:EffectCostsWord):>bool=>$unsafe {
     # is known to by its summary, facts_membership; others pay nothing)
     let own=not fn_in_lib(f) or effect_array_reader(f) or ref_membership_seen or effect_pool_fn(f)
     let ret:EffectCostsWord=EffectCostsWord(fns.ptr[f].ret)
-    if not effect_signature_value(ret) and ret not=? T_VOID and not (own and (effect_value(ret) or effect_owner_record(ret))) {return true}
+    if not effect_signature_value(ret) and ret not=? T_VOID and not (own and (effect_owner_record(ret) or effect_call_value(f ret demand_trees))) {return true}
     loop i in [0..fns.ptr[f].params.length) {
         let l=fns.ptr[f].params.ptr[i]
         let t=representation_type(EffectCostsWord(locals.ptr[l].type))
-        if EffectCostsWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and not effect_signature_value(t) and not is_fn_type(t) and not (own and (effect_value(t) or i =? 0 and effect_borrowed_receiver(f t))) {return true}
+        if EffectCostsWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 and not effect_signature_value(t) and not is_fn_type(t) and not (own and (effect_call_value(f t demand_trees) or i =? 0 and effect_borrowed_receiver(f t))) {return true}
     }
     return false
+}
+# A proof retry can request tree values for a program function's signature.
+effect_call_value=(f:EffectCostsWord t:EffectCostsWord demand_trees:bool):>bool=>{
+    effect_value(t) or demand_trees and not fn_in_lib(f) and effect_tree_value(t) and effects_enable_tree_facts()
 }
 # A method's receiver of a hooked record (effect_owner_record): borrowed.
 effect_borrowed_receiver=(f:EffectCostsWord t:EffectCostsWord):>bool=>$unsafe {

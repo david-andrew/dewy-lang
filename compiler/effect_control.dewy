@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"effect_types.dewy" import (EffectAtom EffectContract EffectEvent PlaceIdentity)
-from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effects_active loan_owners)
+from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effect_tree_facts effects_active loan_owners)
 from p"check.jo" import (FK_LAMBDA decl_infos fns globals main_fn)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"checks_thin.dewy" import (check_fn_body)
@@ -34,6 +34,7 @@ from p"node_store.dewy" import (node_sval)
 # Effect demand and finalization; shared state has one owner in effects.jo.
 ControlWord:type=int64<overflow='wrap'>
 effects_reset=():>void=>$unsafe {
+    effect_tree_facts=false
     effect_footprints_only=false
     effect_bodies=dict<int64 EffectBody>()
     effect_body_cache=false
@@ -285,6 +286,20 @@ effect_contracts_hold=(report:bool):>bool=>$unsafe {
         }
     }
     return true
+}
+# On the first failed proof that needs a tree call, discard rows computed
+# with the conservative signatures. Their callers may have inherited opacity
+# too. O(functions) once; only demanded call graphs are visited again.
+effects_enable_tree_facts=():>bool=>{
+    if effect_tree_facts {return true}
+    if effect_stack.length >? 0 or effect_solving or effect_inference_busy or effect_body_cache {return false}
+    if effect_serial >? 0 {
+        let footprints=effect_footprints_only
+        effect_graph_reset()
+        effect_footprints_only=footprints
+    }
+    effect_tree_facts=true
+    true
 }
 # Facts request only summaries of calls they actually analyze. Ordinary code
 # with no refinement consumers pays neither an arena allocation nor a walk.
