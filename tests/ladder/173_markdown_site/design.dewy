@@ -1,0 +1,274 @@
+# Markdown to HTML for a small documentation site. Stdin is one page, read
+# block by block:
+#
+#   # Title            headings, 1 to 6 marks (closing marks dropped), each
+#                      given an id from its text, made unique on the page
+#   text lines         a paragraph, until a blank line or another block
+#   ```lang ... ```    fenced code, its text escaped and otherwise kept
+#   > quoted           a quote, read again as a page of its own
+#   - * + items        bullet lists, and 1. numbered ones; an item's lines
+#                      indented under it are a page of their own
+#   --- *** ___        a rule
+#
+# Inside text: `code`, **strong**, _emphasis_ (not inside words),
+# [links](url), backslash escapes, and & < > " escaped. After the HTML come
+# the contents, down to a depth, and notes on what in the source was wrong.
+#
+# Usage: markdown_site [toc=DEPTH]
+
+Line:type = [n:int64 text:string]
+Block:type = [html:string bare:bool]       # bare: a list item's paragraph, without <p>
+Heading:type = [level:int64 text:string id:string]
+Page:type = [headings:array<Heading> ids:dict<string int> notes:array<string>]
+
+const ESCAPABLE = "\\`*_[]()#+-.!>"
+
+escape = (text:string):>string =>
+    text.replace("&" "&amp;").replace("<" "&lt;").replace(">" "&gt;").replace("\"" "&quot;")
+
+# --- inside a paragraph -------------------------------------------------------
+
+# The next `_` from `start` that ends emphasis (no word character after it).
+closing_underscore = (cs:array<string> start:int64):>int64 | none => {
+    if start <? 0 return none
+    loop j in [start..cs.length) {
+        if cs[j] =? "_" and not (cs.get(j + 1) ?? " ").is_alnum return j
+    }
+    none
+}
+
+inline = (text:string n:int64 @page:Page):>string => {
+    let cs = text.chars
+    let out:array<string> = []
+    let i = 0
+    loop i <? cs.length {
+        let c = cs[i]
+        let next = cs.get(i + 1) ?? ""
+        if c =? "\\" and not next.is_empty and next in? ESCAPABLE {
+            out.push(escape(next))
+            i += 2
+            continue
+        }
+        if c =? "`" {
+            let close = text.find("`" i + 1) ?? -1
+            if close >? i {
+                out.push("<code>{escape(text[i + 1..close))}</code>")
+                i = close + 1
+                continue
+            }
+        }
+        if c =? "*" and i + 1 <? cs.length and cs[i + 1] =? "*" {
+            let close = text.find("**" i + 2) ?? -1
+            if close >? i + 2 {
+                out.push("<strong>{inline(text[i + 2..close) n @page)}</strong>")
+                i = close + 2
+                continue
+            }
+        }
+        if c =? "_" and not (cs.get(i - 1) ?? " ").is_alnum {
+            match closing_underscore(cs i + 2) {
+                close:int64 => if close >? i {
+                    out.push("<em>{inline(text[i + 1..close) n @page)}</em>")
+                    i = close + 1
+                    continue
+                }
+                _ => {}
+            }
+        }
+        if c =? "[" {
+            let mid = text.find("](" i + 1) ?? -1
+            let close = if mid >? i and mid + 2 <=? text.length text.find(")" mid + 2) ?? -1 else -1
+            if close >? mid + 1 and mid >? i {
+                let label = text[i + 1..mid)
+                let url = text[mid + 2..close).trim
+                if url.is_empty page.notes.push("line {n + text[..i).count("\n")}: link '{label}' has no target")
+                out.push("<a href=\"{escape(url)}\">{inline(label n @page)}</a>")
+                i = close + 1
+                continue
+            }
+        }
+        out.push(escape(c))
+        i += 1
+    }
+    out.join("")
+}
+
+# --- blocks -------------------------------------------------------------------
+
+# A heading's level and words, closing marks dropped (`## Install ##`), or none.
+Title:type = [level:int64 words:string]
+
+heading_in = (text:string):>Title | none => {
+    let marks = 0
+    loop marks <? 7 and marks <? text.length and text[marks] =? "#" marks += 1
+    if marks =? 0 or marks >? 6 return none
+    let rest = text[marks..]
+    if not rest.is_empty and not rest.startswith(" ") return none
+    let words = rest.trim
+    let closing = words
+    loop closing.endswith("#") closing = closing[..closing.length - 1)
+    if closing.is_empty or closing.endswith(" ") words = closing.trim
+    Title[marks words]
+}
+
+is_rule = (text:string):>bool => {
+    let t = text.trim
+    t.length >=? 3 and (t[0] =? "-" or t[0] =? "*" or t[0] =? "_") and t.count(t[0]) =? t.length
+}
+
+# A list item's marker: its kind ("-", "*", "+" or "1." for numbers), number and
+# width, and the item's text after it.
+Marker:type = [kind:string number:int width:int64 rest:string]
+
+marker = (text:string):>Marker | none => {
+    loop bullet in ["-" "*" "+"] {
+        if text.startswith("{bullet} ") return Marker[bullet 0 2 text.remove_prefix("{bullet} ")]
+    }
+    let digits = 0
+    loop digits <? 9 and digits <? text.length and text[digits].is_digit digits += 1
+    let after = text[digits..]
+    if digits =? 0 or not after.startswith(". ") return none
+    Marker["1." to_int(text[..digits)) ?? 0 digits + 2 after.remove_prefix(". ")]
+}
+
+starts_block = (text:string):>bool =>
+    text.trim_start.startswith("```") or heading_in(text) isnt? none or is_rule(text) or text.startswith(">") or marker(text) isnt? none
+
+slug = (text:string @page:Page n:int64):>string => {
+    let out:array<string> = []
+    loop c in lower(text).chars {
+        if c.is_alnum out.push(c)
+        else if (c =? " " or c =? "-") and out.length >? 0 and out.last not=? "-" out.push("-")
+    }
+    if out.length >? 0 and out.last =? "-" out.pop;
+    let base = if out.is_empty "section" else out.join("")
+    let uses = page.ids.get(base) ?? 0
+    page.ids[base] = uses + 1
+    if uses =? 0 return base
+    let id = "{base}-{uses + 1}"
+    page.notes.push("line {n}: heading id '{base}' taken, using '{id}'")
+    id
+}
+
+# Without leading `count` spaces, at most.
+dedent = (text:string count:int64):>string => {
+    let k = 0
+    loop k <? count and k <? text.length and text[k] =? " " k += 1
+    text[k..]
+}
+
+render = (lines:array<Line> @page:Page tight:bool):>array<Block> => {
+    let blocks:array<Block> = []
+    let i = 0
+    loop i <? lines.length {
+        let [n text] = lines[i]
+        let t = text.trim_start
+        if t.is_empty { i += 1; continue }
+        if t.startswith("```") {
+            let lang = t[3..].trim
+            let code:array<string> = []
+            i += 1
+            let closed = false
+            loop i <? lines.length {
+                let inner = lines[i].text
+                i += 1
+                if inner.trim_start.startswith("```") { closed = true; break }
+                code.push(escape(inner))
+            }
+            if not closed page.notes.push("line {n}: code fence never closed")
+            let class = if lang.is_empty "" else " class=\"language-{escape(lang)}\""
+            blocks.push(Block["<pre><code{class}>{code.join("\n")}</code></pre>" false])
+            continue
+        }
+        match heading_in(t) {
+            h:Title => {
+                let id = slug(h.words @page n)
+                page.headings.push(Heading[h.level h.words id])
+                blocks.push(Block["<h{h.level} id=\"{id}\">{inline(h.words n @page)}</h{h.level}>" false])
+                i += 1
+                continue
+            }
+            _ => {}
+        }
+        if is_rule(t) {
+            blocks.push(Block["<hr>" false])
+            i += 1
+            continue
+        }
+        if t.startswith(">") {
+            let quoted:array<Line> = []
+            loop i <? lines.length {
+                let marked = lines[i].text.trim_start
+                if not marked.startswith(">") break
+                let q = marked[1..]
+                quoted.push(Line[lines[i].n if q.startswith(" ") q[1..] else q])
+                i += 1
+            }
+            let inner = [loop b in render(quoted @page false) b.html].join("\n")
+            blocks.push(Block["<blockquote>\n{inner}\n</blockquote>" false])
+            continue
+        }
+        match marker(t) {
+            first:Marker => {
+                let items:array<array<Line>> = []
+                let start = first.number
+                loop i <? lines.length {
+                    let line = lines[i]
+                    match marker(line.text) {
+                        m:Marker => {
+                            if m.kind not=? first.kind break
+                            items.push([Line[line.n m.rest]])
+                        }
+                        _ => {
+                            if not line.text.startswith(" ") or line.text.trim.is_empty or items.is_empty break
+                            items[items.length - 1].push(Line[line.n dedent(line.text first.width)])
+                        }
+                    }
+                    i += 1
+                }
+                let tag = if first.kind =? "1." "ol" else "ul"
+                let open = if tag =? "ol" and start not=? 1 "<ol start=\"{start}\">" else "<{tag}>"
+                let shown:array<string> = [open]
+                loop item in items {
+                    let parts = render(item @page true)
+                    if parts.length =? 1 and parts[0].bare shown.push("<li>{parts[0].html}</li>")
+                    else shown.push("<li>{[loop p in parts p.html].join("\n")}</li>")
+                }
+                shown.push("</{tag}>")
+                blocks.push(Block[shown.join("\n") false])
+                continue
+            }
+            _ => {}
+        }
+        # a paragraph: this line and the next ones up to a blank line or another block
+        let para:array<string> = [t.trim]
+        i += 1
+        loop i <? lines.length and not lines[i].text.trim.is_empty and not starts_block(lines[i].text) {
+            para.push(lines[i].text.trim)
+            i += 1
+        }
+        let html = inline(para.join("\n") n @page)
+        blocks.push(if tight Block[html true] else Block["<p>{html}</p>" false])
+    }
+    blocks
+}
+
+main = (argv:array<string>) => {
+    let depth = 3
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let value = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "toc" and 1 <=? value and value <=? 6 depth = int64(value)
+        else printl"ignored `{arg}`"
+    }
+    let lines = [loop text in (read_stdin or_throw).lines and n in 1.. Line[n text]]
+    let page = Page[[] [] []]
+    let blocks = render(lines @page false)
+    loop b in blocks printl(b.html)
+    printl"--- contents"
+    loop h in page.headings {
+        if h.level <=? depth printl"{"  " * (h.level - 1)}- [{h.text}](#{h.id})"
+    }
+    printl"--- {blocks.length} blocks, {page.headings.length} headings, {page.notes.length} notes"
+    loop note in page.notes printl(note)
+}
