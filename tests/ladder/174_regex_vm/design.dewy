@@ -1,0 +1,332 @@
+# A regular expression engine without backtracking: patterns compile to a
+# small instruction program (Thompson's construction, jumps relative to the
+# instruction) that a Pike VM runs over the text one grapheme at a time,
+# keeping every live thread in priority order, so matches agree with a
+# backtracking engine's leftmost-first choice while time stays linear in the
+# text. Stdin has one request a line, tab separated:
+#
+#   search  PATTERN  TEXT     the first match and its groups
+#   all     PATTERN  TEXT     every match, left to right, empty ones included
+#   full    PATTERN  TEXT     whether the whole text matches
+#
+# Patterns: literals, `.`, classes `[a-z_]` and `[^...]`, `\d \w \s \t` and
+# escaped punctuation, groups, `|`, `* + ?` and their lazy forms `*? +? ??`,
+# counts `{m}` `{m,}` `{m,n}`, and anchors `^ $`. A pattern that does not
+# read is reported with the column of its mistake.
+#
+# Usage: regex_vm [max_count=N]
+
+Op:type = 'char' | 'any' | 'class' | 'split' | 'jmp' | 'save' | 'bol' | 'eol' | 'match'
+# (a jump, slot or class number: no farther than an array can reach)
+Step:type = int64<n => -1125899906842624 <=? n and n <=? 1125899906842624>
+Inst:type = [op:Op text:string = "" x:Step = 0 y:Step = 0]
+Span:type = [lo:string hi:string]
+CharClass:type = [spans:array<Span> negated:bool]
+Bad:type = type of error & [at:int message:string]
+
+Groups:type = int64<n => 0 <=? n and n <=? 99>
+Program:type = [code:array<Inst> classes:array<CharClass> groups:Groups]
+Parser:type = [ps:array<string> at:int groups:Groups classes:array<CharClass> max_count:int64]
+
+const DIGITS = [Span["0" "9"]]
+const WORDS = [Span["a" "z"] Span["A" "Z"] Span["0" "9"] Span["_" "_"]]
+const SPACES = [Span[" " " "] Span["\t" "\t"]]
+
+peek = (p:Parser):>string => p.ps.get(p.at) ?? ""
+
+# --- compiling ------------------------------------------------------------------
+
+alternation = (@p:Parser):>array<Inst> | Bad => {
+    let left = sequence(@p) or_throw
+    if peek(p) not=? "|" return left
+    p.at += 1
+    let right = alternation(@p) or_throw
+    [Inst['split' x=1 y=left.length + 2] left... Inst['jmp' x=right.length + 1] right...]
+}
+
+sequence = (@p:Parser):>array<Inst> | Bad => {
+    let out:array<Inst> = []
+    loop p.at <? p.ps.length and peek(p) not=? "|" and peek(p) not=? ")" {
+        let atom = single(@p) or_throw
+        let anchor = atom.length =? 1 and (atom[0].op =? 'bol' or atom[0].op =? 'eol')
+        out.extend(repeat(atom anchor @p) or_throw)
+    }
+    out
+}
+
+# One atom: a literal, `.`, a class, an escape, a group or an anchor.
+single = (@p:Parser):>array<Inst> | Bad => {
+    let at = p.at
+    let c = peek(p)
+    p.at += 1
+    if c =? "*" or c =? "+" or c =? "?" return Bad[at "nothing to repeat"]
+    if c =? "." return [Inst['any']]
+    if c =? "^" return [Inst['bol']]
+    if c =? "$" return [Inst['eol']]
+    if c =? "[" return [class_in(@p at) or_throw]
+    if c =? "\\" return [escape_in(@p at) or_throw]
+    if c =? "(" {
+        if p.groups >=? 99 return Bad[at "more than 99 groups"]
+        p.groups += 1
+        let group = p.groups
+        let inner = alternation(@p) or_throw
+        if peek(p) not=? ")" return Bad[p.at "missing ) for the ( at {at + 1}"]
+        p.at += 1
+        return [Inst['save' x=2 * group] inner... Inst['save' x=2 * group + 1]]
+    }
+    if c =? ")" return Bad[at "unmatched )"]
+    [Inst['char' c]]
+}
+
+escape_in = (@p:Parser at:int):>Inst | Bad => {
+    let c = peek(p)
+    if c.is_empty return Bad[at "trailing backslash"]
+    p.at += 1
+    let named = if c =? "d" DIGITS else if c =? "w" WORDS else if c =? "s" SPACES else []
+    if not named.is_empty {
+        p.classes.push(CharClass[named false])
+        return Inst['class' x=p.classes.length - 1]
+    }
+    if c =? "t" return Inst['char' "\t"]
+    if c.is_alnum return Bad[at "bad escape \\{c}"]
+    Inst['char' c]
+}
+
+class_in = (@p:Parser at:int):>Inst | Bad => {
+    let spans:array<Span> = []
+    let negated = peek(p) =? "^"
+    if negated p.at += 1
+    let first = true
+    loop true {
+        let c = peek(p)
+        if c.is_empty return Bad[at "unterminated ["]
+        p.at += 1
+        if c =? "]" and not first break
+        first = false
+        let lo = c
+        if c =? "\\" {
+            let e = peek(p)
+            if e.is_empty return Bad[at "unterminated ["]
+            p.at += 1
+            if e =? "d" { spans.extend(DIGITS); continue }
+            if e =? "w" { spans.extend(WORDS); continue }
+            if e =? "s" { spans.extend(SPACES); continue }
+            lo = if e =? "t" "\t" else e
+        }
+        let after = p.ps.get(p.at + 1) ?? "]"
+        if peek(p) =? "-" and after not=? "]" {
+            let hi = after
+            if hi <? lo return Bad[p.at - 1 "bad range {lo}-{hi}"]
+            p.at += 2
+            spans.push(Span[lo hi])
+        } else spans.push(Span[lo lo])
+    }
+    p.classes.push(CharClass[spans negated])
+    Inst['class' x=p.classes.length - 1]
+}
+
+# A count `{m}`, `{m,}` or `{m,n}` at the cursor and where it ends, or none (then
+# `{` is a literal).
+Count:type = [low:int high:int | none]
+Counted:type = [count:Count next:int]
+
+count_at = (p:Parser):>Counted | none => {
+    if peek(p) not=? "\{" return none
+    let tail = p.ps[$clamp p.at + 1..].join("")
+    let close = tail.find("}") ?? return none
+    let parts = tail[..close).split(",")
+    if parts.length >? 2 or not parts[0].is_digit or parts[0].length >? 4 return none
+    let low = to_int(parts[0]) ?? 0
+    let high:int | none = low
+    if parts.length =? 2 {
+        if parts[1].is_empty high = none
+        else if parts[1].is_digit and parts[1].length <=? 4 high = to_int(parts[1]) ?? 0
+        else return none
+    }
+    Counted[Count[low high] p.at + close + 2]
+}
+
+# The atom with the quantifier after it, if any.
+repeat = (atom:array<Inst> anchor:bool @p:Parser):>array<Inst> | Bad => {
+    let q = peek(p)
+    let at = p.at
+    let count = if q =? "*" Count[0 none] else if q =? "+" Count[1 none] else if q =? "?" Count[0 1] else {
+        let braces = count_at(p) ?? return atom
+        p.at = braces.next - 1
+        braces.count
+    }
+    p.at += 1
+    if anchor return Bad[at "nothing to repeat"]
+    let greedy = peek(p) not=? "?"
+    if not greedy p.at += 1
+    match count.high {
+        high:int => {
+            if high <? count.low return Bad[at "bad count \{{count.low},{high}}"]
+            if high >? p.max_count return Bad[at "count {high} is over {p.max_count}"]
+        }
+        _ => { if count.low >? p.max_count return Bad[at "count {count.low} is over {p.max_count}"] }
+    }
+    let next = peek(p)
+    if next =? "*" or next =? "+" or next =? "?" or count_at(p) isnt? none return Bad[p.at "multiple repeat"]
+    counted(atom count greedy)
+}
+
+# e{low,high}: low copies, then optional ones nested inside each other, or a loop.
+counted = (e:array<Inst> count:Count greedy:bool):>array<Inst> => {
+    let out:array<Inst> = []
+    loop _ in [0..count.low) out.extend(e)
+    match count.high {
+        <none> => {
+            let first = if greedy 1 else e.length + 2
+            let second = if greedy e.length + 2 else 1
+            out.extend([Inst['split' x=first y=second] e... Inst['jmp' x=-(e.length + 1)]])
+        }
+        high:int => {
+            let tail:array<Inst> = []
+            loop _ in [count.low..high) {
+                let inner = [e... tail...]
+                let first = if greedy 1 else inner.length + 1
+                let second = if greedy inner.length + 1 else 1
+                tail = [Inst['split' x=first y=second] inner...]
+            }
+            out.extend(tail)
+        }
+    }
+    out
+}
+
+compile = (pattern:string max_count:int64):>Program | Bad => {
+    let p = Parser[pattern.chars 0 0 [] max_count]
+    let body = alternation(@p) or_throw
+    if p.at <? p.ps.length return Bad[p.at "unmatched )"]
+    Program[[Inst['save' x=0] body... Inst['save' x=1] Inst['match']] p.classes p.groups]
+}
+
+# --- running ------------------------------------------------------------------
+
+Thread:type = [pc:Step caps:array<int64>]
+# How a run may match: anywhere first `start` or only there, only ending at the
+# text's end, and never empty at `start` (after an empty match there).
+Mode:type = [anchored:bool whole:bool advance:bool]
+
+in_class = (k:CharClass c:string):>bool => {
+    let inside = k.spans.any((s) => s.lo <=? c and c <=? s.hi)
+    inside not=? k.negated
+}
+
+# Adds the thread at pc to list, following jumps, splits, saves and anchors in
+# priority order; `seen` marks each pc once per position.
+follow = (prog:Program @list:array<Thread> @seen:array<int64> pc:int64 caps:array<int64> pos:int64 size:int64) => {
+    if pc <? 0 or pc >=? prog.code.length or pc >=? seen.length or seen[pc] =? pos return
+    let inst = prog.code[pc]
+    seen[pc] = pos
+    match inst.op {
+        <'jmp'> => follow(prog @list @seen pc + inst.x caps pos size)
+        <'split'> => {
+            follow(prog @list @seen pc + inst.x caps pos size)
+            follow(prog @list @seen pc + inst.y caps pos size)
+        }
+        <'save'> => {
+            let saved = caps.copy
+            if 0 <=? inst.x and inst.x <? saved.length saved[inst.x] = pos
+            follow(prog @list @seen pc + 1 saved pos size)
+        }
+        <'bol'> => { if pos =? 0 follow(prog @list @seen pc + 1 caps pos size) }
+        <'eol'> => { if pos =? size follow(prog @list @seen pc + 1 caps pos size) }
+        _ => list.push(Thread[pc caps])
+    }
+}
+
+run = (prog:Program cs:array<string> start:int64 mode:Mode):>array<int64> | none => {
+    let fresh:array<int64> = fill(-1 2 * prog.groups + 2)
+    let seen:array<int64> = fill(-1 prog.code.length)
+    let threads:array<Thread> = []
+    let found:array<int64> | none = none
+    loop pos in [start..cs.length] {
+        if found is? none and (pos =? start or not mode.anchored) follow(prog @threads @seen 0 fresh pos cs.length)
+        if threads.is_empty break
+        let next:array<Thread> = []
+        loop th in threads {
+            let inst = prog.code.get(th.pc) ?? continue
+            let c = cs.get(pos) ?? ""
+            let takes = match inst.op {
+                <'match'> => {
+                    let empty_here = (th.caps.get(0) ?? -1) =? start and pos =? start
+                    if (mode.whole and pos not=? cs.length) or (mode.advance and empty_here) continue
+                    let caps = th.caps.copy
+                    if caps.length >? 1 caps[1] = pos
+                    found = caps
+                    break
+                }
+                <'char'> => c =? inst.text
+                <'any'> => not c.is_empty
+                <'class'> => not c.is_empty and in_class(prog.classes.get(inst.x) ?? continue c)
+                _ => false
+            }
+            if takes follow(prog @next @seen th.pc + 1 th.caps pos + 1 cs.length)
+        }
+        threads = next
+    }
+    found
+}
+
+# --- requests -------------------------------------------------------------------
+
+quoted = (text:string):>string => "\"{text.replace("\\" "\\\\").replace("\"" "\\\"").replace("\t" "\\t")}\""
+
+span = (cs:array<string> caps:array<int64> group:int64):>string => {
+    let first = caps.get(2 * group) ?? -1
+    let to = caps.get(2 * group + 1) ?? -1
+    if first <? 0 or to <? first or to >? cs.length return "-"
+    quoted(cs[first..to).join(""))
+}
+
+main = (argv:array<string>) => {
+    let max_count = 100
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "max_count" and 1 <=? n and n <=? 1000 max_count = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    loop n in 1.. and line in (read_stdin or_throw).lines {
+        if line.is_empty or line.startswith("#") continue
+        let fields = line.split("\t")
+        if fields.length not=? 3 { printl"line {n}: expected VERB, PATTERN and TEXT separated by tabs"; continue }
+        let [verb pattern text] = [fields[0] fields[1] fields[2]]
+        let compiled = match compile(pattern max_count) {
+            c:Program => c
+            bad:Bad => {
+                printl"line {n}: /{pattern}/ at {bad.at + 1}: {bad.message}"
+                continue
+            }
+        }
+        let cs = text.chars
+        if verb =? "search" {
+            match run(compiled cs 0 Mode[false false false]) {
+                caps:array<int64> => {
+                    let groups = [loop g in [1..compiled.groups] "{g}={span(cs caps g)}"]
+                    let shown = if groups.is_empty "" else ", groups {groups.join(" ")}"
+                    printl"/{pattern}/ in {quoted(text)}: {span(cs caps 0)} at {caps.get(0) ?? -1}..{caps.get(1) ?? -1}{shown}"
+                }
+                _ => printl"/{pattern}/ in {quoted(text)}: no match"
+            }
+        } else if verb =? "all" {
+            let found:array<string> = []
+            let pos = 0
+            let advance = false
+            loop pos <=? cs.length {
+                let caps = run(compiled cs pos Mode[false false advance]) ?? break
+                let first = caps.get(0) ?? break
+                let to = caps.get(1) ?? break
+                found.push("{span(cs caps 0)}@{first}")
+                advance = to =? first
+                pos = to
+            }
+            printl"/{pattern}/ all in {quoted(text)}: {found.length} {if found.length =? 1 "match" else "matches"} {found.join(" ")}"
+        } else if verb =? "full" {
+            let whole = run(compiled cs 0 Mode[true true false]) isnt? none
+            printl"/{pattern}/ full {quoted(text)}: {if whole "yes" else "no"}"
+        } else printl"line {n}: unknown request `{verb}`"
+    }
+}
