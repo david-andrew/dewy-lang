@@ -1,5 +1,6 @@
 """A `void | E` result used as a statement, its failure neither propagated nor handled, is a
-warning naming the failure kinds and the ways to take it; `_ =`, `??` and `or_throw` are quiet."""
+warning naming the failure kinds and the ways to take it; `_ =`, `??`, `or_throw` and an explicit `;` discard are quiet;
+the warned statement drops the failure as `f();` does."""
 import subprocess
 
 from tests.support import compiler  # noqa: F401
@@ -16,6 +17,7 @@ main=()=>{
     printl"next"
     _ = risky(5)
     risky(6) ?? printl"handled"
+    risky(7);
 }
 '''
 

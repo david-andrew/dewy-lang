@@ -4623,6 +4623,16 @@ and payload. Errors use the ordinary named-record formatting.
 A family test on an optional union does not yet narrow an optional exception
 subset in its true branch; handle `none` separately before narrowing that subset.
 
+In a loop, `?? continue` skips an item that fails and `?? break` stops at the first
+one; in a function, `?? return x` gives back `x` instead:
+
+```dewy
+loop line in lines {
+    let n = to_int(line) ?? continue   # a line that is not a number is skipped
+    total += n
+}
+```
+
 Member reads on unions forward exception alternatives unchanged, including
 `none`: `person.address.city` has the successful field types plus the encountered
 exceptions. Every ordinary alternative must provide the requested member. A
