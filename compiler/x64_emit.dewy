@@ -884,7 +884,15 @@ x_filter_tail_calls=(input:ptr<IrFn>):>void=>$unsafe {
     }
 }
 x_all_calls_tail=():>bool=>$unsafe {
-    if not xe_opt_release or xe_no_tco or xe_debug or xe_windows or not rsp_frame or x_has_slot or xe_nslots not=? 0 or save_list.length not=? 0 or call_pos.length not=? 0 {return false}
+    if not xe_opt_release or xe_no_tco or xe_debug or xe_windows or not rsp_frame or x_has_slot or xe_nslots not=? 0 or save_list.length not=? 0 {return false}
+    let ncp=XWord(call_pos.length)
+    if ncp >? 0 {
+        let cpos_p=call_pos.ptr
+        loop k in [0..ncp) {
+            let cop=xe_instructions[XWord(cpos_p[k])].op
+            if cop not=? 'memset' and cop not=? 'memcpy' and cop not=? 'copy' and cop not=? 'zero' {return false}
+        }
+    }
     let tp=if x_tail_pos.length >? 0 {x_tail_pos.ptr as ptr<XWord>} else {uint64(0) as ptr<XWord>}
     let nt=XWord(x_tail_pos.length)
     let ti:XWord=0
@@ -3118,6 +3126,472 @@ emit_line_scan_chunk=(ins:ptr<Ins> wide:bool):>void=>$unsafe {
     x_pad_track=ra_on and xe_has_loop
 }
 
+emit_dx_lazy_scan=(ins:ptr<Ins>):>void=>$unsafe {
+    let d=XWord(ins[0].dst)
+    if vloc[d] =? LOC_NONE {return}
+    x_mach_loop += 1
+    x_pad_track=ra_on
+    ld(RAX XWord(ins[0].a))
+    ld(RCX XWord(ins[0].b))
+    ld(RDX XWord(ins[0].c))
+    op_rr(0x01 true RAX RCX) # rcx = p + i
+    op_rr(0x01 true RAX RDX) # rdx = p + stop
+    lea(RDX RDX -32)         # rdx = p + stop - 32
+    op_rr(0x39 true RDX RCX) # cmp rcx, rdx
+    let fast_done=jcc32(CC_G)
+    # Nibble tables: bits 0..3 = 10 stop bytes {" # $ ' 0 > ? m { }},
+    # bits 4..5 = decimal/underscore [1-9_]. Zero overlap across all 256 bytes.
+    let saved_rk=rip_kind
+    rip_kind=0
+    let o_lo0=ro_const(0x1110101111111002)
+    let o_lo1=ro_const(0x22020C0008001010)
+    let o_hi0=ro_const(0x0804200012010000)
+    vex(4 0 RIPREL 1 2 0 0)
+    b(0x7E) # vmovq xmm4, [rip + o_lo0]
+    mem(4 RIPREL o_lo0)
+    vex(0 0 RIPREL 1 2 0 0)
+    b(0x7E) # vmovq xmm0, [rip + o_lo1]
+    mem(0 RIPREL o_lo1)
+    vex(4 4 0 1 1 0 0)
+    b(0x6C) # vpunpcklqdq xmm4, xmm4, xmm0
+    modrr(4 0)
+    vex(4 4 4 3 1 0 1)
+    b(0x38) # vinserti128 ymm4, ymm4, xmm4, 1
+    modrr(4 4)
+    b(1)
+    vex(5 0 RIPREL 1 2 0 0)
+    b(0x7E) # vmovq xmm5, [rip + o_hi0]
+    mem(5 RIPREL o_hi0)
+    vex(5 5 5 3 1 0 1)
+    b(0x38) # vinserti128 ymm5, ymm5, xmm5, 1
+    modrr(5 5)
+    b(1)
+    rip_kind=saved_rk
+    x_vex_bcast(6 0x0F R11)
+    vex(7 7 7 1 1 0 1)
+    b(0xEF) # vpxor ymm7, ymm7, ymm7
+    modrr(7 7)
+    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+    let top=XWord(x_code[0].length)
+    vex(0 0 RCX 1 2 0 1)
+    b(0x6F) # vmovdqu ymm0, [rcx]
+    mem(0 RCX 0)
+    vex(1 4 0 2 1 0 1)
+    b(0x00) # vpshufb ymm1, ymm4, ymm0
+    modrr(1 0)
+    vex(2 2 0 1 1 0 1)
+    b(0x71) # vpsrlw ymm2, ymm0, 4
+    modrr(2 0)
+    b(4)
+    vex(2 2 6 1 1 0 1)
+    b(0xDB) # vpand ymm2, ymm2, ymm6
+    modrr(2 6)
+    vex(2 5 2 2 1 0 1)
+    b(0x00) # vpshufb ymm2, ymm5, ymm2
+    modrr(2 2)
+    vex(1 1 2 1 1 0 1)
+    b(0xDB) # vpand ymm1, ymm1, ymm2
+    modrr(1 2)
+    vex(2 1 7 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm2, ymm1, ymm7
+    modrr(2 7)
+    vex(3 2 7 2 1 0 1)
+    b(0x29) # vpcmpeqq ymm3, ymm2, ymm7 (any 8B qword all stop/[1-9_])
+    modrr(3 7)
+    vex(1 1 6 1 1 0 1)
+    b(0xDB) # vpand ymm1, ymm1, ymm6 (bits 0..3: stop bytes only)
+    modrr(1 6)
+    vex(2 3 1 1 1 0 1)
+    b(0xEB) # vpor ymm2, ymm3, ymm1
+    modrr(2 1)
+    vex(2 0 2 2 1 0 1)
+    b(0x17) # vptest ymm2, ymm2
+    modrr(2 2)
+    let hit=jcc32(CC_NE)
+    lea(RCX RCX 32)
+    op_rr(0x39 true RDX RCX) # cmp rcx, rdx
+    patch_branch(jcc32(CC_LE) top)
+    b24(0x77F8C5) # vzeroupper
+    let done_tail=jmp32()
+    patch_here(hit)
+    vex(3 0 3 2 1 0 1)
+    b(0x17) # vptest ymm3, ymm3
+    modrr(3 3)
+    let num_hit=jcc32(CC_NE)
+    vex(1 1 7 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm1, ymm1, ymm7
+    modrr(1 7)
+    vex(R11 0 1 1 1 0 1)
+    b(0xD7) # vpmovmskb r11d, ymm1
+    modrr(R11 1)
+    b24(0x77F8C5) # vzeroupper
+    rex(false 0 0 R11 false)
+    b(0xF7)
+    modrr(2 R11) # not r11d
+    rex(false R11 0 R11 false)
+    b16(0xBC0F)
+    modrr(R11 R11) # bsf r11d, r11d
+    op_rr(0x01 true R11 RCX) # rcx += bit
+    let done_stop=jmp32()
+    patch_here(num_hit)
+    b24(0x77F8C5) # vzeroupper
+    patch_here(fast_done)
+    patch_here(done_tail)
+    patch_here(done_stop)
+    op_rr(0x29 true RAX RCX)
+    mov_rr(RAX RCX)
+    st(d RAX)
+    x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
+}
+
+emit_sc_next_line0_fast=(ins:ptr<Ins>):>void=>$unsafe {
+    let d=XWord(ins[0].dst)
+    if vloc[d] =? LOC_NONE {return}
+    x_mach_loop += 1
+    x_pad_track=ra_on
+    ld(RAX XWord(ins[0].a))
+    ld(RCX XWord(ins[0].b))
+    ld(R8 XWord(ins[0].c))
+    op_rr(0x01 true RAX RCX) # rcx = p + i
+    op_rr(0x01 true RAX R8)  # r8 = p + n (end)
+    lea(RDX R8 -33)          # rdx = end - 33 (wide_lim)
+    x_vex_bcast(4 0x0A R11)
+    x_vex_bcast(5 0x22 R11)
+    x_vex_bcast(6 0x27 R11)
+    x_vex_bcast(7 0xFE R11)
+    x_vex_bcast(8 0x21 R11)
+    vex(9 9 9 1 1 0 1)
+    b(0xEF) # vpxor ymm9, ymm9, ymm9
+    modrr(9 9)
+    let plain_entry=XWord(x_code[0].length)
+    op_rr(0x39 true RDX RCX) # cmp rcx, rdx
+    let to_tail=jcc32(CC_G)
+    nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+    let plain_top=XWord(x_code[0].length)
+    vex(0 0 RCX 1 2 0 1)
+    b(0x6F) # vmovdqu ymm0, [rcx]
+    mem(0 RCX 0)
+    vex(1 0 4 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm1, ymm0, ymm4 (cur == '\n')
+    modrr(1 4)
+    vex(2 8 RCX 1 1 0 1)
+    b(0xD8) # vpsubusb ymm2, ymm8, [rcx + 1] (0 iff next > ' ')
+    mem(2 RCX 1)
+    vex(2 2 9 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm2, ymm2, ymm9 (0xFF iff next > ' ')
+    modrr(2 9)
+    vex(2 1 2 1 1 0 1)
+    b(0xDB) # vpand ymm2, ymm1, ymm2
+    modrr(2 2)
+    vex(1 0 7 1 1 0 1)
+    b(0xDB) # vpand ymm1, ymm0, ymm7 (cur & 0xFE)
+    modrr(1 7)
+    vex(1 1 5 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm1, ymm1, ymm5 ('"' or '#')
+    modrr(1 5)
+    vex(2 2 1 1 1 0 1)
+    b(0xEB) # vpor ymm2, ymm2, ymm1
+    modrr(2 1)
+    vex(0 0 6 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm0, ymm0, ymm6 ('\'')
+    modrr(0 6)
+    vex(0 0 2 1 1 0 1)
+    b(0xEB) # vpor ymm0, ymm0, ymm2
+    modrr(0 2)
+    vex(0 0 0 2 1 0 1)
+    b(0x17) # vptest ymm0, ymm0
+    modrr(0 0)
+    let hit=jcc32(CC_NE)
+    lea(RCX RCX 32)
+    op_rr(0x39 true RDX RCX)
+    patch_branch(jcc32(CC_LE) plain_top)
+    let to_tail2=jmp32()
+
+    # AVX2 hit: stays in AVX2 across '#', simple 'x'/'\x', and simple "..." strings.
+    patch_here(hit)
+    vex(R11 0 0 1 1 0 1)
+    b(0xD7) # vpmovmskb r11d, ymm0
+    modrr(R11 0)
+    rex(false R11 0 R11 false)
+    b16(0xBC0F)
+    modrr(R11 R11) # bsf r11d, r11d
+    op_rr(0x01 true R11 RCX)
+    load_sized(R10 RCX 0 1 false)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x0A) # cmp r10d, '\n'
+    let not_nl=jcc32(CC_NE)
+    # Top-level '#' comments after '\n' do not start a declaration: skip them in AVX2!
+    b(0x80)
+    mem(7 RCX 1)
+    b(0x23) # cmpb [rcx + 1], '#'
+    let nl_is_hash=jcc32(CC_E)
+    b24(0x77F8C5) # vzeroupper
+    op_rr(0x29 true RAX RCX)
+    lea(RAX RCX 1)
+    let done_nl=jmp32()
+
+    patch_here(nl_is_hash)
+    lea(RCX RCX 1)
+    let nl_to_hash=jmp32()
+
+    patch_here(not_nl)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x23) # cmp r10d, '#'
+    let not_hash=jcc32(CC_NE)
+    patch_here(nl_to_hash)
+    let hash_entry=XWord(x_code[0].length)
+    lea(R9 R8 -32) # end - 32
+    op_rr(0x39 true R9 RCX)
+    let hash_to_tail=jcc32(CC_G)
+    let hash_avx=XWord(x_code[0].length)
+    vex(0 4 RCX 1 1 0 1)
+    b(0x74) # vpcmpeqb ymm0, ymm4, [rcx]
+    mem(0 RCX 0)
+    vex(0 0 0 2 1 0 1)
+    b(0x17) # vptest ymm0, ymm0
+    modrr(0 0)
+    let hash_hit=jcc32(CC_NE)
+    lea(RCX RCX 32)
+    op_rr(0x39 true R9 RCX)
+    patch_branch(jcc32(CC_LE) hash_avx)
+    patch_here(hash_to_tail)
+    let hash_tail=XWord(x_code[0].length)
+    op_rr(0x39 true R8 RCX)
+    let hash_eof=jcc32(CC_GE)
+    b(0x80)
+    mem(7 RCX 0)
+    b(0x0A) # cmpb [rcx], '\n'
+    let hash_at_nl=jcc32(CC_E)
+    lea(RCX RCX 1)
+    jmp_back(hash_tail)
+    patch_here(hash_hit)
+    vex(R11 0 0 1 1 0 1)
+    b(0xD7)
+    modrr(R11 0)
+    rex(false R11 0 R11 false)
+    b16(0xBC0F)
+    modrr(R11 R11)
+    op_rr(0x01 true R11 RCX)
+    patch_here(hash_at_nl)
+    lea(RCX RCX 1)
+    op_rr(0x39 true R8 RCX)
+    let hash_eof2=jcc32(CC_GE)
+    load_sized(R10 RCX 0 1 false)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x20) # cmp r10d, ' '
+    patch_branch(jcc32(CC_BE) plain_entry)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x23) # consecutive top-level '#' comment line: stay in AVX2!
+    patch_branch(jcc32(CC_E) hash_entry)
+    let hash_ret_cur=jmp32()
+
+    patch_here(not_hash)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x27) # cmp r10d, '\''
+    let is_dq=jcc32(CC_NE)
+    let q_exits:array<int64>=[]
+    lea(R9 RCX 2)
+    op_rr(0x39 true R8 R9)
+    q_exits.push(jcc32(CC_GE))
+    load_sized(R10 RCX 1 1 false)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x5C) # '\\'
+    let sq_esc=jcc32(CC_E)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x7B) # '{'
+    q_exits.push(jcc32(CC_E))
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x27) # '\''
+    q_exits.push(jcc32(CC_E))
+    b(0x80)
+    mem(7 RCX 2)
+    b(0x27) # cmpb [rcx + 2], '\''
+    q_exits.push(jcc32(CC_NE))
+    lea(RCX RCX 3)
+    jmp_back(plain_entry)
+    patch_here(sq_esc)
+    lea(R9 RCX 3)
+    op_rr(0x39 true R8 R9)
+    q_exits.push(jcc32(CC_GE))
+    b(0x80)
+    mem(7 RCX 3)
+    b(0x27) # cmpb [rcx + 3], '\''
+    q_exits.push(jcc32(CC_NE))
+    op_rr(0x39 true RAX RCX)
+    let sq_esc_ok=jcc32(CC_E)
+    b(0x80)
+    mem(7 RCX -1)
+    b(0x72) # cmpb [rcx - 1], 'r'
+    q_exits.push(jcc32(CC_E))
+    patch_here(sq_esc_ok)
+    lea(RCX RCX 4)
+    jmp_back(plain_entry)
+
+    patch_here(is_dq)
+    op_rr(0x39 true RAX RCX)
+    let dq_not_raw=jcc32(CC_E)
+    b(0x80)
+    mem(7 RCX -1)
+    b(0x72) # cmpb [rcx - 1], 'r'
+    q_exits.push(jcc32(CC_E))
+    patch_here(dq_not_raw)
+    lea(R9 RCX 1)
+    load_sized(R10 R9 0 1 false)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x22) # '"'
+    let dq_scan=jcc32(CC_NE)
+    lea(R11 RCX 2)
+    op_rr(0x39 true R8 R11)
+    let dq_empty_ok=jcc32(CC_GE)
+    b(0x80)
+    mem(7 RCX 2)
+    b(0x22) # '"""'
+    q_exits.push(jcc32(CC_E))
+    patch_here(dq_empty_ok)
+    lea(RCX RCX 2)
+    jmp_back(plain_entry)
+    patch_here(dq_scan)
+    let dq_loop=XWord(x_code[0].length)
+    op_rr(0x85 false R10 R10) # NUL
+    q_exits.push(jcc32(CC_E))
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x22) # '"'
+    let dq_done=jcc32(CC_E)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x5C) # '\\'
+    q_exits.push(jcc32(CC_E))
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x7B) # '{'
+    q_exits.push(jcc32(CC_E))
+    lea(R9 R9 1)
+    op_rr(0x39 true R8 R9)
+    q_exits.push(jcc32(CC_GE))
+    load_sized(R10 R9 0 1 false)
+    jmp_back(dq_loop)
+    patch_here(dq_done)
+    lea(RCX R9 1)
+    jmp_back(plain_entry)
+
+    # AVX2 exit paths
+    loop qe in q_exits {patch_here(qe)}
+    b24(0x77F8C5) # vzeroupper
+    let ret_quote_no_vzu=XWord(x_code[0].length)
+    op_rr(0x29 true RAX RCX)
+    rex(true 0 0 RCX false)
+    b(0xF7)
+    modrr(3 RCX) # neg rcx
+    lea(RAX RCX -2)
+    let done_q=jmp32()
+
+    patch_here(hash_ret_cur)
+    b24(0x77F8C5) # vzeroupper
+    let ret_cur_no_vzu=XWord(x_code[0].length)
+    op_rr(0x29 true RAX RCX)
+    mov_rr(RAX RCX)
+    let done_cur=jmp32()
+
+    patch_here(hash_eof)
+    patch_here(hash_eof2)
+    b24(0x77F8C5) # vzeroupper
+    let ret_eof_no_vzu=XWord(x_code[0].length)
+    mov_rr(RCX R8)
+    op_rr(0x29 true RAX RCX)
+    mov_rr(RAX RCX)
+    let done_eof=jmp32()
+
+    # Scalar tail (< 33 bytes left): vzeroupper once, then finish cleanly
+    patch_here(to_tail)
+    patch_here(to_tail2)
+    b24(0x77F8C5) # vzeroupper
+    let tail_loop=XWord(x_code[0].length)
+    op_rr(0x39 true R8 RCX)
+    patch_branch(jcc32(CC_GE) ret_eof_no_vzu)
+    load_sized(R10 RCX 0 1 false)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x0A) # '\n'
+    let t_not_nl=jcc32(CC_NE)
+    lea(RCX RCX 1)
+    op_rr(0x39 true R8 RCX)
+    patch_branch(jcc32(CC_GE) ret_eof_no_vzu)
+    b(0x80)
+    mem(7 RCX 0)
+    b(0x20)
+    patch_branch(jcc32(CC_A) ret_cur_no_vzu)
+    jmp_back(tail_loop)
+    patch_here(t_not_nl)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x23) # '#'
+    let t_not_hash=jcc32(CC_NE)
+    let t_hash_loop=XWord(x_code[0].length)
+    op_rr(0x39 true R8 RCX)
+    patch_branch(jcc32(CC_GE) ret_eof_no_vzu)
+    b(0x80)
+    mem(7 RCX 0)
+    b(0x0A)
+    let t_hash_nl=jcc32(CC_E)
+    lea(RCX RCX 1)
+    jmp_back(t_hash_loop)
+    patch_here(t_hash_nl)
+    lea(RCX RCX 1)
+    op_rr(0x39 true R8 RCX)
+    patch_branch(jcc32(CC_GE) ret_eof_no_vzu)
+    b(0x80)
+    mem(7 RCX 0)
+    b(0x20)
+    patch_branch(jcc32(CC_A) ret_cur_no_vzu)
+    jmp_back(tail_loop)
+    patch_here(t_not_hash)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x22) # '"'
+    patch_branch(jcc32(CC_E) ret_quote_no_vzu)
+    rex(false 0 0 R10 false)
+    b(0x83)
+    modrr(7 R10)
+    b(0x27) # '\''
+    patch_branch(jcc32(CC_E) ret_quote_no_vzu)
+    lea(RCX RCX 1)
+    jmp_back(tail_loop)
+
+    patch_here(done_nl)
+    patch_here(done_q)
+    patch_here(done_cur)
+    patch_here(done_eof)
+    st(d RAX)
+    x_mach_loop -= 1
+    x_pad_track=ra_on and xe_has_loop
+}
+
 emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let d=XWord(ins[0].dst)
     let p=XWord(ins[0].a)
@@ -3126,6 +3600,14 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let set0=XWord(ins[0].imm)
     if set0 =? -3 or set0 =? -4 {
         emit_line_scan_chunk(ins set0 =? -4)
+        return
+    }
+    if set0 =? -5 {
+        emit_dx_lazy_scan(ins)
+        return
+    }
+    if set0 =? -6 {
+        emit_sc_next_line0_fast(ins)
         return
     }
     if vloc[d] =? LOC_NONE {return}
@@ -3152,6 +3634,7 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     let margin:XWord=if wide {if lines {33 + w} else {32}} else {if lines {17 + w} else {16}}
     let found:XWord=0
     let tail:XWord=0
+    let tail2:XWord=-1
     if wide {
         if single {
             x_vex_bcast(4 (set & 255) mask)
@@ -3160,16 +3643,19 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
             loop k in [0..4) {x_vex_bcast(4 + k ((s4 >> (8 * k)) & 255) mask)}
         }
         if plain {
-            x_vex_bcast(8 0x20 mask)
+            x_vex_bcast(8 0x21 mask)
+            vex(9 9 9 1 1 0 1)
+            b(0xEF) # vpxor ymm9, ymm9, ymm9
+            modrr(9 9)
         } else if lines {
             x_vex_bcast(8 0x20 mask)
             if w =? 0 {x_vex_bcast(9 0x09 mask)}
         }
         lea(RDX RDX -margin)
-        nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
-        let top=XWord(x_code[0].length)
         op_rr(0x39 true RDX RCX) # cmp rcx, rdx (p+i > p+n - margin)
         tail=jcc32(CC_G)
+        nop_pad((16 - XWord(x_code[0].length) % 16) % 16)
+        let top=XWord(x_code[0].length)
         if single {
             vex(0 4 RCX 1 1 0 1)
             b(0x74) # vpcmpeqb ymm0, ymm4, [rcx]
@@ -3182,18 +3668,15 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
             b(0x74) # vpcmpeqb ymm1, ymm0, ymm4
             modrr(1 4)
             if plain {
-                vex(3 0 RCX 1 2 0 1)
-                b(0x6F) # vmovdqu ymm3, [rcx + 1]
-                mem(3 RCX 1)
-                vex(2 3 8 1 1 0 1)
-                b(0xDA) # vpminub ymm2, ymm3, ymm8
-                modrr(2 8)
-                vex(2 2 3 1 1 0 1)
-                b(0x74) # vpcmpeqb ymm2, ymm2, ymm3
-                modrr(2 3)
-                vex(2 2 1 1 1 0 1)
-                b(0xDF) # vpandn ymm2, ymm2, ymm1
-                modrr(2 1)
+                vex(2 8 RCX 1 1 0 1)
+                b(0xD8) # vpsubusb ymm2, ymm8, [rcx + 1]
+                mem(2 RCX 1)
+                vex(2 2 9 1 1 0 1)
+                b(0x74) # vpcmpeqb ymm2, ymm2, ymm9
+                modrr(2 9)
+                vex(2 1 2 1 1 0 1)
+                b(0xDB) # vpand ymm2, ymm1, ymm2
+                modrr(2 2)
                 vex(1 0 7 1 1 0 1)
                 b(0xDB) # vpand ymm1, ymm0, ymm7
                 modrr(1 7)
@@ -3266,13 +3749,14 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
                 modrr(0 1)
             }
         }
-        vex(mask 0 0 1 1 0 1)
-        b(0xD7) # vpmovmskb mask32, ymm0
-        modrr(mask 0)
-        op_rr(0x85 false mask mask)
+        vex(0 0 0 2 1 0 1)
+        b(0x17) # vptest ymm0, ymm0
+        modrr(0 0)
         found=jcc32(CC_NE)
         lea(RCX RCX 32)
-        jmp_back(top)
+        op_rr(0x39 true RDX RCX)
+        patch_branch(jcc32(CC_LE) top)
+        tail2=jmp32()
     } else {
         mov_imm(mask  if merged {0xFE27220A} else {set})
         sse_rr(0x66  0x6E  2  mask) # movd xmm2, mask
@@ -3369,7 +3853,12 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
         jmp_back(top)
     }
     patch_here(found)
-    if wide {b24(0x77F8C5)} # vzeroupper
+    if wide {
+        vex(mask 0 0 1 1 0 1)
+        b(0xD7) # vpmovmskb mask32, ymm0
+        modrr(mask 0)
+        b24(0x77F8C5) # vzeroupper
+    }
     rex(false  mask  0  mask  false)
     b16(0xBC0F)
     modrr(mask  mask) # bsf mask, mask
@@ -3378,6 +3867,7 @@ emit_findb=(ins:ptr<Ins>):>void=>$unsafe {
     mov_rr(RAX  RCX)
     let done=jmp32()
     patch_here(tail)
+    if tail2 >=? 0 {patch_here(tail2)}
     if wide {b24(0x77F8C5)} # vzeroupper
     lea(RDX  RDX  margin) # restore p + n
     let bytes_top=XWord(x_code[0].length)
@@ -7784,8 +8274,8 @@ x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWo
         }
         if sa_n not=? XWord(save_active.length) {__set_len(save_active sa_n)}
     }
-    let clob:XWord=if op =? 'memset' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
-    else if op =? 'memcpy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
+    let clob:XWord=if op =? 'memset' or op =? 'zero' {(XWord(1) << RAX) | (XWord(1) << RCX) | (XWord(1) << RDI)}
+    else if op =? 'memcpy' or op =? 'copy' {(XWord(1) << RCX) | (XWord(1) << RSI) | (XWord(1) << RDI)}
     else {-1}
     save_around_call(pos  ci  true  -1  clob)
     x_in_call_saves=true

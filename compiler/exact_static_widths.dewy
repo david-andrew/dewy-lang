@@ -9,6 +9,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_thin.dewy" import (readonly_global)
 from p"exact.jo" import (exact_type_values exact_type_widths exact_word_reads)
+from p"exact_cold_walk.dewy" import (exact_reset_gen)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_count_bounds.dewy" import (exact_count_bound)
@@ -49,20 +50,85 @@ exact_width_bits=(value0:WidthU64):>WidthWord=>{
     bits
 }
 
+let ew_gen:int64=0
+let ew_pages:array<array<int32>>=[]
+let ev_pages:array<array<uint64>>=[]
+
+ew_alloc_page=(pg:WidthWord):>void=>$unsafe {
+    if pg <? -999999 {ew_alloc_page(0); return}
+    if ew_gen not=? exact_reset_gen {
+        ew_pages=[]
+        ev_pages=[]
+        ew_gen=exact_reset_gen
+    }
+    if pg >=? ew_pages.length {ew_pages.resize(int64(pg + 1))}
+    if ew_pages.ptr[pg].length =? 0 {ew_pages[pg]=fill(int32(0) 1024)}
+}
+ev_alloc_page=(pg:WidthWord):>void=>$unsafe {
+    if pg <? -999999 {ev_alloc_page(0); return}
+    if ew_gen not=? exact_reset_gen {
+        ew_pages=[]
+        ev_pages=[]
+        ew_gen=exact_reset_gen
+    }
+    if pg >=? ev_pages.length {ev_pages.resize(int64(pg + 1))}
+    if ev_pages.ptr[pg].length =? 0 {ev_pages[pg]=fill(uint64(0) 1024)}
+}
+exact_tw_get=(n:WidthWord):>WidthWord=>$unsafe {
+    if ew_gen =? exact_reset_gen {
+        let pg=n >> 10
+        if pg <? ew_pages.length and ew_pages.ptr[pg].length not=? 0 {
+            let v=WidthWord(ew_pages.ptr[pg].ptr[n & 1023])
+            if v not=? 0 {return v}
+        }
+    }
+    if n <? exact_type_widths.length {return WidthWord(exact_type_widths.ptr[n])}
+    0
+}
+exact_tw_set=(n:WidthWord v:WidthWord):>void=>$unsafe {
+    let pg=n >> 10
+    if ew_gen not=? exact_reset_gen or pg >=? ew_pages.length or ew_pages.ptr[pg].length =? 0 {
+        ew_alloc_page(pg)
+    }
+    ew_pages.ptr[pg].ptr[n & 1023]=int32<overflow='wrap'>(v)
+}
+exact_tw_clear=(n:WidthWord):>void=>$unsafe {
+    if ew_gen =? exact_reset_gen {
+        let pg=n >> 10
+        if pg <? ew_pages.length and ew_pages.ptr[pg].length not=? 0 {ew_pages.ptr[pg].ptr[n & 1023]=int32(0)}
+    }
+    if n <? exact_type_widths.length {exact_type_widths.ptr[n]=0}
+}
+exact_tv_get=(n:WidthWord):>uint64=>$unsafe {
+    if ew_gen =? exact_reset_gen {
+        let pg=n >> 10
+        if pg <? ev_pages.length and ev_pages.ptr[pg].length not=? 0 {return ev_pages.ptr[pg].ptr[n & 1023]}
+    }
+    if n <? exact_type_values.length {return exact_type_values.ptr[n]}
+    uint64(0)
+}
+exact_tv_set=(n:WidthWord v:uint64):>void=>$unsafe {
+    let pg=n >> 10
+    if ew_gen not=? exact_reset_gen or pg >=? ev_pages.length or ev_pages.ptr[pg].length =? 0 {
+        ev_alloc_page(pg)
+    }
+    ev_pages.ptr[pg].ptr[n & 1023]=v
+}
+
 exact_constant_width=(n:WidthWord magnitude:WidthU64 negative0:bool):>int64=>$unsafe {
     let negative=negative0 and magnitude not=? 0
     let value=magnitude - WidthU64(int64(negative))
     let width=exact_width_bits(value) * 2 + WidthWord(int64(not negative))
-    exact_type_values[n]=uint64(magnitude)
-    exact_type_widths[n]=int64(-width)
+    exact_tv_set(n uint64(magnitude))
+    exact_tw_set(n -width)
     width
 }
 
 # Both child widths have already been demanded. Constant folding therefore
 # does O(1) work at this node; no recursive evaluator or fact state is needed.
 exact_fold_binary=(n:WidthWord ai:WidthWord bi:WidthWord):>int64=>$unsafe {
-    let x=WidthU64(exact_type_values[WidthWord(nodes.ptr[n].a)])
-    let y=WidthU64(exact_type_values[WidthWord(nodes.ptr[n].b)])
+    let x=WidthU64(exact_tv_get(WidthWord(nodes.ptr[n].a)))
+    let y=WidthU64(exact_tv_get(WidthWord(nodes.ptr[n].b)))
     let an=ai & 1 =? 0
     let bn=bi & 1 =? 0
     let op=exact_width_op(n)
@@ -166,11 +232,11 @@ exact_storage_width=(t:WidthWord):>WidthWord=>$unsafe {
     (WidthWord(types.ptr[t].bits) + unsigned) * 2 + unsigned
 }
 
-exact_cached_index=(n:WidthWord):>WidthWord=>$unsafe {WidthWord(exact_type_widths[n])}
+exact_cached_index=(n:WidthWord):>WidthWord=>$unsafe {exact_tw_get(n)}
 
 exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
-    if n <? exact_type_widths.length and exact_type_widths.ptr[n] not=? 0 {
-        let cached:WidthWord=WidthWord(exact_type_widths.ptr[n])
+    let cached=exact_tw_get(n)
+    if cached not=? 0 {
         if cached <? -1 {return -cached}
         return if constant_only {WidthWord(-1)} else {cached}
     }
@@ -178,12 +244,6 @@ exact_type_width=(n:WidthWord constant_only:bool=false):>int64=>$unsafe {
 }
 exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
     if n <? -999999 {return exact_type_width_slow(0 false)}
-    if n >=? exact_type_widths.length {
-        let need=max(max(n + 1 nodes.length) + 2048 exact_type_widths.length * 2)
-        exact_type_widths.resize(int64(need))
-        if cap(exact_type_values) <? need {exact_type_values.reserve(int64(need))}
-        __set_len(exact_type_values int64(need))
-    }
     let k=nodes.ptr[n].kind
     if k =? 'int_lit' {
         let value=nodes.ptr[n].ival
@@ -194,12 +254,12 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
             let high=if value <? 0 {-(WidthWord(value) + 1)} else {WidthWord(value)}
             result=exact_width_bits(WidthU64(high)) * 2 + WidthWord(int64(value >=? 0))
         }
-        exact_type_values[n]=uint64(magnitude)
-        exact_type_widths[n]=int64(-result)
+        exact_tv_set(n uint64(magnitude))
+        exact_tw_set(n -result)
         return result
     }
     # A constant binding may refer back to a node already being queried.
-    exact_type_widths[n]=-1
+    exact_tw_set(n -1)
     let t=exact_representation(ntype(n))
     let result:WidthWord=-1
     if k =? 'ident' {
@@ -220,13 +280,13 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
             if index <? -1 and exact_constant_fits(width t) {
                 # A stored global is zero until its initializer runs. Its
                 # width includes zero, but it is not a singleton constant.
-                exact_type_widths[n]=if global {int64(width)} else {int64(index)}
-                if not global {exact_type_values[n]=exact_type_values[initial]}
+                exact_tw_set(n if global {width} else {index})
+                if not global {exact_tv_set(n exact_tv_get(initial))}
                 return width
             }
         }
         if not constant_only and is_int(t) and t not=? T_MATH_INT {result=exact_storage_width(t)}
-        exact_type_widths[n]=int64(result)
+        exact_tw_set(n result)
         return result
     }
     if k =? 'conv' and is_int(t) and int_policy(t) =? 0 and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {
@@ -234,8 +294,8 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
         let width=exact_type_width(a constant_only)
         let index=exact_cached_index(a)
         if width >? 0 and exact_constant_fits(width t) {
-            exact_type_widths[n]=int64(index)
-            if index <? -1 {exact_type_values[n]=exact_type_values[a]}
+            exact_tw_set(n index)
+            if index <? -1 {exact_tv_set(n exact_tv_get(a))}
             return width
         }
     }
@@ -257,7 +317,7 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
             let a=WidthWord(nodes.ptr[n].a)
             exact_type_width(a constant_only);
             let index=exact_cached_index(a)
-            if index <? -1 {return exact_constant_width(n WidthU64(exact_type_values[a]) index & 1 not=? 0)}
+            if index <? -1 {return exact_constant_width(n WidthU64(exact_tv_get(a)) index & 1 not=? 0)}
         }
     }
     # Initializers can belong to an owner not prepared yet. Only an actual
@@ -277,7 +337,7 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
         let a0=WidthWord(nodes.ptr[n].a)
         let a=WidthWord(exact_type_width(a0))
         let index=exact_cached_index(a0)
-        if index <? -1 and exact_width_op(n) =? 'minus' {return exact_constant_width(n WidthU64(exact_type_values[a0]) index & 1 not=? 0)}
+        if index <? -1 and exact_width_op(n) =? 'minus' {return exact_constant_width(n WidthU64(exact_tv_get(a0)) index & 1 not=? 0)}
         if a >? 0 {result=((a >> 1) + 1) * 2}
     } else if k =? 'binary' {
         let a0=WidthWord(nodes.ptr[n].a)
@@ -344,7 +404,7 @@ exact_type_width_slow=(n:WidthWord constant_only:bool):>int64=>$unsafe {
         let [mid_lo mid_hi]=exact_midpoint(n)
         if mid_lo not=? 0 {result=128}
     }
-    exact_type_widths[n]=int64(result)
+    exact_tw_set(n result)
     result
 }
 

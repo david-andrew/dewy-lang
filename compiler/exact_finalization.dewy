@@ -5,6 +5,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"exact.jo" import (exact_measure_on exact_nodes exact_owners exact_ranges exact_shifts exact_stores exact_widths)
+from p"exact_cold_walk.dewy" import (exact_reset_gen)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"exact_fact_transfer.dewy" import (exact_fact_store)
@@ -24,8 +25,27 @@ from p"util.jo" import (err_notes)
 from p"node_store.dewy" import (node_op)
 
 FinalWidth:type=int64<overflow='wrap'>
+let ef_gen:int64=0
+let ef_pages:array<array<int32>>=[]
+ef_alloc_page=(pg:FinalWidth):>void=>$unsafe {
+    if pg <? -999999 {ef_alloc_page(0); return}
+    if ef_gen not=? exact_reset_gen {
+        ef_pages=[]
+        ef_gen=exact_reset_gen
+    }
+    if pg >=? ef_pages.length {ef_pages.resize(int64(pg + 1))}
+    if ef_pages.ptr[pg].length =? 0 {ef_pages[pg]=fill(int32(0) 1024)}
+}
 exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
-    if n <? exact_widths.length and exact_widths.ptr[n] >? 0 {return exact_widths.ptr[n]}
+    if exact_widths.length >? 0 {
+        if n <? exact_widths.length and exact_widths.ptr[n] >? 0 {return exact_widths.ptr[n]}
+    } else if ef_gen =? exact_reset_gen {
+        let pg=n >> 10
+        if pg <? ef_pages.length and ef_pages.ptr[pg].length not=? 0 {
+            let c=FinalWidth(ef_pages.ptr[pg].ptr[n & 1023])
+            if c >? 0 {return c}
+        }
+    }
     let t=exact_representation(ntype(n))
     let width:FinalWidth=if is_int(t) {FinalWidth(types.ptr[t].bits) + FinalWidth(int64(not types.ptr[t].sign))} else {1}
     if nodes.ptr[n].kind =? 'int_lit' and has_flag(n NF_U64) and nodes.ptr[n].ival <? 0 {width=65}
@@ -102,12 +122,18 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
             if cb_bits <? width {width=cb_bits}
         }
     }
-    if n >=? FinalWidth(exact_widths.length) {
-        let n1:FinalWidth=n + 1
-        let nl:FinalWidth=FinalWidth(nodes.length)
-        exact_widths.resize((if n1 >? nl {n1} else {nl}) + 2048)
+    if exact_widths.length >? 0 {
+        if n >=? FinalWidth(exact_widths.length) {
+            let n1:FinalWidth=n + 1
+            let nl:FinalWidth=FinalWidth(nodes.length)
+            exact_widths.resize((if n1 >? nl {n1} else {nl}) + 2048)
+        }
+        exact_widths[n]=width
+    } else {
+        let pg=n >> 10
+        if ef_gen not=? exact_reset_gen or pg >=? ef_pages.length or ef_pages.ptr[pg].length =? 0 {ef_alloc_page(pg)}
+        ef_pages.ptr[pg].ptr[n & 1023]=int32<overflow='wrap'>(width)
     }
-    exact_widths[n]=width
     width
 }
 exact_finish=():>void=>$unsafe {

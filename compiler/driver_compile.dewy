@@ -3,7 +3,7 @@ from p"lower.jo" import HK
 from p"dwarf_format.dewy" import (dw_data_addr)
 from p"macho_format.dewy" import (MACHO_BASE MACHO_WATCH_CODE macho_dwarf macho_layout)
 from p"elf_format.dewy" import (ELF_BASE elf_extra elf_layout elf_machine elf_page elf_syms)
-from p"driver_pipeline.dewy" import (emit_function emit_queued prune_emit_queue queue_emit release_pipeline)
+from p"driver_pipeline.dewy" import (emit_function emit_queue emit_queued order_emit_queue prune_emit_queue queue_emit release_pipeline)
 from p"x64_allocate.dewy" import (ra_dump ra_only ra_prio)
 from p"x64_emit.dewy" import (ra_save_cost ra_save_x ra_stat rsp_rows)
 from p"@lib/core/rt.jo" import (__str_slice)
@@ -39,7 +39,7 @@ from p"icount_ops.dewy" import (ic_lf ic_lines_report ic_report ic_restore ic_st
 from p"ide.jo" import (ide_skip)
 from p"inline.jo" import (rel_by_index rel_fns)
 from p"inline_ops.dewy" import (rel_collect)
-from p"opt_returns.dewy" import (opt_const_globals)
+from p"opt_returns.dewy" import (opt_const_globals opt_elide_bss_zero_inits)
 from p"ir.jo" import (checked_flags dbg_on ir_pos main_code main_exit_lf mulh_ok rotate32_ok)
 from p"ir_operands.dewy" import (ba_fuse_enabled)
 from p"isolation_ops.dewy" import (isolation_reset)
@@ -343,11 +343,14 @@ compile=(path:string out0:string):>string=>$unsafe {
         watch_lower_migrate()
     }
     ic_switch(IC_EMIT IC_SHARED);
+    let bss_elide_ok=false
+    let bss_g_starts:array<int32>=[]
+    let bss_g_ends:array<int32>=[]
     if opt_release_slot {
         if not watch_build and not repl_image and not host_ir and not lower_only and not fz_ready and data_size >? 8 {
             let nwords=(DriverWord(data_size) + 7) >> 3
-            let g_starts:array<int32>=fill(int32(-1) nwords)
-            let g_ends:array<int32>=fill(int32(-1) nwords)
+            bss_g_starts=fill(int32(-1) nwords)
+            bss_g_ends=fill(int32(-1) nwords)
             loop g in global_ids {
                 let mo=global_off.get(g)
                 if mo =? none {continue}
@@ -357,18 +360,28 @@ compile=(path:string out0:string):>string=>$unsafe {
                 let w1=min(nwords (o + sz + 7) >> 3)
                 if w0 >=? 1 and w1 >? w0 {
                     loop w in [w0..w1) {
-                        g_starts.ptr[w]=int32<overflow='wrap'>(w0)
-                        g_ends.ptr[w]=int32<overflow='wrap'>(w1)
+                        bss_g_starts.ptr[w]=int32<overflow='wrap'>(w0)
+                        bss_g_ends.ptr[w]=int32<overflow='wrap'>(w1)
                     }
                 }
             }
-            opt_const_globals(@rel_fns @rel_by_index @roots data_size @g_starts @g_ends)
+            opt_const_globals(@rel_fns @rel_by_index @roots data_size @bss_g_starts @bss_g_ends)
+            bss_elide_ok=true
         }
         release_pipeline()
     }
     if queue_emit_slot {
         if opt_release_slot and not watch_build and not repl_image {
             prune_emit_queue([roots... main_lf main_exit_lf_slot entry_end_lf_slot] lfuncs.length)
+            if bss_elide_ok and emit_queue.length >? 0 {
+                let eq_by:array<int64>=fill(int64(-1) lfuncs.length)
+                loop ek in [0..emit_queue.length) {
+                    let fi=DriverWord(emit_queue.ptr[ek].fn_index)
+                    if fi >=? 0 and fi <? eq_by.length {eq_by.ptr[fi]=ek}
+                }
+                opt_elide_bss_zero_inits(@emit_queue @eq_by @roots data_size @bss_g_starts @bss_g_ends)
+            }
+            order_emit_queue(roots main_lf lfuncs.length)
         }
         emit_queued()
     }

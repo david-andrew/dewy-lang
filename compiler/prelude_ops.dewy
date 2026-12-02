@@ -18,7 +18,7 @@ from p"directives.jo" import (dir_runtime_caps dir_runtime_settings)
 from p"icount.jo" import (IC_LIB IC_LOAD)
 from p"icount_ops.dewy" import (ic_restore ic_switch)
 from p"ide.jo" import (ide_on)
-from p"ide_decls.dewy" import (read_source)
+from p"ide_decls.dewy" import (read_source read_source_clear_hint read_source_hint)
 from p"intern.dewy" import (hash_bytes)
 from p"main.jo" import (repl_image)
 from p"module_paths.dewy" import (module_key path_dir path_stem)
@@ -136,11 +136,15 @@ dp_file_route=(nm:string):>PreludeWord=>$unsafe {
     }
     -1
 }
+let dp_srcs:array<string>=[]
+let dp_src_paths:array<string>=[]
 dp_init=():>void=>{
     dp_scanned=true
     let n=dp_file_count()
     dp_paths=fill("" int64(n))
     dp_mods=fill(-1 int64(n))
+    dp_srcs=[]
+    dp_src_paths=[]
 }
 dewy_prelude_module=(name:int64):>int64=>$unsafe {
     if not dp_scanned {dp_init()}
@@ -657,6 +661,8 @@ dp_scan=():>void=>{
     }
     dp_paths=[]
     dp_mods=[]
+    dp_srcs=[]
+    dp_src_paths=[]
     dp_names=dict<string int64>()
     let dir="{lib_dir}/prelude"
     let names_=list_dir(dir)
@@ -670,6 +676,8 @@ dp_scan=():>void=>{
         let f=dp_paths.length
         dp_paths.push(path)
         dp_mods.push(prev_mods.get(path) ?? -1)
+        dp_srcs.push(src)
+        dp_src_paths.push(path)
         let [r0 r1]=scan_source(src)
         loop x in [PreludeWord(su_name0[r0])..PreludeWord(su_name0[r1])) {
             let at=PreludeWord(su_name_at[x])
@@ -690,7 +698,8 @@ dp_load=(f:PreludeWord):>int64=>{
             if (fnm as array<uint8>).length =? 0 {return -1}
             dp_paths[f]="{lib_dir}/prelude/{fnm}"
         }
-        if not file_exists(dp_paths[f]) {return -1}
+        let has_src=f <? dp_srcs.length and dp_src_paths[f] =? dp_paths[f] and (dp_srcs[f] as array<uint8>).length >? 0
+        if not has_src and not file_exists(dp_paths[f]) {return -1}
         # (`Reserved<T>`, a queue's permit, holds each kind's handle: the queue runtimes first,
         # when a program first reaches it)
         if ends_with(dp_paths[f] "/prelude/reserved.dewy") {
@@ -700,7 +709,13 @@ dp_load=(f:PreludeWord):>int64=>{
         let first_module=PreludeWord(modules.length)
         let first_import=PreludeWord(from_imports.length)
         let active=refine_active
+        if has_src {
+            read_source_hint(dp_paths[f] dp_srcs[f])
+            dp_srcs[f]=""
+            dp_src_paths[f]=""
+        }
         m=load_module(dp_paths[f] false 0)
+        if has_src {read_source_clear_hint()}
         # load_module classifies Jo entries before registration, including explicit imports.
         dp_mods[f]=m
         dp_loaded.push(m)

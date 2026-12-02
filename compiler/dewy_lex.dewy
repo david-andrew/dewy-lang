@@ -280,6 +280,10 @@ dx_lazy_long_num=(p:ptr<uint8> start0:DxScanWord i:DxScanWord st:DxScanWord):>bo
     j - b >? 18
 }
 
+# Private bounded AVX2 scanner for dx_lazy_end; lowered on x86-64 AVX2 to findb(-5).
+# Scalar fallback returns -1 so dx_lazy_end uses the 8-byte scalar loop below.
+__dx_lazy_scan=(_p:ptr<uint8> _i:int64 _stop:int64):>int64=>-1
+
 # Past the `}` closing the body whose `{` is at i0; -1: lex it (it does not close, or it holds
 # a metatag, a function, an import, `??`, a based or long literal, or a string with a brace)
 dx_lazy_end=(p:ptr<uint8> i0:int64 stop:int64):>int64=>$unsafe {
@@ -289,22 +293,42 @@ dx_lazy_end=(p:ptr<uint8> i0:int64 stop:int64):>int64=>$unsafe {
     let depth:DxScanWord=1
     let ltab=dx_lazy_p
     let cls=dx_cls_p
+    let use_simd:bool=true
     loop true {
         let c:uint8=0
         let k:uint8=0
-        loop i + 8 <=? st {
-            if (ltab[p[i]] | ltab[p[i + 1]] | ltab[p[i + 2]] | ltab[p[i + 3]]) not=? 0 {break}
-            if (ltab[p[i + 4]] | ltab[p[i + 5]] | ltab[p[i + 6]] | ltab[p[i + 7]]) not=? 0 {i+=4; break}
-            if (cls[p[i]] & 4) not=? 0 and (cls[p[i + 7]] & 4) not=? 0 and dx_lazy_long_num(p start0 i st) {return -1}
-            i+=8
+        let lim:DxScanWord=st
+        if use_simd and i + 32 <=? st {
+            let j:DxScanWord=DxScanWord(__dx_lazy_scan(p int64(i) int64(st)))
+            if j <? 0 {
+                use_simd=false
+            } else {
+                i=j
+                if i <? st {
+                    c=p[i]
+                    k=ltab[c]
+                }
+                if k =? 0 and i + 32 <? st {lim=i + 32}
+            }
         }
-        loop i <? st {
-            c=p[i]
-            k=ltab[c]
-            if k not=? 0 {break}
-            i+=1
+        if k =? 0 {
+            loop i + 8 <=? lim {
+                if (ltab[p[i]] | ltab[p[i + 1]] | ltab[p[i + 2]] | ltab[p[i + 3]]) not=? 0 {break}
+                if (ltab[p[i + 4]] | ltab[p[i + 5]] | ltab[p[i + 6]] | ltab[p[i + 7]]) not=? 0 {i+=4; break}
+                if (cls[p[i]] & 4) not=? 0 and (cls[p[i + 7]] & 4) not=? 0 and dx_lazy_long_num(p start0 i st) {return -1}
+                i+=8
+            }
+            loop i <? lim {
+                c=p[i]
+                k=ltab[c]
+                if k not=? 0 {break}
+                i+=1
+            }
+            if k =? 0 {
+                if i >=? st {return -1}
+                continue
+            }
         }
-        if i >=? st {return -1}
         if k =? 1 {
             if i >? start0 {
                 let prev=p[i - 1]

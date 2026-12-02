@@ -17,14 +17,20 @@ from p"lower_analysis.dewy" import (raw_view)
 from p"lower_helpers.dewy" import (value_helper_calls)
 # Demanded ambient-isolation proofs; shared state has one owner in isolation.jo.
 IsolationWord:type=int64<overflow='wrap'>
-let iso_seen:array<int32>=[]
+let iso_pages:array<array<int32>>=[]
+iso_page_grow=(pg:IsolationWord):>ptr<int32>=>$unsafe {
+    if pg <? -999999 {return iso_page_grow(0)}
+    if pg >=? iso_pages.length {iso_pages.resize(int64(pg + 1))}
+    if iso_pages.ptr[pg].length =? 0 {iso_pages[pg]=fill(int32(0) 1024)}
+    iso_pages.ptr[pg].ptr
+}
 # Run after check_program's checking/helper fixed point, once per compilation,
 # including watch/repl. Do not publish init bodies, which lowering still edits,
 # or any instances discovered after this boundary. No incremental invalidation.
 isolation_reset=():>void=>$unsafe {
     isolation_rows=[]
     if isolation_replayed.length >? 0 {isolation_replayed.clear()}
-    iso_seen=[]
+    iso_pages=[]
     if isolation_stack.length >? 0 {isolation_stack.clear()}
     isolation_serial=0
     isolation_limit=fns.length
@@ -233,8 +239,8 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
     let scap:IsolationWord=todo.length
     let sp:IsolationWord=0
     let limit:IsolationWord=isolation_node_limit
-    if iso_seen.length <? limit {iso_seen.resize(limit)}
-    let seen_p=iso_seen.ptr
+    let cur_pg:IsolationWord=-1
+    let cur_p:ptr<int32>=uint64(0) as ptr<int32>
     let f32=int32<overflow='wrap'>(f)
     let nodes_p=nodes.ptr
     let lists_p=lists.ptr
@@ -250,8 +256,14 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                 isolation_block(f IsolationReason.node n);
                 break
             }
-            if seen_p[n] not=? f32 {
-                seen_p[n] = f32;
+            let pg=n >> 10
+            if pg not=? cur_pg {
+                cur_p=if pg <? iso_pages.length and iso_pages.ptr[pg].length not=? 0 {iso_pages.ptr[pg].ptr} else {iso_page_grow(pg)}
+                cur_pg=pg
+            }
+            let slot=n & 1023
+            if cur_p[slot] not=? f32 {
+                cur_p[slot] = f32;
                 let nd=nodes_p + n
                 let ktag=int64((nd as ptr<uint32>)[0])
                 if ktag <? 0 or ktag >=? 128 {
@@ -330,7 +342,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                                 if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {continue}
                                             }
                                         }
-                                        if seen_p[x] =? f32 {continue}
+                                        if (x >> 10) =? cur_pg and cur_p[x & 1023] =? f32 {continue}
                                     }
                                     st[sp]=int64(x); sp += 1
                                 }
@@ -354,7 +366,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                             if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {skip_b=true}
                                         }
                                     }
-                                    if not skip_b and seen_p[cb] =? f32 {skip_b=true}
+                                    if not skip_b and (cb >> 10) =? cur_pg and cur_p[cb & 1023] =? f32 {skip_b=true}
                                 }
                                 if not skip_b {st[sp]=int64(cb); sp += 1}
                             }

@@ -2051,6 +2051,20 @@ layout_frame=():>void=>$unsafe {
     let nc_lay:XWord=XWord(xr_ir[0].code.length)
     let vl_lay=v_live
     let code_lay=xr_code
+    let all_clob:XWord=-1
+    let ncp_lay=XWord(call_pos.length)
+    if ncp_lay >? 0 {
+        let cpos_p=call_pos.ptr
+        let cm:XWord=0
+        let all_str=true
+        loop k in [0..ncp_lay) {
+            let cop=code_lay[XWord(cpos_p[k])].op
+            if cop =? 'memset' or cop =? 'zero' {cm |= (XWord(1) << RDI)}
+            else if cop =? 'memcpy' or cop =? 'copy' {cm |= (XWord(1) << RSI) | (XWord(1) << RDI)}
+            else {all_str=false; break}
+        }
+        if all_str {all_clob=cm}
+    }
     if save_list.length >? 0 {save_list.clear()}
     if ra_use_spills {
         let sp_n=ra_spills_n
@@ -2067,7 +2081,7 @@ layout_frame=():>void=>$unsafe {
                         continue
                     }
                 }
-                if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v]) {
+                if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v] and (all_clob =? -1 or (lv <? XMM and (all_clob & (XWord(1) << lv)) not=? 0))) {
                     ra_has_spill=true
                     off += 8
                     let vt=XWord(types[v])
@@ -2116,7 +2130,7 @@ layout_frame=():>void=>$unsafe {
                     continue
                 }
             }
-            if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v]) {
+            if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v] and (all_clob =? -1 or (lv <? XMM and (all_clob & (XWord(1) << lv)) not=? 0))) {
                 ra_has_spill=true
                 off += 8
                 let vt=XWord(types[v])

@@ -1,8 +1,8 @@
 $runtime_checks
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 
-from p"@lib/core/os.jo" import (read_file)
-from p"@lib/core/rt.jo" import (__str_slice)
+from p"@lib/core/os.jo" import (__ferr_none read_file)
+from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (ends_with is_digit replace starts_with trim)
 from p"ast.jo" import (NF_MUT has_flag kid nkids nodes)
 from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos fns globals locals modules syms values_hint_label values_hint_pos)
@@ -22,11 +22,79 @@ from p"types.jo" import (has_var prune tkind)
 from p"util.jo" import (err_trail_fns err_trail_names files intern mkpos name_of pos_file pos_off)
 
 IdeDeclWord:type=int64<overflow='wrap'>
+let rs_hint_path:string=""
+let rs_hint_text:string=""
+let rs_hint_has:bool=false
+let rs_cpath:array<uint8>=[]
+let rs_stat:array<uint64>=[]
+read_source_hint=(path:string text:string):>void=>{
+    rs_hint_path=path
+    rs_hint_text=text
+    rs_hint_has=true
+}
+read_source_clear_hint=():>void=>{
+    rs_hint_has=false
+    rs_hint_path=""
+    rs_hint_text=""
+}
 # a source file: as the editor has it, else from disk
-read_source=(path:string):>string | none=>{
+read_source=(path:string):>string | none=>$unsafe {
     if ide_texts.length >? 0 {
         let t=ide_texts.get(path_norm(path))
         if t not=? none {return t}
+    }
+    if rs_hint_has and path =? rs_hint_path {
+        let out=rs_hint_text
+        rs_hint_has=false
+        rs_hint_path=""
+        rs_hint_text=""
+        return out
+    }
+    if $target.os =? 'linux' and $target.arch =? 'x86_64' {
+        let bytes=path as array<uint8>
+        let n=IdeDeclWord(bytes.length)
+        if n >? 0 and n <? 512 {
+            if rs_cpath.length <? 512 {rs_cpath=fill(uint8(0) 512)}
+            let cp=rs_cpath.ptr
+            mem_copy(cp bytes.ptr n)
+            cp[n]=uint8(0)
+            let fd=syscall(2 cp 0 0)
+            if fd <? 0 {return __ferr_none(fd)}
+            if rs_stat.length <? 18 {rs_stat=fill(uint64(0) 18)}
+            let sp=rs_stat.ptr
+            let sr=syscall(5 fd sp)
+            if sr =? 0 {
+                let ftype=uint32<overflow='wrap'>(sp[3]) & uint32(0xF000)
+                if ftype =? uint32(0x4000) {
+                    syscall(3 fd);
+                    return __ferr_none(-21)
+                }
+                if ftype =? uint32(0x8000) {
+                    let size=IdeDeclWord(sp[6])
+                    if size =? 0 {
+                        syscall(3 fd);
+                        return ""
+                    }
+                    if size >? 0 {
+                        let buf:array<uint8>=[]
+                        buf.reserve(int64(size + 8))
+                        let bp=buf.ptr
+                        let got:IdeDeclWord=0
+                        loop got <? size {
+                            let r=syscall(0 fd bp + got size - got)
+                            if r =? -4 {continue}
+                            if r <=? 0 {break}
+                            got += r
+                        }
+                        syscall(3 fd);
+                        __set_len(buf int64(got))
+                        mem_set(bp + got uint8(0) 8)
+                        return __str_from_bytes(buf)
+                    }
+                }
+            }
+            syscall(3 fd);
+        }
     }
     read_file(path)
 }

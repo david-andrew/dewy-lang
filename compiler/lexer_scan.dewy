@@ -706,7 +706,7 @@ lx_intern_finish=(p:ptr<uint8> lim:LexScanWord sl:ptr<uint64>):>void=>$unsafe {
             lx_id1_sample_id=id
             lx_id1_sample_ptr=lx_ntp[id]
         }
-    } else if ln >=? 2 and ln <=? 8 and s + 8 <=? lim {
+    } else if ln >=? 2 and ln <=? 8 {
         let icp=lx_ic_p
         let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & icp[ln - 16]
         let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
@@ -803,7 +803,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 let sl32=sl as ptr<int32>
                 sl32[4]=int32<overflow='wrap'>(s)
                 sl32[5]=int32<overflow='wrap'>(ln)
-                if ln <=? 8 and s + 8 <=? chunk {
+                if ln <=? 8 {
                     let icp=lx_ic_p
                     let key:LexScanUWord=((p + s) as ptr<uint64>)[0] & icp[ln - 16]
                     let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
@@ -1098,6 +1098,8 @@ lx_init_caches_slow=():>void=>$unsafe {
     }
 }
 
+let lx_pad_buf:array<uint8>=[]
+
 # A requested byte span retains its original source positions (lazy bodies).
 lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array<Token>=>$unsafe {
     lx_file=file
@@ -1107,6 +1109,15 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     if lx_p =? (uint64(0) as ptr<uint8>) {lx_p=("" as array<uint8>).ptr}
     lx_n=(src as array<uint8>).length
     if stop >=? 0 {lx_n=stop}
+    if lx_n >? 0 and cap(src as array<uint8>) <? lx_n + 8 {
+        let need:LexScanWord=LexScanWord(lx_n) + 8
+        if cap(lx_pad_buf) <? need {lx_pad_buf.reserve(need)}
+        __set_len(lx_pad_buf need)
+        let pp=lx_pad_buf.ptr
+        mem_copy(pp lx_p lx_n)
+        mem_set(pp + lx_n uint8(0) 8)
+        lx_p=pp
+    }
     lx_i=begin
     # (about a token per five bytes of source; in a library file the bodies are mostly skipped)
     let ncap:LexScanWord=(LexScanWord(lx_n) - LexScanWord(lx_i)) // 5 + 16

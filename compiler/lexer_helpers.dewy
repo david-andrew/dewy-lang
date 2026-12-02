@@ -231,6 +231,9 @@ const LX_STR_SPEC:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
 
+# Private bounded AVX2 scanner for top-level lazy bodies; lowered on x86-64 AVX2 to findb(-6).
+__lx_next_line0_fast=(_p:ptr<uint8> _i:int64 _n:int64):>int64=>-1
+
 # The lazy body extends through deeper lines and quoted text.
 lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
     let p=lx_p
@@ -259,6 +262,19 @@ lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
             return i
         }
         first=false
+        if header_indent =? 0 {
+            let done_fast=false
+            loop true {
+                let r:LexHelpWord=LexHelpWord(__lx_next_line0_fast(p int64(j) int64(n)))
+                if r >=? 0 {i=r; done_fast=true; break}
+                if r =? -1 {break}
+                j=-r - 2
+                let raw=j >? 0 and p[j - 1] =? 114 and (j <? 2 or not is_ident_char(p[j - 2]))
+                j=lx_skip_str(j raw)
+                if j <? 0 {return -1}
+            }
+            if done_fast {continue}
+        }
         loop true {
             if header_indent =? 0 {j=__find_line_delim(p j n)}
             else if header_indent =? 4 {j=__find_line_delim4(p j n)}

@@ -89,6 +89,9 @@ begin_fn=(name:string idx:LFnWord):>void=>$unsafe {
     gen_reset_lower()
 }
 let line_scan_id:LFnWord=-1
+let dx_lazy_scan_id:LFnWord=-1
+let sc_nl0_fast_id:LFnWord=-1
+let lx_nl0_fast_id:LFnWord=-1
 find_bytes_set=(name:LFnWord):>int64=>$unsafe {
     if find_ids.length =? 0 {
         loop nm in ["__find_delim" "__find_newline" "__find_line_delim" "__find_line_delim4" "__find_line_delim8" "__memchr"] {find_ids.push(intern(nm));}
@@ -212,6 +215,44 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
                     emit('findb' VI result 0 0 0 -3);
                     e_ret(result);
                 }
+                return
+            }
+        }
+    }
+    if fns.ptr[f].decl not=? 0 and not target_arm64 and not target_wasm and not dbg_on and ir.nparams =? 3 and ir.ret =? VI and want_cpu_flag {
+        if dx_lazy_scan_id <? 0 {
+            dx_lazy_scan_id=intern("__dx_lazy_scan")
+            sc_nl0_fast_id=intern("__sc_next_line0_fast")
+            lx_nl0_fast_id=intern("__lx_next_line0_fast")
+        }
+        let decl=LFnWord(fns.ptr[f].decl)
+        let dname=LFnWord(nodes.ptr[decl].name)
+        if dname =? dx_lazy_scan_id {
+            let sf=pos_file(nodes.ptr[decl].pos)
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith("/dewy_lex.dewy") or files.ptr[sf].path =? "dewy_lex.dewy") {
+                ir.raw_mem = true;
+                e_if(rt_global("__cpu_avx2"));
+                let r1=vreg(VI)
+                emit('findb' VI r1 0 1 2 -5);
+                e_ret(r1);
+                e_else();
+                e_ret(e_iconst(-1));
+                e_end();
+                return
+            }
+        } else if dname =? sc_nl0_fast_id or dname =? lx_nl0_fast_id {
+            let sf=pos_file(nodes.ptr[decl].pos)
+            let want=if dname =? sc_nl0_fast_id {"scan_index.dewy"} else {"lexer_helpers.dewy"}
+            let want_slash=if dname =? sc_nl0_fast_id {"/scan_index.dewy"} else {"/lexer_helpers.dewy"}
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want) {
+                ir.raw_mem = true;
+                e_if(rt_global("__cpu_avx2"));
+                let r1=vreg(VI)
+                emit('findb' VI r1 0 1 2 -6);
+                e_ret(r1);
+                e_else();
+                e_ret(e_iconst(-1));
+                e_end();
                 return
             }
         }
