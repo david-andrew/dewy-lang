@@ -264,9 +264,9 @@ The file-system methods give every outcome as a value:
 | `copy_to(target)` | the byte count |
 | `mkdir`, `make_dirs`, `rmdir`, `unlink`, `rename(target)`, `chmod(0o644)` | `true` |
 
-A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or `FileError` (any other failure). All are `error`s. `FileError` is their sibling, not their parent, so list the kinds you forward or leave the result type to be inferred. The operations are also cancellation points, so their results include `Canceled` (see [Concurrency](concurrency.md#canceled)).
+A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or `FileError` (any other failure). A `FileNotFound` holds the `path` it was about. All are `error`s. `FileError` is their sibling, not their parent, so list the kinds you forward or leave the result type to be inferred. The operations are also cancellation points, so their results include `Canceled` (see [Concurrency](concurrency.md#canceled)).
 
-<!-- dewy-example: {"mode":"run","fixtures":{"notes.txt":"alpha\nbeta\n"},"stdout":"alpha\nbeta\nwrote 9 bytes; size 9\n[\"report.txt\"]\nFileNotFound\nfalse\n"} -->
+<!-- dewy-example: {"mode":"run","fixtures":{"notes.txt":"alpha\nbeta\n"},"stdout":"alpha\nbeta\nwrote 9 bytes; size 9\n[\"report.txt\"]\nFileNotFound[path=\"missing.txt\"]\nfalse\n"} -->
 ```dewy
 main = () => {
     match p"notes.txt".read_text {

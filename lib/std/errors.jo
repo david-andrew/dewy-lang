@@ -1,7 +1,10 @@
 # Error ancestry is metadata for the Dewy checker; the Sloppy seed sees records.
+# A missing file keeps the path it was about ("" when none is known), which an error
+# reaching `main` prints: `error: FileNotFound: data.txt`. (The other file failures carry
+# none yet: a string in each of them costs every file operation's compile.)
 @nominal(error)
 struct FileNotFound:
-    pass
+    path = ""
 @nominal(error)
 struct FileAccessDenied:
     pass
@@ -119,10 +122,10 @@ struct NoEntropy:
 type InputFailure = EndOfInput | FileError | Canceled
 type __FileFailure = FileNotFound | FileAccessDenied | IsDirectory | FileExists | FileError | Canceled
 
-__file_failure = () -> __FileFailure:
+__file_failure = (path: str = "") -> __FileFailure:
     if __task_canceled(): return Canceled
     code = __task_file_code()
-    if code == 2: return FileNotFound()
+    if code == 2: return FileNotFound(path)
     if code == 13 or code == 1: return FileAccessDenied()
     if code == 21: return IsDirectory()
     if code == 17: return FileExists()

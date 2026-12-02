@@ -115,8 +115,9 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
             # (only a debug build, -g, prints the whole payload, which may hold secrets; others
             # say the kind and its message: `error: AuthError: login failed`)
             nodes.ptr[message].op_ext=node_with_sval(nodes.ptr[message].op_ext (int32(intern(type_str(k)))))
-            if main_error_has_message(k) {
-                message=bc_call("__main_error_text" [message bc_field(bc_ident(result pos) "message" pos)] pos)
+            let said=main_error_said_field(k)
+            if said not=? "" {
+                message=bc_call("__main_error_text" [message bc_field(bc_ident(result pos) said pos)] pos)
             }
         }
         else {
@@ -144,17 +145,20 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
     nodes.ptr[d].b=int32(bc_block(stmts pos))
     main_entry_fn=get_fn_inst(d [] pos)
 }
-# does error kind k have a text `message` field (said by release builds)?
-main_error_has_message=(k:MainWord):>bool=>$unsafe {
+# The text field of error kind k that release builds say after its kind: its `message`,
+# else the `path` a file failure was about; "" for neither.
+main_error_said_field=(k:MainWord):>string=>$unsafe {
     let t=prune(k)
-    if tkind(t) not=? 'struct_' {return false}
+    if tkind(t) not=? 'struct_' {return ""}
     let si=MainWord(types.ptr[t].st)
     check_struct_fields(si)
+    let said=""
     loop i in [0..MainWord(structs.ptr[si].nfields)) {
         let f=MainWord(structs.ptr[si].fields) + i
-        if name_of(MainWord(fields.ptr[f].name)) =? "message" {return prune(MainWord(fields.ptr[f].type)) =? T_STR}
+        let name=name_of(MainWord(fields.ptr[f].name))
+        if (name =? "message" or name =? "path" and said =? "") and prune(MainWord(fields.ptr[f].type)) =? T_STR {said=name}
     }
-    false
+    said
 }
 # The kinds in exit-code order: as a declared result writes them, else in the order
 # their types are declared

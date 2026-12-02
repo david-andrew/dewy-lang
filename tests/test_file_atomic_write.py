@@ -44,8 +44,8 @@ def test_atomic_replace(compiler, tmp_path):
     os.chmod(work / 'tool.sh', 0o750)
     ran = subprocess.run([binary, work], capture_output=True, text=True, timeout=10, check=False)
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert ran.stdout.splitlines() == ['3', '3', 'FileError', 'FileError', 'IsDirectory', 'FileNotFound',
-                                       '9', '3', '4']
+    assert ran.stdout.splitlines() == ['3', '3', 'FileError', 'FileError', 'IsDirectory',
+                                       f'FileNotFound[path="{work}/missing/x"]', '9', '3', '4']
     assert (work / 'a.txt').read_text() == 'two'
     assert (work / 'target.txt').read_text() == 'old'
     assert os.path.islink(work / 'link.txt') and os.path.islink(work / 'dangling.txt')

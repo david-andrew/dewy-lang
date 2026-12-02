@@ -4695,9 +4695,10 @@ report success there), while Windows keeps 32. A constant outside 0–255 is a c
 error, a computed code is an obligation like any other (`exit(n & 255)` or
 `exit(min(failures.length 255))` proves it, `$runtime_checks` checks it), and an
 in-range constant proves for free. An error reaching `main` is printed on
-standard error as its kind and its `message` text field, if it has one
-(`error: ParseError: ...`; the rest of a payload may hold secrets, so only a
-debug build, `-g`, prints it whole: `error: ParseError[message="..."]`) and ends
+standard error as its kind and its `message` text field, if it has one, else its `path`
+(`error: ParseError: ...`, `error: FileNotFound: data.txt`; the rest of a payload may
+hold secrets, so only a build with `dewy build -g` prints it whole:
+`error: ParseError[message="..."]`) and ends
 the program with
 its kind's exit code: 1, 2, 3, … in the order the kinds are declared, or as a
 declared result lists them, up to 100 (101 is a failed runtime check). An error type with an `exit_code` field
@@ -4721,8 +4722,8 @@ main = ():>void|UsageError|Offline => {
 }
 ```
 
-Without arguments this prints `error: UsageError: usage: fetch HOST` (a debug
-build with `-g` prints `error: UsageError[message="usage: fetch HOST"]`)
+Without arguments this prints `error: UsageError: usage: fetch HOST` (a build with
+`dewy build -g` prints `error: UsageError[message="usage: fetch HOST"]`)
 and exits 1; `fetch nowhere` exits 69.
 
 ## Secrets
@@ -4831,7 +4832,9 @@ outcome as a value:
   (`*` any part of a name, `?` one character, `**` any number of directories).
 
 A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or
-`FileError` (any other failure), and `read_text` adds `InvalidUtf8`. `FileError` is
+`FileError` (any other failure), and `read_text` adds `InvalidUtf8`. A `FileNotFound`
+holds the `path` it was about, which an error reaching `main` prints:
+`error: FileNotFound: data.txt`. `FileError` is
 their sibling, not their parent: `or_throw` in a function declared
 `:>T | FileError` cannot pass a `FileNotFound` on, so list the kinds or leave the
 result type to be inferred. All are
