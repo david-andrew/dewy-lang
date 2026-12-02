@@ -10,7 +10,7 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAP
 from p"ast.jo" import (NF_ALIASDECL NF_COMPREHENSION NF_EXTERN NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_STEP add_flag clear_flag has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"types.jo" import (TF_BOXED)
 from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind type_args type_eq types variants)
-from p"type_ops.dewy" import (is_managed type_has_fn)
+from p"type_ops.dewy" import (is_managed math_optional type_has_fn)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"ir.jo" import (VI dbg_on)
 from p"callback_ops.dewy" import (callback_local)
@@ -177,7 +177,11 @@ hv_scan=(n:LVWord):>void=>$unsafe {
             if node_aux2(nodes[n].op_ext) not=? 1 or LVWord(locals.ptr[l].flags) & LF_PARAM =? 0 {hv_give(l LVWord(nodes[n].b));}
         }
     }
-    else if k =? 'iflet' or k =? 'match_' or (k =? 'while_' and nodes[n].aux =? 1) {hv_give(LVWord(nodes[n].sym) LVWord(nodes[n].a));}
+    else if k =? 'iflet' or k =? 'match_' or (k =? 'while_' and nodes[n].aux =? 1) {
+        # (`int | none` keeps its int in the optional's own word, xor 1: nothing to view)
+        if nodes[n].a not=? 0 and math_optional(prune(ntype(LVWord(nodes[n].a)))) {hv_bad[LVWord(nodes[n].sym)] = true;}
+        else {hv_give(LVWord(nodes[n].sym) LVWord(nodes[n].a));}
+    }
     else if k =? 'assign' {
         let a:LVWord=LVWord(nodes[n].a)
         if nodes[n].aux =? 1 {
