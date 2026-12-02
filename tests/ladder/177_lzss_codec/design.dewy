@@ -1,0 +1,228 @@
+# An LZSS codec, the sliding-window half of DEFLATE: each position either
+# copies a literal byte or refers back to an earlier run of at least three
+# bytes, found through hash chains over three-byte prefixes as zlib finds
+# them. Stdin asks for one thing a line:
+#
+#   pack TEXT          the packed stream: sizes, tokens, a checksum and a round trip
+#   repeat N TEXT      the same for TEXT written N times
+#   unpack HEX         a packed stream back to its text, or why it is broken
+#
+# A packed stream is the original length (32 bits, little-endian), then
+# groups of a flag byte and up to eight items, the flag's low bit first: a
+# clear bit is a literal byte, a set bit a match of two bytes, the distance
+# less one in the high 12 bits and the length less three in the low 4.
+# Matching is greedy, taking the longest match and the nearest among equal
+# ones; with lazy matching a match is put off by one byte when the next
+# position has a longer one, as DEFLATE's lazy evaluation does.
+#
+# Usage: lzss_codec [window=BYTES] [lazy=yes|no] [chain=N]
+
+const MIN_MATCH = 3
+const MAX_MATCH = MIN_MATCH + 15
+const HASH_SIZE = 4096
+const DIGITS = "0123456789abcdef"
+
+Token:type = [distance:int64<n => 0 <=? n and n <=? 4096> length:int64<n => 0 <=? n and n <=? MAX_MATCH> byte:uint8]
+Settings:type = [window:int64<n => 16 <=? n and n <=? 4096> deferred:bool chain:int64<n => 1 <=? n and n <=? 4096>]
+Broken:type = [message:string]
+
+
+hex = (bytes:array<uint8>):>string => [loop b in bytes "{DIGITS[int64(b) // 16]}{DIGITS[int64(b) % 16]}"].join("")
+
+hash3 = (text:array<uint8> at:int64):>int64 => {
+    let a = int64(text.get(at) ?? 0)
+    let b = int64(text.get(at + 1) ?? 0)
+    let c = int64(text.get(at + 2) ?? 0)
+    ((a << 8) + (b << 4) + c) % HASH_SIZE
+}
+
+# The chains: head[h] is the latest position whose prefix hashes to h, and
+# prev[p] the one before p with the same hash; -1 ends a chain.
+Chains:type = [head:array<int64> prev:array<int64>]
+
+remember = (@c:Chains text:array<uint8> at:int64) => {
+    let h = hash3(text at)
+    if at <? 0 or at + MIN_MATCH >? text.length or at >=? c.prev.length or h <? 0 or h >=? c.head.length return
+    c.prev[at] = c.head[h]
+    c.head[h] = at
+}
+
+Match:type = [distance:int64<n => 0 <=? n and n <=? 4096> length:int64<n => 0 <=? n and n <=? MAX_MATCH>]
+
+# The longest earlier run matching text at `at`, within the window and the
+# chain limit; the nearest wins a tie. Positions before `at` are remembered.
+longest = (c:Chains text:array<uint8> at:int64<(>=? 0)> s:Settings):>Match => {
+    let best = Match[0 0]
+    let h = hash3(text at)
+    let candidate = c.head.get(h) ?? -1
+    let steps = 0
+    loop candidate >=? 0 and steps <? s.chain {
+        let distance = at - candidate
+        if distance <? 1 or distance >? s.window break
+        let length = 0
+        loop length <? MAX_MATCH and at + length <? text.length and text.get(candidate + length) =? text.get(at + length) length += 1
+        if length >? best.length best = Match[distance length]
+        if length =? MAX_MATCH break
+        candidate = c.prev.get(candidate) ?? -1
+        steps += 1
+    }
+    if best.length <? MIN_MATCH Match[0 0] else best
+}
+
+tokens = (text:array<uint8> s:Settings):>array<Token> => {
+    let c = Chains[fill(-1 HASH_SIZE) fill(-1 text.length)]
+    let out:array<Token> = []
+    let at:int64 = 0
+    loop at <? text.length {
+        let found = longest(c text at s)
+        if s.deferred and found.length >? 0 and found.length <? MAX_MATCH and at + 1 <? text.length {
+            remember(@c text at)
+            let next = longest(c text at + 1 s)
+            if next.length >? found.length {
+                out.push(Token[0 0 text[at]])
+                at += 1
+                continue
+            }
+            # (at is remembered already)
+            loop k in [at + 1..at + found.length) remember(@c text k)
+            out.push(Token[found.distance found.length 0])
+            at += found.length
+            continue
+        }
+        if found.length =? 0 {
+            out.push(Token[0 0 text[at]])
+            remember(@c text at)
+            at += 1
+        } else {
+            loop k in [at..at + found.length) remember(@c text k)
+            out.push(Token[found.distance found.length 0])
+            at += found.length
+        }
+    }
+    out
+}
+
+pack = (text:array<uint8> toks:array<Token>):>array<uint8> => {
+    let n = text.length
+    let out:array<uint8> = [uint8(n % 256) uint8(n // 256 % 256) uint8(n // 65536 % 256) uint8(n // 16777216 % 256)]
+    loop group in [0, 8..toks.length) {
+        let flags = 0
+        let body:array<uint8> = []
+        loop bit in [0..8) {
+            let t = toks.get(group + bit) ?? break
+            if t.length =? 0 body.push(t.byte)
+            else {
+                flags |= 1 << bit
+                let word = (t.distance - 1) * 16 + (t.length - MIN_MATCH)
+                body.extend([uint8(word // 256 % 256) uint8(word % 256)])
+            }
+        }
+        out.push(uint8(flags % 256))
+        out.extend(body)
+    }
+    out
+}
+
+unpack = (stream:array<uint8>):>array<uint8> | Broken => {
+    if stream.length <? 4 return Broken["missing the length header"]
+    let n = int64(stream[0]) + int64(stream[1]) * 256 + int64(stream[2]) * 65536 + int64(stream[3]) * 16777216
+    let out:array<uint8> = []
+    let at = 4
+    loop at <? stream.length and out.length <? n {
+        let flags = int64(stream[at])
+        at += 1
+        loop bit in [0..8) {
+            if out.length >=? n break
+            if flags & (1 << bit) =? 0 {
+                out.push(stream.get(at) ?? return Broken["stream ends inside a group"])
+                at += 1
+                continue
+            }
+            let high = int64(stream.get(at) ?? return Broken["stream ends inside a match"])
+            let low = int64(stream.get(at + 1) ?? return Broken["stream ends inside a match"])
+            at += 2
+            let distance = (high * 256 + low) // 16 + 1
+            let length = low % 16 + MIN_MATCH
+            if distance >? out.length return Broken["a match reaches {distance - out.length} bytes before the start"]
+            loop _ in [0..length) out.push(out[out.length - distance])
+        }
+    }
+    if out.length not=? n return Broken["decoded {out.length} bytes, the header says {n}"]
+    if at not=? stream.length return Broken["{stream.length - at} bytes after the end"]
+    out
+}
+
+# FNV-1a over the bytes, 32 bits.
+checksum = (bytes:array<uint8>):>string => {
+    let h:uint32<overflow='wrap'> = 2166136261
+    loop b in bytes h = (h xor uint32<overflow='wrap'>(b)) * 16777619
+    hex([uint8(h >> 24) uint8((h >> 16) & 255) uint8((h >> 8) & 255) uint8(h & 255)])
+}
+
+shown = (t:Token):>string => {
+    if t.length >? 0 return "<{t.distance},{t.length}>"
+    let b = t.byte
+    if b >? 32 and b <? 127 and b not=? 92 "{[b] as string ?? "?"}" else if b =? 32 "_" else "\\x{hex([b])}"
+}
+
+report = (label:string text:array<uint8> s:Settings) => {
+    let toks = tokens(text s)
+    let stream = pack(text toks)
+    let matches = toks.count((t) => t.length >? 0)
+    let copied = sum([loop t in toks t.length])
+    let longest_run = max([0 [loop t in toks t.length]...])
+    let first = [loop t in toks[$clamp ..24) shown(t)].join(" ")
+    let more = if toks.length >? 24 " ..." else ""
+    printl"{label}: {text.length} -> {stream.length} bytes, {toks.length} tokens ({toks.length - matches} literals, {matches} matches copying {copied}), longest {longest_run}, fnv {checksum(stream)}"
+    printl"  {first}{more}"
+    if stream.length <=? 48 printl"  stream {hex(stream)}"
+    match unpack(stream) {
+        back:array<uint8> => printl"  round trip {if back =? text "ok" else "MISMATCH"}"
+        bad:Broken => printl"  round trip broken: {bad.message}"
+    }
+}
+
+from_hex = (word:string):>array<uint8> | none => {
+    let ds = word.lower.chars
+    if ds.length % 2 not=? 0 return none
+    let out:array<uint8> = []
+    loop i in [0, 2..ds.length) {
+        let hi = DIGITS.find(ds[i]) ?? return none
+        let lo = DIGITS.find(ds.get(i + 1) ?? return none) ?? return none
+        if hi >? 15 or lo >? 15 return none
+        out.push(uint8(hi * 16 + lo))
+    }
+    out
+}
+
+main = (argv:array<string>) => {
+    let s = Settings[4096 true 64]
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let value = parts.get(1) ?? ""
+        let n = to_int(value) ?? -1
+        if parts[0] =? "window" and 16 <=? n and n <=? 4096 s.window = int64(n)
+        else if parts[0] =? "chain" and 1 <=? n and n <=? 4096 s.chain = int64(n)
+        else if parts[0] =? "lazy" and (value =? "yes" or value =? "no") s.deferred = value =? "yes"
+        else printl"ignored `{arg}`"
+    }
+    loop at in 1.. and line in (read_stdin or_throw).lines {
+        if line.is_empty or line.startswith("#") continue
+        let verb = line.split(" ")[0]
+        let rest = line[$clamp verb.length + 1..]
+        if verb =? "pack" report("pack \"{rest}\"" rest as array<uint8> s)
+        else if verb =? "repeat" {
+            let count = rest.split(" ")[0]
+            let text = rest[$clamp count.length + 1..]
+            let n = to_int(count) ?? -1
+            if n <? 1 or n >? 10000 { printl"line {at}: bad count `{count}`"; continue }
+            report("repeat {n} \"{text}\"" [loop _ in [0..n) loop b in (text as array<uint8>) b] s)
+        } else if verb =? "unpack" {
+            let stream = from_hex(rest) ?? { printl"line {at}: bad hex"; continue }
+            match unpack(stream) {
+                text:array<uint8> => printl"unpack {rest}: \"{text as string ?? "(not UTF-8)"}\""
+                bad:Broken => printl"unpack {rest}: broken, {bad.message}"
+            }
+        } else printl"line {at}: unknown request `{verb}`"
+    }
+}
