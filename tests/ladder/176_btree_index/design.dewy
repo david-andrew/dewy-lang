@@ -1,0 +1,309 @@
+# An ordered index kept in a B-tree of minimum degree T (every node but the
+# root holds T-1 to 2T-1 keys, all leaves at one depth), as a database keeps
+# its indexes. Insertion splits full nodes on the way down, deletion fixes
+# thin nodes on the way down (borrowing from a sibling or merging with one),
+# so each operation is one root-to-leaf pass. Stdin has one command a line:
+#
+#   put K V        insert or replace key K (an integer) with value V
+#   fill A B STEP  put every K in [A..B) stepping by STEP, valued "vK"
+#   get K          the value of K, or missing
+#   del K          remove K
+#   range LO HI    every key in [LO..HI] in order, with its value
+#   count LO HI    how many keys lie in [LO..HI]
+#   stats          keys, nodes, height and the smallest and largest key
+#   dump           the keys of every node, level by level
+#   check          the B-tree invariants, or the first one broken
+#
+# Usage: btree_index [degree=T]
+
+Pair:type = [key:int64 val:string]
+Node:type = [entries:array<Pair> kids:array<Node>]
+Tree:type = [root:Node degree:int64<(>=? 2)> size:int64]
+
+key_at = (n:Node i:int64):>int64 | none => (n.entries.get(i) ?? return none).key
+
+# The first position whose key is at least k: where k is, or where it would go.
+position = (n:Node k:int64):>int64 => {
+    loop i in 0.. and e in n.entries {
+        if e.key >=? k return i
+    }
+    n.entries.length
+}
+
+lookup = (n:Node k:int64):>string | none => {
+    let i = position(n k)
+    let e = n.entries.get(i)
+    if e isnt? none and e.key =? k return e.val
+    let kid = n.kids.get(i) ?? return none
+    lookup(kid k)
+}
+
+# --- insertion --------------------------------------------------------------------
+
+# Splits the full child i of n around its middle entry, which moves up into n.
+split_child = (@n:Node i:int64 t:int64) => {
+    let child = n.kids.get(i) ?? return
+    let middle = child.entries.get(t - 1) ?? return
+    if child.entries.length <? 2 * t - 1 or i >? n.entries.length return
+    let right = Node[child.entries[$clamp t..] child.kids[$clamp t..]]
+    n.kids[i] = Node[child.entries[$clamp ..t - 1) child.kids[$clamp ..t)]
+    n.entries.insert(middle i)
+    n.kids.insert(right i + 1)
+}
+
+# Puts k into the subtree at n, which is not full; true when k is new.
+insert_nonfull = (@n:Node k:int64 v:string t:int64):>bool => {
+    let i = position(n k)
+    let found = n.entries.get(i)
+    if found isnt? none and found.key =? k {
+        n.entries[i].val = v
+        return false
+    }
+    if n.kids.is_empty {
+        if i >? n.entries.length return false
+        n.entries.insert(Pair[k v] i)
+        return true
+    }
+    if (n.kids.get(i) ?? return false).entries.length =? 2 * t - 1 {
+        split_child(@n i t)
+        let middle = n.entries.get(i)
+        if middle isnt? none and middle.key =? k {
+            n.entries[i].val = v
+            return false
+        }
+        if k >? (key_at(n i) ?? k) i += 1
+    }
+    if i >=? n.kids.length return false
+    insert_nonfull(@n.kids[i] k v t)
+}
+
+put = (@tree:Tree k:int64 v:string) => {
+    let t = tree.degree
+    if tree.root.entries.length =? 2 * t - 1 {
+        tree.root = Node[[] [tree.root]]
+        split_child(@tree.root 0 t)
+    }
+    if insert_nonfull(@tree.root k v t) tree.size += 1
+}
+
+# --- deletion ---------------------------------------------------------------------
+
+largest = (n:Node):>Pair => {
+    let kid = n.kids.get(n.kids.length - 1) ?? return n.entries.get(n.entries.length - 1) ?? Pair[0 ""]
+    largest(kid)
+}
+smallest = (n:Node):>Pair => {
+    let kid = n.kids.get(0) ?? return n.entries.get(0) ?? Pair[0 ""]
+    smallest(kid)
+}
+
+# Child i and child i+1 of n become one, with entry i of n between them.
+merge = (@n:Node i:int64) => {
+    if i <? 0 or i + 1 >=? n.kids.length or i >=? n.entries.length return
+    let right = n.kids.pop(i + 1)
+    let middle = n.entries.pop(i)
+    n.kids[i].entries.extend([middle right.entries...])
+    n.kids[i].kids.extend(right.kids)
+}
+
+# Gives child i of n at least t entries before the descent into it: one
+# rotated through n from a sibling with one to spare (the left one first),
+# or a merge with a sibling (the right one first). Returns where the
+# descent continues.
+thicken = (@n:Node i:int64 t:int64):>int64 => {
+    if i <? 0 or i >=? n.kids.length or i >? n.entries.length return i
+    let left = n.kids.get(i - 1)
+    let right = n.kids.get(i + 1)
+    if left isnt? none and left.entries.length >=? t {
+        let sibling = n.kids.pop(i - 1)
+        if sibling.entries.is_empty {
+            n.kids.insert(sibling i - 1)
+            return i
+        }
+        let last = sibling.entries.pop()
+        let moved = if sibling.kids.is_empty none else sibling.kids.pop()
+        n.kids.insert(sibling i - 1)
+        n.kids[i].entries.insert(n.entries[i - 1] 0)
+        if moved isnt? none n.kids[i].kids.insert(moved 0)
+        n.entries[i - 1] = last
+        return i
+    }
+    if i <? n.entries.length and right isnt? none and right.entries.length >=? t {
+        let sibling = n.kids.pop(i + 1)
+        if sibling.entries.is_empty {
+            n.kids.insert(sibling i + 1)
+            return i
+        }
+        let first = sibling.entries.pop(0)
+        let moved = if sibling.kids.is_empty none else sibling.kids.pop(0)
+        n.kids.insert(sibling i + 1)
+        n.kids[i].entries.push(n.entries[i])
+        if moved isnt? none n.kids[i].kids.push(moved)
+        n.entries[i] = first
+        return i
+    }
+    if i <? n.entries.length {
+        merge(@n i)
+        return i
+    }
+    merge(@n i - 1)
+    i - 1
+}
+
+# Removes k from the subtree at n; true when it was there.
+remove = (@n:Node k:int64 t:int64):>bool => {
+    let i = position(n k)
+    let found = n.entries.get(i)
+    let here = found isnt? none and found.key =? k
+    if n.kids.is_empty {
+        if not here return false
+        n.entries.pop(i);
+        return true
+    }
+    let before = n.kids.get(i) ?? return false
+    if here {
+        let after = n.kids.get(i + 1) ?? return false
+        # (the entry's neighbour in the fuller child takes its place)
+        let p = if before.entries.length >=? t largest(before) else smallest(after)
+        if before.entries.length >=? t and i <? n.entries.length and i <? n.kids.length {
+            n.entries[i] = p
+            return remove(@n.kids[i] p.key t)
+        }
+        if after.entries.length >=? t and i <? n.entries.length and i + 1 <? n.kids.length {
+            n.entries[i] = p
+            return remove(@n.kids[i + 1] p.key t)
+        }
+        merge(@n i)
+        if i >=? n.kids.length return false
+        return remove(@n.kids[i] k t)
+    }
+    let j = if before.entries.length <? t thicken(@n i t) else i
+    if j <? 0 or j >=? n.kids.length return false
+    remove(@n.kids[j] k t)
+}
+
+delete = (@tree:Tree k:int64) => {
+    if remove(@tree.root k tree.degree) tree.size -= 1
+    if tree.root.entries.is_empty tree.root = tree.root.kids.get(0) ?? tree.root
+}
+
+# --- reading the tree ---------------------------------------------------------------
+
+# Every entry with lo <=? key <=? hi, in order, skipping subtrees outside.
+collect = (n:Node lo:int64 hi:int64 @out:array<Pair>) => {
+    loop i in [0..n.entries.length] {
+        if (key_at(n i) ?? lo) >=? lo {
+            match n.kids.get(i) { kid:Node => collect(kid lo hi @out) _ => {} }
+        }
+        let e = n.entries.get(i) ?? break
+        if e.key >? hi break
+        if e.key >=? lo out.push(e)
+    }
+}
+
+Shape:type = [nodes:int height:int]
+shape = (n:Node):>Shape => {
+    let below = [loop kid in n.kids shape(kid)]
+    Shape[1 + sum([loop s in below s.nodes]) 1 + ((below.get(0) ?? Shape[0 0]).height)]
+}
+
+levels = (n:Node depth:int @rows:array<array<string>>) => {
+    let shown = "[{n.entries.map((e) => "{e.key}").join(" ")}]"
+    loop rows.length <=? depth rows.push([])
+    if depth <? 0 or depth >=? rows.length return
+    rows[depth].push(shown)
+    loop kid in n.kids levels(kid depth + 1 @rows)
+}
+
+# The first broken invariant below n, or none. Keys lie strictly between lo and hi.
+broken = (n:Node t:int64 root:bool lo:int64 | none hi:int64 | none depth:int leaf_depth:int):>string | none => {
+    let count = n.entries.length
+    if not root and count <? t - 1 return "a node holds {count} keys, under {t - 1}"
+    if count >? 2 * t - 1 return "a node holds {count} keys, over {2 * t - 1}"
+    loop i in 0.. and e in n.entries {
+        if (key_at(n i - 1) ?? e.key - 1) >=? e.key return "keys out of order at {e.key}"
+        if (lo ?? e.key - 1) >=? e.key or (hi ?? e.key + 1) <=? e.key return "key {e.key} outside its subtree"
+    }
+    if n.kids.is_empty return if depth =? leaf_depth none else "a leaf at depth {depth}, not {leaf_depth}"
+    if n.kids.length not=? count + 1 return "a node with {count} keys has {n.kids.length} children"
+    loop i in 0.. and kid in n.kids {
+        let low = if i =? 0 lo else key_at(n i - 1)
+        let high = if i =? count hi else key_at(n i)
+        let why = broken(kid t false low high depth + 1 leaf_depth)
+        if why isnt? none return why
+    }
+    none
+}
+
+# --- commands -----------------------------------------------------------------------
+
+number = (word:string):>int64 | none => {
+    let n = to_int(word) ?? return none
+    if n <? int64.min or n >? int64.max return none
+    int64(n)
+}
+
+# (keys a fill may make: far inside int64, so a step never leaves it)
+const FILL_LIMIT = 10^12
+
+# Puts every key in [a..b) stepping by step, valued "vK"; a problem with the numbers, or none.
+fill = (@tree:Tree nums:array<int64 | none>):>string | none => {
+    let a = (nums.get(0) ?? none) ?? return "bad start"
+    let b = (nums.get(1) ?? none) ?? return "bad end"
+    let step = (nums.get(2) ?? none) ?? 0
+    if step <? 1 or step >? 1000000 return "bad step"
+    if a <? -FILL_LIMIT or a >? FILL_LIMIT or b >? FILL_LIMIT return "keys must lie within {FILL_LIMIT}"
+    loop k in [a, a + step..b) put(@tree k "v{k}")
+    none
+}
+
+main = (argv:array<string>) => {
+    let degree:int64<(>=? 2)> = 2
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = number(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "degree" and 2 <=? n and n <=? 64 degree = n
+        else printl"ignored `{arg}`"
+    }
+    let tree = Tree[Node[[] []] degree 0]
+    loop at in 1.. and line in (read_stdin or_throw).lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        let nums = [loop w in words[$clamp 1..] number(w)]
+        let verb = words[0]
+        if verb =? "put" and words.length =? 3 {
+            let k = (nums.get(0) ?? none) ?? { printl"line {at}: bad key `{words[1]}`"; continue }
+            put(@tree k words[2])
+        } else if verb =? "fill" and words.length =? 4 {
+            let problem = fill(@tree nums)
+            if problem isnt? none printl"line {at}: {problem}"
+        } else if verb =? "get" and words.length =? 2 {
+            let k = (nums.get(0) ?? none) ?? { printl"line {at}: bad key `{words[1]}`"; continue }
+            printl"get {k}: {lookup(tree.root k) ?? "missing"}"
+        } else if verb =? "del" and words.length =? 2 {
+            let k = (nums.get(0) ?? none) ?? { printl"line {at}: bad key `{words[1]}`"; continue }
+            let had = tree.size
+            delete(@tree k)
+            if tree.size =? had printl"del {k}: missing"
+        } else if (verb =? "range" or verb =? "count") and words.length =? 3 {
+            let lo = (nums.get(0) ?? none) ?? { printl"line {at}: bad bound"; continue }
+            let hi = (nums.get(1) ?? none) ?? { printl"line {at}: bad bound"; continue }
+            let found:array<Pair> = []
+            collect(tree.root lo hi @found)
+            if verb =? "count" printl"count {lo}..{hi}: {found.length}"
+            else printl"range {lo}..{hi}: {found.map((p) => "{p.key}={p.val}").join(" ")}"
+        } else if verb =? "stats" {
+            let s = shape(tree.root)
+            let first = if tree.size =? 0 "-" else "{smallest(tree.root).key}"
+            let last = if tree.size =? 0 "-" else "{largest(tree.root).key}"
+            printl"stats: {tree.size} keys, {s.nodes} nodes, height {s.height}, keys {first}..{last}"
+        } else if verb =? "dump" {
+            let rows:array<array<string>> = []
+            levels(tree.root 0 @rows)
+            loop depth in 0.. and row in rows printl"  {depth}: {row.join(" ")}"
+        } else if verb =? "check" {
+            let height = shape(tree.root).height
+            printl"check: {broken(tree.root degree true none none 1 height) ?? "ok"}"
+        } else printl"line {at}: unknown command `{line}`"
+    }
+}
