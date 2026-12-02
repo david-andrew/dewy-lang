@@ -656,10 +656,18 @@ class DictLit(Expr):
         return '[' + ' '.join(f'{render(k, typed)}->{render(v, typed)}' for k, v in self.items) + ']'
 
     def eval(self, m, env):
+        # Without a destination the first entry fixes the types: an arithmetic value
+        # is an exact `int` (`[int64(4)->(n << 58)]`), as in an unannotated array literal.
+        if m.expected and m.expected.kind == 'dict':
+            key_ty, value_ty = m.expected.args
+        elif self.items:
+            key_ty, value_ty = inferred_type(self.items[0][0]), inferred_type(self.items[0][1])
+        else:
+            key_ty, value_ty = self.ty.args
         result = {}
         for k, v in self.items:
-            key = store(m.eval(k, env), self.ty.args[0])
-            result[key] = copy.deepcopy(store(m.eval(v, env, self.ty.args[1]), self.ty.args[1]))
+            key = store(m.eval(k, env), key_ty)
+            result[key] = copy.deepcopy(store(m.eval(v, env, value_ty), value_ty))
         return result
 
 
