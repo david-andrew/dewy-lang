@@ -22,9 +22,9 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"expr.jo" import (type_sequences)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"refine.jo" import (refine_active)
-from p"refine_metadata.dewy" import (ref_storage_contract)
+from p"refine_metadata.dewy" import (ref_storage_contract representation_type)
 from p"type_ops.dewy" import (dt fixed_len)
-from p"types.jo" import (T_INT T_VOID fields is_union prune structs tkind types union_members)
+from p"types.jo" import (T_INT T_VOID fields is_int is_union prune structs tkind types union_members)
 from p"source_warnings.dewy" import (warn)
 from p"record_construction.dewy" import (struct_has_defaults)
 from p"unit_ops.dewy" import (quantity_constant quantity_dimension)
@@ -199,6 +199,9 @@ type_sequence_call=(n:int64 expected:int64):>int64=>$unsafe {
 struct_default=(t0:int64 pos:int64):>int64=>$unsafe {
     let t=prune(t0)
     if refine_active and types.ptr[t].kind =? 'refined' {
+        # (a library's placeholder of a refined integer, `x: T` before from_json reads it, starts
+        # as zero, no value of its type, which the reader replaces or reports: never checked)
+        if pos_in_lib(pos) and not files[pos_file(pos)].is_dewy and is_int(prune(representation_type(t))) {return 0}
         let d=if tkind(AggregateSourceWord(types.ptr[t].elem)) =? 'array' {mk('array' pos)} else {bc_int(0 pos)}
         check_expr(d AggregateSourceWord(types.ptr[t].elem));
         coerce(d t);

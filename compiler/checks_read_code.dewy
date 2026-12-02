@@ -171,6 +171,8 @@ read_code=(t:CodeWord rn:string xn:string pos:CodeWord):>array<int64>=>$unsafe {
 read_code_plain=(t:CodeWord rn:string xn:string pos:CodeWord):>array<int64>=>$unsafe {
     let k=types.ptr[t].kind
     let st:array<int64>=[]
+    # (a refined integer on its own, as an element or the whole value: `array<Qty>`, `Qty`)
+    if refined_int_base(t) not=? 0 {return read_refined(t bc_ident(xn pos) "" rn pos)}
     if k =? 'struct_' {
         # Name(field=value, ...): by name, in any order; others skipped, missing ones left as they are
         let si=CodeWord(types.ptr[t].st)
@@ -344,31 +346,43 @@ read_field=(t:CodeWord fi:CodeWord rn:string xn:string fname:string dewy:bool po
     let rt=prune(t)
     let optional=types.ptr[rt].kind =? 'opt'
     if optional {rt=prune(CodeWord(types.ptr[rt].elem))}
-    let base=if types.ptr[rt].kind =? 'refined' {prune(representation_type(rt))} else {0}
-    if not dewy or base =? 0 or types.ptr[rt].bits <? 0 or not is_int(base) {return [rcall("__read" rn [place] pos)]}
-    let value="__rv{fi}"
-    let witness="__rw{fi}"
+    if not dewy or refined_int_base(rt) =? 0 {return [rcall("__read" rn [place] pos)]}
+    let read=read_refined(rt bc_field(bc_ident(xn pos) fname pos) "{fi}" rn pos)
+    if not optional {return read}
+    # (null is none, as __read of an optional reads it)
+    let null=[rcall("__tx_word" rn [mk('bool_lit' pos)] pos) bc_assign(bc_field(bc_ident(xn pos) fname pos) mk('none_lit' pos) pos)]
+    [bc_if(bc_bin('eq' bc_call("__tx_kind" [bc_ident(rn pos)] pos) bc_int(4 pos) pos) null read pos)]
+}
+# (the integer a refined type rt is stored as, when its contract is checked on reading: 0 for
+# other types and opaque brands)
+refined_int_base=(rt:CodeWord):>CodeWord=>$unsafe {
+    if types.ptr[rt].kind not=? 'refined' or types.ptr[rt].bits <? 0 {return 0}
+    let base=prune(representation_type(rt))
+    if is_int(base) {base} else {0}
+}
+# A value of refined type rt read into place: its base integer read, then kept as an rt when the
+# contract holds, a mistake at the value naming the contract when it does not (`tag` keeps the
+# temporaries apart). The same for a record's field, an element and a whole value.
+read_refined=(rt:CodeWord place:CodeWord tag:string rn:string pos:CodeWord):>array<int64>=>$unsafe {
+    let value="__rv{tag}"
+    let witness="__rw{tag}"
     let w=bc_decl(witness mk_opt(rt) pos)
     nodes.ptr[w].b=int32(mk('none_lit' pos))
-    # (if let q = the value as the refined type: x.f = q, else the mistake)
-    let held="__rq{fi}"
+    # (if let q = the value as the refined type: place = q, else the mistake)
+    let held="__rq{tag}"
     let test=mk('iflet' pos)
     nodes.ptr[test].name=int32(intern(held))
     nodes.ptr[test].a=int32(bc_call("__text_refined_value" [bc_ident(witness pos) bc_ident(value pos)] pos))
     nodes.ptr[test].b=int32(bc_block([bc_assign(place bc_ident(held pos) pos)] pos))
     nodes.ptr[test].c=int32(bc_block([rcall("__tx_bad" rn [bc_call("__text_refined_why" [bc_ident(witness pos) bc_ident(value pos)] pos)] pos)] pos))
     add_flag(test 16)
-    let read=[
-        bc_decl(value base pos)
+    [
+        bc_decl(value refined_int_base(rt) pos)
         bc_stmt(bc_call("__default_init" [bc_ident(value pos)] pos) pos)
         rcall("__read" rn [bc_ident(value pos)] pos)
         w
         test
     ]
-    if not optional {return read}
-    # (null is none, as __read of an optional reads it)
-    let null=[rcall("__tx_word" rn [mk('bool_lit' pos)] pos) bc_assign(bc_field(bc_ident(xn pos) fname pos) mk('none_lit' pos) pos)]
-    [bc_if(bc_bin('eq' bc_call("__tx_kind" [bc_ident(rn pos)] pos) bc_int(4 pos) pos) null read pos)]
 }
 # f(r, args...) as a statement
 rcall=(f:string rn:string args:array<int64> pos:CodeWord):>int64=>{

@@ -1,0 +1,36 @@
+# from_json reads a refined element, map value or optional the way it reads a refined field: the
+# base value, then the contract, a TextError naming the element's path when it does not hold.
+Qty:type = int64<q => 1 <=? q and q <=? 1000>
+Small:type = int64<n => 0 <=? n and n <? 10>
+Box:type = [name:string qtys:array<Qty> extra:array<Qty>?]
+
+main = () => {
+    match from_json<array<Qty>>("[1,2,3]") {
+        a:array<Qty> => printl"{a}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+    match from_json<array<Qty>>("[1,0,3]") {
+        a:array<Qty> => printl"{a}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+    match from_json<Qty>("7") {
+        q:Qty => printl"{q}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+    match from_json<Qty>("1001") {
+        q:Qty => printl"{q}"
+        e:TextError => printl"refused at '{e.path}': {e.message}"
+    }
+    match from_json<Box>("\{\"name\":\"b\",\"qtys\":[4,5],\"extra\":null}") {
+        b:Box => printl"{b.name} {b.qtys} {b.extra}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+    match from_json<Box>("\{\"name\":\"b\",\"qtys\":[4,5],\"extra\":[2,2000]}") {
+        b:Box => printl"{b.name} {b.qtys} {b.extra}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+    match from_json<dict<string Small>>("\{\"a\":1,\"b\":12}") {
+        d:dict<string Small> => printl"{d}"
+        e:TextError => printl"refused at {e.path}: {e.message}"
+    }
+}

@@ -583,8 +583,12 @@ call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiv
     if r <? 0 {return -1}
     if receiver {recv_fits=true}
     let shape=if (CVWord(types.ptr[pt].flags) & 1) not=? 0 {subst(pt binds)} else {pt}
+    let storage=actual
     if refine_active {actual=representation_type(actual); shape=representation_type(shape)}
     if shape not=? actual and not has_var(prune(shape)) and not has_var(prune(actual)) and not type_eq(shape actual) {return -1}
+    # (a place with a storage contract given to its bare representation can only be refused
+    # (arg_finish_rest): a candidate keeping the contract, as a generic `x:mut T`, comes first)
+    if refine_active and depth >? 0 and not unbound and storage not=? pt and not has_var(prune(pt)) and not type_eq(storage pt) and ref_storage_contract(storage) and not ref_self_direct_place(a) and not is_total_dict(storage) {r += 4}
     r
 }
 # Finish only arguments that still need checking, a conversion or mutable access.
