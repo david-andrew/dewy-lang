@@ -12,12 +12,12 @@ from p"check.jo" import (LF_ASSIGNED LF_CONST LF_PARAM LF_VALUECAP LF_VALUEITER 
 from p"checks_thin.dewy" import (library_exit_call readonly_global)
 from p"effect_classifiers.dewy" import (effect_library_class)
 from p"effect_control.dewy" import (effects_demand)
-from p"effect_graph.dewy" import (effect_graph_reset)
+from p"effect_scan.dewy" import (effect_seen_bump)
 from p"facts_guards.dewy" import (fact_call_facts_on)
 from p"effect_costs.dewy" import (effect_method_borrows effect_signature_opaque)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (EffectEvent PlaceIdentity)
-from p"effects.jo" import (effect_callbacks_full effect_footprints_only effect_inference_busy effect_solving effect_stack effect_summaries)
+from p"effects.jo" import (EffectSummary effect_callbacks_full effect_footprints_only effect_inference_busy effect_solving effect_stack effect_summaries)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"checks_shaped.dewy" import (shape_field_type)
 from p"facts.jo" import (FACT_LENT fact_probe_disjoint FACT_CAP FactBinding FactCallWrites FactProjection FactState FactSummary fact_call_field_types fact_drop_sites fact_drop_types fact_owner fact_probe_on fact_reach_cache fact_shape_summaries fact_summary_assumed fact_summary_owner fact_summary_used fact_terms fact_text_sinks)
@@ -447,9 +447,8 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         if events.ptr[e].atom.kind not=? 'opaque' {continue}
         # (opaque only for calls of its own callbacks, known here: their rows
         # instead, fact_callback_events)
-        # (with no exposed fact at stake the opaque call forgets nothing more)
         let known:array<EffectEvent>=[]
-        if not fact_exposed_bound(s) or not fact_callback_ready(f) or not fact_callback_events(n f @known) {
+        if not (fact_exposed_bound(s) or fact_lent_field(n s)) or not fact_callback_ready(f) or not fact_callback_events(n f @known) {
             fact_forget_call(@s n 'call')
             return
         }
@@ -569,19 +568,30 @@ fact_callback_fn=(e0:ForgetWord):>ForgetWord=>$unsafe {
     if not effects_demand(f true) {return 0}
     f
 }
-# Callee f's row is complete and opaque only for its own callbacks. A
-# footprint scan stops at a callback call (EffectSummary.cut) until a call
-# needs those rows: the first, outside summary runs and effect traversals,
-# rebuilds the footprint graph to scan past them for the rest of the compile
-# (once per compile; programs that never need it pay nothing).
+# A field of a bound local lent to this call. An opaque call would forget
+# its whole record, including sibling fields. O(actuals + their route depths).
+fact_lent_field=(n:ForgetWord s:FactState):>bool=>{
+    let mask=ForgetWord(checked_call_mutmask(n))
+    loop i in [0..min(nkids(n) 62)) {
+        if mask & (ForgetWord(1) << i) =? 0 {continue}
+        let route=place_route(kid(n i))
+        if route.parent not=? 0 and fact_binding(s place_base(route)) >=? 0 {return true}
+    }
+    false
+}
+# Retry a truncated footprint with its callbacks symbolic. The graph's
+# indexed row caches the result. Only truncated reachable rows are rescanned
+# (effect_visit), once per callee per graph, under the usual SCC solver.
 fact_callback_ready=(f:ForgetWord):>bool=>$unsafe {
     if effect_summaries.ptr[f].opaque_other or effect_summaries.ptr[f].callbacks =? 0 {return false}
     if not effect_summaries.ptr[f].cut {return true}
     if effect_callbacks_full or fact_summary_owner not=? 0 or not effect_footprints_only or effect_stack.length >? 0 or effect_solving or effect_inference_busy {return false}
     effect_callbacks_full=true
-    effect_graph_reset()
-    effect_footprints_only=true
-    if not effects_demand(f true) {return false}
+    effect_seen_bump()
+    effect_summaries.ptr[f] = EffectSummary[];
+    let ready=effects_demand(f true)
+    effect_callbacks_full=false
+    if not ready {return false}
     not effect_summaries.ptr[f].opaque_other and effect_summaries.ptr[f].callbacks not=? 0 and not effect_summaries.ptr[f].cut
 }
 # Call n's callee f is opaque only for calls of its own callbacks
