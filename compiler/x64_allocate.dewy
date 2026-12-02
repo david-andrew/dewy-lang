@@ -1641,21 +1641,60 @@ allocate_release=():>void=>$unsafe {
     let cand_k=ra_cand_k_storage.ptr
     let gaps=ra_shell_gaps.ptr
     let ncallee:XWord=if ra_allow_rbp {6} else {5}
-    # Pass 1: weight-sorted greedy interval coloring of call-crossing VI vregs into callee-saved regs.
-    # Highest-weight intervals claim callee-saved slots first, packing non-overlapping intervals cleanly.
+    # Pass 1: weight-sorted greedy interval coloring of call-crossing VI vregs (and
+    # high-pressure leaf-loop VI vregs) so short temporaries in Pass 2 cannot evict
+    # long-lived hot loop variables.
+    let leaf_loop=call_pos.length =? 0 and not ra_no_loops
     let n1:XWord=0
-    loop pos in [0..n) {
-        let v:XWord=v_start[pos]
-        loop v >=? 0 {
-            if (cross[v] >? 1 or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 8 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
-                let w:XWord=XWord(v_live[v].weight)
-                let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
-                let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
-                cand_v[n1]=int32<overflow='wrap'>(v)
-                cand_k[n1]=(w << 20) | inv_span
-                n1 += 1
+    if leaf_loop {
+        loop pos in [0..n) {
+            let v:XWord=v_start[pos]
+            loop v >=? 0 {
+                if xr_vtype(v) =? VI and vloc[v] not=? LOC_NONE {
+                    let w:XWord=XWord(v_live[v].weight)
+                    let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
+                    if w >=? 10 and span >=? 8 {
+                        let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
+                        cand_v[n1]=int32<overflow='wrap'>(v)
+                        cand_k[n1]=(w << 20) | inv_span
+                        n1 += 1
+                    }
+                }
+                v = XWord(v_live[v].next_start)
             }
-            v = XWord(v_live[v].next_start)
+        }
+        if n1 <=? 9 {n1 = 0}
+        else {
+            # Only lock leaf-loop variables in Pass 1 when concurrent pressure actually overflows
+            # the 10-11 GP registers; smaller leaf loops must keep their 0-push caller-only allocation.
+            let max_ov:XWord=0
+            loop a in [XWord(0)..n1) {
+                let va=XWord(cand_v[a])
+                let pt=live_start(va) + 1
+                let ov:XWord=0
+                loop b in [XWord(0)..n1) {
+                    let vb=XWord(cand_v[b])
+                    if live_start(vb) + 1 <=? pt and XWord(v_live[vb].last) + 1 >? pt {ov += 1}
+                }
+                if ov >? max_ov {max_ov = ov}
+                if max_ov >=? 10 {break}
+            }
+            if max_ov <? 10 {n1 = 0}
+        }
+    } else {
+        loop pos in [0..n) {
+            let v:XWord=v_start[pos]
+            loop v >=? 0 {
+                if (cross[v] >? 1 or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 8 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
+                    let w:XWord=XWord(v_live[v].weight)
+                    let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
+                    let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
+                    cand_v[n1]=int32<overflow='wrap'>(v)
+                    cand_k[n1]=(w << 20) | inv_span
+                    n1 += 1
+                }
+                v = XWord(v_live[v].next_start)
+            }
         }
     }
     if n1 >? 1 {
@@ -1685,7 +1724,7 @@ allocate_release=():>void=>$unsafe {
             let ph:XWord=hint_operand(v  XWord(v_live[v].first))
             if ph >=? 0 and placed[ph] {
                 let hr:XWord=vloc[ph]
-                if hr >=? 0 and hr <? XMM and saved_flags[hr] and ra_free(hr s + 1 e) {reg = hr}
+                if hr >=? 0 and hr <? XMM and (leaf_loop or saved_flags[hr]) and ra_free(hr s + 1 e) {reg = hr}
             }
         }
         if reg <? 0 and e >? s {
@@ -1696,7 +1735,29 @@ allocate_release=():>void=>$unsafe {
                     let fd=XWord(lins[0].dst)
                     if fd >=? 0 and fd not=? v and placed[fd] and xr_vtype(fd) =? VI {
                         let hr:XWord=vloc[fd]
-                        if hr >=? 0 and hr <? XMM and saved_flags[hr] and ra_free(hr  s  e - 1) {reg = hr}
+                        if hr >=? 0 and hr <? XMM and (leaf_loop or saved_flags[hr]) and ra_free(hr  s  e - 1) {reg = hr}
+                    }
+                }
+            }
+        }
+        if reg <? 0 and leaf_loop {
+            if v <? np_rel {
+                let ip:XWord=0
+                loop k in [0..v) {
+                    if xr_vtype(k) =? VI {ip += 1}
+                }
+                if ip <? 6 {
+                    let pr=param_pref_pool.ptr[ip]
+                    if pr not=? R10 and pr not=? R11 and ra_free(pr s e) {reg = pr}
+                }
+            }
+            if reg <? 0 {
+                # Reserve R10/R11 for Pass-2 short temporaries so they don't spill.
+                loop ri in [XWord(2)..XWord(6)) {
+                    let r:XWord=xr_caller_pool[ri]
+                    if ra_free(r s e) {
+                        reg = r
+                        break
                     }
                 }
             }
@@ -1714,8 +1775,10 @@ allocate_release=():>void=>$unsafe {
             vloc[v] = reg
             placed[v] = true
             ra_take(reg s e)
-            callee_off[reg] = 1
-            ra_saved_mask |= (XWord(1) << reg)
+            if saved_flags[reg] {
+                callee_off[reg] = 1
+                ra_saved_mask |= (XWord(1) << reg)
+            }
         }
     }
     let active=ra_active_storage.ptr

@@ -29,7 +29,7 @@ from p"callable_compatibility.dewy" import (callable_fits)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd math_rep_type)
 from p"array_element_conversion.dewy" import (array_elems_subsume elem_subsumes)
-from p"types.jo" import (T_MATH_INT T_NEVER T_RAWPTR has_var is_float is_int is_numeric is_union prune structs telem tkind type_eq types union_members)
+from p"types.jo" import (T_INT T_MATH_INT T_NEVER T_RAWPTR has_var is_float is_int is_numeric is_union prune structs telem tkind type_eq types union_members)
 from p"node_store.dewy" import (node_sval)
 
 CoercionQueriesWord:type=int64<overflow='wrap'>
@@ -193,6 +193,7 @@ str_set_coerced=(n:int64 to:int64):>bool=>$unsafe {
 }
 
 num_join=(a0:int64 b0:int64):>int64=>$unsafe {
+    if a0 =? b0 and a0 >? 0 and types.ptr[a0].kind not=? 'var' {return a0}
     let a=prune(a0)
     let b=prune(b0)
     if type_eq(a b) {return a}
@@ -219,6 +220,26 @@ num_join=(a0:int64 b0:int64):>int64=>$unsafe {
 }
 
 join_types=(a:int64 b:int64 pos:int64):>int64=>$unsafe {
+    let np=nodes.ptr
+    let tp=types.ptr
+    let ta0=CoercionQueriesWord(np[a].type)
+    let tb0=CoercionQueriesWord(np[b].type)
+    if ta0 =? tb0 and ta0 >? 0 and tp[ta0].kind =? 'int_' {
+        let fa=CoercionQueriesWord(np[a].flags)
+        let fb=CoercionQueriesWord(np[b].flags)
+        let la=(fa & 256) not=? 0
+        let lb=(fb & 256) not=? 0
+        if not la and not lb {
+            if np[a].kind not=? 'str_lit' and np[b].kind not=? 'str_lit' {return ta0}
+        } else if la not=? lb {
+            let lit=if la {a} else {b}
+            let lf=if la {fa} else {fb}
+            if np[lit].kind =? 'int_lit' and (ta0 =? T_MATH_INT or (ta0 =? T_INT and (lf & 2097152) =? 0)) {
+                coerce(lit ta0);
+                return ta0
+            }
+        }
+    }
     let ta=prune(ntype(a))
     let tb=prune(ntype(b))
     if ta =? T_NEVER {return finalize_literal(b)}

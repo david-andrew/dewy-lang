@@ -2,7 +2,7 @@ from p"@lib/core/rt.jo" import (__str_from_bytes)
 $runtime_checks
 
 from p"@lib/core/rt.jo" import (__olen __write_fd __out_flush)
-from p"@lib/core/os.jo" import (__zstr env eprint exit time)
+from p"@lib/core/os.jo" import (__zstr eprint exit time)
 from p"ast.jo" import (NF_EXTERN has_flag kids nkids nodes)
 from p"check.jo" import (FK_LAMBDA FK_PARTIAL fns globals modules prelude syms target_arm64 target_macos target_wasm target_windows watch_build)
 from p"checks_thin.dewy" import (fn_inst_sym)
@@ -22,6 +22,7 @@ from p"lower_storage.dewy" import (box_dflt_off)
 from p"main.jo" import (host_ir lower_only repl_image)
 from p"native_debug.dewy" import (sym_name)
 from p"par.jo" import (ParIn pr)
+from p"dewy_env.dewy" import (dewy_env)
 from p"worker_entries.dewy" import (emit_workers par_read)
 from p"par_ops.dewy" import (pw pw_ints)
 from p"proc_sys.dewy" import (ps_close ps_dup2 ps_fork ps_pipe ps_poll ps_read ps_wait_into)
@@ -43,8 +44,8 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
     } else {
         if target_wasm or target_arm64 or target_windows or target_macos or opt_release or dbg_on or watch_build or repl_image or lower_only or host_ir or ra_stat or (ra_dump as array<uint8>).length >? 0 or not queue_emit {return false}
         fz_pinit=lfuncs.ptr[pinit_lf].inst
-        let forced=env("DEWY_EMIT_FORCE") not=? none
-        let par_time=env("DEWY_PAR_TIME") not=? none
+        let forced=dewy_env("DEWY_EMIT_FORCE") not=? none
+        let par_time=dewy_env("DEWY_PAR_TIME") not=? none
         let nfns:FusedWord=FusedWord(fns.length)
         if not pc_active and not par_time and emit_workers() <? 2 {
             if forced {
@@ -78,7 +79,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
         # (library-heavy programs, games among them, have many small functions that workers
         # would each lower to inline: there the code is made as before, emission alone in parallel)
         fz_layout=forced or root // 20000 >=? 2
-        if not fz_layout or (env("DEWY_FUSED") ?? "") =? "0" {return false}
+        if not fz_layout or (dewy_env("DEWY_FUSED") ?? "") =? "0" {return false}
         let n:FusedWord=FusedWord(emit_workers())
         if pc_active {n=FusedWord(pc_workers)}
         else if not forced {
@@ -127,7 +128,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
                     }
                     if owner =? FusedWord(pc_child) {mine.push(f)}
                 }
-                if (env("DEWY_FUSED_FAIL_WORKER") ?? "") =? "{pc_child}" {exit(1)}
+                if (dewy_env("DEWY_FUSED_FAIL_WORKER") ?? "") =? "{pc_child}" {exit(1)}
                 fz_worker(mine 0 mine.length pc_emit)
             }
             pids=pc_pids
@@ -149,7 +150,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
                 # (what a worker would say is said here, in order, when its functions are lowered here)
                 # Speculative output is replayed by the parent; trace reports use the payload.
                 let nullfd=syscall(2 data(__zstr("/dev/null")) 1 0)
-                if env("DEWY_FUSED_TRACE") not=? none {
+                if dewy_env("DEWY_FUSED_TRACE") not=? none {
                     fz_trace_fd=syscall(319 data(__zstr("dewy-trace")) 0)
                     if fz_trace_fd >=? 0 {ps_close(nullfd) nullfd=fz_trace_fd}
                 }
@@ -159,7 +160,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
                     if nullfd not=? fz_trace_fd {ps_close(nullfd)}
                 }
                 __olen=0
-                if (env("DEWY_FUSED_FAIL_WORKER") ?? "") =? "{w}" {exit(1)}
+                if (dewy_env("DEWY_FUSED_FAIL_WORKER") ?? "") =? "{w}" {exit(1)}
                 fz_worker(cands cuts[w] cuts[w + 1] wfd)
             }
             ps_close(wfd)
@@ -220,7 +221,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
                 lost=true
                 continue
             }
-            if env("DEWY_FUSED_TRACE") not=? none {
+            if dewy_env("DEWY_FUSED_TRACE") not=? none {
                 let report_end=got[w].length - 16
                 let report_reader=ParIn(got[w] report_end)
                 let report_len=pr(@report_reader)
@@ -233,7 +234,7 @@ fused_start=(pinit_lf:FusedWord):>bool=>$unsafe {
         if lost and pc_active and pc_static() {pc_facts_serial()}
         fz_validate()
         fz_ready=true
-        if env("DEWY_FUSED_WHY") not=? none {
+        if dewy_env("DEWY_FUSED_WHY") not=? none {
             let nt:FusedWord=0
             let nn:FusedWord=0
             let nc:FusedWord=0
@@ -334,7 +335,7 @@ fz_read_all=(fds:array<int64>):>array<array<uint8>>=>$unsafe {
 }
 # ---- a worker ----
 fz_worker=(cands:array<int64> a:FusedWord b:FusedWord fd:FusedWord):>void=>$unsafe {
-    if env("DEWY_FUSED_FAIL") not=? none {exit(1)}
+    if dewy_env("DEWY_FUSED_FAIL") not=? none {exit(1)}
     let tw0=time()
     fz_lf0=lfuncs.length
     fz_r0=rodata.length
@@ -530,7 +531,7 @@ fz_worker=(cands:array<int64> a:FusedWord b:FusedWord fd:FusedWord):>void=>$unsa
         if elf_syms.length =? e0 {pw(@out 0)}
         else {pw(@out 1)}
     }
-    if env("DEWY_FUSED_TRACE") not=? none {
+    if dewy_env("DEWY_FUSED_TRACE") not=? none {
         __out_flush()
         let trace=""
         if fz_trace_fd >=? 0 {

@@ -276,7 +276,9 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
         let np=xw_nodes[0].ptr
         let nd_a=np + a
         let nd_b=np + b
-        if ((XWWord(nd_a[0].flags) | XWWord(nd_b[0].flags)) & 256) =? 0 {
+        let fa=XWWord(nd_a[0].flags)
+        let fb=XWWord(nd_b[0].flags)
+        if ((fa | fb) & 256) =? 0 {
             let tak=xw_types[0].ptr[ta].kind
             if tak =? 'int_' {
                 let ak=nd_a[0].kind
@@ -310,6 +312,33 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                     let res:XWWord=if is_cmp {xw_bool_type[0]} else {ta}
                     xw_set_type(n int32<overflow='wrap'>(res))
                     return res
+                }
+            }
+        } else if ((fa & fb) & 256) =? 0 {
+            # Single-literal integer binary/comparison fast path (e.g. x + 1, i <? 10, n =? 0).
+            let tak=xw_types[0].ptr[ta].kind
+            if tak =? 'int_' {
+                let ak=nd_a[0].kind
+                let bk=nd_b[0].kind
+                if is_cmp {
+                    let pot=xw_pot_p
+                    if ta =? xw_math_int[0] or (pot[int64((nd_a as ptr<uint32>)[0])] | pot[int64((nd_b as ptr<uint32>)[0])]) =? uint8(0) {
+                        let pos=np[n].pos
+                        xw_join(a b pos);
+                        let bt=xw_bool_type[0]
+                        xw_set_type(n int32<overflow='wrap'>(bt))
+                        return bt
+                    }
+                } else if op not=? 60 or ak not=? 'binary' {
+                    let pos=np[n].pos
+                    let pf=pos >> 40
+                    let dewy_file=xw_files[0].ptr[pf].is_dewy
+                    if op not=? 61 or not dewy_file {
+                        let j=xw_join(a b pos)
+                        xw_set_type(n int32<overflow='wrap'>(j))
+                        if j =? xw_int_type[0] and pos >? 0 and pf <? xw_files[0].length and dewy_file {return numeric_exact(n)}
+                        return j
+                    }
                 }
             }
         }

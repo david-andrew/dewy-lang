@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"@lib/core/rt.jo" import (__olen __str_from_bytes)
-from p"@lib/core/os.jo" import (env eprint exit time)
+from p"@lib/core/os.jo" import (eprint exit time)
 
 from p"check.jo" import (target_arm64 target_wasm watch_build)
 from p"driver_pipeline.dewy" import (emit_now)
@@ -11,6 +11,7 @@ from p"ir_types.dewy" import (IrFn)
 from p"lower.jo" import (rodata)
 from p"main.jo" import (dump repl_image)
 from p"par.jo" import (ParIn par_here pr)
+from p"dewy_env.dewy" import (dewy_env)
 from p"worker_entries.dewy" import (emit_workers par_read)
 from p"par_ops.dewy" import (pr_ints pr_n pw pw_ints)
 from p"elf_format.dewy" import (elf_syms)
@@ -32,7 +33,7 @@ emit_parallel=(q:array<IrFn> fin:array<bool>):>bool=>$unsafe {
     } else {
         if target_wasm or target_arm64 or ra_stat or watch_build or repl_image or (ra_dump as array<uint8>).length >? 0 {return false}
         let ew:ParWord=ParWord(emit_workers())
-        let forced=env("DEWY_EMIT_FORCE") not=? none
+        let forced=dewy_env("DEWY_EMIT_FORCE") not=? none
         if ew <? 2 and not forced {return false}
         let total:ParWord=0
         let nq:ParWord=ParWord(q.length)
@@ -55,7 +56,7 @@ emit_parallel=(q:array<IrFn> fin:array<bool>):>bool=>$unsafe {
         cuts.push(nq)
         # (forked one by one and read in order: each pipe holds what a worker writes until read)
         let r0=rodata.length
-        let tm=env("DEWY_PAR_TIME") not=? none
+        let tm=dewy_env("DEWY_PAR_TIME") not=? none
         let ta=time()
         let pids:array<int64>=[]
         let fds:array<int64>=[]
@@ -72,7 +73,7 @@ emit_parallel=(q:array<IrFn> fin:array<bool>):>bool=>$unsafe {
             let pid=ps_fork()
             if pid =? 0 {
                 ps_close(rfd)
-                if (env("DEWY_EMIT_FAIL_WORKER") ?? "") =? "{w}" {exit(1)}
+                if (dewy_env("DEWY_EMIT_FAIL_WORKER") ?? "") =? "{w}" {exit(1)}
                 par_worker(q fin cuts[w] cuts[w + 1] r0 wfd)
             }
             ps_close(wfd)
@@ -221,7 +222,7 @@ par_worker=(q:array<IrFn> fin:array<bool> a:ParWord b:ParWord r0:ParWord fd:ParW
     pw_ints(@out rsp_rows)
     pw_ints(@out nchk_rows)
     let tw2=time()
-    if env("DEWY_PAR_TIME") not=? none {
+    if dewy_env("DEWY_PAR_TIME") not=? none {
         let report="  worker {a}..{b}: emit {(tw1 - tw0) * 1000.0} ms, pack {(tw2 - tw1) * 1000.0} ms, {out.length} bytes"
         let raw=report as array<uint8>
         pw(@out raw.length)
@@ -292,7 +293,7 @@ par_join=(bytes_:array<uint8> r0:ParWord q:array<IrFn> fin:array<bool> a:ParWord
     let news=pr_ints(@r)
     let frames=pr_ints(@r)
     let nchks=pr_ints(@r)
-    if env("DEWY_PAR_TIME") not=? none {
+    if dewy_env("DEWY_PAR_TIME") not=? none {
         let n:ParWord=pr(@r)
         eprint(__str_from_bytes(r.b[r.i..r.i + n)))
         r.i += n

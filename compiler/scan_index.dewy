@@ -22,6 +22,44 @@ const SC_CLS_RO:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
+# 1 for bytes that stop a depth-0 non-raw double-quoted string scan: NUL, '"', '\\', '{'
+const SC_DQ_STOP:array<uint8 length=256>=[
+    1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+# 1 for bytes that stop sc_skip_str: NUL, '"', '\'', '\\', '{', '}'
+const SC_STR_STOP:array<uint8 length=256>=[
+    1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 1 0 1 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 sc_ident_char=(c:uint8):>bool=>$unsafe {
     SC_CLS_RO[c] =? 1
 }
@@ -29,15 +67,14 @@ sc_ident_char=(c:uint8):>bool=>$unsafe {
 sc_skip_str=(i0:ScanWord raw:bool):>ScanWord=>$unsafe {
     let p=sc_p
     let n=sc_n
-    let cls=sc_cls
     let q=p[i0]
     let triple=q =? b'"' and i0 + 2 <? n and p[i0 + 1] =? b'"' and p[i0 + 2] =? b'"'
     let i=i0 + 1
     if triple {i=i0 + 3}
     let depth:ScanWord=0
     loop i <? n {
-        # (ordinary bytes in bulk)
-        loop i <? n and cls[ScanWord(p[i])] & SC_STR =? 0 {i += 1}
+        # (ordinary bytes in bulk; p[n] == 0 stops via SC_STR_STOP[0] == 1)
+        loop SC_STR_STOP[p[i]] =? uint8(0) {i += 1}
         if i >=? n {break}
         let c=p[i]
         if depth =? 0 {
@@ -137,37 +174,85 @@ sc_name=(a:ScanWord b:ScanWord):>void=>$unsafe {
         su_name_len.push(b - a)
     }
 }
-# The declaration (or attributes) on the line at j: its names into the current unit; whether
-# the line held attributes alone (the declaration is on a later line).
-# p[n] is guaranteed 0 (NUL-terminated string), where SC_CLS_RO[0]==0, so inner byte scans
-# stop cleanly without per-byte bounds checks.
-sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
+sc_classify_attrs=(j0:ScanWord):>ScanWord=>$unsafe {
+    if j0 <? -999999 {return sc_classify_attrs(0)}
     let j=j0
     let p=sc_p
     let cls=sc_cls
     let fp=su_flags.ptr
     let u=sc_unit
+    loop p[j] =? b'@' {
+        let e=j + 1
+        loop cls[p[e]] =? 1 {e += 1}
+        let alen=e - (j + 1)
+        let a0=p[j + 1]
+        if alen =? 7 and a0 =? b'n' and ((p + j + 1) as ptr<uint32>)[0] =? 0x696D6F6E and p[j + 5] =? b'n' and p[j + 6] =? b'a' and p[j + 7] =? b'l' {fp[u] |= SU_NOMINAL}
+        else if alen =? 6 and a0 =? b'e' and ((p + j + 1) as ptr<uint32>)[0] =? 0x6F707865 and p[j + 5] =? b'r' and p[j + 6] =? b't' {fp[u] |= SU_EXPORT}
+        j=e
+        if p[j] =? b'(' {
+            let g=sc_group_end(j)
+            if g <? 0 {
+                fp[u] |= SU_EAGER
+                return -1
+            }
+            j=g
+        }
+        loop p[j] =? b' ' or p[j] =? b'\t' {j += 1}
+    }
+    j
+}
+sc_classify_multi=(j:ScanWord wlen:ScanWord k0:ScanWord c0:uint8):>bool=>$unsafe {
+    if j <? -999999 {return sc_classify_multi(0 0 0 0)}
+    let p=sc_p
+    let cls=sc_cls
+    let k=k0 + 1
+    let first=su_name_at.length
+    su_name_at.push(j)
+    su_name_len.push(wlen)
+    loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+    if cls[p[k]] =? 1 {
+        loop true {
+            let e=k
+            loop cls[p[e]] =? 1 {e += 1}
+            if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
+            k=e
+            loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+            if p[k] =? b'[' {
+                let g=sc_group_end(k)
+                if g <? 0 {break}
+                k=g
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+            }
+            if p[k] =? b',' {
+                k += 1
+                loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
+                if cls[p[k]] =? 1 {continue}
+                break
+            }
+            if (p[k] =? b'=' and p[k + 1] not=? b'=') or p[k] =? b':' {
+                if (wlen =? 3 and c0 =? b'u' and p[j + 1] =? b's' and p[j + 2] =? b'e') or (wlen =? 4 and ((p + j) as ptr<uint32>)[0] =? 0x6D6F7266) or (wlen =? 6 and c0 =? b'i' and ((p + j) as ptr<uint32>)[0] =? 0x6F706D69 and p[j + 4] =? b'r' and p[j + 5] =? b't') {break}
+                return true
+            }
+            break
+        }
+    }
+    su_name_at.truncate(first)
+    su_name_len.truncate(first)
+    false
+}
+# The declaration (or attributes) on the line at j: its names into the current unit; whether
+# the line held attributes alone (the declaration is on a later line).
+# p[n] is guaranteed 0 (NUL-terminated string), where SC_CLS_RO[0]==0, so inner byte scans
+# stop cleanly without per-byte bounds checks.
+sc_classify=(_src:string j0:ScanWord):>bool=>$unsafe {
+    let j=j0
+    let p=sc_p
+    let cls=sc_cls
     let attrs=false
     if p[j] =? b'@' {
-        loop p[j] =? b'@' {
-            let e=j + 1
-            loop cls[p[e]] =? 1 {e += 1}
-            let alen=e - (j + 1)
-            let a0=p[j + 1]
-            if alen =? 7 and a0 =? b'n' and ((p + j + 1) as ptr<uint32>)[0] =? 0x696D6F6E and p[j + 5] =? b'n' and p[j + 6] =? b'a' and p[j + 7] =? b'l' {fp[u] |= SU_NOMINAL}
-            else if alen =? 6 and a0 =? b'e' and ((p + j + 1) as ptr<uint32>)[0] =? 0x6F707865 and p[j + 5] =? b'r' and p[j + 6] =? b't' {fp[u] |= SU_EXPORT}
-            j=e
-            if p[j] =? b'(' {
-                let g=sc_group_end(j)
-                if g <? 0 {
-                    fp[u] |= SU_EAGER
-                    return false
-                }
-                j=g
-            }
-            loop p[j] =? b' ' or p[j] =? b'\t' {j += 1}
-            attrs=true
-        }
+        j=sc_classify_attrs(j)
+        if j <? 0 {return false}
+        attrs=true
     }
     let c0=p[j]
     if c0 =? 0 or c0 =? b'\n' or c0 =? b'#' or c0 =? b'\r' {return attrs}
@@ -179,7 +264,7 @@ sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
         if wlen =? 4 {
             let w4=((p + j) as ptr<uint32>)[0]
             if w4 =? 0x6E656877 { # "when"
-                fp[u] |= SU_WHEN
+                su_flags.ptr[sc_unit] |= SU_WHEN
                 return false
             }
             if w4 =? 0x6D756E65 { # "enum"
@@ -227,56 +312,22 @@ sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
         loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
         if p[k] =? b'[' {
             let g=sc_group_end(k)
-            if g <? 0 {fp[u] |= SU_EAGER; return false}
+            if g <? 0 {su_flags.ptr[sc_unit] |= SU_EAGER; return false}
             k=g
             loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
         }
         let ck=p[k]
         if (ck =? b'=' and p[k + 1] not=? b'=') or ck =? b':' {
             if (wlen =? 3 and c0 =? b'u' and p[j + 1] =? b's' and p[j + 2] =? b'e') or (wlen =? 4 and ((p + j) as ptr<uint32>)[0] =? 0x6D6F7266) or (wlen =? 6 and c0 =? b'i' and ((p + j) as ptr<uint32>)[0] =? 0x6F706D69 and p[j + 4] =? b'r' and p[j + 5] =? b't') {
-                fp[u] |= SU_EAGER
+                su_flags.ptr[sc_unit] |= SU_EAGER
                 return false
             }
             su_name_at.push(j)
             su_name_len.push(wlen)
             return false
         }
-        if ck =? b',' {
-            let first=su_name_at.length
-            su_name_at.push(j)
-            su_name_len.push(wlen)
-            k += 1
-            loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
-            if cls[p[k]] =? 1 {
-                loop true {
-                    let e=k
-                    loop cls[p[e]] =? 1 {e += 1}
-                    if e >? k {su_name_at.push(k); su_name_len.push(e - k)}
-                    k=e
-                    loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
-                    if p[k] =? b'[' {
-                        let g=sc_group_end(k)
-                        if g <? 0 {break}
-                        k=g
-                        loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
-                    }
-                    if p[k] =? b',' {
-                        k += 1
-                        loop p[k] =? b' ' or p[k] =? b'\t' {k += 1}
-                        if cls[p[k]] =? 1 {continue}
-                        break
-                    }
-                    if (p[k] =? b'=' and p[k + 1] not=? b'=') or p[k] =? b':' {
-                        if (wlen =? 3 and c0 =? b'u' and p[j + 1] =? b's' and p[j + 2] =? b'e') or (wlen =? 4 and ((p + j) as ptr<uint32>)[0] =? 0x6D6F7266) or (wlen =? 6 and c0 =? b'i' and ((p + j) as ptr<uint32>)[0] =? 0x6F706D69 and p[j + 4] =? b'r' and p[j + 5] =? b't') {break}
-                        return false
-                    }
-                    break
-                }
-            }
-            su_name_at.truncate(first)
-            su_name_len.truncate(first)
-        }
-        fp[u] |= SU_EAGER
+        if ck =? b',' and sc_classify_multi(j wlen k c0) {return false}
+        su_flags.ptr[sc_unit] |= SU_EAGER
         return false
     }
     if c0 =? b'(' {
@@ -287,10 +338,10 @@ sc_classify=(src:string j0:ScanWord):>bool=>$unsafe {
             sc_name(j + 1 k)
             return false
         }
-        fp[u] |= SU_EAGER
+        su_flags.ptr[sc_unit] |= SU_EAGER
         return false
     }
-    fp[u] |= SU_EAGER
+    su_flags.ptr[sc_unit] |= SU_EAGER
     false
 }
 sc_open=(at:ScanWord):>void=>$unsafe {
@@ -337,12 +388,12 @@ scan_source=(src:string):>[ScanWord ScanWord]=>$unsafe {
             i=__find_newline(p i n)
             if i >=? n {break}
             if i + 1 <? n and p[i + 1] >? b' ' {i += 1}
-            else {i=sc_next_line(i 0)}
+            else {i=sc_next_line0(i + 1)}
             continue
         }
         if c =? b' ' or c =? b'\t' or c =? b'\r' {
             # (an indented line here: the file's first)
-            i=sc_next_line(i 0)
+            i=sc_next_line0(i)
             continue
         }
         if c =? b'e' and sc_unit >=? 0 and su_flags[sc_unit] & SU_WHEN not=? 0 and sc_word_is(i "else") {
@@ -351,14 +402,14 @@ scan_source=(src:string):>[ScanWord ScanWord]=>$unsafe {
         }
         if c =? b')' or c =? b']' or c =? 125 {
             if sc_unit >=? 0 {su_flags[sc_unit] |= SU_EAGER}
-            i=sc_next_line(i 0)
+            i=sc_next_line0(i)
             continue
         }
         if sc_attr_open {sc_attr_open=false}
         else {sc_open(i)}
         sc_attr_open=sc_classify(src i)
         if su_flags[sc_unit] & SU_WHEN not=? 0 {i=sc_when_lines(i)}
-        else {i=sc_next_line(i 0)}
+        else {i=sc_next_line0(i)}
     }
     if sc_unit >=? 0 {su_end[sc_unit]=n}
     su_name0.push(su_name_at.length)
@@ -369,7 +420,7 @@ scan_source=(src:string):>[ScanWord ScanWord]=>$unsafe {
 # deeper than the innermost branch are skipped in bulk where its indentation is 4 or 8. Returns
 # where the next line that is not indented starts.
 sc_when_lines=(i0:ScanWord):>ScanWord=>$unsafe {
-    if sc_branch_dead(i0) {return sc_next_line(i0 0)}
+    if sc_branch_dead(i0) {return sc_next_line0(i0)}
     let p=sc_p
     let n=sc_n
     # (the branches' indentations, innermost last: branch[0..nb), its top bt; -1 until a
@@ -488,16 +539,67 @@ sc_target_cond=(j0:ScanWord):>ScanWord=>$unsafe {
     }
     -1
 }
-# from i, inside a line, past strings and comments to the start of the next line indented by at
-# most w columns (0, 4 or 8; any other w: the next line)
-sc_next_line=(i0:ScanWord w:ScanWord):>ScanWord=>$unsafe {
-    if w not=? 0 and w not=? 4 and w not=? 8 {return sc_line_end(i0) + 1}
+# Specialized w = 0 path for top-level declaration scanning.
+sc_next_line0=(i0:ScanWord):>ScanWord=>$unsafe {
     let p=sc_p
     let n=sc_n
     let i=i0
     loop true {
-        if w =? 0 {i=__find_line_delim(p i n)}
-        else if w =? 4 {i=__find_line_delim4(p i n)}
+        i=__find_line_delim(p i n)
+        if i >=? n {return n}
+        let ch=p[i]
+        if ch =? b'\n' {return i + 1}
+        if ch =? b'#' {
+            i=__find_newline(p i n)
+            if i >=? n {return n}
+            if i + 1 >=? n or p[i + 1] >? b' ' {return i + 1}
+            i += 1
+            continue
+        }
+        if ch =? b'\'' {
+            if i + 2 <? n {
+                let c1=p[i + 1]
+                if c1 not=? b'\\' and c1 not=? 123 and c1 not=? b'\'' and p[i + 2] =? b'\'' {
+                    i += 3
+                    continue
+                }
+                if c1 =? b'\\' and i + 3 <? n and p[i + 3] =? b'\'' and (i =? 0 or p[i - 1] not=? b'r') {
+                    i += 4
+                    continue
+                }
+            }
+        } else if i =? 0 or p[i - 1] not=? b'r' {
+            let c1=p[i + 1]
+            if c1 =? b'"' {
+                if i + 2 >=? n or p[i + 2] not=? b'"' {
+                    i += 2
+                    continue
+                }
+            } else if SC_DQ_STOP[c1] =? uint8(0) {
+                let j=i + 2
+                loop SC_DQ_STOP[p[j]] =? uint8(0) {j += 1}
+                if p[j] =? b'"' {
+                    i=j + 1
+                    continue
+                }
+            }
+        }
+        let raw=i >? 0 and p[i - 1] =? b'r' and (i <? 2 or not sc_ident_char(p[i - 2]))
+        i=sc_skip_str(i raw)
+        if i <? 0 {return n}
+    }
+    n
+}
+# from i, inside a line, past strings and comments to the start of the next line indented by at
+# most w columns (0, 4 or 8; any other w: the next line)
+sc_next_line=(i0:ScanWord w:ScanWord):>ScanWord=>$unsafe {
+    if w =? 0 {return sc_next_line0(i0)}
+    if w not=? 4 and w not=? 8 {return sc_line_end(i0) + 1}
+    let p=sc_p
+    let n=sc_n
+    let i=i0
+    loop true {
+        if w =? 4 {i=__find_line_delim4(p i n)}
         else {i=__find_line_delim8(p i n)}
         if i >=? n {return n}
         let ch=p[i]

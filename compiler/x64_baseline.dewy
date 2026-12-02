@@ -8025,7 +8025,12 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     }
     # Direct call (aux == 0)
     let sym:BlWord=BlWord(nd0[0].sym)
-    if bl_sp_mode and not bl_eval_call_sp_pre(e  sym) {return}
+    if bl_sp_mode {
+        if bl_no_call_hooks and sym >? 0 and sym not=? runtime_memeq and sym not=? runtime_streq and not fns.ptr[sym].cabi and not fns.ptr[sym].has_env {
+            bl_scan_calls += 1
+            bl_scan_fn_calls += 1
+        } else if not bl_eval_call_sp_pre(e  sym) {return}
+    }
     let fp=fns.ptr + sym
     let rtp0:BlWord=BlWord(fp[0].ret)
     let rtp:BlWord=if types.ptr[rtp0].kind =? 'var' {prune(rtp0)} else {rtp0}
@@ -8034,7 +8039,11 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         rinfo=bl_ty_info.ptr[rtp]
         if rinfo =? 0 {rinfo=bl_tinfo_slow(rtp)}
     }
-    if bl_sp_mode and not bl_eval_call_sp_post(e  rtp0  rtp  rinfo) {return}
+    if bl_sp_mode {
+        if rtp not=? T_NEVER and (rinfo & 1) not=? 0 and BlWord(nodes.ptr[e].type) =? rtp0 {
+            if (rinfo & 80) =? 16 {bl_scan_managed=true}
+        } else if not bl_eval_call_sp_post(e  rtp0  rtp  rinfo) {return}
+    }
     let fp1=fns.ptr + sym
     if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
     if fp1[0].parallel_api {race_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}

@@ -237,21 +237,72 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
                 xs.push(u)
                 pm_exports[mi]=xs
             }
-            loop x in [PreludeWord(name0[u])..PreludeWord(name0[u + 1])) {pn_post(pn_entry(p + name_at[x] name_len[x]) u)}
+            loop x in [PreludeWord(name0[u])..PreludeWord(name0[u + 1])) {pn_entry_post(p + name_at[x] name_len[x] u)}
         }
     }
     modules[mi].decls=prelude_parse_units(eager)
     ic_restore(icb)
     true
 }
+pn_init=():>void=>$unsafe {
+    if pn_slots.length <? 0 {pn_init(); return}
+    pn_slots=fill(int32(0) 1 << 12)
+    pn_entries.reserve(1024)
+    pn_posts.reserve(1024)
+}
+pn_grow=():>void=>$unsafe {
+    if pn_slots.length <? 0 {pn_grow(); return}
+    pn_slots=fill(int32(0) pn_slots.length * 2)
+    let mask=PreludeWord(pn_slots.length) - 1
+    let slots=pn_slots.ptr
+    let entries=pn_entries.ptr
+    loop k in [0..PreludeWord(pn_entries.length)) {
+        let kh=PreludeWord(entries[k].hash)
+        let j=kh & mask
+        loop slots[j] not=? 0 {j=(j + 1) & mask}
+        slots[j]=PreludeI32((((kh >> 16) & 0x1FFF) << 18) | (k + 1))
+    }
+}
+pn_entry_post=(p:ptr<uint8> n:PreludeWord u:PreludeWord):>void=>$unsafe {
+    if pn_slots.length =? 0 {pn_init()}
+    let h=PreludeWord(hash_bytes(p n))
+    let tag:PreludeWord=(h >> 16) & 0x1FFF
+    let mask=PreludeWord(pn_slots.length) - 1
+    let i=h & mask
+    let slots=pn_slots.ptr
+    let entries=pn_entries.ptr
+    loop true {
+        let s0=PreludeWord(slots[i])
+        if s0 =? 0 {break}
+        if (s0 >> 18) =? tag {
+            let e=(s0 & 0x3FFFF) - 1
+            if entries[e].hash =? h and entries[e].len =? n and __mem_eq(entries[e].at p n) {
+                let last=PreludeWord(entries[e].last)
+                if last >=? 0 and PreludeWord(pn_posts.ptr[last].unit) =? u {return}
+                let k=PreludeI32(pn_posts.length)
+                pn_posts.push(PnPost(PreludeI32(u) -1))
+                if last <? 0 {entries[e].post=k} else {pn_posts.ptr[last].next=k}
+                entries[e].last=k
+                if entries[e].done {
+                    entries[e].done=false
+                    pn_pending += 1
+                }
+                return
+            }
+        }
+        i=(i + 1) & mask
+    }
+    let e=PreludeWord(pn_entries.length)
+    let k=PreludeI32(pn_posts.length)
+    pn_posts.push(PnPost(PreludeI32(u) -1))
+    pn_entries.push(PnEntry(h p n k k false))
+    pn_pending += 1
+    slots[i]=PreludeI32((tag << 18) | (e + 1))
+    if PreludeWord(pn_entries.length) * 2 >? PreludeWord(pn_slots.length) {pn_grow()}
+}
 # The index entry of the name at p[0..n), made if it is new
 pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
-    # (room for the library's names without growing)
-    if pn_slots.length =? 0 {
-        pn_slots=fill(int32(0) 1 << 12)
-        pn_entries.reserve(1024)
-        pn_posts.reserve(1024)
-    }
+    if pn_slots.length =? 0 {pn_init()}
     let h=PreludeWord(hash_bytes(p n))
     let tag:PreludeWord=(h >> 16) & 0x1FFF
     let mask=PreludeWord(pn_slots.length) - 1
@@ -271,19 +322,7 @@ pn_entry=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
     pn_entries.push(PnEntry(h p n -1 -1 false))
     pn_pending += 1
     slots[i]=PreludeI32((tag << 18) | (e + 1))
-    if PreludeWord(pn_entries.length) * 2 >? PreludeWord(pn_slots.length) {
-        # (grown: every entry placed again)
-        pn_slots=fill(int32(0) pn_slots.length * 2)
-        mask=PreludeWord(pn_slots.length) - 1
-        slots=pn_slots.ptr
-        entries=pn_entries.ptr
-        loop k in [0..PreludeWord(pn_entries.length)) {
-            let kh=PreludeWord(entries[k].hash)
-            let j=kh & mask
-            loop slots[j] not=? 0 {j=(j + 1) & mask}
-            slots[j]=PreludeI32((((kh >> 16) & 0x1FFF) << 18) | (k + 1))
-        }
-    }
+    if PreludeWord(pn_entries.length) * 2 >? PreludeWord(pn_slots.length) {pn_grow()}
     e
 }
 # Unit u among the units declaring entry e (once, however many of its names it is)

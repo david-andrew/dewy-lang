@@ -655,10 +655,14 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
     let sl=dx_g_slots as ptr<uint64>
     let flags:DxWord=0
     loop i <? stopw {
-        if (sl as DxUWord) >=? (dx_g_slots_guard as DxUWord) {
+        let avail:DxWord=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
+        if avail <=? 0 {
             dx_grow_guard(((sl as DxWord) - (dx_g_slots as DxWord)) >> 5)
             sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+            avail=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
         }
+        let chunk:DxWord=if i + avail <? stopw {i + avail} else {stopw}
+        loop i <? chunk {
         let c0=bytes[i]
         if c0 <=? 32 {
             if c0 =? b' ' {
@@ -668,25 +672,25 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 if c0 <=? 32 {
                     if c0 =? b' ' {
                         i+=1
-                        loop i + 4 <=? stopw and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
+                        loop i + 4 <=? chunk and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
                         loop bytes[i] =? b' ' {i+=1}
                         c0=bytes[i]
                     }
-                    if i >=? stopw {break}
+                    if i >=? chunk {break}
                     if c0 <? 32 {
                         if c0 =? b'\n' {
                             flags |= 256
                             i+=1
-                            loop i + 4 <=? stopw and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
+                            loop i + 4 <=? chunk and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
                             loop bytes[i] =? b' ' {i+=1}
-                            if i >=? stopw {break}
+                            if i >=? chunk {break}
                             c0=bytes[i]
                             if c0 <=? 32 {continue}
                         } else {
                             let wcls=dx_cur_cls
                             if (wcls[c0] & 16) not=? 0 {
                                 i+=1
-                                loop i <? stopw {
+                                loop i <? chunk {
                                     let wc=bytes[i]
                                     if wc =? b'\n' {flags |= 256}
                                     else if (wcls[wc] & 16) =? 0 {break}
@@ -696,13 +700,13 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                             }
                         }
                     }
-                } else if i >=? stopw {break}
+                } else if i >=? chunk {break}
             } else if c0 =? b'\n' {
                 flags |= 257
                 i+=1
-                loop i + 4 <=? stopw and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
+                loop i + 4 <=? chunk and ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
                 loop bytes[i] =? b' ' {i+=1}
-                if i >=? stopw {break}
+                if i >=? chunk {break}
                 c0=bytes[i]
                 if c0 <=? 32 {continue}
             } else {
@@ -710,7 +714,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 if (wcls[c0] & 16) not=? 0 {
                     flags |= 1
                     i+=1
-                    loop i <? stopw {
+                    loop i <? chunk {
                         let wc=bytes[i]
                         if wc =? b'\n' {flags |= 256}
                         else if (wcls[wc] & 16) =? 0 {break}
@@ -733,7 +737,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 let n:DxWord=i - start
                 sl[1]=DxUWord(start)
                 sl[2]=DxUWord(i)
-                if n <=? 8 and start + 8 <=? stopw {
+                if n <=? 8 and start + 8 <=? chunk {
                     let icp=dx_ic_p
                     let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
                     let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
@@ -760,16 +764,17 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 flags=0
                 continue
             }
-            if c0 =? b'r' {
+            let ch1=bytes[i]
+            if ch1 =? b'r' {
                 let q1=bytes[i + 1]
                 if q1 =? b'"' or q1 =? b'\'' {
                     i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
                     sl=(dx_g_slots + dx_g_count) as ptr<uint64>
                     flags=dx_g_flags
-                    continue
+                    break
                 }
             }
-            let id1=DxWord(dx_id1_p[c0])
+            let id1=DxWord(dx_id1_p[ch1])
             if id1 >? 0 {
                 sl[0]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id1)) << 32)
                 sl[1]=DxUWord(i)
@@ -804,7 +809,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
             let next=bytes[start + 1]
             let stag:DxWord=0
             if next <? 128 {
-                let idx=(DxWord(c0) << 7) | DxWord(next)
+                let idx=(DxWord(bytes[start]) << 7) | DxWord(next)
                 stag=DxWord(dx_g_sym_tags[idx])
             }
             if stag not=? 0 {
@@ -817,6 +822,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
                     i=dx_handle_lazy_body(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
                     sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+                    break
                 }
             } else {
                 i=dx_handle_op_slow(bytes start stopw flags sl)
@@ -827,7 +833,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
         if dk =? 128 {
             let start:DxWord=i
             let c1=bytes[i + 1]
-            if not (c0 =? b'0' and (c1 >=? 128 or tbl[c1] =? 129)) {
+            if not (bytes[start] =? b'0' and (c1 >=? 128 or tbl[c1] =? 129)) {
                 i+=1
                 loop b'0' <=? bytes[i] and bytes[i] <=? b'9' {i+=1}
                 let ec=bytes[i]
@@ -845,6 +851,8 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
         i=dx_handle_other(bytes i stopw DxWord(dk) - 22 (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
         sl=(dx_g_slots + dx_g_count) as ptr<uint64>
         flags=dx_g_flags
+        break
+        }
     }
     dx_g_flags=flags
     ((sl as DxWord) - (dx_g_slots as DxWord)) >> 5

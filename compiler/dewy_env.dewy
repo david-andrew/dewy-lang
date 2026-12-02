@@ -1,0 +1,51 @@
+$runtime_checks
+from p"@lib/core/os.jo" import (__cstr env)
+
+DewyEnvWord:type=int64<overflow='wrap'>
+let dewy_env_ready:bool=false
+let dewy_env_ptrs:array<ptr<uint8>>=[]
+let dewy_env_klens:array<int64>=[]
+
+# Single-pass scan of the process environment for DEWY_* variables (cached in-run).
+dewy_env_init=():>void=>$unsafe {
+    dewy_env_ready=true
+    let sp=__argv() as ptr<int64>
+    let argc=DewyEnvWord(sp[0])
+    let envp=(sp + 2 + argc) as ptr<ptr<uint8>>
+    let i:DewyEnvWord=0
+    loop envp[i] not=? (uint64(0) as ptr<uint8>) {
+        let e=envp[i]
+        if e[0] =? b'D' and e[1] =? b'E' and e[2] =? b'W' and e[3] =? b'Y' and e[4] =? b'_' {
+            let k:DewyEnvWord=5
+            loop e[k] not=? uint8(0) and e[k] not=? b'=' {k += 1}
+            if e[k] =? b'=' {
+                dewy_env_ptrs.push(e)
+                dewy_env_klens.push(int64(k))
+            }
+        }
+        i += 1
+    }
+}
+
+dewy_env=(name:string):>string | none=>$unsafe {
+    if $target.os =? 'linux' or $target.os =? 'mac' {
+        let n=DewyEnvWord((name as array<uint8>).length)
+        let np=(name as array<uint8>).ptr
+        if n >=? 5 and np[0] =? b'D' and np[1] =? b'E' and np[2] =? b'W' and np[3] =? b'Y' and np[4] =? b'_' {
+            if not dewy_env_ready {dewy_env_init()}
+            let cnt=DewyEnvWord(dewy_env_ptrs.length)
+            let pp=dewy_env_ptrs.ptr
+            let kp=dewy_env_klens.ptr
+            let i:DewyEnvWord=0
+            loop i <? cnt {
+                if DewyEnvWord(kp[i]) =? n {
+                    let e=pp[i]
+                    if __mem_eq(e + 5 np + 5 n - 5) {return __cstr(e + n + 1)}
+                }
+                i += 1
+            }
+            return none
+        }
+    }
+    env(name)
+}

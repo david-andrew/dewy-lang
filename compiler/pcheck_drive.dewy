@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"@lib/core/rt.jo" import (__olen __write_fd)
-from p"@lib/core/os.jo" import (__zstr env eprint exit)
+from p"@lib/core/os.jo" import (__zstr eprint exit)
 from p"ast.jo" import (NF_EXTERN has_flag kid kid2 nkids nkids2 nodes)
 from p"check.jo" import (FK_GENERATOR FK_LAMBDA FK_NORMAL FK_PARTIAL check_all fns global_read globals modules open_globals target_arm64 target_macos target_wasm target_windows test_mode watch_build)
 from p"checks_thin.dewy" import (check_fn_body)
@@ -28,6 +28,7 @@ from p"lower_analysis.dewy" import (fn_resizes_direct fn_writes_direct)
 from p"main.jo" import (host_ir lower_only repl_image)
 from p"ownership.jo" import (ownership_decls)
 from p"par.jo" import (ParIn pr)
+from p"dewy_env.dewy" import (dewy_env)
 from p"worker_entries.dewy" import (emit_workers par_read)
 from p"par_ops.dewy" import (pr_ints pw pw_ints)
 from p"pcheck.jo" import (pc_active pc_child pc_collect pc_emit pc_fds pc_missing pc_owner pc_pids pc_prechecking pc_prefix pc_reordered pc_smalls pc_tried pc_warn_pos pc_warn_text pc_weights pc_workers)
@@ -104,7 +105,7 @@ pc_try=(start:PcWord):>void=>$unsafe {
         pc_prefix += 1
         if pc_prefix <=? 2 {return}
         pc_tried=true
-        if emit_workers() <? 2 or (env("DEWY_PCHECK") ?? "") =? "0" or (env("DEWY_FUSED") ?? "") =? "0" {return}
+        if emit_workers() <? 2 or (dewy_env("DEWY_PCHECK") ?? "") =? "0" or (dewy_env("DEWY_FUSED") ?? "") =? "0" {return}
         if target_wasm or target_arm64 or target_windows or target_macos or opt_release or dbg_on or watch_build or repl_image or lower_only or host_ir or ra_stat or (ra_dump as array<uint8>).length >? 0 or not queue_emit or ide_on or errors_only or test_mode or check_all {return}
         if open_globals.length not=? 0 or not pc_features() {return}
         let roots:array<int64>=[]
@@ -138,7 +139,7 @@ pc_try=(start:PcWord):>void=>$unsafe {
             lib_cursor += 1
         }
         pc_prechecking=false
-        if env("DEWY_PAR_TIME") not=? none {eprint("pcheck: checked {lib_checked} pending library instances before fork")}
+        if dewy_env("DEWY_PAR_TIME") not=? none {eprint("pcheck: checked {lib_checked} pending library instances before fork")}
         if open_globals.length not=? 0 or not pc_features() {return}
         let ew:PcWord=PcWord(emit_workers())
         let n:PcWord=if ew <? 4 {ew} else {4}
@@ -192,7 +193,7 @@ pc_try=(start:PcWord):>void=>$unsafe {
                 pc_emit=output >> 32
                 # Speculative output is replayed by the parent; trace reports use the payload.
                 let nullfd=syscall(2 data(__zstr("/dev/null")) 1 0)
-                if env("DEWY_FUSED_TRACE") not=? none {
+                if dewy_env("DEWY_FUSED_TRACE") not=? none {
                     fz_trace_fd=syscall(319 data(__zstr("dewy-trace")) 0)
                     if fz_trace_fd >=? 0 {ps_close(nullfd) nullfd=fz_trace_fd}
                 }
@@ -250,7 +251,7 @@ pc_try=(start:PcWord):>void=>$unsafe {
                 }
                 dc_replay()
             }
-            if env("DEWY_PAR_TIME") not=? none {eprint("pcheck: parsed deferred bodies before checking")}
+            if dewy_env("DEWY_PAR_TIME") not=? none {eprint("pcheck: parsed deferred bodies before checking")}
             let ack:array<uint8>=[]
             pw(@ack 1)
             loop fd in controls {pc_send(fd ack)}
@@ -277,7 +278,7 @@ pc_try=(start:PcWord):>void=>$unsafe {
             pc_pids=[]
             pc_fds=[]
             pc_owner=[]
-            if env("DEWY_PAR_TIME") not=? none {eprint("pcheck: closed-state check rejected")}
+            if dewy_env("DEWY_PAR_TIME") not=? none {eprint("pcheck: closed-state check rejected")}
             return
         }
         # Broadcast in partition order, which is also serial root order.
@@ -293,11 +294,11 @@ pc_try=(start:PcWord):>void=>$unsafe {
         }
         pc_merge(merged)
         pc_active=true
-        if env("DEWY_PAR_TIME") not=? none {eprint("pcheck: {n} workers checked {roots.length} roots")}
+        if dewy_env("DEWY_PAR_TIME") not=? none {eprint("pcheck: {n} workers checked {roots.length} roots")}
     }
 }
 pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$unsafe {
-    if (env("DEWY_PCHECK_FAIL") ?? "") =? "check" {exit(1)}
+    if (dewy_env("DEWY_PCHECK_FAIL") ?? "") =? "check" {exit(1)}
     let f0=fns.length
     let t0=types.length
     let g0=globals.length
@@ -381,7 +382,7 @@ pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$un
     pw(@out fn_used.length)
     loop [d _] in fn_used {pw(@out d)}
     pw(@out 0x5043484B)
-    let barrier_fail=(env("DEWY_PCHECK_FAIL") ?? "") =? "barrier"
+    let barrier_fail=(dewy_env("DEWY_PCHECK_FAIL") ?? "") =? "barrier"
     if barrier_fail {ps_close(infd)}
     __write_fd(outfd data(out) out.length)
     ps_close(outfd)

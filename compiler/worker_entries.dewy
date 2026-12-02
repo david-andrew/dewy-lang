@@ -1,16 +1,20 @@
 $runtime_checks
 from p"util.jo" import (word_of_text)
 from p"par.jo" import ParIn
-from p"@lib/core/os.jo" import (env)
+from p"dewy_env.dewy" import (dewy_env)
 
 WorkerEntryWord:type=int64<overflow='wrap'>
+let emit_workers_val:WorkerEntryWord=-1
+let emit_workers_set:bool=false
+
 # (DEWY_EMIT_WORKERS=n: how many; 1: none. DEWY_EMIT_FORCE=1: workers even for a small
 # program, for tests. DEWY_PAR_TIME=1: how long each part took)
 emit_workers=():>int64=>{
-    let n:WorkerEntryWord=1
-    n=min(cpu_count() 16)
-    let w=env("DEWY_EMIT_WORKERS")
-    if w not=? none {n=word_of_text(w) ?? n}
+    if emit_workers_set {return emit_workers_val}
+    let w=dewy_env("DEWY_EMIT_WORKERS")
+    let n:WorkerEntryWord=if w not=? none {word_of_text(w) ?? min(cpu_count() 16)} else {min(cpu_count() 16)}
+    emit_workers_val=n
+    emit_workers_set=true
     n
 }
 # everything a pipe gives until it is closed

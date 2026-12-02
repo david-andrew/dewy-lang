@@ -1,54 +1,120 @@
 $runtime_checks
 
-from p"dewy_tokens.dewy" import (DewyToken dn_token_text)
+from p"dewy_tokens.dewy" import (DewyToken)
 from p"dewy_fast_lex.dewy" import dn_ident_start
 from p"lex.jo" import lx_cls
-from p"@lib/core/str.jo" import (is_alpha is_digit)
 
 # The Jo owner binds its two array headers once. No table view survives a
 # resize; the 128-by-128 punctuation table is fixed throughout both passes.
 SymbolWord:type=int64<overflow='wrap'>
 let symbol_classes:ptr<array<uint8>>=$unsafe (uint64(0) as ptr<array<uint8>>)
 let symbol_tokens:ptr<array<DewyToken>>=$unsafe (uint64(0) as ptr<array<DewyToken>>)
+const DN_CLS_OR:array<uint8 length=128>=[
+     0  0  0  0  0  0  0  0  0 16 16  0  0 16  0  0 \
+     0  0  0  0  0  0  0  0  0  0  0  0  0  0  0  0 \
+    16  0  0  0  0  0  0  0  0  0  0  0  0  0  0  0 \
+    12 12 12 12 12 12 12 12 12 12  0  0  0  0  0  0 \
+     0  8  8  8  8  8  8  8  8  8  8  8  8  8  8  8 \
+     8  8  8  8  8  8  8  8  8  8  8  0  0  0  0 12 \
+     0  8  8  8  8  8  8  8  8  8  8  8  8  8  8  8 \
+     8  8  8  8  8  8  8  8  8  8  8  0  0  0  0  0
+]
 frontend_symbols_bind=(classes:ptr<int64> symbols:ptr<int64>):>int64=>{
     symbol_classes=classes as ptr<array<uint8>>
     symbol_tokens=symbols as ptr<array<DewyToken>>
     0
 }
+dn_fill_row=(sp:ptr<DewyToken> ch:SymbolWord tok:DewyToken):>void=>$unsafe {
+    let base=sp + (ch << 7)
+    base[0]=tok
+    let tv=uint64((base as ptr<uint32>)[0])
+    let pair=tv | (tv << 32)
+    let row=base as ptr<uint64>
+    let i:SymbolWord=0
+    loop i <? 64 {
+        row[i]=pair
+        row[i + 1]=pair
+        row[i + 2]=pair
+        row[i + 3]=pair
+        i += 4
+    }
+}
 dn_init_symbols=():>void=>$unsafe {
-    symbol_classes[0]=fill(uint8(0) 256)
-    let classes=symbol_classes[0].ptr
-    loop c in [SymbolWord(0)..256) {
-        let bits:SymbolWord=SymbolWord(lx_cls[c])
-        if is_digit(uint8(c)) or c =? 95 {bits |= 4}
-        if is_digit(uint8(c)) or is_alpha(uint8(c)) or c =? 95 {bits |= 8}
-        if c =? 32 or c =? 9 or c =? 13 or c =? 10 {bits |= 16}
-        if bits & 2 not=? 0 and c >=? 128 {bits=(bits & (2 xor -1)) | 32}
-        classes[c]=uint8(bits)
+    let cls_arr:array<uint8>=[]
+    cls_arr.resize(256)
+    let classes=cls_arr.ptr
+    let lxp=lx_cls
+    loop c in [SymbolWord(0)..128) {
+        classes[c]=lxp[c] | DN_CLS_OR[c]
     }
-    symbol_tokens[0]=fill('none' 128 * 128)
-    let symbols=symbol_tokens[0].ptr
-    let longer=fill(false 128 * 128)
-    # Frozen Jo visits enum ordinals 1 through kw_or_throw, inclusive. Keep
-    # that exact order, including the dotted tokens sharing first-two bytes.
-    let tokens:array<DewyToken>=['lparen' 'rparen' 'lbrack' 'rbrack' 'lbrace' 'rbrace' 'langle' 'rangle' 'colon' 'dot' 'comma' 'semi' 'assign' 'plus' 'minus' 'star' 'slash' 'percent' 'at' 'amp' 'pipe' 'caret' 'question' 'bang' 'tilde' 'not_ge' 'not_le' 'not_eq' 'not_gt' 'not_lt' 'ge' 'le' 'floor_assign' 'shl_assign' 'shr_assign' 'ellipsis' 'function' 'returns' 'arrow' 'eq' 'gt' 'lt' 'plus_assign' 'minus_assign' 'star_assign' 'slash_assign' 'power_assign' 'percent_assign' 'coalesce' 'floor' 'shl' 'shr' 'range' 'pipe_right' 'pipe_left' 'angle_assign' 'is_type' 'isnt_type' 'contains' 'not_contains' 'kw_let' 'kw_const' 'kw_return' 'kw_break' 'kw_continue' 'kw_import' 'kw_from' 'kw_else' 'kw_if' 'kw_loop' 'kw_match' 'kw_test' 'kw_not' 'kw_as' 'kw_transmute' 'kw_or' 'kw_xor' 'kw_and' 'kw_in' 'dot_not_ge' 'dot_not_le' 'dot_not_eq' 'dot_not_gt' 'dot_not_lt' 'dot_ge' 'dot_le' 'dot_floor_assign' 'dot_plus_assign' 'dot_minus_assign' 'dot_star_assign' 'dot_slash_assign' 'dot_percent_assign' 'dot_power_assign' 'dot_floor' 'dot_eq' 'dot_gt' 'dot_lt' 'dot_plus' 'dot_minus' 'dot_star' 'dot_slash' 'dot_percent' 'dot_caret' 'multiply_apply' 'call' 'broadcast_call' 'index' 'type_apply' 'range_apply' 'statement_end' 'amp_assign' 'pipe_assign' 'and_assign' 'or_assign' 'xor_assign' 'kw_of' 'kw_or_throw']
-    loop token in tokens {
-        let text=dn_token_text(token) as array<uint8>
-        let width=text.length
-        if width =? 0 or dn_ident_start(text[0]) {continue}
-        let first:SymbolWord=SymbolWord(text[0]) << 7
-        if width =? 1 {
-            loop next in [SymbolWord(0)..128) {symbols[first + next]=token}
-        }
+    loop c in [SymbolWord(128)..256) {
+        let bits=lxp[c]
+        if (bits & uint8(2)) not=? uint8(0) {bits=(bits & uint8(253)) | uint8(32)}
+        classes[c]=bits
     }
-    loop token in tokens {
-        let text=dn_token_text(token) as array<uint8>
-        if text.length <? 2 or dn_ident_start(text[0]) {continue}
-        let slot:SymbolWord=(SymbolWord(text[0]) << 7) + SymbolWord(text[1])
-        if text.length >? 2 {
-            longer[slot]=true
-            symbols[slot]='none'
-        }
-        else if not longer[slot] {symbols[slot]=token}
-    }
+    symbol_classes[0]=cls_arr
+    let sym_arr:array<DewyToken>=[]
+    sym_arr.resize(128 * 128)
+    let sp=sym_arr.ptr
+    dn_fill_row(sp 40 'lparen')
+    dn_fill_row(sp 41 'rparen')
+    dn_fill_row(sp 91 'lbrack')
+    dn_fill_row(sp 93 'rbrack')
+    dn_fill_row(sp 123 'lbrace')
+    dn_fill_row(sp 125 'rbrace')
+    dn_fill_row(sp 60 'langle')
+    dn_fill_row(sp 62 'rangle')
+    dn_fill_row(sp 58 'colon')
+    dn_fill_row(sp 46 'dot')
+    dn_fill_row(sp 44 'comma')
+    dn_fill_row(sp 59 'semi')
+    dn_fill_row(sp 61 'assign')
+    dn_fill_row(sp 43 'plus')
+    dn_fill_row(sp 45 'minus')
+    dn_fill_row(sp 42 'star')
+    dn_fill_row(sp 47 'slash')
+    dn_fill_row(sp 37 'percent')
+    dn_fill_row(sp 64 'at')
+    dn_fill_row(sp 38 'amp')
+    dn_fill_row(sp 124 'pipe')
+    dn_fill_row(sp 94 'caret')
+    dn_fill_row(sp 63 'question')
+    dn_fill_row(sp 33 'bang')
+    dn_fill_row(sp 126 'tilde')
+    # 2-byte punctuation tokens not shadowed by any 3+-byte token
+    sp[7870]='function'
+    sp[7486]='returns'
+    sp[5822]='arrow'
+    sp[7871]='eq'
+    sp[7999]='gt'
+    sp[7743]='lt'
+    sp[5565]='plus_assign'
+    sp[5821]='minus_assign'
+    sp[5437]='star_assign'
+    sp[6077]='slash_assign'
+    sp[12093]='power_assign'
+    sp[4797]='percent_assign'
+    sp[8127]='coalesce'
+    sp[15934]='pipe_right'
+    sp[7804]='pipe_left'
+    sp[4925]='amp_assign'
+    sp[15933]='pipe_assign'
+    # 3+-byte token prefixes cleared to none so the full scanner handles them
+    sp[5925]='none'
+    sp[5930]='none'
+    sp[5931]='none'
+    sp[5933]='none'
+    sp[5934]='none'
+    sp[5935]='none'
+    sp[5948]='none'
+    sp[5949]='none'
+    sp[5950]='none'
+    sp[5982]='none'
+    sp[5998]='none'
+    sp[6063]='none'
+    sp[7740]='none'
+    sp[7741]='none'
+    sp[7997]='none'
+    sp[7998]='none'
+    symbol_tokens[0]=sym_arr
 }

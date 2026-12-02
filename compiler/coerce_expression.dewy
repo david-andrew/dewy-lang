@@ -68,11 +68,17 @@ coerce=(n:int64 target:int64):>int64=>$unsafe {
     if target =? 0 {return n}
     let nd=nodes.ptr + n
     let nt0=CoerceExpressionWord(nd[0].type)
-    if nt0 =? target and (CoerceExpressionWord(nd[0].flags) & NF_LITERAL) =? 0 {
+    if nt0 =? target {
+        let fl0=CoerceExpressionWord(nd[0].flags)
         let nk0=nd[0].kind
-        if nk0 not=? 'str_lit' and nk0 not=? 'float_lit' {
-            let tk=types.ptr[target].kind
-            if tk not=? 'var' and tk not=? 'refined' and tk not=? 'callable' {return n}
+        if (fl0 & NF_LITERAL) =? 0 {
+            if nk0 not=? 'str_lit' and nk0 not=? 'float_lit' {
+                let tk=types.ptr[target].kind
+                if tk not=? 'var' and tk not=? 'refined' and tk not=? 'callable' {return n}
+            }
+        } else if nk0 =? 'int_lit' and (target =? T_MATH_INT or (target =? T_INT and (fl0 & NF_U64) =? 0)) {
+            nd[0].flags=int32<overflow='wrap'>(fl0 & ~NF_LITERAL)
+            return n
         }
     }
     coerce_mid(n target)
