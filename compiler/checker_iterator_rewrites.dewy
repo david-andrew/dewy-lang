@@ -1,16 +1,17 @@
 $runtime_checks
+from p"facts_library.dewy" import (fact_library_call)
 from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
-from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
-from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT add_flag has_flag kid kids mk nkids nodes set_list)
+from p"checked_expression_nodes.dewy" import (bc_bin capture_value type_node_of)
+from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_SQUOTE NF_ZIP_GRAPHEME add_flag has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"check.jo" import (syms throwing_iters universe)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_let bc_method)
 from p"checks_stmt_hooks.dewy" import (for_date_range_value)
 from p"checks_thin.dewy" import (check_stmt dewy_iterator_type)
 from p"checker_generators.dewy" import (gen_in_lazy)
-from p"checks_thin_expr.dewy" import (is_dewy_cursor_iter is_map_type sequence_length_name)
+from p"checks_thin_expr.dewy" import (is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type sequence_length_name)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_ops.dewy" import (value_members)
 from p"expr.jo" import (bc_count)
@@ -19,7 +20,7 @@ from p"parser_shared.dewy" import (lx_block lx_bool lx_if lx_index lx_let)
 from p"select_checks.dewy" import (standard_wait_outcome)
 from p"type_member_checks.dewy" import (handle_outcomes)
 from p"type_ops.dewy" import (is_soa)
-from p"types.jo" import (T_NONE prune structs types)
+from p"types.jo" import (T_NONE T_STR prune structs types)
 from p"util.jo" import (intern name_of)
 from p"node_store.dewy" import (node_sval node_with_sval)
 
@@ -42,7 +43,16 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     if nv =? 2 {index=name_of(IteratorRewriteWord(nodes[kid(s 0)].name))}
     let name=IteratorRewriteWord(nodes[kid(s nv - 1)].name)
     add_flag(it NF_CHECKED)
-    let setup:array<int64>=[bc_let(seq it pos) bc_let(index bc_int(-1 pos) pos)]
+    let setup:array<int64>=[]
+    let text:IteratorRewriteWord=0
+    if nv =? 2 and is_dewy_grapheme_iter(ntype(it)) and fact_library_call(it "__dewy_grapheme_iter") {
+        text=capture_value(kid(it 0) T_STR @setup)
+        set_kid(it 0 text)
+        seq="$zip_cursor{serial}"
+        index="$zip_index{serial}"
+    }
+    setup.push(bc_let(seq it pos))
+    setup.push(bc_let(index bc_int(-1 pos) pos))
     let done=bc_call("__dewy_iter_done" [bc_ident(seq pos) bc_ident(index pos)] pos)
     let value=bc_call("__dewy_iter_value" [bc_ident(seq pos) bc_ident(index pos)] pos)
     let advance:array<int64>=[]
@@ -60,6 +70,11 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
         advance.push(lx_assign(bc_ident("{tag}cursor" pos) 'pluseq' bc_ident("{tag}delta" pos) pos))
     }
     let head:array<int64>=[lx_assign(bc_ident(index pos) 'pluseq' bc_int(1 pos) pos) lx_if(done mk('break_' pos) pos) lx_let(name value pos)]
+    let ordinal:IteratorRewriteWord=0
+    if text not=? 0 {
+        ordinal=bc_ident(index pos)
+        head.push(lx_let(IteratorRewriteWord(nodes[kid(s 0)].name) ordinal pos))
+    }
     if counted {head.pop(1);}
     loop item in advance {head.push(item)}
     loop item in kids(IteratorRewriteWord(nodes[s].b)) {head.push(item)}
@@ -87,6 +102,12 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     let replacement=lx_block(setup pos)
     nodes[s]=nodes[replacement]
     check_stmt(s)
+    # Only a fresh bundled cursor and its own step make this counter a grapheme
+    # ordinal. The guard keeps both checked locals as proof operands.
+    if text not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
+        set_list2(done [text ordinal])
+        add_flag(done NF_ZIP_GRAPHEME)
+    }
     true
 }
 

@@ -5828,6 +5828,9 @@ all graphemes into an array. Foreign malformed UTF-8 panics when examined,
 including the lookahead needed to find a boundary; an unvisited tail is not
 validated. Indexing scans from the beginning; use string iteration to visit
 every grapheme in one pass.
+In `loop i in 0.. and c in line`, `i` is the grapheme index of `c`. The compiler
+can prove `line[i]` and `line[i..]` are in bounds while `line` holds the loop's
+input snapshot.
 
 `upper(text)` and `lower(text)` (also `text.upper()` and `text.lower()`)
 return independent strings using Unicode's default full case mapping (as

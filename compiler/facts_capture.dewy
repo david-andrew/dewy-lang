@@ -1,7 +1,7 @@
 $runtime_checks
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"expression_types.dewy" import (ntype)
-from p"ast.jo" import (NF_SQUOTE NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MAP_KEY NF_PRIVATE_SETLEN NF_STEP NF_STMT NF_UNSCOPED RANGE_EXHAUSTION UNPACK_OBLIGATION has_flag kid lists nkids nodes set_list)
+from p"ast.jo" import (NF_ZIP_GRAPHEME NF_SQUOTE NF_INDEX_CAPTURED NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MAP_KEY NF_PRIVATE_SETLEN NF_STEP NF_STMT NF_UNSCOPED RANGE_EXHAUSTION UNPACK_OBLIGATION has_flag kid kid2 lists nkids nodes set_list)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED fns globals index_update_arrays index_update_sources locals)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checker_tokens.dewy" import (Tok)
@@ -1887,6 +1887,14 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if nd not=? 0 {return fact_nd_capture(n @s values nd)}
         }
     } else {
+        # A fresh cursor is done exactly when its lockstep ordinal reaches the captured
+        # text's grapheme length. One indexed projection per demanded guard, O(1).
+        if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
+            let text=fact_read(@s kid2(n 0))
+            let ordinal=fact_read(@s kid2(n 1))
+            let length=fact_project(@s text (-1) false T_INT)
+            return fact_new(@s fact_domain(T_BOOL) FactTerm('ge' ordinal length n T_BOOL))
+        }
         if fact_map_snapshot_call(n) {return fact_map_snapshot(n @s values[0])}
         if fact_comprehension_sources.length >? 0 {
             let made=fact_map_of(n @s)
