@@ -148,11 +148,28 @@ dewy_prelude_module=(name:int64):>int64=>$unsafe {
     if PreludeWord(dp_by_name.length) <=? n {dp_by_name.resize(n * 2 + 64)}
     if dp_by_name.ptr[n] =? 0 {
         let f:PreludeWord=if dp_disk_scanned {PreludeWord(dp_names.get(name_of(n)) ?? -1)} else {dp_file_route(name_of(n))}
+        # (the hidden function a debug build's dropped failure calls, sink_failure_warning,
+        # which the index of `_`-free names leaves out)
+        if f <? 0 and n =? dp_dropped_name() {f=dp_named_file("dropped.dewy")}
         dp_by_name.ptr[n]=f + 2
     }
     let f:PreludeWord=PreludeWord(dp_by_name.ptr[n]) - 2
     if f <? 0 {return -1}
     dp_load(f)
+}
+# `__dropped_failure`, interned once
+let dp_dropped:PreludeWord=0
+dp_dropped_name=():>PreludeWord=>{
+    if dp_dropped =? 0 {dp_dropped=intern("__dropped_failure")}
+    dp_dropped
+}
+# The index of the Dewy prelude's file named file, or -1
+dp_named_file=(file:string):>PreludeWord=>{
+    if not dp_disk_scanned {return dp_file_index(file)}
+    loop f in [0..dp_paths.length) {
+        if ends_with(dp_paths[f] "/{file}") {return f}
+    }
+    -1
 }
 # The Dewy prelude module of the file named file (lib/prelude/mpmc.jo), loaded now, or -1
 dewy_prelude_file=(file:string):>int64=>{

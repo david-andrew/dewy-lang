@@ -340,7 +340,10 @@ a value there (`xs.pop()` as a statement) is an error, so attach `;` to discard
 it, `xs.pop();`, or change the result type. A result that is `void | E` expresses
 `E` when it fails: as the last statement of a `:>void | E` body it is the result.
 Elsewhere, unless it is propagated (`or_throw`), handled (`??`, `match`) or
-discarded (`_ = f()`, `f();`), the failure is dropped with a warning naming its kinds. See the [design](design/multi_expressions.md).
+discarded (`_ = f()`, `f();`), the failure is dropped with a warning naming its kinds.
+A debug build also reports each failure it drops so on stderr, where it happens
+(`warning: main.dewy:12: dropped Oops`), and goes on; a release build drops it silently,
+and an explicit discard is silent in both. See the [design](design/multi_expressions.md).
 
 One bare parameter name may omit the parentheses: `x => x+1`, as in
 `apply(x => x*2 21)`, where the lambda ends at the next argument. The name is

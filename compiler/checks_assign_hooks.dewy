@@ -14,7 +14,7 @@ from p"ast.jo" import NF_INDEX_CAPTURED
 from p"ast.jo" import NF_SQUOTE
 from p"@lib/core/str.jo" import (join)
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_DISCARD NF_MUT NF_RELOOKUP NF_STMT add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list)
-from p"check.jo" import (SINK_ARM SINK_BIND SINK_BODY SINK_COLLECTOR SINK_NONE SINK_ONE assign_before copy_writes ctxs cx discarding elem_tmp_n fns gcopy_writes index_update_arrays index_update_sources interp_appends locals or_throw_returns sink_arm_next sink_bind_next sink_body_mode sink_final sink_fn sink_pack_hit sink_pack_site sinks values_hint_first values_hint_label values_hint_pos values_index_base)
+from p"check.jo" import (SINK_ARM SINK_BIND SINK_BODY SINK_COLLECTOR SINK_NONE SINK_ONE assign_before copy_writes ctxs cx discarding elem_tmp_n fns gcopy_writes index_update_arrays index_update_sources interp_appends locals or_throw_returns sink_arm_next sink_bind_next sink_body_mode release_build sink_final sink_fn sink_pack_hit sink_pack_site sinks values_hint_first values_hint_label values_hint_pos values_index_base)
 from p"checker_compound_values.dewy" import (compound_checked compound_value)
 from p"checker_index_writebacks.dewy" import (elem_field_assign)
 from p"checker_selector_capture.dewy" import (compound_selector_capture index_update_path map_update_capture)
@@ -41,7 +41,7 @@ from p"slice_checks.dewy" import (dewy_array_selection_call dewy_array_slice)
 from p"range_checks.dewy" import (part_spec)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checks_call_hints.dewy" import (a_type)
-from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_let bc_stmt)
+from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_let bc_stmt bc_str)
 from p"ide.jo" import (ide_on)
 from p"lexer_errors.dewy" import (tok_text_at)
 from p"refine.jo" import (ref_nd_receivers)
@@ -92,11 +92,25 @@ sink_void_error=(s:int64 t:int64):>void=>$unsafe {
     let gives=if union_has_void(rt) {"nothing, or the errors it returns"} else {"nothing"}
     fatal(nodes.ptr[v].pos "this expresses {a_type(t)}, and {fname} is written `:>{dt(rt)}`, so its body gives {gives}: attach `;` to discard the value, as in `f();`, or change the result type")
 }
-# Exprstmt s gives `void | E` where nothing is expressed: the failure is dropped, as `_ =`
-# drops it, with a warning naming its kinds. The caller keeps nothing from s.
+# Exprstmt s gives `void | E` where nothing is expressed: the failure is dropped, as `f();`
+# drops it, with a warning naming its kinds. A debug build reports a failure it drops at run
+# time (D57 Q5): the statement becomes `__dropped_failure(value "file:line")`, which prints
+# one line and goes on. The caller keeps nothing from s.
 sink_failure_warning=(s:int64 t:int64):>void=>$unsafe {
     let v=AssignHookWord(nodes.ptr[s].a)
-    warn(nodes.ptr[v].pos "this gives nothing when it succeeds and {sink_failures(t)} when it fails, and the failure is ignored here: propagate it with `or_throw`, handle it with `??`, or write `_ = f()` to ignore it on purpose")
+    let pos=nodes.ptr[v].pos
+    warn(pos "this gives nothing when it succeeds and {sink_failures(t)} when it fails, and the failure is dropped here: propagate it with `or_throw`, handle it with `??`, or discard it on purpose with `_ = f()` or `f();`")
+    if release_build {return}
+    let path=files.ptr[pos_file(pos)].path
+    let bytes=path as array<uint8>
+    let start=bytes.length
+    loop start >? 0 and bytes[start - 1] not=? b'/' and bytes[start - 1] not=? b'\\' {start-=1}
+    let [line _]=line_col(pos)
+    let at=bc_str("{path[start..]}:{line}" pos)
+    let call=bc_call("__dropped_failure" [v at] pos)
+    nodes.ptr[s].a=int32(call)
+    check_expr(call 0);
+    nodes.ptr[s].a=int32<overflow='wrap'>(last_checked)
 }
 # (`_ => void`: the type written where nothing is meant, at pos)
 void_written_error=(pos:int64):>void=>$unsafe {
