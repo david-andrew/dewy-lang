@@ -1,0 +1,253 @@
+# A subcommand command line with settings merged from a config file, as a
+# build tool reads them. Each setting comes from, in rising order: its
+# default, the config's [defaults] section, the command's own section, a
+# `--profile NAME` section, then the command line. Stdin holds one command
+# line to parse a line; each parses to its settings, each named with where it
+# came from, or to the first mistake in it.
+#
+#   tool [-v|--verbose]... [--profile NAME] build [-j N] [-r] [-t TARGET] FILE...
+#   tool [-v|--verbose]... [--profile NAME] serve [-p PORT] [--host HOST] [-o]
+#   tool help [COMMAND]
+#
+# Options: `--name value`, `--name=value`, `-x value`, `-xvalue`, clustered
+# flags `-rj4`, `--no-name` for flags, and `--` before arguments that start
+# with a dash. Words may be quoted with "...".
+#
+# Usage: cli_config CONFIG_FILE
+
+Kind:type = 'int' | 'flag' | 'text' | 'choice'
+Opt:type = [name:string short:string kind:Kind default:string low:int = 0 high:int = 0 choices:array<string> = [] help:string]
+Command:type = [name:string opts:array<Opt> files:bool help:string]
+Setting:type = [value:string source:string]
+Problem:type = type of error & [message:string]
+
+const COMMANDS = [
+    Command["build" [
+        Opt["jobs" "j" 'int' "1" low=1 high=64 help="parallel jobs"]
+        Opt["release" "r" 'flag' "no" help="optimize"]
+        Opt["target" "t" 'choice' "linux" choices=["linux" "mac" "windows" "wasm"] help="platform"]
+    ] true "compile FILEs"]
+    Command["serve" [
+        Opt["port" "p" 'int' "8080" low=1 high=65535 help="port to listen on"]
+        Opt["host" "" 'text' "localhost" help="address to bind"]
+        Opt["open" "o" 'flag' "no" help="open a browser"]
+    ] false "serve the site"]
+]
+const VERBOSE = Opt["verbose" "v" 'int' "0" low=0 high=3 help="more output"]
+
+# The value as the option keeps it, or why it does not fit.
+checked = (opt:Opt text:string):>string | Problem => {
+    match opt.kind {
+        <'int'> => {
+            let n = to_int(text) ?? return Problem["--{opt.name} wants a whole number, not '{text}'"]
+            if n <? opt.low or n >? opt.high return Problem["--{opt.name} must be from {opt.low} to {opt.high}, not {n}"]
+            "{n}"
+        }
+        <'flag'> => {
+            let word = lower(text)
+            if word in? ["yes" "true" "on" "1"] return "yes"
+            if word in? ["no" "false" "off" "0"] return "no"
+            Problem["--{opt.name} is yes or no, not '{text}'"]
+        }
+        <'choice'> => if text in? opt.choices text else Problem["--{opt.name} is one of {opt.choices.join(", ")}, not '{text}'"]
+        _ => text
+    }
+}
+
+distance = (a:string b:string):>int => {
+    let previous:array<int> = [loop j in [0..b.length] j]
+    loop x in a.chars and i in 1.. {
+        let row:array<int> = [i]
+        loop y in b.chars and j in 1.. {
+            let cost = if x =? y 0 else 1
+            row.push(min(row.last + 1 (previous.get(j) ?? 0) + 1 (previous.get(j - 1) ?? 0) + cost))
+        }
+        previous = row
+    }
+    previous.last
+}
+
+unknown = (word:string opts:array<Opt>):>Problem => {
+    let name = word.remove_prefix("--").remove_prefix("-").split("=")[0]
+    let close = opts.filter((o) => distance(name o.name) <=? 2)
+    let hint = if close.is_empty "" else " (did you mean --{close[0].name}?)"
+    Problem["unknown option {word}{hint}"]
+}
+
+# --- the config file ----------------------------------------------------------
+
+Config:type = [sections:dict<string dict<string string>> notes:array<string>]
+
+config_in = (text:string file:string):>Config => {
+    let config = Config[[] []]
+    let section = ""
+    loop raw in text.lines and n in 1.. {
+        let line = raw.trim
+        if line.is_empty or line.startswith("#") continue
+        if line.startswith("[") {
+            if not line.endswith("]") { config.notes.push("{file}:{n}: unclosed section header"); continue }
+            section = line.trim("[]").trim
+            if section not in? config.sections config.sections[section] = []
+            continue
+        }
+        let parts = line.split("=")
+        if parts.length not=? 2 or section.is_empty { config.notes.push("{file}:{n}: expected KEY = VALUE in a section"); continue }
+        let key = parts[0].trim
+        let opt = option_named(key section) ?? { config.notes.push("{file}:{n}: [{section}] has no setting '{key}'"); continue }
+        match checked(opt parts[1].trim) {
+            value:string => {
+                let entries = config.sections.get(section) ?? []
+                entries[key] = value
+                config.sections[section] = entries
+            }
+            p:Problem => config.notes.push("{file}:{n}: {p.message}")
+        }
+    }
+    config
+}
+
+# The option a key names in a section: any command's in [defaults] and profiles.
+option_named = (key:string section:string):>Opt | none => {
+    if key =? VERBOSE.name return VERBOSE
+    loop c in COMMANDS {
+        if section =? c.name or section =? "defaults" or section.startswith("profile.") {
+            loop o in c.opts { if o.name =? key return o }
+        }
+    }
+    none
+}
+
+# --- the command line ----------------------------------------------------------
+
+words_in = (line:string):>array<string> | Problem => {
+    let out:array<string> = []
+    let word = ""
+    let quoted = false
+    let started = false
+    loop c in line.chars {
+        if c =? "\"" { quoted = not quoted; started = true }
+        else if c =? " " and not quoted {
+            if started out.push(word)
+            word = ""
+            started = false
+        } else { word = "{word}{c}"; started = true }
+    }
+    if quoted return Problem["unterminated quote"]
+    if started out.push(word)
+    out
+}
+
+Parsed:type = [command:Command settings:dict<string Setting> files:array<string>]
+
+parse = (words:array<string> config:Config):>Parsed | string | Problem => {
+    let verbose = 0
+    let saw_verbose = false
+    let profile = ""
+    let i = 0
+    loop i <? words.length and words[i].startswith("-") {
+        let w = words[i]
+        i += 1
+        if w =? "--verbose" { verbose += 1; saw_verbose = true }
+        else if w.startswith("-v") and w.trim("-v").is_empty and not w.startswith("--") { verbose += w.length - 1; saw_verbose = true }
+        else if w =? "--profile" { profile = words.get(i) ?? return Problem["--profile needs a value"]; i += 1 }
+        else if w.startswith("--profile=") profile = w.remove_prefix("--profile=")
+        else return unknown(w [VERBOSE Opt["profile" "" 'text' "" help=""]])
+    }
+    let name = words.get(i) ?? return Problem["no command given (build, serve or help)"]
+    i += 1
+    if name =? "help" return help(words.get(i) ?? "")
+    let command = COMMANDS.filter((c) => c.name =? name).get(0) ?? {
+        let close = COMMANDS.filter((c) => distance(name c.name) <=? 2)
+        return Problem["unknown command '{name}'{if close.is_empty "" else " (did you mean {close[0].name}?)"}"]
+    }
+    if not profile.is_empty and "profile.{profile}" not in? config.sections return Problem["no profile '{profile}' in the config"]
+    let settings:dict<string Setting> = []
+    loop o in [command.opts... VERBOSE] {
+        settings[o.name] = Setting[o.default "default"]
+        loop section in ["defaults" command.name "profile.{profile}"] {
+            let value = (config.sections.get(section) ?? []).get(o.name) ?? continue
+            settings[o.name] = Setting[value "config {section}"]
+        }
+    }
+    if saw_verbose settings["verbose"] = Setting[checked(VERBOSE "{verbose}") or_throw "command line"]
+    let files:array<string> = []
+    let only_files = false
+    loop i <? words.length {
+        let w = words[i]
+        i += 1
+        if only_files or not w.startswith("-") or w =? "-" { files.push(w); continue }
+        if w =? "--" { only_files = true; continue }
+        if w.startswith("--") {
+            let body = w.remove_prefix("--")
+            let pieces = body.split("=")
+            let negated = pieces[0].startswith("no-")
+            let opt = command.opts.filter((o) => o.name =? pieces[0] or negated and o.kind =? 'flag' and "no-{o.name}" =? pieces[0]).get(0) ?? return unknown(w command.opts)
+            let value = if pieces.length >? 1 body.remove_prefix("{pieces[0]}=") else if negated "no" else if opt.kind =? 'flag' "yes" else {
+                let next = words.get(i) ?? return Problem["--{opt.name} needs a value"]
+                i += 1
+                next
+            }
+            if negated and pieces.length >? 1 return Problem["--{pieces[0]} takes no value"]
+            settings[opt.name] = Setting[checked(opt value) or_throw "command line"]
+            continue
+        }
+        # clustered short options: flags, then at most one that takes the rest as its value
+        let cluster = w.remove_prefix("-").chars
+        loop k in [0..cluster.length) {
+            let opt = command.opts.filter((o) => o.short =? cluster[k]).get(0) ?? return unknown("-{cluster[k]}" command.opts)
+            if opt.kind =? 'flag' { settings[opt.name] = Setting["yes" "command line"]; continue }
+            let rest = cluster[k + 1..].join("")
+            let value = if not rest.is_empty rest else {
+                let next = words.get(i) ?? return Problem["-{opt.short} needs a value"]
+                i += 1
+                next
+            }
+            settings[opt.name] = Setting[checked(opt value) or_throw "command line"]
+            break
+        }
+    }
+    if command.files and files.is_empty return Problem["{command.name} needs at least one FILE"]
+    if not command.files and not files.is_empty return Problem["{command.name} takes no arguments, got '{files[0]}'"]
+    Parsed[command settings files]
+}
+
+usage = (c:Command):>array<string> => {
+    let lines = ["usage: tool [-v] [--profile NAME] {c.name} [options]{if c.files " FILE..." else ""}" "  {c.help}"]
+    loop o in c.opts {
+        let flag = if o.short.is_empty "    " else "-{o.short}, "
+        let value = if o.kind =? 'flag' "" else if o.kind =? 'choice' " {o.choices.join("|")}" else " {upper(o.name)}"
+        lines.push("  {flag}--{o.name}{value}: {o.help} (default {o.default})")
+    }
+    lines
+}
+
+help = (topic:string):>string | Problem => {
+    if topic.is_empty return [loop c in COMMANDS "{c.name}: {c.help}"].join("\n")
+    let c = COMMANDS.filter((c) => c.name =? topic).get(0) ?? return Problem["no help for '{topic}'"]
+    usage(c).join("\n")
+}
+
+main = (argv:array<string>) => {
+    let path = p(argv.get(1) ?? { printl"usage: cli_config CONFIG_FILE"; return })
+    let config = config_in(path.read_text or_throw path.name)
+    loop note in config.notes printl(note)
+    loop line in (read_stdin or_throw).lines {
+        if line.trim.is_empty continue
+        printl"$ tool {line}"
+        let words = match words_in(line) {
+            w:array<string> => w
+            p:Problem => { printl"  error: {p.message}"; continue }
+        }
+        match parse(words config) {
+            p:Parsed => {
+                loop o in [p.command.opts... VERBOSE] {
+                    let s = p.settings.get(o.name) ?? continue
+                    printl"  {o.name} = {s.value} ({s.source})"
+                }
+                if not p.files.is_empty printl"  files: {[loop f in p.files if " " in? f "\"{f}\"" else f].join(" ")}"
+            }
+            text:string => loop l in text.lines printl"  {l}"
+            p:Problem => printl"  error: {p.message}"
+        }
+    }
+}
