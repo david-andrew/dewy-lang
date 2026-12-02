@@ -1,0 +1,43 @@
+# AoC 2021 day 3: binary diagnostic. Part 1: gamma (most common bit per
+# column) times epsilon. Part 2: oxygen and CO2 ratings by bit filtering.
+$runtime_checks   # index bounds: AoC input shapes are not provable here
+
+let check_widths = (rows:array<string>) => {
+    if rows.is_empty return error"no rows"
+    loop i in 0.. and row in rows {
+        if row.length not=? rows[0].length
+            return error"row {i+1} has {row.length} bits, expected {rows[0].length}"
+    }
+}
+
+# how many rows have a '1' in column `col`
+let ones = (rows:array<string> col:int) => [loop r in rows if r[col] =? "1" 1].length
+
+let filter_rating = (rows:array<string> keep_common:bool) => {
+    let left = rows
+    let width = rows[0].length
+    loop col in [0..width) {
+        if left.length <=? 1 break
+        n1 = ones(left col)
+        common = if n1*2 >=? left.length "1" else "0"
+        want = if keep_common common else if common =? "1" "0" else "1"
+        left = [loop r in left if r[col] =? want r]
+    }
+    if left.length not=? 1 return error"rating filter left {left.length} rows"
+    int(left[0] base=2) or_throw
+}
+
+let main = () => {
+    rows = p(args.get(1) ?? "inputs/p03.txt").read_text.lines or_throw
+    check_widths(rows) or_throw
+    width = rows[0].length
+    gamma_bits = [loop col in [0..width) if ones(rows col)*2 >=? rows.length "1" else "0"].join
+    epsilon_bits = [loop b in gamma_bits if b =? "1" "0" else "1"].join
+    gamma = int(gamma_bits base=2) or_throw
+    epsilon = int(epsilon_bits base=2) or_throw
+    printl"part 1: {gamma*epsilon}"
+    oxygen = filter_rating(rows true) or_throw
+    co2 = filter_rating(rows false) or_throw
+    printl"part 2: {oxygen*co2}"
+}
+# bad input: error: row 2 has 3 bits, expected 4   exit 1

@@ -1,0 +1,26 @@
+# sumfiles: the total of the numbers in several files, each needing at least 3.
+# A file with too few is skipped; any other failure keeps its kind and gains
+# the file it came from on the way out (context added to a named error).
+NotEnough:type = type of error & [message:string]
+
+let load = (path:Path) => {
+    nums = [loop line in path.read_text.lines or_throw int(line) or_throw]
+    if nums.length <? 3 return NotEnough["need 3 numbers, found {nums.length}"]
+    nums
+}
+
+let main = () => {
+    let argv = args
+    if argv.length <? 2 return error"usage: sumfiles FILE..." & [exit_code=2]
+    let total = 0
+    loop name in argv[1..] {
+        match load(p(name)) {
+            nums:array<int> => { total += sum(nums) }
+            e:NotEnough => printl("{name}: skipped, {e.message}" file=stderr)
+            e:error => return e & [file=name]     # still a ValidationError or a file failure
+        }
+    }
+    printl(total)
+}
+# sumfiles a.txt bad.txt:  error: ValidationError: '2x' is not a whole number (file="bad.txt")   exit: its kind's code
+# sumfiles:                error: usage: sumfiles FILE...   exit 2

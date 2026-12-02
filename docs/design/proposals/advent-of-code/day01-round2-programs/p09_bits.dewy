@@ -1,0 +1,71 @@
+# AoC 2021 day 16: BITS transmission, one hex packet per line. Prints the sum
+# of version numbers and the evaluated value of each packet; a bad packet is
+# reported with the bit where decoding stopped, and the next line is tried.
+$runtime_checks
+
+Reader:type = [bits:string pos:int64]
+Packet:type = [versions:int value:int]
+
+let take = (@r:Reader n:int) => {
+    if r.pos + n >? r.bits.length return error"packet truncated" & [bit=r.pos]
+    v = int(r.bits[r.pos..r.pos+n) base=2) or_throw
+    r.pos += n
+    v
+}
+# hover: take: (@r:Reader n:int) :> int | error & [message:string bit:int64] | ValidationError
+
+# Recursive, so the result is written. `| error` is enough; the exact
+# `| error & [message:string bit:int64] | ValidationError` works too.
+let packet = (@r:Reader):>Packet | error => {
+    version = take(@r 3) or_throw
+    kind = take(@r 3) or_throw
+    if kind =? 4 {
+        let v:int = 0
+        loop true {
+            group = take(@r 5) or_throw
+            v = v*16 + group % 16
+            if group <? 16 break
+        }
+        return Packet[version v]
+    }
+    let subs:array<Packet> = []
+    if take(@r 1) or_throw =? 0 {
+        length = take(@r 15) or_throw
+        stop = r.pos + length
+        loop r.pos <? stop subs.push(packet(@r) or_throw)
+    } else {
+        count = take(@r 11) or_throw
+        loop _ in [0..count) subs.push(packet(@r) or_throw)
+    }
+    if subs.is_empty return error"operator {kind} has no operands" & [bit=r.pos]
+    vals = [loop s in subs s.value]
+    versions = version + sum([loop s in subs s.versions])
+    if kind >? 4 and vals.length not=? 2 return error"comparison needs 2 operands, found {vals.length}" & [bit=r.pos]
+    value = match kind {
+        <0> => sum(vals)
+        <1> => product(vals)
+        <2> => min(vals)
+        <3> => max(vals)
+        <5> => if vals[0] >? vals[1] 1 else 0
+        <6> => if vals[0] <? vals[1] 1 else 0
+        <7> => if vals[0] =? vals[1] 1 else 0
+        _ => return error"unknown packet type {kind}" & [bit=r.pos]
+    }
+    Packet[versions value]
+}
+
+let decode = (hex:string) => {
+    bits = [loop c in hex fmt'04b'(int(c base=16) or_throw)].join
+    let r = Reader[bits 0]
+    packet(@r) or_throw
+}
+
+let main = () => {
+    loop line in p(args.get(1) ?? "inputs/p09.txt").read_text.lines or_throw {
+        match decode(line.trim) {
+            pk:Packet => printl"{line.trim}: versions {pk.versions}, value {pk.value}"
+            e:error & [bit:int64] => printl("{line.trim}: bad packet at bit {e.bit}: {e.message}" file=stderr)
+            e:error => return e
+        }
+    }
+}

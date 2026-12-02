@@ -1,0 +1,32 @@
+# wc: lines, words and characters per file, then a total. Unreadable files
+# are reported and skipped; the exit status says whether any were.
+import argparse
+
+Args:type = [
+    files = argparse.Positional<array<Path>>(help="files to count")
+    words_only = argparse.Flag(help="print only word counts")
+]
+
+Counts:type = [lines:int words:int chars:int]
+
+let count = (text:string) => Counts[text.lines.length text.split.length text.length]
+
+let show = (c:Counts label:string words_only:bool) =>
+    if words_only printl"{fmt'>8'(c.words)} {label}"
+    else printl"{fmt'>8'(c.lines)}{fmt'>8'(c.words)}{fmt'>8'(c.chars)} {label}"
+
+let main = (argv:array<string>) => {
+    args = argparse.parse(Args argv about="count lines, words and characters")
+    if args.files.is_empty return error"no files given (try --help)"
+    let total = Counts[0 0 0]
+    let failed = 0
+    loop f in args.files {
+        text = f.read_text ?? { printl("wc: cannot read {f}" file=stderr); failed += 1; continue }
+        c = count(text)
+        show(c "{f}" args.words_only)
+        total = Counts[total.lines + c.lines total.words + c.words total.chars + c.chars]
+    }
+    if args.files.length >? 1 show(total "total" args.words_only)
+    if failed >? 0 return error"{failed} of {args.files.length} files could not be read"
+}
+# exit 1 for either one-off failure; argparse's usage error keeps 2
