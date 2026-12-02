@@ -255,6 +255,10 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
                 i+=dx_token_width(symbol)
             }
         }
+        if newline and symbol =? 'dot' and i <? stopw and dx_member_line(bytes i 256) =? 0 {
+            spaced=false
+            newline=false
+        }
         if count =? cap {cap=dx_grow_out(@out cap); slots=out.ptr}
         let sl=slots + count
         sl[0].kind=kind; sl[0].name=0; sl[0].start=start; sl[0].stop=i
@@ -532,11 +536,21 @@ dx_handle_raw_or_unicode=(bytes:ptr<uint8> i:DxWord stopw:DxWord count:DxWord fl
     ni
 }
 
+# A `.name` that starts a line continues the expression before it, read as on one line: its
+# dot keeps neither the line break nor the space (`text\n    .split'\n'`). The flags (newline
+# 256, space 1) for the dot at i - 1, where i is what follows it. O(1).
+dx_member_line=(bytes:ptr<uint8> i:DxWord flags:DxWord):>DxWord=>$unsafe {
+    let k=dx_fast_tbl[bytes[i]]
+    if k =? uint8(129) or k =? uint8(32) {return 0}
+    flags
+}
+
 dx_handle_op_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord flags:DxWord sl:ptr<uint64>):>DxWord=>$unsafe {
     if start <? 0 {return dx_handle_op_slow(bytes 0 stopw flags sl)}
     let symbol=dx_symbol(bytes start stopw)
     if symbol =? 'none' {dx_g_host[0].error(start "unexpected character in Dewy source");}
     let ni:DxWord=start + dx_token_width(symbol)
+    if flags >=? 256 and symbol =? 'dot' {flags=dx_member_line(bytes ni flags)}
     sl[0]=1
     sl[1]=DxUWord(start); sl[2]=DxUWord(ni)
     sl[3]=DxUWord(flags)
@@ -798,6 +812,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
             }
             if stag not=? 0 {
                 i+=if stag <=? 25 {1} else {2}
+                if flags >=? 256 and stag =? 10 {flags=dx_member_line(bytes i flags)}
                 sl[0]=1
                 sl[1]=DxUWord(start); sl[2]=DxUWord(i)
                 sl[3]=DxUWord(flags) | (DxUWord(stag) << 32)

@@ -290,6 +290,9 @@ def lex(s):
         else:
             symbol = op_symbol(s, start, n)
             i += len(TEXT[symbol].encode())
+            # (a `.name` starting a line continues the line before: dx_member_line)
+            if symbol == 'dot' and newline and i < n and ident_start(s[i]):
+                spaced = newline = False
         out.append((kind, symbol, start, i, spaced, newline))
         spaced = newline = False
     out.append(('eof', None, n, n, spaced, newline))
@@ -426,7 +429,7 @@ class Layout:
                 depth = self.stack[-1][1] + (0 if lead else 1)
             if not lead and 0 < at < stop and not protected:
                 prev, first_sym = toks[at - 1][1], toks[at][1]
-                if assignment(prev) or prev == 'comma' or prev in WORD_OPS or first_sym in WORD_OPS:
+                if assignment(prev) or prev == 'comma' or prev in WORD_OPS or first_sym in WORD_OPS or first_sym == 'dot':
                     depth += 1
             line = s[start:content_end]
             body = line.lstrip(b' \t')
