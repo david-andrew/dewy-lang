@@ -1,0 +1,156 @@
+# Query a room's reservations on a business-day clock. Adjacent bookings
+# touch without overlapping. Edits invalidate the index, which is rebuilt
+# on the next query and reused until the next successful edit.
+Span:type = [lo:int hi:int]
+Booking:type = [name:string span:Span]
+Node:type = [pivot:int starts:array<Booking> ends:array<Booking> kids:array<Node>]
+Calendar:type = [bookings:dict<string Booking> root:Node dirty:bool]
+
+minute = (s:string):>int? => {
+    let parts = s.split(":")
+    if parts.length not=? 2 return none
+    if parts[0].length not=? 2 or parts[1].length not=? 2 return none
+    if not parts[0].is_digit or not parts[1].is_digit return none
+    let h = int(parts[0]) ?? return none
+    let m = int(parts[1]) ?? return none
+    if h >? 24 or m >=? 60 or (h =? 24 and m >? 0) return none
+    h * 60 + m
+}
+
+period = (a:string b:string):>Span | string => {
+    let lo = minute(a) ?? return "invalid time {a}"
+    let hi = minute(b) ?? return "invalid time {b}"
+    if lo >=? hi return "end must follow start"
+    Span[lo hi]
+}
+
+clock_text = (m:int):>string => "{fmt'02'(m // 60)}:{fmt'02'(m % 60)}"
+span_text = (s:Span):>string => "{clock_text(s.lo)}-{clock_text(s.hi)}"
+
+# The median start belongs to the crossing bucket. Each recursive partition
+# therefore has at most half the input. Both lists at the pivot hold exactly
+# the same reservations, ordered for scans from opposite sides.
+index_bookings = (ordered:array<Booking>):>Node => {
+    if ordered.is_empty return Node[0 [] [] []]
+    let pivot = ordered[ordered.length // 2].span.lo
+    let before:array<Booking> = []
+    let after:array<Booking> = []
+    let cross:array<Booking> = []
+    loop booking in ordered {
+        if booking.span.hi <=? pivot before.push(booking)
+        else if booking.span.lo >? pivot after.push(booking)
+        else cross.push(booking)
+    }
+    let ends = cross.sorted(key=(b) => b.span.hi reverse=true)
+    Node[pivot cross ends [index_bookings(before) index_bookings(after)]]
+}
+
+overlaps = (n:Node q:Span @hits:array<Booking>) => {
+    if n.kids.length not=? 2 return
+    if q.hi <=? n.pivot {
+        loop b in n.starts {
+            if b.span.lo >=? q.hi break
+            hits.push(b)
+        }
+        overlaps(n.kids[0] q @hits)
+    } else if q.lo >? n.pivot {
+        loop b in n.ends {
+            if b.span.hi <=? q.lo break
+            hits.push(b)
+        }
+        overlaps(n.kids[1] q @hits)
+    } else {
+        hits.extend(n.starts)
+        overlaps(n.kids[0] q @hits)
+        overlaps(n.kids[1] q @hits)
+    }
+}
+
+matches = (@cal:Calendar q:Span):>array<Booking> => {
+    if cal.dirty {
+        let bookings = cal.bookings.values.sorted(key=(b) => b.span.lo)
+        cal.root = index_bookings(bookings)
+        cal.dirty = false
+    }
+    let hits:array<Booking> = []
+    overlaps(cal.root q @hits)
+    hits.sorted(key=(b):>[int string] => [b.span.lo b.name])
+}
+
+# Walk the clipped union in start order. A contained interval cannot move
+# the cursor backwards. Include either edge of the query if it is free.
+availability = (hits:array<Booking> q:Span minimum:int):>array<Span> => {
+    let free:array<Span> = []
+    let cursor = q.lo
+    loop b in hits {
+        let stop = min(b.span.lo q.hi)
+        if stop - cursor >=? minimum free.push(Span[cursor stop])
+        cursor = max(cursor b.span.hi)
+    }
+    if q.hi - cursor >=? minimum free.push(Span[cursor q.hi])
+    free
+}
+
+show = (what:string labels:array<string>) => {
+    let text = if labels.is_empty "(none)" else labels.join(", ")
+    printl"{what}: {text}"
+}
+
+edit = (@cal:Calendar words:array<string>):>string? => {
+    if words.is_empty return "expected an edit"
+    if words[0] =? "cancel" {
+        if words.length not=? 2 return "expected cancel NAME"
+        let name = words[1]
+        if name not in? cal.bookings return "unknown booking {name}"
+        cal.bookings.remove(name);
+        cal.dirty = true
+        printl"cancelled {name}"
+        return none
+    }
+    if words.length not=? 4 return "expected book NAME START END"
+    let name = words[1]
+    if name in? cal.bookings return "duplicate booking {name}"
+    let span = match period(words[2] words[3]) {
+        s:Span => s
+        problem:string => return problem
+    }
+    cal.bookings[name] = Booking[name span]
+    cal.dirty = true
+    printl"booked {name} {span_text(span)}"
+    none
+}
+
+query = (@cal:Calendar words:array<string> minimum:int):>string? => {
+    if words.length not=? 3 return "expected query START END"
+    let q = match period(words[1] words[2]) {
+        s:Span => s
+        problem:string => return problem
+    }
+    let hits = matches(@cal q)
+    if words[0] =? "overlap" {
+        show("overlap {span_text(q)}" [loop b in hits b.name])
+    } else {
+        let free = availability(hits q minimum)
+        show("free {span_text(q)}" [loop s in free span_text(s)])
+    }
+    none
+}
+
+main = (argv:array<string>) => {
+    let minimum:int = 1
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("minimum=")) ?? 0
+        if arg.startswith("minimum=") and 1 <=? n and n <=? 1440 minimum = n
+        else printl"ignored `{arg}`"
+    }
+    let cal = Calendar[[] Node[0 [] [] []] false]
+    loop number in 1.. and line in (read_stdin or_throw).lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        let cmd = words[0]
+        let problem:string? = if cmd =? "book" or cmd =? "cancel" edit(@cal words)
+            else if cmd =? "overlap" or cmd =? "free" query(@cal words minimum)
+            else "unknown command {cmd}"
+        if problem isnt? none printl"line {number}: {problem}"
+    }
+}

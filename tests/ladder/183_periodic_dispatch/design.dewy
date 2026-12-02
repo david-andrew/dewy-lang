@@ -1,0 +1,150 @@
+# Fixed-priority dispatch for a periodic controller on one preemptible CPU.
+# Each experiment starts with task declarations and ends with "run NAME".
+# At its relative deadline, discard any unfinished work. A release exactly
+# at the observation horizon is outside the report; its predecessor's
+# deadline at the horizon still counts. All times are integer ticks.
+Task:type = [name:string period:int cost:int deadline:int phase:int]
+Slot:type = [task:Task next_release:int released:int left:int issued:int done:int missed:int worst:int]
+Slice:type = [name:string start:int stop:int]
+Trace:type = [slices:array<Slice> busy:int]
+
+read_task = (w:array<string>):>Task | string => {
+    if w.length not=? 6 return "expected task NAME PERIOD COST DEADLINE PHASE"
+    let name = w[1]
+    if name =? "-" return "task name - is reserved for idle"
+    let period = int(w[2]) ?? return "invalid period"
+    let cost = int(w[3]) ?? return "invalid cost"
+    let deadline = int(w[4]) ?? return "invalid deadline"
+    let phase = int(w[5]) ?? return "invalid phase"
+    if period <? 1 or period >? 10000 return "period outside 1..10000"
+    if cost <? 1 or cost >? 10000 return "cost outside 1..10000"
+    if deadline <? 1 or deadline >? period return "deadline outside 1..period"
+    if phase <? 0 or phase >=? period return "phase outside 0..period-1"
+    Task[name period cost deadline phase]
+}
+
+initial = (t:Task):>Slot => Slot[t t.phase 0 0 0 0 0 0]
+
+# Deadlines never exceed periods, so each task has at most one live job.
+# Retire the previous job before releasing the next one at the same tick.
+arrivals = (@slots:array<Slot> now:int horizon:int) => {
+    loop i in [0..slots.length) {
+        let s = slots[i]
+        if s.left >? 0 and s.released + s.task.deadline =? now {
+            s.missed += 1
+            s.left = 0
+        }
+        if s.next_release =? now and now <? horizon {
+            s.issued += 1
+            s.released = now
+            s.left = s.task.cost
+            s.next_release += s.task.period
+        }
+        slots[i] = s
+    }
+}
+
+# Slots stay in rate-monotonic priority order. A shorter period always
+# wins and equal periods break by task name, including at a preemption.
+ready = (slots:array<Slot>):>int64? => {
+    loop i in 0.. and s in slots {
+        if s.left >? 0 return i
+    }
+    none
+}
+
+next_event = (slots:array<Slot> horizon:int):>int => {
+    let stop = horizon
+    loop s in slots {
+        stop = min(stop s.next_release)
+        if s.left >? 0 stop = min(stop s.released + s.task.deadline)
+    }
+    stop
+}
+
+record_run = (@trace:Trace name:string start:int stop:int) => {
+    if name not=? "-" trace.busy += stop - start
+    if not trace.slices.is_empty and trace.slices[end].name =? name {
+        trace.slices[end].stop = stop
+    } else trace.slices.push(Slice[name start stop])
+}
+
+execute = (@s:Slot now:int until:int):>int => {
+    let duration = min(s.left until - now)
+    s.left -= duration
+    let stop = now + duration
+    if s.left =? 0 {
+        s.done += 1
+        s.worst = max(s.worst stop - s.released)
+    }
+    stop
+}
+
+simulate = (name:string tasks:array<Task> horizon:int) => {
+    let priority = tasks.sorted(key=(t):>[int string] => [t.period t.name])
+    let slots = [loop t in priority initial(t)]
+    let trace = Trace[[] 0]
+    let now:int = 0
+    loop true {
+        arrivals(@slots now horizon)
+        if now =? horizon break
+        let stop = next_event(slots horizon)
+        let i = ready(slots)
+        if i isnt? none and 0 <=? i and i <? slots.length {
+            let running = slots[i].task.name
+            stop = execute(@slots[i] now stop)
+            record_run(@trace running now stop)
+        } else record_run(@trace "-" now stop)
+        now = stop
+    }
+    printl"{name}, ticks 0..{horizon}"
+    let spans = [loop span in trace.slices "{span.start}-{span.stop}:{span.name}"]
+    printl"  timeline {spans.join(" ")}"
+    printl"  busy {trace.busy}, idle {horizon - trace.busy}"
+    # Worst response is measured from release to completion. A partial or
+    # dropped job contributes no response sample. Pending is ticks of work.
+    loop s in slots {
+        let response = if s.done >? 0 "{s.worst}" else "-"
+        printl"  {s.task.name}: released {s.issued}, met {s.done}, missed {s.missed}, pending {s.left}, worst response {response}"
+    }
+}
+
+dispatch = (text:string horizon:int) => {
+    let tasks:array<Task> = []
+    let names:set<string> = set[]
+    loop number in 1.. and line in text.lines {
+        let w = line.words
+        if w.is_empty or w[0].startswith("#") continue
+        if w[0] =? "task" {
+            match read_task(w) {
+                t:Task => {
+                    if t.name in? names printl"line {number}: duplicate task {t.name}"
+                    else {
+                        names.push(t.name)
+                        tasks.push(t)
+                    }
+                }
+                why:string => printl"line {number}: {why}"
+            }
+        } else if w[0] =? "run" {
+            if w.length not=? 2 printl"line {number}: expected run NAME"
+            else {
+                simulate(w[1] tasks horizon)
+                tasks = []
+                names = set[]
+            }
+        } else printl"line {number}: unknown command {w[0]}"
+    }
+    if not tasks.is_empty printl"unrun tasks: {names.values.sorted.join(", ")}"
+}
+
+main = (argv:array<string>) => {
+    let horizon:int = 20
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("ticks=")) ?? -1
+        if arg.startswith("ticks=") and 1 <=? n and n <=? 10000 horizon = n
+        else printl"ignored `{arg}`"
+    }
+    let input = read_stdin or_throw
+    dispatch(input horizon)
+}

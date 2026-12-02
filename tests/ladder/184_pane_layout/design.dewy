@@ -1,0 +1,151 @@
+# Compose a character-cell terminal dashboard. A postfix expression uses
+# "A:W:H" for a named pane and "row:P:Q" or "col:P:Q" to combine two panes.
+# Each child first gets its minimum size. Share the remaining extent in the
+# ratio P:Q, rounding the first share down. The gutter owns no input events.
+# Example: view editor 12 4 L:3:1 E:4:2 row:0:1
+#          at 5 2
+
+Size:type = [w:int h:int]
+Pane:type = [tag:string need:Size first:int second:int kids:array<Pane>]
+Rect:type = [x:int y:int w:int h:int]
+Tile:type = [name:string rect:Rect]
+Screen:type = [size:Size tiles:array<Tile>]
+
+natural = (s:string):>int? => {
+    if not s.is_digit return none
+    int(s) ?? none
+}
+
+join_panes = (axis:string a:Pane b:Pane p:int q:int gap:int):>Pane => {
+    let w = max(a.need.w b.need.w)
+    let h = max(a.need.h b.need.h)
+    if axis =? "row" w = a.need.w + gap + b.need.w
+    else h = a.need.h + gap + b.need.h
+    Pane[axis Size[w h] p q [a b]]
+}
+
+parse_layout = (words:array<string> gap:int):>Pane | string => {
+    let stack:array<Pane> = []
+    let names:set<string> = set[]
+    loop word in words {
+        let fields = word.split(":")
+        if fields.length not=? 3 return "expected NAME:W:H or AXIS:P:Q at {word}"
+        let tag = fields[0]
+        let first = natural(fields[1]) ?? return "invalid number in {word}"
+        let second = natural(fields[2]) ?? return "invalid number in {word}"
+        if tag =? "row" or tag =? "col" {
+            if first + second =? 0 return "a split needs positive total weight"
+            if stack.length <? 2 return "{tag} needs two panes"
+            let b = stack.pop()
+            let a = stack.pop()
+            stack.push(join_panes(tag a b first second gap))
+        } else {
+            if tag.length not=? 1 or tag not in? "ABCDEFGHIJKLMNOPQRSTUVWXYZ" return "invalid pane {tag}"
+            if tag in? names return "duplicate pane {tag}"
+            if first =? 0 or second =? 0 return "{tag} needs positive dimensions"
+            stack.push(Pane[tag Size[first second] 0 0 []])
+            names.push(tag)
+        }
+    }
+    if stack.length not=? 1 return "expected one layout, found {stack.length}"
+    stack[0]
+}
+
+# Distribute the spare space along the split axis, leaving the cross axis
+# intact. A zero weight pins that child to its minimum size.
+place = (pane:Pane rect:Rect gap:int @tiles:array<Tile>) => {
+    if pane.kids.length not=? 2 {
+        tiles.push(Tile[pane.tag rect])
+        return
+    }
+    let a = pane.kids[0]
+    let b = pane.kids[1]
+    let total = pane.first + pane.second
+    if total <=? 0 return
+    let left = rect
+    let right = rect
+    if pane.tag =? "row" {
+        let spare = rect.w - pane.need.w
+        left.w = a.need.w + spare * pane.first // total
+        right.x += left.w + gap
+        right.w -= left.w + gap
+    } else {
+        let spare = rect.h - pane.need.h
+        left.h = a.need.h + spare * pane.first // total
+        right.y += left.h + gap
+        right.h -= left.h + gap
+    }
+    place(a left gap @tiles)
+    place(b right gap @tiles)
+}
+
+visible_at = (r:Rect y:int):>bool => r.y <=? y and y <? r.y + r.h
+
+draw_screen = (screen:Screen) => {
+    let cells:dict<[int int] string> = []
+    loop tile in screen.tiles {
+        let r = tile.rect
+        loop y in [r.y..r.y + r.h) {
+            loop x in [r.x..r.x + r.w) cells[[x y]] = tile.name
+        }
+    }
+    loop y in [0..screen.size.h) {
+        let row = [loop x in [0..screen.size.w) cells.get([x y]) ?? "."]
+        printl"  |{row.join("")}|"
+    }
+}
+
+compose = (words:array<string> gap:int):>Screen | string => {
+    if words.length <? 4 return "expected view NAME WIDTH HEIGHT and a layout"
+    let w = natural(words[2]) ?? return "invalid screen width"
+    let h = natural(words[3]) ?? return "invalid screen height"
+    if w <? 1 or w >? 80 or h <? 1 or h >? 32 return "screen must fit 80 by 32 cells"
+    let root = match parse_layout(words[$clamp 4..] gap) {
+        tree:Pane => tree
+        why:string => return why
+    }
+    if root.need.w >? w or root.need.h >? h return "needs {root.need.w} by {root.need.h}, has {w} by {h}"
+    let screen = Screen[Size[w h] []]
+    place(root Rect[0 0 w h] gap @screen.tiles)
+    printl"{words[1]}: {w} by {h}, minimum {root.need.w} by {root.need.h}"
+    draw_screen(screen)
+    screen
+}
+
+hit = (screen:Screen x:int y:int):>string => {
+    if x <? 0 or y <? 0 or x >=? screen.size.w or y >=? screen.size.h return "outside"
+    loop tile in screen.tiles {
+        let r = tile.rect
+        if visible_at(r y) and r.x <=? x and x <? r.x + r.w return "{tile.name} local {x - r.x},{y - r.y}"
+    }
+    "gutter"
+}
+
+pointer = (screen:Screen? words:array<string>):>string => {
+    if words.length not=? 3 return "expected at X Y"
+    let x = int(words[1]) ?? return "invalid x"
+    let y = int(words[2]) ?? return "invalid y"
+    if screen is? none return "no screen"
+    "at {x},{y}: {hit(screen x y)}"
+}
+
+main = (argv:array<string>) => {
+    let gap:int = 1
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("gap=")) ?? -1
+        if arg.startswith("gap=") and 0 <=? n and n <=? 3 gap = n
+        else printl"ignored `{arg}`"
+    }
+    let screen:Screen? = none
+    loop number in 1.. and line in (read_stdin or_throw).lines {
+        let w = line.words
+        if w.is_empty or w[0].startswith("#") continue
+        if w[0] =? "view" {
+            match compose(w gap) {
+                result:Screen => { screen = result }
+                why:string => printl"line {number}: {why}"
+            }
+        } else if w[0] =? "at" printl(pointer(screen w))
+        else printl"line {number}: unknown command {w[0]}"
+    }
+}
