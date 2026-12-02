@@ -14,7 +14,7 @@ MODULES = ('refine_resolve', 'refine_resolve_host', 'checker_state', 'checker_ty
 ERRORS = {
     1: 'a refinement offset needs a signed integer representation',
     2: 'a refinement offset needs a signed integer representation',
-    3: 'refinement offset is too large',
+    3: 'refinement bound overflows int64',
     4: 'unsupported refinement offset',
     5: 'unsupported refinement offset',
     6: 'unsupported refinement offset',
@@ -40,7 +40,7 @@ def success():
     out = [x, t(5), t(2), 'V 5', t(3, 77), 'V 6', 'N 2 0 [-1]', t(1, 11),
            t(1, -1, True), t(offset=-5), t(2, offset=5), t(1, 4294967296), t(1, -4294967296),
            'T 1 3', t(path='[3]'), 'T 1 3', t(path='[3, -1]'),
-           'T 7 9', t(1, 9223372036854775807), 'T 10 8', t(4, 91),
+           'T 7 9', t(1, 9223372036854775807), 'T 10 8', t(4, 91), 'C', t(1, -5), 'C', t(1, 99),
            t(path='[-1]'), t(path='[-1]')]
     def atoms(*entries):
         out.append(f'A {len(entries)}')

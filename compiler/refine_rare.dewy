@@ -46,7 +46,7 @@ from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_has_formals mk_refined ref_intern)
 from p"refine_siblings.dewy" import (ref_held_element ref_sib_holder ref_pair_call_finish ref_sib_in_place ref_sib_self_grows ref_pair_record ref_pair_role ref_pair_rewrite ref_pair_hint ref_pair_op_name ref_pair_reads ref_pair_validation ref_sib_free ref_sib_permutable ref_sib_dict_field ref_sib_field ref_sib_nested ref_sib_contract ref_sib_extension ref_sib_place_field ref_sib_value ref_sib_run_value ref_sib_run_checked)
 from p"refine_ops.dewy" import (call_result_type copy_checked ref_addr_max ref_length_literal ref_own_length ref_path_length ref_self_contract ref_self_k ref_self_lower_bound ref_self_published ref_type_contains str_set_const total_dict_keys ref_self_shrink ref_self_resolve ref_without_name)
-from p"refine_predicates.dewy" import (ref_atoms_have_kind)
+from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_op_rank)
 from p"refine_resolve.dewy" import (ref_resolve_atoms)
 from p"refine_resolve_host.dewy" import (RefResolveLimit)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactRequest FactTerm RefAtom RefTerm)
@@ -207,6 +207,106 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     }
     fatal(nodes.ptr[n].pos "unsupported refinement term '{name_of(name)}'")
     RefTerm()
+}
+# A closed integer expression in a bound (refine_resolve ref_resolve_closed): its
+# value, when every name in it is a module constant. O(nodes of n) plus checking a copy.
+ref_resolve_constant=(n:int64):>RefResolveLimit=>$unsafe {
+    if not ref_constant_names(n 0) {return RefResolveLimit()}
+    RefResolveLimit(true RefTerm(1 ref_constant_value(n)))
+}
+# Its value in int64, each step checked: a bound that leaves int64 is an error,
+# never a wrapped one. O(nodes of n).
+ref_constant_value=(n:int64):>int64=>$unsafe {
+    let k=nodes.ptr[n].kind
+    let at=nodes.ptr[n].pos
+    if k =? 'int_lit' {
+        if RefineRareWord(nodes.ptr[n].flags) & 2097152 not=? 0 and nodes.ptr[n].ival <? 0 {fatal(at "refinement bound overflows int64")}
+        return nodes.ptr[n].ival
+    }
+    if k =? 'ident' {
+        let value=clone(n)
+        check_expr(value 0);
+        if not is_int(ntype(value)) {fatal(at "refinement bound must be an integer")}
+        let result=ceval(value)
+        if ntype(value) =? T_U64 and result.i <? 0 {fatal(at "refinement bound overflows int64")}
+        return result.i
+    }
+    if k =? 'unary' {
+        let a=ref_constant_value(RefineRareWord(nodes.ptr[n].a))
+        if int64(node_op(nodes.ptr[n].op_ext)) not=? ref_op_rank('minus') {fatal(at "unsupported operator in a refinement bound")}
+        if a =? int64.min {fatal(at "refinement bound overflows int64")}
+        return 0 - a
+    }
+    if k =? 'call' {
+        let a=ref_constant_value(kid(n 0))
+        let b=ref_constant_value(kid(n 1))
+        let op=name_of(RefineRareWord(nodes.ptr[RefineRareWord(nodes.ptr[n].a)].name))
+        if op =? "__dewy_power" {
+            if b <? 0 {fatal(at "a refinement bound's exponent must not be negative")}
+            let r:int64=1
+            let left=b
+            loop left >? 0 and r not=? 0 {
+                r=ref_constant_times(r a at)
+                left -= 1
+                if r =? 1 and a =? 1 {break}
+            }
+            return r
+        }
+        if b =? 0 {fatal(at "a refinement bound divides by zero")}
+        if a =? int64.min and b =? -1 {fatal(at "refinement bound overflows int64")}
+        let floor=a // b
+        if op =? "__floor_div" {return floor}
+        return a - floor * b
+    }
+    let a=ref_constant_value(RefineRareWord(nodes.ptr[n].a))
+    let b=ref_constant_value(RefineRareWord(nodes.ptr[n].b))
+    let op=int64(node_op(nodes.ptr[n].op_ext))
+    if op =? ref_op_rank('plus') or op =? ref_op_rank('minus') {
+        let minus=op =? ref_op_rank('minus')
+        let r=if minus {int64<overflow='wrap'>(a) - int64<overflow='wrap'>(b)} else {int64<overflow='wrap'>(a) + int64<overflow='wrap'>(b)}
+        if (((a <? 0) =? (b <? 0)) not=? minus) and (r <? 0) not=? (a <? 0) {fatal(at "refinement bound overflows int64")}
+        return r
+    }
+    if op =? ref_op_rank('star') {return ref_constant_times(a b at)}
+    if op =? ref_op_rank('shl') {
+        if b <? 0 or b >=? 63 {fatal(at "refinement bound overflows int64")}
+        let r=int64<overflow='wrap'>(a) << b
+        if r >> b not=? a {fatal(at "refinement bound overflows int64")}
+        return r
+    }
+    if op =? ref_op_rank('shr') {
+        if b <? 0 {fatal(at "a refinement bound's shift must not be negative")}
+        return if b >=? 64 {if a <? 0 {-1} else {0}} else {a >> b}
+    }
+    fatal(at "unsupported operator in a refinement bound")
+    0
+}
+ref_constant_times=(a:int64 b:int64 at:int64):>int64=>{
+    if a =? -1 and b =? int64.min or b =? -1 and a =? int64.min {fatal(at "refinement bound overflows int64")}
+    let r=int64<overflow='wrap'>(a) * int64<overflow='wrap'>(b)
+    if a not=? 0 and r // a not=? b {fatal(at "refinement bound overflows int64")}
+    r
+}
+# (the operator calls `^ // %` included; never the value, a sibling field or a formal)
+ref_constant_names=(n:int64 depth:int64):>bool=>$unsafe {
+    if depth >? 32 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' {return true}
+    if k =? 'call' {
+        let callee=RefineRareWord(nodes.ptr[n].a)
+        if nodes.ptr[callee].kind not=? 'ident' or nkids(n) not=? 2 {return false}
+        let op=name_of(RefineRareWord(nodes.ptr[callee].name))
+        if op not=? "__dewy_power" and op not=? "__floor_div" and op not=? "__floor_mod" {return false}
+        return ref_constant_names(kid(n 0) depth + 1) and ref_constant_names(kid(n 1) depth + 1)
+    }
+    if k =? 'ident' {
+        let name=RefineRareWord(nodes.ptr[n].name)
+        if ref_holder_name not=? 0 and name =? ref_holder_name or name =? ref_declaring or name =? refine_bindings.self or name in? refine_bindings.fields or name in? refine_bindings.formals {return false}
+        let sym=lookup(name)
+        return sym not=? 0 and (syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'global' and readonly_global(RefineRareWord(syms.ptr[sym].ref)) and dewy_at(nodes.ptr[n].pos))
+    }
+    if k =? 'unary' {return ref_constant_names(RefineRareWord(nodes.ptr[n].a) depth + 1)}
+    k =? 'binary' and ref_constant_names(RefineRareWord(nodes.ptr[n].a) depth + 1) and ref_constant_names(RefineRareWord(nodes.ptr[n].b) depth + 1)
 }
 # Whether the name of n characters at p is followed by a dot (`r.length`): a projection
 # of a binding, not the value itself. O(1), on the error path only.

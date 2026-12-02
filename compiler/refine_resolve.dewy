@@ -42,8 +42,46 @@ ref_resolve_inverse=(op:Tok):>Tok=>{
     'lt'
 }
 
+# Whether n is an integer expression of literals and outside names, with an
+# operator besides `+` and `-` (those resolve here, as offsets): a constant the
+# host may evaluate. Never the binder, a sibling field, a formal or a length.
+# 1: the host may evaluate it, 0: literals and names under `+ -`, -1: not closed.
+# O(nodes of n), at most 32.
+ref_resolve_closed=(@nodes:array<Node> @names:array<string> @bindings:RefineBindings n:int64 binder:int64 @budget:int64):>int64=>{
+    budget -= 1
+    if budget <? 0 {return -1}
+    let k=nodes[n].kind
+    if k =? 'int_lit' {return 0}
+    if k =? 'ident' {
+        let name=int64(nodes[n].name)
+        if name =? binder or names[name] =? "length" or name in? bindings.fields or name in? bindings.formals {return -1}
+        return 0
+    }
+    if k =? 'unary' {
+        let inner=ref_resolve_closed(@nodes @names @bindings int64(nodes[n].a) binder @budget)
+        return if inner <? 0 {-1} else {1}
+    }
+    # (`a ^ b`, `a // b`, `a % b` are calls: the host checks their operands)
+    if k =? 'call' {return if nodes[int64(nodes[n].a)].kind =? 'ident' {1} else {-1}}
+    if k not=? 'binary' {return -1}
+    let left=ref_resolve_closed(@nodes @names @bindings int64(nodes[n].a) binder @budget)
+    if left <? 0 {return -1}
+    let right=ref_resolve_closed(@nodes @names @bindings int64(nodes[n].b) binder @budget)
+    if right <? 0 {return -1}
+    let op=int64(node_op(nodes[n].op_ext))
+    if op not=? REF_RESOLVE_PLUS and op not=? REF_RESOLVE_MINUS {return 1}
+    max(left right)
+}
+
 ref_resolve_term=(@nodes:array<Node> @types:array<TypeInfo> @names:array<string> @bindings:RefineBindings @host:RefResolveHost n:int64 binder:int64):>RefTerm=>{
     let k=nodes[n].kind
+    if k =? 'binary' or k =? 'unary' or k =? 'call' {
+        let budget:int64=32
+        if ref_resolve_closed(@nodes @names @bindings n binder @budget) >? 0 {
+            let constant=host.constant_term(n)
+            if constant.found {return constant.term}
+        }
+    }
     if k =? 'ident' {
         let name=int64(nodes[n].name)
         if name =? binder and binder not=? 0 {return RefTerm[]}
@@ -69,8 +107,11 @@ ref_resolve_term=(@nodes:array<Node> @types:array<TypeInfo> @names:array<string>
             host.fatal(nodes[n].pos "a refinement offset needs a signed integer representation")
         }
         if right.kind =? 1 and left.kind =? 1 {
-            left.value=if minus {int64<overflow='wrap'>(left.value) - int64<overflow='wrap'>(right.value)} else {int64<overflow='wrap'>(left.value) + int64<overflow='wrap'>(right.value)}
-            if left.value <? -4294967296 or left.value >? 4294967296 {host.fatal(nodes[n].pos "refinement offset is too large")}
+            let sum=if minus {int64<overflow='wrap'>(left.value) - int64<overflow='wrap'>(right.value)} else {int64<overflow='wrap'>(left.value) + int64<overflow='wrap'>(right.value)}
+            # (two constants: one bound, in int64)
+            let same=(left.value <? 0) =? (right.value <? 0)
+            if (same not=? minus) and (sum <? 0) not=? (left.value <? 0) {host.fatal(nodes[n].pos "refinement bound overflows int64")}
+            left.value=sum
             return left
         }
         if right.kind =? 1 or left.kind =? 1 and not minus {

@@ -1287,7 +1287,8 @@ partial operator (`int64<(>? 0)>`, `int64<(>=? a)>`); keep a lambda
 local to its predicate. A parameter may use its own name
 (`d:int64<d >? 0>`); conjunctions,
 one-direction comparison chains, scalar exclusion (`int64 & ~0`), and membership in literal ranges are also
-supported. Bounds may use integer literals, module consts (`const N = NAMES.length`), fixed-width `.min`/`.max`, other
+supported. Bounds may use integer literals, module consts (`const N = NAMES.length`), constant
+expressions of these (`1 << 50`, `2^20 - 1`, `N * 2`, checked to fit `int64`), fixed-width `.min`/`.max`, other
 scalar value parameters of the same representation, an array or string
 parameter's length (`i:uint64<(<? b.length)>`, `n:uint64<(<=? text.length)>`), or
 stable bindings: locals and value parameters the function never changes (a
