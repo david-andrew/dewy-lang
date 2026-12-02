@@ -8,7 +8,7 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAP
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checker_state.dewy" import (Local)
 from p"lower.jo" import (LoopInfo VC_AGG Val building ctl cur_block cur_block_i cur_fn loops scope_locals tl_items)
-from p"ast.jo" import (NF_GLOBAL NF_INCLUSIVE NF_STEP NF_U64 has_flag kid kid2 kids kids2 nkids nkids2 nodes)
+from p"ast.jo" import (NF_GLOBAL NF_INCLUSIVE NF_STEP NF_U64 has_flag kid kid2 kids kids2 lists nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.jo" import (T_FLOAT T_INT T_MATH_INT is_int prune telem tsize types)
 from p"type_ops.dewy" import (mk_array)
@@ -45,7 +45,7 @@ from p"math_lower.jo" import (math_decl_depth math_has_mutable math_loop_parent 
 from p"lower_views.dewy" import (plain_read)
 from p"refine_metadata.dewy" import (representation_type)
 from p"isolation_ops.dewy" import (isolation_children)
-from p"node_store.dewy" import (node_d node_op)
+from p"node_store.dewy" import (NK node_d node_op)
 # Direct recursive lowering; shared state has one owner in math_lower.jo.
 MathWord:type=int64<overflow='wrap'>
 # each slow operation's own entry (lib/math_runtime.jo), by math_binary's operation number
@@ -877,21 +877,130 @@ math_prepare_writes=():>void=>$unsafe {
     positive_collecting_writes=false
     positive_deps_finish();
 }
-math_index_writes=(n:MathWord @enclosing:array<int64>):>void=>$unsafe {
-    if n =? 0 {return}
-    let k=nodes.ptr[n].kind
-    let is_loop=k =? 'for_' or k =? 'while_'
-    math_index_site(n @enclosing);
-    if k =? 'lambda' or k =? 'fn_' {return}
-    math_index_writes(MathWord(nodes.ptr[n].a) @enclosing);
-    math_index_writes(MathWord(nodes.ptr[n].b) @enclosing);
-    if k not=? 'for_' {
-        math_index_writes(MathWord(nodes.ptr[n].c) @enclosing);
-        if k not=? 'partial' {math_index_writes(MathWord(node_d(nodes.ptr[n].op_ext)) @enclosing);}
+let math_wk_tab:array<uint8>=[]
+let math_wk_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let math_wk_stk:array<int32>=[]
+let math_wk_stk_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let math_wk_stk_cap:MathWord=0
+math_wk_grow=(need:MathWord):>ptr<int32>=>$unsafe {
+    if need <? 0 {return math_wk_grow(0)}
+    let nc:MathWord=if math_wk_stk_cap <? 128 {128} else {math_wk_stk_cap * 2}
+    if nc <? need {nc=need}
+    math_wk_stk.resize(nc)
+    math_wk_stk_p=math_wk_stk.ptr
+    math_wk_stk_cap=nc
+    math_wk_stk_p
+}
+math_wk_init=():>void=>$unsafe {
+    if math_wk_p not=? (uint64(0) as ptr<uint8>) {return}
+    math_wk_tab=fill(uint8(0) 256)
+    let p=math_wk_tab.ptr
+    let all_nk:array<NK>=['nil' 'int_lit' 'float_lit' 'str_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'field' 'dotname' 'call' 'index' 'unary' 'binary' 'and_' 'or_' 'not_' 'coalesce' 'unwrap' 'lambda' 'array' 'map_lit' 'tuple' 'if_' 'match_' 'cast' 'range' 'addr' 'hole' 'namedarg' 'pair' 'block' 'iflet' 'conv' 'fnref' 'partial' 'intrinsic' 'vardecl' 'assign' 'exprstmt' 'while_' 'for_' 'return_' 'break_' 'continue_' 'defer_' 'when_' 'arm' 'fn_' 'param' 'struct_' 'enum_' 'variant' 'const_' 'import_' 'test_' 'build_' 'tname' 'tarray' 'tmap' 'ttuple' 'topt' 'tptr' 'tfn' 'pwild' 'plit' 'prange' 'pvariant' 'tunion' 'istype' 'loopx' 'lhead' 'narrow' 'typealias' 'ptype' 'record_lit' 'matrix' 'trecord' 'propagate' 'unit_lit' 'tquantity' 'reflect_scope' 'record_loop' 'trefined' 'typeapply' 'pshape' 'pseq' 'parallel_region' 'new_axis' 'lazy_' 'yield_']
+    let kp=all_nk.ptr as ptr<uint32>
+    # bits: 1=site, 2=stop_children, 4=is_loop, 8=skip_cd(for_), 16=skip_d(partial), 32=walk_children
+    loop i in [0..all_nk.length) {
+        let k=all_nk.ptr[i]
+        let v:uint8=match k {
+            <'vardecl' | 'assign'> => uint8(33)
+            <'for_'> => uint8(45)
+            <'while_'> => uint8(37)
+            <'return_'> => uint8(33)
+            <'break_' | 'continue_' | 'lambda' | 'fn_'> => uint8(3)
+            <'partial'> => uint8(48)
+            <'nil' | 'int_lit' | 'float_lit' | 'bool_lit' | 'none_lit' | 'null_lit' | 'ident' | 'dotname' | 'hole' | 'fnref' | 'param' | 'struct_' | 'enum_' | 'variant' | 'const_' | 'import_' | 'tname' | 'tarray' | 'tmap' | 'ttuple' | 'topt' | 'tptr' | 'tfn' | 'tunion' | 'trecord' | 'tquantity' | 'trefined' | 'typealias' | 'pwild' | 'plit' | 'prange' | 'pvariant' | 'ptype' | 'pshape' | 'pseq' | 'new_axis'> => uint8(0)
+            _ => uint8(32)
+        }
+        p[int64(kp[i])]=v
     }
-    loop i in [0..nkids(n)) {math_index_writes(kid(n i) @enclosing);}
-    loop i in [0..nkids2(n)) {math_index_writes(kid2(n i) @enclosing);}
-    if is_loop {enclosing.pop();}
+    math_wk_p=p
+    if math_wk_stk_cap <? 256 {math_wk_grow(256);}
+}
+math_index_writes=(root:MathWord @enclosing:array<int64>):>void=>$unsafe {
+    if root =? 0 {return}
+    if math_wk_p =? (uint64(0) as ptr<uint8>) {math_wk_init()}
+    let wkp=math_wk_p
+    let np=nodes.ptr
+    let ki0=wkp[int64(((np + root) as ptr<uint32>)[0])]
+    if ki0 =? uint8(0) {return}
+    let lp=lists.ptr
+    let stk=math_wk_stk_p
+    let scap=math_wk_stk_cap
+    let sp:MathWord=0
+    let n=root
+    loop true {
+        if n <? 0 {
+            enclosing.pop();
+        } else {
+            let nd=np + n
+            let ki=wkp[int64((nd as ptr<uint32>)[0])]
+            if (ki & uint8(1)) not=? uint8(0) {
+                math_index_site(n @enclosing);
+                np=nodes.ptr
+                lp=lists.ptr
+                nd=np + n
+            }
+            if (ki & uint8(32)) not=? uint8(0) {
+                let is_loop=(ki & uint8(4)) not=? uint8(0)
+                let skip_cd=(ki & uint8(8)) not=? uint8(0)
+                let nk=MathWord(nd[0].nlist)
+                let has_ext=(nd[0].op_ext >> uint32(8)) not=? uint32(0)
+                let nk2:MathWord=if has_ext {MathWord(nkids2(n))} else {0}
+                if sp + nk + nk2 + 5 >? scap {
+                    stk=math_wk_grow(sp + nk + nk2 + 16)
+                    scap=math_wk_stk_cap
+                }
+                if is_loop {stk[sp]=int32(-1); sp += 1}
+                if nk2 >? 0 {
+                    let j=nk2 - 1
+                    loop j >=? 0 {
+                        let ch=MathWord(kid2(n j))
+                        if ch not=? 0 and wkp[int64(((np + ch) as ptr<uint32>)[0])] not=? uint8(0) {
+                            stk[sp]=int32<overflow='wrap'>(ch); sp += 1
+                        }
+                        j -= 1
+                    }
+                }
+                if nk >? 0 {
+                    let base=MathWord(nd[0].list)
+                    let j=nk - 1
+                    loop j >=? 0 {
+                        let ch=MathWord(lp[base + j])
+                        if ch not=? 0 and wkp[int64(((np + ch) as ptr<uint32>)[0])] not=? uint8(0) {
+                            stk[sp]=int32<overflow='wrap'>(ch); sp += 1
+                        }
+                        j -= 1
+                    }
+                }
+                if not skip_cd {
+                    if has_ext and (ki & uint8(16)) =? uint8(0) {
+                        let cd=MathWord(node_d(nd[0].op_ext))
+                        if cd not=? 0 and wkp[int64(((np + cd) as ptr<uint32>)[0])] not=? uint8(0) {
+                            stk[sp]=int32<overflow='wrap'>(cd); sp += 1
+                        }
+                    }
+                    let cc=MathWord(nd[0].c)
+                    if cc not=? 0 and wkp[int64(((np + cc) as ptr<uint32>)[0])] not=? uint8(0) {
+                        stk[sp]=int32<overflow='wrap'>(cc); sp += 1
+                    }
+                }
+                let cb=MathWord(nd[0].b)
+                let ca=MathWord(nd[0].a)
+                if cb not=? 0 and wkp[int64(((np + cb) as ptr<uint32>)[0])] not=? uint8(0) {
+                    if ca not=? 0 and wkp[int64(((np + ca) as ptr<uint32>)[0])] not=? uint8(0) {
+                        stk[sp]=int32<overflow='wrap'>(cb); sp += 1
+                        n=ca; continue
+                    }
+                    n=cb; continue
+                }
+                if ca not=? 0 and wkp[int64(((np + ca) as ptr<uint32>)[0])] not=? uint8(0) {
+                    n=ca; continue
+                }
+            }
+        }
+        if sp =? 0 {break}
+        sp -= 1
+        n=MathWord(stk[sp])
+    }
 }
 math_index_site=(n:MathWord @enclosing:array<int64>):>void=>$unsafe {
     let k=nodes.ptr[n].kind
@@ -900,7 +1009,7 @@ math_index_site=(n:MathWord @enclosing:array<int64>):>void=>$unsafe {
         math_loop_sites[enclosing.ptr[enclosing.length - 1]] = -1;
     }
     if k =? 'lambda' or k =? 'fn_' {return}
-    positive_write(n);
+    if k =? 'vardecl' or k =? 'assign' {positive_write(n);}
     if k =? 'vardecl' and nkids(n) =? 0 and not has_flag(n NF_GLOBAL) {
         let l:MathWord=MathWord(nodes.ptr[n].sym)
         if l >? 0 and (prune(MathWord(locals.ptr[l].type)) =? T_MATH_INT or prune(MathWord(locals.ptr[l].type)) =? T_INT) {math_decl_depth[l] = enclosing.length;}

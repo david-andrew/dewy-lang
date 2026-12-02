@@ -428,65 +428,63 @@ xz_walk=<Mode>(root:XZWord):>void=>$unsafe {
     }
 }
 xz_tree=(root:XZWord):>void=>{xz_walk<2>(root)}
+xz_needs_collect=(f:XZWord):>bool=>$unsafe {
+    let count0=xz_fns[0].ptr[f].locals.length
+    let lp=xz_fns[0].ptr[f].locals.ptr
+    let locs=xz_locals[0].ptr
+    let mi=xz_math_int[0]
+    loop i in [0..count0) {
+        let l=lp[i]
+        if XZWord(locs[l].flags) & 16 not=? 0 and tu_prune(XZWord(locs[l].type)) =? mi {return true}
+    }
+    false
+}
 # Frozen FK_NORMAL ordinal 0 and LF_ASSIGNED 16.
 xz_finalize=(f:XZWord vars0:XZWord binds0:XZWord exposed0:XZWord da_mark:XZWord):>void=>$unsafe {
     let body=XZWord(xz_fns[0].ptr[f].body)
-    let index_mark=xz_indexes[0]
-    let global_mark=xz_user_globals[0]
-    let saved_sites=xz_sites[0]
-    let saved_collect=xz_collect[0]
-    xz_sites[0]=[]
-    xz_collect[0]=false
     let normal=xz_fns[0].ptr[f].kind =? 0
-    # Other functions retain the demanded lowering walk. No proof is needed merely
-    # because a body contains arithmetic or a read-only integer.
-    if normal {
-        let count0=xz_fns[0].ptr[f].locals.length
-        let lp=xz_fns[0].ptr[f].locals.ptr
-        let locs=xz_locals[0].ptr
-        let mi=xz_math_int[0]
-        loop i in [0..count0) {
-            let l=lp[i]
-            if XZWord(locs[l].flags) & 16 not=? 0 and tu_prune(XZWord(locs[l].type)) =? mi {
-                xz_collect[0]=true
-                break
-            }
-        }
-    }
     # A normal body checked without making or binding a type variable, nor taking a
-    # result still being worked out, has no type a zonk would change.
+    # result still being worked out, has no type a zonk would change. Write-site
+    # collection for such bodies stays demand-driven (exact_prepare / math_prepare_writes).
     let no_tvars=xz_var_counter[0] =? vars0 and xz_type_binds[0] =? binds0 and xz_type_exposures[0] =? exposed0
-    let quiet=normal and not xz_collect[0] and no_tvars
-    let no_idx=false
-    let no_ug=false
-    if normal and fi_begin(f) {
-        fi_event(FI_OPEN)
-        if no_tvars {xz_walk<1>(body)} else {xz_walk<3>(body)}
-        fi_finish()
-        no_idx=xz_indexes[0] =? index_mark
-        no_ug=xz_user_globals[0] =? global_mark
-    } else if quiet {
-        no_idx=live_body_indexes =? 0
-        no_ug=live_body_user_globals =? 0 and (live_body_global_mod <? 0 or zonk_prelude(live_body_global_mod))
+    let need_fi=normal and fi_begin(f)
+    if normal and no_tvars and not need_fi {
+        xz_fns[0].ptr[f].writes_ready=false
+        xz_fns[0].ptr[f].no_indexes=live_body_indexes =? 0
+        xz_fns[0].ptr[f].no_user_globals=live_body_user_globals =? 0 and (live_body_global_mod <? 0 or zonk_prelude(live_body_global_mod))
     } else {
-        if normal and no_tvars {xz_walk<0>(body)} else {xz_walk<2>(body)}
-        no_idx=normal and xz_indexes[0] =? index_mark
-        no_ug=normal and xz_user_globals[0] =? global_mark
+        let index_mark=xz_indexes[0]
+        let global_mark=xz_user_globals[0]
+        let saved_sites=xz_sites[0]
+        let saved_collect=xz_collect[0]
+        xz_sites[0]=[]
+        xz_collect[0]=normal and xz_needs_collect(f)
+        if need_fi {
+            fi_event(FI_OPEN)
+            if no_tvars {xz_walk<1>(body)} else {xz_walk<3>(body)}
+            fi_finish()
+        } else {
+            xz_walk<2>(body)
+        }
+        xz_fns[0][f].write_sites=xz_sites[0]
+        xz_fns[0].ptr[f].writes_ready=xz_collect[0]
+        xz_sites[0]=saved_sites
+        xz_collect[0]=saved_collect
+        xz_fns[0].ptr[f].no_indexes=normal and xz_indexes[0] =? index_mark
+        xz_fns[0].ptr[f].no_user_globals=normal and xz_user_globals[0] =? global_mark
     }
-    xz_fns[0][f].write_sites=xz_sites[0]
-    xz_fns[0].ptr[f].writes_ready=xz_collect[0]
-    xz_sites[0]=saved_sites
-    xz_collect[0]=saved_collect
-    xz_fns[0].ptr[f].no_indexes=no_idx
-    xz_fns[0].ptr[f].no_user_globals=no_ug
     let count=xz_fns[0].ptr[f].locals.length
+    let locs=xz_locals[0].ptr
+    let tp=xz_types[0].ptr
     loop i in [0..count) {
         let l=xz_fns[0].ptr[f].locals.ptr[i]
-        let lt=XZWord(xz_locals[0].ptr[l].type)
-        if lt not=? 0 and XZWord(xz_types[0].ptr[lt].flags) & 1 not=? 0 {
+        let lt=XZWord(locs[l].type)
+        if lt not=? 0 and XZWord(tp[lt].flags) & 1 not=? 0 {
             let zonked=tu_zonk(lt)
-            xz_locals[0].ptr[l].type=int32<overflow='wrap'>(zonked)
-            if XZWord(xz_types[0].ptr[tu_prune(zonked)].flags) & 1 not=? 0 {zonk_local_error(l)}
+            locs=xz_locals[0].ptr
+            tp=xz_types[0].ptr
+            locs[l].type=int32<overflow='wrap'>(zonked)
+            if XZWord(tp[tu_prune(zonked)].flags) & 1 not=? 0 {zonk_local_error(l); locs=xz_locals[0].ptr; tp=xz_types[0].ptr}
         }
     }
     zonk_copy_warnings(f)

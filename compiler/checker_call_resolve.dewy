@@ -125,6 +125,55 @@ rfc_with_targs=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expect
     resolve_fn_call_slow(n name decls args expected closure ufcs targs_here)
 }
 
+rfc_fast_finish_mut=(n:CRWord decl:CRWord di:CRWord f:CRWord np:CRWord args:array<int64> exact_mask:CRWord):>CRWord=>$unsafe {
+    if n <? 0 {return rfc_fast_finish_mut(0 decl di f np args exact_mask)}
+    let fa=args
+    let refined_array=RefArrayCall()
+    if fns.ptr[f].ret =? T_VOID {refined_array=ref_array_call_prepare(decl @fa fns.ptr[f].ptypes args)}
+    ref_sib_dict_call(decl @fa fns.ptr[f].ptypes)
+    let skip_exact=refined_array.candidate =? 0
+    loop i in [CRWord(0)..np) {
+        let bit=CRWord(1) << i
+        let is_mut=i =? 0
+        let fpt=CRWord(fns.ptr[f].ptypes.ptr[i])
+        if not is_mut and skip_exact and (exact_mask & bit) not=? 0 and fpt =? CRWord(decl_infos.ptr[di].sig.params.ptr[i]) {continue}
+        let a=CRWord(fa.ptr[i])
+        if is_mut and dewy_is_method(decl) and place_method =? 0 {
+            place_method=if nodes.ptr[decl].kind =? 'fn_' {CRWord(nodes.ptr[decl].name)} else {dewy_literal_method_name}
+            finish_arg(a fpt true)
+            place_method=0
+        } else {
+            finish_arg(a fpt is_mut)
+        }
+    }
+    let same_list=CRWord(nodes.ptr[n].nlist) =? np
+    if same_list and np >? 0 {
+        let lp=lists.ptr + CRWord(nodes.ptr[n].list)
+        let fap=fa.ptr
+        loop i in [CRWord(0)..np) {
+            if CRWord(lp[i]) not=? CRWord(fap[i]) {same_list=false; break}
+        }
+    }
+    if not same_list {set_list(n fa)}
+    let nn=nodes.ptr + n
+    nn[0].sym = int32<overflow='wrap'>(f)
+    nn[0].aux = 0
+    nn[0].kind = 'call'
+    nn[0].a = 0
+    if proof_active or wi_any or dir_floats_any {call_note_contracts(n f decl false 0)}
+    let r0=CRWord(fns.ptr[f].ret)
+    let r0k=types.ptr[r0].kind
+    let result_type:CRWord=if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+    nodes.ptr[n].type = int32<overflow='wrap'>(result_type)
+    if refined_array.candidate not=? 0 {return ref_array_call_finish(n refined_array)}
+    if cc_any and nodes.ptr[decl].c not=? 0 {
+        let narrowed=cc_call(n f decl)
+        if narrowed not=? 0 {return narrowed}
+    }
+    if wi_any and cc_any {call_warn_unsettled(n f decl)}
+    result_type
+}
+
 resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     if rational_module_found >=? 0 and exact_family_name(name) {
         let family=exact_members_for(decls name args)
@@ -153,15 +202,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
             if not decl_infos.ptr[di].sig.done {fn_sig_ensure(decl);}
             let np:CRWord=CRWord(nodes.ptr[decl].nlist)
             let mutmask=CRWord(decl_infos.ptr[di].sig.mutmask)
-            let p0_ref_mut=false
-            if refine_active and mutmask =? 1 {
-                p0_ref_mut=true
-                if np >? 0 {
-                    let p0=decl_infos.ptr[di].sig.params.ptr[0]
-                    if types.ptr[p0].kind =? 'struct_' and types.ptr[p0].nargs =? 0 {p0_ref_mut=false}
-                }
-            }
-            if not decl_infos.ptr[di].sig.generic and decl_infos.ptr[di].sig.ntp =? 0 and n_args =? np and np <=? 31 and not p0_ref_mut and (dewy_param_kinds.length =? 0 or not rfc_has_pk(decl)) {
+            if not decl_infos.ptr[di].sig.generic and decl_infos.ptr[di].sig.ntp =? 0 and n_args =? np and np <=? 31 and (dewy_param_kinds.length =? 0 or not rfc_has_pk(decl)) {
                 let ok=true
                 let exact_mask:CRWord=0
                 let empty_binds:array<int64>=[]
@@ -206,6 +247,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                     }
                     if f =? 0 {f=get_fn_inst(decl empty_binds nodes.ptr[n].pos)}
                     if ide_on {call_ide_ref(n name args decl f)}
+                    if refine_active and mutmask =? 1 {return rfc_fast_finish_mut(n decl di f np args exact_mask)}
                     loop i in [CRWord(0)..np) {
                         let bit=CRWord(1) << i
                         let is_mut=(mutmask & bit) not=? 0

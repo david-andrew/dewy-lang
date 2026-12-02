@@ -79,7 +79,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_op wit_ref_text)
 from p"x64.jo" import (code fn_addr fn_len)
 from p"x64_emit.dewy" import (call_fix call_sites int_arg_regs line_rows row_pos stub_fix)
-from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 patch_branch patch_here rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
+from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
 from p"node_store.dewy" import (node_aux2 node_d node_fval node_op node_sval)
 
 BlWord:type=int64<overflow='wrap'>
@@ -115,6 +115,27 @@ bl_clear_hdrs=():>void=>$unsafe {
     bl_lrow_hdr=z
     bl_csite_hdr=z
     bl_cfix_hdr=z
+}
+
+patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
+        q[0]=uint32<overflow='wrap'>(target - pos - 4)
+        return
+    }
+    patch32(pos  target - pos - 4)
+}
+
+patch_here=(pos:XWord):>void=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let cur=header[1]
+        let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
+        q[0]=uint32<overflow='wrap'>(cur - pos - 4)
+        return
+    }
+    patch32(pos  XWord(x_code[0].length) - pos - 4)
 }
 
 bl_fn_begin=(lf:BlWord est:BlWord):>BlWord=>$unsafe {
@@ -211,8 +232,8 @@ bl_set_pos_slow=(src_pos:BlWord):>void=>$unsafe {
     }
 }
 
-bl_set_pos=(src_pos:BlWord):>void=>$unsafe {
-    if src_pos =? 0 or src_pos =? bl_last_src_pos {return}
+bl_set_pos_body=(src_pos:BlWord):>void=>$unsafe {
+    if src_pos <? -999999 {bl_set_pos_body(0); return}
     bl_last_src_pos=src_pos
     let p:XWord=XWord(ir_pos)
     let ih=bl_irpos_hdr
@@ -253,6 +274,10 @@ bl_set_pos=(src_pos:BlWord):>void=>$unsafe {
         }
     }
     bl_line_row_slow(p)
+}
+
+bl_set_pos=(src_pos:BlWord):>void=>$unsafe {
+    if src_pos not=? 0 and src_pos not=? bl_last_src_pos {bl_set_pos_body(src_pos)}
 }
 
 bl_call_site=():>void=>$unsafe {
@@ -15458,7 +15483,7 @@ x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
             let fp=fns.ptr + fi
             let body:BlWord=BlWord(fp[0].body)
             let tiny_leaf=not bl_hdr_in_lib and fp[0].kind =? FK_NORMAL and not bl_scan_managed and not bl_scan_sret and fp[0].locals.length <=? 6 and nkids(body) <=? 3
-            let use_twopass=ff_checks_any or float_keys_any or bl_fn_copies_maybe or fused_on or (bl_fn_exact and not bl_hdr_in_lib) or (bl_scan_has_float and not bl_hdr_in_lib) or tiny_leaf
+            let use_twopass=ff_checks_any or float_keys_any or bl_fn_copies_maybe or fused_on or (bl_scan_has_float and not bl_hdr_in_lib) or tiny_leaf
             if use_twopass {
                 if bl_scan_node(body) and bl_post_emit_ok(fi  body) {
                     if dir_code_any {dir_code_owner=fi}

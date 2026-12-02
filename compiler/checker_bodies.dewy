@@ -126,6 +126,9 @@ cb_check_measured=(f:CBWord):>void=>$unsafe {
     if decimal_wants(f) {decimal_check_body(f)} else {cb_check_body_now(f)}
     ic_restore(icb)
 }
+let cb_nested_vars:CBWord=0
+let cb_nested_binds:CBWord=0
+let cb_nested_exposed:CBWord=0
 cb_check_body_now=(f:CBWord):>void=>$unsafe {
     let inp=cb_input
     let fp0=inp[0].functions[0].ptr + f
@@ -133,6 +136,9 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     let vars0=inp[0].vars[0]
     let binds0=inp[0].binds[0]
     let exposed0=inp[0].exposures[0]
+    let nv0=cb_nested_vars
+    let nb0=cb_nested_binds
+    let ne0=cb_nested_exposed
     let decl=CBWord(fp0[0].decl)
     if decl not=? 0 {body_force(decl f)}
     let saved=inp[0].context[0]
@@ -189,11 +195,24 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     live_body_user_globals=0
     live_body_global_mod=-1
     body_expression(f decl)
-    body_finalize(f vars0 binds0 exposed0 da_mark)
+    let dv_nest=cb_nested_vars - nv0
+    let db_nest=cb_nested_binds - nb0
+    let de_nest=cb_nested_exposed - ne0
+    body_finalize(f  vars0 + dv_nest  binds0 + db_nest  exposed0 + de_nest  da_mark)
     live_body_indexes=saved_lbi
     live_body_user_globals=saved_lbg
     live_body_global_mod=saved_lbm
     inp[0].functions[0].ptr[f].state=2
+    if saved >=? 0 and inp[0].functions[0].ptr[f].kind =? 0 {
+        let fr=CBWord(inp[0].functions[0].ptr[f].ret)
+        let own_e=(inp[0].exposures[0] - exposed0) - de_nest
+        if own_e =? 0 and fr >? 0 and (CBWord(inp[0].types[0].ptr[fr].flags) & 1) =? 0 {
+            let own_v=(inp[0].vars[0] - vars0) - dv_nest
+            let own_b=(inp[0].binds[0] - binds0) - db_nest
+            cb_nested_vars += own_v
+            cb_nested_binds += own_b
+        }
+    }
     scope_reset(mark)
     inp[0].contexts[0].pop();
     inp[0].context[0]=saved

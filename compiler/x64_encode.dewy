@@ -676,6 +676,41 @@ vec_esize=(k:XWord):>XWord=>$unsafe {
     }
     8
 }
+const X_FIX_REL8:XWord=0x40000000
+jmp8=():>XWord=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 2 <=? header[2] {
+            header[1]=old + 2
+            let p=(header as ptr<uint8>) + 24 + old
+            let w=p as ptr<uint16>
+            w[0]=uint16(0x00EB)
+            return (old + 1) | X_FIX_REL8
+        }
+    }
+    let p=x_bytes_grow(2)
+    p[0]=0xEB
+    p[1]=0
+    (XWord(x_code[0].length) - 1) | X_FIX_REL8
+}
+jcc8=(cc:XWord):>XWord=>$unsafe {
+    let header=x_hdr
+    if header not=? (uint64(0) as ptr<XWord>) {
+        let old=header[1]
+        if old + 2 <=? header[2] {
+            header[1]=old + 2
+            let p=(header as ptr<uint8>) + 24 + old
+            let w=p as ptr<uint16>
+            w[0]=uint16<overflow='wrap'>(0x70 + cc)
+            return (old + 1) | X_FIX_REL8
+        }
+    }
+    let p=x_bytes_grow(2)
+    p[0]=uint8<overflow='wrap'>(0x70 + cc)
+    p[1]=0
+    (XWord(x_code[0].length) - 1) | X_FIX_REL8
+}
 jmp32=():>XWord=>$unsafe {
     let header=x_hdr
     if header not=? (uint64(0) as ptr<XWord>) {
@@ -800,6 +835,14 @@ patch_branch_slow=(pos:XWord target:XWord):>void=>$unsafe {
         bytes=x_code[0].ptr
         clen=XWord(x_code[0].length)
     }
+    if pos >=? X_FIX_REL8 {
+        let p=pos & 0x3FFFFFFF
+        if p <? 1 or p >=? clen {panic("rel8 fixup outside x_code[0] buffer")}
+        let d=target - (p + 1)
+        if d <? -128 or d >? 127 {panic("rel8 branch out of range")}
+        bytes[p]=uint8<overflow='wrap'>(d)
+        return
+    }
     if pos <? 0 or pos >? clen - 4 {panic("fixup outside x_code[0] buffer")}
     let delta=target - pos
     let q=(bytes + pos) as ptr<uint32>
@@ -843,6 +886,17 @@ patch_branch_slow=(pos:XWord target:XWord):>void=>$unsafe {
 }
 patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
     let header=x_hdr
+    if pos >=? X_FIX_REL8 {
+        let p=pos & 0x3FFFFFFF
+        let d=target - (p + 1)
+        if header =? (uint64(0) as ptr<XWord>) or p <? 1 or p >=? header[1] or d <? -128 or d >? 127 {
+            patch_branch_slow(pos target)
+            return
+        }
+        let bytes=(header as ptr<uint8>) + 24
+        bytes[p]=uint8<overflow='wrap'>(d)
+        return
+    }
     if header =? (uint64(0) as ptr<XWord>) or pos <? 2 or pos >? header[1] - 4 or x_track_patch_moves {
         patch_branch_slow(pos target)
         return
@@ -946,6 +1000,13 @@ patch_rel_here=(pos:XWord base:XWord):>void=>$unsafe {
     patch32(pos  cur - base)
 }
 jmp_back=(target:XWord):>void=>$unsafe {
+    let header=x_hdr
+    let cur:XWord=if header not=? (uint64(0) as ptr<XWord>) {header[1]} else {XWord(x_code[0].length)}
+    let d=target - (cur + 2)
+    if d >=? -128 and d <=? 127 {
+        b16(0xEB | ((d & 0xFF) << 8))
+        return
+    }
     let pos=jmp32()
     patch_branch(pos  target)
 }
