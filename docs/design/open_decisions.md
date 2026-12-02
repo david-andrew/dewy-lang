@@ -46,7 +46,7 @@
   - D51 Q1: `...args` ends a variadic C function's parameters (`printf = (format:string ...args):>int32`).
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
-  - D57 Q1, Q4: one-off errors without a declared kind (being redesigned after your answer); `$no_discarded_errors` makes a bare failing call an error.
+  - D57 Q1, Q4: one-off errors without a declared kind (being redesigned after your answer); `$no_implicitly_ignored_errors` makes a bare failing call an error (`;` stays allowed).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -1751,7 +1751,7 @@ Dogfooded (13 programs; 3.38 today, 4.85 with these answers; the two 4s left are
 ### D57. Advent of Code day 1: one-off errors and a strict tag for bare failing calls
 
 ```dewy
-$no_discarded_errors                                   # Q4: a bare call that may fail is an error
+$no_implicitly_ignored_errors                          # Q4: a bare call that may fail is an error
 let get_counts = () => {
     …
     if counts.length <? 3 return error"only {counts.length} distinct values"     # Q1, one candidate
@@ -1767,12 +1767,21 @@ Being redesigned after your answer: no `MessageError`. The new round covers `err
 
 #### Q4 (b). A strict tag for bare calls that may fail
 
-You decided that a bare `check(rows)`, where `check` may fail, is a warning by default; the failure is dropped, as with `check(rows);`, which stays silent. Under `$no_discarded_errors`, in `$bulletproof`, the bare call is an error.
+```dewy
+$no_implicitly_ignored_errors
+save(path)                 # error: the FileError is ignored implicitly
+save(path) or_throw        # ok: passed on
+save(path);                # ok: the explicit discard (D10 Q2)
+```
 
-- **Rec:** yes, your name: all three cold readers read it correctly (confidence 3, 4 and 5). **Reversible:** yes.
-- **Also:** D44 Q7 proposes `$no_discarded_failures` for `race`'s discarded losers. Answering yes here suggests renaming that one to `$no_discarded_errors` too, as one tag covering both.
+You decided that a bare call that may fail is a warning by default. Under this tag, in `$bulletproof`, it's an error. The explicit `;` stays allowed, as your deliberate discard.
 
-Dogfooded (15 programs: 12 Advent-of-Code puzzles and 3 command-line tools). Names tested cold in two rounds of three readers. Notes, design, names and programs: [proposals/advent-of-code/](proposals/advent-of-code/).
+- **Rec:** `$no_implicitly_ignored_errors`. All three cold readers placed all four test statements exactly right (confidence 4, 4 and 5). **Reversible:** yes.
+- **Why not `$no_ignored_errors`** (your preference) **or `$no_discarded_errors`, `$no_unhandled_errors`:** across two rounds every reader took them to ban `save(path);` too, since `;` literally ignores the error. `$no_unhandled_exceptions` read worst: Dewy has no exceptions.
+- **Or keep `$no_ignored_errors` and change what it does:** under it `;` is an error too, and a deliberate drop needs a spelling that names the error (to be designed). Stricter, and matches the name as read.
+- **Also:** D44 Q7 proposes `$no_discarded_failures` for `race`'s discarded losers. Whatever you pick here, that one should use the same name, as one tag covering both.
+
+Dogfooded (15 programs: 12 Advent-of-Code puzzles and 3 command-line tools). Names tested cold in four rounds of three readers. Notes, design, names and programs: [proposals/advent-of-code/](proposals/advent-of-code/).
 
 ---
 
