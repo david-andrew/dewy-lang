@@ -178,10 +178,13 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
         if nodes.ptr[at].kind =? 'while_' {
             lh_direct.clear()
             fact_guarded_rows(LoopWord(nodes.ptr[at].a) back @lh_direct 0)
-            if lh_direct.length =? 1 {
-                let row=lh_direct[0]
-                let other=if fact_loop_is_ch(row.a) {row.b} else {row.a}
-                if fact_loop_materialize(@entry back other) {lh_carried.push(row)}
+            # (each of a few guards: `k <? count and k <? text.length` keeps both rows a try;
+            # fact_loop_header still drops one entry does not entail)
+            if lh_direct.length <=? 4 {
+                loop row in lh_direct {
+                    let other=if fact_loop_is_ch(row.a) {row.b} else {row.a}
+                    if fact_loop_materialize(@entry back other) {lh_carried.push(row)}
+                }
             }
         }
         loop binding in back.bindings {
