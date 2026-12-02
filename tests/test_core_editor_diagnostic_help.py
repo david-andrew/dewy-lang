@@ -74,7 +74,6 @@ def test_notes_with_a_headline_reach_the_editor(client, tmp_path):
     assert any(line.startswith('help: establish `xs.length =? ys.length`') for line in lines), found
 
 
-@pytest.mark.xfail(strict=False, reason='the or_continue did-you-mean lands on its own branch')
 def test_or_continue_suggestion_reaches_the_editor(client, tmp_path):
     found = messages(client, tmp_path, OR_CONTINUE)
     assert any('?? continue' in m for m in found), found

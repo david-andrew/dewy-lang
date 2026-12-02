@@ -4643,7 +4643,7 @@ one; in a function, `?? return x` gives back `x` instead:
 
 ```dewy
 loop line in lines {
-    let n = to_int(line) ?? continue   # a line that is not a number is skipped
+    let n = int(line) ?? continue   # a line that is not a number is skipped
     total += n
 }
 ```
