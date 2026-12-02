@@ -10,7 +10,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 pytestmark = pytest.mark.nightly
 
 STEMS = ('source_types', 'node_store', 'checker_types', 'checker_state', 'checker_tokens', 'refinement_types', 'predicate_summaries')
-SERVICES = ('facts', 'expr', 'lex', 'util', 'ast', 'check', 'types', 'ownership', 'refine', 'checked_eval', 'facts_forgets')
+SERVICES = ('facts', 'expr', 'lex', 'util', 'ast', 'check', 'types', 'ownership', 'refine', 'checked_eval', 'facts_forgets', 'facts_conditions')
 STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/predicate_facts.jo').read_text())
 
 EXTRA = r'''
@@ -29,6 +29,9 @@ fact_drop_pending = (f: int) -> bool:
     f == pending_drop
 fns: FnInst[] = [FnInst()]
 locals: Local[] = [Local()]
+fact_present_test = (s: mut FactState, value: int, wanted: int) -> int:
+    tag = fact_project(s, value, -3, false, T_INT)
+    fact_new(s, fact_domain(T_BOOL), FactTerm(.eq, tag, fact_constant(s, wanted)))
 fact_type = (t: int) -> int: t
 fact_scalar = (t: int) -> bool: t != T_OTHER
 fact_comparison_raw = (raw: i32) -> bool:

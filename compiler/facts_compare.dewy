@@ -10,7 +10,7 @@ from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_named_mask fact_new fact_set_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref)
+from p"facts_projection_queries.dewy" import (fact_projection_after_ref fact_projection_find fact_projection_find_ref fact_projection_first_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
@@ -1098,10 +1098,15 @@ fact_index_apart=(@s:FactState a:CompareWord b:CompareWord):>bool=>{
         }
         if p.value =? 0 or other =? 0 or fact_terms[p.value].type =? T_BOOL {continue}
         # (a field of the two elements)
-        loop r in s.projections {
-            if r.base not=? p.value or r.element or r.selector <? 0 {continue}
+        let ri=fact_projection_first_ref(@s p.value)
+        loop ri >=? 0 {
+            let r=s.projections[ri]
+            ri=fact_projection_after_ref(@s ri)
+            if r.element or r.selector <? 0 {continue}
             let o=fact_projection_find_ref(@s other r.selector false)
-            if o >=? 0 and fact_bounds_apart(@s r.value s.projections[o].value) {
+            if o <? 0 {continue}
+            let y=s.projections[o].value
+            if fact_bounds_apart(@s r.value y) or fact_tags_apart(@s r.value y) {
                 fact_apart_hit=[a b]
                 return true
             }
@@ -1109,11 +1114,19 @@ fact_index_apart=(@s:FactState a:CompareWord b:CompareWord):>bool=>{
     }
     false
 }
+# Optional fields at the two indexes may have disjoint presence tags.
+# Look up existing projections only, O(1) per compared field.
+fact_tags_apart=(@s:FactState x:CompareWord y:CompareWord):>bool=>{
+    let left=fact_projection_find_ref(@s x (-3) false)
+    if left <? 0 {return false}
+    let right=fact_projection_find_ref(@s y (-3) false)
+    right >=? 0 and fact_bounds_apart(@s s.projections[left].value s.projections[right].value)
+}
 fact_bounds_apart=(@s:FactState x:CompareWord y:CompareWord):>bool=>{
     if x =? 0 or y =? 0 {return false}
     let a=fact_bound_ref(@s x)
     let b=fact_bound_ref(@s y)
-    not a.wide and not b.wide and (a.hi <? b.lo or b.hi <? a.lo)
+    not a.wide and not b.wide and (a.hi <? b.lo or b.hi <? a.lo or a.nz and b.lo =? 0 and b.hi =? 0 or b.nz and a.lo =? 0 and a.hi =? 0)
 }
 fact_inverse=(op:Tok):>Tok=>{
     if op =? 'eq' {return 'ne'}
