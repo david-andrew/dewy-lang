@@ -481,7 +481,7 @@ loop line in input.split("\n") {
         body = body.replace('from rational import rational\n', '')
         body = body.replace('rational(fields[0] fields[1]) ?? 0', 'big(fields[0])/nonzero(fields[1])')
         body = body.replace('rational(fields[2] fields[3]) ?? 1', 'big(fields[2])/nonzero(fields[3])')
-        body = 'big=(text:string):>bigint=>to_int(text) ?? 0\nnonzero=(text:string):>bigint & ~0=>{\n    let n=big(text)\n    if n =? 0 return 1\n    return n\n}\n' + body
+        body = 'big=(text:string):>bigint=>int(text) ?? 0\nnonzero=(text:string):>bigint & ~0=>{\n    let n=big(text)\n    if n =? 0 return 1\n    return n\n}\n' + body
     source.write_text((RUNTIME_CHECKS) + (body))
     expected = []
     for left, right in pairs:
@@ -568,8 +568,8 @@ let input=$include_bytes(p"cases.txt") as string|none
 if input is? none panic("invalid test data")
 loop line in input.split("\n") {
     let fields=line.split(" ")
-    let numerator=to_int(fields[0]) ?? 0
-    let value=rational(numerator to_int(fields[1]) ?? 1)
+    let numerator=int(fields[0]) ?? 0
+    let value=rational(numerator int(fields[1]) ?? 1)
     printl"{f64_bits(numerator.to_float64())}|{f32_bits(numerator.to_float32())}|{f64_bits(value.to_float64())}|{f32_bits(value.to_float32())}"
 }
 }
@@ -821,7 +821,7 @@ let input=$include_bytes(p"cases.txt") as string|none
 if input is? none panic("invalid test data")
 loop line in input.split("\n") {
     let fields=line.split(" ")
-    let a=to_int(fields[0]) ?? 0 let b=to_int(fields[1]) ?? 0
+    let a=int(fields[0]) ?? 0 let b=int(fields[1]) ?? 0
     if b =? 0 panic("invalid test data")
     let parts=a.divmod(b)
     if a//b not=? parts.quotient or a%b not=? parts.remainder panic("division operators disagree")
@@ -910,11 +910,11 @@ if input is? none panic("invalid test data")
 loop line in input.split("\\n") {
     let fields=line.split("|") let inclusive=fields[4] =? "1"
     if fields[0] =? "s" {
-        let a=(to_int(fields[1]) ?? 0).to_int64() let b=(to_int(fields[2]) ?? 0).to_int64() let stop=(to_int(fields[3]) ?? 0).to_int64()
+        let a=(int(fields[1]) ?? 0).to_int64() let b=(int(fields[2]) ?? 0).to_int64() let stop=(int(fields[3]) ?? 0).to_int64()
         if a is? none or b is? none or stop is? none panic("invalid signed bounds")
         emit<int64>(a b stop inclusive)
     } else {
-        let a=(to_int(fields[1]) ?? 0).to_uint64() let b=(to_int(fields[2]) ?? 0).to_uint64() let stop=(to_int(fields[3]) ?? 0).to_uint64()
+        let a=(int(fields[1]) ?? 0).to_uint64() let b=(int(fields[2]) ?? 0).to_uint64() let stop=(int(fields[3]) ?? 0).to_uint64()
         if a is? none or b is? none or stop is? none panic("invalid unsigned bounds")
         emit<uint64>(a b stop inclusive)
     }
@@ -976,7 +976,7 @@ let input=$include_bytes(p"cases.txt") as string|none
 if input is? none panic("invalid test data")
 loop line in input.split("\\n") {
     let fields=line.split(" ")
-    let a=to_int(fields[0]) ?? 0 let b=to_int(fields[1]) ?? 0 let count=to_int(fields[2])
+    let a=int(fields[0]) ?? 0 let b=int(fields[1]) ?? 0 let count=int(fields[2])
     if count is? error panic("invalid shift count")
     printl"{a and b}|{a or b}|{a xor b}|{not a}|{a << count}|{a >> count}"
 }
@@ -2026,7 +2026,7 @@ return if empty.length =? 1 and empty[0] =? 42 42 else 4
     else:
         # (a constant outside the contract is an error while compiling; data is checked when it runs)
         action = {'capacity': 'new_ring<int64>(0);',
-                  'negative-index': 'ring[-1];', 'past-end': 'ring[to_int("1") ?? 0];'}[case]
+                  'negative-index': 'ring[-1];', 'past-end': 'ring[int("1") ?? 0];'}[case]
         source.write_text((RUNTIME_CHECKS) + (f'from p"ring.dewy" import new_ring\n'
                           f'main=():>void=>exit(entry()) entry=()=>{{let ring=new_ring<int64>(2) ring.push(42) {action} return 0}}'))
     binary = tmp_path / 'ring'
@@ -5722,7 +5722,7 @@ def test_core_integer_parse_boundaries(compiler, tmp_path, target, release):
 let texts=[{literals}]
 let expected:array<int?>=[{results}]
 loop i in [0..texts.length) {{
-    if (to_int(texts[i]) ?? none) not=?expected[i] {{printl"case {{i}}" return 1}}
+    if (int(texts[i]) ?? none) not=?expected[i] {{printl"case {{i}}" return 1}}
 }}
 return 42
 }}

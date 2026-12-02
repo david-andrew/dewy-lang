@@ -25,9 +25,9 @@ shift=(a:int64 k:int64):>int64=>{
     int64(((p << k) >> k) % 1000003) + int64((p >> k) % 7)
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
-    let c=int64(to_int(args[3]) ?? 1)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
+    let c=int64(int(args[3]) ?? 1)
     printl(wide(a b c) cmp(a b) shift(a 5) shift(b 77))
 }
 '''

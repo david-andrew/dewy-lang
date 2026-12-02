@@ -8,7 +8,7 @@ from tests.support import compiler
 def test_sum_storage_boundary(compiler, tmp_path, release, kind, maximum):
     source = tmp_path / 'sum.dewy'
     source.write_text(('$runtime_checks\n\n') + (f'''main=(args:array<string>)=>{{
-let a={kind}(to_int(args[1]) ?? 0)
+let a={kind}(int(args[1]) ?? 0)
 printl([a {kind}(1)].sum())
 }}
 '''))

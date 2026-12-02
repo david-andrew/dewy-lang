@@ -20,8 +20,8 @@ changed=(x:int64):>int64=>{
     return (x<<count)>>count
 }
 main=(args:array<string>)=>{
-    let x=int64(to_int(args[1]) ?? 0)
-    let by=int64(to_int(args[2]) ?? 0)
+    let x=int64(int(args[1]) ?? 0)
+    let by=int64(int(args[2]) ?? 0)
     printl(masked(x by) refined(x by%63) changed(x))
 }
 '''))

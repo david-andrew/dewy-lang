@@ -19,8 +19,8 @@ loop y not=? 0 {let r=x%y;x=y;y=r}
 return x
 }
 main=(args:array<string>)=>{
-let a=int64(to_int(args[1]) ?? 0)
-let b=int64(to_int(args[2]) ?? 0)
+let a=int64(int(args[1]) ?? 0)
+let b=int64(int(args[2]) ?? 0)
 printl(gcd(a b))
 }
 '''))

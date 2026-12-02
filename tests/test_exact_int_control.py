@@ -16,7 +16,7 @@ from tests.test_fixed_exact import build
 def test_selected_arm_checks_fit(compiler, tmp_path, release, expression):
     binary = build(compiler, tmp_path, f'''
 f=(a:int64 choose:bool):>int64=>{expression}
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0) args.length >? 2))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0) args.length >? 2))
 ''', release)
     for args, expected in [(['9223372036854775807'], '7\n'), (['21', 'yes'], '42\n'),
                            (['9223372036854775807', 'yes'], None)]:

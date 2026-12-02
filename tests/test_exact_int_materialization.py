@@ -12,8 +12,8 @@ def test_materialize_finite_words(compiler, tmp_path, flags):
     source.write_text('''$runtime_checks
 
 main=(args:array<string>)=>{
- let a=int64(to_int(args[1]) ?? 0)
- let b=int64(to_int(args[2]) ?? 0)
+ let a=int64(int(args[1]) ?? 0)
+ let b=int64(int(args[2]) ?? 0)
  let two=a*b
  let three=two*a
  let four=three*b

@@ -14,7 +14,7 @@ def test_word_division_endpoints(compiler, tmp_path, release):
 third=(x:int64):>int64=>x//(-3)
 remain=(x:int64 d:int64):>int64=>(x+0)%d
 main=(args:array<string>)=>{
-let x=int64(to_int(args[1]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
 printl(half(x))
 printl(third(x))
 printl(remain(x -1))

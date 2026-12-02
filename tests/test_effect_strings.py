@@ -22,7 +22,7 @@ ACCEPT = '''$bulletproof
 
 Bad:type = type of error & [message:string]
 parse = (text:string):>(int32 | Bad) & allocates => {
-    let n = to_int(text.trim() max_digits=6)
+    let n = int(text.trim() max_digits=6)
     if n is? NotAnInteger or n is? TooManyDigits return Bad["not a number"]
     if n <? -1000 or n >? 1000 return Bad["out of range"]
     int32(n)

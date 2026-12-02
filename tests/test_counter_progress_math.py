@@ -16,7 +16,7 @@ f=(start:int64 increment:int):>int64=>{
     loop i in [0..2) {total+=increment and 65535}
     return total
 }
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0) to_int(args[2]) ?? 0))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0) int(args[2]) ?? 0))
 '''))
     binary = tmp_path / 'counter'
     built = subprocess.run([compiler, 'build', source, '--ir', '-o', binary], capture_output=True, text=True)

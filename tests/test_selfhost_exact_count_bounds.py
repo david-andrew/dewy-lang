@@ -45,8 +45,8 @@ captured=(x:int k:int64):>int64=>{
     int64(f(x) % 977)
 }
 main=(args:array<string>)=>{
-    let x=to_int(args[1]) ?? 0
-    let k=int64(to_int(args[2]) ?? 0)
+    let x=int(args[1]) ?? 0
+    let k=int64(int(args[2]) ?? 0)
     printl(shift_b(x 5) shift_c(x 9) shift_param(x 7) shift_global(x) shift_mask(x k) shift_ops(x k k + 3) shift_len(x [1 2 3]) captured(x k))
 }
 '''

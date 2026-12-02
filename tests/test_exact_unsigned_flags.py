@@ -21,8 +21,8 @@ def test_unsigned_store_flags(compiler, tmp_path, target, release):
 sub=(a:uint64 b:uint64):>uint64=>a-b
 mul=(a:uint64 b:uint64):>uint64=>a*b
 main=(args:array<string>)=>{
-let a=uint64(to_int(args[2]) ?? 0)
-let b=uint64(to_int(args[3]) ?? 0)
+let a=uint64(int(args[2]) ?? 0)
+let b=uint64(int(args[3]) ?? 0)
 if args[1]=?"add" printl(add(a b))
 else if args[1]=?"sub" printl(sub(a b))
 else printl(mul(a b))

@@ -30,8 +30,8 @@ f=(xs:array<R>):>array<float64>=>{
  return [a b c]
 }
 main=(args:array<string>)=>{
- let n=int64(to_int(args[1]) ?? 0)
- let mode=int64(to_int(args[2]) ?? 0)
+ let n=int64(int(args[1]) ?? 0)
+ let mode=int64(int(args[2]) ?? 0)
  let values:array<float64>=if mode =? 2 [frombits(0x7ff8000000000001) frombits(0x7ff8000000000002) 1.0 -0.0]
  else if mode =? 3 [frombits(0x7ff0000000000000) frombits(0xfff0000000000000) 0.0 -0.0]
  else [10000000000000000.0 1.0 -10000000000000000.0 1.0]

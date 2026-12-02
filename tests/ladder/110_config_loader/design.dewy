@@ -1,5 +1,5 @@
 # Tier 5 / 110_config_loader / milestone 44
-# Acceptance: Load a server config from stdin: `??` defaults any failure, `??<NotAnInteger>` defaults only that kind while TooManyDigits passes through to a match, to_int reports why it failed, and user-supplied patterns go through regex(p), which gives Regex | RegexError.
+# Acceptance: Load a server config from stdin: `??` defaults any failure, `??<NotAnInteger>` defaults only that kind while TooManyDigits passes through to a match, int(text) reports why it failed, and user-supplied patterns go through regex(p), which gives Regex | RegexError.
 $runtime_checks
 
 Config:type = [
@@ -42,12 +42,12 @@ load = (raw:dict<string string>):>Config => {
     let problems:array<string> = []
 
     # Missing or unreadable: either way the default is fine.
-    let workers = to_int(raw.get("workers") ?? "4") ?? 4
+    let workers = int(raw.get("workers") ?? "4") ?? 4
 
     # A port that isn't a number falls back; one that is far too long is reported.
     let port_text = raw.get("port") ?? "8080"
     let port = 8080
-    match to_int(port_text max_digits=5) ??<NotAnInteger> 8080 {
+    match int(port_text max_digits=5) ??<NotAnInteger> 8080 {
         n:int => { port = n }
         e:TooManyDigits => problems.push("port {port_text}: {why(e)}, using 8080")
     }
@@ -59,7 +59,7 @@ load = (raw:dict<string string>):>Config => {
     # Each failure kind gets its own message.
     let body_text = raw.get("max_body") ?? "1048576"
     let max_body = 1048576
-    match to_int(body_text max_digits=9) {
+    match int(body_text max_digits=9) {
         n:int => { max_body = n }
         e:NotAnInteger | TooManyDigits => problems.push("max_body {body_text}: {why(e)}, using 1048576")
     }
@@ -95,7 +95,7 @@ main = () => {
 
     # Only NotAnInteger is defaulted here; TooManyDigits still arrives as itself.
     loop text in ["42" "4x2" "123456789012" ""] {
-        match to_int(text max_digits=10) ??<NotAnInteger> -1 {
+        match int(text max_digits=10) ??<NotAnInteger> -1 {
             n:int => printl"'{text}' -> {n}"
             e:TooManyDigits => printl"'{text}' -> {why(e)}"
         }

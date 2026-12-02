@@ -16,8 +16,8 @@ def test_word32_flags(compiler, tmp_path, kind, release):
 sub=(a:{kind} b:{kind}):>{kind}=>a-b
 mul=(a:{kind} b:{kind}):>{kind}=>a*b
 main=(args:array<string>)=>{{
-let a={kind}(to_int(args[2]) ?? 0)
-let b={kind}(to_int(args[3]) ?? 0)
+let a={kind}(int(args[2]) ?? 0)
+let b={kind}(int(args[3]) ?? 0)
 if args[1]=?"add" printl(add(a b))
 else if args[1]=?"sub" printl(sub(a b))
 else printl(mul(a b))

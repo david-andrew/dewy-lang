@@ -13,7 +13,7 @@ def test_negation_storage_boundary(compiler, tmp_path, release):
 negate=(a:int64):>int64=>-a
 cancel=(a:int64):>int64=>(-a)-1
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
     if args[2] =? "cancel" {printl(cancel(a))}
     else {printl(negate(a))}
 }

@@ -19,8 +19,8 @@ def test_parameter_survives_cold_remainder(compiler, tmp_path, release):
     total
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let count=int64(to_int(args[2]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
+    let count=int64(int(args[2]) ?? 0)
     printl(digest([3 as uint8 7 as uint8 11 as uint8] a count))
 }
 '''))

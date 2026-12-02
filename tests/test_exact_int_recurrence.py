@@ -15,7 +15,7 @@ f=(stop:int64)=>{
  loop j in [0..stop) {x=x//3+j}
  return x
 }
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0)))
 ''', release)
     for end in [-100, -3, 0, 3, 100]:
         value = 5002

@@ -1,5 +1,5 @@
 """Big integers convert to and from decimal text in subquadratic time (Karatsuba products,
-divide and conquer over powers of 10^9 with Barrett division), and `to_int` refuses more
+divide and conquer over powers of 10^9 with Barrett division), and `int(text)` refuses more
 decimal digits than `max_digits=` (a million by default) as Python does since CVE-2020-10735."""
 import random
 import resource
@@ -18,13 +18,13 @@ $runtime_checks
 main=(args:array<string>)=>{
     let mode=args[1]
     if mode =? "mul" {
-        let a=to_int(args[2])
-        let b=to_int(args[3])
+        let a=int(args[2])
+        let b=int(args[3])
         if a is? error or b is? error return
         printl"{a*b}"
     } else if mode =? "int" {
         let text=read_text(args[2]) or_throw
-        let v=to_int(text max_digits=0)
+        let v=int(text max_digits=0)
         if v is? error {printl"none" return}
         let back="{v}"
         printl"{back =? text.trim()}"
@@ -32,8 +32,8 @@ main=(args:array<string>)=>{
         let digits:array<string>=[]
         loop i in [0..1000001) digits.push("7")
         let long=digits.join("")
-        printl"{to_int(long) is? TooManyDigits} {to_int("123456" max_digits=5) is? TooManyDigits} {to_int("12345" max_digits=5) ?? 0}"
-        printl"{to_int("-12" max_digits=2) ?? 0} {(to_int(long max_digits=0) ?? 0) % 1000}"
+        printl"{int(long) is? TooManyDigits} {int("123456" max_digits=5) is? TooManyDigits} {int("12345" max_digits=5) ?? 0}"
+        printl"{int("-12" max_digits=2) ?? 0} {(int(long max_digits=0) ?? 0) % 1000}"
         let one:int=1
         printl(fmt'x'((one << 4001)+5).length)
     }

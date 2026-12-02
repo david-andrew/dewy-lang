@@ -22,6 +22,8 @@ dewy_surface_table=():>dict<int64 string>=>$unsafe {
         dewy_surface_hints[intern("utc_offset")] = "`zoned(text zone=z).offset`"
         dewy_surface_hints[intern("zip")] = "loop over both at once, `loop x in xs and y in ys \{...}`, or pair them in a comprehension, `[loop x in xs and y in ys [x y]]`"
         dewy_surface_hints[intern("enumerate")] = "count alongside, `loop i in 0.. and x in xs \{...}`"
+        dewy_surface_hints[intern("to_int")] = ""
+        dewy_surface_hints[intern("to_float")] = ""
     }
     dewy_surface_hints
 }
@@ -41,7 +43,7 @@ ds_init=():>void=>$unsafe {
         if id >? max_id {max_id=id}
     }
     let h_ids:array<int64>=[]
-    loop word in ["read_file" "write_file" "read_bytes" "write_bytes" "append_file" "is_dir" "mkdir" "delete_file" "delete_dir" "list_dir" "run_program" "run_shell" "file_name" "dir_name" "extension" "without_extension" "join_path" "sort_by" "sorted_by" "eprint" "unix_time" "parse_date" "date_text" "utc_offset" "zip" "enumerate"] {
+    loop word in ["read_file" "write_file" "read_bytes" "write_bytes" "append_file" "is_dir" "mkdir" "delete_file" "delete_dir" "list_dir" "run_program" "run_shell" "file_name" "dir_name" "extension" "without_extension" "join_path" "sort_by" "sorted_by" "eprint" "unix_time" "parse_date" "date_text" "utc_offset" "zip" "enumerate" "to_int" "to_float"] {
         let id=SurfaceNamesWord(intern(word))
         h_ids.push(int64(id))
         if id >? max_id {max_id=id}
@@ -78,8 +80,15 @@ dewy_surface_check=(n:int64 name:int64):>void=>$unsafe {
     # (the program's own function of that name is simply called)
     let own=lookup(name)
     if own not=? 0 and syms.ptr[own].kind =? 'fns' and surface_sees(own true) {return}
+    removed_reader_check(n name)
     let hint=dewy_surface_table().get(name) ?? ""
     if hint not=? "" {fatal(nodes.ptr[n].pos "'{name_of(name)}' is not Dewy's: {hint}")}
+}
+# `to_int(text)` and `to_float(text)` are the types' readers now: did you mean `int(text)`?
+removed_reader_check=(n:int64 name:int64):>void=>$unsafe {
+    let word=name_of(name)
+    if word =? "to_int" {fatal(nodes.ptr[n].pos "'to_int' is not Dewy's: did you mean `int(text)`? It gives the whole number or a ValidationError (`int64(text)` and `uint8(text)` read fixed widths; `base=` and `max_digits=` are options)")}
+    if word =? "to_float" {fatal(nodes.ptr[n].pos "'to_float' is not Dewy's: did you mean `float64(text)`? It gives the number or a ValidationError")}
 }
 
 # the member a Dewy program wrote, for a library function standing for it

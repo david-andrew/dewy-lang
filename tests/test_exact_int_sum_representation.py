@@ -14,7 +14,7 @@ def test_tagged_sum_census_and_exact_fallback(compiler, tmp_path, release):
 
 main=(args:array<string>)=>{
  let xs:array<int>=[]
- loop i in [1..args.length) {xs.push(to_int(args[i]) ?? 0)}
+ loop i in [1..args.length) {xs.push(int(args[i]) ?? 0)}
  printl(sum(xs))
 }
 ''')

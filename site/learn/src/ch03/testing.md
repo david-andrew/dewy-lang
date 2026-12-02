@@ -52,19 +52,19 @@ A failed `$expect` returns from the function it is in. The test is marked failed
 ```dewy
 $test
 parses_a_number = () => {
-    let value = to_int("42")
+    let value = int("42")
     $expect value is? int, "not a number"
     $expect value + 1 =? 43
 }
 
 $test
 rejects_words = () => {
-    let value = to_int("forty-two")
+    let value = int("forty-two")
     if value is? int { $fail "parsed {value}" }
 }
 ```
 
-Without the first expectation, `value + 1` would not compile: `to_int` may fail, and the compiler makes you deal with that. `$fail message` always fails. Use it on a branch that must not be taken, or as a placeholder for a test not written yet.
+Without the first expectation, `value + 1` would not compile: `int(text)` may fail, and the compiler makes you deal with that. `$fail message` always fails. Use it on a branch that must not be taken, or as a placeholder for a test not written yet.
 
 ### Helpers
 

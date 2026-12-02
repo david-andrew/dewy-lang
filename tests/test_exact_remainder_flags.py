@@ -14,8 +14,8 @@ def test_flag_remainder_matches_exact_arithmetic(compiler, tmp_path, release):
 sub=(a:int64 b:int64):>int64=>(a-b)%1000000007
 mul=(a:int64 b:int64):>int64=>(a*b)%1000000007
 main=(args:array<string>)=>{
-let a=int64(to_int(args[1]) ?? 0)
-let b=int64(to_int(args[2]) ?? 0)
+let a=int64(int(args[1]) ?? 0)
+let b=int64(int(args[2]) ?? 0)
 printl(add(a b))
 printl(sub(a b))
 printl(mul(a b))
@@ -91,7 +91,7 @@ def test_flag_chain_keeps_cancellation_and_overflow(compiler, tmp_path, release)
     source = tmp_path / 'chain.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''f=(a:int64 b:int64 c:int64):>int64=>a*b+c
 main=(args:array<string>)=>{
-printl(f(int64(to_int(args[1]) ?? 0) int64(to_int(args[2]) ?? 0) int64(to_int(args[3]) ?? 0)))
+printl(f(int64(int(args[1]) ?? 0) int64(int(args[2]) ?? 0) int64(int(args[3]) ?? 0)))
 }
 '''))
     binary = tmp_path / 'chain'
@@ -114,7 +114,7 @@ printl(f(int64(to_int(args[1]) ?? 0) int64(to_int(args[2]) ?? 0) int64(to_int(ar
 def test_affine_store_checks_exact_preimage(compiler, tmp_path, scale, offset):
     source = tmp_path / 'affine.dewy'
     source.write_text(('$runtime_checks\n\n') + (f'''f=(x:int64):>int64=>{scale}*x+({offset})
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0)))
 '''))
     binary = tmp_path / 'affine'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True)

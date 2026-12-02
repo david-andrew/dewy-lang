@@ -12,7 +12,7 @@ def test_literal_multiword_shifts_roundtrip(compiler, tmp_path, release):
     source = tmp_path / 'shifts.dewy'
     source.write_text(('$runtime_checks\n\n') + ('\n'.join(f'f{s}=(x:int64):>int64=>(x << {s}) >> {s}' for s in shifts) + '''
 main=(args:array<string>)=>{$runtime_checks\n
-let x=int64(to_int(args[1]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
 ''' + '\n'.join(f'printl(f{s}(x))' for s in shifts) + '\n}\n'))
     binary = tmp_path / 'shifts'
     built = subprocess.run([compiler, 'build', source, '-o', binary] + (['--release'] if release else []), capture_output=True, text=True)
@@ -33,7 +33,7 @@ f=(x:int64 by:int64):>int64=>{
 }
 main=(args:array<string>)=>{
     $runtime_checks
-printl(f(int64(to_int(args[1]) ?? 0) int64(to_int(args[2]) ?? 0)))}
+printl(f(int64(int(args[1]) ?? 0) int64(int(args[2]) ?? 0)))}
 ''')
     binary = tmp_path / 'dynamic'
     built = subprocess.run([compiler, 'build', source, '-o', binary] + (['--release'] if release else []), capture_output=True, text=True)

@@ -140,7 +140,7 @@ A failure travels as one of the generator's values: `generator<int | BadLine>`. 
 ```dewy
 BadLine:type = type of error & [line:int]
 
-parse = (i:int text:string):>int | BadLine => to_int(text) ?? BadLine[line=i]
+parse = (i:int text:string):>int | BadLine => int(text) ?? BadLine[line=i]
 
 numbers = (lines:array<string>):>generator<int | BadLine> => lazy {
     loop i in 1.. and text in lines {

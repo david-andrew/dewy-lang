@@ -10,6 +10,8 @@ SERVICES = '''struct ParIn:
     b: u8[]
     i = 0
 '''
+# (util.jo's reader of a number in text)
+UTIL = 'word_of_text = (s: str) -> int?: to_int(s)\n'
 DRIVER = r'''main = ():
     print("workers:{emit_workers()}")
     assert(par_read(-1).len() == 0)
@@ -40,7 +42,7 @@ def test_worker_entries_twins(compiler, tmp_path, monkeypatch, release, workers)
     driver = DRIVER if workers != 'invalid' else DRIVER.replace(
         'print("workers:{emit_workers()}")', 'print("fallback:{emit_workers() == min(cpu_count(), 16)}")')
     out = compare_narrow(compiler, tmp_path, release, ('worker_entries',), driver,
-                         doubles={'services.jo': SERVICES}, services=('par',))
+                         doubles={'services.jo': SERVICES, 'util.jo': UTIL}, services=('par',))
     assert out.endswith(b'ok\n')
     if workers != 'invalid': assert out.startswith(f'workers:{workers}\n'.encode())
     else: assert out.startswith(b'fallback:true\n')

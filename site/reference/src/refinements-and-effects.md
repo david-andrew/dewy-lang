@@ -119,7 +119,7 @@ An integer literal in a type position is its singleton type, and a union of inte
 - `members(U)` lists a literal union's members; `loop m in members(U)` unrolls over them.
 - Enumeration members are unordered: `<?`, `min` and sorting need a key the program chooses.
 
-<!-- dewy-example: {"mode":"run","stdout":"-1\n0o\nnone\nmust be one of '0b' | '0o' | '0x'\nwidth 80\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"-1\n0o\nnone\n'0q' is not one of '0b' | '0o' | '0x'\nwidth 80\n"} -->
 ```dewy
 flip = (s:-1|1):>-1|1 => if s is? 1 -1 else 1
 printl(flip(1))

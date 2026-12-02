@@ -37,8 +37,9 @@ BRIDGES = {
               "targ tkind telem has_var mk_type fn_type_pack prune_var prune is_int is_float is_numeric is_vec "
               "struct_targ type_eq align_up tsize talign is_union union_members"),
     "units": ("Read a type kind or pass the shared table to quantity-base lookup.", "is_quantity quantity_base"),
-    "util": ("Supply intern and source-position storage to Dewy.",
-             "intern intern_sub intern_new name_of name_known mkpos pos_file pos_off pos_in_lib file_in_lib"),
+    "util": ("Supply intern, source-position storage and the compiler's number reading to Dewy.",
+             "intern intern_sub intern_new name_of name_known mkpos pos_file pos_off pos_in_lib file_in_lib "
+             "word_of_text float_of_text"),
     "watch_sys": ("Install platform signal handling with the watch process ID's address.", "ws_test_signals"),
 }
 

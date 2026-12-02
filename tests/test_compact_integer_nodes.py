@@ -12,7 +12,7 @@ W:type=int64<overflow='wrap'>
 S:type=int64<overflow='saturate'>
 Box:type=[value:int64]
 main=(args:array<string>)=>{
-    let x:int64=int64(to_int(args[1]) ?? 0)
+    let x:int64=int64(int(args[1]) ?? 0)
     let box=Box(x)
     let values:array<int64>=[x]
     printl"{W(x)} {S(x)} {W(box.value)} {S(box.value)} {W(values[0])} {S(values[0])}"

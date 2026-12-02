@@ -50,7 +50,7 @@ main=(args:array<string>)=>{
     let e:dict<int int64>=[]
     loop line in text.split("\\n") {
         if line.length >? 0 {
-            let k=to_int(line) ?? 0
+            let k=int(line) ?? 0
             d[k as int64]=1
             e[k]=1
         }
@@ -69,7 +69,7 @@ main=(args:array<string>)=>{
     loop line in text.split("\\n") {
         if line.length >? 0 {
             let parts=line.split(" ")
-            d[P[(to_int(parts[0]) ?? 0) as int64 (to_int(parts[1]) ?? 0) as int64]]=1
+            d[P[(int(parts[0]) ?? 0) as int64 (int(parts[1]) ?? 0) as int64]]=1
         }
     }
     printl"{d.length}"

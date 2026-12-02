@@ -78,7 +78,7 @@ def test_progress_optout_retains_overflow_trap(compiler, tmp_path):
     source = tmp_path / 'progress.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''main=(args:array<string>)=>{
     $no_assumed_bounds
-    let count=int64(to_int(args[1]) ?? 0)
+    let count=int64(int(args[1]) ?? 0)
     count+=1
     printl(count)
 }

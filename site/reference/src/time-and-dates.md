@@ -128,7 +128,7 @@ main = () => {
 
 `Duration(text)` reads one number and one unit, as a duration prints or a time literal is written (`90s`, `250ms`, `1.5hour`), giving `Duration | ValidationError`. A day is a calendar period and is refused.
 
-<!-- dewy-example: {"mode":"run","stdout":"90min 250ms\nis a calendar period, whose length depends on the date: give hours, like 24hour\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"90min 250ms\n'1day' is a calendar period, whose length depends on the date: give hours, like 24hour\n"} -->
 ```dewy
 printl(Duration("1.5hour") Duration("250ms"))
 let r = Duration("1day")

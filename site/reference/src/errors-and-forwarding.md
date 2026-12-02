@@ -27,7 +27,7 @@ A value whose type descends from `exception` is a *forwarding value*: member acc
 ```dewy
 ParseError:type = type of error & [message:string]
 parse = (text:string):>int|ParseError => {
-    let n = to_int(text)
+    let n = int(text)
     if n is? error return ParseError["not a number: {text}"]
     return n
 }
@@ -104,15 +104,15 @@ printl(use(1))
 total = (lines:array<string>):>int => {
     let sum = 0
     loop line in lines {
-        let v = to_int(line) ?? continue
+        let v = int(line) ?? continue
         sum += v
     }
     return sum
 }
 printl(total(["1" "x" "41"]))
-first_num = (text:string):>int => to_int(text) ?? return -1
+first_num = (text:string):>int => int(text) ?? return -1
 printl(first_num("q"))
-printl(to_int("8080") ?? 80)
+printl(int("8080") ?? 80)
 
 Bad:type = type of error
 pick = (k:int64):>int64|Bad|Missing => if k =? 0 Bad else if k =? 1 Missing else k

@@ -15,7 +15,7 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_method_receiver.dewy" import (method_modules)
-from p"checker_module_lookup.dewy" import (demand_name module_lookup)
+from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checker_contexts.dewy" import (bound_here cur_mod)
 from p"expression_types.dewy" import (ntype)
 
@@ -34,7 +34,7 @@ from p"expr_routes.dewy" import (breakpoint_call dewy_byte_read dewy_console_cal
 from p"expr_rare.dewy" import (variant_ctor)
 from p"select_checks.dewy" import (select_conditions)
 from p"merged_checks.dewy" import merged_nested_waits
-from p"checks_thin_expr.dewy" import (call_search_name check_copy to_int_word_limit)
+from p"checks_thin_expr.dewy" import (call_search_name check_copy)
 from p"checks_call_errors.dewy" import (call_dispatch_error call_fixed_array_error call_type_member_error)
 from p"checks_builders.dewy" import (bc_field bc_ident release_call relocate_call take_call)
 from p"ast.jo" import (NF_EXCL_FIRST NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
@@ -132,7 +132,6 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(intern("tan") uint8(2))
     cd_mark_name(ci(28 "abs") uint8(2))
     # bit 4: call_name_collect special names
-    cd_mark_name(ci(7 "to_int") uint8(4))
     cd_mark_name(ci(9 "[]") uint8(4))
     cd_mark_name(ci(10 "[]=") uint8(4))
     cd_mark_name(ci(61 "sum") uint8(4))
@@ -744,21 +743,6 @@ call_name_collect_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> 
         else {collect_fns(name @decls)}
     }
     else {collect_named(name mod_scope @decls)}
-    if has_c4 and name =? ci(7 "to_int") and mod_scope <? 0 and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not bound_here(name) {
-        let own=false
-        loop d in decls {
-            if not decl_in_prelude(d) {own=true}
-        }
-        if not own {
-            let parser=ci(8 "__mi_parse")
-            if args.length >? 1 {parser=intern("__mi_parse_limited")}
-            if args.length =? 2 and to_int_word_limit(args.ptr[1]) {parser=intern("__mi_parse_word")}
-            demand_name(parser)
-            decls=[]
-            collect_fns(parser @decls)
-            return resolve_fn_call(n parser decls args expected)
-        }
-    }
     let indexed=has_c4 and (name =? ci(9 "[]") or name =? ci(10 "[]="))
     if (ufcs or indexed) and args.length >? 0 {
         if indexed and not has_flag(args.ptr[0] NF_CHECKED) {

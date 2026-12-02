@@ -14,7 +14,7 @@ from tests.support import compiler
 def test_counter_alias_retains_real_obligation(compiler, tmp_path, alias, release):
     source = tmp_path / 'alias.dewy'
     source.write_text(('$runtime_checks\n\n') + (f'''main=(args:array<string>)=>{{
-let count=int64(to_int(args[1]) ?? 0)
+let count=int64(int(args[1]) ?? 0)
 loop i in [0..2) {{{alias}}}
 printl(count)
 }}
@@ -33,7 +33,7 @@ printl(count)
 def test_later_write_to_increment_retains_check(compiler, tmp_path, release):
     source = tmp_path / 'later.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''main=(args:array<string>)=>{
-let count=int64(to_int(args[1]) ?? 0)
+let count=int64(int(args[1]) ?? 0)
 let step:int64=0
 loop i in [0..3) {count+=step;step=count}
 printl(count)
@@ -56,7 +56,7 @@ def test_record_field_dependency_retains_check(compiler, tmp_path, via_call):
     source.write_text(('$runtime_checks\n\n') + ('''Pair:type=[count:int64 step:int64]
 copy=(@p:Pair)=>{p.step=p.count}
 main=(args:array<string>)=>{
-let p=Pair(count=int64(to_int(args[1]) ?? 0) step=0)
+let p=Pair(count=int64(int(args[1]) ?? 0) step=0)
 loop i in [0..2) {''' + update + ''';p.count+=p.step}
 printl(p.count)
 }
@@ -74,9 +74,9 @@ def test_dynamic_index_alias_retains_check(compiler, tmp_path):
     source = tmp_path / 'indices.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''Pair:type=[count:int64 step:int64]
 main=(args:array<string>)=>{
-let p=[Pair(count=int64(to_int(args[1]) ?? 0) step=0)]
+let p=[Pair(count=int64(int(args[1]) ?? 0) step=0)]
 loop i in [0..1) {
-let j=int64(to_int(args[2]) ?? 0)
+let j=int64(int(args[2]) ?? 0)
 p[j].step=p[i].count
 p[i].count+=p[i].step
 }

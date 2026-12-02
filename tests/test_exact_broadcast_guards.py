@@ -14,8 +14,8 @@ def test_broadcast_range_guard_and_fallback(compiler, tmp_path, release):
     source.write_text(('$runtime_checks\n\n') + ('''
 f=(xs:array<int64> ys:array<int64>):>array<int64>=>xs .* ys .- xs
 main=(args:array<string>)=>{
-let x=int64(to_int(args[1]) ?? 0)
-let y=int64(to_int(args[2]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
+let y=int64(int(args[2]) ?? 0)
 let xs:array<int64>=[loop i in [0..32) x]
 let ys:array<int64>=[loop i in [0..32) y]
 printl(f(xs ys))
@@ -50,9 +50,9 @@ f=(m:array<int64 length=[4 4]> bias:array<int64> shift:array<int64> r:int64):>ar
     return h.data
 }
 main=(args:array<string>)=>{
-let x=int64(to_int(args[1]) ?? 0)
-let y=int64(to_int(args[2]) ?? 0)
-let z=int64(to_int(args[3]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
+let y=int64(int(args[2]) ?? 0)
+let z=int64(int(args[3]) ?? 0)
 let m=reshape([loop i in [0..16) x] 4 4)
 let b:array<int64>=[loop i in [0..4) y]
 let s:array<int64>=[loop i in [0..4) z]

@@ -28,7 +28,7 @@ payload=():>array<uint8>=>{
     return data
 }
 main=(args:array<string>):>void=>exit(entry(args)) entry=(args:array<string>):>int64=>{
-    let port=int64(to_int(args[2]) ?? 0)
+    let port=int64(int(args[2]) ?? 0)
     let server=args[1] =? "server"
     let count=0 let peer=-1 let data=payload()
     if server {

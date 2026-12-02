@@ -24,7 +24,7 @@ run=(@ps:array<P> rounds:int64):>void=>{{
  loop r <? rounds {{step(@ps); r+=1}}
 }}
 main=(args:array<string>)=>{{
- let n=int64(to_int(args[1]) ?? 0)
+ let n=int64(int(args[1]) ?? 0)
  let ps:array<P>=[loop i in [0..n) {make}]
  run(@ps 7)
  loop p in ps {{printl(p.{x} p.{y} p.{dx} p.{dy})}}

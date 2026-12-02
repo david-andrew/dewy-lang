@@ -27,7 +27,7 @@ unsigned=(k:uint64):>int=>{
 }
 right=(x:int k:uint64):>int=>x >> k
 main=(args:array<string>)=>{
- let k=int64(to_int(args[1]) ?? 0)
+ let k=int64(int(args[1]) ?? 0)
  printl(bounded(k) wide(k) unsigned(uint64(k)) right(1 << 130 uint64(k)))
 }
 ''')

@@ -816,7 +816,7 @@ including their lengths and guarded elements, retain facts across calls.
 A scalar search result can also retain its strict upper bound against a
 module array's exit length when every return proves it; later replacement or
 shrinking and pending cleanup do not inherit that relation. Reviewed library
-operations such as `to_int` that write no caller storage preserve a mutable
+operations such as `int(text)` that write no caller storage preserve a mutable
 cursor's bounds across the call.
 For a dictionary with non-optional values and builtin keys, a successful
 `d.get(k)` supplies membership in that evaluated dictionary, and a successful
@@ -1169,7 +1169,7 @@ possibly zero divisor, `log(0)`, `exp`, `pow`, a `float32` narrowing, a large
 `int` converted). `$finite_floats` (lib/directives.dewy) is both. Values
 entering a `$no_nan` or `$no_inf` scope are not assumed to obey it. A parameter
 of a function whose body is in the scope is proven by each caller: a float
-argument the caller cannot prove (one parsed from text, `to_float(s) ?? 0.0`,
+argument the caller cannot prove (one parsed from text, `float64(s) ?? 0.0`,
 may be NaN or infinite) is an obligation there, under the caller's own settings
 (a compile error by default, a runtime check under `$runtime_checks`). A field,
 element, global, loop variable, the result of a call from outside the scope,
@@ -1258,16 +1258,26 @@ global is an error for now). For now a method lends one field route (`@balance`,
 error. The library's lock, `Mutex<T>`, is one such type (see Parallel CPU work).
 
 Lengths retain their current `int64` type. An `int` index uses the ordinary bounds
-checks. `to_int(text)` returns `int | NotAnInteger | TooManyDigits`, parsing
-integers of arbitrary size: an optional sign, then decimal digits (spaces, `_` and
-`0x` give `NotAnInteger`). More decimal digits than `max_digits=` allows (a
-million unless given; zero: no limit) give `TooManyDigits`, since converting them
-takes time that grows faster than their length (CVE-2020-10735). Both are errors
-(provisional names); `to_int(text) ?? 0` falls back on either. Decimal text converts both ways by divide and
-conquer, in about the time of a few multiplications of that size.
-`to_float(text)` reads a decimal number, with an optional exponent (`-1e3`), or
-`inf` or `nan`, as a `float64`; it gives `none` for any other text, so
-`to_float(text) ?? 0.0` falls back.
+checks. A type reads text by being called with it. `int(text)` returns
+`int | NotAnInteger | TooManyDigits`, parsing integers of arbitrary size: an
+optional sign, then decimal digits (spaces, `_` and `0x` give `NotAnInteger`).
+More digits than `max_digits=` allows (a million unless given; zero: no limit)
+give `TooManyDigits`, since converting them takes time that grows faster than
+their length (CVE-2020-10735). `int(text base=16)` reads digits of a base from
+2 to 36, letters in either case, with the same sign and no prefix or `_`; a
+constant base outside 2 to 36 is a compile error, and one known only at run
+time gives a `ValidationError`. `NotAnInteger` and `TooManyDigits` are kinds of
+`ValidationError`, whose `message` names the text (`'2x' is not a whole number`)
+and whose `input` is the text; `int(text) ?? 0` falls back on either, and
+`int(text) ??<TooManyDigits> 0` on one. Decimal text converts both ways by
+divide and conquer, in about the time of a few multiplications of that size.
+`int64(text)`, `uint8(text)` and the other fixed widths read the same way, take
+the same `base=` and `max_digits=`, and give `T | ValidationError`, a number
+outside the type's range included (`'300' is not from 0 to 255`).
+`float64(text)` (and `float32(text)`) reads a decimal number, with an optional
+exponent (`-1e3`), or `inf` or `nan`, with nothing around it; any other text
+gives a `ValidationError` (`'abc' is not a number`), so `float64(text) ?? 0.0`
+falls back. `bool(text)` reads `true` or `false`.
 `from_text<int>` and integer fields in parsed records and containers preserve
 the same arbitrary precision. Printing, interpolation and
 `string(value)` format `int` as decimal. Mathematical integers are not yet
@@ -2108,7 +2118,7 @@ main = ():>void => {
     printl"{bigint(2)^256}"
     let parts = (-value).divmod(7)
     printl"{parts.quotient} {parts.remainder}"
-    printl"{to_int("-00042") ?? 0} {to_int("12x") ?? 0}"  # -42 0
+    printl"{int("-00042") ?? 0} {int("12x") ?? 0}"  # -42 0
 }
 ```
 
@@ -2117,11 +2127,11 @@ type, so nothing is imported, any integer converts to it (`bigint(word)`), and
 an oversized literal fits it. Decimal and all supported based literals work,
 including digit separators; their digits are converted at compilation.
 
-`to_int(text)` reads decimal text and returns `bigint | NotAnInteger |
+`int(text)` and `bigint(text)` read decimal text and return `bigint | NotAnInteger |
 TooManyDigits`: an optional leading `+`/`-` and ASCII decimal digits, leading
 zeros accepted, no whitespace or separators. Invalid text gives `NotAnInteger`,
-more digits than `max_digits=` allows `TooManyDigits`. `bigint("12")` is the type's text reader
-(see "Command-line arguments"): it gives `int | ValidationError`.
+more digits than `max_digits=` allows `TooManyDigits`; both are kinds of
+`ValidationError`. `base=` reads another base from 2 to 36 (`int("ff" base=16)`).
 
 `+`, `-`, `*`, unary `-`, comparisons, `//` and `%` mix with signed and
 unsigned machine words in either order. Division rounds down and the remainder
@@ -4578,7 +4588,7 @@ Intersections are module-level declarations of plain (not minted) records.
 Empty:type = type of error
 ParseError:type = type of error & [message:string]
 parse = (text:string):>int|ParseError => {
-    let n = to_int(text)
+    let n = int(text)
     if n is? error return ParseError["invalid integer"]
     return n
 }
@@ -4857,7 +4867,7 @@ turns it off. `--` ends the options. A misspelled name is answered with the near
 (`include=a include=b`; a positional array takes the remaining words) and defaults to empty;
 `T?` defaults to `none`; any other argument without a default is required. Each value is
 read by its type's text reader, `T(text)`, so a literal union accepts its members and a
-refined integer its range ("level=10: must be from 1 to 9"). Declare the spec as a type to keep
+refined integer its range ("level: '10' is not from 1 to 9"). Declare the spec as a type to keep
 its written order: an anonymous record's fields are in name order, so an anonymous spec with two
 or more positionals is a compile error.
 
@@ -4875,7 +4885,9 @@ The library is ordinary Dewy over `fields(S)`, `$field`, overloads on the descri
 tested), a literal union (`Mode("ast")`) or a `Duration` (`Duration("90s")`: one number and
 one unit, as a duration prints or a time literal is written, `90min`, `1.5hour`, `250ms`; a
 day is a calendar period and is refused), also when `T` is a type parameter: each gives
-`T | ValidationError`, whose `message` says what was expected and whose `input` is the text.
+`T | ValidationError` (`int(text)`: its kinds `NotAnInteger` and `TooManyDigits`), whose
+`message` names the text and says what was expected (`'10' is not from 1 to 9`) and whose
+`input` is the text. A usage error quotes it: `error: level: '10' is not from 1 to 9`.
 Inside a generic function `T(x)` constructs a record type parameter as its name would.
 `T.spelling` is a type as Dewy writes it, a compile-time string
 (`int64<value => 0 <? value and value <=? 16>`, `'tokens' | 'ast'`, `array<Path>`).
@@ -5199,7 +5211,7 @@ and nested `array<array<uint16>?>?`. `none` represents an absent value.
 
 Use `value ?? fallback` to unwrap an optional or provide a default. The left side
 runs once; the fallback runs only when it is `none` or an exception value (an
-error such as `to_int`'s `NotAnInteger`, or a search's `Missing`), and the editor
+error such as `int(text)`'s `NotAnInteger`, or a search's `Missing`), and the editor
 shows which failures a `??` covers. `Canceled` instead leaves the enclosing function,
 as `or_throw` would; it never becomes a default. This also applies to `?? void`,
 `?? return`, `?? break` and `?? continue`, and a collector forwards `Canceled`
@@ -5211,19 +5223,19 @@ this way is an error; write `or_throw<Canceled>` before the `??` (see "Parallel 
 covers only the kinds listed (and `none` only when it is listed); any other
 failure passes on as the result, for `or_throw` or a `match`. Listing a kind the
 value never holds is an error. The fallback may also be `return x`, `break` or
-`continue`, on `??` and `??<...>` alike: `let n = to_int(text) ?? return 0`,
-`let v = to_int(line) ?? continue`. Zero, `false` and empty
+`continue`, on `??` and `??<...>` alike: `let n = int(text) ?? return 0`,
+`let v = int(line) ?? continue`. Zero, `false` and empty
 collections are present values. Chains associate right, so
 `first ?? second ?? default` picks the first present value. A final optional
 fallback keeps the result optional. With an expected union type that admits both sides, `??` returns that union; without an expected type, it uses the existing fallback inference. Arithmetic binds more tightly than `??`,
 while comparisons and boolean operators bind less tightly:
-`to_int(text) ?? 0 >? 10` compares the selected number with 10. Since
+`int(text) ?? 0 >? 10` compares the selected number with 10. Since
 `count ?? 0 + 1` is `count ?? (0 + 1)`, a literal fallback followed by
 arithmetic draws a warning; parenthesize either way to say which is meant.
 
 ```dewy
 let address = env("JOIN") ?? "localhost"
-let port = to_int(env("PORT") ?? "47200") ?? 47200
+let port = int(env("PORT") ?? "47200") ?? 47200
 ```
 
 The left operand must be optional; use `mapping.get(key) ?? fallback` for an
@@ -5612,7 +5624,7 @@ It cannot read runtime locals or mutable globals, mutate global state, perform
 I/O, call external functions, or access host memory. Bounded read-only views of
 evaluator-owned integer buffers support ordinary library scanners, including
 Unicode string length. The library's text operations (`split`, `find`, `replace`,
-`join`, `upper`, `to_int`, …) run there too, so a validator can use them. Existing `$include_bytes` inputs retain their tracked
+`join`, `upper`, `int(text)`, …) run there too, so a validator can use them. Existing `$include_bytes` inputs retain their tracked
 file dependencies. Indirect/capturing calls, raw writes, generated declarations
 and general artifact/host APIs are not yet supported; unsupported operations
 are diagnosed, never silently deferred to runtime.
@@ -6304,7 +6316,7 @@ An unproven obligation's error names the missing relation (`i <? xs.length`,
 Script bindings keep facts across loops and calls when no function can reach their
 storage. A binding referenced by a function, passed by mutable place, or exposed
 through a raw address still needs its facts re-established after a possible change.
-An `@` parameter's facts survive a call that cannot write it: printing, `to_int`, a
+An `@` parameter's facts survive a call that cannot write it: printing, `int(text)`, a
 helper with a dictionary of its own. One that writes a global or calls a function value
 may change it, and the error names that call. A helper that only writes elements of an
 `@` record's array field keeps that field's length.

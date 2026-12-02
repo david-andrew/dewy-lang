@@ -31,7 +31,7 @@ main=(args:array<string>)=>{
     $runtime_checks
 
     let xs:array<int64>=[loop i in [0..34) i]
-    printl(kernel(xs int64(to_int(args[1]) ?? 0)))
+    printl(kernel(xs int64(int(args[1]) ?? 0)))
 }
 ''', release)
     kernel = next((body for body in re.split(r'^fn ', ir, flags=re.MULTILINE)
@@ -60,7 +60,7 @@ main=(args:array<string>)=>{
     $runtime_checks
 
     let xs:array<int64>=[0 0 0 0]
-    kernel(@xs int64(to_int(args[1]) ?? 0))
+    kernel(@xs int64(int(args[1]) ?? 0))
 }
 ''', True)
     ran = subprocess.run([binary, str(2**63-2)], capture_output=True, text=True)
@@ -83,7 +83,7 @@ main=(args:array<string>)=>{
     $runtime_checks
 
     let xs:array<int64>=[1 2 3 4]
-    printl(kernel(xs int64(to_int(args[1]) ?? 0)))
+    printl(kernel(xs int64(int(args[1]) ?? 0)))
 }
 ''', True)
     ran = subprocess.run([binary, '0'], capture_output=True, text=True)

@@ -37,11 +37,11 @@ run=(@ps:array<P> rounds:int64):>void=>{{
  loop r <? rounds {{step(@ps); r+=1}}
 }}
 main=(args:array<string>)=>{{
- let n=int64(to_int(args[1]) ?? 0)
- let x=int64(to_int(args[2]) ?? 0)
- let y=int64(to_int(args[3]) ?? 0)
- let dx=int64(to_int(args[4]) ?? 0)
- let dy=int64(to_int(args[5]) ?? 0)
+ let n=int64(int(args[1]) ?? 0)
+ let x=int64(int(args[2]) ?? 0)
+ let y=int64(int(args[3]) ?? 0)
+ let dx=int64(int(args[4]) ?? 0)
+ let dy=int64(int(args[5]) ?? 0)
  let ps:array<P>=[loop i in [0..n) {make}]
  let saved=ps
  run(@ps 7)

@@ -13,7 +13,7 @@ $no_hidden_costs
 return (x>>1)+108
 }
 main=(args:array<string>)=>{
-let x=int64(to_int(args[1]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
 printl(f(x))
 }
 '''))

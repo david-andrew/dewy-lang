@@ -207,7 +207,7 @@ def test_guarded_mathematical_integer_core_count(compiler, tmp_path):
   printl(available_cores)
  }
 }
-main=()=>work(to_int("1") ?? 0)
+main=()=>work(int("1") ?? 0)
 ''') == '1\n'
 
 

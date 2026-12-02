@@ -21,7 +21,7 @@ mask=(a:int64 b:int64):>bool & no_effects=>{
  return y =? x
 }
 main=(args:array<string>)=>{
- let a=int64(to_int(args[1]) ?? 0) let b=int64(to_int(args[2]) ?? 0)
+ let a=int64(int(args[1]) ?? 0) let b=int64(int(args[2]) ?? 0)
  printl(near(a b) mask(a b))
 }
 ''')

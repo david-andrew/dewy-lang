@@ -223,7 +223,7 @@ With no file, `dewy` reads the whole program from standard input when it is pipe
 <!-- dewy-example: {"mode":"run","stdout":"port 8080\n"} -->
 ```dewy
 let address = env("DEWY_EXAMPLE_HOST") ?? "localhost"
-let port = to_int(env("DEWY_EXAMPLE_PORT") ?? "8080") ?? 8080
+let port = int(env("DEWY_EXAMPLE_PORT") ?? "8080") ?? 8080
 printl"port {port}"
 ```
 

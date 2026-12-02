@@ -15,8 +15,8 @@ neg=(a:int64):>int=>-a
 power=(a:int64):>int=>a^3
 shift=(a:int64):>int=>a<<63
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
     printl(add(a b)); printl(sub(a b)); printl(mul(a b))
     printl(neg(a)); printl(power(a)); printl(shift(a))
     let value:int=a+b

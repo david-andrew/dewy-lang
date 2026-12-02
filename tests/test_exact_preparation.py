@@ -18,8 +18,8 @@ local=(a:int64 b:int64):>float64=>{
     return float64(a*b)+ignored
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
     printl(pure(a b) =? float64(int(a)*int(b)-int(a)))
     printl(controlled(a b) =? float64(abs(int(a))*int(b)))
     printl(local(a b) =? float64(int(a)*int(b))+3.0)
@@ -38,7 +38,7 @@ mixed=(a:int64 b:int64):>float64=>{
     let stored:int64=a*b
     return rounded+float64(stored)
 }
-main=(args:array<string>)=>printl(mixed(int64(to_int(args[1]) ?? 0) 3))
+main=(args:array<string>)=>printl(mixed(int64(int(args[1]) ?? 0) 3))
 ''', release)
     ran = subprocess.run([binary, str(2**62)], capture_output=True, text=True)
     assert ran.returncode != 0 and not ran.stdout, ran.stdout + ran.stderr
@@ -51,7 +51,7 @@ f=(a:int64):>float64=>float64(a*8)
 g=(a:int64):>float32=>float32(a*4611686018427387904)
 wide=(a:int64):>float64=>float64((a*a)*8)
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
     printl(f64_bits(f(a)) =? f64_bits(float64(int(a)*8)))
     printl(f32_bits(g(a)) =? f32_bits(float32(int(a)*4611686018427387904)))
     printl(wide(a) =? float64(int(a)*int(a)*8))

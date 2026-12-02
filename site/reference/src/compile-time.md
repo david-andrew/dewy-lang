@@ -6,7 +6,7 @@ Dewy has no separate macro, type or build language. Code that runs while compili
 
 ## Compile-Time Evaluation
 
-Constant expressions supply fixed-array lengths, `$assert` conditions, type arguments and literal checks. In these places ordinary checked functions run while compiling, including recursion, local mutation, loops, records, arrays, strings and error values. The library's text operations (`split`, `find`, `replace`, `join`, `upper`, `to_int`, …) run there too.
+Constant expressions supply fixed-array lengths, `$assert` conditions, type arguments and literal checks. In these places ordinary checked functions run while compiling, including recursion, local mutation, loops, records, arrays, strings and error values. The library's text operations (`split`, `find`, `replace`, `join`, `upper`, `int(text)`, …) run there too.
 
 <!-- dewy-example: {"mode":"run","stdout":"6\n"} -->
 ```dewy

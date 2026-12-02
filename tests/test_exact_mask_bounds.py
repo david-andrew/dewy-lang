@@ -15,7 +15,7 @@ masked=(a:int64):>int64=>{
     return (a*a+12345)&2147483647
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
     printl(masked(a))
     printl(a%128)
     printl(a//128)

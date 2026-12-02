@@ -12,8 +12,8 @@ narrow=(lo:int64 hi:int64):>int64=>lo+(hi-lo)//2
 change=(@lo:int64):>int64=>{lo=7;return 10}
 effect=(lo:int64)=>lo+(change(@lo)-lo)//2
 main=(args:array<string>)=>{
- let lo=int64(to_int(args[1]) ?? 0)
- let hi=int64(to_int(args[2]) ?? 0)
+ let lo=int64(int(args[1]) ?? 0)
+ let hi=int64(int(args[2]) ?? 0)
  printl(mid(lo hi) narrow(lo hi) effect(lo))
 }
 """

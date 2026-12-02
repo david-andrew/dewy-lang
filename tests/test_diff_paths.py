@@ -99,7 +99,7 @@ negative_stride=(n:int64):>int64=>{
 }
 main=(args:array<string>)=>{
     if args.length >? 2 and args[1]=?"overflow" {
-        let edge=int64(to_int(args[2]) ?? 0)
+        let edge=int64(int(args[2]) ?? 0)
         printl(int64(edge+1))
         return
     }

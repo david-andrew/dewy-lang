@@ -28,7 +28,7 @@ wide=(x:int64):>int64=>{if x >? 0 return (x+x)+0;return 0}
 choice=(x:int64 flag:bool):>int64=>{if x <? 9223372036854775807 or flag return x+1;return 0}
 affine=(x:int64):>int64=>{if x >=? 0 return 3*x+1;return 0}
 main=(args:array<string>)=>{
-    let x=int64(to_int(args[2]) ?? 0)
+    let x=int64(int(args[2]) ?? 0)
     if args[1]=?"safe" printl(safe(x))
     else if args[1]=?"changed" printl(changed(x))
     else if args[1]=?"loop" printl(backedge(x))

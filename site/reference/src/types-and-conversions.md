@@ -279,7 +279,7 @@ A conversion that can fail names the failure in its target: `bytes as string | n
 
 Calling a type converts or constructs: `int64(x)` and `uint8(x)` are the same proven conversions as `as`; `string(value)` formats a value; `int(f)` truncates a float toward zero. A literal union read from text, `BasePrefix(s)`, gives `BasePrefix | ValidationError`:
 
-<!-- dewy-example: {"mode":"run","stdout":"0x\nValidationError[message=\"must be one of '0b' | '0t' | '0x'\" input=\"0q\"]\n42 7 3.0 -2\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"0x\nValidationError[message=\"'0q' is not one of '0b' | '0t' | '0x'\" input=\"0q\"]\n42 7 3.0 -2\n"} -->
 ```dewy
 BasePrefix:type = '0b' | '0t' | '0x'
 main = () => {

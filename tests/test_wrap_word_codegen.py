@@ -18,8 +18,8 @@ duplicate=(x:W):>W=>W((Q(x)|(Q(x)<<32))>>9)
 product=(x:W y:W):>W=>x*y+x-y
 wide_shift=(x:W):>W=>x<<33
 main=(args:array<string>)=>{
- let x=W(to_int(args[1]) ?? 0)
- let y=W(to_int(args[2]) ?? 0)
+ let x=W(int(args[1]) ?? 0)
+ let y=W(int(args[2]) ?? 0)
  printl(literals(x))
  printl(rotate(x))
  printl(duplicate(x))

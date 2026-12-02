@@ -18,9 +18,9 @@ kernel=(xs:array<int64> ys:array<int64> rounds:int64):>int64=>{
     return total
 }
 main=(args:array<string>)=>{
-    let x=int64(to_int(args[1]) ?? 0)
-    let y=int64(to_int(args[2]) ?? 0)
-    let rounds=int64(to_int(args[3]) ?? 0)
+    let x=int64(int(args[1]) ?? 0)
+    let y=int64(int(args[2]) ?? 0)
+    let rounds=int64(int(args[3]) ?? 0)
     let xs:array<int64>=[loop i in [0..32) x]
     let ys:array<int64>=[loop i in [0..32) y]
     printl(kernel(xs ys rounds))
@@ -65,7 +65,7 @@ kernel=(xs:array<int64> count:int64):>int64=>{
     }
     return total
 }
-main=(args:array<string>)=>printl(kernel([1] int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(kernel([1] int64(int(args[1]) ?? 0)))
 '''))
     binary = tmp_path / 'recurrence'
     built = subprocess.run([compiler, 'build', source, '-o', binary], capture_output=True, text=True)

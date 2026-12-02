@@ -18,7 +18,7 @@ def test_chacha_counter_exhaustion(compiler, tmp_path, release):
 main=(args:array<string>)=>{{
     let key:Key=[]
     let nonce:Nonce=[]
-    let count=int64(to_int(args[1]) ?? 0)
+    let count=int64(int(args[1]) ?? 0)
     let data:array<uint8>=[]
     loop i in [0..count) data.push(0)
     printl(xor_stream(key uint32.max nonce data).length)

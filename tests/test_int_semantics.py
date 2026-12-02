@@ -18,8 +18,8 @@ kind=(x:int64):>string=>"int64"
 identity=<T>(x:T):>T=>x
 main=(argv:array<string>)=>{
     let op=argv[1]
-    let x=int(to_int(argv[2]) ?? 0)
-    let y=int(to_int(argv[3]) ?? 0)
+    let x=int(int(argv[2]) ?? 0)
+    let y=int(int(argv[3]) ?? 0)
     if op=?"add" {printl"{x+y}" return}
     if op=?"sub" {printl"{x-y}" return}
     if op=?"mul" {printl"{x*y}" return}
@@ -44,11 +44,11 @@ main=(argv:array<string>)=>{
     if op=?"u8" {printl"{x as uint8}" return}
     if op=?"u64" {printl"{uint64(x)}" return}
     if op=?"from-u64" {let v=uint64(int64(x)) printl"{int(v)}" return}
-    if op=?"float" {printl"{int(to_float(argv[2]) ?? 0.0)}" return}
+    if op=?"float" {printl"{int(float64(argv[2]) ?? 0.0)}" return}
     if op=?"discard" {x+y; printl"done" return}
     if op=?"mutated-index" {loop i in [0..2) {i=x printl"{i+y}"} return}
     if op=?"bounded-index" {let total=0 loop i in [0..100) {total+=i+2} printl"{total}" return}
-    if op=?"parse" {printl"{to_int(argv[2])}" return}
+    if op=?"parse" {printl"{int(argv[2])}" return}
     if op=?"bigint-context" {printl"{big_echo(18446744073709551616)}" return}
     if op=?"bigint-word" {printl"{bigint(18446744073709551615)}" return}
     if op=?"bigint" {let n:bigint=18446744073709551616 printl"{n}" return}
@@ -130,7 +130,7 @@ def run(program, op, x, y=0):
     ('u64', MAX, 0, MAX), ('from-u64', MAX, 0, MAX),
     ('float', '-9223372036854775808', 0, MIN), ('float', '42.9', 0, 42),
     ('bounded-index', 0, 0, 5150), ('parse', '9223372036854775808', 0, '9223372036854775808'),
-    ('parse', str(MIN), 0, str(MIN)), ('parse', 'invalid', 0, 'NotAnInteger'),
+    ('parse', str(MIN), 0, str(MIN)), ('parse', 'invalid', 0, 'NotAnInteger[message="\'invalid\' is not a whole number" input="invalid"]'),
     ('bigint-context', 0, 0, '18446744073709551616'),
     ('bigint', 0, 0, '18446744073709551616'), ('bigint-word', 0, 0, '18446744073709551615'),
     ('fixed-narrow-pow', 2, 63, 0), ('fixed-narrow-floor', 7, 2, 'int64'),

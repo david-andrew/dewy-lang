@@ -23,7 +23,7 @@ printl(seed * seed * seed)
 printl(sq(5000000000))
 ```
 
-`bigint` is `int`'s arbitrary-precision form under another name: any integer converts to it, and an oversized literal fits it. `.divmod(other)`, `.gcd(other)`, `.abs()` and `.pow(n)` are exact; `.to_int64()` and `.to_uint64()` return an optional word and never truncate. `to_int(text)` parses decimal text of any size.
+`bigint` is `int`'s arbitrary-precision form under another name: any integer converts to it, and an oversized literal fits it. `.divmod(other)`, `.gcd(other)`, `.abs()` and `.pow(n)` are exact; `.to_int64()` and `.to_uint64()` return an optional word and never truncate. `int(text)` parses decimal text of any size.
 
 ## Fixed-Width Integers
 

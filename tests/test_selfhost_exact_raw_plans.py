@@ -30,8 +30,8 @@ grow=(n:int64):>int64=>{
     int64(x % 1000)
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
     printl(locals_(a b) masks(uint64(5) b) grow(a % 50))
 }
 '''

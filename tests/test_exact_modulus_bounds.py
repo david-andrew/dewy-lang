@@ -16,7 +16,7 @@ loop i in [0..100) {seed=(seed*1103515245+12345)%2147483648}
 return seed+x%97
 }
 main=(args:array<string>)=>{
-let x=int64(to_int(args[1]) ?? 0)
+let x=int64(int(args[1]) ?? 0)
 printl(digit(x))
 printl(cycle(x))
 }

@@ -32,7 +32,7 @@ ADDS = '''main = ():>void => {
 '''
 
 PARSES = '''main = ():>void => {
-    let a = to_int("123456789012345678901234567890") ?? 0
+    let a = int("123456789012345678901234567890") ?? 0
     $runtime_assert a >? 4611686018427387903
 }
 '''
@@ -106,7 +106,7 @@ def test_poisoned_code_fails_once_reached(compiler, tmp_path):
 OPERATIONS = '''main = ():>void => {
     let words:array<string> = ["123456789012345678901234567890" "-98765432109876543210987654321098765432109876543210" "4611686018427387903" "-7"]
     let xs:array<int> = []
-    loop w in words {xs.push(to_int(w) ?? 0)}
+    loop w in words {xs.push(int(w) ?? 0)}
     loop a in xs {
         loop b in xs {
             $runtime_assert b not=? 0

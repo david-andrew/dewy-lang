@@ -14,7 +14,7 @@ MAIN_OVERFLOW = '''$runtime_checks
 
 depth = (n:int64):>int64 => if n <=? 0 0 else 1 + depth(n - 1)
 main = (argv:array<string>):>void => {
-    let n = to_int(argv[1]) ?? 0
+    let n = int(argv[1]) ?? 0
     if 0 <=? n and n <=? 100000000 {
         printl"{depth(n)} {depth(n + 1)}"
     }

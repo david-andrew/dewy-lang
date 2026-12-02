@@ -9,7 +9,7 @@ def test_iteration_progress_depends_on_source(compiler, tmp_path, dependent):
     source = tmp_path / 'iteration.dewy'
     values = '[count]' if dependent else '[2 3]'
     source.write_text(('$runtime_checks\n\n') + ('''main=(args:array<string>)=>{
-let count=int64(to_int(args[1]) ?? 0)
+let count=int64(int(args[1]) ?? 0)
 loop round in [0..2) {loop step in ''' + values + ''' {count+=step}}
 printl(count)
 }
@@ -28,7 +28,7 @@ def test_counter_dependency_through_array_argument(compiler, tmp_path):
     source = tmp_path / 'array_call.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''read=(xs:array<int64>):>int64=>xs[0]
 main=(args:array<string>)=>{
-let count=int64(to_int(args[1]) ?? 0)
+let count=int64(int(args[1]) ?? 0)
 loop round in [0..2) {let xs=[count];count+=read(xs)}
 printl(count)
 }

@@ -47,8 +47,8 @@ affine_high=(x:int64):>int64=>{
     4*x-1
 }
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
     printl(chain(a b 3) chain3(a b 2) chain_small(a 1) chain_deep(a b) chain_index([a b] 1 a))
     printl(offset(a b) offset_minus(a b) offset_unbounded(a b) offset_mixed(a b) affine(a))
     printl(affine_minus(a) affine_right(a) affine_big(a) affine_wide(a) affine_bounded(a) affine_low(a) affine_high(a))

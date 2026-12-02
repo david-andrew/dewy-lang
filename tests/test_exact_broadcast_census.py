@@ -26,7 +26,7 @@ changed=(value:int64):>array<int64>=>{
     return out
 }
 main=(args:array<string>)=>{
-    let value=int64(to_int(args[1]) ?? 0)
+    let value=int64(int(args[1]) ?? 0)
     let xs:array<int64>=[value value]
     if args[2]=?"changed" printl(changed(value))
     else printl(repeated(xs args[2]=?"first"))

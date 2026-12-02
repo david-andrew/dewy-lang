@@ -1,20 +1,19 @@
 # Dewy's prelude: the text readers `T(text)` calls (argparse_and_reflection.md, item 3), loaded
 # when a program reads a number or truth value from text. Each gives the value the text spells,
-# or a ValidationError holding why and the text.
+# or a ValidationError holding why, naming the text, and the text.
 
-# `int64(text)`, `uint8(text)`: a whole number in the type's range
-__text_integer = <R>(text:string _:R?):>R | ValidationError => {
-    let v = to_int(text) ?? return ValidationError["must be a whole number" text]
-    if R.min <=? v and v <=? R.max return R(v)
-    ValidationError["must be from {R.min} to {R.max}" text]
+# `int64(text)`, `uint8(text)`: the whole number `int(text)` read (with any base= or
+# max_digits=), in the type's range. `int(text)` itself is a call the compiler makes
+# (lib/math_runtime.jo, __mi_parse): `int | NotAnInteger | TooManyDigits`.
+__text_integer = <R>(text:string _:R? read:int | ValidationError):>R | ValidationError => {
+    if read is? ValidationError return read
+    if R.min <=? read and read <=? R.max return R(read)
+    ValidationError[__mi_why(text "is not from {R.min} to {R.max}") text]
 }
 
-# `int(text)`: a whole number of any size
-__text_int = (text:string):>int | ValidationError => to_int(text) ?? ValidationError["must be a whole number" text]
-
-# `float64(text)`: a decimal number, `inf` or `nan`
+# `float64(text)`: a decimal number, `inf` or `nan`, with nothing around it
 __text_float = <R>(text:string _:R?):>R | ValidationError => {
-    let v = to_float(text) ?? return ValidationError["must be a number" text]
+    let v = __text_to_float(text) ?? return ValidationError[__mi_why(text "is not a number") text]
     R(v)
 }
 
@@ -22,21 +21,24 @@ __text_float = <R>(text:string _:R?):>R | ValidationError => {
 __text_bool = (text:string):>bool | ValidationError => {
     if text =? "true" return true
     if text =? "false" return false
-    ValidationError["must be true or false" text]
+    ValidationError[__mi_why(text "is not true or false") text]
 }
 
+# A literal union's reading that matched no member (`Mode(text)`)
+__text_not_one_of = (text:string members:string):>ValidationError => ValidationError[__mi_why(text "is not one of {members}") text]
+
 # A refined integer's reading: the integer, then its refinement tested
-__text_refined = <T R>(_:T? read:R | ValidationError):>T | ValidationError => {
+__text_refined = <T R>(_:T? read:R | ValidationError text:string):>T | ValidationError => {
     if read is? ValidationError return read
     if read is? T return read
-    ValidationError[__text_range_message(T.__range_words T.spelling) "{read}"]
+    ValidationError[__mi_why(text "is not {__text_range_words(T.__range_words T.spelling)}") text]
 }
-# `must be from 1 to 16`, `must be 1 or more`; a refinement that is not a range is spelled out
-__text_range_message = (words:string spelling:string):>string =>
-    if words.is_empty "must be {spelling}" else if " to " in? words "must be from {words}" else "must be {words}"
+# `from 1 to 16`, `1 or more`; a refinement that is not a range is spelled out
+__text_range_words = (words:string spelling:string):>string =>
+    if words.is_empty spelling else if " to " in? words "from {words}" else words
 
 # A refined field read from JSON or text (`qty:Qty`, lib/std/text.jo): the base value read, as
 # a T when it keeps T's contract
 __text_refined_value = <T R>(_:T? read:R):>T? => if read is? T read else none
 # (and why it does not, with the value)
-__text_refined_why = <T R>(_:T? read:R):>string => "{__text_range_message(T.__range_words T.spelling)}, found {read}"
+__text_refined_why = <T R>(_:T? read:R):>string => "must be {__text_range_words(T.__range_words T.spelling)}, found {read}"

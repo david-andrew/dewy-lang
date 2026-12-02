@@ -117,7 +117,7 @@ MATH_SOURCE = '''
 $runtime_checks
 
 main=(args:array<string>)=>{
-    let a=(to_int(args[3]) ?? 1) << 16384
+    let a=(int(args[3]) ?? 1) << 16384
     let alternatives=[a or 1 a or (1 << 16352)]
     let at=if args[2] =? "first" 0 else 1
     let other=alternatives[at]

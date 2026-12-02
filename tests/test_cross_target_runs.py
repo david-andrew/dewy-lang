@@ -55,7 +55,7 @@ $runtime_checks
 
 depth = (n:int64):>int64 => if n <=? 0 0 else 1 + depth(n - 1)
 main = (argv:array<string>):>void => {
-    let n = to_int(argv[1]) ?? 0
+    let n = int(argv[1]) ?? 0
     if 0 <=? n and n <=? 100000000 {
         printl([parallel s in [0..16) depth(n + s)].sum)
     }
@@ -79,7 +79,7 @@ TASK_OVERFLOW = """$runtime_checks
 
 depth = (n:int64):>int64 => if n <=? 0 0 else 1 + depth(n - 1)
 main = (argv:array<string>):>void => {
-    let n = to_int(argv[1]) ?? 0
+    let n = int(argv[1]) ?? 0
     if 0 <=? n and n <=? 100000000 {
         concurrent {
             let a = spawn depth(n)
@@ -114,7 +114,7 @@ def far_branch_program():
         '        t = (t + u) % 1000000007', '    }',
         '    if mode =? 1 {', '        let top:int64 = int64.max - 10 + t % 2', '        return top + 20', '    }',
         '    return t + i', '}',
-        'main = (argv:array<string>):>void => {', '    let m = to_int(argv[1]) ?? 0',
+        'main = (argv:array<string>):>void => {', '    let m = int(argv[1]) ?? 0',
         '    if 0 <=? m and m <=? 5 { printl"{big(7 0)} {big(5 2)} {big(3 m)}" }', '}', ''])
 
 

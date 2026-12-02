@@ -48,7 +48,7 @@ def read(text, out):
         written = rest[open_ + 1:-1].strip()
         time = duration(written)
         if time is None:
-            out.append(f'line {n}: {name}: must be a length of time, like 90s, 250ms or 1.5hour, not `{written}`')
+            out.append(f"line {n}: {name}: '{written}' is not a length of time, like 90s, 250ms or 1.5hour")
             continue
         if name in targets:
             out.append(f'line {n}: {name} is already defined; keeping the first')

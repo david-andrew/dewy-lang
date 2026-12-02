@@ -101,7 +101,7 @@ def test_unrelated_difference_may_be_zero(compiler, tmp_path):
 PARSE = '''$bulletproof
 
 parse = (text:string):>int64 & no panics => {
-    let n = to_int(text max_digits=3)
+    let n = int(text max_digits=3)
     if n is? NotAnInteger return -1
     if n is? TooManyDigits return -2
     if n <? -999 or n >? 999 return -3
@@ -127,9 +127,9 @@ def test_small_digit_limit_and_allocation_frame(compiler, tmp_path):
 
 def test_digit_limit_answers_match(compiler, tmp_path):
     source = '''show = (text:string lim:int64) => {
-    let a = to_int(text max_digits=3)
-    let b = to_int(text max_digits=lim)
-    printl"{a} {b}"
+    let a = int(text max_digits=3)
+    let b = int(text max_digits=lim)
+    printl"{a}|{b}"
 }
 main = () => {
     loop t in ["12" "-999" "1234" "123a" "1234a" "" "-" "--1" "-0" "007" " 1"] show(t 3)
@@ -138,7 +138,7 @@ main = () => {
     result = run(compiler, tmp_path, source)
     lines = result.stdout.splitlines()
     assert result.returncode == 0 and len(lines) == 11, result.stdout + result.stderr
-    assert all(line.split()[0] == line.split()[1] for line in lines), result.stdout
+    assert all(line.split('|')[0] == line.split('|')[1] for line in lines), result.stdout
 
 
 # A closed row bounds panics too: a proven index passes, an unproven one is rejected.

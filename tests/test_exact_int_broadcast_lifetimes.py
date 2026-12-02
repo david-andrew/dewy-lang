@@ -33,8 +33,8 @@ minimum=(x:int):>int=>{
  return sum(b)
 }
 main=(args:array<string>)=>{
- let x=to_int(args[1]) ?? 0
- let where=int64(to_int(args[2]) ?? 0)
+ let x=int(args[1]) ?? 0
+ let where=int64(int(args[2]) ?? 0)
  let m=reshape([loop i in [0..N*N) int64(i%31-15)] N N)
  let p=plain(m)
  let c=changed(m x where)

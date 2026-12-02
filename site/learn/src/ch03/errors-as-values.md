@@ -7,7 +7,7 @@ Errors are ordinary values with their own types. A function that can fail lists 
 ParseError:type = type of error & [message:string]
 
 parse = (text:string):>int|ParseError => {
-    let value = to_int(text)
+    let value = int(text)
     if value is? error return ParseError["not a number: {text}"]
     value
 }

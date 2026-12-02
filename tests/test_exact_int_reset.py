@@ -34,7 +34,7 @@ partial=(a:int64 b:int64)=>{
  printl(x)
 }
 main=(args:array<string>)=>{
- let a=int64(to_int(args[1]) ?? 0) let b=int64(to_int(args[2]) ?? 0)
+ let a=int64(int(args[1]) ?? 0) let b=int64(int(args[2]) ?? 0)
  let word=a+0
  printl(word >=? 0 and word <? 18446744073709551615)
  reset(a b)

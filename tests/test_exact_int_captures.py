@@ -29,7 +29,7 @@ private=(a:int64)=>{
 }
 generic=(a)=>{let word=a+0; return ()=>word}
 main=(args:array<string>)=>{
- let a=int64(to_int(args[1]) ?? 0)
+ let a=int64(int(args[1]) ?? 0)
  let f=make(a) let g=@f
  printl(f() g() nested(a)() generic(a)())
  snapshot(a)

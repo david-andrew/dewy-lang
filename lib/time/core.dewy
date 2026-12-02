@@ -258,25 +258,25 @@ read_duration=(text:string):>Duration|ValidationError=>{
     else if unit in? ["s" "sec" "second" "seconds"] {scale=1000000000}
     else if unit in? ["min" "minute" "minutes"] {scale=60000000000}
     else if unit in? ["h" "hour" "hours"] {scale=3600000000000}
-    let shape=ValidationError["must be a length of time, like 90s, 250ms or 1.5hour" text]
-    if scale =? 0 and unit in? ["day" "days" "week" "weeks" "month" "months" "year" "years"] {return ValidationError["is a calendar period, whose length depends on the date: give hours, like 24hour" text]}
+    let shape=ValidationError["'{text}' is not a length of time, like 90s, 250ms or 1.5hour" text]
+    if scale =? 0 and unit in? ["day" "days" "week" "weeks" "month" "months" "year" "years"] {return ValidationError["'{text}' is a calendar period, whose length depends on the date: give hours, like 24hour" text]}
     if scale =? 0 {return shape}
     let number=text[$clamp ..cut)
     let point=number.find(".")
     let whole_text=if point is? int64 number[$clamp ..point) else number
     let fraction_text=if point is? int64 number[$clamp point + 1..] else ""
     if point is? int64 and fraction_text.is_empty {return shape}
-    let whole=to_int(whole_text) ?? return shape
+    let whole=int(whole_text) ?? return shape
     let count=whole*scale
     if not fraction_text.is_empty {
-        let digits=to_int(fraction_text) ?? return shape
+        let digits=int(fraction_text) ?? return shape
         if fraction_text.startswith("+") or fraction_text.startswith("-") {return shape}
         let places=int(10)^fraction_text.length
-        if digits*scale % places not=? 0 {return ValidationError["is off the nanosecond grid" text]}
+        if digits*scale % places not=? 0 {return ValidationError["'{text}' is off the nanosecond grid" text]}
         let part=digits*scale // places
         count=if whole_text.startswith("-") count - part else count + part
     }
-    if not _fits(count) {return ValidationError["is too long for a Duration" text]}
+    if not _fits(count) {return ValidationError["'{text}' is too long for a Duration" text]}
     _duration(count)
 }
 

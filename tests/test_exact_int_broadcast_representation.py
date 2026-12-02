@@ -16,8 +16,8 @@ def test_tagged_map_words_and_big_fallback(compiler, tmp_path, release):
 
 f=(a:array<int> b:array<int>):>array<int>=>a .* b .+ a
 main=(args:array<string>)=>{
- let n=int64(to_int(args[1]) ?? 0)
- let x=to_int(args[2]) ?? 0
+ let n=int64(int(args[1]) ?? 0)
+ let x=int(args[2]) ?? 0
  let a:array<int>=[loop i in [0..n) x+i]
  let b:array<int>=[loop i in [0..n) 2]
  printl(f(a b))

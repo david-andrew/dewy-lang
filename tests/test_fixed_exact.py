@@ -24,9 +24,9 @@ wide=(a:int64 b:int64 c:int64):>int64=>(a*b)//c
 sum=(a:int32 b:int32):>int64=>a+b
 cancel=(a:int64 b:int64):>int64=>(a+b)-b
 main=(args:array<string>)=>{
-    let a=int64(to_int(args[1]) ?? 0)
-    let b=int64(to_int(args[2]) ?? 0)
-    let c=int64(to_int(args[3]) ?? 1)
+    let a=int64(int(args[1]) ?? 0)
+    let b=int64(int(args[2]) ?? 0)
+    let c=int64(int(args[3]) ?? 1)
     printl(wide(a b c))
     printl(cancel(a b))
     printl(sum(2147483647 2147483647))
@@ -44,7 +44,7 @@ def test_exact_store_check(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, '''
 add=(a:int8 b:int8):>int8=>a+b
 main=(args:array<string>)=>{
-    let a=int8(to_int(args[1]) ?? 0)
+    let a=int8(int(args[1]) ?? 0)
     printl(add(a 1))
 }
 ''', release)
@@ -92,7 +92,7 @@ def test_exact_storage_boundaries(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, '''
 Box:type=[value:int8]
 main=(args:array<string>)=>{
-    let a=int8(to_int(args[1]) ?? 0)
+    let a=int8(int(args[1]) ?? 0)
     let b=Box[0]
     let xs:array<int8>=[0]
     b.value=a+1
@@ -159,8 +159,8 @@ def test_exact_float_conversion(compiler, tmp_path, release):
 f=(a:int64 b:int64):>float64=>float64(a*b)
 g=(a:int64 b:int64):>float32=>float32(a*b)
 main=(args:array<string>)=>{
- let a=int64(to_int(args[1]) ?? 0)
- let b=int64(to_int(args[2]) ?? 0)
+ let a=int64(int(args[1]) ?? 0)
+ let b=int64(int(args[2]) ?? 0)
  printl(f(a b) =? float64(int(a)*int(b)))
  printl(g(a b) =? float32(int(a)*int(b)))
 }
@@ -192,7 +192,7 @@ main=()=>{
 def test_exact_explicit_conversion_is_boundary(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, """
 f=(a:int8):>int64=>int64(int8(a+1))-1
-main=(args:array<string>)=>printl(f(int8(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int8(int(args[1]) ?? 0)))
 """, release)
     good = subprocess.run([binary, '126'], capture_output=True, text=True)
     assert good.returncode == 0 and good.stdout.strip() == '126', good.stderr
@@ -203,7 +203,7 @@ main=(args:array<string>)=>printl(f(int8(to_int(args[1]) ?? 0)))
 def test_exact_width_independent_of_shift_count(compiler, tmp_path):
     binary = build(compiler, tmp_path, """
 f=(n:int64):>int64=>(int64(0) << n)+(int64(1)^n)+(int64(-1)^n)
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0)))
 """)
     for n, value in [(10000000, 2), (10000001, 0)]:
         result = subprocess.run([binary, str(n)], capture_output=True, text=True)
@@ -226,7 +226,7 @@ main=()=>{printl(f(int64.min 0)); printl(g(int64.min 1))}
 def test_exact_stored_large_multiplier(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, """
 f=(x:int64):>int64=>x*4294967297
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0)))
 """, release)
     for value in (0, 1, -1, 2147483647):
         ran = subprocess.run([binary, str(value)], capture_output=True, text=True)
@@ -267,7 +267,7 @@ f=(a:int64 b:int64 d:int64):>int64=>{
  if a <? 0 or b <? 0 or d <? 1 or d >? 2 return 0
  return (a+b)//d
 }
-main=(args:array<string>)=>printl(f(int64.max 1 int64(to_int(args[1]) ?? 1)))
+main=(args:array<string>)=>printl(f(int64.max 1 int64(int(args[1]) ?? 1)))
 """, release)
     good = subprocess.run([binary, '2'], capture_output=True, text=True)
     assert good.returncode == 0 and good.stdout.strip() == str(2**62), good.stderr
@@ -280,7 +280,7 @@ def test_exact_index_check_precedes_assignment_rhs(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, """
 value=():>int64=>{printl("rhs"); return 3}
 main=(args:array<string>)=>{
- let i=int64(to_int(args[1]) ?? 0)
+ let i=int64(int(args[1]) ?? 0)
  let xs:array<int64>=[0]
  xs[i+1]=value()
 }

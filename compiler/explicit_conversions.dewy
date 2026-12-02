@@ -2,7 +2,8 @@ $runtime_checks
 from p"check.jo" import (float_int_demanded)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"refine_rare.dewy" import (str_set_read)
-from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_stmt)
+from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_int bc_let bc_stmt)
+from p"checker_module_lookup.dewy" import (demand_name)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"expr_cold_queries.dewy" import (src_char)
 from p"checks_thin.dewy" import (jd runtime_demand)
@@ -23,7 +24,7 @@ from p"vector_checks.dewy" import (check_vec_ctor)
 from p"integer_conversions.dewy" import (check_integer_boundary int_widens lit_fits narrow_int wrap_conv)
 from p"checker_expr.dewy" import (check_expr)
 from p"character_literals.dewy" import (charlike charlike_to_int)
-from p"checks_thin_expr.dewy" import (bytes_text_warning str_set_unnumbered)
+from p"checks_thin_expr.dewy" import (bytes_text_warning str_set_unnumbered to_int_word_limit)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"numeric_library_types.dewy" import (bundled_bigint_type math_rep_type)
 from p"checks_call_hints.dewy" import (a_type)
@@ -38,28 +39,82 @@ ExplicitConversionsWord:type=int64<overflow='wrap'>
 # `T(text)`, a type's text reader (argparse_and_reflection.md, item 3), also for a type
 # parameter's type: `T | ValidationError`. A literal union reads a member; a number or truth
 # value is read by the prelude's readers (lib/prelude/text_readers.dewy, loaded on demand); a
-# refined integer is read as its integer, then tested. -1 for another type. Only a conversion
-# from text reaches it.
-text_reader=(n:int64 to:int64 a:int64):>int64=>$unsafe {
+# refined integer is read as its integer, then tested. `int(text)` is the call that reads a
+# whole number (lib/math_runtime.jo): `int | NotAnInteger | TooManyDigits`, both kinds of
+# ValidationError. An integer reader takes `base=` and `max_digits=` (options). -1 for another
+# type. Only a conversion from text reaches it.
+text_reader=(n:int64 to:int64 a:int64 options:array<int64>):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     if str_set_of(to) not=? 0 {
+        if options.length >? 0 {return -1}
         add_flag(a NF_CHECKED)
         return str_set_read(n a to 0)
     }
     let base=prune(representation_type(to))
     if tkind(to) =? 'refined' and types.ptr[prune(to)].bits <? 0 {return -1}
-    let reader=if base =? T_MATH_INT {"__text_int"} else if is_int(base) {"__text_integer"} else if is_float(base) {"__text_float"} else if base =? T_BOOL {"__text_bool"} else {""}
-    if reader =? "" {return -1}
+    let integer=base =? T_MATH_INT or is_int(base)
+    if not integer and not is_float(base) and base not=? T_BOOL {return -1}
+    if options.length >? 0 and not integer {return -1}
     add_flag(a NF_CHECKED)
+    let refined=not type_eq(base prune(to))
+    # (the text is held once when more than one reader names it)
+    let shared=refined or (integer and base not=? T_MATH_INT)
+    let held="__text_in{n}"
     let statements:array<int64>=[]
-    let args:array<int64>=[a]
-    if reader =? "__text_integer" or reader =? "__text_float" {args.push(text_witness(base "__text_as{n}" pos @statements))}
-    let call=bc_call(reader args pos)
-    if not type_eq(base prune(to)) {call=bc_call("__text_refined" [text_witness(to "__text_to{n}" pos @statements) call] pos)}
+    if shared {statements.push(bc_let(held a pos))}
+    let text=if shared {bc_ident(held pos)} else {a}
+    let call:int64=0
+    if integer {
+        call=integer_text_read(n to text options)
+        if base not=? T_MATH_INT {call=bc_call("__text_integer" [bc_ident(held pos) text_witness(base "__text_as{n}" pos @statements) call] pos)}
+    }
+    else if is_float(base) {call=bc_call("__text_float" [text text_witness(base "__text_as{n}" pos @statements)] pos)}
+    else {call=bc_call("__text_bool" [text] pos)}
+    if refined {call=bc_call("__text_refined" [text_witness(to "__text_to{n}" pos @statements) call bc_ident(held pos)] pos)}
+    if statements.length =? 0 {
+        nodes[n] = nodes.ptr[call]
+        return check_expr(n 0)
+    }
     statements.push(bc_stmt(call pos))
     let block=bc_block(statements pos)
     nodes[n] = nodes.ptr[block]
     check_expr(n 0)
+}
+# `int(text)`, `int(text base=16)`, `int(text max_digits=40)`: the call reading the whole
+# number (lib/math_runtime.jo). A constant base outside 2 to 36 is an error here; one known
+# only at run time is a failure there. O(options).
+integer_text_read=(n:int64 to:int64 text:int64 options:array<int64>):>int64=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    let base_arg:int64=0
+    let digits_option:int64=0
+    loop o in options {
+        let name=if nodes.ptr[o].kind =? 'namedarg' {name_of(ExplicitConversionsWord(nodes.ptr[o].name))} else {""}
+        if name =? "base" and base_arg =? 0 {base_arg=int64(nodes.ptr[o].a)}
+        else if name =? "max_digits" and digits_option =? 0 {digits_option=o}
+        else {fatal(nodes.ptr[o].pos "{dt(to)}(text) reads a whole number: besides the text it takes only `base=` (2 to 36) and `max_digits=`")}
+    }
+    let digits_arg=if digits_option =? 0 {0} else {int64(nodes.ptr[digits_option].a)}
+    if base_arg =? 0 {
+        if digits_arg =? 0 {return text_read_call("__mi_parse" [text] pos)}
+        if to_int_word_limit(digits_option) {return text_read_call("__mi_parse_word" [text digits_arg] pos)}
+        return text_read_call("__mi_parse_limited" [text digits_arg] pos)
+    }
+    check_expr(base_arg 0);
+    add_flag(base_arg NF_CHECKED)
+    let constant=nodes.ptr[base_arg].kind =? 'int_lit'
+    if constant and (nodes.ptr[base_arg].ival <? 2 or nodes.ptr[base_arg].ival >? 36) {fatal(nodes.ptr[base_arg].pos "base={nodes.ptr[base_arg].ival}: a base is from 2 to 36")}
+    let limit=if digits_arg =? 0 {bc_int(1000000 pos)} else {digits_arg}
+    text_read_call(if constant {"__mi_parse_base"} else {"__mi_parse_any_base"} [text base_arg limit] pos)
+}
+# `int(text)` of a `string?`: the none is the program's to settle first
+optional_text_check=(to:int64 a:int64):>void=>$unsafe {
+    let ft=prune(ntype(a))
+    if tkind(ft) not=? 'opt' or prune(types.ptr[ft].elem) not=? T_STR {return}
+    fatal(nodes.ptr[a].pos "this string? may be none (nothing) rather than a string: before reading it with '{dt(to)}', say what to use then (`x ?? default`), or check it first: `if x isnt? none \{ ... }`")
+}
+text_read_call=(parser:string args:array<int64> pos:int64):>int64=>{
+    demand_name(intern(parser))
+    bc_call(parser args pos)
 }
 # `let name:t? = none`, naming the type a text reader gives
 text_witness=(t:int64 name:string pos:int64 @statements:array<int64>):>int64=>$unsafe {
@@ -81,12 +136,23 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
             # (int('0') in single quotes, as character arithmetic writes it, is the code)
             let w=name_of(ExplicitConversionsWord(node_sval(nodes.ptr[a0].op_ext)))
             if (w as array<uint8>).length =? 1 and (w as array<uint8>).ptr[0] >=? b'0' and (w as array<uint8>).ptr[0] <=? b'9' {
-                fatal(nodes.ptr[n].pos "{dt(to0)}(\"{w}\") would be the code of the character {w} ({ExplicitConversionsWord((w as array<uint8>).ptr[0])}): `to_int(\"{w}\")` reads the number, and `{jd(nodes.ptr[n].pos "u8" "uint8")}('{w}')` is the code")
+                fatal(nodes.ptr[n].pos "{dt(to0)}(\"{w}\") would be the code of the character {w} ({ExplicitConversionsWord((w as array<uint8>).ptr[0])}): `int(\"{w}\")` reads the number, and `{jd(nodes.ptr[n].pos "u8" "uint8")}('{w}')` is the code")
             }
         }
         charlike_to_int(args[0])
     }
     if tk =? 'vec' {return check_vec_ctor(n to args)}
+    if args.length >? 1 and nodes.ptr[args[0]].kind not=? 'namedarg' and dewy_at(nodes.ptr[n].pos) {
+        # (`int(text base=16)`: a reader's options)
+        let a=args[0]
+        check_expr(a 0);
+        optional_text_check(to0 a)
+        if prune(ntype(a)) =? T_STR {
+            let read=text_reader(n to a args[1..])
+            if read >=? 0 {return read}
+            fatal(nodes.ptr[n].pos "{dt(to0)}(text) reads text with no options: `base=` and `max_digits=` are for whole numbers, as in `int(text base=16)`")
+        }
+    }
     if args.length not=? 1 or nodes.ptr[args[0]].kind =? 'namedarg' {fatal(nodes.ptr[n].pos "{dt(to0)}(...) takes one argument")}
     if tk =? 'str_' {
         if dewy_at(nodes.ptr[n].pos) and not pos_in_lib(nodes.ptr[n].pos) {
@@ -105,9 +171,10 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
     check_expr(a if tk =? 'float_' and nodes.ptr[a].kind =? 'float_lit' {to} else {0});
     let ft=prune(ntype(a))
     if ft =? T_STR and dewy_at(nodes.ptr[n].pos) {
-        let read=text_reader(n to a)
+        let read=text_reader(n to a [])
         if read >=? 0 {return read}
     }
+    if dewy_at(nodes.ptr[n].pos) {optional_text_check(to0 a)}
     if nodes.ptr[a].kind =? 'int_lit' and int_policy(to) not=? 0 and not dbg_on and lit_fits(a to) {
         nodes[n] = nodes.ptr[a]
         nodes[n].type = int32<overflow='wrap'>(to)
@@ -207,9 +274,9 @@ conversion=(n:int64 to0:int64 args:array<int64>):>int64=>$unsafe {
         let read_int=if dewy_at(nodes.ptr[n].pos) {T_MATH_INT} else {T_INT}
         if fk =? 'str_' and tk =? 'int_' {
             hint=" (`to_int(s)` reads a number from text: it gives {a_type(mk_opt(read_int))}, none when the text is not one)"
-            if dewy_at(nodes.ptr[n].pos) {hint=" (`to_int(s)` reads a number from text: it gives an int, or `NotAnInteger` when the text is not one; `to_int(s) ?? 0` falls back)"}
+            if dewy_at(nodes.ptr[n].pos) {hint=" (`int(s)` reads a number from text: it gives an int, or `NotAnInteger` when the text is not one; `int(s) ?? 0` falls back)"}
         }
-        if fk =? 'str_' and tk =? 'float_' {hint=" (`to_float(s)` reads a number from text: it gives {a_type(mk_opt(T_FLOAT))}, none when the text is not one)"}
+        if fk =? 'str_' and tk =? 'float_' {hint=if dewy_at(nodes.ptr[n].pos) {" (`float64(s)` reads a number from text: it gives the number or a ValidationError)"} else {" (`to_float(s)` reads a number from text: it gives {a_type(mk_opt(T_FLOAT))}, none when the text is not one)"}}
         # (`int(input("n? "))`: what a failure there would mean is the program's to say)
         if hint =? "" and dewy_at(nodes.ptr[n].pos) and is_union(ft) {
             loop m in union_members(ft) {

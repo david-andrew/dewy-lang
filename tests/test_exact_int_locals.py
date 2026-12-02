@@ -20,7 +20,7 @@ f=(a:int64 b:int64)=>{
     loop _ in [0..3) growing+=growing
     printl(growing)
 }
-main=(args:array<string>)=>f(int64(to_int(args[1]) ?? 0) int64(to_int(args[2]) ?? 0))
+main=(args:array<string>)=>f(int64(int(args[1]) ?? 0) int64(int(args[2]) ?? 0))
 ''', release)
     for a, b in [(0, 1), (2**63-1, 1), (-2**63, -1), (-2**63, -2**63), (2**62, 3)]:
         result = subprocess.run([binary, str(a), str(b)], capture_output=True, text=True)
@@ -38,7 +38,7 @@ f=(a:int64):>int64=>{
     printl(x)
     return x
 }
-main=(args:array<string>)=>printl(f(int64(to_int(args[1]) ?? 0)))
+main=(args:array<string>)=>printl(f(int64(int(args[1]) ?? 0)))
 ''', release)
     for a in [2**63-2, 2**63-1]:
         result = subprocess.run([binary, str(a)], capture_output=True, text=True)
@@ -52,7 +52,7 @@ def test_broadcast_narrows_at_element_write(compiler, tmp_path, release):
     binary = build(compiler, tmp_path, '''
 step=(a:array<int64>):>array<int64>=>a .+ 1
 main=(args:array<string>)=>{
-    let a:array<int64>=[int64(to_int(args[1]) ?? 0)]
+    let a:array<int64>=[int64(int(args[1]) ?? 0)]
     printl(step(a))
 }
 ''', release)

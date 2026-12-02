@@ -15,9 +15,9 @@ def test_policy_conversions(compiler, tmp_path, release):
 W:type=uint8<overflow='wrap'>
 S:type=int8<overflow='saturate'>
 main=(args:array<string>)=>{
-    let x=to_int(args[1]) ?? 0
+    let x=int(args[1]) ?? 0
     printl"{W(x)} {S(x)} {uint64<overflow='wrap'>(x)} {uint64<overflow='saturate'>(x)}"
-    let word:int64=int64(to_int(args[2]) ?? 0)
+    let word:int64=int64(int(args[2]) ?? 0)
     let unsigned:uint64=uint64.max
     printl"{W(word)} {S(word)} {int64<overflow='saturate'>(unsigned)}"
 }
@@ -54,8 +54,8 @@ def test_policy_rejections(compiler, tmp_path, source, diagnostic):
 def test_mathematical_power_with_word_exponent(compiler, tmp_path, release):
     source = tmp_path / 'power.dewy'
     source.write_text((RUNTIME_CHECKS) + ("""main=(args:array<string>)=>{
-    let b:int=to_int(args[1]) ?? 0
-    let e:int64=int64(to_int(args[2]) ?? 0)
+    let b:int=int(args[1]) ?? 0
+    let e:int64=int64(int(args[2]) ?? 0)
     printl(b^e)
 }
 """))
@@ -105,8 +105,8 @@ def test_saturating_arithmetic(compiler, tmp_path, target, release):
     source = tmp_path / 'saturate.dewy'
     source.write_text((RUNTIME_CHECKS) + ('\n'.join(functions) + '''
 main=(args:array<string>)=>{
-    let x=to_int(args[1]) ?? 0
-    let y=to_int(args[2]) ?? 0
+    let x=int(args[1]) ?? 0
+    let y=int(args[2]) ?? 0
 ''' + '\n'.join(f'{name}_ops(x y)' for name in
                 [f'{prefix}{bits}' for prefix in ('uint', 'int') for bits in (8, 16, 32, 64)]) + '\n}\n'))
     binary = tmp_path / ('saturate.html' if target == 'wasm' else 'saturate')
@@ -148,9 +148,9 @@ def test_policy_floor_power_abs(compiler, tmp_path, release):
 W:type=uint8<overflow='wrap'>
 L:type=int64<overflow='saturate'>
 main=(args:array<string>)=>{
-    let a:S=S(to_int(args[1]) ?? 0)
-    let b:S=S(to_int(args[2]) ?? 1)
-    let e:int64=int64(to_int(args[3]) ?? 0)
+    let a:S=S(int(args[1]) ?? 0)
+    let b:S=S(int(args[2]) ?? 1)
+    let e:int64=int64(int(args[3]) ?? 0)
     let x:W=W(2)
     let minimum:L=L(int64.min)
     printl"{a//b} {a%b} {a^e} {abs(a)} {x^e} {minimum//L(-1)} {abs(minimum)} {a<<e}"

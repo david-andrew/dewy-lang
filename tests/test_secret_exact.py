@@ -9,9 +9,9 @@ def test_secret_exact_cancellation(compiler, tmp_path, release):
     source = tmp_path / 'secret_exact.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''f=(a:secret<int64> b:int64 c:int64):>secret<int64>=>a*b+c
 main=(args:array<string>)=>{
-let a=int64(to_int(args[1]) ?? 0)
-let b=int64(to_int(args[2]) ?? 0)
-let c=int64(to_int(args[3]) ?? 0)
+let a=int64(int(args[1]) ?? 0)
+let b=int64(int(args[2]) ?? 0)
+let c=int64(int(args[3]) ?? 0)
 printl(f(a b c).reveal)
 }
 '''))
