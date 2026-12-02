@@ -13,26 +13,35 @@ first[T] = (xs: T[], n: int) -> T[]: xs[..clamp(n, 0, xs.len()))
 last[T] = (xs: T[], n: int) -> T[]: xs[xs.len() - clamp(n, 0, xs.len())..]
 
 # element i, or none past either end (xs[i] stops the program there): xs.get(i) ?? fallback
+# i: the position
 get[T] = (xs: T[], i: int) -> T?:
     if i < 0 or i >= xs.len(): return none
     xs[i]
 
+# whether x is an element of xs
+# x: the value to look for
 contains[T] = (xs: T[], x: T) -> bool:
     loop e in xs:
         if e == x: return true
     false
 
+# the position of the first x in xs, or -1 when there is none
+# x: the value to look for
 index_of[T] = (xs: T[], x: T) -> int:
     loop i in 0.. and e in xs:
         if e == x: return i
     -1
 
+# a new array of f applied to each element of xs
+# f: the function applied to each element
 map[T, U] = (xs: T[], f: (T) -> U) -> U[]:
     out: U[]
     out.reserve(xs.len())
     loop x in xs: out.push(f(x))
     out
 
+# a new array of the elements of xs for which f is true
+# f: the test each element must pass
 filter[T] = (xs: T[], f: (T) -> bool) -> T[]:
     out: T[]
     loop x in xs:
@@ -51,6 +60,9 @@ retain[T] = (xs: mut T[], keep: (T) -> bool):
 each[T] = (xs: T[], f: (T) -> void):
     loop x in xs: f(x)
 
+# folds xs into one value: f(acc, x) for each element, starting from init
+# init: the starting value
+# f: combines the value so far with the next element
 reduce[T, A] = (xs: T[], init: A, f: (A, T) -> A) -> A:
     acc = init
     loop x in xs: acc = f(acc, x)
@@ -62,27 +74,36 @@ find_index[T] = (xs: T[], f: (T) -> bool) -> int:
         if f(x): return i
     -1
 
+# whether f is true for some element of xs
+# f: the test applied to each element
 any[T] = (xs: T[], f: (T) -> bool) -> bool:
     loop x in xs:
         if f(x): return true
     false
 
+# whether f is true for every element of xs
+# f: the test applied to each element
 all[T] = (xs: T[], f: (T) -> bool) -> bool:
     loop x in xs:
         if not f(x): return false
     true
 
+# the first element of xs for which f is true, or none
+# f: the test applied to each element
 find[T] = (xs: T[], f: (T) -> bool) -> T?:
     loop x in xs:
         if f(x): return x
     none
 
+# how many elements of xs f is true for
+# f: the test applied to each element
 count[T] = (xs: T[], f: (T) -> bool) -> int:
     n = 0
     loop x in xs:
         if f(x): n += 1
     n
 
+# the total of the elements of xs (0 for none)
 sum[T] = (xs: T[]) -> T:
     when __integer_mode(T) == -2: return __mi_sum(xs)
     s: T
@@ -117,6 +138,7 @@ sum[T] = (xs: T[]) -> T:
         s = next
     s
 
+# the smallest element of xs (stops the program when xs is empty)
 # (through the two-value min and max: for floats, a NaN anywhere gives NaN)
 min[T] = (xs: T[]) -> T:
     if xs.len() == 0: panic("min of an empty array")
@@ -124,6 +146,7 @@ min[T] = (xs: T[]) -> T:
     loop x in xs: m = min[T](m, x)
     m
 
+# the largest element of xs (stops the program when xs is empty)
 max[T] = (xs: T[]) -> T:
     if xs.len() == 0: panic("max of an empty array")
     m = xs[0]
@@ -258,6 +281,7 @@ reverse[T] = (xs: mut T[]):
         i += 1
         j -= 1
 
+# a copy of xs in the opposite order
 reversed[T] = (xs: T[]) -> T[]:
     out = xs
     out.reverse()
@@ -268,11 +292,13 @@ range = (a: int, b: int) -> int[]:
     loop i in [a..b): out.push(i)
     out
 
+# the (position, element) pairs of xs
 enumerate[T] = (xs: T[]) -> (int, T)[]:
     out: (int, T)[]
     loop i in 0.. and x in xs: out.push((i, x))
     out
 
+# the (x, y) pairs of the elements of xs and ys, as far as the shorter goes
 zip[A, B] = (xs: A[], ys: B[]) -> (A, B)[]:
     out: (A, B)[]
     n = xs.len()
@@ -500,6 +526,7 @@ sort = (xs: mut f32[], reverse: bool = false):
         xs[i] = (k as i32) as f32
 
 # sort in place, smallest first (using <), or largest first; equal elements keep their order
+# reverse: true puts the largest first
 sort[T] = (xs: mut T[], reverse: bool = false):
     # (largest first and still stable: equal elements reversed twice keep their order)
     if reverse: xs.reverse()
@@ -507,6 +534,8 @@ sort[T] = (xs: mut T[], reverse: bool = false):
     if reverse: xs.reverse()
 
 # sort in place by a key, Dewy's xs.sort(key=f reverse=true): as sort_by
+# key: a function giving what to sort by
+# reverse: true puts the largest first
 sort[T, K] = (xs: mut T[], key: (T) -> K, reverse: bool = false): xs.sort_by(key, reverse)
 
 # sort in place with a custom "less than" function (equal elements keep their order)
@@ -521,6 +550,8 @@ sorted_with[T] = (xs: T[], less: (T, T) -> bool) -> T[]:
 
 # sort in place by a key, smallest first or largest first (equal keys keep their order: sort by
 # name, then by score, for the scores in order of name)
+# key: a function giving what to sort by
+# descending: true puts the largest first
 sort_by[T, K] = (xs: mut T[], key: (T) -> K, descending: bool = false):
     n = xs.len()
     if n < 2: return
@@ -603,18 +634,23 @@ __merge_keys[K] = (src: int[], dst: mut int[], keys: K[], width: int):
         lo += 2 * width
 
 # a sorted copy of xs
+# reverse: true puts the largest first; equal elements keep their order
 sorted[T] = (xs: T[], reverse: bool = false) -> T[]:
     out = xs
     out.sort(reverse)
     out
 
 # a copy of xs sorted by a key, Dewy's xs.sorted(key=f reverse=true)
+# key: a function giving what to sort by (xs.sorted(key=(x)=>x.age))
+# reverse: true puts the largest first; equal elements keep their order
 sorted[T, K] = (xs: T[], key: (T) -> K, reverse: bool = false) -> T[]:
     out = xs
     out.sort_by(key, reverse)
     out
 
 # a copy of xs sorted by a key
+# key: a function giving what to sort by
+# descending: true puts the largest first
 sorted_by[T, K] = (xs: T[], key: (T) -> K, descending: bool = false) -> T[]:
     out = xs
     out.sort_by(key, descending)

@@ -15,7 +15,7 @@ from p"lsp_drive.dewy" import (run_child)
 from p"lsp_fixes.dewy" import (split_pos take_lines)
 from p"lsp_handlers.dewy" import (blank_out block_end comp_kind comp_words dewy_ends_op has_word line_starts_of refresh sem_type sym_json unmap_off wide_of ws_ensure_scanned)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in in_comment_or_str jpath jpos jstr lpos_of lsp_input_ready lsp_reply open_doc_at req_off text_of text_params_doc)
-from p"lsp_text.dewy" import (count_lead count_trail dewy_joins fn_decl_at ident_prefix indent_of name_end name_start ref_at skip_blanks utf16_units)
+from p"lsp_text.dewy" import (count_lead count_trail dewy_joins doc_markdown fn_decl_at ident_prefix indent_of name_end name_start param_doc ref_at shown_name skip_blanks utf16_units)
 from p"module_paths.dewy" import (is_abs_path module_search_stems path_norm)
 
 LspRequestWord:type=int64<overflow='wrap'>
@@ -327,6 +327,14 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
     ide_texts[docs[d].path]=saved
     let items:array<string>=[]
     let seen=dict<string bool>()
+    # (the other forms of an overloaded function, by label)
+    let others=dict<string array<string>>()
+    loop c in r.comps {
+        if c[2] =? "" or c[1] not=? "{IK_FN}" {continue}
+        let o=others.get(c[0]) ?? []
+        o.push(c[2])
+        others[c[0]]=o
+    }
     loop c in r.comps {
         let label=c[0]
         if seen.get(label) not=? none or label =? sent {continue}
@@ -336,7 +344,23 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
         # (the program's own names and fields first, then the library's)
         let so="1"
         if k =? IK_LOCAL or k =? IK_PARAM or k =? IK_FIELD or k =? IK_VARIANT {so="0"}
-        items.push("\{\"label\":{json_quote(label)},\"kind\":{comp_kind(k)},\"detail\":{json_quote(c[2])},\"sortText\":{json_quote("{so}{label}")}\}")
+        let item="\{\"label\":{json_quote(label)},\"kind\":{comp_kind(k)},\"detail\":{json_quote(c[2])},\"sortText\":{json_quote("{so}{label}")}"
+        let md=""
+        if k =? IK_FN and (c[2] as array<uint8>).length >? 0 and c[2] not=? "builtin" {md="```dewy\n{c[2]}\n```"}
+        if c.length >=? 4 and (c[3] as array<uint8>).length >? 0 {
+            let note=doc_markdown(c[3] c[2])
+            if (md as array<uint8>).length >? 0 {md="{md}\n---\n{note}"} else {md=note}
+        }
+        let alts=others.get(label) ?? []
+        if alts.length >? 1 {
+            let more:array<string>=[]
+            loop a in alts {
+                if a not=? c[2] {more.push("```dewy\n{a}\n```")}
+            }
+            if more.length >? 0 {md="{md}\n\nOther forms:\n{join(more "\n")}"}
+        }
+        if (md as array<uint8>).length >? 0 {item="{item},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}"}
+        items.push("{item}\}")
     }
     if not member and r.comps.length >? 0 or not member and items.length =? 0 {
         loop kw in comp_words(ends_with(docs[d].path ".dewy")) {
@@ -430,7 +454,7 @@ sig_params=(label:string dewy:bool):>[array<string> array<string>]=>{
                 loop pv >? st and (label as array<uint8>)[pv] =? b' ' {pv -= 1}
                 let nx=k + 1
                 loop nx <? (label as array<uint8>).length and (label as array<uint8>)[nx] =? b' ' {nx += 1}
-                if pv <? st or nx >=? (label as array<uint8>).length {split=false} else if dewy_op_byte((label as array<uint8>)[pv]) or (label as array<uint8>)[nx] =? b'=' or (label as array<uint8>)[nx] =? b':' or (label as array<uint8>)[nx] =? b'|' or (label as array<uint8>)[nx] =? b'&' or (label as array<uint8>)[nx] =? b')' or (label as array<uint8>)[nx] >=? 0x80 {split=false}
+                if pv <? st or nx >=? (label as array<uint8>).length {split=false} else if dewy_op_byte((label as array<uint8>)[pv]) and not ((label as array<uint8>)[pv] =? b'>' and pv >? st and (label as array<uint8>)[pv - 1] not=? b':' and (label as array<uint8>)[pv - 1] not=? b'-' and (label as array<uint8>)[pv - 1] not=? b'=') or (label as array<uint8>)[nx] =? b'=' or (label as array<uint8>)[nx] =? b':' or (label as array<uint8>)[nx] =? b'|' or (label as array<uint8>)[nx] =? b'&' or (label as array<uint8>)[nx] =? b')' or (label as array<uint8>)[nx] >=? 0x80 {split=false}
             }
             if split {
                 sig_param(label st k @ps @names)
@@ -502,7 +526,7 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0 {return lsp_reply(id "null")}
     let label=dc.snippet
     # (the instance used here, as hover shows it: its parameters' types)
-    if dewy and starts_with(h.ref.info "(") and (dc.name as array<uint8>).length >? 0 {label="{dc.name}={h.ref.info}"}
+    if dewy and starts_with(h.ref.info "(") and (dc.name as array<uint8>).length >? 0 {label="{shown_name(dc.name true)}={h.ref.info}"}
     let sp=sig_params(label dewy)
     let ps=sp[0]
     # x.f(a): the receiver is the first argument (m.f(a) of a module m is not)
@@ -526,9 +550,12 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
         if k >=? 0 {active=k}
     }
     let pj:array<string>=[]
-    loop p in ps {pj.push("\{\"label\":{p}\}")}
+    loop k in [0..ps.length) {
+        let pd=if k <? sp[1].length {param_doc(dc.doc label sp[1][k])} else {""}
+        if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[k]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[k]}\}")}
+    }
     let sig="\{\"label\":{json_quote(label)},\"parameters\":[{join(pj ",")}]"
-    if (dc.doc as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(dc.doc)}\}"}
+    if (dc.doc as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(doc_markdown(dc.doc label))}\}"}
     sig="{sig}\}"
     lsp_reply(id "\{\"signatures\":[{sig}],\"activeSignature\":0,\"activeParameter\":{active}\}")
 }

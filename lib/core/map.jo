@@ -354,6 +354,8 @@ __map_add[K, V] = (m: mut Map[K, V], k: K, v: V, h0: u64, slot0: int = -1):
     if e < 0: panic("the dictionary has no entry for this key: `get(key)` gives none for a missing key, and `has(key)` asks whether it is there")
     __at(m.vals, e)
 
+# the value for key k, or none when it is missing
+# k: the key to look up
 get[K, V] = (m: Map[K, V], k: K) -> V?:
     when __SECRETS: h = __map_hash(__secret_value(k))
     when not __SECRETS: h = __map_hash(k)
@@ -361,6 +363,9 @@ get[K, V] = (m: Map[K, V], k: K) -> V?:
     if e < 0: return none
     __at(m.vals, e)
 
+# the value for key k, or default when it is missing
+# k: the key to look up
+# default: the result when k is missing
 get[K, V] = (m: Map[K, V], k: K, default: V) -> V:
     when __SECRETS: h = __map_hash(__secret_value(k))
     when not __SECRETS: h = __map_hash(k)
@@ -368,6 +373,8 @@ get[K, V] = (m: Map[K, V], k: K, default: V) -> V:
     if e < 0: return default
     __at(m.vals, e)
 
+# whether the dictionary has key k
+# k: the key to look for
 # (the hash first, apart: a call between reading m and the lookup would make m a snapshot)
 contains[K, V] = (m: Map[K, V], k: K) -> bool:
     when __SECRETS: h = __map_hash(__secret_value(k))
@@ -382,7 +389,9 @@ len[K, V] = (m: Map[K, V]) -> int: m.__keys.len() - m.ngone
 # Positional access for a compacted iteration snapshot, not a key lookup.
 # Ordinary parameters evaluate each source/index once and retain value copies.
 __map_pair_at[K, V] = (m: Map[K, V], i: int) -> (K, V): (m.__keys[i], m.vals[i])
+# whether the dictionary has no entries
 is_empty[K, V] = (m: Map[K, V]) -> bool: m.__keys.len() == m.ngone
+# the keys in insertion order
 keys[K, V] = (m: Map[K, V]) -> K[]:
     if m.ngone == 0: return m.__keys
     # Project only the requested field. Compacting a snapshot would also copy
@@ -394,6 +403,7 @@ keys[K, V] = (m: Map[K, V]) -> K[]:
         if i < ng and __at(m.gone, i): continue
         result.push(key)
     result
+# the values in insertion order
 values[K, V] = (m: Map[K, V]) -> V[]:
     if m.ngone == 0: return m.vals
     result: V[]
@@ -404,6 +414,7 @@ values[K, V] = (m: Map[K, V]) -> V[]:
         result.push(value)
     result
 
+# remove every entry
 clear[K, V] = (m: mut Map[K, V]):
     m.__keys.clear()
     m.vals.clear()
@@ -413,6 +424,7 @@ clear[K, V] = (m: mut Map[K, V]):
     m.ngone = 0
 
 # remove a key; returns true if it was present. The others keep their order.
+# k: the key to remove
 remove[K, V] = (m: mut Map[K, V], k: K) -> bool:
     ns = m.slots.len()
     if ns == 0: return false

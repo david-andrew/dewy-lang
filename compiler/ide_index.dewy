@@ -12,8 +12,8 @@ from p"checks_thin_expr.dewy" import (surface_sees)
 from p"expr.jo" import (intrinsics)
 from p"ide.jo" import (IK_CONST IK_ENUM IK_FN IK_GLOBAL IK_LOCAL IK_MODULE IK_STRUCT IK_TYPE IK_VARIANT IdeRef ide_alias_of ide_doc ide_files ide_hint_locals ide_on ide_refs ide_sentinel ide_skipped_never ide_wide)
 from p"ide_output.dewy" import (ide_flush next_error_run)
-from p"ide_decls.dewy" import (ide_dewy_alt ide_finish ide_skippable ide_sym_decls ide_sym_detail)
-from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_line_end ide_line_start ide_snippet)
+from p"ide_decls.dewy" import (ide_dewy_alt ide_finish ide_skippable ide_sym_decls ide_sym_detail ide_sym_doc)
+from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_line_end ide_line_start ide_skip_str ide_snippet ide_str_start)
 from p"ide_ops.dewy" import (ide_decl ide_emit ide_is_name_byte ide_local_kind ide_pos_str ide_type_str)
 from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"module_paths.dewy" import (path_norm)
@@ -131,20 +131,63 @@ ide_leads_line=(src:string i:IdeIndexWord):>bool=>{
     }
     true
 }
+# the text of a parameter's default value, as written (at most 24 bytes, else …)
+ide_default_text=(param:IdeIndexWord):>string=>$unsafe {
+    let b=IdeIndexWord(nodes.ptr[param].b)
+    if b =? 0 {return ""}
+    let p=nodes.ptr[b].pos
+    let f=pos_file(p)
+    if f <? 0 {return "..."}
+    let src=files[f].src
+    let dewy=ends_with(files[f].path ".dewy")
+    let i=pos_off(p)
+    let j=i
+    let depth:IdeIndexWord=0
+    loop j <? (src as array<uint8>).length {
+        let c=(src as array<uint8>)[j]
+        if ide_str_start(src j) {
+            j=ide_skip_str(src j)
+            continue
+        }
+        if c =? b'\n' or c =? b'#' {break}
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1}
+        else if c =? b')' or c =? b']' or c =? b'\}' {
+            if depth =? 0 {break}
+            depth -= 1
+        }
+        else if depth =? 0 and c =? b',' {break}
+        else if depth =? 0 and dewy and c =? b' ' {
+            # (a space ends the value, unless an operator joins the next word to it)
+            let k=j
+            loop k <? (src as array<uint8>).length and (src as array<uint8>)[k] =? b' ' {k += 1}
+            let prev=(src as array<uint8>)[j - 1]
+            let next=(src as array<uint8>)[min(k (src as array<uint8>).length - 1)]
+            if not (ide_op_char(prev) or ide_op_char(next)) {break}
+        }
+        j += 1
+    }
+    if j <=? i {return "..."}
+    let t=trim(__str_slice(src i j))
+    if (t as array<uint8>).length >? 24 {return "..."}
+    t
+}
+ide_op_char=(c:uint8):>bool=>c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'&' or c =? b'|' or c =? b'^' or c =? b'~' or c =? b'?'
 ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
     let params:array<string>=[]
     loop param in kids(d) {
         let text=name_of(IdeIndexWord(nodes.ptr[param].name))
         if has_flag(param NF_MUT) {text="@{text}"}
         if nodes.ptr[param].a not=? 0 {text="{text}:{ide_dewy_type_node(IdeIndexWord(nodes.ptr[param].a))}"}
-        if nodes.ptr[param].b not=? 0 {text="{text}=…"}
+        if nodes.ptr[param].b not=? 0 {text="{text}={ide_default_text(param)}"}
         params.push(text)
     }
     let generics:array<string>=[]
     loop param in kids2(d) {generics.push(name_of(IdeIndexWord(nodes.ptr[param].name)))}
     let prefix=""
     if generics.length >? 0 {prefix="<{generics.join(" ")}>"}
-    let text="{name_of(IdeIndexWord(nodes.ptr[d].name))}={prefix}({params.join(" ")})"
+    let shown=name_of(IdeIndexWord(nodes.ptr[d].name))
+    if starts_with(shown "__") and ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)) not=? 0 {shown=name_of(ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)))}
+    let text="{shown}={prefix}({params.join(" ")})"
     if nodes.ptr[d].a not=? 0 {text="{text}:>{ide_dewy_type_node(IdeIndexWord(nodes.ptr[d].a))}"} else if has_flag(d NF_VOID) {text="{text}:>void"}
     text
 }
@@ -157,7 +200,7 @@ ide_ref_name=(p:IdeIndexWord):>string=>{
 # a declaration node d of kind k (with its name at p)
 ide_decl_node=(d:IdeIndexWord p:IdeIndexWord kind:IdeIndexWord):>void=>$unsafe {
     let nm=IdeIndexWord(nodes.ptr[d].name)
-    if kind =? IK_FN {ide_decl(p nm kind ide_fn_header(d) ide_doc_of(nodes.ptr[d].pos))} else if kind =? IK_STRUCT or kind =? IK_ENUM {ide_decl(p nm kind ide_snippet(nodes.ptr[d].pos true) ide_doc_of(nodes.ptr[d].pos))}
+    if kind =? IK_FN {ide_decl(p nm kind ide_fn_header(d) ide_doc_of(p))} else if kind =? IK_STRUCT or kind =? IK_ENUM {ide_decl(p nm kind ide_snippet(nodes.ptr[d].pos true) ide_doc_of(nodes.ptr[d].pos))}
     else {ide_decl(p nm kind ide_snippet(nodes.ptr[d].pos false) ide_doc_of(nodes.ptr[d].pos))}
 }
 # the declarations made in an indexed module
@@ -252,7 +295,7 @@ ide_complete_names=():>void=>$unsafe {
         if s =? 0 {continue}
         if ends_with(ide_doc ".dewy") and syms.ptr[s].kind =? 'type_' {continue}
         let [kind detail]=ide_sym_detail(s)
-        ide_emit("C\t{ide_esc(ide_completion_name(nm s))}\t{kind}\t{ide_esc(detail)}")
+        ide_emit("C\t{ide_esc(ide_completion_name(nm s))}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(s))}")
     }
     loop it in intrinsics {
         let nm=intern(it.name)
@@ -279,7 +322,7 @@ ide_complete_module=(m:IdeIndexWord):>void=>$unsafe {
         let o=ide_offered(s)
         if o =? 0 {continue}
         let [kind detail]=ide_sym_detail(o)
-        ide_emit("C\t{ide_esc(ide_completion_name(nm o))}\t{kind}\t{ide_esc(detail)}")
+        ide_emit("C\t{ide_esc(ide_completion_name(nm o))}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(o))}")
     }
     ide_flush()
     stop(0)
@@ -294,7 +337,7 @@ ide_complete_types=():>void=>{
         let s=lookup(nm)
         if s =? 0 {continue}
         let [kind detail]=ide_sym_detail(s)
-        ide_emit("C\t{ide_esc(ide_completion_name(nm s))}\t{kind}\t{ide_esc(detail)}")
+        ide_emit("C\t{ide_esc(ide_completion_name(nm s))}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(s))}")
     }
     ide_flush()
     stop(0)
