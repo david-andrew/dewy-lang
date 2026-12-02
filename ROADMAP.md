@@ -55,7 +55,9 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
 7. **First-class facilities for compiler workarounds** (David, 11-29; later design):
    [compiler_workarounds.md](docs/design/compiler_workarounds.md) lists hand-shaped
    patterns the speed work uses that a language or library facility could replace,
-   e.g. self-recursive guards that only block inlining (~147 sites).
+   e.g. self-recursive guards that only block inlining (~147 sites). Also later
+   (David, 12-02, low priority): whether error-handling spellings should be uniform
+   (`?? continue`/`?? break`/`?? return x` beside `or_throw`); fine as is for now.
 8. **After the moonshot** (David, 12-01; not before it ends, since it owns codegen and
    storage layout): (a) more targets, at the current x86-64 compile speed and code
    quality, under the final target names (waits on D46); (b) cross-compiling from any
