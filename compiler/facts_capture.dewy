@@ -20,11 +20,11 @@ from p"expr.jo" import (CV IN rational_constants)
 from p"facts.jo" import (FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_unknown)
-from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_single_bcast_call fact_slice_elements)
+from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
 from p"facts_changes.dewy" import (fact_changes fact_enum_cast fact_handle_opaque fact_length_comparison fact_partial_opaque fact_partial_place fact_pure_binary fact_pure_conversion fact_pure_intrinsic fact_unit_erased)
 from p"facts_collect.dewy" import (fact_collect)
 from p"facts_compare.dewy" import (fact_apart_on fact_add_fits fact_assume fact_compare fact_compare_ref fact_note_handle_compare fact_open_endpoint fact_saved_boolean)
-from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_condition_in fact_pattern_tag fact_tag)
+from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_condition_in fact_pattern_tag fact_present_test fact_tag)
 from p"facts_elements.dewy" import (fact_fixed_check fact_permuted_elements fact_stepped)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_slice_capture)
@@ -1223,6 +1223,12 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     let b=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
     let op=capture_tokens[node_op(nodes.ptr[n].op_ext)]
+    # (an optional that records its presence, `d.get(k)` or `xs.get(i)`: compared with
+    # none it is that test; equal to a present value it is present too)
+    if (op =? 'eq' or op =? 'ne') and (nodes.ptr[n].aux =? 6 or nodes.ptr[n].aux =? 1) {
+        let found=fact_compared_presence(n @s a b op)
+        if found not=? 0 {return found}
+    }
     let set_proof=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
     if set_proof and string_set_tests.has(n) {return fact_string_set(n @s)}
     if (op =? 'shl' or op =? 'shr') and fact_shift_obliged(n) {fact_nonnegative(n @s b CaptureWord(nodes.ptr[n].b) "the shift count")}
@@ -1284,6 +1290,29 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if nodes.ptr[n].aux not=? 0 and not fact_pure_binary(n) {fact_forget(@s n 'call')}
     return fact_unmodeled(@s n 'unsupported')
+}
+# A comparison of a presence-recording optional (fc_binary), or 0. With none: its
+# presence test. With a present value (a payload wrapped, its tag 1): the payloads'
+# equality and its presence. O(1); only an optional holding a presence fact.
+fact_compared_presence=(n:CaptureWord @s:FactState a:CaptureWord b:CaptureWord op:Tok):>int64=>$unsafe {
+    if nodes.ptr[n].aux =? 6 {
+        if a =? 0 or fact_projection_find(s a (-3) false) <? 0 {return 0}
+        return fact_present_test(@s a (if op =? 'ne' {1} else {0}))
+    }
+    if a =? 0 or b =? 0 or not fact_pure_binary(n) {return 0}
+    let held=if fact_present_holder(s a) and fact_present_value(s b) {a} else if fact_present_holder(s b) and fact_present_value(s a) {b} else {0}
+    if held =? 0 {return 0}
+    let present=fact_present_test(@s held 1)
+    let equal=fact_new(@s fact_domain(T_BOOL) FactTerm('kw_and' present fact_unmodeled(@s n 'unsupported')))
+    if op =? 'eq' {return equal}
+    fact_new(@s fact_domain(T_BOOL) FactTerm('kw_not' equal 0))
+}
+fact_present_holder=(s:FactState v:CaptureWord):>bool=>fact_projection_find(s v (-3) false) >=? 0 and not fact_present_value(s v)
+fact_present_value=(s:FactState v:CaptureWord):>bool=>{
+    let i=fact_projection_find(s v (-3) false)
+    if i <? 0 {return false}
+    let tag=fact_bound(s s.projections[i].value)
+    tag.lo =? 1 and tag.hi =? 1 and not tag.wide
 }
 fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if rational_constants.length >? 0 {
@@ -1877,6 +1906,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         let nd=fact_nd_call(n)
         if nd not=? 0 {return fact_nd_capture(n @s values nd)}
+        if values.length =? 2 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_array_get_call(n) {return fact_array_get(@s n values[0] values[1])}
         let array=fact_array_call(n)
         if array not=? 0 {fact_array_call_check(n @s values array)}
         # (a dotted expression's common length: its operands', proven equal)
@@ -2513,10 +2543,8 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         <'istype'> => {
             let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
             if nodes.ptr[n].aux =? -3 {return fact_constant(@s 1)}
-            let tag=fact_project(@s value (-3) false T_INT)
             let wanted=if nodes.ptr[n].aux >=? 0 {CaptureWord(nodes.ptr[n].aux)} else if nodes.ptr[n].aux =? -2 {1} else {0}
-            let other=fact_constant(@s wanted)
-            return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' tag other))
+            return fact_present_test(@s value wanted)
         }
         <'narrow'|'unwrap'> => {
             let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)

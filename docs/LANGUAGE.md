@@ -819,7 +819,9 @@ shrinking and pending cleanup do not inherit that relation. Reviewed library
 operations such as `to_int` that write no caller storage preserve a mutable
 cursor's bounds across the call.
 For a dictionary with non-optional values and builtin keys, a successful
-`d.get(k)` supplies membership in that evaluated dictionary. A later change
+`d.get(k)` supplies membership in that evaluated dictionary, and a successful
+`xs.get(i)` supplies `0 <=? i <? xs.length`. Success is a test against `none`
+or equality with a value: `if d.get(k) =? "x" {d[k]}`. A later change
 to the dictionary or key does not inherit that evidence. Common fields of an
 immutable tagged value retain key identity through a compound dictionary update.
 An inline `sorted(key=...)` callback over a dictionary's keys retains membership
