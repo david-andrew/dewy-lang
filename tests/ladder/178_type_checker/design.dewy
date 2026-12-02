@@ -1,0 +1,222 @@
+# A type checker for a small functional language written as s-expressions,
+# one program a line on stdin. It reports each program's type, or the first
+# mistake with its column: a reader error, an unknown name or form, or two
+# types that do not agree.
+#
+#   n, true, false, x          integers, booleans and names
+#   (+ a b) (- a b) (* a b)    integer arithmetic
+#   (< a b) (= a b)            comparisons; = on two values of one type
+#   (and a b) (or a b) (not a)
+#   (if c t e)                 both branches of one type
+#   (let x e body)             x bound to e in body
+#   (fn (x T) body)            a function of one parameter
+#   (rec f (x T) R body)       a recursive function returning R, f bound in body
+#   (pair a b) (fst p) (snd p)
+#   (f a)                      a call
+#
+# Types: int, bool, (-> A B) and (pair A B).
+#
+# Usage: type_checker [depth=N]   (the deepest nesting read, 64 by default)
+
+Sexp:type = [atom:string kids:array<Sexp> at:int64 list:bool]
+Problem:type = type of error & [at:int64 message:string]
+
+TyKind:type = 'int' | 'bool' | 'fn' | 'pair'
+Ty:type = [kind:TyKind args:array<Ty>]
+Binding:type = [name:string ty:Ty]
+
+const INT = Ty['int' []]
+const BOOL = Ty['bool' []]
+const KEYWORDS = ["+" "-" "*" "<" "=" "and" "or" "not" "if" "let" "fn" "rec" "pair" "fst" "snd" "true" "false" "int" "bool" "->"]
+
+# --- reading ----------------------------------------------------------------------
+
+Reader:type = [cs:array<string> at:int64 depth:int64 limit:int64]
+
+skip_spaces = (@r:Reader) => {
+    loop r.at <? r.cs.length and (r.cs.get(r.at) ?? "").is_space r.at += 1
+}
+
+read = (@r:Reader):>Sexp | Problem => {
+    skip_spaces(@r)
+    let start = r.at
+    let c = r.cs.get(r.at) ?? return Problem[start "unexpected end"]
+    if c =? ")" return Problem[start "unexpected )"]
+    if c =? "(" {
+        if r.depth >=? r.limit return Problem[start "nested deeper than {r.limit}"]
+        r.at += 1
+        r.depth += 1
+        let kids:array<Sexp> = []
+        loop true {
+            skip_spaces(@r)
+            let next = r.cs.get(r.at) ?? return Problem[start "unclosed ("]
+            if next =? ")" break
+            kids.push(read(@r) or_throw)
+        }
+        r.at += 1
+        r.depth -= 1
+        if kids.is_empty return Problem[start "empty ()"]
+        return Sexp["" kids start true]
+    }
+    let word:array<string> = []
+    loop r.at <? r.cs.length {
+        let d = r.cs.get(r.at) ?? break
+        if d.is_space or d =? "(" or d =? ")" break
+        word.push(d)
+        r.at += 1
+    }
+    Sexp[word.join("") [] start false]
+}
+
+# --- types ------------------------------------------------------------------------
+
+shown = (t:Ty):>string => match t.kind {
+    <'int'> => "int"
+    <'bool'> => "bool"
+    <'fn'> => "(-> {shown(t.args.get(0) ?? INT)} {shown(t.args.get(1) ?? INT)})"
+    <'pair'> => "(pair {shown(t.args.get(0) ?? INT)} {shown(t.args.get(1) ?? INT)})"
+}
+
+type_of = (s:Sexp):>Ty | Problem => {
+    if not s.list {
+        if s.atom =? "int" return INT
+        if s.atom =? "bool" return BOOL
+        return Problem[s.at "unknown type `{s.atom}`"]
+    }
+    let head = (s.kids.get(0) ?? return Problem[s.at "empty ()"]).atom
+    if s.kids.length =? 3 and (head =? "->" or head =? "pair") {
+        let a = type_of(s.kids[1]) or_throw
+        let b = type_of(s.kids[2]) or_throw
+        return Ty[if head =? "->" 'fn' else 'pair' [a b]]
+    }
+    Problem[s.at "a type is int, bool, (-> A B) or (pair A B)"]
+}
+
+# --- checking ---------------------------------------------------------------------
+
+lookup = (env:array<Binding> name:string):>Ty | none => {
+    loop i in [0..env.length) {
+        let b = env[env.length - 1 - i]
+        if b.name =? name return b.ty
+    }
+    none
+}
+
+expect = (s:Sexp env:array<Binding> want:Ty what:string):>Ty | Problem => {
+    let got = check(s env) or_throw
+    if got not=? want return Problem[s.at "{what} is {shown(got)}, not {shown(want)}"]
+    got
+}
+
+# A name that a binding form may bind, or why not.
+binder = (s:Sexp):>string | Problem => {
+    if s.list or s.atom in? KEYWORDS or s.atom.is_empty or s.atom[0].is_digit or s.atom[0] =? "-" return Problem[s.at "cannot bind `{if s.list "(...)" else s.atom}`"]
+    s.atom
+}
+
+arity = (s:Sexp n:int64 form:string):>Problem => Problem[s.at "`{form}` takes {n} {if n =? 1 "part" else "parts"}, not {s.kids.length - 1}"]
+
+# A function's parameter, (NAME TYPE).
+parameter = (s:Sexp):>Binding | Problem => {
+    if not s.list or s.kids.length not=? 2 return Problem[s.at "a parameter is (NAME TYPE)"]
+    Binding[binder(s.kids[0]) or_throw type_of(s.kids[1]) or_throw]
+}
+
+check = (s:Sexp env:array<Binding>):>Ty | Problem => {
+    if not s.list {
+        if s.atom =? "true" or s.atom =? "false" return BOOL
+        if s.atom.is_digit or s.atom.length >? 1 and s.atom[0] =? "-" and s.atom[1..].is_digit return INT
+        return lookup(env s.atom) ?? Problem[s.at "unknown name `{s.atom}`"]
+    }
+    let head = s.kids.get(0) ?? return Problem[s.at "empty ()"]
+    let parts = s.kids[$clamp 1..]
+    let form = if head.list "" else head.atom
+    if form =? "+" or form =? "-" or form =? "*" or form =? "<" {
+        if s.kids.length not=? 3 return arity(s 2 form)
+        loop p in parts expect(p env INT "an operand of `{form}`") or_throw;
+        return if form =? "<" BOOL else INT
+    }
+    if form =? "and" or form =? "or" {
+        if s.kids.length not=? 3 return arity(s 2 form)
+        loop p in parts expect(p env BOOL "an operand of `{form}`") or_throw;
+        return BOOL
+    }
+    if form =? "not" {
+        if s.kids.length not=? 2 return arity(s 1 form)
+        return expect(s.kids[1] env BOOL "the operand of `not`")
+    }
+    if form =? "=" {
+        if s.kids.length not=? 3 return arity(s 2 form)
+        let a = check(s.kids[1] env) or_throw
+        if a.kind =? 'fn' return Problem[s.kids[1].at "functions cannot be compared"]
+        expect(s.kids[2] env a "the right side of `=`") or_throw;
+        return BOOL
+    }
+    if form =? "if" {
+        if s.kids.length not=? 4 return arity(s 3 form)
+        expect(s.kids[1] env BOOL "the condition") or_throw;
+        let then = check(s.kids[2] env) or_throw
+        return expect(s.kids[3] env then "the else branch")
+    }
+    if form =? "let" {
+        if s.kids.length not=? 4 return arity(s 3 form)
+        let name = binder(s.kids[1]) or_throw
+        let bound = check(s.kids[2] env) or_throw
+        return check(s.kids[3] [env... Binding[name bound]])
+    }
+    if form =? "fn" {
+        if s.kids.length not=? 3 return arity(s 2 form)
+        let param = parameter(s.kids[1]) or_throw
+        return Ty['fn' [param.ty check(s.kids[2] [env... param]) or_throw]]
+    }
+    if form =? "rec" {
+        if s.kids.length not=? 5 return arity(s 4 form)
+        let self = binder(s.kids[1]) or_throw
+        let param = parameter(s.kids[2]) or_throw
+        let whole = Ty['fn' [param.ty type_of(s.kids[3]) or_throw]]
+        expect(s.kids[4] [env... Binding[self whole] param] whole.args.get(1) ?? INT "the body of `{self}`") or_throw;
+        return whole
+    }
+    if form =? "pair" {
+        if s.kids.length not=? 3 return arity(s 2 form)
+        return Ty['pair' [check(s.kids[1] env) or_throw check(s.kids[2] env) or_throw]]
+    }
+    if form =? "fst" or form =? "snd" {
+        if s.kids.length not=? 2 return arity(s 1 form)
+        let p = check(s.kids[1] env) or_throw
+        if p.kind not=? 'pair' return Problem[s.kids[1].at "`{form}` of {shown(p)}, not a pair"]
+        return p.args.get(if form =? "fst" 0 else 1) ?? INT
+    }
+    if not head.list and form in? KEYWORDS return Problem[head.at "`{form}` is not a form"]
+    # (a call)
+    if s.kids.length not=? 2 return Problem[s.at "a call takes one argument, not {s.kids.length - 1}"]
+    let f = check(head env) or_throw
+    if f.kind not=? 'fn' return Problem[head.at "calling {shown(f)}, not a function"]
+    expect(s.kids[1] env f.args.get(0) ?? INT "the argument") or_throw;
+    f.args.get(1) ?? INT
+}
+
+main = (argv:array<string>) => {
+    let limit = 64
+    loop arg in argv[$clamp 1..] {
+        let parts = arg.split("=")
+        let n = to_int(parts.get(1) ?? "") ?? -1
+        if parts[0] =? "depth" and 1 <=? n and n <=? 1000 limit = int64(n)
+        else printl"ignored `{arg}`"
+    }
+    loop line in (read_stdin or_throw).lines {
+        if line.trim.is_empty or line.startswith(";") continue
+        let r = Reader[line.chars 0 0 limit]
+        let result = match read(@r) {
+            tree:Sexp => {
+                skip_spaces(@r)
+                if r.at <? r.cs.length Problem[r.at "more after the program"] else check(tree [])
+            }
+            bad:Problem => bad
+        }
+        match result {
+            t:Ty => printl"{line}\n  : {shown(t)}"
+            bad:Problem => printl"{line}\n  column {bad.at + 1}: {bad.message}"
+        }
+    }
+}
