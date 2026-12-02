@@ -343,7 +343,9 @@ Elsewhere, unless it is propagated (`or_throw`), handled (`??`, `match`) or
 discarded (`_ = f()`, `f();`), the failure is dropped with a warning naming its kinds.
 A debug build also reports each failure it drops so on stderr, where it happens
 (`warning: main.dewy:12: dropped Oops`), and goes on; a release build drops it silently,
-and an explicit discard is silent in both. See the [design](design/multi_expressions.md).
+and an explicit discard is silent in both. Under `$no_implicitly_ignored_errors` (part of
+`$bulletproof`) such a statement is an error instead; `or_throw`, handling the failure and
+`f();` stay allowed. See the [design](design/multi_expressions.md).
 
 One bare parameter name may omit the parentheses: `x => x+1`, as in
 `apply(x => x*2 21)`, where the lambda ends at the next argument. The name is
@@ -4646,6 +4648,12 @@ loop line in lines {
 }
 ```
 
+A call that may fail, written as a bare statement (`check(rows)`), drops its failure with a
+warning, and a debug build reports the failure on stderr when it happens. Write
+`check(rows) or_throw` to pass it on, handle it, or discard it on purpose with `check(rows);`.
+`$no_implicitly_ignored_errors`, in a scope or at the top of a module, makes the bare
+statement an error; `$bulletproof` includes it.
+
 Member reads on unions forward exception alternatives unchanged, including
 `none`: `person.address.city` has the successful field types plus the encountered
 exceptions. Every ordinary alternative must provide the requested member. A
@@ -6402,7 +6410,8 @@ not classify is rejected there. `$realtime` is reserved for a stronger future bu
 (described with waiting tasks), `$finite_floats`,
 `$no_deadlocks`, and each assumption the compiler can be told not to make
 (`$no_assumed_bounds`, `$assume_local_asserts = false`, `$confine_external_paths`; the list is
-docs/design/assumptions.md).
+docs/design/assumptions.md), and `$no_implicitly_ignored_errors`, which makes a bare call that
+may fail an error instead of a warning.
 
 ## Modules and games
 

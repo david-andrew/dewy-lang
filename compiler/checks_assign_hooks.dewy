@@ -58,6 +58,7 @@ from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib pos_o
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"directive_ops.dewy" import (dir_no_ignored_errors)
 from p"node_store.dewy" import (node_aux2 node_op node_sval node_with_op)
 
 AssignHookWord:type=int64<overflow='wrap'>
@@ -99,7 +100,12 @@ sink_void_error=(s:int64 t:int64):>void=>$unsafe {
 sink_failure_warning=(s:int64 t:int64):>void=>$unsafe {
     let v=AssignHookWord(nodes.ptr[s].a)
     let pos=nodes.ptr[v].pos
-    warn(pos "this gives nothing when it succeeds and {sink_failures(t)} when it fails, and the failure is dropped here: propagate it with `or_throw`, handle it with `??`, or discard it on purpose with `_ = f()` or `f();`")
+    let what="this gives nothing when it succeeds and {sink_failures(t)} when it fails"
+    if dir_no_ignored_errors(pos) {
+        fatal(pos "{what}, and `$no_implicitly_ignored_errors` asks that no failure be dropped unseen: propagate it with `or_throw`, handle it with `??`, or discard it on purpose with `f();`")
+        return
+    }
+    warn(pos "{what}, and the failure is dropped here: propagate it with `or_throw`, handle it with `??`, or discard it on purpose with `_ = f()` or `f();`")
     if release_build {return}
     let path=files.ptr[pos_file(pos)].path
     let bytes=path as array<uint8>

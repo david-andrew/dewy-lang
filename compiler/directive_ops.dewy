@@ -8,7 +8,7 @@ from p"ast.jo" import (NF_GENERIC NF_INBOUNDS add_flag has_flag nodes)
 from p"check.jo" import (FK_LAMBDA decl_infos fns lib_dir modules)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"program_settings.dewy" import (dir_program_prepare dir_program_setting)
-from p"directives.jo" import (dir_code_origins dir_code_contexts dir_code_context_keys dir_code_warnings dir_code_any dir_code_owner dir_code_names dir_code_files dir_code_runtime_keys dir_code_sources dir_code_by_inst dir_scoped_cores dir_header_cores dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_program_any dir_program_values dir_rules_from_host DIR_DEFAULT DIR_PROTOTYPE DIR_RUNTIME DIR_STATIC DirScope DirSite dir_assumed_bounds_any dir_bundles dir_bundles_loaded dir_copies_any dir_deadlocks_any dir_entry_functions dir_entry_positions dir_find dir_floats_any dir_forced dir_mixed_files dir_module_start dir_name_assumed_bounds dir_name_audited dir_name_cancellation dir_name_confine dir_name_copies dir_name_deadlocks dir_name_local_asserts dir_name_fast_math dir_name_no_inf dir_name_no_nan dir_name_prototype dir_name_row dir_name_runtime dir_name_warnings dir_obligations dir_panic_sites dir_prior_static dir_proven dir_row_scopes dir_rows_any dir_scopes dir_scopes_gen dir_sites dir_uniform_files dir_value dir_code_slot)
+from p"directives.jo" import (dir_code_origins dir_code_contexts dir_code_context_keys dir_code_warnings dir_code_any dir_code_owner dir_code_names dir_code_files dir_code_runtime_keys dir_code_sources dir_code_by_inst dir_scoped_cores dir_header_cores dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_program_any dir_program_values dir_rules_from_host DIR_DEFAULT DIR_PROTOTYPE DIR_RUNTIME DIR_STATIC DirScope DirSite dir_assumed_bounds_any dir_bundles dir_bundles_loaded dir_copies_any dir_deadlocks_any dir_entry_functions dir_entry_positions dir_find dir_floats_any dir_forced dir_mixed_files dir_module_start dir_name_assumed_bounds dir_name_audited dir_name_cancellation dir_name_confine dir_name_copies dir_name_deadlocks dir_name_ignored_errors dir_name_local_asserts dir_name_fast_math dir_name_no_inf dir_name_no_nan dir_name_prototype dir_name_row dir_name_runtime dir_name_warnings dir_obligations dir_panic_sites dir_prior_static dir_proven dir_row_scopes dir_rows_any dir_scopes dir_scopes_gen dir_sites dir_uniform_files dir_value dir_code_slot)
 from p"directive_code.dewy" import (dir_code_init dir_code_note dir_code_reset)
 from p"directive_queries.dewy" import (dir_builtin dir_policy dir_static_body)
 from p"directive_rules.dewy" import (dir_panics_demanded)
@@ -95,13 +95,14 @@ dir_names=():>void=>{
     dir_name_audited=intern("audited_wait")
     dir_name_assumed_bounds=intern("no_assumed_bounds")
     dir_name_cancellation=intern("explicit_cancellation")
+    dir_name_ignored_errors=intern("no_implicitly_ignored_errors")
 }
 # Metatags the compiler gives a meaning of its own; any other `$name` in a
 # source may be a bundle (or a loop label), so the bundles are read first.
 dw_dir_known=(name:string):>bool=>$unsafe {
     let nb=name as array<uint8>
     let nlen=nb.length
-    if nlen <? 4 or nlen >? 27 {return false}
+    if nlen <? 4 or nlen >? 28 {return false}
     let c0=nb.ptr[0]
     if c0 =? b'a' {
         return name =? "assert" or name =? "abstract" or name =? "allocator" or name =? "assume_local_asserts" or name =? "audited_wait"
@@ -110,7 +111,7 @@ dw_dir_known=(name:string):>bool=>$unsafe {
         return name =? "expect" or name =? "extern" or name =? "export" or name =? "explicit_copies" or name =? "explicit_allocation_failure" or name =? "explicit_cancellation"
     }
     if c0 =? b'n' {
-        return name =? "no_prelude" or name =? "no_nan" or name =? "no_inf" or name =? "no_assumed_bounds" or name =? "no_deadlocks"
+        return name =? "no_prelude" or name =? "no_nan" or name =? "no_inf" or name =? "no_assumed_bounds" or name =? "no_deadlocks" or name =? "no_implicitly_ignored_errors"
     }
     if c0 =? b'_' {
         return name =? "__copy__" or name =? "__drop__" or name =? "__move__" or name =? "__consume__"
@@ -540,6 +541,13 @@ dir_confine_paths=(p:DirWord):>bool=>{
     if dir_scopes.length =? 0 {return false}
     dir_names()
     dir_value(dir_name_confine p) =? 1
+}
+# `$no_implicitly_ignored_errors` (D57 Q4, in `$bulletproof`): a bare call at p that may fail, its
+# failure neither passed on, handled nor discarded with `;`, is an error, not a warning.
+dir_no_ignored_errors=(p:DirWord):>bool=>{
+    if dir_scopes.length =? 0 {return false}
+    dir_names()
+    dir_value(dir_name_ignored_errors p) =? 1
 }
 # `$no_deadlocks` (docs/design/safety_and_concurrency.md, "Deadlock freedom"): every wait at p
 # needs a certificate (compiler/deadlock.jo).
