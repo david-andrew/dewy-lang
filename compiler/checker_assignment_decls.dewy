@@ -1,15 +1,16 @@
 $runtime_checks
 from p"checker_exact.dewy" import (exact_potential)
 from p"exact_check_hooks.dewy" import (exact_representation exact_type exact_int_result)
-from p"types.jo" import (T_MATH_INT types)
+from p"types.jo" import (T_MATH_INT prune type_eq types)
 from p"@lib/core/str.jo" import (starts_with)
 from p"checker_module_lookup.dewy" import (module_lookup)
 from p"ast.jo" import (kids nodes shadowable_decls)
-from p"check.jo" import (cx game_lookup_ok globals own_consts syms universe)
+from p"check.jo" import (cx game_lookup_ok globals locals own_consts syms universe)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checker_binding_inputs.dewy" import (flatten_binding_leaves)
 from p"checker_expr.dewy" import (lookup)
-from p"checks_thin.dewy" import (decl_shadowable is_private prelude_module readonly_global)
+from p"checks_thin.dewy" import (decl_shadowable is_private prelude_module readonly_global resolve_binding_type)
+from p"type_ops.dewy" import (dt)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"util.jo" import (files intern name_of names pos_file pos_in_lib)
@@ -128,7 +129,9 @@ assign_to_decl=(s:AssignmentDeclWord):>void=>$unsafe {
     let sn=nodes.ptr + s
     let ln=nodes.ptr + lhs
     sn[0].kind='vardecl'
-    sn[0].a=0
+    # (`name:T = value` keeps its annotation, rd_dc_typed_assignment)
+    sn[0].a=sn[0].c
+    sn[0].c=0
     if is_id {
         sn[0].name=ln[0].name
         sn[0].pos=ln[0].pos
@@ -154,4 +157,27 @@ decl_observed=(s:AssignmentDeclWord t:AssignmentDeclWord):>AssignmentDeclWord=>$
     if hidden and not starts_with(names.ptr[nm] "$chain") {return t}
     if not hidden and types.ptr[exact_representation(t)].bits >=? 64 {return t}
     exact_int_result(v true)
+}
+
+# `name:T = value` where name is already a variable (rd_dc_typed_assignment; assign_declares
+# false): the annotation must be the type it was declared with, and the value is then checked
+# against it as any assignment's is. O(1).
+assign_annotation=(s:AssignmentDeclWord):>void=>$unsafe {
+    let tn=AssignmentDeclWord(nodes.ptr[s].c)
+    if tn =? 0 {return}
+    nodes.ptr[s].c=0
+    let lhs=AssignmentDeclWord(nodes.ptr[s].a)
+    if nodes.ptr[lhs].kind not=? 'ident' {return}
+    let nm=AssignmentDeclWord(nodes.ptr[lhs].name)
+    let sym=lookup(nm)
+    if sym =? 0 {return}
+    let k=syms.ptr[sym].kind
+    let declared:AssignmentDeclWord=0
+    if k =? 'local' {declared=AssignmentDeclWord(locals.ptr[AssignmentDeclWord(syms.ptr[sym].ref)].type)}
+    else if k =? 'global' {declared=AssignmentDeclWord(globals.ptr[AssignmentDeclWord(syms.ptr[sym].ref)].type)}
+    if declared =? 0 {return}
+    let written=resolve_binding_type(tn)
+    if written =? 0 or type_eq(prune(written) prune(declared)) {return}
+    let name=name_of(nm)
+    fatal(nodes.ptr[tn].pos "'{name}' is already a variable of type {dt(declared)}, so it cannot be given type {dt(written)} here: drop the annotation to assign to it, or write `let {name}:{dt(written)} = ...` to declare a new variable")
 }

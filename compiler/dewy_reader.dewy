@@ -3322,11 +3322,16 @@ rd_dc_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node> constant:
         reader_nodes[n].a = int32<overflow='wrap'>(annotation)
     }
     if rd_dn_accept(@reader_ctx 'assign') {
-        # (`name:T = value` without `let` declares at the top of a module only, dw_stmt)
+        # (`name:T = value` without `let` at the top of a module declares; elsewhere it is an
+        # assignment carrying its annotation (c), which declares as `name = value` does when
+        # the name is new: assign_to_decl, assign_annotation)
         # (a module's annotated function literal is a value of that type, its parameter names
         # among it: `let f:<(amount:int64):>int64> = (x) => x*2`)
         let typed:bool=(reader_ctx.reader.dc_top_level and (reader_nodes[n].a not=? 0))
-        if ((bare and (not reader_ctx.reader.dc_top_level)) or (((not reader_ctx.flags.fn_body) and (not typed)) and rd_dc_lambda_next(@reader_ctx))) {
+        if (bare and (not reader_ctx.reader.dc_top_level)) {
+            return rd_dc_typed_assignment(@reader_ctx @reader_nodes n)
+        }
+        if (((not reader_ctx.flags.fn_body) and (not typed)) and rd_dc_lambda_next(@reader_ctx)) {
             return 0
         }
         reader_ctx.reader.dc_initial_at = reader_ctx.at
@@ -3368,6 +3373,28 @@ rd_dc_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node> constant:
     reader_ctx.stores.host[0].decimal_let(n);
     rd_dc_accept_semi(@reader_ctx (not (bare and reader_ctx.reader.dc_unbraced)));
     n
+}
+
+# `name:T = value` in a body, its annotation read into vardecl n: n becomes the assignment
+# `name = value` with the annotation in c, as the untyped statement reads (rd_dc_statement).
+rd_dc_typed_assignment=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>int64=>$unsafe {
+    if ((not reader_ctx.flags.fn_body) and rd_dc_lambda_next(@reader_ctx)) {
+        return 0
+    }
+    reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
+    let right:int64=rd_dc_expr(@reader_ctx @reader_nodes 11)
+    reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) - 1)
+    if (((right =? 0) or ((reader_nodes.ptr[right].kind =? 'lambda') and (not reader_ctx.flags.fn_body))) or rd_dc_inferred_refinement(@reader_ctx @reader_nodes right)) {
+        return 0
+    }
+    let pos:int64=reader_nodes.ptr[n].pos
+    let target:int64=node_mk(@reader_nodes 'ident' pos)
+    reader_nodes.ptr[target].name = reader_nodes.ptr[n].name
+    let assignment:int64=rd_dc_assign_node(@reader_ctx @reader_nodes 'assign' target right pos)
+    reader_nodes.ptr[assignment].c = reader_nodes.ptr[n].a
+    reader_nodes.ptr[n].a = int32(0)
+    rd_dc_accept_semi(@reader_ctx (not reader_ctx.reader.dc_unbraced));
+    assignment
 }
 
 # A module statement the direct grammar read that declares nothing (`name = (...) => $intrinsic`):

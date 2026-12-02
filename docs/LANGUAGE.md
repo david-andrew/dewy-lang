@@ -541,6 +541,12 @@ visible variable; otherwise it can introduce a new variable. Assigning to a
 visible const or module function that is not `$shadowable` is an error that
 suggests `let`.
 
+A typed assignment follows the same rule: `counts: dict<int int> = []` declares
+`counts` when no variable of that name is visible, as `let counts: dict<int int> = []`
+would, and otherwise assigns it. On an existing variable the annotation must be the
+type it was declared with (a different one is an error suggesting `let`), and the
+value must fit it as in any assignment.
+
 `let x:T` without a value declares a local that has none yet: every path must
 assign it before it is read, so `let x:int64` then `if c { x = 1 } else { x = 2 }` is
 fine, while reading it after only one arm, after a loop that might not run, or
