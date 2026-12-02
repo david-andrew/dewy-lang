@@ -1645,6 +1645,10 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         let kind=(((opt_decode[oc_tag(ins)] >> 16)) & 15)
         if ((kind =? 0) or (kind =? 7)) {
             ow_rewrite(ins)
+            if op =? 'call' and (ins[0].c =? 4 or ins[0].c =? 5) and ins[0].b =? 1 and ins[0].dst <? 0 {
+                let u0=int64(opt_args[int64(ins[0].a)])
+                if ow_is_k(u0) and o_regs[u0].cval =? 0 {return}
+            }
             if (kind =? 0) {
                 break
             }
@@ -1877,9 +1881,19 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 continue
             }
         }
-        if k =? 0 and opt_allow_cse and (op =? 'ne' or op =? 'eq') and ow_fact_true(a) {
-            ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 (if op =? 'ne' {1} else {0}))
-            continue
+        if k =? 0 and (op =? 'ne' or op =? 'eq') {
+            let nz=opt_allow_cse and ow_fact_true(a)
+            if not nz and opt_release_mode and ow_stable(a) {
+                let adp=int64(o_regs[a].defpos)
+                if adp >=? 0 and adp <? opt_input_count {
+                    let aop=opt_input[adp].op
+                    if aop =? 'faddr' or aop =? 'gaddr' or aop =? 'daddr' or aop =? 'slot' {nz=true}
+                }
+            }
+            if nz {
+                ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 (if op =? 'ne' {1} else {0}))
+                continue
+            }
         }
         # (the remainder of a nonnegative value by a positive constant)
         if op =? 'lts' and k =? 0 and a =? o_nonnegative_remainder {

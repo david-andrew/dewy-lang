@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"ir_types.dewy" import (Ins)
+from p"ir_types.dewy" import (Ins IrFn Op)
 
 ReturnIndex:type=int64<overflow='wrap'>
 
@@ -58,5 +58,1436 @@ opt_ret_sink=(@code:array<Ins> @vtypes:array<int8> fn_index:int64):>void=>$unsaf
                 }
             }
         }
+    }
+}
+
+# Whole-program release constant-global & function-pointer propagation.
+# Demand-driven O(N) analysis over module initializers (roots) and init-only bind
+# helpers: discovers 8-byte global slots holding constant gaddr/faddr/daddr/iconst
+# values never mutated or escaped after initialization, forwards them through local
+# copy-from-global slots, devirtualizes calli(faddr) and bypasses 2-ins closure thunks.
+#
+# Tag info bits: 0..1 = nuses (0..3), 4 = has dst, 8 = ARGS, 16 = pure read, 64 = scan special.
+let ocg_tinfo:array<uint8>=[]
+let ocg_tinfo_ready=false
+
+OcgCtx:type=[
+    rel_fns:ptr<IrFn>=$unsafe (uint64(0) as ptr<IrFn>)
+    rel_by:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    is_helper:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    obj_lo:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    obj_hi:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    fn_mut:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    bad_rd:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    init_read:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    g_kind:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    g_val:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    g_step:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    init_esc:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    stored_by_g:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    faddr_esc:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    live_fn_step:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    step_calli:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    obj_watch:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    can_prop:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    rem_reads:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    thunk_tgt:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    thunk_np:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    thunk_ty:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    nby:ReturnIndex=0
+    nwords:ReturnIndex=0
+]
+
+OcgSlots:type=[
+    sk:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    sv:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    sbase:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    ssz:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    nslots:ReturnIndex=0
+]
+
+OcgRwBuf:type=[
+    ndef:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    vst_g:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    vst_f:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    vst_c:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    vst_s:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    vgoff:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    vfaddr:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    viv:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    vslot:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    sro:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    sesc:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    slw:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    sunk:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+    sga:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    sgs:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+    sdp:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    srd:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+    st:int32=0
+]
+
+ocg_init_tinfo=():>void=>$unsafe {
+    if ocg_tinfo_ready {return}
+    ocg_tinfo_ready=true
+    ocg_tinfo=fill(uint8(0) 128)
+    let t=ocg_tinfo.ptr
+    loop i in [4..59) {t[i]=uint8(6)}
+    t[3]=uint8(5 | 64); t[4]=uint8(6 | 64)
+    t[17]=uint8(5); t[18]=uint8(5)
+    loop i in [19..29) {t[i]=uint8(6 | 16)}
+    loop i in [34..41) {t[i]=uint8(5)}
+    loop i in [47..59) {t[i]=uint8(5)}
+    t[1]=uint8(4); t[2]=uint8(4)
+    t[61]=uint8(4); t[62]=uint8(4 | 64); t[63]=uint8(4); t[64]=uint8(4)
+    t[59]=uint8(1 | 4 | 64); t[60]=uint8(2 | 64); t[65]=uint8(2 | 64)
+    t[66]=uint8(1); t[67]=uint8(3); t[68]=uint8(3); t[69]=uint8(64); t[70]=uint8(3)
+    t[71]=uint8(4 | 8); t[72]=uint8(4 | 8 | 64); t[73]=uint8(4 | 8 | 64)
+    t[74]=uint8(4 | 8); t[75]=uint8(4 | 8)
+    t[78]=uint8(1); t[82]=uint8(1); t[83]=uint8(1)
+    t[85]=uint8(3 | 4); t[86]=uint8(1 | 16); t[87]=uint8(1)
+    t[88]=uint8(1 | 4); t[89]=uint8(2); t[90]=uint8(2 | 4)
+    t[91]=uint8(1 | 4); t[92]=uint8(1 | 4); t[93]=uint8(2 | 4); t[94]=uint8(2 | 4)
+    t[95]=uint8(3 | 4 | 16)
+    loop i in [96..103) {t[i]=uint8(2 | 4)}
+    loop i in [103..107) {t[i]=uint8(3 | 4 | 16)}
+    # Bit 32 = always handled in ocg_rewrite_fn; bit 128 = handled only when use_ro.
+    t[1]=t[1] | uint8(32); t[3]=t[3] | uint8(32); t[4]=t[4] | uint8(32)
+    t[5]=t[5] | uint8(32); t[6]=t[6] | uint8(32); t[14]=t[14] | uint8(32)
+    t[49]=t[49] | uint8(32); t[52]=t[52] | uint8(32); t[59]=t[59] | uint8(32)
+    t[62]=t[62] | uint8(32); t[64]=t[64] | uint8(32); t[65]=t[65] | uint8(32); t[72]=t[72] | uint8(32)
+    t[60]=t[60] | uint8(128)
+    loop i in [66..72) {t[i]=t[i] | uint8(128)}
+    loop i in [73..81) {t[i]=t[i] | uint8(128)}
+}
+
+ocg_mark_obj=(w:ReturnIndex obj_lo:ptr<int32> obj_hi:ptr<int32> arr:ptr<uint8> nwords:ReturnIndex):>void=>$unsafe {
+    if w <? 0 or w >=? nwords {return}
+    let lo=ReturnIndex(obj_lo[w]); let hi=ReturnIndex(obj_hi[w])
+    if lo >=? 0 and hi >? lo {loop x in [lo..hi) {arr[x]=uint8(1)}} else {arr[w]=uint8(1)}
+}
+
+ocg_mark_obj_mut=(w:ReturnIndex obj_lo:ptr<int32> obj_hi:ptr<int32> mutated:ptr<uint8> obj_done:ptr<uint8> nwords:ReturnIndex):>void=>$unsafe {
+    if w <? 0 or w >=? nwords {return}
+    let lo=ReturnIndex(obj_lo[w]); let hi=ReturnIndex(obj_hi[w])
+    if lo >=? 0 and hi >? lo {loop x in [lo..hi) {mutated[x]=uint8(1); obj_done[x]=uint8(1)}}
+    else {mutated[w]=uint8(1); obj_done[w]=uint8(1)}
+}
+
+ocg_poison_init_obj=(@ctx:OcgCtx w:ReturnIndex):>void=>$unsafe {
+    if w <? 0 or w >=? ctx.nwords {return}
+    let lo=ReturnIndex(ctx.obj_lo[w]); let hi=ReturnIndex(ctx.obj_hi[w])
+    let x0=if lo >=? 0 and hi >? lo {lo} else {w}
+    let x1=if lo >=? 0 and hi >? lo {hi} else {w + 1}
+    loop x in [x0..x1) {
+        ctx.init_esc[x]=uint8(1)
+        if ctx.g_kind[x] =? uint8(1) {ocg_mark_obj(ReturnIndex(ctx.g_val[x]) >> 3 ctx.obj_lo ctx.obj_hi ctx.init_esc ctx.nwords)}
+        ctx.g_kind[x]=uint8(3)
+    }
+}
+
+ocg_esc_faddr=(@ctx:OcgCtx lf:int64 r32:int32):>void=>$unsafe {
+    if lf >=? 0 and lf <? ctx.nby {let fk=ctx.rel_by[lf]; if fk >=? 0 and r32 <? ctx.faddr_esc[fk] {ctx.faddr_esc[fk]=r32}}
+}
+
+ocg_esc_slot=(@ctx:OcgCtx sl:ptr<OcgSlots> sid:ReturnIndex r32:int32):>void=>$unsafe {
+    if sid <? 0 or sid >=? sl[0].nslots or sl[0].sbase[sid] <? int32(0) {return}
+    let sb=ReturnIndex(sl[0].sbase[sid]); let nw=(ReturnIndex(sl[0].ssz[sid]) + 7) >> 3
+    loop sj in [0..nw) {
+        let k=sl[0].sk[sb + sj]
+        if k =? uint8(1) {ocg_mark_obj(ReturnIndex(sl[0].sv[sb + sj]) >> 3 ctx.obj_lo ctx.obj_hi ctx.init_esc ctx.nwords)}
+        else if k =? uint8(2) {ocg_esc_faddr(@ctx sl[0].sv[sb + sj] r32)}
+        sl[0].sk[sb + sj]=uint8(0)
+    }
+}
+
+ocg_store_mut=(@ctx:OcgCtx addr:ReturnIndex sz:ReturnIndex obj_done:ptr<uint8>):>void=>$unsafe {
+    let w0=addr >> 3; let w1=(addr + sz + 7) >> 3
+    if addr >=? 0 and w0 >=? 0 and w1 <=? ctx.nwords {
+        loop wx in [w0..w1) {ctx.fn_mut[wx]=uint8(1)}
+        let lo=ReturnIndex(ctx.obj_lo[w0]); let hi=ReturnIndex(ctx.obj_hi[w0])
+        if lo >=? 0 and hi >? lo {
+            let all_m=true
+            loop x in [lo..hi) {if ctx.fn_mut[x] =? uint8(0) {all_m=false; break}}
+            if all_m {loop x in [lo..hi) {obj_done[x]=uint8(1)}}
+        }
+    }
+    else {ocg_mark_obj_mut(w0 ctx.obj_lo ctx.obj_hi ctx.fn_mut obj_done ctx.nwords)}
+}
+
+# Resolve a constant integer operand within the same straight-line basic block (<= 8 insns back).
+# Sound even inside loops because no control-flow op appears between def and use.
+ocg_bb_const=(code:ptr<Ins> p:ReturnIndex v:ReturnIndex vt:ptr<int8> kv:ptr<int64> nkv:ReturnIndex depth:ReturnIndex @ok:bool):>ReturnIndex=>$unsafe {
+    if v >=? 0 and v <? nkv and vt[v] =? int8(3) {ok=true; return ReturnIndex(kv[v])}
+    if depth >=? 3 {return 0}
+    let lo=max(ReturnIndex(0) p - 8)
+    let q=p - 1
+    let tinfo=ocg_tinfo.ptr
+    loop q >=? lo {
+        let cur=code + q
+        let tag=int64((cur as ptr<uint32>)[0])
+        if tag >=? 76 and tag <=? 87 {return 0}
+        if (int64(tinfo[tag]) & 4) not=? 0 and ReturnIndex(cur[0].dst) =? v {
+            if tag =? 1 {ok=true; return ReturnIndex(cur[0].imm)}
+            if tag =? 3 {return ocg_bb_const(code q ReturnIndex(cur[0].a) vt kv nkv depth + 1 @ok)}
+            if tag =? 49 or tag =? 52 {
+                let sub_ok=false
+                let sv=ocg_bb_const(code q ReturnIndex(cur[0].a) vt kv nkv depth + 1 @sub_ok)
+                if sub_ok {ok=true; return if tag =? 49 {ReturnIndex(int64(int32<overflow='wrap'>(sv)))} else {sv & 0xFFFFFFFF}}
+                return 0
+            }
+            if tag =? 4 or tag =? 5 or tag =? 6 or tag =? 14 {
+                let ok1=false; let ok2=false
+                let v1=ocg_bb_const(code q ReturnIndex(cur[0].a) vt kv nkv depth + 1 @ok1)
+                if tag =? 6 and ok1 and v1 =? 0 {ok=true; return 0}
+                let v2=ocg_bb_const(code q ReturnIndex(cur[0].b) vt kv nkv depth + 1 @ok2)
+                if tag =? 6 and ok2 and v2 =? 0 {ok=true; return 0}
+                if ok1 and ok2 {
+                    ok=true
+                    if tag =? 4 {return v1 + v2}
+                    if tag =? 5 {return v1 - v2}
+                    if tag =? 6 {return v1 * v2}
+                    return v1 << (v2 & 63)
+                }
+            }
+            return 0
+        }
+        q -= 1
+    }
+    0
+}
+
+# Single-pass epoch-stamped write scanner over work_fns (zero per-fn mem_set or count_defs).
+ocg_scan_writes=(@ctx:OcgCtx work_fns:array<int32> track_obj:ptr<uint8> obj_done:ptr<uint8> @stamp_ref:int32 @rw_i32:array<int32> @rw_i64:array<int64>):>void=>$unsafe {
+    let tinfo=ocg_tinfo.ptr
+    let rel_fns=ctx.rel_fns; let obj_lo=ctx.obj_lo; let obj_hi=ctx.obj_hi
+    let mutated=ctx.fn_mut; let bad_read=ctx.bad_rd; let nwords=ctx.nwords
+    let nwork=work_fns.length; let wptr=work_fns.ptr
+    let bstk_a:array<uint8>=fill(uint8(0) 64)
+    loop wi in [0..nwork) {
+        let fp=rel_fns + ReturnIndex(wptr[wi])
+        let nc=fp[0].code.length; let nv=fp[0].vtypes.length
+        if nc <=? 0 or nv <=? 0 {continue}
+        let code=fp[0].code.ptr
+        let first_g:ReturnIndex=-1; let has_loop=false
+        let sp=code
+        loop p in [0..nc) {
+            let t0=int64((sp as ptr<uint32>)[0])
+            if t0 =? 62 {
+                let w=ReturnIndex(sp[0].imm) >> 3
+                if first_g <? 0 and w >=? 0 and w <? nwords and track_obj[w] not=? uint8(0) and obj_done[w] =? uint8(0) {first_g=p}
+            }
+            else if t0 =? 77 {has_loop=true}
+            sp=sp + 1
+        }
+        if first_g <? 0 {continue}
+        let need32=nv * 7
+        if rw_i32.length <? need32 {
+            let old=rw_i32.length
+            if cap(rw_i32) <? need32 {rw_i32.reserve(need32)}
+            __set_len(rw_i32 need32); mem_set((rw_i32.ptr + old) as ptr<uint8> 0 (need32 - old) * 4)
+        }
+        let need64=nv * 4
+        if rw_i64.length <? need64 {if cap(rw_i64) <? need64 {rw_i64.reserve(need64)}; __set_len(rw_i64 need64)}
+        stamp_ref=stamp_ref + int32(1)
+        let st=stamp_ref
+        let vst=rw_i32.ptr; let vdef=vst + nv; let vuse=vdef + nv; let vgoff=rw_i64.ptr
+        let args=fp[0].args.ptr; let nparams=fp[0].nparams
+        let vt=fp[0].vtypes.ptr; let kv=fp[0].kval.ptr; let nkv=min(nv fp[0].kval.length)
+        let start_p:ReturnIndex=0
+        if not has_loop {
+            let pre=code
+            loop p in [0..first_g) {
+                let tag=int64((pre as ptr<uint32>)[0])
+                if (int64(tinfo[tag]) & 4) not=? 0 {let d=ReturnIndex(pre[0].dst); if d >=? 0 and d <? nv {vdef[d]=st}}
+                else if tag =? 69 {
+                    let a0=ReturnIndex(pre[0].a); let a1=a0 + ReturnIndex(pre[0].b)
+                    loop ak in [a0..a1) {let item=ReturnIndex(args[ak]); if (item & 1) =? 1 {let d=item >> 1; if d >=? 0 and d <? nv {vdef[d]=st}}}
+                }
+                pre=pre + 1
+            }
+            start_p=first_g
+        }
+        let ldepth:ReturnIndex=0; let sbsp:ReturnIndex=0
+        let ins=code + start_p
+        loop p in [start_p..nc) {
+            let tag=int64((ins as ptr<uint32>)[0])
+            if has_loop and tag >=? 76 and tag <=? 80 {
+                if tag =? 76 or tag =? 78 {if sbsp >=? bstk_a.length {bstk_a.resize(bstk_a.length * 2)}; bstk_a.ptr[sbsp]=uint8(0); sbsp += 1}
+                else if tag =? 77 {if sbsp >=? bstk_a.length {bstk_a.resize(bstk_a.length * 2)}; bstk_a.ptr[sbsp]=uint8(1); sbsp += 1; ldepth += 1}
+                else if tag =? 80 {if sbsp >? 0 {sbsp -= 1; if bstk_a.ptr[sbsp] not=? uint8(0) and ldepth >? 0 {ldepth -= 1}}}
+                ins=ins + 1; continue
+            }
+            let m=int64(tinfo[tag])
+            let kill_d:ReturnIndex=-1
+            if (m & 64) not=? 0 {
+                if tag =? 62 {
+                    let off=ReturnIndex(ins[0].imm); let w=off >> 3; let d=ReturnIndex(ins[0].dst)
+                    if w >=? 0 and w <? nwords and track_obj[w] not=? uint8(0) and obj_done[w] =? uint8(0) {
+                        if d >=? nparams and d <? nv and vdef[d] not=? st and vuse[d] not=? st {vdef[d]=st; vst[d]=st; vgoff[d]=off}
+                        else {ocg_mark_obj_mut(w obj_lo obj_hi mutated obj_done nwords); kill_d=d}
+                    }
+                    else {kill_d=d}
+                }
+                else if tag =? 3 {
+                    let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+                    if ldepth >? 0 and a >=? 0 and a <? nv {vuse[a]=st}
+                    if a >=? 0 and a <? nv and vst[a] =? st {
+                        if d >=? nparams and d <? nv and vdef[d] not=? st and vuse[d] not=? st {vdef[d]=st; vst[d]=st; vgoff[d]=vgoff[a]}
+                        else {ocg_mark_obj_mut(ReturnIndex(vgoff[a]) >> 3 obj_lo obj_hi mutated obj_done nwords); kill_d=d}
+                    }
+                    else {kill_d=d}
+                }
+                else if tag =? 4 {
+                    let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
+                    if ldepth >? 0 {if a >=? 0 and a <? nv {vuse[a]=st}; if b >=? 0 and b <? nv {vuse[b]=st}}
+                    let ga_on=a >=? 0 and a <? nv and vst[a] =? st
+                    let gb_on=b >=? 0 and b <? nv and vst[b] =? st
+                    if not ga_on and not gb_on {kill_d=d}
+                    else if ga_on and gb_on {
+                        ocg_mark_obj_mut(ReturnIndex(vgoff[a]) >> 3 obj_lo obj_hi mutated obj_done nwords)
+                        ocg_mark_obj_mut(ReturnIndex(vgoff[b]) >> 3 obj_lo obj_hi mutated obj_done nwords)
+                        kill_d=d
+                    }
+                    else {
+                        let gbase=if ga_on {ReturnIndex(vgoff[a])} else {ReturnIndex(vgoff[b])}
+                        let o=if ga_on {b} else {a}
+                        let k_ok=false
+                        let kval_o=ocg_bb_const(code p o vt kv nkv 0 @k_ok)
+                        let w0=gbase >> 3; let noff=gbase + kval_o
+                        if k_ok and w0 >=? 0 and w0 <? nwords and obj_lo[w0] >=? int32(0) and noff >=? ReturnIndex(obj_lo[w0]) * 8 and noff <? ReturnIndex(obj_hi[w0]) * 8 and d >=? nparams and d <? nv and vdef[d] not=? st and vuse[d] not=? st {
+                            vdef[d]=st; vst[d]=st; vgoff[d]=int64(noff)
+                        }
+                        else {ocg_mark_obj_mut(w0 obj_lo obj_hi mutated obj_done nwords); kill_d=d}
+                    }
+                }
+                else if tag =? 59 {
+                    let a=ReturnIndex(ins[0].a); let idxed=(int64(ins[0].c) & 128) not=? 0
+                    if ldepth >? 0 {if a >=? 0 and a <? nv {vuse[a]=st}; if idxed {let b=ReturnIndex(ins[0].b); if b >=? 0 and b <? nv {vuse[b]=st}}}
+                    if idxed {let b=ReturnIndex(ins[0].b); if b >=? 0 and b <? nv and vst[b] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[b]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                    if a >=? 0 and a <? nv and vst[a] =? st {
+                        if idxed or (int64(ins[0].c) & 15) not=? 8 or ((ReturnIndex(vgoff[a]) + ReturnIndex(ins[0].imm)) & 7) not=? 0 {
+                            ocg_mark_obj(ReturnIndex(vgoff[a]) >> 3 obj_lo obj_hi bad_read nwords)
+                        }
+                    }
+                    kill_d=ReturnIndex(ins[0].dst)
+                }
+                else if tag =? 60 {
+                    let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let idxed=(int64(ins[0].c) & 128) not=? 0
+                    if ldepth >? 0 {if a >=? 0 and a <? nv {vuse[a]=st}; if b >=? 0 and b <? nv {vuse[b]=st}; if idxed {let ud=ReturnIndex(ins[0].dst); if ud >=? 0 and ud <? nv {vuse[ud]=st}}}
+                    if b >=? 0 and b <? nv and vst[b] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[b]) >> 3 obj_lo obj_hi mutated obj_done nwords)}
+                    if idxed {let ud=ReturnIndex(ins[0].dst); if ud >=? 0 and ud <? nv and vst[ud] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[ud]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                    if a >=? 0 and a <? nv and vst[a] =? st {
+                        if idxed {ocg_mark_obj_mut(ReturnIndex(vgoff[a]) >> 3 obj_lo obj_hi mutated obj_done nwords)}
+                        else {let sz=int64(ins[0].c) & 15; if sz <=? 0 {sz=8}; ocg_store_mut(@ctx ReturnIndex(vgoff[a]) + ReturnIndex(ins[0].imm) sz obj_done)}
+                    }
+                }
+                else if tag =? 65 {
+                    let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b)
+                    if ldepth >? 0 {if a >=? 0 and a <? nv {vuse[a]=st}; if b >=? 0 and b <? nv {vuse[b]=st}}
+                    if a >=? 0 and a <? nv and vst[a] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[a]) >> 3 obj_lo obj_hi mutated obj_done nwords)}
+                    if b >=? 0 and b <? nv and vst[b] =? st {ocg_mark_obj(ReturnIndex(vgoff[b]) >> 3 obj_lo obj_hi bad_read nwords)}
+                }
+                else if tag =? 69 {
+                    let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
+                    loop ak in [a0..a1) {
+                        let item=ReturnIndex(args[ak])
+                        if (item & 1) =? 1 {
+                            let d=item >> 1
+                            if d >=? 0 and d <? nv {if vst[d] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[d]) >> 3 obj_lo obj_hi mutated obj_done nwords); vst[d]=int32(0)}; vdef[d]=st}
+                        }
+                    }
+                }
+                else {
+                    let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
+                    loop ak in [a0..a1) {let u=ReturnIndex(args[ak]); if u >=? 0 and u <? nv {if ldepth >? 0 {vuse[u]=st}; if vst[u] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[u]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}}
+                    let uc=ReturnIndex(ins[0].c); if uc >=? 0 and uc <? nv {if ldepth >? 0 {vuse[uc]=st}; if vst[uc] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[uc]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                    kill_d=ReturnIndex(ins[0].dst)
+                }
+            }
+            else if (m & 8) not=? 0 {
+                let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
+                loop ak in [a0..a1) {let u=ReturnIndex(args[ak]); if u >=? 0 and u <? nv {if ldepth >? 0 {vuse[u]=st}; if vst[u] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[u]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}}
+                kill_d=ReturnIndex(ins[0].dst)
+            }
+            else {
+                let nu=m & 3; let pure=(m & 16) not=? 0
+                if nu >=? 1 {
+                    let ua=ReturnIndex(ins[0].a)
+                    if ua >=? 0 and ua <? nv {if ldepth >? 0 {vuse[ua]=st}; if not pure and vst[ua] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[ua]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                    if nu >=? 2 {
+                        let ub=ReturnIndex(ins[0].b)
+                        if ub >=? 0 and ub <? nv {if ldepth >? 0 {vuse[ub]=st}; if not pure and vst[ub] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[ub]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                        if nu =? 3 {
+                            let uc=ReturnIndex(ins[0].c)
+                            if uc >=? 0 and uc <? nv {if ldepth >? 0 {vuse[uc]=st}; if not pure and vst[uc] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[uc]) >> 3 obj_lo obj_hi mutated obj_done nwords)}}
+                        }
+                    }
+                }
+                if (m & 4) not=? 0 {kill_d=ReturnIndex(ins[0].dst)}
+            }
+            if kill_d >=? 0 and kill_d <? nv {
+                if vst[kill_d] =? st {ocg_mark_obj_mut(ReturnIndex(vgoff[kill_d]) >> 3 obj_lo obj_hi mutated obj_done nwords); vst[kill_d]=int32(0)}
+                vdef[kill_d]=st
+            }
+            ins=ins + 1
+        }
+    }
+}
+
+# Unified symbolic evaluator for module initializer roots (depth=0) and init-only bind helpers (depth=1).
+ocg_eval_body=(@ctx:OcgCtx depth:ReturnIndex fp:ptr<IrFn> r:ReturnIndex arg_k:ptr<uint8> arg_v:ptr<int64> nargs:ReturnIndex csl:ptr<OcgSlots>):>void=>$unsafe {
+    let tinfo=ocg_tinfo.ptr
+    let nv=fp[0].vtypes.length; let nc=fp[0].code.length
+    if nv <=? 0 or nc <=? 0 {return}
+    let obj_lo=ctx.obj_lo; let obj_hi=ctx.obj_hi; let nwords=ctx.nwords
+    let g_kind=ctx.g_kind; let g_val=ctx.g_val; let g_step=ctx.g_step
+    let init_esc=ctx.init_esc; let stored_by_g=ctx.stored_by_g; let fn_mut=ctx.fn_mut; let init_read=ctx.init_read
+    let r32=int32<overflow='wrap'>(r); let own_vk=if depth =? 0 {uint8(6)} else {uint8(7)}
+    let vk_a:array<uint8>=fill(uint8(0) nv); let vv_a:array<int64>=fill(int64(0) nv)
+    let bkind_a:array<uint8>=fill(uint8(0) 64)
+    let vk=vk_a.ptr; let vv=vv_a.ptr
+    let vt=fp[0].vtypes.ptr; let kv=fp[0].kval.ptr; let nkv=min(nv fp[0].kval.length)
+    loop v in [0..nkv) {if vt[v] =? int8(3) {vk[v]=uint8(4); vv[v]=kv[v]}}
+    if depth >? 0 {loop i in [0..min(nargs nv)) {vk[i]=arg_k[i]; vv[i]=arg_v[i]}}
+    let s_nslots=fp[0].slot_size.length; let s_ssz=fp[0].slot_size.ptr
+    let s_sbase_a:array<int32>=[]; let s_sk_a:array<uint8>=[]; let s_sv_a:array<int64>=[]
+    if s_nslots >? 0 {
+        s_sbase_a=fill(int32(-1) s_nslots); let tot_w:ReturnIndex=0
+        loop s in [0..s_nslots) {let sz=ReturnIndex(s_ssz[s]); if sz >? 0 and sz <=? 4096 {s_sbase_a.ptr[s]=int32<overflow='wrap'>(tot_w); tot_w += (sz + 7) >> 3}}
+        if tot_w >? 0 {s_sk_a=fill(uint8(0) tot_w); s_sv_a=fill(int64(0) tot_w)}
+    }
+    let own_sl_a:array<OcgSlots>=[OcgSlots(s_sk_a.ptr s_sv_a.ptr s_sbase_a.ptr s_ssz s_nslots)]
+    let own_sl_p=own_sl_a.ptr
+    let args=fp[0].args.ptr; let ins=fp[0].code.ptr
+    let bsp:ReturnIndex=0; let cdepth:ReturnIndex=0; let dead_depth:ReturnIndex=0; let skip_bsp:ReturnIndex=999999; let early=false
+    loop p in [0..nc) {
+        let tag=int64((ins as ptr<uint32>)[0])
+        if tag >=? 76 and tag <=? 80 {
+            if tag =? 76 {if bsp >=? bkind_a.length {bkind_a.resize(bkind_a.length * 2)}; if dead_depth >? 0 {bkind_a.ptr[bsp]=uint8(4); dead_depth += 1} else {bkind_a.ptr[bsp]=uint8(0)}; bsp += 1}
+            else if tag =? 77 {if bsp >=? bkind_a.length {bkind_a.resize(bkind_a.length * 2)}; if dead_depth >? 0 {bkind_a.ptr[bsp]=uint8(4); dead_depth += 1} else {bkind_a.ptr[bsp]=uint8(1); cdepth += 1}; bsp += 1}
+            else if tag =? 78 {
+                if bsp >=? bkind_a.length {bkind_a.resize(bkind_a.length * 2)}
+                let top_if=dead_depth =? 0 and cdepth =? 0 and skip_bsp >=? 999999 and not early
+                let cond=ReturnIndex(ins[0].a)
+                if dead_depth >? 0 {bkind_a.ptr[bsp]=uint8(4); dead_depth += 1}
+                else if top_if and cond >=? 0 and cond <? nv and vk[cond] =? uint8(4) {if vv[cond] =? 0 {bkind_a.ptr[bsp]=uint8(2); dead_depth += 1} else {bkind_a.ptr[bsp]=uint8(3)}}
+                else {bkind_a.ptr[bsp]=uint8(1); cdepth += 1}
+                bsp += 1
+            }
+            else if tag =? 79 {if bsp >? 0 {let tb=bkind_a.ptr[bsp - 1]; if tb =? uint8(2) {bkind_a.ptr[bsp - 1]=uint8(3); if dead_depth >? 0 {dead_depth -= 1}} else if tb =? uint8(3) {bkind_a.ptr[bsp - 1]=uint8(2); dead_depth += 1}}}
+            else {if bsp >? 0 {bsp -= 1; let tb=bkind_a.ptr[bsp]; if tb =? uint8(1) and cdepth >? 0 {cdepth -= 1} else if (tb =? uint8(2) or tb =? uint8(4)) and dead_depth >? 0 {dead_depth -= 1}; if bsp <=? skip_bsp {skip_bsp=999999}}}
+            ins=ins + 1; continue
+        }
+        if dead_depth >? 0 {ins=ins + 1; continue}
+        if tag >=? 81 and tag <=? 87 {
+            if tag =? 81 or tag =? 82 or tag =? 87 {let tb=if tag =? 87 {ReturnIndex(0)} else {max(ReturnIndex(0) bsp - 1 - ReturnIndex(ins[0].imm))}; if tb <? skip_bsp {skip_bsp=tb}}
+            else if tag =? 83 {if cdepth =? 0 and skip_bsp >=? 999999 and not early {break}; early=true}
+            else if tag =? 84 {if cdepth =? 0 and skip_bsp >=? 999999 and not early {break}}
+            else if tag =? 85 {
+                let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}
+                let ub=ReturnIndex(ins[0].b); let uc=ReturnIndex(ins[0].c)
+                if ub >=? 0 and ub <? nv and vk[ub] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ub]) >> 3)}
+                if uc >=? 0 and uc <? nv and vk[uc] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[uc]) >> 3)}
+            }
+            ins=ins + 1; continue
+        }
+        let top=cdepth =? 0 and skip_bsp >=? 999999 and not early
+        if tag =? 62 {
+            let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {if top {vk[d]=uint8(1); vv[d]=ins[0].imm} else {vk[d]=uint8(0); ocg_poison_init_obj(@ctx ReturnIndex(ins[0].imm) >> 3)}}
+        }
+        else if tag =? 64 {
+            let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {if top {vk[d]=uint8(2); vv[d]=ins[0].imm} else {vk[d]=uint8(0); ocg_esc_faddr(@ctx ins[0].imm r32)}}
+        }
+        else if tag =? 63 or tag =? 1 {
+            let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {if top {vk[d]=if tag =? 63 {uint8(5)} else {uint8(4)}; vv[d]=ins[0].imm} else {vk[d]=uint8(0)}}
+        }
+        else if tag =? 61 {
+            let d=ReturnIndex(ins[0].dst); let sid=ReturnIndex(ins[0].a)
+            if d >=? 0 and d <? nv {if top and sid >=? 0 and sid <? s_nslots and own_sl_p[0].sbase[sid] >=? int32(0) {vk[d]=own_vk; vv[d]=sid << 32} else {vk[d]=uint8(0)}}
+        }
+        else if tag =? 69 {
+            let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
+            loop ak in [a0..a1) {
+                let item=ReturnIndex(args[ak])
+                if (item & 1) =? 0 {
+                    let sid=item >> 1
+                    if sid >=? 0 and sid <? s_nslots and own_sl_p[0].sbase[sid] >=? int32(0) {
+                        let sb=ReturnIndex(own_sl_p[0].sbase[sid]); let fk=if top {uint8(4)} else {uint8(0)}
+                        loop j in [0..((ReturnIndex(s_ssz[sid]) + 7) >> 3)) {own_sl_p[0].sk[sb + j]=fk; own_sl_p[0].sv[sb + j]=0}
+                    }
+                }
+                else {let d=item >> 1; if d >=? 0 and d <? nv {if top {vk[d]=uint8(4); vv[d]=0} else {vk[d]=uint8(0)}}}
+            }
+        }
+        else if tag =? 3 {
+            let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                if top and a >=? 0 and a <? nv {vk[d]=vk[a]; vv[d]=vv[a]}
+                else {vk[d]=uint8(0); if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}}
+            }
+        }
+        else if tag =? 4 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                vk[d]=uint8(0); let ok=false
+                if top and a >=? 0 and a <? nv and b >=? 0 and b <? nv {
+                    if vk[a] =? uint8(4) and vk[b] =? uint8(4) {vk[d]=uint8(4); vv[d]=int64(ReturnIndex(vv[a]) + ReturnIndex(vv[b])); ok=true}
+                    else if (vk[a] =? uint8(1) and vk[b] =? uint8(4)) or (vk[b] =? uint8(1) and vk[a] =? uint8(4)) {vk[d]=uint8(1); vv[d]=vv[a] + vv[b]; ok=true}
+                    else {
+                        let pi=if vk[b] =? uint8(4) {a} else if vk[a] =? uint8(4) {b} else {-1}
+                        let ki=if pi =? a {b} else {a}
+                        if pi >=? 0 and (vk[pi] =? uint8(6) or vk[pi] =? uint8(7)) {
+                            let sl=if vk[pi] =? own_vk {own_sl_p} else {csl}
+                            let sid=ReturnIndex(vv[pi]) >> 32; let noff=(ReturnIndex(vv[pi]) & 0xFFFFFFFF) + ReturnIndex(vv[ki])
+                            if sid >=? 0 and sid <? sl[0].nslots and noff >=? 0 and noff <? ReturnIndex(sl[0].ssz[sid]) {vk[d]=vk[pi]; vv[d]=(sid << 32) | noff; ok=true}
+                        }
+                    }
+                }
+                if not ok {
+                    if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
+                    if b >=? 0 and b <? nv and vk[b] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[b]) >> 3 obj_lo obj_hi init_esc nwords)}
+                }
+            }
+        }
+        else if tag =? 5 or tag =? 6 or tag =? 14 or tag =? 19 or tag =? 20 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
+            if tag <=? 14 {
+                if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
+                if b >=? 0 and b <? nv and vk[b] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[b]) >> 3 obj_lo obj_hi init_esc nwords)}
+            }
+            if d >=? 0 and d <? nv {
+                if top and a >=? 0 and a <? nv and b >=? 0 and b <? nv and vk[a] =? uint8(4) and vk[b] =? uint8(4) {
+                    vk[d]=uint8(4)
+                    if tag =? 5 {vv[d]=int64(ReturnIndex(vv[a]) - ReturnIndex(vv[b]))}
+                    else if tag =? 6 {vv[d]=int64(ReturnIndex(vv[a]) * ReturnIndex(vv[b]))}
+                    else if tag =? 14 {vv[d]=int64(ReturnIndex(vv[a]) << (ReturnIndex(vv[b]) & 63))}
+                    else if tag =? 19 {vv[d]=if vv[a] =? vv[b] {1} else {0}}
+                    else {vv[d]=if vv[a] not=? vv[b] {1} else {0}}
+                }
+                else {vk[d]=uint8(0)}
+            }
+        }
+        else if tag =? 49 or tag =? 52 {
+            let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+            if a >=? 0 and a <? nv and vk[a] =? uint8(1) {ocg_mark_obj(ReturnIndex(vv[a]) >> 3 obj_lo obj_hi init_esc nwords)}
+            if d >=? 0 and d <? nv {
+                if top and a >=? 0 and a <? nv and vk[a] =? uint8(4) {vk[d]=uint8(4); vv[d]=if tag =? 49 {int64(int32<overflow='wrap'>(vv[a]))} else {vv[a] & 0xFFFFFFFF}}
+                else {vk[d]=uint8(0)}
+            }
+        }
+        else if tag =? 59 {
+            let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv {
+                vk[d]=uint8(0)
+                if top and (int64(ins[0].c) & 128) =? 0 and (int64(ins[0].c) & 15) =? 8 and a >=? 0 and a <? nv {
+                    if vk[a] =? uint8(1) {
+                        let addr=ReturnIndex(vv[a]) + ReturnIndex(ins[0].imm)
+                        if (addr & 7) =? 0 and addr >=? 0 and (addr >> 3) <? nwords {
+                            let w=addr >> 3; let gk=g_kind[w]
+                            if obj_lo[w] >=? int32(0) and fn_mut[w] =? uint8(0) and init_esc[w] =? uint8(0) and (gk =? uint8(1) or gk =? uint8(2) or gk =? uint8(4) or gk =? uint8(5)) {init_read[w]=uint8(1); vk[d]=gk; vv[d]=g_val[w]}
+                        }
+                    }
+                    else if vk[a] =? uint8(6) or vk[a] =? uint8(7) {
+                        let sl=if vk[a] =? own_vk {own_sl_p} else {csl}
+                        let sid=ReturnIndex(vv[a]) >> 32; let off=(ReturnIndex(vv[a]) & 0xFFFFFFFF) + ReturnIndex(ins[0].imm)
+                        if sid >=? 0 and sid <? sl[0].nslots and sl[0].sbase[sid] >=? int32(0) and (off & 7) =? 0 and off >=? 0 and off + 8 <=? ReturnIndex(sl[0].ssz[sid]) {
+                            let sw=ReturnIndex(sl[0].sbase[sid]) + (off >> 3); let sk0=sl[0].sk[sw]
+                            if sk0 =? uint8(1) or sk0 =? uint8(2) or sk0 =? uint8(4) or sk0 =? uint8(5) {vk[d]=sk0; vv[d]=sl[0].sv[sw]}
+                        }
+                    }
+                }
+            }
+        }
+        else if tag =? 60 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b)
+            let bk=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}; let bv=if b >=? 0 and b <? nv {vv[b]} else {int64(0)}
+            let idxed=(int64(ins[0].c) & 128) not=? 0; let sz=int64(ins[0].c) & 15
+            if a >=? 0 and a <? nv and vk[a] =? uint8(1) {
+                let addr=ReturnIndex(vv[a]) + ReturnIndex(ins[0].imm)
+                if top and not idxed and sz =? 8 and (addr & 7) =? 0 and addr >=? 0 and (addr >> 3) <? nwords {
+                    let w=addr >> 3
+                    if g_kind[w] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[w]) >> 3 obj_lo obj_hi init_esc nwords)}
+                    if bk =? uint8(1) or bk =? uint8(2) or bk =? uint8(4) or bk =? uint8(5) {
+                        g_kind[w]=bk; g_val[w]=bv; g_step[w]=r32
+                        if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi stored_by_g nwords)}
+                    }
+                    else {g_kind[w]=uint8(3); g_step[w]=r32}
+                }
+                else {
+                    if top and not idxed and sz >? 0 and addr >=? 0 and ((addr + sz + 7) >> 3) <=? nwords {
+                        loop wx in [(addr >> 3)..((addr + sz + 7) >> 3)) {
+                            if g_kind[wx] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[wx]) >> 3 obj_lo obj_hi init_esc nwords)}
+                            g_kind[wx]=uint8(3); g_step[wx]=r32
+                        }
+                    }
+                    else {ocg_poison_init_obj(@ctx addr >> 3)}
+                    if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+                    else if bk =? uint8(2) {ocg_esc_faddr(@ctx bv r32)}
+                }
+            }
+            else if a >=? 0 and a <? nv and (vk[a] =? uint8(6) or vk[a] =? uint8(7)) {
+                let sl=if vk[a] =? own_vk {own_sl_p} else {csl}
+                let sid=ReturnIndex(vv[a]) >> 32; let off=(ReturnIndex(vv[a]) & 0xFFFFFFFF) + ReturnIndex(ins[0].imm)
+                if sid >=? 0 and sid <? sl[0].nslots and sl[0].sbase[sid] >=? int32(0) {
+                    let sb=ReturnIndex(sl[0].sbase[sid])
+                    if top and not idxed and sz =? 8 and (off & 7) =? 0 and off >=? 0 and off + 8 <=? ReturnIndex(sl[0].ssz[sid]) {
+                        let sw=sb + (off >> 3)
+                        if bk =? uint8(1) or bk =? uint8(2) or bk =? uint8(4) or bk =? uint8(5) {sl[0].sk[sw]=bk; sl[0].sv[sw]=bv} else {sl[0].sk[sw]=uint8(0)}
+                    }
+                    else {
+                        let w0=if top and not idxed and sz >? 0 and off >=? 0 and off + sz <=? ReturnIndex(sl[0].ssz[sid]) {off >> 3} else {ReturnIndex(0)}
+                        let w1=if top and not idxed and sz >? 0 and off >=? 0 and off + sz <=? ReturnIndex(sl[0].ssz[sid]) {(off + sz + 7) >> 3} else {(ReturnIndex(sl[0].ssz[sid]) + 7) >> 3}
+                        loop wx in [w0..w1) {sl[0].sk[sb + wx]=uint8(0)}
+                        if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+                    }
+                }
+                else if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+            }
+            else {
+                if bk =? uint8(1) {ocg_mark_obj(ReturnIndex(bv) >> 3 obj_lo obj_hi init_esc nwords)}
+                else if bk =? uint8(2) {ocg_esc_faddr(@ctx bv r32)}
+            }
+        }
+        else if tag =? 65 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let sz=ReturnIndex(ins[0].imm)
+            let ak=if a >=? 0 and a <? nv {vk[a]} else {uint8(0)}; let bk=if b >=? 0 and b <? nv {vk[b]} else {uint8(0)}
+            if ak =? uint8(1) {
+                let addr=ReturnIndex(vv[a])
+                if top and (addr & 7) =? 0 and (sz & 7) =? 0 and addr >=? 0 and ((addr + sz) >> 3) <=? nwords {
+                    let nw=sz >> 3; let w0=addr >> 3; let ok_cp=false
+                    if bk =? uint8(6) or bk =? uint8(7) {
+                        let sl=if bk =? own_vk {own_sl_p} else {csl}
+                        let sid=ReturnIndex(vv[b]) >> 32; let off=ReturnIndex(vv[b]) & 0xFFFFFFFF
+                        if sid >=? 0 and sid <? sl[0].nslots and sl[0].sbase[sid] >=? int32(0) and (off & 7) =? 0 and off + sz <=? ReturnIndex(sl[0].ssz[sid]) {
+                            let sb=ReturnIndex(sl[0].sbase[sid]) + (off >> 3)
+                            loop j in [0..nw) {
+                                let dw=w0 + j; if g_kind[dw] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[dw]) >> 3 obj_lo obj_hi init_esc nwords)}
+                                let sk0=sl[0].sk[sb + j]
+                                if sk0 =? uint8(1) or sk0 =? uint8(2) or sk0 =? uint8(4) or sk0 =? uint8(5) {
+                                    g_kind[dw]=sk0; g_val[dw]=sl[0].sv[sb + j]; g_step[dw]=r32
+                                    if sk0 =? uint8(1) {ocg_mark_obj(ReturnIndex(sl[0].sv[sb + j]) >> 3 obj_lo obj_hi stored_by_g nwords)}
+                                }
+                                else {g_kind[dw]=uint8(3); g_step[dw]=r32}
+                            }
+                            ok_cp=true
+                        }
+                    }
+                    else if bk =? uint8(1) and (ReturnIndex(vv[b]) & 7) =? 0 {
+                        let sw0=ReturnIndex(vv[b]) >> 3
+                        if sw0 >=? 0 and sw0 + nw <=? nwords {
+                            loop j in [0..nw) {
+                                let dw=w0 + j; let sw=sw0 + j
+                                if g_kind[dw] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[dw]) >> 3 obj_lo obj_hi init_esc nwords)}
+                                let sk0=if obj_lo[sw] >=? int32(0) and fn_mut[sw] =? uint8(0) and init_esc[sw] =? uint8(0) {g_kind[sw]} else {uint8(0)}
+                                if sk0 =? uint8(1) or sk0 =? uint8(2) or sk0 =? uint8(4) or sk0 =? uint8(5) {
+                                    init_read[sw]=uint8(1); g_kind[dw]=sk0; g_val[dw]=g_val[sw]; g_step[dw]=r32
+                                    if sk0 =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[sw]) >> 3 obj_lo obj_hi stored_by_g nwords)}
+                                }
+                                else {g_kind[dw]=uint8(3); g_step[dw]=r32}
+                            }
+                            ok_cp=true
+                        }
+                    }
+                    if not ok_cp {loop j in [0..nw) {let dw=w0 + j; if g_kind[dw] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[dw]) >> 3 obj_lo obj_hi init_esc nwords)}; g_kind[dw]=uint8(3); g_step[dw]=r32}}
+                }
+                else if top and sz >? 0 and addr >=? 0 and ((addr + sz + 7) >> 3) <=? nwords {
+                    loop wx in [(addr >> 3)..((addr + sz + 7) >> 3)) {if g_kind[wx] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[wx]) >> 3 obj_lo obj_hi init_esc nwords)}; g_kind[wx]=uint8(3); g_step[wx]=r32}
+                }
+                else {ocg_poison_init_obj(@ctx addr >> 3)}
+            }
+            else if ak =? uint8(6) or ak =? uint8(7) {
+                let dsl=if ak =? own_vk {own_sl_p} else {csl}
+                let dsid=ReturnIndex(vv[a]) >> 32; let doff=ReturnIndex(vv[a]) & 0xFFFFFFFF; let done=false
+                if top and dsid >=? 0 and dsid <? dsl[0].nslots and dsl[0].sbase[dsid] >=? int32(0) and (doff & 7) =? 0 and (sz & 7) =? 0 and doff + sz <=? ReturnIndex(dsl[0].ssz[dsid]) {
+                    let nw=sz >> 3; let db=ReturnIndex(dsl[0].sbase[dsid]) + (doff >> 3)
+                    if bk =? uint8(6) or bk =? uint8(7) {
+                        let ssl=if bk =? own_vk {own_sl_p} else {csl}
+                        let ssid=ReturnIndex(vv[b]) >> 32; let soff=ReturnIndex(vv[b]) & 0xFFFFFFFF
+                        if ssid >=? 0 and ssid <? ssl[0].nslots and ssl[0].sbase[ssid] >=? int32(0) and (soff & 7) =? 0 and soff + sz <=? ReturnIndex(ssl[0].ssz[ssid]) {
+                            let sb=ReturnIndex(ssl[0].sbase[ssid]) + (soff >> 3)
+                            loop j in [0..nw) {dsl[0].sk[db + j]=ssl[0].sk[sb + j]; dsl[0].sv[db + j]=ssl[0].sv[sb + j]}; done=true
+                        }
+                    }
+                    else if bk =? uint8(1) and (ReturnIndex(vv[b]) & 7) =? 0 {
+                        let sw0=ReturnIndex(vv[b]) >> 3
+                        if sw0 >=? 0 and sw0 + nw <=? nwords {
+                            loop j in [0..nw) {
+                                let sw=sw0 + j
+                                let sk0=if obj_lo[sw] >=? int32(0) and fn_mut[sw] =? uint8(0) and init_esc[sw] =? uint8(0) {g_kind[sw]} else {uint8(0)}
+                                if sk0 =? uint8(1) or sk0 =? uint8(2) or sk0 =? uint8(4) or sk0 =? uint8(5) {init_read[sw]=uint8(1); dsl[0].sk[db + j]=sk0; dsl[0].sv[db + j]=g_val[sw]} else {dsl[0].sk[db + j]=uint8(0)}
+                            }
+                            done=true
+                        }
+                    }
+                }
+                if not done and dsid >=? 0 and dsid <? dsl[0].nslots and dsl[0].sbase[dsid] >=? int32(0) {
+                    let sb=ReturnIndex(dsl[0].sbase[dsid]); loop j in [0..((ReturnIndex(dsl[0].ssz[dsid]) + 7) >> 3)) {dsl[0].sk[sb + j]=uint8(0)}
+                }
+            }
+            else if bk =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[b]) >> 3)}
+        }
+        else if tag =? 66 {
+            let a=ReturnIndex(ins[0].a); let sz=ReturnIndex(ins[0].imm)
+            if a >=? 0 and a <? nv {
+                if vk[a] =? uint8(1) {
+                    let addr=ReturnIndex(vv[a])
+                    if top and (addr & 7) =? 0 and (sz & 7) =? 0 and addr >=? 0 and ((addr + sz) >> 3) <=? nwords {
+                        let w0=addr >> 3
+                        loop j in [0..(sz >> 3)) {let dw=w0 + j; if g_kind[dw] =? uint8(1) {ocg_mark_obj(ReturnIndex(g_val[dw]) >> 3 obj_lo obj_hi init_esc nwords)}; g_kind[dw]=uint8(4); g_val[dw]=0; g_step[dw]=r32}
+                    }
+                    else {ocg_poison_init_obj(@ctx addr >> 3)}
+                }
+                else if vk[a] =? uint8(6) or vk[a] =? uint8(7) {
+                    let sl=if vk[a] =? own_vk {own_sl_p} else {csl}
+                    let sid=ReturnIndex(vv[a]) >> 32; let off=ReturnIndex(vv[a]) & 0xFFFFFFFF
+                    if sid >=? 0 and sid <? sl[0].nslots and sl[0].sbase[sid] >=? int32(0) {
+                        let sb=ReturnIndex(sl[0].sbase[sid])
+                        if top and (off & 7) =? 0 and (sz & 7) =? 0 and off + sz <=? ReturnIndex(sl[0].ssz[sid]) {
+                            let w0=sb + (off >> 3); loop j in [0..(sz >> 3)) {sl[0].sk[w0 + j]=uint8(4); sl[0].sv[w0 + j]=0}
+                        }
+                        else {loop j in [0..((ReturnIndex(sl[0].ssz[sid]) + 7) >> 3)) {sl[0].sk[sb + j]=uint8(0)}}
+                    }
+                }
+            }
+        }
+        else if tag >=? 71 and tag <=? 75 {
+            let handled=false
+            if tag =? 71 {
+                let lf=ins[0].imm; let ck=if lf >=? 0 and lf <? ctx.nby {ctx.rel_by[lf]} else {-1}
+                if depth =? 0 and top and ck >=? 0 and ctx.is_helper[ck] not=? uint8(0) {
+                    let a0=ReturnIndex(ins[0].a); let nb=ReturnIndex(ins[0].b)
+                    let ak_a:array<uint8>=fill(uint8(0) max(ReturnIndex(1) nb)); let av_a:array<int64>=fill(int64(0) max(ReturnIndex(1) nb))
+                    loop j in [0..nb) {let u=ReturnIndex(args[a0 + j]); if u >=? 0 and u <? nv {ak_a.ptr[j]=vk[u]; av_a.ptr[j]=vv[u]}}
+                    ocg_eval_body(@ctx 1 ctx.rel_fns + ck r ak_a.ptr av_a.ptr nb own_sl_p)
+                    handled=true
+                }
+                else if ck >=? 0 and r32 <? ctx.live_fn_step[ck] {ctx.live_fn_step[ck]=r32}
+            }
+            else if tag =? 72 or tag =? 73 {ctx.step_calli[r]=uint8(1)}
+            if not handled {
+                let a0=ReturnIndex(ins[0].a); let nb=ReturnIndex(ins[0].b)
+                loop j in [0..nb) {
+                    let u=ReturnIndex(args[a0 + j])
+                    if u >=? 0 and u <? nv {
+                        if vk[u] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[u]) >> 3)}
+                        else if vk[u] =? uint8(2) {ocg_esc_faddr(@ctx vv[u] r32)}
+                        else if vk[u] =? own_vk {ocg_esc_slot(@ctx own_sl_p ReturnIndex(vv[u]) >> 32 r32)}
+                        else if depth >? 0 and vk[u] =? uint8(6) {ocg_esc_slot(@ctx csl ReturnIndex(vv[u]) >> 32 r32)}
+                    }
+                }
+                if tag =? 72 or tag =? 73 {let uc=ReturnIndex(ins[0].c); if uc >=? 0 and uc <? nv and vk[uc] =? uint8(2) {ocg_esc_faddr(@ctx vv[uc] r32)}}
+            }
+            let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}
+        }
+        else {
+            let m=int64(tinfo[tag])
+            if (m & 16) =? 0 {
+                let nu=m & 3
+                if nu >=? 1 {
+                    let ua=ReturnIndex(ins[0].a); if ua >=? 0 and ua <? nv and vk[ua] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ua]) >> 3)}
+                    if nu >=? 2 {
+                        let ub=ReturnIndex(ins[0].b); if ub >=? 0 and ub <? nv and vk[ub] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[ub]) >> 3)}
+                        if nu =? 3 {let uc=ReturnIndex(ins[0].c); if uc >=? 0 and uc <? nv and vk[uc] =? uint8(1) {ocg_poison_init_obj(@ctx ReturnIndex(vv[uc]) >> 3)}}
+                    }
+                }
+            }
+            if (m & 4) not=? 0 {let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv {vk[d]=uint8(0)}}
+        }
+        ins=ins + 1
+    }
+}
+
+# Slot escape & loop-write pre-scan, called only for functions with copy-from-global slots.
+ocg_scan_ro_slots=(rd:ptr<Ins> nc:ReturnIndex args:ptr<int32> sszp:ptr<int32> nv:ReturnIndex nslots:ReturnIndex st:int32 @buf:OcgRwBuf):>void=>$unsafe {
+    let ndef=buf.ndef; let vst_c=buf.vst_c; let vst_s=buf.vst_s; let viv=buf.viv; let vslot=buf.vslot
+    let sro=buf.sro; let sesc=buf.sesc; let slw=buf.slw; let tinfo=ocg_tinfo.ptr
+    mem_set(sro 1 nslots); mem_set(sesc 0 nslots); mem_set(slw 0 nslots); mem_set(buf.sunk 0 nslots)
+    mem_set(buf.sga as ptr<uint8> 255 nslots * 8); mem_set(buf.sgs as ptr<uint8> 0 nslots * 8)
+    mem_set(buf.sdp as ptr<uint8> 0 nslots * 4); mem_set(buf.srd as ptr<uint8> 0 nslots * 4)
+    let ldepth:ReturnIndex=0; let sbsp:ReturnIndex=0
+    let bstk:array<uint8>=fill(uint8(0) 64)
+    let sc=rd
+    loop p in [0..nc) {
+        let tag=int64((sc as ptr<uint32>)[0])
+        if tag =? 76 or tag =? 78 {if sbsp >=? bstk.length {bstk.resize(bstk.length * 2)}; bstk.ptr[sbsp]=uint8(0); sbsp += 1}
+        else if tag =? 77 {if sbsp >=? bstk.length {bstk.resize(bstk.length * 2)}; bstk.ptr[sbsp]=uint8(1); sbsp += 1; ldepth += 1}
+        else if tag =? 80 {if sbsp >? 0 {sbsp -= 1; if bstk.ptr[sbsp] not=? uint8(0) and ldepth >? 0 {ldepth -= 1}}}
+        else if tag =? 1 {let d=ReturnIndex(sc[0].dst); if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_c[d]=st; viv[d]=sc[0].imm}}
+        else if tag =? 61 {
+            let d=ReturnIndex(sc[0].dst); let sid=ReturnIndex(sc[0].a)
+            if sid >=? 0 and sid <? nslots {if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_s[d]=st; vslot[d]=sid << 32} else {sro[sid]=uint8(0); sesc[sid]=uint8(1)}}
+        }
+        else if tag =? 3 {
+            let a=ReturnIndex(sc[0].a); let d=ReturnIndex(sc[0].dst)
+            if a >=? 0 and a <? nv {
+                if vst_s[a] =? st {if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_s[d]=st; vslot[d]=vslot[a]} else {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+                else if vst_c[a] =? st and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_c[d]=st; viv[d]=viv[a]}
+            }
+        }
+        else if tag =? 4 {
+            let a=ReturnIndex(sc[0].a); let b=ReturnIndex(sc[0].b); let d=ReturnIndex(sc[0].dst)
+            let sa=a >=? 0 and a <? nv and vst_s[a] =? st; let sb=b >=? 0 and b <? nv and vst_s[b] =? st; let ok=false
+            if sa and not sb and b >=? 0 and b <? nv and vst_c[b] =? st and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {
+                let sid=ReturnIndex(vslot[a]) >> 32; let noff=(ReturnIndex(vslot[a]) & 0xFFFFFFFF) + ReturnIndex(viv[b])
+                if noff >=? 0 and noff <? ReturnIndex(sszp[sid]) {vst_s[d]=st; vslot[d]=(sid << 32) | noff; ok=true}
+            }
+            else if sb and not sa and a >=? 0 and a <? nv and vst_c[a] =? st and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {
+                let sid=ReturnIndex(vslot[b]) >> 32; let noff=(ReturnIndex(vslot[b]) & 0xFFFFFFFF) + ReturnIndex(viv[a])
+                if noff >=? 0 and noff <? ReturnIndex(sszp[sid]) {vst_s[d]=st; vslot[d]=(sid << 32) | noff; ok=true}
+            }
+            else if not sa and not sb and a >=? 0 and a <? nv and b >=? 0 and b <? nv and vst_c[a] =? st and vst_c[b] =? st and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {
+                vst_c[d]=st; viv[d]=int64(ReturnIndex(viv[a]) + ReturnIndex(viv[b])); ok=true
+            }
+            if not ok {if sa {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}; if sb {let sd=ReturnIndex(vslot[b]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+        }
+        else if tag =? 5 or tag =? 6 or tag =? 14 {
+            let a=ReturnIndex(sc[0].a); let b=ReturnIndex(sc[0].b); let d=ReturnIndex(sc[0].dst)
+            if a >=? 0 and a <? nv and vst_s[a] =? st {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+            if b >=? 0 and b <? nv and vst_s[b] =? st {let sd=ReturnIndex(vslot[b]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+            if d >=? 0 and d <? nv and ndef[d] =? uint8(1) and a >=? 0 and a <? nv and b >=? 0 and b <? nv and vst_c[a] =? st and vst_c[b] =? st {
+                vst_c[d]=st; viv[d]=if tag =? 5 {int64(ReturnIndex(viv[a]) - ReturnIndex(viv[b]))} else if tag =? 6 {int64(ReturnIndex(viv[a]) * ReturnIndex(viv[b]))} else {int64(ReturnIndex(viv[a]) << (ReturnIndex(viv[b]) & 63))}
+            }
+        }
+        else if tag =? 49 or tag =? 52 {
+            let a=ReturnIndex(sc[0].a); let d=ReturnIndex(sc[0].dst)
+            if a >=? 0 and a <? nv {
+                if vst_s[a] =? st {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+                else if vst_c[a] =? st and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_c[d]=st; viv[d]=if tag =? 49 {int64(int32<overflow='wrap'>(viv[a]))} else {viv[a] & 0xFFFFFFFF}}
+            }
+        }
+        else if tag =? 59 {
+            if (int64(sc[0].c) & 128) not=? 0 {
+                let a=ReturnIndex(sc[0].a); let b=ReturnIndex(sc[0].b)
+                if a >=? 0 and a <? nv and vst_s[a] =? st {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+                if b >=? 0 and b <? nv and vst_s[b] =? st {let sd=ReturnIndex(vslot[b]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+            }
+        }
+        else if tag =? 60 {
+            let a=ReturnIndex(sc[0].a); let b=ReturnIndex(sc[0].b)
+            if a >=? 0 and a <? nv and vst_s[a] =? st {let sd=ReturnIndex(vslot[a]) >> 32; sro[sd]=uint8(0); if ldepth >? 0 {slw[sd]=uint8(1)}}
+            if b >=? 0 and b <? nv and vst_s[b] =? st {let sd=ReturnIndex(vslot[b]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+            if (int64(sc[0].c) & 128) not=? 0 {let ud=ReturnIndex(sc[0].dst); if ud >=? 0 and ud <? nv and vst_s[ud] =? st {let sd=ReturnIndex(vslot[ud]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+        }
+        else if tag =? 65 {
+            let a=ReturnIndex(sc[0].a); let b=ReturnIndex(sc[0].b); let sz=ReturnIndex(sc[0].imm)
+            if a >=? 0 and a <? nv and vst_s[a] =? st {
+                let dsid=ReturnIndex(vslot[a]) >> 32; let doff=ReturnIndex(vslot[a]) & 0xFFFFFFFF
+                if doff not=? 0 or sz <=? 0 or sz >? ReturnIndex(sszp[dsid]) {sro[dsid]=uint8(0)}
+                if ldepth >? 0 {slw[dsid]=uint8(1)}
+            }
+            if b >=? 0 and b <? nv and vst_s[b] =? st {let ssid=ReturnIndex(vslot[b]) >> 32; if (ReturnIndex(vslot[b]) & 0xFFFFFFFF) + sz >? ReturnIndex(sszp[ssid]) {sro[ssid]=uint8(0)}}
+        }
+        else if tag =? 66 {let a=ReturnIndex(sc[0].a); if a >=? 0 and a <? nv and vst_s[a] =? st and ldepth >? 0 {slw[ReturnIndex(vslot[a]) >> 32]=uint8(1)}}
+        else if tag =? 69 {
+            if ldepth >? 0 {
+                let a0=ReturnIndex(sc[0].a); let a1=a0 + ReturnIndex(sc[0].b)
+                loop ak in [a0..a1) {let item=ReturnIndex(args[ak]); if (item & 1) =? 0 {let sid=item >> 1; if sid >=? 0 and sid <? nslots {slw[sid]=uint8(1)}}}
+            }
+        }
+        else {
+            let m=int64(tinfo[tag])
+            if (m & 8) not=? 0 {
+                let a0=ReturnIndex(sc[0].a); let a1=a0 + ReturnIndex(sc[0].b)
+                loop ak in [a0..a1) {let u=ReturnIndex(args[ak]); if u >=? 0 and u <? nv and vst_s[u] =? st {let sd=ReturnIndex(vslot[u]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+                if tag =? 72 or tag =? 73 {let uc=ReturnIndex(sc[0].c); if uc >=? 0 and uc <? nv and vst_s[uc] =? st {let sd=ReturnIndex(vslot[uc]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+            }
+            else if (m & 16) =? 0 {
+                let nu=m & 3
+                if nu >=? 1 {
+                    let ua=ReturnIndex(sc[0].a); if ua >=? 0 and ua <? nv and vst_s[ua] =? st {let sd=ReturnIndex(vslot[ua]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+                    if nu >=? 2 {
+                        let ub=ReturnIndex(sc[0].b); if ub >=? 0 and ub <? nv and vst_s[ub] =? st {let sd=ReturnIndex(vslot[ub]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}
+                        if nu =? 3 {let uc=ReturnIndex(sc[0].c); if uc >=? 0 and uc <? nv and vst_s[uc] =? st {let sd=ReturnIndex(vslot[uc]) >> 32; sro[sd]=uint8(0); sesc[sd]=uint8(1)}}
+                    }
+                }
+            }
+        }
+        sc=sc + 1
+    }
+}
+
+ocg_rewrite_fn=(@ctx:OcgCtx @buf:OcgRwBuf @fn:IrFn f_step:int32 @new_g_w:array<int32>):>ReturnIndex=>$unsafe {
+    let nc=fn.code.length; let nv=fn.vtypes.length
+    let rd=fn.code.ptr; let args=fn.args.ptr; let tinfo=ocg_tinfo.ptr
+    let obj_lo=ctx.obj_lo; let obj_hi=ctx.obj_hi; let obj_watch=ctx.obj_watch
+    let can_prop=ctx.can_prop; let g_kind=ctx.g_kind; let g_val=ctx.g_val; let g_step=ctx.g_step
+    let rem_reads=ctx.rem_reads; let nwords=ctx.nwords; let nby=ctx.nby
+    let ndef=buf.ndef
+    mem_set(ndef 0 nv)
+    loop pv in [0..min(fn.nparams nv)) {ndef[pv]=uint8(1)}
+    let first_g:ReturnIndex=-1; let last_copy:ReturnIndex=-1; let has_loop=false; let has_copyable_g=false
+    let sp=rd
+    loop p in [0..nc) {
+        let tag=int64((sp as ptr<uint32>)[0])
+        if (int64(tinfo[tag]) & 4) not=? 0 {let d=ReturnIndex(sp[0].dst); if d >=? 0 and d <? nv and ndef[d] <? uint8(2) {ndef[d]=ndef[d] + uint8(1)}}
+        if tag =? 62 {
+            let w=ReturnIndex(sp[0].imm) >> 3
+            if w >=? 0 and w <? nwords and obj_watch[w] not=? uint8(0) {
+                if first_g <? 0 {first_g=p}
+                if not has_copyable_g and (obj_hi[w] - obj_lo[w] >=? int32(2) or g_kind[w] =? uint8(1) or g_kind[w] =? uint8(2)) {has_copyable_g=true}
+            }
+        }
+        else if tag =? 65 {last_copy=p}
+        else if tag =? 77 {has_loop=true}
+        else if tag =? 69 {
+            let a0=ReturnIndex(sp[0].a); let a1=a0 + ReturnIndex(sp[0].b)
+            loop ak in [a0..a1) {let item=ReturnIndex(args[ak]); if (item & 1) =? 1 {let d=item >> 1; if d >=? 0 and d <? nv and ndef[d] <? uint8(2) {ndef[d]=ndef[d] + uint8(1)}}}
+        }
+        sp=sp + 1
+    }
+    if first_g <? 0 {return 0}
+    buf.st=buf.st + int32(1); let st=buf.st
+    let vst_g=buf.vst_g; let vst_f=buf.vst_f; let vst_c=buf.vst_c; let vst_s=buf.vst_s
+    let vgoff=buf.vgoff; let vfaddr=buf.vfaddr; let viv=buf.viv; let vslot=buf.vslot
+    let vtypes=fn.vtypes.ptr; let kval=fn.kval.ptr; let nkv=min(nv fn.kval.length)
+    loop v in [0..nkv) {if vtypes[v] =? int8(3) {vst_c[v]=st; viv[v]=kval[v]}}
+    let nslots=fn.slot_size.length
+    let use_ro=last_copy >=? 0 and (last_copy >=? first_g or has_loop) and has_copyable_g and nslots >? 0
+    if use_ro {ocg_scan_ro_slots(rd nc args fn.slot_size.ptr nv nslots st @buf)}
+    if fn.code.length >? 0 {let c0=fn.code[0]; fn.code[0]=c0}
+    let out=fn.code.ptr; let changed:ReturnIndex=0
+    let exp_p:array<int64>=[]; let exp_w:array<int64>=[]; let exp_n:array<int64>=[]; let exp_sid:array<int32>=[]
+    let ro_cp_p:array<int64>=[]; let ro_cp_s:array<int32>=[]; let ro_cp_w:array<int64>=[]; let ro_cp_n:array<int64>=[]
+    let sro=buf.sro; let sesc=buf.sesc; let slw=buf.slw; let sunk=buf.sunk
+    let sga=buf.sga; let sgs=buf.sgs; let sdp=buf.sdp; let srd=buf.srd
+    let thunk_tgt=ctx.thunk_tgt; let thunk_np=ctx.thunk_np; let thunk_ty=ctx.thunk_ty
+    let rw_mask=if use_ro {int64(32 | 128)} else {int64(32)}
+    let bsp:ReturnIndex=0; let ins=out
+    loop p in [0..nc) {
+        let tag=int64((ins as ptr<uint32>)[0])
+        if (int64(tinfo[tag]) & rw_mask) =? 0 {ins=ins + 1; continue}
+        if use_ro and tag >=? 76 and tag <=? 80 {
+            if tag =? 76 or tag =? 78 {bsp += 1}
+            else if tag =? 77 {bsp += 1; loop s in [0..nslots) {if slw[s] not=? uint8(0) or sesc[s] not=? uint8(0) {sga[s]=-1}}}
+            else if tag =? 79 {let b32=int32<overflow='wrap'>(bsp); loop s in [0..nslots) {if sga[s] >=? 0 and sdp[s] >=? b32 {sga[s]=-1}}}
+            else {if bsp >? 0 {bsp -= 1}; let b32=int32<overflow='wrap'>(bsp); loop s in [0..nslots) {if sga[s] >=? 0 and sdp[s] >? b32 {sga[s]=-1}}}
+            ins=ins + 1; continue
+        }
+        if tag =? 62 {let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_g[d]=st; vgoff[d]=ins[0].imm}}
+        else if tag =? 64 {let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_f[d]=st; vfaddr[d]=ins[0].imm}}
+        else if tag =? 1 {let d=ReturnIndex(ins[0].dst); if d >=? 0 and d <? nv and ndef[d] =? uint8(1) {vst_c[d]=st; viv[d]=ins[0].imm}}
+        else if tag =? 3 {
+            let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+            if a >=? 0 and a <? nv and d >=? 0 and d <? nv and ndef[d] =? uint8(1) {
+                if vst_g[a] =? st {vst_g[d]=st; vgoff[d]=vgoff[a]}
+                if vst_f[a] =? st {vst_f[d]=st; vfaddr[d]=vfaddr[a]}
+                if vst_c[a] =? st {vst_c[d]=st; viv[d]=viv[a]}
+            }
+        }
+        else if tag =? 4 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv and ndef[d] =? uint8(1) and a >=? 0 and a <? nv and b >=? 0 and b <? nv {
+                if vst_g[a] =? st and vst_c[b] =? st {
+                    let w0=ReturnIndex(vgoff[a]) >> 3; let noff=ReturnIndex(vgoff[a]) + ReturnIndex(viv[b])
+                    if w0 >=? 0 and w0 <? nwords and obj_lo[w0] >=? int32(0) and noff >=? ReturnIndex(obj_lo[w0]) * 8 and noff <? ReturnIndex(obj_hi[w0]) * 8 {vst_g[d]=st; vgoff[d]=noff}
+                }
+                else if vst_g[b] =? st and vst_c[a] =? st {
+                    let w0=ReturnIndex(vgoff[b]) >> 3; let noff=ReturnIndex(vgoff[b]) + ReturnIndex(viv[a])
+                    if w0 >=? 0 and w0 <? nwords and obj_lo[w0] >=? int32(0) and noff >=? ReturnIndex(obj_lo[w0]) * 8 and noff <? ReturnIndex(obj_hi[w0]) * 8 {vst_g[d]=st; vgoff[d]=noff}
+                }
+                else if vst_c[a] =? st and vst_c[b] =? st {vst_c[d]=st; viv[d]=int64(ReturnIndex(viv[a]) + ReturnIndex(viv[b]))}
+            }
+        }
+        else if tag =? 5 or tag =? 6 or tag =? 14 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv and ndef[d] =? uint8(1) and a >=? 0 and a <? nv and b >=? 0 and b <? nv and vst_c[a] =? st and vst_c[b] =? st {
+                vst_c[d]=st; viv[d]=if tag =? 5 {int64(ReturnIndex(viv[a]) - ReturnIndex(viv[b]))} else if tag =? 6 {int64(ReturnIndex(viv[a]) * ReturnIndex(viv[b]))} else {int64(ReturnIndex(viv[a]) << (ReturnIndex(viv[b]) & 63))}
+            }
+        }
+        else if tag =? 49 or tag =? 52 {
+            let a=ReturnIndex(ins[0].a); let d=ReturnIndex(ins[0].dst)
+            if d >=? 0 and d <? nv and ndef[d] =? uint8(1) and a >=? 0 and a <? nv and vst_c[a] =? st {
+                vst_c[d]=st; viv[d]=if tag =? 49 {int64(int32<overflow='wrap'>(viv[a]))} else {viv[a] & 0xFFFFFFFF}
+            }
+        }
+        else if tag =? 59 {
+            let a=ReturnIndex(ins[0].a); let eff_addr:ReturnIndex=-1; let from_sid:ReturnIndex=-1
+            if a >=? 0 and a <? nv {
+                if vst_g[a] =? st {eff_addr=ReturnIndex(vgoff[a]) + ReturnIndex(ins[0].imm)}
+                else if use_ro and vst_s[a] =? st {
+                    let sid=ReturnIndex(vslot[a]) >> 32; from_sid=sid
+                    if sga[sid] >=? 0 {
+                        let soff=(ReturnIndex(vslot[a]) & 0xFFFFFFFF) + ReturnIndex(ins[0].imm)
+                        if soff >=? 0 and soff + 8 <=? ReturnIndex(sgs[sid]) {eff_addr=ReturnIndex(sga[sid]) + soff}
+                        else if soff >=? 0 and soff <? ReturnIndex(sgs[sid]) {
+                            let sz=int64(ins[0].c) & 15; if sz <=? 0 {sz=8}
+                            let w0=(ReturnIndex(sga[sid]) + soff) >> 3; let w1=min(nwords (ReturnIndex(sga[sid]) + soff + sz + 7) >> 3)
+                            if w0 >=? 0 {loop wx in [w0..w1) {if can_prop[wx] not=? uint8(0) {rem_reads[wx]=rem_reads[wx] + int32(1)}}}
+                        }
+                        else {sunk[sid]=uint8(1)}
+                    }
+                    else {sunk[sid]=uint8(1)}
+                }
+            }
+            if eff_addr >=? 0 {
+                let idxed=(int64(ins[0].c) & 128) not=? 0; let sz=int64(ins[0].c) & 15
+                if not idxed and sz =? 8 and (eff_addr & 7) =? 0 and (eff_addr >> 3) <? nwords {
+                    let w=eff_addr >> 3; let d=ReturnIndex(ins[0].dst)
+                    if can_prop[w] not=? uint8(0) and g_step[w] <? f_step and d >=? 0 and d <? nv and ins[0].ty =? int32(0) and vtypes[d] =? int8(0) {
+                        let gk=g_kind[w]; let gv=g_val[w]; let ssa=ndef[d] =? uint8(1)
+                        ins[0].a=int32(0); ins[0].b=int32(0); ins[0].c=int32(0); ins[0].imm=gv
+                        if gk =? uint8(1) {
+                            ins[0].op='gaddr'; if ssa {vst_g[d]=st; vgoff[d]=gv}
+                            let gw=ReturnIndex(gv) >> 3; if gw >=? 0 and gw <? nwords {new_g_w.push(int32<overflow='wrap'>(gw))}
+                        }
+                        else if gk =? uint8(2) {ins[0].op='faddr'; if ssa {vst_f[d]=st; vfaddr[d]=gv}}
+                        else if gk =? uint8(5) {ins[0].op='daddr'}
+                        else {ins[0].op='iconst'; if ssa {vst_c[d]=st; viv[d]=gv}}
+                        changed += 1; ins=ins + 1; continue
+                    }
+                    if can_prop[w] not=? uint8(0) {rem_reads[w]=rem_reads[w] + int32(1)}
+                }
+                else {
+                    let sz2=if sz >? 0 {sz} else {8}
+                    let w0=eff_addr >> 3; let w1=min(nwords (eff_addr + sz2 + 7) >> 3)
+                    if w0 >=? 0 {loop wx in [w0..w1) {if can_prop[wx] not=? uint8(0) {rem_reads[wx]=rem_reads[wx] + int32(1)}}}
+                }
+                if from_sid >=? 0 {srd[from_sid]=srd[from_sid] + int32(1)}
+            }
+            else if from_sid >=? 0 {srd[from_sid]=srd[from_sid] + int32(1)}
+        }
+        else if tag =? 60 or tag =? 66 {
+            if use_ro {
+                let a=ReturnIndex(ins[0].a)
+                if a >=? 0 and a <? nv and vst_s[a] =? st {sga[ReturnIndex(vslot[a]) >> 32]=-1}
+                else if not (a >=? 0 and a <? nv and vst_g[a] =? st) {loop s in [0..nslots) {if sesc[s] not=? uint8(0) {sga[s]=-1}}}
+            }
+        }
+        else if tag =? 69 {
+            if use_ro {
+                let a0=ReturnIndex(ins[0].a); let a1=a0 + ReturnIndex(ins[0].b)
+                loop ak in [a0..a1) {let item=ReturnIndex(args[ak]); if (item & 1) =? 0 {let sid=item >> 1; if sid >=? 0 and sid <? nslots {sga[sid]=-1}}}
+            }
+        }
+        else if tag =? 65 {
+            let a=ReturnIndex(ins[0].a); let b=ReturnIndex(ins[0].b); let sz=ReturnIndex(ins[0].imm)
+            let src_g:ReturnIndex=-1
+            if b >=? 0 and b <? nv {
+                if vst_g[b] =? st {src_g=ReturnIndex(vgoff[b])}
+                else if use_ro and vst_s[b] =? st {
+                    let ssid=ReturnIndex(vslot[b]) >> 32; srd[ssid]=srd[ssid] + int32(1)
+                    if sga[ssid] >=? 0 {
+                        let soff=ReturnIndex(vslot[b]) & 0xFFFFFFFF
+                        if soff >=? 0 and soff + sz <=? ReturnIndex(sgs[ssid]) {src_g=ReturnIndex(sga[ssid]) + soff} else {sunk[ssid]=uint8(1)}
+                    }
+                    else {sunk[ssid]=uint8(1)}
+                }
+            }
+            let handled_ro=false; let dst_sid:ReturnIndex=-1
+            if use_ro and a >=? 0 and a <? nv and vst_s[a] =? st {
+                let dsid=ReturnIndex(vslot[a]) >> 32; let doff=ReturnIndex(vslot[a]) & 0xFFFFFFFF
+                if doff =? 0 and src_g >=? 0 {
+                    sga[dsid]=int64(src_g); sgs[dsid]=int64(sz); sdp[dsid]=int32<overflow='wrap'>(bsp); dst_sid=dsid
+                    if sro[dsid] not=? uint8(0) {
+                        let rw0=src_g >> 3; let rw1=min(nwords (src_g + sz + 7) >> 3)
+                        ro_cp_p.push(int64(p)); ro_cp_s.push(int32<overflow='wrap'>(dsid))
+                        ro_cp_w.push(int64(rw0)); ro_cp_n.push(int64(max(ReturnIndex(0) rw1 - rw0)))
+                        handled_ro=true
+                    }
+                }
+                else {sga[dsid]=-1}
+            }
+            else if use_ro and not (a >=? 0 and a <? nv and vst_g[a] =? st) {loop s in [0..nslots) {if sesc[s] not=? uint8(0) {sga[s]=-1}}}
+            if not handled_ro and src_g >=? 0 and (src_g & 7) =? 0 and sz >? 0 and sz <=? 32 and (sz & 7) =? 0 {
+                let sw0=src_g >> 3; let nw=sz >> 3
+                if sw0 >=? 0 and sw0 + nw <=? nwords {
+                    let all_ok=true
+                    loop j in [0..nw) {let w=sw0 + j; if can_prop[w] =? uint8(0) or g_step[w] >=? f_step {all_ok=false; break}}
+                    if all_ok {exp_p.push(int64(p)); exp_w.push(int64(sw0)); exp_n.push(int64(nw)); exp_sid.push(int32<overflow='wrap'>(dst_sid))}
+                    else {loop j in [0..nw) {if can_prop[sw0 + j] not=? uint8(0) {rem_reads[sw0 + j]=rem_reads[sw0 + j] + int32(1)}}}
+                }
+            }
+        }
+        else if tag =? 72 {
+            let c=ReturnIndex(ins[0].c)
+            if c >=? 0 and c <? nv and vst_f[c] =? st {
+                let flf=vfaddr[c]
+                if flf >=? 0 and flf <? nby and thunk_tgt[flf] >=? 0 and ins[0].b =? thunk_np[flf] and ins[0].ty =? thunk_ty[flf] {
+                    ins[0].op='call'; ins[0].a=ins[0].a + int32(1); ins[0].b=ins[0].b - int32(1); ins[0].c=int32(0); ins[0].imm=thunk_tgt[flf]
+                }
+                else {ins[0].op='call'; ins[0].c=int32(0); ins[0].imm=flf}
+                changed += 1
+            }
+            if use_ro {loop s in [0..nslots) {if sesc[s] not=? uint8(0) {sga[s]=-1}}}
+        }
+        else if use_ro and ((tag >=? 67 and tag <=? 68) or (tag >=? 70 and tag <=? 75)) {
+            if not (tag =? 71 and ins[0].c =? int32(4)) {loop s in [0..nslots) {if sesc[s] not=? uint8(0) {sga[s]=-1}}}
+        }
+        ins=ins + 1
+    }
+    if use_ro and ro_cp_p.length >? 0 {
+        loop i in [0..ro_cp_p.length) {
+            let sid=ReturnIndex(ro_cp_s.ptr[i])
+            if srd[sid] =? int32(0) {out[ReturnIndex(ro_cp_p.ptr[i])]=Ins(); changed += 1}
+            else if sunk[sid] not=? uint8(0) {
+                let w0=ReturnIndex(ro_cp_w.ptr[i]); let nw=ReturnIndex(ro_cp_n.ptr[i])
+                loop j in [0..nw) {if can_prop[w0 + j] not=? uint8(0) {rem_reads[w0 + j]=rem_reads[w0 + j] + int32(1)}}
+            }
+        }
+    }
+    if exp_p.length >? 0 {
+        let real_exp:ReturnIndex=0; let exp_extra:ReturnIndex=0
+        loop i in [0..exp_p.length) {
+            let ds=ReturnIndex(exp_sid.ptr[i])
+            if ds <? 0 or sesc[ds] not=? uint8(0) or srd[ds] >? int32(0) {real_exp += 1; exp_extra += ReturnIndex(exp_n.ptr[i]) * 2 - 1}
+            else if sunk[ds] =? uint8(0) {out[ReturnIndex(exp_p.ptr[i])]=Ins(); changed += 1}
+            else {let sw0=ReturnIndex(exp_w.ptr[i]); let nw=ReturnIndex(exp_n.ptr[i]); loop j in [0..nw) {if can_prop[sw0 + j] not=? uint8(0) {rem_reads[sw0 + j]=rem_reads[sw0 + j] + int32(1)}}}
+        }
+        if real_exp >? 0 {
+            let new_code:array<Ins>=[]; new_code.reserve(int64(nc + exp_extra))
+            let nexp=exp_p.length; let ei:ReturnIndex=0; let src=fn.code.ptr
+            loop p in [0..nc) {
+                if ei <? nexp and ReturnIndex(exp_p.ptr[ei]) =? p {
+                    let ds=ReturnIndex(exp_sid.ptr[ei]); let sw0=ReturnIndex(exp_w.ptr[ei]); let nw=ReturnIndex(exp_n.ptr[ei]); ei += 1
+                    if ds <? 0 or sesc[ds] not=? uint8(0) or srd[ds] >? int32(0) {
+                        let orig=src[p]
+                        loop j in [0..nw) {
+                            let w=sw0 + j; let gk=g_kind[w]; let gv=g_val[w]
+                            let tv=int32<overflow='wrap'>(fn.vtypes.length); fn.vtypes.push(int8(0))
+                            let kop:Op=if gk =? uint8(1) {'gaddr'} else if gk =? uint8(2) {'faddr'} else if gk =? uint8(5) {'daddr'} else {'iconst'}
+                            if gk =? uint8(1) {let gw=ReturnIndex(gv) >> 3; if gw >=? 0 and gw <? nwords {new_g_w.push(int32<overflow='wrap'>(gw))}}
+                            new_code.push(Ins(kop int32(0) tv int32(0) int32(0) int32(0) gv orig.pos))
+                            new_code.push(Ins('store' int32(0) int32(0) orig.a tv int32(8) int64(j * 8) orig.pos))
+                        }
+                        changed += nw
+                    }
+                    else {new_code.push(src[p])}
+                }
+                else {new_code.push(src[p])}
+            }
+            fn.code=new_code
+        }
+    }
+    changed
+}
+
+ocg_collect_work=(obj_lo:ptr<int32> mask:ptr<uint8> nwords:ReturnIndex obj_head:ptr<int32> edge_fn:ptr<int32> edge_next:ptr<int32> root_step:ptr<int32> is_helper:ptr<uint8> fn_filter:ptr<uint8> use_filter:bool @mark_id:int32 fn_mark:ptr<int32> @work:array<int32>):>void=>$unsafe {
+    __set_len(work 0)
+    mark_id=mark_id + int32(1); let mid=mark_id
+    loop w in [0..nwords) {
+        if ReturnIndex(obj_lo[w]) =? w and mask[w] not=? uint8(0) {
+            let e=ReturnIndex(obj_head[w])
+            loop e >=? 0 {
+                let fk=ReturnIndex(edge_fn[e])
+                if fn_mark[fk] not=? mid and root_step[fk] <? int32(0) and is_helper[fk] =? uint8(0) and (not use_filter or fn_filter[fk] not=? uint8(0)) {
+                    fn_mark[fk]=mid; work.push(int32<overflow='wrap'>(fk))
+                }
+                e=ReturnIndex(edge_next[e])
+            }
+        }
+    }
+}
+
+ocg_phase1_scan=(@ctx:OcgCtx nrel:ReturnIndex root_step:ptr<int32> f_u8:ptr<uint8> obj_head:ptr<int32> @edge_fn_a:array<int32> @edge_next_a:array<int32>):>void=>$unsafe {
+    let rel_fns=ctx.rel_fns; let rel_by=ctx.rel_by; let obj_lo=ctx.obj_lo; let nby=ctx.nby; let nwords=ctx.nwords
+    let nonroot_call=f_u8; let root_call=f_u8 + nrel; let has_faddr=f_u8 + nrel * 2
+    let straight=f_u8 + nrel * 3; let fn_has_g=f_u8 + nrel * 4
+    mem_set(straight 1 nrel)
+    loop k in [0..nrel) {
+        let fp=rel_fns + k; let code=fp[0].code.ptr; let nc=fp[0].code.length
+        let is_root=root_step[k] >=? int32(0); let k32=int32<overflow='wrap'>(k)
+        if nc =? 2 and not is_root and fp[0].nparams >=? 1 {
+            let t0=int64((code as ptr<uint32>)[0]); let t1=int64(((code + 1) as ptr<uint32>)[0])
+            if t0 =? 71 and t1 =? 83 {
+                let np0=fp[0].nparams; let a0=ReturnIndex(code[0].a); let nb0=ReturnIndex(code[0].b)
+                let ret_ok=if fp[0].ret >=? 0 {code[1].a =? code[0].dst} else {code[1].a <? int32(0)}
+                if nb0 =? np0 - 1 and ret_ok and a0 + nb0 <=? fp[0].args.length {
+                    let ok_t=true; let ap=fp[0].args.ptr
+                    loop j in [0..nb0) {if ReturnIndex(ap[a0 + j]) not=? j + 1 {ok_t=false; break}}
+                    if ok_t {
+                        let flf=fp[0].fn_index
+                        if flf >=? 0 and flf <? nby and code[0].imm >=? 0 and code[0].imm not=? flf {
+                            ctx.thunk_tgt[flf]=code[0].imm; ctx.thunk_np[flf]=int32<overflow='wrap'>(np0); ctx.thunk_ty[flf]=code[0].ty
+                        }
+                    }
+                }
+            }
+        }
+        let ins=code; let fg=uint8(0)
+        loop p in [0..nc) {
+            let tag=int64((ins as ptr<uint32>)[0])
+            if tag >=? 62 and tag <=? 73 {
+                if tag =? 62 {
+                    fg=uint8(1); let w=ReturnIndex(ins[0].imm) >> 3
+                    if w >=? 0 and w <? nwords {
+                        let lo=ReturnIndex(obj_lo[w])
+                        if lo >=? 0 {
+                            let h=ReturnIndex(obj_head[lo])
+                            if h <? 0 or edge_fn_a.ptr[h] not=? k32 {
+                                let ne=int32<overflow='wrap'>(edge_fn_a.length)
+                                edge_fn_a.push(k32); edge_next_a.push(obj_head[lo]); obj_head[lo]=ne
+                            }
+                        }
+                    }
+                }
+                else if tag =? 71 {
+                    let lf=ins[0].imm
+                    if lf >=? 0 and lf <? nby {let ck=rel_by[lf]; if ck >=? 0 {if is_root {root_call[ck]=uint8(1)} else {nonroot_call[ck]=uint8(1)}}}
+                }
+                else if tag =? 64 {
+                    let lf=ins[0].imm; if lf >=? 0 and lf <? nby {let ck=rel_by[lf]; if ck >=? 0 {has_faddr[ck]=uint8(1)}}
+                }
+                else if tag =? 72 or tag =? 73 {straight[k]=uint8(0)}
+            }
+            ins=ins + 1
+        }
+        fn_has_g[k]=fg
+    }
+    loop k in [0..nrel) {
+        if root_step[k] <? int32(0) and root_call[k] not=? uint8(0) and nonroot_call[k] =? uint8(0) and has_faddr[k] =? uint8(0) and straight[k] not=? uint8(0) {ctx.is_helper[k]=uint8(1)}
+    }
+}
+
+ocg_phase2_reach=(@ctx:OcgCtx nr:ReturnIndex nrel:ReturnIndex root_step:ptr<int32> fn_has_g:ptr<uint8> fn_step:ptr<int32> gread_step:ptr<int32> qp:ptr<int32>):>void=>$unsafe {
+    let rel_fns=ctx.rel_fns; let rel_by=ctx.rel_by; let is_helper=ctx.is_helper
+    let obj_lo=ctx.obj_lo; let obj_hi=ctx.obj_hi; let faddr_esc=ctx.faddr_esc
+    let live_fn_step=ctx.live_fn_step; let step_calli=ctx.step_calli
+    let g_kind=ctx.g_kind; let g_val=ctx.g_val; let g_step=ctx.g_step; let init_esc=ctx.init_esc
+    let nby=ctx.nby; let nwords=ctx.nwords; let nr32=int32<overflow='wrap'>(nr)
+    loop r in [0..nr) {
+        let r32=int32<overflow='wrap'>(r); let qh:ReturnIndex=0; let qt:ReturnIndex=0
+        loop k in [0..nrel) {if live_fn_step[k] =? r32 and fn_step[k] >? r32 {fn_step[k]=r32; qp[qt]=int32<overflow='wrap'>(k); qt += 1}}
+        loop qh <? qt {
+            let u=ReturnIndex(qp[qh]); qh += 1
+            let is_nr=root_step[u] <? int32(0) and is_helper[u] =? uint8(0)
+            let fp=rel_fns + u; let ins=fp[0].code.ptr; let nc=fp[0].code.length
+            loop p in [0..nc) {
+                let tag=int64((ins as ptr<uint32>)[0])
+                if tag >=? 64 and tag <=? 73 {
+                    if tag =? 71 {let lf2=ins[0].imm; if lf2 >=? 0 and lf2 <? nby {let ck=rel_by[lf2]; if ck >=? 0 and fn_step[ck] >? r32 {fn_step[ck]=r32; qp[qt]=int32<overflow='wrap'>(ck); qt += 1}}}
+                    else if tag =? 64 and is_nr {let lf2=ins[0].imm; if lf2 >=? 0 and lf2 <? nby {let ck=rel_by[lf2]; if ck >=? 0 and faddr_esc[ck] >? r32 {faddr_esc[ck]=r32}}}
+                    else if tag =? 72 or tag =? 73 {step_calli[r]=uint8(1)}
+                }
+                ins=ins + 1
+            }
+        }
+    }
+    loop w in [0..nwords) {gread_step[w]=nr32}
+    loop u in [0..nrel) {
+        if fn_has_g[u] =? uint8(0) or root_step[u] >=? int32(0) or is_helper[u] not=? uint8(0) or fn_step[u] >=? nr32 {continue}
+        let ustep=fn_step[u]; let fp=rel_fns + u; let ins=fp[0].code.ptr; let nc=fp[0].code.length
+        loop p in [0..nc) {
+            if int64((ins as ptr<uint32>)[0]) =? 62 {
+                let w=ReturnIndex(ins[0].imm) >> 3
+                if w >=? 0 and w <? nwords {
+                    let lo=if obj_lo[w] >=? int32(0) {ReturnIndex(obj_lo[w])} else {w}
+                    let hi=if obj_lo[w] >=? int32(0) {ReturnIndex(obj_hi[w])} else {w + 1}
+                    loop x in [lo..hi) {if ustep <? gread_step[x] {gread_step[x]=ustep}}
+                }
+            }
+            ins=ins + 1
+        }
+    }
+    loop hop in [0..2) {
+        loop w in [0..nwords) {
+            let gs=if init_esc[w] not=? uint8(0) {g_step[w]} else {gread_step[w]}
+            if gs <? nr32 {
+                let ns=if g_step[w] >? gs {g_step[w]} else {gs}
+                if g_kind[w] =? uint8(1) {
+                    let tw=ReturnIndex(g_val[w]) >> 3
+                    if tw >=? 0 and tw <? nwords {
+                        let lo=if obj_lo[tw] >=? int32(0) {ReturnIndex(obj_lo[tw])} else {tw}
+                        let hi=if obj_lo[tw] >=? int32(0) {ReturnIndex(obj_hi[tw])} else {tw + 1}
+                        loop x in [lo..hi) {if ns <? gread_step[x] {gread_step[x]=ns}}
+                    }
+                }
+                else if g_kind[w] =? uint8(2) {ocg_esc_faddr(@ctx g_val[w] ns)}
+            }
+        }
+    }
+    loop r2 in [0..nr) {
+        if step_calli[r2] =? uint8(0) {continue}
+        let r2_32=int32<overflow='wrap'>(r2); let qh:ReturnIndex=0; let qt:ReturnIndex=0
+        loop k in [0..nrel) {if faddr_esc[k] <=? r2_32 and fn_step[k] >? r2_32 {fn_step[k]=r2_32; qp[qt]=int32<overflow='wrap'>(k); qt += 1}}
+        loop qh <? qt {
+            let u=ReturnIndex(qp[qh]); qh += 1
+            let fp=rel_fns + u; let ins=fp[0].code.ptr; let nc=fp[0].code.length
+            loop p in [0..nc) {
+                let tag=int64((ins as ptr<uint32>)[0])
+                if tag =? 71 {let lf2=ins[0].imm; if lf2 >=? 0 and lf2 <? nby {let ck=rel_by[lf2]; if ck >=? 0 and fn_step[ck] >? r2_32 {fn_step[ck]=r2_32; qp[qt]=int32<overflow='wrap'>(ck); qt += 1}}}
+                else if tag =? 64 {
+                    let lf2=ins[0].imm
+                    if lf2 >=? 0 and lf2 <? nby {
+                        let ck=rel_by[lf2]
+                        if ck >=? 0 and faddr_esc[ck] >? r2_32 {faddr_esc[ck]=r2_32; if fn_step[ck] >? r2_32 {fn_step[ck]=r2_32; qp[qt]=int32<overflow='wrap'>(ck); qt += 1}}
+                    }
+                }
+                ins=ins + 1
+            }
+        }
+    }
+}
+
+ocg_eval_all_roots=(@ctx:OcgCtx roots:ptr<int64> nr:ReturnIndex nrel:ReturnIndex):>void=>$unsafe {
+    let dum_u8:array<uint8>=[]; let dum_i64:array<int64>=[]; let dum_sl_a:array<OcgSlots>=[OcgSlots()]
+    loop r in [0..nr) {
+        let lf=roots[r]
+        if lf <? 0 or lf >=? ctx.nby {continue}
+        let rk=ctx.rel_by[lf]
+        if rk <? 0 or rk >=? nrel {continue}
+        ocg_eval_body(@ctx 0 ctx.rel_fns + rk r dum_u8.ptr dum_i64.ptr 0 dum_sl_a.ptr)
+    }
+}
+
+opt_const_globals=(@rel_fns:array<IrFn> @rel_by_index:array<int64> @roots:array<int64> data_size:int64 @g_starts:array<int32> @g_ends:array<int32>):>void=>$unsafe {
+    ocg_init_tinfo()
+    let nrel=rel_fns.length; let nr=roots.length; let nwords=(ReturnIndex(data_size) + 7) >> 3
+    if nrel <=? 0 or nr <=? 0 or nwords <=? 1 {return}
+    if g_starts.length <? nwords or g_ends.length <? nwords {return}
+    let nby=rel_by_index.length; let nr32=int32<overflow='wrap'>(nr)
+    let obj_lo=g_starts.ptr; let obj_hi=g_ends.ptr
+    # Flat slab allocations (replaces 30+ individual heap arrays).
+    let w_u8_a:array<uint8>=fill(uint8(0) nwords * 13)
+    let w_i32_a:array<int32>=fill(int32(0) nwords * 4)
+    let g_val_a:array<int64>=fill(int64(0) nwords)
+    let f_u8_a:array<uint8>=fill(uint8(0) nrel * 7)
+    let f_i32_a:array<int32>=fill(int32(0) nrel * 6)
+    let step_calli_a:array<uint8>=fill(uint8(0) nr)
+    let thunk_tgt_a:array<int64>=fill(int64(-1) nby)
+    let thunk_i32_a:array<int32>=fill(int32(0) nby * 2)
+    let wu=w_u8_a.ptr
+    let fn_mut=wu; let bad_rd=wu + nwords; let init_read=wu + nwords * 2
+    let g_kind=wu + nwords * 3; let init_esc=wu + nwords * 4; let stored_by_g=wu + nwords * 5
+    let cand_obj=wu + nwords * 6; let track_obj=wu + nwords * 7; let obj_done=wu + nwords * 8
+    let obj_watch=wu + nwords * 9; let can_prop=wu + nwords * 10; let prev_prop=wu + nwords * 11
+    let leaked=wu + nwords * 12
+    let wi32=w_i32_a.ptr
+    let g_step=wi32; let rem_reads=wi32 + nwords; let gread_step=wi32 + nwords * 2; let obj_head=wi32 + nwords * 3
+    mem_set(obj_head as ptr<uint8> 255 nwords * 4)
+    let fu=f_u8_a.ptr
+    let fn_has_g=fu + nrel * 4; let is_helper=fu + nrel * 5; let fn_ever_chg=fu + nrel * 6
+    let fi32=f_i32_a.ptr
+    let root_step=fi32; let fn_step=fi32 + nrel; let faddr_esc=fi32 + nrel * 2
+    let live_fn_step=fi32 + nrel * 3; let fn_mark=fi32 + nrel * 4; let qp=fi32 + nrel * 5
+    mem_set(root_step as ptr<uint8> 255 nrel * 4)
+    loop k in [0..nrel) {fn_step[k]=nr32; faddr_esc[k]=nr32; live_fn_step[k]=nr32}
+    loop r in [0..nr) {let lf=roots.ptr[r]; if lf >=? 0 and lf <? nby {let rk=rel_by_index.ptr[lf]; if rk >=? 0 and rk <? nrel {root_step[rk]=int32<overflow='wrap'>(r)}}}
+    let ctx=OcgCtx(rel_fns.ptr rel_by_index.ptr is_helper obj_lo obj_hi fn_mut bad_rd init_read g_kind g_val_a.ptr g_step init_esc stored_by_g faddr_esc live_fn_step step_calli_a.ptr obj_watch can_prop rem_reads thunk_tgt_a.ptr thunk_i32_a.ptr thunk_i32_a.ptr + nby nby nwords)
+    let edge_fn_a:array<int32>=[]; let edge_next_a:array<int32>=[]
+    edge_fn_a.reserve(int64(nrel * 2)); edge_next_a.reserve(int64(nrel * 2))
+    # Phase 1: single pass over rel_fns (helpers, 2-ins thunks, gobj->fn inverted index).
+    ocg_phase1_scan(@ctx nrel root_step fu obj_head @edge_fn_a @edge_next_a)
+    # Phase 2A: optimistically evaluate roots + init-only helpers.
+    ocg_eval_all_roots(@ctx roots.ptr nr nrel)
+    let any_track=false
+    loop w in [0..nwords) {
+        let gk=g_kind[w]
+        if obj_lo[w] >=? int32(0) and init_esc[w] =? uint8(0) and (gk =? uint8(1) or gk =? uint8(2) or gk =? uint8(5)) {
+            ocg_mark_obj(w obj_lo obj_hi cand_obj nwords); ocg_mark_obj(w obj_lo obj_hi track_obj nwords); any_track=true
+        }
+        else if init_read[w] not=? uint8(0) {ocg_mark_obj(w obj_lo obj_hi track_obj nwords)}
+    }
+    if not any_track {return}
+    # Phase 2B: single-pass epoch-stamped write scan over inverted-index worklist.
+    let work_a:array<int32>=[]; let mark_id:int32=0; let scan_stamp:int32=0
+    let rw_i32_a:array<int32>=[]; let rw_i64_a:array<int64>=[]; let dum_u8:array<uint8>=[]
+    ocg_collect_work(obj_lo track_obj nwords obj_head edge_fn_a.ptr edge_next_a.ptr root_step is_helper dum_u8.ptr false @mark_id fn_mark @work_a)
+    ocg_scan_writes(@ctx work_a track_obj obj_done @scan_stamp @rw_i32_a @rw_i64_a)
+    loop retry in [0..3) {
+        let bad_ir=false
+        loop w in [0..nwords) {if init_read[w] not=? uint8(0) and fn_mut[w] not=? uint8(0) {bad_ir=true; break}}
+        if not bad_ir {break}
+        mem_set(g_kind 0 nwords); mem_set(g_val_a.ptr as ptr<uint8> 0 nwords * 8); mem_set(g_step as ptr<uint8> 0 nwords * 4)
+        mem_set(init_esc 0 nwords); mem_set(stored_by_g 0 nwords); mem_set(init_read 0 nwords)
+        loop k in [0..nrel) {faddr_esc[k]=nr32; live_fn_step[k]=nr32}
+        mem_set(step_calli_a.ptr 0 nr)
+        ocg_eval_all_roots(@ctx roots.ptr nr nrel)
+        mem_set(cand_obj 0 nwords); mem_set(leaked 0 nwords); let any_ex=false
+        loop w in [0..nwords) {
+            let gk=g_kind[w]
+            if obj_lo[w] >=? int32(0) and init_esc[w] =? uint8(0) and (gk =? uint8(1) or gk =? uint8(2) or gk =? uint8(5)) {
+                ocg_mark_obj(w obj_lo obj_hi cand_obj nwords)
+                if track_obj[w] =? uint8(0) {ocg_mark_obj(w obj_lo obj_hi leaked nwords); ocg_mark_obj(w obj_lo obj_hi track_obj nwords); any_ex=true}
+            }
+            else if init_read[w] not=? uint8(0) and track_obj[w] =? uint8(0) {
+                ocg_mark_obj(w obj_lo obj_hi leaked nwords); ocg_mark_obj(w obj_lo obj_hi track_obj nwords); any_ex=true
+            }
+        }
+        if any_ex {
+            mem_set(obj_done 0 nwords)
+            ocg_collect_work(obj_lo leaked nwords obj_head edge_fn_a.ptr edge_next_a.ptr root_step is_helper dum_u8.ptr false @mark_id fn_mark @work_a)
+            ocg_scan_writes(@ctx work_a leaked obj_done @scan_stamp @rw_i32_a @rw_i64_a)
+        }
+    }
+    loop w in [0..nwords) {if init_read[w] not=? uint8(0) and fn_mut[w] not=? uint8(0) {return}}
+    # Phase 2C: init reachability.
+    ocg_phase2_reach(@ctx nr nrel root_step fn_has_g fn_step gread_step qp)
+    # Phase 3 & 4: demand-driven 3-pass fixed point over inverted-index worklists.
+    let ndef_a:array<uint8>=[]; let sl_u8_a:array<uint8>=[]; let sl_i64_a:array<int64>=[]; let sl_i32_a:array<int32>=[]
+    let new_g_w:array<int32>=[]
+    let rwbuf=OcgRwBuf()
+    loop pass in [0..3) {
+        if pass >=? 1 {
+            mem_set(leaked 0 nwords)
+            loop w in [0..nwords) {
+                if g_kind[w] =? uint8(1) and (can_prop[w] =? uint8(0) or rem_reads[w] >? int32(0) or bad_rd[w] not=? uint8(0)) {
+                    ocg_mark_obj(ReturnIndex(g_val_a.ptr[w]) >> 3 obj_lo obj_hi leaked nwords)
+                }
+            }
+            mem_set(track_obj 0 nwords); let any_new=false
+            loop w in [0..nwords) {
+                let gk=g_kind[w]
+                if prev_prop[w] =? uint8(0) and cand_obj[w] not=? uint8(0) and obj_lo[w] >=? int32(0) and fn_mut[w] =? uint8(0) and init_esc[w] =? uint8(0) and leaked[w] =? uint8(0) and (gk =? uint8(1) or gk =? uint8(2) or gk =? uint8(4) or gk =? uint8(5)) {
+                    ocg_mark_obj(w obj_lo obj_hi track_obj nwords); any_new=true
+                }
+            }
+            if not any_new {break}
+            mem_set(obj_done 0 nwords)
+            ocg_collect_work(obj_lo track_obj nwords obj_head edge_fn_a.ptr edge_next_a.ptr root_step is_helper fn_ever_chg true @mark_id fn_mark @work_a)
+            ocg_scan_writes(@ctx work_a track_obj obj_done @scan_stamp @rw_i32_a @rw_i64_a)
+        }
+        mem_set(obj_watch 0 nwords); let any_cand=false
+        loop w in [0..nwords) {
+            let gk=g_kind[w]
+            let ok=cand_obj[w] not=? uint8(0) and obj_lo[w] >=? int32(0) and fn_mut[w] =? uint8(0) and init_esc[w] =? uint8(0) and (gk =? uint8(1) or gk =? uint8(2) or gk =? uint8(4) or gk =? uint8(5))
+            if ok {if pass =? 0 and stored_by_g[w] not=? uint8(0) {ok=false} else if pass >=? 1 and leaked[w] not=? uint8(0) {ok=false}}
+            can_prop[w]=if ok {uint8(1)} else {uint8(0)}
+            if ok and (pass =? 0 or prev_prop[w] =? uint8(0)) {ocg_mark_obj(w obj_lo obj_hi obj_watch nwords); any_cand=true}
+        }
+        if not any_cand {break}
+        mem_copy(prev_prop can_prop nwords)
+        ocg_collect_work(obj_lo obj_watch nwords obj_head edge_fn_a.ptr edge_next_a.ptr root_step is_helper dum_u8.ptr false @mark_id fn_mark @work_a)
+        let tot_chg:ReturnIndex=0; let nwork=work_a.length; let wptr=work_a.ptr
+        loop wi in [0..nwork) {
+            let k=ReturnIndex(wptr[wi]); let fp=rel_fns.ptr + k
+            let nv=fp[0].vtypes.length; let ns=fp[0].slot_size.length
+            if nv <=? 0 or fp[0].code.length <=? 0 {continue}
+            if ndef_a.length <? nv {if cap(ndef_a) <? nv {ndef_a.reserve(nv)}; __set_len(ndef_a nv)}
+            if rw_i32_a.length <? nv * 7 {
+                let old=rw_i32_a.length; let n32=nv * 7
+                if cap(rw_i32_a) <? n32 {rw_i32_a.reserve(n32)}
+                __set_len(rw_i32_a n32); mem_set((rw_i32_a.ptr + old) as ptr<uint8> 0 (n32 - old) * 4)
+            }
+            if rw_i64_a.length <? nv * 4 {let n64=nv * 4; if cap(rw_i64_a) <? n64 {rw_i64_a.reserve(n64)}; __set_len(rw_i64_a n64)}
+            if sl_u8_a.length <? ns * 4 {let n4=ns * 4; if cap(sl_u8_a) <? n4 {sl_u8_a.reserve(n4)}; __set_len(sl_u8_a n4)}
+            if sl_i64_a.length <? ns * 2 {let n2=ns * 2; if cap(sl_i64_a) <? n2 {sl_i64_a.reserve(n2)}; __set_len(sl_i64_a n2)}
+            if sl_i32_a.length <? ns * 2 {let n2=ns * 2; if cap(sl_i32_a) <? n2 {sl_i32_a.reserve(n2)}; __set_len(sl_i32_a n2)}
+            let r32=rw_i32_a.ptr; let r64=rw_i64_a.ptr; let su8=sl_u8_a.ptr; let s64=sl_i64_a.ptr; let s32=sl_i32_a.ptr
+            rwbuf.ndef=ndef_a.ptr; rwbuf.vst_g=r32 + nv * 3; rwbuf.vst_f=r32 + nv * 4; rwbuf.vst_c=r32 + nv * 5; rwbuf.vst_s=r32 + nv * 6
+            rwbuf.vgoff=r64; rwbuf.vfaddr=r64 + nv; rwbuf.viv=r64 + nv * 2; rwbuf.vslot=r64 + nv * 3
+            rwbuf.sro=su8; rwbuf.sesc=su8 + ns; rwbuf.slw=su8 + ns * 2; rwbuf.sunk=su8 + ns * 3
+            rwbuf.sga=s64; rwbuf.sgs=s64 + ns; rwbuf.sdp=s32; rwbuf.srd=s32 + ns
+            __set_len(new_g_w 0)
+            rwbuf.st=scan_stamp
+            let c=ocg_rewrite_fn(@ctx @rwbuf @rel_fns[k] fn_step[k] @new_g_w)
+            scan_stamp=rwbuf.st
+            if c >? 0 {
+                tot_chg += c; fn_ever_chg[k]=uint8(1); let k32=int32<overflow='wrap'>(k)
+                loop ni in [0..new_g_w.length) {
+                    let lo=ReturnIndex(obj_lo[ReturnIndex(new_g_w.ptr[ni])])
+                    if lo >=? 0 {
+                        let h=ReturnIndex(obj_head[lo])
+                        if h <? 0 or edge_fn_a.ptr[h] not=? k32 {
+                            let ne=int32<overflow='wrap'>(edge_fn_a.length)
+                            edge_fn_a.push(k32); edge_next_a.push(obj_head[lo]); obj_head[lo]=ne
+                        }
+                    }
+                }
+            }
+        }
+        if tot_chg =? 0 {break}
     }
 }

@@ -36,7 +36,9 @@ from p"host_ir_values.dewy" import (dump_host_values)
 from p"icount.jo" import (IC_EFFECTS IC_EMIT IC_FACTS IC_LOWER IC_OTHER IC_OWNERSHIP IC_SHARED)
 from p"icount_ops.dewy" import (ic_lf ic_lines_report ic_report ic_restore ic_start ic_switch)
 from p"ide.jo" import (ide_skip)
+from p"inline.jo" import (rel_by_index rel_fns)
 from p"inline_ops.dewy" import (rel_collect)
+from p"opt_returns.dewy" import (opt_const_globals)
 from p"ir.jo" import (checked_flags dbg_on ir_pos main_code main_exit_lf mulh_ok rotate32_ok)
 from p"ir_operands.dewy" import (ba_fuse_enabled)
 from p"isolation_ops.dewy" import (isolation_reset)
@@ -65,7 +67,7 @@ from p"prelude_ops.dewy" import (order_prelude_globals)
 from p"program_settings.dewy" import (dir_program_finalize)
 from p"repl_ops.dewy" import (repl_set_main)
 from p"type_ops.dewy" import (init_types)
-from p"types.jo" import (T_MATH_INT is_int prune)
+from p"types.jo" import (T_MATH_INT is_int prune tsize)
 from p"util.jo" import (error_exit errors_only intern pl_on)
 from p"wasm_output.dewy" import (wasm_module write_html)
 from p"watch.jo" import (watch_first)
@@ -338,7 +340,29 @@ compile=(path:string out0:string):>string=>$unsafe {
         watch_lower_migrate()
     }
     ic_switch(IC_EMIT IC_SHARED);
-    if opt_release_slot {release_pipeline()}
+    if opt_release_slot {
+        if not watch_build and not repl_image and not host_ir and not lower_only and not fz_ready and data_size >? 8 {
+            let nwords=(DriverWord(data_size) + 7) >> 3
+            let g_starts:array<int32>=fill(int32(-1) nwords)
+            let g_ends:array<int32>=fill(int32(-1) nwords)
+            loop g in global_ids {
+                let mo=global_off.get(g)
+                if mo =? none {continue}
+                let o=DriverWord(mo ?? 0)
+                let sz=max(DriverWord(1) DriverWord(tsize(DriverWord(globals.ptr[g].type))))
+                let w0=o >> 3
+                let w1=min(nwords (o + sz + 7) >> 3)
+                if w0 >=? 1 and w1 >? w0 {
+                    loop w in [w0..w1) {
+                        g_starts.ptr[w]=int32<overflow='wrap'>(w0)
+                        g_ends.ptr[w]=int32<overflow='wrap'>(w1)
+                    }
+                }
+            }
+            opt_const_globals(@rel_fns @rel_by_index @roots data_size @g_starts @g_ends)
+        }
+        release_pipeline()
+    }
     if queue_emit_slot {
         if opt_release_slot and not watch_build and not repl_image {
             prune_emit_queue([roots... main_lf main_exit_lf_slot entry_end_lf_slot] lfuncs.length)
