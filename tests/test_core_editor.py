@@ -368,7 +368,7 @@ def test_vscode_core_test_tasks(tmp_path):
     ('', 'let [value]=[answer=1 value=42] return value', 'value', 'int'),
     ('', 'let value:(int64|string)?=none return if value is? none 42 else 1', 'value', '(int64 | string)?'),
     ('Fn:type=(@x:int64):>void\n', 'let value:Fn=(@x:int64):>void=>{x+=1} let n:int64=41 value(@n) return n', 'value', '(@x:int64:>void)'),
-    ('bump=(@x:int64 n:int64=2):>void=>{x+=n}\n', 'let n:int64=40 bump(@n) return n', 'bump', 'bump=(@x:int64 n:int64=…):>void'),
+    ('bump=(@x:int64 n:int64=2):>void=>{x+=n}\n', 'let n:int64=40 bump(@n) return n', 'bump', 'bump=(@x:int64 n:int64=2):>void'),
     ('Box:type=<T>[text:T]\n', 'let value=Box<string>["hello"] return value.text.length', 'value', 'Box<string>'),
     ('identity=<T>(x:T):>T=>x\n', 'return identity<int64>(42)', 'identity', 'identity=(x:int64):>int64'),
     ('identity=<T>(x:T):>T=>x\n', 'let callback=@identity<int64> return callback(42)', 'identity', 'identity=(x:int64):>int64'),
@@ -384,7 +384,7 @@ def test_vscode_core_test_tasks(tmp_path):
     ('const value=[20 22]\n', 'return value[0]', 'value', '(constant)'),
     ('', 'let value:Pool<array<int64>>=[] return value.items.length', 'value', 'Pool<array<int64>>'),
     ('twice=(x)=>x+x\n', 'return if twice(21.0) =? 42.0 42 else 1', 'twice', 'twice=(x:rational):>rational'),
-    ('from p"support.jo" import answer\n', 'return answer(40)', 'answer', 'answer=(x:int64 n:int64=…):>int64'),
+    ('from p"support.jo" import answer\n', 'return answer(40)', 'answer', 'answer=(x:int64 n:int64=2):>int64'),
 ])
 def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
     compiler = os.environ.get('DEWY_CORE_COMPILER')
@@ -427,9 +427,9 @@ def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
     ('identity=<T>(x:T):>T=>x\nmain=()=>{iden§}',
      {'identity': 'identity=<T>(x:T):>T'}, []),
     ('helper=(@value:int64 amount:int64=2):>void=>{value+=amount}\nmain=()=>{hel§}',
-     {'helper': 'helper=(@value:int64 amount:int64=…):>void'}, []),
+     {'helper': 'helper=(@value:int64 amount:int64=2):>void'}, []),
     ('from p"support.jo" import answer\nmain=()=>{ans§}',
-     {'answer': 'answer=(x:int64 n:int64=…):>int64'}, []),
+     {'answer': 'answer=(x:int64 n:int64=2):>int64'}, []),
     ('main=()=>{let café=[value=42] let text="🙂 {café.§}" return 42}', {'value': 'int'}, []),
     ('main=()=>42 # ans§', {}, ['printl', 'struct']),
     ('main=()=>{let text="ans§" return 42}', {}, ['printl', 'struct']),
