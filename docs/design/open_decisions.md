@@ -1777,7 +1777,7 @@ save(path);                # ok: the explicit discard (D10 Q2)
 You decided that a bare call that may fail is a warning by default. Under this tag, in `$bulletproof`, it's an error. The explicit `;` stays allowed, as your deliberate discard.
 
 - **Rec:** `$no_implicitly_ignored_errors`. All three cold readers placed all four test statements exactly right (confidence 4, 4 and 5). **Reversible:** yes.
-- **Why not `$no_ignored_errors`** (your preference) **or `$no_discarded_errors`, `$no_unhandled_errors`:** across two rounds every reader took them to ban `save(path);` too, since `;` literally ignores the error. `$no_unhandled_exceptions` read worst: Dewy has no exceptions.
+- **Why not `$no_ignored_errors`** (your preference) **or `$no_discarded_errors`, `$no_unhandled_errors`:** every reader took them to ban `save(path);` too (two rounds for `$no_ignored_errors`), since `;` literally ignores the error. `$no_unhandled_exceptions` read worst: Dewy has no exceptions.
 - **Or keep `$no_ignored_errors` and change what it does:** under it `;` is an error too, and a deliberate drop needs a spelling that names the error (to be designed). Stricter, and matches the name as read.
 - **Also:** D44 Q7 proposes `$no_discarded_failures` for `race`'s discarded losers. Whatever you pick here, that one should use the same name, as one tag covering both.
 
