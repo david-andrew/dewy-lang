@@ -1,6 +1,5 @@
 $runtime_checks
 from p"numeric_library_types.dewy" import (is_nd)
-from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (kid nkids nodes)
@@ -355,11 +354,16 @@ fact_exact_sum_element=(t:LibraryWord path:string):>LibraryWord=>$unsafe {
     else if path =? "{lib_dir}/core/array.jo" and (tkind(t) =? 'array' or tkind(t) =? 'fixed') {e=telem(t)}
     if e =? 0 {return 0}
     e=fact_type(e)
-    if not is_int(e) or e =? T_MATH_INT or types.ptr[e].bits >? 64 or int_policy(e) not=? 0 {return 0}
+    if e =? T_MATH_INT {return e}
+    if not is_int(e) or types.ptr[e].bits >? 64 or int_policy(e) not=? 0 {return 0}
     e
 }
-fact_exact_sum_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$unsafe {
-    if fact_speculating not=? 0 or not (fact_policy =? 'RequireStatic' or fact_query) {return}
+# An integer array's sum is an exact `int`, so it has nothing to prove; the elements' bounds
+# times the length's (or a literal's elements one by one) bound it, so storing it in an
+# int64 proves where they keep every running sum within int64. The sum's fact, or 0 when no
+# such bound is known. O(parts).
+fact_exact_sum_bound=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWord=>$unsafe {
+    if values.length =? 0 or values[0] =? 0 {return 0}
     let t=fact_type(ntype(kid(n 0)))
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let e=fact_exact_sum_element(t files[pos_file(nodes.ptr[d].pos)].path)
@@ -368,20 +372,12 @@ fact_exact_sum_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$un
     if nd {base=fact_project(@s base intern("data") false mk_array(nd_elem(representation_type(t))))}
     let length=if tkind(t) =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
     # (the elements' contract as the argument has it, before the call widened it to plain
-    # numbers: library_sum)
-    let declared=sum_refined_elements.get(n) ?? (if nd {0} else {telem(t)})
+    # numbers: library_sum; by position, as the call may since sit under a conversion)
+    let declared=sum_refined_elements.get(nodes.ptr[n].pos) ?? (if nd {0} else {telem(t)})
     let hull=fact_refined_hull(@s fact_element_hull(@s base e) declared e)
-    let proven=fact_exact_sum_fits(@s base fact_bound(s length) hull e)
-    if fact_probe_on {
-        fact_probe_record(n proven)
-        return
-    }
-    if proven {return}
-    let receiver=wit_text(kid(n 0))
-    let shown=if receiver not=? "" {"`{receiver}`"} else {"the array"}
-    # (an `int` total is exact: adding into one needs no bound. O(1))
-    if dewy_at(nodes.ptr[n].pos) {err_notes.push([(-1) "help: add into an `int` instead, which never overflows: `let total = 0` then `loop x in xs total += x`"])}
-    wit_unknown(n hull "the exact sum of {shown} fits `{dt(e)}`" 0 "" "bounds on its elements and length that keep every running sum in range")
+    let range=fact_exact_sum_range(@s base fact_bound(s length) hull e)
+    if not range[0] {return 0}
+    fact_new(@s FactBound(range[1] range[2]) FactTerm(type=ntype(n)))
 }
 # An array's min or max is one of its elements, so it lies in their hull:
 # `[loop c in cells c.row].max` keeps the rows' refinement. The picked value,
@@ -422,38 +418,42 @@ fact_refined_hull=(@s:FactState hull:FactBound declared0:LibraryWord e:LibraryWo
     ref_assume(declared element [] @s)
     fact_bound(s element)
 }
-# Whether every running sum of base's elements fits e (int64 or uint64):
-# the positive upper bounds' total within e's maximum and the negative lower
-# bounds' within its minimum, as unsigned magnitudes. O(parts).
-fact_exact_sum_fits=(@s:FactState base:LibraryWord count:FactBound hull:FactBound e:LibraryWord):>bool=>$unsafe {
+# Where every running sum of base's elements (of type e) lies, when that is within int64:
+# the positive upper bounds' total and the negative lower bounds' total, as unsigned
+# magnitudes. [found lo hi]. O(parts).
+fact_exact_sum_range=(@s:FactState base:LibraryWord count:FactBound hull:FactBound e:LibraryWord):>[bool int64 int64]=>$unsafe {
     let unsigned=e =? T_U64
-    let top=if unsigned {uint64<overflow='wrap'>(18446744073709551615)} else {uint64<overflow='wrap'>(FACT_MAX)}
-    let bottom=if unsigned {uint64<overflow='wrap'>(0)} else {top + uint64<overflow='wrap'>(1)}
-    # (a narrower word's range: its bounds are plain signed ones)
-    let bits=LibraryWord(types.ptr[e].bits)
-    if bits <? 64 {
-        top=if types.ptr[e].sign {uint64<overflow='wrap'>((LibraryWord(1) << (bits - 1)) - 1)} else {uint64<overflow='wrap'>((LibraryWord(1) << bits) - 1)}
-        bottom=if types.ptr[e].sign {uint64<overflow='wrap'>(LibraryWord(1) << (bits - 1))} else {uint64<overflow='wrap'>(0)}
-    }
+    let top=uint64<overflow='wrap'>(FACT_MAX)
+    let bottom=top + uint64<overflow='wrap'>(1)
     let up=uint64<overflow='wrap'>(0)
     let down=uint64<overflow='wrap'>(0)
     let parts=fact_inventory(s base)
     if parts.length >? 0 {
         loop p in parts {
-            let m=fact_exact_sum_magnitudes(fact_bound(s p) unsigned)
-            if m[0] >? top - up or m[1] >? bottom - down {return false}
+            let b=fact_bound(s p)
+            # (an exact `int` element with no bound may lie beyond any word)
+            if b.wide and e =? T_MATH_INT {return [false 0 0]}
+            let m=fact_exact_sum_magnitudes(b unsigned)
+            if m[0] >? top - up or m[1] >? bottom - down {return [false 0 0]}
             up += m[0]
             down += m[1]
         }
-        return true
+        return fact_exact_sum_ends(up down)
     }
-    if not count.wide and count.hi <=? 0 {return true}
+    if not count.wide and count.hi <=? 0 {return [true 0 0]}
+    if hull.wide and e =? T_MATH_INT {return [false 0 0]}
     let m=fact_exact_sum_magnitudes(hull unsigned)
     # (no array is longer than the target's `addr` range: fact_length_max, an axiom
     # `$no_assumed_bounds` turns off)
     let most=fact_length_max()
     let length=uint64<overflow='wrap'>(if count.wide or count.hi >? most {most} else {count.hi})
-    (m[0] =? uint64<overflow='wrap'>(0) or length <=? top // m[0]) and (m[1] =? uint64<overflow='wrap'>(0) or length <=? bottom // m[1])
+    if m[0] not=? uint64<overflow='wrap'>(0) and length >? top // m[0] or m[1] not=? uint64<overflow='wrap'>(0) and length >? bottom // m[1] {return [false 0 0]}
+    fact_exact_sum_ends(m[0] * length m[1] * length)
+}
+# (the signed range [-down up] of magnitudes within int64's)
+fact_exact_sum_ends=(up:uint64 down:uint64):>[bool int64 int64]=>{
+    let lo=if down =? uint64<overflow='wrap'>(0) {int64(0)} else {-int64<overflow='wrap'>(down - uint64<overflow='wrap'>(1)) - 1}
+    [true lo int64<overflow='wrap'>(up)]
 }
 # (a bound's positive upper end and negative lower end as magnitudes; a wide
 # one is the type's whole range)

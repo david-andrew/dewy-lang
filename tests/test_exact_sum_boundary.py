@@ -1,4 +1,4 @@
-"""Prelude reductions check plain fixed-width storage and preserve explicit policies."""
+"""An integer array's sum is an exact int: it passes its elements' word without a panic."""
 import subprocess
 import pytest
 from tests.support import compiler
@@ -17,11 +17,17 @@ printl([a {kind}(1)].sum())
     assert built.returncode == 0, built.stderr
     safe = subprocess.run([binary, str(maximum-1)], capture_output=True, text=True)
     assert safe.returncode == 0 and safe.stdout.strip() == str(maximum), safe.stderr
-    overflow = subprocess.run([binary, str(maximum)], capture_output=True, text=True)
-    assert overflow.returncode != 0 and not overflow.stdout
+    past = subprocess.run([binary, str(maximum)], capture_output=True, text=True)
+    assert past.returncode == 0 and past.stdout.strip() == str(maximum+1), past.stderr
 
-def test_sum_overflow_is_a_panic_effect(compiler, tmp_path):
+def test_sum_has_no_panic_effect(compiler, tmp_path):
     source = tmp_path / 'effect.dewy'
-    source.write_text('f=(xs:array<int64>):>int64 & no panics=>xs.sum()\nmain=()=>printl(f([1 2]))\n')
+    source.write_text('f=(xs:array<int64>):>int & no panics=>xs.sum()\nmain=()=>printl(f([1 2]))\n')
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stderr
+
+def test_sum_stored_in_a_word_is_a_panic_effect(compiler, tmp_path):
+    source = tmp_path / 'effect.dewy'
+    source.write_text('$runtime_checks\nf=(xs:array<int64>):>int64 & no panics=>xs.sum()\nmain=()=>printl(f([1 2]))\n')
     checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
     assert checked.returncode != 0 and 'panic' in checked.stderr, checked.stderr

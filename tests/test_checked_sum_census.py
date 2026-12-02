@@ -1,4 +1,4 @@
-"""Vector sum guards preserve the exact-sum contract: only a final sum out of range fails."""
+"""The vectorized census gives the exact sum, and a total past the word is still exact."""
 import platform
 import subprocess
 import pytest
@@ -12,9 +12,9 @@ from tests.support import compiler  # noqa: F401
     ('uint64', [2**32-1] * 32, str((2**32-1)*32)),
     ('int64', [2**63-1, 1, -1], str(2**63-1)),
     ('int64', [-2**63, -1, 1], str(-2**63)),
-    ('int64', [2**63-1, 2, -1], None),
-    ('int64', [-2**63, -2, 1], None),
-    ('uint64', [2**64-1, 1], None),
+    ('int64', [2**63-1, 2, -1], str(2**63)),
+    ('int64', [-2**63, -2, 1], str(-2**63-1)),
+    ('uint64', [2**64-1, 1], str(2**64)),
     ('int64', [2**63-1, -(2**63-1)], '0'),
     ('int64', [], '0'),
 ])
@@ -27,7 +27,4 @@ def test_checked_sum_census(compiler, tmp_path, release, kind, values, expected)
     if len(values) >= 32 and platform.machine().lower() in ('x86_64', 'amd64'):
         assert ' = vld ' in built.stdout, built.stdout
     result = subprocess.run([binary], capture_output=True, text=True)
-    if expected is None:
-        assert result.returncode != 0 and not result.stdout, result.stdout + result.stderr
-    else:
-        assert result.returncode == 0 and result.stdout.strip() == expected, result.stdout + result.stderr
+    assert result.returncode == 0 and result.stdout.strip() == expected, result.stdout + result.stderr

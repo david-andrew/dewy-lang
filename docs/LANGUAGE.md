@@ -898,13 +898,13 @@ and `xs.last`, along with `xs.min_by(key)` and `xs.max_by(key)`, take an array
 with `length >? 0`, as do `min(xs)` and `max(xs)` of an array (of an N-D array `m`,
 `m.data.length >? 0`), a set's `s.pop()`
 and a heap's `h.pop()`, `h.peek()` and `h.peek_priority()`. The key functions retain their own effects.
-`sum(xs)` of fixed-width integer elements has their number type (an `array<Level>` of
-refined `int64`s sums to an `int64`) and needs its exact sum to fit
-it (checked at run time, `[9223372036854775807 1 -1]` sums to its first element; add
-`uint8` bytes into an `int` total to count past 255). The proof bounds every
-running sum from the elements' bounds times the length's (a literal's
-elements one by one, a comprehension's values, a fill), so `sum([loop i in [1..4] i])`
-cannot panic while `sum(xs)` of an unbounded `array<int64>` parameter needs `$runtime_checks`.
+`sum(xs)` of an integer array, of any width, is an exact `int`, so it never overflows and
+has nothing to prove (`[9223372036854775807 1]` sums to 9223372036854775808, and
+`uint8` bytes count past 255). Storing it in a fixed-width integer needs the usual proof:
+the elements' bounds times the length's (a literal's elements one by one, a
+comprehension's values, a fill) bound the sum, so `let total:int64 = sum(bytes)` of an
+`array<uint8>` proves, while the sum of an unbounded `array<int64>` parameter does not fit
+an `int64` without a guard or `$runtime_checks`.
 `product(xs)` multiplies the elements of any number array (`product([2 3 4])` is 24, and an
 empty array gives 1). An integer array's product, of any width, is an exact `int`, so it
 never overflows and has nothing to prove.
