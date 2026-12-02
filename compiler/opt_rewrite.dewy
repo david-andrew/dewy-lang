@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ir_types.dewy" import (Op Ins IrFn)
 from p"opt_workspace.dewy" import (
-    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_release_mode opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div opt_ir ht_entries ht_mask ht_storage lp_defs
+    OptReg OptFlow OptScope OptControl AvailableValue FastLoad opt_args opt_checked_flags opt_vtypes opt_input_count opt_nparams opt_raw_mem opt_allow_cse opt_global_add_ok opt_release_mode opt_empty_str_off opt_fast_nv opt_has_loops opt_has_big_loop_const opt_has_vec_cand opt_has_float_op fl_has_const_div opt_ir ht_entries ht_mask ht_storage lp_defs
     lp_first lp_kills lp_limit lp_next lp_open lp_parent o_capacity o_count o_cse o_dead_first
     o_dead_limit o_dead_start o_depth o_epoch o_fact_nbr o_fact_scope o_flow o_flow_at
     o_flow_at_storage o_flow_count o_flow_dead o_flow_depth o_flow_level o_flow_open
@@ -1157,7 +1157,7 @@ ow_fact_known=(c:int64 truth:int64):>bool=>$unsafe {
     true
 }
 
-ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
+ow_add_fact_one=(c:int64 truth:int64):>void=>$unsafe {
     if ((not o_cse) or (not ow_stable(c))) {
         return
     }
@@ -1169,6 +1169,53 @@ ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
     let index=(OptWord((OptWord(c) * OptWord(int64(2)))) + OptWord(truth))
     o_fact_scope[index]=OptIndex(o_scopes[(OptWord(o_scopes.length) - OptWord(int64(1)))])
     o_fact_nbr[index]=o_nbr
+}
+
+ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
+    ow_add_fact_one(c truth)
+    if not opt_allow_cse or not o_cse or not ow_stable(c) {return}
+    let dop=int64(o_regs[c].dop)
+    if dop <? 19 or dop >? 28 or not ow_def_is(c dop) {return}
+    let db=int64(o_regs[c].db)
+    if not ow_is_k(db) {return}
+    let da=int64(o_regs[c].da)
+    let k=o_regs[db].cval
+    let da_nz=false
+    let da_z=false
+    if truth not=? 0 {
+        if dop =? 20 and k =? 0 {da_nz=true}
+        else if dop =? 19 {
+            if k =? 0 {da_z=true} else {da_nz=true}
+        }
+        else if (dop =? 23 and k >=? 0) or (dop =? 24 and k >=? 1) or dop =? 27 or (dop =? 28 and k not=? 0) or (dop =? 21 and k <=? 0) or (dop =? 22 and k <=? -1) {
+            da_nz=true
+        }
+        else if (dop =? 25 and k =? 1) or (dop =? 26 and k =? 0) {
+            da_z=true
+        }
+    } else {
+        if dop =? 19 and k =? 0 {da_nz=true}
+        else if dop =? 20 {
+            if k =? 0 {da_z=true} else {da_nz=true}
+        }
+        else if (dop =? 22 and k >=? 0) or (dop =? 21 and k >=? 1) or dop =? 26 or (dop =? 25 and k not=? 0) or (dop =? 24 and k <=? 0) or (dop =? 23 and k <=? -1) {
+            da_nz=true
+        }
+        else if (dop =? 28 and k =? 1) or (dop =? 27 and k =? 0) {
+            da_z=true
+        }
+    }
+    if da_z {
+        ow_add_fact_one(da 0)
+    } else if da_nz {
+        ow_add_fact_one(da 1)
+        if int64(o_regs[da].dop) =? -2 and o_regs[da].dvb =? o_regs[da].ver {
+            let ap=int64(o_regs[da].da)
+            if ap >=? 0 and o_regs[ap].ver =? o_regs[da].dva {
+                ow_add_fact_one(ap 1)
+            }
+        }
+    }
 }
 
 ow_fact_false=(c:int64):>bool=>$unsafe {
@@ -1647,7 +1694,13 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             ow_rewrite(ins)
             if op =? 'call' and (ins[0].c =? 4 or ins[0].c =? 5) and ins[0].b =? 1 and ins[0].dst <? 0 {
                 let u0=int64(opt_args[int64(ins[0].a)])
-                if ow_is_k(u0) and o_regs[u0].cval =? 0 {return}
+                if (ow_is_k(u0) and o_regs[u0].cval =? 0) or (opt_allow_cse and ow_fact_false(u0)) {return}
+                if opt_release_mode and ow_stable(u0) {
+                    if int64(o_regs[u0].dop) =? 63 {return}
+                    let dp=int64(o_regs[u0].defpos)
+                    if dp >=? 0 and dp <? opt_input_count and opt_input[dp].op =? 'daddr' {return}
+                }
+                if opt_allow_cse and ow_fact_true(u0) {ins[0].ty=OptIndex(-2)}
             }
             if (kind =? 0) {
                 break
@@ -1768,7 +1821,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                             }
                             let elim=ow_select_empty_elim(d)
                             if elim not=? 0 {
-                                if elim =? 2 {ow_add_fact_true(bb)}
+                                if elim =? 2 {ow_add_fact_one(bb 1)}
                                 ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(bb) 0 0 0)
                                 continue
                             }
@@ -1882,12 +1935,20 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             }
         }
         if k =? 0 and (op =? 'ne' or op =? 'eq') {
+            if opt_allow_cse and ow_fact_false(a) {
+                ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 (if op =? 'eq' {1} else {0}))
+                continue
+            }
             let nz=opt_allow_cse and ow_fact_true(a)
             if not nz and opt_release_mode and ow_stable(a) {
-                let adp=int64(o_regs[a].defpos)
-                if adp >=? 0 and adp <? opt_input_count {
-                    let aop=opt_input[adp].op
-                    if aop =? 'faddr' or aop =? 'gaddr' or aop =? 'daddr' or aop =? 'slot' {nz=true}
+                let adop=int64(o_regs[a].dop)
+                if adop >=? 61 and adop <=? 64 {nz=true}
+                else {
+                    let adp=int64(o_regs[a].defpos)
+                    if adp >=? 0 and adp <? opt_input_count {
+                        let aop=opt_input[adp].op
+                        if aop =? 'faddr' or aop =? 'gaddr' or aop =? 'daddr' or aop =? 'slot' {nz=true}
+                    }
                 }
             }
             if nz {
@@ -1946,6 +2007,17 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 let eff2:OptWord=if op =? 'add' {OptWord(k)} else {-OptWord(k)}
                 ow_bin('add' d int64(o_regs[a].da) ow_kconst(eff1 + eff2));
                 return
+            }
+            if opt_global_add_ok and ow_stable(a) {
+                let adop=int64(o_regs[a].dop)
+                if adop =? 62 or adop =? 63 {
+                    let eff:OptWord=if op =? 'add' {OptWord(k)} else {-OptWord(k)}
+                    let noff:OptWord=OptWord(o_regs[a].cval) + eff
+                    if noff >=? 0 and noff <=? 2147483647 {
+                        ins[0]=Ins((if adop =? 62 {'gaddr'} else {'daddr'}) 0 OptIndex(d) 0 0 0 int64(noff))
+                        continue
+                    }
+                }
             }
         }
         let sh=ow_log2_exact(k)
@@ -2126,7 +2198,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         }
         ins[0].a=OptIndex(a)
         if opt_allow_cse and (int64(ins[0].c) & 128) =? 0 and ins[0].imm >=? 0 and ins[0].imm <? 1024 {
-            ow_add_fact_true(a)
+            ow_add_fact_one(a 1)
         }
     }
     if o_cse {
@@ -2154,8 +2226,13 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 let slot=ow_ht_slot(k1 k2 k3)
                 let e=ow_ht_available(slot gen va vb)
                 let cheap_cmp=ow_boolean_tag(oc_tag(ins))
-                if ((e >=? 0) and (ow_vtype(e) =? ow_vtype(d))) and (not cheap_cmp or ow_fact_true(e) or ow_fact_false(e)) {
-                    if reg[0].stable {
+                let e_ok=e >=? 0 and (ow_vtype(e) =? ow_vtype(d)) and (not cheap_cmp or ow_fact_true(e) or ow_fact_false(e))
+                if e_ok and not ow_stable(e) {
+                    if int64(o_regs[e].dop) not=? -2 or o_regs[e].dvb not=? o_regs[e].ver {e_ok=false}
+                    else if op =? 'load' and (int64(ins[0].c) & 65536) not=? 0 and not ow_fact_true(int64(ins[0].a)) {e_ok=false}
+                }
+                if e_ok {
+                    if reg[0].stable and ow_stable(e) {
                         reg[0].repl=OptIndex(e)
                         if o_regs[e].constant {
                             reg[0].constant=true
@@ -2175,6 +2252,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                     reg[0].db=ins[0].b
                     reg[0].dva=o_regs[int64(ins[0].a)].ver
                     reg[0].dvb=o_regs[int64(ins[0].b)].ver
+                    if op =? 'gaddr' or op =? 'daddr' {reg[0].cval=ins[0].imm}
                 }
             } else if reg[0].stable {
                 reg[0].dop=OptIndex(oc_tag(ins))
@@ -2182,6 +2260,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 reg[0].db=ins[0].b
                 reg[0].dva=o_regs[int64(ins[0].a)].ver
                 reg[0].dvb=o_regs[int64(ins[0].b)].ver
+                if op =? 'gaddr' or op =? 'daddr' {reg[0].cval=ins[0].imm}
             }
             # CSE already decoded these operands. Account for the surviving
             # operation here instead of decoding it again through o_push.
@@ -2207,7 +2286,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 ix=int64(ins[0].dst)
                 vix=int64(o_regs[ix].ver)
             }
-            if (opt_allow_cse or o_loop_depth >? 0) and ((((mode & 15) =? 8) or ((mode & 32) not=? 0))) and ow_stable(v) {
+            if (opt_allow_cse or o_loop_depth >? 0) and ((((mode & 15) =? 8) or ((mode & 32) not=? 0))) and (ow_stable(v) or (int64(o_regs[v].dop) =? -2 and o_regs[v].dvb =? o_regs[v].ver)) {
                 ow_ht_put_gen(ow_load_key1(int64(ins[0].ty) mode a) ix ins[0].imm v ow_mem_gen(mode) int64(o_regs[a].ver) vix)
             }
             o_regs[a].nuse=(OptIndex(o_regs[a].nuse) + OptIndex(OptIndex(int64(1))))
@@ -2228,7 +2307,13 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         }
         else if (((opt_decode[oc_tag(ins)] & 4) not=? 0) and (not (((op =? 'call') and (ins[0].c =? 1))))) {
             if op =? 'call' and ins[0].c =? 4 {ow_kill_mem(64)}
-            else {ow_kill_all()}
+            else {
+                ow_kill_all()
+                if opt_allow_cse and (op =? 'zero' or op =? 'copy') and ins[0].imm >? 0 {
+                    ow_add_fact_one(int64(ins[0].a) 1)
+                    if op =? 'copy' {ow_add_fact_one(int64(ins[0].b) 1)}
+                }
+            }
         }
     }
     else {
@@ -4806,12 +4891,21 @@ opt_rewrite=():>void=>$unsafe {
     o_join_next.clear()
     o_loop_depth=0
     let skip:OptWord=0
+    let arrlen_depth:OptWord=-1
+    let arrlen_r:OptWord=-1
+    let arrlen_p:OptWord=-1
+    let arrlen_off:OptWord=8
+    let arrlen_mode:OptWord=72
     let dec=opt_decode
     loop pos in [0..opt_input_count) {
         o_cur_pos=pos
         let ins=(input + pos)
         let op=ins[0].op
-        if (skip >? 0) {
+        if (skip not=? 0) {
+            if skip <? 0 {
+                skip=(OptWord(skip) + OptWord(1))
+                continue
+            }
             if (((op =? 'block') or (op =? 'loop')) or (op =? 'if_')) {
                 skip=(OptWord(skip) + OptWord(int64(1)))
             }
@@ -4876,6 +4970,54 @@ opt_rewrite=():>void=>$unsafe {
                 }
                 continue
             }
+            if opt_allow_cse and o_cse and pos + 2 <? opt_input_count and (input + pos + 1)[0].op =? 'load' and ow_def_is(c 20) {
+                let cdb=int64(o_regs[c].db)
+                if ow_is_k(cdb) and o_regs[cdb].cval =? 0 {
+                    let ap=int64(o_regs[c].da)
+                    let ins1=input + pos + 1
+                    let ins2=input + pos + 2
+                    let lmode=int64(ins1[0].c)
+                    let loff=ins1[0].imm
+                    if ins1[0].op =? 'load' and (lmode =? 8 or lmode =? 72) and (loff =? 8 or loff =? 16) and int64(ins1[0].ty) =? 0 and int64(o_regs[int64(ins1[0].a)].repl) =? ap {
+                        let ar:OptWord=-1
+                        let end_pos:OptWord=-1
+                        if ins2[0].op =? 'end' {
+                            ar=int64(ins1[0].dst)
+                            end_pos=pos + 2
+                        } else if pos + 3 <? opt_input_count and ins2[0].op =? 'mov' and int64(ins2[0].a) =? int64(ins1[0].dst) and (input + pos + 3)[0].op =? 'end' and int64(ins2[0].dst) not=? int64(ins1[0].dst) {
+                            ar=int64(ins2[0].dst)
+                            end_pos=pos + 3
+                        }
+                        if ar >=? 0 and o_regs[ar].ndef =? 2 and o_regs[ar].first >? end_pos {
+                            let zpos:OptWord=-1
+                            if o_count >=? 1 and o_out[o_count - 1].op =? 'iconst' and int64(o_out[o_count - 1].dst) =? ar and o_out[o_count - 1].imm =? 0 {zpos=o_count - 1}
+                            else if o_count >=? 2 and o_out[o_count - 2].op =? 'iconst' and int64(o_out[o_count - 2].dst) =? ar and o_out[o_count - 2].imm =? 0 and int64(o_out[o_count - 1].dst) =? c {zpos=o_count - 2}
+                            if zpos >=? 0 {
+                                let ak1=ow_load_key1(0 (lmode | 2048) ap)
+                                let agen:OptWord=if lmode =? 72 {ow_mem_gen(72)} else {(OptWord(o_genh) << 32) | OptWord(o_gen)}
+                                let apv=int64(o_regs[ap].ver)
+                                let ae=ow_ht_available(ow_ht_slot(ak1 0 loff) agen apv 0)
+                                if ae >=? 0 and ow_vtype(ae) =? 0 and (ow_stable(ae) or (int64(o_regs[ae].dop) =? -2 and o_regs[ae].dvb =? o_regs[ae].ver)) {
+                                    o_out[zpos].op='nop'
+                                    working[0]=Ins('mov' 0 OptIndex(ar) OptIndex(ae) 0 0 0)
+                                    ow_transfer(working true)
+                                    o_regs[ar].dop=-2
+                                    o_regs[ar].da=OptIndex(ap)
+                                    o_regs[ar].dva=OptIndex(apv)
+                                    o_regs[ar].dvb=o_regs[ar].ver
+                                    skip=pos - end_pos
+                                    continue
+                                }
+                                arrlen_depth=ctl.length
+                                arrlen_r=ar
+                                arrlen_p=ap
+                                arrlen_off=loff
+                                arrlen_mode=lmode
+                            }
+                        }
+                    }
+                }
+            }
             ctl.push(OptControl(0 c o_nbr))
             ow_scope_open()
             ow_add_fact_true(c)
@@ -4926,12 +5068,30 @@ opt_rewrite=():>void=>$unsafe {
             let terminates=(((last.op =? 'ret') or (last.op =? 'trap')) or (((last.op =? 'call') and (last.c =? 1))))
             let noret=((c >=? 0) and terminates)
             ow_scope_close()
+            let was_arrlen=arrlen_depth >=? 0 and ctl.length =? arrlen_depth
+            let ar_done=arrlen_r
+            let ap_done=arrlen_p
+            let aoff_done=arrlen_off
+            let amode_done=arrlen_mode
+            if was_arrlen {arrlen_depth=-1}
             if ((last.op =? 'block') or (last.op =? 'if_')) {
                 # empty construct: drop it (an if's condition is pure)
                 ow_pop()
                 continue
             }
             ow_append(ins[0])
+            if was_arrlen {
+                o_regs[ar_done].dop=-2
+                o_regs[ar_done].da=OptIndex(ap_done)
+                o_regs[ar_done].dva=o_regs[ap_done].ver
+                o_regs[ar_done].dvb=o_regs[ar_done].ver
+                let agen:OptWord=if amode_done =? 72 {ow_mem_gen(72)} else {(OptWord(o_genh) << 32) | OptWord(o_gen)}
+                let apv=int64(o_regs[ap_done].ver)
+                ow_ht_put_gen(ow_load_key1(0 (amode_done | 2048) ap_done) 0 aoff_done ar_done agen apv 0)
+                if amode_done =? 72 {
+                    ow_ht_put_gen(ow_load_key1(0 72 ap_done) 0 aoff_done ar_done ow_mem_gen(72) apv 0)
+                }
+            }
             if noret {
                 if ((kind =? 3) and ((OptWord(nbr) + OptWord(int64(1))) =? o_nbr)) {
                     ow_add_fact_true(c)

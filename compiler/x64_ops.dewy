@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"ir_types.dewy" import (IrFn)
 from p"@lib/core/os.jo" import (eprint)
-from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vregs loop_s ra_loop_visits v_live vloc x_has_foreign_call)
+from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vregs loop_s ra_loop_visits v_live vloc vslot vsoff x_has_foreign_call x_has_slot)
 from p"check.jo" import (FK_INIT fns locals main_entry_fn main_fn prelude syms target_wasm target_windows watch_build)
 from p"checker_state.dewy" import (SK)
 from p"util.jo" import (intern)
@@ -23,7 +23,7 @@ from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
 from p"x64_module.dewy" import (nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
-from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_strip_dead_blocks)
+from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_slot_copy_elide opt_strip_dead_blocks)
 
 X64OpsWord:type=int64<overflow='wrap'>
 backend_debug_bindings=():>void=>$unsafe {
@@ -155,6 +155,11 @@ x64_function=():>void=>$unsafe {
         }
     }
     backend_analyze(@ir @ir_operand_layout dbg_on target_wasm ra_stat ra_on or priority priority)
+    if opt_release and not dbg_on and (ir.slot_size.length >? 0 or ir.ret <? 0) {
+        if opt_slot_copy_elide(@ir v_live vloc vslot vsoff) and ir.slot_size.length =? 0 {
+            x_has_slot=false
+        }
+    }
     nchk_fn=panic_bounds_lf
     xe_has_loop=loop_s.length >? 0
     xe_release=opt_release or xe_has_loop

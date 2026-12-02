@@ -595,6 +595,12 @@ let call_stack_bytes:XWord=0
 let uw_fo:XWord=0 # (Windows: the function's rbp is rsp + 16 uw_fo, its unwind codes at uw_at)
 let uw_at:XWord=0
 let x_no_frame:bool=false
+let x_sw_active:bool=false
+let x_sw_no_scratch:bool=false
+let x_sw_split:XWord=-1
+let x_sw_orig_loc:array<int64>=fill(0 16)
+let x_sw_abi_loc:array<int64>=fill(0 16)
+let x_sw_defs:array<int64>=fill(0 64)
 let x_rsp_nsave:XWord=0
 let x_rsp_sub:XWord=0
 let x_rsp_depth:XWord=0
@@ -898,6 +904,191 @@ x_all_calls_tail=():>bool=>$unsafe {
     }
     true
 }
+x_sw_use_ok=(u:XWord allow_c64:bool allow_glob:bool allow_none:bool):>bool=>$unsafe {
+    if u <? 0 or xe_vtype(u) not=? VI {return false}
+    if u <? xe_nparams {
+        return x_sw_orig_loc.ptr[u] not=? LOC_NONE
+    }
+    let ul=vloc[u]
+    if ul >=? 0 and ul <? XMM {return ul not=? 3 and ul not=? 5 and ul <? 12}
+    if ul =? LOC_CONST {return allow_c64 or fits32(vcval[u])}
+    if ul =? LOC_CONST64 {return allow_c64}
+    if ul =? LOC_GLOBAL {return allow_glob}
+    if ul =? LOC_NONE {return allow_none}
+    false
+}
+x_sw_find=():>XWord=>$unsafe {
+    if not xe_opt_release or xe_debug or xe_windows or not rsp_frame or xe_ncode <=? 2 {return -1}
+    let sm=ra_saved_mask
+    let no_real_call=not x_has_any_call or x_all_calls_tail()
+    if frame_size =? 0 and sm =? 0 and no_real_call and not x_has_slot and xe_nparams <=? 6 {return -1}
+    let ni:XWord=0
+    let nf:XWord=0
+    let param_int_mask:XWord=0
+    let orig_reg_mask:XWord=0
+    let orig_p=x_sw_orig_loc.ptr
+    let abi_p=x_sw_abi_loc.ptr
+    loop p in [0..xe_nparams) {
+        let ty=xe_vtype(p)
+        let orig=vloc[p]
+        orig_p[p]=orig
+        if ty =? VI {
+            if ni >=? 6 {return -1}
+            let abi=int_arg_regs[ni]
+            ni += 1
+            abi_p[p]=abi
+            if orig not=? LOC_NONE {
+                if orig not=? LOC_SPILL and (orig <? 0 or orig >=? XMM) {return -1}
+                param_int_mask |= (XWord(1) << abi)
+                if orig >=? 0 and orig <? XMM {orig_reg_mask |= (XWord(1) << orig)}
+            }
+        }
+        else if ty =? VF or ty =? VS {
+            if nf >=? 8 {return -1}
+            abi_p[p]=XMM + nf
+            nf += 1
+            if orig not=? LOC_NONE and orig not=? LOC_SPILL and orig <? XMM {return -1}
+        }
+        else {return -1}
+    }
+    let no_scratch=(param_int_mask & ((XWord(1) << RCX) | (XWord(1) << RDX))) not=? 0
+    x_sw_no_scratch=no_scratch
+    let defs_p=x_sw_defs.ptr
+    let ndefs:XWord=0
+    let depth:XWord=0
+    let blk_exit=false
+    let best_split:XWord=-1
+    let ins=xe_instructions
+    let lim=min(xe_ncode  96)
+    let p:XWord=0
+    loop p <? lim {
+        let op=ins[0].op
+        let ok=true
+        if op =? 'block' {
+            depth += 1
+            if depth =? 1 {blk_exit=false}
+        }
+        else if op =? 'if_' {
+            if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) {ok=false}
+            else {
+                depth += 1
+                if depth =? 1 {blk_exit=false}
+            }
+        }
+        else if op =? 'else_' {
+            if depth <=? 0 {ok=false}
+        }
+        else if op =? 'end' {
+            if depth <=? 0 {ok=false}
+            else {
+                depth -= 1
+                if depth =? 0 and blk_exit and p + 1 <? xe_ncode {
+                    let i:XWord=0
+                    loop i <? ndefs {
+                        let dv=defs_p[i]
+                        if XWord(v_live[dv].last) >=? p + 1 {
+                            let dvl=vloc[dv]
+                            if dvl =? RAX or (orig_reg_mask & (XWord(1) << dvl)) not=? 0 {
+                                ok=false
+                                break
+                            }
+                        }
+                        i += 1
+                    }
+                    if ok {best_split=p + 1}
+                }
+            }
+        }
+        else if op =? 'br' {
+            if depth <=? 0 or XWord(ins[0].imm) >=? depth {ok=false}
+        }
+        else if op =? 'brif' {
+            if depth <=? 0 or XWord(ins[0].imm) >=? depth or not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) {ok=false}
+        }
+        else if op =? 'ret' {
+            if depth <=? 0 {ok=false}
+            else {
+                let ra=XWord(ins[0].a)
+                if ra >=? 0 and not x_sw_use_ok(ra  true  true  false) {ok=false}
+                else {blk_exit=true}
+            }
+        }
+        else if op =? 'zero' {
+            let za=XWord(ins[0].a)
+            let za_reg=za >=? 0 and (if za <? xe_nparams {orig_p[za] not=? LOC_NONE and xe_vtype(za) =? VI} else {vloc[za] >=? 0 and vloc[za] <? XMM and vloc[za] not=? 3 and vloc[za] not=? 5 and vloc[za] <? 12})
+            if not za_reg or XWord(ins[0].imm) >? INLINE_COPY {ok=false}
+        }
+        else if op =? 'store' {
+            let mode=XWord(ins[0].c)
+            if (mode & (M_FLOAT | M_INDEX)) not=? 0 or not x_sw_use_ok(XWord(ins[0].a)  false  true  false) or not x_sw_use_ok(XWord(ins[0].b)  true  true  false) {ok=false}
+        }
+        else if op =? 'nop' or op =? 'assume' {}
+        else {
+            let d=XWord(ins[0].dst)
+            if d <? xe_nparams {ok=false}
+            else {
+                let dl=vloc[d]
+                if dl >=? 0 {
+                    if dl >=? XMM or dl =? 3 or dl =? 5 or dl >=? 12 or (param_int_mask & (XWord(1) << dl)) not=? 0 or ndefs >=? 64 {ok=false}
+                    else {defs_p[ndefs]=d; ndefs += 1}
+                }
+                else if dl not=? LOC_NONE and dl not=? LOC_CONST and dl not=? LOC_CONST64 and dl not=? LOC_GLOBAL {ok=false}
+            }
+            if ok {
+                let tag=int64((ins as ptr<uint32>)[0]) & 127
+                if op =? 'iconst' or op =? 'gaddr' or op =? 'daddr' or op =? 'faddr' {}
+                else if op =? 'mov' {
+                    if xe_vtype(d) not=? VI or not x_sw_use_ok(XWord(ins[0].a)  true  true  false) {ok=false}
+                }
+                else if op =? 'load' {
+                    let mode=XWord(ins[0].c)
+                    if (mode & (M_FLOAT | M_NULLF)) not=? 0 {ok=false}
+                    else if (mode & M_INDEX) not=? 0 {
+                        if no_scratch or not x_sw_use_ok(XWord(ins[0].a)  false  true  false) or not x_sw_use_ok(XWord(ins[0].b)  false  false  false) {ok=false}
+                    }
+                    else if not x_sw_use_ok(XWord(ins[0].a)  false  true  false) {ok=false}
+                }
+                else if tag >=? 19 and tag <=? 28 {
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  true) {ok=false}
+                }
+                else if op =? 'and_' {
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  true) {ok=false}
+                }
+                else if op =? 'add' or op =? 'sub' or op =? 'or_' or op =? 'xor' or op =? 'mul' {
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  false) {ok=false}
+                }
+                else if op =? 'shl' or op =? 'shru' or op =? 'shrs' {
+                    if op =? 'shl' and vloc[d] =? LOC_NONE {
+                        if not x_sw_use_ok(XWord(ins[0].a)  false  false  false) or not x_sw_use_ok(XWord(ins[0].b)  false  false  true) {ok=false}
+                    }
+                    else {
+                        let b_ok=if no_scratch {vloc[XWord(ins[0].b)] =? LOC_CONST} else {x_sw_use_ok(XWord(ins[0].b)  false  false  true)}
+                        if not b_ok or not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  false  false) {ok=false}
+                    }
+                }
+                else if op =? 'neg' or op =? 'not_' or op =? 'sext8' or op =? 'sext16' or op =? 'sext32' or op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  false) {ok=false}
+                }
+                else {ok=false}
+            }
+        }
+        if not ok {break}
+        ins=ins + 1
+        p += 1
+    }
+    best_split
+}
+x_sw_apply_params=():>void=>$unsafe {
+    let orig_p=x_sw_orig_loc.ptr
+    let abi_p=x_sw_abi_loc.ptr
+    loop p in [0..xe_nparams) {
+        if orig_p[p] not=? LOC_NONE {vloc[p]=abi_p[p]}
+    }
+}
+x_sw_restore_params=():>void=>$unsafe {
+    let orig_p=x_sw_orig_loc.ptr
+    loop p in [0..xe_nparams) {vloc[p]=orig_p[p]}
+}
 emit_prologue=():>void=>$unsafe {
     let sm=ra_saved_mask
     let no_real_call=not x_has_any_call or x_all_calls_tail()
@@ -1052,7 +1243,7 @@ emit_prologue=():>void=>$unsafe {
         }
         let off=16 + 8 * stack_k
         stack_k += 1
-        if vloc[p] =? LOC_NONE {continue}
+        if vloc[p] =? LOC_NONE or (vloc[p] =? LOC_SPILL and xe_spill[p] >? 0) {continue}
         if ty =? VI {
             mov_rm(RAX  FRAME  off)
             st(p  RAX)
@@ -1066,7 +1257,7 @@ emit_prologue=():>void=>$unsafe {
 emit_tail_epilogue=():>void=>$unsafe {
     let sm=ra_saved_mask
     if rsp_frame {
-        if x_no_frame {return}
+        if x_no_frame or x_sw_active {return}
         let sub_b:XWord=x_rsp_sub
         if sub_b >? 0 {
             rex(true  0  0  RSP  false)
@@ -1106,7 +1297,7 @@ emit_tail_epilogue=():>void=>$unsafe {
 emit_epilogue=():>void=>$unsafe {
     let sm=ra_saved_mask
     if rsp_frame {
-        if x_no_frame {
+        if x_no_frame or x_sw_active {
             b(0xC3)
             return
         }
@@ -1856,7 +2047,10 @@ cmp_ops=(a:XWord bb:XWord branch:bool=false):>void=>$unsafe {
         }
         else if l =? LOC_SPILL {
             if b_fwd {size=3}
-            else {size=if xe_spill[bb] >=? - 128 and xe_spill[bb] <=? 127 {4} else {7}}
+            else {
+                let sd=xe_spill[bb] + (if rsp_frame {frame_size + rsp_extra} else {0})
+                size=if sd >=? -128 and sd <=? 127 {if rsp_frame {5} else {4}} else {if rsp_frame {8} else {7}}
+            }
         }
         else if l <? 0 or l >=? XMM {
             ld(RCX  bb)
@@ -2985,6 +3179,7 @@ x_emit_mov=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             ret_in_rax=pcur + 1
             return
         }
+        if dl =? LOC_SPILL and vloc[a] =? LOC_SPILL and xe_spill[d] =? xe_spill[a] {return}
         if dl =? LOC_SPILL and vloc[a] =? LOC_CONST and fits32(vcval[a]) {
             rex(true  0  0  FRAME  false)
             b(0xC7)
@@ -2998,6 +3193,7 @@ x_emit_mov=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         }
     }
     else {
+        if dl =? LOC_SPILL and vloc[a] =? LOC_SPILL and xe_spill[d] =? xe_spill[a] {return}
         let x=xdreg(d  0)
         lds(x  a  xe_vtype(d))
         sts(d  x  xe_vtype(d))
@@ -3617,17 +3813,53 @@ x_next_emitted=(start:XWord):>XWord=>$unsafe {
     }
     xe_ncode
 }
+x_bt_ops=(mask:XWord bit:XWord branch:bool):>void=>$unsafe {
+    let rm=reg_of(mask  RAX)
+    let rb=reg_of(bit  RCX)
+    if branch and ra_on {cmp_branch_pad(10)}
+    rex(true  rb  0  rm  false)
+    b16(0xA30F)
+    modrr(rb  rm)
+}
 x_mask_test=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
     let d=XWord(ins[0].dst)
     if xe_debug or pos + 1 >=? xe_ncode or v_live[d].ndef not=? 1 or v_live[d].nuse not=? 1 {return false}
     let p1=x_next_real(pos + 1)
     if p1 >=? xe_ncode {return false}
     let next=xe_instructions + p1
+    let bt_ok=false
+    let bt_mask:XWord=-1
+    let bt_bit:XWord=-1
+    if xe_opt_release and cmp_load <? 0 and pos >? 0 {
+        let psh=ins - 1
+        if psh[0].op =? 'shl' {
+            let sd=XWord(psh[0].dst)
+            if vloc[sd] =? LOC_NONE {
+                let sa=XWord(psh[0].a)
+                let sb=XWord(psh[0].b)
+                if vloc[sa] =? LOC_CONST and vcval[sa] =? 1 and ((XWord(ins[0].a) =? sd) not=? (XWord(ins[0].b) =? sd)) {
+                    bt_mask=if XWord(ins[0].a) =? sd {XWord(ins[0].b)} else {XWord(ins[0].a)}
+                    bt_bit=sb
+                    if vloc[bt_bit] =? LOC_NONE and pos >=? 2 {
+                        let pa=ins - 2
+                        if pa[0].op =? 'and_' and XWord(pa[0].dst) =? bt_bit {
+                            let aa=XWord(pa[0].a)
+                            let ab=XWord(pa[0].b)
+                            if vloc[ab] =? LOC_CONST and vcval[ab] =? 63 {bt_bit=aa}
+                            else if vloc[aa] =? LOC_CONST and vcval[aa] =? 63 {bt_bit=ab}
+                        }
+                    }
+                    bt_ok=true
+                }
+            }
+        }
+    }
     if(next[0].op =? 'if_' or next[0].op =? 'brif') and XWord(next[0].a) =? d {
         x_branch_pos=p1
-        x_test_ops(XWord(ins[0].a)  XWord(ins[0].b)  true)
+        if bt_ok {x_bt_ops(bt_mask  bt_bit  true)}
+        else {x_test_ops(XWord(ins[0].a)  XWord(ins[0].b)  true)}
         x_branch_pos=-1
-        fused_cc=CC_NE
+        fused_cc=if bt_ok {CC_B} else {CC_NE}
         return true
     }
     if next[0].op not=? 'eq' and next[0].op not=? 'ne' {return false}
@@ -3644,9 +3876,10 @@ x_mask_test=(pos:XWord ins:ptr<Ins>):>bool=>$unsafe {
     }
     let branch=next_branch and v_live[result].nuse =? 1
     if branch {x_branch_pos=p2}
-    x_test_ops(XWord(ins[0].a)  XWord(ins[0].b)  branch)
+    if bt_ok {x_bt_ops(bt_mask  bt_bit  branch)}
+    else {x_test_ops(XWord(ins[0].a)  XWord(ins[0].b)  branch)}
     x_branch_pos=-1
-    let cc:XWord=if next[0].op =? 'eq' {CC_E} else {CC_NE}
+    let cc:XWord=if bt_ok {if next[0].op =? 'eq' {CC_AE} else {CC_B}} else {if next[0].op =? 'eq' {CC_E} else {CC_NE}}
     if branch {fused_cc=cc}
     else {
         let r=dreg(result  RAX)
@@ -3791,12 +4024,29 @@ x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         }
     }
     else {
-        ld(r  a)
-        let rb=reg_of(bb  RCX)
-        rex(true  r  0  rb  false)
-        b(0x0F)
-        b(0xAF)
-        modrr(r  rb)
+        let a_fwd=xe_opt_release and not xe_debug and not x_in_cold and vloc[a] =? LOC_SPILL and a =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip
+        let b_fwd=xe_opt_release and not xe_debug and not x_in_cold and l =? LOC_SPILL and bb =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip
+        let fwd_r=x_last_spill_r
+        if vloc[a] =? LOC_SPILL and not a_fwd and l not=? LOC_SPILL and vloc[a] not=? r {
+            let temp=a; a=bb; bb=temp
+            l=vloc[bb]
+            let tf=a_fwd; a_fwd=b_fwd; b_fwd=tf
+        }
+        if a_fwd {mov_rr(r  fwd_r)}
+        else {ld(r  a)}
+        if l =? LOC_SPILL and not (b_fwd and (a =? bb or r not=? fwd_r)) {
+            rex(true  r  0  FRAME  false)
+            b(0x0F)
+            b(0xAF)
+            mem(r  FRAME  xe_spill[bb])
+        }
+        else {
+            let rb=if b_fwd and (a =? bb or r not=? fwd_r) {fwd_r} else {reg_of(bb  RCX)}
+            rex(true  r  0  rb  false)
+            b(0x0F)
+            b(0xAF)
+            modrr(r  rb)
+        }
     }
     st(d  r)
 }
@@ -4016,6 +4266,15 @@ x_emit_shl=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         }
         return
     }
+    if xe_opt_release and not xe_debug and op not=? 'rot32' and vloc[bb] =? LOC_NONE and pos >? 0 {
+        let pb=ins - 1
+        if pb[0].op =? 'and_' and XWord(pb[0].dst) =? bb {
+            let pa=XWord(pb[0].a)
+            let pbb=XWord(pb[0].b)
+            if vloc[pbb] =? LOC_CONST and vcval[pbb] =? 63 {bb=pa}
+            else if vloc[pa] =? LOC_CONST and vcval[pa] =? 63 {bb=pbb}
+        }
+    }
     ld(RCX  bb)
     let ret_dir=x_ret_direct(pos d)
     let r=if ret_dir {RAX} else {dreg(d  RAX)}
@@ -4059,7 +4318,7 @@ swap_icmp=(op:Op):>Op=>match op {
     _ => op
 }
 x_try_bitmask_brif=(pos:XWord p1:XWord a:XWord bb:XWord depth:XWord):>bool=>$unsafe {
-    if p1 not=? x_next_noblk(pos + 1) or cmp_load >=? 0 or cmp_reload_at >=? 0 or depth <? 0 or depth >=? xctl_n {return false}
+    if (x_sw_active and x_sw_no_scratch) or p1 not=? x_next_noblk(pos + 1) or cmp_load >=? 0 or cmp_reload_at >=? 0 or depth <? 0 or depth >=? xctl_n {return false}
     let la=vloc[a]
     if not ((la >=? 3 and la <? XMM) or la =? LOC_SPILL) {return false}
     if vloc[bb] not=? LOC_CONST {return false}
@@ -4128,22 +4387,23 @@ x_try_bitmask_brif=(pos:XWord p1:XWord a:XWord bb:XWord depth:XWord):>bool=>$uns
             }
         }
     }
-    if cnt <? 3 {return false}
-    let base:XWord=if lo >=? 0 and hi <=? 63 {0} else {lo}
-    let span:XWord=hi - base
-    if span <=? 0 {return false}
-    let mask:XWord=XWord(1) << (k0 - base)
+    if cnt <? 2 {return false}
+    let span_lh:XWord=hi - lo
+    if span_lh <=? 0 {return false}
+    let mask_lo:XWord=XWord(1) << (k0 - lo)
     cur=x_next_noblk(p1 + 1)
     loop cur <=? last_brif {
         let ni=xe_instructions + cur
         let na=XWord(ni[0].a)
         let nb=XWord(ni[0].b)
         let kv=if na =? a {vcval[nb]} else {vcval[na]}
-        mask=mask | (XWord(1) << (kv - base))
+        mask_lo=mask_lo | (XWord(1) << (kv - lo))
         let np=x_next_noblk(cur + 1)
         cur=x_next_noblk(np + 1)
     }
-    if has_tail {mask=mask | (XWord(1) << (tail_k - base))}
+    if has_tail {mask_lo=mask_lo | (XWord(1) << (tail_k - lo))}
+    let is_contig=(span_lh =? 63 and mask_lo =? -1) or (span_lh <? 63 and mask_lo =? ((XWord(1) << (span_lh + 1)) - 1))
+    if not is_contig and cnt <? 3 {return false}
     let invert=false
     let tdepth=depth
     let skip_to=last_brif
@@ -4167,6 +4427,26 @@ x_try_bitmask_brif=(pos:XWord p1:XWord a:XWord bb:XWord depth:XWord):>bool=>$uns
         }
     }
     let rx:XWord=reg_of(a  RDX)
+    if is_contig {
+        let rk:XWord=rx
+        if lo not=? 0 {
+            lea(RCX  rx  0 - lo)
+            rk=RCX
+        }
+        if x_loop_depth >? 0 and ra_on {cmp_branch_pad(10)}
+        rex(true  0  0  rk  false)
+        b(0x83)
+        modrr(7  rk)
+        b(span_lh)
+        branch_target_jcc(tdepth  if invert {CC_A} else {CC_BE})
+        x_skip_end=skip_to
+        x_last_cmp_ip=-1
+        x_last_spill_v=-1
+        return true
+    }
+    let base:XWord=if lo >=? 0 and hi <=? 63 {0} else {lo}
+    let span:XWord=hi - base
+    let mask:XWord=if base =? 0 {mask_lo << lo} else {mask_lo}
     let rk:XWord=rx
     if base not=? 0 {
         lea(RCX  rx  0 - base)
@@ -5336,6 +5616,29 @@ x_ensure_rc_stub=():>XWord=>$unsafe {
     }
     x_rc_stub
 }
+x_rc_mt_check=():>XWord=>$unsafe {
+    let mbase=XWord(x_code[0].length)
+    let mp=x_bytes(12)
+    let mq=mp as ptr<uint64>
+    mq[0]=0x80000000000D8D48
+    let mq4=(mp + 8) as ptr<uint32>
+    mq4[0]=uint32(0x00750039)
+    x_data_fix[0].push([mbase + 3  1  xe_mt_active])
+    mbase + 11
+}
+
+x_rc_stub_call=(r:XWord target_lf:XWord):>void=>$unsafe {
+    if r not=? RAX {mov_rr(RAX  r)}
+    let sbase=XWord(x_code[0].length)
+    let sp=x_bytes(12)
+    let sq=sp as ptr<uint64>
+    sq[0]=0xE8000000000D8D48
+    let sq4=(sp + 8) as ptr<uint32>
+    sq4[0]=uint32(0)
+    call_fix.push([sbase + 3  target_lf])
+    stub_fix.push([sbase + 8  x_ensure_rc_stub()])
+}
+
 x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let a=XWord(ins[0].a)
     let bb=XWord(ins[0].b)
@@ -5374,7 +5677,44 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         # inline: x's refcount one more while more than zero; f(x) through the stub
         # keeping every register when threads run (atomically there)
         let a0=XWord(xe_arguments[a])
-        ld(RAX  a0)
+        if xe_opt_release and not xe_debug {
+            if vloc[a0] =? LOC_CONST and vcval[a0] =? 0 {return}
+            let nn=ins[0].ty =? -2
+            let r:XWord=if not x_in_cold and vloc[a0] =? LOC_SPILL and a0 =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip and x_last_spill_r >=? 0 and x_last_spill_r <? XMM {x_last_spill_r} else {reg_of(a0  RAX)}
+            if r not=? RAX or nn {
+                let j1:XWord=-1
+                if not nn {
+                    op_rr(0x85  true  r  r)
+                    b16(0x0074)
+                    j1=XWord(x_code[0].length) - 1
+                }
+                rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(0)
+                b16(0x007E)
+                let j2=XWord(x_code[0].length) - 1
+                if xe_mt_active <? 0 {
+                    rex(true  0  0  r  false); b(0xFF); mem(0  r  0)
+                    let end_ip=XWord(x_code[0].length)
+                    if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                    x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                } else {
+                    let j3=x_rc_mt_check()
+                    rex(true  0  0  r  false); b(0xFF); mem(0  r  0)
+                    b16(0x00EB)
+                    let j4=XWord(x_code[0].length) - 1
+                    let slow_ip=XWord(x_code[0].length)
+                    x_rc_stub_call(r  XWord(ins[0].imm))
+                    let end_ip=XWord(x_code[0].length)
+                    if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                    x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                    x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                    x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
+                    if ipos not=? 0 {call_sites.push(end_ip); call_sites.push(ipos)}
+                }
+                return
+            }
+        } else {
+            ld(RAX  a0)
+        }
         if xe_mt_active <? 0 {
             let p=x_bytes(14)
             let q=p as ptr<uint64>
@@ -5402,7 +5742,97 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         # inline: x's refcount one less while more than one is left; f(x) through the
         # stub keeping every register when threads run or for the last reference (freeing)
         let a0=XWord(xe_arguments[a])
-        ld(RAX  a0)
+        if xe_opt_release and not xe_debug {
+            if vloc[a0] =? LOC_CONST and vcval[a0] =? 0 {return}
+            let nn=ins[0].ty =? -2
+            let r:XWord=if not x_in_cold and vloc[a0] =? LOC_SPILL and a0 =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip and x_last_spill_r >=? 0 and x_last_spill_r <? XMM {x_last_spill_r} else {reg_of(a0  RAX)}
+            if r not=? RAX or nn {
+                let j1:XWord=-1
+                if not nn {
+                    op_rr(0x85  true  r  r)
+                    b16(0x0074)
+                    j1=XWord(x_code[0].length) - 1
+                }
+                if xe_mt_active <? 0 {
+                    if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
+                        rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(0)
+                        b16(0x007E)
+                        let j2=XWord(x_code[0].length) - 1
+                        rex(true  0  0  r  false); b(0xFF); mem(1  r  0)
+                        b16(0x0075)
+                        let j3=XWord(x_code[0].length) - 1
+                        x_rc_stub_call(r  xe_free_lf)
+                        let end_ip=XWord(x_code[0].length)
+                        if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                        x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                        x_code[0].ptr[j3]=uint8(end_ip - (j3 + 1))
+                    } else {
+                        rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(1)
+                        b16(0x007C)
+                        let j2=XWord(x_code[0].length) - 1
+                        b16(0x0074)
+                        let j3=XWord(x_code[0].length) - 1
+                        rex(true  0  0  r  false); b(0xFF); mem(1  r  0)
+                        b16(0x00EB)
+                        let j4=XWord(x_code[0].length) - 1
+                        let slow_ip=XWord(x_code[0].length)
+                        x_rc_stub_call(r  XWord(ins[0].imm))
+                        let end_ip=XWord(x_code[0].length)
+                        if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                        x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                        x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                        x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
+                    }
+                } else if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
+                    rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(0)
+                    b16(0x007E)
+                    let j2=XWord(x_code[0].length) - 1
+                    let j3=x_rc_mt_check()
+                    rex(true  0  0  r  false); b(0xFF); mem(1  r  0)
+                    b16(0x0075)
+                    let j4=XWord(x_code[0].length) - 1
+                    if r not=? RAX {mov_rr(RAX  r)}
+                    let fbase=XWord(x_code[0].length)
+                    let fp=x_bytes(9)
+                    let fq=fp as ptr<uint64>
+                    fq[0]=0xEB000000000D8D48
+                    fp[8]=uint8(0)
+                    let j5=fbase + 8
+                    call_fix.push([fbase + 3  xe_free_lf])
+                    let slow_ip=XWord(x_code[0].length)
+                    x_rc_stub_call(r  XWord(ins[0].imm))
+                    let end_ip=XWord(x_code[0].length)
+                    let call_ip=end_ip - 5
+                    if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                    x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                    x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                    x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
+                    x_code[0].ptr[j5]=uint8(call_ip - (j5 + 1))
+                } else {
+                    rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(1)
+                    b16(0x007C)
+                    let j2=XWord(x_code[0].length) - 1
+                    b16(0x0074)
+                    let j3=XWord(x_code[0].length) - 1
+                    let j4=x_rc_mt_check()
+                    rex(true  0  0  r  false); b(0xFF); mem(1  r  0)
+                    b16(0x00EB)
+                    let j5=XWord(x_code[0].length) - 1
+                    let slow_ip=XWord(x_code[0].length)
+                    x_rc_stub_call(r  XWord(ins[0].imm))
+                    let end_ip=XWord(x_code[0].length)
+                    if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                    x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                    x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                    x_code[0].ptr[j4]=uint8(slow_ip - (j4 + 1))
+                    x_code[0].ptr[j5]=uint8(end_ip - (j5 + 1))
+                }
+                if ipos not=? 0 {call_sites.push(XWord(x_code[0].length)); call_sites.push(ipos)}
+                return
+            }
+        } else {
+            ld(RAX  a0)
+        }
         let base=XWord(x_code[0].length)
         if xe_mt_active <? 0 {
             if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
@@ -5474,7 +5904,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             b(0xE9)
             b32(0)
             call_fix.push([XWord(x_code[0].length) - 4  XWord(ins[0].imm)])
-            if rsp_frame and not x_no_frame {
+            if rsp_frame and not x_no_frame and not x_sw_active {
                 let sm=ra_saved_mask
                 rsp_row(x_rsp_depth | (if (sm & (XWord(1) << 5)) not=? 0 {XWord(0x20000000)} else {XWord(0)}))
             }
@@ -5709,7 +6139,7 @@ x_in_call_pos=(p:XWord calls:ptr<XWord> ncalls:XWord):>bool=>$unsafe {
 # (e.g. exact_chain_store 128-bit fallback, array push grow/bump slow path) to the function tail
 # so the hot fast path falls straight through without an unconditional jump or cold-code I-cache bloat.
 x_cold_br_end=(pos:XWord depth:XWord):>XWord=>$unsafe {
-    if x_loop_line not=? 32 or xe_debug or x_in_cold or x_loop_depth <=? 0 or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 {return -1}
+    if x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or x_loop_depth <=? 0 or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 {return -1}
     if depth <? 1 or depth >? 3 or xctl_n <=? depth or pos + 2 >=? xe_ncode or xe_instructions[pos + 1].op not=? 'end' {return -1}
     let target=xctl_n - 1 - depth
     if xctl_p[xctl_n - 1].fix_head <? 0 {return -1}
@@ -5765,7 +6195,7 @@ x_defer_cold_br=(pos:XWord depth:XWord):>bool=>$unsafe {
 # function tail so the hot path falls through without taken branches or cold code bloat.
 # Bounded O(16) lookahead; skipped in debug builds to keep dbg_pos monotonic.
 x_cold_if_end=(pos:XWord):>XWord=>$unsafe {
-    if x_loop_line not=? 32 or xe_debug or x_in_cold or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 {return -1}
+    if x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 {return -1}
     let limit=min(xe_ncode  pos + 17)
     let last:XWord=-1
     let q=pos + 1
@@ -5791,7 +6221,7 @@ x_cold_if_end=(pos:XWord):>XWord=>$unsafe {
     -1
 }
 x_try_fuse_arrlen_branch=(pos:XWord ins:ptr<Ins> r:XWord):>bool=>$unsafe {
-    if x_in_cold or pos + 6 >=? xe_ncode or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 or x_flags_live {return false}
+    if (x_sw_active and x_sw_no_scratch) or x_in_cold or pos + 6 >=? xe_ncode or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 or x_flags_live {return false}
     let keep_r=v_live[r].nuse >? 1
     let rr:XWord=vloc[r]
     if keep_r and (rr <? 0 or rr >=? XMM) {return false}
@@ -7322,8 +7752,19 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
             k += 1
         }
     }
-    emit_prologue()
-    let body_start=x_hdr[1]
+    x_sw_active=false
+    x_sw_no_scratch=false
+    x_sw_split=x_sw_find()
+    let body_start:XWord=0
+    if x_sw_split >? 0 {
+        x_sw_active=true
+        x_sw_apply_params()
+        body_start=x_hdr[1]
+    }
+    else {
+        emit_prologue()
+        body_start=x_hdr[1]
+    }
     if xe_debug or XWord(save_list.length) >? 1 {x64_emit_prep_cold()}
     if dbg_epis.length >? 0 {dbg_epis.clear()}
     let ci:XWord=0
@@ -7336,6 +7777,15 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
     let not_dbg=not xe_debug
     let is_rel=xe_release and not_dbg
     loop pos in [0..ncode) {
+        if x_sw_active and pos =? x_sw_split {
+            x_sw_active=false
+            x_sw_no_scratch=false
+            x_sw_restore_params()
+            x_last_spill_v=-1
+            x_last_cmp_ip=-1
+            emit_prologue()
+            x_padding_floor=x_hdr[1]
+        }
         if x_skip_end >=? 0 and x_loop_line =? 32 and not_dbg {
             if pos =? next_call {
                 ci += 1
@@ -7692,6 +8142,11 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         }
         if nchk_open >=? 0 and x_hdr[1] >? nchk_start and fold_load <? 0 and cmp_load <? 0 {nchk_close()}
         ins=ins + 1
+    }
+    if x_sw_active {
+        x_sw_active=false
+        x_sw_no_scratch=false
+        x_sw_restore_params()
     }
     if (x_cold_ifs.length | x_cold_blks.length | x_int_fail.length) not=? 0 {x64_emit_finish_cold()}
     if xe_debug {dbg_pos.ptr[xe_ncode] = XWord(x_code[0].length)}

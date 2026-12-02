@@ -4,10 +4,11 @@ from p"opt_workspace.dewy" import (
     opt_allow_cse opt_args opt_has_loops opt_vtypes opt_ir o_dead_first o_dead_limit o_fact_nbr o_fact_scope o_flow o_flow_at o_reg_count
     o_reg_storage o_regs opt_checked_flags opt_decode opt_operands
 )
-from p"ir_types.dewy" import (Op Ins IrFn)
+from p"ir_types.dewy" import (Op Ins IrFn IrUsePlan)
 
 # Word arithmetic preserves Jo overflow; IR IDs and bounded cursors are fixed width.
 OptWord:type=int64<overflow='wrap'>
+OptUWord:type=uint64<overflow='wrap'>
 OptIndex:type=int32<overflow='wrap'>
 
 oc_tag=(ins:ptr<Ins>):>int64=>$unsafe {
@@ -519,6 +520,363 @@ let oc_bb_use:array<int32>=[]
 let oc_bb_def:array<int32>=[]
 let oc_bb_zero:array<uint8>=[]
 let oc_bb_out:array<Ins>=[]
+
+let oc_sc_sdefs:array<int32>=[]
+let oc_sc_copies:array<int32>=[]
+let oc_sc_zeros:array<int32>=[]
+
+oc_sc_is_ctrl=(op:Op):>bool=>match op {
+    <'block'|'loop'|'if_'|'else_'|'end'|'br'|'brif'|'brtable'|'ret'|'trap'> => true
+    _ => false
+}
+
+oc_sc_no_mem_pure=(op:Op):>bool=>match op {
+    <'nop'|'assume'|'iconst'|'fconst'|'mov'|'gaddr'|'daddr'|'faddr'|'slot'|'add'|'sub'|'mul'|'and_'|'or_'|'xor'|'shl'|'shrs'|'shru'|'neg'|'not_'|'eq'|'ne'|'lts'|'les'|'gts'|'ges'|'ltu'|'leu'|'gtu'|'geu'|'sext8'|'sext16'|'sext32'|'zext8'|'zext16'|'zext32'|'fadd'|'fsub'|'fmul'|'fneg'|'i2f'|'u2f'|'f2i'|'f2f'|'bits2f'|'f2bits'> => true
+    _ => false
+}
+
+oc_sc_has_use=(ins:ptr<Ins> args_p:ptr<int32> ops_p:ptr<int64> v:OptWord):>bool=>$unsafe {
+    let mode=ops_p[OptWord((ins as ptr<uint32>)[0]) & 127]
+    if (mode & 16) not=? 0 {
+        let a0=OptWord(ins[0].a)
+        let a1=a0 + OptWord(ins[0].b)
+        loop k in [a0..a1) {
+            if OptWord(args_p[k]) =? v {return true}
+        }
+        return (mode & 128) not=? 0 and OptWord(ins[0].c) =? v
+    }
+    let nu=mode & 7
+    if (mode & 256) not=? 0 and ins[0].a <? 0 {nu=0}
+    if (mode & 32) not=? 0 and (OptWord(ins[0].c) & 128) not=? 0 {nu += 1}
+    if (mode & 64) not=? 0 and (mode & 32) =? 0 {nu += 1}
+    if nu >? 0 and OptWord(ins[0].a) =? v {return true}
+    if nu >? 1 and OptWord(ins[0].b) =? v {return true}
+    if nu >? 2 {
+        if (mode & 64) not=? 0 {return OptWord(ins[0].dst) =? v}
+        return OptWord(ins[0].c) =? v
+    }
+    false
+}
+
+oc_sc_scan_uses=(cp:ptr<Ins> args_p:ptr<int32> ops_p:ptr<int64> lo:OptWord hi:OptWord v:OptWord):>[OptWord OptWord bool]=>$unsafe {
+    let first_u:OptWord=-1
+    let cnt:OptWord=0
+    let esc=false
+    loop q in [lo..hi) {
+        let qi=cp + q
+        let tag=OptWord((qi as ptr<uint32>)[0]) & 127
+        let mode=ops_p[tag]
+        if mode =? 0 {continue}
+        if (mode & 16) not=? 0 {
+            let a0=OptWord(qi[0].a)
+            let a1=a0 + OptWord(qi[0].b)
+            loop k in [a0..a1) {
+                if OptWord(args_p[k]) =? v {
+                    if first_u <? 0 {first_u=q}
+                    cnt += 1; esc=true
+                }
+            }
+            if (mode & 128) not=? 0 and OptWord(qi[0].c) =? v {
+                if first_u <? 0 {first_u=q}
+                cnt += 1; esc=true
+            }
+        } else {
+            let nu=mode & 7
+            if (mode & 256) not=? 0 and qi[0].a <? 0 {nu=0}
+            if (mode & 32) not=? 0 and (OptWord(qi[0].c) & 128) not=? 0 {nu += 1}
+            if (mode & 64) not=? 0 and (mode & 32) =? 0 {nu += 1}
+            if nu >? 0 and OptWord(qi[0].a) =? v {
+                if first_u <? 0 {first_u=q}
+                cnt += 1
+                if tag not=? 59 and tag not=? 60 and tag not=? 66 and tag not=? 65 {esc=true}
+            }
+            if nu >? 1 and OptWord(qi[0].b) =? v {
+                if first_u <? 0 {first_u=q}
+                cnt += 1
+                if tag not=? 65 {esc=true}
+            }
+            if nu >? 2 {
+                let u:OptWord=if (mode & 64) not=? 0 {OptWord(qi[0].dst)} else {OptWord(qi[0].c)}
+                if u =? v {
+                    if first_u <? 0 {first_u=q}
+                    cnt += 1; esc=true
+                }
+            }
+        }
+    }
+    [first_u cnt esc]
+}
+
+# Demand-driven release-only temp-slot copy elision (slot->slot and pure constructor->any dst)
+# plus redundant zero-store / fully-overwritten zero elimination. Reuses backend_analyze v_live.
+opt_slot_copy_elide=(@ir:IrFn vl:ptr<IrUsePlan> loc_p:ptr<int64> vslot_p:ptr<int64> vsoff_p:ptr<int64>):>bool=>$unsafe {
+    let n:OptWord=OptWord(ir.code.length)
+    let nv:OptWord=OptWord(ir.vtypes.length)
+    let dec_p=opt_decode
+    let ops_p=opt_operands
+    if n <? 2 or nv <=? 0 or dec_p =? (uint64(0) as ptr<int64>) or ops_p =? (uint64(0) as ptr<int64>) {return false}
+    let ns:OptWord=OptWord(ir.slot_size.length)
+    let cp=ir.code.ptr
+    if oc_sc_copies.length >? 0 {__set_len(oc_sc_copies 0)}
+    if oc_sc_zeros.length >? 0 {__set_len(oc_sc_zeros 0)}
+    if ns >? OptWord(oc_sc_sdefs.length) {oc_sc_sdefs.resize(ns + 32)}
+    let s_defs=oc_sc_sdefs.ptr
+    if ns >? 0 {mem_set(s_defs as ptr<uint8> 0 ns * 4)}
+    let ins_s=cp
+    let end_s=cp + n
+    let idx_s:OptWord=0
+    loop ins_s <? end_s {
+        let tag=OptWord((ins_s as ptr<uint32>)[0]) & 127
+        if tag >=? 61 and tag <=? 66 {
+            if tag =? 61 {
+                let sl=OptWord(ins_s[0].a)
+                if sl >=? 0 and sl <? ns {s_defs[sl] += OptIndex(1)}
+            }
+            else if tag =? 65 {oc_sc_copies.push(OptIndex(idx_s))}
+            else if tag =? 66 {oc_sc_zeros.push(OptIndex(idx_s))}
+        }
+        ins_s=ins_s + 1
+        idx_s += 1
+    }
+    let ncopy:OptWord=OptWord(oc_sc_copies.length)
+    let nzero:OptWord=OptWord(oc_sc_zeros.length)
+    if nzero =? 0 and (ncopy =? 0 or ns =? 0) {return false}
+    let changed=false
+    let part1_changed=false
+    let vtypes_p=ir.vtypes.ptr
+    let nk:OptWord=OptWord(ir.kval.length)
+    let kval_p=if nk >? 0 {ir.kval.ptr} else {uint64(0) as ptr<int64>}
+    if ncopy >? 0 and ns >? 0 {
+        let npar:OptWord=OptWord(ir.nparams)
+        let args_p=ir.args.ptr
+        let sizes_p=ir.slot_size.ptr
+        let aligns_p=ir.slot_align.ptr
+        let copy_p=oc_sc_copies.ptr
+        loop pass in [0..2) {
+            let pass_chg=false
+            loop ci_idx in [OptWord(0)..ncopy) {
+                let p=OptWord(copy_p[ci_idx])
+                let ins=cp + p
+                if ins[0].op not=? 'copy' {continue}
+                let dst=OptWord(ins[0].a)
+                let src=OptWord(ins[0].b)
+                let sz=OptWord(ins[0].imm)
+                if dst =? src {
+                    ir.code[p]=Ins('nop' 0 -1 0 0 0 0)
+                    cp=ir.code.ptr
+                    changed=true; pass_chg=true
+                    continue
+                }
+                if src <? npar or src >=? nv or vl[src].ndef not=? OptIndex(1) or loc_p[src] not=? -3 or vsoff_p[src] not=? 0 {continue}
+                let s=OptWord(vslot_p[src])
+                if s <? 0 or s >=? ns or s_defs[s] not=? OptIndex(1) or sz <=? 0 or sz not=? OptWord(sizes_p[s]) {continue}
+                let p_def=OptWord(vl[src].first)
+                if OptWord(vl[src].last) not=? p or p_def <? 0 or p_def >=? p or cp[p_def].op not=? 'slot' or OptWord(cp[p_def].dst) not=? src {continue}
+                let w_lo=if p - 128 >? p_def + 1 {p - 128} else {p_def + 1}
+                let [p_first nuse_w src_esc]=oc_sc_scan_uses(cp args_p ops_p w_lo p src)
+                if p_first <? 0 or nuse_w + 1 not=? OptWord(vl[src].nuse) {continue}
+                # Case 1A: dst is also a non-escaping sole local slot of exact size
+                let did_elide=false
+                if dst >=? npar and dst <? nv and vl[dst].ndef =? OptIndex(1) and loc_p[dst] =? -3 and vsoff_p[dst] =? 0 {
+                    let d=OptWord(vslot_p[dst])
+                    if d >=? 0 and d <? ns and d not=? s and s_defs[d] =? OptIndex(1) and OptWord(sizes_p[d]) =? sz and OptWord(aligns_p[d]) >=? OptWord(aligns_p[s]) {
+                        let d_def=OptWord(vl[dst].first)
+                        let d_last=OptWord(vl[dst].last)
+                        if d_def >=? 0 and d_def <? n and cp[d_def].op =? 'slot' and OptWord(cp[d_def].dst) =? dst and d_last >=? p and d_last <? n {
+                            let [d_first_u _dcnt d_esc]=oc_sc_scan_uses(cp args_p ops_p d_def + 1 d_last + 1 dst)
+                            let hoist_d=d_def >? p_first and d_def <? p and (d_first_u <? 0 or d_first_u >=? p)
+                            if not d_esc and (d_def <? p_first or hoist_d) {
+                                if not src_esc {
+                                    let ok=true
+                                    loop q in [p_first..p) {
+                                        let qi=cp + q
+                                        if oc_sc_is_ctrl(qi[0].op) or oc_sc_has_use(qi args_p ops_p dst) {ok=false; break}
+                                    }
+                                    if ok {
+                                        if hoist_d {
+                                            ir.code[p_def]=ir.code[d_def]
+                                            ir.code[d_def]=Ins('nop' 0 -1 0 0 0 0)
+                                            vl[dst].first=OptIndex(p_def)
+                                        }
+                                        else {ir.code[p_def]=Ins('nop' 0 -1 0 0 0 0)}
+                                        cp=ir.code.ptr
+                                        loop q in [p_first..p) {
+                                            let qi=cp + q
+                                            let qop=qi[0].op
+                                            if (qop =? 'load' or qop =? 'store' or qop =? 'zero' or qop =? 'copy') and OptWord(qi[0].a) =? src {
+                                                let ci=ir.code[q]; ci.a=int32(dst); ir.code[q]=ci; cp=ir.code.ptr
+                                            }
+                                            if qop =? 'copy' and OptWord(cp[q].b) =? src {
+                                                let ci=ir.code[q]; ci.b=int32(dst); ir.code[q]=ci; cp=ir.code.ptr
+                                            }
+                                        }
+                                        ir.code[p]=Ins('nop' 0 -1 0 0 0 0)
+                                        cp=ir.code.ptr
+                                        ir.slot_size[s]=0
+                                        sizes_p=ir.slot_size.ptr
+                                        loc_p[src]=-1
+                                        vl[src].nuse=OptIndex(0)
+                                        vl[src].last=OptIndex(-1)
+                                        vl[dst].nuse=OptIndex(OptWord(vl[dst].nuse) + nuse_w - 1)
+                                        did_elide=true; changed=true; pass_chg=true
+                                    }
+                                }
+                                else if vl[src].nuse =? OptIndex(2) {
+                                    let fi=cp + p_first
+                                    if fi[0].op =? 'call' and fi[0].dst <? 0 and fi[0].b >=? 1 {
+                                        let ca0=OptWord(fi[0].a)
+                                        let cb=OptWord(fi[0].b)
+                                        if OptWord(args_p[ca0]) =? src {
+                                            let ok=true
+                                            loop k in [ca0 + 1..ca0 + cb) {
+                                                if OptWord(args_p[k]) =? src {ok=false; break}
+                                            }
+                                            if ok {
+                                                loop q in [p_first..p) {
+                                                    let qi=cp + q
+                                                    if oc_sc_is_ctrl(qi[0].op) or oc_sc_has_use(qi args_p ops_p dst) {ok=false; break}
+                                                }
+                                            }
+                                            if ok {
+                                                if hoist_d {
+                                                    ir.code[p_def]=ir.code[d_def]
+                                                    ir.code[d_def]=Ins('nop' 0 -1 0 0 0 0)
+                                                    vl[dst].first=OptIndex(p_def)
+                                                }
+                                                else {ir.code[p_def]=Ins('nop' 0 -1 0 0 0 0)}
+                                                ir.args[ca0]=int32(dst)
+                                                args_p=ir.args.ptr
+                                                ir.code[p]=Ins('nop' 0 -1 0 0 0 0)
+                                                cp=ir.code.ptr
+                                                ir.slot_size[s]=0
+                                                sizes_p=ir.slot_size.ptr
+                                                loc_p[src]=-1
+                                                vl[src].nuse=OptIndex(0)
+                                                vl[src].last=OptIndex(-1)
+                                                did_elide=true; changed=true; pass_chg=true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                # Case 1B: pure zero+store constructor copied directly to ANY pre-defined dst (sret, heap ptr, global, slot)
+                if not did_elide and not src_esc and dst >=? 0 and dst <? nv and vl[dst].ndef =? OptIndex(1) {
+                    let dst_ready=dst <? npar or (OptWord(vl[dst].first) >=? 0 and OptWord(vl[dst].first) <? p_first and loc_p[dst] not=? -2 and loc_p[dst] not=? -4)
+                    if dst_ready {
+                        let ok=true
+                        let saw_zero=false
+                        let wmask:OptUWord=0
+                        let full_m:OptUWord=if sz =? 64 {~OptUWord(0)} else if sz <? 64 {(OptUWord(1) << OptUWord(sz)) - OptUWord(1)} else {OptUWord(0)}
+                        loop q in [p_first..p) {
+                            let qi=cp + q
+                            let qop=qi[0].op
+                            if qop =? 'zero' and OptWord(qi[0].a) =? src and OptWord(qi[0].imm) <=? sz {
+                                if OptWord(qi[0].imm) =? sz {saw_zero=true}
+                            }
+                            else if qop =? 'store' and OptWord(qi[0].a) =? src and (OptWord(qi[0].c) & 128) =? 0 and OptWord(qi[0].b) not=? src {
+                                let w=OptWord(qi[0].c) & 15
+                                let off=OptWord(qi[0].imm)
+                                if w <=? 0 or off <? 0 or off + w >? sz {ok=false; break}
+                                if sz <=? 64 {
+                                    let bm:OptUWord=(if w =? 8 {OptUWord(255)} else if w =? 4 {OptUWord(15)} else if w =? 2 {OptUWord(3)} else {OptUWord(1)}) << OptUWord(off)
+                                    wmask |= bm
+                                }
+                            }
+                            else if oc_sc_no_mem_pure(qop) and not oc_sc_has_use(qi args_p ops_p src) {}
+                            else {ok=false; break}
+                        }
+                        if ok and (saw_zero or (sz <=? 64 and wmask =? full_m)) {
+                            loop q in [p_first..p) {
+                                let qop=cp[q].op
+                                if (qop =? 'zero' or qop =? 'store') and OptWord(cp[q].a) =? src {
+                                    let ci=ir.code[q]; ci.a=int32(dst); ir.code[q]=ci; cp=ir.code.ptr
+                                }
+                            }
+                            ir.code[p_def]=Ins('nop' 0 -1 0 0 0 0)
+                            ir.code[p]=Ins('nop' 0 -1 0 0 0 0)
+                            cp=ir.code.ptr
+                            ir.slot_size[s]=0
+                            sizes_p=ir.slot_size.ptr
+                            loc_p[src]=-1
+                            vl[src].nuse=OptIndex(0)
+                            vl[src].last=OptIndex(-1)
+                            vl[dst].nuse=OptIndex(OptWord(vl[dst].nuse) + nuse_w - 1)
+                            vl[dst].weight += nuse_w - 1
+                            changed=true; pass_chg=true
+                        }
+                    }
+                }
+            }
+            if not pass_chg {break}
+        }
+        if changed {part1_changed=true}
+    }
+    # Part 2: eliminate redundant zero-stores after zero(base, sz) and dead full-overwrite zero(base, sz)
+    if nzero >? 0 {
+        let zero_p=oc_sc_zeros.ptr
+        loop zi in [OptWord(0)..nzero) {
+            let p=OptWord(zero_p[zi])
+            if cp[p].op not=? 'zero' {continue}
+            let base=OptWord(cp[p].a)
+            let sz=OptWord(cp[p].imm)
+            if sz <=? 0 or sz >? 64 {continue}
+            let full_m:OptUWord=if sz =? 64 {~OptUWord(0)} else {(OptUWord(1) << OptUWord(sz)) - OptUWord(1)}
+            let zmask:OptUWord=full_m
+            let wmask:OptUWord=0
+            let q=p + 1
+            loop q <? n {
+                let qi=cp + q
+                let qop=qi[0].op
+                if qop =? 'store' and OptWord(qi[0].a) =? base and (OptWord(qi[0].c) & 128) =? 0 {
+                    let w=OptWord(qi[0].c) & 15
+                    let off=OptWord(qi[0].imm)
+                    if w <=? 0 or off <? 0 or off + w >? sz {break}
+                    let bm:OptUWord=(if w =? 8 {OptUWord(255)} else if w =? 4 {OptUWord(15)} else if w =? 2 {OptUWord(3)} else {OptUWord(1)}) << OptUWord(off)
+                    let val=OptWord(qi[0].b)
+                    let is_z=false
+                    if (OptWord(qi[0].c) & 32) =? 0 and val >=? 0 and val <? nv {
+                        if val <? nk and vtypes_p[val] =? int8(3) and kval_p[val] =? 0 {is_z=true}
+                        else if q >? 0 and cp[q - 1].op =? 'iconst' and OptWord(cp[q - 1].dst) =? val and cp[q - 1].imm =? 0 {is_z=true}
+                    }
+                    if is_z and (zmask & bm) =? bm {
+                        ir.code[q]=Ins('nop' 0 -1 0 0 0 0)
+                        cp=ir.code.ptr
+                        changed=true
+                    }
+                    else {
+                        zmask &= ~bm
+                        wmask |= bm
+                        if wmask =? full_m {
+                            ir.code[p]=Ins('nop' 0 -1 0 0 0 0)
+                            cp=ir.code.ptr
+                            changed=true
+                            break
+                        }
+                    }
+                }
+                else if oc_sc_no_mem_pure(qop) {
+                    let qtag=OptWord((qi as ptr<uint32>)[0]) & 127
+                    if (dec_p[qtag] & 1) not=? 0 and OptWord(qi[0].dst) =? base {break}
+                }
+                else {break}
+                q += 1
+            }
+        }
+    }
+    if not part1_changed {return false}
+    let any_slot=false
+    loop k in [OptWord(0)..ns) {
+        if ir.slot_size[k] >? 0 {any_slot=true; break}
+    }
+    if not any_slot and ir.slot_size.length >? 0 {
+        ir.slot_size.clear()
+        ir.slot_align.clear()
+    }
+    true
+}
 
 # Fold short-circuit boolean value blocks (`v = iconst K; block B { brif ... 0; v = last } end`)
 # directly into an immediately following branch on `v` (only user of `v`), eliminating
