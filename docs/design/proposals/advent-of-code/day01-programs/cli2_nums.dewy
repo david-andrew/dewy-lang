@@ -1,0 +1,49 @@
+# nums: read integers written in any base (0x.., 0o.., 0b.., or decimal) and
+# print each in all four bases, then their sum or product.
+#   nums 0xff 0b1010 017 --product
+#
+# Emulated: MessageError, product (prelude); int_base(t b) is int(t base=b).
+import argparse
+MessageError:type = type of error & [message:string]
+product = ((xs:array<int>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+int_base = (text:string base:int):>int | ValidationError => {
+    if text.is_empty return ValidationError["must be a base-{base} whole number" text]
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let acc:int = 0
+    loop c in text.lower {
+        let d = digits.find(c) ?? return ValidationError["must be a base-{base} whole number" text]
+        if d >=? base return ValidationError["must be a base-{base} whole number" text]
+        acc = acc*base + d
+    }
+    acc
+}
+
+Args:type = [
+    numbers = argparse.Positional<array<string>>(help="integers: 255, 0xff, 0o377 or 0b11111111")
+    product = argparse.Flag(help="print the product instead of the sum")
+]
+
+let read_number = (word:string) => {
+    let text = word.replace("_" "")
+    let negative = text.startswith("-")
+    if negative text = text[1..]
+    let base = 10
+    if text.startswith("0x") { base = 16; text = text[2..] }
+    else if text.startswith("0o") { base = 8; text = text[2..] }
+    else if text.startswith("0b") { base = 2; text = text[2..] }
+    else if text.length >? 1 and text.startswith("0") return MessageError["'{word}': a leading 0 is ambiguous; write 0o{text[1..]} for octal"]
+    n = int_base(text base) or_throw
+    if negative -n else n
+}
+
+let main = (argv:array<string>) => {
+    args = argparse.parse(Args argv about="convert integers between bases")
+    if args.numbers.is_empty return MessageError["give at least one number"]
+    let values:array<int> = []
+    loop w in args.numbers {
+        n = read_number(w) or_throw
+        printl"{fmt'>12'(w)}  dec {n}  hex {fmt'#x'(n)}  oct {fmt'#o'(n)}  bin {fmt'#b'(n)}"
+        values.push(n)
+    }
+    if args.product printl"product: {product(values)}" else printl"sum: {sum(values)}"
+}

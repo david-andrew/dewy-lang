@@ -1,0 +1,32 @@
+# AoC 2020 day 10: joltage adapters. Part 1: (count of 1-jolt gaps) times
+# (count of 3-jolt gaps). Part 2: number of distinct adapter arrangements.
+#
+# Emulated: MessageError, product (prelude).
+MessageError:type = type of error & [message:string]
+product = ((xs:array<int>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+
+let read_chain = (path:Path) => {
+    let js:array<int> = [0]
+    loop line in path.read_text.lines or_throw js.push(int(line) or_throw)
+    js = js.sorted
+    js.push(js[js.length-1] + 3)          # the device
+    loop i in [1..js.length) {
+        if js[i] - js[i-1] >? 3 return MessageError["chain breaks between {js[i-1]} and {js[i]}"]
+    }
+    js
+}
+
+let main = (argv:array<string>) => {
+    $runtime_checks   # js is nonempty, but read_chain's guarantee does not reach here
+    js = read_chain(p(argv.get(1) ?? "inputs/p08.txt")) or_throw
+    let gaps:dict<int int> = []
+    loop i in [1..js.length) { d = js[i] - js[i-1]; gaps[d] = (gaps.get(d) ?? 0) + 1 }
+    printl"part 1: {product([gaps.get(1) ?? 0  gaps.get(3) ?? 0])}"
+    # ways[i]: arrangements reaching adapter i
+    let ways:array<int> = [loop _ in js 0]
+    ways[0] = 1
+    loop i in [1..js.length) {
+        ways[i] = sum([loop k in [max(0 i-3)..i) if js[i] - js[k] <=? 3 ways[k]])
+    }
+    printl"part 2: {ways[ways.length-1]}"
+}

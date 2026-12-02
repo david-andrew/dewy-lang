@@ -1,0 +1,79 @@
+# AoC 2021 day 16: BITS transmission, one hex packet per line. Prints the sum
+# of version numbers and the evaluated value of each packet.
+#
+# Emulated: MessageError, product (prelude); int_base(t b) is int(t base=b).
+$runtime_checks
+MessageError:type = type of error & [message:string]
+product = ((xs:array<int>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+int_base = (text:string base:int):>int | ValidationError => {
+    if text.is_empty return ValidationError["must be a base-{base} whole number" text]
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let acc:int = 0
+    loop c in text.lower {
+        let d = digits.find(c) ?? return ValidationError["must be a base-{base} whole number" text]
+        if d >=? base return ValidationError["must be a base-{base} whole number" text]
+        acc = acc*base + d
+    }
+    acc
+}
+
+Reader:type = [bits:string pos:int64]
+Packet:type = [versions:int value:int]
+
+let take = (@r:Reader n:int) => {
+    if r.pos + n >? r.bits.length return MessageError["packet truncated at bit {r.pos}"]
+    v = int_base(r.bits[r.pos..r.pos+n) 2) or_throw
+    r.pos += n
+    v
+}
+
+let packet = (@r:Reader):>Packet | MessageError | ValidationError => {
+    version = take(@r 3) or_throw
+    kind = take(@r 3) or_throw
+    if kind =? 4 {
+        let v:int = 0
+        loop true {
+            group = take(@r 5) or_throw
+            v = v*16 + group % 16
+            if group <? 16 break
+        }
+        return Packet[version v]
+    }
+    let subs:array<Packet> = []
+    if take(@r 1) or_throw =? 0 {
+        length = take(@r 15) or_throw
+        stop = r.pos + length
+        loop r.pos <? stop subs.push(packet(@r) or_throw)
+    } else {
+        count = take(@r 11) or_throw
+        loop _ in [0..count) subs.push(packet(@r) or_throw)
+    }
+    if subs.is_empty return MessageError["operator {kind} at bit {r.pos} has no operands"]
+    vals = [loop s in subs s.value]
+    versions = version + sum([loop s in subs s.versions])
+    if kind >? 4 and vals.length not=? 2 return MessageError["comparison needs 2 operands, found {vals.length}"]
+    value = match kind {
+        <0> => sum(vals)
+        <1> => product(vals)
+        <2> => min(vals)
+        <3> => max(vals)
+        <5> => if vals[0] >? vals[1] 1 else 0
+        <6> => if vals[0] <? vals[1] 1 else 0
+        <7> => if vals[0] =? vals[1] 1 else 0
+        _ => return MessageError["unknown packet type {kind}"]
+    }
+    Packet[versions value]
+}
+
+let decode = (hex:string) => {
+    bits = [loop c in hex fmt'04b'(int_base(c 16) or_throw)].join
+    let r = Reader[bits 0]
+    packet(@r) or_throw
+}
+
+let main = () => {
+    loop line in p"inputs/p09.txt".read_text.lines or_throw {
+        pk = decode(line.trim) or_throw
+        printl"{line.trim}: versions {pk.versions}, value {pk.value}"
+    }
+}

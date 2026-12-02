@@ -1,0 +1,46 @@
+# AoC 2023 day 3: an engine schematic. Part 1: sum of numbers next to any
+# symbol. Part 2: sum of gear ratios, the product of the two numbers next to
+# a '*' that touches exactly two.
+#
+# Emulated: product (prelude).
+$runtime_checks
+product = ((xs:array<int>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+
+Number:type = [row:int first:int last:int value:int]
+
+let numbers = (grid:array<string>) => {
+    let found:array<Number> = []
+    loop r in [0..grid.length) {
+        let c = 0
+        loop c <? grid[r].length {
+            if not grid[r][c].is_digit { c += 1; continue }
+            let stop = c
+            loop stop <? grid[r].length and grid[r][stop].is_digit stop += 1
+            found.push(Number[r c stop-1 int(grid[r][c..stop)) or_throw])
+            c = stop
+        }
+    }
+    found
+}
+
+let touches = (n:Number r:int c:int) => n.row-1 <=? r and r <=? n.row+1 and n.first-1 <=? c and c <=? n.last+1
+
+let main = () => {
+    grid = p"inputs/p12.txt".read_text.lines or_throw
+    nums = numbers(grid) or_throw
+    let part1 = 0
+    let part2 = 0
+    let counted:set<int> = []
+    loop r in [0..grid.length) {
+        loop c in [0..grid[r].length) {
+            ch = grid[r][c]
+            if ch =? "." or ch.is_digit continue
+            near = [loop i in [0..nums.length) if touches(nums[i] r c) i]
+            loop i in near counted.push(i)
+            if ch =? "*" and near.length =? 2 part2 += product([loop i in near nums[i].value])
+        }
+    }
+    loop i in counted part1 += nums[i].value
+    printl"part 1: {part1}"
+    printl"part 2: {part2}"
+}

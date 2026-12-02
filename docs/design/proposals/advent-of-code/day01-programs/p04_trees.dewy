@@ -1,0 +1,51 @@
+# AoC 2022 day 8: a grid of tree heights. Part 1: trees visible from outside.
+# Part 2: best scenic score, the product of the viewing distances in 4 directions.
+#
+# Emulated: MessageError, product (prelude).
+$runtime_checks
+MessageError:type = type of error & [message:string]
+product = ((xs:array<int>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+        & ((xs:array<int64>):>int => { let acc:int = 1; loop x in xs acc *= x; acc })
+
+let read_grid = (path:Path) => {
+    let grid:array<array<int>> = []
+    loop i in 0.. and line in path.read_text.lines or_throw {
+        row = [loop c in line int(c) or_throw]
+        if grid.length >? 0 and row.length not=? grid[0].length
+            return MessageError["line {i+1}: {row.length} trees, expected {grid[0].length}"]
+        grid.push(row)
+    }
+    if grid.is_empty return MessageError["empty grid"]
+    grid
+}
+
+DIRS = [[-1 0] [1 0] [0 -1] [0 1]]
+
+# trees seen from (r c) looking along (dr dc), and whether the edge was reached
+let look = (grid:array<array<int>> r:int c:int dr:int dc:int):>[dist:int edge:bool] => {
+    let h = grid[r][c]
+    let n = 0
+    let [y x] = [r+dr c+dc]
+    loop 0 <=? y and y <? grid.length and 0 <=? x and x <? grid[0].length {
+        n += 1
+        if grid[y][x] >=? h return [dist=n edge=false]
+        y += dr
+        x += dc
+    }
+    [dist=n edge=true]
+}
+
+let main = () => {
+    grid = read_grid(p"inputs/p04.txt") or_throw
+    let visible = 0
+    let best = 0
+    loop r in [0..grid.length) {
+        loop c in [0..grid[0].length) {
+            views = [loop [dr dc] in DIRS look(grid r c dr dc)]
+            if true in? [loop v in views v.edge] visible += 1
+            best = max(best product([loop v in views v.dist]))
+        }
+    }
+    printl"part 1: {visible}"
+    printl"part 2: {best}"
+}

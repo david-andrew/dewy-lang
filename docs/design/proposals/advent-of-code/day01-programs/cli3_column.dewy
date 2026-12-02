@@ -1,0 +1,41 @@
+# column: statistics of one numeric CSV column, chosen by header name.
+#   column FILE NAME [--out=report.txt]
+# Rows whose cell is not a number are skipped and counted.
+#
+# Emulated: `fail"..."` is `error"..."`, building a MessageError; product (prelude).
+import argparse
+MessageError:type = type of error & [message:string]
+fail = (m:string) => MessageError[m]
+product = ((xs:array<float64>):>float64 => { let acc = 1.0; loop x in xs acc *= x; acc })
+
+Args:type = [
+    file = argparse.Positional<Path>(help="a CSV file with a header row")
+    name = argparse.Positional<string>(help="the column to summarize")
+    out = argparse.Named<Path?>(help="also write the report here")
+]
+
+let column_index = (header:string name:string) => {
+    names = header.split(",")
+    names.index_of(name) ?? return fail"no column '{name}'; the columns are {names.join(", ")}"
+}
+
+let main = (argv:array<string>) => {
+    args = argparse.parse(Args argv about="summarize a CSV column")
+    rows = args.file.read_text.lines or_throw
+    if rows.is_empty return fail"{args.file} is empty"
+    col = column_index(rows[0] args.name) or_throw
+    let values:array<float64> = []
+    let skipped = 0
+    loop row in rows[1..] {
+        cell = row.split(",").get(col) ?? { skipped += 1; continue }
+        values.push(float64(cell) ?? { skipped += 1; continue })
+    }
+    if values.is_empty return fail"no numbers in column '{args.name}'"
+    report = [
+        "column {args.name}: {values.length} values, {skipped} skipped"
+        "sum {sum(values)}  mean {fmt'.3f'(mean(values))}  product {product(values)}"
+        "min {min(values)}  max {max(values)}"
+    ].join("\n")
+    printl(report)
+    if args.out isnt? none args.out.write_text("{report}\n") or_throw;
+}
