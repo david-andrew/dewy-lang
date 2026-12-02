@@ -31,7 +31,11 @@ def chosen(target: str) -> list[cases.Case]:
 def test_golden_cases_on_target(compiler, target):
     podman = shutil.which('podman')
     image = cases.CROSS_IMAGES[target][0]
-    if podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
-                                        timeout=60).returncode:
+    try:
+        missing = podman is None or subprocess.run([podman, 'image', 'exists', image], capture_output=True,
+                                                   timeout=60).returncode != 0
+    except subprocess.TimeoutExpired:
+        missing = True  # (CI runners have podman but not these local images; the check can hang)
+    if missing:
         pytest.skip(f'needs podman and {image}')
     assert cases.run(compiler, chosen(target), workers=2, target=target, verbose=False) == 0
