@@ -4639,11 +4639,13 @@ A family test on an optional union does not yet narrow an optional exception
 subset in its true branch; handle `none` separately before narrowing that subset.
 
 In a loop, `?? continue` skips an item that fails and `?? break` stops at the first
-one; in a function, `?? return x` gives back `x` instead:
+one; in a function, `?? return x` gives back `x` instead. A block does more before it
+leaves, `?? { skipped.push(line); continue }`. A failure is not a value for `??` to give,
+so failing with one is `?? return E[...]`:
 
 ```dewy
 loop line in lines {
-    let n = int(line) ?? continue   # a line that is not a number is skipped
+    let n = int(line) ?? { skipped.push(line); continue }   # a line that is not a number is skipped and kept
     total += n
 }
 ```
