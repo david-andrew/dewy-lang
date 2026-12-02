@@ -1,0 +1,157 @@
+# Quote a fixed monthly instalment and print its amortization schedule.
+# One contract per line: NAME START PRINCIPAL APR MONTHS [MONTH=EXTRA ...].
+# Interest accrues over actual calendar days on the outstanding principal.
+# The annual percentage uses the command-line day-count basis (365 or 360).
+# Round interest half up to a cent at each due date. Extras shorten the term
+# without changing the regular instalment; the final payment is capped.
+
+Loan:type = [name:string start:Date cents:int apr:rational term:int64 extras:dict<int int>]
+Due:type = [day:Date elapsed:int factor:rational]
+Payment:type = [regular:int extra:int interest:int principal:int balance:int]
+
+# Unsigned plain decimals only: loan documents never use an exponent or a
+# fraction bar. Money has up to two decimal places and rates have four.
+decimal_value = (s:string places:int):>rational | none => {
+    let parts = s.split(".")
+    if parts.length >? 2 or not parts[0].is_digit return none
+    let tail = parts.get(1)
+    if tail isnt? none and (not tail.is_digit or tail.length >? places) return none
+    rational(s)
+}
+
+cents = (s:string):>int | none => {
+    let amount = decimal_value(s 2) ?? return none
+    let scaled = amount * 100
+    scaled.numerator // scaled.denominator
+}
+
+digits = (s:string):>int | none => {
+    if not s.is_digit return none
+    int(s) ?? none
+}
+
+contract = (words:array<string>):>Loan | string => {
+    if words.length <? 5 return "expected name, start, principal, APR and months"
+    if words[1].length not=? 10 return "invalid start date"
+    let start = match date(words[1] "yyyy-MM-dd") {
+        d:Date => d
+        _:ParseError => return "invalid start date"
+    }
+    if start <? date"1900-01-01" or start >? date"2099-12-31" return "invalid start date"
+    let principal = cents(words[2]) ?? return "invalid principal"
+    if principal =? 0 return "principal must be positive"
+    let rate = decimal_value(words[3] 4) ?? return "invalid APR"
+    if rate >? 100 return "APR exceeds 100 percent"
+    let term = digits(words[4]) ?? return "invalid term"
+    if term <? 1 or term >? 360 return "term outside 1..360 months"
+
+    let extras:dict<int int> = []
+    loop token in words[$clamp 5..] {
+        let parts = token.split("=")
+        if parts.length not=? 2 return "expected month=extra"
+        let month = digits(parts[0]) ?? return "invalid extra month"
+        if month <? 1 or month >? term return "extra month outside term"
+        let extra = cents(parts[1]) ?? return "invalid extra amount"
+        extras[month] = (extras.get(month) ?? 0) + extra
+    }
+    Loan[words[0] start principal rate int64(term) extras]
+}
+
+# Derive each date from the original day. January 31 clamps in February
+# and returns to the 31st in March; repeated one-month additions drift.
+calendar = (loan:Loan basis:int<(>? 0)>):>array<Due> => {
+    let dues:array<Due> = []
+    let previous = loan.start
+    loop k in [1..loan.term] {
+        let due = loan.start.add(k * 1month overflow='clamp')
+        let days = (due - previous).total_days
+        dues.push(Due[due days loan.apr * days / (100 * basis)])
+        previous = due
+    }
+    dues
+}
+
+interest_due = (balance:int factor:rational):>int => {
+    let raw = balance * factor
+    (2 * raw.numerator + raw.denominator) // (2 * raw.denominator)
+}
+
+clears_debt = (balance:int dues:array<Due> payment:int):>bool => {
+    let left = balance
+    loop due in dues {
+        left += interest_due(left due.factor) - payment
+        if left <=? 0 return true
+    }
+    false
+}
+
+# Find the least whole-cent instalment that clears the loan without extras.
+# Paying the entire debt on its first due date supplies a feasible upper bound.
+quote = (loan:Loan dues:array<Due>):>int => {
+    let low:int = 0
+    let first = dues.get(0) ?? return 0
+    let high = loan.cents + interest_due(loan.cents first.factor)
+    loop low <? high {
+        let trial = (low + high) // 2
+        if clears_debt(loan.cents dues trial) high = trial
+        else low = trial + 1
+    }
+    low
+}
+
+pay = (balance:int factor:rational instalment:int offered:int):>Payment => {
+    let interest = interest_due(balance factor)
+    let debt = balance + interest
+    let regular = min(debt instalment)
+    let extra = min(debt - regular offered)
+    let principal = regular + extra - interest
+    Payment[regular extra interest principal balance - principal]
+}
+
+money = (amount:int):>string => {
+    let mag = abs(amount)
+    let sign = if amount <? 0 "-" else ""
+    "{sign}{mag // 100}.{fmt'02'(mag % 100)}"
+}
+
+statement = (loan:Loan basis:int<(>? 0)>) => {
+    let dues = calendar(loan basis)
+    let instalment = quote(loan dues)
+    let unit = if loan.term =? 1 "month" else "months"
+    printl"{loan.name}: {money(loan.cents)} over {loan.term} {unit}, payment {money(instalment)}"
+    printl"due days regular extra interest principal outstanding"
+    let balance = loan.cents
+    let interest:int = 0
+    let extras:int = 0
+    let total:int = 0
+    let periods:int = 0
+    loop month in 1.. and due in dues {
+        let extra = loan.extras.get(month) ?? 0
+        let row = pay(balance due.factor instalment extra)
+        balance = row.balance
+        interest += row.interest
+        extras += row.extra
+        total += row.regular + row.extra
+        periods += 1
+        printl"{due.day} {due.elapsed} {money(row.regular)} {money(row.extra)} {money(row.interest)} {money(row.principal)} {money(balance)}"
+        if balance =? 0 break
+    }
+    printl"total {money(total)}, interest {money(interest)}, extra {money(extras)}, {loan.term - periods} months early"
+}
+
+main = (argv:array<string>) => {
+    let basis:int<(>? 0)> = 365
+    loop arg in argv[$clamp 1..] {
+        if arg =? "basis=360" basis = 360
+        else if arg =? "basis=365" basis = 365
+        else printl"ignored `{arg}`"
+    }
+    loop line_no in 1.. and line in (read_stdin or_throw).lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        match contract(words) {
+            loan:Loan => statement(loan basis)
+            problem:string => printl"line {line_no}: {problem}"
+        }
+    }
+}

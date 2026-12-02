@@ -1,0 +1,159 @@
+# Count the satisfying configurations of a feature model. One model per line:
+#   name : features in display order : clauses separated by semicolons
+# A clause lists alternatives; !wifi means the wifi feature is off. A dash
+# denotes an empty clause (impossible); an empty clause field imposes no rules.
+# Show the first configuration in feature order, trying disabled before enabled.
+
+Literal:type = [name:string enabled:bool]
+Clause:type = [terms:array<Literal>]
+Model:type = [names:array<string> clauses:array<Clause>]
+Counts:type = [total:int witness:array<string>]
+Assignment:type = dict<string bool>
+
+valid_name = (word:string):>bool => {
+    if word.is_empty return false
+    loop i in 0.. and c in word.chars {
+        if c in? "abcdefghijklmnopqrstuvwxyz" continue
+        if i >? 0 and c in? "_0123456789" continue
+        return false
+    }
+    true
+}
+
+# Remove repeated terms. A clause containing both polarities always holds.
+parse_model = (features:string rules:string limit:int):>Model | string => {
+    let names = features.words
+    if names.length >? limit return "over the {limit}-feature limit"
+    let declared:set<string> = set[]
+    loop name in names {
+        if not valid_name(name) return "invalid feature {name}"
+        if name in? declared return "feature {name} declared twice"
+        declared.push(name)
+    }
+    let clauses:array<Clause> = []
+    if rules.trim.is_empty return Model[names clauses]
+    loop ordinal in 1.. and part in rules.split(";") {
+        let words = part.words
+        if words.is_empty return "clause {ordinal} is blank; use -"
+        let terms:array<Literal> = []
+        let seen:Assignment = []
+        let tautology = false
+        if part.trim not=? "-" {
+            loop word in words {
+                let positive = not word.startswith("!")
+                let name = word.remove_prefix("!")
+                if name not in? declared return "unknown feature {name} in clause {ordinal}"
+                let prior = seen.get(name)
+                if prior is? none {
+                    terms.push(Literal[name positive])
+                    seen[name] = positive
+                } else if prior not=? positive tautology = true
+            }
+        }
+        if not tautology clauses.push(Clause[terms])
+    }
+    Model[names clauses]
+}
+
+# Satisfying a clause removes it. Otherwise drop false literals. An empty
+# residual clause proves the current branch impossible.
+reduce_clauses = (clauses:array<Clause> assigned:Assignment):>array<Clause> | none => {
+    let pending:array<Clause> = []
+    loop clause in clauses {
+        let rest:array<Literal> = []
+        let satisfied = false
+        loop term in clause.terms {
+            let value = assigned.get(term.name)
+            if value is? none rest.push(term)
+            else if value =? term.enabled {
+                satisfied = true
+                break
+            }
+        }
+        if satisfied continue
+        if rest.is_empty return none
+        pending.push(Clause[rest])
+    }
+    pending
+}
+
+# Once no clauses remain, all unset features are independent. Count the
+# entire subcube at once and fill its first configuration with false.
+completions = (names:array<string> assigned:Assignment):>Counts => {
+    let total:int = 1
+    let witness:array<string> = []
+    loop name in names {
+        let value = assigned.get(name)
+        if value is? none total *= 2
+        if value ?? false witness.push(name)
+    }
+    Counts[total witness]
+}
+
+count_models = (names:array<string> clauses:array<Clause> fixed:Assignment):>Counts => {
+    let assigned = fixed
+    let pending = clauses
+    loop true {
+        pending = reduce_clauses(pending assigned) ?? return Counts[0 []]
+        if pending.is_empty return completions(names assigned)
+        # Every singleton is forced. Opposite singletons will make an empty
+        # residual clause on the next pass, or conflict here.
+        let changed = false
+        loop clause in pending {
+            if clause.terms.length not=? 1 continue
+            let only = clause.terms[0]
+            let previous = assigned.get(only.name)
+            if previous isnt? none and previous not=? only.enabled return Counts[0 []]
+            assigned[only.name] = only.enabled
+            changed = true
+        }
+        if not changed break
+    }
+
+    loop name in names {
+        if name in? assigned continue
+        assigned[name] = false
+        let off = count_models(names pending assigned)
+        assigned[name] = true
+        let on = count_models(names pending assigned)
+        let first = if off.total >? 0 off.witness else on.witness
+        return Counts[off.total + on.total first]
+    }
+    # A complete assignment has no residual clauses after reduction.
+    Counts[0 []]
+}
+
+report = (line:string limit:int) => {
+    let fields = line.split(":")
+    if fields.length not=? 3 {
+        printl"invalid model: expected name : features : clauses"
+        return
+    }
+    let label = fields[0].trim
+    let model = match parse_model(fields[1] fields[2] limit) {
+        m:Model => m
+        problem:string => {
+            printl"{label}: {problem}"
+            return
+        }
+    }
+    let result = count_models(model.names model.clauses [])
+    if result.total =? 0 printl"{label}: unsatisfiable"
+    else {
+        let enabled = if result.witness.is_empty "(none)" else result.witness.join(" ")
+        printl"{label}: {result.total} configurations; first enabled: {enabled}"
+    }
+}
+
+main = (argv:array<string>) => {
+    let limit:int = 12
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("limit=")) ?? -1
+        if arg.startswith("limit=") and 0 <=? n and n <=? 20 limit = n
+        else printl"ignored `{arg}`"
+    }
+    loop line in (read_stdin or_throw).lines {
+        if line.trim.is_empty or line.trim.startswith("#") continue
+        report(line limit)
+    }
+}

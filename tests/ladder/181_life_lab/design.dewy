@@ -1,0 +1,174 @@
+# Explore finite patterns on an unbounded square grid with a Life-like rule.
+# One experiment per line: NAME STEPS B<birth counts>/S<survival counts> ROWS
+# Rows of '.' and 'O' are separated by '/'. A rule with B0 has an infinite
+# first generation outside any finite pattern and cannot use this grid.
+
+Cell:type = [x:int y:int]
+Grid:type = set<Cell>
+Rule:type = [birth:set<int> stay:set<int>]
+Box:type = [left:int top:int right:int bottom:int]
+Visit:type = [generation:int origin:Cell]
+Cycle:type = [start:int period:int dx:int dy:int]
+
+read_counts = (part:string):>set<int> | string => {
+    let counts:set<int> = set[]
+    loop c in part.chars {
+        if c not in? "012345678" return "neighbor counts must be 0..8"
+        let count = int(c) ?? return "invalid neighbor count"
+        if count in? counts return "repeated neighbor count {count}"
+        counts.push(count)
+    }
+    counts
+}
+
+read_rule = (text:string):>Rule | string => {
+    let parts = text.split("/")
+    if parts.length not=? 2 or not parts[0].startswith("B") or not parts[1].startswith("S") return "expected a B/S rule"
+    let birth = match read_counts(parts[0].remove_prefix("B")) {
+        ns:set<int> => ns
+        why:string => return why
+    }
+    let stay = match read_counts(parts[1].remove_prefix("S")) {
+        ns:set<int> => ns
+        why:string => return why
+    }
+    if 0 in? birth return "B0 needs an infinite background"
+    Rule[birth stay]
+}
+
+seed = (pattern:string):>Grid | string => {
+    let rows = pattern.split("/")
+    let width = rows[0].length
+    let live:Grid = set[]
+    loop y in 0.. and row in rows {
+        if row.length not=? width or width =? 0 return "ragged or empty row {y + 1}"
+        loop x in 0.. and c in row.chars {
+            if c =? "O" live.push(Cell[x y])
+            else if c not=? "." return "bad cell {c} at {x},{y}"
+        }
+    }
+    live
+}
+
+# Scatter a vote to each neighbor. Seed the count for live cells too so a
+# lone survivor can see its count of zero when the rule includes S0.
+advance = (live:Grid rule:Rule):>Grid => {
+    let neighbors:dict<Cell int> = []
+    loop p in live {
+        if p not in? neighbors neighbors[p] = 0
+        loop dy in [-1..1] {
+            loop dx in [-1..1] {
+                if dx =? 0 and dy =? 0 continue
+                let q = Cell[p.x + dx p.y + dy]
+                neighbors[q] = (neighbors.get(q) ?? 0) + 1
+            }
+        }
+    }
+    let next:Grid = set[]
+    loop q in neighbors.keys {
+        let count = neighbors[q]
+        if q in? live {
+            if count in? rule.stay next.push(q)
+        } else if count in? rule.birth next.push(q)
+    }
+    next
+}
+
+bounds = (live:Grid):>Box => {
+    let first = live.values.get(0) ?? return Box[0 0 -1 -1]
+    let box = Box[first.x first.y first.x first.y]
+    loop p in live {
+        box.left = min(box.left p.x)
+        box.right = max(box.right p.x)
+        box.top = min(box.top p.y)
+        box.bottom = max(box.bottom p.y)
+    }
+    box
+}
+
+shift = (live:Grid dx:int dy:int):>Grid => set[loop p in live Cell[p.x + dx p.y + dy]]
+
+render = (live:Grid) => {
+    if live.is_empty {
+        printl"  empty"
+        return
+    }
+    let b = bounds(live)
+    printl"  bounds {b.left},{b.top}..{b.right},{b.bottom}"
+    loop y in [b.top..b.bottom] {
+        let row = [loop x in [b.left..b.right] if Cell[x y] in? live "O" else "."]
+        printl"  {row.join("")}"
+    }
+}
+
+# Compare shapes after translating away their origins. Equal sets can
+# arise in entirely different insertion orders. A repeat gives both the
+# oscillator period and the displacement of a moving pattern.
+simulate = (name:string initial:Grid rule:Rule steps:int) => {
+    let live = initial
+    let seen:dict<Grid Visit> = []
+    let cycle:Cycle? = none
+    let generation:int = 0
+    loop true {
+        if cycle is? none {
+            let box = bounds(live)
+            let shape = shift(live -box.left -box.top)
+            let previous = seen.get(shape)
+            if previous is? none seen[shape] = Visit[generation Cell[box.left box.top]]
+            else {
+                let period = generation - previous.generation
+                let dx = box.left - previous.origin.x
+                let dy = box.top - previous.origin.y
+                cycle = Cycle[previous.generation period dx dy]
+                if period >? 0 {
+                    let repeats = (steps - generation) // period
+                    live = shift(live repeats * dx repeats * dy)
+                    generation += repeats * period
+                }
+            }
+        }
+        if generation >=? steps break
+        live = advance(live rule)
+        generation += 1
+    }
+    printl"{name}: generation {generation}, population {live.length}"
+    if cycle isnt? none printl"  repeat from {cycle.start}, period {cycle.period}, drift {cycle.dx},{cycle.dy}"
+    else printl"  no repeat"
+    render(live)
+}
+
+experiment = (words:array<string> limit:int) => {
+    if words.length not=? 4 {
+        printl"expected name, steps, rule and seed"
+        return
+    }
+    let name = words[0]
+    let steps = int(words[1]) ?? -1
+    if steps <? 0 or steps >? limit {
+        printl"{name}: steps outside 0..{limit}"
+        return
+    }
+    let rule = match read_rule(words[2]) {
+        r:Rule => r
+        why:string => { printl"{name}: {why}"; return }
+    }
+    let initial = match seed(words[3]) {
+        g:Grid => g
+        why:string => { printl"{name}: {why}"; return }
+    }
+    simulate(name initial rule steps)
+}
+
+main = (argv:array<string>) => {
+    let limit:int = 128
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("limit=")) ?? -1
+        if arg.startswith("limit=") and 0 <=? n and n <=? 1024 limit = n
+        else printl"ignored `{arg}`"
+    }
+    loop line in (read_stdin or_throw).lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        experiment(words limit)
+    }
+}
