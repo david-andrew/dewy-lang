@@ -42,6 +42,7 @@ from p"type_ops.dewy" import (dt get_struct_inst int_policy layout mk_array mk_f
 from p"checker_generators.dewy" import (gen_extend_rewrite gen_iter_value_wrap)
 from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
+from p"parser_loops.dewy" import (lx_combined_position)
 from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type sequence_length_name struct_ctor_zero)
 from p"checks_thin.dewy" import (dewy_iterator_type jd runtime_demand)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -254,7 +255,17 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
                 name="{prefix}_value"
                 add_flag(args[0] NF_MUT)
             }
-            nodes[n] = nodes.ptr[bc_call(name [args[0]] pos)]
+            let call=bc_call(name [args[0]] pos)
+            if is_dewy_grapheme_iter(t) and id =? int64(IN.dewy_iter_done) and lx_combined_position(args[1]) {
+                # (a text has no more graphemes than bytes, so a combined loop's count stays
+                # below its byte length: `i in 0.. and c in line` bounds i by line. The test
+                # never decides, as the cursor reaches the end first)
+                let within=mk('or_' pos)
+                nodes[within].a = int32<overflow='wrap'>(call)
+                nodes[within].b = int32<overflow='wrap'>(bc_bin('ge' args[1] bc_call("__dewy_grapheme_bytes" [clone(args[0])] pos) pos))
+                call=within
+            }
+            nodes[n] = nodes.ptr[call]
         }
         else if id =? int64(IN.dewy_iter_done) {
             # (an entry list's length is its key array's, which the value reads)
