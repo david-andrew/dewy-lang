@@ -304,17 +304,19 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         let bound=fact_divmod_sum_bound(s a b)
         if bound >=? 0 {hi=bound; high=true}
     }
+    # A guard can cap the sum at the host endpoint itself (a <= MAX - step).
+    # Only inspect the endpoint of an existing sum row, O(incident rows).
     loop r in sums {
         if r.a =? 0 {
             let c=fact_bound(s r.b)
-            if c.hi not=? FACT_MAX and fact_add_fits(c.hi r.limit) and (not high or ArithWord(c.hi) + ArithWord(r.limit) <? hi) {
+            if not c.wide and (c.hi not=? FACT_MAX or fact_host_finite(s r.b)) and fact_add_fits(c.hi r.limit) and (not high or ArithWord(c.hi) + ArithWord(r.limit) <? hi) {
                 hi=ArithWord(c.hi) + ArithWord(r.limit)
                 high=true
             }
         }
         else {
             let c=fact_bound(s r.a)
-            if c.lo not=? FACT_MIN and r.limit not=? FACT_MIN and fact_add_fits(c.lo (-ArithWord(r.limit))) and (not low or ArithWord(c.lo) - ArithWord(r.limit) >? lo) {
+            if not c.wide and (c.lo not=? FACT_MIN or fact_host_finite(s r.a)) and r.limit not=? FACT_MIN and fact_add_fits(c.lo (-ArithWord(r.limit))) and (not low or ArithWord(c.lo) - ArithWord(r.limit) >? lo) {
                 lo=ArithWord(c.lo) - ArithWord(r.limit)
                 low=true
             }
