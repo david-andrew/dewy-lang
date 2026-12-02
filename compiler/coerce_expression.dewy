@@ -31,6 +31,7 @@ from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"facts.jo" import (fact_fixed_requests)
 from p"error_ops.dewy" import (exception_member)
+from p"failure_coalescing.dewy" import (coalesce_fallback_at)
 from p"exact_check_hooks.dewy" import (exact_narrow_control)
 from p"checker_exact.dewy" import (exact_math_operand)
 from p"rational_literals.dewy" import (exact_decimal rational_constant rational_constant_parts)
@@ -54,7 +55,7 @@ from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_liter
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_stmt)
 from p"array_element_conversion.dewy" import (array_elems_subsume elem_subsumes)
 from p"expr_hints.dewy" import (array_elems_gap_text duration_hint regroup_note)
-from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_RAWPTR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune targ telem tkind type_eq types union_members)
+from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_NONE T_RAWPTR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune targ telem tkind type_eq types union_members)
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_fval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
 from p"refinement_types.dewy" import (FactRequest)
@@ -515,6 +516,8 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
         }
     }
     let dewy=dewy_at(nodes.ptr[n].pos)
+    # (`x ?? Bad[...]`: a failure as the fallback is not a value; `?? return` fails with it)
+    if dewy and coalesce_fallback_at not=? 0 and nodes.ptr[n].pos =? coalesce_fallback_at and source_type not=? T_NONE and exception_member(prune(source_type)) {why=" (a failure is not a value for `??` to give: to fail with it, return it, `?? return {dt(source_type)}[...]`)"}
     if fk =? 'opt' and tk =? 'bool_' {why=if dewy {" (an optional is not true or false: `x isnt? none` asks, and narrows x inside `if x isnt? none \{ }`)"} else {" (an optional is not true or false: `if let v = x:` runs when there is a value and names it, `x != none` asks)"}}
     if fk =? 'float_' and tk =? 'int_' {why=if dewy {" (int64(x) makes it a whole number, dropping the fraction)"} else {" (int(x) makes it a whole number, dropping the fraction)"}}
     if tk =? 'int_' and (fk =? 'float_' or bundled_rational_type(source_type)) and int_update_lhs not=? 0 and nodes.ptr[n].pos =? int_update_pos {var_type_error(int_update_lhs to source_type int_update_pos)}

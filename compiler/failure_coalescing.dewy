@@ -22,6 +22,9 @@ from p"util.jo" import (intern name_of pos_in_lib)
 from p"node_store.dewy" import (node_with_aux2)
 
 CoalesceWord:type=int64<overflow='wrap'>
+# The position of the `??` fallback being checked, 0 outside one: a failure found there is
+# told to `return` (coerce).
+let coalesce_fallback_at:int64=0
 
 # `??<A | B>` (nodes[n].c, the kinds' type) covers only those kinds (none only when listed),
 # and what it does not cover passes through as a value.
@@ -83,6 +86,8 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
         let called=if nodes[a].kind =? 'call' and nodes[a].a not=? 0 and nodes[CoalesceWord(nodes[a].a)].kind =? 'ident' {"`{name_of(CoalesceWord(nodes[CoalesceWord(nodes[a].a)].name))}`"} else {"this call"}
         hint=" ({called} gives no value when it succeeds, so `??` has no value to default: `or_throw` passes its failure on, or `match` it)"
     }
+    let outer_fallback=coalesce_fallback_at
+    coalesce_fallback_at=nodes[probe].pos
     let pt=prune(check_expr(probe target))
     if prune(target) =? T_VOID and pt not=? T_VOID and pt not=? T_NEVER {coerce(probe T_VOID);}
     if tkind(pt) =? 'opt' or pt =? T_NONE {target=mk_opt(target)}
@@ -127,6 +132,7 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let result_block=bc_block([bc_let(name a pos) bc_stmt(chain pos)] pos)
     nodes[n]=nodes[result_block]
     let result=check_expr(n expected)
+    coalesce_fallback_at=outer_fallback
     hint=held_hint
     result
 }
