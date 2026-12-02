@@ -813,3 +813,9 @@ section linked. ROADMAP.md lists them in one line each.
     continues. Release builds stay silent at run time. The compile-time warning (David's
     decision on day 1: a bare call that may fail is a warning by default) is printed in every
     build mode and in the editor.
+  - **`$no_implicitly_ignored_errors`** (D57 Q4), in `$bulletproof`: a bare call that may fail
+    (the default warning's case) is a compile error. Passing the error on (`or_throw`), handling
+    it, or discarding it explicitly with `;` (D10 Q2) stays allowed. Rejected: `$no_ignored_errors`,
+    `$no_discarded_errors` and `$no_unhandled_errors` (every cold reader took them to ban the
+    explicit `;` too) and `$no_unhandled_exceptions`. D44 Q7's tag for `race`'s discarded losers
+    should share this name.

@@ -4548,6 +4548,14 @@ record updates and an exact large-ID round trip.
 
 ## Errors as values
 
+Dewy borrows the word *exception* for exceptional values, not for a control-flow
+mechanism: nothing is raised or caught. `exception` is the parent type of
+results that aren't the ordinary answer: `error` (failures such as `FileError`,
+`ValidationError` and your own kinds), `none` (absence), and outcomes that are
+neither, such as `Canceled`, `Closed`, `Full` and `Empty`. They travel as ordinary
+union alternatives: `or_throw` forwards any exception to the caller, `??`
+replaces one with a default, and `is? exception` or `is? error` tests the family.
+
 `type of error` mints a distinct nominal error type. A unit error is written
 with its name; add `& [fields...]` for a payload, constructed like a record.
 `type of exception` and children of minted exception types are also supported,
