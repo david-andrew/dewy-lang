@@ -331,14 +331,32 @@ CheckerCollectInput:type=[
     named_hidden:ptr<array<int64>>
 ]
 let cl_in:ptr<CheckerCollectInput>=$unsafe (uint64(0) as ptr<CheckerCollectInput>)
+let cl_g_ide:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
+let cl_g_context:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let cl_g_contexts:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
+let cl_g_mod_bits:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
+let cl_g_ml_tick:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
+let cl_g_ml_struct:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let cl_g_named_first:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
+let cl_g_named:ptr<array<NamedFamily>>=$unsafe (uint64(0) as ptr<array<NamedFamily>>)
+let cl_g_surface_hidden:ptr<array<int64>>=$unsafe (uint64(0) as ptr<array<int64>>)
 let cl_pass:CGWord=0
 checker_collect_bind=(input:ptr<CheckerCollectInput>):>CGWord=>$unsafe {
     cl_in=input
+    cl_g_ide=input[0].ide
+    cl_g_context=input[0].context
+    cl_g_contexts=input[0].contexts
+    cl_g_mod_bits=input[0].mod_bits
+    cl_g_ml_tick=input[0].ml_name_tick
+    cl_g_ml_struct=input[0].ml_struct
+    cl_g_named_first=input[0].named_first
+    cl_g_named=input[0].named
+    cl_g_surface_hidden=input[0].surface_hidden
     0
 }
 cl_cur_mod=():>CGWord=>$unsafe {
-    let c=cl_in[0].context[0]
-    if c >=? 0 {return CGWord(cl_in[0].contexts[0].ptr[c].mod)}
+    let c=cl_g_context[0]
+    if c >=? 0 {return CGWord(cl_g_contexts[0].ptr[c].mod)}
     0
 }
 cl_demand=(name:CGWord):>void=>$unsafe {
@@ -386,7 +404,7 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
                 loop j in [0..ncur) {if op[j] =? d {dup=true; break}}
                 if not dup {
                     out.push(d)
-                    if ncur >=? 8 {
+                    if ncur >=? 24 {
                         o=CGWord(sym[0].next)
                         if o =? 0 {return}
                         cl_pass=cl_pass + 1
@@ -537,8 +555,8 @@ collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
 }
 # (the tick as of which name's module-level answers stand: check.jo's ml_stamp)
 cl_stamp=(name:CGWord):>CGWord=>$unsafe {
-    let ticks=cl_in[0].ml_name_tick
-    let base=cl_in[0].ml_struct[0]
+    let ticks=cl_g_ml_tick
+    let base=cl_g_ml_struct[0]
     if name <? ticks[0].length and ticks[0].ptr[name] >? base {return ticks[0].ptr[name]}
     base
 }
@@ -647,16 +665,16 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
     cl_in[0].named_first[0].ptr[name]=fams[0].length
 }
 collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
-    if out.length >? 0 or cl_in[0].ide[0] {
+    if out.length >? 0 or cl_g_ide[0] {
         cl_named_now(name mod @out)
         return
     }
     let cur=cl_cur_mod()
     let gen=cl_stamp(name)
-    let fams=cl_in[0].named
+    let fams=cl_g_named
     let found:CGWord=-1
-    if name <? cl_in[0].named_first[0].length {
-        let e=cl_in[0].named_first[0].ptr[name]
+    if name <? cl_g_named_first[0].length {
+        let e=cl_g_named_first[0].ptr[name]
         if e not=? 0 {
             let fp=(((fams as ptr<ptr<uint8>>)[0]) + 24) as ptr<NamedFamily>
             loop e not=? 0 {
@@ -679,7 +697,7 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
     collect_named_miss(name mod cur gen found @out)
 }
 collect_named_clean=(name:CGWord mod:CGWord @out:array<int64>):>bool=>$unsafe {
-    let sh=cl_in[0].surface_hidden
+    let sh=cl_g_surface_hidden
     if sh[0].length >? 0 {sh[0].clear()}
     collect_named(name mod @out)
     sh[0].length =? 0

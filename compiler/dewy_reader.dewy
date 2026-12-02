@@ -1021,7 +1021,13 @@ rd_dc_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         let first:int64<overflow='wrap'>=start_pos
         let stop:int64<overflow='wrap'>=tok_p[0].stop
         let slen:int64<overflow='wrap'>=stop - first
-        if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+        if slen =? 1 {
+            let n:int64=node_mk(@reader_nodes 'int_lit' pos)
+            let nd=reader_nodes.ptr + n
+            nd[0].ival = int64(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
+            nd[0].flags = int32<overflow='wrap'>(NF_LITERAL)
+            return n
+        } else if slen >? 1 and slen <=? 18 and not (bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
             let value:uint64<overflow='wrap'>=0
             let ok=true
             let k:int64<overflow='wrap'>=first
@@ -4707,7 +4713,10 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         let value:uint64<overflow='wrap'>=0
         let wide:bool=false
         let parsed_fast=false
-        if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+        if slen =? 1 {
+            value = uint64<overflow='wrap'>(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
+            parsed_fast = true
+        } else if slen >? 1 and slen <=? 18 and not (bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
             let ok=true
             let k:int64<overflow='wrap'>=first
             loop k <? stop {

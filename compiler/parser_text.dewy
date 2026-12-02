@@ -136,13 +136,34 @@ __utf8_len1=(t:string):>bool=>{
     (b >=? 0xc0 and b <? 0xe0 and n =? 2) or (b >=? 0xe0 and b <? 0xf0 and n =? 3) or (b >=? 0xf0 and n =? 4)
 }
 
+# Plain-string special byte lookup: 1 for '\' (92), '{' (123), '}' (125).
+const PT_SPECIAL:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 1 0 1 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+
 parse_string_token=(t:TextWord):>int64=>$unsafe {
-    let pos=p_toks[t].pos
-    let flags=TextWord(p_toks[t].flags)
+    let tp=p_toks + t
+    let pos=tp[0].pos
+    let flags=TextWord(tp[0].flags)
     let raw=flags & STRF_RAW not=? 0
     if flags & STRF_TRIPLE =? 0 {
-        let start=TextWord(p_toks[t].start)
-        let n_len=TextWord(p_toks[t].len)
+        let start=TextWord(tp[0].start)
+        let n_len=TextWord(tp[0].len)
         let p=(p_src as array<uint8>).ptr + start
         let plain=raw
         if not plain {
@@ -150,8 +171,7 @@ parse_string_token=(t:TextWord):>int64=>$unsafe {
             if not (n_len =? 1 and p[0] =? 123) {
                 let k:TextWord=0
                 loop k <? n_len {
-                    let c=p[k]
-                    if c =? 92 or c =? 123 or c =? 125 {
+                    if PT_SPECIAL[p[k]] not=? uint8(0) {
                         plain=false
                         break
                     }
@@ -169,6 +189,11 @@ parse_string_token=(t:TextWord):>int64=>$unsafe {
             return n
         }
     }
+    parse_string_token_slow(t pos flags raw)
+}
+
+parse_string_token_slow=(t:TextWord pos:int64 flags:TextWord raw:bool):>int64=>$unsafe {
+    if t <? -999999 {return parse_string_token_slow(0 pos flags raw)}
     let s=tok_src(t)
     if flags & STRF_TRIPLE not=? 0 {s=dedent_triple(s)}
     let sb=s as array<uint8>

@@ -617,6 +617,7 @@ effect_body_moves_out=(body:EffectScanWord depth:EffectScanWord=0 result:bool=tr
     effect_moves_out(source depth + 1)
 }
 let es_seen_gen:EffectScanWord=1
+let es_seen_lazy_cap:EffectScanWord=0
 let es_ro_owner:EffectScanWord=-1
 let es_has_ro:bool=false
 let es_fuse_root:EffectScanWord=0
@@ -625,14 +626,43 @@ let es_fuse_depth:int64=0
 let es_fuse_plan:GenFusePlan=GenFusePlan[]
 let es_fuse_up_caps:dict<int64 int64>=dict<int64 int64>()
 let es_fuse_val_caps:dict<int64 bool>=dict<int64 bool>()
+effect_seen_reset=():>void=>$unsafe {
+    effect_seen=[]
+    es_seen_lazy_cap=0
+}
+effect_seen_ensure=(want0:int64):>void=>$unsafe {
+    let want=EffectScanWord(want0)
+    if want <=? effect_seen.length {return}
+    if effect_seen.length =? 0 and cap(effect_seen) =? 0 and want >=? 4096 {
+        let cap_n:EffectScanWord=if want * 2 >? 32769 {want * 2} else {32769}
+        let p=__alloc(24 + cap_n * 8)
+        let h=p as ptr<int64>
+        h[0]=1
+        h[1]=want
+        h[2]=cap_n
+        let holder:array<array<int64>>=[[]]
+        let hp=holder.ptr as ptr<ptr<uint8>>
+        hp[0]=p
+        effect_seen=holder.ptr[0]
+        es_seen_lazy_cap=cap_n
+        return
+    }
+    if es_seen_lazy_cap >? 0 and es_seen_lazy_cap =? cap(effect_seen) and want <=? es_seen_lazy_cap {
+        __set_len(effect_seen want)
+        return
+    }
+    es_seen_lazy_cap=0
+    effect_seen.resize(want)
+}
 effect_seen_bump=():>void=>$unsafe {
     es_ro_owner=-1
     es_seen_gen += 1
     if es_seen_gen >=? (EffectScanWord(1) << 36) {
         es_seen_gen=1
+        es_seen_lazy_cap=0
         loop i in [0..effect_seen.length) {effect_seen.ptr[i]=0}
     }
-    if effect_seen.length <? nodes.length {effect_seen.resize(nodes.length)}
+    effect_seen_ensure(EffectScanWord(nodes.length))
 }
 effect_scan_fused_args=(f:EffectScanWord sidx:int64):>void=>$unsafe {
     let src=es_fuse_plan.pool[sidx]

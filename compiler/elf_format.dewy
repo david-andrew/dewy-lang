@@ -249,3 +249,240 @@ sec=(@out:array<uint8> name:ElfWord kind:ElfWord flags:ElfWord addr:ElfWord off:
     put64(@out  entsize)
 }
 elf_append_bytes=(@out:array<uint8> src:array<uint8>):>void=>{out.extend(src)}
+
+let elf_zero_pad:array<uint8>=[]
+let elf_cpath:array<uint8>=[]
+
+elf_iov_push=(@iov:array<uint64> p:ptr<uint8> n:ElfWord):>void=>$unsafe {
+    if n <=? 0 {return}
+    iov.push(p as uint64)
+    iov.push(uint64<overflow='wrap'>(n))
+}
+
+elf_writev_all=(fd:ElfWord @iov:array<uint64>):>bool=>$unsafe {
+    if $target.os =? 'linux' and $target.arch =? 'x86_64' {
+        let nvec=ElfWord(iov.length) >> 1
+        let idx:ElfWord=0
+        let ip=iov.ptr
+        loop idx <? nvec {
+            let r=ElfWord(syscall(20 fd ip + idx * 2 nvec - idx))
+            if r =? -4 {continue}
+            if r <=? 0 {return false}
+            let rem=r
+            loop idx <? nvec and rem >? 0 {
+                let l=ElfWord(ip[idx * 2 + 1])
+                if rem >=? l {
+                    rem -= l
+                    idx += 1
+                } else {
+                    ip[idx * 2]=ip[idx * 2] + uint64<overflow='wrap'>(rem)
+                    ip[idx * 2 + 1]=uint64<overflow='wrap'>(l - rem)
+                    rem=0
+                }
+            }
+        }
+        return true
+    }
+    false
+}
+
+# Zero-copy Linux x86-64 ELF publication via writev. Returns 1 on success,
+# 0 on I/O failure, -1 to fall back to elf_image + publish_program.
+elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord):>int64=>$unsafe {
+    if $target.os =? 'linux' and $target.arch =? 'x86_64' {
+        let pbytes=path as array<uint8>
+        let pn=ElfWord(pbytes.length)
+        if pn <=? 0 or pn >=? 512 or elf_page <? 232 or elf_page >? 4096 {return -1}
+        let nex=ElfWord(elf_extra.length)
+        if nex >? 200 {return -1}
+        let text_len=ElfWord(text.length)
+        let ro_len=ElfWord(ro.length)
+        let xe_pair1=elf_layout(text_len  ro_len)
+        let text_off=ElfWord(xe_pair1[0])
+        let ro_off=ElfWord(xe_pair1[1])
+        let data_off=ElfWord(xe_pair1[2])
+        let pad1=text_off - 232
+        let pad2=ro_off - (text_off + text_len)
+        if pad1 <? 0 or pad1 >? 4096 or pad2 <? 0 or pad2 >? 4096 {return -1}
+        let nsyms=ElfWord(elf_syms.length)
+        let nsec:ElfWord=if nsyms >? 0 {5 + nex} else {0}
+        let sh_off:ElfWord=0
+        let pad3:ElfWord=0
+        let pad4:ElfWord=0
+        let symtab:array<uint8>=[]
+        let strtab:array<uint8>=[]
+        let shstr:array<uint8>=[]
+        let shdrs:array<uint8>=[]
+        if nsyms >? 0 {
+            let str_len:ElfWord=1
+            let syms_p=elf_syms.ptr
+            loop i in [ElfWord(0)..nsyms) {
+                str_len += ElfWord((syms_p[i][0] as array<uint8>).length) + 1
+            }
+            let shstr_len:ElfWord=33
+            let ex_p=elf_extra.ptr
+            loop i in [ElfWord(0)..nex) {
+                shstr_len += ElfWord((ex_p[i][0] as array<uint8>).length) + 1
+            }
+            let sym_len=(nsyms + 1) * 24
+            strtab.reserve(str_len)
+            __set_len(strtab str_len)
+            let strp=strtab.ptr
+            strp[0]=uint8(0)
+            let str_off:ElfWord=1
+            symtab.reserve(sym_len)
+            __set_len(symtab sym_len)
+            let symp=symtab.ptr
+            mem_set(symp 0 24)
+            let text_base=ELF_BASE + text_off
+            let q=symp + 24
+            loop i in [ElfWord(0)..nsyms) {
+                let nb=syms_p[i][0] as array<uint8>
+                let nl=ElfWord(nb.length)
+                let name_off=str_off
+                if nl >? 0 {mem_copy(strp + str_off nb.ptr nl)}
+                str_off += nl
+                strp[str_off]=uint8(0)
+                str_off += 1
+                let q32=q as ptr<uint32>
+                q32[0]=uint32<overflow='wrap'>(name_off)
+                q[4]=uint8(0x12)
+                q[5]=uint8(0)
+                let q16=(q + 6) as ptr<uint16>
+                q16[0]=uint16(1)
+                let q64=(q + 8) as ptr<uint64>
+                q64[0]=uint64<overflow='wrap'>(text_base + syms_p[i][1])
+                q64[1]=uint64<overflow='wrap'>(syms_p[i][2])
+                q += 24
+            }
+            let ro_end=ro_off + ro_len
+            pad3=(8 - (ro_end & 7)) & 7
+            let symtab_off=ro_end + pad3
+            let strtab_off=symtab_off + sym_len
+            let cur=strtab_off + str_len
+            let extra_off:array<int64>=[]
+            extra_off.reserve(nex)
+            loop i in [ElfWord(0)..nex) {
+                extra_off.push(cur)
+                cur += ElfWord(ex_p[i][1].length)
+            }
+            let shstr_off=cur
+            shstr.reserve(shstr_len)
+            let sh_base="\0.text\0.symtab\0.strtab\0.shstrtab\0" as array<uint8>
+            mem_copy(shstr.ptr sh_base.ptr 33)
+            let sh_pos:ElfWord=33
+            let extra_name:array<int64>=[]
+            extra_name.reserve(nex)
+            loop i in [ElfWord(0)..nex) {
+                extra_name.push(sh_pos)
+                let enb=ex_p[i][0] as array<uint8>
+                let enl=ElfWord(enb.length)
+                if enl >? 0 {mem_copy(shstr.ptr + sh_pos enb.ptr enl)}
+                sh_pos += enl
+                shstr.ptr[sh_pos]=uint8(0)
+                sh_pos += 1
+            }
+            __set_len(shstr sh_pos)
+            cur += sh_pos
+            pad4=(8 - (cur & 7)) & 7
+            sh_off=cur + pad4
+            shdrs.reserve(nsec * 64)
+            mem_set(shdrs.ptr 0 64)
+            __set_len(shdrs 64)
+            sec(@shdrs  1  1  6  ELF_BASE + text_off  text_off  text_len  0  0  16  0)
+            sec(@shdrs  7  2  0  0  symtab_off  sym_len  3  1  8  24)
+            sec(@shdrs  15  3  0  0  strtab_off  str_len  0  0  1  0)
+            loop i in [ElfWord(0)..nex) {sec(@shdrs extra_name.ptr[i] 1 0 0 extra_off.ptr[i] ElfWord(ex_p[i][1].length) 0 0 1 0)}
+            sec(@shdrs  23  3  0  0  shstr_off  sh_pos  0  0  1  0)
+        }
+        let hdr:array<uint8>=[]
+        hdr.reserve(232)
+        mem_set(hdr.ptr 0 16)
+        hdr.ptr[0]=uint8(0x7f)
+        hdr.ptr[1]=uint8(69)
+        hdr.ptr[2]=uint8(76)
+        hdr.ptr[3]=uint8(70)
+        hdr.ptr[4]=uint8(2)
+        hdr.ptr[5]=uint8(1)
+        hdr.ptr[6]=uint8(1)
+        __set_len(hdr 16)
+        put16(@hdr  2)
+        put16(@hdr  elf_machine)
+        put32(@hdr  1)
+        put64(@hdr  ELF_BASE + text_off + entry_off)
+        put64(@hdr  64)
+        put64(@hdr  sh_off)
+        put32(@hdr  0)
+        put16(@hdr  64)
+        put16(@hdr  56)
+        put16(@hdr  3)
+        put16(@hdr  64)
+        put16(@hdr  nsec)
+        put16(@hdr  nsec - 1)
+        put32(@hdr  1)
+        put32(@hdr  5)
+        put64(@hdr  0)
+        put64(@hdr  ELF_BASE)
+        put64(@hdr  ELF_BASE)
+        put64(@hdr  text_off + text_len)
+        put64(@hdr  text_off + text_len)
+        put64(@hdr  elf_page)
+        put32(@hdr  1)
+        put32(@hdr  4)
+        put64(@hdr  ro_off)
+        put64(@hdr  ELF_BASE + ro_off)
+        put64(@hdr  ELF_BASE + ro_off)
+        put64(@hdr  ro_len)
+        put64(@hdr  ro_len)
+        put64(@hdr  elf_page)
+        put32(@hdr  1)
+        put32(@hdr  6)
+        put64(@hdr  data_off)
+        put64(@hdr  ELF_BASE + data_off)
+        put64(@hdr  ELF_BASE + data_off)
+        put64(@hdr  0)
+        put64(@hdr  data_size + 8)
+        put64(@hdr  elf_page)
+        if elf_zero_pad.length <? 4096 {elf_zero_pad=fill(uint8(0) 4096)}
+        let zp=elf_zero_pad.ptr
+        let iov:array<uint64>=[]
+        iov.reserve((12 + nex) * 2)
+        let segs:array<array<uint8>>=[text ro]
+        let seg_hdrs=segs.ptr as ptr<ptr<uint8>>
+        let text_ptr=if seg_hdrs[0] not=? (uint64(0) as ptr<uint8>) {seg_hdrs[0] + 24} else {uint64(0) as ptr<uint8>}
+        let ro_ptr=if seg_hdrs[1] not=? (uint64(0) as ptr<uint8>) {seg_hdrs[1] + 24} else {uint64(0) as ptr<uint8>}
+        elf_iov_push(@iov hdr.ptr 232)
+        elf_iov_push(@iov zp pad1)
+        elf_iov_push(@iov text_ptr text_len)
+        elf_iov_push(@iov zp pad2)
+        elf_iov_push(@iov ro_ptr ro_len)
+        if nsyms >? 0 {
+            elf_iov_push(@iov zp pad3)
+            elf_iov_push(@iov symtab.ptr ElfWord(symtab.length))
+            elf_iov_push(@iov strtab.ptr ElfWord(strtab.length))
+            let ex_p=elf_extra.ptr
+            loop i in [ElfWord(0)..nex) {
+                let ex_len=ElfWord(ex_p[i][1].length)
+                if ex_len >? 0 {
+                    let eh=((ex_p + i) as ptr<ptr<uint8>>)[1]
+                    if eh not=? (uint64(0) as ptr<uint8>) {elf_iov_push(@iov eh + 24 ex_len)}
+                }
+            }
+            elf_iov_push(@iov shstr.ptr ElfWord(shstr.length))
+            elf_iov_push(@iov zp pad4)
+            elf_iov_push(@iov shdrs.ptr ElfWord(shdrs.length))
+        }
+        if elf_cpath.length <? 512 {elf_cpath=fill(uint8(0) 512)}
+        let cp=elf_cpath.ptr
+        mem_copy(cp pbytes.ptr pn)
+        cp[pn]=uint8(0)
+        syscall(87 cp);
+        let fd=ElfWord(syscall(2 cp 577 0x1ED))
+        if fd <? 0 {return 0}
+        let ok=elf_writev_all(fd @iov)
+        let cm=if ok {ElfWord(syscall(91 fd 0x1ED))} else {-1}
+        syscall(3 fd);
+        return if ok and cm =? 0 {1} else {0}
+    }
+    -1
+}

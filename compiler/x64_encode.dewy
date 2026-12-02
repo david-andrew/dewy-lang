@@ -930,8 +930,7 @@ x_shift_pad=(base:ptr<uint8> lo:XWord hi:XWord shift:XWord pad_at:XWord pad_n:XW
     loop i >=? lo {base[i + shift]=base[i]; i -= 1}
     loop j in [0..pad_n) {base[pad_at + j]=0x2E}
 }
-x_absorb_recent=(padding:XWord):>bool=>$unsafe {
-    if padding <=? 0 or padding >? 15 {return false}
+x_absorb_with_cap=(padding:XWord max_p:XWord):>bool=>$unsafe {
     let cur=XWord(x_code[0].length)
     let p2=x_pad2
     let end2=p2 >> 32
@@ -940,7 +939,7 @@ x_absorb_recent=(padding:XWord):>bool=>$unsafe {
     let p0=x_code[0].ptr
     let w2=end2 - at2
     if w2 <? 2 or w2 >? 11 or not x_pad_ok(p0[at2]) {return false}
-    let cap2=min(6 15 - w2)
+    let cap2=min(max_p 15 - w2)
     if padding <=? cap2 {
         x_bytes(padding);
         x_shift_pad(x_code[0].ptr at2 end2 padding at2 padding)
@@ -954,7 +953,7 @@ x_absorb_recent=(padding:XWord):>bool=>$unsafe {
     if end1 not=? at2 or at1 <? x_padding_floor {return false}
     let w1=end1 - at1
     if w1 <? 2 or w1 >? 11 or not x_pad_ok(p0[at1]) {return false}
-    let cap1=min(6 15 - w1)
+    let cap1=min(max_p 15 - w1)
     if padding <=? cap1 + cap2 {
         let n2=min(cap2 padding)
         let n1=padding - n2
@@ -972,7 +971,7 @@ x_absorb_recent=(padding:XWord):>bool=>$unsafe {
     if end0 not=? at1 or at0 <? x_padding_floor {return false}
     let w0=end0 - at0
     if w0 <? 2 or w0 >? 11 or not x_pad_ok(p0[at0]) {return false}
-    let cap0=min(6 15 - w0)
+    let cap0=min(max_p 15 - w0)
     if padding >? cap0 + cap1 + cap2 {return false}
     let n2=min(cap2 padding)
     let rem=padding - n2
@@ -986,6 +985,12 @@ x_absorb_recent=(padding:XWord):>bool=>$unsafe {
     x_pad0=-1; x_pad1=-1; x_pad2=-1
     x_abs_at1=at1; x_abs_d1=n0; x_abs_at2=at2; x_abs_d2=n0 + n1
     true
+}
+x_absorb_recent=(padding:XWord):>bool=>$unsafe {
+    if padding <=? 0 or padding >? 15 {return false}
+    if x_absorb_with_cap(padding 3) {return true}
+    if padding >? 3 {return x_absorb_with_cap(padding 6)}
+    false
 }
 patch_here=(pos:XWord):>void=>$unsafe {
     let header=x_hdr
@@ -1132,7 +1137,7 @@ x_encode_begin=(est:XWord=64):>void=>$unsafe {
     if h =? (uint64(0) as ptr<XWord>) {h=(x_code as ptr<ptr<XWord>>)[0]}
     if h =? (uint64(0) as ptr<XWord>) or h[0] not=? 1 or h[1] + need >? h[2] {
         let old=XWord(x_code[0].length)
-        let target_cap:XWord=max(old + need 65536)
+        let target_cap:XWord=max(old + need 524288)
         x_code[0].reserve(target_cap)
         h=(x_code as ptr<ptr<XWord>>)[0]
     }

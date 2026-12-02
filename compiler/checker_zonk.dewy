@@ -93,6 +93,8 @@ xz_summary=(root:XZWord):>void=>$unsafe {
     if xz_summary_stack.length <? 256 {xz_summary_stack.resize(256)}
     let st=xz_summary_stack.ptr
     let cap=xz_summary_stack.length
+    let np=xz_nodes[0].ptr
+    let lp=xz_lists[0].ptr
     st[0]=int64(root)
     let sp:XZWord=1
     let index=false
@@ -100,9 +102,10 @@ xz_summary=(root:XZWord):>void=>$unsafe {
     loop sp >? 0 {
         sp=sp - 1
         let n=XZWord(st[sp])
-        let k=xz_nodes[0][n].kind
+        let nd=np + n
+        let k=nd[0].kind
         if k =? 'ident' {
-            if not global and xz_user_global(xz_nodes[0][n].aux xz_nodes[0][n].sym) {
+            if not global and xz_user_global(nd[0].aux nd[0].sym) {
                 global=true
                 xz_user_globals[0]=xz_user_globals[0] + 1
                 if index {break}
@@ -110,25 +113,26 @@ xz_summary=(root:XZWord):>void=>$unsafe {
             continue
         }
         if xz_is_leaf(k) {continue}
-        if not index and (k =? 'index' or (k =? 'call' and xz_nodes[0][n].aux =? 0 and xz_nodes[0][n].nlist =? 3 and xz_swap_call(xz_nodes[0][n].aux xz_nodes[0][n].nlist xz_nodes[0][n].sym))) {
+        if not index and (k =? 'index' or (k =? 'call' and nd[0].aux =? 0 and nd[0].nlist =? 3 and xz_swap_call(nd[0].aux nd[0].nlist nd[0].sym))) {
             xz_indexes[0]=xz_indexes[0] + 1
             index=true
             if global {break}
         }
         # Every child, so the first pops first: the lists (second, then first), then d,
         # c, b and a, as a recursive walk visits them.
-        let n1=XZWord(xz_nodes[0][n].nlist)
-        let n2=XZWord(node_nlist2(xz_nodes[0][n].op_ext))
+        let n1=XZWord(nd[0].nlist)
+        let ext=nd[0].op_ext
+        let n2:XZWord=if (ext >> 8) not=? 0 {XZWord(node_nlist2(ext))} else {0}
         if sp + n1 + n2 + 4 >? cap {
             cap=(sp + n1 + n2 + 4) * 2
             xz_summary_stack.resize(cap)
             st=xz_summary_stack.ptr
         }
         if n2 >? 0 {
-            let l2=XZWord(node_list2(xz_nodes[0][n].op_ext))
+            let l2=XZWord(node_list2(ext))
             let i=n2 - 1
             loop i >=? 0 {
-                let x=xz_lists[0][l2 + i]
+                let x=lp[l2 + i]
                 if x not=? 0 {
                     st[sp]=int64(x)
                     sp=sp + 1
@@ -137,10 +141,10 @@ xz_summary=(root:XZWord):>void=>$unsafe {
             }
         }
         if n1 >? 0 {
-            let l1=XZWord(xz_nodes[0][n].list)
+            let l1=XZWord(nd[0].list)
             let i=n1 - 1
             loop i >=? 0 {
-                let x=xz_lists[0][l1 + i]
+                let x=lp[l1 + i]
                 if x not=? 0 {
                     st[sp]=int64(x)
                     sp=sp + 1
@@ -149,21 +153,24 @@ xz_summary=(root:XZWord):>void=>$unsafe {
             }
         }
         if k not=? 'for_' {
-            if k not=? 'partial' and node_d(xz_nodes[0][n].op_ext) not=? 0 {
-                st[sp]=int64(node_d(xz_nodes[0][n].op_ext))
-                sp=sp + 1
+            if (ext >> 8) not=? 0 and k not=? 'partial' {
+                let d0=node_d(ext)
+                if d0 not=? 0 {
+                    st[sp]=int64(d0)
+                    sp=sp + 1
+                }
             }
-            if xz_nodes[0][n].c not=? 0 {
-                st[sp]=int64(xz_nodes[0][n].c)
+            if nd[0].c not=? 0 {
+                st[sp]=int64(nd[0].c)
                 sp=sp + 1
             }
         }
-        if xz_nodes[0][n].b not=? 0 {
-            st[sp]=int64(xz_nodes[0][n].b)
+        if nd[0].b not=? 0 {
+            st[sp]=int64(nd[0].b)
             sp=sp + 1
         }
-        if xz_nodes[0][n].a not=? 0 {
-            st[sp]=int64(xz_nodes[0][n].a)
+        if nd[0].a not=? 0 {
+            st[sp]=int64(nd[0].a)
             sp=sp + 1
         }
     }
