@@ -231,11 +231,11 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             }
         }
     }
-    let source=if entry.live {entry} else {back}
-    let predecessor=if entry.live {back} else {entry}
+    let entry_live=entry.live
+    let pred_live=entry_live and back.live
     let s=entry
     s.cmp_mask=LoopWord(entry.cmp_mask) | LoopWord(back.cmp_mask)
-    s.live=entry.live or back.live
+    s.live=entry_live or back.live
     s.full=false
     if entry.conditional.length >? 0 {
         let kept:array<ResultEvidence>=[]
@@ -244,7 +244,7 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
         }
         s.conditional=kept
     }
-    let in_place=entry.live
+    let in_place=entry_live
     if not in_place {
         s.bindings=[]
         if s.index.ptr[0].roots.length not=? 0 {s.index[0].roots=[]}
@@ -253,25 +253,24 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
     lh_changed_v.clear()
     lh_changed_o.clear()
     lh_changed_bi.clear()
-    let src_len=source.bindings.length
-    let src_b=source.bindings.ptr
-    let pred_len=predecessor.bindings.length
-    let pred_b=predecessor.bindings.ptr
+    let back_b=back.bindings.ptr
+    let entry_b=entry.bindings.ptr
+    let src_len=if entry_live {entry.bindings.length} else {back.bindings.length}
+    let back_len=back.bindings.length
     let old_len=old.bindings.length
     let old_b=old.bindings.ptr
-    let entry_b=entry.bindings.ptr
     loop bi in [0..src_len) {
-        let bp=src_b + bi
-        let v=bp[0].value
+        let place=if entry_live {entry_b[bi].place} else {back_b[bi].place}
+        let v=if entry_live {entry_b[bi].value} else {back_b[bi].value}
         let peer:LoopWord=-1
-        if predecessor.live {
-            if bi <? pred_len {
-                let pp=pred_b + bi
-                if pp[0].place.declaration =? bp[0].place.declaration and pp[0].place.root =? bp[0].place.root and pp[0].place.owner =? bp[0].place.owner and pp[0].place.parent =? bp[0].place.parent and pp[0].place.projection =? bp[0].place.projection and pp[0].place.selector =? bp[0].place.selector {peer=bi}
-                else {peer=fact_binding(predecessor bp[0].place)}
-            } else {peer=fact_binding(predecessor bp[0].place)}
+        if pred_live {
+            if bi <? back_len {
+                let pp=back_b + bi
+                if pp[0].place.declaration =? place.declaration and pp[0].place.root =? place.root and pp[0].place.owner =? place.owner and pp[0].place.parent =? place.parent and pp[0].place.projection =? place.projection and pp[0].place.selector =? place.selector {peer=bi}
+                else {peer=fact_binding(back place)}
+            } else {peer=fact_binding(back place)}
         }
-        if predecessor.live and peer <? 0 {
+        if pred_live and peer <? 0 {
             if in_place {
                 let prefix=s.bindings[0..bi)
                 s.bindings=prefix
@@ -287,18 +286,18 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             }
             continue
         }
-        let peer_value=if peer >=? 0 {pred_b[peer].value} else {v}
-        let bound=fact_bound(source v)
-        if peer >=? 0 {bound=fact_hull(bound fact_bound(predecessor peer_value) at)}
+        let peer_value=if peer >=? 0 {back_b[peer].value} else {v}
+        let bound=if entry_live {fact_bound(entry v)} else {fact_bound(back v)}
+        if peer >=? 0 {bound=fact_hull(bound fact_bound(back peer_value) at)}
         bound.reason='loop_'
         bound.witness=at
         let previous:LoopWord=-1
         if bi <? old_len {
             let op=old_b + bi
-            if op[0].place.declaration =? bp[0].place.declaration and op[0].place.root =? bp[0].place.root and op[0].place.owner =? bp[0].place.owner and op[0].place.parent =? bp[0].place.parent and op[0].place.projection =? bp[0].place.projection and op[0].place.selector =? bp[0].place.selector {previous=bi}
-            else {previous=fact_binding(old bp[0].place)}
-        } else {previous=fact_binding(old bp[0].place)}
-        let t=if bp[0].place.root =? 'local' {LoopWord(locals.ptr[bp[0].place.declaration].type)} else {LoopWord(globals.ptr[bp[0].place.declaration].type)}
+            if op[0].place.declaration =? place.declaration and op[0].place.root =? place.root and op[0].place.owner =? place.owner and op[0].place.parent =? place.parent and op[0].place.projection =? place.projection and op[0].place.selector =? place.selector {previous=bi}
+            else {previous=fact_binding(old place)}
+        } else {previous=fact_binding(old place)}
+        let t=if place.root =? 'local' {LoopWord(locals.ptr[place.declaration].type)} else {LoopWord(globals.ptr[place.declaration].type)}
         if widen and previous >=? 0 {
             let orig_lo=bound.lo
             let orig_hi=bound.hi
@@ -306,38 +305,39 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             let domain=fact_domain(t 'loop_' at)
             # (a narrow local the body compares with constants stops first at the nearest one,
             # fact_loop_threshold: a 64-bit counter has the counter-progress axiom instead)
-            let local=if bp[0].place.root =? 'local' and types.ptr[fact_type(t)].kind =? 'int_' and types.ptr[fact_type(t)].bits <? 64 {bp[0].place.declaration} else {0}
+            let local=if place.root =? 'local' and types.ptr[fact_type(t)].kind =? 'int_' and types.ptr[fact_type(t)].bits <? 64 {place.declaration} else {0}
             bound.lo=if bound.lo >=? before.lo {before.lo} else if local >? 0 {max(domain.lo fact_loop_threshold(at local bound.lo false))} else {domain.lo}
             # (a counter the condition tests at an offset, growing below any
             # length, stops first at the largest length, where a guard on a
             # length or a bound below one holds it (`loop i+1 <? stop`); past
             # it, at the domain)
             let limit=fact_length_max()
-            let offset=lh_offsets.length >? 0 and bp[0].place.root =? 'local' and bp[0].place.declaration in? lh_offsets
+            let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
             let stop=if local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at local bound.hi true))} else {domain.hi}
             bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
             if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
         }
-        let original=if entry.live {bi} else {fact_binding(entry bp[0].place)}
+        let original=if entry_live {bi} else {fact_binding(entry place)}
         if original >=? 0 and entry_b[original].value =? v and v =? peer_value {
             let slot=fact_slot(s v)
             if slot <? 0 {fact_add_value(@s v bound)}
             else if s.bounds.ptr[slot] not=? bound {s.bounds[slot]=bound}
-            if not in_place {fact_bind(@s bp[0].place v)}
+            if not in_place {fact_bind(@s place v)}
             else if s.bindings.ptr[bi].event not=? 0 or s.bindings.ptr[bi].prior not=? 0 {
-                s.bindings[bi]=FactBinding(bp[0].place v)
+                s.bindings[bi]=FactBinding(place v)
             }
         }
         else {
             if refine_active {bound=ref_interval(t bound)}
             let prior=if original >=? 0 {entry_b[original].value} else {v}
-            let nv=fact_new(@s bound FactTerm(type=fact_hull_type(t source v predecessor peer_value)))
+            let ht=if entry_live {fact_hull_type(t entry v back peer_value)} else {fact_hull_type(t back v entry peer_value)}
+            let nv=fact_new(@s bound FactTerm(type=ht))
             let h=if in_place {bi} else {s.bindings.length}
             if in_place {
-                if at not=? 0 {s.bindings[bi]=FactBinding(bp[0].place nv at prior)}
-                else {s.bindings[bi]=FactBinding(bp[0].place nv)}
+                if at not=? 0 {s.bindings[bi]=FactBinding(place nv at prior)}
+                else {s.bindings[bi]=FactBinding(place nv)}
             } else {
-                fact_rebind(@s bp[0].place nv at prior)
+                fact_rebind(@s place nv at prior)
             }
             if nv not=? v {
                 lh_changed_h.push(h)
@@ -352,12 +352,21 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
         let hv=s.bindings[lh_changed_h[ci]].value
         let bv=lh_changed_v[ci]
         let other=lh_changed_o[ci]
-        fact_loop_shape(@s source predecessor bv other hv @shape_steps 0)
-        if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
-            if widen {loop_header_widened=true}
-            fact_loop_payload(@s source bv predecessor other hv old source.bindings[lh_changed_bi[ci]].place widen)
+        if entry_live {
+            fact_loop_shape(@s entry back bv other hv @shape_steps 0)
+            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
+                if widen {loop_header_widened=true}
+                fact_loop_payload(@s entry bv back other hv old entry.bindings[lh_changed_bi[ci]].place widen)
+            }
+            if fact_grown_roots.length >? 0 {fact_join_grown(@s entry bv back other hv)}
+        } else {
+            fact_loop_shape(@s back entry bv other hv @shape_steps 0)
+            if fact_summary_payload(fact_type(fact_terms[hv].type)) not=? 0 {
+                if widen {loop_header_widened=true}
+                fact_loop_payload(@s back bv entry other hv old back.bindings[lh_changed_bi[ci]].place widen)
+            }
+            if fact_grown_roots.length >? 0 {fact_join_grown(@s back bv entry other hv)}
         }
-        if fact_grown_roots.length >? 0 {fact_join_grown(@s source bv predecessor other hv)}
     }
     if lh_carried.length >? 0 {
         let binding_values:array<int64>=[]

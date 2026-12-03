@@ -15,6 +15,7 @@ from p"lower_storage.dewy" import (V els endc iff load_val new_temp store_val vc
 from p"lower_views.dewy" import (plain_read)
 from p"lower.jo" import (HK VC_AGG VC_FLT VC_VOID Val ro_starts rodata)
 from p"exact_marks.dewy" import (exact_has_node)
+from p"expr.jo" import (CV)
 from p"util.jo" import (files intern pos_file)
 from p"fused.jo" import (fused_on)
 from p"fused_ops.dewy" import (fz_note_raw)
@@ -493,14 +494,119 @@ is_plain_expr=(e:LCWord):>bool=>$unsafe {
     if k =? 'field' {return nodes.ptr[e].aux >=? 0 and is_plain_expr(LCWord(nodes.ptr[e].a)) and types.ptr[prune(ntype(LCWord(nodes.ptr[e].a)))].kind =? 'struct_'}
     return false
 }
+const_int_node=(c0:LCWord qt:LCWord):>[bool int64]=>$unsafe {
+    let c=c0
+    let wrapping=false
+    if nodes.ptr[c].kind =? 'conv' {
+        if qt =? T_MATH_INT {return [false 0]}
+        let aux=nodes.ptr[c].aux
+        if aux =? int32(int64(CV.wrap_int)) {wrapping=true}
+        else if aux not=? int32(int64(CV.int_)) and aux not=? int32(int64(CV.none_)) {return [false 0]}
+        let a=LCWord(nodes.ptr[c].a)
+        if a <=? 0 or exact_has_node(a) {return [false 0]}
+        let st=prune(ntype(a))
+        if types.ptr[st].kind not=? 'int_' or st =? T_MATH_INT or types.ptr[st].bits <? types.ptr[qt].bits {return [false 0]}
+        c=a
+    }
+    let ck=nodes.ptr[c].kind
+    let v:LCWord=0
+    let u64_flag=false
+    if ck =? 'int_lit' {
+        v=nodes.ptr[c].ival
+        u64_flag=has_flag(c NF_U64)
+    }
+    else if ck =? 'unary' and nodes.ptr[c].aux =? 0 and node_op(nodes.ptr[c].op_ext) =? int32(59) {
+        let a=LCWord(nodes.ptr[c].a)
+        if a <=? 0 or nodes.ptr[a].kind not=? 'int_lit' or has_flag(a NF_U64) {return [false 0]}
+        let av=nodes.ptr[a].ival
+        if av =? (-9223372036854775807 - 1) {return [false 0]}
+        v=-av
+    }
+    else {return [false 0]}
+    if qt =? T_MATH_INT {
+        if u64_flag or v <? -4611686018427387904 or v >? 4611686018427387903 {return [false 0]}
+        return [true v << 1]
+    }
+    if not wrapping {
+        let bits=LCWord(types.ptr[qt].bits)
+        if types.ptr[qt].sign {
+            if u64_flag and v <? 0 {return [false 0]}
+            if bits <? 64 {
+                let lim=LCWord(1) << (bits - 1)
+                if v <? -lim or v >=? lim {return [false 0]}
+            }
+        }
+        else {
+            if not u64_flag and v <? 0 {return [false 0]}
+            if bits <? 64 {
+                if u64_flag and v <? 0 {return [false 0]}
+                if v >=? (LCWord(1) << bits) {return [false 0]}
+            }
+        }
+    }
+    [true v]
+}
+const_scalar_ok=(c:LCWord et:LCWord):>bool=>$unsafe {
+    if c <=? 0 {return false}
+    let qt=quantity_base(et)
+    let k=types.ptr[qt].kind
+    if k =? 'int_' {return const_int_node(c qt)[0]}
+    if k =? 'bool_' {return nodes.ptr[c].kind =? 'bool_lit'}
+    if k =? 'float_' {return nodes.ptr[c].kind =? 'float_lit'}
+    if k =? 'enum_' {
+        if member_lower_active >=? 0 or nodes.ptr[c].kind not=? 'dotname' {return false}
+        return structs.ptr[LCWord(types.ptr[qt].st)].simple_enum
+    }
+    false
+}
+const_scalar_bits=(c:LCWord et:LCWord):>[bool int64]=>$unsafe {
+    if c <=? 0 {return [false 0]}
+    let qt=quantity_base(et)
+    let k=types.ptr[qt].kind
+    if k =? 'int_' {return const_int_node(c qt)}
+    if k =? 'bool_' {
+        if nodes.ptr[c].kind not=? 'bool_lit' {return [false 0]}
+        return [true nodes.ptr[c].ival]
+    }
+    if k =? 'float_' {
+        if nodes.ptr[c].kind not=? 'float_lit' {return [false 0]}
+        if types.ptr[qt].bits =? 32 {return [true LCWord(f32_bits(float32(node_fval(nodes.ptr[c].op_ext))))]}
+        return [true LCWord(f64_bits(node_fval(nodes.ptr[c].op_ext)))]
+    }
+    if k =? 'enum_' {
+        if member_lower_active >=? 0 or nodes.ptr[c].kind not=? 'dotname' {return [false 0]}
+        let si:LCWord=LCWord(types.ptr[qt].st)
+        if not structs.ptr[si].simple_enum {return [false 0]}
+        return [true variants.ptr[LCWord(structs.ptr[si].variants) + LCWord(nodes.ptr[c].aux)].value]
+    }
+    [false 0]
+}
 all_const=(e:LCWord et:LCWord):>bool=>$unsafe {
-    let k=types.ptr[quantity_base(et)].kind
-    if k not=? 'int_' and k not=? 'float_' and k not=? 'bool_' {return false}
-    loop i in [0..nkids(e)) {
+    let qt=quantity_base(et)
+    let k=types.ptr[qt].kind
+    if k not=? 'int_' and k not=? 'float_' and k not=? 'bool_' and k not=? 'enum_' {return false}
+    if k =? 'enum_' and (member_lower_active >=? 0 or not structs.ptr[LCWord(types.ptr[qt].st)].simple_enum) {return false}
+    let n=nkids(e)
+    let is_math=qt =? T_MATH_INT
+    let is_plain_int=k =? 'int_' and not is_math
+    let qbits=LCWord(types.ptr[qt].bits)
+    let qsign=types.ptr[qt].sign
+    loop i in [0..n) {
         let item=kid(e i)
-        if quantity_base(et) =? T_MATH_INT and (has_flag(item NF_U64) or nodes.ptr[item].ival <? -4611686018427387904 or nodes.ptr[item].ival >? 4611686018427387903) {return false}
         let ck=nodes.ptr[item].kind
-        if ck not=? 'int_lit' and ck not=? 'float_lit' and ck not=? 'bool_lit' {return false}
+        if is_plain_int and ck =? 'int_lit' and not has_flag(item NF_U64) {
+            let v=nodes.ptr[item].ival
+            if qbits <? 64 {
+                if qsign {
+                    let lim=LCWord(1) << (qbits - 1)
+                    if v <? -lim or v >=? lim {return false}
+                } else {
+                    if v <? 0 or v >=? (LCWord(1) << qbits) {return false}
+                }
+            } else if not qsign and v <? 0 {return false}
+            continue
+        }
+        if not const_scalar_ok(item et) {return false}
     }
     return true
 }
@@ -514,16 +620,7 @@ const_array=(e:LCWord et:LCWord):>int64=>$unsafe {
     push_i64(@rodata n);
     push_i64(@rodata n);
     loop i in [0..n) {
-        let c=kid(e i)
-        let bits:LCWord=0
-        if nodes.ptr[c].kind =? 'float_lit' {
-            if sz =? 4 {bits=LCWord(f32_bits(float32(node_fval(nodes.ptr[c].op_ext))))}
-            else {bits=LCWord(f64_bits(node_fval(nodes.ptr[c].op_ext)))}
-        }
-        else {
-            bits=nodes.ptr[c].ival
-            if quantity_base(et) =? T_MATH_INT {bits=bits << 1}
-        }
+        let bits=LCWord(const_scalar_bits(kid(e i) et)[1])
         loop b in [0..sz) {rodata.push(if b >=? 8 {uint8<overflow='wrap'>(0)} else {uint8<overflow='wrap'>((bits >> (8 * b)) & 255)});}
     }
     if fused_on {fz_note_raw(o 8);}

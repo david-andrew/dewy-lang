@@ -140,22 +140,27 @@ fact_fresh=(@s:FactState t:ArithWord):>ArithWord=>{
 # The tightest bound on v that rows give through other terms' intervals
 # (v - t <= d with t <= hi, or the mirror), over a bounded single-source
 # search like fact_distance's.
-fact_relational=(s:FactState v:ArithWord upper:bool):>ArithWord=>{
+let fr_terms:array<ArithWord>=[]
+let fr_dists:array<ArithWord>=[]
+fact_relational=(s:FactState v:ArithWord upper:bool):>ArithWord=>$unsafe {
     let side:ArithWord=if upper {1} else {0}
     let best=if upper {fact_bound(s v).hi} else {fact_bound(s v).lo}
-    let terms:array<ArithWord>=[v]
-    let distances:array<ArithWord>=[0]
-    let seen:dict<int64 bool>=dict<int64 bool>()
-    seen[v]=true
+    if fact_difference_head(s v side) <? 0 {return best}
+    if fr_terms.length <? 32 {fr_terms.resize(32); fr_dists.resize(32)}
+    let terms=fr_terms.ptr
+    let distances=fr_dists.ptr
+    terms[0]=v
+    distances[0]=0
+    let nterms:ArithWord=1
     let cursor:ArithWord=0
     let visits:ArithWord=0
-    loop cursor <? terms.length {
+    loop cursor <? nterms {
         let source=terms[cursor]
         let distance=distances[cursor]
         cursor += 1
         let ri=fact_difference_head(s source side)
         loop ri >=? 0 {
-            let row=s.differences[ri]
+            let row=s.differences.ptr[ri]
             visits += 1
             ri=fact_difference_next(s ri side)
             if visits >? 256 {return best}
@@ -165,10 +170,16 @@ fact_relational=(s:FactState v:ArithWord upper:bool):>ArithWord=>{
             let o=fact_bound(s other)
             if upper and o.hi not=? FACT_MAX and fact_add_fits(o.hi value) {best=min(best ArithWord(o.hi) + value)}
             if not upper and o.lo not=? FACT_MIN and value not=? FACT_MIN and fact_add_fits(o.lo (-value)) {best=max(best ArithWord(o.lo) - value)}
-            if not seen.has(other) and terms.length <? 32 {
-                seen[other]=true
-                terms.push(other)
-                distances.push(value)
+            if nterms <? 32 {
+                let seen=false
+                loop k in [ArithWord(0)..nterms) {
+                    if terms[k] =? other {seen=true; break}
+                }
+                if not seen {
+                    terms[nterms]=other
+                    distances[nterms]=value
+                    nterms += 1
+                }
             }
         }
     }

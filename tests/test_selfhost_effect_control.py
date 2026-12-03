@@ -18,6 +18,7 @@ use 'main.jo'
 use 'effects.jo'
 use 'effect_types.dewy'
 use 'effect_graph.dewy'
+use 'effect_scan.dewy'
 use 'concurrency.jo'
 use 'places.jo'
 use 'place_routes.dewy'
@@ -50,7 +51,7 @@ main = ():
     assert(effect_summaries[1].events == [EffectEvent(EffectAtom(.alloc), 0)])
     n = mk(.fn_, 0); nodes[n].name = i32(intern("root"))
     fns[1].decl = i32(n)
-    assert(effects_demand_late(1) and effect_seen.len() == nodes.len())
+    assert(effects_demand_late(1) and es_seen.len() == nodes.len())
     assert(effect_name(1) == "root" and effect_name(2) == "<helper>" and not effect_root(1))
     param = mk(.param, 0); nodes[param].name = i32(intern("target")); set_list(n, [param])
     formal = PlaceIdentity(.formal, 1, 1)

@@ -15,6 +15,8 @@ $runtime_checks
 # The scanners read bytes through a pointer: each entry point checks its span against the
 # text once, and every read below is guarded by `stop` (or, looking back, by `start`).
 
+from p"dewy_tokens.dewy" import (DewyLexeme)
+
 DewyLexer:type=[
     # the first `"{`-shaped brace (an interpolation that begins with the quote that began its
     # string, where a literal brace was most likely meant), and the `{` that began the
@@ -30,7 +32,7 @@ DewyLexer:type=[
 # Byte classes (dewy_fast.jo dn_classes'): 1 starts a name (a letter, `_` or any byte from
 # 0x80), 2 continues an ASCII name, 4 a decimal digit or `_`, 8 a digit of any base (ASCII
 # letters, digits and `_`), 16 space, 32 a non-ASCII name byte
-const DX_CLASSES:array<uint8 length=256>=[
+const DX_CLASSES:array<uint8>=[
     0 0 0 0 0 0 0 0 0 16 16 0 0 16 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     16 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -51,7 +53,7 @@ const DX_CLASSES:array<uint8 length=256>=[
 
 # What a skipped body's scan stops at: 1 `m` (possible `from`/`import`), 2 `0` (possible based
 # or long literal), 3 `{`, 4 `}`, 5 `#`, 6 a quote, 7 `$`, 8 `>` (possible `=>`), 9 `?`; 0 goes by
-let dx_lazy_arr:array<uint8>=[
+const DX_LAZY:array<uint8>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 6 5 7 0 0 6 0 0 0 0 0 0 0 0 \
@@ -69,26 +71,56 @@ let dx_lazy_arr:array<uint8>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-let dx_lazy_p:ptr<uint8>=$unsafe dx_lazy_arr.ptr
-let dx_cls_arr:array<uint8>=[
-    0 0 0 0 0 0 0 0 0 16 16 0 0 16 0 0 \
-    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
-    16 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
-    14 14 14 14 14 14 14 14 14 14 0 0 0 0 0 0 \
-    0 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 \
-    11 11 11 11 11 11 11 11 11 11 11 0 0 0 0 15 \
-    0 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 \
-    11 11 11 11 11 11 11 11 11 11 11 0 0 0 0 0 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 \
-    33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33
-]
-let dx_cls_p:ptr<uint8>=$unsafe dx_cls_arr.ptr
+
+# Two-slot in-run token buffer pool so top-level files, lazy spans, and nested
+# string interpolations reuse already-faulted pages without per-file heap churn.
+let dn_tok_pool0:array<DewyLexeme>=[]
+let dn_tok_pool1:array<DewyLexeme>=[]
+
+dn_tok_take=():>array<DewyLexeme>=>$unsafe {
+    if cap(dn_tok_pool0) >? 0 {
+        let out=dn_tok_pool0
+        dn_tok_pool0=[]
+        return out
+    }
+    if cap(dn_tok_pool1) >? 0 {
+        let out=dn_tok_pool1
+        dn_tok_pool1=[]
+        return out
+    }
+    []
+}
+
+dn_tok_recycle=(@buf:array<DewyLexeme>):>void=>$unsafe {
+    let c=cap(buf)
+    if c <=? 0 {
+        buf=[]
+        return
+    }
+    let bp=buf.ptr
+    if bp =? (uint64(0) as ptr<DewyLexeme>) or ((bp as ptr<int64>) - 3)[0] not=? 1 {
+        buf=[]
+        return
+    }
+    let c0=cap(dn_tok_pool0)
+    let c1=cap(dn_tok_pool1)
+    if c0 =? 0 {
+        dn_tok_pool0=buf
+    } else if c1 =? 0 {
+        if c >? c0 {
+            dn_tok_pool1=dn_tok_pool0
+            dn_tok_pool0=buf
+        } else {
+            dn_tok_pool1=buf
+        }
+    } else if c >? c0 {
+        dn_tok_pool1=dn_tok_pool0
+        dn_tok_pool0=buf
+    } else if c >? c1 {
+        dn_tok_pool1=buf
+    }
+    buf=[]
+}
 
 DX_BRACE_HINT="`\{...}` in a string holds an expression: write `\\\{` and `\\\}` for literal braces, or use a raw string `r'...'` when the text contains double quotes"
 
@@ -271,7 +303,7 @@ dn_quote_end=(@lx:DewyLexer source:string start:int64 stop:int64 nesting:int64 r
 
 dx_lazy_long_num=(p:ptr<uint8> start0:DxScanWord i:DxScanWord st:DxScanWord):>bool=>$unsafe {
     if i <? -999999 {return dx_lazy_long_num(p start0 0 st)}
-    let cls=dx_cls_p
+    let cls=DX_CLASSES.ptr
     let b:DxScanWord=i
     loop b >? start0 and (cls[p[b - 1]] & 4) not=? 0 {b-=1}
     if p[b] =? b'_' or (b >? start0 and (cls[p[b - 1]] & 35) not=? 0) {return false}
@@ -291,8 +323,8 @@ dx_lazy_end=(p:ptr<uint8> i0:int64 stop:int64):>int64=>$unsafe {
     let i:DxScanWord=start0
     let st:DxScanWord=DxScanWord(stop)
     let depth:DxScanWord=1
-    let ltab=dx_lazy_p
-    let cls=dx_cls_p
+    let ltab=DX_LAZY.ptr
+    let cls=DX_CLASSES.ptr
     let use_simd:bool=true
     loop true {
         let c:uint8=0

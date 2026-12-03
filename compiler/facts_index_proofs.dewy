@@ -427,21 +427,27 @@ facts_positive_bind=(positive_cache:ptr<array<int64>> positive_stamp:ptr<array<i
 # Upper bound of a nonnegative integer expression, or -1 when unknown.
 # The bound itself must fit the analysis host word; wider results are unknown.
 # During write collection, do not use local bounds (no circular assumptions).
+# Direct-mapped per-epoch cache (1024 slots, 16 KB lazily allocated on first miss).
+# Avoids allocating and zeroing nodes.length-wide arrays (~800 KB) for sparse queries.
+let pos_dm_buf:array<int64>=[]
+let pos_dm_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 positive_cache_grow=(n:IndexWord):>void=>$unsafe {
     if n <? -999999 {positive_cache_grow(0); return}
-    let cur_len=positive_cache.length
-    let need=max(max(n + 1 nodes.length) + 1024 cur_len * 2)
-    positive_place_cache[0].reserve(need)
-    __set_len(positive_place_cache[0] need)
-    positive_place_stamp[0].resize(need)
+    pos_dm_buf=fill(0 2048)
+    pos_dm_p=pos_dm_buf.ptr
 }
 positive_bound_miss=(n:IndexWord):>IndexWord=>$unsafe {
     if n <? -999999 {return positive_bound_miss(0)}
     let value=positive_bound_value(n true)
-    if positive_cache.length =? 0 and value =? -1 {return -1}
-    if n >=? positive_cache.length {positive_cache_grow(n)}
-    positive_place_cache[0].ptr[n]=value
-    positive_place_stamp[0].ptr[n]=positive_epoch
+    if pos_dm_p =? (uint64(0) as ptr<int64>) {
+        if value =? -1 {return -1}
+        positive_cache_grow(n)
+    }
+    if n <? 16777216 {
+        let s:IndexWord=(n & 1023) << 1
+        pos_dm_p[s]=(IndexWord(positive_epoch) << 24) | n
+        pos_dm_p[s + 1]=value
+    }
     value
 }
 positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
@@ -454,7 +460,10 @@ positive_bound=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
         if (t0 =? T_INT or t0 =? T_MATH_INT) and not has_flag(n NF_U64) and nodes.ptr[n].ival >=? 0 {return nodes.ptr[n].ival}
         return -1
     }
-    if n <? IndexWord(positive_cache.length) and positive_stamp.ptr[n] =? positive_epoch {return positive_cache.ptr[n]}
+    if pos_dm_p not=? (uint64(0) as ptr<int64>) and n <? 16777216 {
+        let s:IndexWord=(n & 1023) << 1
+        if pos_dm_p[s] =? ((IndexWord(positive_epoch) << 24) | n) {return pos_dm_p[s + 1]}
+    }
     positive_bound_miss(n)
 }
 # One cache entry per expression in a lowering context. Statements and range

@@ -6,7 +6,7 @@ $runtime_checks
 # scans occupied span words. Its call index is demanded only for priority mode.
 from p"ir_types.dewy" import (IrFn Ins Op)
 from p"ir_operands.dewy" import (ir_operand_layouts IR_DEF IR_ARGS IR_INDEX IR_STORE IR_INDIRECT IR_RETURN IR_CALL)
-let ra_op_layout:array<int64>=ir_operand_layouts()
+let ra_op_layout:array<int64>=[]
 let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
@@ -15,7 +15,7 @@ from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT L
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
-let callee_off:array<int64>=fill(0 16)
+let callee_off:array<int64>=[]
 let ra_saved_mask:XWord=0
 let ra_has_spill:bool=false
 let ra_spills_storage:array<int32>=[]
@@ -33,7 +33,7 @@ let ra_sc_off_storage:array<int64>=[]
 let ra_sc_slot_storage:array<int32>=[]
 let ra_sc_cap:XWord=0
 let ra_any_tail:bool=false
-let ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
+const ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
 let ra_placed_storage:array<bool>=[]
 let ra_cand_v_storage:array<int32>=[]
@@ -42,21 +42,22 @@ let ra_on = true
 let ra_prio = true
 let ra_allow_rbp:bool=false
 let ra_no_loops:bool=false
-let callee_pool:array<int64>= [RBX  14  15  13  12  RBP]
-let is_callee = [false  false  false  true  false  true  false  false  false  false  false  false  true  true  true  true]
-let caller_pool:array<int64>= [R10  R11  R8  R9  RSI  RDI]
-let param_pref_pool:array<int64>= [RDI  RSI  R10  R11  R8  R9]
+const callee_pool:array<int64>= [RBX  14  15  13  12  RBP]
+const is_callee:array<bool> = [false  false  false  true  false  true  false  false  false  false  false  false  true  true  true  true]
+const caller_pool:array<int64>= [R10  R11  R8  R9  RSI  RDI]
+const param_pref_pool:array<int64>= [RDI  RSI  R10  R11  R8  R9]
 let save_list:array<int64>=[]
 let ra_expire_visits:XWord=0
 let ra_spill_visits:XWord=0
 let ra_peak_gpr:XWord=0
 let ra_peak_xmm:XWord=0
-let ra_active_storage:array<int64>=fill(0 24)
-let ra_byreg_storage:array<int64>=fill(-1 32)
-let ra_byreg8_storage:array<int8>=fill(int8(-1) 32)
+let ra_active_storage:array<int64>=[]
+let ra_byreg_storage:array<int64>=[]
+let ra_byreg8_storage:array<int8>=[]
+let ra_tu_tmp:array<int32>=[]
 let ra_byreg8_p:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
-let ra_ctz_tab:array<int64>=[0 1 28 2 29 14 24 3 30 22 20 15 25 17 4 8 31 27 13 23 21 19 16 7 26 12 18 6 11 5 10 9]
-let ra_bit_tab:array<int64>=[ \
+const ra_ctz_tab:array<int64>=[0 1 28 2 29 14 24 3 30 22 20 15 25 17 4 8 31 27 13 23 21 19 16 7 26 12 18 6 11 5 10 9]
+const ra_bit_tab:array<int64>=[ \
     1 2 4 8 16 32 64 128 \
     256 512 1024 2048 4096 8192 16384 32768 \
     65536 131072 262144 524288 1048576 2097152 4194304 8388608 \
@@ -114,7 +115,12 @@ hint_op_init=():>void=>$unsafe {
         hint_op_tab.push(hint_op(op))
         comm_op_tab.push(op =? 'add' or op =? 'mul' or op =? 'and_' or op =? 'or_' or op =? 'xor' or op =? 'fadd' or op =? 'fmul' or op =? 'fmin' or op =? 'fmax')
     }
+    if ra_op_layout.length =? 0 {ra_op_layout=ir_operand_layouts()}
     if callee_off.length <? 16 {callee_off.resize(16)}
+    if ra_active_storage.length <? 24 {ra_active_storage=fill(0 24)}
+    if ra_byreg_storage.length <? 32 {ra_byreg_storage=fill(-1 32)}
+    if ra_byreg8_storage.length <? 32 {ra_byreg8_storage=fill(int8(-1) 32)}
+    if ra_tu_tmp.length <? 256 {ra_tu_tmp=fill(int32(0) 256)}
     ra_saved_flags_p=is_callee.ptr
     ra_ctz_p=ra_ctz_tab.ptr
     ra_bit_p=ra_bit_tab.ptr
@@ -836,7 +842,6 @@ let ra_ct_t1:array<int32>=[]
 let ra_ct_u0:array<int32>=[]
 let ra_ct_u1:array<int32>=[]
 let ra_tail_uses:array<int32>=[]
-let ra_tu_tmp:array<int32>=fill(int32(0) 256)
 let ra_nt_cw:array<int64>=[]
 let ra_nt_cnt:array<int32>=[]
 let ra_nt_cold:array<int32>=[]

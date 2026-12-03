@@ -8,7 +8,7 @@ from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_VALUEITER LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_SHARED LF_SOAELEM LF_VALUECAP fns globals lib_dir locals)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL NF_MUT has_flag kid kid2 kid_c kid_d lists nkids nodes)
-from p"types.jo" import (T_MATH_INT is_int prune tkind types)
+from p"types.jo" import (T_MATH_INT fields is_int prune structs struct_targ targ tkind type_eq types variants)
 from p"type_ops.dewy" import (int_policy is_managed math_optional ptr_optional)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"copies.jo" import (copies_on)
@@ -95,6 +95,115 @@ copy_through=(a:LAWord callee:LAWord):>bool=>$unsafe {
     }
     return callee <=? 0 or fn_writes(callee).all
 }
+la_unwrap_type=(t0:LAWord):>LAWord=>$unsafe {
+    let t=prune(t0)
+    loop t >? 0 {
+        let k=types.ptr[t].kind
+        if k =? 'refined' or k =? 'quantity' or k =? 'secret' {
+            t=prune(LAWord(types.ptr[t].elem))
+        } else {
+            break
+        }
+    }
+    t
+}
+la_types_may_alias=(a0:LAWord b0:LAWord depth:LAWord):>bool=>$unsafe {
+    if depth >=? 6 {return true}
+    let a=la_unwrap_type(a0)
+    let b=la_unwrap_type(b0)
+    if a <=? 0 or b <=? 0 {return true}
+    if a =? b {return true}
+    let ka=types.ptr[a].kind
+    let kb=types.ptr[b].kind
+    if ka =? 'ptr' or ka =? 'fn_' or ka =? 'cfn' or ka =? 'param' or ka =? 'polyfn' or ka =? 'callable' or ka =? 'effect' or ka =? 'generator' or ka =? 'var' {return true}
+    if kb =? 'ptr' or kb =? 'fn_' or kb =? 'cfn' or kb =? 'param' or kb =? 'polyfn' or kb =? 'callable' or kb =? 'effect' or kb =? 'generator' or kb =? 'var' {return true}
+    if ka not=? kb {return false}
+    if ka =? 'struct_' {
+        let sa=LAWord(types.ptr[a].st)
+        let sb=LAWord(types.ptr[b].st)
+        return sa =? sb or (sa >=? 0 and sb >=? 0 and sa <? structs.length and sb <? structs.length and structs.ptr[sa].record_ and structs.ptr[sb].record_)
+    }
+    if ka =? 'enum_' {
+        let sa=LAWord(types.ptr[a].st)
+        let sb=LAWord(types.ptr[b].st)
+        return sa =? sb or (sa >=? 0 and sb >=? 0 and sa <? structs.length and sb <? structs.length and structs.ptr[sa].union_ and structs.ptr[sb].union_)
+    }
+    if ka =? 'array' or ka =? 'opt' or ka =? 'box' {return la_types_may_alias(LAWord(types.ptr[a].elem) LAWord(types.ptr[b].elem) depth + 1)}
+    if ka =? 'fixed' {return types.ptr[a].bits =? types.ptr[b].bits and la_types_may_alias(LAWord(types.ptr[a].elem) LAWord(types.ptr[b].elem) depth + 1)}
+    if ka =? 'tuple' {
+        let na=LAWord(types.ptr[a].nargs)
+        if na not=? LAWord(types.ptr[b].nargs) {return false}
+        loop i in [0..na) {
+            if not la_types_may_alias(targ(a i) targ(b i) depth + 1) {return false}
+        }
+        return true
+    }
+    if ka =? 'int_' {return types.ptr[a].bits =? types.ptr[b].bits and types.ptr[a].sign =? types.ptr[b].sign}
+    if ka =? 'float_' {return types.ptr[a].bits =? types.ptr[b].bits}
+    type_eq(a b)
+}
+la_type_may_contain=(g0:LAWord t0:LAWord depth:LAWord):>bool=>$unsafe {
+    if depth >=? 6 {return true}
+    let g=la_unwrap_type(g0)
+    if g <=? 0 {return true}
+    if la_types_may_alias(g t0 depth) {return true}
+    let k=types.ptr[g].kind
+    if k =? 'void_' or k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or k =? 'null_' or k =? 'range' or k =? 'module' or k =? 'typeval' or k =? 'none_lit' or k =? 'dimension' {return false}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' or k =? 'vec' {
+        return la_type_may_contain(LAWord(types.ptr[g].elem) t0 depth + 1)
+    }
+    if k =? 'tuple' {
+        let na=LAWord(types.ptr[g].nargs)
+        loop i in [0..na) {
+            if la_type_may_contain(targ(g i) t0 depth + 1) {return true}
+        }
+        return false
+    }
+    if k =? 'struct_' {
+        let si=LAWord(types.ptr[g].st)
+        if si <? 0 or si >=? structs.length {return true}
+        if structs.ptr[si].soa_ {return true}
+        let f0=LAWord(structs.ptr[si].fields)
+        let nf=LAWord(structs.ptr[si].nfields)
+        loop i in [0..nf) {
+            if la_type_may_contain(LAWord(fields.ptr[f0 + i].type) t0 depth + 1) {return true}
+        }
+        return false
+    }
+    if k =? 'enum_' {
+        let si=LAWord(types.ptr[g].st)
+        if si <? 0 or si >=? structs.length {return true}
+        if structs.ptr[si].union_ {
+            let nt=LAWord(structs.ptr[si].ntargs)
+            loop i in [0..nt) {
+                if la_type_may_contain(struct_targ(si i) t0 depth + 1) {return true}
+            }
+            return false
+        }
+        let v0=LAWord(structs.ptr[si].variants)
+        let nv=LAWord(structs.ptr[si].nvariants)
+        loop vi in [0..nv) {
+            let f0=LAWord(variants.ptr[v0 + vi].fields)
+            let nf=LAWord(variants.ptr[v0 + vi].nfields)
+            loop fi in [0..nf) {
+                if la_type_may_contain(LAWord(fields.ptr[f0 + fi].type) t0 depth + 1) {return true}
+            }
+        }
+        return false
+    }
+    true
+}
+la_writes_may_alias=(gs:array<int64> rn:LAWord):>bool=>$unsafe {
+    let ng=gs.length
+    if ng =? 0 {return false}
+    let pt=la_unwrap_type(ntype(rn))
+    if pt <=? 0 {return true}
+    let gp=gs.ptr
+    loop i in [0..ng) {
+        if la_type_may_contain(LAWord(globals.ptr[gp[i]].type) pt 0) {return true}
+    }
+    false
+}
 borrow_may_change=(a:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$unsafe {
     let n=place_var(a)
     if n =? 0 {return false}
@@ -151,7 +260,7 @@ borrow_may_change=(a:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$un
     # (the source copy policy cannot depend on the build: it consults writes always)
     if not opt_release and not (copies_on and copy_strict(a)) and not fn_leaves_globals(callee) {return true}
     let w=fn_writes(callee)
-    if w.all or w.globals.length >? 0 {return true}
+    if w.all or la_writes_may_alias(w.globals n) {return true}
     loop j in [i + 1..args.length) {
         if may_write_root(args.ptr[j] n) {return true}
     }
@@ -489,7 +598,7 @@ mwr_walk=(n:LAWord rn:LAWord place:LAWord glob:bool mutparam:bool rsym:LAWord):>
     if not mwr_direct and (glob or mutparam) {
         loop f in value_helper_calls(n) {
             let w=fn_writes(f)
-            if w.all or (glob and w.globals.contains(rsym)) or (mutparam and w.globals.length >? 0) {return true}
+            if w.all or (glob and w.globals.contains(rsym)) or (mutparam and la_writes_may_alias(w.globals rn)) {return true}
         }
     }
     if k =? 'assign' {
@@ -531,7 +640,7 @@ mwr_walk=(n:LAWord rn:LAWord place:LAWord glob:bool mutparam:bool rsym:LAWord):>
             # (what the function and everything it calls may write; a mut parameter may be the
             # caller's global)
             let w=fn_writes(LAWord(nodes.ptr[n].sym))
-            if w.all or (glob and w.globals.contains(rsym)) or (mutparam and w.globals.length >? 0) {return true}
+            if w.all or (glob and w.globals.contains(rsym)) or (mutparam and la_writes_may_alias(w.globals rn)) {return true}
         }
     }
     let child_a:LAWord=LAWord(nodes.ptr[n].a)

@@ -6,11 +6,11 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"checker_state.dewy" import (SK)
 from p"check.jo" import (FK_PARTIAL LF_ALIAS LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM LF_VALUECAP decl_infos fns globals locals modules nchk_wanted prelude syms target_arm64 target_wasm)
-from p"lower.jo" import (HK LFunc LK_HELPER LK_INST data_size global_off helper_count helper_lf helper_slots inst_lf inst_lf_fast lfuncs loc_last_file loc_last_line loc_last_off opt_release panic_bounds_lf ro_starts rodata set_text_tables str_off)
-from p"ast.jo" import (NF_MUT has_flag kid kids nkids nodes)
+from p"lower.jo" import (HK LFunc LK_HELPER LK_INST data_size global_off helper_count helper_lf helper_slots inst_lf inst_lf_fast lfuncs loc_last_file loc_last_line loc_last_off lower_epoch opt_release panic_bounds_lf ro_starts rodata set_text_tables str_off)
+from p"ast.jo" import (NF_MUT NF_RDONLY has_flag kid kids nkids nodes)
 from p"ir.jo" import (M_HDR M_NULLF VI ir)
-from p"types.jo" import (align_up prune secrets_seen talign targ tsize types)
-from p"type_ops.dewy" import (secret_repr)
+from p"types.jo" import (align_up prune secrets_seen talign targ telem tsize types)
+from p"type_ops.dewy" import (fixed_len secret_repr)
 from p"lower_storage.dewy" import (arr_len endc hdr_load iff is_shared load_val)
 from p"util.jo" import (files intern names pos_file pos_in_lib)
 from p"intern.dewy" import (hash_bytes same_bytes)
@@ -19,7 +19,7 @@ from p"diagnostic_exit.dewy" import (ice)
 from p"fused.jo" import (fused_on fz_d0 fz_layout fz_lf0 fz_r0)
 from p"fused_ops.dewy" import (fz_note fz_note_raw fz_note_text)
 from p"parallel_lower.jo" import (parallel_serial)
-from p"lower_scalars.dewy" import (push_i64)
+from p"lower_scalars.dewy" import (all_const const_scalar_bits push_i64)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"ir_builders.dewy" import (e_bin e_call e_call2 e_call4 e_iconst e_load e_mov emit vreg)
@@ -467,6 +467,95 @@ set_text_table=(id:LPWord):>int64=>$unsafe {
     set_text_tables[id] = o;
     return o
 }
+let const_ro_offs:array<int32>=[]
+let const_ro_epoch:LPWord=-1
+let const_ro_has:bool=false
+
+const_ro_off=(g:LPWord):>int64=>$unsafe {
+    if not const_ro_has or lower_epoch not=? const_ro_epoch {return -1}
+    if g >=? 0 and g <? LPWord(const_ro_offs.length) {
+        let v=LPWord(const_ro_offs.ptr[g]) - 1
+        if v >=? 0 {return v}
+    }
+    -1
+}
+
+# Materialize constant scalar/simple-enum fixed-array globals directly in .rodata
+# before fused_fork so all workers share one offset and init_* emits zero stores.
+const_ro_prepare=(skip:bool):>void=>$unsafe {
+    const_ro_has=false
+    if const_ro_offs.length >? 0 {const_ro_offs.clear()}
+    if skip {
+        const_ro_epoch=-1
+        return
+    }
+    const_ro_epoch=lower_epoch
+    let ng:LPWord=LPWord(globals.length)
+    if ng <=? 1 {return}
+    loop g in [LPWord(1)..ng) {
+        if globals.ptr[g].state not=? 2 or globals.ptr[g].is_const or globals.ptr[g].fn_written or globals.ptr[g].init_written {continue}
+        let d:LPWord=LPWord(globals.ptr[g].decl)
+        if d <=? 0 or nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].nlist not=? 0 or not has_flag(d NF_RDONLY) {continue}
+        let m:LPWord=LPWord(globals.ptr[g].mod)
+        if m <? 0 or m >=? LPWord(modules.length) or modules.ptr[m].is_prelude {continue}
+        let t:LPWord=prune(LPWord(globals.ptr[g].type))
+        if types.ptr[t].kind not=? 'fixed' {continue}
+        let flen:LPWord=fixed_len(t)
+        let sz:LPWord=tsize(t)
+        if flen <=? 0 or sz <=? 0 or sz >? 65536 {continue}
+        let et:LPWord=prune(telem(t))
+        let iv:LPWord=LPWord(nodes.ptr[d].b)
+        if iv <=? 0 or nodes.ptr[iv].kind not=? 'array' {continue}
+        let is_rep=nodes.ptr[iv].b not=? 0
+        let rep_bits:LPWord=0
+        let n_el:LPWord=nkids(iv)
+        if is_rep {
+            if sz >? 4096 or n_el not=? 1 {continue}
+            let [ok bits]=const_scalar_bits(kid(iv 0) et)
+            if not ok or bits =? 0 {continue}
+            rep_bits=LPWord(bits)
+        } else {
+            if n_el not=? flen or not all_const(iv et) {continue}
+        }
+        let esz:LPWord=tsize(et)
+        if esz not=? 1 and esz not=? 2 and esz not=? 4 and esz not=? 8 {continue}
+        if flen * esz not=? sz {continue}
+        let al:LPWord=talign(t)
+        if al <? 8 {al=8}
+        let rlen:LPWord=LPWord(rodata.length)
+        let pad:LPWord=(al - (rlen & (al - 1))) & (al - 1)
+        let o:LPWord=rlen + pad
+        let end_:LPWord=o + sz
+        if LPWord(cap(rodata)) <? end_ {rodata.reserve(int64(max(end_ LPWord(cap(rodata)) * 2 + 256)))}
+        __set_len(rodata int64(end_))
+        if pad >? 0 {mem_set(rodata.ptr + rlen uint8(0) int64(pad))}
+        ro_starts.push(int64(o))
+        if is_rep {
+            if esz =? 1 {mem_set(rodata.ptr + o uint8<overflow='wrap'>(rep_bits & 255) int64(flen))}
+            else {
+                let wp=rodata.ptr + o
+                loop i in [LPWord(0)..flen) {
+                    loop b in [LPWord(0)..esz) {wp[i * esz + b]=uint8<overflow='wrap'>((rep_bits >> (8 * b)) & 255)}
+                }
+            }
+        } else if esz =? 1 {
+            loop i in [LPWord(0)..flen) {
+                let bits=LPWord(const_scalar_bits(kid(iv int64(i)) et)[1])
+                rodata.ptr[o + i]=uint8<overflow='wrap'>(bits & 255)
+            }
+        } else {
+            loop i in [LPWord(0)..flen) {
+                let bits=LPWord(const_scalar_bits(kid(iv int64(i)) et)[1])
+                let dst=o + i * esz
+                loop b in [LPWord(0)..esz) {rodata.ptr[dst + b]=uint8<overflow='wrap'>((bits >> (8 * b)) & 255)}
+            }
+        }
+        if LPWord(const_ro_offs.length) <? ng {const_ro_offs.resize(int64(ng))}
+        const_ro_offs.ptr[g]=int32<overflow='wrap'>(o + 1)
+        const_ro_has=true
+    }
+}
+
 let global_off_fast:array<int32>=[]
 global_addr_off_slow=(g:LPWord):>int64=>$unsafe {
     if g <? -999999 {return global_addr_off_slow(0)}
@@ -670,7 +759,11 @@ data_writable=(e:LPWord):>bool=>$unsafe {
         return data_writable(LPWord(nodes.ptr[e].a))
     }
     if k not=? 'ident' {return false}
-    if nodes.ptr[e].aux =? int32<overflow='wrap'>(2) {return true}
+    if nodes.ptr[e].aux =? int32<overflow='wrap'>(2) {
+        let g:LPWord=LPWord(nodes.ptr[e].sym)
+        let d:LPWord=LPWord(globals.ptr[g].decl)
+        return d <=? 0 or not has_flag(d NF_RDONLY)
+    }
     if nodes.ptr[e].aux not=? int32<overflow='wrap'>(1) {return false}
     let l:LPWord=LPWord(nodes.ptr[e].sym)
     let f:LPWord=LPWord(locals.ptr[l].flags)

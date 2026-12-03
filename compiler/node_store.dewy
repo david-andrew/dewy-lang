@@ -82,6 +82,13 @@ const NODE_CHECKED:int64=128
 # Immutable cold-field pool; slot 0 is the all-zero sentinel so reads are branchless.
 let node_exts:array<NodeExt>=[NodeExt()]
 let node_exts_p:ptr<NodeExt>=$unsafe node_exts.ptr
+let node_ext_mod_canon:array<int32>=[]
+let node_ext_mod_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let node_ext_mod_n:NodeWord=0
+let node_ext_aux2_canon:array<int32>=[]
+let node_ext_aux2_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let node_ext_lazy_span:int32=0
+let node_ext_lazy_body:int32=0
 node_ext_reset=():>void=>$unsafe {
     let ep=node_exts.ptr
     let eh=(ep as ptr<int64>) - 3
@@ -92,6 +99,10 @@ node_ext_reset=():>void=>$unsafe {
         node_exts=[NodeExt()]
         node_exts_p=node_exts.ptr
     }
+    if node_ext_mod_n >? 0 {mem_set(node_ext_mod_p as ptr<uint8> 0 int64(node_ext_mod_n * 4))}
+    if node_ext_aux2_p not=? (uint64(0) as ptr<int32>) {mem_set(node_ext_aux2_p as ptr<uint8> 0 81 * 4)}
+    node_ext_lazy_span=0
+    node_ext_lazy_body=0
 }
 node_ext_grow_impl=(cur:NodeWord):>void=>$unsafe {
     let nc:NodeWord=if cur <? 8192 {8192} else {cur * 2}
@@ -165,6 +176,39 @@ node_with_sval=(oe:uint32 v:int32):>uint32=>$unsafe {
 node_with_aux2=(oe:uint32 v:int32):>uint32=>$unsafe {
     let e=NodeWord(oe >> uint32(8))
     if node_exts_p[e].aux2 =? v {return oe}
+    if e =? 0 {
+        if uint64<overflow='wrap'>(NodeWord(v) + 16) <=? uint64(80) {
+            let idx:NodeWord=NodeWord(v) + 16
+            let ap=node_ext_aux2_p
+            if ap =? (uint64(0) as ptr<int32>) {
+                node_ext_aux2_canon=fill(int32(0) 81)
+                ap=node_ext_aux2_canon.ptr
+                node_ext_aux2_p=ap
+            }
+            let cached=ap[idx]
+            if cached not=? 0 {return (oe & uint32(255)) | (uint32<overflow='wrap'>(cached) << uint32(8))}
+            let ne=node_ext_alloc(0)
+            node_exts_p[ne].aux2=v
+            ap[idx]=int32<overflow='wrap'>(ne)
+            return (oe & uint32(255)) | (uint32<overflow='wrap'>(ne) << uint32(8))
+        }
+        if v =? int32(-315) {
+            if node_ext_lazy_span =? 0 {
+                let ne=node_ext_alloc(0)
+                node_exts_p[ne].aux2=v
+                node_ext_lazy_span=int32<overflow='wrap'>(ne)
+            }
+            return (oe & uint32(255)) | (uint32<overflow='wrap'>(node_ext_lazy_span) << uint32(8))
+        }
+        if v =? int32(-314) {
+            if node_ext_lazy_body =? 0 {
+                let ne=node_ext_alloc(0)
+                node_exts_p[ne].aux2=v
+                node_ext_lazy_body=int32<overflow='wrap'>(ne)
+            }
+            return (oe & uint32(255)) | (uint32<overflow='wrap'>(node_ext_lazy_body) << uint32(8))
+        }
+    }
     let ne=node_ext_alloc(e)
     node_exts_p[ne].aux2=v
     (oe & uint32(255)) | (uint32<overflow='wrap'>(ne) << uint32(8))
@@ -172,6 +216,20 @@ node_with_aux2=(oe:uint32 v:int32):>uint32=>$unsafe {
 node_with_mod=(oe:uint32 v:int32):>uint32=>$unsafe {
     let e=NodeWord(oe >> uint32(8))
     if node_exts_p[e].mod =? v {return oe}
+    if e =? 0 and uint64<overflow='wrap'>(NodeWord(v)) <? uint64(512) {
+        let idx:NodeWord=NodeWord(v)
+        if idx >=? node_ext_mod_n {
+            node_ext_mod_canon.resize(max(idx + 32 64))
+            node_ext_mod_p=node_ext_mod_canon.ptr
+            node_ext_mod_n=NodeWord(node_ext_mod_canon.length)
+        }
+        let cached=node_ext_mod_p[idx]
+        if cached not=? 0 {return (oe & uint32(255)) | (uint32<overflow='wrap'>(cached) << uint32(8))}
+        let ne=node_ext_alloc(0)
+        node_exts_p[ne].mod=v
+        node_ext_mod_p[idx]=int32<overflow='wrap'>(ne)
+        return (oe & uint32(255)) | (uint32<overflow='wrap'>(ne) << uint32(8))
+    }
     let ne=node_ext_alloc(e)
     node_exts_p[ne].mod=v
     (oe & uint32(255)) | (uint32<overflow='wrap'>(ne) << uint32(8))

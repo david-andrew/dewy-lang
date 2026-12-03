@@ -617,8 +617,15 @@ effect_body_moves_out=(body:EffectScanWord depth:EffectScanWord=0 result:bool=tr
     effect_moved_out[value]=true
     effect_moves_out(source depth + 1)
 }
+let es_seen:array<uint16>=[]
 let es_seen_gen:EffectScanWord=1
 let es_seen_lazy_cap:EffectScanWord=0
+let es_fn_gen:array<int32>=[]
+let es_fn_stamp:array<uint16>=[]
+let es_fn_gen_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let es_fn_stamp_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
+let es_fn_n:EffectScanWord=0
+let es_stamp_next:EffectScanWord=0
 let es_ro_owner:EffectScanWord=-1
 let es_has_ro:bool=false
 let es_fuse_root:EffectScanWord=0
@@ -628,42 +635,83 @@ let es_fuse_plan:GenFusePlan=GenFusePlan[]
 let es_fuse_up_caps:dict<int64 int64>=dict<int64 int64>()
 let es_fuse_val_caps:dict<int64 bool>=dict<int64 bool>()
 effect_seen_reset=():>void=>$unsafe {
-    effect_seen=[]
+    es_seen=[]
     es_seen_lazy_cap=0
+    es_fn_gen=[]
+    es_fn_stamp=[]
+    es_fn_gen_p=uint64(0) as ptr<int32>
+    es_fn_stamp_p=uint64(0) as ptr<uint16>
+    es_fn_n=0
+    es_stamp_next=0
 }
 effect_seen_ensure=(want0:int64):>void=>$unsafe {
     let want=EffectScanWord(want0)
-    if want <=? effect_seen.length {return}
-    if effect_seen.length =? 0 and cap(effect_seen) =? 0 and want >=? 4096 {
-        let cap_n:EffectScanWord=if want * 2 >? 32769 {want * 2} else {32769}
-        let p=__alloc(24 + cap_n * 8)
+    if want <=? es_seen.length {return}
+    if es_seen.length =? 0 and cap(es_seen) =? 0 and want >=? 4096 {
+        let cap_n:EffectScanWord=if want * 2 >? 131073 {want * 2} else {131073}
+        let p=__alloc(24 + cap_n * 2)
         let h=p as ptr<int64>
         h[0]=1
         h[1]=want
         h[2]=cap_n
-        let holder:array<array<int64>>=[[]]
+        let holder:array<array<uint16>>=[[]]
         let hp=holder.ptr as ptr<ptr<uint8>>
         hp[0]=p
-        effect_seen=holder.ptr[0]
+        es_seen=holder.ptr[0]
         es_seen_lazy_cap=cap_n
         return
     }
-    if es_seen_lazy_cap >? 0 and es_seen_lazy_cap =? cap(effect_seen) and want <=? es_seen_lazy_cap {
-        __set_len(effect_seen want)
+    if es_seen_lazy_cap >? 0 and es_seen_lazy_cap =? cap(es_seen) and want <=? es_seen_lazy_cap {
+        __set_len(es_seen want)
         return
     }
     es_seen_lazy_cap=0
-    effect_seen.resize(want)
+    es_seen.resize(want)
+}
+effect_seen_grow_if_active=(want0:int64):>void=>$unsafe {
+    if es_seen.length >? 0 {effect_seen_ensure(want0)}
 }
 effect_seen_bump=():>void=>$unsafe {
     es_ro_owner=-1
     es_seen_gen += 1
-    if es_seen_gen >=? (EffectScanWord(1) << 36) {
+    if es_seen_gen >=? 2000000000 {
         es_seen_gen=1
+        es_fn_gen.clear()
+        es_fn_stamp.clear()
+        es_stamp_next=0
         es_seen_lazy_cap=0
-        loop i in [0..effect_seen.length) {effect_seen.ptr[i]=0}
+        if es_seen.length >? 0 {mem_set(es_seen.ptr as ptr<uint8> 0 es_seen.length * 2)}
     }
     effect_seen_ensure(EffectScanWord(nodes.length))
+}
+es_stamp_for_slow=(f:EffectScanWord):>uint16=>$unsafe {
+    if f <? -999999 {return es_stamp_for_slow(0)}
+    if f >=? es_fn_n {
+        let nl=EffectScanWord(fns.length)
+        let need:EffectScanWord=(if f + 1 >? nl {f + 1} else {nl}) + 64
+        es_fn_gen.resize(need)
+        es_fn_stamp.resize(need)
+        es_fn_gen_p=es_fn_gen.ptr
+        es_fn_stamp_p=es_fn_stamp.ptr
+        es_fn_n=EffectScanWord(es_fn_gen.length)
+    }
+    es_stamp_next += 1
+    if es_stamp_next >=? 65535 {
+        es_stamp_next=1
+        es_seen_gen += 1
+        es_seen_lazy_cap=0
+        if es_seen.length >? 0 {mem_set(es_seen.ptr as ptr<uint8> 0 es_seen.length * 2)}
+    }
+    es_fn_gen_p[f]=int32<overflow='wrap'>(es_seen_gen)
+    let st=uint16<overflow='wrap'>(es_stamp_next)
+    es_fn_stamp_p[f]=st
+    st
+}
+es_stamp_for=(f:EffectScanWord):>uint16=>$unsafe {
+    if uint64<overflow='wrap'>(f) <? uint64<overflow='wrap'>(es_fn_n) and EffectScanWord(es_fn_gen_p[f]) =? es_seen_gen {
+        return es_fn_stamp_p[f]
+    }
+    es_stamp_for_slow(f)
 }
 effect_scan_fused_args=(f:EffectScanWord sidx:int64):>void=>$unsafe {
     let src=es_fuse_plan.pool[sidx]
@@ -859,8 +907,8 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
     let cap:EffectScanWord=EffectScanWord(es_stack.length)
     let st=es_stack.ptr
     let np=nodes.ptr
-    let seen_p=effect_seen.ptr
-    let stamp:EffectScanWord=(es_seen_gen << 24) | f
+    let seen_p=es_seen.ptr
+    let stamp:uint16=es_stamp_for(f)
     let n=n0
     loop true {
         if n =? 0 {
@@ -879,7 +927,7 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
         if es_fuse_active {
             es_sp=sp
             let handled=effect_scan_fuse_step(f n)
-            sp=es_sp; cap=EffectScanWord(es_stack.length); st=es_stack.ptr; np=nodes.ptr; seen_p=effect_seen.ptr
+            sp=es_sp; cap=EffectScanWord(es_stack.length); st=es_stack.ptr; np=nodes.ptr; seen_p=es_seen.ptr
             if handled {
                 if effect_footprints_only and effect_summaries.ptr[f].footprint_opaque {break}
                 if sp <=? sp0 {break}
@@ -1001,7 +1049,7 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
         es_sp=sp
         effect_scan_slow(f n stamp)
         if effect_footprints_only and effect_summaries.ptr[f].footprint_opaque {break}
-        sp=es_sp; cap=EffectScanWord(es_stack.length); st=es_stack.ptr; np=nodes.ptr; seen_p=effect_seen.ptr
+        sp=es_sp; cap=EffectScanWord(es_stack.length); st=es_stack.ptr; np=nodes.ptr; seen_p=es_seen.ptr
         if sp <=? sp0 {break}
         sp -= 1
         n=EffectScanWord(st[sp])
@@ -1009,7 +1057,7 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
     es_sp=sp0
 }
 
-effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=>$unsafe {
+effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint16):>void=>$unsafe {
     let k=nodes.ptr[n].kind
     let exact_rep=effect_exact_rep
     if exact_rep and (k =? 'vardecl' or k =? 'assign' or k =? 'binary' or k =? 'conv') {
@@ -1256,7 +1304,7 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:EffectScanWord):>void=
         }
         if effect_share(t) and EffectScanWord(locals.ptr[l].flags) & LF_BYREF not=? 0 {
             loop q in (effect_for_marks.get(l) ?? []) {
-                if effect_seen.ptr[q] =? stamp and nodes.ptr[q].kind =? 'for_' and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) and not has_flag(q NF_MUT) and tkind(ntype(EffectScanWord(nodes.ptr[q].a))) =? 'array' {return}
+                if es_seen.ptr[q] =? stamp and nodes.ptr[q].kind =? 'for_' and nodes.ptr[q].sym =? int32<overflow='wrap'>(l) and not has_flag(q NF_MUT) and tkind(ntype(EffectScanWord(nodes.ptr[q].a))) =? 'array' {return}
             }
         }
         let fb:EffectScanWord=EffectScanWord(fns.ptr[f].body)

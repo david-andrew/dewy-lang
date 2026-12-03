@@ -8,6 +8,7 @@ from p"dewy_context.jo" import (dc_parser)
 from p"dewy_direct.jo" import (DC_LAZY_BODY)
 from p"dewy_fast.jo" import (DN_EOF_SPARE dn_block_comments)
 from p"dewy_frontend.dewy" import (dn_lex)
+from p"dewy_lex.dewy" import (dn_tok_recycle)
 from p"dewy_fast_file.dewy" import (dn_edits_clear)
 from p"dewy_reader.dewy" import (rd_dc_body rd_dc_flush_report rd_dc_report rd_dc_unread)
 from p"directive_rules.dewy" import (dir_apply_rows)
@@ -86,6 +87,7 @@ dn_expand_lazy=():>void=>$unsafe {
             }
             out.push(x)
         }
+        dn_tok_recycle(@inner)
         if k >=? dc_parser.tokens.length or dc_parser.tokens.ptr[k].newline {break}
     }
     out.extend(dc_parser.tokens[k..dc_parser.tokens.length))
@@ -112,7 +114,8 @@ dc_force_body=(d:int64):>void=>$unsafe {
     dc_parser.file=pos_file(nodes.ptr[d].pos)
     dc_parser.source=files.ptr[dc_parser.file].src
     let first=int64(nodes.ptr[b].ival)
-    if node_aux2(nodes.ptr[b].op_ext) =? DC_LAZY_SPAN {
+    let is_span=node_aux2(nodes.ptr[b].op_ext) =? DC_LAZY_SPAN
+    if is_span {
         let saved_comments=dn_block_comments
         dc_parser.tokens=dn_lex(dc_parser.file first dc_parser.reader.dc_lazy_span_end[b] true)
         dn_block_comments=saved_comments
@@ -166,6 +169,7 @@ dc_force_body=(d:int64):>void=>$unsafe {
         if dc_prefix_pool.length =? 0 {dc_prefix_pool=prefix}
     }
     nodes[b]=nodes.ptr[body]
+    if is_span {dn_tok_recycle(@dc_parser.tokens)}
     dc_parser.tokens=saved_tokens
     dc_parser.at=saved_at
     dc_parser.file=saved_file

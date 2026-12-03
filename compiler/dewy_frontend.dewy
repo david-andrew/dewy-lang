@@ -6,6 +6,7 @@ $runtime_checks
 from p"dewy_fast.jo" import (DN_EOF_SPARE dn_word_tokens dn_symbols dn_classes dn_block_comments dn_metatags dn_skip_bodies dn_lexer dc_file_host)
 from p"frontend_symbols.dewy" import (dn_init_symbols)
 from p"dewy_fast_lex.dewy" import dn_init_words
+from p"dewy_lex.dewy" import (dn_tok_recycle dn_tok_take)
 from p"dewy_lexer.dewy" import (DewyLexHost DewyLexState dx_lex)
 from p"dewy_tokens.dewy" import (DewyLexeme DewyToken)
 from p"dewy_file.dewy" import (ParserFileHost df_file)
@@ -37,7 +38,6 @@ frontend_bind_tables=(texts:ptr<array<string>> hashes:ptr<array<int64>> names_:p
     frontend_host=host
     0
 }
-let dn_tok_pool:array<DewyLexeme>=[]
 dn_lex=(file:int64 begin:int64 stop:int64 intern_names:bool=true):>array<DewyLexeme>=>$unsafe {
     if intern_names and dn_word_tokens.length =? 0 {dn_init_words()}
     let source=files[file].src
@@ -46,9 +46,8 @@ dn_lex=(file:int64 begin:int64 stop:int64 intern_names:bool=true):>array<DewyLex
     if dn_symbols.length =? 0 {dn_init_symbols()}
     let classes=dn_classes.ptr
     let symbols=dn_symbols.ptr
-    let out:array<DewyLexeme>=dn_tok_pool
-    dn_tok_pool=[]
-    let capacity:FrontendWord=((FrontendWord(stop) - FrontendWord(begin)) >> 1) + 2 + DN_EOF_SPARE
+    let out:array<DewyLexeme>=dn_tok_take()
+    let capacity:FrontendWord=((FrontendWord(stop) - FrontendWord(begin)) >> 2) + 32 + DN_EOF_SPARE
     if cap(out) <? capacity {out.reserve(capacity)}
     capacity=FrontendWord(cap(out))
     __set_len(out capacity)
@@ -87,9 +86,6 @@ dewy_fast_file=(file:int64):>array<int64>=>$unsafe {
     dn_skip_bodies=false
     dw_dir_lexed(file)
     let out=df_file(@dc_parser @nodes dc_file_host saved_edits_on lib_lazy dc_lazy_allowed(file))
-    if not lib_lazy and not dc_lazy_allowed(file) and cap(dc_parser.tokens) >? cap(dn_tok_pool) {
-        dn_tok_pool=dc_parser.tokens
-    }
-    dc_parser.tokens=[]
+    dn_tok_recycle(@dc_parser.tokens)
     out
 }

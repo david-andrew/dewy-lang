@@ -29,7 +29,7 @@ def test_checked_eval_instruction_ordinals():
             expected = (ROOT / 'tests/fixtures/selfhost/token_ordinals.txt').read_text().split()
         else:
             expected = enum_members((ROOT / f'compiler/{source}.jo').read_text(), original)
-        entries = re.search(r'^let cx_'+table+r'_values:[^=]*=\[([^\n]*)\]', owner, re.M)
+        entries = re.search(r'^(?:let|const) cx_'+table+r'_values:[^\n]*=\[([^\n]*)\]', owner, re.M)
         assert entries
         assert re.findall(private+r'\.(\w+)', entries[1]) == expected
 

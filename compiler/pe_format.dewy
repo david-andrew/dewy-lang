@@ -19,13 +19,18 @@ const PE_BASE=0x400000
 const PE_SECT=0x1000 # section alignment in memory
 const PE_FILE=0x200 # in the file
 const PE_HEADERS=0x400 # DOS header, PE headers and section table, padded
-let pe_imports:array<string>=["ExitProcess"  "LoadLibraryA"  "GetProcAddress"  "VirtualAlloc"  "VirtualFree"  "TerminateProcess"]
+let pe_imports:array<string>=[]
+pe_imports_ready=():>void=>$unsafe {
+    if pe_imports.length =? 0 {pe_imports=["ExitProcess"  "LoadLibraryA"  "GetProcAddress"  "VirtualAlloc"  "VirtualFree"  "TerminateProcess"]}
+}
 
 # where import k's address is: from the start of the globals (the table ends with a zero entry)
 pe_iat_off=(k:PEWord):>PEWord=>$unsafe {
+    pe_imports_ready()
     -8 * (PEWord(pe_imports.length) + 1) + 8 * k
 }
 pe_iat_size=():>PEWord=>$unsafe {
+    pe_imports_ready()
     8 * (PEWord(pe_imports.length) + 1)
 }
 align_to=(x:PEWord a:PEWord):>PEWord=>$unsafe {
@@ -35,6 +40,7 @@ align_to=(x:PEWord a:PEWord):>PEWord=>$unsafe {
 # the import table (at rva in memory): descriptors, lookup table, names, then the address table
 # (last: an entry for each import and a zero)
 pe_idata=(rva:PEWord):>array<uint8>=>$unsafe {
+    pe_imports_ready()
     let desc_size:PEWord=40 # one descriptor and the zero one
     let ilt_off=desc_size
     let names_off=ilt_off + 8 * (PEWord(pe_imports.length) + 1)

@@ -50,7 +50,7 @@ from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned
 from p"lower_determinism.dewy" import (det_check)
 from p"lower_functions.dewy" import (find_bytes_set)
 from p"lower_helpers.dewy" import (eq_has_secret field_list helper_callback_snapshot)
-from p"lower_primitives.dewy" import (call_eval_order data_writable fixed_index_domain global_addr_off inst_mutmask lf_helper lf_of_inst loc_data loc_str rt set_text_table str_data str_data_id tuple_off)
+from p"lower_primitives.dewy" import (call_eval_order const_ro_has const_ro_off data_writable fixed_index_domain global_addr_off inst_mutmask lf_helper lf_of_inst loc_data loc_str rt set_text_table str_data str_data_id tuple_off)
 from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check)
 from p"lower_scalars.dewy" import (all_const byte_eq_type const_array is_slice match_arm_constant pat_int shift_count_bound)
@@ -80,6 +80,7 @@ from p"witness_ops.dewy" import (wit_op wit_ref_text)
 from p"x64.jo" import (code fn_addr fn_len)
 from p"x64_emit.dewy" import (call_fix call_sites int_arg_regs line_rows row_pos stub_fix)
 from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
+from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask)
 from p"node_store.dewy" import (node_aux2 node_d node_fval node_op node_sval)
 
 BlWord:type=int64<overflow='wrap'>
@@ -93,6 +94,7 @@ let bl_irpos_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 let bl_lrow_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 let bl_csite_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 let bl_cfix_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
+let bl_sfix_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 
 bl_sync_hdrs=():>void=>$unsafe {
     let ip=ir_positions.ptr
@@ -107,6 +109,9 @@ bl_sync_hdrs=():>void=>$unsafe {
     let cfp=call_fix.ptr
     let cfh=(cfp as ptr<XWord>) - 3
     bl_cfix_hdr=if cfp not=? (uint64(0) as ptr<[int64 int64]>) and cfh[0] =? 1 {cfh} else {uint64(0) as ptr<XWord>}
+    let sfp=stub_fix.ptr
+    let sfh=(sfp as ptr<XWord>) - 3
+    bl_sfix_hdr=if sfp not=? (uint64(0) as ptr<[int64 int64]>) and sfh[0] =? 1 {sfh} else {uint64(0) as ptr<XWord>}
 }
 
 bl_clear_hdrs=():>void=>$unsafe {
@@ -115,6 +120,7 @@ bl_clear_hdrs=():>void=>$unsafe {
     bl_lrow_hdr=z
     bl_csite_hdr=z
     bl_cfix_hdr=z
+    bl_sfix_hdr=z
 }
 
 patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
@@ -211,6 +217,39 @@ bl_push_call_fix=(fix_pos:XWord target_lf:XWord):>void=>$unsafe {
         }
     }
     bl_call_fix_slow(fix_pos  target_lf)
+}
+
+bl_stub_fix_slow=(fix_pos:XWord sid:XWord):>void=>$unsafe {
+    if fix_pos <? -999999 {bl_stub_fix_slow(0 0); return}
+    if cap(stub_fix) <=? stub_fix.length {stub_fix.reserve(max(cap(stub_fix) * 2 1024))}
+    stub_fix.push([fix_pos  sid])
+    let sfp=stub_fix.ptr
+    let sfh=(sfp as ptr<XWord>) - 3
+    bl_sfix_hdr=if sfp not=? (uint64(0) as ptr<[int64 int64]>) and sfh[0] =? 1 {sfh} else {uint64(0) as ptr<XWord>}
+}
+
+bl_push_stub_fix=(fix_pos:XWord sid:XWord):>void=>$unsafe {
+    let sfh=bl_sfix_hdr
+    if sfh not=? (uint64(0) as ptr<XWord>) {
+        let n=sfh[1]
+        if n <? sfh[2] {
+            sfh[1]=n + 1
+            let sfp=sfh + 3 + n * 2
+            sfp[0]=fix_pos
+            sfp[1]=sid
+            return
+        }
+    }
+    bl_stub_fix_slow(fix_pos  sid)
+}
+
+bl_rc_stub_reset=():>void=>$unsafe {
+    if bl_rc_stub_epoch =? -999999 {bl_rc_stub_reset(); return}
+    bl_rc_stub_epoch=XWord(lower_epoch)
+    bl_rc_stub_mask=0
+    bl_rc_inc_lf=-1
+    bl_rc_dec_lf=-1
+    bl_free_lf=-1
 }
 
 bl_call_slow=(target_lf:BlWord):>void=>$unsafe {
@@ -341,7 +380,59 @@ bl_call_pos=(target_lf:BlWord):>void=>$unsafe {
     bl_call_site()
 }
 
-# Inline refcount increment for pointer in RAX (CALL_RC_INC template: preserves all other regs).
+bl_emit_stub_call=(sid:XWord):>void=>$unsafe {
+    let hdr=x_hdr
+    if hdr not=? (uint64(0) as ptr<XWord>) {
+        let old=hdr[1]
+        let next=old + 5
+        if next <=? hdr[2] {
+            let p=(hdr as ptr<uint8>) + 24 + old
+            p[0]=0xE8
+            let dw=(p + 1) as ptr<uint32>
+            dw[0]=uint32(0)
+            hdr[1]=next
+            bl_push_stub_fix(old + 1  sid)
+            return
+        }
+    }
+    if sid <? -999999 {bl_emit_stub_call(0); return}
+    let base=XWord(x_code[0].length)
+    let p=x_bytes(5)
+    p[0]=0xE8
+    let dw=(p + 1) as ptr<uint32>
+    dw[0]=uint32(0)
+    bl_push_stub_fix(base + 1  sid)
+}
+
+bl_emit_lea_stub_call=(target_lf:XWord sid:XWord):>void=>$unsafe {
+    let hdr=x_hdr
+    if hdr not=? (uint64(0) as ptr<XWord>) {
+        let old=hdr[1]
+        let next=old + 12
+        if next <=? hdr[2] {
+            let p=(hdr as ptr<uint8>) + 24 + old
+            let q=p as ptr<uint64>
+            q[0]=0xE8000000000D8D48
+            let dw=(p + 8) as ptr<uint32>
+            dw[0]=uint32(0)
+            hdr[1]=next
+            bl_push_call_fix(old + 3  target_lf)
+            bl_push_stub_fix(old + 8  sid)
+            return
+        }
+    }
+    if sid <? -999999 {bl_emit_lea_stub_call(0 0); return}
+    let base=XWord(x_code[0].length)
+    let p=x_bytes(12)
+    let q=p as ptr<uint64>
+    q[0]=0xE8000000000D8D48
+    let dw=(p + 8) as ptr<uint32>
+    dw[0]=uint32(0)
+    bl_push_call_fix(base + 3  target_lf)
+    bl_push_stub_fix(base + 8  sid)
+}
+
+# Refcount increment for pointer in RAX (preserves all other regs).
 bl_rc_inc=():>void=>$unsafe {
     if st_rc_only {
         let p=x_bytes(14)
@@ -353,35 +444,46 @@ bl_rc_inc=():>void=>$unsafe {
         q2[0]=uint16(0x00FF)
         return
     }
-    note_mt_active()
-    let base=XWord(x_code[0].length)
-    let p=x_bytes(40)
-    let q=p as ptr<uint64>
-    q[0]=0x3883482374C08548
-    q[1]=0x00000D8D481D7E00
-    q[2]=0x4805750039800000
-    q[3]=0x000D8D480CEB00FF
-    q[4]=0x00000000E8000000
-    x_data_fix[0].push([base + 14  1  XWord(mt_active_off)])
-    bl_push_call_fix(base + 31  XWord(rt("__rc_inc")))
-    stub_fix.push([base + 36  if bl_scan_has_float {12} else {13}])
+    if bl_rc_stub_epoch not=? XWord(lower_epoch) {
+        if bl_rc_stub_epoch =? -999999 {bl_rc_inc(); return}
+        bl_rc_stub_reset()
+    }
+    let bit:XWord=if bl_scan_has_float {1} else {16}
+    if (bl_rc_stub_mask & bit) =? 0 {
+        bl_rc_stub_mask=bl_rc_stub_mask | bit
+        note_mt_active()
+        if bl_rc_inc_lf <? 0 {bl_rc_inc_lf=XWord(rt("__rc_inc"))}
+    }
+    bl_emit_stub_call(if bl_scan_has_float {14} else {18})
 }
 
-# Inline refcount decrement for pointer in RAX (CALL_RC_DEC template: preserves all other regs).
-bl_rc_dec=(target_lf:BlWord):>void=>$unsafe {
+# Refcount decrement for pointer in RAX (preserves all other regs).
+bl_rc_dec_ty=(t0:BlWord):>void=>$unsafe {
+    if bl_rc_stub_epoch not=? XWord(lower_epoch) {
+        if bl_rc_stub_epoch =? -999999 {bl_rc_dec_ty(0); return}
+        bl_rc_stub_reset()
+    }
+    let t=quantity_base(t0)
+    let k=types.ptr[t].kind
+    let custom_lf:XWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {XWord(lf_helper(HK.arrrel t 0))} else if k =? 'box' {XWord(lf_helper(HK.boxrel t 0))} else {-1}
     if st_rc_only {
-        let base=XWord(x_code[0].length)
-        if target_lf =? rt("__rc_dec") {
-            let p=x_bytes(28)
+        if custom_lf <? 0 {
+            let bit:XWord=if bl_scan_has_float {2} else {32}
+            if (bl_rc_stub_mask & bit) =? 0 {
+                bl_rc_stub_mask=bl_rc_stub_mask | bit
+                if bl_free_lf <? 0 {bl_free_lf=XWord(rt("__free"))}
+            }
+            let base=XWord(x_code[0].length)
+            let p=x_bytes(21)
             let q=p as ptr<uint64>
-            q[0]=0x3883481774C08548
-            q[1]=0x0C7508FF48117E00
-            q[2]=0xE8000000000D8D48
-            let q4=(p + 24) as ptr<uint32>
-            q4[0]=uint32(0)
-            bl_push_call_fix(base + 19  XWord(rt("__free")))
-            stub_fix.push([base + 24  if bl_scan_has_float {12} else {13}])
+            q[0]=0x3883481074C08548
+            q[1]=0x057508FF480A7E00
+            p[16]=0xE8
+            let dw=(p + 17) as ptr<uint32>
+            dw[0]=uint32(0)
+            bl_push_stub_fix(base + 17  if bl_scan_has_float {15} else {19})
         } else {
+            let base=XWord(x_code[0].length)
             let p=x_bytes(30)
             let q=p as ptr<uint64>
             q[0]=0x3883481974C08548
@@ -391,28 +493,57 @@ bl_rc_dec=(target_lf:BlWord):>void=>$unsafe {
             q4[0]=uint32(0x0000E800)
             let q2=(p + 28) as ptr<uint16>
             q2[0]=uint16(0)
-            bl_push_call_fix(base + 21  XWord(target_lf))
-            stub_fix.push([base + 26  if bl_scan_has_float {12} else {13}])
+            bl_push_call_fix(base + 21  custom_lf)
+            bl_push_stub_fix(base + 26  if bl_scan_has_float {12} else {13})
         }
         return
     }
-    note_mt_active()
-    let base=XWord(x_code[0].length)
-    let p=x_bytes(42)
-    let q=p as ptr<uint64>
-    q[0]=0x3883482574C08548
-    q[1]=0x0D8D4811741F7C01
-    q[2]=0x7500398000000000
-    q[3]=0x8D480CEB08FF4805
-    q[4]=0x0000E8000000000D
-    let tail=(p + 40) as ptr<uint16>
-    tail[0]=0
-    x_data_fix[0].push([base + 16  1  XWord(mt_active_off)])
-    bl_push_call_fix(base + 33  XWord(target_lf))
-    stub_fix.push([base + 38  if bl_scan_has_float {12} else {13}])
+    if custom_lf >=? 0 {
+        let bit:XWord=if bl_scan_has_float {4} else {64}
+        if (bl_rc_stub_mask & bit) =? 0 {
+            bl_rc_stub_mask=bl_rc_stub_mask | bit
+            note_mt_active()
+        }
+        bl_emit_lea_stub_call(custom_lf  if bl_scan_has_float {16} else {20})
+        return
+    }
+    let bit:XWord=if bl_scan_has_float {2} else {32}
+    if (bl_rc_stub_mask & bit) =? 0 {
+        bl_rc_stub_mask=bl_rc_stub_mask | bit
+        note_mt_active()
+        if bl_rc_dec_lf <? 0 {bl_rc_dec_lf=XWord(rt("__rc_dec"))}
+    }
+    bl_emit_stub_call(if bl_scan_has_float {15} else {19})
 }
 
-# Inline COW uniqueness check for array pointer in RAX (CALL_IF_SHARED template: preserves all other regs).
+# Direct (stub-free) refcount decrement for pointer in RAX inside helpers (stack 16B aligned).
+bl_rc_dec_direct_ty=(t0:BlWord):>void=>$unsafe {
+    if not st_rc_only {
+        bl_rc_dec_ty(t0)
+        return
+    }
+    let t=quantity_base(t0)
+    let k=types.ptr[t].kind
+    let target_lf:BlWord=if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {lf_helper(HK.arrrel t 0)} else if k =? 'box' {lf_helper(HK.boxrel t 0)} else {rt("__free")}
+    bl_test_rr(RAX)
+    let done0=jcc32(CC_E)
+    mov_rm(RCX  RAX  0)
+    bl_test_rr(RCX)
+    let done1=jcc32(CC_LE)
+    bl_cmp_imm(RCX  1)
+    let do_free=jcc32(CC_LE)
+    bl_add_imm(RCX  -1)
+    mov_mr(RAX  0  RCX)
+    let done3=jmp32()
+    patch_here(do_free)
+    mov_rr(RDI  RAX)
+    bl_call(target_lf)
+    patch_here(done0)
+    patch_here(done1)
+    patch_here(done3)
+}
+
+# Inline COW uniqueness check for array pointer in RAX (preserves all other regs).
 bl_arr_unique_rax=(at:BlWord):>void=>$unsafe {
     let base=XWord(x_code[0].length)
     let p=x_bytes(23)
@@ -422,71 +553,8 @@ bl_arr_unique_rax=(at:BlWord):>void=>$unsafe {
     let q2=(p + 15) as ptr<uint64>
     q2[0]=0x00000000E8000000
     bl_push_call_fix(base + 14  XWord(lf_helper(HK.arruniq at 0)))
-    stub_fix.push([base + 19  if bl_scan_has_float {12} else {13}])
+    bl_push_stub_fix(base + 19  if bl_scan_has_float {12} else {13})
     bl_call_site()
-}
-
-bl_release_target=(t0:BlWord):>BlWord=>$unsafe {
-    let t=quantity_base(t0)
-    let k=types.ptr[t].kind
-    if k =? 'array' and is_managed(BlWord(types.ptr[t].elem)) {return lf_helper(HK.arrrel t 0)}
-    if k =? 'box' {return lf_helper(HK.boxrel t 0)}
-    rt("__rc_dec")
-}
-
-bl_is_plain_release=(t0:BlWord):>bool=>$unsafe {
-    let t=quantity_base(t0)
-    let k=types.ptr[t].kind
-    not ((k =? 'array' and is_managed(BlWord(types.ptr[t].elem))) or k =? 'box')
-}
-
-# Direct (stub-free) refcount decrement for pointer in RAX inside helpers (stack 16B aligned).
-bl_rc_dec_direct=(target_lf:BlWord plain_free:bool):>void=>$unsafe {
-    if st_rc_only {
-        bl_test_rr(RAX)
-        let done0=jcc32(CC_E)
-        mov_rm(RCX  RAX  0)
-        bl_test_rr(RCX)
-        let done1=jcc32(CC_LE)
-        bl_cmp_imm(RCX  1)
-        let do_free=jcc32(CC_LE)
-        bl_add_imm(RCX  -1)
-        mov_mr(RAX  0  RCX)
-        let done3=jmp32()
-        patch_here(do_free)
-        mov_rr(RDI  RAX)
-        bl_call(if plain_free {rt("__free")} else {target_lf})
-        patch_here(done0)
-        patch_here(done1)
-        patch_here(done3)
-        return
-    }
-    note_mt_active()
-    bl_test_rr(RAX)
-    let done0=jcc32(CC_E)
-    mov_rm(RCX  RAX  0)
-    bl_test_rr(RCX)
-    let done1=jcc32(CC_LE)
-    rel_fixup_lea(RDX  1  XWord(mt_active_off))
-    load_sized(RDX  RDX  0  1  false)
-    bl_test_rr(RDX)
-    let is_st=jcc32(CC_E)
-    mov_rr(RDI  RAX)
-    bl_call(target_lf)
-    let done2=jmp32()
-    patch_here(is_st)
-    bl_cmp_imm(RCX  1)
-    let do_free=jcc32(CC_LE)
-    bl_add_imm(RCX  -1)
-    mov_mr(RAX  0  RCX)
-    let done3=jmp32()
-    patch_here(do_free)
-    mov_rr(RDI  RAX)
-    bl_call(if plain_free {rt("__free")} else {target_lf})
-    patch_here(done0)
-    patch_here(done1)
-    patch_here(done2)
-    patch_here(done3)
 }
 
 bl_retain_val=(t0:BlWord):>void=>$unsafe {
@@ -508,11 +576,11 @@ bl_release_val=(t0:BlWord):>void=>$unsafe {
         bl_test_r_imm(RAX  1)
         let skip=jcc32(CC_E)
         bl_add_imm(RAX  -1)
-        bl_rc_dec(bl_release_target(math_payload_type()))
+        bl_rc_dec_ty(math_payload_type())
         patch_here(skip)
         return
     }
-    bl_rc_dec(bl_release_target(t))
+    bl_rc_dec_ty(t)
 }
 
 bl_plain_managed_field=(ft0:BlWord _copy:bool):>bool=>$unsafe {
@@ -546,8 +614,7 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
         bl_add_imm(RAX  -1)
         if copy {bl_rc_inc()}
         else {
-            let pt=math_payload_type()
-            bl_rc_dec_direct(bl_release_target(pt)  bl_is_plain_release(pt))
+            bl_rc_dec_direct_ty(math_payload_type())
         }
         patch_here(skip)
         return
@@ -563,7 +630,7 @@ bl_emit_field_op=(base:XWord off:XWord ft0:BlWord copy:bool):>void=>$unsafe {
                 mov_mr(base  off  RAX)
             }
         } else {
-            bl_rc_dec_direct(bl_release_target(ft)  bl_is_plain_release(ft))
+            bl_rc_dec_direct_ty(ft)
         }
         return
     }
@@ -964,7 +1031,7 @@ bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
         } else {
             bl_push(RBX)
             mov_rm(RAX  RDI  0)
-            bl_rc_dec_direct(bl_release_target(t)  bl_is_plain_release(t))
+            bl_rc_dec_direct_ty(t)
             bl_pop(RBX)
         }
         b(0xC3)
@@ -1093,8 +1160,7 @@ bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
                 let skip1=jcc32(CC_E)
                 bl_push(RBX)
                 bl_add_imm(RAX  -1)
-                let pt=math_payload_type()
-                bl_rc_dec_direct(bl_release_target(pt)  bl_is_plain_release(pt))
+                bl_rc_dec_direct_ty(math_payload_type())
                 bl_pop(RBX)
                 patch_here(skip0)
                 patch_here(skip1)
@@ -4375,6 +4441,7 @@ bl_scan_node_slow=(e:BlWord):>bool=>$unsafe {
             if has_flag(e NF_GLOBAL) {
                 let g:BlWord=BlWord(nodes.ptr[e].sym)
                 if g <? 0 {return false}
+                if const_ro_has and const_ro_off(g) >=? 0 {return true}
                 let gt0:BlWord=BlWord(globals.ptr[g].type)
                 let ginfo=bl_tinfo(gt0)
                 if (ginfo & 1) =? 0 or (ginfo & 12) =? 0 {return false}
@@ -6026,7 +6093,12 @@ bl_place_addr_ident_slow=(e:BlWord write:bool):>void=>$unsafe {
         else {lea_rbp(RAX  -off)}
         return
     }
-    rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
+    let g:BlWord=BlWord(nodes.ptr[e].sym)
+    if const_ro_has {
+        let ro:BlWord=const_ro_off(g)
+        if ro >=? 0 {rel_fixup_lea(RAX  0  XWord(ro)); return}
+    }
+    rel_fixup_lea(RAX  1  XWord(global_addr_off(g)))
 }
 
 bl_place_addr_field_neg=(e:BlWord a:BlWord aux:int32 write:bool):>void=>$unsafe {
@@ -8553,9 +8625,7 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         loop i in [0..na) {mov_rm_rbp(XWord(int_arg_regs.ptr[i])  -base_off + XWord(i * 8))}
         let code:XWord=if id =? IN.setjmp {2} else if id =? IN.longjmp {3} else if id =? IN.jump {4} else if id =? IN.clone_thread {5} else if id =? IN.atomic_add {6} else if id =? IN.atomic_cas {7} else if id =? IN.stack_ptr {8} else {9}
         if code <=? 4 {bl_set_pos(nodes.ptr[e].pos)}
-        b(0xE8)
-        b32(0)
-        stub_fix.push([XWord(x_code[0].length) - 4  code])
+        bl_emit_stub_call(code)
         bl_last_owned=false
         return
     }
@@ -9182,7 +9252,7 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         mov_mr(RAX  8  RCX)
         let done_j=jmp32()
         patch_here(is_shared_j)
-        bl_rc_dec(bl_release_target(at))
+        bl_rc_dec_ty(at)
         mov_rm_rbp(R10  -poff)
         b16(0xC031)
         mov_mr(R10  0  RAX)
@@ -9487,7 +9557,7 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
             patch_here(done_c)
         }
         mov_rm_rbp(RAX  -ys_off)
-        bl_rc_dec(bl_release_target(at))
+        bl_rc_dec_ty(at)
         bl_last_owned=false
         return
     }
@@ -12441,7 +12511,10 @@ bl_eval_ident_slow=(e:BlWord):>void=>$unsafe {
         }
         return
     }
-    rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(nodes.ptr[e].sym))))
+    let g:BlWord=BlWord(nodes.ptr[e].sym)
+    let ro:BlWord=if const_ro_has {const_ro_off(g)} else {-1}
+    if ro >=? 0 {rel_fixup_lea(RAX  0  XWord(ro))}
+    else {rel_fixup_lea(RAX  1  XWord(global_addr_off(g)))}
     bl_load_val_info(tinfo  RAX  0)
 }
 
@@ -13055,6 +13128,10 @@ bl_emit_vardecl=(s:BlWord):>void=>$unsafe {
     }
     if has_flag(s NF_GLOBAL) {
         let g:BlWord=BlWord(nodes.ptr[s].sym)
+        if const_ro_has and g >=? 0 and const_ro_off(g) >=? 0 {
+            bl_last_owned=false
+            return
+        }
         if bl_sp_mode {
             if g <? 0 {bl_bail=true; return}
             let ginfo=bl_tinfo(BlWord(globals.ptr[g].type))
@@ -14856,7 +14933,6 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_em_n=if bl_fn_exact {BlWord(exact_marks.length)} else {0}
     bl_em_p=if bl_em_n >? 0 {exact_marks.ptr} else {uint64(0) as ptr<uint8>}
     bl_sp_has_joins=sp_mode and bl_fn_exact and exact_join_blocks.length >? 0
-    let hdr_has_float=bl_scan_has_float
     let save_loop_regs=if sp_mode {bl_quick_has_loop(body)} else {bl_scan_has_loop}
     bl_has_loop_regs=save_loop_regs
     bl_sp=if save_loop_regs {32} else {8}
@@ -15161,11 +15237,6 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         patch32(loop_save_pos + 4  0x00841F0F)
         patch32(loop_save_pos + 8  0)
     }
-    if sp_mode and not hdr_has_float and bl_scan_has_float {
-        loop si in [sf_mark..BlWord(stub_fix.length)) {
-            if stub_fix.ptr[si][1] =? 13 {stub_fix[si]=[stub_fix.ptr[si][0]  12]}
-        }
-    }
     loop p in bl_ret_patches {patch_here(XWord(p))}
     mov_rm_rbp(RBX  -8)
     if used_loop_regs {
@@ -15468,6 +15539,7 @@ bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
 x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
     let f=lfuncs.ptr[lf]
     if f.kind =? LK_HELPER {
+        bl_scan_has_float=false
         if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
         let hk=f.hkind
         if hk =? HK.drop {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  false)}

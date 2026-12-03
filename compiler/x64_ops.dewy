@@ -16,13 +16,13 @@ from p"x64_encode.dewy" import (XMM b frame_size rsp_frame x_bytes x_encode_begi
 from p"native_debug.dewy" import (dbg_cfi native_debug_function sym_name)
 from p"elf_format.dewy" import (elf_syms)
 from p"ir.jo" import (dbg_on ir ir_operand_layout main_code)
-from p"lower.jo" import (LK_INST VC_AGG lfuncs mt_active_off opt_release panic_bounds_lf rodata)
+from p"lower.jo" import (LK_INST VC_AGG lfuncs lower_epoch mt_active_off opt_release panic_bounds_lf rodata)
 from p"native_debug.dewy" import (LF_ALIAS LF_CAPTURE)
 from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off unwind_fns)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
-from p"x64_module.dewy" import (nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
+from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_slot_copy_elide opt_strip_dead_blocks)
 
 X64OpsWord:type=int64<overflow='wrap'>
@@ -59,7 +59,9 @@ x64_entry=(inits:array<int64> main_lf:X64OpsWord):>int64=>{
 # (a row where the position changes; dwarf.jo leaves out those on the same line)
 x64_stubs=():>void=>{
     row_line=0
-    x64_emit_stubs()
+    let rc_mask:X64OpsWord=if bl_rc_stub_epoch =? X64OpsWord(lower_epoch) {X64OpsWord(bl_rc_stub_mask)} else {0}
+    let mt_off:X64OpsWord=if st_rc_only {-1} else {X64OpsWord(mt_active_off)}
+    x64_emit_stubs(rc_mask mt_off bl_rc_inc_lf bl_rc_dec_lf bl_free_lf)
     if nchk_rows.length >? 0 and not target_windows {x64_nchk()}
 }
 # A runtime global's data offset, or -1.

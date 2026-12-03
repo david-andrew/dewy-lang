@@ -98,7 +98,7 @@ const CALL_STUB=6
 let x_int_fail:array<int64>=[]
 let x_int_fail_fn:XWord=0
 let call_fix:array<[int64 int64]>=[] # (position of rel32, lfunc)
-let int_arg_regs:array<int64>=[RDI  RSI  RDX  RCX  R8  R9]
+const int_arg_regs:array<int64>=[RDI  RSI  RDX  RCX  R8  R9]
 let rsp_rows:array<int64>=[]
 rsp_row=(depth:XWord):>void=>$unsafe {
     rsp_rows.push(XWord(x_code[0].length))
@@ -408,9 +408,10 @@ PMove:type=[
     v:XWord=0
     src:XWord=0
 ]
-let pmoves:array<PMove>=fill(PMove[]  16)
+let pmoves:array<PMove>=[]
 let pm_count:XWord=0
 pmove_src=(dst:XWord v:XWord src:XWord):>void=>$unsafe {
+    if pmoves.length =? 0 {pmoves=fill(PMove[]  16)}
     let m=(pmoves.ptr + pm_count)
     m[0].dst = dst
     m[0].v = v
@@ -598,9 +599,9 @@ let x_no_frame:bool=false
 let x_sw_active:bool=false
 let x_sw_no_scratch:bool=false
 let x_sw_split:XWord=-1
-let x_sw_orig_loc:array<int64>=fill(0 16)
-let x_sw_abi_loc:array<int64>=fill(0 16)
-let x_sw_defs:array<int64>=fill(0 64)
+let x_sw_orig_loc:array<int64>=[]
+let x_sw_abi_loc:array<int64>=[]
+let x_sw_defs:array<int64>=[]
 let x_rsp_nsave:XWord=0
 let x_rsp_sub:XWord=0
 let x_rsp_depth:XWord=0
@@ -934,6 +935,11 @@ x_sw_find=():>XWord=>$unsafe {
     let nf:XWord=0
     let param_int_mask:XWord=0
     let orig_reg_mask:XWord=0
+    if x_sw_orig_loc.length =? 0 {
+        x_sw_orig_loc=fill(0 16)
+        x_sw_abi_loc=fill(0 16)
+        x_sw_defs=fill(0 64)
+    }
     let orig_p=x_sw_orig_loc.ptr
     let abi_p=x_sw_abi_loc.ptr
     loop p in [0..xe_nparams) {
@@ -1087,6 +1093,11 @@ x_sw_find=():>XWord=>$unsafe {
     best_split
 }
 x_sw_apply_params=():>void=>$unsafe {
+    if x_sw_orig_loc.length =? 0 {
+        x_sw_orig_loc=fill(0 16)
+        x_sw_abi_loc=fill(0 16)
+        x_sw_defs=fill(0 64)
+    }
     let orig_p=x_sw_orig_loc.ptr
     let abi_p=x_sw_abi_loc.ptr
     loop p in [0..xe_nparams) {
@@ -1094,6 +1105,11 @@ x_sw_apply_params=():>void=>$unsafe {
     }
 }
 x_sw_restore_params=():>void=>$unsafe {
+    if x_sw_orig_loc.length =? 0 {
+        x_sw_orig_loc=fill(0 16)
+        x_sw_abi_loc=fill(0 16)
+        x_sw_defs=fill(0 64)
+    }
     let orig_p=x_sw_orig_loc.ptr
     loop p in [0..xe_nparams) {vloc[p]=orig_p[p]}
 }
@@ -1474,8 +1490,8 @@ emit_call_args=(start:XWord n:XWord extra:XWord extra_dst:XWord):>void=>$unsafe 
 }
 
 # Win64 uses four argument positions, then the existing span on the stack.
-const WIN_ARG_REGS:array<int64>=[RCX  RDX  8  9]
-const SYSCALL_REGS:array<int64>=[RAX  RDI  RSI  RDX  R10  R8  R9]
+const WIN_ARG_REGS:array<int64 length=4>=[RCX  RDX  8  9]
+const SYSCALL_REGS:array<int64 length=7>=[RAX  RDI  RSI  RDX  R10  R8  R9]
 emit_call_args_win64=(start:XWord n:XWord extra:XWord extra_dst:XWord):>void=>$unsafe {
     pm_count=0
     loop k in [0..min(n  4)) {

@@ -58,9 +58,9 @@ main = ():
     effect_isolation_block(1, .node, n)
     effect_isolation_block(1, .global_, ref)
     assert(effect_summaries[1].isolation == .node and effect_summaries[1].isolation_witness == n)
-    effect_seen.resize(nodes.len())
+    effect_seen_ensure(nodes.len())
     effect_scan_node(1, ref)
-    assert(effect_seen[ref] > 0 and (effect_seen[ref] & 0xFFFFFF) == 1)
+    assert(int(es_seen[ref]) > 0 and es_seen[ref] == es_fn_stamp[1])
     print("scan ok")
 '''
 

@@ -16,6 +16,7 @@ use 'ast.jo'
 use 'effects.jo'
 use 'effect_types.dewy'
 use 'effect_graph.dewy'
+use 'effect_scan.dewy'
 use 'check.jo'
 use 'types.jo'
 use 'type_ops.dewy'
@@ -25,7 +26,7 @@ main = ():
     fns.resize(3)
     effect_bodies[1] = EffectBody()
     assert(effects_demand(1))
-    first = effect_seen.len()
+    first = es_seen.len()
     loop i in [0..2000): mk(.int_lit, 0)
     body = mk(.int_lit, 0)
     nodes[body].type = i32(T_INT)
@@ -34,7 +35,7 @@ main = ():
     fns[2].body = i32(body)
     assert(nodes.len() > first)
     assert(effects_demand(2))
-    assert(effect_seen.len() == nodes.len() and effect_seen[body] > 0 and (effect_seen[body] & 0xFFFFFF) == 2)
+    assert(es_seen.len() == nodes.len() and int(es_seen[body]) > 0 and es_seen[body] == es_fn_stamp[2])
     assert(effect_summaries[1].done and effect_summaries[2].done)
     assert(effect_summaries[1].events.len() == 0 and effect_summaries[2].events.len() == 0)
     print("demand growth ok")

@@ -323,10 +323,15 @@ x64_emit_entry=(inits:array<int64> main_lf:XWord main_code:bool entry_end_lf:XWo
 # where each call returns to, and the source position of the call (an index into
 # ir_positions): the line table of backtraces (lib/std/backtrace.jo)
 let stub_addr:array<int64>=[-1  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1  -1]
+let bl_rc_stub_epoch:XWord=-1
+let bl_rc_stub_mask:XWord=0
+let bl_rc_inc_lf:XWord=-1
+let bl_rc_dec_lf:XWord=-1
+let bl_free_lf:XWord=-1
 
 # machine code stubs for non-local control transfer
-x64_emit_stubs=():>void=>$unsafe {
-    x_encode_begin(1024)
+x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWord=-1 free_lf:XWord=-1):>void=>$unsafe {
+    x_encode_begin(1600)
     let frames=XWord(rsp_rows.length) >? 0
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
     if frames {rsp_row(0)}
@@ -443,6 +448,87 @@ x64_emit_stubs=():>void=>$unsafe {
     loop x in xm_bytes1 {b(x)}
     if frames {rsp_row(0)}
     b(0xC3)
+    # Compact baseline RC stubs: 14..16 tail-jump to stub 12 (XMM+GPR), 18..20 to stub 13 (GPR-only).
+    if rc_mask not=? 0 {
+        loop stub_addr.length <? 21 {stub_addr.push(-1)}
+        loop gpr in [0..2) {
+            let tail:XWord=XWord(stub_addr[if gpr =? 0 {12} else {13}])
+            let sh:XWord=if gpr =? 0 {0} else {4}
+            let sbase:XWord=if gpr =? 0 {14} else {18}
+            if (rc_mask & (1 << sh)) not=? 0 and mt_off >=? 0 {
+                loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
+                let base=XWord(x_code[0].length)
+                stub_addr[sbase] = base
+                b24(0xC08548)
+                b16(0x1574)
+                b32(0x00388348)
+                b16(0x0F7E)
+                b24(0x0D8D48)
+                b32(0)
+                x_data_fix[0].push([base + 14  1  mt_off])
+                b24(0x003980)
+                b16(0x0475)
+                b24(0x00FF48)
+                b(0xC3)
+                b24(0x0D8D48)
+                b32(0)
+                call_fix.push([base + 30  rc_inc_lf])
+                b(0xE9)
+                b32(tail - (base + 39))
+            }
+            if (rc_mask & (2 << sh)) not=? 0 {
+                loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
+                let base=XWord(x_code[0].length)
+                stub_addr[sbase + 1] = base
+                if mt_off <? 0 {
+                    b24(0x0D8D48)
+                    b32(0)
+                    call_fix.push([base + 3  free_lf])
+                    b(0xE9)
+                    b32(tail - (base + 12))
+                } else {
+                    b24(0xC08548)
+                    b16(0x1774)
+                    b32(0x01388348)
+                    b16(0x117C)
+                    b16(0x1074)
+                    b24(0x0D8D48)
+                    b32(0)
+                    x_data_fix[0].push([base + 16  1  mt_off])
+                    b24(0x003980)
+                    b16(0x0475)
+                    b24(0x08FF48)
+                    b(0xC3)
+                    b24(0x0D8D48)
+                    b32(0)
+                    call_fix.push([base + 32  rc_dec_lf])
+                    b(0xE9)
+                    b32(tail - (base + 41))
+                }
+            }
+            if (rc_mask & (4 << sh)) not=? 0 and mt_off >=? 0 {
+                loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
+                let base=XWord(x_code[0].length)
+                stub_addr[sbase + 2] = base
+                b24(0xC08548)
+                b16(0x1974)
+                b32(0x01388348)
+                b16(0x137C)
+                b16(0x1274)
+                b(0x51)
+                b24(0x0D8D48)
+                b32(0)
+                x_data_fix[0].push([base + 17  1  mt_off])
+                b24(0x003980)
+                b(0x59)
+                b16(0x0475)
+                b24(0x08FF48)
+                b(0xC3)
+                b(0xE9)
+                b32(tail - (base + 36))
+            }
+        }
+    }
     x_encode_end()
 }
 

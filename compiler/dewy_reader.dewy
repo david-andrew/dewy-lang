@@ -5,7 +5,7 @@ $runtime_checks
 
 from p"dewy_builders.dewy" import ParserBuilderHost, db_type_name, db_value_name
 from p"dewy_grammar.dewy" import dn_can_start, dn_directive_form, dn_double_closes, dn_juxt_excluded, dn_juxt_excluded_message, dn_juxtaposed, dn_operator_habit, dn_partial_operator, dn_power, dn_prefix_power, dn_range_bound, dn_right_associative, dw_chain_way, dw_designed_directive
-from p"dewy_lex.dewy" import dn_quote_width
+from p"dewy_lex.dewy" import dn_quote_width, dn_tok_recycle
 from p"dewy_parser.dewy" import ParserContext, dc_parser_hint, dc_parser_report, dc_parser_word
 from p"dewy_reach.dewy" import dm_bound, dm_hide, dm_reach, dm_reach_all, dm_reach_flow, dm_reach_fn, dm_reach_head, dm_reach_in, dm_reach_match, dm_reach_statement, dm_reach_statements, dm_reach_type
 from p"dewy_reader_host.dewy" import ParserReaderHost
@@ -29,6 +29,7 @@ const DC_DICT:int64=7
 const DC_HOLE:int64=4
 const DC_LAZY_BODY:int64=(-314)
 const DC_LAZY_SPAN:int64=(-315)
+let rd_file_has_lazy_body:bool=false
 const DC_LENGTH:int64=16
 const DC_MAIN:int64=3
 const DC_MUTATES:int64=12
@@ -3582,6 +3583,7 @@ rd_dc_dropped_quoted=(@reader_ctx:ParserContext token:DewyLexeme):>void=>$unsafe
         i = reader_ctx.stores.host[0].dn_interpolation_close(source first stop)
         let inner:array<DewyLexeme>=reader_ctx.stores.host[0].dn_lex(reader_ctx.file first i true)
         rd_dc_dropped_names(@reader_ctx inner 0 inner.length);
+        dn_tok_recycle(@inner)
         i = (int64<overflow='wrap'>(i) + 1)
     }
 }
@@ -7564,6 +7566,7 @@ rd_dc_lazy_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             reader_nodes[b].op_ext=node_with_aux2(reader_nodes[b].op_ext DC_LAZY_BODY)
             reader_nodes[b].ival = start
             reader_ctx.at = (int64<overflow='wrap'>(at) + 1)
+            rd_file_has_lazy_body=true
             if reader_ctx.reader.dc_lazy_on {
                 reader_ctx.stores.host[0].g_dc_lazy_used_set(true)
             }
@@ -13637,6 +13640,7 @@ rd_dn_string=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLexe
         if (expression =? 0) {
             rd_dc_as_number(@reader_ctx 0);
         }
+        dn_tok_recycle(@reader_ctx.tokens)
         reader_ctx.tokens = saved_tokens
         reader_ctx.at = saved_at
         reader_ctx.reader.dn_angles = saved_angles
