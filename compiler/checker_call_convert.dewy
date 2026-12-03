@@ -554,7 +554,7 @@ from p"checks_thin_expr.dewy" import (written_at)
 from p"checks_call_errors.dewy" import (call_argument_error)
 from p"refine.jo" import (ref_nd_receivers refine_arg_node refine_arg_target)
 from p"refine_rare.dewy" import (ref_mutable_authority)
-from p"refine_metadata.dewy" import (refine_storage is_total_dict ref_self_direct_place)
+from p"refine_metadata.dewy" import (refine_storage ref_self_direct_place)
 from p"partition.jo" import (partition_active)
 from p"partition_ops.dewy" import (partition_slice)
 from p"expr.jo" import (path_narrows)
@@ -593,7 +593,7 @@ call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiv
     if shape not=? actual and not has_var(prune(shape)) and not has_var(prune(actual)) and not type_eq(shape actual) {return -1}
     # (a place with a storage contract given to its bare representation can only be refused
     # (arg_finish_rest): a candidate keeping the contract, as a generic `x:mut T`, comes first)
-    if refine_active and depth >? 0 and not unbound and storage not=? pt and not has_var(prune(pt)) and not type_eq(storage pt) and ref_storage_contract(storage) and not ref_self_direct_place(a) and not is_total_dict(storage) {r += 4}
+    if refine_active and depth >? 0 and not unbound and storage not=? pt and not has_var(prune(pt)) and not type_eq(storage pt) and ref_storage_contract(storage) and not ref_self_direct_place(a) {r += 4}
     r
 }
 # Finish only arguments that still need checking, a conversion or mutable access.
@@ -610,8 +610,7 @@ arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
         let storage=refine_storage(a ntype(a))
         cached_storage=storage
         if storage not=? pt and not type_eq(storage pt) and (ref_storage_contract(storage) or ref_storage_contract(pt)) and not ref_self_direct_place(a) {
-            let total=is_total_dict(storage) and type_eq(CVWord(types.ptr[prune(storage)].elem) pt)
-            if not total {call_argument_error(1 a pt)}
+            call_argument_error(1 a pt)
         }
     }
     if is_mut and not has_flag(a NF_MUT) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {call_argument_error(2 a pt)}
@@ -634,11 +633,7 @@ arg_finish_rest=(a:CVWord pt:CVWord is_mut:bool):>void=>$unsafe {
             if cached_storage not=? 0 and not rechecked {cached_storage} else {refine_storage(a ntype(a))}
         } else {ntype(a)}
         let ak=types.ptr[actual].kind
-        if refine_active and (ak =? 'refined' or ak =? 'var') {
-            if is_total_dict(actual) {actual=CVWord(types.ptr[prune(actual)].elem); ak=types.ptr[actual].kind}
-            if is_nd_recv {actual=representation_type(actual); ak=types.ptr[actual].kind}
-        }
-        if (ak =? 'refined' or ak =? 'var') and ref_self_direct_place(a) {actual=representation_type(actual)}
+        if (ak =? 'refined' or ak =? 'var') and (is_nd_recv or ref_self_direct_place(a)) {actual=representation_type(actual)}
         if actual not=? pt and not type_eq(actual pt) and not unify(actual pt) {call_argument_error(4 a pt)}
         add_flag(a NF_MUT)
         return

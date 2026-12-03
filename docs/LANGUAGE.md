@@ -3254,8 +3254,10 @@ type (a union of literals). Integer key intervals may span at most 4096 steps
 (4097 values) each; wider intervals are rejected. A literal lists every key, and the error names any
 missing ones. A comprehension can supply the same coverage with
 `[loop k in members(K) k -> value]` or by walking a `const` array known to
-include every member. Repeating a key is allowed. A `totaldict` has no `pop`
-or `clear`. A `totaldict` parameter accepts either construction, another
+include every member. Repeating a key is allowed. Removing keys with `pop`,
+`remove` or `clear` is a compile error. To update the caller’s table in a function,
+take an `@table:totaldict<K V>` parameter. A `totaldict` parameter accepts
+either construction, another
 `totaldict`, or a `const` dictionary built with either construction.
 
 ```dewy
