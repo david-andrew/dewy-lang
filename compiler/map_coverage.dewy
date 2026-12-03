@@ -5,11 +5,12 @@ from p"checker_constant_queries.dewy" import (constant_binding)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"expr.jo" import (CV IN)
 from p"expression_types.dewy" import (ntype)
+from p"facts_guards.dewy" import (fact_init_precedes)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_pushes.dewy" import (fact_push_flow fact_push_only fact_push_receiver)
 from p"node_store.dewy" import (node_op node_sval)
 from p"refine.jo" import (str_sets)
-from p"refine_metadata.dewy" import (str_set_of)
+from p"refine_metadata.dewy" import (is_total_dict refine_storage str_set_of)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"types.jo" import (T_STR is_union prune struct_targ tkind types)
 from p"util.jo" import (files intern name_of pos_file)
@@ -21,12 +22,14 @@ let coverage_text:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
 let coverage_results:dict<int64 bool>=dict<int64 bool>()
 # Ordinary dictionary analyses need no extra projection lookups until a proof
 # or a totaldict parameter introduces the first coverage fact.
+let coverage_global_merges:dict<int64 bool>=[]
 let coverage_active:bool=false
 coverage_enable=():>void=>{coverage_active=true}
 coverage_reset=():>void=>{
     coverage_active=false
     coverage_text.clear()
     coverage_results.clear()
+    coverage_global_merges.clear()
 }
 coverage_text_push=(body:int64 binder:int64):>int64=>$unsafe {
     let count=nkids(body)
@@ -161,8 +164,36 @@ coverage_complete=(key_type:int64 @given:dict<string bool>):>bool=>{
 # only its finite-key literal or comprehension. Cache by checked node, so speculative
 # loop visits share the proof. Indexed coverage is linear in literal bytes,
 # finite keys and the existing counted-push analysis of the body.
-coverage_total=(n:int64):>bool=>$unsafe {
+coverage_merge=(n:int64):>bool=>$unsafe {
+    if not fact_library_call(n "|") or not is_map_type(ntype(n)) {return false}
+    let d=int64(fns.ptr[int64(nodes.ptr[n].sym)].decl)
+    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/dewy_sets.jo"
+}
+coverage_merge_operand=(n:int64 destination:int64):>bool=>$unsafe {
+    if is_total_dict(refine_storage(n ntype(n))) {return true}
+    if nodes.ptr[n].kind not=? 'ident' {return coverage_total(n destination)}
+    if nodes.ptr[n].aux =? 2 {
+        let g=globals.ptr[int64(nodes.ptr[n].sym)]
+        if g.exposed {return false}
+        if destination not=? 0 and not g.fn_written and not g.init_written and fact_init_precedes(int64(g.decl) destination) {
+            let init=int64(nodes.ptr[int64(g.decl)].b)
+            return init >? 0 and coverage_total(init int64(g.decl))
+        }
+    }
+    let init=constant_binding(n)
+    init >? 0 and coverage_total(init)
+}
+coverage_total=(n:int64 destination:int64=0):>bool=>$unsafe {
     if nodes.ptr[n].kind =? 'map_lit' {return coverage_checked(n 0)}
+    if nkids(n) =? 2 and coverage_merge(n) {
+        # Initializer order and all writes are known only in the facts pass.
+        let known=if destination =? 0 {coverage_results.get(n)} else {coverage_global_merges.get(n)}
+        if known not=? none {return known}
+        if destination =? 0 {coverage_results[n]=false} else {coverage_global_merges[n]=false}
+        let complete=coverage_merge_operand(kid(n 0) destination) or coverage_merge_operand(kid(n 1) destination)
+        if destination =? 0 {coverage_results[n]=complete} else {coverage_global_merges[n]=complete}
+        return complete
+    }
     if not fact_library_call(n "__map_of") or nkids(n) not=? 1 {return false}
     let decl=int64(fns.ptr[int64(nodes.ptr[n].sym)].decl)
     if files[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/core/map.jo" {return false}

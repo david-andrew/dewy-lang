@@ -1,4 +1,5 @@
 $runtime_checks
+from p"map_coverage.dewy" import (coverage_merge coverage_active)
 
 from p"ast.jo" import (NF_ZIP_GRAPHEME NF_SQUOTE NF_COMPREHENSION NF_GLOBAL NF_INBOUNDS has_flag kid kid2 lists nkids nodes)
 
@@ -31,7 +32,7 @@ from p"facts_joins.dewy" import (fact_payload_node)
 from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call)
 from p"facts_lifecycle.dewy" import (fact_bounded_index fact_exact_demand fact_parallel_range_call)
 from p"facts_loops.dewy" import (fact_loop_contract_call fact_loop_index_local fact_loop_step fact_loop_unbounded_field)
-from p"facts_maps.dewy" import (fact_map_bounded_call fact_map_call fact_map_clear_call fact_map_insert_call fact_map_snapshot_call)
+from p"facts_maps.dewy" import (fact_map_bounded_call fact_map_call fact_map_clear_call fact_map_insert_call fact_map_store_call fact_map_reserve_call fact_map_snapshot_call)
 from p"facts_members.dewy" import (fact_member_admit)
 from p"facts_numeric.dewy" import (fact_abs_call fact_extremum_call fact_mod_call fact_power_call fact_rational_constructor fact_rational_divmod fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_plans.dewy" import (fact_int_components fact_plan_current)
@@ -679,7 +680,7 @@ fsp_reset=():>void=>{
 
 fsp_lib_classify=(n:SlicePrepWord callee:SlicePrepWord):>bool=>$unsafe {
     if fsp_special_names.length =? 0 {
-        let names=["exit" "parallel_range" "parallel_map" "__dewy_parallel_collect" "__dewy_parallel_each" "sorted" "sorted_by" "reversed" "sort" "sort_by" "sort_with" "min_by" "max_by" "group_by" "map" "filter" "sorted_with" "graphemes" "rational" "divmod" "__eq__" "__lt__" "__dewy_power" "pow" "__pow__" "__dewy_range" "__nd_axis_slice" "__dewy_slice_range" "__dewy_open_range_iter" "__floor_div" "__floor_mod" "__floor_div_pow2" "__floor_mod_pow2" "mod" "min" "max" "abs" "gcd" "sum" "swap" "__dewy_insert" "reshape" "__dewy_put_slice" "__bcast" "__dewy_read_u64" "__dewy_read_u32" "__dewy_read_u16" "reverse" "contains" "has" "[]" "__map_entry_present" "pop" "__map_entry" "[]=" "get" "insert_if_absent" "clear" "peek" "peek_priority" "push" "__pool_index" "add" "remove" "atomic_add" "atomic_sub" "atomic_and" "atomic_or" "atomic_xor" "atomic_exchange" "atomic_min" "atomic_max" "atomic_compare_exchange" "__map_entries" "__map_of" "first" "last" "keys" "values" "__dewy_keys" "__dewy_set_values" "__dewy_make_set" "is_empty" "len" "count" "__dewy_grapheme_iter" "__dewy_grapheme_value" "__dewy_grapheme_done" "__dewy_string_length" "__dewy_string_index" "__dewy_string_slice" "__dewy_byte_slice" "regex" "__dewy_find" "__dewy_rfind" "__dewy_index_of" "split" "words" "lines" "starts_with" "ends_with"]
+        let names=["exit" "parallel_range" "parallel_map" "__dewy_parallel_collect" "__dewy_parallel_each" "sorted" "sorted_by" "reversed" "sort" "sort_by" "sort_with" "min_by" "max_by" "group_by" "map" "filter" "sorted_with" "graphemes" "rational" "divmod" "__eq__" "__lt__" "__dewy_power" "pow" "__pow__" "__dewy_range" "__nd_axis_slice" "__dewy_slice_range" "__dewy_open_range_iter" "__floor_div" "__floor_mod" "__floor_div_pow2" "__floor_mod_pow2" "mod" "min" "max" "abs" "gcd" "sum" "swap" "__dewy_insert" "reshape" "__dewy_put_slice" "__bcast" "__dewy_read_u64" "__dewy_read_u32" "__dewy_read_u16" "reverse" "contains" "has" "[]" "__map_entry_present" "pop" "__map_entry" "[]=" "get" "reserve" "insert_if_absent" "clear" "peek" "peek_priority" "push" "__pool_index" "add" "remove" "atomic_add" "atomic_sub" "atomic_and" "atomic_or" "atomic_xor" "atomic_exchange" "atomic_min" "atomic_max" "atomic_compare_exchange" "__map_entries" "__map_of" "first" "last" "keys" "values" "__dewy_keys" "__dewy_set_values" "__dewy_make_set" "is_empty" "len" "count" "__dewy_grapheme_iter" "__dewy_grapheme_value" "__dewy_grapheme_done" "__dewy_string_length" "__dewy_string_index" "__dewy_string_slice" "__dewy_byte_slice" "regex" "__dewy_find" "__dewy_rfind" "__dewy_index_of" "split" "words" "lines" "starts_with" "ends_with"]
         loop nm in names {fsp_special_names[intern(nm)]=true}
     }
     if callee >=? SlicePrepWord(fsp_lib_kind.length) {
@@ -771,6 +772,11 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
         fsp_push_val(n)
         fsp_push_val(SlicePrepWord(lists.ptr[l0 + first]))
         fsp_push_val(SlicePrepWord(lists.ptr[l0 + first + 1]))
+    }
+    else if (demand_static or coverage_active) and fact_map_reserve_call(n) or coverage_active and not demand_static and (fact_map_store_call(n) or fact_map_insert_call(n)) {
+        fsp_push_act(n)
+        fsp_push_val(n)
+        fsp_push_children_val(n)
     }
     else if demand_static and (has_nd_mut and nd_mutable_call(n) or fact_array_call(n) not=? 0 or fact_array_get_call(n) or fact_map_call(n) not=? 0 or fact_map_insert_call(n) or ref_self_active and (fact_map_clear_call(n) or fact_map_bounded_call(n) not=? 0) or fact_nonempty_call(n) or fact_heap_call(n) not=? 0 or fact_exact_sum_call(n) or fact_pool_call(n) not=? 0 or fact_gpu_index_call(n) or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
         fsp_push_act(n)
@@ -1029,7 +1035,8 @@ fsp_l2_call=(n:SlicePrepWord):>void=>$unsafe {
     # (a generator whose element contract names the callee's parameters: the loop
     # over it relates each element to the arguments, fact_generator_call)
     if direct and refine_active and (tkind(prune(SlicePrepWord(fns.ptr[callee].ret))) =? 'generator' or tkind(prune(SlicePrepWord(fns.ptr[callee].ret))) =? 'array') and fact_type_names_formals(SlicePrepWord(fns.ptr[callee].ret)) {fsp_push_children_val(n)}
-    if direct and not lib_sp {
+    if nk =? 2 and direct and coverage_merge(n) {fsp_push_children_val(n)}
+    else if direct and not lib_sp {
         if nk =? 1 and fact_nd_call(n) not=? 0 or ntype(n) =? T_BOOL and fact_predicate_summary(callee) not=? 0 {
             loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
         } else if not result_active and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {

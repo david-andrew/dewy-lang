@@ -3261,8 +3261,9 @@ is allowed. A `totaldict` has no `remove`, `pop`, or
 replace the table with another complete value. A mutable parameter for the
 whole table must preserve its total contract (`@table:totaldict<K V>`).
 A plain `dict<K V>` parameter can take a copy by value.
-A `totaldict` parameter accepts either construction, another
-`totaldict`, or a `const` dictionary built with either construction.
+A by-value `totaldict` parameter also accepts a plain dictionary while its
+coverage is proven. Merging dictionaries of the same key type with `|` keeps
+that coverage when either operand has every key.
 
 ```dewy
 BasePrefix:type = '0b' | '0o' | '0x'

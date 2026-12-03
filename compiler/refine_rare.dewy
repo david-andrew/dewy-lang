@@ -67,7 +67,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
-from p"map_coverage.dewy" import (coverage_total coverage_reset)
+from p"map_coverage.dewy" import (coverage_total coverage_reset coverage_enable)
 from p"refine_projection.dewy" import (ref_types_projection)
 from p"checker_state.dewy" import (RefineBindings psite_pause psite_resume)
 from p"nd_contracts.jo" import (nd_contracts_reset)
@@ -106,8 +106,21 @@ total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
         coerce(n base);
         return n
     }
-    fatal(nodes.ptr[n].pos "a {dt(representation_type(ntype(n)))} may be missing keys, so it is not a {dt(t)} (use a literal or comprehension that supplies every key)")
+    if type_eq(representation_type(ntype(n)) base) {
+        coverage_enable()
+        coerce(n base);
+        wrap_conv(n CV.refinement base)
+        nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32(t))
+        let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
+        refine_requests.push(FactRequest(n owner))
+        refine_owners[owner]=true
+        return n
+    }
+    total_dict_unproven(n t)
     n
+}
+total_dict_unproven=(n:int64 t:int64):>void=>$unsafe {
+    fatal(nodes.ptr[n].pos "a {dt(representation_type(ntype(n)))} may be missing keys, so it is not a {dt(t)} (use a literal or comprehension that supplies every key)")
 }
 # Check the immutable initializer at its use, including a function-local const.
 total_const=(n:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
@@ -115,19 +128,7 @@ total_const=(n:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
     if nodes.ptr[n].aux =? 2 and globals.ptr[int64(nodes.ptr[n].sym)].exposed {return false}
     if not type_eq(representation_type(ntype(n)) RefineRareWord(types.ptr[prune(t)].elem)) {return false}
     let init=constant_binding(n)
-    if init =? 0 {return false}
-    if nodes.ptr[init].kind not=? 'map_lit' {return coverage_total(init)}
-    let [_ keys]=total_dict_keys(struct_targ(RefineRareWord(types.ptr[prune(RefineRareWord(types.ptr[prune(t)].elem))].st) 0))
-    let given:array<string>=[]
-    loop pair in kids(init) {
-        let key=kid_lit(RefineRareWord(nodes.ptr[pair].a))
-        if nodes.ptr[key].kind =? 'str_lit' {given.push("'{name_of(RefineRareWord(node_sval(nodes.ptr[key].op_ext)))}'")} else if nodes.ptr[key].kind =? 'dotname' and str_set_of(ntype(key)) not=? 0 {given.push("'{str_sets[str_set_of(ntype(key))][RefineRareWord(nodes.ptr[key].aux)]}'")}
-        else if nodes.ptr[key].kind =? 'int_lit' {given.push("{nodes.ptr[key].ival}")}
-    }
-    loop key in keys {
-        if not given.contains(key) {return false}
-    }
-    true
+    init not=? 0 and coverage_total(init)
 }
 let str_set_text_cache:array<string>=[]
 str_set_text=(id:int64):>string=>$unsafe {

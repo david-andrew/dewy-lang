@@ -15,6 +15,7 @@ from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_se
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_slot fact_truth)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_library.dewy" import (fact_library_call)
 from p"facts_arith.dewy" import (fact_fresh)
 from p"facts_forgets.dewy" import (fact_dewy_local fact_forget fact_path_call_effects fact_exposed)
 from p"facts_routes.dewy" import (fact_constant_global fact_receiver_route fact_route_last fact_store_route)
@@ -131,11 +132,12 @@ fact_keys_element=(@s:FactState base:MapWord value:MapWord):>MapWord=>{
 # A key from a snapshot's collection is a member of that snapshot, and of any
 # later value sharing its key positions: only an entry change keeps them
 # (fact_map_position), so the key set is the same. O(1) indexed lookups.
+fact_map_total=(s:FactState map:MapWord):>bool=>{
+    let full=fact_projection_find(s map FACT_MAP_TOTAL false)
+    full >=? 0 and fact_truth(s s.projections[full].value) =? 1
+}
 fact_map_member=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>{
-    if coverage_active {
-        let full=fact_projection_find(s map FACT_MAP_TOTAL false)
-        if full >=? 0 and fact_truth(s s.projections[full].value) =? 1 {return fact_constant(@s 1)}
-    }
+    if coverage_active and fact_map_total(s map) {return fact_constant(@s 1)}
     let source=fact_projection_find(s key FACT_KEY_SOURCE false)
     if source >=? 0 {
         let held=s.projections[source].value
@@ -230,6 +232,11 @@ fact_map_reads_only=(n:MapWord):>bool=>{
 # and k, and its enclosing values keep their other projections (an outer
 # dictionary's positions and keys, for `d[p][m] = x`). The existing hook query
 # visits the demanded type's fields; the transfer visits only its indexed keys.
+fact_map_reserve_call=(n:MapWord):>bool=>$unsafe {
+    if nkids(n) not=? 2 or not fact_library_call(n "reserve") {return false}
+    let d=MapWord(fns.ptr[MapWord(nodes.ptr[n].sym)].decl)
+    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/map.jo"
+}
 fact_map_store_call=(n:MapWord):>bool=>$unsafe {
     if fact_map_call(n) not=? 5 or nkids(n) not=? 3 or MapWord(nodes.ptr[MapWord(fns.ptr[MapWord(nodes.ptr[n].sym)].decl)].name) not=? fact_name_store {return false}
     if ownership_decls.length not=? 0 and ownership_fact_type(ntype(kid(n 0))) {return false}
