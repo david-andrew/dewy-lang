@@ -3250,7 +3250,8 @@ as `values[key]` does. `values.pop(key default=none)` returns the default for a
 missing key instead. `values.remove(key)` returns whether it removed an entry.
 
 `totaldict<K V>` is a dictionary with an entry for every value of a finite key
-type (a union of literals). Integer key intervals may span at most 4096 steps
+type. A boolean table covers `false` and `true`, and the empty dictionary covers
+`never`. Literal unions and bounded integer ranges are finite as well. Integer key intervals may span at most 4096 steps
 (4097 values) each; wider intervals are rejected. A literal lists every key, and the error names any
 missing ones. A comprehension can supply the same coverage with
 `[loop k in members(K) k -> value]` or by walking a `const` array known to

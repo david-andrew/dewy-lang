@@ -144,7 +144,15 @@ tm_match_slow=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$uns
         if tm_structs[0].ptr[sp].decl not=? tm_structs[0].ptr[sa].decl {return - 1}
         let cost:MWord=0
         loop i in [0..MWord(tm_structs[0].ptr[sp].ntargs)) {
-            let r=tm_match(tu_struct_targ(sp  i)  tu_struct_targ(sa  i)  @binds  depth + 1)
+            let parameter=tu_struct_targ(sp i)
+            let actual=tu_struct_targ(sa i)
+            # A nominal type argument identifies an instance even when it is
+            # never, as in Map[never,V]. A diverging expression binds nothing.
+            if actual =? tm_never[0] and tm_types[0].ptr[parameter].kind =? 'param' {
+                let id=MWord(tm_types[0].ptr[parameter].id)
+                if binds.ptr[id] =? 0 {binds[id]=actual}
+            }
+            let r=tm_match(parameter actual @binds depth + 1)
             if r <? 0 {return - 1}
             cost += r
         }

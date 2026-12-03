@@ -67,7 +67,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
-from p"map_coverage.dewy" import (coverage_total coverage_reset coverage_enable)
+from p"map_coverage.dewy" import (coverage_key coverage_total coverage_reset coverage_enable)
 from p"refine_projection.dewy" import (ref_types_projection)
 from p"checker_state.dewy" import (RefineBindings psite_pause psite_resume)
 from p"nd_contracts.jo" import (nd_contracts_reset)
@@ -76,15 +76,14 @@ RefineRareWord:type=int64<overflow='wrap'>
 # a dictionary literal given for a totaldict: an entry for every key
 total_literal_check=(n:RefineRareWord t:RefineRareWord):>void=>$unsafe {
     let [_ keys]=total_dict_keys(struct_targ(RefineRareWord(types.ptr[prune(RefineRareWord(types.ptr[prune(t)].elem))].st) 0))
-    let given:array<string>=[]
+    let given=dict<string bool>()
     loop pair in kids(n) {
         let key=kid_lit(RefineRareWord(nodes.ptr[pair].a))
-        if nodes.ptr[key].kind =? 'str_lit' {given.push("'{name_of(RefineRareWord(node_sval(nodes.ptr[key].op_ext)))}'")} else if nodes.ptr[key].kind =? 'int_lit' {given.push("{nodes.ptr[key].ival}")}
-        else if nodes.ptr[key].kind =? 'unary' and nodes.ptr[kid_lit(RefineRareWord(nodes.ptr[key].a))].kind =? 'int_lit' {given.push("{-nodes.ptr[kid_lit(RefineRareWord(nodes.ptr[key].a))].ival}")} else {fatal(nodes.ptr[RefineRareWord(nodes.ptr[pair].a)].pos "a totaldict literal's keys are literals, so every key is seen to be there")}
+        if not coverage_key(key @given) {fatal(nodes.ptr[key].pos "a totaldict literal's keys are literals, so every key is seen to be there")}
     }
     let missing:array<string>=[]
     loop key in keys {
-        if not given.contains(key) {missing.push(key)}
+        if not given.remove(key) {missing.push(key)}
     }
     if missing.length >? 0 {fatal(nodes.ptr[n].pos "this totaldict has no entry for {join(missing ", ")}")}
     total_literals[n]=true
@@ -101,6 +100,7 @@ total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
         coerce(n base);
         return n
     }
+    if prune(struct_targ(int64(types.ptr[prune(base)].st) 0)) =? T_NEVER {return coerce(n base)}
     let source=prune(refine_storage(n ntype(n)))
     if source =? prune(t) or nodes.ptr[n].kind =? 'call' and is_total_dict(call_result_type(n)) or total_const(n t) {
         coerce(n base);
