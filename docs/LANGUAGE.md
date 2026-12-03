@@ -3254,7 +3254,9 @@ type (a union of literals). Integer key intervals may span at most 4096 steps
 (4097 values) each; wider intervals are rejected. A literal lists every key, and the error names any
 missing ones. A comprehension can supply the same coverage with
 `[loop k in members(K) k -> value]` or by walking a `const` array known to
-include every member. Repeating a key is allowed. A `totaldict` has no `remove`, `pop`, or
+include every member. The same coverage proves direct reads from a plain
+`dict<K V>` literal while every key is known to remain present. Repeating a key
+is allowed. A `totaldict` has no `remove`, `pop`, or
 `clear`. You can update an entry, pass it by place (`@table[key]`), or
 replace the table with another complete value. A mutable parameter for the
 whole table must preserve its total contract (`@table:totaldict<K V>`).

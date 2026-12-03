@@ -147,7 +147,9 @@ coverage_rows=(block:int64 key_type:int64):>bool=>$unsafe {
         if not coverage_unrolled(flow acc true @given) {return false}
     }
     else {return false}
-    if given.length =? 0 {return false}
+    coverage_complete(key_type @given)
+}
+coverage_complete=(key_type:int64 @given:dict<string bool>):>bool=>{
     let [finite keys]=total_dict_keys(key_type)
     if not finite {return false}
     # A tagged union with overlapping literal arms would need a proof for
@@ -156,10 +158,11 @@ coverage_rows=(block:int64 key_type:int64):>bool=>$unsafe {
     true
 }
 # Called for a totaldict conversion or a demanded dictionary value. Inspect
-# only its finite-key comprehension. Cache by checked call, so speculative
+# only its finite-key literal or comprehension. Cache by checked node, so speculative
 # loop visits share the proof. Indexed coverage is linear in literal bytes,
 # finite keys and the existing counted-push analysis of the body.
 coverage_total=(n:int64):>bool=>$unsafe {
+    if nodes.ptr[n].kind =? 'map_lit' {return coverage_checked(n 0)}
     if not fact_library_call(n "__map_of") or nkids(n) not=? 1 {return false}
     let decl=int64(fns.ptr[int64(nodes.ptr[n].sym)].decl)
     if files[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/core/map.jo" {return false}
@@ -174,7 +177,13 @@ coverage_checked=(n:int64 block:int64):>bool=>$unsafe {
     if tkind(kt) not=? 'refined' and tkind(kt) not=? 'enum_' {return false}
     let known=coverage_results.get(n)
     if known not=? none {return known}
-    let total=coverage_rows(block kt)
+    let total=false
+    if block not=? 0 {total=coverage_rows(block kt)}
+    else {
+        let given=dict<string bool>()
+        loop i in [0..nkids(n)) {coverage_key(int64(nodes.ptr[kid(n i)].a) @given);}
+        total=coverage_complete(kt @given)
+    }
     if total {coverage_enable()}
     coverage_results[n]=total
     total
