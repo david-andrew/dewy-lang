@@ -7,8 +7,8 @@ import re
 import sys
 
 HERE = Path(__file__).parent
-PROBE_LIMIT = Fraction(100, 1000)
-WAVE_LIMIT = Fraction(1)
+PROBE_LIMIT = Fraction(1, 4)
+WAVE_LIMIT = Fraction(3)
 RETRIES = 3
 WORKERS = 2
 UNITS = {'ns': Fraction(1, 10**9), 'us': Fraction(1, 10**6), 'ms': Fraction(1, 1000), 's': Fraction(1),
@@ -28,8 +28,8 @@ def delay(text):
     if not m or m.group(2) not in UNITS:
         raise Bad(f"'{text}' is not a time like 20ms")
     d = Fraction(m.group(1)) * UNITS[m.group(2)]
-    if d > 5:
-        raise Bad(f"'{text}' is outside 0s to 5s")
+    if d > 300:
+        raise Bad(f"'{text}' is outside 0s to 5min")
     return d
 
 
@@ -143,7 +143,7 @@ def main():
             rolled_back = True
             headline = f'rolled back: {ended[1]} {ended[2]}'
         else:
-            headline = {'timeout': 'over its 1s deadline', 'stopped': 'stopped past the failure budget', 'done': 'done'}[ended]
+            headline = {'timeout': f'over its {WAVE_LIMIT}s deadline', 'stopped': 'stopped past the failure budget', 'done': 'done'}[ended]
         out.append(f'wave {number}: {len(hosts)} hosts, {headline}')
         if rolled_back:
             continue

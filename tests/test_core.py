@@ -22,6 +22,7 @@ from tests import support
 from tests.support import build_case_batch, build_exit_batch, case_source, exit_main, run_value_batch, Scripts, target_name
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401 (fixture)
+from tests.waiting import patience, remaining_time
 from tools.compiler.bench import CHECKSUMS_1000, prepare_source
 from tools.cores import on_cores
 
@@ -3205,13 +3206,13 @@ def test_core_repl_terminal(compiler, tmp_path):
 
     def expect(needle):
         nonlocal position
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + patience(10)
         while True:
             found = output.find(needle, position)
             if found >= 0:
                 position = found + len(needle)
                 return
-            remaining = deadline - time.monotonic()
+            remaining = remaining_time(deadline)
             assert remaining > 0, bytes(output)
             ready, _, _ = select.select([master], [], [], remaining)
             assert ready, bytes(output)

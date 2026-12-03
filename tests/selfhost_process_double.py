@@ -17,8 +17,9 @@ import time
 from tests import leaf_oracle
 from tests.selfhost_build_double import build_all
 from tests.selfhost_lsp_double import leaf_compilers
-from tests.support import ROOT, patience
+from tests.support import ROOT
 from tests.test_core_watch import save
+from tests.waiting import patience, remaining_time
 
 LIB = {'DEWY_CORE_LIB': str(ROOT / 'lib')}
 
@@ -72,7 +73,7 @@ class Session:
                 if found:
                     self.marks[name] += found.end()
                     return
-            remaining = end - time.monotonic()
+            remaining = remaining_time(end)
             assert remaining > 0, f'expected {pattern!r}:\n{self.text()}'
             try:
                 name, data = self.chunks.get(timeout=remaining)
@@ -94,11 +95,11 @@ class Session:
             # (the watch's builds and the program it runs are in the group this session made)
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.process.pid, signal.SIGKILL)
-            self.process.wait(timeout=10)
+            self.process.wait(timeout=patience(10))
             with contextlib.suppress(OSError):
                 self.process.stdin.close()
             for reader in self.readers:
-                reader.join(timeout=5)
+                reader.join(timeout=patience(5))
             while not self.chunks.empty():
                 name, data = self.chunks.get()
                 self.streams[name] += data
@@ -175,9 +176,9 @@ def _type_lines(process, master, data, deadline):
     def wait(pattern, start):
         nonlocal seen
         while not pattern.search(seen, start):
-            ready, _, _ = select.select([fd], [], [], max(deadline - time.monotonic(), 0))
-            if not ready:
-                raise subprocess.TimeoutExpired(process.args, 0)
+            remaining = remaining_time(deadline)
+            if not remaining or not select.select([fd], [], [], remaining)[0]:
+                raise AssertionError(f'Timed out waiting for the prompt: {seen[start:]!r}')
             chunk = os.read(fd, 65536)
             if not chunk:
                 return False
@@ -225,7 +226,7 @@ def run_prompt(binary, text, directory, timeout, paced=False, raw=False):
     finally:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=10)
+        process.wait(timeout=patience(10))
         os.close(master)
     if not raw:  # (raw keeps the prompt's drawing: where it puts the cursor)
         out = REDRAW.sub(b'', ANSI.sub(b'', out)).replace(BANNER, b'', 1).replace(b'\r', b'')
@@ -278,7 +279,7 @@ def compare_workers(compiler, tmp_path, monkeypatch, leaves, paths, workers=(2, 
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir()
         run = subprocess.run([dewy, 'build', path, '-o', out / 'p'], cwd=tmp_path, capture_output=True,
-                             text=True, timeout=120, check=False,
+                             text=True, timeout=patience(120), check=False,
                              env=_env({'DEWY_EMIT_WORKERS': str(workers[-1]), 'DEWY_EMIT_FORCE': '1',
                                        'DEWY_PAR_TIME': '1', **(extra or {})}))
         reports.append(run.stderr)

@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 
+from tests.waiting import patience, remaining_time
 from tools import scratch as scratch_space
 from tools.headless import headless
 
@@ -240,7 +241,7 @@ class _NodeWorker:
         try:
             selector.register(fd, selectors.EVENT_READ)
             while True:
-                remaining = deadline - time.monotonic()
+                remaining = remaining_time(deadline)
                 if remaining <= 0:
                     self.close()
                     return 'timeout', '', ''
@@ -460,7 +461,7 @@ class Runner:
         self.builds += 1
         return subprocess.run([str(self.compiler), 'build', str(source), '-o', str(output), *self.flags(mode)],
                               cwd=output.parent, env=self.env, capture_output=True, text=True,
-                              errors='replace', timeout=BUILD_TIMEOUT, check=False)
+                              errors='replace', timeout=patience(BUILD_TIMEOUT), check=False)
 
     def check_root(self, case: Case, mode: str) -> bool:
         # Use build's root, target and mode checks without emitting an executable.
@@ -470,7 +471,7 @@ class Runner:
                 [str(self.compiler), 'build', str(case.path), '-o', str(self.scratch / 'checked'),
                  '--internal-check-build', *self.flags(mode)],
                 cwd=self.scratch, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=BUILD_TIMEOUT, check=False)
+                timeout=patience(BUILD_TIMEOUT), check=False)
         except subprocess.TimeoutExpired:
             return False
         return checked.returncode == 0
@@ -491,6 +492,7 @@ class Runner:
     def execute(self, command: list[str], args=(), stdin: bytes | None = None,
                 timeout: float = RUN_TIMEOUT, select: int | None = None) -> tuple[int | str, str, str]:
         self.runs += 1
+        timeout = patience(timeout)
         env = self.env if select is None else {**self.env, 'DEWY_CASE': str(select)}
         if self.target:
             timeout *= CROSS_SLOWDOWN

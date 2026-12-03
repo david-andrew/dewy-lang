@@ -12,6 +12,7 @@ from tests.driver_cache import build_driver
 from tests.module_redirects import module_rewriter
 from tests.selfhost_effect_double import effect_services
 from tests.support import ROOT
+from tests.waiting import patience
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class LeafDriver:
     run_outputs: bool = True
 
     def compare(self, arguments=(), status=0, *, with_stderr=False):
-        ran = subprocess.run([self.binary, *arguments], capture_output=True, timeout=60, check=False)
+        ran = subprocess.run([self.binary, *arguments], capture_output=True, timeout=patience(60), check=False)
         assert ran.returncode == status, ran.stdout[-6000:] + ran.stderr
         output = ran.stdout + ran.stderr if with_stderr else ran.stdout
         if self.probe:

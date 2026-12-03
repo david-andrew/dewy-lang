@@ -21,10 +21,10 @@ def test_stopwatch_and_deadline(compiler, tmp_path):
 sleep(3ms)
 let took = now - start
 printl"{took >? 3ms} {took <? 30s}"
-let deadline = now + 5ms
+let deadline = now + 250ms
 let spins = 0
 loop now <? deadline { spins = spins + 1 }
-printl"{spins >? 0} {now - start >? 8ms}"
+printl"{spins >? 0} {now - start >? 253ms}"
 let dt = (now - start) / 1s as float64
 printl"{dt >? 0.0}"
 sleep(now - now)

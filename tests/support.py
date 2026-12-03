@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.waiting import patience
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -87,7 +89,7 @@ def build_case_batch(compiler, directory, cases, body, release, target, *, argum
     if target == 'wasm':
         flags += ['--target', 'wasm32']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
-                           capture_output=True, text=True, timeout=30, check=False)
+                           capture_output=True, text=True, timeout=patience(30), check=False)
     if built.returncode:
         message = f'Batch build failed; sources in {directory}\n{built.stdout}{built.stderr}'
         return None, message
@@ -136,7 +138,7 @@ def run_value_batch(compiler, directory, cases, release, target):
         return isolate_value_batch_failure(compiler, directory, cases, release, target, failure)
     if target == 'native':
         command = [*command, 'extra']
-    ran = subprocess.run(command, capture_output=True, timeout=10, check=False)
+    ran = subprocess.run(command, capture_output=True, timeout=patience(10), check=False)
     # Decode without text-mode newline translation: string tests also verify
     # carriage returns and other control characters in the program's output.
     stdout = ran.stdout.decode('utf-8', errors='replace')
@@ -170,13 +172,3 @@ def build_exit_batch(compiler, directory, cases, release, target):
     body.extend(f'if argv[1] =? "{i}" {{case_{i}() return}}' for i in range(len(cases)))
     body.append('panic("invalid test selector")')
     return build_case_batch(compiler, directory, cases, body, release, target, arguments=True)
-
-
-def patience(seconds):
-    """The limit for a wait that ends as soon as its event arrives: it bounds only a hang.
-    A shared machine's load stretches every rebuild, so the limit grows with the load per CPU."""
-    try:
-        load = os.getloadavg()[0] / (os.cpu_count() or 1)
-    except (AttributeError, OSError):
-        load = 0.0
-    return seconds * (1 + max(load, 0.0))

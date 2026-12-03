@@ -6,7 +6,7 @@ new program never costs a compiler build. Output images, diagnostics and statuse
 """
 import subprocess
 
-from tests.support import ROOT
+from tests.support import ROOT, patience
 from tests.selfhost_expr_double import compare_leaf
 from tests.selfhost_lower_double import modules_for
 
@@ -27,7 +27,7 @@ def compare_facts(compiler, tmp_path, monkeypatch, cases, flags=(), leaves=LEAVE
     for case in cases:
         source = ROOT / case if case.startswith(('tests/', 'bench/')) else ROOT / 'tests/cases' / (case + '.dewy')
         expected = subprocess.run([compiler, 'build', source, '-o', output, *flags],
-                                  capture_output=True, timeout=60)
+                                  capture_output=True, timeout=patience(60))
         modules = modules_for(source, output, leaves, flags)
         modules.with_stderr = True
         compare_leaf(compiler, tmp_path, False, DRIVER, status=expected.returncode,

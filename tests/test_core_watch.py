@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import patience
+from tests.waiting import patience, remaining_time
 
 
 class Watch:
@@ -50,16 +50,18 @@ class Watch:
             if found:
                 self.position += found.end()
                 return found
-            remaining = end - time.monotonic()
-            assert remaining > 0, f'Expected {pattern!r}:\n{self.output}'
+            remaining = remaining_time(end)
+            if not remaining:
+                break
             try:
                 data = self.chunks.get(timeout=remaining)
             except queue.Empty:
-                pytest.fail(f'Expected {pattern!r}:\n{self.output}')
+                break
             if isinstance(data, OSError):
                 pytest.fail(f'Cannot read watcher output: {data}\n{self.output}')
             assert data, f'Watcher ended while waiting for {pattern!r}:\n{self.output}'
             self.output += self.decoder.decode(data)
+        raise AssertionError(f'Timed out waiting for {pattern!r}:\n{self.output}')
 
     def close(self):
         try:
@@ -71,14 +73,14 @@ class Watch:
             if self.process.poll() is None:
                 if os.name == 'nt':
                     subprocess.run(['taskkill', '/PID', str(self.process.pid), '/T', '/F'],
-                                   capture_output=True, timeout=5, check=False)
+                                   capture_output=True, timeout=patience(5), check=False)
                 else:
                     os.killpg(self.process.pid, signal.SIGKILL)
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=patience(5))
         finally:
             with contextlib.suppress(OSError):
                 self.process.stdin.close()
-            self.reader.join(timeout=5)
+            self.reader.join(timeout=patience(5))
             assert not self.reader.is_alive(), 'watcher left an output pipe open after shutdown'
             self.process.stdout.close()
 
@@ -192,7 +194,7 @@ waiting = () => {
             finally:
                 kernel.CloseHandle(handle)
         status = subprocess.run(['ps', '-p', str(pid), '-o', 'stat='], capture_output=True,
-                                text=True, timeout=5, check=False).stdout.strip()
+                                text=True, timeout=patience(5), check=False).stdout.strip()
         return bool(status) and not status.startswith('Z')
 
     watcher = Watch(compiler, source, options=['test', '--watch'])
@@ -221,7 +223,7 @@ waiting = () => {
         if child is not None and running(child):
             if os.name == 'nt':
                 subprocess.run(['taskkill', '/PID', str(child), '/T', '/F'],
-                               capture_output=True, timeout=5, check=False)
+                               capture_output=True, timeout=patience(5), check=False)
             else:
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(child, signal.SIGKILL)

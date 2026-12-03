@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from tests import leaf_oracle
+from tests.waiting import patience
 
 RUN_SECONDS = 2
 CONCURRENT_RUN_SECONDS = 10
@@ -97,7 +98,7 @@ def _run(path, tmp, setup=None):
     timeout = RUN_SECONDS if _run_timeout is None else _run_timeout
     try:
         ran = subprocess.run([path], cwd=tmp, stdin=subprocess.DEVNULL, capture_output=True,
-                             timeout=timeout, check=False, preexec_fn=setup)
+                             timeout=patience(timeout), check=False, preexec_fn=setup)
     except subprocess.TimeoutExpired:
         return 'timeout'
     return {'status': ran.returncode, 'stdout': _text(tmp, ran.stdout), 'stderr': _text(tmp, ran.stderr)}

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.waiting import patience, remaining_time
+
 
 class Client:
     def __init__(self, compiler, root):
@@ -28,7 +30,7 @@ class Client:
         self.process.stdin.flush()
 
     def receive(self):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + patience(10)
         while True:
             if b'\r\n\r\n' in self.buffer:
                 header, body = self.buffer.split(b'\r\n\r\n', 1)
@@ -37,7 +39,7 @@ class Client:
                 if len(body) >= length:
                     self.buffer = body[length:]
                     return json.loads(body[:length])
-            remaining = deadline - time.monotonic()
+            remaining = remaining_time(deadline)
             assert remaining > 0, 'language server response timed out'
             ready, _, _ = select.select([self.process.stdout], [], [], remaining)
             assert ready, 'language server response timed out'

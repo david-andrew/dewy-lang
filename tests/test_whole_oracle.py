@@ -38,8 +38,11 @@ def test_oracle_runs_one_cpu_only_for_concurrency(tmp_path, monkeypatch, code, p
 
 
 def test_oracle_limits_executable_runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, 'getloadavg', lambda: (8, 0, 0), raising=False)
+    monkeypatch.setattr(os, 'cpu_count', lambda: 4)
+
     def run(*args, **kwargs):
-        assert kwargs['timeout'] == 2
+        assert kwargs['timeout'] == 6
         raise whole_oracle.subprocess.TimeoutExpired(args[0], kwargs['timeout'])
 
     monkeypatch.setattr(whole_oracle.subprocess, 'run', run)

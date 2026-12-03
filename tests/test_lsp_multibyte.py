@@ -9,6 +9,7 @@ import pytest
 
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
+from tests.waiting import patience, remaining_time
 
 DOCUMENTS = {
     # (an identifier of emoji and CJK letters, a statement whose next line starts with a wide character)
@@ -40,7 +41,7 @@ class Tolerant(Client):
     bytes, as clients that refuse anything else require (the server echoes bytes of files that are not UTF-8)."""
 
     def receive(self):
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + patience(20)
         while True:
             if b'\r\n\r\n' in self.buffer:
                 header, body = self.buffer.split(b'\r\n\r\n', 1)
@@ -49,7 +50,7 @@ class Tolerant(Client):
                 if len(body) >= length:
                     self.buffer = body[length:]
                     return json.loads(body[:length].decode('utf-8', 'strict'))
-            remaining = deadline - time.monotonic()
+            remaining = remaining_time(deadline)
             assert remaining > 0, 'language server response timed out'
             ready, _, _ = select.select([self.process.stdout], [], [], remaining)
             assert ready, 'language server response timed out'
@@ -79,7 +80,7 @@ def open_raw(client, uri, data):
     body = head.replace(b'@@', bytes(escaped))
     client.process.stdin.write(f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
     client.process.stdin.flush()
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + patience(20)
     while time.monotonic() < deadline:
         message = client.receive()
         if message.get('method') == 'textDocument/publishDiagnostics' and message['params']['uri'] == uri:

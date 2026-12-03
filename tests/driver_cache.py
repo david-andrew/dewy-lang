@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from tests.support import ROOT
+from tests.waiting import patience
 from tools.filelock import lock_exclusive, try_lock_exclusive
 
 CACHE = ROOT / '__dewycache__' / 'driver-builds'
@@ -104,7 +105,7 @@ def build_driver(compiler, modules, release=False, flags=(), cache=None, timeout
                 (stage / name).write_text(text)
             built = subprocess.run([compiler, 'build', stage / 'driver.jo', '-o', stage / 'driver',
                                     *(['--release'] if release else []), *flags],
-                                   capture_output=True, text=True, timeout=timeout)
+                                   capture_output=True, text=True, timeout=patience(timeout))
             assert built.returncode == 0, built.stdout + built.stderr
             # (only the executable is kept: the sources are rebuilt from the key's inputs)
             for name in modules:

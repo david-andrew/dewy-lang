@@ -37,6 +37,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tests.waiting import patience
 from tools.cases import ROOT, clean_environment, default_workers, keyword_filter
 from tools.cores import on_cores
 from tools.scratch import lock_path, run_dir
@@ -91,6 +92,7 @@ def evaluate(compiler: Path, directory: Path, version: str, scratch: Path, env: 
     work = Path(tempfile.mkdtemp(prefix=f'{directory.name}-{version}-', dir=scratch))
 
     def step(command, timeout=120, stdin: Path | None = None, cwd: Path = work):
+        timeout = patience(timeout)
         try:
             if stdin is not None:
                 return subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, errors='replace',

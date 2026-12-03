@@ -11,6 +11,8 @@ import threading
 
 import pytest
 
+from tests.waiting import patience
+
 ANSI = re.compile(rb'\x1b\[[0-9;?]*[A-Za-z]')
 REDRAW = re.compile(rb'(?:\r+(?:>>> |\.\.\. )[^\r\n]*)+(?:\r*\n)?')
 BANNER = b'Dewy (:help for help; braces may span lines; ctrl-d quits)\n'
@@ -38,7 +40,7 @@ def run_repl(compiler, text, cwd, env=None, timeout=20):
     threading.Thread(target=drain, daemon=True).start()
     try:
         os.write(master, text.encode())
-        out, err = process.communicate(timeout=timeout)
+        out, err = process.communicate(timeout=patience(timeout))
     except subprocess.TimeoutExpired:
         process.kill()
         out, err = process.communicate()

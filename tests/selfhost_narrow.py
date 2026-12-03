@@ -4,7 +4,7 @@ import subprocess
 
 from tests import leaf_oracle
 from tests.selfhost_effect_double import CHECKS_HOMES, LEAF_HOMES
-from tests.support import ROOT
+from tests.support import ROOT, patience
 
 
 def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run_in=None, observe=None,
@@ -47,12 +47,12 @@ def compare_narrow(compiler, tmp_path, release, stems, driver, doubles=None, run
     uses = ("use 'services.jo'\n" if services else '') + ''.join(f"use '{stem}.dewy'\n" for stem in stems)
     source.write_text(uses + body)
     built = subprocess.run([compiler, 'build', source, '-o', binary, *(['--release'] if release else [])],
-                           capture_output=True, text=True, timeout=90)
+                           capture_output=True, text=True, timeout=patience(90))
     assert built.returncode == 0, built.stdout + built.stderr
     runs = []
     for arguments, status in invocations:
         where = run_in() if run_in else None
-        ran = subprocess.run([binary, *arguments], capture_output=True, timeout=60, cwd=where)
+        ran = subprocess.run([binary, *arguments], capture_output=True, timeout=patience(60), cwd=where)
         assert ran.returncode == status, (arguments, ran.stdout[-3000:], ran.stderr)
         runs.append((ran.stdout, ran.stderr, observe(where) if observe else None))
     if snapshot:
