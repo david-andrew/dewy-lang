@@ -27,11 +27,12 @@ from p"facts_library.dewy" import (fact_field_args)
 from p"refine_rare.dewy" import (ref_self_element_row)
 from p"refine_siblings.dewy" import (ref_sib_element_row)
 from p"utf8_text.dewy" import (utf8_run)
-from p"util.jo" import (name_of)
+from p"util.jo" import (files name_of pos_file)
 
 from p"ast.jo" import (kid kids)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
-from p"node_store.dewy" import (node_sval)
+from p"node_store.dewy" import (node_op node_sval)
+from p"facts_ranges.dewy" import (fact_floor_call)
 
 ValueBuildWord:type=int64<overflow='wrap'>
 
@@ -141,6 +142,26 @@ fact_literal_grapheme_floor=(text:string):>ValueBuildWord=>{
     count
 }
 
+# A repeated remainder selects the same element while both evaluated operands
+# are unchanged. Compare value IDs, including the divisor, after cheaper bounds
+# failed. O(1) per candidate projection, with no extra state.
+fact_same_remainder=(left:ValueBuildWord right:ValueBuildWord):>bool=>$unsafe {
+    if left <=? 0 or right <=? 0 {return false}
+    let x=fact_terms.ptr[left]
+    let y=fact_terms.ptr[right]
+    if x.op not=? 'eof' or y.op not=? 'eof' {return false}
+    if x.a =? 0 or x.b =? 0 or x.a not=? y.a or x.b not=? y.b or x.type not=? y.type or x.origin <=? 0 or y.origin <=? 0 {return false}
+    let a=nodes.ptr[x.origin]
+    let b=nodes.ptr[y.origin]
+    if a.kind not=? b.kind {return false}
+    if a.kind =? 'call' and a.sym =? b.sym {
+        let kind=fact_floor_call(x.origin)
+        return kind =? 2 or kind =? 4
+    }
+    # Tok.percent is 62. Jo's truncating and Dewy's floor remainder differ.
+    a.kind =? 'binary' and a.aux =? 0 and b.aux =? 0 and node_op(a.op_ext) =? int32(62) and node_op(b.op_ext) =? int32(62) and files[pos_file(a.pos)].is_dewy =? files[pos_file(b.pos)].is_dewy
+}
+
 # Evaluated identities own projections. Keep first-match order, publication
 # order and caps; reacquire arena elements after recursive/growing calls.
 fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:bool t:ValueBuildWord):>int64=>$unsafe {
@@ -154,7 +175,7 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         loop i >=? 0 {
             let p=s.projections.ptr[i]
             i=fact_projection_after_ref(@s i)
-            if p.element and (p.selector =? selector or fact_compare_ref(@s 'eq' p.selector selector) =? 1) {return p.value}
+            if p.element and (p.selector =? selector or fact_compare_ref(@s 'eq' p.selector selector) =? 1 or fact_same_remainder(p.selector selector)) {return p.value}
         }
         i=fact_projection_find_ref(@s base FACT_ELEMENT_COPY false)
         if i >=? 0 {return s.projections.ptr[i].value}

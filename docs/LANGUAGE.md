@@ -917,7 +917,9 @@ guard (`if k in? d`) or an earlier store into `d[k]` with no other change of
 `d` between (changing entries in place, `d[j] += 1` or `d[j].push(x)`, keeps the
 keys, in loops too); a nested dictionary's key is proven the same way through its
 entry (`if m not in? d[p] d[p][m] = 0` before `d[p][m] += 1`), while neither `d`
-nor that entry changes otherwise. These rules also apply to a dictionary lent by
+nor that entry changes otherwise. A guard on a computed key such as
+`keys[i % keys.length] in? d` covers a repeated read of that key while its inputs
+are unchanged, even when a later loop updates `i`. These rules also apply to a dictionary lent by
 `@(m.lock())` and to a helper taking it by `@`, while the guard is held; `d.get(k)` and `d.pop(k default=v)` take a missing key as a value.
 Keys with builtin equality and hashing selected or iterated from `d.keys.values`
 or `d.keys.sorted()` remain members of that dictionary snapshot, and of `d` while
