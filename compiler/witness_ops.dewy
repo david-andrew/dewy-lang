@@ -1,7 +1,7 @@
 $runtime_checks
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"expr_source_hints.dewy" import written_group
+from p"expr_source_hints.dewy" import (node_within written_group)
 from p"expression_types.dewy" import (ntype)
 
 from p"nd_contracts.jo" import ND_STORAGE_VALID
@@ -25,7 +25,7 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FactPaths FactState fact_owner fact_query fact_retry_owner fact_terms)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed)
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
-from p"facts_compare.dewy" import (fact_compare)
+from p"facts_compare.dewy" import (fact_compare fact_inverse)
 from p"facts_index_writes.dewy" import (fact_constant)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound)
 from p"facts_conditions.dewy" import (fact_condition)
@@ -34,18 +34,18 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"proofs.jo" import (proof_active proof_decls)
-from p"refine.jo" import (ref_narrowing ref_spans ref_union_arms)
+from p"refine.jo" import (ref_length_operands ref_narrowing ref_spans ref_union_arms)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs tkind types)
 from p"type_ops.dewy" import (dt dt_named type_str zonk)
 from p"util.jo" import (err_held_on err_notes errors_only name_of pos_file pos_in_lib)
-from p"source_queries.dewy" import (pos_str)
+from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_display.dewy" import (err_hold)
-from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_note wit_after_relation wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
-from p"witness_nodes.dewy" import (wit_slice_at wit_text)
+from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_guard wit_after_operand wit_after_note wit_after_relation wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
+from p"witness_nodes.dewy" import (wit_lookup_read wit_slice_at wit_text)
 from p"witness_text.dewy" import (wit_bound_candidates wit_bound_text wit_hidden_name wit_offset_text wit_quote_text)
 
 WitWord:type=int64<overflow='wrap'>
@@ -201,6 +201,18 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
         loop e in err_notes {
             if e[0] =? wit_after_note {noted=true}
         }
+    }
+    if noted and wit_after_guard >? 0 {
+        let line=line_col(nodes.ptr[after].pos)[0]
+        let operand=wit_after_operand
+        if operand >? 0 {
+            let text=wit_text(operand)
+            let binding=if text not=? "" {" with `let value = {text}`"} else {""}
+            err_notes.push([(-1) "help: evaluate the argument on line {line} first{binding}, then re-check `if {relation}` and use the saved value inside that guard"])
+        } else {
+            err_notes.push([(-1) "help: re-check `if {relation}` after the {wit_event(after)} on line {line} and put the use inside that guard"])
+        }
+        return
     }
     let call=if noted {wit_call_text(after 0)} else {""}
     if proof_active and fact_owner >? 0 and fact_owner <? fns.length and proof_decls.has(WitWord(fns.ptr[fact_owner].decl)) {
@@ -585,11 +597,11 @@ wit_same=(s:FactState u:WitWord v:WitWord):>bool=>{
     u not=? 0 and v not=? 0 and x.lo =? x.hi and y.lo =? y.hi and x.lo =? y.lo
 }
 # A guard that established `a op b` directly, or 0.
-wit_guard=(s:FactState op:Tok a:WitWord b:WitWord):>WitWord=>{
+wit_guard=(s:FactState op:Tok a:WitWord b:WitWord):>WitWord=>$unsafe {
     let lt_limit:WitWord=if op =? 'lt' {-1} else {0}
     let gt_limit:WitWord=if op =? 'gt' {-1} else {0}
     loop row in s.differences {
-        if row.at <=? 0 {continue}
+        if row.at <=? 0 or nodes.ptr[row.at].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[row.at].op_ext)) {continue}
         if (op =? 'lt' or op =? 'le') and wit_same(s row.a a) and wit_same(s row.b b) and row.limit <=? lt_limit {return row.at}
         if (op =? 'gt' or op =? 'ge') and wit_same(s row.a b) and wit_same(s row.b a) and row.limit <=? gt_limit {return row.at}
     }
@@ -600,15 +612,9 @@ wit_guard=(s:FactState op:Tok a:WitWord b:WitWord):>WitWord=>{
         let vb=fact_bound(s v)
         if vb.wide or vb.lo not=? vb.hi or (vb.lo not=? 0 and vb.lo not=? 1) {continue}
         let eop=t.op
-        if vb.lo =? 0 {
-            eop=match eop {
-                <'lt'> => 'ge'
-                <'le'> => 'gt'
-                <'gt'> => 'le'
-                <'ge'> => 'lt'
-                _ => 'eof'
-            }
-        }
+        if nodes.ptr[t.origin].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[t.origin].op_ext)) {continue}
+        if vb.lo =? 0 {eop=fact_inverse(eop)}
+        if (op =? 'eq' or op =? 'ne') and eop =? op and (wit_same(s t.a a) and wit_same(s t.b b) or wit_same(s t.a b) and wit_same(s t.b a)) {return t.origin}
         let ra:WitWord=0
         let rb:WitWord=0
         let rlim:WitWord=1
@@ -638,10 +644,45 @@ wit_constant=(s:FactState v:WitWord):>bool=>{
     let b=fact_bound(s v)
     v not=? 0 and b.lo =? b.hi
 }
+# A projection has no binding tombstone. Match its retained guard against
+# the checked read, including local identity and the key of a lowered lookup.
+wit_same_read=(a:WitWord b:WitWord depth:WitWord=0):>bool=>$unsafe {
+    if a <=? 0 or b <=? 0 or depth >? 12 {return false}
+    let k=nodes.ptr[a].kind
+    if nodes.ptr[b].kind not=? k {return false}
+    if k =? 'ident' {return nodes.ptr[a].sym =? nodes.ptr[b].sym and nodes.ptr[a].aux =? nodes.ptr[b].aux and nodes.ptr[a].name =? nodes.ptr[b].name}
+    if k =? 'str_lit' {return nkids(a) =? 0 and nkids(b) =? 0 and node_sval(nodes.ptr[a].op_ext) =? node_sval(nodes.ptr[b].op_ext)}
+    if k =? 'int_lit' {return nodes.ptr[a].ival =? nodes.ptr[b].ival}
+    if k =? 'field' and nodes.ptr[a].name not=? nodes.ptr[b].name {return false}
+    if k =? 'index' and not wit_same_read(WitWord(nodes.ptr[a].b) WitWord(nodes.ptr[b].b) depth + 1) {return false}
+    if k =? 'field' or k =? 'index' or k =? 'addr' or k =? 'narrow' or k =? 'conv' {return wit_same_read(WitWord(nodes.ptr[a].a) WitWord(nodes.ptr[b].a) depth + 1)}
+    if k =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[b].aux =? 0 and nodes.ptr[a].sym =? nodes.ptr[b].sym and nkids(a) =? nkids(b) and wit_lookup_read(a) {
+        loop i in [0..nkids(a)) {if not wit_same_read(kid(a i) kid(b i) depth + 1) {return false}}
+        return true
+    }
+    false
+}
+wit_projection_guard=(s:FactState op:Tok a:WitSide b:WitSide side:WitSide changed:WitWord):>WitWord=>$unsafe {
+    loop id in s.ids {
+        let term=fact_terms[id]
+        let g=term.origin
+        if g <=? 0 or nodes.ptr[g].kind not=? 'binary' or not fact_comparison_raw(node_op(nodes.ptr[g].op_ext)) {continue}
+        let at=nodes.ptr[g].pos
+        if pos_file(at) not=? pos_file(nodes.ptr[changed].pos) or at >=? nodes.ptr[changed].pos {continue}
+        let truth=fact_bound(s id)
+        if truth.wide or truth.lo not=? truth.hi or truth.lo not=? 0 and truth.lo not=? 1 {continue}
+        if (if truth.lo =? 0 {fact_inverse(term.op)} else {term.op}) not=? op {continue}
+        let left=side.value =? a.value
+        let e=if left {WitWord(nodes.ptr[g].a)} else {WitWord(nodes.ptr[g].b)}
+        let retained=wit_side(if left {term.a} else {term.b} e)
+        if retained.length =? side.length and wit_same_read(retained.node side.node) and (if left {wit_same(s term.b b.value)} else {wit_same(s term.a a.value)}) {return g}
+    }
+    0
+}
 # Notes for one comparison obligation `a op b`: current values, a replaced
 # route and the stale fact it carried, the missing bound, a possible witness.
 # `s` holds the evidence; `cex` the state in which a possible witness is sought.
-wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool missing:string=""):>string=>$unsafe {
+wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool missing:string="" site:WitWord=0):>string=>$unsafe {
     let relation=wit_relation_text(op a b)
     let stale=false
     loop side in [a b] {
@@ -657,9 +698,19 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
         let changed=if tomb[0] =? 0 and not refuted {wit_projection_call(side)} else {wit_call_node(tomb[0])}
         if tomb[0] =? 0 and changed not=? 0 {wit_note(nodes.ptr[changed].pos "{side.text} may have changed at this {wit_event(changed)}")}
         if changed not=? 0 and relation not=? "" {
+            wit_after_guard=0
+            wit_after_operand=0
             wit_after=changed
             wit_after_relation=relation
             wit_after_note=if tomb[0] not=? 0 {nodes.ptr[tomb[0]].pos} else {nodes.ptr[changed].pos}
+            if tomb[0] =? 0 {
+                let guard=wit_projection_guard(s op a b side changed)
+                if guard >? 0 {
+                    wit_after_guard=guard
+                    wit_after_note=nodes.ptr[guard].pos
+                    wit_note(wit_after_note "the guard on line {line_col(wit_after_note)[0]} established `{relation}` before the {wit_event(changed)} on line {line_col(nodes.ptr[changed].pos)[0]}")
+                }
+            }
         }
         if tomb[0] not=? 0 {
             let what=wit_event(tomb[0])
@@ -673,7 +724,20 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
                     let fact=if relation not=? "" {"`{relation}` fact"} else {"fact"}
                     let guard=wit_guard(s op x y)
                     let guard_at=if guard >? 0 {nodes.ptr[guard].pos} else {-1}
-    wit_note(guard_at "the earlier {fact} described the value before the {what}")
+                    let write_at=nodes.ptr[tomb[0]].pos
+                    if guard_at >? 0 and guard_at <? write_at and pos_file(guard_at) =? pos_file(write_at) and relation not=? "" {
+                        wit_note(guard_at "the guard on line {line_col(guard_at)[0]} established `{relation}` before the {what} on line {line_col(write_at)[0]}")
+                        wit_after=tomb[0]
+                        wit_after_guard=guard
+                        wit_after_note=guard_at
+                        wit_after_relation=relation
+                        wit_after_operand=0
+                        if site >? 0 {
+                            loop operand in (ref_length_operands.get(site) ?? []) {
+                                if node_within(operand tomb[0]) {wit_after_operand=operand; break}
+                            }
+                        }
+                    } else {wit_note(guard_at "the earlier {fact} described the value before the {what}")}
                 }
             }
         }
@@ -1277,6 +1341,11 @@ wit_ref_side=(term:RefTerm value:WitWord n:WitWord self:string):>WitSide=>$unsaf
         if side.text =? "" {side.text=self}
         return side
     }
+    if term.kind =? 0 and term.offset =? 0 and term.path.length =? 1 and term.path[0] =? -1 {
+        let receiver=WitWord(nodes.ptr[n].a)
+        loop receiver >? 0 and (nodes.ptr[receiver].kind =? 'narrow' or nodes.ptr[receiver].kind =? 'conv') {receiver=WitWord(nodes.ptr[receiver].a)}
+        return WitSide(value receiver "{self}.length" true)
+    }
     let text=wit_ref_text(term self)
     # (another argument of the call, `lo` in `hi:int<(>=? lo)>`: as the caller wrote it)
     if text =? "" and (term.kind =? 2 or term.kind =? 5) and term.path.length =? 0 and term.offset =? 0 and value >? 0 and value <? fact_terms.length {
@@ -1400,7 +1469,7 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
         else if op =? 'eq' or op =? 'ne' {"bound"}
         else if (op =? 'lt' or op =? 'le') not=? wit_constant(s x.value) {"upper bound"}
         else {"lower bound"}
-    } else {wit_relation(s s op x y refuted)}
+    } else {wit_relation(s s op x y refuted site=n)}
     if refuted {
         wit_context(contract)
         wit_help(relation formal=wit_formal_relation(n atom))

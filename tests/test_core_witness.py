@@ -57,10 +57,12 @@ main=()=>{ let rows:array<array<int64>>=[[1]]; grow(@rows 0); printl(rows.length
 CASES = [
     (STALE, ['/w.dewy:6:12: error: index is not in bounds$/', 'note: i is 0',
              '/w.dewy:5:5: note: xs.length is 0 after this clear$/',
-             '/w.dewy:4:8: note: the earlier `i <\\? xs.length` fact described the value before the clear$/']),
+             '/w.dewy:4:8: note: the guard on line 4 established `i <\\? xs.length` before the clear on line 5$/',
+             'help: re-check `if i <? xs.length` after the clear on line 5']),
     (RESIZED, ['/w.dewy:5:12: error: cannot prove index is in bounds: missing upper bound$/',
                '/w.dewy:4:5: note: xs.length may have changed at this call to resize$/',
-               '/w.dewy:3:18: note: the earlier `i <\\? xs.length` fact described the value before the call to resize$/',
+               '/w.dewy:3:18: note: the guard on line 3 established `i <\\? xs.length` before the call to resize on line 4$/',
+               'help: re-check `if i <? xs.length` after the call to resize on line 4',
                'note: missing upper bound: nothing establishes `i <? xs.length` here',
                'possible witness (consistent with the known bounds, not an observed execution): i = 0, xs.length = 0']),
     (CONTRACT, ["/w.dewy:3:30: error: cannot prove refinement `y >\\? 0`: missing lower bound$/",
@@ -93,7 +95,8 @@ def test_strict_witness_notes(compiler, tmp_path, index, command):
     assert result.returncode != 0
     output = result.stdout + result.stderr
     assert not match_patterns(patterns, output), output
-    assert 'help: establish' in output and '$runtime_assert' in output, output
+    if source not in (STALE, RESIZED):
+        assert 'help: establish' in output and '$runtime_assert' in output, output
 
 
 def test_help_never_suggests_static_assert(compiler, tmp_path):

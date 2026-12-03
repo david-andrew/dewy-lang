@@ -30,7 +30,7 @@ CASES = {
         'S:type=[count:int64]\nzero=(@x:int64):>void=>{x=0}\n'
         'main=()=>{let m=mutex(dict<string S>[]) let d=@(m.lock()) d["x"]=S[2] '
         'if d["x"].count =? 0 {return} zero(@d["x"].count) printl(10/d["x"].count)}',
-        'help: establish `d["x"].count not=? 0` after `zero(@d["x"].count)`'),
+        'help: re-check `if d["x"].count not=? 0` after the call to zero on line 3'),
     'loop_iterable_fallback': (
         'main=()=>{let a:array<int64>|none=none let b:array<int64>=[1] '
         'loop x in a ?? b {printl(x)}}',
