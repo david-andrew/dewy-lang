@@ -715,7 +715,9 @@ section linked. ROADMAP.md lists them in one line each.
     exactly the same thing and differs only in precedence and in which one is idiomatic where.
     The idiom (standing): `&`, `|`, `~` in type expressions (`E1 & E2`, `??<~Canceled>`);
     `and`, `or`, `not` in value expressions (`e1 and e2`). Bitwise work on integers may use the
-    symbols for their tighter precedence (`~flags & 3`, LANGUAGE.md). Likewise operator sections
+    symbols for their tighter precedence (`~flags & 3`, LANGUAGE.md). A value built like a type,
+    such as an anonymous error with fields (`error"…" & [bit=n]`, batch 13), also uses `&`
+    (David, 2026-12-02: it reads as a type expression even though it is a value). Likewise operator sections
     such as `(& x)` are an existing feature (refinements use them), not a new one.
   - **Combining failures, David's design** (direction; replaces D42's `ErrorGroup` proposal as
     the starting point, still to be designed in detail and compared):
@@ -829,5 +831,6 @@ section linked. ROADMAP.md lists them in one line each.
     satisfy is a compile error. `main` prints the message, then the other fields, and exits 1;
     `& [exit_code=n]` pins another code, and numbered kinds skip 1 while a one-off can reach
     `main`. `&` also adds context to a named error (`NotEnough["few"] & [found=n]`, `e & [file=name]`),
-    keeping its kind and code. The value form keeps `&`, mirroring the declaration. Rejected:
+    keeping its kind and code. The value form uses `&`, not `and`: it reads as a type
+    expression and mirrors the declaration (David). Rejected:
     `MessageError["…"]`, either form alone, and `error("…" found=n)`. Dogfooded and tested cold.
