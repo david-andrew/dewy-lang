@@ -4212,8 +4212,11 @@ iteration as it leaves a wait. Prepared `@source.next` operations work with
 This rule does not promise eventual shutdown while other ordinary activity
 continues: a timer loop or overlapping busy handlers can keep a group alive.
 Use an explicit done channel or a race when shutdown needs a written cutoff.
-See [the signal example](../examples/signals.dewy). A `parallel` block uses the same
+See [the signal example](../examples/signals.dewy). A native `parallel` block uses the same
 runtime ownership and closing rule: its listener items end once only listeners remain.
+On the web, `parallel` runs its items in order without creating a task group.
+OS signals never arrive there, so an untimed signal listener in the block waits
+indefinitely. Use a finite timeout or guard the listener with `$target not=? 'wasm32'`.
 
 `select(...)` waits for the first of several waits (decisions.md, batch 7). Each argument
 is a wait written in the call, on a local or a field chain: a channel's or `mpmc` queue's
