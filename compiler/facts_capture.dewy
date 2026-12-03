@@ -49,7 +49,7 @@ from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
 from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized)
-from p"facts_text.dewy" import (fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
+from p"facts_text.dewy" import (fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_values.dewy" import (fact_bcast_common fact_domain fact_literal fact_place fact_project fact_scalar fact_signed_twin fact_string_set fact_twin_link fact_type fact_unmodeled)
 from p"float_ops.dewy" import (ff_conversion_operand ff_diverges ff_integer_demand ff_integer_record)
@@ -1633,6 +1633,9 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let base=fact_capture(kid(n 0) @s)
         let t=fact_type(ntype(kid(n 0)))
         if types.ptr[t].kind =? 'fixed' {return fact_constant(@s fixed_len(t))}
+        # Jo len(text) counts bytes. Dewy's grapheme iterator, .length and
+        # substring evidence must only share the count of Dewy characters.
+        if t =? T_STR {return fact_project(@s fact_byte_view(@s base) (-1) false T_INT)}
         return fact_project(@s base (-1) false T_INT)
     }
     # (a generator's next element, as `loop v in g` reads it: opaque as any other such
@@ -2201,9 +2204,9 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         let string=fact_string_call(n)
         if string =? 4 {return fact_byte_slice(n @s values)}
-        if string =? 5 {fact_find_start(n @s values[2] fact_project(@s values[0] (-1) false T_INT))}
+        if string =? 5 {fact_find_start(n @s values[2] fact_text_extent(kid(n 0) values[0] @s))}
         else if string not=? 0 {
-            let length=fact_project(@s values[0] (-1) false T_INT)
+            let length=fact_text_extent(kid(n 0) values[0] @s)
             if string =? 1 {return length}
             if string =? 3 {return fact_string_slice(n @s values length)}
             fact_string_index(n @s values[1] length)
@@ -2311,6 +2314,12 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if result_active {result_publish(f result values @s)}
         let contracted=tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'refined'
         if lib_sp {
+            if fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and result not=? 0 and s.projections.length <? FACT_CAP {
+                # A generated step executes after the cursor's exhaustion check.
+                # Its byte and grapheme lengths are both positive.
+                let size=fact_new(@s FactBound(1 fact_length_max()) FactTerm(type=T_INT))
+                fact_add_projection(@s FactProjection(result (-1) false size))
+            }
             if fact_search_call(n) {fact_search_result(n result entry @s); contracted=true}
             if nkids(n) =? 1 or nkids(n) =? 3 {fact_regex_search_result(n result entry @s)}
             # (reviewed prelude contracts: `parallel_range(n f)` has max(0, n)

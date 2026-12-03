@@ -886,8 +886,12 @@ when the text or the resulting array is a constant. A comprehension collecting t
 on a dictionary entry (`accounts[name].withdraw(n) or_throw`) changes that entry
 only: the dictionary keeps its guarded keys. Search bounds survive a fallback when both cases establish them:
 `xs.index_of(x) ?? -1` is below `xs.length`, so a nonnegative guard makes it
-an index. A text search result is at most `text.length`, which permits a slice
-endpoint but needs a strict upper guard for indexing.
+an index. For ASCII text without carriage returns, a successful text search is at
+most `text.length - part.length`, so a nonempty part proves a valid index. This
+also holds in constant text whose Unicode scalars each form a separate
+grapheme, or when the literal bytes of the text and part rule out a match starting
+past the last allowed grapheme boundary. Other searches retain the inclusive
+bound `text.length`.
 An explicit `panic`, a `$runtime_assert`, or a check opted into with
 `$runtime_checks` or `$prototype` is its module's own handling: it makes its
 function (and the module's functions that call it) panic only for callers in
@@ -5919,7 +5923,7 @@ otherwise it is checked at run time under `$runtime_checks`.
 last occurrence, as indexing counts, or `Missing`; `text.find(part start)` searches from
 grapheme `start`. A found text position is at most `text.length`, so after a found
 `close`, `text[..close)` and `close + 1` need no check. It is not necessarily an
-index, even for a nonempty part: a match inside the last character counts that
+index for all text, even for a nonempty part: a match inside the last character counts that
 character (`"e\u{301}".find("\u{301}")` is 1, the length), so `text[close + 1..]`
 needs `close <? text.length` first. `xs.index_of(x)` gives the first position of `x` in an array, or
 `Missing`. `Missing` is the prelude's exception for a search that found nothing:

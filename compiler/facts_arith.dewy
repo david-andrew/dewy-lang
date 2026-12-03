@@ -9,19 +9,20 @@ from p"exact.jo" import (exact_marks)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_fact_transfer.dewy" import (exact_unsigned_fact)
 from p"expr.jo" import (CV)
-from p"facts.jo" import (FactDifference FactState fact_shared_literals fact_sum_operand fact_terms)
+from p"facts.jo" import (FACT_SEARCH_LIMIT fact_search_predicate FactDifference FactState fact_shared_literals fact_sum_operand fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_literal fact_type fact_unmodeled fact_project)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint fact_shortest fact_sum_rows fact_add_fits)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_slot)
+from p"facts_projection_queries.dewy" import fact_projection_find_ref
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_incident)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_loops.dewy" import (fact_entails)
 from p"facts_numeric.dewy" import (fact_divmod_sum_bound fact_offset_value fact_open_bound fact_open_product fact_reuse_tighten fact_scaled_again fact_scaled_open fact_scaled_quotient fact_square fact_word_type)
 from p"facts_routes.dewy" import (fact_read)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_MATH_INT T_U64 is_int prune types)
+from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int prune types)
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"witness_ops.dewy" import (wit_unknown)
 
@@ -282,6 +283,16 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         sums=fact_sum_rows(s a b)
     }
     if op =? 'minus' {
+        # Reuse a demanded search's captured text.length - part.length. An
+        # assignment to either input changes its identity. O(1) indexed lookup.
+        if fact_search_predicate not=? 0 and y.lo not=? y.hi and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) {
+            let i=fact_projection_find_ref(@s b FACT_SEARCH_LIMIT false)
+            if i >=? 0 {
+                let last=s.projections[i].value
+                let term=fact_terms[last]
+                if term.op =? 'minus' and term.b =? b and fact_compare(s 'eq' term.a a) =? 1 {return last}
+            }
+        }
         if y.lo =? FACT_MIN {
             if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) {return fact_new(@s FactBound(wide=true) FactTerm(op a b n ntype(n)))}
             return fact_unmodeled(@s n 'unsupported')

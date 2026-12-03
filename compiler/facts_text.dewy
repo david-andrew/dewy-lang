@@ -11,13 +11,17 @@ from p"constant_checks.dewy" import (cc_constant)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_values.dewy" import (effect_float effect_scalar)
 from p"expr.jo" import (IN)
-from p"facts.jo" import (FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_speculating fact_terms fact_text_from_predicate fact_text_search_predicate)
+from p"facts.jo" import (FACT_SEARCH_LIMIT FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare)
 from p"facts_index_writes.dewy" import (fact_constant fact_new)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_origin)
+from p"facts_lengths.dewy" import (fact_difference fact_length_max)
+from p"facts_pushes.dewy" import (fact_literal_collection_length)
+from p"@lib/std/graphemes.jo" import grapheme_boundaries
+from p"utf8_text.dewy" import (utf8_run)
 from p"facts_arith.dewy" import (fact_arithmetic)
 from p"facts_forgets.dewy" import (fact_call_field_type)
 from p"facts_library.dewy" import (fact_clamped fact_library_call)
@@ -89,25 +93,111 @@ fact_text_search_call=(n:TextWord):>bool=>$unsafe {
     let name=TextWord(nodes.ptr[d].name)
     (name =? fact_name_find or name =? fact_name_rfind) and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/graphemes.jo" and fact_type(ntype(kid(n 0))) =? T_STR and fact_type(ntype(kid(n 1))) =? T_STR
 }
+# The checker's generated, guarded reads of one whole grapheme.
+let fact_grapheme_steps:dict<int64 bool>=[]
+let fact_aligned_literals:dict<int64 bool>=[]
+let fact_literal_searches:dict<[int64 int64] bool>=[]
+let fact_text_bounds_predicate:TextWord=0
+# A checked Dewy string operation counts graphemes. Use the exact count of
+# a known literal, including non-ASCII; otherwise retain the input value's
+# length identity. The segmenter's result is cached by literal ID. O(bytes) once.
+fact_text_extent=(input:TextWord value:TextWord @s:FactState):>TextWord=>{
+    let length=fact_project(@s value (-1) false T_INT)
+    if fact_projection_find(s value FACT_ASCII_TEXT false) >=? 0 {return length}
+    let literal=cc_constant(input)
+    if literal >=? 0 {
+        let size=fact_literal_collection_length(literal 1)
+        if size >=? 0 {return fact_constant(@s size)}
+    }
+    length
+}
+# If each scalar is a separate grapheme, a UTF-8 match consumes at least
+# part.length whole characters. O(bytes) once per demanded constant text.
+fact_search_aligned=(literal:TextWord needle:TextWord):>bool=>{
+    if literal <? 0 {return false}
+    let aligned=fact_aligned_literals.get(literal)
+    let size=fact_literal_collection_length(literal 1)
+    if aligned =? none {
+        let input=name_of(literal)
+        let at:TextWord=0
+        let scalars:TextWord=0
+        loop at <? (input as array<uint8>).length {
+            let width=utf8_run(input at)
+            if width <=? 0 {break}
+            at += width
+            scalars += 1
+        }
+        aligned=size =? scalars and at =? (input as array<uint8>).length
+        fact_aligned_literals[literal]=aligned ?? false
+    }
+    (aligned ?? false) or size >=? 0 and needle >=? 0 and fact_literal_search_bound(literal needle size)
+}
+# A literal part cannot match beyond the last allowed grapheme boundary if
+# its first byte occurs nowhere that late with room for the rest. This also
+# handles text containing multi-scalar graphemes. O(bytes) per demanded pair.
+fact_literal_search_bound=(literal:TextWord needle:TextWord size:TextWord):>bool=>{
+    let key:[int64 int64]=[literal needle]
+    let known=fact_literal_searches.get(key)
+    if known not=? none {return known}
+    let width=fact_literal_collection_length(needle 1)
+    let safe=false
+    if width =? 0 {safe=true}
+    else if width >? 0 and width <=? size {
+        let text=name_of(literal)
+        let bytes=text as array<uint8>
+        let part=name_of(needle) as array<uint8>
+        let bounds=grapheme_boundaries(text)
+        if bounds not=? none {
+            safe=true
+            let first=TextWord(bounds[size - width]) + 1
+            let last=TextWord(bytes.length) - part.length
+            let i=first
+            loop i <=? last {
+                if bytes[i] =? part[0] {safe=false; break}
+                i += 1
+            }
+        }
+    }
+    fact_literal_searches[key]=safe
+    safe
+}
 fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState):>void=>$unsafe {
     if s.conditional.length >=? 32 {return}
     if fact_search_predicate =? 0 {
+        fact_text_bounds_predicate=ref_intern([RefAtom('ge' RefTerm() RefTerm(2 0)) RefAtom('le' RefTerm() RefTerm(2 1))])
         fact_search_predicate=ref_intern([RefAtom('ge' RefTerm() RefTerm(1 0)) RefAtom('lt' RefTerm() RefTerm(2 0 path=[-1]))])
-        fact_text_search_predicate=ref_intern([RefAtom('ge' RefTerm() RefTerm(1 0)) RefAtom('le' RefTerm() RefTerm(2 0 path=[-1]))])
-        # (`text.find(sub start)` counts from its start: start + a count)
-        fact_text_from_predicate=ref_intern([RefAtom('ge' RefTerm() RefTerm(2 2)) RefAtom('le' RefTerm() RefTerm(2 0 path=[-1]))])
     }
     # A length exists on both success and fallback paths. Materialize this
     # demanded entry projection before the tag split, so joins can check the
     # fallback against it too (e.g. -1 is below every array length). O(1).
-    fact_project(@s values[0] (-1) false T_INT);
     let f=TextWord(nodes.ptr[n].sym)
     let tag=union_index(prune(TextWord(fns.ptr[f].ret)) T_INT)
     if tag <? 0 {return}
     let selector=result_selector(f result @s)
     let payload=fact_project(@s result (-4) false T_INT)
-    let predicate=if not fact_text_search_call(n) {fact_search_predicate} else if nkids(n) =? 3 and TextWord(nodes.ptr[TextWord(fns.ptr[f].decl)].name) =? fact_name_find {fact_text_from_predicate} else {fact_text_search_predicate}
-    s.conditional.push(ResultEvidence(selector tag predicate values fns.ptr[f].ptypes payload T_INT))
+    if not fact_text_search_call(n) {
+        fact_project(@s values[0] (-1) false T_INT);
+        s.conditional.push(ResultEvidence(selector tag fact_search_predicate values fns.ptr[f].ptypes payload T_INT))
+        return
+    }
+    let has_start=nkids(n) =? 3 and TextWord(nodes.ptr[TextWord(fns.ptr[f].decl)].name) =? fact_name_find
+    let first=if has_start {values[2]} else {fact_constant(@s 0)}
+    let extent=fact_text_extent(kid(n 0) values[0] @s)
+    let last=extent
+    let ascii=fact_projection_find(s values[0] FACT_ASCII_TEXT false) >=? 0
+    let needle=cc_constant(kid(n 1))
+    if ascii or fact_search_aligned(cc_constant(kid(n 0)) needle) {
+        let part=fact_text_extent(kid(n 1) values[1] @s)
+        let x=fact_bound(s extent)
+        let y=fact_bound(s part)
+        if not x.wide and not y.wide and x.lo >=? 0 and y.lo >=? 0 {
+            last=fact_new(@s FactBound(TextWord(x.lo) - y.hi TextWord(x.hi) - y.lo) FactTerm('minus' extent part n T_INT))
+            if y.lo not=? y.hi and part not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(part FACT_SEARCH_LIMIT false last))}
+            fact_difference(@s last extent (-TextWord(y.lo)) n)
+            if y.lo =? y.hi {fact_difference(@s extent last y.lo n)}
+        }
+    }
+    s.conditional.push(ResultEvidence(selector tag fact_text_bounds_predicate [first last] [T_INT T_INT] payload T_INT))
 }
 fact_regex_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 1 and nkids(n) not=? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
