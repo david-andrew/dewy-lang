@@ -149,9 +149,9 @@ main = ():
     show("removed", c)
     show("kept", a)
     # A capture stands for the variable it captures; a chain ends where it points to itself.
-    locals[8].flags = i32(LF_CAPTURE); locals[8].outer = 7
-    locals[7].flags = i32(LF_CAPTURE); locals[7].outer = 6
-    locals[9].flags = i32(LF_CAPTURE); locals[9].outer = 9
+    locals[8].flags = i32(LF_CAPTURE); local_set_outer(8, 7)
+    locals[7].flags = i32(LF_CAPTURE); local_set_outer(7, 6)
+    locals[9].flags = i32(LF_CAPTURE); local_set_outer(9, 9)
     locals[10].flags = i32(LF_CAPTURE)
     loop l in [8, 7, 6, 9, 10]: print(da_root(l))
     # Locals, statement by statement.

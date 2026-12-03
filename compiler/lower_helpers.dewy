@@ -12,7 +12,7 @@ from p"check.jo" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns local
 from p"ir.jo" import (M_FLOAT VI VS ir ir_cold mulh_ok)
 from p"types.jo" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size structs targ telem tkind tsize types variants)
 from p"type_ops.dewy" import (fixed_len is_managed layout math_optional type_has_fn)
-from p"checker_state.dewy" import (SK)
+from p"checker_state.dewy" import (SK local_env_off)
 from p"lower.jo" import (HK)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"util.jo" import (files intern pos_file)
@@ -1007,10 +1007,10 @@ helper_envdrop=(f:LHWord heap:bool=true):>void=>$unsafe {
                 if resource {iff(e_bin('gtu' VI e_load(VI env 24 8) e_iconst(index)));}
                 let movable=spawn_owned_capture(f inn)
                 if movable {
-                    iff(e_load(VI env LHWord(locals.ptr[inn].env_off) - 8 8));
-                    e_store(env LHWord(locals.ptr[inn].env_off) - 8 e_iconst(0) 8);
+                    iff(e_load(VI env LHWord(local_env_off(int64(inn))) - 8 8));
+                    e_store(env LHWord(local_env_off(int64(inn))) - 8 e_iconst(0) 8);
                 }
-                drop_embedded(e_addi(env LHWord(locals.ptr[inn].env_off)) t);
+                drop_embedded(e_addi(env LHWord(local_env_off(int64(inn)))) t);
                 if movable {endc();}
                 if resource {endc();}
             }
@@ -1063,7 +1063,7 @@ helper_envcopy=(f:LHWord):>void=>$unsafe {
         loop cap in fns.ptr[f].caps {
             let inn:LHWord=LHWord(cap.inner)
             let t=store_type(inn)
-            let addr=e_addi(env LHWord(locals.ptr[inn].env_off))
+            let addr=e_addi(env LHWord(local_env_off(int64(inn))))
             if is_shared(inn) {
                 let cell=e_load(VI addr 0 ptr_size)
                 retain(cell t);
@@ -1246,7 +1246,7 @@ helper_owner_envcopy=(f:LHWord src:LHWord):>void=>$unsafe {
     loop i in [0..fns.ptr[f].caps.length) {
         let inn:LHWord=LHWord(fns.ptr[f].caps.ptr[i].inner)
         let ct=store_type(inn)
-        let off:LHWord=LHWord(locals.ptr[inn].env_off)
+        let off:LHWord=LHWord(local_env_off(int64(inn)))
         let value=own(Val[load_val(ct src off) false -1] ct)
         store_val(ct env off value.v);
         if ownership_type(ct) {owner_forget_slot(value.slot);}

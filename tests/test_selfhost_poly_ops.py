@@ -85,6 +85,7 @@ scope_reset = (mark: int):
         name = check_scopes.names.pop()
         check_scopes.syms.pop()
         check_scopes.top[name] = check_scopes.prev.pop()
+sym_pin_perm = (): return
 new_inst = (kind: int, m: int, base: str) -> int:
     fns.push(FnInst(kind=i32(kind), mod=i32(m), sym=base))
     print("new_inst {kind} {m} {base} = {fns.len() - 1}")
@@ -370,12 +371,12 @@ main = ():
     fns[inst2].caps = [Capture(outer=i32(outer_b), inner=i32(j2)), Capture(outer=i32(outer_a), inner=i32(j1)), Capture(outer=303, inner=i32(k1))]
     decl_infos[decl_info(d_env)].insts = [inst1, inst2]
     poly_env_layout(fam)
-    loop l in [i1, i2, j1, j2, k1]: print("{l} {locals[l].flags} {locals[l].env_off}")
+    loop l in [i1, i2, j1, j2, k1]: print("{l} {locals[l].flags} {local_env_off(l)}")
     print("{fns[env].env_size} {fns[inst1].env_size} {fns[inst2].env_size} {fns[env].caps.len()}")
     fns[env].env_size = 99
-    locals[i1].env_off = -5
+    local_set_env_off(i1, -5)
     poly_env_layout(fam)
-    print("{locals[i1].env_off} {fns[inst1].env_size}")
+    print("{local_env_off(i1)} {fns[inst1].env_size}")
     # A default variant: no omission, cached, supplied and omitted, mutable and `_` parameters, missing binding, trailing body.
     print(poly_default_variant(d, [1, 2]))
     p1 = param(81, mk(.int_lit, 5), 0)

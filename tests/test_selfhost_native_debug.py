@@ -24,7 +24,8 @@ main = ():
         loop loc in [LOC_NONE, LOC_GLOBAL, LOC_CONST, LOC_FCONST, LOC_SLOT, LOC_SPILL, 0, 7, 16, 31]:
             loop last in [-1, 0, 3]:
                 loop ty in [2, 12]:
-                    locals = [Local(), Local(name=6, type=i32(ty), flags=i32(flags), offset=-1, vreg=1), Local(name=7, type=2, offset=1), Local(name=0, type=2, offset=-1, vreg=0)]
+                    locals = [Local(), Local(name=6, type=i32(ty), flags=i32(flags), offset=-1), Local(name=7, type=2, offset=1), Local(name=0, type=2, offset=-1)]
+                    local_set_vreg(1, 1); local_set_vreg(2, 0); local_set_vreg(3, 0)
                     v_live[1].first = 1
                     v_live[1].last = i32(last)
                     vloc[1] = loc

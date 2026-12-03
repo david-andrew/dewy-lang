@@ -200,6 +200,7 @@ EXTRA['check.jo'].update({
 ''',
     'program_setting_errors': 'program_setting_errors = (mainm: int): if pg_error: print("program-setting-error"); exit(45)',
     'program_unused_warnings': 'program_unused_warnings = (m: int, path: str, runs: bool): events.push("unused:{runs}")',
+    'sym_perm_reset': 'sym_perm_reset = (): return',
 })
 EXTRA['import_cycles.jo']['init_module_order'] = '''init_module_order = (mainm: int) -> int[]:
     events.push("init-order")

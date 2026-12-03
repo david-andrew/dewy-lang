@@ -1,4 +1,5 @@
 from p"facts_index_proofs.dewy" import (fact_storage_loop)
+from p"checker_state.dewy" import (local_env_off local_set_vreg local_vreg)
 $runtime_checks
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -152,8 +153,8 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
             if target <? 0 or not closure_scalar_environment(target) {e_zero(a tsize(t));}
         }
         else {
-            release(LGWord(locals.ptr[l].vreg) t);
-            e_mov(LGWord(locals.ptr[l].vreg) e_iconst(0));
+            release(LGWord(local_vreg(int64(l))) t);
+            e_mov(LGWord(local_vreg(int64(l))) e_iconst(0));
         }
         k -= 1;
     }
@@ -569,20 +570,20 @@ local_place=(l:LGWord write:bool):>Place=>$unsafe {
         if ib_len_var.length >? 0 {ib_len_kill(l)}
     }
     let f:LGWord=LGWord(locals.ptr[l].flags)
-    if f & LF_OWNERBORROW not=? 0 {return Place[true e_load(VI env_v LGWord(locals.ptr[l].env_off) ptr_size)]}
+    if f & LF_OWNERBORROW not=? 0 {return Place[true e_load(VI env_v LGWord(local_env_off(int64(l))) ptr_size)]}
     if f & LF_ALIAS not=? 0 {return gen_place(LGWord(locals.ptr[l].alias) write)}
     if is_shared(l) {return Place[true e_addi(read_place(cell_place(l) store_type(l)) 24)]}
-    if f & LF_CAPTURE not=? 0 {return Place[true e_addi(env_v LGWord(locals.ptr[l].env_off))]}
+    if f & LF_CAPTURE not=? 0 {return Place[true e_addi(env_v LGWord(local_env_off(int64(l))))]}
     if f & LF_BYREF not=? 0 {
-        let v:LGWord=LGWord(locals.ptr[l].vreg)
+        let v:LGWord=LGWord(local_vreg(int64(l)))
         if f & LF_HELDVIEW not=? 0 and tkind(LGWord(locals.ptr[l].type)) =? 'opt' {v=box_val(v LGWord(locals.ptr[l].type))}
         return Place[true v]
     }
     if f & LF_PARAM not=? 0 {
-        if f & LF_MUTPARAM not=? 0 or vc(LGWord(locals.ptr[l].type)) =? VC_AGG {return Place[true LGWord(locals.ptr[l].vreg)]}
+        if f & LF_MUTPARAM not=? 0 or vc(LGWord(locals.ptr[l].type)) =? VC_AGG {return Place[true LGWord(local_vreg(int64(l)))]}
     }
     if locals.ptr[l].offset >=? 0 {return Place[true e_slot(LGWord(locals.ptr[l].offset))]}
-    return Place[false LGWord(locals.ptr[l].vreg)]
+    return Place[false LGWord(local_vreg(int64(l)))]
 }
 # A value made once where it is written (lower.jo once_prepare): the hidden global g once a
 # run has made it, else made here, borrowed for the statement, and kept in g while no parallel
@@ -1360,7 +1361,7 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
         let outer:LGWord=LGWord(cap.outer)
         let inn:LGWord=LGWord(cap.inner)
         if LGWord(locals.ptr[inn].flags) & LF_OWNERBORROW not=? 0 {
-            store_val(store_type(inn) env LGWord(locals.ptr[inn].env_off) place_addr(local_place(outer false) LGWord(locals.ptr[outer].type)));
+            store_val(store_type(inn) env LGWord(local_env_off(int64(inn))) place_addr(local_place(outer false) LGWord(locals.ptr[outer].type)));
             index += 1;
             if resource {hdr_store(env 24 e_iconst(index));}
             continue
@@ -1370,7 +1371,7 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
             let st=store_type(outer)
             let c=read_place(cell_place(outer) st)
             retain(c st);
-            store_val(st env LGWord(locals.ptr[inn].env_off) c);
+            store_val(st env LGWord(local_env_off(int64(inn))) c);
             index += 1;
             if resource {hdr_store(env 24 e_iconst(index));}
             continue
@@ -1378,7 +1379,7 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
         let t:LGWord=LGWord(locals.ptr[outer].type)
         let id=if copies_on {ids.ptr[index]} else {mk_ident_local(outer nodes.ptr[e].pos)}
         if math_word_captures.has(inn) {
-            store_val(T_INT env LGWord(locals.ptr[inn].env_off) math_word_expr(id));
+            store_val(T_INT env LGWord(local_env_off(int64(inn))) math_word_expr(id));
             index += 1;
             if resource {hdr_store(env 24 e_iconst(index));}
             continue
@@ -1389,11 +1390,11 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
             # it a fresh cell, never the enclosing variable's cell.
             let cell=e_call2(rt("__arr_repeat") e_iconst(1) e_iconst(max(1 tsize(t))) VI)
             store_val(t cell 24 val.v);
-            store_val(store_type(inn) env LGWord(locals.ptr[inn].env_off) cell);
+            store_val(store_type(inn) env LGWord(local_env_off(int64(inn))) cell);
         }
-        else {store_val(t env LGWord(locals.ptr[inn].env_off) val.v);}
+        else {store_val(t env LGWord(local_env_off(int64(inn))) val.v);}
         if resource {
-            if spawn_owned_capture(f inn) {e_store(env LGWord(locals.ptr[inn].env_off) - 8 e_iconst(1) 8);}
+            if spawn_owned_capture(f inn) {e_store(env LGWord(local_env_off(int64(inn))) - 8 e_iconst(1) 8);}
             if ownership_type(t) {owner_forget_slot(val.slot);}
             hdr_store(env 24 e_iconst(index + 1));
         }
@@ -1742,7 +1743,7 @@ gen_match=(m:LGWord want:bool):>Val=>$unsafe {
     let wide_subject:array<int64>=[]
     if exact_has_node(LGWord(nodes.ptr[m].a)) and exact_match_literals(m) {wide_subject=exact_value(LGWord(nodes.ptr[m].a))}
     if wide_subject.length >? 0 {store_val(st local_place(hidden true).v 0 wide_subject.ptr[0]);}
-    else if held_views.contains(hidden) {e_mov(LGWord(locals.ptr[hidden].vreg) held_value_addr(LGWord(nodes.ptr[m].a)));}
+    else if held_views.contains(hidden) {e_mov(LGWord(local_vreg(int64(hidden))) held_value_addr(LGWord(nodes.ptr[m].a)));}
     else {
         stmt_begin();
         let sv=gen_owned(LGWord(nodes.ptr[m].a))
@@ -3747,14 +3748,15 @@ gen_value_ident=(e:LGWord):>Val=>$unsafe {
         let nt=LGWord(nodes[e].type)
         let tk=types.ptr[nt].kind
         if nt not=? T_MATH_INT and tk not=? 'var' and tk not=? 'refined' {
-            let lp=locals.ptr + LGWord(nodes[e].sym)
+            let sym_l=LGWord(nodes[e].sym)
+            let lp=locals.ptr + sym_l
             if lp[0].offset <? 0 {
                 let f=LGWord(lp[0].flags)
                 if (f & (LF_OWNERBORROW | LF_ALIAS | LF_SHARED | LF_CAPTURE | LF_BYREF | LF_MUTPARAM)) =? 0 {
-                    if (f & LF_PARAM) =? 0 {return V(LGWord(lp[0].vreg) false)}
+                    if (f & LF_PARAM) =? 0 {return V(LGWord(local_vreg(sym_l)) false)}
                     let ltk=types.ptr[LGWord(lp[0].type)].kind
                     if ltk =? 'int_' or ltk =? 'bool_' or ltk =? 'ptr' or ltk =? 'float_' or ltk =? 'array' or ltk =? 'str_' {
-                        return V(LGWord(lp[0].vreg) false)
+                        return V(LGWord(local_vreg(sym_l)) false)
                     }
                 }
             }
@@ -4789,7 +4791,7 @@ gen_iflet=(e:LGWord t:LGWord):>Val=>$unsafe {
     let has=vreg(VI)
     if held_views.contains(l) {
         let pa=gen_place(a false).v
-        e_mov(LGWord(locals.ptr[l].vreg) held_encode_addr(pa inner));
+        e_mov(LGWord(local_vreg(int64(l))) held_encode_addr(pa inner));
         e_mov(has opt_has(pa inner));
     }
     else {
@@ -5026,7 +5028,7 @@ gen_assign=(s:LGWord):>void=>$unsafe {
         }
         if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? LGI32(1) and held_views.contains(LGWord(nodes.ptr[a].sym)) {
             # (a held view given another part: its address)
-            e_mov(LGWord(locals.ptr[LGWord(nodes.ptr[a].sym)].vreg) held_value_addr(LGWord(nodes.ptr[s].b)));
+            e_mov(LGWord(local_vreg(int64(LGWord(nodes.ptr[a].sym)))) held_value_addr(LGWord(nodes.ptr[s].b)));
             return
         # (Dewy's xs[f()] = g(): the destination's indices first, then the right side, which may
         # change them or resize the array; the destination is located again with the indices kept)
@@ -5168,7 +5170,7 @@ gen_vardecl=(s:LGWord):>void=>$unsafe {
     }
     if node_aux2(nodes.ptr[s].op_ext) =? 1 and LGWord(locals.ptr[l].flags) & LF_PARAM not=? 0 {return}
     if held_views.contains(l) {
-        e_mov(LGWord(locals.ptr[l].vreg) held_value_addr(LGWord(nodes.ptr[s].b)));
+        e_mov(LGWord(local_vreg(int64(l))) held_value_addr(LGWord(nodes.ptr[s].b)));
         return
     }
     if copies_on and copy_shared_decl(s l) {return}
@@ -5299,7 +5301,7 @@ view_decl=(s:LGWord l:LGWord):>bool=>$unsafe {
     # an address into the parent; ordinary loop hoisting then still works.
     # The root remains alive and unchanged through the last use proved above.
     e_mov(v if ref_val {read_place(p t)} else {p.v});
-    locals.ptr[l].vreg = LGI32(v);
+    local_set_vreg(int64(l) int64(LGI32(v)));
     if ref_val {locals.ptr[l].offset = LGI32(-1);}
     locals.ptr[l].flags = LGI32(fl | LF_ELEMENTVIEW | (if ref_val {0} else {LF_BYREF}));
     return true
@@ -5334,7 +5336,7 @@ gen_stepped_for=(s:LGWord):>void=>$unsafe {
     let greater=if signed {Op.gts} else {Op.gtu}
     let direct=lt not=? T_MATH_INT and stable_loop_index(l) and locals.ptr[l].offset <? 0 and tsize(lt) =? 8
     let ctr=vreg(VI)
-    if direct {ctr=LGWord(locals.ptr[l].vreg)}
+    if direct {ctr=LGWord(local_vreg(int64(l)))}
     let endv=vreg(VI)
     let open_end=nodes.ptr[it].b =? 0
     let inclusive=has_flag(it NF_INCLUSIVE)
@@ -5606,7 +5608,7 @@ gen_for=(s:LGWord):>void=>$unsafe {
         let ctr=vreg(VI)
         # (a 64-bit loop variable in a register that the body does not assign is the counter)
         let direct=prune(lt) not=? T_MATH_INT and stable_loop_index(l) and locals.ptr[l].offset <? 0 and vc(lt) =? VC_INT and tsize(lt) =? 8
-        if direct {ctr=LGWord(locals.ptr[l].vreg)}
+        if direct {ctr=LGWord(local_vreg(int64(l)))}
         let open_end=false
         let inclusive=false
         stmt_begin();
@@ -5856,7 +5858,7 @@ gen_for=(s:LGWord):>void=>$unsafe {
         let et=T_U8
         if types.ptr[ct].kind =? 'array' or is_fixed {et=LGWord(types.ptr[ct].elem)}
         let ea=e_bin('add' VI base_snap e_bin('mul' VI i e_iconst(if is_fixed {tsize(et)} else {owner_stride(et)})))
-        e_mov(LGWord(locals.ptr[el].vreg) ea);
+        e_mov(LGWord(local_vreg(int64(el))) ea);
     }
     else if aux =? 3 {
         let si:LGWord=LGWord(types.ptr[ct].st)
@@ -5867,12 +5869,12 @@ gen_for=(s:LGWord):>void=>$unsafe {
         let sa=place_addr(local_place(snap false) ct)
         let keys=base_snap
         if keys =? 0 {keys=e_addi(e_load(VI sa LGWord(fields.ptr[f0].offset) ptr_size) 24)}
-        e_mov(LGWord(locals.ptr[el].vreg) e_bin('add' VI keys e_bin('mul' VI i e_iconst(owner_stride(kt)))));
+        e_mov(LGWord(local_vreg(int64(el))) e_bin('add' VI keys e_bin('mul' VI i e_iconst(owner_stride(kt)))));
         let vl:LGWord=LGWord(node_aux2(nodes.ptr[s].op_ext))
         if vl not=? 0 and LGWord(locals.ptr[vl].flags) & LF_BYREF not=? 0 {
             let vals=map_values
             if vals =? 0 {vals=e_addi(e_load(VI sa LGWord(fields.ptr[f0 + 1].offset) ptr_size) 24)}
-            e_mov(LGWord(locals.ptr[vl].vreg) e_bin('add' VI vals e_bin('mul' VI i e_iconst(owner_stride(vt)))));
+            e_mov(LGWord(local_vreg(int64(vl))) e_bin('add' VI vals e_bin('mul' VI i e_iconst(owner_stride(vt)))));
         }
     }
     blk();
@@ -6118,7 +6120,7 @@ gen_while_scalar=(s:LGWord):>void=>$unsafe {
         stmt_begin();
         let pa=place_addr(gen_place(a false) ot)
         e_mov(has opt_has(pa inner));
-        if held_views.contains(l) {e_mov(LGWord(locals.ptr[l].vreg) held_encode_addr(pa inner));}
+        if held_views.contains(l) {e_mov(LGWord(local_vreg(int64(l))) held_encode_addr(pa inner));}
         else {
             iff(has);
             let vv=own_at(a V(opt_value(pa inner) false) inner)

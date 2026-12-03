@@ -6,7 +6,7 @@ from p"call_argument_checks.dewy" import (match_type)
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"checker_type_entries.dewy" import (subst)
 from p"checker_contexts.dewy" import (cur_mod)
-from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym scope_mark scope_reset)
+from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym scope_mark scope_reset sym_pin_perm)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"ast.jo" import (NF_CHECKED NF_MUT add_flag clone has_flag kid mk nkids nodes set_list)
@@ -17,7 +17,7 @@ from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (new_inst push_type_params syntactic_void zonk_tree)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_signature.dewy" import (fn_sig)
-from p"checker_state.dewy" import (FnCtx FnInstanceKey)
+from p"checker_state.dewy" import (FnCtx FnInstanceKey local_env_off local_set_env_off)
 from p"checker_types.dewy" import (TypeInfo)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"effect_contracts.dewy" import (mk_callable_contract)
@@ -54,6 +54,7 @@ poly_scope=():>PolyScope=>$unsafe {
         scope.names.push(name)
         scope.symbols.push(symbol)
     }
+    sym_pin_perm()
     scope
 }
 # Append an isolated lexical frame to the caller's ordinary scope stack. Saving
@@ -240,7 +241,7 @@ poly_env_layout=(family:PolyWord):>void=>$unsafe {
         if is_shared(inn) {check_cell_type(inn)}
         let t=store_type(inn)
         off=align_up(off max(8 talign(t)))
-        locals.ptr[inn].env_off=int32(off)
+        local_set_env_off(int64(inn) int64(int32(off)))
         off += tsize(t)
     }
     fns.ptr[env].env_size=int32(align_up(off 8))
@@ -250,7 +251,7 @@ poly_env_layout=(family:PolyWord):>void=>$unsafe {
             let first=canonical[int64(cap.outer)]
             let inner=int64(cap.inner)
             locals.ptr[inner].flags |= locals.ptr[first].flags
-            locals.ptr[inner].env_off=locals.ptr[first].env_off
+            local_set_env_off(int64(inner) int64(local_env_off(int64(first))))
         }
     }
 }

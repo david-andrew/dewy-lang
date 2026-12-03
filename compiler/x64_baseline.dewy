@@ -7,6 +7,7 @@ $runtime_checks
 # the ordinary IR lowering pipeline with identical semantics.
 
 from p"arena.jo" import (arena_runtime_ready)
+from p"checker_state.dewy" import (local_env_off)
 from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.jo" import (callback_calls)
@@ -1435,7 +1436,7 @@ bl_emit_helper_envdrop=(lf:BlWord fi:BlWord heap:bool):>bool=>$unsafe {
         let inn:BlWord=BlWord(fp[0].caps.ptr[idx].inner)
         let t=store_type(inn)
         if not is_managed(t) {continue}
-        let off:XWord=XWord(locals.ptr[inn].env_off)
+        let off:XWord=XWord(local_env_off(int64(inn)))
         let movable=spawn_owned_capture(fi inn)
         let skip:XWord=-1
         if movable {
@@ -1514,7 +1515,7 @@ bl_emit_helper_envcopy=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     loop i in [0..nc) {
         let inn:BlWord=BlWord(fp[0].caps.ptr[i].inner)
         let t=store_type(inn)
-        let off:XWord=XWord(locals.ptr[inn].env_off)
+        let off:XWord=XWord(local_env_off(int64(inn)))
         if is_shared(inn) {
             mov_rm(RAX  RBX  off)
             bl_rc_inc()
@@ -12387,7 +12388,7 @@ bl_eval_lambda_ex=(e:BlWord stack:bool keep_sp:bool):>void=>$unsafe {
         let oinfo=bl_tinfo(ot0)
         let ot:BlWord=(oinfo >> 8) & 0xFFFFFF
         let ovc=oinfo & 12
-        let dst_off:XWord=XWord(locals.ptr[inn].env_off)
+        let dst_off:XWord=XWord(local_env_off(int64(inn)))
         let oidx=bl_loc_idx(out)
         let okind=bl_locs.ptr[oidx].kind
         let ooff=XWord(bl_locs.ptr[oidx].off)
@@ -15123,7 +15124,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
                 let inn:BlWord=BlWord(fp[0].caps.ptr[ci].inner)
                 let idx=bl_loc_idx(inn)
                 if idx >=? 0 {
-                    lea(RAX  env_reg  XWord(locals.ptr[inn].env_off))
+                    lea(RAX  env_reg  XWord(local_env_off(int64(inn))))
                     mov_mr_rbp(-XWord(locs_p[idx].off)  RAX)
                 }
             }

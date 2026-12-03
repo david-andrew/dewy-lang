@@ -34,7 +34,7 @@ main = ():
     wrap = mk(.conv, 0); nodes[wrap].a = i32(a)
     assert(parsafe_param(wrap) == (1, 0))
     cap = locals.len()
-    locals.push(Local(flags=i32(LF_CAPTURE), outer=i32(l)))
+    locals.push(Local(flags=i32(LF_CAPTURE))); local_set_outer(cap, l)
     assert(parsafe_param_local(cap) == (1, 0))
     assert(not parsafe_vouched(a) and not parsafe_vouched_local(cap))
     parsafe_require(1, 0, ParSafeVia(a, 0, 0))

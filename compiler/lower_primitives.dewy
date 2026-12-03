@@ -470,6 +470,7 @@ set_text_table=(id:LPWord):>int64=>$unsafe {
 let const_ro_offs:array<int32>=[]
 let const_ro_epoch:LPWord=-1
 let const_ro_has:bool=false
+let ident_simd_ro_off:LPWord=-1
 
 const_ro_off=(g:LPWord):>int64=>$unsafe {
     if not const_ro_has or lower_epoch not=? const_ro_epoch {return -1}
@@ -484,6 +485,7 @@ const_ro_off=(g:LPWord):>int64=>$unsafe {
 # before fused_fork so all workers share one offset and init_* emits zero stores.
 const_ro_prepare=(skip:bool):>void=>$unsafe {
     const_ro_has=false
+    ident_simd_ro_off=-1
     if const_ro_offs.length >? 0 {const_ro_offs.clear()}
     if skip {
         const_ro_epoch=-1
@@ -521,7 +523,8 @@ const_ro_prepare=(skip:bool):>void=>$unsafe {
         if esz not=? 1 and esz not=? 2 and esz not=? 4 and esz not=? 8 {continue}
         if flen * esz not=? sz {continue}
         let al:LPWord=talign(t)
-        if al <? 8 {al=8}
+        if sz >=? 16 and al <? 16 {al=16}
+        else if al <? 8 {al=8}
         let rlen:LPWord=LPWord(rodata.length)
         let pad:LPWord=(al - (rlen & (al - 1))) & (al - 1)
         let o:LPWord=rlen + pad
@@ -553,6 +556,10 @@ const_ro_prepare=(skip:bool):>void=>$unsafe {
         if LPWord(const_ro_offs.length) <? ng {const_ro_offs.resize(int64(ng))}
         const_ro_offs.ptr[g]=int32<overflow='wrap'>(o + 1)
         const_ro_has=true
+        if sz =? 96 and ident_simd_ro_off <? 0 {
+            let gn=names.ptr[LPWord(nodes.ptr[d].name)]
+            if gn =? "LX_IDENT_SIMD" or gn =? "DX_IDENT_SIMD" {ident_simd_ro_off=o}
+        }
     }
 }
 

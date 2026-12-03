@@ -27,7 +27,7 @@ run = (input: IrFn, debug: bool, wasm: bool, starts: bool, stats: bool = true):
         backend_debug_vregs.clear()
         loop l in ir.dbg_locals:
             if local_rows[l].offset >= 0 or int(local_rows[l].flags) & 12 != 0: continue
-            backend_debug_vregs.push(int(local_rows[l].vreg))
+            backend_debug_vregs.push(int(local_vreg(l)))
     backend_analyze(ir, layouts, debug, wasm, stats, starts)
     assert(render_ir(input) == before and render_ir(ir) == before, "read-only input and snapshot")
     foreign = false
@@ -47,7 +47,8 @@ run = (input: IrFn, debug: bool, wasm: bool, starts: bool, stats: bool = true):
         loop pos in [0..ir.code.len() + 1): print("start {pos}: {v_start[pos]}")
 
 main = ():
-    local_rows = [Local(offset=-1, vreg=0), Local(offset=-1, vreg=1), Local(offset=0, vreg=2), Local(offset=-1, vreg=3, flags=4), Local(offset=-1, vreg=4, flags=8), Local(offset=-1, vreg=-1), Local(offset=-1, vreg=50), Local(offset=-1, vreg=15)]
+    local_rows = [Local(offset=-1), Local(offset=-1), Local(offset=0), Local(offset=-1, flags=4), Local(offset=-1, flags=8), Local(offset=-1), Local(offset=-1), Local(offset=-1)]
+    local_set_vreg(0, 0); local_set_vreg(1, 1); local_set_vreg(2, 2); local_set_vreg(3, 3); local_set_vreg(4, 4); local_set_vreg(5, -1); local_set_vreg(6, 50); local_set_vreg(7, 15)
     loop debug in [false, true]:
         loop wasm in [false, true]:
             loop starts in [false, true]:

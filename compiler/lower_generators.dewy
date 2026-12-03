@@ -1,5 +1,6 @@
 $runtime_checks
 from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid kids nkids nodes)
+from p"checker_state.dewy" import (local_env_off local_set_env_off local_set_vreg local_vreg)
 from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM LF_VALUECAP fns locals)
 from p"checker_generators.dewy" import (GenFusePlan GenFuseSource GenFuseWhileInfo gen_fuse_plan gen_type_contains)
 from p"copies.jo" import (copies_on)
@@ -355,13 +356,13 @@ gen_frame_layout=(f:LGnWord):>GenLayout=>$unsafe {
         if is_shared(inn) {
             check_cell_type(inn);
             off=align_up(off ptr_size)
-            locals[inn].env_off=LGnI32(off)
+            local_set_env_off(int64(inn) int64(LGnI32(off)))
             locals[inn].offset=-1
             off += ptr_size
         } else {
             layout(t);
             off=align_up(off max(talign(t) 1))
-            locals[inn].env_off=LGnI32(off)
+            local_set_env_off(int64(inn) int64(LGnI32(off)))
             locals[inn].offset=-1
             off += max(tsize(t) 1)
         }
@@ -383,13 +384,13 @@ gen_frame_layout=(f:LGnWord):>GenLayout=>$unsafe {
             check_cell_type(l);
             off=align_up(off ptr_size)
             locals[l].flags=LGnI32(fl | LF_CAPTURE)
-            locals[l].env_off=LGnI32(off)
+            local_set_env_off(int64(l) int64(LGnI32(off)))
             locals[l].offset=-1
             off += ptr_size
         } else {
             off=align_up(off max(talign(t) 1))
             locals[l].flags=LGnI32(fl | LF_CAPTURE)
-            locals[l].env_off=LGnI32(off)
+            local_set_env_off(int64(l) int64(LGnI32(off)))
             locals[l].offset=-1
             off += max(tsize(t) 1)
         }
@@ -420,7 +421,7 @@ gen_lazy=(e:LGnWord):>Val=>$unsafe {
         let cap=fns.ptr[f].caps.ptr[ci]
         let out_l=LGnWord(cap.outer)
         let inn_l=LGnWord(cap.inner)
-        let off=LGnWord(locals.ptr[inn_l].env_off)
+        let off=LGnWord(local_env_off(int64(inn_l)))
         let t=store_type(inn_l)
         if is_shared(inn_l) and LGnWord(locals.ptr[inn_l].flags) & LF_VALUECAP =? 0 {
             let cell=read_place(cell_place(out_l) t)
@@ -851,9 +852,9 @@ gen_emit_drop_local=(l:LGnWord lay:GenLayout):>void=>$unsafe {
     iff(e_bin('ne' VI e_load(VI env_v loff 1) e_iconst(0)));
     e_store(env_v loff e_iconst(0) 1);
     if is_shared(l) {
-        release(e_load(VI env_v LGnWord(locals.ptr[l].env_off) ptr_size) t);
+        release(e_load(VI env_v LGnWord(local_env_off(int64(l))) ptr_size) t);
     } else {
-        drop_embedded(e_addi(env_v LGnWord(locals.ptr[l].env_off)) t);
+        drop_embedded(e_addi(env_v LGnWord(local_env_off(int64(l)))) t);
     }
     endc();
 }
@@ -1196,18 +1197,18 @@ gen_alloc_step_locals=(f:LGnWord lay:GenLayout):>void=>$unsafe {
         if fl & LF_ALIAS not=? 0 {continue}
         locals[l].offset=-1
         if fl & LF_BYREF not=? 0 {
-            locals[l].vreg=LGnI32(vreg(VI))
+            local_set_vreg(int64(l) int64(LGnI32(vreg(VI))))
             continue
         }
         let lt=store_type(l)
         if vc(lt) =? VC_AGG or (fl & LF_ADDR not=? 0) or ownership_type(lt) {
             let sl=new_slot(max(tsize(lt) 1) max(talign(lt) 1))
             locals[l].offset=LGnI32(sl)
-            locals[l].vreg=-1
+            local_set_vreg(int64(l) int64(-1))
             if is_managed(lt) {e_zero(e_slot(sl) tsize(lt));}
         } else if vc(lt) not=? VC_VOID {
             let vr=vreg(vt_of(lt))
-            locals[l].vreg=LGnI32(vr)
+            local_set_vreg(int64(l) int64(LGnI32(vr)))
             locals[l].offset=-1
             if is_managed(lt) {e_mov(vr e_iconst(0));}
         }
@@ -1457,15 +1458,15 @@ helper_gen_drop=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
                 iff(e_bin('ne' VI e_load(VI frame loff 1) e_iconst(0)));
                 e_store(frame loff e_iconst(0) 1);
                 if is_shared(inn) {
-                    release(e_load(VI frame LGnWord(locals.ptr[inn].env_off) ptr_size) t);
+                    release(e_load(VI frame LGnWord(local_env_off(int64(inn))) ptr_size) t);
                 } else {
-                    drop_embedded(e_addi(frame LGnWord(locals.ptr[inn].env_off)) t);
+                    drop_embedded(e_addi(frame LGnWord(local_env_off(int64(inn)))) t);
                 }
                 endc();
             } else if is_shared(inn) {
-                release(e_load(VI frame LGnWord(locals.ptr[inn].env_off) ptr_size) t);
+                release(e_load(VI frame LGnWord(local_env_off(int64(inn))) ptr_size) t);
             } else {
-                drop_embedded(e_addi(frame LGnWord(locals.ptr[inn].env_off)) t);
+                drop_embedded(e_addi(frame LGnWord(local_env_off(int64(inn)))) t);
             }
         }
         ci -= 1
@@ -1678,13 +1679,13 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     # Save and allocate fresh local storage (vregs/stack slots) for all locals of `fp` in `cur_fn`.
     let saved:array<array<int64>>=[]
     loop l in fns.ptr[fp].locals {
-        saved.push([l LGnWord(locals.ptr[l].flags) LGnWord(locals.ptr[l].vreg) LGnWord(locals.ptr[l].offset) LGnWord(locals.ptr[l].env_off)])
+        saved.push([l LGnWord(locals.ptr[l].flags) LGnWord(local_vreg(int64(l))) LGnWord(locals.ptr[l].offset) LGnWord(local_env_off(int64(l)))])
         let fl=LGnWord(locals.ptr[l].flags)
         if fl & LF_ALIAS not=? 0 {continue}
         locals[l].flags=LGnI32(fl & ~LF_CAPTURE)
-        locals[l].env_off=0
+        local_set_env_off(int64(l) int64(0))
         if fl & LF_BYREF not=? 0 {
-            locals[l].vreg=LGnI32(vreg(VI))
+            local_set_vreg(int64(l) int64(LGnI32(vreg(VI))))
             locals[l].offset=-1
             continue
         }
@@ -1692,11 +1693,11 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
         if vc(lt) =? VC_AGG or (fl & LF_ADDR not=? 0) {
             let sl=new_slot(max(tsize(lt) 1) max(talign(lt) 1))
             locals[l].offset=LGnI32(sl)
-            locals[l].vreg=-1
+            local_set_vreg(int64(l) int64(-1))
             if is_managed(lt) {e_zero(e_slot(sl) tsize(lt));}
         } else {
             let vr=vreg(vt_of(lt))
-            locals[l].vreg=LGnI32(vr)
+            local_set_vreg(int64(l) int64(LGnI32(vr)))
             locals[l].offset=-1
             if is_managed(lt) {e_mov(vr e_iconst(0));}
         }
@@ -1775,9 +1776,9 @@ gen_fuse_run_producer_ex=(sidx:int64 el_l:LGnWord idx_l:LGnWord consumer_body:LG
     loop sv in saved {
         let l=sv[0]
         locals[l].flags=LGnI32(sv[1])
-        locals[l].vreg=LGnI32(sv[2])
+        local_set_vreg(int64(l) int64(LGnI32(sv[2])))
         locals[l].offset=LGnI32(sv[3])
-        locals[l].env_off=LGnI32(sv[4])
+        local_set_env_off(int64(l) int64(LGnI32(sv[4])))
     }
 }
 
@@ -1887,8 +1888,8 @@ gen_fuse_yield=(yn:LGnWord):>void=>$unsafe {
                 drop_at(ba bt);
                 e_zero(ba tsize(bt));
             } else {
-                release(LGnWord(locals.ptr[bl].vreg) bt);
-                e_mov(LGnWord(locals.ptr[bl].vreg) e_iconst(0));
+                release(LGnWord(local_vreg(int64(bl))) bt);
+                e_mov(LGnWord(local_vreg(int64(bl))) e_iconst(0));
             }
             k -= 1
         }

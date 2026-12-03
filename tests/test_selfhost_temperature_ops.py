@@ -284,7 +284,7 @@ main = ():
     tk_direct[bound_decl] = 3
     tk_bindings[l_bound] = bound_decl
     cap = bind_local(86, T_INT)
-    locals[cap].flags = i32(LF_CAPTURE); locals[cap].outer = i32(l_bound)
+    locals[cap].flags = i32(LF_CAPTURE); local_set_outer(cap, l_bound)
     cap2 = bind_local(87, T_DELTA)
     locals[cap2].flags = i32(LF_CAPTURE)
     print("{l_delta} {cap2}")

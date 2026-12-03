@@ -1,5 +1,6 @@
 $runtime_checks
 from p"checker_narrow_writes.dewy" import (alias_global narrowed_var)
+from p"checker_state.dewy" import (local_outer)
 from p"checker_contexts.dewy" import (cur_mod)
 from p"expression_types.dewy" import (ntype)
 
@@ -60,7 +61,7 @@ string_domain_binding=(n:DomainWord):>DomainWord=>$unsafe {
     if nodes.ptr[n].aux not=? int32(1) {return 0}
     let l=DomainWord(nodes.ptr[n].sym)
     loop true {
-        if DomainWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[l].flags) & LF_VALUECAP =? 0 {l=DomainWord(locals.ptr[l].outer)}
+        if DomainWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[l].flags) & LF_VALUECAP =? 0 {l=DomainWord(local_outer(int64(l)))}
         else if narrowed_var(l) not=? 0 {l=narrowed_var(l)}
         else {break}
     }
@@ -118,7 +119,7 @@ string_domains_finish=():>void=>$unsafe {
 # needed. A nonliteral write opens either domain conservatively.
 string_domain_capture=(inner:DomainWord outer:DomainWord):>void=>$unsafe {
     let root=outer
-    loop DomainWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[root].flags) & LF_VALUECAP =? 0 {root=DomainWord(locals.ptr[root].outer)}
+    loop DomainWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[root].flags) & LF_VALUECAP =? 0 {root=DomainWord(local_outer(int64(root)))}
     sd_capture(@string_domains @string_domain_captures inner root)
     statement_watch.text_domains=string_domains.length
 }
@@ -255,7 +256,7 @@ int_domain_write=(lhs:DomainWord value:DomainWord op:DomainWord):>void=>{
 }
 int_domain_capture=(inner:DomainWord outer:DomainWord):>void=>$unsafe {
     let root=outer
-    loop DomainWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[root].flags) & LF_VALUECAP =? 0 {root=DomainWord(locals.ptr[root].outer)}
+    loop DomainWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[root].flags) & LF_VALUECAP =? 0 {root=DomainWord(local_outer(int64(root)))}
     int_record(inner INT_CAPTURE root 0)
 }
 int_domain_settle=():>void=>{

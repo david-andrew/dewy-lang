@@ -102,7 +102,7 @@ main = ():
     dl_param_index[2] = 0
     param = dl_resolve(local(2), 1)
     assert(dl_symbolic(param) and dl_named(param) and dl_name(param) == "'beta'")
-    locals[3].flags = LF_CAPTURE; locals[3].outer = 2
+    locals[3].flags = LF_CAPTURE; local_set_outer(3, 2)
     assert(dl_must(param, dl_resolve(local(3), 1)))
     locals[4].flags = LF_ALIAS; locals[4].alias = i32(g)
     assert(dl_must(global, dl_resolve(local(4), 1)))

@@ -110,8 +110,10 @@ local_ident = (l: int) -> int:
     nodes[n].aux = 1; nodes[n].sym = i32(l)
     n
 local_of = (flags: int, outer: int) -> int:
-    locals.push(Local(flags=i32(flags), outer=i32(outer)))
-    locals.len() - 1
+    locals.push(Local(flags=i32(flags)))
+    idx = locals.len() - 1
+    if outer != 0: local_set_outer(idx, outer)
+    idx
 domains = () -> str:
     keys = string_domains.keys(); keys.sort()
     s = ""

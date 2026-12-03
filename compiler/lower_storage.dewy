@@ -6,7 +6,7 @@ from p"lower_closures.dewy" import (closure_scalar_environment drop_stack_closur
 from p"ir.jo" import (A_RC1 M_FLOAT M_HDR M_SIGNED VF VI VS ir ir_cold ir_pos)
 from p"lower.jo" import (BOX_HDR BuildItem HK LowerTypePlan LowerZero Place TempItem VC_AGG VC_FLT VC_INT VC_VOID Val arg_snapshots box_dflt_data building cond_depth ctl env_v lop_watch lower_epoch lower_has_nops lower_mark_serial lower_planning lower_types lower_zeros mt_active_off opt_release pinned_box pinned_type ro_starts rodata scope_defers scope_locals tl_cond tl_items tl_nop tl_values zero_ctls zero_state zero_wait)
 from p"ir.jo" import (CALL_IF_SHARED CALL_RC_DEC CALL_RC_INC CALL_STUB)
-from p"checker_state.dewy" import (SK)
+from p"checker_state.dewy" import (SK local_env_off local_outer local_vreg)
 from p"checks_thin.dewy" import (jd)
 from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_SHARED LF_VALUECAP locals prelude syms)
 from p"types.jo" import (T_INT T_MATH_INT fields prune ptr_size structs talign tkind tsize types variants)
@@ -767,7 +767,7 @@ field_place=(f:LSWord addr:LSWord write:bool slot:bool):>Place=>$unsafe {
 }
 share_root=(l:LSWord):>int64=>$unsafe {
     let r=l
-    loop LSWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and LSWord(locals.ptr[r].flags) & LF_VALUECAP =? 0 and locals.ptr[r].outer >? 0 {r=LSWord(locals.ptr[r].outer)}
+    loop LSWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and LSWord(locals.ptr[r].flags) & LF_VALUECAP =? 0 and local_outer(int64(r)) >? 0 {r=LSWord(local_outer(int64(r)))}
     return r
 }
 is_shared=(l:LSWord):>bool=>$unsafe {
@@ -783,9 +783,9 @@ store_type=(l:int64):>int64=>$unsafe {
     return t
 }
 cell_place=(l:LSWord):>Place=>$unsafe {
-    if LSWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {return Place[true e_addi(env_v LSWord(locals.ptr[l].env_off))]}
+    if LSWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 {return Place[true e_addi(env_v LSWord(local_env_off(int64(l))))]}
     if locals.ptr[l].offset >=? 0 {return Place[true e_slot(LSWord(locals.ptr[l].offset))]}
-    return Place[false LSWord(locals.ptr[l].vreg)]
+    return Place[false LSWord(local_vreg(int64(l)))]
 }
 check_cell_type=(l:LSWord):>void=>$unsafe {
     # (a cell holding a closure that holds the cell would never be freed: values that can hold

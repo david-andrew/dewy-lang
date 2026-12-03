@@ -7,7 +7,7 @@ from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_CHECKED NF_LANG_BODY NF_LOOPCOUNT NF_MUT add_flag has_flag mk nodes)
 from p"ast_rest.dewy" import (lambda_captures)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_DECL LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_VALUECAP ctxs cx fns locals loop_serials)
-from p"checker_state.dewy" import (Capture Local)
+from p"checker_state.dewy" import (Capture Local local_outer local_set_outer local_set_wloop local_wloop local_wloop_n local_wloop_p)
 from p"checks_thin.dewy" import (jd)
 from p"checks_loop_copies.dewy" import (loop_copy_write)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -67,7 +67,7 @@ capture_in=(c:CaptureWord l:CaptureWord):>CaptureWord=>{
         locals[outer].flags |= int32<overflow='wrap'>(LF_ADDR | LF_CAPTURED)
     } else {
         let r=outer
-        loop CaptureWord(locals[r].flags) & LF_CAPTURE not=? 0 and CaptureWord(locals[r].flags) & LF_VALUECAP =? 0 and locals[r].outer >? 0 {r=CaptureWord(locals[r].outer)}
+        loop CaptureWord(locals[r].flags) & LF_CAPTURE not=? 0 and CaptureWord(locals[r].flags) & LF_VALUECAP =? 0 and local_outer(int64(r)) >? 0 {r=CaptureWord(local_outer(int64(r)))}
         let d=CaptureWord(fns[inst].decl)
         if d not=? 0 and files[pos_file(nodes[d].pos)].is_dewy {
             task_copy_shared(r nodes[d].pos)
@@ -76,8 +76,9 @@ capture_in=(c:CaptureWord l:CaptureWord):>CaptureWord=>{
         }
         capture_root(r)
     }
-    locals.push(Local(name=locals[l].name type=locals[l].type owner=int32<overflow='wrap'>(inst) flags=int32<overflow='wrap'>(flags) pos=locals[l].pos outer=int32<overflow='wrap'>(outer)))
+    locals.push(Local(name=locals[l].name type=locals[l].type owner=int32<overflow='wrap'>(inst) flags=int32<overflow='wrap'>(flags) pos=locals[l].pos))
     let inner=CaptureWord(locals.length) - 1
+    if outer not=? 0 {local_set_outer(int64(inner) int64(outer))}
     if flags & LF_VALUECAP not=? 0 and locals[inner].type =? int32<overflow='wrap'>(T_STR) {string_domain_capture(inner outer)}
     if flags & LF_VALUECAP not=? 0 and locals[inner].type =? int32<overflow='wrap'>(T_MATH_INT) {int_domain_capture(inner outer)}
     fns[inst].caps.push(Capture(int32<overflow='wrap'>(outer) int32<overflow='wrap'>(inner)))
@@ -91,7 +92,7 @@ capture_local=(l:CaptureWord):>CaptureWord=>{
 
 capture_root=(l:CaptureWord):>void=>{
     let f=CaptureWord(locals[l].flags) | LF_CAPTURED
-    let w=CaptureWord(locals[l].wloop)
+    let w=CaptureWord(local_wloop(int64(l)))
     let d=CaptureWord(locals[l].dloops)
     if not files[pos_file(locals[l].pos)].is_dewy and w not=? 0 and loop_serials.length >? d and loop_serials[d] =? w {f |= LF_SHARED}
     locals[l].flags=int32<overflow='wrap'>(f)
@@ -148,7 +149,11 @@ note_write=(r:CaptureWord via_closure:bool pos:CaptureWord):>void=>$unsafe {
         locals[r].flags=int32<overflow='wrap'>(f | LF_SHARED)
         check_shareable(r pos)
     } else {
-        let d=CaptureWord(locals.ptr[r].dloops)
-        if loop_serials.length >? d {locals[r].wloop=int32<overflow='wrap'>(loop_serials.ptr[d])}
+        let d=CaptureWord(locals[r].dloops)
+        if loop_serials.length >? d {
+            let wv=int32<overflow='wrap'>(loop_serials.ptr[d])
+            if uint64<overflow='wrap'>(r) <? uint64<overflow='wrap'>(local_wloop_n) {local_wloop_p[r]=wv}
+            else {local_set_wloop(int64(r) int64(wv))}
+        }
     }
 }

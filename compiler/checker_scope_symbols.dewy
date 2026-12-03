@@ -7,12 +7,35 @@ from p"node_store.dewy" import (node_op)
 
 CheckerScopeSymbolsWord:type=int64<overflow='wrap'>
 let css_scopes_p:ptr<CheckerScope>=$unsafe (uint64(0) as ptr<CheckerScope>)
+let sym_perm_hi:CheckerScopeSymbolsWord=1
 css_bind_scopes=(s:ptr<CheckerScope>):>int64=>$unsafe {css_scopes_p=s; 0}
+sym_pin_perm=():>void=>{
+    let n=CheckerScopeSymbolsWord(syms.length)
+    if n >? sym_perm_hi {sym_perm_hi=n}
+}
+sym_pin_up_to=(hi:CheckerScopeSymbolsWord):>void=>{
+    if hi >? sym_perm_hi {sym_perm_hi=hi}
+}
+sym_mark_now=():>int64=>syms.length
+sym_reclaim=(mark0:int64):>void=>$unsafe {
+    let mark=CheckerScopeSymbolsWord(mark0)
+    let sp=syms.ptr
+    let h=(sp as ptr<CheckerScopeSymbolsWord>) - 3
+    if h[0] =? 1 and h[1] >? mark {
+        let to:CheckerScopeSymbolsWord=if sym_perm_hi >? mark {sym_perm_hi} else {mark}
+        if to <? h[1] {h[1]=to}
+    }
+}
+sym_perm_reset=():>void=>{sym_perm_hi=1}
 
 new_sym_push_slow=(name:CheckerScopeSymbolsWord kind:SK r:CheckerScopeSymbolsWord decl:CheckerScopeSymbolsWord):>void=>{
     if name <? -999999 {new_sym_push_slow(0 kind r decl); return}
     if cap(syms) <=? syms.length {syms.reserve(max(cap(syms) * 2 16384))}
     syms.push(Sym[name=int32<overflow='wrap'>(name) kind=kind ref=int32<overflow='wrap'>(r) decl=int32<overflow='wrap'>(decl)])
+    if kind not=? 'local' {
+        let n=CheckerScopeSymbolsWord(syms.length)
+        if n >? sym_perm_hi {sym_perm_hi=n}
+    }
 }
 
 new_sym=(name:CheckerScopeSymbolsWord kind:SK r:CheckerScopeSymbolsWord decl:CheckerScopeSymbolsWord):>CheckerScopeSymbolsWord=>$unsafe {
@@ -28,6 +51,7 @@ new_sym=(name:CheckerScopeSymbolsWord kind:SK r:CheckerScopeSymbolsWord decl:Che
         q[0].next=0
         q[0].surface=0
         sh[1]=int64(s + 1)
+        if kind not=? 'local' and s + 1 >? sym_perm_hi {sym_perm_hi=s + 1}
     } else {
         new_sym_push_slow(name kind r decl)
     }

@@ -1,4 +1,6 @@
+$runtime_checks
 # Shared checker state layouts. Storage stays with its existing writers.
+# Hot fields stay inline (32 bytes); cold/lowering-only fields live in demand-driven side tables.
 Local:type=[
     name:int32=0
     type:int32=0
@@ -6,14 +8,9 @@ Local:type=[
     const_init:int32=0 # checked initializer for constant-expression contexts
     alias:int32=0
     owner:int32=0
-    pos:int64=0
     offset:int32=0
-    env_off:int32=0
-    vreg:int32=0
-    outer:int32=0 # LF_CAPTURE: the enclosing function's variable this one captures
     dloops:int32=0 # loops being checked when it was declared
-    soa:int32=0 # LF_SOAELEM: the (unchecked) ps[i] it stands for
-    wloop:int32=0 # outermost loop (inside its scope) that modifies it before any capture
+    pos:int64=0
 ]
 
 Global:type=[
@@ -198,3 +195,131 @@ ValueLoop:type=[
     route:int64=0 # the checked source: a binding or a field path of one
     name:int64=0 # the element's name
 ]
+
+# Demand-driven cold Local fields so Local stays 40 bytes (down from 64B, zero overhead on hot fields).
+# Lazy flat arrays hold outer/env_off/vreg (int32, untouched until first write, inlined O(1) reads without call bloat);
+# sparse dicts with n==0 fast paths and noinline slow paths hold <0.1% loop fields (soa, wloop).
+StateWord:type=int64<overflow='wrap'>
+let local_soa_map:dict<int64 int32>=dict<int64 int32>()
+let local_soa_n:StateWord=0
+let local_wloop_arr:array<int32>=[]
+let local_wloop_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let local_wloop_n:StateWord=0
+let local_outer_arr:array<int32>=[]
+let local_outer_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let local_outer_n:StateWord=0
+let local_env_off_arr:array<int32>=[]
+let local_env_off_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let local_env_off_n:StateWord=0
+let local_vreg_arr:array<int32>=[]
+let local_vreg_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
+let local_vreg_n:StateWord=0
+
+local_cold_reset=():>void=>$unsafe {
+    if local_soa_n >? 0 {local_soa_map=dict<int64 int32>(); local_soa_n=0}
+    if local_wloop_arr.length >? 0 {local_wloop_arr=[]}
+    local_wloop_p=uint64(0) as ptr<int32>
+    local_wloop_n=0
+    if local_outer_arr.length >? 0 {local_outer_arr=[]}
+    local_outer_p=uint64(0) as ptr<int32>
+    local_outer_n=0
+    if local_env_off_arr.length >? 0 {local_env_off_arr=[]}
+    local_env_off_p=uint64(0) as ptr<int32>
+    local_env_off_n=0
+    if local_vreg_arr.length >? 0 {local_vreg_arr=[]}
+    local_vreg_p=uint64(0) as ptr<int32>
+    local_vreg_n=0
+}
+
+local_soa_slow=(l:int64):>int64=>{
+    if l <? -999999 {return local_soa_slow(0)}
+    int64(local_soa_map.get(l) ?? int32(0))
+}
+local_soa=(l:int64):>int64=>{
+    if local_soa_n =? 0 {return 0}
+    local_soa_slow(l)
+}
+local_set_soa=(l:int64 v:int64):>void=>{
+    if v =? 0 and local_soa_n =? 0 {return}
+    local_soa_map[l]=int32<overflow='wrap'>(v)
+    local_soa_n=StateWord(local_soa_map.length)
+}
+
+local_wloop_grow=(l:StateWord):>void=>$unsafe {
+    if l <? -999999 {local_wloop_grow(0); return}
+    let want:StateWord=l + 256
+    let nc:StateWord=if local_wloop_n * 2 >? want {local_wloop_n * 2} else {want}
+    if nc <? 1024 {nc=1024}
+    local_wloop_arr.resize(int64(nc))
+    local_wloop_p=local_wloop_arr.ptr
+    local_wloop_n=StateWord(local_wloop_arr.length)
+}
+local_wloop=(l:int64):>int64=>$unsafe {
+    if uint64<overflow='wrap'>(l) <? uint64<overflow='wrap'>(local_wloop_n) {int64(local_wloop_p[l])} else {0}
+}
+local_set_wloop=(l:int64 v:int64):>void=>$unsafe {
+    if v =? 0 and uint64<overflow='wrap'>(l) >=? uint64<overflow='wrap'>(local_wloop_n) {return}
+    let li=StateWord(l)
+    if li <? 0 {return}
+    if li >=? local_wloop_n {local_wloop_grow(li)}
+    local_wloop_p[li]=int32<overflow='wrap'>(v)
+}
+
+local_outer_grow=(l:StateWord):>void=>$unsafe {
+    if l <? -999999 {local_outer_grow(0); return}
+    let want:StateWord=l + 256
+    let nc:StateWord=if local_outer_n * 2 >? want {local_outer_n * 2} else {want}
+    if nc <? 1024 {nc=1024}
+    local_outer_arr.resize(int64(nc))
+    local_outer_p=local_outer_arr.ptr
+    local_outer_n=StateWord(local_outer_arr.length)
+}
+local_outer=(l:int64):>int64=>$unsafe {
+    if uint64<overflow='wrap'>(l) <? uint64<overflow='wrap'>(local_outer_n) {int64(local_outer_p[l])} else {0}
+}
+local_set_outer=(l:int64 v:int64):>void=>$unsafe {
+    if v =? 0 and uint64<overflow='wrap'>(l) >=? uint64<overflow='wrap'>(local_outer_n) {return}
+    let li=StateWord(l)
+    if li <? 0 {return}
+    if li >=? local_outer_n {local_outer_grow(li)}
+    local_outer_p[li]=int32<overflow='wrap'>(v)
+}
+
+local_env_off_grow=(l:StateWord):>void=>$unsafe {
+    if l <? -999999 {local_env_off_grow(0); return}
+    let want:StateWord=l + 256
+    let nc:StateWord=if local_env_off_n * 2 >? want {local_env_off_n * 2} else {want}
+    if nc <? 1024 {nc=1024}
+    local_env_off_arr.resize(int64(nc))
+    local_env_off_p=local_env_off_arr.ptr
+    local_env_off_n=StateWord(local_env_off_arr.length)
+}
+local_env_off=(l:int64):>int64=>$unsafe {
+    if uint64<overflow='wrap'>(l) <? uint64<overflow='wrap'>(local_env_off_n) {int64(local_env_off_p[l])} else {0}
+}
+local_set_env_off=(l:int64 v:int64):>void=>$unsafe {
+    if v =? 0 and uint64<overflow='wrap'>(l) >=? uint64<overflow='wrap'>(local_env_off_n) {return}
+    let li=StateWord(l)
+    if li <? 0 {return}
+    if li >=? local_env_off_n {local_env_off_grow(li)}
+    local_env_off_p[li]=int32<overflow='wrap'>(v)
+}
+
+local_vreg_grow=(l:StateWord):>void=>$unsafe {
+    if l <? -999999 {local_vreg_grow(0); return}
+    let want:StateWord=l + 512
+    let nc:StateWord=if local_vreg_n * 2 >? want {local_vreg_n * 2} else {want}
+    if nc <? 2048 {nc=2048}
+    local_vreg_arr.resize(int64(nc))
+    local_vreg_p=local_vreg_arr.ptr
+    local_vreg_n=StateWord(local_vreg_arr.length)
+}
+local_vreg=(l:int64):>int64=>$unsafe {
+    if uint64<overflow='wrap'>(l) <? uint64<overflow='wrap'>(local_vreg_n) {int64(local_vreg_p[l])} else {0}
+}
+local_set_vreg=(l:int64 v:int64):>void=>$unsafe {
+    let li=StateWord(l)
+    if li <? 0 {return}
+    if li >=? local_vreg_n {local_vreg_grow(li)}
+    local_vreg_p[li]=int32<overflow='wrap'>(v)
+}

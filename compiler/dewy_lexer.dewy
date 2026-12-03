@@ -297,7 +297,7 @@ let dx_cur_cls:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 # 1..25=solo 1-char op (value IS DewyToken ordinal), 26=multi-char op starter,
 # 27=quote, 28=#, 29=$, 30=\, 31=other/invalid, 32=non-ASCII ident start (dk-22 => 5..10),
 # 128=digit (0-9), 129=ASCII ident start (A-Z, a-z, _). ASCII ident cont is >=? 128.
-const dx_fast_tbl:array<uint8>=[
+const dx_fast_tbl:array<uint8 length=256>=[
     31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 \
     31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 \
     31 24 27 28 29 26 26 27  1  2 26 26 11 26 26 26 \
@@ -340,6 +340,27 @@ const DX_LEN_MASK:array<uint64 length=16>=[
     0 0xFF 0xFFFF 0xFFFFFF 0xFFFFFFFF 0xFFFFFFFFFF 0xFFFFFFFFFFFF 0xFFFFFFFFFFFFFF \
     0xFFFFFFFFFFFFFFFF 0 0 0 0 0 0 0
 ]
+# 16-byte aligned SSE2 constants for __dx_ident_len16 (digits, A-Z/a-z, '_').
+const DX_IDENT_SIMD:array<uint64 length=12>=[
+    0x5050505050505050 0x5050505050505050 \
+    0x8989898989898989 0x8989898989898989 \
+    0x2020202020202020 0x2020202020202020 \
+    0x1F1F1F1F1F1F1F1F 0x1F1F1F1F1F1F1F1F \
+    0x9999999999999999 0x9999999999999999 \
+    0x5F5F5F5F5F5F5F5F 0x5F5F5F5F5F5F5F5F
+]
+
+# Private bounded 16-byte ASCII identifier scanner; lowered on x86-64 to findbyte(4).
+__dx_ident_len16=(p:ptr<uint8> s:DxWord):>DxWord=>$unsafe {
+    if DX_IDENT_SIMD[0] =? 0 {return 0}
+    let n:DxWord=0
+    loop n <? 16 {
+        let c=p[s + n]
+        if (c >=? 97 and c <=? 122) or (c >=? 65 and c <=? 90) or (c >=? 48 and c <=? 57) or c =? 95 {n += 1}
+        else {break}
+    }
+    n
+}
 
 let dx_id1_arr:array<int32>=[]
 let dx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
@@ -403,10 +424,16 @@ dx_handle_kw_suffix=(bytes:ptr<uint8> i:DxWord stopw:DxWord id:DxWord sl:ptr<Dew
     i
 }
 
-dx_intern_finish=(bytes:ptr<uint8> i0:DxWord stopw:DxWord flags:DxWord sl:ptr<uint64>):>DxWord=>$unsafe {
-    if i0 <? 0 {return dx_intern_finish(bytes 0 stopw flags sl)}
+dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr<uint64>):>DxWord=>$unsafe {
+    if i0_in <? 0 {return dx_intern_finish(bytes 0 stopw flags sl)}
     let start:DxWord=DxWord(sl[1])
+    let i0:DxWord=i0_in
     let n:DxWord=i0 - start
+    if n =? 16 {
+        loop dx_fast_tbl[bytes[i0]] >=? 128 {i0+=1}
+        sl[2]=DxUWord(i0)
+        n=i0 - start
+    }
     if n >? 8 and n <=? 16 {
         let icp=dx_ic_p
         let k0:DxUWord=((bytes + start) as ptr<uint64>)[0]
@@ -495,7 +522,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0:DxWord stopw:DxWord flags:DxWord sl:ptr<ui
     if id <? dx_g_word_count {
         let sym_u64=DxUWord(dx_g_word_tags[id])
         let kind_u64:DxUWord=if id =? dx_g_state.true_id or id =? dx_g_state.false_id {3} else {2}
-        if n >=? 2 and n <=? 8 {
+        if n >=? 1 and n <=? 8 and not (n =? 1 and bytes[start] =? b'r') {
             let icp=dx_ic_p
             let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
             let sfx_bit:DxUWord=if id =? dx_g_state.is_id or id =? dx_g_state.isnt_id or id =? dx_g_state.in_id or dx_g_words[id] =? 'kw_and' or dx_g_words[id] =? 'kw_or' or dx_g_words[id] =? 'kw_xor' {DxUWord(1) << 16} else {0}
@@ -529,13 +556,13 @@ dx_intern_finish=(bytes:ptr<uint8> i0:DxWord stopw:DxWord flags:DxWord sl:ptr<ui
         }
         return i0
     }
-    if n =? 1 and bytes[start] <? 128 and id >? 0 {
-        dx_id1_p[bytes[start]]=int32<overflow='wrap'>(id)
+    if n =? 1 and bytes[start] =? b'r' and id >? 0 {
+        dx_id1_p[114]=int32<overflow='wrap'>(id)
         if dx_id1_sample_id =? 0 {
             dx_id1_sample_id=id
             dx_id1_sample_ptr=dx_ntp[id]
         }
-    } else if n >=? 2 and n <=? 8 {
+    } else if n >=? 1 and n <=? 8 and not (n =? 1 and bytes[start] =? b'r') {
         let icp=dx_ic_p
         let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
         let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
@@ -694,11 +721,11 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
     i + 1
 }
 
-# Tight register-resident Dewy scan loop: 6 live locals (bytes, i, chunk, sl, flags, tbl)
-# fit in the 6 callee-saved registers; outer loop bounds each chunk by remaining
-# token slots so the inner loop skips dx_g_slots_guard checks; short-lived c0/dk
-# never span a call; flags packs space (1) and newline (256) into DewyLexeme[3].
-dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$unsafe {
+# Tight register-resident Dewy scan loop: 6 live locals (bytes, i, stopw, chunk, sl, flags)
+# fit in the 6 callee-saved registers; dx_fast_tbl lives in .rodata; outer loop bounds each
+# chunk by remaining token slots so the inner loop skips dx_g_slots_guard checks;
+# flags packs space (1) and newline (256) into DewyLexeme[3].
+dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
     let i:DxWord=i0
     let sl=dx_g_slots as ptr<uint64>
     let flags:DxWord=0
@@ -772,74 +799,57 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
                 }
             }
         }
-        let dk=tbl[c0]
-        if dk =? 129 {
-            if tbl[bytes[i + 1]] >=? 128 {
-                let start:DxWord=i
-                i+=2
-                loop tbl[bytes[i]] >=? 128 {
-                    let c1=bytes[i + 1]
-                    i+=2
-                    if tbl[c1] <? 128 {i-=1; break}
-                }
-                let n:DxWord=i - start
-                sl[1]=DxUWord(start)
-                sl[2]=DxUWord(i)
-                if n <=? 8 {
-                    let icp=dx_ic_p
-                    let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
-                    let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
-                    if slot[0] =? key {
-                        let v=slot[1]
-                        if (v transmute int64) >=? 0 {
-                            sl[0]=v
-                            sl[3]=DxUWord(flags)
-                        } else {
-                            let id_u=(v << 1) >> 33
-                            sl[0]=(v & 0xFF) | (id_u << 32)
-                            sl[3]=DxUWord(flags) | (((v >> 8) & 0xFF) << 32)
-                            if (v & 0x10000) not=? 0 and (bytes[i] =? b'=' or bytes[i] =? b'?') {
-                                i=dx_handle_kw_suffix(bytes i stopw DxWord(id_u) (sl as ptr<DewyLexeme>))
-                            }
+        if dx_fast_tbl[c0] =? 129 {
+            let start:DxWord=i
+            let n:DxWord=__dx_ident_len16(bytes start)
+            i=start + n
+            sl[1]=DxUWord(start)
+            sl[2]=DxUWord(i)
+            if n <=? 8 {
+                let icp=dx_ic_p
+                let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
+                let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 53) << 1)
+                if slot[0] =? key {
+                    let v=slot[1]
+                    if (v transmute int64) >=? 0 {
+                        sl[0]=v
+                        sl[3]=DxUWord(flags)
+                    } else {
+                        let id_u=(v << 1) >> 33
+                        sl[0]=(v & 0xFF) | (id_u << 32)
+                        sl[3]=DxUWord(flags) | (((v >> 8) & 0xFF) << 32)
+                        if (v & 0x10000) not=? 0 and (bytes[i] =? b'=' or bytes[i] =? b'?') {
+                            i=dx_handle_kw_suffix(bytes i stopw DxWord(id_u) (sl as ptr<DewyLexeme>))
                         }
+                    }
+                    sl=sl + 4
+                    flags=0
+                    continue
+                }
+                if key =? 114 {
+                    let q1=bytes[i]
+                    if q1 =? b'"' or q1 =? b'\'' {
+                        i=dx_handle_raw_or_unicode(bytes start stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
+                        sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+                        flags=dx_g_flags
+                        break
+                    }
+                    let id1=DxWord(dx_id1_p[114])
+                    if id1 >? 0 {
+                        sl[0]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id1)) << 32)
+                        sl[3]=DxUWord(flags)
                         sl=sl + 4
                         flags=0
                         continue
                     }
                 }
-                i=dx_intern_finish(bytes i stopw flags sl)
-                sl=sl + 4
-                flags=0
-                continue
             }
-            let ch1=bytes[i]
-            if ch1 =? b'r' {
-                let q1=bytes[i + 1]
-                if q1 =? b'"' or q1 =? b'\'' {
-                    i=dx_handle_raw_or_unicode(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
-                    sl=(dx_g_slots + dx_g_count) as ptr<uint64>
-                    flags=dx_g_flags
-                    break
-                }
-            }
-            let id1=DxWord(dx_id1_p[ch1])
-            if id1 >? 0 {
-                sl[0]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id1)) << 32)
-                sl[1]=DxUWord(i)
-                sl[2]=DxUWord(i + 1)
-                sl[3]=DxUWord(flags)
-                sl=sl + 4
-                flags=0
-                i+=1
-                continue
-            }
-            sl[1]=DxUWord(i)
-            sl[2]=DxUWord(i + 1)
-            i=dx_intern_finish(bytes (i + 1) stopw flags sl)
+            i=dx_intern_finish(bytes i stopw flags sl)
             sl=sl + 4
             flags=0
             continue
         }
+        let dk=dx_fast_tbl[bytes[i]]
         if dk <=? 25 {
             let sym_u64=DxUWord(dk)
             sl[0]=1
@@ -880,7 +890,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord tbl:ptr<uint8>):>DxWord=>$u
         if dk =? 128 {
             let start:DxWord=i
             let c1=bytes[i + 1]
-            if not (bytes[start] =? b'0' and (c1 >=? 128 or tbl[c1] =? 129)) {
+            if not (bytes[start] =? b'0' and (c1 >=? 128 or dx_fast_tbl[c1] =? 129)) {
                 i+=1
                 loop b'0' <=? bytes[i] and bytes[i] <=? b'9' {i+=1}
                 let ec=bytes[i]
@@ -984,7 +994,7 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
         mem_set(tmp_bytes.ptr + stopw uint8(0) 16)
         bytes=tmp_bytes.ptr
     }
-    let count=dx_lex_loop(bytes DxWord(begin) stopw dx_fast_tbl.ptr)
+    let count=dx_lex_loop(bytes DxWord(begin) stopw)
     dx_ic_min_len=DxWord(state.texts[0].length)
     out=dx_g_out
     dx_g_out=[]

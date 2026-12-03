@@ -1,5 +1,6 @@
 $runtime_checks
 from p"numeric_library_types.dewy" import (is_nd)
+from p"checker_state.dewy" import (local_set_vreg local_vreg)
 from p"expression_types.dewy" import (ntype)
 
 from p"checked_eval.dewy" import (cx_token_values)
@@ -302,7 +303,7 @@ exm_word=(n0:ExactLoopWord):>int64=>$unsafe {
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
         let l=ExactLoopWord(nodes.ptr[n].sym)
         loop j in [0..exm_elements.length) {
-            if exm_elements[j] =? l {return exm_element(ExactLoopWord(locals.ptr[l].vreg) exm_arrays[j])}
+            if exm_elements[j] =? l {return exm_element(ExactLoopWord(local_vreg(int64(l))) exm_arrays[j])}
         }
         return math_word_expr(n)
     }
@@ -326,7 +327,7 @@ exm_tagged_word=(n0:ExactLoopWord):>int64=>$unsafe {
     let n=exl_strip(n0)
     if not exm_tagged_source(n) {return e_bin('shl' VI exm_word(n) e_iconst(1))}
     let k=nodes.ptr[n].kind
-    if k =? 'ident' {return ExactLoopWord(locals.ptr[ExactLoopWord(nodes.ptr[n].sym)].vreg)}
+    if k =? 'ident' {return ExactLoopWord(local_vreg(int64(ExactLoopWord(nodes.ptr[n].sym))))}
     if k =? 'unary' {return e_un('neg' VI exm_tagged_word(ExactLoopWord(nodes.ptr[n].a)))}
     if k =? 'binary' {
         let op=cx_token_values.ptr[ExactLoopWord(node_op(nodes.ptr[n].op_ext))]
@@ -347,13 +348,13 @@ exm_tagged_word=(n0:ExactLoopWord):>int64=>$unsafe {
 # the nonempty test; each version has private element and induction registers.
 exm_stride_loop=(s:ExactLoopWord assignment:ExactLoopWord count:ExactLoopWord splat:ExactLoopWord):>void=>$unsafe {
     let induction=ExactLoopWord(nodes.ptr[s].sym)
-    let old_ctr=locals.ptr[induction].vreg
+    let old_ctr=local_vreg(int64(induction))
     let ctr=vreg(VI)
-    locals.ptr[induction].vreg=int32(ctr)
+    local_set_vreg(int64(induction) int64(int32(ctr)))
     let old_elements:array<int64>=[]
     loop l in exm_elements {
-        old_elements.push(ExactLoopWord(locals.ptr[l].vreg))
-        locals.ptr[l].vreg=int32(vreg(VI))
+        old_elements.push(ExactLoopWord(local_vreg(int64(l))))
+        local_set_vreg(int64(l) int64(int32(vreg(VI))))
     }
     e_mov(ctr e_iconst(0));
     blk()
@@ -366,13 +367,13 @@ exm_stride_loop=(s:ExactLoopWord assignment:ExactLoopWord count:ExactLoopWord sp
         starts.push(start)
         let base=e_bin('add' VI pointer e_bin('shl' VI start e_iconst(3)))
         bases.push(base)
-        if j =? splat {e_mov(ExactLoopWord(locals.ptr[exm_elements[j]].vreg) e_load(VI base 24 8));}
+        if j =? splat {e_mov(ExactLoopWord(local_vreg(int64(exm_elements[j]))) e_load(VI base 24 8));}
     }
     lop()
     loop j in [0..exm_arrays.length) {
         if j =? splat {continue}
         let address=e_bin('add' VI bases[j] e_bin('shl' VI ctr e_iconst(3)))
-        e_mov(ExactLoopWord(locals.ptr[exm_elements[j]].vreg) e_load(VI address 24 8));
+        e_mov(ExactLoopWord(local_vreg(int64(exm_elements[j]))) e_load(VI address 24 8));
     }
     let mathematical=prune(ExactLoopWord(locals.ptr[induction].type)) =? T_MATH_INT
     if mathematical {math_word_regs[induction]=ctr}
@@ -388,8 +389,8 @@ exm_stride_loop=(s:ExactLoopWord assignment:ExactLoopWord count:ExactLoopWord sp
         }
     }
     endc();
-    locals.ptr[induction].vreg=old_ctr
-    loop j in [0..exm_elements.length) {locals.ptr[exm_elements[j]].vreg=int32(old_elements[j])}
+    local_set_vreg(int64(induction) int64(old_ctr))
+    loop j in [0..exm_elements.length) {local_set_vreg(int64(exm_elements[j]) int64(int32(old_elements[j])))}
 }
 exm_stride_versions=(s:ExactLoopWord assignment:ExactLoopWord count:ExactLoopWord):>bool=>$unsafe {
     let induction=ExactLoopWord(nodes.ptr[s].sym)

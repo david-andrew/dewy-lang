@@ -1,4 +1,5 @@
 from p"facts_index_proofs.dewy" import (fact_storage_loop)
+from p"checker_state.dewy" import (local_set_vreg local_vreg)
 $runtime_checks
 from p"checker_narrow_writes.dewy" import (alias_global)
 from p"expression_types.dewy" import (ntype)
@@ -49,7 +50,7 @@ param_view_decl=(s:LVWord l:LVWord):>bool=>$unsafe {
     if (type_has_fn(t) and callback_local(l) <? 0) or not type_eq(ntype(iv) t) {return false}
     # Treat this binding as another read-only view of the parameter. It owns
     # no reference and must not be dropped as a separately initialized local.
-    locals.ptr[l].vreg = locals.ptr[source].vreg;
+    local_set_vreg(int64(l) int64(local_vreg(int64(source))));
     locals.ptr[l].offset = locals.ptr[source].offset;
     locals.ptr[l].flags = int32<overflow='wrap'>(fl | LF_PARAM);
     return true
@@ -82,7 +83,7 @@ held_opt_reg=(e:LVWord):>int64=>$unsafe {
     if held_views.length =? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32<overflow='wrap'>(1) {return -1}
     let l:LVWord=LVWord(nodes.ptr[e].sym)
     if LVWord(locals.ptr[l].flags) & LF_HELDVIEW =? 0 or tkind(LVWord(locals.ptr[l].type)) not=? 'opt' {return -1}
-    return LVWord(locals.ptr[l].vreg)
+    return LVWord(local_vreg(int64(l)))
 }
 held_encode_addr=(addr:LVWord t:LVWord):>int64=>$unsafe {
     if tkind(t) not=? 'opt' {return addr}

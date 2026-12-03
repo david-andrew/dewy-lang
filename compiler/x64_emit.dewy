@@ -2747,6 +2747,44 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     let p=XWord(ins[0].a)
     let n=XWord(ins[0].b)
     let byte=XWord(ins[0].c)
+    if ins[0].imm =? 4 or ins[0].imm =? 5 {
+        # Branchless 16-byte SSE2 identifier span at p + idx (imm=4: ASCII [A-Za-z0-9_];
+        # imm=5: also bytes >= 0x80 for UTF-8). Returns 0..16.
+        # Caller guarantees 16 readable bytes at p + idx and 16-byte aligned 96-byte table at byte.
+        # Clobbers only scratch rax/rcx/rdx and xmm0/xmm1/xmm15.
+        if vloc[d] =? LOC_NONE {return}
+        let allow_hi=ins[0].imm =? 5
+        let base_r=reg_of(p  RDX)
+        let idx_r=reg_of(n  RAX)
+        let tbl_r=reg_of(byte  RCX)
+        let dr=dreg(d  RAX)
+        use_index(idx_r  0)
+        sse_rm(0xF3  0x6F  0  base_r  0)
+        cur_index = -1
+        sse_rr(0x66  0x6F  1  0)
+        sse_rr(0x66  0x6F  15  0)
+        sse_rm(0x66  0xFC  1  tbl_r  0)
+        sse_rm(0x66  0xEB  15  tbl_r  32)
+        if not allow_hi {sse_rm(0x66  0x74  0  tbl_r  80)}
+        sse_rm(0x66  0x64  1  tbl_r  16)
+        sse_rm(0x66  0xFC  15  tbl_r  48)
+        sse_rm(0x66  0x64  15  tbl_r  64)
+        sse_rr(0x66  0xDB  1  15)
+        if allow_hi {
+            sse_rr(0x66  0x6F  15  0)
+            sse_rm(0x66  0x74  15  tbl_r  80)
+            sse_rr(0x66  0xEB  0  15)
+        }
+        sse_rr(0x66  0xDF  0  1)
+        sse_rr(0x66  0xD7  RAX  0)
+        b(0x0D)
+        b32(0x10000)
+        rex(false  dr  0  RAX  false)
+        b16(0xBC0F)
+        modrr(dr  RAX)
+        st(d  dr)
+        return
+    }
     let invert=ins[0].imm & 1 not=? 0
     let wide=ins[0].imm & 2 not=? 0
     if vloc[d] =? LOC_NONE {return}

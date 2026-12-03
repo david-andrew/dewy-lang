@@ -1,10 +1,10 @@
 from p"directives.jo" import (dir_code_any dir_code_owner)
 $runtime_checks
 
-from p"lower_primitives.dewy" import (e_gaddr global_addr_off rt rt_global)
+from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off rt rt_global)
 from p"lower_closures.dewy" import (env_layout)
 from p"node_store.dewy" import (NK node_aux2)
-from p"checker_state.dewy" import (SK)
+from p"checker_state.dewy" import (SK local_set_vreg local_vreg)
 from p"partition.jo" import (partition_mode)
 from p"exact_reset_loop.jo" import (exr_fast exr_locals)
 from p"exact_loop.jo" import (exm_censuses exm_produced_flags exm_produced_widths exact_loop_fast)
@@ -92,6 +92,8 @@ let line_scan_id:LFnWord=-1
 let dx_lazy_scan_id:LFnWord=-1
 let sc_nl0_fast_id:LFnWord=-1
 let lx_nl0_fast_id:LFnWord=-1
+let lx_ident_len16_id:LFnWord=-1
+let dx_ident_len16_id:LFnWord=-1
 find_bytes_set=(name:LFnWord):>int64=>$unsafe {
     if find_ids.length =? 0 {
         loop nm in ["__find_delim" "__find_newline" "__find_line_delim" "__find_line_delim4" "__find_line_delim8" "__memchr"] {find_ids.push(intern(nm));}
@@ -137,7 +139,7 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         let pv:LFnWord=0
         if LFnWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 or vc(t) =? VC_AGG {pv=vreg(VI)}
         else {pv=vreg(vt_of(t))}
-        locals.ptr[l].vreg = int32<overflow='wrap'>(pv);
+        local_set_vreg(int64(l) int64(int32<overflow='wrap'>(pv)));
         locals.ptr[l].offset = -1;
     }
     ir.nparams = ir.vtypes.length;
@@ -219,6 +221,28 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
             }
         }
     }
+    if fns.ptr[f].decl not=? 0 and not target_arm64 and not target_wasm and not dbg_on and ident_simd_ro_off >=? 0 and ir.nparams =? 2 and ir.ret =? VI {
+        if lx_ident_len16_id <? 0 {
+            lx_ident_len16_id=intern("__lx_ident_len16")
+            dx_ident_len16_id=intern("__dx_ident_len16")
+        }
+        let decl=LFnWord(fns.ptr[f].decl)
+        let dname=LFnWord(nodes.ptr[decl].name)
+        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id {
+            let sf=pos_file(nodes.ptr[decl].pos)
+            let want=if dname =? lx_ident_len16_id {"lexer_scan.dewy"} else {"dewy_lexer.dewy"}
+            let want_slash=if dname =? lx_ident_len16_id {"/lexer_scan.dewy"} else {"/dewy_lexer.dewy"}
+            if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want) {
+                ir.raw_mem = true;
+                let tbl=e_daddr(ident_simd_ro_off)
+                let result=vreg(VI)
+                let mode:LFnWord=if dname =? lx_ident_len16_id {5} else {4}
+                emit('findbyte' VI result 0 1 tbl mode);
+                e_ret(result);
+                return
+            }
+        }
+    }
     if fns.ptr[f].decl not=? 0 and not target_arm64 and not target_wasm and not dbg_on and ir.nparams =? 3 and ir.ret =? VI and want_cpu_flag {
         if dx_lazy_scan_id <? 0 {
             dx_lazy_scan_id=intern("__dx_lazy_scan")
@@ -282,9 +306,9 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         }
         loop l in fns.ptr[f].params {
             let t=prune(LFnWord(locals.ptr[l].type))
-            if types.ptr[t].kind =? 'int_' and tsize(t) <? 8 and LFnWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {e_mov(LFnWord(locals.ptr[l].vreg) norm(LFnWord(locals.ptr[l].vreg) t));}
+            if types.ptr[t].kind =? 'int_' and tsize(t) <? 8 and LFnWord(locals.ptr[l].flags) & LF_MUTPARAM =? 0 {e_mov(LFnWord(local_vreg(int64(l))) norm(LFnWord(local_vreg(int64(l))) t));}
             # (a string from C is its `char *`: its bytes up to the zero, copied)
-            if types.ptr[t].kind =? 'str_' and files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy {e_mov(LFnWord(locals.ptr[l].vreg) e_call1(rt("__cstr") LFnWord(locals.ptr[l].vreg) VI));}
+            if types.ptr[t].kind =? 'str_' and files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy {e_mov(LFnWord(local_vreg(int64(l))) e_call1(rt("__cstr") LFnWord(local_vreg(int64(l))) VI));}
     # Bind read-only Dewy value parameters before allocating local storage.
     # These declarations form a contiguous synthetic prefix. Rebind on every
     # lowering so watch/repl and debug builds cannot reuse old virtual registers.
@@ -317,25 +341,25 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
             if copy_inputs.length >? 0 and copy_inputs.has(l) and (not files.ptr[pos_file(nodes.ptr[LFnWord(fns.ptr[f].decl)].pos)].is_dewy or ownership_consumers.length not=? 0 and ownership_consumers.has(LFnWord(fns.ptr[f].decl))) {
                 let s=new_temp(t)
                 # (a place parameter's vreg is the caller's address: the value copied from there)
-                let v=LFnWord(locals.ptr[l].vreg)
+                let v=LFnWord(local_vreg(int64(l)))
                 if fl & LF_MUTPARAM not=? 0 and vc(t) not=? VC_AGG {v = load_val(t v 0);}
                 store_val(t e_slot(s) 0 v);
                 locals.ptr[l].offset = int32<overflow='wrap'>(s);
                 # (the body reads and writes the owned copy, which its drop then sees)
-                if fl & LF_MUTPARAM not=? 0 or vc(t) =? VC_AGG {e_mov(LFnWord(locals.ptr[l].vreg) e_slot(s));}
+                if fl & LF_MUTPARAM not=? 0 or vc(t) =? VC_AGG {e_mov(LFnWord(local_vreg(int64(l))) e_slot(s));}
                 continue
             }
             if fl & LF_ADDR not=? 0 and fl & LF_MUTPARAM =? 0 and vc(t) not=? VC_AGG {
                 # address-taken scalar parameter: move to memory
                 let s=new_slot(8 8)
-                store_val(t e_slot(s) 0 LFnWord(locals.ptr[l].vreg));
+                store_val(t e_slot(s) 0 LFnWord(local_vreg(int64(l))));
                 locals.ptr[l].offset = int32<overflow='wrap'>(s);
             }
             continue
         }
         locals.ptr[l].offset = -1;
         if fl & LF_BYREF not=? 0 {
-            locals.ptr[l].vreg = int32<overflow='wrap'>(vreg(VI));
+            local_set_vreg(int64(l) int64(int32<overflow='wrap'>(vreg(VI))));
             continue
         }
         t=store_type(l)
@@ -349,10 +373,10 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
             }
             continue
         }
-        locals.ptr[l].vreg = int32<overflow='wrap'>(vreg(vt_of(t)));
+        local_set_vreg(int64(l) int64(int32<overflow='wrap'>(vreg(vt_of(t)))));
         if is_managed(t) {
             let at=ir.code.length
-            e_mov(LFnWord(locals.ptr[l].vreg) e_iconst(0));
+            e_mov(LFnWord(local_vreg(int64(l))) e_iconst(0));
             zero_defer(l t fl at);
         }
     }

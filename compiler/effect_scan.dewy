@@ -617,13 +617,13 @@ effect_body_moves_out=(body:EffectScanWord depth:EffectScanWord=0 result:bool=tr
     effect_moved_out[value]=true
     effect_moves_out(source depth + 1)
 }
-let es_seen:array<uint16>=[]
+let es_seen:array<uint8>=[]
 let es_seen_gen:EffectScanWord=1
 let es_seen_lazy_cap:EffectScanWord=0
 let es_fn_gen:array<int32>=[]
-let es_fn_stamp:array<uint16>=[]
+let es_fn_stamp:array<uint8>=[]
 let es_fn_gen_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
-let es_fn_stamp_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
+let es_fn_stamp_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let es_fn_n:EffectScanWord=0
 let es_stamp_next:EffectScanWord=0
 let es_ro_owner:EffectScanWord=-1
@@ -640,7 +640,7 @@ effect_seen_reset=():>void=>$unsafe {
     es_fn_gen=[]
     es_fn_stamp=[]
     es_fn_gen_p=uint64(0) as ptr<int32>
-    es_fn_stamp_p=uint64(0) as ptr<uint16>
+    es_fn_stamp_p=uint64(0) as ptr<uint8>
     es_fn_n=0
     es_stamp_next=0
 }
@@ -649,12 +649,12 @@ effect_seen_ensure=(want0:int64):>void=>$unsafe {
     if want <=? es_seen.length {return}
     if es_seen.length =? 0 and cap(es_seen) =? 0 and want >=? 4096 {
         let cap_n:EffectScanWord=if want * 2 >? 131073 {want * 2} else {131073}
-        let p=__alloc(24 + cap_n * 2)
+        let p=__alloc(24 + cap_n)
         let h=p as ptr<int64>
         h[0]=1
         h[1]=want
         h[2]=cap_n
-        let holder:array<array<uint16>>=[[]]
+        let holder:array<array<uint8>>=[[]]
         let hp=holder.ptr as ptr<ptr<uint8>>
         hp[0]=p
         es_seen=holder.ptr[0]
@@ -680,11 +680,11 @@ effect_seen_bump=():>void=>$unsafe {
         es_fn_stamp.clear()
         es_stamp_next=0
         es_seen_lazy_cap=0
-        if es_seen.length >? 0 {mem_set(es_seen.ptr as ptr<uint8> 0 es_seen.length * 2)}
+        if es_seen.length >? 0 {mem_set(es_seen.ptr 0 es_seen.length)}
     }
     effect_seen_ensure(EffectScanWord(nodes.length))
 }
-es_stamp_for_slow=(f:EffectScanWord):>uint16=>$unsafe {
+es_stamp_for_slow=(f:EffectScanWord):>uint8=>$unsafe {
     if f <? -999999 {return es_stamp_for_slow(0)}
     if f >=? es_fn_n {
         let nl=EffectScanWord(fns.length)
@@ -696,18 +696,18 @@ es_stamp_for_slow=(f:EffectScanWord):>uint16=>$unsafe {
         es_fn_n=EffectScanWord(es_fn_gen.length)
     }
     es_stamp_next += 1
-    if es_stamp_next >=? 65535 {
+    if es_stamp_next >=? 255 {
         es_stamp_next=1
         es_seen_gen += 1
         es_seen_lazy_cap=0
-        if es_seen.length >? 0 {mem_set(es_seen.ptr as ptr<uint8> 0 es_seen.length * 2)}
+        if es_seen.length >? 0 {mem_set(es_seen.ptr 0 es_seen.length)}
     }
     es_fn_gen_p[f]=int32<overflow='wrap'>(es_seen_gen)
-    let st=uint16<overflow='wrap'>(es_stamp_next)
+    let st=uint8<overflow='wrap'>(es_stamp_next)
     es_fn_stamp_p[f]=st
     st
 }
-es_stamp_for=(f:EffectScanWord):>uint16=>$unsafe {
+es_stamp_for=(f:EffectScanWord):>uint8=>$unsafe {
     if uint64<overflow='wrap'>(f) <? uint64<overflow='wrap'>(es_fn_n) and EffectScanWord(es_fn_gen_p[f]) =? es_seen_gen {
         return es_fn_stamp_p[f]
     }
@@ -908,7 +908,7 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
     let st=es_stack.ptr
     let np=nodes.ptr
     let seen_p=es_seen.ptr
-    let stamp:uint16=es_stamp_for(f)
+    let stamp:uint8=es_stamp_for(f)
     let n=n0
     loop true {
         if n =? 0 {
@@ -1057,7 +1057,7 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
     es_sp=sp0
 }
 
-effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint16):>void=>$unsafe {
+effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
     let k=nodes.ptr[n].kind
     let exact_rep=effect_exact_rep
     if exact_rep and (k =? 'vardecl' or k =? 'assign' or k =? 'binary' or k =? 'conv') {
