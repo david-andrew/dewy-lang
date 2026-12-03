@@ -13,6 +13,7 @@
 import p"net.jo"
 
 NetError:type=type of error & [message:string]
+__tcp_unavailable=():>NetError=>NetError["TCP sockets are unavailable on the web"]
 
 # A listening socket and the port it is bound to (the one the system chose for port 0).
 TcpListener:type=[handle:int64 port:int64]
@@ -53,6 +54,7 @@ tcp_listen=(port:int64 host:string="127.0.0.1" backlog:int32=128):>TcpListener |
 # The next connection made to the server, waiting for one.
 $unsafe
 tcp_accept=(server:TcpListener):>TcpStream | NetError | Canceled=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
     loop true {
         let ready=__wait(server.handle __READ) or_throw
         let handle=__accept(server.handle)
@@ -97,6 +99,7 @@ tcp_connect=(host:string port:int64):>TcpStream | NetError | Canceled=>{
 # Sends all of data, waiting while the other side is slow to take it.
 $unsafe
 tcp_send=(stream:TcpStream data:array<uint8>):>void | NetError | Canceled=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
     let at:int64=0
     loop at <? data.length {
         let ready=__wait(stream.handle __WRITE) or_throw
@@ -117,6 +120,7 @@ tcp_send=(stream:TcpStream text:string):>void | NetError | Canceled=>tcp_send(st
 tcp_receive=(stream:TcpStream largest:int64=65536):>array<uint8> | none | NetError | Canceled=>__tcp_receive(stream largest)
 $unsafe
 __tcp_receive=(stream:TcpStream largest:int64):>array<uint8> | none | NetError | Canceled=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
     let buffer:array<uint8>=fill(uint8(0) max(largest 1))
     loop true {
         let ready=__wait(stream.handle __READ) or_throw
@@ -129,8 +133,8 @@ __tcp_receive=(stream:TcpStream largest:int64):>array<uint8> | none | NetError |
     }
 }
 
-tcp_close=(stream:TcpStream):>void=>__close(stream.handle)
-tcp_close=(server:TcpListener):>void=>__close(server.handle)
+tcp_close=(stream:TcpStream):>void=>{ if $target not=? 'wasm32' { __close(stream.handle) } }
+tcp_close=(server:TcpListener):>void=>{ if $target not=? 'wasm32' { __close(server.handle) } }
 
 # ---------------- below: each system's C functions ----------------
 
@@ -145,6 +149,7 @@ __port_bytes=(port:int64):>uint16=>uint16<overflow='wrap'>(((port & 255) << 8) |
 $unsafe
 __address=(host:string port:int64):>__Address | NetError=>{
     if port <? 0 or port >? 65535 return NetError["invalid port {port}"]
+    if $target =? 'wasm32' return __tcp_unavailable()
     let name=if host =? "localhost" "127.0.0.1" else host
     let v4:array<__SockAddrIn>=[__SockAddrIn[__family_field(__AF_INET 16) __port_bytes(port) 0 0]]
     if __inet_pton(__AF_INET name (v4.ptr as ptr<uint8>) + 4) =? 1 {

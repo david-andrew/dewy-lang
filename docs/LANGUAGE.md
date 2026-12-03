@@ -5063,8 +5063,9 @@ main = ():>void | net.NetError | Canceled => {
 Cancellation reaches the group's own thread as well: a server can accept on the
 thread that opened the group while a spawned client cancels the group when it
 is done. Native
-targets use the system's C library (Winsock on Windows); a web page has no TCP
-sockets. The game library's WebSocket messages (`net.listen`, `net.connect`,
+targets use the system's C library (Winsock on Windows). On the web, opening,
+accepting, sending, or receiving on a TCP socket gives a `NetError`. Closing a
+TCP handle there does nothing. The game library's WebSocket messages (`net.listen`, `net.connect`,
 `net.receive`, `net.send`, below) come with the same import.
 
 ## Foreign functions
