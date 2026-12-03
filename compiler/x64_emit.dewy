@@ -1113,6 +1113,24 @@ x_sw_restore_params=():>void=>$unsafe {
     let orig_p=x_sw_orig_loc.ptr
     loop p in [0..xe_nparams) {vloc[p]=orig_p[p]}
 }
+# RBP anchors the frame while we touch each page down to its final byte.
+# Windows dispatches the guard exception on this stack, so leave RSP above
+# the guard. Unix signal handlers use an alternate stack and identify a
+# stack fault by its distance from the interrupted RSP.
+x_probe_frame=(size:XWord windows:bool):>void=>$unsafe {
+    let cursor=if windows {R11} else {RSP}
+    if windows {mov_rr(cursor RBP)}
+    lea(R10 RBP -(size & -4096))
+    let top=XWord(x_code[0].length)
+    lea(cursor cursor -4096)
+    op_rm(0x84 false RAX cursor 0) # test byte [cursor], al
+    op_rr(0x39 true R10 cursor)
+    patch_branch(jcc8(CC_NE) top)
+    if (size & 4095) not=? 0 {
+        lea(cursor cursor -(size & 4095))
+        op_rm(0x84 false RAX cursor 0)
+    }
+}
 emit_prologue=():>void=>$unsafe {
     let sm=ra_saved_mask
     let no_real_call=not x_has_any_call or x_all_calls_tail()
@@ -1130,6 +1148,9 @@ emit_prologue=():>void=>$unsafe {
         if sm & (XWord(1) << 15) not=? 0 {nsave += 1}
         if nsave >? 0 {uw_fo=(8 * nsave + 15) // 16}
     }
+    # A probed Windows prologue needs the measured unwind-code offsets even
+    # when it saves no general registers besides RBP.
+    if xe_windows and frame_size >=? 4096 and uw_fo =? 0 {uw_fo=1}
     if uw_fo >? 0 {
         let nsave:XWord=0
         if sm & (XWord(1) << 3) not=? 0 {nsave += 1}
@@ -1150,6 +1171,7 @@ emit_prologue=():>void=>$unsafe {
         xe_uw_data[0].push(XWord(x_code[0].length) - start)
         lea(RBP  RSP  16 * uw_fo)
         xe_uw_data[0].push(XWord(x_code[0].length) - start)
+        if frame_size >=? 4096 {x_probe_frame(frame_size true)}
         if frame_size >? 16 * uw_fo {
             rex(true  0  0  RSP  false)
             b(0x81)
@@ -1169,6 +1191,15 @@ emit_prologue=():>void=>$unsafe {
     }
     else if rsp_frame {
         x_rsp_nsave=0
+        if frame_size >=? 4096 {
+            # The temporary frame keeps the caller unwindable at every probe.
+            b(0x55)
+            mov_rr(RBP RSP)
+            rsp_row(-1)
+            x_probe_frame(frame_size false)
+            b(0xC9) # leave
+            rsp_row(0)
+        }
         if not x_no_frame {
             if sm not=? 0 {
                 if sm & (XWord(1) << 5) not=? 0 {b(0x55); x_rsp_nsave += 1}
@@ -1200,7 +1231,8 @@ emit_prologue=():>void=>$unsafe {
     }
     else {
         mov_rr(RBP  RSP)
-        if frame_size >? 0 {
+        if frame_size >=? 4096 {x_probe_frame(frame_size false)}
+        else if frame_size >? 0 {
             rex(true  0  0  RSP  false)
             if frame_size <=? 127 and not xe_windows {
                 b(0x83)

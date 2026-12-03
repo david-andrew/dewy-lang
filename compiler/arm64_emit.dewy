@@ -8,7 +8,7 @@ from p"arm64_encode.dewy" import (ArmWord)
 from p"ir_types.dewy" import (Op Ins IrFn)
 from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vgkind vgoff vloc vcval vslot vsoff backend_debug_vregs v_live backend_analyze)
 from p"arm64_allocate.dewy" import (a_scratch A_V a_saved a_save_off a_allocate a_layout)
-from p"arm64_encode.dewy" import (a_code A_SP A_ZR A_FP AC_EQ AC_NE AC_HS AC_LO AC_MI AC_HI AC_LS AC_GE AC_LT AC_GT AC_LE w32 rd32 wr32 a_movz a_mov_imm a_mov a_add_imm a_sub_imm a_rrr A_ADD A_SUB A_AND A_ORR A_EOR A_SDIV A_UDIV A_LSLV A_LSRV A_ASRV a_mul a_msub a_cmp a_cmp_imm a_cset a_add_lsl a_ubfm a_sbfm a_bl a_blr a_br a_ret a_svc a_mem a_ldr a_str fty a_fop a_fun AF_ADD AF_SUB AF_MUL AF_DIV AF_SQRT AF_NEG AF_ABS AF_MOV AF_FLOOR AF_CEIL AF_TRUNC a_fcmp a_fcsel a_fmov_from a_fmov_to a_mem_idx a_logimm a_fimm8 a_lits ACtl actl a_try_patch a_branch a_branch_nz a_branch_cc a_far_note a_far_on a_cond_branch)
+from p"arm64_encode.dewy" import (a_code A_SP A_ZR A_FP AC_EQ AC_NE AC_HS AC_LO AC_MI AC_HI AC_LS AC_GE AC_LT AC_GT AC_LE w32 rd32 wr32 a_movz a_mov_imm a_mov a_add_imm a_sub_imm a_rrr A_ADD A_SUB A_AND A_ORR A_EOR A_SDIV A_UDIV A_LSLV A_LSRV A_ASRV a_mul a_msub a_cmp a_cmp_imm a_cset a_add_lsl a_ubfm a_sbfm a_bl a_blr a_br a_ret a_svc a_mem a_ldr a_str fty a_fop a_fun AF_ADD AF_SUB AF_MUL AF_DIV AF_SQRT AF_NEG AF_ABS AF_MOV AF_FLOOR AF_CEIL AF_TRUNC a_fcmp a_fcsel a_fmov_from a_fmov_to a_mem_idx a_logimm a_fimm8 a_lits ACtl actl a_try_patch a_branch a_branch_nz a_branch_cc a_far_note a_far_on a_cond_back a_cond_branch)
 const VI = 0
 const VF = 1
 const VS = 2
@@ -225,8 +225,20 @@ a_save=(load:bool):>void=>$unsafe {
 a_prologue=():>void=>$unsafe {
     w32(0xA9BF7BFD)
     w32(0x910003FD)
-    if a_frame_size >? 0 {
-        a_sub_imm(A_SP  A_SP  a_frame_size)
+    let tail=a_frame_size
+    if tail >=? 4096 {
+        a_mov_imm(9 tail >> 12)
+        # Keep SP at the page being probed. X29 already anchors the frame.
+        let top=ArmWord(a_code[0].length)
+        w32(0xD14007FF) # sub sp, sp, #1, lsl #12
+        a_ldr(A_ZR A_SP 0)
+        a_sub_imm(9 9 1)
+        a_cond_back(0xB5000000 | 9 top) # cbnz x9, top
+        tail=tail & 4095
+    }
+    if tail >? 0 {
+        a_sub_imm(A_SP A_SP tail)
+        if a_frame_size >=? 4096 {a_ldr(A_ZR A_SP 0)}
     }
     a_save(false)
     let ni:ArmWord=0

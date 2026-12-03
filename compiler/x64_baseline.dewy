@@ -78,8 +78,8 @@ from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_op wit_ref_text)
 from p"x64.jo" import (code fn_addr fn_len)
-from p"x64_emit.dewy" import (call_fix call_sites int_arg_regs line_rows row_pos stub_fix)
-from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
+from p"x64_emit.dewy" import (call_fix call_sites int_arg_regs line_rows row_pos stub_fix x_probe_frame)
+from p"x64_encode.dewy" import (CC_A CC_AE CC_B CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE CC_P R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP XWord b b16 b24 b32 jcc32 jmp32 jmp_back lea lea_rbp load_sized mem modrr mov_imm mov_mr mov_mr_rbp mov_rm mov_rm_rbp mov_rr op_rm op_rm64 op_rr patch32 rel_fixup_lea rex rsp_frame setcc sse_rm sse_rr store_sized use_index x_bytes x_code x_data_fix x_encode_begin x_encode_end x_hdr x_pad_track)
 from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask)
 from p"node_store.dewy" import (node_aux2 node_d node_fval node_op node_sval)
 
@@ -15249,7 +15249,17 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
 
     # Patch frame size (aligned to 16 bytes so RSP stays 16-byte aligned at calls).
     let fsize=align_up(bl_frame_max  16)
-    patch32(sub_rsp_pos  fsize)
+    if fsize >=? 4096 {
+        # Temporaries can push the frame over a page after the body was emitted.
+        # Replace sub rsp, imm32 with nopw; jmp rel32 to the allocation, keeping
+        # every offset already recorded for branches, calls and source lines.
+        let pro=x_code[0].ptr + sub_rsp_pos - 3
+        pro[0]=0x66; pro[1]=0x90; pro[2]=0xE9
+        patch_here(sub_rsp_pos)
+        if decl not=? 0 {bl_set_pos(nodes.ptr[decl].pos)}
+        x_probe_frame(fsize false)
+        jmp_back(sub_rsp_pos + 4)
+    } else {patch32(sub_rsp_pos fsize)}
     bl_fn_end(lf  fn_start)
     bl_sp_mode=false
     bl_bail=false
