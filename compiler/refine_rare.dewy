@@ -20,7 +20,7 @@ from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
 from p"checker_expr.dewy" import (check_expr check_intrinsic lookup finish_arg)
-from p"checks_assign_hooks.dewy" import (assign_update)
+from p"checks_assign_hooks.dewy" import (assign_update block_value)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_let bc_stmt bc_str)
 from p"checks_thin.dewy" import (check_assign readonly_global refine_resume resolve_type)
 from p"checks_thin_expr.dewy" import (ref_literal_holds str_set_within is_map_type)
@@ -91,6 +91,12 @@ total_literal_check=(n:RefineRareWord t:RefineRareWord):>void=>$unsafe {
 }
 total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
     let base=RefineRareWord(types.ptr[prune(t)].elem)
+    # A value block (including or_throw) yields its last expression. Check
+    # that expression's coverage while its declared storage is still visible.
+    if nodes.ptr[n].kind =? 'block' and nodes.ptr[n].aux not=? 0 {
+        total_dict_coerce(block_value(n) t);
+        return n
+    }
     if total_literals.has(n) or coverage_total(n) {
         coerce(n base);
         return n
