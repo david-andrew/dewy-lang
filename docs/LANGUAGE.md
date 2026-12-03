@@ -3089,8 +3089,10 @@ values keep ordinary value semantics.
 A one-element loop pattern still unpacks: `loop [x] in [[20] [22]]` visits
 20 and 22, while `loop x in [[20] [22]]` visits the two arrays. Every bracket
 level is significant: `loop [[x y]] in [[[20 22]]]` unpacks a nested array.
-The same rule applies in comprehensions and combined
-loop headers.
+The outer loop pattern may also use parentheses or braces. For example,
+`loop {k v} in counts` unpacks the same pair as `loop (k v) in counts`
+or `loop [k v] in counts`. These forms also work in comprehensions and
+combined loop headers.
 
 A declaration can annotate the whole source value, including nested and fixed
 arrays, records and dictionaries. The annotation supplies context for literals:
@@ -5337,7 +5339,9 @@ let rows:array<array<int length=3>> = [[1 2 3] [4 5 6]]
 loop [x y z] in rows { printl(x+y+z) }
 ```
 
-With two bindings, dictionaries yield keys and values. Several bindings over an array unpack
+With two bindings, dictionaries yield the key first and the value second.
+For example, `loop {team score} in scores` binds `team` to each key and
+`score` to its value. Several bindings over an array unpack
 each element by position for arrays/tuples or by field name for records. Nested
 values follow the same declaration rules and keep independent value semantics;
 the fixed lengths above prove each unpack, where a plain `array<int>` element's

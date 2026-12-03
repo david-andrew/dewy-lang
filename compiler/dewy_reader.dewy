@@ -6563,8 +6563,8 @@ rd_dc_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int
     return values
 }
 
-# (the `(` here closes before no `in`: a block, not a loop's parenthesized binding)
-rd_dc_paren_not_header=(@reader_ctx:ParserContext):>bool=>$unsafe {
+# A group followed by `in` introduces a loop binding; otherwise it can be a block or condition.
+rd_dc_group_not_header=(@reader_ctx:ParserContext):>bool=>$unsafe {
     let close:int64=rd_dc_closing(@reader_ctx reader_ctx.at)
     close >=? 0 and reader_ctx.tokens[int64<overflow='wrap'>(close) + 1].symbol not=? 'kw_in'
 }
@@ -6753,8 +6753,8 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
     if (named and rd_dn_reserved(@reader_ctx int64<overflow='wrap'>(reader_ctx.tokens[at].name))) {
         rd_dc_reserved_at(@reader_ctx reader_ctx.tokens[at]);
     }
-    let paren_bind:bool=(((not place) and (reader_ctx.tokens[at].symbol =? 'lparen')) and (not rd_dc_paren_not_header(@reader_ctx)))
-    if (not ((named or ((reader_ctx.tokens[at].symbol =? 'lbrack') and (not place))) or paren_bind)) {
+    let grouped:bool=(first =? 'lparen' or first =? 'lbrace') and not rd_dc_group_not_header(@reader_ctx)
+    if not (named or grouped or (not place and reader_ctx.tokens[at].symbol =? 'lbrack')) {
         # (`loop k, v in pairs`: dw_loop_head's mistake, at once)
         if (reader_ctx.flags.report_now and rd_dc_comma_names(@reader_ctx at)) {
             return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "several loop names go in brackets: `loop [key value] in pairs \{ ... }`")
@@ -6788,7 +6788,7 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         node_set_list(@reader_nodes @reader_ctx.stores.lists[0] head [value]);
     }
     else {
-        let close_tok:DewyToken=if paren_bind {'rparen'} else {'rbrack'}
+        let close_tok:DewyToken=if first =? 'lbrace' {'rbrace'} else if first =? 'lparen' {'rparen'} else {'rbrack'}
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let seen:array<int64>=[]
         let binders:array<int64>=rd_dc_binding_items(@reader_ctx @reader_nodes @seen close_tok)
@@ -8825,7 +8825,7 @@ rd_dc_parallel=(@reader_ctx:ParserContext @reader_nodes:array<Node> token:DewyLe
     }
     # (`parallel { ... }`, `parallel ( ... )`: a block, dc_parallel_block; `parallel (a b) in ...`
     # is a loop's header)
-    if not collect and (rd_dn_peek(@reader_ctx) =? 'lbrace' or (rd_dn_peek(@reader_ctx) =? 'lparen' and rd_dc_paren_not_header(@reader_ctx))) {
+    if not collect and (rd_dn_peek(@reader_ctx) =? 'lbrace' or (rd_dn_peek(@reader_ctx) =? 'lparen' and rd_dc_group_not_header(@reader_ctx))) {
         return rd_dc_parallel_block(@reader_ctx @reader_nodes token)
     }
     let pos:int64=rd_mkpos(reader_ctx.file token.start)
