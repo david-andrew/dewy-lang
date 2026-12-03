@@ -900,7 +900,7 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
             wit_context(0)
             let words=split(name_of(WitWord(node_sval(nodes.ptr[message].op_ext))) " ")
             let first=if words.length >=? 5 and words[2] =? "at" {"if xs.length >=? {words[4]}"} else if words.length >=? 4 {"if xs.length =? {words[3]}"} else {"if xs.length =? 2"}
-            err_notes.push([(-1) "help: give the values a fixed shape, such as a tuple type (`array<[int64 int64]>` for pairs) or a record, or test the length first (`{first}`)"])
+            err_notes.push([(-1) "help: bind the array being unpacked to `xs` and put the unpacking inside `{first}`, or give the array a fixed length in its type"])
             let why=if reason.reason =? 'missing' {"nothing establishes the length here"} else {wit_reason(reason)}
             if dir_defer(cond "cannot prove {what}: {why}" true) {return}
             wit_fail(nodes.ptr[cond].pos "cannot prove {what}: {why}")
@@ -975,6 +975,10 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
     # same contract as an ordinary missing bound, not just its upper half.
     if lo not=? 1 and hi not=? 1 {relation=if relation not=? "" {"0 <=? {relation}"} else {""}}
     else if lo not=? 1 {relation=wit_relation_text('ge' i zero)}
+    if relation =? "" {
+        let upper=if inclusive {"<=?"} else {"<?"}
+        err_notes.push([(-1) "help: bind the indexed value and position to names and guard the access with `if 0 <=? i {upper} xs.length`"])
+    }
     let b=fact_bound(s index)
     if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
         wit_unknown(n b "{read} is in bounds" 0 relation)
@@ -986,7 +990,7 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
         wit_cause(fact_bound(s length) n)
     }
     wit_context(0)
-    wit_help(relation)
+    if relation not=? "" {wit_help(relation)}
     if hi not=? 1 {wit_position_help(n shown_index a)}
     if lo not=? 1 {wit_parameter_lower_help(shown_index)}
     let which=if lo not=? 1 and hi not=? 1 {"lower and upper bounds"} else if lo not=? 1 {"lower bound"} else {"upper bound"}
@@ -1027,7 +1031,7 @@ wit_position_help=(n:WitWord index0:WitWord base0:WitWord):>void=>$unsafe {
     if param =? "" {return}
     let name=name_of(WitWord(nodes.ptr[d].name))
     let array=wit_text(base)
-    err_notes.push([(-1) "help: or have `{name}` return an optional position, `:>int?` with `if {param}.is_empty return none` first: a plain `int` result is not tied to `{array}.length` (an empty `{array}` has no index), while after `if p isnt? none` an optional one indexes `{array}` without a guard"])
+    err_notes.push([(-1) "help: or have `{name}` return an optional position, `:>int?` with `if {param}.is_empty return none` first. If every returned position is in bounds, bind the call result to `p` and use `{array}[p]` inside `if p isnt? none`"])
 }
 # `d[k]`, `d[k] += 1` or `d.pop(k)` where k may be missing (facts.jo fact_map_check).
 wit_key=(n:WitWord):>void=>$unsafe {

@@ -37,6 +37,7 @@ aliases: {int: int} = {}
 str_sets: str[][] = [[], ["n1", "n2"], ["n1"]]
 names: {str: int} = {}
 name_texts: str[] = [""]
+err_notes: (int, str)[]
 allowed_known = true
 checked_const_init = (kind: int, sym: int, pos: int) -> int: 0
 kid = (n: int, i: int) -> int: int(lists[int(nodes[n].list) + i])
