@@ -274,7 +274,8 @@ def twin_scope_summary(env: dict[str, str]):
 
 def test(binary: Path, arguments: list[str], quick: bool, base: str | None = None) -> int:
     """Golden cases, then the ladder's core versions and ratchet, then pytest."""
-    from tools import cases, ladder
+    from tools import cases, ladder, merge_leaf_fixtures
+    merge_leaf_fixtures.configure(ROOT)
     # (before the cases, so a missing pytest never ends the gate silently after them)
     python = pytest_python()
     if python is None:

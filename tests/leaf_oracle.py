@@ -1,5 +1,6 @@
 """Check live compiler probes against recorded outputs, or capture replacements for review."""
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -7,10 +8,11 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
+from tools.merge_leaf_fixtures import SHARED, canonical, fixture_text
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests' / 'fixtures' / 'leaf_outputs'
 MODES = ('expected', 'capture')
-SHARED = '_shared'
 SHARED_FIELDS = ('args', 'stdout', 'stderr', 'files')
 
 mode = 'expected'
@@ -87,10 +89,17 @@ def _read(module):
     shared = _shared(FIXTURES)
     for runs in tests.values():
         for index, entry in enumerate(runs):
-            if isinstance(entry, int):
+            if isinstance(entry, (str, int)):
                 entry = shared[str(entry)]
-            runs[index] = {key: shared[str(value)] if key in SHARED_FIELDS and isinstance(value, int) else value
-                           for key, value in entry.items()}
+            run = {}
+            for key, value in entry.items():
+                if key.startswith('$') and key[1:] in SHARED_FIELDS:
+                    run[key[1:]] = shared[value]
+                elif key in SHARED_FIELDS and isinstance(value, int) and str(value) in shared:
+                    run[key] = shared[str(value)]
+                else:
+                    run[key] = value
+            runs[index] = run
     return tests
 
 
@@ -172,62 +181,67 @@ def check_entry(make):
     assert got == want, f'{module}::{test} run {ordinal} differs from its recorded output:\n got {got}\nwant {want}'
 
 
-def _json(value):
-    text = json.dumps(value, ensure_ascii=False, separators=(',', ':'))
-    try:
-        text.encode('utf-8')
-    except UnicodeEncodeError:
-        return json.dumps(value, separators=(',', ':'))
-    return text
-
-
-def _write(module, body):
+def _write(module, data):
     path = FIXTURES / f'{module}.json'
-    if not body:
+    if not data:
         path.unlink(missing_ok=True)
         return
-    text = '{\n' + ',\n'.join(body) + '\n}\n'
-    if not path.exists() or text != path.read_text(encoding='utf-8'):
-        path.write_text(text, encoding='utf-8')
+    data = fixture_text(module, data).encode('utf-8')
+    if not path.exists() or data != path.read_bytes():
+        path.write_bytes(data)
 
 
-def _intern(values, ids):
-    """Store repeated values when references take less space than repetition."""
-    next_id = max(ids.values(), default=0) + 1
+KEY_LENGTH = 20
+
+
+def _intern(values, shared, ids):
+    """Store repeated canonical JSON values when a reference saves space."""
     pool = {}
     for value, count in sorted(Counter(values).items()):
-        if (len(value) - 6) * (count - 1) > 20:
-            if value not in ids:
-                ids[value] = next_id
-                next_id += 1
-            pool[value] = ids[value]
+        if (len(value) - KEY_LENGTH - 3) * (count - 1) <= KEY_LENGTH + 8:
+            continue
+        if value not in ids:
+            digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
+            for length in range(KEY_LENGTH, len(digest) + 1, 4):
+                key = digest[:length]
+                if key not in shared:
+                    ids[value] = key
+                    shared[key] = value
+                    break
+            else:
+                raise ValueError(f'leaf fixture hash collision: {digest}')
+        pool[value] = ids[value]
     return pool
 
 
 def _write_fixtures(modules):
-    # Repeated diagnostics, runtime outcomes and complete runs are stored once,
-    # in full. Existing IDs keep fixture diffs local to the changed test data.
-    ids = {_json(value): int(key) for key, value in _shared(FIXTURES).items()}
-    fields = _intern((_json(entry[field]) for tests in modules.values() for runs in tests.values()
-                      for entry in runs for field in SHARED_FIELDS if field in entry), ids)
-    packed = {
-        module: {
-            test: [_json({key: fields.get(_json(value), value) if key in SHARED_FIELDS else value
-                          for key, value in entry.items()}) for entry in runs]
-            for test, runs in tests.items()
-        }
-        for module, tests in modules.items()
-    }
-    entries = _intern((entry for tests in packed.values() for runs in tests.values() for entry in runs), ids)
-    for module, tests in sorted(packed.items()):
-        lines = []
-        for test, runs in sorted(tests.items()):
-            records = (str(entries[entry]) if entry in entries else entry for entry in runs)
-            lines.append(f' {_json(test)}: [\n  ' + ',\n  '.join(records) + '\n ]')
-        _write(module, lines)
-    _write(SHARED, [f' "{number}": {value}' for value, number in
-                    sorted((fields | entries).items(), key=lambda item: item[1])])
+    # Keep existing hash lengths across rewrites, including extended collision keys.
+    shared = {key: canonical(value) for key, value in _shared(FIXTURES).items()
+              if len(key) >= KEY_LENGTH}
+    ids = {value: key for key, value in shared.items()}
+    fields = _intern((canonical(entry[field]) for tests in modules.values() for runs in tests.values()
+                      for entry in runs for field in SHARED_FIELDS if field in entry), shared, ids)
+
+    def pack(entry):
+        record = {}
+        for key, value in entry.items():
+            ref = fields.get(canonical(value)) if key in SHARED_FIELDS else None
+            if ref is None:
+                record[key] = value
+            else:
+                record['$' + key] = ref
+        return canonical(record)
+
+    packed = {module: {test: [pack(entry) for entry in runs] for test, runs in tests.items()}
+              for module, tests in modules.items()}
+    entries = _intern((entry for tests in packed.values() for runs in tests.values() for entry in runs),
+                      shared, ids)
+    for module, tests in packed.items():
+        _write(module, {test: [entries[entry] if entry in entries else json.loads(entry) for entry in runs]
+                        for test, runs in tests.items()})
+    _write(SHARED, {key: json.loads(value) for value, key in (fields | entries).items()})
     _shared.cache_clear()
+    _loaded.clear()
 
 
 def merge(directory, *, replace=False):

@@ -191,8 +191,9 @@ def test_core_driver_rejects_source_edit_during_build(checkout, monkeypatch):
 
 def stub_stages(monkeypatch):
     """Record the golden-case and ladder stages instead of running them."""
-    from tools import cases, ladder
+    from tools import cases, ladder, merge_leaf_fixtures
     calls = []
+    monkeypatch.setattr(merge_leaf_fixtures, 'configure', lambda root: None)
     # The stages are mocked: never acquire a real shared full-gate slot.
     monkeypatch.setattr(core, 'gate_slot', lambda: None)
     # (the interpreter probe runs subprocesses some of these tests intercept)

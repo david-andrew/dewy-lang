@@ -88,6 +88,26 @@ python3 -m tools.core ladder [--update-ratchet]     # acceptance-ladder scoreboa
   in `ladder.json`'s `design_passing` must keep passing, and
   `--update-ratchet` adds newly passing ones.
 
+### Leaf oracle
+
+Leaf probes check their live results against `tests/fixtures/leaf_outputs/`.
+To update selected expectations, run those tests with `--leaf-oracle=capture
+--leaf-capture DIR` in a fresh directory, then run `python3 -m tests.leaf_oracle DIR`
+and review the fixture diff. Recording drops unused shared values.
+
+The oracle keys repeated values by a prefix of their canonical JSON's SHA-256.
+A string in the run list references a whole run. Within a run, a field such as
+`$stdout` references a shared value for `stdout`. Module files merge by test name.
+Conflicting changes to the same test or different values for one shared key
+require review.
+
+`python3 -m tools.core test` configures the Git merge driver once per clone.
+To enable it before the first test or landing rebase, run this in the clone:
+
+```sh
+git config --local merge.dewy-leaf.driver 'python3 -m tools.merge_leaf_fixtures %O %A %B %P'
+```
+
 ## Fuzzing Dewy programs
 
 ```sh
