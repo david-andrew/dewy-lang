@@ -1,0 +1,157 @@
+# A single car with instantaneous doors and one tick per floor. When empty
+# it serves the oldest waiting request (name breaks ties); with passengers
+# aboard it takes same-direction pickups along their route while space lasts.
+# All calls at a tick are visible before anyone leaves or enters the car.
+Request:type = [name:string time:int origin:int dest:int]
+Ride:type = [call:Request boarded:int]
+Car:type = [floor:int now:int miles:int peak:int riders:array<Ride>]
+Service:type = [waiting:array<Request> delivered:int waits:int longest:int]
+
+direction = (start:int stop:int):>int => if start <? stop 1 else -1
+
+request = (w:array<string>):>Request | string => {
+    if w.length not=? 5 return "expected call NAME TIME FROM TO"
+    let time = int(w[2]) ?? return "invalid time"
+    let origin = int(w[3]) ?? return "invalid origin"
+    let dest = int(w[4]) ?? return "invalid destination"
+    if time <? 0 or time >? 86400 return "time outside 0..86400"
+    if origin <? 0 or origin >? 63 or dest <? 0 or dest >? 63 return "floor outside 0..63"
+    if origin =? dest return "trip needs two floors"
+    Request[w[1] time origin dest]
+}
+
+unload = (@car:Car @service:Service):>array<string> => {
+    let keep:array<Ride> = []
+    let leaving:array<string> = []
+    loop ride in car.riders {
+        if ride.call.dest =? car.floor {
+            leaving.push("{ride.call.name}({car.now - ride.boarded})")
+            service.delivered += 1
+        } else keep.push(ride)
+    }
+    car.riders = keep
+    leaving
+}
+
+# An empty car may be repositioning to a specific caller. Only that
+# caller's origin can open the doors until the car takes on a passenger.
+boarding_direction = (car:Car service:Service):>int => {
+    let rider = car.riders.get(0)
+    if rider isnt? none return direction(car.floor rider.call.dest)
+    let first = service.waiting.get(0) ?? return 0
+    if first.origin not=? car.floor return 0
+    direction(car.floor first.dest)
+}
+
+board = (@car:Car @service:Service capacity:int):>array<string> => {
+    let dir = boarding_direction(car service)
+    let names:array<string> = []
+    if dir =? 0 return names
+    let later:array<Request> = []
+    loop call in service.waiting {
+        if call.origin =? car.floor and direction(call.origin call.dest) =? dir and car.riders.length <? capacity {
+            let delay = car.now - call.time
+            names.push("{call.name}({delay})")
+            service.waits += delay
+            service.longest = max(service.longest delay)
+            car.riders.push(Ride[call car.now])
+        } else later.push(call)
+    }
+    service.waiting = later
+    car.peak = max(car.peak car.riders.length)
+    names
+}
+
+# Compute the next stop under the currently known calls. A new call
+# before that stop interrupts travel and may become the next pickup.
+target = (car:Car service:Service capacity:int):>int? => {
+    let rider = car.riders.get(0)
+    if rider is? none {
+        let call = service.waiting.get(0) ?? return none
+        return call.origin
+    }
+    let dest = rider.call.dest
+    let dir = direction(car.floor dest)
+    loop other in car.riders {
+        if (other.call.dest - dest) * dir <? 0 dest = other.call.dest
+    }
+    if car.riders.length <? capacity {
+        loop call in service.waiting {
+            if direction(call.origin call.dest) not=? dir continue
+            if (call.origin - car.floor) * dir >? 0 and (call.origin - dest) * dir <? 0 dest = call.origin
+        }
+    }
+    dest
+}
+
+simulate = (name:string calls:array<Request> capacity:int) => {
+    let arrivals = calls.sorted(key=(c):>[int string] => [c.time c.name])
+    let next = 0
+    let car = Car[0 0 0 0 []]
+    let service = Service[[] 0 0 0]
+    printl"{name}, capacity {capacity}"
+    loop true {
+        loop next <? arrivals.length and arrivals[next].time =? car.now {
+            service.waiting.push(arrivals[next])
+            next += 1
+        }
+        let off = unload(@car @service)
+        let on = board(@car @service capacity)
+        if not off.is_empty or not on.is_empty {
+            printl"  {car.now} floor {car.floor}: off [{off.join(" ")}] on [{on.join(" ")}]"
+        }
+        let dest = target(car service capacity)
+        let future = arrivals.get(next)
+        if dest is? none {
+            if future is? none break
+            car.now = future.time
+        } else {
+            let steps = abs(dest - car.floor)
+            if future isnt? none steps = min(steps future.time - car.now)
+            car.floor += direction(car.floor dest) * steps
+            car.now += steps
+            car.miles += steps
+        }
+    }
+    printl"  finished {car.now}, travel {car.miles} floors, peak {car.peak}"
+    printl"  served {service.delivered}, total wait {service.waits}, longest wait {service.longest}"
+}
+
+dispatch = (text:string capacity:int) => {
+    let calls:array<Request> = []
+    let names:set<string> = set[]
+    loop number in 1.. and line in text.lines {
+        let w = line.words
+        if w.is_empty or w[0].startswith("#") continue
+        if w[0] =? "call" {
+            match request(w) {
+                c:Request => {
+                    if c.name in? names printl"line {number}: duplicate call {c.name}"
+                    else {
+                        names.push(c.name)
+                        calls.push(c)
+                    }
+                }
+                why:string => printl"line {number}: {why}"
+            }
+        } else if w[0] =? "run" {
+            if w.length not=? 2 printl"line {number}: expected run NAME"
+            else {
+                simulate(w[1] calls capacity)
+                calls = []
+                names = set[]
+            }
+        } else printl"line {number}: unknown command {w[0]}"
+    }
+    if not calls.is_empty printl"unserved batch: {names.values.sorted.join(", ")}"
+}
+
+main = (argv:array<string>) => {
+    let capacity = 3
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("capacity=")) ?? -1
+        if arg.startswith("capacity=") and 1 <=? n and n <=? 16 capacity = n
+        else printl"ignored `{arg}`"
+    }
+    dispatch(read_stdin or_throw capacity)
+}

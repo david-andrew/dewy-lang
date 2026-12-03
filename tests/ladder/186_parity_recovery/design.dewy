@@ -1,0 +1,159 @@
+# Recover independent stripes of a disk array. The last two disks store P
+# (horizontal XOR) and Q (weighted XOR in GF(256) with modulus 0x11d).
+# encode NAME DATA... generates a stripe. recover NAME DATA... P Q checks
+# surviving redundancy and replaces up to two missing disks, marked "-".
+Bytes:type = array<uint8>
+Shard:type = [data:Bytes weight:int]
+Stripe:type = [data:array<Shard> p:Bytes q:Bytes width:int]
+const HEX = "0123456789abcdef"
+
+decode = (s:string):>Bytes? => {
+    let chars = s.lower.chars
+    if chars.is_empty or chars.length % 2 not=? 0 return none
+    let out:Bytes = []
+    loop i in [0, 2..chars.length) {
+        let hi = HEX.find(chars[i]) ?? return none
+        let lo = HEX.find(chars.get(i + 1) ?? return none) ?? return none
+        if hi >? 15 or lo >? 15 return none
+        out.push(uint8(16 * hi + lo))
+    }
+    out
+}
+
+encode_hex = (s:Bytes):>string => [loop b in s "{HEX[int64(b) // 16]}{HEX[int64(b) % 16]}"].join("")
+
+# Multiply polynomial residues with a reduction at every left shift.
+product = (a:int b:int):>int => {
+    let x = a
+    let y = b
+    let out = 0
+    loop y >? 0 {
+        if (y & 1) =? 1 out = out xor x
+        y = y >> 1
+        x = x << 1
+        if x >=? 256 x = x xor 0x11d
+    }
+    out
+}
+
+# The 255 nonzero field elements form a group. a^254 is the inverse of
+# any disk weight, and of the difference of two distinct disk weights.
+inverse = (a:int):>int => {
+    let exp = 254
+    let power = a
+    let result = 1
+    loop exp >? 0 {
+        if exp % 2 =? 1 result = product(result power)
+        power = product(power power)
+        exp = exp // 2
+    }
+    result
+}
+
+read_stripe = (tokens:array<string> count:int writing:bool):>Stripe | string => {
+    let expected = if writing count else count + 2
+    if tokens.length not=? expected return "expected {expected} shards"
+    let stripe = Stripe[[] [] [] 0]
+    let missing = 0
+    let weight = 1
+    loop i in 0.. and token in tokens {
+        let bytes:Bytes = []
+        if token =? "-" {
+            if writing return "cannot encode a missing shard"
+            missing += 1
+        } else {
+            bytes = decode(token) ?? return "invalid hex in shard {i}"
+            if stripe.width =? 0 stripe.width = bytes.length
+            if bytes.length not=? stripe.width return "width mismatch in shard {i}"
+        }
+        if i <? count {
+            stripe.data.push(Shard[bytes weight])
+            weight = product(weight 2)
+        } else if i =? count stripe.p = bytes
+        else stripe.q = bytes
+    }
+    if missing >? 2 return "{missing} erasures exceed redundancy"
+    stripe
+}
+
+# Remove known data contributions from each surviving check byte. One
+# unknown can be recovered from either equation. For two, substitute
+# y = p xor x into q = a*x xor b*y, then solve for x.
+repair = (@stripe:Stripe):>string? => {
+    let holes = [loop d in stripe.data if d.data.is_empty d.weight]
+    let a = holes.get(0) ?? 0
+    let b = holes.get(1) ?? 0
+    let factor = inverse(a xor b)
+    let first:Bytes = []
+    let second:Bytes = []
+    let parity:Bytes = []
+    let weighted:Bytes = []
+    loop col in [0..stripe.width) {
+        let p = 0
+        let q = 0
+        loop d in stripe.data {
+            let byte = d.data.get(col) ?? continue
+            p = p xor int(byte)
+            q = q xor product(d.weight int(byte))
+        }
+        let stored_p = stripe.p.get(col)
+        let stored_q = stripe.q.get(col)
+        let x = 0
+        let y = 0
+        if holes.length =? 2 {
+            if stored_p is? none or stored_q is? none return "missing both equations"
+            let sum = int(stored_p) xor p
+            let check = int(stored_q) xor q
+            x = product(factor check xor product(b sum))
+            y = sum xor x
+        } else if holes.length =? 1 {
+            if stored_p isnt? none x = int(stored_p) xor p
+            else if stored_q isnt? none x = product(factor int(stored_q) xor q)
+            else return "missing both equations"
+        }
+        if holes.length >=? 1 first.push(uint8(x & 255))
+        if holes.length =? 2 second.push(uint8(y & 255))
+        p = p xor x xor y
+        q = q xor product(a x) xor product(b y)
+        if stored_p isnt? none and int(stored_p) not=? p return "inconsistent column {col}"
+        if stored_q isnt? none and int(stored_q) not=? q return "inconsistent column {col}"
+        parity.push(uint8(p & 255))
+        weighted.push(uint8(q & 255))
+    }
+    loop i in [0..stripe.data.length) {
+        let weight = stripe.data[i].weight
+        if weight =? a stripe.data[i].data = first
+        else if weight =? b stripe.data[i].data = second
+    }
+    stripe.p = parity
+    stripe.q = weighted
+    none
+}
+
+process = (w:array<string> count:int):>string => {
+    if w.length <? 2 return "expected operation and stripe name"
+    let writing = w[0] =? "encode"
+    if not writing and w[0] not=? "recover" return "unknown operation {w[0]}"
+    let stripe = match read_stripe(w[$clamp 2..] count writing) {
+        s:Stripe => s
+        why:string => return "{w[1]}: {why}"
+    }
+    let problem = repair(@stripe)
+    if problem isnt? none return "{w[1]}: {problem}"
+    let data = [loop d in stripe.data encode_hex(d.data)]
+    "{w[1]}: {data.join(" ")} | {encode_hex(stripe.p)} {encode_hex(stripe.q)}"
+}
+
+main = (argv:array<string>) => {
+    let count = 4
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("data=")) ?? -1
+        if arg.startswith("data=") and 2 <=? n and n <=? 16 count = n
+        else printl"ignored `{arg}`"
+    }
+    loop line in (read_stdin or_throw).lines {
+        let w = line.words
+        if w.is_empty or w[0].startswith("#") continue
+        printl(process(w count))
+    }
+}

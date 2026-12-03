@@ -1,0 +1,153 @@
+# Three-way merge of line-oriented configuration files. Prefix raw lines with
+# B|, L| or R| to enter them into the base, left or right revision. "merge NAME"
+# emits the result and starts a fresh document. A bare prefix adds a blank line.
+Lines:type = array<string>
+Versions:type = [base:Lines left:Lines right:Lines]
+Change:type = [lo:int hi:int replacement:Lines side:int]
+Report:type = [lines:Lines conflicts:int]
+
+# Suffix lengths of longest common subsequences. Walk an optimal alignment
+# forward, matching equal lines immediately and deleting first on a tie.
+edits = (base:Lines branch:Lines side:int):>array<Change> => {
+    let n = base.length
+    let m = branch.length
+    let score = fill(fill(0 m + 1) n + 1)
+    loop i in [n - 1, n - 2..0] {
+        loop j in [m - 1, m - 2..0] {
+            if base[i] =? branch[j] score[i][j] = 1 + score[i + 1][j + 1]
+            else score[i][j] = max(score[i + 1][j] score[i][j + 1])
+        }
+    }
+    let changes:array<Change> = []
+    let i = 0
+    let j = 0
+    let start = 0
+    let inserted:Lines = []
+    loop i <? n or j <? m {
+        if i <? n and j <? m and base[i] =? branch[j] {
+            if start <? i or not inserted.is_empty {
+                changes.push(Change[start i inserted side])
+                inserted = []
+            }
+            i += 1
+            j += 1
+            start = i
+        } else if j >=? m or (i <? n and score[i + 1][j] >=? score[i][j + 1]) {
+            i += 1
+        } else {
+            inserted.push(branch[j])
+            j += 1
+        }
+    }
+    if start <? i or not inserted.is_empty changes.push(Change[start i inserted side])
+    changes
+}
+
+# Reconstruct one revision over the entire interacting region. It can have
+# unchanged lines between its edits when the other side bridges the gap.
+project_side = (base:Lines lo:int hi:int group:array<Change> side:int):>Lines => {
+    let out:Lines = []
+    let cursor = lo
+    loop edit in group {
+        if edit.side not=? side continue
+        out.extend(base[$clamp cursor..edit.lo))
+        out.extend(edit.replacement)
+        cursor = edit.hi
+    }
+    out.extend(base[$clamp cursor..hi))
+    out
+}
+
+emit_group = (@report:Report base:Lines group:array<Change> lo:int hi:int) => {
+    let left = project_side(base lo hi group 0)
+    let right = project_side(base lo hi group 1)
+    let original = base[$clamp lo..hi)
+    if left =? right or right =? original report.lines.extend(left)
+    else if left =? original report.lines.extend(right)
+    else {
+        report.conflicts += 1
+        report.lines.push("<<<<<<< left")
+        report.lines.extend(left)
+        report.lines.push("||||||| base")
+        report.lines.extend(original)
+        report.lines.push("=======")
+        report.lines.extend(right)
+        report.lines.push(">>>>>>> right")
+    }
+}
+
+# A point insertion commutes with a replacement at either endpoint. Two
+# insertions at the same point must agree. Sorting shorter intervals first
+# places a boundary insertion before a replacement starting at that point.
+combine = (docs:Versions):>Report => {
+    let changes = edits(docs.base docs.left 0)
+    changes.extend(edits(docs.base docs.right 1))
+    changes.sort(key=(c):>[int int int] => [c.lo c.hi c.side])
+    let report = Report[[] 0]
+    let group:array<Change> = []
+    let lo = 0
+    let hi = 0
+    let cursor = 0
+    loop c in changes {
+        let same_gap = lo =? hi and c.lo =? lo and c.hi =? hi
+        if not group.is_empty and c.lo >=? hi and not same_gap {
+            emit_group(@report docs.base group lo hi)
+            cursor = hi
+            group = []
+        }
+        if group.is_empty {
+            lo = c.lo
+            hi = c.hi
+            report.lines.extend(docs.base[$clamp cursor..lo))
+        }
+        group.push(c)
+        hi = max(hi c.hi)
+    }
+    if not group.is_empty {
+        emit_group(@report docs.base group lo hi)
+        cursor = hi
+    }
+    report.lines.extend(docs.base[$clamp cursor..])
+    report
+}
+
+publish = (name:string docs:Versions) => {
+    let result = combine(docs)
+    printl"{name}: {result.lines.length} lines, {result.conflicts} conflicts"
+    loop line in result.lines printl"|{line}"
+}
+
+main = (argv:array<string>) => {
+    let limit:int = 96
+    loop arg in argv[$clamp 1..] {
+        let n = int(arg.remove_prefix("limit=")) ?? -1
+        if arg.startswith("limit=") and 1 <=? n and n <=? 256 limit = n
+        else printl"ignored `{arg}`"
+    }
+    let docs = Versions[[] [] []]
+    let full = false
+    loop number in 1.. and line in (read_stdin or_throw).lines {
+        if line.is_empty or line.startswith("#") continue
+        if line.startswith("B|") {
+            if docs.base.length >=? limit full = true
+            else docs.base.push(line.remove_prefix("B|"))
+        } else if line.startswith("L|") {
+            if docs.left.length >=? limit full = true
+            else docs.left.push(line.remove_prefix("L|"))
+        } else if line.startswith("R|") {
+            if docs.right.length >=? limit full = true
+            else docs.right.push(line.remove_prefix("R|"))
+        } else {
+            let w = line.words
+            if w.length not=? 2 or w[0] not=? "merge" {
+                printl"line {number}: expected revision line or merge NAME"
+                continue
+            }
+            if full printl"{w[1]}: revision exceeds {limit} lines"
+            else publish(w[1] docs)
+            docs = Versions[[] [] []]
+            full = false
+        }
+    }
+    if not docs.base.is_empty or not docs.left.is_empty or not docs.right.is_empty printl"unmerged revisions"
+}
