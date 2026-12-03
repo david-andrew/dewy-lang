@@ -41,6 +41,9 @@ from p"type_ops.dewy" import (dt)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"unit_rare.dewy" import (hidden_unit_in)
+from p"effect_control.dewy" import effect_callback_error
+from p"effect_contracts.dewy" import (callable_contract effect_subst)
+from p"effect_lattice.dewy" import effect_rows_fit
 
 CallErrorWord:type=int64<overflow='wrap'>
 # Why candidate d rejects argument fi (a, wanting ptx): built only when the
@@ -367,9 +370,20 @@ call_type_arity=(name:CallErrorWord d:CallErrorWord targs_here:array<int64> @fai
         failure.last_err_map=0
     }
 }
+# Compare each supplied callback to its formal with the caller's explicit
+# effects substituted. Only the rejected instantiation needs the comparison.
+call_explicit_row_error=(n:CallErrorWord args:array<int64> params:array<int64> supplied:array<int64>):>never=>{
+    loop i in [0..min(args.length params.length)) {
+        let a=args[i]
+        if a <=? 0 {continue}
+        let bound=effect_subst(callable_contract(params[i]) supplied)
+        let row=callable_contract(ntype(a))
+        if row >? 0 and bound >? 0 and not effect_rows_fit(row bound) {effect_callback_error(a row bound params[i] explicit=true)}
+    }
+    fatal(nodes[n].pos "callback effects exceed the explicit generic argument")
+}
 call_resolve_error=(kind:CallErrorWord n:CallErrorWord name:CallErrorWord decl:CallErrorWord i:CallErrorWord partial:bool):>void=>$unsafe {
-    if kind =? 1 {fatal(nodes.ptr[n].pos "cannot prove callable effect contract; callback-place permissions cannot flow into E")}
-    if kind =? 2 {fatal(nodes.ptr[n].pos "callback effects exceed the explicit generic argument")}
+    if kind =? 1 {effect_callback_error(n callable_contract(ntype(n)) callable_contract(i) i generic=true)}
     if kind =? 3 {fatal(nodes.ptr[n].pos "defaults referring to earlier parameters cannot yet be combined with mutable arguments; supply those defaults explicitly")}
     if kind =? 5 {
         if partial {fatal(nodes.ptr[n].pos jd(nodes.ptr[n].pos "cannot infer generic types for partial application of '{name_of(name)}'; annotate the arguments" "cannot infer the type parameters of '{name_of(name)}' for this partial evaluation; give the result a function type (`let f:(b:int64:>int64) = @{name_of(name)}(...)`)"))}

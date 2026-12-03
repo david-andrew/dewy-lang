@@ -1,15 +1,78 @@
 $runtime_checks
 
-from p"ast.jo" import (nodes)
+from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (fns locals)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (prune structs tkind types)
-from p"util.jo" import (err_notes name_of pos_in_lib)
+from p"types.jo" import (fields prune structs tkind types)
+from p"util.jo" import (err_notes err_trail err_trail_fns err_trail_names files name_of pos_file pos_in_lib pos_off)
+from p"@lib/core/str.jo" import (ends_with trim)
+from p"@lib/core/rt.jo" import __str_slice
+from p"checks_text.dewy" import byte_find
+from p"lexer_helpers.dewy" import is_ident_char
+from p"expr_source_hints.dewy" import written_named_argument
 
 ErrorContextWord:type=int64<overflow='wrap'>
+# Preserve the written named argument before generic instantiation can report
+# an error inside the library comparator. A following argument bounds its text.
+let sort_keys:dict<int64 [int64 int64]>=[]
+remember_sort_key=(pos:ErrorContextWord name:ErrorContextWord args:array<int64>):>void=>$unsafe {
+    let spelling=name_of(name)
+    if spelling not=? "sort" and spelling not=? "sorted" {return}
+    loop i in [0..args.length) {
+        let a=args[i]
+        if a <=? 0 or nodes.ptr[a].kind not=? 'namedarg' or name_of(ErrorContextWord(nodes.ptr[a].name)) not=? "key" {continue}
+        let next=if i + 1 <? args.length and args[i + 1] >? 0 {ErrorContextWord(nodes.ptr[args[i + 1]].pos)} else {ErrorContextWord(0)}
+        sort_keys[pos]=[ErrorContextWord(nodes.ptr[a].pos) next]
+        return
+    }
+}
+# For a key that returns a simple member chain, show a sortable field of
+# that record when it is declared in this source file. Preserve the lambda.
+sort_key_example=(key:string t:ErrorContextWord pos:ErrorContextWord):>string=>$unsafe {
+    if tkind(t) not=? 'struct_' {return ""}
+    let st=structs.ptr[ErrorContextWord(types.ptr[prune(t)].st)]
+    if st.decl <=? 0 or pos_file(nodes.ptr[ErrorContextWord(st.decl)].pos) not=? pos_file(pos) {return ""}
+    let arrow=byte_find(key "=>")
+    if arrow <? 0 or not ends_with(trim(__str_slice(key 0 arrow)) ")") {return ""}
+    let body=trim(__str_slice(key arrow + 2 (key as array<uint8>).length))
+    if body =? "" {return ""}
+    loop c in (body as array<uint8>) {if not is_ident_char(c) and c not=? b'.' {return ""}}
+    loop j in [0..ErrorContextWord(st.nfields)) {
+        let field=fields.ptr[ErrorContextWord(st.fields) + j]
+        let kind=tkind(ErrorContextWord(field.type))
+        if kind =? 'int_' or kind =? 'float_' or kind =? 'str_' {
+            let label=name_of(ErrorContextWord(field.name))
+            return "; to sort by `{label}`, write `{key}.{label}`"
+        }
+    }
+    ""
+}
+sort_order_note=(k:ErrorContextWord pos:ErrorContextWord):>void=>$unsafe {
+    let name=err_trail_names[k]
+    if name not=? "sort" and name not=? "sorted" or not ends_with(files[pos_file(pos)].path "/core/array.jo") {return}
+    loop i in [k + 1..err_trail_names.length) {
+        if err_trail_names[i] not=? "__sort_lt" {continue}
+        let f=err_trail_fns[i]
+        if f <=? 0 or fns.ptr[f].ptypes.length =? 0 {return}
+        let t=dt(fns.ptr[f].ptypes[0])
+        let span=sort_keys.get(err_trail[k])
+        let decl=ErrorContextWord(fns.ptr[err_trail_fns[k]].decl)
+        let keyed=false
+        loop j in [0..nkids(decl)) {if name_of(ErrorContextWord(nodes.ptr[kid(decl j)].name)) =? "key" {keyed=true; break}}
+        if keyed {
+            let key=if span isnt? none {written_named_argument(span[0] span[1])} else {""}
+            let what=if key =? "" {"the `key=` callback"} else {"`{key}`"}
+            err_notes.push([(-1) "note: {what} returns {t}, which cannot be ordered here"])
+            err_notes.push([(-1) "help: return an ordered value from the key, such as a numeric or string field{sort_key_example(key fns.ptr[f].ptypes[0] err_trail[k])}"])
+        } else {
+            err_notes.push([(-1) "note: `{name}` needs an ordering for its {t} elements"])
+        }
+        return
+    }
+}
 # `a <? b`, `max(a b)`, `xs.sorted()`... on a string-literal union, in Dewy code (or in the
 # library's generic code a Dewy call made): its members are unordered, so there is no order to use
 str_set_unordered=(pos:ErrorContextWord ta:ErrorContextWord tb:ErrorContextWord):>never=>{

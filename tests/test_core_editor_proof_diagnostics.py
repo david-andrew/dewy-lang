@@ -22,3 +22,28 @@ main=()=>use(2)
     found = messages(client, tmp_path, text, later=True)
     assert any('guard on line 2 established `x >? 0` before the assignment on line 3' in msg
                and 're-check `if x >? 0` after the assignment on line 3' in msg for msg in found), found
+
+
+def test_forbidden_callback_read_names_both_formals(client, tmp_path):
+    text = '''get=(@x:int64):>int64 & reads<x>=>x
+main=():>void=>{
+    let f:(@value:int64:>int64 & no_effects)=@get
+}
+'''
+    found = messages(client, tmp_path, text)
+    assert any('callback `get` may read `x`, which `no_effects` does not permit' in msg
+               and 'replace `no_effects` in the callback type with `reads<value>`' in msg
+               for msg in found), found
+
+
+def test_unordered_sort_key_is_reported_at_the_call(client, tmp_path):
+    text = '''Badge:type=[rank:int]
+Entry:type=[badge:Badge]
+main=()=>{
+    let xs=[Entry[Badge[2]] Entry[Badge[1]]]
+    printl(xs.sorted(key=(x) => x.badge reverse=true))
+}
+'''
+    found = messages(client, tmp_path, text, later=True)
+    assert any('`key=(x) => x.badge` returns Badge' in msg and
+               'to sort by `rank`, write `key=(x) => x.badge.rank`' in msg for msg in found), found

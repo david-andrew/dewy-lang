@@ -19,7 +19,7 @@ from p"default_arguments.dewy" import (default_arg default_uses_params)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
 from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole subst_partial param_in_union)
-from p"checks_call_errors.dewy" import (call_type_arity call_rejection_text call_no_candidate call_resolve_error call_ide_ref call_capture_block)
+from p"checks_call_errors.dewy" import (call_type_arity call_rejection_text call_no_candidate call_resolve_error call_explicit_row_error call_ide_ref call_capture_block)
 from p"member_replay.jo" import (member_record)
 from p"member_admit.dewy" import (member_candidates)
 from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost call_candidate_cost_pos)
@@ -48,6 +48,7 @@ from p"types.jo" import (types tkind prune has_var type_eq targ T_BOOL T_STR T_N
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"effect_contracts.dewy" import (callable_base mk_callable_contract callable_contract)
 from p"checks_thin.dewy" import (resolve_type)
+from p"expr_error_context.dewy" import remember_sort_key
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
@@ -419,7 +420,7 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
             check_expr(a pt);
             add_flag(a NF_CHECKED)
             let matched:CRWord=match_type(decl_infos.ptr[cd.di].sig.params.ptr[i] ntype(a) @cd.binds 0)
-            if matched <? 0 and callable_contract(decl_infos.ptr[cd.di].sig.params.ptr[i]) not=? 0 {call_resolve_error(1 a name decl 0 partial)}
+            if matched <? 0 and callable_contract(decl_infos.ptr[cd.di].sig.params.ptr[i]) not=? 0 {call_resolve_error(1 a name decl pt partial)}
         }
     }
     if not partial and expected not=? 0 and decl_infos.ptr[cd.di].sig.ret not=? 0 {
@@ -427,7 +428,7 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
         if match_type(CRWord(decl_infos.ptr[cd.di].sig.ret) expected @rb 0) >=? 0 {cd.binds = rb}
     }
     loop i in [0..targs_here.length) {
-        if not type_eq(cd.binds.ptr[i] targs_here.ptr[i]) {call_resolve_error(2 n name decl 0 partial)}
+        if not type_eq(cd.binds.ptr[i] targs_here.ptr[i]) {call_explicit_row_error(n cd.args decl_infos.ptr[cd.di].sig.params targs_here)}
     }
     # A missing generic parameter can get its type from its default expression.
     if cd.missing {
@@ -954,6 +955,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
     }
     let inst_binds=if rest_bundles.length >? 0 {rest_inst_binds(decl first.args decl_infos.ptr[first.di].sig.params first.binds)} else {first.binds}
+    if not positional {remember_sort_key(nodes.ptr[n].pos name args)}
     let f:CRWord=get_fn_inst(decl inst_binds nodes.ptr[n].pos)
     inst_binds=[]
     if first.binds.length >? 0 {

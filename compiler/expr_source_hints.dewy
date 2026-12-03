@@ -127,8 +127,21 @@ written_group=(pos:SourceHintWord prefix:string literal:bool=false member:bool=f
         if member and not is_ident_char(bytes[i]) {return prefix}
         return ""
     }
+    written_delimited(src start i min(bytes.length start + 240) false)
+}
+# For a named argument, stop before the following argument or the enclosing
+# call's closer. Nested calls, literals and strings can contain either delimiter.
+written_named_argument=(pos:SourceHintWord next:SourceHintWord):>string=>{
+    if not dewy_at(pos) {return ""}
+    let src=files[pos_file(pos)].src
+    let start=SourceHintWord(pos_off(pos))
+    let limit=if next >? pos and pos_file(next) =? pos_file(pos) {pos_off(next)} else {(src as array<uint8>).length}
+    written_delimited(src start start min(limit start + 240) true)
+}
+written_delimited=(src:string start:SourceHintWord i0:SourceHintWord stop:SourceHintWord argument:bool):>string=>{
+    let bytes=src as array<uint8>
+    let i=i0
     let depth:SourceHintWord=0
-    let stop=min(bytes.length start + 240)
     loop i <? stop {
         let c=bytes[i]
         if c =? b'#' or c =? 10 or c =? 13 {return ""}
@@ -138,10 +151,15 @@ written_group=(pos:SourceHintWord prefix:string literal:bool=false member:bool=f
             if i <? 0 {return ""}
             continue
         }
+        if argument and depth =? 0 and (c =? 41 or c =? 44) {break}
         if c =? 40 or c =? 91 or c =? 123 {depth += 1}
         else if c =? 41 or c =? 93 or c =? 125 {depth -= 1}
         i += 1
-        if depth =? 0 {return __str_slice(src start i)}
+        if not argument and depth =? 0 {return __str_slice(src start i)}
+    }
+    if argument and depth =? 0 and i - start <? 240 {
+        loop i >? start and (bytes[i - 1] =? 32 or bytes[i - 1] =? 9) {i -= 1}
+        return __str_slice(src start i)
     }
     ""
 }

@@ -10,7 +10,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (split starts_with)
 from p"ast.jo" import (NF_FLOW_RETURNS NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes)
-from p"check.jo" import (LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals index_update_sources locals)
+from p"check.jo" import (LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals index_update_sources locals)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"checks_static.dewy" import (assertion_refuted)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
@@ -433,6 +433,56 @@ wit_call_node=(at:WitWord):>WitWord=>$unsafe {
     if e >? 0 and nodes.ptr[e].kind =? 'call' {return e}
     0
 }
+# Attribute an invalidation only to a callback known to run here. An explicit
+# shared capture gives permission to write; a settled global write names its
+# actual place. Read the existing summaries without asking for another solve.
+wit_callback_write=(call:WitWord side:WitSide):>void=>$unsafe {
+    if call <=? 0 or side.node <=? 0 or nodes.ptr[side.node].kind not=? 'ident' {return}
+    let place=fact_place(side.node)
+    let callbacks:array<int64>=[]
+    if nodes.ptr[call].aux =? 1 {callbacks.push(WitWord(nodes.ptr[call].a))}
+    else if nodes.ptr[call].aux =? 0 {
+        let f=WitWord(nodes.ptr[call].sym)
+        if f <=? 0 or f >=? effect_summaries.length {return}
+        let mask=WitWord(effect_summaries.ptr[f].callbacks)
+        if mask =? 0 {return}
+        loop i in [0..min(nkids(call) 62)) {
+            if mask & (WitWord(1) << i) not=? 0 {callbacks.push(kid(call i))}
+        }
+    }
+    loop actual in callbacks {
+        let e=actual
+        loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'addr' {e=WitWord(nodes.ptr[e].a)}
+        let name=wit_text(e)
+        if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+            let writes=effect_scalar_sites(WitWord(nodes.ptr[e].sym))
+            if writes.length not=? 1 or nodes.ptr[writes[0]].kind not=? 'vardecl' {continue}
+            e=WitWord(nodes.ptr[writes[0]].b)
+        }
+        if e <=? 0 or nodes.ptr[e].kind not=? 'fnref' and nodes.ptr[e].kind not=? 'lambda' {continue}
+        let g=WitWord(nodes.ptr[e].sym)
+        if g <=? 0 or g >=? fns.length {continue}
+        if name =? "" and nodes.ptr[e].kind =? 'fnref' {name=name_of(WitWord(nodes.ptr[WitWord(fns.ptr[g].decl)].name))}
+        let who=if name not=? "" {"callback `{name}`"} else {"the callback on line {line_col(nodes.ptr[e].pos)[0]}"}
+        if place.root =? 'local' {
+            loop cap in fns.ptr[g].caps {
+                if WitWord(cap.outer) =? place.declaration and WitWord(locals.ptr[WitWord(cap.inner)].flags) & LF_VALUECAP =? 0 {
+                    let root=name_of(WitWord(locals.ptr[place.declaration].name))
+                    wit_note(-1 "{who} can write `{root}` through its shared capture `$capture @{root}`")
+                    return
+                }
+            }
+        }
+        if place.root =? 'global' and g <? effect_summaries.length and effect_summaries.ptr[g].done {
+            loop event in effect_summaries.ptr[g].events {
+                if event.atom.kind =? 'write' and place_base(event.atom.place) =? place {
+                    wit_note(-1 "{who} may write `{name_of(WitWord(globals.ptr[place.declaration].name))}`, which this bound depends on")
+                    return
+                }
+            }
+        }
+    }
+}
 # Whether call c passes `@` the place spelled `text` or one containing it
 # (`zero(@d["x"].count)`, `grow(@xs)` for `xs.length`). O(arguments)
 wit_call_writes=(c:WitWord text:string):>bool=>{
@@ -698,6 +748,7 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
         let changed=if tomb[0] =? 0 and not refuted {wit_projection_call(side)} else {wit_call_node(tomb[0])}
         if tomb[0] =? 0 and changed not=? 0 {wit_note(nodes.ptr[changed].pos "{side.text} may have changed at this {wit_event(changed)}")}
         if changed not=? 0 and relation not=? "" {
+            wit_callback_write(changed side)
             wit_after_guard=0
             wit_after_operand=0
             wit_after=changed
@@ -1555,3 +1606,6 @@ wit_proof=(n:WitWord s:FactState atom:RefAtom a:WitWord b:WitWord f:WitWord self
 
 from p"facts_values.dewy" import (fact_place)
 from p"node_store.dewy" import (node_d node_op node_sval)
+from p"effects.jo" import effect_summaries
+from p"effect_sites.dewy" import effect_scalar_sites
+from p"effect_lattice.dewy" import place_base

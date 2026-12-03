@@ -50,7 +50,7 @@ from p"integer_conversions.dewy" import (check_integer_boundary coerce_int_liter
 from p"checker_expr.dewy" import (check_expr)
 from p"character_literals.dewy" import (charlike charlike_to_int)
 from p"callable_compatibility.dewy" import (callable_fits)
-from p"effect_contracts.dewy" import (callable_base callable_contract mk_callable_contract)
+from p"effect_contracts.dewy" import (callable_base callable_contract effect_contract_fits mk_callable_contract)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd math_rep_type)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_stmt)
@@ -62,6 +62,7 @@ from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 add_flag clear_flag has_flag
 from p"refinement_types.dewy" import (FactRequest)
 from p"expr.jo" import (CV coerce_hint rational_constants rational_shown)
 from p"coercion_queries.dewy" import (can_coerce str_set_coerced)
+from p"effect_control.dewy" import effect_callback_error
 
 CoerceExpressionWord:type=int64<overflow='wrap'>
 
@@ -349,7 +350,10 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         let spawned=nodes.ptr[source].kind =? 'lambda' and node_aux2(nodes.ptr[source].op_ext) =? 17
         if ownership_callable_cap(source_type) >? ownership_callable_cap(to) and not spawned {fatal(nodes.ptr[n].pos "callable conversion would erase capture ownership")}
         let fits=if spawned {mk_callable_contract(callable_base(source_type) callable_contract(source_type))} else {source_type}
-        if not callable_fits(fits to) {fatal(nodes.ptr[n].pos "cannot prove callable effect contract")}
+        if not callable_fits(fits to) {
+            if not effect_contract_fits(fits to) {effect_callback_error(n callable_contract(fits) callable_contract(to) to)}
+            fatal(nodes.ptr[n].pos "the callback has type {dt(source_type)}; this position requires {dt(to)}")
+        }
         wrap_conv(n CV.none_ to)
         return n
     }

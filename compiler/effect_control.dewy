@@ -11,15 +11,15 @@ from p"ast.jo" import (NF_GENERIC has_flag kid nkids nodes)
 from p"arena_ops.dewy" import (arena_capacity_hint)
 from p"int_cost_notes.dewy" import (int_cost_notes)
 from p"arena.jo" import (arena_fns)
-from p"effect_contracts.dewy" import (callable_contract effect_subst)
+from p"effect_contracts.dewy" import (callable_base callable_contract effect_subst)
 from p"effect_lattice.dewy" import (effect_allows effect_excluded effect_rows_fit place_base)
 from p"effect_graph.dewy" import (effect_graph_reset effect_visit)
 from p"effect_scan.dewy" import (effect_seen_bump effect_seen_ensure effect_seen_reset)
 from p"effect_classifiers.dewy" import (effect_library_reset)
 from p"facts.jo" import (fact_policy)
 from p"facts_probes.dewy" import (fact_probe_function)
-from p"util.jo" import (name_of pos_in_lib)
-from p"source_queries.dewy" import (pos_str)
+from p"util.jo" import (err_notes name_of pos_in_lib)
+from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"float_ops.dewy" import (ff_probe_function)
 from p"places.jo" import (place_parents)
@@ -31,6 +31,10 @@ from p"panic_inventory.dewy" import (effect_panics_reset)
 from p"effect_sources.dewy" import (effect_source_row)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"node_store.dewy" import (node_sval)
+from p"expression_types.dewy" import ntype
+from p"type_ops.dewy" import fn_label_names
+from p"types.jo" import types
+from p"witness_nodes.dewy" import wit_text
 # Effect demand and finalization; shared state has one owner in effects.jo.
 ControlWord:type=int64<overflow='wrap'>
 effects_reset=():>void=>$unsafe {
@@ -116,6 +120,85 @@ effect_place_name=(p:PlaceIdentity):>string=>$unsafe {
         if d not=? 0 {return name_of(ControlWord(nodes.ptr[kid(d ControlWord(p.declaration) - 1)].name))}
     }
     return "unknown place"
+}
+# An effect row numbers callback formals from one. Resolve that number in
+# the callback's own declaration, or in the receiving type for a repair.
+effect_callback_place=(p:PlaceIdentity decl:ControlWord t:ControlWord):>string=>$unsafe {
+    if p.parent not=? 0 {
+        if p.projection not=? 'field' {return ""}
+        let base=effect_callback_place(place_parents.ptr[p.parent] decl t)
+        if base =? "" {return ""}
+        return "{base}.{name_of(p.selector)}"
+    }
+    if p.root =? 'global' or p.root =? 'resource' {
+        if p.declaration >? 0 {return effect_place_name(p)}
+        return ""
+    }
+    if p.root not=? 'formal' {return ""}
+    let slot=p.declaration - 1
+    if slot >=? 0 and decl >? 0 and slot <? nkids(decl) {
+        let label=ControlWord(nodes.ptr[kid(decl slot)].name)
+        if label >? 0 {return name_of(label)}
+    }
+    if t >? 0 and slot >=? 0 {
+        let base=callable_base(t)
+        if types.ptr[base].kind =? 'fn_' and slot <? ControlWord(types.ptr[base].nargs) {
+            let labels=fn_label_names(ControlWord(types.ptr[base].st) ControlWord(types.ptr[base].nargs))
+            if slot <? labels.length and labels[slot] >? 0 {return name_of(labels[slot])}
+        }
+    }
+    ""
+}
+effect_callback_error=(n:ControlWord source:ControlWord dest:ControlWord expected:ControlWord=0 generic:bool=false inferred:bool=false explicit:bool=false):>never=>$unsafe {
+    let e=n
+    loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'addr' {e=ControlWord(nodes.ptr[e].a)}
+    let decl:ControlWord=0
+    if nodes.ptr[e].kind =? 'lambda' {decl=e}
+    else if nodes.ptr[e].kind =? 'fnref' and nodes.ptr[e].sym >? 0 {decl=ControlWord(fns.ptr[ControlWord(nodes.ptr[e].sym)].decl)}
+    let name=if decl >? 0 and nodes.ptr[decl].kind =? 'fn_' {name_of(ControlWord(nodes.ptr[decl].name))} else {wit_text(e)}
+    let callback=if name not=? "" {"callback `{name}`"} else {"the callback on line {line_col(nodes.ptr[e].pos)[0]}"}
+    let requirement="the required callback contract"
+    if inferred {requirement="the inferred callback contract"}
+    else if dest >? 0 and not effect_contracts.ptr[dest].open and effect_contracts.ptr[dest].atoms.length =? 0 and effect_contracts.ptr[dest].variables.length =? 0 {requirement="`no_effects`"}
+    let headline=if explicit {"callback effects exceed the explicit generic argument"} else {"cannot prove callable effect contract"}
+    if source >? 0 and dest >? 0 {
+        loop atom in effect_contracts.ptr[source].atoms {
+            if effect_allows(dest atom) {continue}
+            let what=match atom.kind {
+                <'read'> => "may read"
+                <'write'> => "may write"
+                <'alloc'> => "may allocate"
+                <'detach'> => "may detach shared storage"
+                <'costly_copy'> => "may copy storage"
+                <'panic'> => "may panic"
+                <'io'> => "may perform I/O"
+                <'block'> => "may block"
+                <'spawn'> => "may spawn a task"
+                <'escape'> => "may let a borrowed value escape"
+                _ => "has effects the compiler cannot bound"
+            }
+            let repair="pass a callback whose effects fit {requirement}"
+            if atom.kind =? 'read' or atom.kind =? 'write' {
+                let place=effect_callback_place(atom.place decl ntype(e))
+                what=if place not=? "" {"{what} `{place}`"} else {"{what} mutable storage"}
+                let label=effect_callback_place(atom.place 0 expected)
+                repair=if atom.kind =? 'read' {"pass a callback that reads only its own values"} else {"move the write out of the callback, or pass a callback that leaves the place unchanged"}
+                if label not=? "" and requirement =? "`no_effects`" {
+                    let permission=if atom.kind =? 'read' {"reads"} else {"mutates"}
+                    let where=if explicit {"the explicit effect argument"} else {"the callback type"}
+                    repair="{repair}; if this effect is intended, replace `no_effects` in {where} with `{permission}<{label}>`"
+                }
+                if generic and place_base(atom.place).root =? 'formal' and label not=? "" {
+                    let permission=if atom.kind =? 'read' {"reads"} else {"mutates"}
+                    repair="declare `{permission}<{label}>` in the callback type alongside its effect parameter; callback-place permissions cannot flow into E"
+                }
+            }
+            err_notes.push([(-1) "help: {repair}"])
+            fatal(nodes.ptr[n].pos "{headline}: {callback} {what}, which {requirement} does not permit")
+        }
+    }
+    let fix=if generic {"check the callback's declared place permissions; callback-place permissions cannot flow into E"} else {"pass a function with a checked effect contract that fits {requirement}"}
+    fatal(nodes.ptr[n].pos "{headline}: {callback} does not guarantee {requirement}; {fix}")
 }
 effect_witness=(f:ControlWord event0:EffectEvent):>string=>$unsafe {
     let chain=effect_name(f)
@@ -222,7 +305,7 @@ effect_contracts_hold=(report:bool):>bool=>$unsafe {
         let actual=effect_source_row(obligation.source)
         if not effect_rows_fit(actual obligation.bound) {
             if not report {return false}
-            fatal(nodes.ptr[obligation.source].pos "cannot prove callable effect contract: a reaching source exceeds the inferred row");
+            effect_callback_error(obligation.source actual obligation.bound inferred=true);
         }
     }
     loop f in [1..effect_limit) {
