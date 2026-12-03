@@ -28,9 +28,11 @@ def test_batch_requires_standalone_check(compiler, tmp_path, monkeypatch, capsys
 
     assert cases.run(compiler, chosen, workers=2) == 1
     report = capsys.readouterr().out
-    assert 'FAIL a_elo [native]' in report and '`^` does not work on rational and float64' in report
+    # (a_elo once failed only standalone through an order-dependent overload cache; it now
+    # resolves the same way in both, so only the entry-point check separates batch from root)
+    assert 'FAIL a_elo' not in report
     assert 'FAIL integer_main [native]' in report and 'main gives back no exit code' in report
-    assert '1 passed, 2 failed' in report
+    assert '2 passed, 1 failed' in report
 
 
 def test_root_check_uses_the_selected_build_configuration(compiler, tmp_path):
