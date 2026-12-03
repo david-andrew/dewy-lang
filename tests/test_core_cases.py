@@ -48,8 +48,8 @@ def test_core_case_batch_fallbacks(compiler, tmp_path, monkeypatch):
     write(root, 'rejects', '# modes: native\nmain=():>void=>{let x:int64="no"}\n', err='type mismatch\n')
     write(root, 'arguments', '# modes: native native-release\n# args: a b\nmain=():>void=>{printl(args().length)}\n',
           out='3\n')
-    # Guessed void, but main has a result: the guess must not drop the exit code.
-    write(root, 'hidden', '# exit: 5\nmain=()=>{let five=5 printl"hidden" five}\n', out='hidden\n')
+    write(root, 'hidden', '# exit: 5\nmain=()=>exit(run())\nrun=()=>{let five=5 printl"hidden" five}\n',
+          out='hidden\n')
     write(root, 'owned', 'let drops:int64=0\nOwner=type of [value:int64\n    $__drop__=():>void=>{drops+=1}\n]\n'
           'main=()=>{{let o=Owner[1]} printl"drops {drops}"}\n', out='drops 1\n')
     assert run(compiler, root, tmp_path, monkeypatch) == 0
@@ -82,8 +82,8 @@ def test_core_case_failures(compiler, tmp_path, monkeypatch, capsys):
 
 def test_core_case_update(compiler, tmp_path, monkeypatch):
     root = tmp_path / 'cases'
-    new = write(root, 'new', '# modes: native\nmain=()=>{printl"fresh" return 0}\n')
-    old = write(root, 'old', '# modes: native\nmain=()=>{printl"now" return 0}\n', out='before\n')
+    new = write(root, 'new', '# modes: native\nmain=()=>{printl"fresh"}\n')
+    old = write(root, 'old', '# modes: native\nmain=()=>{printl"now"}\n', out='before\n')
     assert run(compiler, root, tmp_path, monkeypatch, update=True) == 1
     assert old.with_suffix('.out').read_text() == 'now\n' and not new.with_suffix('.out').exists()
     assert run(compiler, root, tmp_path, monkeypatch, update=True, explicit=True) == 0
@@ -93,7 +93,7 @@ def test_core_case_update(compiler, tmp_path, monkeypatch):
 def test_core_case_combined_failure(compiler, tmp_path, monkeypatch):
     root = tmp_path / 'cases'
     for name in ('first', 'last'):
-        write(root, name, '# modes: native\nmain=()=>0\n')
+        write(root, name, '# modes: native\nmain=():>void=>{}\n')
     original = cases.Runner.execute
 
     def fail_combined(self, command, *args, **kwargs):

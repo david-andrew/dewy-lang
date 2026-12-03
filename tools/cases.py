@@ -8,11 +8,13 @@ must fail to compile with matching diagnostics, or with an `exit:` header must
 fail at run time with matching output. See tests/cases/README.md.
 
 Ordinary cases of one mode compile together as modules of a single program and
-run in one process; panicking cases share one build and run once each. A batch
-that fails is split, and a failure that only reproduces in the combined program
-is reported for all of its cases. Output outside every case's markers (a module's
-top-level code runs before the batch's main) splits the batch until the case
-printing it runs alone, as it would unbatched.
+run in one process. Panicking cases share one build and run once each. Each
+batched case is checked as the root of a standalone program in its first
+selected mode. A failed check sends it through a standalone build and run in
+each mode. A batch that fails is split, and a failure that only reproduces in
+the combined program is reported for all of its cases. Output outside every
+case's markers (a module's top-level code runs before the batch's main) splits
+the batch until the case printing it runs alone, as it would unbatched.
 
 Quick (`# quick`, pytest's core_quick) is a smoke suite: one or two per subsystem.
 Exhaustive variants, slow builds, determinism loops beyond one smoke case and
@@ -459,6 +461,19 @@ class Runner:
         return subprocess.run([str(self.compiler), 'build', str(source), '-o', str(output), *self.flags(mode)],
                               cwd=output.parent, env=self.env, capture_output=True, text=True,
                               errors='replace', timeout=BUILD_TIMEOUT, check=False)
+
+    def check_root(self, case: Case, mode: str) -> bool:
+        # Use build's root, target and mode checks without emitting an executable.
+        # With a pipe, subprocess waits for EOF instead of polling the timed wait.
+        try:
+            checked = subprocess.run(
+                [str(self.compiler), 'build', str(case.path), '-o', str(self.scratch / 'checked'),
+                 '--internal-check-build', *self.flags(mode)],
+                cwd=self.scratch, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=BUILD_TIMEOUT, check=False)
+        except subprocess.TimeoutExpired:
+            return False
+        return checked.returncode == 0
 
     def command(self, output: Path, mode: str) -> list[str]:
         if not mode.startswith('web'):
@@ -983,6 +998,17 @@ def run(compiler: Path, cases: list[Case], *, workers: int = 2, update: bool = F
     rest = [u for u in units if not (u[0] in ('value', 'panic') and u[1] == 'native')]
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            # plan follows MODES order, so each source gets one check with its
+            # first selected configuration, including release-only and web-only cases.
+            roots = {}
+            for kind, mode, group in units:
+                if kind != 'single':
+                    for case in group:
+                        roots.setdefault(case.path, (case, mode))
+            checks = {pool.submit(runner.check_root, case, mode): path for path, (case, mode) in roots.items()}
+            for checked in concurrent.futures.as_completed(checks):
+                if not checked.result():
+                    runner.unbatchable.add(checks[checked])
             method = {'value': runner.value_batch, 'panic': runner.panic_batch,
                       'single': lambda cases, mode: runner.single(cases[0], mode)}
             for phase in (priming, rest):
