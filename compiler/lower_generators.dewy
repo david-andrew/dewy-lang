@@ -12,7 +12,8 @@ from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call0 e_call1 e_call2 
 from p"lower.jo" import (HK LoopInfo VC_AGG VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros scope_locals tl_items)
 from p"lower_group.dewy" import (emit_scope_exit gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place scope_pop)
 from p"lower_helpers.dewy" import (drop_embedded helper_params)
-from p"lower_primitives.dewy" import (e_faddr lf_helper rt tuple_off)
+from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
+from p"lower_scalars.dewy" import (stepped_done)
 from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
 from p"ownership_types.dewy" import (ownership_type)
@@ -40,6 +41,7 @@ GenForSlot:type=[
     is_math:bool=false
     ctr_off:int64=0
     end_off:int64=0
+    up_off:int64=0
     step_off:int64=0
     snap_off:int64=0
     snap_live_off:int64=-1
@@ -243,6 +245,7 @@ gen_layout_walk=(s:LGnWord @lay:GenLayout @off:int64):>void=>$unsafe {
             if is_math or (aux =? 0 and has_flag(LGnWord(nodes.ptr[s].a) NF_STEP)) {
                 fs.step_off=off
                 off += 8
+                if not is_math {fs.up_off=off; off += 1}
             }
             if is_math {
                 fs.snap_live_off=off
@@ -773,6 +776,7 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
         b.states[step_s].term=11
         b.states[step_s].node=s
         b.states[step_s].next_s=check_s
+        b.states[step_s].alt_s=after_s
 
         let sc_depth=b.scopes.length
         b.sm_loops.push(GenSmLoop[brk_s=after_s cont_s=step_s scope_depth=sc_depth for_node=s])
@@ -973,12 +977,6 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
         if fs.is_math {
             let start_v=gen_owned(LGnWord(nodes.ptr[it].a)).v
             e_store(env_v fs.ctr_off start_v 8);
-            if nodes.ptr[it].b not=? 0 {
-                let end_v=gen_owned(LGnWord(nodes.ptr[it].b)).v
-                e_store(env_v fs.end_off end_v 8);
-            } else {
-                e_store(env_v fs.end_off e_iconst(0) 8);
-            }
             if has_flag(it NF_STEP) {
                 let second_v=gen_expr(LGnWord(nodes.ptr[it].c)).v
                 let step_v=math_binary('minus' second_v e_load(VI env_v fs.ctr_off 8)).v
@@ -986,24 +984,51 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
             } else {
                 e_store(env_v fs.step_off math_word(e_iconst(1)).v 8);
             }
+            if nodes.ptr[it].b not=? 0 {
+                let end_v=gen_owned(LGnWord(nodes.ptr[it].b)).v
+                e_store(env_v fs.end_off end_v 8);
+            } else {
+                e_store(env_v fs.end_off e_iconst(0) 8);
+            }
             e_store(env_v fs.snap_live_off e_iconst(1) 1);
         } else {
             let start_v=gen_expr(LGnWord(nodes.ptr[it].a)).v
             e_store(env_v fs.ctr_off start_v 8);
+            let signed=types.ptr[lt].sign
+            let stepped=has_flag(it NF_STEP)
+            let up=e_iconst(1)
+            if stepped {
+                let second_v=gen_expr(LGnWord(nodes.ptr[it].c)).v
+                up=e_bin((if signed {'gts'} else {'gtu'}) VI second_v start_v)
+                e_store(env_v fs.up_off up 1);
+                let step_v=e_bin('sub' VI second_v start_v)
+                e_store(env_v fs.step_off step_v 8);
+            }
             if nodes.ptr[it].b =? 0 {
                 let bits=LGnWord(types.ptr[lt].bits)
-                if types.ptr[lt].sign {bits -= 1}
+                if signed {bits -= 1}
                 let maxv:LGnWord=-1
                 if bits <? 64 {maxv=(LGnWord(1) << bits) - 1}
-                e_store(env_v fs.end_off e_iconst(maxv) 8);
+                let limit=e_iconst(maxv)
+                if stepped {
+                    limit=vreg(VI)
+                    iff(up);
+                    e_mov(limit e_iconst(maxv));
+                    els();
+                    e_mov(limit e_iconst(if signed {~maxv} else {0}));
+                    endc();
+                }
+                e_store(env_v fs.end_off limit 8);
             } else {
-                let end_v=gen_expr(LGnWord(nodes.ptr[it].b)).v
-                e_store(env_v fs.end_off end_v 8);
+                e_store(env_v fs.end_off gen_expr(LGnWord(nodes.ptr[it].b)).v 8);
             }
-            if has_flag(it NF_STEP) {
-                let second_v=gen_expr(LGnWord(nodes.ptr[it].c)).v
-                e_store(env_v fs.step_off e_bin('sub' VI second_v start_v) 8);
-            }
+        }
+        if has_flag(it NF_STEP) {
+            let step_v=e_load(VI env_v fs.step_off 8)
+            let zero=if fs.is_math {math_compare('eq' step_v math_word(e_iconst(0)).v)} else {e_bin('eq' VI step_v e_iconst(0))}
+            iff(zero);
+            e_call_nr1(rt("__panic") e_daddr(str_data("range step must be nonzero")) -1);
+            endc();
         }
     } else if aux =? 4 {
         let r=gen_expr(LGnWord(nodes.ptr[s].a)).v
@@ -1074,15 +1099,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
         if open_end {
             done=e_iconst(0)
         } else if aux =? 0 and has_flag(LGnWord(nodes.ptr[s].a) NF_STEP) {
-            let stv=e_load(VI env_v fs.step_off 8)
-            let pos_cmp=if inclusive {if signed {'gts'} else {'gtu'}} else {if signed {'ges'} else {'geu'}}
-            let neg_cmp=if inclusive {if signed {'lts'} else {'ltu'}} else {if signed {'les'} else {'leu'}}
-            done=vreg(VI)
-            iff(e_bin('ges' VI stv e_iconst(0)));
-            e_mov(done e_bin(pos_cmp VI ctr endv));
-            els();
-            e_mov(done e_bin(neg_cmp VI ctr endv));
-            endc();
+            done=stepped_done(e_load(VI env_v fs.up_off 1) ctr endv inclusive signed)
         } else {
             let cmp=if inclusive {if signed {'gts'} else {'gtu'}} else {if signed {'ges'} else {'geu'}}
             done=e_bin(cmp VI ctr endv)
@@ -1166,7 +1183,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
     fatal(nodes.ptr[s].pos "unsupported loop kind inside lazy generator")
 }
 
-gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 dispatch_lvl:int64):>void=>$unsafe {
+gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 after_s:int64 dispatch_lvl:int64):>void=>$unsafe {
     let fs=lay.for_slots[s]
     let aux=fs.aux
     if aux =? 0 or aux =? 4 {
@@ -1177,8 +1194,31 @@ gen_emit_for_step=(s:LGnWord lay:GenLayout check_s:int64 dispatch_lvl:int64):>vo
             e_store(env_v fs.ctr_off next_c 8);
             release(old_c T_MATH_INT);
         } else {
-            let step_v=if aux =? 0 and has_flag(LGnWord(nodes.ptr[s].a) NF_STEP) {e_load(VI env_v fs.step_off 8)} else {e_iconst(1)}
-            let next_c=e_bin('add' VI e_load(VI env_v fs.ctr_off 8) step_v)
+            let ctr=e_load(VI env_v fs.ctr_off 8)
+            let limit=e_load(VI env_v fs.end_off 8)
+            let it=LGnWord(nodes.ptr[s].a)
+            let step_v=e_iconst(1)
+            let exhausted=e_bin('eq' VI ctr limit)
+            if aux =? 0 and has_flag(it NF_STEP) {
+                # Compare unsigned distances before adding. The mathematical step
+                # may exceed a signed word, and the last addition may wrap.
+                step_v=e_load(VI env_v fs.step_off 8)
+                exhausted=vreg(VI)
+                iff(e_load(VI env_v fs.up_off 1));
+                e_mov(exhausted e_bin('gtu' VI step_v e_bin('sub' VI limit ctr)));
+                els();
+                e_mov(exhausted e_bin('gtu' VI e_bin('sub' VI e_iconst(0) step_v) e_bin('sub' VI ctr limit)));
+                endc();
+            }
+            iff(exhausted);
+            if aux =? 0 and nodes.ptr[it].b =? 0 {
+                e_call_nr1(rt("__panic") e_daddr(str_data("range exhausted its integer type")) -1);
+            } else {
+                e_store(env_v lay.state_off e_iconst(after_s) 8);
+                br_to(dispatch_lvl);
+            }
+            endc();
+            let next_c=e_bin('add' VI ctr step_v)
             e_store(env_v fs.ctr_off next_c 8);
         }
     } else if aux =? 1 or aux =? 2 or aux =? 3 {
@@ -1416,7 +1456,7 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
         } else if term =? 10 {
             gen_emit_for_check(st.node lay st.next_s st.alt_s dispatch_lvl)
         } else if term =? 11 {
-            gen_emit_for_step(st.node lay st.next_s dispatch_lvl)
+            gen_emit_for_step(st.node lay st.next_s st.alt_s dispatch_lvl)
         }
     }
     # default block:
