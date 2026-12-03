@@ -819,3 +819,15 @@ section linked. ROADMAP.md lists them in one line each.
     `$no_discarded_errors` and `$no_unhandled_errors` (every cold reader took them to ban the
     explicit `;` too) and `$no_unhandled_exceptions`. D44 Q7's tag for `race`'s discarded losers
     should share this name.
+  - **One-off errors: `error"…"` and `error & […]`** (D57 Q1, decided later the same day):
+    `error & [field=value …]` is an error with any fields and no declared name; `error"…"` is
+    `error & [message="…"]` (`error(text)` builds it, as `date"…"` reads a date), and `&` binds
+    after it (`error"packet truncated" & [bit=r.pos]`). The type is the shape
+    (`error & [message:string bit:int64]`): two sites with the same fields share it, and a result
+    type writes the shape or just `| error`. Callers match with `is? error` or by fields with
+    D42's structural selectors (`e:error & [bit:int64]`); a selector no error in the program can
+    satisfy is a compile error. `main` prints the message, then the other fields, and exits 1;
+    `& [exit_code=n]` pins another code, and numbered kinds skip 1 while a one-off can reach
+    `main`. `&` also adds context to a named error (`NotEnough["few"] & [found=n]`, `e & [file=name]`),
+    keeping its kind and code. The value form keeps `&`, mirroring the declaration. Rejected:
+    `MessageError["…"]`, either form alone, and `error("…" found=n)`. Dogfooded and tested cold.
