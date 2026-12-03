@@ -24,6 +24,7 @@ struct Watch:
 nodes: Node[] = [Node()]
 lists: i32[]
 locals: Local[] = [Local()]
+globals: Global[] = [Global()]
 syms: Sym[] = [Sym()]
 fns: FnInst[] = [FnInst()]
 ctxs: FnCtx[] = [FnCtx(inst=2, loop_depth=1), FnCtx(inst=3, loop_depth=9000)]
@@ -34,6 +35,7 @@ fact_library_call = (node: int, name: str) -> bool: false
 scope: {int: int} = {}
 narrowed: {int: int} = {}
 aliases: {int: int} = {}
+str_set_types: int[] = [0, 1, 2]
 str_sets: str[][] = [[], ["n1", "n2"], ["n1"]]
 names: {str: int} = {}
 name_texts: str[] = [""]
@@ -77,6 +79,7 @@ str_set_const = (set: int, i: int, pos: int) -> int:
     nodes[n].op_ext = node_with_sval(nodes[n].op_ext, i32(i32(set * 100)))
     n
 str_set_text = (set: int) -> str: "set{set}"
+wit_string_guard = (target: int, binding: str): err_notes.push((-1, "guard {binding} as set{target}"))
 mk_array = (t: int) -> int: t + 50
 mk_fn = (params: int[], ret: int, mutmask: int, labels: int = 0, defaults: int = 0, pack: bool = false) -> int:
     print("mk_fn {params} {ret} {mutmask}")
@@ -349,7 +352,7 @@ def test_string_domain_twins(compiler, tmp_path, release):  # noqa: F811
                              ('checker_tokens', 'node_store', 'checker_types', 'checker_state', 'literal_domains', 'int_domains', 'intervals', 'text_domains', 'string_domain_ops'), DRIVER,
                              doubles={'services.jo': SERVICES, 'string_domains.jo': "use 'services.jo'\nuse 'node_store.dewy'\nuse 'checker_tokens.dewy'\nuse 'literal_domains.dewy'\nuse 'int_domains.dewy'\n" + state},
                              invocations=(((), 0), *(((case,), 3) for case, _ in FAILS)),
-                             services=('ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'facts_library', 'lex', 'refine', 'types', 'util'))
+                             services=('ast', 'check', 'checker_expr', 'comptime_ops', 'expr', 'facts', 'facts_library', 'lex', 'refine', 'types', 'util', 'witness_ops'))
     assert outputs[0].endswith(b'all ok\n')
     for output, (_, text) in zip(outputs[1:], FAILS):
         assert text in output, (text, output)

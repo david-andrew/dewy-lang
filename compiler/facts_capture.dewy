@@ -82,7 +82,7 @@ from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"warn_if.jo" import wi_fact_calls
 from p"warn_if_facts.dewy" import wi_fact_check
 from p"witness.jo" import (WitSide wit_obligation)
-from p"witness_ops.dewy" import (wit_assertion wit_fail wit_index wit_operation wit_side wit_slice)
+from p"witness_ops.dewy" import (wit_string_guard wit_assertion wit_fail wit_index wit_operation wit_side wit_slice)
 from p"node_store.dewy" import (node_aux2 node_op node_sval)
 
 
@@ -721,7 +721,7 @@ fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             raw.push(key)
             payloads.push(fact_capture(CaptureWord(nodes.ptr[pair].b) @s))
         }
-        let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        let value=fact_new(@s FactBound() FactTerm(origin=n type=ntype(n)))
         loop key in keys {
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value key true fact_constant(@s 1)))}
         }
@@ -740,6 +740,7 @@ fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         fact_forget(@s n 'call')
     }
     let result=fact_fresh(@s ntype(n))
+    if result not=? 0 {capture_terms[0][result].origin=n}
     if ownership_decls.length =? 0 or not ownership_fact_type(ntype(n)) {fact_literal_coverage(n @s result)}
     # (every key written is in it: fact_map_check)
     if is_map_type(representation_type(ntype(n))) {
@@ -1843,8 +1844,10 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 fact_call_retry_needed=true
                 return 0
             }
-            let expected=dt(string_set_obligations[n])
-            err_notes.push([(-1) "help: bind the string to `text` and guard its use with `if text is? {expected}`"])
+            let [target value]=string_set_obligations[n]
+            let binding=if nodes.ptr[value].kind =? 'ident' {name_of(CaptureWord(nodes.ptr[value].name))} else {""}
+            wit_string_guard(target binding)
+            let expected=dt(target)
             fatal(nodes.ptr[n].pos "cannot prove this value is {expected}");
         }
         if not paths.yes.live or paths.no.live {wit_assertion(kid(n 0) (if nkids(n) >? 1 {kid(n 1)} else {0}) paths s)}

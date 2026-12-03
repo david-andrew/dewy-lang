@@ -5,7 +5,7 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_CHECKED NF_U64 add_flag has_flag kid kids mk nkids nodes set_list)
-from p"check.jo" import (FK_NORMAL LF_CAPTURE LF_VALUECAP ctxs cx fns locals statement_watch syms)
+from p"check.jo" import (FK_NORMAL LF_CAPTURE LF_VALUECAP ctxs cx fns globals locals statement_watch syms)
 from p"checks_thin.dewy" import (new_inst)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"expr.jo" import (last_checked)
@@ -14,7 +14,7 @@ from p"checks_builders.dewy" import (bc_block)
 from p"int_domains.dewy" import (IntDomain INT_CAPTURE INT_DECL INT_DELTA INT_OPEN INT_POINT id_intervals id_record id_settle id_text)
 from p"intervals.dewy" import (interval_missing interval_text)
 from p"node_store.dewy" import (Node node_sval node_with_sval)
-from p"refine.jo" import (str_sets)
+from p"refine.jo" import (str_sets str_set_types)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refine_rare.dewy" import (str_set_text)
 from p"refine_ops.dewy" import (str_set_const)
@@ -23,7 +23,8 @@ from p"text_domains.dewy" import (sd_capture sd_values sd_write)
 from p"types.jo" import (T_MATH_INT T_NEVER T_STR)
 from p"type_ops.dewy" import (mk_array mk_fn)
 from p"@lib/core/str.jo" import (join)
-from p"util.jo" import (err_notes intern name_of)
+from p"util.jo" import (intern name_of)
+from p"witness_ops.dewy" import (wit_string_guard)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"comptime_ops.dewy" import (checked_const_init)
 from p"facts_library.dewy" import (fact_library_call)
@@ -215,7 +216,8 @@ string_domains_materialize=():>void=>$unsafe {
         }
         if values =? none {
             let expected=str_set_text(set)
-            err_notes.push([(-1) "help: bind the string to `text` and guard its use with `if text is? {expected}`"])
+            let name=if binding <? 0 {globals.ptr[-DomainWord(binding) - 1].name} else {locals.ptr[binding].name}
+            wit_string_guard(str_set_types[set] name_of(int64(name)))
             fatal(pos "cannot prove this value is {expected}")
         }
         loop value in values {

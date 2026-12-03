@@ -1,4 +1,5 @@
 $runtime_checks
+from p"map_coverage.dewy" import (coverage_key)
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"expr_source_hints.dewy" import (node_within written_group)
@@ -1192,7 +1193,7 @@ wit_position_help=(n:WitWord index0:WitWord base0:WitWord):>void=>$unsafe {
     err_notes.push([(-1) "help: or have `{name}` return an optional position, `:>int?` with `if {param}.is_empty return none` first. If every returned position is in bounds, bind the call result to `p` and use `{array}[p]` inside `if p isnt? none`"])
 }
 # `d[k]`, `d[k] += 1` or `d.pop(k)` where k may be missing (facts.jo fact_map_check).
-wit_key=(n:WitWord):>void=>$unsafe {
+wit_key=(n:WitWord origin:WitWord changed:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     if dir_will_defer(n true) {
         if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {
@@ -1232,12 +1233,56 @@ wit_key=(n:WitWord):>void=>$unsafe {
     if shown and name =? "[]" and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.set_text)) and is_map_type(dict) and total_dict_keys(ntype(WitWord(nodes.ptr[e].a)))[0] {
         err_notes.push([(-1) "help: or declare `{base}` a `totaldict<{dt_named(ntype(WitWord(nodes.ptr[e].a)))} {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}>`, made from a literal with every key: its reads need no guard"])
     }
-    else if shown and name =? "[]" and is_map_type(dict) and dewy_at(nodes.ptr[n].pos) {
-        let keys=wit_constant_keys(receiver)
+    else if name =? "[]" and is_map_type(dict) and dewy_at(nodes.ptr[n].pos) {
+        let finite=wit_finite_keys(dict receiver origin changed base)
+        let keys=if shown and not finite {wit_constant_keys(receiver)} else {""}
         if keys not=? "" {err_notes.push([(-1) "help: or define `Key:type = {keys}` and declare `{base}:totaldict<Key {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}>` with those literal-union keys. Narrow the lookup key with `if {key} is? Key` before indexing"])}
     }
     if dir_defer(n "cannot prove the key is in the dictionary" true) {return}
     wit_fail(nodes.ptr[n].pos "cannot prove the key is in the dictionary")
+}
+wit_string_guard=(target:int64 binding:string):>void=>{
+    let expected=dt_named(target)
+    if binding not=? "" and not wit_hidden_name(binding) {
+        err_notes.push([(-1) "help: guard this use with `if {binding} is? {expected}`"])
+    } else {
+        err_notes.push([(-1) "help: bind the string to `text` and guard its use with `if text is? {expected}`"])
+    }
+}
+# Only on a failed read. Compare the current literal's distinct keys with
+# the finite domain, or describe the guarantee absent from an unknown value.
+wit_finite_keys=(map_type:int64 receiver:int64 origin:int64 changed:bool base:string):>bool=>$unsafe {
+    let st=WitWord(types.ptr[prune(map_type)].st)
+    let kt=struct_targ(st 0)
+    let [finite keys]=total_dict_keys(kt)
+    if not finite {return false}
+    let literal=origin
+    if nodes.ptr[receiver].kind =? 'ident' and nodes.ptr[receiver].aux =? 2 {
+        let g=globals.ptr[int64(nodes.ptr[receiver].sym)]
+        if not g.fn_written and not g.init_written and not g.exposed {literal=int64(nodes.ptr[int64(g.decl)].b)}
+    }
+    let given=dict<string bool>()
+    let spelled=literal >? 0 and nodes.ptr[literal].kind =? 'map_lit'
+    if spelled {
+        loop i in [0..nkids(literal)) {coverage_key(int64(nodes.ptr[kid(literal i)].a) @given);}
+    }
+    if spelled or not changed {
+        let missing:array<string>=[]
+        let count:WitWord=0
+        loop key in keys {
+            if given.remove(key) {continue}
+            if count <? 8 {missing.push(key)}
+            count += 1
+        }
+        if count >? 8 {missing.push("and {count - 8} more")}
+        if count >? 0 {
+            let what=if spelled {"this literal does not establish entries"} else {"this dictionary does not guarantee entries"}
+            err_notes.push([(-1) "note: {what} for {", ".join(missing)}"])
+        }
+    }
+    let which=if base =? "" {"the dictionary"} else {"`{base}`"}
+    err_notes.push([(-1) "help: declare {which} as `totaldict<{dt_named(kt)} {dt_named(struct_targ(st 1))}>` and supply every key to allow direct reads"])
+    true
 }
 # The keys of a module constant made from a dictionary literal with plain text keys,
 # as a literal union (`'tsp' | 'cup'`); "" for anything else. O(keys)
