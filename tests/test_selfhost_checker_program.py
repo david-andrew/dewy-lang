@@ -18,7 +18,7 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
                                          'events.push("check_pending_functions"); 0',
               'check_pushers_first': 'check_pushers_first = (): events.push("check_pushers_first"); return',
               'cx': 'cx = -1',
-              'dewy_main_result': 'dewy_main_result = (decl: int, rt: int): events.push("dewy_main_result"); '
+              'dewy_main_result': 'dewy_main_result = (entry_module: int, decl: int): events.push("dewy_main_result"); '
                                   'return',
               'draw_fn': 'draw_fn = 0',
               'export_decls': 'export_decls: int[]',

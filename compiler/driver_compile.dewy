@@ -15,7 +15,7 @@ from p"arena_ops.dewy" import (arena_finalize)
 from p"arm64_ops.dewy" import (arm64_entry arm64_entry_mac arm64_resolve arm64_stubs)
 from p"ast.jo" import (NF_EXTERN has_flag nodes set_list)
 from p"callback_ops.dewy" import (callback_prepare)
-from p"check.jo" import (FK_GENERATOR draw_fn export_fns fns global_ids globals init_fns main_entry_fn main_error_payloads main_fn modules nchk_wanted prelude program_icon program_name program_named syms target_arm64 target_macos target_wasm target_windows test_mode update_fn want_cpu_flag want_loop_watch watch_build)
+from p"check.jo" import (FK_GENERATOR FK_INIT draw_fn export_fns fns global_ids globals init_fns main_entry_fn main_error_payloads main_fn modules nchk_wanted prelude program_icon program_name program_named syms target_arm64 target_macos target_wasm target_windows test_mode update_fn want_cpu_flag want_loop_watch watch_build)
 from p"checker_program.dewy" import (check_program)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checks_main.dewy" import (print_exit_codes)
@@ -68,7 +68,7 @@ from p"prelude_ops.dewy" import (order_prelude_globals)
 from p"program_settings.dewy" import (dir_program_finalize)
 from p"repl_ops.dewy" import (repl_set_main)
 from p"type_ops.dewy" import (init_types)
-from p"types.jo" import (T_MATH_INT is_int prune tsize)
+from p"types.jo" import (T_MATH_INT T_VOID is_int prune tsize)
 from p"util.jo" import (error_exit errors_only intern pl_on)
 from p"wasm_output.dewy" import (wasm_module write_html)
 from p"watch.jo" import (watch_first)
@@ -204,7 +204,11 @@ compile=(path:string out0:string):>string=>$unsafe {
     opt_global_add_ok=opt_release_slot and not watch_build and not repl_image and not fz_ready
     ba_fuse_enabled=not opt_release_slot and not dbg_on_slot and not target_wasm and not target_arm64 and not host_ir and not lower_only and not dump and not ra_stat
     let roots:array<int64>=[]
-    loop f in init_fns {roots.push(lf_of_inst(f))}
+    loop f in init_fns {
+        # The entry wrapper calls the fallible initializer and consumes its result.
+        if fns.ptr[f].kind =? FK_INIT and fns.ptr[f].ret not=? T_VOID {continue}
+        roots.push(lf_of_inst(f))
+    }
     # Source promises apply to checked bodies even when no caller reaches
     # them. The emitter still prunes unreachable code in ordinary builds.
     if copies_on {

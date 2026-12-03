@@ -9,11 +9,11 @@ from p"error_ops.dewy" import (value_members)
 from p"error_ops.dewy" import (nominal_family)
 from p"error_ops.dewy" import (exception_member)
 from p"@lib/core/os.jo" import (exit)
-from p"ast.jo" import (NF_STMT add_flag kid mk nkids nodes set_list)
-from p"check.jo" import (FK_INIT check_scopes ctxs cx main_entry_fn main_error_payloads main_exit_codes main_exit_kinds main_exit_pinned modules)
+from p"ast.jo" import (NF_CHECKED NF_STMT add_flag kid mk nkids nodes set_list)
+from p"check.jo" import (FK_INIT check_scopes ctxs cx fns main_fn main_entry_fn main_error_payloads main_exit_codes main_exit_kinds main_exit_pinned modules)
 from p"checks_thin.dewy" import (new_inst resolve_type)
 from p"checker_state.dewy" import (FnCtx)
-from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
 from p"pcheck.jo" import (pc_child)
 from p"refine.jo" import (ref_spans refine_active)
 from p"refinement_types.dewy" import (RefAtom RefTerm)
@@ -58,15 +58,26 @@ prelude_named=(probes:array<string> families:bool=false):>bool=>{
 # with its kind's code: 1, 2, 3, ... in the kinds' order (the declaration's, or the
 # order the kinds are declared in when inferred), up to 100 (101 is a failed runtime check); an error type with an
 # `exit_code` field gives its own.
-dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
-    if rt =? T_VOID or rt =? T_NEVER {return}
-    let pos=nodes.ptr[decl].pos
+dewy_main_result=(entry_module:MainWord decl:MainWord):>void=>$unsafe {
+    let init=MainWord(modules.ptr[entry_module].init_fn)
+    let init_rt=MainWord(fns.ptr[init].ret)
+    let rt=if decl =? 0 {T_VOID} else {prune(MainWord(fns.ptr[main_fn].ret))}
+    if init_rt =? T_VOID and (rt =? T_VOID or rt =? T_NEVER) {return}
+    let pos=if decl not=? 0 {nodes.ptr[decl].pos} else {nodes.ptr[MainWord(fns.ptr[init].body)].pos}
     if is_int(rt) or rt =? T_MATH_INT {fatal(pos "main gives back no exit code: it returns void, or the errors that reach it (`main = ():>void|ParseError => ...`, inferred when not declared). End successfully with `return` (or by reaching the end), and call `exit(n)` for a particular code")}
     let kinds:array<int64>=[]
     loop m in value_members(rt) {
-        if tkind(m) =? 'void_' {continue}
+        if m =? T_VOID or m =? T_NEVER {continue}
         if m =? T_NONE or not exception_member(m) {fatal(pos "main returns void or the errors that reach it, found {dt(rt)}: {dt(m)} is not an error. A last line giving a value gives it back: declare `main = ():>void => ...` to drop it, print it, or end with `exit(n)` for a code")}
         kinds.push(m)
+    }
+    let init_kinds:array<int64>=[]
+    if init_rt not=? T_VOID {
+        loop k in value_members(init_rt) {
+            if k =? T_VOID {continue}
+            init_kinds.push(k)
+            if not kinds.contains(k) {kinds.push(k)}
+        }
     }
     let bases=kinds
     let groups:dict<int64 array<int64>>=[]
@@ -121,13 +132,34 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
     # (the entry: main's result, an error said and its code given back, else 0)
     let d=mk('fn_' pos)
     nodes.ptr[d].name=int32(intern("$main_entry"))
-    nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (node_mod(nodes.ptr[decl].op_ext)))
+    nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext int32(entry_module))
     nodes.ptr[d].a=int32(type_node_of(T_INT pos))
-    let result="$main_result"
-    # (the call stands in main's body, in its scopes: main's own settings judge what it may do)
-    let at=if nodes.ptr[decl].b not=? 0 {nodes.ptr[MainWord(nodes.ptr[decl].b)].pos} else {pos}
-    let stmts=[bc_let(result bc_call("main" [] at) pos)]
+    let stmts:array<int64>=[]
+    if init_kinds.length >? 0 {
+        # The startup call has no source site. Its body checks each user call at its own site.
+        let call=mk('call' 0)
+        nodes.ptr[call].sym=int32(init)
+        nodes.ptr[call].type=int32(init_rt)
+        add_flag(call NF_CHECKED)
+        main_report_result(@stmts "$init_result" call init_kinds pos)
+    }
+    if decl not=? 0 {
+        # main's own settings govern the call.
+        let at=if nodes.ptr[decl].b not=? 0 {nodes.ptr[MainWord(nodes.ptr[decl].b)].pos} else {pos}
+        let call=bc_call("main" [] at)
+        if rt =? T_VOID or rt =? T_NEVER {stmts.push(bc_stmt(call pos))}
+        else {main_report_result(@stmts "$main_result" call value_members(rt) pos)}
+    }
+    let done=mk('return_' pos)
+    nodes.ptr[done].a=int32(bc_int(0 pos))
+    stmts.push(done)
+    nodes.ptr[d].b=int32(bc_block(stmts pos))
+    main_entry_fn=get_fn_inst(d [] pos)
+}
+main_report_result=(@stmts:array<int64> result:string call:MainWord kinds:array<int64> pos:MainWord):>void=>$unsafe {
+    stmts.push(bc_let(result call pos))
     loop i in 0.. and k in main_exit_kinds {
+        if not kinds.contains(k) {continue}
         let message=mk('str_lit' pos)
         if error_context.has(k) {message=error_report(k result pos)}
         else if tkind(k) =? 'struct_' and structs.ptr[MainWord(types.ptr[prune(k)].st)].nfields =? 0 {
@@ -162,11 +194,6 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
         add_flag(branch NF_STMT)
         stmts.push(branch)
     }
-    let done=mk('return_' pos)
-    nodes.ptr[done].a=int32(bc_int(0 pos))
-    stmts.push(done)
-    nodes.ptr[d].b=int32(bc_block(stmts pos))
-    main_entry_fn=get_fn_inst(d [] pos)
 }
 # The text field of error kind k that release builds say after its kind: its `message`,
 # else the `path` a file failure was about; "" for neither.
@@ -187,7 +214,7 @@ main_error_said_field=(k:MainWord):>string=>$unsafe {
 # their types are declared
 main_kind_order=(decl:MainWord kinds:array<int64>):>array<int64>=>$unsafe {
     let out:array<int64>=[]
-    if nodes.ptr[decl].a not=? 0 {
+    if decl not=? 0 and nodes.ptr[decl].a not=? 0 {
         let written:array<int64>=[]
         let saved=cx
         ctxs.push(FnCtx(int32(new_inst(FK_INIT MainWord(node_mod(nodes.ptr[decl].op_ext)) "main result")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[decl].op_ext) int32(check_scopes.names.length)))

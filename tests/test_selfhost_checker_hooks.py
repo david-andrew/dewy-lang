@@ -15,6 +15,7 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
               'check_stmt': 'check_stmt = (s: int): events.push("check_stmt"); return',
               'const_view_declare': 'const_view_declare = (l: int, init: int): '
                                     'events.push("const_view_declare"); return',
+              'body_result_throws': 'body_result_throws = (f: int, body: int): return',
               'copy_write_warnings': 'copy_write_warnings = (f: int): events.push("copy_write_warnings"); '
                                      'return',
               'ctxs': 'ctxs: FnCtx[]',

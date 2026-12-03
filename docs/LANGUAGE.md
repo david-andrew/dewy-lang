@@ -4709,6 +4709,14 @@ does not bring it in, so a library can carry a local test `main` without
 colliding with the program's. An explicitly imported `main` is an ordinary
 callable function.
 
+The entry file’s top-level code can use `or_throw`. For example,
+`text = p"input".read_text or_throw` binds the text on success. On failure the
+script runs its pending cleanup, then reports the error and exits just as if
+`main` had returned it. A following `main` runs only on success. Both share
+the exit-code table described below. Importing a file with a top-level
+`or_throw` is a compile error. Move the fallible code into a function so the
+importer can decide how to handle its result.
+
 Settings go at the top of a file or inside the top of a function or block;
 blank lines do not change their meaning. Time policy frames (`$time.zone`, `$time.gap` and `$time.fold`) govern calls and tasks and
 restore the caller's policy on return. Scoped core limits share permits with

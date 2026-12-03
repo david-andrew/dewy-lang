@@ -8,6 +8,7 @@ from p"check.jo" import (FK_INIT FK_NORMAL check_scopes ctxs cx fns locals modul
 from p"checker_contexts.dewy" import (enter_module_context)
 from p"checker_local_warnings.dewy" import (copy_write_warnings)
 from p"checker_value_protocols.dewy" import (prepare_value_helpers)
+from p"checks_stmt_hooks.dewy" import (body_result_throws)
 from p"checks_thin.dewy" import (check_fn_body check_stmt leave_module_context zonk_tree)
 from p"checks_const_views.dewy" import (const_view_declare)
 from p"icount.jo" import (IC_CHECK)
@@ -100,6 +101,13 @@ check_init_now=(k:int64):>void=>$unsafe {
     ctxs.ptr[cx].floor = int32(check_scopes.names.length)
     let body:HKWord=HKWord(fns.ptr[k].body)
     loop j in [0..nkids(body)) {check_stmt(kid(body j))}
+    let result:HKWord=T_VOID
+    if ctxs.ptr[cx].infer_ret and ctxs.ptr[cx].inst =? k {
+        body_result_throws(k body)
+        result=HKWord(ctxs.ptr[cx].ret)
+        ctxs.ptr[cx].ret=int32(T_VOID)
+        ctxs.ptr[cx].infer_ret=false
+    }
     scope_reset(mark)
     zonk_tree(body)
     loop l in fns.ptr[k].locals {
@@ -107,7 +115,7 @@ check_init_now=(k:int64):>void=>$unsafe {
         locals.ptr[l].type = int32(t)
     }
     copy_write_warnings(k)
-    fns.ptr[k].ret = int32(T_VOID)
+    fns.ptr[k].ret = int32(result)
     fns.ptr[k].state = 2
     ctxs.ptr[cx].floor = saved_floor
     leave_module_context(m entered)

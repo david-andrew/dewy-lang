@@ -834,3 +834,11 @@ section linked. ROADMAP.md lists them in one line each.
     keeping its kind and code. The value form uses `&`, not `and`: it reads as a type
     expression and mirrors the declaration (David). Rejected:
     `MessageError["…"]`, either form alone, and `error("…" found=n)`. Dogfooded and tested cold.
+- **Top-level `or_throw`** (David, 2026-12-02, following
+  [Advent of Code](proposals/advent-of-code/)). The entry file is an implicit
+  `main`: its top-level `or_throw` reports a failure and exits just as `main`
+  would. David chose this over requiring an explicit `main` because “it’s what
+  I naturally was reaching for”. The import rule is provisional and reversible:
+  importing a file with a top-level `or_throw` is a compile error, because a
+  library initializer must not exit its importer. The file can still run as
+  the entry point, or expose the fallible work through a function.

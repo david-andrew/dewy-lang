@@ -23,8 +23,6 @@ def test_error_values(compiler, tmp_path, release, target):
      'or_throw cannot propagate'),
     ('E:type=type of error\nF:type=type of error\nf=():>int64|E=>F\nmain=():>void=>{f()}',
      'type mismatch'),
-    ('E:type=type of error\nf=():>int64|E=>E\nlet x=f() or_throw\nmain=():>void=>{printl(x)}',
-     'declared return type'),
     ('E:type=type of error\nmain=():>int64|E=>E', 'main returns void or the errors that reach it'),
     ('A:type=[x:int64]\nB:type=[y:int64]\nf=(b:bool):>A|B=>if b A[1] else B[2]\nmain=():>void=>exit(f(true).x)',
      'has no field'),

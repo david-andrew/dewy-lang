@@ -207,6 +207,7 @@ check_program=(main_path:string):>void=>$unsafe {
             }
         }
     }
+    let main_decl:PGWord=0
     let program_option1=game_fn(mainm "main")
     if program_option1 not=? none {
         let s=program_option1
@@ -220,7 +221,7 @@ check_program=(main_path:string):>void=>$unsafe {
         if syms.ptr[s].kind =? 'fns' and not skip_main and not calls_main {
             main_fn=get_fn_inst(PGWord(syms.ptr[s].decl) [] 0)
             let rt:PGWord=prune(PGWord(fns.ptr[main_fn].ret))
-            if files.ptr[PGWord(modules.ptr[mainm].file)].is_dewy {dewy_main_result(PGWord(syms.ptr[s].decl) rt)}
+            if files.ptr[PGWord(modules.ptr[mainm].file)].is_dewy {main_decl=PGWord(syms.ptr[s].decl)}
             else if rt not=? T_VOID and rt not=? T_NEVER and not is_int(rt) {
                 program_main_error1(s rt)
             }
@@ -288,8 +289,15 @@ check_program=(main_path:string):>void=>$unsafe {
     }
     let k:PGWord=0
     let exp_added:array<bool>=fill(false export_decls.length)
+    let entry_pending=ts_dewy
     loop true {
         k=run_pending_functions(k)
+        if entry_pending {
+            # Both the initializer and main now have their complete error sets.
+            entry_pending=false
+            dewy_main_result(mainm main_decl)
+            if k <? fns.length {k=run_pending_functions(k)}
+        }
         if runtime_ffi_demand() {continue}
         let used:dict<int64 bool>=dict<int64 bool>()
         loop fi in [1..fns.length) {

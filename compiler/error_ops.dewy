@@ -29,7 +29,8 @@ from p"ownership.jo" import (ownership_nominals)
 from p"ownership_types.dewy" import (ownership_declared)
 from p"types.jo" import (T_NEVER T_NONE T_VOID is_union prune structs telem tkind type_eq types union_members)
 from p"type_ops.dewy" import (dt get_struct_inst mk_union unify)
-from p"util.jo" import (files intern name_of pos_file)
+from p"source_queries.dewy" import (pos_str)
+from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_mod node_with_aux2)
 
@@ -302,10 +303,11 @@ infer_finish=(f:ErrWord body:ErrWord):>ErrWord=>$unsafe {
 # The ordinary form keeps its existing checker and pays no type resolution.
 check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
     if gen_in_lazy() {return gen_propagate(n expected)}
-    if nodes.ptr[n].b =? 0 {return xq_check(n expected)}
     let inst=ErrWord(ctxs[cx].inst)
+    if fns.ptr[inst].kind =? FK_INIT {entry_propagation(n inst)}
+    if nodes.ptr[n].b =? 0 {return xq_check(n expected)}
     let inferring=ctxs[cx].infer_ret and propagate_inferring(inst)
-    if fns.ptr[inst].kind =? FK_INIT or (ctxs[cx].infer_ret and not inferring) {propagate_error(n 1 0 0)}
+    if ctxs[cx].infer_ret and not inferring {propagate_error(n 1 0 0)}
     let at=prune(check_expr(ErrWord(nodes.ptr[n].a) 0))
     let a=last_checked
     add_flag(a NF_CHECKED)
@@ -340,6 +342,26 @@ check_propagate=(n:ErrWord expected:ErrWord):>ErrWord=>$unsafe {
     }
     propagate_rewrite(n a exceptions members.length expected)
 }
+# Use the ordinary inferred-return log, created only when a module initializer
+# contains propagation. A back edge importing the entry file is an import too.
+entry_propagation=(n:ErrWord inst:ErrWord):>void=>$unsafe {
+    let pos=if nodes.ptr[n].ival not=? 0 {nodes.ptr[n].ival} else {nodes.ptr[n].pos}
+    let m=ErrWord(ctxs[cx].mod)
+    if inst not=? modules.ptr[m].init_fn or not dewy_at(pos) {propagate_error(n 1 0 0)}
+    if ctxs[cx].infer_ret {return}
+    loop importer in modules {
+        loop edge in importer.imports {
+            if edge[0] =? m {
+                err_notes.push([(-1) "help: move the code using `or_throw` into a function and call it from the entry file"])
+                fatal(edge[1] "cannot import {name_of(ErrWord(modules.ptr[m].name))}: top-level `or_throw` at {pos_str(pos)} could exit the importing program")
+            }
+        }
+    }
+    if not modules.ptr[m].is_main {propagate_error(n 1 0 0)}
+    ctxs[cx].infer_ret=true
+    infer_throws[inst]=[]
+    infer_returns[inst]=[]
+}
 propagate_inferring=(inst:int64):>bool=>{
     infer_throws.has(inst)
 }
@@ -352,7 +374,10 @@ propagate_error=(n:int64 code:int64 t:int64 at:int64):>void=>$unsafe {
         }
         fatal(pos "or_throw requires an enclosing function with a declared return type")
     }
-    if code =? 2 {fatal(pos "or_throw cannot propagate none from a function without a declared result type: declare it, as `:>T?`, or handle none here")}
+    if code =? 2 {
+        if fns.ptr[ErrWord(ctxs[cx].inst)].kind =? FK_INIT {fatal(pos "top-level or_throw cannot propagate none: main returns void or an error; handle none here")}
+        fatal(pos "or_throw cannot propagate none from a function without a declared result type: declare it, as `:>T?`, or handle none here")
+    }
     # (an optional result with errors: `none` is an exception too, so
     # keeping the optional takes a match that forwards only the errors)
     let errors=""
@@ -380,6 +405,7 @@ propagate_rewrite=(n:int64 a:int64 exceptions:array<int64> count:int64 expected:
     let stmts=[bc_let(name a pos)]
     loop t in exceptions {
         let ret=mk('return_' pos)
+        nodes.ptr[ret].aux=1  # implicit return, also valid in the entry initializer
         or_throw_returns[pos]=true
         if t =? T_NONE {nodes.ptr[ret].a=int32(mk('none_lit' pos))}
         else {nodes.ptr[ret].a=int32(bc_ident(name pos))}

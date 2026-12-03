@@ -8,7 +8,6 @@ PREFIX='A:type=type of error & []\nB:type=type of error & []\nsource=(x:int64):>
     ('bad=(x:int64):>int64=>{let value=source(x) or_throw<A>\nif value is? B return 0\nvalue}\n', 'or_throw cannot propagate A'),
     ('bad=(x:int64):>int64|A=>source(x) or_throw<A>\n', 'B'),
     ('bad=(x:int64):>int64|A|B=>source(x) or_throw<int64>\n', 'not an exception or none'),
-    ('let value=source(0) or_throw<A>\n', 'requires an enclosing function'),
     ('bad=()=>{let value:int64?=none\nvalue or_throw<none>}\n', 'cannot propagate none'),
 ])
 def test_batch4_throw_rejections(compiler, tmp_path, body, message):
