@@ -1,7 +1,8 @@
 $runtime_checks
 from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_STEP has_flag kid kids nkids nodes)
+from p"checks_thin_expr.dewy" import (is_map_type)
 from p"checker_state.dewy" import (local_env_off local_set_env_off local_set_vreg local_vreg)
-from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_MUTPARAM LF_PARAM LF_VALUECAP fns locals)
+from p"check.jo" import (FK_NORMAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_PARAM LF_VALUECAP fns locals)
 from p"checker_generators.dewy" import (GenFusePlan GenFuseSource GenFuseWhileInfo gen_fuse_plan gen_type_contains)
 from p"copies.jo" import (copies_on)
 from p"copy_ops.dewy" import (copies_prepare copy_capture_ids own_at)
@@ -10,12 +11,14 @@ from p"expression_types.dewy" import (ntype)
 from p"ir.jo" import (VI ir ir_pos)
 from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call0 e_call1 e_call2 e_calli e_copy e_iconst e_load e_mov e_ret e_slot e_store e_zero ir_set_pos new_slot vreg)
 from p"lower.jo" import (HK LoopInfo VC_AGG VC_VOID Val building ctl cur_fn env_v loops lower_entry lower_epoch lower_zeros scope_locals tl_items)
-from p"lower_group.dewy" import (emit_scope_exit gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place scope_pop)
-from p"lower_helpers.dewy" import (drop_embedded helper_params)
+from p"lower_analysis.dewy" import (may_write_root write_root)
+from p"lower_group.dewy" import (emit_scope_exit gen_borrowed gen_block_stmts gen_expr gen_match_test gen_owned gen_place gen_stmt local_place scope_pop)
+from p"lower_helpers.dewy" import (drop_embedded field_list helper_params)
 from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt str_data tuple_off)
 from p"lower_scalars.dewy" import (stepped_done)
 from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
+from p"ownership_lower.dewy" import (owner_forget_slot owner_stride)
 from p"ownership_types.dewy" import (ownership_type)
 from p"type_constructors.dewy" import (tb_generators_seen)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_NEVER T_VOID align_up fields ptr_size prune structs talign targ telem tkind tsize types)
@@ -58,6 +61,7 @@ GenLayout:type=[
     frame_locals:dict<int64 bool>=dict<int64 bool>()
     managed_locals:array<int64>=[]
     live_offs:dict<int64 int64>=dict<int64 int64>()
+    entry_refs:dict<int64 int64>=dict<int64 int64>()
     for_slots:dict<int64 GenForSlot>=dict<int64 GenForSlot>()
     for_snaps:array<GenForSlot>=[]
     child_offs:dict<int64 int64>=dict<int64 int64>()
@@ -181,7 +185,14 @@ gen_collect_sm_locals=(s:LGnWord @sm_locals:dict<int64 bool>):>void=>$unsafe {
     }
     if k =? 'for_' {
         if not gen_needs_sm(s 0) {return}
-        if nodes.ptr[s].sym >? 0 {sm_locals[LGnWord(nodes.ptr[s].sym)]=true}
+        if nodes.ptr[s].aux =? 3 {
+            # Ordinary map binders borrow entries. Only a shared binder needs
+            # an independent cell. A mutable value is already an indexed alias.
+            let key=LGnWord(nodes.ptr[s].sym)
+            let value=LGnWord(node_aux2(nodes.ptr[s].op_ext))
+            if is_shared(key) {sm_locals[key]=true}
+            if value >? 0 and is_shared(value) {sm_locals[value]=true}
+        } else if nodes.ptr[s].sym >? 0 {sm_locals[LGnWord(nodes.ptr[s].sym)]=true}
         if nodes.ptr[s].c >? 0 {sm_locals[LGnWord(nodes.ptr[s].c)]=true}
         gen_collect_sm_locals(LGnWord(nodes.ptr[s].b) @sm_locals)
         return
@@ -261,7 +272,20 @@ gen_layout_walk=(s:LGnWord @lay:GenLayout @off:int64):>void=>$unsafe {
             fs.snap_off=off
             fs.snap_type=st
             off += max(tsize(st) 1)
-            if is_managed(st) {
+            let borrowed=false
+            if aux =? 3 and ownership_type(st) {
+                # A private frame local outlives every suspension. The header
+                # can borrow its storage as long as the loop leaves it alone.
+                let root=write_root(LGnWord(nodes.ptr[s].a))
+                if root not=? 0 and nodes.ptr[root].aux =? 1 {
+                    let l=LGnWord(nodes.ptr[root].sym)
+                    let lent=LF_ALIAS | LF_BYREF | LF_OWNERBORROW | LF_PARTBORROW
+                    if lay.frame_locals.has(l) and ownership_type(LGnWord(locals.ptr[l].type)) and not is_shared(l) and LGnWord(locals.ptr[l].flags) & lent =? 0 {
+                        borrowed=not may_write_root(LGnWord(nodes.ptr[s].b) root)
+                    }
+                }
+            }
+            if is_managed(st) and not borrowed {
                 fs.snap_live_off=off
                 off += 1
                 lay.for_snaps.push(fs)
@@ -279,6 +303,16 @@ gen_layout_walk=(s:LGnWord @lay:GenLayout @off:int64):>void=>$unsafe {
                 fs.idx_off=off
                 off += 8
             }
+        }
+        if aux =? 3 {
+            loop l in [LGnWord(nodes.ptr[s].sym) LGnWord(node_aux2(nodes.ptr[s].op_ext))] {
+                if l >? 0 and LGnWord(locals.ptr[l].flags) & LF_BYREF not=? 0 and not is_shared(l) {
+                    off=align_up(off ptr_size)
+                    lay.entry_refs[l]=off
+                    off += ptr_size
+                }
+            }
+            gen_record_unwind_local(@lay LGnWord(node_aux2(nodes.ptr[s].op_ext)))
         }
         lay.for_slots[s]=fs
         gen_record_unwind_local(@lay LGnWord(nodes.ptr[s].sym))
@@ -785,6 +819,10 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
         if el_l >? 0 and b.lay.live_offs.has(el_l) {b.scopes[b.scopes.length - 1].locals_.push(el_l)}
         let idx_l=LGnWord(nodes.ptr[s].c)
         if idx_l >? 0 and b.lay.live_offs.has(idx_l) {b.scopes[b.scopes.length - 1].locals_.push(idx_l)}
+        if nodes.ptr[s].aux =? 3 {
+            let value=LGnWord(node_aux2(nodes.ptr[s].op_ext))
+            if b.lay.live_offs.has(value) {b.scopes[b.scopes.length - 1].locals_.push(value)}
+        }
         let body_end=sm_compile_stmt(@b body_s LGnWord(nodes.ptr[s].b))
         let exit_act=sm_pop_scope_action(@b)
         b.sm_loops.pop();
@@ -1045,8 +1083,10 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
         e_store(env_v fs.len_off len_v 8);
     } else if aux =? 3 {
         let st=fs.snap_type
-        let sv=gen_owned(LGnWord(nodes.ptr[s].a))
+        let it=LGnWord(nodes.ptr[s].a)
+        let sv=if fs.snap_live_off <? 0 {gen_borrowed(it)} else {gen_owned(it)}
         store_val(st env_v fs.snap_off sv.v);
+        if fs.snap_live_off >=? 0 and ownership_type(st) {owner_forget_slot(sv.slot);}
         if fs.snap_live_off >=? 0 {e_store(env_v fs.snap_live_off e_iconst(1) 1);}
         e_store(env_v fs.idx_off e_iconst(0) 8);
         let mp=load_val(st env_v fs.snap_off)
@@ -1115,7 +1155,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
         br_to(dispatch_lvl);
         return
     }
-    if aux =? 1 or aux =? 2 {
+    if aux =? 1 or aux =? 2 or aux =? 3 {
         let idx=e_load(VI env_v fs.idx_off 8)
         let len_v=e_load(VI env_v fs.len_off 8)
         iff(e_bin('ges' VI idx len_v));
@@ -1127,6 +1167,39 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
             if is_shared(idx_l) {new_cell(idx_l);}
             write_place(local_place(idx_l true) T_INT idx);
             if lay.live_offs.has(idx_l) {e_store(env_v lay.live_offs[idx_l] e_iconst(1) 1);}
+        }
+        if aux =? 3 {
+            let snap=e_addi(env_v fs.snap_off)
+            let columns=field_list(fs.snap_type)
+            if is_map_type(fs.snap_type) and ownership_type(fs.snap_type) {
+                # Resource maps keep holes in their dense arrays after removal.
+                let gone=e_load(VI snap columns[4][1] ptr_size)
+                iff(e_bin('ltu' VI idx arr_len(gone)));
+                iff(e_load(VI e_bin('add' VI e_addi(gone 24) idx) 0 1));
+                e_store(env_v fs.idx_off e_addi(idx 1) 8);
+                br_to(dispatch_lvl);
+                endc();
+                endc();
+            }
+            let binders=[LGnWord(nodes.ptr[s].sym) LGnWord(node_aux2(nodes.ptr[s].op_ext))]
+            loop i in [0..2) {
+                let l=binders[i]
+                if l =? 0 or LGnWord(locals.ptr[l].flags) & LF_BYREF =? 0 {continue}
+                let et=telem(columns[i][0])
+                let base=e_addi(e_load(VI snap columns[i][1] ptr_size) 24)
+                let ptr=e_bin('add' VI base e_bin('mul' VI idx e_iconst(owner_stride(et))))
+                if lay.entry_refs.has(l) {
+                    e_store(env_v lay.entry_refs[l] ptr ptr_size);
+                    e_mov(LGnWord(local_vreg(l)) ptr);
+                } else {
+                    new_cell(l);
+                    write_place(local_place(l true) et own(V(load_val(et ptr 0) false) et).v);
+                    e_store(env_v lay.live_offs[l] e_iconst(1) 1);
+                }
+            }
+            e_store(env_v lay.state_off e_iconst(body_s) 8);
+            br_to(dispatch_lvl);
+            return
         }
         let el_l=LGnWord(nodes.ptr[s].sym)
         let et=prune(LGnWord(locals.ptr[el_l].type))
@@ -1237,7 +1310,9 @@ gen_alloc_step_locals=(f:LGnWord lay:GenLayout):>void=>$unsafe {
         if fl & LF_ALIAS not=? 0 {continue}
         locals[l].offset=-1
         if fl & LF_BYREF not=? 0 {
-            local_set_vreg(int64(l) int64(LGnI32(vreg(VI))))
+            let vr=vreg(VI)
+            local_set_vreg(l vr)
+            if lay.entry_refs.has(l) {e_mov(vr e_load(VI env_v lay.entry_refs[l] ptr_size));}
             continue
         }
         let lt=store_type(l)
