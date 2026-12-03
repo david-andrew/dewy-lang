@@ -1155,7 +1155,10 @@ x_encode_begin=(est:XWord=64):>void=>$unsafe {
     if h =? (uint64(0) as ptr<XWord>) {h=(x_code as ptr<ptr<XWord>>)[0]}
     if h =? (uint64(0) as ptr<XWord>) or h[0] not=? 1 or h[1] + need >? h[2] {
         let old=XWord(x_code[0].length)
-        let target_cap:XWord=max(old + need 524288)
+        let want=old + need
+        # Fit <= 256 KB inside the 4 MB THP bump slab (zero extra mmap/faults on small/medium programs);
+        # once past 256 KB, jump straight to an exact 2 MB THP mmap instead of 4 KB-paged 384/576 KB mmaps.
+        let target_cap:XWord=if want <=? 262104 {262104} else if want <=? 2097112 {2097112} else {want}
         x_code[0].reserve(target_cap)
         h=(x_code as ptr<ptr<XWord>>)[0]
     }
@@ -1173,7 +1176,9 @@ x_grow=(need:XWord):>ptr<XWord>=>$unsafe {
     let old=XWord(x_code[0].length)
     let h=(x_code as ptr<ptr<XWord>>)[0]
     if h =? (uint64(0) as ptr<XWord>) or h[0] not=? 1 or old + need >? h[2] {
-        x_code[0].reserve(max(old + need if h not=? (uint64(0) as ptr<XWord>) {h[2] + 1} else {64}))
+        let want=max(old + need if h not=? (uint64(0) as ptr<XWord>) {h[2] + 1} else {64})
+        let target_cap:XWord=if want <=? 262104 {262104} else if want <=? 2097112 {2097112} else {want}
+        x_code[0].reserve(target_cap)
         h=(x_code as ptr<ptr<XWord>>)[0]
     }
     if x_hdr not=? (uint64(0) as ptr<XWord>) {x_hdr=h}
@@ -1183,7 +1188,9 @@ x_grow=(need:XWord):>ptr<XWord>=>$unsafe {
 # slow-path reserve calls so byte encoders inline into instruction emitters.
 x_bytes_grow=(n:XWord):>ptr<uint8>=>$unsafe {
     let old=XWord(x_code[0].length)
-    x_code[0].reserve(old + n)
+    let want=old + n
+    let target_cap:XWord=if want <=? 262104 {262104} else if want <=? 2097112 {2097112} else {want}
+    x_code[0].reserve(target_cap)
     let slot=x_code as ptr<ptr<XWord>>
     let header=slot[0]
     header[1]=old + n

@@ -1645,6 +1645,33 @@ allocate_release=():>void=>$unsafe {
                             }
                         }
                     }
+                    else if xr_vtype(v) =? VI and ((ins0[0].op =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or ins0[0].op =? 'calli' or (ins0[0].op =? 'callc' and ins0[0].imm >=? 0)) {
+                        let p1=ra_next_real(p0 + 1  nc_rel)
+                        if p1 <? nc_rel and XWord(v_live[v].last) =? p1 {
+                            let nx1=xr_code + p1
+                            let nop1=nx1[0].op
+                            let rax_ok=(nop1 =? 'ret' and XWord(nx1[0].a) =? v) or ((nop1 =? 'if_' or nop1 =? 'brif') and XWord(nx1[0].a) =? v) or (nop1 =? 'mov' and XWord(nx1[0].a) =? v and xr_vtype(XWord(nx1[0].dst)) =? VI) or (nop1 =? 'store' and XWord(nx1[0].b) =? v and XWord(nx1[0].a) not=? v and (XWord(nx1[0].c) & 32) =? 0 and ((XWord(nx1[0].c) & 128) =? 0 or XWord(nx1[0].dst) not=? v))
+                            if not rax_ok {
+                                let ntag1=int64((nx1 as ptr<uint32>)[0]) & 127
+                                if ntag1 >=? 19 and ntag1 <=? 28 {
+                                    let na1=XWord(nx1[0].a)
+                                    let nb1=XWord(nx1[0].b)
+                                    if (na1 =? v) not=? (nb1 =? v) {
+                                        let oth1=if na1 =? v {nb1} else {na1}
+                                        if oth1 >=? 0 and vloc[oth1] =? LOC_CONST {
+                                            let ov1=vcval[oth1]
+                                            if ov1 >=? -2147483648 and ov1 <=? 2147483647 {rax_ok=true}
+                                        }
+                                    }
+                                }
+                            }
+                            if rax_ok {
+                                vloc[v] = 0
+                                cross[v] = 0
+                                continue
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1672,7 +1699,7 @@ allocate_release=():>void=>$unsafe {
         loop pos in [0..n) {
             let v:XWord=v_start[pos]
             loop v >=? 0 {
-                if xr_vtype(v) =? VI and vloc[v] not=? LOC_NONE {
+                if xr_vtype(v) =? VI and vloc[v] not=? LOC_NONE and vloc[v] not=? 0 {
                     let w:XWord=XWord(v_live[v].weight)
                     let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
                     if w >=? 10 and span >=? 8 {
@@ -1840,7 +1867,7 @@ allocate_release=():>void=>$unsafe {
             }
         }
         loop v >=? 0 {
-            if placed[v] or vloc[v] =? LOC_NONE {
+            if placed[v] or vloc[v] =? LOC_NONE or vloc[v] =? 0 {
                 v = XWord(v_live[v].next_start)
                 continue
             }

@@ -7,6 +7,7 @@ from p"checked_expression_nodes.dewy" import (capture_value)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2 node_with_aux2)
 from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_note)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
 from p"expr.jo" import (setting_site rational_module_found call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
 from p"call_argument_checks.dewy" import (call_decl_checks call_map_candidate call_note_contracts call_reject_candidate comprehension_settle match_type unnamed)
@@ -164,8 +165,12 @@ rfc_fast_finish_mut=(n:CRWord decl:CRWord di:CRWord f:CRWord np:CRWord args:arra
     psite_note(n)
     if proof_active or wi_any or dir_floats_any {call_note_contracts(n f decl false 0)}
     let r0=CRWord(fns.ptr[f].ret)
-    let r0k=types.ptr[r0].kind
-    let result_type:CRWord=if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+    let result_type:CRWord=if r0 <=? CRWord(tb_prim_hi) {
+        r0
+    } else {
+        let r0k=types.ptr[r0].kind
+        if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+    }
     nodes.ptr[n].type = int32<overflow='wrap'>(result_type)
     if refined_array.candidate not=? 0 {return ref_array_call_finish(n refined_array)}
     if cc_any and nodes.ptr[decl].c not=? 0 {
@@ -217,12 +222,17 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 } else {
                     let exact=false
                     if nt =? pt and nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
-                        let pti=types.ptr + pt
-                        if (CRWord(pti[0].flags) & 1) =? 0 {
-                            let tk=pti[0].kind
-                            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and (tk not=? 'struct_' or not rat_on or not bundled_word_rational_type(pt)) {
-                                exact=true
-                                if (afl & 129) =? 128 and ak not=? 'hole' {exact_mask |= (CRWord(1) << i)}
+                        if pt <=? CRWord(tb_prim_hi) {
+                            exact=true
+                            if (afl & 129) =? 128 and ak not=? 'hole' {exact_mask |= (CRWord(1) << i)}
+                        } else {
+                            let pti=types.ptr + pt
+                            if (CRWord(pti[0].flags) & 1) =? 0 {
+                                let tk=pti[0].kind
+                                if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and (tk not=? 'struct_' or not rat_on or not bundled_word_rational_type(pt)) {
+                                    exact=true
+                                    if (afl & 129) =? 128 and ak not=? 'hole' {exact_mask |= (CRWord(1) << i)}
+                                }
                             }
                         }
                     }
@@ -275,8 +285,12 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 psite_note(n)
                 if proof_active or wi_any or dir_floats_any {call_note_contracts(n f decl false 0)}
                 let r0=CRWord(fns.ptr[f].ret)
-                let r0k=types.ptr[r0].kind
-                let result_type:CRWord=if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+                let result_type:CRWord=if r0 <=? CRWord(tb_prim_hi) {
+                    r0
+                } else {
+                    let r0k=types.ptr[r0].kind
+                    if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+                }
                 nodes.ptr[n].type = int32<overflow='wrap'>(result_type)
                 if cc_any and nodes.ptr[decl].c not=? 0 {
                     let narrowed=cc_call(n f decl)
@@ -749,7 +763,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
                     if ctx_dependent(a) {continue}
                 }
             }
-            let pt=prune(nt)
+            let pt=if nt <=? CRWord(tb_prim_hi) {nt} else {prune(nt)}
             if (CRWord(types.ptr[pt].flags) & 1) =? 0 {
                 let k=types.ptr[pt].kind
                 if k =? 'int_' or k =? 'float_' or k =? 'vec' or k =? 'array' or k =? 'str_' or k =? 'bool_' or k =? 'struct_' {
@@ -804,7 +818,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         if a0t not=? 0 and not has_kinds and (not any_rest or not decl_has_rest(d)) and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i {
             let p0_raw=CRWord(decl_infos.ptr[di].sig.params.ptr[a0i])
-            let p0:CRWord=if types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}
+            let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}
             let pk0_bit=CRU32(1) << (((types.ptr + p0) as ptr<CRU32>)[0] & CRU32(31))
             if (a0_incompat & pk0_bit) not=? CRU32(0) {continue}
             if a0_is_num and not decl_infos.ptr[di].sig.generic {

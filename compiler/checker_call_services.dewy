@@ -23,7 +23,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"checker_call_values.dewy" import value_call
 from p"call_forward.dewy" import (fmt_literal_call value_binding_forward value_call_forward)
-from p"expr.jo" import (IN call_targs callee_at id_breakpoint id_len intrinsics last_checked release_name relocate_name surface_hidden take_name)
+from p"expr.jo" import (IN call_targs callee_at id_breakpoint id_len intrinsic_names intrinsics last_checked release_name relocate_name surface_hidden take_name)
 from p"call_argument_checks.dewy" import (nargs_check)
 from p"call_lookup_context.dewy" import (check_expr_in_module ci decl_in_prelude program_fn_named)
 from p"literal_context.dewy" import (is_lit)
@@ -66,12 +66,12 @@ from p"refine_metadata.dewy" import (is_total_dict refine_storage representation
 from p"juxtapose.dewy" import (juxt_chain_numeric juxt_head_numeric juxt_power juxt_product juxt_text juxt_value_head)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"string_domain_ops.dewy" import (string_domain_members)
-from p"checker_state.dewy" import (cd_fast_mask_len cd_fast_mask_p psite_note)
+from p"checker_state.dewy" import (cd_fast_console_t cd_fast_mask_len cd_fast_mask_p cd_fast_member_ok psite_note)
 from p"effect_contracts.dewy" import (effect_generic_argument)
 # Call dispatch uses interned names and indices; services may grow the arenas.
 CDWord:type=int64<overflow='wrap'>
-let cd_name_mask:array<uint8>=[]
-let cd_mask_ptr:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let cd_name_mask:array<uint16>=[]
+let cd_mask_ptr:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let cd_mask_len:CDWord=0
 let cd_mask_bp:CDWord=0
 let cd_mask_ulen:CDWord=-1
@@ -94,115 +94,123 @@ cd_univ_lookup=(name:CDWord):>CDWord=>$unsafe {
     if name >=? 0 and name <? cd_univ_syms.length {cd_univ_syms.ptr[name]} else {0}
 }
 
-cd_mark_name=(id:CDWord bit:uint8):>void=>$unsafe {
+cd_mark_name=(id:CDWord bit:uint16):>void=>$unsafe {
     if id >=? cd_name_mask.length {cd_name_mask.resize(id + 256)}
     cd_name_mask.ptr[id]=cd_name_mask.ptr[id] | bit
 }
 cd_init_masks=():>void=>$unsafe {
-    if cd_name_mask.length >? 0 {mem_set(cd_name_mask.ptr 0 cd_name_mask.length)}
+    if cd_name_mask.length >? 0 {mem_set(cd_name_mask.ptr as ptr<uint8> 0 cd_name_mask.length * 2)}
     if id_breakpoint =? 0 {id_breakpoint=intern("$breakpoint")}
     if id_len =? 0 {id_len=intern("len")}
     # bit 1: call_head / call_ident_special / path_literal_module special names
-    cd_mark_name(intern("fields") uint8(1))
-    cd_mark_name(intern("members") uint8(1))
-    if id_members not=? 0 {cd_mark_name(id_members uint8(1))}
-    cd_mark_name(id_breakpoint uint8(1))
-    cd_mark_name(intern("__bcast_index") uint8(1))
-    cd_mark_name(id_len uint8(1))
-    cd_mark_name(ci(5 "__dewy_power") uint8(1))
-    cd_mark_name(select_id() uint8(1))
-    cd_mark_name(ci(60 "merged") uint8(1))
-    cd_mark_name(intern("race") uint8(1))
-    cd_mark_name(intern("first_ok") uint8(1))
-    cd_mark_name(intern("$race_needs") uint8(1))
-    cd_mark_name(ci(43 "p") uint8(1))
+    cd_mark_name(intern("fields") uint16(1))
+    cd_mark_name(intern("members") uint16(1))
+    if id_members not=? 0 {cd_mark_name(id_members uint16(1))}
+    cd_mark_name(id_breakpoint uint16(1))
+    cd_mark_name(intern("__bcast_index") uint16(1))
+    cd_mark_name(id_len uint16(1))
+    cd_mark_name(ci(5 "__dewy_power") uint16(1))
+    cd_mark_name(select_id() uint16(1))
+    cd_mark_name(ci(60 "merged") uint16(1))
+    cd_mark_name(intern("race") uint16(1))
+    cd_mark_name(intern("first_ok") uint16(1))
+    cd_mark_name(intern("$race_needs") uint16(1))
+    cd_mark_name(ci(43 "p") uint16(1))
     # bit 2: call_name_early special names
-    cd_mark_name(id_find uint8(2))
-    cd_mark_name(id_rfind uint8(2))
-    cd_mark_name(id_index_of uint8(2))
-    cd_mark_name(id_chars uint8(2))
-    cd_mark_name(ci(47 "get") uint8(2))
-    cd_mark_name(ci(3 "__floor_div") uint8(2))
-    cd_mark_name(ci(4 "__floor_mod") uint8(2))
-    cd_mark_name(ci(5 "__dewy_power") uint8(2))
-    cd_mark_name(ci(6 "__dewy_divide") uint8(2))
-    cd_mark_name(ci(58 "__dewy_range") uint8(2))
-    cd_mark_name(ci(59 "__dewy_range_tail") uint8(2))
-    cd_mark_name(intern("sleep") uint8(2))
-    cd_mark_name(intern("sin") uint8(2))
-    cd_mark_name(intern("cos") uint8(2))
-    cd_mark_name(intern("tan") uint8(2))
-    cd_mark_name(ci(28 "abs") uint8(2))
+    cd_mark_name(id_find uint16(2))
+    cd_mark_name(id_rfind uint16(2))
+    cd_mark_name(id_index_of uint16(2))
+    cd_mark_name(id_chars uint16(2))
+    cd_mark_name(ci(47 "get") uint16(2))
+    cd_mark_name(ci(3 "__floor_div") uint16(2))
+    cd_mark_name(ci(4 "__floor_mod") uint16(2))
+    cd_mark_name(ci(5 "__dewy_power") uint16(2))
+    cd_mark_name(ci(6 "__dewy_divide") uint16(2))
+    cd_mark_name(ci(58 "__dewy_range") uint16(2))
+    cd_mark_name(ci(59 "__dewy_range_tail") uint16(2))
+    cd_mark_name(intern("sleep") uint16(2))
+    cd_mark_name(intern("sin") uint16(2))
+    cd_mark_name(intern("cos") uint16(2))
+    cd_mark_name(intern("tan") uint16(2))
+    cd_mark_name(ci(28 "abs") uint16(2))
     # bit 4: call_name_collect special names
-    cd_mark_name(ci(9 "[]") uint8(4))
-    cd_mark_name(ci(10 "[]=") uint8(4))
-    cd_mark_name(ci(61 "sum") uint8(4))
-    cd_mark_name(ci(44 "min") uint8(4))
-    cd_mark_name(ci(45 "max") uint8(4))
+    cd_mark_name(ci(9 "[]") uint16(4))
+    cd_mark_name(ci(10 "[]=") uint16(4))
+    cd_mark_name(ci(61 "sum") uint16(4))
+    cd_mark_name(ci(44 "min") uint16(4))
+    cd_mark_name(ci(45 "max") uint16(4))
     # bit 8: habit_call_check names
-    cd_mark_name(intern("line") uint8(8))
-    cd_mark_name(intern("text") uint8(8))
-    cd_mark_name(intern("clear") uint8(8))
-    cd_mark_name(intern("fill") uint8(8))
-    cd_mark_name(intern("push") uint8(8))
-    cd_mark_name(intern("pop") uint8(8))
-    cd_mark_name(intern("map") uint8(8))
-    cd_mark_name(intern("atan") uint8(8))
-    cd_mark_name(intern("random") uint8(8))
+    cd_mark_name(intern("line") uint16(8))
+    cd_mark_name(intern("text") uint16(8))
+    cd_mark_name(intern("clear") uint16(8))
+    cd_mark_name(intern("fill") uint16(8))
+    cd_mark_name(intern("push") uint16(8))
+    cd_mark_name(intern("pop") uint16(8))
+    cd_mark_name(intern("map") uint16(8))
+    cd_mark_name(intern("atan") uint16(8))
+    cd_mark_name(intern("random") uint16(8))
     # bit 16: __take_at / __release_at / __relocate_at
-    cd_mark_name(intern("__take_at") uint8(16))
-    cd_mark_name(intern("__release_at") uint8(16))
-    cd_mark_name(intern("__relocate_at") uint8(16))
+    cd_mark_name(intern("__take_at") uint16(16))
+    cd_mark_name(intern("__release_at") uint16(16))
+    cd_mark_name(intern("__relocate_at") uint16(16))
     # bit 32: universe names (1-arg fns conversion check)
-    loop [k _] in universe {cd_mark_name(CDWord(k) uint8(32))}
+    loop [k _] in universe {cd_mark_name(CDWord(k) uint16(32))}
     # bit 64: call_member_prepare / call_member_tail special names
     let id_copy=intern("copy")
     let id_pop=intern("pop")
-    cd_mark_name(id_copy uint8(64))
-    cd_mark_name(id_pop uint8(64))
-    cd_mark_name(intern("clear") uint8(64))
-    cd_mark_name(intern("wrap") uint8(64))
-    cd_mark_name(intern("bitcast") uint8(64))
-    cd_mark_name(intern("insert") uint8(64))
-    cd_mark_name(id_index_of uint8(64))
-    cd_mark_name(intern("remove") uint8(64))
-    cd_mark_name(intern("any") uint8(64))
-    cd_mark_name(intern("all") uint8(64))
-    cd_mark_name(id_chars uint8(64))
-    cd_mark_name(id_find uint8(64))
-    cd_mark_name(id_rfind uint8(64))
-    cd_mark_name(intern("byte_slice") uint8(64))
-    cd_mark_name(intern("startswith") uint8(64))
-    cd_mark_name(intern("starts_with") uint8(64))
-    cd_mark_name(intern("endswith") uint8(64))
-    cd_mark_name(intern("ends_with") uint8(64))
-    cd_mark_name(intern("add") uint8(64))
-    cd_mark_name(intern("keys") uint8(64))
+    cd_mark_name(id_copy uint16(64))
+    cd_mark_name(id_pop uint16(64))
+    cd_mark_name(intern("clear") uint16(64))
+    cd_mark_name(intern("wrap") uint16(64))
+    cd_mark_name(intern("bitcast") uint16(64))
+    cd_mark_name(intern("insert") uint16(64))
+    cd_mark_name(id_index_of uint16(64))
+    cd_mark_name(intern("remove") uint16(64))
+    cd_mark_name(intern("any") uint16(64))
+    cd_mark_name(intern("all") uint16(64))
+    cd_mark_name(id_chars uint16(64))
+    cd_mark_name(id_find uint16(64))
+    cd_mark_name(id_rfind uint16(64))
+    cd_mark_name(intern("byte_slice") uint16(64))
+    cd_mark_name(intern("startswith") uint16(64))
+    cd_mark_name(intern("starts_with") uint16(64))
+    cd_mark_name(intern("endswith") uint16(64))
+    cd_mark_name(intern("ends_with") uint16(64))
+    cd_mark_name(intern("add") uint16(64))
+    cd_mark_name(intern("keys") uint16(64))
     # bit 128: __at (is_unchecked_at)
-    cd_mark_name(intern("__at") uint8(128))
+    cd_mark_name(intern("__at") uint16(128))
+    # bit 256: intrinsic_names entries
+    let in_len=CDWord(intrinsic_names.length)
+    let in_p=intrinsic_names.ptr
+    loop k in [CDWord(0)..in_len) {
+        if in_p[k] >? 0 {cd_mark_name(k uint16(256))}
+    }
     cd_mask_ptr=cd_name_mask.ptr
     cd_mask_len=cd_name_mask.length
     cd_mask_bp=id_breakpoint
     cd_mask_ulen=universe.length
     cd_member_ready=id_copy >? 0 and id_copy not=? id_pop
     cd_console_t=-1
+    cd_fast_console_t=-1
+    cd_fast_member_ok=cd_member_ready and str_sets.length <=? 1
     cd_fast_mask_p=cd_mask_ptr
     cd_fast_mask_len=cd_mask_len
 }
-cd_name_flags=(name:CDWord):>uint8=>$unsafe {
-    if id_breakpoint =? 0 or cd_mask_bp not=? id_breakpoint or cd_mask_ulen not=? universe.length or cd_fast_mask_p =? (uint64(0) as ptr<uint8>) {cd_init_masks()}
+cd_name_flags=(name:CDWord):>uint16=>$unsafe {
+    if id_breakpoint =? 0 or cd_mask_bp not=? id_breakpoint or cd_mask_ulen not=? universe.length or cd_fast_mask_p =? (uint64(0) as ptr<uint16>) {cd_init_masks()}
     if name >=? 0 and name <? cd_mask_len {return cd_mask_ptr[name]}
-    uint8(0)
+    uint16(0)
 }
 call_head_slow=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     if n <? -999999 {return call_head_slow(0 expected)}
-    if id_breakpoint =? 0 or cd_mask_bp not=? id_breakpoint or cd_mask_ulen not=? universe.length or cd_fast_mask_p =? (uint64(0) as ptr<uint8>) {cd_init_masks()}
+    if id_breakpoint =? 0 or cd_mask_bp not=? id_breakpoint or cd_mask_ulen not=? universe.length or cd_fast_mask_p =? (uint64(0) as ptr<uint16>) {cd_init_masks()}
     let callee:CDWord=CDWord(nodes.ptr[n].a)
     let cn=nodes.ptr + callee
     let ck=cn[0].kind
     if ck =? 'ident' {
         let nm=CDWord(cn[0].name)
-        if nm >=? 0 and nm <? cd_mask_len and (cd_mask_ptr[nm] & uint8(1)) not=? uint8(0) {
+        if nm >=? 0 and nm <? cd_mask_len and (cd_mask_ptr[nm] & uint16(1)) not=? uint16(0) {
             if reflect_fields(n) {call_dispatch_error(1 n 0 0 0 0 0 0 0)}
             if nm =? id_members and lookup(id_members) =? 0 {
                 if string_domain_members(n) {return ntype(n)}
@@ -231,13 +239,13 @@ call_head_slow=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     -1
 }
 call_head=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
-    if id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) {
+    if id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) {
         let nd=nodes.ptr + n
         let cn=nodes.ptr + CDWord(nd[0].a)
         let ck=cn[0].kind
         if ck =? 'ident' {
             let nm=CDWord(cn[0].name)
-            if (CDWord(nd[0].flags) & NF_PRIVATE_COORD) =? 0 and (nm <? 0 or nm >=? cd_mask_len or (cd_mask_ptr[nm] & uint8(1)) =? uint8(0)) {return -1}
+            if (CDWord(nd[0].flags) & NF_PRIVATE_COORD) =? 0 and (nm <? 0 or nm >=? cd_mask_len or (cd_mask_ptr[nm] & uint16(1)) =? uint16(0)) {return -1}
         } else if ck =? 'field' {
             if cn[0].b =? 0 and not reflect_active {return -1}
         }
@@ -306,7 +314,7 @@ call_ident_special_slow=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     let nm=CDWord(nodes.ptr[callee].name)
     let nfl=CDWord(nd[0].flags)
     let nl=CDWord(nd[0].nlist)
-    let sp_flag=(cd_name_flags(nm) & uint8(1)) not=? uint8(0)
+    let sp_flag=(cd_name_flags(nm) & uint16(1)) not=? uint16(0)
     if (nfl & NF_JUXT) not=? 0 and nl >? 0 and (nfl & NF_CHECKED) =? 0 {
         let s=lookup(nm)
         if s not=? 0 {
@@ -347,7 +355,7 @@ call_ident_special=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
     let nd=nodes.ptr + n
     let nm=CDWord(nodes.ptr[CDWord(nd[0].a)].name)
     if (CDWord(nd[0].flags) & NF_JUXT) =? 0 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
-        if nm <? 0 or nm >=? cd_mask_len or (cd_mask_ptr[nm] & uint8(1)) =? uint8(0) {
+        if nm <? 0 or nm >=? cd_mask_len or (cd_mask_ptr[nm] & uint16(1)) =? uint16(0) {
             if nd[0].nlist =? 0 or nodes.ptr[kid(n 0)].kind not=? 'array' {return -1}
         }
     }
@@ -369,13 +377,13 @@ call_dotname=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
 call_member_prepare=(n:CDWord callee:CDWord recv:CDWord @receiver_type:int64 args:array<int64> expected:CDWord):>CDWord=>$unsafe {
     let rt=receiver_type
     let fname:CDWord=CDWord(nodes.ptr[callee].name)
-    if cd_member_ready and ide_sentinel =? 0 and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) {
-        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint8(64)) =? uint8(0) {
+    if cd_member_ready and ide_sentinel =? 0 and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) {
+        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint16(64)) =? uint16(0) {
             if types.ptr[rt].kind not=? 'struct_' {return -1}
             let ct:CDWord=cd_console_t
             if ct <=? 0 {
                 ct=console_type()
-                if ct >? 0 {cd_console_t=ct}
+                if ct >? 0 {cd_console_t=ct; cd_fast_console_t=ct}
             }
             if rt =? ct and dewy_at(nodes.ptr[n].pos) {return dewy_console_call(n name_of(fname) args expected)}
             return -1
@@ -434,8 +442,8 @@ call_member_callable=(n:CDWord callee:CDWord recv:CDWord rt:CDWord fname:CDWord 
 }
 call_member_tail=(n:CDWord callee:CDWord recv:CDWord rt:CDWord @member_name:int64 @args:array<int64> expected:CDWord):>CDWord=>$unsafe {
     let fname=member_name
-    if cd_member_ready and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint8>) {
-        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint8(64)) =? uint8(0) {return -1}
+    if cd_member_ready and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) {
+        if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint16(64)) =? uint16(0) {return -1}
     }
     if call_numeric_member(fname) and args.length =? 1 and (is_numeric(rt) or rt =? T_MATH_INT) and dewy_at(nodes.ptr[n].pos) {
         call_dispatch_error(7 n 0 0 0 0 fname 0 0)
@@ -527,7 +535,7 @@ call_own_sequence_fn=(name:CDWord):>bool=>$unsafe {
 }
 call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool):>CDWord=>$unsafe {
     if n <? -999999 {return call_name_early_slow(0 name mod_scope args expected ufcs)}
-    if ide_sentinel =? 0 and (cd_name_flags(name) & uint8(2)) =? uint8(0) {return -1}
+    if ide_sentinel =? 0 and (cd_name_flags(name) & uint16(2)) =? uint16(0) {return -1}
     if ide_sentinel not=? 0 and name =? ide_sentinel {
         if ufcs and args.length >? 0 {
             check_expr(args.ptr[0] 0);
@@ -605,7 +613,7 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
 }
 call_name_early=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool):>CDWord=>$unsafe {
     if ide_sentinel =? 0 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
-        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint8(2)) =? uint8(0) {return -1}
+        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint16(2)) =? uint16(0) {return -1}
     }
     call_name_early_slow(n name mod_scope args expected ufcs)
 }
@@ -649,7 +657,7 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
     let sk=syms.ptr[s].kind
     if sk =? 'fns' {
         if args.length =? 1 {
-            if (cd_name_flags(name) & uint8(32)) =? uint8(0) {return -1}
+            if (cd_name_flags(name) & uint16(32)) =? uint16(0) {return -1}
             if nodes.ptr[args.ptr[0]].kind not=? 'namedarg' {
                 let usym=cd_univ_lookup(name)
                 if usym not=? 0 {
@@ -723,7 +731,7 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
 }
 call_name_sym=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<int64> expected:CDWord hidden_assert:bool @decls:array<int64>):>CDWord=>$unsafe {
     if syms.ptr[s].kind =? 'fns' and args.length =? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
-        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint8(32)) =? uint8(0) {return -1}
+        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint16(32)) =? uint16(0) {return -1}
     }
     call_name_sym_slow(n name mod_scope s args expected hidden_assert @decls)
 }
@@ -740,7 +748,7 @@ call_name_collect_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> 
         return -1
     }
     if surface_hidden.length >? 0 {surface_hidden.clear()}
-    let has_c4=(cd_name_flags(name) & uint8(4)) not=? uint8(0)
+    let has_c4=(cd_name_flags(name) & uint16(4)) not=? uint16(0)
     if prelude_std_pending and has_c4 and args.length =? 1 and (name =? ci(61 "sum") or name =? ci(44 "min") or name =? ci(45 "max")) {load_std_file("nd.jo");}
     if ufcs {
         if mod_scope >=? 0 {collect_module(mod_scope name @decls)}
@@ -772,7 +780,7 @@ call_name_collect_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> 
 }
 call_name_collect=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool @decls:array<int64>):>CDWord=>$unsafe {
     if id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length {
-        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint8(4)) =? uint8(0) {
+        if name <? 0 or name >=? cd_mask_len or (cd_mask_ptr[name] & uint16(4)) =? uint16(0) {
             let cn=nodes.ptr + CDWord(nodes.ptr[n].a)
             if cn[0].kind not=? 'ident' or node_aux2(cn[0].op_ext) not=? 1797 {
                 if not ufcs {

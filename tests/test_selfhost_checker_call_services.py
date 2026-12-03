@@ -55,6 +55,7 @@ struct Intrinsic:
     name: str
     id: IN
     arr: bool
+intrinsic_names: int[] = []
 intrinsics: Intrinsic[] = [Intrinsic()]
 last_checked = 0
 method_str_set_key = (n: int, recv: int, rt: int, fname: int, args: mut int[], expected: int) -> int: 0

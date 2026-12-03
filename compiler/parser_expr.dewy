@@ -335,6 +335,12 @@ parse_istype_tail=(lhs:ExprWord pos:int64):>int64=>$unsafe {
     n
 }
 
+pe_mk_ident_slow=(pos:int64 iv:int64):>int64=>$unsafe {
+    if pos <? -999999 {return pe_mk_ident_slow(0 iv)}
+    let n=mk('ident' pos)
+    nodes.ptr[n].name=int32<overflow='wrap'>(iv)
+    n
+}
 pe_mk_ident=(pos:int64 iv:int64):>int64=>$unsafe {
     let np=ast_nodes_p
     if np not=? (uint64(0) as ptr<array<Node>>) {
@@ -352,8 +358,13 @@ pe_mk_ident=(pos:int64 iv:int64):>int64=>$unsafe {
             }
         }
     }
-    let n=mk('ident' pos)
-    nodes.ptr[n].name=int32<overflow='wrap'>(iv)
+    pe_mk_ident_slow(pos iv)
+}
+pe_mk_int_slow=(pos:int64 iv:int64 fl:ExprWord):>int64=>$unsafe {
+    if pos <? -999999 {return pe_mk_int_slow(0 iv fl)}
+    let n=mk('int_lit' pos)
+    nodes.ptr[n].ival=iv
+    nodes.ptr[n].flags=int32<overflow='wrap'>(fl)
     n
 }
 pe_mk_int=(pos:int64 iv:int64):>int64=>$unsafe {
@@ -375,9 +386,12 @@ pe_mk_int=(pos:int64 iv:int64):>int64=>$unsafe {
             }
         }
     }
-    let n=mk('int_lit' pos)
-    nodes.ptr[n].ival=iv
-    nodes.ptr[n].flags=int32<overflow='wrap'>(fl)
+    pe_mk_int_slow(pos iv fl)
+}
+pe_mk_a_slow=(kind:NK pos:int64 a:ExprWord):>int64=>$unsafe {
+    if pos <? -999999 {return pe_mk_a_slow(kind 0 a)}
+    let n=mk(kind pos)
+    nodes.ptr[n].a=int32<overflow='wrap'>(a)
     n
 }
 pe_mk_a=(kind:NK pos:int64 a:ExprWord):>int64=>$unsafe {
@@ -397,8 +411,14 @@ pe_mk_a=(kind:NK pos:int64 a:ExprWord):>int64=>$unsafe {
             }
         }
     }
+    pe_mk_a_slow(kind pos a)
+}
+pe_mk_ab_slow=(kind:NK pos:int64 op:int32 a:ExprWord b:ExprWord):>int64=>$unsafe {
+    if pos <? -999999 {return pe_mk_ab_slow(kind 0 op a b)}
     let n=mk(kind pos)
+    if op not=? 0 {nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext op)}
     nodes.ptr[n].a=int32<overflow='wrap'>(a)
+    nodes.ptr[n].b=int32<overflow='wrap'>(b)
     n
 }
 pe_mk_ab=(kind:NK pos:int64 op:int32 a:ExprWord b:ExprWord):>int64=>$unsafe {
@@ -420,11 +440,7 @@ pe_mk_ab=(kind:NK pos:int64 op:int32 a:ExprWord b:ExprWord):>int64=>$unsafe {
             }
         }
     }
-    let n=mk(kind pos)
-    if op not=? 0 {nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext op)}
-    nodes.ptr[n].a=int32<overflow='wrap'>(a)
-    nodes.ptr[n].b=int32<overflow='wrap'>(b)
-    n
+    pe_mk_ab_slow(kind pos op a b)
 }
 pe_set_a=(n:ExprWord a:ExprWord):>void=>$unsafe {
     let np=ast_nodes_p

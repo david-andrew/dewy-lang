@@ -3989,6 +3989,12 @@ rd_dc_export_name=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64
     n
 }
 
+rd_mk_ident_slow=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_ident_slow(@reader_nodes 0 rn)}
+    let n=node_mk(@reader_nodes 'ident' pos)
+    reader_nodes.ptr[n].name=rn
+    n
+}
 rd_mk_ident=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4002,11 +4008,15 @@ rd_mk_ident=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
         dst[0].name=rn
         return idx
     }
-    let n=node_mk(@reader_nodes 'ident' pos)
+    rd_mk_ident_slow(@reader_nodes pos rn)
+}
+
+rd_mk_tname_slow=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_tname_slow(@reader_nodes 0 rn)}
+    let n=node_mk(@reader_nodes 'tname' pos)
     reader_nodes.ptr[n].name=rn
     n
 }
-
 rd_mk_tname=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4020,11 +4030,17 @@ rd_mk_tname=(@reader_nodes:array<Node> pos:int64 rn:int32):>int64=>$unsafe {
         dst[0].name=rn
         return idx
     }
-    let n=node_mk(@reader_nodes 'tname' pos)
-    reader_nodes.ptr[n].name=rn
-    n
+    rd_mk_tname_slow(@reader_nodes pos rn)
 }
 
+rd_mk_int_slow=(@reader_nodes:array<Node> pos:int64 val:int64 fl:int32):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_int_slow(@reader_nodes 0 val fl)}
+    let n=node_mk(@reader_nodes 'int_lit' pos)
+    let nd=reader_nodes.ptr + n
+    nd[0].ival=val
+    nd[0].flags=fl
+    n
+}
 rd_mk_int=(@reader_nodes:array<Node> pos:int64 val:int64 fl:int32):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4039,13 +4055,17 @@ rd_mk_int=(@reader_nodes:array<Node> pos:int64 val:int64 fl:int32):>int64=>$unsa
         dst[0].flags=fl
         return idx
     }
-    let n=node_mk(@reader_nodes 'int_lit' pos)
-    let nd=reader_nodes.ptr + n
-    nd[0].ival=val
-    nd[0].flags=fl
-    n
+    rd_mk_int_slow(@reader_nodes pos val fl)
 }
 
+rd_mk_field_slow=(@reader_nodes:array<Node> pos:int64 left:int64 nm:int32):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_field_slow(@reader_nodes 0 left nm)}
+    let n=node_mk(@reader_nodes 'field' pos)
+    let nd=reader_nodes.ptr + n
+    nd[0].a=int32<overflow='wrap'>(left)
+    nd[0].name=nm
+    n
+}
 rd_mk_field=(@reader_nodes:array<Node> pos:int64 left:int64 nm:int32):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4060,13 +4080,15 @@ rd_mk_field=(@reader_nodes:array<Node> pos:int64 left:int64 nm:int32):>int64=>$u
         dst[0].name=nm
         return idx
     }
-    let n=node_mk(@reader_nodes 'field' pos)
-    let nd=reader_nodes.ptr + n
-    nd[0].a=int32<overflow='wrap'>(left)
-    nd[0].name=nm
-    n
+    rd_mk_field_slow(@reader_nodes pos left nm)
 }
 
+rd_mk_call_slow=(@reader_nodes:array<Node> pos:int64 left:int64):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_call_slow(@reader_nodes 0 left)}
+    let n=node_mk(@reader_nodes 'call' pos)
+    reader_nodes.ptr[n].a=int32<overflow='wrap'>(left)
+    n
+}
 rd_mk_call=(@reader_nodes:array<Node> pos:int64 left:int64):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4080,11 +4102,18 @@ rd_mk_call=(@reader_nodes:array<Node> pos:int64 left:int64):>int64=>$unsafe {
         dst[0].a=int32<overflow='wrap'>(left)
         return idx
     }
-    let n=node_mk(@reader_nodes 'call' pos)
-    reader_nodes.ptr[n].a=int32<overflow='wrap'>(left)
-    n
+    rd_mk_call_slow(@reader_nodes pos left)
 }
 
+rd_mk_bin_slow=(@reader_nodes:array<Node> kind:NK pos:int64 op:int32 left:int64 right:int64):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_bin_slow(@reader_nodes kind 0 op left right)}
+    let n=node_mk(@reader_nodes kind pos)
+    let nd=reader_nodes.ptr + n
+    nd[0].op_ext=node_with_op(nd[0].op_ext op)
+    nd[0].a=int32<overflow='wrap'>(left)
+    nd[0].b=int32<overflow='wrap'>(right)
+    n
+}
 rd_mk_bin=(@reader_nodes:array<Node> kind:NK pos:int64 op:int32 left:int64 right:int64):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4100,14 +4129,15 @@ rd_mk_bin=(@reader_nodes:array<Node> kind:NK pos:int64 op:int32 left:int64 right
         dst[0].b=int32<overflow='wrap'>(right)
         return idx
     }
-    let n=node_mk(@reader_nodes kind pos)
-    let nd=reader_nodes.ptr + n
-    nd[0].op_ext=node_with_op(nd[0].op_ext op)
-    nd[0].a=int32<overflow='wrap'>(left)
-    nd[0].b=int32<overflow='wrap'>(right)
-    n
+    rd_mk_bin_slow(@reader_nodes kind pos op left right)
 }
 
+rd_mk_not_slow=(@reader_nodes:array<Node> pos:int64 inner:int64):>int64=>$unsafe {
+    if pos <? -999999 {return rd_mk_not_slow(@reader_nodes 0 inner)}
+    let n=node_mk(@reader_nodes 'not_' pos)
+    reader_nodes.ptr[n].a=int32<overflow='wrap'>(inner)
+    n
+}
 rd_mk_not=(@reader_nodes:array<Node> pos:int64 inner:int64):>int64=>$unsafe {
     let sp=reader_nodes.ptr
     let sh=(sp as ptr<int64>) - 3
@@ -4121,9 +4151,7 @@ rd_mk_not=(@reader_nodes:array<Node> pos:int64 inner:int64):>int64=>$unsafe {
         dst[0].a=int32<overflow='wrap'>(inner)
         return idx
     }
-    let n=node_mk(@reader_nodes 'not_' pos)
-    reader_nodes.ptr[n].a=int32<overflow='wrap'>(inner)
-    n
+    rd_mk_not_slow(@reader_nodes pos inner)
 }
 
 rd_set_aux2=(@reader_nodes:array<Node> n:int64 v:int32):>void=>$unsafe {
@@ -4188,6 +4216,24 @@ rd_dc_expr_int=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
     if minimum <? -999999 {return rd_dc_expr_int(@reader_ctx @reader_nodes 0)}
     let at=int64<overflow='wrap'>(reader_ctx.at)
     let opening_p=reader_ctx.tokens.ptr + at
+    let open_kind:DewyKind=opening_p[0].kind
+    if open_kind =? 'boolean' {
+        let sp=reader_nodes.ptr
+        let sh=(sp as ptr<int64>) - 3
+        let idx=int64<overflow='wrap'>(sh[1])
+        if sh[0] =? 1 and idx <? int64<overflow='wrap'>(sh[2]) {
+            let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | opening_p[0].start
+            reader_ctx.at = at + 1
+            sh[1]=idx + 1
+            let dst=sp + idx
+            mem_set(dst as ptr<uint8> 0 size_of<Node>)
+            dst[0].kind='bool_lit'
+            dst[0].pos=pos
+            dst[0].ival=if int64<overflow='wrap'>(opening_p[0].name) =? reader_ctx.reader.dn_true_id {int64(1)} else {int64(0)}
+            return idx
+        }
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
     let first:int64<overflow='wrap'>=opening_p[0].start
     let stop:int64<overflow='wrap'>=opening_p[0].stop
     let slen:int64<overflow='wrap'>=stop - first
@@ -4195,18 +4241,202 @@ rd_dc_expr_int=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
     if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
         let value:uint64<overflow='wrap'>=0
         let ok=true
-        let k:int64<overflow='wrap'>=first
-        loop k <? stop {
-            let c:uint8=bytes[k]
-            if c =? b'_' {ok=false; break}
-            value = value * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
-            k += 1
+        if slen =? 1 {
+            value=uint64<overflow='wrap'>(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
+        } else {
+            let k:int64<overflow='wrap'>=first
+            loop k <? stop {
+                let c:uint8=bytes[k]
+                if c =? b'_' {ok=false; break}
+                value = value * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+                k += 1
+            }
         }
         if ok {
-            let pos:int64=rd_mkpos(reader_ctx.file first)
+            let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | first
+            let sp=reader_nodes.ptr
+            let sh=(sp as ptr<int64>) - 3
+            let idx=int64<overflow='wrap'>(sh[1])
+            if sh[0] =? 1 and idx <? int64<overflow='wrap'>(sh[2]) {
+                reader_ctx.at = at + 1
+                sh[1]=idx + 1
+                let dst=sp + idx
+                mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                dst[0].kind='int_lit'
+                dst[0].pos=pos
+                dst[0].ival=(value transmute int64)
+                dst[0].flags=int32<overflow='wrap'>(NF_LITERAL)
+                return idx
+            }
             reader_ctx.at = at + 1
             return rd_mk_int(@reader_nodes pos (value transmute int64) int32<overflow='wrap'>(NF_LITERAL))
         }
+    }
+    rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+}
+
+rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_field(@reader_ctx @reader_nodes 0)}
+    if minimum <=? 170 and reader_ctx.reader.dc_targets_made =? 0 {
+        let at=int64<overflow='wrap'>(reader_ctx.at)
+        let p=reader_ctx.tokens.ptr + at
+        if not p[1].newline and p[0].kind =? 'identifier' and (p[0].symbol =? 'none' or p[0].symbol =? 'kw_test') and p[2].kind =? 'identifier' {
+            let nm0:int32=p[0].name
+            let nm2:int32=p[2].name
+            if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(nm0) & 255] =? uint8(0) and int64(nm2) not=? reader_ctx.reader.dn_len_id {
+                let sp=reader_nodes.ptr
+                let sh=(sp as ptr<int64>) - 3
+                let idx=int64<overflow='wrap'>(sh[1])
+                if sh[0] =? 1 and idx + 2 <=? int64<overflow='wrap'>(sh[2]) {
+                    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[0].start
+                    reader_ctx.at = at + 3
+                    sh[1]=idx + 2
+                    let dst=sp + idx
+                    mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
+                    dst[0].kind='ident'
+                    dst[0].pos=pos
+                    dst[0].name=nm0
+                    dst[1].kind='field'
+                    dst[1].pos=pos
+                    dst[1].a=int32<overflow='wrap'>(idx)
+                    dst[1].name=nm2
+                    return idx + 1
+                }
+            }
+        }
+    }
+    rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+}
+
+rd_dc_expr_bin=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_bin(@reader_ctx @reader_nodes 0)}
+    if (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) >=? 255 {
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
+    let at=int64<overflow='wrap'>(reader_ctx.at)
+    let p=reader_ctx.tokens.ptr + at
+    let k0:DewyKind=p[0].kind
+    let k2:DewyKind=p[2].kind
+    if (k0 not=? 'identifier' and k0 not=? 'source_integer') or (k2 not=? 'identifier' and k2 not=? 'source_integer') {
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
+    let ord1:int64=int64(((p + 1) as ptr<uint32>)[7]) & 127
+    let m1:uint8=RD_EXPR_MODE[ord1]
+    let bin_kind:NK='binary'
+    let bin_op:int32=0
+    let inv=false
+    if m1 =? uint8(5) {
+        if minimum >? 120 or (p[1].space and not p[2].space) {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+        bin_op=int32<overflow='wrap'>(RD_BINOP[ord1])
+    } else if m1 =? uint8(6) {
+        if int64(RD_POWER[ord1]) <? minimum {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+        bin_op=int32<overflow='wrap'>(RD_BINOP[ord1])
+    } else if m1 =? uint8(7) {
+        if minimum >? 80 {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+        let sc=int64(RD_UNINVERT[ord1])
+        bin_op=int32<overflow='wrap'>(RD_BINOP[sc])
+        inv=sc not=? ord1
+    } else {
+        if not p[1].space or int64(RD_POWER[ord1]) <? minimum {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+        bin_kind=if ord1 =? 78 {'and_'} else if ord1 =? 76 {'or_'} else {'binary'}
+        bin_op=int32<overflow='wrap'>(RD_BINOP[ord1])
+    }
+    let end_id=reader_ctx.reader.dn_end_id
+    let iv0:int64=0
+    if k0 =? 'identifier' {
+        if (p[0].symbol not=? 'none' and p[0].symbol not=? 'kw_test') or rd_sp_end not=? end_id or rd_sp_tp[int64(p[0].name) & 255] not=? uint8(0) {
+            return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+        }
+    } else {
+        let f0:int64<overflow='wrap'>=p[0].start
+        let s0:int64<overflow='wrap'>=p[0].stop
+        let l0:int64<overflow='wrap'>=s0 - f0
+        let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+        if l0 =? 1 {
+            iv0=int64(uint8<overflow='wrap'>(bytes[f0]) - uint8<overflow='wrap'>(b'0'))
+        } else if l0 >=? 2 and l0 <=? 18 and not (bytes[f0] =? b'0' and bytes[f0 + 1] =? b'd') {
+            let v0:uint64<overflow='wrap'>=0
+            let kk:int64<overflow='wrap'>=f0
+            loop kk <? s0 {
+                let c:uint8=bytes[kk]
+                if c =? b'_' {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+                v0 = v0 * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+                kk += 1
+            }
+            iv0=(v0 transmute int64)
+        } else {
+            return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+        }
+    }
+    let iv2:int64=0
+    if k2 =? 'identifier' {
+        if (p[2].symbol not=? 'none' and p[2].symbol not=? 'kw_test') or rd_sp_end not=? end_id or rd_sp_tp[int64(p[2].name) & 255] not=? uint8(0) {
+            return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+        }
+    } else {
+        let f2:int64<overflow='wrap'>=p[2].start
+        let s2:int64<overflow='wrap'>=p[2].stop
+        let l2:int64<overflow='wrap'>=s2 - f2
+        let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+        if l2 =? 1 {
+            iv2=int64(uint8<overflow='wrap'>(bytes[f2]) - uint8<overflow='wrap'>(b'0'))
+        } else if l2 >=? 2 and l2 <=? 18 and not (bytes[f2] =? b'0' and bytes[f2 + 1] =? b'd') {
+            let v2:uint64<overflow='wrap'>=0
+            let kk:int64<overflow='wrap'>=f2
+            loop kk <? s2 {
+                let c:uint8=bytes[kk]
+                if c =? b'_' {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+                v2 = v2 * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+                kk += 1
+            }
+            iv2=(v2 transmute int64)
+        } else {
+            return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+        }
+    }
+    let need:int64=if inv {4} else {3}
+    let sp=reader_nodes.ptr
+    let sh=(sp as ptr<int64>) - 3
+    let idx=int64<overflow='wrap'>(sh[1])
+    if sh[0] =? 1 and idx + need <=? int64<overflow='wrap'>(sh[2]) {
+        let fsh:int64=int64<overflow='wrap'>(reader_ctx.file) << 40
+        let pos0:int64=fsh | p[0].start
+        let pos2:int64=fsh | p[2].start
+        reader_ctx.at = at + 3
+        sh[1]=idx + need
+        let dst=sp + idx
+        mem_set(dst as ptr<uint8> 0 size_of<Node> * 3)
+        dst[0].pos=pos0
+        if k0 =? 'identifier' {
+            dst[0].kind='ident'
+            dst[0].name=p[0].name
+        } else {
+            dst[0].kind='int_lit'
+            dst[0].ival=iv0
+            dst[0].flags=int32<overflow='wrap'>(NF_LITERAL)
+        }
+        dst[1].pos=pos2
+        if k2 =? 'identifier' {
+            dst[1].kind='ident'
+            dst[1].name=p[2].name
+        } else {
+            dst[1].kind='int_lit'
+            dst[1].ival=iv2
+            dst[1].flags=int32<overflow='wrap'>(NF_LITERAL)
+        }
+        dst[2].kind=bin_kind
+        dst[2].pos=pos0
+        dst[2].op_ext=uint32<overflow='wrap'>(bin_op) & uint32(255)
+        dst[2].a=int32<overflow='wrap'>(idx)
+        dst[2].b=int32<overflow='wrap'>(idx + 1)
+        if inv {
+            mem_set((dst + 3) as ptr<uint8> 0 size_of<Node>)
+            dst[3].kind='not_'
+            dst[3].pos=pos0
+            dst[3].a=int32<overflow='wrap'>(idx + 2)
+            return idx + 3
+        }
+        return idx + 2
     }
     rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
 }
@@ -4218,7 +4448,7 @@ rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>
         if (opening_p[1].space and int64(RD_CONT[next_ord]) <=? minimum) or RD_EXPR_MODE[next_ord] =? uint8(1) or opening_p[1].kind =? 'eof' {
             let open_kind:DewyKind=opening_p[0].kind
             if open_kind not=? 'identifier' {
-                if open_kind =? 'source_integer' {
+                if open_kind =? 'source_integer' or open_kind =? 'boolean' {
                     return rd_dc_expr_int(@reader_ctx @reader_nodes minimum)
                 }
                 return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
@@ -4227,11 +4457,18 @@ rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>
             if open_sym =? 'none' or open_sym =? 'kw_test' {
                 let open_name:int32=opening_p[0].name
                 if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(open_name) & 255] =? uint8(0) {
-                    let pos:int64=rd_mkpos(reader_ctx.file opening_p[0].start)
+                    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | opening_p[0].start
                     reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1
                     return rd_mk_ident(@reader_nodes pos open_name)
                 }
                 return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes minimum)
+            }
+        } else if opening_p[2].kind not=? 'eof' {
+            let ord3:int64=int64(((opening_p + 3) as ptr<uint32>)[7]) & 127
+            if RD_EXPR_MODE[ord3] =? uint8(1) or (opening_p[3].space and int64(RD_CONT[ord3]) <=? minimum) or opening_p[3].kind =? 'eof' {
+                let m1=RD_EXPR_MODE[next_ord]
+                if m1 =? uint8(2) {return rd_dc_expr_field(@reader_ctx @reader_nodes minimum)}
+                if m1 >=? uint8(5) and m1 <=? uint8(8) {return rd_dc_expr_bin(@reader_ctx @reader_nodes minimum)}
             }
         }
     }

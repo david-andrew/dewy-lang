@@ -10,7 +10,8 @@ from p"checker_module_lookup.dewy" import (demand_name)
 from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"expression_types.dewy" import (ntype)
 
-from p"@lib/core/os.jo" import (cwd exit file_exists)
+from p"@lib/core/os.jo" import (__file_error_code cwd exit file_exists)
+from p"ide_decls.dewy" import (read_source read_source_hint)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_EXTERN NF_RDONLY has_flag kid kid2 nkids nkids2 nodes shadowable_decls)
 from p"check.jo" import (FK_INIT LF_UNNARROWED ctxs cx fns globals inst_counter lib_dir locals loop_copy_writes ml_struct ml_tick module_by_path module_ctx module_frames modules narrow_changes prelude refine_deferred runtime_insts syms values_hint_label)
@@ -392,13 +393,38 @@ fs_cache_reset=():>void=>{
     if fs_exists_cache.length >? 0 {fs_exists_cache=dict<string bool>()}
     if fs_embed_cache.length >? 0 {fs_embed_cache=dict<string int64>()}
 }
-fs_file_exists=(path:string):>bool=>{
+fs_file_exists=(path:string preload:bool=false):>bool=>{
     if not fs_cache_active {return file_exists(path)}
     let cached=fs_exists_cache.get(path)
     if cached not=? none {return cached}
     if module_by_path.get(path) not=? none {
         fs_exists_cache[path]=true
         return true
+    }
+    if preload {
+        let pb=path as array<uint8>
+        let need_key=pb.length =? 0 or pb[0] not=? b'/'
+        if not need_key {
+            let k:ThinWord=0
+            loop k + 1 <? pb.length {
+                if pb[k] =? b'.' and pb[k + 1] =? b'.' {need_key=true; break}
+                k += 1
+            }
+        }
+        if need_key and module_by_path.get(module_path_key(path)) not=? none {
+            fs_exists_cache[path]=true
+            return true
+        }
+        let src=read_source(path)
+        if src not=? none {
+            read_source_hint(path src ?? "")
+            fs_exists_cache[path]=true
+            return true
+        }
+        if __file_error_code =? 2 or __file_error_code =? 20 {
+            fs_exists_cache[path]=false
+            return false
+        }
     }
     let ok=file_exists(path)
     fs_exists_cache[path]=ok

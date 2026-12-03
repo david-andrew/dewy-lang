@@ -110,7 +110,7 @@ compile=(path:string out0:string):>string=>$unsafe {
     let elf_machine_slot=@elf_machine
     let elf_page_slot=@elf_page
     if watch_build and not watch_first {late_binding_slot=true}
-    let t0=time()
+    let t0=if timing {time()} else {0.0}
     if timing {
         pl_on_slot=true
         ic_start()
@@ -195,7 +195,7 @@ compile=(path:string out0:string):>string=>$unsafe {
     find_unique_globals((opt_release_slot or copies_on) and not watch_build and not repl_image and not lower_only)
     once_prepare(not watch_build and not repl_image and not lower_only)
     if not dbg_on_slot and not watch_build and not repl_image and not lower_only {callback_prepare()}
-    let t1=time()
+    let t1=if timing {time()} else {0.0}
     ic_switch(IC_LOWER IC_SHARED);
     let lower_epoch_slot=@lower_epoch
     lower_epoch_slot=DriverWord(lower_epoch_slot) + 1
@@ -266,7 +266,8 @@ compile=(path:string out0:string):>string=>$unsafe {
     # (worker processes lower, optimize and emit most functions: fused.jo)
     fused_fork(pinit_lf);
     let bl_ok=not opt_release_slot and not dbg_on_slot and not target_wasm and not target_arm64 and not target_windows and not target_macos and not watch_build and not repl_image and not lower_only and not host_ir and not dump and not ra_stat_slot and (ra_dump_slot as array<uint8>).length =? 0 and not fz_layout
-    let tlow=time()
+    let par_time=dewy_env("DEWY_PAR_TIME") not=? none
+    let tlow=if par_time {time()} else {0.0}
     let i:DriverWord=0
     loop true {
         loop i <? lfuncs.length {
@@ -342,7 +343,7 @@ compile=(path:string out0:string):>string=>$unsafe {
         break
     }
     if lower_only {return ""}
-    if dewy_env("DEWY_PAR_TIME") not=? none {eprint("lower: {__format_valid((time() - tlow) * 1000.0 ".1f")} ms here")}
+    if par_time {eprint("lower: {__format_valid((time() - tlow) * 1000.0 ".1f")} ms here")}
     if watch_build and not watch_first {
         watch_lower_inits()
         watch_lower_migrate()
@@ -407,7 +408,7 @@ compile=(path:string out0:string):>string=>$unsafe {
         }
         emit_queued()
     }
-    let t2=time()
+    let t2=if timing {time()} else {0.0}
     ic_switch(IC_OTHER IC_SHARED);
     if host_ir {
         printl("META {data_size} {main_lf} {main_code_slot} {entry_end_lf_slot} {mt_active_off}")
@@ -537,7 +538,7 @@ compile=(path:string out0:string):>string=>$unsafe {
         }
         size=code.length
     }
-    let t3=time()
+    let t3=if timing {time()} else {0.0}
     if ra_stat_slot {eprint("regalloc: spill cost {ra_spill_cost}, save cost {ra_save_cost} (int) {ra_save_x} (float), of {ra_total} weighted accesses\n")}
     if timing {
         eprint("check {__format_valid((t1 - t0) * 1000.0 ".1f")} ms, lower+codegen {__format_valid((t2 - t1) * 1000.0 ".1f")} ms, write {__format_valid((t3 - t2) * 1000.0 ".1f")} ms; {lfuncs.length} functions, {nodes.length} nodes, {size} bytes of code")
