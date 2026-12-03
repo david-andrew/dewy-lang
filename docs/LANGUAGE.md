@@ -570,6 +570,12 @@ before the assignment; a function `main` calls may make the assignment.
 may call ordinary runtime code. Reading it again retains that value, including
 independent array/record snapshots; an unused initializer still runs. You cannot
 reassign the binding, change its fields or elements, or pass it as an `@` argument.
+An unconditional top-level `$runtime_assert` can establish a bound on a
+`const` for functions reached after that assertion. For example, after
+`$runtime_assert items.length >? 0`, such a function may use a constant
+array's `items.length` as a divisor. A function that initialization can call
+before the assertion must prove the bound at that earlier point as well.
+
 Make a mutable copy with `let` when needed:
 
 ```dewy
