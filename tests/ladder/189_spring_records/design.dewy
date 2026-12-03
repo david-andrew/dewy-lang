@@ -1,0 +1,153 @@
+# Reconstruct a row of springs from a partial reading and the lengths of
+# its consecutive broken runs. A '?' between repeated readings may join
+# their runs. Count every reconstruction and print the requested one.
+#
+# NAME PATTERN RUNS RANK     runs are separated by commas, '-' means none
+# Ranks start at one. A working spring (.) precedes a broken spring (#).
+Row:type = [cells:array<string> groups:array<int>]
+Request:type = [name:string row:Row rank:int]
+State:type = [pos:int<n => n >=? 0> group:int]
+Memo:type = dict<State int>
+
+read_groups = (text:string):>array<int> | error & [message:string] => {
+    let groups:array<int> = []
+    if text =? "-" return groups
+    loop field in text.split(",") {
+        let n = int(field) ?? return error"invalid run length"
+        if n <=? 0 return error"run lengths must be positive"
+        groups.push(n)
+    }
+    groups
+}
+
+read_request = (words:array<string>):>Request | error & [message:string] => {
+    if words.length not=? 4 return error"expected name, pattern, runs and rank"
+    let cells:array<string> = []
+    loop c in words[1].chars {
+        if c not in? ".#?" return error"invalid spring {c}"
+        cells.push(c)
+    }
+    let groups = read_groups(words[2]) or_throw
+    let rank = int(words[3]) ?? return error"invalid rank"
+    if rank <? 1 return error"rank must be positive"
+    Request[words[0] Row[cells groups] rank]
+}
+
+unfold = (row:Row copies:int):>Row => {
+    let cells:array<string> = []
+    let groups:array<int> = []
+    loop i in [0..copies) {
+        if i >? 0 cells.push("?")
+        cells.extend(row.cells)
+        groups.extend(row.groups)
+    }
+    Row[cells groups]
+}
+
+# Placing a whole group commits its following separator too. If the group
+# reaches the right edge, no separator is needed. An overlong run can be
+# discarded before doing any work proportional to its declared length.
+after_group = (row:Row s:State):>State? => {
+    let size = row.groups.get(s.group) ?? return none
+    if size <=? 0 return none
+    let stop = s.pos + size
+    if stop >? row.cells.length return none
+    loop i in [s.pos..stop) {
+        if row.cells[i] =? "." return none
+    }
+    if stop =? row.cells.length return State[stop s.group + 1]
+    if row.cells[stop] =? "#" return none
+    State[stop + 1 s.group + 1]
+}
+
+# The memo belongs to a single unfolded row. Every legal prefix ending
+# between groups at the same (position, group) has the same completions.
+count = (row:Row s:State @memo:Memo):>int => {
+    let saved = memo.get(s)
+    if saved isnt? none return saved
+    let ways:int = 0
+    if s.pos =? row.cells.length {
+        if s.group =? row.groups.length ways = 1
+    } else if s.pos <? row.cells.length {
+        if row.cells[s.pos] not=? "#" {
+            ways += count(row State[s.pos + 1 s.group] @memo)
+        }
+        let next = after_group(row s)
+        if next isnt? none ways += count(row next @memo)
+    }
+    memo[s] = ways
+    ways
+}
+
+# Skip the entire dot branch when its count falls short of the remaining
+# rank. Ranks and cached subtree sizes can both exceed a machine word.
+select_row = (row:Row rank:int @memo:Memo):>string? => {
+    let s = State[0 0]
+    let remaining = rank
+    if remaining >? count(row s @memo) return none
+    let chosen:array<string> = []
+    loop s.pos <? row.cells.length {
+        if row.cells[s.pos] not=? "#" {
+            let dot = State[s.pos + 1 s.group]
+            let before = count(row dot @memo)
+            if remaining <=? before {
+                chosen.push(".")
+                s = dot
+                continue
+            }
+            remaining -= before
+        }
+        let next = after_group(row s) ?? return none
+        let size = row.groups.get(s.group) ?? return none
+        loop _ in [0..size) chosen.push("#")
+        if next.pos >? s.pos + size chosen.push(".")
+        s = next
+    }
+    chosen.join("")
+}
+
+report = (req:Request copies:int):>int => {
+    let base:Memo = []
+    let ordinary = count(req.row State[0 0] @base)
+    let row = unfold(req.row copies)
+    let memo:Memo = []
+    let ways = count(row State[0 0] @memo)
+    printl"{req.name}: single {ordinary}, unfolded {ways}"
+    let chosen = select_row(row req.rank @memo)
+    if chosen is? none printl"  rank {req.rank} unavailable"
+    else printl"  rank {req.rank}: {chosen}"
+    ways
+}
+
+copy_count = (args:array<string>):>int | error => {
+    let copies = 1
+    loop arg in args {
+        if not arg.startswith("copies=") return error"expected copies=N"
+        let n = int(arg.remove_prefix("copies=")) or_throw
+        if n <? 1 or n >? 8 return error"copies must be in 1..8"
+        copies = n
+    }
+    copies
+}
+
+ledger = (text:string copies:int) => {
+    let counts:array<int> = []
+    loop line_no in 1.. and line in text.lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        let req = match read_request(words) {
+            r:Request => r
+            e:error & [message:string] => {
+                printl"line {line_no}: {e.message}"
+                continue
+            }
+        }
+        counts.push(report(req copies))
+    }
+    printl"{counts.length} records, {counts.sum} unfolded arrangements"
+}
+
+main = (argv:array<string>) => {
+    let copies = copy_count(argv[$clamp 1..]) or_throw
+    ledger(read_stdin or_throw copies)
+}

@@ -1,0 +1,160 @@
+# Decode a transmission of nested list packets. Consecutive valid packets
+# form pairs. Their order is lexicographic, promoting an integer to a
+# singleton list whenever it is compared to a list. Insert two divider
+# packets after the transmission and report their one-based sorted ranks.
+#
+# A packet is a signed decimal integer or a comma-separated list. Spaces
+# and tabs between tokens are insignificant. Columns count characters.
+Packet:type = [number:int? items:array<Packet>]
+Cursor:type = [chars:array<string> pos:int]
+Entry:type = [label:string packet:Packet]
+Issue:type = error & [message:string column:int]
+
+problem = (c:Cursor reason:string):>Issue => error(reason) & [column=c.pos + 1]
+
+skip_space = (@c:Cursor) => {
+    loop c.pos <? c.chars.length {
+        let ch = c.chars.get(c.pos)
+        if ch not=? " " and ch not=? "\t" break
+        c.pos += 1
+    }
+}
+
+integer = (@c:Cursor):>Packet | Issue => {
+    let digits:array<string> = []
+    let first = c.chars.get(c.pos) ?? return problem(c "expected integer or list")
+    if first =? "-" or first =? "+" {
+        digits.push(first)
+        c.pos += 1
+    }
+    let count = 0
+    loop true {
+        let ch = c.chars.get(c.pos) ?? break
+        if ch not in? "0123456789" break
+        digits.push(ch)
+        count += 1
+        c.pos += 1
+    }
+    if count =? 0 return problem(c "expected integer or list")
+    let n = int(digits.join("")) ?? return problem(c "integer too long")
+    Packet[n []]
+}
+
+read_packet = (@c:Cursor depth:int limit:int):>Packet | Issue => {
+    skip_space(@c)
+    if c.chars.get(c.pos) not=? "[" return integer(@c)
+    if depth >=? limit return problem(c "nesting limit")
+    c.pos += 1
+    let items:array<Packet> = []
+    skip_space(@c)
+    if c.chars.get(c.pos) =? "]" {
+        c.pos += 1
+        return Packet[none items]
+    }
+    loop true {
+        let next = read_packet(@c depth + 1 limit) or_throw
+        items.push(next)
+        skip_space(@c)
+        let token = c.chars.get(c.pos)
+        if token =? "]" {
+            c.pos += 1
+            break
+        }
+        if token not=? "," return problem(c "expected comma or closing bracket")
+        c.pos += 1
+    }
+    Packet[none items]
+}
+
+parse = (line:string limit:int):>Packet | Issue => {
+    let c = Cursor[[loop ch in line.chars ch] 0]
+    let p = read_packet(@c 0 limit) or_throw
+    skip_space(@c)
+    if c.pos not=? c.chars.length return problem(c "trailing input")
+    p
+}
+
+compare = (a:Packet b:Packet):>int => {
+    let x = a.number
+    let y = b.number
+    if x isnt? none and y isnt? none {
+        if x <? y return -1
+        if x >? y return 1
+        return 0
+    }
+    let left = if x is? none a.items else [a]
+    let right = if y is? none b.items else [b]
+    loop l in left and r in right {
+        let order = compare(l r)
+        if order not=? 0 return order
+    }
+    if left.length <? right.length return -1
+    if left.length >? right.length return 1
+    0
+}
+
+# Render canonical packet text so the ranked manifest can be transmitted
+# again. Packets that compare equally can have different wire encodings.
+encode = (p:Packet):>string => {
+    let n = p.number
+    if n isnt? none return "{n}"
+    let children = [loop child in p.items encode(child)]
+    "[{children.join(",")}]"
+}
+
+divider = (n:int):>Packet => Packet[none [Packet[none [Packet[n []]]]]]
+
+decode = (text:string limit:int) => {
+    let entries:array<Entry> = []
+    let previous:Packet? = none
+    let pair = 0
+    let score:int = 0
+    loop line_no in 1.. and line in text.lines {
+        if line.trim.is_empty or line.trim.startswith("#") continue
+        let p = match parse(line limit) {
+            packet:Packet => packet
+            e:Issue => {
+                printl"line {line_no}, column {e.column}: {e.message}"
+                continue
+            }
+        }
+        entries.push(Entry["line {line_no}" p])
+        if previous is? none previous = p
+        else {
+            pair += 1
+            let order = compare(previous p)
+            if order <? 0 score += pair
+            let relation = if order <? 0 "<" else if order >? 0 ">" else "="
+            printl"pair {pair}: {relation}"
+            previous = none
+        }
+    }
+    if previous isnt? none printl"unpaired final packet"
+    printl"ordered pair index sum {score}"
+    entries.push(Entry["divider 2" divider(2)])
+    entries.push(Entry["divider 6" divider(6)])
+    let positions:array<int> = []
+    # The stable sort puts each divider after earlier equivalent packets.
+    entries.sort_with((a b) => compare(a.packet b.packet) <? 0)
+    loop rank in 1.. and entry in entries {
+        printl"  {rank}: {entry.label} {encode(entry.packet)}"
+        if entry.label.startswith("divider") positions.push(rank)
+    }
+    printl"decoder key {positions.product}"
+}
+
+depth_limit = (args:array<string>):>int | error => {
+    let limit = 32
+    loop arg in args {
+        if not arg.startswith("depth=") return error"expected depth=N"
+        let n = int(arg.remove_prefix("depth=")) or_throw
+        if n <? 1 or n >? 128 return error"depth must be in 1..128"
+        limit = n
+    }
+    limit
+}
+
+main = (argv:array<string>) => {
+    let limit = depth_limit(argv[$clamp 1..]) or_throw
+    decode(read_stdin or_throw limit)
+}

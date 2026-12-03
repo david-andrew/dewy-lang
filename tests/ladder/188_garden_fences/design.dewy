@@ -1,0 +1,152 @@
+# Quote fencing for an allotment map. Equal crops sharing an edge belong
+# to one plot. Dots are paths, and a diagonal contact never joins plots.
+# Quote both by unit of fence and by straight panel, including inner fences.
+#
+# A line is NAME followed by rows separated by '/'. Report plots in survey
+# order (north to south, west to east), then the bill for each crop.
+
+Cell:type = [x:int y:int]
+Garden:type = dict<Cell string>
+Plot:type = [crop:string start:Cell area:int perimeter:int sides:int]
+Bill:type = [plots:int area:int fence:int panels:int]
+Tariff:type = 'unit' | 'panel'
+Rates:type = totaldict<Tariff int>
+
+offset = (p:Cell d:Cell):>Cell => Cell[p.x + d.x p.y + d.y]
+
+parse_map = (text:string):>Garden | error & [message:string row:int] => {
+    let rows = text.split("/")
+    let width = rows[0].length
+    let garden:Garden = []
+    loop y in 0.. and row in rows {
+        if row.is_empty return error"empty row" & [row=y + 1]
+        if row.length not=? width return error"unequal widths" & [row=y + 1]
+        loop x in 0.. and crop in row.chars {
+            if crop =? "." continue
+            if crop not in? "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+                return error"expected a crop or path at column {x + 1}" & [row=y + 1]
+            }
+            garden[Cell[x y]] = crop
+        }
+    }
+    garden
+}
+
+# At each vertex of a cell, count a turn of the boundary if both adjacent
+# cells are outside, or both inside but the diagonal cell is outside. Each
+# closed fence has one straight panel per turn, even around a one-cell hole.
+corners = (p:Cell crop:string garden:Garden):>int => {
+    let count = 0
+    loop dx in [-1 1] {
+        loop dy in [-1 1] {
+            let beside = garden.get(Cell[p.x + dx p.y]) =? crop
+            let above = garden.get(Cell[p.x p.y + dy]) =? crop
+            if not beside and not above count += 1
+            else if beside and above {
+                if garden.get(Cell[p.x + dx p.y + dy]) not=? crop count += 1
+            }
+        }
+    }
+    count
+}
+
+# Mark at discovery so a cell reached through two neighbors contributes
+# once. The first cell discovered by the outer scan names the plot.
+survey = (garden:Garden start:Cell crop:string @visited:set<Cell>):>Plot => {
+    let directions = [Cell[0 -1] Cell[1 0] Cell[0 1] Cell[-1 0]]
+    let pending = [start]
+    let plot = Plot[crop start 0 0 0]
+    visited.push(start)
+    loop not pending.is_empty {
+        let cell = pending.pop()
+        plot.area += 1
+        plot.sides += corners(cell crop garden)
+        loop d in directions {
+            let neighbor = offset(cell d)
+            if garden.get(neighbor) not=? crop plot.perimeter += 1
+            else if neighbor not in? visited {
+                visited.push(neighbor)
+                pending.push(neighbor)
+            }
+        }
+    }
+    plot
+}
+
+charge = (plot:Plot rates:Rates):>Bill => Bill[
+    1
+    plot.area
+    plot.area * plot.perimeter * rates['unit']
+    plot.area * plot.sides * rates['panel']
+]
+
+combine = (a:Bill b:Bill):>Bill => Bill[
+    a.plots + b.plots
+    a.area + b.area
+    a.fence + b.fence
+    a.panels + b.panels
+]
+
+quote = (name:string garden:Garden rates:Rates) => {
+    let visited:set<Cell> = set[]
+    let bills:dict<string Bill> = []
+    let zero = Bill[0 0 0 0]
+    printl"{name}:"
+    loop {cell crop} in garden {
+        if cell in? visited continue
+        let p = survey(garden cell crop @visited)
+        printl"  {p.crop} at {p.start.x},{p.start.y}: area {p.area}, perimeter {p.perimeter}, sides {p.sides}"
+        let previous = bills.get(crop) ?? zero
+        bills[crop] = combine(previous charge(p rates))
+    }
+
+    let total = zero
+    loop crop in bills.keys.sorted {
+        let item = bills[crop]
+        printl"  {crop}: {item.plots} plots, {item.area} cells, fence {item.fence}, panels {item.panels}"
+        total = combine(total item)
+    }
+    printl"  total: {total.plots} plots, {total.area} cells, fence {total.fence}, panels {total.panels}"
+}
+
+price = (text:string):>int | error => {
+    let amount = int(text) ?? return error"invalid rate"
+    if amount <? 0 return error"negative rate"
+    amount
+}
+
+read_rates = (args:array<string>):>Rates | error => {
+    let rates:Rates = ['unit' -> 1 'panel' -> 1]
+    loop arg in args {
+        if arg.startswith("unit=") {
+            rates['unit'] = price(arg.remove_prefix("unit=")) or_throw
+        } else if arg.startswith("panel=") {
+            rates['panel'] = price(arg.remove_prefix("panel=")) or_throw
+        } else return error"unknown rate {arg}"
+    }
+    rates
+}
+
+survey_maps = (text:string rates:Rates) => {
+    loop n in 1.. and line in text.lines {
+        let words = line.words
+        if words.is_empty or words[0].startswith("#") continue
+        if words.length not=? 2 {
+            printl"line {n}: expected name and map"
+            continue
+        }
+        match parse_map(words[1]) {
+            garden:Garden => quote(words[0] garden rates)
+            why:error & [row:int] => {
+                printl"{words[0]}: row {why.row}: {why.message}"
+            }
+        }
+    }
+}
+
+let input = read_stdin or_throw
+
+main = (argv:array<string>) => {
+    let rates:Rates = read_rates(argv[$clamp 1..]) or_throw
+    survey_maps(input rates)
+}
