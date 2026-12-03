@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_policy fact_probe_on fact_query fact_selector_sources fact_speculating fact_terms)
+from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_policy fact_probe_on fact_query fact_selector_sources fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_assume)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -28,8 +28,9 @@ from p"facts_pushes.dewy" import (fact_push_flow fact_push_only)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
+from p"map_coverage.dewy" import (coverage_active coverage_checked)
 from p"refine.jo" import (refine_active)
-from p"refine_metadata.dewy" import (ref_interval is_total_dict refine_storage representation_type)
+from p"refine_metadata.dewy" import (ref_interval is_total_dict refine_storage representation_type str_set_of)
 from p"refine_transfers.dewy" import (ref_assume)
 from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
 from p"string_domains.jo" import (domain_leaf)
@@ -131,6 +132,10 @@ fact_keys_element=(@s:FactState base:MapWord value:MapWord):>MapWord=>{
 # later value sharing its key positions: only an entry change keeps them
 # (fact_map_position), so the key set is the same. O(1) indexed lookups.
 fact_map_member=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>{
+    if coverage_active {
+        let full=fact_projection_find(s map FACT_MAP_TOTAL false)
+        if full >=? 0 and fact_truth(s s.projections[full].value) =? 1 {return fact_constant(@s 1)}
+    }
     let source=fact_projection_find(s key FACT_KEY_SOURCE false)
     if source >=? 0 {
         let held=s.projections[source].value
@@ -210,12 +215,15 @@ fact_map_optional=(n:MapWord):>bool=>$unsafe {
     if tkind(fact_type(stored)) =? 'opt' or is_union(fact_type(stored)) {return false}
     ownership_decls.length =? 0 or not ownership_fact_type(map)
 }
+fact_map_builtin_key=(kt:MapWord):>bool=>{
+    fact_scalar(kt) or kt =? T_STR or str_set_of(kt) not=? 0
+}
 fact_map_reads_only=(n:MapWord):>bool=>{
     let m=fact_map_call(n)
     if m <? 1 or m >? 3 and m not=? 6 {return false}
     if m =? 6 and not fact_map_optional(n) {return false}
     let kt=representation_type(ntype(kid(n 1)))
-    fact_scalar(kt) or kt =? T_STR
+    fact_map_builtin_key(kt)
 }
 # `d[k] = x` for a builtin key and hook-free stored values writes d alone and calls nothing of the program's (as a pool's `[]=`,
 # fact_pool_capture): d's place gets a new value holding the keys it held
@@ -226,7 +234,7 @@ fact_map_store_call=(n:MapWord):>bool=>$unsafe {
     if fact_map_call(n) not=? 5 or nkids(n) not=? 3 or MapWord(nodes.ptr[MapWord(fns.ptr[MapWord(nodes.ptr[n].sym)].decl)].name) not=? fact_name_store {return false}
     if ownership_decls.length not=? 0 and ownership_fact_type(ntype(kid(n 0))) {return false}
     let kt=representation_type(ntype(kid(n 1)))
-    fact_scalar(kt) or kt =? T_STR
+    fact_map_builtin_key(kt)
 }
 fact_map_insert_call=(n:MapWord):>bool=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 3 {return false}
@@ -236,7 +244,7 @@ fact_map_insert_call=(n:MapWord):>bool=>$unsafe {
     if not is_map_type(representation_type(ntype(kid(n 0)))) {return false}
     if ownership_decls.length not=? 0 and ownership_fact_type(ntype(kid(n 0))) {return false}
     let kt=representation_type(ntype(kid(n 1)))
-    fact_scalar(kt) or kt =? T_STR
+    fact_map_builtin_key(kt)
 }
 # A loop's havoc of `d[k] = x` (fact_changes): the route's own value is
 # unknown, d keeps the keys it held (a store removes none), and an enclosing
@@ -364,6 +372,13 @@ fact_map_of=(n:MapWord @s:FactState):>MapWord=>$unsafe {
     let block=kid(n 0)
     if nodes.ptr[block].kind not=? 'block' or not has_flag(block NF_COMPREHENSION) or nkids(block) not=? 3 {return 0}
     let loop_=kid(block 1)
+    let result=fact_map_source(n loop_ @s)
+    if not coverage_checked(n block) or ownership_decls.length not=? 0 and ownership_fact_type(ntype(n)) {return result}
+    if result =? 0 {result=fact_fresh(@s ntype(n))}
+    if result not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))}
+    result
+}
+fact_map_source=(n:MapWord loop_:MapWord @s:FactState):>MapWord=>$unsafe {
     let acc=fact_comprehensions.get(loop_) ?? 0
     let source=fact_comprehension_sources.get(loop_) ?? 0
     if acc <=? 0 or source =? 0 or nodes.ptr[loop_].kind not=? 'for_' or nodes.ptr[loop_].aux not=? 1 or fact_slot(s source) <? 0 {return 0}
@@ -708,7 +723,7 @@ fact_map_clear_call=(n:MapWord):>bool=>$unsafe {
     let t:MapWord=representation_type(ntype(kid(n 0)))
     if not is_map_type(t) or ownership_decls.length not=? 0 and ownership_fact_type(ntype(kid(n 0))) {return false}
     let kt=representation_type(struct_targ(MapWord(types.ptr[t].st) 0))
-    fact_scalar(kt) or kt =? T_STR
+    fact_map_builtin_key(kt)
 }
 fact_map_bounded_call=(n:MapWord):>MapWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}

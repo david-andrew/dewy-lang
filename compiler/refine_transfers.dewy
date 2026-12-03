@@ -1,10 +1,11 @@
 $runtime_checks
+from p"map_coverage.dewy" import (coverage_enable)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 from p"ast.jo" import (nodes)
 from p"check.jo" import (FK_GENERATOR LF_ASSIGNED LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns locals)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"facts.jo" import (FactState fact_owner fact_policy fact_probe fact_probe_on fact_speculating fact_terms fact_validated)
+from p"facts.jo" import (FACT_MAP_TOTAL FactState fact_owner fact_policy fact_probe fact_probe_on fact_speculating fact_terms fact_validated)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new)
@@ -105,6 +106,13 @@ ref_value=(term:RefTerm self:int64 args:array<int64> base:int64 @s:FactState):>i
 ref_assume=(t0:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsafe {
     let t=prune(t0)
     if types.ptr[t].kind not=? 'refined' {return}
+    if types.ptr[t].bits =? -1 {
+        if self not=? 0 {
+            coverage_enable()
+            fact_assume(@s fact_project(@s self FACT_MAP_TOTAL false T_BOOL) true)
+        }
+        return
+    }
     let base=RefineTransferWord(types.ptr[t].elem)
     loop atom in ref_predicates[RefineTransferWord(types.ptr[t].st)] {
         if atom.a.kind =? 6 or atom.a.kind =? 9 {

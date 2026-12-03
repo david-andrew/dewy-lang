@@ -8,7 +8,7 @@ from p"map_entry_places.dewy" import (copy_place)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_type_entries.dewy" import (check_struct_fields)
-from p"checker_constant_queries.dewy" import (ceval)
+from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value type_node_of)
 
@@ -67,6 +67,7 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
+from p"map_coverage.dewy" import (coverage_total coverage_reset)
 from p"refine_projection.dewy" import (ref_types_projection)
 from p"checker_state.dewy" import (RefineBindings)
 from p"nd_contracts.jo" import (nd_contracts_reset)
@@ -90,7 +91,7 @@ total_literal_check=(n:RefineRareWord t:RefineRareWord):>void=>$unsafe {
 }
 total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
     let base=RefineRareWord(types.ptr[prune(t)].elem)
-    if total_literals.has(n) {
+    if total_literals.has(n) or coverage_total(n) {
         coerce(n base);
         return n
     }
@@ -99,18 +100,17 @@ total_dict_coerce=(n:RefineRareWord t:RefineRareWord):>int64=>$unsafe {
         coerce(n base);
         return n
     }
-    fatal(nodes.ptr[n].pos "a {dt(representation_type(ntype(n)))} may be missing keys, so it is not a {dt(t)} (a totaldict is made from a literal with every key)")
+    fatal(nodes.ptr[n].pos "a {dt(representation_type(ntype(n)))} may be missing keys, so it is not a {dt(t)} (use a literal or comprehension that supplies every key)")
     n
 }
-# a `const` dictionary whose literal has every key is total wherever it is used
+# Check the immutable initializer at its use, including a function-local const.
 total_const=(n:RefineRareWord t:RefineRareWord):>bool=>$unsafe {
-    if nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].aux not=? int32(2) {return false}
-    let g=globals.ptr[RefineRareWord(nodes.ptr[n].sym)]
-    let decl=int64(g.decl)
-    if decl =? 0 or nodes.ptr[decl].kind not=? 'vardecl' or not has_flag(decl NF_RDONLY) {return false}
-    let init=RefineRareWord(nodes.ptr[decl].b)
-    if init =? 0 or nodes.ptr[init].kind not=? 'map_lit' {return false}
-    if not type_eq(representation_type(int64(g.type)) RefineRareWord(types.ptr[prune(t)].elem)) {return false}
+    if nodes.ptr[n].kind not=? 'ident' or nodes.ptr[n].type =? 0 {return false}
+    if nodes.ptr[n].aux =? 2 and globals.ptr[int64(nodes.ptr[n].sym)].exposed {return false}
+    if not type_eq(representation_type(ntype(n)) RefineRareWord(types.ptr[prune(t)].elem)) {return false}
+    let init=constant_binding(n)
+    if init =? 0 {return false}
+    if nodes.ptr[init].kind not=? 'map_lit' {return coverage_total(init)}
     let [_ keys]=total_dict_keys(struct_targ(RefineRareWord(types.ptr[prune(RefineRareWord(types.ptr[prune(t)].elem))].st) 0))
     let given:array<string>=[]
     loop pair in kids(init) {
@@ -1476,6 +1476,7 @@ refine_reset=():>void=>{
     nd_contracts_reset()
     str_sets=[[]]
     total_literals=dict<int64 bool>()
+    coverage_reset()
     ref_arm_checks=dict<int64 bool>()
     ref_union_arms=dict<int64 array<int64>>()
     str_set_types=[0]

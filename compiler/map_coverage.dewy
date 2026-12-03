@@ -1,0 +1,181 @@
+$runtime_checks
+from p"ast.jo" import (NF_COMPREHENSION NF_SPREAD NF_U64 has_flag kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ASSIGNED LF_CAPTURED LF_EXPOSED fns globals lib_dir locals)
+from p"checker_constant_queries.dewy" import (constant_binding)
+from p"checks_thin_expr.dewy" import (is_map_type)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts_library.dewy" import (fact_library_call)
+from p"facts_pushes.dewy" import (fact_push_flow fact_push_only fact_push_receiver)
+from p"node_store.dewy" import (node_op node_sval)
+from p"refine.jo" import (str_sets)
+from p"refine_metadata.dewy" import (str_set_of)
+from p"refine_ops.dewy" import (total_dict_keys)
+from p"types.jo" import (T_STR is_union prune struct_targ tkind types)
+from p"util.jo" import (files intern name_of pos_file)
+
+# A checked cursor loop which appends each grapheme unchanged to a private
+# array. Save the source before checking converts the element to a literal
+# union and replaces the iterator with a while loop. O(1) per literal cursor.
+let coverage_text:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
+let coverage_results:dict<int64 bool>=dict<int64 bool>()
+# Ordinary dictionary analyses need no extra projection lookups until a proof
+# or a totaldict parameter introduces the first coverage fact.
+let coverage_active:bool=false
+coverage_enable=():>void=>{coverage_active=true}
+coverage_reset=():>void=>{
+    coverage_active=false
+    coverage_text.clear()
+    coverage_results.clear()
+}
+coverage_text_push=(body:int64 binder:int64):>int64=>$unsafe {
+    let count=nkids(body)
+    if count <? 1 or count >? 2 {return 0}
+    if count =? 2 {
+        # A pure type assertion can stop execution but cannot skip an element.
+        let first=kid(body 0)
+        let guard=int64(nodes.ptr[first].a)
+        if nodes.ptr[first].kind not=? 'exprstmt' or nodes.ptr[guard].kind not=? 'call' or nkids(guard) not=? 2 {return 0}
+        let callee=int64(nodes.ptr[guard].a)
+        let test=kid(guard 0)
+        let value=int64(nodes.ptr[test].a)
+        let msg=kid(guard 1)
+        if nodes.ptr[callee].kind not=? 'ident' or nodes.ptr[callee].name not=? int32(intern("$runtime_assert")) or nodes.ptr[test].kind not=? 'istype' or nodes.ptr[value].kind not=? 'ident' or nodes.ptr[value].name not=? int32(binder) or nodes.ptr[msg].kind not=? 'str_lit' or nkids(msg) not=? 0 {return 0}
+    }
+    let stmt=kid(body count - 1)
+    let push=int64(nodes.ptr[stmt].a)
+    if nodes.ptr[stmt].kind not=? 'exprstmt' or nodes.ptr[push].kind not=? 'call' or nkids(push) not=? 1 {return 0}
+    let key=kid(push 0)
+    if nodes.ptr[key].kind =? 'ident' and nodes.ptr[key].name =? int32(binder) {return push}
+    0
+}
+coverage_note_text=(loop_:int64 text:int64 push:int64):>void=>$unsafe {
+    if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return}
+    let t=ntype(kid(push 1))
+    if t not=? T_STR and str_set_of(t) =? 0 {return}
+    coverage_text[loop_]=[fact_push_receiver(kid(push 0)) text]
+}
+
+# Only value-preserving wrappers can expose a spelled key. In particular,
+# wrapping casts, arithmetic and interpolated strings are not literals here.
+coverage_value=(e0:int64):>int64=>$unsafe {
+    let e=e0
+    loop e >? 0 {
+        let n=nodes.ptr[e]
+        if n.kind =? 'conv' and (n.aux =? int32(int64(CV.refinement)) or n.aux =? int32(int64(CV.union_))) {e=int64(n.a)}
+        else if n.kind =? 'call' and n.aux =? 3 and nkids(e) =? 1 and is_union(ntype(e)) {e=kid(e 0)}
+        else {break}
+    }
+    e
+}
+coverage_key=(e0:int64 @given:dict<string bool>):>bool=>$unsafe {
+    let e=coverage_value(e0)
+    let k=nodes.ptr[e].kind
+    if k =? 'dotname' {
+        let set=str_set_of(ntype(e))
+        if set =? 0 {return false}
+        given["'{str_sets[set][int64(nodes.ptr[e].aux)]}'"]=true
+    }
+    else if k =? 'str_lit' and nkids(e) =? 0 and node_sval(nodes.ptr[e].op_ext) >=? 0 {given["'{name_of(int64(node_sval(nodes.ptr[e].op_ext)))}'"]=true}
+    else if k =? 'int_lit' and not (has_flag(e NF_U64) and nodes.ptr[e].ival <? 0) {given["{nodes.ptr[e].ival}"]=true}
+    else if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {
+        let v=int64(nodes.ptr[e].a)
+        if nodes.ptr[v].kind not=? 'int_lit' or nodes.ptr[v].ival <? 0 {return false}
+        given["{-nodes.ptr[v].ival}"]=true
+    }
+    else {return false}
+    true
+}
+coverage_array=(e0:int64 @given:dict<string bool>):>bool=>$unsafe {
+    let e=e0
+    loop nodes.ptr[e].kind =? 'ident' {
+        if nodes.ptr[e].type =? 0 {return false}
+        if nodes.ptr[e].aux =? 2 and globals.ptr[int64(nodes.ptr[e].sym)].exposed {return false}
+        e=constant_binding(e)
+    }
+    if e =? 0 {return false}
+    loop nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.fixed2arr)) {e=int64(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind =? 'array' and nodes.ptr[e].b =? 0 and nodes.ptr[e].aux =? 0 {
+        loop i in [0..nkids(e)) {
+            let item=kid(e i)
+            if not has_flag(item NF_SPREAD) {coverage_key(item @given);}
+        }
+        return true
+    }
+    if nodes.ptr[e].kind not=? 'block' or not has_flag(e NF_COMPREHENSION) or nkids(e) not=? 3 {return false}
+    let flow=kid(e 1)
+    let acc=int64(nodes.ptr[kid(e 0)].sym)
+    if coverage_text.has(flow) {
+        let text=coverage_text[flow]
+        if acc <=? 0 or acc not=? text[0] {return false}
+        loop grapheme in name_of(int64(node_sval(nodes.ptr[text[1]].op_ext))) {given["'{grapheme}'"]=true}
+        return true
+    }
+    acc >? 0 and nodes.ptr[flow].kind =? 'block' and coverage_unrolled(flow acc false @given)
+}
+# Every normal iteration must emit exactly one entry. A break or filter cannot
+# establish coverage. For an unrolled members() loop inspect each emitted key.
+coverage_emission=(body:int64 acc:int64 entry:bool):>int64=>$unsafe {
+    let flow=fact_push_flow(body acc)
+    if flow[0] not=? 1 or flow[1] not=? -2 {return 0}
+    let sites:array<int64>=[]
+    if not fact_push_only(body acc @sites) or sites.length not=? 1 {return 0}
+    let pair=kid(sites[0] 1)
+    if not entry {return pair}
+    if nodes.ptr[pair].kind not=? 'tuple' or nkids(pair) not=? 2 {return 0}
+    kid(pair 0)
+}
+coverage_unrolled=(flow:int64 acc:int64 entry:bool @given:dict<string bool>):>bool=>{
+    loop i in [0..nkids(flow)) {
+        let key=coverage_emission(kid(flow i) acc entry)
+        if key =? 0 or not coverage_key(key @given) {return false}
+    }
+    true
+}
+coverage_rows=(block:int64 key_type:int64):>bool=>$unsafe {
+    let acc=int64(nodes.ptr[kid(block 0)].sym)
+    if acc <=? 0 {return false}
+    let flow=kid(block 1)
+    let given=dict<string bool>()
+    if nodes.ptr[flow].kind =? 'for_' and nodes.ptr[flow].aux =? 1 {
+        let key=coverage_emission(int64(nodes.ptr[flow].b) acc true)
+        let element=int64(nodes.ptr[flow].sym)
+        if element <=? 0 or fact_push_receiver(coverage_value(key)) not=? element or int64(locals.ptr[element].flags) & (LF_ASSIGNED | LF_CAPTURED | LF_ADDR | LF_EXPOSED) not=? 0 {return false}
+        if not coverage_array(int64(nodes.ptr[flow].a) @given) {return false}
+    }
+    else if nodes.ptr[flow].kind =? 'block' {
+        if not coverage_unrolled(flow acc true @given) {return false}
+    }
+    else {return false}
+    if given.length =? 0 {return false}
+    let [finite keys]=total_dict_keys(key_type)
+    if not finite {return false}
+    # A tagged union with overlapping literal arms would need a proof for
+    # each tag. A single spelled key cannot discharge both obligations.
+    loop key in keys {if not given.remove(key) {return false}}
+    true
+}
+# Called for a totaldict conversion or a demanded dictionary value. Inspect
+# only its finite-key comprehension. Cache by checked call, so speculative
+# loop visits share the proof. Indexed coverage is linear in literal bytes,
+# finite keys and the existing counted-push analysis of the body.
+coverage_total=(n:int64):>bool=>$unsafe {
+    if not fact_library_call(n "__map_of") or nkids(n) not=? 1 {return false}
+    let decl=int64(fns.ptr[int64(nodes.ptr[n].sym)].decl)
+    if files[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/core/map.jo" {return false}
+    let block=kid(n 0)
+    if nodes.ptr[block].kind not=? 'block' or not has_flag(block NF_COMPREHENSION) or nkids(block) not=? 3 {return false}
+    coverage_checked(n block)
+}
+coverage_checked=(n:int64 block:int64):>bool=>$unsafe {
+    let map=prune(ntype(n))
+    if not is_map_type(map) {return false}
+    let kt=prune(struct_targ(int64(types.ptr[map].st) 0))
+    if tkind(kt) not=? 'refined' and tkind(kt) not=? 'enum_' {return false}
+    let known=coverage_results.get(n)
+    if known not=? none {return known}
+    let total=coverage_rows(block kt)
+    if total {coverage_enable()}
+    coverage_results[n]=total
+    total
+}

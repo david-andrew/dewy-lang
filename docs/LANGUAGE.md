@@ -928,7 +928,9 @@ the key array preserves this fact; replacing its elements or otherwise changing 
 dictionary can require a new membership guard. A dictionary built by a comprehension
 that makes one entry keyed by the loop's element on every iteration, `[loop p in people p -> 0]`,
 has every element of that `people` value as a key (with no filter, `break` or `continue`),
-including each name of a `const` table it walks, and keeps them while later stores or
+including each name of a `const` table it walks. If those keys cover the finite key
+type, any member of that type can index the dictionary, including a key narrowed
+by `is?`. The dictionary keeps its keys while later stores or
 `insert_if_absent` only add keys, also after loops that only change entries. Keyed by one
 field of the element instead, `[loop p in people p.name -> 0]`, it has that field of each
 element of `people` as a key, so `loop p in people` can index `d[p.name]`. The entries of
@@ -3231,10 +3233,12 @@ missing key instead. `values.remove(key)` returns whether it removed an entry.
 
 `totaldict<K V>` is a dictionary with an entry for every value of a finite key
 type (a union of literals). Integer key intervals may span at most 4096 steps
-(4097 values) each; wider intervals are rejected. Its literal must list every key, and the error names
-the missing ones; it has no `pop` or `clear`. A `totaldict` parameter takes a
-literal, another `totaldict`, or a `const` dictionary whose literal has every
-key; a `dict<K V>` that may be partial does not pass:
+(4097 values) each; wider intervals are rejected. A literal lists every key, and the error names any
+missing ones. A comprehension can supply the same coverage with
+`[loop k in members(K) k -> value]` or by walking a `const` array known to
+include every member. Repeating a key is allowed. A `totaldict` has no `pop`
+or `clear`. A `totaldict` parameter accepts either construction, another
+`totaldict`, or a `const` dictionary built with either construction.
 
 ```dewy
 BasePrefix:type = '0b' | '0o' | '0x'
