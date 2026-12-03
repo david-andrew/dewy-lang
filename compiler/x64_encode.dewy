@@ -31,6 +31,26 @@ let x_abs_at2:XWord=0
 let x_abs_d2:XWord=0
 let x_code:ptr<array<uint8>>=$unsafe (uint64(0) as ptr<array<uint8>>)
 let x_data_fix:ptr<array<[int64 int64 int64]>>=$unsafe (uint64(0) as ptr<array<[int64 int64 int64]>>)
+x_data_fix_push_slow=(pos:XWord kind:XWord off:XWord):>void=>$unsafe {
+    if pos <? -999999 {x_data_fix_push_slow(0 kind off); return}
+    let old=XWord(cap(x_data_fix[0]))
+    if old <=? XWord(x_data_fix[0].length) {x_data_fix[0].reserve(max(old * 2 4096))}
+    x_data_fix[0].push([pos kind off])
+}
+x_data_fix_push=(pos:XWord kind:XWord off:XWord):>void=>$unsafe {
+    let fp=x_data_fix[0].ptr
+    let fh=(fp as ptr<XWord>) - 3
+    let n=fh[1]
+    if fh[0] =? 1 and n <? fh[2] {
+        let q=(fp + n) as ptr<XWord>
+        q[0]=pos
+        q[1]=kind
+        q[2]=off
+        fh[1]=n + 1
+    } else {
+        x_data_fix_push_slow(pos kind off)
+    }
+}
 x64_encoder_bind=(output:ptr<array<uint8>> fixups:ptr<array<[int64 int64 int64]>>):>XWord=>$unsafe {
     x_code = output
     x_data_fix = fixups
@@ -107,7 +127,7 @@ mem=(reg:XWord base0:XWord disp0:XWord):>void=>$unsafe {
         p[0]=uint8<overflow='wrap'>((r << 3) | 5)
         let q=(p + 1) as ptr<uint32>
         q[0]=uint32(0)
-        x_data_fix[0].push([XWord(x_code[0].length) - 4  rip_kind  disp])
+        x_data_fix_push(XWord(x_code[0].length) - 4 rip_kind disp)
         return
     }
     let bs=base & 7
@@ -1124,7 +1144,7 @@ rel_fixup_lea=(r:XWord kind:XWord off:XWord):>void=>$unsafe {
     p[2]=uint8<overflow='wrap'>(((r & 7) << 3) | 5)
     let q=(p + 3) as ptr<uint32>
     q[0]=uint32(0)
-    x_data_fix[0].push([XWord(x_code[0].length) - 4  kind  off])
+    x_data_fix_push(XWord(x_code[0].length) - 4 kind off)
 }
 
 let x_hdr:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)

@@ -1,6 +1,5 @@
 $runtime_checks
 from p"checked_expression_nodes.dewy" import (bc_assign)
-from p"@lib/core/os.jo" import (file_exists)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_EXTERN NF_GLOBAL add_flag has_flag kid kids mk nkids nodes)
 from p"check.jo" import (build_node export_decls from_imports globals lib_dir modules name_first name_mod name_next name_sym syms test_decls test_mode)
@@ -14,7 +13,7 @@ from p"checker_module_edges.dewy" import (use_added)
 from p"checker_registration.dewy" import (eval_when_toplevel register_module)
 from p"checker_state.dewy" import (Global)
 from p"checks_builders.dewy" import (bc_ident)
-from p"checks_thin.dewy" import (ml_bump)
+from p"checks_thin.dewy" import (fs_file_exists ml_bump)
 from p"checks_thin_expr.dewy" import (import_edge_added)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_ops.dewy" import (nominal_declaration)
@@ -34,14 +33,18 @@ ModuleDeclI32:type=int32<overflow='wrap'>
 registration_import_path=(m:ModuleDeclWord d:ModuleDeclWord rel:string):>string=>{
     if node_aux2(nodes[d].op_ext) =? 1 {
         let path=use_path(rel modules[m].dir lib_dir)
+        let ok=fs_file_exists(path)
         let pn=package_name(rel)
-        if not starts_with(rel "@lib/") and not file_exists(path) and pn not=? "" {
+        if not ok and not starts_with(rel "@lib/") and pn not=? "" {
             let why=pkg_errs.get(pn)
             if why not=? none {fatal(nodes[d].pos why)}
             let pd=pkg_dirs.get(pn)
-            if pd not=? none {path=package_file(rel pd)}
+            if pd not=? none {
+                path=package_file(rel pd)
+                ok=fs_file_exists(path)
+            }
         }
-        if not file_exists(path) {
+        if not ok {
             watch_missing_input(path)
             fatal(nodes[d].pos "cannot find '{rel}' (looked for {path})")
         }

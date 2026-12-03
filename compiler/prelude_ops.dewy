@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 
-from p"@lib/core/os.jo" import (cwd file_exists list_dir)
+from p"@lib/core/os.jo" import (cwd list_dir)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (ends_with rfind starts_with)
 from p"ast.jo" import (nodes)
@@ -13,7 +13,7 @@ from p"checker_module_edges.dewy" import (module_added)
 from p"checker_registration.dewy" import (register_module)
 from p"checker_startup.dewy" import (load_game_prelude load_std_prelude prelude_custom_lib std_file_route std_files_for target_const)
 from p"checks_imports.dewy" import (bind_from_imports)
-from p"checks_thin.dewy" import (module_path_key)
+from p"checks_thin.dewy" import (fs_file_exists module_path_key)
 from p"directives.jo" import (dir_runtime_caps dir_runtime_settings)
 from p"icount.jo" import (IC_LIB IC_LOAD)
 from p"icount_ops.dewy" import (ic_restore ic_switch)
@@ -699,7 +699,12 @@ dp_load=(f:PreludeWord):>int64=>{
             dp_paths[f]="{lib_dir}/prelude/{fnm}"
         }
         let has_src=f <? dp_srcs.length and dp_src_paths[f] =? dp_paths[f] and (dp_srcs[f] as array<uint8>).length >? 0
-        if not has_src and not file_exists(dp_paths[f]) {return -1}
+        let loaded_src=""
+        if not has_src {
+            let got=read_source(dp_paths[f])
+            if got =? none {return -1}
+            loaded_src=got
+        }
         # (`Reserved<T>`, a queue's permit, holds each kind's handle: the queue runtimes first,
         # when a program first reaches it)
         if ends_with(dp_paths[f] "/prelude/reserved.dewy") {
@@ -713,9 +718,11 @@ dp_load=(f:PreludeWord):>int64=>{
             read_source_hint(dp_paths[f] dp_srcs[f])
             dp_srcs[f]=""
             dp_src_paths[f]=""
+        } else {
+            read_source_hint(dp_paths[f] loaded_src)
         }
         m=load_module(dp_paths[f] false 0)
-        if has_src {read_source_clear_hint()}
+        read_source_clear_hint()
         # load_module classifies Jo entries before registration, including explicit imports.
         dp_mods[f]=m
         dp_loaded.push(m)
@@ -744,7 +751,7 @@ prelude_source=(name:PreludeWord):>string=>$unsafe {
         let f=dp_file_route(name_of(name))
         if f >=? 0 {
             let fnm=dp_file_name(f)
-            if not prelude_custom_lib or file_exists("{lib_dir}/prelude/{fnm}") {return "lib/prelude/{fnm}"}
+            if not prelude_custom_lib or fs_file_exists("{lib_dir}/prelude/{fnm}") {return "lib/prelude/{fnm}"}
         }
     } else {
         let f=dp_names.get(name_of(name))

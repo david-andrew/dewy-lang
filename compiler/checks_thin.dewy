@@ -10,7 +10,7 @@ from p"checker_module_lookup.dewy" import (demand_name)
 from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"expression_types.dewy" import (ntype)
 
-from p"@lib/core/os.jo" import (cwd exit)
+from p"@lib/core/os.jo" import (cwd exit file_exists)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_EXTERN NF_RDONLY has_flag kid kid2 nkids nkids2 nodes shadowable_decls)
 from p"check.jo" import (FK_INIT LF_UNNARROWED ctxs cx fns globals inst_counter lib_dir locals loop_copy_writes ml_struct ml_tick module_by_path module_ctx module_frames modules narrow_changes prelude refine_deferred runtime_insts syms values_hint_label)
@@ -383,4 +383,33 @@ program_main_error1=(s:ThinWord rt:ThinWord):>void=>$unsafe {
 # Ownership calls this entry through check.jo; execution is in the Dewy leaf.
 check_pending_functions=(start:ThinWord):>int64=>{
     run_pending_functions(start)
+}
+let fs_cache_active:bool=false
+let fs_exists_cache:dict<string bool>=dict<string bool>()
+let fs_embed_cache:dict<string int64>=dict<string int64>()
+fs_cache_reset=():>void=>{
+    fs_cache_active=true
+    if fs_exists_cache.length >? 0 {fs_exists_cache=dict<string bool>()}
+    if fs_embed_cache.length >? 0 {fs_embed_cache=dict<string int64>()}
+}
+fs_file_exists=(path:string):>bool=>{
+    if not fs_cache_active {return file_exists(path)}
+    let cached=fs_exists_cache.get(path)
+    if cached not=? none {return cached}
+    if module_by_path.get(path) not=? none {
+        fs_exists_cache[path]=true
+        return true
+    }
+    let ok=file_exists(path)
+    fs_exists_cache[path]=ok
+    ok
+}
+fs_embed_get=(path:string):>int64=>{
+    if not fs_cache_active {return -1}
+    let cached=fs_embed_cache.get(path)
+    if cached not=? none {return cached}
+    -1
+}
+fs_embed_set=(path:string sid:int64):>void=>{
+    if fs_cache_active {fs_embed_cache[path]=sid}
 }

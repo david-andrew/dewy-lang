@@ -15,7 +15,7 @@ from p"parser_expr.dewy" import (parse_binary parse_expr)
 from p"util.jo" import (intern)
 let p_val_ret_seen:int64=0
 let p_lambda_seen:int64=0
-from p"node_store.dewy" import (node_with_op)
+from p"node_store.dewy" import (node_when_known node_with_op)
 
 StmtWord:type=int64<overflow='wrap'>
 
@@ -53,14 +53,17 @@ parse_indented_block=(b:StmtWord):>int64=>$unsafe {
     if tp[ti].kind not=? 'indent' {parse_empty_block()}
     ti=StmtWord(ti) + 1
     let base=p_list_buf.length
+    let has_when=false
     loop true {
         let k=tp[ti].kind
         if k =? 'dedent' or k =? 'eof' {break}
+        if k =? 'kw_when' {has_when=true}
         let s=parse_stmt()
         if s not=? 0 {p_list_buf.push(s)}
     }
     if tp[ti].kind =? 'dedent' {ti=StmtWord(ti) + 1} else {expect('dedent' "end of block");}
-    nodes.ptr[b].flags |= int32<overflow='wrap'>(NF_TERMINATED)
+    let bfl:StmtWord=NF_TERMINATED | (if has_when and node_when_known {8192} else {0})
+    nodes.ptr[b].flags |= int32<overflow='wrap'>(bfl)
     set_list_span(b @p_list_buf base)
     b
 }
