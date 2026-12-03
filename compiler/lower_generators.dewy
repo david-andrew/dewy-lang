@@ -18,7 +18,7 @@ from p"lower_primitives.dewy" import (e_call_nr1 e_daddr e_faddr lf_helper rt st
 from p"lower_scalars.dewy" import (stepped_done)
 from p"lower_storage.dewy" import (V arr_len blk borrow br_to brif_to cell_place check_cell_type drop_at drop_held els endc iff is_shared load_val lop new_cell new_temp opt_has opt_value own read_place release retain scope_add_local scope_push stmt_begin stmt_end store_type store_val vc vt_of write_place zero_declare)
 from p"math_ops.dewy" import (math_binary math_compare math_word)
-from p"ownership_lower.dewy" import (owner_forget_slot owner_stride)
+from p"ownership_lower.dewy" import (owner_begin owner_end owner_forget_slot owner_stride)
 from p"ownership_types.dewy" import (ownership_type)
 from p"type_constructors.dewy" import (tb_generators_seen)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_NEVER T_VOID align_up fields ptr_size prune structs talign targ telem tkind tsize types)
@@ -444,6 +444,12 @@ gen_frame_layout=(f:LGnWord):>GenLayout=>$unsafe {
     lay
 }
 
+# The destination now owns the value. Its temporary's cleanup record must
+# leave the current call's stack before the generator can suspend.
+gen_transfer_owner=(value:Val t:LGnWord):>void=>{
+    if value.slot >=? 0 and ownership_type(t) {owner_forget_slot(value.slot);}
+}
+
 # Lower a `lazy` expression into a heap-allocated generator frame.
 gen_lazy=(e:LGnWord):>Val=>$unsafe {
     let f=LGnWord(nodes.ptr[e].sym)
@@ -476,6 +482,7 @@ gen_lazy=(e:LGnWord):>Val=>$unsafe {
             } else {
                 store_val(t frame off val.v);
             }
+            gen_transfer_owner(val vt)
         }
         if lay.live_offs.has(inn_l) {
             e_store(frame lay.live_offs[inn_l] e_iconst(1) 1);
@@ -979,6 +986,7 @@ gen_emit_sm_vardecl=(s:LGnWord lay:GenLayout):>void=>$unsafe {
                 if lay.live_offs.has(l) {e_store(env_v lay.live_offs[l] e_iconst(1) 1);}
             }
         }
+        gen_transfer_owner(val tt)
         stmt_end();
         return
     }
@@ -990,6 +998,7 @@ gen_emit_sm_vardecl=(s:LGnWord lay:GenLayout):>void=>$unsafe {
     if nodes.ptr[s].b not=? 0 {
         let val=gen_owned(LGnWord(nodes.ptr[s].b))
         write_place(pl t val.v);
+        gen_transfer_owner(val t)
     } else {
         e_zero(pl.v tsize(t));
     }
@@ -1005,6 +1014,7 @@ gen_emit_yield_into=(expr:LGnWord elem_t:LGnWord out_v:LGnWord):>void=>$unsafe {
     } else if vc(elem_t) not=? VC_VOID {
         store_val(elem_t out_v 0 val.v);
     }
+    gen_transfer_owner(val elem_t)
     stmt_end();
 }
 
@@ -1081,6 +1091,7 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
         let st=fs.snap_type
         let sv=gen_owned(LGnWord(nodes.ptr[s].a))
         store_val(st env_v fs.snap_off sv.v);
+        gen_transfer_owner(sv st)
         if fs.snap_live_off >=? 0 {e_store(env_v fs.snap_live_off e_iconst(1) 1);}
         e_store(env_v fs.idx_off e_iconst(0) 8);
         let k=types.ptr[st].kind
@@ -1091,7 +1102,7 @@ gen_emit_for_init=(s:LGnWord lay:GenLayout):>void=>$unsafe {
         let it=LGnWord(nodes.ptr[s].a)
         let sv=if fs.snap_live_off <? 0 {gen_borrowed(it)} else {gen_owned(it)}
         store_val(st env_v fs.snap_off sv.v);
-        if fs.snap_live_off >=? 0 and ownership_type(st) {owner_forget_slot(sv.slot);}
+        gen_transfer_owner(sv st)
         if fs.snap_live_off >=? 0 {e_store(env_v fs.snap_live_off e_iconst(1) 1);}
         e_store(env_v fs.idx_off e_iconst(0) 8);
         let mp=load_val(st env_v fs.snap_off)
@@ -1198,7 +1209,9 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
                     e_mov(LGnWord(local_vreg(l)) ptr);
                 } else {
                     new_cell(l);
-                    write_place(local_place(l true) et own(V(load_val(et ptr 0) false) et).v);
+                    let owned=own(V(load_val(et ptr 0) false) et)
+                    write_place(local_place(l true) et owned.v);
+                    gen_transfer_owner(owned et)
                     e_store(env_v lay.live_offs[l] e_iconst(1) 1);
                 }
             }
@@ -1221,6 +1234,7 @@ gen_emit_for_check=(s:LGnWord lay:GenLayout body_s:int64 after_s:int64 dispatch_
         let owned_v=own(V(raw false) et)
         if is_shared(el_l) {new_cell(el_l);}
         write_place(local_place(el_l true) et owned_v.v);
+        gen_transfer_owner(owned_v et)
         if lay.live_offs.has(el_l) {e_store(env_v lay.live_offs[el_l] e_iconst(1) 1);}
         e_store(env_v lay.state_off e_iconst(body_s) 8);
         br_to(dispatch_lvl);
@@ -1348,6 +1362,7 @@ gen_splice_entry=(entry_start:int64):>void=>$unsafe {
 # Lower the generator's step function: `(frame: *u8, out: *T) -> i64` (1 = yielded, 0 = done).
 helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     let ps=helper_params(2)
+    owner_begin();
     ir.ret=VI
     let frame=ps.ptr[0]
     let out_v=ps.ptr[1]
@@ -1497,6 +1512,7 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             let owned_v=own(V(inner_v false) inner_t)
             if is_shared(bl) {new_cell(bl);}
             write_place(local_place(bl true) inner_t owned_v.v);
+            gen_transfer_owner(owned_v inner_t)
             if lay.live_offs.has(bl) {e_store(frame lay.live_offs[bl] e_iconst(1) 1);}
             e_store(frame lay.state_off e_iconst(st.next_s) 8);
             els();
@@ -1512,6 +1528,7 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
             stmt_begin();
             let sv=gen_owned(LGnWord(nodes.ptr[m].a))
             store_val(mt local_place(hidden true).v 0 sv.v);
+            gen_transfer_owner(sv mt)
             if lay.live_offs.has(hidden) {e_store(frame lay.live_offs[hidden] e_iconst(1) 1);}
             stmt_end();
             e_store(frame lay.state_off e_iconst(st.alt_s) 8);
@@ -1549,11 +1566,13 @@ helper_gen_step=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     gen_emit_full_cleanup(lay)
     e_ret(e_iconst(0));
     gen_splice_entry(entry_start)
+    owner_end();
 }
 
 # Lower the generator's drop function: `(frame: *u8) -> void`.
 helper_gen_drop=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     let ps=helper_params(1)
+    owner_begin();
     let frame=ps.ptr[0]
     let lay=gen_frame_layout(f)
     cur_fn=f
@@ -1594,6 +1613,7 @@ helper_gen_drop=(f:LGnWord gen_t:LGnWord):>void=>$unsafe {
     e_call1(rt("__free") frame -1);
     e_ret(-1);
     gen_splice_entry(entry_start)
+    owner_end();
 }
 
 # Lower `loop x in g` and `loop i in 0.. and x in g` (`for_` with `aux == 5`).
