@@ -26,7 +26,6 @@ cl_scanned = false
 cl_dp_by_name: int[]
 cl_dp_mods: int[] = [3, -1]
 cl_found = -1
-cl_probed = 4
 cl_reach: int[]
 cl_exact: bool[]
 cl_marks: i32[]
@@ -58,7 +57,7 @@ cl_named: NamedFamily[]
 cl_named_decls: int[]
 cl_named_hidden: int[]
 cl_host = CheckerCollectHost(cl_demand, cl_use_home_host, cl_dp_host, cl_reach_host, cl_rational_host, cl_grow, cl_named_grow)
-cl_input = CheckerCollectInput(&cl_ctxs, &cl_cx, &cl_bits, &cl_uses, &cl_built, &cl_prelude_used, &cl_home_first, &cl_home_mod, &cl_home_next, &cl_demanded, &cl_scanned, &cl_dp_by_name, &cl_dp_mods, &cl_found, &cl_probed, &cl_reach, &cl_exact, &cl_marks, &cl_hidden, &cl_host, &cl_ide, &cl_ticks, &cl_struct, &cl_named_first, &cl_named, &cl_named_decls, &cl_named_hidden)
+cl_input = CheckerCollectInput(&cl_ctxs, &cl_cx, &cl_bits, &cl_uses, &cl_built, &cl_prelude_used, &cl_home_first, &cl_home_mod, &cl_home_next, &cl_demanded, &cl_scanned, &cl_dp_by_name, &cl_dp_mods, &cl_found, &cl_reach, &cl_exact, &cl_marks, &cl_hidden, &cl_host, &cl_ide, &cl_ticks, &cl_struct, &cl_named_first, &cl_named, &cl_named_decls, &cl_named_hidden)
 cl_binding = checker_collect_bind(&cl_input)
 show = (label: str, out: int[]):
     print("{label}:{out}:{cl_hidden}")
