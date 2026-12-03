@@ -20,7 +20,7 @@ from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"module_paths.dewy" import (path_norm)
 from p"type_ops.dewy" import (zonk)
 from p"types.jo" import (T_NEVER prune structs types)
-from p"util.jo" import (files intern mkpos more_errors name_of pos_file pos_off quiet_errors)
+from p"util.jo" import (files intern mkpos more_errors name_of pos_file pos_in_lib pos_off quiet_errors)
 from p"diagnostic_exit.dewy" import (stop)
 from p"node_store.dewy" import (node_aux2 node_mod)
 
@@ -267,9 +267,11 @@ ide_fatal=(p:IdeIndexWord msg:string cascade:bool=false):>void=>{
 ide_offered=(s:IdeIndexWord):>int64=>$unsafe {
     if syms.ptr[s].kind not=? 'fns' {return s}
     let dewy=ends_with(ide_doc ".dewy")
+    let library_length=dewy and name_of(IdeIndexWord(syms.ptr[s].name)) =? "len"
     let o=s
     loop o not=? 0 {
-        if surface_sees(o dewy) {return o}
+        let d=IdeIndexWord(syms.ptr[o].decl)
+        if surface_sees(o dewy) and (not library_length or (d not=? 0 and not pos_in_lib(nodes.ptr[d].pos))) {return o}
         o=IdeIndexWord(syms.ptr[o].next)
     }
     0
@@ -303,6 +305,7 @@ ide_complete_names=():>void=>$unsafe {
         if seen.get(nm) not=? none {continue}
         seen[nm]=true
         let label=it.name
+        if label =? "len" and ends_with(ide_doc ".dewy") {continue}
         if ends_with(ide_doc ".dewy") and label =? "print" {label="printl"} else if ends_with(ide_doc ".dewy") and label =? "__dewy_print" {label="print"}
         else if label =? "__dewy_print" {continue}
         ide_emit("C\t{label}\t{IK_FN}\tbuiltin")

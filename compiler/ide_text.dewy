@@ -11,6 +11,7 @@ from p"check.jo" import (fns from_imports modules syms)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_hints.dewy" import (method_names)
+from p"set_type_queries.dewy" import is_dewy_set_type
 from p"checks_thin_expr.dewy" import (is_map_type surface_sees vec_comp_type vec_n)
 from p"dewy_lex.dewy" import (dewy_block_comment_end)
 from p"expr.jo" import (IN intrinsics)
@@ -430,10 +431,12 @@ ide_complete_members=(t0:IdeTextWord):>void=>$unsafe {
     if k =? 'tuple' and not ends_with(ide_doc ".dewy") {
         loop i in [0..IdeTextWord(types.ptr[t].nargs)) {ide_emit("C\t{i}\t{IK_FIELD}\t{ide_type_str(zonk(targ(t i)))}")}
     }
-    if ends_with(ide_doc ".dewy") and (k =? 'array' or k =? 'str_' or is_map_type(t)) {
+    let dewy=ends_with(ide_doc ".dewy")
+    if dewy and (k =? 'array' or k =? 'fixed' or k =? 'str_' or is_map_type(t) or is_dewy_set_type(t)) {
+        seen[intern("len")]=true
         ide_emit("C\tlength\t{IK_FIELD}\tint64")
     }
-    if k =? 'fixed' {ide_emit("C\tlen\t{IK_FN}\tlen() -> int")}
+    if not dewy and k =? 'fixed' {ide_emit("C\tlen\t{IK_FN}\tlen() -> int")}
     loop nm in method_names(t) {
         if seen.get(nm) not=? none or not is_ident_start((name_of(nm) as array<uint8>)[0]) {continue}
         seen[nm]=true
@@ -454,7 +457,7 @@ ide_complete_members=(t0:IdeTextWord):>void=>$unsafe {
     }
     if k =? 'array' or k =? 'str_' {
         loop it in intrinsics {
-            if ends_with(ide_doc ".dewy") and k =? 'str_' and it.id not=? IN.len and it.id not=? IN.arrcap and it.id not=? IN.arrdata {continue}
+            if dewy and (it.id =? IN.len or k =? 'str_' and it.id not=? IN.arrcap and it.id not=? IN.arrdata) {continue}
             if it.arr {ide_emit("C\t{it.name}\t{IK_FN}\tbuiltin")}
         }
     }
