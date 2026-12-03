@@ -1,0 +1,319 @@
+$runtime_checks
+from p"ast.jo" import (NF_CHECKED NF_EXTERN add_flag has_flag mk nodes set_list)
+from p"check.jo" import (ctxs cx fns)
+from p"checked_expression_nodes.dewy" import (type_node_of)
+from p"coerce_expression.dewy" import coerce
+from p"checker_source_positions.dewy" import dewy_at
+from p"checker_expr.dewy" import (check_expr)
+from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"checks_builders.dewy" import (bc_block bc_call bc_str bc_field bc_ident bc_let bc_stmt)
+from p"checks_main.dewy" import main_error_said_field
+from p"dewy_reader.dewy" import rd_context_record
+from p"decimals.jo" import decimal_again
+from p"diagnostic_exit.dewy" import fatal
+from p"error_ops.dewy" import (nominal_descends nominal_family nominal_set_parent value_members)
+from p"expr.jo" import bare_generic_ok
+from p"errors.jo" import (error_type nominal_parent)
+from p"node_store.dewy" import node_with_mod
+from p"refine_metadata.dewy" import representation_type
+from p"record_construction.dewy" import dewy_record_schema
+from p"struct_construction.dewy" import struct_ctor
+from p"type_ops.dewy" import (dt get_struct_inst mk_union)
+from p"types.jo" import (T_STR fields is_union structs union_members tkind type_eq types)
+from p"util.jo" import (err_notes intern name_of)
+
+ShapeWord:type=int64<overflow='wrap'>
+# A contextual kind is identified by its original kind and its canonical plain
+# record of extra fields. Its ordinary struct inherits the original payload.
+let error_shapes:dict<[int64 int64] int64>=[]
+let error_context:dict<int64 int64>=[]
+# A written result containing the error family admits shapes first discovered in
+# its body or callees. Check that body before publishing the call's result. Only
+# these instances retain return sites, which are converted to the final union.
+let open_error_results:dict<int64 int64>=[]
+let open_error_bases:dict<int64 array<int64>>=[]
+let open_error_returns:dict<int64 array<int64>>=[]
+let open_error_frames:array<int64>=[]
+open_error_instance=(d:ShapeWord f:ShapeWord):>void=>$unsafe {
+    let t=ShapeWord(fns.ptr[f].ret)
+    if t =? 0 {return}
+    if not rd_context_record {
+        if t not=? error_type and (not is_union(t) or not union_members(t).contains(error_type)) {return}
+    }
+    else if not nominal_parent.has(t) and not is_union(t) {return}
+    if not dewy_at(nodes.ptr[d].pos) or has_flag(d NF_EXTERN) or nodes.ptr[d].a =? 0 {return}
+    let bases:array<int64>=[]
+    loop m in value_members(t) {
+        if m =? error_type {bases=[m]; break}
+        if nominal_descends(m error_type) and not error_context.has(m) {bases.push(m)}
+    }
+    if bases.length =? 0 {return}
+    open_error_bases[f]=bases
+    open_error_results[f]=t
+    fns.ptr[f].ret=0
+}
+open_error_admits=(f:ShapeWord shape:ShapeWord):>bool=>{
+    loop base in open_error_bases[f] {
+        if nominal_descends(shape base) {return true}
+    }
+    false
+}
+# A Dewy parameter admits the known contextual alternatives of each written
+# error family. The resulting union is immutable once its instance is used.
+context_parameter=(declared:ShapeWord):>ShapeWord=>{
+    if not nominal_parent.has(declared) and not is_union(declared) {return declared}
+    let wanted=value_members(declared)
+    let members=wanted.copy
+    loop [shape _] in error_context {
+        if wanted.contains(shape) {continue}
+        loop base in wanted {
+            if nominal_descends(shape base) {members.push(shape); break}
+        }
+    }
+    if members.length =? wanted.length {return declared}
+    mk_union(members)
+}
+open_error_start=(f:ShapeWord):>void=>$unsafe {
+    let t=open_error_results[f]
+    if error_context.length >? 0 {
+        let members=value_members(t)
+        loop [shape _] in error_context {if open_error_admits(f shape) {members.push(shape)}}
+        t=mk_union(members)
+    }
+    ctxs.ptr[cx].ret=int32(t)
+    ctxs.ptr[cx].infer_ret=false
+    open_error_frames.push(cx)
+    open_error_returns[f]=[]
+}
+open_error_return=(f:ShapeWord s:ShapeWord):>void=>{
+    let returns=open_error_returns[f]
+    returns.push(s)
+    open_error_returns[f]=returns
+}
+open_error_finish=(f:ShapeWord):>void=>$unsafe {
+    let result=ShapeWord(ctxs.ptr[cx].ret)
+    let exposed=ShapeWord(fns.ptr[f].ret)
+    if exposed not=? 0 and not type_eq(exposed result) {
+        # The body snapshot includes nested function bodies and their checks.
+        # Replay it with the larger family before publishing the recursive ABI.
+        decimal_again=true
+    }
+    loop s in open_error_returns[f] {
+        let a=ShapeWord(nodes.ptr[s].a)
+        if a not=? 0 {nodes.ptr[s].a=int32(coerce(a result))}
+    }
+    open_error_returns.remove(f);
+    open_error_frames.pop();
+    fns.ptr[f].ret=int32(result)
+}
+shape_entry=(name:ShapeWord t:ShapeWord pos:ShapeWord):>ShapeWord=>$unsafe {
+    let n=mk('namedarg' pos)
+    nodes.ptr[n].name=int32(name)
+    nodes.ptr[n].type=int32(t)
+    n
+}
+error_shape=(base:ShapeWord row:ShapeWord at:ShapeWord):>ShapeWord=>$unsafe {
+    let key:[int64 int64]=[base row]
+    let known=error_shapes.get(key)
+    if known not=? none {return known}
+    let pos=nodes.ptr[at].pos
+    let d=mk('struct_' pos)
+    nodes.ptr[d].name=int32(intern("{dt(base)} & {dt(row)}"))
+    nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext ctxs[cx].mod)
+    let si=ShapeWord(types.ptr[row].st)
+    let members:array<int64>=[]
+    loop i in [0..ShapeWord(structs.ptr[si].nfields)) {
+        let field=fields.ptr[ShapeWord(structs.ptr[si].fields) + i]
+        let f=mk('vardecl' pos)
+        nodes.ptr[f].name=field.name
+        nodes.ptr[f].a=int32(type_node_of(ShapeWord(field.type) pos))
+        members.push(f)
+    }
+    set_list(d members)
+    let t=get_struct_inst(d [])
+    nominal_set_parent(t base)
+    error_shapes[key]=t
+    error_context[t]=row
+    let ancestor=base
+    loop ancestor not=? 0 {
+        named_context_families.remove(ancestor);
+        ancestor=nominal_parent.get(ancestor 0)
+    }
+    check_struct_fields(ShapeWord(types.ptr[t].st))
+    loop frame in open_error_frames {
+        if not open_error_admits(ShapeWord(ctxs.ptr[frame].inst) t) {continue}
+        let members=value_members(ShapeWord(ctxs.ptr[frame].ret))
+        members.push(t)
+        ctxs.ptr[frame].ret=int32(mk_union(members))
+    }
+    t
+}
+# Named parameters and library signatures keep their declared representation.
+# A tested family also includes the contextual alternatives of its descendants.
+let error_selector_types:dict<int64 bool>=[]
+let named_context_families:dict<int64 int64>=[]
+context_family=(base:ShapeWord declared:ShapeWord):>ShapeWord=>{
+    let cached=named_context_families.get(base)
+    if cached not=? none {return cached}
+    let members=value_members(declared)
+    loop [shape _] in error_context {
+        if nominal_descends(shape base) {members.push(shape)}
+    }
+    let family=mk_union(members)
+    named_context_families[base]=family
+    if family not=? declared {error_selector_types[family]=true}
+    family
+}
+resolve_error_row=(lhs:ShapeWord row:ShapeWord at:ShapeWord):>ShapeWord=>{
+    if lhs not=? nominal_family(error_type) {return 0}
+    if bare_generic_ok {return select_error_shape(row at)}
+    error_shape(error_type row at)
+}
+error_message_value=(n:ShapeWord arg:ShapeWord expected:ShapeWord):>ShapeWord=>$unsafe {
+    let entry=shape_entry(intern("message") T_STR nodes.ptr[n].pos)
+    let row=dewy_record_schema(n [entry])
+    let t=error_shape(error_type row n)
+    struct_ctor(n t ShapeWord(structs.ptr[ShapeWord(types.ptr[t].st)].decl) [arg] expected)
+}
+# Capture both operands once, left to right. Only the new plain fields form
+# the row; the original named kind supplies its ordinary inherited fields.
+error_with_record=(n:ShapeWord a:ShapeWord b:ShapeWord lhs:ShapeWord rhs:ShapeWord):>ShapeWord=>$unsafe {
+    if tkind(rhs) not=? 'struct_' or not structs.ptr[ShapeWord(types.ptr[rhs].st)].record_ {return -1}
+    let members=value_members(lhs)
+    loop t in members {
+        if not nominal_descends(t error_type) {return -1}
+    }
+    let pos=nodes.ptr[n].pos
+    let left="$error{n}"
+    let right="$fields{n}"
+    add_flag(a NF_CHECKED)
+    add_flag(b NF_CHECKED)
+    let bindings=[bc_let(left a pos) bc_let(right b pos)]
+    let branches:array<int64>=[]
+    let results:array<int64>=[]
+    loop t in members {
+        let base=context_kind(t)
+        let inherited=ShapeWord(types.ptr[base].st)
+        check_struct_fields(inherited)
+        let args:array<int64>=[]
+        let extra:array<int64>=[]
+        let names:dict<int64 bool>=[]
+        loop side in [0..2) {
+            let local=if side =? 0 {left} else {right}
+            let held=if side =? 0 {t} else {rhs}
+            let si=ShapeWord(types.ptr[held].st)
+            loop i in [0..ShapeWord(structs.ptr[si].nfields)) {
+                let field=fields.ptr[ShapeWord(structs.ptr[si].fields) + i]
+                let name=ShapeWord(field.name)
+                if names.has(name) {fatal(pos "duplicate error field '{name_of(name)}'")}
+                names[name]=true
+                let field_type=ShapeWord(field.type)
+                if side =? 0 and i >=? ShapeWord(structs.ptr[inherited].nfields) {
+                    let prior=ShapeWord(types.ptr[error_context[t]].st)
+                    let offset=i - ShapeWord(structs.ptr[inherited].nfields)
+                    field_type=ShapeWord(fields.ptr[ShapeWord(structs.ptr[prior].fields) + offset].type)
+                }
+                let entry=shape_entry(name field_type pos)
+                nodes.ptr[entry].a=int32(bc_field(bc_ident(local pos) name_of(name) pos))
+                args.push(entry)
+                if side =? 1 or i >=? ShapeWord(structs.ptr[inherited].nfields) {extra.push(entry)}
+            }
+        }
+        let row=dewy_record_schema(n extra)
+        let result=error_shape(base row n)
+        let record=mk('record_lit' pos)
+        set_list(record args)
+        let name="$context_result{n}"
+        let bind=bc_let(name record pos)
+        nodes.ptr[bind].a=int32(type_node_of(result pos))
+        branches.push(bc_block([bind bc_stmt(bc_ident(name pos) pos)] pos))
+        results.push(result)
+    }
+    let chain=branches[branches.length - 1]
+    let i=ShapeWord(branches.length) - 2
+    loop i >=? 0 {
+        let test=mk('istype' pos)
+        nodes.ptr[test].a=int32(bc_ident(left pos))
+        nodes.ptr[test].b=int32(type_node_of(members[i] pos))
+        let branch=mk('if_' pos)
+        nodes.ptr[branch].a=int32(test)
+        nodes.ptr[branch].b=int32(branches[i])
+        nodes.ptr[branch].c=int32(chain)
+        chain=bc_block([bc_stmt(branch pos)] pos)
+        i -= 1
+    }
+    bindings.push(bc_stmt(chain pos))
+    nodes.ptr[n]=nodes.ptr[bc_block(bindings pos)]
+    check_expr(n mk_union(results))
+}
+
+context_kind=(t:ShapeWord):>ShapeWord=>{
+    if error_context.length >? 0 and error_context.has(t) {return nominal_parent[t]}
+    t
+}
+error_report=(t:ShapeWord local:string pos:ShapeWord):>ShapeWord=>$unsafe {
+    let base=context_kind(t)
+    let named=base not=? error_type
+    let message=bc_str(if named {dt(base)} else {""} pos)
+    let si=ShapeWord(types.ptr[t].st)
+    let inherited=ShapeWord(structs.ptr[ShapeWord(types.ptr[base].st)].nfields)
+    let extra:array<int64>=[]
+    let said=if named {main_error_said_field(base)} else {"message"}
+    loop i in [0..ShapeWord(structs.ptr[si].nfields)) {
+        let f=fields.ptr[ShapeWord(structs.ptr[si].fields) + i]
+        let label=name_of(ShapeWord(f.name))
+        let read=bc_field(bc_ident(local pos) label pos)
+        if label =? said {
+            if named {message=bc_call("__main_error_text" [message read] pos)}
+            else if ShapeWord(f.type) =? T_STR {message=read}
+            else {message=bc_call("__error_context_message" [read] pos)}
+        }
+        else if i >=? inherited and label not=? "exit_code" {
+            extra.push(bc_call("__error_context_field" [bc_str(label pos) read] pos))
+        }
+    }
+    if extra.length =? 0 {return message}
+    let arr=mk('array' pos)
+    set_list(arr extra)
+    bc_call("__error_context_text" [message arr] pos)
+}
+
+# Only a written structural selector visits the error kinds. Index the fields
+# being sought once; each candidate's payload is visited once.
+select_error_shape=(row:ShapeWord n:ShapeWord):>ShapeWord=>$unsafe {
+    let si=ShapeWord(types.ptr[row].st)
+    let requested:dict<int64 int64>=[]
+    loop i in [0..ShapeWord(structs.ptr[si].nfields)) {
+        let f=fields.ptr[ShapeWord(structs.ptr[si].fields) + i]
+        requested[ShapeWord(f.name)]=ShapeWord(f.type)
+    }
+    let matches:array<int64>=[]
+    let nearest=""
+    let best:ShapeWord=0
+    let exit_code=intern("exit_code")
+    loop t in nominal_parent.keys {
+        if not nominal_descends(t error_type) {continue}
+        let st=ShapeWord(types.ptr[t].st)
+        check_struct_fields(st)
+        let count:ShapeWord=0
+        let score:ShapeWord=0
+        loop i in [0..ShapeWord(structs.ptr[st].nfields)) {
+            let f=fields.ptr[ShapeWord(structs.ptr[st].fields) + i]
+            let want=requested.get(ShapeWord(f.name))
+            if want =? none {continue}
+            score += 1
+            let actual=ShapeWord(f.type)
+            if type_eq(want actual) or (ShapeWord(f.name) =? exit_code and type_eq(want representation_type(actual))) {count += 1; score += 1}
+            else if score >? best {nearest="{dt(t)} has {name_of(ShapeWord(f.name))}:{dt(ShapeWord(f.type))}"; best=score}
+        }
+        if count =? requested.length {matches.push(t)}
+    }
+    if matches.length =? 0 {
+        let help=if nearest =? "" {"check the field names and types on the errors this program constructs"} else {nearest}
+        err_notes.push([(-1) "help: {help}"])
+        fatal(nodes.ptr[n].pos "no error in this program matches error & {dt(row)}")
+    }
+    let selected=mk_union(matches)
+    error_selector_types[selected]=true
+    selected
+}

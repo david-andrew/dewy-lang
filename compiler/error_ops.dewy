@@ -19,7 +19,8 @@ from p"checker_generators.dewy" import (gen_in_lazy gen_propagate)
 from p"checker_state.dewy" import (FnCtx cd_fast_mask_p)
 from p"checker_resolve.dewy" import (ct_resolve_family)
 from p"errors.jo" import (error_type exception_type infer_returns infer_throws nominal_families nominal_generic nominal_parent nominal_ready nominal_resolving nominal_types out_of_memory_type)
-from p"expr.jo" import (cur_assign last_checked union_field_sources)
+from p"one_off_errors.dewy" import (context_family error_context error_selector_types)
+from p"expr.jo" import (bare_generic_ok cur_assign last_checked union_field_sources)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"task_failure_values.dewy" import (nominal_erased)
 from p"checks_builders.dewy" import (bc_block bc_method bc_field bc_ident bc_let bc_stmt)
@@ -78,9 +79,13 @@ value_members=(t:int64):>array<int64>=>{
 }
 nominal_family=(t:ErrWord):>ErrWord=>$unsafe {
     if not nominal_ready or (t not=? exception_type and t not=? error_type and (nominal_parent.length =? 0 or t >=? nominal_has_parent.length or not nominal_has_parent.ptr[t])) {return t}
+    if error_context.length >? 0 and error_context.has(t) {return t}
     if (ownership_nominals.length >? 0 and ownership_nominals.has(t)) or nominal_generic_instance(t) {return t}
     let found=nominal_families.get(t)
-    if found not=? none {return found}
+    if found not=? none {
+        if bare_generic_ok and error_context.length >? 0 {return context_family(t found)}
+        return found
+    }
     let members:array<int64>=[]
     loop child in nominal_types {
         if nominal_descends(child t) {members.push(child)}
@@ -92,17 +97,14 @@ nominal_family=(t:ErrWord):>ErrWord=>$unsafe {
     if t =? exception_type {members.push(T_NONE)}
     let result=mk_union(members)
     nominal_families[t]=result
+    if bare_generic_ok and error_context.length >? 0 {return context_family(t result)}
     result
 }
 # A family written as a pattern (`e:error`) against union u: the family's members u holds,
 # as one type (0 when t is no family's, or u holds none of it). O(members).
 nominal_family_part=(t:int64 u:int64):>int64=>{
     if not is_union(t) and tkind(t) not=? 'opt' {return 0}
-    let family=false
-    loop [_ found] in nominal_families {
-        if found =? t {family=true}
-    }
-    if not family {return 0}
+    if not family_annotation(t) {return 0}
     let held:array<int64>=[]
     let wanted=value_members(t)
     loop m in value_members(u) {
@@ -540,6 +542,7 @@ forward_call=(n:ErrWord name:ErrWord args:array<int64> expected:ErrWord):>ErrWor
 }
 family_annotation=(t:int64):>bool=>{
     if not is_union(t) and tkind(t) not=? 'opt' {return false}
+    if error_selector_types.length >? 0 and error_selector_types.has(t) {return true}
     loop [parent family] in nominal_families {
         if family =? t {return true}
     }

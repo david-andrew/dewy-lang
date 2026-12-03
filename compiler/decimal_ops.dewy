@@ -12,6 +12,7 @@ from p"checks_thin.dewy" import (check_body_now check_fn_body)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_hooks.dewy" import (check_init_now)
 from p"checker_signature.dewy" import (fn_sig)
+from p"one_off_errors.dewy" import open_error_results
 from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_copies decimal_copy_marks decimal_floats decimal_frame decimal_frame_mark decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_saved_fns decimal_stale decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
 from p"literal_number_forms.dewy" import (decimal_literal_tree)
 from p"facts.jo" import (fact_requests)
@@ -80,6 +81,9 @@ decimal_wants=(f:DecimalWord):>bool=>$unsafe {
     # (top-level code: a script's accumulator)
     if k =? FK_INIT {return decimal_lets >? 0 and fns.ptr[f].body not=? 0 and files[pos_file(nodes.ptr[DecimalWord(fns.ptr[f].body)].pos)].is_dewy and (decimal_modules.has(DecimalWord(fns.ptr[f].mod)) or decimal_binding_in(DecimalWord(fns.ptr[f].body)))}
     if k not=? FK_NORMAL {return false}
+    # A recursive call can expose a written error family before the body
+    # constructs its last shape. Keep the unchecked tree for that replay.
+    if open_error_results.length >? 0 and open_error_results.has(f) {return true}
     if decimal_frame not=? 0 and fns.ptr[f].body not=? 0 {return true}
     let d=DecimalWord(fns.ptr[f].decl)
     if d =? 0 or nodes.ptr[d].kind not=? 'fn_' or has_flag(d NF_EXTERN) {return false}

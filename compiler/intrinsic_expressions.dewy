@@ -1,4 +1,5 @@
 $runtime_checks
+from p"one_off_errors.dewy" import (error_context error_report)
 from p"checker_call_queries.dewy" import (collect_fns)
 from p"@lib/core/os.jo" import (is_dir list_dir read_file)
 from p"@lib/core/rt.jo" import (__str_slice)
@@ -57,7 +58,7 @@ from p"literal_context.dewy" import (check_to finalize_literal is_lit)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
-from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_map_keys bc_method bc_stmt bc_str)
+from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_let bc_map_keys bc_method bc_stmt bc_str)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checked_expression_nodes.dewy" import (bc_assign bc_bin)
 from p"checks_static.dewy" import (assertion_refuted static_truth)
@@ -1049,6 +1050,12 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         let k=types.ptr[t].kind
         let own=is_union(t) or k =? 'tuple' or str_set_of(t) not=? 0
         if k =? 'struct_' {
+            if error_context.length >? 0 and error_context.has(t) {
+                let local="$printed{n}"
+                let write=bc_call("__buf_append_str" [args[0] error_report(t local pos)] pos)
+                nodes[n]=nodes.ptr[bc_block([bc_let(local args[1] pos) bc_stmt(write pos)] pos)]
+                return check_expr(n expected)
+            }
             let conv=as_conversion(t T_STR)
             if conv not=? 0 {
                 let inner=mk('call' pos)

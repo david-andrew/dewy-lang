@@ -19,6 +19,7 @@ from p"refine_ops.dewy" import (ref_field_shape total_dict_type)
 from p"unit_ops.dewy" import (resolve_quantity_type)
 from p"effect_contracts.dewy" import effect_argument
 from p"error_ops.dewy" import (nominal_family)
+from p"one_off_errors.dewy" import resolve_error_row
 from p"set_type_queries.dewy" import (bare_generic_set)
 from p"record_construction.dewy" import (dewy_record_schema)
 from p"rational_literals.dewy" import (decimal_type word_rational_type)
@@ -173,7 +174,13 @@ ct_resolve_union=(tn:CTWord):>CTWord=>$unsafe {
     let nk=ct_nkids(tn)
     loop i in [0..nk) {ms.push(ct_resolve_type(ct_kid(tn   i)))}
     # (`A & B`: the types in both, decisions.md batch 7)
-    if ct_input[0].nodes[0].ptr[tn].aux =? 11 {return type_meet(ms   ct_input[0].nodes[0].ptr[tn].pos)}
+    if ct_input[0].nodes[0].ptr[tn].aux =? 11 {
+        if nk =? 2 and ct_input[0].nodes[0].ptr[ct_kid(tn 1)].kind =? 'trecord' {
+            let shape=resolve_error_row(ms[0] ms[1] tn)
+            if shape not=? 0 {return shape}
+        }
+        return type_meet(ms ct_input[0].nodes[0].ptr[tn].pos)
+    }
     uu_mk_union(ms)
 }
 

@@ -4593,6 +4593,28 @@ neither, such as `Canceled`, `Closed`, `Full` and `Empty`. They travel as ordina
 union alternatives: `or_throw` forwards any exception to the caller, `??`
 replaces one with a default, and `is? exception` or `is? error` tests the family.
 
+Make a one-off error where the failure occurs. `error"packet truncated"`,
+`error(text)`, and `error & [message=text]` each carry a string message.
+Values built like types use the same `&` spelling to attach fields. The literal binds first in
+`error"packet truncated" & [bit=r.pos]`. The field names and types determine
+the error's shape, regardless of field order or where it was constructed.
+A result can name that shape or accept the whole family with `:>int64 | error`.
+
+```dewy
+take = (pos:int64 n:int64):>int64 | error & [message:string bit:int64] => {
+    if pos >=? n return error"packet truncated" & [bit=pos]
+    return pos
+}
+```
+
+Use `is? error` to select any error. A field selector such as
+`e:error & [bit:int64] => …` in a `match` selects errors carrying that field
+at that type, including named errors. An impossible selector is a compile error.
+At `main` the example prints `error: packet truncated (bit=7)` for position 7
+and exits 1. Numbered errors skip 1 when a one-off can reach `main`.
+An explicit `& [exit_code=17]` sets the status. Context on a named
+error, such as `NotEnough["few"] & [found=n]`, preserves its kind and code.
+
 `type of error` mints a distinct nominal error type. A unit error is written
 with its name; add `& [fields...]` for a payload, constructed like a record.
 `type of exception` and children of minted exception types are also supported,

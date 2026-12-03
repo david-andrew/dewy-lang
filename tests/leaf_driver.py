@@ -73,6 +73,13 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
              'refinement_types', 'refine_predicates', 'refine_queries', 'type_queries',
              'type_intern', 'type_inference', 'type_constructors', 'type_labels',
              'type_unions', 'checker_alias', 'checker_resolve', 'checker_coerce') + tuple(doubles) + extra_stems
+    # These isolated resolver drivers have no nominal error hierarchy.
+    if 'main.jo' not in jo_doubles:
+        jo_doubles.setdefault('one_off_errors.dewy',
+            'let open_error_returns:dict<int64 array<int64>>=[]\n'
+            'open_error_return=(f:int64 s:int64):>void=>{}\n'
+            'resolve_error_row=(lhs:int64 row:int64 at:int64):>int64=>0\n'
+            'error_message_value=(n:int64 arg:int64 expected:int64):>int64=>0\n')
     # Snapshot behavior is exercised by the full compiler differential. Other
     # leaf drivers have no marked literal blocks and need only its interface.
     if 'literal_snapshots' not in stems and 'main.jo' not in jo_doubles:

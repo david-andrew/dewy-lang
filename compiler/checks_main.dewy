@@ -1,4 +1,7 @@
 $runtime_checks
+from p"errors.jo" import error_type
+from p"one_off_errors.dewy" import (context_kind error_context error_report)
+from p"type_member_checks.dewy" import record_has_field
 from p"checker_type_entries.dewy" import (check_struct_fields get_fn_inst)
 from p"checked_expression_nodes.dewy" import (type_node_of)
 
@@ -65,7 +68,21 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
         if m =? T_NONE or not exception_member(m) {fatal(pos "main returns void or the errors that reach it, found {dt(rt)}: {dt(m)} is not an error. A last line giving a value gives it back: declare `main = ():>void => ...` to drop it, print it, or end with `exit(n)` for a code")}
         kinds.push(m)
     }
-    let ordered=main_kind_order(decl kinds)
+    let bases=kinds
+    let groups:dict<int64 array<int64>>=[]
+    let one_off=false
+    if error_context.length >? 0 {
+        bases=[]
+        loop k in kinds {
+            let base=context_kind(k)
+            if not groups.has(base) {bases.push(base)}
+            let group=groups.get(base [])
+            group.push(k)
+            groups[base]=group
+            if base =? error_type and k not=? base {one_off=true}
+        }
+    }
+    let ordered=main_kind_order(decl bases)
     let taken=dict<int64 bool>()
     let pinned:array<int64>=[]
     loop k in ordered {
@@ -76,6 +93,7 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
             taken[c]=true
         }
     }
+    if one_off {taken[1]=true}
     # (the library's own pin gives way to the program's)
     loop i in 0.. and k in ordered {
         if pinned[i] >? 0 and main_library_kind(k) {
@@ -86,15 +104,19 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
     let next:MainWord=1
     loop i in 0.. and k in ordered {
         let code=pinned[i]
+        if one_off and k =? error_type {code=1}
         if code =? 0 {
             loop taken.has(next) {next += 1}
             if next >? 100 {fatal(pos "main's errors need more exit codes than 1 to 100: let some share a parent type, or handle them")}
             code=next
             taken[next]=true
         }
-        main_exit_kinds.push(k)
-        main_exit_codes.push(code)
-        main_exit_pinned.push(pinned[i] not=? 0)
+        let group=if groups.length >? 0 {groups[k]} else {[k]}
+        loop actual in group {
+            main_exit_kinds.push(actual)
+            main_exit_codes.push(code)
+            main_exit_pinned.push(pinned[i] not=? 0 or k =? error_type and actual not=? k and record_has_field(actual intern("exit_code")))
+        }
     }
     # (the entry: main's result, an error said and its code given back, else 0)
     let d=mk('fn_' pos)
@@ -107,7 +129,8 @@ dewy_main_result=(decl:MainWord rt:MainWord):>void=>$unsafe {
     let stmts=[bc_let(result bc_call("main" [] at) pos)]
     loop i in 0.. and k in main_exit_kinds {
         let message=mk('str_lit' pos)
-        if tkind(k) =? 'struct_' and structs.ptr[MainWord(types.ptr[prune(k)].st)].nfields =? 0 {
+        if error_context.has(k) {message=error_report(k result pos)}
+        else if tkind(k) =? 'struct_' and structs.ptr[MainWord(types.ptr[prune(k)].st)].nfields =? 0 {
             # (an error with nothing to say, as OutOfMemory: its name)
             nodes.ptr[message].op_ext=node_with_sval(nodes.ptr[message].op_ext (int32(intern(type_str(k)))))
         }
@@ -249,9 +272,21 @@ main_pinned_code=(t:MainWord pos:MainWord):>MainWord=>$unsafe {
 # `dewy build --exit-codes`: the table of main's exit codes
 print_exit_codes=():>void=>{
     printl("0 success")
+    let said:dict<int64 bool>=[]
+    let one_off=false
+    loop k in main_exit_kinds {
+        if k not=? error_type and context_kind(k) =? error_type {one_off=true; break}
+    }
     loop i in 0.. and k in main_exit_kinds {
+        let base=context_kind(k)
+        if said.has(base) {continue}
+        said[base]=true
+        if one_off and base =? error_type {
+            printl('1 error (one-off: error"…", error & […])')
+            continue
+        }
         let own=if main_exit_pinned[i] {" (its exit_code)"} else {""}
-        printl("{main_exit_codes[i]} {dt(k)}{own}")
+        printl("{main_exit_codes[i]} {dt(base)}{own}")
     }
     printl("101 a panic")
 }

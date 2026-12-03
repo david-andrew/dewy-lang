@@ -17,6 +17,8 @@ from p"literals.dewy" import LiteralProblem, literal_limbs, literal_packed, lite
 from p"module_paths.dewy" import strip_ext
 from p"node_store.dewy" import NK, Node, node_aux2, node_d, node_fval, node_kids, node_kids2, node_mk, node_op, node_set_list, node_set_list2, node_sval, node_with_aux2, node_with_d, node_with_fval, node_with_op, node_with_sval
 from p"targets.dewy" import target_arches, target_names, target_os_of, target_oses
+# A value combined with a record can extend a nominal error result.
+let rd_context_record=false
 const AUX2_PARTIAL:int64=(-10)
 const AUX2_PLACE:int64=(-11)
 const AUX2_EMPTY_PARENS:int64=(-13)
@@ -390,7 +392,7 @@ rd_dc_annotation=(@reader_ctx:ParserContext @reader_nodes:array<Node> boundary:i
 # union node marked aux 11. Not `T & ~value`, a refinement, nor an effect row's `&`.
 rd_dc_type_meet=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:int64 boundary:int64 pos:int64):>int64=>$unsafe {
     let n:int64=first
-    loop ((((rd_dn_peek(@reader_ctx) =? 'amp') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'tilde')) and (dn_power('amp') >? boundary)) and (not reader_ctx.reader.dc_effects_follow)) {
+    loop ((((rd_dn_peek(@reader_ctx) =? 'amp') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'tilde')) and (dn_power('amp') >? boundary)) and (not reader_ctx.reader.dc_effects_follow or (reader_ctx.tokens[reader_ctx.at + 1].symbol =? 'lbrack' and reader_nodes[n].kind =? 'tname' and rd_name_of(@reader_ctx int64(reader_nodes[n].name)) =? "error"))) {
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let right:int64=rd_dc_type_term(@reader_ctx @reader_nodes)
         if (right =? 0) {
@@ -5105,6 +5107,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
                 rd_dc_note_member_range(@reader_ctx right);
             }
         }
+        if op =? 'amp' and reader_nodes.ptr[right].kind =? 'record_lit' {rd_context_record=true}
         if (((op =? 'amp') and (rd_dc_overloads(@reader_nodes left) or rd_dc_overloads(@reader_nodes right))) and (not rd_dc_local_group(@reader_ctx first_at minimum))) {
             return 0
         }
@@ -7369,6 +7372,7 @@ rd_dc_intersection_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
             depth = depth - 1
         }
         else if ((depth =? 0) and (symbol =? 'amp')) {
+            if k =? start + 1 and tp[k + 1].symbol =? 'lbrack' and rd_name_of(@reader_ctx int64(tp[start].name)) =? "error" {return false}
             if (tp[k + 1].symbol =? 'tilde') {
                 return false
             }
@@ -7572,6 +7576,8 @@ rd_dc_lazy_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             }
             return b
         }
+        # Keep error-context construction visible before nominal signatures close.
+        if t.symbol =? 'amp' and at + 3 <? reader_ctx.tokens.length and reader_ctx.tokens[at + 1].symbol =? 'lbrack' and reader_ctx.tokens[at + 3].symbol =? 'assign' {return 0}
         # These can declare names/imports or affect whole-program analysis at
         # parse time. Large/base literals may synthesize a bigint import.
         if (((((((t.kind =? 'metatag') or (t.kind =? 'integer')) or (t.kind =? 'based_string')) or (t.symbol =? 'function')) or (t.symbol =? 'kw_import')) or (t.symbol =? 'kw_from')) or (t.symbol =? 'coalesce')) {

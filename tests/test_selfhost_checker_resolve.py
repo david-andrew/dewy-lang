@@ -223,6 +223,7 @@ RESOLVE_JO = {
         'effect_argument': 'effect_argument = (tn: int) -> int: effect_arg(tn)',
     },
     'errors.jo': {
+        'error_type': 'error_type = -1',
         'nominal_family': 'nominal_family = (t: int) -> int: nominal(t)',
     },
     'expr.jo': {
