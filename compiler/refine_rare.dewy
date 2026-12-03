@@ -1301,9 +1301,16 @@ ref_dict_call=(decl:int64 @args:array<int64> ptypes:array<int64>):>void=>$unsafe
     # Only these operations of the core map preserve every key. An ordinary
     # mutable dictionary parameter could remove a key or replace the table.
     if is_total_dict(t) {
-        if files[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/core/map.jo" {return}
         let op=name_of(RefineRareWord(nodes.ptr[decl].name))
-        if op =? "[]=" or op =? "insert_if_absent" or op =? "reserve" or op =? "__map_entry" or op =? "__map_entry_present" or op =? "__map_tidy" {ref_nd_receivers[place]=true}
+        let path=files[pos_file(nodes.ptr[decl].pos)].path
+        let core_map=path =? "{lib_dir}/core/map.jo"
+        if (core_map and (op =? "remove" or op =? "clear")) or (op =? "pop" and path =? "{lib_dir}/std/dewy.jo") {
+            fatal(nodes.ptr[place].pos "a totaldict keeps an entry for every key: it has no {op}");
+        }
+        if core_map and (op =? "[]=" or op =? "insert_if_absent" or op =? "reserve" or op =? "__map_entry" or op =? "__map_entry_present" or op =? "__map_tidy") {
+            ref_mutable_authority(place)
+            ref_nd_receivers[place]=true
+        }
         return
     }
     if not ref_self_active or not is_map_type(representation_type(t)) or not ref_sib_free(place t) {return}

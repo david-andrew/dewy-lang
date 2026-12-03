@@ -26,7 +26,6 @@ call_dispatch_error = (kind: int, n: int, name: int, callee: int, expected: int,
 call_fixed_array_error = (n: int, name: int, t0: int, ii: int): return
 call_numeric_member = (name: int) -> bool: false
 call_search_name = (name: int) -> int: 0
-call_totaldict_member = (name: int) -> bool: false
 call_type_member_error = (callee: int, tt: int, fname: int) -> int: 0
 callee_at = 0
 check_copy = (n: int, receiver: int, t: int) -> int: 0

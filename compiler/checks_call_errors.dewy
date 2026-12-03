@@ -38,7 +38,7 @@ from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"types.jo" import (T_NEVER T_NONE has_var is_int is_numeric is_union prune telem tkind types union_members)
 from p"type_ops.dewy" import (dt)
-from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"unit_rare.dewy" import (hidden_unit_in)
 from p"effect_control.dewy" import effect_callback_error
@@ -429,6 +429,10 @@ call_argument_error=(kind:CallErrorWord a:CallErrorWord pt:CallErrorWord):>void=
     if kind =? 2 {fatal(nodes.ptr[a].pos "a mutable argument needs `@` at the call site")}
     if kind =? 3 {fatal(nodes.ptr[a].pos "`@` passes a place, but this parameter takes a value: drop the `@`")}
     if kind =? 4 {fatal(nodes.ptr[a].pos "{jd(nodes.ptr[a].pos "`mut`" "an `@`")} argument must have type {dt(pt)} exactly, found {dt(ntype(a))}")}
+    if kind =? 5 {
+        err_notes.push([(-1) "help: declare the mutable parameter as `@table:{dt(pt)}`, or take a dict by value and pass a copy without `@`"])
+        fatal(nodes.ptr[a].pos "a mutable dict parameter could remove keys from this totaldict");
+    }
 }
 call_type_member_error=(callee:CallErrorWord tt:CallErrorWord fname:CallErrorWord):>int64=>$unsafe {
     let why=""
@@ -457,7 +461,6 @@ call_dispatch_error=(kind:CallErrorWord n:CallErrorWord name:CallErrorWord calle
     if kind =? 2 {fatal(nodes.ptr[callee].pos "this type does not have a record constructor")}
     if kind =? 3 {fatal(nodes.ptr[callee].pos "cannot infer the enum type for '.{name_of(CallErrorWord(nodes.ptr[callee].name))}'")}
     if kind =? 4 {fatal(nodes.ptr[callee].pos "{dt(et)} has no variant '{name_of(CallErrorWord(nodes.ptr[callee].name))}'{variant_hint_for(et name_of(CallErrorWord(nodes.ptr[callee].name)))}")}
-    if kind =? 5 {fatal(nodes.ptr[n].pos "a totaldict keeps an entry for every key: it has no {name_of(fname)}")}
     if kind =? 6 {fatal(nodes.ptr[callee].pos "{dt(tt)} has no variant '{name_of(fname)}'{variant_hint_for(tt name_of(fname))}")}
     if kind =? 7 {fatal(nodes.ptr[n].pos "numbers have no `.{name_of(fname)}` member: `uint8<overflow='wrap'>(x)` keeps the low bits of an integer, and `x transmute float64` reads its bits as another type of the same width")}
     if kind =? 8 {fatal(nodes.ptr[n].pos "use {name_of(name)}.variant(...) to construct an enum")}
