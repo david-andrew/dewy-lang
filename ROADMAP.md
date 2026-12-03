@@ -65,7 +65,7 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    quality, under the final target names (waits on D46); (b) cross-compiling from any
    host to any supported target; (c) fully bootstrapped in Dewy: no Jo modules left
    (94 today), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
-   David may add two Raspberry Pis (3B, 4) for native aarch64 and 32-bit ARM runs.
+   A Raspberry Pi 3B+ (arm64, machine rules) is available for native arm64 runs; a Pi 4 later.
 
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
