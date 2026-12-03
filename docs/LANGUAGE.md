@@ -880,7 +880,8 @@ however often (`if keep(v) xs.push(v)`), keeps a nonempty array nonempty. Rows p
 empty before it and is only pushed there all have one length when every push has it
 (`if cells.length not=? header.length continue` then `rows.push(cells)`), a length
 the loop does not change. `text.chars()` has `text.length`
-elements; a comprehension collecting the same number of values for every element,
+elements. Iterating over the text directly gives the same count, including
+when the text or the resulting array is a constant. A comprehension collecting the same number of values for every element,
 `[loop x in xs {1.0 x x^2}]`, has that many times `xs.length`. A method called
 on a dictionary entry (`accounts[name].withdraw(n) or_throw`) changes that entry
 only: the dictionary keeps its guarded keys. Search bounds survive a fallback when both cases establish them:

@@ -2,7 +2,11 @@ $runtime_checks
 from p"numeric_library_types.dewy" import (is_nd)
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_INCLUSIVE NF_SPREAD NF_STEP NF_U64 has_flag kid kids nkids nodes)
+from p"ownership.jo" import ownership_decls
+from p"ownership_types.dewy" import ownership_fact_type
+from p"util.jo" import name_of
+from p"@lib/std/graphemes.jo" import grapheme_boundaries
+from p"ast.jo" import (NF_COMPREHENSION NF_INCLUSIVE NF_SPREAD NF_STEP NF_U64 has_flag kid kids nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effect_types.dewy" import (PlaceIdentity)
@@ -240,6 +244,56 @@ fact_push_flow=(n:PushWord l:PushWord trips:dict<int64 FactBound>=dict<int64 Fac
 fact_push_count=(n:PushWord l:PushWord):>PushWord=>{
     let flow=fact_push_flow(n l)
     fact_push_merge(flow[0] flow[1])
+}
+# Checked fresh text loops, indexed by the block that owns the private cursor.
+# A comprehension demands its push count once. The existing flow query visits
+# O(body nodes * nesting depth) including subtree checks for accumulator writes.
+# Cache constant grapheme counts only on demand, O(literal bytes) the first time.
+TextLoop:type=[
+    constructor:int64 literal:int64 body:int64 first_item:int64 cursor:int64
+]
+let fact_text_loops:dict<int64 TextLoop>=[]
+let fact_text_shapes:dict<int64 [int64 int64 int64]>=[]
+let fact_grapheme_counts:dict<int64 int64>=[]
+fact_text_shape=(block:PushWord):>[int64 int64 int64]=>$unsafe {
+    let unknown:[int64 int64 int64]=[0 (-1) 0]
+    if fact_text_loops.length =? 0 or not has_flag(block NF_COMPREHENSION) or nkids(block) not=? 3 {return unknown}
+    let cursor=fact_text_loops.get(kid(block 1))
+    if cursor =? none {return unknown}
+    let cached=fact_text_shapes.get(block)
+    if cached not=? none {return cached}
+    fact_text_shapes[block]=unknown
+    let decl=kid(block 0)
+    let last=kid(block 2)
+    let init=PushWord(nodes.ptr[decl].b)
+    let acc=PushWord(nodes.ptr[decl].sym)
+    if nodes.ptr[decl].kind not=? 'vardecl' or acc <=? 0 or nodes.ptr[init].kind not=? 'array' or nkids(init) not=? 0 or nodes.ptr[init].b not=? 0 {return unknown}
+    if nodes.ptr[last].kind not=? 'exprstmt' or fact_push_receiver(PushWord(nodes.ptr[last].a)) not=? acc {return unknown}
+    if PushWord(locals.ptr[acc].flags) & (LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM) not=? 0 or ownership_decls.length >? 0 and ownership_fact_type(PushWord(locals.ptr[acc].type)) {return unknown}
+    let flow:[int64 int64]=[0 (-2)]
+    loop i in [cursor.first_item..nkids(cursor.body)) {
+        let stmt=kid(cursor.body i)
+        if fact_mentions(stmt cursor.cursor) {return unknown}
+        flow=fact_push_then(flow fact_push_flow(stmt acc))
+    }
+    let count=fact_push_merge(flow[0] flow[1])
+    if count <=? 0 or count >? 64 {return unknown}
+    let result:[int64 int64 int64]=[cursor.constructor cursor.literal count]
+    fact_text_shapes[block]=result
+    result
+}
+fact_literal_collection_length=(literal:PushWord count:PushWord):>PushWord=>{
+    if literal <? 0 {return -1}
+    let cached=fact_grapheme_counts.get(literal)
+    if cached =? none {
+        let bounds=grapheme_boundaries(name_of(literal))
+        let size:PushWord=if bounds =? none {-1} else {PushWord(bounds.length) - 1}
+        fact_grapheme_counts[literal]=size
+        cached=size
+    }
+    let size=cached ?? -1
+    if size <? 0 or size >? fact_length_max() / count {return -1}
+    size * count
 }
 # Each counted-push local of loop n with its entry length.
 fact_counted_pushes=(n:PushWord @s:FactState):>array<[int64 int64]>=>$unsafe {

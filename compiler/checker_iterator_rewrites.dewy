@@ -1,6 +1,7 @@
 $runtime_checks
 from p"string_domain_ops.dewy" import (string_cursor_sources)
 from p"constant_checks.dewy" import (cc_constant)
+from p"facts_pushes.dewy" import (TextLoop fact_text_loops)
 from p"facts_library.dewy" import (fact_library_call)
 from p"map_coverage.dewy" import (coverage_note_text coverage_text_push)
 from p"member_receivers.dewy" import (is_dewy_range_type)
@@ -60,7 +61,8 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
             set_kid(it 0 text)
         }
     }
-    setup.push(bc_let(seq it pos))
+    let cursor=bc_let(seq it pos)
+    setup.push(cursor)
     setup.push(bc_let(index bc_int(-1 pos) pos))
     let done=bc_call("__dewy_iter_done" [bc_ident(seq pos) bc_ident(index pos)] pos)
     let value=bc_call("__dewy_iter_value" [bc_ident(seq pos) bc_ident(index pos)] pos)
@@ -87,6 +89,7 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     }
     if counted {head.pop(1);}
     loop item in advance {head.push(item)}
+    let first_item=head.length
     loop item in kids(IteratorRewriteWord(nodes[s].b)) {head.push(item)}
     if counted {
         # An inclusive counter also represents all 2^64 values when remaining is zero.
@@ -117,7 +120,11 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     nodes[s]=nodes[replacement]
     check_stmt(s)
     if literal >=? 0 {string_cursor_sources.remove(value);}
-    if push not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {coverage_note_text(s source push)}
+    if fresh_text and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
+        if push not=? 0 {coverage_note_text(s source push)}
+        let body=IteratorRewriteWord(nodes[setup[setup.length - 1]].b)
+        fact_text_loops[s]=TextLoop(it literal body first_item IteratorRewriteWord(nodes[cursor].sym))
+    }
     # Only a fresh bundled cursor and its own step make this counter a grapheme
     # ordinal. The guard keeps both checked locals as proof operands.
     if text not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {

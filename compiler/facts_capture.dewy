@@ -42,7 +42,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_pushes.dewy" import (fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes)
+from p"facts_pushes.dewy" import (fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -744,12 +744,47 @@ fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     return result
 }
+# For a demanded text comprehension, take the constructor's actual argument
+# during its ordinary evaluation. The nested block restores its caller's request.
+let fc_text_constructor:CaptureWord=0
+let fc_text_length:CaptureWord=0
+fc_text_collection=(n:CaptureWord constructor:CaptureWord literal:CaptureWord count:CaptureWord @s:FactState):>int64=>{
+    let outer=fc_text_constructor
+    let saved=fc_text_length
+    fc_text_constructor=if literal <? 0 {constructor} else {0}
+    fc_text_length=0
+    let r=fc_block_contents(n @s)
+    let length=fc_text_length
+    fc_text_constructor=outer
+    fc_text_length=saved
+    if not s.live {return r}
+    if literal >=? 0 {
+        let size=fact_literal_collection_length(literal count)
+        if size <? 0 {return r}
+        length=fact_constant(@s size)
+    }
+    else if length not=? 0 and count >? 1 {
+        let bounds=fact_bound(s length)
+        if bounds.wide or bounds.lo <? 0 or bounds.hi >? fact_length_max() {return r}
+        let cap=fact_length_max()
+        let lo=if bounds.lo >? cap / count {cap} else {CaptureWord(bounds.lo) * count}
+        let hi=if bounds.hi >? cap / count {cap} else {CaptureWord(bounds.hi) * count}
+        length=fact_new(@s FactBound(lo hi) FactTerm('star' length fact_constant(@s count) n T_INT))
+    }
+    if length =? 0 {return r}
+    fact_replace(@s r (-1) false length ntype(n))
+}
 fc_block=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if has_flag(n NF_COMPREHENSION) and nkids(n) >? 1 and nodes.ptr[kid(n 0)].kind =? 'vardecl' {
         capture_comprehensions[0][kid(n 1)]=CaptureWord(nodes.ptr[kid(n 0)].sym)
         # (this evaluation's source only: fact_map_of)
         if fact_comprehension_sources.length >? 0 {capture_comprehension_sources[0].remove(kid(n 1));}
+        let [constructor literal count]=fact_text_shape(n)
+        if count >? 0 {return fc_text_collection(n constructor literal count @s)}
     }
+    fc_block_contents(n @s)
+}
+fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if fact_member_shared and nkids(n) >? 1 and fact_member_block(n @s) {return 0}
     let r:CaptureWord=0
     let defers:array<int64>=[]
@@ -1891,6 +1926,10 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if nd not=? 0 {return fact_nd_capture(n @s values nd)}
         }
     } else {
+        if n =? fc_text_constructor and values.length =? 1 and values[0] not=? 0 {
+            fc_text_length=fact_project(@s values[0] (-1) false T_INT)
+            fc_text_constructor=0
+        }
         # A fresh cursor is done exactly when its lockstep ordinal reaches the captured
         # text's grapheme length. One indexed projection per demanded guard, O(1).
         if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
