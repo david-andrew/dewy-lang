@@ -29,6 +29,7 @@ from p"checker_binding_inputs.dewy" import (check_binding_input)
 from p"types.jo" import (T_MATH_INT T_STR has_var prune targ tkind types)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_RDONLY add_flag clone has_flag kid kids nkids nodes set_list)
 from p"coerce_expression.dewy" import (coerce)
+from p"checker_state.dewy" import (live_psite_fn psite_pause psite_resume)
 
 GlobalInitWord:type=int64<overflow='wrap'>
 
@@ -49,6 +50,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
     let m=GlobalInitWord(globals.ptr[g].mod)
     let entered=enter_module_context(m)
     let flow=in_flow and cx_slot =? module_ctx[m]
+    let saved_pf=if not flow or globals.ptr[g].is_const {psite_pause()} else {live_psite_fn}
     cx_slot=module_ctx[m]
     let saved_floor=ctxs.ptr[cx_slot].floor
     if not flow {ctxs[cx_slot].floor = int32<overflow='wrap'>(check_scopes.names.length)}
@@ -162,4 +164,5 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
     ctxs[cx_slot].floor = saved_floor
     leave_module_context(m entered)
     cx_slot=saved
+    psite_resume(saved_pf)
 }

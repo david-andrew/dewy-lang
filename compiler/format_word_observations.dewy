@@ -18,6 +18,7 @@ from p"type_ops.dewy" import (dt mk_array type_str)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_assign_hooks.dewy" import (block_value)
+from p"checker_state.dewy" import (psite_note)
 from p"checks_builders.dewy" import (bc_str)
 from p"types.jo" import (T_MATH_INT T_NEVER T_STR T_U8 is_int prune types)
 from p"ast.jo" import (NF_U64 has_flag kid nkids nodes)
@@ -197,6 +198,7 @@ fmt_part=(part:int64 pos:int64):>void=>$unsafe {
             warn(nodes.ptr[e].pos "this divides whole numbers, dropping the fraction before it is formatted: `f64(a) / b` keeps it")
         }
         nodes[part].sym = int32<overflow='wrap'>(resolve_by_types(intern("__fmt_spec") [bt t T_STR] pos true))
+        psite_note(part)
     }
     else {
         let writer="__fmt"
@@ -204,7 +206,8 @@ fmt_part=(part:int64 pos:int64):>void=>$unsafe {
         # Select the representation before instantiating the generic formatter.
         # The semantic overload is still chosen first; only the bundled default
         # may use a proved word, with no new fixed-width storage obligation.
-        if t =? T_MATH_INT and format_word_try(part writer bt pos) {return}
+        if t =? T_MATH_INT and format_word_try(part writer bt pos) {psite_note(part); return}
         nodes[part].sym = int32<overflow='wrap'>(resolve_by_types(intern(writer) [bt t] pos true))
+        psite_note(part)
     }
 }

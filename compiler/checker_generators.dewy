@@ -8,7 +8,7 @@ from p"checker_expr.dewy" import (check_expr)
 from p"checker_loops.dewy" import (xb_enter xb_leave)
 from p"checker_resolve.dewy" import (ct_resolve_family)
 from p"checker_scope_symbols.dewy" import (new_local scope_mark scope_reset)
-from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals local_outer)
+from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals local_outer psite_begin psite_end psite_move psite_note)
 from p"checker_tree_queries.dewy" import (place_root)
 from p"checker_values.dewy" import (values_parts)
 from p"checked_expression_nodes.dewy" import (capture_value mk_ident_local type_node_of)
@@ -359,6 +359,7 @@ check_lazy=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
     let body=GenWord(nodes.ptr[n].a)
     fns[f].body=GenI32(body)
     nodes[n].sym=GenI32(f)
+    psite_note(n)
     fns[f].state=1
 
     # Handle `$label lazy ...`:
@@ -401,6 +402,7 @@ check_lazy=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
     let saved_zi=zi_slot
     let saved_zg=zg_slot
     let saved_zm=zm_slot
+    let saved_pf=psite_begin(f)
     zi_slot=0
     zg_slot=0
     zm_slot=-1
@@ -547,6 +549,7 @@ check_lazy=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
     zi_slot=saved_zi
     zg_slot=saved_zg
     zm_slot=saved_zm
+    psite_end(f saved_pf)
 
     if frame.straight {
         nodes[n].aux=1
@@ -729,6 +732,7 @@ gen_propagate=(n:GenWord expected:GenWord):>GenWord=>$unsafe {
     }
     if exceptions.length =? 0 {
         nodes[n]=nodes.ptr[a]
+        psite_move(a n)
         return check_expr(n expected)
     }
     let name="$gprop{n}"

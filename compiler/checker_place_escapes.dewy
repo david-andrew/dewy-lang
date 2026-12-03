@@ -5,6 +5,7 @@ from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"util.jo" import (files name_of pos_file)
+from p"checker_state.dewy" import (psite_pause psite_resume)
 
 PlaceEscapeWord:type=int64<overflow='wrap'>
 
@@ -16,7 +17,10 @@ global_place_decl=(d:PlaceEscapeWord):>void=>{
     let kind=nodes[init].kind
     if kind not=? 'ident' and kind not=? 'index' and kind not=? 'field' {return}
     let probe=clone(init)
-    if is_fn_type(check_expr(probe 0)) {return}
+    let saved_pf=psite_pause()
+    let pt=check_expr(probe 0)
+    psite_resume(saved_pf)
+    if is_fn_type(pt) {return}
     # The checked identifier stores the frozen local (1) or global (2) symbol ordinal.
     if kind =? 'ident' and (nodes[probe].kind not=? 'ident' or (nodes[probe].aux not=? 1 and nodes[probe].aux not=? 2)) {return}
     let nm=name_of(PlaceEscapeWord(nodes[d].name))
@@ -33,6 +37,11 @@ returned_place=(v:PlaceEscapeWord):>void=>{
         if s =? 0 or syms[s].kind =? 'fns' {return}
         if syms[s].kind =? 'local' and is_fn_type(PlaceEscapeWord(locals[PlaceEscapeWord(syms[s].ref)].type)) {return}
         if syms[s].kind =? 'global' and is_fn_type(PlaceEscapeWord(globals[PlaceEscapeWord(syms[s].ref)].type)) {return}
-    } else if is_fn_type(check_expr(clone(v) 0)) {return}
+    } else {
+        let saved_pf=psite_pause()
+        let pt=check_expr(clone(v) 0)
+        psite_resume(saved_pf)
+        if is_fn_type(pt) {return}
+    }
     fatal(nodes[v].pos "a function gives back a value, not a place: drop the `@` (a place goes to an `@` parameter or `let name = @place`)")
 }

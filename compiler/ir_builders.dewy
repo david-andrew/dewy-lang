@@ -8,6 +8,28 @@ from p"diagnostic_exit.dewy" import (ice)
 # Direct recursive lowering; shared state has one owner in ir.jo.
 IRWord:type=int64<overflow='wrap'>
 let ir_fn_has_loop:array<bool>=[]
+let ir_slot_temp:array<uint8>=[]
+let fn_slot_temp:array<array<uint8>>=[]
+ir_save_slot_temp=(fn_idx:IRWord):>void=>$unsafe {
+    if fn_idx <? 0 {return}
+    if fn_idx >=? fn_slot_temp.length {
+        let need=fn_idx + 64
+        if cap(fn_slot_temp) <? need {fn_slot_temp.reserve(need)}
+        loop fn_slot_temp.length <? need {fn_slot_temp.push([])}
+    }
+    fn_slot_temp[fn_idx]=ir_slot_temp
+}
+ir_load_slot_temp=(fn_idx:IRWord):>void=>$unsafe {
+    if fn_idx >=? 0 and fn_idx <? fn_slot_temp.length {ir_slot_temp=fn_slot_temp[fn_idx]}
+    else if ir_slot_temp.length >? 0 {ir_slot_temp=[]}
+}
+ir_reset_slot_temp=():>void=>$unsafe {
+    if fn_slot_temp.length >? 0 {fn_slot_temp=[]}
+    if ir_slot_temp.length >? 0 {ir_slot_temp=[]}
+}
+ir_unmark_slot_temp=(slot:IRWord):>void=>$unsafe {
+    if slot >=? 0 and slot <? ir_slot_temp.length {ir_slot_temp.ptr[slot]=uint8(0)}
+}
 mem_index=(ins:Ins):>int64=>$unsafe {
     if IRWord(ins.c) & M_INDEX =? 0 {return -1}
     if ins.op =? 'store' {return IRWord(ins.dst)}
@@ -23,6 +45,7 @@ ir_begin=(name:string fn_index:IRWord):>void=>$unsafe {
     if ir.vtypes.length >? 0 {ir.vtypes.clear()}
     if ir.slot_size.length >? 0 {ir.slot_size.clear()}
     if ir.slot_align.length >? 0 {ir.slot_align.clear()}
+    if ir_slot_temp.length >? 0 {ir_slot_temp.clear()}
     if ir.code.length >? 0 {ir.code.clear()}
     if ir.args.length >? 0 {ir.args.clear()}
     ir.cabi=false
@@ -119,12 +142,18 @@ k_vreg_new=(v:IRWord slot:IRWord=-1):>int64=>$unsafe {
 ir_fits32=(v:IRWord):>bool=>$unsafe {
     return v >=? -2147483648 and v <=? 2147483647
 }
-new_slot=(size:IRWord align:IRWord):>int64=>$unsafe {
+new_slot=(size:IRWord align:IRWord is_temp:bool=false):>int64=>$unsafe {
+    let idx=IRWord(ir.slot_size.length)
     ir.slot_size.push(int32<overflow='wrap'>(size));
     let a=align
     if a <? 8 {a=8}
     ir.slot_align.push(int32<overflow='wrap'>(a));
-    return IRWord(ir.slot_size.length) - 1
+    if ir_slot_temp.length not=? idx {
+        if ir_slot_temp.length <? idx {loop ir_slot_temp.length <? idx {ir_slot_temp.push(uint8(0))}}
+        else {ir_slot_temp.resize(idx)}
+    }
+    ir_slot_temp.push(if is_temp {uint8(1)} else {uint8(0)})
+    return idx
 }
 let ir_lr_lf:IRWord=-1
 let ir_lr_hieof:IRWord=0

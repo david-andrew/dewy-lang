@@ -51,7 +51,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
 from p"check.jo" import (FK_INIT ctxs cx fns locals prelude syms throwing_iters value_loops)
-from p"checker_state.dewy" import (live_body_indexes)
+from p"checker_state.dewy" import (live_body_indexes psite_move psite_note)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
 from p"concurrency_tasks.dewy" import (concurrency_report)
 from p"call_lookup_context.dewy" import (ci program_str_fn)
@@ -105,6 +105,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
     }
     nodes[n].kind = 'intrinsic'
     nodes[n].aux = int32<overflow='wrap'>(int64(id))
+    if id =? int64(IN.panic) or id =? int64(IN.runtime_assert) or id =? int64(IN.unreachable) or id =? 24 {psite_note(n)}
     set_list(n args)
     nodes[n].a = 0
     let nargs=args.length
@@ -117,6 +118,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         let t=prune(arg_type(args 0 want))
         if is_lit(args[0]) {t=prune(finalize_literal(args[0]))}
         nodes[n] = nodes.ptr[args[0]]
+        psite_move(args[0] n)
         if types.ptr[t].kind =? 'secret' {return t}
         return secret_wrap(n t)
     }
@@ -127,6 +129,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         if not pos_in_lib(nodes.ptr[n].pos) {fatal(nodes.ptr[n].pos "__secret_value is the library's: `x.reveal` gives a secret's value")}
         let t=prune(arg_type(args 0 expected))
         nodes[n] = nodes.ptr[args[0]]
+        psite_move(args[0] n)
         if types.ptr[t].kind not=? 'secret' {return t}
         secret_reveal(n)
         return prune(ntype(n))
@@ -222,6 +225,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
             if nodes.ptr[src].kind =? 'call' and nkids(src) =? 1 and nodes.ptr[src].a =? 0 and nodes.ptr[src].sym >? 0 and IntrinsicExpressionsWord(nodes.ptr[src].sym) <? fns.length and fns.ptr[IntrinsicExpressionsWord(nodes.ptr[src].sym)].decl not=? 0 and name_of(IntrinsicExpressionsWord(nodes.ptr[IntrinsicExpressionsWord(fns.ptr[IntrinsicExpressionsWord(nodes.ptr[src].sym)].decl)].name)) =? "__dewy_keys" {
                 let m=kid(src 0)
                 add_flag(m NF_CHECKED)
+                psite_move(src 0)
                 nodes[n] = nodes.ptr[bc_call("keys" [m] nodes.ptr[n].pos)]
             }
             else {nodes[n] = nodes.ptr[bc_call("__dewy_set_values" args nodes.ptr[n].pos)]}
@@ -231,7 +235,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
             # entries once, just as ordinary dictionary iteration does.
             nodes[n] = nodes.ptr[bc_call("__map_entries" args nodes.ptr[n].pos)]
         }
-        else {nodes[n] = nodes.ptr[args[0]]}
+        else {nodes[n] = nodes.ptr[args[0]]; psite_move(args[0] n)}
         return check_expr(n expected)
     }
     else if id =? int64(IN.dewy_iter_done) or id =? int64(IN.dewy_iter_value) or id =? int64(IN.dewy_iter_pair) {
@@ -489,6 +493,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         let printer="__print_str"
         if id =? int64(IN.dewy_print) {printer="write"}
         nodes[n].sym = int32<overflow='wrap'>(runtime_fn(printer))
+        psite_note(n)
         nodes[n].type = int32<overflow='wrap'>(T_VOID)
         return T_VOID
     }
@@ -549,6 +554,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         nodes[n].kind = 'call'
         nodes[n].aux = 0
         nodes[n].sym = int32<overflow='wrap'>(runtime_fn("__str_from_bytes"))
+        psite_note(n)
         nodes[n].type = int32<overflow='wrap'>(T_STR)
         return T_STR
     }
@@ -689,6 +695,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
             nodes[inner].a = int32<overflow='wrap'>(bc_ident("str" pos))
             set_list(inner [args[1]])
             nodes[inner].sym = int32<overflow='wrap'>(sf)
+            psite_note(inner)
             nodes[inner].type = int32<overflow='wrap'>(T_STR)
             add_flag(inner NF_CHECKED)
             let b0=clone(args[0])

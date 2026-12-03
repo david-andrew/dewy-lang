@@ -36,7 +36,7 @@ from p"facts_index_proofs.dewy" import (fixed_array_len fixed_array_local index_
 from p"facts_elements.dewy" import (fact_fixed_comprehension fact_fixed_comprehension_exact)
 from p"facts_library.dewy" import (fact_library_call)
 from p"secrets.jo" import (secret_compares)
-from p"util.jo" import (files name_of pos_file pos_off)
+from p"util.jo" import (files name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (pos_str)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"error_display.dewy" import (call_args_text)
@@ -1166,6 +1166,21 @@ lg_kids_into=(e:LGWord @buf:array<int64>):>void=>$unsafe {
 
 gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWord=0):>Val=>$unsafe {
     if partition_active and partition_call_needed(f args) {return partition_call(f args order)}
+    if args.length =? 1 and order.length =? 0 {
+        let a0=LGWord(args.ptr[0])
+        if nodes.ptr[a0].kind =? 'array' and nodes.ptr[a0].nlist =? 0 and fns.ptr[f].decl not=? 0 {
+            let d0=LGWord(fns.ptr[f].decl)
+            if pos_in_lib(nodes.ptr[d0].pos) and name_of(LGWord(nodes.ptr[d0].name)) =? "__dewy_make_set" {
+                let ret0:LGWord=LGWord(fns.ptr[f].ret)
+                if vc(ret0) =? VC_AGG and not ownership_type(ret0) {
+                    let rs=new_temp(ret0)
+                    let ra=e_slot(rs)
+                    e_zero(ra tsize(ret0));
+                    return Val[ra true rs]
+                }
+            }
+        }
+    }
     let ret:LGWord=LGWord(fns.ptr[f].ret)
     let rslot:LGWord=-1
     let argv=lg_take_buf(@lg_argv_pool)

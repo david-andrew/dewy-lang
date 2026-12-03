@@ -33,6 +33,7 @@ from p"checker_tree_queries.dewy" import (has_break)
 from p"checker_loop_routes.dewy" import (route_text)
 from p"checker_contexts.dewy" import (ctx_for_inst)
 from p"checker_body_end.dewy" import (union_has_void)
+from p"checker_state.dewy" import (psite_move psite_pause psite_resume)
 from p"check_cold_queries.dewy" import (ctx_in_progress)
 from p"checks_place_updates.dewy" import (local_place_decl shape_checked_value shape_dim_decl unused_value)
 from p"checks_thin.dewy" import (check_stmt jd library_exit_call mutable_loop_syntax resolve_binding_type)
@@ -222,7 +223,9 @@ for_map_value=(s:int64 name:int64 vt:int64 idx:int64):>int64=>$unsafe {
     let ix=mk('index' pos)
     nodes.ptr[ix].a=int32(f)
     nodes.ptr[ix].b=int32(mk_ident_local(idx pos))
+    let saved_pf=psite_pause()
     check_expr(ix 0);
+    psite_resume(saved_pf)
     locals.ptr[vl].alias=int32(last_checked)
     vl
 }
@@ -488,7 +491,7 @@ stmt_special=(s:int64 code:int64):>void=>$unsafe {
     else {
         add_flag(s NF_STMT)
         check_expr(s 0);
-        if last_checked not=? s {nodes.ptr[s]=nodes.ptr[last_checked]}
+        if last_checked not=? s {nodes.ptr[s]=nodes.ptr[last_checked]; psite_move(last_checked s)}
         if expectation_ifs.has(s) {expectation_refuted(s)}
     }
 }

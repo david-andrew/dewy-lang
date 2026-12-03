@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"node_store.dewy" import Node
-from p"checker_state.dewy" import (Global FnCtx)
+from p"checker_state.dewy" import (Global FnCtx psite_pause psite_resume)
 from p"checker_exprstmts.dewy" import es_statement
 from p"checker_expr.dewy" import check_expr
 # Statements without a checker of their own: a local `const` (checked once, kept as
@@ -68,11 +68,13 @@ st_const=(s:SWord):>void=>$unsafe {
     let t:SWord=0
     if st_nodes[0].ptr[s].a not=? 0 {t=st_host[0].resolve(SWord(st_nodes[0].ptr[s].a))}
     let value=st_host[0].clone(SWord(st_nodes[0].ptr[s].b))
+    let saved_pf=psite_pause()
     let et=check_expr(value t)
     value=st_last[0]
     if t not=? 0 {st_host[0].coerce(value t);}
     else if SWord(st_nodes[0].ptr[value].flags) & 256 not=? 0 {t=st_host[0].literal(value)}
     else {t=et}
+    psite_resume(saved_pf)
     let name=st_nodes[0].ptr[s].name
     st_globals[0].push(Global[name=name type=int32<overflow='wrap'>(t) decl=0 mod=int32<overflow='wrap'>(m) is_const=true state=2 init=st_nodes[0].ptr[s].b])
     st_host[0].bind(SWord(name) st_globals[0].length - 1)

@@ -18,6 +18,7 @@ from p"operator_lookup.dewy" import (op_overload)
 from p"expression_types.dewy" import (ntype)
 from p"checker_value_protocols.dewy" import (note_value_helpers)
 from p"concat_hints.dewy" import (no_concat_error)
+from p"checker_state.dewy" import (psite_move psite_note)
 from p"ide_index.dewy" import (never_cascade)
 from p"index_operand_checks.dewy" import (map_presence_fn)
 from p"member_receivers.dewy" import (is_struct_like)
@@ -168,7 +169,7 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
         let r2=op_overload(ltn "<")
         if r2 not=? 0 {
             save_call_order(ltn [a b] kids(ltn))
-            if op =? 'gt' {nodes.ptr[n] = nodes.ptr[ltn]}
+            if op =? 'gt' {nodes.ptr[n] = nodes.ptr[ltn]; psite_move(ltn n)}
             else {nodes.ptr[n] = Node(kind = 'not_' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(ltn) type = int32<overflow='wrap'>(T_BOOL))}
             return r2
         }
@@ -176,6 +177,7 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
     if op =? 'eq' or op =? 'ne' {
         if not type_eq(ta tb) {cmp_error(n ta tb)}
         nodes.ptr[n].aux = 1
+        psite_note(n)
         nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
         return T_BOOL
     }
@@ -252,6 +254,7 @@ br_array_cmp=(n:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
     if not can_coerce(b tb ta) {cmp_error(n ta tb)}
     coerce(b ta);
     nodes.ptr[n].aux = 1
+    psite_note(n)
     nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
     T_BOOL
 }
@@ -311,6 +314,7 @@ br_fixed_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsa
     if types.ptr[ta].kind =? 'fixed' {coerce(b ta);}
     else {coerce(a tb);}
     nodes.ptr[n].aux = 1
+    psite_note(n)
     nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
     T_BOOL
 }
@@ -465,6 +469,7 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
         let keep=if tka =? 'bool_' {a} else {b}
         let cn=bc_call("__mask_mul" [value keep] nodes.ptr[n].pos)
         nodes.ptr[n] = nodes.ptr[cn]
+        psite_move(cn n)
         return check_expr(n expected)
     }
     if op =? 'plus' and dewy_at(nodes.ptr[n].pos) and (tka =? 'str_' or tkb =? 'str_' or tka =? 'array' or tka =? 'fixed' or tkb =? 'array' or tkb =? 'fixed') {
@@ -519,6 +524,7 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
             }
             join_types(a b nodes.ptr[n].pos);
             nodes.ptr[n].aux = 1
+            psite_note(n)
             nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
             return T_BOOL
         }

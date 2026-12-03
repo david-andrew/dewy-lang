@@ -1997,6 +1997,77 @@ let bl_copies_prepared:bool=false
 let bl_copies_fi:BlWord=-1
 let bl_ty_info:array<int64>=[]
 let bl_tok_epoch:BlWord=-1
+BlCallMeta:type=[
+    flags:int32=0
+    rtp0:int32=0
+    rtp:int32=0
+    pt0:int32=0
+    rinfo:int64=0
+    mm:int64=0
+]
+let bl_cm_arr:array<BlCallMeta>=[]
+let bl_cm_p:ptr<BlCallMeta>=$unsafe (uint64(0) as ptr<BlCallMeta>)
+let bl_cm_len:BlWord=0
+bl_cm_clear=():>void=>$unsafe {
+    bl_cm_arr.clear()
+    bl_cm_p=uint64(0) as ptr<BlCallMeta>
+    bl_cm_len=0
+}
+bl_cm_fill_slow=(sym:BlWord):>ptr<BlCallMeta>=>$unsafe {
+    if sym <? -999999 {return bl_cm_fill_slow(0)}
+    if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
+    let fp=fns.ptr + sym
+    let fl:BlWord=1
+    if fp[0].cabi or fp[0].has_env {fl |= 2}
+    if fp[0].deterministic or fp[0].parallel_api {fl |= 4}
+    let rtp0:BlWord=BlWord(fp[0].ret)
+    let rtp:BlWord=if types.ptr[rtp0].kind =? 'var' {BlWord(prune(rtp0))} else {rtp0}
+    let rinfo:BlWord=0
+    if rtp not=? T_NEVER {
+        rinfo=bl_ty_info.ptr[rtp]
+        if rinfo =? 0 {rinfo=bl_tinfo_slow(rtp)}
+    }
+    let npt:BlWord=BlWord(fns.ptr[sym].ptypes.length)
+    let pt0:BlWord=0
+    if npt >? 0 {
+        pt0=BlWord(fns.ptr[sym].ptypes.ptr[0])
+        fl |= 32
+    }
+    let mm:BlWord=0
+    if npt >? 0 {
+        let sd:BlWord=BlWord(fns.ptr[sym].decl)
+        if sd not=? 0 {
+            if nodes.ptr[sd].kind =? 'fn_' {
+                let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
+                mm=if sdi >? 0 and decl_infos.ptr[sdi].sig.done {BlWord(decl_infos.ptr[sdi].sig.mutmask)} else {inst_mutmask(sym)}
+            }
+            if (npt =? 1 or npt =? 2) and not fns.ptr[sym].deterministic {
+                if bl_map_ids_epoch not=? lower_epoch {bl_ensure_map_ids()}
+                if bl_map_file_id >=? 0 and pos_file(nodes.ptr[sd].pos) =? bl_map_file_id {
+                    let sname=BlWord(nodes.ptr[sd].name)
+                    if npt =? 1 and sname =? bl_map_hash_id {fl |= 8}
+                    else if npt =? 2 and sname =? bl_map_tag_id {fl |= 16}
+                }
+            }
+        }
+    }
+    if sym >=? bl_cm_len {
+        let n1:BlWord=sym + 64
+        let n2:BlWord=BlWord(fns.length) + 64
+        let want:BlWord=if n1 >? n2 {n1} else {n2}
+        bl_cm_arr.resize(int64(want))
+        bl_cm_p=bl_cm_arr.ptr
+        bl_cm_len=want
+    }
+    let cm=bl_cm_p + sym
+    cm[0].flags=int32<overflow='wrap'>(fl)
+    cm[0].rtp0=int32<overflow='wrap'>(rtp0)
+    cm[0].rtp=int32<overflow='wrap'>(rtp)
+    cm[0].pt0=int32<overflow='wrap'>(pt0)
+    cm[0].rinfo=int64(rinfo)
+    cm[0].mm=int64(mm)
+    cm
+}
 let bl_tok_saw_cycle:bool=false
 let bl_hot_ids:array<uint8>=[]
 let bl_hot_ready:bool=false
@@ -2183,6 +2254,7 @@ bl_ensure_tinfo=():>void=>$unsafe {
     if types.length <? 0 {bl_ensure_tinfo(); return}
     if bl_tok_epoch not=? lower_epoch {
         bl_ty_info.clear()
+        bl_cm_clear()
         bl_tok_epoch=lower_epoch
         bl_tok_saw_cycle=false
     }
@@ -2351,6 +2423,7 @@ bl_tinfo_slow=(t0:BlWord):>BlWord=>$unsafe {
     }
     if pushed_prog and not ok and bl_tok_saw_cycle {
         bl_ty_info.clear()
+        bl_cm_clear()
         bl_ty_info.resize(types.length + 64)
         bl_ty_info.ptr[0]=2
         bl_tok_epoch=lower_epoch
@@ -8103,28 +8176,37 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     }
     # Direct call (aux == 0)
     let sym:BlWord=BlWord(nd0[0].sym)
+    if sym <=? 0 {
+        if bl_sp_mode {bl_eval_call_sp_pre(e  sym);}
+        return
+    }
+    let cm:ptr<BlCallMeta>=if sym <? bl_cm_len {bl_cm_p + sym} else {bl_cm_fill_slow(sym)}
+    let cfl:BlWord=BlWord(cm[0].flags)
+    if cfl =? 0 {
+        cm=bl_cm_fill_slow(sym)
+        cfl=BlWord(cm[0].flags)
+    }
     if bl_sp_mode {
-        if bl_no_call_hooks and sym >? 0 and sym not=? runtime_memeq and sym not=? runtime_streq and not fns.ptr[sym].cabi and not fns.ptr[sym].has_env {
+        if bl_no_call_hooks and sym not=? runtime_memeq and sym not=? runtime_streq and (cfl & 2) =? 0 {
             bl_scan_calls += 1
             bl_scan_fn_calls += 1
         } else if not bl_eval_call_sp_pre(e  sym) {return}
     }
-    let fp=fns.ptr + sym
-    let rtp0:BlWord=BlWord(fp[0].ret)
-    let rtp:BlWord=if types.ptr[rtp0].kind =? 'var' {prune(rtp0)} else {rtp0}
-    let rinfo:BlWord=0
-    if rtp not=? T_NEVER {
-        rinfo=bl_ty_info.ptr[rtp]
-        if rinfo =? 0 {rinfo=bl_tinfo_slow(rtp)}
-    }
+    let rtp0:BlWord=BlWord(cm[0].rtp0)
+    let rtp:BlWord=BlWord(cm[0].rtp)
+    let rinfo:BlWord=BlWord(cm[0].rinfo)
+    let mm:BlWord=BlWord(cm[0].mm)
+    let cm_pt0:BlWord=BlWord(cm[0].pt0)
     if bl_sp_mode {
         if rtp not=? T_NEVER and (rinfo & 1) not=? 0 and BlWord(nodes.ptr[e].type) =? rtp0 {
             if (rinfo & 80) =? 16 {bl_scan_managed=true}
         } else if not bl_eval_call_sp_post(e  rtp0  rtp  rinfo) {return}
     }
-    let fp1=fns.ptr + sym
-    if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
-    if fp1[0].parallel_api {race_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
+    if (cfl & 4) not=? 0 {
+        let fp1=fns.ptr + sym
+        if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
+        if fp1[0].parallel_api {race_check(sym  kids(e)  nodes.ptr[e].pos)}
+    }
     let has_sret=rtp not=? T_NEVER and (rinfo & 12) =? 12
     let rslot:XWord=-1
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
@@ -8132,12 +8214,6 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let na:BlWord=BlWord(nd1[0].nlist)
     let lbase:BlWord=BlWord(nd1[0].list)
     let ordered_c=nd1[0].c
-    let sd:BlWord=BlWord(fp1[0].decl)
-    let mm:BlWord=0
-    if sd not=? 0 and nodes.ptr[sd].kind =? 'fn_' {
-        let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
-        mm=if sdi >? 0 and decl_infos.ptr[sdi].sig.done {BlWord(decl_infos.ptr[sdi].sig.mutmask)} else {inst_mutmask(sym)}
-    }
     if mm not=? 0 {bl_eval_call_mut_check(e  sym  na  lbase  mm)}
     let snap_mark=bl_snap_idx.length
     let stack_bytes:XWord=0
@@ -8145,9 +8221,8 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
         if has_sret {lea_rbp(RDI  -rslot)}
     } else if na =? 1 and not has_sret and ordered_c =? 0 and mm =? 0 and not (copies_on and copy_inputs.length >? 0) and not (nodes.ptr[BlWord(lists.ptr[lbase])].kind =? 'conv' and nodes.ptr[BlWord(lists.ptr[lbase])].aux =? int32(int64(CV.refinement)) and nodes.ptr[BlWord(lists.ptr[lbase])].ival not=? 1) {
         let arg=BlWord(lists.ptr[lbase])
-        if not bl_cur_has_cb and not fp1[0].deterministic and sd not=? 0 and bl_try_inline_map_hash(e  sym  sd  arg) {return}
-        let npt:BlWord=BlWord(fns.ptr[sym].ptypes.length)
-        let pt0:BlWord=if npt >? 0 {BlWord(fns.ptr[sym].ptypes.ptr[0])} else {BlWord(nodes.ptr[arg].type)}
+        if (cfl & 8) not=? 0 and not bl_cur_has_cb and bl_try_inline_map_hash(e  sym  BlWord(fns.ptr[sym].decl)  arg) {return}
+        let pt0:BlWord=if (cfl & 32) not=? 0 {cm_pt0} else {BlWord(nodes.ptr[arg].type)}
         let pinfo=bl_ty_info.ptr[pt0]
         if bl_sp_mode {
             if (pinfo & 1) =? 0 {pinfo=bl_sp_tinfo_miss(pt0); if pinfo =? 0 {return}}
@@ -8166,7 +8241,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             }
             mov_rr(RDI  RAX)
         }
-    } else if na =? 2 and not has_sret and ordered_c =? 0 and mm =? 0 and not (copies_on and copy_inputs.length >? 0) and not bl_cur_has_cb and not fp1[0].deterministic and sd not=? 0 and bl_try_inline_map_tag(sym  sd  lbase) {
+    } else if na =? 2 and not has_sret and ordered_c =? 0 and mm =? 0 and not (copies_on and copy_inputs.length >? 0) and (cfl & 16) not=? 0 and not bl_cur_has_cb and bl_try_inline_map_tag(sym  BlWord(fns.ptr[sym].decl)  lbase) {
         return
     } else if ordered_c =? 0 and not (copies_on and copy_inputs.length >? 0) and bl_try_direct_call_args(e  sym  na  lbase  mm  has_sret  rslot) {
     } else {

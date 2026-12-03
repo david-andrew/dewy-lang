@@ -104,6 +104,153 @@ FnInstanceKey:type=[
 let live_body_indexes:int64=0
 let live_body_user_globals:int64=0
 let live_body_global_mod:int64=-1
+PsiteWord:type=int64<overflow='wrap'>
+let live_psite_fn:PsiteWord=0
+let psite_cur_tail:PsiteWord=0
+let psite_buf:array<int64>=[]
+let psite_buf_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let psite_buf_len:PsiteWord=0
+let psite_buf_cap:PsiteWord=0
+let psite_head:array<int32>=[]
+let psite_tail:array<int32>=[]
+
+psite_reset=():>void=>$unsafe {
+    live_psite_fn=0
+    psite_cur_tail=0
+    psite_buf.clear()
+    psite_buf_p=uint64(0) as ptr<int64>
+    psite_buf_len=0
+    psite_buf_cap=0
+    psite_head.clear()
+    psite_tail.clear()
+}
+
+psite_begin=(f:PsiteWord):>int64=>$unsafe {
+    let saved=live_psite_fn
+    if saved >? 0 {psite_tail.ptr[saved]=int32<overflow='wrap'>(psite_cur_tail)}
+    if f >? 0 {
+        if f >=? psite_head.length {
+            let old=PsiteWord(psite_head.length)
+            let want=if f + 64 >? old * 2 + 128 {f + 64} else {old * 2 + 128}
+            psite_head.resize(int64(want))
+            psite_tail.resize(int64(want))
+            let hp=psite_head.ptr
+            loop i in [old..want) {hp[i]=int32(-1)}
+        }
+        psite_head.ptr[f]=int32(-2)
+        psite_tail.ptr[f]=int32(0)
+        live_psite_fn=f
+        psite_cur_tail=0
+    } else {
+        live_psite_fn=0
+        psite_cur_tail=0
+    }
+    int64(saved)
+}
+
+psite_end=(f:PsiteWord saved:PsiteWord):>void=>$unsafe {
+    if f >? 0 and f <? psite_head.length {
+        if live_psite_fn =? f {psite_tail.ptr[f]=int32<overflow='wrap'>(psite_cur_tail)}
+        if psite_head.ptr[f] =? int32(-2) {psite_head.ptr[f]=int32(0)}
+    }
+    if saved >? 0 and psite_head.ptr[saved] not=? int32(-1) {
+        live_psite_fn=saved
+        psite_cur_tail=PsiteWord(psite_tail.ptr[saved])
+    } else {
+        live_psite_fn=0
+        psite_cur_tail=0
+    }
+}
+
+psite_invalidate=(f:PsiteWord):>void=>$unsafe {
+    if f >? 0 and f <? psite_head.length {
+        psite_head.ptr[f]=int32(-1)
+        psite_tail.ptr[f]=int32(0)
+    }
+    if live_psite_fn =? f {
+        live_psite_fn=0
+        psite_cur_tail=0
+    }
+}
+
+psite_pause=():>int64=>$unsafe {
+    let s=live_psite_fn
+    if s >? 0 {psite_tail.ptr[s]=int32<overflow='wrap'>(psite_cur_tail)}
+    live_psite_fn=0
+    psite_cur_tail=0
+    int64(s)
+}
+
+psite_resume=(s:PsiteWord):>void=>$unsafe {
+    if s >? 0 and psite_head.ptr[s] not=? int32(-1) {
+        live_psite_fn=s
+        psite_cur_tail=PsiteWord(psite_tail.ptr[s])
+    } else {
+        live_psite_fn=0
+        psite_cur_tail=0
+    }
+}
+
+psite_buf_grow=():>void=>$unsafe {
+    if psite_buf_cap <? -999999 {psite_buf_grow(); return}
+    let nc:PsiteWord=if psite_buf_cap <? 4096 {4096} else {psite_buf_cap * 2}
+    psite_buf.resize(int64(nc))
+    psite_buf_p=psite_buf.ptr
+    psite_buf_cap=nc
+}
+
+psite_note_slow=(f:PsiteWord n:PsiteWord):>void=>$unsafe {
+    if f <? -999999 {psite_note_slow(0 0); return}
+    let idx:PsiteWord=psite_buf_len
+    if idx >=? psite_buf_cap {psite_buf_grow()}
+    let bp=psite_buf_p
+    let n32:PsiteWord=PsiteWord(uint32<overflow='wrap'>(n))
+    let t:PsiteWord=psite_cur_tail
+    if t >? 0 {
+        let prev:PsiteWord=PsiteWord(bp[t - 1])
+        if (prev & 0xffffffff) =? n32 {return}
+        bp[idx]=int64(n32)
+        let idx1:PsiteWord=idx + 1
+        bp[t - 1]=int64(prev | (idx1 << 32))
+        psite_buf_len=idx1
+        psite_cur_tail=idx1
+        return
+    }
+    bp[idx]=int64(n32)
+    let idx1:PsiteWord=idx + 1
+    psite_head.ptr[f]=int32<overflow='wrap'>(idx1)
+    psite_buf_len=idx1
+    psite_cur_tail=idx1
+}
+
+psite_note=(n:PsiteWord):>void=>$unsafe {
+    let f=live_psite_fn
+    if f >? 0 {psite_note_slow(f n)}
+}
+
+psite_move=(from_n:PsiteWord to_n:PsiteWord):>void=>$unsafe {
+    let f=live_psite_fn
+    if f <=? 0 {return}
+    let cur:PsiteWord=PsiteWord(psite_head.ptr[f])
+    if cur <=? 0 {return}
+    let from32:PsiteWord=PsiteWord(uint32<overflow='wrap'>(from_n))
+    let to32:PsiteWord=PsiteWord(uint32<overflow='wrap'>(to_n))
+    let bp=psite_buf_p
+    let t=psite_cur_tail
+    if t >? 0 {
+        let te:PsiteWord=PsiteWord(bp[t - 1])
+        if (te & 0xffffffff) =? from32 {
+            bp[t - 1]=int64(((te >> 32) << 32) | to32)
+            return
+        }
+    }
+    loop cur >? 0 {
+        let e:PsiteWord=PsiteWord(bp[cur - 1])
+        let nx:PsiteWord=e >> 32
+        if (e & 0xffffffff) =? from32 {bp[cur - 1]=int64((nx << 32) | to32)}
+        cur=nx
+    }
+}
 let decl_mono_enabled:bool=true
 let cd_fast_mask_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let cd_fast_mask_len:int64=0

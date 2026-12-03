@@ -69,7 +69,7 @@ from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
 from p"map_coverage.dewy" import (coverage_total coverage_reset)
 from p"refine_projection.dewy" import (ref_types_projection)
-from p"checker_state.dewy" import (RefineBindings)
+from p"checker_state.dewy" import (RefineBindings psite_pause psite_resume)
 from p"nd_contracts.jo" import (nd_contracts_reset)
 
 RefineRareWord:type=int64<overflow='wrap'>
@@ -176,7 +176,9 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     # (a module const, `const N = NAMES.length` too: its value while compiling)
     if sym not=? 0 and (syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'global' and readonly_global(RefineRareWord(syms.ptr[sym].ref)) and dewy_at(nodes.ptr[n].pos)) {
         let value=clone(n)
+        let saved_pf=psite_pause()
         check_expr(value 0);
+        psite_resume(saved_pf)
         if not is_int(ntype(value)) {fatal(nodes.ptr[n].pos "refinement bound must be an integer")}
         let result=ceval(value)
         return RefTerm(1 result.i ntype(value) =? T_U64 and result.i <? 0)
@@ -225,7 +227,9 @@ ref_constant_value=(n:int64):>int64=>$unsafe {
     }
     if k =? 'ident' {
         let value=clone(n)
+        let saved_pf=psite_pause()
         check_expr(value 0);
+        psite_resume(saved_pf)
         if not is_int(ntype(value)) {fatal(at "refinement bound must be an integer")}
         let result=ceval(value)
         if ntype(value) =? T_U64 and result.i <? 0 {fatal(at "refinement bound overflows int64")}

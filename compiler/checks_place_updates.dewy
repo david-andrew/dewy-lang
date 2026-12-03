@@ -28,6 +28,7 @@ from p"parser_shared.dewy" import (comp_ident)
 from p"refine.jo" import (ref_nd_receivers refine_active)
 from p"refine_metadata.dewy" import (refine_storage)
 from p"refine_ops.dewy" import (total_dict_keys)
+from p"checker_state.dewy" import (psite_pause psite_resume)
 from p"type_ops.dewy" import (dt mk_fixed)
 from p"type_value_arguments.dewy" import (integer_parameter_literal)
 from p"types.jo" import (T_INT T_MATH_INT T_NEVER is_float is_int is_numeric is_union prune structs targ tkind ts_dewy type_eq types union_members)
@@ -95,7 +96,9 @@ pool_direct_update=(s:PlaceUpdateWord ix:PlaceUpdateWord bt:PlaceUpdateWord):>bo
     if types.ptr[bt].kind not=? 'struct_' or structs.ptr[PlaceUpdateWord(types.ptr[bt].st)].name not=? "Pool" {return false}
     # Do not bypass a user getter or setter, even for the bundled Pool type.
     let get=clone(ix)
+    let saved_pf=psite_pause()
     check_expr(get 0);
+    psite_resume(saved_pf)
     get=last_checked
     if nodes.ptr[get].kind not=? 'call' or nodes.ptr[get].aux not=? 0 or nkids(get) not=? 2 or not pool_library_fn(PlaceUpdateWord(nodes.ptr[get].sym)) {return false}
     let ht=ntype(kid(get 1))
@@ -105,17 +108,25 @@ pool_direct_update=(s:PlaceUpdateWord ix:PlaceUpdateWord bt:PlaceUpdateWord):>bo
     # The old read/edit/writeback remains necessary when evaluation can change
     # the pool or invoke a custom arithmetic operator. Start with scalar writes
     # whose operands are scalar expressions over ordinary reads.
+    saved_pf=psite_pause()
     let lt=check_expr(clone(PlaceUpdateWord(nodes.ptr[s].a)) 0)
+    psite_resume(saved_pf)
     if not is_numeric(prune(lt)) and tkind(lt) not=? 'bool_' {return false}
+    saved_pf=psite_pause()
     check_expr(clone(PlaceUpdateWord(nodes.ptr[s].b)) 0);
+    psite_resume(saved_pf)
     if not pool_update_read(last_checked) {return false}
     loop part in index_update_path(PlaceUpdateWord(nodes.ptr[s].a)) {
         if nodes.ptr[part].kind not=? 'index' {continue}
         if nodes.ptr[part].b =? 0 {return false}
+        saved_pf=psite_pause()
         check_expr(clone(PlaceUpdateWord(nodes.ptr[part].b)) 0);
+        psite_resume(saved_pf)
         if not pool_update_read(last_checked) {return false}
         if part not=? ix {
+            saved_pf=psite_pause()
             let pt=tkind(check_expr(clone(PlaceUpdateWord(nodes.ptr[part].a)) 0))
+            psite_resume(saved_pf)
             if pt not=? 'array' and pt not=? 'fixed' {return false}
         }
     }
@@ -201,7 +212,9 @@ dewy_selection_update=(s:PlaceUpdateWord matrix:bool=false):>int64=>$unsafe {
 # to write: the store's bound is still proven there, so a guard no longer true is a rejected store.
 tuple_guarded=(b:PlaceUpdateWord count:PlaceUpdateWord):>int64=>$unsafe {
     if position_guards.length =? 0 {return -1}
+    let saved_pf=psite_pause()
     check_expr(clone(b) 0);
+    psite_resume(saved_pf)
     let c=last_checked
     if nodes.ptr[c].kind not=? 'ident' or nodes.ptr[c].aux not=? int32(1) {return -1}
     let i=position_guards.length - 1
@@ -215,7 +228,9 @@ tuple_guarded=(b:PlaceUpdateWord count:PlaceUpdateWord):>int64=>$unsafe {
 # The positions a runtime index can reach: its refined value set's, when it has one, else all.
 tuple_reachable=(b:PlaceUpdateWord count:PlaceUpdateWord):>array<int64>=>{
     let out:array<int64>=[]
+    let saved_pf=psite_pause()
     check_expr(clone(b) 0);
+    psite_resume(saved_pf)
     let c=last_checked
     if refine_active {
         let [ok keys]=total_dict_keys(refine_storage(c ntype(c)))
@@ -368,7 +383,9 @@ local_place_decl=(s:PlaceUpdateWord):>bool=>$unsafe {
     if k =? 'ident' {
         # (`let p = @xs`: a name for the variable itself; `@f` of a function is its handle)
         let probe=clone(init)
+        let saved_pf=psite_pause()
         let probe_type=check_expr(probe written_place_type(s))
+        psite_resume(saved_pf)
         if is_fn_type(probe_type) or nodes.ptr[probe].kind not=? 'ident' or nodes.ptr[probe].aux not=? int32(1) and nodes.ptr[probe].aux not=? int32(2) {return false}
         local_place_annotation(s probe_type)
         clear_flag(init NF_MUT)
@@ -381,14 +398,19 @@ local_place_decl=(s:PlaceUpdateWord):>bool=>$unsafe {
     # A method prepared on a field chain is a function value, not a deeper local place.
     if k =? 'field' and nodes.ptr[base].kind not=? 'ident' {
         let probe=clone(init)
-        if is_fn_type(check_expr(probe written_place_type(s))) {return false}
+        let saved_pf=psite_pause()
+        let pt=check_expr(probe written_place_type(s))
+        psite_resume(saved_pf)
+        if is_fn_type(pt) {return false}
     }
     if nodes.ptr[base].kind not=? 'ident' or k =? 'index' and (nodes.ptr[init].b =? 0 or nkids(init) not=? 1) {
         fatal(nodes.ptr[init].pos "a local place names an element, entry or field of a variable (`let cursor = @xs[i]`, `let f = @r.a`); pass deeper routes to an `@` parameter instead")
     }
     # (`@r.f` of a function is its handle: a value, as `let g = @f`)
     let probe=clone(init)
+    let saved_pf=psite_pause()
     let probe_type=check_expr(probe written_place_type(s))
+    psite_resume(saved_pf)
     if is_fn_type(probe_type) {return false}
     local_place_annotation(s probe_type)
     let temp:PlaceUpdateWord=0

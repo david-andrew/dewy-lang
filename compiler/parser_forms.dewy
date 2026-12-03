@@ -11,7 +11,8 @@ from p"parse.jo" import (id_end id_void p_header p_id_async p_id_await p_id_unde
 from p"parser_ops.dewy" import (is_keyword_tok)
 from p"parser_shared.dewy" import (expect expect_ident expect_name habit)
 from p"parser_text.dewy" import (parse_string_token tok_src word_in)
-from p"parser_stmts.dewy" import (parse_block parse_comprehension parse_if parse_match)
+from p"checker_results.dewy" import (cr_note_body_ret)
+from p"parser_stmts.dewy" import (p_lambda_seen p_val_ret_seen parse_block parse_comprehension parse_if parse_match)
 from p"parser_decls.dewy" import (parse_type)
 from p"parser_cursor.dewy" import (accept advance cur_pos partner pk pkn space_before)
 from p"parser_errors.dewy" import (keyword_name_error)
@@ -572,6 +573,7 @@ parse_params=(f:FormWord):>void=>$unsafe {
 }
 
 parse_fn_literal=(kind:NK name:FormWord pos:FormWord):>int64=>$unsafe {
+    p_lambda_seen += 1
     let f=mk(kind pos)
     nodes.ptr[f].name=int32<overflow='wrap'>(name)
     let lambda=kind =? 'lambda'
@@ -599,7 +601,14 @@ parse_fn_literal=(kind:NK name:FormWord pos:FormWord):>int64=>$unsafe {
         p_matrix=0
         p_header=false
         p_no_tuple=lambda and pk() not=? 'newline'
-        nodes.ptr[f].b=int32<overflow='wrap'>(parse_block())
+        let vr0=p_val_ret_seen
+        let lam0=p_lambda_seen
+        let b=parse_block()
+        if not lambda and nodes.ptr[f].a =? 0 and not has_flag(f NF_VOID) {
+            if p_val_ret_seen =? vr0 {cr_note_body_ret(b uint8(1))}
+            else if p_lambda_seen =? lam0 {cr_note_body_ret(b uint8(2))}
+        }
+        nodes.ptr[f].b=int32<overflow='wrap'>(b)
         p_no_tuple=saved
         p_matrix=saved_m
         p_header=saved_h

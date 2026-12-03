@@ -22,6 +22,7 @@ from p"type_ops.dewy" import (dt)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_with_aux2 node_with_op)
+from p"checker_state.dewy" import (psite_pause psite_resume)
 
 PlaceWord:type=int64<overflow='wrap'>
 # the first ident among n's nodes named in names, or 0
@@ -45,7 +46,9 @@ place_grouped_call=(n:PlaceWord):>bool=>$unsafe {
     if n =? 0 or nodes.ptr[n].kind not=? 'field' or node_aux2(nodes.ptr[n].op_ext) not=? int32(AUX2_PLACE) {return false}
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext 0)
     let recv=clone(PlaceWord(nodes.ptr[n].a))
+    let saved_pf=psite_pause()
     let t=prune(check_expr(recv 0))
+    psite_resume(saved_pf)
     let name=PlaceWord(nodes.ptr[n].name)
     let callable=false
     let found=false
@@ -128,7 +131,9 @@ place_receiver=(recv:PlaceWord pos:PlaceWord):>string=>{
 }
 place_shared_receiver=(recv:PlaceWord):>bool=>$unsafe {
     let probe=clone(recv)
+    let saved_pf=psite_pause()
     let t=prune(check_expr(probe 0))
+    psite_resume(saved_pf)
     if tkind(t) not=? 'struct_' {return false}
     let d=PlaceWord(structs.ptr[PlaceWord(types.ptr[t].st)].decl)
     d not=? 0 and name_of(PlaceWord(nodes.ptr[d].name)) =? "Mutex" and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/prelude/locks.dewy"
@@ -380,7 +385,9 @@ place_match=(m:PlaceWord expected:PlaceWord):>PlaceWord=>$unsafe {
     let probe=clone(call)
     nodes.ptr[probe].op_ext=node_with_aux2(nodes.ptr[probe].op_ext (int32(AUX2_PLACE_TAKEN)))
     place_call_decl=0
+    let saved_pf=psite_pause()
     check_expr(probe 0);
+    psite_resume(saved_pf)
     if not place_methods.has(place_call_decl) {fatal(nodes.ptr[call].pos "'{mname}' gives a value, not a place: drop the `@(...)`")}
     let info=place_methods[place_call_decl]
     if not info.fails {fatal(nodes.ptr[call].pos "'{mname}' always gives its place: take it with `let a = @(x.{mname}())`")}
@@ -392,7 +399,9 @@ place_match=(m:PlaceWord expected:PlaceWord):>PlaceWord=>$unsafe {
         nodes.ptr[fe].name=int32(f)
         route=fe
     }
+    saved_pf=psite_pause()
     let pt=prune(check_expr(route 0))
+    psite_resume(saved_pf)
     let stmts:array<int64>=[]
     place_count += 1
     let rn="$recv{place_count}"

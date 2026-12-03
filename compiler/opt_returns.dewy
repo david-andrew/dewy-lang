@@ -1562,13 +1562,22 @@ const OCG_BFS_WANT:array<uint8 length=128>=[
     1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-ocg_drain_bfs=(@rel_fns:array<IrFn> rel_by:ptr<int64> nby:ReturnIndex nrel:ReturnIndex obj_lo:ptr<int32> obj_hi:ptr<int32> nwords:ReturnIndex dirty:ptr<uint8> fn_seen:ptr<uint8> @bfs_q:array<int32> @faddr_seen:array<int32> @faddr_done:ReturnIndex @any_calli:bool @all_dirty:bool):>void=>$unsafe {
+ocg_is_noreturn=(name:string):>bool=>{
+    name =? "__panic" or name =? "__exit" or name =? "__panic_bounds" or name =? "__panic_slice" or name =? "__panic_unwrap" or name =? "__panic_overflow" or name =? "__panic_div" or name =? "__owner_unwind"
+}
+
+ocg_drain_bfs=(@rel_fns:array<IrFn> rel_by:ptr<int64> nby:ReturnIndex nrel:ReturnIndex obj_lo:ptr<int32> obj_hi:ptr<int32> nwords:ReturnIndex dirty:ptr<uint8> fn_seen:ptr<uint8> fn_has_calli:ptr<uint8> fn_noret:ptr<uint8> @bfs_q:array<int32> @faddr_seen:array<int32> @faddr_done:ReturnIndex start_calli:bool @all_dirty:bool):>void=>$unsafe {
     if all_dirty {
         if ReturnIndex(bfs_q.length) >? 0 {bfs_q.resize(0)}
         return
     }
+    let call_does_calli=start_calli
+    let rev_src:array<int32>=[]
+    let rev_dst:array<int32>=[]
     let qh:ReturnIndex=0
     loop true {
+        let batch_edges0=ReturnIndex(rev_src.length)
+        let batch_hit_calli=false
         loop qh <? ReturnIndex(bfs_q.length) {
             let u=ReturnIndex(bfs_q.ptr[qh]); qh += 1
             let fp=rel_fns.ptr + u
@@ -1596,12 +1605,23 @@ ocg_drain_bfs=(@rel_fns:array<IrFn> rel_by:ptr<int64> nby:ReturnIndex nrel:Retur
                     let tlf=ReturnIndex(ip[0].imm)
                     let ck=if tlf >=? 0 and tlf <? nby {ReturnIndex(rel_by[tlf])} else {-1}
                     if ck >=? 0 and ck <? nrel {
-                        if fn_seen[ck] =? uint8(0) {
-                            fn_seen[ck]=uint8(1)
-                            bfs_q.push(int32<overflow='wrap'>(ck))
+                        if fn_noret[ck] not=? uint8(0) {
+                        } else {
+                            rev_src.push(int32<overflow='wrap'>(ck))
+                            rev_dst.push(int32<overflow='wrap'>(u))
+                            if fn_seen[ck] =? uint8(0) {
+                                fn_seen[ck]=uint8(1)
+                                bfs_q.push(int32<overflow='wrap'>(ck))
+                            } else if fn_has_calli[ck] not=? uint8(0) {
+                                fn_has_calli[u]=uint8(1)
+                                batch_hit_calli=true
+                                call_does_calli=true
+                            }
                         }
-                    } else {
-                        any_calli=true
+                    } else if tag =? uint32(71) {
+                        fn_has_calli[u]=uint8(1)
+                        batch_hit_calli=true
+                        call_does_calli=true
                     }
                 } else if tag =? uint32(64) {
                     let tlf=ReturnIndex(ip[0].imm)
@@ -1610,15 +1630,33 @@ ocg_drain_bfs=(@rel_fns:array<IrFn> rel_by:ptr<int64> nby:ReturnIndex nrel:Retur
                         if ck >=? 0 and ck <? nrel and fn_seen[ck] =? uint8(0) {faddr_seen.push(int32<overflow='wrap'>(ck))}
                     }
                 } else if tag =? uint32(72) or tag =? uint32(73) {
-                    any_calli=true
+                    fn_has_calli[u]=uint8(1)
+                    batch_hit_calli=true
+                    call_does_calli=true
                 }
                 ip=ip + 1
             }
         }
-        if not any_calli or faddr_done >=? ReturnIndex(faddr_seen.length) {break}
+        if batch_hit_calli {
+            let ne=ReturnIndex(rev_src.length)
+            let rsp=rev_src.ptr
+            let rdp=rev_dst.ptr
+            let prop=true
+            loop prop {
+                prop=false
+                loop ei in [batch_edges0..ne) {
+                    let dst_fn=ReturnIndex(rdp[ei])
+                    if fn_has_calli[dst_fn] =? uint8(0) and fn_has_calli[ReturnIndex(rsp[ei])] not=? uint8(0) {
+                        fn_has_calli[dst_fn]=uint8(1)
+                        prop=true
+                    }
+                }
+            }
+        }
+        if not call_does_calli or faddr_done >=? ReturnIndex(faddr_seen.length) {break}
         loop faddr_done <? ReturnIndex(faddr_seen.length) {
             let ck=ReturnIndex(faddr_seen.ptr[faddr_done]); faddr_done += 1
-            if fn_seen[ck] =? uint8(0) {
+            if fn_seen[ck] =? uint8(0) and fn_noret[ck] =? uint8(0) {
                 fn_seen[ck]=uint8(1)
                 bfs_q.push(int32<overflow='wrap'>(ck))
             }
@@ -1627,7 +1665,7 @@ ocg_drain_bfs=(@rel_fns:array<IrFn> rel_by:ptr<int64> nby:ReturnIndex nrel:Retur
     if ReturnIndex(bfs_q.length) >? 0 {bfs_q.resize(0)}
 }
 
-opt_elide_bss_zero_inits=(@rel_fns:array<IrFn> @rel_by_index:array<int64> @roots:array<int64> data_size:int64 @g_starts:array<int32> @g_ends:array<int32>):>void=>$unsafe {
+opt_elide_bss_zero_inits=(@rel_fns:array<IrFn> @rel_by_index:array<int64> @roots:array<int64> data_size:int64 @g_starts:array<int32> @g_ends:array<int32> fn_flags:array<uint8>=[]):>void=>$unsafe {
     ocg_init_tinfo()
     let nrel=ReturnIndex(rel_fns.length)
     let nr=ReturnIndex(roots.length)
@@ -1643,15 +1681,32 @@ opt_elide_bss_zero_inits=(@rel_fns:array<IrFn> @rel_by_index:array<int64> @roots
     let dirty_a:array<uint8>=fill(uint8(0) nwords)
     let escaped_a:array<uint8>=fill(uint8(0) nwords)
     let fn_seen_a:array<uint8>=fill(uint8(0) nrel)
+    let fn_has_calli_a:array<uint8>=fill(uint8(0) nrel)
+    let fn_noret_a:array<uint8>=fill(uint8(0) nrel)
     let dirty=dirty_a.ptr
     let escaped=escaped_a.ptr
     let fn_seen=fn_seen_a.ptr
+    let fn_has_calli=fn_has_calli_a.ptr
+    let fn_noret=fn_noret_a.ptr
+    let nfl=ReturnIndex(fn_flags.length)
+    let flp=fn_flags.ptr
+    loop fk in [0..nrel) {
+        if fk <? nfl and flp[fk] not=? uint8(0) {
+            if (flp[fk] & uint8(1)) not=? uint8(0) {fn_noret[fk]=uint8(1)}
+            if (flp[fk] & uint8(2)) not=? uint8(0) {fn_has_calli[fk]=uint8(1)}
+        } else {
+            let nm=rel_fns.ptr[fk].name
+            if (nm as array<uint8>).length >? 0 {
+                if ocg_is_noreturn(nm) {fn_noret[fk]=uint8(1)}
+                else if nm =? "__owner_link" {fn_has_calli[fk]=uint8(1)}
+            }
+        }
+    }
     dirty[0]=uint8(1)
     let esc_list:array<int32>=[]
     let bfs_q:array<int32>=[]
     let faddr_seen:array<int32>=[]
     let faddr_done:ReturnIndex=0
-    let any_calli=false
     let all_dirty=false
 
     let ndef_a:array<uint8>=[]
@@ -2083,25 +2138,26 @@ opt_elide_bss_zero_inits=(@rel_fns:array<IrFn> @rel_by_index:array<int64> @roots
             }
 
             if op =? 'call' or op =? 'checked_add' or op =? 'checked_sub' or op =? 'checked_mul' {
-                ocg_flush_esc(dirty @esc_list)
                 let tlf=ReturnIndex(code[p].imm)
                 let ck=if tlf >=? 0 and tlf <? nby {ReturnIndex(rel_by[tlf])} else {-1}
+                if ck >=? 0 and ck <? nrel and fn_noret[ck] not=? uint8(0) {
+                    continue
+                }
+                ocg_flush_esc(dirty @esc_list)
                 if ck >=? 0 and ck <? nrel {
                     if fn_seen[ck] =? uint8(0) {
                         fn_seen[ck]=uint8(1)
                         bfs_q.push(int32<overflow='wrap'>(ck))
-                        ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen @bfs_q @faddr_seen @faddr_done @any_calli @all_dirty)
-                    } else if any_calli and faddr_done <? ReturnIndex(faddr_seen.length) {
-                        ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen @bfs_q @faddr_seen @faddr_done @any_calli @all_dirty)
+                        ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen fn_has_calli fn_noret @bfs_q @faddr_seen @faddr_done false @all_dirty)
+                    } else if fn_has_calli[ck] not=? uint8(0) and faddr_done <? ReturnIndex(faddr_seen.length) {
+                        ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen fn_has_calli fn_noret @bfs_q @faddr_seen @faddr_done true @all_dirty)
                     }
-                } else {
-                    any_calli=true
-                    ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen @bfs_q @faddr_seen @faddr_done @any_calli @all_dirty)
+                } else if op =? 'call' {
+                    ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen fn_has_calli fn_noret @bfs_q @faddr_seen @faddr_done true @all_dirty)
                 }
             } else if op =? 'calli' or op =? 'callc' {
                 ocg_flush_esc(dirty @esc_list)
-                any_calli=true
-                ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen @bfs_q @faddr_seen @faddr_done @any_calli @all_dirty)
+                ocg_drain_bfs(@rel_fns rel_by nby nrel obj_lo obj_hi nwords dirty fn_seen fn_has_calli fn_noret @bfs_q @faddr_seen @faddr_done true @all_dirty)
             } else if op =? 'memset' or op =? 'memcpy' or op =? 'vop' or op =? 'vst' or op =? 'syscall' or op =? 'intr' {
                 ocg_flush_esc(dirty @esc_list)
             }

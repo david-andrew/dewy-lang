@@ -16,8 +16,31 @@ let cr_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
 let cr_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
 let cr_host:ptr<CheckerResultHost>=$unsafe (uint64(0) as ptr<CheckerResultHost>)
 const CR_DISCARD:CRWord=8
+let cr_vret_tab:array<uint32>=[]
+let cr_vret_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let cr_vret_hi:CRWord=0
+cr_note_body_ret=(body:CRWord tag:uint8):>void=>$unsafe {
+    if body <=? 0 or body >=? 0x3FFFFFFF {return}
+    let vp=cr_vret_p
+    if vp =? (uint64(0) as ptr<uint32>) {
+        cr_vret_tab=fill(uint32(0) 2048)
+        vp=cr_vret_tab.ptr
+        cr_vret_p=vp
+        cr_vret_hi=0
+    } else if body <? cr_vret_hi {
+        # Safe if body was parsed inside a smaller fresh arena; only reset if nodes shrank.
+        if cr_nodes not=? (uint64(0) as ptr<array<Node>>) and CRWord(cr_nodes[0].length) <? cr_vret_hi {
+            mem_set(vp as ptr<uint8> 0 8192)
+            cr_vret_hi=0
+        }
+    }
+    if body + 1 >? cr_vret_hi {cr_vret_hi=body + 1}
+    vp[(body xor (body >> 11)) & 2047]=(uint32<overflow='wrap'>(body) << uint32(2)) | uint32(tag)
+}
 checker_results_bind=(store:ptr<array<Node>> runs:ptr<array<int32>> files:ptr<array<SrcFile>> host:ptr<CheckerResultHost>):>CRWord=>$unsafe {
-    cr_nodes=store; cr_lists=runs; cr_files=files; cr_host=host; 0
+    cr_nodes=store; cr_lists=runs; cr_files=files; cr_host=host
+    if cr_vret_p not=? (uint64(0) as ptr<uint32>) {mem_set(cr_vret_p as ptr<uint8> 0 8192); cr_vret_hi=0}
+    0
 }
 cr_pos_file=(p:CRWord):>CRWord=>{p >> 40}
 cr_nkids=(n:CRWord):>CRWord=>$unsafe {CRWord(cr_nodes[0].ptr[n].nlist)}
@@ -136,6 +159,18 @@ cr_has_value_return_walk=(n0:CRWord):>bool=>$unsafe {
 }
 cr_has_value_return=(n0:CRWord):>bool=>$unsafe {
     if n0 =? 0 {return false}
+    let vp=cr_vret_p
+    if vp not=? (uint64(0) as ptr<uint32>) and n0 <? 0x3FFFFFFF {
+        if CRWord(cr_nodes[0].length) <? cr_vret_hi {
+            mem_set(vp as ptr<uint8> 0 8192)
+            cr_vret_hi=0
+        } else {
+            let ent=vp[(n0 xor (n0 >> 11)) & 2047]
+            if (ent >> uint32(2)) =? uint32<overflow='wrap'>(n0) {
+                return (ent & uint32(3)) =? uint32(2)
+            }
+        }
+    }
     let skip=cr_skip_p
     if skip =? (uint64(0) as ptr<uint8>) {return cr_has_value_return_walk(n0)}
     let nd0=cr_nodes[0].ptr + n0

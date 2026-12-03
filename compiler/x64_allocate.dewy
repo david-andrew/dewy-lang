@@ -11,7 +11,7 @@ let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 from p"x64_encode.dewy" import (XWord XMM RBX RBP RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
-from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w)
+from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave vslot dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
@@ -32,6 +32,17 @@ let ra_sc_ord_storage:array<int32>=[]
 let ra_sc_off_storage:array<int64>=[]
 let ra_sc_slot_storage:array<int32>=[]
 let ra_sc_cap:XWord=0
+let ra_sl_lo:array<int32>=[]
+let ra_sl_hi:array<int32>=[]
+let ra_sl_esc:array<int8>=[]
+let ra_sl_z:array<int8>=[]
+let ra_sl_ord:array<int32>=[]
+let ra_sl_keys:array<int64>=[]
+let ra_sl_vmap:array<int32>=[]
+let ra_sl_boff:array<int64>=[]
+let ra_sl_bsz:array<int32>=[]
+let ra_sl_bal:array<int32>=[]
+let ra_sl_bend:array<int32>=[]
 let ra_any_tail:bool=false
 const ra_shell_gaps:array<int64>=[1093 364 121 40 13 4 1]
 let ra_cross_storage:array<int64>=[]
@@ -42,6 +53,9 @@ let ra_on = true
 let ra_prio = true
 let ra_allow_rbp:bool=false
 let ra_no_loops:bool=false
+let ra_priority:bool=false
+let ra_st_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let ra_st_n:XWord=0
 const callee_pool:array<int64>= [RBX  14  15  13  12  RBP]
 const is_callee:array<bool> = [false  false  false  true  false  true  false  false  false  false  false  false  true  true  true  true]
 const caller_pool:array<int64>= [R10  R11  R8  R9  RSI  RDI]
@@ -147,7 +161,7 @@ ra_materialize_starts=():>void=>$unsafe {
         i -= 1
     }
 }
-x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool=false no_loops:bool=false can_rsp:bool=false):>void=>$unsafe {
+x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool=false no_loops:bool=false can_rsp:bool=false slot_temp_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>) slot_temp_n:XWord=0):>void=>$unsafe {
     if hint_op_tab.length =? 0 {hint_op_init()}
     xr_ir = input
     xr_types=input[0].vtypes.ptr
@@ -155,6 +169,9 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     xr_kval=input[0].kval.ptr as ptr<XWord>
     xr_debug = debug
     xr_stats = stats
+    ra_priority = priority
+    ra_st_p = slot_temp_p
+    ra_st_n = slot_temp_n
     ra_allow_rbp = allow_rbp
     ra_no_loops = no_loops
     ra_can_rsp = can_rsp
@@ -2029,16 +2046,7 @@ layout_frame=():>void=>$unsafe {
     if XWord(slot_off.length) not=? ns {__set_len(slot_off ns)}
     let rsp_bottom=ra_allow_rbp and ns >? 0 and ((sm & (XWord(1) << 5)) not=? 0 or ra_no_loops)
     if rsp_bottom {
-        let slots=slot_off.ptr as ptr<XWord>
-        let sizes=xr_ir[0].slot_size.ptr
-        let aligns=xr_ir[0].slot_align.ptr
-        loop s in [0..ns) {
-            let sz:XWord=XWord(sizes[s])
-            if sz <=? 0 {slots[s] = 0; continue}
-            let al:XWord=XWord(aligns[s])
-            off = (off + sz + al - 1) & ((al - 1) xor -1)
-            slots[s] = -off
-        }
+        ra_layout_slots(@off)
     }
     let nv:XWord=XWord(xr_ir[0].vtypes.length)
     let vcap:XWord=cap(vspill)
@@ -2298,9 +2306,34 @@ layout_frame=():>void=>$unsafe {
         }
     }
     if not rsp_bottom and ns >? 0 {
-        let slots=slot_off.ptr as ptr<XWord>
-        let sizes=xr_ir[0].slot_size.ptr
-        let aligns=xr_ir[0].slot_align.ptr
+        ra_layout_slots(@off)
+    }
+    if not rsp_pack and ra_can_rsp and save_end >? 0 and off =? save_end {
+        off = save_end - 8
+    }
+    frame_size = (off + 15) & -16
+}
+ra_layout_slots=(@off:XWord):>void=>$unsafe {
+    let ns:XWord=XWord(xr_ir[0].slot_size.length)
+    let slots=slot_off.ptr as ptr<XWord>
+    let sizes=xr_ir[0].slot_size.ptr
+    let aligns=xr_ir[0].slot_align.ptr
+    let active:XWord=0
+    let tot_sz:XWord=0
+    let ntemp:XWord=0
+    if ra_priority and not xr_debug and ns >=? 4 {
+        let st_len0:XWord=ra_st_n
+        let st_p0=ra_st_p
+        loop s in [0..ns) {
+            let sz:XWord=XWord(sizes[s])
+            if sz >? 0 {
+                active += 1
+                tot_sz += sz
+                if s <? st_len0 and st_p0[s] not=? uint8(0) {ntemp += 1}
+            }
+        }
+    }
+    if not ra_priority or xr_debug or active <? 4 or tot_sz <? 256 or (ntemp <? 2 and tot_sz <? 512) {
         loop s in [0..ns) {
             let sz:XWord=XWord(sizes[s])
             if sz <=? 0 {slots[s] = 0; continue}
@@ -2308,11 +2341,288 @@ layout_frame=():>void=>$unsafe {
             off = (off + sz + al - 1) & ((al - 1) xor -1)
             slots[s] = -off
         }
+        return
     }
-    if not rsp_pack and ra_can_rsp and save_end >? 0 and off =? save_end {
-        off = save_end - 8
+    if ra_op_layout.length =? 0 {ra_op_layout=ir_operand_layouts()}
+    let nc:XWord=XWord(xr_ir[0].code.length)
+    let nv:XWord=XWord(xr_ir[0].vtypes.length)
+    if XWord(ra_sl_lo.length) <? ns {
+        let cap_s:XWord=max(ns  max(XWord(ra_sl_lo.length) * 2  64))
+        ra_sl_lo.resize(cap_s)
+        ra_sl_hi.resize(cap_s)
+        ra_sl_esc.resize(cap_s)
+        ra_sl_z.resize(cap_s)
+        ra_sl_ord.resize(cap_s)
+        ra_sl_keys.resize(cap_s)
+        ra_sl_boff.resize(cap_s)
+        ra_sl_bsz.resize(cap_s)
+        ra_sl_bal.resize(cap_s)
+        ra_sl_bend.resize(cap_s)
     }
-    frame_size = (off + 15) & -16
+    if XWord(ra_sl_vmap.length) <? nv {
+        let cap_v:XWord=max(nv  max(XWord(ra_sl_vmap.length) * 2  128))
+        ra_sl_vmap.resize(cap_v)
+    }
+    let sl_lo=ra_sl_lo.ptr
+    let sl_hi=ra_sl_hi.ptr
+    let sl_esc=ra_sl_esc.ptr
+    let sl_z=ra_sl_z.ptr
+    let vmap=ra_sl_vmap.ptr
+    let nc32=int32<overflow='wrap'>(nc)
+    loop s in [0..ns) {
+        sl_lo[s]=nc32
+        sl_hi[s]=int32(-1)
+        sl_esc[s]=if sizes[s] <=? int32(0) {int8(2)} else {int8(0)}
+        sl_z[s]=int8(0)
+    }
+    if nv >? 0 {mem_set(vmap as ptr<uint8>  255  nv * 4)}
+    let code_p=xr_code
+    let args_p=xr_ir[0].args.ptr
+    let vl=v_live
+    let loc_arr=vloc
+    let vsl_p=vslot
+    let st_len:XWord=ra_st_n
+    let st_p=ra_st_p
+    let op_lay=ra_op_layout.ptr
+    # Single fused pass: track single-def slot-address vregs (requiring first >= pos) and audit all uses.
+    loop pos in [0..nc) {
+        let ins=code_p + pos
+        let op=ins[0].op
+        if op =? 'slot' {
+            let s:XWord=XWord(ins[0].a)
+            if s >=? 0 and s <? ns {
+                let d:XWord=XWord(ins[0].dst)
+                let lo:XWord=pos
+                let hi:XWord=pos
+                if d >=? 0 and d <? nv {
+                    let vf:XWord=XWord(vl[d].first)
+                    let ve:XWord=XWord(vl[d].last)
+                    if vf >=? 0 and vf <? lo {lo=vf}
+                    if ve >? hi {hi=ve}
+                    if vl[d].ndef not=? int32(1) or vf <? pos {
+                        sl_esc[s]=int8(1)
+                    } else if vmap[d] =? int32(-1) {
+                        vmap[d]=int32<overflow='wrap'>(s)
+                    } else if XWord(vmap[d]) not=? s {
+                        if vmap[d] >=? int32(0) {sl_esc[XWord(vmap[d])]=int8(1)}
+                        sl_esc[s]=int8(1)
+                        vmap[d]=int32(-2)
+                    }
+                }
+                if lo <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(lo)}
+                if hi >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(hi)}
+            }
+            continue
+        }
+        if op =? 'zeroslots' {
+            let a0:XWord=XWord(ins[0].a)
+            let nb:XWord=XWord(ins[0].b)
+            loop k in [0..nb) {
+                let item:XWord=XWord(args_p[a0 + k])
+                if (item & 1) =? 0 {
+                    let s=item >> 1
+                    if s >=? 0 and s <? ns {
+                        sl_z[s]=int8(1)
+                        if pos <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(pos)}
+                        if pos >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(pos)}
+                    }
+                }
+            }
+            continue
+        }
+        let mode:XWord=XWord(op_lay[int64((ins as ptr<uint32>)[0])])
+        if (mode & (7 | IR_ARGS | IR_INDIRECT | IR_INDEX)) =? 0 {continue}
+        if op =? 'add' {
+            let d:XWord=XWord(ins[0].dst)
+            if d >=? 0 and d <? nv and loc_arr[d] =? LOC_SLOT {
+                let s:XWord=XWord(vsl_p[d])
+                if s >=? 0 and s <? ns {
+                    let vf:XWord=XWord(vl[d].first)
+                    let ve:XWord=XWord(vl[d].last)
+                    if vf >=? 0 and vf <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(vf)}
+                    if ve >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(ve)}
+                    if vl[d].ndef not=? int32(1) or vf <? pos {sl_esc[s]=int8(1)}
+                    else if vmap[d] =? int32(-1) {vmap[d]=int32<overflow='wrap'>(s)}
+                    else if XWord(vmap[d]) not=? s {
+                        if vmap[d] >=? int32(0) {sl_esc[XWord(vmap[d])]=int8(1)}
+                        sl_esc[s]=int8(1)
+                        vmap[d]=int32(-2)
+                    }
+                }
+            }
+        } else if op =? 'mov' {
+            let a:XWord=XWord(ins[0].a)
+            let d:XWord=XWord(ins[0].dst)
+            if a >=? 0 and a <? nv and vmap[a] >=? int32(0) and d >=? 0 and d <? nv {
+                let s:XWord=XWord(vmap[a])
+                let vf:XWord=XWord(vl[d].first)
+                let ve:XWord=XWord(vl[d].last)
+                if vf >=? 0 and vf <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(vf)}
+                if ve >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(ve)}
+                if vl[d].ndef not=? int32(1) or vf <? pos {sl_esc[s]=int8(1)}
+                else if vmap[d] =? int32(-1) {vmap[d]=int32<overflow='wrap'>(s)}
+                else if XWord(vmap[d]) not=? s {
+                    if vmap[d] >=? int32(0) {sl_esc[XWord(vmap[d])]=int8(1)}
+                    sl_esc[s]=int8(1)
+                    vmap[d]=int32(-2)
+                }
+            }
+        } else if op =? 'callc' and ins[0].imm not=? 0 {
+            let rs:XWord=XWord(ins[0].imm) >> 16
+            if rs >=? 0 and rs <? ns {sl_esc[rs]=int8(1)}
+        }
+        let n_op=mode & 7
+        if n_op >=? 1 {
+            let u:XWord=XWord(ins[0].a)
+            if u >=? 0 and u <? nv and vmap[u] >=? int32(0) {
+                let s:XWord=XWord(vmap[u])
+                if pos <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(pos)}
+                if pos >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(pos)}
+                let safe_a=op =? 'load' or op =? 'store' or op =? 'copy' or op =? 'zero' or op =? 'memcpy' or op =? 'memset' or op =? 'eq' or op =? 'ne' or op =? 'lts' or op =? 'les' or op =? 'gts' or op =? 'ges' or op =? 'ltu' or op =? 'leu' or op =? 'gtu' or op =? 'geu'
+                if not safe_a {
+                    if op =? 'add' or op =? 'mov' {
+                        let d:XWord=XWord(ins[0].dst)
+                        if not (d >=? 0 and d <? nv and XWord(vmap[d]) =? s) {sl_esc[s]=int8(1)}
+                    } else {
+                        sl_esc[s]=int8(1)
+                    }
+                }
+            }
+        }
+        if n_op >=? 2 {
+            let u:XWord=XWord(ins[0].b)
+            if u >=? 0 and u <? nv and vmap[u] >=? int32(0) {
+                let s:XWord=XWord(vmap[u])
+                if pos <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(pos)}
+                if pos >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(pos)}
+                let safe_b=op =? 'copy' or op =? 'memcpy' or op =? 'eq' or op =? 'ne' or op =? 'lts' or op =? 'les' or op =? 'gts' or op =? 'ges' or op =? 'ltu' or op =? 'leu' or op =? 'gtu' or op =? 'geu'
+                if not safe_b {sl_esc[s]=int8(1)}
+            }
+        }
+        if n_op >=? 3 or (mode & IR_INDIRECT) not=? 0 {
+            let u:XWord=XWord(ins[0].c)
+            if u >=? 0 and u <? nv and vmap[u] >=? int32(0) {sl_esc[XWord(vmap[u])]=int8(1)}
+        }
+        if (mode & IR_INDEX) not=? 0 and (XWord(ins[0].c) & 1) not=? 0 {
+            let u:XWord=if (mode & IR_STORE) not=? 0 {XWord(ins[0].dst)} else {XWord(ins[0].b)}
+            if u >=? 0 and u <? nv and vmap[u] >=? int32(0) {sl_esc[XWord(vmap[u])]=int8(1)}
+        }
+        if (mode & IR_ARGS) not=? 0 {
+            let a0:XWord=XWord(ins[0].a)
+            let nb:XWord=XWord(ins[0].b)
+            let is_direct=op =? 'call'
+            loop k in [0..nb) {
+                let u:XWord=XWord(args_p[a0 + k])
+                if u >=? 0 and u <? nv and vmap[u] >=? int32(0) {
+                    let s:XWord=XWord(vmap[u])
+                    if pos <? XWord(sl_lo[s]) {sl_lo[s]=int32<overflow='wrap'>(pos)}
+                    if pos >? XWord(sl_hi[s]) {sl_hi[s]=int32<overflow='wrap'>(pos)}
+                    if not is_direct or not (s <? st_len and st_p[s] not=? uint8(0)) {
+                        sl_esc[s]=int8(1)
+                    }
+                }
+            }
+        }
+    }
+    # Extend intervals across any enclosing/overlapped loops (innermost to outermost).
+    let nloops:XWord=XWord(loop_s.length)
+    if nloops >? 0 {
+        let ls_p=loop_s.ptr
+        let le_p=loop_e.ptr
+        loop s in [0..ns) {
+            if sl_esc[s] not=? int8(0) or sl_hi[s] <? sl_lo[s] {continue}
+            let is_t=s <? st_len and st_p[s] not=? uint8(0) and sl_z[s] =? int8(0)
+            let slo:XWord=XWord(sl_lo[s])
+            let shi:XWord=XWord(sl_hi[s])
+            let li:XWord=nloops - 1
+            loop li >=? 0 {
+                let ls:XWord=XWord(ls_p[li])
+                let le:XWord=XWord(le_p[li])
+                if slo <=? le and shi >=? ls {
+                    if not is_t or slo <? ls or shi >? le {
+                        if ls <? slo {slo=ls}
+                        if le >? shi {shi=le}
+                    }
+                }
+                li -= 1
+            }
+            sl_lo[s]=int32<overflow='wrap'>(slo)
+            sl_hi[s]=int32<overflow='wrap'>(shi)
+        }
+    }
+    # Lay out escaped slots linearly; collect colorable live slots.
+    let ord_p=ra_sl_ord.ptr
+    let key_p=ra_sl_keys.ptr as ptr<XWord>
+    let ncol:XWord=0
+    loop s in [0..ns) {
+        let sz:XWord=XWord(sizes[s])
+        if sz <=? 0 {slots[s]=0; continue}
+        if sl_esc[s] =? int8(0) {
+            if sl_hi[s] <? sl_lo[s] {
+                slots[s]=0
+                continue
+            }
+            ord_p[ncol]=int32<overflow='wrap'>(s)
+            let inv_sz:XWord=0x7FFFFFFF - (if sz <? 0x7FFFFFFF {sz} else {0x7FFFFFFF})
+            key_p[ncol]=(XWord(sl_lo[s]) << 32) | inv_sz
+            ncol += 1
+        } else {
+            let al:XWord=XWord(aligns[s])
+            off = (off + sz + al - 1) & ((al - 1) xor -1)
+            slots[s] = -off
+        }
+    }
+    if ncol >? 1 {
+        let gaps=ra_shell_gaps.ptr
+        loop gi in [XWord(0)..XWord(7)) {
+            let gap=XWord(gaps[gi])
+            if gap >=? ncol {continue}
+            loop i in [gap..ncol) {
+                let kv=key_p[i]
+                let sv=ord_p[i]
+                let j=i
+                loop j >=? gap and key_p[j - gap] >? kv {
+                    key_p[j]=key_p[j - gap]
+                    ord_p[j]=ord_p[j - gap]
+                    j -= gap
+                }
+                key_p[j]=kv
+                ord_p[j]=sv
+            }
+        }
+    }
+    let boff=ra_sl_boff.ptr as ptr<XWord>
+    let bsz=ra_sl_bsz.ptr
+    let bal=ra_sl_bal.ptr
+    let bend=ra_sl_bend.ptr
+    let nbins:XWord=0
+    loop i in [0..ncol) {
+        let s:XWord=XWord(ord_p[i])
+        let sz:XWord=XWord(sizes[s])
+        let al:XWord=XWord(aligns[s])
+        let lo:XWord=XWord(sl_lo[s])
+        let hi:XWord=XWord(sl_hi[s])
+        let pick:XWord=-1
+        let pick_sz:XWord=0x7FFFFFFFFFFFFFFF
+        loop k in [0..nbins) {
+            if XWord(bend[k]) <? lo and XWord(bal[k]) >=? al and XWord(bsz[k]) >=? sz and XWord(bsz[k]) <? pick_sz {
+                pick=k
+                pick_sz=XWord(bsz[k])
+            }
+        }
+        if pick >=? 0 {
+            slots[s]=boff[pick]
+            bend[pick]=int32<overflow='wrap'>(hi)
+        } else {
+            off = (off + sz + al - 1) & ((al - 1) xor -1)
+            slots[s]=-off
+            boff[nbins]=-off
+            bsz[nbins]=int32<overflow='wrap'>(sz)
+            bal[nbins]=int32<overflow='wrap'>(al)
+            bend[nbins]=int32<overflow='wrap'>(hi)
+            nbins += 1
+        }
+    }
 }
 ra_pressure=(active:ptr<int64> n:XWord pos:XWord):>void=>$unsafe {
     let xr_callee_pool=callee_pool.ptr as ptr<XWord>

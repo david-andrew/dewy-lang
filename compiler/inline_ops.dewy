@@ -4,7 +4,7 @@ from p"callback_specialize.jo" import (callback_calls)
 from p"check.jo" import (target_wasm)
 from p"inline.jo" import (FAST_CALLBACK_MAX INLINE_LOOPY_CALLER_MAX INLINE_LOOP_MAX INLINE_MAX INLINE_SPECIALIZE_CALLER_MAX INLINE_SPECIALIZE_GROWTH INLINE_SPECIALIZE_MAX INLINE_WRAPPER_MAX fast_by_index fast_callback_depth fast_callback_sites fast_fns fast_inline_loop_only fast_loop_only fast_moves inl_calls inl_const_growth inl_const_target inline_body_cache inline_branch_body inline_branch_cache inline_live_cache inline_nv_cache rel_by_index rel_fns)
 from p"ir.jo" import (M_INDEX VI VK dbg_on ir kc_fn)
-from p"ir_builders.dewy" import (ir_fn_has_loop is_kv k_vreg new_slot vreg vtype)
+from p"ir_builders.dewy" import (fn_slot_temp ir_fn_has_loop ir_load_slot_temp ir_reset_slot_temp ir_save_slot_temp is_kv k_vreg new_slot vreg vtype)
 from p"ir_types.dewy" import (Ins IrFn Op)
 from p"opt.jo" import (kills_memory)
 from p"opt_core.dewy" import (o_simplify_kind)
@@ -333,6 +333,7 @@ rel_collect=():>void=>{
     loop rel_by_index.length <=? ir.fn_index {rel_by_index.push(-1)}
     rel_by_index[ir.fn_index]=rel_fns.length
     rel_fns.push(ir)
+    ir_save_slot_temp(ir.fn_index)
 }
 # 0: not inlined, 1: small (inlined anywhere), 2: a leaf inlined into loops, 3: the same with a
 # loop of its own (into callers that are not large: in a large one, what its loop keeps in
@@ -474,6 +475,7 @@ inline_cache_clear=():>void=>{
     inline_live_cache=[]
     inline_body_cache=[]
     inline_nv_cache=[]
+    ir_reset_slot_temp()
 }
 # the callee to inline for a call in a loop nest `depth` deep (-1: none)
 inline_target=(ins:Ins depth:InlineWord self_pos:InlineWord snap:array<IrFn> can:array<int64>):>InlineWord=>{
@@ -776,7 +778,10 @@ inline_call=(call:Ins callee:IrFn @out:array<Ins>):>void=>$unsafe {
         __set_len(inl_sm_pool nsl)
     }
     let slots=inl_sm_pool.ptr
-    loop s in [0..nsl) {slots[s]=new_slot(InlineWord(callee.slot_size.ptr[s]) InlineWord(callee.slot_align.ptr[s]))}
+    let c_fi=callee.fn_index
+    let c_st_len:InlineWord=if c_fi >=? 0 and c_fi <? fn_slot_temp.length {InlineWord(fn_slot_temp[c_fi].length)} else {0}
+    let c_st_p=if c_st_len >? 0 {fn_slot_temp[c_fi].ptr} else {uint64(0) as ptr<uint8>}
+    loop s in [0..nsl) {slots[s]=new_slot(InlineWord(callee.slot_size.ptr[s]) InlineWord(callee.slot_align.ptr[s]) s <? c_st_len and c_st_p[s] not=? uint8(0))}
     loop k in [0..InlineWord(call.b)) {
         let p=mapped[k]
         out.push(Ins['mov' int32<overflow='wrap'>(vtype(p)) int32<overflow='wrap'>(p) ir.args.ptr[InlineWord(call.a)+k] 0 0 0 0])
@@ -837,6 +842,7 @@ inline_into=(self_pos:int64 snap:array<IrFn> can:array<int64>):>bool=>$unsafe {
         }
     }
     if positions.length =? 0 {return false}
+    ir_load_slot_temp(ir.fn_index)
     let out:array<Ins>=[]
     out.reserve(old.length*2)
     let start:InlineWord=0
@@ -848,6 +854,7 @@ inline_into=(self_pos:int64 snap:array<IrFn> can:array<int64>):>bool=>$unsafe {
     }
     inline_span(@out instructions start old.length-start)
     ir.code=out
+    ir_save_slot_temp(ir.fn_index)
     o_copy_forward()
     true
 }

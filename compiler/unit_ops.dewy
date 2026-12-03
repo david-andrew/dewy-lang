@@ -15,7 +15,7 @@ from p"check.jo" import (game_lookup_ok lib_dir syms target_wasm universe)
 from p"check_metadata.dewy" import (no_web_check op_text)
 from p"checks_thin.dewy" import (resolve_type)
 from p"checker_expr.dewy" import (check_expr lookup)
-from p"checker_state.dewy" import (SK)
+from p"checker_state.dewy" import (SK psite_move psite_note)
 from p"checker_tokens.dewy" import (Tok)
 from p"checker_types.dewy" import (TypeInfo)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_str)
@@ -217,12 +217,15 @@ quantity_coerce=(n:UnitWord target:UnitWord):>int64=>$unsafe {
     # must not point back to n after n is replaced by the converted result.
     let source_copy=nodes.length
     nodes.push(nodes.ptr[n])
+    psite_move(n source_copy)
     let a=quantity_number(source_copy)
     # Do not mutate a source node that may be shared with a place or another use.
     let copy=nodes.length
     nodes.push(nodes.ptr[a])
+    psite_move(a copy)
     coerce(copy quantity_base(target));
     nodes.ptr[n]=nodes.ptr[copy]
+    psite_move(copy n)
     wrap_conv(n CV.none_ target)
     add_flag(n NF_CHECKED)
     n
@@ -237,6 +240,7 @@ quantity_transmute=(n:UnitWord a:UnitWord from_:UnitWord to:UnitWord):>int64=>$u
         return quantity_constant(n q.numerator q.denominator quantity_dimension(to) to q.shown)
     }
     nodes.ptr[n]=nodes.ptr[a]
+    psite_move(a n)
     wrap_conv(n CV.none_ to)
     add_flag(n NF_CHECKED)
     last_checked=n
@@ -333,6 +337,7 @@ quantity_binary_plain=(n:UnitWord a:UnitWord b:UnitWord expected:UnitWord):>int6
         if q.numerator =? 1 and q.denominator =? 1 {
             let built=quantity_number(value)
             nodes.ptr[n]=nodes.ptr[built]
+            psite_move(built n)
             # (n is now the number's own node: `(x / 7) * 1s` keeps x / 7's divisor proof)
             move_divisor(built n)
             return quantity_result(n dim)
@@ -386,6 +391,7 @@ quantity_arithmetic_plain=(n:UnitWord name:UnitWord a:UnitWord b:UnitWord expect
             if q.numerator =? 1 and q.denominator =? 1 {
                 let built=quantity_number(a)
                 nodes.ptr[n]=nodes.ptr[built]
+                psite_move(built n)
                 return quantity_result(n dim)
             }
         }
@@ -472,6 +478,7 @@ runtime_call=(n:UnitWord fname:string args:array<int64> result:UnitWord):>int64=
     nodes.ptr[n].aux=0
     set_list(n args)
     nodes.ptr[n].sym=int32(runtime_fn(fname))
+    psite_note(n)
     nodes.ptr[n].type=int32(result)
     add_flag(n NF_CHECKED)
     last_checked=n
@@ -486,6 +493,7 @@ rational_helper_call=(n:UnitWord fname:string a:UnitWord expected:UnitWord):>int
     set_list(c [a])
     let t=check_expr(c expected)
     nodes.ptr[n]=nodes.ptr[last_checked]
+    psite_move(last_checked n)
     last_checked=n
     t
 }
@@ -641,6 +649,7 @@ quantity_operation=(op:Tok a:UnitWord b:UnitWord pos:UnitWord):>int64=>{
 # (n becomes the checked e, tagged)
 quantity_become=(n:UnitWord e:UnitWord tag:UnitWord):>int64=>$unsafe {
     nodes.ptr[n]=nodes.ptr[e]
+    psite_move(e n)
     # (an exact division's divisor obligation moves with its call)
     move_divisor(e n)
     last_checked=n
@@ -971,6 +980,7 @@ quantity_as_unit=(n:UnitWord):>int64=>$unsafe {
     let xq=quantity_tags[quantity_tag(xt)]
     let tag=if xq.delta {intern_quantity_tag(shown 0 true)} else {intern_quantity_tag(shown xq.origin false)}
     nodes.ptr[n]=nodes.ptr[x]
+    psite_move(x n)
     last_checked=n
     quantity_retag(n tag)
 }
@@ -1104,6 +1114,7 @@ task_duration_value=(n:UnitWord a0:UnitWord):>int64=>$unsafe {
         let d=time_record_duration(t a "a deadline" "within(24hour @get(url))" nodes.ptr[n].pos)
         if d not=? 0 {
             nodes.ptr[n]=nodes.ptr[d]
+            psite_move(d n)
             return T_INT
         }
     }
@@ -1126,5 +1137,6 @@ task_duration_value=(n:UnitWord a0:UnitWord):>int64=>$unsafe {
     }
     else if is_float(base) {ns=bc_call("__task_seconds" [quantity_float(number)] nodes.ptr[n].pos)} else {fatal(nodes.ptr[a].pos "unsupported time representation for a deadline")}
     nodes.ptr[n]=nodes.ptr[ns]
+    psite_move(ns n)
     check_expr(n T_INT)
 }

@@ -33,6 +33,7 @@ from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"lower_helpers.dewy" import (value_helper_calls)
 from p"isolation_ops.dewy" import (isolation_children)
+from p"checker_state.dewy" import (psite_buf_p psite_head psite_reset)
 # Demanded panic inventory; shared state has one owner in effects.jo.
 PanicWord:type=int64<overflow='wrap'>
 let panic_walk_stack:array<int32>=[]
@@ -185,6 +186,7 @@ panic_lib_maybe_exempt=(callee:PanicWord):>bool=>$unsafe {
     panic_lib_maybe_exempt_slow(callee)
 }
 effect_panics_reset=():>void=>$unsafe {
+    psite_reset()
     panic_path_fmt=""
     panic_exempt_kind.clear()
     panic_exempt_name_flags.clear()
@@ -744,6 +746,49 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         n=PanicWord(st[sp])
     }
 }
+panic_psite_replay=(f:PanicWord):>bool=>$unsafe {
+    let cur=PanicWord(psite_head.ptr[f])
+    if cur =? 0 {return true}
+    if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
+    let ktbl=panic_ktbl_p
+    let edge_mark=panic_edges.length
+    let w_mark=panic_witness.ptr[f]
+    let v_mark=if f <? panic_via.length {panic_via.ptr[f]} else {0}
+    let l_mark=panic_local.ptr[f]
+    let d_mark=panic_draw and f <? draw_required.length and draw_required.ptr[f]
+    panic_cur_f=f
+    let nodes_p=nodes.ptr
+    let bp=psite_buf_p
+    loop cur >? 0 {
+        if panic_stop and panic_witness.ptr[f] not=? 0 {return true}
+        let entry=bp[cur - 1]
+        let n=PanicWord(entry & 0xffffffff)
+        cur=PanicWord(entry >> 32)
+        if n <=? 0 or n >=? nodes.length {continue}
+        let k=nodes_p[n].kind
+        loop k =? 'conv' or k =? 'narrow' or (k =? 'call' and nodes_p[n].aux =? int32(3) and nodes_p[n].nlist =? int32(1)) {
+            n=if k =? 'call' {PanicWord(lists.ptr[PanicWord(nodes_p[n].list)])} else {PanicWord(nodes_p[n].a)}
+            if n <=? 0 {break}
+            k=nodes_p[n].kind
+        }
+        if n <=? 0 {continue}
+        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint32>)[0])])
+        if info >=? 32 {
+            if (info & 128) =? 0 or nodes_p[n].aux =? 1 {
+                if panic_walk_site(n info) {return true}
+                nodes_p=nodes.ptr
+            }
+        } else if (info & 64) =? 0 {
+            panic_edges.truncate(edge_mark)
+            panic_witness.ptr[f]=w_mark
+            if f <? panic_via.length {panic_via.ptr[f]=v_mark}
+            panic_local.ptr[f]=l_mark
+            if panic_draw and f <? draw_required.length {draw_required.ptr[f]=d_mark}
+            return false
+        }
+    }
+    true
+}
 # The full walk is needed only when fact demand did not inventory the body.
 panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if root =? 0 or (panic_stop and panic_witness.ptr[f] not=? 0) {return}
@@ -802,6 +847,12 @@ panic_scan=(f:PanicWord):>void=>$unsafe {
         if cached_sites not=? none {
             let sites=cached_sites
             loop n in sites {panic_site(f n);}
+            panic_edge_end.ptr[f] = panic_edges.length;
+            return
+        }
+    }
+    if f >=? 0 and f <? psite_head.length and psite_head.ptr[f] >=? int32(0) {
+        if psite_head.ptr[f] =? int32(0) or panic_psite_replay(f) {
             panic_edge_end.ptr[f] = panic_edges.length;
             return
         }
@@ -885,7 +936,8 @@ panic_call_edges=(f:PanicWord root:PanicWord=0):>array<int64>=>$unsafe {
     panic_stop=false
     panic_draw=false
     panic_calls_only=true
-    panic_node(f (if root =? 0 {PanicWord(fns.ptr[f].body)} else {root}))
+    if root =? 0 and f >=? 0 and f <? psite_head.length and psite_head.ptr[f] >=? int32(0) and (psite_head.ptr[f] =? int32(0) or panic_psite_replay(f)) {}
+    else {panic_node(f (if root =? 0 {PanicWord(fns.ptr[f].body)} else {root}))}
     panic_calls_only=false
     panic_stop=stop
     panic_draw=draw

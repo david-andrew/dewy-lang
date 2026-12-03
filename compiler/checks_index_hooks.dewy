@@ -24,6 +24,7 @@ from p"type_ops.dewy" import (dt mk_typeval)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_sval node_with_aux2 node_with_sval)
+from p"checker_state.dewy" import (psite_pause psite_resume)
 
 IndexHookWord:type=int64<overflow='wrap'>
 # The receiver prelude of `x[i]` runs in checker_receivers.dewy; these are its services.
@@ -33,7 +34,9 @@ index_end=(n:int64 expected:int64):>int64=>$unsafe {
     let name="$index_source{bc_count}"
     bc_count += 1
     let source=IndexHookWord(nodes.ptr[n].a)
+    let saved_pf=psite_pause()
     let source_type=prune(check_expr(clone(source) 0))
+    psite_resume(saved_pf)
     let source_kind=types.ptr[source_type].kind
     let stable=(source_kind =? 'array' or source_kind =? 'str_' or source_kind =? 'fixed') and pool_update_read(last_checked) and dewy_end_arithmetic(IndexHookWord(nodes.ptr[n].b) IndexHookWord(node_sval(nodes.ptr[n].op_ext)))
     if stable and not ide_on {

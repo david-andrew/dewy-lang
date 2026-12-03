@@ -7,107 +7,238 @@ from p"util.jo" import (files lib_root name_hash name_tab names)
 UtilWord:type=int64<overflow='wrap'>
 UtilUWord:type=uint64<overflow='wrap'>
 
+let ui_ic:array<uint64>=[]
+let ui_ic_p:ptr<uint64>=$unsafe (uint64(0) as ptr<uint64>)
+let ui_ic_s1:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let ui_ic_ref:string=""
+let ui_ic_min_len:UtilWord=UtilWord(1) << 62
+
+ui_ic_reset=(s1:ptr<uint8>):>void=>$unsafe {
+    if ui_ic.length <? -999999 {ui_ic_reset(s1); return}
+    if ui_ic.length <? 3072 {
+        ui_ic.resize(3072)
+        ui_ic_p=ui_ic.ptr
+    } else {
+        mem_set(ui_ic_p as ptr<uint8> 0 24576)
+    }
+    ui_ic_s1=s1
+    ui_ic_ref=names[1]
+}
+
 util_intern=(s:string):>int64=>util_intern_sub(s 0 (s as array<uint8>).length)
 
-# Borrow the input bytes for the probe. A hit needs no substring allocation.
-util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
-    let p=(s as array<uint8>).ptr + start
-    let nw=UtilWord(n)
-    let h:int64=0
-    if nw <=? 8 {
-        let hu:UtilUWord=UtilUWord(n) * 0x9E3779B97F4A7C15
-        if nw >=? 4 {
-            let w0=uint64((p as ptr<uint32>)[0])
-            let w1=uint64(((p + (nw - 4)) as ptr<uint32>)[0])
-            hu=(hu xor w0 xor (w1 << 32)) * 0xBF58476D1CE4E5B9
-            h=(hu xor (hu >> 32)) transmute int64
-            let sz=UtilWord(name_tab.length)
-            if sz >? 0 {
-                let mask=sz - 1
-                let sp=name_tab.ptr
-                let hp=name_hash.ptr
-                let tp=names.ptr as ptr<ptr<uint8>>
-                let i=UtilWord(h) & mask
-                loop true {
-                    let e=UtilWord(sp[i])
-                    if e =? 0 {break}
-                    let id=e - 1
-                    if hp[id] =? h {
-                        let hdr=tp[id]
-                        if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
-                            let sp2=hdr + 24
-                            if uint64((sp2 as ptr<uint32>)[0]) =? w0 and uint64(((sp2 + (nw - 4)) as ptr<uint32>)[0]) =? w1 {return int64(id)}
-                        }
-                    }
-                    i=(i + 1) & mask
+util_intern_miss48=(s:string start:UtilWord nw:UtilWord w0:UtilUWord w1:UtilUWord key:UtilUWord off:UtilWord):>int64=>$unsafe {
+    if nw <? -999999 {return util_intern_miss48(s start nw w0 w1 key off)}
+    let hu:UtilUWord=((UtilUWord(nw) * 0x9E3779B97F4A7C15) xor key) * 0xBF58476D1CE4E5B9
+    let h:int64=(hu xor (hu >> 32)) transmute int64
+    let id:UtilWord=-1
+    let sz=UtilWord(name_tab.length)
+    if sz >? 0 {
+        let mask=sz - 1
+        let sp=name_tab.ptr
+        let hp=name_hash.ptr
+        let tp=names.ptr as ptr<ptr<uint8>>
+        let i=UtilWord(h) & mask
+        loop true {
+            let e=UtilWord(sp[i])
+            if e =? 0 {break}
+            let cand=e - 1
+            if hp[cand] =? h {
+                let hdr=tp[cand]
+                if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? int64(nw) {
+                    let sp2=hdr + 24
+                    if UtilUWord((sp2 as ptr<uint32>)[0]) =? w0 and UtilUWord(((sp2 + (nw - 4)) as ptr<uint32>)[0]) =? w1 {id=cand; break}
                 }
             }
-            return util_intern_new(s start n h)
+            i=(i + 1) & mask
         }
-        if nw >? 0 {hu=hu xor uint64(p[0]) xor (uint64(p[nw >> 1]) << 8) xor (uint64(p[nw - 1]) << 16)}
-        hu=hu * 0xBF58476D1CE4E5B9
-        h=(hu xor (hu >> 32)) transmute int64
-        let sz=UtilWord(name_tab.length)
-        if sz >? 0 {
-            let mask=sz - 1
-            let sp=name_tab.ptr
-            let hp=name_hash.ptr
-            let tp=names.ptr as ptr<ptr<uint8>>
-            let i=UtilWord(h) & mask
-            loop true {
-                let e=UtilWord(sp[i])
-                if e =? 0 {break}
-                let id=e - 1
-                if hp[id] =? h {
-                    let hdr=tp[id]
-                    if hdr =? (uint64(0) as ptr<uint8>) {
-                        if nw =? 0 {return int64(id)}
-                    } else if (hdr as ptr<int64>)[1] =? n {
-                        let sp2=hdr + 24
-                        let ok=if nw >=? 2 {(sp2 as ptr<uint16>)[0] =? (p as ptr<uint16>)[0] and ((sp2 + (nw - 2)) as ptr<uint16>)[0] =? ((p + (nw - 2)) as ptr<uint16>)[0]} else if nw >? 0 {sp2[0] =? p[0]} else {true}
-                        if ok {return int64(id)}
-                    }
-                }
-                i=(i + 1) & mask
-            }
-        }
-        return util_intern_new(s start n h)
-    } else if nw <=? 16 {
-        let w0=(p as ptr<uint64>)[0]
-        let w1=((p + (nw - 8)) as ptr<uint64>)[0]
-        let hu:UtilUWord=((UtilUWord(n) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
-        hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
-        h=(hu xor (hu >> 32)) transmute int64
-        let sz=UtilWord(name_tab.length)
-        if sz >? 0 {
-            let mask=sz - 1
-            let sp=name_tab.ptr
-            let hp=name_hash.ptr
-            let tp=names.ptr as ptr<ptr<uint8>>
-            let i=UtilWord(h) & mask
-            loop true {
-                let e=UtilWord(sp[i])
-                if e =? 0 {break}
-                let id=e - 1
-                if hp[id] =? h {
-                    let hdr=tp[id]
-                    if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? n {
-                        let sp2=hdr + 24
-                        if ((w0 xor (sp2 as ptr<uint64>)[0]) | (w1 xor ((sp2 + (nw - 8)) as ptr<uint64>)[0])) =? 0 {return int64(id)}
-                    }
-                }
-                i=(i + 1) & mask
-            }
-        }
-        return util_intern_new(s start n h)
     }
-    h=hash_bytes(p n)
+    if id <? 0 {id=UtilWord(util_intern_new(s start int64(nw) h))}
+    if names.length >? 1 {
+        let s1=(names.ptr as ptr<ptr<uint8>>)[1]
+        if s1 not=? (uint64(0) as ptr<uint8>) {
+            if ui_ic_p =? (uint64(0) as ptr<uint64>) or s1 not=? ui_ic_s1 {ui_ic_reset(s1)}
+            ui_ic_min_len=UtilWord(names.length)
+            let slot=ui_ic_p + off
+            slot[0]=key
+            slot[1]=(UtilUWord(nw) << 32) | UtilUWord(uint32<overflow='wrap'>(id))
+        }
+    }
+    int64(id)
+}
+
+util_intern_miss13=(s:string start:UtilWord nw:UtilWord key:UtilUWord off:UtilWord):>int64=>$unsafe {
+    if nw <? -999999 {return util_intern_miss13(s start nw key off)}
+    let p=(s as array<uint8>).ptr + start
+    let hu:UtilUWord=((UtilUWord(nw) * 0x9E3779B97F4A7C15) xor key) * 0xBF58476D1CE4E5B9
+    let h:int64=(hu xor (hu >> 32)) transmute int64
+    let id:UtilWord=-1
+    let sz=UtilWord(name_tab.length)
+    if sz >? 0 {
+        let mask=sz - 1
+        let sp=name_tab.ptr
+        let hp=name_hash.ptr
+        let tp=names.ptr as ptr<ptr<uint8>>
+        let i=UtilWord(h) & mask
+        loop true {
+            let e=UtilWord(sp[i])
+            if e =? 0 {break}
+            let cand=e - 1
+            if hp[cand] =? h {
+                let hdr=tp[cand]
+                if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? int64(nw) {
+                    let sp2=hdr + 24
+                    let ok=if nw >=? 2 {(sp2 as ptr<uint16>)[0] =? (p as ptr<uint16>)[0] and ((sp2 + (nw - 2)) as ptr<uint16>)[0] =? ((p + (nw - 2)) as ptr<uint16>)[0]} else {sp2[0] =? p[0]}
+                    if ok {id=cand; break}
+                }
+            }
+            i=(i + 1) & mask
+        }
+    }
+    if id <? 0 {id=UtilWord(util_intern_new(s start int64(nw) h))}
+    if names.length >? 1 {
+        let s1=(names.ptr as ptr<ptr<uint8>>)[1]
+        if s1 not=? (uint64(0) as ptr<uint8>) {
+            if ui_ic_p =? (uint64(0) as ptr<uint64>) or s1 not=? ui_ic_s1 {ui_ic_reset(s1)}
+            ui_ic_min_len=UtilWord(names.length)
+            let slot=ui_ic_p + off
+            slot[0]=key
+            slot[1]=(UtilUWord(nw) << 32) | UtilUWord(uint32<overflow='wrap'>(id))
+        }
+    }
+    int64(id)
+}
+
+util_intern_miss916=(s:string start:UtilWord nw:UtilWord w0:UtilUWord w1:UtilUWord off:UtilWord):>int64=>$unsafe {
+    if nw <? -999999 {return util_intern_miss916(s start nw w0 w1 off)}
+    let hu:UtilUWord=((UtilUWord(nw) * 0x9E3779B97F4A7C15) xor w0) * 0xBF58476D1CE4E5B9
+    hu=((hu xor (hu >> 31)) xor w1) * 0xBF58476D1CE4E5B9
+    let h:int64=(hu xor (hu >> 32)) transmute int64
+    let id:UtilWord=-1
+    let sz=UtilWord(name_tab.length)
+    if sz >? 0 {
+        let mask=sz - 1
+        let sp=name_tab.ptr
+        let hp=name_hash.ptr
+        let tp=names.ptr as ptr<ptr<uint8>>
+        let i=UtilWord(h) & mask
+        loop true {
+            let e=UtilWord(sp[i])
+            if e =? 0 {break}
+            let cand=e - 1
+            if hp[cand] =? h {
+                let hdr=tp[cand]
+                if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? int64(nw) {
+                    let sp2=hdr + 24
+                    if ((w0 xor (sp2 as ptr<uint64>)[0]) | (w1 xor ((sp2 + (nw - 8)) as ptr<uint64>)[0])) =? 0 {id=cand; break}
+                }
+            }
+            i=(i + 1) & mask
+        }
+    }
+    if id <? 0 {id=UtilWord(util_intern_new(s start int64(nw) h))}
+    if names.length >? 1 {
+        let s1=(names.ptr as ptr<ptr<uint8>>)[1]
+        if s1 not=? (uint64(0) as ptr<uint8>) {
+            if ui_ic_p =? (uint64(0) as ptr<uint64>) or s1 not=? ui_ic_s1 {ui_ic_reset(s1)}
+            ui_ic_min_len=UtilWord(names.length)
+            let slot=ui_ic_p + off
+            slot[0]=w0
+            slot[1]=w1
+            slot[2]=(UtilUWord(nw) << 32) | UtilUWord(uint32<overflow='wrap'>(id))
+        }
+    }
+    int64(id)
+}
+
+util_intern_miss_long=(s:string start:UtilWord n:int64):>int64=>$unsafe {
+    if n <? -999999 {return util_intern_miss_long(s start n)}
+    let p=(s as array<uint8>).ptr + start
+    let h=hash_bytes(p n)
     let sz=UtilWord(name_tab.length)
     if sz >? 0 {
         let id=name_find_raw(name_tab.ptr name_hash.ptr names.ptr as ptr<ptr<uint8>> sz - 1 p n h)
         if id >=? 0 {return id}
     }
     util_intern_new(s start n h)
+}
+
+util_intern_cold=(s:string start:UtilWord nw:UtilWord):>int64=>$unsafe {
+    if nw <? -999999 {return util_intern_cold(s start nw)}
+    ui_ic_s1=(uint64(0) as ptr<uint8>)
+    ui_ic_min_len=UtilWord(1) << 62
+    if nw <=? 0 {return util_intern_miss_long(s start 0)}
+    if nw <=? 8 {
+        let p=(s as array<uint8>).ptr + start
+        if nw >=? 4 {
+            let w0=UtilUWord((p as ptr<uint32>)[0])
+            let w1=UtilUWord(((p + (nw - 4)) as ptr<uint32>)[0])
+            let key:UtilUWord=w0 | (w1 << 32)
+            let off:UtilWord=UtilWord(((key * 0x9E3779B97F4A7C15) >> 54) << 1)
+            return util_intern_miss48(s start nw w0 w1 key off)
+        }
+        let key:UtilUWord=UtilUWord(p[0]) | (UtilUWord(p[nw >> 1]) << 8) | (UtilUWord(p[nw - 1]) << 16)
+        let off:UtilWord=UtilWord((((key xor (UtilUWord(nw) << 24)) * 0x9E3779B97F4A7C15) >> 54) << 1)
+        return util_intern_miss13(s start nw key off)
+    }
+    if nw <=? 16 {
+        let p=(s as array<uint8>).ptr + start
+        let w0:UtilUWord=(p as ptr<uint64>)[0]
+        let w1:UtilUWord=((p + (nw - 8)) as ptr<uint64>)[0]
+        let off:UtilWord=2048 + UtilWord((((w0 + (w1 << 3)) * 0x9E3779B97F4A7C15) >> 56) << 2)
+        return util_intern_miss916(s start nw w0 w1 off)
+    }
+    util_intern_miss_long(s start int64(nw))
+}
+
+# Borrow the input bytes for the probe. A hit needs no substring allocation.
+util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
+    let nw=UtilWord(n)
+    if UtilWord(names.length) <? ui_ic_min_len or (names.ptr as ptr<ptr<uint8>>)[1] not=? ui_ic_s1 {
+        return util_intern_cold(s start nw)
+    }
+    let icp=ui_ic_p
+    if nw <=? 8 {
+        if nw >=? 4 {
+            let p=(s as array<uint8>).ptr + start
+            let w0=UtilUWord((p as ptr<uint32>)[0])
+            let w1=UtilUWord(((p + (nw - 4)) as ptr<uint32>)[0])
+            let key:UtilUWord=w0 | (w1 << 32)
+            let off:UtilWord=UtilWord(((key * 0x9E3779B97F4A7C15) >> 54) << 1)
+            let slot=icp + off
+            if slot[0] =? key {
+                let v=slot[1]
+                if (v >> 32) =? UtilUWord(nw) {return int64(uint32<overflow='wrap'>(v))}
+            }
+            return util_intern_miss48(s start nw w0 w1 key off)
+        }
+        if nw <=? 0 {
+            let h0=(names.ptr as ptr<ptr<uint8>>)[0]
+            if h0 =? (uint64(0) as ptr<uint8>) or (h0 as ptr<int64>)[1] =? 0 {return 0}
+            return util_intern_miss_long(s start 0)
+        }
+        let p=(s as array<uint8>).ptr + start
+        let key:UtilUWord=UtilUWord(p[0]) | (UtilUWord(p[nw >> 1]) << 8) | (UtilUWord(p[nw - 1]) << 16)
+        let off:UtilWord=UtilWord((((key xor (UtilUWord(nw) << 24)) * 0x9E3779B97F4A7C15) >> 54) << 1)
+        let slot=icp + off
+        if slot[0] =? key {
+            let v=slot[1]
+            if (v >> 32) =? UtilUWord(nw) {return int64(uint32<overflow='wrap'>(v))}
+        }
+        return util_intern_miss13(s start nw key off)
+    } else if nw <=? 16 {
+        let p=(s as array<uint8>).ptr + start
+        let w0:UtilUWord=(p as ptr<uint64>)[0]
+        let w1:UtilUWord=((p + (nw - 8)) as ptr<uint64>)[0]
+        let off:UtilWord=2048 + UtilWord((((w0 + (w1 << 3)) * 0x9E3779B97F4A7C15) >> 56) << 2)
+        let slot=icp + off
+        if slot[0] =? w0 and slot[1] =? w1 {
+            let v=slot[2]
+            if (v >> 32) =? UtilUWord(nw) {return int64(uint32<overflow='wrap'>(v))}
+        }
+        return util_intern_miss916(s start nw w0 w1 off)
+    }
+    util_intern_miss_long(s start n)
 }
 
 # Use the byte slice primitive so even malformed source bytes survive intact.

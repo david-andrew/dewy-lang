@@ -27,6 +27,7 @@ from p"unit_ops.dewy" import (quantity_literal_syntax)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_op node_sval node_with_aux2 node_with_op node_with_sval)
+from p"checker_state.dewy" import (psite_pause psite_resume)
 
 DottedWord:type=int64<overflow='wrap'>
 # (`m[0 [..]] =? [1 2]`: a 1-D selection against a literal of its elements; `m * [1.0 0.0]`:
@@ -49,7 +50,9 @@ dewy_new_axis=(n:DottedWord expected:DottedWord):>int64=>$unsafe {
     let entries=kids(n)
     let base=if node_sval(nodes.ptr[n].op_ext) not=? 0 {name_of(DottedWord(node_sval(nodes.ptr[n].op_ext)))} else {""}
     let receiver=DottedWord(nodes.ptr[n].a)
+    let saved_pf=psite_pause()
     let t=prune(check_expr(clone(receiver) 0))
+    psite_resume(saved_pf)
     if is_nd(t) {
         # (an n-dimensional array: a singleton axis at each `new`, `..` keeping an axis)
         let at:array<int64>=[]
@@ -448,7 +451,9 @@ bc_flat_new_axis=(n:DottedWord):>int64=>$unsafe {
     let column=dewy_axis_full(first) and dewy_axis_new(second)
     if not row and not column {return n}
     let receiver=DottedWord(nodes.ptr[n].a)
+    let saved_pf=psite_pause()
     let t=prune(check_expr(clone(receiver) 0))
+    psite_resume(saved_pf)
     if types.ptr[t].kind not=? 'array' or not is_numeric(DottedWord(types.ptr[t].elem)) {return n}
     let pos=nodes.ptr[n].pos
     let name="$flat_axis{bc_count}"

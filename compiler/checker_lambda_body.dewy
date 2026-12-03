@@ -12,7 +12,7 @@ from p"checker_place_escapes.dewy" import (returned_place)
 from p"checker_body_end.dewy" import (void_arm_end)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_sinks.dewy" import (pack_written sink_body_kind sink_pack_body sink_written)
-from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals)
+from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals psite_begin psite_end psite_pause psite_resume)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_stmt_hooks.dewy" import (body_result_throws)
 from p"checks_thin.dewy" import (push_type_params resolve_result_type set_block_value)
@@ -34,6 +34,7 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     let saved_zi=zi_slot
     let saved_zg=zg_slot
     let saved_zm=zm_slot
+    let saved_pf=psite_pause()
     zi_slot=0
     zg_slot=0
     zm_slot=-1
@@ -147,6 +148,7 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     # (a parallel or spawn body the compiler made keeps its values as the array it collects)
     if has_flag(lam NF_LANG_BODY) and mode =? SINK_BODY {no_tuple=true}
     sink=sinks.length
+    psite_begin(f);
     let bt=check_block(body exp want)
     sink=saved_sink
     let r=prune(LambdaBodyWord(ctxs[context].ret))
@@ -165,6 +167,7 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
         if nodes[body].aux not=? 0 {set_block_value(body coerce(block_value(body) r))} else if bt not=? T_NEVER and not void_arm_end(body r) {fatal(nodes[body].pos "lambda must return a value of type {dt(r)}");}
     } else {nodes[body].aux=0}
     body_result_throws(f body)
+    psite_end(f 0)
     if spawned_hint not=? 0 {unify(spawned_hint LambdaBodyWord(ctxs[context].ret));}
     fns[f].ret=ctxs[context].ret
     fns[f].state=2
@@ -175,4 +178,5 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     zi_slot=saved_zi
     zg_slot=saved_zg
     zm_slot=saved_zm
+    psite_resume(saved_pf)
 }

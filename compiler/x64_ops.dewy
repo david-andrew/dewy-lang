@@ -8,7 +8,7 @@ from p"checker_state.dewy" import (SK local_vreg)
 from p"util.jo" import (intern)
 from p"lower_primitives.dewy" import (global_addr_off lf_full_name rt)
 from p"fused.jo" import (fz_layout)
-from p"ir_builders.dewy" import (vtype)
+from p"ir_builders.dewy" import (fn_slot_temp ir_slot_temp vtype)
 from p"lower_storage.dewy" import (lower_free_target lower_rc_dec_target st_rc_only vc)
 from p"main.jo" import (repl_image)
 from p"x64_emit.dewy" import (nchk_fn nchk_rows dbg_epis dbg_pos pad_moves ra_save_cost ra_save_x ra_stat rsp_row uw_at uw_fo x64_emit x_filter_tail_calls x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release)
@@ -183,7 +183,19 @@ x64_function=():>void=>$unsafe {
     xe_can_rsp=can_rsp
     if opt_release {x_filter_tail_calls(xf_ir)}
     else if x_tail_pos.length >? 0 {x_tail_pos.clear()}
-    x64_allocate(xf_ir priority dbg_on ra_stat priority and can_rsp loop_s.length =? 0 can_rsp)
+    let st_p:ptr<uint8>=uint64(0) as ptr<uint8>
+    let st_n:X64OpsWord=0
+    if priority and not dbg_on {
+        let fi_st=ir.fn_index
+        if fi_st >=? 0 and fi_st <? fn_slot_temp.length and fn_slot_temp[fi_st].length =? ir.slot_size.length {
+            st_p=fn_slot_temp[fi_st].ptr
+            st_n=fn_slot_temp[fi_st].length
+        } else if ir_slot_temp.length =? ir.slot_size.length {
+            st_p=ir_slot_temp.ptr
+            st_n=ir_slot_temp.length
+        }
+    }
+    x64_allocate(xf_ir priority dbg_on ra_stat priority and can_rsp loop_s.length =? 0 can_rsp st_p st_n)
     # Large loop frames keep compact negative displacements and their established
     # branch layout, unless RBP was allocated as a 6th callee-saved register.
     # Relocatable watch/repl images and foreign C boundaries retain their chain.

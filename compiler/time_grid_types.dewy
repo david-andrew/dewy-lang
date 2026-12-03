@@ -23,6 +23,7 @@ from p"unit_rare.dewy" import (time_core_type)
 from p"unit_ops.dewy" import (base_dimension quantity_dimension)
 from p"units.jo" import (is_quantity quantity_base)
 from p"util.jo" import (files intern name_of pos_file)
+from p"checker_state.dewy" import (live_psite_fn psite_invalidate psite_note psite_pause psite_resume)
 from p"node_store.dewy" import (node_mod node_sval node_with_sval)
 GridWord:type=int64<overflow='wrap'>
 # Only a named tick reaches here. Evaluate the expression in its caller's scope.
@@ -46,7 +47,9 @@ stored_time_type=(tn:GridWord):>int64=>$unsafe {
     let lambda=mk('lambda' pos)
     nodes.ptr[lambda].b=int32(bc_block([bc_stmt(helper pos)] pos))
     setting_value_wrapped[lambda]=true
+    let saved_pf=psite_pause()
     check_expr(lambda 0);
+    psite_resume(saved_pf)
     let fn=GridWord(nodes.ptr[lambda].sym)
     let value=ct_values[ct_run(block_value(GridWord(fns.ptr[fn].body)))]
     let num=ct_values[value.items[0]].s
@@ -95,7 +98,9 @@ grid_call=(name:string targs:array<int64> args:array<int64> pos:GridWord):>int64
     let call=mk('call' pos)
     nodes.ptr[call].a=int32(callee)
     set_list(call args)
+    let saved_pf=psite_pause()
     check_expr(call 0);
+    psite_resume(saved_pf)
     last_checked
 }
 grid_convert_call=(n:GridWord name:GridWord decl:GridWord argument:GridWord target:GridWord):>int64=>$unsafe {
@@ -123,6 +128,7 @@ grid_conversion=(n:GridWord a:GridWord source:GridWord target:GridWord cast:bool
         if result.items.length >? 0 and ct_values[result.items[0]].type =? target {
             let literal=ct_literal(result.items[0] pos)
             nodes.ptr[n]=nodes.ptr[literal]
+            psite_invalidate(live_psite_fn)
             last_checked=n
             return target
         }
@@ -133,11 +139,13 @@ grid_conversion=(n:GridWord a:GridWord source:GridWord target:GridWord cast:bool
         let proof=grid_call("_covers" [target source] [] pos)
         if ct_values[ct_run(proof)].i =? 0 {fatal(pos "this time conversion needs a divisibility or range check: use convert<T>(value)")}
         nodes.ptr[n]=nodes.ptr[checked]
+        psite_note(n)
         let narrowed=cc_narrow(n)
         last_checked=n
         return narrowed
     }
     nodes.ptr[n]=nodes.ptr[checked]
+    psite_note(n)
     last_checked=n
     t
 }
@@ -167,6 +175,7 @@ grid_constant_check=(n:GridWord validator:string index:GridWord):>int64=>$unsafe
             let operation=name_of(GridWord(nodes.ptr[GridWord(fns.ptr[GridWord(nodes.ptr[n].sym)].decl)].name))
             let sum=grid_call(operation parts args pos)
             nodes.ptr[n]=nodes.ptr[sum]
+            psite_note(n)
             last_checked=n
             return ntype(n)
         }

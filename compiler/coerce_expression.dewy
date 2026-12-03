@@ -18,6 +18,7 @@ from p"record_construction.dewy" import (record_int_conversion)
 from p"numeric_constants.dewy" import (rational_wrap)
 from p"unit_ops.dewy" import (quantity_coerce)
 from p"source_queries.dewy" import (pos_str)
+from p"checker_state.dewy" import (psite_move)
 from p"ownership_types.dewy" import (ownership_callable_cap)
 from p"expr_source_hints.dewy" import (optional_hint)
 from p"expression_types.dewy" import (ntype)
@@ -152,6 +153,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         let source=exact_math_operand(n)
         if source not=? n {
             nodes[n] = nodes.ptr[source]
+            psite_move(source n)
             source_type=prune(ntype(n))
         }
     }
@@ -205,6 +207,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         let pos=nodes.ptr[n].pos
         let source=nodes.length
         nodes.push(nodes.ptr[n])
+        psite_move(n source)
         add_flag(source NF_CHECKED)
         if grid_family(to) =? 2 {
             grid_conversion(n source source_type to true);
@@ -232,6 +235,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             else {
                 let source=nodes.length
                 nodes.push(nodes.ptr[n])
+                psite_move(n source)
                 add_flag(source NF_CHECKED)
                 nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "RationalWord" pos)))
                 set_list(n [source bc_int(1 pos)])
@@ -250,6 +254,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             }
             let source=nodes.length
             nodes.push(nodes.ptr[n])
+            psite_move(n source)
             let pos=nodes.ptr[n].pos
             ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
             nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "rational" pos)))
@@ -260,6 +265,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         if tk =? 'float_' and sk =? 'struct_' and bundled_rational_type(source_type) {
             let source=nodes.length
             nodes.push(nodes.ptr[n])
+            psite_move(n source)
             move_divisor(n source)
             # (checked already: an operator's call, `-x`, has no callee to check again)
             add_flag(source NF_CHECKED)
@@ -273,6 +279,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if sk =? 'polyfn' and tk =? 'fn_' {
         let source=nodes.length
         nodes.push(nodes.ptr[n])
+        psite_move(n source)
         fn_value(n to closure = source);
         source_type=prune(ntype(n))
         sk=types.ptr[source_type].kind
@@ -354,6 +361,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         # a 1-D T[,] where a T[] is expected: its elements (checked to be 1-D when it runs)
         let inner=nodes.length
         nodes.push(nodes.ptr[n])
+        psite_move(n inner)
         nodes[n] = nodes.ptr[bc_call("__nd_1d" [inner] nodes.ptr[n].pos)]
         check_expr(n to);
         return n
@@ -462,6 +470,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             if can_coerce(0 telem(source_type) telem(to)) {
                 let source=nodes.length
                 nodes.push(nodes.ptr[n])
+                psite_move(n source)
                 add_flag(source NF_CHECKED)
                 let pos=nodes.ptr[n].pos
                 let name="$optional{n}"

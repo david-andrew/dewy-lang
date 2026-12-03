@@ -26,7 +26,7 @@ from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_fields.dewy" import (CheckerFieldScope)
 from p"checker_results.dewy" import (CheckerResultCandidate)
 from p"checker_signature.dewy" import (CheckerSignatureScope)
-from p"checker_state.dewy" import (FnCtx FnSig)
+from p"checker_state.dewy" import (FnCtx FnSig psite_pause psite_resume)
 from p"checks_main.dewy" import (exit_code_field_type)
 from p"concurrency.jo" import (concurrency_first_ok_module concurrency_protocol_module concurrency_task_module concurrency_thread_module)
 from p"concurrency_tasks.dewy" import (concurrency_queue_instance)
@@ -159,7 +159,9 @@ field_default=(f:int64 si:int64 before:int64):>int64=>$unsafe {
             if earlier.type not=? 0 {new_local(int64(earlier.name) int64(earlier.type) nodes.ptr[f].pos);}
         }
     }
+    let saved_pf=psite_pause()
     let t=check_expr(cl 0)
+    psite_resume(saved_pf)
     scope_reset(inner)
     if has_flag(cl NF_LITERAL) {
         t=lit_default(cl)
@@ -265,7 +267,9 @@ result_pending=(name:int64):>array<int64>=>$unsafe {
 }
 result_candidate=(leaf:int64 need_literal:bool):>CheckerResultCandidate=>{
     let e=clone(leaf)
+    let saved_pf=psite_pause()
     let t=check_expr(e 0)
+    psite_resume(saved_pf)
     if has_flag(e NF_LITERAL) {return CheckerResultCandidate((if need_literal {lit_default(e)} else {0}) true)}
     if t not=? 0 and tkind(t) not=? 'var' and tkind(t) not=? 'void_' and t not=? T_NEVER {return CheckerResultCandidate(prune(t) false)}
     CheckerResultCandidate()
@@ -302,7 +306,9 @@ membership_instances=(params:array<int64> ret:int64 pos:int64):>void=>$unsafe {
             nodes[callee].name=int32(intern("contains"))
             nodes[call].a=int32(callee)
             set_list(call [handle])
+            let saved_pf=psite_pause()
             check_expr(call 0);
+            psite_resume(saved_pf)
         }
     }
 }

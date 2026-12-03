@@ -17,7 +17,7 @@ from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (new_inst push_type_params syntactic_void zonk_tree)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_signature.dewy" import (fn_sig)
-from p"checker_state.dewy" import (FnCtx FnInstanceKey local_env_off local_set_env_off)
+from p"checker_state.dewy" import (FnCtx FnInstanceKey local_env_off local_set_env_off psite_note psite_pause psite_resume)
 from p"checker_types.dewy" import (TypeInfo)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"effect_contracts.dewy" import (mk_callable_contract)
@@ -191,6 +191,7 @@ poly_fnref=(source:PolyWord f:PolyWord):>PolyWord=>$unsafe {
     let n=mk('fnref' nodes.ptr[source].pos)
     nodes.ptr[n].a=int32(source)
     nodes.ptr[n].sym=int32(f)
+    psite_note(n)
     nodes.ptr[n].aux=2
     nodes.ptr[n].type=fns.ptr[f].fntype
     add_flag(n NF_CHECKED)
@@ -351,8 +352,10 @@ poly_default_type=(decl:PolyWord i:PolyWord targs:array<int64>):>PolyWord=>$unsa
         locals.ptr[l].flags=int32(LF_PARAM)
     }
     let d=clone(PolyWord(nodes.ptr[kid(decl i)].b))
+    let saved_pf=psite_pause()
     check_expr(d 0);
     finalize_literal(d);
+    psite_resume(saved_pf)
     scope_reset(mark)
     poly_leave(saved)
     d

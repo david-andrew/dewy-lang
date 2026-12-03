@@ -2,7 +2,8 @@ $runtime_checks
 
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (__has_byte byte_str find find_byte is_alnum join split starts_with trim trim_end trim_start)
-from p"ast.jo" import (NF_CHARLIKE NF_LAZY NF_SQUOTE add_flag has_flag mk nodes set_list)
+from p"ast.jo" import (NF_CHARLIKE NF_LAZY NF_SQUOTE NF_VOID add_flag has_flag mk nodes set_list)
+from p"checker_results.dewy" import (cr_note_body_ret)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"lex.jo" import (STRF_RAW STRF_SINGLE STRF_TRIPLE lx_base lx_lazy)
 from p"lexer_helpers.dewy" import (hexval)
@@ -12,7 +13,7 @@ from p"parser_lifetime.dewy" import (p_clear_unit p_lex_unit)
 from p"parser_cursor.dewy" import (cur_pos pk skip_newlines)
 from p"parser_decls.dewy" import (parse_toplevel)
 from p"parser_expr.dewy" import (parse_expr)
-from p"parser_stmts.dewy" import (parse_indented_block)
+from p"parser_stmts.dewy" import (p_lambda_seen p_val_ret_seen parse_indented_block)
 from p"util.jo" import (files intern intern_sub pl_on pl_reached pos_file)
 from p"node_store.dewy" import (node_with_sval)
 
@@ -481,7 +482,13 @@ ensure_body=(d:TextWord):>void=>$unsafe {
     p_header=false
     p_lazy=false
     p_top_decl=false
+    let vr0=p_val_ret_seen
+    let lam0=p_lambda_seen
     let body=parse_indented_block(mk('block' cur_pos()))
+    if nodes.ptr[d].a =? 0 and not has_flag(d NF_VOID) {
+        if p_val_ret_seen =? vr0 {cr_note_body_ret(body uint8(1))}
+        else if p_lambda_seen =? lam0 {cr_note_body_ret(body uint8(2))}
+    }
     nodes.ptr[d].b=int32<overflow='wrap'>(body)
     p_clear_unit()
     toks=saved_toks
