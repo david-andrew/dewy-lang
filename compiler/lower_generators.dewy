@@ -552,18 +552,24 @@ sm_pop_scope_action=(@b:GenBuilder):>GenAction=>{
     GenAction[kind=3 locals_drop=sc.locals_ defers_run=sc.defers_]
 }
 
-sm_exit_to_depth=(@b:GenBuilder target_depth:int64):>GenAction=>{
-    let ls:array<int64>=[]
-    let ds:array<int64>=[]
-    let i=b.scopes.length - 1
-    loop i >=? target_depth {
-        let j=b.scopes[i].defers_.length - 1
-        loop j >=? 0 {ds.push(b.scopes[i].defers_[j]); j -= 1}
-        let k=b.scopes[i].locals_.length - 1
-        loop k >=? 0 {ls.push(b.scopes[i].locals_[k]); k -= 1}
-        i -= 1
+# Emit the ordinary scope exits from the current block to the loop target.
+# A jump over an inner for-loop also bypasses that loop's snapshot cleanup.
+sm_jump_exit=(@b:GenBuilder state:int64 target:int64):>void=>{
+    let loop_i=b.sm_loops.length - 1
+    let depth=b.scopes.length - 1
+    loop depth >=? b.sm_loops[target].scope_depth {
+        let scope=b.scopes[depth]
+        let action=GenAction[kind=3 locals_drop=scope.locals_ defers_run=scope.defers_]
+        if sm_has_exit(action) {b.states[state].actions.push(action)}
+        if loop_i >? target and b.sm_loops[loop_i].scope_depth =? depth {
+            let n=b.sm_loops[loop_i].for_node
+            if n not=? 0 and b.lay.for_slots[n].snap_live_off >=? 0 {
+                b.states[state].actions.push(GenAction[kind=4 node=n])
+            }
+            loop_i -= 1
+        }
+        depth -= 1
     }
-    GenAction[kind=3 locals_drop=ls defers_run=ds]
 }
 
 sm_has_exit=(a:GenAction):>bool=>a.locals_drop.length >? 0 or a.defers_run.length >? 0
@@ -847,8 +853,7 @@ sm_compile_stmt=(@b:GenBuilder cur_s0:int64 s:LGnWord):>int64=>$unsafe {
     if k =? 'break_' or k =? 'continue_' {
         let idx=b.sm_loops.length - 1 - LGnWord(nodes.ptr[s].ival)
         let lp=b.sm_loops[idx]
-        let exit_act=sm_exit_to_depth(@b lp.scope_depth)
-        if sm_has_exit(exit_act) {b.states[cur_s].actions.push(exit_act)}
+        sm_jump_exit(@b cur_s idx)
         b.states[cur_s].term=1
         b.states[cur_s].next_s=if k =? 'break_' {lp.brk_s} else {lp.cont_s}
         return -1
