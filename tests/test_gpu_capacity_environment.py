@@ -81,18 +81,18 @@ def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
     assert ran.stdout == '' and ran.stderr == 'fatal: too many textures (at most 16384)\n', ran.stdout + ran.stderr
 
 
-@pytest.mark.parametrize('source, message', [
-    ('let g=gpu(reshape([float32(1)] [1 1 1 1 1]))', 'GPU arrays have at most 4 dimensions'),
-    ('let b=gpu_buffer<int64>(-1)', 'a GPU buffer cannot have'),
-    ('let b=gpu_buffer([1 2]); printl(b[2])', 'out of bounds for a GPU buffer'),
-    ('let b=gpu_buffer([1 2]); upload(b [3] 2)', 'do not fit in a GPU buffer'),
-    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); if random() <? 2.0 {w.remove(b)}; printl(w.pos(b))', 'is not in the container its contract names'),
+@pytest.mark.parametrize('source, static_message, message', [
+    ('let g=gpu(reshape([float32(1)] [1 1 1 1 1]))', 'the operands give `5 <=? 4`', 'GPU arrays have at most 4 dimensions'),
+    ('let b=gpu_buffer<int64>(-1)', 'calling `gpu_buffer` may panic', 'a GPU buffer cannot have'),
+    ('let b=gpu_buffer([1 2]); printl(b[2])', 'cannot prove index is in bounds', 'out of bounds for a GPU buffer'),
+    ('let b=gpu_buffer([1 2]); upload(b [3] 2)', 'calling `upload` may panic', 'do not fit in a GPU buffer'),
+    ('let w=physics.World[]; let b=w.add_circle(vec2(0 0) 1); if random() <? 2.0 {w.remove(b)}; printl(w.pos(b))', 'cannot prove `b` is in `w`', 'is not in the container its contract names'),
 ])
-def test_api_misuse_is_still_a_panic(compiler, tmp_path, source, message):
+def test_api_misuse_is_still_a_panic(compiler, tmp_path, source, static_message, message):
     (tmp_path / 'main.dewy').write_text('import p"@lib/physics.dewy" as physics\nmain=()=>{' + source + '}\n')
     checked = invoke(compiler, tmp_path, 'check', 'main.dewy')
     # (a panic of the callee's, or its stated contract unproven at the call)
-    assert checked.returncode == 1 and ('may panic' in checked.stderr or 'cannot prove' in checked.stderr), checked.stdout + checked.stderr
+    assert checked.returncode == 1 and static_message in checked.stderr, checked.stdout + checked.stderr
     (tmp_path / 'main.dewy').write_text('$runtime_checks\n\nimport p"@lib/physics.dewy" as physics\nmain=()=>{' + source + '}\n')
     ran = invoke(compiler, tmp_path, 'run', 'main.dewy', DEWY_NO_GPU='1')
     assert ran.returncode == 101 and message in ran.stderr, ran.stdout + ran.stderr

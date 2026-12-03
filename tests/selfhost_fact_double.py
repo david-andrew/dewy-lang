@@ -100,7 +100,7 @@ fact_arithmetic = (s: mut FactState, n: int, op: Tok, a: int, b: int) -> int:
 fact_inventory = (s: FactState, v: int) -> int[]: inventories.get(v) ?? []
 fact_host_endpoint = (s: FactState, v: int, upper: bool) -> bool: (v % 2 == 0) == upper
 fact_nd_call = (n: int) -> int: call_kinds.get(n) ?? 0
-fact_nd_need = (n: int, s: mut FactState, op: Tok, a: int, b: int, relation: str) -> bool:
+fact_nd_need = (n: int, s: mut FactState, op: Tok, a: int, b: int, relation: str, repair: str = "") -> bool:
     log("need {n} {int(op)} {a} {b} {relation}")
     needs_hold
 fact_nd_store = (n: int, s: mut FactState, at: int, reason: FactReason): log("store {n} {at} {int(reason)}")

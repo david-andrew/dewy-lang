@@ -71,7 +71,7 @@ def test_notes_with_a_headline_reach_the_editor(client, tmp_path):
     found = messages(client, tmp_path, source, later=True)
     lines = [line for message in found for line in message.split('\n')]
     assert 'note: `xs.length` is 3' in lines and 'note: `ys.length` is 2' in lines, found
-    assert any(line.startswith('help: establish `xs.length =? ys.length`') for line in lines), found
+    assert 'help: change the operand of length 2 to have 3 elements, or one element to broadcast' in lines, found
 
 
 def test_or_continue_suggestion_reaches_the_editor(client, tmp_path):

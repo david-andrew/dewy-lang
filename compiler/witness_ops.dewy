@@ -1,6 +1,7 @@
 $runtime_checks
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
+from p"expr_source_hints.dewy" import written_group
 from p"expression_types.dewy" import (ntype)
 
 from p"nd_contracts.jo" import ND_STORAGE_VALID
@@ -256,11 +257,16 @@ wit_quoted=(e:WitWord):>string=>$unsafe {
     if nkids(e) not=? 0 or nodes.ptr[e].aux not=? 0 or node_sval(nodes.ptr[e].op_ext) <? 0 {return ""}
     wit_quote_text(name_of(WitWord(node_sval(nodes.ptr[e].op_ext))))
 }
-# A direct call, `f(x 1)` (a method call's receiver is its first argument):
-# the callee's shown name and each argument's spelling, `...` for one that has
-# none. An operator's or a library helper's internal name (`[]`, `_truncate`)
-# is not what the user wrote: "" for it.
+# The checked arguments are in parameter order. The original call's bytes
+# retain named argument order, method syntax, and each operand's spelling.
 wit_call_text=(e:WitWord depth:WitWord):>string=>$unsafe {
+    if e <=? 0 or depth >? 8 or nodes.ptr[e].kind not=? 'call' {return ""}
+    let pos=nodes.ptr[e].pos
+    if nodes.ptr[e].aux =? 1 {
+        let name=wit_text(WitWord(nodes.ptr[e].a) depth + 1)
+        if name not=? "" {return written_group(pos name)}
+        return ""
+    }
     let f=WitWord(nodes.ptr[e].sym)
     if nodes.ptr[e].aux not=? 0 or f <=? 0 or fns.ptr[f].decl =? 0 {return ""}
     let d=WitWord(fns.ptr[f].decl)
@@ -268,14 +274,25 @@ wit_call_text=(e:WitWord depth:WitWord):>string=>$unsafe {
     if name =? "" or starts_with(name "__") or starts_with(name "_") and pos_in_lib(nodes.ptr[d].pos) {return ""}
     let c=(name as array<uint8>)[0]
     if not (c >=? b'a' and c <=? b'z' or c >=? b'A' and c <=? b'Z' or c =? b'_') {return ""}
+    let written=written_group(pos name)
+    if written not=? "" {return written}
+    let literal=written_group(pos "" true)
+    if literal not=? "" {
+        let method=written_group(pos "{literal}.{name}" member=true)
+        if method not=? "" {return method}
+    }
     let args=""
     let mask=checked_call_mutmask(e)
     loop i in [0..nkids(e)) {
         let text=wit_text(wit_lent(e i) depth + 1)
-        # (a mutable argument, `f(@x)`)
-        if text not=? "" and i <? 62 and mask & (WitWord(1) << WitWord(i)) not=? 0 {text="@{text}"}
+        if text =? "" {return ""}
+        if i =? 0 {
+            let method=written_group(pos "{text}.{name}" member=true)
+            if method not=? "" {return method}
+        }
+        if i <? 62 and mask & (WitWord(1) << WitWord(i)) not=? 0 {text="@{text}"}
         if i >? 0 {args="{args} "}
-        if text =? "" {args="{args}..."} else {args="{args}{text}"}
+        args="{args}{text}"
     }
     "{name}({args})"
 }
@@ -683,13 +700,13 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
     which
 }
 # Unknown obligations: a reason, the retained cause, context and a repair.
-wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" missing:string="" runtime:bool=true divisor:WitWord=0):>void=>$unsafe {
+wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" missing:string="" runtime:bool=true divisor:WitWord=0 repair:string=""):>void=>$unsafe {
     let deferrable=runtime and what not=? "assertion"
     if dir_defer_silent(n deferrable) {return}
     if not dir_will_defer(n deferrable) {
         wit_cause(b n)
         wit_context(contract)
-        wit_help(relation runtime contract)
+        if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
         wit_counter_help(n b)
         wit_unsigned_length_help(n)
         wit_int_parameter_help(n)
@@ -912,6 +929,23 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
     wit_unknown(cond reason "assertion" 0 relation missing)
 }
 # A builtin index: refuted (some bound is false) or unknown (some is missing).
+# A guard must not evaluate a call twice, even under a field or conversion.
+# Inspect only the operand forms printed in a repair, on the diagnostic path.
+wit_evaluates_call=(e:WitWord depth:WitWord=0):>bool=>$unsafe {
+    if e <=? 0 or depth >? 8 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'call' {
+        # Only a call the programmer wrote needs saving. Indexed dictionary
+        # reads can contain an internal lookup call on otherwise plain values.
+        if wit_call_text(e depth) not=? "" {return true}
+        loop arg in kids(e) {if wit_evaluates_call(arg depth + 1) {return true}}
+        return false
+    }
+    if k =? 'conv' or k =? 'narrow' or k =? 'field' {return wit_evaluates_call(WitWord(nodes.ptr[e].a) depth + 1)}
+    if k =? 'binary' or k =? 'index' {return wit_evaluates_call(WitWord(nodes.ptr[e].a) depth + 1) or wit_evaluates_call(WitWord(nodes.ptr[e].b) depth + 1)}
+    if k =? 'intrinsic' and nodes.ptr[e].aux =? int32(int64(IN.len)) and nkids(e) >? 0 {return wit_evaluates_call(kid(e 0) depth + 1)}
+    false
+}
 wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:WitWord base_node:WitWord=-1 index_node:WitWord=-1 inclusive:bool=false):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
@@ -979,9 +1013,18 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
         let upper=if inclusive {"<=?"} else {"<?"}
         err_notes.push([(-1) "help: bind the indexed value and position to names and guard the access with `if 0 <=? i {upper} xs.length`"])
     }
+    # A callback used as the position runs once. Calling it again in a guard
+    # could return another index or change the very length we just checked.
+    let repair=""
+    if base_node <? 0 and wit_evaluates_call(a) and base not=? "" and i.text not=? "" {
+        repair="evaluate the receiver first with `let items = {base}`, then `let pos = {i.text}`; use `items[pos]` inside `if 0 <=? pos <? items.length`"
+    } else if wit_evaluates_call(i.node) and i.text not=? "" and base not=? "" {
+        let upper=if inclusive {"<=?"} else {"<?"}
+        repair="evaluate the position once with `let pos = {i.text}`, then use `pos` in this operation inside `if 0 <=? pos {upper} {base}.length`"
+    }
     let b=fact_bound(s index)
     if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
-        wit_unknown(n b "{read} is in bounds" 0 relation)
+        wit_unknown(n b "{read} is in bounds" 0 relation repair=repair)
         return
     }
     if lo not=? 1 {wit_relation(s s 'ge' i zero false "lower bound");}
@@ -990,7 +1033,7 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
         wit_cause(fact_bound(s length) n)
     }
     wit_context(0)
-    if relation not=? "" {wit_help(relation)}
+    if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_help(relation)}
     if hi not=? 1 {wit_position_help(n shown_index a)}
     if lo not=? 1 {wit_parameter_lower_help(shown_index)}
     let which=if lo not=? 1 and hi not=? 1 {"lower and upper bounds"} else if lo not=? 1 {"lower bound"} else {"upper bound"}
@@ -1204,7 +1247,13 @@ wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord 
         wit_fail(nodes.ptr[n].pos "divisor refuted: zero")
         return
     }
-    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 wit_relation_text('ne' side nil) missing divisor=operand)
+    let repair=""
+    if wit_evaluates_call(side.node) and side.text not=? "" {
+        let left=if nodes.ptr[n].kind =? 'binary' {WitWord(nodes.ptr[n].a)} else if nodes.ptr[n].kind =? 'call' and nkids(n) >=? 2 {kid(n 0)} else {WitWord(0)}
+        let numerator=if wit_evaluates_call(left) {wit_text(left)} else {""}
+        repair=if numerator not=? "" {"evaluate `let numerator = {numerator}` first, then `let d = {side.text}`; use those saved operands inside `if d not=? 0`"} else {"evaluate the divisor once with `let d = {side.text}`, then use `d` as the divisor inside `if d not=? 0`"}
+    }
+    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 wit_relation_text('ne' side nil) missing divisor=operand repair=repair)
 }
 wit_ref_text=(term:RefTerm self:string):>string=>$unsafe {
     let text=""

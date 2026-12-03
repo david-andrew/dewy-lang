@@ -26,7 +26,8 @@ from p"types.jo" import (T_BOOL T_INT tkind)
 from p"type_ops.dewy" import (fixed_len)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"witness_nodes.dewy" import (wit_slice_at wit_text)
-from p"witness_ops.dewy" import (wit_index wit_unknown)
+from p"witness_ops.dewy" import (wit_fail wit_index wit_unknown)
+from p"directive_rules.dewy" import dir_defer
 
 ArrayWord:type=int64<overflow='wrap'>
 # The bundled array `get`, `xs.get(i)`: present exactly when 0 <=? i <? xs.length.
@@ -238,6 +239,16 @@ fact_bcast_check=(n:ArrayWord @s:FactState):>void=>{
             let b=wit_text(c)
             fact_bcast_length_note(s a first)
             fact_bcast_length_note(s b v)
+            let x=fact_bound(s first)
+            let y=fact_bound(s v)
+            if not x.wide and not y.wide and x.lo =? x.hi and y.lo =? y.hi and x.lo not=? y.lo {
+                let message="elementwise operands have different lengths: {x.lo} and {y.lo}"
+                if not dir_defer(n message true) {
+                    err_notes.push([(-1) "help: change the operand of length {y.lo} to have {x.lo} elements, or one element to broadcast"])
+                    wit_fail(nodes[n].pos message)
+                }
+                return
+            }
             let relation=if a not=? "" and b not=? "" {"{a} =? {b}"} else {""}
             wit_unknown(n fact_bound(s v) "the operands of this elementwise operation have matching lengths" 0 relation)
         }
@@ -273,8 +284,18 @@ fact_put_slice_check=(n:ArrayWord @s:FactState values:array<int64> length:ArrayW
         if not count and not fact_probe_on {
             let text=wit_text(kid(n 7))
             let what=if text not=? "" {"`{text}`"} else {"array"}
-            let relation=if text not=? "" {"{text}.length =? the slice's length"} else {""}
-            wit_unknown(n fact_bound(s given) "the assigned {what} has the slice's length" 0 relation)
+            let assigned=fact_bound(s given)
+            let needed=fact_bound(s size)
+            if not assigned.wide and assigned.lo =? assigned.hi and not needed.wide and needed.lo =? needed.hi and assigned.lo not=? needed.lo {
+                let message="the assigned {what} has {assigned.lo} elements, but the slice has {needed.lo}"
+                if not dir_defer(n message true) {
+                    err_notes.push([(-1) "help: assign an array with {needed.lo} elements, or change the slice to cover {assigned.lo} elements"])
+                    wit_fail(nodes.ptr[n].pos message)
+                }
+                return
+            }
+            let relation=if text not=? "" and not needed.wide and needed.lo =? needed.hi {"{text}.length =? {needed.lo}"} else {""}
+            wit_unknown(n assigned "the assigned {what} has the slice's length" 0 relation)
             return
         }
     }

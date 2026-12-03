@@ -1,4 +1,6 @@
 $runtime_checks
+from p"dewy_lex.dewy" import (DewyLexer dn_quote_end)
+from p"checker_source_positions.dewy" import dewy_at
 from p"expression_types.dewy" import (ntype)
 
 from p"@lib/core/rt.jo" import (__str_slice)
@@ -106,4 +108,40 @@ optional_hint=(n:SourceHintWord from_:SourceHintWord):>string=>$unsafe {
         return " ({name} was optional twice, {dt(prune(ntype(root)))}, and `is? none` ruled out only the outer none: the value present may be none itself; check it again with `is? none`)"
     }
     " (this value may be none; check it with `is?none` before using its value)"
+}
+
+# Calls and literals keep their opening source position through checking. Read the
+# group at that position so named arguments, implicit receivers and collectors
+# are shown in their written order. Only match a known callee/receiver prefix.
+# A longer expression, comment or line break falls back to the checked spelling.
+written_group=(pos:SourceHintWord prefix:string literal:bool=false member:bool=false):>string=>{
+    if not dewy_at(pos) {return ""}
+    let src=files[pos_file(pos)].src
+    let bytes=src as array<uint8>
+    let start=SourceHintWord(pos_off(pos))
+    let i=start + (prefix as array<uint8>).length
+    if i >=? bytes.length or __str_slice(src start i) not=? prefix {return ""}
+    if literal {
+        if bytes[i] not=? b'[' {return ""}
+    } else if bytes[i] not=? b'(' {
+        if member and not is_ident_char(bytes[i]) {return prefix}
+        return ""
+    }
+    let depth:SourceHintWord=0
+    let stop=min(bytes.length start + 240)
+    loop i <? stop {
+        let c=bytes[i]
+        if c =? b'#' or c =? 10 or c =? 13 {return ""}
+        if c =? 34 or c =? 39 {
+            let lexer=DewyLexer[-1 -1 "" 0 -1]
+            i=dn_quote_end(@lexer src i stop 0 i >? start and bytes[i - 1] =? b'r' true)
+            if i <? 0 {return ""}
+            continue
+        }
+        if c =? 40 or c =? 91 or c =? 123 {depth += 1}
+        else if c =? 41 or c =? 93 or c =? 125 {depth -= 1}
+        i += 1
+        if depth =? 0 {return __str_slice(src start i)}
+    }
+    ""
 }

@@ -40,10 +40,11 @@ from p"refinement_types.dewy" import (FACT_MAX FactBound FactReason FactTerm Ref
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
 from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs tkind types union_members)
-from p"util.jo" import (intern names)
+from p"util.jo" import (err_notes intern names)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
-from p"witness_ops.dewy" import (wit_unknown)
+from p"witness_ops.dewy" import (wit_fail wit_note wit_op wit_unknown)
+from p"directive_rules.dewy" import dir_defer
 from p"word_overflow.dewy" import (math_word_overflow)
 from p"node_store.dewy" import (node_op)
 
@@ -258,10 +259,31 @@ fact_nd_dim=(@s:FactState value:NdWord t:NdWord axis:NdWord):>int64=>{
     }
     fact_project(@s value (-1) false T_INT)
 }
-fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string):>bool=>{
+fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string repair:string=""):>bool=>$unsafe {
     let truth=fact_compare(s op a b)
     if fact_speculating not=? 0 {return truth =? 1}
-    if fact_probe_on {fact_probe_record(n truth =? 1)} else if truth not=? 1 and (fact_policy =? 'RequireStatic' or fact_query) {wit_unknown(n fact_bound(s a) "array shape/index contract `{relation}`" 0 relation)}
+    if fact_probe_on {fact_probe_record(n truth =? 1)} else if truth not=? 1 and (fact_policy =? 'RequireStatic' or fact_query) {
+        let left=fact_bound(s a)
+        let right=fact_bound(s b)
+        if truth =? 0 and repair not=? "" and left.lo =? left.hi and right.lo =? right.hi and not left.wide and not right.wide {
+            let message="array shape/index contract `{relation}` is false"
+            if relation =? "reshape's dimensions multiply to its element count" {
+                let call=wit_text(n)
+                let what=if call not=? "" {"in `{call}`"} else {"in this reshape"}
+                message="reshape's dimensions multiply to {left.lo} {what}, but the data has {right.lo} elements"
+            }
+            if not dir_defer(n message true) {
+                wit_note(-1 "the operands give `{left.lo} {wit_op(op)} {right.lo}`")
+                err_notes.push([(-1) "help: {repair}"])
+                wit_fail(nodes.ptr[n].pos message)
+            }
+        } else if relation =? "reshape's dimensions multiply to its element count" and not left.wide and left.lo =? left.hi {
+            let call=wit_text(n)
+            let where=if call not=? "" {" in `{call}`"} else {""}
+            let count=if is_nd(representation_type(ntype(kid(n 0)))) {"data.data.length"} else {"data.length"}
+            wit_unknown(n right "the data has {left.lo} elements{where}" repair="evaluate the arguments once in their written order, bind the first to `data`, and use the saved arguments inside `if {count} =? {left.lo}`")
+        } else {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
+    }
     truth =? 1
 }
 fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
@@ -340,16 +362,16 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let extent=fact_nd_dim(@s values[0] t fact_constant(@s axis))
         let ix=wit_text(kid(n 1))
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "0 <=? {ix}");
-        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]");
+        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]" "pass a {if axis =? 0 {"row"} else {"column"}} index smaller than `{text}.length[{axis}]`");
     }
     else if kind =? 109 {
         let other=wit_text(kid(n 1))
         if other =? "" {other="the right array"}
-        fact_nd_need(n @s 'eq' fact_project(@s values[0] (-1) false T_INT) fact_project(@s values[1] (-1) false T_INT) "{text}.length =? {other}.length");
+        fact_nd_need(n @s 'eq' fact_project(@s values[0] (-1) false T_INT) fact_project(@s values[1] (-1) false T_INT) "{text}.length =? {other}.length" "pass two arrays of equal length");
     }
     else if kind =? 108 {
         if is_nd(representation_type(t)) {
-            fact_nd_need(n @s 'le' rank fact_constant(@s 4) "{text}.length.length <=? 4");
+            fact_nd_need(n @s 'le' rank fact_constant(@s 4) "{text}.length.length <=? 4" "reshape the array to at most four dimensions before passing it to `gpu`");
             fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
         }
         fact_nd_upload_words(n @s values[0] text)
@@ -475,7 +497,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             }
             product=fact_arithmetic(@s origin 'star' product dim)
         }
-        fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count");
+        fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count" "change the dimensions so their product equals the number of data elements, or supply data of the requested size");
         let result=fact_nd_make(n @s dims data)
         fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
         return result
