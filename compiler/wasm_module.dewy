@@ -212,17 +212,21 @@ wasm_image=(inits:array<int64> main_lf:WWord main_code:bool main_exit_lf:WWord r
     s=[1  0]
     uleb(@s  pages)
     section(@out  5  s)
-    # globals: $sp
-    s=[1  WT_I32  1  0x41]
+    # globals: $sp and a flag identifying a linear-stack guard trap
+    s=[2  WT_I32  1  0x41]
     sleb(@s  stack_top)
     s.push(0x0B)
+    wm_append_bytes(@s  [WT_I32  1  0x41  0  0x0B])
     section(@out  6  s)
     # exports
     s=[]
     let exports:array<[string int64]>=[]
     exports.push(["__start"  start_index])
     loop i in [0..exp_lfs.length) {exports.push([wfuncs[exp_lfs[i]].export_name  adapter_base + i])}
-    uleb(@s  exports.length + 2)
+    uleb(@s  exports.length + 3)
+    wstr(@s  "dewy:stack_overflow")
+    s.push(3) # global export
+    uleb(@s  1)
     wstr(@s  "memory")
     s.push(2)
     uleb(@s  0)

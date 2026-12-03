@@ -258,10 +258,12 @@ parentheses. A single delimited argument may also follow a function directly:
 pass the string. A function's final expression is its result; `return` exits early.
 A function declared `:>never` never returns: every path ends in `exit(...)`, a
 panic or an endless loop, and a call to it ends its branch like `exit` does.
-How deep calls can nest depends on the target. The main thread and each task have
+How deep calls can nest depends on the target. On native targets the main thread and each task have
 an 8 MB stack (the main thread's is the system's on Linux, usually 8 MB) and each
 `parallel` worker 7 MB, and the same function takes more of it on arm64 than on x86-64, so
-a recursion that fits on one target can overflow on another. An overflow ends the
+a recursion that fits on one target can overflow on another. WebAssembly reserves
+its largest frame plus 1 MiB for nested frames in linear memory. The JavaScript
+engine also limits the depth of the call stack. An overflow ends the
 program with `panic: stack overflow` and exit code 101 on every target.
 
 ```dewy

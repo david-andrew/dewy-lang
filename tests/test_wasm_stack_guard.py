@@ -31,4 +31,4 @@ main=():>void=>exit(count(32))
     runner.write_text('\n'.join(scripts.parts))
     ran = subprocess.run([node, runner], capture_output=True, text=True, timeout=10)
     assert ran.returncode == 101, ran.stdout + ran.stderr
-    assert 'unreachable' in ran.stderr, ran.stderr
+    assert ran.stderr.count('panic: stack overflow') == 1, ran.stderr
