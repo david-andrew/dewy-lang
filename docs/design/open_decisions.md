@@ -46,6 +46,7 @@
   - D51 Q1: `...args` ends a variadic C function's parameters (`printf = (format:string ...args):>int32`).
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
+  - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2370,6 +2371,49 @@ Use `intervals.relation`, `intervals.Relation`, Allen's 13 words, `EmptyOperand`
 - **Open detail:** `relation` works over any ordered type, so it could live in `ranges` rather than the instant-only `intervals`; the recommendation keeps `intervals.relation` as cold-tested.
 
 Dogfooded (11 programs, 46 of 55 marks at 5; the rest inherent: 13 relations take 13 words, ranges have no total order, a degenerate result must be named, and two programs wait on `intervals.difference` over non-instants). Names tested cold (two rounds, three readers each; every word read correctly, `touches` at confidence 3). Design, programs and grades: [proposals/time/allen-round1.md](proposals/time/allen-round1.md).
+
+---
+
+### D58. Types from values, and text typed by its characters (Advent of Code day 2)
+
+```dewy
+order = 'roygbv'
+Waypoint:type = union_of(order)                  # 'r'|'o'|'y'|'g'|'b'|'v'; order keeps the cycle
+WaypointText:type = string<chars=Waypoint>
+text = WaypointText(p"input".read_text.trim or_throw) or_throw   # same string, checked once
+let counts:totaldict<Waypoint int> = [loop w in order w->0]
+loop c in text counts[c] += 1                    # c:Waypoint, no copy, no guard
+```
+
+From your day 2 follow-up: one `'roygbv'` should give the type, and the input should be narrowed in place without a second array. Today the program spells the six colors three times and builds `program = [loop c in text Waypoint(c) or_throw]` only to get the types to line up.
+
+These semantics pass both tests, so they are taken with the design and not asked:
+- An exact constant dictionary is a `totaldict` when its keys are exactly the domain (`Nibble:type = union_of(hex.keys)`, then `hex` serves as `totaldict<Nibble int>`).
+- Trims, grapheme slices and whitespace splits keep `chars=`. An explicit-separator split keeps it when the cuts provably fall on character boundaries (always, for an all-ASCII alphabet). Otherwise the pieces are plain `string`.
+- `union_of('')` is `never`, and `string<chars=never>` holds only `''`.
+- A failed read names the first bad character and its zero-based position (`'🙂' at position 1`).
+
+Already decided and being built: a named `const` (`NUM_COLORS = order.length`) proves like its literal, a comprehension over every member is total, and top-level `or_throw`.
+
+#### Q1 (b). `union_of(value)`: a type from a known value
+
+Add `union_of`, an ordinary library function run at compile time that returns the literal-union type of a known collection's elements? A string gives its characters, an array its elements, and `d.keys` / `d.values` the keys or values. Its argument must be known while compiling. A value read at run time is an error that points at its initializer and suggests a `set`.
+
+- **Rec:** yes. Types are already compile-time values (batch 7), so this is a library function, not syntax; Zig builds types the same way.
+  - Rejected: your `set(order) as type`. It gives `as type` a new meaning for sets and invites `order.chars as type`, which reads as "the array's type".
+  - Rejected: deriving the order from the type. `members(Waypoint)` runs in text order (`b g o r v y`), so the cycle would be lost.
+- **Reversible:** yes, additive.
+- **Unblocks:** one source of truth for small alphabets: directions `'UDLR'`, card ranks, hex digits, grid tiles.
+
+#### Q2 (b). `string<chars=T>`: text whose every character is a `T`
+
+Add a `chars=` option to `string<…>`, next to the existing `string<length >? 0>`? `T(text)` checks once and returns the same string or a `ValidationError`. `is?` narrows in place. `loop c in s` and `s[i]` give a `T`. Characters are graphemes, as in `.length` and iteration.
+
+- **Rec:** `chars=`. Positional `string<Waypoint>` (matching `array<T>`) also read correctly in the cold read, but with lower confidence. In context it could read as a string of `Waypoint` records (`string<Tile>`), and `chars=` matches the `.chars` member.
+- **Reversible:** yes (a spelling).
+- **Unblocks:** validating input once with no copy; total-dictionary counting straight from text. D11's `check=` stays for whole-string rules (e.g. "starts and ends with the same color").
+
+Dogfooded: 12 programs, 49 of 60 marks at 5 with `chars=`. The eleven 4s are addressed by the semantics above (constant-dict totality, split rules) plus guide examples and the runtime-value diagnostic. Names tested cold (three readers): `union_of` 3 of 3; `literal_union` failed (one reader took `literal_union(order)` as the single value `'roygbv'`); `set(order) as type` 3 of 3 at low confidence; all three string spellings 3 of 3, `chars=` most confident. Design, cold read, programs and grades: [proposals/advent-of-code/day02-round1.md](proposals/advent-of-code/day02-round1.md), [cold read](proposals/advent-of-code/day02-cold-read.md), [dogfood](proposals/advent-of-code/day02-dogfood.md).
 
 ---
 
