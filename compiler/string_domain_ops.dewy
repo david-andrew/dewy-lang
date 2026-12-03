@@ -26,8 +26,13 @@ from p"@lib/core/str.jo" import (join)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"comptime_ops.dewy" import (checked_const_init)
+from p"facts_library.dewy" import (fact_library_call)
+from p"@lib/std/graphemes.jo" import (grapheme_boundaries)
 
 DomainWord:type=int64<overflow='wrap'>
+# While checking a fresh cursor's value declaration, retain its literal source.
+# Later assignments and closure writes use the ordinary binding-domain machinery.
+let string_cursor_sources:dict<int64 [int64 int64]>=[]
 string_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
     if value not=? 0 and nodes.ptr[value].kind =? 'str_lit' and nodes.ptr[value].aux not=? 1 {
         string_domains[binding]=[DomainWord(node_sval(nodes.ptr[value].op_ext))]
@@ -35,7 +40,13 @@ string_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
         return
     }
     let values:array<int64>=[]
-    if domain_literals(value true @values) {
+    if string_cursor_sources.length >? 0 and string_cursor_sources.has(value) and fact_library_call(string_cursor_sources[value][1] "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
+        # A tagged literal source follows the binder through writes and captures.
+        # Defer segmentation until a conversion, match or members() needs it.
+        values.push(-2 - DomainWord(string_cursor_sources[value][0]))
+    }
+    else if not domain_literals(value true @values) {return}
+    if values.length >? 0 {
         string_domains[binding]=values
         statement_watch.text_domains=string_domains.length
     }
@@ -92,7 +103,7 @@ string_domains_finish=():>void=>$unsafe {
         let m=request[0]
         let binding=request[1]
         let values=string_domain_values(binding)
-        if values.length =? 0 {fatal(nodes.ptr[m].pos "match is not exhaustive (inferred string domain is open; add `else`)")}
+        if values =? none {fatal(nodes.ptr[m].pos "match is not exhaustive (inferred string domain is open; add `else`)")}
         let covered:array<int64>=[]
         loop arm in kids(m) {
             loop p in kids(arm) {
@@ -123,8 +134,29 @@ string_domain_capture=(inner:DomainWord outer:DomainWord):>void=>$unsafe {
     sd_capture(@string_domains @string_domain_captures inner root)
     statement_watch.text_domains=string_domains.length
 }
-string_domain_values=(binding:DomainWord):>array<int64>=>{
-    sd_values(@string_domains @string_domain_captures binding)
+# Ordinary names are nonnegative. Values <= -2 encode an interned string to
+# segment, leaving -1 reserved. None is an open domain; [] is a closed empty
+# domain (a loop over ""). O(writes + literal bytes) per demanded domain.
+string_domain_values=(binding:DomainWord):>array<int64>?=>{
+    let writes=sd_values(@string_domains @string_domain_captures binding)
+    if writes.length =? 0 {return none}
+    let tagged=false
+    loop w in writes {if w <=? -2 {tagged=true; break}}
+    if not tagged {return writes}
+    let values:array<int64>=[]
+    let expanded=dict<int64 bool>()
+    loop w in writes {
+        if w >? -2 {values.push(w); continue}
+        if expanded.has(w) {continue}
+        expanded[w]=true
+        let text=name_of(-2 - DomainWord(w))
+        let boundaries=grapheme_boundaries(text)
+        if boundaries =? none {return none}
+        loop i in [1..boundaries.length) {
+            values.push(intern(text.byte_slice(boundaries[i - 1] boundaries[i])))
+        }
+    }
+    values
 }
 # (the request's index, or -1 for a binding without a finite domain)
 string_domain_conversion=(n:DomainWord set:DomainWord):>DomainWord=>$unsafe {
@@ -175,18 +207,18 @@ string_domains_materialize=():>void=>$unsafe {
         let values=string_domain_values(binding)
         let proof=string_domain_proofs.get(i) ?? 0
         if proof not=? 0 {
-            let fits=values.length >? 0
-            loop value in values {if not str_sets[set].contains(name_of(value)) {fits=false}}
+            let fits=values not=? none
+            loop value in (values ?? []) {if not str_sets[set].contains(name_of(value)) {fits=false}}
             if fits {set_list(proof [])}
             continue
         }
-        if values.length =? 0 {fatal(pos "cannot prove this string is one of {str_set_text(set)}; test it with `is?`, or read it with the literal-union type constructor") }
+        if values =? none {fatal(pos "cannot prove this string is one of {str_set_text(set)}; test it with `is?`, or read it with the literal-union type constructor") }
         loop value in values {
             if not str_sets[set].contains(name_of(value)) {fatal(pos "inferred string domain contains '{name_of(value)}', which is not one of {str_set_text(set)}")}
         }
         # (a settled domain inside the set never reaches the failing arm: no panic is left)
         let stop=string_domain_conversion_stops.get(i) ?? 0
-        if stop not=? 0 and values.length >? 0 {
+        if stop not=? 0 {
             let constant=str_set_const(set 0 pos)
             nodes.ptr[stop]=nodes.ptr[constant]
         }
@@ -195,7 +227,7 @@ string_domains_materialize=():>void=>$unsafe {
         let n=request[0]
         let binding=request[1]
         let values=string_domain_values(binding)
-        if values.length =? 0 {fatal(nodes.ptr[n].pos "members(value) needs a finite string domain; a nonliteral write leaves it open")}
+        if values =? none {fatal(nodes.ptr[n].pos "members(value) needs a finite string domain; a nonliteral write leaves it open")}
         # (in text order, as `members(U)`: a domain is a set, not its writes' order)
         let texts:array<string>=[]
         loop value in values {

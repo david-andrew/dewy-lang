@@ -359,6 +359,8 @@ writes, including later writes, loop iterations and shared closure writes.
 A conditional of literals (`if loud "loud" else "quiet"`) writes each of them.
 A loop over an array literal of literals, or over a constant one
 (`loop s in ['none' 'solar']`), binds each element with the domain of those literals.
+A loop over a string literal or a constant holding one binds each character
+with the domain of its extended grapheme clusters.
 A match without `else` must cover that entire domain, even when it precedes
 some writes. Shadowed bindings and private closure writes have separate domains.
 A nonliteral write or writable escape conservatively widens the domain to

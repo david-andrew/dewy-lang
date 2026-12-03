@@ -1,4 +1,6 @@
 $runtime_checks
+from p"string_domain_ops.dewy" import (string_cursor_sources)
+from p"constant_checks.dewy" import (cc_constant)
 from p"facts_library.dewy" import (fact_library_call)
 from p"map_coverage.dewy" import (coverage_note_text coverage_text_push)
 from p"member_receivers.dewy" import (is_dewy_range_type)
@@ -46,16 +48,23 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     add_flag(it NF_CHECKED)
     let setup:array<int64>=[]
     let text:IteratorRewriteWord=0
-    if nv =? 2 and is_dewy_grapheme_iter(ntype(it)) and fact_library_call(it "__dewy_grapheme_iter") {
-        text=capture_value(kid(it 0) T_STR @setup)
-        set_kid(it 0 text)
+    let fresh_text=is_dewy_grapheme_iter(ntype(it)) and fact_library_call(it "__dewy_grapheme_iter")
+    let source=if fresh_text {kid(it 0)} else {0}
+    let literal=if fresh_text {cc_constant(source)} else {-1}
+    if fresh_text {
+        # Source code cannot name or mutate the private text cursor.
         seq="$zip_cursor{serial}"
         index="$zip_index{serial}"
+        if nv =? 2 {
+            text=capture_value(kid(it 0) T_STR @setup)
+            set_kid(it 0 text)
+        }
     }
     setup.push(bc_let(seq it pos))
     setup.push(bc_let(index bc_int(-1 pos) pos))
     let done=bc_call("__dewy_iter_done" [bc_ident(seq pos) bc_ident(index pos)] pos)
     let value=bc_call("__dewy_iter_value" [bc_ident(seq pos) bc_ident(index pos)] pos)
+    if literal >=? 0 {string_cursor_sources[value]=[literal done]}
     let advance:array<int64>=[]
     let counted=is_dewy_range_type(ntype(it) "__DewyRangeIter")
     if counted {
@@ -100,18 +109,15 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
         nodes[w].b=IteratorRewriteI32(lx_block(head pos))
         setup.push(w)
     }
-    let literal:int64=0
     let push:int64=0
-    if nv =? 1 and fact_library_call(it "__dewy_grapheme_iter") {
-        literal=kid(it 0)
-        if nodes[literal].kind =? 'str_lit' and nkids(literal) =? 0 and node_sval(nodes[literal].op_ext) >=? 0 {
-            push=coverage_text_push(int64(nodes[s].b) name)
-        }
+    if nv =? 1 and fresh_text and nodes[source].kind =? 'str_lit' and nkids(source) =? 0 and node_sval(nodes[source].op_ext) >=? 0 {
+        push=coverage_text_push(int64(nodes[s].b) name)
     }
     let replacement=lx_block(setup pos)
     nodes[s]=nodes[replacement]
     check_stmt(s)
-    if push not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {coverage_note_text(s literal push)}
+    if literal >=? 0 {string_cursor_sources.remove(value);}
+    if push not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {coverage_note_text(s source push)}
     # Only a fresh bundled cursor and its own step make this counter a grapheme
     # ordinal. The guard keeps both checked locals as proof operands.
     if text not=? 0 and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
