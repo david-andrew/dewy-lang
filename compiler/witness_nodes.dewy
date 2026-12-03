@@ -12,7 +12,7 @@ from p"types.jo" import (is_int prune)
 from p"util.jo" import (err_notes name_of)
 from p"facts.jo" import FactState
 from p"facts_index_writes.dewy" import fact_constant
-from p"facts_library.dewy" import fact_entry_count_call
+from p"facts_library.dewy" import (fact_entry_count_call fact_library_call)
 from p"checker_source_positions.dewy" import dewy_at
 from p"checks_thin_expr.dewy" import is_map_type
 from p"set_type_queries.dewy" import is_dewy_set_type
@@ -129,13 +129,17 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     }
     if k =? 'call' {
         let entry_length=false
+        let map_values=false
         if dewy_at(nodes.ptr[e].pos) and fact_entry_count_call(e) {
             let receiver=prune(ntype(kid(e 0)))
             entry_length=is_map_type(receiver) or is_dewy_set_type(receiver)
         }
-        if entry_length or fact_string_call(e) =? 1 {
+        if dewy_at(nodes.ptr[e].pos) and nkids(e) =? 1 and fact_library_call(e "values") {
+            map_values=is_map_type(prune(ntype(kid(e 0))))
+        }
+        if entry_length or map_values or fact_string_call(e) =? 1 {
             let base=wit_text(kid(e 0) depth + 1)
-            if base not=? "" {return "{base}.length"}
+            if base not=? "" {return if map_values {"{base}.values"} else {"{base}.length"}}
         }
         let floor:WitnessNodeWord=fact_floor_call(e)
         if floor not=? 0 {

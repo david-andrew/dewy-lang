@@ -13,7 +13,7 @@ from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.jo" import (refine_active str_sets)
 from p"unit_ops.dewy" import (quantity_binary)
 from p"units.jo" import (quantity_base quantity_left_literal quantity_right_literal)
-from p"check_metadata.dewy" import (op_text)
+from p"check_metadata.dewy" import (dewy_op_text op_text)
 from p"operator_lookup.dewy" import (op_overload)
 from p"expression_types.dewy" import (ntype)
 from p"checker_value_protocols.dewy" import (note_value_helpers)
@@ -43,6 +43,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"unit_rare.dewy" import (calendar_period_why hidden_unit_why)
 from p"rational_types.dewy" import (bundled_rational_type)
+from p"set_type_queries.dewy" import is_dewy_set_type
 from p"numeric_library_types.dewy" import (bundled_bigint_type)
 from p"checks_builders.dewy" import (bc_call)
 from p"checker_tokens.dewy" import (Tok)
@@ -182,18 +183,26 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
         return T_BOOL
     }
     let why=""
+    let dewy=hint_dewy_at(nodes.ptr[n].pos)
     if is_union(ta) or is_union(tb) {why=union_operand_why(n if is_union(ta) {ta} else {tb})}
     else if type_eq(ta tb) and types.ptr[ta].kind =? 'struct_' and not is_map_type(ta) {
         why=" (a struct has the operators defined for it: `({opn}) = (a: {dt(ta)}, b: {dt(ta)}) -> ...`)"
         if op =? 'gt' or op =? 'le' or op =? 'ge' {why=" (define `(<) = (a: {dt(ta)}, b: {dt(ta)}) -> bool: ...` and >, <= and >= come from it)"}
-        if hint_dewy_at(nodes.ptr[n].pos) {why=" (a record has the operators defined for it, such as `__add__ = (a:{dt(ta)} b:{dt(ta)}):>{dt(ta)} => ...` for + or `__lt__` for <?)"}
+        if dewy {
+            why=" (a record has the operators defined for it, such as `__add__ = (a:{dt(ta)} b:{dt(ta)}):>{dt(ta)} => ...` for + or `__lt__` for <?)"
+            if is_dewy_set_type(ta) and op =? 'lt' and pos_in_lib(nodes.ptr[n].pos) and err_trail_names.length >? 0 {
+                let name=err_trail_names[0]
+                if name =? "sort" or name =? "sorted" {why=" (to sort sets by size, write `.{name}(key=(s) => s.length)`)"}
+            }
+        }
     }
     never_cascade(nodes.ptr[n].pos ta)
     never_cascade(nodes.ptr[n].pos tb)
     if dewy_at(nodes.ptr[n].pos) {
         if nodes.ptr[n].a not=? 0 and nodes.ptr[n].b not=? 0 {why="{why}{calendar_period_why(BinaryOperatorChecksWord(nodes.ptr[n].a) BinaryOperatorChecksWord(nodes.ptr[n].b))}{hidden_unit_why(n BinaryOperatorChecksWord(nodes.ptr[n].a) BinaryOperatorChecksWord(nodes.ptr[n].b))}"}
     }
-    fatal(nodes.ptr[n].pos "operator {opn} is not defined for {dt(ta)} and {dt(tb)}{why}")
+    let shown=if dewy {dewy_op_text(op)} else {opn}
+    fatal(nodes.ptr[n].pos "operator {shown} is not defined for {dt(ta)} and {dt(tb)}{why}")
     0
 }
 
