@@ -77,3 +77,12 @@ def test_notes_with_a_headline_reach_the_editor(client, tmp_path):
 def test_or_continue_suggestion_reaches_the_editor(client, tmp_path):
     found = messages(client, tmp_path, OR_CONTINUE)
     assert any('?? continue' in m for m in found), found
+
+
+def test_dictionary_guard_reaches_the_editor(client, tmp_path):
+    source = '''read = (counts:dict<string int> name:string):>int => counts[name]
+printl(read([] "oak"))
+'''
+    found = messages(client, tmp_path, source, later=True)
+    lines = [line for message in found for line in message.split('\n')]
+    assert 'help: guard this operation with `if name in? counts`' in lines, found

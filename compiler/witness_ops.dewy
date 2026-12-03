@@ -925,7 +925,7 @@ wit_index=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord hi:Wit
         if not deferring {
             wit_context(0)
             let shown_pool=if pool not=? "" {pool} else {"pool"}
-            err_notes.push([(-1) "help: establish `{shown_pool}.has(handle)` with a current guard, or copy the entry out, change it and store it back (`let e = pool[h]` ... `pool[h] = e`)"])
+            err_notes.push([(-1) "help: bind the handle to `handle` and guard this update with `if handle in? {shown_pool}`"])
         }
         if dir_defer(n "cannot prove {what}" true) {return}
         wit_fail(nodes.ptr[n].pos "cannot prove {what}")
@@ -1043,31 +1043,36 @@ wit_key=(n:WitWord):>void=>$unsafe {
     loop receiver >? 0 and nodes.ptr[receiver].kind =? 'addr' {receiver=WitWord(nodes.ptr[receiver].a)}
     let base=wit_text(receiver)
     let e=kid(n 1)
-    let key=if nodes.ptr[e].kind =? 'str_lit' and nkids(e) =? 0 and node_sval(nodes.ptr[e].op_ext) >=? 0 {"\"{name_of(WitWord(node_sval(nodes.ptr[e].op_ext)))}\""} else {wit_text(e)}
-    let relation=if base not=? "" and key not=? "" {"{key} in? {base}"} else {""}
+    let key=wit_text(e)
+    let shown=base not=? "" and key not=? ""
     wit_context(0)
-    wit_help(relation)
     if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {
-        if base not=? "" and key not=? "" {err_notes.push([(-1) "help: or take a missing member as a value: `{base}.pop({key} default=none)` gives none for it"])}
+        let guard=if shown {"guard the removal with `if {key} in? {base}`"} else {"bind the set and value to names and guard the removal with `if value in? items`"}
+        err_notes.push([(-1) "help: {guard}"])
+        if shown {err_notes.push([(-1) "help: or use `{base}.pop({key} default=none)` to return none when the value is missing"])}
         if dir_defer(n "cannot prove the value is in the set" true) {return}
         wit_fail(nodes.ptr[n].pos "cannot prove the value is in the set")
         return
     }
-    # (`d.pop(k)` takes it as a value through its own default, as a set's pop does)
+    # A lookup can fall back to `get`; an update needs the entry itself.
     let callee=if nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)} else {0}
-    let popping=callee not=? 0 and name_of(WitWord(nodes.ptr[callee].name)) =? "pop"
-    if base not=? "" and key not=? "" and popping {err_notes.push([(-1) "help: or take the missing key as a value: `{base}.pop({key} default=none)` gives none for it"])}
-    else if base not=? "" and key not=? "" {err_notes.push([(-1) "help: or take the missing key as a value: `{base}.get({key})` gives none for it"])}
+    let name=if callee not=? 0 {name_of(WitWord(nodes.ptr[callee].name))} else {""}
+    let guard=if shown {"guard this operation with `if {key} in? {base}`"} else {"bind the dictionary and key to names and guard this operation with `if key in? items`"}
+    err_notes.push([(-1) "help: {guard}"])
+    if shown and name =? "pop" {err_notes.push([(-1) "help: or use `{base}.pop({key} default=none)` to return none when the key is missing"])}
+    if shown and name =? "[]" {err_notes.push([(-1) "help: or use `{base}.get({key})` to return none when the key is missing"])}
+    if name =? "__map_entry_present" {
+        err_notes.push([(-1) "help: if the right-hand side can change the dictionary or key, save its value in a variable before the guard, then update the entry using that variable"])
+    }
     # (a key of a finite literal type, `p.severity` of `'a' | 'b'`, in a plain dict:
     # a totaldict has every key, so its reads need no guard)
     let dict=representation_type(ntype(kid(n 0)))
-    if base not=? "" and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.set_text)) and is_map_type(dict) and total_dict_keys(ntype(WitWord(nodes.ptr[e].a)))[0] {
+    if shown and name =? "[]" and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.set_text)) and is_map_type(dict) and total_dict_keys(ntype(WitWord(nodes.ptr[e].a)))[0] {
         err_notes.push([(-1) "help: or declare `{base}` a `totaldict<{dt_named(ntype(WitWord(nodes.ptr[e].a)))} {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}>`, made from a literal with every key: its reads need no guard"])
     }
-    else if base not=? "" and is_map_type(dict) and dewy_at(nodes.ptr[n].pos) {
-        # (a constant dictionary written out with text keys: those keys as a literal union)
+    else if shown and name =? "[]" and is_map_type(dict) and dewy_at(nodes.ptr[n].pos) {
         let keys=wit_constant_keys(receiver)
-        if keys not=? "" {err_notes.push([(-1) "help: or key the constant by its keys, `const {base}:totaldict<{keys} {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}> = [...]`: a totaldict has every key, so its reads need no guard"])}
+        if keys not=? "" {err_notes.push([(-1) "help: or define `Key:type = {keys}` and declare `{base}:totaldict<Key {dt(struct_targ(WitWord(types.ptr[prune(dict)].st) 1))}>` with those literal-union keys. Narrow the lookup key with `if {key} is? Key` before indexing"])}
     }
     if dir_defer(n "cannot prove the key is in the dictionary" true) {return}
     wit_fail(nodes.ptr[n].pos "cannot prove the key is in the dictionary")
