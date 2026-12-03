@@ -16,6 +16,7 @@ from p"ownership_types.dewy" import ownership_fact_type
 from p"checker_decl_slots.dewy" import decl_info
 from p"poly_closure.jo" import poly_families
 from p"panic_inventory.dewy" import panic_call_edges
+from p"pcheck.jo" import pc_missing
 from p"refinement_types.dewy" import (FactBound)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"types.jo" import (T_NEVER T_STR T_U64 is_int is_union telem tkind union_members)
@@ -28,7 +29,10 @@ from p"util.jo" import (pos_in_lib)
 GuardWord:type=int64<overflow='wrap'>
 
 let fact_init_candidates:dict<int64 array<int64>>=[]
-let fact_init_last:GuardWord=0
+let fact_init_ready:bool=false
+let fact_init_ordered:bool=false
+let fact_init_declarations:dict<int64 int64>=[]
+let fact_init_unknown:GuardWord=-1
 let fact_init_assertions:dict<int64 array<[int64 int64]>>=[]
 let fact_init_earliest:dict<int64 int64>=[]
 let fact_init_pending:dict<int64 bool>=[]
@@ -80,6 +84,10 @@ fact_init_reach=(f:GuardWord at:GuardWord):>void=>$unsafe {
         let next=work.pop()
         if next <=? 0 or fact_init_earliest.has(next) {continue}
         fact_init_earliest[next]=at
+        # A partial checker can leave an early callee's body in another worker.
+        if pc_missing.has(next) or fns.ptr[next].state not=? 2 and fns.ptr[next].decl not=? 0 and not has_flag(GuardWord(fns.ptr[next].decl) NF_EXTERN) {
+            if fact_init_unknown <? 0 {fact_init_unknown=at}
+        }
         loop callee in panic_call_edges(next) {work.push(callee)}
         if fns.ptr[next].kind =? FK_LAMBDA {
             let family=GuardWord(fns.ptr[next].target)
@@ -89,11 +97,20 @@ fact_init_reach=(f:GuardWord at:GuardWord):>void=>$unsafe {
         }
     }
 }
+fact_init_begin=():>void=>{
+    fact_init_ready=true
+    # Parallel checking can retry in the parent with restored bodies.
+    if fact_init_ordered {
+        fact_init_ordered=false
+        fact_init_declarations=dict<int64 int64>()
+        fact_init_earliest=dict<int64 int64>()
+        fact_init_unknown=-1
+    }
+    if fact_init_candidates.length >? 0 {fact_init_index()}
+}
 fact_init_index=():>void=>$unsafe {
     let at:GuardWord=0
-    fact_init_last=0
     fact_init_assertions=dict<int64 array<[int64 int64]>>()
-    fact_init_earliest=dict<int64 int64>()
     loop f in init_fns {
         let body=GuardWord(fns.ptr[f].body)
         if body =? 0 or nodes.ptr[body].kind not=? 'block' {continue}
@@ -120,12 +137,13 @@ fact_init_index=():>void=>$unsafe {
                     known.push([at kid(guard 0)])
                     fact_init_assertions[g]=known
                 }
-                fact_init_last=at
             }
         }
     }
 }
-fact_init_call_order=(last:GuardWord):>void=>$unsafe {
+fact_init_call_order=():>void=>$unsafe {
+    if fact_init_ordered {return}
+    fact_init_ordered=true
     # Native exports and implicit lifecycle hooks may be entered without a
     # source-level call or closure expression.
     loop f in export_fns {fact_init_reach(f 0)}
@@ -142,12 +160,26 @@ fact_init_call_order=(last:GuardWord):>void=>$unsafe {
             loop callee in panic_call_edges(f) {fact_init_reach(callee at)}
             continue
         }
+        let enters=true
         loop i in [0..nkids(body)) {
             at += 1
-            loop callee in panic_call_edges(f kid(body i)) {fact_init_reach(callee at)}
-            if at =? last {return}
+            let stmt=kid(body i)
+            if enters and nodes.ptr[stmt].kind =? 'vardecl' {fact_init_declarations[stmt]=at}
+            loop callee in panic_call_edges(f stmt) {fact_init_reach(callee at)}
+            if enters and fact_may_return(stmt) {enters=false}
         }
     }
+}
+# A runtime-computed const has zero-initialized storage until its declaration.
+# Direct reads in an initializer also use the bindings established by its flow.
+fact_init_available=(g:GuardWord):>bool=>$unsafe {
+    let owner=if fact_summary_owner not=? 0 {fact_summary_owner} else {fact_owner}
+    if not fact_init_ready or owner <=? 0 {return false}
+    fact_init_call_order()
+    let at=fact_init_declarations.get(GuardWord(globals.ptr[g].decl))
+    if at =? none or fact_init_unknown >=? 0 and fact_init_unknown <=? (at ?? 0) {return false}
+    let earliest=fact_init_earliest.get(owner)
+    earliest =? none or (earliest ?? 0) >? (at ?? 0)
 }
 # Only a first demanded read of an asserted global replays its predicates.
 # Indexing costs O(initializer syntax + early reachable syntax and edges);
@@ -157,13 +189,10 @@ fact_init_read=(g:GuardWord @s:FactState):>void=>{
     if owner <=? 0 {return}
     let guards=fact_init_assertions.get(g)
     if guards =? none {return}
-    if fact_init_last >? 0 {
-        fact_init_call_order(fact_init_last)
-        fact_init_last=0
-    }
+    fact_init_call_order()
     let earliest=fact_init_earliest.get(owner)
     loop [at cond] in (guards ?? []) {
-        if earliest not=? none and (earliest ?? 0) <=? at or fact_init_pending.has(cond) {continue}
+        if earliest not=? none and (earliest ?? 0) <=? at or fact_init_unknown >=? 0 and fact_init_unknown <=? at or fact_init_pending.has(cond) {continue}
         fact_init_pending[cond]=true
         # The predicate already ran and its arithmetic obligations were
         # checked at the assertion site. Replay only its normal-return facts.
@@ -315,7 +344,10 @@ fact_guard_store=(key:GuardWord bounds:array<FactBound>):>void=>{fact_guard_resu
 fact_guard_drop=(key:GuardWord):>void=>{fact_guard_results.remove(key);}
 fact_init_reset=():>void=>{
     fact_init_candidates=dict<int64 array<int64>>()
-    fact_init_last=0
+    fact_init_ready=false
+    fact_init_ordered=false
+    fact_init_declarations=dict<int64 int64>()
+    fact_init_unknown=-1
     fact_init_assertions=dict<int64 array<[int64 int64]>>()
     fact_init_earliest=dict<int64 int64>()
     fact_init_pending=dict<int64 bool>()

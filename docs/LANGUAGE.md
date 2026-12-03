@@ -1642,8 +1642,11 @@ This currently supports scalar native/web code; booleans, collections, records
 and optional/union types cannot be reinterpreted this way.
 
 `string(value)` formats a value as text. Integer `//` is floor
-division and `%` gives a remainder with the divisor’s sign (or zero). These
-operators support `int`, signed `int64` and unsigned `uint64`, preserving the full
+division and `%` gives a remainder with the divisor’s sign (or zero).
+For a known positive modulus `m`, the checker keeps `0 <=? x % m <? m`
+across loop updates. Once initialized, a named `const` modulus gives the same
+bound, including when its value comes from a constant array’s known length.
+These operators support `int`, signed `int64` and unsigned `uint64`, preserving the full
 unsigned range; narrower operands retain the existing integer widening rules.
 Integer `/` produces an exact fraction; `/` with a floating operand uses floating math.
 `//` and `%` reject floating operands; `(a / b).floor()` floors a float quotient.

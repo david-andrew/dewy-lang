@@ -21,7 +21,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_first fact_project
 from p"facts_arith.dewy" import (fact_fresh)
 from p"facts_forgets.dewy" import (fact_forget fact_exposed)
 from p"facts_plans.dewy" import (fact_component_fact)
-from p"facts_guards.dewy" import (fact_init_assertions fact_init_read)
+from p"facts_guards.dewy" import (fact_init_assertions fact_init_read fact_init_available)
 from p"facts_library.dewy" import (fact_fill_remainder fact_heap_type)
 from p"facts_pushes.dewy" import (fact_literal_collection_length fact_text_shape)
 from p"facts_pools.dewy" import (fact_pool_type)
@@ -174,15 +174,18 @@ fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
     v
 }
 fact_constant_global=(g:RouteWord):>bool=>$unsafe {
-    let known=fact_constant_globals.get(g)
-    if known not=? none {return known}
-    let budget:RouteWord=128
-    let d=RouteWord(globals.ptr[g].decl)
-    let constant=not globals.ptr[g].exposed and d not=? 0 and fact_constant_tree(RouteWord(nodes.ptr[d].b) @budget)
-    fact_constant_globals[g]=constant
-    constant
+    let state=fact_constant_globals.get(g)
+    if state =? none {
+        let budget:RouteWord=128
+        let d=RouteWord(globals.ptr[g].decl)
+        let needs_init=false
+        let constant=not globals.ptr[g].exposed and d not=? 0 and fact_constant_tree(RouteWord(nodes.ptr[d].b) @budget @needs_init)
+        state=if not constant {0} else if needs_init {2} else {1}
+        fact_constant_globals[g]=state ?? 0
+    }
+    (state ?? 0) =? 1 or (state ?? 0) =? 2 and fact_init_available(g)
 }
-fact_constant_tree=(n:RouteWord @budget:RouteWord scope:dict<int64 bool>=dict<int64 bool>()):>bool=>$unsafe {
+fact_constant_tree=(n:RouteWord @budget:RouteWord @needs_init:bool scope:dict<int64 bool>=dict<int64 bool>()):>bool=>$unsafe {
     budget -= 1
     if n =? 0 or budget <? 0 {return false}
     if rational_constants.has(n) {return true}
@@ -197,33 +200,33 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord scope:dict<int64 bool>=dict<in
         if nkids(n) not=? 3 or nodes.ptr[kid(n 0)].kind not=? 'vardecl' {return false}
         let decl=kid(n 0)
         let l=RouteWord(nodes.ptr[decl].sym)
-        if l <=? 0 or nkids(decl) not=? 0 or not fact_constant_tree(RouteWord(nodes.ptr[decl].b) @budget scope) {return false}
+        if l <=? 0 or nkids(decl) not=? 0 or not fact_constant_tree(RouteWord(nodes.ptr[decl].b) @budget @needs_init scope) {return false}
         if ownership_decls.length not=? 0 and ownership_fact_type(RouteWord(locals.ptr[l].type)) {return false}
         let inner=scope
         inner[l]=true
-        return fact_constant_tree(kid(n 1) @budget inner) and fact_constant_tree(kid(n 2) @budget inner)
+        return fact_constant_tree(kid(n 1) @budget @needs_init inner) and fact_constant_tree(kid(n 2) @budget @needs_init inner)
     }
     if k =? 'for_' and scope.length >? 0 {
         if nodes.ptr[n].aux not=? 0 and nodes.ptr[n].aux not=? 1 {return false}
-        if not fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope) {return false}
+        if not fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope) {return false}
         let inner=scope
         if nodes.ptr[n].sym >? 0 {inner[RouteWord(nodes.ptr[n].sym)]=false}
         if nodes.ptr[n].aux =? 1 and nodes.ptr[n].c >? 0 {inner[RouteWord(nodes.ptr[n].c)]=false}
-        return fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget inner)
+        return fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget @needs_init inner)
     }
     if k =? 'range' {
         if nodes.ptr[n].b =? 0 {return false}
-        if nodes.ptr[n].c not=? 0 and not fact_constant_tree(RouteWord(nodes.ptr[n].c) @budget scope) {return false}
-        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget scope)
+        if nodes.ptr[n].c not=? 0 and not fact_constant_tree(RouteWord(nodes.ptr[n].c) @budget @needs_init scope) {return false}
+        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget @needs_init scope)
     }
-    if k =? 'exprstmt' and scope.length >? 0 {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope)}
+    if k =? 'exprstmt' and scope.length >? 0 {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
     if k =? 'if_' and scope.length >? 0 {
-        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget scope) and (nodes.ptr[n].c =? 0 or fact_constant_tree(RouteWord(nodes.ptr[n].c) @budget scope))
+        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget @needs_init scope) and (nodes.ptr[n].c =? 0 or fact_constant_tree(RouteWord(nodes.ptr[n].c) @budget @needs_init scope))
     }
     if k =? 'block' and scope.length >? 0 {
         loop i in [0..nkids(n)) {
             let child=kid(n i)
-            if not fact_constant_tree(child @budget scope) {return false}
+            if not fact_constant_tree(child @budget @needs_init scope) {return false}
         }
         return true
     }
@@ -231,26 +234,35 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord scope:dict<int64 bool>=dict<in
         if nodes.ptr[n].aux =? int32(int64(IN.push)) and nkids(n) =? 2 {
             let receiver=kid(n 0)
             if nodes.ptr[receiver].kind not=? 'ident' or nodes.ptr[receiver].aux not=? int32(1) or not (scope.get(RouteWord(nodes.ptr[receiver].sym)) ?? false) {return false}
-            return fact_constant_tree(kid(n 1) @budget scope)
+            return fact_constant_tree(kid(n 1) @budget @needs_init scope)
         }
-        if nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {return fact_constant_tree(kid(n 0) @budget scope)}
+        if nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {
+            # A length can be constant even when the array's element values
+            # are runtime results or checked literal-union conversions.
+            let base=kid(n 0)
+            if nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].aux =? int32(2) {
+                let g=RouteWord(nodes.ptr[base].sym)
+                if readonly_global(g) and fact_global_length(g true) >=? 0 {needs_init=true; return true}
+            }
+            return fact_constant_tree(base @budget @needs_init scope)
+        }
         return false
     }
     if (k =? 'binary' and nodes.ptr[n].aux =? 0 or k =? 'and_' or k =? 'or_') and fact_scalar(ntype(n)) {
-        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget scope)
+        return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope) and fact_constant_tree(RouteWord(nodes.ptr[n].b) @budget @needs_init scope)
     }
-    if k =? 'unary' and nodes.ptr[n].aux =? 0 and fact_scalar(ntype(n)) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope)}
+    if k =? 'unary' and nodes.ptr[n].aux =? 0 and fact_scalar(ntype(n)) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
     if k =? 'ident' and nodes.ptr[n].aux =? int32(2) {
         let g=RouteWord(nodes.ptr[n].sym)
-        return readonly_global(g) and not globals.ptr[g].exposed and fact_constant_tree(RouteWord(nodes.ptr[RouteWord(globals.ptr[g].decl)].b) @budget scope)
+        return readonly_global(g) and not globals.ptr[g].exposed and fact_constant_tree(RouteWord(nodes.ptr[RouteWord(globals.ptr[g].decl)].b) @budget @needs_init scope)
     }
-    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget scope)}
+    if k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_))) {return fact_constant_tree(RouteWord(nodes.ptr[n].a) @budget @needs_init scope)}
     if k =? 'map_lit' {
         let kt=struct_targ(RouteWord(types.ptr[fact_type(ntype(n))].st) 0)
         if not fact_scalar(kt) and kt not=? T_STR {return false}
         loop i in [0..nkids(n)) {
             let pair=kid(n i)
-            if not fact_constant_tree(RouteWord(nodes.ptr[pair].a) @budget scope) or not fact_constant_tree(RouteWord(nodes.ptr[pair].b) @budget scope) {return false}
+            if not fact_constant_tree(RouteWord(nodes.ptr[pair].a) @budget @needs_init scope) or not fact_constant_tree(RouteWord(nodes.ptr[pair].b) @budget @needs_init scope) {return false}
         }
         return true
     }
@@ -261,7 +273,7 @@ fact_constant_tree=(n:RouteWord @budget:RouteWord scope:dict<int64 bool>=dict<in
     else if k not=? 'tuple' and not (k =? 'array' and nodes.ptr[n].a =? 0 and nodes.ptr[n].b =? 0 and nodes.ptr[n].aux =? 0) {return false}
     loop i in [0..nkids(n)) {
         let child=kid(n i)
-        if has_flag(child NF_SPREAD) or not fact_constant_tree(child @budget scope) {return false}
+        if has_flag(child NF_SPREAD) or not fact_constant_tree(child @budget @needs_init scope) {return false}
     }
     true
 }
@@ -281,7 +293,7 @@ fact_global_integer=(g:RouteWord):>FactBound=>$unsafe {
 }
 # The length of an immutable global literal: O(elements) for arrays,
 # O(bytes) for ASCII strings (CR and non-ASCII graphemes stay unknown).
-fact_global_length=(g:RouteWord):>RouteWord=>$unsafe {
+fact_global_length=(g:RouteWord initializer:bool=false):>RouteWord=>$unsafe {
     if g <=? 0 or g >=? globals.length or globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return -1}
     let kind=tkind(fact_type(RouteWord(globals.ptr[g].type)))
     if kind not=? 'array' and kind not=? 'str_' {return -1}
@@ -300,7 +312,7 @@ fact_global_length=(g:RouteWord):>RouteWord=>$unsafe {
     loop init not=? 0 and nodes.ptr[init].kind =? 'conv' and (nodes.ptr[init].aux =? int32(int64(CV.fixed2arr)) or nodes.ptr[init].aux =? int32(int64(CV.refinement))) {init=RouteWord(nodes.ptr[init].a)}
     if init not=? 0 and nodes.ptr[init].kind =? 'block' and has_flag(init NF_COMPREHENSION) {
         let [_ literal count]=fact_text_shape(init)
-        if count >? 0 {return fact_literal_collection_length(literal count)}
+        if count >? 0 and (initializer or fact_init_available(g)) {return fact_literal_collection_length(literal count)}
     }
     if init =? 0 or nodes.ptr[init].kind not=? 'array' or nodes.ptr[init].b not=? 0 or nodes.ptr[init].aux not=? 0 {return -1}
     loop i in [0..nkids(init)) {
