@@ -425,16 +425,30 @@ call_member_callable=(n:CDWord callee:CDWord recv:CDWord rt:CDWord fname:CDWord 
     if types.ptr[rt].kind =? 'ptr' {st=prune(CDWord(types.ptr[rt].elem))}
     if types.ptr[st].kind =? 'struct_' {
         let si:CDWord=CDWord(types.ptr[st].st)
-        check_struct_fields(si)
-        loop i in [0..CDWord(structs.ptr[si].nfields)) {
-            let fi:CDWord=CDWord(structs.ptr[si].fields) + i
-            if CDWord(fields.ptr[fi].name) =? fname and (tkind(CDWord(fields.ptr[fi].type)) =? 'fn_' or tkind(CDWord(fields.ptr[fi].type)) =? 'cfn' or tkind(CDWord(fields.ptr[fi].type)) =? 'polyfn' or tkind(CDWord(fields.ptr[fi].type)) =? 'callable') {
-                if ide_on {ide_field_ref(nodes.ptr[callee].pos fname CDWord(structs.ptr[si].decl) i CDWord(fields.ptr[fi].type))}
-                let method=dewy_method_field(CDWord(fields.ptr[fi].type))
-                if method not=? 0 {return dewy_method_call(n callee method args expected)}
-                callee_at=callee
-                check_expr(callee 0);
-                return value_call_bound(n callee args expected)
+        if not structs.ptr[si].resolved {check_struct_fields(si)}
+        let sp=structs.ptr + si
+        let nf=CDWord(sp[0].nfields)
+        if nf >? 0 {
+            let fbase=CDWord(sp[0].fields)
+            let fp=fields.ptr + fbase
+            let fn32=int32<overflow='wrap'>(fname)
+            loop i in [0..nf) {
+                if fp[i].name =? fn32 {
+                    let ft=CDWord(fp[i].type)
+                    let ftk=types.ptr[ft].kind
+                    if ftk =? 'var' {
+                        ftk=tkind(ft)
+                        fp=fields.ptr + fbase
+                    }
+                    if ftk =? 'fn_' or ftk =? 'cfn' or ftk =? 'polyfn' or ftk =? 'callable' {
+                        if ide_on {ide_field_ref(nodes.ptr[callee].pos fname CDWord(structs.ptr[si].decl) i ft)}
+                        let method=dewy_method_field(ft)
+                        if method not=? 0 {return dewy_method_call(n callee method args expected)}
+                        callee_at=callee
+                        check_expr(callee 0);
+                        return value_call_bound(n callee args expected)
+                    }
+                }
             }
         }
     }

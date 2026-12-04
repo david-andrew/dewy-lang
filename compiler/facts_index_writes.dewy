@@ -39,6 +39,84 @@ let ft_bin_old:array<FactBinding>=[]
 let ft_diff_idx:array<int32>=[]
 let ft_diff_old:array<FactDifference>=[]
 let fact_named_mask:IndexWord=0
+let fact_diff_epoch:IndexWord=0
+let fact_last_diffs_ptr:ptr<FactDifference>=$unsafe (uint64(0) as ptr<FactDifference>)
+let fact_last_diffs_len:IndexWord=0
+let fact_cmp_state:IndexWord=0
+let fact_cmp_gen:int32=0
+let fact_cmp_n:IndexWord=0
+let fact_cmp_indexed:IndexWord=0
+let fact_cmp_slot_gen:array<int32>=[]
+let fact_cmp_head:array<int32>=[]
+let fact_cmp_tail:array<int32>=[]
+let fact_cmp_id:array<int32>=[]
+let fact_cmp_hash:array<int32>=[]
+let fact_cmp_next:array<int32>=[]
+
+fact_cmp_invalidate=():>void=>{fact_cmp_state=-1}
+fact_bump_diff_epoch=():>void=>$unsafe {
+    fact_diff_epoch += 1
+    fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
+}
+
+fact_cmp_record=(v:IndexWord h0:IndexWord):>void=>$unsafe {
+    if v <? -999999 {fact_cmp_record(0 0); return}
+    if fact_cmp_state <? 0 {return}
+    if fact_cmp_state =? 0 {
+        fact_cmp_state=1
+        fact_cmp_n=0
+        fact_cmp_indexed=0
+    }
+    let ni:IndexWord=fact_cmp_n
+    if ni >=? IndexWord(fact_cmp_id.length) {
+        let ns:IndexWord=max(ni + 32 IndexWord(fact_cmp_id.length) * 2)
+        fact_cmp_id.resize(ns)
+        fact_cmp_hash.resize(ns)
+    }
+    fact_cmp_id.ptr[ni]=int32<overflow='wrap'>(v)
+    fact_cmp_hash.ptr[ni]=int32<overflow='wrap'>(h0)
+    fact_cmp_n=ni + 1
+}
+
+fact_cmp_sync_hash=():>void=>$unsafe {
+    if fact_cmp_n <? -999999 {fact_cmp_sync_hash(); return}
+    if fact_cmp_indexed =? 0 {
+        if fact_cmp_slot_gen.length <? 256 {
+            fact_cmp_slot_gen.resize(256)
+            fact_cmp_head.resize(256)
+            fact_cmp_tail.resize(256)
+        }
+        fact_cmp_gen=int32<overflow='wrap'>(int64(fact_cmp_gen) + 1)
+        if fact_cmp_gen =? int32(0) {
+            mem_set(fact_cmp_slot_gen.ptr as ptr<uint8> 0 256 * 4)
+            fact_cmp_gen=int32(1)
+        }
+    }
+    let n:IndexWord=fact_cmp_n
+    if n >? IndexWord(fact_cmp_next.length) {
+        fact_cmp_next.resize(max(n + 64 IndexWord(fact_cmp_next.length) * 2))
+    }
+    let hp=fact_cmp_hash.ptr
+    let cnext=fact_cmp_next.ptr
+    let sg=fact_cmp_slot_gen.ptr
+    let headp=fact_cmp_head.ptr
+    let tailp=fact_cmp_tail.ptr
+    let gen=fact_cmp_gen
+    let i:IndexWord=fact_cmp_indexed
+    loop i <? n {
+        cnext[i]=int32(-1)
+        let slot:IndexWord=IndexWord(hp[i]) & 255
+        if sg[slot] =? gen {
+            cnext[IndexWord(tailp[slot])]=int32<overflow='wrap'>(i)
+        } else {
+            sg[slot]=gen
+            headp[slot]=int32<overflow='wrap'>(i)
+        }
+        tailp[slot]=int32<overflow='wrap'>(i)
+        i += 1
+    }
+    fact_cmp_indexed=n
+}
 fact_mark_named=(v:IndexWord):>void=>$unsafe {
     if v >? 0 and v <? fact_terms.length {
         let fv=fact_terms.ptr + v
@@ -158,6 +236,8 @@ ft_rollback=(@s:FactState cp:FactCheckpoint):>void=>$unsafe {
         }
     }
     if s.differences.length >? cp.diff_len {
+        fact_diff_epoch += 1
+        fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
         s.differences.truncate(cp.diff_len)
         if s.index.ptr[0].difference_next.length not=? 0 {
             let differences=s.differences
@@ -339,13 +419,17 @@ fact_difference_touch=(@s:FactState v:IndexWord):>int64=>$unsafe {
     r
 }
 fact_add_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
+    fact_diff_epoch += 1
     s.diff_a_mask=IndexWord(s.diff_a_mask) | (IndexWord(1) << (IndexWord(row.a) & 63))
     s.diff_b_mask=IndexWord(s.diff_b_mask) | (IndexWord(1) << (IndexWord(row.b) & 63))
     if s.index.ptr[0].difference_next.length =? 0 {
         if s.differences.length + 1 <? FACT_ROW_SCAN {
             s.differences.push(row)
+            fact_last_diffs_ptr=s.differences.ptr
+            fact_last_diffs_len=s.differences.length
             return
         }
+        fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
         # (outgrown: index every row so far, then this one)
         let rows=s.differences
         s.differences=[]
@@ -395,6 +479,7 @@ fact_terms_push_slow=(term:FactTerm n:IndexWord):>void=>$unsafe {
     fact_terms.push(t2)
 }
 fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
+    if fact_cmp_state =? -999999 {return fact_new(@s b term)}
     let n:IndexWord=s.ids.length
     if n >=? FACT_CAP {
         if not s.full and ft_active =? 0 {
@@ -405,7 +490,7 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
     }
     let v:IndexWord=fact_terms.length
     if v >=? 0x80000000 {return 0}
-    if v =? 1 {fact_named_mask=0}
+    if v =? 1 {fact_named_mask=0; fact_cmp_state=0}
     let ta=IndexWord(term.a)
     let tb=IndexWord(term.b)
     if term.op =? 'eof' {
@@ -424,7 +509,9 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
         if ta not=? 0 and tb not=? 0 {
             let lo=if ta <=? tb {ta} else {tb}
             let hi=if ta <=? tb {tb} else {ta}
-            s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (((lo * 2654435761) xor hi) & 63))
+            let h0:IndexWord=(lo * 2654435761) xor hi
+            s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (h0 & 63))
+            if v >? 0 {fact_cmp_record(v h0)}
         }
     } else if (ta | tb) not=? 0 {
         let fp=fact_terms.ptr
@@ -437,19 +524,33 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
             if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
         }
     }
-    let ftp=fact_terms.ptr
-    let pushed_ft=false
-    if ftp not=? (uint64(0) as ptr<FactTerm>) {
+    if v >? 0 {
+        let ftp=fact_terms.ptr
         let fth=(ftp as ptr<int64>) - 3
-        if fth[0] =? 1 and v <? IndexWord(fth[2]) {
+        if v <? IndexWord(fth[2]) {
             fth[1]=int64(v + 1)
             ftp[v]=term
             ftp[v].slot=n
-            pushed_ft=true
+        } else {
+            fact_terms_push_slow(term n)
+        }
+    } else {
+        fact_terms_push_slow(term n)
+    }
+    if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
+    if n >? 0 {
+        let idsp=s.ids.ptr
+        let bndp=s.bounds.ptr
+        let idsh=(idsp as ptr<int64>) - 3
+        let bndh=(bndp as ptr<int64>) - 3
+        if n <? IndexWord(idsh[2]) and n <? IndexWord(bndh[2]) {
+            idsh[1]=int64(n + 1)
+            idsp[n]=int64(v)
+            bndh[1]=int64(n + 1)
+            bndp[n]=b
+            return v
         }
     }
-    if not pushed_ft {fact_terms_push_slow(term n)}
-    if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
     s.ids.push(v)
     s.bounds.push(b)
     v
@@ -497,6 +598,10 @@ fact_reindex=(@s:FactState):>void=>$unsafe {
     }
     let differences=s.differences
     let nd:IndexWord=differences.length
+    if nd >? 0 {
+        fact_diff_epoch += 1
+        fact_last_diffs_ptr=uint64(0) as ptr<FactDifference>
+    }
     let amask:IndexWord=0
     let bmask:IndexWord=0
     let dp=differences.ptr
@@ -576,7 +681,12 @@ fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWo
     }
 }
 fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$unsafe {
-    let i:IndexWord=fact_slot_ref(@s v)
+    let i:IndexWord=-1
+    if v >? 0 and v <? IndexWord(fact_terms.length) {
+        let h:IndexWord=IndexWord(fact_terms.ptr[v].slot)
+        if h >=? 0 and h <? IndexWord(s.ids.length) and IndexWord(s.ids.ptr[h]) =? v {i=h}
+    }
+    if i <? 0 {i=fact_slot_ref(@s v)}
     if i <? 0 {return}
     let b=b0
     if b.lo >? b.hi or b.nz and b.lo =? 0 and b.hi =? 0 {s.live=false}
@@ -589,9 +699,11 @@ fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$
         b.wide=true
         b.nz=true
     }
-    if s.bounds.ptr[i] =? b {return}
-    if ft_active >? 0 {ft_record_bound(i s.bounds.ptr[i])}
-    s.bounds[i]=b
+    let bp=s.bounds.ptr
+    if bp[i] =? b {return}
+    if ft_active >? 0 {ft_record_bound(i bp[i])}
+    if ((bp as ptr<int64>) - 3)[0] =? 1 {bp[i]=b}
+    else {s.bounds[i]=b}
 }
 
 from p"facts_values.dewy" import (fact_pair_key fact_projection_key)

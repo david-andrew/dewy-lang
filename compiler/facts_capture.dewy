@@ -47,7 +47,7 @@ from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
-from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
+from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
 from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_index fact_preconds)
@@ -499,7 +499,13 @@ fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     let mark:CaptureWord=0
     let base:CaptureWord=fact_slice.base
-    if base >=? 0 {
+    if base =? -2 {
+        let plan:CaptureWord=fact_slice.plan
+        if plan not=? 0 {
+            if fsp_cur_plan not=? plan {fsp_sync_active()}
+            if n >? 0 and n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {mark=CaptureWord(mark_flags_p[n])}
+        }
+    } else if base >=? 0 {
         let fi:CaptureWord=n - base
         if fi >=? 0 and fi <? CaptureWord(fact_slice.flags.length) {mark=CaptureWord(fact_slice.flags.ptr[fi])}
     } else if fact_slice.flags.length >? 0 {

@@ -35,13 +35,13 @@ dx_lex_quote=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:int64 s
 # Whether the `0` at i (i + 1 <? stop) opens a base prefix. `0x` and `0z` always do; another
 # prefix letter only before a digit, `_` or quote, so `0g`, `0s`, `0b` and `0days` are a zero
 # with a unit, while `0g12` stays a (rejected) based literal.
-dx_base_prefix=(bytes:ptr<uint8> i:int64 stop:int64 classes:ptr<uint8>):>bool=>$unsafe {
+dx_base_prefix=(bytes:ptr<uint8> i:int64 stop:int64 _classes:ptr<uint8>):>bool=>$unsafe {
     let c=bytes[i + 1]
     if c =? b'x' or c =? b'z' {return true}
     if not (c =? b'b' or c =? b't' or c =? b'q' or c =? b's' or c =? b'o' or c =? b'd' or c =? b'u' or c =? b'g') {return false}
     if i + 2 >=? stop {return false}
     let d=bytes[i + 2]
-    (classes[d] & 4) not=? 0 or d =? b'"' or d =? b'\''
+    (DX_CLASSES[d] & 4) not=? 0 or d =? b'"' or d =? b'\''
 }
 dx_word_assign=(word:DewyToken bytes:ptr<uint8> at:int64 stop:int64):>DewyToken=>$unsafe {
     if at >=? stop or bytes[at] not=? b'=' {return 'none'}
@@ -79,7 +79,7 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
     }
     else {
         let mask:uint8=(if decimal 4 else 8)
-        loop ((i <? stopw) and ((classes[bytes[i]] & mask) not=? 0)) {
+        loop ((i <? stopw) and ((DX_CLASSES[bytes[i]] & mask) not=? 0)) {
             i+=1
         }
         if (i =? digits) {
@@ -88,7 +88,7 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
         kind=(if decimal 'source_integer' else 'integer')
         if (((decimal and (i + 1 <? stopw)) and (bytes[i] =? b'.')) and (b'0' <=? bytes[i + 1] and bytes[i + 1] <=? b'9')) {
             i+=1
-            loop ((i <? stopw) and ((classes[bytes[i]] & 4) not=? 0)) {
+            loop ((i <? stopw) and ((DX_CLASSES[bytes[i]] & 4) not=? 0)) {
                 i+=1
             }
             kind='source_real'
@@ -99,7 +99,7 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
                 i+=1
             }
             let first:DxWord=i
-            loop ((i <? stopw) and ((classes[bytes[i]] & 4) not=? 0)) {
+            loop ((i <? stopw) and ((DX_CLASSES[bytes[i]] & 4) not=? 0)) {
                 i+=1
             }
             if (i =? first) {
@@ -125,7 +125,7 @@ dx_lex_unicode=(@state:DewyLexState host:ptr<DewyLexHost> source:string bytes:pt
         flags=(if slots[count].space {1} else {0}) | (if slots[count].newline {2} else {0})
         i=start
     }
-    loop i <? stopw and (classes[bytes[i]] & 34) not=? 0 {i+=1}
+    loop i <? stopw and (DX_CLASSES[bytes[i]] & 34) not=? 0 {i+=1}
     let id=host[0].canonical(source start i)
     let kind:DewyKind='identifier'
     let symbol:DewyToken='none'
@@ -169,11 +169,11 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
     let sym_tags=symbols as ptr<uint32>
     loop i <? stopw {
         let c=bytes[i]
-        if (classes[c] & 16) not=? 0 {
+        if (DX_CLASSES[c] & 16) not=? 0 {
             spaced=true
             if c =? b'\n' {newline=true}
             i+=1
-            loop i <? stopw and (classes[bytes[i]] & 16) not=? 0 {
+            loop i <? stopw and (DX_CLASSES[bytes[i]] & 16) not=? 0 {
                 if bytes[i] =? b'\n' {newline=true}
                 i+=1
             }
@@ -182,7 +182,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
         let start:DxWord=i
         let kind:DewyKind='op'
         let symbol:DewyToken='none'
-        if (classes[c] & 1) not=? 0 {
+        if (DX_CLASSES[c] & 1) not=? 0 {
             if c =? b'r' and i + 1 <? stopw and (bytes[i + 1] =? b'"' or bytes[i + 1] =? b'\'') {
                 i=dx_lex_quote(@lx host bytes (i + 1) stopw true)
                 kind='rawquoted'
@@ -192,7 +192,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
                 }
                 let m:uint8=if c <? 0x80 {2} else {34}
                 if c <? 0x80 {i+=1}
-                loop i <? stopw and (classes[bytes[i]] & m) not=? 0 {i+=1}
+                loop i <? stopw and (DX_CLASSES[bytes[i]] & m) not=? 0 {i+=1}
                 kind='identifier'
                 let value:string=host[0].slice(source start i)
                 if value =? "true" or value =? "false" {kind='boolean'}
@@ -223,7 +223,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
             i+=dx_token_width(symbol)
         } else if c =? b'$' {
             state.metatags+=1; i+=1
-            loop i <? stopw and (classes[bytes[i]] & 2) not=? 0 {i+=1}
+            loop i <? stopw and (DX_CLASSES[bytes[i]] & 2) not=? 0 {i+=1}
             if i =? start + 1 {host[0].error(start "expected a name after $");}
             kind='metatag'
         } else if b'0' <=? c and c <=? b'9' {
@@ -236,7 +236,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
             i=dx_lex_quote(@lx host bytes i stopw false); kind='quoted'
         } else {
             let next:uint8=if start + 1 <? stopw {bytes[start + 1]} else {0}
-            if c <? 128 and next <? 128 {
+            if symbols not=? (uint64(0) as ptr<DewyToken>) and c <? 128 and next <? 128 {
                 let idx=(DxWord(c) << 7) | DxWord(next)
                 symbol=symbols[idx]
                 let stag=DxWord(sym_tags[idx])
@@ -293,27 +293,64 @@ let dx_ntp:ptr<ptr<uint8>>=$unsafe (uint64(0) as ptr<ptr<uint8>>)
 let dx_nmask:DxWord=-1
 let dx_cur_cls:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 
-# Unified 256-byte dispatch + solo-token + ident-cont table (passed in register to dx_lex_loop):
-# 1..25=solo 1-char op (value IS DewyToken ordinal), 26=multi-char op starter,
-# 27=quote, 28=#, 29=$, 30=\, 31=other/invalid, 32=non-ASCII ident start (dk-22 => 5..10),
+# Unified 256-byte dispatch + solo-token + multi-char starter row + ident-cont table:
+# 1..25=solo 1-char op (value IS DewyToken ordinal), 32..45=multi-char op starter (row=dk-32),
+# 46=#, 47=quote, 48=$, 49=\, 50=other/invalid, 51=non-ASCII ident start,
 # 128=digit (0-9), 129=ASCII ident start (A-Z, a-z, _). ASCII ident cont is >=? 128.
 const dx_fast_tbl:array<uint8 length=256>=[
-    31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 \
-    31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 31 \
-    31 24 27 28 29 26 26 27  1  2 26 26 11 26 26 26 \
-    128 128 128 128 128 128 128 128 128 128 26 12 26 26 26 26 \
-    19 129 129 129 129 129 129 129 129 129 129 129 129 129 129 129 \
-    129 129 129 129 129 129 129 129 129 129 129  3 30  4 26 129 \
-    31 129 129 129 129 129 129 129 129 129 129 129 129 129 129 129 \
-    129 129 129 129 129 129 129 129 129 129 129  5 26  6 25 31 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 \
-    32 32 32 32 32 32 32 32 32 32 32 32 32 32 32 32
+     50  50  50  50  50  50  50  50  50  50  50  50  50  50  50  50 \
+     50  50  50  50  50  50  50  50  50  50  50  50  50  50  50  50 \
+     50  24  47  46  48  32  33  47   1   2  34  35  11  36  37  38 \
+    128 128 128 128 128 128 128 128 128 128  39  12  40  41  42  43 \
+     19 129 129 129 129 129 129 129 129 129 129 129 129 129 129 129 \
+    129 129 129 129 129 129 129 129 129 129 129   3  49   4  44 129 \
+     50 129 129 129 129 129 129 129 129 129 129 129 129 129 129 129 \
+    129 129 129 129 129 129 129 129 129 129 129   5  45   6  25  50 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51 \
+     51  51  51  51  51  51  51  51  51  51  51  51  51  51  51  51
+]
+# Compact .rodata 2-char symbol dispatch replacing the 64 KB heap symbol table:
+# dx_sym2_col maps any following byte to column 0 (default) or 1..13 (special follow-byte);
+# dx_sym2_tbl[(row << 4) | col] holds the exact DewyToken ordinal (0 = defer to dx_symbol).
+const dx_sym2_col:array<uint8 length=256>=[
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   1   0   0   0   0   2   3   0   4   5   6 \
+      0   0   0   0   0   0   0   0   0   0   0   0   7   8   9  10 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0  11   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0  12   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0  13   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
+      0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+]
+const dx_sym2_tbl:array<uint8 length=224>=[
+     18  18  18  18  18  18  18  18  48  18  18  18  18  18   0   0 \
+     20  20  20  20  20  20  20  20 111  20  20  20  20  20   0   0 \
+     16  16  16  16  16  16  16  16  45  16  16  16  16  16   0   0 \
+     14  14  14  14  14  14  14  14  43  14  14  14  14  14   0   0 \
+     15  15  15  15  15  15  15  15  44  39  15  15  15  15   0   0 \
+     10   0   0   0   0   0   0   0   0   0  10   0   0  10   0   0 \
+     17  17  17  17  17  17   0  17  46  17  17  17  17  17   0   0 \
+      9   9   9   9   9   9   9   9   9  38   9   9   9   9   0   0 \
+      7   7   7   7   7   7   7   0   0   7  42   7   7  55   0   0 \
+     13  13  13  13  13  13  13  13  13  37  40  13  13  13   0   0 \
+      8   8   8   8   8   8   8   8   0   0  41   8   8   8   0   0 \
+     23  23  23  23  23  23  23  23  23  23  49  23  23  23   0   0 \
+     22  22  22  22  22  22  22  22  47  22  22  22  22  22   0   0 \
+     21  21  21  21  21  21  21  21 112  54  21  21  21  21   0   0
 ]
 
 let dx_g_state:DewyLexState=$unsafe DewyLexState[false false 0 false false 0 0 0 0 0 0 (uint64(0) as ptr<array<string>>) (uint64(0) as ptr<array<int64>>) (uint64(0) as ptr<array<int32>>)]
@@ -454,11 +491,10 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
                 sl[3]=DxUWord(flags)
                 return i0
             }
-            let id_u=(v << 1) >> 33
-            sl[0]=(v & 0xFF) | (id_u << 32)
-            sl[3]=DxUWord(flags) | (((v >> 8) & 0xFF) << 32)
+            sl[0]=v & DxUWord(0x7FFFFFFF000000FF)
+            sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << 24)
             if (v & 0x10000) not=? 0 and (bytes[i0] =? b'=' or bytes[i0] =? b'?') {
-                return dx_handle_kw_suffix(bytes i0 stopw DxWord(id_u) (sl as ptr<DewyLexeme>))
+                return dx_handle_kw_suffix(bytes i0 stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
             }
             return i0
         }
@@ -626,7 +662,7 @@ dx_handle_raw_or_unicode=(bytes:ptr<uint8> i:DxWord stopw:DxWord count:DxWord fl
 # 256, space 1) for the dot at i - 1, where i is what follows it. O(1).
 dx_member_line=(bytes:ptr<uint8> i:DxWord flags:DxWord):>DxWord=>$unsafe {
     let k=dx_fast_tbl[bytes[i]]
-    if k =? uint8(129) or k =? uint8(32) {return 0}
+    if k =? uint8(129) or k =? uint8(51) {return 0}
     flags
 }
 
@@ -671,10 +707,10 @@ dx_handle_num_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord sl:ptr<DewyLexeme
 
 dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord flags:DxWord):>DxWord=>$unsafe {
     if i <? 0 {return dx_handle_other(bytes 0 stopw dk count flags)}
-    if dk =? 10 {
+    if dk =? 51 {
         return dx_handle_raw_or_unicode(bytes i stopw count flags bytes[i])
     }
-    if dk =? 5 {
+    if dk =? 47 {
         let start:DxWord=i
         let ni:DxWord=dx_lex_quote(@dx_g_lx dx_g_host bytes i stopw false)
         let sl=(dx_g_slots + count) as ptr<uint64>
@@ -685,7 +721,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
         dx_g_flags=0
         return ni
     }
-    if dk =? 6 {
+    if dk =? 46 {
         if i + 1 <? stopw and bytes[i + 1] =? b'\{' {
             let e:DxWord=dx_block_comment_end(bytes i stopw)
             if e <? 0 {dx_block_comment_error(@dx_g_lx i); dx_g_host[0].error(dx_g_lx.problem_at dx_g_lx.problem);}
@@ -700,7 +736,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
         dx_g_flags=flags | 1
         return __find_newline(bytes i stopw)
     }
-    if dk =? 7 {
+    if dk =? 48 {
         let start:DxWord=i
         dx_g_state.metatags+=1
         let ni:DxWord=i + 1
@@ -714,7 +750,7 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
         dx_g_flags=0
         return ni
     }
-    if dk =? 8 {
+    if dk =? 49 {
         let e:DxWord=i + 1
         loop e <? stopw and (bytes[e] =? b' ' or bytes[e] =? b'\t' or bytes[e] =? b'\r') {e+=1}
         if e <? stopw and bytes[e] =? b'\n' {
@@ -784,13 +820,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                             c0=bytes[i]
                             if c0 <=? 32 {continue}
                         } else {
-                            let wcls=dx_cur_cls
-                            if (wcls[c0] & 16) not=? 0 {
+                            if (DX_CLASSES[c0] & 16) not=? 0 {
                                 i+=1
                                 loop i <? chunk {
                                     let wc=bytes[i]
                                     if wc =? b'\n' {flags |= 256}
-                                    else if (wcls[wc] & 16) =? 0 {break}
+                                    else if (DX_CLASSES[wc] & 16) =? 0 {break}
                                     i+=1
                                 }
                                 continue
@@ -814,14 +849,13 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 c0=bytes[i]
                 if c0 <=? 32 {continue}
             } else {
-                let wcls=dx_cur_cls
-                if (wcls[c0] & 16) not=? 0 {
+                if (DX_CLASSES[c0] & 16) not=? 0 {
                     flags |= 1
                     i+=1
                     loop i <? chunk {
                         let wc=bytes[i]
                         if wc =? b'\n' {flags |= 256}
-                        else if (wcls[wc] & 16) =? 0 {break}
+                        else if (DX_CLASSES[wc] & 16) =? 0 {break}
                         i+=1
                     }
                     continue
@@ -844,11 +878,10 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                         sl[0]=v
                         sl[3]=DxUWord(flags)
                     } else {
-                        let id_u=(v << 1) >> 33
-                        sl[0]=(v & 0xFF) | (id_u << 32)
-                        sl[3]=DxUWord(flags) | (((v >> 8) & 0xFF) << 32)
+                        sl[0]=v & DxUWord(0x7FFFFFFF000000FF)
+                        sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << 24)
                         if (v & 0x10000) not=? 0 and (bytes[i] =? b'=' or bytes[i] =? b'?') {
-                            i=dx_handle_kw_suffix(bytes i stopw DxWord(id_u) (sl as ptr<DewyLexeme>))
+                            i=dx_handle_kw_suffix(bytes i stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
                         }
                     }
                     sl=sl + 4
@@ -890,14 +923,9 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             }
             continue
         }
-        if dk =? 26 {
+        if dk <=? 45 {
             let start:DxWord=i
-            let next=bytes[start + 1]
-            let stag:DxWord=0
-            if next <? 128 {
-                let idx=(DxWord(bytes[start]) << 7) | DxWord(next)
-                stag=DxWord(dx_g_sym_tags[idx])
-            }
+            let stag:DxWord=DxWord(dx_sym2_tbl[((DxWord(dk) - 32) << 4) | DxWord(dx_sym2_col[bytes[start + 1]])])
             if stag not=? 0 {
                 i+=if stag <=? 25 {1} else {2}
                 if flags >=? 256 and stag =? 10 {flags=dx_member_line(bytes i flags)}
@@ -934,7 +962,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             sl[3]=DxUWord(flags)
             sl=sl + 4; flags=0; continue
         }
-        i=dx_handle_other(bytes i stopw DxWord(dk) - 22 (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
+        if dk =? 46 and bytes[i + 1] not=? b'\{' {
+            i=__find_newline(bytes i stopw)
+            flags |= 1
+            continue
+        }
+        i=dx_handle_other(bytes i stopw dk (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
         sl=(dx_g_slots + dx_g_count) as ptr<uint64>
         flags=dx_g_flags
         break

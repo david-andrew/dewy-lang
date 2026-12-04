@@ -1171,6 +1171,38 @@ ow_add_fact_one=(c:int64 truth:int64):>void=>$unsafe {
     o_fact_nbr[index]=o_nbr
 }
 
+let o_nn_scope:array<int32>=[]
+let o_nn_nbr:array<int64>=[]
+let o_nn_epoch:array<int64>=[]
+let o_nn_ver:array<int32>=[]
+
+ow_add_nonneg=(c:int64):>void=>$unsafe {
+    if not o_cse {return}
+    if o_nn_scope.length <=? c {
+        let want=if o_reg_count >? c + 1 {o_reg_count} else {c + 1}
+        o_nn_scope.resize(want)
+        o_nn_nbr.resize(want)
+        o_nn_epoch.resize(want)
+        o_nn_ver.resize(want)
+    }
+    o_nn_epoch.ptr[c]=o_epoch
+    o_nn_ver.ptr[c]=o_regs[c].ver
+    o_nn_scope.ptr[c]=OptIndex(o_scopes[(OptWord(o_scopes.length) - OptWord(int64(1)))])
+    o_nn_nbr.ptr[c]=o_nbr
+}
+
+ow_fact_nonneg=(c:int64):>bool=>$unsafe {
+    if not o_cse or c >=? o_nn_scope.length or o_nn_epoch.ptr[c] not=? o_epoch or o_nn_ver.ptr[c] not=? o_regs[c].ver {return false}
+    let scope=int64(o_nn_scope.ptr[c])
+    if scope <? 0 {return false}
+    loop (not o_scope_info[scope].open) {
+        if (not o_scope_info[scope].export_prefix) or (o_nn_nbr.ptr[c] not=? o_scope_info[scope].branches) {return false}
+        scope=int64(o_scope_info[scope].parent)
+        if scope <? 0 {return false}
+    }
+    true
+}
+
 ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
     ow_add_fact_one(c truth)
     if not opt_allow_cse or not o_cse or not ow_stable(c) {return}
@@ -1182,17 +1214,22 @@ ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
     let k=o_regs[db].cval
     let da_nz=false
     let da_z=false
+    let da_nn=false
     if truth not=? 0 {
         if dop =? 20 and k =? 0 {da_nz=true}
         else if dop =? 19 {
             if k =? 0 {da_z=true} else {da_nz=true}
+            if k >=? 0 {da_nn=true}
         }
         else if (dop =? 23 and k >=? 0) or (dop =? 24 and k >=? 1) or dop =? 27 or (dop =? 28 and k not=? 0) or (dop =? 21 and k <=? 0) or (dop =? 22 and k <=? -1) {
             da_nz=true
+            if (dop =? 23 and k >=? 0) or (dop =? 24 and k >=? 1) {da_nn=true}
         }
         else if (dop =? 25 and k =? 1) or (dop =? 26 and k =? 0) {
             da_z=true
+            da_nn=true
         }
+        if not da_nn and ((dop =? 24 and k >=? 0) or (dop =? 23 and k >=? -1) or ((dop =? 25 or dop =? 26) and k >=? 0)) {da_nn=true}
     } else {
         if dop =? 19 and k =? 0 {da_nz=true}
         else if dop =? 20 {
@@ -1200,11 +1237,15 @@ ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
         }
         else if (dop =? 22 and k >=? 0) or (dop =? 21 and k >=? 1) or dop =? 26 or (dop =? 25 and k not=? 0) or (dop =? 24 and k <=? 0) or (dop =? 23 and k <=? -1) {
             da_nz=true
+            if (dop =? 22 and k >=? 0) or (dop =? 21 and k >=? 1) {da_nn=true}
         }
         else if (dop =? 28 and k =? 1) or (dop =? 27 and k =? 0) {
             da_z=true
+            da_nn=true
         }
+        if not da_nn and ((dop =? 21 and k >=? 0) or (dop =? 22 and k >=? -1) or ((dop =? 27 or dop =? 28) and k >=? 0)) {da_nn=true}
     }
+    if da_nn {ow_add_nonneg(da)}
     if da_z {
         ow_add_fact_one(da 0)
     } else if da_nz {
@@ -1640,6 +1681,7 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
 # Asked only at a division by a constant: O(1), no state.
 ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64):>bool=>$unsafe {
     if ow_is_k(v0) {return o_regs[v0].cval >=? 0}
+    if int64(o_regs[v0].dop) =? -2 and o_regs[v0].dvb =? o_regs[v0].ver {return true}
     let v=v0
     let j=n - 1
     let limit=if n >? 64 {n - 64} else {0}
@@ -1676,6 +1718,7 @@ ow_nonnegative_in=(base:ptr<Ins> n:int64 v0:int64):>bool=>$unsafe {
                 if ow_is_k(v) {return o_regs[v].cval >=? 0}
             }
             else if op =? 'remu' {return ow_is_k(int64(ins[0].b)) and o_regs[int64(ins[0].b)].cval >? 0}
+            else if op =? 'load' and (int64(ins[0].c) & 15) <? 8 and (int64(ins[0].c) & 48) =? 0 {return true}
             else {return false}
         }
         j-=1
@@ -1900,6 +1943,20 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             if op =? 'ne' or op =? 'lts' or op =? 'gts' or op =? 'ltu' or op =? 'gtu' {
                 ins[0]=Ins('iconst' 0 OptIndex(d) 0 0 0 0)
                 continue
+            }
+        }
+        if opt_release_mode and (op =? 'lts' or op =? 'ges' or op =? 'gts' or op =? 'les') {
+            if int64(o_regs[bb].dop) =? -2 and o_regs[bb].dvb =? o_regs[bb].ver {
+                if (op =? 'lts' or op =? 'ges') and (ow_fact_nonneg(a) or ow_nonnegative(a)) {
+                    ins[0].op=if op =? 'lts' {'ltu'} else {'geu'}
+                    op=ins[0].op
+                }
+            }
+            else if int64(o_regs[a].dop) =? -2 and o_regs[a].dvb =? o_regs[a].ver {
+                if (op =? 'gts' or op =? 'les') and (ow_fact_nonneg(bb) or ow_nonnegative(bb)) {
+                    ins[0].op=if op =? 'gts' {'gtu'} else {'leu'}
+                    op=ins[0].op
+                }
             }
         }
         if (not ow_is_k(bb)) {
@@ -2210,7 +2267,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         if (arity >=? 0) {
             let d=int64(ins[0].dst)
             let reg=(o_regs + d)
-            let do_ht=opt_allow_cse or (o_loop_depth >? 0 and (op =? 'load' or op =? 'slot' or op =? 'add' or op =? 'sub' or op =? 'mul' or op =? 'and_' or op =? 'shl' or op =? 'eq' or op =? 'ne'))
+            let do_ht=(not (op =? 'iconst' and not reg[0].stable and ow_fits32(ins[0].imm))) and (opt_allow_cse or (o_loop_depth >? 0 and (op =? 'load' or op =? 'slot' or op =? 'add' or op =? 'sub' or op =? 'mul' or op =? 'and_' or op =? 'shl' or op =? 'eq' or op =? 'ne')))
             if do_ht {
                 let va:OptWord=0
                 let vb:OptWord=0
@@ -4996,9 +5053,27 @@ opt_rewrite=():>void=>$unsafe {
             let c=int64(o_regs[int64(ins[0].a)].repl)
             let known=((o_regs[c].constant or ow_fact_false(c)) or ow_fact_true(c))
             if known {
+                let is_true=(((o_regs[c].constant and (o_regs[c].cval not=? 0))) or ow_fact_true(c))
+                if is_true and pos + 2 <? opt_input_count and (input + pos + 1)[0].op =? 'load' {
+                    let ins1=input + pos + 1
+                    let ins2=input + pos + 2
+                    let ar:OptWord=-1
+                    let end_pos:OptWord=-1
+                    if ins2[0].op =? 'end' {
+                        ar=int64(ins1[0].dst)
+                        end_pos=pos + 2
+                    } else if pos + 3 <? opt_input_count and ins2[0].op =? 'mov' and int64(ins2[0].a) =? int64(ins1[0].dst) and (input + pos + 3)[0].op =? 'end' and int64(ins2[0].dst) not=? int64(ins1[0].dst) {
+                        ar=int64(ins2[0].dst)
+                        end_pos=pos + 3
+                    }
+                    if ar >=? 0 and o_regs[ar].ndef =? 2 and o_regs[ar].first >? end_pos {
+                        if o_count >=? 1 and o_out[o_count - 1].op =? 'iconst' and int64(o_out[o_count - 1].dst) =? ar and o_out[o_count - 1].imm =? 0 {o_out[o_count - 1].op='nop'}
+                        else if o_count >=? 2 and o_out[o_count - 2].op =? 'iconst' and int64(o_out[o_count - 2].dst) =? ar and o_out[o_count - 2].imm =? 0 and int64(o_out[o_count - 1].dst) =? c {o_out[o_count - 2].op='nop'}
+                    }
+                }
                 # the if becomes a plain block so branch depths inside stay valid
                 ow_append(Ins('block' 0 0 0 0 0 0))
-                if (((o_regs[c].constant and (o_regs[c].cval not=? 0))) or ow_fact_true(c)) {
+                if is_true {
                     ctl.push(OptControl(1 (- OptWord(int64(1))) o_nbr))
                     ow_scope_open()
                 }

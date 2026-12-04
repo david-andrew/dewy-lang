@@ -638,6 +638,30 @@ fact_join_take=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
     fact_join_full(@a @b at flags true)
 }
 
+fj_common_id_prefix=(aids:ptr<int64> bids:ptr<int64> common:JoinWord):>JoinWord=>$unsafe {
+    if common <? -999999 {return fj_common_id_prefix(aids bids 0)}
+    let k:JoinWord=0
+    loop k <? common and aids[k] =? bids[k] {k += 1}
+    k
+}
+fj_aligned_prefix=(abp:ptr<FactBinding> bbp:ptr<FactBinding> common:JoinWord ftp0:ptr<FactTerm> @has_opt_diff:bool):>JoinWord=>$unsafe {
+    if common <? -999999 {return fj_aligned_prefix(abp bbp 0 ftp0 @has_opt_diff)}
+    let aligned:JoinWord=0
+    let ap=abp
+    let bp=bbp
+    loop aligned <? common {
+        if ap[0].place.declaration not=? bp[0].place.declaration or ap[0].place.root not=? bp[0].place.root or ap[0].place.owner not=? bp[0].place.owner or ap[0].place.parent not=? bp[0].place.parent or ap[0].place.projection not=? bp[0].place.projection or ap[0].place.selector not=? bp[0].place.selector {break}
+        if not has_opt_diff and ap[0].value not=? bp[0].value {
+            let ta=JoinWord(ftp0[ap[0].value].type)
+            if ta not=? 0 and ta =? JoinWord(ftp0[bp[0].value].type) and fact_summary_payload(fact_type(ta)) not=? 0 {has_opt_diff=true}
+        }
+        ap += 1
+        bp += 1
+        aligned += 1
+    }
+    aligned
+}
+
 fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):>FactState=>$unsafe {
     if at <? -999999 {return fact_join_full(@a @b 0 flags take)}
     let same_ids=(flags & 1) not=? 0
@@ -672,13 +696,12 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     else {
         # Both paths usually extend one entry frame with their own values: the
         # shared values are then a's prefix, kept with a's index. O(V).
-        let k:JoinWord=0
         let alen:JoinWord=a.ids.length
         let blen:JoinWord=b.ids.length
         let common:JoinWord=if alen <? blen {alen} else {blen}
         let aids=a.ids.ptr
         let bids=b.ids.ptr
-        loop k <? common and aids[k] =? bids[k] {k += 1}
+        let k:JoinWord=fj_common_id_prefix(aids bids common)
         let prefix=true
         if k <? alen {
             let sorted=a.index.ptr[0].slots.length =? 0 and b.index.ptr[0].slots.length =? 0
@@ -868,22 +891,11 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
     let term_cap:JoinWord=fact_terms.length + 1
     let sg=fj_ensure_same(term_cap)
     let same_gen_p=fj_same_gen.ptr
-    let aligned:JoinWord=0
     let has_opt_diff=false
     let abp=a.bindings.ptr
     let bbp=b.bindings.ptr
     let common=min(a.bindings.length b.bindings.length)
-    let ftp0=fact_terms.ptr
-    loop aligned <? common {
-        let ap=abp + aligned
-        let bp=bbp + aligned
-        if ap[0].place.declaration not=? bp[0].place.declaration or ap[0].place.root not=? bp[0].place.root or ap[0].place.owner not=? bp[0].place.owner or ap[0].place.parent not=? bp[0].place.parent or ap[0].place.projection not=? bp[0].place.projection or ap[0].place.selector not=? bp[0].place.selector {break}
-        if not has_opt_diff and ap[0].value not=? bp[0].value {
-            let ta=JoinWord(ftp0[ap[0].value].type)
-            if ta not=? 0 and ta =? JoinWord(ftp0[bp[0].value].type) and fact_summary_payload(fact_type(ta)) not=? 0 {has_opt_diff=true}
-        }
-        aligned += 1
-    }
+    let aligned:JoinWord=fj_aligned_prefix(abp bbp common fact_terms.ptr @has_opt_diff)
     let moved_a_bind=false
     if aligned <? a.bindings.length {
         s.bindings=a.bindings[0..aligned)
@@ -896,16 +908,16 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         }
     }
     if a.index.ptr[0].roots.length not=? 0 {s.index[0].roots=a.index.ptr[0].roots}
+    let ap=abp
+    let bp=bbp
     loop i in [0..aligned) {
-        let ap=abp + i
-        let bp=bbp + i
         let bval=ap[0].value
         let other=bp[0].value
         if bval =? other {
             if ap[0].event not=? 0 and bp[0].event not=? ap[0].event {
                 let place=ap[0].place
                 s.bindings[i]=FactBinding(place bval)
-                if moved_a_bind {abp=s.bindings.ptr}
+                if moved_a_bind {abp=s.bindings.ptr; ap=abp + i}
             }
             if bval >=? 0 and bval <? term_cap {
                 if same_gen_p[bval] not=? sg {
@@ -927,6 +939,8 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                     left.push(bval); right.push(bval); merged.push(bval)
                 }
             }
+            ap += 1
+            bp += 1
             continue
         }
         renamed=true
@@ -940,7 +954,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
         if v not=? bval or (ap[0].event not=? 0 and bp[0].event not=? ap[0].event) {
             let place=ap[0].place
             s.bindings[i]=FactBinding(place v)
-            if moved_a_bind {abp=s.bindings.ptr}
+            if moved_a_bind {abp=s.bindings.ptr; ap=abp + i}
         }
         if prior <? 0 {
             let pair=fact_pair_key(bval other)
@@ -951,6 +965,8 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
             right.push(other)
             merged.push(v)
         }
+        ap += 1
+        bp += 1
     }
     if not moved_a_bind and aligned <? a.bindings.length {
         fj_join_non_aligned(@s @a @b aligned at term_cap sg same_gen_p proj_no_elem @chg_bits @skipped_same @renamed @left @right @merged @chg_l @chg_r @chg_idx @pairs)

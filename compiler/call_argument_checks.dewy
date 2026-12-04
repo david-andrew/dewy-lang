@@ -42,6 +42,35 @@ CallArgWord:type=int64<overflow='wrap'>
 CallArgU64:type=uint64<overflow='wrap'>
 let cac_used_bits:array<CallArgU64>=[]
 let cac_used_count:int64=0
+let cac_place_bits:array<CallArgU64>=[]
+let cac_place_count:int64=0
+
+cac_reset=():>void=>$unsafe {
+    cac_used_bits=[]
+    cac_used_count=0
+    cac_place_bits=[]
+    cac_place_count=0
+}
+
+cac_sync_place_bits=():>void=>$unsafe {
+    if cac_place_count <? -999999 {cac_sync_place_bits(); return}
+    let maxd:CallArgWord=0
+    loop [d _] in place_methods {
+        if d >? maxd {maxd=CallArgWord(d)}
+    }
+    let nw:CallArgWord=(maxd >> 6) + 1
+    if nw <? 16 {nw=16}
+    if cac_place_bits.length <? nw {cac_place_bits.resize(nw)}
+    mem_set(cac_place_bits.ptr 0 cac_place_bits.length * 8)
+    let p=cac_place_bits.ptr
+    loop [d _] in place_methods {
+        if d >=? 0 {
+            let dw=CallArgWord(d)
+            p[dw >> 6] |= CallArgU64(1) << CallArgU64(dw & 63)
+        }
+    }
+    cac_place_count=place_methods.length
+}
 
 unnamed=(a:int64):>int64=>$unsafe {
     if nodes.ptr[a].kind =? 'namedarg' {return int64(nodes.ptr[a].a)}
@@ -185,9 +214,10 @@ decl_bundled_tag=(decl:int64):>uint8=>$unsafe {
     let di=CallArgWord(nodes.ptr[decl].sym)
     if di >? 0 and di <? decl_infos.length {
         let t=decl_infos.ptr[di].sig.check_tag
-        if t not=? uint8(0) {return t}
+        if (t & uint8(128)) not=? uint8(0) {return t}
     }
     let fnm=name_of(CallArgWord(nodes.ptr[decl].name))
+    if fnm =? "rgb" or fnm =? "rgba" or fnm =? "hsv" {return uint8(0)}
     let tag:uint8=uint8(128)
     if DRAWING_FNS.contains(fnm) or fnm =? "draw_to" or fnm =? "draw_to_screen" or starts_with(fnm "begin_") or fnm =? "camera3d" or fnm =? "clear" or fnm =? "input" or fnm =? "input_int" or fnm =? "input_float" or (fnm =? "read_line" and nkids(decl) =? 0) or fnm =? "sleep" {
         tag=tag | uint8(1)
@@ -264,7 +294,11 @@ call_decl_mark_used_slow=(decl:CallArgWord):>void=>$unsafe {
     if decl >=? 0 {
         let wi:CallArgWord=decl >> 6
         let bit=CallArgU64(1) << CallArgU64(decl & 63)
-        if wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {return}
+        if wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {
+            let di0=CallArgWord(nodes.ptr[decl].sym)
+            if di0 >? 0 and di0 <? decl_infos.length and decl_infos.ptr[di0].sig.check_tag =? uint8(0) {decl_infos.ptr[di0].sig.check_tag=uint8(1)}
+            return
+        }
         if wi >=? cac_used_bits.length {
             let old=cac_used_bits.length
             let nl:CallArgWord=if old =? 0 {64} else {old * 2}
@@ -276,6 +310,10 @@ call_decl_mark_used_slow=(decl:CallArgWord):>void=>$unsafe {
     }
     fn_used[decl] = true
     cac_used_count=fn_used.length
+    if decl >? 0 {
+        let di=CallArgWord(nodes.ptr[decl].sym)
+        if di >? 0 and di <? decl_infos.length and decl_infos.ptr[di].sig.check_tag =? uint8(0) {decl_infos.ptr[di].sig.check_tag=uint8(1)}
+    }
 }
 
 call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:array<int64> np0:int64 ufcs:bool):>void=>$unsafe {
@@ -285,10 +323,30 @@ call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:arr
     let self_call=ci >? 0 and CallArgWord(fns.ptr[ci].decl) =? decl
     if self_call {call_decl_self_slow(n CallArgWord(name0) decl args ufcs)}
     let n_oe=nodes.ptr[n].op_ext
+    let is_place=false
     if (n_oe >> uint32(8)) not=? uint32(0) {
         let na2=node_aux2(n_oe)
-        if na2 =? int32<overflow='wrap'>(AUX2_PLACE) or na2 =? int32<overflow='wrap'>(AUX2_PLACE_TAKEN) or (place_methods.length >? 0 and place_methods.has(decl)) {place_call_seen(n decl)}
-    } else if place_methods.length >? 0 and place_methods.has(decl) {place_call_seen(n decl)}
+        if na2 =? int32<overflow='wrap'>(AUX2_PLACE) or na2 =? int32<overflow='wrap'>(AUX2_PLACE_TAKEN) {is_place=true}
+    }
+    if not is_place and place_methods.length >? 0 {
+        if place_methods.length not=? cac_place_count {cac_sync_place_bits()}
+        if decl >=? 0 {
+            let pwi:CallArgWord=decl >> 6
+            if pwi <? cac_place_bits.length and (cac_place_bits.ptr[pwi] & (CallArgU64(1) << CallArgU64(decl & 63))) not=? CallArgU64(0) {is_place=true}
+        }
+    }
+    if is_place {place_call_seen(n decl)}
+    if decl >? 0 {
+        let di=CallArgWord(nodes.ptr[decl].sym)
+        if di >? 0 and di <? decl_infos.length {
+            let tag=decl_infos.ptr[di].sig.check_tag
+            if tag =? uint8(128) {
+                if CallArgWord(np0) <? 3 or (CallArgWord(name0) not=? id_rgb and CallArgWord(name0) not=? id_rgba and CallArgWord(name0) not=? id_hsv) {return}
+            } else if tag =? uint8(1) and fn_used.length >=? cac_used_count {
+                return
+            }
+        }
+    }
     if decl not=? 0 and modules.ptr[CallArgWord(node_mod(nodes.ptr[decl].op_ext))].is_prelude {
         let di=CallArgWord(nodes.ptr[decl].sym)
         if di <=? 0 or di >=? decl_infos.length or decl_infos.ptr[di].sig.check_tag not=? uint8(128) or (CallArgWord(np0) >=? 3 and (CallArgWord(name0) =? id_rgb or CallArgWord(name0) =? id_rgba or CallArgWord(name0) =? id_hsv)) {

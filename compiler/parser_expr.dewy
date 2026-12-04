@@ -121,20 +121,23 @@ const PE_TOK:array<int8 length=128>=[
 
 # Continuation threshold indexed by frozen Tok ordinal (0..86):
 # 0: stop token; 1: kw_or/kw_xor (minprec==0); 2: kw_and (minprec<=1);
-# 3..11: binprec(k)+1; 127: postfix/caret/kw_as/kw_not/dotop.
+# 3..11: binprec(k)+1; 125: kw_not/dotop; 126: caret/kw_as; 127: postfix (lparen/lbrack/dot/bang).
 # Token cannot continue an expression at minprec iff PE_CONT[ord] <= minprec.
 const PE_CONT:array<uint8 length=128>=[
       0   0   0   0   0   0   0   0   0   0   0   0   3   0   0   0 \
-      0   0 127   0   0   0   0   0   2   1 127   0   0   0   0   0 \
+      0   0 126   0   0   0   0   0   2   1 125   0   0   0   0   0 \
       0   0   0 127   0 127   0   0   0   0   0   0 127   5   0   0 \
       0   0   0   0   0   0   0   0   0   0  10  10  11  11  11   8 \
-      6 127   0   9   9   3   3   3   3   3   3   0   4 127   0   0 \
-      0   0   1   3   0 127   0   0   0   0   0   0   0   0   0   0 \
+      6 126   0   9   9   3   3   3   3   3   3   0   4 127   0   0 \
+      0   0   1   3   0 125   0   0   0   0   0   0   0   0   0   0 \
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0 \
       0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
 ]
 
 let pe_special_hi:ExprWord=0x7FFFFFFFFFFFFFFF
+let pe_id_and:int32=0
+let pe_id_or:int32=0
+let pe_id_xor:int32=0
 
 parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
     if minprec <? -999999 {return parse_binary_cont(0)}
@@ -714,19 +717,23 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
         let ti1=ExprWord(ti)
         let c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127])
         if c1 <=? minprec {return lhs}
-        let kp=tp1[ti1].kind
-        if c1 =? 127 and (kp =? 'lparen' or kp =? 'lbrack' or kp =? 'dot' or kp =? 'bang') {
-            lhs=parse_postfix(lhs)
-            tp1=p_toks
-            ti1=ExprWord(ti)
-            if ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127]) <=? minprec {return lhs}
-            kp=tp1[ti1].kind
+        if c1 >=? 126 {
+            if c1 =? 127 {
+                lhs=parse_postfix(lhs)
+                tp1=p_toks
+                ti1=ExprWord(ti)
+                c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127])
+                if c1 <=? minprec {return lhs}
+            }
+            if c1 =? 126 {
+                let kp=tp1[ti1].kind
+                if kp =? 'caret' and not (p_matrix >? 0 and space_before(ti1) and not space_before(ti1 + 1)) {
+                    lhs=parse_power_tail(lhs ti1)
+                    kp=p_toks[ti].kind
+                }
+                if kp =? 'kw_as' {lhs=parse_as_tail(lhs)}
+            }
         }
-        if kp =? 'caret' and not (p_matrix >? 0 and space_before(ti1) and not space_before(ti1 + 1)) {
-            lhs=parse_power_tail(lhs ti1)
-            kp=p_toks[ti].kind
-        }
-        if kp =? 'kw_as' {lhs=parse_as_tail(lhs)}
     }
     loop true {
         let cur_t=ExprWord(ti)
@@ -749,7 +756,8 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
                 let pos=tp[cur_t].pos
                 ti=cur_t + 1
                 let n=ExprWord(pe_mk_ab('and_' pos 0 lhs 0))
-                nodes.ptr[n].name=int32(intern("and"))
+                if pe_id_and =? 0 {pe_id_and=int32(intern("and"))}
+                nodes.ptr[n].name=pe_id_and
                 pe_set_b(n ExprWord(parse_binary(2)))
                 lhs=n
                 continue
@@ -759,13 +767,15 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
                 ti=cur_t + 1
                 if k =? 'kw_xor' {
                     let n=ExprWord(pe_mk_ab('binary' pos 82 lhs 0))
-                    nodes.ptr[n].name=int32(intern("xor"))
+                    if pe_id_xor =? 0 {pe_id_xor=int32(intern("xor"))}
+                    nodes.ptr[n].name=pe_id_xor
                     pe_set_b(n ExprWord(parse_binary(1)))
                     lhs=n
                 }
                 else {
                     let n=ExprWord(pe_mk_ab('or_' pos 0 lhs 0))
-                    nodes.ptr[n].name=int32(intern("or"))
+                    if pe_id_or =? 0 {pe_id_or=int32(intern("or"))}
+                    nodes.ptr[n].name=pe_id_or
                     pe_set_b(n ExprWord(parse_binary(1)))
                     lhs=n
                 }

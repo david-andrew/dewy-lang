@@ -110,7 +110,9 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
                                             'return',
                     'concurrency_first_ok_module': 'concurrency_first_ok_module = -1',
                     'concurrency_protocol_module': 'concurrency_protocol_module = -1'},
- 'expr.jo': {'console_type_id': 'console_type_id = -1'},
+ 'expr.jo': {'cac_reset': 'cac_reset = (): return',
+             'console_type_id': 'console_type_id = -1',
+             'rfc_reset': 'rfc_reset = (): return'},
  'lazy_bodies.jo': {'dc_force_all': 'dc_force_all = (): events.push("dc_force_all"); return'},
  'deadlock.jo': {'deadlock_finalize': 'deadlock_finalize = (): events.push("deadlock_finalize"); return'},
  'decimals.jo': {'decimal_writers_first': 'decimal_writers_first = (): events.push("decimal_writers_first"); '
@@ -301,6 +303,8 @@ JO['checker_hooks.jo'] = "use 'check.jo'\nrun_pending_functions = (start: int) -
 
 JO['member_plan.dewy'] = 'member_settle=():>void=>{}\n'
 JO['member_plan.jo'] = 'member_settle = (): return\n'
+JO['checker_call_resolve.dewy'] = JO.get('checker_call_resolve.dewy', '') + 'rfc_reset=():>void=>{}\n'
+JO['checker_call_resolve.jo'] = JO.get('checker_call_resolve.jo', '') + 'rfc_reset = (): return\n'
 
 # Parameter data diagnostics run for normal and errors-only checking alike.
 JO['data_access.dewy'] = 'data_access_reset=():>void=>{}\ndata_access_finalize=():>void=>{}\n'

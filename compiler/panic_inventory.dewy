@@ -28,6 +28,7 @@ from p"facts_maps.dewy" import (fact_map_call)
 from p"facts_pools.dewy" import (fact_pool_call)
 from p"facts_progress.dewy" import (fact_progress_strip)
 from p"util.jo" import (files intern lib_root name_of pos_file pos_in_lib)
+from p"util_ops.dewy" import (util_name_find)
 from p"source_queries.dewy" import (pos_str)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
@@ -49,6 +50,7 @@ let panic_name_sum:PanicWord=0
 let panic_name_mean:PanicWord=0
 let panic_exempt_kind:array<int8>=[]
 let panic_exempt_name_flags:array<uint8>=[]
+let panic_exempt_ready:bool=false
 let panic_ex_bits:array<uint8>=[]
 let panic_ex_bits_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let panic_ex_nodes:PanicWord=0
@@ -139,18 +141,21 @@ panic_init_paths=():>void=>$unsafe {
         panic_name_sum=intern("sum")
         panic_name_mean=intern("mean")
     }
-    if panic_exempt_name_flags.length =? 0 {
+    if not panic_exempt_ready {
         let names=["__dewy_string_length" "__dewy_string_index" "__dewy_string_slice" "__dewy_byte_slice" "__dewy_find" "find" "__bcast" "reshape" "__dewy_put_slice" "__dewy_pick_slice" "__pick" "__put" "__pick_indices" "__put_indices" "__pick_mask" "__put_mask" "swap" "__dewy_insert" "__dewy_read_u64" "__dewy_read_u32" "__dewy_read_u16" "reverse" "sort" "sort_by" "sort_with" "__floor_div" "__floor_mod" "__floor_div_pow2" "__floor_mod_pow2" "rational" "_fraction" "__dewy_power" "__dewy_policy_power" "pow" "__pow__" "format" "to" "add" "contains" "has" "[]" "__map_entry_present" "pop" "__map_entry" "[]=" "get" "__pool_index" "remove" "__dewy_range" "__nd_axis_slice" "__dewy_slice_range" "__dewy_open_range_iter" "peek" "peek_priority" "min" "max" "sum" "mean" "divmod" "atomic_add" "atomic_sub" "atomic_and" "atomic_or" "atomic_xor" "atomic_exchange" "atomic_min" "atomic_max" "atomic_compare_exchange"]
         loop nm in names {
-            let id=intern(nm)
-            if id >=? panic_exempt_name_flags.length {panic_exempt_name_flags.resize(max(id + 64 panic_exempt_name_flags.length * 2))}
-            panic_exempt_name_flags.ptr[id]=uint8(1)
+            let id=util_name_find(nm)
+            if id >=? 0 {
+                if id >=? panic_exempt_name_flags.length {panic_exempt_name_flags.resize(max(id + 64 panic_exempt_name_flags.length * 2))}
+                panic_exempt_name_flags.ptr[id]=uint8(1)
+            }
         }
+        panic_exempt_ready=true
     }
 }
 panic_lib_maybe_exempt_slow=(callee:PanicWord):>bool=>$unsafe {
     if callee <? -999999 {return panic_lib_maybe_exempt_slow(0)}
-    if panic_path_fmt =? "" {panic_init_paths()}
+    if panic_path_fmt =? "" or not panic_exempt_ready {panic_init_paths()}
     if callee >=? PanicWord(panic_exempt_kind.length) {
         let n1:PanicWord=callee + 64
         let n2:PanicWord=PanicWord(fns.length) + 64
@@ -190,6 +195,7 @@ effect_panics_reset=():>void=>$unsafe {
     panic_path_fmt=""
     panic_exempt_kind.clear()
     panic_exempt_name_flags.clear()
+    panic_exempt_ready=false
     panic_ex_any=false
     panic_ex_div_len=-1
     panic_ex_cc_len=-1

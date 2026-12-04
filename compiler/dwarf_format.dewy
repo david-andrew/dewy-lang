@@ -244,7 +244,12 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let rend=st.rend
     let wp=st.wp
     let wlim=st.wlim
-    if wp >? wlim {return}
+    let ir_lines_n:DWord=st.ir_lines_n
+    if wp >? wlim or ir_lines_n <=? 1 {return}
+    let ir_lim:DUWord=DUWord(ir_lines_n - 1)
+    let positions=st.positions
+    let ir_lines_p=st.ir_lines_p
+    let last_raw_f:DWord=st.last_raw_f
     let addr=st.addr
     let line=st.line
     let last_pos_id=st.last_pos_id
@@ -254,8 +259,8 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
             rp += 2
             continue
         }
-        if pos_id =? 0 or DUWord(pos_id) >=? DUWord(st.ir_lines_n) or (DWord(st.positions[pos_id]) >> 40) not=? st.last_raw_f {break}
-        let l:DWord=DWord(st.ir_lines_p[pos_id])
+        if DUWord(pos_id - 1) >=? ir_lim or (DWord(positions[pos_id]) >> 40) not=? last_raw_f {break}
+        let l:DWord=DWord(ir_lines_p[pos_id])
         let d:DWord=l - line
         if d =? 0 {
             last_pos_id=pos_id
@@ -267,7 +272,7 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
         if DUWord(d + 64) <? DUWord(128) {
             if DUWord(v - 1) <? DUWord(127) {
                 let w32=wp as ptr<uint32>
-                w32[0]=uint32<overflow='wrap'>(3 | ((d & 127) << 8) | (2 << 16) | (v << 24))
+                w32[0]=uint32<overflow='wrap'>(0x20003 | ((d & 127) << 8) | DWord(DUWord(v) << 24))
                 wp[4]=1
                 wp += 5
                 last_pos_id=pos_id

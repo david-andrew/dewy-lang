@@ -1366,8 +1366,18 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         let index=input_pos
         let ins=(code + index)
         input_pos+=1
-        let control=(((dec[oc_tag(ins)] >> 20)) & 15)
+        let d_info=dec[oc_tag(ins)]
+        let control=(((d_info >> 20)) & 15)
         if (((control =? 0) or (control =? 15)) or (((control =? 12) and (ins[0].c not=? 1)))) {
+            if opt_allow_cse and used >? 0 and (d_info & 1) not=? 0 {
+                let dd=int64(ins[0].dst)
+                if dd >=? 0 {
+                    let prev=out + used - 1
+                    if int64(prev[0].dst) =? dd and (dec[oc_tag(prev)] & 3) =? 3 and not oc_has_use(ins dd) {
+                        used -= 1
+                    }
+                }
+            }
             out[used]=ins[0]
             used+=1
             continue
@@ -1461,6 +1471,7 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         if ((op =? 'mov') and (used >? 0)) {
             let t=int64(ins[0].a)
             let d=int64(ins[0].dst)
+            if opt_allow_cse and t =? d {continue}
             if (((((t not=? d) and (t >=? 0)) and (t <? o_reg_count)) and (o_regs[t].nuse =? 1)) and (oc_vtype(t) =? oc_vtype(d))) {
                 # (also a few instructions back, in straight-line code that leaves d alone:
                 # vector lanes computed one after the other, then copied)
@@ -1500,6 +1511,11 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
                 out[(OptWord(used) - OptWord(int64(1)))]=last
                 continue
             }
+        }
+        if opt_allow_cse and op =? 'mov' and used >? 0 {
+            let dd=int64(ins[0].dst)
+            let prev=out + used - 1
+            if dd >=? 0 and int64(prev[0].dst) =? dd and (dec[oc_tag(prev)] & 3) =? 3 and int64(ins[0].a) not=? dd {used -= 1}
         }
         if used >=? cap {
             cap=(OptWord(used) + OptWord(int64(16)))

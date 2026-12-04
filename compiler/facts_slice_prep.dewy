@@ -60,7 +60,7 @@ from p"proofs.jo" import (proof_active result_active)
 from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 is_int prune struct_targ structs tkind types)
-from p"util.jo" import (intern)
+from p"util.jo" import (name_of)
 from p"warn_if.jo" import (wi_fact_calls)
 
 SlicePrepWord:type=int64<overflow='wrap'>
@@ -101,7 +101,7 @@ fact_slice_flags=(n:SlicePrepWord):>int64=>$unsafe {
         let plan:SlicePrepWord=fact_slice.plan
         if plan =? 0 {return 0}
         if fsp_cur_plan not=? plan {fsp_sync_active()}
-        if n >=? 0 and n <? fsp_mark_stamp.length and mark_stamp_p[n] =? mark_gen {return SlicePrepWord(mark_flags_p[n])}
+        if n >=? 0 and n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {return SlicePrepWord(mark_flags_p[n])}
         return 0
     }
     if base <? 0 {return max(0 fact_index_get_raw(fact_slice.flags.ptr fact_slice.flags.length n))}
@@ -295,6 +295,7 @@ let mark_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let mark_head_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let mark_gen:uint16=0
 let fsp_cur_plan:SlicePrepWord=-1
+let fsp_mark_len:SlicePrepWord=0
 facts_slice_marks_bind=(_stamp:ptr<array<int64>> _flags:ptr<array<int64>> _head:ptr<array<int64>> _touched:ptr<array<int64>>):>int64=>0
 facts_slice_marks_begin=():>void=>$unsafe {
     fsp_cur_plan=-1
@@ -320,6 +321,7 @@ facts_slice_marks_begin=():>void=>$unsafe {
     mark_stamp_p=fsp_mark_stamp.ptr
     mark_flags_p=fsp_mark_flags.ptr
     mark_head_p=fsp_mark_head.ptr
+    fsp_mark_len=SlicePrepWord(fsp_mark_stamp.length)
 }
 fsp_sync_active=():>void=>$unsafe {
     if fact_slice.plan =? 0 or fact_slice.base not=? -2 {return}
@@ -402,7 +404,6 @@ let fsp_pnext:array<int64>=[]
 let fsp_wnodes:array<int64>=[]
 let fsp_wnext:array<int64>=[]
 let fsp_lib_kind:array<int8>=[]
-let fsp_special_names:dict<int64 bool>=dict<int64 bool>()
 let fsp_mt_h:ptr<SlicePrepWord>=$unsafe (uint64(0) as ptr<SlicePrepWord>)
 let fsp_wk_h:ptr<SlicePrepWord>=$unsafe (uint64(0) as ptr<SlicePrepWord>)
 let fsp_pn_h:ptr<SlicePrepWord>=$unsafe (uint64(0) as ptr<SlicePrepWord>)
@@ -689,11 +690,65 @@ fsp_reset=():>void=>{
     fsp_cur_plan=-1
 }
 
-fsp_lib_classify=(n:SlicePrepWord callee:SlicePrepWord):>bool=>$unsafe {
-    if fsp_special_names.length =? 0 {
-        let names=["exit" "parallel_range" "parallel_map" "__dewy_parallel_collect" "__dewy_parallel_each" "sorted" "sorted_by" "reversed" "sort" "sort_by" "sort_with" "min_by" "max_by" "group_by" "map" "filter" "sorted_with" "graphemes" "rational" "divmod" "__eq__" "__lt__" "__dewy_power" "pow" "__pow__" "__dewy_range" "__nd_axis_slice" "__dewy_slice_range" "__dewy_open_range_iter" "__floor_div" "__floor_mod" "__floor_div_pow2" "__floor_mod_pow2" "mod" "min" "max" "abs" "gcd" "sum" "swap" "__dewy_insert" "reshape" "__dewy_put_slice" "__bcast" "__dewy_read_u64" "__dewy_read_u32" "__dewy_read_u16" "reverse" "contains" "has" "[]" "__map_entry_present" "pop" "__map_entry" "[]=" "get" "reserve" "insert_if_absent" "clear" "peek" "peek_priority" "push" "__pool_index" "add" "remove" "atomic_add" "atomic_sub" "atomic_and" "atomic_or" "atomic_xor" "atomic_exchange" "atomic_min" "atomic_max" "atomic_compare_exchange" "__map_entries" "__map_of" "first" "last" "keys" "values" "__dewy_keys" "__dewy_set_values" "__dewy_make_set" "is_empty" "len" "count" "__dewy_grapheme_iter" "__dewy_grapheme_value" "__dewy_grapheme_done" "__dewy_string_length" "__dewy_string_index" "__dewy_string_slice" "__dewy_byte_slice" "regex" "__dewy_find" "__dewy_rfind" "__dewy_index_of" "split" "words" "lines" "starts_with" "ends_with"]
-        loop nm in names {fsp_special_names[intern(nm)]=true}
+fsp_is_special_name=(s:string):>bool=>$unsafe {
+    let b=s as array<uint8>
+    if b.length =? 0 {return false}
+    match b[0] {
+        <91> => if s =? "[]" or s =? "[]=" {true} else {false}
+        <95> => match b.length {
+            <6> => if s =? "__eq__" or s =? "__lt__" {true} else {false}
+            <7> => if s =? "__pow__" or s =? "__bcast" {true} else {false}
+            <8> => if s =? "__map_of" {true} else {false}
+            <11> => if s =? "__floor_div" or s =? "__floor_mod" or s =? "__map_entry" or s =? "__dewy_keys" or s =? "__dewy_find" {true} else {false}
+            <12> => if s =? "__dewy_power" or s =? "__dewy_range" or s =? "__pool_index" or s =? "__dewy_rfind" {true} else {false}
+            <13> => if s =? "__dewy_insert" or s =? "__map_entries" {true} else {false}
+            <15> => if s =? "__nd_axis_slice" or s =? "__dewy_read_u64" or s =? "__dewy_read_u32" or s =? "__dewy_read_u16" or s =? "__dewy_make_set" or s =? "__dewy_index_of" {true} else {false}
+            <16> => if s =? "__floor_div_pow2" or s =? "__floor_mod_pow2" or s =? "__dewy_put_slice" {true} else {false}
+            <17> => if s =? "__dewy_set_values" or s =? "__dewy_byte_slice" {true} else {false}
+            <18> => if s =? "__dewy_slice_range" {true} else {false}
+            <19> => if s =? "__map_entry_present" or s =? "__dewy_string_index" or s =? "__dewy_string_slice" {true} else {false}
+            <20> => if s =? "__dewy_parallel_each" or s =? "__dewy_grapheme_iter" or s =? "__dewy_grapheme_done" or s =? "__dewy_string_length" {true} else {false}
+            <21> => if s =? "__dewy_grapheme_value" {true} else {false}
+            <22> => if s =? "__dewy_open_range_iter" {true} else {false}
+            <23> => if s =? "__dewy_parallel_collect" {true} else {false}
+            _ => false
+        }
+        <97> => match b.length {
+            <3> => if s =? "abs" or s =? "add" {true} else {false}
+            <9> => if s =? "atomic_or" {true} else {false}
+            <10> => if s =? "atomic_add" or s =? "atomic_sub" or s =? "atomic_and" or s =? "atomic_xor" or s =? "atomic_min" or s =? "atomic_max" {true} else {false}
+            <15> => if s =? "atomic_exchange" {true} else {false}
+            <23> => if s =? "atomic_compare_exchange" {true} else {false}
+            _ => false
+        }
+        <99> => if s =? "contains" or s =? "clear" or s =? "count" {true} else {false}
+        <100> => if s =? "divmod" {true} else {false}
+        <101> => if s =? "exit" or s =? "ends_with" {true} else {false}
+        <102> => if s =? "filter" or s =? "first" {true} else {false}
+        <103> => if s =? "group_by" or s =? "graphemes" or s =? "gcd" or s =? "get" {true} else {false}
+        <104> => if s =? "has" {true} else {false}
+        <105> => if s =? "insert_if_absent" or s =? "is_empty" {true} else {false}
+        <107> => if s =? "keys" {true} else {false}
+        <108> => if s =? "last" or s =? "len" or s =? "lines" {true} else {false}
+        <109> => if s =? "min_by" or s =? "max_by" or s =? "map" or s =? "mod" or s =? "min" or s =? "max" {true} else {false}
+        <112> => if s =? "parallel_range" or s =? "parallel_map" or s =? "pow" or s =? "pop" or s =? "peek" or s =? "peek_priority" or s =? "push" {true} else {false}
+        <114> => if s =? "reversed" or s =? "rational" or s =? "reshape" or s =? "reverse" or s =? "reserve" or s =? "remove" or s =? "regex" {true} else {false}
+        <115> => match b.length {
+            <3> => if s =? "sum" {true} else {false}
+            <4> => if s =? "sort" or s =? "swap" {true} else {false}
+            <5> => if s =? "split" {true} else {false}
+            <6> => if s =? "sorted" {true} else {false}
+            <7> => if s =? "sort_by" {true} else {false}
+            <9> => if s =? "sorted_by" or s =? "sort_with" {true} else {false}
+            <11> => if s =? "sorted_with" or s =? "starts_with" {true} else {false}
+            _ => false
+        }
+        <118> => if s =? "values" {true} else {false}
+        <119> => if s =? "words" {true} else {false}
+        _ => false
     }
+}
+fsp_lib_classify=(n:SlicePrepWord callee:SlicePrepWord):>bool=>$unsafe {
     if callee >=? SlicePrepWord(fsp_lib_kind.length) {
         let c64:SlicePrepWord=callee + 64
         let f64:SlicePrepWord=SlicePrepWord(fns.length) + 64
@@ -704,7 +759,7 @@ fsp_lib_classify=(n:SlicePrepWord callee:SlicePrepWord):>bool=>$unsafe {
         fsp_lib_kind.ptr[callee]=int8(1)
         return false
     }
-    if fsp_special_names.has(SlicePrepWord(nodes.ptr[d].name)) or fact_nd_call(n) not=? 0 {
+    if fsp_is_special_name(name_of(SlicePrepWord(nodes.ptr[d].name))) or fact_nd_call(n) not=? 0 {
         fsp_lib_kind.ptr[callee]=int8(2)
         return true
     }
@@ -1299,9 +1354,11 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             let p:SlicePrepWord=((fsp_act_h + 3) as ptr<int64>)[acursor]; acursor += 1
             let nodes_p=nodes.ptr
             loop p >? 0 {
-                let pm:SlicePrepWord=if mstamp[p] =? mgen {SlicePrepWord(mflags[p])} else {0}
-                if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
-                if mstamp[p] not=? mgen {
+                let pm:SlicePrepWord=0
+                if mstamp[p] =? mgen {
+                    pm=SlicePrepWord(mflags[p])
+                    if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
+                } else {
                     mstamp[p]=mgen
                     mhead[p]=int32(-1)
                     fsp_push_mt(p)
@@ -1331,9 +1388,11 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
         }
         let n:SlicePrepWord=((fsp_val_h + 3) as ptr<int64>)[cursor]; cursor += 1
         if n =? 0 {continue}
-        let mark:SlicePrepWord=if mstamp[n] =? mgen {SlicePrepWord(mflags[n])} else {0}
-        if (mark & FACT_VALUE) not=? 0 {continue}
-        if mstamp[n] not=? mgen {
+        let mark:SlicePrepWord=0
+        if mstamp[n] =? mgen {
+            mark=SlicePrepWord(mflags[n])
+            if (mark & FACT_VALUE) not=? 0 {continue}
+        } else {
             mstamp[n]=mgen
             mhead[n]=int32(-1)
             fsp_push_mt(n)
@@ -1354,9 +1413,11 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             }
             let p:SlicePrepWord=SlicePrepWord(mhead[n])
             loop p >? 0 {
-                let pm:SlicePrepWord=if mstamp[p] =? mgen {SlicePrepWord(mflags[p])} else {0}
-                if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
-                if mstamp[p] not=? mgen {
+                let pm:SlicePrepWord=0
+                if mstamp[p] =? mgen {
+                    pm=SlicePrepWord(mflags[p])
+                    if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
+                } else {
                     mstamp[p]=mgen
                     mhead[p]=int32(-1)
                     fsp_push_mt(p)

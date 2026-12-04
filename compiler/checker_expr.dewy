@@ -95,6 +95,7 @@ CheckerExprInput:type=[
 ]
 let xe_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
 let xe_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
+let xn_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
 let xe_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
 let xe_syms:ptr<array<Sym>>=$unsafe (uint64(0) as ptr<array<Sym>>)
 let xe_scopes:ptr<CheckerScope>=$unsafe (uint64(0) as ptr<CheckerScope>)
@@ -241,14 +242,34 @@ xe_marked=(marks:ptr<array<bool>> a:XEWord):>bool=>$unsafe {a <? marks[0].length
 # function, or a local of a type that holds one value and is not callable. Globals and
 # functions are the host's.
 xe_one_value=(a:XEWord):>bool=>$unsafe {
-    if (XEWord(xe_nodes[0].ptr[a].flags) & 1) not=? 0 {return true}
-    let s=lookup(XEWord(xe_nodes[0].ptr[a].name))
+    let an=xe_nodes[0].ptr + a
+    if (XEWord(an[0].flags) & 1) not=? 0 {return true}
+    let nm=XEWord(an[0].name)
+    let s:XEWord=0
+    let c=xe_context[0]
+    let sc=xe_scopes
+    let hit=false
+    if c >=? 0 {
+        let th=(sc as ptr<ptr<int64>>)[3]
+        if th not=? (uint64(0) as ptr<int64>) and nm <? th[1] {
+            let i=(th + 3)[nm]
+            let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
+            if i >=? XEWord(cp[0].floor) {
+                s=sc[0].syms.ptr[i]
+                hit=true
+            }
+        }
+    }
+    if not hit {s=lookup(nm)}
     if s =? 0 {return true}
-    let sk=xe_syms[0].ptr[s].kind
+    let sp=xe_syms[0].ptr + s
+    let sk=sp[0].kind
     if sk =? 'local' {
-        let held=XEWord(xe_locals[0].ptr[XEWord(xe_syms[0].ptr[s].ref)].type)
+        let held=XEWord(xe_locals[0].ptr[XEWord(sp[0].ref)].type)
         if held =? 0 {return true}
-        let k=xe_kind_of(held)
+        let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+        let t0=if (XEWord(tp[held].flags) & 1) =? 0 {held} else {tu_prune(held)}
+        let k=tp[t0].kind
         return k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or k =? 'array' or k =? 'enum_' or k =? 'fixed' or k =? 'range' or k =? 'vec' or k =? 'quantity' or k =? 'ptr'
     }
     sk not=? 'global' and sk not=? 'fns'
@@ -278,6 +299,7 @@ values_settled=(n:XEWord):>bool=>$unsafe {
     let count=XEWord(nd[0].nlist)
     let base=XEWord(nd[0].list)
     let lp=xe_lists[0].ptr
+    let vh_len:XEWord=XEWord(xe_values_hit[0].length)
     let checked_int:XEWord=0
     let i:XEWord=0
     loop i <? count {
@@ -300,7 +322,7 @@ values_settled=(n:XEWord):>bool=>$unsafe {
         }
         if not named {
             if k =? 'tuple' and an[0].aux =? 7 {return checked_int =? 0 and xe_callee_internal(np callee)}
-            if (flags & 1024) not=? 0 or xe_marked(xe_values_hit a) {return checked_int =? 0 and xe_callee_internal(np callee)}
+            if (flags & 1024) not=? 0 or (vh_len >? a and xe_values_hit[0].ptr[a]) {return checked_int =? 0 and xe_callee_internal(np callee)}
         }
         if (flags & 128) =? 0 {
             if k =? 'ident' {
@@ -1499,12 +1521,15 @@ call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let recv=XEWord(xe_nodes[0].ptr[callee].a)
     let saved_receiver=type_receiver_at
     type_receiver_at=recv
-    let rt:int64=tu_prune(check_expr(recv receiver_literal_hint(recv XEWord(xe_nodes[0].ptr[callee].name) args.length expected xe_nodes[0].ptr[n].pos)))
+    let rk0=xe_nodes[0].ptr[recv].kind
+    let hint:XEWord=if not cd_fast_member_ok or (expected not=? 0 and (rk0 =? 'array' or rk0 =? 'map_lit' or rk0 =? 'call')) {receiver_literal_hint(recv XEWord(xe_nodes[0].ptr[callee].name) args.length expected xe_nodes[0].ptr[n].pos)} else {0}
+    let rt:int64=check_expr(recv hint)
+    let rk=xe_types[0].ptr[rt].kind
+    if rk =? 'var' {rt=tu_prune(rt); rk=xe_types[0].ptr[rt].kind}
     type_receiver_at=saved_receiver
     recv=xe_last[0]
     xe_nodes[0].ptr[callee].a=int32<overflow='wrap'>(recv)
     let fname:int64=XEWord(xe_nodes[0].ptr[callee].name)
-    let rk=xe_types[0].ptr[rt].kind
     let mfm=cd_fast_mask_p
     let mfast=cd_fast_member_ok and mfm not=? (uint64(0) as ptr<uint16>) and (fname <? 0 or fname >=? cd_fast_mask_len or (mfm[fname] & uint16(64)) =? uint16(0))
     if not (mfast and xe_sentinel[0] =? 0 and (rk not=? 'struct_' or (cd_fast_console_t >? 0 and rt not=? cd_fast_console_t))) {
@@ -1514,7 +1539,13 @@ call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     }
     if rk =? 'module' {let r=call_by_name(n fname XEWord(xe_types[0].ptr[rt].mod) args expected false); xe_args_put(@args); return r}
     if rk =? 'typeval' {let r=call_member_type(n callee rt fname args expected); xe_args_put(@args); return r}
-    if (rk =? 'struct_' or not mfast) and is_soa(rt) {let r=check_soa_method(n recv fname args expected); xe_args_put(@args); return r}
+    if mfast {
+        if rk =? 'struct_' {
+            if xn_structs not=? (uint64(0) as ptr<array<StructInfo>>) {
+                if xn_structs[0].ptr[XEWord(xe_types[0].ptr[rt].st)].soa_ {let r=check_soa_method(n recv fname args expected); xe_args_put(@args); return r}
+            } else if is_soa(rt) {let r=check_soa_method(n recv fname args expected); xe_args_put(@args); return r}
+        } else if rk =? 'var' and is_soa(rt) {let r=check_soa_method(n recv fname args expected); xe_args_put(@args); return r}
+    } else if is_soa(rt) {let r=check_soa_method(n recv fname args expected); xe_args_put(@args); return r}
     if fname =? id_dewy_len {dewy_len_check(callee true rt recv)}
     if rk =? 'struct_' or rk =? 'ptr' {
         let field=call_member_callable(n callee recv rt fname args expected)
@@ -1539,12 +1570,18 @@ call_member=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
 # or a diagnostic. The steps are services; O(1) here plus theirs.
 call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:XEWord ufcs:bool):>XEWord=>$unsafe {
     let fm=cd_fast_mask_p
-    let bits:uint16=if fm not=? (uint64(0) as ptr<uint16>) {
+    let has_fm=fm not=? (uint64(0) as ptr<uint16>)
+    let bits:uint16=if has_fm {
         if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint16(0)}
     } else {uint16(65535)}
     if bits =? uint16(65535) or xe_sentinel[0] not=? 0 or (bits & uint16(2)) not=? uint16(0) {
         let early=call_name_early(n name mod_scope args expected ufcs)
         if early >=? 0 {return early}
+        fm=cd_fast_mask_p
+        has_fm=fm not=? (uint64(0) as ptr<uint16>)
+        bits=if has_fm {
+            if name >=? 0 and name <? cd_fast_mask_len {fm[name]} else {uint16(0)}
+        } else {uint16(65535)}
     }
     let ii_raw:XEWord=if bits =? uint16(65535) or (bits & uint16(256)) not=? uint16(0) {intrinsic_of(name)} else {-1}
     let hidden=false
@@ -1560,7 +1597,7 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
             }
         }
     }
-    let decls:array<int64>=if ufcs and cd_fast_mask_p =? (uint64(0) as ptr<uint16>) {xe_decls_pop()} else {[]}
+    let decls:array<int64>=if ufcs and not has_fm {xe_decls_pop()} else {[]}
     if not ufcs {
         let s:XEWord=0
         if mod_scope >=? 0 {
@@ -1592,16 +1629,17 @@ call_by_name=(n:XEWord name:XEWord mod_scope:XEWord args:array<int64> expected:X
         # and the library's take, release and relocate)
         if s not=? 0 {
             let sk=xe_syms[0].ptr[s].kind
-            if sk not=? 'fns' or (args.length =? 1 and (cd_fast_mask_p =? (uint64(0) as ptr<uint16>) or (bits & uint16(32)) not=? uint16(0))) or (args.length =? 2 and (name =? take_name or name =? release_name)) or (args.length =? 3 and name =? relocate_name) {
+            if sk not=? 'fns' or ((bits & uint16(48)) not=? uint16(0) and ((args.length =? 1 and (bits & uint16(32)) not=? uint16(0)) or (args.length =? 2 and (name =? take_name or name =? release_name)) or (args.length =? 3 and name =? relocate_name))) {
                 let named=call_name_sym(n name mod_scope s args expected hidden @decls)
                 if named >=? 0 {xe_decls_put(@decls); return named}
             }
         }
     }
     let need_slow_col=true
-    if not ufcs and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) and (bits & uint16(4)) =? uint16(0) {
+    if not ufcs and has_fm and (bits & uint16(4)) =? uint16(0) {
         let cn=xe_nodes[0].ptr + XEWord(xe_nodes[0].ptr[n].a)
-        if cn[0].kind not=? 'ident' or node_aux2(cn[0].op_ext) not=? 1797 {
+        let coe=cn[0].op_ext
+        if coe <=? uint32(255) or cn[0].kind not=? 'ident' or node_aux2(coe) not=? 1797 {
             if collect_named_clean(name mod_scope @decls) {need_slow_col=false}
             else {decls=[]}
         }
@@ -1712,7 +1750,6 @@ CheckerIntrinsicInput:type=[
 let xn_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
 let xn_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
 let xn_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
-let xn_structs:ptr<array<StructInfo>>=$unsafe (uint64(0) as ptr<array<StructInfo>>)
 let xn_files:ptr<array<SrcFile>>=$unsafe (uint64(0) as ptr<array<SrcFile>>)
 let xn_value_loops:ptr<array<ValueLoop>>=$unsafe (uint64(0) as ptr<array<ValueLoop>>)
 let xn_refine:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
