@@ -333,9 +333,24 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
             let where=if call not=? "" {" in `{call}`"} else {""}
             let count=if is_nd(representation_type(ntype(kid(n 0)))) {"data.data.length"} else {"data.length"}
             wit_unknown(n right "the data has {left.lo} elements{where}" repair="evaluate the arguments once in their written order, bind the first to `data`, and use the saved arguments inside `if {count} =? {left.lo}`")
+        } else if relation =? "every stacked row has the same length" {
+            # (an assertion cannot discharge it: a length guard or the run-time check does)
+            wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair=nd_stack_repair(n))
         } else {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
     }
     truth =? 1
+}
+# A stack's repair, naming its rows when they are words: `if xs.length =? ys.length`.
+nd_stack_repair=(n:NdWord):>string=>$unsafe {
+    let rows=kid(n 0)
+    loop nodes.ptr[rows].kind =? 'conv' and nodes.ptr[rows].a not=? 0 {rows=NdWord(nodes.ptr[rows].a)}
+    let guard="if a.length =? b.length"
+    if nodes.ptr[rows].kind =? 'array' and nkids(rows) >=? 2 {
+        let first=wit_text(kid(rows 0))
+        let second=wit_text(kid(rows 1))
+        if first not=? "" and second not=? "" {guard="if {first}.length =? {second}.length"}
+    }
+    "check the rows' lengths before stacking, `{guard} \{ ... \}`, or opt in to the run-time check with `$runtime_checks`"
 }
 # The common length of stacked rows, 0 when they are not known to share one:
 # rows whose element lengths the state keeps, or a literal list of rows whose
