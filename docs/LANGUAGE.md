@@ -2580,6 +2580,10 @@ fields can supply context for an empty collection or a callback's parameters.
 Within a function, later writes can settle an initially empty container's element
 type: `let box = Box([]); box.value.push(42)`. An empty container with no evidence
 for its element type still needs an annotation, such as `Box<array<int64>>[[]]`.
+A binding that starts as `none` takes the type of its writes, and a use that
+meets another value before any write settles it the same way: after
+`best = none`, the test `best is? none or x >? best` makes `best` an `int?`
+when `x` is an `int`.
 Aliases also work as type values: a record alias can construct `Alias[42]`,
 and an integer alias exposes `.min` and `.max`. The editor completes these
 bounds and shows their integer type on hover; `end` inside brackets hovers as
