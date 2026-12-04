@@ -177,7 +177,7 @@ def test_int_constant_errors(compiler, tmp_path, expression, release):
     ('let x=int.max', 'mathematical int has no min or max'),
     ('let x=int.min', 'mathematical int has no min or max'),
     ('let x=1 transmute float64', 'transmute requires an explicit fixed-width type'),
-    ('let xs=[1 2] let fixed:array<int64>=xs', 'type mismatch'),
+    ('let xs=[int(1) 2] let fixed:array<int64>=xs', 'type mismatch'),
 ])
 def test_int_type_boundaries(compiler, tmp_path, declaration, diagnostic):
     source = tmp_path / 'identity.dewy'

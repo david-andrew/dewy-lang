@@ -1,0 +1,156 @@
+$runtime_checks
+from p"checker_expr.dewy" import lookup
+from p"check.jo" import (locals syms universe)
+from p"ast.jo" import (NF_RDONLY NF_U64 NF_UNSCOPED has_flag kid nkids nodes)
+from p"diagnostic_exit.dewy" import fatal
+from p"node_store.dewy" import node_op
+from p"integer_conversions.dewy" import int_fits
+from p"refine_metadata.dewy" import representation_type
+from p"type_ops.dewy" import (dt mk_array)
+from p"types.jo" import (T_MATH_INT is_int telem tkind type_eq types)
+from p"util.jo" import (err_notes name_of)
+
+ListWord:type=int64<overflow='wrap'>
+# Only integer literals can change representation when the enclosing body
+# is checked again. An explicit cast or a computed element fixes its type.
+ListLiterals:type=[rank:int64=0 low:int64=0 high:int64=0 unsigned64:bool=false]
+let list_sites:dict<int64 ListLiterals>=[]
+let list_choices:dict<[int64 int64] int64>=[]
+list_literals=(n:ListWord depth:ListWord @literals:ListLiterals):>bool=>$unsafe {
+    let kind=nodes.ptr[n].kind
+    if kind =? 'int_lit' {
+        if literals.rank =? 0 {literals.rank=depth}
+        let value=nodes.ptr[n].ival
+        if has_flag(n NF_U64) {literals.unsigned64=true}
+        else if value <? literals.low {literals.low=value}
+        else if value >? literals.high {literals.high=value}
+        return literals.rank =? depth
+    }
+    if kind not=? 'array' or nodes.ptr[n].b not=? 0 {return false}
+    loop i in [0..nkids(n)) {if not list_literals(kid(n i) depth + 1 @literals) {return false}}
+    true
+}
+list_candidate=(d:ListWord):>bool=>$unsafe {
+    let v=ListWord(nodes.ptr[d].b)
+    if v =? 0 or nodes.ptr[v].kind not=? 'array' or nodes.ptr[d].a not=? 0 or has_flag(d NF_RDONLY) {return false}
+    let pos=nodes.ptr[d].pos
+    if list_sites.has(pos) {return true}
+    let literals=ListLiterals[]
+    if not list_literals(v 0 @literals) or literals.rank =? 0 {return false}
+    list_sites[pos]=literals
+    true
+}
+# A later assignment from an already-visible typed local supplies its type
+# even before the first read. Index direct statements once per demanded block.
+# Declarations in an intervening scope never provide evidence for a namesake.
+let list_indexed:dict<int64 bool>=[]
+let list_sources:dict<int64 array<int64>>=[]
+list_index=(block:ListWord):>void=>$unsafe {
+    list_indexed[block]=true
+    let declarations=dict<int64 int64>()
+    loop i in [0..nkids(block)) {
+        let stmt=kid(block i)
+        let k=nodes.ptr[stmt].kind
+        if k =? 'vardecl' or k =? 'const_' {
+            if nkids(stmt) >? 0 {declarations=dict<int64 int64>(); continue}
+            declarations[ListWord(nodes.ptr[stmt].name)]=i + 1
+        } else if k =? 'assign' and node_op(nodes.ptr[stmt].op_ext) =? int32(47) {
+            let lhs=ListWord(nodes.ptr[stmt].a)
+            let rhs=ListWord(nodes.ptr[stmt].b)
+            if nodes.ptr[lhs].kind not=? 'ident' or nodes.ptr[rhs].kind not=? 'ident' {continue}
+            let at=declarations.get(ListWord(nodes.ptr[lhs].name)) ?? 0
+            let source=ListWord(nodes.ptr[rhs].name)
+            if at =? 0 {continue}
+            let source_at=declarations.get(source) ?? 0
+            if source_at >=? at {
+                let annotation=ListWord(nodes.ptr[kid(block source_at - 1)].a)
+                if annotation =? 0 {continue}
+                source = -annotation
+            }
+            let decl=kid(block at - 1)
+            if not list_sites.has(nodes.ptr[decl].pos) {continue}
+            let names=list_sources.get(decl) ?? []
+            names.push(source)
+            list_sources[decl]=names
+        } else if k =? 'when_' or has_flag(stmt NF_UNSCOPED) {
+            declarations=dict<int64 int64>()
+        }
+    }
+}
+# A later declaration can supply a closed array annotation too. Resolve only
+# ordinary array layers over a built-in integer, which cannot depend on values
+# declared between the two statements.
+list_written_type=(tn:ListWord):>int64=>$unsafe {
+    let n=tn
+    let depth:ListWord=0
+    loop nodes.ptr[n].kind =? 'tarray' and nodes.ptr[n].b =? 0 and nodes.ptr[n].ival =? 0 {
+        n=ListWord(nodes.ptr[n].a)
+        depth+=1
+    }
+    if depth =? 0 or nodes.ptr[n].kind not=? 'tname' or nkids(n) not=? 0 or nodes.ptr[n].aux not=? 0 {return 0}
+    let name=ListWord(nodes.ptr[n].name)
+    let sym=universe.get(name) ?? 0
+    if sym =? 0 or lookup(name) not=? sym or syms.ptr[sym].kind not=? 'type_' {return 0}
+    let t=ListWord(syms.ptr[sym].ref)
+    if not is_int(t) {return 0}
+    loop _ in [0..depth) {t=mk_array(t)}
+    t
+}
+list_local_hint=(d:ListWord owner:ListWord block:ListWord):>int64=>$unsafe {
+    let pos=nodes.ptr[d].pos
+    let rank=list_sites[pos].rank
+    let known=list_expected(owner pos)
+    if known not=? 0 or block =? 0 {return known}
+    if not list_indexed.has(block) {list_index(block)}
+    loop source in (list_sources.get(d) ?? []) {
+        let t:ListWord=0
+        if source <? 0 {t=list_written_type(-source)}
+        else {
+            let sym=lookup(source)
+            if sym not=? 0 and syms.ptr[sym].kind =? 'local' {t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))}
+        }
+        if t =? 0 {continue}
+        let leaf=t
+        let depth:ListWord=0
+        loop tkind(leaf) =? 'array' {leaf=representation_type(telem(leaf)); depth+=1}
+        if rank =? depth and is_int(leaf) {return t}
+    }
+    0
+}
+# Compare storage at every level. A different rank, a fixed extent, or a
+# noninteger leaf needs its own conversion.
+list_compatible=(a:ListWord b:ListWord):>bool=>{
+    let left=representation_type(a)
+    let right=representation_type(b)
+    if tkind(left) not=? 'array' {return false}
+    loop tkind(left) =? 'array' and tkind(right) =? 'array' {
+        left=representation_type(telem(left))
+        right=representation_type(telem(right))
+    }
+    is_int(left) and is_int(right)
+}
+# Candidate scoring uses the literal extrema recorded at declaration time,
+# so an overload with an insufficient integer width cannot create a tie.
+list_fits=(site:ListWord target:ListWord):>bool=>$unsafe {
+    let leaf=representation_type(target)
+    loop tkind(leaf) =? 'array' {leaf=representation_type(telem(leaf))}
+    if leaf =? T_MATH_INT {return true}
+    let literals=list_sites[site]
+    if literals.unsigned64 and (types.ptr[leaf].bits <? 64 or types.ptr[leaf].sign) {return false}
+    int_fits(literals.low leaf) and int_fits(literals.high leaf)
+}
+list_expected=(owner:ListWord pos:ListWord):>int64=>{
+    if list_choices.length =? 0 {return 0}
+    list_choices.get([owner pos]) ?? 0
+}
+list_choose=(owner:ListWord pos:ListWord name:ListWord t:ListWord at:ListWord):>bool=>{
+    let previous=list_expected(owner pos)
+    if previous not=? 0 {
+        if type_eq(previous t) {return false}
+        let nm=name_of(name)
+        err_notes.push([pos "help: choose the element type here, as `let {nm}:{dt(previous)} = ...` or `let {nm}:{dt(t)} = ...`, and give the assigned arrays that element type"])
+        fatal(at "'{nm}' is used with incompatible array types {dt(previous)} and {dt(t)}")
+    }
+    list_choices[[owner pos]]=t
+    true
+}

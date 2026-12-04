@@ -3059,6 +3059,12 @@ fitting literals, and floating arrays still select floating overloads. An
 unconstrained array made solely of machine-integer literals infers `uint64` if
 any literal exceeds `int64.max`; the remaining literals must fit that type.
 
+A mutable binding initialized with integer literals can take its array element
+type from a later assignment or a typed use. For example, assigning an
+`array<array<int64>>` to `let frontier = [[0 0]]` also makes the initial
+coordinates `int64`. If two uses require different element types, annotate
+the binding and use that type for the arrays assigned to it.
+
 Equality and inequality also give an array literal the element type of the
 value being compared, on either side. For example, `let words:array<uint8> = [0 42]`
 can be followed by `words =? [0 42]` or `[0 42] =? words`. This includes nested

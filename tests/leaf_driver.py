@@ -81,6 +81,25 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
             'open_error_return=(f:int64 s:int64):>void=>{}\n'
             'resolve_error_row=(lhs:int64 row:int64 at:int64):>int64=>0\n'
             'error_message_value=(n:int64 arg:int64 expected:int64):>int64=>0\n')
+    # These isolated leaves have no inferred list declarations. The complete
+    # compiler exercises local and global rechecking in the inference tests.
+    if 'main.jo' not in jo_doubles:
+        if 'integer_list_inference' not in stems:
+            jo_doubles.setdefault('integer_list_inference.dewy',
+                'let list_sites:dict<int64 int64>=[]\n'
+                'list_local_hint=(d:int64 owner:int64 block:int64):>int64=>0\n'
+                'list_expected=(owner:int64 pos:int64):>int64=>0\n')
+        if 'decimal_ops' not in stems:
+            if 'decimals.jo' in jo_doubles:
+                for name, definition in {
+                    'decimal_root': 'decimal_root = () -> int: 0',
+                    'list_argument': 'list_argument = (n: int, t: int, commit: bool) -> bool: false',
+                }.items():
+                    if f'{name} = ' not in jo_doubles['decimals.jo']:
+                        jo_doubles['decimals.jo'] += definition + '\n'
+            jo_doubles.setdefault('decimal_ops.dewy',
+                'decimal_root=():>int64=>0\n'
+                'list_argument=(n:int64 t:int64 commit:bool):>bool=>false\n')
     # Snapshot behavior is exercised by the full compiler differential. Other
     # leaf drivers have no marked literal blocks and need only its interface.
     if 'literal_snapshots' not in stems and 'main.jo' not in jo_doubles:

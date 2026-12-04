@@ -22,6 +22,7 @@ from p"checks_stmt_hooks.dewy" import (empty_braces empty_braces_text)
 from p"type_ops.dewy" import (dt zonk)
 from p"definite_walk.dewy" import (dg_record)
 from p"checker_source_positions.dewy" import (dewy_at)
+from p"integer_list_inference.dewy" import list_expected
 from p"decimal_ops.dewy" import (decimal_binding_type decimal_global decimal_quantity_start)
 from p"expr.jo" import (last_checked quat_globals quat_nodes)
 from p"check.jo" import (check_scopes ctxs cx globals module_ctx open_globals)
@@ -106,6 +107,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
         if nodes.ptr[d].b not=? 0 {
             global_place_decl(d)
             if t =? 0 and dewy_at(nodes.ptr[d].pos) {tk_unit=tk_literal_unit(GlobalInitWord(nodes.ptr[d].b))}
+            if t =? 0 and nodes.ptr[GlobalInitWord(nodes.ptr[d].b)].kind =? 'array' {t=list_expected(0 nodes.ptr[d].pos)}
             let et=values_init(GlobalInitWord(nodes.ptr[d].b) t)
             nodes[d].b = int32<overflow='wrap'>(last_checked)
             if quat_nodes.has(GlobalInitWord(nodes.ptr[d].b)) {quat_globals[g] = true}
@@ -117,6 +119,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
                     nodes[d].b = int32<overflow='wrap'>(coerce(GlobalInitWord(nodes.ptr[d].b) t))
                     decimal_global(g nodes.ptr[d].pos t)
                 }
+                else if tkind(t) =? 'array' {decimal_global(g nodes.ptr[d].pos t)}
                 else if is_quantity(t) {
                     let exact=t
                     t=decimal_quantity_start(nodes.ptr[d].pos GlobalInitWord(nodes.ptr[d].b) exact)

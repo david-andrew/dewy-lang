@@ -15,6 +15,7 @@ from p"checker_hooks.dewy" import (check_init_now)
 from p"checker_signature.dewy" import (fn_sig)
 from p"one_off_errors.dewy" import open_error_results
 from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_copies decimal_copy_marks decimal_floats decimal_frame decimal_frame_mark decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_saved_fns decimal_stale decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
+from p"integer_list_inference.dewy" import (list_candidate list_choose list_compatible list_expected list_fits list_sites)
 from p"literal_number_forms.dewy" import (decimal_literal_tree)
 from p"facts.jo" import (fact_requests)
 from p"frontend.jo" import (source_force_body)
@@ -25,7 +26,7 @@ from p"pcheck.jo" import (pc_child)
 from p"proofs.jo" import (proof_calls)
 from p"refine.jo" import (refine_requests)
 from p"refinement_types.dewy" import (FactRequest)
-from p"types.jo" import (T_FLOAT prune tkind)
+from p"types.jo" import (T_FLOAT prune tkind type_eq)
 from p"units.jo" import (is_quantity quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension)
@@ -36,7 +37,7 @@ from p"node_store.dewy" import (node_list2 node_nlist2 node_op node_sval)
 DecimalWord:type=int64<overflow='wrap'>
 decimal_quantity_at:DecimalWord=0 # (the last binding decimal_quantity_start found: only those may start over)
 decimal_let=(n:DecimalWord):>void=>$unsafe {
-    if nodes.ptr[n].kind =? 'vardecl' and nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and not has_flag(n NF_RDONLY) and decimal_start(DecimalWord(nodes.ptr[n].b)) {decimal_lets += 1}
+    if nodes.ptr[n].kind =? 'vardecl' and nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and not has_flag(n NF_RDONLY) and (decimal_start(DecimalWord(nodes.ptr[n].b)) or list_candidate(n)) {decimal_lets += 1}
 }
 # (what may start a decimal binding: a decimal, or a decimal with a unit, `0.0kWh` or `0.0BTU/hour`)
 decimal_start=(n:DecimalWord):>bool=>decimal_literal_tree(n) or decimal_unit_tree(n)
@@ -51,7 +52,7 @@ decimal_binding_in=(n:DecimalWord):>bool=>$unsafe {
     if n =? 0 {return false}
     let k=nodes.ptr[n].kind
     if k =? 'vardecl' {
-        if nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and nodes.ptr[n].nlist =? 0 and not has_flag(n NF_RDONLY) and decimal_start(DecimalWord(nodes.ptr[n].b)) {return true}
+        if nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and nodes.ptr[n].nlist =? 0 and not has_flag(n NF_RDONLY) and (decimal_start(DecimalWord(nodes.ptr[n].b)) or list_candidate(n)) {return true}
         return decimal_lambda_in(DecimalWord(nodes.ptr[n].b))
     }
     if k not=? 'block' and k not=? 'if_' and k not=? 'iflet' and k not=? 'while_' and k not=? 'for_' and k not=? 'exprstmt' and k not=? 'match_' and k not=? 'arm' and k not=? 'defer_' and k not=? 'when_' {return decimal_lambda_in(n)}
@@ -296,7 +297,7 @@ decimal_exact_quantity=(t:DecimalWord):>bool=>{
     is_quantity(t) and bundled_rational_type(quantity_base(t)) and quantity_dimension(t) not=? base_dimension(4)
 }
 decimal_local=(l:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
-    if (bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) {
+    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) {
         decimal_locals[l]=pos
         decimal_watch()
         decimal_local_fns[l]=decimal_root()
@@ -304,7 +305,7 @@ decimal_local=(l:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
     else if decimal_adapted.length >? 0 and decimal_adapted.has(pos) {decimal_adapted_locals[l]=pos}
 }
 decimal_global=(g:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
-    if (bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) and decimal_global_inits.has(g) {
+    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) and decimal_global_inits.has(g) {
         decimal_globals[g]=pos
         statement_watch.decimal_globals=decimal_globals.length
     }
@@ -346,20 +347,43 @@ decimal_assign_begin=(s:DecimalWord):>DecimalWord=>$unsafe {
 # then the usual type error.
 decimal_float_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
     if decimal_target =? 0 {return false}
+    numeric_binding_write(from_ to decimal_target_ref decimal_target decimal_target_at true)
+}
+# Scoring an overload can ask whether an integer-list binding will fit. Only
+# the selected parameter commits a choice and schedules a fresh body check.
+list_argument=(n:DecimalWord target:DecimalWord commit:bool):>bool=>$unsafe {
+    if decimal_frame =? 0 or list_sites.length =? 0 or nodes.ptr[n].kind not=? 'ident' {return false}
+    let id=DecimalWord(nodes.ptr[n].sym)
+    let local=nodes.ptr[n].aux =? int32(1)
+    if not local and nodes.ptr[n].aux not=? int32(2) {return false}
+    let site=if local {decimal_locals.get(id) ?? 0} else {decimal_globals.get(id) ?? 0}
+    if site =? 0 or not list_sites.has(site) {return false}
+    numeric_binding_write(target DecimalWord(nodes.ptr[n].type) (if local {id} else {-1 - id}) site nodes.ptr[n].pos commit)
+}
+numeric_binding_write=(from_:DecimalWord to:DecimalWord ref:DecimalWord site:DecimalWord at:DecimalWord commit:bool):>bool=>$unsafe {
     let source=prune(from_)
     let quantity=decimal_exact_quantity(prune(to)) and is_quantity(source) and tkind(quantity_base(source)) =? 'float_' and quantity_dimension(source) =? quantity_dimension(prune(to))
-    if not quantity and (tkind(source) not=? 'float_' or not bundled_rational_type(prune(to))) {return false}
+    let array=tkind(source) =? 'array' and not type_eq(source to) and list_compatible(source to)
+    if not array and not quantity and (tkind(source) not=? 'float_' or not bundled_rational_type(prune(to))) {return false}
+    if not array and source =? to {return false}
     if decimal_frame =? 0 or decimal_root() not=? decimal_frame {return false}
-    if decimal_target_ref >=? 0 {
-        let l=decimal_target_ref
+    if ref >=? 0 {
+        let l=ref
         if (decimal_local_fns.get(l) ?? 0) not=? decimal_frame {return false}
-        decimal_floats[decimal_target]=true
-        decimal_adapted_warn(decimal_target name_of(DecimalWord(locals.ptr[l].name)))
-        locals.ptr[l].type=int32(if quantity {mk_quantity(T_FLOAT quantity_dimension(source))} else {T_FLOAT})
+        if array {
+            if not list_sites.has(site) or source =? to {return false}
+            if not commit {return list_fits(site source)}
+            if not list_choose(decimal_frame site DecimalWord(locals.ptr[l].name) source at) {return false}
+            locals.ptr[l].type=int32(source)
+        } else {
+            decimal_floats[site]=true
+            decimal_adapted_warn(site name_of(DecimalWord(locals.ptr[l].name)))
+            locals.ptr[l].type=int32(if quantity {mk_quantity(T_FLOAT quantity_dimension(source))} else {T_FLOAT})
+        }
         decimal_again=true
         return true
     }
-    let g=-1 - decimal_target_ref
+    let g=-1 - ref
     if not decimal_globals.has(g) {return false}
     let pos=decimal_globals[g]
     let users=decimal_users.get(g) ?? []
@@ -367,9 +391,16 @@ decimal_float_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
         if u not=? decimal_frame and not (decimal_phase and decimal_kept.has(u)) and not decimal_nested_in_frame(u) {return false}
     }
     # (a forked check worker gives up its part: the compiler checks it again itself)
+    if not commit {return array and list_sites.has(pos) and source not=? to and list_fits(pos source)}
     if pc_child >=? 0 {exit(1)}
-    decimal_floats[pos]=true
-    decimal_adapted_warn(pos name_of(DecimalWord(nodes.ptr[DecimalWord(globals.ptr[g].decl)].name)))
+    let name=DecimalWord(nodes.ptr[DecimalWord(globals.ptr[g].decl)].name)
+    if array {
+        if not list_sites.has(pos) or source =? to {return false}
+        if not list_choose(0 pos name source at) {return false}
+    } else {
+        decimal_floats[pos]=true
+        decimal_adapted_warn(pos name_of(name))
+    }
     loop u in users {
         if u not=? decimal_frame and not decimal_nested_in_frame(u) and not decimal_stale.contains(u) {decimal_stale.push(u)}
     }
@@ -388,17 +419,22 @@ decimal_nested_in_frame=(f:DecimalWord):>bool=>{
     }
     false
 }
-# (a global made by a decimal literal and written in a function: that function is checked
-# first, so the global's type is settled before the code that reads it is checked)
+# Check uses that can determine a global literal's type before other readers.
+# Decimal bindings change on writes. List bindings also take a parameter type
+# when passed by name. The name filter only selects functions for checking;
+# list_argument checks the resolved symbol before recording a constraint.
+let list_global_names:dict<int64 bool>=[]
 decimal_writers_first=():>void=>$unsafe {
     let names=dict<int64 bool>()
     loop m in modules {
         if m.is_prelude {continue}
         loop d in m.decls {
-            if nodes.ptr[d].kind =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and decimal_start(DecimalWord(nodes.ptr[d].b)) {
+            if nodes.ptr[d].kind =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and (decimal_start(DecimalWord(nodes.ptr[d].b)) or list_candidate(d)) {
                 let g=DecimalWord(nodes.ptr[d].sym)
                 if g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
-                    names[DecimalWord(nodes.ptr[d].name)]=true
+                    let name=DecimalWord(nodes.ptr[d].name)
+                    names[name]=true
+                    if list_sites.has(nodes.ptr[d].pos) {list_global_names[name]=true}
                     dc_force_module(DecimalWord(globals.ptr[g].mod))
                     decimal_global_inits[g]=clone(DecimalWord(nodes.ptr[d].b))
                     decimal_watch()
@@ -455,7 +491,7 @@ decimal_input_globals=(m:DecimalWord stmts:array<int64>):>void=>$unsafe {
     }
     if decimal_lets =? 0 {return}
     loop d in stmts {
-        if nodes.ptr[d].kind =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and decimal_start(DecimalWord(nodes.ptr[d].b)) {
+        if nodes.ptr[d].kind =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and (decimal_start(DecimalWord(nodes.ptr[d].b)) or list_candidate(d)) {
             let g=DecimalWord(nodes.ptr[d].sym)
             if g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
                 decimal_global_inits[g]=clone(DecimalWord(nodes.ptr[d].b))
@@ -472,7 +508,8 @@ decimal_writes=(n:DecimalWord names:dict<int64 bool>):>bool=>$unsafe {
         let lhs=DecimalWord(nodes.ptr[n].a)
         if lhs not=? 0 and nodes.ptr[lhs].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
     }
-    if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' or k =? 'ident' {return false}
+    if k =? 'ident' {return list_global_names.length >? 0 and list_global_names.has(DecimalWord(nodes.ptr[n].name)) and names.has(DecimalWord(nodes.ptr[n].name))}
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' {return false}
     if decimal_writes(DecimalWord(nodes.ptr[n].a) names) or decimal_writes(DecimalWord(nodes.ptr[n].b) names) or decimal_writes(kid_c(n) names) or decimal_writes(kid_d(n) names) {return true}
     loop i in [0..nkids(n)) {
         if decimal_writes(kid(n i) names) {return true}

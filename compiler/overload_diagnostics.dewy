@@ -2,6 +2,7 @@ $runtime_checks
 from p"call_lookup_context.dewy" import (decl_in_prelude)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (module_lookup)
+from p"decimal_ops.dewy" import list_argument
 from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (decl_has_rest kid nkids nodes rest_bundles)
 from p"check.jo" import (decl_infos syms universe)
@@ -13,7 +14,7 @@ from p"source_queries.dewy" import (pos_str)
 from p"type_ops.dewy" import (dt)
 from p"types.jo" import (structs tkind types)
 from p"type_inference.dewy" import (tu_prune tu_struct_targ)
-from p"util.jo" import (name_of)
+from p"util.jo" import (err_notes name_of)
 from p"node_store.dewy" import (node_aux2 node_mod node_sval)
 
 OverloadDiagWord:type=int64<overflow='wrap'>
@@ -53,6 +54,20 @@ call_tie_error=(n:OverloadDiagWord name:OverloadDiagWord args:array<int64> cands
         }
         if node_aux2(nodes.ptr[n].op_ext) =? int32(AUX2_PARTIAL) and dewy_at(nodes.ptr[n].pos) {
             fatal(nodes.ptr[n].pos "ambiguous partial application of '{name_of(name)}': more than one overload takes these arguments (candidates at {pos_str(nodes.ptr[cands[best].decl].pos)} and {pos_str(nodes.ptr[cd.decl].pos)}); annotate the binding with the callable type it should have, as in `let f:(b:string:>string) = @{name_of(name)}(...)`")
+        }
+        loop i in [0..cd.args.length) {
+            let a=cd.args[i]
+            if a =? 0 or nodes.ptr[a].kind not=? 'ident' {continue}
+            if i >=? decl_infos.ptr[cd.di].sig.params.length {continue}
+            let j=cands[best].args.index_of(a) ?? (-1)
+            if j <? 0 or j >=? decl_infos.ptr[cands[best].di].sig.params.length {continue}
+            let t=decl_infos.ptr[cd.di].sig.params[i]
+            let other=decl_infos.ptr[cands[best].di].sig.params[j]
+            if t not=? other and list_argument(a t false) and list_argument(a other false) {
+                let nm=name_of(OverloadDiagWord(nodes.ptr[a].name))
+                err_notes.push([nodes.ptr[a].pos "help: select the overload by annotating the literal, as `let {nm}:{dt(t)} = ...` or `let {nm}:{dt(other)} = ...`"])
+                break
+            }
         }
         fatal(nodes.ptr[n].pos "ambiguous call to '{name_of(name)}({ats})': candidates at {pos_str(nodes.ptr[cands[best].decl].pos)} and {pos_str(nodes.ptr[cd.decl].pos)}")
     }
