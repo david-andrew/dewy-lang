@@ -3,7 +3,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_MUT has_flag kid kids nkids nodes)
+from p"ast.jo" import (NF_MUT NF_SPREAD has_flag kid kids nkids nodes)
 from p"check.jo" import (game_lookup_ok locals syms)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
@@ -41,7 +41,7 @@ from p"refine_resolve.dewy" import (ref_resolve_term)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm RefAtom RefTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
-from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs tkind types union_members)
+from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
 from p"util.jo" import (err_notes intern names)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
@@ -333,6 +333,42 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
     }
     truth =? 1
 }
+# The common length of stacked rows, 0 when they are not known to share one:
+# rows whose element lengths the state keeps, or a literal list of rows whose
+# lengths are known equal (`[xs ; ys]` after `if xs.length =? ys.length`). O(rows).
+fact_nd_rows_width=(n:NdWord @s:FactState rows:NdWord):>int64=>$unsafe {
+    let i=fact_projection_find(s rows FACT_ELEMENT_SAME_LENGTH false)
+    if i <? 0 {i=fact_projection_find(s rows FACT_ELEMENT_LENGTH false)}
+    if i >=? 0 {return s.projections[i].value}
+    let literal=kid(n 0)
+    loop nodes.ptr[literal].kind =? 'conv' and nodes.ptr[literal].a not=? 0 {literal=NdWord(nodes.ptr[literal].a)}
+    if nodes.ptr[literal].kind not=? 'array' or nkids(literal) =? 0 {return 0}
+    loop e in kids(literal) {if has_flag(e NF_SPREAD) {return 0}}
+    let row_type=telem(representation_type(ntype(literal)))
+    let width:NdWord=0
+    loop r in [0..nkids(literal)) {
+        let row=fact_project(@s rows fact_constant(@s r) true row_type)
+        let length=fact_project(@s row (-1) false T_INT)
+        if width =? 0 {width=length}
+        else if fact_compare(s 'eq' width length) not=? 1 {return 0}
+    }
+    width
+}
+# Literal rows written alike (`[[0 1] [1 0]]`) all have the length written. O(rows).
+fact_nd_literal_width=(@s:FactState rows0:NdWord):>int64=>$unsafe {
+    let rows=rows0
+    loop nodes.ptr[rows].kind =? 'conv' and nodes.ptr[rows].a not=? 0 {rows=NdWord(nodes.ptr[rows].a)}
+    if nodes.ptr[rows].kind not=? 'array' or nkids(rows) =? 0 {return fact_fresh(@s T_INT)}
+    let width:NdWord=-1
+    loop row in kids(rows) {
+        let r=row
+        loop nodes.ptr[r].kind =? 'conv' and nodes.ptr[r].a not=? 0 {r=NdWord(nodes.ptr[r].a)}
+        if nodes.ptr[r].kind not=? 'array' or (width >=? 0 and nkids(r) not=? width) {return fact_fresh(@s T_INT)}
+        loop e in kids(r) {if has_flag(e NF_SPREAD) {return fact_fresh(@s T_INT)}}
+        width=nkids(r)
+    }
+    fact_constant(@s width)
+}
 fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     if kind =? 116 {
         let height=fact_project(@s values[0] (-1) false T_INT)
@@ -344,6 +380,14 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let width=if i >=? 0 {s.projections[i].value} else {fact_fresh(@s T_INT)}
         let proven=empty or fact_nd_need(n @s 'eq' width values[2] "each comprehension row has length {wit_text(kid(n 2))}")
         if not fact_probe_on and nodes[kid(n 3)].kind =? 'bool_lit' {dir_index(kid(n 3) proven)}
+        return
+    }
+    if kind =? 117 {
+        # (`[xs ; ys]`: its rows have one length, or there are none)
+        let height=fact_project(@s values[0] (-1) false T_INT)
+        if fact_bound(s height).hi =? 0 {return}
+        let same=if fact_nd_rows_width(n @s values[0]) not=? 0 {1} else {0}
+        fact_nd_need(n @s 'eq' fact_constant(@s same) fact_constant(@s 1) "every stacked row has the same length");
         return
     }
     if kind =? 115 {return}
@@ -602,6 +646,12 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         return result
     }
     if kind =? 116 {return fact_nd_make(n @s [values[1] values[2]])}
+    if kind =? 117 {
+        let height=fact_project(@s values[0] (-1) false T_INT)
+        let width=fact_nd_rows_width(n @s values[0])
+        if fact_bound(s height).hi =? 0 {width=fact_constant(@s 0)}
+        return fact_nd_make(n @s [height (if width not=? 0 {width} else {fact_fresh(@s T_INT)})])
+    }
     if kind =? 118 {
         let input=ntype(kid(n 0))
         let r=fact_nd_rank(@s values[0] input)

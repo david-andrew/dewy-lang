@@ -3484,6 +3484,10 @@ the retained record or dictionary. Retained values keep the receiving field or
 element type, including context-typed function parameters and floating literals.
 Nesting and comprehension dimensions are still being designed; the existing
 explicit `[xs ; ys]` row stack and comprehension behavior remain available.
+A row stack's rows must have one length: `[xs ; ys]` checks without an opt-in
+where that is known, as after `if xs.length =? ys.length` or with `ys` a
+comprehension over `xs`; otherwise it needs `$runtime_checks`, which checks the
+lengths when the grid is built.
 
 The shape belongs in the type: `array<float64 length=[m n]>` is a 2-D array,
 `array<float64 length=[n]>` a 1-D one. In a parameter, a dimension named by a
