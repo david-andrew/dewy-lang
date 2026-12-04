@@ -38,11 +38,11 @@ from p"expr_rare.dewy" import (check_matrix dewy_record_spread_entries)
 from p"dotted_checks.dewy" import (dewy_new_axis)
 from p"checks_thin_expr.dewy" import (ce_expected ce_finish check_lambda check_range_value is_map_type nd_elem)
 from p"checks_call_hints.dewy" import (name_before_eq)
-from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_stmt mk_name)
+from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_int bc_stmt mk_name)
 from p"ide_index.dewy" import (ide_complete_names never_cascade)
-from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures)
+from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_signature)
-from p"refine.jo" import (refine_active refine_bindings)
+from p"refine.jo" import (ref_predicates refine_active refine_bindings)
 from p"refine_metadata.dewy" import (is_total_dict representation_type ref_validate_signature)
 from p"refine_rare.dewy" import (total_literal_check)
 from p"reflect_ops.dewy" import (reflect_name reflect_record)
@@ -187,12 +187,56 @@ call_int_literal=(n:int64 ex:int64):>int64=>$unsafe {
 # A shaped annotation supplies both extents and the type of the cells.
 # Check the comprehension as rows before dispatching to the flat constructor.
 call_shaped_rows=(value:int64 dims:array<int64> ex:int64):>int64=>$unsafe {
-    if dims.length not=? 2 or nodes.ptr[value].kind not=? 'block' or not has_flag(value NF_COMPREHENSION) or not is_nd(ex) {return 0}
+    if dims.length not=? 2 or not nested_rows(value) or not is_nd(ex) {return 0}
     check_expr(value mk_array(mk_array(nd_elem(ex))));
     let rows=last_checked
     add_flag(rows NF_CHECKED)
     let pos=nodes.ptr[value].pos
     bc_call("__nd_grid_rows" [rows dims[0] dims[1] bc_bool(true pos)] pos)
+}
+# Rows written for a grid: a comprehension, or a literal whose every element is a
+# literal row (`[[0 1] [1 0]]`). O(rows).
+nested_rows=(value:int64):>bool=>$unsafe {
+    let k=nodes.ptr[value].kind
+    if k =? 'block' {return has_flag(value NF_COMPREHENSION)}
+    if k not=? 'array' or nkids(value) =? 0 or nodes.ptr[kid(value 0)].kind not=? 'array' or not dewy_at(nodes.ptr[value].pos) {return false}
+    loop row in kids(value) {
+        if nodes.ptr[row].kind not=? 'array' or has_flag(row NF_SPREAD) {return false}
+    }
+    true
+}
+# A shaped parameter, field or argument type builds written rows as its grid, as an
+# annotated `let` does (D39 Q1, provisional): the contract's constant extents give the
+# grid's, else the rows give them and their equal lengths are checked. O(atoms).
+expr_shaped_rows=(n:int64 expected:int64):>int64=>$unsafe {
+    if expected =? 0 or not nested_rows(n) {return 0}
+    let ex=representation_type(expected)
+    if not is_nd(ex) {return 0}
+    let rank:int64=-1
+    let extents:array<int64>=[-1 -1]
+    let predicate:int64=if types.ptr[expected].kind =? 'refined' {int64(types.ptr[expected].st)} else {-1}
+    if predicate >=? 0 and nd_shape_predicates.has(predicate) {rank=0}
+    if rank =? 0 {rank=-1; loop atom in ref_predicates[predicate] {
+        if atom.op not=? 'eq' or atom.a.kind not=? 0 or atom.a.path.length not=? 1 or atom.b.kind not=? 1 or atom.b.path.length not=? 0 {continue}
+        let selector=atom.a.path[0]
+        if selector =? -2 {rank=atom.b.value}
+        else if selector =? -3 or selector =? -4 {extents[-3 - selector]=atom.b.value}
+    }}
+    if rank not=? 2 and rank not=? -1 {return 0}
+    let pos=nodes.ptr[n].pos
+    # (built in place: a field, element or argument that holds n holds the grid)
+    let written=nodes.length
+    nodes.push(nodes.ptr[n])
+    let grid:int64=0
+    if extents[0] >=? 0 and extents[1] >=? 0 {grid=call_shaped_rows(written [bc_int(extents[0] pos) bc_int(extents[1] pos)] ex)}
+    else {
+        check_expr(written mk_array(mk_array(nd_elem(ex))));
+        let rows=last_checked
+        add_flag(rows NF_CHECKED)
+        grid=bc_call("__array2_rows" [rows] pos)
+    }
+    nodes.ptr[n]=nodes.ptr[grid]
+    n
 }
 # (`let d:dict<string House> = [loop ... k -> v]`: its pairs are made as the
 # dictionary's key and value types, so a refined value takes its conversion)
@@ -304,6 +348,10 @@ expr_other=(n:int64 expected:int64):>int64=>$unsafe {
     if k =? 'matrix' {return check_matrix(n expected)}
     let ex=ce_expected(expected)
     let t:ValueHookWord=0
+    if k =? 'block' and expected not=? 0 and has_flag(n NF_COMPREHENSION) {
+        let grid=expr_shaped_rows(n expected)
+        if grid not=? 0 {return check_expr(grid representation_type(expected))}
+    }
     if k =? 'lambda' {t=check_lambda(n lambda_member(n expected))} else if k =? 'match_' {t=check_match(n expected)} else if k =? 'block' {
         let snapshots=node_aux2(nodes.ptr[n].op_ext) =? -17 or node_aux2(nodes.ptr[n].op_ext) =? -20 or node_aux2(nodes.ptr[n].op_ext) =? -21
         if not snapshots and has_flag(n NF_COMPREHENSION) and ex not=? 0 and types.ptr[ex].kind =? 'array' {

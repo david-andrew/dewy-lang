@@ -3415,7 +3415,10 @@ The bundled numeric library uses ordinary value semantics. Make a matrix with
 `zeros(rows cols)`, `ones(rows cols)`, `eye(n)` or `reshape(values rows cols)`.
 An expected numeric element type sets the type of the zeros or ones. For example,
 `let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
-Without an element type, both constructors use `float64`.
+Without an element type, both constructors use `float64`. An integer type
+argument gives way to an annotated integer element type:
+`let grid:array<0|1 length=[h w]> = zeros<int64>(h w)` makes `0|1` cells, as
+`zeros(h w)` does.
 
 With two or more dimensions, `fill(value h w)` makes a shaped array.
 For example, `fill(false 2 3)` makes two rows of three booleans. A type
@@ -3428,7 +3431,13 @@ builds a grid with `h` rows and `w` columns. An inner comprehension such as
 `[loop _ in [0..w) 0]` works as a row as well. A guard can establish a row
 width that the checker cannot infer, or `$runtime_checks` checks it when
 the grid is built. For a numeric grid, `grid[r][c]` reads or writes the
-same cell as `grid[r c]`.
+same cell as `grid[r c]`. A literal of rows collects the same way:
+`let g:array<int length=[2 2]> = [[0 1] [1 0]]`. A shaped parameter, record
+field or argument type collects written rows too: with
+`take = (g:array<0|1 length=[2 3]>) => ...`, the call
+`take([loop _ in [0..2) fill(0 3)])` passes a 2×3 grid, and `Grid[g=[[0 1] [1 0]]]`
+fills a shaped field. Where the shape names its extents with words, the rows
+give them, and their lengths must be known equal, as for `[xs ; ys]`.
 
 An exact allocation count such as `size*size` in `fill(0 size*size)` may
 exceed a machine word. If it exceeds `int64.max`, the constructor reports

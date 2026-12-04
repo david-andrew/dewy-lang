@@ -59,6 +59,7 @@ from p"call_lookup_context.dewy" import (ci program_str_fn)
 from p"literal_context.dewy" import (check_to finalize_literal is_lit)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_expr.dewy" import (check_expr check_intrinsic)
+from p"checks_value_hooks.dewy" import (call_shaped_rows expr_shaped_rows nested_rows)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_let bc_map_keys bc_method bc_stmt bc_str)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
@@ -69,7 +70,7 @@ from p"call_argument_checks.dewy" import (arg_type nargs_check)
 from p"arena_ops.dewy" import (arena_check_result)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
-from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid mk nkids nodes set_list set_list2)
+from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"refinement_types.dewy" import (FactRequest RefAtom RefTerm)
 from p"expr.jo" import (call_targs CV FMT_DEWY IN coerce_hint embedded_files fmt_plain last_checked setting_site)
 from p"storage_place_checks.dewy" import (check_place note_storage_access)
@@ -110,6 +111,47 @@ allocation_count_arg=(n:int64):>int64=>$unsafe {
     add_flag(result NF_CHECKED)
     call_targs=saved
     result
+}
+# `let g:array<0|1 length=[n n]> = zeros<int64>(n n)`: the annotation chooses the element
+# type of the cells a zeros or ones call fills, when the written type argument is an integer
+# type and the annotated element type is one too (its instance checks 0 or 1 is a member,
+# as for `zeros(n n)`). O(1).
+fill_annotated_targ=(expected:int64 written:int64):>int64=>$unsafe {
+    if expected =? 0 or written =? 0 {return written}
+    let ex=representation_type(expected)
+    if not is_nd(ex) {return written}
+    let cell=prune(nd_elem(ex))
+    if cell =? prune(written) or not is_int(representation_type(written)) or not is_int(representation_type(cell)) {return written}
+    cell
+}
+# `take([loop _ in 1..h fill(0 w)])` with `take=(g:array<0|1 length=[h w]>)`: a written row
+# argument of a single N-D parameter is built as that parameter's grid (D39 Q1, provisional),
+# before arguments are typed on their own. O(arguments).
+shaped_row_arguments=(n:int64 decl:int64 @args:array<int64>):>void=>$unsafe {
+    let any=false
+    loop arg in args {if nested_rows(arg) {any=true; break}}
+    if not any or not dewy_at(nodes.ptr[n].pos) {return}
+    let sig=fn_sig(decl)
+    if sig.generic {return}
+    loop i in [0..min(args.length sig.params.length)) {
+        let arg=args[i]
+        if not nested_rows(arg) {continue}
+        let pt=int64(sig.params[i])
+        if has_var(pt) or not is_nd(representation_type(pt)) {continue}
+        # (constant extents written on the parameter are the grid's; others come from the rows)
+        let tn=int64(nodes.ptr[kid(decl i)].a)
+        let dims:array<int64>=[]
+        if tn not=? 0 and nodes.ptr[tn].kind =? 'tarray' and nodes.ptr[tn].ival =? 1 and nkids(tn) =? 2 {
+            loop dim in kids(tn) {if nodes.ptr[dim].kind =? 'int_lit' {dims.push(clone(dim))}}
+        }
+        let grid=if dims.length =? 2 {call_shaped_rows(arg dims representation_type(pt))} else {expr_shaped_rows(arg pt)}
+        if grid =? 0 {continue}
+        check_expr(grid representation_type(pt));
+        let built=last_checked
+        add_flag(built NF_CHECKED)
+        args[i]=built
+        loop j in [0..nkids(n)) {if kid(n j) =? arg {set_kid(n j built)}}
+    }
 }
 allocation_dimensions=(n:int64 decl:int64 args:array<int64>):>array<int64>=>$unsafe {
     if files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/nd.dewy" or not dewy_at(nodes.ptr[n].pos) {return args}

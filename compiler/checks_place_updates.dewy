@@ -1,5 +1,5 @@
 $runtime_checks
-from p"checks_value_hooks.dewy" import call_shaped_rows
+from p"checks_value_hooks.dewy" import (call_shaped_rows nested_rows)
 from p"coerce_expression.dewy" import (coerce)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
 from p"expression_types.dewy" import (ntype)
@@ -465,7 +465,15 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     let pos=nodes.ptr[value].pos
     # (a literal's shape is known now: a mismatch is a compile-time error)
     let known:array<int64>=[]
-    if nodes.ptr[value].kind =? 'matrix' and nodes.ptr[value].ival >? 0 {known=[nkids(value) // PlaceUpdateWord(nodes.ptr[value].ival) PlaceUpdateWord(nodes.ptr[value].ival)]} else if nodes.ptr[value].kind =? 'array' and not array_has_spread(value) {known=[nkids(value)]}
+    if nodes.ptr[value].kind =? 'matrix' and nodes.ptr[value].ival >? 0 {known=[nkids(value) // PlaceUpdateWord(nodes.ptr[value].ival) PlaceUpdateWord(nodes.ptr[value].ival)]}
+    else if nkids(tn) =? 2 and nested_rows(value) {
+        # (literal rows under a 2-D type: their count and common length, or the rows check)
+        let width=nkids(kid(value 0))
+        let ragged=false
+        loop row in kids(value) {if array_has_spread(row) or nkids(row) not=? width {ragged=true}}
+        if not ragged {known=[nkids(value) width]}
+    }
+    else if nodes.ptr[value].kind =? 'array' and not array_has_spread(value) {known=[nkids(value)]}
     let proven=false
     if known.length >? 0 {
         let written:array<int64>=[]
