@@ -18,7 +18,7 @@ from p"exact.jo" import (exact_marks exact_progress_math exact_rep_owners)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"exact_fact_transfer.dewy" import (exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
-from p"facts.jo" import (FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
+from p"facts.jo" import (FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -48,7 +48,7 @@ from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnega
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
-from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record)
+from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized)
 from p"facts_text.dewy" import (fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
@@ -58,7 +58,7 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"lower.jo" import (VC_VOID)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"lower_storage.dewy" import (vc)
-from p"nd_contract_ops.dewy" import (fact_nd_capture fact_nd_need)
+from p"nd_contract_ops.dewy" import (fact_nd_capture fact_nd_need fact_nd_shape fact_nd_valid)
 from p"nd_contracts.jo" import (fact_nd_call nd_mutable_handle nd_mutable_signatures)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
@@ -2310,7 +2310,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if fact_extremum_call(n) {return fact_extremum(@s n values[0] values[1] fact_prelude_call(n "min"))}
         if values.length =? 1 and fact_abs_call(n) {return fact_abs(@s n values[0])}
     } else {
-        fact_path_call_effects(n @s)
+        fact_path_call_effects(n @s values)
     }
     if fact_ends_path(n) {s.live=false}
     let result=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
@@ -2427,6 +2427,28 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let rt=fact_type(CaptureWord(fns.ptr[f].ret))
             let payload=fact_summary_payload(rt)
             if payload not=? 0 {fact_summary_payload_publish(f result entry payload summary @s)}
+            else if fact_call_facts_on and summary.field_summaries.length >? 0 and fact_summary_record_type(rt) not=? 0 {
+                fact_summary_record_apply(n f result entry rt summary @s)
+            }
+            else if fact_call_facts_on and is_nd(rt) {
+                if summary.nd_rank >? 0 and s.projections.length + 2 <? FACT_CAP {
+                    let shape=fact_nd_shape(@s result)
+                    let slen=fact_project(@s shape (-1) false T_INT)
+                    fact_set_bound(@s slen FactBound(summary.nd_rank summary.nd_rank true))
+                }
+                if summary.nd_valid and s.projections.length <? FACT_CAP {
+                    fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
+                }
+            }
+            else if fact_call_facts_on and is_map_type(rt) {
+                if summary.map_total and s.projections.length <? FACT_CAP {
+                    fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))
+                }
+                if summary.map_key_lo <=? summary.map_key_hi and s.projections.length + 2 <? FACT_CAP {
+                    fact_add_projection(@s FactProjection(result FACT_MAP_KEY_LO false fact_constant(@s summary.map_key_lo)))
+                    fact_add_projection(@s FactProjection(result FACT_MAP_KEY_HI false fact_constant(@s summary.map_key_hi)))
+                }
+            }
             else if fact_call_facts_on and fact_guard_member(rt)[0] not=? 0 {fact_guard_result(n f result entry summary @s)}
             else if (if fact_call_facts_on {fact_guard_sized(rt)} else {tkind(rt) =? 'array'}) {
                 let length=fact_project(@s result (-1) false T_INT)
@@ -2457,7 +2479,26 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 let b=fact_bound(s result)
                 let rlo:CaptureWord=if b.lo >? summary.value.lo {CaptureWord(b.lo)} else {CaptureWord(summary.value.lo)}
                 let rhi:CaptureWord=if b.hi <? summary.value.hi {CaptureWord(b.hi)} else {CaptureWord(summary.value.hi)}
-                fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz))
+                if summary.lower_param >=? 0 and summary.lower_param <? entry.length {
+                    let lo_other=fact_summary_length(@s entry[summary.lower_param] 0 f summary.lower_param)
+                    let lob=fact_bound(s lo_other)
+                    if not lob.wide and lob.lo not=? FACT_MIN and fact_add_fits(lob.lo summary.lower_delta) {
+                        let cand:CaptureWord=min(CaptureWord(summary.lower_const) CaptureWord(lob.lo) + CaptureWord(summary.lower_delta))
+                        if cand >? rlo {rlo=cand}
+                    }
+                }
+                if summary.upper_cond_param >=? 0 and summary.upper_cond_param <? entry.length {
+                    let hi_other=fact_summary_length(@s entry[summary.upper_cond_param] 0 f summary.upper_cond_param)
+                    let hib=fact_bound(s hi_other)
+                    if not hib.wide and hib.hi not=? FACT_MAX and fact_add_fits(hib.hi summary.upper_cond_delta) {
+                        let cand:CaptureWord=max(CaptureWord(summary.upper_cond_const) CaptureWord(hib.hi) + CaptureWord(summary.upper_cond_delta))
+                        if cand <? rhi {rhi=cand}
+                    }
+                    if not hib.wide and hib.lo not=? FACT_MIN and fact_add_fits(hib.lo summary.upper_cond_delta) and CaptureWord(hib.lo) + CaptureWord(summary.upper_cond_delta) >=? CaptureWord(summary.upper_cond_const) {
+                        fact_difference(@s result hi_other summary.upper_cond_delta n)
+                    }
+                }
+                fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz or rlo >? 0 or rhi <? 0))
                 if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
                 if summary.upper >=? 0 and summary.upper <? entry.length {
                     let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
