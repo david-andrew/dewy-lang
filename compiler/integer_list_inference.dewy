@@ -6,9 +6,10 @@ from p"diagnostic_exit.dewy" import fatal
 from p"node_store.dewy" import node_op
 from p"integer_conversions.dewy" import int_fits
 from p"refine_metadata.dewy" import representation_type
-from p"type_ops.dewy" import (dt mk_array)
-from p"types.jo" import (T_MATH_INT is_int telem tkind type_eq types)
-from p"util.jo" import (err_notes name_of)
+from p"type_ops.dewy" import (dt get_struct_inst mk_array mk_var)
+from p"types.jo" import (T_BOOL T_FLOAT T_MATH_INT T_STR is_int telem tkind type_eq types)
+from p"util.jo" import (err_notes intern name_of)
+from p"checker_state.dewy" import (prelude_sym)
 
 ListWord:type=int64<overflow='wrap'>
 # Only integer literals can change representation when the enclosing body
@@ -153,4 +154,92 @@ list_choose=(owner:ListWord pos:ListWord name:ListWord t:ListWord at:ListWord):>
     }
     list_choices[[owner pos]]=t
     true
+}
+# `d = []` then `d[w] = 0` with a string `w`: an array cannot take that key, so the
+# binding is a dictionary from the first index use's key type, its values settled by
+# their writes. Only an untyped empty literal asks; the rest of its block is walked
+# once, O(statements after it), and an integer or unknown key leaves it an array.
+empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
+    if block =? 0 {return 0}
+    let name=ListWord(nodes.ptr[d].name)
+    let start:ListWord=-1
+    loop i in [0..nkids(block)) {if kid(block i) =? d {start=i; break}}
+    if start <? 0 {return 0}
+    let loops=dict<int64 int64>()
+    let stored=dict<int64 int64>()
+    let stack:array<int64>=[]
+    let i=nkids(block) - 1
+    loop i >? start {
+        stack.push(kid(block i))
+        i -= 1
+    }
+    loop stack.length >? 0 {
+        let n=ListWord(stack.pop())
+        if n <=? 0 {continue}
+        let k=nodes.ptr[n].kind
+        if k =? 'lambda' {continue}
+        if k =? 'for_' and nodes.ptr[n].a not=? 0 {
+            loop b in [0..nkids(n)) {
+                let binder=kid(n b)
+                if nodes.ptr[binder].kind =? 'ident' {loops[ListWord(nodes.ptr[binder].name)]=ListWord(nodes.ptr[n].a)}
+            }
+        }
+        if k =? 'assign' and node_op(nodes.ptr[n].op_ext) =? int32(47) {
+            let target=ListWord(nodes.ptr[n].a)
+            if nodes.ptr[target].kind =? 'index' {stored[target]=ListWord(nodes.ptr[n].b)}
+        }
+        if k =? 'index' and nkids(n) <=? 1 and (nkids(n) =? 1 or nodes.ptr[n].b not=? 0) {
+            let receiver=ListWord(nodes.ptr[n].a)
+            if nodes.ptr[receiver].kind =? 'ident' and ListWord(nodes.ptr[receiver].name) =? name {
+                let key=dict_key_type(if nkids(n) =? 1 {kid(n 0)} else {ListWord(nodes.ptr[n].b)} loops)
+                if key =? 0 or is_int(representation_type(key)) {return 0}
+                return dict_hint_type(key (stored.get(n) ?? 0))
+            }
+        }
+        if k =? 'vardecl' and ListWord(nodes.ptr[n].name) =? name {return 0}
+        let c=nkids(n) - 1
+        loop c >=? 0 {
+            stack.push(kid(n c))
+            c -= 1
+        }
+        if nodes.ptr[n].c not=? 0 {stack.push(ListWord(nodes.ptr[n].c))}
+        if nodes.ptr[n].b not=? 0 {stack.push(ListWord(nodes.ptr[n].b))}
+        if nodes.ptr[n].a not=? 0 {stack.push(ListWord(nodes.ptr[n].a))}
+    }
+    0
+}
+# A key's type before its statement is checked: a string literal, a binding already
+# typed, or a loop variable over a literal of strings or a typed array. O(1).
+dict_key_type=(key:ListWord loops:dict<int64 int64>):>int64=>$unsafe {
+    let k=nodes.ptr[key].kind
+    if k =? 'str_lit' {return T_STR}
+    if k not=? 'ident' {return 0}
+    let name=ListWord(nodes.ptr[key].name)
+    let source=loops.get(name) ?? 0
+    if source not=? 0 {
+        # (a loop reads its iterable through the iteration call it was given)
+        if nodes.ptr[source].kind =? 'call' and nkids(source) >=? 1 {source=kid(source 0)}
+        let sk=nodes.ptr[source].kind
+        if sk =? 'array' and nkids(source) >? 0 and nodes.ptr[kid(source 0)].kind =? 'str_lit' {return T_STR}
+        if sk =? 'ident' {
+            let sym=lookup(ListWord(nodes.ptr[source].name))
+            if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return 0}
+            let t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))
+            if tkind(t) =? 'array' {return representation_type(telem(t))}
+        }
+        return 0
+    }
+    let sym=lookup(name)
+    if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return 0}
+    let t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))
+    if tkind(t) =? 'var' {return 0}
+    t
+}
+# The values' type: a store's literal value says it (`d[w] = 0`), else a later write.
+dict_hint_type=(key:ListWord value:ListWord):>int64=>$unsafe {
+    let map=prelude_sym(intern("Map"))
+    if map =? 0 {return 0}
+    let vk=if value =? 0 {'nil'} else {nodes.ptr[value].kind}
+    let vt=if vk =? 'int_lit' {T_MATH_INT} else if vk =? 'str_lit' {T_STR} else if vk =? 'bool_lit' {T_BOOL} else if vk =? 'float_lit' {T_FLOAT} else {mk_var()}
+    get_struct_inst(ListWord(syms.ptr[map].ref) [key vt])
 }

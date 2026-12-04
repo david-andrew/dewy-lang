@@ -88,6 +88,7 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
             jo_doubles.setdefault('integer_list_inference.dewy',
                 'let list_sites:dict<int64 int64>=[]\n'
                 'list_local_hint=(d:int64 owner:int64 block:int64):>int64=>0\n'
+                'empty_dict_hint=(d:int64 block:int64):>int64=>0\n'
                 'list_expected=(owner:int64 pos:int64):>int64=>0\n')
         if 'decimal_ops' not in stems:
             if 'decimals.jo' in jo_doubles:
