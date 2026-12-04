@@ -138,8 +138,16 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     let d=text_params_doc(params)
     if d <? 0 {return lsp_reply(id "null")}
     ensure_checked(d)
-    let h=ref_at(d req_off(d params))
-    if not h.found {return lsp_reply(id "null")}
+    let off=req_off(d params)
+    let h=ref_at(d off)
+    if not h.found {
+        loop diag in docs[d].res.diags {
+            if diag.path =? docs[d].path and diag.off =? off and contains(diag.msg "help:") {
+                return lsp_reply(id "\{\"contents\":\{\"kind\":\"plaintext\",\"value\":{json_quote(diag.msg)}\}\}")
+            }
+        }
+        return lsp_reply(id "null")
+    }
     let x=h.ref
     let code=""
     let doc=""
