@@ -247,7 +247,26 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
         }
         return widened
     }
-    if k =? 'call' and call_waits_hook(a) not=? 0 {return 1}
+    if k =? 'call' {
+        let waits=call_waits_hook(a)
+        if waits =? 3 {
+            let penalty:CVWord=0
+            if types.ptr[target].kind =? 'opt' {
+                target=prune(CVWord(types.ptr[target].elem))
+                penalty=2
+            }
+            let tk=types.ptr[target].kind
+            if tk =? 'param' {return 3}
+            if tk not=? 'array' and tk not=? 'fixed' {return -1}
+            let probe_binds=binds
+            let elem=prune(subst_partial(CVWord(types.ptr[target].elem) @probe_binds))
+            if has_var(elem) {return penalty + 1}
+            let value=kid(a 0)
+            let r=if nodes.ptr[value].kind =? 'call' {arg_cost(value elem @binds)} else {branch_arg_cost(value elem @binds)}
+            return if r <? 0 {-1} else {penalty + r}
+        }
+        if waits not=? 0 {return 1}
+    }
     if k =? 'dotname' or k =? 'call' {
         let name:CVWord=CVWord(nodes.ptr[a].name)
         if k =? 'call' {name=CVWord(nodes.ptr[CVWord(nodes.ptr[a].a)].name)}
