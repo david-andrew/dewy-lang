@@ -860,3 +860,18 @@ section linked. ROADMAP.md lists them in one line each.
   bytes per element), `bit_order='big'` (confusable with byte endianness), and
   `first_bit='high'` (read correctly, less confidently). Dogfooded and tested
   cold. Element-wise `and`/`or`/`xor` on bool arrays is a later round.
+- **Shaped constructors take one argument per dimension** (D60, David,
+  2026-12-04, following [fill shape](proposals/fill-shape/) after Advent of
+  Code day 3). `fill(0 h w)`, `zeros(h w)`, `zeros<int64>(h w)`, `ones`,
+  `rand`, `randn` and `reshape(xs h w)` keep one argument per dimension, at
+  any rank, each family one declaration (a 1-D count form plus a rest
+  parameter) rather than an overload per rank. A shape value is passed with
+  the existing spread (`zeros(img.length...)`, `zeros(dims...)`).
+  `reshape(values [2 3])` goes, so every shaped constructor reads the same. A
+  shaped annotation supplies the shape when the call leaves it out
+  (`let g:array<0|1 length=[h w]> = zeros()`). Rejected: one shape parameter
+  (`zeros([h w])` or `length=[h w]`; it matches the type and `grid.length` but
+  adds brackets to the ~570 of ~590 calls that spell dimensions out) and a
+  keyword-only `length=` (taxes every 1-D `fill(false n)`). Dogfooded and
+  tested cold. Open, as a separate problem: spreading a 1-D array's
+  `.length` (an int) breaks rank-generic code such as `zeros(a.length...)`.
