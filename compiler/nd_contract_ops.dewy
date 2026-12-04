@@ -487,15 +487,16 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             if b.lo =? 0 and b.hi =? 0 {zero=true}
         }
         let product=fact_constant(@s (if zero {0} else {1}))
+        # Shape products are mathematical integers. An axis expression can
+        # have a fixed-width type and still contribute to a larger product.
+        let origin=bc_int(1 nodes.ptr[n].pos)
+        nodes.ptr[origin].type=int32(T_MATH_INT)
+        let first=true
         loop dim in dims {
             fact_nd_need(n @s 'le' fact_constant(@s 0) dim "reshape's dimensions are nonnegative");
             if zero {continue}
-            let origin=kid(n nkids(n) - 1)
-            if not is_int(representation_type(ntype(origin))) {
-                origin=bc_int(0 nodes.ptr[n].pos)
-                nodes.ptr[origin].type=int32(T_INT)
-            }
-            product=fact_arithmetic(@s origin 'star' product dim)
+            if first {product=dim; first=false}
+            else {product=fact_arithmetic(@s origin 'star' product dim)}
         }
         fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count" "change the dimensions so their product equals the number of data elements, or supply data of the requested size");
         let result=fact_nd_make(n @s dims data)
