@@ -71,7 +71,7 @@ from p"call_argument_checks.dewy" import (arg_type nargs_check)
 from p"arena_ops.dewy" import (arena_check_result)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U16 T_U32 T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
-from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list set_list2)
+from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SPREAD NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"refinement_types.dewy" import (FactRequest RefAtom RefTerm)
 from p"expr.jo" import (call_targs CV FMT_DEWY IN coerce_hint embedded_files fmt_plain last_checked setting_site)
 from p"storage_place_checks.dewy" import (check_place note_storage_access)
@@ -783,6 +783,26 @@ ir_array_mut=(n:int64 id:int64 args:array<int64> nargs:int64 expected:int64):>in
 ir_fill=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$unsafe {
     if n <? -999999 {return ir_fill(0 args nargs expected)}
         if nargs <? 2 {fatal(nodes.ptr[n].pos "fill expects a value and at least one dimension")}
+        # (a shape spread, `fill(v m.length...)` or `fill(v dims...)`: its elements, each `>=? 0`)
+        if nargs =? 2 and has_flag(args[1] NF_SPREAD) {
+            let pos=nodes.ptr[n].pos
+            let ex=representation_type(expected)
+            if tkind(ex) =? 'opt' {ex=representation_type(telem(ex))}
+            let value=args[0]
+            let element=if is_nd(ex) {nd_elem(ex)} else {arg_type(args 0 0); finalize_literal(value)}
+            if not is_nd(ex) {add_flag(value NF_CHECKED)}
+            let shape=fill_shape_spread(args[1])
+            clear_flag(shape NF_SPREAD)
+            ensure_bundled_import("std/nd.jo" "$dewy_fill" pos)
+            let callee=mk('typeapply' pos)
+            nodes[callee].a=int32(bc_field(bc_ident("$dewy_fill" pos) "__nd_full" pos))
+            set_list(callee [type_node_of(element pos)])
+            let c=mk('call' pos)
+            nodes[c].a=int32(callee)
+            set_list(c [value shape])
+            nodes[n]=nodes.ptr[c]
+            return check_expr(n expected)
+        }
         if nargs >? 2 {
             let pos=nodes.ptr[n].pos
             let ex=representation_type(expected)
@@ -1443,4 +1463,24 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         <18> => {return ir_finish(n T_RAWPTR)}
         _ => {fatal(nodes.ptr[n].pos "unsupported intrinsic"); return T_VOID}
     }
+}
+
+# A shape spread into `fill`: an N-D array's `.length` (each extent `>=? 0`, as every shape's
+# is: lib/prelude/nd.dewy __nd_dims), else an array whose element type says `>=? 0`.
+fill_shape_spread=(a:int64):>int64=>$unsafe {
+    let k=nodes.ptr[a].kind
+    if k =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 and nkids(a) =? 1 {
+        let d=int64(fns.ptr[int64(nodes.ptr[a].sym)].decl)
+        if d not=? 0 and name_of(int64(nodes.ptr[d].name)) =? "__nd_length" and pos_in_lib(nodes.ptr[d].pos) {
+            let c=bc_call("__nd_dims" [kid(a 0)] nodes.ptr[a].pos)
+            check_expr(c 0);
+            return last_checked
+        }
+    }
+    let t=prune(ntype(a))
+    let et=if tkind(t) =? 'array' {prune(telem(t))} else {0}
+    if et =? 0 or types.ptr[et].kind not=? 'refined' {
+        fatal(nodes.ptr[a].pos "a spread shape gives `fill` its dimensions, each `>=? 0`: spread an array's `.length` (`fill(v m.length...)`), or an `array<int64<(>=? 0)>>`; found {dt(t)}")
+    }
+    a
 }

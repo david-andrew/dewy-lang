@@ -3435,6 +3435,12 @@ or changed storage is diagnosed at the operation.
 
 The bundled numeric library uses ordinary value semantics. Make a matrix with
 `zeros(rows cols)`, `ones(rows cols)`, `eye(n)` or `reshape(values rows cols)`.
+`zeros`, `ones`, `rand`, `randn`, `fill` and `reshape` take one argument per
+dimension, at any rank (`zeros(2 3 4 5 6)`); spread a shape to copy it,
+`zeros(img.length...)`, `fill(0 img.length...)` or `reshape(values m.length...)`,
+or to pass one made at run time whose type says each dimension is `>=? 0`
+(`zeros(dims...)` with `dims:array<int64<(>=? 0)>>`). A shape passed whole,
+`zeros([2 3])`, is an error that shows the call with its dimensions written out.
 An expected numeric element type sets the type of the zeros or ones. For example,
 `let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
 Without an element type, both constructors use `float64`. An integer type
@@ -3628,8 +3634,9 @@ loop row in [0..grid.length[0]) loop col in [0..grid.length[1]) grid[row col]=1
 the default `float64`. Dimensions must be nonnegative and their product must
 fit the supported array size. A zero dimension produces an empty array.
 
-`reshape` takes one to four dimensions (`reshape(values 4)` is 1-D) or a
-shape array (`reshape(values [2 3])`) and checks the number of elements;
+`reshape` takes its dimensions, one argument each (`reshape(values 4)` is 1-D),
+or another array's shape spread (`reshape(values m.length...)`), and checks the
+number of elements;
 `flatten`, `row` and `col` return independent array values; `row(m i)` and
 `col(m j)` need a rank-two `m` whose storage matches its shape and the index within
 that axis (`0 <=? i <? m.length[0]`), proven as an index is. `transpose`

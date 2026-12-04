@@ -44,13 +44,13 @@ def test_hover_shows_the_form_used_then_the_others(session):
     client, path = session
     text = hover(client, path, 'zeros(size)', 1)
     assert text.startswith('```dewy\nzeros=(n:int64):>array<float64>\n```'), text
-    assert 'Form 1 of 8' in text, text
-    assert 'zeros=<T>(a:int64<(>=? 0)> b:int64<(>=? 0)>):>NDArray<T>' in text, text
-    assert 'up to four dimensions' in text, text
+    assert 'Form 1 of 4' in text, text
+    assert 'zeros=<T>(...dims:int64<(>=? 0)>):>NDArray<T>' in text, text
+    assert 'at any rank' in text, text
     # (a generic form after type arguments: named, its refinements as written)
     text = hover(client, path, 'zeros<int64>', 1)
-    assert text.startswith('```dewy\nzeros=(a:int64<(>=? 0)> b:int64<(>=? 0)>):>NDArray<int64>\n```'), text
-    assert 'Form 6 of 8' in text and 'zeros=(n:int64):>array<float64>' in text, text
+    assert text.startswith('```dewy\nzeros=(dims:array<int64<(>=? 0)> length=2>):>NDArray<int64>\n```'), text
+    assert 'Form 4 of 4' in text and 'zeros=(n:int64):>array<float64>' in text, text
     assert '<refinement>' not in text, text
     # (a program's own family: each form with its own description)
     text = hover(client, path, 'area2(2', 1)
@@ -66,23 +66,23 @@ def test_signature_help_offers_every_form(session):
     client, path = session
     result = signature(client, path, SOURCE, 'zeros(size)', len('zeros('), 2)
     labels = [s['label'] for s in result['signatures']]
-    assert len(labels) == 8 and result['activeSignature'] == 0, result
-    assert labels[1] == 'zeros=(a:int64<(>=? 0)> b:int64<(>=? 0)>):>NDArray<float64>', labels
+    assert len(labels) == 4 and result['activeSignature'] == 0, result
+    assert labels[1] == 'zeros=(...dims:int64<(>=? 0)>):>NDArray<float64>', labels
     params = result['signatures'][1]['parameters']
-    assert [labels[1][a:b] for a, b in (p['label'] for p in params)] == ['a:int64<(>=? 0)>', 'b:int64<(>=? 0)>']
+    assert [labels[1][a:b] for a, b in (p['label'] for p in params)] == ['...dims:int64<(>=? 0)>']
     # (after type arguments: the generic form the call resolves to, as it is used)
     result = signature(client, path, SOURCE, 'zeros<int64>(size size)', len('zeros<int64>(size '), 3)
-    assert result is not None and len(result['signatures']) == 8, result
-    assert result['activeSignature'] == 5 and result['activeParameter'] == 1, result
-    assert result['signatures'][5]['label'] == 'zeros=(a:int64<(>=? 0)> b:int64<(>=? 0)>):>NDArray<int64>', result
+    assert result is not None and len(result['signatures']) == 4, result
+    assert result['activeSignature'] == 3, result
+    assert result['signatures'][3]['label'] == 'zeros=(dims:array<int64<(>=? 0)> length=2>):>NDArray<int64>', result
     assert all('<refinement>' not in s['label'] for s in result['signatures']), result
     # (while typing: the first form whose parameters reach the argument being typed)
     typing = SOURCE.replace('let a = zeros(size)', 'let a = zeros(size ')
     result = signature(client, path, typing, 'zeros(size ', len('zeros(size '), 4)
-    assert result['activeSignature'] == 1 and result['activeParameter'] == 1, result
+    assert result['activeSignature'] == 1, result
     typing = SOURCE.replace('let a = zeros(size)', 'let a = zeros<int64>(')
     result = signature(client, path, typing, 'zeros<int64>(', len('zeros<int64>('), 5)
-    assert result['activeSignature'] == 4, result
+    assert result['activeSignature'] == 2, result
     # (a program's own family)
     result = signature(client, path, SOURCE, 'area2(2 3)', len('area2(2 '), 6)
     assert [s['label'] for s in result['signatures']] == ['area2=(w:int64):>int64', 'area2=(w:int64 h:int64):>int64']
@@ -97,7 +97,7 @@ def test_completion_says_how_many_forms(session):
     client, path = session
     text = SOURCE + 'let d = are\nlet e = zer\n'
     client.set_text(path.as_uri(), text, 2)
-    for needle, name, count in (('= are', 'area2', 2), ('= zer', 'zeros', 8)):
+    for needle, name, count in (('= are', 'area2', 2), ('= zer', 'zeros', 4)):
         result = client.request('textDocument/completion', at(path, text, needle, len(needle)))
         items = {item['label']: item for item in result['items']}
         assert f'({count} forms)' in items[name]['detail'], items[name]

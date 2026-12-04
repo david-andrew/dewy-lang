@@ -82,7 +82,7 @@ def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
 
 
 @pytest.mark.parametrize('source, static_message, message', [
-    ('let g=gpu(reshape([float32(1)] [1 1 1 1 1]))', 'the operands give `5 <=? 4`', 'GPU arrays have at most 4 dimensions'),
+    ('let g=gpu(reshape([float32(1)] 1 1 1 1 1))', 'the operands give `5 <=? 4`', 'GPU arrays have at most 4 dimensions'),
     ('let b=gpu_buffer<int64>(-1)', 'calling `gpu_buffer` may panic', 'a GPU buffer cannot have'),
     ('let b=gpu_buffer([1 2]); printl(b[2])', 'cannot prove index is in bounds', 'out of bounds for a GPU buffer'),
     ('let b=gpu_buffer([1 2]); upload(b [3] 2)', 'calling `upload` may panic', 'do not fit in a GPU buffer'),

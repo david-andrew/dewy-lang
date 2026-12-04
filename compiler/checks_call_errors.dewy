@@ -7,8 +7,8 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"expr.jo" import (IN)
 from p"checks_text.dewy" import (byte_find)
-from p"@lib/core/str.jo" import (replace starts_with)
-from p"ast.jo" import (NF_CHECKED NF_SPREAD add_flag has_flag kid kid2 kids mk nkids nkids2 nodes set_list)
+from p"@lib/core/str.jo" import (ends_with replace starts_with)
+from p"ast.jo" import (NF_CHECKED NF_SPREAD add_flag has_flag kid kid2 kids mk nkids nkids2 nodes rest_bundles set_list)
 from p"check.jo" import (fns syms)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
@@ -51,6 +51,18 @@ CallErrorWord:type=int64<overflow='wrap'>
 rfc_arg_message=(d:CallErrorWord fi:CallErrorWord a:CallErrorWord ptx:CallErrorWord cd:Cand):>string=>$unsafe {
     let last_err=""
     let refuted=refuted_literal_contract(a ptx name_of(CallErrorWord(nodes.ptr[kid(d fi)].name)))
+    # (a rest parameter's elements, `zeros(2 -3)`: the one that breaks it, by its position)
+    if refuted =? "" and nodes.ptr[a].kind =? 'array' and rest_bundles.length >? 0 and rest_bundles.has(a) and tkind(prune(ptx)) =? 'array' {
+        let rest_name=name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))
+        let what=if rest_name =? "dims" {"dimension"} else {"element"}
+        loop i in [0..nkids(a)) {
+            let one=refuted_literal_contract(kid(a i) telem(prune(ptx)) rest_name)
+            if one not=? "" {
+                refuted=replace(replace(one "argument '{rest_name}'" "{what} {i + 1}") "`{rest_name} " "`{what} ")
+                break
+            }
+        }
+    }
     if refuted not=? "" {last_err=refuted}
     else if nodes.ptr[a].type not=? 0 {
         last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' expects {param_type_text(d kid(d fi) ptx)}, found {dt(ntype(a))}{variant_hint(a ptx)}{array_elems_gap_text(ntype(a) ptx)}{if dewy_at(nodes.ptr[a].pos) {hidden_unit_in(a)} else {""}}"
@@ -304,6 +316,7 @@ call_no_candidate=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:ar
         }
         fatal(nodes.ptr[n].pos "`{opn}` does not work on {ots}{oh}")
     }
+    nd_dimensions_given_whole(n name decls args)
     if decls.length >? 1 {
         # (when none fits, the program's own function is the one meant: its error is the one shown)
         let own:array<int64>=[]
@@ -471,4 +484,31 @@ value_call_error=(n:CallErrorWord ft:CallErrorWord args:array<int64> kind:CallEr
     if kind =? 1 {fatal(nodes.ptr[n].pos "function value expects {CallErrorWord(types.ptr[ft].nargs)} argument(s), got {args.length}")}
     if kind =? 2 {fatal(nodes.ptr[n].pos "this callable has no parameter names; use positional arguments or give it a named function type")}
     fatal(nodes.ptr[n].pos "partial application of C function pointers is not supported")
+}
+# A shape passed whole where its dimensions go one by one (D60), `zeros([2 3])` or
+# `zeros(m.length)`: say how they go. O(arguments), only for the prelude's shaped constructors.
+nd_dimensions_given_whole=(n:CallErrorWord name:CallErrorWord decls:array<int64> args:array<int64>):>void=>$unsafe {
+    let called=name_of(name)
+    if decls.length =? 0 or not (called =? "zeros" or called =? "ones" or called =? "rand" or called =? "randn" or called =? "reshape") {return}
+    if not ends_with(files[pos_file(nodes.ptr[decls[0]].pos)].path "/prelude/nd.dewy") {return}
+    let first=if called =? "reshape" {1} else {0}
+    loop i in [first..args.length) {
+        let a=unnamed(args[i])
+        if has_flag(a NF_SPREAD) {continue}
+        let literal=nodes.ptr[a].kind =? 'array' and nodes.ptr[a].b =? 0
+        if not literal and (nodes.ptr[a].type =? 0 or tkind(prune(ntype(a))) not=? 'array' and tkind(prune(ntype(a))) not=? 'fixed') {continue}
+        let lead=if called =? "reshape" {"reshape(values "} else {"{called}("}
+        let shown="dims..."
+        if literal {
+            shown=""
+            loop j in [0..nkids(a)) {
+                let e=kid(a j)
+                let part=if nodes.ptr[e].kind =? 'int_lit' {"{nodes.ptr[e].ival}"} else if nodes.ptr[e].kind =? 'ident' {name_of(CallErrorWord(nodes.ptr[e].name))} else {"d{j + 1}"}
+                shown=if j =? 0 {part} else {"{shown} {part}"}
+            }
+        }
+        else if nodes.ptr[a].kind =? 'call' and nkids(a) =? 1 and nodes.ptr[kid(a 0)].kind =? 'ident' {shown="{name_of(CallErrorWord(nodes.ptr[kid(a 0)].name))}.length..."}
+        else if nodes.ptr[a].kind =? 'ident' {shown="{name_of(CallErrorWord(nodes.ptr[a].name))}..."}
+        fatal(nodes.ptr[a].pos "{called} takes one argument per dimension, not a shape: `{lead}{shown})`")
+    }
 }

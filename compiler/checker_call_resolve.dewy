@@ -1007,6 +1007,9 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     # With a result annotation, keep the overload that can produce that type.
     if name >=? rfc_dim_n {rfc_sync_dim_ids()}
     let numeric_fill=rfc_dim_any and expected not=? 0 and ntargs =? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones) and decls.length >? 0 and rfc_is_nd_file(CRWord(decls.ptr[0]))
+    # (one written count, `zeros(n)`: the 1-D form, not the dimensions' rest form; 1024 is
+    # NF_SPREAD, a spread kept whole for a rest parameter)
+    let nd_count=rfc_dim_any and n_args =? 1 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn) and not has_flag(args[0] 1024) and nodes.ptr[args[0]].kind not=? 'namedarg' and decls.length >? 0 and rfc_is_nd_file(CRWord(decls.ptr[0]))
     let dp=decls.ptr
     let ndecls=CRWord(decls.length)
     let any_pk=dewy_param_kinds.length >? 0
@@ -1032,6 +1035,8 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             fn_sig_ensure(d);
         }
         if numeric_fill and not decl_infos.ptr[di].sig.generic and not can_coerce(0 decl_infos.ptr[di].sig.ret expected) {continue}
+        # (one written argument is a count: the 1-D form, not the dimensions' rest form)
+        if nd_count and decl_has_rest(d) {continue}
         if a0t not=? 0 and not has_kinds and (not any_rest or not decl_has_rest(d)) and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i {
             let p0_raw=CRWord(decl_infos.ptr[di].sig.params.ptr[a0i])
             let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}

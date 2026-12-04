@@ -10,7 +10,7 @@ from p"ast.jo" import NF_LOOPCOUNT
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (split starts_with)
-from p"ast.jo" import (NF_FLOW_RETURNS NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes)
+from p"ast.jo" import (NF_FLOW_RETURNS NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
 from p"check.jo" import (LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals index_update_sources locals)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"checks_static.dewy" import (assertion_refuted)
@@ -313,7 +313,19 @@ wit_call_text=(e:WitWord depth:WitWord):>string=>$unsafe {
     let args=""
     let mask=checked_call_mutmask(e)
     loop i in [0..nkids(e)) {
-        let text=wit_text(wit_lent(e i) depth + 1)
+        let a=wit_lent(e i)
+        # (a rest parameter's gathered arguments, `zeros(2 3 4)`: each as written)
+        if rest_bundles.length >? 0 and rest_bundles.has(a) and nodes.ptr[a].kind =? 'array' {
+            loop j in [0..nkids(a)) {
+                let g=kid(a j)
+                let gt=wit_text(g depth + 1)
+                if gt =? "" {return ""}
+                if i >? 0 or j >? 0 {args="{args} "}
+                args="{args}{gt}"
+            }
+            continue
+        }
+        let text=wit_text(a depth + 1)
         if text =? "" {return ""}
         if i =? 0 {
             let method=written_group(pos "{text}.{name}" member=true)

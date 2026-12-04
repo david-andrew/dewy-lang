@@ -2751,7 +2751,7 @@ def test_core_numeric_matrix_range_reference(compiler, tmp_path, target, release
         cases[f'matrix_{case}'] = (
             'main=()=>{\n'
             f'let values:array<int64>={array(original)}\n'
-            f'let m=reshape(values {array(shape)}) let saved=m\n'
+            f'let m=reshape(values {" ".join(map(str, shape))}) let saved=m\n'
             + '\n'.join(declarations) + '\n'
             + f'let picked=m[{selection}]\n'
             + f'$runtime_assert(picked.shape =? {array(result_shape)} and picked.data =? {array(picked)})\n'

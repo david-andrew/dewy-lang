@@ -4,7 +4,7 @@ from p"checker_state.dewy" import (local_outer)
 
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (byte_str ends_with starts_with trim)
-from p"ast.jo" import (NF_LITERAL NF_MUT NF_VOID has_flag kid kids kids2 nkids nodes)
+from p"ast.jo" import (NF_LITERAL NF_MUT NF_VOID dewy_param_kinds has_flag kid kids kids2 nkids nodes)
 from p"checker_module_names.dewy" import (prelude_ensure_dict)
 from p"check.jo" import (LF_CAPTURE globals lib_dir locals modules prelude syms)
 from p"checker_expr.dewy" import (lookup)
@@ -176,10 +176,18 @@ ide_default_text=(param:IdeIndexWord):>string=>$unsafe {
 ide_op_char=(c:uint8):>bool=>c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'&' or c =? b'|' or c =? b'^' or c =? b'~' or c =? b'?'
 ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
     let params:array<string>=[]
-    loop param in kids(d) {
+    let pkinds=dewy_param_kinds.get(d) ?? []
+    loop i in 0.. and param in kids(d) {
         let text=name_of(IdeIndexWord(nodes.ptr[param].name))
         if has_flag(param NF_MUT) {text="@{text}"}
-        if nodes.ptr[param].a not=? 0 {text="{text}:{ide_dewy_type_node(IdeIndexWord(nodes.ptr[param].a))}"}
+        # (a rest parameter as written, `...dims:int64`: its element type, not the array it gathers)
+        let rest=i <? pkinds.length and pkinds[i] =? 3
+        let tn=IdeIndexWord(nodes.ptr[param].a)
+        if rest {
+            text="...{text}"
+            if tn not=? 0 and nodes.ptr[tn].kind =? 'tarray' and nodes.ptr[tn].a not=? 0 {tn=IdeIndexWord(nodes.ptr[tn].a)}
+        }
+        if tn not=? 0 {text="{text}:{ide_dewy_type_node(tn)}"}
         if nodes.ptr[param].b not=? 0 {text="{text}={ide_default_text(param)}"}
         params.push(text)
     }

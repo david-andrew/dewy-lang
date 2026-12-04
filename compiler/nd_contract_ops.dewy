@@ -3,13 +3,13 @@ from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 
-from p"ast.jo" import (NF_MUT NF_SPREAD has_flag kid kids nkids nodes)
-from p"check.jo" import (game_lookup_ok locals syms)
+from p"ast.jo" import (NF_MUT NF_SPREAD has_flag kid kids nkids nodes rest_bundles)
+from p"check.jo" import (fns game_lookup_ok locals syms)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
 from p"checks_thin_expr.dewy" import (nd_elem)
-from p"facts.jo" import (FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
+from p"facts.jo" import (fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_compare.dewy" import (fact_compare fact_add_fits)
@@ -24,7 +24,7 @@ from p"facts_library.dewy" import (fact_clamped)
 from p"facts_guards.dewy" import (fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_routes.dewy" import (fact_receiver_route fact_route_last fact_store_route)
+from p"facts_routes.dewy" import (fact_read fact_receiver_route fact_route_last fact_store_route)
 from p"host_binds.jo" import (ref_resolve_host)
 from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst e_load e_mov vreg)
@@ -42,7 +42,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason Fac
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
 from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
-from p"util.jo" import (err_notes intern names)
+from p"util.jo" import (err_notes intern name_of names pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_fail wit_nd_bound wit_note wit_op wit_unknown)
@@ -603,10 +603,14 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         }
     }
 }
-fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:NdWord=0):>int64=>{
-    let shape=fact_new(@s FactBound() FactTerm(type=mk_array(T_INT)))
-    fact_add_projection(@s FactProjection(shape (-1) false fact_constant(@s dims.length)))
-    loop i in [0..dims.length) {fact_add_projection(@s FactProjection(shape fact_constant(@s i) true dims[i]))}
+# (given: a shape value whose elements are dims already, a rest parameter's gathered arguments)
+fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:NdWord=0 given:NdWord=0):>int64=>{
+    let shape=given
+    if shape =? 0 {
+        shape=fact_new(@s FactBound() FactTerm(type=mk_array(T_INT)))
+        fact_add_projection(@s FactProjection(shape (-1) false fact_constant(@s dims.length)))
+        loop i in [0..dims.length) {fact_add_projection(@s FactProjection(shape fact_constant(@s i) true dims[i]))}
+    }
     let result=fact_new(@s FactBound() FactTerm(type=(if result_type not=? 0 {result_type} else {ntype(n)})))
     fact_add_projection(@s FactProjection(result intern("shape") false shape))
     # A literal helper receives its flat storage; unlike allocating
@@ -685,15 +689,23 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         let data=values[0]
         if is_nd(representation_type(ntype(kid(n 0)))) {data=fact_project(@s data intern("data") false mk_array(nd_elem(representation_type(ntype(kid(n 0))))))}
         let dims=values[1..]
-        if nkids(n) =? 2 and tkind(representation_type(ntype(kid(n 1)))) =? 'array' {
-            let count_value=fact_project(@s values[1] (-1) false T_INT)
+        let shape_kind=tkind(representation_type(ntype(kid(n 1))))
+        if nkids(n) =? 2 and (shape_kind =? 'array' or shape_kind =? 'fixed' and rest_bundles.length >? 0 and rest_bundles.has(kid(n 1))) {
+            let shape=values[1]
+            # (`reshape(xs m.length...)`: m's shape, through the rest parameter's gathered copy)
+            let spread_of=fact_nd_spread_source(kid(n 1))
+            if spread_of not=? 0 {shape=fact_nd_shape(@s fact_read(@s spread_of))}
+            let count_value=fact_project(@s shape (-1) false T_INT)
             let count=fact_bound(s count_value)
             if count.lo not=? count.hi or count.hi >? 32 {
                 fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "reshape's shape is nonnegative and its product matches the data");
                 return fact_fresh(@s ntype(n))
             }
             dims=[]
-            loop i in [0..count.lo) {dims.push(fact_project(@s values[1] fact_constant(@s i) true T_INT))}
+            if spread_of =? 0 and fact_rest_elements.has(kid(n 1)) {dims=fact_rest_elements[kid(n 1)]}
+            else {
+                loop i in [0..count.lo) {dims.push(fact_project(@s shape fact_constant(@s i) true T_INT))}
+            }
         }
         let length=fact_project(@s data (-1) false T_INT)
         let zero=false
@@ -794,7 +806,31 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         }
         return result
     }
-    if kind =? 1 {return fact_nd_make(n @s values)}
+    if kind =? 1 {
+        # (the dimensions' rest form, `zeros(2 3 4 5 6)` or `zeros(dims...)`: one array value,
+        # each written dimension an element of it)
+        if values.length =? 1 and nkids(n) =? 1 and rest_bundles.length >? 0 and rest_bundles.has(kid(n 0)) {
+            let shape=values[0]
+            # (`zeros(m.length...)`: the gathered copy of m's shape, `t = []; t.extend(s); t`,
+            # is m's shape itself)
+            let spread_of=fact_nd_spread_source(kid(n 0))
+            if spread_of not=? 0 {shape=fact_nd_shape(@s fact_read(@s spread_of))}
+            # (written dimensions, `zeros(4 4)`: each its own, as one parameter each gave them)
+            let b=kid(n 0)
+            if spread_of =? 0 and fact_rest_elements.has(b) {
+                let dims=fact_rest_elements[b]
+                if dims.length =? nkids(b) {return fact_nd_make(n @s dims)}
+            }
+            # (the gathered array is the shape: no second copy of it, FACT_CAP)
+            let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+            fact_add_projection(@s FactProjection(result intern("shape") false shape))
+            let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
+            fact_add_projection(@s FactProjection(data (-1) false fact_nd_count(@s shape)))
+            fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
+            return result
+        }
+        return fact_nd_make(n @s values)
+    }
     if kind =? 2 {return fact_nd_make(n @s [values[0] values[0]])}
     if kind =? 3 {return fact_nd_make(n @s values[1..] values[0])}
     if kind =? 4 {return fact_nd_shape(@s values[0])}
@@ -1079,4 +1115,21 @@ fact_nd_valid_held=(s:FactState value:NdWord):>bool=>{
     if j <? 0 {return false}
     j=fact_projection_find(s s.projections[j].value s.projections[i].value true)
     j >=? 0 and fact_bound(s s.projections[j].value).lo =? 1
+}
+
+# The array a rest parameter's gathered spread of `m.length` names (m, an identifier), or 0:
+# the checker's `let t = []; t.extend(__nd_dims(m)); t` (or `__nd_length(m)`). O(1).
+fact_nd_spread_source=(b:NdWord):>NdWord=>$unsafe {
+    if nodes.ptr[b].kind not=? 'block' or nkids(b) not=? 3 {return 0}
+    let st=kid(b 1)
+    if nodes.ptr[st].kind not=? 'exprstmt' {return 0}
+    let ext=NdWord(nodes.ptr[st].a)
+    if nodes.ptr[ext].kind not=? 'intrinsic' or nkids(ext) not=? 2 {return 0}
+    let src=kid(ext 1)
+    if nodes.ptr[src].kind not=? 'call' or nodes.ptr[src].aux not=? 0 or nodes.ptr[src].sym <=? 0 or nkids(src) not=? 1 {return 0}
+    let d=NdWord(fns.ptr[NdWord(nodes.ptr[src].sym)].decl)
+    if d =? 0 or name_of(NdWord(nodes.ptr[d].name)) not=? "__nd_dims" and name_of(NdWord(nodes.ptr[d].name)) not=? "__nd_length" or not pos_in_lib(nodes.ptr[d].pos) {return 0}
+    let m=kid(src 0)
+    if nodes.ptr[m].kind not=? 'ident' {return 0}
+    m
 }

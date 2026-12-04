@@ -8,7 +8,7 @@ from p"ide_index.dewy" import (never_cascade)
 from p"call_lookup_context.dewy" import (library_len_fits)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"check.jo" import (fns globals open_globals)
+from p"check.jo" import (fns globals open_globals sink_pack_site)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"expr_node_queries.dewy" import (fn_names_for)
@@ -77,7 +77,10 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
         }
         # (Dewy's length of an n-dimensional array: its shape, tensors.md)
         if name_of(fname) =? "length" and is_nd(bt) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not (cur_assign not=? 0 and MissingMemberChecksWord(nodes.ptr[cur_assign].a) =? n) {
-            nodes[n] = nodes.ptr[bc_call("__nd_length" [MissingMemberChecksWord(nodes.ptr[n].a)] nodes.ptr[n].pos)]
+            # (spread into a call, `zeros(m.length...)`: the shape as dimensions, each `>=? 0`,
+            # lib/prelude/nd.dewy __nd_dims)
+            let spread=n =? sink_pack_site
+            nodes[n] = nodes.ptr[bc_call(if spread {"__nd_dims"} else {"__nd_length"} [MissingMemberChecksWord(nodes.ptr[n].a)] nodes.ptr[n].pos)]
             bypass=true
             return check_expr(n expected)
         }
