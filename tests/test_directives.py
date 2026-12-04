@@ -41,8 +41,8 @@ def test_obligation_listing(compiler, tmp_path):
     assert result.returncode == 0, result.stderr
     # Proven obligations vanish; each other site names what makes it a runtime check.
     assert result.stdout.splitlines() == [
-        'sites.dewy:3:12: runtime check: index is in bounds: missing lower and upper bounds ($runtime_checks)',
-        'sites.dewy:12:12: runtime check: index is in bounds: missing lower and upper bounds ($prototype)',
+        'sites.dewy:3:12: runtime check: index is in bounds: `xs[i]` needs `0 <=? i <? xs.length` ($runtime_checks)',
+        'sites.dewy:12:12: runtime check: index is in bounds: `xs[i]` needs `0 <=? i <? xs.length` ($prototype)',
     ]
     assert result.stderr.count('prototype: cannot prove index is in bounds') == 1, result.stderr
     assert 'sites.dewy:12:12: warning: prototype:' in result.stderr
@@ -67,7 +67,7 @@ def test_editor_hint_for_runtime_checks(compiler, tmp_path):
     result = subprocess.run([compiler, 'lsp', '--dump', path], text=True, capture_output=True, timeout=60, env=env)
     hints = [line.split('\t')[2] for line in result.stdout.splitlines() if line.startswith('I\t')]
     # Only `$runtime_checks` sites are hinted; prototype sites are warnings already.
-    assert hints == ['runtime check: index is in bounds: missing lower and upper bounds'], result.stdout[:2000]
+    assert hints == ['runtime check: index is in bounds: `xs[i]` needs `0 <=? i <? xs.length`'], result.stdout[:2000]
 
 
 def test_user_bundle(compiler, tmp_path):

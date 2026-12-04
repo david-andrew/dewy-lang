@@ -5,9 +5,8 @@ from tests.test_core_editor_diagnostic_help import client, messages  # noqa: F40
 def test_refuted_shape_shows_the_written_operands(client, tmp_path):
     text = 'main=()=>printl(row(reshape([1 2 3 4 5 6] 2 3) 2))\n'
     found = messages(client, tmp_path, text, later=True)
-    assert any('2 <? reshape([1 2 3 4 5 6] 2 3).length[0]' in msg
-               and 'the operands give `2 <? 2`' in msg
-               and 'pass a row index smaller than' in msg for msg in found), found
+    assert any('`reshape([1 2 3 4 5 6] 2 3).row(2)` needs `reshape([1 2 3 4 5 6] 2 3).length[0] >? 2`' in msg
+               and 'note: `reshape([1 2 3 4 5 6] 2 3).length[0]` is 2' in msg for msg in found), found
 
 
 def test_guard_and_write_lines_reach_the_editor(client, tmp_path):

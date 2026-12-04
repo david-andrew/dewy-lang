@@ -149,7 +149,7 @@ REJECTED = {
     return t
 }
 main=():>void=>exit(int64<overflow='wrap'>(pairs(3 3)) & 255)
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `ys[i]` needs `ys.length >? i`'),
     # A counter that steps past its offset guard's slack is not kept in bounds.
     'offset_guard_too_loose': ('''pairs=(b:array<uint8>):>int64=>{
     let t=0
@@ -173,7 +173,7 @@ main=():>void=>exit(int64<overflow='wrap'>(pick([3 1 2])) & 255)
 ''', 'cannot prove index is in bounds'),
     'offset_contract_too_short': ('''load16=(b:array<uint8> at:int64<0 <=? at and at+2 <=? b.length>):>int64=>(b[at] as int64)+(b[at+2] as int64)
 main=():>void=>exit(int64<overflow='wrap'>(load16([1 2 3] 0)) & 255)
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `b[at + 2]` needs `b.length >? at + 2`'),
     'offset_argument_refuted': ('''load16=(b:array<uint8> at:int64<0 <=? at and at+2 <=? b.length>):>int64=>b[at] as int64
 main=():>void=>exit(int64<overflow='wrap'>(load16([1 2 3] 2)) & 255)
 ''', 'refinement refuted'),

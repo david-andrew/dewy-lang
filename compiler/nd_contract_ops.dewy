@@ -45,7 +45,7 @@ from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs tkind type
 from p"util.jo" import (err_notes intern names)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
-from p"witness_ops.dewy" import (wit_fail wit_note wit_op wit_unknown)
+from p"witness_ops.dewy" import (wit_fail wit_nd_bound wit_note wit_op wit_unknown)
 from p"directive_queries.dewy" import dir_index
 from p"directive_rules.dewy" import dir_defer
 from p"word_overflow.dewy" import (math_word_overflow)
@@ -262,14 +262,17 @@ fact_nd_dim=(@s:FactState value:NdWord t:NdWord axis:NdWord):>int64=>{
     }
     fact_project(@s value (-1) false T_INT)
 }
-fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string repair:string="" lift:bool=false):>bool=>$unsafe {
+# (`access`: an element index's spelling, `grid[i j]`, whose bound on one axis
+# this is: its report says what the index needs, `grid.length[0] >? i`)
+fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string repair:string="" lift:bool=false access:string="" index_node:NdWord=0 extent_text:string=""):>bool=>$unsafe {
     let truth=fact_compare(s op a b)
     if fact_speculating not=? 0 {return truth =? 1}
     if lift and truth =? -1 and fact_precond_collecting and fact_precond_lift_cmp(n @s op a b relation) {return true}
     if fact_probe_on {fact_probe_record(n truth =? 1)} else if truth not=? 1 and (fact_policy =? 'RequireStatic' or fact_query) {
         let left=fact_bound(s a)
         let right=fact_bound(s b)
-        if truth =? 0 and repair not=? "" and left.lo =? left.hi and right.lo =? right.hi and not left.wide and not right.wide {
+        if access not=? "" {wit_nd_bound(n @s op a b index_node extent_text access truth =? 0)}
+        else if truth =? 0 and repair not=? "" and left.lo =? left.hi and right.lo =? right.hi and not left.wide and not right.wide {
             let message="array shape/index contract `{relation}` is false"
             if relation =? "reshape's dimensions multiply to its element count" {
                 let call=wit_text(n)
@@ -370,11 +373,18 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         fact_nd_need(n @s 'eq' rank fact_constant(@s count) "{text}.length.length =? {count}" "" can_lift);
         if kind <? 110 {return}
         fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape" "" true);
+        let shown=wit_text(kid(n 0))
+        let access=""
+        if shown not=? "" {
+            let parts:array<string>=[]
+            loop i in [1..count + 1) {parts.push(wit_text(kid(n i)))}
+            if not parts.contains("") {access="{shown}[{join(parts " ")}]"}
+        }
         loop i in [1..count + 1) {
             let extent=fact_nd_dim(@s values[0] t fact_constant(@s i - 1))
             let ix=wit_text(kid(n i))
-            fact_nd_need(n @s 'le' fact_constant(@s 0) values[i] "0 <=? {ix}" "" true);
-            fact_nd_need(n @s 'lt' values[i] extent "{ix} <? {text}.length[{i - 1}]" "" true);
+            fact_nd_need(n @s 'le' fact_constant(@s 0) values[i] "0 <=? {ix}" "" true access kid(n i));
+            fact_nd_need(n @s 'lt' values[i] extent "{ix} <? {text}.length[{i - 1}]" "" true access kid(n i) "{text}.length[{i - 1}]");
         }
     }
     else if kind =? 112 or kind =? 113 {
@@ -384,8 +394,9 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let axis=kind - 112
         let extent=fact_nd_dim(@s values[0] t fact_constant(@s axis))
         let ix=wit_text(kid(n 1))
-        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "0 <=? {ix}" "" true);
-        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]" "pass a {if axis =? 0 {"row"} else {"column"}} index smaller than `{text}.length[{axis}]`" true);
+        let access=if wit_text(kid(n 0)) not=? "" and ix not=? "" {"{text}.{if axis =? 0 {"row"} else {"col"}}({ix})"} else {""}
+        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "0 <=? {ix}" "" true access kid(n 1));
+        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]" "pass a {if axis =? 0 {"row"} else {"column"}} index smaller than `{text}.length[{axis}]`" true access kid(n 1) "{text}.length[{axis}]");
     }
     else if kind =? 109 {
         let other=wit_text(kid(n 1))

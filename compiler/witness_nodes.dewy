@@ -22,8 +22,8 @@ from p"facts_pools.dewy" import fact_pool_call
 from p"facts_ranges.dewy" import fact_floor_call
 from p"facts_text.dewy" import fact_string_call
 from p"directive_rules.dewy" import (dir_defer dir_defer_silent dir_will_defer)
-from p"witness.jo" import WitSide
-from p"witness_ops.dewy" import (wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
+from p"witness.jo" import (WitSide wit_plain)
+from p"witness_ops.dewy" import (wit_bounds_help wit_refuted_help wit_call_text wit_clamp_help wit_context wit_fail wit_help wit_operand wit_quoted wit_relation wit_relation_text wit_same_value wit_side)
 from p"witness_text.dewy" import wit_hidden_name
 from p"@lib/core/str.jo" import starts_with
 from p"node_store.dewy" import (node_op)
@@ -171,20 +171,14 @@ wit_text=(e0:WitnessNodeWord depth:WitnessNodeWord=0):>string=>$unsafe {
     ""
 }
 
-wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false):>void=>$unsafe {
+wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool=false):>void=>{
+    wit_plain=true
+    wit_slice_report(n @s lo hi length checks receiver lo_node hi_node inclusive clamp)
+    wit_plain=false
+}
+wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWord length:WitnessNodeWord checks:array<int64> receiver:WitnessNodeWord lo_node:WitnessNodeWord hi_node:WitnessNodeWord inclusive:bool clamp:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
-    if dir_will_defer(n true) {
-        let refuted=checks.contains(0)
-        if refuted {
-            if dir_defer(n "slice is not in bounds" true) {return}
-        }
-        let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]
-        let missing:array<string>=[]
-        loop at in [WitnessNodeWord(0)..3) {
-            if checks[at] not=? 1 {missing.push(labels[at])}
-        }
-        if dir_defer(n "cannot prove slice is in bounds: missing {join(missing " and ")}" true) {return}
-    }
+    let deferring=dir_will_defer(n true)
     let base=wit_text(receiver)
     let start=if lo_node not=? 0 {wit_side(lo lo_node)} else {WitSide(lo 0 "0" false true)}
     let stop=if hi_node not=? 0 {wit_side(hi hi_node)} else {WitSide(hi 0 (if base not=? "" {"{base}.length"} else {""}) true)}
@@ -192,10 +186,9 @@ wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWo
     let zero=WitSide(fact_constant(@s 0) 0 "0" false true)
     let size=WitSide(length receiver (if base not=? "" {"{base}.length"} else {""}) true)
     let pairs:array<[WitSide WitSide]>=[[zero start] [start stop] [stop size]]
-    let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]
     let refuted=checks.contains(0)
+    # (what the slice needs, as a check would say it: `start >=? 0`, `xs.length >=? stop`)
     let relations:array<string>=[]
-    let missing:array<string>=[]
     loop i in 0.. and pair in pairs {
         let at:WitnessNodeWord=WitnessNodeWord(i)
         if checks[at] =? 1 or refuted and checks[at] not=? 0 {continue}
@@ -205,12 +198,26 @@ wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWo
             shown=wit_relation_text(Tok.lt plain pair[1])
         }
         if shown not=? "" and not relations.contains(shown) {relations.push(shown)}
+    }
+    let relation=join(relations " and ")
+    let access=wit_text(n)
+    if access =? "" and base not=? "" {
+        let first=if lo_node not=? 0 {wit_text(lo_node)} else {""}
+        let last=if hi_node not=? 0 {wit_text(hi_node)} else {""}
+        if (lo_node =? 0 or first not=? "") and (hi_node =? 0 or last not=? "") {access="{base}[{first}..{last}{if inclusive {"]"} else {")"}}"}
+    }
+    let needs=if relation =? "" {"its bounds may lie outside the sequence"} else if access not=? "" {"`{access}` needs `{relation}`"} else {"it needs `{relation}`"}
+    let headline=if refuted {"slice is not in bounds: {needs}"} else {"cannot prove slice is in bounds: {needs}"}
+    if deferring and dir_defer(n headline true) {return}
+    let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]
+    loop i in 0.. and pair in pairs {
+        let at:WitnessNodeWord=WitnessNodeWord(i)
+        if checks[at] =? 1 or refuted and checks[at] not=? 0 {continue}
         wit_relation(s s Tok.le pair[0] pair[1] refuted labels[at]);
-        missing.push(labels[at]);
     }
     wit_context(0);
-    let relation=join(relations " and ")
-    if relation not=? "" {wit_help(relation)}
+    if refuted {wit_refuted_help(relation)}
+    else if relation not=? "" {wit_bounds_help(relation relation "the bounds" "")}
     else {err_notes.push([(-1) "help: bind the sequence and endpoints to names, then use `xs[start..stop)` inside `if 0 <=? start <=? stop <=? xs.length`"])}
     if clamp and (not inclusive or hi_node =? 0) {wit_clamp_help(base lo_node hi_node)}
     else if clamp and base not=? "" {
@@ -220,11 +227,6 @@ wit_slice_at=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNodeWo
             err_notes.push([-1 "help: `{base}[{first}..{last}]` includes position {last}; Python's `{base}[{first}:{last}]` stops before it and truncates to `{base}`: `{base}[$clamp {first}..{last})`"])
         }
     }
-    if refuted {
-        if dir_defer(n "slice is not in bounds" true) {return}
-        wit_fail(nodes.ptr[n].pos "slice is not in bounds");
-        return
-    }
-    if dir_defer(n "cannot prove slice is in bounds: missing {join(missing " and ")}" true) {return}
-    wit_fail(nodes.ptr[n].pos "cannot prove slice is in bounds: missing {join(missing " and ")}");
+    if dir_defer(n headline true) {return}
+    wit_fail(nodes.ptr[n].pos headline);
 }

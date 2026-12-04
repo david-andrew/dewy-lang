@@ -29,7 +29,7 @@ REJECTED = {
     'pop_unguarded': ('last=(@xs:array<int64>):>int64=>xs.pop()\nlet a:array<int64>=[1]\nprintl(last(@a))\n',
                       'cannot prove pop() has an element to remove: missing lower bound'),
     'pop_index': ('take=(@xs:array<int64> i:int64):>int64=>xs.pop(i)\nlet a:array<int64>=[1]\nprintl(take(@a 0))\n',
-                  'cannot prove index is in bounds: missing lower and upper bounds'),
+                  'cannot prove index is in bounds: it needs `0 <=? i <? xs.length`'),
     'truncate_negative': ('cut=(@xs:array<int64> k:int64)=>xs.truncate(k)\nlet a:array<int64>=[1]\ncut(@a 0)\n',
                           "cannot prove truncate's count is nonnegative: missing lower bound"),
 }

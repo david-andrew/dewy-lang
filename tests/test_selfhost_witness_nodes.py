@@ -44,5 +44,5 @@ main = ():
         actual, expected = [run(b, args, tmp_path) for b in binaries]
         assert actual == expected, (release, args, actual, expected)
     text = '\n'.join(shown)
-    for phrase in ('cannot prove', 'help:', 'lower bound', 'upper bound', 'ordered bounds'):
+    for phrase in ('cannot prove', 'help:', 'slice is in bounds', 'needs `', 'could be'):
         assert phrase in text, phrase

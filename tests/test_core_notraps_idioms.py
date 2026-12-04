@@ -118,16 +118,16 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>{
 REJECTED = {
     'remainder_too_wide': ('''pick=(xs:array<int64 length=3> i:int64):>int64=>xs[i%4]
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>pick([1 2 3] 5)
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `xs[i % 4]` needs `xs.length >? i % 4`'),
     'remainder_unknown_divisor': ('''pick=(xs:array<int64> i:int64 k:int64):>int64=>{
     if k <? 1 return 0
     return xs[i%k]
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>pick([1] 5 1)
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `xs[i % k]` needs `xs.length >? i % k`'),
     'half_of_empty': ('''middle=(xs:array<int64>):>int64=>xs[xs.length//2]
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>middle([1])
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `xs[xs.length // 2]` needs `xs.length >? xs.length // 2`'),
     'counted_pop': ('''bump=(values:array<int64>):>int64=>{
     let xs=values
     let k=-1
@@ -148,7 +148,7 @@ tick=(items:array<Item>):>int64=>{
     return 0
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>tick([])
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `item.parts[0]` needs `item.parts.length >? 0`'),
     'slice_past_end': ('''main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>{
     let xs:array<int64>=[1 2]
     return xs[1..3).length
@@ -159,7 +159,7 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>tick
     return xs[k..).length
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>cut([1] 1)
-''', 'cannot prove slice is in bounds: missing lower bound'),
+''', 'cannot prove slice is in bounds: `xs[k..)` needs `k >=? 0`'),
     'slice_after_shrink': ('''cut=(xs:array<int64>):>int64=>{
     let ys=xs
     if ys.length <? 2 return 0
@@ -167,13 +167,13 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>cut(
     return ys[..1].length
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>cut([1 2])
-''', 'cannot prove slice is in bounds: missing upper bound'),
+''', 'cannot prove slice is in bounds: `ys[..1]` needs `ys.length >? 1`'),
     'guard_without_exit': ('''peek=(xs:array<int64>):>int64=>{
     if xs.length =? 0 {printl"empty"}
     return xs[0]
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>{let f=@peek; f([1])}
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `xs[0]` needs `xs.length >? 0`'),
     'pop_after_guard': ('''peek=(xs:array<int64>):>int64=>{
     let ys=xs
     if ys.length =? 0 return 0
@@ -181,7 +181,7 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>{let
     return ys[0]
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>peek([1])
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `ys[0]` needs `ys.length >? 0`'),
     'resize_in_loop': ('''drain=(xs:array<int64>):>int64=>{
     let ys=xs
     let t=0
@@ -192,7 +192,7 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>peek
     return t
 }
 main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>drain([1])
-''', 'cannot prove index is in bounds: missing upper bound'),
+''', 'cannot prove index is in bounds: `ys[i]` needs `ys.length >? i`'),
     'field_resize_in_loop': ('''World:type=[ids:array<int64> score:int64]
 tick=(w:World):>int64=>{
     let world=w

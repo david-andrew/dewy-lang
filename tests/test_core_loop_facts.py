@@ -135,9 +135,9 @@ REJECTED = {
     'later': (LATER, '/loops.dewy:3:44: error: `pop` changes the length of `xs`'),
 }
 NEGATIVE = {
-    'callback': (CALLBACK, ['/loops.dewy:3:48: error: cannot prove index is in bounds: missing upper bound$/',
-                            '/loops.dewy:3:33: note: xs.length may have changed at this call$/'], None),
-    'combined_callback': (COMBINED_CALLBACK, ['/loops.dewy:4:36: error: cannot prove index is in bounds: missing upper bound$/'],
+    'callback': (CALLBACK, ['/loops.dewy:3:48: error: cannot prove index is in bounds: `xs\\[i\\]` needs `xs\\.length >\\? i`$/',
+                            '/loops.dewy:3:33: note: `xs.length` may have changed at this call$/'], None),
+    'combined_callback': (COMBINED_CALLBACK, ['/loops.dewy:4:36: error: cannot prove index is in bounds: `xs\\[0\\]` needs `xs\\.length >\\? 0`$/'],
                           None),
 }
 

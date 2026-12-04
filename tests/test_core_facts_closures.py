@@ -46,7 +46,7 @@ pick=(words:array<string>):>int64=>{
     return xs[i]
 }
 main=():>void=>exit(entry()) entry=():>int64=>pick(["a" "bb"])
-''', 'i may have changed at this call to sort'),
+''', '`i` may have changed at this call to sort'),
     'called_closure_writes_capture': ('''# a closure that writes a captured index, called later
 pick=():>int64=>{
     let xs=[1 2 3]
@@ -57,7 +57,7 @@ pick=():>int64=>{
     return k+xs[i]
 }
 main=():>void=>exit(entry()) entry=():>int64=>pick()
-''', 'i may have changed at this call'),
+''', '`i` may have changed at this call'),
     'callback_writes_captured_field': ('''# a closure that writes a captured record's field, passed to a direct call
 Box:type=[at:int64 items:array<int64>]
 twice=(f:(():>void))=>{f() f()}
@@ -82,7 +82,7 @@ pick=():>int64=>{
     return t
 }
 main=():>void=>exit(entry()) entry=():>int64=>pick()
-''', 'i may have changed at this loop'),
+''', '`i` may have changed at this loop'),
 }
 
 

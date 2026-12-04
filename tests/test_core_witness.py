@@ -55,25 +55,24 @@ main=()=>{ let rows:array<array<int64>>=[[1]]; grow(@rows 0); printl(rows.length
 '''
 
 CASES = [
-    (STALE, ['/w.dewy:6:12: error: index is not in bounds$/', 'note: i is 0',
-             '/w.dewy:5:5: note: xs.length is 0 after this clear$/',
-             '/w.dewy:4:8: note: the guard on line 4 established `i <\\? xs.length` before the clear on line 5$/',
-             'help: re-check `if i <? xs.length` after the clear on line 5']),
-    (RESIZED, ['/w.dewy:5:12: error: cannot prove index is in bounds: missing upper bound$/',
-               '/w.dewy:4:5: note: xs.length may have changed at this call to resize$/',
-               '/w.dewy:3:18: note: the guard on line 3 established `i <\\? xs.length` before the call to resize on line 4$/',
-               'help: re-check `if i <? xs.length` after the call to resize on line 4',
-               'note: missing upper bound: nothing establishes `i <? xs.length` here',
-               'possible witness (consistent with the known bounds, not an observed execution): i = 0, xs.length = 0']),
+    (STALE, ['/w.dewy:6:12: error: index is not in bounds: `xs\\[i\\]` needs `xs\\.length >\\? i`$/', 'note: `i` is 0',
+             '/w.dewy:5:5: note: `xs.length` is 0 after this clear$/',
+             '/w.dewy:4:8: note: the guard on line 4 established `xs.length >\\? i` before the clear on line 5$/',
+             'help: re-check `if xs.length >? i` after the clear on line 5']),
+    (RESIZED, ['/w.dewy:5:12: error: cannot prove index is in bounds: `xs\\[i\\]` needs `xs\\.length >\\? i`$/',
+               '/w.dewy:4:5: note: `xs.length` may have changed at this call to resize$/',
+               '/w.dewy:3:18: note: the guard on line 3 established `xs.length >\\? i` before the call to resize on line 4$/',
+               'help: re-check `if xs.length >? i` after the call to resize on line 4',
+               'note: `i` could be 0 while `xs.length` is 0']),
     (CONTRACT, ["/w.dewy:3:30: error: cannot prove refinement `y >\\? 0`: missing lower bound$/",
                 '/w.dewy:1:\\d+: note: the contract is declared here$/',
                 'possible witness (consistent with the known bounds, not an observed execution): y = 0']),
     (DIVISOR, ['cannot prove divisor is nonzero: missing bound', 'note: d is at most 4',
                'possible witness (consistent with the known bounds, not an observed execution): d = 0']),
-    (STORE, ['/w.dewy:3:5: error: cannot prove index is in bounds: missing upper bound$/',
-             'note: missing upper bound: nothing establishes `i <? xs.length` here']),
-    (NESTED_STORE, ['/w.dewy:3:5: error: cannot prove index is in bounds: missing lower bound$/',
-                    'note: missing lower bound: nothing establishes `i >=? 0` here']),
+    (STORE, ['/w.dewy:3:5: error: cannot prove index is in bounds: `xs\\[i\\]` needs `xs\\.length >\\? i`$/',
+             'note: `i` could be 0 while `xs.length` is 0']),
+    (NESTED_STORE, ['/w.dewy:3:5: error: cannot prove index is in bounds: `rows\\[i\\]` needs `i >=\\? 0`$/',
+                    'note: `i` could be -1 here']),
 ]
 
 
@@ -96,7 +95,7 @@ def test_strict_witness_notes(compiler, tmp_path, index, command):
     output = result.stdout + result.stderr
     assert not match_patterns(patterns, output), output
     if source not in (STALE, RESIZED):
-        assert 'help: establish' in output and '$runtime_assert' in output, output
+        assert ('help: establish' in output or 'help: check' in output) and '$runtime_assert' in output, output
 
 
 def test_help_never_suggests_static_assert(compiler, tmp_path):

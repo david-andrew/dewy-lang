@@ -33,14 +33,14 @@ printl(guarded("abc") count_a("banana") last("xyz") literal() head("abcd") tail(
 
 REJECTED = {
     'unguarded_index': ('first=(text:string):>string=>text[0]\nprintl(first("a"))\n',
-                        '3:30: error: cannot prove index is in bounds: missing upper bound'),
+                        '3:30: error: cannot prove index is in bounds: `text[0]` needs `text.length >? 0`'),
     'literal_past_end': ('printl("hello"[5])\n', ':8: error: index is not in bounds'),
     'negative_index': ('at=(text:string i:int64):>string=>if i <? text.length text[i] else ""\nprintl(at("a" 0))\n',
-                       'cannot prove index is in bounds: missing lower bound'),
+                       'cannot prove index is in bounds: `text[i]` needs `i >=? 0`'),
     'unguarded_slice': ('head=(text:string k:int64):>string=>text[0..k)\nprintl(head("abc" 2))\n',
-                        'cannot prove slice is in bounds: missing ordered bounds and upper bound'),
+                        'cannot prove slice is in bounds: `text[0..k)` needs `k >=? 0 and text.length >=? k`'),
     'open_slice': ('rest=(text:string k:int64):>string=>if k >=? 0 text[k..] else ""\nprintl(rest("abc" 1))\n',
-                   'cannot prove slice is in bounds: missing ordered bounds'),
+                   'cannot prove slice is in bounds: `text[k..]` needs `text.length >=? k`'),
 }
 
 
