@@ -963,6 +963,9 @@ rd_dc_assign_node=(@reader_ctx:ParserContext @reader_nodes:array<Node> op0:DewyT
         op = scalar
     }
     reader_nodes[n].op_ext=node_with_op(reader_nodes[n].op_ext (int32<overflow='wrap'>(int64<overflow='wrap'>(rd_dn_assign_tok(op)))))
+    if op =? 'and_assign' or op =? 'or_assign' or op =? 'xor_assign' or op =? 'amp_assign' or op =? 'pipe_assign' {
+        reader_nodes[n].name=int32(reader_ctx.stores.host[0].intern(dn_token_text(op)))
+    }
     if ((op =? 'and_assign') or (op =? 'or_assign')) {
         reader_nodes[n].op_ext=node_with_aux2(reader_nodes[n].op_ext 1)
     }
@@ -5505,12 +5508,14 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             }
             <8> => {
                 if tok_space {
+                    let word=tok_p[0].name
                     let power:int64=int64(RD_POWER[op_ord])
                     if power <? minimum {break}
                     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
                     let right:int64=rd_dc_expr(@reader_ctx @reader_nodes power + 1)
                     if right =? 0 {return 0}
                     left = rd_mk_bin(@reader_nodes (if op_ord =? 78 {'and_'} else if op_ord =? 76 {'or_'} else {'binary'}) pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
+                    reader_nodes.ptr[left].name=word
                     compared = false
                     juxt_head = false
                     continue
@@ -5519,6 +5524,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             _ => {}
         }
         let tok_sym:DewyToken=tok_p[0].symbol
+        let word=tok_p[0].name
         let op:DewyToken=tok_sym
         if tok_space and int64(RD_CONT[op_ord]) <=? minimum {break}
         let tok_kind:DewyKind=tok_p[0].kind
@@ -5695,6 +5701,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         }
         if binop_tok not=? 0 {
             let bn:int64=rd_mk_bin(@reader_nodes (if op_ord =? 78 {'and_'} else if op_ord =? 76 {'or_'} else {'binary'}) pos int32<overflow='wrap'>(binop_tok) left right)
+            if op =? 'kw_and' or op =? 'kw_or' or op =? 'kw_xor' {reader_nodes.ptr[bn].name=word}
             if scalar_ord not=? op_ord {
                 bn = rd_mk_not(@reader_nodes pos bn)
             }
@@ -13679,6 +13686,7 @@ rd_dc_word_not=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken
     if (inner =? 0) {
         return 0
     }
+    reader_nodes.ptr[inner].name=word.name
     let n:int64=node_mk(@reader_nodes 'not_' rd_mkpos(reader_ctx.file word.start))
     reader_nodes[n].op_ext=node_with_op(reader_nodes[n].op_ext (int32<overflow='wrap'>(int64<overflow='wrap'>(int64(58)))))
     reader_nodes[n].a = int32<overflow='wrap'>(inner)

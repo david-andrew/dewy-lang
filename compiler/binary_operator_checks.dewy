@@ -13,7 +13,7 @@ from p"checker_call_queries.dewy" import (save_call_order)
 from p"refine.jo" import (refine_active str_sets)
 from p"unit_ops.dewy" import (quantity_binary)
 from p"units.jo" import (quantity_base quantity_left_literal quantity_right_literal)
-from p"check_metadata.dewy" import (dewy_op_text op_text)
+from p"check_metadata.dewy" import (dewy_op_text op_text written_op)
 from p"operator_lookup.dewy" import (op_overload)
 from p"expression_types.dewy" import (ntype)
 from p"checker_value_protocols.dewy" import (note_value_helpers)
@@ -201,7 +201,7 @@ br_struct_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$uns
     if dewy_at(nodes.ptr[n].pos) {
         if nodes.ptr[n].a not=? 0 and nodes.ptr[n].b not=? 0 {why="{why}{calendar_period_why(BinaryOperatorChecksWord(nodes.ptr[n].a) BinaryOperatorChecksWord(nodes.ptr[n].b))}{hidden_unit_why(n BinaryOperatorChecksWord(nodes.ptr[n].a) BinaryOperatorChecksWord(nodes.ptr[n].b))}"}
     }
-    let shown=if dewy {dewy_op_text(op)} else {opn}
+    let shown=if dewy and nodes.ptr[n].name =? 0 {dewy_op_text(op)} else {written_op(n op)}
     fatal(nodes.ptr[n].pos "operator {shown} is not defined for {dt(ta)} and {dt(tb)}{why}")
     0
 }
@@ -274,7 +274,7 @@ br_non_numeric=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsaf
     let tkb=types.ptr[tb].kind
     let r=op_overload(n tok_text(op))
     if r not=? 0 {return r}
-    if tka =? 'opt' and is_numeric(BinaryOperatorChecksWord(types.ptr[ta].elem)) {fatal(nodes.ptr[n].pos "this {dt(ta)} may be none (nothing), so {tok_text(op)} cannot use it: say what to use then (`x ?? 0`){jd(nodes.ptr[n].pos ", or `x!` when it cannot be none" ", or check it first: `if x isnt? none \{ ... }`")}")}
+    if tka =? 'opt' and is_numeric(BinaryOperatorChecksWord(types.ptr[ta].elem)) {fatal(nodes.ptr[n].pos "this {dt(ta)} may be none (nothing), so {written_op(n op)} cannot use it: say what to use then (`x ?? 0`){jd(nodes.ptr[n].pos ", or `x!` when it cannot be none" ", or check it first: `if x isnt? none \{ ... }`")}")}
     let why=""
     if is_union(ta) or is_union(tb) {why=union_operand_why(n if is_union(ta) {ta} else {tb})}
     if tka =? 'array' and is_int(tb) and op =? 'star' {
@@ -292,7 +292,7 @@ br_non_numeric=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsaf
     }
     if (why as array<uint8>).length =? 0 {why="{void_rec_hint(a)}{void_rec_hint(b)}{uncalled_hint(a 0)}{uncalled_hint(b 0)}"}
     if (op =? 'amp' or op =? 'pipe' or op =? 'caret') and dewy_at(nodes.ptr[n].pos) and (tkb =? 'bool_' and is_int(ta) or tka =? 'bool_' and is_int(tb)) {
-        let word=if op =? 'amp' {"and"} else if op =? 'pipe' {"or"} else {"xor"}
+        let word=written_op(n op)
         let tested=if tkb =? 'bool_' {b} else {a}
         let other=if tkb =? 'bool_' {a} else {b}
         let shown=wit_text(other)
@@ -313,13 +313,13 @@ br_non_numeric=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsaf
     never_cascade(nodes.ptr[n].pos ta)
     never_cascade(nodes.ptr[n].pos tb)
     if dewy_at(nodes.ptr[n].pos) {why="{why}{calendar_period_why(a b)}{hidden_unit_why(n a b)}"}
-    fatal(nodes.ptr[n].pos "operator {tok_text(op)} is not defined for {dt(ta)} and {dt(tb)}{why}")
+    fatal(nodes.ptr[n].pos "operator {written_op(n op)} is not defined for {dt(ta)} and {dt(tb)}{why}")
     0
 }
 
 br_fixed_binary=(n:int64 a:int64 b:int64 ta:int64 tb:int64 op:Tok):>int64=>$unsafe {
     if n <? 0 {br_noinline_hook()}
-    if op not=? 'eq' and op not=? 'ne' {fatal(nodes.ptr[n].pos "operator {op_text(op nodes.ptr[n].pos)} is not defined for {dt(ta)} and {dt(tb)} (fixed-size arrays can be compared with {op_text('eq' nodes.ptr[n].pos)} and {op_text('ne' nodes.ptr[n].pos)})")}
+    if op not=? 'eq' and op not=? 'ne' {fatal(nodes.ptr[n].pos "operator {written_op(n op)} is not defined for {dt(ta)} and {dt(tb)} (fixed-size arrays can be compared with {op_text('eq' nodes.ptr[n].pos)} and {op_text('ne' nodes.ptr[n].pos)})")}
     if types.ptr[ta].kind =? 'fixed' {coerce(b ta);}
     else {coerce(a tb);}
     nodes.ptr[n].aux = 1
