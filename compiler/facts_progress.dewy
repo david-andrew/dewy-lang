@@ -21,6 +21,13 @@ from p"util.jo" import (name_of)
 from p"node_store.dewy" import (node_mod node_op)
 
 ProgressWord:type=int64<overflow='wrap'>
+# Stores of 64-bit signed additive counter updates whose increment lacked a
+# syntactic bound at preparation time (1: rhs is operand b; 2: rhs is operand a).
+# Checked only on the cold failing path of exact_fact_store / fact_narrow_check.
+let fact_progress_deferred:dict<int64 int64>=dict<int64 int64>()
+fact_progress_reset=():>void=>{
+    if fact_progress_deferred.length >? 0 {fact_progress_deferred=dict<int64 int64>()}
+}
 # The default progress axiom covers additive updates of 64-bit storage by a
 # stored machine-word amount. It is not a proof of a multiply, an unbounded
 # exact intermediate, or a narrower counter. The scoped opt-out requires the
@@ -183,9 +190,9 @@ fact_progress_depends=(n:ProgressWord target:ProgressWord):>bool=>$unsafe {
     exact_dependency_budget -= 1
     if exact_dependency_budget <? 0 {return true}
     if fact_progress_same(n target) {return true}
-    # The enabled array bound already limits every length independently of
+    # The enabled array/string bound already limits every length independently of
     # element contents. Field writes cannot make a loop's length unbounded.
-    if nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and positive_bound(n false) >=? 0 {return false}
+    if (nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) or nodes.ptr[n].kind =? 'call' and nodes.ptr[n].aux =? 0 and nkids(n) =? 1) and positive_bound(n false) >=? 0 {return false}
     if nodes.ptr[n].kind =? 'ident' {
         if nodes.ptr[n].aux =? int32(1) {return fact_progress_local_depends(ProgressWord(nodes.ptr[n].sym) target)}
         if nodes.ptr[n].aux =? int32(2) {return true}
@@ -302,29 +309,40 @@ fact_progress_note=(assignment:ProgressWord):>void=>$unsafe {
     let op=cx_token_values.ptr[ProgressWord(node_op(nodes.ptr[operation].op_ext))]
     if op not=? 'plus' and op not=? 'minus' {return}
     let increment=ProgressWord(nodes.ptr[operation].b)
+    let inc_side:ProgressWord=1
     if not fact_progress_same(target ProgressWord(nodes.ptr[operation].a)) {
         if op not=? 'plus' or not fact_progress_same(target increment) {return}
         increment=ProgressWord(nodes.ptr[operation].a)
+        inc_side=2
     }
     exact_dependency_epoch += 1
     exact_dependency_budget=64
     # A syntactically bounded increment stays bounded even if it refers to
     # the accumulator (for example count & 255). Reuse that existing proof.
-    if fact_progress_depends(increment target) and positive_bound(increment false) <? 0 {return}
+    let depends=fact_progress_depends(increment target)
+    if depends and positive_bound(increment false) <? 0 {return}
     let it=exact_representation(ntype(increment))
     if mathematical {
         # A masked or otherwise bounded mathematical increment need not box
         # the fixed accumulator merely to add it. The axiom supplies the fit.
         let stored_word=not exact_has_node(increment) and is_int(it) and it not=? T_MATH_INT and types.ptr[it].bits <=? 64
-        if not types.ptr[t].sign or not stored_word and positive_bound(increment false) <? 0 {return}
+        if not types.ptr[t].sign {return}
+        if not stored_word and positive_bound(increment false) <? 0 {
+            if not depends and source =? operation {fact_progress_deferred[store]=inc_side}
+            return
+        }
         exact_progress_math[store]=true
         exact_reserve(store)
         exact_marks[store] |= 64
         return
     }
-    # An exact increment counts when it is syntactically bounded (`i%7+1`).
+    # An exact increment counts when it is syntactically bounded (`i%7+1`), or
+    # when facts prove the step bounded at the store site (deferred check).
     let exact_increment=exact_has_node(increment)
-    if exact_increment and (not types.ptr[t].sign or fact_progress_bound(increment) <? 0) {return}
+    if exact_increment and (not types.ptr[t].sign or fact_progress_bound(increment) <? 0) {
+        if types.ptr[t].sign and not depends and source =? operation {fact_progress_deferred[store]=inc_side}
+        return
+    }
     if not is_int(it) or it =? T_MATH_INT or types.ptr[it].bits >? 64 {return}
     exact_decide(store true)
     exact_marks[store] |= 32

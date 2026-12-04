@@ -77,6 +77,8 @@ let loop_mark_gen:int32=0
 let loop_header_widened:bool=false
 let lh_counters:array<int64>=[]
 let lh_lockstep:array<FactDifference>=[]
+let lh_field_counters:array<[int64 int64 int64 int64]>=[]
+let lh_field_lockstep:array<[int64 int64 int64 int64 int64]>=[]
 let lh_carried:array<FactDifference>=[]
 let lh_offsets:array<int64>=[]
 let lh_changed_h:array<int64>=[]
@@ -90,6 +92,16 @@ fact_loop_is_ch=(v:LoopWord):>bool=>$unsafe {
 }
 fact_loop_is_st=(v:LoopWord):>bool=>$unsafe {
     v >=? 0 and v <? loop_st_mark.length and loop_st_mark.ptr[v] =? loop_mark_gen
+}
+fact_struct_field_type=(st:LoopWord sel:LoopWord):>LoopWord=>$unsafe {
+    if types.ptr[st].kind not=? 'struct_' {return 0}
+    let si=LoopWord(types.ptr[st].st)
+    let nf=LoopWord(structs.ptr[si].nfields)
+    loop k in [LoopWord(0)..nf) {
+        let f=fields.ptr[LoopWord(structs.ptr[si].fields) + k]
+        if LoopWord(f.name) =? sel {return LoopWord(f.type)}
+    }
+    0
 }
 
 fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord widen:bool):>FactState=>$unsafe {
@@ -110,6 +122,7 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
     let gen=loop_mark_gen
     let changing_count:LoopWord=0
     lh_counters.clear()
+    lh_field_counters.clear()
     if back.live and entry.live {
         let back_b=back.bindings.ptr
         let entry_b=entry.bindings.ptr
@@ -127,9 +140,28 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
                 let b=fact_bound(entry entry_b[original].value)
                 if types.ptr[fact_type(t)].kind =? 'int_' and b.lo =? b.hi and not b.wide {lh_counters.push(i)}
             }
+            else if lh_field_counters.length <? 8 and types.ptr[fact_type(t)].kind =? 'struct_' {
+                let st=fact_type(t)
+                let ev_base=entry_b[original].value
+                let pi=fact_projection_first(entry ev_base)
+                loop pi >=? 0 and lh_field_counters.length <? 8 {
+                    let fp=entry.projections[pi]
+                    pi=fact_projection_after(entry pi)
+                    if fp.element or fp.selector <? 0 {continue}
+                    let ft=fact_struct_field_type(st fp.selector)
+                    if ft =? 0 or not fact_scalar(ft) or types.ptr[fact_type(ft)].kind not=? 'int_' {continue}
+                    let fb=fact_bound(entry fp.value)
+                    if fb.wide or fb.lo not=? fb.hi {continue}
+                    let qi=fact_projection_find(back binding.value fp.selector false)
+                    if qi >=? 0 and back.projections[qi].value not=? fp.value {
+                        lh_field_counters.push([i fp.selector fp.value back.projections[qi].value])
+                    }
+                }
+            }
         }
     }
     lh_lockstep.clear()
+    lh_field_lockstep.clear()
     if lh_counters.length <=? 8 and lh_counters.length >? 1 {
         let back_b=back.bindings.ptr
         let entry_b=entry.bindings.ptr
@@ -154,6 +186,27 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             }
             if link_n >=? 1 {lh_lockstep.push(link0)}
             if link_n >=? 2 {lh_lockstep.push(link1)}
+        }
+    }
+    if lh_field_counters.length >? 0 and lh_counters.length + lh_field_counters.length <=? 8 {
+        let back_b=back.bindings.ptr
+        let entry_b=entry.bindings.ptr
+        loop fi in [0..lh_field_counters.length) {
+            let fc=lh_field_counters[fi]
+            let x=fact_bound(entry fc[2])
+            loop j in lh_counters {
+                let y=fact_bound(entry entry_b[fact_binding(entry back_b[j].place)].value)
+                if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
+                if fact_entails(back fc[3] back_b[j].value x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] j (-1) x.lo - y.lo])}
+                if fact_entails(back back_b[j].value fc[3] y.lo - x.lo) {lh_field_lockstep.push([j (-1) fc[0] fc[1] y.lo - x.lo])}
+            }
+            loop fj in [0..fi) {
+                let fc2=lh_field_counters[fj]
+                let y=fact_bound(entry fc2[2])
+                if y.lo =? FACT_MIN or not fact_add_fits(x.lo (-y.lo)) or x.lo - y.lo =? FACT_MIN {continue}
+                if fact_entails(back fc[3] fc2[3] x.lo - y.lo) {lh_field_lockstep.push([fc[0] fc[1] fc2[0] fc2[1] x.lo - y.lo])}
+                if fact_entails(back fc2[3] fc[3] y.lo - x.lo) {lh_field_lockstep.push([fc2[0] fc2[1] fc[0] fc[1] y.lo - x.lo])}
+            }
         }
     }
     if changing_count >? 1 and nodes.ptr[at].kind =? 'while_' {fact_guard_pairs(LoopWord(nodes.ptr[at].a) entry back @lh_lockstep 0)}
@@ -424,7 +477,63 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
         fact_set_bound(@s a x)
         fact_set_bound(@s b y)
     }
+    if lh_field_lockstep.length >? 0 {
+        loop row in lh_field_lockstep {
+            let a=fact_loop_lockstep_val(@s entry back old widen at row[0] row[1])
+            let b=fact_loop_lockstep_val(@s entry back old widen at row[2] row[3])
+            if a <=? 0 or b <=? 0 {continue}
+            fact_difference(@s a b row[4] at)
+            let x=fact_bound(s a)
+            let y=fact_bound(s b)
+            if fact_add_fits(y.hi row[4]) {x.hi=min(x.hi y.hi + row[4])}
+            if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row[4]))) {y.lo=max(y.lo x.lo - row[4])}
+            fact_set_bound(@s a x)
+            fact_set_bound(@s b y)
+        }
+    }
     s
+}
+fact_loop_lockstep_val=(@s:FactState entry:FactState back:FactState old:FactState widen:bool at:LoopWord bi:LoopWord sel:LoopWord):>LoopWord=>$unsafe {
+    let place=back.bindings[bi].place
+    let p=fact_binding(s place)
+    if p <? 0 {return 0}
+    let base=s.bindings[p].value
+    if sel <? 0 {return base}
+    let existing=fact_projection_find(s base sel false)
+    if existing >=? 0 {return s.projections[existing].value}
+    if s.projections.length >=? FACT_CAP {return 0}
+    let ei=fact_binding(entry place)
+    if ei <? 0 {return 0}
+    let epi=fact_projection_find(entry entry.bindings[ei].value sel false)
+    let bpi=fact_projection_find(back back.bindings[bi].value sel false)
+    if epi <? 0 or bpi <? 0 {return 0}
+    let ev=entry.projections[epi].value
+    let bv=back.projections[bpi].value
+    let bt=if place.root =? 'local' {LoopWord(locals.ptr[place.declaration].type)} else {LoopWord(globals.ptr[place.declaration].type)}
+    let ft=fact_struct_field_type(fact_type(bt) sel)
+    if ft =? 0 {ft=LoopWord(fact_terms[ev].type)}
+    let bound=fact_hull(fact_bound(entry ev) fact_bound(back bv) at)
+    bound.reason='loop_'
+    bound.witness=at
+    if widen {
+        let orig_lo=bound.lo
+        let orig_hi=bound.hi
+        let before=fact_bound(entry ev)
+        let oi=fact_binding(old place)
+        if oi >=? 0 {
+            let opi=fact_projection_find(old old.bindings[oi].value sel false)
+            if opi >=? 0 {before=fact_bound(old old.projections[opi].value)}
+        }
+        let domain=fact_domain(ft 'loop_' at)
+        if bound.lo <? before.lo {bound.lo=domain.lo}
+        if bound.hi >? before.hi {bound.hi=domain.hi}
+        if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
+    }
+    if refine_active {bound=ref_interval(ft bound)}
+    let fv=fact_new(@s bound FactTerm(type=ft))
+    if fv <=? 0 {return 0}
+    fact_add_projection(@s FactProjection(base sel false fv))
+    fv
 }
 # Widening's threshold for integer local l of loop at: the nearest constant c (or c+1 above,
 # c-1 below) at least `past` (up) or at most it (down) that the loop compares l with directly
@@ -1120,6 +1229,14 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let outer=fact_speculating
     let entry=s
     let header=s
+    let text_sums:array<[int64 FactBound]>=[]
+    if fact_text_whiles.length >? 0 {
+        let tl=fact_text_whiles.get(n)
+        if tl not=? none {
+            let trips=if tl.literal >=? 0 {fact_literal_collection_length(tl.literal 1)} else {fact_length_max()}
+            if trips >=? 0 {text_sums=fact_counted_sums(n entry trips)}
+        }
+    }
     if nodes.ptr[LoopWord(nodes.ptr[n].a)].kind =? 'and_' and fact_cursor_header(n entry @header) {
         if outer >? 0 and fact_loop_bound_demands(n).length =? 0 {
             let dummy_s=FactState(live=false)
@@ -1144,6 +1261,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         fact_cond_out(LoopWord(nodes.ptr[n].a) @body_s @dummy_s true false true);
         edges=fact_loop_body(n @body_s)
         let next=fact_loop_header(@entry edges.back header n true)
+        if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
         settled=fact_loop_stable(header next)
         if settled {break}
         header=next
@@ -1157,6 +1275,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         let same=true
         if loop_header_widened {
             let next=fact_loop_header(@entry edges.back header n false)
+            if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             same=fact_loop_stable(header next)
             if not same {header=next}
         }
@@ -1175,6 +1294,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         # normally. Speculative obligation answers are never published.
         header=entry
         fact_changes(n @header n 'budget')
+        if text_sums.length >? 0 {fact_counted_bounds(@header text_sums)}
     }
     s=fact_while_exit(n @entry @header)
 }
@@ -1194,7 +1314,7 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
 }
 
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
-from p"facts_pushes.dewy" import (fact_carried_assigns fact_growing_lengths fact_iteration_body)
+from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_text_whiles)
 from p"facts_elements.dewy" import (fact_loop_index)
 from p"facts_maps.dewy" import (fact_map_loop)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
@@ -1205,7 +1325,7 @@ from p"facts_compare.dewy" import (fact_compare)
 from p"refine_metadata.dewy" import (refine_storage)
 from p"refine_transfers.dewy" import (ref_assume ref_project)
 from p"type_ops.dewy" import (zonk)
-from p"types.jo" import (is_int prune)
+from p"types.jo" import (fields is_int prune structs)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 # Jo owns the speculation and shared step budget. Bind their places once;

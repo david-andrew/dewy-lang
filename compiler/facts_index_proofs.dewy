@@ -15,7 +15,7 @@ from p"types.jo" import (T_INT T_MATH_INT prune telem tkind tsize types)
 
 from p"ast.jo" import (NF_GLOBAL)
 from p"check.jo" import (FK_LAMBDA LF_DECL LF_ELEMALIAS LF_EXPOSED LF_PARAM LF_QUIET LF_SOAELEM fns lib_dir target_arm64 target_wasm)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
 from p"directives.jo" import (dir_assumed_bounds_any dir_name_assumed_bounds dir_value)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_check_hooks.dewy" import (exact_representation)
@@ -520,12 +520,21 @@ positive_bound_value=(n:IndexWord use_locals:bool):>IndexWord=>$unsafe {
     if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {
         t=prune(ntype(kid(n 0)))
         # (no allocation outgrows the address space: 2^56 bytes on any target)
-        if types.ptr[t].kind =? 'array' {
+        if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'str_' {
             if dir_value(dir_name_assumed_bounds nodes.ptr[n].pos) =? 1 {return -1}
             # An initializer outside a nested opt-out must not seed an
             # assumed local range later reused inside that opt-out.
             if positive_collecting_writes and dir_assumed_bounds_any {return -1}
+            if types.ptr[t].kind =? 'str_' {return IndexWord(1) << 56}
             return if tsize(telem(t)) >? 0 {(IndexWord(1) << 56) // IndexWord(tsize(telem(t)))} else {9223372036854775807}
+        }
+    }
+    if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and nkids(n) =? 1 {
+        let d=IndexWord(fns.ptr[IndexWord(nodes.ptr[n].sym)].decl)
+        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) and name_of(IndexWord(nodes.ptr[d].name)) =? "__dewy_string_length" {
+            if dir_value(dir_name_assumed_bounds nodes.ptr[n].pos) =? 1 {return -1}
+            if positive_collecting_writes and dir_assumed_bounds_any {return -1}
+            return IndexWord(1) << 56
         }
     }
     let modulus:IndexWord=positive_modulus(n)

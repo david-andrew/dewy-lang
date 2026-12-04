@@ -20,6 +20,7 @@ from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fa
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
 from p"facts_index_proofs.dewy" import (positive_bound)
+from p"facts_progress.dewy" import (fact_progress_deferred)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
@@ -160,6 +161,26 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     if not ok {
         let syntax_bound=positive_bound(int64(nodes.ptr[n].a) false)
         if syntax_bound >=? 0 and sa_fits(syntax_bound t) {ok=true}
+    }
+    if not ok and not shader and t =? T_INT and value >? 0 and fact_progress_deferred.length >? 0 {
+        let side=fact_progress_deferred.get(n)
+        if side not=? none {
+            let term=fact_terms[value]
+            if term.op =? 'plus' or term.op =? 'minus' {
+                let step_v=if side =? 1 {term.b} else {term.a}
+                if step_v >? 0 {
+                    let sb=fact_bound(s step_v)
+                    let lim:TransferWord=TransferWord(1) << 56
+                    if not sb.wide and sb.lo >=? (-lim) and sb.hi <=? lim {
+                        let bounded=fact_domain(t)
+                        bounded.lo=max(bounded.lo b.lo)
+                        bounded.hi=min(bounded.hi b.hi)
+                        fact_set_bound(@s value bounded)
+                        ok=true
+                    }
+                }
+            }
+        }
     }
     if fact_speculating =? 0 {
         if exact_decided(n) {ok=ok and exact_proved(n)}

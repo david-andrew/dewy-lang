@@ -6,7 +6,7 @@ from p"ast.jo" import (nodes)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_MAP_GROWN FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactBinding FactIndexes FactProjection FactState fact_empty_index fact_grown_roots fact_implications fact_terms)
 from p"facts_values.dewy" import (fact_type fact_pair_key)
-from p"facts_compare.dewy" import (fact_apart_on fact_distance fact_distance_ref)
+from p"facts_compare.dewy" import (fact_add_fits fact_apart_on fact_distance fact_distance_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_rebind)
 from p"facts_index_writes.dewy" import (fact_add_difference fact_add_projection fact_add_value fact_index_put fact_index_sized)
@@ -1146,7 +1146,7 @@ fj_join_diffs_tail=(@s:FactState @a:FactState @b:FactState at:JoinWord renamed:b
     }
     fj_join_diff_side(@s @a @b common_rows l_chg_mask lm_gen_p lm_val_p lr_gen_p lr_val_p rg rcap)
     fj_join_diff_side(@s @b @a common_rows r_chg_mask rm_gen_p rm_val_p rl_gen_p rl_val_p rg rcap)
-    if nodes.ptr[at].kind =? 'if_' {fj_join_offsets(@s @a @b left right merged binding_pairs)}
+    if nodes.ptr[at].kind =? 'if_' {fj_join_offsets(@s @a @b left right merged merged.length)}
     fj_join_shadowed(@s @a @b left right merged lm_gen_p lm_val_p rm_gen_p rm_val_p lr_gen_p lr_val_p rl_gen_p rl_val_p rg rcap)
 }
 # The binding pair whose value on a's path is v, renamed by the join (its value
@@ -1374,6 +1374,37 @@ fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:
                     found.push(direction)
                     found.push(c)
                     found.push(best)
+                } else if (direction =? 1 and rl + hi >? 0) or (direction =? 0 and rl - lo >? 0) {
+                    # One hop through a stepped counter (`lines += 1` before `if ... rejected += 1`):
+                    # if `base - c <= rl` and `c - c2 <= rl2` (< 0), test `m - c2 <= rl + rl2 + hi`.
+                    let ri2=fact_difference_head(s c direction)
+                    let hops:JoinWord=0
+                    loop ri2 >=? 0 and hops <? 4 {
+                        let row2=s.differences.ptr[ri2]
+                        ri2=fact_difference_next(s ri2 direction)
+                        hops += 1
+                        let rl2:JoinWord=JoinWord(row2.limit)
+                        if rl2 >=? 0 {continue}
+                        let c2:JoinWord=if direction =? 1 {JoinWord(row2.b)} else {JoinWord(row2.a)}
+                        if c2 =? base or c2 =? m or c2 =? c or JoinWord(found.length) >? 24 {continue}
+                        if not fact_add_fits(rl rl2) {continue}
+                        let rsum:JoinWord=rl + rl2
+                        let first2:JoinWord=if direction =? 1 {rsum + lo} else {rsum - hi}
+                        let d20:JoinWord=if direction =? 1 {rsum + hi} else {rsum - lo}
+                        let d2:JoinWord=if d20 <? 0 {d20} else {0}
+                        let best2:JoinWord=1
+                        loop d2 >=? first2 {
+                            let both2=if direction =? 1 {fact_distance_ref(@a lv c2 d2) and fact_distance_ref(@b rv c2 d2)} else {fact_distance_ref(@a c2 lv d2) and fact_distance_ref(@b c2 rv d2)}
+                            if not both2 {break}
+                            best2=d2
+                            d2 -= 1
+                        }
+                        if best2 <=? 0 {
+                            found.push(direction)
+                            found.push(c2)
+                            found.push(best2)
+                        }
+                    }
                 }
             }
         }
