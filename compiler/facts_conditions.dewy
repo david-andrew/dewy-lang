@@ -28,7 +28,7 @@ from p"types.jo" import (T_BOOL T_INT T_U64 is_union types)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 ConditionWord:type=int64<overflow='wrap'>
-FactCondMeta:type=[reason:FactBound value:int64=0]
+FactCondMeta:type=[reason:FactBound value:int64=0 negated:bool=false]
 
 fact_cond_implications_only=(s:FactState):>bool=>$unsafe {
     let nc:ConditionWord=s.conditional.length
@@ -177,7 +177,8 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
     let membership_owner=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
     let membership=membership_owner and string_set_tests.has(n)
     if not membership and k =? 'not_' {
-        return fact_cond_out(ConditionWord(nodes.ptr[n].a) @state @other need_state need_other (not sense))
+        let m=fact_cond_out(ConditionWord(nodes.ptr[n].a) @state @other need_state need_other (not sense))
+        return FactCondMeta(m.reason m.value (not m.negated))
     }
     if not membership and (k =? 'and_' or k =? 'or_') {
         let same_side=(k =? 'and_') =? sense
@@ -269,12 +270,12 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
             let either=fact_speculating =? 0 and fact_either_wanted & want_bit not=? 0 and a_sc_live and other_b.live
             if either and ma.value not=? 0 and mb.value not=? 0 {
                 let joined=fact_join(other other_b n)
-                fact_either(@joined ma.value @other (not sense) mb.value @other_b (not sense))
+                fact_either(@joined ma.value @other ((not sense) not=? ma.negated) mb.value @other_b ((not sense) not=? mb.negated))
                 other=joined
             } else if either and (ma.value =? 0) not=? (mb.value =? 0) {
                 let joined=fact_join(other other_b n)
-                if ma.value =? 0 {fact_either_grouped(@joined ConditionWord(nodes.ptr[n].a) mb.value @other_b sense membership_owner)}
-                else {fact_either_grouped(@joined ConditionWord(nodes.ptr[n].b) ma.value @other sense membership_owner)}
+                if ma.value =? 0 {fact_either_grouped(@joined ConditionWord(nodes.ptr[n].a) mb.value @other_b sense ((not sense) not=? mb.negated) membership_owner)}
+                else {fact_either_grouped(@joined ConditionWord(nodes.ptr[n].b) ma.value @other sense ((not sense) not=? ma.negated) membership_owner)}
                 other=joined
             } else {
                 fact_join_into(@other @other_b n)
@@ -372,7 +373,7 @@ fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool
         if need_other {other=state}
         if fact_speculating =? 0 and fact_either_wanted & want_bit not=? 0 and a_sc_live and sc_b.live and ma.value not=? 0 and mb.value not=? 0 {
             let joined=fact_join(sc_a sc_b n)
-            fact_either(@joined ma.value @sc_a sense mb.value @sc_b sense)
+            fact_either(@joined ma.value @sc_a (sense not=? ma.negated) mb.value @sc_b (sense not=? mb.negated))
             state=joined
         } else {
             fact_join_into(@sc_a @sc_b n)
@@ -583,7 +584,7 @@ fact_either=(@s:FactState x:ConditionWord @xs:FactState x_truth:bool y:Condition
 # state s, as their operands hold the same values there; fact_either keeps at
 # most 8 records. Only when an if's branch leaves or has an else wants it.
 # O(leaves), at most 4.
-fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @single_state:FactState sense:bool membership_owner:bool):>void=>$unsafe {
+fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @single_state:FactState sense:bool single_truth:bool membership_owner:bool):>void=>$unsafe {
     let dual=if sense {'or_'} else {'and_'}
     if nodes.ptr[grouped].kind not=? dual {return}
     let leaves:array<int64>=[]
@@ -597,7 +598,7 @@ fact_either_grouped=(@s:FactState grouped:ConditionWord single:ConditionWord @si
         if not s.live {return}
         let v=fact_capture(leaf @s)
         let leaf_state=s
-        fact_either(@s v @leaf_state (not sense) single @single_state (not sense))
+        fact_either(@s v @leaf_state (not sense) single @single_state single_truth)
     }
 }
 # Leaf v (captured in state vs) at truth as (op, left kind, left, right
@@ -616,7 +617,7 @@ fact_leaf_literal=(@s:FactState v:ConditionWord @vs:FactState truth:bool):>[Tok 
         b=t.b
         kb=0
     }
-    else if t.op not=? 'eof' or t.type not=? 0 and fact_type(t.type) not=? T_BOOL {return blank}
+    else if (t.op not=? 'eof' and t.op not=? 'kw_and' and t.op not=? 'kw_or' and t.op not=? 'kw_not' and t.op not=? 'kw_in' and t.op not=? 'arrow') or t.type not=? 0 and fact_type(t.type) not=? T_BOOL {return blank}
     let ka:ConditionWord=0
     if fact_type(fact_terms[a].type) =? T_U64 or kb =? 0 and fact_type(fact_terms[b].type) =? T_U64 {return blank}
     a=fact_leaf_operand(@s a vs)

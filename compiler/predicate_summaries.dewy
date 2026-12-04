@@ -2,41 +2,243 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 
 from p"checked_eval.dewy" import cx_token
-from p"ast.jo" import NF_RECORD
-from p"ast.jo" import (NF_EXPLICIT_INTEGER NF_U64 has_flag kid nkids nodes)
-from p"check.jo" import (FK_INIT LF_MUTPARAM fns locals)
+from p"ast.jo" import (NF_ALIASDECL NF_EXPLICIT_INTEGER NF_GENERIC NF_GLOBAL NF_RECORD NF_U64 has_flag kid nkids nodes)
+from p"check.jo" import (FK_INIT LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns globals locals)
 from p"checker_tokens.dewy" import (Tok)
+from p"effects.jo" import (effect_summaries)
 from p"expr.jo" import (CV IN)
 from p"facts_conditions.dewy" import (fact_present_test)
-from p"facts.jo" import (FactState)
+from p"facts.jo" import (FactState fact_terms)
+from p"facts_library.dewy" import (fact_empty_array_call fact_entry_count_call)
+from p"facts_maps.dewy" import (fact_map_builtin_key fact_map_call fact_map_member_key fact_map_optional)
 from p"facts_slice_builder.dewy" import (fact_comparison_raw)
+from p"facts_text.dewy" import (fact_string_call)
+from p"facts_value_queries.dewy" import (fact_binding)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
 from p"facts_index_writes.dewy" import (fact_constant fact_new)
+from p"nd_contracts.jo" import (fact_nd_call fact_nd_reads_only)
+from p"nd_contract_ops.dewy" import (fact_nd_dim)
 from p"ownership.jo" import (ownership_fact_cleanup)
 from p"facts_forgets.dewy" import (fact_drop_pending)
-from p"predicate_facts.jo" import (FactPredicate fact_predicate_nodes fact_predicates)
-from p"refine_metadata.dewy" import (ref_encoded refine_storage)
+from p"predicate_facts.jo" import (FactPredicate fact_predicate_lambdas fact_predicate_nodes fact_predicates)
+from p"refine_metadata.dewy" import (ref_encoded refine_storage representation_type)
+from p"effect_types.dewy" import (PlaceIdentity)
 from p"refinement_types.dewy" import (FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 is_int tkind)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 PredicateWord:type=int64<overflow='wrap'>
-fact_predicate_tree=(n:PredicateWord params:dict<int64 int64> @budget:PredicateWord):>PredicateWord=>$unsafe {
+const PF_IMMUT_MASK=LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_MUTPARAM | LF_ALIAS | LF_BYREF
+
+fact_predicate_record_lambda=(n:PredicateWord):>void=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'vardecl' or has_flag(n NF_GLOBAL) or nkids(n) not=? 0 {return}
+    let l=PredicateWord(nodes.ptr[n].sym)
+    let rhs=PredicateWord(nodes.ptr[n].b)
+    if l <=? 0 or rhs <=? 0 {return}
+    if PredicateWord(locals.ptr[l].flags) & PF_IMMUT_MASK not=? 0 {return}
+    if nodes.ptr[rhs].kind =? 'conv' and nodes.ptr[rhs].aux =? int32(int64(CV.refinement)) {rhs=PredicateWord(nodes.ptr[rhs].a)}
+    if nodes.ptr[rhs].kind =? 'fnref' and nodes.ptr[rhs].aux =? int32(2) {rhs=PredicateWord(nodes.ptr[rhs].a)}
+    if rhs <=? 0 {return}
+    let rk=nodes.ptr[rhs].kind
+    if rk =? 'lambda' and not has_flag(rhs NF_GENERIC) and nodes.ptr[rhs].sym >? 0 {
+        fact_predicate_lambdas[l]=PredicateWord(nodes.ptr[rhs].sym)
+    } else if rk =? 'fnref' and nodes.ptr[rhs].aux =? int32(0) and nodes.ptr[rhs].sym >? 0 {
+        fact_predicate_lambdas[l]=PredicateWord(nodes.ptr[rhs].sym)
+    } else if rk =? 'ident' and nodes.ptr[rhs].aux =? int32(1) {
+        let prev=fact_predicate_lambdas.get(PredicateWord(nodes.ptr[rhs].sym))
+        if prev not=? none {fact_predicate_lambdas[l]=prev}
+    }
+}
+
+fact_predicate_callee=(n:PredicateWord):>PredicateWord=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' {return 0}
+    if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {return PredicateWord(nodes.ptr[n].sym)}
+    if nodes.ptr[n].aux not=? int32(1) {return 0}
+    let a=PredicateWord(nodes.ptr[n].a)
+    if a <=? 0 {return 0}
+    if nodes.ptr[a].kind =? 'conv' and nodes.ptr[a].aux =? int32(int64(CV.refinement)) {a=PredicateWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'fnref' and nodes.ptr[a].aux =? int32(2) {a=PredicateWord(nodes.ptr[a].a)}
+    if a <=? 0 {return 0}
+    let ak=nodes.ptr[a].kind
+    if ak =? 'lambda' and not has_flag(a NF_GENERIC) and nodes.ptr[a].sym >? 0 {return PredicateWord(nodes.ptr[a].sym)}
+    if ak =? 'ident' and nodes.ptr[a].aux =? int32(1) and fact_predicate_lambdas.length >? 0 {
+        return fact_predicate_lambdas.get(PredicateWord(nodes.ptr[a].sym)) ?? 0
+    }
+    0
+}
+
+fact_pred_const_bool_ret=(n0:PredicateWord):>PredicateWord=>$unsafe {
+    let n=n0
+    if n <=? 0 {return -1}
+    if nodes.ptr[n].kind =? 'block' {
+        if nkids(n) not=? 1 {return -1}
+        n=kid(n 0)
+    }
+    if nodes.ptr[n].kind not=? 'return_' {return -1}
+    let a=PredicateWord(nodes.ptr[n].a)
+    if a <=? 0 or nodes.ptr[a].kind not=? 'bool_lit' {return -1}
+    if nodes.ptr[a].ival not=? 0 {1} else {0}
+}
+
+fact_pred_negate=(node:PredicateWord):>PredicateWord=>{
+    if node <=? 0 {return 0}
+    let existing=fact_predicate_nodes[node]
+    if existing.op =? 'kw_not' and existing.a >? 0 {return existing.a}
+    fact_predicate_nodes.push(FactPredicate(op='kw_not' a=node))
+    fact_predicate_nodes.length - 1
+}
+
+fact_pred_and=(a:PredicateWord b:PredicateWord):>PredicateWord=>{
+    if a =? 0 {return b}
+    if b =? 0 {return a}
+    fact_predicate_nodes.push(FactPredicate(op='kw_and' a=a b=b))
+    fact_predicate_nodes.length - 1
+}
+
+# Bounded purity check for unmodeled guards or tail expressions of a boolean
+# helper so one-way true-implications never drop caller-visible mutations.
+fact_predicate_pure=(n:PredicateWord @budget:PredicateWord):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    if budget <=? 0 {return false}
+    budget -= 1
+    let k=nodes.ptr[n].kind
+    match k {
+        <'int_lit'|'bool_lit'|'float_lit'|'none_lit'|'null_lit'|'dotname'> => {return true}
+        <'str_lit'> => {return nodes.ptr[n].aux =? 0 and nkids(n) =? 0}
+        <'ident'> => {
+            if nodes.ptr[n].aux =? int32(1) {return true}
+            if nodes.ptr[n].aux =? int32(2) {
+                let g=PredicateWord(nodes.ptr[n].sym)
+                return g >? 0 and g <? globals.length and globals.ptr[g].is_const
+            }
+            return false
+        }
+        <'return_'|'exprstmt'|'unary'|'not_'|'conv'|'unwrap'|'narrow'|'istype'|'field'> => {
+            return fact_predicate_pure(PredicateWord(nodes.ptr[n].a) @budget)
+        }
+        <'and_'|'or_'|'index'> => {
+            return fact_predicate_pure(PredicateWord(nodes.ptr[n].a) @budget) and fact_predicate_pure(PredicateWord(nodes.ptr[n].b) @budget)
+        }
+        <'binary'> => {
+            if nodes.ptr[n].aux not=? 0 {return false}
+            return fact_predicate_pure(PredicateWord(nodes.ptr[n].a) @budget) and fact_predicate_pure(PredicateWord(nodes.ptr[n].b) @budget)
+        }
+        <'intrinsic'> => {
+            if nodes.ptr[n].aux not=? int32(int64(IN.len)) or nkids(n) not=? 1 {return false}
+            return fact_predicate_pure(kid(n 0) @budget)
+        }
+        <'block'> => {
+            let nk=nkids(n)
+            if nk =? 0 or nk >? 8 {return false}
+            loop i in [0..nk - 1) {
+                let c=kid(n i)
+                if nodes.ptr[c].kind not=? 'vardecl' or has_flag(c NF_GLOBAL) or nkids(c) not=? 0 {return false}
+                if not has_flag(c NF_ALIASDECL) and not fact_predicate_pure(PredicateWord(nodes.ptr[c].b) @budget) {return false}
+            }
+            return fact_predicate_pure(kid(n nk - 1) @budget)
+        }
+        <'call'> => {
+            if nodes.ptr[n].aux not=? int32(0) or nodes.ptr[n].sym <=? 0 {return false}
+            let callee=PredicateWord(nodes.ptr[n].sym)
+            let ok=fact_string_call(n) =? 1 or fact_empty_array_call(n) or fact_entry_count_call(n) or fact_nd_reads_only(n)
+            if not ok and nkids(n) =? 2 {
+                let mc=fact_map_call(n)
+                if (mc =? 1 or mc =? 6) and fact_map_builtin_key(representation_type(ntype(kid(n 1)))) {ok=true}
+            }
+            if not ok and callee <? effect_summaries.length and effect_summaries.ptr[callee].done {
+                let es=effect_summaries.ptr + callee
+                if not es[0].cut and es[0].callbacks =? 0 and not es[0].opaque_other {
+                    ok=true
+                    loop event in es[0].events {
+                        let ek=event.atom.kind
+                        if ek not=? 'read' and ek not=? 'panic' {ok=false; break}
+                    }
+                }
+            }
+            if not ok {return false}
+            loop i in [0..nkids(n)) {
+                if not fact_predicate_pure(kid(n i) @budget) {return false}
+            }
+            return true
+        }
+        _ => {return false}
+    }
+}
+
+fact_predicate_tree=(n:PredicateWord scope:dict<int64 int64> @budget:PredicateWord):>PredicateWord=>$unsafe {
     if n <=? 0 or budget <=? 0 {return 0}
     budget -= 1
     let k=nodes.ptr[n].kind
     if k =? 'block' {
-        if nkids(n) =? 0 {return 0}
-        let scope=params
-        loop i in [0..nkids(n) - 1) {
+        let nk=nkids(n)
+        if nk =? 0 {return 0}
+        let local_scope=scope
+        let guards:array<int64>=[]
+        let unmodeled_guard=false
+        loop i in [0..nk - 1) {
             let c=kid(n i)
-            if budget <=? 0 or nodes.ptr[c].kind not=? 'vardecl' or node_aux2(nodes.ptr[c].op_ext) not=? 1 or nkids(c) not=? 0 {return 0}
-            budget -= 1
-            let source=PredicateWord(nodes.ptr[c].b)
-            if source <=? 0 or nodes.ptr[source].kind not=? 'ident' or nodes.ptr[source].aux not=? 1 or not params.has(PredicateWord(nodes.ptr[source].sym)) {return 0}
-            scope[PredicateWord(nodes.ptr[c].sym)]=params[PredicateWord(nodes.ptr[source].sym)]
+            if budget <=? 0 or c <=? 0 {return 0}
+            let ck=nodes.ptr[c].kind
+            if ck =? 'vardecl' {
+                if has_flag(c NF_GLOBAL) or nkids(c) not=? 0 {return 0}
+                if has_flag(c NF_ALIASDECL) {continue}
+                let l=PredicateWord(nodes.ptr[c].sym)
+                if l <=? 0 or l >=? locals.length or PredicateWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_MUTPARAM | LF_CAPTURED) not=? 0 {return 0}
+                budget -= 1
+                let source=PredicateWord(nodes.ptr[c].b)
+                let rv=fact_predicate_tree(source local_scope @budget)
+                if rv not=? 0 {local_scope[l]=rv}
+                else {
+                    let pb:PredicateWord=32
+                    if not fact_predicate_pure(source @pb) {return 0}
+                }
+            } else if ck =? 'if_' and nodes.ptr[c].c =? 0 {
+                let rb=fact_pred_const_bool_ret(PredicateWord(nodes.ptr[c].b))
+                if rb =? 0 {
+                    budget -= 1
+                    let g=fact_predicate_tree(PredicateWord(nodes.ptr[c].a) local_scope @budget)
+                    if g not=? 0 {guards.push(fact_pred_negate(g))}
+                    else {
+                        let pb:PredicateWord=32
+                        if not fact_predicate_pure(PredicateWord(nodes.ptr[c].a) @pb) {return 0}
+                        unmodeled_guard=true
+                    }
+                } else if rb =? 1 and i =? nk - 2 and fact_pred_const_bool_ret(kid(n nk - 1)) =? 0 {
+                    budget -= 1
+                    let g=fact_predicate_tree(PredicateWord(nodes.ptr[c].a) local_scope @budget)
+                    if g =? 0 {return 0}
+                    let res:PredicateWord=0
+                    loop gd in guards {res=fact_pred_and(res gd)}
+                    res=fact_pred_and(res g)
+                    if unmodeled_guard {fact_predicate_nodes[res].true_only=true}
+                    return res
+                } else {return 0}
+            } else if ck =? 'exprstmt' {
+                let inner=PredicateWord(nodes.ptr[c].a)
+                let nd=if inner >? 0 and nodes.ptr[inner].kind =? 'call' {fact_nd_call(inner)} else {0}
+                if nd =? 102 or nd =? 103 {continue}
+                return 0
+            } else {return 0}
         }
-        return fact_predicate_tree(kid(n nkids(n) - 1) scope @budget)
+        let last=kid(n nk - 1)
+        let tail=fact_predicate_tree(last local_scope @budget)
+        let g_root:PredicateWord=0
+        loop gd in guards {g_root=fact_pred_and(g_root gd)}
+        if tail not=? 0 {
+            let tn=fact_predicate_nodes[tail]
+            let is_true=tn.op =? 'eof' and tn.parameter <? 0 and tn.capture =? 0 and tn.a =? 0 and tn.literal =? 1
+            let res=if is_true and g_root not=? 0 {g_root} else {fact_pred_and(g_root tail)}
+            if unmodeled_guard {fact_predicate_nodes[res].true_only=true}
+            return res
+        }
+        if g_root not=? 0 {
+            let pb:PredicateWord=48
+            if fact_predicate_pure(last @pb) {
+                fact_predicate_nodes[g_root].true_only=true
+                return g_root
+            }
+        }
+        return 0
     }
     # Comparison checking widens lengths and scalar elements to int. Only
     # integer widenings into a signed host word or mathematical int preserve
@@ -44,23 +246,51 @@ fact_predicate_tree=(n:PredicateWord params:dict<int64 int64> @budget:PredicateW
     if k =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.int_)) and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) {
         let a=PredicateWord(nodes.ptr[n].a)
         let t=fact_type(ntype(a))
-        if is_int(t) and t not=? T_U64 and (t not=? T_MATH_INT or ntype(n) =? T_MATH_INT) {return fact_predicate_tree(a params @budget)}
+        if is_int(t) and t not=? T_U64 and (t not=? T_MATH_INT or ntype(n) =? T_MATH_INT) {return fact_predicate_tree(a scope @budget)}
         return 0
     }
-    if k =? 'return_' or k =? 'exprstmt' {return fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)}
-    let term=FactPredicate()
-    if k =? 'ident' and nodes.ptr[n].aux =? 1 {
-        if not params.has(PredicateWord(nodes.ptr[n].sym)) {return 0}
-        term.parameter=params[PredicateWord(nodes.ptr[n].sym)]
+    if k =? 'return_' or k =? 'exprstmt' {return fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)}
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let sym=PredicateWord(nodes.ptr[n].sym)
+        if not scope.has(sym) {return 0}
+        return scope[sym]
     }
-    else if k =? 'int_lit' or k =? 'bool_lit' {
+    let term=FactPredicate()
+    if k =? 'int_lit' or k =? 'bool_lit' {
         if fact_type(ntype(n)) =? T_U64 or has_flag(n NF_U64) {return 0}
         term.literal=ref_encoded(nodes.ptr[n].ival ntype(n))
     }
     else if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 and tkind(fact_type(ntype(kid(n 0)))) =? 'array' {
         term.length=true
-        term.a=fact_predicate_tree(kid(n 0) params @budget)
+        term.a=fact_predicate_tree(kid(n 0) scope @budget)
         if term.a =? 0 {return 0}
+    }
+    else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nkids(n) =? 1 {
+        let nd=fact_nd_call(n)
+        if nd =? 100 or nd =? 101 {
+            term.nd_dim=true
+            term.a=fact_predicate_tree(kid(n 0) scope @budget)
+            if term.a =? 0 {return 0}
+            fact_predicate_nodes.push(FactPredicate(literal=if nd =? 100 {0} else {1}))
+            term.b=fact_predicate_nodes.length - 1
+        } else {return 0}
+    }
+    else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nkids(n) =? 2 {
+        let nd=fact_nd_call(n)
+        if nd =? 6 {
+            term.nd_dim=true
+            term.a=fact_predicate_tree(kid(n 0) scope @budget)
+            term.b=fact_predicate_tree(kid(n 1) scope @budget)
+            if term.a =? 0 or term.b =? 0 {return 0}
+        } else {
+            let mc=fact_map_call(n)
+            if (mc =? 1 or (mc =? 6 and fact_map_optional(n))) and fact_map_builtin_key(representation_type(ntype(kid(n 1)))) {
+                if mc =? 1 {term.map_has=true} else {term.map_get=true}
+                term.a=fact_predicate_tree(kid(n 0) scope @budget)
+                term.b=fact_predicate_tree(kid(n 1) scope @budget)
+                if term.a =? 0 or term.b =? 0 {return 0}
+            } else {return 0}
+        }
     }
     else if k =? 'index' and nodes.ptr[n].b not=? 0 {
         let t=fact_type(ntype(PredicateWord(nodes.ptr[n].a)))
@@ -70,7 +300,7 @@ fact_predicate_tree=(n:PredicateWord params:dict<int64 int64> @budget:PredicateW
         let record=tkind(e) =? 'struct_'
         if (tkind(t) not=? 'array' and tkind(t) not=? 'fixed') or not record and (not fact_scalar(e) or e =? T_U64 or not is_int(e) and e not=? T_BOOL) {return 0}
         term.element=ntype(n)
-        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)
+        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)
         let index=PredicateWord(nodes.ptr[n].b)
         # Index checking inserts a checked host-word boundary for `int`.
         # On a returning read it preserves the index. Never peel a written
@@ -79,25 +309,32 @@ fact_predicate_tree=(n:PredicateWord params:dict<int64 int64> @budget:PredicateW
             budget -= 1
             index=PredicateWord(nodes.ptr[index].a)
         }
-        term.b=fact_predicate_tree(index params @budget)
+        term.b=fact_predicate_tree(index scope @budget)
         if term.a =? 0 or term.b =? 0 {return 0}
     }
     else if k =? 'field' and nodes.ptr[n].aux >=? 0 and tkind(fact_type(ntype(PredicateWord(nodes.ptr[n].a)))) =? 'struct_' {
         # (a record field, read as fc_field reads it: a projection of the record's value)
         term.field=PredicateWord(nodes.ptr[n].name)
         term.field_type=refine_storage(n ntype(n))
-        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)
+        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)
         if term.a =? 0 {return 0}
     }
     else if k =? 'istype' and (nodes.ptr[n].aux =? -1 or nodes.ptr[n].aux =? -2) and tkind(fact_type(ntype(PredicateWord(nodes.ptr[n].a)))) =? 'opt' {
+        let inner=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)
+        if inner =? 0 {return 0}
+        if fact_predicate_nodes[inner].map_get {
+            fact_predicate_nodes.push(FactPredicate(map_has=true a=fact_predicate_nodes[inner].a b=fact_predicate_nodes[inner].b))
+            let mh=fact_predicate_nodes.length - 1
+            if nodes.ptr[n].aux =? -2 {return mh}
+            return fact_pred_negate(mh)
+        }
         term.op='kw_is'
         term.literal=if nodes.ptr[n].aux =? -2 {1} else {0}
-        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)
-        if term.a =? 0 {return 0}
+        term.a=inner
     }
     else if k =? 'not_' {
         term.op='kw_not'
-        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)
+        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)
         if term.a =? 0 {return 0}
     }
     else if k =? 'and_' or k =? 'or_' or k =? 'binary' and nodes.ptr[n].aux =? 0 and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) {
@@ -107,49 +344,91 @@ fact_predicate_tree=(n:PredicateWord params:dict<int64 int64> @budget:PredicateW
             if not is_int(a) or not is_int(b) or a =? T_U64 or b =? T_U64 {return 0}
         }
         term.op=if k =? 'and_' {Tok.kw_and} else if k =? 'or_' {Tok.kw_or} else {cx_token(int64(node_op(nodes.ptr[n].op_ext)))}
-        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) params @budget)
-        term.b=fact_predicate_tree(PredicateWord(nodes.ptr[n].b) params @budget)
+        term.a=fact_predicate_tree(PredicateWord(nodes.ptr[n].a) scope @budget)
+        term.b=fact_predicate_tree(PredicateWord(nodes.ptr[n].b) scope @budget)
         if term.a =? 0 or term.b =? 0 {return 0}
     }
     else {return 0}
+    if (term.a >? 0 and fact_predicate_nodes[term.a].map_get) or (term.b >? 0 and fact_predicate_nodes[term.b].map_get) {return 0}
     fact_predicate_nodes.push(term)
     fact_predicate_nodes.length - 1
 }
+
 fact_predicate_summary=(f:PredicateWord):>PredicateWord=>$unsafe {
     let known=fact_predicates.get(f)
     if known not=? none {return known}
-    if fns.ptr[f].state not=? 2 {return 0}
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 {return 0}
     fact_predicates[f]=0
-    if fns.ptr[f].body =? 0 or fns.ptr[f].caps.length not=? 0 or fns.ptr[f].kind =? FK_INIT {return 0}
-    let params=dict<int64 int64>()
+    if fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT {return 0}
+    let start=fact_predicate_nodes.length
+    let scope=dict<int64 int64>()
     loop i in [0..fns.ptr[f].params.length) {
         let l=fns.ptr[f].params[i]
-        if PredicateWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {return 0}
-        params[l]=i
+        if PredicateWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {
+            fact_predicate_nodes.truncate(start)
+            return 0
+        }
+        fact_predicate_nodes.push(FactPredicate(parameter=i))
+        scope[l]=fact_predicate_nodes.length - 1
     }
-    let start=fact_predicate_nodes.length
+    loop cap in fns.ptr[f].caps {
+        let inn=PredicateWord(cap.inner)
+        let outer=PredicateWord(cap.outer)
+        if inn <=? 0 or outer <=? 0 or PredicateWord(locals.ptr[inn].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 or PredicateWord(locals.ptr[outer].flags) & PF_IMMUT_MASK not=? 0 {
+            fact_predicate_nodes.truncate(start)
+            return 0
+        }
+        fact_predicate_nodes.push(FactPredicate(capture=outer))
+        scope[inn]=fact_predicate_nodes.length - 1
+    }
     let budget:PredicateWord=48
-    let root=fact_predicate_tree(PredicateWord(fns.ptr[f].body) params @budget)
+    let root=fact_predicate_tree(PredicateWord(fns.ptr[f].body) scope @budget)
+    if root not=? 0 and fact_predicate_nodes[root].map_get {root=0}
     # Only a recognized predicate demands its exit footprint. Unrelated owners
     # do not disable summaries; cleanup that may change their inputs does.
-    # The syntax walk is bounded at 48 nodes; footprint work is cached per
+    # The syntax walk is bounded at 64 nodes; footprint work is cached per
     # body/type by facts_forgets, with indexed lookups on later demands.
     if root not=? 0 and ownership_fact_cleanup and fact_drop_pending(f) {root=0}
     if root =? 0 {fact_predicate_nodes.truncate(start)}
     fact_predicates[f]=root
     root
 }
-fact_predicate_apply=(root:PredicateWord values:array<int64> @s:FactState):>PredicateWord=>{
+
+fact_predicate_apply_node=(root:PredicateWord call:PredicateWord values:array<int64> @s:FactState):>PredicateWord=>$unsafe {
     let term=fact_predicate_nodes[root]
     if term.parameter >=? 0 {return if term.parameter <? values.length {values[term.parameter]} else {0}}
+    if term.capture >? 0 {
+        let bi=fact_binding(s PlaceIdentity('local' PredicateWord(locals.ptr[term.capture].owner) term.capture))
+        if bi <? 0 {return 0}
+        return s.bindings.ptr[bi].value
+    }
+    if term.map_get {return 0}
     if term.a =? 0 {return fact_constant(@s term.literal)}
-    let a=fact_predicate_apply(term.a values @s)
+    let a=fact_predicate_apply_node(term.a call values @s)
     if a =? 0 {return 0}
     if term.op =? 'kw_is' {return fact_present_test(@s a term.literal)}
     if term.length {return fact_project(@s a (-1) false T_INT)}
     if term.field not=? 0 {return fact_project(@s a term.field false term.field_type)}
-    let b=if term.b =? 0 {0} else {fact_predicate_apply(term.b values @s)}
+    let b=if term.b =? 0 {0} else {fact_predicate_apply_node(term.b call values @s)}
     if term.b not=? 0 and b =? 0 {return 0}
+    if term.nd_dim {
+        let ap=fact_predicate_nodes[term.a].parameter
+        let ac=fact_predicate_nodes[term.a].capture
+        let at=if ap >=? 0 and call >? 0 and ap <? nkids(call) {ntype(kid(call ap))} else if ac >? 0 {PredicateWord(locals.ptr[ac].type)} else {fact_terms[a].type}
+        return fact_nd_dim(@s a at b)
+    }
+    if term.map_has {
+        let bp=fact_predicate_nodes[term.b].parameter
+        let ke=if bp >=? 0 and call >? 0 and bp <? nkids(call) {kid(call bp)} else {0}
+        return fact_map_member_key(@s a ke b)
+    }
     if term.element not=? 0 {return fact_project(@s a b true term.element)}
     fact_new(@s fact_domain(T_BOOL) FactTerm(term.op a b))
+}
+
+fact_predicate_apply=(root:PredicateWord call:PredicateWord values:array<int64> @s:FactState):>PredicateWord=>{
+    let v=fact_predicate_apply_node(root call values @s)
+    if v =? 0 {return 0}
+    if fact_predicate_nodes[root].true_only {return fact_new(@s fact_domain(T_BOOL) FactTerm(Tok.arrow 0 v))}
+    v
 }

@@ -40,6 +40,7 @@ from p"effect_values.dewy" import (effect_value)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effects.jo" import (effect_summaries)
 from p"checks_thin_expr.dewy" import (is_map_type)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"facts.jo" import (FACT_CAP FACT_STEPS FactProjection FactSlice FactState FactSummary fact_summary_acc fact_summary_assumed fact_summary_entry fact_summary_field fact_summary_fields fact_summary_places_only fact_summary_shape_mask fact_summary_shapes fact_summary_used fact_hull_owner fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_probe_on fact_push_frames fact_query fact_slice fact_speculating fact_step_limit fact_summary_owner fact_terms)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_routes.dewy" import (fact_read)
@@ -246,7 +247,7 @@ mem_contains_fn=(f:MemWord):>bool=>$unsafe {
             if MemWord(locals.ptr[l].flags) & LF_MUTPARAM not=? 0 {ok=false}
         }
         let ct=fact_type(fns.ptr[f].ptypes[0])
-        if types.ptr[ct].kind not=? 'struct_' or is_map_type(ct) {ok=false}
+        if types.ptr[ct].kind not=? 'struct_' or is_map_type(ct) or is_dewy_set_type(ct) {ok=false}
     }
     mem_kinds[f]=if ok {1} else {2}
     ok
@@ -438,7 +439,7 @@ mem_capture=(n:MemWord @s:FactState values:array<int64> f:MemWord):>MemWord=>{
     let member=fact_new(@s fact_domain(T_BOOL) FactTerm('gt' atom fact_constant(@s 0)))
     let predicate=fact_predicate_summary(f)
     if predicate =? 0 {return member}
-    let unfolded=fact_predicate_apply(predicate values @s)
+    let unfolded=fact_predicate_apply(predicate n values @s)
     if unfolded =? 0 {return member}
     fact_new(@s fact_domain(T_BOOL) FactTerm('kw_in' member unfolded))
 }
@@ -2113,6 +2114,7 @@ mem_member_pass=(f:MemWord i:MemWord path:array<int64> ct:MemWord id:string):>Me
         if plain[1] {mem_pass_fresh[mem_fresh_key(f i path)]=true}
         return MemEffect[MEM_KEEPS closed=mem_closed_pass(f i path ct ht cf)]
     }
+    if types.ptr[fact_type(ht)].kind not=? 'struct_' {return MemEffect[]}
     let hk=mem_type_key(ht)
     let si=MemWord(types.ptr[fact_type(ht)].st)
     let tried:MemWord=0
@@ -2272,7 +2274,7 @@ mem_unfold=(@s:FactState f0:MemWord c0:MemWord h0:MemWord):>MemWord=>$unsafe {
     loop _ in [0..4) {
         if f =? 0 or c =? 0 or h =? 0 {return 0}
         let predicate=fact_predicate_summary(f)
-        if predicate not=? 0 {return fact_predicate_apply(predicate [c h] @s)}
+        if predicate not=? 0 {return fact_predicate_apply(predicate 0 [c h] @s)}
         let d=mem_delegate(f)
         if d.callee =? 0 {return 0}
         let c2=mem_follow(@s d.container c h)

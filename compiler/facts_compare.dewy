@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"ast.jo" import (kid nodes)
+from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (fns)
 from p"checker_tokens.dewy" import (Tok)
 from p"facts.jo" import (FACT_CAP FACT_RECORD FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_shared_literals fact_terms)
@@ -1222,6 +1222,10 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         if truth {fact_assume(@s t_b true)}
         return
     }
+    if t_op =? 'arrow' {
+        if truth {fact_assume(@s t_b true)}
+        return
+    }
     if not fact_comparison(t_op) {
         # This Boolean remembers the evaluated operands' lengths, not their
         # mutable source places. Reassigning either operand cannot reuse it.
@@ -1563,6 +1567,12 @@ fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound):>void=>{
 fact_saved_boolean=(n0:CompareWord):>bool=>$unsafe {
     let n=n0
     loop n >? 0 and nodes.ptr[n].kind =? 'not_' {n=CompareWord(nodes.ptr[n].a)}
+    if n >? 0 and nodes.ptr[n].kind =? 'block' and nkids(n) >=? 2 and nkids(n) <=? 8 {
+        let last=kid(n nkids(n) - 1)
+        if nodes.ptr[last].kind =? 'exprstmt' {last=CompareWord(nodes.ptr[last].a)}
+        n=last
+        loop n >? 0 and nodes.ptr[n].kind =? 'not_' {n=CompareWord(nodes.ptr[n].a)}
+    }
     n >? 0 and (nodes.ptr[n].kind =? 'and_' or nodes.ptr[n].kind =? 'or_')
 }
 # Sign guards make each endpoint subtraction fit a signed machine word,

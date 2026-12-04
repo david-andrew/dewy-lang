@@ -9,18 +9,47 @@ from tests.support import ROOT, compiler  # noqa: F401
 
 pytestmark = pytest.mark.nightly
 
-STEMS = ('source_types', 'node_store', 'checker_types', 'checker_state', 'checker_tokens', 'refinement_types', 'predicate_summaries')
-SERVICES = ('facts', 'expr', 'lex', 'util', 'ast', 'check', 'types', 'ownership', 'refine', 'checked_eval', 'facts_forgets', 'facts_conditions')
+STEMS = ('source_types', 'node_store', 'checker_types', 'checker_state', 'checker_tokens', 'dewy_reader_types', 'effect_types', 'refinement_types', 'predicate_summaries')
+SERVICES = ('facts', 'expr', 'lex', 'util', 'ast', 'check', 'types', 'ownership', 'refine', 'checked_eval', 'facts_forgets', 'facts_conditions', 'effects', 'nd_contracts', 'nd_contract_ops', 'facts_library', 'facts_maps', 'facts_text', 'facts_value_queries')
 STATE = re.sub(r"(?m)^(use '[^']*'|#.*)\n", '', (ROOT / 'compiler/predicate_facts.jo').read_text())
 
-EXTRA = r'''
+EXTRA = r'''use 'effect_types.dewy'
 const NF_U64 = 8
 const NF_EXPLICIT_INTEGER = 16
 const NF_RECORD = 32
+const NF_ALIASDECL = 64
+const NF_GENERIC = 128
+const NF_GLOBAL = 256
 const FK_INIT = 4
+const LF_ASSIGNED = 1
+const LF_ADDR = 2
+const LF_EXPOSED = 4
+const LF_SHARED = 8
+const LF_ALIAS = 16
+const LF_BYREF = 32
 const LF_MUTPARAM = 64
-enum CV: none_, int_, float_
+const LF_CAPTURED = 128
+enum CV: none_, int_, float_, refinement
 enum IN: none_, len, push
+struct GlobalSym:
+    is_const: bool = false
+struct EffectSummaryStub:
+    done: bool = false
+    cut: bool = false
+    callbacks: int = 0
+    opaque_other: bool = false
+    events: EffectEvent[] = []
+globals: GlobalSym[] = [GlobalSym()]
+effect_summaries: EffectSummaryStub[] = []
+fact_binding = (s: FactState, p: PlaceIdentity) -> int: -1
+fact_nd_reads_only = (n: int) -> bool: false
+fact_empty_array_call = (n: int) -> bool: false
+fact_entry_count_call = (n: int) -> bool: false
+fact_map_builtin_key = (t: int) -> bool: false
+fact_map_call = (n: int) -> int: 0
+fact_map_member_key = (s: mut FactState, m: int, ke: int, k: int) -> int: 0
+fact_map_optional = (n: int) -> bool: false
+fact_string_call = (n: int) -> int: 0
 ownership_fact_cleanup = false
 pending_drop = 0
 drop_queries = 0
@@ -188,7 +217,7 @@ main = ():
     apply = (body: int, values: int[]):
         locals.push(Local()); locals.push(Local())
         fns.push(FnInst(body=i32(body), params=[locals.len() - 2, locals.len() - 1], state=2))
-        print(fact_predicate_apply(fact_predicate_summary(fns.len() - 1), values, s))
+        print(fact_predicate_apply(fact_predicate_summary(fns.len() - 1), 0, values, s))
     va = fact_constant(s, 5); vb = fact_constant(s, 6)
     apply(p(locals.len()), [va, vb])
     apply(p(locals.len() + 1), [va])

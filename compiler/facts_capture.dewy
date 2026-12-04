@@ -64,7 +64,8 @@ from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"place_routes.dewy" import (place_route)
-from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_summary)
+from p"predicate_facts.jo" import (fact_predicate_lambdas)
+from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (proof_call proof_exit ref_arm_publish result_activate result_exit result_publish)
 from p"proofs.jo" import (proof_active proof_decls result_active)
 from p"refine.jo" import (fact_pair_transient ref_pair_stmts ref_self_active refine_active refine_owners)
@@ -837,6 +838,10 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 }
 fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let init=CaptureWord(nodes.ptr[n].b)
+    if init >? 0 {
+        let ik=nodes.ptr[init].kind
+        if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.refinement))) {fact_predicate_record_lambda(n)}
+    }
     if init not=? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_GLOBAL) and index_update_sources.length >? 0 {
         let source=index_update_sources.get(CaptureWord(nodes.ptr[n].name))
         if source not=? none {
@@ -844,7 +849,7 @@ fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
     }
     let saving=fact_saving
-    capture_saving[0]=fact_saved_boolean(init)
+    capture_saving[0]=init >? 0 and ntype(init) =? T_BOOL and fact_saved_boolean(init)
     # (an update's captured array selector, `xs[u] += 1` for an `int` u:
     # the bounds check at its uses is the narrowing's, as for a read)
     let outer=fact_covered
@@ -889,9 +894,13 @@ fc_assign=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         old=fact_capture(a @s)
         capture_route_call[0]=outer_call
     }
-    let r=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
-    if ownership_decls.length not=? 0 {r=fact_owner_value(CaptureWord(nodes.ptr[n].b) r @s)}
     let op=capture_tokens[node_op(nodes.ptr[n].op_ext)]
+    let rhs=CaptureWord(nodes.ptr[n].b)
+    let saving=fact_saving
+    if op =? 'assign' and rhs >? 0 and ntype(rhs) =? T_BOOL {capture_saving[0]=fact_saved_boolean(rhs)}
+    let r=fact_capture(rhs @s)
+    capture_saving[0]=saving
+    if ownership_decls.length not=? 0 {r=fact_owner_value(CaptureWord(nodes.ptr[n].b) r @s)}
     if (op =? 'shleq' or op =? 'shreq') and fact_shift_obliged(n) {fact_nonnegative(n @s r CaptureWord(nodes.ptr[n].b) "the shift count")}
     if nodes.ptr[a].kind =? 'tuple' and op =? 'assign' {
         fact_store_pattern(@s a r n)
@@ -2250,11 +2259,17 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         return result
     }
-    if ntype(n) =? T_BOOL and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
-        let predicate=fact_predicate_summary(CaptureWord(nodes.ptr[n].sym))
-        if predicate not=? 0 {
-            let value=fact_predicate_apply(predicate values @s)
-            if value not=? 0 {return value}
+    if not lib_sp and ntype(n) =? T_BOOL {
+        let pred_callee=fact_predicate_callee(n)
+        if pred_callee >? 0 {
+            let predicate=fact_predicate_summary(pred_callee)
+            if predicate not=? 0 {
+                let value=fact_predicate_apply(predicate n values @s)
+                if value not=? 0 {
+                    if result_active {result_publish(pred_callee value values @s)}
+                    return value
+                }
+            }
         }
     }
     let gcd_nonzero=false

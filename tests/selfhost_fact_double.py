@@ -24,8 +24,11 @@ struct FactProjection:
     selector: int
     element: bool
     value: int
+struct FactBinding:
+    value: int = 0
 struct FactState:
     projections: FactProjection[]
+    bindings: FactBinding[] = []
 nodes: Node[] = [Node()]
 lists: i32[]
 lib_dir = "/lib"
