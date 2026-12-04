@@ -12,6 +12,7 @@ from p"checker_load_module.dewy" import (load_module)
 from p"checker_module_edges.dewy" import (use_added)
 from p"checker_registration.dewy" import (eval_when_toplevel register_module)
 from p"checker_state.dewy" import (Global)
+from p"script_locals.dewy" import (script_local_assign script_local_decl script_locals_taken)
 from p"checks_builders.dewy" import (bc_ident)
 from p"checks_thin.dewy" import (fs_file_exists ml_bump)
 from p"checks_thin_expr.dewy" import (import_edge_added)
@@ -80,7 +81,7 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
     let is_pre=modules.ptr[m].is_prelude
     loop d in decls {
         nodes.ptr[d].op_ext=node_with_mod(nodes.ptr[d].op_ext (ModuleDeclI32(m)))
-        if nodes.ptr[d].kind =? 'assign' and assign_declares(d m) {assign_to_decl(d)}
+        if nodes.ptr[d].kind =? 'assign' and assign_declares(d m) and not script_local_assign(m d) {assign_to_decl(d)}
         let kind=nodes.ptr[d].kind
         let name=ModuleDeclWord(nodes.ptr[d].name)
         # A function assigned after a global callback declaration replaces its value.
@@ -137,6 +138,14 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
                 fatal(nodes[d].pos "`bigint` is built in, so there is nothing to import: `let n:bigint = 2^100`, and `int(text)` reads decimal text (or `int(text base=16)`, from 2 to 36)")
             }
             let imported=load_module(path false nodes[d].pos)
+            if imported not=? m {
+                loop local in script_locals_taken(imported) {
+                    let g=new_global(ModuleDeclWord(nodes[local].name) local imported)
+                    nodes[local].sym=ModuleDeclI32(g)
+                    scope_add_module(imported ModuleDeclWord(nodes[local].name) 'global' g local);
+                    add_flag(local NF_GLOBAL)
+                }
+            }
             modules[m].imports.push([imported nodes[d].pos])
             import_edge_added()
             if nodes[d].aux =? 1 {
@@ -157,6 +166,11 @@ register_decls=(m:ModuleDeclWord decls:array<int64>):>void=>$unsafe {
         } else if kind =? 'test_' {
             if test_mode and modules[m].is_main {test_decls.push(d)}
         } else if kind =? 'vardecl' {
+            # (the entry file's own binding, used only by its statements: a local of its main)
+            if not is_pre and script_local_decl(m decls d) {
+                modules[m].inits.push(d)
+                continue
+            }
             if nodes[d].nlist >? 0 {
                 loop id in flatten_binding_leaves(kids(d)) {
                     if nodes[id].kind =? 'hole' {continue}

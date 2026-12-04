@@ -11,6 +11,8 @@ use 'checker_state.dewy'
 use 'checker_tokens.dewy'
 use 'source_types.dewy'
 const NF_GENERIC = 1
+const NF_GLOBAL = 2048
+const LF_ASSIGNED = 16
 struct Module:
     file: i32
     imports: (int, int)[]

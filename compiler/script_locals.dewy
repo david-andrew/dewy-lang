@@ -1,0 +1,233 @@
+$runtime_checks
+from p"ast.jo" import (NF_COMPREHENSION has_flag nodes)
+from p"node_store.dewy" import (node_op)
+from p"check.jo" import (modules watch_build)
+from p"@lib/core/str.jo" import (find)
+from p"util.jo" import (files name_of pos_off)
+
+ScriptLocalWord:type=int64<overflow='wrap'>
+
+# The entry file's top level is an implicit `main` (decided 2026-12-02), so a top-level binding
+# that only its statements use is one of main's locals: it proves as it would inside `main`.
+# A binding stays a global when a function, test, type or constant declaration names it, when a
+# statement names it before it is declared, or when the file is watched (a patch keeps globals).
+# Names are found among the nodes the file's parse made, by the declaration whose source lines hold
+# each: any node spelling the name counts (a field `.x` too), so this is only ever too cautious.
+let script_local_ok:dict<int64 bool>=[]     # name -> no function, type or earlier statement names it
+let script_local_names:dict<int64 bool>=[]  # names made locals of the entry file's top level
+let script_local_seen:dict<int64 bool>=[]   # modules scanned
+let script_local_decls:array<int64>=[]      # their declarations
+let script_locals_nodes:dict<int64 [int64 int64]>=[]  # module -> the node range its parse made
+
+script_statement_kind=(d:ScriptLocalWord):>bool=>$unsafe {
+    let k=nodes.ptr[d].kind
+    not (k =? 'fn_' or k =? 'struct_' or k =? 'enum_' or k =? 'typealias' or k =? 'const_' or k =? 'import_' or k =? 'when_' or k =? 'build_' or k =? 'test_')
+}
+# (the name a top-level binding statement would declare: `x = …`, `let x = …`; 0 otherwise)
+script_binding_name=(d:ScriptLocalWord):>ScriptLocalWord=>$unsafe {
+    let k=nodes.ptr[d].kind
+    if k =? 'vardecl' and nodes.ptr[d].nlist =? 0 {return ScriptLocalWord(nodes.ptr[d].name)}
+    # (`x = …`, frozen Tok.assign 47: `x += …` changes a binding, it declares none)
+    if k =? 'assign' and node_op(nodes.ptr[d].op_ext) =? 47 {
+        let lhs=ScriptLocalWord(nodes.ptr[d].a)
+        if lhs not=? 0 and nodes.ptr[lhs].kind =? 'ident' {return ScriptLocalWord(nodes.ptr[lhs].name)}
+    }
+    0
+}
+# A binding made from a collection literal or comprehension (`let xs:array<int> = []`,
+# `counts = [k -> 0 ...]`): where main's facts (lengths, keys, lockstep growth) matter. Scalars
+# keep their literal's bounds as globals (fact_global_integer); others keep main's checks that
+# a top-level binding has another way (places, owners, unit readings, late values).
+script_collection_decl=(d:ScriptLocalWord):>bool=>$unsafe {
+    if nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].nlist not=? 0 {return false}
+    let init=ScriptLocalWord(nodes.ptr[d].b)
+    if init =? 0 {return false}
+    let k=nodes.ptr[init].kind
+    k =? 'array' or k =? 'map_lit' or k =? 'block' and has_flag(init NF_COMPREHENSION)
+}
+script_word_byte=(c:uint8):>bool=>{
+    c >=? uint8(128) or c =? uint8(95) or c >=? uint8(48) and c <=? uint8(57) or c >=? uint8(65) and c <=? uint8(90) or c >=? uint8(97) and c <=? uint8(122)
+}
+script_line_start=(src:array<uint8> at:ScriptLocalWord):>ScriptLocalWord=>{
+    let i=min(at src.length)
+    loop i >? 0 and src[i - 1] not=? uint8(10) {i -= 1}
+    i
+}
+# The declaration whose source lines hold byte position at (starts ascending). O(log decls).
+script_decl_at=(starts:array<int64> at:ScriptLocalWord):>ScriptLocalWord=>{
+    let lo:ScriptLocalWord=0
+    let hi:ScriptLocalWord=starts.length - 1
+    loop lo <? hi {
+        let mid=(lo + hi + 1) // 2
+        if starts[mid] <=? at {lo=mid} else {hi=mid - 1}
+    }
+    lo
+}
+# (more top-level bindings than this keep them all global)
+const SCRIPT_LOCAL_NAMES:int64=128
+script_locals_scan=(m:ScriptLocalWord decls:array<int64>):>void=>$unsafe {
+    script_local_seen[m]=true
+    if watch_build or not modules.ptr[m].is_main or decls.length =? 0 {return}
+    let file=ScriptLocalWord(modules.ptr[m].file)
+    let range=script_locals_nodes.get(m)
+    if not files[file].is_dewy or range =? none {return}
+    let src=files[file].src as array<uint8>
+    # candidate names, each with the first binding statement declaring it
+    let declared:dict<int64 int64>=[]
+    let order:array<int64>=[]
+    let lets:dict<int64 int64>=[]
+    let starts:array<int64>=[]
+    loop i in [0..decls.length) {
+        let d=decls[i]
+        let start=script_line_start(src pos_off(nodes.ptr[d].pos))
+        # (two declarations on one line, or out of order: give up, keep them all global)
+        if starts.length >? 0 and start <=? starts[starts.length - 1] {return}
+        starts.push(start)
+        # (a file with its own `main`, or a game's `update` or `draw`: its top level is the
+        # initialization before them, whose bindings are the program's state)
+        if nodes.ptr[d].kind =? 'fn_' {
+            let fname=name_of(ScriptLocalWord(nodes.ptr[d].name))
+            if fname =? "main" or fname =? "update" or fname =? "draw" {return}
+        }
+        let name=if script_statement_kind(d) {script_binding_name(d)} else {0}
+        if name =? 0 {continue}
+        if declared.get(name) =? none {
+            declared[name]=i
+            if script_collection_decl(d) {order.push(name)}
+        }
+        if nodes.ptr[d].kind =? 'vardecl' {lets[name]=(lets.get(name) ?? 0) + 1}
+    }
+    if order.length =? 0 or order.length >? SCRIPT_LOCAL_NAMES {return}
+    # (first, by text: a candidate a function, type or test spells stays global, found at its first
+    # such word; most programs' are, so the node scan below runs only for what is left. One
+    # search of the source per candidate, ending there)
+    let text=files[file].src
+    let left:array<int64>=[]
+    loop name in order {
+        let word=name_of(name)
+        let w:ScriptLocalWord=(word as array<uint8>).length
+        let at=find(text word 0)
+        let spelled=false
+        loop at >=? 0 and not spelled {
+            let before=at =? 0 or not script_word_byte(src[at - 1])
+            let after=at + w >=? src.length or not script_word_byte(src[at + w])
+            if before and after and at >=? starts[0] and not script_statement_kind(decls[script_decl_at(starts at)]) {spelled=true}
+            else {at=find(text word at + w)}
+        }
+        if not spelled {left.push(name)}
+    }
+    if left.length =? 0 {return}
+    order=left
+    # The file's nodes (every name it spells: identifiers, fields, interpolations, types), each
+    # by the declaration whose lines hold it; a name is looked up only when a candidate's low
+    # bits match. O(nodes) once, plus O(log decls) per candidate's mention.
+    let filter:ScriptLocalWord=0
+    loop [name _] in declared {filter |= ScriptLocalWord(1) << (name & 63)}
+    let first:dict<int64 int64>=[]       # name -> first declaration naming it (-1: a non-statement)
+    let bound_mentions:array<[int64 int64]>=[]   # (binding statement's name, a candidate it names)
+    let bound_seen:dict<[int64 int64] bool>=[]
+    let range_=range ?? [0 0]
+    let np=nodes.ptr
+    # (where a statement's first closure starts: a name after it that an assignment or a method
+    # call changes may be one the closure changes, which a local would need captured, so it
+    # stays global; a closure that reads one is main's too)
+    let candidate:dict<int64 bool>=[]
+    loop name in order {candidate[name]=true}
+    let closure_at:dict<int64 int64>=[]
+    let changed_at:dict<int64 bool>=[]          # identifier nodes an assignment or a method call roots at
+    let mentions:array<[int64 int64 int64 int64]>=[]   # (name, declaration, byte offset, node)
+    loop k in [range_[0]..range_[1]) {
+        let name=ScriptLocalWord(np[k].name)
+        if name >? 0 {
+            # (a name: a mention when it is one of the bindings', else nothing to see)
+            if (filter >> (name & 63)) & 1 =? 0 or not declared.has(name) {continue}
+            let off=pos_off(np[k].pos)
+            mentions.push([name script_decl_at(starts off) off k])
+            continue
+        }
+        let kind=np[k].kind
+        if kind =? 'lambda' or kind =? 'lazy_' {
+            let off=pos_off(np[k].pos)
+            let at=script_decl_at(starts off)
+            if off <? (closure_at.get(at) ?? off + 1) {closure_at[at]=off}
+            continue
+        }
+        if (kind =? 'assign' or kind =? 'call' and np[k].a >? 0 and np[ScriptLocalWord(np[k].a)].kind =? 'field') {
+            let r=ScriptLocalWord(np[k].a)
+            if kind =? 'call' {r=ScriptLocalWord(np[r].a)}
+            let steps=0
+            loop r >? 0 and r <? nodes.length and steps <? 16 and (np[r].kind =? 'index' or np[r].kind =? 'field') {
+                r=ScriptLocalWord(np[r].a)
+                steps += 1
+            }
+            if r >? 0 and r <? nodes.length and np[r].kind =? 'ident' and candidate.has(ScriptLocalWord(np[r].name)) {changed_at[r]=true}
+        }
+    }
+    # (each declaration's kind and bound name, once: O(declarations))
+    let stmt_of:array<bool>=[]
+    let own_of:array<int64>=[]
+    loop d in decls {
+        let st=script_statement_kind(d)
+        stmt_of.push(st)
+        own_of.push(if st {script_binding_name(d)} else {0})
+    }
+    loop [name i off k] in mentions {
+        let statement=stmt_of[i] and (closure_at.length =? 0 or off <? (closure_at.get(i) ?? off + 1) or not changed_at.has(k))
+        let known=first.get(name) ?? -2
+        if not statement {
+            if known not=? -1 {first[name]=-1}
+            continue
+        }
+        if known =? -2 or known >? i {first[name]=i}
+        let own=own_of[i]
+        if own not=? 0 and own not=? name and not bound_seen.has([own name]) {
+            bound_seen[[own name]]=true
+            bound_mentions.push([own name])
+        }
+    }
+    loop name in order {
+        let at=first.get(name) ?? -1
+        let d=declared[name]
+        if at >=? d and (lets.get(name) ?? 0) <=? 1 {script_local_ok[name]=true}
+    }
+    # A global's first value can be checked away from the statements (a function or an earlier
+    # line reads it), so what it names stays global too; one only later lines read is checked
+    # where it stands, among them. O(mentions × candidates) at worst.
+    let changed=true
+    loop changed {
+        changed=false
+        loop [own name] in bound_mentions {
+            let own_in_flow=(first.get(own) ?? -1) >=? (declared.get(own) ?? 0)
+            if not (script_local_ok.get(own) ?? false) and not own_in_flow and (script_local_ok.get(name) ?? false) {
+                script_local_ok[name]=false
+                changed=true
+            }
+        }
+    }
+}
+# Whether declaration d, a top-level binding of the entry file, is one of main's locals.
+script_local_decl=(m:ScriptLocalWord decls:array<int64> d:ScriptLocalWord):>bool=>$unsafe {
+    if not script_local_seen.has(m) {script_locals_scan(m decls)}
+    if not modules.ptr[m].is_main or nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].nlist not=? 0 {return false}
+    let name=ScriptLocalWord(nodes.ptr[d].name)
+    if not (script_local_ok.get(name) ?? false) {return false}
+    script_local_names[name]=true
+    script_local_decls.push(d)
+    true
+}
+# Another module imports the entry file: what it made locals are its globals after all
+# (returned once; the caller registers them).
+script_locals_taken=(m:ScriptLocalWord):>array<int64>=>$unsafe {
+    if not modules.ptr[m].is_main or script_local_decls.length =? 0 {return []}
+    let out=script_local_decls
+    script_local_decls=[]
+    script_local_names=dict<int64 bool>()
+    script_local_ok=dict<int64 bool>()
+    out
+}
+# Whether a top-level assignment names a binding already made one of main's locals.
+script_local_assign=(m:ScriptLocalWord d:ScriptLocalWord):>bool=>$unsafe {
+    if not modules.ptr[m].is_main or script_local_names.length =? 0 {return false}
+    let name=script_binding_name(d)
+    name not=? 0 and script_local_names.has(name)
+}

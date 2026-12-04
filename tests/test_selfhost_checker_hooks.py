@@ -16,6 +16,7 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
               'const_view_declare': 'const_view_declare = (l: int, init: int): '
                                     'events.push("const_view_declare"); return',
               'body_result_throws': 'body_result_throws = (f: int, body: int): return',
+              'zonk_local_error': 'zonk_local_error = (l: int): return',
               'copy_write_warnings': 'copy_write_warnings = (f: int): events.push("copy_write_warnings"); '
                                      'return',
               'ctxs': 'ctxs: FnCtx[]',
@@ -103,6 +104,7 @@ for module, text in jo_doubles(EXTRA).items():
 JO['check.jo'] = "use 'checker_state.dewy'\n" + JO['check.jo']
 JO['definite_walk.dewy'] = 'from p"definite.jo" import (da_record as record_double)\nda_record=(s:int64):>void=>record_double(s)\n'
 JO['definite_walk.jo'] = "use 'definite.jo'\n"
+JO['script_locals.dewy'] = 'let script_local_names:dict<int64 bool>=[]\n'
 JO['nd_result_shapes.dewy'] = 'nd_result_binding=(s:int64 l:int64 base:int64):>void=>{}\n'
 JO['checker_generators.dewy'] = 'gen_after_decl=(s:int64 l:int64 t:int64):>void=>{}\n'
 JO['checker_generators.jo'] = 'gen_after_decl = (s: int, l: int, t: int): return\n'

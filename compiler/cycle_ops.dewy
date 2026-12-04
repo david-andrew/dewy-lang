@@ -1,8 +1,8 @@
 $runtime_checks
 
 from p"@lib/core/str.jo" import (join)
-from p"ast.jo" import (NF_GENERIC has_flag kid kid2 kids lists nkids nkids2 nodes set_list)
-from p"check.jo" import (dfs_state fns globals init_fns locals modules value_equal_fns value_hash_fns)
+from p"ast.jo" import (NF_GENERIC NF_GLOBAL has_flag kid kid2 kids lists nkids nkids2 nodes set_list)
+from p"check.jo" import (LF_ASSIGNED dfs_state fns globals init_fns locals modules value_equal_fns value_hash_fns)
 from p"checker_module_edges.dewy" import (order_modules)
 from p"import_cycles.jo" import (cr_comp cr_decls cr_ev cr_events cr_helpers cr_index cr_low cr_mark cr_member cr_next cr_on cr_owner cr_sets cr_stack cr_stamp cr_stmt cr_taken cr_targets cycle_groups cycle_merged ensuring_globals tj_comps tj_index tj_low tj_next tj_on tj_stack)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children)
@@ -160,6 +160,7 @@ cyc_take=(g:CycleWord pos:CycleWord via:CycleWord):>void=>{
 }
 # In function f's body (f > 0), ev gets its accesses and calls; in a statement of
 # the program (f == 0), ev gets the statement's accesses.
+let cyc_local_targets:dict<int64 int64>=[]
 let cyc_wstack:array<int64>=[]
 let cyc_wsp:CycleWord=0
 cyc_walk=(root:CycleWord):>void=>$unsafe {
@@ -190,6 +191,15 @@ cyc_walk=(root:CycleWord):>void=>$unsafe {
             continue
         }
         if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'dotname' or k =? 'null_lit' or k =? 'hole' or k =? 'break_' or k =? 'continue_' {continue}
+        # (a statement's local that keeps a literal function value: the entry file's top-level
+        # bindings are main's locals, script_locals.dewy)
+        if k =? 'vardecl' and cr_owner =? 0 and nodes[n].sym >? 0 and nkids(n) =? 0 and not has_flag(n NF_GLOBAL) {
+            let l=CycleWord(nodes[n].sym)
+            if l <? locals.length and CycleWord(locals.ptr[l].flags) & LF_ASSIGNED =? 0 {
+                let target=cyc_callable(CycleWord(nodes[n].b))
+                if target >? 0 {cyc_local_targets[l]=target}
+            }
+        }
         let h:CycleWord=0
         if k =? 'call' {
             if nodes[n].aux =? 0 {h=CycleWord(nodes[n].sym)}
@@ -252,6 +262,7 @@ cyc_callable=(n:CycleWord):>CycleWord=>$unsafe {
         return cyc_callable(CycleWord(nodes.ptr[n].a))
     }
     if k =? 'conv' or k =? 'cast' {return cyc_callable(CycleWord(nodes.ptr[n].a))}
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {return cyc_local_targets.get(CycleWord(nodes.ptr[n].sym)) ?? 0}
     if k =? 'ident' and nodes.ptr[n].aux =? int32(2) {
         let g=CycleWord(nodes.ptr[n].sym)
         if globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed or globals.ptr[g].is_const {return 0}

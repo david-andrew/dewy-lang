@@ -177,7 +177,7 @@ fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
         if ref_self_active {ref_self_place_read(e s.bindings[i].value @s)}
         return s.bindings[i].value
     }
-    if p.root =? 'global' and readonly_global(p.declaration) and fact_constant_global(p.declaration) {
+    if p.root =? 'global' and fact_settled_global(p.declaration) and fact_constant_global(p.declaration) {
         let value=fact_capture(RouteWord(nodes.ptr[RouteWord(globals.ptr[p.declaration].decl)].b) @s)
         if value not=? 0 {
             fact_bind(@s p value)
@@ -207,6 +207,15 @@ fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
     if refine_active {ref_assume(t v [] @s)}
     v
 }
+# A const, or a module binding nothing writes after its declaration (no assignment, element
+# store, method that changes it, or raw address): it proves like its first value. O(1).
+# (collections only: a scalar's literal already bounds it, fact_global_integer)
+fact_settled_global=(g:RouteWord):>bool=>$unsafe {
+    if readonly_global(g) {return true}
+    if globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {return false}
+    let k=tkind(fact_type(RouteWord(globals.ptr[g].type)))
+    k =? 'array' or k =? 'struct_' and is_map_type(RouteWord(globals.ptr[g].type)) or k =? 'tuple'
+}
 fact_constant_global=(g:RouteWord):>bool=>$unsafe {
     let state=fact_constant_globals.get(g)
     if state =? none {
@@ -214,7 +223,9 @@ fact_constant_global=(g:RouteWord):>bool=>$unsafe {
         let d=RouteWord(globals.ptr[g].decl)
         let needs_init=false
         let constant=not globals.ptr[g].exposed and d not=? 0 and fact_constant_tree(RouteWord(nodes.ptr[d].b) @budget @needs_init)
-        state=if not constant {0} else if needs_init {2} else {1}
+        # (a binding nothing writes after its declaration holds its first value only once that
+        # has run: before, its storage is zero)
+        state=if not constant {0} else if needs_init or not readonly_global(g) {2} else {1}
         fact_constant_globals[g]=state ?? 0
     }
     (state ?? 0) =? 1 or (state ?? 0) =? 2 and fact_init_available(g)
