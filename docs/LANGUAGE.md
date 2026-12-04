@@ -3501,7 +3501,11 @@ lengths when the grid is built.
 The shape belongs in the type: `array<float64 length=[m n]>` is a 2-D array,
 `array<float64 length=[n]>` a 1-D one. In a parameter, a dimension named by a
 word not yet bound binds it, and later mentions check it; an annotated `let`
-checks its value's shape. A shaped parameter is a refinement: the caller must
+checks its value's shape. A later parameter's refinement can name a bound
+dimension: `at = (g:array<int64 length=[h w]> r:int64<r => 0 <=? r and r <? h>) => g[r 0]`.
+A word naming a constant (`const N = 8`) is checked against its value. A
+module binding that is not a constant (`size = lines.length`) cannot be named
+yet: pass it in as a parameter of that name, or give the dimension a word of its own. A shaped parameter is a refinement: the caller must
 prove the rank and stated extents, including dimensions shared with earlier
 parameters. A known mismatch is a compile-time error; an unknown relation
 needs `$runtime_checks` at the call. The function receives those shape facts,

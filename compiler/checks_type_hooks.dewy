@@ -8,7 +8,7 @@ from p"checker_scope_symbols.dewy" import (new_local new_sym push_scope_sym scop
 from p"proof_ops.dewy" import (result_signature)
 from p"proof_ops.dewy" import (proof_atom_type)
 from p"error_ops.dewy" import (nominal_descends)
-from p"refine_rare.dewy" import (ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type)
+from p"refine_rare.dewy" import (ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type ref_signature_dims ref_signature_dims_enter ref_signature_dims_leave)
 from p"checks_thin.dewy" import (jd)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
@@ -203,6 +203,7 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
     let nk=TypeHookWord(dnd0[0].nlist)
     ctxs.push(FnCtx(0 int32<overflow='wrap'>(parent) int32<overflow='wrap'>(T_VOID) false 0 node_mod(doe) floor))
     cx=ctxs.length - 1
+    let shaped=false
     if nk >? 0 {
         let ndp=nodes.ptr
         let lp=lists.ptr
@@ -212,6 +213,7 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
             if pa not=? 0 {
                 let pk=ndp[pa].kind
                 if pk =? 'tarray' or pk =? 'trefined' {
+                    if pk =? 'tarray' and ndp[pa].ival =? 1 {shaped=true}
                     ref_holder_candidate(p)
                     ndp=nodes.ptr
                     lp=lists.ptr
@@ -232,9 +234,12 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
             }
         }
     }
+    # (dimensions later refinements can name: only a signature with a shaped parameter has any)
+    if shaped and refine_active {ref_signature_dims_enter(decl)}
     CheckerSignatureScope(saved mark)
 }
 signature_leave=(scope:CheckerSignatureScope):>void=>{
+    if ref_signature_dims.length >? 0 {ref_signature_dims_leave()}
     if check_scopes.names.length >? scope.mark {scope_reset(scope.mark)}
     ctxs.pop();
     cx=scope.context

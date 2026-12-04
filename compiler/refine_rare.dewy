@@ -167,6 +167,33 @@ str_set_text=(id:int64):>string=>$unsafe {
     str_set_text_cache.ptr[id]=text
     text
 }
+# Dimensions a signature's shaped parameters bind (`g:array<T length=[h w]>`), for the
+# refinements of later parameters (`r:int64<r => r <? h>`): each word that names no binding
+# is that parameter's extent. Indexed by name, O(dimensions) per signature.
+let ref_signature_dims:dict<int64 RefTerm>=[]
+# Set while a parameter's shape resolves a dimension word (nd_signature).
+let ref_dimension_word:bool=false
+ref_signature_dims_enter=(decl:int64):>void=>$unsafe {
+    let dims=dict<int64 RefTerm>()
+    let names:array<int64>=[loop p in kids(decl) RefineRareWord(nodes.ptr[p].name)]
+    loop i in [0..nkids(decl)) {
+        let p=kid(decl i)
+        let tn=RefineRareWord(nodes.ptr[p].a)
+        if tn =? 0 or has_flag(p NF_MUT) or nodes.ptr[tn].kind not=? 'tarray' or nodes.ptr[tn].ival not=? 1 {continue}
+        let nd=nodes.ptr[tn].aux >=? 2
+        loop axis in [0..nkids(tn)) {
+            let dim=kid(tn axis)
+            if nodes.ptr[dim].kind not=? 'ident' {continue}
+            let name=RefineRareWord(nodes.ptr[dim].name)
+            if names.contains(name) or dims.has(name) {continue}
+            dims[name]=RefTerm(2 i path=(if nd {[int64(-3 - axis)]} else {[-1]}))
+        }
+    }
+    ref_signature_dims=dims
+}
+ref_signature_dims_leave=():>void=>{
+    if ref_signature_dims.length >? 0 {ref_signature_dims=dict<int64 RefTerm>()}
+}
 # The constants a contract names (`addr<(<? n)>`): only these need the facts that relate a
 # contract's term to the binding, in slices, generic instances and closures. Per compilation.
 let ref_named_locals:dict<int64 bool>=[]
@@ -208,11 +235,20 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
         ref_named_locals[l]=true
         return RefTerm(3 l)
     }
+    if sym =? 0 and ref_signature_dims.length >? 0 {
+        let dim=ref_signature_dims.get(name)
+        if dim not=? none {return dim}
+    }
     if name =? ref_declaring {fatal(nodes.ptr[n].pos "'{name_of(name)}' is the binding being declared: its length can bound the direct element of its array, as in `array<int64<(<? {name_of(name)}.length)>>`, and nothing else")}
     # (`Port:type = int64<1 <=? p ...>`: a name that is neither the value's nor a binding's)
     let v=name_of(name)
     if sym =? 0 and ref_holder_name =? 0 and ref_declaring =? 0 and not ref_projected_name(nodes.ptr[n].pos (v as array<uint8>).length) {
         fatal(nodes.ptr[n].pos "'{v}' names nothing here: a refinement names its value with a lambda, `int64<{v} => 0 <=? {v} and {v} <=? 9>`, by its parameter's, field's or binding's own name, or tests it with a partial operator, `int64<(>=? 0)>`")
+    }
+    # (`size = lines.length` at the top level, in a parameter's shape: no contract names
+    # such a binding yet, so the help shows the forms that work, nd_signature)
+    if ref_dimension_word and sym not=? 0 and syms.ptr[sym].kind =? 'global' {
+        err_notes.push([(-1) "help: `{v}` is a module binding, not a constant: pass it in as a parameter named `{v}`, which the shape then names, or give the dimension a word of its own, `length=[n n]`, and use that in the body"])
     }
     fatal(nodes.ptr[n].pos "unsupported refinement term '{name_of(name)}'")
     RefTerm()
