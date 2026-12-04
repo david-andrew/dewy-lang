@@ -12,6 +12,8 @@ from p"checks_hints.dewy" import (habit_name suggestion type_names)
 from p"checks_thin.dewy" import (jd rational_one_spelling resolve_type)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_ops.dewy" import (nominal_family)
+from p"errors.jo" import (nominal_ready)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"expr.jo" import (bare_generic_ok)
 from p"ide.jo" import (ide_on ide_sentinel)
 from p"ide_index.dewy" import (ide_complete_types ide_sym_ref)
@@ -33,6 +35,9 @@ from p"node_store.dewy" import (node_nlist2 node_sval)
 TypeNameWord:type=int64<overflow='wrap'>
 let rational_name:TypeNameWord=0
 let generator_name:TypeNameWord=0
+let rtn_flags:array<uint8>=[]
+let rtn_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let rtn_flags_n:TypeNameWord=0
 rtn_noinline_noop=():>void=>{}
 let rtn_noinline_hook:<():>void>=@rtn_noinline_noop
 
@@ -151,6 +156,27 @@ rtn_other_sym=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord s0:TypeNameWor
     CheckerTypeName[]
 }
 
+rtn_build_flags=():>void=>$unsafe {
+    let lim=jo_type_names.length
+    if ut_safe_name >=? lim {lim=ut_safe_name + 1}
+    if rational_name >=? lim {lim=rational_name + 1}
+    if secret_name >=? lim {lim=secret_name + 1}
+    if generator_name >=? lim {lim=generator_name + 1}
+    if lim <=? 0 {rtn_flags=[]; rtn_flags_p=uint64(0) as ptr<uint8>; rtn_flags_n=0; return}
+    let tbl=fill(uint8(0) lim)
+    let jn=jo_type_names.length
+    let jp=jo_type_names.ptr
+    let tp=tbl.ptr
+    loop i in [0..jn) {if jp[i] {tp[i]=uint8(1)}}
+    if ut_safe_name >? 0 {tp[ut_safe_name]=uint8(2)}
+    if rational_name >? 0 {tp[rational_name]=uint8(2)}
+    if secret_name >? 0 {tp[secret_name]=uint8(2)}
+    if generator_name >? 0 {tp[generator_name]=uint8(2)}
+    rtn_flags=tbl
+    rtn_flags_p=rtn_flags.ptr
+    rtn_flags_n=rtn_flags.length
+}
+
 rtn_init_names=():>void=>{
     if rational_name <? -999999 {rtn_noinline_hook()}
     if jo_type_names.length =? 0 {register_jo_type_names()}
@@ -158,6 +184,7 @@ rtn_init_names=():>void=>{
         rational_name=intern("rational")
         generator_name=intern("generator")
     }
+    rtn_build_flags()
 }
 
 resolve_type_name_slow=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
@@ -178,7 +205,7 @@ resolve_type_name_slow=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         if ide_sentinel not=? 0 and nm =? ide_sentinel {ide_complete_types()}
         s=lookup(nm)
         let bound=jo_type_names.length
-        if bound =? 0 or rational_name =? 0 {
+        if bound =? 0 or rational_name =? 0 or rtn_flags_n =? 0 {
             rtn_init_names()
             bound=jo_type_names.length
         }
@@ -251,28 +278,32 @@ resolve_type_name_sym=(tn:TypeNameWord nm:TypeNameWord s:TypeNameWord):>CheckerT
 
 resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
     let tnd=nodes.ptr + tn
-    let taux=tnd[0].aux
-    if taux not=? -10 and taux not=? -8 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on {
-        let bound=jo_type_names.length
+    if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
         let nm=TypeNameWord(tnd[0].name)
-        if bound >? 0 and rational_name not=? 0 and nm not=? ut_safe_name and nm not=? rational_name and nm not=? secret_name and nm not=? generator_name {
-            let pos=TypeNameWord(tnd[0].pos)
-            if nm >=? bound or not jo_type_names.ptr[nm] or pos <=? 0 or not files.ptr[pos >> 40].is_dewy {
-                let s=lookup(nm)
-                if s =? 0 {return rtn_missing(tn nm)}
-                let sp=syms.ptr + s
-                let sk=sp[0].kind
-                if sk =? 'type_' {
-                    let t=TypeNameWord(sp[0].ref)
-                    if nodes.ptr[tn].nlist =? 0 {
-                        let tk=types.ptr[t].kind
-                        if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return CheckerTypeName[0 t]}
-                    } else {
-                        return CheckerTypeName[3 t]
-                    }
+        let fl:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
+        if fl =? uint8(0) or (fl =? uint8(1) and (tnd[0].pos <=? 0 or not files.ptr[TypeNameWord(tnd[0].pos) >> 40].is_dewy)) {
+            let nl=tnd[0].nlist
+            let s=lookup(nm)
+            if s =? 0 {return rtn_missing(tn nm)}
+            let sp=syms.ptr + s
+            let sk=sp[0].kind
+            if sk =? 'type_' {
+                let t=TypeNameWord(sp[0].ref)
+                if nl =? 0 {
+                    if t <=? TypeNameWord(tb_prim_hi) {return CheckerTypeName[0 t]}
+                    let tk=types.ptr[t].kind
+                    if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return CheckerTypeName[0 t]}
+                } else {
+                    return CheckerTypeName[3 t]
                 }
-                return resolve_type_name_sym(tn nm s)
+            } else if (sk =? 'struct_' or sk =? 'enum_') and nl =? 0 {
+                let d=TypeNameWord(sp[0].ref)
+                if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
+                    let t=tc_struct_inst_mono(d)
+                    return CheckerTypeName[0 (if not nominal_ready {t} else {nominal_family(t)})]
+                }
             }
+            return resolve_type_name_sym(tn nm s)
         }
     }
     resolve_type_name_slow(tn)
@@ -284,6 +315,7 @@ register_jo_type_names=():>void=>{
         if jo_type_names.length <=? id {jo_type_names.resize(id + 1)}
         jo_type_names[id]=true
     }
+    rtn_flags_n=0
 }
 
 reject_spelled_jo_type=(nm:TypeNameWord pos:TypeNameWord):>void=>{

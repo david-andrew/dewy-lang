@@ -131,15 +131,33 @@ bk_stmt_watched=(s:BWord b:BWord):>void=>$unsafe {
 }
 bk_stmt_loop_plain=(b:BWord n:BWord):>void=>$unsafe {
     let i:BWord=0
+    let sib_idx=bk_sibling_index
+    let w=bk_watch
+    let flp=bk_flow_local
     loop i <? n {
         let s=BWord(bk_lists[0].ptr[BWord(bk_nodes[0].ptr[b].list) + i])
-        bk_sibling_index[0]=i
-        if bk_watch[0].sibling_flow >? 0 or bk_watch[0].sibling_known >? 0 {bk_stmt_watched(s b)}
-        else {bk_stmt(s)}
-        let l=bk_flow_local[0]
+        sib_idx[0]=i
+        if (w[0].sibling_flow | w[0].sibling_known) not=? 0 {
+            bk_stmt_watched(s b)
+        } else {
+            match bk_nodes[0].ptr[s].kind {
+                <'exprstmt'> => {es_statement(s)}
+                <'vardecl'> => {
+                    let vnd=bk_nodes[0].ptr + s
+                    let voe=vnd[0].op_ext
+                    if (voe >> uint32(8)) not=? uint32(0) and node_aux2(voe) =? 1789 {bk_stmt_dim_slow(s)}
+                    else if BWord(vnd[0].flags) & 128 =? 0 {vd_decl(s)}
+                }
+                <'assign'> => {bk_assign(s)}
+                <'if_'> => {bk_if(s)}
+                <'return_'> => {xt_return(s)}
+                _ => {bk_stmt(s)}
+            }
+        }
+        let l=flp[0]
         if l not=? 0 {
             block_sibling(l bk_nodes[0].ptr[s].pos 3)
-            bk_flow_local[0]=0
+            flp[0]=0
         }
         i=i + 1
     }

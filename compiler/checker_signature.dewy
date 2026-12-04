@@ -52,59 +52,85 @@ cs_written_refinement=(n:CSWord):>bool=>$unsafe {
 }
 fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
     if decl <? -999999 {return fn_sig_slow(0 di0)}
+    let inp=cs_input
     let di=if di0 =? 0 {cs_decl_info(decl)} else {di0}
-    if cs_input[0].declarations[0].ptr[di].sig.done {return di}
+    if inp[0].declarations[0].ptr[di].sig.done {return di}
     signature_resume(decl)
     let sig=FnSig[done=true]
-    sig.nexplicit = node_nlist2(cs_input[0].nodes[0].ptr[decl].op_ext)
+    let doe0=inp[0].nodes[0].ptr[decl].op_ext
+    let ntp:CSWord=if (doe0 >> uint32(8)) =? uint32(0) {0} else {CSWord(node_nlist2(doe0))}
+    sig.nexplicit = int32<overflow='wrap'>(ntp)
     let scope=signature_enter(decl)
-    let ntp=CSWord(node_nlist2(cs_input[0].nodes[0].ptr[decl].op_ext))
-    let old_formals=cs_input[0].binders[0].formals
-    let old_self=cs_input[0].binders[0].self
-    let nparams=cs_nkids(decl)
+    let bn=inp[0].binders
+    let ref_on=inp[0].refine[0]
+    let dnd=inp[0].nodes[0].ptr + decl
+    let nparams=CSWord(dnd[0].nlist)
+    let lbase=CSWord(dnd[0].list)
+    let ret_node=CSWord(dnd[0].a)
+    let old_self=bn[0].self
+    let save_formals=ref_on or bn[0].formals.length >? 0
+    let old_formals:array<int64>=[]
     let used_pool=false
-    if cs_input[0].refine[0] and nparams >? 0 {
-        let formals=cs_formals_pool
-        cs_formals_pool=[]
-        formals.clear()
-        formals.reserve(nparams)
-        loop i in [0..nparams) {formals.push(CSWord(cs_input[0].nodes[0].ptr[cs_kid(decl i)].name))}
-        cs_input[0].binders[0].formals = formals
-        used_pool=true
-    } else {
-        cs_input[0].binders[0].formals = []
+    if save_formals {
+        old_formals=bn[0].formals
+        if ref_on and nparams >? 0 {
+            let formals=cs_formals_pool
+            cs_formals_pool=[]
+            formals.clear()
+            formals.reserve(nparams)
+            let ndp0=inp[0].nodes[0].ptr
+            let lp0=inp[0].lists[0].ptr
+            loop i in [0..nparams) {formals.push(CSWord(ndp0[CSWord(lp0[lbase + i])].name))}
+            bn[0].formals = formals
+            used_pool=true
+        } else {
+            bn[0].formals = []
+        }
     }
     let mm:CSWord=0
-    let shaped=cs_has_shape(CSWord(cs_input[0].nodes[0].ptr[decl].a))
-    if nparams >? 0 {sig.params.reserve(nparams)}
-    loop i in [0..nparams) {
-        let p=cs_kid(decl i)
-        cs_input[0].binders[0].self = CSWord(cs_input[0].nodes[0].ptr[p].name)
-        if cs_has_shape(CSWord(cs_input[0].nodes[0].ptr[p].a)) {shaped=true}
-        if cs_input[0].nodes[0].ptr[p].a not=? 0 {sig.params.push(ct_resolve_type(CSWord(cs_input[0].nodes[0].ptr[p].a)))}
-        else {
-            sig.params.push(tb_mk_param(ntp))
-            ntp += 1
+    let shaped=ret_node not=? 0 and inp[0].nodes[0].ptr[ret_node].kind =? 'tarray' and inp[0].nodes[0].ptr[ret_node].ival =? 1
+    if nparams >? 0 {
+        let ps:array<int64>=[]
+        ps.reserve(nparams)
+        let psp=ps.ptr
+        loop i in [0..nparams) {
+            let ndp=inp[0].nodes[0].ptr
+            let p=CSWord(inp[0].lists[0].ptr[lbase + i])
+            let pnd=ndp + p
+            if ref_on or old_self not=? 0 {bn[0].self = CSWord(pnd[0].name)}
+            let pa=CSWord(pnd[0].a)
+            let pfl=CSWord(pnd[0].flags)
+            if pa not=? 0 {
+                let pand=ndp + pa
+                if pand[0].kind =? 'tarray' and pand[0].ival =? 1 {shaped=true}
+                psp[i]=ct_resolve_type(pa)
+            } else {
+                psp[i]=tb_mk_param(ntp)
+                ntp += 1
+            }
+            if (pfl & 1) not=? 0 {mm |= 1 << i}
         }
-        if cs_has_flag(p 1) {mm |= 1 << i}
+        let psh=(psp as ptr<int64>) - 3
+        psh[1]=nparams
+        sig.params = ps
     }
     sig.mutmask = int32<overflow='wrap'>(mm)
     sig.ntp = int32<overflow='wrap'>(ntp)
     sig.generic = ntp >? 0
-    cs_input[0].binders[0].self = 0
-    if cs_input[0].nodes[0].ptr[decl].a not=? 0 {sig.ret = int32<overflow='wrap'>(ct_resolve_result(CSWord(cs_input[0].nodes[0].ptr[decl].a)))}
-    else if cs_has_flag(decl 4194304) {sig.ret = int32<overflow='wrap'>(cs_input[0].void_type[0])}
+    if ref_on or old_self not=? 0 {bn[0].self = 0}
+    if ret_node not=? 0 {sig.ret = int32<overflow='wrap'>(ct_resolve_result(ret_node))}
+    else if (CSWord(inp[0].nodes[0].ptr[decl].flags) & 4194304) not=? 0 {sig.ret = int32<overflow='wrap'>(inp[0].void_type[0])}
     signature_finish(decl @sig shaped mm)
     signature_leave(scope)
     if used_pool {
-        let ret_formals=cs_input[0].binders[0].formals
-        cs_input[0].binders[0].formals = old_formals
+        let ret_formals=bn[0].formals
+        bn[0].formals = old_formals
         if cs_formals_pool.length =? 0 {cs_formals_pool = ret_formals}
-    } else {
-        cs_input[0].binders[0].formals = old_formals
+    } else if save_formals {
+        bn[0].formals = old_formals
     }
-    cs_input[0].binders[0].self = old_self
-    cs_input[0].declarations[0][di].sig = sig
+    if ref_on or old_self not=? 0 {bn[0].self = old_self}
+    inp[0].declarations[0].ptr[di].sig = sig
     di
 }
 fn_sig_ensure=(decl:CSWord):>CSWord=>$unsafe {

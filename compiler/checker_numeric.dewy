@@ -2,7 +2,7 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"coercion_queries.dewy" import (join_types num_join)
 
-from p"node_store.dewy" import (NK Node node_fval node_op node_with_fval)
+from p"node_store.dewy" import (NK Node node_fval node_op node_when_known node_with_fval)
 from p"checker_types.dewy" import (TypeInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
@@ -291,10 +291,7 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                 if ak not=? 'str_lit' and bk not=? 'str_lit' {
                     if is_cmp {
                         if ta =? xw_math_int[0] or (XW_POT_TAB[(nd_a as ptr<uint8>)[0]] | XW_POT_TAB[(nd_b as ptr<uint8>)[0]]) =? uint8(0) {
-                            let pos=np[n].pos
-                            let pf=pos >> 40
-                            let is_dewy=pos >? 0 and pf <? xw_files[0].length and xw_files[0].ptr[pf].is_dewy
-                            if not is_dewy or ta =? xw_math_int[0] or num_join(ta tb) not=? 0 {
+                            if node_when_known or ta =? xw_math_int[0] or not xw_dewy(n) or num_join(ta tb) not=? 0 {
                                 let bt=xw_bool_type[0]
                                 xw_set_type(n int32<overflow='wrap'>(bt))
                                 return bt
@@ -324,10 +321,14 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
             if tak =? 'int_' {
                 let ak=nd_a[0].kind
                 let bk=nd_b[0].kind
+                let la=(fa & 256) not=? 0
+                let lit_nd=if la {nd_a} else {nd_b}
+                let lit_fl=if la {fa} else {fb}
+                let fast_clear=node_when_known and lit_nd[0].kind =? 'int_lit' and (ta =? xw_math_int[0] or (ta =? xw_int_type[0] and (lit_fl & 2097152) =? 0)) and ((xw_nodes as ptr<ptr<int64>>)[0])[0] =? 1
                 if is_cmp {
                     if ta =? xw_math_int[0] or (XW_POT_TAB[(nd_a as ptr<uint8>)[0]] | XW_POT_TAB[(nd_b as ptr<uint8>)[0]]) =? uint8(0) {
-                        let pos=np[n].pos
-                        xw_join(a b pos);
+                        if fast_clear {lit_nd[0].flags=int32<overflow='wrap'>(lit_fl & ~256)}
+                        else {xw_join(a b np[n].pos);}
                         let bt=xw_bool_type[0]
                         xw_set_type(n int32<overflow='wrap'>(bt))
                         return bt
@@ -337,7 +338,12 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                     let pf=pos >> 40
                     let dewy_file=xw_files[0].ptr[pf].is_dewy
                     if op not=? 61 or not dewy_file {
-                        let j=xw_join(a b pos)
+                        let j:XWWord=if fast_clear {
+                            lit_nd[0].flags=int32<overflow='wrap'>(lit_fl & ~256)
+                            ta
+                        } else {
+                            xw_join(a b pos)
+                        }
                         xw_set_type(n int32<overflow='wrap'>(j))
                         if j =? xw_int_type[0] and pos >? 0 and pf <? xw_files[0].length and dewy_file {return numeric_exact(n)}
                         return j

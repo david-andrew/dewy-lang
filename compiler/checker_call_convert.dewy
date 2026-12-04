@@ -487,9 +487,14 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
             if ax2 =? -21 {return branch_arg_cost(CVWord(nodes.ptr[kid(a 0)].b) pat @binds)}
         }
     }
-    if effects_active and nodes.ptr[a].type not=? 0 and callable_contract(pat) not=? 0 {
+    let nt0=CVWord(an[0].type)
+    let afl=CVWord(an[0].flags)
+    if effects_active and nt0 not=? 0 and callable_contract(pat) not=? 0 {
         let inferred=effect_infer_callable(a pat)
-        nodes.ptr[a].type=int32(inferred)
+        let an2=nodes.ptr + a
+        an2[0].type=int32(inferred)
+        nt0=inferred
+        afl=CVWord(an2[0].flags)
     }
     let patk=types.ptr[pat].kind
     let p:CVWord=if patk =? 'var' or patk =? 'refined' {representation_type(pat)} else {pat}
@@ -499,52 +504,47 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
         let b0=binds.ptr[CVWord(types.ptr[p].id)]
         if b0 not=? 0 {target=if types.ptr[b0].kind =? 'var' and types.ptr[b0].ref not=? 0 {prune(b0)} else {b0}}
     }
-    if pk =? 'secret' and (CVWord(types.ptr[p].flags) & 1) =? 0 and (nodes.ptr[a].type =? 0 or (CVWord(nodes.ptr[a].flags) & 256) not=? 0 or ctx_dependent(a)) {
+    if pk =? 'secret' and (CVWord(types.ptr[p].flags) & 1) =? 0 and (nt0 =? 0 or (afl & 256) not=? 0 or ctx_dependent(a)) {
         let r=arg_cost(a CVWord(types.ptr[p].elem) @binds)
         if r <? 0 {return -1}
         return r + 1
     }
     let tp=types.ptr
     let tk0=tp[target].kind
-    let nt0=CVWord(nodes.ptr[a].type)
     let at0:CVWord=if nt0 not=? 0 {if tp[nt0].kind =? 'var' and tp[nt0].ref not=? 0 {prune(nt0)} else {nt0}} else {0}
     let ak0=if at0 not=? 0 {tp[at0].kind} else {'void_'}
     if tk0 =? 'struct_' or ak0 =? 'struct_' {
-        if tk0 =? 'struct_' and ak_nd not=? 'int_lit' and bundled_rational_type(target) and decimal_literal_tree(a) {return 0}
+        if tk0 =? 'struct_' and (ak_nd =? 'float_lit' or ak_nd =? 'unary' or ak_nd =? 'binary') and bundled_rational_type(target) and decimal_literal_tree(a) {return 0}
         if ak0 =? 'struct_' and tk0 =? 'float_' and bundled_rational_type(at0) {return 10}
         if tk0 =? 'struct_' and (ak_nd =? 'int_lit' or ak0 =? 'int_') and bundled_rational_type(target) {return 10}
-        if ak0 =? 'struct_' and (tk0 =? 'float_' or (tk0 =? 'struct_' and bundled_rational_type(target))) and bundled_word_rational_type(at0) {return 10}
+        if ak0 =? 'struct_' and (tk0 =? 'float_' or tk0 =? 'struct_') and bundled_word_rational_type(at0) and (tk0 =? 'float_' or bundled_rational_type(target)) {return 10}
         if tk0 =? 'struct_' and at0 not=? 0 and bundled_word_rational_type(target) and word_rational_source(a at0) {return 5}
-        if tk0 =? 'struct_' and (CVWord(nodes.ptr[a].flags) & 256) =? 0 and at0 =? T_MATH_INT and bundled_bigint_type(target) {return 1}
+        if tk0 =? 'struct_' and (afl & 256) =? 0 and at0 =? T_MATH_INT and bundled_bigint_type(target) {return 1}
     }
     if ctx_dependent(a) {return arg_cost_ctx(a pat p target @binds)}
-    if pk =? 'int_' and nodes.ptr[a].kind =? 'str_lit' and charlike(a) {return 1}
+    if pk =? 'int_' and ak_nd =? 'str_lit' and charlike(a) {return 1}
     if pk =? 'enum_' and (CVWord(types.ptr[p].flags) & 1) =? 0 and structs.ptr[CVWord(types.ptr[p].st)].union_ and not is_union(at0) {
         if union_target(a (if at0 not=? 0 {at0} else {ntype(a)}) p) >=? 0 {return 1}
         return -1
     }
-    let sp=target
     if str_sets.length >? 1 {
-        let spk=types.ptr[sp].kind
-        if spk =? 'str_' or spk =? 'opt' or spk =? 'enum_' {
-            let cost=call_string_cost(a p sp @binds)
+        if tk0 =? 'str_' or tk0 =? 'opt' or tk0 =? 'enum_' {
+            let cost=call_string_cost(a p target @binds)
             if cost not=? -2 {return cost}
         }
     }
-    if (CVWord(nodes.ptr[a].flags) & 256) not=? 0 {return arg_cost_lit(a pat p @binds)}
-    let fp=target
-    let fpk=types.ptr[fp].kind
-    if fpk =? 'quantity' {
-        if quantity_constant_fits(a fp) {
-            if type_eq((if at0 not=? 0 {at0} else {ntype(a)}) fp) {return 0}
+    if (afl & 256) not=? 0 {return arg_cost_lit(a pat p @binds)}
+    if tk0 =? 'quantity' {
+        if quantity_constant_fits(a target) {
+            if type_eq((if at0 not=? 0 {at0} else {ntype(a)}) target) {return 0}
             return 2
         }
-        if nt0 not=? 0 and quantity_int_promotes((if at0 not=? 0 {at0} else {ntype(a)}) fp) {return 10}
+        if nt0 not=? 0 and quantity_int_promotes((if at0 not=? 0 {at0} else {ntype(a)}) target) {return 10}
     }
-    if fpk =? 'struct_' and nt0 not=? 0 and time_constant_duration(a (if at0 not=? 0 {at0} else {ntype(a)}) fp) {return 2}
-    if fpk =? 'fixed' and ak0 =? 'array' {
-        if nodes.ptr[a].kind =? 'array' and fixed_literal_ok(a fp) {
-            let et:CVWord=CVWord(types.ptr[fp].elem)
+    if tk0 =? 'struct_' and ak0 =? 'quantity' and nt0 not=? 0 and time_constant_duration(a at0 target) {return 2}
+    if tk0 =? 'fixed' and ak0 =? 'array' {
+        if ak_nd =? 'array' and fixed_literal_ok(a target) {
+            let et:CVWord=CVWord(types.ptr[target].elem)
             if has_var(prune(et)) {
                 let r:CVWord=match_type(et CVWord(types.ptr[at0].elem) @binds 1)
                 if r <? 0 {return -1}
@@ -555,20 +555,20 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
             }
             return 1
         }
-        if nodes.ptr[a].kind not=? 'array' {
-            let r:CVWord=match_type(CVWord(types.ptr[fp].elem) CVWord(types.ptr[at0].elem) @binds 1)
+        if ak_nd not=? 'array' {
+            let r:CVWord=match_type(CVWord(types.ptr[target].elem) CVWord(types.ptr[at0].elem) @binds 1)
             if r >=? 0 {return r + 1}
             return -1
         }
     }
-    if ak0 =? 'polyfn' and fpk =? 'fn_' and poly_matches(at0 fp) {return 0}
+    if ak0 =? 'polyfn' and tk0 =? 'fn_' and poly_matches(at0 target) {return 0}
     let actual_t:CVWord=if at0 not=? 0 {at0} else {ntype(a)}
     let r:CVWord=match_type(pat actual_t @binds 0)
     if r <? 0 {
-        if fpk =? 'array' and ak0 =? 'array' and list_argument(a fp false) {return 2}
-        if fpk =? 'array' and ak0 =? 'tuple' and (CVWord(types.ptr[fp].flags) & 1) =? 0 and sibling_array_source(a at0 CVWord(types.ptr[fp].elem)) {return 2}
-        if fpk =? 'fn_' and ak0 =? 'fn_' and (CVWord(types.ptr[fp].flags) & 1) =? 0 and fn_value_adapts(a at0 fp) {return 2}
-        if fpk =? 'array' and ak0 =? 'struct_' and is_nd(at0) {
+        if tk0 =? 'array' and ak0 =? 'array' and list_argument(a target false) {return 2}
+        if tk0 =? 'array' and ak0 =? 'tuple' and (CVWord(types.ptr[target].flags) & 1) =? 0 and sibling_array_source(a at0 CVWord(types.ptr[target].elem)) {return 2}
+        if tk0 =? 'fn_' and ak0 =? 'fn_' and (CVWord(types.ptr[target].flags) & 1) =? 0 and fn_value_adapts(a at0 target) {return 2}
+        if tk0 =? 'array' and ak0 =? 'struct_' and is_nd(at0) {
             r=match_type(pat mk_array(nd_elem(at0)) @binds 0)
             if r >=? 0 {return r + 2}
         }

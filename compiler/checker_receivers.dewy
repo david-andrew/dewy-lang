@@ -52,6 +52,8 @@ let xs_last:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xs_index_base:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xs_type_receiver:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xs_empty_receiver:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let xs_field_mask:array<uint8>=[]
+let xs_field_hi:XSWord=0
 checker_receivers_bind=(input:ptr<CheckerReceiverInput>):>XSWord=>$unsafe {
     xs_nodes=input[0].nodes
     xs_types=input[0].types
@@ -66,6 +68,8 @@ checker_receivers_bind=(input:ptr<CheckerReceiverInput>):>XSWord=>$unsafe {
     xs_index_base=input[0].index_base
     xs_type_receiver=input[0].type_receiver
     xs_empty_receiver=input[0].empty_receiver
+    xs_field_mask.clear()
+    xs_field_hi=0
     0
 }
 xs_flag=(n:XSWord f:XSWord):>bool=>$unsafe {XSWord(xs_nodes[0].ptr[n].flags) & f not=? 0}
@@ -74,43 +78,44 @@ xs_soa=(t0:XSWord):>bool=>$unsafe {
     let t=tu_prune(t0)
     xs_types[0].ptr[t].kind =? 'struct_' and xs_structs[0].ptr[XSWord(xs_types[0].ptr[t].st)].soa_
 }
-let xs_field_mask:array<uint8>=[]
-let xs_field_scanned:XSWord=0
-xs_sync_field_mask=():>void=>$unsafe {
+xs_field_mask_slow=(nm:XSWord):>uint8=>$unsafe {
+    if nm <? 0 {return uint8(128)}
     let n=XSWord(xs_names[0].length)
-    if n <? xs_field_scanned {xs_field_scanned=0}
-    if n >? xs_field_mask.length {xs_field_mask.resize(n + 256)}
-    let mp=xs_field_mask.ptr
-    let np=xs_names[0].ptr as ptr<ptr<uint8>>
-    let i=xs_field_scanned
-    loop i <? n {
-        let mut_bits:uint8=uint8(0)
-        let hdr=np[i]
-        if hdr not=? (uint64(0) as ptr<uint8>) {
-            let slen=(hdr as ptr<int64>)[1]
-            if slen >=? 2 {
-                let c0=hdr[24]
-                let c1=hdr[25]
-                if c0 =? uint8(95) and c1 =? uint8(95) {
-                    mut_bits=uint8(16)
-                    if slen =? 10 and xs_names[0].ptr[i] =? "__has_name" {mut_bits=uint8(24)}
-                    else if slen =? 13 and xs_names[0].ptr[i] =? "__range_words" {mut_bits=uint8(24)}
-                } else if slen =? 3 and c0 =? uint8(97) and hdr[25] =? uint8(100) and hdr[26] =? uint8(100) {
-                    mut_bits=uint8(1)
-                } else if slen =? 4 {
-                    if c0 =? uint8(99) and xs_names[0].ptr[i] =? "copy" {mut_bits=uint8(4)}
-                    else if c0 =? uint8(110) and xs_names[0].ptr[i] =? "name" {mut_bits=uint8(8)}
-                } else if slen =? 6 and c0 =? uint8(108) and xs_names[0].ptr[i] =? "length" {
-                    mut_bits=uint8(2)
-                } else if slen =? 8 and c0 =? uint8(115) and xs_names[0].ptr[i] =? "spelling" {
-                    mut_bits=uint8(8)
-                }
+    if n <? xs_field_hi {
+        xs_field_mask.clear()
+        xs_field_hi=0
+    }
+    if nm >=? n {return uint8(128)}
+    if nm >=? xs_field_mask.length {
+        let want=max(nm + 256 xs_field_mask.length * 2)
+        xs_field_mask.resize(want)
+    }
+    let mut_bits:uint8=uint8(128)
+    let hdr=(xs_names[0].ptr as ptr<ptr<uint8>>)[nm]
+    if hdr not=? (uint64(0) as ptr<uint8>) {
+        let slen=(hdr as ptr<int64>)[1]
+        if slen >=? 2 {
+            let c0=hdr[24]
+            let c1=hdr[25]
+            if c0 =? uint8(95) and c1 =? uint8(95) {
+                mut_bits=uint8(144)
+                if slen =? 10 and xs_names[0].ptr[nm] =? "__has_name" {mut_bits=uint8(152)}
+                else if slen =? 13 and xs_names[0].ptr[nm] =? "__range_words" {mut_bits=uint8(152)}
+            } else if slen =? 3 and c0 =? uint8(97) and c1 =? uint8(100) and hdr[26] =? uint8(100) {
+                mut_bits=uint8(129)
+            } else if slen =? 4 {
+                if c0 =? uint8(99) and xs_names[0].ptr[nm] =? "copy" {mut_bits=uint8(132)}
+                else if c0 =? uint8(110) and xs_names[0].ptr[nm] =? "name" {mut_bits=uint8(136)}
+            } else if slen =? 6 and c0 =? uint8(108) and xs_names[0].ptr[nm] =? "length" {
+                mut_bits=uint8(130)
+            } else if slen =? 8 and c0 =? uint8(115) and xs_names[0].ptr[nm] =? "spelling" {
+                mut_bits=uint8(136)
             }
         }
-        mp[i]=mut_bits
-        i += 1
     }
-    xs_field_scanned=n
+    xs_field_mask.ptr[nm]=mut_bits
+    if nm + 1 >? xs_field_hi {xs_field_hi=nm + 1}
+    mut_bits
 }
 # Flags: NF_JUXT 536870912, NF_LOOPCOUNT 33554432.
 xs_field=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
@@ -123,9 +128,10 @@ xs_field=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
     if xs_flag(n 536870912) {field_juxt(n)}
     if xs_nodes[0].ptr[n].b not=? 0 {field_reflect_name(n)}
     if xs_reflecting[0] and reflect_member(n) {return XSWord(xs_nodes[0].ptr[n].type)}
-    if xs_names[0].length not=? xs_field_scanned {xs_sync_field_mask()}
+    if xs_names[0].length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
     let nm=XSWord(xs_nodes[0].ptr[n].name)
-    let fmask:uint8=if nm >=? 0 and nm <? xs_field_scanned {xs_field_mask.ptr[nm]} else {uint8(0)}
+    let fmask:uint8=if nm >=? 0 and nm <? xs_field_mask.length {xs_field_mask.ptr[nm]} else {uint8(0)}
+    if fmask =? uint8(0) {fmask=xs_field_mask_slow(nm)}
     # (`T.name`: a type's short name)
     if (fmask & uint8(8)) not=? uint8(0) and type_name_member(n) {return XSWord(xs_nodes[0].ptr[n].type)}
     let a0=XSWord(xs_nodes[0].ptr[n].a)
@@ -143,9 +149,12 @@ xs_field=(n:XSWord expected:XSWord):>XSWord=>$unsafe {
         xs_nodes[0][a0].a=int32<overflow='wrap'>(xs_last[0])
         if xs_soa(abt) {return field_soa_index(n a0 expected)}
     }
-    if xs_names[0].length not=? xs_field_scanned {xs_sync_field_mask()}
+    if xs_names[0].length <? xs_field_hi {xs_field_mask.clear(); xs_field_hi=0}
     let nm2=XSWord(xs_nodes[0].ptr[n].name)
-    let fmask2:uint8=if nm2 =? nm {fmask} else if nm2 >=? 0 and nm2 <? xs_field_scanned {xs_field_mask.ptr[nm2]} else {uint8(0)}
+    let fmask2:uint8=if nm2 =? nm {fmask} else {
+        let m=if nm2 >=? 0 and nm2 <? xs_field_mask.length {xs_field_mask.ptr[nm2]} else {uint8(0)}
+        if m =? uint8(0) {xs_field_mask_slow(nm2)} else {m}
+    }
     let spelled=XSWord(fmask2 & uint8(7))
     let result=xd_member(n expected spelled is_callee)
     if result.bypass {return result.type}

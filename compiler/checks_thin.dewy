@@ -40,7 +40,7 @@ from p"pcheck.jo" import (pc_child)
 from p"refine.jo" import (refine_active)
 from p"types.jo" import (is_numeric is_union prune structs tkind types)
 from p"type_ops.dewy" import (dt get_struct_inst mk_fixed)
-from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"util.jo" import (files intern name_of names pos_file pos_in_lib)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_mod node_with_aux2)
@@ -65,13 +65,13 @@ ml_bump=():>void=>{
 # names starting with _ stay in their module: `use` does not bring them (`import m` reaches
 # them as m._x, `from m import _x` by name). The library's are hidden from programs; its __
 # names are the runtime's, which code the compiler writes calls
-is_private=(name:ThinWord):>bool=>{
-    let s=name_of(name)
-    (s as array<uint8>).length >? 0 and (s as array<uint8>)[0] =? b'_'
+is_private=(name:ThinWord):>bool=>$unsafe {
+    let sp=((names.ptr as ptr<ptr<int64>>) + name)[0]
+    sp not=? (uint64(0) as ptr<int64>) and sp[1] >? 0 and ((sp + 3) as ptr<uint8>)[0] =? b'_'
 }
-lib_private=(name:ThinWord):>bool=>{
-    let s=name_of(name)
-    (s as array<uint8>).length >? 1 and (s as array<uint8>)[0] =? b'_' and (s as array<uint8>)[1] not=? b'_'
+lib_private=(name:ThinWord):>bool=>$unsafe {
+    let sp=((names.ptr as ptr<ptr<int64>>) + name)[0]
+    sp not=? (uint64(0) as ptr<int64>) and sp[1] >? 1 and ((sp + 3) as ptr<uint8>)[0] =? b'_' and ((sp + 3) as ptr<uint8>)[1] not=? b'_'
 }
 # The bundled exact fraction's types are the builtin `rational` and
 # `rational<int64>`: their library names are not a second spelling.
@@ -132,9 +132,16 @@ alias_resume=(d:int64):>void=>$unsafe {
     if refine_deferred.length >? 0 {refine_resume(ThinWord(node_mod(nodes.ptr[d].op_ext)))}
 }
 push_type_params=(decl:ThinWord targs:array<int64>):>void=>$unsafe {
-    loop i in [0..nkids2(decl)) {
-        if i <? targs.length and (nodes.ptr[kid2(decl i)].aux =? 1) not=? (tkind(targs[i]) =? 'effect') {fatal(nodes.ptr[kid2(decl i)].pos "generic argument kind mismatch: expected Effect or value type")}
-        if i <? targs.length {push_scope_sym(ThinWord(nodes.ptr[kid2(decl i)].name) new_sym(ThinWord(nodes.ptr[kid2(decl i)].name) 'type_' targs[i] 0))}
+    let nt=targs.length
+    if nt =? 0 {return}
+    let nk2=nkids2(decl)
+    let lim=if nk2 <? nt {nk2} else {nt}
+    loop i in [0..lim) {
+        let k2=kid2(decl i)
+        let ta=targs.ptr[i]
+        if (nodes.ptr[k2].aux =? 1) not=? (tkind(ta) =? 'effect') {fatal(nodes.ptr[k2].pos "generic argument kind mismatch: expected Effect or value type")}
+        let nm=ThinWord(nodes.ptr[k2].name)
+        push_scope_sym(nm new_sym(nm 'type_' ta 0))
     }
 }
 refine_resume=(m:ThinWord):>void=>{

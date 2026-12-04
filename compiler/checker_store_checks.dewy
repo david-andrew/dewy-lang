@@ -6,6 +6,7 @@ from p"ast.jo" import (nodes)
 from p"checker_assignment_decls.dewy" import (assign_annotation assign_declares assign_to_decl)
 from p"checker_assignment_entry.dewy" import (check_late_global)
 from p"checker_expr.dewy" import (check_expr)
+from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_values.dewy" import (values_init)
 from p"checks_place_updates.dewy" import (var_type_error)
 from p"checks_thin_expr.dewy" import (spawn_value_error)
@@ -16,6 +17,7 @@ from p"refine_rare.dewy" import (ref_field_store ref_self_store)
 from p"string_domain_ops.dewy" import (int_domain_write string_domain_write)
 from p"type_ops.dewy" import (is_values)
 from p"types.jo" import (prune types values_any)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 StoreCheckWord:type=int64<overflow='wrap'>
@@ -63,4 +65,13 @@ stmt_assign=(s:StoreCheckWord):>bool=>{
     false
 }
 
-decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>values_init(e expected)
+decl_values=(e:StoreCheckWord expected:StoreCheckWord):>StoreCheckWord=>$unsafe {
+    if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
+    if expected =? 0 or not values_any or expected <=? StoreCheckWord(tb_prim_hi) {
+        let ek=nodes.ptr[e].kind
+        if ek =? 'int_lit' or ek =? 'binary' or ek =? 'index' or ek =? 'str_lit' or ek =? 'bool_lit' or ek =? 'float_lit' or ek =? 'unary' or ek =? 'array' or ek =? 'record_lit' or ek =? 'map_lit' {
+            return check_expr(e expected)
+        }
+    }
+    values_init(e expected)
+}

@@ -11,7 +11,7 @@ from p"error_ops.dewy" import (nominal_descends)
 from p"refine_rare.dewy" import (ref_holder_candidate ref_atoms ref_generator_element_nonnegative ref_membership_seen ref_projection_type)
 from p"checks_thin.dewy" import (jd)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone has_flag kid kid2 kids mk nkids nkids2 nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_LITERAL NF_MUT add_flag clone has_flag kid kid2 kids lists mk nkids nkids2 nodes set_list)
 from p"check.jo" import (FK_INIT FK_NORMAL check_scopes ctxs cx fns prelude refine_deferred syms target_wasm)
 from p"checker_symbol_spelling.dewy" import (sanitize)
 from p"checker_lazy_body.dewy" import (load_body)
@@ -53,7 +53,7 @@ from p"warn_if_ops.dewy" import (wi_read_decl)
 from p"refine_metadata.dewy" import (ref_storage_contract ref_validate_signature ref_intern)
 from p"refine.jo" import (ref_predicates)
 from p"type_inference.dewy" import (tu_has_var)
-from p"node_store.dewy" import (node_mod node_sval)
+from p"node_store.dewy" import (node_list2 node_mod node_nlist2 node_sval)
 
 TypeHookWord:type=int64<overflow='wrap'>
 resolve_type_ide=(tn:int64):>void=>$unsafe {
@@ -192,18 +192,43 @@ signature_resume=(decl:int64):>void=>$unsafe {
 }
 signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
     let saved=cx
-    let parent=if nodes.ptr[decl].kind =? 'lambda' {cx} else {-1}
-    let floor=if parent >=? 0 {ctxs[parent].floor} else {int32(check_scopes.names.length)}
-    ctxs.push(FnCtx(0 int32(parent) int32(T_VOID) false 0 node_mod(nodes.ptr[decl].op_ext) floor))
+    let dnd0=nodes.ptr + decl
+    let parent=if dnd0[0].kind =? 'lambda' {cx} else {-1}
+    let mark=check_scopes.names.length
+    let floor=if parent >=? 0 {ctxs.ptr[parent].floor} else {int32<overflow='wrap'>(mark)}
+    let doe=dnd0[0].op_ext
+    let lbase=TypeHookWord(dnd0[0].list)
+    let nk=TypeHookWord(dnd0[0].nlist)
+    ctxs.push(FnCtx(0 int32<overflow='wrap'>(parent) int32<overflow='wrap'>(T_VOID) false 0 node_mod(doe) floor))
     cx=ctxs.length - 1
-    let mark=scope_mark()
-    loop i in [0..nkids(decl)) {ref_holder_candidate(kid(decl i))}
-    let ntp=nkids2(decl)
-    loop i in [0..ntp) {
-        let nm=TypeHookWord(nodes.ptr[kid2(decl i)].name)
-        let pt=mk_param(i)
-        if nodes.ptr[kid2(decl i)].aux =? 1 {pt=effect_type(effect_intern([] [] [pt]))}
-        push_scope_sym(nm new_sym(nm 'type_' pt 0))
+    if nk >? 0 {
+        let ndp=nodes.ptr
+        let lp=lists.ptr
+        loop i in [0..nk) {
+            let p=TypeHookWord(lp[lbase + i])
+            let pa=TypeHookWord(ndp[p].a)
+            if pa not=? 0 {
+                let pk=ndp[pa].kind
+                if pk =? 'tarray' or pk =? 'trefined' {
+                    ref_holder_candidate(p)
+                    ndp=nodes.ptr
+                    lp=lists.ptr
+                }
+            }
+        }
+    }
+    if (doe >> uint32(8)) not=? uint32(0) {
+        let ntp=TypeHookWord(node_nlist2(doe))
+        if ntp >? 0 {
+            let l2base=TypeHookWord(node_list2(doe))
+            loop i in [0..ntp) {
+                let k2=TypeHookWord(lists.ptr[l2base + i])
+                let nm=TypeHookWord(nodes.ptr[k2].name)
+                let pt=mk_param(i)
+                if nodes.ptr[k2].aux =? 1 {pt=effect_type(effect_intern([] [] [pt]))}
+                push_scope_sym(nm new_sym(nm 'type_' pt 0))
+            }
+        }
     }
     CheckerSignatureScope(saved mark)
 }
@@ -216,11 +241,11 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     if error_context.length >? 0 and not has_flag(decl NF_EXTERN) and dewy_at(nodes.ptr[decl].pos) {
         loop i in [0..sig.params.length) {sig.params[i]=context_parameter(sig.params[i])}
     }
-    if shaped {sig.ret=int32(nd_signature(decl @sig.params int64(sig.ret)))}
+    if shaped {sig.ret=int32<overflow='wrap'>(nd_signature(decl @sig.params int64(sig.ret)))}
     if result_active {result_signature(decl sig.params int64(sig.ret))}
     if proof_active and proof_decls.has(decl) {
         if sig.ret not=? 0 and sig.ret not=? T_VOID {fatal(nodes.ptr[decl].pos "$proof cannot return a value")}
-        sig.ret=int32(T_VOID)
+        sig.ret=int32<overflow='wrap'>(T_VOID)
         loop p in kids(decl) {
             if has_flag(p NF_MUT) or nodes.ptr[p].b not=? 0 {fatal(nodes.ptr[p].pos "$proof forbids defaults and place parameters")}
         }
@@ -233,7 +258,7 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     if refine_active {
         let sr=int64(sig.ret)
         let srk=types.ptr[sr].kind
-        if srk =? 'generator' or srk =? 'var' {sig.ret=int32(ref_generator_element_nonnegative(sr))}
+        if srk =? 'generator' or srk =? 'var' {sig.ret=int32<overflow='wrap'>(ref_generator_element_nonnegative(sr))}
         ref_validate_signature(sig.params int64(sig.ret) mask nodes.ptr[decl].pos)
         if ref_membership_seen {membership_instances(sig.params int64(sig.ret) nodes.ptr[decl].pos)}
         if has_flag(decl NF_EXTERN) {
@@ -248,9 +273,12 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         let seen:array<int64>=[]
         if effect_qualified_type(int64(sig.ret) @seen) {fatal(nodes.ptr[decl].pos "extern callable effect contracts require a checked implementation")}
     }
-    let doe=nodes.ptr[decl].op_ext
-    if (doe >> uint32(8)) not=? uint32(0) and node_sval(doe) not=? 0 {sig.contract=int32(effect_decl_contract(decl sig.params))}
-    if nodes.ptr[decl].c not=? 0 and nodes.ptr[decl].kind =? 'fn_' {
+    let dnd=nodes.ptr + decl
+    let doe=dnd[0].op_ext
+    let dc=dnd[0].c
+    let dk=dnd[0].kind
+    if (doe >> uint32(8)) not=? uint32(0) and node_sval(doe) not=? 0 {sig.contract=int32<overflow='wrap'>(effect_decl_contract(decl sig.params))}
+    if dc not=? 0 and dk =? 'fn_' {
         wi_read_decl(decl)
         cc_read_decl(decl)
     }

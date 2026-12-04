@@ -221,7 +221,8 @@ ct_resolve_fn=(tn:CTWord):>CTWord=>$unsafe {
     resolve_type_contract(tn   base   ps   names   mm)
 }
 
-ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
+ct_resolve_type_other=(tn:CTWord):>CTWord=>$unsafe {
+    if tn <? 0 {ct_noinline_hook()}
     let nd0=ct_input[0].nodes[0].ptr + tn
     let k=nd0[0].kind
     if k =? 'tname' {
@@ -243,8 +244,11 @@ ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
         resolve_type_ide(tn)
         let nd=ct_input[0].nodes[0].ptr + tn
         let iv=nd[0].ival
-        if iv <? 0 {return ct_pack_result(tn)}
         let a=CTWord(nd[0].a)
+        if iv =? 0 and nd[0].b =? 0 and nd[0].aux <? 2 and (CTWord(nd[0].flags) & 131072) =? 0 {
+            return tb_mk_array(ct_resolve_type(a))
+        }
+        if iv <? 0 {return ct_pack_result(tn)}
         if iv =? 1 {
             let et=ct_resolve_type(a)
             let nd2=ct_input[0].nodes[0].ptr + tn
@@ -261,11 +265,8 @@ ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
             return mk_fixed_checked(element fixed_size(CTWord(nd2[0].b)) pos2)
         }
         if nd[0].aux >=? 2 {return nd_of(ct_resolve_type(a)   ct_input[0].nodes[0].ptr[tn].pos)}
-        if (CTWord(nd[0].flags) & 131072) not=? 0 {
-            let et=ct_resolve_type(a)
-            return resolve_type_soa(et   ct_input[0].nodes[0].ptr[tn].pos)
-        }
-        return tb_mk_array(ct_resolve_type(a))
+        let et=ct_resolve_type(a)
+        return resolve_type_soa(et   ct_input[0].nodes[0].ptr[tn].pos)
     }
     if k =? 'tptr' {return tb_mk_ptr(ct_resolve_type(CTWord(nd0[0].a)))}
     if k =? 'topt' {return tb_mk_opt(ct_resolve_type(CTWord(nd0[0].a)))}
@@ -284,6 +285,17 @@ ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
     if k =? 'tquantity' {return resolve_quantity_type(tn)}
     resolve_type_error(1   tn   0)
     0
+}
+
+ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
+    let nd0=ct_input[0].nodes[0].ptr + tn
+    if nd0[0].kind =? 'tname' and nd0[0].aux >=? 0 {
+        ct_input[0].values[0] = false
+        let named=resolve_type_name(tn)
+        if named.kind =? 0 {return named.ref}
+        return ct_resolve_tname_slow(tn named)
+    }
+    ct_resolve_type_other(tn)
 }
 # A tested type (`is?`, a pattern, `or_throw<...>`): a bare generic name is every instance.
 ct_resolve_family=(tn:CTWord):>CTWord=>$unsafe {

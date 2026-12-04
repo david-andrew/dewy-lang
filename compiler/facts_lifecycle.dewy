@@ -22,7 +22,7 @@ from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_unavailable loan_owners)
-from p"exact.jo" import (exact_marks exact_owners exact_proof_demands exact_shader_owners exact_stores)
+from p"exact.jo" import (exact_count_nodes exact_marks exact_owners exact_proof_demands exact_shader_owners exact_stores)
 from p"exact_finalization.dewy" import (exact_finish)
 from p"exact_lifecycle.dewy" import (exact_reset)
 from p"exact_marks.dewy" import (exact_decided exact_has_store)
@@ -952,7 +952,7 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
     let locp=locals.ptr
     let fbp=fo_kind_p
     let ident_tag=fo_ident_tag
-    let em_n:LifeWord=exact_marks.length
+    let em_n:LifeWord=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}
     let em_p=exact_marks.ptr
     let pcollect=fact_panic_collect
     let has_nd=nd_mutable_signatures.length not=? 0
@@ -1021,7 +1021,7 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
             fo_stk_top=top
             let ob=fact_obligation_node(n)
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nn=nodes.length; nd=np + n
-            em_n=exact_marks.length; em_p=exact_marks.ptr
+            em_n=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}; em_p=exact_marks.ptr
             stp=fo_stk_p; scap=fo_stk_cap
             if ob {
                 if fact_deferred_proving {fo_stk_top=base; return true}
@@ -1033,7 +1033,7 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
         }
         if mask <? 0 {mask=7 | 16 | 32}
         let nk:LifeWord=if mask & 16 not=? 0 {LifeWord(nd[0].nlist)} else {0}
-        let nk2:LifeWord=if mask & 32 not=? 0 {LifeWord(nkids2(n))} else {0}
+        let nk2:LifeWord=if mask & 32 not=? 0 and (nd[0].op_ext >> uint32(8)) not=? uint32(0) {LifeWord(nkids2(n))} else {0}
         if top + nk + nk2 + 4 >? scap {
             stp=fo_stk_grow(top + nk + nk2 + 64); scap=fo_stk_cap
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n

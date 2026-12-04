@@ -218,8 +218,8 @@ const LX_TOK1:array<uint8 length=256>=[
 const LX_TOK_EQ:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
-    0 70 0 0 0 52 53 0 0 0 0 48 0 0 0 51 \
-    0 0 0 0 0 0 0 0 0 0 0 0 0 69 0 0 \
+    0 70 0 0 0 52 53 0 0 0 50 48 0 49 0 51 \
+    0 0 0 0 0 0 0 0 0 0 0 0 72 69 74 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 55 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -904,10 +904,8 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 break
             }
             <6> => {
-                let k:LexScanUWord=0
                 let n:LexScanWord=1
-                if p[i + 1] =? 61 {k=LexScanUWord(LX_TOK_EQ[c1]); n=2}
-                else {k=LexScanUWord(LX_TOK1[c1])}
+                let k:LexScanUWord=if p[i + 1] =? 61 {n=2; LexScanUWord(LX_TOK_EQ[c1])} else {LexScanUWord(LX_TOK1[c1])}
                 sl[0]=k
                 sl[1]=LexScanUWord(at + i)
                 let sl32=sl as ptr<int32>
@@ -1048,6 +1046,106 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 let base=lx_slots as ptr<uint64>
                 if lx_ctx_n =? 1 and (not lx_lazy or (sl as LexScanUWord) =? (base as LexScanUWord) or ((sl - 4) as ptr<uint32>)[0] not=? 42) {
                     let q:LexScanWord=i + 1
+                    let line0:LexScanWord=q
+                    let nc:uint8=0
+                    loop true {
+                        line0=q
+                        let sp=__lx_space_len16(p q)
+                        q += sp
+                        if sp =? 16 {
+                            loop true {
+                                let sp2=__lx_space_len16(p q)
+                                q += sp2
+                                if sp2 <? 16 {break}
+                            }
+                        }
+                        if q >=? chunk {nc=35; break}
+                        nc=p[q]
+                        if nc =? 10 {q += 1; continue}
+                        break
+                    }
+                    if nc not=? 35 and nc not=? 9 and nc not=? 13 {
+                        let ind=q - line0
+                        let top_ind=lx_top_indent
+                        if ind =? top_ind {
+                            if (sl as LexScanUWord) >? (base as LexScanUWord) {
+                                let lk=((sl - 4) as ptr<uint32>)[0]
+                                if lk not=? 1 and lk not=? 2 and lk not=? 3 {
+                                    sl[0]=1
+                                    sl[1]=LexScanUWord(at + (i + 1))
+                                    sl[2]=LexScanUWord(i + 1)
+                                    sl[3]=0
+                                    sl=sl + 4
+                                }
+                            }
+                            lx_line_indent=ind
+                            if ind >? 0 {lx_space_indent=true}
+                            lx_line_tok0=((sl as LexScanWord) - (base as LexScanWord)) >> 5
+                            i=q
+                            continue
+                        }
+                        if ind >? top_ind {
+                            let ilen=LexScanWord(lx_indents.length)
+                            if ilen <? LexScanWord(cap(lx_indents)) and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
+                                __set_len(lx_indents ilen + 1)
+                                lx_indents.ptr[ilen]=ind
+                                lx_top_indent=ind
+                                if (sl as LexScanUWord) >? (base as LexScanUWord) {
+                                    let lk=((sl - 4) as ptr<uint32>)[0]
+                                    if lk not=? 1 and lk not=? 2 and lk not=? 3 {
+                                        sl[0]=1
+                                        sl[1]=LexScanUWord(at + (i + 1))
+                                        sl[2]=LexScanUWord(i + 1)
+                                        sl[3]=0
+                                        sl=sl + 4
+                                    }
+                                }
+                                sl[0]=2
+                                sl[1]=LexScanUWord(at + q)
+                                sl[2]=LexScanUWord(q)
+                                sl[3]=0
+                                sl=sl + 4
+                                lx_line_indent=ind
+                                lx_space_indent=true
+                                lx_line_tok0=((sl as LexScanWord) - (base as LexScanWord)) >> 5
+                                i=q
+                                continue
+                            }
+                        } else if q - i >=? 2 {
+                            let ilen=LexScanWord(lx_indents.length)
+                            if ilen >=? 2 and lx_indents.ptr[ilen - 2] =? ind and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
+                                __set_len(lx_indents ilen - 1)
+                                lx_top_indent=ind
+                                if (sl as LexScanUWord) >? (base as LexScanUWord) {
+                                    let lk=((sl - 4) as ptr<uint32>)[0]
+                                    if lk not=? 1 and lk not=? 2 and lk not=? 3 {
+                                        sl[0]=1
+                                        sl[1]=LexScanUWord(at + (i + 1))
+                                        sl[2]=LexScanUWord(i + 1)
+                                        sl[3]=0
+                                        sl=sl + 4
+                                    }
+                                }
+                                sl[0]=3
+                                sl[1]=LexScanUWord(at + q)
+                                sl[2]=LexScanUWord(q)
+                                sl[3]=0
+                                sl=sl + 4
+                                lx_line_indent=ind
+                                if ind >? 0 {lx_space_indent=true}
+                                lx_line_tok0=((sl as LexScanWord) - (base as LexScanWord)) >> 5
+                                i=q
+                                continue
+                            }
+                        }
+                        if line0 =? i + 1 {
+                            i=lx_newline_dispatch(p i lx_n (((sl as LexScanWord) - (base as LexScanWord)) >> 5) q)
+                            sl=(lx_slots + lx_count) as ptr<uint64>
+                            break
+                        }
+                    }
+                } else if (lx_ctx_p[lx_ctx_n - 1] & 1) =? 0 {
+                    let q:LexScanWord=i + 1
                     let sp=__lx_space_len16(p q)
                     q += sp
                     if sp =? 16 {
@@ -1061,26 +1159,10 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                         let nc=p[q]
                         if nc not=? 10 and nc not=? 35 and nc not=? 9 and nc not=? 13 {
                             let ind=q - (i + 1)
-                            if ind =? lx_top_indent {
-                                if (sl as LexScanUWord) >? (base as LexScanUWord) {
-                                    let lk=((sl - 4) as ptr<uint32>)[0]
-                                    if lk not=? 1 and lk not=? 2 and lk not=? 3 {
-                                        sl[0]=1
-                                        sl[1]=LexScanUWord(at + (i + 1))
-                                        sl[2]=LexScanUWord(i + 1)
-                                        sl[3]=0
-                                        sl=sl + 4
-                                    }
-                                }
-                                lx_line_indent=ind
-                                if ind >? 0 {lx_space_indent=true}
-                                lx_line_tok0=((sl as LexScanWord) - (base as LexScanWord)) >> 5
-                                i=q
-                                continue
-                            }
-                            i=lx_newline_dispatch(p i lx_n (((sl as LexScanWord) - (base as LexScanWord)) >> 5) q)
-                            sl=(lx_slots + lx_count) as ptr<uint64>
-                            break
+                            lx_line_indent=ind
+                            if ind >? 0 {lx_space_indent=true}
+                            i=q
+                            continue
                         }
                     }
                 }
@@ -1090,9 +1172,10 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
             }
             <14> => {
                 let s:LexScanWord=i
+                let d0=p[i]
                 let d1=p[i + 1]
-                if not (c1 =? 48 and (d1 =? 120 or d1 =? 88 or d1 =? 98 or d1 =? 66 or d1 =? 111 or d1 =? 79)) {
-                    let v:LexScanUWord=LexScanUWord(c1 - 48)
+                if not (d0 =? 48 and (d1 =? 120 or d1 =? 88 or d1 =? 98 or d1 =? 66 or d1 =? 111 or d1 =? 79)) {
+                    let v:LexScanUWord=LexScanUWord(d0 - 48)
                     let q:LexScanWord=i + 1
                     loop true {
                         let dc=p[q]
@@ -1119,8 +1202,43 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 break
             }
             _ => {
+                let c0_op=p[i]
+                let c2=p[i + 1]
+                if uint8<overflow='wrap'>(c2 - 60) >? uint8(3) and c2 not=? 42 {
+                    sl[0]=LexScanUWord(LX_TOK1[c0_op])
+                    sl[1]=LexScanUWord(at + i)
+                    let sl32=sl as ptr<int32>
+                    sl32[4]=int32<overflow='wrap'>(i)
+                    sl32[5]=1
+                    sl[3]=0
+                    sl=sl + 4
+                    i += 1
+                    continue
+                }
+                if c2 =? 61 and c0_op not=? 63 {
+                    sl[0]=LexScanUWord(LX_TOK_EQ[c0_op])
+                    sl[1]=LexScanUWord(at + i)
+                    let sl32=sl as ptr<int32>
+                    sl32[4]=int32<overflow='wrap'>(i)
+                    sl32[5]=2
+                    sl[3]=0
+                    sl=sl + 4
+                    i += 2
+                    continue
+                }
+                if c0_op =? 45 and c2 =? 62 {
+                    sl[0]=46
+                    sl[1]=LexScanUWord(at + i)
+                    let sl32=sl as ptr<int32>
+                    sl32[4]=int32<overflow='wrap'>(i)
+                    sl32[5]=2
+                    sl[3]=0
+                    sl=sl + 4
+                    i += 2
+                    continue
+                }
                 lx_count=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
-                i=lx_op_multi(p i cls[c1] c1 at)
+                i=lx_op_multi(p i cls[c0_op] c0_op at)
                 sl=(lx_slots + lx_count) as ptr<uint64>
                 break
             }

@@ -6,7 +6,7 @@ from p"prelude_ops.dewy" import (dewy_prelude_lookup)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"types.jo" import (T_MAT4 types)
 from p"util.jo" import (files names)
-from p"check.jo" import (game_lookup_ok home_first home_mod home_next homes_built modules name_first name_mod name_next name_sym prelude prelude_syms prelude_used syms universe)
+from p"check.jo" import (demanded game_lookup_ok home_first home_mod home_next homes_built modules name_first name_mod name_next name_sym prelude prelude_syms prelude_used syms universe)
 
 HomeIndexWord:type=int64<overflow='wrap'>
 let universe_syms:array<int64>=[]
@@ -54,12 +54,14 @@ homes_build=():>void=>{
     }
 }
 
-bound_in=(m:HomeIndexWord name:HomeIndexWord):>bool=>{
+bound_in=(m:HomeIndexWord name:HomeIndexWord):>bool=>$unsafe {
     if name >=? home_first.length {return false}
-    let h=HomeIndexWord(home_first[name])
+    let h=HomeIndexWord(home_first.ptr[name])
+    let hm=home_mod.ptr
+    let hn=home_next.ptr
     loop h not=? 0 {
-        if home_mod[h - 1] =? m {return true}
-        h=home_next[h - 1]
+        if hm[h - 1] =? m {return true}
+        h=hn[h - 1]
     }
     false
 }
@@ -67,24 +69,32 @@ bound_in=(m:HomeIndexWord name:HomeIndexWord):>bool=>{
 # The one use of module m whose table can bind name, -1 for none; -2 when its uses must each be
 # asked in order (a prelude among them, or more than one module binding the name; bound_in
 # tells which may). O(uses).
-use_home=(m:int64 name:int64):>int64=>{
-    if modules[m].uses.length =? 0 {return -1}
+use_home=(m:int64 name:int64):>int64=>$unsafe {
+    let mp=modules.ptr + m
+    let un=mp[0].uses.length
+    if un =? 0 {return -1}
     if not homes_built {homes_build()}
-    if m <? prelude_used.length and prelude_used[m] {return -2}
-    if name >=? home_first.length or home_first[name] =? 0 {return -1}
-    let h=HomeIndexWord(home_first[name]) - 1
-    if home_next[h] not=? 0 {return -2}
-    let hm=home_mod[h]
-    if modules[m].uses.contains(hm) {return hm}
+    if m <? prelude_used.length and prelude_used.ptr[m] {return -2}
+    if name >=? home_first.length {return -1}
+    let h0=HomeIndexWord(home_first.ptr[name])
+    if h0 =? 0 {return -1}
+    let h=h0 - 1
+    if home_next.ptr[h] not=? 0 {return -2}
+    let hm=home_mod.ptr[h]
+    let up=modules.ptr[m].uses.ptr
+    loop i in [0..un) {
+        if up[i] =? hm {return hm}
+    }
     -1
 }
 
 # Defer imported and prelude lookups until a module misses its own table.
 module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
-    demand_name(name)
-    let user=m >=? 0 and not modules[m].is_prelude
+    if name >=? demanded.length or not demanded.ptr[name] {demand_name(name)}
+    let is_pre=m >=? 0 and modules.ptr[m].is_prelude
+    let user=m >=? 0 and not is_pre
     if m >=? 0 {
-        if modules[m].is_prelude {
+        if is_pre {
             if name <? prelude_syms.length {
                 let s=prelude_syms.ptr[name]
                 if s not=? 0 {return s}
@@ -98,8 +108,12 @@ module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
                 if sh not=? 0 {return sh}
             }
             if h =? -2 {
-                loop u in modules[m].uses {
-                    if modules[u].is_prelude {
+                let un=modules.ptr[m].uses.length
+                let up=modules.ptr[m].uses.ptr
+                let mptr=modules.ptr
+                loop ui in [0..un) {
+                    let u=HomeIndexWord(up[ui])
+                    if mptr[u].is_prelude {
                         if name <? prelude_syms.length {
                             let s=prelude_syms.ptr[name]
                             if s not=? 0 and not lib_private(name) {return s}
@@ -110,16 +124,16 @@ module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
                     }
                 }
             }
-            if files[HomeIndexWord(modules[m].file)].is_dewy and not is_private(name) {
+            if files.ptr[HomeIndexWord(modules.ptr[m].file)].is_dewy and not is_private(name) {
                 let s=dewy_prelude_lookup(name)
                 if s not=? 0 {return s}
             }
         }
     }
-    if name <? prelude_syms.length {
+    if not is_pre and name <? prelude_syms.length {
         let s=prelude_syms.ptr[name]
         if s not=? 0 and (not user or not lib_private(name)) {
-            if prelude_std_pending and user and syms.ptr[s].kind =? 'fns' and syms.ptr[s].surface =? 2 and files[HomeIndexWord(modules[m].file)].is_dewy {
+            if prelude_std_pending and user and syms.ptr[s].kind =? 'fns' and syms.ptr[s].surface =? 2 and files.ptr[HomeIndexWord(modules.ptr[m].file)].is_dewy {
                 if load_std_for_name(names.ptr[name]) {return module_lookup_now(m name)}
             }
             return s
@@ -127,20 +141,21 @@ module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
     }
     let us=universe_sym_lookup(name)
     if us not=? 0 {
-        if prelude_game_pending and game_lookup_ok and (m <? 0 or not modules[m].is_prelude) and syms.ptr[us].kind =? 'type_' {
+        if prelude_game_pending and game_lookup_ok and not is_pre and syms.ptr[us].kind =? 'type_' {
             let tr=HomeIndexWord(syms.ptr[us].ref)
             if types.ptr[tr].kind =? 'vec' or tr =? T_MAT4 {load_game_file("vmath.jo");}
         }
         return us
     }
     if prelude_std_pending or prelude_game_pending {
-        let nm_s=names.ptr[name]
-        let dunder=(nm_s as array<uint8>).length >=? 2 and (nm_s as array<uint8>).ptr[0] =? b'_' and (nm_s as array<uint8>).ptr[1] =? b'_'
+        let sp=((names.ptr as ptr<ptr<int64>>) + name)[0]
+        let dunder=sp not=? (uint64(0) as ptr<int64>) and sp[1] >=? 2 and ((sp + 3) as ptr<uint8>)[0] =? b'_' and ((sp + 3) as ptr<uint8>)[1] =? b'_'
         if not game_lookup_ok and not dunder {return 0}
         if not game_lookup_skip(name) {
+            let nm_s=names.ptr[name]
             if prelude_std_pending and load_std_for_name(nm_s) {return module_lookup_now(m name)}
             if prelude_game_pending {
-                let allow_bulk=game_lookup_ok and (m <? 0 or not modules[m].is_prelude)
+                let allow_bulk=game_lookup_ok and not is_pre
                 if (allow_bulk or dunder) and load_game_for_name(nm_s allow_bulk) {return module_lookup_now(m name)}
             }
         }

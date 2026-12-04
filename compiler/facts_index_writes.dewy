@@ -388,6 +388,12 @@ fact_index_difference=(@s:FactState row:FactDifference):>void=>$unsafe {
     idx[0].difference_record.ptr[at1 + 1]=i
     s.differences.push(row)
 }
+fact_terms_push_slow=(term:FactTerm n:IndexWord):>void=>$unsafe {
+    if n <? -999999 {fact_terms_push_slow(term 0); return}
+    let t2=term
+    t2.slot=n
+    fact_terms.push(t2)
+}
 fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
     let n:IndexWord=s.ids.length
     if n >=? FACT_CAP {
@@ -400,42 +406,49 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
     let v:IndexWord=fact_terms.length
     if v >=? 0x80000000 {return 0}
     if v =? 1 {fact_named_mask=0}
+    let ta=IndexWord(term.a)
+    let tb=IndexWord(term.b)
     if term.op =? 'eof' {
-        let ta=IndexWord(term.a)
-        let tb=IndexWord(term.b)
         if (ta | tb) not=? 0 {
+            let fp=fact_terms.ptr
             if ta >? 0 and ta <? v {
-                let fv=fact_terms.ptr + ta
+                let fv=fp + ta
                 if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (ta & 63)}
             }
             if tb >? 0 and tb <? v {
-                let fv=fact_terms.ptr + tb
+                let fv=fp + tb
                 if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
             }
         }
     } else if fact_comparison(term.op) {
-        if term.a not=? 0 and term.b not=? 0 {
-            let ta=IndexWord(term.a)
-            let tb=IndexWord(term.b)
+        if ta not=? 0 and tb not=? 0 {
             let lo=if ta <=? tb {ta} else {tb}
             let hi=if ta <=? tb {tb} else {ta}
             s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (((lo * 2654435761) xor hi) & 63))
         }
-    } else {
-        let ta=IndexWord(term.a)
-        let tb=IndexWord(term.b)
+    } else if (ta | tb) not=? 0 {
+        let fp=fact_terms.ptr
         if ta >? 0 and ta <? v {
-            let fv=fact_terms.ptr + ta
+            let fv=fp + ta
             if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (ta & 63)}
         }
         if tb >? 0 and tb <? v {
-            let fv=fact_terms.ptr + tb
+            let fv=fp + tb
             if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
         }
     }
-    let t2=term
-    t2.slot=n
-    fact_terms.push(t2)
+    let ftp=fact_terms.ptr
+    let pushed_ft=false
+    if ftp not=? (uint64(0) as ptr<FactTerm>) {
+        let fth=(ftp as ptr<int64>) - 3
+        if fth[0] =? 1 and v <? IndexWord(fth[2]) {
+            fth[1]=int64(v + 1)
+            ftp[v]=term
+            ftp[v].slot=n
+            pushed_ft=true
+        }
+    }
+    if not pushed_ft {fact_terms_push_slow(term n)}
     if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
     s.ids.push(v)
     s.bounds.push(b)

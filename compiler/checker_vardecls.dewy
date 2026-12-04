@@ -8,8 +8,8 @@ from p"checker_assignment_decls.dewy" import (decl_observed)
 from p"checker_scope_symbols.dewy" import (new_local)
 
 from p"checker_hooks.dewy" import (decl_annotated decl_sibling decl_literal decl_quantity_literal decl_after)
-from p"node_store.dewy" import (Node node_aux2 node_op)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK)
+from p"node_store.dewy" import (Node node_aux2 node_op node_when_known)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (Local FnCtx StatementWatch)
 from p"type_inference.dewy" import (tu_prune tu_targ)
@@ -286,7 +286,8 @@ vd_decl=(s:VWord):>void=>$unsafe {
             if ik1 =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {t=list_local_hint(s decimal_root() vd_sibling_block[0])}
             if ik1 =? 'binary' or ik1 =? 'unary' {unit=vd_literal_unit(b1)}
         }
-        let is_union=t not=? 0 and dewy and vd_union(t)
+        let t_prim=t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types
+        let is_union=t not=? 0 and not t_prim and dewy and vd_union(t)
         let literal:VWord=0
         if is_union {literal=sibling_syntax_type(b1)}
         let et=decl_values(b1 t)
@@ -299,11 +300,26 @@ vd_decl=(s:VWord):>void=>$unsafe {
                 decl_annotated(s t member)
             }
             let v=VWord(vd_nodes[0].ptr[s].b)
-            if not cq_settled(vd_nodes vd_types v t) {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v t))}
+            let settled=false
+            if t_prim {
+                let vn=vd_nodes[0].ptr + v
+                if VWord(vn[0].type) =? t and (VWord(vn[0].flags) & 256) =? 0 {
+                    let vnk=vn[0].kind
+                    if vnk not=? 'str_lit' and vnk not=? 'float_lit' {settled=true}
+                }
+            }
+            if not settled and not cq_settled(vd_nodes vd_types v t) {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v t))}
         } else {
             t=et
-            if dewy {t=decl_observed(s t)}
-            let k=vd_kind(t)
+            if dewy {
+                let need_obs=not node_when_known
+                if not need_obs and t not=? vd_math_int_type[0] and bv not=? 0 {
+                    let bvk=vd_nodes[0].ptr[bv].kind
+                    if bvk =? 'binary' or bvk =? 'unary' or bvk =? 'intrinsic' or bvk =? 'conv' or bvk =? 'if_' or bvk =? 'iflet' or bvk =? 'coalesce' or bvk =? 'match_' or bvk =? 'block' or bvk =? 'exprstmt' {need_obs=true}
+                }
+                if need_obs {t=decl_observed(s t)}
+            }
+            let k=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}
             tk=k; tk_for=t
             if k =? 'tuple' and vd_sibling_literals[0].length >? 0 and vd_sibling_literals[0].has(VWord(vd_nodes[0].ptr[s].b)) {t=decl_sibling(s t 1)}
             # (`let s = Circle[...]` that the block later gives a Square: their union, followed)
@@ -318,7 +334,7 @@ vd_decl=(s:VWord):>void=>$unsafe {
                 t=decl_quantity_literal(s t)
                 literal_init=true
             }
-            if t not=? tk_for {tk=vd_kind(t); tk_for=t}
+            if t not=? tk_for {tk=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}; tk_for=t}
             if tk =? 'none_lit' {decl_error(s t 1)}
         }
     }
@@ -328,7 +344,7 @@ vd_decl=(s:VWord):>void=>$unsafe {
     if not typed and vd_refining[0] and (soe0 >> uint32(8)) not=? uint32(0) and node_aux2(soe0) =? 1 and vd_nodes[0].ptr[s].b not=? 0 {t=decl_value_param(s t)}
     if t =? 0 {decl_error(s 0 2)}
     if unit not=? 0 {t=decl_temperature(s t unit)}
-    if t not=? tk_for {tk=vd_kind(t)}
+    if t not=? tk_for {tk=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}}
     if tk =? 'void_' {decl_error(s t 3)}
     if tk =? 'null_' {decl_error(s t 4)}
     if tk =? 'typeval' or tk =? 'module' {decl_error(s t 5)}

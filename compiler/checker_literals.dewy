@@ -2,7 +2,7 @@ $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
 from p"format_word_observations.dewy" import (fmt_part)
 
-from p"node_store.dewy" import (NK Node node_fval node_op node_sval)
+from p"node_store.dewy" import (NK Node node_fval node_op node_sval node_when_known)
 from p"checker_types.dewy" import (TypeInfo TK tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
@@ -288,12 +288,37 @@ xl_check_int=(n:XLWord expected:XLWord):>XLWord=>$unsafe {
         if expected =? 0 {
             nd[0].type=int32<overflow='wrap'>(initial)
             nd[0].flags |= 384
+            xl_last[0]=n
             return initial
         }
-        if expected =? initial and nd[0].kind =? 'int_lit' {
-            nd[0].type=int32<overflow='wrap'>(initial)
-            nd[0].flags=(nd[0].flags & ~256) | 128
-            return initial
+        if nd[0].kind =? 'int_lit' {
+            let fl=XLWord(nd[0].flags)
+            if expected =? initial {
+                nd[0].type=int32<overflow='wrap'>(initial)
+                nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
+                xl_last[0]=n
+                return initial
+            }
+            if (fl & 2097152) =? 0 and (initial not=? xl_math_int[0] or node_when_known) {
+                if expected =? xl_int_type[0] {
+                    nd[0].type=int32<overflow='wrap'>(expected)
+                    nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
+                    xl_last[0]=n
+                    return expected
+                }
+                if expected <=? XLWord(tb_prim_hi) and xl_types =? tb_prim_types {
+                    let ti=xl_types[0].ptr + expected
+                    if ti[0].kind =? 'int_' and ti[0].st =? 0 {
+                        let v=nd[0].ival
+                        if v >=? 0 and v <=? 127 {
+                            nd[0].type=int32<overflow='wrap'>(expected)
+                            nd[0].flags=int32<overflow='wrap'>((fl & ~256) | 128)
+                            xl_last[0]=n
+                            return expected
+                        }
+                    }
+                }
+            }
         }
     }
     xl_check_int_slow(n expected initial)

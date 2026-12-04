@@ -8,7 +8,7 @@ from p"checked_expression_nodes.dewy" import (capture_value)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2 node_with_aux2)
 from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_note)
-from p"checker_types.dewy" import (tb_prim_hi)
+from p"checker_types.dewy" import (StructInfo tb_prim_hi tb_structs tb_intersection_parts)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
 from p"expr.jo" import (setting_site rational_module_found call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
 from p"call_argument_checks.dewy" import (call_decl_checks call_map_candidate call_note_contracts call_reject_candidate comprehension_settle match_type unnamed)
@@ -715,8 +715,12 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let pos_later:CRWord=0
     let pos_lit_mask:CRWord=0
     let pos_ctx_mask:CRWord=0
+    let a0t:CRWord=0
+    let a0i:CRWord=0
+    let a0_is_blk=false
+    let a0_done=decls.length <=? 1
     loop i in [CRWord(0)..n_args) {
-        let arg=ap[i]
+        let arg=CRWord(ap[i])
         if arg =? 0 {
             positional=false
             break
@@ -727,19 +731,34 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             positional=false
             break
         }
-        if n_args <=? 64 {
-            let afl=CRWord(an[0].flags)
-            let is_ctx=false
-            if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and an[0].type not=? 0 and node_aux2(an[0].op_ext) not=? -1))) {
+        let afl=CRWord(an[0].flags)
+        let nt=CRWord(an[0].type)
+        let is_ctx=false
+        if n_args <=? 64 or not a0_done {
+            if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and nt not=? 0 and node_aux2(an[0].op_ext) not=? -1))) {
                 is_ctx=ctx_dependent(arg)
             }
-            if is_ctx {
-                pos_later |= 2
-                pos_ctx_mask |= (CRWord(1) << i)
-            } else if (afl & 256) not=? 0 {
-                pos_later |= 1
-                pos_lit_mask |= (CRWord(1) << i)
+            if n_args <=? 64 {
+                if is_ctx {
+                    pos_later |= 2
+                    pos_ctx_mask |= (CRWord(1) << i)
+                } else if (afl & 256) not=? 0 {
+                    pos_later |= 1
+                    pos_lit_mask |= (CRWord(1) << i)
+                }
             }
+        }
+        if not a0_done and nt not=? 0 and (afl & 256) =? 0 and not is_ctx {
+            let pt=if nt <=? CRWord(tb_prim_hi) {nt} else {prune(nt)}
+            if (CRWord(types.ptr[pt].flags) & 1) =? 0 {
+                let k=types.ptr[pt].kind
+                if k =? 'int_' or k =? 'float_' or k =? 'vec' or k =? 'array' or k =? 'str_' or k =? 'bool_' or k =? 'struct_' {
+                    a0t=pt
+                    a0i=i
+                    a0_is_blk=ak =? 'block'
+                }
+            }
+            a0_done=true
         }
     }
     let cands:array<Cand>=[]
@@ -748,40 +767,13 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let nfit:CRWord=0
     let recv_fits=false
     # A settled concrete argument can rule out incompatible overloads before cost/binding work.
-    let a0t:CRWord=0
-    let a0i:CRWord=0
     let rat_on=rational_module_found >=? 0
-    if decls.length >? 1 {
-        loop i in [CRWord(0)..n_args) {
-            let a=CRWord(ap[i])
-            let an=nodes.ptr + a
-            let ak=an[0].kind
-            if ak =? 'namedarg' {break}
-            let nt=CRWord(an[0].type)
-            let afl=CRWord(an[0].flags)
-            if nt =? 0 or (afl & 256) not=? 0 {continue}
-            if positional and n_args <=? 64 {
-                if (pos_ctx_mask & (CRWord(1) << i)) not=? 0 {continue}
-            } else {
-                let a_op=an[0].op_ext
-                if not ((afl & 4096) =? 0 and (ak =? 'ident' or ak =? 'int_lit' or ak =? 'binary' or ak =? 'field' or ak =? 'index' or ak =? 'str_lit' or ak =? 'bool_lit' or ak =? 'float_lit' or (ak =? 'call' and node_aux2(a_op) not=? -1))) {
-                    if ctx_dependent(a) {continue}
-                }
-            }
-            let pt=if nt <=? CRWord(tb_prim_hi) {nt} else {prune(nt)}
-            if (CRWord(types.ptr[pt].flags) & 1) =? 0 {
-                let k=types.ptr[pt].kind
-                if k =? 'int_' or k =? 'float_' or k =? 'vec' or k =? 'array' or k =? 'str_' or k =? 'bool_' or k =? 'struct_' {
-                    a0t=pt
-                    a0i=i
-                }
-            }
-            break
-        }
-    }
     let a0_incompat:CRU32=CRU32(0)
     let a0_is_num=false
     let a0_is_flt=false
+    let a0_is_arr=false
+    let a0_struct_decl:CRWord=0
+    let sp_ptr=tb_structs
     if a0t not=? 0 {
         if not rfc_incompat_ready {rfc_init_incompat()}
         let a0k=types.ptr[a0t].kind
@@ -789,10 +781,18 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             a0_incompat=rfc_m_num
             a0_is_num=true
             a0_is_flt=a0k =? 'float_'
-        } else if a0k =? 'array' {a0_incompat=rfc_m_arr}
-        else if a0k =? 'str_' {a0_incompat=rfc_m_str}
+        } else if a0k =? 'array' {
+            a0_incompat=rfc_m_arr
+            if not a0_is_blk and sp_ptr not=? (uint64(0) as ptr<array<StructInfo>>) {a0_is_arr=true}
+        } else if a0k =? 'str_' {a0_incompat=rfc_m_str}
         else if a0k =? 'bool_' {a0_incompat=rfc_m_bool}
-        else if a0k =? 'struct_' {a0_incompat=if rat_on {rfc_m_struct_rat} else {rfc_m_struct_norat}}
+        else if a0k =? 'struct_' {
+            a0_incompat=if rat_on {rfc_m_struct_rat} else {rfc_m_struct_norat}
+            if not a0_is_blk and sp_ptr not=? (uint64(0) as ptr<array<StructInfo>>) and tb_intersection_parts not=? (uint64(0) as ptr<dict<int64 array<int64>>>) and tb_intersection_parts[0].length =? 0 {
+                let sd=CRWord(sp_ptr[0].ptr[CRWord(types.ptr[a0t].st)].decl)
+                if sd >? 0 {a0_struct_decl=sd}
+            }
+        }
     }
     let bpool=rfc_binds_pool
     rfc_binds_pool=[]
@@ -830,7 +830,12 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}
             let pk0_bit=CRU32(1) << (((types.ptr + p0) as ptr<CRU32>)[0] & CRU32(31))
             if (a0_incompat & pk0_bit) not=? CRU32(0) {continue}
-            if a0_is_num and not decl_infos.ptr[di].sig.generic {
+            if a0_struct_decl >? 0 and p0 not=? a0t and types.ptr[p0].kind =? 'struct_' {
+                let p0_decl=CRWord(sp_ptr[0].ptr[CRWord(types.ptr[p0].st)].decl)
+                if p0_decl >? 0 and p0_decl not=? a0_struct_decl and (not rat_on or (not bundled_rational_type(p0) and not bundled_word_rational_type(p0))) {continue}
+            } else if a0_is_arr and types.ptr[p0].kind =? 'struct_' {
+                if not sp_ptr[0].ptr[CRWord(types.ptr[p0].st)].soa_ {continue}
+            } else if a0_is_num and not decl_infos.ptr[di].sig.generic {
                 let pk0=types.ptr[p0].kind
                 if p0 not=? a0t and (pk0 =? 'vec' or pk0 =? 'int_' or pk0 =? 'float_') and not can_coerce(0 a0t p0) {continue}
                 if rat_on and a0_is_flt and pk0 =? 'struct_' and (bundled_rational_type(p0) or bundled_word_rational_type(p0)) {continue}
@@ -979,7 +984,15 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     }
     let inst_binds=if rest_bundles.length >? 0 {rest_inst_binds(decl first.args decl_infos.ptr[first.di].sig.params first.binds)} else {first.binds}
     if not positional {remember_sort_key(nodes.ptr[n].pos name args)}
-    let f:CRWord=get_fn_inst(decl inst_binds nodes.ptr[n].pos)
+    let f:CRWord=0
+    if sntp =? 0 and inst_binds.length =? 0 and decl_mono_enabled {
+        let mf=CRWord(decl_infos.ptr[first.di].sig.mono_fn)
+        if mf >? 0 and mf <? fns.length {
+            let dn=nodes.ptr + decl
+            if (CRWord(dn[0].flags) & 4) =? 0 and dn[0].c =? 0 and dn[0].kind not=? 'lambda' and CRWord(fns.ptr[mf].decl) =? decl and fns.ptr[mf].targs.length =? 0 and fns.ptr[mf].ret not=? 0 {f=mf}
+        }
+    }
+    if f =? 0 {f=get_fn_inst(decl inst_binds nodes.ptr[n].pos)}
     inst_binds=[]
     if first.binds.length >? 0 {
         let fb=first.binds
@@ -1008,6 +1021,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
                     let an=nodes.ptr + a
                     let ak=an[0].kind
                     if CRWord(an[0].type) =? fpt and fpt not=? 0 and (CRWord(an[0].flags) & 385) =? 128 and ak not=? 'str_lit' and ak not=? 'float_lit' and ak not=? 'hole' {
+                        if fpt <=? CRWord(tb_prim_hi) {continue}
                         let pti=types.ptr + fpt
                         if (CRWord(pti[0].flags) & 1) =? 0 {
                             let tk=pti[0].kind
@@ -1053,7 +1067,9 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         return rfc_finish_rare(n f decl closure partial capture_defaults positional first.missing args fin mutmask refined_array @statements)
     }
     let r0=CRWord(fns.ptr[f].ret)
-    let result_type:CRWord=if refine_active {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+    let result_type:CRWord=if r0 <=? CRWord(tb_prim_hi) {
+        r0
+    } else if refine_active {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
     nodes.ptr[n].type = int32<overflow='wrap'>(result_type)
     result_type
 }

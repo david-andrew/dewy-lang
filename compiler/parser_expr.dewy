@@ -647,9 +647,34 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     if k0 =? 'ident' {
         let iv=toks_p[t0].ival
         if ExprWord(iv) >? pe_special_hi {
-            let pos=toks_p[t0].pos
-            ti=t0 + 1
-            lhs=pe_mk_ident(pos iv)
+            if toks_p[t0 + 1].kind =? 'dot' and toks_p[t0 + 2].kind =? 'ident' {
+                let np=ast_nodes_p
+                if np not=? (uint64(0) as ptr<array<Node>>) {
+                    let sh=(np as ptr<ptr<int64>>)[0]
+                    if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+                        let idx=ExprWord(sh[1])
+                        if idx + 2 <=? ExprWord(sh[2]) {
+                            ti=t0 + 3
+                            sh[1]=int64(idx + 2)
+                            let dst=((sh + 3) as ptr<Node>) + idx
+                            mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
+                            dst[0].kind='ident'
+                            dst[0].pos=toks_p[t0].pos
+                            dst[0].name=int32<overflow='wrap'>(iv)
+                            dst[1].kind='field'
+                            dst[1].pos=toks_p[t0 + 1].pos
+                            dst[1].a=int32<overflow='wrap'>(idx)
+                            dst[1].name=int32<overflow='wrap'>(toks_p[t0 + 2].ival)
+                            lhs=idx + 1
+                        }
+                    }
+                }
+            }
+            if lhs =? 0 {
+                let pos=toks_p[t0].pos
+                ti=t0 + 1
+                lhs=pe_mk_ident(pos iv)
+            }
         } else {
             let pu=p_id_underscore
             if pu not=? 0 {

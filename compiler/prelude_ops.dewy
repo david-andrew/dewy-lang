@@ -445,6 +445,37 @@ pm_sync_pos=(m:PreludeWord old_n:PreludeWord dp:ptr<int64> np:ptr<Node>):>void=>
     }
     pm_decl_pos[m]=pa
 }
+let pm_shift_tmp:array<int64>=[]
+pm_shift_right=(dp:ptr<int64> pp:ptr<int64> lo:PreludeWord count:PreludeWord add_n:PreludeWord):>void=>$unsafe {
+    if count <=? 0 {return}
+    if count <? 8 {
+        let sh=lo + count - 1
+        loop sh >=? lo {
+            dp[sh + add_n]=dp[sh]
+            pp[sh + add_n]=pp[sh]
+            sh -= 1
+        }
+        return
+    }
+    let nb=count * 8
+    if add_n >=? count {
+        mem_copy((dp + (lo + add_n)) as ptr<uint8> (dp + lo) as ptr<uint8> nb)
+        mem_copy((pp + (lo + add_n)) as ptr<uint8> (pp + lo) as ptr<uint8> nb)
+        return
+    }
+    if PreludeWord(cap(pm_shift_tmp)) <? count {
+        let nc=PreludeWord(cap(pm_shift_tmp)) * 2
+        if nc <? 256 {nc=256}
+        if nc <? count {nc=count}
+        pm_shift_tmp.reserve(int64(nc))
+    }
+    __set_len(pm_shift_tmp int64(count))
+    let tp=pm_shift_tmp.ptr as ptr<uint8>
+    mem_copy(tp (dp + lo) as ptr<uint8> nb)
+    mem_copy((dp + (lo + add_n)) as ptr<uint8> tp nb)
+    mem_copy(tp (pp + lo) as ptr<uint8> nb)
+    mem_copy((pp + (lo + add_n)) as ptr<uint8> tp nb)
+}
 prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     let add_n=PreludeWord(decls.length)
     if add_n =? 0 {return}
@@ -492,12 +523,7 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
                 let mid=(lo + hi) >> 1
                 if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
             }
-            let sh=old_n
-            loop sh >? lo {
-                dp[sh]=dp[sh - 1]
-                pp[sh]=pp[sh - 1]
-                sh -= 1
-            }
+            pm_shift_right(dp pp lo old_n - lo 1)
             dp[lo]=d0
             pp[lo]=p0
         }
@@ -530,17 +556,13 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
             if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
         }
         if lo =? old_n or prev_p <=? pp[lo] {
-            let sh=old_n - 1
-            loop sh >=? lo {
-                dp[sh + add_n]=dp[sh]
-                pp[sh + add_n]=pp[sh]
-                sh -= 1
-            }
+            pm_shift_right(dp pp lo old_n - lo add_n)
+            let np2=nodes.ptr
             di=0
             loop di <? add_n {
                 let d=decls_p[di]
                 dp[lo + di]=d
-                pp[lo + di]=np[d].pos
+                pp[lo + di]=np2[d].pos
                 di += 1
             }
             return
@@ -550,7 +572,7 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     di=0
     loop di <? add_n {
         let d=decls_p[di]
-        let dpos=np[d].pos
+        let dpos=nodes.ptr[d].pos
         if cur_n =? 0 or pp[cur_n - 1] <=? dpos {
             dp[cur_n]=d
             pp[cur_n]=dpos
@@ -561,12 +583,7 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
                 let mid=(lo + hi) >> 1
                 if pp[mid] <=? dpos {lo=mid + 1} else {hi=mid}
             }
-            let sh=cur_n
-            loop sh >? lo {
-                dp[sh]=dp[sh - 1]
-                pp[sh]=pp[sh - 1]
-                sh -= 1
-            }
+            pm_shift_right(dp pp lo cur_n - lo 1)
             dp[lo]=d
             pp[lo]=dpos
         }
