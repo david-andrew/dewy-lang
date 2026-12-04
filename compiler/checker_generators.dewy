@@ -791,8 +791,13 @@ gen_check_fail_yield=(n:GenWord):>GenWord=>$unsafe {
 gen_subtree_uses_local=(n:GenWord target_l:GenWord):>GenWord=>$unsafe {
     if n =? 0 {return 0}
     let k=nodes.ptr[n].kind
-    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and GenWord(nodes.ptr[n].sym) =? target_l {
-        return nodes.ptr[n].pos
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=GenWord(nodes.ptr[n].sym)
+        if l =? target_l {return nodes.ptr[n].pos}
+        if l >? 0 and l <? locals.length and (GenWord(locals.ptr[l].flags) & LF_ALIAS) not=? 0 and locals.ptr[l].alias not=? 0 {
+            if gen_subtree_uses_local(GenWord(locals.ptr[l].alias) target_l) not=? 0 {return nodes.ptr[n].pos}
+        }
+        return 0
     }
     if k =? 'lambda' or k =? 'lazy_' {
         let f=GenWord(nodes.ptr[n].sym)
@@ -828,6 +833,13 @@ gen_subtree_uses_global=(n:GenWord target_g:GenWord):>GenWord=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'ident' and nodes.ptr[n].aux =? int32(2) and GenWord(nodes.ptr[n].sym) =? target_g {
         return nodes.ptr[n].pos
+    }
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+        let l=GenWord(nodes.ptr[n].sym)
+        if l >? 0 and l <? locals.length and (GenWord(locals.ptr[l].flags) & LF_ALIAS) not=? 0 and locals.ptr[l].alias not=? 0 {
+            if gen_subtree_uses_global(GenWord(locals.ptr[l].alias) target_g) not=? 0 {return nodes.ptr[n].pos}
+        }
+        return 0
     }
     if k =? 'lambda' or k =? 'lazy_' {return 0}
     let p:GenWord=0
@@ -1036,6 +1048,7 @@ gen_after_decl=(s:GenWord l:GenWord t:GenWord):>void=>$unsafe {
                 prev.push(root)
                 gen_iter_aliases[sibling_block]=prev
             }
+            if root >? 0 and gen_local_fresh.has(root) {gen_local_fresh.remove(root);}
             locals[l].flags=GenI32(LF_ALIAS | LF_QUIET)
             locals[l].alias=GenI32(b)
             nodes[s].kind='block'
@@ -1420,6 +1433,7 @@ gen_fuse_while_match=(wl:GenWord):>GenFuseWhileInfo=>$unsafe {
         if nodes.ptr[a0].kind not=? 'ident' or nodes.ptr[a0].aux not=? int32(1) {continue}
         if nodes.ptr[a1].kind not=? 'ident' or nodes.ptr[a1].aux not=? int32(1) or GenWord(nodes.ptr[a1].sym) not=? kl {continue}
         let gl=GenWord(nodes.ptr[a0].sym)
+        if gl <=? 0 or gl >=? locals.length or (GenWord(locals.ptr[gl].flags) & LF_ALIAS) not=? 0 {continue}
         if tkind(prune(GenWord(locals.ptr[gl].type))) not=? 'generator' {continue}
         let th=GenWord(nodes.ptr[st1].b)
         let is_brk=false
@@ -1527,7 +1541,12 @@ gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int
     if k =? 'for_' {
         let it=GenWord(nodes.ptr[n].a)
         if nodes.ptr[n].aux =? 5 and it not=? 0 and nodes.ptr[it].kind =? 'ident' and nodes.ptr[it].aux =? int32(1) {
-            gen_fuse_note_use(@sc GenWord(nodes.ptr[it].sym) 1 n depth blk_n st_idx in_lam)
+            let il=GenWord(nodes.ptr[it].sym)
+            if il >? 0 and il <? locals.length and (GenWord(locals.ptr[il].flags) & LF_ALIAS) not=? 0 and locals.ptr[il].alias not=? 0 {
+                gen_fuse_scan_node(GenWord(locals.ptr[il].alias) @sc depth blk_n st_idx in_lam)
+            } else {
+                gen_fuse_note_use(@sc il 1 n depth blk_n st_idx in_lam)
+            }
         } else if it not=? 0 {
             gen_fuse_scan_node(it @sc depth blk_n st_idx in_lam)
         }
@@ -1583,7 +1602,12 @@ gen_fuse_scan_node=(n:GenWord @sc:GenFuseScan depth:int64 blk_n:int64 st_idx:int
         }
     }
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {
-        gen_fuse_note_use(@sc GenWord(nodes.ptr[n].sym) 99 n depth blk_n st_idx in_lam)
+        let l=GenWord(nodes.ptr[n].sym)
+        if l >? 0 and l <? locals.length and (GenWord(locals.ptr[l].flags) & LF_ALIAS) not=? 0 and locals.ptr[l].alias not=? 0 {
+            gen_fuse_scan_node(GenWord(locals.ptr[l].alias) @sc depth blk_n st_idx in_lam)
+            return
+        }
+        gen_fuse_note_use(@sc l 99 n depth blk_n st_idx in_lam)
         return
     }
     if nodes.ptr[n].a not=? 0 {gen_fuse_scan_node(GenWord(nodes.ptr[n].a) @sc depth blk_n st_idx in_lam)}
