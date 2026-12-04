@@ -24,7 +24,7 @@ from p"slice_checks.dewy" import (dewy_slice_args)
 from p"range_checks.dewy" import (part_spec)
 from p"juxtapose.dewy" import (juxt_space_hint)
 from p"lexer_helpers.dewy" import (tok_text)
-from p"node_store.dewy" import (Node node_op node_with_aux2 node_with_op)
+from p"node_store.dewy" import (Node node_aux2 node_op node_with_aux2 node_with_op)
 from p"parser_shared.dewy" import (comp_ident)
 from p"refine.jo" import (ref_nd_receivers refine_active)
 from p"refine_metadata.dewy" import (refine_storage)
@@ -496,6 +496,7 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     let t=resolve_type(tn)
     let dims:array<int64>=[]
     loop dim in kids(tn) {dims.push(clone(dim))}
+    shape_from_annotation(value tn)
     let grid=call_shaped_rows(value dims t)
     if grid not=? 0 {nodes.ptr[s].b=int32(grid); return}
     check_expr(value t);
@@ -533,4 +534,20 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
     set_list(sizes dims)
     check_expr(bc_call("__shape_value" [value sizes] pos) rt);
     last_checked
+}
+# (provisional, D60) A shaped constructor that leaves its dimensions out takes the annotation's:
+# `let g:array<0|1 length=[h w]> = zeros()`, `= fill(0)`, `= reshape(xs)`. O(rank).
+shape_from_annotation=(value:PlaceUpdateWord tn:PlaceUpdateWord):>void=>$unsafe {
+    if nodes.ptr[value].kind not=? 'call' or nkids(tn) =? 0 {return}
+    let callee=PlaceUpdateWord(nodes.ptr[value].a)
+    if nodes.ptr[callee].kind =? 'typeapply' {callee=PlaceUpdateWord(nodes.ptr[callee].a)}
+    if nodes.ptr[callee].kind not=? 'ident' {return}
+    let name=name_of(PlaceUpdateWord(nodes.ptr[callee].name))
+    let given:PlaceUpdateWord=if name =? "fill" or name =? "reshape" {1} else if name =? "zeros" or name =? "ones" or name =? "rand" or name =? "randn" {0} else {-1}
+    if given <? 0 or nkids(value) not=? given {return}
+    let args=kids(value)
+    loop dim in kids(tn) {args.push(clone(dim))}
+    set_list(value args)
+    # (its `()` holds the annotation's dimensions now: no style hint to drop it, AUX2_EMPTY_PARENS)
+    if node_aux2(nodes.ptr[value].op_ext) =? int32(-13) {nodes.ptr[value].op_ext=node_with_aux2(nodes.ptr[value].op_ext 0)}
 }
