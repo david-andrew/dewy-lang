@@ -213,6 +213,7 @@ RESOLVE_JO = {
         'resolve_refinement': 'resolve_refinement = (n: int) -> int: refinement(n)',
         'ref_validate_record': 'ref_validate_record = (t: int, pos: int): validate_record(t, pos)',
         'ref_field_shape': 'ref_field_shape = (tn: int, t: int, siblings: int[]) -> int: t',
+        'ref_storage_type': 'ref_storage_type = (t: int) -> int: t',
         'total_dict_type': 'total_dict_type = (map: int, pos: int) -> int: total_dict(map, pos)',
         'ref_validate_signature': 'ref_validate_signature = (params: int[], ret: int, mask: int, pos: int): signature(params, ret, mask, pos)',
     },
@@ -228,6 +229,7 @@ RESOLVE_JO = {
     },
     'expr.jo': {
         'collection_array': 'collection_array = (n: int, t: int) -> int: t',
+        'is_nd': 'is_nd = (t: int) -> bool: false',
         'collection_check': 'collection_check = (n: int, expected: int) -> int: -1',
         'collection_value': 'collection_value = (n: int, t: int) -> int: t',
         'decimal_type': 'decimal_type = (pos: int) -> int: decimal(pos)',

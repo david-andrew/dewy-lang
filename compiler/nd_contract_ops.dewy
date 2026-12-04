@@ -100,7 +100,19 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     loop i in [0..nkids(decl)) {
         let p=kid(decl i)
         let tn=NdWord(nodes.ptr[p].a)
-        if not nd_has_shape(tn) {continue}
+        if not nd_has_shape(tn) {
+            # (an N-D parameter without a written shape still holds its storage invariant)
+            let plain=if tn =? 0 {0} else {nd_storage_type(params[i])}
+            if plain not=? params[i] {
+                nd_span(NdWord(types.ptr[plain].st) nodes.ptr[p].pos)
+                if has_flag(p NF_MUT) {
+                    borrowed[i]=plain
+                    has_borrowed=true
+                }
+                else {params[i]=plain}
+            }
+            continue
+        }
         let atoms:array<RefAtom>=[]
         let nd=is_nd(representation_type(params[i]))
         if nd {
@@ -155,6 +167,7 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
         ref_validate_signature(checked 0 ref_decl_mask(decl) nodes.ptr[decl].pos)
     }
     let tn=NdWord(nodes.ptr[decl].a)
+    # (an unshaped result keeps what the returns show: nd_result_shapes, return summaries)
     if result =? 0 or not nd_has_shape(tn) {return result}
     let atoms:array<RefAtom>=[]
     let nd=is_nd(representation_type(result))
@@ -177,6 +190,26 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
 }
+# An N-D type written without a shape (`NDArray<int64>`) is still an array whose
+# data length matches its shape: the same storage atom a shaped type holds,
+# checked where a value enters and known where it is read. O(1).
+nd_storage_type=(t:NdWord):>int64=>$unsafe {
+    if t =? 0 or types.ptr[prune(t)].kind not=? 'struct_' or not is_nd(t) {return t}
+    let atoms:array<RefAtom>=[]
+    ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
+    runtime_fn("__nd_storage_valid");
+    let refined=mk_refined(t ref_intern(atoms))
+    nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
+    refined
+}
+# Whether a signature written without shapes has an N-D parameter whose storage
+# invariant it holds (nd_signature then adds it). O(parameters).
+nd_plain_signature=(params:array<int64>):>bool=>$unsafe {
+    loop t in params {
+        if types.ptr[t].kind not=? 'refined' and is_nd(representation_type(t)) {return true}
+    }
+    false
+}
 # A record field's shape, `a:array<T length=[h w]>`: the same contract as a shaped parameter's,
 # whose dimensions name sibling fields or constants, held where the value enters and where it
 # is read; a word that names neither holds nothing of its axis. O(dimensions), once per record type.
@@ -189,6 +222,7 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
     }
     let bound=dict<int64 RefTerm>()
     loop i in [0..siblings.length) {bound[siblings[i]]=RefTerm(5 i)}
+    let free=dict<int64 RefTerm>()
     loop axis in [0..nkids(tn)) {
         let dim=kid(tn axis)
         let term=RefTerm()
@@ -201,8 +235,14 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
                 let sym=lookup(name)
                 game_lookup_ok=prev_game_ok
                 if sym not=? 0 and (syms.ptr[sym].kind =? 'global' or syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'type_') {term=ref_resolve_value(dim)}
-                # (another word stands for an extent the record does not store: only the rank is held)
-                else {continue}
+                # (another word stands for an extent the record does not store: only the rank
+                # is held, and the axes that share the word are equal)
+                else {
+                    let axis_term=RefTerm(path=(if nd {[int64(-3 - axis)]} else {[-1]}))
+                    let earlier=free.get(name)
+                    if earlier =? none {free[name]=axis_term; continue}
+                    term=earlier
+                }
             }
         }
         else {term=nd_shape_term(dim bound)}

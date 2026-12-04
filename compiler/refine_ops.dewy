@@ -14,9 +14,9 @@ from p"expr.jo" import (CV IN)
 from p"host_binds.jo" import (ref_intern_host)
 from p"lower.jo" import (Val cur_fn)
 from p"lower_group.dewy" import (gen_expr)
-from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection)
+from p"nd_contract_ops.dewy" import (nd_field_shape nd_ir_projection nd_storage_type)
 from p"refine.jo" import (ref_arm_checks ref_union_arms ref_holder_elems ref_narrowing ref_nd_receivers ref_predicates ref_self_active ref_self_shrinks total_dict_seen refine_active refine_ir_entry refine_owners refine_requests str_set_types str_sets)
-from p"refine_metadata.dewy" import (representation_type)
+from p"refine_metadata.dewy" import (ref_validate_record representation_type)
 from p"refine_siblings.dewy" import (ref_sib_contract ref_sib_gen)
 from p"refine_rare.dewy" import (ref_self_array ref_ir_holder_length ref_math_term ref_self_gen)
 from p"refine_keys.dewy" import (ref_finite_keys)
@@ -28,7 +28,7 @@ from p"type_ops.dewy" import (dt fixed_len zonk)
 from p"type_refinement.dewy" import (tr_deep)
 from p"type_substitute.dewy" import (ts_ref_subst)
 from p"types.jo" import (T_NEVER T_MATH_INT fields mk_type prune ptr_size struct_targ structs tkind type_args types variants T_INT is_int)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"lower_storage.dewy" import (load_val arr_len endc field_val_addr freeze_scalar iff release)
 from p"ir.jo" import (VI)
@@ -122,6 +122,24 @@ ref_nd_receiver=(recv:RefineOpWord t:RefineOpWord):>void=>{
 }
 ref_field_shape=(tn:RefineOpWord t:RefineOpWord siblings:array<int64>):>int64=>{
     nd_field_shape(tn t siblings)
+}
+ref_storage_type=(t:RefineOpWord):>int64=>{
+    nd_storage_type(t)
+}
+# A declared record's N-D fields hold their storage invariant even without a written
+# shape (a shaped one already does): every stored value is checked, every read knows
+# it. O(fields), once per record type.
+ref_validate_record_storage=(t:int64 pos:int64):>void=>$unsafe {
+    if files.ptr[pos_file(pos)].is_dewy and not pos_in_lib(pos) {
+        let si=RefineOpWord(types.ptr[prune(t)].st)
+        let first=RefineOpWord(structs.ptr[si].fields)
+        loop i in [0..RefineOpWord(structs.ptr[si].nfields)) {
+            let ft=RefineOpWord(fields.ptr[first + i].type)
+            let held=nd_storage_type(ft)
+            if held not=? ft {fields[first + i].type=int32(held)}
+        }
+    }
+    ref_validate_record(t pos)
 }
 ref_own_length=(term:RefTerm):>bool=>{
     term.kind =? 0 and term.offset =? 0 and term.path.length =? 1 and term.path[0] =? -1

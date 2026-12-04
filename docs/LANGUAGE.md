@@ -3496,7 +3496,12 @@ and a shaped result gives its checked shape facts back to the caller. When a
 helper returns a shaped array and omits its result annotation, the caller can
 use the rank, extents and storage validity shared by its successful returns.
 For example, returning a grid built with `length=[size size]` lets the caller
-read `grid.shape[0]` and use that extent for both axes. A shaped
+read `grid.shape[0]` and use that extent for both axes. An N-D type written
+without a shape, `NDArray<int64>`, on a parameter, a record field or a tuple
+element still holds the array's storage invariant (its data length matches its
+shape): it is checked where a value enters, so a value whose `.data` was resized
+is rejected there, and every read knows it. A tuple element's written shape,
+`[array<0|1 length=[n n]> int64]`, holds its rank and its equal axes the same way. A shaped
 `@` parameter constrains its entry value; subsequent writes invalidate facts
 about the value they replace. Taking a handle to a function with a shaped `@`
 parameter still needs `$runtime_checks`; direct calls can prove its entry shape.
