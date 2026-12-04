@@ -13,7 +13,7 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"refine_ops.dewy" import (representation_deep)
 from p"refine.jo" import (refine_active str_sets)
-from p"refine_metadata.dewy" import (ref_storage_contract refine_storage representation_type str_set_of)
+from p"refine_metadata.dewy" import (ref_storage_contract refine_storage representation_type str_set_of mk_refined ref_intern)
 from p"refine_rare.dewy" import (ref_length_mutation)
 from p"refine_siblings.dewy" import (ref_sib_extend_plain)
 from p"checks_read_code.dewy" import (read_code)
@@ -46,7 +46,7 @@ from p"checker_generators.dewy" import (gen_extend_rewrite gen_iter_value_wrap)
 from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
 from p"parser_loops.dewy" import (lx_combined_position)
-from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type oversized_literal sequence_length_name struct_ctor_zero)
+from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type nd_elem oversized_literal sequence_length_name struct_ctor_zero)
 from p"checks_thin.dewy" import (dewy_iterator_type fs_embed_get fs_embed_set jd runtime_demand)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
@@ -62,7 +62,7 @@ from p"checker_expr.dewy" import (check_expr check_intrinsic)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"checks_builders.dewy" import (bc_block bc_bool bc_call bc_field bc_ident bc_int bc_let bc_map_keys bc_method bc_stmt bc_str)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
-from p"checked_expression_nodes.dewy" import (bc_assign bc_bin)
+from p"checked_expression_nodes.dewy" import (bc_assign bc_bin type_node_of)
 from p"checks_static.dewy" import (assertion_refuted static_truth)
 from p"collection_checks.dewy" import (as_conversion)
 from p"call_argument_checks.dewy" import (arg_type nargs_check)
@@ -70,7 +70,7 @@ from p"arena_ops.dewy" import (arena_check_result)
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid mk nkids nodes set_list set_list2)
-from p"refinement_types.dewy" import (FactRequest)
+from p"refinement_types.dewy" import (FactRequest RefAtom RefTerm)
 from p"expr.jo" import (call_targs CV FMT_DEWY IN coerce_hint embedded_files fmt_plain last_checked setting_site)
 from p"storage_place_checks.dewy" import (check_place note_storage_access)
 from p"coerce_expression.dewy" import (coerce)
@@ -1155,8 +1155,34 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         return check_expr(n expected)
     }
     else if id =? int64(IN.fill) {
-        # fill(value, n): an array of n copies of value
-        nargs_check(n nargs 2 2 "fill")
+        if nargs <? 2 {fatal(nodes.ptr[n].pos "fill expects a value and at least one dimension")}
+        if nargs >? 2 {
+            let pos=nodes.ptr[n].pos
+            let ex=representation_type(expected)
+            if tkind(ex) =? 'opt' {ex=representation_type(telem(ex))}
+            let value=args[0]
+            let element=if is_nd(ex) {nd_elem(ex)} else {arg_type(args 0 0); finalize_literal(value)}
+            if not is_nd(ex) {add_flag(value NF_CHECKED)}
+            let dims:array<int64>=[]
+            let extent=mk_refined(T_INT ref_intern([RefAtom('le' RefTerm(1 0) RefTerm())]))
+            loop i in [1..nargs) {
+                let dim=allocation_count_arg(args[i])
+                check_to(dim extent);
+                add_flag(dim NF_CHECKED)
+                dims.push(dim)
+            }
+            let shape=mk('array' pos)
+            set_list(shape dims)
+            ensure_bundled_import("std/nd.jo" "$dewy_fill" pos)
+            let callee=mk('typeapply' pos)
+            nodes[callee].a=int32(bc_field(bc_ident("$dewy_fill" pos) "__nd_full" pos))
+            set_list(callee [type_node_of(element pos)])
+            let c=mk('call' pos)
+            nodes[c].a=int32(callee)
+            set_list(c [value shape])
+            nodes[n]=nodes.ptr[c]
+            return check_expr(n expected)
+        }
         let arr=mk('array' nodes.ptr[n].pos)
         set_list(arr [args[0]])
         nodes[arr].b = int32<overflow='wrap'>(allocation_count_arg(args[1]))

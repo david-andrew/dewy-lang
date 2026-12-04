@@ -3411,6 +3411,11 @@ An expected numeric element type sets the type of the zeros or ones. For example
 `let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
 Without an element type, both constructors use `float64`.
 
+With two or more dimensions, `fill(value h w)` makes a shaped array.
+For example, `fill(false 2 3)` makes two rows of three booleans. A type
+annotation can choose the element type, as in
+`let grid:array<0|1 length=[h w]> = fill(0 h w)`.
+
 A two-dimensional shape annotation can collect a comprehension of rows.
 For example, `let grid:array<0|1 length=[h w]> = [loop _ in [0..h) fill(0 w)]`
 builds a grid with `h` rows and `w` columns. An inner comprehension such as
