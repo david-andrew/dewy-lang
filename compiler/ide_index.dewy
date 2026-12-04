@@ -15,7 +15,7 @@ from p"expr.jo" import (intrinsics)
 from p"ide.jo" import (IK_CONST IK_ENUM IK_FN IK_GLOBAL IK_LOCAL IK_MODULE IK_STRUCT IK_TYPE IK_VARIANT IdeRef ide_alias_of ide_doc ide_files ide_hint_locals ide_on ide_refs ide_sentinel ide_skipped_never ide_wide)
 from p"ide_output.dewy" import (ide_flush next_error_run)
 from p"ide_decls.dewy" import (ide_dewy_alt ide_finish ide_skippable ide_sym_decls ide_sym_detail ide_sym_doc)
-from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_line_end ide_line_start ide_skip_str ide_snippet ide_str_start)
+from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_form_doc ide_line_end ide_line_start ide_skip_str ide_snippet ide_str_start)
 from p"ide_ops.dewy" import (ide_decl ide_emit ide_is_name_byte ide_local_kind ide_pos_str ide_type_str)
 from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"module_paths.dewy" import (path_norm)
@@ -278,6 +278,26 @@ ide_offered=(s:IdeIndexWord):>int64=>$unsafe {
     }
     0
 }
+# A completion for name nm bound to s; a function family's other forms follow as lines of the
+# same name, which the editor counts and lists. O(forms).
+ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord):>void=>$unsafe {
+    let [kind detail]=ide_sym_detail(s)
+    let label=ide_esc(ide_completion_name(nm s))
+    ide_emit("C\t{label}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(s))}")
+    if syms.ptr[s].kind not=? 'fns' or syms.ptr[s].decl =? 0 {return}
+    let dewy=ends_with(ide_doc ".dewy")
+    let library_length=dewy and name_of(IdeIndexWord(syms.ptr[s].name)) =? "len"
+    let seen:array<int64>=[IdeIndexWord(syms.ptr[s].decl)]
+    let o=IdeIndexWord(syms.ptr[s].next)
+    loop o not=? 0 {
+        let d=IdeIndexWord(syms.ptr[o].decl)
+        if syms.ptr[o].kind =? 'fns' and d not=? 0 and not seen.contains(d) and surface_sees(o dewy) and not (library_length and pos_in_lib(nodes.ptr[d].pos)) {
+            seen.push(d)
+            ide_emit("C\t{label}\t{IK_FN}\t{ide_esc(ide_fn_header(d))}\t{ide_esc(ide_form_doc(d))}")
+        }
+        o=IdeIndexWord(syms.ptr[o].next)
+    }
+}
 ide_completion_name=(nm:IdeIndexWord s:IdeIndexWord):>string=>$unsafe {
     if ends_with(ide_doc ".dewy") and syms.ptr[s].kind =? 'type_' {
         return ide_type_str(IdeIndexWord(syms.ptr[s].ref))
@@ -299,8 +319,7 @@ ide_complete_names=():>void=>$unsafe {
         if s not=? 0 {s=ide_offered(s)}
         if s =? 0 {continue}
         if ends_with(ide_doc ".dewy") and syms.ptr[s].kind =? 'type_' {continue}
-        let [kind detail]=ide_sym_detail(s)
-        ide_emit("C\t{ide_esc(ide_completion_name(nm s))}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(s))}")
+        ide_emit_comp(nm s)
     }
     loop it in intrinsics {
         let nm=intern(it.name)
@@ -327,8 +346,7 @@ ide_complete_module=(m:IdeIndexWord):>void=>$unsafe {
         if modules[m].is_prelude and (d =? 0 or IdeIndexWord(node_mod(nodes.ptr[d].op_ext)) not=? m) {continue}
         let o=ide_offered(s)
         if o =? 0 {continue}
-        let [kind detail]=ide_sym_detail(o)
-        ide_emit("C\t{ide_esc(ide_completion_name(nm o))}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(o))}")
+        ide_emit_comp(nm o)
     }
     ide_flush()
     stop(0)

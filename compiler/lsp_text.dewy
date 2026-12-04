@@ -180,9 +180,42 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     else if (x.info as array<uint8>).length >? 0 {code=x.info}
     if (code as array<uint8>).length =? 0 {return lsp_reply(id "null")}
     let language=if ends_with(docs[d].path ".dewy") {"dewy"} else {"jo"}
+    # (a function in a family: the form used here, with its own description, then the others)
+    let forms=h.res.forms.get(x.decl) ?? []
+    if forms.length >=? 4 and x.form >=? 0 and x.form <? forms.length // 2 {
+        let own=forms[2 * x.form + 1]
+        if (own as array<uint8>).length >? 0 {doc=own}
+    }
     let md="```{language}\n{code}\n```"
     if (doc as array<uint8>).length >? 0 {md="{md}\n---\n{doc_markdown(doc code)}"}
+    # (the name's declaration shows its first form)
+    let shown:LspTextWord=max(x.form 0)
+    if forms.length >=? 4 {md="{md}\n---\n{other_forms(forms shown language)}"}
     lsp_reply(id "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}\}")
+}
+# A family's forms other than the one shown (form; -1: all of them), each after its own
+# description as comment lines; the first 8, then how many more. forms: label, doc, label, doc, …
+other_forms=(forms:array<string> form:LspTextWord language:string):>string=>{
+    let n=forms.length // 2
+    let lines:array<string>=[]
+    let listed:LspTextWord=0
+    loop k in [0..n) {
+        if k =? form {continue}
+        if listed =? 8 {break}
+        listed += 1
+        # (the first form's description is the family's, shown already)
+        if k >? 0 {
+            loop line in split(forms[2 * k + 1] "\n") {
+                if (trim(line) as array<uint8>).length >? 0 {lines.push("# {line}")}
+            }
+        }
+        lines.push(forms[2 * k])
+    }
+    let others=if form >=? 0 {n - 1} else {n}
+    let head=if form >=? 0 {"Form {form + 1} of {n}; the others:"} else {"{n} forms:"}
+    let text="{head}\n```{language}\n{join(lines "\n")}\n```"
+    if others >? listed {text="{text}\nand {others - listed} more"}
+    text
 }
 # file:line, for messages
 where_str=(r:Result f:LspTextWord off:LspTextWord):>string=>{

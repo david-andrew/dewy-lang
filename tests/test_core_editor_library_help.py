@@ -59,19 +59,19 @@ def test_hover_shows_defaults_and_parameter_descriptions(session):
 def test_signature_help_for_method_calls_with_named_parameters(session):
     client, path = session
     result = signature(client, path, 'reverse=true)\n    let q', len('reverse='))
-    signature_ = result['signatures'][0]
+    signature_ = result['signatures'][result['activeSignature']]
     assert signature_['label'] == 'sorted=(s:set<int> reverse:bool=false):>array<int>'
     assert result['activeParameter'] == 1
     assert signature_['parameters'][1]['documentation'] == 'true puts the largest first'
     result = signature(client, path, 'x reverse=true', len('x reverse='))
-    signature_ = result['signatures'][0]
+    signature_ = result['signatures'][result['activeSignature']]
     labels = [signature_['label'][a:b] for a, b in (p['label'] for p in signature_['parameters'])]
     assert labels == ['xs:array<int>', 'key:(int:>int)', 'reverse:bool=false'], labels
     assert result['activeParameter'] == 2
     assert 'what to sort by' in signature_['parameters'][1]['documentation']
     result = signature(client, path, 'step=2', len('step='))
     assert result['activeParameter'] == 1
-    assert result['signatures'][0]['parameters'][1]['documentation'] == 'how far each number is from the last'
+    assert result['signatures'][result['activeSignature']]['parameters'][1]['documentation'] == 'how far each number is from the last'
     result = signature(client, path, 'split(" ")', len('split('))
     assert result['activeParameter'] == 0 or result['activeParameter'] == 1
 

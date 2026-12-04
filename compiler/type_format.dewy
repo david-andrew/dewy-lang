@@ -34,6 +34,18 @@ TypeFormatInput:type=[
 let tf_inputs:ptr<TypeFormatInput>=$unsafe (uint64(0) as ptr<TypeFormatInput>)
 let tf_depth:FWord=0
 let tf_left:FWord=0
+# A refinement's predicate as its program writes it, `(>=? 0)`, by predicate: the editor fills
+# it so its types read as written, never `int64<refinement>` (empty everywhere else). O(1) each.
+let tf_written:dict<int64 string>=[]
+tf_written_set=(predicate:int64 text:string):>void=>{tf_written[predicate]=text}
+tf_refinement=(ti:TypeInfo dewy:bool):>string=>{
+    let base=tf_string(FWord(ti.elem)  dewy)
+    if tf_written.length >? 0 {
+        let w=tf_written.get(int64(ti.st))
+        if w not=? none {return "{base}<{w}>"}
+    }
+    "{base}<refinement>"
+}
 type_format_bind=(input:ptr<TypeFormatInput>):>FWord=>{tf_inputs=input;tf_depth=0;tf_left=0;0}
 tf_split_labels=(s:string):>array<string>=>$unsafe {
     let bytes=s as array<uint8>
@@ -93,7 +105,7 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
             if known and values.length >? 0 and values.length <=? 32 {
                 let text=""
                 loop k in [0..values.length // 2) {
-                    if not tf_inputs[0].host[0].small_span(values[2 * k]  values[2 * k + 1]  16) {return "{tf_string(FWord(ti.elem)  dewy)}<refinement>"}
+                    if not tf_inputs[0].host[0].small_span(values[2 * k]  values[2 * k + 1]  16) {return tf_refinement(ti dewy)}
                     loop v in [values[2 * k]..values[2 * k + 1]] {
                         if int64((text as array<uint8>).length) >? 0 {text="{text} | "}
                         text="{text}{v}"
@@ -101,7 +113,7 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
                 }
                 return text
             }
-            "{tf_string(FWord(ti.elem)  dewy)}<refinement>"
+            tf_refinement(ti dewy)
         }
         <'quantity'> => {"{tf_string(FWord(ti.elem)  dewy)} * {tf_inputs[0].host[0].dimension_str(FWord(ti.st))}"}
         <'secret'> => {if dewy {"secret<{tf_string(FWord(ti.elem) dewy)}>"} else {"secret[{tf_string(FWord(ti.elem) dewy)}]"}}

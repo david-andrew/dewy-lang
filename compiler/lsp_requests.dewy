@@ -345,17 +345,24 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
         # (the program's own names and fields first, then the library's)
         let so="1"
         if k =? IK_LOCAL or k =? IK_PARAM or k =? IK_FIELD or k =? IK_VARIANT {so="0"}
-        let item="\{\"label\":{json_quote(label)},\"kind\":{comp_kind(k)},\"detail\":{json_quote(c[2])},\"sortText\":{json_quote("{so}{label}")}"
+        let alts=others.get(label) ?? []
+        # (a family: how many forms it has; the documentation lists the others)
+        let distinct:array<string>=[]
+        loop a in alts {
+            if not distinct.contains(a) {distinct.push(a)}
+        }
+        let detail=c[2]
+        if distinct.length >? 1 {detail="{detail}  ({distinct.length} forms)"}
+        let item="\{\"label\":{json_quote(label)},\"kind\":{comp_kind(k)},\"detail\":{json_quote(detail)},\"sortText\":{json_quote("{so}{label}")}"
         let md=""
         if k =? IK_FN and (c[2] as array<uint8>).length >? 0 and c[2] not=? "builtin" {md="```dewy\n{c[2]}\n```"}
         if c.length >=? 4 and (c[3] as array<uint8>).length >? 0 {
             let note=doc_markdown(c[3] c[2])
             if (md as array<uint8>).length >? 0 {md="{md}\n---\n{note}"} else {md=note}
         }
-        let alts=others.get(label) ?? []
-        if alts.length >? 1 {
+        if distinct.length >? 1 {
             let more:array<string>=[]
-            loop a in alts {
+            loop a in distinct {
                 if a not=? c[2] {more.push("```dewy\n{a}\n```")}
             }
             if more.length >? 0 {md="{md}\n\nOther forms:\n{join(more "\n")}"}
@@ -441,7 +448,10 @@ sig_params=(label:string dewy:bool):>[array<string> array<string>]=>{
             k += 1
             continue
         }
-        if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' and dewy {dep += 1} else if c =? b')' or c =? b']' or c =? b'}' or c =? b'>' and dewy and (label as array<uint8>)[k - 1] not=? b':' and (label as array<uint8>)[k - 1] not=? b'=' {
+        # (`<?`, `>=?`: comparisons in a refinement, not brackets)
+        let cmp=dewy and (c =? b'<' or c =? b'>') and k + 1 <? (label as array<uint8>).length and ((label as array<uint8>)[k + 1] =? b'?' or (label as array<uint8>)[k + 1] =? b'=')
+        if cmp {}
+        else if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' and dewy {dep += 1} else if c =? b')' or c =? b']' or c =? b'}' or c =? b'>' and dewy and (label as array<uint8>)[k - 1] not=? b':' and (label as array<uint8>)[k - 1] not=? b'=' {
             if dep =? 0 {
                 sig_param(label st k @ps @names)
                 break
@@ -506,6 +516,7 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let e=i
     loop e >? 0 and (text as array<uint8>)[e - 1] =? b' ' {e -= 1}
     # (f<int64>(...): past the type arguments)
+    let typed=false
     if dewy and e >? 0 and (text as array<uint8>)[e - 1] =? b'>' {
         let g=e - 1
         let dg:LspRequestWord=0
@@ -516,7 +527,10 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
             }
             g -= 1
         }
-        if g >? 0 {e=g}
+        if g >? 0 {
+            e=g
+            typed=true
+        }
     }
     let s=name_start(text e)
     if s =? e {return lsp_reply(id "null")}
@@ -524,12 +538,34 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let h=ref_at(d s)
     if not h.found {return lsp_reply(id "null")}
     let dc=h.res.decls.get(h.ref.decl) ?? Decl()
-    if dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0 {return lsp_reply(id "null")}
+    let fl=h.res.forms.get(h.ref.decl) ?? []
+    if (dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0) and fl.length <? 4 {return lsp_reply(id "null")}
     let label=dc.snippet
     # (the instance used here, as hover shows it: its parameters' types)
-    if dewy and starts_with(h.ref.info "(") and (dc.name as array<uint8>).length >? 0 {label="{shown_name(dc.name true)}={h.ref.info}"}
-    let sp=sig_params(label dewy)
-    let ps=sp[0]
+    if dewy and starts_with(h.ref.info "(") {
+        let shown=dc.name
+        if (shown as array<uint8>).length =? 0 {shown=__str_slice(text s e)}
+        label="{shown_name(shown true)}={h.ref.info}"
+    }
+    # (every form of a family, in order: the one the call resolves to as it is used there)
+    let labels:array<string>=[label]
+    let fdocs:array<string>=[dc.doc]
+    let declared:array<string>=[label]
+    let resolved:LspRequestWord=0
+    if fl.length >=? 4 {
+        labels=[]
+        fdocs=[]
+        declared=[]
+        loop k in [0..fl.length // 2) {
+            labels.push(fl[2 * k])
+            declared.push(fl[2 * k])
+            let fd=fl[2 * k + 1]
+            if (fd as array<uint8>).length =? 0 {fd=fl[1]}
+            fdocs.push(fd)
+        }
+        resolved=h.ref.form
+        if resolved >=? 0 and resolved <? labels.length and (label as array<uint8>).length >? 0 {labels[resolved]=label}
+    }
     # x.f(a): the receiver is the first argument (m.f(a) of a module m is not)
     let active=commas
     let named=""
@@ -546,19 +582,45 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
             if rh.found and starts_with(rh.ref.info "module ") {active -= 1}
         }
     }
-    if (named as array<uint8>).length >? 0 {
-        let k=sp[1].index_of(named) ?? (-1)
-        if k >=? 0 {active=k}
+    # (the form shown first: the one the call resolves to, while what is typed fits it; else the
+    # first whose parameters reach the argument typed, generic when type arguments are given)
+    let counts:array<int64>=[]
+    let fits:array<bool>=[]
+    loop k in [0..labels.length) {
+        let n=sig_params(labels[k] dewy)[0].length
+        counts.push(n)
+        let generic=byte_find(declared[k] "=<") >=? 0 and byte_find(declared[k] "=<") <? find_byte(declared[k] b'(')
+        fits.push((active <? n or active =? 0 and n =? 0) and (not typed or generic or labels.length =? 1))
     }
-    let pj:array<string>=[]
-    loop k in [0..ps.length) {
-        let pd=if k <? sp[1].length {param_doc(dc.doc label sp[1][k])} else {""}
-        if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[k]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[k]}\}")}
+    let pick:LspRequestWord=-1
+    if resolved >=? 0 and resolved <? labels.length and fits[resolved] {pick=resolved}
+    loop k in [0..labels.length) {
+        if pick <? 0 and fits[k] {pick=k}
     }
-    let sig="\{\"label\":{json_quote(label)},\"parameters\":[{join(pj ",")}]"
-    if (dc.doc as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(doc_markdown(dc.doc label))}\}"}
-    sig="{sig}\}"
-    lsp_reply(id "\{\"signatures\":[{sig}],\"activeSignature\":0,\"activeParameter\":{active}\}")
+    if pick <? 0 {pick=if resolved >=? 0 and resolved <? labels.length {resolved} else {0}}
+    let sigs:array<string>=[]
+    let shown_active:LspRequestWord=active
+    loop k in [0..labels.length) {
+        let lb=labels[k]
+        let sp=sig_params(lb dewy)
+        let ps=sp[0]
+        let act=active
+        if (named as array<uint8>).length >? 0 {
+            let q=sp[1].index_of(named) ?? (-1)
+            if q >=? 0 {act=q}
+        }
+        if k =? pick {shown_active=act}
+        let pj:array<string>=[]
+        loop q in [0..ps.length) {
+            let pd=if q <? sp[1].length {param_doc(fdocs[k] lb sp[1][q])} else {""}
+            if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[q]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[q]}\}")}
+        }
+        let sig="\{\"label\":{json_quote(lb)},\"parameters\":[{join(pj ",")}]"
+        if (fdocs[k] as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(doc_markdown(fdocs[k] lb))}\}"}
+        if labels.length >? 1 {sig="{sig},\"activeParameter\":{act}"}
+        sigs.push("{sig}\}")
+    }
+    lsp_reply(id "\{\"signatures\":[{join(sigs ",")}],\"activeSignature\":{pick},\"activeParameter\":{shown_active}\}")
 }
 on_semantic=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let d=text_params_doc(params)
