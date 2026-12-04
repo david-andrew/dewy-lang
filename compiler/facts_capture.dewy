@@ -18,7 +18,7 @@ from p"exact.jo" import (exact_marks exact_progress_math exact_rep_owners)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"exact_fact_transfer.dewy" import (exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
-from p"facts.jo" import (FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
+from p"facts.jo" import (FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -1188,8 +1188,57 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let joined_s=fact_join(s no_s n)
     let joined=fact_new(@joined_s result FactTerm(type=hull))
     fact_join_length(@joined_s joined s y no_s z n)
+    # (`x.f(…)` with x possibly a failure, error_ops forward_call: the failure passes on unchanged,
+    # so what the call's own value has holds of the result's one value member, as for a
+    # call's union result; `or_throw` and `??` then keep it)
+    if node_aux2(nodes.ptr[n].op_ext) =? int32(-8) {
+        let fail_y=fact_forwarded_failure(CaptureWord(nodes.ptr[n].b))
+        let fail_z=fact_forwarded_failure(CaptureWord(nodes.ptr[n].c))
+        if fail_z and not fail_y and s.live {fact_forwarded_value(@joined_s joined s y ntype(n))}
+        else if fail_y and not fail_z and no_s.live {fact_forwarded_value(@joined_s joined no_s z ntype(n))}
+    }
     s=joined_s
     return joined
+}
+# An arm of a forwarding chain that gives the failure itself (its receiver, or none), not
+# the method call's value. Syntactic, on error_ops forward_call's lowering. O(arm depth).
+fact_forwarded_failure=(arm:CaptureWord):>bool=>$unsafe {
+    let e=arm
+    loop e not=? 0 and nodes.ptr[e].kind =? 'block' and nkids(e) >? 0 {e=kid(e nkids(e) - 1)}
+    # (through the statement, conversions and the union injection, a one-argument call of aux 3)
+    loop e not=? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'exprstmt' or k =? 'conv' or k =? 'narrow' or k =? 'cast' {e=CaptureWord(nodes.ptr[e].a)}
+        else if k =? 'call' and nodes.ptr[e].aux =? 3 and nkids(e) =? 1 {e=kid(e 0)}
+        else {break}
+    }
+    if e =? 0 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' or k =? 'none_lit' {return true}
+    k =? 'if_' and node_aux2(nodes.ptr[e].op_ext) =? int32(-8) and fact_forwarded_failure(CaptureWord(nodes.ptr[e].b)) and fact_forwarded_failure(CaptureWord(nodes.ptr[e].c))
+}
+# The value arm's length and element bounds, onto the joined result's payload (projection -4,
+# what `or_throw`, `??` and narrowing read), when the union has one member such facts describe
+# (facts_guards fact_guard_member). O(the arm value's projections).
+fact_forwarded_value=(@s:FactState v:CaptureWord from_:FactState w0:CaptureWord t:CaptureWord):>void=>$unsafe {
+    if w0 <=? 0 or s.projections.length + 8 >=? FACT_CAP or fact_projection_find(s v (-4) false) >=? 0 {return}
+    let member=fact_guard_member(t)
+    if member[0] =? 0 {return}
+    # (the arm's value is the call's, injected into the union: its payload, projection -4)
+    let payload=fact_projection_find(from_ w0 (-4) false)
+    let w=if payload >=? 0 {CaptureWord(from_.projections[payload].value)} else {w0}
+    let copied:array<FactProjection>=[]
+    loop p in from_.projections {
+        if p.base not=? w or p.element {continue}
+        if p.selector not=? -1 and p.selector not=? FACT_ELEMENT_LENGTH and p.selector not=? FACT_ELEMENT_VALUE and p.selector not=? FACT_ASCII_TEXT {continue}
+        let b=fact_bound(from_ p.value)
+        if b.wide or copied.length >=? 6 {continue}
+        copied.push(FactProjection(0 p.selector false fact_new(@s b FactTerm(type=fact_terms[p.value].type))))
+    }
+    if copied.length =? 0 {return}
+    let pv=fact_new(@s FactBound() FactTerm(type=member[0]))
+    fact_add_projection(@s FactProjection(v (-4) false pv))
+    loop p in copied {fact_add_projection(@s FactProjection(pv p.selector false p.value))}
 }
 fc_logic=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let k=nodes.ptr[n].kind
