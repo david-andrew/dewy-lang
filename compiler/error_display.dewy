@@ -13,6 +13,21 @@ from p"diagnostic_exit.dewy" import (stop)
 from p"expr_error_context.dewy" import sort_order_note
 
 ErrWord:type=int64<overflow='wrap'>
+# Extra source ranges for the diagnostic currently being assembled. Most
+# callers have only a position and keep their ordinary single caret.
+let err_underlines:dict<int64 int64>=[]
+err_binary_span=(fallback:ErrWord left:ErrWord right:ErrWord lhs:string rhs:string op:string):>int64=>{
+    if left <=? 0 or right <=? left or pos_file(left) not=? pos_file(right) or lhs =? "" or rhs =? "" {return fallback}
+    let src=files[pos_file(left)].src
+    let a=pos_off(left)
+    let b=pos_off(right)
+    let stop=b + (rhs as array<uint8>).length
+    let middle=a + (lhs as array<uint8>).length
+    if middle >? b or stop >? (src as array<uint8>).length or line_col(left)[0] not=? line_col(right)[0] {return fallback}
+    if __str_slice(src a middle) not=? lhs or trim(__str_slice(src middle b)) not=? op or __str_slice(src b stop) not=? rhs {return fallback}
+    err_underlines[left]=stop - a
+    left
+}
 source_line=(p:ErrWord):>string=>{
     let f=pos_file(p)
     if f <? 0 or f >=? files.length {return ""}
@@ -97,6 +112,7 @@ err_block=(p:ErrWord msg:string notes:array<int64> extra:array<[int64 string]>):
         if e[0] >? 0 {out="{out}\n{pos_str(e[0])}: {e[1]}{line_text(e[0])}"}
         else {out="{out}\n    {e[1]}"}
     }
+    if err_underlines.length >? 0 {err_underlines.clear()}
     out
 }
 err_hold=(p0:ErrWord msg0:string):>void=>{
@@ -145,5 +161,8 @@ line_text=(p:ErrWord):>string=>{
         if i <? (line as array<uint8>).length and (line as array<uint8>)[i] =? b'\t' {caret="{caret}\t"}
         else {caret="{caret} "}
     }
-    "\n    {line}\n    {caret}^"
+    let mark="^"
+    let width=err_underlines.get(p) ?? 1
+    loop _ in [1..width) {mark="{mark}~"}
+    "\n    {line}\n    {caret}{mark}"
 }

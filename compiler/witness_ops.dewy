@@ -44,7 +44,7 @@ from p"type_ops.dewy" import (dt dt_named type_str zonk)
 from p"util.jo" import (err_held_on err_notes errors_only name_of pos_file pos_in_lib)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"error_display.dewy" import (err_hold)
+from p"error_display.dewy" import (err_binary_span err_hold)
 from p"witness.jo" import (wit_holder_text WitLeaf WitSide wit_after wit_after_guard wit_after_operand wit_after_note wit_after_relation wit_calls wit_calls_owner wit_collect wit_collected wit_failed_owners wit_obligation wit_parents wit_skip_users wit_skipped wit_tentative wit_tentative_failed)
 from p"witness_nodes.dewy" import (wit_lookup_read wit_slice_at wit_text)
 from p"witness_text.dewy" import (wit_bound_candidates wit_bound_text wit_hidden_name wit_offset_text wit_quote_text)
@@ -342,6 +342,16 @@ wit_reason=(b:FactBound):>string=>{
     if b.reason =? 'budget' {return "fact budget exhausted"}
     "missing scalar bound"
 }
+# Point to a written product from its first operand through its last.
+# Synthetic nodes and operands without a source spelling keep their position.
+wit_product_pos=(n:WitWord fallback:WitWord):>WitWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'binary' or node_op(nodes.ptr[n].op_ext) not=? int32(60) {return fallback}
+    let a=WitWord(nodes.ptr[n].a)
+    let b=WitWord(nodes.ptr[n].b)
+    loop nodes.ptr[a].kind =? 'conv' {a=WitWord(nodes.ptr[a].a)}
+    loop nodes.ptr[b].kind =? 'conv' {b=WitWord(nodes.ptr[b].a)}
+    err_binary_span(fallback nodes.ptr[a].pos nodes.ptr[b].pos wit_text(a) wit_text(b) "*")
+}
 # The retained event behind an unknown bound, at its own span.
 wit_cause=(b:FactBound n:WitWord):>void=>$unsafe {
     let w=b.witness
@@ -352,7 +362,7 @@ wit_cause=(b:FactBound n:WitWord):>void=>$unsafe {
     else if b.reason =? 'callee' {wit_note(nodes.ptr[w].pos "this {what} has no settled effect summary")}
     else if b.reason =? 'join' {wit_note(nodes.ptr[w].pos "a path into this {what} lacks the evidence")}
     else if b.reason =? 'loop_' {wit_note(nodes.ptr[w].pos "this loop may change the value")}
-    else if b.reason =? 'unsupported' {wit_note(nodes.ptr[w].pos wit_unsupported(w))}
+    else if b.reason =? 'unsupported' {wit_note(wit_product_pos(w nodes.ptr[w].pos) wit_unsupported(w))}
     else if b.reason =? 'budget' and (nodes.ptr[w].kind =? 'while_' or nodes.ptr[w].kind =? 'for_') {wit_note(nodes.ptr[w].pos "the loop analysis budget ran out at this loop; what it changes is unknown")}
     else if b.reason =? 'budget' {wit_note(nodes.ptr[w].pos "the fact budget ran out here")}
 }
@@ -822,7 +832,12 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
     if not dir_will_defer(n deferrable) {
         wit_cause(b n)
         wit_context(contract)
-        if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
+        if b.reason =? 'unsupported' {
+            if deferrable and not exact_shader_owners.has(fact_owner) and not (proof_active and fact_owner >? 0 and proof_decls.has(WitWord(fns.ptr[fact_owner].decl))) {
+                let check=if relation =? "" {"the operation"} else {"`{relation}`"}
+                err_notes.push([(-1) "help: use `$runtime_checks` in this block to check {check} at run time"])
+            } else {err_notes.push([(-1) "help: express this proof using operations the checker can establish"])}
+        } else if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
         wit_counter_help(n b)
         wit_unsigned_length_help(n)
         wit_int_parameter_help(n)
