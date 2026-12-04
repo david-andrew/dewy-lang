@@ -11,7 +11,7 @@ let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
 from p"x64_encode.dewy" import (XWord XMM RBX RBP RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
-from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave vslot dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
+from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
 let slot_off:array<int64>=[]
@@ -2021,6 +2021,87 @@ allocate_release=():>void=>$unsafe {
                 vloc[v] = LOC_SPILL
             }
             v = XWord(v_live[v].next_start)
+        }
+    }
+    # Promote hot indexed .rodata/.bss base addresses (daddr/gaddr) into free GPRs
+    # without evicting or spilling any already-allocated vreg.
+    let nd_idx:XWord=0
+    loop p in [XWord(0)..nc_rel) {
+        let ins=xr_code + p
+        let op=ins[0].op
+        if (op =? 'load' or op =? 'store') and (XWord(ins[0].c) & 128) not=? 0 {
+            let bv=XWord(ins[0].a)
+            if bv >=? np_rel and bv <? nv and vloc[bv] =? LOC_GLOBAL and v_live[bv].ndef =? 1 {
+                let fp=XWord(v_live[bv].first)
+                if fp >=? 0 and fp <? nc_rel {
+                    let fop=xr_code[fp].op
+                    if (fop =? 'daddr' or fop =? 'gaddr') and XWord(xr_code[fp].dst) =? bv {
+                        let dup=false
+                        loop k in [XWord(0)..nd_idx) {
+                            if XWord(cand_v[k]) =? bv {dup=true; break}
+                        }
+                        if not dup {
+                            cand_v[nd_idx]=int32<overflow='wrap'>(bv)
+                            nd_idx += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if nd_idx >? 0 {
+        loop u in [XWord(0)..nv) {
+            if not placed[u] {
+                let lu=vloc[u]
+                if lu >=? 0 and lu <? XMM {
+                    ra_take(lu  live_start(u) + 1  XWord(v_live[u].last) + 1)
+                }
+            }
+        }
+        let nl_d:XWord=loop_s.length
+        let ls_d=if nl_d >? 0 {loop_s.ptr} else {uint64(0) as ptr<int64>}
+        let le_d=if nl_d >? 0 {loop_e.ptr} else {uint64(0) as ptr<int64>}
+        let ncallee_d:XWord=if ra_allow_rbp and (ra_no_loops or callee_off.ptr[5] not=? 0) {6} else {5}
+        loop di in [XWord(0)..nd_idx) {
+            let bv=XWord(cand_v[di])
+            let s0=XWord(v_live[bv].first)
+            let e0=XWord(v_live[bv].last)
+            let hoisted=false
+            loop li in [XWord(0)..nl_d) {
+                if ls_d[li] >? s0 and ls_d[li] <=? e0 {
+                    hoisted=true
+                    if le_d[li] >? e0 {e0 = le_d[li]}
+                }
+            }
+            if not hoisted and v_live[bv].nuse <? 2 {continue}
+            let crosses=crosses_call(s0  e0)
+            let s=s0 + 1
+            let e=e0 + 1
+            let reg:XWord=-1
+            if not crosses {
+                loop ri in [XWord(0)..XWord(6)) {
+                    let r:XWord=xr_caller_pool[ri]
+                    if ra_free(r  s  e) {reg = r; break}
+                }
+            }
+            if reg <? 0 {
+                loop ri in [XWord(0)..ncallee_d) {
+                    let r:XWord=xr_callee_pool[ri]
+                    if callee_off.ptr[r] not=? 0 and ra_free(r  s  e) {reg = r; break}
+                }
+            }
+            if reg <? 0 and (hoisted or v_live[bv].nuse >=? 4) {
+                loop ri in [XWord(0)..ncallee_d) {
+                    let r:XWord=xr_callee_pool[ri]
+                    if callee_off.ptr[r] =? 0 and ra_free(r  s  e) {reg = r; break}
+                }
+            }
+            if reg >=? 0 {
+                vloc[bv] = reg
+                v_live[bv].last = int32<overflow='wrap'>(e0)
+                ra_take(reg  s  e)
+                if saved_flags[reg] {callee_off.ptr[reg] = 1}
+            }
         }
     }
     let sm_final:XWord=0

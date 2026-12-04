@@ -46,19 +46,43 @@ effect_site_key=(kind:SiteWord q:SiteWord):>int64=>$unsafe {
     if p.root not=? 'local' {return 0}
     return p.declaration
 }
-es_build_tabs=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 256)
-    let tmp=[Node[kind='nil']]
-    let tagp=tmp.ptr as ptr<uint32>
-    tmp.ptr[0].kind='vardecl'; tab.ptr[int64(tagp[0])]=uint8(1)
-    tmp.ptr[0].kind='assign'; tab.ptr[int64(tagp[0])]=uint8(1)
-    tmp.ptr[0].kind='call'; tab.ptr[128 + int64(tagp[0])]=uint8(1)
-    tmp.ptr[0].kind='fnref'; tab.ptr[128 + int64(tagp[0])]=uint8(2)
-    tab
-}
-let es_tabs:array<uint8>=es_build_tabs()
-let es_write_p:ptr<uint8>=$unsafe es_tabs.ptr
-let es_use_p:ptr<uint8>=$unsafe (es_tabs.ptr + 128)
+# Frozen NK ordinals from node_store.dewy: vardecl=37, assign=38; call=10, fnref=34 (256-entry uint8-indexed).
+const ES_WRITE_TAB:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 1 1 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+const ES_USE_TAB:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 let es_uses_nodes:SiteWord=0
 let es_writes_nodes:SiteWord=0
 
@@ -91,12 +115,11 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
         let tp=effect_ix_tails.ptr[2].ptr
         let nxtp=effect_ix_next.ptr[2].ptr
         let hlen:SiteWord=effect_ix_heads.ptr[2].length
-        let utab=es_use_p
         let qp=nodes.ptr + start_q
         let qend=nodes.ptr + nlen
         let q:SiteWord=start_q
         loop qp <? qend {
-            let cls=utab[int64((qp as ptr<uint32>)[0])]
+            let cls=ES_USE_TAB[(qp as ptr<uint8>)[0]]
             if cls not=? uint8(0) {
                 if cls =? uint8(2) or qp[0].aux =? 0 {
                     let key=SiteWord(qp[0].sym)
@@ -127,7 +150,6 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
     let start_q:SiteWord=if es_writes_nodes >? 1 {es_writes_nodes} else {1}
     if start_q <? nlen {
         if effect_ix_writes.length =? 0 {effect_ix_writes.reserve((nlen >> 3) + 64)}
-        let wtab=es_write_p
         let qp=nodes.ptr + start_q
         let qend=nodes.ptr + nlen
         let q:SiteWord=start_q
@@ -135,7 +157,7 @@ effect_index_build=(kind:SiteWord):>void=>$unsafe {
         let wcap:SiteWord=cap(effect_ix_writes)
         let wp=effect_ix_writes.ptr
         loop qp <? qend {
-            if wtab[int64((qp as ptr<uint32>)[0])] not=? uint8(0) {
+            if ES_WRITE_TAB[(qp as ptr<uint8>)[0]] not=? uint8(0) {
                 if wlen >=? wcap {
                     __set_len(effect_ix_writes wlen)
                     effect_ix_writes.push(q)

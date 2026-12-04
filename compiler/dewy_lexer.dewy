@@ -362,6 +362,14 @@ __dx_ident_len16=(p:ptr<uint8> s:DxWord):>DxWord=>$unsafe {
     n
 }
 
+# Private bounded 16-byte space-run counter (' '); lowered on x86-64 to findbyte(6).
+__dx_space_len16=(p:ptr<uint8> s:DxWord):>DxWord=>$unsafe {
+    if DX_IDENT_SIMD[0] =? 0 {return 0}
+    let n:DxWord=0
+    loop n <? 16 and p[s + n] =? b' ' {n += 1}
+    n
+}
+
 let dx_id1_arr:array<int32>=[]
 let dx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let dx_id1_texts:ptr<array<string>>=$unsafe (uint64(0) as ptr<array<string>>)
@@ -747,8 +755,15 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 if c0 <=? 32 {
                     if c0 =? b' ' {
                         i+=1
-                        loop ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
-                        loop bytes[i] =? b' ' {i+=1}
+                        let sp=__dx_space_len16(bytes i)
+                        i+=sp
+                        if sp =? 16 {
+                            loop true {
+                                let sp2=__dx_space_len16(bytes i)
+                                i+=sp2
+                                if sp2 <? 16 {break}
+                            }
+                        }
                         c0=bytes[i]
                     }
                     if i >=? chunk {break}
@@ -756,8 +771,15 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                         if c0 =? b'\n' {
                             flags |= 256
                             i+=1
-                            loop ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
-                            loop bytes[i] =? b' ' {i+=1}
+                            let sp=__dx_space_len16(bytes i)
+                            i+=sp
+                            if sp =? 16 {
+                                loop true {
+                                    let sp2=__dx_space_len16(bytes i)
+                                    i+=sp2
+                                    if sp2 <? 16 {break}
+                                }
+                            }
                             if i >=? chunk {break}
                             c0=bytes[i]
                             if c0 <=? 32 {continue}
@@ -779,8 +801,15 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             } else if c0 =? b'\n' {
                 flags |= 257
                 i+=1
-                loop ((bytes + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i+=4}
-                loop bytes[i] =? b' ' {i+=1}
+                let sp=__dx_space_len16(bytes i)
+                i+=sp
+                if sp =? 16 {
+                    loop true {
+                        let sp2=__dx_space_len16(bytes i)
+                        i+=sp2
+                        if sp2 <? 16 {break}
+                    }
+                }
                 if i >=? chunk {break}
                 c0=bytes[i]
                 if c0 <=? 32 {continue}
@@ -857,7 +886,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             sl[3]=DxUWord(flags) | (sym_u64 << 32)
             sl=sl + 4; flags=0; i+=1
             if dx_g_skip and sym_u64 <=? 6 {
-                dx_g_nesting += if (sym_u64 & 1) not=? 0 {1} else {-1}
+                dx_g_nesting += DxWord((sym_u64 & 1) << 1) - 1
             }
             continue
         }

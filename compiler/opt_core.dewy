@@ -65,31 +65,27 @@ o_control_kind=(op:Op):>int64=>match op {
 
 o_bit=(b:bool):>CoreWord=>CoreWord(int64(b))
 
-# Literal unions expose text, not ordinals: this ABI-order list follows Op, as
-# ir_operand_layouts does. The twin and descriptor tests check every slot.
-o_make_decode=():>array<int64>=>{
+# Precomputed ABI-order decode table in .rodata (107 entries, aligned with Op;
+# checked_add/sub/mul at 96..98 set bit 3 when checked_flags is true).
+const O_DECODE_TABLE:array<int64 length=107>=[
+    17825792 65563 27 13762827 262971 262971 262971 262971 262971 262971 262971 262971 262971 262971 262971 262971 \
+    262971 196907 196907 262971 262971 262971 262971 262971 262971 262971 262971 262971 262971 827 827 827 \
+    827 299 299 827 827 299 299 299 299 819 819 819 819 819 819 196907 \
+    196907 196907 196907 196907 196907 299 299 299 299 299 299 16683 33540 19 19 19 \
+    19 14680836 260 1796 1796 32505860 1796 12587013 463877 5125 4101 4101 18874368 19922944 20971776 22020096 \
+    23068672 7340032 25166080 10493952 11534336 395011 256 9437440 771 2816 771 259 0 827 827 1803 \
+    328449 328449 328449 262971 262971 262971 262971 779 1803 1803 1793
+]
+o_make_decode=():>array<int64>=>$unsafe {
     let result:array<int64>=[]
-    loop op in [ \
-        Op.nop Op.iconst Op.fconst Op.mov Op.add Op.sub Op.mul Op.divs \
-        Op.divu Op.rems Op.remu Op.and_ Op.or_ Op.xor Op.shl Op.shrs \
-        Op.shru Op.neg Op.not_ Op.eq Op.ne Op.lts Op.les Op.gts \
-        Op.ges Op.ltu Op.leu Op.gtu Op.geu Op.fadd Op.fsub Op.fmul \
-        Op.fdiv Op.fneg Op.fsqrt Op.fmin Op.fmax Op.ffloor Op.fceil Op.fabs \
-        Op.ftrunc Op.feq Op.fne Op.flt Op.fle Op.fgt Op.fge Op.sext8 \
-        Op.sext16 Op.sext32 Op.zext8 Op.zext16 Op.zext32 Op.i2f Op.u2f Op.f2i \
-        Op.f2f Op.bits2f Op.f2bits Op.load Op.store Op.slot Op.gaddr Op.daddr \
-        Op.faddr Op.copy Op.zero Op.memcpy Op.memset Op.zeroslots Op.vop Op.call \
-        Op.calli Op.callc Op.syscall Op.intr Op.block Op.loop Op.if_ Op.else_ \
-        Op.end Op.br Op.brif Op.ret Op.trap Op.select Op.assume Op.brtable \
-        Op.vld Op.vst Op.vbin Op.vsplat Op.vzu Op.mulhs Op.mulhu Op.memeq \
-        Op.checked_add Op.checked_sub Op.checked_mul Op.overflow_add Op.overflow_sub Op.overflow_mul Op.rot32 Op.streq \
-        Op.findbyte Op.scanbytes Op.findb \
-    ] {
-        let flags=o_bit(o_defines_classify(op)) | (o_bit(o_pure_classify(op)) << 1) | (o_bit(kills_memory_classify(op)) << 2) | (o_bit(o_retargetable_classify(op)) << 3)
-        let control=CoreWord(o_control_kind(op))
-        let special=control >=? 1 and control <=? 6 or control =? 8 or control =? 15
-        flags=flags | (control << 20) | (o_bit(special) << 24)
-        result.push(int64(flags | ((CoreWord(cse_arity_classify(op 0)) + 1) << 4) | (CoreWord(o_rewrite_mask(op)) << 8) | (CoreWord(o_simplify_kind(op)) << 16)))
+    result.reserve(107)
+    __set_len(result 107)
+    let p=result.ptr
+    loop i in [0..107) {p[i]=O_DECODE_TABLE[i]}
+    if checked_flags {
+        p[96]=p[96] | 8
+        p[97]=p[97] | 8
+        p[98]=p[98] | 8
     }
     result
 }

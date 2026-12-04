@@ -3,7 +3,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"format_word_observations.dewy" import (fmt_part)
 
 from p"node_store.dewy" import (NK Node node_fval node_op node_sval)
-from p"checker_types.dewy" import (TypeInfo TK)
+from p"checker_types.dewy" import (TypeInfo TK tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import (tb_mk_var tb_mk_opt)
@@ -50,10 +50,18 @@ let xl_null_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xl_int_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xl_math_int:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 # Frozen NK ordinals: binary=13 (1), unary=12 (2), conv=33 (3), intrinsic=36 (4).
-const XL_EXACT_NK:array<uint8 length=128>=[
+const XL_EXACT_NK:array<uint8 length=256>=[
     0 0 0 0 0 0 0 0 0 0 0 0 2 1 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 3 0 0 4 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -67,12 +75,12 @@ const XL_TK_FLAGS:array<uint8 length=64>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-# 2: always exact-candidate binary op (63,64,65); 1: exact-candidate if aux==0 and non-excluded type (<=61, 67, 79).
+# 2: always exact-candidate binary op (63,64,65); 1: exact-candidate if aux==0 and non-excluded type (58..61, 67, 79).
 const XL_BIN_EXACT:array<uint8 length=256>=[
-    1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
-    1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
-    1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 \
-    1 1 1 1 1 1 1 1 1 1 1 1 1 1 0 2 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 1 1 1 1 0 2 \
     2 2 0 1 0 0 0 0 0 0 0 0 0 0 0 1 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -146,17 +154,27 @@ xl_finish_slow=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
 xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if n <? -999999 {return xl_finish_exact(0 t0 expected)}
     let node=xl_nodes[0].ptr + n
-    let ek=XL_EXACT_NK[int64((node as ptr<uint32>)[0]) & 127]
+    let ek=XL_EXACT_NK[(node as ptr<uint8>)[0]]
     if ek =? uint8(1) {
         let btag=XL_BIN_EXACT[int64(node_op(node[0].op_ext))]
         if btag =? uint8(2) {return xl_finish_slow(n t0 expected)}
         if btag =? uint8(1) and node[0].aux =? 0 {
             if t0 not=? xl_bool_type[0] and t0 not=? xl_float_type[0] and t0 not=? xl_string_type[0] and t0 not=? xl_math_int[0] {
-                return xl_finish_slow(n t0 expected)
+                let p=node[0].pos
+                let pf=p >> 40
+                if not (t0 =? xl_int_type[0] and (p <=? 0 or pf >=? xl_files[0].length or not xl_files[0].ptr[pf].is_dewy)) {
+                    return xl_finish_slow(n t0 expected)
+                }
             }
         }
     } else if ek =? uint8(2) {
-        if node_op(node[0].op_ext) =? 59 {return xl_finish_slow(n t0 expected)}
+        if node_op(node[0].op_ext) =? 59 {
+            let p=node[0].pos
+            let pf=p >> 40
+            if not (t0 =? xl_int_type[0] and (p <=? 0 or pf >=? xl_files[0].length or not xl_files[0].ptr[pf].is_dewy)) {
+                return xl_finish_slow(n t0 expected)
+            }
+        }
     } else if ek =? uint8(3) {
         if node[0].aux =? 2 {return xl_finish_slow(n t0 expected)}
     } else {
@@ -169,7 +187,7 @@ xl_finish_exact=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
 }
 xl_finish_plain=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
-    if xl_refine[0] or (expected not=? 0 and xl_effects[0]) {
+    if (xl_refine[0] or (expected not=? 0 and xl_effects[0])) and (t0 >? XLWord(tb_prim_hi) or xl_types not=? tb_prim_types) {
         let thdr=(xl_types as ptr<ptr<uint8>>)[0]
         let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint32>)[0]) & 63
         if XL_TK_FLAGS[tk] not=? uint8(0) {
@@ -186,7 +204,7 @@ xl_finish_plain=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
 }
 xl_finish=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     if xl_exact_measure[0] {return xl_finish_slow(n t0 expected)}
-    if xl_refine[0] or (expected not=? 0 and xl_effects[0]) {
+    if (xl_refine[0] or (expected not=? 0 and xl_effects[0])) and (t0 >? XLWord(tb_prim_hi) or xl_types not=? tb_prim_types) {
         let thdr=(xl_types as ptr<ptr<uint8>>)[0]
         let tk=int64(((((thdr + 24) as ptr<TypeInfo>) + t0) as ptr<uint32>)[0]) & 63
         if XL_TK_FLAGS[tk] not=? uint8(0) {
@@ -196,8 +214,7 @@ xl_finish=(n:XLWord t0:XLWord expected:XLWord):>XLWord=>$unsafe {
     let hdr=(xl_nodes as ptr<ptr<int64>>)[0]
     if hdr[0] not=? 1 {return xl_finish_slow(n t0 expected)}
     let node=(((hdr as ptr<uint8>) + 24) as ptr<Node>) + n
-    let nk=int64((node as ptr<uint32>)[0]) & 127
-    if XL_EXACT_NK[nk] not=? uint8(0) {
+    if XL_EXACT_NK[(node as ptr<uint8>)[0]] not=? uint8(0) {
         return xl_finish_exact(n t0 expected)
     }
     node[0].type=int32<overflow='wrap'>(t0)

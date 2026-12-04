@@ -58,7 +58,7 @@ exact_shader_demand=():>array<int64>=>$unsafe {
         seen[f] = true
         exact_shader_owners[f] = true
         # (the facts' ranges of its exact values: what a shader's 32-bit words hold, sl_exact_range)
-        if f >=? exact_rep_owners.length {exact_rep_owners.resize(max(f + 1 fns.length))}
+        if f >=? exact_rep_owners.length {exact_rep_owners.resize(max(max(f + 1 fns.length) exact_rep_owners.length * 2))}
         exact_rep_owners[f]=true
         out.push(f)
         exact_shader_calls(PrepareWord(fns.ptr[f].body) @work)
@@ -217,42 +217,25 @@ exact_prepare_math=(n:PrepareWord):>bool=>$unsafe {
     true
 }
 
-exact_set_kinfo=(@tab:array<uint16> @tmp:array<Node> ks:array<NK> v:uint16):>void=>$unsafe {
-    let tagp=tmp.ptr as ptr<uint32>
-    loop k in ks {
-        tmp.ptr[0].kind=k
-        let tag=int64(tagp[0])
-        tab.ptr[tag]=tab.ptr[tag] | v
-    }
-}
-
-exact_build_kinfo=():>array<uint16>=>$unsafe {
-    let tab=fill(uint16(0) 128)
-    let ip=iso_child_p
-    loop i in [0..128) {
-        let cm=int64(ip[i])
-        if cm >? 0 {tab.ptr[i]=uint16(cm << 8)}
-    }
-    let tmp=[Node[kind='nil']]
-    exact_set_kinfo(@tab @tmp ['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident'] uint16(16))
-    exact_set_kinfo(@tab @tmp ['str_lit'] uint16(128))
-    exact_set_kinfo(@tab @tmp ['vardecl'] uint16(1 | 4))
-    exact_set_kinfo(@tab @tmp ['assign'] uint16(1 | 4 | 32))
-    exact_set_kinfo(@tab @tmp ['for_'] uint16(1 | 2 | 4))
-    exact_set_kinfo(@tab @tmp ['while_'] uint16(1 | 2))
-    exact_set_kinfo(@tab @tmp ['lambda' 'fn_'] uint16(1 | 64))
-    exact_set_kinfo(@tab @tmp ['return_' 'break_' 'continue_'] uint16(1))
-    exact_set_kinfo(@tab @tmp ['conv'] uint16(2 | 4 | 32))
-    exact_set_kinfo(@tab @tmp ['binary' 'unary' 'intrinsic'] uint16(2 | 4))
-    exact_set_kinfo(@tab @tmp ['array'] uint16(2))
-    exact_set_kinfo(@tab @tmp ['if_' 'iflet' 'block' 'exprstmt' 'match_' 'coalesce'] uint16(4 | 8))
-    exact_set_kinfo(@tab @tmp ['arm'] uint16(8))
-    exact_set_kinfo(@tab @tmp ['call'] uint16(4))
-    tab
-}
-
-let exact_kinfo_tab:array<uint16>=exact_build_kinfo()
-let exact_kinfo_p:ptr<uint16>=$unsafe exact_kinfo_tab.ptr
+# Frozen NK metadata table (high byte = child mask, low byte = prep flags; 256-entry uint8-indexed).
+const EXACT_KINFO_TAB:array<uint16 length=256>=[
+    0 16 16 4224 16 16 16 16 256 0 4356 4864 262 774 768 768 \
+    256 780 256 65 4610 4096 4096 1804 4364 256 1792 256 0 0 4864 4108 \
+    1804 294 256 4352 4358 517 805 268 771 775 257 1 1 256 0 5896 \
+    65 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 256 768 4096 0 256 0 0 256 0 0 0 4096 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 256 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 
 let exact_stk:array<int64>=[]
 let exact_stk_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
@@ -323,9 +306,9 @@ exact_prep_post_conv=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
 }
 
 exact_prep_post_shl_rep=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
-    if owner >=? exact_rep_owners.length {exact_rep_owners.resize(max(owner + 1 fns.length))}
+    if owner >=? exact_rep_owners.length {exact_rep_owners.resize(max(max(owner + 1 fns.length) exact_rep_owners.length * 2))}
     exact_rep_owners.ptr[owner] = true
-    if n >=? exact_rep_demands.length {exact_rep_demands.resize(nodes.length)}
+    if n >=? exact_rep_demands.length {exact_rep_demands.resize(max(max(n + 1 nodes.length) exact_rep_demands.length * 2))}
     exact_rep_demands.ptr[n] = true
     exact_proof_demands[owner] = true
 }
@@ -342,7 +325,7 @@ exact_prep_post_for=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
     }
     if (nodes[n].aux =? 0 or nodes[n].aux =? 1) and nodes[n].sym >? 0 and not has_flag(n NF_MUT) {
         let l=PrepareWord(nodes[n].sym)
-        if l >=? exact_iteration_sources.length {exact_iteration_sources.resize(locals.length)}
+        if l >=? exact_iteration_sources.length {exact_iteration_sources.resize(max(max(l + 1 locals.length) exact_iteration_sources.length * 2))}
         exact_iteration_sources.ptr[l] = PrepareWord(nodes[n].a)
     }
 }
@@ -351,7 +334,7 @@ exact_prep_post_vardecl=(n:PrepareWord):>void=>$unsafe {
     if n <? -999999 {exact_prep_post_vardecl(0); return}
     if nodes.ptr[n].sym >? 0 and (PrepareWord(nodes.ptr[n].flags) & NF_GLOBAL) =? 0 {
         let l=PrepareWord(nodes.ptr[n].sym)
-        if l >=? exact_initializers.length {exact_initializers.resize(max(l + 1 locals.length))}
+        if l >=? exact_initializers.length {exact_initializers.resize(max(max(l + 1 locals.length) exact_initializers.length * 2))}
         exact_initializers.ptr[l] = PrepareWord(nodes.ptr[n].b)
     }
 }
@@ -381,12 +364,12 @@ exact_prep_post_call=(n:PrepareWord):>void=>$unsafe {
                 let root=fact_progress_root(PrepareWord(lists.ptr[lbase + i]))
                 if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
                     let l=PrepareWord(nodes.ptr[root].sym)
-                    if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(locals.length)}
+                    if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(max(max(l + 1 locals.length) exact_progress_opaque.length * 2))}
                     exact_progress_opaque.ptr[l] = true
                 }
             }
             if not any_mut and np =? fns.ptr[called].params.length {
-                if called >=? exact_fn_mutparam.length {exact_fn_mutparam.resize(max(called + 64 fns.length + 64))}
+                if called >=? exact_fn_mutparam.length {exact_fn_mutparam.resize(max(max(called + 64 fns.length + 64) exact_fn_mutparam.length * 2))}
                 if fns.length >? exact_fn_mutparam_fns {exact_fn_mutparam_fns=fns.length}
                 exact_fn_mutparam.ptr[called]=int8(1)
             }
@@ -401,7 +384,7 @@ exact_prep_post_intrinsic=(n:PrepareWord):>void=>$unsafe {
             let root=fact_progress_root(kid(n 0))
             if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
                 let l=PrepareWord(nodes.ptr[root].sym)
-                if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(locals.length)}
+                if l >=? exact_progress_opaque.length {exact_progress_opaque.resize(max(max(l + 1 locals.length) exact_progress_opaque.length * 2))}
                 exact_progress_opaque.ptr[l] = true
             }
         }
@@ -414,7 +397,7 @@ exact_prep_post_assign=(n:PrepareWord):>void=>$unsafe {
     let root=fact_progress_root(target)
     if nodes.ptr[root].kind =? 'ident' and nodes.ptr[root].aux =? PREP_SK_LOCAL {
         let l=PrepareWord(nodes.ptr[root].sym)
-        if l >=? exact_write_heads.length {exact_write_heads.resize(max(l + 1 locals.length))}
+        if l >=? exact_write_heads.length {exact_write_heads.resize(max(max(l + 1 locals.length) exact_write_heads.length * 2))}
         exact_write_values.push(PrepareWord(nodes[n].b))
         exact_write_plain.push(node_op(nodes[n].op_ext) =? PREP_TOK_ASSIGN and nodes[n].aux =? 0)
         exact_write_targets.push(target)
@@ -636,7 +619,6 @@ exact_prep_measure=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
 
 exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe {
     if exact_stk_cap <? 256 {exact_stk_grow(256)}
-    let kip=exact_kinfo_p
     let np=nodes.ptr
     let stk=exact_stk_p
     let sp:PrepareWord=0
@@ -682,8 +664,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
         }
         em[n]=m | 4
         let nd=np + n
-        let ktag=PrepareWord((nd as ptr<uint32>)[0])
-        let ki=PrepareWord(kip[ktag])
+        let ki=PrepareWord(EXACT_KINFO_TAB[(nd as ptr<uint8>)[0]])
         if (ki & 255) =? 0 and not exact_measure_on {
             let mask=ki >> 8
             if mask not=? 0 {
@@ -699,7 +680,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                             let ci=PrepareWord(lp[lbase + i])
                             if ci >? 0 {
                                 let cnd=np + ci
-                                let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                                let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                                 if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                                     stk[sp]=int64((ci << 32) | 2)
                                     sp += 1
@@ -712,7 +693,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     let cc=PrepareWord(nd[0].c)
                     if cc >? 0 {
                         let cnd=np + cc
-                        let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                         if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                             if sp + 3 >? exact_stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p}
                             stk[sp]=int64((cc << 32) | 2)
@@ -724,7 +705,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     let cb=PrepareWord(nd[0].b)
                     if cb >? 0 {
                         let cnd=np + cb
-                        let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                         if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                             if sp + 2 >? exact_stk_cap {exact_stk_grow(sp + 2); stk=exact_stk_p}
                             stk[sp]=int64((cb << 32) | 2)
@@ -736,7 +717,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     let ca=PrepareWord(nd[0].a)
                     if ca >? 0 {
                         let cnd=np + ca
-                        let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                         if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                             item=(ca << 32) | 2
                             continue
@@ -751,8 +732,8 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
         }
         let kf=ki & 255
         if (kf & 32) not=? 0 {
-            ktag=exact_prep_pre_rewrite(n nd[0].kind)
-            ki=PrepareWord(kip[ktag])
+            let ktag=exact_prep_pre_rewrite(n nd[0].kind)
+            ki=PrepareWord(EXACT_KINFO_TAB[uint8<overflow='wrap'>(ktag)])
             kf=ki & 255
             np=nodes.ptr; nd=np + n
         }
@@ -844,7 +825,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                         let ci=PrepareWord(lp[lbase + i])
                         if ci >? 0 {
                             let cnd=np + ci
-                            let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                            let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                             if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                                 stk[sp]=int64((ci << 32) | cstore)
                                 sp += 1
@@ -857,7 +838,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 let cc=PrepareWord(nd[0].c)
                 if cc >? 0 {
                     let cnd=np + cc
-                    let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                     if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                         if sp + 3 >? exact_stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p}
                         stk[sp]=int64((cc << 32) | (if (eflags & 32) =? 0 {2} else {0}))
@@ -869,7 +850,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 let cb=PrepareWord(nd[0].b)
                 if cb >? 0 {
                     let cnd=np + cb
-                    let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                     if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                         if sp + 2 >? exact_stk_cap {exact_stk_grow(sp + 2); stk=exact_stk_p}
                         stk[sp]=int64((cb << 32) | (if (eflags & 39) =? 0 {2} else {0}))
@@ -881,7 +862,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 let ca=PrepareWord(nd[0].a)
                 if ca >? 0 {
                     let cnd=np + ca
-                    let ckf=PrepareWord(kip[int64((cnd as ptr<uint32>)[0])])
+                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                     if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
                         let astore:PrepareWord=if (eflags & 31) not=? 0 or k =? 'exprstmt' or (k =? 'match_' and exact_match_literals(n)) {0} else {2}
                         item=(ca << 32) | astore
@@ -899,7 +880,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
 exact_prepare_node=(n:PrepareWord owner:PrepareWord store:bool):>void=>$unsafe {
     if n <=? 0 {return}
     let nd=nodes.ptr + n
-    let kf=PrepareWord(exact_kinfo_p[int64((nd as ptr<uint32>)[0])])
+    let kf=PrepareWord(EXACT_KINFO_TAB[(nd as ptr<uint8>)[0]])
     if (kf & 144) not=? 0 and ((kf & 16) not=? 0 or nd[0].nlist =? 0) {return}
     exact_prep_rec(n owner store)
 }
@@ -910,7 +891,7 @@ exact_pure_float_tree=(n:PrepareWord):>bool=>$unsafe {
     let pure=k =? 'ident' or k =? 'int_lit' or k =? 'bool_lit'
     if k =? 'unary' or k =? 'conv' {pure=exact_pure_float_tree(PrepareWord(nodes.ptr[n].a))}
     else if k =? 'binary' and nodes.ptr[n].aux =? 0 {pure=exact_pure_float_tree(PrepareWord(nodes.ptr[n].a)) and exact_pure_float_tree(PrepareWord(nodes.ptr[n].b))}
-    if n >=? exact_float_purity.length {exact_float_purity.resize(max(n + 1 nodes.length))}
+    if n >=? exact_float_purity.length {exact_float_purity.resize(max(max(n + 1 nodes.length) exact_float_purity.length * 2))}
     exact_float_purity[n] = if pure {2} else {1}
     pure
 }
@@ -950,7 +931,7 @@ exact_prepare=():>void=>$unsafe {
         # summary. Restore only demanded bodies before obligations are decided.
         pc_restore(f)
         if f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 or effect_unavailable.has(f) {continue}
-        if f >=? exact_effect_owners.length {exact_effect_owners.resize(fns.length)}
+        if f >=? exact_effect_owners.length {exact_effect_owners.resize(max(max(f + 1 fns.length) exact_effect_owners.length * 2))}
         exact_effect_owners[f] = true
         let body=PrepareWord(fns.ptr[f].body)
         if exact_prepare_floats(f) {continue}

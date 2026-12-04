@@ -5,7 +5,7 @@ from p"checker_scope_symbols.dewy" import (new_sym)
 from p"ast.jo" import (nodes)
 from p"check.jo" import (homes_built modules name_first name_mod name_next name_sym own_consts prelude prelude_syms syms)
 from p"checker_home_index.dewy" import (home_add)
-from p"checker_state.dewy" import (SK)
+from p"checker_state.dewy" import (SK cs_prelude_syms_n cs_prelude_syms_p cs_prelude_ver)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"prelude_ops.dewy" import (prelude_decl_before)
 from p"source_queries.dewy" import (pos_str)
@@ -20,11 +20,29 @@ bind_module_name=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>
     name_bind(m name s)
 }
 
+let prelude_dict_ver:int64=0
+let prelude_bind_order:array<int32>=[]
 prelude_bind=(name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe {
-    if prelude.length =? 0 {prelude.reserve(1024)}
-    prelude[name]=s
     if prelude_syms.length <=? name {prelude_syms.resize(name * 2 + 64)}
+    let old=prelude_syms.ptr[name]
     prelude_syms.ptr[name]=s
+    if old =? 0 {prelude_bind_order.push(ModuleNameI32(name))}
+    cs_prelude_syms_p=prelude_syms.ptr
+    cs_prelude_syms_n=prelude_syms.length
+    cs_prelude_ver += 1
+}
+prelude_ensure_dict=():>void=>$unsafe {
+    if prelude_dict_ver =? cs_prelude_ver {return}
+    let n=prelude_bind_order.length
+    let op=prelude_bind_order.ptr
+    let sp=prelude_syms.ptr
+    if prelude.length =? 0 and n >? 0 {prelude.reserve(1024)}
+    loop i in [0..n) {
+        let nm=ModuleNameWord(op[i])
+        let s=sp[nm]
+        if s not=? 0 {prelude[nm]=s}
+    }
+    prelude_dict_ver=cs_prelude_ver
 }
 
 name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe {

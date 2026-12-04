@@ -5,6 +5,7 @@ from p"checker_module_lookup.dewy" import (demand_name)
 from p"checker_contexts.dewy" import (cur_mod)
 
 from p"ast.jo" import (nkids nodes)
+from p"checker_state.dewy" import (prelude_sym)
 from p"check.jo" import (modules prelude syms)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_hints.dewy" import (method_names)
@@ -28,7 +29,18 @@ receiver_fits=(name:string t0:NodeQueryWord):>bool=>$unsafe {
     }
     let nm=intern(name)
     demand_name(nm)
-    let tables=[modules[cur_mod()].names prelude]
+    let ps=prelude_sym(nm)
+    loop ps not=? 0 {
+        if syms.ptr[ps].kind =? 'fns' and syms.ptr[ps].decl not=? 0 and nkids(NodeQueryWord(syms.ptr[ps].decl)) >? 0 {
+            let sig=fn_sig(NodeQueryWord(syms.ptr[ps].decl))
+            if sig.params.length >? 0 {
+                let rb:array<int64>=fill(0 int64(sig.ntp))
+                if match_type(sig.params[0] t @rb 0) >=? 0 {return true}
+            }
+        }
+        ps=NodeQueryWord(syms.ptr[ps].next)
+    }
+    let tables=[modules[cur_mod()].names]
     loop tm in method_modules(t) {
         if tm not=? cur_mod() {tables.push(modules[tm].names)}
     }

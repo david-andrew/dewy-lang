@@ -10,7 +10,7 @@ from p"prelude_ops.dewy" import (demand_prelude_name dewy_prelude_lookup)
 from p"prelude.jo" import (prelude_std_pending)
 from p"checker_startup.dewy" import (load_std_file)
 from p"checker_expr.dewy" import (check_expr)
-from p"checker_state.dewy" import (FnCtx)
+from p"checker_state.dewy" import (FnCtx prelude_sym)
 from p"ast.jo" import (nkids nodes)
 from p"check.jo" import (check_scopes ctxs cx fns modules prelude syms)
 from p"checker_signature.dewy" import (fn_sig)
@@ -67,7 +67,19 @@ library_len_fits=(t0:LookupWord):>bool=>{
     let t=prune(t0)
     let nm=intern("len")
     demand_name(nm)
-    let tables=[modules[cur_mod()].names prelude]
+    let ps=prelude_sym(nm)
+    loop ps not=? 0 {
+        let d=LookupWord(syms[ps].decl)
+        if syms[ps].kind =? 'fns' and d not=? 0 and nkids(d) >? 0 and not files[pos_file(nodes[d].pos)].is_dewy {
+            let sig=fn_sig(d)
+            if sig.params.length >? 0 {
+                let binds:array<int64>=fill(0 int64(sig.ntp))
+                if match_type(sig.params[0] t @binds 0) >=? 0 {return true}
+            }
+        }
+        ps=LookupWord(syms[ps].next)
+    }
+    let tables=[modules[cur_mod()].names]
     loop tm in method_modules(t) {
         if tm not=? cur_mod() {tables.push(modules[tm].names)}
     }
@@ -135,7 +147,8 @@ path_literal_module=(n:LookupWord callee:LookupWord args:array<int64>):>LookupWo
     let name=LookupWord(nodes.ptr[callee].name)
     if prelude_std_pending {load_std_file("files.jo");}
     demand_prelude_name(name)
-    let s=prelude.get(int64(name)) ?? dewy_prelude_lookup(name)
+    let s0=prelude_sym(int64(name))
+    let s=if s0 not=? 0 {s0} else {dewy_prelude_lookup(name)}
     if s =? 0 or syms.ptr[s].decl =? 0 {return -1}
     LookupWord(node_mod(nodes.ptr[LookupWord(syms.ptr[s].decl)].op_ext))
 }

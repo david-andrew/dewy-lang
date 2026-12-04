@@ -155,31 +155,25 @@ concurrency_given_blocks=(n:WaitingWord @seen:dict<int64 bool>):>bool=>$unsafe {
     }
     return false
 }
-cw_build_act_tab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
-    loop i in [0..128) {
-        let m=int64(iso_child_p[i])
-        if m >? 0 {tab.ptr[i]=uint8(m)}
-    }
-    let tmp=[Node[kind='nil']]
-    let tagp=tmp.ptr as ptr<uint32>
-    let skips:array<NK>=['lambda' 'fnref' 'partial']
-    loop k in skips {
-        tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=uint8(0)
-    }
-    tmp.ptr[0].kind='parallel_region'
-    tab.ptr[int64(tagp[0])]=uint8(1)
-    let specials:array<NK>=['ident' 'call' 'intrinsic' 'binary' 'pair']
-    loop k in specials {
-        tmp.ptr[0].kind=k
-        let idx=int64(tagp[0])
-        tab.ptr[idx]=uint8(int64(tab.ptr[idx]) | 128)
-    }
-    tab
-}
-let cw_act_tab:array<uint8>=cw_build_act_tab()
-let cw_act_p:ptr<uint8>=$unsafe cw_act_tab.ptr
+# Frozen NK action mask table (child walk bits + bit 7 for special checks; 256-entry uint8-indexed).
+const CW_ACT_TAB:array<uint8 length=256>=[
+    0 0 0 16 0 0 0 128 1 0 145 19 1 131 3 3 \
+    1 3 1 0 18 16 16 7 17 1 7 1 0 0 147 16 \
+    7 1 0 0 145 2 3 1 3 3 1 0 0 1 0 23 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 1 3 16 0 1 0 0 1 0 0 0 16 0 0 0 \
+    0 0 0 0 0 0 0 1 0 0 1 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 let cw_stack:array<int32>=[]
 let cw_sp:WaitingWord=0
 
@@ -249,7 +243,6 @@ concurrency_blocks_node=(n0:WaitingWord @seen:dict<int64 bool> sharing:bool=fals
     let cap:WaitingWord=WaitingWord(cw_stack.length)
     let st=cw_stack.ptr
     let np=nodes.ptr
-    let ap=cw_act_p
     let n=n0
     loop true {
         if n =? 0 {
@@ -258,7 +251,7 @@ concurrency_blocks_node=(n0:WaitingWord @seen:dict<int64 bool> sharing:bool=fals
             n=WaitingWord(st[sp])
             continue
         }
-        let act:WaitingWord=WaitingWord(ap[WaitingWord(((np + n) as ptr<uint32>)[0])])
+        let act:WaitingWord=WaitingWord(CW_ACT_TAB[((np + n) as ptr<uint8>)[0]])
         if act =? 0 {
             if sp <=? sp0 {break}
             sp -= 1

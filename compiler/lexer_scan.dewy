@@ -274,6 +274,14 @@ __lx_ident_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
     n
 }
 
+# Private bounded 16-byte space-run counter (' '); lowered on x86-64 to findbyte(6).
+__lx_space_len16=(p:ptr<uint8> s:LexScanWord):>LexScanWord=>$unsafe {
+    if LX_IDENT_SIMD[0] =? 0 {return 0}
+    let n:LexScanWord=0
+    loop n <? 16 and p[s + n] =? 32 {n += 1}
+    n
+}
+
 let lx_id1_arr:array<int32>=[]
 let lx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let lx_id1_sample_id:LexScanWord=0
@@ -833,8 +841,15 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
             c0=p[i]
             if c0 =? 32 {
                 i += 1
-                loop ((p + i) as ptr<uint32>)[0] =? uint32(0x20202020) {i += 4}
-                loop p[i] =? 32 {i += 1}
+                let sp=__lx_space_len16(p i)
+                i += sp
+                if sp =? 16 {
+                    loop true {
+                        let sp2=__lx_space_len16(p i)
+                        i += sp2
+                        if sp2 <? 16 {break}
+                    }
+                }
                 c0=p[i]
             }
             if i >=? chunk {break}
@@ -940,7 +955,8 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 sl32[5]=1
                 sl[3]=0
                 sl=sl + 4
-                let opening:LexScanWord=if tk <? 0x7FFFFE {tk + 1} else {0}
+                let opening:LexScanWord=tk + 1
+                if tk >=? 0x7FFFFE {opening=0}
                 let entry:LexScanWord=(i << 24) | (opening << 1)
                 let cn=lx_ctx_n
                 if cn =? lx_ctx_cap {
@@ -1032,8 +1048,15 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                 let base=lx_slots as ptr<uint64>
                 if lx_ctx_n =? 1 and (not lx_lazy or (sl as LexScanUWord) =? (base as LexScanUWord) or ((sl - 4) as ptr<uint32>)[0] not=? 42) {
                     let q:LexScanWord=i + 1
-                    loop ((p + q) as ptr<uint32>)[0] =? uint32(0x20202020) {q += 4}
-                    loop p[q] =? 32 {q += 1}
+                    let sp=__lx_space_len16(p q)
+                    q += sp
+                    if sp =? 16 {
+                        loop true {
+                            let sp2=__lx_space_len16(p q)
+                            q += sp2
+                            if sp2 <? 16 {break}
+                        }
+                    }
                     if q <? chunk {
                         let nc=p[q]
                         if nc not=? 10 and nc not=? 35 and nc not=? 9 and nc not=? 13 {

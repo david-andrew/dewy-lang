@@ -112,10 +112,10 @@ rsp_adjust=(delta:XWord):>void=>$unsafe {
         rsp_row(d)
     }
 }
+const X_VEC_OPC_F:array<int64 length=9>=[0x58 0x5C 0x59 0x5E 0x5D 0x5F 0x54 0x56 0x57]
 vec_opc=(op:XWord k:XWord):>XWord=>$unsafe {
     if k <? 2 {
-        const ops:array<int64>=[0x58 0x5C 0x59 0x5E 0x5D 0x5F 0x54 0x56 0x57]
-        return ops[op]
+        return X_VEC_OPC_F[op]
     }
     if op =? 0 and k =? 2 {return 0xFE} # paddd
     if op =? 0 {return 0xD4} # paddq
@@ -2755,6 +2755,27 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
     let p=XWord(ins[0].a)
     let n=XWord(ins[0].b)
     let byte=XWord(ins[0].c)
+    if ins[0].imm =? 6 {
+        # Branchless 16-byte SSE2 space-run counter (' ' == 0x20) at p + idx. Returns 0..16.
+        # Caller guarantees 16 readable bytes at p + idx and 16x 0x20 at tbl + 32.
+        if vloc[d] =? LOC_NONE {return}
+        let base_r=reg_of(p  RDX)
+        let idx_r=reg_of(n  RAX)
+        let tbl_r=reg_of(byte  RCX)
+        let dr=dreg(d  RAX)
+        use_index(idx_r  0)
+        sse_rm(0xF3  0x6F  0  base_r  0)
+        cur_index = -1
+        sse_rm(0x66  0x74  0  tbl_r  32)
+        sse_rr(0x66  0xD7  RAX  0)
+        b(0x35)
+        b32(0x1FFFF)
+        rex(false  dr  0  RAX  false)
+        b16(0xBC0F)
+        modrr(dr  RAX)
+        st(d  dr)
+        return
+    }
     if ins[0].imm =? 4 or ins[0].imm =? 5 {
         # Branchless 16-byte SSE2 identifier span at p + idx (imm=4: ASCII [A-Za-z0-9_];
         # imm=5: also bytes >= 0x80 for UTF-8). Returns 0..16.
@@ -8709,7 +8730,7 @@ x_emit_word_shift=(ins:ptr<Ins>):>void=>$unsafe {
     }
     sts(d  x  ty)
 }
-const X_ICMP_CC:array<int64>=[4 5 12 14 15 13 2 6 7 3]
+const X_ICMP_CC:array<int64 length=16>=[4 5 12 14 15 13 2 6 7 3 0 0 0 0 0 0]
 # Per-Op dispatch flags indexed by frozen Op ordinal (0..106):
 # 1: nop/assume; 2: const/addr/slot (skip if vloc[dst] < -1); 4: add/sub/mul; 8: load.
 const X_OP_FLAGS:array<uint8 length=128>=[
@@ -9495,7 +9516,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                     if not bm_done {
                     let cm=if xe_opt_release and not_dbg {x_cmp_match(a  bb)} else {0}
                     if cm not=? 0 {
-                        fused_cc=if cm =? 1 {X_ICMP_CC.ptr[tag - 19]} else {icc_for(swap_icmp(ins[0].op))}
+                        fused_cc=if cm =? 1 {X_ICMP_CC[(tag - 19) & 15]} else {icc_for(swap_icmp(ins[0].op))}
                     }
                     else {
                     let al=vloc[a]
@@ -9511,7 +9532,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         p[1]=0x39
                         p[2]=uint8<overflow='wrap'>(0xC0 | ((bl & 7) << 3) | (al & 7))
                         if xe_opt_release and not_dbg {x_last_cmp_a=a; x_last_cmp_b=bb; x_last_cmp_bk=false; x_last_cmp_ip=end_}
-                        fused_cc=X_ICMP_CC.ptr[tag - 19]
+                        fused_cc=X_ICMP_CC[(tag - 19) & 15]
                     }
                     else if al >=? 0 and al <? XMM and bl =? LOC_CONST and vcval[bb] >=? -2147483648 and vcval[bb] <=? 2147483647 {
                         let cv=vcval[bb]
@@ -9539,7 +9560,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
                         }
                         header[1]=end_
                         if xe_opt_release and not_dbg {x_last_cmp_a=a; x_last_cmp_b=bb; x_last_cmp_bk=true; x_last_cmp_bval=cv; x_last_cmp_ip=end_}
-                        fused_cc=X_ICMP_CC.ptr[tag - 19]
+                        fused_cc=X_ICMP_CC[(tag - 19) & 15]
                     }
                     else {x_emit_eq(pos  ins)}
                     }

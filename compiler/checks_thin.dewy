@@ -27,7 +27,7 @@ from p"checker_resolve.dewy" import (ct_resolve_binding ct_resolve_result ct_res
 from p"checker_results.dewy" import (cr_has_value_return cr_syntactic_void cr_value_leaves)
 from p"checker_signature.dewy" import (cs_written_refinement)
 from p"checker_sinks.dewy" import (sink_return)
-from p"checker_state.dewy" import (FnInst)
+from p"checker_state.dewy" import (FnInst prelude_sym)
 from p"checker_vardecls.dewy" import (vd_decl)
 from p"checker_zonk.dewy" import (xz_finalize xz_tree)
 from p"checks_call_hints.dewy" import (a_type)
@@ -115,11 +115,11 @@ mk_fixed_checked=(e:ThinWord n:ThinWord pos:ThinWord):>int64=>{
 }
 # T[,], T[,,] ...: n-dimensional arrays (lib/std/nd.jo)
 nd_of=(t:ThinWord pos:ThinWord):>int64=>$unsafe {
-    let s=prelude.get(intern("NDArray")) ?? 0
+    let s=prelude_sym(intern("NDArray"))
     if s =? 0 {
         if prelude_std_pending {load_std_file("nd.jo");}
         demand_name(intern("NDArray"))
-        s=prelude.get(intern("NDArray")) ?? 0
+        s=prelude_sym(intern("NDArray"))
     }
     if s =? 0 {fatal(pos "n-dimensional arrays are not available (lib/std/nd.jo is missing)")}
     get_struct_inst(ThinWord(syms.ptr[s].ref) [t])
@@ -263,7 +263,7 @@ pool_update_scalar=(n:ThinWord):>bool=>{
 # The module the prelude's `Pool` binds to: the bundled Pool, found by binding
 # identity, never by a file path. -1 when no Pool is loaded. O(1).
 pool_module=():>ThinWord=>$unsafe {
-    let s=prelude.get(intern("Pool")) ?? 0
+    let s=prelude_sym(intern("Pool"))
     if s =? 0 {return -1}
     let d=ThinWord(syms.ptr[s].decl)
     if d =? 0 {return -1}
@@ -340,7 +340,7 @@ const_eval_bool=(e:int64):>bool=>{
 runtime_demand=(name:string):>void=>{
     if runtime_insts.has(name) {return}
     demand_name(intern(name))
-    if prelude.get(intern(name)) not=? none {runtime_fn(name);}
+    if prelude_sym(intern(name)) not=? 0 {runtime_fn(name);}
 }
 values_expand_error0=(c:ThinWord):>void=>$unsafe {
     fatal(nodes.ptr[c].pos "spreading a record's fields into named arguments is not implemented yet: pass them by name, `f(x=r.x)`")

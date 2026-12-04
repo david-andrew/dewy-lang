@@ -29,7 +29,8 @@ from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL sc_target su_end su_flags 
 from p"scan_index.dewy" import (scan_source)
 from p"source_types.dewy" import (SrcFile)
 from p"util.jo" import (files intern name_hash name_of names pl_on pl_units pos_file)
-from p"node_store.dewy" import (node_mod)
+from p"checker_state.dewy" import (prelude_sym)
+from p"node_store.dewy" import (Node node_mod)
 
 PreludeWord:type=int64<overflow='wrap'>
 # (the index's 32-bit fields truncate as the twin's i32 did)
@@ -429,8 +430,24 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
     }
     out
 }
+let pm_decl_pos:array<array<int64>>=[]
+pm_sync_pos=(m:PreludeWord old_n:PreludeWord dp:ptr<int64> np:ptr<Node>):>void=>$unsafe {
+    if m <? -999999 {pm_sync_pos(0 0 dp np); return}
+    loop pm_decl_pos.length <=? m {pm_decl_pos.push([])}
+    let pa=pm_decl_pos.ptr[m]
+    if cap(pa) <? old_n {pa.reserve(max(old_n 64))}
+    __set_len(pa int64(old_n))
+    let pp=pa.ptr
+    let i:PreludeWord=0
+    loop i <? old_n {
+        pp[i]=np[dp[i]].pos
+        i += 1
+    }
+    pm_decl_pos[m]=pa
+}
 prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     let add_n=PreludeWord(decls.length)
+    if add_n =? 0 {return}
     let decls_p=decls.ptr
     let di:PreludeWord=0
     loop di <? add_n {
@@ -440,6 +457,10 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     # (the module's declarations stay in file order)
     let old_n=PreludeWord(modules.ptr[m].decls.length)
     let tot_n=old_n + add_n
+    let np=nodes.ptr
+    if m >=? PreludeWord(pm_decl_pos.length) or PreludeWord(pm_decl_pos.ptr[m].length) not=? old_n {
+        pm_sync_pos(m old_n modules.ptr[m].decls.ptr np)
+    }
     let cur_cap=PreludeWord(cap(modules.ptr[m].decls))
     if cur_cap <? tot_n {
         let nc=cur_cap * 2
@@ -448,28 +469,106 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
         modules.ptr[m].decls.reserve(int64(nc))
     }
     __set_len(modules.ptr[m].decls int64(tot_n))
+    let p_cap=PreludeWord(cap(pm_decl_pos.ptr[m]))
+    if p_cap <? tot_n {
+        let nc=p_cap * 2
+        if nc <? 64 {nc=64}
+        if nc <? tot_n {nc=tot_n}
+        pm_decl_pos.ptr[m].reserve(int64(nc))
+    }
+    __set_len(pm_decl_pos.ptr[m] int64(tot_n))
     let dp=modules.ptr[m].decls.ptr
-    let np=nodes.ptr
+    let pp=pm_decl_pos.ptr[m].ptr
+    let d0=decls_p[0]
+    let p0=np[d0].pos
+    if add_n =? 1 {
+        if old_n =? 0 or pp[old_n - 1] <=? p0 {
+            dp[old_n]=d0
+            pp[old_n]=p0
+        } else {
+            let lo:PreludeWord=0
+            let hi=old_n
+            loop lo <? hi {
+                let mid=(lo + hi) >> 1
+                if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
+            }
+            let sh=old_n
+            loop sh >? lo {
+                dp[sh]=dp[sh - 1]
+                pp[sh]=pp[sh - 1]
+                sh -= 1
+            }
+            dp[lo]=d0
+            pp[lo]=p0
+        }
+        return
+    }
+    let mono=true
+    let prev_p=p0
+    di=1
+    loop di <? add_n {
+        let pi=np[decls_p[di]].pos
+        if pi <? prev_p {mono=false; break}
+        prev_p=pi
+        di += 1
+    }
+    if mono {
+        if old_n =? 0 or pp[old_n - 1] <=? p0 {
+            di=0
+            loop di <? add_n {
+                let d=decls_p[di]
+                dp[old_n + di]=d
+                pp[old_n + di]=np[d].pos
+                di += 1
+            }
+            return
+        }
+        let lo:PreludeWord=0
+        let hi=old_n
+        loop lo <? hi {
+            let mid=(lo + hi) >> 1
+            if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
+        }
+        if lo =? old_n or prev_p <=? pp[lo] {
+            let sh=old_n - 1
+            loop sh >=? lo {
+                dp[sh + add_n]=dp[sh]
+                pp[sh + add_n]=pp[sh]
+                sh -= 1
+            }
+            di=0
+            loop di <? add_n {
+                let d=decls_p[di]
+                dp[lo + di]=d
+                pp[lo + di]=np[d].pos
+                di += 1
+            }
+            return
+        }
+    }
     let cur_n=old_n
     di=0
     loop di <? add_n {
         let d=decls_p[di]
         let dpos=np[d].pos
-        if cur_n =? 0 or np[dp[cur_n - 1]].pos <=? dpos {
+        if cur_n =? 0 or pp[cur_n - 1] <=? dpos {
             dp[cur_n]=d
+            pp[cur_n]=dpos
         } else {
             let lo:PreludeWord=0
             let hi=cur_n
             loop lo <? hi {
                 let mid=(lo + hi) >> 1
-                if np[dp[mid]].pos <=? dpos {lo=mid + 1} else {hi=mid}
+                if pp[mid] <=? dpos {lo=mid + 1} else {hi=mid}
             }
             let sh=cur_n
             loop sh >? lo {
                 dp[sh]=dp[sh - 1]
+                pp[sh]=pp[sh - 1]
                 sh -= 1
             }
             dp[lo]=d
+            pp[lo]=dpos
         }
         cur_n += 1
         di += 1
@@ -584,69 +683,72 @@ prelude_load_runtime=(path:string imports:bool):>void=>{
     late_module_imports=true
 }
 let text_readers_loaded:bool=false
-demand_prelude_name=(name:PreludeWord):>void=>$unsafe {
-    let tp=names.ptr as ptr<ptr<uint8>>
-    let hdr=tp[name]
-    let is_dunder=hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] >=? 5 and (hdr + 24)[0] =? b'_' and (hdr + 24)[1] =? b'_'
-    if is_dunder {
-        if dir_runtime_settings and not settings_frames_loaded and (name_of(name) =? "__SettingsFrame" or starts_with(name_of(name) "__settings_")) {
-            settings_frames_loaded=true
-            prelude_load_runtime("{lib_dir}/runtime/settings_frames.jo" false)
+demand_prelude_dunder_slow=(name:PreludeWord):>void=>$unsafe {
+    if name <? 0 {demand_prelude_dunder_slow(0); return}
+    if dir_runtime_settings and not settings_frames_loaded and (name_of(name) =? "__SettingsFrame" or starts_with(name_of(name) "__settings_")) {
+        settings_frames_loaded=true
+        prelude_load_runtime("{lib_dir}/runtime/settings_frames.jo" false)
+    }
+    if dir_runtime_settings and not settings_values_loaded {
+        let nm=name_of(name)
+        if nm =? "__settings_policy_capture" or nm =? "__settings_policy_enter" or nm =? "__settings_policy_leave" {
+            settings_values_loaded=true
+            prelude_load_runtime("{lib_dir}/runtime/settings_values.jo" false)
         }
-        if dir_runtime_settings and not settings_values_loaded {
-            let nm=name_of(name)
-            if nm =? "__settings_policy_capture" or nm =? "__settings_policy_enter" or nm =? "__settings_policy_leave" {
-                settings_values_loaded=true
-                prelude_load_runtime("{lib_dir}/runtime/settings_values.jo" false)
-            }
+    }
+    if dir_runtime_caps and not settings_permits_loaded and starts_with(name_of(name) "__settings_core_") {
+        settings_permits_loaded=true
+        prelude_load_runtime("{lib_dir}/runtime/settings_permits.jo" false)
+    }
+    if dir_runtime_settings and not settings_rule_data_loaded {
+        let nm=name_of(name)
+        if nm =? "__settings_rule_data_in_pack" or nm =? "__settings_rule_frame" or nm =? "__settings_rule_error" {
+            settings_rule_data_loaded=true
+            prelude_load_runtime("{lib_dir}/time/rule_registry.jo" true)
         }
-        if dir_runtime_caps and not settings_permits_loaded and starts_with(name_of(name) "__settings_core_") {
-            settings_permits_loaded=true
-            prelude_load_runtime("{lib_dir}/runtime/settings_permits.jo" false)
-        }
-        if dir_runtime_settings and not settings_rule_data_loaded {
-            let nm=name_of(name)
-            if nm =? "__settings_rule_data_in_pack" or nm =? "__settings_rule_frame" or nm =? "__settings_rule_error" {
-                settings_rule_data_loaded=true
-                prelude_load_runtime("{lib_dir}/time/rule_registry.jo" true)
-            }
-        }
-        if dir_runtime_settings {
-            let nm=name_of(name)
-            if nm =? "__settings_enter_rules_bytes" or nm =? "__settings_enter_cores" or nm =? "__settings_enter_gap" or nm =? "__settings_enter_fold" or nm =? "__settings_enter_source" or nm =? "__settings_enter_zone" or nm =? "__settings_enter_zone_value" or nm =? "__settings_gap_read" or nm =? "__settings_gap_one_read" or nm =? "__settings_fold_read" {
-                let zone=nm =? "__settings_enter_zone" or nm =? "__settings_enter_zone_value"
-                let rules=nm =? "__settings_enter_rules_bytes"
-                let loaded=settings_runtime_loaded
-                if zone {loaded=settings_zone_loaded}
-                if rules {loaded=settings_rules_loaded}
-                if not loaded {
-                    if zone {
-                        settings_zone_loaded=true
-                        prelude_load_runtime("{lib_dir}/prelude/setting_zone.dewy" true)
-                    } else if rules {
-                        settings_rules_loaded=true
-                        prelude_load_runtime("{lib_dir}/prelude/setting_rules.dewy" true)
-                    } else {
-                        settings_runtime_loaded=true
-                        prelude_load_runtime("{lib_dir}/prelude/settings.dewy" true)
-                    }
+    }
+    if dir_runtime_settings {
+        let nm=name_of(name)
+        if nm =? "__settings_enter_rules_bytes" or nm =? "__settings_enter_cores" or nm =? "__settings_enter_gap" or nm =? "__settings_enter_fold" or nm =? "__settings_enter_source" or nm =? "__settings_enter_zone" or nm =? "__settings_enter_zone_value" or nm =? "__settings_gap_read" or nm =? "__settings_gap_one_read" or nm =? "__settings_fold_read" {
+            let zone=nm =? "__settings_enter_zone" or nm =? "__settings_enter_zone_value"
+            let rules=nm =? "__settings_enter_rules_bytes"
+            let loaded=settings_runtime_loaded
+            if zone {loaded=settings_zone_loaded}
+            if rules {loaded=settings_rules_loaded}
+            if not loaded {
+                if zone {
+                    settings_zone_loaded=true
+                    prelude_load_runtime("{lib_dir}/prelude/setting_zone.dewy" true)
+                } else if rules {
+                    settings_rules_loaded=true
+                    prelude_load_runtime("{lib_dir}/prelude/setting_rules.dewy" true)
+                } else {
+                    settings_runtime_loaded=true
+                    prelude_load_runtime("{lib_dir}/prelude/settings.dewy" true)
                 }
             }
         }
-        # (`int64(text)`: the text readers, lib/prelude/text_readers.dewy)
-        let readers=@text_readers_loaded
-        if not readers and starts_with(name_of(name) "__text_") {
-            readers=true
-            prelude_load_runtime("{lib_dir}/prelude/text_readers.dewy" true)
-        }
-        if not math_runtime_loaded and starts_with(name_of(name) "__mi_") {
-            math_runtime_loaded=true
-            prelude_load_runtime("{lib_dir}/math_runtime.jo" true)
-        }
-        if not math_eval_loaded and starts_with(name_of(name) "__mc_") {
-            math_eval_loaded=true
-            prelude_load_runtime("{lib_dir}/math_eval.jo" true)
-        }
+    }
+    # (`int64(text)`: the text readers, lib/prelude/text_readers.dewy)
+    let readers=@text_readers_loaded
+    if not readers and starts_with(name_of(name) "__text_") {
+        readers=true
+        prelude_load_runtime("{lib_dir}/prelude/text_readers.dewy" true)
+    }
+    if not math_runtime_loaded and starts_with(name_of(name) "__mi_") {
+        math_runtime_loaded=true
+        prelude_load_runtime("{lib_dir}/math_runtime.jo" true)
+    }
+    if not math_eval_loaded and starts_with(name_of(name) "__mc_") {
+        math_eval_loaded=true
+        prelude_load_runtime("{lib_dir}/math_eval.jo" true)
+    }
+}
+demand_prelude_name=(name:PreludeWord):>void=>$unsafe {
+    let tp=names.ptr as ptr<ptr<uint8>>
+    let hdr=tp[name]
+    if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] >=? 5 and ((hdr + 24) as ptr<uint16>)[0] =? uint16(0x5F5F) {
+        demand_prelude_dunder_slow(name)
     }
     # (all overload owners before one is selected; registration and later lazy body checks can
     # demand further names, reaching a fixed point)
@@ -758,8 +860,8 @@ prelude_source=(name:PreludeWord):>string=>$unsafe {
         let f=dp_names.get(name_of(name))
         if f not=? none {return prelude_shown_path(dp_paths[f])}
     }
-    let s=prelude.get(name)
-    if s not=? none {
+    let s=prelude_sym(name)
+    if s not=? 0 {
         if syms[s].decl not=? 0 {return prelude_shown_path(files[pos_file(nodes[PreludeWord(syms[s].decl)].pos)].path)}
     }
     if pn_slots.length not=? 0 {

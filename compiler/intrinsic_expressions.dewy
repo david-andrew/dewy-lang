@@ -1,4 +1,5 @@
 $runtime_checks
+from p"ast_access.dewy" import (ast_note_indirect_fn)
 from p"one_off_errors.dewy" import (error_context error_report)
 from p"checker_call_queries.dewy" import (collect_fns)
 from p"@lib/core/os.jo" import (is_dir list_dir read_file)
@@ -51,7 +52,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
 from p"check.jo" import (FK_INIT ctxs cx fns locals prelude syms throwing_iters value_loops)
-from p"checker_state.dewy" import (live_body_indexes psite_move psite_note)
+from p"checker_state.dewy" import (live_body_indexes psite_move psite_note prelude_sym)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
 from p"concurrency_tasks.dewy" import (concurrency_report)
 from p"call_lookup_context.dewy" import (ci program_str_fn)
@@ -333,7 +334,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         let hint=t
         if nodes.ptr[source].kind =? 'lazy_' {hint=mk_generator(IntrinsicExpressionsWord(types.ptr[t].elem))}
         if dewy_set_literal(source) {
-            let set_sym=prelude.get(ci(18 "Set")) ?? 0
+            let set_sym=prelude_sym(ci(18 "Set"))
             if set_sym =? 0 {fatal(nodes.ptr[source].pos "Set type is not available")}
             hint=get_struct_inst(IntrinsicExpressionsWord(syms.ptr[set_sym].ref) [IntrinsicExpressionsWord(types.ptr[t].elem)])
         }
@@ -671,7 +672,9 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
             # Lowering passes the field's exact storage. Do not select an
             # array overload that expects an implicit fixed-to-dynamic copy.
             let writer=if tkind(ft) =? 'fixed' {"__json_write_fixed"} else {"__json_write_value"}
-            nodes[ref].sym = int32<overflow='wrap'>(resolve_by_types(intern(writer) [bt ft T_INT T_INT] nodes.ptr[n].pos true))
+            let wf=resolve_by_types(intern(writer) [bt ft T_INT T_INT] nodes.ptr[n].pos true)
+            nodes[ref].sym = int32<overflow='wrap'>(wf)
+            ast_note_indirect_fn(wf)
             refs.push(ref)
         }
         set_list2(n refs)
@@ -748,8 +751,10 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         loop ft in fts {
             let ref=mk('fnref' nodes.ptr[n].pos)
             # (a union's void member shows as `void`: the text lowering appends)
-            if is_union(t) and tkind(ft) =? 'void_' {nodes[ref].sym = int32<overflow='wrap'>(resolve_by_types(intern("__buf_append_str") [bt T_STR] nodes.ptr[n].pos true))}
-            else {nodes[ref].sym = int32<overflow='wrap'>(resolve_by_types(fname [bt ft] nodes.ptr[n].pos true))}
+            let ff=if is_union(t) and tkind(ft) =? 'void_' {resolve_by_types(intern("__buf_append_str") [bt T_STR] nodes.ptr[n].pos true)}
+            else {resolve_by_types(fname [bt ft] nodes.ptr[n].pos true)}
+            nodes[ref].sym = int32<overflow='wrap'>(ff)
+            ast_note_indirect_fn(ff)
             refs.push(ref)
         }
         set_list2(n refs)
@@ -878,6 +883,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         exact_shader_roots.push(f)
         let ref=mk('fnref' nodes.ptr[a].pos)
         nodes[ref].sym = nodes.ptr[a].sym
+        ast_note_indirect_fn(IntrinsicExpressionsWord(nodes.ptr[a].sym))
         nodes[ref].type = nodes.ptr[a].type
         let ref2=mk('fnref' nodes.ptr[a].pos)
         nodes[ref2].sym = nodes.ptr[a].sym

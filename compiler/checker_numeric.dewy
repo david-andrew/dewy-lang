@@ -97,26 +97,32 @@ xw_int_default=(n:XWWord):>XWWord=>$unsafe {
     if xw_in_dewy(n) {return xw_math_int[0]}
     xw_int_type[0]
 }
-xw_build_pot_tab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
-    let tmp=[Node[kind='nil']]
-    let tagp=tmp.ptr as ptr<uint32>
-    let ks:array<NK>=['intrinsic' 'unary' 'binary' 'conv' 'if_' 'iflet' 'coalesce' 'match_' 'block' 'exprstmt']
-    loop k in ks {
-        tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=uint8(1)
-    }
-    tab
-}
-let xw_pot_tab:array<uint8>=xw_build_pot_tab()
-let xw_pot_p:ptr<uint8>=$unsafe xw_pot_tab.ptr
+# Frozen NK ordinals that can hold exact arithmetic (256-entry uint8-indexed).
+const XW_POT_TAB:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 1 1 0 0 \
+    0 1 0 0 0 0 0 1 1 0 0 0 0 0 0 1 \
+    1 1 0 0 1 0 0 1 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 
 # Only these kinds can hold exact arithmetic (exact_potential): any other operand,
 # a name, literal, field, index or call, cannot, and needs no request.
 xw_exact_potential=(n:XWWord):>bool=>$unsafe {
     if n <=? 0 {return false}
     let nd=xw_nodes[0].ptr + n
-    if xw_pot_p[int64((nd as ptr<uint32>)[0])] =? uint8(0) {return false}
+    if XW_POT_TAB[(nd as ptr<uint8>)[0]] =? uint8(0) {return false}
     exact_potential(n)
 }
 # Two values of one number type, neither a literal, join as that type (join_types'
@@ -239,9 +245,8 @@ xw_numeric_slow=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:
     let is_dewy=pos >? 0 and pf <? xw_files[0].length and dewy_file
     if is_cmp and tak =? 'int_' and tbk =? 'int_' {
         if (ta not=? mi or a_lit) and (tb not=? mi or b_lit) {
-            let pot=xw_pot_p
-            let a_pot=pot[ak_tag] not=? uint8(0) and exact_potential(a)
-            let b_pot=not a_pot and pot[bk_tag] not=? uint8(0) and exact_potential(b)
+            let a_pot=XW_POT_TAB[ak_tag & 127] not=? uint8(0) and exact_potential(a)
+            let b_pot=not a_pot and XW_POT_TAB[bk_tag & 127] not=? uint8(0) and exact_potential(b)
             if a_pot or b_pot {
                 xw_fix_exact_lit(a b)
                 xw_fix_exact_lit(b a)
@@ -285,8 +290,7 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                 let bk=nd_b[0].kind
                 if ak not=? 'str_lit' and bk not=? 'str_lit' {
                     if is_cmp {
-                        let pot=xw_pot_p
-                        if ta =? xw_math_int[0] or (pot[int64((nd_a as ptr<uint32>)[0])] | pot[int64((nd_b as ptr<uint32>)[0])]) =? uint8(0) {
+                        if ta =? xw_math_int[0] or (XW_POT_TAB[(nd_a as ptr<uint8>)[0]] | XW_POT_TAB[(nd_b as ptr<uint8>)[0]]) =? uint8(0) {
                             let pos=np[n].pos
                             let pf=pos >> 40
                             let is_dewy=pos >? 0 and pf <? xw_files[0].length and xw_files[0].ptr[pf].is_dewy
@@ -321,8 +325,7 @@ xw_numeric=(n:XWWord op:int32 a:XWWord b:XWWord ta:XWWord tb:XWWord is_cmp:bool)
                 let ak=nd_a[0].kind
                 let bk=nd_b[0].kind
                 if is_cmp {
-                    let pot=xw_pot_p
-                    if ta =? xw_math_int[0] or (pot[int64((nd_a as ptr<uint32>)[0])] | pot[int64((nd_b as ptr<uint32>)[0])]) =? uint8(0) {
+                    if ta =? xw_math_int[0] or (XW_POT_TAB[(nd_a as ptr<uint8>)[0]] | XW_POT_TAB[(nd_b as ptr<uint8>)[0]]) =? uint8(0) {
                         let pos=np[n].pos
                         xw_join(a b pos);
                         let bt=xw_bool_type[0]

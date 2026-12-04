@@ -480,57 +480,61 @@ fsp_push_act=(v:SlicePrepWord):>void=>$unsafe {
     }
     fsp_grow_buf(4 v 0)
 }
-fsp_set_ktab=(@tab:array<uint8> @tmp:array<Node> ks:array<NK> v:uint8):>void=>$unsafe {
-    let tagp=tmp.ptr as ptr<uint32>
-    loop k in ks {
-        tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=v
-    }
-}
-fsp_build_l1_ktab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(13) 128)
-    let tmp=[Node[kind='nil']]
-    fsp_set_ktab(@tab @tmp ['ident' 'int_lit' 'bool_lit' 'float_lit' 'none_lit' 'null_lit'] uint8(0))
-    fsp_set_ktab(@tab @tmp ['if_' 'and_' 'or_' 'coalesce' 'exprstmt' 'field' 'unary' 'not_' 'array' 'tuple' 'arm' 'range' 'addr' 'istype' 'narrow' 'unwrap'] uint8(1))
-    fsp_set_ktab(@tab @tmp ['block'] uint8(2))
-    fsp_set_ktab(@tab @tmp ['vardecl'] uint8(3))
-    fsp_set_ktab(@tab @tmp ['assign'] uint8(4))
-    fsp_set_ktab(@tab @tmp ['while_' 'break_' 'continue_' 'defer_'] uint8(5))
-    fsp_set_ktab(@tab @tmp ['return_'] uint8(6))
-    fsp_set_ktab(@tab @tmp ['call'] uint8(7))
-    fsp_set_ktab(@tab @tmp ['intrinsic'] uint8(8))
-    fsp_set_ktab(@tab @tmp ['index'] uint8(9))
-    fsp_set_ktab(@tab @tmp ['conv'] uint8(10))
-    fsp_set_ktab(@tab @tmp ['binary'] uint8(11))
-    fsp_set_ktab(@tab @tmp ['parallel_region'] uint8(12))
-    tab
-}
-fsp_build_act_ktab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
-    let tmp=[Node[kind='nil']]
-    fsp_set_ktab(@tab @tmp ['assign'] uint8(1))
-    fsp_set_ktab(@tab @tmp ['if_' 'while_' 'for_' 'iflet' 'and_' 'or_' 'coalesce'] uint8(2))
-    fsp_set_ktab(@tab @tmp ['match_'] uint8(3))
-    tab
-}
-fsp_build_val_ktab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(0) 128)
-    let tmp=[Node[kind='nil']]
-    fsp_set_ktab(@tab @tmp ['ident'] uint8(1))
-    fsp_set_ktab(@tab @tmp ['block'] uint8(2))
-    fsp_set_ktab(@tab @tmp ['for_' 'while_'] uint8(3))
-    fsp_set_ktab(@tab @tmp ['conv'] uint8(4))
-    fsp_set_ktab(@tab @tmp ['lambda' 'lazy_' 'int_lit' 'bool_lit' 'float_lit' 'none_lit' 'null_lit' 'dotname' 'hole' 'break_' 'continue_' 'pwild'] uint8(5))
-    fsp_set_ktab(@tab @tmp ['call'] uint8(6))
-    fsp_set_ktab(@tab @tmp ['intrinsic'] uint8(7))
-    tab
-}
-let fsp_l1_ktab:array<uint8>=fsp_build_l1_ktab()
-let fsp_l1_k_p:ptr<uint8>=$unsafe fsp_l1_ktab.ptr
-let fsp_act_ktab:array<uint8>=fsp_build_act_ktab()
-let fsp_act_k_p:ptr<uint8>=$unsafe fsp_act_ktab.ptr
-let fsp_val_ktab:array<uint8>=fsp_build_val_ktab()
-let fsp_val_k_p:ptr<uint8>=$unsafe fsp_val_ktab.ptr
+# Frozen NK dispatch tables for fact slice preparation (256-entry uint8-indexed).
+const FSP_L1_KTAB:array<uint8 length=256>=[
+    13 0 0 13 0 0 0 0 1 13 7 9 1 11 1 1 \
+    1 1 1 13 1 13 1 1 13 13 1 1 13 13 13 2 \
+    13 10 13 13 8 3 4 1 5 13 6 5 5 5 13 1 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 1 13 13 1 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 12 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 \
+    13 13 13 13 13 13 13 13 13 13 13 13 13 13 13 13
+]
+const FSP_ACT_KTAB:array<uint8 length=256>=[
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 2 2 \
+    0 2 0 0 0 0 0 2 3 0 0 0 0 0 0 0 \
+    2 0 0 0 0 0 1 0 2 2 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+const FSP_VAL_KTAB:array<uint8 length=256>=[
+    0 5 5 0 5 5 5 1 0 5 6 0 0 0 0 0 \
+    0 0 0 5 0 0 0 0 0 0 0 0 5 0 0 2 \
+    0 4 0 0 7 0 0 0 3 3 0 5 5 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
 
 fsp_visit_dag=(c:SlicePrepWord n:SlicePrepWord):>void=>$unsafe {
     if c <? 0 {fsp_visit_dag(0 n); return}
@@ -596,7 +600,7 @@ fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsaf
     } else {
         fsp_grow_buf(0 c 0)
     }
-    if skip_leaves and fsp_l1_k_p[int64(((nodes.ptr + c) as ptr<uint32>)[0])] =? uint8(0) {
+    if skip_leaves and FSP_L1_KTAB[((nodes.ptr + c) as ptr<uint8>)[0]] =? uint8(0) {
         mark_flags_p[c]=uint8(FACT_MEMBER)
         return
     }
@@ -618,7 +622,6 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:
     let mflags=mark_flags_p
     let mh=fsp_mt_h
     let wh=fsp_wk_h
-    let l1_k_p=fsp_l1_k_p
     let np=nodes.ptr
     let lp=lists.ptr
     let i:SlicePrepWord=0
@@ -641,7 +644,7 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:
             fsp_grow_buf(0 c 0)
             mh=fsp_mt_h
         }
-        if skip_leaves and l1_k_p[int64(((np + c) as ptr<uint32>)[0])] =? uint8(0) {
+        if skip_leaves and FSP_L1_KTAB[((np + c) as ptr<uint8>)[0]] =? uint8(0) {
             mflags[c]=uint8(FACT_MEMBER)
             continue
         }
@@ -1218,8 +1221,6 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
     let pnext_p=(fsp_px_h + 3) as ptr<int64>
     let wnodes_p=writers.nodes.ptr
     let wnext_p=writers.next.ptr
-    let act_k_p=fsp_act_k_p
-    let val_k_p=fsp_val_k_p
     let iso_p=iso_child_p
     loop cursor <? fsp_val_h[1] or acursor <? fsp_act_h[1] {
         if acursor <? fsp_act_h[1] {
@@ -1235,7 +1236,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
                 }
                 mflags[p]=uint8<overflow='wrap'>(pm | FACT_ACTIVE)
                 let pnd=nodes_p + p
-                let pak=act_k_p[int64((pnd as ptr<uint32>)[0])]
+                let pak=FSP_ACT_KTAB[(pnd as ptr<uint8>)[0]]
                 if pak not=? uint8(0) {
                     if pak =? uint8(2) {
                         let pa=SlicePrepWord(pnd[0].a)
@@ -1267,10 +1268,10 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
         }
         let nodes_p=nodes.ptr
         let nd=nodes_p + n
-        let tag=int64((nd as ptr<uint32>)[0])
+        let tag8=(nd as ptr<uint8>)[0]
         if (mark & FACT_ACTIVE) =? 0 {
             mflags[n]=uint8<overflow='wrap'>(mark | FACT_VALUE | FACT_ACTIVE)
-            let nak=act_k_p[tag]
+            let nak=FSP_ACT_KTAB[tag8]
             if nak not=? uint8(0) {
                 if nak =? uint8(2) {
                     let na=SlicePrepWord(nd[0].a)
@@ -1290,7 +1291,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
                 }
                 mflags[p]=uint8<overflow='wrap'>(pm | FACT_ACTIVE)
                 let pnd=nodes_p + p
-                let pak=act_k_p[int64((pnd as ptr<uint32>)[0])]
+                let pak=FSP_ACT_KTAB[(pnd as ptr<uint8>)[0]]
                 if pak not=? uint8(0) {
                     if pak =? uint8(2) {
                         let pa=SlicePrepWord(pnd[0].a)
@@ -1312,10 +1313,10 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
         } else {
             mflags[n]=uint8<overflow='wrap'>(mark | FACT_VALUE)
         }
-        let vk=val_k_p[tag]
+        let vk=FSP_VAL_KTAB[tag8]
         if vk =? uint8(5) {continue}
         if vk =? uint8(0) {
-            let mask:SlicePrepWord=int64(iso_p[tag])
+            let mask:SlicePrepWord=int64(iso_p[int64(tag8)])
             if mask <=? 0 {continue}
             if (mask & 1) not=? 0 {
                 let ca=SlicePrepWord(nd[0].a)
@@ -1522,7 +1523,6 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
     let collect_panic=not summary and not members and (fact_panic_sites.length =? 0 or not fact_panic_sites.has(f))
     let psites:array<int64>=[]
     let iso_p=iso_child_p
-    let l1_k_p=fsp_l1_k_p
     let em_p=exact_marks.ptr
     let em_n=SlicePrepWord(exact_marks.length)
     let cursor:SlicePrepWord=0
@@ -1544,13 +1544,13 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
                 nd=nodes.ptr + n
             } else if representation and n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {fsp_push_val(n)}
         }
-        let tag=int64((nd as ptr<uint32>)[0])
-        let lk=l1_k_p[tag]
+        let tag8=(nd as ptr<uint8>)[0]
+        let lk=FSP_L1_KTAB[tag8]
         if lk =? uint8(0) {
             if not summary and has_nd_mut and nd_mutable_handle(n) {fsp_push_val(n)}
             continue
         }
-        let mask:SlicePrepWord=int64(iso_p[tag])
+        let mask:SlicePrepWord=int64(iso_p[int64(tag8)])
         if lk =? uint8(12) {
             collect_panic=false
             fsp_l1_parallel(n demand_static)

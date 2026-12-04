@@ -14,7 +14,7 @@ from p"checker_call_services.dewy" import (call_head call_typeapply call_ident_s
 from p"checker_call_convert.dewy" import arg_finish_rest
 from p"checker_call_resolve.dewy" import resolve_fn_call
 from p"node_store.dewy" import (Node node_aux2 node_kids node_op node_set_list node_with_aux2 node_with_op)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags tb_prim_hi)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
@@ -827,8 +827,8 @@ xe_binary_cmp_hint=(a:XEWord b:XEWord h0:XEWord):>XEWord=>$unsafe {
     }
     h0
 }
-xe_binary_finish_slow=(n:XEWord expected:XEWord op:XEWord a0:XEWord b0:XEWord ta0:XEWord tb0:XEWord hint:XEWord is_cmp:bool):>XEWord=>$unsafe {
-    if n <? 0 {return xe_binary_finish_slow(0 expected op a0 b0 ta0 tb0 hint is_cmp)}
+xe_binary_finish_slow=(n:XEWord expected:XEWord op:XEWord a0:XEWord b0:XEWord ta0:XEWord tb0:XEWord hint:XEWord is_cmp:bool qflags:XEWord=0):>XEWord=>$unsafe {
+    if n <? 0 {return xe_binary_finish_slow(0 expected op a0 b0 ta0 tb0 hint is_cmp qflags)}
     let a=a0
     let b=b0
     let ta=ta0
@@ -854,7 +854,7 @@ xe_binary_finish_slow=(n:XEWord expected:XEWord op:XEWord a0:XEWord b0:XEWord ta
             if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {return xl_finish(n xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp) expected)}
         }
     }
-    xl_finish(n binary_rest(n expected a b ta tb hint 0) expected)
+    xl_finish(n binary_rest(n expected a b ta tb hint qflags) expected)
 }
 xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     if n <? 0 {return xe_binary_slow(0 expected)}
@@ -966,9 +966,17 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     }
     xl_finish(n binary_rest(n expected a b ta tb hint flags) expected)
 }
-# NK fast-operand table for xe_binary: 1=int_lit(1)/ident(7)/field(8)/index(11), 2=binary(13).
-const XE_BIN_OK:array<uint8 length=128>=[
-    0 1 0 0 0 0 0 1 1 0 0 1 0 2 0 0 \
+# NK fast-operand table for xe_binary: 1=int_lit(1)/ident(7)/field(8)/index(11)/cast(25), 2=binary(13)/conv(33), 3=call(10).
+const XE_BIN_OK:array<uint8 length=256>=[
+    0 1 0 0 0 0 0 1 1 0 3 1 0 2 0 0 \
+    0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 \
+    0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
@@ -983,14 +991,22 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let nd=np + n
     let op=XEWord(nd[0].op_ext & uint32(255))
-    if op >=? 58 and op <=? 74 and op not=? 60 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and xe_quantity_right[0] =? 0 {
+    if op >=? 58 and op <=? 74 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and xe_quantity_right[0] =? 0 {
         let a=XEWord(nd[0].a)
         let b=XEWord(nd[0].b)
-        let acls=XE_BIN_OK[int64(((np + a) as ptr<uint32>)[0]) & 127]
-        let bcls=XE_BIN_OK[int64(((np + b) as ptr<uint32>)[0]) & 127]
-        let aok=acls =? uint8(1) or (acls =? uint8(2) and (op >=? 61 or (np[a].op_ext & uint32(255)) not=? uint32(60)))
-        let bok=bcls =? uint8(1) or (bcls =? uint8(2) and (op >=? 61 or (np[b].op_ext & uint32(255)) not=? uint32(60)))
+        let acls=XE_BIN_OK[((np + a) as ptr<uint8>)[0]]
+        let bcls=XE_BIN_OK[((np + b) as ptr<uint8>)[0]]
+        let aok=acls =? uint8(1) or (acls =? uint8(2) and (op >=? 60 or (np[a].op_ext & uint32(255)) not=? uint32(60))) or (acls =? uint8(3) and (op =? 58 or op =? 60 or op =? 61 or op =? 62 or op >=? 71 or np[a].nlist not=? 1))
+        let bok=bcls =? uint8(1) or (bcls =? uint8(2) and (op >=? 60 or (np[b].op_ext & uint32(255)) not=? uint32(60))) or (bcls =? uint8(3) and (op =? 58 or op =? 60 or op =? 61 or op =? 62 or op >=? 71 or np[b].nlist not=? 1))
         if aok and bok {
+            let qflags:XEWord=0
+            if op =? 60 {
+                if (XEWord(nd[0].flags) & 536870912) not=? 0 {return xe_binary_slow(n expected)}
+                let ak0=np[a].kind
+                let bk00=np[b].kind
+                if (ak0 =? 'ident' or ak0 =? 'field') and xe_quantity_name(a) {qflags=1}
+                if (bk00 =? 'ident' or bk00 =? 'field') and xe_quantity_name(b) {qflags |= 2}
+            }
             let is_cmp=op >=? 69
             let bk0=np[b].kind
             let hint:XEWord=0
@@ -1009,7 +1025,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             if (XEWord(np[a].flags) & 256) =? 0 and (tk =? 'int_' or tk =? 'float_') {
                 h=ta
                 if is_cmp and bk0 =? 'int_lit' {
-                    if XE_BIN_OK[int64(((np + a) as ptr<uint32>)[0]) & 127] not=? uint8(1) {h=xe_binary_cmp_hint(a b h)}
+                    if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h)}
                 }
             }
             let tb0=XEWord(check_expr(b h))
@@ -1023,10 +1039,25 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 let ak=np[a].kind
                 let bk2=np[b].kind
                 if ak not=? 'float_lit' and bk2 not=? 'float_lit' and ak not=? 'str_lit' and bk2 not=? 'str_lit' {
-                    return xl_finish(n xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp) expected)
+                    let r=xw_numeric(n int32<overflow='wrap'>(op) a b ta tb is_cmp)
+                    if not xl_exact_measure[0] and r <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types {
+                        let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+                        if nhdr[0] =? 1 {
+                            let nd2=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + n
+                            let p=nd2[0].pos
+                            let pf=p >> 40
+                            if is_cmp or op =? 62 or op =? 66 or (op <=? 61 and (r =? xe_int_type[0] or r =? xe_u64_type[0]) and (p <=? 0 or pf >=? xe_files[0].length or not xe_files[0].ptr[pf].is_dewy)) {
+                                nd2[0].type=int32<overflow='wrap'>(r)
+                                nd2[0].flags |= 128
+                                xl_last[0]=n
+                                return r
+                            }
+                        }
+                    }
+                    return xl_finish(n r expected)
                 }
             }
-            return xe_binary_finish_slow(n expected op a b ta tb hint is_cmp)
+            return xe_binary_finish_slow(n expected op a b ta tb hint is_cmp qflags)
         }
     }
     xe_binary_slow(n expected)

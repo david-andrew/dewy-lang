@@ -22,6 +22,7 @@ dir_code_any = false
 dir_code_inst = (f: int) -> int: 0
 dir_code_by_inst: {int: int} = {}
 dir_code_request = (decl: int, at: int) -> int: 0
+ast_note_indirect_fn = (f: int): return
 nodes: Node[] = [Node()]
 lists: i32[]
 ctxs: FnCtx[]

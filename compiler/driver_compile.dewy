@@ -15,6 +15,7 @@ from p"arena_ops.dewy" import (arena_finalize)
 from p"arm64_ops.dewy" import (arm64_entry arm64_entry_mac arm64_resolve arm64_stubs)
 from p"ast.jo" import (NF_EXTERN has_flag nodes set_list)
 from p"callback_ops.dewy" import (callback_prepare)
+from p"checker_state.dewy" import (prelude_sym)
 from p"check.jo" import (FK_GENERATOR FK_INIT draw_fn export_fns fns global_ids globals init_fns main_entry_fn main_error_payloads main_fn modules nchk_wanted prelude program_icon program_name program_named syms target_arm64 target_macos target_wasm target_windows test_mode update_fn want_cpu_flag want_loop_watch watch_build)
 from p"checker_program.dewy" import (check_program)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
@@ -203,10 +204,15 @@ compile=(path:string out0:string):>string=>$unsafe {
     opt_release_mode=opt_release_slot
     opt_global_add_ok=opt_release_slot and not watch_build and not repl_image and not fz_ready
     ba_fuse_enabled=not opt_release_slot and not dbg_on_slot and not target_wasm and not target_arm64 and not host_ir and not lower_only and not dump and not ra_stat
+    let skip_empty_init=not watch_build and not repl_image and not host_ir and not dump and not lower_only and not dbg_on_slot
     let roots:array<int64>=[]
-    loop f in init_fns {
+    loop k in 0.. and f in init_fns {
         # The entry wrapper calls the fallible initializer and consumes its result.
         if fns.ptr[f].kind =? FK_INIT and fns.ptr[f].ret not=? T_VOID {continue}
+        if skip_empty_init and k >? 0 and fns.ptr[f].kind =? FK_INIT {
+            let b=DriverWord(fns.ptr[f].body)
+            if b not=? 0 and nodes.ptr[b].nlist =? 0 and fns.ptr[f].locals.length =? 0 and fns.ptr[f].params.length =? 0 {continue}
+        }
         roots.push(lf_of_inst(f))
     }
     # Source promises apply to checked bodies even when no caller reaches
@@ -247,14 +253,14 @@ compile=(path:string out0:string):>string=>$unsafe {
     # (vectorized loops ask whether the processor has AVX2: the runtime finds out at start)
     lx_vec_on_slot=want_cpu_flag_slot and not host_ir
     if lx_vec_on_slot {
-        let cs=prelude.get(intern("__cpu_avx2")) ?? 0
+        let cs=prelude_sym(intern("__cpu_avx2"))
         if cs not=? 0 and syms.ptr[cs].kind =? 'global' {global_addr_off(DriverWord(syms.ptr[cs].ref));}
         else {lx_vec_on_slot=false}
     }
     # (single-threaded RC: omit __mt_active runtime checks when nothing writes __mt_active)
     let st_ok=not watch_build and not repl_image and not host_ir and not target_wasm and not target_arm64
     if st_ok {
-        let ms=prelude.get(intern("__mt_active")) ?? 0
+        let ms=prelude_sym(intern("__mt_active"))
         if ms =? 0 or syms.ptr[ms].kind not=? 'global' {st_ok=false}
         else {
             let mg=DriverWord(syms.ptr[ms].ref)
@@ -403,6 +409,32 @@ compile=(path:string out0:string):>string=>$unsafe {
                     }
                 }
                 opt_elide_bss_zero_inits(@emit_queue @eq_by @roots data_size @bss_g_starts @bss_g_ends eq_fl)
+                if roots.length >? 1 {
+                    let keep_roots:array<int64>=[roots.ptr[0]]
+                    let dropped_root=false
+                    loop ri in [1..roots.length) {
+                        let rlf=DriverWord(roots.ptr[ri])
+                        let is_noop=false
+                        if rlf >=? 0 and rlf <? eq_by.length and lfuncs.ptr[rlf].kind =? LK_INST {
+                            let rinst=DriverWord(lfuncs.ptr[rlf].inst)
+                            let ek=eq_by.ptr[rlf]
+                            if rinst >? 0 and rinst <? fns.length and fns.ptr[rinst].kind =? FK_INIT and ek >=? 0 and ek <? emit_queue.length {
+                                let cp=emit_queue.ptr[ek].code.ptr
+                                let nc=DriverWord(emit_queue.ptr[ek].code.length)
+                                is_noop=true
+                                loop ci in [0..nc) {
+                                    let op=cp[ci].op
+                                    if op not=? 'nop' and not (op =? 'ret' and cp[ci].a =? -1) {is_noop=false; break}
+                                }
+                            }
+                        }
+                        if is_noop {dropped_root=true} else {keep_roots.push(rlf)}
+                    }
+                    if dropped_root {
+                        roots=keep_roots
+                        prune_emit_queue([roots... main_lf main_exit_lf_slot entry_end_lf_slot] lfuncs.length)
+                    }
+                }
             }
             order_emit_queue(roots main_lf lfuncs.length)
         }

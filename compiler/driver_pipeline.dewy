@@ -239,8 +239,8 @@ const OEQ_SCAN_WANT:array<uint8 length=128>=[
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
     0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 ]
-oeq_scan_fn=(u:DriverWord cp:ptr<Ins> nc:DriverWord function_count:DriverWord u_non_init:bool stamp:int32 by_idx:ptr<int32> is_init:ptr<uint8> c1_seen:ptr<uint8> c0_seen:ptr<uint8> seen:ptr<int32> epos:ptr<int32> wseen:ptr<int32> fseen:ptr<int32> hot_deg:ptr<int32> hot_score:ptr<int64> @h_dst_a:array<int32> @h_w_a:array<int32> @w_dst_a:array<int32> @f_dst_a:array<int32>):>bool=>$unsafe {
-    if nc <? -999999 {return oeq_scan_fn(u cp 0 function_count u_non_init stamp by_idx is_init c1_seen c0_seen seen epos wseen fseen hot_deg hot_score @h_dst_a @h_w_a @w_dst_a @f_dst_a)}
+oeq_scan_fn=(u:DriverWord cp:ptr<Ins> nc:DriverWord function_count:DriverWord u_non_init:bool stamp:int32 by_idx:ptr<int32> is_init:ptr<uint8> c1_seen:ptr<uint8> c0_seen:ptr<uint8> seen:ptr<int32> epos:ptr<int32> wseen:ptr<int32> fseen:ptr<int32> hot_deg:ptr<int32> warm_deg:ptr<int32> hot_score:ptr<int64> @h_dst_a:array<int32> @h_w_a:array<int32> @w_dst_a:array<int32> @f_dst_a:array<int32>):>bool=>$unsafe {
+    if nc <? -999999 {return oeq_scan_fn(u cp 0 function_count u_non_init stamp by_idx is_init c1_seen c0_seen seen epos wseen fseen hot_deg warm_deg hot_score @h_dst_a @h_w_a @w_dst_a @f_dst_a)}
     let ip=cp
     let iend=cp + nc
     let has_ret=false
@@ -267,6 +267,7 @@ oeq_scan_fn=(u:DriverWord cp:ptr<Ins> nc:DriverWord function_count:DriverWord u_
                                 if wseen[v] not=? stamp {
                                     wseen[v]=stamp
                                     w_dst_a.push(int32<overflow='wrap'>(v))
+                                    if u_non_init {warm_deg[v]=warm_deg[v] + int32(1)}
                                 }
                             } else {
                                 if seen[v] not=? stamp {
@@ -336,12 +337,14 @@ order_emit_queue=(init_roots:array<int64> main_lf:int64 function_count:int64):>v
     let f_dst_a:array<int32>=[]
     let hot_score_a:array<int64>=fill(int64(0) n)
     let hot_deg_a:array<int32>=fill(int32(0) n)
+    let warm_deg_a:array<int32>=fill(int32(0) n)
     let seen_a:array<int32>=fill(int32(0) n)
     let epos_a:array<int32>=fill(int32(0) n)
     let wseen_a:array<int32>=fill(int32(0) n)
     let fseen_a:array<int32>=fill(int32(0) n)
     let hot_score=hot_score_a.ptr
     let hot_deg=hot_deg_a.ptr
+    let warm_deg=warm_deg_a.ptr
     let seen=seen_a.ptr
     let epos=epos_a.ptr
     let wseen=wseen_a.ptr
@@ -356,7 +359,7 @@ order_emit_queue=(init_roots:array<int64> main_lf:int64 function_count:int64):>v
         if nc <=? 0 {continue}
         stamp += int32(1)
         let u_non_init=is_init[u] =? uint8(0)
-        let has_ret=oeq_scan_fn(u cp nc function_count u_non_init stamp by_idx is_init c1_seen c0_seen seen epos wseen fseen hot_deg hot_score @h_dst_a @h_w_a @w_dst_a @f_dst_a)
+        let has_ret=oeq_scan_fn(u cp nc function_count u_non_init stamp by_idx is_init c1_seen c0_seen seen epos wseen fseen hot_deg warm_deg hot_score @h_dst_a @h_w_a @w_dst_a @f_dst_a)
         if not has_ret and u_non_init {is_noret[u]=uint8(1)}
     }
     loop k in [0..n) {
@@ -403,11 +406,12 @@ order_emit_queue=(init_roots:array<int64> main_lf:int64 function_count:int64):>v
     let order:array<int32>=[]
     let stk:array<int32>=[]
 
-    # Band 0: Shared tiny near-leaf runtime/utility island.
+    # Band 0: Shared tiny near-leaf runtime/utility island (also catches high-fan-in
+    # warm helpers like __arr_push_slot called from cold-marked push slow paths).
     let core:array<int32>=[]
     loop k in [0..n) {
         let out_d=DriverWord(h_off[k + 1]) - DriverWord(h_off[k])
-        if is_init[k] =? uint8(0) and is_noret[k] =? uint8(0) and hot_deg[k] >=? int32(24) and hot_score[k] >=? 24 and DriverWord(qp[k].code.length) <=? 250 and out_d <=? 4 {
+        if is_init[k] =? uint8(0) and is_noret[k] =? uint8(0) and DriverWord(qp[k].code.length) <=? 250 and out_d <=? 4 and ((hot_deg[k] >=? int32(24) and hot_score[k] >=? 24) or warm_deg[k] >=? int32(48)) {
             core.push(int32<overflow='wrap'>(k))
         }
     }

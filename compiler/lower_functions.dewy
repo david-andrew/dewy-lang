@@ -4,7 +4,7 @@ $runtime_checks
 from p"lower_primitives.dewy" import (e_daddr e_gaddr global_addr_off ident_simd_ro_off rt rt_global)
 from p"lower_closures.dewy" import (env_layout)
 from p"node_store.dewy" import (NK node_aux2)
-from p"checker_state.dewy" import (SK local_set_vreg local_vreg)
+from p"checker_state.dewy" import (SK local_set_vreg local_vreg prelude_sym)
 from p"partition.jo" import (partition_mode)
 from p"exact_reset_loop.jo" import (exr_fast exr_locals)
 from p"exact_loop.jo" import (exm_censuses exm_produced_flags exm_produced_widths exact_loop_fast)
@@ -94,6 +94,8 @@ let sc_nl0_fast_id:LFnWord=-1
 let lx_nl0_fast_id:LFnWord=-1
 let lx_ident_len16_id:LFnWord=-1
 let dx_ident_len16_id:LFnWord=-1
+let lx_space_len16_id:LFnWord=-1
+let dx_space_len16_id:LFnWord=-1
 find_bytes_set=(name:LFnWord):>int64=>$unsafe {
     if find_ids.length =? 0 {
         loop nm in ["__find_delim" "__find_newline" "__find_line_delim" "__find_line_delim4" "__find_line_delim8" "__memchr"] {find_ids.push(intern(nm));}
@@ -225,18 +227,21 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
         if lx_ident_len16_id <? 0 {
             lx_ident_len16_id=intern("__lx_ident_len16")
             dx_ident_len16_id=intern("__dx_ident_len16")
+            lx_space_len16_id=intern("__lx_space_len16")
+            dx_space_len16_id=intern("__dx_space_len16")
         }
         let decl=LFnWord(fns.ptr[f].decl)
         let dname=LFnWord(nodes.ptr[decl].name)
-        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id {
+        if dname =? lx_ident_len16_id or dname =? dx_ident_len16_id or dname =? lx_space_len16_id or dname =? dx_space_len16_id {
             let sf=pos_file(nodes.ptr[decl].pos)
-            let want=if dname =? lx_ident_len16_id {"lexer_scan.dewy"} else {"dewy_lexer.dewy"}
-            let want_slash=if dname =? lx_ident_len16_id {"/lexer_scan.dewy"} else {"/dewy_lexer.dewy"}
+            let is_lx=dname =? lx_ident_len16_id or dname =? lx_space_len16_id
+            let want=if is_lx {"lexer_scan.dewy"} else {"dewy_lexer.dewy"}
+            let want_slash=if is_lx {"/lexer_scan.dewy"} else {"/dewy_lexer.dewy"}
             if sf >=? 0 and sf <? files.length and (files.ptr[sf].path.endswith(want_slash) or files.ptr[sf].path =? want) {
                 ir.raw_mem = true;
                 let tbl=e_daddr(ident_simd_ro_off)
                 let result=vreg(VI)
-                let mode:LFnWord=if dname =? lx_ident_len16_id {5} else {4}
+                let mode:LFnWord=if dname =? lx_ident_len16_id {5} else if dname =? dx_ident_len16_id {4} else {6}
                 emit('findbyte' VI result 0 1 tbl mode);
                 e_ret(result);
                 return
@@ -300,8 +305,8 @@ lower_inst=(lf:LFnWord f:LFnWord):>void=>$unsafe {
     }
     if fns.ptr[f].cabi {
         # (C may call it from a thread of its own: the allocator tells threads apart from now on)
-        let ct=prelude.get(intern("__ts_main"))
-        if ct not=? none {
+        let ct=prelude_sym(intern("__ts_main"))
+        if ct not=? 0 {
             if syms.ptr[ct].kind =? SK.global {e_store(e_gaddr(global_addr_off(LFnWord(syms.ptr[ct].ref))) 0 e_iconst(1) 8);}
         }
         loop l in fns.ptr[f].params {
@@ -489,7 +494,7 @@ lower_function=(lf:LFnWord):>void=>$unsafe {
     lpath_parents.truncate(1);
     let f=lfuncs.ptr[lf]
     lop_watch=false
-    if want_loop_watch and f.kind =? LK_INST and prelude.get(intern("__loop_budget")) not=? none {
+    if want_loop_watch and f.kind =? LK_INST and prelude_sym(intern("__loop_budget")) not=? 0 {
         let fi0=f.inst
         let d0:LFnWord=LFnWord(fns.ptr[fi0].decl)
         if d0 not=? 0 {lop_watch=not pos_in_lib(nodes.ptr[d0].pos)}

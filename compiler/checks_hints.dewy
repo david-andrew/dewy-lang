@@ -6,6 +6,8 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"checks_text.dewy" import (byte_find)
 from p"@lib/core/str.jo" import (starts_with)
 from p"ast.jo" import (kid nkids nodes)
+from p"checker_module_names.dewy" import (prelude_ensure_dict)
+from p"checker_state.dewy" import (prelude_sym)
 from p"check.jo" import (LF_DECL decl_infos check_scopes ctxs cx fns locals modules prelude syms universe)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"checker_method_receiver.dewy" import (method_decl_for method_modules)
@@ -162,6 +164,7 @@ unseen_here=(s:int64 dewy:bool):>bool=>$unsafe {
 # names visible from the current scope: locals, the module, the standard library, built-ins
 visible_names=():>array<int64>=>{
     prelude_demand_all()
+    prelude_ensure_dict()
     let out=check_scopes.names
     let dewy=files[HintWord(modules[cur_mod()].file)].is_dewy
     loop [k v] in modules[cur_mod()].names {out.push(k)}
@@ -174,6 +177,7 @@ visible_names=():>array<int64>=>{
 type_names=():>array<int64>=>$unsafe {
     let out:array<int64>=[]
     prelude_demand_all()
+    prelude_ensure_dict()
     let dewy=files[HintWord(modules[cur_mod()].file)].is_dewy
     loop tbl in [modules[cur_mod()].names prelude universe] {
         loop [k s] in tbl {
@@ -187,6 +191,7 @@ type_names=():>array<int64>=>$unsafe {
 # functions that could be called as recv.f(...): their first parameter has the receiver's kind
 method_names=(recv:HintWord):>array<int64>=>$unsafe {
     prelude_demand_all()
+    prelude_ensure_dict()
     let out:array<int64>=[]
     let rt=prune(recv)
     let tables=[modules[cur_mod()].names prelude]
@@ -216,7 +221,14 @@ method_names=(recv:HintWord):>array<int64>=>$unsafe {
 method_name_for=(recv:HintWord name:HintWord):>bool=>$unsafe {
     demand_name(name)
     let rt=prune(recv)
-    let tables=[modules[cur_mod()].names prelude]
+    let ps=prelude_sym(name)
+    loop ps not=? 0 {
+        if syms.ptr[ps].kind =? 'fns' and syms.ptr[ps].decl not=? 0 and nkids(HintWord(syms.ptr[ps].decl)) >? 0 {
+            if method_receiver_for(HintWord(syms.ptr[ps].decl) rt) {return true}
+        }
+        ps=HintWord(syms.ptr[ps].next)
+    }
+    let tables=[modules[cur_mod()].names]
     loop tm in method_modules(rt) {
         if tm not=? cur_mod() {tables.push(modules[tm].names)}
     }

@@ -36,61 +36,44 @@ isolation_reset=():>void=>$unsafe {
     isolation_limit=fns.length
     isolation_node_limit=nodes.length
 }
-iso_set_child=(@tab:array<int8> @tmp:array<Node> ks:array<NK> v:int8):>void=>$unsafe {
-    let tagp=tmp.ptr as ptr<uint32>
-    loop k in ks {
-        tmp.ptr[0].kind=k
-        tab.ptr[int64(tagp[0])]=v
-    }
-}
+# Frozen NK child-mask and metadata tables from node_store.dewy.
+const ISO_CHILD_TAB:array<int8 length=128>=[
+    -1 0 0 16 0 0 0 0 1 0 17 19 1 3 3 3 \
+    1 3 1 0 18 16 16 7 17 1 7 1 0 -1 19 16 \
+    7 1 1 17 17 2 3 1 3 3 1 0 0 1 -1 23 \
+    -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
+    0 1 3 16 -1 1 -1 -1 1 -1 -1 -1 16 -1 -1 -1 \
+    -1 -1 -1 -1 -1 -1 -1 -1 -1 0 1 -1 -1 -1 -1 -1 \
+    -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 \
+    -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+]
 iso_build_child_tab=():>array<int8>=>$unsafe {
-    let tab=fill(int8(-1) 128)
-    let tmp=[Node[kind='nil']]
-    iso_set_child(@tab @tmp ['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'dotname' 'hole' 'break_' 'continue_' 'pwild' 'lambda' 'lazy_'] int8(0))
-    iso_set_child(@tab @tmp ['str_lit' 'block' 'tuple' 'map_lit' 'matrix' 'pvariant'] int8(16))
-    iso_set_child(@tab @tmp ['field' 'unary' 'not_' 'unwrap' 'narrow' 'cast' 'conv' 'addr' 'exprstmt' 'return_' 'defer_' 'istype' 'plit' 'fnref' 'yield_'] int8(1))
-    iso_set_child(@tab @tmp ['binary' 'and_' 'or_' 'coalesce' 'assign' 'while_' 'for_' 'prange'] int8(3))
-    iso_set_child(@tab @tmp ['if_' 'iflet' 'range'] int8(7))
-    iso_set_child(@tab @tmp ['vardecl'] int8(2))
-    iso_set_child(@tab @tmp ['array'] int8(18))
-    iso_set_child(@tab @tmp ['call' 'partial' 'intrinsic' 'match_'] int8(17))
-    iso_set_child(@tab @tmp ['index' 'pair'] int8(19))
-    iso_set_child(@tab @tmp ['arm'] int8(23))
+    let tab:array<int8>=[]
+    tab.reserve(128)
+    __set_len(tab 128)
+    let p=tab.ptr
+    loop i in [0..128) {p[i]=ISO_CHILD_TAB[i]}
     tab
 }
 let iso_child_tab:array<int8>=iso_build_child_tab()
 let iso_child_p:ptr<int8>=$unsafe iso_child_tab.ptr
 # Per-NK byte: bits 0..4 = child mask (0..23), bit 5 (32) = plain (no effect),
 # bit 6 (64) = pure leaf (no effect, no children), bit 7 (128) = unknown kind.
-iso_build_meta_tab=():>array<uint8>=>$unsafe {
-    let tab=fill(uint8(128) 128)
-    loop i in [0..128) {
-        let c=int64(iso_child_tab.ptr[i])
-        if c >=? 0 {tab.ptr[i]=uint8(c)}
-    }
-    let tmp=[Node[kind='nil']]
-    let tagp=tmp.ptr as ptr<uint32>
-    let ks:array<NK>=['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'dotname' 'hole' 'break_' 'continue_' 'pwild' 'str_lit' 'block' 'tuple' 'matrix' 'unary' 'not_' 'unwrap' 'narrow' 'exprstmt' 'return_' 'defer_' 'yield_' 'plit' 'and_' 'or_' 'coalesce' 'assign' 'while_' 'for_' 'prange' 'if_' 'iflet' 'range' 'vardecl' 'array' 'match_' 'arm' 'pvariant']
-    loop k in ks {
-        tmp.ptr[0].kind=k
-        let t=int64(tagp[0])
-        tab.ptr[t]=tab.ptr[t] | uint8(32)
-    }
-    let leaves:array<NK>=['int_lit' 'float_lit' 'bool_lit' 'none_lit' 'null_lit' 'dotname' 'hole' 'break_' 'continue_' 'pwild']
-    loop k in leaves {
-        tmp.ptr[0].kind=k
-        let t=int64(tagp[0])
-        tab.ptr[t]=tab.ptr[t] | uint8(64)
-    }
-    tab
-}
-let iso_meta_tab:array<uint8>=iso_build_meta_tab()
-let iso_meta_p:ptr<uint8>=$unsafe iso_meta_tab.ptr
+const ISO_META_TAB:array<uint8 length=128>=[
+    128 96 96 48 96 96 96 32 1 96 17 19 33 3 35 35 \
+    33 35 33 0 50 16 48 39 49 1 39 1 96 128 19 48 \
+    39 1 1 17 17 34 35 33 35 35 33 96 96 33 128 55 \
+    128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 \
+    96 33 35 48 128 1 128 128 33 128 128 128 48 128 128 128 \
+    128 128 128 128 128 128 128 128 128 0 33 128 128 128 128 128 \
+    128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 \
+    128 128 128 128 128 128 128 128 128 128 128 128 128 128 128 128
+]
 let iso_todo_pool:array<int64>=[]
 isolation_node_children=(n:IsolationWord):>int64=>$unsafe {
     let tag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
     if tag <? 0 or tag >=? 128 {return -1}
-    int64(iso_child_p[tag])
+    int64(ISO_CHILD_TAB[tag & 127])
 }
 # Runtime child fields only: a=1, b=2, c=4, kids=16, kids2=32.
 # There is deliberately no generic a/b/c/d fallback. In particular for_.c/d
@@ -129,7 +112,7 @@ isolation_intrinsic=(id:IN):>bool=>$unsafe {
 isolation_effect=(n:IsolationWord @edges:array<int64>):>IsolationReason=>$unsafe {
     let ktag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
     if ktag <? 0 or ktag >=? 128 {return IsolationReason.node}
-    if (int64(iso_meta_p[ktag]) & 32) not=? 0 {return IsolationReason.none_}
+    if (int64(ISO_META_TAB[ktag & 127]) & 32) not=? 0 {return IsolationReason.none_}
     let k=nodes.ptr[n].kind
     match k {
         <'lambda' | 'lazy_' | 'partial'> => {return IsolationReason.indirect}
@@ -247,7 +230,6 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
     let locals_p=locals.ptr
     let nlocals:IsolationWord=locals.length
     let has_own=ownership_decls.length not=? 0
-    let meta_p=iso_meta_p
     let n=root
     loop true {
         if n not=? 0 {
@@ -270,7 +252,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                     isolation_block(f IsolationReason.node n);
                     break
                 }
-                let meta=int64(meta_p[ktag])
+                let meta=int64(ISO_META_TAB[ktag & 127])
                 let k=nd[0].kind
                 if k =? 'ident' {
                     let aux=nd[0].aux
@@ -336,7 +318,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                         let xn=nodes_p + x
                                         let xt=int64((xn as ptr<uint32>)[0])
                                         if xt >=? 0 and xt <? 128 {
-                                            if (int64(meta_p[xt]) & 64) not=? 0 {continue}
+                                            if (int64(ISO_META_TAB[xt & 127]) & 64) not=? 0 {continue}
                                             if xn[0].kind =? 'ident' and xn[0].aux =? int32(1) {
                                                 let xl=IsolationWord(xn[0].sym)
                                                 if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {continue}
@@ -360,7 +342,7 @@ isolation_scan=(f:IsolationWord):>array<int64>=>$unsafe {
                                     let xn=nodes_p + cb
                                     let xt=int64((xn as ptr<uint32>)[0])
                                     if xt >=? 0 and xt <? 128 {
-                                        if (int64(meta_p[xt]) & 64) not=? 0 {skip_b=true}
+                                        if (int64(ISO_META_TAB[xt & 127]) & 64) not=? 0 {skip_b=true}
                                         else if xn[0].kind =? 'ident' and xn[0].aux =? int32(1) {
                                             let xl=IsolationWord(xn[0].sym)
                                             if xl >=? 0 and xl <? nlocals and (IsolationWord(locals_p[xl].flags) & (LF_CAPTURE | LF_ADDR)) =? 0 {skip_b=true}
@@ -458,7 +440,7 @@ isolation_operation=(n:IsolationWord):>bool=>$unsafe {
     if n <=? 0 or n >=? nodes.length {return false}
     let ktag=int64(((nodes.ptr + n) as ptr<uint32>)[0])
     if ktag <? 0 or ktag >=? 128 {return false}
-    if (int64(iso_meta_p[ktag]) & 32) not=? 0 {return true}
+    if (int64(ISO_META_TAB[ktag & 127]) & 32) not=? 0 {return true}
     let k=nodes.ptr[n].kind
     if k =? 'call' {
         let aux=nodes.ptr[n].aux

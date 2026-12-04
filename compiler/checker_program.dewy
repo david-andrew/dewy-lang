@@ -7,7 +7,7 @@ from p"checker_scope_symbols.dewy" import (sym_perm_reset)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 
-from p"checker_state.dewy" import (cd_fast_mask_p cd_fast_member_ok decl_mono_enabled local_cold_reset)
+from p"checker_state.dewy" import (cd_fast_mask_p cd_fast_member_ok cs_prelude_syms_n decl_mono_enabled local_cold_reset prelude_sym)
 from p"checker_types.dewy" import (ident_cold_flags)
 from p"data_access.dewy" import (data_access_reset data_access_finalize)
 from p"checker_hooks.dewy" import (run_pending_functions)
@@ -25,6 +25,7 @@ from p"checks_imports.dewy" import (bind_from_imports)
 from p"icount.jo" import (IC_CHECK IC_EFFECTS IC_FACTS IC_LIB IC_LOAD IC_OWNERSHIP IC_ROOT IC_SHARED)
 from p"icount_ops.dewy" import (ic_mod ic_restore ic_switch)
 from p"ast.jo" import (NF_EXTERN decl_has_rest has_flag mk nkids nkids2 nodes set_list)
+from p"ast_access.dewy" import (ast_indirect_reset)
 from p"types.jo" import (T_FLOAT T_NEVER T_VOID is_int prune ts_dewy)
 from p"type_ops.dewy" import (get_struct_inst layout)
 from p"arena.jo" import (runtime_switches)
@@ -83,6 +84,7 @@ check_program=(main_path:string):>void=>$unsafe {
     decl_mono_enabled=true
     node_has_when=false
     node_when_known=true
+    ast_indirect_reset(true)
     fs_cache_reset()
     cd_fast_mask_p=uint64(0) as ptr<uint16>
     cd_fast_member_ok=false
@@ -167,12 +169,16 @@ check_program=(main_path:string):>void=>$unsafe {
     if ts_dewy and prelude_named(["strict_today" "AmbiguousToday" "UnknownToday"]) {dewy_prelude_module(intern("strict_today"));}
     prepare_nominals()
     check_build_block()
-    if not target_wasm and prelude.get(intern("__crash_install")) not=? none {
+    let crash_id=intern("__crash_install")
+    let has_crash=if cs_prelude_syms_n >? 0 {prelude_sym(crash_id) not=? 0} else {prelude.get(crash_id) not=? none}
+    if not target_wasm and has_crash {
         let install=synth_call("__crash_install" [] 0)
         modules.ptr[mainm].inits.insert(install 0)
         # (release x86-64 Linux: index checks find null arrays by their fault, x64_emit.dewy)
         # (x86-64 Linux: index checks find null arrays by their fault, x64_module.dewy x64_emit_nchk)
-        if prelude.get(intern("__nchk_entry")) =? none {nchk_wanted=false}
+        let nchk_id=intern("__nchk_entry")
+        let has_nchk=if cs_prelude_syms_n >? 0 {prelude_sym(nchk_id) not=? 0} else {prelude.get(nchk_id) not=? none}
+        if not has_nchk {nchk_wanted=false}
     }
     let has_upd=game_fn(mainm "update") not=? none
     let has_drw=game_fn(mainm "draw") not=? none
@@ -268,22 +274,22 @@ check_program=(main_path:string):>void=>$unsafe {
         if nm not=? "__mac_syscall" or target_macos {runtime_demand(nm)}
     }
     if float_int_demanded {runtime_demand("__float_int_fail")}
-    let program_option4=prelude.get(intern("__ts_main"))
-    if program_option4 not=? none {
-        let ct=program_option4
+    let ts_id=intern("__ts_main")
+    let ct=if cs_prelude_syms_n >? 0 {prelude_sym(ts_id)} else {prelude.get(ts_id) ?? 0}
+    if ct not=? 0 {
         if syms.ptr[ct].kind =? 'global' {ensure_global(PGWord(syms.ptr[ct].ref) 0)}
     }
     if want_cpu_flag {
-        let program_option5=prelude.get(intern("__cpu_avx2"))
-        if program_option5 not=? none {
-            let cs=program_option5
+        let cpu_id=intern("__cpu_avx2")
+        let cs=if cs_prelude_syms_n >? 0 {prelude_sym(cpu_id)} else {prelude.get(cpu_id) ?? 0}
+        if cs not=? 0 {
             if syms.ptr[cs].kind =? 'global' {ensure_global(PGWord(syms.ptr[cs].ref) 0)}
         }
     }
     if want_loop_watch {
-        let program_option6=prelude.get(intern("__loop_budget"))
-        if program_option6 not=? none {
-            let ls=program_option6
+        let lb_id=intern("__loop_budget")
+        let ls=if cs_prelude_syms_n >? 0 {prelude_sym(lb_id)} else {prelude.get(lb_id) ?? 0}
+        if ls not=? 0 {
             if syms.ptr[ls].kind =? 'global' {
                 ensure_global(PGWord(syms.ptr[ls].ref) 0)
                 runtime_fn("__loop_watchdog");
