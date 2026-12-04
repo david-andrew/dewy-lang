@@ -620,12 +620,18 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
         if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return fact_unmodeled(@s n 'unsupported')}
         let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
+        # (an `int` bound's narrowing is the slice's own obligation, as an index's is: within
+        # the length, it fits; the slice reports the bound that is missing)
+        let outer=fact_covered
+        capture_covered[0]=CaptureWord(nodes.ptr[r].a)
         let lo=if nodes.ptr[r].a not=? 0 {fact_capture(CaptureWord(nodes.ptr[r].a) @s)} else {fact_constant(@s 0)}
         let hi=length
         if nodes.ptr[r].b not=? 0 {
+            capture_covered[0]=if has_flag(r NF_INCLUSIVE) {0} else {CaptureWord(nodes.ptr[r].b)}
             hi=fact_capture(CaptureWord(nodes.ptr[r].b) @s)
             if has_flag(r NF_INCLUSIVE) {hi=fact_arithmetic(@s CaptureWord(nodes.ptr[r].b) 'plus' hi fact_constant(@s 1))}
         }
+        capture_covered[0]=outer
         if fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {
             let zero=fact_constant(@s 0)
             let checks:array<int64>=[fact_compare_ref(@s 'le' zero lo) fact_compare_ref(@s 'le' lo hi) fact_compare_ref(@s 'le' hi length)]
