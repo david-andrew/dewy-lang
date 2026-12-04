@@ -59,7 +59,7 @@ curl -fsSL https://dewy-lang.org/install.sh | bash        # Linux x86-64/arm64, 
 irm https://dewy-lang.org/install.ps1 | iex                 # Windows x64 (PowerShell)
 ```
 
-This installs the latest development toolchain (a GitHub prerelease, version 0.0.0) into
+This installs the latest development toolchain (a GitHub release, version 0.0.0) into
 `~/.dewy`; `dewy update` and `dewy rollback` manage it. The VS Code extension
 (RedFoxLabs.dewy on the Marketplace and Open VSX) bundles the compiler.
 

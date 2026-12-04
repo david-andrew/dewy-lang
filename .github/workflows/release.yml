@@ -1,7 +1,7 @@
 name: Release toolchain
 
 # Publishes the toolchains CI built and tested for one commit as an immutable
-# prerelease, then rebuilds the website so its nightly channel names it.
+# release (never marked Latest), then rebuilds the website so its nightly channel names it.
 # Nothing is rebuilt here: the four packages come from the certified CI run.
 # nightly.yml calls it every day. See docs/DEVELOPMENT.md, "Releases and installers".
 "on":
@@ -145,7 +145,7 @@ jobs:
             echo "$TAG already exists; releases are never replaced" >&2
             exit 1
           fi
-          gh release create "$TAG" dist/* --draft --prerelease --latest=false --target "$SHA" \
+          gh release create "$TAG" dist/* --draft --latest=false --target "$SHA" \
             --title "Dewy toolchain $TAG" --notes-file notes.md
       - name: Check that the draft holds exactly the assembled assets
         run: |
@@ -226,7 +226,7 @@ jobs:
         with:
           name: release-assets
           path: dist
-      - name: Publish the complete draft as a prerelease, never as Latest
+      - name: Publish the complete draft as a release, never as Latest
         run: |
           gh release download "$TAG" --dir downloaded
           python -m tools.compiler.release compare dist downloaded
@@ -235,10 +235,10 @@ jobs:
             echo "tag $TAG appeared while the draft was checked; not publishing" >&2
             exit 1
           fi
-          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release edit "$TAG" --draft=false --prerelease=false --latest=false
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"
           latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name || echo none)
-          echo "Published $TAG as a prerelease; Latest remains $latest." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $TAG as a release; Latest remains $latest." >> "$GITHUB_STEP_SUMMARY"
 
   # A failed or cancelled run never leaves a draft behind; a published
   # release is never touched.

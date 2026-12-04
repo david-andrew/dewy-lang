@@ -9,7 +9,7 @@ Every tag, release and asset stays. Each title gains the prefix
 native-* release is marked Latest: the cached legacy installers download
 releases/latest/download/{dewy-linux-x86_64.tar.gz,udewy-linux-x86_64}, so
 that release must carry both, matching their sidecars and the archive's own
-SHA256SUMS. New toolchain releases are prereleases and never become Latest.
+SHA256SUMS. New toolchain releases never become Latest.
 The old "Release native Dewy" workflow, which still runs from master until the
 cutover, is disabled. Running the script again changes nothing more.
 """

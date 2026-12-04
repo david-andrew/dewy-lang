@@ -344,11 +344,11 @@ cannot write variables, but a commit pushed by a workflow would race
 2. Downloads the four packages from that run by run ID and checks them: the
    sidecar, the member paths, the `PACKAGE.json` revision and payload hashes,
    and `RELEASE` (`release assemble`).
-3. Creates a draft prerelease, then checks that the draft holds exactly those
+3. Creates a draft release, then checks that the draft holds exactly those
    assets.
 4. Installs the draft's assets on all four hosts, then builds and runs a
    program natively and for the web.
-5. Publishes the release as a prerelease with `--latest=false`. A failed run
+5. Publishes the release with `--latest=false`, so Latest stays on the archived native release that old installers download. A failed run
    deletes its unpublished draft. The notes list the commit subjects since
    the newest earlier release the commit descends from (`release notes`).
 6. Dispatches `deploy-site.yml` on `site_ref` with input `nightly_release`
