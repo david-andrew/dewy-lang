@@ -7,7 +7,7 @@ from p"node_store.dewy" import node_op
 from p"integer_conversions.dewy" import int_fits
 from p"refine_metadata.dewy" import representation_type
 from p"type_ops.dewy" import (dt get_struct_inst mk_array mk_var)
-from p"types.jo" import (T_BOOL T_FLOAT T_MATH_INT T_STR is_int telem tkind type_eq types)
+from p"types.jo" import (T_BOOL T_FLOAT T_MATH_INT T_STR fields is_int structs telem tkind type_eq types)
 from p"util.jo" import (err_notes intern name_of)
 from p"checker_state.dewy" import (prelude_sym)
 
@@ -213,6 +213,17 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
 dict_key_type=(key:ListWord loops:dict<int64 int64>):>int64=>$unsafe {
     let k=nodes.ptr[key].kind
     if k =? 'str_lit' {return T_STR}
+    if k =? 'field' {
+        # (`d[p.city]`: the field's type, from the record type its receiver has)
+        let rt=dict_key_type(ListWord(nodes.ptr[key].a) loops)
+        if rt =? 0 or types.ptr[rt].kind not=? 'struct_' {return 0}
+        let si=ListWord(types.ptr[rt].st)
+        let first=ListWord(structs.ptr[si].fields)
+        loop i in [0..ListWord(structs.ptr[si].nfields)) {
+            if fields.ptr[first + i].name =? nodes.ptr[key].name {return representation_type(ListWord(fields.ptr[first + i].type))}
+        }
+        return 0
+    }
     if k not=? 'ident' {return 0}
     let name=ListWord(nodes.ptr[key].name)
     let source=loops.get(name) ?? 0
