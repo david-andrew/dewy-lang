@@ -23,6 +23,7 @@ TypeFormatHost:type=[
     bundled_rational_type:<(p0:int64):>bool>
     bundled_word_rational_type:<(p0:int64):>bool>
     is_dewy_set_type:<(p0:int64):>bool>
+    refinement_text:<(p0:int64):>string>
 ]
 TypeFormatInput:type=[
     types:ptr<array<TypeInfo>>
@@ -39,16 +40,23 @@ TypeFormatInput:type=[
 let tf_inputs:ptr<TypeFormatInput>=$unsafe (uint64(0) as ptr<TypeFormatInput>)
 let tf_depth:FWord=0
 let tf_left:FWord=0
-# A refinement's predicate as its program writes it, `(>=? 0)`, by predicate: the editor fills
-# it so its types read as written, never `int64<refinement>` (empty everywhere else). O(1) each.
+# A refinement's predicate as its program writes it, `(>=? 0)`, by predicate, read back from its
+# source the first time a type shows it, so every message reads as written and never
+# `int64<refinement>`. O(1) after the first read; the read is O(the predicate's length).
 let tf_written:dict<int64 string>=[]
-tf_written_set=(predicate:int64 text:string):>void=>{tf_written[predicate]=text}
-tf_refinement=(ti:TypeInfo dewy:bool):>string=>{
+# (how many refinements types have shown: a message that prefers its source's spelling of a
+# refined type, aliases and all, compares it around the call that prints the type)
+let tf_refinements_shown:int64=0
+tf_refinement=(ti:TypeInfo dewy:bool):>string=>$unsafe {
+    tf_refinements_shown += 1
     let base=tf_string(FWord(ti.elem)  dewy)
-    if tf_written.length >? 0 {
-        let w=tf_written.get(int64(ti.st))
-        if w not=? none {return "{base}<{w}>"}
+    let predicate=int64(ti.st)
+    let w=tf_written.get(predicate) ?? ""
+    if (w as array<uint8>).length =? 0 {
+        w=tf_inputs[0].host[0].refinement_text(predicate)
+        if (w as array<uint8>).length >? 0 {tf_written[predicate]=w}
     }
+    if (w as array<uint8>).length >? 0 {return "{base}<{w}>"}
     "{base}<refinement>"
 }
 type_format_bind=(input:ptr<TypeFormatInput>):>FWord=>{tf_inputs=input;tf_depth=0;tf_left=0;0}
