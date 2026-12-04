@@ -555,12 +555,15 @@ dwarf_image=(text_addr:DWord text_len:DWord main_path:string version:string dir:
     let loc:array<uint8>=[]
     k=0
     loop k <? DWord(dw_inputs[0].dbg_raw[0].length) {
-        dw_sb.push(12)
+        let frame_word=dw_inputs[0].dbg_raw[0].ptr[k + 3]
+        let cabi=(frame_word & 256) not=? 0
+        dw_sb.push(if cabi {12} else {20})
         cstr(@dw_sb  elf_syms[dw_inputs[0].dbg_raw[0].ptr[k]][0])
         dw_w64(@dw_sb  text_addr + dw_inputs[0].dbg_raw[0].ptr[k + 1])
         dw_w64(@dw_sb  dw_inputs[0].dbg_raw[0].ptr[k + 2])
         dw_sb.push(1) # DW_AT_frame_base: exprloc of one byte
-        dw_sb.push(uint8((0x50 + dw_inputs[0].dbg_raw[0].ptr[k + 3]) & 0xff)) # DW_OP_reg
+        dw_sb.push(uint8((0x50 + (frame_word & 255)) & 0xff)) # DW_OP_reg
+        if not cabi {dw_sb.push(3)} # DW_AT_calling_convention: DW_CC_nocall
         let k0=k
         k += 5 + 6 * dw_inputs[0].dbg_raw[0].ptr[k + 4]
         loop v in dbg_vars(k0) {
@@ -785,7 +788,7 @@ dw_abbrevs=():>array<uint8>=>$unsafe {
     dw_abbrev(9  0x21  false  [[0x37  D4]]) # its bounds: a count
     dw_abbrev(10  0x04  true  [[0x03  STR]  [0x0b  D1]]) # enumeration
     dw_abbrev(11  0x28  false  [[0x03  STR]  [0x1c  0x0d]]) # enumerator
-    dw_abbrev(12  0x2e  true  [[0x03  STR]  [0x11  0x01]  [0x12  0x07]  [0x40  0x18]]) # function
+    dw_abbrev(12  0x2e  true  [[0x03  STR]  [0x11  0x01]  [0x12  0x07]  [0x40  0x18]]) # C ABI function
     dw_abbrev(13  0x05  false  [[0x03  STR]  [0x49  REF]  [0x02  0x17]]) # parameter
     dw_abbrev(14  0x34  false  [[0x03  STR]  [0x49  REF]  [0x02  0x17]]) # variable
     dw_abbrev(15  0x05  false  [[0x03  STR]  [0x49  REF]]) # (nowhere)
@@ -793,6 +796,7 @@ dw_abbrevs=():>array<uint8>=>$unsafe {
     dw_abbrev(17  0x13  false  [[0x03  STR]  [0x0b  D4]]) # struct, no fields
     dw_abbrev(18  0x0f  false  [[0x0b  D1]]) # pointer to nothing
     dw_abbrev(19  0x34  false  [[0x03  STR]  [0x49  REF]  [0x02  0x18]]) # a global: at an address
+    dw_abbrev(20  0x2e  true  [[0x03  STR]  [0x11  0x01]  [0x12  0x07]  [0x40  0x18]  [0x36  D1]]) # non-C function
     dw_ab.push(0)
     dw_ab
 }
