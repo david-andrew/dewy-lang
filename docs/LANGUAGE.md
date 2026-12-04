@@ -3407,6 +3407,12 @@ or changed storage is diagnosed at the operation.
 
 The bundled numeric library uses ordinary value semantics. Make a matrix with
 `zeros(rows cols)`, `ones(rows cols)`, `eye(n)` or `reshape(values rows cols)`.
+
+An exact allocation count such as `size*size` in `fill(0 size*size)` may
+exceed a machine word. If it exceeds `int64.max`, the constructor reports
+out of memory. A successful allocation carries the length fact into
+`reshape`, including when the dimensions appear in the opposite order.
+
 Decimal literals are exact fractions unless their context is floating, so
 `solve`, `inverse` and `det` (which take `float64` matrices) need float data:
 annotate it (`array<float64>`), as below.

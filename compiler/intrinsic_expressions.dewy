@@ -1,7 +1,7 @@
 $runtime_checks
 from p"ast_access.dewy" import (ast_note_indirect_fn)
 from p"one_off_errors.dewy" import (error_context error_report)
-from p"checker_call_queries.dewy" import (collect_fns)
+from p"checker_call_queries.dewy" import (collect_fns ctx_dependent)
 from p"@lib/core/os.jo" import (is_dir list_dir read_file)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checker_loop_routes.dewy" import (value_loop_resize)
@@ -46,12 +46,12 @@ from p"checker_generators.dewy" import (gen_extend_rewrite gen_iter_value_wrap)
 from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
 from p"parser_loops.dewy" import (lx_combined_position)
-from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type sequence_length_name struct_ctor_zero)
+from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type oversized_literal sequence_length_name struct_ctor_zero)
 from p"checks_thin.dewy" import (dewy_iterator_type fs_embed_get fs_embed_set jd runtime_demand)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
-from p"check.jo" import (FK_INIT ctxs cx fns locals prelude syms throwing_iters value_loops)
+from p"check.jo" import (FK_INIT lib_dir ctxs cx fns locals prelude syms throwing_iters value_loops)
 from p"checker_state.dewy" import (live_body_indexes psite_move psite_note prelude_sym)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
 from p"concurrency_tasks.dewy" import (concurrency_report)
@@ -71,13 +71,56 @@ from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid mk nkids nodes set_list set_list2)
 from p"refinement_types.dewy" import (FactRequest)
-from p"expr.jo" import (CV FMT_DEWY IN coerce_hint embedded_files fmt_plain last_checked setting_site)
+from p"expr.jo" import (call_targs CV FMT_DEWY IN coerce_hint embedded_files fmt_plain last_checked setting_site)
 from p"storage_place_checks.dewy" import (check_place note_storage_access)
 from p"coerce_expression.dewy" import (coerce)
 from p"integer_conversions.dewy" import (integer_constant wrap_conv)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
 
 IntrinsicExpressionsWord:type=int64<overflow='wrap'>
+
+# Select the ordinary word path for a stored word. An exact expression may
+# exceed its operand width, so pass its mathematical value to the allocation
+# boundary before narrowing. Resolve the bundled helper independent of scope.
+allocation_count_arg=(n:int64):>int64=>$unsafe {
+    if n <=? 0 {return n}
+    let pos=nodes.ptr[n].pos
+    let syntax=nodes.ptr[n].kind
+    if not dewy_at(pos) or syntax =? 'hole' or syntax =? 'int_lit' and not has_flag(n NF_U64) {return n}
+    # A result-inferred call still takes its type from the count parameter.
+    if syntax =? 'call' and ctx_dependent(n) and not oversized_literal(n) {return n}
+    let saved=call_targs
+    call_targs=[]
+    let t=representation_type(check_expr(n 0))
+    let value=last_checked
+    let k=nodes.ptr[value].kind
+    add_flag(value NF_CHECKED)
+    let arithmetic=k =? 'binary' or k =? 'unary' or k =? 'block' or k =? 'if_' or k =? 'match_'
+    let wide_unsigned=is_int(t) and not types.ptr[t].sign and types.ptr[t].bits =? 64
+    if t not=? T_MATH_INT and not wide_unsigned and not (arithmetic and is_int(t) and int_policy(t) =? 0) {
+        call_targs=saved
+        return value
+    }
+    ensure_bundled_import("prelude/integers.dewy" "$dewy_counts" pos)
+    let call=mk('call' pos)
+    nodes.ptr[call].a=int32(bc_field(bc_ident("$dewy_counts" pos) "__dewy_allocation_count" pos))
+    set_list(call [value])
+    check_expr(call T_INT);
+    let result=last_checked
+    add_flag(result NF_CHECKED)
+    call_targs=saved
+    result
+}
+allocation_dimensions=(n:int64 decl:int64 args:array<int64>):>array<int64>=>$unsafe {
+    if files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/nd.dewy" or not dewy_at(nodes.ptr[n].pos) {return args}
+    let dims=args
+    loop i in [0..dims.length) {
+        let arg=dims[i]
+        if nodes.ptr[arg].kind =? 'namedarg' {nodes[arg].a=int32(allocation_count_arg(int64(nodes.ptr[arg].a)))}
+        else {dims[i]=allocation_count_arg(arg)}
+    }
+    dims
+}
 
 # The intrinsics checker_expr.dewy's check_intrinsic leaves to the host: every one but len, cap, push,
 # pop, clear, syscall, mem_copy, mem_set, panic and bytes.
@@ -1116,7 +1159,7 @@ intrinsic_rest=(n:int64 iid:int64 args0:array<int64> expected:int64):>int64=>$un
         nargs_check(n nargs 2 2 "fill")
         let arr=mk('array' nodes.ptr[n].pos)
         set_list(arr [args[0]])
-        nodes[arr].b = int32<overflow='wrap'>(args[1])
+        nodes[arr].b = int32<overflow='wrap'>(allocation_count_arg(args[1]))
         nodes[n] = nodes.ptr[arr]
         return check_expr(n expected)
     }

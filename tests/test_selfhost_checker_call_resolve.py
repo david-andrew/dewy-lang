@@ -69,6 +69,7 @@ call_targs: int[]
 place_method = 0
 dewy_literal_method_name = 71
 const AUX2_PARTIAL = -10
+allocation_dimensions = (n: int, d: int, xs: int[]) -> int[]: xs
 exact_family_name = (n: int) -> bool: true
 exact_members_for = (ds: int[], n: int, xs: int[]) -> int[]:
     rational_module_found = -1
