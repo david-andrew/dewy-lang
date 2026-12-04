@@ -842,3 +842,21 @@ section linked. ROADMAP.md lists them in one line each.
   importing a file with a top-level `or_throw` is a compile error, because a
   library initializer must not exit its importer. The file can still run as
   the entry point, or expose the fallible work through a function.
+- **Bit arrays: `packed=` and `bit_order=` on `array`** (D59, David, 2026-12-04,
+  following [bit arrays](proposals/bit-arrays/) after Advent of Code day 3). A bit
+  array is a storage choice on `array`, not a new type:
+  `array<bool packed=uint64>`. `packed=uint8|uint16|uint32|uint64` packs bits into
+  that word type; `packed=false` writes out the default, one byte per element.
+  It applies to any element type with exactly two values (`bool`, `0|1`,
+  `'#'|'.'`). `bit_order='lsb_first'|'msb_first'` requires `packed=W` and
+  defaults to `'lsb_first'`, matching C masks (`1 << i`). Indexing, loops,
+  slices, `count`, `any`, `all` and `=?` read the same; whole-array operations
+  go word-wide. A packed N-D array starts each row on a whole word. `.ptr` is
+  `ptr<W>`, and `transmute` converts to and from `array<W>`. The default stays
+  bytes (two-valued types take one byte): packing costs 15–104% more
+  instructions per access while data fits in cache and wins only on large
+  arrays and whole-array operations. Rejected: a separate bit-array type,
+  packing by default (Julia's choice), `store=` and `word=` (misread cold as
+  bytes per element), `bit_order='big'` (confusable with byte endianness), and
+  `first_bit='high'` (read correctly, less confidently). Dogfooded and tested
+  cold. Element-wise `and`/`or`/`xor` on bool arrays is a later round.

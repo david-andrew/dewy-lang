@@ -47,7 +47,6 @@
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
-  - D59 Q1: `packed=uint64` / `packed=false` on `array<…>` for bit arrays.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -69,7 +68,6 @@
   - D54 Q1: `h in? c` for handle membership; `pool.has` goes.
   - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
-  - D59 Q2: `bit_order='msb_first'` / `'lsb_first'`.
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -2416,40 +2414,6 @@ Add a `chars=` option to `string<…>`, next to the existing `string<length >? 0
 - **Unblocks:** validating input once with no copy; total-dictionary counting straight from text. D11's `check=` stays for whole-string rules (e.g. "starts and ends with the same color").
 
 Dogfooded: 12 programs, 49 of 60 marks at 5 with `chars=`. The eleven 4s are addressed by the semantics above (constant-dict totality, split rules) plus guide examples and the runtime-value diagnostic. Names tested cold (three readers): `union_of` 3 of 3; `literal_union` failed (one reader took `literal_union(order)` as the single value `'roygbv'`); `set(order) as type` 3 of 3 at low confidence; all three string spellings 3 of 3, `chars=` most confident. Design, cold read, programs and grades: [proposals/advent-of-code/day02-round1.md](proposals/advent-of-code/day02-round1.md), [cold read](proposals/advent-of-code/day02-cold-read.md), [dogfood](proposals/advent-of-code/day02-dogfood.md).
-
-### D59. Bit arrays: `packed=` and `bit_order=` on `array` (Advent of Code day 3)
-
-```dewy
-let seen:array<bool packed=uint64> = fill(false n)        # 64 per word; seen[i], loops, count(true) as usual
-let row:array<bool packed=uint8 bit_order='msb_first'> = fill(false w)   # PBM rows, ISO 8583, network bit fields
-let hot:array<bool> = fill(false 64)                      # default: one byte per element
-words = transmute<array<uint64>>(seen)                    # the backing words, for I/O or C
-```
-
-From your bit-array request after day 3, including "support different options" for how they're backed. A bit array is a storage choice on `array`, not a new type. Indexing, loops, slices, `count(true)`, `any`, `all` and `=?` read the same. Packed storage makes the whole-array operations word-wide: `count(true)` over 10⁶ elements takes 14.7× fewer instructions.
-
-These are taken without asking. Storage is ours to choose, and each is reversible with no source changes:
-- **The default stays one byte per element**, and a two-valued type such as `0|1` takes one byte rather than eight. Packing costs 15% (grid scan) to 104% (sieve) more instructions per access while the data fits in cache. It wins only on large arrays (226× fewer last-level cache misses on a 10⁷ sieve) and on whole-array operations. Most bool arrays are small and hot (AoC grids, game flags, the compiler's own), so packing is opted into. Julia packs by default and its performance guide tells people to switch back.
-- `packed=` applies to any element type with exactly two values (`bool`, `0|1`, `'#'|'.'`).
-- `bit_order=` requires `packed=W`. Its default, `'lsb_first'`, matches C bit masks (`1 << i`).
-- A packed N-D array starts each row on a whole word, which is how bitmap formats lay out rows.
-- `.ptr` of a packed array is `ptr<W>`, its words. `transmute` between a packed array and `array<W>` reuses the existing operator.
-
-#### Q1 (b). `packed=` on `array<…>`
-
-Add `packed=uint8|uint16|uint32|uint64` (bits packed into that word type) and `packed=false` (one byte per element, the default written out, e.g. for C's `bool[]` in a record)?
-
-- **Rec:** yes. It sits with the existing representation options (`int32<overflow='wrap'>`, `Instant<width=64>`, D58's `string<chars=T>`) and with your batch 6 decision that storage layout belongs to the array type, not a metatag. Rust's `bitvec` offers the same two choices (store type and order).
-- **Reversible:** yes. It's a type option.
-- **Unblocks:** compact visited sets, sieves and grids; bitmap file formats; C bit words (`cpu_set_t`, `fd_set`).
-
-#### Q2 (c). `bit_order='msb_first'` / `'lsb_first'`
-
-- **Rec:** `bit_order=`. `first_bit='high'` also read correctly, but with less confidence. `bit_order='big'` was rejected: all three readers flagged it as confusable with byte endianness.
-
-Deferred to its own round: element-wise `and`, `or` and `xor` on bool arrays (`not xs` already works). Bugs found on the way (`count(true)` on 2-D, `sum` of bools, a shaped `fill`) are being fixed.
-
-Dogfooded: 15 programs, mostly 5s. The 3 is discoverability of `packed=false` under a packed default, which no longer applies with bytes as the default. The 4s are learning array `transmute`, and the row-padding rule, now taken. Names tested cold (three readers): `packed=uint64` and `packed=false` 3 of 3; `bit_order='msb_first'` 3 of 3; `store=` 1 of 3 and `word=` 2 of 3 (read as bytes per element), both rejected. Design, measurements, programs and grades: [proposals/bit-arrays/round1.md](proposals/bit-arrays/round1.md), [cold read](proposals/bit-arrays/cold-read.md). The round recommended a packed default; bytes were chosen for the reasons above.
 
 ---
 
