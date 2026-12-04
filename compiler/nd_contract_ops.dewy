@@ -324,6 +324,12 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     let rank=fact_nd_rank(@s values[0] t)
     let text=wit_text(kid(n 0))
     if text =? "" {text="the array"}
+    if kind =? 118 {
+        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the sum axis is nonnegative");
+        fact_nd_need(n @s 'lt' values[1] rank "the sum axis is below {text}'s rank");
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        return
+    }
     if kind =? 130 or kind =? 131 {
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
         fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
@@ -541,6 +547,20 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         return result
     }
     if kind =? 116 {return fact_nd_make(n @s [values[1] values[2]])}
+    if kind =? 118 {
+        let input=ntype(kid(n 0))
+        let r=fact_nd_rank(@s values[0] input)
+        let rank=fact_bound(s r)
+        let axis=fact_bound(s values[1])
+        if rank.lo =? rank.hi and rank.hi <=? 32 and axis.lo =? axis.hi and axis.lo >=? 0 and axis.lo <? rank.lo {
+            let dims:array<int64>=[]
+            loop i in [0..rank.lo) {
+                if i not=? axis.lo {dims.push(fact_nd_dim(@s values[0] input fact_constant(@s i)))}
+            }
+            return fact_nd_make(n @s dims)
+        }
+        return fact_fresh(@s ntype(n))
+    }
     if kind =? 108 {return fact_nd_upload(n @s values[0])}
     if kind =? 9 {return fact_nd_transpose(n @s values[0])}
     if kind =? 130 or kind =? 131 {
