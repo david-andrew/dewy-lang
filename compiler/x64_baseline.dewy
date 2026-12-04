@@ -8881,455 +8881,39 @@ bl_eval_json_fields=(e:BlWord):>void=>$unsafe {
     bl_last_slot=-1
 }
 
-bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
-    if bl_bail {return}
-    if bl_sp_mode and not bl_sp_intrinsic_ok(e) {bl_bail=true; return}
-    if effects_active or effect_policy.prohibitions not=? 0 {effect_lower_intrinsic(bl_cur_fi  e)}
-    let id=nodes.ptr[e].aux as IN
-    let na=nkids(e)
-    if id =? IN.static_assert {bl_last_owned=false; return}
-    if id =? IN.embed {
-        rel_fixup_lea(RAX  0  XWord(str_data_id(BlWord(node_sval(nodes.ptr[e].op_ext)))))
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.argv {
-        rel_fixup_lea(RAX  1  0)
-        mov_rm(RAX  RAX  0)
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.setjmp or id =? IN.longjmp or id =? IN.jump or id =? IN.clone_thread or id =? IN.atomic_add or id =? IN.atomic_cas or id =? IN.stack_ptr or id =? IN.cpu_features {
-        let base_off:XWord=if na >? 0 {bl_tmp_alloc(XWord(na * 8))} else {0}
-        loop i in [0..na) {
-            bl_eval_borrowed(kid(e i))
-            if bl_bail {return}
-            mov_mr_rbp(-base_off + XWord(i * 8)  RAX)
-        }
-        loop i in [0..na) {mov_rm_rbp(XWord(int_arg_regs.ptr[i])  -base_off + XWord(i * 8))}
-        let code:XWord=if id =? IN.setjmp {2} else if id =? IN.longjmp {3} else if id =? IN.jump {4} else if id =? IN.clone_thread {5} else if id =? IN.atomic_add {6} else if id =? IN.atomic_cas {7} else if id =? IN.stack_ptr {8} else {9}
-        if code <=? 4 {bl_set_pos(nodes.ptr[e].pos)}
-        bl_emit_stub_call(code)
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.sqrt {
-        let a0=kid(e 0)
-        bl_eval_borrowed(a0)
-        sse_rr(bl_fpre(ntype(a0))  0x51  0  0) # sqrtsd/sqrtss xmm0, xmm0
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.callc {
-        let base_off=bl_tmp_alloc(XWord(na * 8))
-        loop i in [0..na) {
-            let arg=kid(e i)
-            let at=prune(ntype(arg))
-            bl_eval_borrowed(arg)
-            if vc(at) =? VC_FLT {sse_rm(bl_fpre(at)  0x11  0  RBP  -base_off + XWord(i * 8))}
-            else {mov_mr_rbp(-base_off + XWord(i * 8)  RAX)}
-        }
-        let int_i:BlWord=0
-        let flt_i:BlWord=0
-        loop i in [1..na) {
-            let at=prune(ntype(kid(e i)))
-            let disp:XWord=-base_off + XWord(i * 8)
-            if vc(at) =? VC_FLT {
-                sse_rm(bl_fpre(at)  0x10  XWord(flt_i)  RBP  disp)
-                flt_i += 1
-            } else {
-                mov_rm_rbp(XWord(int_arg_regs.ptr[int_i])  disp)
-                int_i += 1
-            }
-        }
-        mov_rm_rbp(R11  -base_off)
-        bl_set_pos(nodes.ptr[e].pos)
-        b24(0xD3FF41) # call r11
-        bl_call_site()
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.len or id =? IN.arrcap {
-        let a0=kid(e 0)
-        let at=prune(ntype(a0))
-        if id =? IN.len and types.ptr[at].kind =? 'fixed' {
-            bl_eval_borrowed(a0)
-            mov_imm(RAX  XWord(fixed_len(at)))
-            bl_last_owned=false
-            return
-        }
-        bl_eval_borrowed(a0)
-        bl_test_rr(RAX)
-        let is_null=jcc32(CC_E)
-        mov_rm(RAX  RAX  if id =? IN.arrcap {16} else {8})
-        patch_here(is_null)
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.zeroed {
-        let t=prune(ntype(e))
-        if vc(t) =? VC_AGG {
-            let sz=XWord(tsize(t))
-            let off=bl_tmp_alloc(sz  XWord(talign(t)))
-            bl_zero_mem(RBP  -off  sz)
-            lea_rbp(RAX  -off)
-            bl_last_owned=true
-            bl_last_slot=off
-            return
-        }
-        if vc(t) =? VC_FLT {
-            sse_rr(0  0x57  0  0)
-            bl_last_owned=false
-            return
-        }
-        b16(0xC031) # xor eax, eax
-        bl_last_owned=is_managed(t)
-        bl_last_slot=-1
-        return
-    }
-    if id =? IN.insert {
-        let a0=kid(e 0)
-        let a1=kid(e 1)
-        let a2=kid(e 2)
-        let at=prune(ntype(a0))
-        let et=prune(BlWord(types.ptr[at].elem))
-        let esz=XWord(owner_stride(et))
-        let evc=vc(et)
-        let poff=bl_tmp_alloc(8)
-        let ioff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        if bl_bail {return}
-        mov_mr_rbp(-poff  RAX)
-        bl_eval_borrowed(a1)
-        if bl_bail {return}
-        mov_mr_rbp(-ioff  RAX)
-        bl_eval_owned(a2)
-        if bl_bail {return}
-        let voff:XWord=0
-        if evc =? VC_AGG {voff=bl_last_slot}
-        else {voff=bl_tmp_alloc(8); bl_save_res(et  voff)}
-        bl_last_owned=false
-        if not is_uniq_array(a0) {
-            mov_rm_rbp(R10  -poff)
-            mov_rm(RAX  R10  0)
-            bl_arr_unique_rax(at)
-            mov_rm_rbp(R10  -poff)
-            mov_mr(R10  0  RAX)
-        }
-        mov_rm_rbp(RDI  -poff)
-        mov_imm(RSI  esz)
-        mov_rm_rbp(RDX  -ioff)
-        bl_set_pos(nodes.ptr[e].pos)
-        bl_call_pos(rt("__arr_insert_slot"))
-        if evc =? VC_AGG {
-            lea_rbp(RSI  -voff)
-            bl_copy_mem(RAX  RSI  XWord(tsize(et)))
-        } else if evc =? VC_FLT {
-            sse_rm(bl_fpre(et)  0x10  0  RBP  -voff)
-            sse_rm(bl_fpre(et)  0x11  0  RAX  0)
-        } else {
-            mov_rm_rbp(RCX  -voff)
-            store_sized(RAX  0  RCX  XWord(tsize(et)))
-        }
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.remove {
-        let a0=kid(e 0)
-        let a1=kid(e 1)
-        let at=prune(ntype(a0))
-        let et=prune(BlWord(types.ptr[at].elem))
-        let esz=XWord(owner_stride(et))
-        let poff=bl_tmp_alloc(8)
-        let ioff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
-        bl_eval_borrowed(a1)
-        mov_mr_rbp(-ioff  RAX)
-        mov_rm_rbp(RAX  -poff)
-        mov_rm(RAX  RAX  0)
-        if not is_uniq_array(a0) {
-            bl_arr_unique_rax(at)
-            mov_rm_rbp(R10  -poff)
-            mov_mr(R10  0  RAX)
-        }
-        mov_rm_rbp(RCX  -ioff)
-        bl_bounds_check(nodes.ptr[e].pos)
-        bl_imul_imm(RCX  esz)
-        op_rr(0x01  true  RCX  RAX)
-        bl_add_imm(RAX  24)
-        if vc(et) =? VC_AGG {
-            let rslot=bl_tmp_alloc(XWord(tsize(et))  XWord(talign(et)))
-            lea_rbp(RDI  -rslot)
-            bl_copy_mem(RDI  RAX  XWord(tsize(et)))
-            mov_rm_rbp(RDI  -poff)
-            mov_imm(RSI  esz)
-            mov_rm_rbp(RDX  -ioff)
-            bl_set_pos(nodes.ptr[e].pos)
-            bl_call_pos(rt("__arr_remove_slot"))
-            lea_rbp(RAX  -rslot)
-            bl_last_owned=true
-            bl_last_slot=rslot
-            return
-        }
-        bl_load_val(et  RAX  0)
-        let voff=bl_tmp_alloc(8)
-        bl_save_res(et  voff)
-        mov_rm_rbp(RDI  -poff)
-        mov_imm(RSI  esz)
-        mov_rm_rbp(RDX  -ioff)
-        bl_set_pos(nodes.ptr[e].pos)
-        bl_call_pos(rt("__arr_remove_slot"))
-        bl_load_res(et  voff)
-        bl_last_owned=true
-        bl_last_slot=-1
-        return
-    }
-    if id =? IN.pop {
-        let a0=kid(e 0)
-        let at=prune(ntype(a0))
-        let et=prune(BlWord(types.ptr[at].elem))
-        let esz=XWord(owner_stride(et))
-        let poff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
-        mov_rm(RAX  RAX  0)
-        if not is_uniq_array(a0) {
-            bl_arr_unique_rax(at)
-            mov_rm_rbp(R10  -poff)
-            mov_mr(R10  0  RAX)
-        }
-        b16(0xC931)
-        bl_test_rr(RAX)
-        let is_null=jcc32(CC_E)
-        mov_rm(RCX  RAX  8)
-        patch_here(is_null)
-        bl_test_rr(RCX)
-        let non_empty=jcc32(CC_NE)
-        rel_fixup_lea(RDI  0  XWord(str_data("pop() from an empty array")))
-        bl_set_pos(nodes.ptr[e].pos)
-        bl_call_pos(rt("__panic"))
-        b16(0x0B0F)
-        patch_here(non_empty)
-        bl_add_imm(RCX  -1)
-        mov_mr(RAX  8  RCX)
-        bl_imul_imm(RCX  esz)
-        op_rr(0x01  true  RCX  RAX)
-        bl_add_imm(RAX  24)
-        let ea_off=bl_tmp_alloc(8)
-        mov_mr_rbp(-ea_off  RAX)
-        if vc(et) =? VC_AGG {
-            let rslot=bl_tmp_alloc(XWord(tsize(et))  XWord(talign(et)))
-            lea_rbp(RDI  -rslot)
-            bl_copy_mem(RDI  RAX  XWord(tsize(et)))
-            if is_managed(et) {
-                mov_rm_rbp(RAX  -ea_off)
-                bl_zero_mem(RAX  0  esz)
-            }
-            lea_rbp(RAX  -rslot)
-            bl_last_owned=true
-            bl_last_slot=rslot
-            return
-        }
-        bl_load_val(et  RAX  0)
-        if is_managed(et) {
-            let voff=bl_tmp_alloc(8)
-            bl_save_res(et  voff)
-            mov_rm_rbp(R10  -ea_off)
-            bl_zero_mem(R10  0  esz)
-            bl_load_res(et  voff)
-        }
-        bl_last_owned=true
-        bl_last_slot=-1
-        return
-    }
-    if id =? IN.arrdata or id =? IN.task_data {
-        let a0=kid(e 0)
-        let at=prune(ntype(a0))
-        let need_uniq=id =? IN.arrdata and types.ptr[at].kind =? 'array' and data_writable(a0) and not is_uniq_array(a0) and not ptr_read_only(e)
-        let a0_off:XWord=if need_uniq and not bl_fn_exact {bl_plain_local_off(a0)} else {0}
-        let a0_fidx:BlWord=if need_uniq and not bl_fn_exact and a0_off <=? 0 {bl_plain_field_arr_base(a0)} else {-1}
-        let a0_foff:XWord=bl_pfa_off
-        if need_uniq and (a0_off >? 0 or a0_fidx >=? 0) {
-            if bl_sp_mode {
-                let at0=BlWord(nodes.ptr[a0].type)
-                if (bl_ty_info.ptr[at0] & 1) =? 0 and bl_sp_tinfo_miss(at0) =? 0 {return}
-                if a0_fidx >=? 0 {
-                    let bt0=BlWord(nodes.ptr[BlWord(nodes.ptr[a0].a)].type)
-                    if (bl_ty_info.ptr[bt0] & 1) =? 0 and bl_sp_tinfo_miss(bt0) =? 0 {return}
-                    bl_scan_nodes += 2
-                } else {
-                    bl_scan_nodes += 1
-                }
-            }
-            if a0_off >? 0 {
-                mov_rm_rbp(RAX  -a0_off)
-            } else {
-                let ls=bl_locs.ptr + a0_fidx
-                if ls[0].kind =? int8(1) {
-                    mov_rm_rbp(RAX  -XWord(ls[0].off))
-                    mov_rm(RAX  RAX  a0_foff)
-                } else {
-                    mov_rm_rbp(RAX  -XWord(ls[0].off) + a0_foff)
-                }
-            }
-            bl_test_rr(RAX)
-            let is_null=jcc32(CC_E)
-            bl_cmp_m64_imm(RAX  0  1)
-            let uniq_ok=jcc32(CC_E)
-            mov_rr(RDI  RAX)
-            bl_call_pos(lf_helper(HK.arruniq at 0))
-            if a0_off >? 0 {
-                mov_mr_rbp(-a0_off  RAX)
-            } else {
-                let ls=bl_locs.ptr + a0_fidx
-                if ls[0].kind =? int8(1) {
-                    mov_rm_rbp(R10  -XWord(ls[0].off))
-                    mov_mr(R10  a0_foff  RAX)
-                } else {
-                    mov_mr_rbp(-XWord(ls[0].off) + a0_foff  RAX)
-                }
-            }
-            patch_here(uniq_ok)
-            bl_add_imm(RAX  24)
-            let done_data=jmp32()
-            patch_here(is_null)
-            if dewy_at(nodes.ptr[e].pos) {
-                rel_fixup_lea(RAX  0  XWord(str_data("")))
-                bl_add_imm(RAX  24)
-            }
-            patch_here(done_data)
-            bl_last_owned=false
-            return
-        }
-        if need_uniq {
-            let poff=bl_tmp_alloc(8)
-            bl_place_addr(a0  true)
-            mov_mr_rbp(-poff  RAX)
-            mov_rm(RAX  RAX  0)
-            bl_arr_unique_rax(at)
-            mov_rm_rbp(R10  -poff)
-            mov_mr(R10  0  RAX)
-        } else {
-            bl_eval_borrowed(a0)
-        }
-        if id =? IN.arrdata and dewy_at(nodes.ptr[e].pos) {
-            bl_test_rr(RAX)
-            let non_null=jcc32(CC_NE)
-            rel_fixup_lea(RAX  0  XWord(str_data("")))
-            patch_here(non_null)
-            bl_add_imm(RAX  24)
-        } else {
-            bl_test_rr(RAX)
-            let is_null=jcc32(CC_E)
-            bl_add_imm(RAX  24)
-            patch_here(is_null)
-        }
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.to_bytes {
-        bl_eval(kid(e 0))
-        return
-    }
-    if id =? IN.panic {
-        if na >? 0 {
-            bl_eval_borrowed(kid(e 0))
-            mov_rr(RDI  RAX)
-        } else {
-            rel_fixup_lea(RDI  0  XWord(str_data("panic")))
-        }
-        bl_set_pos(nodes.ptr[e].pos)
-        bl_call_pos(rt("__panic"))
-        b16(0x0B0F)
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.assert or id =? IN.runtime_assert {
-        bl_eval_borrowed(kid(e 0))
-        bl_test_rr(RAX)
-        let ok=jcc32(CC_NE)
-        if na >? 1 {
-            let tm=bl_temps_n
-            let sm=bl_sp
-            bl_eval_borrowed(kid(e 1))
-            mov_rr(RDI  RAX)
-            bl_set_pos(nodes.ptr[e].pos)
-            rel_fixup_lea(RSI  0  XWord(loc_data(nodes.ptr[e].pos)))
-            bl_call_pos(rt("__assert_fail"))
-            b16(0x0B0F)
-            bl_temps_n=tm; bl_sp=sm
-        } else {
-            let cond=call_args_text(nodes.ptr[e].pos)
-            let msg="assertion failed"
-            if (cond as array<uint8>).length >? 0 and (cond as array<uint8>).length <=? 200 {msg="assertion failed: {cond}"}
-            rel_fixup_lea(RDI  0  XWord(str_data(msg)))
-            rel_fixup_lea(RSI  0  XWord(loc_data(nodes.ptr[e].pos)))
-            bl_set_pos(nodes.ptr[e].pos)
-            bl_call_pos(rt("__assert_fail"))
-            b16(0x0B0F)
-        }
-        patch_here(ok)
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.memcpy or id =? IN.memset {
-        let d_off=bl_tmp_alloc(8)
-        let s_off=bl_tmp_alloc(8)
-        bl_eval_borrowed(kid(e 0)); mov_mr_rbp(-d_off  RAX)
-        bl_eval_borrowed(kid(e 1)); mov_mr_rbp(-s_off  RAX)
-        bl_eval_borrowed(kid(e 2)); mov_rr(RCX  RAX)
-        mov_rm_rbp(RDI  -d_off)
-        if id =? IN.memcpy {
-            mov_rm_rbp(RSI  -s_off)
-            b16(0xA4F3) # rep movsb
-        } else {
-            mov_rm_rbp(RAX  -s_off)
-            b16(0xAAF3) # rep stosb
-        }
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.syscall {
-        let arg0=kid(e 0)
-        let base_off=bl_tmp_alloc(XWord(na * 8))
-        loop i in [0..na) {
-            bl_eval_borrowed(kid(e i))
-            mov_mr_rbp(-base_off + XWord(i * 8)  RAX)
-        }
-        let interruptible=false
-        if concurrency_runtime_needed and nodes.ptr[arg0].kind =? 'int_lit' {
-            let source_file=files.ptr[pos_file(nodes.ptr[e].pos)].path
-            let decl=BlWord(fns.ptr[bl_cur_fi].decl)
-            let runtime_output=decl not=? 0 and source_file =? "{lib_dir}/core/rt.jo" and name_of(BlWord(nodes.ptr[decl].name)) =? "__write_fd"
-            if not runtime_output and source_file not=? "{lib_dir}/std/tasks.jo" and source_file not=? "{lib_dir}/std/fork_join.jo" {
-                let number=nodes.ptr[arg0].ival
-                interruptible=(number >=? 0 and number <=? 2) or number =? 7 or number =? 16 or number =? 17 or number =? 19 or number =? 20 or number =? 35 or (number >=? 42 and number <=? 47) or number =? 61 or number =? 74 or number =? 75 or number =? 202 or number =? 288
-            }
-        }
-        if interruptible {
-            let retry_top=XWord(x_code[0].length)
-            bl_call_pos(rt("__task_canceled"))
-            bl_test_rr(RAX)
-            let canceled_j=jcc32(CC_NE)
-            loop i in [0..na) {mov_rm_rbp(XWord(BL_SYSCALL_REGS[i & 7])  -base_off + XWord(i * 8))}
-            b16(0x050F) # syscall
-            bl_cmp_imm(RAX  -4)
-            let retry_j=jcc32(CC_E)
-            patch_branch(retry_j  retry_top)
-            let done_j=jmp32()
-            patch_here(canceled_j)
-            mov_imm(RAX  -125)
-            patch_here(done_j)
-            bl_last_owned=false
-            return
-        }
-        loop i in [0..na) {mov_rm_rbp(XWord(BL_SYSCALL_REGS[i & 7])  -base_off + XWord(i * 8))}
-        b16(0x050F) # syscall
-        bl_last_owned=false
-        return
-    }
-    if id =? IN.push {
+let bl_intr_disp:array<uint8>=[]
+let bl_intr_disp_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let bl_intr_disp_n:BlWord=0
+
+bl_intr_init_disp=():>void=>$unsafe {
+    if bl_intr_disp_n <? -999999 {bl_intr_init_disp(); return}
+    let cap:BlWord=128
+    bl_intr_disp=fill(uint8(0) cap)
+    bl_intr_disp_p=bl_intr_disp.ptr
+    bl_intr_disp_n=cap
+    let dp=bl_intr_disp_p
+    dp[int64(IN.len)]=uint8(1); dp[int64(IN.arrcap)]=uint8(1)
+    dp[int64(IN.push)]=uint8(2)
+    dp[int64(IN.arrdata)]=uint8(3); dp[int64(IN.task_data)]=uint8(3)
+    dp[int64(IN.reserve)]=uint8(4)
+    dp[int64(IN.resize)]=uint8(5); dp[int64(IN.truncate)]=uint8(5); dp[int64(IN.setlen)]=uint8(5)
+    dp[int64(IN.panic)]=uint8(6); dp[int64(IN.assert)]=uint8(6); dp[int64(IN.runtime_assert)]=uint8(6)
+    dp[int64(IN.pop)]=uint8(7)
+    dp[int64(IN.clear)]=uint8(8)
+    dp[int64(IN.insert)]=uint8(9); dp[int64(IN.remove)]=uint8(9)
+    dp[int64(IN.extend)]=uint8(10)
+    dp[int64(IN.memcpy)]=uint8(11); dp[int64(IN.memset)]=uint8(11); dp[int64(IN.syscall)]=uint8(11); dp[int64(IN.relocate)]=uint8(11)
+    dp[int64(IN.setjmp)]=uint8(12); dp[int64(IN.longjmp)]=uint8(12); dp[int64(IN.jump)]=uint8(12); dp[int64(IN.clone_thread)]=uint8(12); dp[int64(IN.atomic_add)]=uint8(12); dp[int64(IN.atomic_cas)]=uint8(12); dp[int64(IN.stack_ptr)]=uint8(12); dp[int64(IN.cpu_features)]=uint8(12); dp[int64(IN.sqrt)]=uint8(12); dp[int64(IN.callc)]=uint8(12); dp[int64(IN.zeroed)]=uint8(12)
+    dp[int64(IN.to_bytes)]=uint8(13)
+    dp[int64(IN.static_assert)]=uint8(14)
+    dp[int64(IN.embed)]=uint8(15)
+    dp[int64(IN.argv)]=uint8(16)
+    dp[int64(IN.json_fields)]=uint8(17)
+    dp[int64(IN.fmt_struct)]=uint8(18)
+}
+
+bl_intr_push=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_push(0); return}
         let a0=kid(e 0)
         let a1=kid(e 1)
         let at=prune(ntype(a0))
@@ -9485,67 +9069,97 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         }
         bl_last_owned=false
         return
-    }
-    if id =? IN.clear {
+}
+
+bl_intr_arrdata=(e:BlWord id:IN):>void=>$unsafe {
+    if e <? -999999 {bl_intr_arrdata(0 id); return}
         let a0=kid(e 0)
         let at=prune(ntype(a0))
-        let et=prune(BlWord(types.ptr[at].elem))
-        let esz=XWord(owner_stride(et))
-        let poff=bl_tmp_alloc(8)
-        bl_place_addr(a0  true)
-        mov_mr_rbp(-poff  RAX)
-        mov_rm(RAX  RAX  0)
-        bl_test_rr(RAX)
-        let is_null=jcc32(CC_E)
-        mov_rm(RCX  RAX  0)
-        bl_cmp_imm(RCX  1)
-        let is_shared_j=jcc32(CC_NE)
-        if is_managed(et) {
-            let arr_off=bl_tmp_alloc(8)
-            let ioff=bl_tmp_alloc(8)
-            let noff=bl_tmp_alloc(8)
-            let ea_off=bl_tmp_alloc(8)
-            mov_mr_rbp(-arr_off  RAX)
-            mov_rm(RCX  RAX  8)
-            bl_test_rr(RCX)
-            let skip_d=jcc32(CC_LE)
-            mov_mr_rbp(-noff  RCX)
-            b16(0xC031)
-            mov_mr_rbp(-ioff  RAX)
-            let ltop=XWord(x_code[0].length)
-            mov_rm_rbp(RAX  -arr_off)
-            mov_rm_rbp(RCX  -ioff)
-            bl_imul_imm(RCX  esz)
-            op_rr(0x01  true  RCX  RAX)
+        let need_uniq=id =? IN.arrdata and types.ptr[at].kind =? 'array' and data_writable(a0) and not is_uniq_array(a0) and not ptr_read_only(e)
+        let a0_off:XWord=if need_uniq and not bl_fn_exact {bl_plain_local_off(a0)} else {0}
+        let a0_fidx:BlWord=if need_uniq and not bl_fn_exact and a0_off <=? 0 {bl_plain_field_arr_base(a0)} else {-1}
+        let a0_foff:XWord=bl_pfa_off
+        if need_uniq and (a0_off >? 0 or a0_fidx >=? 0) {
+            if bl_sp_mode {
+                let at0=BlWord(nodes.ptr[a0].type)
+                if (bl_ty_info.ptr[at0] & 1) =? 0 and bl_sp_tinfo_miss(at0) =? 0 {return}
+                if a0_fidx >=? 0 {
+                    let bt0=BlWord(nodes.ptr[BlWord(nodes.ptr[a0].a)].type)
+                    if (bl_ty_info.ptr[bt0] & 1) =? 0 and bl_sp_tinfo_miss(bt0) =? 0 {return}
+                    bl_scan_nodes += 2
+                } else {
+                    bl_scan_nodes += 1
+                }
+            }
+            if a0_off >? 0 {
+                mov_rm_rbp(RAX  -a0_off)
+            } else {
+                let ls=bl_locs.ptr + a0_fidx
+                if ls[0].kind =? int8(1) {
+                    mov_rm_rbp(RAX  -XWord(ls[0].off))
+                    mov_rm(RAX  RAX  a0_foff)
+                } else {
+                    mov_rm_rbp(RAX  -XWord(ls[0].off) + a0_foff)
+                }
+            }
+            bl_test_rr(RAX)
+            let is_null=jcc32(CC_E)
+            bl_cmp_m64_imm(RAX  0  1)
+            let uniq_ok=jcc32(CC_E)
+            mov_rr(RDI  RAX)
+            bl_call_pos(lf_helper(HK.arruniq at 0))
+            if a0_off >? 0 {
+                mov_mr_rbp(-a0_off  RAX)
+            } else {
+                let ls=bl_locs.ptr + a0_fidx
+                if ls[0].kind =? int8(1) {
+                    mov_rm_rbp(R10  -XWord(ls[0].off))
+                    mov_mr(R10  a0_foff  RAX)
+                } else {
+                    mov_mr_rbp(-XWord(ls[0].off) + a0_foff  RAX)
+                }
+            }
+            patch_here(uniq_ok)
             bl_add_imm(RAX  24)
-            mov_mr_rbp(-ea_off  RAX)
-            bl_drop_at_reg(RAX  et)
-            mov_rm_rbp(RAX  -ea_off)
-            bl_zero_mem(RAX  0  esz)
-            mov_rm_rbp(RCX  -ioff)
-            bl_add_imm(RCX  1)
-            mov_mr_rbp(-ioff  RCX)
-            mov_rm_rbp(RDX  -noff)
-            op_rr(0x39  true  RDX  RCX)
-            let back=jcc32(CC_L)
-            patch_branch(back  ltop)
-            patch_here(skip_d)
-            mov_rm_rbp(RAX  -arr_off)
+            let done_data=jmp32()
+            patch_here(is_null)
+            if dewy_at(nodes.ptr[e].pos) {
+                rel_fixup_lea(RAX  0  XWord(str_data("")))
+                bl_add_imm(RAX  24)
+            }
+            patch_here(done_data)
+            bl_last_owned=false
+            return
         }
-        b16(0xC931) # xor ecx, ecx
-        mov_mr(RAX  8  RCX)
-        let done_j=jmp32()
-        patch_here(is_shared_j)
-        bl_rc_dec_ty(at)
-        mov_rm_rbp(R10  -poff)
-        b16(0xC031)
-        mov_mr(R10  0  RAX)
-        patch_here(done_j)
-        patch_here(is_null)
+        if need_uniq {
+            let poff=bl_tmp_alloc(8)
+            bl_place_addr(a0  true)
+            mov_mr_rbp(-poff  RAX)
+            mov_rm(RAX  RAX  0)
+            bl_arr_unique_rax(at)
+            mov_rm_rbp(R10  -poff)
+            mov_mr(R10  0  RAX)
+        } else {
+            bl_eval_borrowed(a0)
+        }
+        if id =? IN.arrdata and dewy_at(nodes.ptr[e].pos) {
+            bl_test_rr(RAX)
+            let non_null=jcc32(CC_NE)
+            rel_fixup_lea(RAX  0  XWord(str_data("")))
+            patch_here(non_null)
+            bl_add_imm(RAX  24)
+        } else {
+            bl_test_rr(RAX)
+            let is_null=jcc32(CC_E)
+            bl_add_imm(RAX  24)
+            patch_here(is_null)
+        }
         bl_last_owned=false
         return
-    }
-    if id =? IN.reserve {
+}
+
+bl_intr_reserve=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_reserve(0); return}
         let a0=kid(e 0)
         let a1=kid(e 1)
         let at=prune(ntype(a0))
@@ -9571,8 +9185,10 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_call_pos(rt("__arr_reserve"))
         bl_last_owned=false
         return
-    }
-    if id =? IN.resize or id =? IN.truncate or id =? IN.setlen {
+}
+
+bl_intr_resize_like=(e:BlWord id:IN):>void=>$unsafe {
+    if e <? -999999 {bl_intr_resize_like(0 id); return}
         let a0=kid(e 0)
         let a1=kid(e 1)
         let at=prune(ntype(a0))
@@ -9659,8 +9275,278 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_call_pos(rt("__arr_resize"))
         bl_last_owned=false
         return
+}
+
+bl_intr_assert_panic=(e:BlWord id:IN na:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_assert_panic(0 id na); return}
+    if id =? IN.panic {
+        if na >? 0 {
+            bl_eval_borrowed(kid(e 0))
+            mov_rr(RDI  RAX)
+        } else {
+            rel_fixup_lea(RDI  0  XWord(str_data("panic")))
+        }
+        bl_set_pos(nodes.ptr[e].pos)
+        bl_call_pos(rt("__panic"))
+        b16(0x0B0F)
+        bl_last_owned=false
+        return
     }
-    if id =? IN.extend {
+    if id =? IN.assert or id =? IN.runtime_assert {
+        bl_eval_borrowed(kid(e 0))
+        bl_test_rr(RAX)
+        let ok=jcc32(CC_NE)
+        if na >? 1 {
+            let tm=bl_temps_n
+            let sm=bl_sp
+            bl_eval_borrowed(kid(e 1))
+            mov_rr(RDI  RAX)
+            bl_set_pos(nodes.ptr[e].pos)
+            rel_fixup_lea(RSI  0  XWord(loc_data(nodes.ptr[e].pos)))
+            bl_call_pos(rt("__assert_fail"))
+            b16(0x0B0F)
+            bl_temps_n=tm; bl_sp=sm
+        } else {
+            let cond=call_args_text(nodes.ptr[e].pos)
+            let msg="assertion failed"
+            if (cond as array<uint8>).length >? 0 and (cond as array<uint8>).length <=? 200 {msg="assertion failed: {cond}"}
+            rel_fixup_lea(RDI  0  XWord(str_data(msg)))
+            rel_fixup_lea(RSI  0  XWord(loc_data(nodes.ptr[e].pos)))
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__assert_fail"))
+            b16(0x0B0F)
+        }
+        patch_here(ok)
+        bl_last_owned=false
+        return
+    }
+}
+
+bl_intr_pop=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_pop(0); return}
+        let a0=kid(e 0)
+        let at=prune(ntype(a0))
+        let et=prune(BlWord(types.ptr[at].elem))
+        let esz=XWord(owner_stride(et))
+        let poff=bl_tmp_alloc(8)
+        bl_place_addr(a0  true)
+        mov_mr_rbp(-poff  RAX)
+        mov_rm(RAX  RAX  0)
+        if not is_uniq_array(a0) {
+            bl_arr_unique_rax(at)
+            mov_rm_rbp(R10  -poff)
+            mov_mr(R10  0  RAX)
+        }
+        b16(0xC931)
+        bl_test_rr(RAX)
+        let is_null=jcc32(CC_E)
+        mov_rm(RCX  RAX  8)
+        patch_here(is_null)
+        bl_test_rr(RCX)
+        let non_empty=jcc32(CC_NE)
+        rel_fixup_lea(RDI  0  XWord(str_data("pop() from an empty array")))
+        bl_set_pos(nodes.ptr[e].pos)
+        bl_call_pos(rt("__panic"))
+        b16(0x0B0F)
+        patch_here(non_empty)
+        bl_add_imm(RCX  -1)
+        mov_mr(RAX  8  RCX)
+        bl_imul_imm(RCX  esz)
+        op_rr(0x01  true  RCX  RAX)
+        bl_add_imm(RAX  24)
+        let ea_off=bl_tmp_alloc(8)
+        mov_mr_rbp(-ea_off  RAX)
+        if vc(et) =? VC_AGG {
+            let rslot=bl_tmp_alloc(XWord(tsize(et))  XWord(talign(et)))
+            lea_rbp(RDI  -rslot)
+            bl_copy_mem(RDI  RAX  XWord(tsize(et)))
+            if is_managed(et) {
+                mov_rm_rbp(RAX  -ea_off)
+                bl_zero_mem(RAX  0  esz)
+            }
+            lea_rbp(RAX  -rslot)
+            bl_last_owned=true
+            bl_last_slot=rslot
+            return
+        }
+        bl_load_val(et  RAX  0)
+        if is_managed(et) {
+            let voff=bl_tmp_alloc(8)
+            bl_save_res(et  voff)
+            mov_rm_rbp(R10  -ea_off)
+            bl_zero_mem(R10  0  esz)
+            bl_load_res(et  voff)
+        }
+        bl_last_owned=true
+        bl_last_slot=-1
+        return
+}
+
+bl_intr_clear=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_clear(0); return}
+        let a0=kid(e 0)
+        let at=prune(ntype(a0))
+        let et=prune(BlWord(types.ptr[at].elem))
+        let esz=XWord(owner_stride(et))
+        let poff=bl_tmp_alloc(8)
+        bl_place_addr(a0  true)
+        mov_mr_rbp(-poff  RAX)
+        mov_rm(RAX  RAX  0)
+        bl_test_rr(RAX)
+        let is_null=jcc32(CC_E)
+        mov_rm(RCX  RAX  0)
+        bl_cmp_imm(RCX  1)
+        let is_shared_j=jcc32(CC_NE)
+        if is_managed(et) {
+            let arr_off=bl_tmp_alloc(8)
+            let ioff=bl_tmp_alloc(8)
+            let noff=bl_tmp_alloc(8)
+            let ea_off=bl_tmp_alloc(8)
+            mov_mr_rbp(-arr_off  RAX)
+            mov_rm(RCX  RAX  8)
+            bl_test_rr(RCX)
+            let skip_d=jcc32(CC_LE)
+            mov_mr_rbp(-noff  RCX)
+            b16(0xC031)
+            mov_mr_rbp(-ioff  RAX)
+            let ltop=XWord(x_code[0].length)
+            mov_rm_rbp(RAX  -arr_off)
+            mov_rm_rbp(RCX  -ioff)
+            bl_imul_imm(RCX  esz)
+            op_rr(0x01  true  RCX  RAX)
+            bl_add_imm(RAX  24)
+            mov_mr_rbp(-ea_off  RAX)
+            bl_drop_at_reg(RAX  et)
+            mov_rm_rbp(RAX  -ea_off)
+            bl_zero_mem(RAX  0  esz)
+            mov_rm_rbp(RCX  -ioff)
+            bl_add_imm(RCX  1)
+            mov_mr_rbp(-ioff  RCX)
+            mov_rm_rbp(RDX  -noff)
+            op_rr(0x39  true  RDX  RCX)
+            let back=jcc32(CC_L)
+            patch_branch(back  ltop)
+            patch_here(skip_d)
+            mov_rm_rbp(RAX  -arr_off)
+        }
+        b16(0xC931) # xor ecx, ecx
+        mov_mr(RAX  8  RCX)
+        let done_j=jmp32()
+        patch_here(is_shared_j)
+        bl_rc_dec_ty(at)
+        mov_rm_rbp(R10  -poff)
+        b16(0xC031)
+        mov_mr(R10  0  RAX)
+        patch_here(done_j)
+        patch_here(is_null)
+        bl_last_owned=false
+        return
+}
+
+bl_intr_insert_remove=(e:BlWord id:IN):>void=>$unsafe {
+    if e <? -999999 {bl_intr_insert_remove(0 id); return}
+    if id =? IN.insert {
+        let a0=kid(e 0)
+        let a1=kid(e 1)
+        let a2=kid(e 2)
+        let at=prune(ntype(a0))
+        let et=prune(BlWord(types.ptr[at].elem))
+        let esz=XWord(owner_stride(et))
+        let evc=vc(et)
+        let poff=bl_tmp_alloc(8)
+        let ioff=bl_tmp_alloc(8)
+        bl_place_addr(a0  true)
+        if bl_bail {return}
+        mov_mr_rbp(-poff  RAX)
+        bl_eval_borrowed(a1)
+        if bl_bail {return}
+        mov_mr_rbp(-ioff  RAX)
+        bl_eval_owned(a2)
+        if bl_bail {return}
+        let voff:XWord=0
+        if evc =? VC_AGG {voff=bl_last_slot}
+        else {voff=bl_tmp_alloc(8); bl_save_res(et  voff)}
+        bl_last_owned=false
+        if not is_uniq_array(a0) {
+            mov_rm_rbp(R10  -poff)
+            mov_rm(RAX  R10  0)
+            bl_arr_unique_rax(at)
+            mov_rm_rbp(R10  -poff)
+            mov_mr(R10  0  RAX)
+        }
+        mov_rm_rbp(RDI  -poff)
+        mov_imm(RSI  esz)
+        mov_rm_rbp(RDX  -ioff)
+        bl_set_pos(nodes.ptr[e].pos)
+        bl_call_pos(rt("__arr_insert_slot"))
+        if evc =? VC_AGG {
+            lea_rbp(RSI  -voff)
+            bl_copy_mem(RAX  RSI  XWord(tsize(et)))
+        } else if evc =? VC_FLT {
+            sse_rm(bl_fpre(et)  0x10  0  RBP  -voff)
+            sse_rm(bl_fpre(et)  0x11  0  RAX  0)
+        } else {
+            mov_rm_rbp(RCX  -voff)
+            store_sized(RAX  0  RCX  XWord(tsize(et)))
+        }
+        bl_last_owned=false
+        return
+    }
+    if id =? IN.remove {
+        let a0=kid(e 0)
+        let a1=kid(e 1)
+        let at=prune(ntype(a0))
+        let et=prune(BlWord(types.ptr[at].elem))
+        let esz=XWord(owner_stride(et))
+        let poff=bl_tmp_alloc(8)
+        let ioff=bl_tmp_alloc(8)
+        bl_place_addr(a0  true)
+        mov_mr_rbp(-poff  RAX)
+        bl_eval_borrowed(a1)
+        mov_mr_rbp(-ioff  RAX)
+        mov_rm_rbp(RAX  -poff)
+        mov_rm(RAX  RAX  0)
+        if not is_uniq_array(a0) {
+            bl_arr_unique_rax(at)
+            mov_rm_rbp(R10  -poff)
+            mov_mr(R10  0  RAX)
+        }
+        mov_rm_rbp(RCX  -ioff)
+        bl_bounds_check(nodes.ptr[e].pos)
+        bl_imul_imm(RCX  esz)
+        op_rr(0x01  true  RCX  RAX)
+        bl_add_imm(RAX  24)
+        if vc(et) =? VC_AGG {
+            let rslot=bl_tmp_alloc(XWord(tsize(et))  XWord(talign(et)))
+            lea_rbp(RDI  -rslot)
+            bl_copy_mem(RDI  RAX  XWord(tsize(et)))
+            mov_rm_rbp(RDI  -poff)
+            mov_imm(RSI  esz)
+            mov_rm_rbp(RDX  -ioff)
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__arr_remove_slot"))
+            lea_rbp(RAX  -rslot)
+            bl_last_owned=true
+            bl_last_slot=rslot
+            return
+        }
+        bl_load_val(et  RAX  0)
+        let voff=bl_tmp_alloc(8)
+        bl_save_res(et  voff)
+        mov_rm_rbp(RDI  -poff)
+        mov_imm(RSI  esz)
+        mov_rm_rbp(RDX  -ioff)
+        bl_set_pos(nodes.ptr[e].pos)
+        bl_call_pos(rt("__arr_remove_slot"))
+        bl_load_res(et  voff)
+        bl_last_owned=true
+        bl_last_slot=-1
+        return
+    }
+}
+
+bl_intr_extend=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_extend(0); return}
         let a0=kid(e 0)
         let a1=kid(e 1)
         let at=prune(ntype(a0))
@@ -9844,6 +9730,65 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_rc_dec_ty(at)
         bl_last_owned=false
         return
+}
+
+bl_intr_mem_sys=(e:BlWord id:IN na:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_mem_sys(0 id na); return}
+    if id =? IN.memcpy or id =? IN.memset {
+        let d_off=bl_tmp_alloc(8)
+        let s_off=bl_tmp_alloc(8)
+        bl_eval_borrowed(kid(e 0)); mov_mr_rbp(-d_off  RAX)
+        bl_eval_borrowed(kid(e 1)); mov_mr_rbp(-s_off  RAX)
+        bl_eval_borrowed(kid(e 2)); mov_rr(RCX  RAX)
+        mov_rm_rbp(RDI  -d_off)
+        if id =? IN.memcpy {
+            mov_rm_rbp(RSI  -s_off)
+            b16(0xA4F3) # rep movsb
+        } else {
+            mov_rm_rbp(RAX  -s_off)
+            b16(0xAAF3) # rep stosb
+        }
+        bl_last_owned=false
+        return
+    }
+    if id =? IN.syscall {
+        let arg0=kid(e 0)
+        let base_off=bl_tmp_alloc(XWord(na * 8))
+        loop i in [0..na) {
+            bl_eval_borrowed(kid(e i))
+            mov_mr_rbp(-base_off + XWord(i * 8)  RAX)
+        }
+        let interruptible=false
+        if concurrency_runtime_needed and nodes.ptr[arg0].kind =? 'int_lit' {
+            let source_file=files.ptr[pos_file(nodes.ptr[e].pos)].path
+            let decl=BlWord(fns.ptr[bl_cur_fi].decl)
+            let runtime_output=decl not=? 0 and source_file =? "{lib_dir}/core/rt.jo" and name_of(BlWord(nodes.ptr[decl].name)) =? "__write_fd"
+            if not runtime_output and source_file not=? "{lib_dir}/std/tasks.jo" and source_file not=? "{lib_dir}/std/fork_join.jo" {
+                let number=nodes.ptr[arg0].ival
+                interruptible=(number >=? 0 and number <=? 2) or number =? 7 or number =? 16 or number =? 17 or number =? 19 or number =? 20 or number =? 35 or (number >=? 42 and number <=? 47) or number =? 61 or number =? 74 or number =? 75 or number =? 202 or number =? 288
+            }
+        }
+        if interruptible {
+            let retry_top=XWord(x_code[0].length)
+            bl_call_pos(rt("__task_canceled"))
+            bl_test_rr(RAX)
+            let canceled_j=jcc32(CC_NE)
+            loop i in [0..na) {mov_rm_rbp(XWord(BL_SYSCALL_REGS[i & 7])  -base_off + XWord(i * 8))}
+            b16(0x050F) # syscall
+            bl_cmp_imm(RAX  -4)
+            let retry_j=jcc32(CC_E)
+            patch_branch(retry_j  retry_top)
+            let done_j=jmp32()
+            patch_here(canceled_j)
+            mov_imm(RAX  -125)
+            patch_here(done_j)
+            bl_last_owned=false
+            return
+        }
+        loop i in [0..na) {mov_rm_rbp(XWord(BL_SYSCALL_REGS[i & 7])  -base_off + XWord(i * 8))}
+        b16(0x050F) # syscall
+        bl_last_owned=false
+        return
     }
     if id =? IN.relocate {
         let a0=kid(e 0)
@@ -9894,8 +9839,140 @@ bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
-    if id =? IN.json_fields {bl_eval_json_fields(e); return}
-    if id =? IN.fmt_struct {bl_eval_fmt_struct(e); return}
+}
+
+bl_intr_rare=(e:BlWord id:IN na:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_intr_rare(0 id na); return}
+    if id =? IN.setjmp or id =? IN.longjmp or id =? IN.jump or id =? IN.clone_thread or id =? IN.atomic_add or id =? IN.atomic_cas or id =? IN.stack_ptr or id =? IN.cpu_features {
+        let base_off:XWord=if na >? 0 {bl_tmp_alloc(XWord(na * 8))} else {0}
+        loop i in [0..na) {
+            bl_eval_borrowed(kid(e i))
+            if bl_bail {return}
+            mov_mr_rbp(-base_off + XWord(i * 8)  RAX)
+        }
+        loop i in [0..na) {mov_rm_rbp(XWord(int_arg_regs.ptr[i])  -base_off + XWord(i * 8))}
+        let code:XWord=if id =? IN.setjmp {2} else if id =? IN.longjmp {3} else if id =? IN.jump {4} else if id =? IN.clone_thread {5} else if id =? IN.atomic_add {6} else if id =? IN.atomic_cas {7} else if id =? IN.stack_ptr {8} else {9}
+        if code <=? 4 {bl_set_pos(nodes.ptr[e].pos)}
+        bl_emit_stub_call(code)
+        bl_last_owned=false
+        return
+    }
+    if id =? IN.sqrt {
+        let a0=kid(e 0)
+        bl_eval_borrowed(a0)
+        sse_rr(bl_fpre(ntype(a0))  0x51  0  0) # sqrtsd/sqrtss xmm0, xmm0
+        bl_last_owned=false
+        return
+    }
+    if id =? IN.callc {
+        let base_off=bl_tmp_alloc(XWord(na * 8))
+        loop i in [0..na) {
+            let arg=kid(e i)
+            let at=prune(ntype(arg))
+            bl_eval_borrowed(arg)
+            if vc(at) =? VC_FLT {sse_rm(bl_fpre(at)  0x11  0  RBP  -base_off + XWord(i * 8))}
+            else {mov_mr_rbp(-base_off + XWord(i * 8)  RAX)}
+        }
+        let int_i:BlWord=0
+        let flt_i:BlWord=0
+        loop i in [1..na) {
+            let at=prune(ntype(kid(e i)))
+            let disp:XWord=-base_off + XWord(i * 8)
+            if vc(at) =? VC_FLT {
+                sse_rm(bl_fpre(at)  0x10  XWord(flt_i)  RBP  disp)
+                flt_i += 1
+            } else {
+                mov_rm_rbp(XWord(int_arg_regs.ptr[int_i])  disp)
+                int_i += 1
+            }
+        }
+        mov_rm_rbp(R11  -base_off)
+        bl_set_pos(nodes.ptr[e].pos)
+        b24(0xD3FF41) # call r11
+        bl_call_site()
+        bl_last_owned=false
+        return
+    }
+    if id =? IN.zeroed {
+        let t=prune(ntype(e))
+        if vc(t) =? VC_AGG {
+            let sz=XWord(tsize(t))
+            let off=bl_tmp_alloc(sz  XWord(talign(t)))
+            bl_zero_mem(RBP  -off  sz)
+            lea_rbp(RAX  -off)
+            bl_last_owned=true
+            bl_last_slot=off
+            return
+        }
+        if vc(t) =? VC_FLT {
+            sse_rr(0  0x57  0  0)
+            bl_last_owned=false
+            return
+        }
+        b16(0xC031) # xor eax, eax
+        bl_last_owned=is_managed(t)
+        bl_last_slot=-1
+        return
+    }
+}
+
+bl_eval_intrinsic=(e:BlWord):>void=>$unsafe {
+    if bl_bail {return}
+    if bl_sp_mode and not bl_sp_intrinsic_ok(e) {bl_bail=true; return}
+    if effects_active or effect_policy.prohibitions not=? 0 {effect_lower_intrinsic(bl_cur_fi  e)}
+    let id=nodes.ptr[e].aux as IN
+    let idi=BlWord(int64(id))
+    if bl_intr_disp_n =? 0 {bl_intr_init_disp()}
+    let grp:BlWord=if idi >=? 0 and idi <? bl_intr_disp_n {BlWord(bl_intr_disp_p[idi])} else {0}
+    match grp {
+        <1> => {
+        let a0=kid(e 0)
+        let at=prune(ntype(a0))
+        if id =? IN.len and types.ptr[at].kind =? 'fixed' {
+            bl_eval_borrowed(a0)
+            mov_imm(RAX  XWord(fixed_len(at)))
+            bl_last_owned=false
+            return
+        }
+        bl_eval_borrowed(a0)
+        bl_test_rr(RAX)
+        let is_null=jcc32(CC_E)
+        mov_rm(RAX  RAX  if id =? IN.arrcap {16} else {8})
+        patch_here(is_null)
+        bl_last_owned=false
+        return
+        }
+        <2> => {bl_intr_push(e)}
+        <3> => {bl_intr_arrdata(e id)}
+        <4> => {bl_intr_reserve(e)}
+        <5> => {bl_intr_resize_like(e id)}
+        <6> => {bl_intr_assert_panic(e id nkids(e))}
+        <7> => {bl_intr_pop(e)}
+        <8> => {bl_intr_clear(e)}
+        <9> => {bl_intr_insert_remove(e id)}
+        <10> => {bl_intr_extend(e)}
+        <11> => {bl_intr_mem_sys(e id nkids(e))}
+        <12> => {bl_intr_rare(e id nkids(e))}
+        <13> => {
+        bl_eval(kid(e 0))
+        return
+        }
+        <14> => {bl_last_owned=false}
+        <15> => {
+        rel_fixup_lea(RAX  0  XWord(str_data_id(BlWord(node_sval(nodes.ptr[e].op_ext)))))
+        bl_last_owned=false
+        return
+        }
+        <16> => {
+        rel_fixup_lea(RAX  1  0)
+        mov_rm(RAX  RAX  0)
+        bl_last_owned=false
+        return
+        }
+        <17> => {bl_eval_json_fields(e)}
+        <18> => {bl_eval_fmt_struct(e)}
+        _ => {}
+    }
 }
 
 bl_eval_str_interp=(e:BlWord):>void=>$unsafe {
@@ -11684,45 +11761,13 @@ bl_emit_refinement_check=(e:BlWord self_off:XWord call_e:BlWord call_base_off:XW
     }
 }
 
-bl_eval_conv=(e:BlWord):>void=>$unsafe {
-    let cv=nodes.ptr[e].aux as CV
-    let to=prune(ntype(e))
-    let a:BlWord=BlWord(nodes.ptr[e].a)
-    let fr=prune(ntype(a))
-    if bl_sp_mode and (fr =? T_NEVER or to =? T_NEVER) {bl_bail=true; return}
-    if cv =? CV.fixed_store {
-        if bl_sp_mode {
-            if not bl_exact_store_ok(e) {bl_bail=true; return}
-            if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
-            bl_sp_mode=false
-            let saved_sj=bl_sp_has_joins
-            bl_sp_has_joins=false
-            bl_eval_exact_store(e)
-            bl_sp_has_joins=saved_sj
-            bl_sp_mode=true
-            return
-        }
-        bl_eval_exact_store(e)
-        return
-    }
-    if bl_fn_exact and ((exact_word_reads.length >? 0 and exact_word_reads.has(e)) or (exact_progress_math.length >? 0 and exact_progress_math.has(e))) {
-        if bl_sp_mode and ((bl_tinfo(to) & 13) not=? 5 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
-        bl_eval_borrowed(a)
-        if bl_bail {return}
-        if quantity_base(fr) =? T_MATH_INT {
-            if bl_is_small_math(a) {bl_sh_imm(7  RAX  1)}
-            else {bl_math_signed_rax(nodes.ptr[e].pos)}
-        }
-        bl_last_owned=false
-        return
-    }
-    if bl_sp_mode and bl_fn_exact and exact_map_active and exact_map_stores.has(e) {bl_bail=true; return}
-    if bl_fn_exact and exact_has_node(a) {
+bl_eval_conv_exact=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>bool=>$unsafe {
+    if e <? -999999 {return bl_eval_conv_exact(0 cv to a fr)}
         if cv =? CV.saturate_int {
             let t=exact_representation(to)
             if bl_sp_mode {
-                if not (bl_type_ok(to) and is_int(t) and types.ptr[t].bits <=? 64 and (bl_exact_1word_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return}
-                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+                if not (bl_type_ok(to) and is_int(t) and types.ptr[t].bits <=? 64 and (bl_exact_1word_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return true}
+                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
             }
             let bits:BlWord=BlWord(types.ptr[t].bits)
             let to_sg=types.ptr[t].sign
@@ -11757,7 +11802,7 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
                 }
                 bl_norm(RAX  t)
                 bl_last_owned=false
-                return
+                return true
             }
             bl_eval_exact_i128(a)
             bl_sp_mode=ssp
@@ -11794,12 +11839,12 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
             patch_here(done_ok)
             bl_norm(RAX  t)
             bl_last_owned=false
-            return
+            return true
         }
         if cv =? CV.wrap_int {
             if bl_sp_mode {
-                if not (bl_type_ok(to) and is_int(exact_representation(to)) and (bl_exact_low_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return}
-                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+                if not (bl_type_ok(to) and is_int(exact_representation(to)) and (bl_exact_low_ok(a) or bl_exact_2word_ok(a))) {bl_bail=true; return true}
+                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
                 bl_sp_mode=false
                 bl_eval_exact_low(a)
                 bl_sp_mode=true
@@ -11808,15 +11853,15 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
             }
             bl_norm(RAX  exact_representation(to))
             bl_last_owned=false
-            return
+            return true
         }
         if cv =? CV.int_ or cv =? CV.none_ {
             if quantity_base(to) =? T_MATH_INT {
                 if bl_sp_mode {
-                    if not bl_type_ok(to) {bl_bail=true; return}
+                    if not bl_type_ok(to) {bl_bail=true; return true}
                     let ok1=exact_bits(a) <=? 64 and bl_exact_1word_ok(a)
-                    if not ok1 and not bl_exact_2word_ok(a) {bl_bail=true; return}
-                    if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+                    if not ok1 and not bl_exact_2word_ok(a) {bl_bail=true; return true}
+                    if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
                     if not ok1 or exact_small_math(a) <? 0 {bl_scan_calls += 1; bl_scan_managed=true}
                 }
                 if bl_exact_is_1word(a) {
@@ -11831,7 +11876,7 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
                         bl_last_owned=true
                         bl_last_slot=-1
                     }
-                    return
+                    return true
                 }
                 let ssp=bl_sp_mode; bl_sp_mode=false
                 bl_eval_exact_i128(a)
@@ -11860,11 +11905,11 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
                 patch_here(done_j)
                 bl_last_owned=true
                 bl_last_slot=-1
-                return
+                return true
             }
             if bl_sp_mode {
-                if (bl_tinfo(to) & 13) not=? 5 or not (bl_exact_1word_ok(a) or bl_exact_2word_ok(a)) {bl_bail=true; return}
-                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+                if (bl_tinfo(to) & 13) not=? 5 or not (bl_exact_1word_ok(a) or bl_exact_2word_ok(a)) {bl_bail=true; return true}
+                if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return true}
                 bl_sp_mode=false
                 bl_eval_exact_low(a)
                 bl_sp_mode=true
@@ -11873,46 +11918,13 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
             }
             if cv =? CV.int_ {bl_norm(RAX  to)}
             bl_last_owned=false
-            return
+            return true
         }
-    }
-    if cv =? CV.none_ or cv =? CV.quantity_const or cv =? CV.ptr {
-        if bl_sp_mode and ((bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
-        bl_eval(a)
-        return
-    }
-    if cv =? CV.refinement {
-        if bl_sp_mode {
-            if (bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0 {bl_bail=true; return}
-            if nodes.ptr[e].ival not=? 1 {
-                if not bl_refinement_simple_ok(e) {bl_bail=true; return}
-                if bl_scan_loops >? 0 {bl_scan_ref_in_loop=true}
-                bl_scan_calls += 1
-            }
-        }
-        bl_eval(a)
-        if bl_bail {return}
-        if nodes.ptr[e].ival not=? 1 {
-            let was_owned=bl_last_owned
-            let was_slot=bl_last_slot
-            let voff=bl_tmp_alloc(8)
-            mov_mr_rbp(-voff  RAX)
-            bl_emit_refinement_check(e  voff  0  0  0)
-            mov_rm_rbp(RAX  -voff)
-            bl_last_owned=was_owned
-            bl_last_slot=was_slot
-        }
-        return
-    }
-    if cv =? CV.explicit_copy {
-        if bl_sp_mode and ((bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
-        if copies_on {copy_explicit[a]=true}
-        bl_eval(a)
-        if copies_on {copy_explicit.remove(a);}
-        if bl_bail {return}
-        bl_own_copy(a  fr)
-        return
-    }
+    false
+}
+
+bl_eval_conv_fixed=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_conv_fixed(0 cv to a fr); return}
     if cv =? CV.arr2fixed {
         if bl_sp_mode {
             let toi=bl_tinfo(to)
@@ -12010,6 +12022,10 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         bl_last_slot=-1
         return
     }
+}
+
+bl_eval_conv_union_opt=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_conv_union_opt(0 cv to a fr); return}
     if cv =? CV.set_text {
         if bl_sp_mode and ((bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 13) not=? 5) {bl_bail=true; return}
         bl_eval_borrowed(a)
@@ -12056,6 +12072,10 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         bl_last_slot=off
         return
     }
+}
+
+bl_eval_conv_num=(e:BlWord cv:CV to:BlWord a:BlWord fr:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_conv_num(0 cv to a fr); return}
     if cv =? CV.float_ {
         if bl_sp_mode {
             bl_scan_has_float=true
@@ -12242,6 +12262,84 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
+}
+
+bl_eval_conv=(e:BlWord):>void=>$unsafe {
+    let cv=nodes.ptr[e].aux as CV
+    let to=prune(ntype(e))
+    let a:BlWord=BlWord(nodes.ptr[e].a)
+    let fr=prune(ntype(a))
+    if bl_sp_mode and (fr =? T_NEVER or to =? T_NEVER) {bl_bail=true; return}
+    if cv =? CV.fixed_store {
+        if bl_sp_mode {
+            if not bl_exact_store_ok(e) {bl_bail=true; return}
+            if bl_fn_has_unscoped_block and bl_in_shortcircuit >? 0 {bl_bail=true; return}
+            bl_sp_mode=false
+            let saved_sj=bl_sp_has_joins
+            bl_sp_has_joins=false
+            bl_eval_exact_store(e)
+            bl_sp_has_joins=saved_sj
+            bl_sp_mode=true
+            return
+        }
+        bl_eval_exact_store(e)
+        return
+    }
+    if bl_fn_exact and ((exact_word_reads.length >? 0 and exact_word_reads.has(e)) or (exact_progress_math.length >? 0 and exact_progress_math.has(e))) {
+        if bl_sp_mode and ((bl_tinfo(to) & 13) not=? 5 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
+        bl_eval_borrowed(a)
+        if bl_bail {return}
+        if quantity_base(fr) =? T_MATH_INT {
+            if bl_is_small_math(a) {bl_sh_imm(7  RAX  1)}
+            else {bl_math_signed_rax(nodes.ptr[e].pos)}
+        }
+        bl_last_owned=false
+        return
+    }
+    if bl_sp_mode and bl_fn_exact and exact_map_active and exact_map_stores.has(e) {bl_bail=true; return}
+    if bl_fn_exact and exact_has_node(a) {
+        if bl_eval_conv_exact(e cv to a fr) {return}
+    }
+    if cv =? CV.none_ or cv =? CV.quantity_const or cv =? CV.ptr {
+        if bl_sp_mode and ((bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
+        bl_eval(a)
+        return
+    }
+    if cv =? CV.refinement {
+        if bl_sp_mode {
+            if (bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0 {bl_bail=true; return}
+            if nodes.ptr[e].ival not=? 1 {
+                if not bl_refinement_simple_ok(e) {bl_bail=true; return}
+                if bl_scan_loops >? 0 {bl_scan_ref_in_loop=true}
+                bl_scan_calls += 1
+            }
+        }
+        bl_eval(a)
+        if bl_bail {return}
+        if nodes.ptr[e].ival not=? 1 {
+            let was_owned=bl_last_owned
+            let was_slot=bl_last_slot
+            let voff=bl_tmp_alloc(8)
+            mov_mr_rbp(-voff  RAX)
+            bl_emit_refinement_check(e  voff  0  0  0)
+            mov_rm_rbp(RAX  -voff)
+            bl_last_owned=was_owned
+            bl_last_slot=was_slot
+        }
+        return
+    }
+    if cv =? CV.explicit_copy {
+        if bl_sp_mode and ((bl_tinfo(to) & 1) =? 0 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
+        if copies_on {copy_explicit[a]=true}
+        bl_eval(a)
+        if copies_on {copy_explicit.remove(a);}
+        if bl_bail {return}
+        bl_own_copy(a  fr)
+        return
+    }
+    if cv =? CV.arr2fixed or cv =? CV.fixed2arr {bl_eval_conv_fixed(e cv to a fr); return}
+    if cv =? CV.set_text or cv =? CV.union_ or cv =? CV.opt {bl_eval_conv_union_opt(e cv to a fr); return}
+    if cv =? CV.float_ or cv =? CV.int2float or cv =? CV.float2int or cv =? CV.big2math or cv =? CV.math2big or cv =? CV.saturate_int {bl_eval_conv_num(e cv to a fr); return}
     # CV.int_, CV.wrap_int, CV.bits
     if bl_sp_mode {
         if (cv not=? CV.int_ and cv not=? CV.wrap_int and cv not=? CV.bits) or (bl_tinfo(to) & 13) not=? 5 or (bl_tinfo(fr) & 13) not=? 5 {bl_bail=true; return}

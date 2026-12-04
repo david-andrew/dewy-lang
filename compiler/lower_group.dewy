@@ -1923,7 +1923,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
                 let lnode=if lit_b {b} else {a}
                 let text=name_of(LGWord(node_sval(nodes.ptr[lnode].op_ext)))
                 let n=(text as array<uint8>).length
-                if n <=? 8 {
+                if n <=? 16 {
                     let v=if lit_b {gen_borrowed(a).v} else {gen_borrowed(b).v}
                     return V(gen_str_eq_lit(v text op =? 'ne') false)
                 }
@@ -3639,25 +3639,33 @@ lg_str_word=(bp:ptr<uint8> off:LGWord width:LGWord):>LGWord=>$unsafe {
     }
     LGWord(acc)
 }
-gen_str_bytes_eq=(p:LGWord off:LGWord text:string):>LGWord=>$unsafe {
+gen_str_bytes_cmp=(p:LGWord off:LGWord text:string want_eq:bool):>LGWord=>$unsafe {
     let bs=text as array<uint8>
     let n=bs.length
     let bp=bs.ptr
-    if n =? 1 {return e_bin('eq' VI e_load(VI p off 1) e_iconst(LGWord(bp[0])))}
-    if n =? 2 {return e_bin('eq' VI e_load(VI p off 2) e_iconst(lg_str_word(bp 0 2)))}
+    let op:Op=if want_eq {Op.eq} else {Op.ne}
+    if n =? 1 {return e_bin(op VI e_load(VI p off 1) e_iconst(LGWord(bp[0])))}
+    if n =? 2 {return e_bin(op VI e_load(VI p off 2) e_iconst(lg_str_word(bp 0 2)))}
     if n =? 3 {
         let d0=e_bin('xor' VI e_load(VI p off 2) e_iconst(lg_str_word(bp 0 2)))
         let d1=e_bin('xor' VI e_load(VI p off + 2 1) e_iconst(LGWord(bp[2])))
-        return e_bin('eq' VI e_bin('or_' VI d0 d1) e_iconst(0))
+        return e_bin(op VI e_bin('or_' VI d0 d1) e_iconst(0))
     }
-    if n =? 4 {return e_bin('eq' VI e_load(VI p off 4) e_iconst(lg_str_word(bp 0 4)))}
+    if n =? 4 {return e_bin(op VI e_load(VI p off 4) e_iconst(lg_str_word(bp 0 4)))}
     if n <? 8 {
         let tail=n - 4
         let d0=e_bin('xor' VI e_load(VI p off 4) e_iconst(lg_str_word(bp 0 4)))
         let d1=e_bin('xor' VI e_load(VI p off + tail 4) e_iconst(lg_str_word(bp tail 4)))
-        return e_bin('eq' VI e_bin('or_' VI d0 d1) e_iconst(0))
+        return e_bin(op VI e_bin('or_' VI d0 d1) e_iconst(0))
     }
-    e_bin('eq' VI e_load(VI p off 8) e_iconst(lg_str_word(bp 0 8)))
+    if n =? 8 {return e_bin(op VI e_load(VI p off 8) e_iconst(lg_str_word(bp 0 8)))}
+    let tail=n - 8
+    let d0=e_bin('xor' VI e_load(VI p off 8) e_iconst(lg_str_word(bp 0 8)))
+    let d1=e_bin('xor' VI e_load(VI p off + tail 8) e_iconst(lg_str_word(bp tail 8)))
+    e_bin(op VI e_bin('or_' VI d0 d1) e_iconst(0))
+}
+gen_str_bytes_eq=(p:LGWord off:LGWord text:string):>LGWord=>$unsafe {
+    gen_str_bytes_cmp(p off text true)
 }
 gen_str_eq_lit=(va:LGWord text:string negate:bool):>LGWord=>$unsafe {
     let n=(text as array<uint8>).length
@@ -3686,7 +3694,7 @@ gen_str_affix_lit=(e:LGWord suffix:bool):>LGWord=>$unsafe {
     if tkind(prune(ntype(a))) not=? 'str_' {return -1}
     let text=name_of(LGWord(node_sval(nodes.ptr[b].op_ext)))
     let n=(text as array<uint8>).length
-    if n >? 8 {return -1}
+    if n >? 16 {return -1}
     let va=gen_borrowed(a).v
     if n =? 0 {return e_iconst(1)}
     let res=vreg(VI)
@@ -4475,6 +4483,145 @@ gen_not=(e:LGWord):>LGWord=>$unsafe {
     }
     return e_bin('xor' VI value e_iconst(1))
 }
+jump_str_lit_branch=(e:LGWord level:LGWord jump_on_true:bool):>bool=>$unsafe {
+    if not opt_release or (exact_lower_active and exact_has_node(e)) {return false}
+    let nd=nodes.ptr + e
+    let k=nd[0].kind
+    if k =? 'binary' {
+        if nd[0].aux not=? 2 {return false}
+        let op=cx_token_values.ptr[LGWord(node_op(nd[0].op_ext))]
+        if op not=? 'eq' and op not=? 'ne' {return false}
+        if secret_compares.get(e) not=? none {return false}
+        let a=LGWord(nd[0].a)
+        let b=LGWord(nd[0].b)
+        let lit_b=nodes.ptr[b].kind =? 'str_lit' and nodes.ptr[b].aux =? 0
+        let lit_a=not lit_b and nodes.ptr[a].kind =? 'str_lit' and nodes.ptr[a].aux =? 0
+        if not lit_b and not lit_a {return false}
+        let lnode=if lit_b {b} else {a}
+        let vnode=if lit_b {a} else {b}
+        let text=name_of(LGWord(node_sval(nodes.ptr[lnode].op_ext)))
+        let n=(text as array<uint8>).length
+        if n >? 16 {return false}
+        stmt_begin();
+        let va=gen_borrowed(vnode).v
+        if tl_values.length =? tl_items.ptr[tl_items.length - 1] {
+            stmt_end();
+            let jump_eq=(op =? 'eq') =? jump_on_true
+            if n =? 0 {
+                if jump_eq {
+                    brif_to(e_bin('eq' VI va e_iconst(0)) level);
+                    brif_to(e_bin('eq' VI hdr_load(va 8) e_iconst(0)) level);
+                } else {
+                    iff(e_bin('ne' VI va e_iconst(0)));
+                    brif_to(e_bin('ne' VI hdr_load(va 8) e_iconst(0)) level);
+                    endc();
+                }
+            } else if not jump_eq {
+                brif_to(e_bin('eq' VI va e_iconst(0)) level);
+                brif_to(e_bin('ne' VI hdr_load(va 8) e_iconst(n)) level);
+                brif_to(gen_str_bytes_cmp(va 24 text false) level);
+            } else {
+                blk();
+                let skip=ctl
+                brif_to(e_bin('eq' VI va e_iconst(0)) skip);
+                brif_to(e_bin('ne' VI hdr_load(va 8) e_iconst(n)) skip);
+                brif_to(gen_str_bytes_cmp(va 24 text true) level);
+                endc();
+            }
+            return true
+        }
+        let res=gen_str_eq_lit(va text op =? 'ne')
+        stmt_end();
+        brif_to(if jump_on_true {res} else {e_bin('eq' VI res e_iconst(0))} level);
+        return true
+    }
+    if k =? 'call' {
+        if nd[0].aux not=? 0 or nd[0].c not=? 0 or nkids(e) not=? 2 {return false}
+        let sym=LGWord(nd[0].sym)
+        if sym <=? 0 {return false}
+        let ck:int8=if lg_call_kind_epoch =? lower_epoch and sym <? lg_call_kind.length {lg_call_kind.ptr[sym]} else {int8(0)}
+        if ck =? int8(0) {ck=lg_classify_call(sym)}
+        if ck not=? int8(5) and ck not=? int8(6) {return false}
+        let a=kid(e 0)
+        let b=kid(e 1)
+        if nodes.ptr[b].kind not=? 'str_lit' or nodes.ptr[b].aux not=? 0 {return false}
+        if tkind(prune(ntype(a))) not=? 'str_' {return false}
+        let text=name_of(LGWord(node_sval(nodes.ptr[b].op_ext)))
+        let n=(text as array<uint8>).length
+        if n >? 16 {return false}
+        let suffix=ck =? int8(6)
+        ir_set_pos(nodes.ptr[e].pos);
+        stmt_begin();
+        let va=gen_borrowed(a).v
+        if n =? 0 {
+            stmt_end();
+            if jump_on_true {br_to(level);}
+            return true
+        }
+        if tl_values.length =? tl_items.ptr[tl_items.length - 1] {
+            stmt_end();
+            if not jump_on_true {
+                brif_to(e_bin('eq' VI va e_iconst(0)) level);
+                let slen=hdr_load(va 8)
+                brif_to(e_bin('lts' VI slen e_iconst(n)) level);
+                let base=if suffix {e_bin('add' VI va e_bin('sub' VI slen e_iconst(n)))} else {va}
+                brif_to(gen_str_bytes_cmp(base 24 text false) level);
+            } else {
+                blk();
+                let skip=ctl
+                brif_to(e_bin('eq' VI va e_iconst(0)) skip);
+                let slen=hdr_load(va 8)
+                brif_to(e_bin('lts' VI slen e_iconst(n)) skip);
+                let base=if suffix {e_bin('add' VI va e_bin('sub' VI slen e_iconst(n)))} else {va}
+                brif_to(gen_str_bytes_cmp(base 24 text true) level);
+                endc();
+            }
+            return true
+        }
+        let res=vreg(VI)
+        e_mov(res e_iconst(0));
+        iff(e_bin('ne' VI va e_iconst(0)));
+        let slen=hdr_load(va 8)
+        iff(e_bin('ges' VI slen e_iconst(n)));
+        let base=if suffix {e_bin('add' VI va e_bin('sub' VI slen e_iconst(n)))} else {va}
+        e_mov(res gen_str_bytes_cmp(base 24 text true));
+        endc();
+        endc();
+        stmt_end();
+        brif_to(if jump_on_true {res} else {e_bin('eq' VI res e_iconst(0))} level);
+        return true
+    }
+    false
+}
+jump_if_arm_expr=(arm:LGWord):>LGWord=>$unsafe {
+    if arm <=? 0 {return 0}
+    if nodes.ptr[arm].kind =? 'block' {
+        if nkids(arm) not=? 1 {return 0}
+        let st=kid(arm 0)
+        if nodes.ptr[st].kind not=? 'exprstmt' {return 0}
+        return LGWord(nodes.ptr[st].a)
+    }
+    arm
+}
+jump_if_expr_branch=(e:LGWord level:LGWord jump_on_true:bool):>bool=>$unsafe {
+    if not opt_release or has_flag(e NF_STMT) or nodes.ptr[e].c =? 0 or (exact_lower_active and exact_has_node(e)) {return false}
+    if types.ptr[prune(ntype(e))].kind not=? 'bool_' {return false}
+    let tb=jump_if_arm_expr(LGWord(nodes.ptr[e].b))
+    let fb=jump_if_arm_expr(LGWord(nodes.ptr[e].c))
+    if tb <=? 0 or fb <=? 0 {return false}
+    if types.ptr[prune(ntype(tb))].kind not=? 'bool_' or types.ptr[prune(ntype(fb))].kind not=? 'bool_' {return false}
+    blk();
+    let end_lbl=ctl
+    blk();
+    let else_lbl=ctl
+    jump_if_false(LGWord(nodes.ptr[e].a) else_lbl);
+    if jump_on_true {jump_if_true(tb level);} else {jump_if_false(tb level);}
+    br_to(end_lbl);
+    endc();
+    if jump_on_true {jump_if_true(fb level);} else {jump_if_false(fb level);}
+    endc();
+    true
+}
 jump_if_false=(e:LGWord level:LGWord):>void=>$unsafe {
     let chain=range_tail(e)
     if chain not=? e {
@@ -4482,6 +4629,11 @@ jump_if_false=(e:LGWord level:LGWord):>void=>$unsafe {
         return
     }
     let k=nodes.ptr[e].kind
+    if k =? 'bool_lit' {
+        if nodes.ptr[e].ival =? 0 {br_to(level);}
+        return
+    }
+    if k =? 'if_' and jump_if_expr_branch(e level false) {return}
     let range=gen_range_cond(e true)
     if range >=? 0 {
         brif_to(range level);
@@ -4516,6 +4668,7 @@ jump_if_false=(e:LGWord level:LGWord):>void=>$unsafe {
         jump_if_true(LGWord(nodes.ptr[e].a) level);
         return
     }
+    if (k =? 'binary' or k =? 'call') and jump_str_lit_branch(e level false) {return}
     let start=ir.code.length
     let c=cond_leaf(e)
     let last=ir.code.length - 1
@@ -4534,6 +4687,11 @@ jump_if_true=(e:LGWord level:LGWord):>void=>$unsafe {
         return
     }
     let k=nodes.ptr[e].kind
+    if k =? 'bool_lit' {
+        if nodes.ptr[e].ival not=? 0 {br_to(level);}
+        return
+    }
+    if k =? 'if_' and jump_if_expr_branch(e level true) {return}
     let range=gen_range_cond(e)
     if range >=? 0 {
         brif_to(range level);
@@ -4560,6 +4718,7 @@ jump_if_true=(e:LGWord level:LGWord):>void=>$unsafe {
         jump_if_false(LGWord(nodes.ptr[e].a) level);
         return
     }
+    if (k =? 'binary' or k =? 'call') and jump_str_lit_branch(e level true) {return}
     brif_to(cond_leaf(e) level);
 }
 let lg_map_lib_dir:string=""

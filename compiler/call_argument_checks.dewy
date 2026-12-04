@@ -25,6 +25,7 @@ from p"proofs.jo" import (proof_active proof_calls proof_decls)
 from p"float_ops.dewy" import (ff_note_call)
 from p"directives.jo" import (dir_floats_any)
 from p"check.jo" import (ctxs cx decl_infos fns modules statement_watch target_wasm)
+from p"checker_state.dewy" import (cac_fast_ready cac_fast_cx)
 from p"check_constant.jo" import (cc_decls)
 from p"refinement_types.dewy" import (FactRequest)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -50,6 +51,7 @@ cac_reset=():>void=>$unsafe {
     cac_used_count=0
     cac_place_bits=[]
     cac_place_count=0
+    cac_fast_ready=false
 }
 
 cac_sync_place_bits=():>void=>$unsafe {
@@ -240,7 +242,7 @@ decl_bundled_tag=(decl:int64):>uint8=>$unsafe {
     if fnm =? "random_int" {tag=tag | uint8(16)}
     else if fnm =? "random" {tag=tag | uint8(32)}
     else if fnm =? "read_file" or fnm =? "read_bytes" {tag=tag | uint8(64)}
-    if di >? 0 and di <? decl_infos.length {decl_infos.ptr[di].sig.check_tag=tag}
+    if di >? 0 and di <? decl_infos.length and decl_infos.ptr[di].sig.check_tag not=? uint8(2) {decl_infos.ptr[di].sig.check_tag=tag}
     tag
 }
 
@@ -317,6 +319,7 @@ call_decl_mark_used_slow=(decl:CallArgWord):>void=>$unsafe {
 }
 
 call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:array<int64> np0:int64 ufcs:bool):>void=>$unsafe {
+    if not cac_fast_ready and cac_fast_cx not=? (uint64(0) as ptr<int64>) {cac_fast_ready=true}
     let n:CallArgWord=CallArgWord(n0)
     let decl:CallArgWord=CallArgWord(decl0)
     let ci:CallArgWord=if cx >=? 0 {CallArgWord(ctxs.ptr[cx].inst)} else {0}
@@ -335,7 +338,13 @@ call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:arr
             if pwi <? cac_place_bits.length and (cac_place_bits.ptr[pwi] & (CallArgU64(1) << CallArgU64(decl & 63))) not=? CallArgU64(0) {is_place=true}
         }
     }
-    if is_place {place_call_seen(n decl)}
+    if is_place {
+        if decl >? 0 {
+            let pdi=CallArgWord(nodes.ptr[decl].sym)
+            if pdi >? 0 and pdi <? decl_infos.length {decl_infos.ptr[pdi].sig.check_tag=uint8(2)}
+        }
+        place_call_seen(n decl)
+    }
     if decl >? 0 {
         let di=CallArgWord(nodes.ptr[decl].sym)
         if di >? 0 and di <? decl_infos.length {
@@ -349,7 +358,9 @@ call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:arr
     }
     if decl not=? 0 and modules.ptr[CallArgWord(node_mod(nodes.ptr[decl].op_ext))].is_prelude {
         let di=CallArgWord(nodes.ptr[decl].sym)
-        if di <=? 0 or di >=? decl_infos.length or decl_infos.ptr[di].sig.check_tag not=? uint8(128) or (CallArgWord(np0) >=? 3 and (CallArgWord(name0) =? id_rgb or CallArgWord(name0) =? id_rgba or CallArgWord(name0) =? id_hsv)) {
+        if CallArgWord(np0) >=? 3 and (CallArgWord(name0) =? id_rgb or CallArgWord(name0) =? id_rgba or CallArgWord(name0) =? id_hsv) {
+            call_decl_bundled_slow(n CallArgWord(name0) decl cd_args CallArgWord(np0))
+        } else if not pos_in_lib(nodes.ptr[n].pos) and (di <=? 0 or di >=? decl_infos.length or decl_infos.ptr[di].sig.check_tag not=? uint8(128)) {
             call_decl_bundled_slow(n CallArgWord(name0) decl cd_args CallArgWord(np0))
         }
     } else if cx >=? 0 and not self_call {

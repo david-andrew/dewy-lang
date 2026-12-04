@@ -1057,168 +1057,53 @@ effect_scan_node=(f:EffectScanWord n0:EffectScanWord):>void=>$unsafe {
     es_sp=sp0
 }
 
-effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
-    let k=nodes.ptr[n].kind
-    let exact_rep=effect_exact_rep
-    if exact_rep and (k =? 'vardecl' or k =? 'assign' or k =? 'binary' or k =? 'conv') {
-        exact_effect_representation(n)
-    }
-    if k =? 'for_' {
-        let marks=effect_for_marks.get(EffectScanWord(nodes.ptr[n].sym)) ?? []
-        if not marks.contains(n) {
-            marks.push(n);
-            effect_for_marks[EffectScanWord(nodes.ptr[n].sym)] = marks;
-    # These shortened place walks omit evaluated-root visits. Keep the legacy
-    # adapter conservative rather than accidentally proving a global/alias pure.
-        }
-    }
-    if k =? 'field' or k =? 'assign' {effect_isolation_block(f IsolationReason.node n);}
-    let hidden:array<int64>=[]
-    if k =? 'call' {
-        let aux=nodes.ptr[n].aux
-        if aux not=? 0 and aux not=? 2 and aux not=? 3 {effect_isolation_block(f IsolationReason.indirect n);}
-    } else if k =? 'binary' {
-        if nodes.ptr[n].aux not=? 0 {
-            let reason=isolation_effect(n @hidden)
-            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
-        }
-    } else if k =? 'intrinsic' {
-        if nodes.ptr[n].aux =? int32(24) or effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
-            let reason=isolation_effect(n @hidden)
-            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
-        }
-    } else if k =? 'addr' {
-        effect_isolation_block(f IsolationReason.raw n);
-    } else if k =? 'lambda' or k =? 'partial' {
-        effect_isolation_block(f IsolationReason.indirect n);
-    } else if k =? 'index' or k =? 'cast' or k =? 'conv' {
-        if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
-            let reason=isolation_effect(n @hidden)
-            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
-        }
-    } else if k =? 'fnref' or k =? 'map_lit' or k =? 'istype' or (k =? 'pair' and not (nodes.ptr[n].sym >? 0 and nodes.ptr[n].b =? 0)) {
-        let reason=isolation_effect(n @hidden)
-        if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
-    }
-    if k =? 'ident' {
-        if nodes.ptr[n].aux =? int32<overflow='wrap'>(2) {effect_isolation_block(f IsolationReason.global_ n);}
-        else if nodes.ptr[n].aux not=? int32<overflow='wrap'>(1) {effect_isolation_block(f IsolationReason.node n);}
-        else if EffectScanWord(locals.ptr[EffectScanWord(nodes.ptr[n].sym)].flags) & (LF_CAPTURE | LF_ADDR) not=? 0 {effect_isolation_block(f IsolationReason.capture n);}
-    }
-    if ownership_decls.length not=? 0 {
-        if k =? 'block' {effect_body_moves_out(n 0 false)}
-        let source:EffectScanWord=0
-        if k =? 'vardecl' or k =? 'assign' {source=EffectScanWord(nodes.ptr[n].b)}
-        else if k =? 'return_' or k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(13) {source=EffectScanWord(nodes.ptr[n].a)}
-        if source not=? 0 {effect_owner_init(f source n);}
-    # (`$assert` is erased: proven at compile time, its operands never run)
-    }
-    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32<overflow='wrap'>(66) {return}
+es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_call(f n)}
+    let aux=nodes.ptr[n].aux
+    if aux not=? 0 and aux not=? 2 and aux not=? 3 {effect_isolation_block(f IsolationReason.indirect n);}
     # (an explicit-allocation-failure frame's bookkeeping, compiler/oom.jo: the
     # frame exists only for a function that may allocate, and its thread-state
     # words are the allocator's own; it is allocation, not an external effect)
-    if ((k =? 'call' and nodes.ptr[n].aux =? 0 and nkids(n) =? 0) or (k =? 'intrinsic' and nodes.ptr[n].aux =? int32(39))) and effect_oom_frame(n) {
+    if aux =? 0 and nkids(n) =? 0 and effect_oom_frame(n) {
         effect_add(f EffectEvent[EffectAtom['alloc'] n]);
-        return
+        return 1
     }
-    if k =? 'intrinsic' and node_aux2(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(RANGE_EXHAUSTION) {
-        effect_failure(f n);
-        return
-    }
-    # (the library's `__take_at(xs i)` moves an element out of xs: a write of
-    # xs's route, as a pop's, with no hook. A write footprint only; full
-    # summaries keep it opaque)
-    if k =? 'intrinsic' and effect_footprints_only and (nodes.ptr[n].aux as IN) =? IN.take_slot and nkids(n) =? 2 {
-        effect_access(f kid(n 0) true);
-        effect_scan_node(f kid(n 1));
-        return
-    }
-    if k =? 'intrinsic' {
-        let cost=effect_intrinsic_cost(nodes.ptr[n].aux as IN)
-        effect_plan_cost(f n cost);
-        if nkids(n) >? 0 and cost >? 0 and isolation_intrinsic(nodes.ptr[n].aux as IN) {
-            effect_access(f kid(n 0) true);
-        }
-    }
-    if k =? 'array' and (nkids(n) >? 0 or nodes.ptr[n].b not=? 0) and not effect_fixed_literal(n) {effect_plan_cost(f n 1 << 2);}
-    if k =? 'str_lit' and nkids(n) >? 0 {effect_plan_cost(f n 1 << 2);}
-    # (an interpolated part: its formatter writes the interpolation's own buffer)
-    if k =? 'pair' and nodes.ptr[n].sym >? 0 and nodes.ptr[n].b =? 0 {
-        effect_summaries.ptr[f].edges.push(EffectEdge[EffectScanWord(nodes.ptr[n].sym) n [PlaceIdentity['local' f n]]]);
-        es_push(EffectScanWord(nodes.ptr[n].a));
-        return
-    }
-    if k =? 'lambda' and nodes.ptr[n].sym >? 0 and fns.ptr[EffectScanWord(nodes.ptr[n].sym)].caps.length not=? 0 {
-        effect_plan_cost(f n 1 << 2);
-    }
-    if k =? 'partial' {effect_plan_cost(f n 1 << 2);}
-    if k =? 'conv' and (nodes.ptr[n].aux =? int32<overflow='wrap'>(10) or nodes.ptr[n].aux =? int32<overflow='wrap'>(8) or nodes.ptr[n].aux =? int32<overflow='wrap'>(13) and not effect_plain(ntype(n)) and not ownership_scalar(ntype(n))) {
-        effect_plan_cost(f n 1 << 2);
-    }
-    if k =? 'return_' and nodes.ptr[n].a not=? 0 {effect_moves_out(EffectScanWord(nodes.ptr[n].a))}
     # (a call's owner record result is dropped here, as a temporary or a binding, unless it moves on)
-    if k =? 'call' and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and effect_owner_record(ntype(n)) and not effect_moved_out.has(n) {
+    if aux =? 0 and nodes.ptr[n].sym >? 0 and effect_owner_record(ntype(n)) and not effect_moved_out.has(n) {
         effect_cleanup(f ntype(n) n PlaceIdentity['local' f n]);
     }
-    if k =? 'call' and nodes.ptr[n].aux =? 2 {
+    if aux =? 2 {
         if not effect_moved_out.has(n) {effect_cleanup(f ntype(n) n PlaceIdentity['local' f n]);}
         let t=representation_type(ntype(n))
         layout(t);
         if EffectScanWord(types.ptr[t].flags) & TF_BOXED not=? 0 {effect_plan_cost(f n 1 << 2);}
     }
-    if k =? 'vardecl' and not has_flag(n NF_GLOBAL) and nodes.ptr[n].sym >? 0 and not effect_moved_out.has(n) {
-        let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-        effect_cleanup(f EffectScanWord(locals.ptr[l].type) n effect_export(f PlaceIdentity['local' f l]));
-    }
-    if k =? 'call' and ownership_literal_print(n) {
+    if ownership_literal_print(n) {
         effect_add(f EffectEvent[EffectAtom['io'] n]);
         effect_isolation_block(f IsolationReason.node n);
-        return
+        return 1
     }
-    if k =? 'call' and nodes.ptr[n].aux =? 1 {
+    if aux =? 1 {
         effect_indirect(f n);
-        return
-    # (a comprehension into a fixed array of plain elements fills it in place:
-    # a counted range loop and its element values; a count not proven to be
-    # the length may fail)
+        return 1
     }
-    if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(11) and fact_fixed_comprehension(EffectScanWord(nodes.ptr[n].a) ntype(n)) not=? 0 {
-        let b:EffectScanWord=EffectScanWord(nodes.ptr[n].a)
-        let loop_=kid(b 1)
-        let push=fact_fixed_comprehension(b ntype(n))
-        if nodes.ptr[loop_].aux not=? 0 or not effect_range_loop(loop_) {
-            effect_opaque(f n);
-            return
-        }
-        let inner:array<int64>=[]
-        if isolation_effect(loop_ @inner) not=? IsolationReason.none_ {effect_isolation_block(f IsolationReason.node loop_);}
-        loop g in inner {effect_summaries.ptr[f].edges.push(EffectEdge[g loop_ []]);}
-        let it:EffectScanWord=EffectScanWord(nodes.ptr[loop_].a)
-        loop c in [EffectScanWord(nodes.ptr[it].a) EffectScanWord(nodes.ptr[it].b) EffectScanWord(nodes.ptr[it].c)] {effect_scan_node(f c);}
-        let body:EffectScanWord=EffectScanWord(nodes.ptr[loop_].b)
-        let last_bi:EffectScanWord=EffectScanWord(nkids(body)) - 1
-        loop i in [EffectScanWord(0)..last_bi) {effect_scan_node(f kid(body i));}
-        effect_scan_node(f kid(push 1));
-        if not fact_fixed_comprehension_exact(b ntype(n)) {effect_failure(f n);}
-        return
     # (a builtin floor `//` or `%` on words is the inline word operation; only
     # a divisor not proven nonzero can fail)
-    }
-    if k =? 'call' and nodes.ptr[n].aux =? 0 and effect_scalar(ntype(n)) and fact_floor_call(n) not=? 0 {
+    if aux =? 0 and effect_scalar(ntype(n)) and fact_floor_call(n) not=? 0 {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         if fact_floor_call(n) <=? 2 {effect_failure(f n);}
-        return
+        return 1
     }
-    if effect_footprints_only and k =? 'call' and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
+    if effect_footprints_only and fact_nd_reads_only(n) and effect_value(ntype(kid(n 0))) {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
-        return
+        return 1
     }
-    if k =? 'call' and nodes.ptr[n].aux =? 0 {
+    if aux =? 0 {
         let g:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
         let routes:array<PlaceIdentity>=[]
         if g <=? 0 or g >=? effect_limit {
             effect_opaque(f n);
-            return
+            return 1
         }
         loop i in [0..nkids(n)) {
             let a=kid(n i)
@@ -1244,45 +1129,27 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
         if not effect_value(EffectScanWord(fns.ptr[g].ret)) and EffectScanWord(fns.ptr[g].ret) not=? T_VOID and not effect_owner_record(EffectScanWord(fns.ptr[g].ret)) {effect_opaque(f n);}
         # (a string index or slice: in bounds by the caller's facts, or a possible failure)
         if fact_string_call(n) >=? 2 {effect_failure(f n);}
-        return
-    # A plain array element replacement writes its containing array route (a
-    # field's or a variable's), not sibling record fields. COW may
-    # allocate/detach; indexing may fail. Hooks and unsupported selectors keep
-    # the ordinary opaque fallback.
+        return 1
     }
-    if k =? 'assign' {
-        # (a field of such an element, `g.slots[i].live = false`, writes the
-        # same array route: the element is inline storage of it)
-        let plain_assign=node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(47)
-        let target:EffectScanWord=effect_element_of(EffectScanWord(nodes.ptr[n].a))
-        if not plain_assign and (target =? EffectScanWord(nodes.ptr[n].a) or not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) or not effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a)))) {target=0}
-        if target not=? 0 and nodes.ptr[target].kind =? 'index' and (nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'field' or nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'ident') and effect_index_read(target) and tkind(representation_type(ntype(EffectScanWord(nodes.ptr[target].a)))) =? 'array' {
-            effect_target_parts(f EffectScanWord(nodes.ptr[target].a));
-            effect_access(f EffectScanWord(nodes.ptr[target].a) true);
-            if not plain_assign {effect_access(f EffectScanWord(nodes.ptr[target].a) false);}
-            effect_scan_node(f EffectScanWord(nodes.ptr[target].b));
-            effect_bounds(f target);
-            effect_plan_cost(f n (1 << 2) | (1 << 3));
-            es_push(EffectScanWord(nodes.ptr[n].b));
-            return
-        }
-    }
-    if k =? 'assign' {
-        effect_target_parts(f EffectScanWord(nodes.ptr[n].a));
-        effect_access(f EffectScanWord(nodes.ptr[n].a) true);
-        if node_op(nodes.ptr[n].op_ext) not=? int32<overflow='wrap'>(47) {
-            effect_access(f EffectScanWord(nodes.ptr[n].a) false);
-            if not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) {effect_opaque(f n);}
-            # (an `int` shifted by a signed count fails for a negative one: facts.jo)
-            else if fact_shift_obliged(n) and not effect_count_literal(EffectScanWord(nodes.ptr[n].b)) {effect_failure(f n);}
-        }
-        es_push(EffectScanWord(nodes.ptr[n].b));
-        return
-    }
-    if k =? 'ident' and nodes.ptr[n].aux =? int32<overflow='wrap'>(1) {
+    let supported=false
+    # (an owner record of values is built in place; its drop's hook edge is pushed above)
+    if aux =? 2 {supported=effect_share(ntype(n)) or effect_owner_record(ntype(n))}
+    # (a member into a union of shares: `return Oops` from `:>(int64|Oops)`)
+    else if aux =? 3 {supported=effect_share(ntype(n))}
+    if not supported {effect_opaque(f n);}
+    0
+}
+
+es_slow_ident=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
+    if n <? -999999 {es_slow_ident(f n stamp); return}
+    let aux=nodes.ptr[n].aux
+    if aux =? int32<overflow='wrap'>(2) {effect_isolation_block(f IsolationReason.global_ n);}
+    else if aux not=? int32<overflow='wrap'>(1) {effect_isolation_block(f IsolationReason.node n);}
+    else if EffectScanWord(locals.ptr[EffectScanWord(nodes.ptr[n].sym)].flags) & (LF_CAPTURE | LF_ADDR) not=? 0 {effect_isolation_block(f IsolationReason.capture n);}
+    if aux =? int32<overflow='wrap'>(1) {
         if effect_moved_out.has(n) {return}
         let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-        if exact_rep and prune(ntype(n)) =? T_MATH_INT and not exact_raw_value(n) and exact_local_width(l) >? 0 and effect_small(n) <? 0 {
+        if effect_exact_rep and prune(ntype(n)) =? T_MATH_INT and not exact_raw_value(n) and exact_local_width(l) >? 0 and effect_small(n) <? 0 {
             effect_plan_cost(f n 1 << 2);
         }
         if effect_small(n) >=? 0 {return}
@@ -1326,64 +1193,77 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
             }
         }
     }
-    if k =? 'field' and effect_temporary_field(n) {
+    effect_access(f n false);
+}
+
+es_slow_field=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
+    if n <? -999999 {es_slow_field(f n); return}
+    effect_isolation_block(f IsolationReason.node n);
+    if effect_temporary_field(n) {
         es_push(effect_field_root(n));
         return
     }
     # (a field of an element of shares, `g.slots[i].live`: a read of the
     # element's array, effect_index_read)
-    if k =? 'field' {
-        let element=effect_element_of(n)
-        if element not=? n and nodes.ptr[element].kind =? 'index' and effect_index_read(element) {
-            es_push(element);
-            return
-        }
-    }
-    if k =? 'ident' or k =? 'field' {
-        effect_access(f n false);
+    let element=effect_element_of(n)
+    if element not=? n and nodes.ptr[element].kind =? 'index' and effect_index_read(element) {
+        es_push(element);
         return
     }
-    let small_range=k =? 'for_' and effect_range_loop(n)
-    let big_range=k =? 'for_' and not small_range and effect_big_range_loop(n)
-    if small_range or big_range {
-        loop c in [EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].a) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].b) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].c) EffectScanWord(nodes.ptr[n].b)] {effect_scan_node(f c);}
-        if big_range {effect_plan_cost(f n 1 << 2);}
-        # (a zero step fails unless the owner's facts show it is not: facts.jo fact_step_check)
-        if fact_open_range(n) or fact_stepped_loop(n) and not panic_literal_step(EffectScanWord(nodes.ptr[n].a)) {effect_failure(f n);}
-        loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+    effect_access(f n false);
+}
+
+es_slow_assign=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
+    if n <? -999999 {es_slow_assign(f n); return}
+    if effect_exact_rep {exact_effect_representation(n)}
+    effect_isolation_block(f IsolationReason.node n);
+    if ownership_decls.length not=? 0 {
+        let source:EffectScanWord=EffectScanWord(nodes.ptr[n].b)
+        if source not=? 0 {effect_owner_init(f source n);}
+    }
+    # A plain array element replacement writes its containing array route (a
+    # field's or a variable's), not sibling record fields. COW may
+    # allocate/detach; indexing may fail. Hooks and unsupported selectors keep
+    # the ordinary opaque fallback.
+    # (a field of such an element, `g.slots[i].live = false`, writes the
+    # same array route: the element is inline storage of it)
+    let plain_assign=node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(47)
+    let target:EffectScanWord=effect_element_of(EffectScanWord(nodes.ptr[n].a))
+    if not plain_assign and (target =? EffectScanWord(nodes.ptr[n].a) or not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) or not effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a)))) {target=0}
+    if target not=? 0 and nodes.ptr[target].kind =? 'index' and (nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'field' or nodes.ptr[EffectScanWord(nodes.ptr[target].a)].kind =? 'ident') and effect_index_read(target) and tkind(representation_type(ntype(EffectScanWord(nodes.ptr[target].a)))) =? 'array' {
+        effect_target_parts(f EffectScanWord(nodes.ptr[target].a));
+        effect_access(f EffectScanWord(nodes.ptr[target].a) true);
+        if not plain_assign {effect_access(f EffectScanWord(nodes.ptr[target].a) false);}
+        effect_scan_node(f EffectScanWord(nodes.ptr[target].b));
+        effect_bounds(f target);
+        effect_plan_cost(f n (1 << 2) | (1 << 3));
+        es_push(EffectScanWord(nodes.ptr[n].b));
         return
     }
-    if effect_index_read(n) {
-        effect_scan_node(f EffectScanWord(nodes.ptr[n].a));
-        effect_scan_node(f EffectScanWord(nodes.ptr[n].b));
-        effect_bounds(f n);
-        return
+    effect_target_parts(f EffectScanWord(nodes.ptr[n].a));
+    effect_access(f EffectScanWord(nodes.ptr[n].a) true);
+    if not plain_assign {
+        effect_access(f EffectScanWord(nodes.ptr[n].a) false);
+        if not effect_word_op(cx_token_values.ptr[compound_op(EffectScanWord(node_op(nodes.ptr[n].op_ext)))]) {effect_opaque(f n);}
+        # (an `int` shifted by a signed count fails for a negative one: facts.jo)
+        else if fact_shift_obliged(n) and not effect_count_literal(EffectScanWord(nodes.ptr[n].b)) {effect_failure(f n);}
+    }
+    es_push(EffectScanWord(nodes.ptr[n].b));
+}
+
+es_slow_vardecl=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_vardecl(f n)}
+    if effect_exact_rep {exact_effect_representation(n)}
+    if ownership_decls.length not=? 0 {
+        let source:EffectScanWord=EffectScanWord(nodes.ptr[n].b)
+        if source not=? 0 {effect_owner_init(f source n);}
+    }
+    if not has_flag(n NF_GLOBAL) and nodes.ptr[n].sym >? 0 and not effect_moved_out.has(n) {
+        let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
+        effect_cleanup(f EffectScanWord(locals.ptr[l].type) n effect_export(f PlaceIdentity['local' f l]));
     }
     let supported=false
-    if exact_rep and (k =? 'binary' or k =? 'unary' or k =? 'conv') and prune(ntype(n)) =? T_MATH_INT and exact_raw_value(n) {supported=true}
-    else if k =? 'intrinsic' {supported=effect_intrinsic_cost(nodes.ptr[n].aux as IN) >=? 0}
-    # (an owner record of values is built in place; its drop's hook edge is pushed above)
-    else if k =? 'call' and nodes.ptr[n].aux =? 2 {supported=effect_share(ntype(n)) or effect_owner_record(ntype(n))}
-    # (a member into a union of shares: `return Oops` from `:>(int64|Oops)`)
-    else if k =? 'call' and nodes.ptr[n].aux =? 3 {supported=effect_share(ntype(n))}
-    # (a literal is static data; an interpolation's allocation is counted above)
-    else if k =? 'str_lit' {supported=true}
-    else if k =? 'fnref' or k =? 'lambda' {supported=effect_bare(n)}
-    else if k =? 'for_' {
-        let t=ntype(EffectScanWord(nodes.ptr[n].a))
-        supported=tkind(t) =? 'array' and not has_flag(n NF_MUT) and (effect_share(telem(t)) or effect_tree_facts and effect_tree_value(t))
-    }
-    # (an `int` literal is a constant, whatever its sign)
-    else if k =? 'int_lit' or k =? 'bool_lit' {supported=effect_scalar(ntype(n)) or effect_count_literal(n) or effect_small(n) >=? 0 or k =? 'int_lit' and prune(ntype(n)) =? T_MATH_INT and not has_flag(n NF_U64)}
-    else if k =? 'float_lit' {supported=effect_float(ntype(n))}
-    # (a growable array of shares is a fresh allocation, counted above; its
-    # elements, spreads and collected loops answer for their own operations)
-    else if k =? 'array' {supported=effect_fixed_literal(n) or tkind(representation_type(ntype(n))) =? 'array' and effect_share(telem(representation_type(ntype(n))))}
-    # (a conditional loop is visible control flow, not a hidden cost: its
-    # condition and body answer for their own operations)
-    else if k =? 'block' or k =? 'exprstmt' or k =? 'return_' or k =? 'if_' or k =? 'while_' or k =? 'and_' or k =? 'or_' or k =? 'not_' or k =? 'defer_' or k =? 'break_' or k =? 'continue_' {supported=true}
-    else if k =? 'tuple' {supported=effect_share(ntype(n))}
-    else if k =? 'vardecl' and nkids(n) >? 0 {
+    if nkids(n) >? 0 {
         # (unpacking plain components into private locals)
         supported=effect_plain(ntype(EffectScanWord(nodes.ptr[n].b))) and not has_flag(n NF_GLOBAL)
         loop j in [0..nkids(n)) {
@@ -1393,9 +1273,9 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
             else if EffectScanWord(locals.ptr[EffectScanWord(nodes.ptr[c].sym)].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) not=? 0 {supported=false}
         }
     }
-    else if k =? 'vardecl' {
+    else {
         let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-        if effect_readonly_binding(n) {return}
+        if effect_readonly_binding(n) {return 1}
         supported=l >? 0 and (effect_moved_out.has(n) or effect_value(EffectScanWord(locals.ptr[l].type)) or is_fn_type(EffectScanWord(locals.ptr[l].type)) and effect_bare(EffectScanWord(nodes.ptr[n].b))) and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0
         # (a Dewy binding its closures capture by value: each takes its own
         # snapshot, so the binding is still a private local, checker_captures)
@@ -1405,58 +1285,74 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
         # (a value parameter's own binding of f's callback: effect_own_callback)
         if not supported and l >? 0 and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0 and is_fn_type(EffectScanWord(locals.ptr[l].type)) {supported=effect_callback(f n effect_own_callback(f EffectScanWord(nodes.ptr[n].b)))}
     }
-    else if k =? 'binary' {
-        let shift=node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(67) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(68)
+    if not supported {effect_opaque(f n);}
+    0
+}
+
+es_slow_binary=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_binary(f n)}
+    let exact_rep=effect_exact_rep
+    if exact_rep {exact_effect_representation(n)}
+    let hidden:array<int64>=[]
+    if nodes.ptr[n].aux not=? 0 {
+        let reason=isolation_effect(n @hidden)
+        if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+    }
+    let supported=false
+    if exact_rep and prune(ntype(n)) =? T_MATH_INT and exact_raw_value(n) {supported=true}
+    else {
+        let op=node_op(nodes.ptr[n].op_ext)
+        let shift=op =? int32<overflow='wrap'>(67) or op =? int32<overflow='wrap'>(68)
         let count_ok=effect_scalar(ntype(EffectScanWord(nodes.ptr[n].b))) or shift and effect_count_literal(EffectScanWord(nodes.ptr[n].b))
-        supported=nodes.ptr[n].aux =? 0 and effect_word_op(cx_token_values.ptr[EffectScanWord(node_op(nodes.ptr[n].op_ext))]) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) and count_ok
+        supported=nodes.ptr[n].aux =? 0 and effect_word_op(cx_token_values.ptr[EffectScanWord(op)]) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) and count_ok
         # (word division and remainder: a zero divisor is a possible failure)
-        if not supported and nodes.ptr[n].aux =? 0 and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(61) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(62)) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].b))) {
+        if not supported and nodes.ptr[n].aux =? 0 and (op =? int32<overflow='wrap'>(61) or op =? int32<overflow='wrap'>(62)) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].b))) {
             supported=true
             let divisor:EffectScanWord=EffectScanWord(nodes.ptr[n].b)
             if nodes.ptr[divisor].kind not=? 'int_lit' or nodes.ptr[divisor].ival =? 0 {effect_failure(f n);}
         }
-        if not supported and nodes.ptr[n].aux =? 0 and effect_float_op(cx_token_values.ptr[EffectScanWord(node_op(nodes.ptr[n].op_ext))]) and effect_float(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_float(ntype(EffectScanWord(nodes.ptr[n].b))) {supported=true}
+        if not supported and nodes.ptr[n].aux =? 0 and effect_float_op(cx_token_values.ptr[EffectScanWord(op)]) and effect_float(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_float(ntype(EffectScanWord(nodes.ptr[n].b))) {supported=true}
         # (members of one literal union compare as words)
-        if not supported and nodes.ptr[n].aux =? 0 and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(69) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(70)) {
+        if not supported and nodes.ptr[n].aux =? 0 and (op =? int32<overflow='wrap'>(69) or op =? int32<overflow='wrap'>(70)) {
             supported=effect_simple_enum(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_simple_enum(ntype(EffectScanWord(nodes.ptr[n].b)))
         # (small semantic integers: arithmetic that cannot promote, comparisons)
         }
         if not supported and nodes.ptr[n].aux =? 0 and effect_word(EffectScanWord(nodes.ptr[n].a)) and effect_word(EffectScanWord(nodes.ptr[n].b)) {
-            supported=effect_small(n) >=? 0 or (effect_word_op(cx_token_values.ptr[EffectScanWord(node_op(nodes.ptr[n].op_ext))]) and effect_scalar(ntype(n)))
+            supported=effect_small(n) >=? 0 or (effect_word_op(cx_token_values.ptr[EffectScanWord(op)]) and effect_scalar(ntype(n)))
         # (a small counter against a word widened to `int`: compared as two
         # words, so the widened word is never packed)
         }
-        if not supported and nodes.ptr[n].aux =? 0 and effect_scalar(ntype(n)) and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) {
+        if not supported and nodes.ptr[n].aux =? 0 and effect_scalar(ntype(n)) and fact_comparison_raw(op) {
             let a=effect_unwidened(EffectScanWord(nodes.ptr[n].a))
             let b=effect_unwidened(EffectScanWord(nodes.ptr[n].b))
             if (a not=? EffectScanWord(nodes.ptr[n].a) or b not=? EffectScanWord(nodes.ptr[n].b)) and effect_word(a) and effect_word(b) {
                 loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
                 es_push(b);
                 es_push(a);
-                return
+                return 1
+            }
+        }
         # (text compares by reading both, and the library's `+` on text
         # allocates; `int`s compare as words or by reading a big payload, and
         # `+ - *` on one may grow it into a big integer, which allocates)
-            }
-        }
         if not supported and nodes.ptr[n].aux =? 2 and types.ptr[representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))].kind =? 'str_' and types.ptr[representation_type(ntype(EffectScanWord(nodes.ptr[n].b)))].kind =? 'str_' {
-            supported=fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58)
-            if node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58) {effect_plan_cost(f n 1 << 2);}
+            supported=fact_comparison_raw(op) or op =? int32<overflow='wrap'>(58)
+            if op =? int32<overflow='wrap'>(58) {effect_plan_cost(f n 1 << 2);}
         }
         # (a value compared with another by its members, `w.source =? n`:
         # reads both; any `==` of a member is a hidden edge below. A write
         # footprint only; full summaries keep it opaque)
-        if not supported and effect_footprints_only and nodes.ptr[n].aux =? 1 and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(69) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(70)) {
+        if not supported and effect_footprints_only and nodes.ptr[n].aux =? 1 and (op =? int32<overflow='wrap'>(69) or op =? int32<overflow='wrap'>(70)) {
             supported=effect_value(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_value(ntype(EffectScanWord(nodes.ptr[n].b)))
         }
-        if not supported and nodes.ptr[n].aux =? 0 and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) {supported=true}
-        if not supported and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(59) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(60)) {
+        if not supported and nodes.ptr[n].aux =? 0 and fact_comparison_raw(op) and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) {supported=true}
+        if not supported and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) and (op =? int32<overflow='wrap'>(58) or op =? int32<overflow='wrap'>(59) or op =? int32<overflow='wrap'>(60)) {
             supported=true
             effect_plan_cost(f n 1 << 2);
         # (`int` division and remainder: a big result allocates, and a zero
         # divisor is a possible failure, as for words)
         }
-        if not supported and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(61) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(62)) {
+        if not supported and nodes.ptr[n].aux =? 0 and prune(ntype(n)) =? T_MATH_INT and effect_integer(EffectScanWord(nodes.ptr[n].a)) and effect_integer(EffectScanWord(nodes.ptr[n].b)) and (op =? int32<overflow='wrap'>(61) or op =? int32<overflow='wrap'>(62)) {
             supported=true
             effect_plan_cost(f n 1 << 2);
             let divisor:EffectScanWord=EffectScanWord(nodes.ptr[n].b)
@@ -1468,46 +1364,61 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
             supported=true
             effect_plan_cost(f n 1 << 2);
             if fact_shift_obliged(n) and not effect_count_literal(EffectScanWord(nodes.ptr[n].b)) {effect_failure(f n);}
-    # (a match on a share copies it into a private hidden local and tests that
-    # copy's tag or compares it with literals: reads only. A valued match with
-    # no wildcard arm may find no arm, which fails. Bindings and arm bodies
-    # answer for their own operations)
         }
     }
-    else if k =? 'match_' {
-        let subject:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
-        supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and (subject <=? 0 or EffectScanWord(locals.ptr[subject].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0)
-        let wild=false
-        loop j in [0..nkids(n)) {
-            let arm=kid(n j)
-            loop q in [0..nkids(arm)) {
-                if nodes.ptr[kid(arm q)].kind =? 'pwild' {wild=true}
-            }
+    if not supported {effect_opaque(f n);}
+    if hidden.length >? 0 {
+        loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+        let operand:EffectScanWord=EffectScanWord(nodes.ptr[n].a)
+        if operand not=? 0 and is_managed(representation_type(ntype(operand))) {effect_plan_cost(f n 1 << 2);}
+    }
+    0
+}
+
+es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_conv(f n)}
+    let exact_rep=effect_exact_rep
+    if exact_rep {exact_effect_representation(n)}
+    let hidden:array<int64>=[]
+    if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+        let reason=isolation_effect(n @hidden)
+        if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+    }
+    let aux=nodes.ptr[n].aux
+    if ownership_decls.length not=? 0 and aux =? int32<overflow='wrap'>(13) {
+        let source:EffectScanWord=EffectScanWord(nodes.ptr[n].a)
+        if source not=? 0 {effect_owner_init(f source n);}
+    }
+    if aux =? int32<overflow='wrap'>(10) or aux =? int32<overflow='wrap'>(8) or aux =? int32<overflow='wrap'>(13) and not effect_plain(ntype(n)) and not ownership_scalar(ntype(n)) {
+        effect_plan_cost(f n 1 << 2);
+    }
+    # (a comprehension into a fixed array of plain elements fills it in place:
+    # a counted range loop and its element values; a count not proven to be
+    # the length may fail)
+    if aux =? int32<overflow='wrap'>(11) and fact_fixed_comprehension(EffectScanWord(nodes.ptr[n].a) ntype(n)) not=? 0 {
+        let b:EffectScanWord=EffectScanWord(nodes.ptr[n].a)
+        let loop_=kid(b 1)
+        let push=fact_fixed_comprehension(b ntype(n))
+        if nodes.ptr[loop_].aux not=? 0 or not effect_range_loop(loop_) {
+            effect_opaque(f n);
+            return 1
         }
-        if supported and not wild and not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER {effect_failure(f n);}
-    # (an optional's payload, `x!` or a match binding's: an inline read that
-    # fails when the value is none)
+        let inner:array<int64>=[]
+        if isolation_effect(loop_ @inner) not=? IsolationReason.none_ {effect_isolation_block(f IsolationReason.node loop_);}
+        loop g in inner {effect_summaries.ptr[f].edges.push(EffectEdge[g loop_ []]);}
+        let it:EffectScanWord=EffectScanWord(nodes.ptr[loop_].a)
+        loop c in [EffectScanWord(nodes.ptr[it].a) EffectScanWord(nodes.ptr[it].b) EffectScanWord(nodes.ptr[it].c)] {effect_scan_node(f c);}
+        let body:EffectScanWord=EffectScanWord(nodes.ptr[loop_].b)
+        let last_bi:EffectScanWord=EffectScanWord(nkids(body)) - 1
+        loop i in [EffectScanWord(0)..last_bi) {effect_scan_node(f kid(body i));}
+        effect_scan_node(f kid(push 1));
+        if not fact_fixed_comprehension_exact(b ntype(n)) {effect_failure(f n);}
+        return 1
     }
-    else if k =? 'unwrap' {
-        supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_share(ntype(n))
-        if supported {effect_failure(f n);}
-    }
-    else if k =? 'arm' {supported=nodes.ptr[n].a =? 0 and nodes.ptr[n].c =? 0}
-    else if k =? 'pwild' or k =? 'ptype' or k =? 'plit' or k =? 'prange' {supported=true}
-    else if k =? 'dotname' or k =? 'none_lit' {supported=effect_share(ntype(n))}
-    # (an optional's or union's tag test, payload and fallback are inline reads)
-    else if k =? 'istype' or k =? 'narrow' or k =? 'coalesce' {supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and (k =? 'istype' or effect_share(ntype(n)))}
-    else if k =? 'unary' {
-        supported=effect_scalar(ntype(n)) and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(59) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(66))
-        supported=supported or effect_float(ntype(n)) and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(59) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58))
-        # (negating an `int` may grow it: -(-2^63))
-        if not supported and prune(ntype(n)) =? T_MATH_INT and (node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(59) or node_op(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(58)) {
-            supported=true
-            effect_plan_cost(f n 1 << 2);
-        }
-    }
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(13) and ownership_scalar(ntype(n)) {supported=true}
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(14) {
+    let supported=false
+    if exact_rep and prune(ntype(n)) =? T_MATH_INT and exact_raw_value(n) {supported=true}
+    else if aux =? int32<overflow='wrap'>(13) and ownership_scalar(ntype(n)) {supported=true}
+    else if aux =? int32<overflow='wrap'>(14) {
         # A proven refinement check is erased; an unproven one may fail.
         supported=effect_plain(ntype(n)) or effect_footprints_only and nd_shape_predicates.has(EffectScanWord(types.ptr[zonk(EffectScanWord(node_aux2(nodes.ptr[n].op_ext)))].st)) and effect_value(ntype(n))
         # (a self-contained contract on a value, `denominator:int<(>? 0)>`:
@@ -1528,74 +1439,285 @@ effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe 
     # (wrapping a value as an optional, or one union as a wider one, fills the
     # flag or tag and the payload in place)
     }
-    else if k =? 'conv' and (nodes.ptr[n].aux =? int32<overflow='wrap'>(5) or nodes.ptr[n].aux =? int32<overflow='wrap'>(9)) {supported=effect_share(ntype(n)) and effect_share(ntype(EffectScanWord(nodes.ptr[n].a)))}
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(11) {
+    else if aux =? int32<overflow='wrap'>(5) or aux =? int32<overflow='wrap'>(9) {supported=effect_share(ntype(n)) and effect_share(ntype(EffectScanWord(nodes.ptr[n].a)))}
+    else if aux =? int32<overflow='wrap'>(11) {
         supported=effect_share(ntype(n))
         if not has_flag(n NF_INBOUNDS) {effect_failure(f n);}
     }
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(17) {supported=true}
+    else if aux =? int32<overflow='wrap'>(17) {supported=true}
     # (a word widened to an `int` may need a big payload: an allocation)
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(1) and prune(ntype(n)) =? T_MATH_INT and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) {
+    else if aux =? int32<overflow='wrap'>(1) and prune(ntype(n)) =? T_MATH_INT and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) {
         supported=true
         if effect_small(EffectScanWord(nodes.ptr[n].a)) <? 0 {effect_plan_cost(f n 1 << 2);}
     # (an `int` narrowed to a fixed width fails unless the owner's facts show it fits)
     }
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(1) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_scalar(ntype(n)) and effect_small(EffectScanWord(nodes.ptr[n].a)) <? 0 {
+    else if aux =? int32<overflow='wrap'>(1) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_scalar(ntype(n)) and effect_small(EffectScanWord(nodes.ptr[n].a)) <? 0 {
         supported=true
         effect_failure(f n);
     # (an `int` wrapped or saturated to a fixed width is total: a read of its
     # low limbs, lib/math_runtime.jo __mi_low_word and __mi_clamp_word)
     }
-    else if k =? 'conv' and (nodes.ptr[n].aux =? int32<overflow='wrap'>(19) or nodes.ptr[n].aux =? int32<overflow='wrap'>(20)) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_scalar(ntype(n)) {supported=true}
+    else if (aux =? int32<overflow='wrap'>(19) or aux =? int32<overflow='wrap'>(20)) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_scalar(ntype(n)) {supported=true}
     # (a float to an integer fails for NaN, an infinity or a value out of
     # range unless the owner's float facts show it fits, floats.jo; an `int`
     # result may need a big payload)
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(3) and effect_float(ntype(EffectScanWord(nodes.ptr[n].a))) and (effect_scalar(ntype(n)) or prune(ntype(n)) =? T_MATH_INT) {
+    else if aux =? int32<overflow='wrap'>(3) and effect_float(ntype(EffectScanWord(nodes.ptr[n].a))) and (effect_scalar(ntype(n)) or prune(ntype(n)) =? T_MATH_INT) {
         supported=true
         if prune(ntype(n)) =? T_MATH_INT {effect_plan_cost(f n 1 << 2);}
         effect_failure(f n);
     # (a word to a float, or one float width to another: one instruction; a
     # float to an integer is checked, and a semantic integer's is a call)
     }
-    else if k =? 'conv' and (nodes.ptr[n].aux =? int32<overflow='wrap'>(2) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) or nodes.ptr[n].aux =? int32<overflow='wrap'>(4)) {supported=effect_float(ntype(n))}
+    else if aux =? int32<overflow='wrap'>(2) and effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) or aux =? int32<overflow='wrap'>(4) {supported=effect_float(ntype(n))}
     # (an `int` to a float, `i * 40.0`: a word conversion, or a read of its big
     # payload that writes nothing (lib/math_runtime.jo __mi_float); that read
     # keeps a possible allocation and failure)
-    else if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(2) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_float(ntype(n)) {
+    else if aux =? int32<overflow='wrap'>(2) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_float(ntype(n)) {
         supported=true
         if effect_small(EffectScanWord(nodes.ptr[n].a)) <? 0 {
             effect_plan_cost(f n 1 << 2);
             effect_failure(f n);
-    # (a number's bits read as another number of the same width, as the
-    # library's float `abs` and `min` do: one move, never a pointer. A write
-    # footprint only; full summaries keep it opaque)
         }
     }
-    # (a dictionary literal of word, text or share entries fills a fresh table: a write footprint
-    # only, nothing outside it changes; full summaries keep it opaque)
-    else if k =? 'map_lit' and effect_footprints_only {
-        let m=representation_type(ntype(n))
-        supported=is_map_type(m) and effect_share(struct_targ(EffectScanWord(types.ptr[m].st) 0)) and effect_share(struct_targ(EffectScanWord(types.ptr[m].st) 1))
-    }
-    else if k =? 'cast' and effect_footprints_only and not raw_view(n) and (effect_scalar(ntype(n)) or effect_float(ntype(n))) and (effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_float(ntype(EffectScanWord(nodes.ptr[n].a)))) {supported=true}
-    else if k =? 'conv' {
-        let plain=nodes.ptr[n].aux =? int32<overflow='wrap'>(0) or nodes.ptr[n].aux =? int32<overflow='wrap'>(1) or nodes.ptr[n].aux =? int32<overflow='wrap'>(19) or nodes.ptr[n].aux =? int32<overflow='wrap'>(20) or nodes.ptr[n].aux =? int32<overflow='wrap'>(21)
+    else {
+        let plain=aux =? int32<overflow='wrap'>(0) or aux =? int32<overflow='wrap'>(1) or aux =? int32<overflow='wrap'>(19) or aux =? int32<overflow='wrap'>(20) or aux =? int32<overflow='wrap'>(21)
         supported=(effect_scalar(ntype(n)) and effect_word(EffectScanWord(nodes.ptr[n].a)) or effect_small(n) >=? 0 or is_fn_type(ntype(n)) and effect_bare(EffectScanWord(nodes.ptr[n].a))) and plain
         # (f's own callback passed on: effect_own_callback)
         if not supported and plain and is_fn_type(ntype(n)) {supported=effect_callback(f n effect_own_callback(f n))}
+    }
+    if not supported {effect_opaque(f n);}
+    loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+    0
+}
+
+es_slow_intrinsic=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_intrinsic(f n)}
+    let hidden:array<int64>=[]
+    let aux=nodes.ptr[n].aux
+    if aux =? int32(24) or effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+        let reason=isolation_effect(n @hidden)
+        if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+    }
+    # (`$assert` is erased: proven at compile time, its operands never run)
+    if aux =? int32<overflow='wrap'>(66) {return 1}
+    if aux =? int32(39) and effect_oom_frame(n) {
+        effect_add(f EffectEvent[EffectAtom['alloc'] n]);
+        return 1
+    }
+    if node_aux2(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(RANGE_EXHAUSTION) {
+        effect_failure(f n);
+        return 1
+    }
+    # (the library's `__take_at(xs i)` moves an element out of xs: a write of
+    # xs's route, as a pop's, with no hook. A write footprint only; full
+    # summaries keep it opaque)
+    if effect_footprints_only and (aux as IN) =? IN.take_slot and nkids(n) =? 2 {
+        effect_access(f kid(n 0) true);
+        effect_scan_node(f kid(n 1));
+        return 1
+    }
+    let cost=effect_intrinsic_cost(aux as IN)
+    effect_plan_cost(f n cost);
+    if nkids(n) >? 0 and cost >? 0 and isolation_intrinsic(aux as IN) {
+        effect_access(f kid(n 0) true);
+    }
+    if cost <? 0 {effect_opaque(f n);}
+    if hidden.length >? 0 {
+        loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
+        let operand:EffectScanWord=if nkids(n) >? 0 {kid(n 0)} else {0}
+        if operand not=? 0 and is_managed(representation_type(ntype(operand))) {effect_plan_cost(f n 1 << 2);}
+    }
+    0
+}
+
+es_slow_for=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_for(f n)}
+    let marks=effect_for_marks.get(EffectScanWord(nodes.ptr[n].sym)) ?? []
+    if not marks.contains(n) {
+        marks.push(n);
+        effect_for_marks[EffectScanWord(nodes.ptr[n].sym)] = marks;
+        # These shortened place walks omit evaluated-root visits. Keep the legacy
+        # adapter conservative rather than accidentally proving a global/alias pure.
+    }
+    let small_range=effect_range_loop(n)
+    let big_range=not small_range and effect_big_range_loop(n)
+    if small_range or big_range {
+        loop c in [EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].a) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].b) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].c) EffectScanWord(nodes.ptr[n].b)] {effect_scan_node(f c);}
+        if big_range {effect_plan_cost(f n 1 << 2);}
+        # (a zero step fails unless the owner's facts show it is not: facts.jo fact_step_check)
+        if fact_open_range(n) or fact_stepped_loop(n) and not panic_literal_step(EffectScanWord(nodes.ptr[n].a)) {effect_failure(f n);}
+        return 1
+    }
+    let t=ntype(EffectScanWord(nodes.ptr[n].a))
+    let supported=tkind(t) =? 'array' and not has_flag(n NF_MUT) and (effect_share(telem(t)) or effect_tree_facts and effect_tree_value(t))
+    if not supported {effect_opaque(f n);}
+    0
+}
+
+es_slow_match=(f:EffectScanWord n:EffectScanWord):>void=>$unsafe {
+    if n <? -999999 {es_slow_match(f n); return}
+    # (a match on a share copies it into a private hidden local and tests that
+    # copy's tag or compares it with literals: reads only. A valued match with
+    # no wildcard arm may find no arm, which fails. Bindings and arm bodies
+    # answer for their own operations)
+    let subject:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
+    let supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and (subject <=? 0 or EffectScanWord(locals.ptr[subject].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0)
+    let wild=false
+    loop j in [0..nkids(n)) {
+        let arm=kid(n j)
+        loop q in [0..nkids(arm)) {
+            if nodes.ptr[kid(arm q)].kind =? 'pwild' {wild=true}
+        }
+    }
+    if supported and not wild and not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER {effect_failure(f n);}
+    if not supported {effect_opaque(f n);}
+}
+
+es_slow_other=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
+    if n <? -999999 {return es_slow_other(f n)}
+    let k=nodes.ptr[n].kind
+    let hidden:array<int64>=[]
+    let supported=false
+    match k {
+        <'addr'> => {effect_isolation_block(f IsolationReason.raw n);}
+        <'lambda'> => {
+            effect_isolation_block(f IsolationReason.indirect n);
+            if nodes.ptr[n].sym >? 0 and fns.ptr[EffectScanWord(nodes.ptr[n].sym)].caps.length not=? 0 {
+                effect_plan_cost(f n 1 << 2);
+            }
+            supported=effect_bare(n)
+        }
+        <'partial'> => {
+            effect_isolation_block(f IsolationReason.indirect n);
+            effect_plan_cost(f n 1 << 2);
+        }
+        <'fnref'> => {
+            let reason=isolation_effect(n @hidden)
+            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+            supported=effect_bare(n)
+        }
+        <'map_lit'> => {
+            let reason=isolation_effect(n @hidden)
+            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+            # (a dictionary literal of word, text or share entries fills a fresh table: a write footprint
+            # only, nothing outside it changes; full summaries keep it opaque)
+            if effect_footprints_only {
+                let m=representation_type(ntype(n))
+                supported=is_map_type(m) and effect_share(struct_targ(EffectScanWord(types.ptr[m].st) 0)) and effect_share(struct_targ(EffectScanWord(types.ptr[m].st) 1))
+            }
+        }
+        <'istype'> => {
+            let reason=isolation_effect(n @hidden)
+            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+            supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a)))
+        }
+        <'pair'> => {
+            # (an interpolated part: its formatter writes the interpolation's own buffer)
+            if nodes.ptr[n].sym >? 0 and nodes.ptr[n].b =? 0 {
+                effect_summaries.ptr[f].edges.push(EffectEdge[EffectScanWord(nodes.ptr[n].sym) n [PlaceIdentity['local' f n]]]);
+                es_push(EffectScanWord(nodes.ptr[n].a));
+                return 1
+            }
+            let reason=isolation_effect(n @hidden)
+            if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+        }
+        <'cast'> => {
+            if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+                let reason=isolation_effect(n @hidden)
+                if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+            }
+            # (a number's bits read as another number of the same width, as the
+            # library's float `abs` and `min` do: one move, never a pointer. A write
+            # footprint only; full summaries keep it opaque)
+            if effect_footprints_only and not raw_view(n) and (effect_scalar(ntype(n)) or effect_float(ntype(n))) and (effect_scalar(ntype(EffectScanWord(nodes.ptr[n].a))) or effect_float(ntype(EffectScanWord(nodes.ptr[n].a)))) {supported=true}
+        }
+        <'array'> => {
+            if (nkids(n) >? 0 or nodes.ptr[n].b not=? 0) and not effect_fixed_literal(n) {effect_plan_cost(f n 1 << 2);}
+            # (a growable array of shares is a fresh allocation, counted above; its
+            # elements, spreads and collected loops answer for their own operations)
+            supported=effect_fixed_literal(n) or tkind(representation_type(ntype(n))) =? 'array' and effect_share(telem(representation_type(ntype(n))))
+        }
+        <'int_lit'|'bool_lit'> => {
+            # (an `int` literal is a constant, whatever its sign)
+            supported=effect_scalar(ntype(n)) or effect_count_literal(n) or effect_small(n) >=? 0 or k =? 'int_lit' and prune(ntype(n)) =? T_MATH_INT and not has_flag(n NF_U64)
+        }
+        <'float_lit'> => {supported=effect_float(ntype(n))}
+        <'tuple'> => {supported=effect_share(ntype(n))}
+        <'unwrap'> => {
+            # (an optional's payload, `x!` or a match binding's: an inline read that
+            # fails when the value is none)
+            supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_share(ntype(n))
+            if supported {effect_failure(f n);}
+        }
+        <'arm'> => {supported=nodes.ptr[n].a =? 0 and nodes.ptr[n].c =? 0}
+        <'dotname'|'none_lit'> => {supported=effect_share(ntype(n))}
+        <'narrow'|'coalesce'> => {supported=effect_share(ntype(EffectScanWord(nodes.ptr[n].a))) and effect_share(ntype(n))}
+        <'unary'> => {
+            if effect_exact_rep and prune(ntype(n)) =? T_MATH_INT and exact_raw_value(n) {supported=true}
+            else {
+                let op=node_op(nodes.ptr[n].op_ext)
+                supported=effect_scalar(ntype(n)) and (op =? int32<overflow='wrap'>(59) or op =? int32<overflow='wrap'>(58) or op =? int32<overflow='wrap'>(66))
+                supported=supported or effect_float(ntype(n)) and (op =? int32<overflow='wrap'>(59) or op =? int32<overflow='wrap'>(58))
+                # (negating an `int` may grow it: -(-2^63))
+                if not supported and prune(ntype(n)) =? T_MATH_INT and (op =? int32<overflow='wrap'>(59) or op =? int32<overflow='wrap'>(58)) {
+                    supported=true
+                    effect_plan_cost(f n 1 << 2);
+                }
+            }
+        }
+        _ => {}
     }
     if not supported {effect_opaque(f n);}
     # Hidden calls cannot be trusted by annotation or pathname. They remain
     # explicit dependencies for witnesses and legacy isolation even when this
     # pilot's cost inventory has already rejected their containing operation.
     loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
-    if hidden.length >? 0 and (k =? 'binary' or k =? 'intrinsic') {
-        let operand=if k =? 'binary' {EffectScanWord(nodes.ptr[n].a)} else if nkids(n) >? 0 {kid(n 0)} else {0}
-        if operand not=? 0 and is_managed(representation_type(ntype(operand))) {
-            # Callback snapshots may copy managed values. No uniqueness proof
-            # is available at this boundary yet, so retain the residual cost.
-            effect_plan_cost(f n 1 << 2);
+    0
+}
+
+effect_scan_slow=(f:EffectScanWord n:EffectScanWord stamp:uint8):>void=>$unsafe {
+    let k=nodes.ptr[n].kind
+    match k {
+        <'call'> => {if es_slow_call(f n) not=? 0 {return}}
+        <'ident'> => {es_slow_ident(f n stamp); return}
+        <'field'> => {es_slow_field(f n); return}
+        <'assign'> => {es_slow_assign(f n); return}
+        <'vardecl'> => {if es_slow_vardecl(f n) not=? 0 {return}}
+        <'binary'> => {if es_slow_binary(f n) not=? 0 {return}}
+        <'conv'> => {if es_slow_conv(f n) not=? 0 {return}}
+        <'intrinsic'> => {if es_slow_intrinsic(f n) not=? 0 {return}}
+        <'for_'> => {if es_slow_for(f n) not=? 0 {return}}
+        <'index'> => {
+            let hidden:array<int64>=[]
+            if effect_summaries.ptr[f].isolation =? IsolationReason.none_ {
+                let reason=isolation_effect(n @hidden)
+                if reason not=? IsolationReason.none_ {effect_isolation_block(f reason n);}
+            }
+            if effect_index_read(n) {
+                effect_scan_node(f EffectScanWord(nodes.ptr[n].a));
+                effect_scan_node(f EffectScanWord(nodes.ptr[n].b));
+                effect_bounds(f n);
+                return
+            }
+            effect_opaque(f n);
+            loop g in hidden {effect_summaries.ptr[f].edges.push(EffectEdge[g n []]);}
         }
+        <'match_'> => {es_slow_match(f n)}
+        <'return_'> => {
+            let a=EffectScanWord(nodes.ptr[n].a)
+            if a not=? 0 {
+                if ownership_decls.length not=? 0 {effect_owner_init(f a n);}
+                effect_moves_out(a)
+            }
+        }
+        <'block'> => {
+            if ownership_decls.length not=? 0 {effect_body_moves_out(n 0 false)}
+        }
+        <'str_lit'> => {
+            if nkids(n) >? 0 {effect_plan_cost(f n 1 << 2);}
+        }
+        <'exprstmt'|'if_'|'while_'|'and_'|'or_'|'not_'|'defer_'|'break_'|'continue_'|'pwild'|'ptype'|'plit'|'prange'> => {}
+        _ => {if es_slow_other(f n) not=? 0 {return}}
     }
     let mask:EffectScanWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
     if mask <=? 0 {return}

@@ -125,6 +125,168 @@ coerce_mid=(n:int64 target:int64):>int64=>$unsafe {
     coerce_slow(n target nt0 is_lit0 to)
 }
 
+coerce_struct_special=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_struct_special(n source_type to)}
+    let sk=types.ptr[source_type].kind
+    let tk=types.ptr[to].kind
+    if (source_type =? T_MATH_INT and tk =? 'struct_' and math_rep_type(to)) or (to =? T_MATH_INT and sk =? 'struct_' and math_rep_type(source_type)) {
+        wrap_conv(n CV.none_ to)
+        return n
+    }
+    if to =? T_MATH_INT and sk =? 'struct_' and bundled_bigint_type(source_type) {
+        wrap_conv(n CV.big2math to)
+        return n
+    }
+    if source_type =? T_MATH_INT and tk =? 'struct_' and bundled_bigint_type(to) {
+        wrap_conv(n CV.math2big to)
+        return n
+    }
+    if sk =? 'quantity' and tk =? 'struct_' and time_constant_duration(n source_type to) {
+        let pos=nodes.ptr[n].pos
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        add_flag(source NF_CHECKED)
+        if grid_family(to) =? 2 {
+            grid_conversion(n source source_type to true);
+            return n
+        }
+        ensure_bundled_import("time/core.dewy" "$dewy_time" pos)
+        nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_time" pos) "duration_of" pos)))
+        set_list(n [source])
+        check_expr(n to);
+        return n
+    }
+    if sk =? 'struct_' and tk =? 'struct_' and bundled_word_rational_type(source_type) and bundled_rational_type(to) {return rational_wrap(n "_widen" to)}
+    if sk =? 'struct_' and tk =? 'float_' and bundled_word_rational_type(source_type) {
+        let convert=if to =? T_F32 {"_word_float32"} else {"_word_float64"}
+        return rational_wrap(n convert to)
+    }
+    if tk =? 'struct_' and bundled_word_rational_type(to) and word_rational_source(n source_type) {
+        let pos=nodes.ptr[n].pos
+        ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
+        let parts=rational_constants.get(n)
+        if parts isnt? none {
+            nodes[n] = nodes.ptr[rational_constant(parts[0] parts[1] pos true rational_shown.get(n) ?? 0)]
+        }
+        else {
+            let source=nodes.length
+            nodes.push(nodes.ptr[n])
+            psite_move(n source)
+            add_flag(source NF_CHECKED)
+            nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "RationalWord" pos)))
+            set_list(n [source bc_int(1 pos)])
+        }
+        check_expr(n to);
+        return n
+    }
+    if tk =? 'struct_' and is_int(source_type) and bundled_rational_type(to) {
+        # (an integer constant is a rational constant: `x/2` divides by a known nonzero)
+        let [known value]=integer_constant(n)
+        if known and (value >=? 0 or types.ptr[source_type].sign or source_type =? T_MATH_INT) {
+            nodes[n] = nodes.ptr[rational_constant(value 1 nodes.ptr[n].pos)]
+            check_expr(n to);
+            rational_constants[n] = rational_constant_parts(value 1)
+            return n
+        }
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        let pos=nodes.ptr[n].pos
+        ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
+        nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "rational" pos)))
+        set_list(n [source])
+        check_expr(n to);
+        return n
+    }
+    if tk =? 'float_' and sk =? 'struct_' and bundled_rational_type(source_type) {
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        move_divisor(n source)
+        # (checked already: an operator's call, `-x`, has no callee to check again)
+        add_flag(source NF_CHECKED)
+        let name=if to =? T_F32 {"to_float32"} else {"to_float64"}
+        let callee=bc_field(source name nodes.ptr[n].pos)
+        nodes[n] = Node(kind = 'call' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(callee))
+        check_expr(n to);
+        return n
+    }
+    if tk =? 'struct_' and nodes.ptr[n].kind =? 'int_lit' and is_lit(n) and dewy_bigint_literal_target(n to) {
+        dewy_coerce_bigint_literal(n to)
+        return n
+    }
+    -1
+}
+
+coerce_callable=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_callable(n source_type to)}
+    # (a spawn body is called once and released by its task, which so owns its captures)
+    let source=setting_value_target(n)
+    let spawned=nodes.ptr[source].kind =? 'lambda' and node_aux2(nodes.ptr[source].op_ext) =? 17
+    if ownership_callable_cap(source_type) >? ownership_callable_cap(to) and not spawned {fatal(nodes.ptr[n].pos "callable conversion would erase capture ownership")}
+    let fits=if spawned {mk_callable_contract(callable_base(source_type) callable_contract(source_type))} else {source_type}
+    if not callable_fits(fits to) {
+        if not effect_contract_fits(fits to) {effect_callback_error(n callable_contract(fits) callable_contract(to) to)}
+        fatal(nodes.ptr[n].pos "the callback has type {dt(source_type)}; this position requires {dt(to)}")
+    }
+    wrap_conv(n CV.none_ to)
+    n
+}
+
+coerce_nd_to_array=(n:int64 to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_nd_to_array(n to)}
+    # a 1-D T[,] where a T[] is expected: its elements (checked to be 1-D when it runs)
+    let inner=nodes.length
+    nodes.push(nodes.ptr[n])
+    psite_move(n inner)
+    nodes[n] = nodes.ptr[bc_call("__nd_1d" [inner] nodes.ptr[n].pos)]
+    check_expr(n to);
+    n
+}
+
+coerce_arr_fixed=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_arr_fixed(n source_type to)}
+    if nodes.ptr[n].kind not=? 'array' and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
+        wrap_conv(n CV.arr2fixed to)
+        # Register the boundary, including deferred/opaque control paths.
+        # Its operand's evaluated length is proved only by the facts pass.
+        fact_fixed_requests.push(FactRequest(n if cx >=? 0 {CoerceExpressionWord(ctxs.ptr[cx].inst)} else {0}))
+        return n
+    }
+    if not fixed_literal_ok(n to) {
+        let els="{fixed_len(to)} elements"
+        if fixed_len(to) =? 1 {els="1 element"}
+        fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)} (a fixed-size array is made from a literal with {els})")
+    }
+    fixed_literal(n to)
+    n
+}
+
+coerce_opt_to_opt=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_opt_to_opt(n source_type to)}
+    if tkind(CoerceExpressionWord(types.ptr[source_type].elem)) =? 'var' {
+        unify(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem));
+        nodes[n].type = int32<overflow='wrap'>(to)
+        return n
+    }
+    if can_coerce(0 telem(source_type) telem(to)) {
+        let source=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n source)
+        add_flag(source NF_CHECKED)
+        let pos=nodes.ptr[n].pos
+        let name="$optional{n}"
+        let yes=bc_block([bc_stmt(bc_ident(name pos) pos)] pos)
+        let no=bc_block([bc_stmt(mk('none_lit' pos) pos)] pos)
+        nodes[n] = Node(kind = 'iflet' pos = pos a = int32<overflow='wrap'>(source) b = int32<overflow='wrap'>(yes) c = int32<overflow='wrap'>(no) name = int32<overflow='wrap'>(intern(name)))
+        check_expr(n to);
+        return n
+    }
+    fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}")
+    n
+}
+
 coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:CoerceExpressionWord):>int64=>$unsafe {
     let nk0=nodes.ptr[n].kind
     let tk=types.ptr[to].kind
@@ -194,93 +356,10 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         if r >=? 0 {return r}
     }
     if sk =? 'tuple' and tk =? 'array' and sibling_array_source(n source_type CoerceExpressionWord(types.ptr[to].elem)) {return sibling_to_array(n source_type to)}
-    if (source_type =? T_MATH_INT and tk =? 'struct_' and math_rep_type(to)) or (to =? T_MATH_INT and sk =? 'struct_' and math_rep_type(source_type)) {
-        wrap_conv(n CV.none_ to)
-        return n
-    }
-    if to =? T_MATH_INT and sk =? 'struct_' and bundled_bigint_type(source_type) {
-        wrap_conv(n CV.big2math to)
-        return n
-    }
-    if source_type =? T_MATH_INT and tk =? 'struct_' and bundled_bigint_type(to) {
-        wrap_conv(n CV.math2big to)
-        return n
-    }
-    if sk =? 'quantity' and tk =? 'quantity' {
-        return quantity_coerce(n to)
-    }
-    if sk =? 'quantity' and tk =? 'struct_' and time_constant_duration(n source_type to) {
-        let pos=nodes.ptr[n].pos
-        let source=nodes.length
-        nodes.push(nodes.ptr[n])
-        psite_move(n source)
-        add_flag(source NF_CHECKED)
-        if grid_family(to) =? 2 {
-            grid_conversion(n source source_type to true);
-            return n
-        }
-        ensure_bundled_import("time/core.dewy" "$dewy_time" pos)
-        nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_time" pos) "duration_of" pos)))
-        set_list(n [source])
-        check_expr(n to);
-        return n
-    }
+    if sk =? 'quantity' and tk =? 'quantity' {return quantity_coerce(n to)}
     if sk =? 'struct_' or tk =? 'struct_' {
-        if sk =? 'struct_' and tk =? 'struct_' and bundled_word_rational_type(source_type) and bundled_rational_type(to) {return rational_wrap(n "_widen" to)}
-        if sk =? 'struct_' and tk =? 'float_' and bundled_word_rational_type(source_type) {
-            let convert=if to =? T_F32 {"_word_float32"} else {"_word_float64"}
-            return rational_wrap(n convert to)
-        }
-        if tk =? 'struct_' and bundled_word_rational_type(to) and word_rational_source(n source_type) {
-            let pos=nodes.ptr[n].pos
-            ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
-            let parts=rational_constants.get(n)
-            if parts isnt? none {
-                nodes[n] = nodes.ptr[rational_constant(parts[0] parts[1] pos true rational_shown.get(n) ?? 0)]
-            }
-            else {
-                let source=nodes.length
-                nodes.push(nodes.ptr[n])
-                psite_move(n source)
-                add_flag(source NF_CHECKED)
-                nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "RationalWord" pos)))
-                set_list(n [source bc_int(1 pos)])
-            }
-            check_expr(n to);
-            return n
-        }
-        if tk =? 'struct_' and is_int(source_type) and bundled_rational_type(to) {
-            # (an integer constant is a rational constant: `x/2` divides by a known nonzero)
-            let [known value]=integer_constant(n)
-            if known and (value >=? 0 or types.ptr[source_type].sign or source_type =? T_MATH_INT) {
-                nodes[n] = nodes.ptr[rational_constant(value 1 nodes.ptr[n].pos)]
-                check_expr(n to);
-                rational_constants[n] = rational_constant_parts(value 1)
-                return n
-            }
-            let source=nodes.length
-            nodes.push(nodes.ptr[n])
-            psite_move(n source)
-            let pos=nodes.ptr[n].pos
-            ensure_bundled_import("rational.dewy" "$dewy_rational" pos)
-            nodes[n] = Node(kind = 'call' pos = pos a = int32<overflow='wrap'>(bc_field(bc_ident("$dewy_rational" pos) "rational" pos)))
-            set_list(n [source])
-            check_expr(n to);
-            return n
-        }
-        if tk =? 'float_' and sk =? 'struct_' and bundled_rational_type(source_type) {
-            let source=nodes.length
-            nodes.push(nodes.ptr[n])
-            psite_move(n source)
-            move_divisor(n source)
-            # (checked already: an operator's call, `-x`, has no callee to check again)
-            add_flag(source NF_CHECKED)
-            let name=if to =? T_F32 {"to_float32"} else {"to_float64"}
-            let callee=bc_field(source name nodes.ptr[n].pos)
-            nodes[n] = Node(kind = 'call' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(callee))
-            check_expr(n to);
-            return n
-        }
+        let r=coerce_struct_special(n source_type to)
+        if r >=? 0 {return r}
     }
     if sk =? 'polyfn' and tk =? 'fn_' {
         let source=nodes.length
@@ -291,10 +370,6 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         sk=types.ptr[source_type].kind
     }
     if sk =? 'fn_' and tk =? 'fn_' and not callable_fits(source_type to) and fn_value_adapts(n source_type to) {return fn_value_adapter(n to)}
-    if tk =? 'struct_' and nodes.ptr[n].kind =? 'int_lit' and is_lit(n) and dewy_bigint_literal_target(n to) {
-        dewy_coerce_bigint_literal(n to)
-        return n
-    }
     if is_lit(n) {
         let k=nodes.ptr[n].kind
         if k =? 'int_lit' and tk =? 'int_' {return coerce_int_literal(n to)}
@@ -337,10 +412,12 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         nodes[n].type = int32<overflow='wrap'>(to)
         return n
     }
-    if refine_active and fk =? 'struct_' and tk =? 'struct_' and ref_record_conversion(source_type to) {return ref_convert_record(n to)}
-    if fk =? 'struct_' and tk =? 'struct_' and record_int_conversion(source_type to) {return ref_convert_record(n to)}
-    # (an intersection's value where one of its operand records is wanted: those fields)
-    if fk =? 'struct_' and tk =? 'struct_' and intersection_parts.length >? 0 and intersection_within(source_type to) {return ref_convert_record(n to)}
+    if fk =? 'struct_' and tk =? 'struct_' {
+        if refine_active and ref_record_conversion(source_type to) {return ref_convert_record(n to)}
+        if record_int_conversion(source_type to) {return ref_convert_record(n to)}
+        # (an intersection's value where one of its operand records is wanted: those fields)
+        if intersection_parts.length >? 0 and intersection_within(source_type to) {return ref_convert_record(n to)}
+    }
     if fk =? 'array' and is_soa(to) and can_coerce(0 CoerceExpressionWord(types.ptr[source_type].elem) soa_elem(to)) {
         soa_from_array(n to);
         return n
@@ -349,48 +426,13 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         wrap_conv(n CV.fixed2arr to)
         return n
     }
-    if fk =? 'callable' or tk =? 'callable' {
-        # (a spawn body is called once and released by its task, which so owns its captures)
-        let source=setting_value_target(n)
-        let spawned=nodes.ptr[source].kind =? 'lambda' and node_aux2(nodes.ptr[source].op_ext) =? 17
-        if ownership_callable_cap(source_type) >? ownership_callable_cap(to) and not spawned {fatal(nodes.ptr[n].pos "callable conversion would erase capture ownership")}
-        let fits=if spawned {mk_callable_contract(callable_base(source_type) callable_contract(source_type))} else {source_type}
-        if not callable_fits(fits to) {
-            if not effect_contract_fits(fits to) {effect_callback_error(n callable_contract(fits) callable_contract(to) to)}
-            fatal(nodes.ptr[n].pos "the callback has type {dt(source_type)}; this position requires {dt(to)}")
-        }
-        wrap_conv(n CV.none_ to)
-        return n
-    }
+    if fk =? 'callable' or tk =? 'callable' {return coerce_callable(n source_type to)}
     if fk =? 'fn_' and tk =? 'fn_' and callable_fits(source_type to) {
         nodes[n].type = int32<overflow='wrap'>(to)
         return n
     }
-    if tk =? 'array' and is_nd(source_type) and type_eq(nd_elem(source_type) CoerceExpressionWord(types.ptr[to].elem)) {
-        # a 1-D T[,] where a T[] is expected: its elements (checked to be 1-D when it runs)
-        let inner=nodes.length
-        nodes.push(nodes.ptr[n])
-        psite_move(n inner)
-        nodes[n] = nodes.ptr[bc_call("__nd_1d" [inner] nodes.ptr[n].pos)]
-        check_expr(n to);
-        return n
-    }
-    if fk =? 'array' and tk =? 'fixed' {
-        if nodes.ptr[n].kind not=? 'array' and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
-            wrap_conv(n CV.arr2fixed to)
-            # Register the boundary, including deferred/opaque control paths.
-            # Its operand's evaluated length is proved only by the facts pass.
-            fact_fixed_requests.push(FactRequest(n if cx >=? 0 {CoerceExpressionWord(ctxs.ptr[cx].inst)} else {0}))
-            return n
-        }
-        if not fixed_literal_ok(n to) {
-            let els="{fixed_len(to)} elements"
-            if fixed_len(to) =? 1 {els="1 element"}
-            fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)} (a fixed-size array is made from a literal with {els})")
-        }
-        fixed_literal(n to)
-        return n
-    }
+    if tk =? 'array' and is_nd(source_type) and type_eq(nd_elem(source_type) CoerceExpressionWord(types.ptr[to].elem)) {return coerce_nd_to_array(n to)}
+    if fk =? 'array' and tk =? 'fixed' {return coerce_arr_fixed(n source_type to)}
     if tk =? 'enum_' and not is_union(source_type) and is_union(to) {
         let vi=union_target(n source_type to)
         if vi <? 0 {fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{duration_hint(n source_type to)}")}
@@ -470,27 +512,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             wrap_conv(n CV.opt to)
             return n
         }
-        if fk =? 'opt' {
-            if tkind(CoerceExpressionWord(types.ptr[source_type].elem)) =? 'var' {
-                unify(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem));
-                nodes[n].type = int32<overflow='wrap'>(to)
-                return n
-            }
-            if can_coerce(0 telem(source_type) telem(to)) {
-                let source=nodes.length
-                nodes.push(nodes.ptr[n])
-                psite_move(n source)
-                add_flag(source NF_CHECKED)
-                let pos=nodes.ptr[n].pos
-                let name="$optional{n}"
-                let yes=bc_block([bc_stmt(bc_ident(name pos) pos)] pos)
-                let no=bc_block([bc_stmt(mk('none_lit' pos) pos)] pos)
-                nodes[n] = Node(kind = 'iflet' pos = pos a = int32<overflow='wrap'>(source) b = int32<overflow='wrap'>(yes) c = int32<overflow='wrap'>(no) name = int32<overflow='wrap'>(intern(name)))
-                check_expr(n to);
-                return n
-            }
-            fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}")
-        }
+        if fk =? 'opt' {return coerce_opt_to_opt(n source_type to)}
         coerce(n CoerceExpressionWord(types.ptr[to].elem));
         wrap_conv(n CV.opt to)
         return n

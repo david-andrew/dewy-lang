@@ -1980,6 +1980,557 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fc_opaque_fallback(n @s)
 }
+fc_call_enum_ctor=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_call_enum_ctor(n @s)}
+    # A payload-free enumeration is its ordinal, including in an
+    # explicit integer conversion. No payload expression executes.
+    if tkind(fact_type(ntype(n))) =? 'enum_' and simple_enum(fact_type(ntype(n))) {
+        let si=CaptureWord(types.ptr[fact_type(ntype(n))].st)
+        return fact_constant(@s variants.ptr[CaptureWord(structs.ptr[si].variants) + CaptureWord(node_aux2(nodes.ptr[n].op_ext))].value n)
+    }
+    let payload=fact_capture(kid(n 0) @s)
+    if ownership_decls.length not=? 0 {payload=fact_owner_value(kid(n 0) payload @s)}
+    let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    if CaptureWord(s.projections.length) + 2 <? FACT_CAP {
+        fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s CaptureWord(node_aux2(nodes.ptr[n].op_ext)))))
+        fact_add_projection(@s FactProjection(value (-4) false payload))
+    }
+    value
+}
+fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsafe {
+    if n <? -999999 {return fc_call_lib_pre(n @s @values)}
+    if n =? fc_text_constructor and values.length =? 1 and values[0] not=? 0 {
+        fc_text_length=fact_project(@s values[0] (-1) false T_INT)
+        fc_text_constructor=0
+    }
+    # A fresh cursor is done exactly when its lockstep ordinal reaches the captured
+    # text's grapheme length. One indexed projection per demanded guard, O(1).
+    if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
+        let text=fact_read(@s kid2(n 0))
+        let ordinal=fact_read(@s kid2(n 1))
+        let length=fact_project(@s text (-1) false T_INT)
+        return fact_new(@s fact_domain(T_BOOL) FactTerm('ge' ordinal length n T_BOOL))
+    }
+    if fact_map_snapshot_call(n) {return fact_map_snapshot(n @s values[0])}
+    if nodes.ptr[n].nlist =? 1 and nodes.ptr[kid(n 0)].kind =? 'block' {
+        let made=fact_map_of(n @s)
+        if made not=? 0 {return made}
+    }
+    if dir_assumed_bounds_any and fact_parallel_range_call(n) {fact_parallel_count_check(n @s)}
+    if fact_parallel_array(n) {fact_parallel_record(n @s values[0])}
+    else if fact_fork_entries.length >? 0 and fact_key_callback(n) >? 0 {fact_key_record(n @s values[0])}
+    if fact_speculating =? 0 {
+        let floor_probe=fact_probe_on and nkids(n) =? 2 and (fact_floor_call(n) =? 1 or fact_floor_call(n) =? 2)
+        # (a divisor's call keeps its two operands: a wrapper takes the
+        # obligation along, expr.jo move_divisor)
+        let obligation=if values.length =? 2 {fact_divisors.get(n) ?? (if fact_rational_constructor(n) or fact_rational_divmod(n) {1} else {0})} else {0}
+        if obligation not=? 0 {
+            let proven=fact_divisor(@s n values[0] values[1] obligation =? 2)
+            if floor_probe {fact_probe_record(n proven)}
+        }
+        else if floor_probe {fact_probe_divisor(n @s values[1] kid(n 1))}
+        if values.length =? 2 and fact_power_call(n) {fact_power_check(n @s values[1] values[0])}
+        let first=fact_range_first(n true)
+        if first >=? 0 and values.length =? nkids(n) {fact_step_check(n @s values[first] values[CaptureWord(first) + 1] kid(n first) kid(n CaptureWord(first) + 1))}
+    }
+    # (a dictionary's or set's entry count is a length of its value)
+    if fact_entry_count_call(n) {return fact_project(@s values[0] (-1) false T_INT)}
+    # __bcast([n]) returns n for every integer n. Use the evaluated
+    # argument's length and element facts, including values produced by a
+    # caller, rather than the syntax of the generated dotted expression.
+    if fact_single_bcast_call(n) and values.length =? 1 and values[0] not=? 0 {
+        let count=fact_project(@s values[0] (-1) false T_INT)
+        let one=fact_constant(@s 1)
+        if fact_compare(s 'eq' count one) =? 1 {
+            let zero=fact_constant(@s 0)
+            return fact_project(@s values[0] zero true T_INT)
+        }
+    }
+    if fact_same_length_call(n) and s.projections.length <? FACT_CAP {
+        let length=if values.length =? 1 and values[0] not=? 0 {fact_project(@s values[0] (-1) false T_INT)} else {fact_length_through(kid(n 0) @s 0)}
+        if length not=? 0 {
+            let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+            fact_add_projection(@s FactProjection(fresh (-1) false length))
+            let source=if values.length =? 1 {values[0]} else {0}
+            if is_map_type(fact_type(ntype(kid(n 0)))) {
+                let name=name_of(CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name))
+                let kt=representation_type(struct_targ(CaptureWord(types.ptr[fact_type(ntype(kid(n 0)))].st) 0))
+                # User equality/hash hooks need their own proof; even a
+                # snapshot key need not compare equal to itself.
+                if source not=? 0 and name not=? "values" and (fact_scalar(kt) or kt =? T_STR or fact_reflexive_key(kt)) and s.projections.length <? FACT_CAP {
+                    fact_add_projection(@s FactProjection(fresh FACT_KEYS_SOURCE false source))
+                    # (its key positions, which a later entry change keeps: fact_map_member)
+                    if fact_name_vals =? 0 {capture_name_vals[0]=intern("vals")}
+                    fact_project(@s source FACT_MAP_POSITIONS false T_INT);
+                }
+            }
+            else {
+                fact_keys_copy(@s source fresh)
+                # (a set's members as an array: its elements' hull)
+                fact_some_elements(@s source fresh)
+            }
+            return fresh
+        }
+    }
+    let endpoint=fact_endpoint_call(n)
+    if endpoint not=? 0 {return fact_endpoint(n @s values[0] endpoint)}
+    if fact_chosen_call(n) and values.length >=? 1 {return fact_chosen(n @s values[0])}
+    if fact_affix_call(n) {
+        let length=fact_project(@s values[0] (-1) false T_INT)
+        let pattern=fact_project(@s values[1] (-1) false T_INT)
+        return fact_new(@s fact_domain(T_BOOL) FactTerm(a=length b=pattern origin=n))
+    }
+    if fact_empty_array_call(n) {
+        let t=fact_type(ntype(kid(n 0)))
+        let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s values[0] (-1) false T_INT)}
+        return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' length fact_constant(@s 0)))
+    }
+    let nd=fact_nd_call(n)
+    if nd not=? 0 {return fact_nd_capture(n @s values nd)}
+    if values.length =? 2 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_array_get_call(n) {return fact_array_get(@s n values[0] values[1])}
+    let array=fact_array_call(n)
+    if array not=? 0 {fact_array_call_check(n @s values array)}
+    # (a dotted expression's common length: its operands', proven equal)
+    if array =? 40 {
+        let common=fact_bcast_common(n @s)
+        if common not=? 0 {return common}
+    }
+    if fact_gpu_index_call(n) {fact_gpu_index_check(n @s values)}
+    if fact_nonempty_call(n) {
+        fact_nonempty_check(n @s values)
+        let picked=fact_array_extremum(n @s values)
+        if picked not=? 0 {return picked}
+    }
+    else if fact_exact_sum_call(n) {
+        let total=fact_exact_sum_bound(n @s values)
+        if total not=? 0 {return total}
+    }
+    if array =? 4 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
+        let route=fact_receiver_route(n @s)
+        let held=fact_route_last(@s route)
+        let base=if held not=? 0 {held} else {values[0]}
+        let t=ntype(kid(n 0))
+        let element=telem(fact_type(t))
+        let left=fact_project(@s base values[1] true element)
+        let right=fact_project(@s base values[2] true element)
+        let first=fact_replace(@s base values[1] true right t)
+        let fresh=fact_replace(@s first values[2] true left t)
+        # (the second store keeps the first only for distinct positions,
+        # but a swap's first position holds the other's old element even
+        # when both are one: then the two elements are one value)
+        let kept=false
+        let pi=fact_projection_first(s fresh)
+        loop pi >=? 0 and not kept {
+            kept=s.projections[pi].element and s.projections[pi].selector =? values[1]
+            pi=fact_projection_after(s pi)
+        }
+        if not kept and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh values[1] true right))}
+        fact_store_route(@s route fresh n true)
+        return 0
+    }
+    if array =? 6 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
+        let route=fact_receiver_route(n @s)
+        let p=fact_place(route.root)
+        let callback=nkids(n) >? 1 and is_fn_type(ntype(kid(n 1)))
+        let element=fact_type(telem(fact_type(ntype(kid(n 0)))))
+        let plain=not callback and (fact_scalar(element) or element =? T_STR)
+        let reverse=name_of(CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name)) =? "reverse"
+        # (an exposed receiver keeps its length too when the callback
+        # writes nothing: only the permutation itself changes it)
+        let unexposed=p.declaration not=? 0 and (not fact_exposed(p) or callback and fact_callback_writes_nothing(kid(n 1)))
+        if p.declaration not=? 0 and (plain or reverse or unexposed) {
+            let held=fact_route_last(@s route)
+            let length=fact_project(@s held (-1) false T_INT)
+            if checked_call_mutmask(n) =? 1 {fact_call_effects(n @s)}
+            else {fact_path_call_effects(n @s)}
+            let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
+            fact_add_projection(@s FactProjection(fresh (-1) false length))
+            # A callback receives scalar/string values, not their slots.
+            # With an unexposed receiver, or one the callback cannot
+            # write (fact_callback_writes_nothing), it cannot change the inventory.
+            # Its ordinary effects above still invalidate other roots; key
+            # provenance names the old dictionary, never its replacement.
+            if plain or reverse or callback and (fact_scalar(element) or element =? T_STR) and unexposed {
+                fact_keys_copy(@s held fresh)
+                fact_permuted_elements(@s held fresh)
+            }
+            fact_store_route(@s route fresh n)
+            return 0
+        }
+    }
+    if array =? 5 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
+        let route=fact_receiver_route(n @s)
+        let held=fact_route_last(@s route)
+        let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
+        let old=fact_bound(s length)
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
+        let lim:CaptureWord=fact_length_max()
+        let lo1:CaptureWord=CaptureWord(old.lo) + 1
+        let slo:CaptureWord=if lo1 <? lim {lo1} else {lim}
+        let size=fact_new(@s FactBound(slo lim))
+        if old.hi <? lim {fact_set_bound(@s size FactBound(CaptureWord(old.lo) + 1 CaptureWord(old.hi) + 1))}
+        # (one longer exactly: `xs.insert(xs.pop() 0)` keeps the length)
+        if old.lo not=? old.hi {
+            fact_difference(@s size length 1 n)
+            fact_difference(@s length size (-1) n)
+        }
+        fact_add_projection(@s FactProjection(fresh (-1) false size))
+        fact_store_route(@s route fresh n)
+        return 0
+    }
+    if array =? 30 or array =? 31 {
+        # (a slice assignment changes elements, not the length)
+        let a=kid(n 0)
+        let route=fact_receiver_route(n @s)
+        let held=fact_route_last(@s route)
+        let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false length))}
+        fact_store_route(@s route fresh n true)
+        return fact_fresh(@s ntype(n))
+    }
+    let pool=if fact_policy =? 'RequireStatic' or fact_query or fact_probe_on {fact_pool_call(n)} else {0}
+    if pool not=? 0 {
+        mem_note()
+        return fact_pool_capture(n @s values pool)
+    }
+    if coverage_active and values.length =? 2 and fact_map_reserve_call(n) and fact_map_total(s fact_map_receiver(@s n values[0])) {
+        let route=fact_receiver_route(n @s)
+        if route.root not=? 0 {
+            fact_path_call_effects(n @s)
+            let after=fact_fresh(@s ntype(kid(n 0)))
+            fact_assume(@s fact_project(@s after FACT_MAP_TOTAL false T_BOOL) true)
+            fact_store_route(@s route after n)
+            return 0
+        }
+    }
+    if (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on or coverage_active) and fact_map_insert_call(n) {
+        let stored=fact_map_store(n @s values fact_map_receiver(@s n values[0]))
+        if stored not=? 0 {return stored}
+    }
+    if ref_self_active and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and values.length >=? 2 and values[0] not=? 0 and fact_projection_find(s values[0] FACT_SIB_BOUND false) >=? 0 {
+        let bounded=fact_map_bounded_call(n)
+        if bounded not=? 0 and (bounded =? 1 or values.length =? 3) {
+            let result=fact_map_bounded(n @s values bounded)
+            if result not=? 0 {return result}
+        }
+    }
+    if ref_self_active and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_map_clear_call(n) and s.projections.length <? FACT_CAP and fact_map_clear(n @s) {return 0}
+    let map=if fact_policy =? 'RequireStatic' or fact_query or fact_probe_on {fact_map_call(n)} else if coverage_active and fact_map_store_call(n) {5} else {0}
+    if map >=? 2 and map <=? 4 {fact_map_check(n @s values)}
+    if map not=? 0 {
+        let before=fact_map_receiver(@s n values[0])
+        # (asking for a builtin key, or for its entry's position, reads the
+        # dictionary and nothing else: an exposed one is not forgotten, as
+        # its summary, through the hashing's generic calls, would have it)
+        let kt=representation_type(ntype(kid(n 1)))
+        let builtin=fact_map_builtin_key(kt)
+        if map =? 5 and fact_map_store_call(n) {
+            let stored=fact_map_store(n @s values before)
+            if stored not=? 0 {return stored}
+        }
+        if map =? 6 and builtin and fact_map_optional(n) {
+            let result=fact_fresh(@s ntype(n))
+            let member=fact_map_member(@s n values[0] values[1])
+            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-3) false member))}
+            if ref_self_active {ref_sib_map_read(@s values[0] result n)}
+            if refine_active {fact_map_value_refined(@s n result)}
+            return result
+        }
+        if map >? 3 or not builtin {fact_path_call_effects(n @s)}
+        if map =? 1 {return fact_map_member(@s n before values[1])}
+        # (the entry, of the dictionary's value after the hashing's calls)
+        if map =? 2 {
+            let entry=fact_map_entry(@s n (if builtin {before} else {fact_map_receiver(@s n values[0])}) values[1])
+            if ref_self_active {ref_sib_map_read(@s values[0] entry n)}
+            return entry
+        }
+        # (the entry is there now, in d's value after the change, and so is
+        # every key known there before: a store removes none)
+        if map =? 3 or map =? 5 {
+            let after=fact_map_receiver(@s n values[0])
+            if after not=? before {
+                let keys:array<int64>=[]
+                let i=fact_projection_first(s before)
+                loop i >=? 0 {
+                    let q=s.projections[i]
+                    i=fact_projection_after(s i)
+                    if q.element and fact_truth(s q.value) =? 1 {keys.push(q.selector)}
+                }
+                loop key in keys {fact_assume(@s fact_project(@s after key true T_BOOL) true)}
+            }
+            fact_assume(@s fact_map_member(@s n after values[1]) true)
+            if map =? 3 {return fact_map_position(@s n after values[1])}
+        }
+        let other=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
+        if ref_self_active and (map =? 4 or map =? 6) {ref_sib_map_read(@s values[0] other n)}
+        if refine_active and (map =? 4 or map =? 6) {fact_map_value_refined(@s n other)}
+        return other
+    }
+    let zero_test=fact_rational_zero_test(n)
+    if zero_test >=? 0 and values[zero_test] not=? 0 {
+        let numerator=fact_project(@s values[zero_test] intern("numerator") false T_MATH_INT)
+        let nothing=fact_constant(@s 0)
+        if CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name) =? fact_name_rational_lt {
+            return fact_new(@s fact_domain(T_BOOL) if zero_test =? 0 {FactTerm('lt' numerator nothing)} else {FactTerm('lt' nothing numerator)})
+        }
+        return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' numerator nothing))
+    }
+    if values.length =? 2 and values[0] not=? 0 and values[1] not=? 0 and fact_rational_constructor(n) {return fact_rational_made(@s n values[0] values[1])}
+    if values.length =? 1 and values[0] not=? 0 and fact_rational_promotion(n) {
+        let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("numerator") false values[0]))}
+        return result
+    }
+    let string=fact_string_call(n)
+    if string =? 4 {return fact_byte_slice(n @s values)}
+    if string =? 5 {fact_find_start(n @s values[2] fact_text_extent(kid(n 0) values[0] @s))}
+    else if string not=? 0 {
+        let length=fact_text_extent(kid(n 0) values[0] @s)
+        if string =? 1 {return length}
+        if string =? 3 {return fact_string_slice(n @s values length)}
+        fact_string_index(n @s values[1] length)
+        return fact_new(@s fact_domain(ntype(n)) FactTerm(type=ntype(n)))
+    }
+    -1
+}
+fc_call_struct_ctor=(n:CaptureWord @s:FactState values:array<int64>):>int64=>$unsafe {
+    if n <? -999999 {return fc_call_struct_ctor(n @s values)}
+    let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    let si=CaptureWord(types.ptr[fact_type(ntype(n))].st)
+    let f0=CaptureWord(structs.ptr[si].fields)
+    let vp=values.ptr
+    let nv:CaptureWord=CaptureWord(values.length)
+    loop i in [CaptureWord(0)..nv) {
+        let captured:CaptureWord=CaptureWord(vp[i])
+        let name=CaptureWord(fields.ptr[f0 + i].name)
+        let value=if kid(n i) =? 0 {fact_constant(@s 0)} else {captured}
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result name false value))}
+    }
+    # (a new heap holds as many entries as its items: none unless given)
+    if fact_heap_type(ntype(n)) and values.length >=? 1 and s.projections.length <? FACT_CAP {
+        let items=if kid(n 0) =? 0 {fact_constant(@s 0)} else {fact_project(@s values[0] (-1) false T_INT)}
+        fact_add_projection(@s FactProjection(result (-1) false items))
+    }
+    result
+}
+fc_call_lib_effects=(n:CaptureWord @s:FactState @values:array<int64> @gcd_nonzero:bool @power_base:FactBound):>int64=>$unsafe {
+    if n <? -999999 {return fc_call_lib_effects(n @s @values @gcd_nonzero @power_base)}
+    if values.length =? 2 and fact_integer_gcd_call(n) {
+        let zero=fact_constant(@s 0)
+        gcd_nonzero=fact_compare(s 'ne' values[0] zero) =? 1 or fact_compare(s 'ne' values[1] zero) =? 1
+    }
+    # (an exact `int` power returns only for a nonnegative exponent: a base
+    # of at least one gives at least one, a nonzero base a nonzero power)
+    if values.length =? 2 and fact_power_call(n) and fact_type(ntype(n)) =? T_MATH_INT {power_base=fact_bound(s values[0])}
+    # (a heap's push or pop changes its entry count by exactly one: its place
+    # holds a new value with that count, as an array's `insert` does)
+    let heap=fact_heap_call(n)
+    let heap_route=FactRoute()
+    let heap_length:CaptureWord=0
+    if heap not=? 0 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
+        heap_route=fact_receiver_route(n @s)
+        if heap_route.root not=? 0 and fact_place(heap_route.root).declaration not=? 0 and not fact_exposed(fact_place(heap_route.root)) {
+            let held=fact_route_last(@s heap_route)
+            heap_length=fact_project(@s held (-1) false T_INT)
+        }
+    }
+    # (the library's floor helpers are arithmetic: they write no place of the caller)
+    let floor=fact_floor_call(n)
+    if not fact_search_reads_only(n) and floor =? 0 {fact_path_call_effects(n @s)}
+    if heap_length not=? 0 {
+        let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
+        let delta:CaptureWord=if heap =? 1 {1} else {-1}
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false fact_heap_length(@s heap_length delta n)))}
+        fact_store_route(@s heap_route fresh n)
+    }
+    if floor not=? 0 and fact_type(ntype(n)) =? T_U64 {return fact_floor_unsigned(@s n floor values[0] values[1])}
+    if floor not=? 0 {return fact_floor(@s n floor values[0] values[1] true)}
+    # (the prelude's `mod(a b)`, floored: the same remainder as `a % b`)
+    if fact_mod_call(n) {return fact_floor(@s n 2 values[0] values[1] true)}
+    if fact_extremum_call(n) {return fact_extremum(@s n values[0] values[1] fact_prelude_call(n "min"))}
+    if values.length =? 1 and fact_abs_call(n) {return fact_abs(@s n values[0])}
+    -1
+}
+fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int64> contracted0:bool):>bool=>$unsafe {
+    if n <? -999999 {return fc_call_lib_post(n @s result @entry contracted0)}
+    let contracted=contracted0
+    if fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and result not=? 0 and s.projections.length <? FACT_CAP {
+        # A generated step executes after the cursor's exhaustion check.
+        # Its byte and grapheme lengths are both positive.
+        let size=fact_new(@s FactBound(1 fact_length_max()) FactTerm(type=T_INT))
+        fact_add_projection(@s FactProjection(result (-1) false size))
+    }
+    if fact_search_call(n) {fact_search_result(n result entry @s); contracted=true}
+    if nkids(n) =? 1 or nkids(n) =? 3 {fact_regex_search_result(n result entry @s)}
+    # (reviewed prelude contracts: `parallel_range(n f)` has max(0, n)
+    # results, `parallel_map(xs f)` one per element)
+    if nkids(n) =? 2 and tkind(fact_type(ntype(n))) =? 'array' {
+        if fact_library_call(n "parallel_range") and fact_scalar(ntype(kid(n 0))) {
+            fact_add_projection(@s FactProjection(result (-1) false fact_clamped(@s entry[0] n)))
+            contracted=true
+        }
+        else if (fact_library_call(n "parallel_map") or fact_library_call(n "__dewy_parallel_collect")) and tkind(fact_type(ntype(kid(n 0)))) =? 'array' {
+            fact_add_projection(@s FactProjection(result (-1) false fact_project(@s entry[0] (-1) false T_INT)))
+            contracted=true
+        }
+        # (`[parallel x in [0..n) e]`: one result per position, as `[loop x in [0..n) e]` has)
+        else if fact_library_call(n "__dewy_parallel_collect") {
+            let count=fact_parallel_range_count(kid(n 0) @s)
+            if count not=? 0 {fact_add_projection(@s FactProjection(result (-1) false count))}
+            contracted=true
+        }
+    }
+    if fact_copy_length_call(n) and s.projections.length <? FACT_CAP {
+        fact_add_projection(@s FactProjection(result (-1) false fact_project(@s entry[0] (-1) false T_INT)))
+        fact_keys_copy(@s entry[0] result)
+        fact_permuted_elements(@s entry[0] result)
+        # (`s.sorted`: a set's members, whose hull its elements' is)
+        if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {fact_some_elements(@s entry[0] result)}
+        contracted=true
+    }
+    if fact_set_made_call(n) {
+        fact_some_elements(@s entry[0] result)
+        contracted=true
+    }
+    if fact_words_call(n) {
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_ELEMENT_LENGTH false fact_new(@s FactBound(1 fact_length_max()))))}
+        contracted=true
+    }
+    if fact_lines_call(n) {
+        let source_length=fact_project(@s entry[0] (-1) false T_INT)
+        let source=fact_bound(s source_length)
+        let length=fact_project(@s result (-1) false T_INT)
+        let bound=fact_bound(s length)
+        if source.lo >? 0 and bound.lo <? 1 {bound.lo=1}
+        if source.hi =? 0 {bound.hi=0}
+        fact_set_bound(@s length bound)
+        contracted=true
+    }
+    if fact_split_call(n) {
+        let separator=fact_project(@s entry[1] (-1) false T_INT)
+        if fact_bound(s separator).lo >? 0 {
+            let length=fact_project(@s result (-1) false T_INT)
+            let bound=fact_bound(s length)
+            if bound.lo <? 1 {bound.lo=1}
+            fact_set_bound(@s length bound)
+        }
+        contracted=true
+    }
+    if fact_count_call(n) {
+        let length=fact_count_length(n @s entry[0])
+        fact_set_bound(@s result FactBound(0 fact_bound(s length).hi))
+        fact_difference(@s result length 0 n)
+        contracted=true
+    }
+    contracted
+}
+fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:array<int64> @summary:FactSummary @s:FactState):>void=>$unsafe {
+    if n <? -999999 {fc_call_apply_summary(n f result @entry @summary @s); return}
+    fact_summary_kept_upper(n f entry summary @s)
+    let rt=fact_type(CaptureWord(fns.ptr[f].ret))
+    let payload=fact_summary_payload(rt)
+    if payload not=? 0 {fact_summary_payload_publish(f result entry payload summary @s)}
+    else if fact_call_facts_on and summary.field_summaries.length >? 0 and fact_summary_record_type(rt) not=? 0 {
+        fact_summary_record_apply(n f result entry rt summary @s)
+    }
+    else if fact_call_facts_on and is_nd(rt) {
+        if summary.nd_rank >? 0 and s.projections.length + 2 <? FACT_CAP {
+            let shape=fact_nd_shape(@s result)
+            let slen=fact_project(@s shape (-1) false T_INT)
+            fact_set_bound(@s slen FactBound(summary.nd_rank summary.nd_rank true))
+        }
+        if summary.nd_valid and s.projections.length <? FACT_CAP {
+            fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
+        }
+    }
+    else if fact_call_facts_on and is_map_type(rt) {
+        if summary.map_total and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))
+        }
+        if summary.map_key_lo <=? summary.map_key_hi and s.projections.length + 2 <? FACT_CAP {
+            fact_add_projection(@s FactProjection(result FACT_MAP_KEY_LO false fact_constant(@s summary.map_key_lo)))
+            fact_add_projection(@s FactProjection(result FACT_MAP_KEY_HI false fact_constant(@s summary.map_key_hi)))
+        }
+    }
+    else if fact_call_facts_on and fact_guard_member(rt)[0] not=? 0 {fact_guard_result(n f result entry summary @s)}
+    else if (if fact_call_facts_on {fact_guard_sized(rt)} else {tkind(rt) =? 'array'}) {
+        let length=fact_project(@s result (-1) false T_INT)
+        let b=fact_bound(s length)
+        let slo0:CaptureWord=if b.lo >? summary.length.lo {CaptureWord(b.lo)} else {CaptureWord(summary.length.lo)}
+        let shi0:CaptureWord=if b.hi <? summary.length.hi {CaptureWord(b.hi)} else {CaptureWord(summary.length.hi)}
+        fact_set_bound(@s length FactBound(slo0 shi0))
+        if summary.same >=? 0 and summary.same <? entry.length {
+            let at=fact_type(ntype(kid(n summary.same)))
+            let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else {fact_project(@s entry[summary.same] (-1) false T_INT)}
+            let sdelta:CaptureWord=CaptureWord(summary.delta)
+            fact_difference(@s length other sdelta n)
+            fact_difference(@s other length (CaptureWord(0) - sdelta) n)
+            let o=fact_bound(s other)
+            b=fact_bound(s length)
+            let lo:CaptureWord=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {
+                let c:CaptureWord=CaptureWord(o.lo) + sdelta
+                if CaptureWord(b.lo) >? c {CaptureWord(b.lo)} else {c}
+            } else {CaptureWord(b.lo)}
+            let hi:CaptureWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {
+                let c:CaptureWord=CaptureWord(o.hi) + sdelta
+                if CaptureWord(b.hi) <? c {CaptureWord(b.hi)} else {c}
+            } else {CaptureWord(b.hi)}
+            fact_set_bound(@s length FactBound(lo hi))
+        }
+    }
+    else {
+        let b=fact_bound(s result)
+        let rlo:CaptureWord=if b.lo >? summary.value.lo {CaptureWord(b.lo)} else {CaptureWord(summary.value.lo)}
+        let rhi:CaptureWord=if b.hi <? summary.value.hi {CaptureWord(b.hi)} else {CaptureWord(summary.value.hi)}
+        if summary.lower_param >=? 0 and summary.lower_param <? entry.length {
+            let lo_other=fact_summary_length(@s entry[summary.lower_param] 0 f summary.lower_param)
+            let lob=fact_bound(s lo_other)
+            if not lob.wide and lob.lo not=? FACT_MIN and fact_add_fits(lob.lo summary.lower_delta) {
+                let cand:CaptureWord=min(CaptureWord(summary.lower_const) CaptureWord(lob.lo) + CaptureWord(summary.lower_delta))
+                if cand >? rlo {rlo=cand}
+            }
+        }
+        if summary.upper_cond_param >=? 0 and summary.upper_cond_param <? entry.length {
+            let hi_other=fact_summary_length(@s entry[summary.upper_cond_param] 0 f summary.upper_cond_param)
+            let hib=fact_bound(s hi_other)
+            if not hib.wide and hib.hi not=? FACT_MAX and fact_add_fits(hib.hi summary.upper_cond_delta) {
+                let cand:CaptureWord=max(CaptureWord(summary.upper_cond_const) CaptureWord(hib.hi) + CaptureWord(summary.upper_cond_delta))
+                if cand <? rhi {rhi=cand}
+            }
+            if not hib.wide and hib.lo not=? FACT_MIN and fact_add_fits(hib.lo summary.upper_cond_delta) and CaptureWord(hib.lo) + CaptureWord(summary.upper_cond_delta) >=? CaptureWord(summary.upper_cond_const) {
+                fact_difference(@s result hi_other summary.upper_cond_delta n)
+            }
+        }
+        fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz or rlo >? 0 or rhi <? 0))
+        if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
+        if summary.upper >=? 0 and summary.upper <? entry.length {
+            let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
+            fact_difference(@s result other summary.upper_delta n)
+        }
+        if summary.global_post >? 0 {
+            # Effects have run. Relate to this exit snapshot only;
+            # subsequent writes invalidate it by ordinary routing.
+            let g=summary.global_post
+            let place=PlaceIdentity('global' 0 g)
+            let binding_index=fact_binding(s place)
+            let after:CaptureWord=0
+            if binding_index >=? 0 {after=s.bindings[binding_index].value}
+            else {
+                after=fact_new(@s FactBound() FactTerm(type=CaptureWord(globals.ptr[g].type)))
+                fact_bind(@s place after)
+            }
+            fact_difference(@s result fact_project(@s after (-1) false T_INT) (-1) n)
+        }
+        if summary.post >=? 0 {
+            let after=fact_summary_actual(n summary.post @s)
+            if after not=? 0 {
+                let length=fact_summary_length(@s after summary.post_field f summary.post)
+                fact_difference(@s result length (-1) n)
+            }
+        }
+    }
+}
 fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if rational_constants.length >? 0 {
         let fraction=rational_constants.get(n)
@@ -1992,27 +2543,13 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             return value
         }
     }
-    if nodes.ptr[n].aux =? 3 {
-        # A payload-free enumeration is its ordinal, including in an
-        # explicit integer conversion. No payload expression executes.
-        if tkind(fact_type(ntype(n))) =? 'enum_' and simple_enum(fact_type(ntype(n))) {
-            let si=CaptureWord(types.ptr[fact_type(ntype(n))].st)
-            return fact_constant(@s variants.ptr[CaptureWord(structs.ptr[si].variants) + CaptureWord(node_aux2(nodes.ptr[n].op_ext))].value n)
-        }
-        let payload=fact_capture(kid(n 0) @s)
-        if ownership_decls.length not=? 0 {payload=fact_owner_value(kid(n 0) payload @s)}
-        let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-        if CaptureWord(s.projections.length) + 2 <? FACT_CAP {
-            fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s CaptureWord(node_aux2(nodes.ptr[n].op_ext)))))
-            fact_add_projection(@s FactProjection(value (-4) false payload))
-        }
-        return value
-    }
-    if proof_active and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and proof_decls.has(CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)) {
+    let aux=nodes.ptr[n].aux
+    if aux =? 3 {return fc_call_enum_ctor(n @s)}
+    if proof_active and aux =? 0 and nodes.ptr[n].sym >? 0 and proof_decls.has(CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)) {
         proof_call(n @s)
         return 0
     }
-    let lib_sp=nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and fact_fn_in_lib(CaptureWord(nodes.ptr[n].sym)) and fsp_is_lib_sp(n CaptureWord(nodes.ptr[n].sym))
+    let lib_sp=aux =? 0 and nodes.ptr[n].sym >? 0 and fact_fn_in_lib(CaptureWord(nodes.ptr[n].sym)) and fsp_is_lib_sp(n CaptureWord(nodes.ptr[n].sym))
     fact_capture(CaptureWord(nodes.ptr[n].a) @s);
     let outer_call=fact_route_call
     capture_route_call[0]=n
@@ -2023,7 +2560,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     capture_route_call[0]=outer_call
     if wi_fact_calls.length >? 0 and wi_fact_calls.has(n) {wi_fact_check(n values @s)}
     # (`h in? c` by c's `contains`: a membership atom, facts_membership)
-    if values.length =? 2 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and ntype(n) =? T_BOOL and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and mem_contains_fn(CaptureWord(nodes.ptr[n].sym)) {
+    if values.length =? 2 and aux =? 0 and nodes.ptr[n].sym >? 0 and ntype(n) =? T_BOOL and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and mem_contains_fn(CaptureWord(nodes.ptr[n].sym)) {
         let member=mem_capture(n @s values CaptureWord(nodes.ptr[n].sym))
         if member not=? 0 {return member}
     }
@@ -2037,319 +2574,10 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if nd not=? 0 {return fact_nd_capture(n @s values nd)}
         }
     } else {
-        if n =? fc_text_constructor and values.length =? 1 and values[0] not=? 0 {
-            fc_text_length=fact_project(@s values[0] (-1) false T_INT)
-            fc_text_constructor=0
-        }
-        # A fresh cursor is done exactly when its lockstep ordinal reaches the captured
-        # text's grapheme length. One indexed projection per demanded guard, O(1).
-        if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
-            let text=fact_read(@s kid2(n 0))
-            let ordinal=fact_read(@s kid2(n 1))
-            let length=fact_project(@s text (-1) false T_INT)
-            return fact_new(@s fact_domain(T_BOOL) FactTerm('ge' ordinal length n T_BOOL))
-        }
-        if fact_map_snapshot_call(n) {return fact_map_snapshot(n @s values[0])}
-        if nodes.ptr[n].nlist =? 1 and nodes.ptr[kid(n 0)].kind =? 'block' {
-            let made=fact_map_of(n @s)
-            if made not=? 0 {return made}
-        }
-        if dir_assumed_bounds_any and fact_parallel_range_call(n) {fact_parallel_count_check(n @s)}
-        if fact_parallel_array(n) {fact_parallel_record(n @s values[0])}
-        else if fact_fork_entries.length >? 0 and fact_key_callback(n) >? 0 {fact_key_record(n @s values[0])}
-        if fact_speculating =? 0 {
-            let floor_probe=fact_probe_on and nkids(n) =? 2 and (fact_floor_call(n) =? 1 or fact_floor_call(n) =? 2)
-            # (a divisor's call keeps its two operands: a wrapper takes the
-            # obligation along, expr.jo move_divisor)
-            let obligation=if values.length =? 2 {fact_divisors.get(n) ?? (if fact_rational_constructor(n) or fact_rational_divmod(n) {1} else {0})} else {0}
-            if obligation not=? 0 {
-                let proven=fact_divisor(@s n values[0] values[1] obligation =? 2)
-                if floor_probe {fact_probe_record(n proven)}
-            }
-            else if floor_probe {fact_probe_divisor(n @s values[1] kid(n 1))}
-            if values.length =? 2 and fact_power_call(n) {fact_power_check(n @s values[1] values[0])}
-            let first=fact_range_first(n true)
-            if first >=? 0 and values.length =? nkids(n) {fact_step_check(n @s values[first] values[CaptureWord(first) + 1] kid(n first) kid(n CaptureWord(first) + 1))}
-        }
-        # (a dictionary's or set's entry count is a length of its value)
-        if fact_entry_count_call(n) {return fact_project(@s values[0] (-1) false T_INT)}
-        # __bcast([n]) returns n for every integer n. Use the evaluated
-        # argument's length and element facts, including values produced by a
-        # caller, rather than the syntax of the generated dotted expression.
-        if fact_single_bcast_call(n) and values.length =? 1 and values[0] not=? 0 {
-            let count=fact_project(@s values[0] (-1) false T_INT)
-            let one=fact_constant(@s 1)
-            if fact_compare(s 'eq' count one) =? 1 {
-                let zero=fact_constant(@s 0)
-                return fact_project(@s values[0] zero true T_INT)
-            }
-        }
-        if fact_same_length_call(n) and s.projections.length <? FACT_CAP {
-            let length=if values.length =? 1 and values[0] not=? 0 {fact_project(@s values[0] (-1) false T_INT)} else {fact_length_through(kid(n 0) @s 0)}
-            if length not=? 0 {
-                let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-                fact_add_projection(@s FactProjection(fresh (-1) false length))
-                let source=if values.length =? 1 {values[0]} else {0}
-                if is_map_type(fact_type(ntype(kid(n 0)))) {
-                    let name=name_of(CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name))
-                    let kt=representation_type(struct_targ(CaptureWord(types.ptr[fact_type(ntype(kid(n 0)))].st) 0))
-                    # User equality/hash hooks need their own proof; even a
-                    # snapshot key need not compare equal to itself.
-                    if source not=? 0 and name not=? "values" and (fact_scalar(kt) or kt =? T_STR or fact_reflexive_key(kt)) and s.projections.length <? FACT_CAP {
-                        fact_add_projection(@s FactProjection(fresh FACT_KEYS_SOURCE false source))
-                        # (its key positions, which a later entry change keeps: fact_map_member)
-                        if fact_name_vals =? 0 {capture_name_vals[0]=intern("vals")}
-                        fact_project(@s source FACT_MAP_POSITIONS false T_INT);
-                    }
-                }
-                else {
-                    fact_keys_copy(@s source fresh)
-                    # (a set's members as an array: its elements' hull)
-                    fact_some_elements(@s source fresh)
-                }
-                return fresh
-            }
-        }
-        let endpoint=fact_endpoint_call(n)
-        if endpoint not=? 0 {return fact_endpoint(n @s values[0] endpoint)}
-        if fact_chosen_call(n) and values.length >=? 1 {return fact_chosen(n @s values[0])}
-        if fact_affix_call(n) {
-            let length=fact_project(@s values[0] (-1) false T_INT)
-            let pattern=fact_project(@s values[1] (-1) false T_INT)
-            return fact_new(@s fact_domain(T_BOOL) FactTerm(a=length b=pattern origin=n))
-        }
-        if fact_empty_array_call(n) {
-            let t=fact_type(ntype(kid(n 0)))
-            let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s values[0] (-1) false T_INT)}
-            return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' length fact_constant(@s 0)))
-        }
-        let nd=fact_nd_call(n)
-        if nd not=? 0 {return fact_nd_capture(n @s values nd)}
-        if values.length =? 2 and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_array_get_call(n) {return fact_array_get(@s n values[0] values[1])}
-        let array=fact_array_call(n)
-        if array not=? 0 {fact_array_call_check(n @s values array)}
-        # (a dotted expression's common length: its operands', proven equal)
-        if array =? 40 {
-            let common=fact_bcast_common(n @s)
-            if common not=? 0 {return common}
-        }
-        if fact_gpu_index_call(n) {fact_gpu_index_check(n @s values)}
-        if fact_nonempty_call(n) {
-            fact_nonempty_check(n @s values)
-            let picked=fact_array_extremum(n @s values)
-            if picked not=? 0 {return picked}
-        }
-        else if fact_exact_sum_call(n) {
-            let total=fact_exact_sum_bound(n @s values)
-            if total not=? 0 {return total}
-        }
-        if array =? 4 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
-            let route=fact_receiver_route(n @s)
-            let held=fact_route_last(@s route)
-            let base=if held not=? 0 {held} else {values[0]}
-            let t=ntype(kid(n 0))
-            let element=telem(fact_type(t))
-            let left=fact_project(@s base values[1] true element)
-            let right=fact_project(@s base values[2] true element)
-            let first=fact_replace(@s base values[1] true right t)
-            let fresh=fact_replace(@s first values[2] true left t)
-            # (the second store keeps the first only for distinct positions,
-            # but a swap's first position holds the other's old element even
-            # when both are one: then the two elements are one value)
-            let kept=false
-            let pi=fact_projection_first(s fresh)
-            loop pi >=? 0 and not kept {
-                kept=s.projections[pi].element and s.projections[pi].selector =? values[1]
-                pi=fact_projection_after(s pi)
-            }
-            if not kept and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh values[1] true right))}
-            fact_store_route(@s route fresh n true)
-            return 0
-        }
-        if array =? 6 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
-            let route=fact_receiver_route(n @s)
-            let p=fact_place(route.root)
-            let callback=nkids(n) >? 1 and is_fn_type(ntype(kid(n 1)))
-            let element=fact_type(telem(fact_type(ntype(kid(n 0)))))
-            let plain=not callback and (fact_scalar(element) or element =? T_STR)
-            let reverse=name_of(CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name)) =? "reverse"
-            # (an exposed receiver keeps its length too when the callback
-            # writes nothing: only the permutation itself changes it)
-            let unexposed=p.declaration not=? 0 and (not fact_exposed(p) or callback and fact_callback_writes_nothing(kid(n 1)))
-            if p.declaration not=? 0 and (plain or reverse or unexposed) {
-                let held=fact_route_last(@s route)
-                let length=fact_project(@s held (-1) false T_INT)
-                if checked_call_mutmask(n) =? 1 {fact_call_effects(n @s)}
-                else {fact_path_call_effects(n @s)}
-                let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
-                fact_add_projection(@s FactProjection(fresh (-1) false length))
-                # A callback receives scalar/string values, not their slots.
-                # With an unexposed receiver, or one the callback cannot
-                # write (fact_callback_writes_nothing), it cannot change the inventory.
-                # Its ordinary effects above still invalidate other roots; key
-                # provenance names the old dictionary, never its replacement.
-                if plain or reverse or callback and (fact_scalar(element) or element =? T_STR) and unexposed {
-                    fact_keys_copy(@s held fresh)
-                    fact_permuted_elements(@s held fresh)
-                }
-                fact_store_route(@s route fresh n)
-                return 0
-            }
-        }
-        if array =? 5 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
-            let route=fact_receiver_route(n @s)
-            let held=fact_route_last(@s route)
-            let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
-            let old=fact_bound(s length)
-            let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
-            let lim:CaptureWord=fact_length_max()
-            let lo1:CaptureWord=CaptureWord(old.lo) + 1
-            let slo:CaptureWord=if lo1 <? lim {lo1} else {lim}
-            let size=fact_new(@s FactBound(slo lim))
-            if old.hi <? lim {fact_set_bound(@s size FactBound(CaptureWord(old.lo) + 1 CaptureWord(old.hi) + 1))}
-            # (one longer exactly: `xs.insert(xs.pop() 0)` keeps the length)
-            if old.lo not=? old.hi {
-                fact_difference(@s size length 1 n)
-                fact_difference(@s length size (-1) n)
-            }
-            fact_add_projection(@s FactProjection(fresh (-1) false size))
-            fact_store_route(@s route fresh n)
-            return 0
-        }
-        if array =? 30 or array =? 31 {
-            # (a slice assignment changes elements, not the length)
-            let a=kid(n 0)
-            let route=fact_receiver_route(n @s)
-            let held=fact_route_last(@s route)
-            let length=fact_project(@s (if held not=? 0 {held} else {values[0]}) (-1) false T_INT)
-            let fresh=fact_new(@s FactBound() FactTerm(type=ntype(a)))
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false length))}
-            fact_store_route(@s route fresh n true)
-            return fact_fresh(@s ntype(n))
-        }
-        let pool=if fact_policy =? 'RequireStatic' or fact_query or fact_probe_on {fact_pool_call(n)} else {0}
-        if pool not=? 0 {
-            mem_note()
-            return fact_pool_capture(n @s values pool)
-        }
-        if coverage_active and values.length =? 2 and fact_map_reserve_call(n) and fact_map_total(s fact_map_receiver(@s n values[0])) {
-            let route=fact_receiver_route(n @s)
-            if route.root not=? 0 {
-                fact_path_call_effects(n @s)
-                let after=fact_fresh(@s ntype(kid(n 0)))
-                fact_assume(@s fact_project(@s after FACT_MAP_TOTAL false T_BOOL) true)
-                fact_store_route(@s route after n)
-                return 0
-            }
-        }
-        if (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on or coverage_active) and fact_map_insert_call(n) {
-            let stored=fact_map_store(n @s values fact_map_receiver(@s n values[0]))
-            if stored not=? 0 {return stored}
-        }
-        if ref_self_active and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and values.length >=? 2 and values[0] not=? 0 and fact_projection_find(s values[0] FACT_SIB_BOUND false) >=? 0 {
-            let bounded=fact_map_bounded_call(n)
-            if bounded not=? 0 and (bounded =? 1 or values.length =? 3) {
-                let result=fact_map_bounded(n @s values bounded)
-                if result not=? 0 {return result}
-            }
-        }
-        if ref_self_active and (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) and fact_map_clear_call(n) and s.projections.length <? FACT_CAP and fact_map_clear(n @s) {return 0}
-        let map=if fact_policy =? 'RequireStatic' or fact_query or fact_probe_on {fact_map_call(n)} else if coverage_active and fact_map_store_call(n) {5} else {0}
-        if map >=? 2 and map <=? 4 {fact_map_check(n @s values)}
-        if map not=? 0 {
-            let before=fact_map_receiver(@s n values[0])
-            # (asking for a builtin key, or for its entry's position, reads the
-            # dictionary and nothing else: an exposed one is not forgotten, as
-            # its summary, through the hashing's generic calls, would have it)
-            let kt=representation_type(ntype(kid(n 1)))
-            let builtin=fact_map_builtin_key(kt)
-            if map =? 5 and fact_map_store_call(n) {
-                let stored=fact_map_store(n @s values before)
-                if stored not=? 0 {return stored}
-            }
-            if map =? 6 and builtin and fact_map_optional(n) {
-                let result=fact_fresh(@s ntype(n))
-                let member=fact_map_member(@s n values[0] values[1])
-                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-3) false member))}
-                if ref_self_active {ref_sib_map_read(@s values[0] result n)}
-                if refine_active {fact_map_value_refined(@s n result)}
-                return result
-            }
-            if map >? 3 or not builtin {fact_path_call_effects(n @s)}
-            if map =? 1 {return fact_map_member(@s n before values[1])}
-            # (the entry, of the dictionary's value after the hashing's calls)
-            if map =? 2 {
-                let entry=fact_map_entry(@s n (if builtin {before} else {fact_map_receiver(@s n values[0])}) values[1])
-                if ref_self_active {ref_sib_map_read(@s values[0] entry n)}
-                return entry
-            }
-            # (the entry is there now, in d's value after the change, and so is
-            # every key known there before: a store removes none)
-            if map =? 3 or map =? 5 {
-                let after=fact_map_receiver(@s n values[0])
-                if after not=? before {
-                    let keys:array<int64>=[]
-                    let i=fact_projection_first(s before)
-                    loop i >=? 0 {
-                        let q=s.projections[i]
-                        i=fact_projection_after(s i)
-                        if q.element and fact_truth(s q.value) =? 1 {keys.push(q.selector)}
-                    }
-                    loop key in keys {fact_assume(@s fact_project(@s after key true T_BOOL) true)}
-                }
-                fact_assume(@s fact_map_member(@s n after values[1]) true)
-                if map =? 3 {return fact_map_position(@s n after values[1])}
-            }
-            let other=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
-            if ref_self_active and (map =? 4 or map =? 6) {ref_sib_map_read(@s values[0] other n)}
-            if refine_active and (map =? 4 or map =? 6) {fact_map_value_refined(@s n other)}
-            return other
-        }
-        let zero_test=fact_rational_zero_test(n)
-        if zero_test >=? 0 and values[zero_test] not=? 0 {
-            let numerator=fact_project(@s values[zero_test] intern("numerator") false T_MATH_INT)
-            let nothing=fact_constant(@s 0)
-            if CaptureWord(nodes.ptr[CaptureWord(fns.ptr[CaptureWord(nodes.ptr[n].sym)].decl)].name) =? fact_name_rational_lt {
-                return fact_new(@s fact_domain(T_BOOL) if zero_test =? 0 {FactTerm('lt' numerator nothing)} else {FactTerm('lt' nothing numerator)})
-            }
-            return fact_new(@s fact_domain(T_BOOL) FactTerm('eq' numerator nothing))
-        }
-        if values.length =? 2 and values[0] not=? 0 and values[1] not=? 0 and fact_rational_constructor(n) {return fact_rational_made(@s n values[0] values[1])}
-        if values.length =? 1 and values[0] not=? 0 and fact_rational_promotion(n) {
-            let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("numerator") false values[0]))}
-            return result
-        }
-        let string=fact_string_call(n)
-        if string =? 4 {return fact_byte_slice(n @s values)}
-        if string =? 5 {fact_find_start(n @s values[2] fact_text_extent(kid(n 0) values[0] @s))}
-        else if string not=? 0 {
-            let length=fact_text_extent(kid(n 0) values[0] @s)
-            if string =? 1 {return length}
-            if string =? 3 {return fact_string_slice(n @s values length)}
-            fact_string_index(n @s values[1] length)
-            return fact_new(@s fact_domain(ntype(n)) FactTerm(type=ntype(n)))
-        }
+        let early=fc_call_lib_pre(n @s @values)
+        if early >=? 0 {return early}
     }
-    if nodes.ptr[n].aux =? 2 {
-        let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-        let si=CaptureWord(types.ptr[fact_type(ntype(n))].st)
-        let f0=CaptureWord(structs.ptr[si].fields)
-        let vp=values.ptr
-        let nv:CaptureWord=CaptureWord(values.length)
-        loop i in [CaptureWord(0)..nv) {
-            let captured:CaptureWord=CaptureWord(vp[i])
-            let name=CaptureWord(fields.ptr[f0 + i].name)
-            let value=if kid(n i) =? 0 {fact_constant(@s 0)} else {captured}
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result name false value))}
-        }
-        # (a new heap holds as many entries as its items: none unless given)
-        if fact_heap_type(ntype(n)) and values.length >=? 1 and s.projections.length <? FACT_CAP {
-            let items=if kid(n 0) =? 0 {fact_constant(@s 0)} else {fact_project(@s values[0] (-1) false T_INT)}
-            fact_add_projection(@s FactProjection(result (-1) false items))
-        }
-        return result
-    }
+    if aux =? 2 {return fc_call_struct_ctor(n @s values)}
     if fact_preconds.length >? 0 and not lib_sp and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {
         let pc=fact_precond_callee_of(n)
         if pc >? 0 {fact_precond_check_call(n pc @s values)}
@@ -2370,40 +2598,8 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let gcd_nonzero=false
     let power_base=FactBound(0 0)
     if lib_sp {
-        if values.length =? 2 and fact_integer_gcd_call(n) {
-            let zero=fact_constant(@s 0)
-            gcd_nonzero=fact_compare(s 'ne' values[0] zero) =? 1 or fact_compare(s 'ne' values[1] zero) =? 1
-        }
-        # (an exact `int` power returns only for a nonnegative exponent: a base
-        # of at least one gives at least one, a nonzero base a nonzero power)
-        if values.length =? 2 and fact_power_call(n) and fact_type(ntype(n)) =? T_MATH_INT {power_base=fact_bound(s values[0])}
-        # (a heap's push or pop changes its entry count by exactly one: its place
-        # holds a new value with that count, as an array's `insert` does)
-        let heap=fact_heap_call(n)
-        let heap_route=FactRoute()
-        let heap_length:CaptureWord=0
-        if heap not=? 0 and (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) {
-            heap_route=fact_receiver_route(n @s)
-            if heap_route.root not=? 0 and fact_place(heap_route.root).declaration not=? 0 and not fact_exposed(fact_place(heap_route.root)) {
-                let held=fact_route_last(@s heap_route)
-                heap_length=fact_project(@s held (-1) false T_INT)
-            }
-        }
-        # (the library's floor helpers are arithmetic: they write no place of the caller)
-        let floor=fact_floor_call(n)
-        if not fact_search_reads_only(n) and floor =? 0 {fact_path_call_effects(n @s)}
-        if heap_length not=? 0 {
-            let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
-            let delta:CaptureWord=if heap =? 1 {1} else {-1}
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false fact_heap_length(@s heap_length delta n)))}
-            fact_store_route(@s heap_route fresh n)
-        }
-        if floor not=? 0 and fact_type(ntype(n)) =? T_U64 {return fact_floor_unsigned(@s n floor values[0] values[1])}
-        if floor not=? 0 {return fact_floor(@s n floor values[0] values[1] true)}
-        # (the prelude's `mod(a b)`, floored: the same remainder as `a % b`)
-        if fact_mod_call(n) {return fact_floor(@s n 2 values[0] values[1] true)}
-        if fact_extremum_call(n) {return fact_extremum(@s n values[0] values[1] fact_prelude_call(n "min"))}
-        if values.length =? 1 and fact_abs_call(n) {return fact_abs(@s n values[0])}
+        let early2=fc_call_lib_effects(n @s @values @gcd_nonzero @power_base)
+        if early2 >=? 0 {return early2}
     } else {
         fact_path_call_effects(n @s values)
     }
@@ -2412,24 +2608,26 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if coverage_active and values.length =? 2 and coverage_merge(n) and (fact_map_total(s values[0]) or fact_map_total(s values[1])) and s.projections.length <? FACT_CAP {
         fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))
     }
-    # gcd(a, b) is zero exactly when both inputs are zero. Evaluate this
-    # reviewed prelude contract only at a demanded call; O(1) fact queries.
-    if result not=? 0 and gcd_nonzero {
-        let bound=fact_bound(s result)
-        bound.nz=true
-        fact_set_bound(@s result bound)
-    }
-    if result not=? 0 and not power_base.wide and (power_base.nz or power_base.lo >? 0 or power_base.hi <? 0) {
-        let bound=fact_bound(s result)
-        bound.nz=true
-        if power_base.lo >=? 1 and bound.lo <? 1 {bound.lo=1}
-        fact_set_bound(@s result bound)
+    if lib_sp and result not=? 0 {
+        # gcd(a, b) is zero exactly when both inputs are zero. Evaluate this
+        # reviewed prelude contract only at a demanded call; O(1) fact queries.
+        if gcd_nonzero {
+            let bound=fact_bound(s result)
+            bound.nz=true
+            fact_set_bound(@s result bound)
+        }
+        if not power_base.wide and (power_base.nz or power_base.lo >? 0 or power_base.hi <? 0) {
+            let bound=fact_bound(s result)
+            bound.nz=true
+            if power_base.lo >=? 1 and bound.lo <? 1 {bound.lo=1}
+            fact_set_bound(@s result bound)
+        }
     }
     if result not=? 0 and fact_constructor_calls.has(n) {
         capture_terms[0][result].origin=n
         capture_constructor_actuals[0][result]=values
     }
-    if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+    if aux =? 0 and nodes.ptr[n].sym >? 0 {
         let f=CaptureWord(nodes.ptr[n].sym)
         let entry=values
         let nv:CaptureWord=CaptureWord(values.length)
@@ -2444,186 +2642,13 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         ref_arm_publish(f result values @s)
         if result_active {result_publish(f result values @s)}
         let contracted=tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'refined'
-        if lib_sp {
-            if fact_grapheme_steps.length >? 0 and fact_grapheme_steps.has(n) and result not=? 0 and s.projections.length <? FACT_CAP {
-                # A generated step executes after the cursor's exhaustion check.
-                # Its byte and grapheme lengths are both positive.
-                let size=fact_new(@s FactBound(1 fact_length_max()) FactTerm(type=T_INT))
-                fact_add_projection(@s FactProjection(result (-1) false size))
-            }
-            if fact_search_call(n) {fact_search_result(n result entry @s); contracted=true}
-            if nkids(n) =? 1 or nkids(n) =? 3 {fact_regex_search_result(n result entry @s)}
-            # (reviewed prelude contracts: `parallel_range(n f)` has max(0, n)
-            # results, `parallel_map(xs f)` one per element)
-            if nkids(n) =? 2 and tkind(fact_type(ntype(n))) =? 'array' {
-                if fact_library_call(n "parallel_range") and fact_scalar(ntype(kid(n 0))) {
-                    fact_add_projection(@s FactProjection(result (-1) false fact_clamped(@s entry[0] n)))
-                    contracted=true
-                }
-                else if (fact_library_call(n "parallel_map") or fact_library_call(n "__dewy_parallel_collect")) and tkind(fact_type(ntype(kid(n 0)))) =? 'array' {
-                    fact_add_projection(@s FactProjection(result (-1) false fact_project(@s entry[0] (-1) false T_INT)))
-                    contracted=true
-                }
-                # (`[parallel x in [0..n) e]`: one result per position, as `[loop x in [0..n) e]` has)
-                else if fact_library_call(n "__dewy_parallel_collect") {
-                    let count=fact_parallel_range_count(kid(n 0) @s)
-                    if count not=? 0 {fact_add_projection(@s FactProjection(result (-1) false count))}
-                    contracted=true
-                }
-            }
-            if fact_copy_length_call(n) and s.projections.length <? FACT_CAP {
-                fact_add_projection(@s FactProjection(result (-1) false fact_project(@s entry[0] (-1) false T_INT)))
-                fact_keys_copy(@s entry[0] result)
-                fact_permuted_elements(@s entry[0] result)
-                # (`s.sorted`: a set's members, whose hull its elements' is)
-                if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {fact_some_elements(@s entry[0] result)}
-                contracted=true
-            }
-            if fact_set_made_call(n) {
-                fact_some_elements(@s entry[0] result)
-                contracted=true
-            }
-            if fact_words_call(n) {
-                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_ELEMENT_LENGTH false fact_new(@s FactBound(1 fact_length_max()))))}
-                contracted=true
-            }
-            if fact_lines_call(n) {
-                let source_length=fact_project(@s entry[0] (-1) false T_INT)
-                let source=fact_bound(s source_length)
-                let length=fact_project(@s result (-1) false T_INT)
-                let bound=fact_bound(s length)
-                if source.lo >? 0 and bound.lo <? 1 {bound.lo=1}
-                if source.hi =? 0 {bound.hi=0}
-                fact_set_bound(@s length bound)
-                contracted=true
-            }
-            if fact_split_call(n) {
-                let separator=fact_project(@s entry[1] (-1) false T_INT)
-                if fact_bound(s separator).lo >? 0 {
-                    let length=fact_project(@s result (-1) false T_INT)
-                    let bound=fact_bound(s length)
-                    if bound.lo <? 1 {bound.lo=1}
-                    fact_set_bound(@s length bound)
-                }
-                contracted=true
-            }
-            if fact_count_call(n) {
-                let length=fact_count_length(n @s entry[0])
-                fact_set_bound(@s result FactBound(0 fact_bound(s length).hi))
-                fact_difference(@s result length 0 n)
-                contracted=true
-            }
-        }
+        if lib_sp {contracted=fc_call_lib_post(n @s result @entry contracted)}
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
         let summary=if contracted {FactSummary()} else {fact_summary(f)}
         if guarded {fact_guard_apply(n f entry values @s)}
-        if summary.seen {
-            fact_summary_kept_upper(n f entry summary @s)
-            let rt=fact_type(CaptureWord(fns.ptr[f].ret))
-            let payload=fact_summary_payload(rt)
-            if payload not=? 0 {fact_summary_payload_publish(f result entry payload summary @s)}
-            else if fact_call_facts_on and summary.field_summaries.length >? 0 and fact_summary_record_type(rt) not=? 0 {
-                fact_summary_record_apply(n f result entry rt summary @s)
-            }
-            else if fact_call_facts_on and is_nd(rt) {
-                if summary.nd_rank >? 0 and s.projections.length + 2 <? FACT_CAP {
-                    let shape=fact_nd_shape(@s result)
-                    let slen=fact_project(@s shape (-1) false T_INT)
-                    fact_set_bound(@s slen FactBound(summary.nd_rank summary.nd_rank true))
-                }
-                if summary.nd_valid and s.projections.length <? FACT_CAP {
-                    fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
-                }
-            }
-            else if fact_call_facts_on and is_map_type(rt) {
-                if summary.map_total and s.projections.length <? FACT_CAP {
-                    fact_add_projection(@s FactProjection(result FACT_MAP_TOTAL false fact_constant(@s 1)))
-                }
-                if summary.map_key_lo <=? summary.map_key_hi and s.projections.length + 2 <? FACT_CAP {
-                    fact_add_projection(@s FactProjection(result FACT_MAP_KEY_LO false fact_constant(@s summary.map_key_lo)))
-                    fact_add_projection(@s FactProjection(result FACT_MAP_KEY_HI false fact_constant(@s summary.map_key_hi)))
-                }
-            }
-            else if fact_call_facts_on and fact_guard_member(rt)[0] not=? 0 {fact_guard_result(n f result entry summary @s)}
-            else if (if fact_call_facts_on {fact_guard_sized(rt)} else {tkind(rt) =? 'array'}) {
-                let length=fact_project(@s result (-1) false T_INT)
-                let b=fact_bound(s length)
-                let slo0:CaptureWord=if b.lo >? summary.length.lo {CaptureWord(b.lo)} else {CaptureWord(summary.length.lo)}
-                let shi0:CaptureWord=if b.hi <? summary.length.hi {CaptureWord(b.hi)} else {CaptureWord(summary.length.hi)}
-                fact_set_bound(@s length FactBound(slo0 shi0))
-                if summary.same >=? 0 and summary.same <? entry.length {
-                    let at=fact_type(ntype(kid(n summary.same)))
-                    let other=if tkind(at) =? 'fixed' {fact_constant(@s fixed_len(at))} else if fact_scalar(at) {fact_clamped(@s entry[summary.same] n)} else {fact_project(@s entry[summary.same] (-1) false T_INT)}
-                    let sdelta:CaptureWord=CaptureWord(summary.delta)
-                    fact_difference(@s length other sdelta n)
-                    fact_difference(@s other length (CaptureWord(0) - sdelta) n)
-                    let o=fact_bound(s other)
-                    b=fact_bound(s length)
-                    let lo:CaptureWord=if o.lo >=? 0 and fact_add_fits(o.lo sdelta) {
-                        let c:CaptureWord=CaptureWord(o.lo) + sdelta
-                        if CaptureWord(b.lo) >? c {CaptureWord(b.lo)} else {c}
-                    } else {CaptureWord(b.lo)}
-                    let hi:CaptureWord=if o.hi <=? fact_length_max() and fact_add_fits(o.hi sdelta) {
-                        let c:CaptureWord=CaptureWord(o.hi) + sdelta
-                        if CaptureWord(b.hi) <? c {CaptureWord(b.hi)} else {c}
-                    } else {CaptureWord(b.hi)}
-                    fact_set_bound(@s length FactBound(lo hi))
-                }
-            }
-            else {
-                let b=fact_bound(s result)
-                let rlo:CaptureWord=if b.lo >? summary.value.lo {CaptureWord(b.lo)} else {CaptureWord(summary.value.lo)}
-                let rhi:CaptureWord=if b.hi <? summary.value.hi {CaptureWord(b.hi)} else {CaptureWord(summary.value.hi)}
-                if summary.lower_param >=? 0 and summary.lower_param <? entry.length {
-                    let lo_other=fact_summary_length(@s entry[summary.lower_param] 0 f summary.lower_param)
-                    let lob=fact_bound(s lo_other)
-                    if not lob.wide and lob.lo not=? FACT_MIN and fact_add_fits(lob.lo summary.lower_delta) {
-                        let cand:CaptureWord=min(CaptureWord(summary.lower_const) CaptureWord(lob.lo) + CaptureWord(summary.lower_delta))
-                        if cand >? rlo {rlo=cand}
-                    }
-                }
-                if summary.upper_cond_param >=? 0 and summary.upper_cond_param <? entry.length {
-                    let hi_other=fact_summary_length(@s entry[summary.upper_cond_param] 0 f summary.upper_cond_param)
-                    let hib=fact_bound(s hi_other)
-                    if not hib.wide and hib.hi not=? FACT_MAX and fact_add_fits(hib.hi summary.upper_cond_delta) {
-                        let cand:CaptureWord=max(CaptureWord(summary.upper_cond_const) CaptureWord(hib.hi) + CaptureWord(summary.upper_cond_delta))
-                        if cand <? rhi {rhi=cand}
-                    }
-                    if not hib.wide and hib.lo not=? FACT_MIN and fact_add_fits(hib.lo summary.upper_cond_delta) and CaptureWord(hib.lo) + CaptureWord(summary.upper_cond_delta) >=? CaptureWord(summary.upper_cond_const) {
-                        fact_difference(@s result hi_other summary.upper_cond_delta n)
-                    }
-                }
-                fact_set_bound(@s result FactBound(rlo rhi b.nz or summary.value.nz or rlo >? 0 or rhi <? 0))
-                if summary.host and result not=? 0 {capture_terms[0][result].type=T_INT}
-                if summary.upper >=? 0 and summary.upper <? entry.length {
-                    let other=fact_summary_length(@s entry[summary.upper] summary.upper_field f summary.upper)
-                    fact_difference(@s result other summary.upper_delta n)
-                }
-                if summary.global_post >? 0 {
-                    # Effects have run. Relate to this exit snapshot only;
-                    # subsequent writes invalidate it by ordinary routing.
-                    let g=summary.global_post
-                    let place=PlaceIdentity('global' 0 g)
-                    let binding_index=fact_binding(s place)
-                    let after:CaptureWord=0
-                    if binding_index >=? 0 {after=s.bindings[binding_index].value}
-                    else {
-                        after=fact_new(@s FactBound() FactTerm(type=CaptureWord(globals.ptr[g].type)))
-                        fact_bind(@s place after)
-                    }
-                    fact_difference(@s result fact_project(@s after (-1) false T_INT) (-1) n)
-                }
-                if summary.post >=? 0 {
-                    let after=fact_summary_actual(n summary.post @s)
-                    if after not=? 0 {
-                        let length=fact_summary_length(@s after summary.post_field f summary.post)
-                        fact_difference(@s result length (-1) n)
-                    }
-                }
-            }
-        }
+        if summary.seen {fc_call_apply_summary(n f result @entry @summary @s)}
     }
-    else if nodes.ptr[n].aux =? 1 {
+    else if aux =? 1 {
         let ft=prune(ntype(CaptureWord(nodes.ptr[n].a)))
         if types.ptr[ft].kind =? 'fn_' {ref_assume(CaptureWord(types.ptr[ft].elem) result values @s)}
     }
