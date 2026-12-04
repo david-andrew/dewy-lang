@@ -29,8 +29,9 @@ from p"facts_conditions.dewy" import (fact_tag)
 from p"facts_joins.dewy" import (fact_host_finite fact_hull fact_hull_type fact_join fact_join_take)
 from p"facts_library.dewy" import (fact_clamped fact_prelude_call)
 from p"facts_loops.dewy" import (fact_entails)
-from p"facts_maps.dewy" import (fact_map_builtin_key)
+from p"facts_maps.dewy" import (fact_key_push_frames fact_map_builtin_key fact_map_val_frames)
 from p"facts_numeric.dewy" import (fact_extremum_call)
+from p"facts_pushes.dewy" import (fact_store_frames)
 from p"facts_pools.dewy" import (fact_pool_type)
 from p"nd_contract_ops.dewy" import (fact_nd_data_length fact_nd_dim fact_nd_shape fact_nd_valid)
 from p"ownership.jo" import (ownership_decls)
@@ -494,8 +495,18 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let current=fact_project(@s field (-1) false T_INT)
             if current not=? entry[2] and not fact_entails(s entry[2] current 0) {continue}
             let same=prior =? 1 and (current =? entry[2] or fact_entails(s current entry[2] 0))
+            let mode:SummaryWord=if same {1} else {2}
+            if not same and current not=? entry[2] {
+                let hi_d=fact_shortest(s current entry[2])
+                let lo_d=fact_shortest(s entry[2] current)
+                if hi_d >=? 1 and hi_d <=? 64 and lo_d =? -hi_d {
+                    let cand=2 + hi_d
+                    if not fact_summary_acc.seen or prior =? cand {mode=cand}
+                }
+            }
             kept_fields.push(entry[0])
-            kept_fields.push(if same {entry[1]} else {-entry[1]})
+            kept_fields.push(entry[1])
+            kept_fields.push(mode)
         }
     }
     if fact_summary_shapes.length >? 0 {fact_summary_record_shapes(@s)}
@@ -844,8 +855,14 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     let saved_entry=refine_entry
     let saved_loops=fact_loops
     let saved_pushes=fact_push_frames
+    let saved_stores=fact_store_frames
+    let saved_key_pushes=fact_key_push_frames
+    let saved_map_vals=fact_map_val_frames
     let saved_hulls=fact_hull_owner
     fact_push_frames=[]
+    fact_store_frames=[]
+    fact_key_push_frames=[]
+    fact_map_val_frames=[]
     let saved_acc=fact_summary_acc
     let saved_slice=fact_slice
     let saved_lengths=fact_summary_entry
@@ -1073,6 +1090,9 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     refine_entry=saved_entry
     fact_loops=saved_loops
     fact_push_frames=saved_pushes
+    fact_store_frames=saved_stores
+    fact_key_push_frames=saved_key_pushes
+    fact_map_val_frames=saved_map_vals
     fact_hull_owner=saved_hulls
     fact_summary_acc=saved_acc
     fact_slice=saved_slice

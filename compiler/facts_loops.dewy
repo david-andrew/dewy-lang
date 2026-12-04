@@ -699,6 +699,8 @@ fact_guard_pairs=(e:LoopWord entry:FactState back:FactState @out:array<FactDiffe
 fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into:LoopWord @steps:LoopWord depth:LoopWord):>void=>{
     if depth >=? 32 or x =? 0 or y =? 0 or into =? 0 {return}
     let pool=fact_pool_type(fact_terms[x].type) or is_map_type(representation_type(fact_terms[x].type))
+    let track_fields=depth =? 0 and not pool and tkind(fact_type(fact_terms[x].type)) =? 'struct_'
+    let field_lens:array<[int64 int64 int64]>=[]
     let pi=fact_projection_first(a x)
     loop pi >=? 0 {
         if steps <=? 0 {return}
@@ -752,6 +754,25 @@ fact_loop_shape=(@s:FactState a:FactState b:FactState x:LoopWord y:LoopWord into
             if v =? 0 {return}
         }
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(into p.selector p.element v))}
+        if track_fields and not p.element and p.selector >=? 0 and field_lens.length <? 8 and tkind(fact_type(fact_terms[v].type)) =? 'array' {
+            let la=fact_projection_find(a p.value (-1) false)
+            let lb=if b.live {fact_projection_find(b other (-1) false)} else {la}
+            let lv=fact_projection_find(s v (-1) false)
+            if la >=? 0 and lb >=? 0 and lv >=? 0 {
+                field_lens.push([a.projections[la].value (if b.live {b.projections[lb].value} else {a.projections[la].value}) s.projections[lv].value])
+            }
+        }
+    }
+    loop i in [0..field_lens.length) {
+        let fi=field_lens[i]
+        loop j in [i + 1..field_lens.length) {
+            let fj=field_lens[j]
+            if fi[2] =? fj[2] {continue}
+            if fact_entails(a fi[0] fj[0] 0) and fact_entails(a fj[0] fi[0] 0) and (not b.live or fact_entails(b fi[1] fj[1] 0) and fact_entails(b fj[1] fi[1] 0)) {
+                fact_difference(@s fi[2] fj[2] 0)
+                fact_difference(@s fj[2] fi[2] 0)
+            }
+        }
     }
     # (an N-D value whose data both edges know matches its shape keeps that
     # marker on the header value itself: the pair it is keyed by is fresh)
@@ -1247,6 +1268,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         s=fact_while_exit(n @entry @header)
         return
     }
+    let kp=fact_key_push_open(n @entry)
     s=FactState(live=false)
     let settled=false
     fact_speculating += 1
@@ -1255,16 +1277,27 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let dummy_s=FactState(live=false)
     let edges=FactLoop()
     let prev_back_only=ft_set_back_only(outer =? 0)
-    loop iteration in [0..4) {
-        if fact_loop_exhausted {break}
-        let body_s=header
-        fact_cond_out(LoopWord(nodes.ptr[n].a) @body_s @dummy_s true false true);
-        edges=fact_loop_body(n @body_s)
-        let next=fact_loop_header(@entry edges.back header n true)
-        if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
-        settled=fact_loop_stable(header next)
-        if settled {break}
-        header=next
+    loop attempt in [0..2) {
+        if kp {fact_key_push_assume(@header)}
+        loop iteration in [0..4) {
+            if fact_loop_exhausted {break}
+            let body_s=header
+            fact_cond_out(LoopWord(nodes.ptr[n].a) @body_s @dummy_s true false true);
+            if kp {fact_key_push_round_reset()}
+            edges=fact_loop_body(n @body_s)
+            let next=fact_loop_header(@entry edges.back header n true)
+            if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
+            if kp {fact_key_push_assume(@next)}
+            settled=fact_loop_stable(header next)
+            if settled {break}
+            header=next
+        }
+        if kp and settled and not fact_loop_exhausted and fact_key_push_verify_while() {
+            header=entry
+            settled=false
+            continue
+        }
+        break
     }
     ft_set_back_only(prev_back_only);
     if settled and not fact_loop_exhausted {
@@ -1276,6 +1309,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         if loop_header_widened {
             let next=fact_loop_header(@entry edges.back header n false)
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
+            if kp {fact_key_push_assume(@next)}
             same=fact_loop_stable(header next)
             if not same {header=next}
         }
@@ -1285,11 +1319,16 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
             fact_speculating=outer
             s=fact_join_take(@header @edges.exits n)
+            if kp {fact_key_push_close(n @s true)}
             return
         }
     }
     fact_speculating=outer
     if not settled or fact_loop_exhausted {
+        if kp {
+            fact_key_push_close(n @header false)
+            kp=false
+        }
         # Restart at top for every syntactically changing route, then validate
         # normally. Speculative obligation answers are never published.
         header=entry
@@ -1297,6 +1336,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         if text_sums.length >? 0 {fact_counted_bounds(@header text_sums)}
     }
     s=fact_while_exit(n @entry @header)
+    if kp {fact_key_push_close(n @s true)}
 }
 fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$unsafe {
     # (positions the body keeps below a length: fact_loop_bounds)
@@ -1316,7 +1356,7 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
 from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_text_whiles)
 from p"facts_elements.dewy" import (fact_loop_index)
-from p"facts_maps.dewy" import (fact_map_loop)
+from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_loop)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_routes.dewy" import (fact_route fact_route_last)

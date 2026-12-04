@@ -4,7 +4,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_COMPREHENSION NF_INCLUSIVE NF_STEP has_flag kid kid2 nkids nkids2 nodes)
-from p"check.jo" import (locals)
+from p"check.jo" import (LF_ASSIGNED locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"directive_queries.dewy" import (dir_index)
 from p"effect_types.dewy" import (PlaceIdentity)
@@ -13,11 +13,11 @@ from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEM
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_distance fact_open_endpoint fact_add_fits)
-from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_slot)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first fact_projection_origin)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_arith.dewy" import (fact_fresh)
 from p"facts_plans.dewy" import (fact_component_bounds fact_component_selector fact_int_components fact_row_bounds)
@@ -38,7 +38,7 @@ from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type ownership_type)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 fields prune structs targ telem tkind type_eq types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 fields is_int prune structs targ telem tkind type_eq types)
 from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
 from p"type_ops.dewy" import (fixed_len is_managed)
@@ -423,6 +423,91 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
     let value=fact_new(@s FactBound() FactTerm(type=t))
     fact_inventory_bound(@s value parts t n)
     fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) value)
+}
+# Resolve a term from `back` in the loop exit state `s`: directly when it
+# predates the loop, or by re-projecting `(-1)` length from an unchanged base.
+fact_validated_term=(@s:FactState back:FactState v:ElementWord):>ElementWord=>{
+    if v <=? 0 {return 0}
+    if fact_slot(s v) >=? 0 {return v}
+    let pi=fact_projection_origin(back v)
+    if pi >=? 0 {
+        let p=back.projections[pi]
+        if not p.element and p.selector =? (-1) and fact_slot(s p.base) >=? 0 {
+            return fact_project(@s p.base (-1) false T_INT)
+        }
+    }
+    0
+}
+# Validation loop (`loop x in arr { if ... return }`, no break): any property
+# held of the loop element on every surviving iteration (`edges.back`) holds
+# of every element of the snapshot `base` after the loop. O(incident rows <= 16).
+fact_validated_close=(n:ElementWord base:ElementWord @back:FactState @s:FactState):>void=>$unsafe {
+    if fact_speculating not=? 0 or fact_slot(s base) <? 0 or s.projections.length + 2 >=? FACT_CAP {return}
+    let l=ElementWord(nodes.ptr[n].sym)
+    if l <=? 0 or (ElementWord(locals.ptr[l].flags) & LF_ASSIGNED) not=? 0 {return}
+    let bi=fact_binding(back PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l))
+    if bi <? 0 {return}
+    let lv=back.bindings[bi].value
+    let lt=fact_type(ElementWord(locals.ptr[l].type))
+    if lt =? T_STR or tkind(lt) =? 'array' {
+        let li=fact_projection_find(back lv (-1) false)
+        if li <? 0 {return}
+        let llen=back.projections[li].value
+        let lb=fact_bound(back llen)
+        if fact_projection_find(s base FACT_ELEMENT_SAME_LENGTH false) <? 0 {
+            if not lb.wide and lb.lo =? lb.hi and lb.lo >=? 0 {
+                fact_add_projection(@s FactProjection(base FACT_ELEMENT_SAME_LENGTH false fact_constant(@s lb.lo)))
+                return
+            }
+            loop dir in [0..2) {
+                let ri=fact_difference_head(back llen dir)
+                let seen:ElementWord=0
+                loop ri >=? 0 and seen <? 16 {
+                    let row=back.differences[ri]
+                    ri=fact_difference_next(back ri dir)
+                    seen += 1
+                    if row.limit not=? 0 {continue}
+                    let w=if dir =? 1 {row.b} else {row.a}
+                    if w not=? llen and fact_compare(back 'eq' llen w) =? 1 {
+                        let resolved=fact_validated_term(@s back w)
+                        if resolved not=? 0 {
+                            fact_add_projection(@s FactProjection(base FACT_ELEMENT_SAME_LENGTH false resolved))
+                            return
+                        }
+                    }
+                }
+            }
+        }
+        if not lb.wide and (lb.lo >? 0 or lb.hi <? fact_length_max()) and fact_projection_find(s base FACT_ELEMENT_LENGTH false) <? 0 {
+            fact_add_projection(@s FactProjection(base FACT_ELEMENT_LENGTH false fact_new(@s lb FactTerm(type=T_INT))))
+        }
+        return
+    }
+    if fact_scalar(lt) and is_int(lt) and lt not=? T_U64 {
+        let b=fact_bound(back lv)
+        let dom=fact_domain(lt)
+        if not b.wide and (b.lo >? dom.lo or b.hi <? dom.hi) and fact_projection_find(s base FACT_ELEMENT_VALUE false) <? 0 {
+            fact_hull_owner=fact_owner
+            fact_add_projection(@s FactProjection(base FACT_ELEMENT_VALUE false fact_new(@s b FactTerm(type=lt))))
+        }
+        if fact_projection_find(s base FACT_ELEMENT_BELOW false) <? 0 {
+            let ri=fact_difference_head(back lv 1)
+            let seen:ElementWord=0
+            loop ri >=? 0 and seen <? 16 {
+                let row=back.differences[ri]
+                ri=fact_difference_next(back ri 1)
+                seen += 1
+                if row.limit <=? -1 and row.b not=? lv {
+                    let resolved=fact_validated_term(@s back row.b)
+                    if resolved not=? 0 {
+                        fact_hull_owner=fact_owner
+                        fact_add_projection(@s FactProjection(base FACT_ELEMENT_BELOW false resolved))
+                        break
+                    }
+                }
+            }
+        }
+    }
 }
 # Permutations keep an immutable element inventory, not the positions of its
 # values. Flatten the source link: O(1) transfer, then the existing bounded

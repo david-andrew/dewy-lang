@@ -31,9 +31,9 @@ from p"facts_library.dewy" import (fact_clamped)
 from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
-from p"facts_maps.dewy" import (fact_map_range_close)
+from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_units)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
@@ -571,6 +571,9 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
     let pre=s
     let hulls=fact_push_open(n @s)
+    let stores=fact_store_open(n @s)
+    let key_pushes=fact_key_push_open(n @s)
+    let map_vals=fact_map_val_open(n @s)
     let iterated=fact_iterate(n @s true 0 lo hi [pushes... growers...] sums)
     if not iterated {
         fact_changes(n @s n)
@@ -617,6 +620,21 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
         let i=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[entry[0]].owner) entry[0]))
         if i >=? 0 {fact_difference(@body body.bindings[i].value hi (-1) n)}
     }
+    if key_pushes and not fact_loop_exhausted {
+        let spec=body
+        fact_key_push_assume(@spec)
+        fact_key_push_round_reset()
+        let outer_spec=fact_speculating
+        fact_speculating += 1
+        fact_loop_body(n @spec);
+        fact_speculating=outer_spec
+        if not fact_loop_exhausted {
+            fact_key_push_verify_while();
+            fact_key_push_assume(@body)
+        }
+        fact_key_push_round_reset()
+    }
+    if map_vals {fact_map_val_round_reset()}
     let edges=fact_loop_body(n @body)
     fact_range_exhaustion(n pre lo 0 edges)
     s=if iterated or bounded {fact_join(after edges.exits n)} else {after}
@@ -627,6 +645,9 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
         loop entry in kept {fact_carried_exit(@s entry[0] after @edges.exits)}
     }
     if hulls {fact_push_close(n @s)}
+    if stores {fact_store_close(n @s)}
+    if key_pushes {fact_key_push_close(n @s)}
+    if map_vals {fact_map_val_close(n @edges.back edges.exits.live @s)}
     fact_growing_lengths(@s growers)
     if (pushes.length >? 0 or scaled.length >? 0 or units.length >? 0) and nodes.ptr[iterator].b not=? 0 {
         # (the iteration count, hi-lo or hi-lo+1, when the range is not reversed)
