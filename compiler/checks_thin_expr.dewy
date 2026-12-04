@@ -114,10 +114,18 @@ call_waits_local=(name:ThinExprWord):>bool=>$unsafe {
     s not=? 0 and syms.ptr[s].kind =? 'local'
 }
 # (a name that has answered no, or whose first function has no type parameters: not asked again)
-call_waits_mark=(name:ThinExprWord):>void=>{
-    if literal_typed_names.has(name) or name =? intern("fill") {return}
-    loop call_waits_never.length <=? name {call_waits_never.push(false)}
-    call_waits_never[name]=true
+let cwm_fill_id:ThinExprWord=0
+call_waits_mark=(name:ThinExprWord):>void=>$unsafe {
+    if cwm_fill_id =? 0 {cwm_fill_id=intern("fill")}
+    if literal_typed_names.has(name) or name =? cwm_fill_id {return}
+    if call_waits_never.length <=? name {
+        let cur=ThinExprWord(call_waits_never.length)
+        let want=name + 1
+        call_waits_never.reserve(want)
+        __set_len(call_waits_never want)
+        mem_set((call_waits_never.ptr + cur) as ptr<uint8> uint8(0) want - cur)
+    }
+    call_waits_never.ptr[name]=true
 }
 # (a marker for type parameter id, the others open)
 call_waits_binds=(ntp:ThinExprWord id:ThinExprWord):>array<int64>=>{

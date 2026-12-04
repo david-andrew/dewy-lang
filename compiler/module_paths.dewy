@@ -15,21 +15,26 @@ $runtime_checks
 # interface and give the same answers (tests/test_selfhost_module_paths.py).
 
 from p"@lib/core/rt.jo" import (__str_slice)
+from p"@lib/core/str.jo" import (__memchr)
 from p"json_doc.dewy" import json_hex
 
 # a path that does not start from the current directory ("/x", or "c:/x" on Windows)
-is_abs_path=(p:string):>bool=>{
+is_abs_path=(p:string):>bool=>$unsafe {
     let b=p as array<uint8>
-    b.length >=? 1 and b[0] =? b'/' or b.length >=? 3 and b[1] =? b':' and b[2] =? b'/'
+    let n=int64<overflow='wrap'>(b.length)
+    let ptr_=b.ptr
+    n >=? 1 and ptr_[0] =? b'/' or n >=? 3 and ptr_[1] =? b':' and ptr_[2] =? b'/'
 }
 
 # a file's name without its extension, whatever it is ("dir/game.jo" -> "dir/game"; ".x" stays)
-strip_ext=(path:string):>string=>{
+strip_ext=(path:string):>string=>$unsafe {
     let b=path as array<uint8>
-    let slash:int64=b.length - 1
-    loop slash >=? 0 and b[slash] not=? b'/' {slash-=1}
-    let dot:int64=b.length - 1
-    loop dot >? slash + 1 and b[dot] not=? b'.' {dot-=1}
+    let p=b.ptr
+    let n=int64<overflow='wrap'>(b.length)
+    let slash:int64<overflow='wrap'>=n - 1
+    loop slash >=? 0 and p[slash] not=? b'/' {slash-=1}
+    let dot:int64<overflow='wrap'>=n - 1
+    loop dot >? slash + 1 and p[dot] not=? b'.' {dot-=1}
     if dot <=? slash + 1 {return path}
     __str_slice(path 0 dot)
 }
@@ -51,25 +56,26 @@ windows_path=(p:string):>string=>{
 
 # whether path_norm has nothing to change: no empty, . or .. part and no trailing slash (every
 # module's path is looked up so)
-path_normal=(path:string):>bool=>{
+path_normal=(path:string):>bool=>$unsafe {
     let b=path as array<uint8>
-    let n:int64=b.length
-    if n =? 0 or b[n - 1] =? b'/' or b[0] =? b'.' {return false}
-    let i:int64=0
-    loop i <? n - 1 {
-        if b[i] =? b'/' {
-            let c=b[i + 1]
-            if c =? b'/' {return false}
-            if c =? b'.' and (i + 2 =? n or b[i + 2] =? b'/' or b[i + 2] =? b'.' and (i + 3 =? n or b[i + 3] =? b'/')) {return false}
-        }
-        i+=1
+    let n=int64<overflow='wrap'>(b.length)
+    if n =? 0 {return false}
+    let p=b.ptr
+    if p[n - 1] =? b'/' or p[0] =? b'.' {return false}
+    let lim=n - 1
+    let i:int64<overflow='wrap'>=0
+    loop i <? lim {
+        let k=int64<overflow='wrap'>(__memchr(p i lim b'/'))
+        if k <? 0 {return true}
+        let c=p[k + 1]
+        if c =? b'/' {return false}
+        if c =? b'.' and (k + 2 =? n or p[k + 2] =? b'/' or p[k + 2] =? b'.' and (k + 3 =? n or p[k + 3] =? b'/')) {return false}
+        i=k + 2
     }
     true
 }
 
-# a path without . and .. parts (and no doubled slashes, but for a UNC path's //server/share)
-path_norm=(path:string):>string=>{
-    if path_normal(path) {return path}
+path_norm_slow=(path:string):>string=>{
     let parts:array<string>=[]
     loop p in path.split("/") {
         if p.is_empty or p =? "." {continue}
@@ -85,28 +91,41 @@ path_norm=(path:string):>string=>{
     out
 }
 
+# a path without . and .. parts (and no doubled slashes, but for a UNC path's //server/share)
+path_norm=(path:string):>string=>{
+    if path_normal(path) {return path}
+    path_norm_slow(path)
+}
+
 # the directory a file is in ("." for a bare name)
-path_dir=(path:string):>string=>{
+path_dir=(path:string):>string=>$unsafe {
     let b=path as array<uint8>
-    let slash:int64=b.length - 1
-    loop slash >=? 0 and b[slash] not=? b'/' {slash-=1}
+    let p=b.ptr
+    let slash:int64<overflow='wrap'>=int64<overflow='wrap'>(b.length) - 1
+    loop slash >=? 0 and p[slash] not=? b'/' {slash-=1}
     if slash <? 0 {return "."}
     __str_slice(path 0 slash)
 }
 
+path_stem_nonascii=(path:string):>string=>{
+    let parts=path.split("/")
+    strip_ext(parts[parts.length - 1])
+}
+
 # a file's name without its directory and extension: its module's name ("dir/game.jo" -> "game")
-path_stem=(path:string):>string=>{
+path_stem=(path:string):>string=>$unsafe {
     let b=path as array<uint8>
-    let n:int64=b.length
-    let slash:int64=n - 1
-    loop slash >=? 0 and b[slash] not=? b'/' {slash-=1}
-    if slash <? 0 {return strip_ext(path)}
-    if slash + 1 <? n and b[slash + 1] >=? 0x80 {
-        # (the byte after the / may be inside a character in malformed text: split the name off)
-        let parts=path.split("/")
-        return strip_ext(parts[parts.length - 1])
-    }
-    strip_ext(__str_slice(path slash + 1 n))
+    let p=b.ptr
+    let n=int64<overflow='wrap'>(b.length)
+    let slash:int64<overflow='wrap'>=n - 1
+    loop slash >=? 0 and p[slash] not=? b'/' {slash-=1}
+    let start=slash + 1
+    if slash >=? 0 and start <? n and p[start] >=? 0x80 {return path_stem_nonascii(path)}
+    let dot:int64<overflow='wrap'>=n - 1
+    loop dot >? start and p[dot] not=? b'.' {dot-=1}
+    let stop:int64<overflow='wrap'>=if dot >? start {dot} else {n}
+    if start =? 0 and stop =? n {return path}
+    __str_slice(path start stop)
 }
 
 # a module's identity: its path, absolute (from cwd) and normal

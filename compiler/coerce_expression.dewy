@@ -291,6 +291,46 @@ coerce_opt_to_opt=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionW
     n
 }
 
+coerce_unchecked_ice=(n:int64):>void=>$unsafe {
+    if n <? -999999 {coerce_unchecked_ice(0); return}
+    ice("unchecked expression at {pos_str(nodes.ptr[n].pos)}")
+}
+coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_union_wrap_slow(0 source_type to)}
+    let vi=union_target(n source_type to)
+    if vi <? 0 {fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{duration_hint(n source_type to)}")}
+    let member=union_members(to)[vi]
+    # (a call's argument for a refined arm of its parameter, `pin(w body at)` for
+    # `a:Body<(in? w)>|Ground`: its contract names the call's other arguments, so
+    # it is checked as an argument is, facts_forks fact_call_arguments)
+    if refine_active and n =? refine_arg_node and refine_arg_target =? prune(to) and types.ptr[prune(member)].kind =? 'refined' {
+        refine_arg_target=prune(member)
+        coerce(n member);
+        refine_arg_target=prune(to)
+        let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
+        wrap_union(n vi to)
+        # (the check, now the member's payload)
+        if checked {ref_arm_checks[kid(n 0)]=true}
+        return n
+    }
+    coerce(n member);
+    wrap_union(n vi to)
+    n
+}
+coerce_narrow_int_err=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
+    if n <? -999999 {return coerce_narrow_int_err(0 source_type to)}
+    fatal(nodes.ptr[n].pos "cannot implicitly convert {dt(source_type)} to {dt(to)} (use {dt(to)}(x) to convert explicitly)")
+    n
+}
+coerce_int_div_float_warn=(n:int64):>void=>$unsafe {
+    if n <? -999999 {coerce_int_div_float_warn(0); return}
+    # (hits / shots * 100.0: the division drops the fraction before it becomes a float)
+    let a=CoerceExpressionWord(nodes.ptr[n].a)
+    let an="a"
+    if nodes.ptr[a].kind =? 'ident' {an=name_of(CoerceExpressionWord(nodes.ptr[a].name))}
+    warn(nodes.ptr[n].pos "this divides whole numbers, dropping the fraction (7 / 2 is 3) before it becomes a float: `f64({an}) / ...` keeps the fraction")
+}
+
 coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:CoerceExpressionWord):>int64=>$unsafe {
     let nk0=nodes.ptr[n].kind
     let tk=types.ptr[to].kind
@@ -316,7 +356,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if str_sets.length >? 1 and str_set_coerced(n to) {return n}
     let nt1:CoerceExpressionWord=if src_dirty {CoerceExpressionWord(nodes.ptr[n].type)} else {nt0}
     let source_type:CoerceExpressionWord=if nt1 not=? 0 and types.ptr[nt1].kind =? 'var' and types.ptr[nt1].ref not=? 0 {prune(nt1)} else {nt1}
-    if source_type =? 0 {ice("unchecked expression at {pos_str(nodes.ptr[n].pos)}")}
+    if source_type =? 0 {coerce_unchecked_ice(n)}
     # An immediately consumed exact arithmetic result needs no tagged boundary.
     # The fixed-width consumer below remains the sole narrowing obligation.
     if source_type =? T_MATH_INT and (is_int(representation_type(to)) and representation_type(to) not=? T_MATH_INT or tk =? 'float_') {
@@ -485,27 +525,7 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     }
     if tk =? 'array' and is_nd(source_type) and type_eq(nd_elem(source_type) CoerceExpressionWord(types.ptr[to].elem)) {return coerce_nd_to_array(n to)}
     if fk =? 'array' and tk =? 'fixed' {return coerce_arr_fixed(n source_type to)}
-    if tk =? 'enum_' and not is_union(source_type) and is_union(to) {
-        let vi=union_target(n source_type to)
-        if vi <? 0 {fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{duration_hint(n source_type to)}")}
-        let member=union_members(to)[vi]
-        # (a call's argument for a refined arm of its parameter, `pin(w body at)` for
-        # `a:Body<(in? w)>|Ground`: its contract names the call's other arguments, so
-        # it is checked as an argument is, facts_forks fact_call_arguments)
-        if refine_active and n =? refine_arg_node and refine_arg_target =? prune(to) and types.ptr[prune(member)].kind =? 'refined' {
-            refine_arg_target=prune(member)
-            coerce(n member);
-            refine_arg_target=prune(to)
-            let checked=nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement))
-            wrap_union(n vi to)
-            # (the check, now the member's payload)
-            if checked {ref_arm_checks[kid(n 0)]=true}
-            return n
-        }
-        coerce(n member);
-        wrap_union(n vi to)
-        return n
-    }
+    if tk =? 'enum_' and not is_union(source_type) and is_union(to) {return coerce_union_wrap_slow(n source_type to)}
     if is_union(source_type) and is_union(to) and union_within(source_type to) {
         wrap_conv(n CV.union_ to)
         return n
@@ -536,16 +556,10 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
             narrow_int(n source_type to)
             return n
         }
-        fatal(nodes.ptr[n].pos "cannot implicitly convert {dt(source_type)} to {dt(to)} (use {dt(to)}(x) to convert explicitly)")
+        return coerce_narrow_int_err(n source_type to)
     }
     if fk =? 'int_' and tk =? 'float_' {
-        if nodes.ptr[n].kind =? 'binary' and node_op(nodes.ptr[n].op_ext) =? 61 {
-            # (hits / shots * 100.0: the division drops the fraction before it becomes a float)
-            let a=CoerceExpressionWord(nodes.ptr[n].a)
-            let an="a"
-            if nodes.ptr[a].kind =? 'ident' {an=name_of(CoerceExpressionWord(nodes.ptr[a].name))}
-            warn(nodes.ptr[n].pos "this divides whole numbers, dropping the fraction (7 / 2 is 3) before it becomes a float: `f64({an}) / ...` keeps the fraction")
-        }
+        if nodes.ptr[n].kind =? 'binary' and node_op(nodes.ptr[n].op_ext) =? 61 {coerce_int_div_float_warn(n)}
         wrap_conv(n CV.int2float to)
         return n
     }

@@ -132,12 +132,8 @@ scope_join_needed=(body:SJWord):>bool=>$unsafe {
     }
     false
 }
-scope_join_begin=(n:SJWord):>SJWord=>$unsafe {
-    let needed=false
-    if nodes.ptr[n].kind =? 'match_' {
-        loop i in [0..nkids(n)) {if scope_join_needed(SJWord(nodes.ptr[kid(n i)].b)) {needed=true;break}}
-    } else {needed=scope_join_needed(SJWord(nodes.ptr[n].b)) or scope_join_needed(SJWord(nodes.ptr[n].c))}
-    if not needed {return 0}
+scope_join_begin_slow=(n:SJWord):>SJWord=>$unsafe {
+    if n <? -999999 {return scope_join_begin_slow(0)}
     let join=ScopeJoin[loop_body=nodes.ptr[n].kind =? 'while_']
     let bindings=dict<int64 int64>()
     if nodes.ptr[n].kind =? 'match_' {
@@ -184,6 +180,25 @@ scope_join_begin=(n:SJWord):>SJWord=>$unsafe {
     loop [name declaration] in bindings {join.cells.push(cells[scope_join_root(declaration @join)])}
     scope_joins.push(join)
     scope_joins.length
+}
+scope_join_begin=(n:SJWord):>SJWord=>$unsafe {
+    let nd=nodes.ptr + n
+    let needed=false
+    if nd[0].kind =? 'match_' {
+        loop i in [SJWord(0)..SJWord(nd[0].nlist)) {
+            let arm_b=SJWord(nodes.ptr[kid(n i)].b)
+            if arm_b not=? 0 and has_flag(arm_b NF_UNSCOPED) and scope_join_needed(arm_b) {needed=true; break}
+        }
+    } else {
+        let nb=SJWord(nd[0].b)
+        if nb not=? 0 and has_flag(nb NF_UNSCOPED) and scope_join_needed(nb) {needed=true}
+        else {
+            let nc=SJWord(nd[0].c)
+            if nc not=? 0 and has_flag(nc NF_UNSCOPED) and scope_join_needed(nc) {needed=true}
+        }
+    }
+    if not needed {return 0}
+    scope_join_begin_slow(n)
 }
 scope_join_decl=(s:SJWord l:SJWord t:SJWord):>void=>$unsafe {
     let cell=SJWord(nodes.ptr[s].c)

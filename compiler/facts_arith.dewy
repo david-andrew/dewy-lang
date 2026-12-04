@@ -217,31 +217,139 @@ fact_sum_source=(n:ArithWord):>ArithWord=>$unsafe {
     loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'narrow' {e=ArithWord(nodes.ptr[e].a)}
     e
 }
-fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>ArithWord=>{
-    if fact_type(ntype(n)) =? T_U64 {return exact_unsigned_fact(@s n op a b)}
-    # Captured term identity is stronger than intervals, even for wide integers.
-    if op =? 'minus' and a not=? 0 and a =? b {return fact_constant(@s 0)}
-    let x=fact_bound_ref(@s a)
-    let y=fact_bound_ref(@s b)
-    # (a ceiling division's dividend `m + c - 1`: the wide sum minus one stays a
-    # term, so fact_ceiling_operand can read it. Only a quotient's own dividend)
-    if x.wide and not y.wide and op =? 'minus' and n =? fact_sum_operand and y.lo =? 1 and y.hi =? 1 and exact_has_node(n) and fact_terms[a].op =? 'plus' {
+fact_arith_wide=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord x:FactBound y:FactBound):>ArithWord=>$unsafe {
+    if n <? -999999 {return fact_arith_wide(@s 0 op a b x y)}
+    if x.wide and not y.wide and op =? 'minus' and n =? fact_sum_operand and y.lo =? 1 and y.hi =? 1 and exact_has_node(n) and fact_terms.ptr[a].op =? 'plus' {
         let least:ArithWord=if x.lo =? FACT_MIN {FACT_MIN} else {x.lo - 1}
         return fact_new(@s FactBound(least FACT_MAX x.lo >? 1 wide=true) FactTerm(op a b n ntype(n)))
     }
-    if x.wide or y.wide {
-        let unknown=fact_unmodeled(@s n 'unsupported')
-        # (exact `int` factors that are both nonzero, however large: so is their product)
-        if op =? 'star' and unknown not=? 0 and fact_type(ntype(n)) =? T_MATH_INT and (x.nz or not x.wide and (x.lo >? 0 or x.hi <? 0)) and (y.nz or not y.wide and (y.lo >? 0 or y.hi <? 0)) {
-            let held=fact_bound_ref(@s unknown)
-            held.nz=true
-            fact_set_bound(@s unknown held)
-        }
-        return unknown
+    let unknown=fact_unmodeled(@s n 'unsupported')
+    if op =? 'star' and unknown not=? 0 and fact_type(ntype(n)) =? T_MATH_INT and (x.nz or not x.wide and (x.lo >? 0 or x.hi <? 0)) and (y.nz or not y.wide and (y.lo >? 0 or y.hi <? 0)) {
+        let held=fact_bound_ref(@s unknown)
+        held.nz=true
+        fact_set_bound(@s unknown held)
     }
+    unknown
+}
+
+fact_arith_star=(@s:FactState n:ArithWord a:ArithWord b:ArithWord x:FactBound y:FactBound xlo_open:bool xhi_open:bool ylo_open:bool yhi_open:bool):>ArithWord=>$unsafe {
+    if n <? -999999 {return fact_arith_star(@s 0 a b x y xlo_open xhi_open ylo_open yhi_open)}
+    if a not=? 0 and b not=? 0 and x.lo not=? x.hi and y.lo not=? y.hi and (exact_has_node(n) or prune(ntype(n)) =? T_MATH_INT) {
+        let idp=s.ids.ptr
+        let ftp=fact_terms.ptr
+        loop i in [0..s.ids.length) {
+            let v=idp[i]
+            let t=ftp[v]
+            if t.op =? 'star' and t.type not=? T_U64 and (t.a =? a and t.b =? b or t.a =? b and t.b =? a) {return v}
+        }
+    }
+    if a not=? 0 and a =? b {
+        let square=fact_square(@s n a x xlo_open xhi_open)
+        if square not=? 0 {return square}
+    }
+    if xlo_open or xhi_open or ylo_open or yhi_open {return fact_open_product(@s n a b x y xlo_open xhi_open ylo_open yhi_open)}
+    if math_word_overflow(2 x.lo y.lo) or math_word_overflow(2 x.lo y.hi) or math_word_overflow(2 x.hi y.lo) or math_word_overflow(2 x.hi y.hi) {
+        if exact_has_node(n) or prune(ntype(n)) =? T_MATH_INT and x.lo not=? x.hi and y.lo not=? y.hi {return fact_open_product(@s n a b x y false false false false)}
+        if prune(ntype(n)) not=? T_MATH_INT {return fact_unmodeled(@s n 'unsupported')}
+        let again=fact_scaled_again(s a b x y)
+        if again not=? 0 {return again}
+        return fact_scaled_open(@s n a b x y)
+    }
+    let lo=min(min(ArithWord(x.lo) * ArithWord(y.lo) ArithWord(x.lo) * ArithWord(y.hi)) min(ArithWord(x.hi) * ArithWord(y.lo) ArithWord(x.hi) * ArithWord(y.hi)))
+    let hi=max(max(ArithWord(x.lo) * ArithWord(y.lo) ArithWord(x.lo) * ArithWord(y.hi)) max(ArithWord(x.hi) * ArithWord(y.lo) ArithWord(x.hi) * ArithWord(y.hi)))
+    if not exact_has_node(n) and (not sa_fits(lo ntype(n)) or not sa_fits(hi ntype(n))) {return fact_unmodeled(@s n 'unsupported')}
+    let again=fact_scaled_again(s a b x y)
+    if again not=? 0 {return again}
+    let value=fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm('star' a b n fact_word_type(s n a b lo hi)))
+    fact_scaled_quotient(@s n value a b x y)
+    value
+}
+
+fact_arith_plus_sym=(@s:FactState n:ArithWord a:ArithWord b:ArithWord x:FactBound y:FactBound xlo_open:bool xhi_open:bool ylo_open:bool yhi_open:bool):>ArithWord=>$unsafe {
+    if n <? -999999 {return fact_arith_plus_sym(@s 0 a b x y xlo_open xhi_open ylo_open yhi_open)}
+    let idp=s.ids.ptr
+    let ftp=fact_terms.ptr
+    let nty=ntype(n)
+    let ex_n=exact_has_node(n)
+    loop i in [0..s.ids.length) {
+        let vid=idp[i]
+        let t=ftp[vid]
+        if t.op =? 'plus' and (t.type =? nty or t.type =? T_MATH_INT and ex_n) and (t.a =? a and t.b =? b or t.a =? b and t.b =? a) {
+            let lo_real=fact_add_fits(x.lo y.lo) and not xlo_open and not ylo_open
+            let hi_real=fact_add_fits(x.hi y.hi) and not xhi_open and not yhi_open
+            let lo_sum=if lo_real {ArithWord(x.lo) + ArithWord(y.lo)} else {0}
+            let hi_sum=if hi_real {ArithWord(x.hi) + ArithWord(y.hi)} else {0}
+            fact_reuse_tighten(@s vid lo_sum hi_sum lo_real hi_real)
+            return vid
+        }
+    }
+    let sums=fact_sum_rows(s a b)
+    let lo=FACT_MIN
+    let hi=FACT_MAX
+    let low=fact_add_fits(x.lo y.lo)
+    let high=fact_add_fits(x.hi y.hi)
+    if low {lo=ArithWord(x.lo) + ArithWord(y.lo)}
+    if high {hi=ArithWord(x.hi) + ArithWord(y.hi)}
+    let lo_open=low and (xlo_open or ylo_open)
+    let hi_open=high and (xhi_open or yhi_open)
+    if lo_open {lo=FACT_MIN}
+    if hi_open {hi=FACT_MAX}
+    if not high and ex_n {
+        let bound=fact_divmod_sum_bound(s a b)
+        if bound >=? 0 {hi=bound; high=true}
+    }
+    loop r in sums {
+        if r.a =? 0 {
+            let c=fact_bound(s r.b)
+            if not c.wide and (c.hi not=? FACT_MAX or fact_host_finite(s r.b)) and fact_add_fits(c.hi r.limit) and (not high or ArithWord(c.hi) + ArithWord(r.limit) <? hi) {
+                hi=ArithWord(c.hi) + ArithWord(r.limit)
+                high=true
+            }
+        }
+        else {
+            let c=fact_bound(s r.a)
+            if not c.wide and (c.lo not=? FACT_MIN or fact_host_finite(s r.a)) and r.limit not=? FACT_MIN and fact_add_fits(c.lo (-ArithWord(r.limit))) and (not low or ArithWord(c.lo) - ArithWord(r.limit) >? lo) {
+                lo=ArithWord(c.lo) - ArithWord(r.limit)
+                low=true
+            }
+        }
+    }
+    let exact_open=ex_n and (low or xlo_open or ylo_open) and (high or xhi_open or yhi_open)
+    if (not low or not high) and exact_open {
+        if not low {lo=FACT_MIN; lo_open=true}
+        if not high {hi=FACT_MAX; hi_open=true}
+    }
+    if (not low or not high) and not exact_open {
+        if ex_n or n =? fact_sum_operand and fact_type(nty) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) or n <? exact_marks.length and exact_marks.ptr[n] & 32 not=? 0 {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0 wide=true) FactTerm('plus' a b n nty))}
+        if fact_type(nty) not=? T_MATH_INT {return fact_unmodeled(@s n 'unsupported')}
+        if not low {lo=FACT_MIN; lo_open=true}
+        if not high {hi=FACT_MAX; hi_open=true}
+    }
+    if not ex_n and (not sa_fits(lo nty) or not sa_fits(hi nty)) {return fact_unmodeled(@s n 'unsupported')}
+    let term_type=nty
+    if (lo_open or hi_open) and ex_n {term_type=T_MATH_INT}
+    if not lo_open and not hi_open {term_type=fact_word_type(s n a b lo hi)}
+    let value=fact_new(@s fact_open_bound(lo hi lo_open and lo =? FACT_MIN hi_open and hi =? FACT_MAX) FactTerm('plus' a b n term_type))
+    if value not=? 0 and (x.lo =? 0 and x.hi =? 0 and y.nz or y.lo =? 0 and y.hi =? 0 and x.nz) {
+        let held=fact_bound(s value)
+        if not held.nz {
+            held.nz=true
+            fact_set_bound(@s value held)
+        }
+    }
+    loop r in sums {fact_difference(@s (if r.a =? 0 {value} else {r.a}) (if r.b =? 0 {value} else {r.b}) r.limit n)}
+    if y.lo >=? 0 and y.lo not=? FACT_MAX and fact_incident(s a) >=? 0 {fact_difference(@s a value (-ArithWord(y.lo)) n)}
+    if x.lo >=? 0 and x.lo not=? FACT_MAX and fact_incident(s b) >=? 0 {fact_difference(@s b value (-ArithWord(x.lo)) n)}
+    value
+}
+
+fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>ArithWord=>$unsafe {
+    if fact_type(ntype(n)) =? T_U64 {return exact_unsigned_fact(@s n op a b)}
+    if op =? 'minus' and a not=? 0 and a =? b {return fact_constant(@s 0)}
+    let x=fact_bound_ref(@s a)
+    let y=fact_bound_ref(@s b)
+    if x.wide or y.wide {return fact_arith_wide(@s n op a b x y)}
     if op not=? 'star' {
-        # An interval beyond the host word may still be bounded through rows (a
-        # lockstep counter stepping after its partner's guard).
         let ylo=if op =? 'minus' {(if y.hi =? FACT_MAX {FACT_MIN} else {-ArithWord(y.hi)})} else {y.lo}
         let yhi=if op =? 'minus' {(if y.lo =? FACT_MIN {FACT_MAX} else {-ArithWord(y.lo)})} else {y.hi}
         if not fact_add_fits(x.hi yhi) {x.hi=fact_relational(s a true)}
@@ -251,79 +359,20 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         if op =? 'minus' and not fact_add_fits(x.hi yhi) {y.lo=fact_relational(s b false)}
         if op =? 'minus' and not fact_add_fits(x.lo ylo) {y.hi=fact_relational(s b true)}
     }
-    # An open `int` end (fact_open_endpoint) is infinite, never MIN/MAX
-    # itself: `n-1` of an unbounded n has no upper bound, `-n` no lower one.
     let xlo_open=x.lo =? FACT_MIN and fact_open_endpoint(s a false)
     let xhi_open=x.hi =? FACT_MAX and fact_open_endpoint(s a true)
     let ylo_open=y.lo =? FACT_MIN and fact_open_endpoint(s b false)
     let yhi_open=y.hi =? FACT_MAX and fact_open_endpoint(s b true)
-    if op =? 'star' {
-        # Exact multiplication of the same captured operands denotes one
-        # value, even when a guard has narrowed its range since the first use.
-        if a not=? 0 and b not=? 0 and x.lo not=? x.hi and y.lo not=? y.hi and (exact_has_node(n) or prune(ntype(n)) =? T_MATH_INT) {
-            loop v in s.ids {
-                let t=fact_terms[v]
-                if t.op =? 'star' and t.type not=? T_U64 and (t.a =? a and t.b =? b or t.a =? b and t.b =? a) {return v}
-            }
-        }
-        # Mathematical ints multiply exactly too. Two bounded variable
-        # operands need the same four endpoint products as fixed exact ints;
-        # a wrapping product is the mathematical one only when every corner
-        # fits its type (the sa_fits check below).
-        # (a square of one captured value: fact_square)
-        if a not=? 0 and a =? b {
-            let square=fact_square(@s n a x xlo_open xhi_open)
-            if square not=? 0 {return square}
-        }
-        if xlo_open or xhi_open or ylo_open or yhi_open {return fact_open_product(@s n a b x y xlo_open xhi_open ylo_open yhi_open)}
-        if math_word_overflow(2 x.lo y.lo) or math_word_overflow(2 x.lo y.hi) or math_word_overflow(2 x.hi y.lo) or math_word_overflow(2 x.hi y.hi) {
-            # (an exact fixed-width product is the mathematical one: corners
-            # beyond the word are its open ends. An exact `int` scaled by a
-            # constant keeps the end that fits and opens the other: `2*i` of
-            # a widened i >= 0 is still at least 0)
-            if exact_has_node(n) or prune(ntype(n)) =? T_MATH_INT and x.lo not=? x.hi and y.lo not=? y.hi {return fact_open_product(@s n a b x y false false false false)}
-            if prune(ntype(n)) not=? T_MATH_INT {return fact_unmodeled(@s n 'unsupported')}
-            let again=fact_scaled_again(s a b x y)
-            if again not=? 0 {return again}
-            return fact_scaled_open(@s n a b x y)
-        }
-        let lo=min(min(ArithWord(x.lo) * ArithWord(y.lo) ArithWord(x.lo) * ArithWord(y.hi)) min(ArithWord(x.hi) * ArithWord(y.lo) ArithWord(x.hi) * ArithWord(y.hi)))
-        let hi=max(max(ArithWord(x.lo) * ArithWord(y.lo) ArithWord(x.lo) * ArithWord(y.hi)) max(ArithWord(x.hi) * ArithWord(y.lo) ArithWord(x.hi) * ArithWord(y.hi)))
-        if not exact_has_node(n) and (not sa_fits(lo ntype(n)) or not sa_fits(hi ntype(n))) {return fact_unmodeled(@s n 'unsupported')}
-        # (a symbolic value scaled by a constant again, `xs.length*3`: the same
-        # product, as a comprehension's length is; O(values) only for this shape)
-        let again=fact_scaled_again(s a b x y)
-        if again not=? 0 {return again}
-        let value=fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0) FactTerm(op a b n fact_word_type(s n a b lo hi)))
-        fact_scaled_quotient(@s n value a b x y)
-        return value
-    }
-    # (two symbolic operands: the same sum again, or rows through terms
-    # already evaluated, which can also bound it)
-    let sums:array<FactDifference>=[]
+    if op =? 'star' {return fact_arith_star(@s n a b x y xlo_open xhi_open ylo_open yhi_open)}
     if op =? 'plus' and a not=? 0 and b not=? 0 and x.lo not=? x.hi and y.lo not=? y.hi {
-        loop i in [0..s.ids.length) {
-            let t=fact_terms[s.ids[i]]
-            if t.op =? 'plus' and (t.type =? ntype(n) or t.type =? T_MATH_INT and exact_has_node(n)) and (t.a =? a and t.b =? b or t.a =? b and t.b =? a) {
-                # (an open end is infinite: only a real end of both tightens)
-                let lo_real=fact_add_fits(x.lo y.lo) and not (x.lo =? FACT_MIN and fact_open_endpoint(s a false)) and not (y.lo =? FACT_MIN and fact_open_endpoint(s b false))
-                let hi_real=fact_add_fits(x.hi y.hi) and not (x.hi =? FACT_MAX and fact_open_endpoint(s a true)) and not (y.hi =? FACT_MAX and fact_open_endpoint(s b true))
-                let lo_sum=if lo_real {ArithWord(x.lo) + ArithWord(y.lo)} else {0}
-                let hi_sum=if hi_real {ArithWord(x.hi) + ArithWord(y.hi)} else {0}
-                fact_reuse_tighten(@s s.ids[i] lo_sum hi_sum lo_real hi_real)
-                return s.ids[i]
-            }
-        }
-        sums=fact_sum_rows(s a b)
+        return fact_arith_plus_sym(@s n a b x y xlo_open xhi_open ylo_open yhi_open)
     }
     if op =? 'minus' {
-        # Reuse a demanded search's captured text.length - part.length. An
-        # assignment to either input changes its identity. O(1) indexed lookup.
         if fact_search_predicate not=? 0 and y.lo not=? y.hi and (ntype(n) =? T_INT or ntype(n) =? T_MATH_INT) {
             let i=fact_projection_find_ref(@s b FACT_SEARCH_LIMIT false)
             if i >=? 0 {
-                let last=s.projections[i].value
-                let term=fact_terms[last]
+                let last=s.projections.ptr[i].value
+                let term=fact_terms.ptr[last]
                 if term.op =? 'minus' and term.b =? b and fact_compare(s 'eq' term.a a) =? 1 {return last}
             }
         }
@@ -348,8 +397,6 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
     let hi_open=high and (xhi_open or yhi_open)
     if lo_open {lo=FACT_MIN}
     if hi_open {hi=FACT_MAX}
-    # (a difference of two related values: `high - low` with `low <=? high`
-    # is at least 0. Only for operands with rows: two bounded searches)
     if op =? 'minus' and a not=? b and a not=? 0 and b not=? 0 and x.lo not=? x.hi and fact_incident(s a) >=? 0 and fact_incident(s b) >=? 0 {
         let d=fact_shortest(s a b)
         if d not=? FACT_MAX and (not high or d <? hi) {hi=d; high=true}
@@ -360,45 +407,18 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
         let bound=fact_divmod_sum_bound(s a b)
         if bound >=? 0 {hi=bound; high=true}
     }
-    # A guard can cap the sum at the host endpoint itself (a <= MAX - step).
-    # Only inspect the endpoint of an existing sum row, O(incident rows).
-    loop r in sums {
-        if r.a =? 0 {
-            let c=fact_bound(s r.b)
-            if not c.wide and (c.hi not=? FACT_MAX or fact_host_finite(s r.b)) and fact_add_fits(c.hi r.limit) and (not high or ArithWord(c.hi) + ArithWord(r.limit) <? hi) {
-                hi=ArithWord(c.hi) + ArithWord(r.limit)
-                high=true
-            }
-        }
-        else {
-            let c=fact_bound(s r.a)
-            if not c.wide and (c.lo not=? FACT_MIN or fact_host_finite(s r.a)) and r.limit not=? FACT_MIN and fact_add_fits(c.lo (-ArithWord(r.limit))) and (not low or ArithWord(c.lo) - ArithWord(r.limit) >? lo) {
-                lo=ArithWord(c.lo) - ArithWord(r.limit)
-                low=true
-            }
-        }
-    }
-    # (an exact fixed-width sum with an infinite operand end is infinite at
-    # that end too: an open `int` end, never the word's)
     let exact_open=exact_has_node(n) and (low or xlo_open or ylo_open) and (high or xhi_open or yhi_open)
     if (not low or not high) and exact_open {
         if not low {lo=FACT_MIN; lo_open=true}
         if not high {hi=FACT_MAX; hi_open=true}
     }
     if (not low or not high) and not exact_open {
-        if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) or n <? exact_marks.length and exact_marks[n] & 32 not=? 0 {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0 wide=true) FactTerm(op a b n ntype(n)))}
-        # (an `int` end beyond the host word is open, not unknown: a counter
-        # at most int64's MAX plus one keeps its lower bound)
-        # (both ends open, `r + c` of two unbounded `int`s: still the named
-        # sum, so a guard on `r + c` bounds the same `r + c` again)
+        if exact_has_node(n) or n =? fact_sum_operand and fact_type(ntype(n)) =? T_MATH_INT and fact_host_finite(s a) and fact_host_finite(s b) or n <? exact_marks.length and exact_marks.ptr[n] & 32 not=? 0 {return fact_new(@s FactBound(lo hi lo >? 0 or hi <? 0 wide=true) FactTerm(op a b n ntype(n)))}
         if fact_type(ntype(n)) not=? T_MATH_INT {return fact_unmodeled(@s n 'unsupported')}
         if not low {lo=FACT_MIN; lo_open=true}
         if not high {hi=FACT_MAX; hi_open=true}
     }
     if not exact_has_node(n) and (not sa_fits(lo ntype(n)) or not sa_fits(hi ntype(n))) {return fact_unmodeled(@s n 'unsupported')}
-    # (`i+2` again names the value the last `i+2` made: a scanner's reads
-    # `b[i] b[i+1] b[i+2]` and its guard `i+2 <? n` share rows instead of
-    # spending i's incident rows. O(incident rows of a), at most 8)
     if y.lo =? y.hi and y.lo not=? FACT_MIN {
         let same=fact_offset_value(s a y.lo)
         if same not=? 0 {return same}
@@ -407,8 +427,6 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
     if (lo_open or hi_open) and exact_has_node(n) {term_type=T_MATH_INT}
     if not lo_open and not hi_open {term_type=fact_word_type(s n a b lo hi)}
     let value=fact_new(@s fact_open_bound(lo hi lo_open and lo =? FACT_MIN hi_open and hi =? FACT_MAX) FactTerm(op a b n term_type))
-    # (a difference of values a guard keeps apart is nonzero, `if hi =? lo return` before
-    # `hi - lo`, so a closure capturing it knows. O(1) unless both have comparisons)
     if op =? 'minus' and value not=? 0 and a not=? 0 and b not=? 0 {
         let c_lo=if a <=? b {a} else {b}
         let c_hi=if a <=? b {b} else {a}
@@ -420,7 +438,6 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
             }
         }
     }
-    # (zero plus or minus a nonzero value is nonzero: `-s` of an `s:-1|1`. O(1))
     if value not=? 0 and (x.lo =? 0 and x.hi =? 0 and y.nz or y.lo =? 0 and y.hi =? 0 and x.nz) {
         let held=fact_bound(s value)
         if not held.nz {
@@ -428,21 +445,15 @@ fact_arithmetic=(@s:FactState n:ArithWord op:Tok a:ArithWord b:ArithWord):>Arith
             fact_set_bound(@s value held)
         }
     }
-    loop r in sums {fact_difference(@s (if r.a =? 0 {value} else {r.a}) (if r.b =? 0 {value} else {r.b}) r.limit n)}
     if y.lo =? y.hi and y.lo not=? FACT_MIN {
         fact_difference(@s value a y.lo 0 16)
         fact_difference(@s a value (-ArithWord(y.lo)) 0 16)
     }
     else if op =? 'minus' {
-        # (a sign-definite subtrahend: value - a is -b, within [y.lo, y.hi],
-        # so `n - 1 - k` with k >= 0 stays at most n - 1. O(1), one row
-        # for a given sign; sums keep their intervals, which bound them)
         if y.hi <=? 0 {fact_difference(@s value a y.hi n)}
         if y.lo >=? 0 and y.lo not=? FACT_MAX {fact_difference(@s a value (-ArithWord(y.lo)) n)}
     }
     else if op =? 'plus' and x.lo not=? x.hi {
-        # (a nonnegative addend: value - a is b >= y.lo, so `lo + (hi-lo)//2`
-        # stays at least lo. O(1), only for an operand that already has rows)
         if y.lo >=? 0 and y.lo not=? FACT_MAX and fact_incident(s a) >=? 0 {fact_difference(@s a value (-ArithWord(y.lo)) n)}
         if x.lo >=? 0 and x.lo not=? FACT_MAX and fact_incident(s b) >=? 0 {fact_difference(@s b value (-ArithWord(x.lo)) n)}
     }

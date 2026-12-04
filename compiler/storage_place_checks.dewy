@@ -53,146 +53,108 @@ place_stable_write=(l:StoragePlaceChecksWord pos:StoragePlaceChecksWord):>void=>
 # an `@` call, which keeps no view of them once it returns)
 let raw_globals:set<int64>=set[]
 
-check_place=(n:int64 for_mut:bool):>void=>$unsafe {
+check_place_ident_rare=(n:int64 l:StoragePlaceChecksWord f0:StoragePlaceChecksWord for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_ident_rare(0 l f0 for_mut); return}
     let cp_inner_slot=@cp_inner
     let place_write_pos_slot=@place_write_pos
-    let k=nodes.ptr[n].kind
-    if k =? 'call' and is_map_get(n) {
-        map_elem_place(n)
-        k=nodes.ptr[n].kind
+    let f=f0
+    if f & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and narrowed_var(l) =? 0 {
+        let alias=StoragePlaceChecksWord(locals.ptr[l].alias)
+        if nodes.ptr[alias].kind =? 'unwrap' or nodes.ptr[alias].kind =? 'narrow' {
+            # A narrowed field path still writes its owning binding.
+            # In particular, a private capture's environment must be
+            # copied when mutation goes through an optional child.
+            locals.ptr[l].flags |= int32<overflow='wrap'>(LF_ASSIGNED)
+            let saved=place_write_pos_slot
+            if saved =? 0 {place_write_pos_slot=nodes.ptr[n].pos}
+            check_place(alias for_mut)
+            place_write_pos_slot=saved
+            return
+        }
     }
-    if k =? 'ident' {
-        if nodes.ptr[n].aux =? 1 {
-            let l=StoragePlaceChecksWord(nodes.ptr[n].sym)
-            let f=StoragePlaceChecksWord(locals.ptr[l].flags)
-            if f & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and narrowed_var(l) =? 0 {
-                let alias=StoragePlaceChecksWord(locals.ptr[l].alias)
-                if nodes.ptr[alias].kind =? 'unwrap' or nodes.ptr[alias].kind =? 'narrow' {
-                    # A narrowed field path still writes its owning binding.
-                    # In particular, a private capture's environment must be
-                    # copied when mutation goes through an optional child.
-                    locals.ptr[l].flags |= int32<overflow='wrap'>(LF_ASSIGNED)
-                    let saved=place_write_pos_slot
-                    if saved =? 0 {place_write_pos_slot=nodes.ptr[n].pos}
-                    check_place(alias for_mut)
-                    place_write_pos_slot=saved
-                    return
-                }
-            }
-            if f & LF_SOAELEM not=? 0 {fatal(nodes.ptr[n].pos "'{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' stands for an element of a soa array: assign it a whole value (in `loop mut`) or change its fields")}
-            # a closure modifying a variable it captured modifies the variable itself
-            # (and a narrowed name stands for its variable, which a closure may have captured)
-            let r=l
-            let via_closure=false
-            let rf=f
-            if (rf & (LF_CAPTURE | LF_ALIAS)) not=? 0 {
-                loop true {
-                    if rf & LF_CAPTURE not=? 0 and rf & LF_VALUECAP =? 0 {
-                        r=StoragePlaceChecksWord(local_outer(int64(r)))
-                        via_closure=true
-                        rf=StoragePlaceChecksWord(locals.ptr[r].flags)
-                    }
-                    else if rf & LF_ALIAS not=? 0 {
-                        let nv=narrowed_var(r)
-                        if nv =? 0 {break}
-                        r=nv
-                        rf=StoragePlaceChecksWord(locals.ptr[r].flags)
-                    }
-                    else {break}
-                }
-            }
-            if (rf & LF_BYREF not=? 0 or loop_copy_writes.length >? 0 and loop_copy_writes.has(r)) and dewy_at(nodes.ptr[n].pos) {
-                # (`loop x in xs`: x is the loop's own copy, which this write makes real)
-                loop_copy_write(r nodes.ptr[n].pos via_closure for_mut)
+    if f & LF_SOAELEM not=? 0 {fatal(nodes.ptr[n].pos "'{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' stands for an element of a soa array: assign it a whole value (in `loop mut`) or change its fields")}
+    # a closure modifying a variable it captured modifies the variable itself
+    # (and a narrowed name stands for its variable, which a closure may have captured)
+    let r=l
+    let via_closure=false
+    let rf=f
+    if (rf & (LF_CAPTURE | LF_ALIAS)) not=? 0 {
+        loop true {
+            if rf & LF_CAPTURE not=? 0 and rf & LF_VALUECAP =? 0 {
+                r=StoragePlaceChecksWord(local_outer(int64(r)))
+                via_closure=true
                 rf=StoragePlaceChecksWord(locals.ptr[r].flags)
-                if r =? l {f=rf}
             }
-            if rf & LF_CONST not=? 0 {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify const '{nm}'; copy it with `let {nm} = {nm}`")}
-            if rf & (LF_CAPTURE | LF_VALUECAP) =? LF_CAPTURE | LF_VALUECAP and implicit_capture(r) {implicit_capture_write(r if place_write_pos_slot not=? 0 {place_write_pos_slot} else {nodes.ptr[n].pos})}
-            let ag:StoragePlaceChecksWord=if rf & LF_ALIAS not=? 0 {alias_global(r)} else {-1}
-            if ag >=? 0 and readonly_global(ag) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}'")}
-            if rf & LF_PARAM not=? 0 and rf & LF_MUTPARAM =? 0 and not consumed_receiver(r) {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify parameter '{nm}' (parameters are read-only; {jd(nodes.ptr[n].pos "mark it `mut`" "take it by place, `@{nm}`,")} or copy it with `let {nm} = {nm}`)")}
-            if rf & LF_BYREF not=? 0 and via_closure {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); fatal(nodes.ptr[n].pos "cannot modify loop variable '{nm}', a copy of an element, and the function changing it runs later: capture the element's position and update `xs[i]` in the function")}
-            if rf & LF_BYREF not=? 0 {place_fatal(nodes.ptr[n].pos "cannot modify loop variable '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' (use `{mutable_loop_syntax(nodes.ptr[n].pos)}` to modify elements)")}
-            if place_stable_deps.length >? 0 {
-                place_stable_write(l nodes.ptr[n].pos)
-                place_stable_write(r nodes.ptr[n].pos)
+            else if rf & LF_ALIAS not=? 0 {
+                let nv=narrowed_var(r)
+                if nv =? 0 {break}
+                r=nv
+                rf=StoragePlaceChecksWord(locals.ptr[r].flags)
             }
-            # An N-D element store keeps the inferred shape of its receiver.
-            # A replacement, field write or arbitrary borrow can change it.
-            if nd_result_bindings.length >? 0 and not ref_nd_receivers.has(n) {
-                let binding=nd_result_bindings.get(r)
-                if binding not=? none and not binding[1] {nd_result_bindings.remove(r);}
-            }
-            let nf=f | LF_ASSIGNED
-            if cp_inner_slot =? 0 {nf |= LF_RESIZED}
-            if for_mut and f & LF_CAPTURE =? 0 {nf |= LF_ADDR}
-            locals.ptr[l].flags = int32<overflow='wrap'>(nf)
-            if r not=? l {
-                rf |= LF_ASSIGNED
-                if cp_inner_slot =? 0 {rf |= LF_RESIZED}
-                locals.ptr[r].flags = int32<overflow='wrap'>(rf)
-            }
-            if const_views.length >? 0 {const_view_write(r nodes.ptr[n].pos)}
-            if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
-            if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
-            note_write(r via_closure nodes.ptr[n].pos)
-            if sibling_known.length >? 0 {sibling_forget(r)}
-            if ag >=? 0 {note_global_write(ag)}
-            return
+            else {break}
         }
-        if nodes.ptr[n].aux =? 2 {
-            if readonly_global(StoragePlaceChecksWord(nodes.ptr[n].sym)) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}'")}
-            if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
-            if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
-            if for_mut and not is_map_type(ntype(n)) {globals[StoragePlaceChecksWord(nodes[n].sym)].exposed = true}
-            note_global_write(StoragePlaceChecksWord(nodes.ptr[n].sym))
-            return
-        }
-        fatal(nodes.ptr[n].pos "cannot assign to '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}'")
     }
-    if k =? 'field' {
-        let bt=prune(ntype(StoragePlaceChecksWord(nodes.ptr[n].a)))
-        if types.ptr[bt].kind =? 'ptr' {return}
-        if nodes.ptr[n].aux =? -4 {
-            let s=name_of(StoragePlaceChecksWord(nodes.ptr[n].name))
-            loop i in [0..(s as array<uint8>).length) {
-                loop j in [0..i) {
-                    if s[i] =? s[j] {fatal(nodes.ptr[n].pos "cannot assign to '.{s}': it names a component twice")}
-                }
-            }
-            if for_mut and not swizzle_run(n) {fatal(nodes.ptr[n].pos "'.{s}' is not a run of components in order (as .xy or .yzw are), so it cannot be passed as {jd(nodes.ptr[n].pos "a `mut`" "an `@`")} argument")}
-        }
-        cp_inner_slot += 1
-        check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
-        cp_inner_slot -= 1
-        return
+    if (rf & LF_BYREF not=? 0 or loop_copy_writes.length >? 0 and loop_copy_writes.has(r)) and dewy_at(nodes.ptr[n].pos) {
+        # (`loop x in xs`: x is the loop's own copy, which this write makes real)
+        loop_copy_write(r nodes.ptr[n].pos via_closure for_mut)
+        rf=StoragePlaceChecksWord(locals.ptr[r].flags)
+        if r =? l {f=rf}
     }
+    if rf & LF_CONST not=? 0 {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify const '{nm}'; copy it with `let {nm} = {nm}`")}
+    if rf & (LF_CAPTURE | LF_VALUECAP) =? LF_CAPTURE | LF_VALUECAP and implicit_capture(r) {implicit_capture_write(r if place_write_pos_slot not=? 0 {place_write_pos_slot} else {nodes.ptr[n].pos})}
+    let ag:StoragePlaceChecksWord=if rf & LF_ALIAS not=? 0 {alias_global(r)} else {-1}
+    if ag >=? 0 and readonly_global(ag) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}'")}
+    if rf & LF_PARAM not=? 0 and rf & LF_MUTPARAM =? 0 and not consumed_receiver(r) {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify parameter '{nm}' (parameters are read-only; {jd(nodes.ptr[n].pos "mark it `mut`" "take it by place, `@{nm}`,")} or copy it with `let {nm} = {nm}`)")}
+    if rf & LF_BYREF not=? 0 and via_closure {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); fatal(nodes.ptr[n].pos "cannot modify loop variable '{nm}', a copy of an element, and the function changing it runs later: capture the element's position and update `xs[i]` in the function")}
+    if rf & LF_BYREF not=? 0 {place_fatal(nodes.ptr[n].pos "cannot modify loop variable '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' (use `{mutable_loop_syntax(nodes.ptr[n].pos)}` to modify elements)")}
+    if place_stable_deps.length >? 0 {
+        place_stable_write(l nodes.ptr[n].pos)
+        place_stable_write(r nodes.ptr[n].pos)
+    }
+    if nd_result_bindings.length >? 0 and not ref_nd_receivers.has(n) {
+        let binding=nd_result_bindings.get(r)
+        if binding not=? none and not binding[1] {nd_result_bindings.remove(r);}
+    }
+    let nf=f | LF_ASSIGNED
+    if cp_inner_slot =? 0 {nf |= LF_RESIZED}
+    if for_mut and f & LF_CAPTURE =? 0 {nf |= LF_ADDR}
+    locals.ptr[l].flags = int32<overflow='wrap'>(nf)
+    if r not=? l {
+        rf |= LF_ASSIGNED
+        if cp_inner_slot =? 0 {rf |= LF_RESIZED}
+        locals.ptr[r].flags = int32<overflow='wrap'>(rf)
+    }
+    if const_views.length >? 0 {const_view_write(r nodes.ptr[n].pos)}
+    if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
+    if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
+    note_write(r via_closure nodes.ptr[n].pos)
+    if sibling_known.length >? 0 {sibling_forget(r)}
+    if ag >=? 0 {note_global_write(ag)}
+}
+
+check_place_swizzle=(n:int64 for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_swizzle(0 for_mut); return}
+    let s=name_of(StoragePlaceChecksWord(nodes.ptr[n].name))
+    loop i in [0..(s as array<uint8>).length) {
+        loop j in [0..i) {
+            if s[i] =? s[j] {fatal(nodes.ptr[n].pos "cannot assign to '.{s}': it names a component twice")}
+        }
+    }
+    if for_mut and not swizzle_run(n) {fatal(nodes.ptr[n].pos "'.{s}' is not a run of components in order (as .xy or .yzw are), so it cannot be passed as {jd(nodes.ptr[n].pos "a `mut`" "an `@`")} argument")}
+}
+
+check_place_err=(n:int64 for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_err(0 for_mut); return}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {fatal(nodes.ptr[n].pos "cannot assign to '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}'")}
     if k =? 'index' {
         if has_flag(n NF_RDONLY) {fatal(nodes.ptr[n].pos "cannot modify loop variable '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}' (use `{mutable_loop_syntax(nodes.ptr[n].pos)}`)")}
         let bt=prune(ntype(StoragePlaceChecksWord(nodes.ptr[n].a)))
         let bk=types.ptr[bt].kind
-        if bk =? 'ptr' {return}
         if bk =? 'str_' {fatal(nodes.ptr[n].pos "a string's characters cannot be changed in place: make a new string, `s = s[..i) + \"x\" + s[i + 1..]`, or change `cs = chars(s)` and `join(cs)` it back")}
         if bk =? 'fixed' and nodes.ptr[n].aux =? 1 {fatal(nodes.ptr[n].pos "a fixed-array slice is a copy; pass the whole array as a mutable argument")}
-        cp_inner_slot += 1
-        if bk =? 'vec' or bk =? 'fixed' {
-            check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
-            cp_inner_slot -= 1
-            return
-        }
         if bk not=? 'array' {fatal(nodes.ptr[n].pos "cannot assign to this index expression")}
-        if nodes.ptr[n].aux =? 1 and not for_mut {fatal(nodes.ptr[n].pos "cannot assign to a slice")}
-        check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
-        cp_inner_slot -= 1
-        return
-    }
-    if k =? 'unwrap' or k =? 'narrow' {
-        # (x!.hp = 7: the value inside the optional or union, in place)
-        cp_inner_slot += 1
-        check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
-        cp_inner_slot -= 1
-        return
+        fatal(nodes.ptr[n].pos "cannot assign to a slice")
     }
     if for_mut and place_method not=? 0 {fatal(nodes.ptr[n].pos "'{name_of(place_method)}' changes its object, so it is called on a variable or a field, not on a temporary value")}
     if for_mut {fatal(nodes.ptr[n].pos "{jd(nodes.ptr[n].pos "a `mut`" "an `@`")} argument must be a variable, field or element")}
@@ -242,6 +204,88 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
         fatal(nodes.ptr[n].pos "this is a const, which never changes: made without `const`, it is a variable, which can")
     }
     fatal(nodes.ptr[n].pos "cannot assign to this expression")
+}
+
+check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_global(0 for_mut); return}
+    let g=StoragePlaceChecksWord(nodes.ptr[n].sym)
+    if readonly_global(g) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}'")}
+    if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
+    if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
+    if for_mut and not is_map_type(ntype(n)) {globals[g].exposed = true}
+    note_global_write(g)
+}
+
+check_place=(n:int64 for_mut:bool):>void=>$unsafe {
+    let cp_inner_slot=@cp_inner
+    let k=nodes.ptr[n].kind
+    if k =? 'call' and is_map_get(n) {
+        map_elem_place(n)
+        k=nodes.ptr[n].kind
+    }
+    if k =? 'ident' {
+        let aux=nodes.ptr[n].aux
+        if aux =? 1 {
+            let l=StoragePlaceChecksWord(nodes.ptr[n].sym)
+            let f=StoragePlaceChecksWord(locals.ptr[l].flags)
+            if (f & (LF_ALIAS | LF_SOAELEM | LF_CAPTURE | LF_BYREF | LF_CONST | LF_PARAM)) not=? 0 or loop_copy_writes.length >? 0 {
+                check_place_ident_rare(n l f for_mut)
+                return
+            }
+            if place_stable_deps.length >? 0 {place_stable_write(l nodes.ptr[n].pos)}
+            if nd_result_bindings.length >? 0 and not ref_nd_receivers.has(n) {
+                let binding=nd_result_bindings.get(l)
+                if binding not=? none and not binding[1] {nd_result_bindings.remove(l);}
+            }
+            let nf=f | LF_ASSIGNED
+            if cp_inner_slot =? 0 {nf |= LF_RESIZED}
+            if for_mut {nf |= LF_ADDR}
+            locals.ptr[l].flags = int32<overflow='wrap'>(nf)
+            if const_views.length >? 0 {const_view_write(l nodes.ptr[n].pos)}
+            if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
+            if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
+            note_write(l false nodes.ptr[n].pos)
+            if sibling_known.length >? 0 {sibling_forget(l)}
+            return
+        }
+        if aux =? 2 {
+            check_place_global(n for_mut)
+            return
+        }
+        check_place_err(n for_mut)
+        return
+    }
+    if k =? 'field' {
+        let bt=prune(ntype(StoragePlaceChecksWord(nodes.ptr[n].a)))
+        if types.ptr[bt].kind =? 'ptr' {return}
+        if nodes.ptr[n].aux =? -4 {check_place_swizzle(n for_mut)}
+        cp_inner_slot += 1
+        check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
+        cp_inner_slot -= 1
+        return
+    }
+    if k =? 'index' {
+        if has_flag(n NF_RDONLY) {check_place_err(n for_mut); return}
+        let bt=prune(ntype(StoragePlaceChecksWord(nodes.ptr[n].a)))
+        let bk=types.ptr[bt].kind
+        if bk =? 'ptr' {return}
+        if bk =? 'vec' or (bk =? 'fixed' and nodes.ptr[n].aux not=? 1) or (bk =? 'array' and (nodes.ptr[n].aux not=? 1 or for_mut)) {
+            cp_inner_slot += 1
+            check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
+            cp_inner_slot -= 1
+            return
+        }
+        check_place_err(n for_mut)
+        return
+    }
+    if k =? 'unwrap' or k =? 'narrow' {
+        # (x!.hp = 7: the value inside the optional or union, in place)
+        cp_inner_slot += 1
+        check_place(StoragePlaceChecksWord(nodes.ptr[n].a) for_mut)
+        cp_inner_slot -= 1
+        return
+    }
+    check_place_err(n for_mut)
 }
 
 # Raw addresses can write without a checked assignment. Keep their

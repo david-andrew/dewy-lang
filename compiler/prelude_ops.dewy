@@ -23,7 +23,7 @@ from p"intern.dewy" import (hash_bytes)
 from p"main.jo" import (repl_image)
 from p"module_paths.dewy" import (module_key path_dir path_stem)
 from p"lexer_helpers.dewy" import (lx_set_unit_single_end lx_span_units_clear lx_span_units_push)
-from p"parser_text.dewy" import (parse_span)
+from p"parser_text.dewy" import (parse_span parse_span_into)
 from p"prelude.jo" import (DP_FILES_SPEC DP_FILE_SPEC DP_PREFIX_SPEC PnEntry PnPost dp_by_name dp_loaded dp_mods dp_names dp_paths dp_scanned math_eval_loaded math_runtime_loaded pm_exports pn_entries pn_pending pn_posts pn_seen pn_slots prelude_game_hint prelude_known prelude_lazy prelude_new_decls prelude_std_pending pu_done pu_mod settings_frames_loaded settings_permits_loaded settings_rule_data_loaded settings_rules_loaded settings_runtime_loaded settings_values_loaded settings_zone_loaded std_file_init)
 from p"refine.jo" import (refine_active)
 from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL SU_WHEN sc_target su_end su_flags su_name0 su_name_at su_name_len su_start)
@@ -459,6 +459,7 @@ pm_sync_pos=(m:PreludeWord old_n:PreludeWord dp:ptr<int64> np:ptr<Node>):>void=>
     }
     pm_decl_pos[m]=pa
 }
+let po_span_decls:array<int64>=[]
 let pm_shift_tmp:array<int64>=[]
 pm_shift_right=(dp:ptr<int64> pp:ptr<int64> lo:PreludeWord count:PreludeWord add_n:PreludeWord):>void=>$unsafe {
     if count <=? 0 {return}
@@ -628,14 +629,19 @@ prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
                 pl_units.push(e0)
             }
             let saved_ue=if (su_flags.ptr[u] & (SU_WHEN | SU_EAGER)) =? 0 {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
-            let decls=parse_span(f s0 e0)
+            let decls=po_span_decls
+            po_span_decls=[]
+            decls.clear()
+            parse_span_into(f s0 e0 @decls)
             lx_set_unit_single_end(saved_ue);
             if decls.length >? 0 {
                 prelude_merge_decls(m decls)
                 ic_restore(icb)
                 if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
+                if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
                 return
             }
+            if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
             ic_restore(icb)
             return
         }

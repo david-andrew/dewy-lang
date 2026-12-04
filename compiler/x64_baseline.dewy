@@ -150,8 +150,22 @@ patch_here=(pos:XWord):>void=>$unsafe {
 }
 
 bl_fn_begin=(lf:BlWord est:BlWord):>BlWord=>$unsafe {
-    loop fn_addr.length <=? lf {fn_addr.push(-1)}
-    loop fn_len.length <=? lf {fn_len.push(0)}
+    if fn_addr.length <=? lf {
+        let want=BlWord(lfuncs.length)
+        if want <=? lf {want=lf + 1}
+        let cur=BlWord(fn_addr.length)
+        fn_addr.reserve(want)
+        __set_len(fn_addr want)
+        mem_set((fn_addr.ptr + cur) as ptr<uint8> uint8(255) (want - cur) * 8)
+    }
+    if fn_len.length <=? lf {
+        let want=BlWord(lfuncs.length)
+        if want <=? lf {want=lf + 1}
+        let cur=BlWord(fn_len.length)
+        fn_len.reserve(want)
+        __set_len(fn_len want)
+        mem_set((fn_len.ptr + cur) as ptr<uint8> uint8(0) (want - cur) * 8)
+    }
     x_encode_begin(XWord(est))
     let rem=XWord(code.length) & 63
     if rem not=? 0 {
@@ -8379,6 +8393,13 @@ bl_try_direct_call_args=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord ha
     true
 }
 
+bl_eval_call_det_race=(e:BlWord sym:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_call_det_race(0 sym); return}
+    let fp1=fns.ptr + sym
+    if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
+    if fp1[0].parallel_api {race_check(sym  kids(e)  nodes.ptr[e].pos)}
+}
+
 bl_eval_call=(e:BlWord):>void=>$unsafe {
     if bl_bail {return}
     if bl_sp_mode and not bl_no_call_hooks and once_slots.length >? 0 and once_slots.has(e) {bl_bail=true; return}
@@ -8420,11 +8441,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             if (rinfo & 80) =? 16 {bl_scan_managed=true}
         } else if not bl_eval_call_sp_post(e  rtp0  rtp  rinfo) {return}
     }
-    if (cfl & 4) not=? 0 {
-        let fp1=fns.ptr + sym
-        if fp1[0].deterministic {det_check(sym  kids(e)  nodes.ptr[e].pos); fp1=fns.ptr + sym}
-        if fp1[0].parallel_api {race_check(sym  kids(e)  nodes.ptr[e].pos)}
-    }
+    if (cfl & 4) not=? 0 {bl_eval_call_det_race(e  sym)}
     let has_sret=rtp not=? T_NEVER and (rinfo & 12) =? 12
     let rslot:XWord=-1
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
@@ -10507,6 +10524,88 @@ bl_eval_slice=(e:BlWord):>void=>$unsafe {
     bl_last_slot=-1
 }
 
+bl_cond_fail_mask=(a:BlWord ainfo:BlWord fail_cc:XWord ok_cc:XWord tm:BlWord sm:XWord):>bool=>$unsafe {
+    if a <? -999999 {return bl_cond_fail_mask(0 ainfo fail_cc ok_cc tm sm)}
+    let sg=(ainfo & 128) not=? 0
+    let aop=cx_token_values.ptr[BlWord(node_op(nodes.ptr[a].op_ext))]
+    let ax:BlWord=BlWord(nodes.ptr[a].a)
+    let ab:BlWord=BlWord(nodes.ptr[a].b)
+    let mask:BlWord=-1
+    if aop =? 'amp' and nodes.ptr[ab].kind =? 'int_lit' and nodes.ptr[ab].ival >=? 0 and nodes.ptr[ab].ival <=? 2147483647 {
+        mask=nodes.ptr[ab].ival
+    } else if aop =? 'percent' and (((nodes.ptr[a].op_ext >> uint32(8)) not=? uint32(0) and node_aux2(nodes.ptr[a].op_ext) =? -1) or not sg) {
+        let [known div]=integer_constant(ab)
+        if known and div >? 0 and (div & (div - 1)) =? 0 and div - 1 <=? 2147483647 {mask=div - 1}
+    }
+    if mask <? 0 {return false}
+    if bl_sp_mode {
+        if bl_fn_exact and not bl_sp_exact_check(a) {return true}
+        if aop =? 'percent' and (ainfo & BL_TI_SAT) not=? 0 {bl_bail=true; return true}
+        if not bl_scan_node(ab) {bl_bail=true; return true}
+        bl_scan_nodes += 1
+    }
+    let xr=bl_plain_local_reg(ax)
+    if xr >=? 0 {
+        if bl_sp_mode {
+            if bl_fn_exact and not bl_sp_exact_check(ax) {return true}
+            bl_scan_nodes += 1
+        }
+        bl_test_r_imm(xr  XWord(mask))
+        bl_cond_fail_push(jcc32(fail_cc))
+        return true
+    }
+    bl_eval_borrowed(ax)
+    if bl_bail {return true}
+    if bl_temps_n =? tm {
+        bl_sp=sm
+        bl_test_r_imm(RAX  XWord(mask))
+        bl_cond_fail_push(jcc32(fail_cc))
+        return true
+    }
+    bl_test_r_imm(RAX  XWord(mask))
+    setcc(ok_cc)
+    mov_rr(RBX  RAX)
+    bl_stmt_end(tm  sm)
+    bl_test_rr(RBX)
+    bl_cond_fail_push(jcc32(CC_E))
+    true
+}
+
+bl_cond_fail_ptr_field=(a:BlWord v:int64 fail_cc:XWord):>bool=>$unsafe {
+    if a <? -999999 {return bl_cond_fail_ptr_field(0 v fail_cc)}
+    let ix=BlWord(nodes.ptr[a].a)
+    if nodes.ptr[ix].kind not=? 'index' or nodes.ptr[ix].aux not=? 0 {return false}
+    let pa=BlWord(nodes.ptr[ix].a)
+    let pi=BlWord(nodes.ptr[ix].b)
+    let poff=bl_plain_local_off(pa)
+    let ioff=bl_plain_local_off(pi)
+    if poff <=? 0 or ioff <=? 0 {return false}
+    let pbt=prune(ntype(pa))
+    if types.ptr[pbt].kind not=? 'ptr' {return false}
+    let el=prune(BlWord(types.ptr[pbt].elem))
+    if types.ptr[el].kind not=? 'struct_' {return false}
+    layout(el)
+    let fl:BlWord=BlWord(structs.ptr[BlWord(types.ptr[el].st)].fields) + BlWord(nodes.ptr[a].aux)
+    if fields.ptr[fl].boxed {return false}
+    if bl_sp_mode {
+        let pt0=BlWord(nodes.ptr[pa].type)
+        let it0=BlWord(nodes.ptr[pi].type)
+        let xt0=BlWord(nodes.ptr[ix].type)
+        if (bl_ty_info.ptr[pt0] & 1) =? 0 and bl_sp_tinfo_miss(pt0) =? 0 {return true}
+        if (bl_ty_info.ptr[it0] & 1) =? 0 and bl_sp_tinfo_miss(it0) =? 0 {return true}
+        if (bl_ty_info.ptr[xt0] & 1) =? 0 and bl_sp_tinfo_miss(xt0) =? 0 {return true}
+        bl_scan_nodes += 4
+    }
+    mov_rm_rbp(RAX  -poff)
+    bl_load_plain_local(RCX  pi  ioff)
+    bl_imul_imm(RCX  XWord(tsize(el)))
+    use_index(RCX  0)
+    bl_cmp_m64_imm(RAX  XWord(fields.ptr[fl].offset)  XWord(v))
+    use_index(-1  0)
+    bl_cond_fail_push(jcc32(fail_cc))
+    true
+}
+
 bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
     if bl_bail {return}
     let k=nodes.ptr[cond].kind
@@ -10578,49 +10677,7 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                     let v=nodes.ptr[b0].ival
                     # Direct (x & mask) == 0 / (x % pow2) == 0 -> test reg, mask; jcc
                     if v =? 0 and (op =? 'eq' or op =? 'ne') and nodes.ptr[a].kind =? 'binary' and nodes.ptr[a].aux =? 0 {
-                        let aop=cx_token_values.ptr[BlWord(node_op(nodes.ptr[a].op_ext))]
-                        let ax:BlWord=BlWord(nodes.ptr[a].a)
-                        let ab:BlWord=BlWord(nodes.ptr[a].b)
-                        let mask:BlWord=-1
-                        if aop =? 'amp' and nodes.ptr[ab].kind =? 'int_lit' and nodes.ptr[ab].ival >=? 0 and nodes.ptr[ab].ival <=? 2147483647 {
-                            mask=nodes.ptr[ab].ival
-                        } else if aop =? 'percent' and (((nodes.ptr[a].op_ext >> uint32(8)) not=? uint32(0) and node_aux2(nodes.ptr[a].op_ext) =? -1) or not sg) {
-                            let [known div]=integer_constant(ab)
-                            if known and div >? 0 and (div & (div - 1)) =? 0 and div - 1 <=? 2147483647 {mask=div - 1}
-                        }
-                        if mask >=? 0 {
-                            if bl_sp_mode {
-                                if bl_fn_exact and not bl_sp_exact_check(a) {return}
-                                if aop =? 'percent' and (ainfo & BL_TI_SAT) not=? 0 {bl_bail=true; return}
-                                if not bl_scan_node(ab) {bl_bail=true; return}
-                                bl_scan_nodes += 1
-                            }
-                            let xr=bl_plain_local_reg(ax)
-                            if xr >=? 0 {
-                                if bl_sp_mode {
-                                    if bl_fn_exact and not bl_sp_exact_check(ax) {return}
-                                    bl_scan_nodes += 1
-                                }
-                                bl_test_r_imm(xr  XWord(mask))
-                                bl_cond_fail_push(jcc32(fail_cc))
-                                return
-                            }
-                            bl_eval_borrowed(ax)
-                            if bl_bail {return}
-                            if bl_temps_n =? tm {
-                                bl_sp=sm
-                                bl_test_r_imm(RAX  XWord(mask))
-                                bl_cond_fail_push(jcc32(fail_cc))
-                                return
-                            }
-                            bl_test_r_imm(RAX  XWord(mask))
-                            setcc(ok_cc)
-                            mov_rr(RBX  RAX)
-                            bl_stmt_end(tm  sm)
-                            bl_test_rr(RBX)
-                            bl_cond_fail_push(jcc32(CC_E))
-                            return
-                        }
+                        if bl_cond_fail_mask(a ainfo fail_cc ok_cc tm sm) {return}
                     }
                     let areg=bl_plain_local_reg(a)
                     if areg >=? 0 {
@@ -10635,42 +10692,7 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                     }
                     # Direct ptr[i].field == imm / != imm (e.g. slots[i].entry != 0)
                     if not bl_fn_exact and bl_ti_size(ainfo) =? 8 and nodes.ptr[a].kind =? 'field' and nodes.ptr[a].aux >=? 0 {
-                        let ix=BlWord(nodes.ptr[a].a)
-                        if nodes.ptr[ix].kind =? 'index' and nodes.ptr[ix].aux =? 0 {
-                            let pa=BlWord(nodes.ptr[ix].a)
-                            let pi=BlWord(nodes.ptr[ix].b)
-                            let poff=bl_plain_local_off(pa)
-                            let ioff=bl_plain_local_off(pi)
-                            if poff >? 0 and ioff >? 0 {
-                                let pbt=prune(ntype(pa))
-                                if types.ptr[pbt].kind =? 'ptr' {
-                                    let el=prune(BlWord(types.ptr[pbt].elem))
-                                    if types.ptr[el].kind =? 'struct_' {
-                                        layout(el)
-                                        let fl:BlWord=BlWord(structs.ptr[BlWord(types.ptr[el].st)].fields) + BlWord(nodes.ptr[a].aux)
-                                        if not fields.ptr[fl].boxed {
-                                            if bl_sp_mode {
-                                                let pt0=BlWord(nodes.ptr[pa].type)
-                                                let it0=BlWord(nodes.ptr[pi].type)
-                                                let xt0=BlWord(nodes.ptr[ix].type)
-                                                if (bl_ty_info.ptr[pt0] & 1) =? 0 and bl_sp_tinfo_miss(pt0) =? 0 {return}
-                                                if (bl_ty_info.ptr[it0] & 1) =? 0 and bl_sp_tinfo_miss(it0) =? 0 {return}
-                                                if (bl_ty_info.ptr[xt0] & 1) =? 0 and bl_sp_tinfo_miss(xt0) =? 0 {return}
-                                                bl_scan_nodes += 4
-                                            }
-                                            mov_rm_rbp(RAX  -poff)
-                                            bl_load_plain_local(RCX  pi  ioff)
-                                            bl_imul_imm(RCX  XWord(tsize(el)))
-                                            use_index(RCX  0)
-                                            bl_cmp_m64_imm(RAX  XWord(fields.ptr[fl].offset)  XWord(v))
-                                            use_index(-1  0)
-                                            bl_cond_fail_push(jcc32(fail_cc))
-                                            return
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        if bl_cond_fail_ptr_field(a v fail_cc) {return}
                     }
                     let aoff=bl_plain_local_off(a)
                     if aoff >? 0 and ((ainfo >> 32) & 0xFFFF) =? 8 {
@@ -15625,18 +15647,12 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     true
 }
 
-bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
-    if want_loop_watch or partition_active {return false}
+bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
+    if lf <? -999999 {return bl_emit_map_probe_find_body(0 fi decl)}
     let fp=fns.ptr + fi
-    if fp[0].kind not=? FK_NORMAL or fp[0].cabi or fp[0].has_env {return false}
-    let decl:BlWord=BlWord(fp[0].decl)
-    if decl =? 0 {return false}
-    let dpos=nodes.ptr[decl].pos
-    if not pos_in_lib(dpos) {return false}
-    if bl_map_ids_epoch not=? lower_epoch {bl_ensure_map_ids()}
     let nm:BlWord=BlWord(nodes.ptr[decl].name)
     if (nm =? bl_hk_word_id or nm =? bl_map_hash_id) and fp[0].ptypes.length =? 1 {
-        if bl_map_file_id <? 0 or pos_file(dpos) not=? bl_map_file_id or bl_hash_key_g <? 0 or inst_mutmask(fi) not=? 0 {return false}
+        if bl_hash_key_g <? 0 or inst_mutmask(fi) not=? 0 {return false}
         let pt=prune(BlWord(fp[0].ptypes.ptr[0]))
         if (pt =? T_INT or pt =? T_U64) and prune(BlWord(fp[0].ret)) =? T_U64 {
             let fn_start=bl_fn_begin(lf 64)
@@ -15664,7 +15680,6 @@ bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     if fp[0].ptypes.length not=? 3 {return false}
     let is_probe=nm =? bl_map_probe_id
     if not is_probe and nm not=? bl_map_find_id {return false}
-    if bl_map_file_id <? 0 or pos_file(dpos) not=? bl_map_file_id {return false}
     if inst_mutmask(fi) not=? 0 {return false}
     if prune(BlWord(fp[0].ret)) not=? T_INT or prune(BlWord(fp[0].ptypes.ptr[2])) not=? T_U64 {return false}
     let mt=prune(BlWord(fp[0].ptypes.ptr[0]))
@@ -15903,6 +15918,17 @@ bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     b(0xC3)
     bl_fn_end(lf fn_start)
     true
+}
+
+bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
+    if want_loop_watch or partition_active {return false}
+    let fp=fns.ptr + fi
+    if fp[0].kind not=? FK_NORMAL or fp[0].cabi or fp[0].has_env {return false}
+    let decl:BlWord=BlWord(fp[0].decl)
+    if decl =? 0 {return false}
+    if bl_map_ids_epoch not=? lower_epoch {bl_ensure_map_ids()}
+    if bl_map_file_id <? 0 or pos_file(nodes.ptr[decl].pos) not=? bl_map_file_id {return false}
+    bl_emit_map_probe_find_body(lf fi decl)
 }
 
 x64_baseline_try=(lf:BlWord):>bool=>$unsafe {

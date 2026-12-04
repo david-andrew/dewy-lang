@@ -22,9 +22,20 @@ DeclWord:type=int64<overflow='wrap'>
 # Types and declarations read the Jo parser's EOF-terminated token stream and
 # node arena directly. Reacquire node slots after builders or recursive calls,
 # which may grow the arena.
-parse_type_primary=():>int64=>$unsafe {
-    let pos=cur_pos()
-    let k=pk()
+parse_type_generic_args=(n:DeclWord):>void=>$unsafe {
+    if n <? -999999 {parse_type_generic_args(0); return}
+    advance();
+    let args:array<int64>=[]
+    loop true {
+        args.push(parse_type())
+        if not accept('comma') {break}
+    }
+    expect('rbrack' "");
+    set_list(n args)
+}
+
+parse_type_primary_slow=(pos:int64 k:Tok):>int64=>$unsafe {
+    if pos <? -999999 {return parse_type_primary_slow(0 k)}
     if k =? 'ident' and p_toks[ti].ival =? id_cfn and pkn(1) =? 'lparen' {
         advance();
         let n=mk('tfn' pos)
@@ -46,26 +57,6 @@ parse_type_primary=():>int64=>$unsafe {
         if nodes.ptr[t].kind not=? 'tarray' or nodes.ptr[t].aux not=? 1 {fatal(pos "soa applies to an array type: soa T[]")}
         add_flag(t NF_SOA)
         return t
-    }
-    if k =? 'ident' {
-        let n=mk('tname' pos)
-        nodes.ptr[n].name=int32<overflow='wrap'>(expect_ident(""))
-        if accept('dot') {
-            nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (nodes.ptr[n].name))
-            nodes.ptr[n].name=int32<overflow='wrap'>(expect_ident("type name"))
-        }
-        # Name[T, U]; T[], T[,] and T[4] are array types (T[N] is told apart by the checker).
-        if pk() =? 'lbrack' and not space_before(ti) and pkn(1) not=? 'rbrack' and pkn(1) not=? 'comma' and pkn(1) not=? 'int_lit' {
-            advance();
-            let args:array<int64>=[]
-            loop true {
-                args.push(parse_type())
-                if not accept('comma') {break}
-            }
-            expect('rbrack' "");
-            set_list(n args)
-        }
-        return n
     }
     if k =? 'lbrack' {fatal(pos "array types are written T[] (for example int[])")}
     if k =? 'lbrace' {
@@ -103,12 +94,6 @@ parse_type_primary=():>int64=>$unsafe {
         set_list(n elems)
         return n
     }
-    if k =? 'star' {
-        advance();
-        let n=mk('tptr' pos)
-        nodes.ptr[n].a=int32<overflow='wrap'>(parse_type_primary())
-        return n
-    }
     if k =? 'starstar' {
         advance();
         let inner=mk('tptr' pos)
@@ -134,6 +119,36 @@ parse_type_primary=():>int64=>$unsafe {
         fatal(p_toks[ti - 2].pos "a function is written `{fname} = ():` and its lines below it")
     }
     fatal(pos "expected a type, found {tok_name(k)}")
+}
+
+parse_type_primary=():>int64=>$unsafe {
+    let pos=cur_pos()
+    let k=pk()
+    if k =? 'ident' {
+        let iv=p_toks[ti].ival
+        if (iv =? id_cfn and pkn(1) =? 'lparen') or (iv =? id_soa and (pkn(1) =? 'ident' or pkn(1) =? 'lparen')) {
+            return parse_type_primary_slow(pos k)
+        }
+        advance();
+        let n=mk('tname' pos)
+        nodes.ptr[n].name=int32<overflow='wrap'>(iv)
+        if accept('dot') {
+            nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (nodes.ptr[n].name))
+            nodes.ptr[n].name=int32<overflow='wrap'>(expect_ident("type name"))
+        }
+        # Name[T, U]; T[], T[,] and T[4] are array types (T[N] is told apart by the checker).
+        if pk() =? 'lbrack' and not space_before(ti) and pkn(1) not=? 'rbrack' and pkn(1) not=? 'comma' and pkn(1) not=? 'int_lit' {
+            parse_type_generic_args(n)
+        }
+        return n
+    }
+    if k =? 'star' {
+        advance();
+        let n=mk('tptr' pos)
+        nodes.ptr[n].a=int32<overflow='wrap'>(parse_type_primary())
+        return n
+    }
+    parse_type_primary_slow(pos k)
 }
 
 # Postfix type operators: T[] T[,] T[N] T?

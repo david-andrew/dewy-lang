@@ -1566,33 +1566,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     }
 }
 
-fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
-    if member_compact_owners.length not=? 0 and (not fact_member_shared or summary or fact_probe_on or fact_query or f not=? fact_member_owner) {
-        member_expand_owner(f)
-    }
-    let key:SlicePrepWord=(f << 4) | SlicePrepWord(int64(summary)) | (SlicePrepWord(int64(fact_probe_on)) << 1) | (SlicePrepWord(int64(fact_policy =? 'RequireStatic')) << 2) | (SlicePrepWord(int64(result_active or proof_active)) << 3)
-    if fact_precond_serial =? 0 {
-        if fact_call_facts_on {
-            key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
-            let cached0=fact_call_slice_cache.get(key)
-            if cached0 not=? none {fact_slice=cached0; return}
-        } else {
-            let cached0=fact_slice_cache.get(key)
-            if cached0 not=? none {fact_slice=cached0; return}
-        }
-    }
-    let share=fact_precond_serial =? 0 and not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
-    let peer:SlicePrepWord=key xor 2
-    if share {
-        let cached1=fact_slice_cache.get(peer)
-        if cached1 not=? none {
-            if not cached1.probe_only and fact_plan_current(cached1) {
-                fact_slice=cached1
-                fact_slice_cache[key]=cached1
-                return
-            }
-        }
-    }
+fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>void=>$unsafe {
     fact_mark_begin()
     fsp_wr_reset()
     fsp_in_prepare=true
@@ -1781,6 +1755,36 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
     fsp_wnodes=writers.nodes
     fsp_wnext=writers.next
     fsp_in_prepare=false
+}
+
+fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
+    if member_compact_owners.length not=? 0 and (not fact_member_shared or summary or fact_probe_on or fact_query or f not=? fact_member_owner) {
+        member_expand_owner(f)
+    }
+    let key:SlicePrepWord=(f << 4) | SlicePrepWord(int64(summary)) | (SlicePrepWord(int64(fact_probe_on)) << 1) | (SlicePrepWord(int64(fact_policy =? 'RequireStatic')) << 2) | (SlicePrepWord(int64(result_active or proof_active)) << 3)
+    if fact_precond_serial =? 0 {
+        if fact_call_facts_on {
+            key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
+            let cached0=fact_call_slice_cache.get(key)
+            if cached0 not=? none {fact_slice=cached0; return}
+        } else {
+            let cached0=fact_slice_cache.get(key)
+            if cached0 not=? none {fact_slice=cached0; return}
+        }
+    }
+    let share=fact_precond_serial =? 0 and not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
+    let peer:SlicePrepWord=key xor 2
+    if share {
+        let cached1=fact_slice_cache.get(peer)
+        if cached1 not=? none {
+            if not cached1.probe_only and fact_plan_current(cached1) {
+                fact_slice=cached1
+                fact_slice_cache[key]=cached1
+                return
+            }
+        }
+    }
+    fsp_prepare_miss(f summary key share)
 }
 
 from p"facts_values.dewy" import (fact_place fact_scalar fact_type)

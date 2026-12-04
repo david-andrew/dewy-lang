@@ -193,18 +193,14 @@ parse_string_token=(t:TextWord):>int64=>$unsafe {
     parse_string_token_slow(t pos flags raw)
 }
 
-parse_string_token_slow=(t:TextWord pos:int64 flags:TextWord raw:bool):>int64=>$unsafe {
-    if t <? -999999 {return parse_string_token_slow(0 pos flags raw)}
-    let s=tok_src(t)
-    if flags & STRF_TRIPLE not=? 0 {s=dedent_triple(s)}
+parse_string_interp=(t:TextWord pos:int64 s:string n:int64 i0:TextWord):>int64=>$unsafe {
+    if t <? -999999 {return parse_string_interp(0 pos s n 0)}
     let sb=s as array<uint8>
-    let n=mk('str_lit' pos)
     let n_len:TextWord=sb.length
-    let i:TextWord=0
+    let i:TextWord=i0
     let lit_start:TextWord=0
-    let has_interp=false
     let parts:array<int64>=[]
-    loop i <? n_len and not raw {
+    loop i <? n_len {
         let c=sb[i]
         if c =? 92 {
             i += 2
@@ -218,12 +214,10 @@ parse_string_token_slow=(t:TextWord pos:int64 flags:TextWord raw:bool):>int64=>$
             i += 2
             continue
         }
-        if c =? 123 and n_len =? 1 and flags & STRF_TRIPLE =? 0 {break}       # ('{': a brace alone)
         if c =? 123 {
-            has_interp=true
             if i >? lit_start {
                 let lit=mk('str_lit' pos)
-                nodes.ptr[lit].op_ext=node_with_sval(nodes.ptr[lit].op_ext (int32<overflow='wrap'>(intern(decode_str(__str_slice(s lit_start i) pos raw)))))
+                nodes.ptr[lit].op_ext=node_with_sval(nodes.ptr[lit].op_ext (int32<overflow='wrap'>(intern(decode_str(__str_slice(s lit_start i) pos false)))))
                 parts.push(lit)
             }
             let depth:TextWord=1
@@ -342,22 +336,50 @@ parse_string_token_slow=(t:TextWord pos:int64 flags:TextWord raw:bool):>int64=>$
         }
         i += 1
     }
-    if not has_interp {
-        let txt=decode_str(s pos raw)
-        nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (int32<overflow='wrap'>(intern(txt))))
-        if __utf8_len1(txt) {
-            add_flag(n NF_CHARLIKE)
-            if flags & STRF_SINGLE not=? 0 {add_flag(n NF_SQUOTE)}
-        }
-        return n
-    }
     if lit_start <? n_len {
         let lit=mk('str_lit' pos)
-        nodes.ptr[lit].op_ext=node_with_sval(nodes.ptr[lit].op_ext (int32<overflow='wrap'>(intern(decode_str(__str_slice(s lit_start n_len) pos raw)))))
+        nodes.ptr[lit].op_ext=node_with_sval(nodes.ptr[lit].op_ext (int32<overflow='wrap'>(intern(decode_str(__str_slice(s lit_start n_len) pos false)))))
         parts.push(lit)
     }
     nodes.ptr[n].aux=1
     set_list(n parts)
+    n
+}
+
+parse_string_token_slow=(t:TextWord pos:int64 flags:TextWord raw:bool):>int64=>$unsafe {
+    if t <? -999999 {return parse_string_token_slow(0 pos flags raw)}
+    let s=tok_src(t)
+    if flags & STRF_TRIPLE not=? 0 {s=dedent_triple(s)}
+    let n=mk('str_lit' pos)
+    if not raw {
+        let sb=s as array<uint8>
+        let n_len:TextWord=sb.length
+        let i:TextWord=0
+        loop i <? n_len {
+            let c=sb[i]
+            if c =? 92 {
+                i += 2
+                continue
+            }
+            if c =? 123 and i + 1 <? n_len and sb[i + 1] =? 123 {
+                i += 2
+                continue
+            }
+            if c =? 125 and i + 1 <? n_len and sb[i + 1] =? 125 {
+                i += 2
+                continue
+            }
+            if c =? 123 and n_len =? 1 and flags & STRF_TRIPLE =? 0 {break}       # ('{': a brace alone)
+            if c =? 123 {return parse_string_interp(t pos s n i)}
+            i += 1
+        }
+    }
+    let txt=decode_str(s pos raw)
+    nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext (int32<overflow='wrap'>(intern(txt))))
+    if __utf8_len1(txt) {
+        add_flag(n NF_CHARLIKE)
+        if flags & STRF_SINGLE not=? 0 {add_flag(n NF_SQUOTE)}
+    }
     n
 }
 
@@ -393,7 +415,7 @@ parse_file=(file:TextWord):>array<int64>=>{
 
 # The top-level declarations in src[start..stop) of file (a unit of compiler/scan.jo's index: it
 # starts a line that is not indented), function bodies left for later as in a library file
-parse_span=(file:TextWord start:TextWord stop:TextWord):>array<int64>=>{
+parse_span_into=(file:TextWord start:TextWord stop:TextWord @decls:array<int64>):>void=>{
     if id_void =? 0 {
         id_void=intern("void")
         id_cfn=intern("cfn")
@@ -426,7 +448,6 @@ parse_span=(file:TextWord start:TextWord stop:TextWord):>array<int64>=>{
     p_header=false
     p_lazy=true
     p_top_decl=false
-    let decls:array<int64>=[]
     skip_newlines()
     loop pk() not=? 'eof' {
         let d=parse_toplevel()
@@ -446,6 +467,11 @@ parse_span=(file:TextWord start:TextWord stop:TextWord):>array<int64>=>{
     p_header=saved_h
     p_lazy=saved_lazy
     p_top_decl=saved_top
+}
+
+parse_span=(file:TextWord start:TextWord stop:TextWord):>array<int64>=>{
+    let decls:array<int64>=[]
+    parse_span_into(file start stop @decls)
     decls
 }
 
