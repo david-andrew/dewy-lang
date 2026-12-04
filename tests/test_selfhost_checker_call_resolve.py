@@ -71,6 +71,7 @@ dewy_literal_method_name = 71
 const AUX2_PARTIAL = -10
 allocation_dimensions = (n: int, d: int, xs: int[]) -> int[]: xs
 fill_annotated_targ = (e: int, t: int) -> int: t
+fill_value_check = (n: int, e: int, t: int, ones: bool): pass
 shaped_row_arguments = (n: int, d: int, xs: mut int[]): pass
 exact_family_name = (n: int) -> bool: true
 exact_members_for = (ds: int[], n: int, xs: int[]) -> int[]:

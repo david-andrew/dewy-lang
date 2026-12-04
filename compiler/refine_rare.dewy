@@ -167,6 +167,32 @@ str_set_text=(id:int64):>string=>$unsafe {
     str_set_text_cache.ptr[id]=text
     text
 }
+# Whether integer constant v meets refined type t's own comparisons with constants:
+# 1 holds, 0 refuted, -1 when an atom compares with anything else. O(atoms).
+ref_constant_meets=(t0:int64 v:int64):>int64=>$unsafe {
+    let t=prune(t0)
+    let result:RefineRareWord=1
+    loop types.ptr[t].kind =? 'refined' {
+        let predicate=RefineRareWord(types.ptr[t].st)
+        if predicate <? 0 or predicate >=? ref_predicates.length {return -1}
+        loop atom in ref_predicates[predicate] {
+            let a=atom.a
+            let b=atom.b
+            let plain_a=a.path.length =? 0 and (a.kind =? 0 or a.kind =? 1)
+            let plain_b=b.path.length =? 0 and (b.kind =? 0 or b.kind =? 1)
+            if not plain_a or not plain_b or not (atom.op =? 'lt' or atom.op =? 'le' or atom.op =? 'ne' or atom.op =? 'eq') {
+                result=-1
+                continue
+            }
+            let x=(if a.kind =? 0 {v} else {a.value}) + a.offset
+            let y=(if b.kind =? 0 {v} else {b.value}) + b.offset
+            let holds=if atom.op =? 'eq' {x =? y} else {ref_literal_holds(atom.op x y)}
+            if not holds {return 0}
+        }
+        t=prune(RefineRareWord(types.ptr[t].elem))
+    }
+    result
+}
 # Dimensions a signature's shaped parameters bind (`g:array<T length=[h w]>`), for the
 # refinements of later parameters (`r:int64<r => r <? h>`): each word that names no binding
 # is that parameter's extent. Indexed by name, O(dimensions) per signature.

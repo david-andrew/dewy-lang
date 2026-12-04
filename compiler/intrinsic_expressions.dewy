@@ -14,7 +14,7 @@ from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"refine_ops.dewy" import (representation_deep)
 from p"refine.jo" import (refine_active str_sets)
 from p"refine_metadata.dewy" import (ref_storage_contract refine_storage representation_type str_set_of mk_refined ref_intern)
-from p"refine_rare.dewy" import (ref_length_mutation)
+from p"refine_rare.dewy" import (ref_constant_meets ref_length_mutation)
 from p"refine_siblings.dewy" import (ref_sib_extend_plain)
 from p"checks_read_code.dewy" import (read_code)
 from p"ownership_types.dewy" import (ownership_fact_type)
@@ -152,6 +152,25 @@ shaped_row_arguments=(n:int64 decl:int64 @args:array<int64>):>void=>$unsafe {
         args[i]=built
         loop j in [0..nkids(n)) {if kid(n j) =? arg {set_kid(n j built)}}
     }
+}
+# `let g:array<1|2 length=[2 3]> = zeros(2 3)`: zeros fills with 0, ones with 1. A cell
+# type whose contract refutes that value is reported at this call, not inside the
+# library's fill. O(atoms of the cell type).
+fill_value_check=(n:int64 expected:int64 written:int64 ones:bool):>void=>$unsafe {
+    let cell:int64=written
+    if cell =? 0 {
+        if expected =? 0 {return}
+        let ex=representation_type(expected)
+        if not is_nd(ex) {return}
+        cell=nd_elem(ex)
+    }
+    cell=prune(cell)
+    if types.ptr[cell].kind not=? 'refined' or not is_int(representation_type(cell)) {return}
+    let value=if ones {1} else {0}
+    if ref_constant_meets(cell value) not=? 0 {return}
+    let name=if ones {"ones"} else {"zeros"}
+    err_notes.push([(-1) "help: fill the grid with a value the cells can hold, as in `fill(v h w)`, or give the cells a type that includes {value}"])
+    fatal(nodes.ptr[n].pos "{name} fills every cell with {value}, which `{dt(cell)}` does not include")
 }
 allocation_dimensions=(n:int64 decl:int64 args:array<int64>):>array<int64>=>$unsafe {
     if files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/prelude/nd.dewy" or not dewy_at(nodes.ptr[n].pos) {return args}
