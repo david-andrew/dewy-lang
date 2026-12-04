@@ -329,8 +329,28 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                     }
                 }
                 if not skip_dc {call_decl_checks(n name decl args args np ufcs)}
+                let psig:CRWord=0
+                if (CRWord(nodes.ptr[decl].flags) & 4) =? 0 and nodes.ptr[decl].kind =? 'fn_' {
+                    let lim=if np <? 15 {np} else {15}
+                    loop i in [CRWord(0)..lim) {
+                        let a=CRWord(ap[i])
+                        if a <=? 0 {continue}
+                        let nt=CRWord(nodes.ptr[a].type)
+                        if nt <=? 0 {continue}
+                        let at=if types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt}
+                        if types.ptr[at].kind =? 'array' and types.ptr[at].st >? 0 {
+                            let ptn=CRWord(nodes.ptr[kid(decl i)].a)
+                            if ptn >? 0 and nodes.ptr[ptn].kind =? 'tarray' and node_aux2(nodes.ptr[ptn].op_ext) =? 0 {
+                                psig |= (CRWord(types.ptr[at].st) << (4 * i))
+                            }
+                        }
+                    }
+                }
                 let f:CRWord=0
-                if decl_mono_enabled {
+                if psig not=? 0 {
+                    f=get_fn_inst(decl [-psig] nodes.ptr[n].pos)
+                }
+                if f =? 0 and decl_mono_enabled {
                     let mf=CRWord(decl_infos.ptr[di].sig.mono_fn)
                     if mf >? 0 and fns.ptr[mf].ret not=? 0 {f=mf}
                 }
@@ -1075,9 +1095,32 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
     }
     let inst_binds=if rest_bundles.length >? 0 {rest_inst_binds(decl first.args decl_infos.ptr[first.di].sig.params first.binds)} else {first.binds}
+    let psig:CRWord=0
+    if not partial and closure =? 0 and (CRWord(nodes.ptr[decl].flags) & 4) =? 0 and nodes.ptr[decl].kind =? 'fn_' {
+        let lim=if first.args.length <? 15 {CRWord(first.args.length)} else {15}
+        loop i in [CRWord(0)..lim) {
+            let a=CRWord(first.args.ptr[i])
+            if a <=? 0 {continue}
+            let nt=CRWord(nodes.ptr[a].type)
+            if nt <=? 0 {continue}
+            let at=if types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt}
+            if types.ptr[at].kind =? 'array' and types.ptr[at].st >? 0 {
+                let ptn=CRWord(nodes.ptr[kid(decl i)].a)
+                if ptn >? 0 and nodes.ptr[ptn].kind =? 'tarray' and node_aux2(nodes.ptr[ptn].op_ext) =? 0 {
+                    psig |= (CRWord(types.ptr[at].st) << (4 * i))
+                }
+            }
+        }
+    }
     if not positional {remember_sort_key(nodes.ptr[n].pos name args)}
     let f:CRWord=0
-    if sntp =? 0 and inst_binds.length =? 0 and decl_mono_enabled {
+    if psig not=? 0 {
+        let pbinds:array<int64>=[]
+        loop b in inst_binds {pbinds.push(b)}
+        pbinds.push(-psig)
+        f=get_fn_inst(decl pbinds nodes.ptr[n].pos)
+    }
+    if f =? 0 and sntp =? 0 and inst_binds.length =? 0 and decl_mono_enabled {
         let mf=CRWord(decl_infos.ptr[first.di].sig.mono_fn)
         if mf >? 0 and fns.ptr[mf].ret not=? 0 {f=mf}
     }

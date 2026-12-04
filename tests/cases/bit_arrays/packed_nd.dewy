@@ -1,0 +1,57 @@
+$runtime_checks
+
+main = () => {
+    let h = 3
+    let w = 10
+    let img:array<bool length=[h w] packed=uint8 bit_order='msb_first'> = fill(false h w)
+    $runtime_assert (img.length =? [3 10] and size(img) =? 30 and rows(img) =? 3 and cols(img) =? 10)
+    $runtime_assert (count(img true) =? 0 and count(img false) =? 30 and not any(img) and not all(img))
+
+    img[0 0] = true; img[1 3] = true; img[2 6] = true; img[2 9] = true
+    $runtime_assert (count(img true) =? 4 and count(img false) =? 26 and any(img) and not all(img))
+
+    # Row-aligned PBM P4 pixel bytes (2 bytes per 10-pixel row, 6 zero tail bits)
+    let raw = img transmute array<uint8>
+    $runtime_assert (raw =? [uint8(128) uint8(0) uint8(16) uint8(0) uint8(2) uint8(64)])
+
+    # Transmute back clears dirty tail bits
+    let dirty:array<uint8> = [uint8(128) uint8(63) uint8(16) uint8(63) uint8(2) uint8(64 | 63)]
+    let back = dirty transmute array<bool length=[h w] packed=uint8 bit_order='msb_first'>
+    $runtime_assert (back =? img and count(back true) =? 4 and count(back false) =? 26)
+    $runtime_assert ((back transmute array<uint8>) =? raw)
+
+    # fill(true) and `not` keep row tail bits zero
+    let ones:array<bool length=[h w] packed=uint8 bit_order='msb_first'> = fill(true h w)
+    $runtime_assert (all(ones) and count(ones true) =? 30 and count(ones false) =? 0)
+    $runtime_assert ((ones transmute array<uint8>) =? [uint8(255) uint8(192) uint8(255) uint8(192) uint8(255) uint8(192)])
+
+    let inv = not img
+    $runtime_assert (count(inv true) =? 26 and count(inv false) =? 4)
+    $runtime_assert (not inv[0 0] and inv[0 1] and not inv[2 9])
+    $runtime_assert ((inv transmute array<uint8>) =? [uint8(127) uint8(192) uint8(239) uint8(192) uint8(253) uint8(128)])
+
+    # Cross-storage equality & repacking
+    let unpacked:array<bool length=[h w]> = img
+    $runtime_assert (unpacked =? img and img =? unpacked)
+    let p64:array<bool length=[h w] packed=uint64> = unpacked
+    $runtime_assert (p64 =? img and count(p64 true) =? 4)
+
+    # Row, slice, slice fill
+    let r2 = row(img 2)
+    $runtime_assert (r2.length =? 10 and r2[6] and r2[9] and not r2[0])
+    let sub = img[[1..2] [3..9]]
+    $runtime_assert (sub.length =? [2 7] and sub[0 0] and sub[1 3] and sub[1 6])
+    img[0 [..]] = true
+    $runtime_assert (count(img true) =? 13 and count(img false) =? 17)
+
+    # 3-D and two-valued unions
+    let cube:array<bool length=[2 3 5] packed=uint8> = fill(false 2 3 5)
+    cube[1 2 4] = true; cube[0 1 0] = true
+    $runtime_assert (count(cube true) =? 2 and count(cube false) =? 28)
+    $runtime_assert ((cube transmute array<uint8>) =? [uint8(0) uint8(1) uint8(0) uint8(0) uint8(0) uint8(16)])
+
+    let maze:array<'#'|'.' length=[2 5] packed=uint16> = fill('#' 2 5)
+    maze[0 2] = '.'; maze[1 4] = '.'
+    $runtime_assert (count(maze '.') =? 2 and count(maze '#') =? 8)
+    printl("ok")
+}

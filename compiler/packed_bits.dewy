@@ -1,0 +1,75 @@
+$runtime_checks
+
+from p"checker_types.dewy" import (TypeInfo StructInfo Variant)
+from p"refinement_types.dewy" import (RefAtom)
+from p"refine_queries.dewy" import (ref_query_prune)
+from p"refine_intervals.dewy" import (ref_type_intervals)
+
+# Packed bit-array storage metadata (D59: packed= and bit_order= on array).
+# Stored in TypeInfo.st on 'array' and 'fixed' (0 = unpacked bytes).
+# Low 3 bits: 1=uint8, 2=uint16, 3=uint32, 4=uint64. Bit 3 (8): 1=msb_first.
+PackWord:type=int64<overflow='wrap'>
+const PACK_NONE:int64=0
+const PACK_FALSE:int64=(-1)
+const PACK_U8:int64=1
+const PACK_U16:int64=2
+const PACK_U32:int64=3
+const PACK_U64:int64=4
+const PACK_MSB:int64=8
+
+pack_word_code=(pk:PackWord):>int64=>pk & 7
+pack_msb=(pk:PackWord):>bool=>(pk & 8) not=? 0
+pack_word_bits=(pk:PackWord):>int64=>4 << (pk & 7)
+pack_word_bytes=(pk:PackWord):>int64=>1 << ((pk & 7) - 1)
+pack_word_shift=(pk:PackWord):>int64=>2 + (pk & 7)
+pack_word_mask=(pk:PackWord):>int64=>(4 << (pk & 7)) - 1
+
+pack_words_for=(n:PackWord pk:PackWord):>int64=>{
+    if n <=? 0 {return 0}
+    ((n - 1) >> (2 + (pk & 7))) + 1
+}
+
+pack_word_name=(pk:PackWord):>string=>{
+    match pk & 7 {
+        <1> => "uint8"
+        <2> => "uint16"
+        <3> => "uint32"
+        _ => "uint64"
+    }
+}
+
+pack_suffix=(pk:PackWord):>string=>{
+    if pk <=? 0 {return ""}
+    let w=pack_word_name(pk)
+    if (pk & 8) not=? 0 {" packed={w} bit_order='msb_first'"} else {" packed={w}"}
+}
+
+# Whether t0 has exactly two values, and their two integer representations [ok v0 v1].
+# Bit 0 stores v0, bit 1 stores v1. For bool, 0|1, and '#'|'.', v0=0 and v1=1.
+packed_two_values=(@types:array<TypeInfo> @structs:array<StructInfo> @variants:array<Variant> @predicates:array<array<RefAtom>> t0:int64 math_int:int64):>[bool int64 int64]=>$unsafe {
+    let t=ref_query_prune(@types t0)
+    let k=types.ptr[t].kind
+    if k =? 'bool_' {return [true 0 1]}
+    if k =? 'enum_' {
+        let si=PackWord(types.ptr[t].st)
+        if structs.ptr[si].lit_set not=? 0 and structs.ptr[si].nvariants =? 2 {
+            return [true 0 1]
+        }
+        if structs.ptr[si].simple_enum and structs.ptr[si].nvariants =? 2 {
+            let vbase=PackWord(structs.ptr[si].variants)
+            return [true variants.ptr[vbase].value variants.ptr[vbase + 1].value]
+        }
+        return [false 0 0]
+    }
+    if k =? 'refined' {
+        let [known bounds]=ref_type_intervals(@types @predicates t math_int)
+        if not known {return [false 0 0]}
+        if bounds.length =? 2 and bounds[0] <? bounds[1] and (PackWord(bounds[1]) - PackWord(bounds[0])) =? 1 {
+            return [true bounds[0] bounds[1]]
+        }
+        if bounds.length =? 4 and bounds[0] =? bounds[1] and bounds[2] =? bounds[3] and bounds[0] not=? bounds[2] {
+            return [true bounds[0] bounds[2]]
+        }
+    }
+    [false 0 0]
+}

@@ -2,7 +2,7 @@ $runtime_checks
 from p"expression_types.dewy" import (ntype)
 from p"checker_state.dewy" import (local_env_off local_vreg)
 
-from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE has_flag kid kids kids2 mk nkids nodes)
+from p"ast.jo" import (NF_GENERIC NF_GLOBAL NF_INCLUSIVE NF_MUT has_flag kid kids kids2 mk nkids nodes)
 from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_SHARED LF_VALUECAP fns locals)
 from p"expr.jo" import (IN)
 from p"facts_index_proofs.dewy" import (same_value word_integer_value)
@@ -17,15 +17,21 @@ from p"lower_primitives.dewy" import (e_call_nr e_daddr lf_helper rt str_data)
 from p"lower_storage.dewy" import (V arr_len arr_unique endc iff is_shared read_place ret_vt)
 from p"parallel_lower.jo" import (parallel_serial)
 from p"parallel_ops.dewy" import (parallel_prelude_call)
-from p"partition.jo" import (partition_active partition_data partition_descs partition_lengths partition_mode partition_proven)
-from p"types.jo" import (telem tkind tsize)
+from p"partition.jo" import (partition_active partition_data partition_descs partition_lengths partition_mode partition_offsets partition_proven)
+from p"types.jo" import (prune structs telem tkind tsize types)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_op)
 
 PartWord:type=int64<overflow='wrap'>
-partition_scalar=(t:PartWord):>bool=>{
-    let k=tkind(t)
-    k =? 'int_' or k =? 'float_' or k =? 'bool_' or k =? 'void_'
+partition_scalar=(t:PartWord):>bool=>$unsafe {
+    let p=prune(t)
+    let k=types.ptr[p].kind
+    if k =? 'int_' or k =? 'float_' or k =? 'bool_' or k =? 'void_' {return true}
+    if k =? 'enum_' {
+        let si=PartWord(types.ptr[p].st)
+        return structs.ptr[si].simple_enum or structs.ptr[si].lit_set not=? 0
+    }
+    false
 }
 partition_slice=(n:PartWord):>bool=>$unsafe {
     nodes.ptr[n].kind =? 'index' and nodes.ptr[n].aux =? 1 and tkind(ntype(PartWord(nodes.ptr[n].a))) =? 'array'
@@ -173,12 +179,16 @@ partition_descriptor=(n:PartWord):>PartWord=>$unsafe {
 partition_arg=(n:PartWord write:bool=true):>PartWord=>$unsafe {
     let root=partition_root(n)
     let desc=partition_descriptor(root)
+    let rt_=prune(ntype(root))
+    let pk:PartWord=PartWord(types.ptr[rt_].st)
     let data:PartWord=0
     let length:PartWord=0
+    let bit_off:PartWord=0
     if desc >=? 0 {
         if not partition_slice(n) {return desc}
         data=partition_data[PartWord(nodes.ptr[root].sym)]
         length=partition_lengths[PartWord(nodes.ptr[root].sym)]
+        if pk >? 0 {bit_off=partition_offsets.get(PartWord(nodes.ptr[root].sym)) ?? e_iconst(0)}
     }
     else {
         if nodes.ptr[root].kind not=? 'ident' or nodes.ptr[root].aux not=? int32(1) or PartWord(locals.ptr[PartWord(nodes.ptr[root].sym)].flags) & (LF_ALIAS | LF_BYREF | LF_OWNERBORROW) not=? 0 {
@@ -189,6 +199,7 @@ partition_arg=(n:PartWord write:bool=true):>PartWord=>$unsafe {
         let array=read_place(p ntype(root))
         data=e_addi(array 24)
         length=arr_len(array)
+        if pk >? 0 {bit_off=e_iconst(0)}
     }
     if partition_slice(n) {
         let r=PartWord(nodes.ptr[n].b)
@@ -200,8 +211,19 @@ partition_arg=(n:PartWord write:bool=true):>PartWord=>$unsafe {
         iff(e_bin('or_' VI e_bin('gtu' VI lo hi) e_bin('gtu' VI hi length)))
         e_call_nr(rt("__panic_slice") [e_daddr(str_data("mutable slice")) lo hi length] (-1));
         endc()
-        data=e_bin('add' VI data e_bin('mul' VI lo e_iconst(tsize(telem(ntype(root))))))
+        if pk >? 0 {
+            bit_off=e_bin('add' VI bit_off lo)
+        } else {
+            data=e_bin('add' VI data e_bin('mul' VI lo e_iconst(tsize(telem(ntype(root))))))
+        }
         length=e_bin('sub' VI hi lo)
+    }
+    if pk >? 0 {
+        let slot=e_slot(new_slot(24 8))
+        e_store(slot 0 data 8);
+        e_store(slot 8 length 8);
+        e_store(slot 16 bit_off 8);
+        return slot
     }
     let slot=e_slot(new_slot(16 8))
     e_store(slot 0 data 8);
@@ -301,7 +323,7 @@ partition_fork=(n0:PartWord):>PartWord=>$unsafe {
         loop i in [0..nkids(call)) {
             let arg=kid(call i)
             if tkind(ntype(arg)) =? 'array' {
-                let write=PartWord(locals.ptr[fns.ptr[callee].params[i]].flags) & LF_MUTPARAM not=? 0
+                let write=if i <? fns.ptr[callee].params.length {PartWord(locals.ptr[fns.ptr[callee].params[i]].flags) & LF_MUTPARAM not=? 0} else {let d=PartWord(fns.ptr[callee].decl); d not=? 0 and i <? nkids(d) and has_flag(kid(d i) NF_MUT)}
                 let root=partition_root(arg)
                 if not partition_shared_root(root f) {return 0}
                 if write and (not partition_slice(arg) or PartWord(locals.ptr[PartWord(nodes.ptr[root].sym)].flags) & LF_VALUECAP not=? 0) {return 0}
@@ -365,22 +387,27 @@ partition_begin=(f:PartWord):>void=>$unsafe {
     partition_proven=fact_probe_function(f true)
     partition_data.clear()
     partition_lengths.clear()
+    partition_offsets.clear()
     partition_descs.clear()
     loop p in fns.ptr[f].params {
-        if tkind(PartWord(locals.ptr[p].type)) =? 'array' {
+        let pt=prune(PartWord(locals.ptr[p].type))
+        if types.ptr[pt].kind =? 'array' {
             let desc=PartWord(local_vreg(int64(p)))
             partition_descs[p]=desc
             partition_data[p]=e_load(VI desc 0 8)
             partition_lengths[p]=e_load(VI desc 8 8)
+            if types.ptr[pt].st >? 0 {partition_offsets[p]=e_load(VI desc 16 8)}
         }
     }
     loop cap in fns.ptr[f].caps {
         let l=int64(cap.inner)
-        if tkind(PartWord(locals.ptr[l].type)) =? 'array' {
+        let lt=prune(PartWord(locals.ptr[l].type))
+        if types.ptr[lt].kind =? 'array' {
             let desc=e_load(VI env_v PartWord(local_env_off(int64(l))) 8)
             partition_descs[l]=desc
             partition_data[l]=e_load(VI desc 0 8)
             partition_lengths[l]=e_load(VI desc 8 8)
+            if types.ptr[lt].st >? 0 {partition_offsets[l]=e_load(VI desc 16 8)}
         }
     }
     loop s in kids(PartWord(fns.ptr[f].body)) {
@@ -391,6 +418,7 @@ partition_begin=(f:PartWord):>void=>$unsafe {
             partition_descs[l]=partition_descs[p]
             partition_data[l]=partition_data[p]
             partition_lengths[l]=partition_lengths[p]
+            if partition_offsets.has(p) {partition_offsets[l]=partition_offsets[p]}
         }
     }
 }

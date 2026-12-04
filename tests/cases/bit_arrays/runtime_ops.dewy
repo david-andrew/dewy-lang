@@ -1,0 +1,66 @@
+$runtime_checks
+
+main = () => {
+    let xs:array<bool packed=uint8> = []
+    xs.reserve(100)
+    loop i in [0..70) {
+        xs.push((i % 3) =? 0)
+    }
+    $runtime_assert (xs.length =? 70 and count(xs true) =? 24)
+
+    # COW independence
+    let snap = xs
+    xs[1] = true
+    $runtime_assert (xs[1] and not snap[1])
+
+    # pop, insert, remove (pop at index), truncate, resize, clear
+    let last = xs.pop()
+    $runtime_assert (last and xs.length =? 69)
+    xs.insert(true 0)
+    $runtime_assert (xs.length =? 70 and xs[0] and xs[1])
+    let rm = xs.pop(1)
+    $runtime_assert (rm and xs.length =? 69)
+
+    xs.truncate(20)
+    $runtime_assert (xs.length =? 20)
+    xs.resize(35)
+    $runtime_assert (xs.length =? 35 and not xs[20] and not xs[34])
+
+    # Slice across word boundaries, extend, concat
+    let mid = xs[5..29)
+    $runtime_assert (mid.length =? 24)
+    loop i in [0..24) { $runtime_assert (mid[i] =? xs[5 + i]) }
+
+    let a:array<bool packed=uint8 bit_order='msb_first'> = [true false true false true]
+    let b:array<bool packed=uint8 bit_order='msb_first'> = [false true true true false true false true true]
+    let c:array<bool packed=uint8 bit_order='msb_first'> = [a... b...]
+    $runtime_assert (c.length =? 14 and c[0] and not c[1] and c[4] and not c[5] and c[6] and c[13])
+    a.extend(b)
+    $runtime_assert (a =? c)
+
+    # Loops (by value and by @ref), swap, reverse
+    let trues = 0
+    loop x in a { if x { trues += 1 } }
+    $runtime_assert (trues =? count(a true))
+
+    loop @x in a { x = not x }
+    $runtime_assert (count(a true) =? 14 - trues)
+
+    let sw:array<bool packed=uint64> = fill(false 130)
+    sw[0] = true; sw[63] = true; sw[64] = true; sw[129] = true
+    sw.swap(0 100)
+    $runtime_assert (not sw[0] and sw[100] and sw[63] and sw[64] and sw[129])
+    sw.reverse()
+    $runtime_assert (sw[0] and sw[29] and sw[65] and sw[66] and count(sw true) =? 4)
+
+    # Dict keys with dynamic packed arrays
+    let m:dict<array<bool packed=uint8> int64> = []
+    let k1:array<bool packed=uint8> = [true false true]
+    let k2:array<bool packed=uint8> = [true false true]
+    m[k1] = 7
+    $runtime_assert (m[k2] =? 7)
+
+    xs.clear()
+    $runtime_assert (xs.length =? 0 and not any(xs) and all(xs))
+    printl("ok")
+}

@@ -13,6 +13,7 @@ from p"literal_context.dewy" import (finalize_literal)
 from p"union_conversion_nodes.dewy" import (fact_fixed_moved)
 from p"checks_cast_hooks.dewy" import (cast_unit cast_size cast_refine cast_type_text cast_set_coerce cast_bundled cast_conversion cast_helper cast_record cast_text cast_storage cast_error)
 from p"unit_ops.dewy" import (quantity_transmute)
+from p"packed_bits.dewy" import (pack_word_bits)
 from p"secret_checks.dewy" import secret_cast
 from p"util.jo" import (pos_in_lib)
 from p"checker_state.dewy" import (psite_move)
@@ -103,6 +104,34 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
         let ft=tu_prune(XCWord(xc_nodes[0].ptr[a].type))
         if xc_kind(ft) =? 'quantity' or xc_kind(tt) =? 'quantity' {
             return [type=quantity_transmute(n a ft tt) bypass=true]
+        }
+        if xc_kind(ft) =? 'array' and xc_kind(tt) =? 'array' {
+            let fpk=XCWord(xc_types[0].ptr[ft].st)
+            let tpk=XCWord(xc_types[0].ptr[tt].st)
+            if fpk >? 0 and tpk =? 0 {
+                let te=tu_prune(XCWord(xc_types[0].ptr[tt].elem))
+                if xc_types[0].ptr[te].kind =? 'int_' and not xc_types[0].ptr[te].sign and XCWord(xc_types[0].ptr[te].bits) =? pack_word_bits(fpk) {
+                    xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
+                    xc_mark(n)
+                    xc_last[0]=n
+                    return [type=tt bypass=true]
+                }
+            }
+            if fpk =? 0 and tpk >? 0 {
+                let fe=tu_prune(XCWord(xc_types[0].ptr[ft].elem))
+                if xc_types[0].ptr[fe].kind =? 'int_' and not xc_types[0].ptr[fe].sign and XCWord(xc_types[0].ptr[fe].bits) =? pack_word_bits(tpk) {
+                    xc_nodes[0][n].type=int32<overflow='wrap'>(tt)
+                    xc_mark(n)
+                    xc_last[0]=n
+                    return [type=tt bypass=true]
+                }
+            }
+        }
+        let ft0=if xc_kind(ft) =? 'refined' {tu_prune(xc_elem(ft))} else {ft}
+        let tt0=if xc_kind(tt) =? 'refined' {tu_prune(xc_elem(tt))} else {tt}
+        if (xc_kind(ft0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[ft0].st)].name =? "__PackedNDArray") or (xc_kind(tt0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[tt0].st)].name =? "__PackedNDArray") {
+            let pt=cast_record(n a ft tt)
+            if pt not=? 0 {return [type=pt bypass=true]}
         }
         if ft =? xc_math_int[0] or tt =? xc_math_int[0] {cast_error(n a ft tt 1)}
         if not xc_numeric(ft) or not xc_numeric(tt) or cast_size(ft) not=? cast_size(tt) {cast_error(n a ft tt 2)}

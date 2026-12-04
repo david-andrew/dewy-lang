@@ -29,6 +29,7 @@ from p"math_ops.dewy" import (math_compare math_main math_tag)
 from p"parallel_ops.dewy" import (parallel_job_helper)
 from p"lower_generators.dewy" import (helper_gen_step helper_gen_drop)
 from p"node_store.dewy" import (node_op)
+from p"packed_bits.dewy" import (pack_word_bytes pack_word_mask pack_word_shift pack_words_for)
 # Generated aggregate helpers; shared state has one owner in lower.jo.
 LHWord:type=int64<overflow='wrap'>
 helper_params=(n:LHWord):>array<int64>=>$unsafe {
@@ -314,10 +315,15 @@ helper_arruniq=(t:LHWord):>void=>$unsafe {
     let et:LHWord=LHWord(types.ptr[t].elem)
     let r=vreg(VI)
     e_mov(r p);
+    let pk:LHWord=LHWord(types.ptr[t].st)
     iff(e_bin('ne' VI p e_iconst(0)));
     iff(e_bin('ne' VI hdr_load(p 0) e_iconst(1)));
-    e_mov(r e_call2(rt("__arr_clone") p e_iconst(owner_stride(et)) VI));
-    if is_managed(et) and ownership_copyable(et) {retain_elems(r et);}
+    if pk >? 0 {
+        e_mov(r e_call2(rt("__bit_clone") p e_iconst(pk) VI));
+    } else {
+        e_mov(r e_call2(rt("__arr_clone") p e_iconst(owner_stride(et)) VI));
+        if is_managed(et) and ownership_copyable(et) {retain_elems(r et);}
+    }
     endc();
     endc();
     e_ret(r);
@@ -504,12 +510,27 @@ helper_eq=(t:LHWord force:bool=false):>void=>$unsafe {
     }
     else if k =? 'fixed' {
         let et:LHWord=LHWord(types.ptr[t].elem)
-        protected=force or eq_has_secret(et)
-        if protected {e_mov(r e_iconst(1));}
-        let i=fixed_loop_begin(t)
-        if protected {e_mov(r e_bin('and_' VI r eq_member_value(et fixed_elem_addr(a i et) fixed_elem_addr(b i et) force)));}
-        else {eq_member(et fixed_elem_addr(a i et) fixed_elem_addr(b i et) fail);}
-        fixed_loop_end(i);
+        let pk:LHWord=LHWord(types.ptr[t].st)
+        if pk >? 0 {
+            let nw=pack_words_for(fixed_len(t) pk)
+            let wb=pack_word_bytes(pk)
+            let i=vreg(VI)
+            e_mov(i e_iconst(0));
+            blk(); lop();
+            brif_to(e_bin('ges' VI i e_iconst(nw)) ctl - 1);
+            let off=e_bin('mul' VI i e_iconst(wb))
+            brif_to(e_bin('ne' VI e_load(VI e_bin('add' VI a off) 0 wb) e_load(VI e_bin('add' VI b off) 0 wb)) fail);
+            e_mov(i e_addi(i 1));
+            br_to(ctl);
+            endc(); endc();
+        } else {
+            protected=force or eq_has_secret(et)
+            if protected {e_mov(r e_iconst(1));}
+            let i=fixed_loop_begin(t)
+            if protected {e_mov(r e_bin('and_' VI r eq_member_value(et fixed_elem_addr(a i et) fixed_elem_addr(b i et) force)));}
+            else {eq_member(et fixed_elem_addr(a i et) fixed_elem_addr(b i et) fail);}
+            fixed_loop_end(i);
+        }
     }
     else if k =? 'opt' {
         let inner:LHWord=LHWord(types.ptr[t].elem)
@@ -549,8 +570,13 @@ helper_eq=(t:LHWord force:bool=false):>void=>$unsafe {
     }
     else if k =? 'array' {
         let et:LHWord=LHWord(types.ptr[t].elem)
+        let pk:LHWord=LHWord(types.ptr[t].st)
         let pa=e_load(VI a 0 ptr_size)
         let pb=e_load(VI b 0 ptr_size)
+        if pk >? 0 {
+            let eqv=e_call(rt("__bit_eq") [pa pb e_iconst(pk)] VI)
+            brif_to(e_bin('eq' VI eqv e_iconst(0)) fail);
+        } else {
         let na=arr_len(pa)
         brif_to(e_bin('ne' VI na arr_len(pb)) fail);
         protected=force or eq_has_secret(et)
@@ -621,6 +647,7 @@ helper_eq=(t:LHWord force:bool=false):>void=>$unsafe {
             br_to(ctl);
             endc();
             endc();
+        }
         }
         }
     }
@@ -810,9 +837,23 @@ helper_hash=(t:LHWord keyed:bool=false):>void=>$unsafe {
     }
     else if k =? 'fixed' {
         let et:LHWord=LHWord(types.ptr[t].elem)
-        let i=fixed_loop_begin(t)
-        hash_member(h et fixed_elem_addr(a i et));
-        fixed_loop_end(i);
+        let pk:LHWord=LHWord(types.ptr[t].st)
+        if pk >? 0 {
+            let nw=pack_words_for(fixed_len(t) pk)
+            let wb=pack_word_bytes(pk)
+            let i=vreg(VI)
+            e_mov(i e_iconst(0));
+            blk(); lop();
+            brif_to(e_bin('ges' VI i e_iconst(nw)) ctl - 1);
+            hash_mix(h e_load(VI e_bin('add' VI a e_bin('mul' VI i e_iconst(wb))) 0 wb));
+            e_mov(i e_addi(i 1));
+            br_to(ctl);
+            endc(); endc();
+        } else {
+            let i=fixed_loop_begin(t)
+            hash_member(h et fixed_elem_addr(a i et));
+            fixed_loop_end(i);
+        }
     }
     else if k =? 'opt' {
         let inner:LHWord=LHWord(types.ptr[t].elem)
@@ -842,19 +883,39 @@ helper_hash=(t:LHWord keyed:bool=false):>void=>$unsafe {
     }
     else if k =? 'array' {
         let et:LHWord=LHWord(types.ptr[t].elem)
+        let pk:LHWord=LHWord(types.ptr[t].st)
         let p=e_load(VI a 0 ptr_size)
         let n=arr_len(p)
         hash_mix(h n);
-        let i=vreg(VI)
-        e_mov(i e_iconst(0));
-        blk();
-        lop();
-        brif_to(e_bin('ges' VI i n) ctl - 1);
-        hash_member(h et e_bin('add' VI e_addi(p 24) e_bin('mul' VI i e_iconst(owner_stride(et)))));
-        e_mov(i e_addi(i 1));
-        br_to(ctl);
-        endc();
-        endc();
+        if pk >? 0 {
+            let shift=pack_word_shift(pk)
+            let wb=pack_word_bytes(pk)
+            let mask=pack_word_mask(pk)
+            let nw=vreg(VI)
+            e_mov(nw e_iconst(0));
+            iff(e_bin('gts' VI n e_iconst(0)));
+            e_mov(nw e_bin('shru' VI e_addi(n mask) e_iconst(shift)));
+            endc();
+            let i=vreg(VI)
+            e_mov(i e_iconst(0));
+            blk(); lop();
+            brif_to(e_bin('ges' VI i nw) ctl - 1);
+            hash_mix(h e_load(VI e_bin('add' VI e_addi(p 24) e_bin('mul' VI i e_iconst(wb))) 0 wb));
+            e_mov(i e_addi(i 1));
+            br_to(ctl);
+            endc(); endc();
+        } else {
+            let i=vreg(VI)
+            e_mov(i e_iconst(0));
+            blk();
+            lop();
+            brif_to(e_bin('ges' VI i n) ctl - 1);
+            hash_member(h et e_bin('add' VI e_addi(p 24) e_bin('mul' VI i e_iconst(owner_stride(et)))));
+            e_mov(i e_addi(i 1));
+            br_to(ctl);
+            endc();
+            endc();
+        }
     }
     else if k =? 'vec' {
         loop i in [0..vec_comps(t)) {

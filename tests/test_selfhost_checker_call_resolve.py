@@ -57,6 +57,7 @@ get_fn_inst = (d: int, bs: int[], pos: int) -> int:
     f = fns.len()
     fns.push(FnInst(decl=i32(d), ptypes=ps, ret=sig.ret, targs=bs))
     f
+get_packed_fn_inst = (d: int, bs: int[], psig: int, pos: int) -> int: get_fn_inst(d, bs, pos)
 ''',
     'expr.jo': r'''use 'driver.jo'
 use 'checker_call_cost.dewy'

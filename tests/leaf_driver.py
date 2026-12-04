@@ -71,7 +71,8 @@ def build_leaf_driver(compiler, release, driver, extra_stems=(), doubles=None, j
         jo_doubles[module] = text
     doubles = doubles or {}
     stems = ('node_store', 'source_types', 'checker_types', 'checker_state', 'checker_tokens',
-             'refinement_types', 'refine_predicates', 'refine_queries', 'type_queries',
+             'refinement_types', 'refine_predicates', 'refine_queries', 'intervals', 'refine_intervals',
+             'packed_bits', 'type_queries',
              'type_intern', 'type_inference', 'type_constructors', 'type_labels',
              'type_unions', 'checker_alias', 'checker_resolve', 'checker_coerce') + tuple(doubles) + extra_stems
     # These isolated resolver drivers have no nominal error hierarchy.

@@ -1349,3 +1349,670 @@ __first_list_element_above = (xss: int[][], bound: int) -> int:
     loop i in [0..xss.len()):
         if __first_element_above(xss[i], bound) >= 0: return i
     -1
+
+# ---------------- packed bit arrays (D59) ----------------
+# Header: [rc: int, len: int (logical bit count), cap: int (word capacity)], followed by cap words.
+# Invariant: all bits at indices >= len in the trailing word (and any unused words) are zero.
+# pk encoding: low 3 bits 1=u8, 2=u16, 3=u32, 4=u64; bit 3 (8) = msb_first.
+
+__bit_word_get = (data: *u8, wi: int, wbytes: int) -> u64:
+    if wbytes == 8: return (data as *u64)[wi]
+    if wbytes == 4: return u64((data as *u32)[wi])
+    if wbytes == 2: return u64((data as *u16)[wi])
+    u64(data[wi])
+
+__bit_word_set = (data: *u8, wi: int, wbytes: int, v: u64):
+    if wbytes == 8: (data as *u64)[wi] = v
+    else if wbytes == 4: (data as *u32)[wi] = u32(v)
+    else if wbytes == 2: (data as *u16)[wi] = u16(v)
+    else: data[wi] = u8(v)
+
+__bit_full_mask = (pk: int) -> u64:
+    wb = 4 << (pk & 7)
+    if wb == 64: return ~u64(0)
+    (u64(1) << u64(wb)) - u64(1)
+
+__bit_tail_mask = (rem: int, pk: int) -> u64:
+    lo = (u64(1) << u64(rem)) - u64(1)
+    if (pk & 8) != 0: return lo << u64((4 << (pk & 7)) - rem)
+    lo
+
+__bit_span_mask = (lo_b: int, hi_b: int, pk: int) -> u64:
+    cnt = hi_b - lo_b + 1
+    ones = if cnt == 64: ~u64(0) else: (u64(1) << u64(cnt)) - u64(1)
+    if (pk & 8) != 0: return ones << u64((4 << (pk & 7)) - 1 - hi_b)
+    ones << u64(lo_b)
+
+__bit_clear_tail = (data: *u8, n: int, pk: int):
+    wbits = 4 << (pk & 7)
+    rem = n & (wbits - 1)
+    if rem != 0:
+        wi = n >> (2 + (pk & 7))
+        wbytes = 1 << ((pk & 7) - 1)
+        w = __bit_word_get(data, wi, wbytes) & __bit_tail_mask(rem, pk)
+        __bit_word_set(data, wi, wbytes, w)
+
+__bit_get_raw = (data: *u8, idx: int, pk: int) -> int:
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wi = idx >> wshift
+    bi = idx & (wbits - 1)
+    pos = if (pk & 8) != 0: (wbits - 1) - bi else: bi
+    int((__bit_word_get(data, wi, wbytes) >> u64(pos)) & u64(1))
+
+__bit_set_raw = (data: *u8, idx: int, bit: int, pk: int):
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wi = idx >> wshift
+    bi = idx & (wbits - 1)
+    pos = if (pk & 8) != 0: (wbits - 1) - bi else: bi
+    m = u64(1) << u64(pos)
+    w = __bit_word_get(data, wi, wbytes)
+    if bit != 0: w = w | m
+    else: w = w & ~m
+    __bit_word_set(data, wi, wbytes, w)
+
+__bit_fill = (n: int, bit: int, pk: int) -> *u8:
+    if n <= 0: return null
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    p = __arr_new_raw(nw, wbytes)
+    (p as *int)[1] = n
+    if bit != 0:
+        mem_set(p + 24, 255, nw * wbytes)
+        __bit_clear_tail(p + 24, n, pk)
+    else:
+        mem_set(p + 24, 0, nw * wbytes)
+    p
+
+__bit_copy = (p: *u8, pk: int) -> *u8:
+    if p == null: return null
+    n = (p as *int)[1]
+    if n <= 0: return null
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    q = __arr_new_raw(nw, wbytes)
+    (q as *int)[1] = n
+    mem_copy(q + 24, p + 24, nw * wbytes)
+    q
+
+__bit_clone = (p: *u8, pk: int) -> *u8:
+    h = p as *int
+    n = h[1]
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = if n <= 0: 0 else: ((n - 1) >> wshift) + 1
+    if nw * wbytes >= 65536 and __copies_min != 0:
+        when not BOOTSTRAP:
+            __copy_report(nw, wbytes)
+    cap = if nw < 8: nw + 4 else if nw < 1073741824: nw + (nw >> 2) else: nw
+    q = __arr_new_raw(cap, wbytes)
+    avail = __alloc_size(q) - 24
+    if wbytes == 8: cap = avail >> 3
+    else if wbytes == 4: cap = avail >> 2
+    else if wbytes == 2: cap = avail >> 1
+    else: cap = avail
+    (q as *int)[1] = n
+    (q as *int)[2] = cap
+    if nw > 0: mem_copy(q + 24, p + 24, nw * wbytes)
+    if cap > nw: mem_set(q + 24 + nw * wbytes, 0, (cap - nw) * wbytes)
+    if h[0] > 0:
+        if __mt_active: __atomic_add(h, -1)
+        else: h[0] -= 1
+    q
+
+__bit_make_unique = (slot: **u8, pk: int):
+    p = slot[0]
+    if p != null and (p as *int)[0] != 1: slot[0] = __bit_clone(p, pk)
+
+__bit_grow = (slot: **u8, pk: int, need_bits: int):
+    if need_bits <= 0: return
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    need_w = ((need_bits - 1) >> wshift) + 1
+    p = slot[0]
+    if p != null:
+        h = p as *int
+        if h[0] == 1:
+            if h[2] >= need_w: return
+            old_w = if h[1] <= 0: 0 else: ((h[1] - 1) >> wshift) + 1
+            cap = h[2] * 2
+            if cap < need_w: cap = need_w
+            q = __grow_alloc(p, 24 + old_w * wbytes, __arr_bytes(cap, wbytes))
+            avail = __alloc_size(q) - 24
+            if wbytes == 8: cap = avail >> 3
+            else if wbytes == 4: cap = avail >> 2
+            else if wbytes == 2: cap = avail >> 1
+            else: cap = avail
+            (q as *int)[2] = cap
+            if cap > old_w: mem_set(q + 24 + old_w * wbytes, 0, (cap - old_w) * wbytes)
+            slot[0] = q
+            return
+        old_n = h[1]
+        old_w = if old_n <= 0: 0 else: ((old_n - 1) >> wshift) + 1
+        cap = h[2] * 2
+        if cap < need_w: cap = need_w
+        q = __arr_new_raw(cap, wbytes)
+        (q as *int)[1] = old_n
+        if old_w > 0: mem_copy(q + 24, p + 24, old_w * wbytes)
+        if cap > old_w: mem_set(q + 24 + old_w * wbytes, 0, (cap - old_w) * wbytes)
+        if h[0] > 0:
+            if __mt_active: __atomic_add(h, -1)
+            else: h[0] -= 1
+        slot[0] = q
+        return
+    cap = 4
+    if cap < need_w: cap = need_w
+    q = __arr_new_raw(cap, wbytes)
+    mem_set(q + 24, 0, cap * wbytes)
+    slot[0] = q
+
+__bit_push = (slot: **u8, bit: int, pk: int):
+    n = 0
+    if slot[0] != null: n = (slot[0] as *int)[1]
+    __bit_grow(slot, pk, n + 1)
+    p = slot[0]
+    __bit_set_raw(p + 24, n, bit, pk)
+    (p as *int)[1] = n + 1
+
+__bit_pop = (slot: **u8, pk: int) -> int:
+    p = slot[0]
+    if p == null or (p as *int)[1] == 0: panic("pop from an empty array")
+    __bit_make_unique(slot, pk)
+    p = slot[0]
+    n = (p as *int)[1] - 1
+    b = __bit_get_raw(p + 24, n, pk)
+    __bit_set_raw(p + 24, n, 0, pk)
+    (p as *int)[1] = n
+    b
+
+__bit_clear = (slot: **u8, pk: int):
+    p = slot[0]
+    if p == null: return
+    n = (p as *int)[1]
+    if n == 0: return
+    __bit_make_unique(slot, pk)
+    p = slot[0]
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    mem_set(p + 24, 0, nw * wbytes)
+    (p as *int)[1] = 0
+
+__bit_truncate = (slot: **u8, n0: int, pk: int):
+    p = slot[0]
+    if p == null: return
+    old = (p as *int)[1]
+    n = if n0 < 0: 0 else: n0
+    if n >= old: return
+    __bit_make_unique(slot, pk)
+    p = slot[0]
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    old_w = ((old - 1) >> wshift) + 1
+    new_w = if n <= 0: 0 else: ((n - 1) >> wshift) + 1
+    if old_w > new_w: mem_set(p + 24 + new_w * wbytes, 0, (old_w - new_w) * wbytes)
+    __bit_clear_tail(p + 24, n, pk)
+    (p as *int)[1] = n
+
+__bit_resize = (slot: **u8, n0: int, bit: int, pk: int):
+    n = if n0 < 0: 0 else: n0
+    old = 0
+    if slot[0] != null: old = (slot[0] as *int)[1]
+    if n < old:
+        __bit_truncate(slot, n, pk)
+        return
+    if n == old: return
+    __bit_grow(slot, pk, n)
+    p = slot[0]
+    (p as *int)[1] = n
+    if bit != 0: __bit_range_fill(slot, old, n, 1, pk)
+
+__bit_insert = (slot: **u8, i: int, bit: int, pk: int):
+    n = 0
+    if slot[0] != null: n = (slot[0] as *int)[1]
+    if i < 0 or i > n: __panic_slice("insert", i, i, n)
+    __bit_grow(slot, pk, n + 1)
+    p = slot[0]
+    data = p + 24
+    j = n
+    loop j > i:
+        __bit_set_raw(data, j, __bit_get_raw(data, j - 1, pk), pk)
+        j -= 1
+    __bit_set_raw(data, i, bit, pk)
+    (p as *int)[1] = n + 1
+
+__bit_remove = (slot: **u8, i: int, pk: int) -> int:
+    p = slot[0]
+    n = 0
+    if p != null: n = (p as *int)[1]
+    if i < 0 or i >= n: __panic_slice("remove", i, i, n)
+    __bit_make_unique(slot, pk)
+    p = slot[0]
+    data = p + 24
+    removed = __bit_get_raw(data, i, pk)
+    loop j in [i..n - 1):
+        __bit_set_raw(data, j, __bit_get_raw(data, j + 1, pk), pk)
+    __bit_set_raw(data, n - 1, 0, pk)
+    (p as *int)[1] = n - 1
+    removed
+
+__bit_slice_raw = (data: *u8, src_n: int, a: int, b: int, pk: int) -> *u8:
+    if a < 0 or b > src_n or a > b: __panic_slice("slice", a, b, src_n)
+    if a == b: return null
+    n = b - a
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wmask = wbits - 1
+    nw = ((n - 1) >> wshift) + 1
+    src_nw = ((src_n - 1) >> wshift) + 1
+    q = __arr_new_raw(nw, wbytes)
+    (q as *int)[1] = n
+    w0 = a >> wshift
+    boff = a & wmask
+    if boff == 0:
+        mem_copy(q + 24, data + w0 * wbytes, nw * wbytes)
+        __bit_clear_tail(q + 24, n, pk)
+        return q
+    sh = u64(boff)
+    inv = u64(wbits - boff)
+    fm = __bit_full_mask(pk)
+    msb = (pk & 8) != 0
+    loop k in [0..nw):
+        lo = __bit_word_get(data, w0 + k, wbytes)
+        hi = if w0 + k + 1 < src_nw: __bit_word_get(data, w0 + k + 1, wbytes) else: u64(0)
+        w = if msb: ((lo << sh) | (hi >> inv)) & fm else: ((lo >> sh) | (hi << inv)) & fm
+        __bit_word_set(q + 24, k, wbytes, w)
+    __bit_clear_tail(q + 24, n, pk)
+    q
+
+__bit_slice = (p: *u8, a: int, b: int, pk: int) -> *u8:
+    n = 0
+    if p != null: n = (p as *int)[1]
+    if p == null:
+        if a != 0 or b != 0: __panic_slice("slice", a, b, 0)
+        return null
+    __bit_slice_raw(p + 24, n, a, b, pk)
+
+__bit_extend = (slot: **u8, src: *u8, pk: int):
+    if src == null: return
+    sn = (src as *int)[1]
+    if sn <= 0: return
+    old = 0
+    if slot[0] != null: old = (slot[0] as *int)[1]
+    same = slot[0] == src
+    __bit_grow(slot, pk, old + sn)
+    p = slot[0]
+    sdata = if same: p + 24 else: src + 24
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wmask = wbits - 1
+    boff = old & wmask
+    if boff == 0:
+        snw = ((sn - 1) >> wshift) + 1
+        mem_copy(p + 24 + (old >> wshift) * wbytes, sdata, snw * wbytes)
+        (p as *int)[1] = old + sn
+        __bit_clear_tail(p + 24, old + sn, pk)
+        return
+    # Shift-copy words from sdata into p + 24 starting at bit offset `old`
+    ddata = p + 24
+    dw0 = old >> wshift
+    snw = ((sn - 1) >> wshift) + 1
+    sh = u64(boff)
+    inv = u64(wbits - boff)
+    fm = __bit_full_mask(pk)
+    msb = (pk & 8) != 0
+    if same:
+        # copy backwards or copy src first
+        tmp = __bit_copy(p, pk)
+        __bit_extend(slot, tmp, pk)
+        __free(tmp)
+        return
+    prev = __bit_word_get(ddata, dw0, wbytes)
+    loop k in [0..snw):
+        sw = __bit_word_get(sdata, k, wbytes)
+        if msb:
+            __bit_word_set(ddata, dw0 + k, wbytes, prev | ((sw >> sh) & fm))
+            prev = (sw << inv) & fm
+        else:
+            __bit_word_set(ddata, dw0 + k, wbytes, prev | ((sw << sh) & fm))
+            prev = (sw >> inv) & fm
+    total_w = ((old + sn - 1) >> wshift) + 1
+    if dw0 + snw < total_w:
+        __bit_word_set(ddata, dw0 + snw, wbytes, prev)
+    (p as *int)[1] = old + sn
+    __bit_clear_tail(ddata, old + sn, pk)
+
+__bit_concat = (a: *u8, b: *u8, pk: int) -> *u8:
+    na = if a != null: (a as *int)[1] else: 0
+    nb = if b != null: (b as *int)[1] else: 0
+    if na + nb == 0: return null
+    res: *u8 = null
+    __bit_grow(&res, pk, na + nb)
+    if na > 0: __bit_extend(&res, a, pk)
+    if nb > 0: __bit_extend(&res, b, pk)
+    res
+
+__bit_range_fill_raw = (data: *u8, a: int, b: int, bit: int, pk: int):
+    if a >= b: return
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wmask = wbits - 1
+    w0 = a >> wshift
+    w1 = (b - 1) >> wshift
+    b0 = a & wmask
+    b1 = (b - 1) & wmask
+    if w0 == w1:
+        m = __bit_span_mask(b0, b1, pk)
+        w = __bit_word_get(data, w0, wbytes)
+        w = if bit != 0: w | m else: w & ~m
+        __bit_word_set(data, w0, wbytes, w)
+        return
+    m0 = __bit_span_mask(b0, wbits - 1, pk)
+    w = __bit_word_get(data, w0, wbytes)
+    __bit_word_set(data, w0, wbytes, if bit != 0: w | m0 else: w & ~m0)
+    if w1 > w0 + 1:
+        mem_set(data + (w0 + 1) * wbytes, if bit != 0: 255 else: 0, (w1 - w0 - 1) * wbytes)
+    m1 = __bit_span_mask(0, b1, pk)
+    w = __bit_word_get(data, w1, wbytes)
+    __bit_word_set(data, w1, wbytes, if bit != 0: w | m1 else: w & ~m1)
+
+__bit_range_fill = (slot: **u8, a: int, b: int, bit: int, pk: int):
+    p = slot[0]
+    n = if p != null: (p as *int)[1] else: 0
+    if a < 0 or b > n or a > b: __panic_slice("slice", a, b, n)
+    if a == b: return
+    __bit_make_unique(slot, pk)
+    __bit_range_fill_raw(slot[0] + 24, a, b, bit, pk)
+
+__bit_popcount64 = (x: u64) -> int:
+    v = x - ((x >> 1) & 0x5555555555555555)
+    v = (v & 0x3333333333333333) + ((v >> 2) & 0x3333333333333333)
+    v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0F
+    int((v * 0x0101010101010101) >> 56)
+
+__bit_ctz64 = (x: u64) -> int:
+    v = x
+    n = 0
+    if (v & u64(0xFFFFFFFF)) == 0: n += 32; v = v >> 32
+    if (v & u64(0xFFFF)) == 0: n += 16; v = v >> 16
+    if (v & u64(0xFF)) == 0: n += 8; v = v >> 8
+    if (v & u64(0xF)) == 0: n += 4; v = v >> 4
+    if (v & u64(0x3)) == 0: n += 2; v = v >> 2
+    if (v & u64(0x1)) == 0: n += 1
+    n
+
+__bit_clz64 = (x: u64) -> int:
+    v = x
+    n = 0
+    if (v & u64(0xFFFFFFFF00000000)) == 0: n += 32; v = v << 32
+    if (v & u64(0xFFFF000000000000)) == 0: n += 16; v = v << 16
+    if (v & u64(0xFF00000000000000)) == 0: n += 8; v = v << 8
+    if (v & u64(0xF000000000000000)) == 0: n += 4; v = v << 4
+    if (v & u64(0xC000000000000000)) == 0: n += 2; v = v << 2
+    if (v & u64(0x8000000000000000)) == 0: n += 1
+    n
+
+__bit_count_ones = (p: *u8, pk: int) -> int:
+    if p == null: return 0
+    n = (p as *int)[1]
+    if n <= 0: return 0
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    data = p + 24
+    total = 0
+    if wbytes == 8:
+        q = data as *u64
+        loop i in [0..nw): total += __bit_popcount64(q[i])
+        return total
+    nbytes = nw * wbytes
+    q = data as *u64
+    qlen = nbytes >> 3
+    loop i in [0..qlen): total += __bit_popcount64(q[i])
+    loop j in [qlen << 3..nbytes): total += __bit_popcount64(u64(data[j]))
+    total
+
+__bit_any = (p: *u8, pk: int) -> bool:
+    if p == null: return false
+    n = (p as *int)[1]
+    if n <= 0: return false
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    data = p + 24
+    if wbytes == 8:
+        q = data as *u64
+        loop i in [0..nw):
+            if q[i] != u64(0): return true
+        return false
+    nbytes = nw * wbytes
+    q = data as *u64
+    qlen = nbytes >> 3
+    loop i in [0..qlen):
+        if q[i] != u64(0): return true
+    loop j in [qlen << 3..nbytes):
+        if data[j] != u8(0): return true
+    false
+
+__bit_all = (p: *u8, pk: int) -> bool:
+    if p == null: return true
+    n = (p as *int)[1]
+    if n <= 0: return true
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    full = n >> wshift
+    rem = n & (wbits - 1)
+    data = p + 24
+    fm = __bit_full_mask(pk)
+    if wbytes == 8:
+        q = data as *u64
+        loop i in [0..full):
+            if q[i] != fm: return false
+        if rem != 0: return q[full] == __bit_tail_mask(rem, pk)
+        return true
+    fbytes = full * wbytes
+    q = data as *u64
+    qlen = fbytes >> 3
+    all1 = ~u64(0)
+    loop i in [0..qlen):
+        if q[i] != all1: return false
+    loop j in [qlen << 3..fbytes):
+        if data[j] != u8(255): return false
+    if rem != 0: return __bit_word_get(data, full, wbytes) == __bit_tail_mask(rem, pk)
+    true
+
+__bit_index_of = (p: *u8, want: int, pk: int) -> int:
+    if p == null: return -1
+    n = (p as *int)[1]
+    if n <= 0: return -1
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    rem = n & (wbits - 1)
+    fm = __bit_full_mask(pk)
+    msb = (pk & 8) != 0
+    data = p + 24
+    loop i in [0..nw):
+        w = __bit_word_get(data, i, wbytes)
+        if want == 0:
+            w = (~w) & fm
+            if i + 1 == nw and rem != 0: w = w & __bit_tail_mask(rem, pk)
+        if w != u64(0):
+            bi = if msb: __bit_clz64(w << u64(64 - wbits)) else: __bit_ctz64(w)
+            return (i << wshift) + bi
+    -1
+
+__bit_not = (p: *u8, pk: int) -> *u8:
+    if p == null: return null
+    n = (p as *int)[1]
+    if n <= 0: return null
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    q = __arr_new_raw(nw, wbytes)
+    (q as *int)[1] = n
+    src = p + 24
+    dst = q + 24
+    if wbytes == 8:
+        sq = src as *u64
+        dq = dst as *u64
+        loop i in [0..nw): dq[i] = ~sq[i]
+    else:
+        nbytes = nw * wbytes
+        sq = src as *u64
+        dq = dst as *u64
+        qlen = nbytes >> 3
+        loop i in [0..qlen): dq[i] = ~sq[i]
+        loop j in [qlen << 3..nbytes): dst[j] = ~src[j]
+    __bit_clear_tail(dst, n, pk)
+    q
+
+__bit_eq = (a: *u8, b: *u8, pk: int) -> bool:
+    if a == b: return true
+    na = if a != null: (a as *int)[1] else: 0
+    nb = if b != null: (b as *int)[1] else: 0
+    if na != nb: return false
+    if na == 0: return true
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((na - 1) >> wshift) + 1
+    __mem_eq(a + 24, b + 24, nw * wbytes)
+
+__bit_to_words = (p: *u8, pk: int) -> *u8:
+    if p == null: return null
+    h = p as *int
+    n = h[1]
+    if n <= 0:
+        __rc_dec(p)
+        return null
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nw = ((n - 1) >> wshift) + 1
+    if h[0] == 1:
+        h[1] = nw
+        return p
+    q = __arr_new_raw(nw, wbytes)
+    (q as *int)[1] = nw
+    mem_copy(q + 24, p + 24, nw * wbytes)
+    __rc_dec(p)
+    q
+
+__bit_from_words = (p: *u8, pk: int) -> *u8:
+    if p == null: return null
+    h = p as *int
+    nw = h[1]
+    if nw <= 0:
+        __rc_dec(p)
+        return null
+    wshift = 2 + (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    nbits = nw << wshift
+    if h[0] == 1:
+        h[1] = nbits
+        return p
+    q = __arr_new_raw(nw, wbytes)
+    (q as *int)[1] = nbits
+    mem_copy(q + 24, p + 24, nw * wbytes)
+    __rc_dec(p)
+    q
+
+__bit_pack_from_bytes = (src: *u8, pk: int, v0: int, esz: int) -> *u8:
+    if src == null: return null
+    n = (src as *int)[1]
+    if n <= 0: return null
+    q = __bit_fill(n, 0, pk)
+    sdata = src + 24
+    ddata = q + 24
+    v0m = if esz == 1: v0 & 255 else if esz == 2: v0 & 65535 else if esz == 4: v0 & 4294967295 else: v0
+    loop i in [0..n):
+        v = if esz == 1: int(sdata[i]) else if esz == 2: int((sdata as *u16)[i]) else if esz == 4: int((sdata as *u32)[i]) else: (sdata as *int)[i]
+        if v != v0m: __bit_set_raw(ddata, i, 1, pk)
+    q
+
+__bit_unpack_to_bytes = (src: *u8, pk: int, v0: int, v1: int, esz: int) -> *u8:
+    if src == null: return null
+    n = (src as *int)[1]
+    if n <= 0: return null
+    q = __arr_new_raw(n, esz)
+    (q as *int)[1] = n
+    sdata = src + 24
+    ddata = q + 24
+    loop i in [0..n):
+        val = if __bit_get_raw(sdata, i, pk) != 0: v1 else: v0
+        if esz == 1: ddata[i] = u8(val)
+        else if esz == 2: (ddata as *i16)[i] = i16(val)
+        else if esz == 4: (ddata as *i32)[i] = i32(val)
+        else: (ddata as *int)[i] = val
+    q
+
+__bit_repack = (src: *u8, src_pk: int, dst_pk: int) -> *u8:
+    if src == null: return null
+    n = (src as *int)[1]
+    if n <= 0: return null
+    q = __bit_fill(n, 0, dst_pk)
+    sdata = src + 24
+    ddata = q + 24
+    loop i in [0..n):
+        if __bit_get_raw(sdata, i, src_pk) != 0: __bit_set_raw(ddata, i, 1, dst_pk)
+    q
+
+__bit_eq_cross = (a: *u8, apk: int, b: *u8, bpk: int, v0: int, esz: int) -> bool:
+    na = if a != null: (a as *int)[1] else: 0
+    nb = if b != null: (b as *int)[1] else: 0
+    if na != nb: return false
+    if na == 0: return true
+    adata = a + 24
+    bdata = b + 24
+    v0m = if esz == 1: v0 & 255 else if esz == 2: v0 & 65535 else if esz == 4: v0 & 4294967295 else: v0
+    loop i in [0..na):
+        ba = if apk > 0: __bit_get_raw(adata, i, apk) else: (if (if esz == 1: int(adata[i]) else if esz == 2: int((adata as *u16)[i]) else if esz == 4: int((adata as *u32)[i]) else: (adata as *int)[i]) != v0m: 1 else: 0)
+        bb = if bpk > 0: __bit_get_raw(bdata, i, bpk) else: (if (if esz == 1: int(bdata[i]) else if esz == 2: int((bdata as *u16)[i]) else if esz == 4: int((bdata as *u32)[i]) else: (bdata as *int)[i]) != v0m: 1 else: 0)
+        if ba != bb: return false
+    true
+
+__bit_atomic_set = (base: *u8, idx: int, pk: int, bit: int):
+    when TARGET == "wasm":
+        __bit_set_raw(base, idx, bit, pk)
+        return
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    wbytes = 1 << ((pk & 7) - 1)
+    wi = idx >> wshift
+    raw_bp = idx & (wbits - 1)
+    bp = if (pk & 8) != 0: (wbits - 1) - raw_bp else: raw_bp
+    a = (base + wi * wbytes) as int
+    p64 = (a & ~7) as *int
+    sh = ((a & 7) << 3) + bp
+    mask = 1 << sh
+    loop true:
+        old = p64[0]
+        next = if bit != 0: old | mask else: old & ~mask
+        if next == old: return
+        if __atomic_cas(p64, old, next) == old: return
+
+__bit_clear_row_tails = (slot: **u8, w: int, row_bits: int, outer: int, pk: int):
+    if slot[0] == null or outer <= 0 or row_bits <= w: return
+    wshift = 2 + (pk & 7)
+    wbits = 4 << (pk & 7)
+    rem = w & (wbits - 1)
+    if rem == 0: return
+    __bit_make_unique(slot, pk)
+    p = slot[0]
+    if p == null: return
+    wbytes = 1 << ((pk & 7) - 1)
+    row_words = row_bits >> wshift
+    mask = __bit_tail_mask(rem, pk)
+    data = p + 24
+    loop r in [0..outer):
+        wi = (r + 1) * row_words - 1
+        __bit_word_set(data, wi, wbytes, __bit_word_get(data, wi, wbytes) & mask)

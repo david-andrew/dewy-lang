@@ -27,6 +27,7 @@ from p"icount_ops.dewy" import (ic_mod ic_restore ic_switch)
 from p"ast.jo" import (NF_EXTERN decl_has_rest has_flag mk nkids nkids2 nodes set_list)
 from p"ast_access.dewy" import (ast_indirect_reset)
 from p"types.jo" import (T_FLOAT T_NEVER T_VOID is_int prune ts_dewy)
+from p"type_constructors.dewy" import (tb_packed_seen)
 from p"type_ops.dewy" import (get_struct_inst layout)
 from p"arena.jo" import (runtime_switches)
 from p"constant_checks.dewy" import (cc_reset)
@@ -303,8 +304,16 @@ check_program=(main_path:string):>void=>$unsafe {
     let k:PGWord=0
     let exp_added:array<bool>=fill(false export_decls.length)
     let entry_pending=ts_dewy
+    let packed_demanded=false
     loop true {
         k=run_pending_functions(k)
+        if tb_packed_seen and not packed_demanded {
+            packed_demanded=true
+            loop nm in ["__bit_get_raw" "__bit_set_raw" "__bit_fill" "__bit_copy" "__bit_clone" "__bit_make_unique" "__bit_grow" "__bit_push" "__bit_pop" "__bit_clear" "__bit_truncate" "__bit_resize" "__bit_insert" "__bit_remove" "__bit_slice_raw" "__bit_slice" "__bit_extend" "__bit_concat" "__bit_range_fill_raw" "__bit_range_fill" "__bit_count_ones" "__bit_any" "__bit_all" "__bit_index_of" "__bit_not" "__bit_eq" "__bit_to_words" "__bit_from_words" "__bit_pack_from_bytes" "__bit_unpack_to_bytes" "__bit_repack" "__bit_eq_cross" "__bit_atomic_set" "__bit_clear_row_tails"] {
+                runtime_demand(nm)
+            }
+            if k <? fns.length {continue}
+        }
         if entry_pending {
             # Both the initializer and main now have their complete error sets.
             entry_pending=false

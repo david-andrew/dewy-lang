@@ -25,7 +25,8 @@ from p"unit_ops.dewy" import (mk_quantity power_dimension quantity_delta_reading
 from p"@lib/core/str.jo" import (lower rfind)
 from p"effects.jo" import (loan_owners)
 from p"units.jo" import (is_quantity quantity_base)
-from p"numeric_library_types.dewy" import (is_nd)
+from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
+from p"packed_bits.dewy" import (pack_word_bits)
 from p"map_entry_places.dewy" import (is_map_entries_type)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"member_receivers.dewy" import (is_dewy_range_type)
@@ -41,7 +42,7 @@ from p"type_expression_forms.dewy" import (expr_as_type)
 from p"exact.jo" import (exact_shader_roots)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"embed_walk.dewy" import (embed_dir_walk)
-from p"type_ops.dewy" import (dt get_struct_inst int_policy layout mk_array mk_fn mk_generator mk_ptr unify)
+from p"type_ops.dewy" import (dt get_struct_inst int_policy layout mk_array mk_fn mk_generator mk_packed_ptr mk_ptr unify)
 from p"checker_generators.dewy" import (gen_extend_rewrite gen_iter_value_wrap)
 from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
@@ -68,7 +69,7 @@ from p"checks_static.dewy" import (assertion_refuted static_truth)
 from p"collection_checks.dewy" import (as_conversion)
 from p"call_argument_checks.dewy" import (arg_type nargs_check)
 from p"arena_ops.dewy" import (arena_check_result)
-from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
+from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U16 T_U32 T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"refinement_types.dewy" import (FactRequest RefAtom RefTerm)
@@ -240,9 +241,26 @@ ir_arrdata=(n:int64 args:array<int64> nargs:int64 permute:bool):>int64=>$unsafe 
         let t=arg_type(args 0 0)
         if tkind(representation_type(t)) =? 'array' {t=representation_type(t)}
         if types.ptr[t].kind =? 'str_' {r=T_RAWPTR}
-        else if types.ptr[t].kind =? 'array' {r=mk_ptr(IntrinsicExpressionsWord(types.ptr[t].elem))}
+        else if types.ptr[t].kind =? 'array' {
+            let pk=IntrinsicExpressionsWord(types.ptr[t].st)
+            if pk >? 0 {
+                if permute {
+                    r=mk_packed_ptr(IntrinsicExpressionsWord(types.ptr[t].elem) pk)
+                } else {
+                    let wt=match pk & 7 {
+                        <1> => T_U8
+                        <2> => T_U16
+                        <3> => T_U32
+                        _ => T_U64
+                    }
+                    r=mk_ptr(wt)
+                }
+            } else {
+                r=mk_ptr(IntrinsicExpressionsWord(types.ptr[t].elem))
+            }
+        }
         else {fatal(nodes.ptr[n].pos "data() needs an array or string")}
-        if not permute and refine_active and ref_storage_contract(t) {fatal(nodes.ptr[n].pos "mutable refinement access through raw data is not supported")}
+        if not permute and refine_active and types.ptr[t].st =? 0 and ref_storage_contract(t) {fatal(nodes.ptr[n].pos "mutable refinement access through raw data is not supported")}
         note_storage_access(args[0])
         if cx >=? 0 and types.ptr[t].kind =? 'array' {data_access_note(n args[0] IntrinsicExpressionsWord(ctxs.ptr[cx].inst))}
     ir_finish(n r)
@@ -784,6 +802,17 @@ ir_fill=(n:int64 args:array<int64> nargs:int64 expected:int64):>int64=>$unsafe {
             set_list(shape dims)
             ensure_bundled_import("std/nd.jo" "$dewy_fill" pos)
             let callee=mk('typeapply' pos)
+            if is_packed_nd(ex) {
+                let arr_t=prune(struct_targ(IntrinsicExpressionsWord(types.ptr[ex].st) 0))
+                let pk=IntrinsicExpressionsWord(types.ptr[arr_t].st)
+                nodes[callee].a=int32(bc_field(bc_ident("$dewy_fill" pos) "__pnd_full" pos))
+                set_list(callee [type_node_of(arr_t pos) type_node_of(element pos)])
+                let c=mk('call' pos)
+                nodes[c].a=int32(callee)
+                set_list(c [value shape bc_int(pack_word_bits(pk) pos)])
+                nodes[n]=nodes.ptr[c]
+                return check_expr(n expected)
+            }
             nodes[callee].a=int32(bc_field(bc_ident("$dewy_fill" pos) "__nd_full" pos))
             set_list(callee [type_node_of(element pos)])
             let c=mk('call' pos)

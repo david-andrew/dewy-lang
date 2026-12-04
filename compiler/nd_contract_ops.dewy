@@ -1,5 +1,5 @@
 $runtime_checks
-from p"numeric_library_types.dewy" import (is_nd)
+from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 
@@ -152,7 +152,10 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
         if atoms.length >? 0 {
             let predicate=ref_intern(atoms)
             nd_span(predicate nodes.ptr[p].pos)
-            if nd {runtime_fn("__nd_storage_valid");}
+            if nd {
+                if is_packed_nd(representation_type(params[i])) {runtime_fn("__pnd_storage_valid");}
+                else {runtime_fn("__nd_storage_valid");}
+            }
             let refined=mk_refined(params[i] predicate)
             nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
             if has_flag(p NF_MUT) {
@@ -189,7 +192,10 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     }
     let predicate=ref_intern(atoms)
     nd_span(predicate nodes.ptr[tn].pos)
-    if nd {runtime_fn("__nd_storage_valid");}
+    if nd {
+        if is_packed_nd(representation_type(result)) {runtime_fn("__pnd_storage_valid");}
+        else {runtime_fn("__nd_storage_valid");}
+    }
     let refined=mk_refined(result predicate)
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
@@ -254,7 +260,10 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
     }
     let predicate=ref_intern(atoms)
     nd_span(predicate nodes.ptr[tn].pos)
-    if nd {runtime_fn("__nd_storage_valid");}
+    if nd {
+        if is_packed_nd(representation_type(t)) {runtime_fn("__pnd_storage_valid");}
+        else {runtime_fn("__nd_storage_valid");}
+    }
     let refined=mk_refined(t predicate)
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
@@ -269,6 +278,11 @@ nd_ir_projection=(value:NdWord t:NdWord selector:NdWord):>int64=>$unsafe {
     if selector =? ND_STORAGE_VALID {
         let data_field=NdWord(structs.ptr[si].fields)
         let data=load_val(NdWord(fields.ptr[data_field].type) field_val_addr(data_field value) 0)
+        if structs.ptr[si].name =? "__PackedNDArray" {
+            let rb_field=NdWord(structs.ptr[si].fields) + 2
+            let rb=load_val(NdWord(fields.ptr[rb_field].type) field_val_addr(rb_field value) 0)
+            return e_call(rt("__pnd_storage_valid") [shape arr_len(data) rb] VI)
+        }
         return e_call(rt("__nd_storage_valid") [shape arr_len(data)] VI)
     }
     if selector =? -2 {return arr_len(shape)}
@@ -598,6 +612,13 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind >=? 160 {return fact_sequence_select(n @s values kind)}
     if kind not=? 111 and not (kind >=? 151 and kind <=? 153) and not fact_nd_reads_only(n) {fact_path_call_effects(n @s)}
     if kind =? 115 {return values[0]}
+    if kind =? 119 {
+        let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        fact_add_projection(@s FactProjection(result intern("shape") false fact_nd_shape(@s values[0])))
+        fact_add_projection(@s FactProjection(result ND_STORAGE_VALID false fact_new(@s FactBound(1 1 true) FactTerm(type=T_INT))))
+        fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
+        return result
+    }
     if kind >=? 150 and kind <=? 154 {return fact_nd_slice(n @s values kind)}
     if kind =? 114 {return fact_nd_download(n @s values[0])}
     if kind >=? 11 and kind <=? 15 {return fact_nd_remember(n @s values ntype(n))}
@@ -659,6 +680,11 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 17 {
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         fact_add_projection(@s FactProjection(result intern("shape") false values[1]))
+        if is_packed_nd(representation_type(ntype(n))) {
+            fact_add_projection(@s FactProjection(result ND_STORAGE_VALID false fact_new(@s FactBound(1 1 true) FactTerm(type=T_INT))))
+            fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
+            return result
+        }
         let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
         let length=fact_nd_count(@s values[1])
         fact_add_projection(@s FactProjection(data (-1) false length))

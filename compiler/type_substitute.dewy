@@ -4,7 +4,7 @@ from p"refinement_types.dewy" import (RefAtom)
 from p"refine_predicates.dewy" import (ref_atoms_intern)
 from p"checker_types.dewy" import (TypeInfo StructInfo)
 from p"type_inference.dewy" import (TypeInferenceInput tu_zonk tu_prune tu_has_var tu_targ tu_struct_targ)
-from p"type_constructors.dewy" import (tb_mk_secret tb_mk_array tb_mk_fixed tb_mk_ptr tb_mk_opt tb_mk_generator tb_mk_tuple tb_mk_cfn tb_mk_fn tb_mk_var)
+from p"type_constructors.dewy" import (tb_mk_secret tb_mk_array tb_mk_packed_array tb_mk_fixed tb_mk_packed_fixed tb_mk_ptr tb_mk_opt tb_mk_generator tb_mk_tuple tb_mk_cfn tb_mk_fn tb_mk_var)
 # Recursive full and partial substitution retain type IDs across constructors.
 # Partial requests share bindings by place; completed types stay canonical.
 SWord:type=int64<overflow='wrap'>
@@ -28,8 +28,8 @@ ts_subst=(t0:SWord targs:array<int64>):>SWord=>$unsafe {
     if k =? 'refined' {return ts_inputs[0].host[0].mk_refined(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_inputs[0].host[0].ref_subst(SWord(ts_inputs[0].types[0].ptr[t].st)  targs  false))}
     if k =? 'quantity' {return ts_inputs[0].host[0].mk_quantity(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  SWord(ts_inputs[0].types[0].ptr[t].st)  0  SWord(ts_inputs[0].types[0].ptr[t].bits))}
     if k =? 'secret' {return tb_mk_secret(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-    if k =? 'array' {return tb_mk_array(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
-    if k =? 'fixed' {return tb_mk_fixed(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_fixed_len(t))}
+    if k =? 'array' {return tb_mk_packed_array(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs) SWord(ts_inputs[0].types[0].ptr[t].st))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs)  ts_fixed_len(t) SWord(ts_inputs[0].types[0].ptr[t].st))}
     if k =? 'ptr' {return tb_mk_ptr(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
     if k =? 'opt' {return tb_mk_opt(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
     if k =? 'generator' {return tb_mk_generator(ts_subst(SWord(ts_inputs[0].types[0].ptr[t].elem)  targs))}
@@ -58,12 +58,12 @@ ts_partial=(pat0:SWord @binds:array<int64>):>SWord=>$unsafe {
         if binds[id] =? 0 {binds[id] = tb_mk_var()}
         return binds[id]
     }
-    if k =? 'array' {return tb_mk_array(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
+    if k =? 'array' {return tb_mk_packed_array(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds) SWord(ts_inputs[0].types[0].ptr[pat].st))}
     if k =? 'callable' {return ts_inputs[0].host[0].mk_callable_contract(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_inputs[0].host[0].effect_subst(SWord(ts_inputs[0].types[0].ptr[pat].st)  binds  false)  SWord(ts_inputs[0].types[0].ptr[pat].bits))}
     if k =? 'refined' {return ts_inputs[0].host[0].mk_refined(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_inputs[0].host[0].ref_subst(SWord(ts_inputs[0].types[0].ptr[pat].st)  binds  false))}
     if k =? 'quantity' {return ts_inputs[0].host[0].mk_quantity(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  SWord(ts_inputs[0].types[0].ptr[pat].st)  0  SWord(ts_inputs[0].types[0].ptr[pat].bits))}
     if k =? 'secret' {return tb_mk_secret(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
-    if k =? 'fixed' {return tb_mk_fixed(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_fixed_len(pat))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds)  ts_fixed_len(pat) SWord(ts_inputs[0].types[0].ptr[pat].st))}
     if k =? 'ptr' {return tb_mk_ptr(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
     if k =? 'opt' {return tb_mk_opt(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}
     if k =? 'generator' {return tb_mk_generator(ts_partial(SWord(ts_inputs[0].types[0].ptr[pat].elem) @binds))}

@@ -1268,3 +1268,452 @@ sum = (m: bool[,], axis: int) -> __dewy_int[,]:
         loop i in 0.. and flag in m.data:
             if flag: counts[(i / inner / width) * inner + i % inner] += 1
     NDArray(counts.map((n: int): __mi_word(n)), shape)
+
+# ---------------- packed n-dimensional arrays (row-aligned words) ----------------
+struct __PackedNDArray[A, T]:
+    data: A
+    shape: int[]
+    row_bits: int
+    word_bits: int
+
+__pnd_row_bits = (w: int, wbits: int) -> int:
+    if w <= 0: return 0
+    if w > 9223372036854775807 - (wbits - 1): __out_of_memory()
+    ((w + wbits - 1) / wbits) * wbits
+
+__pnd_outer = (shape: int[]) -> int:
+    r = shape.len()
+    if r <= 1: return 1
+    loop i in [0..r - 1):
+        if shape[i] == 0: return 0
+    n = 1
+    loop i in [0..r - 1):
+        if n > 9223372036854775807 / shape[i]: __out_of_memory()
+        n *= shape[i]
+    n
+
+__pnd_storage_valid = (shape: int[], length: int, row_bits: int) -> int:
+    if row_bits < 0: return 0
+    r = shape.len()
+    if r == 0: return if length == 0 and row_bits == 0: 1 else: 0
+    zero = false
+    loop d in shape:
+        if d < 0: return 0
+        if d == 0: zero = true
+    if zero: return if length == 0: 1 else: 0
+    if row_bits < shape[r - 1]: return 0
+    outer = 1
+    loop i in [0..r - 1):
+        d = shape[i]
+        if outer > length / d: return 0
+        outer *= d
+    if outer > length / row_bits: return 0
+    if outer * row_bits == length: 1 else: 0
+
+# Lowered directly to __bit_clear_row_tails(&data, w, row_bits, outer, pk).
+__pnd_clear_tails[A] = (data: mut A, w: int, row_bits: int, outer: int):
+    return
+
+__pnd_full[A, T] = (value: T, shape: int[], wbits: int) -> __PackedNDArray[A, T]:
+    r = shape.len()
+    if r == 0:
+        empty: A
+        return __PackedNDArray[A, T](empty, shape, 0, wbits)
+    w = shape[r - 1]
+    rb = __pnd_row_bits(w, wbits)
+    outer = __pnd_outer(shape)
+    total = 0
+    if rb > 0 and outer > 0:
+        if outer > 9223372036854775807 / rb: __out_of_memory()
+        total = outer * rb
+    d: A = fill(value, total)
+    if rb > w and outer > 0: __pnd_clear_tails(d, w, rb, outer)
+    __PackedNDArray[A, T](d, shape, rb, wbits)
+
+__pnd_check_words = (nbits: int, shape: int[], wbits: int) -> int:
+    nwords = nbits / wbits
+    loop d in shape:
+        if d < 0: panic("array dimensions must be nonnegative")
+    r = shape.len()
+    if r == 0:
+        if nwords != 0: panic("transmute expected 0 words for empty shape, found {nwords}")
+        return 0
+    w = shape[r - 1]
+    rb = __pnd_row_bits(w, wbits)
+    outer = __pnd_outer(shape)
+    row_words = rb / wbits
+    expected = 0
+    if row_words > 0 and outer > 0:
+        if outer > 9223372036854775807 / row_words: __out_of_memory()
+        expected = outer * row_words
+    if nwords != expected: panic("transmute expected {expected} words for shape {__shape_str(shape)}, found {nwords}")
+    rb
+
+__pnd_wrap[A, T] = (data: A, shape: int[], row_bits: int, wbits: int) -> __PackedNDArray[A, T]:
+    m = __PackedNDArray[A, T](data, shape, row_bits, wbits)
+    r = shape.len()
+    if r > 0:
+        w = shape[r - 1]
+        if row_bits > w and m.data.len() > 0:
+            __pnd_clear_tails(m.data, w, row_bits, m.data.len() / row_bits)
+    m
+
+__pnd_not[A] = (m: __PackedNDArray[A, bool]) -> __PackedNDArray[A, bool]:
+    inv = not m.data
+    r = m.shape.len()
+    if r > 0:
+        w = m.shape[r - 1]
+        if m.row_bits > w and inv.len() > 0:
+            __pnd_clear_tails(inv, w, m.row_bits, inv.len() / m.row_bits)
+    __PackedNDArray[A, bool](inv, m.shape, m.row_bits, m.word_bits)
+
+__pnd_repack_to_pnd[A, T] = (m: T[,], wbits: int) -> __PackedNDArray[A, T]:
+    r = m.shape.len()
+    if r == 0 or m.data.len() == 0:
+        empty: A
+        return __PackedNDArray[A, T](empty, m.shape, (if r == 0: 0 else: __pnd_row_bits(m.shape[r - 1], wbits)), wbits)
+    w = m.shape[r - 1]
+    rb = __pnd_row_bits(w, wbits)
+    outer = __pnd_outer(m.shape)
+    if rb > 0 and outer > 9223372036854775807 / rb: __out_of_memory()
+    out: A = fill(m.data[0], outer * rb)
+    loop row in [0..outer):
+        sbase = row * w
+        dbase = row * rb
+        loop c in [0..w): out[dbase + c] = m.data[sbase + c]
+    if rb > w: __pnd_clear_tails(out, w, rb, outer)
+    __PackedNDArray[A, T](out, m.shape, rb, wbits)
+
+__pnd_repack_to_nd[A, T] = (m: __PackedNDArray[A, T]) -> T[,]:
+    n = __nd_extent(m.shape)
+    out: T[]
+    if n == 0 or m.shape.len() == 0: return NDArray(out, m.shape)
+    w = m.shape[m.shape.len() - 1]
+    outer = __pnd_outer(m.shape)
+    out.reserve(n)
+    loop row in [0..outer):
+        sbase = row * m.row_bits
+        loop c in [0..w): out.push(m.data[sbase + c])
+    NDArray(out, m.shape)
+
+__pnd_repack_pnd[B, A, T] = (m: __PackedNDArray[A, T], wbits: int) -> __PackedNDArray[B, T]:
+    r = m.shape.len()
+    n = __nd_extent(m.shape)
+    if r == 0 or n == 0:
+        empty: B
+        return __PackedNDArray[B, T](empty, m.shape, (if r == 0: 0 else: __pnd_row_bits(m.shape[r - 1], wbits)), wbits)
+    w = m.shape[r - 1]
+    rb = __pnd_row_bits(w, wbits)
+    outer = __pnd_outer(m.shape)
+    if rb > 0 and outer > 9223372036854775807 / rb: __out_of_memory()
+    out: B = fill(m.data[0], outer * rb)
+    loop row in [0..outer):
+        sbase = row * m.row_bits
+        dbase = row * rb
+        loop c in [0..w): out[dbase + c] = m.data[sbase + c]
+    if rb > w: __pnd_clear_tails(out, w, rb, outer)
+    __PackedNDArray[B, T](out, m.shape, rb, wbits)
+
+ndim[A, T] = (m: __PackedNDArray[A, T]) -> int: m.shape.len()
+size[A, T] = (m: __PackedNDArray[A, T]) -> int: __nd_extent(m.shape)
+len[A, T] = (m: __PackedNDArray[A, T]) -> int:
+    if m.shape.len() == 0: return 0
+    m.shape[0]
+rows[A, T] = (m: __PackedNDArray[A, T]) -> int:
+    if m.shape.len() != 2: __rank_panic(m.shape, 2)
+    m.shape[0]
+cols[A, T] = (m: __PackedNDArray[A, T]) -> int:
+    if m.shape.len() != 2: __rank_panic(m.shape, 2)
+    m.shape[1]
+row[A, T] = (m: __PackedNDArray[A, T], i: int) -> A:
+    if m.shape.len() != 2: __rank_panic(m.shape, 2)
+    if i < 0 or i >= m.shape[0]: __index_panic([i], m.shape)
+    base = i * m.row_bits
+    m.data[base..base + m.shape[1])
+col[A, T] = (m: __PackedNDArray[A, T], j: int) -> A:
+    if m.shape.len() != 2: __rank_panic(m.shape, 2)
+    if j < 0 or j >= m.shape[1]: __index_panic([j], m.shape)
+    out: A
+    out.reserve(m.shape[0])
+    loop i in [0..m.shape[0]): out.push(m.data[i * m.row_bits + j])
+    out
+flatten[A, T] = (m: __PackedNDArray[A, T]) -> A:
+    n = __nd_extent(m.shape)
+    if m.data.len() == n: return m.data
+    out: A
+    if n == 0 or m.shape.len() == 0: return out
+    w = m.shape[m.shape.len() - 1]
+    outer = __pnd_outer(m.shape)
+    out.reserve(n)
+    loop r in [0..outer):
+        base = r * m.row_bits
+        out.extend(m.data[base..base + w))
+    out
+
+__pnd_offset2 = (s: int[], rb: int, i: int, j: int) -> int:
+    if s.len() != 2: __rank_panic(s, 2)
+    if i < 0 or i >= s[0] or j < 0 or j >= s[1]: __index_panic([i, j], s)
+    i * rb + j
+
+__pnd_offset3 = (s: int[], rb: int, i: int, j: int, k: int) -> int:
+    if s.len() != 3: __rank_panic(s, 3)
+    if i < 0 or i >= s[0] or j < 0 or j >= s[1] or k < 0 or k >= s[2]: __index_panic([i, j, k], s)
+    (i * s[1] + j) * rb + k
+
+__pnd_offset4 = (s: int[], rb: int, i: int, j: int, k: int, l: int) -> int:
+    if s.len() != 4: __rank_panic(s, 4)
+    if i < 0 or i >= s[0] or j < 0 or j >= s[1] or k < 0 or k >= s[2] or l < 0 or l >= s[3]: __index_panic([i, j, k, l], s)
+    ((i * s[1] + j) * s[2] + k) * rb + l
+
+([])[A, T] = (m: __PackedNDArray[A, T], i: int) -> T:
+    if m.shape.len() != 1: __rank_panic(m.shape, 1)
+    if i < 0 or i >= m.shape[0]: __index_panic([i], m.shape)
+    m.data[i]
+([])[A, T] = (m: __PackedNDArray[A, T], i: int, j: int) -> T: m.data[__pnd_offset2(m.shape, m.row_bits, i, j)]
+([])[A, T] = (m: __PackedNDArray[A, T], i: int, j: int, k: int) -> T: m.data[__pnd_offset3(m.shape, m.row_bits, i, j, k)]
+([])[A, T] = (m: __PackedNDArray[A, T], i: int, j: int, k: int, l: int) -> T: m.data[__pnd_offset4(m.shape, m.row_bits, i, j, k, l)]
+
+([]=)[A, T] = (m: mut __PackedNDArray[A, T], i: int, v: T):
+    if m.shape.len() != 1: __rank_panic(m.shape, 1)
+    if i < 0 or i >= m.shape[0]: __index_panic([i], m.shape)
+    m.data[i] = v
+([]=)[A, T] = (m: mut __PackedNDArray[A, T], i: int, j: int, v: T): m.data[__pnd_offset2(m.shape, m.row_bits, i, j)] = v
+([]=)[A, T] = (m: mut __PackedNDArray[A, T], i: int, j: int, k: int, v: T): m.data[__pnd_offset3(m.shape, m.row_bits, i, j, k)] = v
+([]=)[A, T] = (m: mut __PackedNDArray[A, T], i: int, j: int, k: int, l: int, v: T): m.data[__pnd_offset4(m.shape, m.row_bits, i, j, k, l)] = v
+
+__shape_rank[A, T] = (m: __PackedNDArray[A, T], rank: int):
+    if __pnd_storage_valid(m.shape, m.data.len(), m.row_bits) == 0: panic("array data does not match its shape")
+    if m.shape.len() != rank: panic("expected an array of {rank} dimensions, found one of shape {__shape_str(m.shape)}")
+__shape_dim[A, T] = (m: __PackedNDArray[A, T], axis: int) -> int: m.shape[axis]
+__shape_check[A, T] = (m: __PackedNDArray[A, T], axis: int, size: int):
+    if m.shape[axis] != size: panic("expected dimension {axis} to be {size}, found an array of shape {__shape_str(m.shape)}")
+__shape_value[A, T] = (m: __PackedNDArray[A, T], dims: int[]) -> __PackedNDArray[A, T]:
+    if m.shape != dims: panic("expected an array of shape {__shape_str(dims)}, found one of shape {__shape_str(m.shape)}")
+    m
+__nd_length[A, T] = (m: __PackedNDArray[A, T]) -> int[]: m.shape
+__nd_1d[A, T] = (m: __PackedNDArray[A, T]) -> A:
+    if m.shape.len() != 1: panic("an array of shape {__shape_str(m.shape)} where a 1-D one is expected")
+    if m.data.len() == m.shape[0]: return m.data
+    m.data[..m.shape[0])
+
+__pnd_runs = (shape: int[], rb: int, axes: __NDAxis[]) -> int[]:
+    out: int[]
+    rank = shape.len()
+    if rank == 0: return out
+    loop axis in axes:
+        if __nd_axis_count(axis) == 0: return out
+    if rank == 1: return [axes[0].selection._first]
+    if rank == 2:
+        cnt = __nd_axis_count(axes[0])
+        offset = axes[0].selection._first * rb + axes[1].selection._first
+        stride = __nd_axis_delta(axes[0]) * rb
+        out.reserve(cnt)
+        loop i in [0..cnt):
+            out.push(offset)
+            offset += stride
+        return out
+    ix = [loop axis in axes: axis.selection._first]
+    digits = fill(0, rank)
+    loop:
+        outer_ix = 0
+        loop d in [0..rank - 1): outer_ix = outer_ix * shape[d] + ix[d]
+        out.push(outer_ix * rb + ix[rank - 1])
+        d = rank - 2
+        loop d >= 0:
+            digits[d] += 1
+            if digits[d] < __nd_axis_count(axes[d]):
+                ix[d] += __nd_axis_delta(axes[d])
+                break
+            digits[d] = 0
+            ix[d] = axes[d].selection._first
+            d -= 1
+        if d < 0: break
+    out
+
+__pnd_offsets = (shape: int[], rb: int, axes: __NDAxis[]) -> int[]:
+    picks = [loop axis in axes: __nd_axis_indices(axis)]
+    out: int[]
+    rank = shape.len()
+    loop p in picks:
+        if p.len() == 0: return out
+    digits = fill(0, rank)
+    loop:
+        outer_ix = 0
+        loop d in [0..rank - 1): outer_ix = outer_ix * shape[d] + picks[d][digits[d]]
+        out.push(outer_ix * rb + picks[rank - 1][digits[rank - 1]])
+        d = rank - 1
+        loop d >= 0:
+            digits[d] += 1
+            if digits[d] < picks[d].len(): break
+            digits[d] = 0
+            d -= 1
+        if d < 0: break
+    out
+
+__nd_slice[A, T] = (m: __PackedNDArray[A, T], spec: __NDAxis[]) -> __PackedNDArray[A, T]:
+    axes = __nd_bound_part(m.shape, spec)
+    shape: int[]
+    n = 1
+    loop axis in axes:
+        cnt = __nd_axis_count(axis)
+        n *= cnt
+        if axis.flags & 1 != 0: shape.push(cnt)
+    r = shape.len()
+    w = if r == 0: 0 else: shape[r - 1]
+    rb = if r == 0: 0 else: __pnd_row_bits(w, m.word_bits)
+    if n == 0 or r == 0:
+        empty: A
+        return __PackedNDArray[A, T](empty, shape, rb, m.word_bits)
+    outer = __pnd_outer(shape)
+    out: A = fill(m.data[0], outer * rb)
+    if __nd_picked(axes):
+        row_i = 0
+        col_i = 0
+        loop offset in __pnd_offsets(m.shape, m.row_bits, axes):
+            out[row_i * rb + col_i] = m.data[offset]
+            col_i += 1
+            if col_i == w:
+                col_i = 0
+                row_i += 1
+        if rb > w: __pnd_clear_tails(out, w, rb, outer)
+        return __PackedNDArray[A, T](out, shape, rb, m.word_bits)
+    last = axes[axes.len() - 1]
+    cnt = __nd_axis_count(last)
+    delta = __nd_axis_delta(last)
+    row_i = 0
+    col_i = 0
+    loop offset in __pnd_runs(m.shape, m.row_bits, axes):
+        index = offset
+        loop j in [0..cnt):
+            out[row_i * rb + col_i] = m.data[index]
+            index += delta
+            col_i += 1
+            if col_i == w:
+                col_i = 0
+                row_i += 1
+    if rb > w: __pnd_clear_tails(out, w, rb, outer)
+    __PackedNDArray[A, T](out, shape, rb, m.word_bits)
+
+__nd_slice_set[A, T] = (m: mut __PackedNDArray[A, T], spec: __NDAxis[], value: T):
+    axes = __nd_bound_part(m.shape, spec)
+    if axes.len() == 0: return
+    if __nd_picked(axes):
+        loop offset in __pnd_offsets(m.shape, m.row_bits, axes): m.data[offset] = value
+        return
+    last = axes[axes.len() - 1]
+    cnt = __nd_axis_count(last)
+    delta = __nd_axis_delta(last)
+    loop offset in __pnd_runs(m.shape, m.row_bits, axes):
+        index = offset
+        loop j in [0..cnt):
+            m.data[index] = value
+            index += delta
+
+__nd_slice_set[A, T] = (m: mut __PackedNDArray[A, T], spec: __NDAxis[], values: A):
+    axes = __nd_bound_part(m.shape, spec)
+    n = 1
+    loop axis in axes: n *= __nd_axis_count(axis)
+    if values.len() != n: panic("assigning {values.len()} elements to a part of {n}")
+    if n == 0 or axes.len() == 0: return
+    if __nd_picked(axes):
+        loop k in 0.. and offset in __pnd_offsets(m.shape, m.row_bits, axes): m.data[offset] = values[k]
+        return
+    last = axes[axes.len() - 1]
+    cnt = __nd_axis_count(last)
+    delta = __nd_axis_delta(last)
+    k = 0
+    loop offset in __pnd_runs(m.shape, m.row_bits, axes):
+        index = offset
+        loop j in [0..cnt):
+            m.data[index] = values[k]
+            index += delta
+            k += 1
+
+__nd_slice_set[A, T] = (m: mut __PackedNDArray[A, T], spec: __NDAxis[], values: __PackedNDArray[A, T]):
+    __nd_slice_set(m, spec, flatten(values))
+
+count[A, T] = (m: __PackedNDArray[A, T], value: T) -> int:
+    n = __nd_extent(m.shape)
+    c = count(m.data, value)
+    pad = m.data.len() - n
+    if pad > 0 and m.data[m.shape[m.shape.len() - 1]] == value: c -= pad
+    c
+
+count[A, T] = (m: __PackedNDArray[A, T], f: (T) -> bool) -> int:
+    n = __nd_extent(m.shape)
+    if n == 0 or m.shape.len() == 0: return 0
+    w = m.shape[m.shape.len() - 1]
+    outer = __pnd_outer(m.shape)
+    c = 0
+    loop r in [0..outer):
+        base = r * m.row_bits
+        loop j in [0..w):
+            if f(m.data[base + j]): c += 1
+    c
+
+any[A] = (m: __PackedNDArray[A, bool]) -> bool: any(m.data)
+all[A] = (m: __PackedNDArray[A, bool]) -> bool: count(m.data, true) == __nd_extent(m.shape)
+
+(==)[A, B, T] = (a: __PackedNDArray[A, T], b: __PackedNDArray[B, T]) -> bool:
+    if a.shape != b.shape: return false
+    if a.row_bits == b.row_bits: return a.data == b.data
+    n = __nd_extent(a.shape)
+    if n == 0 or a.shape.len() == 0: return true
+    w = a.shape[a.shape.len() - 1]
+    outer = __pnd_outer(a.shape)
+    loop r in [0..outer):
+        ab = r * a.row_bits
+        bb = r * b.row_bits
+        loop j in [0..w):
+            if a.data[ab + j] != b.data[bb + j]: return false
+    true
+
+(==)[A, T] = (a: __PackedNDArray[A, T], b: T[,]) -> bool:
+    if a.shape != b.shape: return false
+    n = __nd_extent(a.shape)
+    if n == 0 or a.shape.len() == 0: return true
+    w = a.shape[a.shape.len() - 1]
+    outer = __pnd_outer(a.shape)
+    loop r in [0..outer):
+        ab = r * a.row_bits
+        bb = r * w
+        loop j in [0..w):
+            if a.data[ab + j] != b.data[bb + j]: return false
+    true
+
+(==)[A, T] = (a: T[,], b: __PackedNDArray[A, T]) -> bool: b == a
+(==)[A, T] = (a: __PackedNDArray[A, T], b: A) -> bool: a.shape.len() == 1 and a.data[..a.shape[0]) == b
+(==)[A, T] = (a: A, b: __PackedNDArray[A, T]) -> bool: b == a
+
+__fmt[A, T] = (buf: mut u8[], m: __PackedNDArray[A, T]):
+    __fmt_pnd(buf, m.data, m.shape, m.row_bits, 0, 0)
+
+__fmt_elem[A, T] = (buf: mut u8[], m: __PackedNDArray[A, T]):
+    __fmt_pnd(buf, m.data, m.shape, m.row_bits, 0, 0)
+
+__fmt_pnd[A] = (buf: mut u8[], data: A, shape: int[], rb: int, dim: int, start: int):
+    r = shape.len() - dim
+    __buf_byte(buf, '[')
+    if r <= 1:
+        n = 1
+        if r == 1: n = shape[dim]
+        loop i in [0..n):
+            if i > 0: __buf_byte(buf, ' ')
+            __fmt_elem(buf, data[start + i])
+    else if r == 2:
+        c = shape[dim + 1]
+        loop i in [0..shape[dim]):
+            if i > 0: __buf_append_str(buf, "; ")
+            loop j in [0..c):
+                if j > 0: __buf_byte(buf, ' ')
+                __fmt_elem(buf, data[start + i * rb + j])
+    else:
+        sub_outer = 1
+        loop d in [dim + 1..shape.len() - 1): sub_outer *= shape[d]
+        sub = sub_outer * rb
+        loop i in [0..shape[dim]):
+            if i > 0: __buf_append_str(buf, ", ")
+            __fmt_pnd(buf, data, shape, rb, dim + 1, start + i * sub)
+        __buf_byte(buf, ']')
+        return
+    __buf_byte(buf, ']')

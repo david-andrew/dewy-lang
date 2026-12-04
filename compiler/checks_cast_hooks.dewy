@@ -19,25 +19,28 @@ from p"check.jo" import (fns prelude syms)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"expr.jo" import (last_checked)
-from p"numeric_library_types.dewy" import (bundled_bigint_type)
+from p"numeric_library_types.dewy" import (bundled_bigint_type is_packed_nd)
+from p"packed_bits.dewy" import (pack_word_bits)
+from p"checker_import_discovery.dewy" import (ensure_bundled_import)
+from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"collection_checks.dewy" import (as_conversion)
 from p"time_grid_types.dewy" import grid_conversion
 from p"expr_hints.dewy" import (array_elems_gap_text)
 from p"checks_thin_expr.dewy" import (bare_fn_error is_map_type str_set_unnumbered)
 from p"checks_call_hints.dewy" import (a_type)
 from p"checks_compare_hints.dewy" import (bare_variant_hint variant_hint_for)
-from p"checks_builders.dewy" import (bc_call bc_ident bc_str)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_method bc_stmt bc_str)
 from p"float_ops.dewy" import (float_key_obligation key_holds_float)
 from p"ide_text.dewy" import (ide_complete_variants)
 from p"ide_index.dewy" import (ide_variant_ref)
 from p"ide_ops.dewy" import (ide_fn_ref)
 from p"lower_storage.dewy" import (V)
-from p"node_store.dewy" import (Node node_with_sval)
-from p"refine_metadata.dewy" import (refine_storage ref_storage_contract)
+from p"node_store.dewy" import (Node node_aux2 node_with_aux2 node_with_sval)
+from p"refine_metadata.dewy" import (refine_storage ref_storage_contract representation_type)
 from p"refine_rare.dewy" import (str_set_coerce refine_coerce)
 from p"secret_checks.dewy" import (secret_hint)
-from p"types.jo" import (T_STR is_union prune tsize type_eq types)
-from p"type_ops.dewy" import (dt get_struct_inst type_str union_index)
+from p"types.jo" import (T_INT T_STR is_union prune struct_targ structs tsize type_eq types)
+from p"type_ops.dewy" import (dt get_struct_inst mk_array type_str union_index)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (quantity_as_unit quantity_unit_syntax)
 from p"util.jo" import (files intern name_of pos_file pos_off)
@@ -78,6 +81,67 @@ cast_helper=(n:int64 a:int64 decode:bool expected:int64):>int64=>$unsafe {
 }
 # (a record's own conversion, `__as__ = (x:T):>U => ...`: `x as U` calls it)
 cast_record=(n:int64 a:int64 ft:int64 tt:int64):>int64=>$unsafe {
+    if node_aux2(nodes.ptr[n].op_ext) =? 1 {
+        let pos=nodes.ptr[n].pos
+        let ft0=representation_type(ft)
+        let tt0=representation_type(tt)
+        if is_packed_nd(ft0) and types.ptr[tt0].kind =? 'array' and types.ptr[tt0].st =? 0 {
+            let da=prune(struct_targ(CastHookWord(types.ptr[ft0].st) 0))
+            let pk=CastHookWord(types.ptr[da].st)
+            let te=prune(CastHookWord(types.ptr[tt0].elem))
+            if types.ptr[te].kind =? 'int_' and not types.ptr[te].sign and CastHookWord(types.ptr[te].bits) =? pack_word_bits(pk) {
+                nodes.ptr[n].type=int32(tt0)
+                add_flag(n NF_CHECKED)
+                last_checked=n
+                return tt0
+            }
+            return 0
+        }
+        if types.ptr[ft0].kind =? 'array' and types.ptr[ft0].st =? 0 and is_packed_nd(tt0) {
+            let da=prune(struct_targ(CastHookWord(types.ptr[tt0].st) 0))
+            let et=prune(struct_targ(CastHookWord(types.ptr[tt0].st) 1))
+            let pk=CastHookWord(types.ptr[da].st)
+            let fe=prune(CastHookWord(types.ptr[ft0].elem))
+            if types.ptr[fe].kind not=? 'int_' or types.ptr[fe].sign or CastHookWord(types.ptr[fe].bits) not=? pack_word_bits(pk) {return 0}
+            let tn=CastHookWord(nodes.ptr[n].b)
+            if tn =? 0 or nodes.ptr[tn].kind not=? 'tarray' or nodes.ptr[tn].ival not=? 1 or nkids(tn) <? 2 {
+                fatal(pos "transmute to a multi-dimensional packed array requires length=[...] dimensions")
+            }
+            let wbits=pack_word_bits(pk)
+            let dims:array<int64>=[]
+            loop i in [0..nkids(tn)) {dims.push(kid(tn i))}
+            let shape=mk('array' pos)
+            set_list(shape dims)
+            ensure_bundled_import("std/nd.jo" "$dewy_pnd" pos)
+            let sname="$pnd_s_{n}"
+            let bname="$pnd_b_{n}"
+            let rname="$pnd_r_{n}"
+            add_flag(a NF_CHECKED)
+            let xcast=mk('cast' pos)
+            nodes.ptr[xcast].a=int32(a)
+            nodes.ptr[xcast].b=int32(type_node_of(da pos))
+            nodes.ptr[xcast].op_ext=node_with_aux2(nodes.ptr[xcast].op_ext 1)
+            let st_s=bc_let(sname shape pos)
+            nodes.ptr[st_s].a=int32(type_node_of(mk_array(T_INT) pos))
+            let st_b=bc_let(bname xcast pos)
+            let nbits=bc_call("len" [bc_ident(bname pos)] pos)
+            let check_fn=bc_field(bc_ident("$dewy_pnd" pos) "__pnd_check_words" pos)
+            let check_call=mk('call' pos)
+            nodes.ptr[check_call].a=int32(check_fn)
+            set_list(check_call [nbits bc_ident(sname pos) bc_int(wbits pos)])
+            let st_r=bc_let(rname check_call pos)
+            let wrap_ta=mk('typeapply' pos)
+            nodes.ptr[wrap_ta].a=int32(bc_field(bc_ident("$dewy_pnd" pos) "__pnd_wrap" pos))
+            set_list(wrap_ta [type_node_of(da pos) type_node_of(et pos)])
+            let wrap_call=mk('call' pos)
+            nodes.ptr[wrap_call].a=int32(wrap_ta)
+            set_list(wrap_call [bc_ident(bname pos) bc_ident(sname pos) bc_ident(rname pos) bc_int(wbits pos)])
+            let blk=bc_block([st_s st_b st_r bc_stmt(wrap_call pos)] pos)
+            nodes.ptr[n]=nodes.ptr[blk]
+            return check_expr(n tt)
+        }
+        return 0
+    }
     let conv=as_conversion(ft tt)
     if conv =? 0 {return grid_conversion(n a ft tt true)}
     add_flag(a NF_CHECKED)

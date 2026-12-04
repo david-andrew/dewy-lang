@@ -1,0 +1,33 @@
+$runtime_checks
+
+Bitmap:type = array<bool packed=uint8 bit_order='msb_first'>
+
+main = () => {
+    # ISO 8583 bitmap roundtrip (msb_first bytes)
+    let bm:Bitmap = fill(false 64)
+    loop f in [2 3 4 7 11 64] { bm[f - 1] = true }
+    let wire = bm transmute array<uint8>
+    $runtime_assert (wire =? [uint8(114) uint8(32) uint8(0) uint8(0) uint8(0) uint8(0) uint8(0) uint8(1)])
+
+    # Shared transmute preserves original
+    let bm2 = wire transmute Bitmap
+    $runtime_assert (bm2 =? bm)
+    bm2[0] = true
+    $runtime_assert (not bm[0] and bm2[0] and wire[0] =? uint8(114))
+
+    # .ptr returns ptr<W> (word pointer)
+    let w64:array<bool packed=uint64> = fill(false 128)
+    w64[0] = true; w64[63] = true; w64[65] = true
+    let p:ptr<uint64> = w64.ptr
+    let lo_word:uint64 = $unsafe p[0]
+    let hi_word:uint64 = $unsafe p[1]
+    $runtime_assert (lo_word =? (uint64(1) | (uint64(1) << uint64(63))) and hi_word =? uint64(2))
+
+    # Unpacked .ptr stays ptr<bool>
+    let plain:array<bool packed=false> = [true false true]
+    let pb:ptr<bool> = plain.ptr
+    let b0:bool = $unsafe pb[0]
+    let b1:bool = $unsafe pb[1]
+    $runtime_assert (b0 and not b1)
+    printl("ok")
+}

@@ -53,11 +53,14 @@ from p"character_literals.dewy" import (charlike charlike_to_int)
 from p"callable_compatibility.dewy" import (callable_fits)
 from p"effect_contracts.dewy" import (callable_base callable_contract effect_contract_fits mk_callable_contract)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
-from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd math_rep_type)
+from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd is_packed_nd math_rep_type)
+from p"packed_bits.dewy" import (pack_word_bits)
+from p"checked_expression_nodes.dewy" import (type_node_of)
+from p"directive_queries.dewy" import (dir_explicit_copies)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_stmt)
 from p"array_element_conversion.dewy" import (array_elems_subsume storage_elem_subsumes)
 from p"expr_hints.dewy" import (array_elems_gap_text duration_hint regroup_note)
-from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_NONE T_RAWPTR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune targ telem tkind type_eq types union_members)
+from p"types.jo" import (T_F32 T_INT T_MATH_INT T_NEVER T_NONE T_RAWPTR T_U64 T_U8 has_var is_float is_int is_numeric is_union prune struct_targ targ telem tkind type_eq types union_members)
 from p"node_store.dewy" import (Node node_aux2 node_fval node_op node_sval node_with_fval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_U64 add_flag clear_flag has_flag kid mk nodes set_list)
 from p"refinement_types.dewy" import (FactRequest)
@@ -242,6 +245,7 @@ coerce_nd_to_array=(n:int64 to:CoerceExpressionWord):>int64=>$unsafe {
     psite_move(n inner)
     nodes[n] = nodes.ptr[bc_call("__nd_1d" [inner] nodes.ptr[n].pos)]
     check_expr(n to);
+    if types.ptr[to].st >? 0 {coerce(n to);}
     n
 }
 
@@ -412,6 +416,14 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
         nodes[n].type = int32<overflow='wrap'>(to)
         return n
     }
+    if fk =? 'array' and tk =? 'array' and types.ptr[source_type].st not=? types.ptr[to].st and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
+        wrap_conv(n CV.none_ to)
+        return n
+    }
+    if fk =? 'fixed' and tk =? 'fixed' and types.ptr[source_type].st not=? types.ptr[to].st and fixed_len(source_type) =? fixed_len(to) and storage_elem_subsumes(CoerceExpressionWord(types.ptr[source_type].elem) CoerceExpressionWord(types.ptr[to].elem)) {
+        wrap_conv(n CV.none_ to)
+        return n
+    }
     if fk =? 'struct_' and tk =? 'struct_' {
         if refine_active and ref_record_conversion(source_type to) {return ref_convert_record(n to)}
         if record_int_conversion(source_type to) {return ref_convert_record(n to)}
@@ -429,6 +441,46 @@ coerce_slow=(n:int64 target:int64 nt0:CoerceExpressionWord is_lit0:bool to:Coerc
     if fk =? 'callable' or tk =? 'callable' {return coerce_callable(n source_type to)}
     if fk =? 'fn_' and tk =? 'fn_' and callable_fits(source_type to) {
         nodes[n].type = int32<overflow='wrap'>(to)
+        return n
+    }
+    if fk =? 'struct_' and tk =? 'struct_' and is_nd(source_type) and is_nd(to) and type_eq(nd_elem(source_type) nd_elem(to)) {
+        let pos=nodes.ptr[n].pos
+        let explicit=nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux as CV) =? CV.explicit_copy
+        if not explicit and not pos_in_lib(pos) and dir_explicit_copies(pos) {
+            fatal(pos "under `$explicit_copies`, changing packed array storage copies and repacks its elements: end the expression with `.copy()` to ask for the copy")
+        }
+        let inner=nodes.length
+        nodes.push(nodes.ptr[n])
+        psite_move(n inner)
+        add_flag(inner NF_CHECKED)
+        ensure_bundled_import("std/nd.jo" "$dewy_pnd" pos)
+        let elem=nd_elem(to)
+        let callee=mk('typeapply' pos)
+        let c=mk('call' pos)
+        if is_packed_nd(source_type) and is_packed_nd(to) {
+            let fa=prune(struct_targ(CoerceExpressionWord(types.ptr[source_type].st) 0))
+            let ta=prune(struct_targ(CoerceExpressionWord(types.ptr[to].st) 0))
+            let pk=CoerceExpressionWord(types.ptr[ta].st)
+            nodes[callee].a=int32(bc_field(bc_ident("$dewy_pnd" pos) "__pnd_repack_pnd" pos))
+            set_list(callee [type_node_of(ta pos) type_node_of(fa pos) type_node_of(elem pos)])
+            nodes[c].a=int32(callee)
+            set_list(c [inner bc_int(pack_word_bits(pk) pos)])
+        } else if is_packed_nd(to) {
+            let ta=prune(struct_targ(CoerceExpressionWord(types.ptr[to].st) 0))
+            let pk=CoerceExpressionWord(types.ptr[ta].st)
+            nodes[callee].a=int32(bc_field(bc_ident("$dewy_pnd" pos) "__pnd_repack_to_pnd" pos))
+            set_list(callee [type_node_of(ta pos) type_node_of(elem pos)])
+            nodes[c].a=int32(callee)
+            set_list(c [inner bc_int(pack_word_bits(pk) pos)])
+        } else {
+            let fa=prune(struct_targ(CoerceExpressionWord(types.ptr[source_type].st) 0))
+            nodes[callee].a=int32(bc_field(bc_ident("$dewy_pnd" pos) "__pnd_repack_to_nd" pos))
+            set_list(callee [type_node_of(fa pos) type_node_of(elem pos)])
+            nodes[c].a=int32(callee)
+            set_list(c [inner])
+        }
+        nodes[n]=nodes.ptr[c]
+        check_expr(n to);
         return n
     }
     if tk =? 'array' and is_nd(source_type) and type_eq(nd_elem(source_type) CoerceExpressionWord(types.ptr[to].elem)) {return coerce_nd_to_array(n to)}

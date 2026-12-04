@@ -5,7 +5,7 @@ from p"refinement_types.dewy" import (RefAtom RefTerm FactBound FactReason FACT_
 from p"refine_predicates.dewy" import (ref_atoms_intern ref_atoms_interval ref_atoms_length_only)
 from p"refine_intervals.dewy" import ref_type_intervals
 from p"type_inference.dewy" import (TypeInferenceInput tu_prune tu_has_var tu_targ)
-from p"type_constructors.dewy" import (tb_mk_array tb_mk_fixed tb_mk_opt tb_mk_tuple)
+from p"type_constructors.dewy" import (tb_mk_array tb_mk_packed_array tb_mk_fixed tb_mk_packed_fixed tb_mk_opt tb_mk_tuple)
 # Demand-only construction and representation walks. Deep representation visits
 # requested type occurrences; construction scans predicate atoms and uses the
 # existing indexed type interner. Borrow headers across recursive host calls,
@@ -35,7 +35,9 @@ tr_fixed_len=(t:RWord):>RWord=>$unsafe {RWord(tr_types[0].ptr[tu_prune(t)].bits)
 tr_is_int=(t:RWord):>bool=>$unsafe {tr_types[0].ptr[tu_prune(t)].kind =? 'int_'}
 tr_is_nd=(t0:RWord):>bool=>$unsafe {
     let t=tu_prune(t0)
-    tr_types[0].ptr[t].kind =? 'struct_' and tr_structs[0].ptr[RWord(tr_types[0].ptr[t].st)].name =? "NDArray"
+    if tr_types[0].ptr[t].kind not=? 'struct_' {return false}
+    let nm=tr_structs[0].ptr[RWord(tr_types[0].ptr[t].st)].name
+    nm =? "NDArray" or nm =? "__PackedNDArray"
 }
 tr_representation=(t0:RWord):>RWord=>$unsafe {
     let t=tu_prune(t0)
@@ -49,8 +51,8 @@ tr_deep_at=(t0:RWord top:bool):>RWord=>$unsafe {
         t=tu_prune(RWord(tr_types[0].ptr[t].elem))
     }
     let k=tr_types[0].ptr[t].kind
-    if k =? 'array' {return tb_mk_array(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false))}
-    if k =? 'fixed' {return tb_mk_fixed(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false)  tr_fixed_len(t))}
+    if k =? 'array' {return tb_mk_packed_array(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false) RWord(tr_types[0].ptr[t].st))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false)  tr_fixed_len(t) RWord(tr_types[0].ptr[t].st))}
     if k =? 'opt' {return tb_mk_opt(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false))}
     if k =? 'tuple' {
         let a:array<int64>=[]

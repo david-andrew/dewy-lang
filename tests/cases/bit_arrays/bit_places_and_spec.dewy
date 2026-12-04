@@ -1,0 +1,50 @@
+$runtime_checks
+$explicit_copies
+
+flip = (@b:bool) => { b = not b }
+swap2 = (@a:bool @b:bool) => { let t = a; a = b; b = t }
+count_true = (xs:array<bool>):>int64 => count(xs true)
+set_at = (@xs:array<bool> i:int64 v:bool) => { xs[i] = v }
+
+main = () => {
+    let bits:array<bool packed=uint8 bit_order='msb_first'> = fill(false 20)
+    bits[3] = true
+    bits[11] = true
+
+    # Bit places: @xs[i], alias binding, swap2 on same word, closure taking @bool
+    flip(@bits[3])
+    $runtime_assert (not bits[3])
+    flip(@bits[3])
+    $runtime_assert (bits[3])
+
+    swap2(@bits[3] @bits[4])
+    $runtime_assert (not bits[3] and bits[4])
+
+    let c = @bits[4]
+    flip(@c)
+    $runtime_assert (not bits[4])
+
+    let toggle = (@x:bool) => { x = not x }
+    toggle(@bits[11])
+    $runtime_assert (not bits[11])
+
+    # Parameter storage specialization (zero copy, allowed under $explicit_copies!)
+    bits[0] = true; bits[19] = true
+    $runtime_assert (count_true(bits) =? 2)
+    set_at(@bits 5 true)
+    $runtime_assert (bits[5] and count_true(bits) =? 3)
+
+    # Explicit repacking with .copy() under $explicit_copies
+    let plain:array<bool> = bits.copy()
+    $runtime_assert (plain =? bits and count_true(plain) =? 3)
+    let back64:array<bool packed=uint64> = plain.copy()
+    $runtime_assert (back64 =? bits and count_true(back64) =? 3)
+
+    # Unique transmute moves without copying under $explicit_copies
+    let tmp:array<bool packed=uint8 bit_order='msb_first'> = [true false true false false false false true]
+    let words = tmp transmute array<uint8>
+    $runtime_assert (words =? [uint8(161)])
+    let restored = words transmute array<bool packed=uint8 bit_order='msb_first'>
+    $runtime_assert (restored[0] and not restored[1] and restored[2] and restored[7])
+    printl("ok")
+}

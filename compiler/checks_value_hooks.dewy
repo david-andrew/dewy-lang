@@ -30,7 +30,7 @@ from p"expr.jo" import (collection_contributions CV IN coerce_hint last_checked 
 from p"call_argument_checks.dewy" import (unnamed)
 from p"call_lookup_context.dewy" import (ci)
 from p"aggregate_sources.dewy" import (dewy_classify_spread dewy_spread_source_type fixed_literal literal_union_member values_spread_call)
-from p"numeric_library_types.dewy" import (bundled_bigint_type is_nd)
+from p"numeric_library_types.dewy" import (bundled_bigint_type is_nd is_packed_nd)
 from p"callable_compatibility.dewy" import (lambda_member lambda_param_widens lambda_widen_param)
 from p"operator_lookup.dewy" import (op_overload)
 from p"soa_helpers.dewy" import (check_soa_method)
@@ -254,7 +254,12 @@ logic_mask=(ta:int64):>bool=>$unsafe {
     (types.ptr[ta].kind =? 'array' and prune(ValueHookWord(types.ptr[ta].elem)) =? T_BOOL) or (is_nd(ta) and prune(nd_elem(ta)) =? T_BOOL)
 }
 logic_broadcast=(n:int64):>void=>$unsafe {
-    let c=bc_call("__not" [ValueHookWord(nodes.ptr[n].a)] nodes.ptr[n].pos)
+    let a=ValueHookWord(nodes.ptr[n].a)
+    if is_packed_nd(representation_type(ntype(a))) {
+        nodes.ptr[n]=nodes.ptr[bc_call("__pnd_not" [a] nodes.ptr[n].pos)]
+        return
+    }
+    let c=bc_call("__not" [a] nodes.ptr[n].pos)
     add_flag(c NF_BROADCAST)
     nodes.ptr[n]=nodes.ptr[c]
 }

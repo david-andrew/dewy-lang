@@ -264,6 +264,15 @@ ide_fatal=(p:IdeIndexWord msg:string cascade:bool=false):>void=>{
     if ide_sentinel =? 0 {ide_finish()} else {ide_flush()}
     stop(0)
 }
+ide_internal_pnd_form=(d:IdeIndexWord):>bool=>$unsafe {
+    if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return false}
+    let np=nkids(d)
+    loop i in [0..np) {
+        let pt=IdeIndexWord(nodes.ptr[kid(d i)].a)
+        if pt not=? 0 and nodes.ptr[pt].kind =? 'tname' and name_of(IdeIndexWord(nodes.ptr[pt].name)) =? "__PackedNDArray" {return true}
+    }
+    false
+}
 # (the symbol to offer for s: the first of its overloads the document's language can call, or
 # 0 when none can, as for the Sloppy library's spellings in a Dewy file; the checker's surface_sees)
 ide_offered=(s:IdeIndexWord):>int64=>$unsafe {
@@ -273,7 +282,7 @@ ide_offered=(s:IdeIndexWord):>int64=>$unsafe {
     let o=s
     loop o not=? 0 {
         let d=IdeIndexWord(syms.ptr[o].decl)
-        if surface_sees(o dewy) and (not library_length or (d not=? 0 and not pos_in_lib(nodes.ptr[d].pos))) {return o}
+        if surface_sees(o dewy) and not ide_internal_pnd_form(d) and (not library_length or (d not=? 0 and not pos_in_lib(nodes.ptr[d].pos))) {return o}
         o=IdeIndexWord(syms.ptr[o].next)
     }
     0
@@ -291,7 +300,7 @@ ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord):>void=>$unsafe {
     let o=IdeIndexWord(syms.ptr[s].next)
     loop o not=? 0 {
         let d=IdeIndexWord(syms.ptr[o].decl)
-        if syms.ptr[o].kind =? 'fns' and d not=? 0 and not seen.contains(d) and surface_sees(o dewy) and not (library_length and pos_in_lib(nodes.ptr[d].pos)) {
+        if syms.ptr[o].kind =? 'fns' and d not=? 0 and not seen.contains(d) and surface_sees(o dewy) and not ide_internal_pnd_form(d) and not (library_length and pos_in_lib(nodes.ptr[d].pos)) {
             seen.push(d)
             ide_emit("C\t{label}\t{IK_FN}\t{ide_esc(ide_fn_header(d))}\t{ide_esc(ide_form_doc(d))}")
         }

@@ -48,7 +48,8 @@ TypeConstructorInput:type=[
 ]
 let tb_inputs:ptr<TypeConstructorInput>=$unsafe (uint64(0) as ptr<TypeConstructorInput>)
 let tb_generators_seen:bool=false
-type_constructor_bind=(input:ptr<TypeConstructorInput>):>BWord=>$unsafe {tb_inputs=input;tb_generators_seen=false;tb_prim_hi=0;tb_prim_types=input[0].types;0}
+let tb_packed_seen:bool=false
+type_constructor_bind=(input:ptr<TypeConstructorInput>):>BWord=>$unsafe {tb_inputs=input;tb_generators_seen=false;tb_packed_seen=false;tb_prim_hi=0;tb_prim_types=input[0].types;0}
 tb_basic=(kind:TK bits:BWord sign:bool size:BWord):>BWord=>$unsafe {
     let t=TypeInfo[kind = kind  bits = int32<overflow='wrap'>(bits)  sign = sign  size = int32<overflow='wrap'>(size)  align = int32<overflow='wrap'>(size)]
     if size =? 0 {t.align = 1}
@@ -56,8 +57,18 @@ tb_basic=(kind:TK bits:BWord sign:bool size:BWord):>BWord=>$unsafe {
     tb_inputs[0].host[0].mk_type(t  [])
 }
 tb_mk_array=(e:BWord):>BWord=>type_intern_element('array' e)
+tb_mk_packed_array=(e:BWord pack:BWord):>BWord=>$unsafe {
+    if pack <=? 0 {return type_intern_element('array' e)}
+    tb_packed_seen = true
+    tb_inputs[0].host[0].mk_type(TypeInfo[kind ='array'  elem = int32<overflow='wrap'>(e)  st = int32<overflow='wrap'>(pack)]  [])
+}
 tb_mk_fixed=(e:BWord n:BWord):>BWord=>$unsafe {
     tb_inputs[0].host[0].mk_type(TypeInfo[kind ='fixed'  elem = int32<overflow='wrap'>(e)  bits = int32<overflow='wrap'>(n)]  [])
+}
+tb_mk_packed_fixed=(e:BWord n:BWord pack:BWord):>BWord=>$unsafe {
+    if pack <=? 0 {return tb_mk_fixed(e n)}
+    tb_packed_seen = true
+    tb_inputs[0].host[0].mk_type(TypeInfo[kind ='fixed'  elem = int32<overflow='wrap'>(e)  bits = int32<overflow='wrap'>(n)  st = int32<overflow='wrap'>(pack)]  [])
 }
 tb_mk_ptr=(e:BWord):>BWord=>type_intern_element('ptr' e)
 tb_mk_box=(e:BWord):>BWord=>type_intern_element('box' e)
@@ -75,9 +86,9 @@ tb_secret_repr=(t0:BWord):>BWord=>$unsafe {
     let t=tu_prune(t0)
     let k=tb_inputs[0].types[0].ptr[t].kind
     if k =? 'secret' {return tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem))}
-    if k =? 'array' {return tb_mk_array(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem)))}
+    if k =? 'array' {return tb_mk_packed_array(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem)) BWord(tb_inputs[0].types[0].ptr[t].st))}
     if k =? 'opt' {return tb_mk_opt(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem)))}
-    if k =? 'fixed' {return tb_mk_fixed(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem))  BWord(tb_inputs[0].types[0].ptr[t].bits))}
+    if k =? 'fixed' {return tb_mk_packed_fixed(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem))  BWord(tb_inputs[0].types[0].ptr[t].bits) BWord(tb_inputs[0].types[0].ptr[t].st))}
     if k =? 'box' {return tb_mk_box(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem)))}
     if k =? 'ptr' {return tb_mk_ptr(tb_secret_repr(BWord(tb_inputs[0].types[0].ptr[t].elem)))}
     t
@@ -112,6 +123,7 @@ tb_mk_modval=(m:BWord):>BWord=>$unsafe {
 tb_init_types=():>void=>$unsafe {
     type_intern_reset()
     tb_generators_seen = false
+    tb_packed_seen = false
     tb_inputs[0].T_VOID[0] = tb_basic('void_'  0  false  0)
     tb_inputs[0].T_BOOL[0] = tb_basic('bool_'  8  false  1)
     tb_inputs[0].T_INT[0] = tb_basic('int_'  64  true  8)

@@ -1,0 +1,90 @@
+$runtime_checks
+
+Light:type = 'off' | 'on'
+
+Pair:type = [
+    flags:array<bool length=16 packed=uint8>
+    bits:array<bool length=70 packed=uint64>
+    tag:uint32
+]
+
+main = () => {
+    # Default storage for bool / 0|1 / '#'|'.' stays 1 byte per element
+    $runtime_assert (size_of<array<bool length=16>> =? 16)
+    $runtime_assert (size_of<array<0|1 length=16>> =? 16)
+    $runtime_assert (size_of<array<'#'|'.' length=16>> =? 16)
+
+    # Explicit packed=false keeps 1 byte per element
+    $runtime_assert (size_of<array<bool length=16 packed=false>> =? 16)
+    let flat_unpacked:array<bool packed=false> = fill(false 10)
+    flat_unpacked[3] = true
+    $runtime_assert (flat_unpacked[3] and not flat_unpacked[2])
+
+    # Fixed packed array sizes and alignments
+    $runtime_assert (size_of<array<bool length=16 packed=uint8>> =? 2)
+    $runtime_assert (align_of<array<bool length=16 packed=uint8>> =? 1)
+    $runtime_assert (size_of<array<bool length=17 packed=uint8>> =? 3)
+    $runtime_assert (size_of<array<bool length=17 packed=uint16>> =? 4)
+    $runtime_assert (align_of<array<bool length=17 packed=uint16>> =? 2)
+    $runtime_assert (size_of<array<bool length=33 packed=uint32>> =? 8)
+    $runtime_assert (align_of<array<bool length=33 packed=uint32>> =? 4)
+    $runtime_assert (size_of<array<bool length=70 packed=uint64>> =? 16)
+    $runtime_assert (align_of<array<bool length=70 packed=uint64>> =? 8)
+
+    # Struct containing packed fixed fields
+    let p = Pair[fill(false 16) fill(false 70) uint32(99)]
+    p.flags[0] = true
+    p.flags[15] = true
+    p.bits[65] = true
+    $runtime_assert (p.flags[0] and not p.flags[1] and p.flags[15] and p.bits[65] and p.tag =? uint32(99))
+
+    # All word widths and bit orders
+    let a8:array<bool packed=uint8> = [true false true false false false false true]
+    $runtime_assert ((a8 transmute array<uint8>) =? [uint8(133)])
+    let a8m:array<bool packed=uint8 bit_order='msb_first'> = [true false true false false false false true]
+    $runtime_assert ((a8m transmute array<uint8>) =? [uint8(161)])
+
+    let a16:array<bool packed=uint16> = fill(false 20)
+    a16[0] = true; a16[15] = true; a16[16] = true
+    $runtime_assert ((a16 transmute array<uint16>) =? [uint16(32769) uint16(1)])
+    let a16m:array<bool packed=uint16 bit_order='msb_first'> = fill(false 20)
+    a16m[0] = true; a16m[15] = true; a16m[16] = true
+    $runtime_assert ((a16m transmute array<uint16>) =? [uint16(32769) uint16(32768)])
+
+    let a32:array<bool packed=uint32> = fill(false 40)
+    a32[0] = true; a32[31] = true; a32[32] = true
+    $runtime_assert ((a32 transmute array<uint32>) =? [uint32(2147483649) uint32(1)])
+    let a32m:array<bool packed=uint32 bit_order='msb_first'> = fill(false 40)
+    a32m[0] = true; a32m[32] = true
+    $runtime_assert ((a32m transmute array<uint32>) =? [uint32(2147483648) uint32(2147483648)])
+
+    let a64:array<bool packed=uint64> = fill(false 70)
+    a64[0] = true; a64[63] = true; a64[64] = true; a64[69] = true
+    $runtime_assert (a64[0] and a64[63] and a64[64] and a64[69] and not a64[1])
+
+    # All two-valued element types
+    let b01:array<0|1 packed=uint8> = [0 1 1 0 1 0 0 0]
+    $runtime_assert (b01[0] =? 0 and b01[1] =? 1 and b01[4] =? 1 and count(b01 1) =? 3)
+
+    let cells:array<'#'|'.' packed=uint16> = ['#' '.' '#' '.' '.']
+    $runtime_assert (cells[0] =? '#' and cells[1] =? '.' and count(cells '.') =? 3 and count(cells '#') =? 2)
+
+    let tens:array<10|20 packed=uint8> = [10 20 10 20 20]
+    $runtime_assert (tens[0] =? 10 and tens[1] =? 20 and count(tens 20) =? 3 and count(tens 10) =? 2)
+
+    let signs:array<-1|1 packed=uint32> = [-1 1 -1 -1 1]
+    $runtime_assert (signs[0] =? -1 and signs[1] =? 1 and count(signs 1) =? 2 and count(signs -1) =? 3)
+
+    let lights:array<Light packed=uint64> = ['off' 'on' 'on' 'off']
+    $runtime_assert (lights[0] =? 'off' and lights[1] =? 'on' and count(lights 'on') =? 2)
+
+    # Fixed <-> dynamic conversion and dict hashing
+    let f1:array<bool length=10 packed=uint8> = [true false true false true false false false false true]
+    let d1:array<bool packed=uint8> = f1
+    let f2:array<bool length=10 packed=uint8> = d1
+    $runtime_assert (f1 =? f2)
+    let seen:dict<array<bool length=10 packed=uint8> int64> = []
+    seen[f1] = 42
+    $runtime_assert (seen[f2] =? 42)
+    printl("ok")
+}

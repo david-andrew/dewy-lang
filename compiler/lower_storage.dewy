@@ -25,7 +25,9 @@ from p"ownership_lower.dewy" import (owner_drop owner_element_live owner_forget_
 from p"ownership_types.dewy" import (ownership_copyable ownership_type)
 from p"facts.jo" import (positive_epoch)
 from p"units.jo" import (quantity_base)
-from p"ir_builders.dewy" import (e_addi e_bin e_block e_br e_brif e_call0 e_call1 e_call2 e_call3 e_calli e_copy e_else e_end e_fconst e_iconst e_if e_load e_loop e_mov e_slot e_store e_un e_zero emit is_kv kv_of new_slot vreg)
+from p"ir_builders.dewy" import (e_addi e_bin e_block e_br e_brif e_call e_call0 e_call1 e_call2 e_call3 e_calli e_copy e_else e_end e_fconst e_iconst e_if e_load e_loop e_mov e_slot e_store e_un e_zero emit is_kv kv_of new_slot vreg)
+from p"packed_bits.dewy" import (pack_msb pack_word_bytes pack_word_mask pack_word_shift packed_two_values)
+from p"refine.jo" import (ref_predicates)
 from p"math_ops.dewy" import (math_payload_type math_tag)
 from p"node_store.dewy" import (node_aux2)
 # Value storage, lifetime and structured control; state stays in lower.jo.
@@ -659,12 +661,66 @@ opt_value=(addr:LSWord inner:LSWord):>int64=>$unsafe {
     if quantity_base(inner) =? T_MATH_INT {return e_bin('xor' VI e_load(VI addr 0 8) e_iconst(1))}
     return load_val(inner addr 0)
 }
+bit_encode_val=(v:LSWord t:LSWord):>int64=>$unsafe {
+    let tv=packed_two_values(@types @structs @variants @ref_predicates t T_MATH_INT)
+    if tv[1] =? 0 and tv[2] =? 1 {
+        if is_kv(v) {return e_iconst(if kv_of(v) =? 0 {0} else {1})}
+        return e_bin('and_' VI v e_iconst(1))
+    }
+    if is_kv(v) {return e_iconst(if kv_of(v) =? tv[1] {0} else {1})}
+    e_bin('ne' VI v e_iconst(tv[1]))
+}
+bit_decode_val=(bit:LSWord t:LSWord):>int64=>$unsafe {
+    let tv=packed_two_values(@types @structs @variants @ref_predicates t T_MATH_INT)
+    if tv[1] =? 0 and tv[2] =? 1 {return bit}
+    let r=vreg(VI)
+    emit('select' VI r bit e_iconst(tv[2]) e_iconst(tv[1]) 0);
+    r
+}
+bit_read_inline=(base:LSWord idx:LSWord pk:LSWord):>int64=>$unsafe {
+    let shift=pack_word_shift(pk)
+    let wbytes=pack_word_bytes(pk)
+    let mask=pack_word_mask(pk)
+    let wi=e_bin('shru' VI idx e_iconst(shift))
+    let waddr=if wbytes =? 1 {e_bin('add' VI base wi)} else {e_bin('add' VI base e_bin('shl' VI wi e_iconst(shift - 3)))}
+    let raw_bp=e_bin('and_' VI idx e_iconst(mask))
+    let bp=if pack_msb(pk) {e_bin('sub' VI e_iconst(mask) raw_bp)} else {raw_bp}
+    let w=e_load(VI waddr 0 wbytes)
+    e_bin('and_' VI e_bin('shru' VI w bp) e_iconst(1))
+}
+bit_write_inline=(base:LSWord idx:LSWord pk:LSWord bit_val:LSWord atomic:bool):>void=>$unsafe {
+    if atomic {
+        e_call(rt("__bit_atomic_set") [base idx e_iconst(pk) bit_val] -1);
+        return
+    }
+    let shift=pack_word_shift(pk)
+    let wbytes=pack_word_bytes(pk)
+    let mask=pack_word_mask(pk)
+    let wi=e_bin('shru' VI idx e_iconst(shift))
+    let waddr=if wbytes =? 1 {e_bin('add' VI base wi)} else {e_bin('add' VI base e_bin('shl' VI wi e_iconst(shift - 3)))}
+    let raw_bp=e_bin('and_' VI idx e_iconst(mask))
+    let bp=if pack_msb(pk) {e_bin('sub' VI e_iconst(mask) raw_bp)} else {raw_bp}
+    let bmask=e_bin('shl' VI e_iconst(1) bp)
+    let w=e_load(VI waddr 0 wbytes)
+    let nw:LSWord=0
+    if is_kv(bit_val) {
+        nw=if kv_of(bit_val) =? 0 {e_bin('and_' VI w e_un('not_' VI bmask))} else {e_bin('or_' VI w bmask)}
+    } else {
+        nw=e_bin('or_' VI e_bin('and_' VI w e_un('not_' VI bmask)) e_bin('shl' VI bit_val bp))
+    }
+    e_store(waddr 0 nw wbytes);
+}
 read_place=(p:Place t:LSWord):>int64=>$unsafe {
+    if p.bit_pack >? 0 {return bit_decode_val(bit_read_inline(p.v p.bit_idx p.bit_pack) t)}
     if p.math_opt {return e_bin('xor' VI (if p.mem {e_load(VI p.v 0 8)} else {p.v}) e_iconst(1))}
     if not p.mem {return p.v}
     return load_val(t p.v 0)
 }
 write_place=(p:Place t:LSWord v:LSWord):>void=>$unsafe {
+    if p.bit_pack >? 0 {
+        bit_write_inline(p.v p.bit_idx p.bit_pack bit_encode_val(v t) p.bit_atomic);
+        return
+    }
     if p.math_opt {
         let encoded=e_bin('xor' VI v e_iconst(1))
         if p.mem {e_store(p.v 0 encoded 8);}
@@ -678,7 +734,7 @@ write_place=(p:Place t:LSWord v:LSWord):>void=>$unsafe {
     store_val(t p.v 0 v);
 }
 place_addr=(p:Place t:LSWord):>int64=>$unsafe {
-    if p.mem and not p.math_opt {return p.v}
+    if p.mem and not p.math_opt and p.bit_pack =? 0 {return p.v}
     # a value in a register: spill to a temporary slot
     let s=new_temp(t)
     let a=e_slot(s)

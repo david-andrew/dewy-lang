@@ -1638,7 +1638,10 @@ and floats; for example, `float64(1.0) transmute uint64` is `4607182418800017408
 It evaluates the source once, preserving signed zero and NaN payloads. The
 source has its own type: to reinterpret 32 bits, write a `uint32` or `float32`
 source explicitly. The destination does not change the width of a literal.
-This currently supports scalar native/web code; booleans, collections, records
+`transmute` also converts between a bit-packed array `array<T packed=W ...>` and
+its backing word array `array<W>` (moving the buffer without copying when the
+source is unique, or copying otherwise; a shaped target `length=[h w]` checks
+the word count against row-aligned storage). Other booleans, collections, records
 and optional/union types cannot be reinterpreted this way.
 
 `string(value)` formats a value as text. Integer `//` is floor
@@ -2901,6 +2904,18 @@ integer constants and constant arithmetic; zero-length inline arrays are not
 currently supported.
 In a fixed-array context, `[]` initializes every element to its zero value;
 otherwise a literal must supply exactly the declared number of elements.
+
+An `array` of any element type with exactly two values (`bool`, `0|1`, `'#'|'.'`,
+two-value integer unions, or two-variant simple enums) stays one byte per element
+by default and accepts storage options `packed=false|uint8|uint16|uint32|uint64`
+and `bit_order='lsb_first'|'msb_first'` (which requires `packed=W` and defaults
+to `'lsb_first'`). Packed N-D arrays (`length=[h w]`) start each row on a whole
+word `W` with zero padding. On `array<T packed=W>`, `.ptr` has type `ptr<W>`,
+whole-array `count`, `any`, `all`, `index_of`, `=?`, `not` and unstepped range
+fills operate word-wide, and `transmute` converts to and from `array<W>`.
+Assigning between different storages of the same element type repacks (visible
+to `$explicit_copies`); unannotated array parameters specialize per storage
+without copying, while `@` parameters that name `packed=` require an exact match.
 
 `[]` is underspecified, as `1` is: it takes its type from context. A `dict<K V>`
 parameter, variable, field or result gets an empty dictionary, a set an empty set,

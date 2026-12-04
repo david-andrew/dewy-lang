@@ -5,9 +5,10 @@ from p"check.jo" import (lib_dir)
 from p"concurrency_types.dewy" import (concurrency_builtin_type)
 from p"error_ops.dewy" import (nominal_instance)
 from p"errors.jo" import (nominal_generic)
+from p"checker_types.dewy" import (TypeInfo)
 from p"type_constructors.dewy" import (tb_init_types tb_mk_array tb_mk_box tb_mk_cfn tb_mk_fixed tb_mk_fn tb_mk_generator tb_mk_modval tb_mk_opt tb_mk_param tb_mk_ptr tb_mk_secret tb_mk_tuple tb_mk_typeval tb_mk_values tb_mk_var tb_secret_repr)
 from p"type_factory.dewy" import (MAX_TYPE_NESTING TypeDeclInfo tc_soa_inst tc_struct_inst)
-from p"type_format.dewy" import (tf_postfix tf_string)
+from p"type_format.dewy" import (tf_pack_suffix tf_postfix tf_string)
 from p"type_inference.dewy" import (tu_unify tu_zonk)
 from p"type_labels.dewy" import (tn_decl_labels tn_label_names)
 from p"type_layout.dewy" import (tl_box_default tl_decide_boxes tl_layout)
@@ -35,6 +36,10 @@ fixed_len=(t:TypeOpWord):>int64=>$unsafe {
 }
 mk_ptr=(e:TypeOpWord):>int64=>{
     tb_mk_ptr(e)
+}
+mk_packed_ptr=(e:TypeOpWord pk:TypeOpWord):>int64=>{
+    if pk <=? 0 {return tb_mk_ptr(e)}
+    mk_type(TypeInfo(kind='ptr' elem=int32(e) st=int32(pk)) [])
 }
 mk_box=(e:TypeOpWord):>int64=>{
     tb_mk_box(e)
@@ -210,7 +215,7 @@ dt_named=(t:TypeOpWord):>string=>$unsafe {
         loop i in [0..TypeOpWord(types.ptr[p].nargs)) {parts.push(dt_named(targ(p i)))}
         return "[{join(parts " ")}]"
     }
-    if types.ptr[p].kind =? 'array' and dt_named_inner(p) {return "array<{dt_named(TypeOpWord(types.ptr[p].elem))}>"}
+    if types.ptr[p].kind =? 'array' and dt_named_inner(p) {return "array<{dt_named(TypeOpWord(types.ptr[p].elem))}{tf_pack_suffix(TypeOpWord(types.ptr[p].st))}>"}
     dt(t)
 }
 # (a tuple's or array's parts include a named union or refinement)

@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checker_type_entries.dewy" import (type_param_defaults)
 
-from p"node_store.dewy" import (Node node_kids node_kids2 node_list2 node_nlist2 node_sval)
+from p"node_store.dewy" import (Node node_aux2 node_kids node_kids2 node_list2 node_nlist2 node_sval)
 from p"checker_types.dewy" import (TK TypeInfo)
 from p"checker_state.dewy" import (RefineBindings)
 from p"checker_alias.dewy" import (ca_resolve_alias)
@@ -12,7 +12,7 @@ from p"type_labels.dewy" import (tn_label_key)
 from p"checker_type_names.dewy" import (resolve_type_name)
 from p"checker_fixed_size.dewy" import (fixed_size)
 from p"check_metadata.dewy" import (fixed_size_arg)
-from p"checks_thin.dewy" import (mk_fixed_checked nd_of pack_result_count)
+from p"checks_thin.dewy" import (mk_fixed_checked mk_packed_array_checked mk_packed_fixed_checked nd_of packed_nd_of pack_result_count)
 from p"checks_type_hooks.dewy" import (resolve_type_ide resolve_type_error resolve_type_soa resolve_type_map_decl resolve_type_contract resolve_type_pack_error)
 from p"type_ops.dewy" import (policy_int get_struct_inst)
 from p"refine_ops.dewy" import (ref_field_shape ref_storage_type total_dict_type)
@@ -255,14 +255,19 @@ ct_resolve_type_other=(tn:CTWord):>CTWord=>$unsafe {
         let nd=ct_input[0].nodes[0].ptr + tn
         let iv=nd[0].ival
         let a=CTWord(nd[0].a)
+        let pk=CTWord(node_aux2(nd[0].op_ext))
         if iv =? 0 and nd[0].b =? 0 and nd[0].aux <? 2 and (CTWord(nd[0].flags) & 131072) =? 0 {
-            return tb_mk_array(ct_resolve_type(a))
+            if pk =? 0 {return tb_mk_array(ct_resolve_type(a))}
+            let et=ct_resolve_type(a)
+            return mk_packed_array_checked(et pk ct_input[0].nodes[0].ptr[tn].pos)
         }
         if iv <? 0 {return ct_pack_result(tn)}
         if iv =? 1 {
             let et=ct_resolve_type(a)
             let nd2=ct_input[0].nodes[0].ptr + tn
-            let shaped=if nd2[0].aux >=? 2 {nd_of(et   nd2[0].pos)} else {tb_mk_array(et)}
+            let aux2=nd2[0].aux
+            let pos2=nd2[0].pos
+            let shaped=if aux2 >=? 2 {packed_nd_of(et pk pos2)} else if pk not=? 0 {mk_packed_array_checked(et pk pos2)} else {tb_mk_array(et)}
             if ct_input[0].refine[0] and ct_input[0].binders[0].fields.length >? 0 {return ref_field_shape(tn shaped ct_input[0].binders[0].fields)}
             return shaped
         }
@@ -272,9 +277,10 @@ ct_resolve_type_other=(tn:CTWord):>CTWord=>$unsafe {
             if deferred not=? 0 {return deferred}
             let nd2=ct_input[0].nodes[0].ptr + tn
             let pos2=nd2[0].pos
+            if pk not=? 0 {return mk_packed_fixed_checked(element fixed_size(CTWord(nd2[0].b)) pk pos2)}
             return mk_fixed_checked(element fixed_size(CTWord(nd2[0].b)) pos2)
         }
-        if nd[0].aux >=? 2 {return nd_of(ct_resolve_type(a)   ct_input[0].nodes[0].ptr[tn].pos)}
+        if nd[0].aux >=? 2 {return packed_nd_of(ct_resolve_type(a) pk ct_input[0].nodes[0].ptr[tn].pos)}
         let et=ct_resolve_type(a)
         return resolve_type_soa(et   ct_input[0].nodes[0].ptr[tn].pos)
     }

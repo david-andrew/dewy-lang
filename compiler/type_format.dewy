@@ -8,6 +8,11 @@ from p"type_inference.dewy" import (tu_prune tu_struct_targ tu_is_union tu_targ)
 # after lazy field resolution. Source spelling and byte boundaries stay exact.
 FWord:type=int64<overflow='wrap'>
 const TF_NEVER=8
+tf_pack_suffix=(pk:FWord):>string=>{
+    if pk <=? 0 {return ""}
+    let w=match pk & 7 {<1> => "uint8" <2> => "uint16" <3> => "uint32" _ => "uint64"}
+    if (pk & 8) not=? 0 {" packed={w} bit_order='msb_first'"} else {" packed={w}"}
+}
 TypeFormatHost:type=[
     int_intervals:<(p0:int64):>[bool array<int64>]>
     small_span:<(p0:int64 p1:int64 p2:int64):>bool>
@@ -145,11 +150,11 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
         }
         <'str_'> => {if dewy {"string"} else {"str"}}
         <'array'> => {
-            if dewy {return "array<{tf_string(FWord(ti.elem)  dewy)}>"}
+            if dewy {return "array<{tf_string(FWord(ti.elem)  dewy)}{tf_pack_suffix(FWord(ti.st))}>"}
             "{tf_postfix(FWord(ti.elem)  dewy)}[]"
         }
         <'fixed'> => {
-            if dewy {return "array<{tf_string(FWord(ti.elem)  dewy)} length={ti.bits}>"}
+            if dewy {return "array<{tf_string(FWord(ti.elem)  dewy)} length={ti.bits}{tf_pack_suffix(FWord(ti.st))}>"}
             "{tf_postfix(FWord(ti.elem)  dewy)}[{ti.bits}]"
         }
         <'ptr'> => {
@@ -258,6 +263,10 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
             }
             if dewy and nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {
                 return "dict<{tf_string(tu_struct_targ(si  0)  true)} {tf_string(tu_struct_targ(si  1)  true)}>"
+            }
+            if dewy and nm =? "__PackedNDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {
+                let da=tu_prune(tu_struct_targ(si  0))
+                return "array<{tf_string(FWord(tf_inputs[0].types[0].ptr[da].elem)  true)}{tf_pack_suffix(FWord(tf_inputs[0].types[0].ptr[da].st))}>"
             }
             if not dewy and nm =? "NDArray" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 1 {return "{tf_postfix(tu_struct_targ(si  0)  false)}[,]"}
             if nm =? "Map" and FWord(tf_inputs[0].structs[0].ptr[si].ntargs) =? 2 {return "\{{tf_string(tu_struct_targ(si  0)  dewy)}: {tf_string(tu_struct_targ(si  1)  dewy)}}"}

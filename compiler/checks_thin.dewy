@@ -37,9 +37,11 @@ from p"expr.jo" import (fn_used)
 from p"checks_thin_expr.dewy" import (is_dewy_cursor_iter is_map_type)
 from p"module_paths.dewy" import (module_key)
 from p"pcheck.jo" import (pc_child)
-from p"refine.jo" import (refine_active)
-from p"types.jo" import (is_numeric is_union prune structs tkind types)
+from p"refine.jo" import (ref_predicates refine_active)
+from p"types.jo" import (T_MATH_INT is_numeric is_union prune structs tkind types variants)
 from p"type_ops.dewy" import (dt get_struct_inst mk_fixed)
+from p"type_constructors.dewy" import (tb_mk_packed_array tb_mk_packed_fixed)
+from p"packed_bits.dewy" import (packed_two_values)
 from p"util.jo" import (files intern name_of names pos_file pos_in_lib)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -109,9 +111,27 @@ readonly_global=(g:ThinWord):>bool=>$unsafe {
     let d=ThinWord(globals.ptr[g].decl)
     d not=? 0 and has_flag(d NF_RDONLY)
 }
+packed_check_elem=(e:ThinWord pk:ThinWord pos:ThinWord):>void=>$unsafe {
+    if pk =? 0 {return}
+    let et=prune(e)
+    let ek=types.ptr[et].kind
+    if ek =? 'var' or ek =? 'param' {return}
+    if not packed_two_values(@types @structs @variants @ref_predicates et T_MATH_INT)[0] {
+        fatal(pos "packed= requires an element type with exactly two values (such as bool, 0|1, or '#'|'.'), found {dt(et)}")
+    }
+}
+mk_packed_array_checked=(e:ThinWord pk:ThinWord pos:ThinWord):>int64=>{
+    packed_check_elem(e pk pos)
+    tb_mk_packed_array(e if pk >? 0 {pk} else {0})
+}
 mk_fixed_checked=(e:ThinWord n:ThinWord pos:ThinWord):>int64=>{
     if tkind(e) =? 'void_' {fatal(pos "an array of void")}
     mk_fixed(e n)
+}
+mk_packed_fixed_checked=(e:ThinWord n:ThinWord pk:ThinWord pos:ThinWord):>int64=>{
+    if tkind(e) =? 'void_' {fatal(pos "an array of void")}
+    packed_check_elem(e pk pos)
+    tb_mk_packed_fixed(e n if pk >? 0 {pk} else {0})
 }
 # T[,], T[,,] ...: n-dimensional arrays (lib/std/nd.jo)
 nd_of=(t:ThinWord pos:ThinWord):>int64=>$unsafe {
@@ -123,6 +143,18 @@ nd_of=(t:ThinWord pos:ThinWord):>int64=>$unsafe {
     }
     if s =? 0 {fatal(pos "n-dimensional arrays are not available (lib/std/nd.jo is missing)")}
     get_struct_inst(ThinWord(syms.ptr[s].ref) [t])
+}
+packed_nd_of=(t:ThinWord pk:ThinWord pos:ThinWord):>int64=>$unsafe {
+    packed_check_elem(t pk pos)
+    if pk <=? 0 {return nd_of(t pos)}
+    let s=prelude_sym(intern("__PackedNDArray"))
+    if s =? 0 {
+        if prelude_std_pending {load_std_file("nd.jo");}
+        demand_name(intern("__PackedNDArray"))
+        s=prelude_sym(intern("__PackedNDArray"))
+    }
+    if s =? 0 {fatal(pos "n-dimensional arrays are not available (lib/std/nd.jo is missing)")}
+    get_struct_inst(ThinWord(syms.ptr[s].ref) [tb_mk_packed_array(t pk) t])
 }
 # type Name[T] = ...: the type it stands for, given its type arguments
 resolve_alias=(d:ThinWord targs:array<int64> use_pos:ThinWord):>int64=>{

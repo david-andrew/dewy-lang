@@ -1,0 +1,57 @@
+$runtime_checks
+
+fill_slice = (@xs:array<bool packed=uint64> v:bool) => {
+    loop i in [0..xs.length) { xs[i] = v }
+}
+
+fill_slice_u8 = (@xs:array<bool packed=uint8 bit_order='msb_first'> v:bool) => {
+    loop i in [0..xs.length) { xs[i] = v }
+}
+
+split_fill_64 = (@arr:array<bool packed=uint64> mid:int64) => {
+    let _r = parallel_range(2 ($capture @arr k:int64):>int64 => {
+        if k =? 0 { fill_slice(@arr[..mid) false) }
+        else { fill_slice(@arr[mid..] true) }
+        return 0
+    })
+}
+
+split_fill_8 = (@arr:array<bool packed=uint8 bit_order='msb_first'> mid:int64) => {
+    let _r = parallel_range(2 ($capture @arr k:int64):>int64 => {
+        if k =? 0 { fill_slice_u8(@arr[..mid) true) }
+        else { fill_slice_u8(@arr[mid..] false) }
+        return 0
+    })
+}
+
+main = () => {
+    # parallel @x in bits with word-aligned splits on odd lengths
+    let n = 4099
+    let bits:array<bool packed=uint64> = fill(false n)
+    loop i in [0..n) { if i % 3 =? 0 { bits[i] = true } }
+    let before = count(bits true)
+    parallel @x in bits { x = not x }
+    $runtime_assert (count(bits true) =? n - before)
+    loop i in [0..n) { $runtime_assert (bits[i] =? (i % 3 not=? 0)) }
+
+    let bits8:array<bool packed=uint8 bit_order='msb_first'> = fill(false 517)
+    loop i in [0..517) { if i % 5 =? 0 { bits8[i] = true } }
+    parallel @x in bits8 { x = not x }
+    loop i in [0..517) { $runtime_assert (bits8[i] =? (i % 5 not=? 0)) }
+
+    let mapped = [parallel x in bits { if x { 1 } else { 0 } }]
+    let sum = 0
+    loop m in mapped { sum += m }
+    $runtime_assert (sum =? n - before)
+
+    # Concurrent disjoint mutable slices sharing the same backing word (odd split points)
+    let p64:array<bool packed=uint64> = fill(true 130)
+    split_fill_64(@p64 3)
+    $runtime_assert (count(p64 true) =? 127)
+    loop i in [0..130) { $runtime_assert (p64[i] =? (i >=? 3)) }
+
+    let p8:array<bool packed=uint8 bit_order='msb_first'> = fill(false 30)
+    split_fill_8(@p8 3)
+    $runtime_assert (count(p8 true) =? 3 and p8[0] and p8[1] and p8[2] and not p8[3])
+    printl("ok")
+}

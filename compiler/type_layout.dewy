@@ -258,11 +258,23 @@ tl_layout_body=(t0:LWord):>void=>$unsafe {
     }
     else if k =? 'fixed' {
         let e=LWord(tl_inputs[0].types[0].ptr[t].elem)
+        let pk=LWord(tl_inputs[0].types[0].ptr[t].st)
         tl_layout(e)
-        al=tl_align(e)
-        size=tl_size(e) * LWord(tl_inputs[0].types[0].ptr[t].bits)
-        m=tl_managed(e)
-        boxed=LWord(tl_inputs[0].types[0].ptr[tl_prune(e)].flags) & TF_BOXED not=? 0
+        if pk >? 0 {
+            let n=LWord(tl_inputs[0].types[0].ptr[t].bits)
+            let wshift=2 + (pk & 7)
+            let wbytes=LWord(1) << ((pk & 7) - 1)
+            let nwords=if n <=? 0 {0} else {((n - 1) >> wshift) + 1}
+            al=wbytes
+            size=nwords * wbytes
+            m=false
+            boxed=false
+        } else {
+            al=tl_align(e)
+            size=tl_size(e) * LWord(tl_inputs[0].types[0].ptr[t].bits)
+            m=tl_managed(e)
+            boxed=LWord(tl_inputs[0].types[0].ptr[tl_prune(e)].flags) & TF_BOXED not=? 0
+        }
         agg=true
         vc_v=3
     }

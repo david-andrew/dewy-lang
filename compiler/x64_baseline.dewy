@@ -73,7 +73,8 @@ from p"refine.jo" import (ref_arm_checks ref_narrowing ref_predicates ref_self_a
 from p"refine_metadata.dewy" import (ref_pair_erased representation_type str_set_of)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN RefTerm)
 from p"secrets.jo" import (secret_checks secret_compares)
-from p"type_constructors.dewy" import (tb_generators_seen)
+from p"type_constructors.dewy" import (tb_generators_seen tb_packed_seen)
+from p"numeric_library_types.dewy" import (is_packed_nd)
 from p"type_ops.dewy" import (dt fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional type_has_fn union_holder union_index zonk)
 from p"types.jo" import (TF_BOXED T_INT T_MATH_INT T_NEVER T_STR T_U64 T_U8 align_up fields is_int is_union prune secrets_seen structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"units.jo" import (quantity_base)
@@ -2527,12 +2528,13 @@ bl_tinfo_slow=(t0:BlWord):>BlWord=>$unsafe {
         q=quantity_base(t)
         if not ownership_type(q) and not math_optional(q) {
             let k=types.ptr[q].kind
-            if k =? 'void_' or k =? 'bool_' or k =? 'ptr' or k =? 'str_' or k =? 'cfn' or k =? 'float_' {ok=true}
+            if k =? 'void_' or k =? 'bool_' or k =? 'str_' or k =? 'cfn' or k =? 'float_' {ok=true}
+            else if k =? 'ptr' {ok=types.ptr[q].st =? 0}
             else if k =? 'int_' {ok=true}
             else if k =? 'fn_' or k =? 'callable' {ok=ownership_callable_cap(q) =? 0}
             else if k =? 'array' {
                 let et=prune(BlWord(types.ptr[q].elem))
-                ok=not ownership_type(et) and (not type_has_fn(et) or bl_fn_parts_ok(et  0)) and not math_optional(et)
+                ok=types.ptr[q].st =? 0 and not ownership_type(et) and (not type_has_fn(et) or bl_fn_parts_ok(et  0)) and not math_optional(et)
             }
             else if k =? 'enum_' {
                 layout(q)
@@ -2560,8 +2562,18 @@ bl_tinfo_slow=(t0:BlWord):>BlWord=>$unsafe {
             }
             else if k =? 'struct_' {
                 layout(q)
-                if (BlWord(types.ptr[q].flags) & TF_BOXED) =? 0 {
+                if tb_packed_seen and is_packed_nd(q) {
+                    ok=false
+                } else if (BlWord(types.ptr[q].flags) & TF_BOXED) =? 0 {
                     ok=true
+                    if tb_packed_seen {
+                        let si:BlWord=BlWord(types.ptr[q].st)
+                        let nf:BlWord=BlWord(structs.ptr[si].nfields)
+                        loop i in [0..nf) {
+                            let ft=prune(BlWord(fields.ptr[BlWord(structs.ptr[si].fields) + i].type))
+                            if not bl_type_ok(ft) {ok=false; break}
+                        }
+                    }
                 } else {
                     bl_ty_info.ptr[t]=3
                     pushed_prog=true
@@ -2580,9 +2592,14 @@ bl_tinfo_slow=(t0:BlWord):>BlWord=>$unsafe {
             else if k =? 'tuple' {
                 layout(q)
                 ok=(BlWord(types.ptr[q].flags) & TF_BOXED) =? 0
+                if ok and tb_packed_seen {
+                    loop i in [0..BlWord(types.ptr[q].nargs)) {
+                        if not bl_type_ok(targ(q i)) {ok=false; break}
+                    }
+                }
             }
             else if k =? 'fixed' {
-                ok=bl_type_ok(BlWord(types.ptr[q].elem))
+                ok=types.ptr[q].st =? 0 and bl_type_ok(BlWord(types.ptr[q].elem))
             }
             else if k =? 'opt' {
                 let inner=prune(BlWord(types.ptr[q].elem))
@@ -15894,6 +15911,7 @@ x64_baseline_try=(lf:BlWord):>bool=>$unsafe {
         bl_scan_has_float=false
         if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
         let hk=f.hkind
+        if tb_packed_seen and BlWord(f.htype) not=? 0 and not bl_type_ok(BlWord(f.htype)) {return false}
         if hk =? HK.drop {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  false)}
         if hk =? HK.copy {return bl_emit_helper_drop_copy(lf  BlWord(f.htype)  true)}
         if hk =? HK.arrrel {return bl_emit_helper_arrrel(lf  BlWord(f.htype))}

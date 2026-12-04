@@ -1,20 +1,93 @@
 $runtime_checks
-from p"checks_thin.dewy" import (new_inst resolve_type)
+from p"checks_thin.dewy" import (ensure_ret new_inst resolve_type)
 from p"checker_state.dewy" import (FnCtx)
-from p"ast.jo" import (kid2 nkids2 nodes)
-from p"check.jo" import (FK_INIT cx ctxs check_scopes)
+from p"ast.jo" import (clone kid2 nkids2 nodes)
+from p"check.jo" import (FK_INIT cx ctxs check_scopes decl_infos fns)
 from p"checker_scope_symbols.dewy" import (scope_mark scope_reset)
-from p"types.jo" import (T_VOID structs)
+from p"checker_signature.dewy" import (fn_sig_ensure)
+from p"checker_sinks.dewy" import (pack_written)
+from p"checker_results.dewy" import (cr_dewy_syntactic_void cr_syntactic_void)
+from p"checker_source_positions.dewy" import (dewy_at)
+from p"checks_type_hooks.dewy" import (instance_attributes instance_bad_arg instance_create instance_load instance_preflight instance_validate)
+from p"types.jo" import (T_VOID prune structs types)
+from p"type_constructors.dewy" import (tb_mk_packed_array)
+from p"type_inference.dewy" import (tu_has_var tu_prune tu_zonk)
 from p"type_substitute.dewy" import (ts_subst)
 from p"checker_instances.dewy" import (ci_get_fn_inst)
 from p"checker_fields.dewy" import (cf_check_struct_fields)
 from p"node_store.dewy" import (node_mod)
 
+let cte_packed_insts:dict<string int64>=[]
+let cte_packed_seen_fns:int64=0
+
 check_struct_fields=(si:int64):>void=>$unsafe {
     if not structs.ptr[si].resolved {cf_check_struct_fields(si)}
 }
 
-get_fn_inst=(decl:int64 targs:array<int64> use_pos:int64):>int64=>ci_get_fn_inst(decl targs use_pos)
+get_packed_fn_inst=(decl:int64 targs:array<int64> pack_sig:int64 use_pos:int64):>int64=>$unsafe {
+    if fns.length <? cte_packed_seen_fns {cte_packed_insts=dict<string int64>()}
+    cte_packed_seen_fns=fns.length
+    let dn0=nodes.ptr + decl
+    if (CheckerTypeEntriesWord(dn0[0].flags) & 4) not=? 0 or dn0[0].c not=? 0 {instance_preflight(decl use_pos)}
+    let di=CheckerTypeEntriesWord(nodes.ptr[decl].sym)
+    if di =? 0 or not decl_infos.ptr[di].sig.done {di=fn_sig_ensure(decl)}
+    let zt:array<int64>=[]
+    let key="{decl}:{pack_sig}"
+    loop t in targs {
+        let z=tu_zonk(t)
+        if tu_has_var(tu_prune(z)) {instance_bad_arg(decl z use_pos)}
+        zt.push(z)
+        key="{key}:{z}"
+    }
+    let cached=cte_packed_insts.get(key)
+    if cached not=? none {
+        let cf=cached ?? 0
+        if fns.ptr[cf].ret =? 0 {ensure_ret(cf use_pos)}
+        return cf
+    }
+    let sig=decl_infos.ptr[di].sig
+    let f=instance_create(decl use_pos)
+    fns.ptr[f].targs=zt
+    let np=CheckerTypeEntriesWord(nodes.ptr[decl].nlist)
+    if np >? 0 {fns.ptr[f].ptypes.reserve(np)}
+    loop i in [CheckerTypeEntriesWord(0)..np) {
+        let pt=if zt.length >? 0 {ts_subst(sig.params.ptr[i] zt)} else {sig.params.ptr[i]}
+        let pk_i=if i <? 15 {(pack_sig >> (4 * i)) & 15} else {0}
+        if pk_i >? 0 {
+            let pt0=prune(pt)
+            if types.ptr[pt0].kind =? 'array' {pt=tb_mk_packed_array(CheckerTypeEntriesWord(types.ptr[pt0].elem) pk_i)}
+        }
+        fns.ptr[f].ptypes.push(pt)
+    }
+    instance_load(decl f true)
+    if sig.ret not=? 0 {
+        let ret=if zt.length >? 0 {ts_subst(CheckerTypeEntriesWord(sig.ret) zt)} else {CheckerTypeEntriesWord(sig.ret)}
+        fns.ptr[f].ret=int32<overflow='wrap'>(ret)
+    }
+    pack_written(f CheckerTypeEntriesWord(nodes.ptr[decl].a))
+    if sig.ret =? 0 and nodes.ptr[decl].b not=? 0 {
+        let sv=if dewy_at(nodes.ptr[decl].pos) {cr_dewy_syntactic_void(CheckerTypeEntriesWord(nodes.ptr[decl].b))} else {cr_syntactic_void(CheckerTypeEntriesWord(nodes.ptr[decl].b))}
+        if sv {fns.ptr[f].ret=int32<overflow='wrap'>(T_VOID)}
+    }
+    instance_validate(f sig use_pos)
+    fns.ptr[f].body=int32<overflow='wrap'>(clone(CheckerTypeEntriesWord(nodes.ptr[decl].b)))
+    instance_attributes(decl f zt use_pos)
+    cte_packed_insts[key]=f
+    cte_packed_seen_fns=fns.length
+    if fns.ptr[f].ret =? 0 {ensure_ret(f use_pos)}
+    f
+}
+
+get_fn_inst=(decl:int64 targs:array<int64> use_pos:int64):>int64=>$unsafe {
+    let n=targs.length
+    if n >? 0 and targs.ptr[n - 1] <? 0 {
+        let psig=-(targs.ptr[n - 1])
+        let real:array<int64>=[]
+        loop i in [0..n - 1) {real.push(targs.ptr[i])}
+        return get_packed_fn_inst(decl real psig use_pos)
+    }
+    ci_get_fn_inst(decl targs use_pos)
+}
 
 subst=(t0:int64 targs:array<int64>):>int64=>ts_subst(t0 targs)
 

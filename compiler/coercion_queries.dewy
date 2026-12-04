@@ -23,7 +23,7 @@ from p"literal_context.dewy" import (finalize_literal is_lit lit_default)
 from p"util.jo" import (files pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_ops.dewy" import (exception_join)
-from p"type_ops.dewy" import (dt int_policy is_soa mk_array mk_fixed mk_opt mk_union soa_elem union_index)
+from p"type_ops.dewy" import (dt fixed_len int_policy is_soa mk_array mk_fixed mk_opt mk_union soa_elem union_index)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"callable_compatibility.dewy" import (callable_fits)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
@@ -99,6 +99,8 @@ can_coerce_slow=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
     }
     if fk =? 'refined' or tk =? 'refined' {return can_coerce(n representation_type(source_type) representation_type(to))}
     if (fk =? 'array' or fk =? 'fixed') and fk =? tk and array_elems_subsume(source_type to) {return true}
+    if fk =? 'array' and tk =? 'array' and types.ptr[source_type].st not=? types.ptr[to].st and storage_elem_subsumes(CoercionQueriesWord(types.ptr[source_type].elem) CoercionQueriesWord(types.ptr[to].elem)) {return true}
+    if fk =? 'fixed' and tk =? 'fixed' and types.ptr[source_type].st not=? types.ptr[to].st and fixed_len(source_type) =? fixed_len(to) and storage_elem_subsumes(CoercionQueriesWord(types.ptr[source_type].elem) CoercionQueriesWord(types.ptr[to].elem)) {return true}
     if fk =? 'struct_' and tk =? 'struct_' {
         if refine_active and ref_record_conversion(source_type to) {return true}
         if record_int_conversion(source_type to) {return true}
@@ -142,6 +144,7 @@ can_coerce_slow=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
     if fk =? 'array' and tk =? 'struct_' and is_soa(to) {return can_coerce(0 CoercionQueriesWord(types.ptr[source_type].elem) soa_elem(to))}
     if fk =? 'fixed' and tk =? 'array' {return storage_elem_subsumes(CoercionQueriesWord(types.ptr[source_type].elem) CoercionQueriesWord(types.ptr[to].elem))}
     if fk =? 'struct_' and tk =? 'array' and is_nd(source_type) {return type_eq(nd_elem(source_type) CoercionQueriesWord(types.ptr[to].elem))}
+    if fk =? 'struct_' and tk =? 'struct_' and is_nd(source_type) and is_nd(to) and type_eq(nd_elem(source_type) nd_elem(to)) {return true}
     if (fk =? 'callable' or tk =? 'callable') and callable_fits(source_type to) {return true}
     if fk =? 'fn_' and tk =? 'fn_' and (callable_fits(source_type to) or n not=? 0 and fn_value_adapts(n source_type to)) {return true}
     if fk =? 'array' and tk =? 'fixed' {

@@ -80,7 +80,7 @@ parallel_update[T] = (xs: mut T[], f: (T) -> T):
     xs.reserve(n)                      # make the storage unique before sharing it
     # (reads elements and stores f's results, already of the element type)
     p = __permutable_data(xs)
-    __parallel_run(n, (lo: int, hi: int):
+    __parallel_run_aligned(n, __pack_align(xs), (lo: int, hi: int):
         loop i in [lo..hi): p[i] = f(p[i])
     )
 
@@ -610,3 +610,20 @@ __q_cas = (p: *int, expected: int, v: int) -> int:
     else: return __atomic_cas(p, expected, v)
 
 __merge_timed = (m: __Merge) -> bool: m.__p[2] >= 0
+
+# Split unit for in-place parallel updates (1 for ordinary arrays, lowered to bits(W) for packed arrays).
+__pack_align[T] = (xs: T[]) -> int: 1
+
+@parallel
+__parallel_run_aligned = (total: int, align: int, f: (int, int) -> void):
+    if total <= 0: return
+    if align <= 1:
+        __parallel_run(total, f)
+        return
+    chunks = (total + align - 1) / align
+    __parallel_run(chunks, (clo: int, chi: int):
+        lo = clo * align
+        hi = chi * align
+        if hi > total: hi = total
+        f(lo, hi)
+    )

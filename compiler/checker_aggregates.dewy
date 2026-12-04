@@ -5,7 +5,7 @@ from p"node_store.dewy" import (Node node_sval)
 from p"checker_types.dewy" import (TypeInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
-from p"type_constructors.dewy" import (tb_mk_array tb_mk_tuple tb_mk_var)
+from p"type_constructors.dewy" import (tb_mk_array tb_mk_packed_array tb_mk_tuple tb_mk_var)
 # Array and record literals own their reading: positional records, fixed and
 # repeated arrays, tuples and dictionaries written as arrays, element typing with
 # spreads and multi-value packs, and the element type a literal defaults to.
@@ -254,7 +254,7 @@ xr_array=(n:XRWord expected:XRWord ex:XRWord exk:TK):>CheckerAggregateResult=>$u
                 if xr_dewy(n) {collection_value(v vt);}
             }
         }
-        xr_nodes[0][n].type=int32<overflow='wrap'>(tb_mk_array(et))
+        xr_nodes[0][n].type=int32<overflow='wrap'>(tb_mk_packed_array(et XRWord(xr_types[0].ptr[ex].st)))
         xr_host[0].fixed(n ex)
         return [type=ex bypass=false]
     }
@@ -272,14 +272,15 @@ xr_array=(n:XRWord expected:XRWord ex:XRWord exk:TK):>CheckerAggregateResult=>$u
         }
     }
     let et:XRWord=0
-    if ex not=? 0 and exk =? 'array' {et=XRWord(xr_types[0].ptr[ex].elem)}
+    let pk:XRWord=0
+    if ex not=? 0 and exk =? 'array' {et=XRWord(xr_types[0].ptr[ex].elem); pk=XRWord(xr_types[0].ptr[ex].st)}
     if repeat not=? 0 {
         let v=xr_kid(n 0)
         let vt=xr_host[0].check(v et)
         if xr_dewy(n) {vt=collection_value(v vt)}
         if et not=? 0 {xr_host[0].coerce(v et);} else {vt=xr_host[0].finalize(v)}
         xr_host[0].check_to(XRWord(xr_nodes[0].ptr[n].b) xr_int_type[0]);
-        let t=if et not=? 0 {tb_mk_array(et)} else {tb_mk_array(vt)}
+        let t=if et not=? 0 {tb_mk_packed_array(et pk)} else {tb_mk_packed_array(vt pk)}
         xr_nodes[0][n].aux=1
         return [type=t bypass=false]
     }
