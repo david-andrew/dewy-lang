@@ -172,11 +172,15 @@ fact_array_call_check=(n:ArrayWord @s:FactState values:array<int64> kind:ArrayWo
         let hi=fact_entails(s index length (-width))
         if fact_probe_on {fact_probe_record(n lo =? 1 and hi)}
         else if lo not=? 1 or not hi {
+            # (what the read needs, as a check says it: `b.length >=? i + 8`)
             let i=wit_text(kid(n 1))
-            let upper="{i} + {width} <=? {wit_text(kid(n 0))}.length"
-            let relation=if lo =? 1 {upper} else if hi {"0 <=? {i}"} else {"0 <=? {i} and {upper}"}
-            let missing=if lo =? 1 {"upper bound"} else if hi {"lower bound"} else {"lower and upper bounds"}
-            wit_unknown(n fact_bound(s index) "read<uint{width * 8}> is in bounds" 0 relation missing)
+            let bytes=wit_text(kid(n 0))
+            let upper=if i not=? "" and bytes not=? "" {"{bytes}.length >=? {i} + {width}"} else {""}
+            let lower=if i not=? "" {"{i} >=? 0"} else {""}
+            let relation=if lo =? 1 {upper} else if hi {lower} else if upper not=? "" {"{lower} and {upper}"} else {""}
+            let access=wit_text(n)
+            let needs=if relation =? "" {"it may read past the end"} else if access not=? "" {"`{access}` needs `{relation}`"} else {"`{relation}` may be false here"}
+            wit_unknown(n fact_bound(s index) "read<uint{width * 8}> is in bounds" 0 relation needs=needs)
         }
         return
     }

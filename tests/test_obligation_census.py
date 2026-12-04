@@ -10,9 +10,9 @@ def test_census_counts_imported_sites_once_and_separates_test_exit(tmp_path):
                      'exit(count + 3)\n'
                      'printl(count as uint8)\n')
     common = '../common.dewy:4:2: runtime check: the exact sum of `xs` fits `int64` ($runtime_checks)'
-    exit_fit = 'first.dewy:1:15: runtime check: `run() <=? 255` for the conversion to uint8 ($runtime_checks)'
-    exit_sum = 'first.dewy:2:6: runtime check: `count + 3 <=? 255` for the conversion to uint8 ($runtime_checks)'
-    other_fit = 'first.dewy:3:8: runtime check: `count <=? 255` for the conversion to uint8 ($runtime_checks)'
+    exit_fit = 'first.dewy:1:15: runtime check: `run()` fits in uint8: it could be larger than `uint8.max` ($runtime_checks)'
+    exit_sum = 'first.dewy:2:6: runtime check: `count + 3` fits in uint8: it could be larger than `uint8.max` ($runtime_checks)'
+    other_fit = "first.dewy:3:8: runtime check: `count` fits in uint8: it could be outside uint8's range ($runtime_checks)"
     mask = 'first.dewy:2:3: runtime check: array shape/index contract `mask.length =? data.length` ($prototype)'
     records = [
         dict(path='tests/cases/demo/first.dewy', rc=0, stdout='\n'.join([common, exit_fit, exit_sum, other_fit, mask])),

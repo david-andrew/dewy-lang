@@ -19,7 +19,7 @@ def test_guard_and_write_lines_reach_the_editor(client, tmp_path):
 main=()=>use(2)
 '''
     found = messages(client, tmp_path, text, later=True)
-    assert any('guard on line 2 established `x >? 0` before the assignment on line 3' in msg
+    assert any('check on line 2 established `x >? 0` before the assignment on line 3' in msg
                and 're-check `if x >? 0` after the assignment on line 3' in msg for msg in found), found
 
 

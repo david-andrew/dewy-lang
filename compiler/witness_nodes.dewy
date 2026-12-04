@@ -182,7 +182,8 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
     let base=wit_text(receiver)
     let start=if lo_node not=? 0 {wit_side(lo lo_node)} else {WitSide(lo 0 "0" false true)}
     let stop=if hi_node not=? 0 {wit_side(hi hi_node)} else {WitSide(hi 0 (if base not=? "" {"{base}.length"} else {""}) true)}
-    if hi_node not=? 0 and inclusive and stop.text not=? "" {stop.text="{stop.text} + 1"}
+    # (an inclusive end stands for the position after it: its text is the end as written)
+    if hi_node not=? 0 and inclusive {stop.shift=1}
     let zero=WitSide(fact_constant(@s 0) 0 "0" false true)
     let size=WitSide(length receiver (if base not=? "" {"{base}.length"} else {""}) true)
     let pairs:array<[WitSide WitSide]>=[[zero start] [start stop] [stop size]]
@@ -193,10 +194,6 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
         let at:WitnessNodeWord=WitnessNodeWord(i)
         if checks[at] =? 1 or refuted and checks[at] not=? 0 {continue}
         let shown=wit_relation_text(Tok.le pair[0] pair[1])
-        if at =? 2 and inclusive and hi_node not=? 0 {
-            let plain=wit_side(hi hi_node)
-            shown=wit_relation_text(Tok.lt plain pair[1])
-        }
         if shown not=? "" and not relations.contains(shown) {relations.push(shown)}
     }
     let relation=join(relations " and ")
@@ -206,7 +203,7 @@ wit_slice_report=(n:WitnessNodeWord @s:FactState lo:WitnessNodeWord hi:WitnessNo
         let last=if hi_node not=? 0 {wit_text(hi_node)} else {""}
         if (lo_node =? 0 or first not=? "") and (hi_node =? 0 or last not=? "") {access="{base}[{first}..{last}{if inclusive {"]"} else {")"}}"}
     }
-    let needs=if relation =? "" {"its bounds may lie outside the sequence"} else if access not=? "" {"`{access}` needs `{relation}`"} else {"it needs `{relation}`"}
+    let needs=if relation =? "" {"its bounds may lie outside the sequence"} else if access not=? "" {"`{access}` needs `{relation}`"} else {"the slice needs `{relation}`"}
     let headline=if refuted {"slice is not in bounds: {needs}"} else {"cannot prove slice is in bounds: {needs}"}
     if deferring and dir_defer(n headline true) {return}
     let labels:array<string>=["lower bound" "ordered bounds" "upper bound"]

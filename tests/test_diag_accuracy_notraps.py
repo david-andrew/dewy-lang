@@ -13,19 +13,19 @@ from tests.support import compiler  # noqa: F401
 CASES = {
     'int_counter_in_loop': (
         'f=(xs:array<int>):>int64=>{let sum=0 loop x in xs {sum+=x} return sum}\nprintl(f([1]))',
-        'error: cannot prove `sum <=? 9223372036854775807` for the conversion to int64: missing upper bound'),
+        'error: cannot prove `sum` fits in int64: it could be'),
     'unbounded_dividend': (
         'f=(n:int):>int64=>(n-1)//7+1\nprintl(f(1))',
-        'error: cannot prove `(n - 1) // 7 + 1 <=? 9223372036854775807` for the conversion to int64: missing upper bound'),
+        'error: cannot prove `(n - 1) // 7 + 1` fits in int64: it could be'),
     'unbounded_sum': (
         'f=(n:int m:int):>int64=>(n+m)//7\nprintl(f(1 2))',
-        'error: cannot prove `(n + m) // 7 <=? 9223372036854775807` for the conversion to int64: missing upper bound'),
+        'error: cannot prove `(n + m) // 7` fits in int64: it could be'),
     'zero_start_divisor': (
         'f=(n:int64):>bool=>{let d:int64=0 loop d*d <=? n {if n % d =? 0 return false d+=1} true}\nprintl(f(10))',
-        'error: cannot prove divisor is nonzero: missing bound'),
+        'error: cannot prove divisor is nonzero: '),
     'truncate_unknown_count': (
         'f=(n:int64):>void=>{let xs:array<int64 length >? 0>=[1 2] xs.truncate(n) printl(xs)}\nf(0)',
-        'help: establish `n >=? 0` before `xs.truncate(n)`'),
+        'help: check it before `xs.truncate(n)` (`if n >=? 0 …`)'),
     'borrowed_divisor_after_call': (
         'S:type=[count:int64]\nzero=(@x:int64):>void=>{x=0}\n'
         'main=()=>{let m=mutex(dict<string S>[]) let d=@(m.lock()) d["x"]=S[2] '

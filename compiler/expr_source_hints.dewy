@@ -129,6 +129,21 @@ written_group=(pos:SourceHintWord prefix:string literal:bool=false member:bool=f
     }
     written_delimited(src start i min(bytes.length start + 240) false)
 }
+# Whether the index written at pos, `prefix[...]`, is a compound assignment's
+# target, `xs[0] += 1`: an update reads and writes it. (error path only)
+written_update=(pos:SourceHintWord prefix:string):>bool=>{
+    let group=written_group(pos prefix true)
+    if group =? "" {return false}
+    let bytes=files[pos_file(pos)].src as array<uint8>
+    let i=SourceHintWord(pos_off(pos)) + (group as array<uint8>).length
+    loop i <? bytes.length and bytes[i] =? b' ' {i += 1}
+    let ops:SourceHintWord=0
+    loop i <? bytes.length and ops <? 3 and (bytes[i] =? b'+' or bytes[i] =? b'-' or bytes[i] =? b'*' or bytes[i] =? b'/' or bytes[i] =? b'%' or bytes[i] =? b'&' or bytes[i] =? b'|' or bytes[i] =? b'^' or bytes[i] =? b'<' or bytes[i] =? b'>') {
+        i += 1
+        ops += 1
+    }
+    ops >? 0 and i + 1 <? bytes.length and bytes[i] =? b'=' and bytes[i + 1] not=? b'=' and bytes[i + 1] not=? b'?'
+}
 # For a named argument, stop before the following argument or the enclosing
 # call's closer. Nested calls, literals and strings can contain either delimiter.
 written_named_argument=(pos:SourceHintWord next:SourceHintWord):>string=>{

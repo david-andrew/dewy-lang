@@ -41,8 +41,8 @@ def test_scalar_fact_check_diagnostics(compiler, name):
 
 @pytest.mark.parametrize('command', ['check', 'build'])
 @pytest.mark.parametrize('name,expected', [('guarded_division', None),
-                                          ('policy_unknown', 'cannot prove divisor is nonzero: missing bound'),
-                                          ('policy_refuted', 'divisor refuted: zero'),
+                                          ('policy_unknown', 'cannot prove divisor is nonzero: '),
+                                          ('policy_refuted', 'divisor is zero'),
                                           ('policy_math_result', None),
                                           ('wrap_unknown', None)])
 def test_scalar_fact_internal_policy(compiler, tmp_path, command, name, expected):

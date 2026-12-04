@@ -87,4 +87,4 @@ def test_refinement_uint_zero_strict(compiler, tmp_path):
     result = subprocess.run([compiler, '--internal-fact-policy=require-static', 'check', path],
                             capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'divisor refuted: zero' in result.stderr, result.stderr
+    assert 'divisor is zero' in result.stderr, result.stderr

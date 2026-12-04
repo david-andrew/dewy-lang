@@ -38,8 +38,9 @@ def test_unguarded_rejected_bulletproof(compiler, tmp_path, form):
     before, body = FORMS[form]
     result = run(compiler, tmp_path, '$bulletproof\n\n' + before + MAIN + body + '}\n')
     # (unknown, or refuted: x - 10^13 is always negative)
-    message = 'for the conversion to '
-    assert result.returncode != 0 and message in result.stderr, result.stdout + result.stderr
+    # (an integer's fit, or a float's conversion)
+    assert result.returncode != 0 and (' fits in ' in result.stderr or 'for the conversion to ' in result.stderr), \
+        result.stdout + result.stderr
 
 
 @pytest.mark.parametrize('form', ['call', 'binding', 'return', 'int64'])
@@ -47,7 +48,7 @@ def test_unguarded_panics_under_runtime_checks(compiler, tmp_path, form):
     before, body = FORMS[form]
     result = run(compiler, tmp_path, '$runtime_checks\n\n' + before + MAIN + body + '}\n')
     assert result.returncode != 0 and 'may panic' in result.stderr, result.stdout + result.stderr
-    assert 'for the conversion to ' in result.stderr, result.stderr
+    assert ' fits in ' in result.stderr or 'for the conversion to ' in result.stderr, result.stderr
 
 
 # A 64-bit target is a narrowing too: a closed row that excludes failure rejects it.

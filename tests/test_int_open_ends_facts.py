@@ -101,7 +101,7 @@ def test_int_open_end_rejected(compiler, tmp_path, name):
     checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
     output = checked.stdout + checked.stderr
     assert checked.returncode != 0, output
-    expected = 'conversion to int64' if name == 'narrowed_offset' else 'index is'
+    expected = 'fits in int64' if name == 'narrowed_offset' else 'index is'
     assert expected in output, output
 
 

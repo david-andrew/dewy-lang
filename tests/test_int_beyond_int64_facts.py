@@ -98,7 +98,7 @@ def test_int_beyond_int64_branch_is_live(compiler, tmp_path, name):
     checked = subprocess.run([compiler, 'check', path], text=True, capture_output=True, timeout=60)
     output = checked.stdout + checked.stderr
     assert checked.returncode != 0, output
-    expected = 'conversion to int64' if name == 'ordered_pair' else 'index is'
+    expected = 'fits in int64' if name == 'ordered_pair' else 'index is'
     assert expected in output, output
 
 

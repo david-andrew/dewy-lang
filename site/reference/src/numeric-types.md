@@ -35,7 +35,7 @@ printl"{uint64(2) - uint64(34)} {int8(127) + 100}"
 printl"{uint8.max} {int64.min}"
 ```
 
-<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove `sq(a) <=? 9223372036854775807` for the conversion to int64"} -->
+<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove `sq(a)` fits in int64: it could be larger than `int64.max`"} -->
 ```dewy
 let sq = (x:int):>int => x*x
 let a:int64 = 5000000000

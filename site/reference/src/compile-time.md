@@ -33,7 +33,7 @@ is_even = (n:int):>bool => n % 2 =? 0
 $assert is_even(N), "N must be even"
 ```
 
-<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove assertion: missing lower bound"} -->
+<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove assertion: `x >? 0` may be false here"} -->
 ```dewy
 positive = (x:int):>int => {
     $assert x >? 0

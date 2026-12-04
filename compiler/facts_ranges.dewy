@@ -45,7 +45,7 @@ from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int prune tkind types)
 from p"type_ops.dewy" import (dt zonk)
 from p"util.jo" import (err_notes intern name_of pos_in_lib)
 from p"witness.jo" import (WitSide)
-from p"witness_ops.dewy" import (wit_context wit_fail wit_help wit_relation wit_relation_text wit_side wit_unknown)
+from p"witness_ops.dewy" import (wit_context wit_fail wit_fit_claim wit_fit_repair wit_help wit_relation wit_relation_text wit_side wit_unknown)
 from p"node_store.dewy" import (node_aux2)
 
 RangeWord:type=int64<overflow='wrap'>
@@ -154,7 +154,7 @@ fact_step_check=(n:RangeWord @s:FactState first:RangeWord second:RangeWord first
     let b=wit_side(second second_node)
     let a=wit_side(first first_node)
     let relation=wit_relation_text('ne' b a)
-    let missing=wit_relation(s s 'ne' b a c =? 0)
+    wit_relation(s s 'ne' b a c =? 0);
     wit_context(0)
     if c =? 0 {
         wit_help(relation)
@@ -162,7 +162,7 @@ fact_step_check=(n:RangeWord @s:FactState first:RangeWord second:RangeWord first
         wit_fail(nodes.ptr[n].pos "the range step is zero")
         return
     }
-    wit_unknown(n fact_bound(s second) "the range step is nonzero" 0 relation missing)
+    wit_unknown(n fact_bound(s second) "the range step is nonzero" 0 relation)
 }
 # value (operand's) >= 0, as `what` requires: proven, an error, or a check of its scope.
 fact_nonnegative=(n:RangeWord @s:FactState value:RangeWord operand:RangeWord what:string):>void=>$unsafe {
@@ -176,7 +176,7 @@ fact_nonnegative=(n:RangeWord @s:FactState value:RangeWord operand:RangeWord wha
     if c =? 1 {return}
     let side=wit_side(value operand)
     let nil=WitSide(zero 0 "0" false true)
-    let missing=wit_relation(s s 'ge' side nil c =? 0)
+    wit_relation(s s 'ge' side nil c =? 0);
     wit_context(0)
     if c =? 0 {
         wit_help(wit_relation_text('ge' side nil))
@@ -184,7 +184,7 @@ fact_nonnegative=(n:RangeWord @s:FactState value:RangeWord operand:RangeWord wha
         wit_fail(nodes.ptr[n].pos "{what} is negative")
         return
     }
-    wit_unknown(n fact_bound(s value) "{what} is >= 0" 0 wit_relation_text('ge' side nil) missing)
+    wit_unknown(n fact_bound(s value) "{what} is >= 0" 0 wit_relation_text('ge' side nil))
 }
 fact_refinement_covers=(r:RangeWord):>RangeWord=>$unsafe {
     let inner=RangeWord(nodes.ptr[r].a)
@@ -280,13 +280,17 @@ fact_narrow_check=(n:RangeWord @s:FactState value:RangeWord):>bool=>$unsafe {
     # (an operand with no spelling of its own, as refinements show it)
     if side.text =? "" {side.text="the value"}
     let limit=if upper {high} else {low}
-    let shown_limit=if upper and unsigned {"18446744073709551615"} else {"{limit}"}
+    let answer=if upper {hc} else {lc}
+    let refuted=answer =? 0
+    # (a limit by its name, `int64.max`, not its digits; a refuted constant
+    # keeps its digits, which decide the relation)
+    let name=dt(to)
+    let named=if upper {"{name}.max"} else if low =? 0 {"0"} else {"{name}.min"}
+    let shown_limit=if not refuted {named} else if upper and unsigned {"18446744073709551615"} else {"{limit}"}
     let bound_value=if upper {hi} else {lo}
     let bound=WitSide(bound_value 0 shown_limit false true)
     let op=if upper {Tok.le} else {Tok.ge}
-    let answer=if upper {hc} else {lc}
-    let refuted=answer =? 0
-    let missing=wit_relation(s s op side bound refuted)
+    wit_relation(s s op side bound refuted);
     let relation=wit_relation_text(op side bound)
     wit_context(0)
     if refuted {
@@ -296,12 +300,12 @@ fact_narrow_check=(n:RangeWord @s:FactState value:RangeWord):>bool=>$unsafe {
         wit_fail(nodes.ptr[n].pos "{shown} does not fit {dt(ntype(n))}")
         return false
     }
-    err_notes.push([(-1) "help: widen the destination to `int`, state the domain as a refinement, or choose `overflow='wrap'|'saturate'`"])
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
     let held=if fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC {fact_pushed_into(n)} else {""}
     if held not=? "" {err_notes.push([(-1) "help: the destination is an element of `{held}`, an array<{dt(ntype(n))}> by the values it was made from: make it hold `int` where it is made, `let {held}:array<int> = ...`"])}
-    let repair=if lc not=? 1 and hc not=? 1 {"{low} <=? {side.text} and {side.text} <=? {shown_limit}"} else {relation}
-    wit_unknown(n fact_bound(s value) "`{relation}` for the conversion to {dt(ntype(n))}" 0 repair missing)
+    let repair=if lc not=? 1 and hc not=? 1 {"{name}.min <=? {side.text} and {side.text} <=? {name}.max"} else {relation}
+    if lc not=? 1 and hc not=? 1 and low =? 0 {repair="0 <=? {side.text} and {side.text} <=? {name}.max"}
+    wit_unknown(n fact_bound(s value) wit_fit_claim(side.text to hc not=? 1 lc not=? 1) 0 repair bare=true also=wit_fit_repair(to))
     false
 }
 # The local array a narrowed value is pushed onto (`cur.push(x)`, `cur` made by `let cur = [i]`

@@ -77,4 +77,4 @@ def test_call_result_named(compiler, tmp_path):
     path.write_text('f=(a:int b:int):>int=>a*b\nlet y:int64=f(3 4)\nprintl(y)\n')
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True)
     assert checked.returncode != 0
-    assert 'cannot prove `f(3 4) <=? 9223372036854775807` for the conversion to int64' in checked.stderr, checked.stderr
+    assert 'cannot prove `f(3 4)` fits in int64: it could be' in checked.stderr, checked.stderr

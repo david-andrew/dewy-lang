@@ -2,7 +2,7 @@ $runtime_checks
 from p"map_coverage.dewy" import (coverage_key)
 from p"surface_names.dewy" import (shown_fn_name)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"expr_source_hints.dewy" import (node_within written_group)
+from p"expr_source_hints.dewy" import (node_within written_group written_update)
 from p"expression_types.dewy" import (ntype)
 
 from p"nd_contracts.jo" import ND_STORAGE_VALID
@@ -206,8 +206,6 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
     }
     let after=wit_after
     wit_after=0
-    let want=if relation not=? "" {"`{relation}`"} else if contract >? 0 {"the declared contract"} else {"what the operation needs"}
-    if before not=? "" and relation not=? "" {want="{want} before `{before}`"}
     let noted=false
     if after >? 0 and relation not=? "" and relation =? wit_after_relation {
         loop e in err_notes {
@@ -227,22 +225,21 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
         return
     }
     let call=if noted {wit_call_text(after 0)} else {""}
+    # (plainly: the check to write, where it goes, then a check at run time)
+    let it=if relation =? "" and contract >? 0 {"the declared contract"} else {"it"}
+    let at=if before not=? "" {" before `{before}`"} else if call not=? "" {" again after `{call}`"} else {" first"}
+    let check=if relation not=? "" {" (`if {relation} …`)"} else {""}
     if proof_active and fact_owner >? 0 and fact_owner <? fns.length and proof_decls.has(WitWord(fns.ptr[fact_owner].decl)) {
-        err_notes.push([(-1) "help: establish {want} with a stronger proof precondition, a call to another proof or a current guard; erased proofs cannot check at run time"])
+        err_notes.push([(-1) "help: check {it}{at}{check}, require it in the proof's preconditions, or call another proof that gives it: an erased proof cannot check at run time"])
     }
     # (GPU code cannot check at run time either: exact_shader_owners)
-    else if runtime and fact_owner >? 0 and exact_shader_owners.has(fact_owner) {
-        let at=if call not=? "" {" after `{call}`"} else {""}
-        if wit_plain and relation not=? "" {err_notes.push([(-1) "help: check it first{at} (`if {relation} …`): GPU code cannot stop at run time"])}
-        else {err_notes.push([(-1) "help: establish {want}{at} with a current guard or a stronger checked contract"])}
+    else if runtime and fact_owner >? 0 and exact_shader_owners.has(fact_owner) {err_notes.push([(-1) "help: check {it}{at}{check}: GPU code cannot stop at run time"])}
+    else if runtime {
+        err_notes.push([(-1) "help: check {it}{at}{check}"])
+        if relation not=? "" {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])}
+        else {err_notes.push([(-1) "help: or stop the program when it fails, with `$runtime_assert`"])}
     }
-    else if wit_plain and runtime and call not=? "" and relation not=? "" {
-        err_notes.push([(-1) "help: check it again after `{call}` (`if {relation} …`)"])
-        err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])
-    }
-    else if runtime and call not=? "" {err_notes.push([(-1) "help: establish {want} after `{call}` with a current guard, or check it at run time with `$runtime_assert`"])}
-    else if runtime {err_notes.push([(-1) "help: establish {want} with a current guard or a stronger checked contract, or check it at run time with `$runtime_assert`"])}
-    else {err_notes.push([(-1) "help: establish {want} with a current guard or a stronger checked contract; erased proofs have no runtime fallback"])}
+    else {err_notes.push([(-1) "help: check {it}{at}{check}: it cannot be checked at run time here"])}
 }
 wit_op=(op:Tok):>string=>{
     if op =? 'lt' {return "<?"}
@@ -361,14 +358,14 @@ wit_event=(at:WitWord):>string=>$unsafe {
     "statement"
 }
 wit_reason=(b:FactBound):>string=>{
-    if b.reason =? 'write' {return "value changed by assignment"}
-    if b.reason =? 'call' {return "call invalidated a mutable or exposed root"}
+    if b.reason =? 'write' {return "an assignment changed the value"}
+    if b.reason =? 'call' {return "a call may have changed the value"}
     if b.reason =? 'callee' {return "the callee's effects are not settled"}
-    if b.reason =? 'join' {return "a predecessor lacks the required evidence"}
-    if b.reason =? 'loop_' {return "loop may change the tested value"}
-    if b.reason =? 'unsupported' {return "unsupported symbolic operation"}
+    if b.reason =? 'join' {return "some path here does not establish it"}
+    if b.reason =? 'loop_' {return "the loop may change the value"}
+    if b.reason =? 'unsupported' {return "the checker cannot follow this operation"}
     if b.reason =? 'budget' {return "fact budget exhausted"}
-    "missing scalar bound"
+    "its range is unknown here"
 }
 # Point to a written product from its first operand through its last.
 # Synthetic nodes and operands without a source spelling keep their position.
@@ -407,11 +404,11 @@ wit_unsupported=(w:WitWord):>string=>$unsafe {
             if tkind(WitWord(locals.ptr[l].type)) =? 'refined' {continue}
             let name=name_of(WitWord(nodes.ptr[e].name))
             if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 {
-                return "nothing bounds `{name}` here, so this has no known range: guard it first, or state it where the parameter is declared, `{name}:{dt(prune(WitWord(locals.ptr[l].type)))}<(>=? 0)>`"
+                return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(prune(WitWord(locals.ptr[l].type)))}<(>=? 0)>`"
             }
             if plain =? 0 {plain=e}
         }
-        if plain not=? 0 {return "nothing bounds `{name_of(WitWord(nodes.ptr[plain].name))}` here, so this has no known range: guard it first"}
+        if plain not=? 0 {return "nothing bounds `{name_of(WitWord(nodes.ptr[plain].name))}` here, so this has no known range: check it first"}
     }
     "this operation is outside the fact language"
 }
@@ -675,22 +672,19 @@ wit_difference_holds=(x:int64 y:int64 limit:int64):>bool=>{
 }
 # A valuation of the two sides that violates `a op b` and satisfies their
 # intervals and every direct difference row between them. Other constraints
-# are not solved, so this is only ever reported as a possible witness.
+# are not solved, so the report says what a value could be, not what it is.
 wit_counterexample=(s:FactState op:Tok a:WitWord b:WitWord):>[bool int64 int64]=>{
     if a =? 0 or b =? 0 or a =? b {return [false 0 0]}
-    if wit_plain {return wit_small_counterexample(s op a b)}
-    loop x in wit_candidates(fact_bound(s a)) {
-        loop y in wit_candidates(fact_bound(s b)) {
-            if wit_holds(op x y) {continue}
-            let ok=true
-            loop row in s.differences {
-                if row.a =? a and row.b =? b and not wit_difference_holds(x y row.limit) {ok=false}
-                if row.a =? b and row.b =? a and not wit_difference_holds(y x row.limit) {ok=false}
-            }
-            if ok {return [true x y]}
-        }
-    }
-    [false 0 0]
+    wit_small_counterexample(s op a b)
+}
+# A witness value far out at a representation's edge (`sum` = 2^63 against
+# the limit `int64.max`) that the side does not hold exactly: no example a
+# reader can use. O(1)
+wit_capped=(s:FactState side:WitSide v:int64):>bool=>{
+    let cap:int64=int64(1) << 40
+    if side.literal or v <=? cap and v >=? -cap {return false}
+    let b=fact_bound(s side.value)
+    b.wide or b.lo not=? b.hi
 }
 # A bounds report's witness: the valuation nearest zero among each side's
 # candidates and the other side's values beside them (`i` = 3 for a length of
@@ -714,7 +708,7 @@ wit_small_counterexample=(s:FactState op:Tok a:WitWord b:WitWord):>[bool int64 i
             let ax=if x =? int64.min {int64.max} else {abs(x)}
             let ay=if y =? int64.min {int64.max} else {abs(y)}
             let m=max(ax ay)
-            if m <? size {best=[true x y]; size=m}
+            if not best[0] or m <? size {best=[true x y]; size=m}
         }
     }
     best
@@ -780,11 +774,15 @@ wit_orient=(op:Tok a:WitSide b:WitSide):>[Tok WitSide WitSide]=>{
     }
     [op a b]
 }
-wit_relation_text=(op:Tok a:WitSide b:WitSide):>string=>{
+wit_relation_text=(op0:Tok a:WitSide b:WitSide):>string=>{
     if a.text =? "" or b.text =? "" {return ""}
-    if wit_plain and op =? 'lt' {return "{b.text} >? {a.text}"}
-    if wit_plain and op =? 'le' {return "{b.text} >=? {a.text}"}
-    "{a.text} {wit_op(op)} {b.text}"
+    # (an inclusive end `hi` stands for hi + 1: `hi + 1 <=? n` is `hi <? n`)
+    let op=if op0 =? 'le' and a.shift =? 1 {Tok.lt} else {op0}
+    let left=if a.shift =? 1 and op0 not=? 'le' {"{a.text} + 1"} else {a.text}
+    let right=if b.shift =? 1 {"{b.text} + 1"} else {b.text}
+    if wit_plain and op =? 'lt' {return "{right} >? {left}"}
+    if wit_plain and op =? 'le' {return "{right} >=? {left}"}
+    "{left} {wit_op(op)} {right}"
 }
 wit_constant=(s:FactState v:WitWord):>bool=>{
     let b=fact_bound(s v)
@@ -831,23 +829,29 @@ wit_projection_guard=(s:FactState op:Tok a:WitSide b:WitSide side:WitSide change
 wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool missing:string="" site:WitWord=0):>string=>$unsafe {
     let relation=wit_relation_text(op a b)
     let stale=false
-    # (a bounds report shows the witness instead of the bounds it lies on)
+    # (the report shows a witness instead of the bounds it lies on; a value at a
+    # representation cap, `sum` = 2^63, is no example a reader can use)
     let found:[bool int64 int64]=[false 0 0]
-    if wit_plain and not refuted and relation not=? "" {found=wit_counterexample(cex op a.value b.value)}
+    if not refuted and relation not=? "" {
+        found=wit_counterexample(cex op a.value b.value)
+        if found[0] and (b.literal and wit_capped(s a found[1]) or a.literal and wit_capped(s b found[2])) {found=[false 0 0]}
+    }
     loop side in [a b] {
         if side.text =? "" or side.literal {continue}
         let bound=fact_bound(s side.value)
+        # (an inclusive end's bounds are the end's own, one below its value's)
+        if side.shift not=? 0 and not bound.wide {
+            if bound.lo >? int64.min {bound.lo -= side.shift}
+            if bound.hi <? int64.max {bound.hi -= side.shift}
+        }
         let tomb=wit_tomb(s side)
         let shown=if bound.lo =? bound.hi and not bound.wide {wit_value(s side.value bound.lo)} else {""}
         let unsigned=side.value >? 0 and side.value <? fact_terms.length and representation_type(fact_terms[side.value].type) =? T_U64
         let known=if shown not=? "" {"is {shown}"} else if bound.lo =? bound.hi and not bound.wide {""} else {wit_known(bound unsigned)}
-        let name=side.text
-        if wit_plain {
-            name="`{side.text}`"
-            # (with a witness, a one-sided bound or an exact value only repeats it)
-            if found[0] and shown not=? "" {known=""}
-            else if shown =? "" and not unsigned {known=wit_plain_known(bound side.length found[0])}
-        }
+        let name="`{side.text}`"
+        # (with a witness, a one-sided bound or an exact value only repeats it)
+        if found[0] and shown not=? "" {known=""}
+        else if shown =? "" and not unsigned {known=wit_plain_known(bound side.length found[0])}
         # (a declaration makes the binding; it does not change an earlier value)
         if tomb[0] not=? 0 and nodes.ptr[tomb[0]].kind =? 'vardecl' and tomb[1] =? 0 {tomb=[0 0]}
         # (the call that replaced the value: the repair checks after it)
@@ -865,7 +869,7 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
                 if guard >? 0 {
                     wit_after_guard=guard
                     wit_after_note=nodes.ptr[guard].pos
-                    wit_note(wit_after_note "the guard on line {line_col(wit_after_note)[0]} established `{relation}` before the {wit_event(changed)} on line {line_col(nodes.ptr[changed].pos)[0]}")
+                    wit_note(wit_after_note "the check on line {line_col(wit_after_note)[0]} established `{relation}` before the {wit_event(changed)} on line {line_col(nodes.ptr[changed].pos)[0]}")
                 }
             }
         }
@@ -878,12 +882,11 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
                 let y=if side.value =? b.value {tomb[1]} else {b.value}
                 if fact_compare(s op x y) =? 1 {
                     stale=true
-                    let fact=if relation not=? "" {"`{relation}` fact"} else {"fact"}
                     let guard=wit_guard(s op x y)
                     let guard_at=if guard >? 0 {nodes.ptr[guard].pos} else {-1}
                     let write_at=nodes.ptr[tomb[0]].pos
                     if guard_at >? 0 and guard_at <? write_at and pos_file(guard_at) =? pos_file(write_at) and relation not=? "" {
-                        wit_note(guard_at "the guard on line {line_col(guard_at)[0]} established `{relation}` before the {what} on line {line_col(write_at)[0]}")
+                        wit_note(guard_at "the check on line {line_col(guard_at)[0]} established `{relation}` before the {what} on line {line_col(write_at)[0]}")
                         wit_after=tomb[0]
                         wit_after_guard=guard
                         wit_after_note=guard_at
@@ -894,8 +897,8 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
                                 if node_within(operand tomb[0]) {wit_after_operand=operand; break}
                             }
                         }
-                    } else if wit_plain and relation not=? "" {wit_note(guard_at "`{relation}` held before the {what}, not after it")}
-                    else {wit_note(guard_at "the earlier {fact} described the value before the {what}")}
+                    } else if relation not=? "" {wit_note(guard_at "`{relation}` held before the {what}, not after it")}
+                    else {wit_note(guard_at "an earlier check described the value before the {what}, not after it")}
                 }
             }
         }
@@ -908,31 +911,21 @@ wit_relation=(s:FactState cex:FactState op:Tok a:WitSide b:WitSide refuted:bool 
         let upper=(op =? 'lt' or op =? 'le') not=? wit_constant(s a.value)
         which=if op =? 'eq' or op =? 'ne' {"bound"} else if upper {"upper bound"} else {"lower bound"}
     }
-    if wit_plain {
-        if found[0] {
-            let x=if a.literal {""} else {wit_value(s a.value found[1])}
-            let y=if b.literal {""} else {wit_value(s b.value found[2])}
-            if x not=? "" and y not=? "" {wit_note((-1) "`{a.text}` could be {x} while `{b.text}` is {y}")}
-            else if x not=? "" {wit_note((-1) "`{a.text}` could be {x} here")}
-            else if y not=? "" {wit_note((-1) "`{b.text}` could be {y} here")}
-        }
-        return which
-    }
-    wit_note((-1) "missing {which}: nothing establishes `{relation}` here")
-    found=wit_counterexample(cex op a.value b.value)
     if found[0] {
-        let shown=""
-        if not a.literal {shown="{a.text} = {wit_value(s a.value found[1])}"}
-        if not b.literal {
-            if shown not=? "" {shown="{shown}, "}
-            shown="{shown}{b.text} = {wit_value(s b.value found[2])}"
-        }
-        if shown not=? "" {wit_note((-1) "possible witness (consistent with the known bounds, not an observed execution): {shown}")}
+        # (an inclusive end's side is one past the end it names: `side.shift`)
+        let x=if a.literal {""} else {wit_value(s a.value found[1] - a.shift)}
+        let y=if b.literal {""} else {wit_value(s b.value found[2] - b.shift)}
+        if x not=? "" and y not=? "" {wit_note((-1) "`{a.text}` could be {x} while `{b.text}` is {y}")}
+        else if x not=? "" {wit_note((-1) "`{a.text}` could be {x} here")}
+        else if y not=? "" {wit_note((-1) "`{b.text}` could be {y} here")}
     }
     which
 }
 # Unknown obligations: a reason, the retained cause, context and a repair.
-wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" missing:string="" runtime:bool=true divisor:WitWord=0 repair:string=""):>void=>$unsafe {
+# The headline says what the operation needs (`needs`, "`xs[i]` needs
+# `xs.length >? i`"), else which relation may be false, else why the value is
+# unknown; `bare` keeps just "cannot prove {what}". `also` is a last repair.
+wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:string="" runtime:bool=true divisor:WitWord=0 repair:string="" needs:string="" bare:bool=false also:string=""):>void=>$unsafe {
     let deferrable=runtime and what not=? "assertion"
     if dir_defer_silent(n deferrable) {return}
     if not dir_will_defer(n deferrable) {
@@ -944,19 +937,22 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
                 err_notes.push([(-1) "help: use `$runtime_checks` in this block to check {check} at run time"])
             } else {err_notes.push([(-1) "help: express this proof using operations the checker can establish"])}
         } else if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
+        # (another ordinary repair goes before stopping the program)
+        if also not=? "" {
+            let at=err_notes.length
+            if at >? 0 and starts_with(err_notes[at - 1][1] "help: or stop the program") {at -= 1}
+            err_notes.insert([(-1) "help: or {also}"] at)
+        }
         wit_counter_help(n b)
         wit_unsigned_length_help(n)
         wit_int_parameter_help(n)
         wit_int_global_help(n)
         wit_field_divisor_help(divisor)
     }
-    # (a loop's or an unsupported operation's part is a note at its span: the
-    # headline names the bound the relation lacks)
-    let why=if missing not=? "" and (b.reason =? 'missing' or b.reason =? 'loop_' or b.reason =? 'unsupported') {"missing {missing}"} else {wit_reason(b)}
-    # (`q` is nonempty: the relation it lacks, not the analysis's word for it)
-    if missing =? "" and b.reason =? 'missing' and relation not=? "" {why="nothing establishes `{relation}` here"}
-    if dir_defer(n "cannot prove {what}: {why}" deferrable) {return}
-    wit_fail(nodes.ptr[n].pos "cannot prove {what}: {why}")
+    # (why the value is unknown is a note at its cause's span)
+    let headline=if bare {"cannot prove {what}"} else if needs not=? "" {"cannot prove {what}: {needs}"} else if relation not=? "" {"cannot prove {what}: `{relation}` may be false here"} else {"cannot prove {what}: {wit_reason(b)}"}
+    if dir_defer(n headline deferrable) {return}
+    wit_fail(nodes.ptr[n].pos headline)
 }
 # (`i // g.columns` with `columns:int`: a refined field holds its contract at
 # every read, the "stronger checked contract" spelled out. O(1))
@@ -1109,7 +1105,6 @@ wit_connective=(n:WitWord entry:FactState want:bool refuted:bool role:string):>W
 wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>void=>$unsafe {
     let refuted=not paths.yes.live
     let relation=""
-    let missing=""
     let reason=paths.reason
     let k=nodes.ptr[cond].kind
     if (k =? 'and_' or k =? 'or_' or k =? 'not_') and entry.live {
@@ -1118,14 +1113,11 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
         fact_query=false
         if leaf.count =? 1 or not refuted and leaf.unknown {
             relation=leaf.relation
-            missing=leaf.missing
             reason=leaf.reason
         }
     }
     else {
-        let found=wit_comparison(cond paths refuted)
-        relation=found[0]
-        missing=found[1]
+        relation=wit_comparison(cond paths refuted)[0]
     }
     if refuted {
         if fact_call_retry_armed {
@@ -1155,15 +1147,15 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
             let words=split(name_of(WitWord(node_sval(nodes.ptr[message].op_ext))) " ")
             let first=if words.length >=? 5 and words[2] =? "at" {"if xs.length >=? {words[4]}"} else if words.length >=? 4 {"if xs.length =? {words[3]}"} else {"if xs.length =? 2"}
             err_notes.push([(-1) "help: bind the array being unpacked to `xs` and put the unpacking inside `{first}`, or give the array a fixed length in its type"])
-            let why=if reason.reason =? 'missing' {"nothing establishes the length here"} else {wit_reason(reason)}
+            let why=if reason.reason =? 'missing' {"the length is unknown here"} else {wit_reason(reason)}
             if dir_defer(cond "cannot prove {what}: {why}" true) {return}
             wit_fail(nodes.ptr[cond].pos "cannot prove {what}: {why}")
             return
         }
-        wit_unknown(cond reason what 0 relation missing)
+        wit_unknown(cond reason what 0 relation)
         return
     }
-    wit_unknown(cond reason "assertion" 0 relation missing)
+    wit_unknown(cond reason "assertion" 0 relation)
 }
 # A builtin index: refuted (some bound is false) or unknown (some is missing).
 # A guard must not evaluate a call twice, even under a field or conversion.
@@ -1238,10 +1230,12 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     else if lo not=? 1 and hi not=? 1 {relation=if i.text not=? "" and size_text not=? "" {"0 <=? {i.text} {wit_op(upper_op)} {size_text}"} else {""}}
     else if lo not=? 1 {relation=lower}
     let access=wit_text(n)
-    if access =? "" and get and base not=? "" and i.text not=? "" {access="{base}[{i.text}]"}
+    if access =? "" and base not=? "" and i.text not=? "" {access="{base}[{i.text}]"}
+    # (`xs[0] += 1` reads and writes the element: it has no `.get` form)
+    if get and base not=? "" and written_update(nodes.ptr[n].pos base) {update=true}
     let needs=if relation =? "" {
         if lo not=? 1 and hi not=? 1 {"the index may be negative or past the end"} else if lo not=? 1 {"the index may be negative"} else {"the index may be past the end"}
-    } else if access not=? "" and not hidden {"`{access}` needs `{relation}`"} else {"it needs `{relation}`"}
+    } else if access not=? "" and not hidden {"`{access}` needs `{relation}`"} else {"the index needs `{relation}`"}
     let refuted=lo =? 0 or hi =? 0
     let headline=if refuted {"{read} is not in bounds: {needs}"} else {"cannot prove {read} is in bounds: {needs}"}
     if deferring {
@@ -1250,7 +1244,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
         }
         let b=fact_bound(s index)
         if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
-            wit_unknown(n b "{read} is in bounds" 0 relation)
+            wit_unknown(n b "{read} is in bounds" 0 relation needs=needs)
             return
         }
         if dir_defer(n headline true) {return}
@@ -1279,7 +1273,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     }
     let b=fact_bound(s index)
     if b.reason =? 'unsupported' or b.reason =? 'budget' or b.reason =? 'callee' {
-        wit_unknown(n b "{read} is in bounds" 0 relation repair=repair)
+        wit_unknown(n b "{read} is in bounds" 0 relation repair=repair needs=needs)
         return
     }
     if lo not=? 1 {wit_relation(s s 'ge' i zero false "lower bound");}
@@ -1501,16 +1495,9 @@ wit_constant_keys=(r0:WitWord):>string=>$unsafe {
 # truncate count `>=? 0`), refuted (c = 0) or unknown: one lower bound.
 wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refuted:string what:string):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
-    if dir_will_defer(n true) {
-        if c =? 0 {
-            if dir_defer(n refuted true) {return}
-        }
-        let bound=fact_bound(s a0.value)
-        if bound.reason =? 'unsupported' or bound.reason =? 'budget' or bound.reason =? 'callee' {
-            wit_unknown(n bound what 0 "")
-            return
-        }
-        if dir_defer(n "cannot prove {what}: missing lower bound" true) {return}
+    let deferring=dir_will_defer(n true)
+    if deferring and c =? 0 {
+        if dir_defer(n refuted true) {return}
     }
     let a=a0
     if a.text =? "" {a.text=wit_held_name(s a.value)}
@@ -1527,6 +1514,20 @@ wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refu
         }
         if shown not=? "" {before="{shown}.truncate({a.text})"}
     }
+    # (what the call needs, as a check says it: `xs.pop()` needs `xs.length >? 0`)
+    let call=if before not=? "" {before} else {wit_text(n)}
+    if call =? "" and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.pop)) and wit_text(kid(n 0)) not=? "" {call="{wit_text(kid(n 0))}.pop()"}
+    let needs=if relation =? "" {""} else if call not=? "" {"`{call}` needs `{relation}`"} else {"`{relation}` may be false here"}
+    let headline=if needs not=? "" {"cannot prove {what}: {needs}"} else {"cannot prove {what}"}
+    let bound=fact_bound(s a.value)
+    let gave_up=bound.reason =? 'unsupported' or bound.reason =? 'budget' or bound.reason =? 'callee'
+    if deferring {
+        if gave_up {
+            wit_unknown(n bound what 0 relation needs=needs)
+            return
+        }
+        if dir_defer(n headline true) {return}
+    }
     if c =? 0 {
         wit_relation(s s op a b true);
         wit_context(0)
@@ -1535,16 +1536,16 @@ wit_operation=(n:WitWord @s:FactState op:Tok a0:WitSide b:WitSide c:WitWord refu
         wit_fail(nodes.ptr[n].pos refuted)
         return
     }
-    let bound=fact_bound(s a.value)
-    if bound.reason =? 'unsupported' or bound.reason =? 'budget' or bound.reason =? 'callee' {
-        wit_unknown(n bound what 0 relation)
+    if gave_up {
+        wit_unknown(n bound what 0 relation needs=needs)
         return
     }
-    wit_relation(s s op a b false "lower bound");
+    wit_relation(s s op a b false);
     wit_context(0)
     wit_help(relation true 0 before)
-    if dir_defer(n "cannot prove {what}: missing lower bound" true) {return}
-    wit_fail(nodes.ptr[n].pos "cannot prove {what}: missing lower bound")
+    if before not=? "" {wit_parameter_lower_help(a.node)}
+    if dir_defer(n headline true) {return}
+    wit_fail(nodes.ptr[n].pos headline)
 }
 # The variable holding value v, for an operand a call captured into a hidden
 # local (`xs.truncate(n)` on a refined array); "" for none. O(bindings)
@@ -1570,28 +1571,36 @@ wit_clamp_help=(base:string lo_node:WitWord hi_node:WitWord):>void=>{
     let stop=if hi_node not=? 0 {wit_text(hi_node)} else {""}
     if base =? "" or lo_node not=? 0 and start =? "" or hi_node not=? 0 and stop =? "" {return}
     let range=if hi_node not=? 0 {"{start}..{stop})"} else {"{start}..]"}
-    err_notes.push([(-1) "help: or truncate it to `{base}` as Python's slices do: `{base}[$clamp {range}`"])
+    let other=false
+    loop e in err_notes {
+        if starts_with(e[1] "help: ") {other=true}
+    }
+    let lead=if other {"or truncate"} else {"truncate"}
+    err_notes.push([(-1) "help: {lead} it to `{base}` as Python's slices do: `{base}[$clamp {range}`"])
 }
 wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord refuted:bool):>void=>$unsafe {
     if dir_defer_silent(n true) {return}
     let deferring=dir_will_defer(n true)
-    if deferring and refuted {
-        if dir_defer(n "divisor refuted: zero" true) {return}
-    }
     let side=wit_side(divisor operand)
     let nil=WitSide(zero 0 "0" false true)
+    let relation=wit_relation_text('ne' side nil)
+    # (what the division needs, as a check says it: `a // b` needs `b not=? 0`)
+    let shown=wit_text(n)
+    let needs=if relation not=? "" and shown not=? "" {"`{shown}` needs `{relation}`"} else {""}
+    let zero_headline=if needs not=? "" {"divisor is zero: {needs}"} else {"divisor is zero"}
+    if deferring and refuted {
+        if dir_defer(n zero_headline true) {return}
+    }
     if deferring {
-        let rel=wit_relation_text('ne' side nil)
-        let miss=if rel not=? "" {"bound"} else {""}
-        wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 rel miss divisor=operand)
+        wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand needs=needs)
         return
     }
-    let missing=wit_relation(s s 'ne' side nil refuted)
+    wit_relation(s s 'ne' side nil refuted);
     wit_context(0)
     if refuted {
-        wit_help(wit_relation_text('ne' side nil))
-        if dir_defer(n "divisor refuted: zero" true) {return}
-        wit_fail(nodes.ptr[n].pos "divisor refuted: zero")
+        wit_help(relation)
+        if dir_defer(n zero_headline true) {return}
+        wit_fail(nodes.ptr[n].pos zero_headline)
         return
     }
     let repair=""
@@ -1600,7 +1609,7 @@ wit_divisor=(n:WitWord s:FactState divisor:WitWord zero:WitWord operand:WitWord 
         let numerator=if wit_evaluates_call(left) {wit_text(left)} else {""}
         repair=if numerator not=? "" {"evaluate `let numerator = {numerator}` first, then `let d = {side.text}`; use those saved operands inside `if d not=? 0`"} else {"evaluate the divisor once with `let d = {side.text}`, then use `d` as the divisor inside `if d not=? 0`"}
     }
-    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 wit_relation_text('ne' side nil) missing divisor=operand repair=repair)
+    wit_unknown(n fact_bound(s divisor) "divisor is nonzero" 0 relation divisor=operand repair=repair needs=needs)
 }
 wit_ref_text=(term:RefTerm self:string):>string=>$unsafe {
     let text=""
@@ -1748,20 +1757,39 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     }
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
     if not deferring and relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
-    let missing=if storage {""} else if deferring {
-        if relation =? "" {""}
-        else if op =? 'eq' or op =? 'ne' {"bound"}
-        else if (op =? 'lt' or op =? 'le') not=? wit_constant(s x.value) {"upper bound"}
-        else {"lower bound"}
-    } else {wit_relation(s s op x y refuted site=n)}
+    if not storage and not deferring {wit_relation(s s op x y refuted site=n);}
     if refuted {
         wit_context(contract)
         wit_help(relation formal=wit_formal_relation(n atom))
         wit_fail(nodes.ptr[n].pos "refinement refuted: {shown} violates the declared contract")
         return
     }
-    let what=if relation not=? "" and ref_narrowing.has(n) {"`{relation}` for the conversion to {dt(ref_narrowing[n])}"} else if relation not=? "" {"refinement `{relation}`"} else {"refinement"}
-    wit_unknown(n fact_bound(s self) what contract relation missing)
+    if relation not=? "" and ref_narrowing.has(n) {
+        let upper=(op =? 'lt' or op =? 'le') not=? wit_constant(s x.value)
+        wit_unknown(n fact_bound(s self) wit_fit_claim(shown ref_narrowing[n] upper not upper) contract relation bare=true also=wit_fit_repair(ref_narrowing[n]))
+        return
+    }
+    # (an argument's contract names the call that needs it: `g(x)`)
+    let call=if relation =? "" or deferring {""} else {wit_call_text(wit_call_holding(n) 0)}
+    let what=if relation =? "" {"refinement"} else if call not=? "" {"refinement `{relation}` for `{call}`"} else {"refinement `{relation}`"}
+    wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "")
+}
+# A conversion that may overflow, said by what the value could be, not by
+# the limit's digits: "`sum` fits in int64: it could be larger than
+# `int64.max`". (error path only)
+wit_fit_claim=(shown:string to0:WitWord upper:bool lower:bool):>string=>$unsafe {
+    let to=representation_type(to0)
+    let name=dt(to)
+    let signed=is_int(to) and types.ptr[to].sign
+    let could=if upper and lower {"outside {name}'s range"} else if upper {"larger than `{name}.max`"} else if signed or not is_int(to) {"smaller than `{name}.min`"} else {"negative"}
+    if shown =? "" or shown =? "the value" {return "the value fits in {name}: it could be {could}"}
+    "`{shown}` fits in {name}: it could be {could}"
+}
+# The other repairs for such a conversion: keep the wider type, or wrap or
+# saturate on purpose.
+wit_fit_repair=(to0:WitWord):>string=>{
+    let name=dt(representation_type(to0))
+    "keep it an `int`, or convert to `{name}<overflow='wrap'>` or `{name}<overflow='saturate'>` to wrap or saturate it"
 }
 # An argument's contract said by the callee's names, `n >? 0`, or "" (and for the library's
 # functions, which may stand for an operator such as an indexed store). (error path only)
@@ -1825,7 +1853,7 @@ wit_formal_text=(term:RefTerm f:WitWord self:WitWord):>string=>$unsafe {
 wit_proof=(n:WitWord s:FactState atom:RefAtom a:WitWord b:WitWord f:WitWord self:WitWord refuted:bool what:string):>void=>$unsafe {
     let o=wit_orient(atom.op WitSide(a 0 wit_formal_text(atom.a f self) false atom.a.kind =? 1) WitSide(b 0 wit_formal_text(atom.b f self) false atom.b.kind =? 1))
     let relation=wit_relation_text(o[0] o[1] o[2])
-    let missing=wit_relation(s s o[0] o[1] o[2] refuted)
+    wit_relation(s s o[0] o[1] o[2] refuted);
     let contract=if f >? 0 and fns.ptr[f].decl not=? 0 {nodes.ptr[WitWord(fns.ptr[f].decl)].pos} else {0}
     if refuted {
         wit_context(contract)
@@ -1834,7 +1862,7 @@ wit_proof=(n:WitWord s:FactState atom:RefAtom a:WitWord b:WitWord f:WitWord self
         return
     }
     let bounded=if wit_constant(s a) {b} else {a}
-    wit_unknown(n fact_bound(s bounded) what contract relation missing false)
+    wit_unknown(n fact_bound(s bounded) what contract relation false)
 }
 
 from p"facts_values.dewy" import (fact_place)

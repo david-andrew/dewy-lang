@@ -56,8 +56,8 @@ def test_help_and_notes_reach_the_editor_on_their_own_lines(client, tmp_path):
     text = '\n'.join(found)
     assert 'cannot prove exact integer result fits int64' in text, found
     lines = [line for message in found for line in message.split('\n')]
-    assert 'help: establish `step >? int64.min` with a current guard or a stronger checked contract, ' \
-        'or check it at run time with `$runtime_assert`' in lines, lines
+    assert 'help: check it first (`if step >? int64.min …`)' in lines, lines
+    assert 'help: or stop the program when it fails: `$runtime_assert step >? int64.min`' in lines, lines
     assert sum(line.startswith('help: ') for line in lines) >= 2, lines
 
 

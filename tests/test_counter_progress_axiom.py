@@ -104,7 +104,7 @@ main=()=>{{let p=P(0 1);f(@p)}}
     assert (normal.returncode == 0) == (kind == 'int64'), normal.stderr
     strict = check(compiler, tmp_path, '$no_assumed_bounds\n\n' + body)
     # (an unannotated narrow sum is an exact `int`: the narrowing is at the field store)
-    message = f'for the conversion to {kind}'
+    message = f'fits in {kind}: it could be'
     assert strict.returncode != 0 and message in strict.stderr, strict.stderr
 
 

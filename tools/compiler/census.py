@@ -24,6 +24,8 @@ OBLIGATION = re.compile(
     r'(.+?):(\d+):(\d+): (.*?) \((?:\$runtime_checks|\$prototype|library|Sloppy source)\)'
 )
 EXIT_CALL = re.compile(r'\bexit\s*\(')
+# (an integer conversion that may not fit: "`x` fits in uint8: it could be ...")
+INTEGER_FIT = re.compile(r' fits in \w+: it could be ')
 
 
 def kind(message: str, test_exit: bool = False) -> str:
@@ -36,9 +38,9 @@ def kind(message: str, test_exit: bool = False) -> str:
         return 'fixed-size array conversion'
     if 'exact integer result fits' in message or 'the exact sum' in message:
         return 'fixed-width arithmetic'
-    if 'for the conversion to ' in message:
-        if 'is a number within' in message:
-            return 'float-to-integer conversion'
+    if 'for the conversion to ' in message and 'is a number within' in message:
+        return 'float-to-integer conversion'
+    if 'for the conversion to ' in message or INTEGER_FIT.search(message):
         return 'test exit narrowing' if test_exit else 'integer fit conversion'
     if message.startswith('runtime check: refinement'):
         return 'refinement'
@@ -112,7 +114,7 @@ def counts(found, root: Path = ROOT) -> Counter:
     output = Counter()
     for path, row, column, message in found:
         test_exit = False
-        if path.parts[:2] == ('tests', 'cases') and 'for the conversion to uint8' in message:
+        if path.parts[:2] == ('tests', 'cases') and ('for the conversion to uint8' in message or ' fits in uint8: ' in message):
             lines = source_lines(path)
             if 0 < row <= len(lines):
                 prefix = lines[row - 1].encode()[:column - 1].decode(errors='ignore')

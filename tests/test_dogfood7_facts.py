@@ -217,4 +217,4 @@ def test_dogfood7_still_required(compiler, tmp_path, name):
     path.write_text(REJECTED[name] + '\n')
     checked = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
     assert checked.returncode != 0, checked.stdout + checked.stderr
-    assert 'cannot prove' in checked.stderr or 'does not fit' in checked.stderr or 'refuted' in checked.stderr or 'out of bounds' in checked.stderr or 'not in bounds' in checked.stderr or 'pop() of an empty array' in checked.stderr, checked.stderr
+    assert 'cannot prove' in checked.stderr or 'does not fit' in checked.stderr or 'refuted' in checked.stderr or 'divisor is zero' in checked.stderr or 'out of bounds' in checked.stderr or 'not in bounds' in checked.stderr or 'pop() of an empty array' in checked.stderr, checked.stderr
