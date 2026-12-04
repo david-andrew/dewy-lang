@@ -1,0 +1,38 @@
+# Distances from the top-left corner of a maze; -1 is unreached.
+distances = (wall:array<bool length=[h w]>):>array<int64 length=[h w]> => {
+    $runtime_checks   # the start cell and dist+1: prover gaps, not the constructor
+    let dist:array<int64 length=[h w]> = fill(-1 h w)     # V: fill(-1 wall.length...)  S: fill(-1 wall.length)  A: fill(-1)
+    let frontier:array<array<int64>> = [[0 0]]
+    dist[0 0] = 0
+    loop frontier.length >? 0 {
+        let next:array<array<int64>> = []
+        loop p in frontier {
+            let r = p[0]
+            let c = p[1]
+            $runtime_assert 0 <=? r and r <? h and 0 <=? c and c <? w
+            loop d in [[0 1] [1 0] [0 -1] [-1 0]] {
+                let nr = r + d[0]
+                let nc = c + d[1]
+                if nr >=? 0 and nr <? h and nc >=? 0 and nc <? w and not wall[nr nc] and dist[nr nc] =? -1 {
+                    dist[nr nc] = dist[r c] + 1
+                    next.push([nr nc])
+                }
+            }
+        }
+        frontier = next
+    }
+    dist
+}
+main = () => {
+    let maze = ["..#." ".##." "...." "#.#."]
+    let h = maze.length
+    let w = 4
+    let wall = fill(false h w)                       # S: fill(false [h w])
+    loop r in [0..h) {
+        let row = maze[r].chars
+        if row.length not=? w return
+        loop c in [0..w) wall[r c] = row[c] =? '#'
+    }
+    let d = distances(wall)
+    loop r in [0..h) printl([loop c in [0..w) d[r c]])
+}

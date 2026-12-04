@@ -47,6 +47,7 @@
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
+  - D60 Q1: shaped constructors keep one argument per dimension (`zeros(h w)`, `fill(0 h w)`), with spread to copy a shape (`zeros(img.length...)`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2414,6 +2415,27 @@ Add a `chars=` option to `string<…>`, next to the existing `string<length >? 0
 - **Unblocks:** validating input once with no copy; total-dictionary counting straight from text. D11's `check=` stays for whole-string rules (e.g. "starts and ends with the same color").
 
 Dogfooded: 12 programs, 49 of 60 marks at 5 with `chars=`. The eleven 4s are addressed by the semantics above (constant-dict totality, split rules) plus guide examples and the runtime-value diagnostic. Names tested cold (three readers): `union_of` 3 of 3; `literal_union` failed (one reader took `literal_union(order)` as the single value `'roygbv'`); `set(order) as type` 3 of 3 at low confidence; all three string spellings 3 of 3, `chars=` most confident. Design, cold read, programs and grades: [proposals/advent-of-code/day02-round1.md](proposals/advent-of-code/day02-round1.md), [cold read](proposals/advent-of-code/day02-cold-read.md), [dogfood](proposals/advent-of-code/day02-dogfood.md).
+
+### D60. The shape argument of `fill`, `zeros` and friends (Advent of Code day 3)
+
+```dewy
+let grid = fill(0 h w)                     # unchanged
+let cube = zeros(2 3 4 5 6)                # any rank (stops at 4 today)
+let out  = zeros(img.length...)            # copy a shape with the existing spread
+let m    = reshape(xs 2 3)                 # reshape(xs [2 3]) goes
+let g:array<0|1 length=[h w]> = zeros()    # the annotation gives element type and shape
+```
+
+You asked whether the shape should be one parameter (`length=[h w]`) instead of one argument per dimension, then said the variadic form might be fine. The round recommends keeping it. These are taken without asking, since they need no new syntax: any rank for `zeros`, `ones`, `rand`, `randn` and `fill`; one declaration per family instead of an overload per rank (one-line errors); spread to pass a shape; the annotation supplying the shape when the call leaves it out (reversible).
+
+#### Q1 (b). One argument per dimension, or one shape value?
+
+- **Rec:** keep one argument per dimension, and drop `reshape(values [2 3])` so every shaped constructor reads the same. About 570 of the ~590 N-D constructor calls in the tree spell their dimensions out, you wrote `zeros(size size)` on day 3, MATLAB and Julia do the same, and it matches `grid[r c]`. Proof facts are identical either way.
+- **Alternative (S):** one parameter named `length`, an int or an array, positional or named: `zeros([h w])`, `zeros(img.length)`. It matches `array<T length=[h w]>` and `grid.length`, and rank-generic code works on 1-D input too (with spread, `zeros(a.length...)` breaks when `a` is 1-D, since its `.length` is an int). About 600 call sites to migrate. A keyword-only `length=` is out: it taxes the ~650 1-D calls (`fill(false n)`).
+- **Reversible:** yes.
+- **Unblocks:** the constructor cleanup above, and the `fill` part of the day 3 grid work.
+
+Dogfooded: 15 programs (grids, blur, least squares, sieve, day 3, BFS, voxels, a run-time rank, a packed grid), all running today. Tested cold (two rounds of three readers): the per-dimension and spread forms 3 of 3, confidence 3–5; single-value forms also read correctly, confidence as low as 2 beside the variadic ones. Design, inventory and grades: [proposals/fill-shape/round1.md](proposals/fill-shape/round1.md).
 
 ---
 
