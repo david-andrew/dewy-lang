@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_BELOW FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
+from p"facts.jo" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -66,8 +66,12 @@ let fact_key_elements:dict<int64 int64>=[]
 # t.words[i])`), by the callback: its unchanged copy of that record and the field's type, or
 # [0 0] when its records disagree. The copy holds the same sibling, so the parameter is below it.
 let fact_key_records:dict<int64 [int64 int64]>=[]
+# A key callback over rows (`pairs.sorted(key=(p) => p[0])`), by the callback: the hull of
+# the row lengths every receiver's elements have; a receiver that knows none makes it wide.
+let fact_key_lengths:dict<int64 FactBound>=[]
 fact_seed_reset=():>void=>{
     fact_key_records=[]
+    if fact_key_lengths.length >? 0 {fact_key_lengths=[]}
     fact_key_elements=[]
     fact_seed_lambdas=[]
     fact_general_forks=[]
@@ -259,7 +263,7 @@ fact_key_callback=(n:ForkWord):>ForkWord=>$unsafe {
     let element:ForkWord=if tkind(receiver) =? 'array' {telem(receiver)} else if is_dewy_set_type(receiver) {struct_targ(ForkWord(types.ptr[receiver].st) 0)} else {return 0}
     let t=fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))
     # (or a record key that equals itself and hashes as it did: membership alone)
-    if (not fact_scalar(t) or not is_int(t) or t =? T_U64) and t not=? T_STR and not fact_reflexive_key(t) {return 0}
+    if (not fact_scalar(t) or not is_int(t) or t =? T_U64) and t not=? T_STR and tkind(t) not=? 'array' and not fact_reflexive_key(t) {return 0}
     if t not=? fact_type(element) {return 0}
     callback
 }
@@ -271,6 +275,15 @@ fact_key_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
     let f=ForkWord(nodes.ptr[lam].sym)
     let entry=fact_fork_entries.get(lam) ?? FactForkEntry()
     let t=fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))
+    if tkind(t) =? 'array' {
+        # (rows: their common length bound, the only fact a row parameter receives)
+        let li=fact_projection_find(s base FACT_ELEMENT_SAME_LENGTH false)
+        if li <? 0 {li=fact_projection_find(s base FACT_ELEMENT_LENGTH false)}
+        let length=if li >=? 0 {fact_bound(s s.projections[li].value)} else {FactBound()}
+        let held=fact_key_lengths.get(f)
+        fact_key_lengths[f]=if held not=? none {fact_hull(held length n)} else {length}
+        return
+    }
     let bound=fact_element_hull(@s base t)
     let parts=fact_inventory(s base)
     if parts.length >? 0 {
@@ -404,6 +417,15 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
     loop r in entry.rows {fact_difference(@s values[r.a] values[r.b] r.limit)}
     # (a constant a contract names is the copy this closure captured: ref_capture_links)
     if ref_named_locals.length >? 0 and fns.ptr[f].caps.length >? 0 {ref_capture_links(f @s)}
+    if fact_key_lengths.length >? 0 {
+        let length=fact_key_lengths.get(f)
+        if length not=? none and not length.wide {
+            let l=fns.ptr[f].params[0]
+            let row=fact_new(@s FactBound() FactTerm(type=ForkWord(locals.ptr[l].type)))
+            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(row (-1) false fact_new(@s length FactTerm(type=T_INT))))}
+            fact_bind(@s PlaceIdentity('local' f l) row)
+        }
+    }
     let key=fact_key_params.get(f)
     if key not=? none {
         let l=fns.ptr[f].params[0]
