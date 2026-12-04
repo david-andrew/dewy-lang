@@ -314,7 +314,7 @@ class Bin(Expr):
 
     def eval(self, m, env):
         op = self.op
-        x = m.eval(self.left, env)
+        x = _snapshot(m.eval(self.left, env))
         if op in ('and', 'or') and self.ty == B:
             if op == 'and':
                 return x and m.eval(self.right, env)
@@ -706,7 +706,8 @@ class Index(Expr):
         return f'{atom(self.coll)}[{render(self.at, True)}]'
 
     def eval(self, m, env):
-        container, at = m.eval(self.coll, env), m.eval(self.at, env)
+        container = _snapshot(m.eval(self.coll, env))
+        at = m.eval(self.at, env)
         if not 0 <= at < len(container):
             raise InvalidProgram('index out of range')
         return container[at]
@@ -740,7 +741,11 @@ class Call(Expr):
         target = env.get(self.callee, m) if self.closure else m.functions[self.callee]
         if len(self.args) != len(target.params):
             raise InvalidProgram('arity')
-        arguments = [m.eval(a, env, param[1]) for a, param in zip(self.args, target.params)]
+        arguments = [
+            m.eval(a, env, param[1]) if (len(param) > 2 and param[2])
+            else _snapshot(store(m.eval(a, env, param[1]), param[1]))
+            for a, param in zip(self.args, target.params)
+        ]
         return m.call(target, arguments)
 
 
@@ -757,9 +762,12 @@ class Method(Expr):
         return f'{atom(self.recv)}.{self.name}{args}'
 
     def eval(self, m, env):
-        recv = m.eval(self.recv, env)
-        args = [store(m.eval(a, env, a.ty), a.ty) for a in self.args]
         name = self.name
+        if name in ('push', 'pop', 'remove'):
+            recv = m.place(self.recv, env).get()
+        else:
+            recv = _snapshot(m.eval(self.recv, env))
+        args = [_snapshot(store(m.eval(a, env, a.ty), a.ty)) for a in self.args]
         if isinstance(recv, list):
             if name == 'push':
                 recv.append(copy.deepcopy(args[0]))
@@ -1193,6 +1201,11 @@ class Closure:
         return Closure(self.params, self.body, Scope(state, None), self.result)
 
 
+def _snapshot(value):
+    """Freeze a mutable value-semantics container when evaluated before later subexpressions."""
+    return copy.deepcopy(value) if isinstance(value, (list, dict, Rec, DSet, Closure)) else value
+
+
 class Place:
     def __init__(self, container, key):
         self.container, self.key = container, key
@@ -1466,7 +1479,7 @@ class Machine:
             place = self.place(s.target, env, store=not s.op)
             # (`x += f()` reads x before f runs, as `x + f()` does: a closure
             # sharing x does not change the value already read)
-            old = place.get() if s.op else None
+            old = _snapshot(place.get()) if s.op else None
             value = self.eval(s.value, env, s.target.ty)
             if s.op:
                 ty = s.target.ty

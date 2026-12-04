@@ -44,3 +44,45 @@ def test_assertion_beyond_its_type_is_dropped():
     filled = gen.fill_asserts(gen.Program((), (gen.Assert(1, big), gen.Assert(2, fits))))
     assert [s.tag for s in filled.body] == [2]
     assert filled.body[0].expected.value == 8
+
+
+def test_call_by_value_argument_snapshots_before_later_mutation():
+    # Seed 21600079: explicit arguments evaluate left-to-right; a by-value array
+    # argument must snapshot before a later closure argument mutates it via `@xs`.
+    xs = gen.Var(gen.AI, 'xs')
+    p1 = gen.Var(gen.AI, 'p1')
+    s = gen.Var(gen.I, 's')
+    helper = gen.FuncDef(
+        'h',
+        (('p1', gen.AI, False), ('p2', gen.I, False)),
+        gen.I,
+        (gen.Return(gen.Length(gen.I, p1)),),
+    )
+    mut = gen.Lambda(
+        gen.FN,
+        (('s', gen.I),),
+        gen.I,
+        (gen.Do(gen.Method(gen.VOID, xs, 'push', (s,))), gen.Return(s)),
+        captures=(('xs', True),),
+    )
+    body = (
+        gen.Let('xs', gen.AI, gen.ArrayLit(gen.AI, (gen.Lit(gen.I, 12), gen.Lit(gen.I, 18), gen.Lit(gen.I, 9)))),
+        gen.Let('fn', gen.FN, mut),
+        gen.Print(gen.Call(gen.I, 'h', (xs, gen.Call(gen.I, 'fn', (gen.Lit(gen.I, -20),), closure=True)))),
+        gen.Print(gen.Length(gen.I, xs)),
+    )
+    assert gen.Program((helper,), body).outcome() == ('3\n4\n', 0)
+
+
+def test_nested_index_method_push_mutates_in_place():
+    # Seed 21600074: `xs[0].push(v)` mutates the element place in place even when
+    # `Index.eval` snapshots value reads.
+    xs = gen.Var(gen.AAI, 'xs')
+    row0 = gen.ArrayLit(gen.AI, (gen.Lit(gen.I, 1), gen.Lit(gen.I, 2)))
+    row1 = gen.ArrayLit(gen.AI, (gen.Lit(gen.I, 3),))
+    body = (
+        gen.Let('xs', gen.AAI, gen.ArrayLit(gen.AAI, (row0, row1))),
+        gen.Do(gen.Method(gen.VOID, gen.Index(gen.AI, xs, gen.Lit(gen.I, 0)), 'push', (gen.Lit(gen.I, 4),))),
+        gen.Print(xs),
+    )
+    assert gen.Program((), body).outcome() == ('[[1 2 4] [3]]\n', 0)
