@@ -62,7 +62,7 @@ main=()=>{
 }
 ''', "put at the top of this function's body `$no_hidden_costs=false` and `$runtime_checks`"),
     # Library preconditions are the caller's obligations.
-    'first_unproven': ('$runtime_checks=false\n\nf=(xs:array<int64>)=>printl(xs.first)\nf([1])\n',
+    'first_unproven': ('$runtime_checks=false\n\nf=(xs:array<int64>)=>printl(xs.first)\nlet g=@f; g([1])\n',
                        'cannot prove refinement `xs.length >? 0`'),
     'swap_unproven': ('$runtime_checks=false\n\nf=(@xs:array<int64> i:int64)=>xs.swap(0 i)\nlet a:array<int64>=[1 2]\nlet g=@f; g(@a 1)\n',
                       'cannot prove index is in bounds'),

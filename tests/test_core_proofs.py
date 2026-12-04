@@ -206,7 +206,7 @@ main=()=>f(1)
 
 
 @pytest.mark.parametrize('source', [
-    'positive=int64<i=>i >? 0>\n$proof\np=(a:int64):><a =? a>=>{}\nf=(a:int64)=>{p(a as positive)}\nmain=()=>f(1)',
+    'positive=int64<i=>i >? 0>\n$proof\np=(a:int64):><a =? a>=>{}\nf=(a:int64)=>{p(a as positive)}\nmain=()=>{let g=@f; g(1)}',
     'positive=int64<i=>i >? 0>\n$proof\np=(a:int64):><a >? 0>=>{$assert (a as positive) >? 0}\nmain=()=>p(1)',
 ])
 def test_erased_refinement_cast_needs_static_evidence(compiler, tmp_path, source):

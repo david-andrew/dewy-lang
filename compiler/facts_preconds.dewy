@@ -23,7 +23,7 @@ from p"facts_value_queries.dewy" import (fact_bound fact_truth)
 from p"facts_values.dewy" import (fact_project fact_scalar fact_type)
 from p"isolation_ops.dewy" import (iso_child_p)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
-from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_plain_store nd_shape_predicates)
+from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_call fact_nd_plain_store nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_rank fact_nd_valid)
 from p"node_store.dewy" import (node_aux2 node_d node_sval)
 from p"numeric_library_types.dewy" import (is_nd)
@@ -117,7 +117,8 @@ fact_precond_can_try=(f:PrecondWord):>bool=>$unsafe {
     if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT {return false}
     if fact_preconds.has(f) {return false}
     if fact_precond_exported(f) {return false}
-    if tkind(prune(PrecondWord(fns.ptr[f].ret))) =? 'refined' {return false}
+    let ret_t=prune(PrecondWord(fns.ptr[f].ret))
+    if tkind(ret_t) =? 'refined' and not nd_shape_predicates.has(PrecondWord(types.ptr[ret_t].st)) {return false}
     if dir_policy(nodes.ptr[PrecondWord(fns.ptr[f].body)].pos) not=? DIR_STATIC {return false}
     let d=PrecondWord(fns.ptr[f].decl)
     if d not=? 0 {
@@ -324,7 +325,7 @@ fact_precond_immut_capture=(o:PrecondWord inner:PrecondWord):>bool=>$unsafe {
     if o <=? 0 or inner <=? 0 {return false}
     let pt=fact_type(PrecondWord(locals.ptr[o].type))
     let shape_only=is_nd(pt) or tkind(pt) =? 'array'
-    let mask=if shape_only {LF_EXPOSED | LF_MUTPARAM | LF_ALIAS} else {LF_ASSIGNED | LF_EXPOSED | LF_MUTPARAM | LF_ALIAS}
+    let mask=if shape_only {LF_EXPOSED | LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_SHARED} else {LF_ASSIGNED | LF_EXPOSED | LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED}
     if PrecondWord(locals.ptr[o].flags) & mask not=? 0 {return false}
     if PrecondWord(locals.ptr[inner].flags) & mask not=? 0 {return false}
     not fact_precond_mutated.has(o) and not fact_precond_mutated.has(inner)
@@ -515,8 +516,26 @@ fact_precond_lift_range=(n:PrecondWord @s:FactState value:PrecondWord low:Precon
     true
 }
 
-fact_precond_lift_cmp=(n:PrecondWord @s:FactState op:Tok a:PrecondWord b:PrecondWord relation:string):>bool=>{
+fact_precond_lift_cmp=(n:PrecondWord @s:FactState op0:Tok a0:PrecondWord b0:PrecondWord relation:string):>bool=>{
     if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    let op=op0
+    let a=a0
+    let b=b0
+    if op =? 'gt' {op='lt'; a=b0; b=a0}
+    else if op =? 'ge' {op='le'; a=b0; b=a0}
+    if op not=? 'le' and op not=? 'lt' and op not=? 'eq' and op not=? 'ne' {
+        fact_precond_aborted=true
+        return false
+    }
+    let orig_b=b
+    # `__dewy_allocation_count(v)` returns `v` for every `v >= 0` that fits and a negative
+    # value for every `v < 0`, so `count >= c` / `count > c` (c >= 0) holds iff `v` does.
+    if (op =? 'le' or op =? 'lt') and a >? 0 and b >? 0 and b <? fact_terms.length {
+        let ab=fact_bound(s a)
+        if not ab.wide and ab.lo =? ab.hi and ab.lo >=? 0 and fact_terms[b].op =? 'eof' and fact_terms[b].a >? 0 and fact_terms[b].origin >? 0 and fact_nd_call(PrecondWord(fact_terms[b].origin)) =? 16 {
+            b=PrecondWord(fact_terms[b].a)
+        }
+    }
     let [ta la oka]=pc_extract_term(s a)
     let [tb lb okb]=pc_extract_term(s b)
     if not oka or not okb or ta.kind =? 1 and tb.kind =? 1 {
@@ -530,6 +549,7 @@ fact_precond_lift_cmp=(n:PrecondWord @s:FactState op:Tok a:PrecondWord b:Precond
     }
     if not pc_push_atom(op ta tb n txt) {return false}
     pc_apply_relation(@s op a b 0 n)
+    if orig_b not=? b {pc_apply_relation(@s op a orig_b 0 n)}
     true
 }
 
@@ -611,11 +631,25 @@ fact_precond_finish_collect=(f:PrecondWord):>bool=>{
             }
         }
         if not redundant {
-            # A standalone int64 narrowing bound not subsumed by a real obligation is not lifted.
+            # A standalone int64 narrowing bound not subsumed by a real obligation is not lifted,
+            # unless the same variable already carries a real (non-soft) obligation (e.g. `h >=? 0`
+            # from passing an `int` parameter directly to `zeros<int64>(h w)`).
             if raw[i].soft {
-                fact_precond_entries=[]
-                fact_precond_collected=[]
-                return false
+                let backed=false
+                if cur.op =? 'le' and cur.b.kind =? 1 and cur.b.value =? FACT_MAX {
+                    loop j in [PrecondWord(0)..PrecondWord(raw.length)) {
+                        if not raw[j].soft and (pc_term_eq(raw[j].atom.a cur.a) or pc_term_eq(raw[j].atom.b cur.a)) {backed=true; break}
+                    }
+                } else if cur.op =? 'le' and cur.a.kind =? 1 and cur.a.value =? FACT_MIN {
+                    loop j in [PrecondWord(0)..PrecondWord(raw.length)) {
+                        if not raw[j].soft and (pc_term_eq(raw[j].atom.a cur.b) or pc_term_eq(raw[j].atom.b cur.b)) {backed=true; break}
+                    }
+                }
+                if not backed {
+                    fact_precond_entries=[]
+                    fact_precond_collected=[]
+                    return false
+                }
             }
             atoms.push(raw[i])
         }

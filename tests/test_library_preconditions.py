@@ -30,7 +30,7 @@ printl(pick([]))
 @pytest.mark.parametrize('operation', ['min_by', 'max_by'])
 def test_key_extrema_missing_contract(compiler, tmp_path, operation):
     result = run(compiler, tmp_path,
-                 f'pick=(xs:array<int64>)=>xs.{operation}((x:int64)=>x)\nprintl(pick([1]))\n', 'check')
+                 f'pick=(xs:array<int64>)=>xs.{operation}((x:int64)=>x)\nlet f=@pick\nprintl(f([1]))\n', 'check')
     assert result.returncode != 0
     assert 'xs.length >? 0' in result.stderr, result.stderr
 

@@ -30,7 +30,7 @@ main=()=>{ let items:array<int64>=[1]; printl(pick(@items 0)) }
 CONTRACT = '''Positive:type=int64<i => i >? 0>
 take=(x:Positive):>int64=>x
 relay=(y:int64):>int64=>take(y)
-main=()=>printl(relay(1))
+main=()=>{ let f=@relay; printl(f(1)) }
 '''
 
 DIVISOR = '''quotient=(n:int64 d:int64):>int64=>{

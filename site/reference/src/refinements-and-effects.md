@@ -87,7 +87,8 @@ printl(quotient(1 0))
 positive = int64<(>? 0)>
 quotient = (n:int64 d:positive):>int64 => n // d
 ask = (d:int64):>int64 => quotient(10 d)
-printl(ask(2))
+let f = @ask
+printl(f(2))
 ```
 
 Arguments are evaluated in order and checked before the call. A parameter refinement may name a sibling parameter: `(@xs:array<int64> i:int64<0 <=? i <? xs.length>)` proves `xs[i]` in the body and moves the proof to each caller.
