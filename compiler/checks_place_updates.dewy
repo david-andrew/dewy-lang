@@ -1,4 +1,5 @@
 $runtime_checks
+from p"checks_value_hooks.dewy" import call_shaped_rows
 from p"coerce_expression.dewy" import (coerce)
 from p"overload_type_lookup.dewy" import (resolve_by_types)
 from p"expression_types.dewy" import (ntype)
@@ -485,6 +486,10 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     }
     # (the value takes the declared type first: a literal's elements adapt to it)
     let t=resolve_type(tn)
+    let dims:array<int64>=[]
+    loop dim in kids(tn) {dims.push(clone(dim))}
+    let grid=call_shaped_rows(value dims t)
+    if grid not=? 0 {nodes.ptr[s].b=int32(grid); return}
     check_expr(value t);
     let typed=coerce(last_checked t)
     add_flag(typed NF_CHECKED)
@@ -492,8 +497,6 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
         nodes.ptr[s].b=int32(typed)
         return
     }
-    let dims:array<int64>=[]
-    loop dim in kids(tn) {dims.push(clone(dim))}
     let sizes=mk('array' pos)
     set_list(sizes dims)
     nodes.ptr[s].b=int32(bc_call("__shape_value" [typed sizes] pos))
@@ -515,7 +518,7 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
     let tn=PlaceUpdateWord(nodes.ptr[d].a)
     if nodes.ptr[tn].kind not=? 'tarray' or nodes.ptr[tn].ival not=? 1 {return value}
     let pos=nodes.ptr[value].pos
-    add_flag(value NF_CHECKED)
+    if nodes.ptr[value].type not=? 0 {add_flag(value NF_CHECKED)}
     let dims:array<int64>=[]
     loop dim in kids(tn) {dims.push(clone(dim))}
     let sizes=mk('array' pos)

@@ -1,4 +1,6 @@
 $runtime_checks
+from p"checks_index_hooks.dewy" import index_grid_pair
+from p"numeric_library_types.dewy" import is_nd
 from p"index_operand_checks.dewy" import (is_part_index)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checker_method_receiver.dewy" import (module_of_type)
@@ -86,6 +88,13 @@ elem_field_assign=(s:IndexWriteWord):>IndexWriteWord=>{
         let saved_pf=psite_pause()
         let bt=prune(check_expr(clone(IndexWriteWord(nodes[candidate].a)) 0))
         psite_resume(saved_pf)
+        if is_nd(bt) and candidate =? IndexWriteWord(nodes[lhs].a) and nodes[lhs].b not=? 0 and node_sval(nodes[candidate].op_ext) =? 0 {
+            let pause=psite_pause()
+            check_expr(clone(candidate) 0);
+            let read=last_checked
+            psite_resume(pause)
+            if index_grid_pair(lhs read candidate) {return 0}
+        }
         if types[bt].kind =? 'struct_' and not is_map_type(bt) and not is_soa(bt) and not is_part_index(candidate bt) {
             ix=candidate
             if pool_direct_update(s ix bt) {direct_pool=module_of_type(bt)}

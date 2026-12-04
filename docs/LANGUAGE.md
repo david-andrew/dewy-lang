@@ -3411,6 +3411,14 @@ An expected numeric element type sets the type of the zeros or ones. For example
 `let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
 Without an element type, both constructors use `float64`.
 
+A two-dimensional shape annotation can collect a comprehension of rows.
+For example, `let grid:array<0|1 length=[h w]> = [loop _ in [0..h) fill(0 w)]`
+builds a grid with `h` rows and `w` columns. An inner comprehension such as
+`[loop _ in [0..w) 0]` works as a row as well. A guard can establish a row
+width that the checker cannot infer, or `$runtime_checks` checks it when
+the grid is built. For a numeric grid, `grid[r][c]` reads or writes the
+same cell as `grid[r c]`.
+
 An exact allocation count such as `size*size` in `fill(0 size*size)` may
 exceed a machine word. If it exceeds `int64.max`, the constructor reports
 out of memory. A successful allocation carries the length fact into

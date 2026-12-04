@@ -1,4 +1,7 @@
 $runtime_checks
+from p"check.jo" import (fns lib_dir)
+from p"expression_types.dewy" import ntype
+from p"refine_metadata.dewy" import representation_type
 from p"struct_construction.dewy" import (struct_ctor)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"member_receivers.dewy" import (is_dewy_range_type)
@@ -19,9 +22,9 @@ from p"range_checks.dewy" import (part_spec)
 from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_let bc_stmt)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (never_cascade)
-from p"types.jo" import (T_NONE is_union prune structs telem tkind types union_members)
+from p"types.jo" import (T_NONE T_BOOL T_MATH_INT is_numeric is_union prune structs telem tkind types union_members)
 from p"type_ops.dewy" import (dt mk_typeval)
-from p"util.jo" import (intern name_of)
+from p"util.jo" import (intern name_of files pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_sval node_with_aux2 node_with_sval)
 from p"checker_state.dewy" import (psite_pause psite_resume)
@@ -173,6 +176,22 @@ index_part=(n:int64 bt:int64 expected:int64):>int64=>$unsafe {
 index_negative=(b:int64):>void=>{
     neg_index_check(b)
     return
+}
+# A second scalar index of a numeric grid is another axis. Resolve the
+# inner operator first so arrays of indexable elements keep their own [].
+index_grid_pair=(n:int64 inner:int64 written:int64=0):>bool=>$unsafe {
+    if nodes.ptr[inner].kind not=? 'call' or nodes.ptr[inner].sym <=? 0 or nkids(inner) not=? 2 or nodes.ptr[n].b =? 0 or not dewy_at(nodes.ptr[n].pos) {return false}
+    let decl=IndexHookWord(fns.ptr[IndexHookWord(nodes.ptr[inner].sym)].decl)
+    if decl =? 0 or name_of(IndexHookWord(nodes.ptr[decl].name)) not=? "[]" or files.ptr[pos_file(nodes.ptr[decl].pos)].path not=? "{lib_dir}/std/nd.jo" {return false}
+    let cell=representation_type(ntype(inner))
+    if not (is_numeric(cell) or cell =? T_MATH_INT or cell =? T_BOOL) {return false}
+    let root=if written =? 0 {kid(inner 0)} else {IndexHookWord(nodes.ptr[written].a)}
+    let row=if written =? 0 {kid(inner 1)} else {IndexHookWord(nodes.ptr[written].b)}
+    if not is_nd(representation_type(ntype(kid(inner 0)))) or row =? 0 {return false}
+    set_list(n [row IndexHookWord(nodes.ptr[n].b)])
+    nodes.ptr[n].a=int32(root)
+    nodes.ptr[n].b=0
+    true
 }
 # m[i] and m[i, j] of a record: its `[]` operator
 index_operator=(n:int64 b:int64 expected:int64):>int64=>$unsafe {

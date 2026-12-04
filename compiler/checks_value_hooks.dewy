@@ -38,7 +38,7 @@ from p"expr_rare.dewy" import (check_matrix dewy_record_spread_entries)
 from p"dotted_checks.dewy" import (dewy_new_axis)
 from p"checks_thin_expr.dewy" import (ce_expected ce_finish check_lambda check_range_value is_map_type nd_elem)
 from p"checks_call_hints.dewy" import (name_before_eq)
-from p"checks_builders.dewy" import (bc_block bc_call bc_stmt mk_name)
+from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_stmt mk_name)
 from p"ide_index.dewy" import (ide_complete_names never_cascade)
 from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures)
 from p"nd_contract_ops.dewy" import (nd_signature)
@@ -183,6 +183,16 @@ call_int_literal=(n:int64 ex:int64):>int64=>$unsafe {
     }
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext 0)
     -1
+}
+# A shaped annotation supplies both extents and the type of the cells.
+# Check the comprehension as rows before dispatching to the flat constructor.
+call_shaped_rows=(value:int64 dims:array<int64> ex:int64):>int64=>$unsafe {
+    if dims.length not=? 2 or nodes.ptr[value].kind not=? 'block' or not has_flag(value NF_COMPREHENSION) or not is_nd(ex) {return 0}
+    check_expr(value mk_array(mk_array(nd_elem(ex))));
+    let rows=last_checked
+    add_flag(rows NF_CHECKED)
+    let pos=nodes.ptr[value].pos
+    bc_call("__nd_grid_rows" [rows dims[0] dims[1] bc_bool(true pos)] pos)
 }
 # (`let d:dict<string House> = [loop ... k -> v]`: its pairs are made as the
 # dictionary's key and value types, so a refined value takes its conversion)
