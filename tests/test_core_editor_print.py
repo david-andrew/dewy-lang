@@ -51,3 +51,39 @@ def test_a_mismatch_names_the_written_contract(session):
     found = errors(client, path, text, 1)
     assert found, found
     assert not any('<refinement>' in m for m in found), found
+
+
+FAMILY = '''let names=["b" "a"]
+let seen=set["x" "y"]
+let a=sorted(names)
+let b=sorted(seen)
+'''
+
+
+def test_a_family_declared_across_modules(tmp_path):
+    # (`sorted` for arrays and for sets, declared in two library modules: one family of four
+    # forms, in the order overload resolution collects them)
+    path = tmp_path / 'main.dewy'
+    path.write_text(FAMILY)
+    client = Client(compiler_path(), tmp_path)
+    try:
+        assert not [d for d in client.set_text(path.as_uri(), FAMILY, 1) if d['severity'] == 1]
+        text = client.request('textDocument/hover', at(path, FAMILY, 'sorted(names)', 1))['contents']['value']
+        assert text.startswith('```dewy\nsorted=(xs:array<string> reverse:bool=false):>array<string>\n```'), text
+        assert 'Form 1 of 4' in text and 'sorted=<T>(s:set<T> reverse:bool=false):>array<T>' in text, text
+        text = client.request('textDocument/hover', at(path, FAMILY, 'sorted(seen)', 1))['contents']['value']
+        assert text.startswith('```dewy\nsorted=(s:set<string> reverse:bool=false):>array<string>\n```'), text
+        assert 'Form 3 of 4' in text and 'sorted=<T>(xs:array<T> reverse:bool=false):>array<T>' in text, text
+        result = client.request('textDocument/signatureHelp', at(path, FAMILY, 'sorted(seen)', len('sorted(')))
+        labels = [s['label'] for s in result['signatures']]
+        assert len(labels) == 4 and result['activeSignature'] == 2, result
+        assert labels[0] == 'sorted=<T>(xs:array<T> reverse:bool=false):>array<T>', labels
+        assert labels[2] == 'sorted=(s:set<string> reverse:bool=false):>array<string>', labels
+        text = FAMILY + 'let c=sorte\n'
+        client.set_text(path.as_uri(), text, 2)
+        result = client.request('textDocument/completion', at(path, text, '=sorte', len('=sorte')))
+        items = [i for i in result['items'] if i['label'] == 'sorted']
+        assert len(items) == 1 and '(4 forms)' in items[0]['detail'], items
+        assert 'sorted=<T>(s:set<T> reverse:bool=false)' in items[0]['documentation']['value'], items
+    finally:
+        client.close()

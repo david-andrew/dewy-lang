@@ -1,12 +1,13 @@
 $runtime_checks
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"checker_state.dewy" import (local_outer)
+from p"checker_call_queries.dewy" import (collect_named)
 
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (byte_str ends_with starts_with trim)
 from p"ast.jo" import (NF_LITERAL NF_MUT NF_VOID dewy_param_kinds has_flag kid kids kids2 nkids nodes)
 from p"checker_module_names.dewy" import (prelude_ensure_dict)
-from p"check.jo" import (LF_CAPTURE globals lib_dir locals modules prelude syms)
+from p"check.jo" import (LF_CAPTURE demanded globals lib_dir locals modules prelude syms)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_hints.dewy" import (type_names visible_names)
 from p"checks_thin.dewy" import (readonly_global)
@@ -296,8 +297,11 @@ ide_offered=(s:IdeIndexWord):>int64=>$unsafe {
     0
 }
 # A completion for name nm bound to s; a function family's other forms follow as lines of the
-# same name, which the editor counts and lists. O(forms).
-ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord):>void=>$unsafe {
+# same name, which the editor counts and lists: those s's chain declares, or with reached, every
+# form the code being completed reaches, from every module that declares one, in overload
+# resolution's order (collect_named; for a name already demanded, so it loads nothing).
+# O(forms), and with reached O(the modules reached).
+ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord reached:bool=false):>void=>$unsafe {
     let [kind detail]=ide_sym_detail(s)
     let label=ide_esc(ide_completion_name(nm s))
     ide_emit("C\t{label}\t{kind}\t{ide_esc(detail)}\t{ide_esc(ide_sym_doc(s))}")
@@ -305,6 +309,18 @@ ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord):>void=>$unsafe {
     let dewy=ends_with(ide_doc ".dewy")
     let library_length=dewy and name_of(IdeIndexWord(syms.ptr[s].name)) =? "len"
     let seen:array<int64>=[IdeIndexWord(syms.ptr[s].decl)]
+    if reached and nm <? demanded.length and demanded[nm] {
+        let found:array<int64>=[]
+        collect_named(nm -1 @found)
+        if found.contains(seen[0]) {
+            loop d in found {
+                if d =? 0 or seen.contains(d) or library_length and pos_in_lib(nodes.ptr[d].pos) {continue}
+                seen.push(d)
+                ide_emit("C\t{label}\t{IK_FN}\t{ide_esc(ide_fn_header(d))}\t{ide_esc(ide_form_doc(d))}")
+            }
+            return
+        }
+    }
     let o=IdeIndexWord(syms.ptr[s].next)
     loop o not=? 0 {
         let d=IdeIndexWord(syms.ptr[o].decl)
@@ -336,7 +352,7 @@ ide_complete_names=():>void=>$unsafe {
         if s not=? 0 {s=ide_offered(s)}
         if s =? 0 {continue}
         if ends_with(ide_doc ".dewy") and syms.ptr[s].kind =? 'type_' {continue}
-        ide_emit_comp(nm s)
+        ide_emit_comp(nm s true)
     }
     loop it in intrinsics {
         let nm=intern(it.name)

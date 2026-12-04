@@ -140,7 +140,7 @@ def test_dewy_signature_help(project):
     assert result['activeParameter'] == 2
     # Nested calls answer for the innermost; named arguments for their parameter.
     result = help_at(GAME.replace('advance(@world min(dt 0.05) 3.0)', 'advance(@world min(dt §0.05) 3.0)'), '§')
-    assert result['signatures'][0]['label'].startswith('min=(')
+    assert result['signatures'][result['activeSignature']]['label'].startswith('min=(')
     assert result['activeParameter'] == 1
     result = help_at(GAME.replace('advance(@world min(dt 0.05) 3.0)', 'advance(pointer=§'), '§')
     assert result['activeParameter'] == 2
