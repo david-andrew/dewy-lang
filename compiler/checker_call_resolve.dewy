@@ -797,6 +797,9 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let bpool=rfc_binds_pool
     rfc_binds_pool=[]
     let ntargs:CRWord=CRWord(targs_here.length)
+    # zeros/ones have a concrete float64 default plus a generic overload.
+    # With a result annotation, keep the overload that can produce that type.
+    let numeric_fill=expected not=? 0 and ntargs =? 0 and (name_of(name) =? "zeros" or name_of(name) =? "ones") and decls.length >? 0 and files.ptr[pos_file(nodes.ptr[decls[0]].pos)].path =? "{lib_dir}/prelude/nd.dewy"
     let dp=decls.ptr
     let ndecls=CRWord(decls.length)
     let any_pk=dewy_param_kinds.length >? 0
@@ -821,6 +824,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             if a0_is_flt and written_int_param(d a0i) {continue}
             fn_sig_ensure(d);
         }
+        if numeric_fill and not decl_infos.ptr[di].sig.generic and not can_coerce(0 decl_infos.ptr[di].sig.ret expected) {continue}
         if a0t not=? 0 and not has_kinds and (not any_rest or not decl_has_rest(d)) and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i {
             let p0_raw=CRWord(decl_infos.ptr[di].sig.params.ptr[a0i])
             let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}

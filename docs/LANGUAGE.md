@@ -3407,6 +3407,9 @@ or changed storage is diagnosed at the operation.
 
 The bundled numeric library uses ordinary value semantics. Make a matrix with
 `zeros(rows cols)`, `ones(rows cols)`, `eye(n)` or `reshape(values rows cols)`.
+An expected numeric element type sets the type of the zeros or ones. For example,
+`let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
+Without an element type, both constructors use `float64`.
 
 An exact allocation count such as `size*size` in `fill(0 size*size)` may
 exceed a machine word. If it exceeds `int64.max`, the constructor reports
