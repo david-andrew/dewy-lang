@@ -41,7 +41,7 @@ from p"proofs.jo" import (ResultEvidence proof_active result_active)
 from p"refine.jo" import (refine_active refine_entry refine_owners)
 from p"refine_transfers.dewy" import (refine_fact_entry)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int structs tkind type_args types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_union structs tkind type_args types union_members)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
 from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_guarding)
@@ -129,6 +129,52 @@ fact_summary_record_type=(t0:SummaryWord):>SummaryWord=>$unsafe {
     }
     if has_int {t} else {0}
 }
+# Positional tuple return type (direct, optional, or unique union arm):
+# returns [tuple_type, member_tag] where tag < 0 means direct tuple. O(members + slots).
+fact_summary_tuple_type=(t0:SummaryWord):>[int64 int64]=>$unsafe {
+    let t=t0
+    let tag:SummaryWord=-1
+    if tkind(t) =? 'opt' {
+        t=fact_type(SummaryWord(types.ptr[t].elem))
+        tag=1
+    } else if is_union(t) {
+        let members=union_members(t)
+        let found:SummaryWord=0
+        let ftag:SummaryWord=-1
+        loop i in [SummaryWord(0)..SummaryWord(members.length)) {
+            let m=fact_type(members[i])
+            if tkind(m) =? 'tuple' {
+                if found not=? 0 {return [0 (-1)]}
+                found=m
+                ftag=i
+            }
+        }
+        if found =? 0 {return [0 (-1)]}
+        t=found
+        tag=ftag
+    }
+    if tkind(t) not=? 'tuple' {return [0 (-1)]}
+    let nargs=SummaryWord(types.ptr[t].nargs)
+    if nargs <? 2 or nargs >? 8 {return [0 (-1)]}
+    if ownership_decls.length not=? 0 and ownership_fact_type(t) {return [0 (-1)]}
+    let useful=false
+    loop k in [SummaryWord(0)..nargs) {
+        let et=fact_type(SummaryWord(type_args[SummaryWord(types.ptr[t].args) + k]))
+        if is_nd(et) or fact_guard_sized(et) or (fact_scalar(et) and is_int(et) and et not=? T_U64) {useful=true; break}
+    }
+    if useful {[t tag]} else {[0 (-1)]}
+}
+fact_tuple_slot_term=(@s:FactState r:SummaryWord tup_t:SummaryWord kind:SummaryWord slot:SummaryWord axis:SummaryWord):>SummaryWord=>$unsafe {
+    if r =? 0 {return 0}
+    let raw_et=SummaryWord(type_args[SummaryWord(types.ptr[tup_t].args) + slot])
+    let et=fact_type(raw_et)
+    let sv=fact_project(@s r slot false raw_et)
+    if sv =? 0 {return 0}
+    if kind =? 0 {return sv}
+    if kind =? 1 {return fact_project(@s sv (-1) false T_INT)}
+    if kind =? 2 {return fact_nd_dim(@s sv et fact_constant(@s axis))}
+    0
+}
 fact_summary_is_int_entry=(f:SummaryWord i:SummaryWord):>bool=>$unsafe {
     if i <? 0 or i >=? fns.ptr[f].params.length {return false}
     let pt=fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type))
@@ -193,10 +239,26 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     if fact_summary_places_only {t=T_VOID; r=0}
     let payload=fact_summary_payload(t)
     let rec_t=if fact_call_facts_on and payload =? 0 and fact_summary_field =? 0 and not fact_summary_places_only {fact_summary_record_type(t)} else {0}
+    let tup_info:[int64 int64]=if fact_call_facts_on and payload =? 0 and rec_t =? 0 and fact_summary_field =? 0 and not fact_summary_places_only {fact_summary_tuple_type(t)} else {[0 (-1)]}
+    let tup_t=tup_info[0]
+    let tup_tag=tup_info[1]
+    if tup_t not=? 0 and tup_tag >=? 0 {
+        if r not=? 0 {
+            let tag=fact_bound(s fact_project(@s r (-3) false T_INT))
+            if not tag.wide and (tag.hi <? tup_tag or tag.lo >? tup_tag) {return}
+            if not tag.wide and tag.lo =? tup_tag and tag.hi =? tup_tag {
+                r=fact_project(@s r (-4) false tup_t)
+            } else {
+                let pi=fact_projection_find(s r (-4) false)
+                r=if pi >=? 0 and fact_type(fact_terms[s.projections[pi].value].type) =? tup_t {s.projections[pi].value} else {0}
+            }
+        }
+        t=tup_t
+    }
     # (a union's or optional's one sized or integer member: a return holding
     # another member adds nothing; a pass-through union keeps a payload bound
     # only when its (-4) projection already holds that exact member type)
-    let member:[int64 int64]=if fact_call_facts_on and payload =? 0 and rec_t =? 0 and fact_summary_field =? 0 {fact_guard_member(t)} else {[0 (-1)]}
+    let member:[int64 int64]=if fact_call_facts_on and payload =? 0 and rec_t =? 0 and tup_t =? 0 and fact_summary_field =? 0 {fact_guard_member(t)} else {[0 (-1)]}
     if member[0] not=? 0 {
         if r not=? 0 {
             let tag=fact_bound(s fact_project(@s r (-3) false T_INT))
@@ -628,12 +690,135 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             }
         }
     }
-    fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys)
+    # Positional tuple return element bounds, N-D shapes, and cross-element relations.
+    let tuple_slots:array<int64>=[]
+    let tuple_rels:array<int64>=[]
+    if fact_summary_field =? 0 and tup_t not=? 0 and r not=? 0 {
+        let nargs=SummaryWord(types.ptr[tup_t].nargs)
+        let terms_k:array<int64>=[]
+        let terms_s:array<int64>=[]
+        let terms_ax:array<int64>=[]
+        let terms_v:array<int64>=[]
+        loop k in [SummaryWord(0)..nargs) {
+            let raw_et=SummaryWord(type_args[SummaryWord(types.ptr[tup_t].args) + k])
+            let et=fact_type(raw_et)
+            let sv=fact_project(@s r k false raw_et)
+            if sv =? 0 {continue}
+            let prev_idx:SummaryWord=-1
+            if fact_summary_acc.seen {
+                let pi:SummaryWord=0
+                loop pi + 4 <? fact_summary_acc.tuple_slots.length {
+                    if fact_summary_acc.tuple_slots[pi] =? k {prev_idx=pi; break}
+                    pi += 5
+                }
+            }
+            if is_nd(et) {
+                let shape=fact_nd_shape(@s sv)
+                let rb=fact_bound(s fact_project(@s shape (-1) false T_INT))
+                let rk:SummaryWord=if not rb.wide and rb.lo =? rb.hi and rb.lo >=? 1 and rb.lo <=? 4 {rb.lo} else {0}
+                let vb=fact_bound(s fact_nd_valid(@s sv))
+                let vd:SummaryWord=if not vb.wide and vb.lo =? 1 {1} else {0}
+                let mrk=if not fact_summary_acc.seen {rk} else if prev_idx >=? 0 and fact_summary_acc.tuple_slots[prev_idx + 1] =? 2 and fact_summary_acc.tuple_slots[prev_idx + 2] =? rk {rk} else {0}
+                let mvd=if not fact_summary_acc.seen {vd} else if prev_idx >=? 0 and fact_summary_acc.tuple_slots[prev_idx + 1] =? 2 and fact_summary_acc.tuple_slots[prev_idx + 3] not=? 0 and vd not=? 0 {1} else {0}
+                if mrk >? 0 or mvd not=? 0 {
+                    tuple_slots.push(k); tuple_slots.push(2); tuple_slots.push(mrk); tuple_slots.push(mvd); tuple_slots.push(0)
+                }
+                loop ax in [SummaryWord(0)..mrk) {
+                    if terms_v.length >=? 16 {break}
+                    let dv=fact_nd_dim(@s sv et fact_constant(@s ax))
+                    if dv not=? 0 {
+                        terms_k.push(2); terms_s.push(k); terms_ax.push(ax); terms_v.push(dv)
+                    }
+                }
+            } else if fact_guard_sized(et) {
+                let lv=fact_project(@s sv (-1) false T_INT)
+                let lb=fact_bound(s lv)
+                let mb=if not fact_summary_acc.seen {lb} else if prev_idx >=? 0 and fact_summary_acc.tuple_slots[prev_idx + 1] =? 1 {fact_hull(FactBound(fact_summary_acc.tuple_slots[prev_idx + 2] fact_summary_acc.tuple_slots[prev_idx + 3]) lb 0)} else {FactBound()}
+                if not mb.wide and (mb.lo >? 0 or mb.hi <? fact_length_max()) {
+                    tuple_slots.push(k); tuple_slots.push(1); tuple_slots.push(mb.lo); tuple_slots.push(mb.hi); tuple_slots.push(0)
+                }
+                if lv not=? 0 and terms_v.length <? 16 {
+                    terms_k.push(1); terms_s.push(k); terms_ax.push(0); terms_v.push(lv)
+                }
+            } else if fact_scalar(et) and is_int(et) and et not=? T_U64 {
+                let sb=fact_bound(s sv)
+                let mb=if not fact_summary_acc.seen {sb} else if prev_idx >=? 0 and fact_summary_acc.tuple_slots[prev_idx + 1] =? 0 {fact_hull(FactBound(fact_summary_acc.tuple_slots[prev_idx + 2] fact_summary_acc.tuple_slots[prev_idx + 3] fact_summary_acc.tuple_slots[prev_idx + 4] not=? 0) sb 0)} else {FactBound()}
+                let dom=fact_domain(et)
+                if not mb.wide and (mb.lo >? dom.lo or mb.hi <? dom.hi or mb.nz) {
+                    tuple_slots.push(k); tuple_slots.push(0); tuple_slots.push(mb.lo); tuple_slots.push(mb.hi); tuple_slots.push(if mb.nz {1} else {0})
+                }
+                if terms_v.length <? 16 {
+                    terms_k.push(0); terms_s.push(k); terms_ax.push(0); terms_v.push(sv)
+                }
+            }
+        }
+        if not fact_summary_acc.seen {
+            let nt=SummaryWord(terms_v.length)
+            loop i in [SummaryWord(0)..nt) {
+                loop j in [i + 1..nt) {
+                    if tuple_rels.length >=? 256 {break}
+                    let vi=terms_v[i]
+                    let vj=terms_v[j]
+                    let d1=fact_shortest(s vi vj)
+                    let d2=fact_shortest(s vj vi)
+                    if d1 >=? -64 and d1 <=? 64 and d2 =? -d1 {
+                        tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                        tuple_rels.push(terms_k[j]); tuple_rels.push(terms_s[j]); tuple_rels.push(terms_ax[j])
+                        tuple_rels.push(0); tuple_rels.push(d1)
+                    } else {
+                        if fact_entails(s vi vj (-1)) {
+                            tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                            tuple_rels.push(terms_k[j]); tuple_rels.push(terms_s[j]); tuple_rels.push(terms_ax[j])
+                            tuple_rels.push(1); tuple_rels.push(-1)
+                        } else if fact_entails(s vi vj 0) {
+                            tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                            tuple_rels.push(terms_k[j]); tuple_rels.push(terms_s[j]); tuple_rels.push(terms_ax[j])
+                            tuple_rels.push(1); tuple_rels.push(0)
+                        }
+                        if tuple_rels.length <? 256 {
+                            if fact_entails(s vj vi (-1)) {
+                                tuple_rels.push(terms_k[j]); tuple_rels.push(terms_s[j]); tuple_rels.push(terms_ax[j])
+                                tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                                tuple_rels.push(1); tuple_rels.push(-1)
+                            } else if fact_entails(s vj vi 0) {
+                                tuple_rels.push(terms_k[j]); tuple_rels.push(terms_s[j]); tuple_rels.push(terms_ax[j])
+                                tuple_rels.push(terms_k[i]); tuple_rels.push(terms_s[i]); tuple_rels.push(terms_ax[i])
+                                tuple_rels.push(1); tuple_rels.push(0)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let ri:SummaryWord=0
+            loop ri + 7 <? fact_summary_acc.tuple_rels.length {
+                let ka=fact_summary_acc.tuple_rels[ri]
+                let sa=fact_summary_acc.tuple_rels[ri + 1]
+                let axa=fact_summary_acc.tuple_rels[ri + 2]
+                let kb=fact_summary_acc.tuple_rels[ri + 3]
+                let sb=fact_summary_acc.tuple_rels[ri + 4]
+                let axb=fact_summary_acc.tuple_rels[ri + 5]
+                let rel=fact_summary_acc.tuple_rels[ri + 6]
+                let d=fact_summary_acc.tuple_rels[ri + 7]
+                ri += 8
+                let va=fact_tuple_slot_term(@s r tup_t ka sa axa)
+                let vb=fact_tuple_slot_term(@s r tup_t kb sb axb)
+                if va =? 0 or vb =? 0 {continue}
+                let keep=if rel =? 0 {fact_entails(s va vb d) and fact_entails(s vb va (-d))} else {fact_entails(s va vb d)}
+                if keep {
+                    tuple_rels.push(ka); tuple_rels.push(sa); tuple_rels.push(axa)
+                    tuple_rels.push(kb); tuple_rels.push(sb); tuple_rels.push(axb)
+                    tuple_rels.push(rel); tuple_rels.push(d)
+                }
+            }
+        }
+    }
+    fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
     # A hull only widens. Once it says nothing the result's own domain does
     # not, and no argument-length relation survives (once lost, it stays
     # lost), the rest of the run cannot bound anything a caller asks: stop it
     # (an unbounded summary counts the same as none).
-    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and lower_param <? 0 and upper_cond_param <? 0 and nd_rank =? 0 and not map_total and map_key_lo >? map_key_hi and field_summaries.length =? 0 and kept_maps.length =? 0 and inserted_keys.length =? 0 and fact_summary_shape_mask =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
+    if same <? 0 and upper <? 0 and post <? 0 and global_post =? 0 and lower_param <? 0 and upper_cond_param <? 0 and nd_rank =? 0 and not map_total and map_key_lo >? map_key_hi and field_summaries.length =? 0 and kept_maps.length =? 0 and inserted_keys.length =? 0 and tuple_slots.length =? 0 and tuple_rels.length =? 0 and fact_summary_shape_mask =? 0 and fact_summary_vacuous(fact_summary_acc t) and not fact_guard_useful() {
         fact_summary_vacuous_at=fact_loop_steps
         fact_loop_steps=FACT_STEPS + 1
         fact_loop_exhausted=true
@@ -665,7 +850,7 @@ fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if fact_scalar(e) and is_int(e) and e not=? T_U64 {e} else {0}
 }
 fact_summary_vacuous=(acc:FactSummary t:SummaryWord):>bool=>{
-    if acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 {return false}
+    if acc.lengths.length >? 0 or acc.kept_fields.length >? 0 or acc.lower_param >=? 0 or acc.upper_cond_param >=? 0 or acc.nd_rank >? 0 or acc.map_total or acc.map_key_lo <=? acc.map_key_hi or acc.field_summaries.length >? 0 or acc.kept_maps.length >? 0 or acc.inserted_keys.length >? 0 or acc.tuple_slots.length >? 0 or acc.tuple_rels.length >? 0 {return false}
     if (if fact_call_facts_on {fact_guard_sized(t)} else {tkind(t) =? 'array'}) {return acc.length.lo <=? 0 and acc.length.hi >=? fact_length_max()}
     let d=fact_domain(t)
     acc.value.lo <=? d.lo and acc.value.hi >=? d.hi and not acc.value.nz and not acc.host
@@ -823,7 +1008,8 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     let sized=if call_facts and not in_lib {fact_guard_sized(t)} else {tkind(t) =? 'array'}
     let nd_ret=call_facts and field =? 0 and not in_lib and is_nd(t)
     let map_ret=call_facts and field =? 0 and not in_lib and is_map_type(t)
-    if not sized and not (fact_scalar(t) and is_int(t)) and rec_t =? 0 and not nd_ret and not map_ret and not places and not guarding {return unknown}
+    let tup_ret=call_facts and field =? 0 and not in_lib and fact_summary_tuple_type(t)[0] not=? 0
+    if not sized and not (fact_scalar(t) and is_int(t)) and rec_t =? 0 and not nd_ret and not map_ret and not tup_ret and not places and not guarding {return unknown}
     if call_facts and fact_call_budget >=? 0 and (fact_speculating >=? 3 or fact_call_budget <=? 0) {return unknown}
     if (field not=? 0 or fact_constructor_budget >=? 0) and not fact_constructor_body(f) {
         if field not=? 0 {
@@ -1339,6 +1525,67 @@ fact_summary_record_apply=(n:SummaryWord f:SummaryWord result:SummaryWord entry:
     fact_set_bound(@s selector FactBound(max(0 b.lo) min(1 b.hi)))
     let payload=fact_project(@s result (-4) false rec_t)
     s.conditional.push(ResultEvidence(selector 1 ref_intern(atoms) values fns.ptr[f].ptypes payload rec_t))
+}
+# Apply returned positional tuple slot facts and cross-element relations.
+# For optional/union-wrapped tuples, applies directly to the (-4) payload value.
+fact_summary_tuple_apply=(n:SummaryWord f:SummaryWord result:SummaryWord ret_t:SummaryWord summary:FactSummary @s:FactState):>void=>$unsafe {
+    let tup_info=fact_summary_tuple_type(ret_t)
+    let tup_t=tup_info[0]
+    if tup_t =? 0 or result =? 0 or not s.live {return}
+    let base=if tup_info[1] >=? 0 {fact_project(@s result (-4) false tup_t)} else {result}
+    if base =? 0 {return}
+    let si:SummaryWord=0
+    loop si + 4 <? summary.tuple_slots.length {
+        let slot=summary.tuple_slots[si]
+        let kind=summary.tuple_slots[si + 1]
+        let a=summary.tuple_slots[si + 2]
+        let b=summary.tuple_slots[si + 3]
+        let nz=summary.tuple_slots[si + 4]
+        si += 5
+        if kind =? 2 {
+            let sv=fact_tuple_slot_term(@s base tup_t 0 slot 0)
+            if sv =? 0 {continue}
+            if a >? 0 and s.projections.length + 2 <? FACT_CAP {
+                let shape=fact_nd_shape(@s sv)
+                let slen=fact_project(@s shape (-1) false T_INT)
+                fact_set_bound(@s slen FactBound(a a true))
+            }
+            if b not=? 0 and s.projections.length <? FACT_CAP {
+                fact_set_bound(@s fact_nd_valid(@s sv) FactBound(1 1 true))
+            }
+        } else if kind =? 1 {
+            let lv=fact_tuple_slot_term(@s base tup_t 1 slot 0)
+            if lv =? 0 {continue}
+            let old=fact_bound(s lv)
+            if not old.wide {fact_set_bound(@s lv FactBound(max(old.lo a) min(old.hi b)))}
+        } else if kind =? 0 {
+            let sv=fact_tuple_slot_term(@s base tup_t 0 slot 0)
+            if sv =? 0 {continue}
+            let old=fact_bound(s sv)
+            if not old.wide {fact_set_bound(@s sv FactBound(max(old.lo a) min(old.hi b) old.nz or nz not=? 0))}
+        }
+    }
+    let ri:SummaryWord=0
+    loop ri + 7 <? summary.tuple_rels.length {
+        let ka=summary.tuple_rels[ri]
+        let sa=summary.tuple_rels[ri + 1]
+        let axa=summary.tuple_rels[ri + 2]
+        let kb=summary.tuple_rels[ri + 3]
+        let sb=summary.tuple_rels[ri + 4]
+        let axb=summary.tuple_rels[ri + 5]
+        let rel=summary.tuple_rels[ri + 6]
+        let d=summary.tuple_rels[ri + 7]
+        ri += 8
+        let va=fact_tuple_slot_term(@s base tup_t ka sa axa)
+        let vb=fact_tuple_slot_term(@s base tup_t kb sb axb)
+        if va =? 0 or vb =? 0 {continue}
+        if rel =? 0 {
+            fact_difference(@s va vb d n)
+            fact_difference(@s vb va (-d) n)
+        } else {
+            fact_difference(@s va vb d n)
+        }
+    }
 }
 # A result below an `@` argument's length that the callee keeps: the length after the call is that one
 # even when this state never asked for it before the call (`let r = find(@f x)`, then `f.parent[r]`, where
