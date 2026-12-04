@@ -7,6 +7,8 @@ from p"sibling_types.jo" import (sibling_known)
 from p"sibling_ops.dewy" import (sibling_forget)
 from p"expression_types.dewy" import (ntype)
 from p"checker_captures.dewy" import (note_write)
+from p"nd_contracts.jo" import (nd_result_bindings)
+from p"refine.jo" import (ref_nd_receivers)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax note_global_write readonly_global)
 from p"checks_loop_copies.dewy" import (loop_copy_write)
 from p"checker_expr.dewy" import (lookup)
@@ -115,6 +117,12 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
             if place_stable_deps.length >? 0 {
                 place_stable_write(l nodes.ptr[n].pos)
                 place_stable_write(r nodes.ptr[n].pos)
+            }
+            # An N-D element store keeps the inferred shape of its receiver.
+            # A replacement, field write or arbitrary borrow can change it.
+            if nd_result_bindings.length >? 0 and not ref_nd_receivers.has(n) {
+                let binding=nd_result_bindings.get(r)
+                if binding not=? none and not binding[1] {nd_result_bindings.remove(r);}
             }
             let nf=f | LF_ASSIGNED
             if cp_inner_slot =? 0 {nf |= LF_RESIZED}

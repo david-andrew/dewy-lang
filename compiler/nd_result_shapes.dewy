@@ -1,0 +1,216 @@
+$runtime_checks
+from p"ast.jo" import (kid nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ASSIGNED LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUEPARAM ctxs cx fns locals syms)
+from p"checker_constant_queries.dewy" import (constant_binding)
+from p"checker_expr.dewy" import (lookup)
+from p"checker_runtime_functions.dewy" import (runtime_fn)
+from p"coerce_expression.dewy" import (coerce)
+from p"error_ops.dewy" import (exception_member value_members)
+from p"expr.jo" import (CV)
+from p"errors.jo" import (infer_returns)
+from p"expression_types.dewy" import (ntype)
+from p"nd_contract_ops.dewy" import (nd_has_shape nd_span)
+from p"nd_contracts.jo" import (ND_STORAGE_VALID nd_result_bindings nd_shape_predicates)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"record_field_contracts.dewy" import (fc_arm fc_forward_input fc_gone)
+from p"refine.jo" import (ref_predicates)
+from p"refine_metadata.dewy" import (mk_refined ref_intern refine_storage representation_type)
+from p"refine_predicates.dewy" import (ref_add)
+from p"refinement_types.dewy" import (RefAtom RefTerm)
+from p"sibling_types.jo" import (sibling_block sibling_index)
+from p"types.jo" import (T_NEVER prune types)
+
+NdResultWord:type=int64<overflow='wrap'>
+
+# A result can refer to the incoming argument, including through Dewy's private
+# value-parameter binding while it still holds the entry value.
+nd_formal=(l:NdResultWord f:NdResultWord):>NdResultWord=>$unsafe {
+    let flags=NdResultWord(locals.ptr[l].flags)
+    if flags & LF_VALUEPARAM not=? 0 and ctxs.ptr[cx].loop_depth >? 0 {return -1}
+    if locals.ptr[l].owner not=? f or flags & (LF_PARAM | LF_VALUEPARAM) =? 0 or flags & (LF_ASSIGNED | LF_EXPOSED | LF_ADDR | LF_SHARED | LF_MUTPARAM) not=? 0 {return -1}
+    loop i in 0.. and p in fns.ptr[f].params {
+        if locals.ptr[p].name =? locals.ptr[l].name {return i}
+    }
+    -1
+}
+nd_shape_type=(base:NdResultWord atoms:array<RefAtom>):>int64=>{
+    let predicate=ref_intern(atoms)
+    let refined=mk_refined(base predicate)
+    $unsafe {nd_shape_predicates[NdResultWord(types.ptr[refined].st)]=true}
+    refined
+}
+# A private dimension cannot leave the function, but two axes that have that
+# dimension are equal. Resolve names while the declaration's scope is live.
+nd_written_atoms=(s:NdResultWord tn:NdResultWord f:NdResultWord):>array<RefAtom>=>$unsafe {
+    let atoms:array<RefAtom>=[]
+    ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
+    ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
+    let first=dict<int64 RefTerm>()
+    let local_extents=dict<int64 RefTerm>()
+    loop i in [0..nkids(tn)) {
+        let dim=kid(tn i)
+        let axis=RefTerm(path=[int64(-3 - i)])
+        if nodes.ptr[dim].kind =? 'int_lit' {ref_add('eq' axis RefTerm(1 nodes.ptr[dim].ival) @atoms)}
+        else if nodes.ptr[dim].kind =? 'ident' {
+            let name=NdResultWord(nodes.ptr[dim].name)
+            let sym=lookup(name)
+            if sym =? 0 {continue}
+            let init=constant_binding(dim)
+            if init not=? 0 and nodes.ptr[init].kind =? 'int_lit' {
+                ref_add('eq' axis RefTerm(1 nodes.ptr[init].ival) @atoms)
+                continue
+            }
+            if syms.ptr[sym].kind not=? 'local' {continue}
+            let previous=first.get(name)
+            if previous not=? none {ref_add('eq' axis previous @atoms)}
+            else {first[name]=axis}
+            let l=NdResultWord(syms.ptr[sym].ref)
+            let formal=nd_formal(l f)
+            if formal >=? 0 {ref_add('eq' axis RefTerm(2 formal) @atoms)}
+            else if previous =? none and NdResultWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_EXPOSED | LF_ADDR | LF_CAPTURED | LF_SHARED) =? 0 {local_extents[l]=axis}
+        }
+    }
+    # Find literal definitions of private dimensions in one pass over the
+    # preceding statements, only when a written shape actually names one.
+    if local_extents.length >? 0 and sibling_block not=? 0 and sibling_index <? nkids(sibling_block) and kid(sibling_block sibling_index) =? s {
+        loop i in [0..sibling_index) {
+            let decl=kid(sibling_block i)
+            if nodes.ptr[decl].kind not=? 'vardecl' {continue}
+            let axis=local_extents.get(NdResultWord(nodes.ptr[decl].sym))
+            let init=NdResultWord(nodes.ptr[decl].b)
+            if axis not=? none and init not=? 0 and nodes.ptr[init].kind =? 'int_lit' {
+                ref_add('eq' axis RefTerm(1 nodes.ptr[init].ival) @atoms)
+            }
+        }
+    }
+    atoms
+}
+# Substitute a forwarded call's actual for its formal. Keep only terms that
+# name the result, a constant, or an immutable argument of this function.
+nd_export_term=(term:RefTerm f:NdResultWord call:NdResultWord):>RefTerm=>$unsafe {
+    if term.kind =? 0 or term.kind =? 1 {return term}
+    if term.kind not=? 2 {return RefTerm(-1)}
+    if call =? 0 {return term}
+    if call <? 0 or term.value <? 0 or term.value >=? nkids(call) {return RefTerm(-1)}
+    let v=kid(call term.value)
+    loop nodes.ptr[v].kind =? 'conv' and nodes.ptr[v].aux =? int32(int64(CV.refinement)) {v=NdResultWord(nodes.ptr[v].a)}
+    if nodes.ptr[v].kind =? 'int_lit' and term.path.length =? 0 and term.offset =? 0 {return RefTerm(1 nodes.ptr[v].ival)}
+    if nodes.ptr[v].kind =? 'ident' and nodes.ptr[v].aux =? int32(1) {
+        let i=nd_formal(NdResultWord(nodes.ptr[v].sym) f)
+        if i >=? 0 {term.value=i; return term}
+    }
+    RefTerm(-1)
+}
+nd_common_atoms=(a:array<RefAtom> b:array<RefAtom>):>array<RefAtom>=>[loop atom in a if b.contains(atom) atom]
+nd_result_atoms=(v:NdResultWord f:NdResultWord):>array<RefAtom>=>$unsafe {
+    let k=nodes.ptr[v].kind
+    if k =? 'propagate' {return nd_result_atoms(NdResultWord(nodes.ptr[v].a) f)}
+    if k =? 'block' {
+        let input=fc_forward_input(v)
+        if input not=? 0 {return nd_result_atoms(input f)}
+    }
+    if k =? 'if_' and nodes.ptr[v].c not=? 0 {
+        let a=fc_arm(NdResultWord(nodes.ptr[v].b))
+        let b=fc_arm(NdResultWord(nodes.ptr[v].c))
+        if a =? 0 or b =? 0 {return []}
+        if fc_gone(a) {return nd_result_atoms(b f)}
+        if fc_gone(b) {return nd_result_atoms(a f)}
+        return nd_common_atoms(nd_result_atoms(a f) nd_result_atoms(b f))
+    }
+    let t=prune(refine_storage(v ntype(v)))
+    let call:NdResultWord=-1
+    if k =? 'call' and nodes.ptr[v].aux =? 0 and nodes.ptr[v].sym >? 0 {
+        call=v
+        t=prune(NdResultWord(fns.ptr[NdResultWord(nodes.ptr[v].sym)].ret))
+        if not is_nd(representation_type(t)) {
+            let success:array<int64>=[loop m in value_members(t) if not exception_member(m) m]
+            if success.length not=? 1 {return []}
+            t=success[0]
+        }
+    }
+    if k =? 'ident' and nodes.ptr[v].aux =? int32(1) {
+        let l=NdResultWord(nodes.ptr[v].sym)
+        if nd_formal(l f) >=? 0 {call=0}
+        let entry=nd_result_bindings.get(l)
+        if entry not=? none and locals.ptr[l].owner =? f {
+            if not entry[1] and NdResultWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_EXPOSED | LF_SHARED) not=? 0 {return []}
+            call=0
+            t=entry[0]
+        }
+    }
+    let atoms:array<RefAtom>=[]
+    if types.ptr[t].kind =? 'refined' and nd_shape_predicates.has(NdResultWord(types.ptr[t].st)) {
+        let source=ref_predicates[NdResultWord(types.ptr[t].st)]
+        # A field's sibling or helper's private dimension can disappear from the
+        # signature. Axes both equal to that dimension remain equal to each other.
+        let first=dict<RefTerm RefTerm>()
+        loop atom in source {
+            if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] <=? -3 and atom.a.path[0] not=? ND_STORAGE_VALID and atom.b.kind not=? 0 and atom.b.offset =? 0 and source.contains(RefAtom('le' atom.b atom.a)) {
+                let earlier=first.get(atom.b)
+                if earlier not=? none {ref_add('eq' atom.a earlier @atoms)}
+                else {first[atom.b]=atom.a}
+            }
+            let a=nd_export_term(atom.a f call)
+            let b=nd_export_term(atom.b f call)
+            if a.kind >=? 0 and b.kind >=? 0 {atoms.push(RefAtom(atom.op a b))}
+        }
+    }
+    atoms
+}
+# A binding remembers a candidate, not a permanent fact about its mutable
+# fields. An annotated binding also checks storage on entry, alongside the
+# existing check of its explicitly written extents.
+nd_result_binding=(s:NdResultWord l:NdResultWord base:NdResultWord):>void=>$unsafe {
+    let tn=NdResultWord(nodes.ptr[s].a)
+    let v=NdResultWord(nodes.ptr[s].b)
+    let written=nd_has_shape(tn)
+    if written {
+        let storage:array<RefAtom>=[]
+        ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @storage)
+        runtime_fn("__nd_storage_valid");
+        nodes[s].b=int32(coerce(v nd_shape_type(base storage)))
+    }
+    if not ctxs.ptr[cx].infer_ret {return}
+    let f=NdResultWord(ctxs.ptr[cx].inst)
+    let atoms=if written {nd_written_atoms(s tn f)} else {nd_result_atoms(v f)}
+    if atoms.length >? 0 {
+        let t=nd_shape_type(base atoms)
+        if written {nd_span(NdResultWord(types.ptr[t].st) nodes.ptr[tn].pos)}
+        nd_result_bindings[l]=[t written]
+    }
+}
+# Intersect the exit contracts before joining thrown errors. Validate the
+# candidate at every success exit through the ordinary result refinement path.
+# Only N-D results visit their return log. O(exits * atoms²), with local
+# provenance indexed by binding and at most a parameter scan per named axis.
+nd_infer_result=(f:NdResultWord body:NdResultWord):>void=>$unsafe {
+    let base=prune(NdResultWord(ctxs.ptr[cx].ret))
+    if not is_nd(base) {return}
+    let exits:array<int64>=[]
+    loop s in infer_returns[f] {
+        let v=NdResultWord(nodes.ptr[s].a)
+        if v =? 0 {return}
+        let rt=representation_type(ntype(v))
+        if rt =? base {exits.push(s)}
+        else if rt not=? T_NEVER {
+            # A forwarded value-or-exception union also has a success path.
+            # Its representation cannot validate a contract on the payload here.
+            loop m in value_members(rt) {if not exception_member(m) {return}}
+        }
+    }
+    if nodes.ptr[body].aux not=? 0 {exits.push(kid(body nkids(body) - 1))}
+    if exits.length =? 0 {return}
+    let common=nd_result_atoms(NdResultWord(nodes.ptr[exits[0]].a) f)
+    loop i in [1..exits.length) {
+        if common.length =? 0 {return}
+        common=nd_common_atoms(common nd_result_atoms(NdResultWord(nodes.ptr[exits[i]].a) f))
+    }
+    if common.length =? 0 {return}
+    let t=nd_shape_type(base common)
+    ctxs[cx].ret=int32(t)
+    fns[f].ret=int32(t)
+    loop s in exits {
+        let v=coerce(NdResultWord(nodes.ptr[s].a) t)
+        nodes[s].a=int32(v)
+    }
+}

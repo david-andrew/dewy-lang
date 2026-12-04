@@ -51,29 +51,33 @@ fc_declared=(v:FieldContractWord):>FieldContractWord=>$unsafe {
     }
     if k =? 'propagate' {return fc_declared(FieldContractWord(nodes.ptr[v].a))}
     if k =? 'block' {
-        # (`f(x) or_throw` checks as `{let tmp = f(x); if tmp is? E return tmp; tmp}`)
-        let last=fc_arm(v)
-        if last =? 0 {return 0}
-        let first=kid(v 0)
-        if nkids(v) <? 2 or nodes.ptr[last].kind not=? 'ident' or nodes.ptr[last].aux not=? int32(1) or nodes.ptr[first].kind not=? 'vardecl' or nodes.ptr[first].b =? 0 {return 0}
-        # (the value read may be tmp narrowed: an alias of it)
-        let l=FieldContractWord(nodes.ptr[last].sym)
-        loop depth in [0..4) {
-            let alias=FieldContractWord(locals.ptr[l].alias)
-            if l =? FieldContractWord(nodes.ptr[first].sym) or FieldContractWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or alias =? 0 {break}
-            loop (nodes.ptr[alias].kind =? 'narrow' or nodes.ptr[alias].kind =? 'unwrap') and nodes.ptr[alias].a not=? 0 {alias=FieldContractWord(nodes.ptr[alias].a)}
-            if nodes.ptr[alias].kind not=? 'ident' {break}
-            l=FieldContractWord(nodes.ptr[alias].sym)
-        }
-        if l not=? FieldContractWord(nodes.ptr[first].sym) {return 0}
-        # (between them only tests that leave: nothing else can change tmp)
-        loop i in [1..nkids(v) - 1) {
-            let s=kid(v i)
-            if nodes.ptr[s].kind not=? 'if_' or nodes.ptr[s].c not=? 0 or not fc_leaves(FieldContractWord(nodes.ptr[s].b)) {return 0}
-        }
-        return fc_declared(FieldContractWord(nodes.ptr[first].b))
+        let input=fc_forward_input(v)
+        return if input =? 0 {0} else {fc_declared(input)}
     }
     refine_storage(v 0)
+}
+fc_forward_input=(v:FieldContractWord):>FieldContractWord=>$unsafe {
+    # (`f(x) or_throw` checks as `{let tmp = f(x); if tmp is? E return tmp; tmp}`)
+    let last=fc_arm(v)
+    if last =? 0 {return 0}
+    let first=kid(v 0)
+    if nkids(v) <? 2 or nodes.ptr[last].kind not=? 'ident' or nodes.ptr[last].aux not=? int32(1) or nodes.ptr[first].kind not=? 'vardecl' or nodes.ptr[first].b =? 0 {return 0}
+    # (the value read may be tmp narrowed: an alias of it)
+    let l=FieldContractWord(nodes.ptr[last].sym)
+    loop depth in [0..4) {
+        let alias=FieldContractWord(locals.ptr[l].alias)
+        if l =? FieldContractWord(nodes.ptr[first].sym) or FieldContractWord(locals.ptr[l].flags) & LF_ALIAS =? 0 or alias =? 0 {break}
+        loop (nodes.ptr[alias].kind =? 'narrow' or nodes.ptr[alias].kind =? 'unwrap') and nodes.ptr[alias].a not=? 0 {alias=FieldContractWord(nodes.ptr[alias].a)}
+        if nodes.ptr[alias].kind not=? 'ident' {break}
+        l=FieldContractWord(nodes.ptr[alias].sym)
+    }
+    if l not=? FieldContractWord(nodes.ptr[first].sym) {return 0}
+    # (between them only tests that leave: nothing else can change tmp)
+    loop i in [1..nkids(v) - 1) {
+        let s=kid(v i)
+        if nodes.ptr[s].kind not=? 'if_' or nodes.ptr[s].c not=? 0 or not fc_leaves(FieldContractWord(nodes.ptr[s].b)) {return 0}
+    }
+    FieldContractWord(nodes.ptr[first].b)
 }
 # Whether statement b (a block or one statement) ends by leaving: return, break or continue.
 fc_leaves=(b:FieldContractWord):>bool=>$unsafe {

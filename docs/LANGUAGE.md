@@ -3464,7 +3464,11 @@ checks its value's shape. A shaped parameter is a refinement: the caller must
 prove the rank and stated extents, including dimensions shared with earlier
 parameters. A known mismatch is a compile-time error; an unknown relation
 needs `$runtime_checks` at the call. The function receives those shape facts,
-and a shaped result gives its checked shape facts back to the caller. A shaped
+and a shaped result gives its checked shape facts back to the caller. When a
+helper returns a shaped array and omits its result annotation, the caller can
+use the rank, extents and storage validity shared by its successful returns.
+For example, returning a grid built with `length=[size size]` lets the caller
+read `grid.shape[0]` and use that extent for both axes. A shaped
 `@` parameter constrains its entry value; subsequent writes invalidate facts
 about the value they replace. Taking a handle to a function with a shaped `@`
 parameter still needs `$runtime_checks`; direct calls can prove its entry shape.
