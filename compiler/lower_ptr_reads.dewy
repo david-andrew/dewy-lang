@@ -38,12 +38,19 @@ pr_init_kflags=():>void=>$unsafe {
     let p=pr_kflags_arr.ptr
     # Bit 128: leaf or nested function (never push to pr_stack).
     let leaves:array<NK>=['nil' 'int_lit' 'float_lit' 'str_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'dotname' 'hole' 'break_' 'continue_' 'lambda' 'fn_']
-    let lp=leaves.ptr as ptr<uint32>
-    loop i in [0..leaves.length) {p[int64(lp[i])] |= uint8(128)}
-    # Bit 64: has node-level side action in pr_walk.
     let acts:array<NK>=['intrinsic' 'addr' 'cast' 'conv' 'assign' 'call']
-    let ap=acts.ptr as ptr<uint32>
-    loop i in [0..acts.length) {p[int64(ap[i])] |= uint8(64)}
+    if size_of<NK> =? 1 {
+        let lp=leaves.ptr as ptr<uint8>
+        loop i in [0..leaves.length) {p[int64(lp[i])] |= uint8(128)}
+        let ap=acts.ptr as ptr<uint8>
+        loop i in [0..acts.length) {p[int64(ap[i])] |= uint8(64)}
+    } else {
+        let lp=leaves.ptr as ptr<uint32>
+        loop i in [0..leaves.length) {p[int64(lp[i])] |= uint8(128)}
+        # Bit 64: has node-level side action in pr_walk.
+        let ap=acts.ptr as ptr<uint32>
+        loop i in [0..acts.length) {p[int64(ap[i])] |= uint8(64)}
+    }
     pr_kflags_p=p
 }
 pr_find=(k:PRWord):>PRWord=>$unsafe {
@@ -198,7 +205,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
     if pr_kflags_p =? (uint64(0) as ptr<uint8>) {pr_init_kflags()}
     let kf_p=pr_kflags_p
     let nodes_p=nodes.ptr
-    if (kf_p[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint8(128)) not=? uint8(0) {return}
+    if (kf_p[int64(((nodes_p + root) as ptr<uint8>)[0])] & uint8(128)) not=? uint8(0) {return}
     let sp0=pr_sp
     if PRWord(pr_stack.length) <? sp0 + 64 {pr_stack_grow(sp0 + 256);}
     let st=pr_stack.ptr
@@ -208,7 +215,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
     let n=root
     loop true {
         let nd=nodes_p + n
-        let ktag=int64((nd as ptr<uint32>)[0])
+        let ktag=int64((nd as ptr<uint8>)[0])
         if (kf_p[ktag] & uint8(64)) not=? uint8(0) {
             pr_sp=sp
             pr_walk_action(n)
@@ -239,7 +246,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                         nodes_p=nodes.ptr; lists_p=lists.ptr
                         cn=nodes_p + c
                     }
-                    if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+                    if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(c); sp += 1
                     }
                 }
@@ -265,7 +272,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                         nodes_p=nodes.ptr; lists_p=lists.ptr
                         cn=nodes_p + c
                     }
-                    if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+                    if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(c); sp += 1
                     }
                 }
@@ -284,7 +291,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                         nodes_p=nodes.ptr; lists_p=lists.ptr
                         cn=nodes_p + cd
                     }
-                    if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+                    if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                         st[sp]=int32<overflow='wrap'>(cd); sp += 1
                     }
                     nd=nodes_p + n
@@ -300,7 +307,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                     nodes_p=nodes.ptr; lists_p=lists.ptr
                     cn=nodes_p + cc
                 }
-                if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+                if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                     st[sp]=int32<overflow='wrap'>(cc); sp += 1
                 }
                 nd=nodes_p + n
@@ -316,7 +323,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                 nodes_p=nodes.ptr; lists_p=lists.ptr
                 cn=nodes_p + cb
             }
-            if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+            if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                 st[sp]=int32<overflow='wrap'>(cb); sp += 1
             }
             nd=nodes_p + n
@@ -331,7 +338,7 @@ pr_walk=(root:PRWord):>void=>$unsafe {
                 nodes_p=nodes.ptr; lists_p=lists.ptr
                 cn=nodes_p + ca
             }
-            if (kf_p[int64((cn as ptr<uint32>)[0])] & uint8(128)) =? uint8(0) {
+            if (kf_p[int64((cn as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
                 n=ca
                 continue
             }

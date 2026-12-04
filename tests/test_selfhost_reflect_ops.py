@@ -149,6 +149,7 @@ member_scopes: {int: int} = {}
 mk_refined = (t: int, id: int) -> int:
     print("mk_refined {t} {id}")
     T_MADE + id
+mk_refined_lit = (t: int, id: int) -> int: mk_refined(t, id)
 ref_intern = (atoms: RefAtom[]) -> int:
     s = ""
     loop a in atoms: s = "{s} {int(a.op)}:{a.a.kind}:{a.a.value}:{a.b.kind}:{a.b.value}"

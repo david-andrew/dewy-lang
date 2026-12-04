@@ -570,7 +570,8 @@ panic_init_ktbl=():>void=>$unsafe {
     panic_ktbl_arr=fill(uint16(0) 256)
     let p=panic_ktbl_arr.ptr
     let all_nk:array<NK>=['nil' 'int_lit' 'float_lit' 'str_lit' 'bool_lit' 'none_lit' 'null_lit' 'ident' 'field' 'dotname' 'call' 'index' 'unary' 'binary' 'and_' 'or_' 'not_' 'coalesce' 'unwrap' 'lambda' 'array' 'map_lit' 'tuple' 'if_' 'match_' 'cast' 'range' 'addr' 'hole' 'namedarg' 'pair' 'block' 'iflet' 'conv' 'fnref' 'partial' 'intrinsic' 'vardecl' 'assign' 'exprstmt' 'while_' 'for_' 'return_' 'break_' 'continue_' 'defer_' 'when_' 'arm' 'fn_' 'param' 'struct_' 'enum_' 'variant' 'const_' 'import_' 'test_' 'build_' 'tname' 'tarray' 'tmap' 'ttuple' 'topt' 'tptr' 'tfn' 'pwild' 'plit' 'prange' 'pvariant' 'tunion' 'istype' 'loopx' 'lhead' 'narrow' 'typealias' 'ptype' 'record_lit' 'matrix' 'trecord' 'propagate' 'unit_lit' 'tquantity' 'reflect_scope' 'record_loop' 'trefined' 'typeapply' 'pshape' 'pseq' 'parallel_region' 'new_axis' 'lazy_' 'yield_']
-    let kp=all_nk.ptr as ptr<uint32>
+    let kp8=all_nk.ptr as ptr<uint8>
+    let kp32=all_nk.ptr as ptr<uint32>
     loop i in [0..all_nk.length) {
         let k=all_nk.ptr[i]
         let m=isolation_children(k)
@@ -580,7 +581,8 @@ panic_init_ktbl=():>void=>$unsafe {
         else if k =? 'fnref' or k =? 'lambda' or k =? 'lazy_' or k =? 'pair' {v |= 256}
         else if k =? 'intrinsic' {v |= 512}
         if panic_is_leaf(k) or v =? 0 {v |= 64}
-        p[int64(kp[i])]=uint16<overflow='wrap'>(v)
+        let ord=if size_of<NK> =? 1 {int64(kp8[i])} else {int64(kp32[i])}
+        p[ord]=uint16<overflow='wrap'>(v)
     }
     panic_ktbl_p=p
     if panic_walk_cap <? 256 {panic_walk_grow(256);}
@@ -622,13 +624,13 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
     let nodes_p=nodes.ptr
-    if (ktbl[int64(((nodes_p + root) as ptr<uint32>)[0])] & uint16(64)) not=? uint16(0) {return}
+    if (ktbl[int64(((nodes_p + root) as ptr<uint8>)[0])] & uint16(64)) not=? uint16(0) {return}
     panic_cur_f=f
     let st=panic_walk_p
     let sp:PanicWord=0
     let n=root
     loop true {
-        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint32>)[0])])
+        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint8>)[0])])
         if info >=? 32 {
             if (info & 128) =? 0 or nodes_p[n].aux =? 1 {
                 if panic_walk_site(n info) {return}
@@ -639,12 +641,12 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
         let mask=info & 31
         if mask =? 1 {
             let x=PanicWord(nd[0].a)
-            if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
+            if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
         } else if mask =? 3 {
             let xa=PanicWord(nd[0].a)
             let xb=PanicWord(nd[0].b)
-            if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
-                if xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
+            if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
+                if xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
                     if sp >=? panic_walk_cap {
                         st=panic_walk_grow(sp + 1)
                         let nd2=nodes_p + n
@@ -655,7 +657,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                 }
                 n=xa; continue
             }
-            if xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=xb; continue}
+            if xb not=? 0 and (ktbl[int64(((nodes_p + xb) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=xb; continue}
         } else if mask =? 17 {
             let nk=PanicWord(nd[0].nlist)
             if nk >? 0 {
@@ -669,39 +671,39 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                 let xa=PanicWord(nd[0].a)
                 if nk =? 1 {
                     let x0=PanicWord(lists_p[base])
-                    if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
-                        if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
+                    if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
+                        if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
                             st[sp]=int32<overflow='wrap'>(x0); sp += 1
                         }
                         n=xa; continue
                     }
-                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
+                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
                 } else {
                     let i=nk - 1
                     loop i >=? 1 {
                         let x=lists_p[base + i]
-                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
+                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                         i -= 1
                     }
                     let x0=PanicWord(lists_p[base])
-                    if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
-                        if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
+                    if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
+                        if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
                             st[sp]=int32<overflow='wrap'>(x0); sp += 1
                         }
                         n=xa; continue
                     }
-                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
+                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
                 }
             } else {
                 let xa=PanicWord(nd[0].a)
-                if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=xa; continue}
+                if xa not=? 0 and (ktbl[int64(((nodes_p + xa) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=xa; continue}
             }
         } else if mask =? 16 {
             let nk=PanicWord(nd[0].nlist)
             if nk >? 0 {
                 if nk =? 1 {
                     let x=PanicWord(lists.ptr[PanicWord(nd[0].list)])
-                    if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
+                    if x not=? 0 and (ktbl[int64(((nodes_p + x) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=x; continue}
                 } else {
                     if sp + nk >? panic_walk_cap {
                         st=panic_walk_grow(sp + nk)
@@ -713,11 +715,11 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                     let i=nk - 1
                     loop i >=? 1 {
                         let x=lists_p[base + i]
-                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
+                        if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                         i -= 1
                     }
                     let x0=PanicWord(lists_p[base])
-                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
+                    if x0 not=? 0 and (ktbl[int64(((nodes_p + x0) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {n=x0; continue}
                 }
             }
         } else if mask not=? 0 {
@@ -733,16 +735,16 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
                 let i=nk - 1
                 loop i >=? 0 {
                     let x=lists_p[base + i]
-                    if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
+                    if x not=? 0 and (ktbl[int64(((nodes_p + PanicWord(x)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {st[sp]=x; sp += 1}
                     i -= 1
                 }
             }
             let xc=nd[0].c
             let xb=nd[0].b
             let xa=nd[0].a
-            if mask & 4 not=? 0 and xc not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xc)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=xc; sp += 1}
-            if mask & 2 not=? 0 and xb not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xb)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {st[sp]=xb; sp += 1}
-            if mask & 1 not=? 0 and xa not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xa)) as ptr<uint32>)[0])] & uint16(64)) =? uint16(0) {
+            if mask & 4 not=? 0 and xc not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xc)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {st[sp]=xc; sp += 1}
+            if mask & 2 not=? 0 and xb not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xb)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {st[sp]=xb; sp += 1}
+            if mask & 1 not=? 0 and xa not=? 0 and (ktbl[int64(((nodes_p + PanicWord(xa)) as ptr<uint8>)[0])] & uint16(64)) =? uint16(0) {
                 n=PanicWord(xa)
                 continue
             }
@@ -778,7 +780,7 @@ panic_psite_replay=(f:PanicWord):>bool=>$unsafe {
             k=nodes_p[n].kind
         }
         if n <=? 0 {continue}
-        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint32>)[0])])
+        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint8>)[0])])
         if info >=? 32 {
             if (info & 128) =? 0 or nodes_p[n].aux =? 1 {
                 if panic_walk_site(n info) {return true}
@@ -799,7 +801,7 @@ panic_psite_replay=(f:PanicWord):>bool=>$unsafe {
 panic_node=(f:PanicWord root:PanicWord):>void=>$unsafe {
     if root =? 0 or (panic_stop and panic_witness.ptr[f] not=? 0) {return}
     let ktbl=panic_ktbl_p
-    if ktbl not=? (uint64(0) as ptr<uint16>) and (ktbl[int64(((nodes.ptr + root) as ptr<uint32>)[0])] & uint16(64)) not=? uint16(0) {return}
+    if ktbl not=? (uint64(0) as ptr<uint16>) and (ktbl[int64(((nodes.ptr + root) as ptr<uint8>)[0])] & uint16(64)) not=? uint16(0) {return}
     panic_node_walk(f root)
 }
 panic_scan=(f:PanicWord):>void=>$unsafe {

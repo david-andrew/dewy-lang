@@ -20,7 +20,7 @@ LAYOUTS = {
     'StructInfo': 'drop_fn:4 decl:4 targs:4 ntargs:4 fields:4 nfields:4 variants:4 nvariants:4 payload_off:4 simple_enum:1 resolving:1 resolved:1 type:4 name:8 union_:1 soa_:1 record_:1 boxes_done:1 lit_set:4',
     'RefTerm': 'kind:8 value:8 unsigned:1 path:8 offset:8',
     'RefAtom': 'op:4 a:40 b:40',
-    'FactBound': 'lo:8 hi:8 nz:1 reason:4 witness:8 wide:1',
+    'FactBound': 'lo:8 hi:8 nz:1 reason:1 witness:8 wide:1',
     'FactTerm': 'op:4 a:8 b:8 origin:8 type:8 slot:8',
     'FactRequest': 'node:8 owner:8',
 }

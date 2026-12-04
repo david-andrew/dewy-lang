@@ -245,7 +245,7 @@ let lx_ctx_cap:LexScanWord=0
 let lx_top_indent:LexScanWord=0
 let lx_cap_guard:LexScanWord=0
 let lx_slots_guard:ptr<Token>=$unsafe (uint64(0) as ptr<Token>)
-let lx_kw_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let lx_kw_p:ptr<Tok>=$unsafe (uint64(0) as ptr<Tok>)
 let lx_kw_n:LexScanWord=0
 let lx_at:LexScanWord=0
 const LX_LEN_MASK:array<uint64 length=16>=[
@@ -290,7 +290,7 @@ let lx_ic_arr:array<LexScanUWord>=[]
 let lx_ic_p:ptr<LexScanUWord>=$unsafe (uint64(0) as ptr<LexScanUWord>)
 let lx_ic_dirty:bool=false
 let lx_ic_min_len:LexScanWord=0
-let lx_ic_kw_p:ptr<uint32>=$unsafe (uint64(0) as ptr<uint32>)
+let lx_ic_kw_p:ptr<Tok>=$unsafe (uint64(0) as ptr<Tok>)
 let lx_ic_kw_n:LexScanWord=-1
 
 lx_init_op_tables=():>void=>$unsafe {
@@ -744,7 +744,7 @@ lx_intern_finish=(p:ptr<uint8> lim:LexScanWord sl:ptr<uint64>):>LexScanWord=>$un
     } else {
         id=lx_intern_slow(p + s ln)
     }
-    let k:LexScanUWord=if id <? lx_kw_n {LexScanUWord(lx_kw_p[id])} else {4}
+    let k:LexScanUWord=if id <? lx_kw_n {LexScanUWord(((lx_kw_p + id) as ptr<uint8>)[0])} else {4}
     if ln =? 1 and p[s] =? 114 and id >=? lx_kw_n and id >? 0 {
         lx_id1_p[114]=int32<overflow='wrap'>(id)
         if lx_id1_sample_id =? 0 {
@@ -1044,7 +1044,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
             }
             <13> => {
                 let base=lx_slots as ptr<uint64>
-                if lx_ctx_n =? 1 and (not lx_lazy or (sl as LexScanUWord) =? (base as LexScanUWord) or ((sl - 4) as ptr<uint32>)[0] not=? 42) {
+                if lx_ctx_n =? 1 and (not lx_lazy or (sl as LexScanUWord) =? (base as LexScanUWord) or ((sl - 4) as ptr<uint8>)[0] not=? 42) {
                     let q:LexScanWord=i + 1
                     let line0:LexScanWord=q
                     let nc:uint8=0
@@ -1069,7 +1069,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                         let top_ind=lx_top_indent
                         if ind =? top_ind {
                             if (sl as LexScanUWord) >? (base as LexScanUWord) {
-                                let lk=((sl - 4) as ptr<uint32>)[0]
+                                let lk=((sl - 4) as ptr<uint8>)[0]
                                 if lk not=? 1 and lk not=? 2 and lk not=? 3 {
                                     sl[0]=1
                                     sl[1]=LexScanUWord(at + (i + 1))
@@ -1091,7 +1091,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                                 lx_indents.ptr[ilen]=ind
                                 lx_top_indent=ind
                                 if (sl as LexScanUWord) >? (base as LexScanUWord) {
-                                    let lk=((sl - 4) as ptr<uint32>)[0]
+                                    let lk=((sl - 4) as ptr<uint8>)[0]
                                     if lk not=? 1 and lk not=? 2 and lk not=? 3 {
                                         sl[0]=1
                                         sl[1]=LexScanUWord(at + (i + 1))
@@ -1117,7 +1117,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                                 __set_len(lx_indents ilen - 1)
                                 lx_top_indent=ind
                                 if (sl as LexScanUWord) >? (base as LexScanUWord) {
-                                    let lk=((sl - 4) as ptr<uint32>)[0]
+                                    let lk=((sl - 4) as ptr<uint8>)[0]
                                     if lk not=? 1 and lk not=? 2 and lk not=? 3 {
                                         sl[0]=1
                                         sl[1]=LexScanUWord(at + (i + 1))
@@ -1325,7 +1325,7 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     lx_line_start()
     lx_cap_guard=LexScanWord(lx_cap) - 2
     lx_slots_guard=lx_slots + lx_cap_guard
-    lx_kw_p=kw_tok.ptr as ptr<uint32>
+    lx_kw_p=kw_tok.ptr
     lx_kw_n=LexScanWord(kw_tok.length)
     lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
     lx_at=(lx_file << 40) | lx_base
@@ -1354,7 +1354,7 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
         let pos_eof=LexScanUWord(lx_at + lx_i)
         let start_eof=LexScanUWord(lx_i)
         if cnt >? 0 {
-            let lk=((slots + ((cnt - 1) << 2)) as ptr<uint32>)[0]
+            let lk=((slots + ((cnt - 1) << 2)) as ptr<uint8>)[0]
             if lk not=? 1 and lk not=? 2 and lk not=? 3 {
                 let nl=slots + (cnt << 2)
                 nl[0]=1

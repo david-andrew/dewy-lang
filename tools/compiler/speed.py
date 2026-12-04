@@ -289,8 +289,10 @@ def base_compiler(revision: str, current: Path) -> tuple[Path, bool]:
         first = work / 'bin/dewy-core-first'
         try:
             build_compiler(current, tree, first, work / 'first.log')
+            build_compiler(first, tree, work / 'bin/dewy-core', work / 'self.log')
         except CompileError:
-            # Its sources need what this compiler no longer accepts: its own C bootstrap.
+            # Its sources need what this compiler no longer accepts (or assume an
+            # older layout under $unsafe): its own C bootstrap.
             print(f'(base {revision[:10]}: this compiler cannot build it; using its C bootstrap)',
                   file=sys.stderr, flush=True)
             boot = work / 'bootstrap'
@@ -299,7 +301,7 @@ def base_compiler(revision: str, current: Path) -> tuple[Path, bool]:
             if run.returncode:
                 raise CompileError(f'base {revision[:10]} bootstrap failed:\n{run.stdout}{run.stderr}')
             shutil.copy2(boot / 'bin/dewy-core', first)
-        build_compiler(first, tree, work / 'bin/dewy-core', work / 'self.log')
+            build_compiler(first, tree, work / 'bin/dewy-core', work / 'self.log')
         first.unlink()
         for name in ('compiler', 'lib', 'examples'):
             shutil.copytree(tree / name, work / name)

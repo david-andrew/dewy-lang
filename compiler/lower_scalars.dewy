@@ -160,7 +160,7 @@ gen_match_lookup=(m:LCWord st:LCWord rs:LCWord rtp:LCWord vals:array<int64> arms
     }
     if affine {
         let hs=e_slot(LCWord(locals.ptr[LCWord(nodes.ptr[m].sym)].offset))
-        let tag=if types.ptr[st].kind =? 'enum_' {e_load(VI hs 0 4)} else {load_val(st hs 0)}
+        let tag=if types.ptr[st].kind =? 'enum_' {e_load(VI hs 0 if structs.ptr[LCWord(types.ptr[st].st)].simple_enum {tsize(st)} else {4})} else {load_val(st hs 0)}
         store_val(rtp e_slot(rs) 0 e_bin('add' VI tag e_iconst(table.ptr[0] - lo)));
         return true
     }
@@ -172,7 +172,7 @@ gen_match_lookup=(m:LCWord st:LCWord rs:LCWord rtp:LCWord vals:array<int64> arms
     }
     if fused_on {fz_note_raw(offset width);}
     let ha=e_slot(LCWord(locals.ptr[LCWord(nodes.ptr[m].sym)].offset))
-    let x=if types.ptr[st].kind =? 'enum_' {e_load(VI ha 0 4)} else {load_val(st ha 0)}
+    let x=if types.ptr[st].kind =? 'enum_' {e_load(VI ha 0 if structs.ptr[LCWord(types.ptr[st].st)].simple_enum {tsize(st)} else {4})} else {load_val(st ha 0)}
     let index=e_bin('sub' VI x e_iconst(lo))
     let result=vreg(VI)
     e_mov(result e_iconst(fallback));
@@ -254,7 +254,8 @@ math_int_guard=(bad:LCWord):>void=>$unsafe {
 byte_eq_type=(t:LCWord):>bool=>$unsafe {
     if tkind(t) not=? 'array' {return false}
     let et=prune(LCWord(types.ptr[t].elem))
-    return (types.ptr[et].kind =? 'int_' and et not=? T_MATH_INT) or types.ptr[et].kind =? 'bool_'
+    let ek=types.ptr[et].kind
+    return (ek =? 'int_' and et not=? T_MATH_INT) or ek =? 'bool_' or (ek =? 'enum_' and structs.ptr[LCWord(types.ptr[et].st)].simple_enum) or (ek =? 'refined' and types.ptr[et].bits >? 0)
 }
 text_source=(n:LCWord):>int64=>$unsafe {
     let k=nodes.ptr[n].kind

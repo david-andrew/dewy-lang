@@ -73,7 +73,7 @@ parse_prefix=():>int64=>$unsafe {
         let n=mk(if k =? 'amp' {'addr'} else {'unary'} pos)
         # Tok is the first 32-bit field of the bounded token slot. Read its
         # frozen Jo ordinal directly; a literal union has no numeric cast.
-        nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext (((p_toks + token_at) as ptr<int32>)[0]))
+        nodes.ptr[n].op_ext=node_with_op(nodes.ptr[n].op_ext int32(((p_toks + token_at) as ptr<uint8>)[0]))
         nodes.ptr[n].a=int32<overflow='wrap'>(operand)
         return n
     }
@@ -198,7 +198,7 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
                         }
                     } else if (k2 =? 'ident' and ExprWord(tp[2].ival) >? pe_special_hi) or k2 =? 'int_lit' {
                         let k3=tp[3].kind
-                        if k3 =? 'rparen' and ExprWord(PE_CONT[int64(((tp + 4) as ptr<uint32>)[0]) & 127]) <=? minprec {
+                        if k3 =? 'rparen' and ExprWord(PE_CONT[int64(((tp + 4) as ptr<uint8>)[0]) & 127]) <=? minprec {
                             let np=ast_nodes_p
                             let lp=lists.ptr
                             if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
@@ -238,7 +238,7 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
                             }
                         } else if k3 =? 'comma' {
                             let k4=tp[4].kind
-                            if ((k4 =? 'ident' and ExprWord(tp[4].ival) >? pe_special_hi) or k4 =? 'int_lit') and tp[5].kind =? 'rparen' and ExprWord(PE_CONT[int64(((tp + 6) as ptr<uint32>)[0]) & 127]) <=? minprec {
+                            if ((k4 =? 'ident' and ExprWord(tp[4].ival) >? pe_special_hi) or k4 =? 'int_lit') and tp[5].kind =? 'rparen' and ExprWord(PE_CONT[int64(((tp + 6) as ptr<uint8>)[0]) & 127]) <=? minprec {
                                 let np=ast_nodes_p
                                 let lp=lists.ptr
                                 if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
@@ -292,7 +292,7 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
                     }
                 } else if k1 =? 'lbrack' {
                     let k2=tp[2].kind
-                    if ((k2 =? 'ident' and ExprWord(tp[2].ival) >? pe_special_hi) or k2 =? 'int_lit') and tp[3].kind =? 'rbrack' and ExprWord(PE_CONT[int64(((tp + 4) as ptr<uint32>)[0]) & 127]) <=? minprec {
+                    if ((k2 =? 'ident' and ExprWord(tp[2].ival) >? pe_special_hi) or k2 =? 'int_lit') and tp[3].kind =? 'rbrack' and ExprWord(PE_CONT[int64(((tp + 4) as ptr<uint8>)[0]) & 127]) <=? minprec {
                         let np=ast_nodes_p
                         if np not=? (uint64(0) as ptr<array<Node>>) {
                             let sh=(np as ptr<ptr<int64>>)[0]
@@ -327,7 +327,7 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
                     }
                 }
             }
-            let ord1=int64(((tp + 1) as ptr<uint32>)[0]) & 127
+            let ord1=int64(((tp + 1) as ptr<uint8>)[0]) & 127
             let prec=ExprWord(PE_TOK[ord1])
             if prec >=? 2 and prec >=? minprec and k1 not=? 'dotdot' and k1 not=? 'kw_is' and k1 not=? 'qq' and p_matrix =? 0 {
                 let k2=tp[2].kind
@@ -384,7 +384,7 @@ parse_binary_cont=(minprec:ExprWord):>int64=>$unsafe {
 parse_binary_lit=(minprec:ExprWord):>int64=>$unsafe {
     if minprec <? -999999 {return parse_binary_lit(0)}
     let tp=p_toks + ExprWord(ti)
-    let ord0=int64((tp as ptr<uint32>)[0])
+    let ord0=int64((tp as ptr<uint8>)[0])
     if ord0 not=? 5 and uint64<overflow='wrap'>(ord0 - 20) >? uint64(3) {
         return parse_binary_slow(minprec)
     }
@@ -419,13 +419,13 @@ parse_binary_lit=(minprec:ExprWord):>int64=>$unsafe {
 
 parse_binary=(minprec:ExprWord):>int64=>$unsafe {
     let tp=p_toks + ExprWord(ti)
-    if ExprWord(PE_CONT[int64(((tp + 1) as ptr<uint32>)[0]) & 127]) >? minprec {
-        if ExprWord(PE_CONT[int64(((tp + 3) as ptr<uint32>)[0]) & 127]) <=? minprec {
+    if ExprWord(PE_CONT[int64(((tp + 1) as ptr<uint8>)[0]) & 127]) >? minprec {
+        if ExprWord(PE_CONT[int64(((tp + 3) as ptr<uint8>)[0]) & 127]) <=? minprec {
             return parse_binary_cont(minprec)
         }
         return parse_binary_slow(minprec)
     }
-    if int64((tp as ptr<uint32>)[0]) not=? 4 {
+    if int64((tp as ptr<uint8>)[0]) not=? 4 {
         return parse_binary_lit(minprec)
     }
     if ExprWord(tp[0].ival) <=? pe_special_hi {
@@ -715,14 +715,14 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     if not done_lhs {
         let tp1=p_toks
         let ti1=ExprWord(ti)
-        let c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127])
+        let c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint8>)[0]) & 127])
         if c1 <=? minprec {return lhs}
         if c1 >=? 126 {
             if c1 =? 127 {
                 lhs=parse_postfix(lhs)
                 tp1=p_toks
                 ti1=ExprWord(ti)
-                c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint32>)[0]) & 127])
+                c1=ExprWord(PE_CONT[int64(((tp1 + ti1) as ptr<uint8>)[0]) & 127])
                 if c1 <=? minprec {return lhs}
             }
             if c1 =? 126 {
@@ -738,12 +738,12 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
     loop true {
         let cur_t=ExprWord(ti)
         let tp=p_toks
-        let tord=int64(((tp + cur_t) as ptr<uint32>)[0]) & 127
+        let tord=int64(((tp + cur_t) as ptr<uint8>)[0]) & 127
         let prec=ExprWord(PE_TOK[tord])
         if prec <=? -2 {return lhs}
         if prec >=? minprec and p_matrix =? 0 and (prec >=? 5 or (tord >=? 69 and tord <=? 74)) {
             let pos=tp[cur_t].pos
-            let op_ord=((tp + cur_t) as ptr<int32>)[0]
+            let op_ord=int32(((tp + cur_t) as ptr<uint8>)[0])
             ti=cur_t + 1
             let rhs=ExprWord(parse_binary(prec + 1))
             lhs=ExprWord(pe_mk_ab('binary' pos op_ord lhs rhs))
@@ -806,7 +806,7 @@ parse_binary_slow=(minprec:ExprWord):>int64=>$unsafe {
         }
         let rp=prec + 1
         if k =? 'qq' or (k =? 'dotop' and tp[optok].ival =? 94) {rp=prec}
-        let op_ord=((tp + optok) as ptr<int32>)[0]
+        let op_ord=int32(((tp + optok) as ptr<uint8>)[0])
         let dot_aux:int32=if k =? 'dotop' {int32<overflow='wrap'>(tp[optok].ival)} else {0}
         let dot_len:int32=if k =? 'dotop' {int32<overflow='wrap'>(tp[optok].len)} else {0}
         let rhs=ExprWord(parse_binary(rp))

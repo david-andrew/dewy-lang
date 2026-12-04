@@ -108,7 +108,8 @@ helper_drop=(t:LHWord copy:bool):>void=>$unsafe {
     else if k =? 'enum_' {
         let si:LHWord=LHWord(types.ptr[t].st)
         layout(t);
-        let tag=e_load(VI a 0 4)
+        let tsz=if structs.ptr[si].simple_enum {tsize(t)} else {4}
+        let tag=e_load(VI a 0 tsz)
         loop v in [0..LHWord(structs.ptr[si].nvariants)) {
             let vi:LHWord=LHWord(structs.ptr[si].variants) + v
             let any=false
@@ -529,8 +530,9 @@ helper_eq=(t:LHWord force:bool=false):>void=>$unsafe {
     else if k =? 'enum_' {
         let si:LHWord=LHWord(types.ptr[t].st)
         layout(t);
-        let ta=e_load(VI a 0 4)
-        brif_to(e_bin('ne' VI ta e_load(VI b 0 4)) fail);
+        let tsz=if structs.ptr[si].simple_enum {tsize(t)} else {4}
+        let ta=e_load(VI a 0 tsz)
+        brif_to(e_bin('ne' VI ta e_load(VI b 0 tsz)) fail);
         protected=force or eq_has_secret(t)
         if protected {e_mov(r e_iconst(1));}
         loop v in [0..LHWord(structs.ptr[si].nvariants)) {
@@ -565,8 +567,9 @@ helper_eq=(t:LHWord force:bool=false):>void=>$unsafe {
             endc(); endc();
         }
         else {
-        let ek=types.ptr[prune(et)].kind
-        let bits_equal=(ek =? 'int_' and et not=? T_MATH_INT) or ek =? 'bool_'
+        let ep=prune(et)
+        let ek=types.ptr[ep].kind
+        let bits_equal=(ek =? 'int_' and ep not=? T_MATH_INT) or ek =? 'bool_' or (ek =? 'enum_' and structs.ptr[LHWord(types.ptr[ep].st)].simple_enum) or (ek =? 'refined' and types.ptr[ep].bits >? 0)
         if bits_equal {
             # A single scalar needs neither a word loop nor a tail loop.
             iff(e_bin('eq' VI na e_iconst(1)));
@@ -673,10 +676,11 @@ eq_member_value=(t0:LHWord a:LHWord b:LHWord force:bool=false):>LHWord=>$unsafe 
     let secret=force or tkind(prune(t0)) =? 'secret'
     if k =? 'str_' {return e_call2(rt(if secret {"__ct_str_eq"} else {"__str_eq"}) load_val(t a 0) load_val(t b 0) VI)}
     if t =? T_MATH_INT {return math_compare('eq' load_val(t a 0) load_val(t b 0) secret)}
-    if vc(t) =? VC_INT and k not=? 'array' {return e_bin('eq' VI load_val(t a 0) load_val(t b 0))}
+    if vc(t) =? VC_INT and k not=? 'array' {return e_bin('eq' VI load_val(t0 a 0) load_val(t0 b 0))}
     if vc(t) =? VC_FLT {return e_bin('feq' vt_of(t) load_val(t a 0) load_val(t b 0))}
     if secret and k =? 'array' {
-        let et=quantity_base(telem(t))
+        let raw_et=telem(t)
+        let et=quantity_base(raw_et)
         if et =? T_MATH_INT {return e_call2(lf_helper(HK.eq t 1) a b VI)}
         if tkind(et) =? 'int_' or tkind(et) =? 'bool_' {
             let pa=e_load(VI a 0 ptr_size)
@@ -685,7 +689,7 @@ eq_member_value=(t0:LHWord a:LHWord b:LHWord force:bool=false):>LHWord=>$unsafe 
             let result=vreg(VI)
             e_mov(result e_iconst(0));
             iff(e_bin('eq' VI na arr_len(pb)));
-            let bytes=e_bin('mul' VI na e_iconst(owner_stride(et)))
+            let bytes=e_bin('mul' VI na e_iconst(owner_stride(raw_et)))
             e_mov(result e_call(rt("__ct_mem_eq") [e_addi(pa 24) e_addi(pb 24) bytes] VI));
             endc();
             return result
@@ -698,7 +702,8 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
     let secret=tkind(prune(t0)) =? 'secret'
     let k=types.ptr[t].kind
     if secret and k =? 'array' {
-        let et=quantity_base(telem(t))
+        let raw_et=telem(t)
+        let et=quantity_base(raw_et)
         if et =? T_MATH_INT {
             let same=e_call2(lf_helper(HK.eq t 1) a b VI)
             brif_to(e_bin('eq' VI same e_iconst(0)) fail);
@@ -709,7 +714,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
             let pb=e_load(VI b 0 ptr_size)
             let na=arr_len(pa)
             brif_to(e_bin('ne' VI na arr_len(pb)) fail);
-            let bytes=e_bin('mul' VI na e_iconst(owner_stride(et)))
+            let bytes=e_bin('mul' VI na e_iconst(owner_stride(raw_et)))
             let same=e_call(rt("__ct_mem_eq") [e_addi(pa 24) e_addi(pb 24) bytes] VI)
             brif_to(e_bin('eq' VI same e_iconst(0)) fail);
             return
@@ -754,7 +759,7 @@ eq_member=(t0:LHWord a:LHWord b:LHWord fail:LHWord):>void=>$unsafe {
         return
     }
     if c =? VC_INT and k not=? 'array' {
-        brif_to(e_bin('ne' VI load_val(t a 0) load_val(t b 0)) fail);
+        brif_to(e_bin('ne' VI load_val(t0 a 0) load_val(t0 b 0)) fail);
         return
     }
     if c =? VC_FLT {
@@ -821,7 +826,8 @@ helper_hash=(t:LHWord keyed:bool=false):>void=>$unsafe {
     else if k =? 'enum_' {
         let si:LHWord=LHWord(types.ptr[t].st)
         layout(t);
-        let tag=e_load(VI a 0 4)
+        let tsz=if structs.ptr[si].simple_enum {tsize(t)} else {4}
+        let tag=e_load(VI a 0 tsz)
         hash_mix(h tag);
         loop v in [0..LHWord(structs.ptr[si].nvariants)) {
             let vi:LHWord=LHWord(structs.ptr[si].variants) + v
@@ -907,7 +913,7 @@ hash_member=(h:LHWord t0:LHWord a:LHWord):>void=>$unsafe {
     }
     else if math_optional(t) {x=hash_nested(e_call1(lf_helper(HK.hash t hp) a VI))}
     else if t =? T_MATH_INT {x=e_call1(rt(if hp not=? 0 {"__mi_khash"} else {"__mi_hash"}) load_val(t a 0) VI)}
-    else if c =? VC_INT and k not=? 'array' {x=load_val(t a 0)}
+    else if c =? VC_INT and k not=? 'array' {x=load_val(t0 a 0)}
     else if c =? VC_FLT {x=hash_float(load_val(t a 0) vt_of(t))}
     else if k =? 'fn_' or k =? 'polyfn' or k =? 'callable' {x=e_load(VI a 0 ptr_size)}
     else if (c =? VC_AGG or k =? 'array') and helper_hash_differs(t) {x=hash_nested(e_call1(lf_helper(HK.hash t hp) a VI))}
@@ -1088,8 +1094,16 @@ lower_helper=(lf:LHWord):>void=>$unsafe {
         <3> => {helper_arrrel(t);}
         <4> => {helper_arruniq(t);}
         <5> => {helper_owner_arrcopy(t);}
-        <6> => {if h.inst =? 1 {helper_ct_int_array_eq(t)} else {helper_eq(t h.inst =? 2 or tkind(prune(h.htype)) =? 'secret');}}
-        <7> => {helper_hash(t h.inst not=? 0);}
+        <6> => {
+            let ht=prune(h.htype)
+            let et_eq=if types.ptr[ht].kind =? 'refined' and types.ptr[ht].bits >? 0 {ht} else {t}
+            if h.inst =? 1 {helper_ct_int_array_eq(t)} else {helper_eq(et_eq h.inst =? 2 or tkind(ht) =? 'secret');}
+        }
+        <7> => {
+            let ht=prune(h.htype)
+            let et_hash=if types.ptr[ht].kind =? 'refined' and types.ptr[ht].bits >? 0 {ht} else {t}
+            helper_hash(et_hash h.inst not=? 0);
+        }
         <8> => {helper_thunk(h.inst);}
         <10> => {helper_partial(h.inst);}
         <9> => {helper_envdrop(h.inst);}
@@ -1140,7 +1154,8 @@ helper_move=(t:LHWord):>void=>$unsafe {
         e_copy(dest source tsize(t));
         let si:LHWord=LHWord(types.ptr[t].st)
         layout(t);
-        let tag=e_load(VI source 0 4)
+        let tsz=if structs.ptr[si].simple_enum {tsize(t)} else {4}
+        let tag=e_load(VI source 0 tsz)
         loop v in [0..LHWord(structs.ptr[si].nvariants)) {
             let vi:LHWord=LHWord(structs.ptr[si].variants) + v
             loop i in [0..LHWord(variants.ptr[vi].nfields)) {

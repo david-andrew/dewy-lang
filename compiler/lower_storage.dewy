@@ -8,8 +8,8 @@ from p"lower.jo" import (BOX_HDR BuildItem HK LowerTypePlan LowerZero Place Temp
 from p"ir.jo" import (CALL_IF_SHARED CALL_RC_DEC CALL_RC_INC CALL_STUB)
 from p"checker_state.dewy" import (SK local_env_off local_outer local_vreg prelude_sym)
 from p"checks_thin.dewy" import (jd)
-from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_SHARED LF_VALUECAP locals prelude syms)
-from p"types.jo" import (T_INT T_MATH_INT fields prune ptr_size structs talign tkind tsize types variants)
+from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_SHARED LF_VALUECAP globals locals prelude syms)
+from p"types.jo" import (T_INT T_MATH_INT fields is_union prune ptr_size struct_targ structs talign targ tkind tsize types variants)
 from p"type_ops.dewy" import (box_default dt is_aggregate is_managed layout math_optional mk_array mk_box mk_ptr type_has_fn)
 from p"copies.jo" import (copy_inputs)
 from p"util.jo" import (intern name_of)
@@ -91,13 +91,60 @@ vt_of=(t0:LSWord):>int64=>$unsafe {
     if f & 64 not=? 0 {return (f >> 9) & 3}
     vt_of_slow(t0)
 }
+storage_signed=(t0:LSWord):>bool=>$unsafe {
+    let t=prune(t0)
+    loop t not=? 0 {
+        let k=types.ptr[t].kind
+        if k =? 'secret' or k =? 'callable' or k =? 'quantity' {t=prune(LSWord(types.ptr[t].elem)); continue}
+        if k =? 'refined' {
+            if types.ptr[t].bits >? 0 {return types.ptr[t].sign}
+            t=prune(LSWord(types.ptr[t].elem))
+            continue
+        }
+        return k =? 'int_' and types.ptr[t].sign
+    }
+    false
+}
+place_storage_type=(e:LSWord fallback:LSWord):>int64=>$unsafe {
+    if prune(fallback) not=? T_INT {return fallback}
+    let k=nodes.ptr[e].kind
+    if k =? 'index' and nodes.ptr[e].aux =? 0 {
+        let bt=quantity_base(ntype(LSWord(nodes.ptr[e].a)))
+        let bk=types.ptr[bt].kind
+        if bk =? 'array' or bk =? 'fixed' or bk =? 'ptr' {return LSWord(types.ptr[bt].elem)}
+    } else if k =? 'field' {
+        let bt=quantity_base(ntype(LSWord(nodes.ptr[e].a)))
+        if types.ptr[bt].kind =? 'struct_' and nodes.ptr[e].aux >=? 0 {
+            return LSWord(fields.ptr[LSWord(structs.ptr[LSWord(types.ptr[bt].st)].fields) + LSWord(nodes.ptr[e].aux)].type)
+        }
+        if types.ptr[bt].kind =? 'tuple' and nodes.ptr[e].aux =? -2 {return targ(bt nodes.ptr[e].ival)}
+    } else if k =? 'ident' {
+        if nodes.ptr[e].aux =? int32(1) {
+            let l=LSWord(nodes.ptr[e].sym)
+            if LSWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {
+                return place_storage_type(LSWord(locals.ptr[l].alias) fallback)
+            }
+            return LSWord(locals.ptr[l].type)
+        }
+        if nodes.ptr[e].aux =? int32(2) {return LSWord(globals.ptr[LSWord(nodes.ptr[e].sym)].type)}
+    } else if k =? 'unwrap' {
+        let a=LSWord(nodes.ptr[e].a)
+        let ot=quantity_base(place_storage_type(a ntype(a)))
+        if types.ptr[ot].kind =? 'opt' {return LSWord(types.ptr[ot].elem)}
+    } else if k =? 'narrow' {
+        let a=LSWord(nodes.ptr[e].a)
+        let ut=quantity_base(place_storage_type(a ntype(a)))
+        if is_union(ut) {return struct_targ(LSWord(types.ptr[ut].st) LSWord(nodes.ptr[e].aux))}
+    }
+    fallback
+}
 mem_mode_slow=(t0:LSWord):>int64=>$unsafe {
     if t0 <? -999999 {return mem_mode_slow(0)}
     let t=quantity_base(t0)
     let k=types.ptr[t].kind
-    let s=tsize(t)
-    let m:LSWord=if k =? 'float_' {s | M_FLOAT} else if k =? 'int_' and types.ptr[t].sign {s | M_SIGNED} else {s}
-    if t =? t0 and m >=? 0 and m <=? 63 and k not=? 'var' {
+    let s=tsize(t0)
+    let m:LSWord=if k =? 'float_' {s | M_FLOAT} else if storage_signed(t0) {s | M_SIGNED} else {s}
+    if t0 not=? 0 and m >=? 0 and m <=? 63 and types.ptr[t0].kind not=? 'var' {
         types.ptr[t0].flags |= int32<overflow='wrap'>(8192 | (m << 14))
     }
     return m

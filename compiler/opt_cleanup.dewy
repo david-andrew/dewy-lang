@@ -12,7 +12,7 @@ OptUWord:type=uint64<overflow='wrap'>
 OptIndex:type=int32<overflow='wrap'>
 
 oc_tag=(ins:ptr<Ins>):>int64=>$unsafe {
-    int64(((ins as ptr<uint32>))[0])
+    int64(((ins as ptr<uint8>))[0])
 }
 oc_pure=(ins:ptr<Ins>):>bool=>$unsafe {
     ((opt_decode[oc_tag(ins)] & 2) not=? 0)
@@ -395,7 +395,7 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
     let endp=cp + n
     let idx:OptWord=0
     loop p <? endp {
-        let t=OptWord((p as ptr<uint32>)[0]) & 127
+        let t=OptWord((p as ptr<uint8>)[0]) & 127
         if t <? 76 or t >? 87 {
             p=p + 1
             idx += 1
@@ -407,7 +407,7 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
                 let lim=p - 6
                 if lim <? cp {lim=cp}
                 loop bp >=? lim {
-                    let bt=OptWord((bp as ptr<uint32>)[0]) & 127
+                    let bt=OptWord((bp as ptr<uint8>)[0]) & 127
                     if bt =? 0 {bp=bp - 1; continue}
                     if bt =? 1 {
                         if bp[0].imm =? 0 or bp[0].imm =? 1 {has_bb=true; break}
@@ -443,7 +443,7 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
                 }
             }
         } else if t =? 81 {
-            if p[0].imm =? 0 and sp >? 0 and (flg_p[sp - 1] & uint8(1)) not=? uint8(0) and p + 1 <? endp and (OptWord(((p + 1) as ptr<uint32>)[0]) & 127) =? 80 {
+            if p[0].imm =? 0 and sp >? 0 and (flg_p[sp - 1] & uint8(1)) not=? uint8(0) and p + 1 <? endp and (OptWord(((p + 1) as ptr<uint8>)[0]) & 127) =? 80 {
                 del_p[idx]=epoch
                 if idx <? first_del {first_del=idx}
                 ndel += 1
@@ -468,7 +468,7 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
     let q=dst_p
     let qfirst=dst_p + first_del
     loop q <? qfirst {
-        let t=OptWord((q as ptr<uint32>)[0]) & 127
+        let t=OptWord((q as ptr<uint8>)[0]) & 127
         if t >=? 76 and t <=? 80 {
             if t <=? 78 {
                 kept += 1
@@ -485,7 +485,7 @@ opt_strip_dead_blocks=(@ir:IrFn):>bool=>$unsafe {
     let qend=dst_p + n
     let i:OptWord=first_del
     loop q <? qend {
-        let t=OptWord((q as ptr<uint32>)[0]) & 127
+        let t=OptWord((q as ptr<uint8>)[0]) & 127
         if t <? 76 or t >? 82 {
             wp[0]=q[0]
             wp=wp + 1
@@ -548,7 +548,7 @@ oc_sc_no_mem_pure=(op:Op):>bool=>match op {
 }
 
 oc_sc_has_use=(ins:ptr<Ins> args_p:ptr<int32> ops_p:ptr<int64> v:OptWord):>bool=>$unsafe {
-    let mode=ops_p[OptWord((ins as ptr<uint32>)[0]) & 127]
+    let mode=ops_p[OptWord((ins as ptr<uint8>)[0]) & 127]
     if (mode & 16) not=? 0 {
         let a0=OptWord(ins[0].a)
         let a1=a0 + OptWord(ins[0].b)
@@ -576,7 +576,7 @@ oc_sc_scan_uses=(cp:ptr<Ins> args_p:ptr<int32> ops_p:ptr<int64> lo:OptWord hi:Op
     let esc=false
     loop q in [lo..hi) {
         let qi=cp + q
-        let tag=OptWord((qi as ptr<uint32>)[0]) & 127
+        let tag=OptWord((qi as ptr<uint8>)[0]) & 127
         let mode=ops_p[tag]
         if mode =? 0 {continue}
         if (mode & 16) not=? 0 {
@@ -638,7 +638,7 @@ opt_slot_copy_elide=(@ir:IrFn vl:ptr<IrUsePlan> loc_p:ptr<int64> vslot_p:ptr<int
     let end_s=cp + n
     let idx_s:OptWord=0
     loop ins_s <? end_s {
-        let tag=OptWord((ins_s as ptr<uint32>)[0]) & 127
+        let tag=OptWord((ins_s as ptr<uint8>)[0]) & 127
         if tag >=? 61 and tag <=? 66 {
             if tag =? 61 {
                 let sl=OptWord(ins_s[0].a)
@@ -870,7 +870,7 @@ opt_slot_copy_elide=(@ir:IrFn vl:ptr<IrUsePlan> loc_p:ptr<int64> vslot_p:ptr<int
                     }
                 }
                 else if oc_sc_no_mem_pure(qop) {
-                    let qtag=OptWord((qi as ptr<uint32>)[0]) & 127
+                    let qtag=OptWord((qi as ptr<uint8>)[0]) & 127
                     if (dec_p[qtag] & 1) not=? 0 and OptWord(qi[0].dst) =? base {break}
                 }
                 else {break}
@@ -907,7 +907,7 @@ oc_inv_int_cmp=(op:Op):>Op=>{
 }
 
 oc_const_01=(vt_p:ptr<int8> kv_p:ptr<int64> nkv:OptWord ins:ptr<Ins>):>OptWord=>$unsafe {
-    let t=OptWord((ins as ptr<uint32>)[0]) & 127
+    let t=OptWord((ins as ptr<uint8>)[0]) & 127
     if t =? 1 {
         let im=ins[0].imm
         if im =? 0 or im =? 1 {return im}
@@ -984,12 +984,12 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
     let sp_p=cp + 1
     let sp_end=cp + n - 2
     loop sp_p <? sp_end {
-        if (OptWord((sp_p as ptr<uint32>)[0]) & 127) =? 76 {
+        if (OptWord((sp_p as ptr<uint8>)[0]) & 127) =? 76 {
             let bp=sp_p - 1
             let lim=sp_p - 6
             if lim <? cp {lim=cp}
             loop bp >=? lim {
-                let bt=OptWord((bp as ptr<uint32>)[0]) & 127
+                let bt=OptWord((bp as ptr<uint8>)[0]) & 127
                 if bt =? 0 {bp=bp - 1; continue}
                 if bt not=? 1 and bt not=? 3 {break}
                 if oc_const_01(vt_p kv_p nkv bp) >=? 0 {
@@ -1000,7 +1000,7 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
                         let found_end=false
                         let ok0=true
                         loop q <? cp + n {
-                            let qt=OptWord((q as ptr<uint32>)[0]) & 127
+                            let qt=OptWord((q as ptr<uint8>)[0]) & 127
                             if qt =? 77 or qt =? 87 {ok0=false; break}
                             if qt =? 76 or qt =? 78 {nest += 1}
                             else if qt =? 80 {
@@ -1015,7 +1015,7 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
                             let rlim=q + 9
                             if rlim >? cp + n {rlim=cp + n}
                             loop r <? rlim {
-                                let rt=OptWord((r as ptr<uint32>)[0]) & 127
+                                let rt=OptWord((r as ptr<uint8>)[0]) & 127
                                 if rt =? 0 or rt =? 76 or (rt =? 1 and OptWord(r[0].dst) not=? cur_v) {
                                     r=r + 1; continue
                                 }
@@ -1026,10 +1026,10 @@ opt_bool_branch_fold=(@ir:IrFn):>bool=>$unsafe {
                                 break
                             }
                             if r <? cp + n {
-                                let rt=OptWord((r as ptr<uint32>)[0]) & 127
+                                let rt=OptWord((r as ptr<uint8>)[0]) & 127
                                 if (rt =? 82 or rt =? 78) and OptWord(r[0].a) =? cur_v {return opt_bool_branch_fold_run(@ir n nv dec_p)}
                                 if (rt =? 19 or rt =? 20) and (OptWord(r[0].a) =? cur_v or OptWord(r[0].b) =? cur_v) and r + 1 <? cp + n {
-                                    let nt=OptWord(((r + 1) as ptr<uint32>)[0]) & 127
+                                    let nt=OptWord(((r + 1) as ptr<uint8>)[0]) & 127
                                     if (nt =? 82 or nt =? 78) and OptWord((r + 1)[0].a) =? OptWord(r[0].dst) {return opt_bool_branch_fold_run(@ir n nv dec_p)}
                                 }
                             }
@@ -1066,7 +1066,7 @@ opt_bool_branch_fold_run=(@ir:IrFn n:OptWord nv:OptWord dec_p:ptr<int64>):>bool=
     let ins=cp
     let endp=cp + n
     loop ins <? endp {
-        let tag=OptWord((ins as ptr<uint32>)[0]) & 127
+        let tag=OptWord((ins as ptr<uint8>)[0]) & 127
         let dw=dec_p[tag]
         if (dw & 1) not=? 0 {
             let d=OptWord(ins[0].dst)

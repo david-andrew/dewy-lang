@@ -101,19 +101,19 @@ rfc_init_incompat=():>void=>$unsafe {
     let k_fix=CRU32(0); let k_ptr=CRU32(0); let k_fn=CRU32(0); let k_call=CRU32(0)
     let tmp=[types.ptr[0]]
     let tp=tmp.ptr
-    let tagp=tp as ptr<CRU32>
-    tp[0].kind='int_'; k_int=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='float_'; k_flt=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='vec'; k_vec=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='array'; k_arr=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='str_'; k_str=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='bool_'; k_bool=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='struct_'; k_struct=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='tuple'; k_tup=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='fixed'; k_fix=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='ptr'; k_ptr=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='fn_'; k_fn=CRU32(1) << (tagp[0] & CRU32(31))
-    tp[0].kind='callable'; k_call=CRU32(1) << (tagp[0] & CRU32(31))
+    let tagp=tp as ptr<uint8>
+    tp[0].kind='int_'; k_int=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='float_'; k_flt=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='vec'; k_vec=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='array'; k_arr=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='str_'; k_str=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='bool_'; k_bool=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='struct_'; k_struct=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='tuple'; k_tup=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='fixed'; k_fix=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='ptr'; k_ptr=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='fn_'; k_fn=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
+    tp[0].kind='callable'; k_call=CRU32(1) << (CRU32(tagp[0]) & CRU32(31))
     let base_other=k_tup | k_ptr | k_fn | k_call
     rfc_m_num=k_arr | k_str | k_bool | k_fix | base_other
     rfc_m_arr=k_str | k_int | k_flt | k_bool | k_vec | base_other
@@ -522,7 +522,7 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
         # its elements' contract need not admit)
         if refine_active and tkind(b) =? 'refined' and library_sum(decl) {
             sum_refined_elements[int64(nodes.ptr[n].pos)]=b
-            cd.binds.ptr[i]=representation_type(b)
+            if types.ptr[b].bits =? 0 {cd.binds.ptr[i]=representation_type(b)}
         }
     }
     if closure not=? 0 {
@@ -625,7 +625,7 @@ rfc_plain_bind_slow=(n:CRWord name:CRWord decl:CRWord @first:Cand i:CRWord parti
     if b =? 0 or tkind(b) =? 'var' {call_resolve_error(5 n name decl i partial)}
     if refine_active and tkind(b) =? 'refined' and library_sum(decl) {
         sum_refined_elements[int64(nodes.ptr[n].pos)]=b
-        first.binds.ptr[i]=representation_type(b)
+        if types.ptr[b].bits =? 0 {first.binds.ptr[i]=representation_type(b)}
     }
 }
 
@@ -856,7 +856,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         if a0t not=? 0 and not has_kinds and (not any_rest or not decl_has_rest(d)) and CRWord(decl_infos.ptr[di].sig.params.length) >? a0i {
             let p0_raw=CRWord(decl_infos.ptr[di].sig.params.ptr[a0i])
             let p0:CRWord=if p0_raw >? tb_prim_hi and types.ptr[p0_raw].kind =? 'var' and types.ptr[p0_raw].ref not=? 0 {prune(p0_raw)} else {p0_raw}
-            let pk0_bit=CRU32(1) << (((types.ptr + p0) as ptr<CRU32>)[0] & CRU32(31))
+            let pk0_bit=CRU32(1) << (CRU32(((types.ptr + p0) as ptr<uint8>)[0]) & CRU32(31))
             if (a0_incompat & pk0_bit) not=? CRU32(0) {continue}
             if a0_struct_decl >? 0 and p0 not=? a0t and types.ptr[p0].kind =? 'struct_' {
                 let p0_decl=CRWord(sp_ptr[0].ptr[CRWord(types.ptr[p0].st)].decl)

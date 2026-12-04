@@ -239,7 +239,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
             if symbols not=? (uint64(0) as ptr<DewyToken>) and c <? 128 and next <? 128 {
                 let idx=(DxWord(c) << 7) | DxWord(next)
                 symbol=symbols[idx]
-                let stag=DxWord(sym_tags[idx])
+                let stag=DxWord(((symbols + idx) as ptr<uint8>)[0])
                 if stag >=? 1 and stag <=? 25 {i+=1}
                 else if stag >=? 37 and stag <=? 56 {i+=2}
                 else if stag >=? 31 and stag <=? 36 {i+=3}
@@ -492,7 +492,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
                 return i0
             }
             sl[0]=v & DxUWord(0x7FFFFFFF000000FF)
-            sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << 24)
+            sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << DxUWord(8 + ((size_of<DewyToken> & 4) << 2)))
             if (v & 0x10000) not=? 0 and (bytes[i0] =? b'=' or bytes[i0] =? b'?') {
                 return dx_handle_kw_suffix(bytes i0 stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
             }
@@ -564,7 +564,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
         id=dx_intern_slow_g(bytes + start start n)
     }
     if id <? dx_g_word_count {
-        let sym_u64=DxUWord(dx_g_word_tags[id])
+        let sym_u64=DxUWord(((dx_g_words + id) as ptr<uint8>)[0])
         let kind_u64:DxUWord=if id =? dx_g_state.true_id or id =? dx_g_state.false_id {3} else {2}
         if n >=? 1 and n <=? 8 and not (n =? 1 and bytes[start] =? b'r') {
             let icp=dx_ic_p
@@ -594,7 +594,7 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
             dx_ic_dirty=true
         }
         sl[0]=kind_u64 | (DxUWord(uint32<overflow='wrap'>(id)) << 32)
-        sl[3]=DxUWord(flags) | (sym_u64 << 32)
+        sl[3]=DxUWord(flags) | (sym_u64 << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
         if i0 <? stopw and (bytes[i0] =? b'=' or bytes[i0] =? b'?') {
             return dx_handle_kw_suffix(bytes i0 stopw id (sl as ptr<DewyLexeme>))
         }
@@ -879,7 +879,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                         sl[3]=DxUWord(flags)
                     } else {
                         sl[0]=v & DxUWord(0x7FFFFFFF000000FF)
-                        sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << 24)
+                        sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << DxUWord(8 + ((size_of<DewyToken> & 4) << 2)))
                         if (v & 0x10000) not=? 0 and (bytes[i] =? b'=' or bytes[i] =? b'?') {
                             i=dx_handle_kw_suffix(bytes i stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
                         }
@@ -916,7 +916,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
             let sym_u64=DxUWord(dk)
             sl[0]=1
             sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
-            sl[3]=DxUWord(flags) | (sym_u64 << 32)
+            sl[3]=DxUWord(flags) | (sym_u64 << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
             sl=sl + 4; flags=0; i+=1
             if dx_g_skip and sym_u64 <=? 6 {
                 dx_g_nesting += DxWord((sym_u64 & 1) << 1) - 1
@@ -931,7 +931,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 if flags >=? 256 and stag =? 10 {flags=dx_member_line(bytes i flags)}
                 sl[0]=1
                 sl[1]=DxUWord(start); sl[2]=DxUWord(i)
-                sl[3]=DxUWord(flags) | (DxUWord(stag) << 32)
+                sl[3]=DxUWord(flags) | (DxUWord(stag) << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
                 sl=sl + 4; flags=0
                 if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
                     i=dx_handle_lazy_body(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))

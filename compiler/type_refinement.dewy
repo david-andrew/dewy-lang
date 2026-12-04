@@ -1,8 +1,8 @@
 $runtime_checks
 
 from p"checker_types.dewy" import (TypeInfo StructInfo)
-from p"refinement_types.dewy" import (RefAtom RefTerm FactBound FactReason)
-from p"refine_predicates.dewy" import (ref_atoms_intern ref_atoms_length_only)
+from p"refinement_types.dewy" import (RefAtom RefTerm FactBound FactReason FACT_MIN FACT_MAX)
+from p"refine_predicates.dewy" import (ref_atoms_intern ref_atoms_interval ref_atoms_length_only)
 from p"refine_intervals.dewy" import ref_type_intervals
 from p"type_inference.dewy" import (TypeInferenceInput tu_prune tu_has_var tu_targ)
 from p"type_constructors.dewy" import (tb_mk_array tb_mk_fixed tb_mk_opt tb_mk_tuple)
@@ -24,6 +24,7 @@ let tr_inference:ptr<TypeInferenceInput>=$unsafe (uint64(0) as ptr<TypeInference
 let tr_active:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 let tr_u64:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let tr_host:ptr<TypeRefinementHost>=$unsafe (uint64(0) as ptr<TypeRefinementHost>)
+let tr_compact_seen:bool=false
 type_refinement_bind=(input:ptr<TypeInferenceInput> predicates:ptr<array<array<RefAtom>>> active:ptr<bool> u64_type:ptr<int64> host:ptr<TypeRefinementHost>):>RWord=>$unsafe {
     tr_inference=input; tr_types=input[0].types; tr_structs=input[0].structs
     tr_predicates=predicates; tr_active=active; tr_u64=u64_type; tr_host=host; 0
@@ -41,23 +42,29 @@ tr_representation=(t0:RWord):>RWord=>$unsafe {
     if tr_types[0].ptr[t].kind =? 'refined' {return tu_prune(RWord(tr_types[0].ptr[t].elem))}
     t
 }
-tr_deep=(t0:RWord):>RWord=>$unsafe {
-    let t=tr_representation(t0)
+tr_deep_at=(t0:RWord top:bool):>RWord=>$unsafe {
+    let t=tu_prune(t0)
+    if tr_types[0].ptr[t].kind =? 'refined' {
+        if not top and tr_types[0].ptr[t].bits >? 0 {return t}
+        t=tu_prune(RWord(tr_types[0].ptr[t].elem))
+    }
     let k=tr_types[0].ptr[t].kind
-    if k =? 'array' {return tb_mk_array(tr_deep(RWord(tr_types[0].ptr[t].elem)))}
-    if k =? 'fixed' {return tb_mk_fixed(tr_deep(RWord(tr_types[0].ptr[t].elem))  tr_fixed_len(t))}
-    if k =? 'opt' {return tb_mk_opt(tr_deep(RWord(tr_types[0].ptr[t].elem)))}
+    if k =? 'array' {return tb_mk_array(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false))}
+    if k =? 'fixed' {return tb_mk_fixed(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false)  tr_fixed_len(t))}
+    if k =? 'opt' {return tb_mk_opt(tr_deep_at(RWord(tr_types[0].ptr[t].elem) false))}
     if k =? 'tuple' {
         let a:array<int64>=[]
-        loop i in [0..RWord(tr_types[0].ptr[t].nargs)) {a.push(tr_deep(tu_targ(t  i)))}
+        loop i in [0..RWord(tr_types[0].ptr[t].nargs)) {a.push(tr_deep_at(tu_targ(t  i) false))}
         return tb_mk_tuple(a  tr_types[0].ptr[t].sign)
     }
     t
 }
-tr_make=(base0:RWord predicate0:RWord position:RWord=(-1)):>RWord=>$unsafe {
+tr_deep=(t0:RWord):>RWord=>{tr_deep_at(t0 true)}
+tr_make=(base0:RWord predicate0:RWord position:RWord=(-1) compact:bool=false):>RWord=>$unsafe {
     let base=tu_prune(base0)
     let declared=predicate0
     let predicate = predicate0
+    let pack=compact
     if tr_types[0].ptr[base].kind =? 'refined' {
         predicate=tr_intern([tr_predicates[0][RWord(tr_types[0].ptr[base].st)]... tr_predicates[0][predicate]...])
         base=RWord(tr_types[0].ptr[base].elem)
@@ -93,8 +100,25 @@ tr_make=(base0:RWord predicate0:RWord position:RWord=(-1)):>RWord=>$unsafe {
             }
         }
     }
+    let sbits:int32=0
+    let ssign:bool=false
+    if pack and not tu_has_var(base) {
+        let bt=tr_types[0].ptr + base
+        if bt[0].kind =? 'int_' and bt[0].rep =? 'ordinary' and bt[0].bits =? 64 and bt[0].sign and bt[0].st =? 0 {
+            let b=ref_atoms_interval(tr_predicates[0][predicate] FactBound(FACT_MIN FACT_MAX))
+            if b.lo <=? b.hi {
+                if b.lo >=? 0 and b.hi <=? 255 {sbits=8; ssign=false}
+                else if b.lo >=? -128 and b.hi <=? 127 {sbits=8; ssign=true}
+                else if b.lo >=? 0 and b.hi <=? 65535 {sbits=16; ssign=false}
+                else if b.lo >=? -32768 and b.hi <=? 32767 {sbits=16; ssign=true}
+                else if b.lo >=? 0 and b.hi <=? 4294967295 {sbits=32; ssign=false}
+                else if b.lo >=? -2147483648 and b.hi <=? 2147483647 {sbits=32; ssign=true}
+            }
+        }
+    }
+    if sbits >? 0 {tr_compact_seen=true}
     tr_active[0] = true
-    tr_inference[0].host[0].mk_type(TypeInfo[kind='refined'  elem = int32(base)  st = int32(predicate)]  dependencies)
+    tr_inference[0].host[0].mk_type(TypeInfo[kind='refined'  bits = sbits  sign = ssign  elem = int32(base)  st = int32(predicate)]  dependencies)
 }
 tr_limit=(term:RefTerm position:RWord=(-1)):>RefTerm=>$unsafe {
     if term.kind not=? 4 and term.kind not=? 7 and term.kind not=? 8 {return term}

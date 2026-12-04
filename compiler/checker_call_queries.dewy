@@ -59,11 +59,18 @@ cg_init_ctx_tbl=():>void=>$unsafe {
     cg_ctx_tbl=fill(uint8(0) 256)
     let p=cg_ctx_tbl.ptr
     let k1:array<NK>=['ident' 'field' 'typeapply']
-    let k1p=k1.ptr as ptr<uint32>
-    loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
     let k2:array<NK>=['unary' 'dotname' 'lambda' 'none_lit' 'hole' 'record_lit' 'if_' 'match_' 'block' 'parallel_region' 'map_lit' 'call' 'array']
-    let k2p=k2.ptr as ptr<uint32>
-    loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
+    if size_of<NK> =? 1 {
+        let k1p=k1.ptr as ptr<uint8>
+        loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
+        let k2p=k2.ptr as ptr<uint8>
+        loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
+    } else {
+        let k1p=k1.ptr as ptr<uint32>
+        loop i in [0..k1.length) {p[int64(k1p[i])]=uint8(1)}
+        let k2p=k2.ptr as ptr<uint32>
+        loop i in [0..k2.length) {p[int64(k2p[i])]=uint8(2)}
+    }
     cg_ctx_p=p
 }
 checker_call_queries_bind=(input:ptr<CheckerCallQueryInput>):>CGWord=>$unsafe {
@@ -155,7 +162,7 @@ ctx_dependent_slow=(a:CGWord):>bool=>$unsafe {
 }
 ctx_dependent=(a:CGWord):>bool=>$unsafe {
     let nd=cg_nodes[0].ptr + a
-    let cls=cg_ctx_p[CGWord((nd as ptr<uint32>)[0])]
+    let cls=cg_ctx_p[CGWord((nd as ptr<uint8>)[0])]
     if cls =? 0 {return false}
     if cls =? 1 {return (CGWord(nd[0].flags) & 4096) not=? 0}
     ctx_dependent_slow(a)

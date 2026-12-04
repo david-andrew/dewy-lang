@@ -211,7 +211,7 @@ hint_operand=(v:XWord pos:XWord):>XWord=>$unsafe {
         return -1
     }
     let ins=xr_code + pos
-    let tag=int64((ins as ptr<uint32>)[0])
+    let tag=int64((ins as ptr<uint8>)[0])
     if XWord(ins[0].dst) not=? v or not hint_op_tab.ptr[tag] {
         return -1
     }
@@ -444,7 +444,7 @@ allocate_fast=():>void=>$unsafe {
             if pos <? nc {
                 let ins=xr_code + pos
                 if XWord(ins[0].dst) =? v {
-                    let tag=int64((ins as ptr<uint32>)[0])
+                    let tag=int64((ins as ptr<uint8>)[0])
                     if pos + 1 <? nc and tag >=? 19 and tag <=? 28 and vl[v].ndef =? 1 and vl[v].nuse =? 1 {
                         let nop=(ins + 1)[0].op
                         if (nop =? 'if_' or nop =? 'brif') and XWord((ins + 1)[0].a) =? v {
@@ -654,7 +654,7 @@ allocate=():>void=>$unsafe {
             if v >=? np and pos <? nc {
                 let ins=code + pos
                 if XWord(ins[0].dst) =? v {
-                    let tag=int64((ins as ptr<uint32>)[0])
+                    let tag=int64((ins as ptr<uint8>)[0])
                     if not dbg and pos + 1 <? nc and tag >=? 19 and tag <=? 28 and vl[v].ndef =? 1 and vl[v].nuse =? 1 {
                         let nop=(ins + 1)[0].op
                         if (nop =? 'if_' or nop =? 'brif') and XWord((ins + 1)[0].a) =? v {
@@ -912,7 +912,7 @@ ra_tail_scan_call=(pos:XWord cur_sp0:XWord nc:XWord):>int8=>$unsafe {
         if nt >=? 252 {kind=int8(0); break}
         steps += 1
         let qins=code + q
-        let qtag=int64((qins as ptr<uint32>)[0])
+        let qtag=int64((qins as ptr<uint8>)[0])
         let mode:int64=0
         if if_depth >? 0 {
             if qtag >=? 76 and qtag <=? 84 {
@@ -1001,7 +1001,7 @@ ra_tail_scan_call=(pos:XWord cur_sp0:XWord nc:XWord):>int8=>$unsafe {
                 }
                 else if qtag =? 82 {
                     let depth=XWord(qins[0].imm)
-                    if depth =? 0 and cur_sp >? 0 and sk_p[cur_sp - 1] =? int8(1) and q + 1 <? nc and int64(((code + q + 1) as ptr<uint32>)[0]) =? 80 {
+                    if depth =? 0 and cur_sp >? 0 and sk_p[cur_sp - 1] =? int8(1) and q + 1 <? nc and int64(((code + q + 1) as ptr<uint8>)[0]) =? 80 {
                         tmp[nt]=qins[0].a; nt += 1
                         kind=int8(3)
                         t0=XWord(sp_p[cur_sp - 1])
@@ -1082,7 +1082,7 @@ ra_scan_ctrl=(nc:XWord):>bool=>$unsafe {
     let spl_p=ra_stk_ploop.ptr
     let has_ctrl=false
     loop pos in [0..nc) {
-        let tag=int64((ins_a as ptr<uint32>)[0])
+        let tag=int64((ins_a as ptr<uint8>)[0])
         ins_a=ins_a + 1
         if tag >=? 76 and tag <=? 80 {
             if tag =? 80 {
@@ -1231,7 +1231,7 @@ ra_build_call_tails=(nc:XWord):>void=>$unsafe {
             if ci >=? ncalls {break}
             next_c=XWord(calls[ci])
         }
-        let btag=int64((ins_b as ptr<uint32>)[0])
+        let btag=int64((ins_b as ptr<uint8>)[0])
         ins_b=ins_b + 1
         if btag >=? 76 and btag <=? 80 {
             if btag =? 80 {
@@ -1259,7 +1259,7 @@ ra_build_call_tails=(nc:XWord):>void=>$unsafe {
 
 ra_vdef_clean=(v:XWord vf:XWord):>bool=>$unsafe {
     let ins=xr_code + vf
-    let mode=ra_op_layout.ptr[int64((ins as ptr<uint32>)[0])]
+    let mode=ra_op_layout.ptr[int64((ins as ptr<uint8>)[0])]
     if (mode & IR_DEF) =? 0 or XWord(ins[0].dst) not=? v {return false}
     let nuses=mode & 3
     if mode & (IR_ARGS | IR_STORE | IR_INDEX | IR_RETURN) not=? 0 {
@@ -1448,7 +1448,7 @@ allocate_release=():>void=>$unsafe {
             let p0=XWord(v_live[v].first)
             if p0 + 1 <? nc_rel {
                 let ins0=xr_code + p0
-                let tag0=int64((ins0 as ptr<uint32>)[0])
+                let tag0=int64((ins0 as ptr<uint8>)[0])
                 if XWord(ins0[0].dst) =? v {
                     let nx0=ins0 + 1
                     let nop0=nx0[0].op
@@ -1496,7 +1496,7 @@ allocate_release=():>void=>$unsafe {
                             cross[v] = 0
                             continue
                         }
-                        let ntag0=int64((nx0 as ptr<uint32>)[0])
+                        let ntag0=int64((nx0 as ptr<uint8>)[0])
                         if ntag0 >=? 19 and ntag0 <=? 28 {
                             let na0=XWord(nx0[0].a)
                             let nb0=XWord(nx0[0].b)
@@ -1652,7 +1652,7 @@ allocate_release=():>void=>$unsafe {
                             let nop1=nx1[0].op
                             let rax_ok=(nop1 =? 'ret' and XWord(nx1[0].a) =? v) or ((nop1 =? 'if_' or nop1 =? 'brif') and XWord(nx1[0].a) =? v) or (nop1 =? 'mov' and XWord(nx1[0].a) =? v and xr_vtype(XWord(nx1[0].dst)) =? VI) or (nop1 =? 'store' and XWord(nx1[0].b) =? v and XWord(nx1[0].a) not=? v and (XWord(nx1[0].c) & 32) =? 0 and ((XWord(nx1[0].c) & 128) =? 0 or XWord(nx1[0].dst) not=? v))
                             if not rax_ok {
-                                let ntag1=int64((nx1 as ptr<uint32>)[0]) & 127
+                                let ntag1=int64((nx1 as ptr<uint8>)[0]) & 127
                                 if ntag1 >=? 19 and ntag1 <=? 28 {
                                     let na1=XWord(nx1[0].a)
                                     let nb1=XWord(nx1[0].b)
@@ -2538,7 +2538,7 @@ ra_layout_slots=(@off:XWord):>void=>$unsafe {
             }
             continue
         }
-        let mode:XWord=XWord(op_lay[int64((ins as ptr<uint32>)[0])])
+        let mode:XWord=XWord(op_lay[int64((ins as ptr<uint8>)[0])])
         if (mode & (7 | IR_ARGS | IR_INDIRECT | IR_INDEX)) =? 0 {continue}
         if op =? 'add' {
             let d:XWord=XWord(ins[0].dst)

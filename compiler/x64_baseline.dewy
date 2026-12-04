@@ -55,7 +55,8 @@ from p"lower_primitives.dewy" import (call_eval_order const_ro_has const_ro_off 
 from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"lower_races.dewy" import (in_lib parallel_direct race_check)
 from p"lower_scalars.dewy" import (all_const byte_eq_type const_array is_slice match_arm_constant pat_int shift_count_bound)
-from p"lower_storage.dewy" import (box_dflt_off boxed_field_of field_store_type is_shared note_mt_active st_rc_only store_type vc)
+from p"type_refinement.dewy" import (tr_compact_seen)
+from p"lower_storage.dewy" import (box_dflt_off boxed_field_of field_store_type is_shared note_mt_active place_storage_type st_rc_only storage_signed store_type vc)
 from p"lower_views.dewy" import (is_forced_fresh_array is_uniq_array)
 from p"math_lower.jo" import (math_word_captures)
 from p"math_ops.dewy" import (math_default_formatter math_payload_type)
@@ -1607,7 +1608,7 @@ bl_emit_eq_member=(a_reg:XWord b_reg:XWord off:XWord ft0:BlWord @fails:array<int
     }
     let c=vc(ft)
     if c =? VC_INT and k not=? 'array' {
-        let sz:XWord=XWord(tsize(ft))
+        let sz:XWord=XWord(tsize(ft0))
         load_sized(RAX  a_reg  off  sz  false)
         load_sized(RCX  b_reg  off  sz  false)
         op_rr(0x39  true  RCX  RAX)
@@ -1641,6 +1642,8 @@ bl_emit_eq_member=(a_reg:XWord b_reg:XWord off:XWord ft0:BlWord @fails:array<int
 
 bl_emit_helper_eq=(lf:BlWord htype:BlWord inst:BlWord):>bool=>$unsafe {
     if inst not=? 0 or tkind(prune(htype)) =? 'secret' {return false}
+    let hp=prune(htype)
+    if types.ptr[hp].kind =? 'refined' and types.ptr[hp].bits >? 0 {return false}
     let t=quantity_base(htype)
     if eq_has_secret(t) or helper_callback_snapshot(t) or (value_equal_fns.get(t) ?? 0) not=? 0 {return false}
     if t =? T_MATH_INT {
@@ -1871,8 +1874,9 @@ bl_emit_helper_eq=(lf:BlWord htype:BlWord inst:BlWord):>bool=>$unsafe {
         bl_push(R13)
         mov_rr(R12  RDI)
         mov_rr(R13  RSI)
-        load_sized(RAX  R12  0  4  false)
-        load_sized(RCX  R13  0  4  false)
+        let tsz:XWord=if structs.ptr[si].simple_enum {XWord(tsize(t))} else {4}
+        load_sized(RAX  R12  0  tsz  false)
+        load_sized(RCX  R13  0  tsz  false)
         let fails:array<int64>=[]
         op_rr(0x39  true  RCX  RAX)
         fails.push(jcc32(CC_NE))
@@ -2261,6 +2265,7 @@ let bl_map_ids_epoch:BlWord=-1
 let bl_arg_offs:array<int64>=[0 0 0 0 0 0 0 0]
 const BL_TI_SAT:BlWord=BlWord(1) << 56
 const BL_TI_HASFN:BlWord=BlWord(1) << 57
+const BL_TI_LOAD_SIGNED:BlWord=BlWord(1) << 58
 
 bl_ensure_map_ids=():>void=>$unsafe {
     if bl_map_hash_id =? 0 {
@@ -2592,13 +2597,14 @@ bl_tinfo_slow=(t0:BlWord):>BlWord=>$unsafe {
         let cost_bit:BlWord=if copies_on and costly_copy(t) {32} else {0}
         let math_bit:BlWord=if q =? T_MATH_INT {64} else {0}
         let sg_bit:BlWord=if types.ptr[q].kind =? 'int_' and types.ptr[q].sign {128} else {0}
+        let lsg_bit:BlWord=if storage_signed(t) {BL_TI_LOAD_SIGNED} else {0}
         let sat_bit:BlWord=if types.ptr[q].kind =? 'int_' and int_policy(q) =? 2 {BL_TI_SAT} else {0}
         let fn_bit:BlWord=if type_has_fn(t) {BL_TI_HASFN} else {0}
-        let sz:BlWord=if c =? VC_VOID {0} else {BlWord(tsize(q))}
-        let al:BlWord=if c =? VC_VOID {1} else {BlWord(talign(q))}
+        let sz:BlWord=if c =? VC_VOID {0} else {BlWord(tsize(t))}
+        let al:BlWord=if c =? VC_VOID {1} else {BlWord(talign(t))}
         let sz_enc:BlWord=if sz >=? 0 and sz <=? 65534 {sz} else {65535}
         let al_enc:BlWord=if al >? 0 and al <=? 127 {al} else {0}
-        val=1 | vc_bits | man_bit | cost_bit | math_bit | sg_bit | sat_bit | fn_bit | ((q & 0xFFFFFF) << 8) | (sz_enc << 32) | (al_enc << 48)
+        val=1 | vc_bits | man_bit | cost_bit | math_bit | sg_bit | lsg_bit | sat_bit | fn_bit | ((q & 0xFFFFFF) << 8) | (sz_enc << 32) | (al_enc << 48)
     }
     if pushed_prog and not ok and bl_tok_saw_cycle {
         bl_ty_info.clear()
@@ -5872,7 +5878,7 @@ bl_load_val_slow=(info:BlWord base:XWord disp:XWord):>void=>$unsafe {
     }
     let sz=bl_ti_size(info)
     if sz =? 8 and base =? RBP {mov_rm_rbp(RAX  disp); return}
-    load_sized(RAX  base  disp  sz  (info & 128) not=? 0)
+    load_sized(RAX  base  disp  sz  (info & BL_TI_LOAD_SIGNED) not=? 0)
 }
 
 bl_load_val_info=(info:BlWord base:XWord disp:XWord):>void=>$unsafe {
@@ -6150,13 +6156,14 @@ bl_plain_local_reg=(e:BlWord):>XWord=>$unsafe {
 
 bl_load_plain_local=(r:XWord e:BlWord off:XWord):>void=>$unsafe {
     let t0=BlWord(nodes.ptr[e].type)
+    if tr_compact_seen and t0 =? T_INT {t0=place_storage_type(e t0)}
     let info=bl_ty_info.ptr[t0]
     if info =? 0 {info=bl_tinfo_slow(t0)}
     if (info & BlWord(0xFFFF0000000C)) =? BlWord(0x000800000004) {
         mov_rm_rbp(r  -off)
         return
     }
-    load_sized(r  RBP  -off  bl_ti_size(info)  (info & 128) not=? 0)
+    load_sized(r  RBP  -off  bl_ti_size(info)  (info & BL_TI_LOAD_SIGNED) not=? 0)
 }
 
 let bl_pfa_off:XWord=0
@@ -6203,6 +6210,7 @@ bl_eval_scalar_index=(e:BlWord):>void=>$unsafe {
     let fidx:BlWord=if aoff <=? 0 {bl_plain_field_arr_base(a)} else {-1}
     let foff:XWord=bl_pfa_off
     let et0:BlWord=BlWord(nodes.ptr[e].type)
+    if tr_compact_seen and et0 =? T_INT {et0=place_storage_type(e et0)}
     let at0:BlWord=BlWord(nodes.ptr[a].type)
     let einfo=bl_ty_info.ptr[et0]
     let ainfo=bl_ty_info.ptr[at0]
@@ -6231,7 +6239,7 @@ bl_eval_scalar_index=(e:BlWord):>void=>$unsafe {
     let bk=types.ptr[bt].kind
     let stride:XWord=if bk =? 'str_' {1} else {XWord(owner_stride(BlWord(types.ptr[bt].elem)))}
     let scale:XWord=if stride =? 1 {0} else if stride =? 2 {1} else if stride =? 4 {2} else {3}
-    let sg=(einfo & 128) not=? 0
+    let sg=(einfo & BL_TI_LOAD_SIGNED) not=? 0
     let ireg=bl_plain_local_reg(ixn)
     let idx_r:XWord=RCX
     if ireg >=? 0 {
@@ -6389,6 +6397,7 @@ bl_place_addr_field=(e:BlWord write:bool):>void=>$unsafe {
         return
     }
     let at0:BlWord=BlWord(nodes.ptr[a].type)
+    if tr_compact_seen and at0 =? T_INT {at0=place_storage_type(a at0)}
     let ainfo=bl_ty_info.ptr[at0]
     if bl_sp_mode {
         if (ainfo & 1) =? 0 {ainfo=bl_sp_tinfo_miss(at0); if ainfo =? 0 {return}}
@@ -8325,9 +8334,15 @@ bl_try_direct_call_args=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord ha
                 if ls[0].kind =? int8(1) {mov_rm_rbp(reg  -XWord(ls[0].off))}
                 else {lea_rbp(reg  -XWord(ls[0].off))}
             } else {
-                let sz=bl_ti_size(pinfo)
+                let ainfo=pinfo
+                if tr_compact_seen {
+                    let lt0:BlWord=BlWord(locals.ptr[BlWord(nodes.ptr[arg].sym)].type)
+                    ainfo=bl_ty_info.ptr[lt0]
+                    if ainfo =? 0 {ainfo=bl_tinfo_slow(lt0)}
+                }
+                let sz=bl_ti_size(ainfo)
                 if sz =? 8 {mov_rm_rbp(reg  -XWord(ls[0].off))}
-                else {load_sized(reg  RBP  -XWord(ls[0].off)  sz  (pinfo & 128) not=? 0)}
+                else {load_sized(reg  RBP  -XWord(ls[0].off)  sz  (ainfo & BL_TI_LOAD_SIGNED) not=? 0)}
             }
         }
     }
@@ -8655,7 +8670,7 @@ bl_eval_fmt_struct=(e:BlWord):>void=>$unsafe {
         layout(t)
         let tag_off=bl_tmp_alloc(8)
         mov_rm_rbp(RAX  -va_off)
-        load_sized(RAX  RAX  0  4  false)
+        load_sized(RAX  RAX  0  if structs.ptr[si].simple_enum {XWord(tsize(t))} else {4}  false)
         mov_mr_rbp(-tag_off  RAX)
         let nvar:BlWord=BlWord(structs.ptr[si].nvariants)
         let done_j:array<int64>=[]
@@ -8795,7 +8810,7 @@ bl_eval_json_fields=(e:BlWord):>void=>$unsafe {
         layout(t)
         let tag_off=bl_tmp_alloc(8)
         mov_rm_rbp(RAX  -va_off)
-        load_sized(RAX  RAX  0  4  false)
+        load_sized(RAX  RAX  0  if structs.ptr[si].simple_enum {XWord(tsize(t))} else {4}  false)
         mov_mr_rbp(-tag_off  RAX)
         let nvar:BlWord=BlWord(structs.ptr[si].nvariants)
         let done_j:array<int64>=[]
@@ -10794,10 +10809,14 @@ bl_eval_union_conv=(e:BlWord):>void=>$unsafe {
             let fo=XWord(fields.ptr[BlWord(variants.ptr[BlWord(structs.ptr[fsi].variants) + i].fields)].offset)
             let to_off=XWord(fields.ptr[BlWord(variants.ptr[BlWord(structs.ptr[tsi].variants) + j].fields)].offset)
             let tm=tms.ptr[j]
-            if not type_eq(tm  m) {
+            if str_set_of(m) not=? 0 and str_set_of(tm) not=? 0 and not type_eq(tm  m) {
                 mov_rm_rbp(R10  -src_off)
                 load_sized(RAX  R10  fo  XWord(tsize(m))  false)
                 bl_emit_set_word_moved(m  tm  nodes.ptr[e].pos)
+                store_sized(RBP  -off + to_off  RAX  XWord(tsize(tm)))
+            } else if tsize(m) not=? tsize(tm) {
+                mov_rm_rbp(R10  -src_off)
+                load_sized(RAX  R10  fo  XWord(tsize(m))  (bl_tinfo(m) & BL_TI_LOAD_SIGNED) not=? 0)
                 store_sized(RBP  -off + to_off  RAX  XWord(tsize(tm)))
             } else if tsize(m) >? 0 {
                 mov_rm_rbp(RSI  -src_off)
@@ -11549,7 +11568,10 @@ bl_emit_ref_term=(reg:XWord term:RefTerm self_off:XWord self_base:BlWord call_e:
             return
         }
         mov_rm_rbp(reg  disp)
-        if is_mut {load_sized(reg  reg  0  XWord(tsize(at))  types.ptr[at].sign)}
+        if is_mut {
+            let ast=if tr_compact_seen and at =? T_INT {place_storage_type(arg_n at)} else {at}
+            load_sized(reg  reg  0  XWord(tsize(ast))  storage_signed(ast))
+        }
         return
     }
     let l:BlWord=if k =? 2 {BlWord(fns.ptr[cur_fn].params.ptr[BlWord(term.value)])} else {BlWord(term.value)}
@@ -11564,8 +11586,9 @@ bl_emit_ref_term=(reg:XWord term:RefTerm self_off:XWord self_base:BlWord call_e:
     } else {
         let idx=bl_loc_idx(l)
         let ls=bl_locs.ptr + idx
+        let lst:BlWord=BlWord(locals.ptr[l].type)
         if ls[0].kind =? int8(3) {mov_rr(reg  R13)}
-        else {load_sized(reg  RBP  -XWord(ls[0].off)  XWord(tsize(lt))  types.ptr[lt].sign)}
+        else {load_sized(reg  RBP  -XWord(ls[0].off)  XWord(tsize(lst))  storage_signed(lst))}
     }
 }
 
@@ -12698,6 +12721,7 @@ bl_eval_ident_ref=(tinfo:BlWord off:XWord):>void=>$unsafe {
 bl_eval_ident_slow=(e:BlWord):>void=>$unsafe {
     if e <? -999999 {bl_eval_ident_slow(e); return}
     let t0:BlWord=BlWord(nodes.ptr[e].type)
+    if tr_compact_seen and t0 =? T_INT {t0=place_storage_type(e t0)}
     let aux=nodes.ptr[e].aux
     let tinfo=bl_ty_info.ptr[t0]
     if bl_sp_mode {
@@ -12840,7 +12864,9 @@ bl_eval_index_expr=(e:BlWord):>void=>$unsafe {
     if bl_sp_mode {bl_scan_nodes -= 1}
     bl_place_addr(e  false)
     if bl_bail {return}
-    bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
+    let et0:BlWord=BlWord(nodes.ptr[e].type)
+    if tr_compact_seen and et0 =? T_INT {et0=place_storage_type(e et0)}
+    bl_load_val(et0  RAX  0)
 }
 
 bl_eval_place=(e:BlWord):>void=>$unsafe {
@@ -12848,7 +12874,9 @@ bl_eval_place=(e:BlWord):>void=>$unsafe {
     if bl_sp_mode {bl_scan_nodes -= 1}
     bl_place_addr(e  false)
     if bl_bail {return}
-    bl_load_val(BlWord(nodes.ptr[e].type)  RAX  0)
+    let et0:BlWord=BlWord(nodes.ptr[e].type)
+    if tr_compact_seen and et0 =? T_INT {et0=place_storage_type(e et0)}
+    bl_load_val(et0  RAX  0)
 }
 
 bl_eval_not=(e:BlWord):>void=>$unsafe {
@@ -12907,7 +12935,9 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
         <'ident'> => {
             let nd=nodes.ptr + e
             if nd[0].aux =? 1 and not (bl_sp_mode and bl_fn_has_alias) {
-                let tinfo=bl_ty_info.ptr[BlWord(nd[0].type)]
+                let it0:BlWord=BlWord(nd[0].type)
+                if tr_compact_seen and it0 =? T_INT {it0=BlWord(locals.ptr[BlWord(nd[0].sym)].type)}
+                let tinfo=bl_ty_info.ptr[it0]
                 if (tinfo & 13) =? 5 and ((tinfo >> 32) & 65535) =? 8 {
                     let idx=bl_loc_idx(BlWord(nd[0].sym))
                     if idx >=? 0 {
@@ -13042,6 +13072,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
     let b0:BlWord=BlWord(nodes.ptr[s].b)
     let aux=nodes.ptr[s].aux
     let at0:BlWord=BlWord(nodes.ptr[a].type)
+    if tr_compact_seen and at0 =? T_INT {at0=place_storage_type(a at0)}
     let ainfo=bl_ty_info.ptr[at0]
     if bl_sp_mode {
         if (ainfo & 1) =? 0 {ainfo=bl_sp_tinfo_miss(at0); if ainfo =? 0 {return}}
@@ -13262,7 +13293,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
     }
     let aoff=bl_plain_local_off(a)
     let cop=node_op(nodes.ptr[s].op_ext)
-    if aoff >? 0 and tsize(t) =? 8 and int_policy(t) not=? 1 and (cop =? 48 or cop =? 49) {
+    if aoff >? 0 and bl_ti_size(ainfo) =? 8 and int_policy(t) not=? 1 and (cop =? 48 or cop =? 49) {
         if bl_sp_mode {
             if bl_fn_exact and not bl_sp_exact_check(a) {return}
             bl_scan_nodes += 1
@@ -13300,7 +13331,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
     bl_place_addr(a  true)
     if bl_bail {return}
     mov_mr_rbp(-poff  RAX)
-    bl_load_val(t  RAX  0)
+    bl_load_val_info(ainfo  RAX  0)
     mov_mr_rbp(-coff  RAX)
     let cop_tok=compound_op(BlWord(cop))
     let cop_op=cx_token_values.ptr[cop_tok]
@@ -13314,7 +13345,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
     mov_rm_rbp(RAX  -coff)
     bl_emit_alu(cop_tok  t  t  false  nodes.ptr[s].pos  b0)
     mov_rm_rbp(R10  -poff)
-    store_sized(R10  0  RAX  XWord(tsize(t)))
+    store_sized(R10  0  RAX  bl_ti_size(ainfo))
 }
 
 let bl_skip_vardecl:BlWord=0
@@ -13524,7 +13555,8 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
     if k =? 'pvariant' {
         let si:BlWord=BlWord(types.ptr[st].st)
         layout(st)
-        load_sized(RAX  RBP  -subj_off + disp  4  false)
+        let tsz:XWord=if structs.ptr[si].simple_enum {XWord(tsize(st))} else {4}
+        load_sized(RAX  RBP  -subj_off + disp  tsz  false)
         let want:BlWord=BlWord(node_aux2(nodes.ptr[p].op_ext))
         if structs.ptr[si].simple_enum {want=BlWord(variants.ptr[BlWord(structs.ptr[si].variants) + want].value)}
         mov_imm(RCX  XWord(want))
@@ -13642,7 +13674,7 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
         let sm=bl_sp
         bl_eval_borrowed(a)
         mov_rr(RCX  RAX)
-        bl_load_val(st  RBP  -subj_off + disp)
+        bl_load_val(st0  RBP  -subj_off + disp)
         op_rr(0x39  true  RCX  RAX)
         setcc(CC_E)
         if bl_temps_n >? tm {
@@ -13690,7 +13722,7 @@ bl_emit_match_test=(p:BlWord st0:BlWord subj_off:XWord disp:XWord):>void=>$unsaf
         bl_eval_borrowed(BlWord(nodes.ptr[p].b))
         mov_rr(RDX  RAX) # hi in RDX
         mov_rm_rbp(RCX  -lo_off) # lo in RCX
-        bl_load_val(st  RBP  -subj_off + disp) # x in RAX
+        bl_load_val(st0  RBP  -subj_off + disp) # x in RAX
         op_rr(0x39  true  RCX  RAX) # cmp x, lo
         let miss0=jcc32(if sg {CC_L} else {CC_B})
         op_rr(0x39  true  RDX  RAX) # cmp x, hi
@@ -15584,8 +15616,8 @@ bl_try_emit_map_probe_find=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     let stride:XWord=XWord(owner_stride(kt))
     # Case 2: plain non-str non-array non-math VC_INT scalar keys — leaf, zero stack frame!
     if kc =? VC_INT and kk not=? 'str_' and kk not=? 'array' and qk not=? T_MATH_INT and not math_optional(qk) {
-        let sz:XWord=XWord(tsize(qk))
-        let sg=types.ptr[qk].sign
+        let sz:XWord=XWord(tsize(kt))
+        let sg=storage_signed(kt)
         let fn_start=bl_fn_begin(lf 160)
         mov_rm(RCX  RDI  16)
         bl_test_rr(RCX)
