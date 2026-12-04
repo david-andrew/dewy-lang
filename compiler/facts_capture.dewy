@@ -2813,6 +2813,96 @@ fc_lambda_handle=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if k =? 'lambda' or k =? 'partial' and fact_partial_opaque(n) or k =? 'fnref' and fact_handle_opaque(n) {fact_forget(@s n 'call' k =? 'partial' and fact_partial_place(n))}
     0
 }
+fc_lazy=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_lazy(0 @s)}
+    if fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
+    if refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
+    fc_opaque_fallback(n @s)
+}
+fc_dotname=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_dotname(0 @s)}
+    if tkind(ntype(n)) =? 'enum_' and simple_enum(ntype(n)) {
+        let si=CaptureWord(types.ptr[prune(ntype(n))].st)
+        return fact_constant(@s variants.ptr[CaptureWord(structs.ptr[si].variants) + CaptureWord(nodes.ptr[n].aux)].value n)
+    }
+    0
+}
+fc_none_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_none_lit(0 @s)}
+    # (also an optional handle's none, `let best:Entity | none = none`: a join with a
+    # member on another path keeps that member as the payload, facts_joins)
+    if (result_active or fact_summary_owner not=? 0 or fact_summary_payload(fact_type(ntype(n))) not=? 0 or tkind(fact_type(ntype(n))) =? 'opt' and (fact_apart_on or mem_handle_type(telem(fact_type(ntype(n)))))) {
+        let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s 0)))
+        return value
+    }
+    0
+}
+fc_istype=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_istype(0 @s)}
+    let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    if nodes.ptr[n].aux =? -3 {return fact_constant(@s 1)}
+    let wanted=if nodes.ptr[n].aux >=? 0 {CaptureWord(nodes.ptr[n].aux)} else if nodes.ptr[n].aux =? -2 {1} else {0}
+    fact_present_test(@s value wanted)
+}
+fc_narrow_unwrap=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_narrow_unwrap(0 @s)}
+    let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    fact_project(@s value (-4) false ntype(n))
+}
+fc_tuple=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_tuple(0 @s)}
+    let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    loop i in [CaptureWord(0)..nkids(n)) {
+        let v=fact_capture(kid(n i) @s)
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value i false v))}
+    }
+    value
+}
+fc_unary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_unary(0 @s)}
+    let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    if node_op(nodes.ptr[n].op_ext) =? int32(59) and fact_scalar(ntype(n)) {
+        return fact_arithmetic(@s n 'minus' fact_constant(@s 0) a)
+    }
+    fact_unmodeled(@s n 'unsupported')
+}
+fc_return=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_return(0 @s)}
+    let r=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    if ownership_decls.length not=? 0 {r=fact_owner_value(CaptureWord(nodes.ptr[n].a) r @s)}
+    # (the exit drops every owner still live, before the caller reads)
+    if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
+    if proof_active and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {proof_exit(fact_owner n @s)}
+    if result_active {result_exit(fact_owner r n @s)}
+    if fact_summary_owner not=? 0 and fact_summary_owner =? fact_owner {fact_summary_record(@s r)}
+    # (a membership summary's member pass reads every exit: facts_membership)
+    else if fact_speculating >? 0 and mem_passing(fact_owner) {mem_pass_exit(@s r)}
+    s.live=false
+    r
+}
+fc_not=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_not(0 @s)}
+    let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    let v=fact_truth(s a)
+    let b=if v <? 0 {fact_domain(T_BOOL)} else {FactBound(CaptureWord(1) - v CaptureWord(1) - v v =? 0)}
+    fact_new(@s b FactTerm('kw_not' a 0 n))
+}
+fc_cast=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_cast(0 @s)}
+    if fact_enum_cast(n) or fact_pointer_cast(n) {
+        fact_capture(CaptureWord(nodes.ptr[n].a) @s);
+        return fact_fresh(@s ntype(n))
+    }
+    fc_opaque_fallback(n @s)
+}
+fc_shared_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fc_shared_lit(0 @s)}
+    loop shared in fact_shared_literals {
+        if shared[0] =? n and fact_slot(s shared[1]) >=? 0 {return shared[1]}
+    }
+    fact_literal(@s n)
+}
 fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if not s.live {
         if refine_owners.length >? 0 {fact_refinements_unreachable(n)}
@@ -2839,114 +2929,42 @@ fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$u
         if not control {return fact_slice_capture(n @s)}
     }
     match k {
-        <'ident'> => {
-            return fact_read(@s n)
-        }
+        <'ident'> => fact_read(@s n)
         <'int_lit'|'bool_lit'> => {
-            if fact_shared_literals.length >? 0 {
-                loop shared in fact_shared_literals {
-                    if shared[0] =? n and fact_slot(s shared[1]) >=? 0 {return shared[1]}
-                }
-            }
-            return fact_literal(@s n)
+            if fact_shared_literals.length >? 0 {return fc_shared_lit(n @s)}
+            fact_literal(@s n)
         }
-        <'float_lit'|'null_lit'|'hole'> => {
-            return 0
-        }
-        <'lazy_'> => {
-            if fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
-            if refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
-        }
-        <'dotname'> => {
-            if tkind(ntype(n)) =? 'enum_' and simple_enum(ntype(n)) {
-                let si=CaptureWord(types.ptr[prune(ntype(n))].st)
-                return fact_constant(@s variants.ptr[CaptureWord(structs.ptr[si].variants) + CaptureWord(nodes.ptr[n].aux)].value n)
-            }
-            return 0
-        }
-        <'none_lit'> => {
-            # (also an optional handle's none, `let best:Entity | none = none`: a join with a
-            # member on another path keeps that member as the payload, facts_joins)
-            if (result_active or fact_summary_owner not=? 0 or fact_summary_payload(fact_type(ntype(n))) not=? 0 or tkind(fact_type(ntype(n))) =? 'opt' and (fact_apart_on or mem_handle_type(telem(fact_type(ntype(n)))))) {
-                let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-                fact_add_projection(@s FactProjection(value (-3) false fact_constant(@s 0)))
-                return value
-            }
-            return 0
-        }
-        <'str_lit'> => {return fc_str_lit(n @s)}
-        <'istype'> => {
-            let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-            if nodes.ptr[n].aux =? -3 {return fact_constant(@s 1)}
-            let wanted=if nodes.ptr[n].aux >=? 0 {CaptureWord(nodes.ptr[n].aux)} else if nodes.ptr[n].aux =? -2 {1} else {0}
-            return fact_present_test(@s value wanted)
-        }
-        <'narrow'|'unwrap'> => {
-            let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-            return fact_project(@s value (-4) false ntype(n))
-        }
-        <'field'> => {return fc_field(n @s)}
-        <'tuple'> => {
-            let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-            loop i in [CaptureWord(0)..nkids(n)) {
-                let v=fact_capture(kid(n i) @s)
-                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value i false v))}
-            }
-            return value
-        }
-        <'index'> => {return fc_index(n @s)}
-        <'array'> => {return fc_array(n @s)}
-        <'map_lit'> => {return fc_map_lit(n @s)}
-        <'addr'|'parallel_region'|'exprstmt'> => {
-            return fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-        }
-        <'lambda'|'fnref'|'partial'> => {return fc_lambda_handle(n @s)}
-        <'unary'> => {
-            let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-            if node_op(nodes.ptr[n].op_ext) =? int32(59) and fact_scalar(ntype(n)) {
-                return fact_arithmetic(@s n 'minus' fact_constant(@s 0) a)
-            }
-            return fact_unmodeled(@s n 'unsupported')
-        }
-        <'block'> => {return fc_block(n @s)}
-        <'return_'> => {
-            let r=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-            if ownership_decls.length not=? 0 {r=fact_owner_value(CaptureWord(nodes.ptr[n].a) r @s)}
-            # (the exit drops every owner still live, before the caller reads)
-            if ownership_fact_cleanup and s.live {fact_drop_forget(@s n fact_drop_exit(fact_owner))}
-            if proof_active and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {proof_exit(fact_owner n @s)}
-            if result_active {result_exit(fact_owner r n @s)}
-            if fact_summary_owner not=? 0 and fact_summary_owner =? fact_owner {fact_summary_record(@s r)}
-            # (a membership summary's member pass reads every exit: facts_membership)
-            else if fact_speculating >? 0 and mem_passing(fact_owner) {mem_pass_exit(@s r)}
-            s.live=false
-            return r
-        }
-        <'break_'|'continue_'> => {return fc_break_continue(n @s k =? 'break_')}
-        <'vardecl'> => {return fc_vardecl(n @s)}
-        <'assign'> => {return fc_assign(n @s)}
-        <'if_'> => {return fc_if(n @s mark)}
-        <'and_'|'or_'> => {return fc_logic(n @s mark)}
-        <'while_'|'for_'> => {return fc_loop(n @s)}
-        <'not_'> => {
-            let a=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
-            let v=fact_truth(s a)
-            let b=if v <? 0 {fact_domain(T_BOOL)} else {FactBound(CaptureWord(1) - v CaptureWord(1) - v v =? 0)}
-            return fact_new(@s b FactTerm('kw_not' a 0 n))
-        }
-        <'binary'> => {return fc_binary(n @s)}
-        <'cast'> => {
-            if fact_enum_cast(n) or fact_pointer_cast(n) {
-                fact_capture(CaptureWord(nodes.ptr[n].a) @s);
-                return fact_fresh(@s ntype(n))
-            }
-        }
-        <'conv'> => {return fc_conv(n @s mark)}
-        <'intrinsic'> => {return fc_intrinsic(n @s)}
-        <'call'> => {return fc_call(n @s)}
-        <'coalesce'|'iflet'> => {return fc_coalesce_iflet(n @s mark)}
-        <'match_'> => {return fc_match(n @s)}
-        _ => {}
+        <'float_lit'|'null_lit'|'hole'> => 0
+        <'lazy_'> => fc_lazy(n @s)
+        <'dotname'> => fc_dotname(n @s)
+        <'none_lit'> => fc_none_lit(n @s)
+        <'str_lit'> => fc_str_lit(n @s)
+        <'istype'> => fc_istype(n @s)
+        <'narrow'|'unwrap'> => fc_narrow_unwrap(n @s)
+        <'field'> => fc_field(n @s)
+        <'tuple'> => fc_tuple(n @s)
+        <'index'> => fc_index(n @s)
+        <'array'> => fc_array(n @s)
+        <'map_lit'> => fc_map_lit(n @s)
+        <'addr'|'parallel_region'|'exprstmt'> => fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+        <'lambda'|'fnref'|'partial'> => fc_lambda_handle(n @s)
+        <'unary'> => fc_unary(n @s)
+        <'block'> => fc_block(n @s)
+        <'return_'> => fc_return(n @s)
+        <'break_'|'continue_'> => fc_break_continue(n @s k =? 'break_')
+        <'vardecl'> => fc_vardecl(n @s)
+        <'assign'> => fc_assign(n @s)
+        <'if_'> => fc_if(n @s mark)
+        <'and_'|'or_'> => fc_logic(n @s mark)
+        <'while_'|'for_'> => fc_loop(n @s)
+        <'not_'> => fc_not(n @s)
+        <'binary'> => fc_binary(n @s)
+        <'cast'> => fc_cast(n @s)
+        <'conv'> => fc_conv(n @s mark)
+        <'intrinsic'> => fc_intrinsic(n @s)
+        <'call'> => fc_call(n @s)
+        <'coalesce'|'iflet'> => fc_coalesce_iflet(n @s mark)
+        <'match_'> => fc_match(n @s)
+        _ => fc_opaque_fallback(n @s)
     }
-    fc_opaque_fallback(n @s)
 }

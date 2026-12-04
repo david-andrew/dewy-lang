@@ -584,10 +584,13 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
     let sp=store.ptr
     let sh0=(sp as ptr<int64>) - 3
     let cur_n=NodeWord(sh0[1])
-    if sh0[0] not=? 1 or cur_n >=? NodeWord(sh0[2]) {
+    let cur_cap=NodeWord(sh0[2])
+    if sh0[0] not=? 1 or cur_n >=? cur_cap {
         node_clone_grow(@store)
         sp=store.ptr
-        cur_n=NodeWord(((sp as ptr<int64>) - 3)[1])
+        let shg=(sp as ptr<int64>) - 3
+        cur_n=NodeWord(shg[1])
+        cur_cap=NodeWord(shg[2])
     }
     let lp=lists.ptr
     if ((lp as ptr<int64>) - 3)[0] not=? 1 {
@@ -623,6 +626,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             } else {
                 node_clone_set_l2(@store parent st nl)
                 sp=store.ptr
+                cur_cap=NodeWord(((sp as ptr<int64>) - 1)[0])
                 lp=lists.ptr
             }
             if top =? 0 {break}
@@ -630,11 +634,12 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             item=NodeWord(stk[top])
             continue
         }
-        if cur_n >=? NodeWord(((sp as ptr<int64>) - 1)[0]) {
+        if cur_n >=? cur_cap {
             let sh1=(sp as ptr<int64>) - 3
             sh1[1]=int64(cur_n)
             node_clone_grow(@store)
             sp=store.ptr
+            cur_cap=NodeWord(((sp as ptr<int64>) - 1)[0])
         }
         let c=cur_n
         cur_n += 1
@@ -657,6 +662,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
         } else if tag =? 3 {
             node_clone_set_d(@store (item >> 3) & 0x1FFFFFFF c)
             sp=store.ptr
+            cur_cap=NodeWord(((sp as ptr<int64>) - 1)[0])
             lp=lists.ptr
             dst=sp + c
             src=sp + (item >> 32)
@@ -674,7 +680,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             let pre_done:bool=true
             if na not=? 0 {
                 let cn=sp + na
-                if cur_n <? NodeWord(((sp as ptr<int64>) - 1)[0]) and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
+                if cur_n <? cur_cap and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
                     let c2=cur_n
                     cur_n += 1
                     let d2=sp + c2
@@ -693,7 +699,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             }
             if pre_done and nb not=? 0 {
                 let cn=sp + nb
-                if cur_n <? NodeWord(((sp as ptr<int64>) - 1)[0]) and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
+                if cur_n <? cur_cap and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
                     let c2=cur_n
                     cur_n += 1
                     let d2=sp + c2
@@ -712,7 +718,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
             }
             if pre_done and nc not=? 0 {
                 let cn=sp + nc
-                if cur_n <? NodeWord(((sp as ptr<int64>) - 1)[0]) and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
+                if cur_n <? cur_cap and ((cn as ptr<uint64>)[3] | uint64<overflow='wrap'>(NodeWord(cn[0].c) | NodeWord(cn[0].nlist) | NodeWord(cn[0].op_ext >> uint32(8)))) =? uint64(0) {
                     let c2=cur_n
                     cur_n += 1
                     let d2=sp + c2
@@ -729,7 +735,7 @@ node_clone_tree=(@store:array<Node> @lists:array<int32> root0:NodeWord):>int64=>
                     nc=0
                 } else {pre_done=false}
             }
-            if pre_done and nd_ =? 0 and nl1 >? 0 and nl1 <=? 8 and cur_n + nl1 <=? NodeWord(((sp as ptr<int64>) - 1)[0]) {
+            if pre_done and nd_ =? 0 and nl1 >? 0 and nl1 <=? 8 and cur_n + nl1 <=? cur_cap {
                 let lh=(lp as ptr<int64>) - 3
                 let st=NodeWord(lh[1])
                 if st + nl1 <=? NodeWord(lh[2]) {

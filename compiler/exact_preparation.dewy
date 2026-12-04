@@ -621,6 +621,10 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
     if exact_stk_cap <? 256 {exact_stk_grow(256)}
     let np=nodes.ptr
     let stk=exact_stk_p
+    let stk_cap=exact_stk_cap
+    let em=exact_marks_p
+    let eml=exact_marks_len
+    let meas=exact_measure_on
     let sp:PrepareWord=0
     let item:PrepareWord=(root0 << 32) | (if store0 {2} else {0})
     loop true {
@@ -628,16 +632,16 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             let n=item >> 32
             if (item & 4) not=? 0 {
                 if exact_prep_post(n owner np[n].kind (item >> 4) & 63) {
-                    np=nodes.ptr
+                    np=nodes.ptr; em=exact_marks_p; eml=exact_marks_len
                     item=(n << 32) | (item & 2)
                     continue
                 }
-                np=nodes.ptr
+                np=nodes.ptr; em=exact_marks_p; eml=exact_marks_len
             }
-            if (exact_marks_p[n] & 3) =? 1 {
+            if (em[n] & 3) =? 1 {
                 if (item & 2) not=? 0 or (np[n].kind =? 'conv' and (PrepareWord(np[n].flags) & NF_EXPLICIT_INTEGER) not=? 0) {
                     exact_store(n owner)
-                    np=nodes.ptr
+                    np=nodes.ptr; em=exact_marks_p; eml=exact_marks_len
                 }
             }
             if (item & 8) not=? 0 {
@@ -649,13 +653,12 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             continue
         }
         let n=item >> 32
-        if n >=? exact_marks_len {exact_reserve(n)}
-        let em=exact_marks_p
+        if n >=? eml {exact_reserve(n); em=exact_marks_p; eml=exact_marks_len}
         let m=em[n]
         if (m & 4) not=? 0 {
             if (item & 2) not=? 0 and (m & 3) =? 1 {
                 exact_prep_revisited(n owner true)
-                np=nodes.ptr
+                np=nodes.ptr; em=exact_marks_p; eml=exact_marks_len
             }
             if sp =? 0 {break}
             sp -= 1
@@ -665,13 +668,13 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
         em[n]=m | 4
         let nd=np + n
         let ki=PrepareWord(EXACT_KINFO_TAB[(nd as ptr<uint8>)[0]])
-        if (ki & 255) =? 0 and not exact_measure_on {
+        if (ki & 255) =? 0 and not meas {
             let mask=ki >> 8
             if mask not=? 0 {
                 if (mask & 16) not=? 0 {
                     let nk=PrepareWord(nd[0].nlist)
                     if nk >? 0 {
-                        if sp + nk + 4 >? exact_stk_cap {exact_stk_grow(sp + nk + 4); stk=exact_stk_p}
+                        if sp + nk + 4 >? stk_cap {exact_stk_grow(sp + nk + 4); stk=exact_stk_p; stk_cap=exact_stk_cap}
                         let lbase=PrepareWord(nd[0].list)
                         let lp=lists.ptr
                         let i=nk
@@ -689,27 +692,28 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                         }
                     }
                 }
-                if (mask & 4) not=? 0 {
-                    let cc=PrepareWord(nd[0].c)
-                    if cc >? 0 {
-                        let cnd=np + cc
-                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
-                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                            if sp + 3 >? exact_stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p}
-                            stk[sp]=int64((cc << 32) | 2)
-                            sp += 1
+                if (mask & 6) not=? 0 {
+                    if sp + 3 >? stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p; stk_cap=exact_stk_cap}
+                    if (mask & 4) not=? 0 {
+                        let cc=PrepareWord(nd[0].c)
+                        if cc >? 0 {
+                            let cnd=np + cc
+                            let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                            if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                                stk[sp]=int64((cc << 32) | 2)
+                                sp += 1
+                            }
                         }
                     }
-                }
-                if (mask & 2) not=? 0 {
-                    let cb=PrepareWord(nd[0].b)
-                    if cb >? 0 {
-                        let cnd=np + cb
-                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
-                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                            if sp + 2 >? exact_stk_cap {exact_stk_grow(sp + 2); stk=exact_stk_p}
-                            stk[sp]=int64((cb << 32) | 2)
-                            sp += 1
+                    if (mask & 2) not=? 0 {
+                        let cb=PrepareWord(nd[0].b)
+                        if cb >? 0 {
+                            let cnd=np + cb
+                            let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                            if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                                stk[sp]=int64((cb << 32) | 2)
+                                sp += 1
+                            }
                         }
                     }
                 }
@@ -735,7 +739,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             let ktag=exact_prep_pre_rewrite(n nd[0].kind)
             ki=PrepareWord(EXACT_KINFO_TAB[uint8<overflow='wrap'>(ktag)])
             kf=ki & 255
-            np=nodes.ptr; nd=np + n
+            np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
         }
         if (kf & 1) not=? 0 {
             if exact_collect_writes {exact_push_lower_site(n)}
@@ -746,9 +750,9 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 continue
             }
         }
-        if exact_measure_on {
+        if meas {
             exact_prep_measure(n owner (item & 2) not=? 0)
-            np=nodes.ptr; nd=np + n
+            np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
         }
         # eflags: 1=math, 2=operator, 4=cmp, 8=conversion, 16=policy, 32=control
         let eflags:PrepareWord=(kf & 8) << 2
@@ -761,7 +765,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             }
             else {
                 eflags=exact_prep_pre(n owner k)
-                np=nodes.ptr; nd=np + n
+                np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
             }
         }
         let has_post:PrepareWord=kf & 4
@@ -805,7 +809,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             }
         }
         if (has_post | has_ctrl) not=? 0 {
-            if sp + 6 >? exact_stk_cap {exact_stk_grow(sp + 6); stk=exact_stk_p}
+            if sp + 6 >? stk_cap {exact_stk_grow(sp + 6); stk=exact_stk_p; stk_cap=exact_stk_cap}
             stk[sp]=int64(item | 1 | has_post | has_ctrl | (eflags << 4))
             sp += 1
         }
@@ -815,7 +819,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 let nk=PrepareWord(nd[0].nlist)
                 if nk >? 0 {
                     let need=sp + nk + 4
-                    if need >? exact_stk_cap {exact_stk_grow(need); stk=exact_stk_p}
+                    if need >? stk_cap {exact_stk_grow(need); stk=exact_stk_p; stk_cap=exact_stk_cap}
                     let lbase=PrepareWord(nd[0].list)
                     let lp=lists.ptr
                     let cstore:PrepareWord=if (eflags & 1) =? 0 and k not=? 'block' and k not=? 'match_' {2} else {0}
@@ -834,27 +838,28 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     }
                 }
             }
-            if (mask & 4) not=? 0 {
-                let cc=PrepareWord(nd[0].c)
-                if cc >? 0 {
-                    let cnd=np + cc
-                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
-                    if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                        if sp + 3 >? exact_stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p}
-                        stk[sp]=int64((cc << 32) | (if (eflags & 32) =? 0 {2} else {0}))
-                        sp += 1
+            if (mask & 6) not=? 0 {
+                if sp + 3 >? stk_cap {exact_stk_grow(sp + 3); stk=exact_stk_p; stk_cap=exact_stk_cap}
+                if (mask & 4) not=? 0 {
+                    let cc=PrepareWord(nd[0].c)
+                    if cc >? 0 {
+                        let cnd=np + cc
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                            stk[sp]=int64((cc << 32) | (if (eflags & 32) =? 0 {2} else {0}))
+                            sp += 1
+                        }
                     }
                 }
-            }
-            if (mask & 2) not=? 0 {
-                let cb=PrepareWord(nd[0].b)
-                if cb >? 0 {
-                    let cnd=np + cb
-                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
-                    if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                        if sp + 2 >? exact_stk_cap {exact_stk_grow(sp + 2); stk=exact_stk_p}
-                        stk[sp]=int64((cb << 32) | (if (eflags & 39) =? 0 {2} else {0}))
-                        sp += 1
+                if (mask & 2) not=? 0 {
+                    let cb=PrepareWord(nd[0].b)
+                    if cb >? 0 {
+                        let cnd=np + cb
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                            stk[sp]=int64((cb << 32) | (if (eflags & 39) =? 0 {2} else {0}))
+                            sp += 1
+                        }
                     }
                 }
             }

@@ -229,24 +229,17 @@ retain=(v:LSWord t0:LSWord):>void=>$unsafe {
         endc();
         return
     }
-    if not opt_release or (not rc_assume_mt and not rc_assume_st) {
+    if not opt_release or not rc_assume_mt {
         # (one call in the IR, which the code generator does inline when it can: CALL_RC_INC)
         e_call1(rt("__rc_inc") v -1);
-        ir.code.ptr[ir.code.length - 1].c = CALL_RC_INC;
-        note_mt_active();
+        let ci=ir.code.ptr + (ir.code.length - 1)
+        ci[0].c = CALL_RC_INC
+        if rc_assume_st {ci[0].ty = int32(-3)}
+        else {note_mt_active();}
         return
     # during a parallel job refcounts must be updated atomically (out of line)
     }
-    if rc_assume_mt {
-        e_call1(rt("__rc_inc") v -1);
-        return
-    }
-    iff(e_bin('ne' VI v e_iconst(0)));
-    let rc=hdr_load(v 0)
-    iff(e_bin('gts' VI rc e_iconst(0)));
-    hdr_store(v 0 e_addi(rc 1));
-    endc();
-    endc();
+    e_call1(rt("__rc_inc") v -1);
 }
 # A helper's loop over owning elements: every element takes the same path, so spell
 # it out instead of the compact register-preserving call of ordinary release sites.
@@ -318,26 +311,15 @@ release=(v:LSWord t0:LSWord):>void=>$unsafe {
         release_element(v t);
         return
     }
-    if not opt_release or (not rc_assume_mt and not rc_assume_st) {
+    if not opt_release or not rc_assume_mt {
         release_call(v t);
-        ir.code.ptr[ir.code.length - 1].c = CALL_RC_DEC;
-        note_mt_active();
+        let ci=ir.code.ptr + (ir.code.length - 1)
+        ci[0].c = CALL_RC_DEC
+        if rc_assume_st {ci[0].ty = int32(-3)}
+        else {note_mt_active();}
         return
     }
-    if rc_assume_mt {
-        release_call(v t);
-        return
-    }
-    iff(e_bin('ne' VI v e_iconst(0)));
-    let rc=hdr_load(v 0)
-    iff(e_bin('gts' VI rc e_iconst(0)));
-    iff(e_bin('gts' VI rc e_iconst(1)));
-    hdr_store(v 0 e_addi(rc -1));
-    els();
-    release_last(v t);
-    endc();
-    endc();
-    endc();
+    release_call(v t);
 }
 release_call=(v:LSWord t:LSWord):>void=>$unsafe {
     if types.ptr[t].kind =? 'array' and is_managed(LSWord(types.ptr[t].elem)) {e_call1(lf_helper(HK.arrrel t 0) v -1);}
@@ -376,7 +358,9 @@ copy_at=(addr:LSWord t0:LSWord):>void=>$unsafe {
     let t=quantity_base(t0)
     if not is_managed(t) {return}
     if vc(t) =? VC_INT {
-        e_store(addr 0 copy_ref(e_load(VI addr 0 ptr_size) t) ptr_size);
+        let orig=e_load(VI addr 0 ptr_size)
+        let copied=copy_ref(orig t)
+        if copied not=? orig {e_store(addr 0 copied ptr_size);}
         return
     }
     env_guard(addr t);

@@ -66,6 +66,7 @@ from p"native_debug.dewy" import (sym_name)
 from p"ownership.jo" import (ownership_consumers ownership_decls ownership_hooks ownership_prints)
 from p"ownership_lower.dewy" import (owner_stride)
 from p"ownership_types.dewy" import (ownership_callable_cap ownership_copyable ownership_type)
+from p"parallel_lower.jo" import (parallel_serial)
 from p"partition.jo" import (partition_active)
 from p"pcheck_drive.dewy" import (pc_restore)
 from p"refine.jo" import (ref_arm_checks ref_narrowing ref_predicates ref_self_active ref_union_arms refine_active refine_owners str_sets)
@@ -5629,9 +5630,34 @@ bl_post_emit_ok=(fi:BlWord body:BlWord):>bool=>$unsafe {
     true
 }
 
+bl_hdr_copy_input_ok=(decl:BlWord body:BlWord p:BlWord fl:BlWord):>bool=>$unsafe {
+    if decl <? -999999 {return bl_hdr_copy_input_ok(0 body p fl)}
+    let is_dewy_fn=decl not=? 0 and files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
+    if not is_dewy_fn or (fl & LF_MUTPARAM) not=? 0 {return false}
+    # Verify that a synthetic copy_bindings vardecl in the body prefix consumes p.
+    loop bi in [0..nkids(body)) {
+        let st=kid(body bi)
+        if nodes.ptr[st].kind not=? 'vardecl' or node_aux2(nodes.ptr[st].op_ext) not=? 1 {break}
+        let bl:BlWord=BlWord(nodes.ptr[st].sym)
+        let biv:BlWord=BlWord(nodes.ptr[st].b)
+        if bl >=? 0 and copy_bindings.has(bl) and biv >? 0 and nodes.ptr[biv].kind =? 'ident' and nodes.ptr[biv].aux =? 1 and BlWord(nodes.ptr[biv].sym) =? p {return true}
+    }
+    false
+}
+
+bl_hdr_member_blocked=(fi:BlWord):>bool=>$unsafe {
+    if fi <? -999999 {return bl_hdr_member_blocked(0)}
+    (member_compact_owners.length >? 0 and member_compact_owners.has(fi)) or ((member_trace or not member_compact_enabled) and member_seen_owners.length >? 0 and member_seen_owners.has(fi))
+}
+
+bl_hdr_own_blocked=(decl:BlWord):>bool=>$unsafe {
+    if decl <? -999999 {return bl_hdr_own_blocked(0)}
+    (ownership_consumers.length >? 0 and ownership_consumers.has(decl)) or (ownership_hooks.length >? 0 and (ownership_hooks.get(decl) ?? 0) >? 1)
+}
+
 bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     if want_loop_watch or partition_active or fi =? runtime_memeq or fi =? runtime_streq {return false}
-    if (member_compact_owners.length >? 0 and member_compact_owners.has(fi)) or ((member_trace or not member_compact_enabled) and member_seen_owners.length >? 0 and member_seen_owners.has(fi)) {return false}
+    if (member_compact_owners.length >? 0 or member_seen_owners.length >? 0) and bl_hdr_member_blocked(fi) {return false}
     let fp=fns.ptr + fi
     let is_ok_lam=false
     if fp[0].kind =? FK_LAMBDA {
@@ -5659,9 +5685,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_fn_has_alias=false
     if bl_tok_epoch not=? lower_epoch or bl_ty_info.length <=? types.length {bl_ensure_tinfo()}
     let tip=bl_ty_info.ptr
-    if ownership_decls.length not=? 0 and decl not=? 0 {
-        if (ownership_consumers.length >? 0 and ownership_consumers.has(decl)) or (ownership_hooks.length >? 0 and (ownership_hooks.get(decl) ?? 0) >? 1) {return false}
-    }
+    if ownership_decls.length not=? 0 and decl not=? 0 and bl_hdr_own_blocked(decl) {return false}
     let rtp0:BlWord=BlWord(fp[0].ret)
     let rtp:BlWord=if types.ptr[rtp0].kind =? 'var' {prune(rtp0)} else {rtp0}
     let rinfo:BlWord=0
@@ -5698,18 +5722,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             if (fl & LF_MUTPARAM) =? 0 and (fl & LF_ASSIGNED) not=? 0 and (pinfo & 16) not=? 0 {return false}
             if (pinfo & 64) not=? 0 and (fl & LF_ASSIGNED) not=? 0 {bl_scan_mut_math=true}
             if copies_on and copy_inputs.length >? 0 and copy_inputs.has(p) {
-                let is_dewy_fn=decl not=? 0 and files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
-                if not is_dewy_fn or (fl & LF_MUTPARAM) not=? 0 {return false}
-                # Verify that a synthetic copy_bindings vardecl in the body prefix consumes p.
-                let found=false
-                loop bi in [0..nkids(body)) {
-                    let st=kid(body bi)
-                    if nodes.ptr[st].kind not=? 'vardecl' or node_aux2(nodes.ptr[st].op_ext) not=? 1 {break}
-                    let bl:BlWord=BlWord(nodes.ptr[st].sym)
-                    let biv:BlWord=BlWord(nodes.ptr[st].b)
-                    if bl >=? 0 and copy_bindings.has(bl) and biv >? 0 and nodes.ptr[biv].kind =? 'ident' and nodes.ptr[biv].aux =? 1 and BlWord(nodes.ptr[biv].sym) =? p {found=true; break}
-                }
-                if not found {return false}
+                if not bl_hdr_copy_input_ok(decl body p fl) {return false}
             }
             if (fl & LF_MUTPARAM) =? 0 and (pinfo & 12) =? 8 {bl_scan_has_float=true}
         }
@@ -8518,9 +8531,16 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             bl_eval_call_load_flt_args(sym  na  lbase  npt  mm  int_i  base_off)
         }
     }
-    let target_lf:BlWord=-1
-    if bl_cur_has_cb {target_lf=callback_calls.get(callback_key(bl_cur_lf  e)) ?? (-1)}
-    if target_lf <? 0 {target_lf=lf_of_inst(sym)}
+    let target_lf:BlWord=if not bl_cur_has_cb and (cfl >> 8) >? 0 {(cfl >> 8) - 1} else {-1}
+    if target_lf <? 0 {
+        if bl_cur_has_cb {target_lf=callback_calls.get(callback_key(bl_cur_lf  e)) ?? (-1)}
+        if target_lf <? 0 {
+            target_lf=lf_of_inst(sym)
+            if not bl_cur_has_cb and not parallel_serial and not fused_on and target_lf >=? 0 and target_lf <? 4194303 and sym <? bl_cm_len {
+                bl_cm_p[sym].flags=int32<overflow='wrap'>(cfl | ((target_lf + 1) << 8))
+            }
+        }
+    }
     let epos=BlWord(nodes.ptr[e].pos)
     if epos not=? 0 and epos not=? bl_last_src_pos {bl_set_pos_body(epos)}
     bl_call_pos(target_lf)
@@ -12895,6 +12915,15 @@ bl_eval_exact=(e:BlWord):>void=>$unsafe {
     bl_eval_dispatch(e)
 }
 
+bl_eval_null=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_null(0); return}
+    if bl_sp_mode {
+        let t0:BlWord=BlWord(nodes.ptr[e].type)
+        if (bl_ty_info.ptr[t0] & 1) =? 0 {bl_eval_null_sp_miss(t0); return}
+    }
+    b16(0xC031)
+}
+
 bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
     let k=nodes.ptr[e].kind
     if bl_sp_mode {bl_scan_nodes += 1}
@@ -12916,13 +12945,7 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
             mov_imm(RAX  XWord(nodes.ptr[e].ival))
         }
         <'float_lit'> => bl_eval_float(e)
-        <'null_lit'> => {
-            if bl_sp_mode {
-                let t0:BlWord=BlWord(nodes.ptr[e].type)
-                if (bl_ty_info.ptr[t0] & 1) =? 0 {bl_eval_null_sp_miss(t0); return}
-            }
-            b16(0xC031)
-        }
+        <'null_lit'> => bl_eval_null(e)
         <'none_lit'> => bl_eval_none(e)
         <'str_lit'> => bl_eval_str(e)
         <'fnref'> => bl_eval_fnref(e)

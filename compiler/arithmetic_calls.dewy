@@ -38,7 +38,26 @@ from p"ast.jo" import (NF_CHECKED NF_U64 add_flag has_flag mk nodes set_list)
 
 ArithmeticCallsWord:type=int64<overflow='wrap'>
 
+let ac_id_div:int64=0
+let ac_id_fdiv:int64=0
+let ac_id_mod:int64=0
+let ac_id_pow:int64=0
+let ac_id_ppow:int64=0
+let ac_id_mpow2:int64=0
+let ac_id_dpow2:int64=0
+
+ac_init_ids=():>void=>{
+    ac_id_div=intern("__dewy_divide")
+    ac_id_fdiv=intern("__floor_div")
+    ac_id_mod=intern("__floor_mod")
+    ac_id_pow=intern("__dewy_power")
+    ac_id_ppow=intern("__dewy_policy_power")
+    ac_id_mpow2=intern("__floor_mod_pow2")
+    ac_id_dpow2=intern("__floor_div_pow2")
+}
+
 dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int64=>$unsafe {
+    if ac_id_div =? 0 {ac_init_ids()}
     let literal_divisor=nodes.ptr[args[1]].kind =? 'int_lit'
     # (t/°C: a unit written by name)
     let q_name_a=quantity_name_syntax(args[0])
@@ -48,7 +67,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         let hint:ArithmeticCallsWord=0
         if i =? 0 and is_quantity(expected) and is_float(quantity_base(expected)) {hint=expected}
         if expected not=? 0 and is_float(expected) and nodes.ptr[arg].kind =? 'float_lit' {hint=expected}
-        else if i =? 0 and expected not=? 0 and is_numeric(expected) and name not=? intern("__dewy_divide") {hint=expected}
+        else if i =? 0 and expected not=? 0 and is_numeric(expected) and name not=? ac_id_div {hint=expected}
         check_expr(arg hint);
         checked.push(last_checked)
         add_flag(last_checked NF_CHECKED)
@@ -69,7 +88,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         if nodes.ptr[b].kind =? 'float_lit' and node_sval(nodes.ptr[b].op_ext) not=? 0 and is_lit(b) {exact_decimal(b);}
     }
     if (is_quantity(ntype(a)) or is_quantity(ntype(b))) and quantity_record_operand(prune(ntype(a)) prune(ntype(b))) {
-        let op=if name =? intern("__dewy_divide") {"/"} else if name =? intern("__floor_div") {"//"} else if name =? intern("__floor_mod") {"%"} else {"**"}
+        let op=if name =? ac_id_div {"/"} else if name =? ac_id_fdiv {"//"} else if name =? ac_id_mod {"%"} else {"**"}
         nodes[n] = Node(kind = 'binary' pos = nodes.ptr[n].pos a = int32<overflow='wrap'>(a) b = int32<overflow='wrap'>(b))
         let r=op_overload(n op)
         if r not=? 0 {return r}
@@ -82,7 +101,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         quantity_right_literal_slot=q_name_b
         return quantity_arithmetic(n name a b expected)
     }
-    if name =? intern("__dewy_divide") {
+    if name =? ac_id_div {
         let ta=prune(ntype(a))
         let tb=prune(ntype(b))
         let pos=nodes.ptr[n].pos
@@ -113,8 +132,8 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         }
         return check_expr(n expected)
     }
-    let modulo=name =? intern("__floor_mod")
-    let power=name =? intern("__dewy_power")
+    let modulo=name =? ac_id_mod
+    let power=name =? ac_id_pow
     # (an integer base with a negative constant exponent is a rational: 2^(-2) is 1/(2^2))
     if power and (is_int(prune(ntype(a))) or bundled_bigint_type(prune(ntype(a)))) {
         let [known k]=integer_constant(b)
@@ -176,7 +195,7 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
         return exact_int_result(n)
     }
     if policy not=? 0 or not power and exact_type(ntype(a) nodes.ptr[n].pos) {
-        if power {helper=intern("__dewy_policy_power")}
+        if power {helper=ac_id_ppow}
         else {
             let t=prune(ntype(a))
             coerce(b t);
@@ -191,11 +210,11 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     let divisor=nodes.ptr[b].ival
     if not power and literal_divisor and nodes.ptr[b].kind =? 'int_lit' and divisor >? 0 and not has_flag(b NF_U64) and (divisor & (divisor - 1)) =? 0 {
         if modulo {
-            helper=intern("__floor_mod_pow2")
+            helper=ac_id_mpow2
             nodes[b].ival = divisor - 1
         }
         else {
-            helper=intern("__floor_div_pow2")
+            helper=ac_id_dpow2
             let shift:ArithmeticCallsWord=0
             loop divisor >? 1 {
                 divisor=divisor >> 1

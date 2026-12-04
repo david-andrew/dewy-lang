@@ -235,6 +235,35 @@ vd_post_rare=(s:VWord l:VWord b:VWord unit:VWord):>void=>$unsafe {
     if unit not=? 0 {vd_tk_bindings[0][l]=s}
     if b not=? 0 and vd_watch[0].quaternions >? 0 and vd_quat_nodes[0].has(b) {vd_quat_locals[0][l]=true}
 }
+vd_default_init=(s:VWord t:VWord pos:VWord dewy:bool):>bool=>$unsafe {
+    if s <? -999999 {return vd_default_init(0 t pos dewy)}
+    if vd_refining[0] and vd_kind(t) =? 'refined' {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    # (Dewy's `let x:T` without a value: given one on every path before it is read)
+    let unset=dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
+    # (x: T, a struct with default field values: it starts with them, as T() would)
+    if vd_nodes[0].ptr[s].b =? 0 {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    unset
+}
+vd_bad_type_error=(s:VWord t:VWord tk:TK):>void=>$unsafe {
+    if s <? -999999 {vd_bad_type_error(0 t tk); return}
+    if tk =? 'void_' {decl_error(s t 3)}
+    if tk =? 'null_' {decl_error(s t 4)}
+    if tk =? 'typeval' or tk =? 'module' {decl_error(s t 5)}
+}
+vd_post_tail=(s:VWord l:VWord t:VWord tk:TK b:VWord sfl:VWord typed:bool dewy:bool unset:bool saux2:int32):>void=>$unsafe {
+    if s <? -999999 {vd_post_tail(0 l t tk b sfl typed dewy unset saux2); return}
+    if not typed and dewy {
+        if t =? vd_str_type[0] {decl_after(s l t 6)}
+        else if t =? vd_math_int_type[0] {decl_after(s l t 7)}
+    }
+    if (sfl & 262144) not=? 0 and b not=? 0 and dewy {decl_after(s l t 8)}
+    if t =? vd_math_int_type[0] and b not=? 0 and not unset {format_word_define(s l)}
+    if unset {decl_after(s l t 9)}
+    if vd_ide[0] and not typed {decl_after(s l t 10)}
+    if saux2 =? 1792 {decl_after(s l t 11)}
+    if tk =? 'generator' {decl_after(s l t 13)}
+    if tk =? 'struct_' and dewy and b not=? 0 and vd_refining[0] and vd_structs[0].ptr[VWord(vd_types[0].ptr[tu_prune(t)].st)].name =? "NDArray" {decl_after(s l t 14)}
+}
 # (LF_DECL 512, LF_QUIET 65536, LF_CONST 131072, LF_VALUEPARAM 524288: a constant's
 # 197120, a loop count's 66048; NF_RDONLY 262144, NF_LOOPCOUNT 33554432, NF_LITERAL
 # 256. The commonest tests are written out: a call costs more than they do.)
@@ -248,10 +277,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
         let bn0=vd_nodes[0].ptr + sb0
         need_forms=(VWord(bn0[0].flags) & 1) not=? 0 or (bn0[0].op_ext >> uint32(8)) not=? uint32(0) or bn0[0].kind =? 'propagate'
     }
-    if need_forms and vd_forms(s) {return}
-    let sn=vd_nodes[0].ptr + s
-    let pos=VWord(sn[0].pos)
-    let typed=sn[0].a not=? 0
+    if need_forms {
+        if vd_forms(s) {return}
+        sn0=vd_nodes[0].ptr + s
+        sa0=VWord(sn0[0].a)
+        sb0=VWord(sn0[0].b)
+    }
+    let pos=VWord(sn0[0].pos)
+    let typed=sa0 not=? 0
     let pf=pos >> 40
     let dewy=pos >? 0 and pf <? vd_files[0].length and vd_files[0].ptr[pf].is_dewy
     let t:VWord=0
@@ -259,35 +292,36 @@ vd_decl=(s:VWord):>void=>$unsafe {
         t=decl_binding_type(s)
         # (a combined loop's counter whose end is `int` keeps its value's type)
         typed=t not=? 0
+        sb0=VWord(vd_nodes[0].ptr[s].b)
     }
     let unset=false
-    if vd_nodes[0].ptr[s].b =? 0 and t not=? 0 {
-        if vd_refining[0] and vd_kind(t) =? 'refined' {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
-        # (Dewy's `let x:T` without a value: given one on every path before it is read)
-        unset=dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0 and decl_form(s 9)
-        # (x: T, a struct with default field values: it starts with them, as T() would)
-        if vd_nodes[0].ptr[s].b =? 0 {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(struct_default(t pos))}
+    if sb0 =? 0 and t not=? 0 {
+        unset=vd_default_init(s t pos dewy)
+        sb0=VWord(vd_nodes[0].ptr[s].b)
     }
     let literal_init=false
     let unit:VWord=0
     let tk_for:VWord=-1
     let tk:TK='void_'
-    let b0=VWord(vd_nodes[0].ptr[s].b)
+    let b0=sb0
     if b0 not=? 0 {
         # (growth's reading of the value starts here: a whole literal start is noted, and
         # a loop carrying an exact binding, or a reading left over, asks the host)
         let ik=vd_nodes[0].ptr[b0].kind
-        let c=vd_context[0]
-        if vd_growth_pending[0] not=? 0 or (not typed and (ik =? 'float_lit' or ((vd_watch[0].growth >? 0 or vd_decimal_cached[0] not=? 0) and c >=? 0 and vd_contexts[0].ptr[c].loop_depth >? 0 and dewy))) {decl_after(s 0 0 1);}
-        else {vd_growth_whole[0]=not typed and ik =? 'int_lit'}
-        let b1=VWord(vd_nodes[0].ptr[s].b)
-        if t =? 0 and dewy {
+        let b1=b0
+        if vd_growth_pending[0] not=? 0 or (not typed and (ik =? 'float_lit' or (dewy and (vd_watch[0].growth >? 0 or vd_decimal_cached[0] not=? 0) and vd_context[0] >=? 0 and vd_contexts[0].ptr[vd_context[0]].loop_depth >? 0))) {
+            decl_after(s 0 0 1)
+            b1=VWord(vd_nodes[0].ptr[s].b)
+        } else {
+            vd_growth_whole[0]=not typed and ik =? 'int_lit'
+        }
+        if dewy and t =? 0 {
             let ik1=vd_nodes[0].ptr[b1].kind
             if ik1 =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {t=list_local_hint(s decimal_root() vd_sibling_block[0])}
             if ik1 =? 'binary' or ik1 =? 'unary' {unit=vd_literal_unit(b1)}
         }
         let t_prim=t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types
-        let is_union=t not=? 0 and not t_prim and dewy and vd_union(t)
+        let is_union=dewy and t not=? 0 and not t_prim and vd_union(t)
         let literal:VWord=0
         if is_union {literal=sibling_syntax_type(b1)}
         let et=decl_values(b1 t)
@@ -323,14 +357,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
             tk=k; tk_for=t
             if k =? 'tuple' and vd_sibling_literals[0].length >? 0 and vd_sibling_literals[0].has(VWord(vd_nodes[0].ptr[s].b)) {t=decl_sibling(s t 1)}
             # (`let s = Circle[...]` that the block later gives a Square: their union, followed)
-            else if k =? 'struct_' and dewy and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
+            else if dewy and k =? 'struct_' and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
             # (NF_LITERAL 256: the literal's default, or float64 for a decimal a float was written to)
             if VWord(vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[s].b)].flags) & 256 not=? 0 {
                 t=decl_literal(s)
                 literal_init=true
             }
             # (`let total = 0.0kWh`, exact until a float quantity is written to it, as a plain decimal)
-            if k =? 'quantity' and dewy {
+            if dewy and k =? 'quantity' {
                 t=decl_quantity_literal(s t)
                 literal_init=true
             }
@@ -340,20 +374,21 @@ vd_decl=(s:VWord):>void=>$unsafe {
     }
     if vd_effects[0] and not typed {t=decl_storage(s t)}
     # (a value parameter's binding keeps its integer refinement: `s:-1|1` stays one)
-    let soe0=vd_nodes[0].ptr[s].op_ext
-    if not typed and vd_refining[0] and (soe0 >> uint32(8)) not=? uint32(0) and node_aux2(soe0) =? 1 and vd_nodes[0].ptr[s].b not=? 0 {t=decl_value_param(s t)}
+    if not typed and vd_refining[0] {
+        let sn_vp=vd_nodes[0].ptr + s
+        let soe0=sn_vp[0].op_ext
+        if (soe0 >> uint32(8)) not=? uint32(0) and node_aux2(soe0) =? 1 and sn_vp[0].b not=? 0 {t=decl_value_param(s t)}
+    }
     if t =? 0 {decl_error(s 0 2)}
     if unit not=? 0 {t=decl_temperature(s t unit)}
     if t not=? tk_for {tk=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}}
-    if tk =? 'void_' {decl_error(s t 3)}
-    if tk =? 'null_' {decl_error(s t 4)}
-    if tk =? 'typeval' or tk =? 'module' {decl_error(s t 5)}
+    if tk =? 'void_' or tk =? 'null_' or tk =? 'typeval' or tk =? 'module' {vd_bad_type_error(s t tk)}
     let l=new_local(VWord(vd_nodes[0].ptr[s].name) t pos)
     if vd_sibling_pending[0].length >? 0 {decl_after(s l t 3)}
     if vd_flow_next[0] not=? 0 {vd_flow_local[0]=l}
-    if not typed and tk =? 'array' and dewy and list_sites.length >? 0 and list_sites.has(pos) {decl_after(s l t 4)}
+    if dewy and not typed and tk =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {decl_after(s l t 4)}
     if literal_init and (tk =? 'struct_' or tk =? 'quantity' or vd_watch[0].decimal_adapted >? 0) {decl_after(s l t 4)}
-    if vd_growth_pending[0] not=? 0 or (not typed and tk =? 'struct_' and dewy and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
+    if vd_growth_pending[0] not=? 0 or (dewy and not typed and tk =? 'struct_' and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
     let sn2=vd_nodes[0].ptr + s
     let b=VWord(sn2[0].b)
     if unit not=? 0 or (b not=? 0 and vd_watch[0].quaternions >? 0) {vd_post_rare(s l b unit)}
@@ -366,15 +401,7 @@ vd_decl=(s:VWord):>void=>$unsafe {
     lp[0].flags=int32<overflow='wrap'>(lfl)
     if (sfl & 262144) not=? 0 {lp[0].const_init=int32<overflow='wrap'>(b)}
     sn2[0].sym=int32<overflow='wrap'>(l)
-    if not typed and dewy {
-        if t =? vd_str_type[0] {decl_after(s l t 6)}
-        else if t =? vd_math_int_type[0] {decl_after(s l t 7)}
+    if dewy or unset or vd_ide[0] or saux2 =? 1792 or tk =? 'generator' or (t =? vd_math_int_type[0] and b not=? 0) {
+        vd_post_tail(s l t tk b sfl typed dewy unset saux2)
     }
-    if (sfl & 262144) not=? 0 and b not=? 0 and dewy {decl_after(s l t 8)}
-    if t =? vd_math_int_type[0] and b not=? 0 and not unset {format_word_define(s l)}
-    if unset {decl_after(s l t 9)}
-    if vd_ide[0] and not typed {decl_after(s l t 10)}
-    if saux2 =? 1792 {decl_after(s l t 11)}
-    if tk =? 'generator' {decl_after(s l t 13)}
-    if tk =? 'struct_' and dewy and b not=? 0 and vd_refining[0] and vd_structs[0].ptr[VWord(vd_types[0].ptr[tu_prune(t)].st)].name =? "NDArray" {decl_after(s l t 14)}
 }

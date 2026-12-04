@@ -234,6 +234,27 @@ const LX_STR_SPEC:array<uint8 length=256>=[
 # Private bounded AVX2 scanner for top-level lazy bodies; lowered on x86-64 AVX2 to findb(-6).
 __lx_next_line0_fast=(_p:ptr<uint8> _i:int64 _n:int64):>int64=>-1
 
+let lx_unit_single_end:LexHelpWord=-1
+let lx_span_u_starts:array<int64>=[]
+let lx_span_u_ends:array<int64>=[]
+let lx_span_u_idx:LexHelpWord=0
+
+lx_set_unit_single_end=(e:LexHelpWord):>LexHelpWord=>{
+    let prev=lx_unit_single_end
+    lx_unit_single_end=e
+    prev
+}
+
+lx_span_units_clear=():>void=>{
+    if lx_span_u_starts.length >? 0 {__set_len(lx_span_u_starts 0); __set_len(lx_span_u_ends 0)}
+    lx_span_u_idx=0
+}
+
+lx_span_units_push=(s:LexHelpWord e:LexHelpWord):>void=>{
+    lx_span_u_starts.push(s)
+    lx_span_u_ends.push(e)
+}
+
 # The lazy body extends through deeper lines and quoted text.
 lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
     let p=lx_p
@@ -263,6 +284,16 @@ lx_body_end=(from_:LexHelpWord header_indent:LexHelpWord):>int64=>$unsafe {
         }
         first=false
         if header_indent =? 0 {
+            if lx_unit_single_end =? n {return n}
+            let un=LexHelpWord(lx_span_u_ends.length)
+            if lx_span_u_idx <? un {
+                let sp=lx_span_u_starts.ptr
+                let ep=lx_span_u_ends.ptr
+                let ui=lx_span_u_idx
+                loop ui <? un and ep[ui] <=? from_ {ui += 1}
+                lx_span_u_idx=ui
+                if ui <? un and sp[ui] <? from_ and ep[ui] <=? n {return ep[ui]}
+            }
             loop true {
                 let r:LexHelpWord=LexHelpWord(__lx_next_line0_fast(p int64(j) int64(n)))
                 if r >=? 0 {return r}

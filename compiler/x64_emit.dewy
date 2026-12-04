@@ -909,7 +909,8 @@ x_all_calls_tail=():>bool=>$unsafe {
     loop p <? n {
         let op=ins[0].op
         if op =? 'call' {
-            if ti <? nt and tp[ti] =? p {ti += 1}
+            if XWord(ins[0].c) =? CALL_RC_INC and (xe_mt_active <? 0 or XWord(ins[0].ty) <=? -3) {}
+            else if ti <? nt and tp[ti] =? p {ti += 1}
             else if xe_has_loop or not x_tail_call_plan(p  ins  false) {return false}
         }
         else if op =? 'calli' or op =? 'callc' or op =? 'intr' or op =? 'syscall' or op =? 'checked_add' or op =? 'checked_sub' or op =? 'checked_mul' {return false}
@@ -1822,8 +1823,8 @@ x_short_fwd_ex=(start_pos:XWord depth:XWord stop_at_else:bool extra:XWord):>bool
                 let ck=XWord(q[0].c)
                 if ck =? CALL_IF_SHARED {est += 44}
                 else if ck =? CALL_STUB {est += 34}
-                else if ck =? CALL_RC_INC {est += if xe_mt_active <? 0 {24} else {54}}
-                else if ck =? CALL_RC_DEC {est += if xe_mt_active <? 0 {40} else {64}}
+                else if ck =? CALL_RC_INC {est += if xe_mt_active <? 0 or XWord(q[0].ty) <=? -3 {24} else {54}}
+                else if ck =? CALL_RC_DEC {est += if xe_mt_active <? 0 or XWord(q[0].ty) <=? -3 {40} else {64}}
                 else if ck <=? 2 and not xe_windows {
                     let nb=XWord(q[0].b)
                     if nb >? 6 {return false}
@@ -5149,7 +5150,22 @@ x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     let l=vloc[bb]
     if l =? LOC_CONST {
         let c=vcval[bb]
-        if c =? 3 or c =? 5 or c =? 9 {
+        if c =? 2 {
+            let base=reg_of(a  RAX)
+            use_index(base  0)
+            lea(r  base  0)
+            cur_index=-1
+        }
+        else if c >? 2 and (c & (c - 1)) =? 0 and c <=? 0x40000000 and vloc[a] =? r and r >=? 0 and r <? XMM {
+            let sh:XWord=0
+            let tmp=c
+            loop tmp >? 1 {tmp >>= 1; sh += 1}
+            rex(true  0  0  r  false)
+            b(0xC1)
+            modrr(4  r)
+            b(sh)
+        }
+        else if c =? 3 or c =? 5 or c =? 9 {
             # x + x * {2,4,8}, preserving the same low 64 bits.
             let scale:XWord=1
             if c =? 5 {scale=2}
@@ -7027,9 +7043,10 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         # inline: x's refcount one more while more than zero; f(x) through the stub
         # keeping every register when threads run (atomically there)
         let a0=XWord(xe_arguments[a])
+        let st_only=xe_mt_active <? 0 or XWord(ins[0].ty) <=? -3
         if xe_opt_release and not xe_debug {
             if vloc[a0] =? LOC_CONST and vcval[a0] =? 0 {return}
-            let nn=ins[0].ty =? -2
+            let nn=XWord(ins[0].ty) =? -2 or XWord(ins[0].ty) =? -4
             let r:XWord=if not x_in_cold and vloc[a0] =? LOC_SPILL and a0 =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip and x_last_spill_r >=? 0 and x_last_spill_r <? XMM {x_last_spill_r} else {reg_of(a0  RAX)}
             if r not=? RAX or nn {
                 let j1:XWord=-1
@@ -7041,7 +7058,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(0)
                 b16(0x007E)
                 let j2=XWord(x_code[0].length) - 1
-                if xe_mt_active <? 0 {
+                if st_only {
                     rex(true  0  0  r  false); b(0xFF); mem(0  r  0)
                     let end_ip=XWord(x_code[0].length)
                     if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
@@ -7065,7 +7082,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         } else {
             ld(RAX  a0)
         }
-        if xe_mt_active <? 0 {
+        if st_only {
             let p=x_bytes(14)
             let q=p as ptr<uint64>
             q[0]=0x3883480974C08548
@@ -7092,9 +7109,10 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         # inline: x's refcount one less while more than one is left; f(x) through the
         # stub keeping every register when threads run or for the last reference (freeing)
         let a0=XWord(xe_arguments[a])
+        let st_only=xe_mt_active <? 0 or XWord(ins[0].ty) <=? -3
         if xe_opt_release and not xe_debug {
             if vloc[a0] =? LOC_CONST and vcval[a0] =? 0 {return}
-            let nn=ins[0].ty =? -2
+            let nn=XWord(ins[0].ty) =? -2 or XWord(ins[0].ty) =? -4
             let r:XWord=if not x_in_cold and vloc[a0] =? LOC_SPILL and a0 =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip and x_last_spill_r >=? 0 and x_last_spill_r <? XMM {x_last_spill_r} else {reg_of(a0  RAX)}
             if r not=? RAX or nn {
                 let j1:XWord=-1
@@ -7103,7 +7121,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                     b16(0x0074)
                     j1=XWord(x_code[0].length) - 1
                 }
-                if xe_mt_active <? 0 {
+                if st_only {
                     if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
                         rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(0)
                         b16(0x007E)
@@ -7184,7 +7202,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             ld(RAX  a0)
         }
         let base=XWord(x_code[0].length)
-        if xe_mt_active <? 0 {
+        if st_only {
             if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
                 let p=x_bytes(28)
                 let q=p as ptr<uint64>

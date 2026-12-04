@@ -5239,6 +5239,29 @@ rd_dc_expr_lambda_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node> open
     rd_dc_function_literal(@reader_ctx @reader_nodes int32<overflow='wrap'>(rd_dc_empty_name(@reader_ctx)) opening type_params true)
 }
 
+rd_dc_source_int_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> tok:DewyLexeme pos:int64):>int64=>$unsafe {
+    if pos <? -999999 {return rd_dc_source_int_slow(@reader_ctx @reader_nodes tok 0)}
+    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+    let first:int64<overflow='wrap'>=tok.start
+    let stop:int64<overflow='wrap'>=tok.stop
+    let value:uint64<overflow='wrap'>=0
+    if first + 1 <? stop and bytes[first] =? b'0' and bytes[first + 1] =? b'd' {
+        first += 2
+    }
+    let k:int64<overflow='wrap'>=first
+    loop k <? stop {
+        let c:uint8=bytes[k]
+        k += 1
+        if c =? b'_' {continue}
+        let digit:uint64=uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+        if value >? uint64(922337203685477580) or (value =? uint64(922337203685477580) and digit >? uint64(7)) {
+            return rd_dc_wide_integer(@reader_ctx @reader_nodes tok pos)
+        }
+        value = value * 10 + digit
+    }
+    rd_mk_int(@reader_nodes pos (value transmute int64) int32<overflow='wrap'>(NF_LITERAL))
+}
+
 rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
     reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
     if ((int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) >? 256) {
@@ -5281,7 +5304,6 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         let stop:int64<overflow='wrap'>=opening_p[0].stop
         let slen:int64<overflow='wrap'>=stop - first
         let value:uint64<overflow='wrap'>=0
-        let wide:bool=false
         let parsed_fast=false
         if slen =? 1 {
             value = uint64<overflow='wrap'>(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
@@ -5297,29 +5319,11 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             }
             parsed_fast=ok
         }
-        if not parsed_fast {
-            value=0
-            if first + 1 <? stop and bytes[first] =? b'0' and bytes[first + 1] =? b'd' {
-                first += 2
-            }
-            let k:int64<overflow='wrap'>=first
-            loop k <? stop {
-                let c:uint8=bytes[k]
-                k += 1
-                if c =? b'_' {continue}
-                let digit:uint64=uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
-                if value >? uint64(922337203685477580) or (value =? uint64(922337203685477580) and digit >? uint64(7)) {
-                    wide = true
-                    break
-                }
-                value = value * 10 + digit
-            }
-        }
         reader_ctx.at = int64<overflow='wrap'>(first_at) + 1
-        if wide {
-            left = rd_dc_wide_integer(@reader_ctx @reader_nodes opening_p[0] pos)
-        } else {
+        if parsed_fast {
             left = rd_mk_int(@reader_nodes pos (value transmute int64) int32<overflow='wrap'>(NF_LITERAL))
+        } else {
+            left = rd_dc_source_int_slow(@reader_ctx @reader_nodes opening_p[0] pos)
         }
     } else if open_kind =? 'integer' {
         reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1

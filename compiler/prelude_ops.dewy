@@ -22,10 +22,11 @@ from p"ide_decls.dewy" import (read_source read_source_clear_hint read_source_hi
 from p"intern.dewy" import (hash_bytes)
 from p"main.jo" import (repl_image)
 from p"module_paths.dewy" import (module_key path_dir path_stem)
+from p"lexer_helpers.dewy" import (lx_set_unit_single_end lx_span_units_clear lx_span_units_push)
 from p"parser_text.dewy" import (parse_span)
 from p"prelude.jo" import (DP_FILES_SPEC DP_FILE_SPEC DP_PREFIX_SPEC PnEntry PnPost dp_by_name dp_loaded dp_mods dp_names dp_paths dp_scanned math_eval_loaded math_runtime_loaded pm_exports pn_entries pn_pending pn_posts pn_seen pn_slots prelude_game_hint prelude_known prelude_lazy prelude_new_decls prelude_std_pending pu_done pu_mod settings_frames_loaded settings_permits_loaded settings_rule_data_loaded settings_rules_loaded settings_runtime_loaded settings_values_loaded settings_zone_loaded std_file_init)
 from p"refine.jo" import (refine_active)
-from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL sc_target su_end su_flags su_name0 su_name_at su_name_len su_start)
+from p"scan.jo" import (SU_EAGER SU_EXPORT SU_NOMINAL SU_WHEN sc_target su_end su_flags su_name0 su_name_at su_name_len su_start)
 from p"scan_index.dewy" import (scan_source)
 from p"source_types.dewy" import (SrcFile)
 from p"util.jo" import (files intern name_hash name_of names pl_on pl_units pos_file)
@@ -411,20 +412,33 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
             pl_units.push(s0)
             pl_units.push(e0)
         }
+        let single_ok=(su_flags[u] & (SU_WHEN | SU_EAGER)) =? 0
+        let multi=false
         loop i <? n {
             let u2=us[i]
             if pu_done[u2] {i += 1; continue}
             if pu_mod[u2] not=? m or PreludeWord(su_start[u2]) not=? e0 {break}
             pu_done[u2]=true
+            if not multi {
+                multi=true
+                lx_span_units_clear()
+                if single_ok {lx_span_units_push(s0 e0)}
+                single_ok=false
+            }
+            let s2=PreludeWord(su_start[u2])
             e0=PreludeWord(su_end[u2])
+            if (su_flags[u2] & (SU_WHEN | SU_EAGER)) =? 0 {lx_span_units_push(s2 e0)}
             if pl_on {
                 pl_units.push(f)
-                pl_units.push(PreludeWord(su_start[u2]))
+                pl_units.push(s2)
                 pl_units.push(e0)
             }
             i += 1
         }
+        let saved_ue=if single_ok {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
         let parsed=parse_span(f s0 e0)
+        lx_set_unit_single_end(saved_ue);
+        if multi {lx_span_units_clear()}
         if out.length =? 0 and i >=? n {return parsed}
         loop d in parsed {out.push(d)}
     }
@@ -613,7 +627,9 @@ prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
                 pl_units.push(s0)
                 pl_units.push(e0)
             }
+            let saved_ue=if (su_flags.ptr[u] & (SU_WHEN | SU_EAGER)) =? 0 {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
             let decls=parse_span(f s0 e0)
+            lx_set_unit_single_end(saved_ue);
             if decls.length >? 0 {
                 prelude_merge_decls(m decls)
                 ic_restore(icb)

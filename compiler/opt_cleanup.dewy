@@ -1355,6 +1355,8 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
     let next_dead=(if (dead_count >? 0) {dead_first[0]} else {count})
     let allow_select=opt_allow_cse or opt_has_loops
     let dec=opt_decode
+    let cse_on=opt_allow_cse
+    let last_pure_dst:OptWord=(- 1)
     let input_pos:OptWord=0
     loop (input_pos <? count) {
         if (input_pos =? next_dead) {
@@ -1369,23 +1371,22 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
         let d_info=dec[oc_tag(ins)]
         let control=(((d_info >> 20)) & 15)
         if (((control =? 0) or (control =? 15)) or (((control =? 12) and (ins[0].c not=? 1)))) {
-            if opt_allow_cse and used >? 0 and (d_info & 1) not=? 0 {
+            if last_pure_dst >=? 0 and (d_info & 1) not=? 0 {
                 let dd=int64(ins[0].dst)
-                if dd >=? 0 {
-                    let prev=out + used - 1
-                    if int64(prev[0].dst) =? dd and (dec[oc_tag(prev)] & 3) =? 3 and not oc_has_use(ins dd) {
-                        used -= 1
-                    }
+                if dd =? last_pure_dst and not oc_has_use(ins dd) {
+                    used -= 1
                 }
             }
             out[used]=ins[0]
             used+=1
+            last_pure_dst=if cse_on and (d_info & 3) =? 3 {int64(ins[0].dst)} else {-1}
             continue
         }
         if (control =? 1) {
             continue
         }
         let op=ins[0].op
+        if op not=? 'mov' {last_pure_dst=(- 1)}
         let top:OptWord=(- 1)
         if (op =? 'end') {
             top=int64(o_flow_at[index])
@@ -1498,6 +1499,7 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
                     j-=1
                 }
                 if done {
+                    last_pure_dst=(- 1)
                     continue
                 }
             }
@@ -1512,10 +1514,12 @@ opt_cleanup_buf=(@storage:array<Ins> code:ptr<Ins> count:int64):>void=>$unsafe {
                 continue
             }
         }
-        if opt_allow_cse and op =? 'mov' and used >? 0 {
+        if op =? 'mov' {
             let dd=int64(ins[0].dst)
-            let prev=out + used - 1
-            if dd >=? 0 and int64(prev[0].dst) =? dd and (dec[oc_tag(prev)] & 3) =? 3 and int64(ins[0].a) not=? dd {used -= 1}
+            if dd =? last_pure_dst and dd >=? 0 and int64(ins[0].a) not=? dd {used -= 1}
+            last_pure_dst=if cse_on {dd} else {-1}
+        } else {
+            last_pure_dst=(- 1)
         }
         if used >=? cap {
             cap=(OptWord(used) + OptWord(int64(16)))
