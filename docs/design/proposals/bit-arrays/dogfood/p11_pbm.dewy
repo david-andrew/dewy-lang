@@ -1,0 +1,33 @@
+# DESIGN ONLY (uses provisional `packed=`, `bit_order=` and array `transmute`).
+# Write and read a binary PBM (P4) bitmap. The format stores each row as bits,
+# most significant bit first, padded to a whole byte. Declaring a row type with
+# that storage makes `transmute` produce exactly the file's bytes.
+Row:type = array<bool packed=uint8 bit_order='msb_first'>
+
+write_pbm = (path:Path img:array<bool length=[h w]> h:int64 w:int64) => {
+    let out = bytes("P4\n{w} {h}\n")
+    loop r in [0..h) {
+        let row:Row = img[r]                     # one row, repacked into the file's order
+        out.extend(row transmute array<uint8>)   # (w + 7) // 8 bytes, padding bits zero
+    }
+    path.write_bytes(out) or_throw
+}
+
+read_pbm_pixels = (data:array<uint8> start:int64 h:int64 w:int64):>array<bool length=[h w]> => {
+    $runtime_checks                               # the slices are checked against the file
+    let stride = (w + 7) // 8
+    let cells:array<bool> = []
+    loop r in [0..h) {
+        let row = data[start + r*stride .. start + (r+1)*stride) transmute Row   # 8*stride bits
+        cells.extend(row[..w))                                                   # drop the padding
+    }
+    reshape(cells h w)
+}
+
+main = () => {
+    let h = 3
+    let w = 10
+    let img:array<bool length=[h w]> = reshape(fill(false h*w) h w)
+    loop i in [0..h) img[i i*3] = true
+    write_pbm(p"diag.pbm" img h w)
+}

@@ -1,0 +1,32 @@
+# DESIGN ONLY (uses provisional `packed=`).
+# Which CPUs may this process use? Linux fills a cpu_set_t: 1024 bits in
+# unsigned longs, CPU i at bit i % 64 of word i / 64: least significant bit
+# first, which is the default order, so only the word type is written.
+CpuSet:type = array<bool packed=uint64>
+
+$extern
+sched_getaffinity = (pid:int32 size:uint64 mask:ptr<uint64>):>int32
+$extern
+sched_setaffinity = (pid:int32 size:uint64 mask:ptr<uint64>):>int32
+
+allowed_cpus = ():>array<int64> => {
+    let mask:CpuSet = fill(false 1024)
+    if $unsafe sched_getaffinity(0 128 mask.ptr) not=? 0 return []   # .ptr is ptr<uint64>: the words
+    [loop cpu in 0.. and on in mask if on cpu]
+}
+
+pin_to = (cpu:int64<(>=? 0) (<? 1024)>):>bool => {
+    let mask:CpuSet = fill(false 1024)
+    mask[cpu] = true
+    $unsafe sched_setaffinity(0 128 mask.ptr) =? 0
+}
+
+main = () => {
+    printl(allowed_cpus())
+    printl(pin_to(0))
+}
+
+# Without the option, `mask.ptr` is a compile error:
+#   error: `.ptr` of array<bool> needs a storage C can read: its bits are packed by
+#          the compiler's choice. Write array<bool packed=uint64> (or uint8, uint16,
+#          uint32) for C bit words, or array<bool packed=false> for C's bool[].

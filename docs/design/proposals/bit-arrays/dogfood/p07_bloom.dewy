@@ -1,0 +1,18 @@
+$runtime_checks   # the probe index and modulus are checked
+# A Bloom filter: m bits, k hash probes per key.
+H:type = uint64<overflow='wrap'>
+Bloom:type = [bits:array<bool> k:int64]
+probe = (key:string i:int64 m:int64):>int64 => {
+    let h:H = 14695981039346656037
+    loop b in bytes(key) { h = (h xor H(b)) * 1099511628211 }
+    let h2 = h * 0x9E3779B97F4A7C15 + H(i)
+    int64(h2 % H(m))
+}
+add = (@f:Bloom key:string) => loop i in [0..f.k) f.bits[probe(key i f.bits.length)] = true
+maybe_has = (f:Bloom key:string):>bool => [loop i in [0..f.k) f.bits[probe(key i f.bits.length)]].all
+main = () => {
+    let f = Bloom[fill(false 1024) 3]
+    loop w in ["apple" "pear" "fig"] add(@f w)
+    printl(maybe_has(f "pear") maybe_has(f "plum"))
+    printl"{f.bits.count(true)} bits set"
+}

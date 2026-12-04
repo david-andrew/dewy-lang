@@ -1,0 +1,23 @@
+# DESIGN ONLY (uses provisional `packed=`, `bit_order=` and array `transmute`).
+# An ISO 8583 payment message starts with a 64-bit bitmap: field k (counted from
+# 1) is present when bit k is set, counting from the most significant bit of the
+# first byte. That is a byte stream, most significant bit first.
+Bitmap:type = array<bool packed=uint8 bit_order='msb_first'>
+
+present_fields = (msg:array<uint8>):>array<int64> => {
+    if msg.length <? 8 return []
+    let bits = msg[..8) transmute Bitmap         # 64 bits, no copy when msg[..8) is fresh
+    [loop i in 0.. and on in bits if on i + 1]
+}
+
+encode_bitmap = (fields:array<int64<(>=? 1) (<=? 64)>>):>array<uint8> => {
+    let bits:Bitmap = fill(false 64)
+    loop f in fields bits[f - 1] = true
+    bits transmute array<uint8>                  # 8 bytes, in wire order
+}
+
+main = () => {
+    let wire = encode_bitmap([2 3 4 7 11 64])
+    printl(wire)                                 # [114 32 0 0 0 0 0 1]
+    printl(present_fields(wire))                 # [2 3 4 7 11 64]
+}

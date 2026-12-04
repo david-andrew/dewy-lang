@@ -1,0 +1,24 @@
+$runtime_checks
+PW:type = uint64<overflow='wrap'>
+get = (w:array<PW> i:int64):>bool => ((w[i >> 6] >> PW(i and 63)) and PW(1)) not=? PW(0)
+squares = (g:array<PW> n:int64):>int64 => {
+    let count:int64 = 0
+    loop r in [0..n) loop c in [0..n) if get(g r*n + c) {
+        let k:int64 = 1
+        loop r + k <? n and c + k <? n {
+            if get(g r*n + c + k) and get(g (r+k)*n + c) and get(g (r+k)*n + c + k) count += 1
+            k += 1
+        }
+    }
+    count
+}
+main = () => {
+    let n = int64(args[1]) or_throw
+    let g:array<PW> = fill(PW(0) (n*n + 63) // 64)
+    let seed:int64 = 12345
+    loop i in [0..n*n) {
+        seed = (seed*1103515245 + 12345) % 2147483648
+        if seed % 100 <? 30 g[i >> 6] = g[i >> 6] or (PW(1) << PW(i and 63))
+    }
+    printl(squares(g n))
+}
