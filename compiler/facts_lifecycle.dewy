@@ -40,7 +40,8 @@ from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
-from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset)
+from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed)
+from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
 from p"facts_probes.dewy" import (fact_probe_record fact_probe_reusable)
@@ -265,6 +266,8 @@ fact_decide_body=(f:LifeWord):>void=>$unsafe {
         fact_fork_seed(f @state)
         if ref_named_locals.length >? 0 and fns.ptr[f].caps.length >? 0 {ref_capture_links(f @state)}
     }
+    if fact_precond_collecting {fact_precond_collect_begin(f @state)}
+    else if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
     fact_slice_prepare(f)
     let result=fact_capture(LifeWord(fns.ptr[f].body) @state)
     # (falling off the end drops the owned parameters too)
@@ -470,6 +473,7 @@ facts_finalize=():>void=>$unsafe {
         }
     }
     let had_decided=fact_decided.length >? 0
+    let pc_checked_at=dict<int64 int64>()
     loop f in order {
         # (another process's body: it decides its own; a body already
         # decided here is not decided again)
@@ -578,13 +582,109 @@ facts_finalize=():>void=>$unsafe {
                     fact_terms_reset()
                     if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
                 }
+                let try_precond=fact_policy =? 'RequireStatic' and not fact_probe_on and not wit_collect and not wit_tentative and fact_precond_can_try(f)
+                if try_precond {
+                    fact_precond_armed=true
+                    fact_precond_needed=false
+                }
                 fact_decide_body(f)
+                fact_precond_armed=false
+                if try_precond and fact_precond_needed {
+                    fact_precond_needed=false
+                    let lifted=false
+                    if fact_precond_prepare_callers(f) {
+                        fact_retry_rollback(f saved_sites had_panic)
+                        fact_precond_collecting=true
+                        fact_decide_body(f)
+                        if fact_precond_finish_collect(f) {
+                            fact_retry_rollback(f saved_sites had_panic)
+                            fact_precond_armed=true
+                            fact_precond_needed=false
+                            fact_decide_body(f)
+                            fact_precond_armed=false
+                            if not fact_precond_needed {
+                                lifted=true
+                                fact_precond_enqueue_callers(f)
+                            } else {
+                                fact_precond_needed=false
+                                fact_preconds.remove(f);
+                            }
+                        }
+                    }
+                    if not lifted {
+                        fact_retry_rollback(f saved_sites had_panic)
+                        fact_decide_body(f)
+                    }
+                }
                 fact_call_budget=-1
                 fact_call_facts_on=false
             }
+            if fact_precond_serial >? 0 {pc_checked_at[f]=fact_precond_serial}
         }
         fact_policy=previous_policy
         ic_restore(icb)
+    }
+    if fact_precond_recheck.length >? 0 {
+        let round:LifeWord=0
+        loop fact_precond_recheck.length >? 0 and round <? 4 {
+            round += 1
+            let pending_callers=fact_precond_recheck
+            fact_precond_recheck=[]
+            loop cf in pending_callers {
+                if cf <=? 0 or cf >=? nf or fns.ptr[cf].state not=? 2 or fns.ptr[cf].body =? 0 or fn_in_lib(cf) {continue}
+                if (pc_checked_at.get(cf) ?? (-1)) =? fact_precond_serial {continue}
+                let icb=ic_fn(IC_FACTS cf)
+                fact_owner=cf
+                let previous_policy=fact_policy
+                if proof_active and proof_decls.has(LifeWord(fns.ptr[cf].decl)) {fact_policy='RequireStatic'}
+                if exact_shader_owners.length >? 0 and exact_shader_owners.has(cf) {fact_policy='RequireStatic'}
+                fact_terms_reset()
+                if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+                let saved_sites:LifeWord=dir_sites.length
+                let had_panic=effect_panic_nodes.length >? 0 and effect_panic_nodes.has(cf)
+                fact_call_facts_on=true
+                fact_call_budget=8192
+                let try_pc=fact_policy =? 'RequireStatic' and not fact_probe_on and not wit_collect and not wit_tentative and fact_precond_can_try(cf)
+                if try_pc {
+                    fact_precond_armed=true
+                    fact_precond_needed=false
+                }
+                fact_decide_body(cf)
+                fact_precond_armed=false
+                if try_pc and fact_precond_needed {
+                    fact_precond_needed=false
+                    let lifted=false
+                    if fact_precond_prepare_callers(cf) {
+                        fact_retry_rollback(cf saved_sites had_panic)
+                        fact_precond_collecting=true
+                        fact_decide_body(cf)
+                        if fact_precond_finish_collect(cf) {
+                            fact_retry_rollback(cf saved_sites had_panic)
+                            fact_precond_armed=true
+                            fact_precond_needed=false
+                            fact_decide_body(cf)
+                            fact_precond_armed=false
+                            if not fact_precond_needed {
+                                lifted=true
+                                fact_precond_enqueue_callers(cf)
+                            } else {
+                                fact_precond_needed=false
+                                fact_preconds.remove(cf);
+                            }
+                        }
+                    }
+                    if not lifted {
+                        fact_retry_rollback(cf saved_sites had_panic)
+                        fact_decide_body(cf)
+                    }
+                }
+                fact_call_budget=-1
+                fact_call_facts_on=false
+                pc_checked_at[cf]=fact_precond_serial
+                fact_policy=previous_policy
+                ic_restore(icb)
+            }
+        }
     }
     fact_owner=0
     fact_slice=FactSlice()
@@ -696,6 +796,7 @@ facts_reset=():>void=>{
     fact_map_range_reset()
     fact_init_reset()
     fact_guard_reset()
+    fact_precond_reset()
     fact_selector_sources=dict<int64 int64>()
     fact_shape_summaries=dict<int64 int64>()
     fact_summary_shape_mask=0

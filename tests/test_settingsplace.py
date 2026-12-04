@@ -157,11 +157,11 @@ strict=(xs:array<int64> i:int64):>int64=>{
  $runtime_checks=false
  read(xs i)
 }
-main=()=>{printl(checked([42] 0)); printl(strict([42] 0))}
+main=()=>{printl(checked([42] 0)); printl(strict([42] 1))}
 ''')
     result = subprocess.run([compiler, 'check', path], capture_output=True, text=True, timeout=60)
     assert result.returncode != 0
-    assert 'cannot prove index is in bounds' in result.stderr, result.stderr
+    assert 'cannot prove precondition' in result.stderr, result.stderr
 
 
 def test_zone_value_policy_restores_after_call(compiler, tmp_path):

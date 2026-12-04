@@ -80,7 +80,7 @@ safe=(xs:array<int64> i:int64):>int64=>{
     if i >=? 0 and i <? xs.length return xs[i]
     return 0
 }
-main=()=>printl(safe([5 6] 1))
+main=()=>{let f=@safe; printl(f([5 6] 1))}
 '''
     result = run(compiler, tmp_path, source, 'check')
     assert result.returncode == 0, result.stderr

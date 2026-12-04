@@ -222,10 +222,10 @@ An unproven obligation's error names the missing relation (`i <? xs.length`, `st
 
 Facts come from literals, annotations, conditions, loop ranges, successful assertions and contracts. They include integer intervals, exact and minimum lengths, index relations, the order a sum keeps with its operands, narrowed union members and present dictionary keys. Facts hold until a write or call could change them: calls preserve facts only when their effects rule out interference, and an `@` argument keeps only the facts the callee publishes.
 
-<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove index is in bounds"} -->
+<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove precondition `i <? xs.length` for call to `at`"} -->
 ```dewy
 at = (xs:array<int64> i:int64):>int64 => xs[i]
-printl(at([1 2] 1))
+printl(at([1 2] 5))
 ```
 
 The 64-bit counter-progress assumption proves that a 64-bit counter advanced by a loop does not overflow; `$no_assumed_bounds` turns it off. Every length is assumed below the address-space limit.

@@ -109,7 +109,7 @@ def test_strict_index_lane(compiler, tmp_path, stale, release):
     params = '@xs:array<int64>' if stale else 'xs:array<int64> i:int64'
     actuals = '@xs' if stale else 'xs 0'
     text = (f'forbidden=({params}):>int64=>{{{body}}}\n'
-            f'main=():>void=>exit(entry()) entry=()=>{{let xs:array<int64>=[1]; forbidden({actuals})}}\n')
+            f'main=():>void=>exit(entry()) entry=()=>{{let xs:array<int64>=[1]; let f=@forbidden; f({actuals})}}\n')
     checked = tmp_path / 'checked.dewy'
     checked.write_text((RUNTIME_CHECKS) + (text))
     source = tmp_path / 'index.dewy'

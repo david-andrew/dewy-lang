@@ -172,7 +172,7 @@ main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>cut(
     if xs.length =? 0 {printl"empty"}
     return xs[0]
 }
-main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>peek([1])
+main=():>void=>exit(int64<overflow='wrap'>(entry()) & 255) entry=():>int64=>{let f=@peek; f([1])}
 ''', 'cannot prove index is in bounds: missing upper bound'),
     'pop_after_guard': ('''peek=(xs:array<int64>):>int64=>{
     let ys=xs

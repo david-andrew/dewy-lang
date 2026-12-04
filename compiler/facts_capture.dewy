@@ -49,7 +49,8 @@ from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_va
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_is_lib_sp)
 from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited)
+from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_index fact_preconds)
 from p"facts_text.dewy" import (fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_values.dewy" import (fact_bcast_common fact_domain fact_literal fact_place fact_project fact_scalar fact_signed_twin fact_string_set fact_twin_link fact_type fact_unmodeled)
@@ -663,6 +664,10 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 let hi=fact_compare_ref(@s 'lt' index length)
                 if fact_probe_on {fact_probe_record(n lo =? 1 and hi =? 1)}
                 else {
+                    if (lo not=? 1 or hi not=? 1) and lo not=? 0 and hi not=? 0 and fact_precond_collecting and fact_precond_lift_index(n @s index length lo hi false) {
+                        lo=1
+                        hi=1
+                    }
                     dir_index(n lo =? 1 and hi =? 1)
                     if lo not=? 1 or hi not=? 1 {wit_index(n @s index length lo hi)}
                 }
@@ -960,11 +965,25 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 let cp=ft_begin(s)
                 fact_assume(@s v sense)
                 if s.live and s.conditional.length >? 0 {result_activate(@s v)}
-                fact_capture(tb @s);
+                if fact_precond_collecting {
+                    let was_live=s.live
+                    fact_precond_branch_depth += 1
+                    fact_capture(tb @s);
+                    fact_precond_branch_depth -= 1
+                    if was_live and not s.live {fact_precond_exited=true}
+                } else {fact_capture(tb @s);}
                 ft_rollback(@s cp)
                 fact_assume(@s v (not sense))
                 if s.live and s.conditional.length >? 0 {result_activate(@s v)}
-                if ec not=? 0 {fact_capture(ec @s);}
+                if ec not=? 0 {
+                    if fact_precond_collecting {
+                        let was_live=s.live
+                        fact_precond_branch_depth += 1
+                        fact_capture(ec @s);
+                        fact_precond_branch_depth -= 1
+                        if was_live and not s.live {fact_precond_exited=true}
+                    } else {fact_capture(ec @s);}
+                }
                 return 0
             }
             if ec not=? 0 and fact_simple_diverges(ec) {
@@ -973,11 +992,23 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                 let cp=ft_begin(s)
                 fact_assume(@s v (not sense))
                 if s.live and s.conditional.length >? 0 {result_activate(@s v)}
-                fact_capture(ec @s);
+                if fact_precond_collecting {
+                    let was_live=s.live
+                    fact_precond_branch_depth += 1
+                    fact_capture(ec @s);
+                    fact_precond_branch_depth -= 1
+                    if was_live and not s.live {fact_precond_exited=true}
+                } else {fact_capture(ec @s);}
                 ft_rollback(@s cp)
                 fact_assume(@s v sense)
                 if s.live and s.conditional.length >? 0 {result_activate(@s v)}
-                fact_capture(tb @s);
+                if fact_precond_collecting {
+                    let was_live=s.live
+                    fact_precond_branch_depth += 1
+                    fact_capture(tb @s);
+                    fact_precond_branch_depth -= 1
+                    if was_live and not s.live {fact_precond_exited=true}
+                } else {fact_capture(tb @s);}
                 return 0
             }
         }
@@ -999,7 +1030,13 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
                             let cp=ft_begin(s)
                             fact_assume(@s v true tr)
                             if s.live and s.conditional.length >? 0 {result_activate(@s v)}
-                            fact_capture(tb @s);
+                            if fact_precond_collecting {
+                                let was_live=s.live
+                                fact_precond_branch_depth += 1
+                                fact_capture(tb @s);
+                                fact_precond_branch_depth -= 1
+                                if was_live and not s.live {fact_precond_exited=true}
+                            } else {fact_capture(tb @s);}
                             ft_rollback(@s cp)
                             if tr =? 1 {
                                 s.live=false
@@ -1089,8 +1126,20 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     let no_s=FactState(live=false)
     fact_cond_out(CaptureWord(nodes.ptr[n].a) @s @no_s true true true);
     capture_either_wanted[0]=outer_either
-    let y=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
-    let z=fact_capture(CaptureWord(nodes.ptr[n].c) @no_s)
+    let y:int64=0
+    let z:int64=0
+    if fact_precond_collecting {
+        let y_live=s.live
+        let z_live=no_s.live
+        fact_precond_branch_depth += 1
+        y=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
+        z=fact_capture(CaptureWord(nodes.ptr[n].c) @no_s)
+        fact_precond_branch_depth -= 1
+        if y_live and not s.live or z_live and not no_s.live {fact_precond_exited=true}
+    } else {
+        y=fact_capture(CaptureWord(nodes.ptr[n].b) @s)
+        z=fact_capture(CaptureWord(nodes.ptr[n].c) @no_s)
+    }
     # Allocate the shared result only after its operands finish: a long
     # condition/arm may collect unrooted temporary values. Both incoming
     # frames name this evaluation, each with its own checked evidence.
@@ -2259,6 +2308,10 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         return result
     }
+    if fact_preconds.length >? 0 and not lib_sp and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {
+        let pc=fact_precond_callee_of(n)
+        if pc >? 0 {fact_precond_check_call(n pc @s values)}
+    }
     if not lib_sp and ntype(n) =? T_BOOL {
         let pred_callee=fact_predicate_callee(n)
         if pred_callee >? 0 {
@@ -2554,9 +2607,22 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     else {
         let l=CaptureWord(nodes.ptr[n].sym)
         if l not=? 0 {fact_bind(@yes PlaceIdentity('local' CaptureWord(locals.ptr[l].owner) l) fact_project(@yes value (-4) false CaptureWord(locals.ptr[l].type)))}
-        y=fact_capture(CaptureWord(nodes.ptr[n].b) @yes)
+        if fact_precond_collecting {
+            let was_live=yes.live
+            fact_precond_branch_depth += 1
+            y=fact_capture(CaptureWord(nodes.ptr[n].b) @yes)
+            fact_precond_branch_depth -= 1
+            if was_live and not yes.live {fact_precond_exited=true}
+        } else {y=fact_capture(CaptureWord(nodes.ptr[n].b) @yes)}
     }
-    let z=fact_capture((if k =? 'coalesce' {CaptureWord(nodes.ptr[n].b)} else {CaptureWord(nodes.ptr[n].c)}) @s)
+    let z:int64=0
+    if fact_precond_collecting {
+        let was_live=s.live
+        fact_precond_branch_depth += 1
+        z=fact_capture((if k =? 'coalesce' {CaptureWord(nodes.ptr[n].b)} else {CaptureWord(nodes.ptr[n].c)}) @s)
+        fact_precond_branch_depth -= 1
+        if was_live and not s.live {fact_precond_exited=true}
+    } else {z=fact_capture((if k =? 'coalesce' {CaptureWord(nodes.ptr[n].b)} else {CaptureWord(nodes.ptr[n].c)}) @s)}
     let result=fact_hull(fact_bound(yes y) fact_bound(s z) n)
     let hull=fact_hull_type(ntype(n) yes y s z)
     if not yes.live {result=fact_bound(s z); hull=fact_terms[z].type}
@@ -2624,7 +2690,14 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # (a literal can fail on its own member)
             if nodes.ptr[kid(arm 0)].kind not=? 'plit' or not is_union(prune(ntype(subject))) {fact_tag(@s value wanted false)}
         }
-        let r=fact_capture(CaptureWord(nodes.ptr[arm].b) @path)
+        let r:int64=0
+        if fact_precond_collecting {
+            let was_live=path.live
+            fact_precond_branch_depth += 1
+            r=fact_capture(CaptureWord(nodes.ptr[arm].b) @path)
+            fact_precond_branch_depth -= 1
+            if was_live and not path.live {fact_precond_exited=true}
+        } else {r=fact_capture(CaptureWord(nodes.ptr[arm].b) @path)}
         if path.live {
             result=if first {fact_bound(path r)} else {fact_hull(result fact_bound(path r) n)}
             first=false

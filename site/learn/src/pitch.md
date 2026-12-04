@@ -164,18 +164,21 @@ loop text in ["42" "forty-two"] {
 
 This is the idea Dewy is built around. An index can be out of bounds, a divisor can be zero, and a conversion to a narrower type can lose the value. Most languages check these at run time and crash, throw, or silently wrap. Dewy proves each one from facts in your code. If it cannot, the program does not compile:
 
-<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove index is in bounds"} -->
+<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove precondition `0 <? xs.length` for call to `first`"} -->
 ```dewy
 first = (xs:array<int>) => xs[0]
 printl(first([3 1 4]))
+printl(first([]))
 ```
 
 ```text
-error: cannot prove index is in bounds: missing upper bound
+error: cannot prove precondition `0 <? xs.length` for call to `first`
+    printl(first([]))
+           ^
+note: `first` requires `0 <? xs.length` on line 1
     first = (xs:array<int>) => xs[0]
                                ^
-    note: missing upper bound: nothing establishes `0 <? xs.length` here
-    help: establish `0 <? xs.length` with a current guard or a stronger checked contract, or check it at run time with `$runtime_assert`
+    help: establish `0 <? xs.length` before calling `first`, or add a checked contract on `first`
 ```
 
 The fix is ordinary code. A guard, a loop over the positions an array has, or `get` with a fallback all give the compiler the fact it needs, and a proven check costs nothing at run time:

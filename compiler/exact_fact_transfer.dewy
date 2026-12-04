@@ -16,7 +16,7 @@ from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"expr.jo" import (IN)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts.jo" import (FACT_MEMBER FACT_VALUE FactState fact_speculating fact_terms)
-from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_exact fact_call_retry_needed fact_precond_aborted fact_precond_armed fact_precond_collecting fact_precond_needed)
 from p"facts_arith.dewy" import (fact_relational)
 from p"facts_compare.dewy" import (fact_compare fact_open_endpoint)
 from p"facts_index_proofs.dewy" import (positive_bound)
@@ -163,7 +163,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
     }
     if fact_speculating =? 0 {
         if exact_decided(n) {ok=ok and exact_proved(n)}
-        if not ok and fact_call_retry_armed {fact_call_retry_exact.push(n)}
+        if not ok and (fact_call_retry_armed or fact_precond_armed or fact_precond_collecting) {fact_call_retry_exact.push(n)}
         exact_decide(n ok)
         if exact_measure_on {
             let site=exact_measure_sites[n]
@@ -177,6 +177,12 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
             if not dir_defer(n what true) {
                 if fact_call_retry_armed {
                     fact_call_retry_needed=true
+                    err_notes=[]
+                } else if fact_precond_collecting {
+                    fact_precond_aborted=true
+                    err_notes=[]
+                } else if fact_precond_armed {
+                    fact_precond_needed=true
                     err_notes=[]
                 } else {
                     let shown=wit_text(n)

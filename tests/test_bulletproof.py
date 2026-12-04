@@ -137,7 +137,7 @@ pick = (xs:array<int64> i:int64):>int64 => {
     if i >=? 0 and i <? xs.length return xs[i]
     0
 }
-main = () => printl(pick([1 2] 1))
+main = () => {let f=@pick; printl(f([1 2] 1))}
 '''
     result = run(compiler, tmp_path, source, 'run')
     assert result.returncode == 0 and result.stdout == '2\n', result.stdout + result.stderr

@@ -80,10 +80,10 @@ An *obligation* is a fact an operation needs: an index in bounds, a nonzero divi
 
 ### Default: proven or rejected
 
-<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove index is in bounds: missing lower and upper bounds"} -->
+<!-- dewy-example: {"mode":"reject","diagnostic":"cannot prove precondition `i <? xs.length` for call to `pick`"} -->
 ```dewy
 pick = (xs:array<int> i:int64):>int => xs[i]
-printl(pick([1 2 3] 1))
+printl(pick([1 2 3] 5))
 ```
 
 The error names the missing relation and shows the bounds it knows. Handle the case as a value (`xs.get(i) ?? 0`), add a guard (`if 0 <=? i <? xs.length`), refine the parameter, or check it explicitly with `$runtime_assert`. See [Refinements, Effects, and Safety](refinements-and-effects.md).

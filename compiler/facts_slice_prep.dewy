@@ -44,6 +44,7 @@ from p"facts_ranges.dewy" import (fact_floor_call fact_open_range fact_range_cal
 from p"facts_summaries.dewy" import (fact_constructor_body fact_constructor_type fact_record_arrays fact_record_maps fact_summary_payload fact_summary_record_type)
 from p"refine_metadata.dewy" import (representation_type)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_call_slice_cache fact_guard_callee fact_guard_member fact_guard_sized fact_guard_type fact_summary_guarding)
+from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_serial fact_preconds)
 from p"facts_text.dewy" import (fact_affix_call fact_lines_call fact_regex_call fact_search_call fact_split_call fact_string_call fact_words_call)
 from p"facts_value_queries.dewy" import (fact_index_get fact_index_get_raw)
 from p"float_ops.dewy" import (ff_integer_demand)
@@ -904,6 +905,20 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
         fsp_push_val(n)
         loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
     }
+    if fact_preconds.length >? 0 and demand_static and not lib_sp {
+        let pc=fact_precond_callee_of(n)
+        if pc >? 0 {
+            fsp_push_act(n)
+            fsp_push_val(n)
+            loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
+            let pce=fact_preconds.get(pc)
+            if pce not=? none {
+                loop cap_o in pce.captures {
+                    if cap_o >? 0 {fsp_push_val(mk_ident_local(cap_o locals.ptr[cap_o].pos))}
+                }
+            }
+        }
+    }
     if share and direct and not fsp_has_mark(@fsp_dep_gen callee) {
         fsp_set_mark(@fsp_dep_gen callee)
         callees.push(callee)
@@ -1482,9 +1497,11 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
         if fsp_has_mark(@fsp_pw_gen x) and not fsp_has_mark(@fsp_sw_gen x) {fact_slice.loop_indexes.push(m)}
     }
     if share {fact_slice.float_context=dir_floats_any or ff_conversions.has(fact_owner)}
-    if not members or fact_member_admitted.length =? 0 {
-        if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
-        else {fact_slice_cache[key]=fact_slice}
+    if fact_precond_serial =? 0 {
+        if not members or fact_member_admitted.length =? 0 {
+            if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
+            else {fact_slice_cache[key]=fact_slice}
+        }
     }
 }
 
@@ -1493,15 +1510,17 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
         member_expand_owner(f)
     }
     let key:SlicePrepWord=(f << 4) | SlicePrepWord(int64(summary)) | (SlicePrepWord(int64(fact_probe_on)) << 1) | (SlicePrepWord(int64(fact_policy =? 'RequireStatic')) << 2) | (SlicePrepWord(int64(result_active or proof_active)) << 3)
-    if fact_call_facts_on {
-        key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
-        let cached0=fact_call_slice_cache.get(key)
-        if cached0 not=? none {fact_slice=cached0; return}
-    } else {
-        let cached0=fact_slice_cache.get(key)
-        if cached0 not=? none {fact_slice=cached0; return}
+    if fact_precond_serial =? 0 {
+        if fact_call_facts_on {
+            key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
+            let cached0=fact_call_slice_cache.get(key)
+            if cached0 not=? none {fact_slice=cached0; return}
+        } else {
+            let cached0=fact_slice_cache.get(key)
+            if cached0 not=? none {fact_slice=cached0; return}
+        }
     }
-    let share=not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
+    let share=fact_precond_serial =? 0 and not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
     let peer:SlicePrepWord=key xor 2
     if share {
         let cached1=fact_slice_cache.get(peer)

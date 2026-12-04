@@ -1,0 +1,866 @@
+$runtime_checks
+from p"ast.jo" import (NF_EXTERN NF_GENERIC NF_GLOBAL has_flag kid lists nkids nodes)
+from p"check.jo" import (FK_INIT FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED decl_infos export_fns fns globals init_fns locals main_fn value_equal_fns value_hash_fns)
+from p"checker_decl_slots.dewy" import (decl_info)
+from p"checker_tokens.dewy" import (Tok)
+from p"checked_expression_nodes.dewy" import (mk_ident_local)
+from p"checks_thin_expr.dewy" import (is_map_type)
+from p"directives.jo" import (DIR_STATIC dir_obligations)
+from p"directive_queries.dewy" import (dir_policy)
+from p"effects.jo" import (effect_panics_demanded)
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"expr.jo" import (CV IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_CAP FactProjection FactState fact_owner fact_terms)
+from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
+from p"facts_guards.dewy" import (fact_precond_aborted fact_precond_armed fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_precond_needed)
+from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
+from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_loops.dewy" import (fact_entails)
+from p"facts_maps.dewy" import (fact_map_builtin_key fact_map_member_key fact_map_shift)
+from p"facts_routes.dewy" import (fact_read)
+from p"facts_value_queries.dewy" import (fact_bound fact_truth)
+from p"facts_values.dewy" import (fact_project fact_scalar fact_type)
+from p"isolation_ops.dewy" import (iso_child_p)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_plain_store nd_shape_predicates)
+from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_rank fact_nd_valid)
+from p"node_store.dewy" import (node_aux2 node_d node_sval)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"ownership.jo" import (ownership_hooks)
+from p"poly_closure.jo" import (poly_families)
+from p"refine_metadata.dewy" import (representation_type str_set_of)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefAtom RefTerm)
+from p"type_ops.dewy" import (fixed_len)
+from p"types.jo" import (T_BOOL T_INT T_STR T_U64 is_int prune tkind types)
+from p"source_queries.dewy" import (line_col)
+from p"util.jo" import (err_notes errors_only files name_of pos_file pos_in_lib)
+from p"witness_nodes.dewy" import (wit_text)
+from p"witness_ops.dewy" import (wit_fail)
+
+PrecondWord:type=int64<overflow='wrap'>
+const PC_IMMUT_MASK=LF_ASSIGNED | LF_ADDR | LF_EXPOSED | LF_SHARED | LF_MUTPARAM | LF_ALIAS | LF_BYREF
+const PC_MAX_ATOMS:PrecondWord=12
+
+# Demand-driven inferred preconditions for non-exported helpers and local lambdas.
+# Zero cost when all obligations prove locally: call/escape scanning and lifting
+# run only after a body still has an unproven obligation following call-summary retry.
+# State is indexed by function ID (or local ID for non-escaping lambda bindings).
+FactPrecondAtom:type=[
+    atom:RefAtom=RefAtom[]
+    site:int64=0
+    text:string=""
+    soft:bool=false
+]
+
+FactPrecond:type=[
+    atoms:array<FactPrecondAtom>=[]
+    sig:string=""
+    captures:array<int64>=[]
+]
+
+FactPrecondEntry:type=[
+    term:RefTerm=RefTerm[]
+    val:int64=0
+    label:string=""
+    is_map:bool=false
+]
+
+let fact_preconds:dict<int64 FactPrecond>=dict<int64 FactPrecond>()
+let fact_precond_entries:array<FactPrecondEntry>=[]
+let fact_precond_collected:array<FactPrecondAtom>=[]
+let fact_precond_owner:int64=0
+let fact_precond_serial:int64=0
+
+let fact_precond_graph_ready:bool=false
+let fact_precond_callers:dict<int64 array<int64>>=dict<int64 array<int64>>()
+let fact_precond_escaped:dict<int64 bool>=dict<int64 bool>()
+let fact_precond_lambdas:dict<int64 int64>=dict<int64 int64>()
+let fact_precond_lambda_names:dict<int64 int64>=dict<int64 int64>()
+let fact_precond_mutated:dict<int64 bool>=dict<int64 bool>()
+let fact_precond_recheck:array<int64>=[]
+
+fact_precond_reset=():>void=>{
+    fact_preconds=dict<int64 FactPrecond>()
+    fact_precond_armed=false
+    fact_precond_needed=false
+    fact_precond_collecting=false
+    fact_precond_aborted=false
+    fact_precond_branch_depth=0
+    fact_precond_exited=false
+    fact_precond_entries=[]
+    fact_precond_collected=[]
+    fact_precond_owner=0
+    fact_precond_serial=0
+    fact_precond_graph_ready=false
+    fact_precond_callers=dict<int64 array<int64>>()
+    fact_precond_escaped=dict<int64 bool>()
+    fact_precond_lambdas=dict<int64 int64>()
+    fact_precond_lambda_names=dict<int64 int64>()
+    fact_precond_mutated=dict<int64 bool>()
+    fact_precond_recheck=[]
+}
+
+fact_precond_exported=(f:PrecondWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return true}
+    if fns.ptr[f].cabi {return true}
+    let d=PrecondWord(fns.ptr[f].decl)
+    if d not=? 0 and has_flag(d NF_EXTERN) {return true}
+    loop ef in export_fns {
+        if ef =? f {return true}
+    }
+    false
+}
+
+fact_precond_can_try=(f:PrecondWord):>bool=>$unsafe {
+    if errors_only or dir_obligations or effect_panics_demanded or f <=? 0 or f >=? fns.length or f =? main_fn {return false}
+    if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 or fns.ptr[f].kind =? FK_INIT {return false}
+    if fact_preconds.has(f) {return false}
+    if fact_precond_exported(f) {return false}
+    if tkind(prune(PrecondWord(fns.ptr[f].ret))) =? 'refined' {return false}
+    if dir_policy(nodes.ptr[PrecondWord(fns.ptr[f].body)].pos) not=? DIR_STATIC {return false}
+    let d=PrecondWord(fns.ptr[f].decl)
+    if d not=? 0 {
+        if pos_in_lib(nodes.ptr[d].pos) {return false}
+        if ownership_hooks.length >? 0 and ownership_hooks.has(d) {return false}
+        if fns.ptr[f].kind not=? FK_LAMBDA and name_of(PrecondWord(nodes.ptr[d].name)) =? "main" {return false}
+    }
+    true
+}
+
+pc_unwrap_callee=(e0:PrecondWord):>PrecondWord=>$unsafe {
+    let e=e0
+    loop e >? 0 {
+        if nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.refinement)) {e=PrecondWord(nodes.ptr[e].a); continue}
+        if nodes.ptr[e].kind =? 'fnref' and nodes.ptr[e].aux =? int32(2) {e=PrecondWord(nodes.ptr[e].a); continue}
+        break
+    }
+    e
+}
+
+pc_note_caller=(callee:PrecondWord caller:PrecondWord):>void=>{
+    if callee <=? 0 or caller <=? 0 {return}
+    let existing=fact_precond_callers.get(callee)
+    if existing =? none {
+        fact_precond_callers[callee]=[caller]
+        return
+    }
+    let arr=existing
+    loop c in arr {
+        if c =? caller {return}
+    }
+    arr.push(caller)
+    fact_precond_callers[callee]=arr
+}
+
+pc_mark_mutated_expr=(e0:PrecondWord):>void=>$unsafe {
+    let e=e0
+    let depth:PrecondWord=0
+    loop e >? 0 and depth <? 32 {
+        depth += 1
+        let k=nodes.ptr[e].kind
+        if k =? 'field' or k =? 'index' or k =? 'addr' or k =? 'conv' or k =? 'narrow' {e=PrecondWord(nodes.ptr[e].a); continue}
+        if k =? 'ident' and nodes.ptr[e].aux =? int32(1) and not has_flag(e NF_GLOBAL) {
+            let l=PrecondWord(nodes.ptr[e].sym)
+            if l >? 0 {fact_precond_mutated[l]=true}
+        }
+        break
+    }
+}
+
+# One O(non-lib AST) pass, triggered lazily only when an eligible function still has
+# an unproven obligation. Records direct callers, escaped functions, immutable lambda
+# bindings, and mutated locals so lifting never hides an unchecked indirect call.
+fact_precond_build_graph=():>void=>$unsafe {
+    if fact_precond_graph_ready {return}
+    fact_precond_graph_ready=true
+    loop ef in export_fns {fact_precond_escaped[ef]=true}
+    loop inf in init_fns {fact_precond_escaped[inf]=true}
+    loop [_ hf] in value_hash_fns {if hf >? 0 {fact_precond_escaped[hf]=true}}
+    loop [_ ef] in value_equal_fns {if ef >? 0 {fact_precond_escaped[ef]=true}}
+    loop fam in poly_families {
+        if fam.envfn >? 0 {fact_precond_escaped[fam.envfn]=true}
+        if fam.decl >? 0 {
+            let di=decl_info(fam.decl)
+            loop inst in decl_infos[di].insts {fact_precond_escaped[inst]=true}
+        }
+    }
+    let lambda_init_nodes=dict<int64 bool>()
+    let direct_callee_nodes=dict<int64 bool>()
+    let work:array<int64>=[]
+    # Pass 1: discover immutable local lambda bindings and mutated locals across all bodies.
+    loop f in [PrecondWord(1)..PrecondWord(fns.length)) {
+        if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
+        let d=PrecondWord(fns.ptr[f].decl)
+        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        work.clear()
+        work.push(PrecondWord(fns.ptr[f].body))
+        loop work.length >? 0 {
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'vardecl' and not has_flag(n NF_GLOBAL) and nkids(n) =? 0 {
+                let l=PrecondWord(nodes.ptr[n].sym)
+                let rhs=pc_unwrap_callee(PrecondWord(nodes.ptr[n].b))
+                if l >? 0 and rhs >? 0 and PrecondWord(locals.ptr[l].flags) & PC_IMMUT_MASK =? 0 {
+                    if nodes.ptr[rhs].kind =? 'lambda' and not has_flag(rhs NF_GENERIC) and nodes.ptr[rhs].sym >? 0 {
+                        let target=PrecondWord(nodes.ptr[rhs].sym)
+                        fact_precond_lambdas[l]=target
+                        fact_precond_lambda_names[target]=PrecondWord(locals.ptr[l].name)
+                        lambda_init_nodes[rhs]=true
+                    }
+                }
+            } else if k =? 'assign' {
+                if nodes.ptr[PrecondWord(nodes.ptr[n].a)].kind not=? 'index' {pc_mark_mutated_expr(PrecondWord(nodes.ptr[n].a))}
+            } else if k =? 'call' {
+                let mm=checked_call_mutmask(n)
+                if mm not=? 0 and not fact_nd_plain_store(n) {
+                    let nk=nkids(n)
+                    loop i in [PrecondWord(0)..nk) {
+                        if mm & (PrecondWord(1) << i) not=? 0 {pc_mark_mutated_expr(kid(n i))}
+                    }
+                }
+            } else if k =? 'intrinsic' {
+                let id=nodes.ptr[n].aux as IN
+                if (id =? IN.push or id =? IN.pop or id =? IN.clear or id =? IN.remove or id =? IN.insert or id =? IN.extend or id =? IN.truncate or id =? IN.resize or id =? IN.setlen) and nkids(n) >? 0 {
+                    pc_mark_mutated_expr(kid(n 0))
+                }
+            }
+            if k =? 'lambda' {continue}
+            let mask:PrecondWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint32>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 {let c=PrecondWord(nodes.ptr[n].a); if c not=? 0 {work.push(c)}}
+            if mask & 2 not=? 0 {let c=PrecondWord(nodes.ptr[n].b); if c not=? 0 {work.push(c)}}
+            if mask & 4 not=? 0 {let c=PrecondWord(nodes.ptr[n].c); if c not=? 0 {work.push(c)}}
+            if mask & 16 not=? 0 {
+                let l0=PrecondWord(nodes.ptr[n].list)
+                let nk=PrecondWord(nodes.ptr[n].nlist)
+                loop i in [PrecondWord(0)..nk) {let c=PrecondWord(lists.ptr[l0 + i]); if c not=? 0 {work.push(c)}}
+            }
+        }
+    }
+    # Pass 2: record direct call edges and mark any escaping fnref/partial/lambda/local use.
+    loop f in [PrecondWord(1)..PrecondWord(fns.length)) {
+        if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
+        let d=PrecondWord(fns.ptr[f].decl)
+        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        work.clear()
+        work.push(PrecondWord(fns.ptr[f].body))
+        loop work.length >? 0 {
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'call' {
+                if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+                    pc_note_caller(PrecondWord(nodes.ptr[n].sym) f)
+                } else if nodes.ptr[n].aux =? int32(1) {
+                    let a=pc_unwrap_callee(PrecondWord(nodes.ptr[n].a))
+                    if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
+                        let target=fact_precond_lambdas.get(PrecondWord(nodes.ptr[a].sym))
+                        if target not=? none {
+                            pc_note_caller(target f)
+                            direct_callee_nodes[a]=true
+                        }
+                    } else if a >? 0 and nodes.ptr[a].kind =? 'lambda' and not has_flag(a NF_GENERIC) and nodes.ptr[a].sym >? 0 {
+                        pc_note_caller(PrecondWord(nodes.ptr[a].sym) f)
+                        direct_callee_nodes[a]=true
+                    }
+                }
+            } else if k =? 'fnref' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+                fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
+            } else if k =? 'partial' {
+                let target=PrecondWord(node_d(nodes.ptr[n].op_ext))
+                if target >? 0 {fact_precond_escaped[target]=true}
+            } else if k =? 'lambda' and nodes.ptr[n].sym >? 0 {
+                if not lambda_init_nodes.has(n) and not direct_callee_nodes.has(n) {
+                    fact_precond_escaped[PrecondWord(nodes.ptr[n].sym)]=true
+                }
+                continue
+            } else if k =? 'ident' and nodes.ptr[n].aux =? int32(1) and not direct_callee_nodes.has(n) {
+                let target=fact_precond_lambdas.get(PrecondWord(nodes.ptr[n].sym))
+                if target not=? none {fact_precond_escaped[target]=true}
+            }
+            let mask:PrecondWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint32>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 {let c=PrecondWord(nodes.ptr[n].a); if c not=? 0 {work.push(c)}}
+            if mask & 2 not=? 0 {let c=PrecondWord(nodes.ptr[n].b); if c not=? 0 {work.push(c)}}
+            if mask & 4 not=? 0 {let c=PrecondWord(nodes.ptr[n].c); if c not=? 0 {work.push(c)}}
+            if mask & 16 not=? 0 {
+                let l0=PrecondWord(nodes.ptr[n].list)
+                let nk=PrecondWord(nodes.ptr[n].nlist)
+                loop i in [PrecondWord(0)..nk) {let c=PrecondWord(lists.ptr[l0 + i]); if c not=? 0 {work.push(c)}}
+            }
+        }
+    }
+}
+
+fact_precond_prepare_callers=(f:PrecondWord):>bool=>$unsafe {
+    if not fact_precond_can_try(f) {return false}
+    fact_precond_build_graph()
+    if fact_precond_escaped.has(f) {return false}
+    let callers=fact_precond_callers.get(f)
+    if callers =? none or callers.length =? 0 {return false}
+    # Cross-module functions belong to their module's API boundary; only lift for same-module helpers.
+    let fmod=fns.ptr[f].mod
+    loop c in callers {
+        if c <=? 0 or c >=? fns.length or fns.ptr[c].mod not=? fmod {return false}
+    }
+    # For a lambda capturing outer locals, require every caller to be in the capture's owner.
+    if fns.ptr[f].caps.length >? 0 {
+        let creator:PrecondWord=0
+        loop cap in fns.ptr[f].caps {
+            let o=PrecondWord(cap.outer)
+            if o >? 0 {creator=PrecondWord(locals.ptr[o].owner); break}
+        }
+        if creator <=? 0 {return false}
+        loop c in callers {
+            if c not=? creator {return false}
+        }
+    }
+    true
+}
+
+fact_precond_immut_capture=(o:PrecondWord inner:PrecondWord):>bool=>$unsafe {
+    if o <=? 0 or inner <=? 0 {return false}
+    let pt=fact_type(PrecondWord(locals.ptr[o].type))
+    let shape_only=is_nd(pt) or tkind(pt) =? 'array'
+    let mask=if shape_only {LF_EXPOSED | LF_MUTPARAM | LF_ALIAS} else {LF_ASSIGNED | LF_EXPOSED | LF_MUTPARAM | LF_ALIAS}
+    if PrecondWord(locals.ptr[o].flags) & mask not=? 0 {return false}
+    if PrecondWord(locals.ptr[inner].flags) & mask not=? 0 {return false}
+    not fact_precond_mutated.has(o) and not fact_precond_mutated.has(inner)
+}
+
+pc_seed_binding=(@state:FactState kind:PrecondWord slot:PrecondWord l:PrecondWord nm:string):>void=>$unsafe {
+    let pt=fact_type(PrecondWord(locals.ptr[l].type))
+    let pv=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+    if pv =? 0 {return}
+    if fact_scalar(pt) and is_int(pt) and pt not=? T_U64 or pt =? T_STR or str_set_of(pt) not=? 0 {
+        fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot) pv nm false))
+    }
+    if tkind(pt) =? 'array' or tkind(pt) =? 'fixed' or pt =? T_STR {
+        let lv=if tkind(pt) =? 'fixed' {fact_constant(@state fixed_len(pt))} else {fact_project(@state pv (-1) false T_INT)}
+        if lv not=? 0 {fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot false [(-1)]) lv "{nm}.length" false))}
+    }
+    if is_nd(pt) {
+        let rk=fact_nd_rank(@state pv pt)
+        if rk not=? 0 {fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot false [(-2)]) rk "{nm}.length.length" false))}
+        let vd=fact_nd_valid(@state pv)
+        if vd not=? 0 {fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot false [ND_STORAGE_VALID]) vd "{nm}.data.length matches its shape" false))}
+        loop ax in [PrecondWord(0)..4) {
+            let dv=fact_nd_dim(@state pv pt fact_constant(@state ax))
+            if dv not=? 0 {fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot false [(-3 - ax)]) dv "{nm}.length[{ax}]" false))}
+        }
+    }
+    if is_map_type(pt) {
+        fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot) pv nm true))
+    }
+}
+
+fact_precond_collect_begin=(f:PrecondWord @state:FactState):>void=>$unsafe {
+    fact_precond_owner=f
+    fact_precond_entries=[]
+    fact_precond_collected=[]
+    fact_precond_aborted=false
+    fact_precond_branch_depth=0
+    fact_precond_exited=false
+    loop i in [PrecondWord(0)..PrecondWord(fns.ptr[f].params.length)) {
+        let l=PrecondWord(fns.ptr[f].params[i])
+        let raw_t=prune(PrecondWord(locals.ptr[l].type))
+        if tkind(raw_t) =? 'refined' and not nd_shape_predicates.has(PrecondWord(types.ptr[raw_t].st)) {continue}
+        let nm=name_of(PrecondWord(locals.ptr[l].name))
+        pc_seed_binding(@state 2 i l nm)
+    }
+    loop cap in fns.ptr[f].caps {
+        let o=PrecondWord(cap.outer)
+        let inner=PrecondWord(cap.inner)
+        if not fact_precond_immut_capture(o inner) {continue}
+        let nm=name_of(PrecondWord(locals.ptr[o].name))
+        pc_seed_binding(@state 3 o inner nm)
+    }
+}
+
+pc_offset_label=(base:string d:PrecondWord):>string=>{
+    if d =? 0 {return base}
+    if d >? 0 {"{base} + {d}"} else {"{base} - {-d}"}
+}
+
+pc_extract_term=(s:FactState val:PrecondWord):>[RefTerm string bool]=> {
+    if val <=? 0 {return [RefTerm() "" false]}
+    # Exact match against an entry param/capture term first (preserves `xs.length` even if seeded constant).
+    loop e in fact_precond_entries {
+        if not e.is_map and e.val =? val {return [e.term e.label true]}
+    }
+    let b=fact_bound(s val)
+    if not b.wide and b.lo =? b.hi {return [RefTerm(1 b.lo) "{b.lo}" true]}
+    loop e in fact_precond_entries {
+        if e.is_map or (e.term.path.length >? 0 and e.term.path[0] =? ND_STORAGE_VALID) {continue}
+        let d=fact_shortest(s val e.val)
+        let dr=fact_shortest(s e.val val)
+        if d >=? -64 and d <=? 64 and dr =? -d {
+            let t=RefTerm(e.term.kind e.term.value e.term.unsigned e.term.path d)
+            return [t pc_offset_label(e.label d) true]
+        }
+    }
+    [RefTerm() "" false]
+}
+
+pc_extract_map=(val:PrecondWord):>[RefTerm string bool]=>{
+    if val <=? 0 {return [RefTerm() "" false]}
+    loop e in fact_precond_entries {
+        if e.is_map and e.val =? val {return [e.term e.label true]}
+    }
+    [RefTerm() "" false]
+}
+
+pc_op_text=(op:Tok):>string=>{
+    if op =? 'le' {"<=?"}
+    else if op =? 'lt' {"<?"}
+    else if op =? 'eq' {"=?"}
+    else if op =? 'ne' {"not=?"}
+    else if op =? 'kw_in' {"in?"}
+    else {"=?"}
+}
+
+pc_term_eq=(x:RefTerm y:RefTerm):>bool=>{
+    x.kind =? y.kind and x.value =? y.value and x.offset =? y.offset and x.path =? y.path
+}
+
+pc_push_atom=(op:Tok a:RefTerm b:RefTerm site:PrecondWord text:string soft:bool=false):>bool=>{
+    if fact_precond_collected.length >=? PC_MAX_ATOMS {
+        fact_precond_aborted=true
+        return false
+    }
+    loop existing in fact_precond_collected {
+        if existing.atom.op =? op and pc_term_eq(existing.atom.a a) and pc_term_eq(existing.atom.b b) {return true}
+    }
+    fact_precond_collected.push(FactPrecondAtom(RefAtom(op a b) site text soft))
+    true
+}
+
+pc_apply_relation=(@s:FactState op:Tok va:PrecondWord vb:PrecondWord d:PrecondWord site:PrecondWord):>void=>{
+    if va <=? 0 or vb <=? 0 {return}
+    let ab=fact_bound(s va)
+    let bb=fact_bound(s vb)
+    if op =? 'lt' {
+        if fact_add_fits(d (-1)) {fact_difference(@s va vb d - 1 site)}
+        if not bb.wide and fact_add_fits(bb.hi d - 1) {
+            let nh=bb.hi + d - 1
+            if ab.wide or nh <? ab.hi {
+                let nlo=if ab.wide and ab.lo =? FACT_MIN {FACT_MIN} else {ab.lo}
+                let nw=ab.wide and nlo =? FACT_MIN
+                fact_set_bound(@s va FactBound(nlo nh ab.nz or nlo >? 0 or nh <? 0 wide=nw))
+            }
+        }
+        if not ab.wide and fact_add_fits(ab.lo 1 - d) {
+            let nl=ab.lo + 1 - d
+            if bb.wide or nl >? bb.lo {
+                let nhi=if bb.wide and bb.hi =? FACT_MAX {FACT_MAX} else {bb.hi}
+                let nw=bb.wide and nhi =? FACT_MAX
+                fact_set_bound(@s vb FactBound(nl nhi bb.nz or nl >? 0 or nhi <? 0 wide=nw))
+            }
+        }
+    } else if op =? 'le' {
+        fact_difference(@s va vb d site)
+        if not bb.wide and fact_add_fits(bb.hi d) {
+            let nh=bb.hi + d
+            if ab.wide or nh <? ab.hi {
+                let nlo=if ab.wide and ab.lo =? FACT_MIN {FACT_MIN} else {ab.lo}
+                let nw=ab.wide and nlo =? FACT_MIN
+                fact_set_bound(@s va FactBound(nlo nh ab.nz or nlo >? 0 or nh <? 0 wide=nw))
+            }
+        }
+        if not ab.wide and fact_add_fits(ab.lo (-d)) {
+            let nl=ab.lo - d
+            if bb.wide or nl >? bb.lo {
+                let nhi=if bb.wide and bb.hi =? FACT_MAX {FACT_MAX} else {bb.hi}
+                let nw=bb.wide and nhi =? FACT_MAX
+                fact_set_bound(@s vb FactBound(nl nhi bb.nz or nl >? 0 or nhi <? 0 wide=nw))
+            }
+        }
+    } else if op =? 'eq' {
+        fact_difference(@s va vb d site)
+        fact_difference(@s vb va (-d) site)
+        if not bb.wide and bb.lo =? bb.hi and fact_add_fits(bb.lo d) {
+            let c=bb.lo + d
+            fact_set_bound(@s va FactBound(c c c not=? 0))
+        } else if not ab.wide and ab.lo =? ab.hi and fact_add_fits(ab.lo (-d)) {
+            let c=ab.lo - d
+            fact_set_bound(@s vb FactBound(c c c not=? 0))
+        }
+    } else if op =? 'ne' {
+        if d =? 0 and not bb.wide and bb.lo =? 0 and bb.hi =? 0 {
+            ab.nz=true
+            fact_set_bound(@s va ab)
+        } else if d =? 0 and not ab.wide and ab.lo =? 0 and ab.hi =? 0 {
+            bb.nz=true
+            fact_set_bound(@s vb bb)
+        }
+    }
+}
+
+fact_precond_lift_range=(n:PrecondWord @s:FactState value:PrecondWord low:PrecondWord high:PrecondWord lc:PrecondWord hc:PrecondWord):>bool=>{
+    if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    let [tv lv okv]=pc_extract_term(s value)
+    if not okv or tv.kind =? 1 {fact_precond_aborted=true; return false}
+    if lc not=? 1 {
+        if not pc_push_atom('le' RefTerm(1 low) tv n "{low} <=? {lv}" true) {return false}
+    }
+    if hc not=? 1 {
+        if not pc_push_atom('le' tv RefTerm(1 high) n "{lv} <=? {high}" true) {return false}
+    }
+    let b=fact_bound(s value)
+    let nlo=if b.wide or low >? b.lo {low} else {b.lo}
+    let nhi=if b.wide or high <? b.hi {high} else {b.hi}
+    fact_set_bound(@s value FactBound(nlo nhi b.nz or nlo >? 0 or nhi <? 0 wide=false))
+    true
+}
+
+fact_precond_lift_cmp=(n:PrecondWord @s:FactState op:Tok a:PrecondWord b:PrecondWord relation:string):>bool=>{
+    if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    let [ta la oka]=pc_extract_term(s a)
+    let [tb lb okb]=pc_extract_term(s b)
+    if not oka or not okb or ta.kind =? 1 and tb.kind =? 1 {
+        fact_precond_aborted=true
+        return false
+    }
+    let txt=if ta.path.length >? 0 and ta.path[0] =? ND_STORAGE_VALID and op =? 'eq' and tb.kind =? 1 and tb.value =? 1 {
+        la
+    } else {
+        "{la} {pc_op_text(op)} {lb}"
+    }
+    if not pc_push_atom(op ta tb n txt) {return false}
+    pc_apply_relation(@s op a b 0 n)
+    true
+}
+
+fact_precond_lift_index=(n:PrecondWord @s:FactState index:PrecondWord length:PrecondWord lo:PrecondWord hi:PrecondWord inclusive:bool):>bool=>{
+    if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    let [ti li oki]=pc_extract_term(s index)
+    if not oki {fact_precond_aborted=true; return false}
+    if lo not=? 1 {
+        if ti.kind =? 1 {fact_precond_aborted=true; return false}
+        if not pc_push_atom('le' RefTerm(1 0) ti n "0 <=? {li}") {return false}
+        pc_apply_relation(@s 'le' fact_constant(@s 0) index 0 n)
+    }
+    if hi not=? 1 {
+        let [tl ll okl]=pc_extract_term(s length)
+        if not okl or ti.kind =? 1 and tl.kind =? 1 {fact_precond_aborted=true; return false}
+        # Never lift an impossible bound against a cleared/empty length (`i <? 0`).
+        if tl.kind =? 1 and (not inclusive and tl.value <=? 0 or inclusive and tl.value <? 0) {fact_precond_aborted=true; return false}
+        let op:Tok=if inclusive {'le'} else {'lt'}
+        if not pc_push_atom(op ti tl n "{li} {pc_op_text(op)} {ll}") {return false}
+        pc_apply_relation(@s op index length 0 n)
+    }
+    true
+}
+
+fact_precond_lift_map=(n:PrecondWord @s:FactState receiver:PrecondWord key_val:PrecondWord key_node:PrecondWord):>bool=>$unsafe {
+    if not fact_precond_collecting or fact_precond_aborted or fact_precond_branch_depth >? 0 or fact_precond_exited {return false}
+    let [tm lm okm]=pc_extract_map(receiver)
+    if not okm {fact_precond_aborted=true; return false}
+    let [tk lk okk]=pc_extract_term(s key_val)
+    if not okk and key_node >? 0 and nodes.ptr[key_node].kind =? 'str_lit' and nkids(key_node) =? 0 and node_sval(nodes.ptr[key_node].op_ext) >=? 0 {
+        let sv=PrecondWord(node_sval(nodes.ptr[key_node].op_ext))
+        tk=RefTerm(7 sv)
+        let wt=wit_text(key_node)
+        lk=if wt not=? "" {wt} else {"key"}
+        okk=true
+    }
+    if not okk or tk.offset not=? 0 {fact_precond_aborted=true; return false}
+    if not pc_push_atom('kw_in' tk tm n "{lk} in? {lm}") {return false}
+    let mk=fact_map_member_key(@s receiver key_node key_val)
+    if mk not=? 0 {fact_assume(@s mk true)}
+    true
+}
+
+pc_is_length_like=(t:RefTerm):>bool=>{
+    (t.kind =? 2 or t.kind =? 3) and t.path.length >? 0 and (t.path[0] =? -1 or t.path[0] <=? -3)
+}
+
+fact_precond_finish_collect=(f:PrecondWord):>bool=>{
+    fact_precond_collecting=false
+    if fact_precond_aborted or fact_precond_collected.length =? 0 {
+        fact_precond_entries=[]
+        fact_precond_collected=[]
+        return false
+    }
+    let raw=fact_precond_collected
+    let atoms:array<FactPrecondAtom>=[]
+    loop i in [PrecondWord(0)..PrecondWord(raw.length)) {
+        let cur=raw[i].atom
+        let redundant=false
+        # Drop wide int64 conversion bounds subsumed by tighter bounds (e.g. `0 <=? r`, `r <? g.length[0]`).
+        if cur.op =? 'le' and cur.a.kind =? 1 {
+            loop j in [PrecondWord(0)..PrecondWord(raw.length)) {
+                if i =? j {continue}
+                let oth=raw[j].atom
+                if oth.op =? 'le' and oth.a.kind =? 1 and pc_term_eq(oth.b cur.b) and oth.a.value >? cur.a.value {
+                    redundant=true; break
+                }
+            }
+        } else if cur.op =? 'le' and cur.b.kind =? 1 {
+            loop j in [PrecondWord(0)..PrecondWord(raw.length)) {
+                if i =? j {continue}
+                let oth=raw[j].atom
+                if (oth.op =? 'le' and oth.b.value <? cur.b.value or oth.op =? 'lt' and oth.b.value <=? cur.b.value) and oth.b.kind =? 1 and pc_term_eq(oth.a cur.a) {
+                    redundant=true; break
+                }
+                if cur.b.value =? FACT_MAX and (oth.op =? 'lt' or oth.op =? 'le') and pc_term_eq(oth.a cur.a) and pc_is_length_like(oth.b) and oth.b.offset <=? 0 {
+                    redundant=true; break
+                }
+            }
+        }
+        if not redundant {
+            # A standalone int64 narrowing bound not subsumed by a real obligation is not lifted.
+            if raw[i].soft {
+                fact_precond_entries=[]
+                fact_precond_collected=[]
+                return false
+            }
+            atoms.push(raw[i])
+        }
+    }
+    if atoms.length =? 0 {
+        fact_precond_entries=[]
+        fact_precond_collected=[]
+        return false
+    }
+    let parts=""
+    let caps:array<int64>=[]
+    loop i in [PrecondWord(0)..PrecondWord(atoms.length)) {
+        if i >? 0 {parts="{parts}, "}
+        parts="{parts}{atoms[i].text}"
+        if atoms[i].atom.a.kind =? 3 and not caps.contains(atoms[i].atom.a.value) {caps.push(atoms[i].atom.a.value)}
+        if atoms[i].atom.b.kind =? 3 and not caps.contains(atoms[i].atom.b.value) {caps.push(atoms[i].atom.b.value)}
+    }
+    fact_preconds[f]=FactPrecond(atoms " requires {parts}" caps)
+    fact_precond_serial += 1
+    fact_precond_entries=[]
+    fact_precond_collected=[]
+    true
+}
+
+pc_eval_path=(@s:FactState base:PrecondWord base_type:PrecondWord path:array<int64>):>PrecondWord=>$unsafe {
+    let v=base
+    if v =? 0 {return 0}
+    let t=fact_type(base_type)
+    loop sel in path {
+        if sel =? -1 {
+            v=if tkind(t) =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s v (-1) false T_INT)}
+            t=T_INT
+        } else if sel =? -2 {
+            v=fact_nd_rank(@s v t)
+            t=T_INT
+        } else if sel =? ND_STORAGE_VALID {
+            v=fact_nd_valid(@s v)
+            t=T_INT
+        } else if sel <=? -3 {
+            v=fact_nd_dim(@s v t fact_constant(@s -3 - sel))
+            t=T_INT
+        } else {return 0}
+        if v =? 0 {return 0}
+    }
+    v
+}
+
+pc_eval_callee_term=(f:PrecondWord @s:FactState term:RefTerm):>PrecondWord=>$unsafe {
+    if term.kind =? 1 {return fact_constant(@s term.value)}
+    if term.kind =? 2 {
+        if term.value <? 0 or term.value >=? fns.ptr[f].params.length {return 0}
+        let l=PrecondWord(fns.ptr[f].params[term.value])
+        let base=fact_read(@s mk_ident_local(l locals.ptr[l].pos))
+        return pc_eval_path(@s base PrecondWord(locals.ptr[l].type) term.path)
+    }
+    if term.kind =? 3 {
+        loop cap in fns.ptr[f].caps {
+            if PrecondWord(cap.outer) =? term.value {
+                let inner=PrecondWord(cap.inner)
+                let base=fact_read(@s mk_ident_local(inner locals.ptr[inner].pos))
+                return pc_eval_path(@s base PrecondWord(locals.ptr[inner].type) term.path)
+            }
+        }
+    }
+    0
+}
+
+fact_precond_assume_entry=(f:PrecondWord @state:FactState):>void=>$unsafe {
+    let pc=fact_preconds.get(f)
+    if pc =? none {return}
+    loop pa in pc.atoms {
+        let a=pa.atom.a
+        let b=pa.atom.b
+        if pa.atom.op =? 'kw_in' {
+            let vm=pc_eval_callee_term(f @state b)
+            if vm =? 0 {continue}
+            let vk:PrecondWord=0
+            if a.kind =? 1 {vk=fact_constant(@state a.value)}
+            else if a.kind =? 7 {vk=fact_constant(@state (1 << 42) + a.value)}
+            else {
+                let l:PrecondWord=0
+                if a.kind =? 2 and a.value >=? 0 and a.value <? fns.ptr[f].params.length {l=PrecondWord(fns.ptr[f].params[a.value])}
+                else if a.kind =? 3 {
+                    loop cap in fns.ptr[f].caps {
+                        if PrecondWord(cap.outer) =? a.value {l=PrecondWord(cap.inner); break}
+                    }
+                }
+                if l >? 0 {
+                    let kv=fact_read(@state mk_ident_local(l locals.ptr[l].pos))
+                    let mk=fact_map_member_key(@state vm mk_ident_local(l locals.ptr[l].pos) kv)
+                    if mk not=? 0 {fact_assume(@state mk true)}
+                    # Dewy value params also bind a synthesized immutable local copy whose stable key is (2<<42)+vl.
+                    let body=PrecondWord(fns.ptr[f].body)
+                    if body >? 0 and nodes.ptr[body].kind =? 'block' {
+                        loop bi in [PrecondWord(0)..min(nkids(body) PrecondWord(16))) {
+                            let bc=kid(body bi)
+                            if nodes.ptr[bc].kind not=? 'vardecl' or node_aux2(nodes.ptr[bc].op_ext) not=? int32(1) {continue}
+                            let binit=PrecondWord(nodes.ptr[bc].b)
+                            if binit >? 0 and nodes.ptr[binit].kind =? 'ident' and nodes.ptr[binit].aux =? int32(1) and PrecondWord(nodes.ptr[binit].sym) =? l {
+                                let vl=PrecondWord(nodes.ptr[bc].sym)
+                                if vl >? 0 and state.projections.length <? FACT_CAP {
+                                    fact_assume(@state fact_project(@state vm fact_constant(@state (2 << 42) + vl) true T_BOOL) true)
+                                }
+                                break
+                            }
+                        }
+                    }
+                }
+                continue
+            }
+            if vk not=? 0 and state.projections.length <? FACT_CAP {
+                fact_assume(@state fact_project(@state vm vk true T_BOOL) true)
+            }
+            continue
+        }
+        let va=pc_eval_callee_term(f @state a)
+        let vb=pc_eval_callee_term(f @state b)
+        let d:PrecondWord=b.offset - a.offset
+        pc_apply_relation(@state pa.atom.op va vb d pa.site)
+    }
+}
+
+fact_precond_callee_of=(n:PrecondWord):>PrecondWord=>$unsafe {
+    if fact_preconds.length =? 0 or n <=? 0 or nodes.ptr[n].kind not=? 'call' {return 0}
+    if nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+        let f=PrecondWord(nodes.ptr[n].sym)
+        return if fact_preconds.has(f) {f} else {0}
+    }
+    if nodes.ptr[n].aux =? int32(1) {
+        let a=pc_unwrap_callee(PrecondWord(nodes.ptr[n].a))
+        if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
+            let target=fact_precond_lambdas.get(PrecondWord(nodes.ptr[a].sym))
+            if target not=? none and fact_preconds.has(target) {return target}
+        } else if a >? 0 and nodes.ptr[a].kind =? 'lambda' and not has_flag(a NF_GENERIC) and nodes.ptr[a].sym >? 0 {
+            let f=PrecondWord(nodes.ptr[a].sym)
+            if fact_preconds.has(f) {return f}
+        }
+    }
+    0
+}
+
+pc_eval_call_term=(n:PrecondWord @s:FactState values:array<int64> term:RefTerm):>PrecondWord=>$unsafe {
+    if term.kind =? 1 {return fact_constant(@s term.value)}
+    if term.kind =? 2 {
+        if term.value <? 0 or term.value >=? values.length or term.value >=? nkids(n) {return 0}
+        return pc_eval_path(@s values[term.value] ntype(kid(n term.value)) term.path)
+    }
+    if term.kind =? 3 {
+        let o=term.value
+        if o <=? 0 or o >=? locals.length {return 0}
+        let l=o
+        if PrecondWord(locals.ptr[o].owner) not=? fact_owner and fact_owner >? 0 {
+            l=0
+            loop cap in fns.ptr[fact_owner].caps {
+                if PrecondWord(cap.outer) =? o {l=PrecondWord(cap.inner); break}
+            }
+            if l =? 0 {return 0}
+        }
+        let base=fact_read(@s mk_ident_local(l locals.ptr[l].pos))
+        return pc_eval_path(@s base PrecondWord(locals.ptr[l].type) term.path)
+    }
+    0
+}
+
+pc_callee_name=(callee:PrecondWord):>string=>$unsafe {
+    let ln=fact_precond_lambda_names.get(callee)
+    if ln not=? none and ln >? 0 {return name_of(ln)}
+    let d=PrecondWord(fns.ptr[callee].decl)
+    if d >? 0 and nodes.ptr[d].name >? 0 {return name_of(PrecondWord(nodes.ptr[d].name))}
+    "helper"
+}
+
+fact_precond_check_call=(n:PrecondWord callee:PrecondWord @s:FactState values:array<int64>):>void=>$unsafe {
+    let pc=fact_preconds.get(callee)
+    if pc =? none {return}
+    loop pa in pc.atoms {
+        let a=pa.atom.a
+        let b=pa.atom.b
+        let ok=false
+        if pa.atom.op =? 'kw_in' {
+            let vm=pc_eval_call_term(n @s values b)
+            if vm not=? 0 {
+                if a.kind =? 1 {
+                    let mk=fact_project(@s vm fact_constant(@s a.value) true T_BOOL)
+                    ok=fact_truth(s mk) =? 1
+                    if not ok and fact_precond_collecting {
+                        ok=fact_precond_lift_map(n @s vm fact_constant(@s a.value) 0)
+                    }
+                } else if a.kind =? 7 {
+                    let mk=fact_project(@s vm fact_constant(@s (1 << 42) + a.value) true T_BOOL)
+                    ok=fact_truth(s mk) =? 1
+                } else {
+                    let vk=pc_eval_call_term(n @s values a)
+                    let knode:PrecondWord=if a.kind =? 2 and a.value >=? 0 and a.value <? nkids(n) {kid(n a.value)} else if a.kind =? 3 {mk_ident_local(a.value locals.ptr[a.value].pos)} else {0}
+                    if vk not=? 0 {
+                        let mk=fact_map_member_key(@s vm knode vk)
+                        ok=mk not=? 0 and fact_truth(s mk) =? 1
+                        if not ok and fact_precond_collecting {
+                            ok=fact_precond_lift_map(n @s vm vk knode)
+                        }
+                    }
+                }
+            }
+        } else {
+            let va=pc_eval_call_term(n @s values a)
+            let vb=pc_eval_call_term(n @s values b)
+            if va not=? 0 and vb not=? 0 {
+                let va_eff=if a.offset not=? 0 {fact_map_shift(@s n va fact_constant(@s a.offset) false)} else {va}
+                let vb_eff=if b.offset not=? 0 {fact_map_shift(@s n vb fact_constant(@s b.offset) false)} else {vb}
+                ok=fact_compare(s pa.atom.op va_eff vb_eff) =? 1
+                if not ok and fact_precond_collecting {
+                    ok=fact_precond_lift_cmp(n @s pa.atom.op va_eff vb_eff pa.text)
+                }
+            }
+        }
+        if not ok {
+            let cname=pc_callee_name(callee)
+            let spos=if pa.site >? 0 {nodes.ptr[pa.site].pos} else {nodes.ptr[PrecondWord(fns.ptr[callee].decl)].pos}
+            let line=line_col(spos)[0]
+            err_notes.push([spos "note: `{cname}` requires `{pa.text}` on line {line}"])
+            err_notes.push([(-1) "help: establish `{pa.text}` before calling `{cname}`, or add a checked contract on `{cname}`"])
+            wit_fail(nodes.ptr[n].pos "cannot prove precondition `{pa.text}` for call to `{cname}`")
+            return
+        }
+    }
+}
+
+fact_precond_enqueue_callers=(f:PrecondWord):>void=>{
+    let callers=fact_precond_callers.get(f)
+    if callers =? none {return}
+    loop c in callers {
+        if not fact_precond_recheck.contains(c) {fact_precond_recheck.push(c)}
+    }
+}
+
+fact_precond_sig=(f:PrecondWord):>string=>{
+    if fact_preconds.length =? 0 {return ""}
+    let pc=fact_preconds.get(f)
+    if pc =? none {return ""}
+    pc.sig
+}
+
+fact_precond_local_sig=(l:PrecondWord):>string=>{
+    if fact_preconds.length =? 0 or fact_precond_lambdas.length =? 0 {return ""}
+    let f=fact_precond_lambdas.get(l)
+    if f =? none {return ""}
+    fact_precond_sig(f)
+}

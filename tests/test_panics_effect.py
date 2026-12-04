@@ -64,11 +64,11 @@ main=()=>{
     # Library preconditions are the caller's obligations.
     'first_unproven': ('$runtime_checks=false\n\nf=(xs:array<int64>)=>printl(xs.first)\nf([1])\n',
                        'cannot prove refinement `xs.length >? 0`'),
-    'swap_unproven': ('$runtime_checks=false\n\nf=(@xs:array<int64> i:int64)=>xs.swap(0 i)\nlet a:array<int64>=[1 2]\nf(@a 1)\n',
+    'swap_unproven': ('$runtime_checks=false\n\nf=(@xs:array<int64> i:int64)=>xs.swap(0 i)\nlet a:array<int64>=[1 2]\nlet g=@f; g(@a 1)\n',
                       'cannot prove index is in bounds'),
-    'insert_unproven': ('$runtime_checks=false\n\nf=(@xs:array<int64> i:int64)=>xs.insert(5 i)\nlet a:array<int64>=[1]\nf(@a 0)\n',
+    'insert_unproven': ('$runtime_checks=false\n\nf=(@xs:array<int64> i:int64)=>xs.insert(5 i)\nlet a:array<int64>=[1]\nlet g=@f; g(@a 0)\n',
                         'cannot prove index is in bounds'),
-    'dictionary': ('$runtime_checks=false\n\ncount=(d:dict<string int64>):>int64=>d["a"]\nprintl(count(["a"->1]))\n',
+    'dictionary': ('$runtime_checks=false\n\ncount=(d:dict<string int64>):>int64=>d["a"]\nlet g=@count; printl(g(["a"->1]))\n',
                    'cannot prove the key is in the dictionary'),
 }
 

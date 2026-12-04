@@ -19,10 +19,10 @@ printl(big + 1)              # int is exact: no overflow
 
 An index, a nonzero divisor or a narrowing that the compiler cannot prove is an obligation. By default it is a compile error that names the missing fact:
 
-<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove index is in bounds"} -->
+<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove precondition `i <? xs.length` for call to `at`"} -->
 ```dewy
 at = (xs:array<int> i:int):>int => xs[i]
-printl(at([3 1 4] 1))
+printl(at([3 1 4] 5))
 ```
 
 The fix is more facts (a guard such as `if 0 <=? i and i <? xs.length`, or a refined parameter) or a value (`xs.get(i)`), not a hidden check.

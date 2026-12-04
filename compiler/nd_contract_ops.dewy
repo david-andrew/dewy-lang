@@ -21,6 +21,8 @@ from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_changes.dewy" import (fact_change_route)
 from p"facts_forgets.dewy" import (fact_path_call_effects)
 from p"facts_library.dewy" import (fact_clamped)
+from p"facts_guards.dewy" import (fact_precond_collecting)
+from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
 from p"facts_probes.dewy" import (fact_probe_record)
 from p"facts_routes.dewy" import (fact_receiver_route fact_route_last fact_store_route)
 from p"host_binds.jo" import (ref_resolve_host)
@@ -260,9 +262,10 @@ fact_nd_dim=(@s:FactState value:NdWord t:NdWord axis:NdWord):>int64=>{
     }
     fact_project(@s value (-1) false T_INT)
 }
-fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string repair:string=""):>bool=>$unsafe {
+fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string repair:string="" lift:bool=false):>bool=>$unsafe {
     let truth=fact_compare(s op a b)
     if fact_speculating not=? 0 {return truth =? 1}
+    if lift and truth =? -1 and fact_precond_collecting and fact_precond_lift_cmp(n @s op a b relation) {return true}
     if fact_probe_on {fact_probe_record(n truth =? 1)} else if truth not=? 1 and (fact_policy =? 'RequireStatic' or fact_query) {
         let left=fact_bound(s a)
         let right=fact_bound(s b)
@@ -363,25 +366,26 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     }
     else if kind =? 100 or kind =? 101 or kind =? 105 or kind =? 110 or kind =? 111 {
         let count=if kind =? 105 {1} else if kind <? 110 {2} else {nkids(n) - (if kind =? 110 {1} else {2})}
-        fact_nd_need(n @s 'eq' rank fact_constant(@s count) "{text}.length.length =? {count}");
+        let can_lift=kind >=? 110
+        fact_nd_need(n @s 'eq' rank fact_constant(@s count) "{text}.length.length =? {count}" "" can_lift);
         if kind <? 110 {return}
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape" "" true);
         loop i in [1..count + 1) {
             let extent=fact_nd_dim(@s values[0] t fact_constant(@s i - 1))
             let ix=wit_text(kid(n i))
-            fact_nd_need(n @s 'le' fact_constant(@s 0) values[i] "0 <=? {ix}");
-            fact_nd_need(n @s 'lt' values[i] extent "{ix} <? {text}.length[{i - 1}]");
+            fact_nd_need(n @s 'le' fact_constant(@s 0) values[i] "0 <=? {ix}" "" true);
+            fact_nd_need(n @s 'lt' values[i] extent "{ix} <? {text}.length[{i - 1}]" "" true);
         }
     }
     else if kind =? 112 or kind =? 113 {
         # (a matrix's row or column i: 0 <=? i <? that axis's extent)
-        fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2" "" true);
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape" "" true);
         let axis=kind - 112
         let extent=fact_nd_dim(@s values[0] t fact_constant(@s axis))
         let ix=wit_text(kid(n 1))
-        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "0 <=? {ix}");
-        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]" "pass a {if axis =? 0 {"row"} else {"column"}} index smaller than `{text}.length[{axis}]`");
+        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "0 <=? {ix}" "" true);
+        fact_nd_need(n @s 'lt' values[1] extent "{ix} <? {text}.length[{axis}]" "pass a {if axis =? 0 {"row"} else {"column"}} index smaller than `{text}.length[{axis}]`" true);
     }
     else if kind =? 109 {
         let other=wit_text(kid(n 1))
