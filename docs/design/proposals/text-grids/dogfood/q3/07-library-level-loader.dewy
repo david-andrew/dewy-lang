@@ -1,0 +1,36 @@
+# A small game library: load a 12x16 level from text. The library doesn't decide
+# what a bad level means; it returns the failure and each caller handles it.
+Level:type = array<char length=[12 16]>
+
+load_level = (text:string):> Level | ShapeMismatch => Level(loop line in text.trim.lines line.chars)
+
+# Caller 1, the game: fall back to a built-in level and tell the player.
+start = (save:Path):>Level => {
+    text = save.read_text ?? return DEFAULT_LEVEL
+    match load_level(text) {
+        m:ShapeMismatch => { console.warn"level file is damaged ({m.message}); using the default"; DEFAULT_LEVEL }
+        level => level
+    }
+}
+
+# Caller 2, the level editor's command-line checker: fail loudly.
+let main = () => {
+    loop f in p'levels'.glob"*.txt" {
+        load_level(f.read_text or_throw) or_throw;
+        printl"{f}: ok"
+    }
+}
+
+# `Level(...)`: calling the alias reads as "make a Level from this", and the
+# result type writes itself. A library with its own error kind wraps it:
+#   load_level = (text:string):> Level | BadLevel =>
+#       Level(loop line in text.trim.lines line.chars) ??<ShapeMismatch> return BadLevel("not 12x16")
+#
+# Key line per candidate:
+#   P  Level(loop line in text.trim.lines line.chars)
+#   A  stack(loop line in text.trim.lines line.chars on_mismatch='error')      # [h w], not [12 16]: needs a further check
+#   B  strict_stack(loop line in text.trim.lines line.chars)                   # same
+#   C  stack(loop line in text.trim.lines line.chars)                          # `| Ragged`; same size problem
+#   D  (return type is the annotation) stack(...) returned into `Level | ShapeMismatch`: works only if the
+#      expected shape steers the check; otherwise a compile error, [h w] is not [12 16]
+#   H  same as D (return into a type that admits the failure)

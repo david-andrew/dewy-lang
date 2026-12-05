@@ -50,6 +50,7 @@
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
   - D62 Q1: `for some n` after a result type whose size the function finds (`():>(array<int length=[n n]> for some n:PositiveInt) | error`).
   - D63 Q2a: a literal as a parameter, `((0) => 0) & ((n:int) => …)`.
+  - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -72,6 +73,7 @@
   - D53 Q4: `Range` (was `IntRange`), `Interval<T>` (was `Range<T>`), `i.measure`, one `intervals` module.
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
   - D63 Q1b: `cwd` for the working directory.
+  - D64 Q4: `ShapeMismatch` (replacing `Ragged`).
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -2510,7 +2512,7 @@ Allow `for some NAME`, `for some NAME:Type` or `for some (a b)` after a result's
 - **Rec:** yes. **Reversible:** yes, until libraries publish interfaces with it.
 - **Alternatives:**
   - `<size>()`: all three cold readers read it as chosen by the caller.
-  - A bare unbound name in the result's shape, as a parameter's type binds one today (`():>array<0|1 length=[side side]>`): shortest and consistent with parameters, but a typo (`[heigth w]`) silently weakens the promise, and readers split on who picks the value.
+  - A bare unbound name in the result's shape, as a parameter's type binds one today (`():>array<0|1 length=[side side]>`): shortest, consistent with parameters, and it already compiles on master, but a typo (`[heigth w]`) silently weakens the promise, and readers split on who picks the value.
   - `?n`, `let n`, inline `[some n]`: read as optional, as an unfinished declaration, or as two axes.
 - **Unchanged:** two results already work as `return [grid size]` with `(grid size) = get_grid() or_throw`; `return (grid size)` stays an error whose message points to the bracket form.
 
@@ -2559,6 +2561,59 @@ Allow a literal in a parameter list as shorthand for `(_:".")`, the same shortha
 - **A family picks its member by the argument's value at run time** when the value isn't known while compiling. Today `reason = ((_:200) => "OK") & ((code:int) => "Status {code}")` gives "OK" for `reason(200)` but "Status 200" for a variable holding 200, against the decided rule that a value behaves the same however it's produced. A value no member takes is a compile error. Implemented provisionally. Two ways now pick by value and order cases differently: a `match` takes the first arm that fits, a family the most specific member.
 
 Dogfooded: 13 path programs and 11 literal-parameter programs, all 5s but one 4 each (a shipped game can't name its executable's folder; a table that is better as a dictionary). Tested cold (four rounds of three readers): readers applied the recommended path rule 30 of 30. Design, the full table of hard cases (Windows, `..`, printing, library data files, paths passed between modules) and the implementation plan: [proposals/source-paths/round1.md](proposals/source-paths/round1.md).
+
+---
+
+### D64. Text grids: loops as arguments, strings in dotted operators, shape failures on request
+
+From Advent of Code day 3. No new syntax: each form below is an error today and gains a meaning.
+
+```dewy
+$runtime_assert all(loop line in lines line.length =? size)   # TG1: no throwaway array
+mask = stack(loop line in lines line .=? "#") or_throw        # TG2 + TG3
+```
+
+#### TG1 (b). A loop written as an argument runs as a stream
+
+Turn this on, and `all(loop line in lines line.length =? size)` passes the loop to `all` as a generator: each step runs when `all` asks, and `all` stops at the first `false`, so later steps (and their effects) don't run. `[loop ...]` stays an array that runs every step. `(loop ...).all`, `sum(loop o in orders o.total)` and `(loop w in words w).join(" ")` work the same way; `all`, `any`, `sum`, `product`, `min`, `max`, `first`, `join`, `sorted`, `set` and `stack` take a stream. Once `all(loop x in xs P(x))` is known true (`$runtime_assert`, or an `if not … return`), the prover knows every element satisfies `P`.
+
+- **Rec:** yes. Your first instinct, and your early note ("loops yielding values is a generator"); Python's and Julia's spelling; read as lazy and short-circuiting by all three cold readers. **Reversible:** yes.
+- **Counterargument:** brackets decide which effects run: `all(loop s in xs check(s))` stops calling `check` at the first `false`, `all([loop s in xs check(s)])` calls it for every `s`. The compiler knows a body's effects and warns.
+
+#### TG2 (b). A string is its characters in a dotted operator, unless an array decides
+
+Turn this on, and `"#..#" .=? "#"` gives `[true false false true]`. With no array among the operands, a string works character by character (two strings need equal lengths, proven or checked like two arrays); a `char` stays one value. With an array among them, a string is one element: `names .=? "bob"` compares each name. The ambiguous corners (`row.chars .=? "#.#"`, `f.(s)` on text alone, `stack` of strings) are errors that name the fix.
+
+- **Rec:** yes. Your expectation and your old `__vectorize__` sketch; all three cold readers, in two rounds. **Reversible:** only by breaking programs.
+- **Alternative:** text is always one value, and a dotted operator on text alone is an error pointing at `s.chars .=? "#"` (Julia, MATLAB strings). It scored the same in the dogfood (56 vs 57 of 70), and going from it to the recommendation later breaks nothing, so it's the safer choice if you're unsure.
+
+#### TG3 (b). A handler on the call returns the shape failure
+
+```dewy
+t = stack(rows) or_throw              # a ShapeMismatch when rows differ
+t = stack(rows) ?? empty
+g = flat.reshape(size size) or_throw
+g = stack(rows)                       # no handler: must be proven, as today
+```
+
+Turn this on, and `or_throw`, `??`, `??<E>` or `?? return` written on a `stack` or `reshape` call picks the library's fallible overload, whether or not the prover could have proven the shape, so a type never depends on what the prover manages. This is your two-overload sketch, chosen by the handler you already write rather than by a parameter. Calling a shaped type, `array<char length=[n n]>(rows) or_throw`, is the checked conversion D11 already has.
+
+- **Rec:** yes. Cold readers 3/3 (confidence 5, 5, 4); best in the dogfood. **Reversible:** yes.
+- **Rejected:** a parameter (`on_mismatch='error'`: two of three readers took it to panic), twins (`strict_stack`, `try_stack`), a call-site metatag, an annotation admitting the failure, and "prove it if you can, else the result includes the failure" (a type that changes as the prover improves).
+- **Counterargument:** `or_throw` today only forwards; here it also picks the overload, so `t = stack(rows); t or_throw` doesn't compile where `stack(rows) or_throw` does (the fix-it moves the handler). The same rule could later serve `max(xs) ?? 0` (D50) and D31 Q6's prefix question; not proposed here.
+
+#### Q4 (c). `ShapeMismatch`
+
+The failure's name. Two of three readers took it to cover unequal rows, a wrong row length and a wrong count. `Ragged` and `RaggedRows` read as unequal rows only; `DimensionMismatch` (Julia's) missed unequal rows.
+
+- **Rec:** `ShapeMismatch`, replacing D39's `Ragged`. **Reversible:** yes.
+
+#### Taken and not asked
+
+- `loop c in s` binds a `char`, `s[i]` is a `char`, and `s.chars` is `array<char>`; `s as array<char>` as in the old reference.
+- `first(stream)` like `xs.first`; arrays fit `generator<T>`.
+
+Dogfooded: 14, 15 and 13 programs (Q1 54/70 marks at 5, Q2 57/70, Q3 222/225 beside the type call; the remaining 4s are inherent or in the out-of-scope list). Tested cold (two rounds of three readers). Design, probes and what was found outside this item (no `count` of true values, no mask assignment `z[mask] = 1`, dotted `and`/`or` on masks): [proposals/text-grids/round1.md](proposals/text-grids/round1.md).
 
 ---
 

@@ -1,0 +1,36 @@
+# Generic Advent of Code grid loader: any rectangle, width not known in advance.
+# Used by many puzzles (2024 days 4, 6, 8, 10, 12, ...).
+
+# As specified (no way to say "some width"): name the width from the first row,
+# which needs an emptiness check the program does not otherwise want.
+load_grid = (text:string):> array<char length=[_ _]> | ShapeMismatch => {
+    lines = text.trim.lines
+    if lines.is_empty return stack<char>([])          # 0x0; awkward
+    w = lines[0].length
+    array<char length=[lines.length w]>(loop l in lines l.chars)
+}
+
+let main = () => {
+    text = p'input'.read_text or_throw
+    g = load_grid(text) or_throw
+    let [h w] = g.length
+    # count 'XMAS' going right
+    let found = 0
+    loop i in [0..h) loop j in [0..w-3) {
+        if g[i j] =? "X" and g[i j+1] =? "M" and g[i j+2] =? "A" and g[i j+3] =? "S" found += 1
+    }
+    printl(found)
+}
+
+# The return type above already uses `_` ("some size"); without it the signature
+# can't be written at all. Same problem for every library returning a grid.
+#
+# Key line per candidate (inside load_grid, after `lines`):
+#   P   (as specified)  3 lines: emptiness check, w = lines[0].length, type call
+#   P_  (with `_`)      array<char length=[_ _]>(loop l in lines l.chars)        # result returned: union flows to caller
+#   A   stack(loop l in lines l.chars on_mismatch='error')
+#   B   strict_stack(loop l in lines l.chars)
+#   C   stack(loop l in lines l.chars)                                          # always `| Ragged`
+#   D   let g:array<char length=[_ _]> | ShapeMismatch = stack(loop l in lines l.chars)   # needs `_` too
+#   H   stack(loop l in lines l.chars)                                          # `return` into a type with the failure picks the fallible overload
+#   H'  in main, with no library: g = stack(loop l in text.trim.lines l.chars) or_throw

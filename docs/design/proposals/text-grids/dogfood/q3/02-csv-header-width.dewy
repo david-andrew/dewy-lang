@@ -1,0 +1,48 @@
+# Quarterly sales CSV: the header fixes the width; every data row must match it.
+# Real input is a file; here it is a literal so the example is self-contained.
+CSV = "region,q1,q2,q3,q4
+north,10,12,9,14
+south,8,7,11
+east,5,6,7,8"
+
+load_table = (text:string):> [header:array<string> table:array<string length=[_ w]>] | ShapeMismatch | EmptyFile => {
+    lines = text.trim.lines
+    if lines.is_empty return EmptyFile
+    header = lines[0].split(",")
+    w = header.length
+    rows = [loop line in lines[1..end] line.split(",")]
+    # As specified (no `_`): the row count must be written although it is never in doubt.
+    table = array<string length=[rows.length w]>(rows) or_throw
+    [header=header table=table]
+}
+
+let main = () => {
+    let [header table] = load_table(CSV) or_throw
+    let [h w] = table.length
+    loop j in [1..w) {
+        total = sum(loop i in [0..h) int(table[i j]) ?? 0)
+        printl"{header[j]}: {total}"
+    }
+}
+
+# What the user sees for the bad row:  ShapeMismatch: row 1 has length 4, expected 5
+# but the file says line 3. Mapping row -> line needs the error's fields:
+#   table = match array<string length=[rows.length w]>(rows) {
+#       m:ShapeMismatch => return error"line {m.index[0]+2}: {m.found} fields, the header has {w}"
+#       t => t
+#   }
+# The guard is shorter and clearer for this message, and is already proven:
+#   loop i in 0.. and r in rows if r.length not=? w return error"line {i+2}: {r.length} fields, the header has {w}"
+#   table = stack(rows)
+#
+# Also: header[j] for j in [1..w) needs header.length =? table's width: P ties them
+# (w is the type's dimension). Stack-based candidates lose that link.
+#
+# Key line per candidate:
+#   P  table = array<string length=[rows.length w]>(rows) or_throw      (with `_`: array<string length=[_ w]>(rows))
+#   A  table = stack(rows on_mismatch='error') or_throw                  # width not tied to header: header[j] unproven
+#   B  table = strict_stack(rows) or_throw                               # same
+#   C  table = stack(rows) or_throw                                      # same
+#   D  let t:array<string length=[rows.length w]> | ShapeMismatch = stack(rows)
+#      table = t or_throw
+#   H  table = stack(rows) or_throw                                      # width not tied to header unless the expected type steers it

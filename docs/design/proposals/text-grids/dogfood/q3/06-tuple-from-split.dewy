@@ -1,0 +1,42 @@
+# Advent of Code 2015 day 2: each line is "LxWxH"; total wrapping paper.
+INPUT = "2x3x4
+1x1x10
+4x5"
+
+let main = () => {
+    let total = 0
+    loop n in 1.. and line in INPUT.lines {
+        # As specified: the type call fixes the length; the elements stay strings.
+        let [l w h] = array<string length=3>(line.split("x")) ?? return error"line {n}: expected LxWxH, found `{line}`"
+        let [a b c] = [int(l) or_throw int(w) or_throw int(h) or_throw]
+        sides = [a*b b*c c*a]
+        total += 2*sum(sides) + min(sides)
+    }
+    printl(total)
+}
+
+# If calling an array type also converted each element by calling the element
+# type (as int(text) does), the line would be:
+#   let [l w h] = array<int length=3>(line.split("x")) ?? return error"line {n}: expected LxWxH"
+# giving array<int length=3> | ShapeMismatch | NotAnInteger. Python's
+# `l, w, h = map(int, line.split("x"))` is the bar. (Natural extension; flagged.)
+#
+# Guard form (proven today for the length; element parse separate):
+#   parts = line.split("x")
+#   if parts.length not=? 3 return error"line {n}: expected LxWxH"
+#   let [l w h] = [loop p in parts int(p) or_throw]        # needs the comprehension to keep length 3
+#
+# Key line per candidate:
+#   P  let [l w h] = array<string length=3>(line.split("x")) ?? return error"..."
+#   A  stack/strict are 2-D words; for 1-D there is no natural spelling: line.split("x" on_mismatch='error')?
+#   B  no twin exists for unpacking (strict_unpack?)
+#   C  let [l w h] = line.split("x") or_throw            # unpacking always fallible? no: unpacking is proven
+#   D  let parts:array<string length=3> | ShapeMismatch = line.split("x")   then  let [l w h] = parts ?? return ...
+#   H  only if split declared a shaped fallible overload; it doesn't. The type call is the only uniform form.
+#
+# Peers:
+#   Python  l, w, h = map(int, line.split("x"))                       # ValueError on 2 or 4 parts
+#   Rust    let [l, w, h]: [&str; 3] = parts.try_into().map_err(|_| Bad(n))?;
+#   Go      if len(parts) != 3 { return fmt.Errorf("line %d", n) }
+#   TS      const [l, w, h] = line.split("x").map(Number)             // missing -> undefined -> NaN, silently
+#   Swift   guard parts.count == 3 else { throw Bad(n) }

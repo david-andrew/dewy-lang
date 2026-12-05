@@ -1,0 +1,22 @@
+# Roguelike level: find the player, every coin and the door; count floor tiles.
+
+positions = (mask:array<bool length=[h w]>):>array<[int int]> =>
+    [loop r in [0..h) loop c in [0..w) if mask[r c] [r c]]
+
+main = () => {
+    rows = p'level.txt'.read_text.trim.split("\n") or_throw
+    let [h w] = [rows.length (rows.get(0) ?? "").length]
+    grid = array<char length=[h w]>(loop row in rows row.chars) or_throw   # Q3 checked shape
+
+    players = positions(grid .=? '@')
+    if players.length not=? 1 return error"expected one `@`, found {players.length}"
+    coins = positions(grid .=? '$')
+    doors = positions(grid .=? 'D')
+    floor = count(grid .not=? '#')
+    printl"player at {players[0]}, {coins.length} coins at {coins}, doors {doors}, {floor} open tiles"
+
+    # Slip: `tile = config.get("goal") ?? "$$"` then `grid .=? tile`:
+    #   A as drafted: compiles; each cell vs the whole string "$$": silently no goals.
+    #   B: same (an array operand is present, so the string is one element).
+    #   Rule C (below): error "comparing each `char` with a `string`; write `char(tile) or_throw`".
+}

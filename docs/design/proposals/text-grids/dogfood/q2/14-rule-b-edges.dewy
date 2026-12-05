@@ -1,0 +1,31 @@
+# Rule B stress test: a config-driven tile map, written to hit B's edges.
+# Each line notes what B (as specified: char is one value; a lone string is its
+# characters; beside an array a string is one element) does, and what A does.
+Config:type = [wall:string floor:string title:string]
+
+main = () => {
+    cfg = Config[wall="#" floor="." title="Cave"]
+    lines = ["#..#" "#.##"]
+    line = lines[0]
+
+    a = line .=? '#'                 # B: [true false false true]        A: error, fix-it `.chars`
+    b = line .=? cfg.wall            # B: per char vs per char of "#": lengths 4 vs 1 -> compile error (loud)
+                                     #    meant: each char vs the wall tile. Fix: `char(cfg.wall) or_throw`
+    c = line.chars .=? cfg.wall      # B and A: each char vs the whole string: right only while wall has 1 char;
+                                     #    `wall="##"` gives all false, silently. Rule C: error until `char(...)`.
+    d = line .in? "#."               # B: both strings act as characters -> pairwise, lengths 4 vs 2 -> error
+                                     #    meant: each char is one of "#.". Needs: `.in?`'s right side is a container.
+    e = line .in? ['#' '.']          # B: array present -> line is one element -> [line in? '#', line in? '.']
+                                     #    = substring tests [true true]: silent nonsense (A: same)
+    f = trim.(line)                  # B, if `f.(s)` follows operators: per char -> array<string>; meant trim(line)
+    g = stack(lines) .=? '#'         # if `stack` accepts strings as rows: [2 4] mask. If it keeps strings
+                                     #    whole: array<string> vs '#': [false false], silent.
+    t = cfg.title
+    if t.length not=? 1 t = "?"
+    h = t .=? '?'                    # B: t is still `string` (facts don't retype): array<bool length=1>,
+                                     #    not bool. `let k:char = t` then `k .=? '?'` is a bool.
+    greet = "Mr. " .+ ["Ab" "Cy"]    # B and A: ["Mr. Ab" "Mr. Cy"]; `"Mr. " .+ "Ab"` under B: lengths 4 vs 2 -> error
+    opt = ["#" none] .=? '#'         # B and A: [true false]; `cfg_dict.get("w") .=? '#'` (string | none) under B:
+                                     #    per char or one value? B must say: unions holding text are one value.
+    printl"{a} {c} {g} {h} {greet} {opt}"
+}

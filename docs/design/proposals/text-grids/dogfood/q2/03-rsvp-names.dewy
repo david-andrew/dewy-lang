@@ -1,0 +1,23 @@
+# Party RSVPs: one "name,answer" per line. Who is coming, did bob answer, and
+# did the person named on the command line answer yes?
+main = (args:array<string>) => {
+    rows = [loop line in p'rsvps.csv'.read_text.trim.split("\n") or_throw line.split(",")]
+    names = [loop r in rows (r.get(0) ?? "").trim]
+    answers = [loop r in rows (r.get(1) ?? "").trim]
+
+    coming = answers .=? "yes"                     # array<bool>: each answer vs one string
+    is_bob = names .=? "bob"                       # each name vs one string, never per character
+    printl"{count(coming)} coming; bob answered {count(is_bob)} time(s)"
+
+    who = args.get(1) ?? return error"usage: rsvp NAME"
+    mine = names .=? who                           # a run-time string is one value too
+    if not any(mine) return error"{who} never answered"
+    said_yes = any(loop m in mine and c in coming m and c)
+    printl"{who}: {if said_yes "coming" else "not coming"}"
+
+    # Slip: dotted operator on one name.
+    # if names[0] .=? "bob" ...
+    #   A: error "dotted operators treat text as one value; to compare each character,
+    #      write `s.chars .=? "#"`" -- wrong advice here: the fix is plain `=?`.
+    #   B: per-character compare, lengths unproven -> "cannot prove the lengths are equal".
+}

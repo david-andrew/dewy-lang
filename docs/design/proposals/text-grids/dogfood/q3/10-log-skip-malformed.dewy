@@ -1,0 +1,27 @@
+# Access-log summary: each line should have 4 space-separated fields
+# (time, method, path, status). Malformed lines are counted and skipped, not fatal.
+LOG = "12:00:01 GET /index.html 200
+12:00:02 GET /missing 404
+garbage line
+12:00:05 POST /login 302
+12:00:07 GET /index.html 200"
+
+let main = () => {
+    parts = [loop line in LOG.lines line.split(" ")]
+    good = [loop p in parts if p.length =? 4 p]
+    skipped = parts.length - good.length
+    table = stack(good)                         # proven: every kept row passed `p.length =? 4`
+    let [n _] = table.length
+    errors = sum(loop i in [0..n) if table[i 3].starts_with("4") or table[i 3].starts_with("5") 1)
+    printl"{n} requests, {errors} errors, {skipped} malformed lines skipped"
+}
+
+# Needs: a filtered comprehension `[loop x in xs if P(x) x]` gives "every element:
+# P" (the Q1 `all` fact, from the filter). Without it the programmer writes the
+# check twice: filter, then a type call that can't fail, `or_throw`ing a dead error:
+#   table = array<string length=[_ 4]>(good) or_throw
+#
+# The all-or-nothing type call is the wrong tool here; it rejects the whole log.
+# Every candidate (A, B, C, D, H) is all-or-nothing as well; the filter is the answer.
+# Peers: Python `[p for p in parts if len(p) == 4]` then np.array works (no proof);
+# Go/Rust/Swift filter then keep a Vec<[String; 4]> via try_into per row.

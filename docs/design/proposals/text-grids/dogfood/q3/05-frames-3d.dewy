@@ -1,0 +1,33 @@
+# Stack decoded animation frames into one [t h w] array for a flipbook.
+# Each frame file has its own header; all must match the first one's size.
+
+decode_frame = (bytes:array<uint8>):> array<uint8 length=[_ _]> | BadImage => parse_pgm(bytes)
+
+load_clip = (dir:Path):> array<uint8 length=[_ _ _]> | BadImage | ShapeMismatch | IOError => {
+    files = sorted(dir.glob"*.pgm")
+    frames = [loop f in files decode_frame(f.read_bytes or_throw) or_throw]
+    if frames.is_empty return BadImage("no frames in {dir}")
+    let [h w] = frames[0].length
+    array<uint8 length=[frames.length h w]>(frames)        # checks every frame is h x w
+}
+
+# When frames already share one shaped type, stacking needs no check at all:
+fade = (a:array<uint8 length=[h w]> b:array<uint8 length=[h w]> steps:int):>array<uint8 length=[steps h w]> =>
+    stack(loop k in [0..steps) uint8.(a .* (steps-k) .+ b .* k .// steps))
+
+let main = () => {
+    clip = load_clip(p'frames') or_throw
+    let [t h w] = clip.length
+    printl"{t} frames of {w}x{h}"
+}
+
+# Key line per candidate (inside load_clip):
+#   P   (as specified) emptiness check + `let [h w] = frames[0].length` + type call (3 lines)
+#   P_  (with `_`)     array<uint8 length=[_ _ _]>(frames)
+#   A   stack(frames on_mismatch='error')
+#   B   strict_stack(frames)
+#   C   stack(frames)                       # always fallible, even in `fade` where it is proven
+#   D   let clip:array<uint8 length=[_ _ _]> | ShapeMismatch = stack(frames)
+#   H   stack(frames)                       # `return` into a result type that admits ShapeMismatch
+#
+# In `fade`, P/H/A/B/D all give the proven, error-free stack; only C taxes it.

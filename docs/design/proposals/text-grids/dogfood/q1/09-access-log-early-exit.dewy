@@ -1,0 +1,30 @@
+# Access log summary: set, sum, any, and the early exit a parse wants.
+LOG = "10.0.0.1 GET /index 200 512\n10.0.0.2 GET /img 200 20480\n10.0.0.1 POST /login 500 64\n10.0.0.3 GET /index 404 0"
+
+main = ():>void | ValidationError => {
+    lines = LOG.split'\n'
+    fields = [loop l in lines l.split' ']
+    if not all(loop f in fields f.length =? 5) return error"malformed line"
+
+    visitors = set(loop f in fields f[0])
+    printl"visitors: {visitors.length}"                            # 3
+
+    # the line everyone writes first: parse each size, fail on bad input
+    # bytes = sum(loop f in fields int(f[4]) or_throw)
+    # error (as designed): `or_throw` leaves the enclosing function from inside a loop argument
+    # Today's workaround is brackets, which allocate an array only to sum it:
+    bytes = sum([loop f in fields int(f[4]) or_throw])
+    printl"bytes: {bytes}"                                         # 21056
+
+    # or the loss-tolerant spelling, which silently counts bad sizes as 0:
+    approx = sum(loop f in fields int(f[4]) ?? 0)
+
+    failing = any(loop f in fields (int(f[3]) ?? 0) >=? 500)
+    if failing printl"server errors present"
+
+    worst = max(loop f in fields int(f[3]) ?? 0 default=0)
+    printl"worst status: {worst}"
+}
+# Proposed: allow return / break / or_throw in a loop argument to a library reduction; the
+# reduction is lowered in place at the call, so the exit is an ordinary exit of the caller.
+# Keep the error only for a program's own generator<T> callee.

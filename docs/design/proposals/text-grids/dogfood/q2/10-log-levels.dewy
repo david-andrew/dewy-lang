@@ -1,0 +1,22 @@
+# Log triage: "2026-12-05T10:00:01 ERROR billing payment declined".
+# Count errors per service, and list services that only ever logged INFO.
+main = () => {
+    lines = p'app.log'.read_text.trim.split("\n") or_throw
+    fields = [loop line in lines line.split(" ")]
+    levels = [loop f in fields f.get(1) ?? ""]
+    services = [loop f in fields f.get(2) ?? "?"]
+
+    is_error = levels .=? "ERROR"                      # array<bool>, one per line
+    printl"{count(is_error)} errors in {lines.length} lines"
+    loop s in set(services) {
+        here = services .=? s
+        errors = count(loop h in here and e in is_error h and e)
+        if errors >? 0 printl"  {s}: {errors}"
+    }
+    quiet = [loop s in set(services) if all(loop v in services and l in levels v not=? s or l =? "INFO") s]
+    printl"info only: {quiet}"
+
+    # Slip: `if fields[0].get(1) ?? "" .=? "ERROR" ...` (a dotted operator on one line's level).
+    #   A: compile error; its fix-it must offer `=?` first, `.chars` second.
+    #   B: character-by-character with unproven lengths -> a length error that never says "use =?".
+}

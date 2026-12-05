@@ -1,0 +1,28 @@
+# DNA tools: GC content, point mutations, reverse complement.
+Base:type = union_of('ACGT')
+Dna:type = string<chars=Base>
+
+gc_content = (dna:Dna):>rational => {
+    if dna.length =? 0 return 0
+    count(dna .in? "GC") / dna.length              # needs: `.in?`'s right side is one container (else B pairs them up)
+}
+
+mutations = (a:Dna b:Dna):>int | error => {
+    if a.length not=? b.length return error"strands differ in length"
+    count(a .not=? b)                              # B; A: a.chars .not=? b.chars
+}
+
+complement = (dna:Dna):>Dna =>
+    join(loop c in dna.reversed match c { 'A' => 'T' 'T' => 'A' 'C' => 'G' 'G' => 'C' })   # c:Base, total
+
+main = () => {
+    a = Dna("GAGCCTACTAACGGGAT") or_throw
+    b = Dna("CATCGTAATGACGGCCT") or_throw
+    printl"gc {gc_content(a)}, {mutations(a b) or_throw} mutations, revcomp {complement(a)}"
+}
+# Without the container rule:
+#   B `dna .in? "GC"`: both lone strings act as characters -> pairwise, 17 vs 2 -> length error (loud).
+#   B `dna .in? ['G' 'C']`: array present -> dna is one element -> [dna in? 'G', dna in? 'C']:
+#     substring tests, silently wrong. A: the same.
+#   `dna.chars .in? "GC"` is right under both rules.
+# With "the right side of `.in?` is one container": every spelling above means "each base is G or C".

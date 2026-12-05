@@ -1,0 +1,37 @@
+# Binary PGM (P5) image: the header gives width and height at run time,
+# then width*height bytes of pixels follow as a flat buffer.
+
+parse_pgm = (data:array<uint8>):> array<uint8 length=[_ _]> | BadImage => {
+    let [magic w h maxval pixels] = split_pgm_header(data) or_throw   # pixels: array<uint8>
+    if magic not=? "P5" or maxval >? 255 return BadImage("not an 8-bit P5 image")
+    if w*h not=? pixels.length return BadImage("header says {w}x{h}, found {pixels.length} pixels")
+    reshape(pixels h w)                                   # proven by the guard
+}
+
+blur3 = (img:array<uint8 length=[h w]>):>array<uint8 length=[h w]> => {
+    let out = img
+    loop i in [1..h-1) loop j in [1..w-1) {
+        out[i j] = uint8(sum(loop di in [-1..1] loop dj in [-1..1] int(img[i+di j+dj])) // 9)
+    }
+    out
+}
+
+let main = () => {
+    img = parse_pgm(p'photo.pgm'.read_bytes or_throw) or_throw
+    p'blurred.pgm'.write_bytes(encode_pgm(blur3(img))) or_throw;
+}
+
+# The guard is one line and lets the program say what was wrong in its own words.
+# (uint8(... // 9) is proven: a mean of uint8 values fits.)
+#
+# Key line per candidate:
+#   P  if w*h not=? pixels.length return BadImage(...)  then  reshape(pixels h w)
+#      (the type call array<uint8 length=[h w]>(pixels) is NOT a reshape: a flat
+#       array given to a 2-D type should be a compile error pointing at the guard)
+#   A  reshape(pixels h w on_mismatch='error') or_throw
+#   B  strict_reshape(pixels h w) or_throw
+#   C  reshape(pixels h w) or_throw                    # constant-dims reshapes elsewhere carry a dead error
+#   D  let img:array<uint8 length=[h w]> | ShapeMismatch = reshape(pixels h w)
+#   H  reshape(pixels h w) or_throw                    # David's own spelling (`.reshape(size size) or_throw`)
+#      or, in parse_pgm whose result admits the failure: `return reshape(pixels h w)` with
+#      ShapeMismatch added to the result type in place of the guard.

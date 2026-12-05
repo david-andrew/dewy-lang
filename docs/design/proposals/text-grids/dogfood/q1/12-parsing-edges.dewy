@@ -1,0 +1,35 @@
+# Inventory audit: parsing edges of a bare loop argument.
+Item:type = [name:string qty:int tags:array<string>]
+
+squares = (n:int) => { loop i in [1..n] i*i }       # a call whose count varies
+
+main = () => {
+    stock = [Item["rope" 3 ["camp"]] Item["lamp" 0 ["camp" "light"]] Item["map" 1 []]]
+
+    # 1. keyword after the body: reads fine
+    longest = max(loop it in stock it.name.length default=0)
+
+    # 2. a lambda inside the body: it ends at the call's closing parenthesis, not at default=
+    tagged = sum(loop it in stock it.tags.count(t => t =? "camp"))
+
+    # 3. a filter and a default side by side (and see 09: `int(f[3]) ?? 0 default=0`)
+    lowest = min(loop it in stock if it.qty >? 0 it.qty default=0)
+    first_tag_len = max(loop it in stock if it.tags.length >? 0 it.tags[0].length default=0)
+
+    # 4. method form needs the parentheses; both spellings exist
+    all_named = (loop it in stock it.name.length >? 0).all
+    all_named2 = all(loop it in stock it.name.length >? 0)
+
+    # 5. a varying-count call passes its values in order (runs first, not lazily)
+    printl"sum of squares: {sum(squares(10))}"              # 385
+
+    # 6. a second positional argument: parentheses required
+    # report((loop it in stock it.name) "; ")               # hypothetical report(names sep)
+    # report(loop it in stock it.name "; ")                 # must be an ERROR, never "two values a step":
+    #   if report's sep has a default, reading "; " as body would silently interleave it into names
+
+    # 7. a named argument the callee does not have
+    # sum(loop it in stock it.qty start=10)                 # error: sum has no parameter start
+
+    printl"{longest} {tagged} {lowest} {first_tag_len} {all_named} {all_named2}"
+}

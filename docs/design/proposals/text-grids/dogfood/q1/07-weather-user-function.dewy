@@ -1,0 +1,31 @@
+# Weather log: a user helper that takes array<float64>, given a bare loop.
+Reading:type = [station:string temp:float64]
+
+average = (xs:array<float64>):>float64 => {
+    if xs.length =? 0 return 0.0
+    sum(xs) / float64(xs.length)
+}
+spread = (xs:generator<float64>):>float64 => {     # written for streams: one pass, no length
+    let lo = float64.inf
+    let hi = -float64.inf
+    loop x in xs { lo = min(lo x); hi = max(hi x) }
+    if hi <? lo 0.0 else hi - lo
+}
+
+main = () => {
+    log = [Reading["oslo" -3.5] Reading["rome" 14.0] Reading["oslo" -1.0] Reading["rome" 16.5]]
+
+    # the natural first attempt:
+    # printl(average(loop r in log if r.station =? "oslo" r.temp))
+    # error: `average` takes array<float64>; this loop argument is a stream.
+    #   fix: collect it:            average([loop r in log if r.station =? "oslo" r.temp])
+    #   fix: take a stream instead: average = (xs:generator<float64>) ...
+    printl"oslo mean {average([loop r in log if r.station =? "oslo" r.temp])}"
+
+    printl"spread {spread(loop r in log r.temp)}"             # fits: stream to a stream
+    temps = [loop r in log r.temp]
+    # printl(spread(temps))      # array to generator<float64>: an array is one value. Error?
+    printl"spread {spread(temps...)}"                         # spread: values of varying count
+}
+# average needs .length, so the generator fix-it would be wrong here; the compiler can tell
+# (the parameter is used other than by one `loop x in xs`) and should offer only brackets.

@@ -1,0 +1,40 @@
+# Sudoku checker: 9 lines of 9 cells, digits or '.' for empty.
+PUZZLE = "53..7....
+6..195...
+.98....6.
+8...6...3
+4..8.3..1
+7...2...6
+.6....28.
+...419..5
+....8..79"
+
+Board:type = array<0..9 length=[9 9]>
+cell = (c:char):> 0..9 | BadCell => match c { "." => 0  d => int(d) ?? BadCell(c) }
+
+read_board = (text:string):> Board | ShapeMismatch | BadCell =>
+    Board(loop line in text.trim.lines [loop c in line cell(c) or_throw])
+
+row_ok = (b:Board r:[0..9)):>bool => {
+    seen = [loop c in [0..9) if b[r c] >? 0 b[r c]]
+    set(seen).length =? seen.length
+}
+
+let main = () => {
+    b = read_board(PUZZLE) or_throw
+    printl(all(loop r in [0..9) row_ok(b r)))
+}
+
+# `int(d) ?? BadCell(c)` gives int, not 0..9: storing into 0..9 is a proven
+# narrowing; a single grapheme digit's int is 0..9 only if the prover knows
+# int(char) of a digit; realistically you'd write `match c { "1" => 1 ... }` or
+# narrow again with `0..9(int(d) ?? ...)`. Not a Q3 issue; noted.
+#
+# Key line per candidate:
+#   P  Board(loop line in text.trim.lines [loop c in line cell(c) or_throw])
+#   A  stack((loop line in text.trim.lines [...]) on_mismatch='error')  then a 9x9 check
+#   B  strict_stack(...)  then a 9x9 check
+#   C  stack(...)  then a 9x9 check
+#   D  return into Board | ShapeMismatch | BadCell: as 07, only if the expected shape steers
+#   H  as D
+# Fixed-dimension targets are where the type call is clearly the right form.

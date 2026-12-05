@@ -1,0 +1,32 @@
+# Short-circuiting with an infinite and an expensive source.
+# A door code: the first n whose mixed hash ends in five zero digits (AoC 2015 day 4 shape),
+# and a cheap existence check before the slow search.
+
+mix = (key:string n:int):>int => {
+    let h = 5381
+    loop c in "{key}{n}" { h = (h * 33 + c.codepoint) % 1000000007 }
+    loop _ in [0..2000) { h = (h * 48271) % 2147483647 }   # deliberately slow
+    h
+}
+ok = (key:string n:int):>bool => mix(key n) % 100000 =? 0
+
+main = () => {
+    key = "abcdef"
+
+    # any over an infinite source: stops at the first true
+    found = any(loop n in 1.. ok(key n))                 # terminates (if a match exists)
+    printl"some code exists: {found}"
+
+    # but the puzzle wants *which* n. No reduction returns it, so it is a statement loop:
+    loop n in 1.. {
+        if ok(key n) { printl"code: {n}"; break }
+    }
+
+    # with the proposed `first` (not in the design):
+    # code = first(loop n in 1.. if ok(key n) n)          # an infinite source never ends empty: int
+    # printl"code: {code}"
+
+    # bounded expensive check, stops at the first false
+    budget_ok = all(loop n in [1..50] mix(key n) >? 10)
+    printl"first fifty all above ten: {budget_ok}"
+}

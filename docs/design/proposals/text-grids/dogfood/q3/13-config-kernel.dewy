@@ -1,0 +1,32 @@
+# Image-filter config: the user supplies a convolution kernel; it must be 3x3 or 5x5.
+CONFIG = "{\"name\": \"sharpen\", \"kernel\": [[0, -1, 0], [-1, 5, -1], [0, -1, 0]]}"
+
+apply = (k:array<float64 length=[n n]> img:array<float64 length=[h w]>):>array<float64 length=[h w]> => {
+    ...    # convolution body omitted: not about shapes
+}
+
+let main = () => {
+    cfg = json(CONFIG) or_throw
+    rows = cfg["kernel"] as? array<array<float64>> ?? return error"kernel must be a list of rows of numbers"
+
+    # Two allowed sizes: try one, then the other; the type call makes this a value test.
+    k3 = array<float64 length=[3 3]>(rows)
+    k5 = array<float64 length=[5 5]>(rows)
+    kernel = match [k3 k5] {
+        [k:array<float64 length=[3 3]> _] => k
+        [_ k:array<float64 length=[5 5]>] => k
+        _ => return error"kernel must be 3x3 or 5x5, got {rows.length} rows"
+    }
+    printl"loaded {cfg["name"]} with a {kernel.length[0]}-wide kernel"
+}
+
+# The `is?` test (from the string-shapes design, `if typed is? Melody`) reads better:
+#   if rows is? array<float64 length=[3 3]> or rows is? array<float64 length=[5 5]> ...
+# but `kernel` then has a union of two shapes; `apply` accepts both through [n n].
+#   kernel = array<float64 length=[n n]>(rows) ?? return error"kernel must be square"
+#   if kernel.length[0] not in? [3 5] return error"kernel must be 3x3 or 5x5"
+# The square form with an unbound n is the `_`/fresh-name question again (see report).
+#
+# `rows as? array<array<float64>>` is a stand-in for whatever the JSON API's
+# conversion is. The point: shape checks compose with other checked conversions
+# as one more ValidationError in the union.

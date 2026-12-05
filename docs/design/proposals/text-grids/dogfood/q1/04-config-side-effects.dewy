@@ -1,0 +1,29 @@
+# Config validation where the loop body prints: short-circuiting changes what the user sees.
+Setting:type = [key:string value:string]
+
+check = (s:Setting):>bool => {
+    good = match s.key {
+        "port" => (int(s.value) ?? -1) in? [1..65535]
+        "host" => s.value.length >? 0
+        "workers" => (int(s.value) ?? 0) >? 0
+        _ => false
+    }
+    if not good printl"bad setting {s.key}={s.value}"     # visible side effect
+    good
+}
+
+main = () => {
+    settings = [Setting["port" "99999"] Setting["host" ""] Setting["workers" "4"] Setting["colour" "red"]]
+
+    # stop at the first problem: prints ONE line, `bad setting port=99999`
+    if not all(loop s in settings check(s)) printl"(fix that and run again)"
+
+    # report every problem: brackets run every step, prints THREE lines
+    if not all([loop s in settings check(s)]) printl"config rejected"
+
+    # the same with any: stops after the first match, later checks never print
+    risky = any(loop s in settings s.key =? "host" and s.value =? "0.0.0.0")
+    printl"listens everywhere: {risky}"
+}
+# The two `all` lines differ by one pair of brackets. A reader cannot see which was meant.
+# Proposed: warn on a bare loop with visible effects passed to all/any; `lazy loop` silences it.

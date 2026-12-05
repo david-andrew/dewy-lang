@@ -1,0 +1,29 @@
+# Chat display names: show at most 10 characters (never cutting an accent or emoji),
+# store at most 32 bytes (cut at a character boundary), and find flag-only names.
+fit_bytes = (s:string limit:int):>string => {
+    let out = ""
+    let used = 0
+    loop c in s {                                   # c:char, a whole grapheme
+        let size = (c as array<uint8>).length       # its UTF-8 bytes
+        if used + size >? limit break
+        out = "{out}{c}"
+        used += size
+    }
+    out
+}
+
+main = () => {
+    names = ["Zoë" "José" "🇨🇦🇨🇦🇨🇦" "👩‍👩‍👧 the Smiths" "Ångström fan club" "cafe\u{301}"]
+    loop name in names {
+        shown = if name.length >? 10 "{name[0..10)}…" else name     # grapheme slice
+        bytes = (name as array<uint8>).length
+        printl"{shown}: {name.length} chars, {bytes} bytes, stored as `{fit_bytes(name 32)}`"
+    }
+    flags_only = [loop n in names if all(loop c in n c.is_flag) n]  # member assumed, not in the draft
+    printl(flags_only)                                             # ["🇨🇦🇨🇦🇨🇦"]
+
+    first = [loop n in names n[0]]          # array<char>; n[0] proven: constant non-empty names
+    printl(first .=? "🇨🇦")                  # [false false true false false false]
+    printl("café".chars .=? "cafe\u{301}".chars)    # 4 vs 4 graphemes: is 'é' =? 'e'+U+0301?
+    # Rule B: printl("café" .=? "cafe\u{301}") gives the same array; A: error with fix-it.
+}

@@ -1,0 +1,29 @@
+# Roguelike map written in the source: proven at compile time, no check anywhere.
+MAP = "
+################
+#..............#
+#..@.....###...#
+#........#k#...#
+#..............#
+################"
+
+Map:type = array<char length=[6 16]>
+map:Map = stack(loop row in MAP.trim.lines row.chars)
+
+walkable = (m:Map r:int c:int):>bool => m[r c] not=? "#"     # r, c must be proven in range by callers
+
+let main = () => {
+    let [r c] = [2 3]
+    loop key in "llldd".chars {
+        let [nr nc] = match key { "l" => [r c+1]  "d" => [r+1 c]  _ => [r c] }
+        if nr in? [0..6) and nc in? [0..16) and walkable(map nr nc) { r = nr; c = nc }
+    }
+    printl"player at {r},{c}: {map[r c]}"
+}
+
+# Key line per candidate: P, A, B, D, H all write `stack(...)` with no handler and
+# get the proven result. C (always fallible) forces `stack(...) or_throw` on a
+# constant whose shape the compiler already knows: a dead error in the module's
+# initialization. Only C loses here.
+# A typo in the map (a 15-character row) is a compile error under every candidate
+# but C, where it would become a startup failure.

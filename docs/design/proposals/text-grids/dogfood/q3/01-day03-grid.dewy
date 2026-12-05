@@ -1,0 +1,39 @@
+# Advent of Code day 3 (David's program): a square grid of '#' and '.'.
+# Proposed design: Q1 (loop argument is a generator), Q2 (char), Q3 (type call).
+
+p1 = (grid:array<bool length=[n n]>):>int => {
+    let count = 0
+    loop i in [0..n) loop j in [0..n) if grid[i j] count += 1    # indices proven by the type
+    count
+}
+
+let main = () => {
+    lines = p'input'.read_text.trim.split or_throw
+    size = lines.length
+    chars = array<char length=[size size]>(loop line in lines line.chars) or_throw
+    loop i in [0..size) loop j in [0..size) {
+        c = chars[i j]
+        if c not=? "#" and c not=? "." return error"unexpected character in grid: expected `#` or `.`, found `{c}` at [{i}, {j}]"
+    }
+    grid = chars .=? "#"
+    printl(p1(grid))
+}
+
+# A ragged or non-square file reaches main as a ShapeMismatch, e.g.
+#   ShapeMismatch: row 4 has length 9, expected 10
+#
+# Key line in each candidate (the grid must be [size size] for p1):
+#   P  chars = array<char length=[size size]>(loop line in lines line.chars) or_throw
+#   A  chars = stack(loop line in lines line.chars on_mismatch='error') or_throw   # gives [h w]; still need square proof
+#   B  chars = strict_stack(loop line in lines line.chars) or_throw              # gives [h w]; still need square proof
+#   C  chars = stack(loop line in lines line.chars) or_throw                     # `| Ragged`; gives [h w]; still need square proof
+#   D  let checked:array<char length=[size size]> | ShapeMismatch = stack(loop line in lines line.chars)
+#      chars = checked or_throw                                                   # two lines; meaning of stack depends on the annotation
+#   H  chars = stack(loop line in lines line.chars) or_throw                     # fallible overload picked by or_throw; gives [h w]
+#      # then square: either a guard `if chars.length[1] not=? size return error"grid is not square"`
+#      # or, if the expected type steers the target shape (unspecified in H):
+#      let chars:array<char length=[size size]> = stack(loop line in lines line.chars) or_throw
+#
+# Guard form (also proven, gives a better message with the row number):
+#   loop i in 0.. and line in lines if line.length not=? size return error"line {i+1} has {line.length} characters, expected {size}"
+#   chars = stack(loop line in lines line.chars)
