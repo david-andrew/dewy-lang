@@ -43,7 +43,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -1335,6 +1335,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let growers:array<[int64 int64]>=[]
     let sums:array<[int64 FactBound]>=[]
     let units:array<[int64 int64]>=[]
+    let shift_body:array<[int64 FactBound]>=[]
     let scaled:array<[int64 int64 int64]>=[]
     let entries:CaptureWord=0
     if indexed {
@@ -1357,6 +1358,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         sums=fact_counted_sums(n s trips)
         if fact_sum_units.length >? 0 {units=[fact_sum_units...]}
+        if fact_sum_body.length >? 0 {shift_body=[fact_sum_body...]}
     }
     # (a dictionary's loop runs once per entry of its snapshot: fact_snapshot_count)
     else if mapped {
@@ -1384,6 +1386,10 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let after=s
     let body=s
     fact_loop_prepare(n @body prep base [pushes... growers...])
+    loop sb in shift_body {
+        let i=fact_binding(body PlaceIdentity('local' CaptureWord(locals.ptr[sb[0]].owner) sb[0]))
+        if i >=? 0 {fact_set_bound(@body body.bindings[i].value sb[1])}
+    }
     if indexed and units.length >? 0 and CaptureWord(nodes.ptr[n].c) not=? 0 {
         let il=CaptureWord(nodes.ptr[n].c)
         let ib=fact_binding(body PlaceIdentity('local' CaptureWord(locals.ptr[il].owner) il))

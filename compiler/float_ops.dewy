@@ -609,6 +609,17 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         return ff_top()
     }
     if k =? 'conv' {return ff_conv(n)}
+    if k =? 'intrinsic' and nkids(n) >=? 1 and (nodes.ptr[n].aux =? int32(int64(IN.runtime_assert)) or nodes.ptr[n].aux =? int32(int64(IN.assert))) {
+        ff_eval(kid(n 0));
+        if nkids(n) >? 1 {
+            let before=ff_env
+            ff_refine(kid(n 0) false)
+            loop j in [1..nkids(n)) {ff_eval(kid(n j));}
+            ff_env=before
+        }
+        ff_refine(kid(n 0) true)
+        return ff_top()
+    }
     if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(int64(IN.sqrt)) or nodes.ptr[n].aux =? int32(int64(IN.fabs))) {
         let a=ff_eval(kid(n 0))
         if nodes.ptr[n].aux =? int32(int64(IN.fabs)) {
@@ -881,8 +892,9 @@ ff_refine=(c:FloatWord holds:bool):>void=>$unsafe {
     }
     let a=FloatWord(nodes.ptr[c].a)
     let b=FloatWord(nodes.ptr[c].b)
-    # (a comparison that holds, other than not=?, means neither side is NaN)
-    let ordered=holds and (op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' or op =? 'eq')
+    # (a comparison that holds, other than not=?, means neither side is NaN;
+    # `not (a not=? b)` is `a =? b`, which also excludes NaN)
+    let ordered=op =? 'eq' or (holds and (op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge'))
     ff_bound(a op ff_eval_pure(b) ordered)
     let flipped=if op =? 'lt' {Tok.gt} else if op =? 'le' {Tok.ge} else if op =? 'gt' {Tok.lt} else if op =? 'ge' {Tok.le} else {op}
     ff_bound(b flipped ff_eval_pure(a) ordered)
