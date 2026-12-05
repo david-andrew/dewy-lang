@@ -545,6 +545,14 @@ shape_from_annotation=(value:PlaceUpdateWord tn:PlaceUpdateWord):>void=>$unsafe 
     let name=name_of(PlaceUpdateWord(nodes.ptr[callee].name))
     let given:PlaceUpdateWord=if name =? "fill" or name =? "reshape" {1} else if name =? "zeros" or name =? "ones" or name =? "rand" or name =? "randn" {0} else {-1}
     if given <? 0 or nkids(value) not=? given {return}
+    # (only the library's constructors: a program's own `fill` or `zeros` keeps its arguments)
+    let sym=lookup(PlaceUpdateWord(nodes.ptr[callee].name))
+    if sym =? 0 {return}
+    let sk=syms.ptr[sym].kind
+    if sk not=? 'builtin' {
+        let d=PlaceUpdateWord(syms.ptr[sym].decl)
+        if sk not=? 'fns' or d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return}
+    }
     let args=kids(value)
     loop dim in kids(tn) {args.push(clone(dim))}
     set_list(value args)
