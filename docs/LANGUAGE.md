@@ -3414,6 +3414,15 @@ sorting is needed, then cached while integer positions are sorted. Records and
 their managed fields keep ordinary independent-value behavior; modifying a
 record in `leaderboard` leaves `players` unchanged.
 
+Arrays order as text and Python lists do: element by element, the first that
+differs deciding, and a prefix before what extends it. `[1 2] <? [1 3]`,
+`[1 2] <? [1 2 0]`, and `[3 4] >? [1 9]` are true, so `pairs.sorted` sorts
+`[lo hi]` pairs by `lo`, then `hi`, and `min`, `max`, `sort` and `sorted` work on
+arrays of arrays. A tuple compares position by position the same way. The
+elements need an order of their own (numbers, text, records with `__lt__`,
+arrays and tuples of them); for any other order, sort by a `key=`. Comparing
+element by element is the dot form: `[1 2 3] .<? [1 5 0]` is `[false true false]`.
+
 `values.sorted_with(less)` returns a stable sorted copy and leaves the original array unchanged.
 `values.sort_with(less)` takes a comparison function with two arguments for
 orderings that depend on both values. It is stable too: values for which neither

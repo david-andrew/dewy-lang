@@ -40,7 +40,9 @@ a 1-D array, a sequence for an N-d one.
   `m .+ row`, and `f.(xs)` vectorizes any function.
 - **Plain operators** work where the meaning without broadcasting is obvious:
   `a + b` on same-shape arrays is elementwise, and `A * B` is matrix multiply.
-  Shapes are checked at compile time.
+  Shapes are checked at compile time. Comparisons are the exception: plain `<?`
+  on two arrays orders them as Python lists do (lexicographically, one `bool`),
+  and `a .<? b` compares element by element.
 - **Rules** are NumPy's: align trailing axes, and stretch size-1 axes.
 - **Axes:** `new` inserts an axis, and `end` is the last index (both decided).
 - **1-D arrays** have no orientation. Each acts as a singleton-dimension row or
