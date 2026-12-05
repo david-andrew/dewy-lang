@@ -1162,10 +1162,20 @@ wit_assertion=(cond:WitWord message:WitWord paths:FactPaths entry:FactState):>vo
             wit_fail(nodes.ptr[cond].pos "cannot prove {what}: {why}")
             return
         }
-        wit_unknown(cond reason what 0 relation)
+        wit_unknown(cond reason what 0 relation repair=wit_split_unpack_help(relation))
         return
     }
     wit_unknown(cond reason "assertion" 0 relation)
+}
+# Unpacking a split (`[a b] = line.split' '`): text without the separator splits
+# into one part, so the parts are checked first, or at run time. "" for other
+# unpackings. O(relation length), on the error path only.
+wit_split_unpack_help=(relation:string):>string=>{
+    let words=split(relation " ")
+    if words.length not=? 3 or (words[1] not=? "=?" and words[1] not=? ">=?") {return ""}
+    let parts=split(words[0] ".")
+    if parts.length <? 3 or parts[parts.length - 1] not=? "length" or not starts_with(parts[parts.length - 2] "split") {return ""}
+    "a split gives one part when the separator does not occur: bind the parts first (`let parts = ...`) and unpack them inside `if parts.length {words[1]} {words[2]}`, or use `$runtime_checks` in this block to check it at run time"
 }
 # A builtin index: refuted (some bound is false) or unknown (some is missing).
 # A guard must not evaluate a call twice, even under a field or conversion.
