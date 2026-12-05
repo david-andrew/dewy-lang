@@ -665,6 +665,12 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
             else {why=" (each element must be {dt(te)} when the array is built)"}
         }
     }
+    # (`let g:array<int length=[n n]> = f`, f an array of float64: an n-dimensional
+    # array's elements are not converted either; its maker states them)
+    if dewy and (why as array<uint8>).length =? 0 and is_nd(prune(source_type)) and is_nd(prune(to)) {
+        let te=nd_elem(to)
+        if not type_eq(prune(nd_elem(source_type)) prune(te)) {why=nd_element_why(n to te)}
+    }
     # (a parameter named like a function, as that function's default: the name is the parameter's)
     if dewy and (why as array<uint8>).length =? 0 and tk =? 'fn_' and fk not=? 'fn_' and nodes.ptr[n].kind =? 'ident' {
         let shadowed:array<int64>=[]
@@ -689,4 +695,19 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
     regroup_note(n)
     fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{why}{coerce_hint}")
     n
+}
+# The help for an n-dimensional array of other elements: a constructor told its
+# element type, or a binding given its type where it is made. O(1).
+nd_element_why=(n:CoerceExpressionWord to:CoerceExpressionWord te:CoerceExpressionWord):>string=>$unsafe {
+    let e=n
+    loop nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'narrow' {e=CoerceExpressionWord(nodes.ptr[e].a)}
+    if nodes.ptr[e].kind =? 'ident' {
+        let named=name_of(CoerceExpressionWord(nodes.ptr[e].name))
+        return " (an array's elements are not converted one by one: give `{named}` {dt(te)} elements where it is made, as `zeros<{dt(te)}>(...)` or `let {named}:{dt(to)} = ...`)"
+    }
+    if nodes.ptr[e].kind =? 'call' and nodes.ptr[CoerceExpressionWord(nodes.ptr[e].a)].kind =? 'ident' {
+        let callee=name_of(CoerceExpressionWord(nodes.ptr[CoerceExpressionWord(nodes.ptr[e].a)].name))
+        if callee =? "zeros" or callee =? "ones" or callee =? "fill" {return " (give it the element type: `{callee}<{dt(te)}>(...)`)"}
+    }
+    " (each element must be {dt(te)} when the array is built)"
 }
