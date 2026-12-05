@@ -875,3 +875,17 @@ section linked. ROADMAP.md lists them in one line each.
   keyword-only `length=` (taxes every 1-D `fill(false n)`). Dogfooded and
   tested cold. Open, as a separate problem: spreading a 1-D array's
   `.length` (an int) breaks rank-generic code such as `zeros(a.length...)`.
+- **Mixed literals, array ordering, recursive unions** (David, 2026-12-05,
+  following an Advent of Code practice sweep):
+  - **A mixed literal is a tuple.** `[d int(n)]` (a `string` and an `int`)
+    gets per-position types, `[string int]`, consistent with "no separate
+    tuple concept". To append to it, annotate the intended shape, e.g.
+    `array<string|int>` or `[string int...]`: the compiler can't guess which.
+  - **Arrays order lexicographically.** `<?`, `sorted`, `min` and `max` on
+    arrays compare element by element, a shorter prefix first, as Python
+    lists and Dewy strings do. Element-wise comparison stays the dot form
+    (`a .<? b`). Values with no natural order are rejected, and the caller
+    says how to arrange them (`key=`).
+  - **Recursive union aliases** such as `Packet:type = int | array<Packet>`
+    are allowed, under the existing rule that a recursive type must admit a
+    finite value.
