@@ -252,12 +252,15 @@ fact_key_callback=(n:ForkWord):>ForkWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) <? 2 {return 0}
     let d=ForkWord(fns.ptr[ForkWord(nodes.ptr[n].sym)].decl)
     if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return 0}
-    if fact_key_names.length =? 0 {fact_key_names=[intern("sorted") intern("sorted_by") intern("sort") intern("sort_by") intern("min_by") intern("max_by") intern("group_by") intern("map") intern("filter")]}
+    if fact_key_names.length =? 0 {fact_key_names=[intern("sorted") intern("sorted_by") intern("sort") intern("sort_by") intern("min_by") intern("max_by") intern("group_by") intern("map") intern("filter") intern("sorted_with") intern("sort_with")]}
     if ForkWord(nodes.ptr[d].name) not in? fact_key_names {return 0}
     let callback=kid(n 1)
     if nodes.ptr[callback].kind not=? 'lambda' or has_flag(callback NF_GENERIC) or nodes.ptr[callback].sym <=? 0 {return 0}
     let f=ForkWord(nodes.ptr[callback].sym)
-    if fns.ptr[f].params.length not=? 1 {return 0}
+    # (a comparator, `rows.sorted_with((a b) => a[1] <? b[1])`: two elements, each a row whose
+    # common length both receive; only rows, the one fact two parameters share)
+    let pair=fns.ptr[f].params.length =? 2 and tkind(fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))) =? 'array' and fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type)) =? fact_type(ForkWord(locals.ptr[fns.ptr[f].params[1]].type))
+    if fns.ptr[f].params.length not=? 1 and not pair {return 0}
     # (an array's elements, or a set's members: `d.keys.sorted(key=...)`)
     let receiver=fact_type(ntype(kid(n 0)))
     let element:ForkWord=if tkind(receiver) =? 'array' {telem(receiver)} else if is_dewy_set_type(receiver) {struct_targ(ForkWord(types.ptr[receiver].st) 0)} else {return 0}
@@ -420,10 +423,11 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
     if fact_key_lengths.length >? 0 {
         let length=fact_key_lengths.get(f)
         if length not=? none and not length.wide {
-            let l=fns.ptr[f].params[0]
-            let row=fact_new(@s FactBound() FactTerm(type=ForkWord(locals.ptr[l].type)))
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(row (-1) false fact_new(@s length FactTerm(type=T_INT))))}
-            fact_bind(@s PlaceIdentity('local' f l) row)
+            loop l in fns.ptr[f].params {
+                let row=fact_new(@s FactBound() FactTerm(type=ForkWord(locals.ptr[l].type)))
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(row (-1) false fact_new(@s length FactTerm(type=T_INT))))}
+                fact_bind(@s PlaceIdentity('local' f l) row)
+            }
         }
     }
     let key=fact_key_params.get(f)
