@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -153,6 +154,50 @@ def check(arguments, status, output):
     check_entry(lambda: record(arguments, status, output))
 
 
+# A diagnostic's first line (`at: severity: message`) and its indented notes and help. Records keep
+# where each diagnostic is and how severe, and drop its wording, which the golden cases' .err files
+# hold (tests/cases), so rewording a message changes no record.
+DIAGNOSTIC = re.compile(r'^(?P<at>[^\s:][^:\n]*:\d+:\d+|<unknown>): (?P<severity>error|warning|note|help): .*$')
+ADVICE = re.compile(r'^[ \t]+(?:note|help): ')
+# What a probe's own error stubs print: `error:12:message`, `fatal:101:message`, `1001:note: message`.
+STUB = re.compile(r'^(?P<at>(?:error|warning|warn|note|fatal):(?:-?\d+:)*)[^\d\s:-][^\n]*\s[^\n]*$'
+                  r'|^(?P<place>-?\d+:(?:error|warning|note|help)): \S.*$')
+
+
+def wordless(text):
+    """Output with each diagnostic's message reduced to its place and severity."""
+    if ':' not in text:
+        return text
+    kept, inside = [], False
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip('\r\n')
+        end = line[len(body):]
+        header = DIAGNOSTIC.match(body)
+        if header:
+            inside = True
+            kept.append(f'{header["at"]}: {header["severity"]}{end}')
+            continue
+        if inside and body[:1] in (' ', '\t'):
+            if not ADVICE.match(body):
+                kept.append(line)
+            continue
+        inside = False
+        stub = STUB.match(body)
+        kept.append(stub['at'] + end if stub and stub['at'] else stub['place'] + end if stub else line)
+    return ''.join(kept)
+
+
+def normalized(value, key=None):
+    """An entry with diagnostics' wording dropped from every output (arguments stay as given)."""
+    if isinstance(value, str):
+        return value if key == 'args' else wordless(value)
+    if isinstance(value, dict):
+        return {k: normalized(v, key if key == 'args' else k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [normalized(v, key) for v in value]
+    return value
+
+
 def _compact(entry):
     # Omitted status is zero. Omitted output and file fields are empty.
     return {key: value for key, value in entry.items() if value or key == 'args'}
@@ -161,7 +206,7 @@ def _compact(entry):
 def check_entry(make):
     """Hold this run's entry (make() builds it) to its record, or record it when capturing."""
     module, test, ordinal = _current()
-    got = _compact(make())
+    got = _compact(normalized(make()))
     if mode == 'capture':
         line = json.dumps({'module': module, 'test': test, 'ordinal': ordinal, 'entry': got})
         target = Path(capture_dir) / f'{os.environ.get("PYTEST_XDIST_WORKER", "main")}-{os.getpid()}.jsonl'
@@ -177,7 +222,7 @@ def check_entry(make):
     assert same < len(runs), (f'{module}::{test} run {ordinal} ({got["args"]}): no recorded output in '
                               f'tests/fixtures/leaf_outputs/{module}.json; record it with '
                               f'--leaf-oracle=capture --leaf-capture DIR, then python3 -m tests.leaf_oracle DIR')
-    want = runs[same]
+    want = normalized(runs[same])
     assert got == want, f'{module}::{test} run {ordinal} differs from its recorded output:\n got {got}\nwant {want}'
 
 
@@ -266,9 +311,24 @@ def merge(directory, *, replace=False):
     return sum(len(tests) for tests in found.values())
 
 
+def normalize():
+    """Rewrite every record without diagnostic wording (a branch's records taken from before it)."""
+    modules = {path.stem: {test: [_compact(normalized(run)) for run in runs] for test, runs in _read(path.stem).items()}
+               for path in sorted(FIXTURES.glob('*.json')) if path.stem != SHARED}
+    _write_fixtures(modules)
+    return len(modules)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory')
+    parser.add_argument('directory', nargs='?')
     parser.add_argument('--replace', action='store_true', help='remove tests absent from a complete capture')
+    parser.add_argument('--normalize', action='store_true',
+                        help='drop diagnostic wording from the existing records (no capture needed)')
     args = parser.parse_args()
-    print(f'{merge(args.directory, replace=args.replace)} tests recorded')
+    if args.normalize:
+        print(f'{normalize()} modules normalized')
+    if args.directory:
+        print(f'{merge(args.directory, replace=args.replace)} tests recorded')
+    elif not args.normalize:
+        parser.error('give a capture directory or --normalize')
