@@ -223,6 +223,8 @@ for module, text in jo_doubles(EXTRA).items():
 for module in EXTRA:
     if module != 'check.jo':
         JO[module] = "use 'check.jo'\nuse 'ast.jo'\n" + JO[module]
+# (the library-name check runs after the program's functions: internal_names.dewy)
+JO['internal_names.dewy'] = 'internal_names_declared=():>void=>{}\n'
 DOUBLES['module_paths'] = {
     'dewy': 'path_norm=(p:string):>string=>p\n',
     'jo': 'path_norm = (p: str) -> str: p\n',

@@ -37,9 +37,9 @@ def test_core_case_no_main_builds_once(compiler, tmp_path, monkeypatch):
     builds = []
     original = cases.Runner.build
 
-    def counted(self, source, output, mode):
+    def counted(self, source, output, mode, internals=False):
         builds.append(source.name)
-        return original(self, source, output, mode)
+        return original(self, source, output, mode, internals)
 
     monkeypatch.setattr(cases.Runner, 'build', counted)
     monkeypatch.setenv('TMPDIR', str(tmp_path))

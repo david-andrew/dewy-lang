@@ -17,6 +17,8 @@ case's markers (a module's top-level code runs before the batch's main) splits
 the batch until the case printing it runs alone, as it would unbatched.
 
 Quick (`# quick`, pytest's core_quick) is a smoke suite: one or two per subsystem.
+`# internals` lets a case name the library's own `__` names (`__array2`), which a
+program cannot; it is for cases that exercise the library or the compiler at that edge.
 Exhaustive variants, slow builds, determinism loops beyond one smoke case and
 dogfood programs belong in the full suite.
 """
@@ -48,7 +50,7 @@ from tools.headless import headless
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / 'tests' / 'cases'
 MODES = ('native', 'native-release', 'web', 'web-release')
-HEADER_KEYS = ('exit', 'modes', 'args', 'stdin', 'quick')
+HEADER_KEYS = ('exit', 'modes', 'args', 'stdin', 'quick', 'internals')
 BATCH_SIZE = 96
 # Persistent Node workers use `selectors` on pipe fds, which is POSIX-only
 # (Windows `SelectSelector` only supports sockets). Fall back to one Node
@@ -282,6 +284,7 @@ class Case:
     args: tuple[str, ...] = ()
     stdin: bytes | None = None
     quick: bool = False
+    internals: bool = False
     patterns: list[str] | None = None
 
     @property
@@ -299,6 +302,11 @@ class Case:
         return 'reject' if self.exit is None else 'panic'
 
 
+def internal_flags(internals: bool) -> list[str]:
+    # (`# internals`: a case that exercises the library's own `__` names, internal_names.dewy)
+    return ['--internal-library-names'] if internals else []
+
+
 def unescape(text: str) -> str:
     table = {'n': '\n', 't': '\t', 'r': '\r', '0': '\0', '\\': '\\'}
     return re.sub(r'\\(.)', lambda m: table.get(m[1], m[0]), text)
@@ -310,7 +318,7 @@ def parse(path: Path, root: Path = CASES) -> Case:
         if not line.startswith('#'):
             break
         match = re.fullmatch(r'#\s*([a-z_]+)\s*(?::\s*(.*?))?\s*', line)
-        if match is None or (match[2] is None and match[1] != 'quick'):
+        if match is None or (match[2] is None and match[1] not in ('quick', 'internals')):
             continue  # an ordinary comment
         key, value = match[1], match[2]
         if key not in HEADER_KEYS:
@@ -326,6 +334,8 @@ def parse(path: Path, root: Path = CASES) -> Case:
             case.args = tuple(shlex.split(value))
         elif key == 'stdin':
             case.stdin = unescape(value).encode()
+        elif key == 'internals':
+            case.internals = True
         else:
             case.quick = True
     error = path.with_suffix('.err')
@@ -457,9 +467,9 @@ class Runner:
         target = 'wasm32' if mode.startswith('web') else self.target
         return flags + (['--target', target] if target else [])
 
-    def build(self, source: Path, output: Path, mode: str):
+    def build(self, source: Path, output: Path, mode: str, internals: bool = False):
         self.builds += 1
-        return subprocess.run([str(self.compiler), 'build', str(source), '-o', str(output), *self.flags(mode)],
+        return subprocess.run([str(self.compiler), *internal_flags(internals), 'build', str(source), '-o', str(output), *self.flags(mode)],
                               cwd=output.parent, env=self.env, capture_output=True, text=True,
                               errors='replace', timeout=patience(BUILD_TIMEOUT), check=False)
 
@@ -468,7 +478,7 @@ class Runner:
         # With a pipe, subprocess waits for EOF instead of polling the timed wait.
         try:
             checked = subprocess.run(
-                [str(self.compiler), 'build', str(case.path), '-o', str(self.scratch / 'checked'),
+                [str(self.compiler), *internal_flags(case.internals), 'build', str(case.path), '-o', str(self.scratch / 'checked'),
                  '--internal-check-build', *self.flags(mode)],
                 cwd=self.scratch, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 timeout=patience(BUILD_TIMEOUT), check=False)
@@ -549,7 +559,7 @@ class Runner:
     def single(self, case: Case, mode: str) -> list[Outcome]:
         work = self.directory('single')
         output = work / 'program'
-        built = self.build(case.path, output, mode)
+        built = self.build(case.path, output, mode, case.internals)
         diagnostics = built.stdout + built.stderr
         if case.kind == 'reject':
             problems = []
@@ -593,7 +603,7 @@ class Runner:
             source, lines = batch_source(cases, forms, select, checked=checked)
             (work / 'batch.dewy').write_text(source)
             output = work / 'batch'
-            built = self.build(work / 'batch.dewy', output, mode)
+            built = self.build(work / 'batch.dewy', output, mode, any(case.internals for case in cases))
             if built.returncode == 0:
                 with self._lock:
                     for case, form in zip(cases, forms):

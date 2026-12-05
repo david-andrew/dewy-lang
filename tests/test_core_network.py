@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import patience
+from tests.support import internal_flags_for, patience
 from tools.cores import on_cores
 
 # (programs that keep runtime checks for their unproven obligations)
@@ -112,7 +112,7 @@ def stop(process):
 
 def build(compiler, source, binary, release=False):
     flags = ['--release'] if release else []
-    result = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
+    result = subprocess.run([compiler, 'build', source, '-o', binary, *flags, *internal_flags_for(source)],
                             capture_output=True, text=True, timeout=patience(30), check=False,
                             env=environment())
     assert result.returncode == 0, result.stdout + result.stderr
@@ -386,7 +386,7 @@ update=(dt:float64)=>{
     if time()-started>?PATIENCE {printl("timeout") exit(2)}
 }
 '''.replace('PATIENCE', f'{patience(10):.1f}')
-    path.write_text(source)  # (the starter carries its own `$runtime_checks`)
+    path.write_text('# internals\n' + source)  # (the starter carries its own `$runtime_checks`)
     binary = project / 'main'
     build(compiler, path, binary, room_binaries[2])
     processes = []

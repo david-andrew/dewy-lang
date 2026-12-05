@@ -543,6 +543,12 @@ operation for your own type, use its protocol (`hash`, `length`, `__add__`, …)
 method; a function selected by `from m import f` can be shadowed only if `m`
 declared it `$shadowable`, otherwise import it under another name.
 
+A name that starts with `__` and is declared by the library, such as `__array2` or
+`__str_slice`, is the library's own: a program can neither use nor declare one, and
+the error names the public spelling where there is one (`reshape(data dims...)` for
+`__array2`). A protocol's name, `__add__`, is not one of these, and a `__` name the
+library does not declare is the program's like any other.
+
 ```dewy
 $shadowable const limit = 10
 main = () => {

@@ -15,6 +15,24 @@ import pytest
 
 from tests.waiting import patience
 
+
+def internal_flags_for(source) -> tuple:
+    """A program whose leading comments hold `# internals` names the library's own `__` names
+    (tools/cases.py): the compiler accepts them for it alone."""
+    path = Path(source)
+    if path.suffix != '.dewy' or not path.is_file():
+        return ()
+    return ('--internal-library-names',) if internals_text(path.read_text(errors='replace')) else ()
+
+
+def internals_text(text: str) -> bool:
+    for line in text.splitlines():
+        if not line.startswith('#'):
+            return False
+        if line.strip() == '# internals':
+            return True
+    return False
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -88,6 +106,8 @@ def build_case_batch(compiler, directory, cases, body, release, target, *, argum
     flags = ['--release'] if release else []
     if target == 'wasm':
         flags += ['--target', 'wasm32']
+    if any(internals_text(text) for text in cases.values()):
+        flags += ['--internal-library-names']
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
                            capture_output=True, text=True, timeout=patience(30), check=False)
     if built.returncode:

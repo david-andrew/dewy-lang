@@ -15,9 +15,9 @@ from tools import cases
 
 
 class CollidingRunner(cases.Runner):
-    def build(self, source, output, mode):
+    def build(self, source, output, mode, internals=False):
         self.builds += 1
-        return subprocess.run([str(self.compiler), '--internal-collide-locals', 'build', str(source), '-o', str(output),
+        return subprocess.run([str(self.compiler), '--internal-collide-locals', *cases.internal_flags(internals), 'build', str(source), '-o', str(output),
                                *self.flags(mode)], cwd=output.parent, env=self.env, capture_output=True, text=True,
                               errors='replace', timeout=cases.BUILD_TIMEOUT, check=False)
 

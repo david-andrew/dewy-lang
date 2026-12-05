@@ -59,7 +59,8 @@ def test_exhaustion_reports_and_exits(compiler, tmp_path):
     # The hook the GPU limits end in (lib/core/rt.jo): a report and exit status 1, as
     # for running out of memory, never a panic (101).
     (tmp_path / 'main.dewy').write_text('main=():>void=>{\n    printl"before"\n    __environment_failure("too many textures (at most 16384)")\n    printl"after"\n}\n')
-    ran = invoke(compiler, tmp_path, 'run', 'main.dewy')
+    # (the library's own hook, named as only a test may: internal_names.dewy)
+    ran = invoke(compiler, tmp_path, '--internal-library-names', 'run', 'main.dewy')
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert ran.stdout == 'before\n', ran.stdout
     assert ran.stderr == 'fatal: too many textures (at most 16384)\n', ran.stderr
@@ -76,7 +77,7 @@ def test_input_end_reports_and_exits(compiler, tmp_path):
 @pytest.mark.skipif(sys.platform != 'linux', reason='Vulkan slot allocator is native Linux')
 def test_texture_slots_exhaust_before_driver_call(compiler, tmp_path):
     (tmp_path / 'main.dewy').write_text('main=()=>{\n__vk_slot_next=__VK_MAX_TEXTURES\nprintl(__vk_slot_new())\n}\n')
-    ran = invoke(compiler, tmp_path, 'run', 'main.dewy', DEWY_NO_GPU='1')
+    ran = invoke(compiler, tmp_path, '--internal-library-names', 'run', 'main.dewy', DEWY_NO_GPU='1')
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert ran.stdout == '' and ran.stderr == 'fatal: too many textures (at most 16384)\n', ran.stdout + ran.stderr
 

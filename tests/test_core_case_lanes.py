@@ -62,9 +62,9 @@ def test_checked_and_owned_cases_build_without_retries(compiler, tmp_path, monke
     builds = []
     original = cases.Runner.build
 
-    def counted(self, source, output, mode):
+    def counted(self, source, output, mode, internals=False):
         builds.append(source.name)
-        return original(self, source, output, mode)
+        return original(self, source, output, mode, internals)
 
     monkeypatch.setattr(cases.Runner, 'build', counted)
     monkeypatch.setenv('TMPDIR', str(tmp_path))

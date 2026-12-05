@@ -4,7 +4,7 @@ from functools import partial
 
 from tests import leaf_oracle, whole_oracle
 from tests.selfhost_lsp_double import leaf_compilers
-from tests.support import ROOT
+from tests.support import ROOT, internal_flags_for
 from tests.waiting import patience
 from tools.cases import parse
 
@@ -17,6 +17,7 @@ def build_all(binary, tmp_path, label, paths, flags=((),)):
         for j, extra in enumerate(flags):
             target = out / f'p{i}-{j}'
             # (messages may quote source bytes that are not UTF-8: kept exactly)
+            extra = (*extra, *internal_flags_for(path))
             r = subprocess.run([binary, 'build', *extra, path, '-o', target], cwd=tmp_path, capture_output=True,
                                text=True, errors='surrogateescape', timeout=patience(120), check=False)
             # (everything the build wrote: a Windows build adds .exe and .pdb)

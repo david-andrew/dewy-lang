@@ -1,0 +1,156 @@
+$runtime_checks
+
+from p"ast.jo" import (nodes)
+from p"check.jo" import (fns globals modules)
+from p"checks_thin.dewy" import (fs_file_exists)
+from p"module_paths.dewy" import (path_dir)
+from p"checker_state.dewy" import (prelude_sym)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"types.jo" import (ts_dewy)
+from p"util.jo" import (err_notes file_in_lib files name_of pos_file pos_in_lib pos_off)
+
+# A `__` name the library declares (`__array2`, `__str_slice`) is its own: a program
+# that names one, or declares one of its own, gets an error at the name. The library,
+# the toolchain (a program whose root is a Jo file, and the compiler's own sources) and
+# the names the compiler writes for a program are free to; a hook's name, `__add__`, is the program's to define.
+# A program's module whose text writes an identifier `__x` is watched, over the nodes its
+# parse made (the compiler's own nodes come later); most programs write none, and checking
+# costs them nothing more. `--internal-library-names` lets a test name them.
+
+InternalWord:type=int64<overflow='wrap'>
+
+let internal_names_allowed:bool=false
+let internal_watch:bool=false
+let internal_ranges:array<int64>=[]
+let internal_modules:array<int64>=[]
+let internal_flags:array<uint8>=[]
+
+# A program's module, just parsed over nodes [first, last), whose text wrote an identifier
+# `__x` (the lexer notes it, dewy_lexer dx_saw_dunder): watched. O(1).
+internal_names_module=(mi:InternalWord fi:InternalWord first:InternalWord last:InternalWord):>void=>$unsafe {
+    if internal_names_allowed or not files.ptr[fi].is_dewy or file_in_lib(fi) {return}
+    if internal_toolchain(files.ptr[fi].path) {return}
+    internal_watch=true
+    internal_ranges.push(first)
+    internal_ranges.push(last)
+    internal_modules.push(mi)
+}
+# The compiler's own sources, wherever a test reaches them from: the directory
+# beside its command line's module. O(1) cached file checks.
+internal_toolchain=(path:string):>bool=>{
+    fs_file_exists("{path_dir(path)}/driver_cli.dewy") and fs_file_exists("{path_dir(path)}/main.jo")
+}
+# Whether a name is `__x`, looked at once per name. O(1) after the first.
+internal_flagged=(name:InternalWord):>bool=>$unsafe {
+    if name <=? 0 {return false}
+    if name >=? InternalWord(internal_flags.length) {internal_flags.resize(name * 2 + 1024)}
+    let f=internal_flags.ptr[name]
+    if f =? uint8(0) {
+        f=if internal_name(name) {uint8(2)} else {uint8(1)}
+        internal_flags.ptr[name]=f
+    }
+    f =? uint8(2)
+}
+# `__x`, not a hook's `__x__`. O(1).
+internal_name=(name:InternalWord):>bool=>$unsafe {
+    let text=name_of(name) as array<uint8>
+    let n=text.length
+    n >=? 3 and text[0] =? uint8(95) and text[1] =? uint8(95) and not (n >=? 4 and text[n - 1] =? uint8(95) and text[n - 2] =? uint8(95))
+}
+internal_written=(n:InternalWord):>bool=>$unsafe {
+    let i:InternalWord=0
+    loop i <? InternalWord(internal_ranges.length) {
+        if n >=? internal_ranges[i] and n <? internal_ranges[i + 1] {return true}
+        i += 2
+    }
+    false
+}
+# Whether the program's text at n spells name, followed by no further name character. O(name).
+internal_spelled=(n:InternalWord name:InternalWord):>bool=>$unsafe {
+    let pos=InternalWord(nodes.ptr[n].pos)
+    if pos <=? 0 or pos_file(pos) >=? InternalWord(files.length) {return false}
+    let src=files.ptr[pos_file(pos)].src as array<uint8>
+    let text=name_of(name) as array<uint8>
+    let start=pos_off(pos)
+    if start + text.length >? src.length {return false}
+    loop i in [0..text.length) {
+        if src[start + i] not=? text[i] {return false}
+    }
+    let after=start + text.length
+    if after >=? src.length {return true}
+    let c=src[after]
+    not (c =? uint8(95) or (c >=? uint8(48) and c <=? uint8(57)) or (c >=? uint8(65) and c <=? uint8(90)) or (c >=? uint8(97) and c <=? uint8(122)))
+}
+# The public spelling of an internal name, where there is one.
+internal_public=(name:string):>string=>{
+    if name =? "__array2" {return "reshape(data dims...)"}
+    ""
+}
+internal_reject=(pos:InternalWord name:InternalWord what:string):>void=>$unsafe {
+    let text=name_of(name)
+    let public=internal_public(text)
+    if public not=? "" {err_notes.push([(-1) "help: write `{public}`"])}
+    else if what =? "declare" {err_notes.push([(-1) "help: give it a name of the program's own"])}
+    fatal(pos "`{text}` is internal to the library: a program cannot {what} it")
+}
+# A declaration's name, written on its line before the declaration's own position. O(line).
+internal_name_pos=(d:InternalWord name:InternalWord):>InternalWord=>$unsafe {
+    let pos=InternalWord(nodes.ptr[d].pos)
+    if pos <=? 0 or pos_file(pos) >=? InternalWord(files.length) {return pos}
+    let src=files.ptr[pos_file(pos)].src as array<uint8>
+    let text=name_of(name) as array<uint8>
+    let i=pos_off(pos)
+    loop i >=? 0 and (i >=? src.length or src[i] not=? uint8(10)) {
+        if i + text.length <=? src.length {
+            let same=true
+            loop j in [0..text.length) {
+                if src[i + j] not=? text[j] {same=false; break}
+            }
+            if same {return pos - pos_off(pos) + i}
+        }
+        i -= 1
+    }
+    pos
+}
+# A checked identifier or call the program wrote: one naming a declaration of the
+# library's is rejected. O(watched modules) for a `__` name, O(1) otherwise.
+internal_names_use=(n:InternalWord):>void=>$unsafe {
+    if n <=? 0 {return}
+    let sym=InternalWord(nodes.ptr[n].sym)
+    if sym <=? 0 {return}
+    let decl:InternalWord=0
+    let call=nodes.ptr[n].kind =? 'call'
+    if call and nodes.ptr[n].aux =? 0 {decl=InternalWord(fns.ptr[sym].decl)}
+    else if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? 2 {decl=InternalWord(globals.ptr[sym].decl)}
+    if decl <=? 0 {return}
+    # (a call keeps its function's name only in the declaration; `xs.insert(v)` that
+    # reaches `__dewy_insert` names `insert`, so the text at the call must be the name)
+    let name=if call {InternalWord(nodes.ptr[decl].name)} else {InternalWord(nodes.ptr[n].name)}
+    if name <=? 0 or not internal_flagged(name) {return}
+    if not ts_dewy or not internal_written(n) or not pos_in_lib(nodes.ptr[decl].pos) {return}
+    if not internal_spelled(n name) {return}
+    internal_reject(InternalWord(nodes.ptr[n].pos) name "name")
+}
+# After checking, in a program that names `__x`: each identifier or call its watched
+# modules wrote that names the library's own, and each declaration of a name the library
+# declares. O(the watched modules' nodes).
+internal_names_declared=():>void=>$unsafe {
+    if not internal_watch or not ts_dewy {return}
+    let i:InternalWord=0
+    loop i <? InternalWord(internal_ranges.length) {
+        let k=internal_ranges[i]
+        loop k <? internal_ranges[i + 1] {
+            let kd=nodes.ptr[k].kind
+            if kd =? 'ident' or kd =? 'call' {internal_names_use(k)}
+            k += 1
+        }
+        i += 2
+    }
+    loop mi in internal_modules {
+        loop d in modules.ptr[mi].decls {
+            let name=InternalWord(nodes.ptr[d].name)
+            if name <=? 0 or not internal_name(name) {continue}
+            if prelude_sym(name) not=? 0 {internal_reject(internal_name_pos(d name) name "declare")}
+        }
+    }
+}

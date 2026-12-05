@@ -19,7 +19,7 @@ import pytest
 
 from tests.core_glsl_driver import DriverUnavailable, ShaderDriver
 from tests import support
-from tests.support import build_case_batch, build_exit_batch, case_source, exit_main, run_value_batch, Scripts, target_name
+from tests.support import build_case_batch, build_exit_batch, case_source, internal_flags_for, exit_main, run_value_batch, Scripts, target_name
 from tests.repl_pty import run_repl
 from tests.support import compiler  # noqa: F401 (fixture)
 from tests.waiting import patience, remaining_time
@@ -2198,7 +2198,8 @@ def test_core_gpu_arrays(compiler, tmp_path, target, backend, release, request):
                 pytest.skip('Mesa lavapipe Vulkan driver is needed')
             env.update(DEWY_VULKAN='1', VK_DRIVER_FILES=str(drivers[0]),
                        VK_ICD_FILENAMES=str(drivers[0]))
-    program = '''import p"@lib/game/gpuarray.jo" as engine
+    program = '''# internals
+import p"@lib/game/gpuarray.jo" as engine
 half=(x:float32):>float32=>x*0.5+0.25
 main=():>void=>{
 printl"{gpu_available()} {engine.__gpu_vk}"
@@ -3047,6 +3048,7 @@ def test_core_chart_render(compiler, tmp_path, release):
     source = Path(__file__).resolve().parents[1] / 'tests/fixtures/programs/chart_render.dewy'
     binary = tmp_path / 'chart'
     flags = ['--release'] if release else []
+    flags += internal_flags_for(source)
     built = subprocess.run([compiler, 'build', source, '-o', binary, *flags],
                            capture_output=True, text=True, timeout=30, check=False)
     assert built.returncode == 0, built.stdout + built.stderr
