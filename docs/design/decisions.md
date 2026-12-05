@@ -889,3 +889,13 @@ section linked. ROADMAP.md lists them in one line each.
   - **Recursive union aliases** such as `Packet:type = int | array<Packet>`
     are allowed, under the existing rule that a recursive type must admit a
     finite value.
+- **Ranges are integer sequences** (David, 2026-12-05, following
+  [range members round 2](proposals/ranges/members-round2.md)). A range with
+  integer ends is the sequence of integers it produces, not a continuous
+  interval: `5 in? [0..10)` is true and `3.14159 in? [0..10)` is a
+  compile-time type error. Continuous intervals are a separate kind with their
+  own operations; ranges whose ends aren't integers (times, `[0.0..1.0)`,
+  text) are intervals as written today. The spelling for an interval with
+  integer ends, the members (`.length`, `.reversed`, `.measure`) and the type
+  names are open as D53 Q2–Q4. Compound (multi-segment) ranges and intervals
+  are a later round.
