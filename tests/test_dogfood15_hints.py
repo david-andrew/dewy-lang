@@ -44,8 +44,8 @@ main = () => {
 }
 '''
     text = check(compiler, tmp_path, source)
-    assert 'size(plate) =? product(plate.length)' in text
-    assert 'help: use `$runtime_checks` in this block to check it at run time' in text
+    # (every path's plate is a constructor's: its storage is valid, and the shape is the error)
+    assert 'plate.length[1] <=? 4' in text
     assert '(data matches shape)' not in text
     assert ':1:9: note: the contract is declared here' in text
     assert ':2:' not in text.split('the contract is declared here')[0].splitlines()[-1]
