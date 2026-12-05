@@ -2941,7 +2941,13 @@ and `let [n name] = entry` unpacks it. It prints as an array, `[7 "seven"]`, and
 is how implementation-language tuples such as `(str, u8[])` appear in Dewy. A
 callback's literal result of values of different kinds, where the callee's type
 parameter takes it, is such a tuple without an annotation: `rows.sorted(key=(r) =>
-[-r.total r.name])` sorts by a `[rational string]` key.
+[-r.total r.name])` sorts by a `[rational string]` key. So is any literal of
+values of different kinds that nothing gives a type: `[d int(n)]`, with `d` a
+`string`, is a `[string int]`, which unpacks, indexes by position, prints and
+passes to a `[string int]` parameter. Values one array type can hold stay an
+array (`[1 2.5]` is an `array<float64>`). Such a tuple is fixed: `p[0] = "b"`
+writes a position, but `p.push(2)` is an error whose help gives the type that
+grows, `p:array<string|int> = ["a" 1]`.
 
 A literal of sibling records (types minted in one family) keeps their
 positions: with `Circle` and `Square` minted from `Shape`,

@@ -12,6 +12,7 @@ use 'checker_types.dewy'
 use 'checker_tokens.dewy'
 const NF_CHECKED = 1
 const NF_MUT = 2
+const NF_SPREAD = 4
 const LF_SHARED = 1
 const LF_ADDR = 2
 const LF_CAPTURE = 4
@@ -120,6 +121,12 @@ name_of = (n: int) -> str:
     if n == 1: return "push"
     "n{n}"
 warn = (pos: int, msg: str): print("warn {pos}: {msg}")
+err_notes: (int, str)[]
+finalize_literal = (n: int) -> int: int(nodes[n].type)
+can_coerce = (n: int, a: int, b: int) -> bool: a == b
+fatal = (pos: int, msg: str) -> never:
+    print("fatal {pos}: {msg}")
+    exit(43)
 '''
 
 DRIVER = r'''

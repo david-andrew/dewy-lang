@@ -68,11 +68,12 @@ xr_sibling_host = (n: int) -> int:
     T_U8
 xr_coerce_all_host = (n: int, elt: int, spread: bool):
     events.push("coerce-all:{n}:{elt}:{spread}")
+xr_mixed_host = (n: int, elt: int) -> int: 0
 xr_error_host = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xr_services = CheckerAggregateHost(xr_check_host, xr_check_to_host, xr_coerce_host, xr_finalize_host, xr_decimal_host, xr_spread_host, xr_record_spread_host, xr_reflect_host, xr_record_type_host, xr_map_host, xr_positional_host, xr_construct_host, xr_fixed_host, xr_values_host, xr_parent_host, xr_sibling_host, xr_coerce_all_host, xr_error_host)
+xr_services = CheckerAggregateHost(xr_check_host, xr_check_to_host, xr_coerce_host, xr_finalize_host, xr_decimal_host, xr_spread_host, xr_record_spread_host, xr_reflect_host, xr_record_type_host, xr_map_host, xr_positional_host, xr_construct_host, xr_fixed_host, xr_values_host, xr_parent_host, xr_sibling_host, xr_mixed_host, xr_coerce_all_host, xr_error_host)
 xr_inputs = CheckerAggregateInput(&nodes, &lists, &types, &files, &xr_seen, &xr_site, &xr_hit, &T_INT, &T_MATH_INT, &T_FLOAT, &T_STR, &T_U64, &xr_services)
 xr_binding = checker_aggregates_bind(&xr_inputs)
 DEWY = 1 << 40

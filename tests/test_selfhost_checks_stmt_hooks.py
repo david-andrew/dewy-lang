@@ -11,7 +11,7 @@ CASES = [
     'frontend/flows_flow_fallback_diagnostics_2',
     'surface/recursive_alias_record',
     'comptime/mutable_global',
-    'errors/mixed_pair_tuple_hint',
+    'mixed_literal_tuples/comprehension_pairs',
     'multi/pack_one_value',
     'numbers/int_accumulator_decimal',
     'queues/spsc_capacity',

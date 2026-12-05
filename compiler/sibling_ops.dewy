@@ -6,7 +6,7 @@ from p"checker_scope_symbols.dewy" import (new_sym push_scope_sym)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
-from p"ast.jo" import (NF_CHECKED NF_MUT add_flag has_flag kid kid_c kid_d kids kids2 mk nkids nodes set_kid set_list)
+from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD add_flag has_flag kid kid_c kid_d kids kids2 mk nkids nodes set_kid set_list)
 from p"check.jo" import (LF_ADDR LF_CAPTURE LF_SHARED ctxs cx locals statement_watch syms)
 from p"checks_thin.dewy" import (check_stmt narrow_invalidate resolve_type)
 from p"checker_call_queries.dewy" import (ctx_dependent)
@@ -15,15 +15,17 @@ from p"checker_state.dewy" import (SiblingKnown)
 from p"errors.jo" import (nominal_parent)
 from p"expr.jo" import (cur_assign)
 from p"path_narrowing.dewy" import (narrow_local)
-from p"literal_context.dewy" import (is_lit)
+from p"literal_context.dewy" import (finalize_literal is_lit)
+from p"coercion_queries.dewy" import (can_coerce)
+from p"diagnostic_exit.dewy" import (fatal)
 from p"checks_builders.dewy" import (bc_int)
 from p"node_store.dewy" import (Node node_op node_sval)
-from p"sibling_types.jo" import (SIBLING_CAP sibling_block sibling_extending sibling_flow sibling_flow_member sibling_flow_next sibling_index sibling_known sibling_literals sibling_pending)
+from p"sibling_types.jo" import (SIBLING_CAP mixed_literals sibling_block sibling_extending sibling_flow sibling_flow_member sibling_flow_next sibling_index sibling_known sibling_literals sibling_pending)
 from p"types.jo" import (is_union prune targ tkind type_eq types union_members)
 from p"type_ops.dewy" import (mk_array mk_tuple mk_union union_index)
 from p"@lib/core/str.jo" import (join)
 from p"type_ops.dewy" import (dt)
-from p"util.jo" import (name_of)
+from p"util.jo" import (err_notes name_of)
 from p"source_warnings.dewy" import (warn)
 
 SiblingWord:type=int64<overflow='wrap'>
@@ -66,6 +68,30 @@ sibling_literal=(n:int64):>int64=>$unsafe {
     sibling_literals[n]=true
     mk_tuple(el)
 }
+# `[d int(n)]`, values of their own kinds with no type expected: a tuple, a type per
+# position (an array holds one kind). Only a literal of values (not types, as in
+# `[string string](parts)`) the one-kind reading rejects. It is a fixed tuple: a binding
+# the rest of its block grows is an error (see sibling_binding).
+mixed_literal=(n:int64 elt:int64):>int64=>$unsafe {
+    if elt =? 0 or nkids(n) <? 2 or not dewy_at(nodes.ptr[n].pos) {return 0}
+    let mixed=false
+    let quantities=0
+    loop c in kids(n) {
+        let t=SiblingWord(nodes.ptr[c].type)
+        # (`[1m 2s]`: quantities of different dimensions are a mistake, not a tuple)
+        if t not=? 0 and tkind(prune(t)) =? 'quantity' {quantities += 1}
+        if quantities >=? 2 {return 0}
+        if t =? 0 or has_flag(c NF_SPREAD) or prune(t) =? 0 or tkind(prune(t)) =? 'var' or tkind(prune(t)) =? 'none_lit' or tkind(prune(t)) =? 'typeval' or tkind(prune(t)) =? 'module' {return 0}
+        if not mixed and not can_coerce(c ntype(c) elt) {mixed=true}
+    }
+    if not mixed {return 0}
+    let parts:array<int64>=[]
+    loop c in kids(n) {parts.push(prune(finalize_literal(c)))}
+    nodes.ptr[n].kind='tuple'
+    sibling_literals[n]=true
+    mixed_literals[n]=elt
+    mk_tuple(parts)
+}
 # A positional value whose every position fits `elem` becomes an array: a
 # literal in place, a local by reading each position.
 sibling_array_source=(n:SiblingWord from_:SiblingWord elem0:SiblingWord):>bool=>$unsafe {
@@ -107,8 +133,20 @@ sibling_to_array=(n:SiblingWord from_:SiblingWord to:SiblingWord):>SiblingWord=>
 # writes it; then its elements' union, with its contents known from here.
 sibling_binding=(s:SiblingWord t:SiblingWord):>SiblingWord=>$unsafe {
     let name=SiblingWord(nodes.ptr[s].name)
+    let init=SiblingWord(nodes.ptr[s].b)
+    let found=sibling_block not=? 0 and sibling_index <? nkids(sibling_block) and kid(sibling_block sibling_index) =? s
+    # (a mixed literal is a fixed tuple: written into or replaced it stays one; grown, an error)
+    if mixed_literals.has(init) {
+        if found {
+            loop i in [sibling_index + 1..nkids(sibling_block)) {
+                let g=mixed_growth(kid(sibling_block i) name)
+                if g not=? 0 {mixed_growth_error(g name t)}
+            }
+        }
+        return t
+    }
     let written=true
-    if sibling_block not=? 0 and sibling_index <? nkids(sibling_block) and kid(sibling_block sibling_index) =? s {
+    if found {
         written=false
         loop i in [sibling_index + 1..nkids(sibling_block)) {
             if not written and sibling_writes(kid(sibling_block i) name) {written=true}
@@ -146,6 +184,35 @@ sibling_writes=(n:SiblingWord name:SiblingWord):>bool=>$unsafe {
         }
     }
     false
+}
+# A call in unchecked syntax that changes the length of the binding `name` (`name.push(x)`), or 0.
+mixed_growth=(n:SiblingWord name:SiblingWord):>SiblingWord=>$unsafe {
+    if n =? 0 {return 0}
+    if nodes.ptr[n].kind =? 'call' {
+        let f=SiblingWord(nodes.ptr[n].a)
+        if f not=? 0 and nodes.ptr[f].kind =? 'field' and nodes.ptr[SiblingWord(nodes.ptr[f].a)].kind =? 'ident' and SiblingWord(nodes.ptr[SiblingWord(nodes.ptr[f].a)].name) =? name {
+            let m=name_of(SiblingWord(nodes.ptr[f].name))
+            if m in? ["push" "extend" "insert" "pop" "remove" "remove_at" "clear" "truncate" "resize" "retain" "push_front" "pop_front"] {return n}
+        }
+    }
+    let r=mixed_growth(SiblingWord(nodes.ptr[n].a) name)
+    if r =? 0 {r=mixed_growth(SiblingWord(nodes.ptr[n].b) name)}
+    if r =? 0 {r=mixed_growth(kid_c(n) name)}
+    if r =? 0 {r=mixed_growth(kid_d(n) name)}
+    loop c in kids(n) {if r =? 0 {r=mixed_growth(c name)}}
+    loop c in kids2(n) {if r =? 0 {r=mixed_growth(c name)}}
+    r
+}
+# `q = ["a" 1]` then `q.push(2)`: a tuple has its positions, so growing it needs a type that grows.
+mixed_growth_error=(g:SiblingWord name:SiblingWord t:SiblingWord):>void=>$unsafe {
+    let members:array<int64>=[]
+    loop i in [0..SiblingWord(types.ptr[t].nargs)) {
+        let m=prune(targ(t i))
+        if not members.contains(m) {members.push(m)}
+    }
+    let nm=name_of(name)
+    err_notes.push([-1 "help: to let it grow, give it a type that holds each of its values: `{nm}:array<{dt(mk_union(members))}> = ...`"])
+    fatal(nodes.ptr[g].pos "`{nm}` is a {dt(t)}, a tuple with a fixed type per position (its values are of different kinds), so it cannot grow or shrink")
 }
 sibling_route_name=(n0:SiblingWord):>SiblingWord=>$unsafe {
     let n=n0
