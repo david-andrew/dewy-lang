@@ -416,13 +416,13 @@ fact_nd_rows_width=(n:NdWord @s:FactState rows:NdWord):>int64=>$unsafe {
     let i=fact_projection_find(s rows FACT_ELEMENT_SAME_LENGTH false)
     if i <? 0 {i=fact_projection_find(s rows FACT_ELEMENT_LENGTH false)}
     if i >=? 0 {return s.projections[i].value}
-    let literal=kid(n 0)
-    loop nodes.ptr[literal].kind =? 'conv' and nodes.ptr[literal].a not=? 0 {literal=NdWord(nodes.ptr[literal].a)}
-    if nodes.ptr[literal].kind not=? 'array' or nkids(literal) =? 0 {return 0}
-    loop e in kids(literal) {if has_flag(e NF_SPREAD) {return 0}}
-    let row_type=telem(representation_type(ntype(literal)))
+    # (or a few rows the state counts exactly, a literal's or a binding of one: each row's
+    # length, by position; at most 64 positions)
+    let count=fact_bound(s fact_project(@s rows (-1) false T_INT))
+    if count.wide or count.lo not=? count.hi or count.lo <? 1 or count.hi >? 64 {return 0}
+    let row_type=telem(representation_type(ntype(kid(n 0))))
     let width:NdWord=0
-    loop r in [0..nkids(literal)) {
+    loop r in [0..count.lo) {
         let row=fact_project(@s rows fact_constant(@s r) true row_type)
         let length=fact_project(@s row (-1) false T_INT)
         if width =? 0 {width=length}
