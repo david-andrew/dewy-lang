@@ -1,20 +1,16 @@
 $runtime_checks
-from p"directive_queries.dewy" import (dir_policy)
-from p"directives.jo" import (DIR_RUNTIME)
-from p"util.jo" import (pos_in_lib)
 from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (LF_ADDR LF_ASSIGNED LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUEPARAM ctxs cx fns locals syms)
 from p"checker_constant_queries.dewy" import (constant_binding)
 from p"checker_expr.dewy" import (lookup)
-from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"coerce_expression.dewy" import (coerce)
 from p"error_ops.dewy" import (exception_member value_members)
 from p"expr.jo" import (CV)
 from p"errors.jo" import (infer_returns)
 from p"expression_types.dewy" import (ntype)
 from p"nd_contract_ops.dewy" import (nd_has_shape nd_span)
-from p"nd_contracts.jo" import (ND_STORAGE_VALID nd_result_bindings nd_shape_predicates)
-from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
+from p"nd_contracts.jo" import (nd_result_bindings nd_shape_predicates)
+from p"numeric_library_types.dewy" import (is_nd)
 from p"record_field_contracts.dewy" import (fc_arm fc_forward_input fc_gone)
 from p"refine.jo" import (ref_predicates)
 from p"refine_metadata.dewy" import (mk_refined ref_intern refine_storage representation_type)
@@ -47,7 +43,6 @@ nd_shape_type=(base:NdResultWord atoms:array<RefAtom>):>int64=>{
 nd_written_atoms=(s:NdResultWord tn:NdResultWord f:NdResultWord):>array<RefAtom>=>$unsafe {
     let atoms:array<RefAtom>=[]
     ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
-    ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
     let first=dict<int64 RefTerm>()
     let local_extents=dict<int64 RefTerm>()
     loop i in [0..nkids(tn)) {
@@ -148,7 +143,7 @@ nd_result_atoms=(v:NdResultWord f:NdResultWord):>array<RefAtom>=>$unsafe {
         # signature. Axes both equal to that dimension remain equal to each other.
         let first=dict<RefTerm RefTerm>()
         loop atom in source {
-            if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] <=? -3 and atom.a.path[0] not=? ND_STORAGE_VALID and atom.b.kind not=? 0 and atom.b.offset =? 0 and source.contains(RefAtom('le' atom.b atom.a)) {
+            if atom.op =? 'le' and atom.a.kind =? 0 and atom.a.path.length =? 1 and atom.a.path[0] <=? -3 and atom.b.kind not=? 0 and atom.b.offset =? 0 and source.contains(RefAtom('le' atom.b atom.a)) {
                 let earlier=first.get(atom.b)
                 if earlier not=? none {ref_add('eq' atom.a earlier @atoms)}
                 else {first[atom.b]=atom.a}
@@ -158,30 +153,14 @@ nd_result_atoms=(v:NdResultWord f:NdResultWord):>array<RefAtom>=>$unsafe {
             if a.kind >=? 0 and b.kind >=? 0 {atoms.push(RefAtom(atom.op a b))}
         }
     }
-    # (a library call's N-D result, `reshape(cells dims...)`: the library keeps every
-    # array's data matching its shape, though its declared type does not say so. Only
-    # where the body runs with `$runtime_checks`: there no summary of its returns exists,
-    # and elsewhere a result contract would stand in for that summary's shape facts)
-    if call >? 0 and f >? 0 and fns.ptr[f].body not=? 0 and dir_policy(nodes.ptr[NdResultWord(fns.ptr[f].body)].pos) =? DIR_RUNTIME and fns.ptr[f].decl >? 0 and not pos_in_lib(nodes.ptr[NdResultWord(fns.ptr[f].decl)].pos) and is_nd(representation_type(t)) and fns.ptr[NdResultWord(nodes.ptr[call].sym)].decl >? 0 and pos_in_lib(nodes.ptr[NdResultWord(fns.ptr[NdResultWord(nodes.ptr[call].sym)].decl)].pos) and not atoms.contains(RefAtom('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1))) {
-        ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
-        runtime_fn("__nd_storage_valid");
-    }
     atoms
 }
 # A binding remembers a candidate, not a permanent fact about its mutable
-# fields. An annotated binding also checks storage on entry, alongside the
-# existing check of its explicitly written extents.
+# fields.
 nd_result_binding=(s:NdResultWord l:NdResultWord base:NdResultWord):>void=>$unsafe {
     let tn=NdResultWord(nodes.ptr[s].a)
     let v=NdResultWord(nodes.ptr[s].b)
     let written=nd_has_shape(tn)
-    if written {
-        let storage:array<RefAtom>=[]
-        ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @storage)
-        if is_packed_nd(representation_type(base)) {runtime_fn("__pnd_storage_valid");}
-        else {runtime_fn("__nd_storage_valid");}
-        nodes[s].b=int32(coerce(v nd_shape_type(base storage)))
-    }
     if not ctxs.ptr[cx].infer_ret {return}
     let f=NdResultWord(ctxs.ptr[cx].inst)
     let atoms=if written {nd_written_atoms(s tn f)} else {nd_result_atoms(v f)}

@@ -30,7 +30,7 @@ from p"ir.jo" import (VI)
 from p"ir_builders.dewy" import (e_bin e_call e_iconst e_load e_mov vreg)
 from p"lower_primitives.dewy" import (rt)
 from p"lower_storage.dewy" import (arr_len endc field_val_addr iff load_val)
-from p"nd_contracts.jo" import (ND_STORAGE_SHAPES ND_STORAGE_VALID fact_nd_plain_store fact_nd_reads_only nd_mutable_signatures nd_shape_predicates nd_span_shared)
+from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_plain_store fact_nd_reads_only nd_mutable_signatures nd_shape_predicates nd_span_shared)
 from p"nd_slices.dewy" import (fact_nd_integer_picks fact_nd_remember fact_nd_slice)
 from p"refine.jo" import (ref_spans refine_bindings)
 from p"refine_metadata.dewy" import (representation_type ref_validate_signature mk_refined ref_intern)
@@ -42,7 +42,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason Fac
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
 from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
-from p"util.jo" import (err_notes intern name_of names pos_in_lib)
+from p"util.jo" import (err_notes files intern name_of names pos_file pos_in_lib pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
 from p"@lib/core/str.jo" import (ends_with split starts_with)
@@ -105,25 +105,10 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     loop i in [0..nkids(decl)) {
         let p=kid(decl i)
         let tn=NdWord(nodes.ptr[p].a)
-        if not nd_has_shape(tn) {
-            # (an N-D parameter without a written shape still holds its storage invariant)
-            let plain=if tn =? 0 {0} else {nd_storage_type(params[i])}
-            if plain not=? params[i] {
-                nd_span(NdWord(types.ptr[plain].st) nodes.ptr[p].pos)
-                if has_flag(p NF_MUT) {
-                    borrowed[i]=plain
-                    has_borrowed=true
-                }
-                else {params[i]=plain}
-            }
-            continue
-        }
+        if not nd_has_shape(tn) {continue}
         let atoms:array<RefAtom>=[]
         let nd=is_nd(representation_type(params[i]))
-        if nd {
-            ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
-            ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
-        }
+        if nd {ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)}
         loop axis in [0..nkids(tn)) {
             let dim=kid(tn axis)
             let path:array<int64>=if nd {[int64(-3 - axis)]} else {[-1]}
@@ -157,10 +142,6 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
         if atoms.length >? 0 {
             let predicate=ref_intern(atoms)
             nd_span(predicate nodes.ptr[p].pos)
-            if nd {
-                if is_packed_nd(representation_type(params[i])) {runtime_fn("__pnd_storage_valid");}
-                else {runtime_fn("__nd_storage_valid");}
-            }
             let refined=mk_refined(params[i] predicate)
             nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
             if has_flag(p NF_MUT) {
@@ -187,10 +168,7 @@ nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$u
     if result =? 0 or not nd_has_shape(tn) {return result}
     let atoms:array<RefAtom>=[]
     let nd=is_nd(representation_type(result))
-    if nd {
-        ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
-        ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
-    }
+    if nd {ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)}
     loop axis in [0..nkids(tn)) {
         let term=nd_shape_term(kid(tn axis) bound)
         # Shape binders snapshot entry values. A mutable formal's current
@@ -201,10 +179,6 @@ nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$u
     }
     let predicate=ref_intern(atoms)
     nd_span(predicate nodes.ptr[tn].pos)
-    if nd {
-        if is_packed_nd(representation_type(result)) {runtime_fn("__pnd_storage_valid");}
-        else {runtime_fn("__nd_storage_valid");}
-    }
     let refined=mk_refined(result predicate)
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
@@ -239,36 +213,13 @@ nd_lambda_return_shape=(lam:NdWord result:NdWord):>int64=>$unsafe {
     refine_bindings.formals=saved_formals
     out
 }
-# An N-D type written without a shape (`NDArray<int64>`) is still an array whose
-# data length matches its shape: the same storage atom a shaped type holds,
-# checked where a value enters and known where it is read. O(1).
-nd_storage_type=(t:NdWord):>int64=>$unsafe {
-    if t =? 0 or types.ptr[prune(t)].kind not=? 'struct_' or not is_nd(t) {return t}
-    let atoms:array<RefAtom>=[]
-    ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
-    runtime_fn("__nd_storage_valid");
-    let refined=mk_refined(t ref_intern(atoms))
-    nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
-    refined
-}
-# Whether a signature written without shapes has an N-D parameter whose storage
-# invariant it holds (nd_signature then adds it). O(parameters).
-nd_plain_signature=(params:array<int64>):>bool=>$unsafe {
-    loop t in params {
-        if types.ptr[t].kind not=? 'refined' and is_nd(representation_type(t)) {return true}
-    }
-    false
-}
 # A record field's shape, `a:array<T length=[h w]>`: the same contract as a shaped parameter's,
 # whose dimensions name sibling fields or constants, held where the value enters and where it
 # is read; a word that names neither holds nothing of its axis. O(dimensions), once per record type.
 nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
     let atoms:array<RefAtom>=[]
     let nd=is_nd(representation_type(t))
-    if nd {
-        ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
-        ref_add('eq' RefTerm(path=[ND_STORAGE_VALID]) RefTerm(1 1) @atoms)
-    }
+    if nd {ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)}
     let bound=dict<int64 RefTerm>()
     loop i in [0..siblings.length) {bound[siblings[i]]=RefTerm(5 i)}
     let free=dict<int64 RefTerm>()
@@ -303,10 +254,6 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
     }
     let predicate=ref_intern(atoms)
     nd_span(predicate nodes.ptr[tn].pos)
-    if nd {
-        if is_packed_nd(representation_type(t)) {runtime_fn("__pnd_storage_valid");}
-        else {runtime_fn("__nd_storage_valid");}
-    }
     let refined=mk_refined(t predicate)
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
@@ -318,16 +265,6 @@ nd_ir_projection=(value:NdWord t:NdWord selector:NdWord):>int64=>$unsafe {
     let si=NdWord(types.ptr[representation_type(t)].st)
     let field=NdWord(structs.ptr[si].fields) + 1
     let shape=load_val(NdWord(fields.ptr[field].type) field_val_addr(field value) 0)
-    if selector =? ND_STORAGE_VALID {
-        let data_field=NdWord(structs.ptr[si].fields)
-        let data=load_val(NdWord(fields.ptr[data_field].type) field_val_addr(data_field value) 0)
-        if structs.ptr[si].name =? "__PackedNDArray" {
-            let rb_field=NdWord(structs.ptr[si].fields) + 2
-            let rb=load_val(NdWord(fields.ptr[rb_field].type) field_val_addr(rb_field value) 0)
-            return e_call(rt("__pnd_storage_valid") [shape arr_len(data) rb] VI)
-        }
-        return e_call(rt("__nd_storage_valid") [shape arr_len(data)] VI)
-    }
     if selector =? -2 {return arr_len(shape)}
     let axis=-3 - selector
     let result=vreg(VI)
@@ -354,11 +291,8 @@ fact_nd_dim=(@s:FactState value:NdWord t:NdWord axis:NdWord):>int64=>{
     if is_nd(representation_type(t)) {
         let shape=fact_nd_shape(@s value)
         let extent=fact_project(@s shape axis true T_INT)
-        let valid=fact_nd_valid(@s value)
-        if fact_bound(s valid).lo =? 1 and fact_bound(s valid).hi =? 1 {
-            let b=fact_bound(s extent)
-            fact_set_bound(@s extent FactBound(max(0 b.lo) b.hi b.nz b.reason b.witness))
-        }
+        let b=fact_bound(s extent)
+        fact_set_bound(@s extent FactBound(max(0 b.lo) b.hi b.nz b.reason b.witness))
         return extent
     }
     fact_project(@s value (-1) false T_INT)
@@ -508,24 +442,17 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         return
     }
     let t=ntype(kid(n 0))
-    if kind =? 141 {
-        let text=wit_text(kid(n 0))
-        let relation=if text not=? "" {"size({text}) =? product({text}.length)"} else {"the broadcast operand's size matches its dimensions"}
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) relation);
-        return
-    }
+    if kind =? 141 {return}
     let rank=fact_nd_rank(@s values[0] t)
     let text=wit_text(kid(n 0))
     if text =? "" {text="the array"}
     if kind =? 118 {
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the sum axis is nonnegative");
         fact_nd_need(n @s 'lt' values[1] rank "the sum axis is below {text}'s rank");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         return
     }
     if kind =? 130 or kind =? 131 {
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         let left=fact_nd_dim(@s values[0] t fact_constant(@s 1))
         let other=wit_text(kid(n 1))
         if other =? "" {other="the right array"}
@@ -533,7 +460,6 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let relation="{text}.length[1] =? {other}.length"
         if kind =? 130 {
             fact_nd_need(n @s 'eq' fact_nd_rank(@s values[1] ntype(kid(n 1))) fact_constant(@s 2) "{other}.length.length =? 2");
-            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[1]) fact_constant(@s 1) "size({other}) =? product({other}.length)");
             right=fact_nd_dim(@s values[1] ntype(kid(n 1)) fact_constant(@s 0))
             relation="{relation}[0]"
         }
@@ -543,7 +469,6 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         # Numeric linear algebra touches only a square matrix's own storage.
         # These are the actual boundary obligations; singularity is a result.
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         let rows=fact_nd_dim(@s values[0] t fact_constant(@s 0))
         let cols=fact_nd_dim(@s values[0] t fact_constant(@s 1))
         fact_nd_need(n @s 'eq' rows cols "{text}.length[0] =? {text}.length[1]");
@@ -559,7 +484,6 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let can_lift=kind >=? 110
         fact_nd_need(n @s 'eq' rank fact_constant(@s count) "{text}.length.length =? {count}" "" can_lift);
         if kind <? 110 {return}
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)" "" true);
         let shown=wit_text(kid(n 0))
         let access=""
         if shown not=? "" {
@@ -577,7 +501,6 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     else if kind =? 112 or kind =? 113 {
         # (a matrix's row or column i: 0 <=? i <? that axis's extent)
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2" "" true);
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)" "" true);
         let axis=kind - 112
         let extent=fact_nd_dim(@s values[0] t fact_constant(@s axis))
         let ix=wit_text(kid(n 1))
@@ -593,12 +516,10 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     else if kind =? 108 {
         if is_nd(representation_type(t)) {
             fact_nd_need(n @s 'le' rank fact_constant(@s 4) "{text}.length.length <=? 4" "reshape the array to at most four dimensions before passing it to `gpu`");
-            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         }
         fact_nd_upload_words(n @s values[0] text)
     }
     else if kind =? 102 {
-        if is_nd(representation_type(t)) {fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");}
         fact_nd_need(n @s 'eq' rank values[1] "{text}.length.length =? {wit_text(kid(n 1))}");
     }
     else if kind =? 107 {
@@ -645,7 +566,6 @@ fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:
     # constructors it does not check that storage against its dimensions.
     if data not=? 0 {
         fact_add_projection(@s FactProjection(result intern("data") false data))
-        fact_nd_valid(@s result);
         return result
     }
     # Concrete constructor shapes also establish the flat count used by
@@ -675,7 +595,6 @@ fact_nd_make=(n:NdWord @s:FactState dims:array<int64> data:NdWord=0 result_type:
         let storage=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(fact_terms[result].type))))
         if fact_projection_find(s storage (-1) false) <? 0 {fact_add_projection(@s FactProjection(storage (-1) false free))}
     }
-    fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
     result
 }
 fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>$unsafe {
@@ -689,8 +608,6 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 119 {
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         fact_add_projection(@s FactProjection(result intern("shape") false fact_nd_shape(@s values[0])))
-        fact_add_projection(@s FactProjection(result ND_STORAGE_VALID false fact_new(@s FactBound(1 1 true) FactTerm(type=T_INT))))
-        fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
         return result
     }
     if kind >=? 150 and kind <=? 154 {return fact_nd_slice(n @s values kind)}
@@ -754,17 +671,13 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             else {product=fact_arithmetic(@s origin 'star' product dim)}
         }
         fact_nd_need(n @s 'eq' product length "reshape's dimensions multiply to its element count" "change the dimensions so their product equals the number of data elements, or supply data of the requested size");
-        let result=fact_nd_make(n @s dims data)
-        fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
-        return result
+        return fact_nd_make(n @s dims data)
     }
     if kind >=? 100 or kind =? 6 {fact_nd_check(n @s values (if kind =? 6 {107} else {kind}))}
     if kind =? 17 {
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
         fact_add_projection(@s FactProjection(result intern("shape") false values[1]))
         if is_packed_nd(representation_type(ntype(n))) {
-            fact_add_projection(@s FactProjection(result ND_STORAGE_VALID false fact_new(@s FactBound(1 1 true) FactTerm(type=T_INT))))
-            fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
             return result
         }
         let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
@@ -854,13 +767,17 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             fact_add_projection(@s FactProjection(result intern("shape") false shape))
             let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
             fact_add_projection(@s FactProjection(data (-1) false fact_nd_count(@s shape)))
-            fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
             return result
         }
         return fact_nd_make(n @s values)
     }
     if kind =? 2 {return fact_nd_make(n @s [values[0] values[0]])}
-    if kind =? 3 {return fact_nd_make(n @s values[1..] values[0])}
+    if kind =? 3 {
+        let made=fact_nd_make(n @s values[1..] values[0])
+        # (the compiler's own calls build matching parts: only a written call is checked)
+        if nd_written_call(n "__array2(") {fact_nd_parts_need(n @s made wit_text(kid(n 0)) "[{wit_text(kid(n 1))} {wit_text(kid(n 2))}]");}
+        return made
+    }
     if kind =? 4 {return fact_nd_shape(@s values[0])}
     # (provisional, D61: a flat array has one dimension)
     if kind =? 5 and nkids(n) =? 1 and tkind(representation_type(ntype(kid(n 0)))) =? 'array' {return fact_constant(@s 1)}
@@ -878,30 +795,22 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     fact_fresh(@s ntype(n))
 }
 # __nd_count returns the exact product on its normal edge (a product beyond
-# int64 exits as allocation exhaustion). Its zero shortcut does not validate
-# negative peer dimensions: publish storage validity only after proving every
-# dimension nonnegative. O(rank <= 32), only for a demanded count.
+# int64 exits as allocation exhaustion). O(rank <= 32), only for a demanded count.
 fact_nd_count=(@s:FactState shape:NdWord):>int64=>{
     let rank_value=fact_project(@s shape (-1) false T_INT)
     let rank=fact_bound(s rank_value)
     let result=fact_new(@s FactBound(0 FACT_MAX) FactTerm(type=T_INT))
     if rank.wide or rank.lo not=? rank.hi or rank.lo <? 0 or rank.hi >? 32 {return result}
-    let valid=true
     let known=true
     let zero=false
     let count:NdWord=1
     loop axis in [0..rank.lo) {
         let dim_value=fact_project(@s shape fact_constant(@s axis) true T_INT)
         let dim=fact_bound(s dim_value)
-        if dim.wide or dim.lo <? 0 {valid=false}
         if not dim.wide and dim.lo =? 0 and dim.hi =? 0 {zero=true}
         if dim.wide or dim.lo not=? dim.hi or dim.lo <? 0 or math_word_overflow(2 count dim.lo) {known=false} else if known {count *= dim.lo}
     }
     if known or zero {fact_set_bound(@s result FactBound((if zero {0} else {count}) (if zero {0} else {count})) true)}
-    if valid {
-        let shapes=fact_project(@s result ND_STORAGE_SHAPES false T_INT)
-        fact_set_bound(@s fact_project(@s shapes shape true T_INT) FactBound(1 1 true))
-    }
     result
 }
 # Dotted N-D operations align trailing axes; each pair must agree or have
@@ -978,7 +887,6 @@ fact_nd_download=(n:NdWord @s:FactState input:NdWord):>int64=>{
     let length=fact_project(@s input intern("n") false T_INT)
     let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
     if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(data (-1) false length))}
-    fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))
     result
 }
 # gpu(xs) of integers wider than a GPU's 32-bit word (int, int64, uint32, uint64): each element
@@ -1045,7 +953,6 @@ fact_nd_upload=(n:NdWord @s:FactState input:NdWord):>int64=>{
 # A transpose reverses axes and copies exactly the input storage count.
 # Transfer only a demanded result, O(rank <= 32); unknown/larger ranks retain
 # only rank and storage count. This is a result fact, not a no-failure promise.
-# The validity marker transfers only when the input's own invariant is known.
 fact_nd_transpose=(n:NdWord @s:FactState input:NdWord):>int64=>{
     let rank=fact_nd_rank(@s input ntype(kid(n 0)))
     let count=fact_bound(s rank)
@@ -1064,9 +971,6 @@ fact_nd_transpose=(n:NdWord @s:FactState input:NdWord):>int64=>{
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(shape (-1) false rank))}
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("data") false data))}
     }
-    let valid_value=fact_nd_valid(@s input)
-    let valid=fact_bound(s valid_value)
-    if valid.lo =? 1 and valid.hi =? 1 {fact_set_bound(@s fact_nd_valid(@s result) FactBound(1 1 true))}
     result
 }
 fact_nd_store=(n:NdWord @s:FactState at:NdWord reason:FactReason):>void=>$unsafe {
@@ -1084,67 +988,66 @@ fact_nd_store=(n:NdWord @s:FactState at:NdWord reason:FactReason):>void=>$unsafe
     fact_add_projection(@s FactProjection(data (-1) false length))
     fact_store_route(@s route fresh at)
 }
-# The invariant belongs to the pair (immutable data length, immutable shape),
-# never to a mutable binding. A field replacement loses it automatically;
-# element writes preserving both identities retain it. Sparse, indexed state.
 fact_nd_data_length=(@s:FactState value:NdWord):>int64=>{
     let t=representation_type(fact_terms[value].type)
     let data=fact_project(@s value intern("data") false mk_array(nd_elem(t)))
     fact_project(@s data (-1) false T_INT)
 }
+# Every N-D value's data matches its shape: Dewy code cannot write `.data` or
+# `.shape`, and the library builds the two together. The fact is the value's own
+# projection, not a shared constant, so a lifted precondition still names its
+# array. O(1).
 fact_nd_valid=(@s:FactState value:NdWord):>int64=>{
     if value =? 0 {return 0}
-    let shape=fact_nd_shape(@s value)
-    let length=fact_nd_data_length(@s value)
-    let known=fact_project(@s length ND_STORAGE_SHAPES false T_INT)
-    let valid=fact_project(@s known shape true T_INT)
-    if fact_bound(s valid).lo =? 1 {return valid}
-    # (a loop header's value carries the marker its edges agreed on)
-    let marker=fact_projection_find(s value ND_STORAGE_VALID false)
-    if marker >=? 0 and fact_bound(s s.projections[marker].value).lo =? 1 {
-        fact_set_bound(@s valid FactBound(1 1 true))
-        return valid
-    }
-    let rank_value=fact_project(@s shape (-1) false T_INT)
-    let rank=fact_bound(s rank_value)
-    if rank.lo not=? rank.hi or rank.lo <? 0 or rank.hi >? 32 {return valid}
-    # (constant extents multiply; one symbolic extent among ones, as a `new`
-    # axis makes, must equal the length itself. O(rank <= 32) when demanded)
-    let product:NdWord=1
-    let free:NdWord=0
-    loop axis in [0..rank.lo) {
-        let extent_value=fact_project(@s shape fact_constant(@s axis) true T_INT)
-        let extent=fact_bound(s extent_value)
-        if extent.lo not=? extent.hi {
-            if free not=? 0 {return valid}
-            free=extent_value
-        }
-        else {
-            if extent.lo <? 0 or math_word_overflow(2 product extent.lo) {return valid}
-            product *= extent.lo
-        }
-    }
-    if free not=? 0 and product not=? 1 {return valid}
-    let expected=if free not=? 0 {free} else {fact_constant(@s product)}
-    if fact_compare(s 'eq' length expected) =? 1 {fact_set_bound(@s valid FactBound(1 1 true))}
+    let valid=fact_project(@s value ND_STORAGE_VALID false T_INT)
+    if fact_bound(s valid).lo not=? 1 {fact_set_bound(@s valid FactBound(1 1 true))}
     valid
 }
-# Whether a state already knows value's data matches its shape, without
-# materializing anything: the header marker or the (length, shape) pair. O(1)
-# indexed lookups.
-fact_nd_valid_held=(s:FactState value:NdWord):>bool=>{
-    if not s.live or value =? 0 {return false}
-    let i=fact_projection_find(s value ND_STORAGE_VALID false)
-    if i >=? 0 {return fact_bound(s s.projections[i].value).lo =? 1}
-    i=fact_projection_find(s value intern("shape") false)
-    let j=fact_projection_find(s value intern("data") false)
-    if i <? 0 or j <? 0 {return false}
-    j=fact_projection_find(s s.projections[j].value (-1) false)
-    if j <? 0 {return false}
-    j=fact_projection_find(s s.projections[j].value ND_STORAGE_SHAPES false)
-    if j <? 0 {return false}
-    j=fact_projection_find(s s.projections[j].value s.projections[i].value true)
-    j >=? 0 and fact_bound(s s.projections[j].value).lo =? 1
+# Whether the program's text at n's position is a call it wrote, `name(`: the
+# compiler's own calls stand at the expression they build. O(name length).
+nd_written_call=(n:NdWord name:string):>bool=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    if pos <=? 0 or pos_file(pos) >=? files.length {return false}
+    let src=files.ptr[pos_file(pos)].src as array<uint8>
+    let bytes=name as array<uint8>
+    let start=pos_off(pos)
+    if start + bytes.length >? src.length {return false}
+    loop i in [0..bytes.length) {
+        if src[start + i] not=? bytes[i] {return false}
+    }
+    true
+}
+# Where a program builds an N-D value from its parts (`NDArray<T>[data dims]`,
+# `__array2(data rows cols)`), the parts must agree: that is what lets every other
+# N-D value be valid by type. Constant extents multiply; one symbolic extent among
+# ones must equal the data length itself. O(rank <= 32).
+fact_nd_parts_need=(n:NdWord @s:FactState value:NdWord data0:string dims0:string):>bool=>{
+    let data=if data0 =? "" {"data"} else {data0}
+    let dims=if dims0 =? "" or dims0 =? "[ ]" {"dims"} else {dims0}
+    let shape=fact_nd_shape(@s value)
+    let length=fact_nd_data_length(@s value)
+    let held=fact_fresh(@s T_INT)
+    let rank=fact_bound(s fact_project(@s shape (-1) false T_INT))
+    let product:NdWord=1
+    let free:NdWord=0
+    let known=not rank.wide and rank.lo =? rank.hi and rank.lo >=? 0 and rank.hi <=? 32
+    if known {
+        loop axis in [0..rank.lo) {
+            let extent_value=fact_project(@s shape fact_constant(@s axis) true T_INT)
+            let extent=fact_bound(s extent_value)
+            if extent.lo not=? extent.hi {
+                if free not=? 0 {known=false}
+                free=extent_value
+            }
+            else if extent.lo <? 0 or math_word_overflow(2 product extent.lo) {known=false}
+            else {product *= extent.lo}
+        }
+    }
+    if known and (free =? 0 or product =? 1) {
+        let expected=if free not=? 0 {free} else {fact_constant(@s product)}
+        if fact_compare(s 'eq' length expected) =? 1 {fact_set_bound(@s held FactBound(1 1 true))}
+    }
+    fact_nd_need(n @s 'eq' held fact_constant(@s 1) "size({data}) =? product({dims})")
 }
 
 # The array a rest parameter's gathered spread of `m.length` names (m, an identifier), or 0:

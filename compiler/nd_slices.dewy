@@ -15,7 +15,7 @@ from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_ranges.dewy" import (fact_host_endpoint)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"nd_contracts.jo" import (fact_nd_call)
-from p"nd_contract_ops.dewy" import (fact_nd_data_length fact_nd_dim fact_nd_make fact_nd_need fact_nd_shape fact_nd_store fact_nd_valid)
+from p"nd_contract_ops.dewy" import (fact_nd_data_length fact_nd_dim fact_nd_make fact_nd_need fact_nd_shape fact_nd_store)
 from p"refine_metadata.dewy" import (representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_INT is_int telem tkind)
@@ -193,10 +193,6 @@ fact_nd_slice=(n:SliceWord @s:FactState values:array<int64> kind:SliceWord):>Sli
     let spec=values[1]
     let spec_count=fact_project(@s spec (-1) false T_INT)
     let count=fact_bound(s spec_count)
-    let storage=false
-    if not bound {
-        storage=fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)")
-    }
     if rank.wide or rank.lo not=? rank.hi or rank.lo <? 0 or rank.hi >? 32 or count.wide or count.lo not=? count.hi or count.lo <? 0 or count.lo >? rank.lo {
         fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "slice selectors fit {text}'s rank and axis bounds");
         if kind >=? 151 and kind <=? 153 {fact_nd_store(n @s n 'write')}
@@ -281,15 +277,10 @@ fact_nd_slice=(n:SliceWord @s:FactState values:array<int64> kind:SliceWord):>Sli
         if kind >=? 151 and kind <=? 153 {fact_nd_store(n @s n 'write')}
         return fact_fresh(@s ntype(n))
     }
-    # (an array whose extents match the selection axis by axis, with its data matching its shape,
-    # has the selected count: no symbolic product is needed. O(rank))
+    # (an array whose extents match the selection axis by axis has the selected count:
+    # no symbolic product is needed. O(rank))
     let matched=false
-    let data_valid=false
     if kind =? 153 {
-        let valid_value=fact_nd_valid(@s values[2])
-        data_valid=fact_bound(s valid_value).lo =? 1
-    }
-    if data_valid {
         let assigned=fact_nd_shape(@s values[2])
         let assigned_count=fact_project(@s assigned (-1) false T_INT)
         let assigned_rank=fact_bound(s assigned_count)
@@ -322,7 +313,7 @@ fact_nd_slice=(n:SliceWord @s:FactState values:array<int64> kind:SliceWord):>Sli
         }
         return result
     }
-    if rank.lo =? 0 or not storage {return fact_fresh(@s ntype(n))}
+    if rank.lo =? 0 or bound {return fact_fresh(@s ntype(n))}
     fact_nd_make(n @s dims)
 }
 # The semantic-int overload copies the same coordinates into signed words.

@@ -15,7 +15,7 @@ from p"check_metadata.dewy" import (fixed_size_arg)
 from p"checks_thin.dewy" import (mk_fixed_checked mk_packed_array_checked mk_packed_fixed_checked nd_of packed_nd_of pack_result_count)
 from p"checks_type_hooks.dewy" import (resolve_type_ide resolve_type_error resolve_type_soa resolve_type_map_decl resolve_type_contract resolve_type_pack_error)
 from p"type_ops.dewy" import (policy_int get_struct_inst)
-from p"refine_ops.dewy" import (ref_field_shape ref_storage_type total_dict_type)
+from p"refine_ops.dewy" import (ref_field_shape total_dict_type)
 from p"unit_ops.dewy" import (resolve_quantity_type)
 from p"effect_contracts.dewy" import effect_argument
 from p"error_ops.dewy" import (nominal_family)
@@ -144,9 +144,7 @@ ct_resolve_record=(tn:CTWord):>CTWord=>$unsafe {
         let name=CTWord(ct_input[0].nodes[0].ptr[field].name)
         if seen.has(name) {resolve_type_error(2   field   0)}
         seen[name] = true
-        let ftn=CTWord(ct_input[0].nodes[0].ptr[field].a)
-        let t=ct_resolve_type(ftn)
-        if ct_input[0].refine[0] and ct_input[0].nodes[0].ptr[ftn].kind =? 'tname' {t=ref_storage_type(t)}
+        let t=ct_resolve_type(CTWord(ct_input[0].nodes[0].ptr[field].a))
         if ct_kind(t) =? 'void_' or ct_kind(t) =? 'typeval' {
             resolve_type_error(3   field   0)
         }
@@ -167,10 +165,9 @@ ct_resolve_tuple=(tn:CTWord values_ok:bool):>CTWord=>$unsafe {
     loop i in [0..nk) {
         let ki=ct_kid(tn   i)
         let et=ct_resolve_type(ki)
-        # (a shaped element holds the rank, storage and extents its type states, as a field's does)
+        # (a shaped element holds the rank and extents its type states, as a field's does)
         let ekd=ct_input[0].nodes[0].ptr + ki
         if ct_input[0].refine[0] and ekd[0].kind =? 'tarray' and ekd[0].ival =? 1 {et=ref_field_shape(ki et [])}
-        else if ct_input[0].refine[0] and ekd[0].kind =? 'tname' {et=ref_storage_type(et)}
         el.push(et)
     }
     if el.length =? 0 {return ct_input[0].void_type[0]}

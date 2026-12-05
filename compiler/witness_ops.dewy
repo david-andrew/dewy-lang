@@ -5,7 +5,6 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expr_source_hints.dewy" import (node_within written_group written_update)
 from p"expression_types.dewy" import (ntype)
 
-from p"nd_contracts.jo" import ND_STORAGE_VALID
 from p"ast.jo" import NF_LOOPCOUNT
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
@@ -1337,8 +1336,7 @@ wit_nd_bound_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord index_nod
 }
 # An array operation's need that is no single index bound, said as the bounds
 # report says one (`m[picks ..]` needs every index on axis 0 below
-# `m.length[0]`): its rank, its elements matching its dimensions, or its
-# selectors. `needs` "" leaves the caller's report. Error path only: O(1).
+# `m.length[0]`): its rank or its selectors. `needs` "" leaves the caller's report. Error path only: O(1).
 wit_nd_need=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord relation:string needs:string):>bool=>{
     if needs =? "" {return false}
     wit_plain=true
@@ -1353,18 +1351,15 @@ wit_nd_need_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord relation:s
     let who=if access not=? "" {"`{access}` needs {needs}"} else {"it needs {needs}"}
     let storage=starts_with(relation "size(")
     let words=split(relation " ")
-    let rank=not storage and words.length =? 3 and ends_with(words[0] ".length.length")
-    let named=if storage and words.length >=? 1 and ends_with(words[0] ")") {words[0][5..words[0].length - 1)} else {""}
-    let headline=if storage and named not=? "" {"cannot prove the elements of `{named}` match its dimensions: it needs {needs}"}
-        else if storage {"cannot prove the array's elements match its dimensions: it needs {needs}"}
+    let rank=words.length =? 3 and ends_with(words[0] ".length.length")
+    let headline=if storage {"cannot prove the elements match the dimensions: {who}"}
         else if starts_with(relation "reshape") {"cannot prove the dimensions fit the elements: {who}"}
         else {"cannot prove index is in bounds: {who}"}
     if dir_will_defer(n true) and dir_defer(n headline true) {return}
     if rank {wit_relation(s s op WitSide(a 0 words[0] true false) WitSide(b 0 words[2] false true) false "");}
     wit_context(0)
-    # (storage matching the dimensions comes from how the array was made: no
-    # assertion states it, so the repair is the run-time check)
-    if storage {err_notes.push([(-1) "help: use `$runtime_checks` in this block to check it at run time"])}
+    # (the parts a program builds an array from: `reshape` checks them at run time)
+    if storage {err_notes.push([(-1) "help: check the sizes first, or use `reshape(data dims...)`, which checks them at run time"])}
     else if rank {wit_bounds_help(relation relation "its rank" "")}
     else if starts_with(relation "reshape") {err_notes.push([(-1) "help: check the dimensions first, or use `$runtime_checks` in this block to check them at run time"])}
     else {err_notes.push([(-1) "help: check the selection first, or use `$runtime_checks` in this block to check it at run time"])}
@@ -1697,8 +1692,7 @@ wit_ref_text=(term:RefTerm self:string):>string=>$unsafe {
     else if term.kind =? 10 {text=name_of(WitWord(globals.ptr[term.value].name))}
     if text =? "" {return ""}
     loop selector in term.path {
-        if selector =? ND_STORAGE_VALID {text="{text} (data matches shape)"}
-        else if selector =? -1 {text="{text}.length"}
+        if selector =? -1 {text="{text}.length"}
         else if selector =? -2 {text="{text}.length.length"}
         else if selector <=? -3 {text="{text}.length[{-3 - selector}]"}
         else {text="{text}.{name_of(selector)}"}
@@ -1809,15 +1803,6 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
             }
         }
     }
-    # (a shape contract: its storage relation said as one, with no internal
-    # marker's bounds)
-    let storage=false
-    if nd_shape_predicates.has(WitWord(types.ptr[t].st)) {
-        loop term in [atom.a atom.b] {
-            if term.path.length =? 1 and term.path[0] =? ND_STORAGE_VALID {storage=true}
-        }
-    }
-    if storage {relation="size({shown}) =? product({shown}.length)"}
     # (a bound another parameter projects, `i:int64<(<? ring.values.length)>`: named by the callee)
     if relation =? "" {
         let call=wit_call_holding(n)
@@ -1834,7 +1819,7 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     }
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
     if not deferring and relation =? "" and (fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {relation=wit_field_relation(t atom)}
-    if not storage and not deferring {wit_relation(s s op x y refuted site=n);}
+    if not deferring {wit_relation(s s op x y refuted site=n);}
     if refuted {
         wit_context(contract)
         wit_help(relation formal=wit_formal_relation(n atom))
@@ -1849,13 +1834,6 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     # (an argument's contract names the call that needs it: `g(x)`)
     let call=if relation =? "" or deferring {""} else {wit_call_text(wit_call_holding(n) 0)}
     let what=if relation =? "" {"refinement"} else if call not=? "" {"refinement `{relation}` for `{call}`"} else {"refinement `{relation}`"}
-    # (an array's storage matching its dimensions comes from how it was made: no
-    # assertion states it, so the help is the run-time check)
-    if storage {
-        let named=if shown not=? "" {"`{shown}`"} else {"the array"}
-        wit_unknown(n fact_bound(s self) "the elements of {named} match its dimensions: it needs `{relation}`" contract relation bare=true repair="use `$runtime_checks` in this block to check it at run time")
-        return
-    }
     wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "")
 }
 # A conversion that may overflow, said by what the value could be, not by
@@ -1925,8 +1903,7 @@ wit_formal_text=(term:RefTerm f:WitWord self:WitWord):>string=>$unsafe {
     if f <=? 0 or index <? 0 or index >=? fns.ptr[f].params.length {return ""}
     let text=name_of(WitWord(locals.ptr[fns.ptr[f].params[index]].name))
     loop selector in term.path {
-        if selector =? ND_STORAGE_VALID {text="{text} (data matches shape)"}
-        else if selector =? -1 {text="{text}.length"}
+        if selector =? -1 {text="{text}.length"}
         else if selector =? -2 {text="{text}.length.length"}
         else if selector <=? -3 {text="{text}.length[{-3 - selector}]"}
         else {text="{text}.{name_of(selector)}"}

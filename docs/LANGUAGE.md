@@ -3566,12 +3566,13 @@ parameters. A known mismatch is a compile-time error; an unknown relation
 needs `$runtime_checks` at the call. The function receives those shape facts,
 and a shaped result gives its checked shape facts back to the caller. When a
 helper returns a shaped array and omits its result annotation, the caller can
-use the rank, extents and storage validity shared by its successful returns.
+use the rank and extents shared by its successful returns.
 For example, returning a grid built with `length=[size size]` lets the caller
-read `grid.length[0]` and use that extent for both axes. An N-D type written
-without a shape, `NDArray<int64>`, on a parameter, a record field or a tuple
-element still holds the array's storage invariant (`size(grid) =? product(grid.length)`):
-it is checked where a value enters, and every read knows it. A tuple element's written shape,
+read `grid.length[0]` and use that extent for both axes. Every N-D value's
+elements match its dimensions (`size(grid) =? product(grid.length)`), whatever its
+type says: a program cannot write an array's storage, so the only place it is
+checked is where a program builds an array from its parts, `NDArray<int64>[data dims]`;
+`reshape(data dims...)` checks the same at run time. A tuple element's written shape,
 `[array<0|1 length=[n n]> int64]`, holds its rank and its equal axes the same way. A shaped
 `@` parameter constrains its entry value; subsequent writes invalidate facts
 about the value they replace. Taking a handle to a function with a shaped `@`
