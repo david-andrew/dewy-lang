@@ -135,6 +135,7 @@ INDEX_JO = {
         'index_part': 'index_part = (n: int, bt: int, expected: int) -> int: xx_part_host(n, bt, expected)',
         'index_negative': 'index_negative = (b: int): xx_negative_host(b)',
         'index_grid_pair': 'index_grid_pair = (n: int, inner: int) -> bool: false',
+        'index_range_hint': 'index_range_hint = (n: int, bt: int): pass',
         'index_operator': 'index_operator = (n: int, b: int, expected: int) -> int: xx_operator_host(n, b, expected)',
         'index_int_range': 'index_int_range = (t: int) -> bool: xx_range_host(t)',
         'index_select': 'index_select = (n: int, b: int, bt: int, kind: int, expected: int) -> int: xx_select_host(n, b, bt, kind, expected)',

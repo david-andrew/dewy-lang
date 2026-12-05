@@ -24,7 +24,9 @@ from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (never_cascade)
 from p"types.jo" import (T_NONE T_BOOL T_MATH_INT is_numeric is_union prune structs telem tkind types union_members)
 from p"type_ops.dewy" import (dt mk_typeval)
-from p"util.jo" import (intern name_of files pos_file)
+from p"util.jo" import (intern name_of files pos_file pos_off)
+from p"@lib/core/rt.jo" import (__str_slice)
+from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_sval node_with_aux2 node_with_sval)
 from p"checker_state.dewy" import (psite_pause psite_resume)
@@ -192,6 +194,36 @@ index_grid_pair=(n:int64 inner:int64 written:int64=0):>bool=>$unsafe {
     nodes.ptr[n].a=int32(root)
     nodes.ptr[n].b=0
     true
+}
+# `t[1 ..]` on an array of more than one axis is the range `1..` on that axis, as written:
+# a reader may mean index 1 and every remaining element, `t[1 [..]]`. Warn where the range
+# has a space before `..` and nothing after it. O(index items + the spaces read).
+index_range_hint=(n:int64 bt:int64):>void=>$unsafe {
+    if not dewy_at(nodes.ptr[n].pos) {return}
+    let t=prune(bt)
+    if not is_nd(t) and not (tkind(t) =? 'array' and tkind(prune(telem(t))) =? 'array') {return}
+    let items:array<int64>=if nodes.ptr[n].b not=? 0 {[int64(nodes.ptr[n].b)]} else {kids(n)}
+    loop axis in [0..items.length) {
+        let r=items[axis]
+        if nodes.ptr[r].kind not=? 'range' or nodes.ptr[r].a =? 0 or nodes.ptr[r].b not=? 0 or nodes.ptr[r].c not=? 0 {continue}
+        let lo=int64(nodes.ptr[r].a)
+        let f=pos_file(nodes.ptr[lo].pos)
+        if f <? 0 or f >=? files.length or pos_file(nodes.ptr[n].pos) not=? f {continue}
+        let src=files[f].src as array<uint8>
+        let start=pos_off(nodes.ptr[lo].pos)
+        let at=start
+        loop at + 1 <? src.length and not (src[at] =? 46 and src[at + 1] =? 46) and src[at] not=? 93 {at += 1}
+        if at + 1 >=? src.length or src[at] not=? 46 or at =? start or (src[at - 1] not=? 32 and src[at - 1] not=? 9) {continue}
+        let after=at + 2
+        loop after <? src.length and (src[after] =? 32 or src[after] =? 9) {after += 1}
+        if after >=? src.length or src[after] not=? 93 {continue}
+        let stop=at
+        loop stop >? start and (src[stop - 1] =? 32 or src[stop - 1] =? 9) {stop -= 1}
+        let text=__str_slice(files[f].src start stop)
+        let receiver=int64(nodes.ptr[n].a)
+        let name=if nodes.ptr[receiver].kind =? 'ident' {name_of(int64(nodes.ptr[receiver].name))} else {"t"}
+        warn(nodes.ptr[r].pos "this is the range `{text}..` on axis {axis}; for index {text} and every remaining element write `{name}[{text} [..]]`, or write `{name}[{text}..]` to silence this")
+    }
 }
 # m[i] and m[i, j] of a record: its `[]` operator
 index_operator=(n:int64 b:int64 expected:int64):>int64=>$unsafe {
