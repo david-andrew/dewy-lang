@@ -4361,7 +4361,6 @@ fl_compact_end=(input:ptr<Ins> st:OptWord bk:Op w0:OptWord):>OptWord=>$unsafe {
     let w:OptWord=w0
     let wp=input + w
     let dec=opt_decode
-    let regs=o_regs
     if bk =? 'block' and w - st >=? 6 and w - st <=? 32 and input[st + 1].op =? 'block' {
         let selected=oc_if_select(input st w)
         if selected >=? 0 {return selected}
@@ -4373,6 +4372,8 @@ fl_compact_end=(input:ptr<Ins> st:OptWord bk:Op w0:OptWord):>OptWord=>$unsafe {
             if w =? st + 1 {return w}
         }
     }
+    # (read after the selects: their temporaries can grow the register table)
+    let regs=o_regs
     let last=wp - 1
     if last[0].op =? 'br' and last[0].imm =? 0 {w-=1; wp-=1}
     if w =? st + 1 {return w - 1}
@@ -4506,6 +4507,8 @@ fl_pass4_compact=(used:int64):>void=>$unsafe {
                     if bk =? 'if_' and w >? st + 1 and lop not=? 'mov' and lop not=? 'br' {
                     } else {
                         let r=fl_compact_end(input st bk w)
+                        # (its selects' temporaries can grow the register table)
+                        regs=o_regs; rc=o_reg_count
                         if r >=? 0 {w=r; wp=input + w; continue}
                         w=-1 - r; wp=input + w
                     }
