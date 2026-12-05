@@ -395,41 +395,41 @@ pn_find=(name:PreludeWord):>int64=>$unsafe {
     if s0 =? 0 {return -1}
     pn_find_probe(name h i s0 mask)
 }
-# Parse units (of one module, in file order); their declarations
-prelude_parse_units=(us:array<int64>):>array<int64>=>{
-    let out:array<int64>=[]
+# Parse units (of one module, in file order) directly into @out.
+prelude_parse_units_into=(us:array<int64> @out:array<int64>):>void=>$unsafe {
     let n=PreludeWord(us.length)
+    let usp=us.ptr
     let i:PreludeWord=0
     loop i <? n {
-        let u=us[i]
+        let u=PreludeWord(usp[i])
         i += 1
-        if pu_done[u] {continue}
-        pu_done[u]=true
-        let m=pu_mod[u]
-        let f=PreludeWord(modules[m].file)
-        let s0=PreludeWord(su_start[u])
-        let e0=PreludeWord(su_end[u])
+        if pu_done.ptr[u] {continue}
+        pu_done.ptr[u]=true
+        let m=PreludeWord(pu_mod.ptr[u])
+        let f=PreludeWord(modules.ptr[m].file)
+        let s0=PreludeWord(su_start.ptr[u])
+        let e0=PreludeWord(su_end.ptr[u])
         if pl_on {
             pl_units.push(f)
             pl_units.push(s0)
             pl_units.push(e0)
         }
-        let single_ok=(su_flags[u] & (SU_WHEN | SU_EAGER)) =? 0
+        let single_ok=(su_flags.ptr[u] & (SU_WHEN | SU_EAGER)) =? 0
         let multi=false
         loop i <? n {
-            let u2=us[i]
-            if pu_done[u2] {i += 1; continue}
-            if pu_mod[u2] not=? m or PreludeWord(su_start[u2]) not=? e0 {break}
-            pu_done[u2]=true
+            let u2=PreludeWord(usp[i])
+            if pu_done.ptr[u2] {i += 1; continue}
+            if PreludeWord(pu_mod.ptr[u2]) not=? m or PreludeWord(su_start.ptr[u2]) not=? e0 {break}
+            pu_done.ptr[u2]=true
             if not multi {
                 multi=true
                 lx_span_units_clear()
                 if single_ok {lx_span_units_push(s0 e0)}
                 single_ok=false
             }
-            let s2=PreludeWord(su_start[u2])
-            e0=PreludeWord(su_end[u2])
-            if (su_flags[u2] & (SU_WHEN | SU_EAGER)) =? 0 {lx_span_units_push(s2 e0)}
+            let s2=PreludeWord(su_start.ptr[u2])
+            e0=PreludeWord(su_end.ptr[u2])
+            if (su_flags.ptr[u2] & (SU_WHEN | SU_EAGER)) =? 0 {lx_span_units_push(s2 e0)}
             if pl_on {
                 pl_units.push(f)
                 pl_units.push(s2)
@@ -438,12 +438,15 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
             i += 1
         }
         let saved_ue=if single_ok {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
-        let parsed=parse_span(f s0 e0)
+        parse_span_into(f s0 e0 @out)
         lx_set_unit_single_end(saved_ue);
         if multi {lx_span_units_clear()}
-        if out.length =? 0 and i >=? n {return parsed}
-        loop d in parsed {out.push(d)}
+        usp=us.ptr
     }
+}
+prelude_parse_units=(us:array<int64>):>array<int64>=>{
+    let out:array<int64>=[]
+    prelude_parse_units_into(us @out)
     out
 }
 let pm_decl_pos:array<array<int64>>=[]
@@ -462,6 +465,8 @@ pm_sync_pos=(m:PreludeWord old_n:PreludeWord dp:ptr<int64> np:ptr<Node>):>void=>
     pm_decl_pos[m]=pa
 }
 let po_span_decls:array<int64>=[]
+let po_multi_us:array<int64>=[]
+let po_multi_group:array<int64>=[]
 let pm_shift_tmp:array<int64>=[]
 pm_shift_right=(dp:ptr<int64> pp:ptr<int64> lo:PreludeWord count:PreludeWord add_n:PreludeWord):>void=>$unsafe {
     if count <=? 0 {return}
@@ -497,11 +502,22 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     let add_n=PreludeWord(decls.length)
     if add_n =? 0 {return}
     let decls_p=decls.ptr
-    let di:PreludeWord=0
-    loop di <? add_n {
-        prelude_new_decls.push(decls_p[di])
-        di += 1
+    let pnd_old=PreludeWord(prelude_new_decls.length)
+    let pnd_tot=pnd_old + add_n
+    let pnd_cap=PreludeWord(cap(prelude_new_decls))
+    if pnd_cap <? pnd_tot {
+        let nc=pnd_cap * 2
+        if nc <? 64 {nc=64}
+        if nc <? pnd_tot {nc=pnd_tot}
+        prelude_new_decls.reserve(int64(nc))
     }
+    __set_len(prelude_new_decls int64(pnd_tot))
+    if add_n =? 1 {
+        prelude_new_decls.ptr[pnd_old]=decls_p[0]
+    } else {
+        mem_copy((prelude_new_decls.ptr + pnd_old) as ptr<uint8> decls_p as ptr<uint8> add_n * 8)
+    }
+    let di:PreludeWord=0
     # (the module's declarations stay in file order)
     let old_n=PreludeWord(modules.ptr[m].decls.length)
     let tot_n=old_n + add_n
@@ -608,58 +624,28 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
         di += 1
     }
 }
-prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
-    if pn_entries.ptr[e].done {return}
-    pn_entries.ptr[e].done=true
-    pn_pending -= 1
-    let k0=PreludeWord(pn_entries.ptr[e].post)
-    if k0 <? 0 {return}
+prelude_demand_multi=(k0_in:PreludeWord):>void=>$unsafe {
+    if k0_in <? 0 {prelude_demand_multi(0); return}
+    let k0=k0_in
     let posts_p=pn_posts.ptr
-    if PreludeWord(posts_p[k0].next) <? 0 {
-        let u=PreludeWord(posts_p[k0].unit)
-        let m=PreludeWord(pu_mod.ptr[u])
-        if pm_exports.length =? 0 or pm_exports.get(m) =? none {
-            if pu_done.ptr[u] {return}
-            pu_done.ptr[u]=true
-            let icb=ic_switch(IC_LOAD IC_LIB)
-            let f=PreludeWord(modules.ptr[m].file)
-            let s0=PreludeWord(su_start.ptr[u])
-            let e0=PreludeWord(su_end.ptr[u])
-            if pl_on {
-                pl_units.push(f)
-                pl_units.push(s0)
-                pl_units.push(e0)
-            }
-            let saved_ue=if (su_flags.ptr[u] & (SU_WHEN | SU_EAGER)) =? 0 {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
-            let decls=po_span_decls
-            po_span_decls=[]
-            decls.clear()
-            parse_span_into(f s0 e0 @decls)
-            lx_set_unit_single_end(saved_ue);
-            if decls.length >? 0 {
-                prelude_merge_decls(m decls)
-                ic_restore(icb)
-                if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
-                if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
-                return
-            }
-            if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
-            ic_restore(icb)
-            return
-        }
-    }
-    let us:array<int64>=[]
+    let us=po_multi_us
+    po_multi_us=[]
+    us.clear()
     loop k0 >=? 0 {
         us.push(PreludeWord(posts_p[k0].unit))
         k0=PreludeWord(posts_p[k0].next)
     }
+    let group=po_multi_group
+    po_multi_group=[]
+    let decls=po_span_decls
+    po_span_decls=[]
     let icb=ic_switch(IC_LOAD IC_LIB)
     let k:PreludeWord=0
     let us_len=PreludeWord(us.length)
     let us_p=us.ptr
     loop k <? us_len {
         let m=PreludeWord(pu_mod.ptr[us_p[k]])
-        let group:array<int64>=[]
+        group.clear()
         loop k <? us_len and PreludeWord(pu_mod.ptr[us_p[k]]) =? m {
             group.push(us_p[k])
             k += 1
@@ -700,14 +686,61 @@ prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
                 a += 1
             }
         }
-        let decls=prelude_parse_units(group)
+        decls.clear()
+        prelude_parse_units_into(group @decls)
         if decls.length =? 0 {continue}
         prelude_merge_decls(m decls)
         ic_restore(icb)
         if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
         icb=ic_switch(IC_LOAD IC_LIB)
+        us_p=us.ptr
     }
     ic_restore(icb)
+    if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
+    if cap(po_multi_group) <? cap(group) {po_multi_group=group}
+    if cap(po_multi_us) <? cap(us) {po_multi_us=us}
+}
+prelude_demand_entry=(e:PreludeWord):>void=>$unsafe {
+    if pn_entries.ptr[e].done {return}
+    pn_entries.ptr[e].done=true
+    pn_pending -= 1
+    let k0=PreludeWord(pn_entries.ptr[e].post)
+    if k0 <? 0 {return}
+    let posts_p=pn_posts.ptr
+    if PreludeWord(posts_p[k0].next) <? 0 {
+        let u=PreludeWord(posts_p[k0].unit)
+        let m=PreludeWord(pu_mod.ptr[u])
+        if pm_exports.length =? 0 or pm_exports.get(m) =? none {
+            if pu_done.ptr[u] {return}
+            pu_done.ptr[u]=true
+            let icb=ic_switch(IC_LOAD IC_LIB)
+            let f=PreludeWord(modules.ptr[m].file)
+            let s0=PreludeWord(su_start.ptr[u])
+            let e0=PreludeWord(su_end.ptr[u])
+            if pl_on {
+                pl_units.push(f)
+                pl_units.push(s0)
+                pl_units.push(e0)
+            }
+            let saved_ue=if (su_flags.ptr[u] & (SU_WHEN | SU_EAGER)) =? 0 {lx_set_unit_single_end(e0)} else {lx_set_unit_single_end(-1)}
+            let decls=po_span_decls
+            po_span_decls=[]
+            decls.clear()
+            parse_span_into(f s0 e0 @decls)
+            lx_set_unit_single_end(saved_ue);
+            if decls.length >? 0 {
+                prelude_merge_decls(m decls)
+                ic_restore(icb)
+                if m <? PreludeWord(registered.length) and registered.ptr[m] {register_decls(m decls)}
+                if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
+                return
+            }
+            if cap(po_span_decls) <? cap(decls) {po_span_decls=decls}
+            ic_restore(icb)
+            return
+        }
+    }
+    prelude_demand_multi(k0)
 }
 # A runtime library file loaded and registered with the modules it brings
 prelude_load_runtime=(path:string imports:bool):>void=>{

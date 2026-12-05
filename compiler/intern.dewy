@@ -68,7 +68,9 @@ same_bytes=(a:ptr<uint8> b:ptr<uint8> length:int64):>bool=>$unsafe {
 
 # raw-pointer lookup for callers that cache table pointers across many lookups
 name_find_raw=(sp:ptr<int32> hp:ptr<int64> tp:ptr<ptr<uint8>> mask:int64 p:ptr<uint8> n:int64 h:int64):>int64=>$unsafe {
-    let i=NameWord(h) & NameWord(mask)
+    let nw=NameWord(n)
+    let mw=NameWord(mask)
+    let i=NameWord(h) & mw
     loop true {
         let e=NameWord(sp[i])
         if e =? 0 {return -1}
@@ -76,20 +78,33 @@ name_find_raw=(sp:ptr<int32> hp:ptr<int64> tp:ptr<ptr<uint8>> mask:int64 p:ptr<u
         if hp[id] =? h {
             let hdr=tp[id]
             if hdr =? (uint64(0) as ptr<uint8>) {
-                if n =? 0 {return int64(id)}
+                if nw =? 0 {return int64(id)}
             }
             else if (hdr as ptr<int64>)[1] =? n {
                 let s=hdr + 24
-                let match_=if n <=? 8 {
-                    if n >=? 4 {(s as ptr<uint32>)[0] =? (p as ptr<uint32>)[0] and ((s + (n - 4)) as ptr<uint32>)[0] =? ((p + (n - 4)) as ptr<uint32>)[0]}
-                    else if n >=? 2 {(s as ptr<uint16>)[0] =? (p as ptr<uint16>)[0] and ((s + (n - 2)) as ptr<uint16>)[0] =? ((p + (n - 2)) as ptr<uint16>)[0]}
-                    else if n >? 0 {s[0] =? p[0]}
-                    else {true}
-                } else {same_bytes(s p n)}
-                if match_ {return int64(id)}
+                if nw <=? 8 {
+                    if nw >=? 4 {
+                        if (s as ptr<uint32>)[0] =? (p as ptr<uint32>)[0] and ((s + (nw - 4)) as ptr<uint32>)[0] =? ((p + (nw - 4)) as ptr<uint32>)[0] {return int64(id)}
+                    } else if nw >=? 2 {
+                        if (s as ptr<uint16>)[0] =? (p as ptr<uint16>)[0] and ((s + (nw - 2)) as ptr<uint16>)[0] =? ((p + (nw - 2)) as ptr<uint16>)[0] {return int64(id)}
+                    } else if nw >? 0 {
+                        if s[0] =? p[0] {return int64(id)}
+                    } else {return int64(id)}
+                } else {
+                    let last=nw - 8
+                    if ((s + last) as ptr<uint64>)[0] =? ((p + last) as ptr<uint64>)[0] {
+                        let k:NameWord=0
+                        let eq=true
+                        loop k <? last {
+                            if ((s + k) as ptr<uint64>)[0] not=? ((p + k) as ptr<uint64>)[0] {eq=false; break}
+                            k+=8
+                        }
+                        if eq {return int64(id)}
+                    }
+                }
             }
         }
-        i=(i + 1) & NameWord(mask)
+        i=(i + 1) & mw
     }
 }
 

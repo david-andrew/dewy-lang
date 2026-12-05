@@ -1,5 +1,6 @@
 $runtime_checks
 
+from p"dewy_reader_types.dewy" import (EffectKind)
 from p"effect_types.dewy" import (EffectAtom EffectContract EffectEvent PlaceIdentity)
 from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effect_tree_facts effects_active loan_owners)
 from p"check.jo" import (FK_LAMBDA decl_infos fns globals main_fn)
@@ -13,7 +14,7 @@ from p"int_cost_notes.dewy" import (int_cost_notes)
 from p"arena.jo" import (arena_fns)
 from p"effect_contracts.dewy" import (callable_base callable_contract effect_subst)
 from p"effect_lattice.dewy" import (effect_allows effect_excluded effect_rows_fit place_base)
-from p"effect_graph.dewy" import (effect_graph_reset effect_visit)
+from p"effect_graph.dewy" import (effect_graph_reset effect_set_skip_local_reads effect_visit)
 from p"effect_scan.dewy" import (effect_seen_bump effect_seen_ensure effect_seen_reset)
 from p"effect_classifiers.dewy" import (effect_library_reset)
 from p"facts.jo" import (fact_policy)
@@ -38,6 +39,7 @@ from p"witness_nodes.dewy" import wit_text
 # Effect demand and finalization; shared state has one owner in effects.jo.
 ControlWord:type=int64<overflow='wrap'>
 effects_reset=():>void=>$unsafe {
+    effect_set_skip_local_reads(false)
     effect_tree_facts=false
     effect_footprints_only=false
     effect_bodies=dict<int64 EffectBody>()
@@ -290,6 +292,18 @@ effects_finalize=():>void=>$unsafe {
     if not effects_active and effect_policy.prohibitions =? 0 {return}
     effect_final=true
     effect_graph_reset();
+    let skip_reads=effect_obligations.length =? 0 and (ControlWord(effect_policy.prohibitions) & 1) =? 0
+    if skip_reads {
+        loop ci in [1..effect_contracts.length) {
+            let c=effect_contracts.ptr[ci]
+            if not c.open or c.variables.length >? 0 {skip_reads=false; break}
+            loop ex in c.exclusions {
+                if ex.kind =? 'read' {skip_reads=false; break}
+            }
+            if not skip_reads {break}
+        }
+    }
+    effect_set_skip_local_reads(skip_reads)
     effect_settle_bounds();
     if effect_bound_sites.length >? 0 and effect_contracts_hold(false) {
         effect_bound_sites=[]
@@ -297,6 +311,42 @@ effects_finalize=():>void=>$unsafe {
     }
     effect_discharge_bounds();
     effect_contracts_hold(true);
+}
+effect_kind_bit=(k:EffectKind):>ControlWord=>{
+    match k {
+        <'read'> => 1
+        <'write'> => 2
+        <'alloc'> => 4
+        <'detach'> => 8
+        <'costly_copy'> => 16
+        <'panic'> => 32
+        <'io'> => 64
+        <'block'> => 128
+        <'spawn'> => 256
+        <'escape'> => 512
+        <'opaque'> => 1024
+        <'remainder'> => 2048
+    }
+}
+effect_contract_violation_fatal=(f:ControlWord d:ControlWord contract:ControlWord event:EffectEvent):>void=>$unsafe {
+    if f <? -999999 {effect_contract_violation_fatal(0 0 0 event); return}
+    let atom=event.atom
+    if atom.place.root =? 'formal' {
+        let base=place_base(atom.place)
+        atom.place = place_append(PlaceIdentity['formal' 0 base.declaration] atom.place);
+    }
+    let at=if event.via not=? 0 {event.via} else {event.witness}
+    if at =? 0 {at=d}
+    let what=if atom.kind =? 'write' {"mutation"} else if atom.kind =? 'read' {"read"} else if atom.kind =? 'alloc' {"allocation"} else if atom.kind =? 'panic' {"possible failure"} else if atom.kind =? 'detach' {"storage detach"} else if atom.kind =? 'io' {"I/O"} else if atom.kind =? 'block' {"blocking operation"} else if atom.kind =? 'costly_copy' {"costly copy"} else if atom.kind =? 'escape' {"escape"} else if atom.kind =? 'spawn' {"spawn"} else {"opaque operation or unproved implementation cost"}
+    if event.atom.place.declaration not=? 0 and not starts_with(effect_place_name(event.atom.place) "__") {what="{what} of '{effect_place_name(event.atom.place)}'"}
+    let chain=effect_witness(f event)
+    let origin=if event.witness not=? 0 and not pos_in_lib(nodes.ptr[event.witness].pos) {"; witness at {pos_str(nodes.ptr[event.witness].pos)}"} else if event.witness not=? 0 {""} else {"; witness at {pos_str(nodes.ptr[d].pos)}"}
+    let row=if contract not=? 0 {effect_contracts.ptr[contract]} else {EffectContract[]}
+    let why=if contract =? 0 {"is forbidden by the effect policy"} else if row.exclusions.length >? 0 and effect_excluded(row atom) {"exceeds the contract (its row excludes it)"} else if row.atoms.length =? 0 and row.variables.length =? 0 and not row.open {"exceeds the closed row (no_effects permits none)"} else {"exceeds the closed row (the contract does not permit it)"}
+    let hint=if arena_fns.length >? 0 and event.witness >? 0 {arena_capacity_hint(event.witness)} else {""}
+    # (an `int` binding's storage: which one, why it is `int`, and the fixes)
+    if atom.kind =? 'alloc' and event.via =? 0 and event.witness >? 0 {int_cost_notes(f event.witness)}
+    fatal(nodes.ptr[at].pos "effect contract violation in '{effect_name(f)}': {what} {why}; {chain}{origin}{hint}{dir_row_origin(d)}");
 }
 # Whether every obligation and contract root's row admits its summary; report:
 # the first that does not is an error. O(roots' events + obligations).
@@ -314,20 +364,30 @@ effect_contracts_hold=(report:bool):>bool=>$unsafe {
         let policy_root=effect_policy.prohibitions not=? 0 and f =? main_fn
         let contract=if fns.ptr[f].kind =? FK_LAMBDA and not has_flag(d NF_GENERIC) {callable_contract(ControlWord(fns.ptr[f].fntype))} else {effect_subst(ControlWord(decl_infos.ptr[decl_info(d)].sig.contract) fns.ptr[f].targs)}
         if effect_summaries.ptr[f].index =? 0 {effect_visit(f);}
+        let open_mask:ControlWord=-1
+        if not policy_root and contract not=? 0 and effect_contracts.ptr[contract].open {
+            open_mask=2048
+            loop ex in effect_contracts.ptr[contract].exclusions {
+                let ek=ex.kind
+                if ek =? 'opaque' {open_mask=-1; break}
+                if ek =? 'panic' {continue}
+                if ek =? 'block' {open_mask |= 128 | 64}
+                else if ek =? 'io' {open_mask |= 64 | 128 | 1024}
+                else if ek =? 'alloc' or ek =? 'detach' {open_mask |= 4 | 8 | 1024}
+                else {open_mask |= effect_kind_bit(ek) | 1024}
+            }
+        }
         # A concrete prohibited cost is more informative than an earlier
-        # conservative aggregate/signature blocker. Preserve the call-site
-        # diagnostic and the allocating operation's original witness.
-        let ordered:array<EffectEvent>=[]
-        loop event in effect_summaries.ptr[f].events {
-            if event.atom.kind =? 'alloc' {ordered.push(event);}
-        }
-        loop event in effect_summaries.ptr[f].events {
-            if event.atom.kind not=? 'alloc' and event.atom.kind not=? 'opaque' {ordered.push(event);}
-        }
-        loop event in effect_summaries.ptr[f].events {
-            if event.atom.kind =? 'opaque' {ordered.push(event);}
-        }
-        loop event in ordered {
+        # conservative aggregate/signature blocker: alloc (0) < other (1) < opaque (2).
+        let best_idx:ControlWord=-1
+        let best_prio:ControlWord=3
+        let evs=effect_summaries.ptr[f].events
+        let evp=evs.ptr
+        let evn=evs.length
+        loop ei in [ControlWord(0)..evn) {
+            let event=evp[ei]
+            let kind=event.atom.kind
+            if open_mask not=? -1 and (open_mask & effect_kind_bit(kind)) =? 0 {continue}
             let atom=event.atom
             if atom.place.root =? 'formal' {
                 let base=place_base(atom.place)
@@ -335,37 +395,19 @@ effect_contracts_hold=(report:bool):>bool=>$unsafe {
             }
             let prohibited=false
             if policy_root {
-                # Preserve the declared effect-kind bit positions of the shared policy.
-                let bit:ControlWord=match atom.kind {
-                    <'read'> => 1
-                    <'write'> => 2
-                    <'alloc'> => 4
-                    <'detach'> => 8
-                    <'costly_copy'> => 16
-                    <'panic'> => 32
-                    <'io'> => 64
-                    <'block'> => 128
-                    <'spawn'> => 256
-                    <'escape'> => 512
-                    <'opaque'> => 1024
-                    <'remainder'> => 2048
-                }
-                prohibited=ControlWord(effect_policy.prohibitions) & bit not=? 0 or atom.kind =? 'opaque'
+                prohibited=ControlWord(effect_policy.prohibitions) & effect_kind_bit(kind) not=? 0 or kind =? 'opaque'
             }
             if (contract =? 0 or effect_allows(contract atom)) and not prohibited {continue}
             if not report {return false}
-            let at=if event.via not=? 0 {event.via} else {event.witness}
-            if at =? 0 {at=d}
-            let what=if atom.kind =? 'write' {"mutation"} else if atom.kind =? 'read' {"read"} else if atom.kind =? 'alloc' {"allocation"} else if atom.kind =? 'panic' {"possible failure"} else if atom.kind =? 'detach' {"storage detach"} else if atom.kind =? 'io' {"I/O"} else if atom.kind =? 'block' {"blocking operation"} else if atom.kind =? 'costly_copy' {"costly copy"} else if atom.kind =? 'escape' {"escape"} else if atom.kind =? 'spawn' {"spawn"} else {"opaque operation or unproved implementation cost"}
-            if event.atom.place.declaration not=? 0 and not starts_with(effect_place_name(event.atom.place) "__") {what="{what} of '{effect_place_name(event.atom.place)}'"}
-            let chain=effect_witness(f event)
-            let origin=if event.witness not=? 0 and not pos_in_lib(nodes.ptr[event.witness].pos) {"; witness at {pos_str(nodes.ptr[event.witness].pos)}"} else if event.witness not=? 0 {""} else {"; witness at {pos_str(nodes.ptr[d].pos)}"}
-            let row=if contract not=? 0 {effect_contracts.ptr[contract]} else {EffectContract[]}
-            let why=if contract =? 0 {"is forbidden by the effect policy"} else if row.exclusions.length >? 0 and effect_excluded(row atom) {"exceeds the contract (its row excludes it)"} else if row.atoms.length =? 0 and row.variables.length =? 0 and not row.open {"exceeds the closed row (no_effects permits none)"} else {"exceeds the closed row (the contract does not permit it)"}
-            let hint=if arena_fns.length >? 0 and event.witness >? 0 {arena_capacity_hint(event.witness)} else {""}
-            # (an `int` binding's storage: which one, why it is `int`, and the fixes)
-            if atom.kind =? 'alloc' and event.via =? 0 and event.witness >? 0 {int_cost_notes(f event.witness)}
-            fatal(nodes.ptr[at].pos "effect contract violation in '{effect_name(f)}': {what} {why}; {chain}{origin}{hint}{dir_row_origin(d)}");
+            let prio:ControlWord=if kind =? 'alloc' {0} else if kind =? 'opaque' {2} else {1}
+            if prio <? best_prio {
+                best_prio=prio
+                best_idx=ei
+                if prio =? 0 {break}
+            }
+        }
+        if best_idx >=? 0 {
+            effect_contract_violation_fatal(f d contract evp[best_idx]);
         }
     }
     return true

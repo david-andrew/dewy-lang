@@ -333,7 +333,7 @@ JO['checker_call_convert.jo'] += "call_mutable_cost = (a: int, p: int, bs: mut i
 JO_RESOLVE = dict(JO)
 JO_RESOLVE['check.jo'] += 'lib_dir = "/lib"\n'
 JO_RESOLVE['check.jo'] += 'resolve_type = (t: int) -> int: t\n'
-JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nutil_name_find = (s: str) -> int: -1\n'
+JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nutil_name_find = (s: str) -> int: -1\npath_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s\n'
 
 
 @pytest.mark.core_quick

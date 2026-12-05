@@ -21,7 +21,7 @@ from p"effect_contracts.dewy" import (callable_base callable_contract)
 from p"copies.jo" import (copies_on copy_bindings)
 from p"copy_ops.dewy" import (copy_strict)
 from p"ir.jo" import (dbg_on)
-from p"effect_graph.dewy" import (effect_add effect_mark_callback effect_opaque)
+from p"effect_graph.dewy" import (effect_add effect_mark_callback effect_opaque effect_skip_local_reads)
 from p"effect_values.dewy" import (effect_count_literal effect_float effect_float_op effect_owner_record effect_plain effect_scalar effect_share effect_tree_value effect_simple_enum effect_value effect_word_op)
 from p"effect_lattice.dewy" import (effect_intern place_base)
 from p"effect_control.dewy" import (effect_name)
@@ -73,7 +73,9 @@ effect_export=(f:EffectScanWord p0:PlaceIdentity):>PlaceIdentity=>$unsafe {
 # Identity alone is not a storage proof. Recursive fields can introduce
 # box_unique (allocation/detach) while taking the address of a scalar leaf.
 # Consult the same layout/boxed-field decision as both lowerers.
+let es_inv_root:EffectScanWord=0
 effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe {
+    if depth =? 0 {es_inv_root=0}
     if n =? 0 or depth >? 32 {return false}
     let k=nodes.ptr[n].kind
     if k =? 'addr' {return effect_place_inventory(EffectScanWord(nodes.ptr[n].a) depth + 1)}
@@ -98,13 +100,17 @@ effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe 
     if flags & LF_ALIAS not=? 0 {
         # (a binding narrowed by `is?` names its payload, or the union's
         # remaining members: the test proved the tag)
-        return effect_place_inventory(effect_narrowed(EffectScanWord(locals.ptr[l].alias)) depth + 1)
+        let ok=effect_place_inventory(effect_narrowed(EffectScanWord(locals.ptr[l].alias)) depth + 1)
+        es_inv_root=0
+        return ok
     }
     # (a closure's own snapshot of a value it captured, never written,
     # shared or exposed: inline storage of the closure, effect_copy_capture.
     # A write footprint only; full summaries keep environments opaque)
     if effect_footprints_only and flags & (LF_CAPTURE | LF_VALUECAP) =? (LF_CAPTURE | LF_VALUECAP) and flags & (LF_ASSIGNED | LF_RESIZED | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_ALIAS | LF_BYREF | LF_CAPTURED | LF_PARTBORROW | LF_OWNERBORROW) =? 0 {return true}
-    return flags & (LF_CAPTURE | LF_SHARED | LF_BYREF | LF_EXPOSED) =? 0 and (flags & LF_CAPTURED =? 0 or effect_snapshot_captured(l))
+    let ok=flags & (LF_CAPTURE | LF_SHARED | LF_BYREF | LF_EXPOSED) =? 0 and (flags & LF_CAPTURED =? 0 or effect_snapshot_captured(l))
+    if ok and flags & LF_CAPTURED =? 0 {es_inv_root=l}
+    return ok
 }
 # A Dewy local whose closures capture it by value only: each takes its own
 # snapshot, so the local stays private storage (checker_captures). A write
@@ -390,11 +396,19 @@ effect_access=(f:EffectScanWord n:EffectScanWord write:bool):>void=>$unsafe {
             if effect_value(ntype(n)) {return}
         }
     }
-    if not effect_value(ntype(n)) or not effect_place_inventory(n) {effect_opaque(f n);}
+    let val_ok=effect_value(ntype(n))
+    let inv_ok=if val_ok {effect_place_inventory(n)} else {false}
+    if not val_ok or not inv_ok {effect_opaque(f n);}
     if write and nodes.ptr[n].kind =? 'field' {
         let t=representation_type(ntype(EffectScanWord(nodes.ptr[n].a)))
         layout(t);
         if EffectScanWord(types.ptr[t].flags) & TF_BOXED not=? 0 {effect_plan_cost(f n 1 << 2);}
+    }
+    if inv_ok and es_inv_root >? 0 {
+        let rl=es_inv_root
+        let rfl:EffectScanWord=EffectScanWord(locals.ptr[rl].flags)
+        if (rfl & LF_MUTPARAM) =? 0 {return}
+        if not write and effect_skip_local_reads and EffectScanWord(locals.ptr[rl].owner) =? f {return}
     }
     let route=effect_route(n)
     let p=effect_export(f route)

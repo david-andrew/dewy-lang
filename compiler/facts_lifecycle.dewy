@@ -1049,21 +1049,20 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
     let stp=fo_stk_p
     let scap=fo_stk_cap
     if base + 64 >? scap {stp=fo_stk_grow(base + 128); scap=fo_stk_cap}
-    stp[base]=int32<overflow='wrap'>(n0)
-    let top:LifeWord=base + 1
+    let top:LifeWord=base
     let np=nodes.ptr
     let lp=lists.ptr
     let locp=locals.ptr
     let fbp=fo_kind_p
+    let icp=iso_child_p
     let ident_tag=fo_ident_tag
+    let nn_lim=uint64<overflow='wrap'>(nn - 1)
     let em_n:LifeWord=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}
     let em_p=exact_marks.ptr
     let pcollect=fact_panic_collect
     let has_nd=nd_mutable_signatures.length not=? 0
-    loop top >? base {
-        top -= 1
-        let n=LifeWord(stp[top])
-        if n <=? 0 or n >=? nn {continue}
+    let n=n0
+    loop true {
         let nd=np + n
         let rk:LifeWord=int64((nd as ptr<uint8>)[0])
         let fb:LifeWord=LifeWord(fbp[rk])
@@ -1091,13 +1090,15 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
                             discovery_collect[0]=false
                             pcollect=false
                             let al=LifeWord(locp[l].alias)
-                            if top >=? scap {
-                                stp=fo_stk_grow(top + 64); scap=fo_stk_cap
-                                np=nodes.ptr; lp=lists.ptr; locp=locals.ptr
+                            if uint64<overflow='wrap'>(al - 1) <? nn_lim {
+                                n=al
+                                continue
                             }
-                            stp[top]=int32<overflow='wrap'>(al); top += 1
                         }
                     }
+                    if top <=? base {break}
+                    top -= 1
+                    n=LifeWord(stp[top])
                     continue
                 }
                 if k =? 'lambda' {
@@ -1107,12 +1108,20 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
                         if hm {fo_stk_top=base; return true}
                         np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; stp=fo_stk_p; scap=fo_stk_cap
                     }
+                    if top <=? base {break}
+                    top -= 1
+                    n=LifeWord(stp[top])
                     continue
                 }
             }
         }
-        let mask:LifeWord=int64(iso_child_p[rk])
-        if mask =? 0 {continue}
+        let mask:LifeWord=int64(icp[rk])
+        if mask =? 0 {
+            if top <=? base {break}
+            top -= 1
+            n=LifeWord(stp[top])
+            continue
+        }
         # A finite lowering width is required even when runtime checks are allowed.
         if n <? em_n and em_p[n] & 128 not=? 0 {fo_stk_top=base; return true}
         let need_ob=(fb & 2) not=? 0 or has_nd
@@ -1124,7 +1133,7 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
         if need_ob {
             fo_stk_top=top
             let ob=fact_obligation_node(n)
-            np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nn=nodes.length; nd=np + n
+            np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nn=nodes.length; nn_lim=uint64<overflow='wrap'>(nn - 1); nd=np + n
             em_n=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}; em_p=exact_marks.ptr
             stp=fo_stk_p; scap=fo_stk_cap
             if ob {
@@ -1142,14 +1151,13 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
             stp=fo_stk_grow(top + nk + nk2 + 64); scap=fo_stk_cap
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n
         }
-        let nn_lim=uint64<overflow='wrap'>(nn - 1)
         # Push in reverse order so DFS visits a, b, c, list[0..nk), list2[0..nk2) in exact order.
         if nk2 >? 0 {
             let i=nk2
             loop i >? 0 {
                 i -= 1
                 let ch=LifeWord(kid2(n i))
-                if ch not=? 0 {stp[top]=int32<overflow='wrap'>(ch); top += 1}
+                if uint64<overflow='wrap'>(ch - 1) <? nn_lim {stp[top]=int32<overflow='wrap'>(ch); top += 1}
             }
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n
         }
@@ -1209,15 +1217,20 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
                 let cnd=np + ca
                 let ck:LifeWord=int64((cnd as ptr<uint8>)[0])
                 if (fbp[ck] & uint8(16)) not=? uint8(0) {
-                    stp[top]=int32<overflow='wrap'>(ca); top += 1
+                    n=ca
+                    continue
                 } else if ck =? ident_tag and cnd[0].aux =? int32(1) {
                     let l=LifeWord(cnd[0].sym)
                     if l >? 0 and LifeWord(locp[l].flags) & LF_ALIAS not=? 0 and locp[l].alias not=? 0 {
-                        stp[top]=int32<overflow='wrap'>(ca); top += 1
+                        n=ca
+                        continue
                     }
                 }
             }
         }
+        if top <=? base {break}
+        top -= 1
+        n=LifeWord(stp[top])
     }
     fo_stk_top=base
     false

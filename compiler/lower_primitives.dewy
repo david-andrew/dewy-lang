@@ -123,8 +123,7 @@ lp_write_u64=(p:ptr<uint8> end_:LPWord v0:LPWord):>void=>$unsafe {
 }
 lp_helper_name=(hk:HK id:LPWord):>string=>$unsafe {
     let tag=lp_hk_name(hk)
-    let tb=tag as array<uint8>
-    let tl=LPWord(tb.length)
+    let tl=LPWord((tag as array<uint8>).length)
     let dl=lp_u64_digits(id)
     let tot=5 + tl + dl
     let buf:array<uint8>=[]
@@ -132,7 +131,7 @@ lp_helper_name=(hk:HK id:LPWord):>string=>$unsafe {
     __set_len(buf int64(tot))
     let p=buf.ptr
     p[0]=uint8(95); p[1]=uint8(95); p[2]=uint8(104); p[3]=uint8(95)
-    mem_copy(p + 4 tb.ptr int64(tl))
+    mem_copy(p + 4 (tag as array<uint8>).ptr int64(tl))
     p[4 + tl]=uint8(95)
     lp_write_u64(p tot id)
     __str_from_bytes(buf)
@@ -662,10 +661,11 @@ loc_file_base=(f:LPWord):>string=>$unsafe {
     if f <? LPWord(loc_base_path.length) and (loc_base_path.ptr[f] as array<uint8>).ptr =? (path as array<uint8>).ptr {
         return loc_base_name.ptr[f]
     }
-    let bytes=path as array<uint8>
-    let s:LPWord=LPWord(bytes.length) - 1
-    loop s >=? 0 and bytes.ptr[s] not=? b'/' {s -= 1;}
-    let base=if s >=? 0 {__str_slice(path s + 1 bytes.length)} else {path}
+    let plen=LPWord((path as array<uint8>).length)
+    let pp=(path as array<uint8>).ptr
+    let s:LPWord=plen - 1
+    loop s >=? 0 and pp[s] not=? b'/' {s -= 1;}
+    let base=if s >=? 0 {__str_slice(path s + 1 plen)} else {path}
     if f >=? LPWord(loc_base_path.length) {
         let need=f + 16
         loc_base_path.resize(int64(need))
@@ -677,8 +677,7 @@ loc_file_base=(f:LPWord):>string=>$unsafe {
 }
 loc_str_fl=(f:LPWord l:LPWord):>string=>$unsafe {
     let base=loc_file_base(f)
-    let bb=base as array<uint8>
-    let bl=LPWord(bb.length)
+    let bl=LPWord((base as array<uint8>).length)
     let dl=lp_u64_digits(if l <? 0 {0} else {l})
     if l <? 0 {return "{base}:{l}"}
     let tot=bl + 1 + dl
@@ -686,7 +685,7 @@ loc_str_fl=(f:LPWord l:LPWord):>string=>$unsafe {
     buf.reserve(int64(tot + 1))
     __set_len(buf int64(tot))
     let p=buf.ptr
-    if bl >? 0 {mem_copy(p bb.ptr int64(bl))}
+    if bl >? 0 {mem_copy(p (base as array<uint8>).ptr int64(bl))}
     p[bl]=uint8(58)
     lp_write_u64(p tot l)
     __str_from_bytes(buf)

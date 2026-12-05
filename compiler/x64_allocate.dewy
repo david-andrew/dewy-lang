@@ -1702,7 +1702,7 @@ allocate_release=():>void=>$unsafe {
                 if xr_vtype(v) =? VI and vloc[v] not=? LOC_NONE and vloc[v] not=? 0 {
                     let w:XWord=XWord(v_live[v].weight)
                     let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
-                    if w >=? 10 and span >=? 8 {
+                    if w >=? 40 and span >=? 8 {
                         let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
                         cand_v[n1]=int32<overflow='wrap'>(v)
                         cand_k[n1]=(w << 20) | inv_span
@@ -1734,7 +1734,8 @@ allocate_release=():>void=>$unsafe {
         loop pos in [0..n) {
             let v:XWord=v_start[pos]
             loop v >=? 0 {
-                if (cross[v] >? 1 or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 8 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
+                let in_loop=v_live[v].weight >? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse))
+                if (cross[v] >? 4 or (cross[v] >? 1 and in_loop) or cross[v] =? -1 and v <? np_rel and v_live[v].weight >? 32 * int64(v_live[v].nuse)) and xr_vtype(v) =? VI {
                     let w:XWord=XWord(v_live[v].weight)
                     let span:XWord=XWord(v_live[v].last) - live_start(v) + 1
                     let inv_span:XWord=if span <? 0xFFFFF {0xFFFFF - span} else {0}
@@ -1926,10 +1927,11 @@ allocate_release=():>void=>$unsafe {
                     }
                 }
                 else {
+                    let want_callee=c >? 4 or (c >? 1 and v_live[v].weight >? 4 * (int64(v_live[v].ndef) + int64(v_live[v].nuse)))
                     if c >? 0 {
                         loop ri in [XWord(0)..ncallee) {
                             let r:XWord=xr_callee_pool[ri]
-                            if free & (1 << r) not=? 0 and (c >? 1 or callee_off[r] not=? 0) and ra_free(r  s  e) {
+                            if free & (1 << r) not=? 0 and (want_callee or callee_off[r] not=? 0) and ra_free(r  s  e) {
                                 reg = r
                                 break
                             }
@@ -1956,7 +1958,7 @@ allocate_release=():>void=>$unsafe {
                             }
                         }
                     }
-                    if reg <? 0 and c <=? 1 {
+                    if reg <? 0 and not want_callee {
                         let ncallee_cold:XWord=if ra_allow_rbp and (ra_no_loops or callee_off[5] not=? 0) {6} else {5}
                         loop ri in [XWord(0)..ncallee_cold) {
                             let r:XWord=xr_callee_pool[ri]
@@ -2194,7 +2196,7 @@ layout_frame=():>void=>$unsafe {
             loop i in [0..sp_n) {
                 let v=XWord(sp_p[i])
                 let lv=loc_arr[v]
-                if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? 2 {
+                if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? (if ra_priority {8} else {2}) {
                     let dp=XWord(vl_lay[v].first)
                     if dp >=? 0 and dp <? nc_lay and code_lay[dp].op =? 'iconst' and XWord(code_lay[dp].dst) =? v {
                         loc_arr[v]=LOC_CONST64
@@ -2243,7 +2245,7 @@ layout_frame=():>void=>$unsafe {
                     }
                 }
             }
-            if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? 2 {
+            if lv =? LOC_SPILL and not xr_debug and v >=? np_lay and vl_lay[v].ndef =? 1 and vl_lay[v].nuse =? 1 and vl_lay[v].weight <=? (if ra_priority {8} else {2}) {
                 let dp=XWord(vl_lay[v].first)
                 if dp >=? 0 and dp <? nc_lay and code_lay[dp].op =? 'iconst' and XWord(code_lay[dp].dst) =? v {
                     loc_arr[v]=LOC_CONST64

@@ -229,12 +229,18 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
         if sig.ret not=? 0 {ci_fns[0].ptr[f].ret=sig.ret}
     } else {
         let np=CIWord(ci_nodes[0].ptr[decl].nlist)
-        if np >? 0 {ci_fns[0].ptr[f].ptypes.reserve(np)}
-        loop i in [0..np) {
-            let pt=ts_subst(sig.params.ptr[i] zt)
-            let param:CIWord=kid(decl i)
-            if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
-            ci_fns[0].ptr[f].ptypes.push(pt)
+        if np >? 0 {
+            let ptypes:array<int64>=[]
+            ptypes.reserve(np)
+            __set_len(ptypes np)
+            let ptp=ptypes.ptr
+            loop i in [0..np) {
+                let pt=ts_subst(sig.params.ptr[i] zt)
+                let param:CIWord=kid(decl i)
+                if rest_type not=? 0 and (CIWord(ci_nodes[0].ptr[param].flags) & 1024) not=? 0 {pt=rest_type}
+                ptp[i]=pt
+            }
+            ci_fns[0].ptr[f].ptypes=ptypes
         }
         instance_load(decl f true)
         if sig.ret not=? 0 {
@@ -269,8 +275,25 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
             ci_inst2=dict<int64 int64>()
         }
         ci_index_len=ci_index[0].length
-        if zt.length =? 1 {ci_inst1[int64((decl << 32) | CIWord(zt.ptr[0]))]=f}
-        else if zt.length =? 2 and CIWord(zt.ptr[0]) <? 1048576 and CIWord(zt.ptr[1]) <? 1048576 {ci_inst2[int64((decl << 40) | (CIWord(zt.ptr[0]) << 20) | CIWord(zt.ptr[1]))]=f}
+        let ilen_now=ci_decls[0].ptr[di].insts.length
+        if ilen_now >? 8 {
+            if ilen_now =? 9 {
+                let ip=ci_decls[0].ptr[di].insts.ptr
+                let fp_arr=ci_fns[0].ptr
+                loop ii in [0..9) {
+                    let fi0=ip[ii]
+                    let ftl=fp_arr[fi0].targs.length
+                    if ftl =? 1 {ci_inst1[int64((decl << 32) | CIWord(fp_arr[fi0].targs.ptr[0]))]=fi0}
+                    else if ftl =? 2 and CIWord(fp_arr[fi0].targs.ptr[0]) <? 1048576 and CIWord(fp_arr[fi0].targs.ptr[1]) <? 1048576 {
+                        ci_inst2[int64((decl << 40) | (CIWord(fp_arr[fi0].targs.ptr[0]) << 20) | CIWord(fp_arr[fi0].targs.ptr[1]))]=fi0
+                    }
+                }
+            } else if zt.length =? 1 {
+                ci_inst1[int64((decl << 32) | CIWord(zt.ptr[0]))]=f
+            } else if zt.length =? 2 and CIWord(zt.ptr[0]) <? 1048576 and CIWord(zt.ptr[1]) <? 1048576 {
+                ci_inst2[int64((decl << 40) | (CIWord(zt.ptr[0]) << 20) | CIWord(zt.ptr[1]))]=f
+            }
+        }
     }
     if ci_fns[0].ptr[f].ret =? 0 {ensure_ret(f use_pos)}
     if tlen =? 0 {ci_record_mono(decl di f)}

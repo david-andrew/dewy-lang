@@ -17,7 +17,8 @@ from p"check.jo" import (locals fns LF_CAPTURED LF_CAPTURE LF_SHARED LF_ADDR LF_
 from p"expr.jo" import (IN)
 from p"types.jo" import (tkind)
 from p"lower.jo" import (cur_fn)
-from p"node_store.dewy" import (NK node_d node_list2 node_nlist2)
+from p"node_store.dewy" import (NK node_d node_list2 node_nlist2 node_op)
+from p"checker_tokens.dewy" import (Tok)
 # Node.aux stores the existing SK.local ordinal (1), not a Dewy string value.
 PRWord:type=int64<overflow='wrap'>
 let pr_parent:dict<int64 int64>=dict<int64 int64>()
@@ -29,6 +30,7 @@ let pr_sites:array<int64>=[]
 let pr_stack:array<int32>=[]
 let pr_kflags_arr:array<uint8>=[]
 let pr_kflags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let pr_tok_amp:PRWord=-1
 ptr_reads_reset=():>void=>{
     pr_parent.clear();pr_written.clear();pr_exposed.clear()
     pr_done.clear();pr_busy.clear();pr_sites=[]
@@ -51,6 +53,8 @@ pr_init_kflags=():>void=>$unsafe {
         let ap=acts.ptr as ptr<uint32>
         loop i in [0..acts.length) {p[int64(ap[i])] |= uint8(64)}
     }
+    let amps:array<Tok>=['amp']
+    pr_tok_amp=if size_of<Tok> =? 1 {PRWord((amps.ptr as ptr<uint8>)[0])} else {PRWord((amps.ptr as ptr<uint32>)[0])}
     pr_kflags_p=p
 }
 pr_find=(k:PRWord):>PRWord=>$unsafe {
@@ -314,6 +318,34 @@ pr_walk=(root:PRWord):>void=>$unsafe {
             }
         }
         let cb=PRWord(nd[0].b)
+        let ca=PRWord(nd[0].a)
+        # Alignment mask `((p + i) as int) & 7`: only low bits of the address are read, never dereferenced.
+        if k =? 'binary' and nd[0].aux =? 0 and ca >? 0 and cb >? 0 and PRWord(node_op(ext)) =? pr_tok_amp {
+            let ca_lit=nodes_p[ca].kind =? 'int_lit' and nodes_p[ca].ival >=? 0 and nodes_p[ca].ival <=? 65535
+            let cb_lit=nodes_p[cb].kind =? 'int_lit' and nodes_p[cb].ival >=? 0 and nodes_p[cb].ival <=? 65535
+            if cb_lit and (nodes_p[ca].kind =? 'cast' or nodes_p[ca].kind =? 'conv') and nodes_p[ca].nlist =? 0 and nodes_p[ca].a >? 0 and pr_is_ptr(PRWord(nodes_p[ca].a)) and not pr_is_ptr(ca) {
+                let inner=PRWord(nodes_p[ca].a)
+                if (kf_p[int64(((nodes_p + inner) as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
+                    n=inner
+                    continue
+                }
+                if sp <=? sp0 {break}
+                sp -= 1
+                n=PRWord(st[sp])
+                continue
+            }
+            if ca_lit and (nodes_p[cb].kind =? 'cast' or nodes_p[cb].kind =? 'conv') and nodes_p[cb].nlist =? 0 and nodes_p[cb].a >? 0 and pr_is_ptr(PRWord(nodes_p[cb].a)) and not pr_is_ptr(cb) {
+                let inner=PRWord(nodes_p[cb].a)
+                if (kf_p[int64(((nodes_p + inner) as ptr<uint8>)[0])] & uint8(128)) =? uint8(0) {
+                    n=inner
+                    continue
+                }
+                if sp <=? sp0 {break}
+                sp -= 1
+                n=PRWord(st[sp])
+                continue
+            }
+        }
         if cb >? 0 {
             let cn=nodes_p + cb
             let ct=PRWord(cn[0].type)
@@ -328,7 +360,6 @@ pr_walk=(root:PRWord):>void=>$unsafe {
             }
             nd=nodes_p + n
         }
-        let ca=PRWord(nd[0].a)
         if ca >? 0 {
             let cn=nodes_p + ca
             let ct=PRWord(cn[0].type)

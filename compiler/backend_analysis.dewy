@@ -1018,7 +1018,9 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
     let depth:BackendWord=0
     let cold_depth:BackendWord=0
     let cond_depth:BackendWord=0
-    let w:BackendWord=1
+    let top_cond:BackendWord=0
+    let w_unit:BackendWord=if cold_tails {4} else {1}
+    let w:BackendWord=w_unit
     let instructions=ir.code.ptr
     let arguments=ir.args.ptr
     let layouts=ir_operand_layout.ptr
@@ -1143,7 +1145,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
                     if not ends {
                         call_pos.push(pos)
                         if want_call_w {
-                            if op =? 'call' and ins[0].c =? 2 {call_w.push(1)}
+                            if op =? 'call' and ins[0].c =? 2 {call_w.push(if depth >? 0 and cold_tails {4} else {1})}
                             else {call_w.push(w)}
                         }
                     }
@@ -1173,16 +1175,21 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
                         depth+=1
                         if ins[0].imm not=? 0 {cold_depth+=1}
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
                         let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
                     } else if op =? 'if_' and depth >? 0 {
                         bs[bsp]=-2
                         cond_depth+=1
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
                         let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
+                    } else if op =? 'if_' and cold_tails {
+                        bs[bsp]=-5
+                        top_cond+=1
+                        let sh:BackendWord=if top_cond <? 2 {top_cond} else {2}
+                        w=if cold_depth >? 0 {1} else if w_unit >> sh >? 1 {w_unit >> sh} else {1}
                     } else {bs[bsp]=-1}
                     bsp+=1
                 } else if op =? 'end' {
@@ -1192,22 +1199,28 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
                         depth-=1
                         if instructions[loop_s.ptr[s]].imm not=? 0 {cold_depth-=1}
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
-                        let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
+                        let cd:BackendWord=if depth >? 0 {cond_depth} else {top_cond}
+                        let sh:BackendWord=if cd <? 2 {cd} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
                         loop_e.ptr[s]=pos
                     } else if bs[bsp] =? -2 {
                         cond_depth-=1
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
                         let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
+                    } else if bs[bsp] =? -5 {
+                        top_cond-=1
+                        let sh:BackendWord=if top_cond <? 2 {top_cond} else {2}
+                        w=if cold_depth >? 0 {1} else if w_unit >> sh >? 1 {w_unit >> sh} else {1}
                     } else if bs[bsp] <=? -3 {
                         if bs[bsp] =? -4 {cond_depth-=1}
                         cold_depth-=1
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
-                        let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
+                        let cd:BackendWord=if depth >? 0 {cond_depth} else {top_cond}
+                        let sh:BackendWord=if cd <? 2 {cd} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
                     }
                     if cold_tails and depth >? 0 and not bk[bsp] and pos >? 0 and instructions[pos - 1].op =? 'br' {
@@ -1226,9 +1239,14 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
                         bs[bsp - 1]=-2
                         cond_depth+=1
                         let dm:BackendWord=if depth <? 6 {depth} else {6}
-                        let base_w:BackendWord=if cold_depth >? 0 {1} else {BackendWord(1) << (BackendWord(3) * dm)}
+                        let base_w:BackendWord=if cold_depth >? 0 {1} else {w_unit << (BackendWord(3) * dm)}
                         let sh:BackendWord=if cond_depth <? 2 {cond_depth} else {2}
                         w=if base_w >> sh >? 1 {base_w >> sh} else {1}
+                    } else if cold_tails and depth =? 0 and bsp >? 0 and bs[bsp - 1] =? -1 {
+                        bs[bsp - 1]=-5
+                        top_cond+=1
+                        let sh:BackendWord=if top_cond <? 2 {top_cond} else {2}
+                        w=if cold_depth >? 0 {1} else if w_unit >> sh >? 1 {w_unit >> sh} else {1}
                     }
                 } else if op =? 'callc' {
                     x_has_foreign_call=true

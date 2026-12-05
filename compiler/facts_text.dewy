@@ -35,6 +35,7 @@ from p"refinement_types.dewy" import (FactBound FactTerm RefAtom RefTerm)
 from p"types.jo" import (TF_MANAGED T_INT T_STR T_U8 fields prune structs telem tkind types union_members)
 from p"type_ops.dewy" import (mk_array union_index)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"util_ops.dewy" import (path_eq_lib)
 from p"witness.jo" import (WitSide)
 from p"witness_nodes.dewy" import (wit_slice_at wit_text)
 from p"witness_ops.dewy" import (wit_fail wit_help wit_index wit_operation wit_unknown)
@@ -47,21 +48,21 @@ TextWord:type=int64<overflow='wrap'>
 fact_split_call=(n:TextWord):>bool=>$unsafe {
     if (nkids(n) not=? 2 and nkids(n) not=? 3) or not fact_library_call(n "split") {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/str.jo" and fact_type(ntype(kid(n 1))) =? T_STR
+    path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo") and fact_type(ntype(kid(n 1))) =? T_STR
 }
 # Whitespace splitting emits only nonempty strings; delimiter splitting can
 # emit empty fields. This belongs to the bundled implementation, not its name.
 fact_words_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or not (fact_library_call(n "split") or fact_library_call(n "words")) {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/str.jo"
+    path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo")
 }
 # core/str.jo lines drops only its last empty part: nonempty input always
 # leaves at least one line (including a lone newline). Empty input leaves none.
 fact_lines_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or not fact_library_call(n "lines") {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/str.jo"
+    path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo")
 }
 fact_search_call=(n:TextWord):>bool=>{
     fact_array_search_call(n) or fact_text_search_call(n)
@@ -69,7 +70,7 @@ fact_search_call=(n:TextWord):>bool=>{
 fact_array_search_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 2 or not fact_library_call(n "__dewy_index_of") {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/dewy.jo"
+    path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo")
 }
 # The bundled array search reads its arguments and writes nothing when its
 # elements compare by the builtin equality or the library's own (a program's
@@ -91,7 +92,7 @@ fact_text_search_call=(n:TextWord):>bool=>$unsafe {
         fact_name_rfind=intern("__dewy_rfind")
     }
     let name=TextWord(nodes.ptr[d].name)
-    (name =? fact_name_find or name =? fact_name_rfind) and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/graphemes.jo" and fact_type(ntype(kid(n 0))) =? T_STR and fact_type(ntype(kid(n 1))) =? T_STR
+    (name =? fact_name_find or name =? fact_name_rfind) and path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/graphemes.jo") and fact_type(ntype(kid(n 0))) =? T_STR and fact_type(ntype(kid(n 1))) =? T_STR
 }
 # The checker's generated, guarded reads of one whole grapheme.
 let fact_grapheme_steps:dict<int64 bool>=[]
@@ -208,7 +209,7 @@ fact_regex_call=(n:TextWord):>bool=>$unsafe {
         fact_name_regex_find=intern("__dewy_find")
     }
     let name=TextWord(nodes.ptr[d].name)
-    (name =? fact_name_regex and nkids(n) =? 1 or name =? fact_name_regex_find and nkids(n) =? 3) and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/regex.jo"
+    (name =? fact_name_regex and nkids(n) =? 1 or name =? fact_name_regex_find and nkids(n) =? 3) and path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/regex.jo")
 }
 fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState):>void=>$unsafe {
     if not fact_regex_call(n) {return}

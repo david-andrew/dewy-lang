@@ -23,18 +23,21 @@ escaped_symbol=(s:string):>string=>{
     __str_from_bytes(result)
 }
 
-sanitize=(s:string):>string=>{
-    let size=(s as array<uint8>).length
-    if size >? 0 {
-        let first=(s as array<uint8>)[0]
-        # (a function the compiler makes, `$main_entry`: an internal name, which a panic's
-        # trace leaves out, as the library's)
-        if first =? b'$' and size >? 1 {return "__{sanitize(__str_from_bytes((s as array<uint8>)[1..]))}"}
-        if first not=? b'_' and not is_alnum(first) {return operator_symbol(s)}
-    }
+sanitize=(s:string):>string=>$unsafe {
+    let size=SymbolSpellingWord((s as array<uint8>).length)
+    if size =? 0 {return s}
+    let p=(s as array<uint8>).ptr
+    let first=p[0]
+    # (a function the compiler makes, `$main_entry`: an internal name, which a panic's
+    # trace leaves out, as the library's)
+    if first =? b'$' and size >? 1 {return "__{sanitize(__str_from_bytes((s as array<uint8>)[1..]))}"}
+    if not ((first >=? b'a' and first <=? b'z') or (first >=? b'A' and first <=? b'Z') or first =? b'_' or (first >=? b'0' and first <=? b'9')) {return operator_symbol(s)}
     if size >? 41 {return escaped_symbol(s)}
-    loop c in (s as array<uint8>) {
-        if not is_alnum(c) {return escaped_symbol(s)}
+    let i:SymbolSpellingWord=1
+    loop i <? size {
+        let c=p[i]
+        if not ((c >=? b'a' and c <=? b'z') or (c >=? b'A' and c <=? b'Z') or c =? b'_' or (c >=? b'0' and c <=? b'9')) {return escaped_symbol(s)}
+        i += 1
     }
     s
 }

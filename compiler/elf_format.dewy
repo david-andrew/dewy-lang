@@ -180,10 +180,9 @@ elf_image=(text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord
         let text_base=ELF_BASE + text_off
         let q=symp + 24
         loop i in [ElfWord(0)..nsyms) {
-            let nb=syms_p[i][0] as array<uint8>
-            let nl=ElfWord(nb.length)
+            let nl=ElfWord((syms_p[i][0] as array<uint8>).length)
             let name_off=str_off
-            if nl >? 0 {mem_copy(strp + str_off nb.ptr nl)}
+            if nl >? 0 {mem_copy(strp + str_off (syms_p[i][0] as array<uint8>).ptr nl)}
             str_off += nl
             strp[str_off]=uint8(0)
             str_off += 1
@@ -290,8 +289,7 @@ elf_writev_all=(fd:ElfWord @iov:array<uint64>):>bool=>$unsafe {
 # 0 on I/O failure, -1 to fall back to elf_image + publish_program.
 elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8> data_size:ElfWord):>int64=>$unsafe {
     if $target.os =? 'linux' and $target.arch =? 'x86_64' {
-        let pbytes=path as array<uint8>
-        let pn=ElfWord(pbytes.length)
+        let pn=ElfWord((path as array<uint8>).length)
         if pn <=? 0 or pn >=? 512 or elf_page <? 232 or elf_page >? 4096 {return -1}
         let nex=ElfWord(elf_extra.length)
         if nex >? 200 {return -1}
@@ -337,10 +335,9 @@ elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8>
             let text_base=ELF_BASE + text_off
             let q=symp + 24
             loop i in [ElfWord(0)..nsyms) {
-                let nb=syms_p[i][0] as array<uint8>
-                let nl=ElfWord(nb.length)
+                let nl=ElfWord((syms_p[i][0] as array<uint8>).length)
                 let name_off=str_off
-                if nl >? 0 {mem_copy(strp + str_off nb.ptr nl)}
+                if nl >? 0 {mem_copy(strp + str_off (syms_p[i][0] as array<uint8>).ptr nl)}
                 str_off += nl
                 strp[str_off]=uint8(0)
                 str_off += 1
@@ -368,16 +365,14 @@ elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8>
             }
             let shstr_off=cur
             shstr.reserve(shstr_len)
-            let sh_base="\0.text\0.symtab\0.strtab\0.shstrtab\0" as array<uint8>
-            mem_copy(shstr.ptr sh_base.ptr 33)
+            mem_copy(shstr.ptr ("\0.text\0.symtab\0.strtab\0.shstrtab\0" as array<uint8>).ptr 33)
             let sh_pos:ElfWord=33
             let extra_name:array<int64>=[]
             extra_name.reserve(nex)
             loop i in [ElfWord(0)..nex) {
                 extra_name.push(sh_pos)
-                let enb=ex_p[i][0] as array<uint8>
-                let enl=ElfWord(enb.length)
-                if enl >? 0 {mem_copy(shstr.ptr + sh_pos enb.ptr enl)}
+                let enl=ElfWord((ex_p[i][0] as array<uint8>).length)
+                if enl >? 0 {mem_copy(shstr.ptr + sh_pos (ex_p[i][0] as array<uint8>).ptr enl)}
                 sh_pos += enl
                 shstr.ptr[sh_pos]=uint8(0)
                 sh_pos += 1
@@ -474,10 +469,13 @@ elf_write_linux=(path:string text:array<uint8> entry_off:ElfWord ro:array<uint8>
         }
         if elf_cpath.length <? 512 {elf_cpath=fill(uint8(0) 512)}
         let cp=elf_cpath.ptr
-        mem_copy(cp pbytes.ptr pn)
+        mem_copy(cp (path as array<uint8>).ptr pn)
         cp[pn]=uint8(0)
-        syscall(87 cp);
-        let fd=ElfWord(syscall(2 cp 577 0x1ED))
+        let fd=ElfWord(syscall(2 cp 131649 0x1ED))
+        if fd <? 0 {
+            syscall(87 cp);
+            fd=ElfWord(syscall(2 cp 577 0x1ED))
+        }
         if fd <? 0 {return 0}
         let ok=elf_writev_all(fd @iov)
         let cm=if ok {ElfWord(syscall(91 fd 0x1ED))} else {-1}

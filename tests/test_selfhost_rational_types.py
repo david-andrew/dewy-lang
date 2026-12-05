@@ -25,6 +25,7 @@ prune = (t: int) -> int:
 pos_file = (p: int) -> int:
     positions += 1
     p >> 40
+path_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s
 '''
 DRIVER = '''main = ():
     files = [RFile("/shadow/rational.dewy"), RFile("/lib/rational.dewy"), RFile("/lib/rational.dewy.more"), RFile("/unicode/α/rational.dewy")]

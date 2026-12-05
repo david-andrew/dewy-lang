@@ -28,6 +28,8 @@ from p"node_store.dewy" import (node_sval)
 # Demanded effect graph execution; shared state has one owner in effects.jo.
 GraphWord:type=int64<overflow='wrap'>
 let eg_placeless_mask:array<uint16>=[]
+let effect_skip_local_reads:bool=false
+effect_set_skip_local_reads=(v:bool):>void=>{effect_skip_local_reads=v}
 eg_placeless_bit=(k:EffectKind):>uint16=>{
     match k {
         <'alloc'> => uint16(1)
@@ -43,6 +45,7 @@ eg_placeless_bit=(k:EffectKind):>uint16=>{
 effect_graph_reset=(reuse_bodies:bool=false):>void=>$unsafe {
     effect_footprints_only=false
     if not reuse_bodies {
+        effect_skip_local_reads=false
         effect_bodies=dict<int64 EffectBody>()
         effect_body_cache=false
     }
@@ -246,6 +249,7 @@ effect_add=(f:GraphWord event:EffectEvent):>bool=>$unsafe {
         }
     }
     else if effect_footprints_only and kind not=? 'write' and kind not=? 'remainder' {return false}
+    else if effect_skip_local_reads and kind =? 'read' and event.atom.place.declaration not=? 0 and place_base(event.atom.place).root not=? 'global' {return false}
     if f =? effect_body_owner and kind =? 'panic' {effect_add_body_panic(event)}
     # (allocation proven within an arena's acquired capacity is not hidden: arena.jo)
     if arena_fns.length >? 0 and arena_capacity_exempt(event) {return false}

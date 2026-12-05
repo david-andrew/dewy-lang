@@ -28,6 +28,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 fields is_int prune structs telem tkind types)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
+from p"util_ops.dewy" import (path_eq_lib)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_fail wit_help wit_index wit_unknown)
 from p"refine_transfers.dewy" import (ref_assume)
@@ -75,7 +76,7 @@ fact_keeps_length_call=(n:LibraryWord):>bool=>$unsafe {
 fact_integer_gcd_call=(n:LibraryWord):>bool=>$unsafe {
     if not fact_library_call(n "gcd") {return false}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/prelude/integers.dewy"
+    path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/integers.dewy")
 }
 fact_endpoint_call=(n:LibraryWord):>LibraryWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 1 {return 0}
@@ -84,7 +85,7 @@ fact_endpoint_call=(n:LibraryWord):>LibraryWord=>$unsafe {
     if fact_name_first =? 0 {fact_name_first=intern("first"); fact_name_last=intern("last")}
     let name=LibraryWord(nodes.ptr[d].name)
     if name not=? fact_name_first and name not=? fact_name_last {return 0}
-    if files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/prelude/arrays.dewy" or tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {return 0}
+    if not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/arrays.dewy") or tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {return 0}
     if ownership_decls.length not=? 0 and ownership_fact_type(ntype(n)) {return 0}
     if name =? fact_name_first {1} else {2}
 }
@@ -116,7 +117,7 @@ fact_chosen_call=(n:LibraryWord):>bool=>$unsafe {
     if fact_name_min_by =? 0 {fact_name_min_by=intern("min_by"); fact_name_max_by=intern("max_by")}
     let name=LibraryWord(nodes.ptr[d].name)
     if name not=? fact_name_min_by and name not=? fact_name_max_by {return false}
-    if files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/prelude/arrays.dewy" or tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {return false}
+    if not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/prelude/arrays.dewy") or tkind(fact_type(ntype(kid(n 0)))) not=? 'array' {return false}
     not (ownership_decls.length not=? 0 and ownership_fact_type(ntype(n)))
 }
 fact_chosen=(n:LibraryWord @s:FactState base:LibraryWord):>LibraryWord=>{
@@ -142,15 +143,15 @@ fact_copy_length_call=(n:LibraryWord):>bool=>$unsafe {
     let name=LibraryWord(nodes.ptr[d].name)
     if name not=? fact_name_sorted and name not=? fact_name_sorted_by and name not=? fact_name_sorted_with and name not=? fact_name_graphemes and name not=? fact_name_reversed {return false}
     if tkind(fact_type(ntype(n))) not=? 'array' {return false}
-    let path=files[pos_file(nodes.ptr[d].pos)].path
-    if name =? fact_name_reversed {return path =? "{lib_dir}/core/array.jo" and tkind(fact_type(ntype(kid(n 0)))) =? 'array'}
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if name =? fact_name_reversed {return path_eq_lib(path lib_dir "/core/array.jo") and tkind(fact_type(ntype(kid(n 0)))) =? 'array'}
     # (`sorted_with(less)` permutes a by-value copy: the callback sees elements, never the copy)
-    if name =? fact_name_sorted_with {return path =? "{lib_dir}/core/array.jo" and tkind(fact_type(ntype(kid(n 0)))) =? 'array'}
+    if name =? fact_name_sorted_with {return path_eq_lib(path lib_dir "/core/array.jo") and tkind(fact_type(ntype(kid(n 0)))) =? 'array'}
     if name =? fact_name_sorted or name =? fact_name_sorted_by {
-        return path =? "{lib_dir}/core/array.jo" and tkind(fact_type(ntype(kid(n 0)))) =? 'array' or name =? fact_name_sorted and path =? "{lib_dir}/std/dewy_sets.jo" and is_dewy_set_type(fact_type(ntype(kid(n 0))))
+        return path_eq_lib(path lib_dir "/core/array.jo") and tkind(fact_type(ntype(kid(n 0)))) =? 'array' or name =? fact_name_sorted and path_eq_lib(path lib_dir "/std/dewy_sets.jo") and is_dewy_set_type(fact_type(ntype(kid(n 0))))
     }
     # Jo strings use byte length: only the Dewy grapheme projection relates.
-    path =? "{lib_dir}/std/graphemes.jo" and files[pos_file(nodes.ptr[n].pos)].is_dewy and fact_type(ntype(kid(n 0))) =? T_STR
+    path_eq_lib(path lib_dir "/std/graphemes.jo") and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and fact_type(ntype(kid(n 0))) =? T_STR
 }
 fact_count_call=(n:LibraryWord):>bool=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 2 {return false}
@@ -159,10 +160,10 @@ fact_count_call=(n:LibraryWord):>bool=>$unsafe {
     if fact_name_count =? 0 {fact_name_count=intern("count")}
     if LibraryWord(nodes.ptr[d].name) not=? fact_name_count {return false}
     let t=fact_type(ntype(kid(n 0)))
-    let path=files[pos_file(nodes.ptr[d].pos)].path
-    if is_nd(t) {return path =? "{lib_dir}/std/nd.jo"}
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if is_nd(t) {return path_eq_lib(path lib_dir "/std/nd.jo")}
     if tkind(t) not=? 'array' {return false}
-    path =? "{lib_dir}/core/array.jo" or path =? "{lib_dir}/std/dewy.jo"
+    path_eq_lib(path lib_dir "/core/array.jo") or path_eq_lib(path lib_dir "/std/dewy.jo")
 }
 # The number of matches is bounded by the flat storage, including at rank two
 # and above. A verified shape can also give that storage an exact length.
@@ -185,7 +186,7 @@ fact_count_length=(n:LibraryWord @s:FactState value:LibraryWord):>int64=>{
 fact_set_made_call=(n:LibraryWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
-    if d =? 0 or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/dewy_sets.jo" {return false}
+    if d =? 0 or not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy_sets.jo") {return false}
     let name=name_of(LibraryWord(nodes.ptr[d].name))
     name =? "__dewy_make_set" and tkind(fact_type(ntype(kid(n 0)))) =? 'array' and is_dewy_set_type(representation_type(ntype(n)))
 }
@@ -205,21 +206,22 @@ fact_some_elements=(@s:FactState before:LibraryWord after:LibraryWord):>void=>{
 fact_empty_array_call=(n:LibraryWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or not fact_library_call(n "is_empty") {return false}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
-    if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {return files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/dewy_sets.jo"}
-    if is_map_type(representation_type(ntype(kid(n 0)))) {return files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/map.jo"}
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {return path_eq_lib(path lib_dir "/std/dewy_sets.jo")}
+    if is_map_type(representation_type(ntype(kid(n 0)))) {return path_eq_lib(path lib_dir "/core/map.jo")}
     let t=fact_type(ntype(kid(n 0)))
     # Text has no bytes exactly when it has no graphemes, so either length projection is zero.
-    if t =? T_STR {return files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/dewy.jo"}
+    if t =? T_STR {return path_eq_lib(path lib_dir "/std/dewy.jo")}
     if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return false}
-    files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/core/array.jo"
+    path_eq_lib(path lib_dir "/core/array.jo")
 }
 fact_entry_count_call=(n:LibraryWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl =? 0 {return false}
     if fact_name_len =? 0 {fact_name_len=intern("len")}
     if LibraryWord(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].name) not=? fact_name_len {return false}
     let t=representation_type(ntype(kid(n 0)))
-    let path=files[pos_file(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].pos)].path
-    is_map_type(t) and path =? "{lib_dir}/core/map.jo" or is_dewy_set_type(t) and path =? "{lib_dir}/std/dewy_sets.jo" or path =? "{lib_dir}/std/heap.jo" or path =? "{lib_dir}/game/gpubuffer.jo" and is_gpu_buffer(t)
+    let path=files.ptr[pos_file(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].pos)].path
+    is_map_type(t) and path_eq_lib(path lib_dir "/core/map.jo") or is_dewy_set_type(t) and path_eq_lib(path lib_dir "/std/dewy_sets.jo") or path_eq_lib(path lib_dir "/std/heap.jo") or path_eq_lib(path lib_dir "/game/gpubuffer.jo") and is_gpu_buffer(t)
 }
 # A GpuBuffer's element access (lib/game/gpubuffer.jo): `b[i]`, `b[i] = v` and the atomic
 # operations. Its index's range is its obligation, as an array index's is: proven, an error
@@ -229,9 +231,10 @@ fact_gpu_index_call=(n:LibraryWord):>bool=>$unsafe {
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     if d =? 0 {return false}
     if fact_gpu_file <? 0 and fact_gpu_files_seen not=? files.length {
+        let start=if fact_gpu_files_seen >=? 0 and fact_gpu_files_seen <=? files.length {fact_gpu_files_seen} else {0}
         fact_gpu_files_seen=files.length
-        loop i in [0..files.length) {
-            if files[i].path =? "{lib_dir}/game/gpubuffer.jo" {fact_gpu_file=i}
+        loop i in [start..files.length) {
+            if path_eq_lib(files.ptr[i].path lib_dir "/game/gpubuffer.jo") {fact_gpu_file=i; break}
         }
     }
     if pos_file(nodes.ptr[d].pos) not=? fact_gpu_file {return false}
@@ -268,9 +271,9 @@ fact_same_length_call=(n:LibraryWord):>bool=>$unsafe {
     if not map and not is_dewy_set_type(t) {return false}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let name=name_of(LibraryWord(nodes.ptr[d].name))
-    let path=files[pos_file(nodes.ptr[d].pos)].path
-    if map {return path =? "{lib_dir}/core/map.jo" and (name =? "keys" or name =? "values") or path =? "{lib_dir}/std/dewy_sets.jo" and name =? "__dewy_keys"}
-    path =? "{lib_dir}/std/dewy_sets.jo" and (name =? "__dewy_set_values" or name =? "values")
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if map {return path_eq_lib(path lib_dir "/core/map.jo") and (name =? "keys" or name =? "values") or path_eq_lib(path lib_dir "/std/dewy_sets.jo") and name =? "__dewy_keys"}
+    path_eq_lib(path lib_dir "/std/dewy_sets.jo") and (name =? "__dewy_set_values" or name =? "values")
 }
 # The length of e's value when its argument is not captured (a dictionary is lent): its place's
 # current value's, or through nested length-preserving calls (`[d.keys...]`); 0 for unknown.
@@ -288,7 +291,7 @@ fact_heap_type=(t:LibraryWord):>bool=>$unsafe {
     let st=LibraryWord(types.ptr[p].st)
     if structs.ptr[st].name not=? "Heap" {return false}
     let d=LibraryWord(structs.ptr[st].decl)
-    d not=? 0 and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/heap.jo"
+    d not=? 0 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/heap.jo")
 }
 fact_heap_call=(n:LibraryWord):>LibraryWord=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl =? 0 {return 0}
@@ -301,7 +304,7 @@ fact_heap_call=(n:LibraryWord):>LibraryWord=>$unsafe {
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let name=LibraryWord(nodes.ptr[d].name)
     let wanted=if k =? 3 {fact_name_push} else {fact_name_take}
-    if name not=? wanted or files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/heap.jo" {return 0}
+    if name not=? wanted or not path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/heap.jo") {return 0}
     if k =? 3 {1} else {2}
 }
 fact_nonempty_call=(n:LibraryWord):>bool=>$unsafe {
@@ -316,16 +319,16 @@ fact_nonempty_call=(n:LibraryWord):>bool=>$unsafe {
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let name=LibraryWord(nodes.ptr[d].name)
     if name not=? fact_name_take and name not=? fact_name_peek and name not=? fact_name_peek_priority and name not=? fact_name_least and name not=? fact_name_most {return false}
-    let path=files[pos_file(nodes.ptr[d].pos)].path
+    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
     if name =? fact_name_least or name =? fact_name_most {
         let rk=tkind(fact_type(ntype(kid(n 0))))
-        if path =? "{lib_dir}/game/gpuarray.jo" {return is_gpu_array(representation_type(ntype(kid(n 0))))}
+        if path_eq_lib(path lib_dir "/game/gpuarray.jo") {return is_gpu_array(representation_type(ntype(kid(n 0))))}
         # (an N-D array's reduces its flat storage: `m.data.length >? 0`)
-        if path =? "{lib_dir}/std/nd.jo" {return is_nd(representation_type(ntype(kid(n 0))))}
-        return path =? "{lib_dir}/core/array.jo" and (rk =? 'array' or rk =? 'fixed')
+        if path_eq_lib(path lib_dir "/std/nd.jo") {return is_nd(representation_type(ntype(kid(n 0))))}
+        return path_eq_lib(path lib_dir "/core/array.jo") and (rk =? 'array' or rk =? 'fixed')
     }
-    if path =? "{lib_dir}/std/heap.jo" {return true}
-    name =? fact_name_take and path =? "{lib_dir}/std/dewy_sets.jo" and is_dewy_set_type(representation_type(ntype(kid(n 0))))
+    if path_eq_lib(path lib_dir "/std/heap.jo") {return true}
+    name =? fact_name_take and path_eq_lib(path lib_dir "/std/dewy_sets.jo") and is_dewy_set_type(representation_type(ntype(kid(n 0))))
 }
 fact_nonempty_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$unsafe {
     if fact_speculating not=? 0 or not (fact_policy =? 'RequireStatic' or fact_query) {return}
@@ -368,9 +371,9 @@ fact_exact_sum_call=(n:LibraryWord):>bool=>$unsafe {
 fact_exact_sum_element=(t:LibraryWord path:string):>LibraryWord=>$unsafe {
     let e:LibraryWord=0
     if is_nd(representation_type(t)) {
-        if path =? "{lib_dir}/std/nd.jo" {e=nd_elem(representation_type(t))}
+        if path_eq_lib(path lib_dir "/std/nd.jo") {e=nd_elem(representation_type(t))}
     }
-    else if path =? "{lib_dir}/core/array.jo" and (tkind(t) =? 'array' or tkind(t) =? 'fixed') {e=telem(t)}
+    else if path_eq_lib(path lib_dir "/core/array.jo") and (tkind(t) =? 'array' or tkind(t) =? 'fixed') {e=telem(t)}
     if e =? 0 {return 0}
     e=fact_type(e)
     if e =? T_MATH_INT or e =? T_BOOL {return e}

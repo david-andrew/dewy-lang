@@ -35,7 +35,7 @@ from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_
 from p"effects.jo" import (effect_contracts)
 from p"poly_ops.dewy" import (poly_default_type poly_default_variant poly_fnref)
 from p"util.jo" import (name_of names pos_file files)
-from p"util_ops.dewy" import (util_name_find)
+from p"util_ops.dewy" import (path_eq_lib util_name_find)
 from p"time_grid_types.dewy" import grid_convert_call
 from p"ide.jo" import (ide_on)
 from p"refine.jo" import (RefArrayCall refine_active)
@@ -279,17 +279,22 @@ rfc_packed_inst_slow=(decl:CRWord n:CRWord @first:Cand has_rest:bool psig:CRWord
     get_fn_inst(decl pbinds nodes.ptr[n].pos)
 }
 
-resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
-    if rational_module_found >=? 0 and exact_family_name(name) {
-        let family=exact_members_for(decls name args)
-        if family.length >? decls.length {return resolve_fn_call(n name family args expected closure ufcs)}
-    }
-    if name >=? rfc_dim_n {rfc_sync_dim_ids()}
-    if rfc_dim_any and decls.length >? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {
-        args=allocation_dimensions(n decls[0] args)
-        if call_targs.length =? 1 and expected not=? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones) {call_targs[0]=fill_annotated_targ(expected call_targs[0])}
-        if name =? rfc_id_zeros or name =? rfc_id_ones {fill_value_check(n expected (if call_targs.length =? 1 {call_targs[0]} else {0}) name =? rfc_id_ones)}
-    }
+let rfc_empty_arr:array<int64>=[]
+
+rfc_row_rewrite_slow=(n:CRWord name:CRWord decls:array<int64> args0:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
+    if n <? -999999 {return rfc_row_rewrite_slow(0 name decls args0 expected closure ufcs)}
+    let args=args0
+    shaped_row_arguments(n decls[0] @args)
+    if call_targs.length >? 0 {return rfc_with_targs(n name decls args expected closure ufcs)}
+    if args.length >? 0 {check_args_untyped(args)}
+    resolve_fn_call_slow(n name decls args expected closure ufcs rfc_empty_arr)
+}
+
+rfc_dim_rewrite_slow=(n:CRWord name:CRWord decls:array<int64> args0:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
+    if n <? -999999 {return rfc_dim_rewrite_slow(0 name decls args0 expected closure ufcs)}
+    let args=allocation_dimensions(n decls[0] args0)
+    if call_targs.length =? 1 and expected not=? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones) {call_targs[0]=fill_annotated_targ(expected call_targs[0])}
+    if name =? rfc_id_zeros or name =? rfc_id_ones {fill_value_check(n expected (if call_targs.length =? 1 {call_targs[0]} else {0}) name =? rfc_id_ones)}
     if member_record >=? 0 {member_candidates(decls)}
     if decls.length =? 1 and refine_active {
         let rows=false
@@ -298,6 +303,53 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
             if ak =? 'block' or ak =? 'array' and nodes.ptr[a].nlist >? 0 {rows=true; break}
         }
         if rows {shaped_row_arguments(n decls[0] @args)}
+    }
+    if call_targs.length >? 0 {return rfc_with_targs(n name decls args expected closure ufcs)}
+    if args.length >? 0 {check_args_untyped(args)}
+    resolve_fn_call_slow(n name decls args expected closure ufcs rfc_empty_arr)
+}
+
+rfc_exact_family_slow=(n:CRWord name:CRWord decls0:array<int64> args0:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
+    if n <? -999999 {return rfc_exact_family_slow(0 name decls0 args0 expected closure ufcs)}
+    if not exact_family_name(name) {return resolve_fn_call(n name decls0 args0 expected closure ufcs)}
+    let decls=exact_members_for(decls0 name args0)
+    if name >=? rfc_dim_n {rfc_sync_dim_ids()}
+    if rfc_dim_any and decls.length >? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {
+        return rfc_dim_rewrite_slow(n name decls args0 expected closure ufcs)
+    }
+    if member_record >=? 0 {member_candidates(decls)}
+    if decls.length =? 1 and refine_active {
+        let rows=false
+        loop a in args0 {
+            let ak=nodes.ptr[a].kind
+            if ak =? 'block' or ak =? 'array' and nodes.ptr[a].nlist >? 0 {rows=true; break}
+        }
+        if rows {return rfc_row_rewrite_slow(n name decls args0 expected closure ufcs)}
+    }
+    if call_targs.length >? 0 {return rfc_with_targs(n name decls args0 expected closure ufcs)}
+    if args0.length >? 0 {check_args_untyped(args0)}
+    resolve_fn_call_slow(n name decls args0 expected closure ufcs rfc_empty_arr)
+}
+
+resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
+    if rational_module_found >=? 0 and exact_family_name(name) {
+        return rfc_exact_family_slow(n name decls args expected closure ufcs)
+    }
+    if name >=? rfc_dim_n {rfc_sync_dim_ids()}
+    if rfc_dim_any and decls.length >? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {
+        return rfc_dim_rewrite_slow(n name decls args expected closure ufcs)
+    }
+    if member_record >=? 0 {member_candidates(decls)}
+    if decls.length =? 1 and refine_active {
+        let ap0=args.ptr
+        let na0=CRWord(args.length)
+        let rows=false
+        loop i in [CRWord(0)..na0) {
+            let nd0=nodes.ptr + CRWord(ap0[i])
+            let ak=nd0[0].kind
+            if ak =? 'block' or ak =? 'array' and nd0[0].nlist >? 0 {rows=true; break}
+        }
+        if rows {return rfc_row_rewrite_slow(n name decls args expected closure ufcs)}
     }
     if call_targs.length >? 0 {return rfc_with_targs(n name decls args expected closure ufcs)}
     let n_args=CRWord(args.length)
@@ -317,7 +369,6 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
             let sig_p=decl_infos.ptr[di].sig.params.ptr
             let ok=true
             let exact_mask:CRWord=0
-            let empty_binds:array<int64>=[]
             let recv_fits0=false
             let rat_on=rational_module_found >=? 0
             loop i in [CRWord(0)..np) {
@@ -336,7 +387,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 }
                 let pt=CRWord(sig_p[i])
                 if (mutmask & (CRWord(1) << i)) not=? 0 {
-                    if call_mutable_cost(a pt @empty_binds @recv_fits0 i =? 0) <? 0 {ok=false; break}
+                    if call_mutable_cost(a pt @rfc_empty_arr @recv_fits0 i =? 0) <? 0 {ok=false; break}
                 } else {
                     let exact=false
                     if nt =? pt and nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
@@ -354,7 +405,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                             }
                         }
                     }
-                    if not exact and arg_cost(a pt @empty_binds) <? 0 {ok=false; break}
+                    if not exact and arg_cost(a pt @rfc_empty_arr) <? 0 {ok=false; break}
                 }
             }
             if ok {
@@ -373,7 +424,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                     let mf=CRWord(decl_infos.ptr[di].sig.mono_fn)
                     if mf >? 0 and fns.ptr[mf].ret not=? 0 {f=mf}
                 }
-                if f =? 0 {f=get_fn_inst(decl empty_binds nodes.ptr[n].pos)}
+                if f =? 0 {f=get_fn_inst(decl rfc_empty_arr nodes.ptr[n].pos)}
                 if ide_on {call_ide_ref(n name args decl f)}
                 if refine_active and mutmask =? 1 {return rfc_fast_finish_mut(n decl di f np args exact_mask)}
                 let fp=fns.ptr[f].ptypes.ptr
@@ -426,8 +477,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
             }
         }
     }
-    let no_targs:array<int64>=[]
-    resolve_fn_call_slow(n name decls args expected closure ufcs no_targs)
+    resolve_fn_call_slow(n name decls args expected closure ufcs rfc_empty_arr)
 }
 rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:Cand @nfit:CRWord):>CRWord=>$unsafe {
     if n <? 0 {return rfc_pick_best(0 name args @cands @first @nfit)}
@@ -897,10 +947,11 @@ rfc_finish_special=(n:CRWord name:CRWord decl:CRWord f:CRWord np:CRWord mutmask:
     psite_note(n)
     if live_body_indexes =? 0 and nfin =? 3 and closure =? 0 {
         let fp=fns.ptr + f
-        let nm=fp[0].sym as array<uint8>
+        let nml=CRWord((fp[0].sym as array<uint8>).length)
+        let nmp=(fp[0].sym as array<uint8>).ptr
         if fp[0].sym_id >? int32(0) {
-            if nm.length >=? 4 and nm.ptr[0] =? 115 and nm.ptr[1] =? 119 and nm.ptr[2] =? 97 and nm.ptr[3] =? 112 and (nm.length =? 4 or nm.ptr[4] =? 95) {live_body_indexes += 1}
-        } else if nm.length >=? 7 and nm.ptr[0] =? 102 and nm.ptr[1] =? 95 and nm.ptr[2] =? 115 and nm.ptr[3] =? 119 and nm.ptr[4] =? 97 and nm.ptr[5] =? 112 and nm.ptr[6] =? 95 {live_body_indexes += 1}
+            if nml >=? 4 and nmp[0] =? 115 and nmp[1] =? 119 and nmp[2] =? 97 and nmp[3] =? 112 and (nml =? 4 or nmp[4] =? 95) {live_body_indexes += 1}
+        } else if nml >=? 7 and nmp[0] =? 102 and nmp[1] =? 95 and nmp[2] =? 115 and nmp[3] =? 119 and nmp[4] =? 97 and nmp[5] =? 112 and nmp[6] =? 95 {live_body_indexes += 1}
     }
     if closure not=? 0 or proof_active or wi_any or dir_floats_any or partial or capture_defaults or not positional or first.missing or refined_array.candidate not=? 0 or cc_any {
         return rfc_finish_rare(n f decl closure partial capture_defaults positional first.missing args fin mutmask refined_array @statements)
@@ -1018,7 +1069,6 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let pk_lim=rfc_pk_lim
     let any_rest=rest_bundles.length >? 0
     let cd=Cand[]
-    let first_has_args=false
     let cd_has_args=false
     loop di0 in [CRWord(0)..ndecls) {
         let d=CRWord(dp[di0])
@@ -1055,83 +1105,49 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         let pos_exact=positional and n_args =? np and not has_kinds
         let sntp=CRWord(decl_infos.ptr[di].sig.ntp)
-        if nfit =? 0 {
-            first.decl = d
-            first.di = di
-            first.cost = 0
-            first.ok = false
-            first.plain = false
-            first.missing = false
-            if pos_exact {
-                if not first_has_args {
-                    first.args = args
-                    first_has_args = true
-                }
-            } else {
-                first_has_args = false
-                if not rfc_map_candidate_slow(d args @first has_kinds ufcs @recv_fits) {continue}
+        cd.decl = d
+        cd.di = di
+        cd.cost = 0
+        cd.ok = false
+        cd.plain = false
+        cd.missing = false
+        if pos_exact {
+            if not cd_has_args {
+                cd.args = args
+                cd_has_args = true
             }
-            if sntp >? 0 {
-                if CRWord(cap(bpool)) <? sntp {bpool.reserve(if sntp >? 8 {sntp} else {8})}
-                __set_len(bpool sntp)
-                let bpp=bpool.ptr
-                loop k in [CRWord(0)..sntp) {bpp[k]=0}
-                first.binds = bpool
-                bpool = []
-            } else if first.binds.length >? 0 {
-                first.binds = []
-            }
-            if ntargs >? 0 {
-                let tp=targs_here.ptr
-                loop i in [CRWord(0)..ntargs) {first.binds.ptr[i] = tp[i]}
-            }
-            let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@first @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@first @recv_fits)}
-            if failed not=? 0 {
-                if sntp >? 0 {
-                    bpool = first.binds
-                    first.binds = []
-                }
-                continue
-            }
-            nfit = 1
         } else {
-            cd.decl = d
-            cd.di = di
-            cd.cost = 0
-            cd.ok = false
-            cd.plain = false
-            cd.missing = false
-            if pos_exact {
-                if not cd_has_args {
-                    cd.args = args
-                    cd_has_args = true
-                }
-            } else {
-                cd_has_args = false
-                if not rfc_map_candidate_slow(d args @cd has_kinds ufcs @recv_fits) {continue}
-            }
+            cd_has_args = false
+            if not rfc_map_candidate_slow(d args @cd has_kinds ufcs @recv_fits) {continue}
+        }
+        if sntp >? 0 {
+            if CRWord(cap(bpool)) <? sntp {bpool.reserve(if sntp >? 8 {sntp} else {8})}
+            __set_len(bpool sntp)
+            let bpp=bpool.ptr
+            loop k in [CRWord(0)..sntp) {bpp[k]=0}
+            cd.binds = bpool
+            bpool = []
+        } else if cd.binds.length >? 0 {
+            cd.binds = []
+        }
+        if ntargs >? 0 {
+            let tp=targs_here.ptr
+            loop i in [CRWord(0)..ntargs) {cd.binds.ptr[i] = tp[i]}
+        }
+        let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@cd @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@cd @recv_fits)}
+        if failed not=? 0 {
             if sntp >? 0 {
-                if CRWord(cap(bpool)) <? sntp {bpool.reserve(if sntp >? 8 {sntp} else {8})}
-                __set_len(bpool sntp)
-                let bpp=bpool.ptr
-                loop k in [CRWord(0)..sntp) {bpp[k]=0}
-                cd.binds = bpool
-                bpool = []
-            } else if cd.binds.length >? 0 {
+                bpool = cd.binds
                 cd.binds = []
             }
-            if ntargs >? 0 {
-                let tp=targs_here.ptr
-                loop i in [CRWord(0)..ntargs) {cd.binds.ptr[i] = tp[i]}
-            }
-            let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@cd @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@cd @recv_fits)}
-            if failed not=? 0 {
-                if sntp >? 0 {
-                    bpool = cd.binds
-                    cd.binds = []
-                }
-                continue
-            }
+            continue
+        }
+        if nfit =? 0 {
+            first = cd
+            cd = Cand[]
+            cd_has_args = false
+            nfit = 1
+        } else {
             if not has_cands_pool {
                 cands = rfc_cands_pool
                 rfc_cands_pool = []
@@ -1274,10 +1290,11 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     psite_note(n)
     if live_body_indexes =? 0 and nfin =? 3 and closure =? 0 {
         let fp=fns.ptr + f
-        let nm=fp[0].sym as array<uint8>
+        let nml=CRWord((fp[0].sym as array<uint8>).length)
+        let nmp=(fp[0].sym as array<uint8>).ptr
         if fp[0].sym_id >? int32(0) {
-            if nm.length >=? 4 and nm.ptr[0] =? 115 and nm.ptr[1] =? 119 and nm.ptr[2] =? 97 and nm.ptr[3] =? 112 and (nm.length =? 4 or nm.ptr[4] =? 95) {live_body_indexes += 1}
-        } else if nm.length >=? 7 and nm.ptr[0] =? 102 and nm.ptr[1] =? 95 and nm.ptr[2] =? 115 and nm.ptr[3] =? 119 and nm.ptr[4] =? 97 and nm.ptr[5] =? 112 and nm.ptr[6] =? 95 {live_body_indexes += 1}
+            if nml >=? 4 and nmp[0] =? 115 and nmp[1] =? 119 and nmp[2] =? 97 and nmp[3] =? 112 and (nml =? 4 or nmp[4] =? 95) {live_body_indexes += 1}
+        } else if nml >=? 7 and nmp[0] =? 102 and nmp[1] =? 95 and nmp[2] =? 115 and nmp[3] =? 119 and nmp[4] =? 97 and nmp[5] =? 112 and nmp[6] =? 95 {live_body_indexes += 1}
     }
     if closure not=? 0 or proof_active or wi_any or dir_floats_any or partial or not positional or cc_any {
         return rfc_finish_rare_plain(n f decl closure partial positional args first.args mutmask)
@@ -1297,5 +1314,5 @@ sum_refined_reset=():>void=>{sum_refined_elements=dict<int64 int64>()}
 library_sum=(decl:CRWord):>bool=>$unsafe {
     if decl <=? 0 or name_of(CRWord(nodes.ptr[decl].name)) not=? "sum" {return false}
     let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
-    path =? "{lib_dir}/core/array.jo" or path =? "{lib_dir}/std/nd.jo"
+    path_eq_lib(path lib_dir "/core/array.jo") or path_eq_lib(path lib_dir "/std/nd.jo")
 }

@@ -13,9 +13,10 @@ CheckerModuleLookupWord:type=int64<overflow='wrap'>
 
 ml_slots_grow=(name:CheckerModuleLookupWord):>void=>$unsafe {
     if name <? -999999 {ml_slots_grow(0); return}
-    let g1=name * 2 + 64
+    let g1=ml_slots_n + (ml_slots_n >> 1) + 64
     let g2=CheckerModuleLookupWord(names.length) + 512
     let grown=if g1 >? g2 {g1} else {g2}
+    if grown <=? name {grown=name + 256}
     ml_slots.resize(grown)
     ml_slots_p=ml_slots.ptr
     ml_slots_n=ml_slots.length
@@ -24,19 +25,12 @@ ml_slots_grow=(name:CheckerModuleLookupWord):>void=>$unsafe {
 game_lookup_skip=(name:CheckerModuleLookupWord):>bool=>$unsafe {
     if intrinsic_of(name) >=? 0 or name =? secret_name {return true}
     let w=name_of(name)
-    let wb=w as array<uint8>
-    w =? "none" or w =? "rational" or w =? "members" or w =? "__dewy_divide" or w =? "__dewy_power" or w =? "__floor_div" or w =? "__floor_mod" or (wb.length >? 0 and wb[0] =? b'$')
+    w =? "none" or w =? "rational" or w =? "members" or w =? "__dewy_divide" or w =? "__dewy_power" or w =? "__floor_div" or w =? "__floor_mod" or ((w as array<uint8>).length >? 0 and (w as array<uint8>).ptr[0] =? b'$')
 }
 
 ml_bump_name=(name:CheckerModuleLookupWord):>void=>$unsafe {
     let tick=@ml_tick
     tick=CheckerModuleLookupWord(tick) + 1
-    if ml_name_tick.length <=? name {
-        let g1=name * 2 + 64
-        let g2=CheckerModuleLookupWord(names.length) + 512
-        ml_name_tick.resize(if g1 >? g2 {g1} else {g2})
-    }
-    ml_name_tick[name]=tick
     if ml_slots_n <=? name {ml_slots_grow(name)}
     ml_slots_p[name].tick=int32<overflow='wrap'>(tick)
 }
