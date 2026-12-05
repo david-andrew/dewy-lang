@@ -17,7 +17,7 @@ from p"member_plan.dewy" import (member_plan_scope)
 
 from p"facts_ranges.dewy" import (fact_open_range)
 from p"error_ops.dewy" import (infer_note_return)
-from p"error_ops.dewy" import (infer_finish)
+from p"error_ops.dewy" import (exception_member infer_finish)
 from p"refine_rare.dewy" import (ref_holder_arm)
 from p"expr.jo" import (CV)
 from p"@lib/core/str.jo" import (starts_with)
@@ -77,7 +77,7 @@ from p"refinement_types.dewy" import (FactRequest)
 from p"reflect_ops.dewy" import (reflect_bind reflect_loop)
 from p"reflection.jo" import (reflect_active)
 from p"temperature_ops.dewy" import (temperature_binding)
-from p"types.jo" import (T_INT T_MATH_INT structs fields T_FLOAT T_NEVER is_int prune telem tkind types)
+from p"types.jo" import (T_INT T_MATH_INT T_NONE structs fields T_FLOAT T_NEVER is_int is_union prune telem tkind types union_members)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"type_properties.dewy" import (tp_type_has_fn)
 from p"type_ops.dewy" import (dt is_soa)
@@ -255,7 +255,57 @@ for_error=(n:int64 t0:int64 code:int64):>void=>$unsafe {
     if code =? 6 {fatal(pos "strings are immutable; 'for mut' needs an array")}
     if code =? 7 {fatal(pos "'for mut' over a map needs key and value variables")}
     never_cascade(pos t)
+    # (a value that may be a failure, `after(line ":").split` of an `after` that can fail: the
+    # member read forwards the failure, so the call that can fail is named with its `or_throw`)
+    if dewy_at(pos) and is_union(t) {
+        loop m in union_members(t) {
+            if m =? T_NONE or not exception_member(m) {continue}
+            let source=failing_call_name(n)
+            if source not=? "" {fatal(pos "cannot iterate over a value of type {dt(t)}: it may be {dt(m)}, as `{source}(...)` can fail (a member read through it forwards {dt(m)} too). Pass its failure on with `{source}(...) or_throw`, or handle it before the loop")}
+            fatal(pos "cannot iterate over a value of type {dt(t)}: it may be {dt(m)}. Check the value first, `if x isnt? {dt(m)} \{ ... }`, which narrows x inside")
+        }
+    }
     fatal(pos "cannot iterate over a value of type {dt(t)}")
+}
+# The named function whose call, under member reads and indexing, gives a value that may be a
+# failure: `after` in `after(line ":").split`; "" when there is none. O(depth).
+failing_call_name=(n:int64):>string=>$unsafe {
+    let k=n
+    loop _ in [0..16) {
+        let kind=nodes.ptr[k].kind
+        if kind =? 'field' or kind =? 'index' {
+            k=StmtHookWord(nodes.ptr[k].a)
+            continue
+        }
+        # (a member read through a union is a block holding the receiver first)
+        if kind =? 'block' and nkids(k) >? 0 {
+            let first=kid(k 0)
+            let fk=nodes.ptr[first].kind
+            if fk =? 'vardecl' or fk =? 'assign' {k=StmtHookWord(nodes.ptr[first].b); continue}
+            if fk =? 'exprstmt' {k=StmtHookWord(nodes.ptr[first].a); continue}
+            return ""
+        }
+        if kind not=? 'call' {return ""}
+        let callee=StmtHookWord(nodes.ptr[k].a)
+        if callee not=? 0 and nodes.ptr[callee].kind =? 'field' {
+            k=StmtHookWord(nodes.ptr[callee].a)
+            continue
+        }
+        # (the function's name: as written, or, once resolved, its declaration's)
+        let name:StmtHookWord=0
+        if callee not=? 0 and nodes.ptr[callee].kind =? 'ident' {name=StmtHookWord(nodes.ptr[callee].name)}
+        else if callee =? 0 and nodes.ptr[k].aux =? 0 and nodes.ptr[k].sym >? 0 {
+            let d=StmtHookWord(fns.ptr[StmtHookWord(nodes.ptr[k].sym)].decl)
+            if d not=? 0 {name=StmtHookWord(nodes.ptr[d].name)}
+        }
+        let t=ntype(k)
+        if name =? 0 or t =? 0 or not is_union(t) {return ""}
+        loop m in union_members(t) {
+            if m not=? T_NONE and exception_member(m) {return name_of(name)}
+        }
+        return ""
+    }
+    ""
 }
 # Only the library's Date has a built-in calendar successor. These hooks are
 # reached from the existing unsupported-range paths, never for integer loops.
