@@ -56,7 +56,9 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
                        'string_domain_declare': 'string_domain_declare = (binding: int, value: int): '
                                                 'events.push("string_domain_declare"); return'},
  'pcheck.jo': {'pc_try': 'pc_try = (start: int): events.push("pc_try"); return'},
- 'sibling_types.jo': {'sibling_annotated': 'sibling_annotated = (d: int, t: int, vt: int) -> bool: '
+ 'sibling_types.jo': {'sibling_block': 'sibling_block = 0',
+                      'sibling_index': 'sibling_index = 0',
+                      'sibling_annotated': 'sibling_annotated = (d: int, t: int, vt: int) -> bool: '
                                            'events.push("sibling_annotated"); false',
                       'sibling_binding': 'sibling_binding = (s: int, t: int) -> int: '
                                          'events.push("sibling_binding"); 0',

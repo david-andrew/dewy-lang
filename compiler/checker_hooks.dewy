@@ -14,6 +14,7 @@ from p"checks_const_views.dewy" import (const_view_declare)
 from p"icount.jo" import (IC_CHECK)
 from p"icount_ops.dewy" import (ic_mod ic_restore)
 from p"types.jo" import (T_VOID has_var)
+from p"sibling_types.jo" import (sibling_block sibling_index)
 from p"script_locals.dewy" import (script_local_names)
 from p"checks_stmt_hooks.dewy" import (zonk_local_error)
 from p"type_ops.dewy" import (zonk)
@@ -106,7 +107,17 @@ check_init_now=(k:int64):>void=>$unsafe {
     ctxs.ptr[cx].floor = int32(check_scopes.names.length)
     let body:HKWord=HKWord(fns.ptr[k].body)
     let saved_pf=psite_begin(k)
-    loop j in [0..nkids(body)) {check_stmt(kid(body j))}
+    # (the statements are one block, as main's body is: a binding sees its later siblings,
+    # `d = []` then `d[w] = 1` with a string `w` makes a dictionary)
+    let saved_block=sibling_block
+    let saved_index=sibling_index
+    sibling_block=body
+    loop j in [0..nkids(body)) {
+        sibling_index=j
+        check_stmt(kid(body j))
+    }
+    sibling_block=saved_block
+    sibling_index=saved_index
     let result:HKWord=T_VOID
     if ctxs.ptr[cx].infer_ret and ctxs.ptr[cx].inst =? k {
         body_result_throws(k body)
