@@ -10,6 +10,7 @@ pytestmark = pytest.mark.nightly
 
 JO = dict(BASE_JO)
 JO["directives.jo"] = "dir_code_any = false\ndir_code_parameter = (n: int, callee: int): pass\n"
+JO['tuple_reader.dewy'] = 'tuple_reader=(n:int64 callee:int64 args:array<int64> expected:int64):>int64=>-1\n'
 def replace(module, name, definition):
     JO[module] = re.sub(r'(?m)^' + name + r' = [^\n]*(?:\n(?:    [^\n]*|[ \t]*))*', definition.rstrip() + '\n', JO[module])
 EXTRA = {

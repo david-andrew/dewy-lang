@@ -1363,7 +1363,11 @@ literal stores as it is, another literal is a compile error, and any other strin
 must be proven to be a member. Assigning, passing, returning and `s as BasePrefix`
 all carry this obligation; narrow with `if s is? BasePrefix` first.
 `BasePrefix(s)` reads text and gives `BasePrefix | ValidationError`, with no panic.
-Its error has `message` describing the expected literals and `input` holding the text. On a string, `head is? BasePrefix` compares it with each
+Its error has `message` describing the expected literals and `input` holding the text.
+(Provisional.) A tuple type reads an array the same way: `[string string](parts)` gives the
+two parts as a tuple, or a `ValidationError` naming how many there were, so
+`let [key value] = [string string](line.split'=') or_throw` reports a line without exactly
+two parts. On a string, `head is? BasePrefix` compares it with each
 member. Literal unions mix with each other and with other types
 (`<1 | 2 | "fast" | "slow">`, `'auto' | int64`): `m is? 1` and `m is? "fast"`
 test the member and its value. A literal-typed parameter specializes an overload: `((n:int64 d:0):>DivZero => ...)

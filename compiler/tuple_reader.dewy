@@ -1,0 +1,49 @@
+$runtime_checks
+from p"ast.jo" import (kid mk nkids nodes set_list)
+from p"checker_expr.dewy" import (check_expr)
+from p"checked_expression_nodes.dewy" import (bc_bin)
+from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
+from p"type_expression_forms.dewy" import (expr_as_type type_value_expr)
+from p"type_ops.dewy" import (mk_tuple mk_union)
+from p"checks_thin.dewy" import (resolve_type)
+
+TupleReaderWord:type=int64<overflow='wrap'>
+
+# (provisional, D11 applied to a tuple type) `[string string](parts)`: a tuple type called on
+# an array gives the tuple of its elements, or the failure as a value when the count differs,
+# `[string string] | ValidationError`, which `or_throw` reports (as `Action(s)` reads text):
+#     { let held = parts
+#       if held.length =? 2 {[held[0] held[1]]} else {__text_tuple_count(2 held.length)} }
+# n is the call, callee its checked array of types; -1 when this is not that call. O(arity).
+tuple_reader=(n:TupleReaderWord callee:TupleReaderWord args:array<int64> expected:TupleReaderWord):>int64=>$unsafe {
+    let count=nkids(callee)
+    if nodes.ptr[callee].kind not=? 'array' or count <? 2 or args.length not=? 1 or nodes.ptr[args[0]].kind =? 'namedarg' {return -1}
+    let parts:array<int64>=[]
+    loop i in [0..count) {
+        if not type_value_expr(kid(callee i)) {return -1}
+        parts.push(expr_as_type(kid(callee i)))
+    }
+    let pos=nodes.ptr[n].pos
+    let failure=mk('tname' pos)
+    nodes.ptr[failure].name=nodes.ptr[bc_ident("ValidationError" pos)].name
+    let wanted=mk_union([mk_tuple(parts) resolve_type(failure)])
+    let held="__tuple_parts{n}"
+    let elements:array<int64>=[]
+    loop i in [0..count) {
+        let at=mk('index' pos)
+        nodes.ptr[at].a=int32(bc_ident(held pos))
+        nodes.ptr[at].b=int32(bc_int(i pos))
+        elements.push(at)
+    }
+    let tuple=mk('array' pos)
+    set_list(tuple elements)
+    let made=bc_block([bc_stmt(tuple pos)] pos)
+    let short=bc_block([bc_stmt(bc_call("__text_tuple_count" [bc_int(count pos) bc_field(bc_ident(held pos) "length" pos)] pos) pos)] pos)
+    let choice=mk('if_' pos)
+    nodes.ptr[choice].a=int32(bc_bin('eq' bc_field(bc_ident(held pos) "length" pos) bc_int(count pos) pos))
+    nodes.ptr[choice].b=int32(made)
+    nodes.ptr[choice].c=int32(short)
+    let block=bc_block([bc_let(held args[0] pos) bc_stmt(choice pos)] pos)
+    nodes.ptr[n]=nodes.ptr[block]
+    check_expr(n wanted)
+}
