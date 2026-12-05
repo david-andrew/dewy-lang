@@ -859,7 +859,7 @@ fact_map_check=(n:MapWord @s:FactState values:array<int64>):>void=>$unsafe {
     }
     let receiver=fact_map_receiver(@s n values[0])
     let member=fact_map_member(@s n receiver values[1])
-    let proven=fact_truth(s member) =? 1
+    let proven=fact_truth(s member) =? 1 or fact_map_member_elsewhere(n @s receiver values[1])
     if fact_probe_on {
         fact_probe_record(n proven)
         return
@@ -1589,4 +1589,40 @@ fact_map_val_close=(n:MapWord @back:FactState exits_live:bool @s:FactState):>voi
             fact_add_projection(@s FactProjection(dv FACT_ELEMENT_LENGTH false fact_new(@s FactBound(1 fact_length_max()) FactTerm(type=T_INT))))
         }
     }
+}
+# W11: the key is in another dictionary still holding its literal (`ch in? pairs`), whose keys
+# are all among this one's literal keys (`points[ch]`, both `[')'->… ']'->…]`): it is in this
+# one too. A literal's value is the dictionary's until an insertion or removal gives it a new
+# one (fact_map_position). Only an unproven lookup asks: O(bindings × literal keys).
+fact_map_member_elsewhere=(n:MapWord @s:FactState receiver:MapWord key:MapWord):>bool=>$unsafe {
+    if receiver <=? 0 or key <=? 0 or s.projections.length + 4 >=? FACT_CAP {return false}
+    let own=fact_map_literal_keys(MapWord(fact_terms[receiver].origin))
+    if own.length =? 0 {return false}
+    loop i in [0..s.bindings.length) {
+        let v=s.bindings[i].value
+        if v =? receiver or v <=? 0 {continue}
+        let theirs=fact_map_literal_keys(MapWord(fact_terms[v].origin))
+        if theirs.length =? 0 {continue}
+        let within=true
+        loop [k _] in theirs {
+            if not own.has(k) {within=false; break}
+        }
+        if within and fact_truth(s fact_map_member_key(@s v kid(n 1) key)) =? 1 {return true}
+    }
+    false
+}
+# A dictionary literal's keys when each is a string or integer literal (a string by its
+# interned id times two, an integer by itself times two plus one), else none. O(entries).
+fact_map_literal_keys=(lit:MapWord):>dict<int64 bool>=>$unsafe {
+    let out=dict<int64 bool>()
+    if lit <=? 0 or lit >=? nodes.length or nodes.ptr[lit].kind not=? 'map_lit' or nkids(lit) =? 0 {return out}
+    loop i in [0..nkids(lit)) {
+        let k=MapWord(nodes.ptr[kid(lit i)].a)
+        loop k >? 0 and nodes.ptr[k].kind =? 'conv' {k=MapWord(nodes.ptr[k].a)}
+        if k <=? 0 {return dict<int64 bool>()}
+        if nodes.ptr[k].kind =? 'str_lit' and nkids(k) =? 0 {out[MapWord(node_sval(nodes.ptr[k].op_ext)) * 2]=true}
+        else if nodes.ptr[k].kind =? 'int_lit' {out[MapWord(nodes.ptr[k].ival) * 2 + 1]=true}
+        else {return dict<int64 bool>()}
+    }
+    out
 }
