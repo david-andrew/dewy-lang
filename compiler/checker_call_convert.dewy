@@ -18,7 +18,7 @@ from p"checker_call_cost.dewy" import (arg_cost)
 from p"literal_snapshots.dewy" import (literal_snapshot_argument)
 from p"literal_context.dewy" import (is_lit lit_default)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
-from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd)
+from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd is_packed_nd)
 from p"integer_conversions.dewy" import (lit_fits)
 from p"numeric_branch_queries.dewy" import (branch_numeric)
 from p"record_construction.dewy" import (dewy_record_target)
@@ -572,6 +572,10 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
             r=match_type(pat mk_array(nd_elem(at0)) @binds 0)
             if r >=? 0 {return r + 2}
         }
+        if tk0 =? 'struct_' and ak0 =? 'struct_' and is_nd(target) and is_nd(at0) and (is_packed_nd(target) or is_packed_nd(at0)) {
+            r=match_type(nd_elem(target) nd_elem(at0) @binds 1)
+            if r >=? 0 {return r + 2}
+        }
     }
     r
 }
@@ -619,6 +623,8 @@ call_mutable_cost=(a:CVWord pt:CVWord @binds:array<int64> @recv_fits:bool receiv
         let sp=prune(shape)
         let ap=prune(actual)
         if types.ptr[sp].kind =? 'array' and types.ptr[ap].kind =? 'array' and types.ptr[sp].st =? 0 and types.ptr[ap].st >? 0 and type_eq(CVWord(types.ptr[sp].elem) CVWord(types.ptr[ap].elem)) {
+            r += 1
+        } else if is_nd(sp) and not is_packed_nd(sp) and is_packed_nd(ap) and type_eq(nd_elem(sp) nd_elem(ap)) {
             r += 1
         } else {return -1}
     }

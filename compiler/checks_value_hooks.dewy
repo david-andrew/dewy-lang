@@ -16,7 +16,7 @@ from p"ir.jo" import (dbg_on)
 from p"check.jo" import (FK_LAMBDA assign_root fns spread_calls syms target_arm64 target_wasm)
 from p"checker_node_marks.dewy" import (node_mark)
 from p"checker_lambda_body.dewy" import (check_lambda_body)
-from p"checks_thin.dewy" import (jd new_inst resolve_type zonk_tree)
+from p"checks_thin.dewy" import (jd mk_packed_array_checked new_inst resolve_type zonk_tree)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_sinks.dewy" import (sink_values_use)
 from p"checker_types.dewy" import (TK)
@@ -57,6 +57,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"mixed_sign_compare.dewy" import (mixed_sign_compare)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
 from p"effect_control.dewy" import effect_callback_error
+from p"type_constructors.dewy" import (tb_packed_seen)
 
 ValueHookWord:type=int64<overflow='wrap'>
 # (a comparison of mixed-sign words: mixed_sign_compare.dewy)
@@ -251,7 +252,7 @@ call_map_rows=(n:int64 ex:int64):>void=>$unsafe {
     }
 }
 logic_mask=(ta:int64):>bool=>$unsafe {
-    (types.ptr[ta].kind =? 'array' and prune(ValueHookWord(types.ptr[ta].elem)) =? T_BOOL) or (is_nd(ta) and prune(nd_elem(ta)) =? T_BOOL)
+    ((types.ptr[ta].kind =? 'array' or types.ptr[ta].kind =? 'fixed') and prune(ValueHookWord(types.ptr[ta].elem)) =? T_BOOL) or (is_nd(ta) and prune(nd_elem(ta)) =? T_BOOL)
 }
 logic_broadcast=(n:int64):>void=>$unsafe {
     let a=ValueHookWord(nodes.ptr[n].a)
@@ -408,7 +409,30 @@ aggregate_spread=(n:int64 ex:int64 expected:int64):>int64=>$unsafe {
     nodes.ptr[d].name=int32(acc)
     nodes.ptr[d].b=int32(mk('array' pos))
     if ex not=? 0 and exk =? 'array' {nodes.ptr[d].a=int32(type_node_of(ex pos))}
-    if ex not=? 0 and exk =? 'fixed' {nodes.ptr[d].a=int32(type_node_of(mk_array(ValueHookWord(types.ptr[ex].elem)) pos))}
+    if ex not=? 0 and exk =? 'fixed' {
+        let fpk=ValueHookWord(types.ptr[ex].st)
+        let fdt=if fpk >? 0 {mk_packed_array_checked(ValueHookWord(types.ptr[ex].elem) fpk pos)} else {mk_array(ValueHookWord(types.ptr[ex].elem))}
+        nodes.ptr[d].a=int32(type_node_of(fdt pos))
+    }
+    if (ex =? 0 or exk =? 'var') and tb_packed_seen {
+        loop i in [0..nkids(n)) {
+            let c=kid(n i)
+            if not has_flag(c NF_SPREAD) {break}
+            if nodes.ptr[c].kind =? 'array' and nkids(c) =? 0 {continue}
+            let st0=dewy_spread_source_type(c)
+            if st0 not=? 0 {
+                let rep=representation_type(st0)
+                let rk=types.ptr[rep].kind
+                if rk =? 'array' or rk =? 'fixed' {
+                    let spk=ValueHookWord(types.ptr[rep].st)
+                    if spk >? 0 {
+                        nodes.ptr[d].a=int32(type_node_of(mk_packed_array_checked(ValueHookWord(types.ptr[rep].elem) spk pos) pos))
+                    }
+                    break
+                }
+            }
+        }
+    }
     stmts.push(d)
     loop i in [0..nkids(n)) {
         let c=kid(n i)

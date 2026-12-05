@@ -3,7 +3,7 @@ $runtime_checks
 from p"checker_source_positions.dewy" import (dewy_at)
 
 from p"checker_sinks.dewy" import (pack_written)
-from p"node_store.dewy" import Node
+from p"node_store.dewy" import (Node node_aux2 ns_packed_parsed)
 from p"checker_state.dewy" import (FnInst FnSig FnCtx DeclInfo FnInstanceKey decl_mono_enabled)
 from p"checker_signature.dewy" import (cs_decl_info fn_sig fn_sig_ensure)
 from p"type_inference.dewy" import (tu_has_var tu_prune tu_zonk tu_equal)
@@ -16,6 +16,7 @@ from p"checks_type_hooks.dewy" import (instance_preflight instance_create instan
 from p"ast.jo" import (clone kid)
 from p"directives.jo" import (dir_code_runtime_keys dir_code_contexts dir_code_origins dir_code_any dir_code_masks dir_mixed_files dir_code_sources dir_code_by_inst)
 from p"directive_code.dewy" import (dir_code_can_vary dir_code_context dir_code_foreign_warn dir_code_generic dir_code_generic_warn dir_code_mask dir_code_origin dir_code_request dir_code_uniform)
+from p"type_constructors.dewy" import (tb_packed_seen)
 # Demand-only instance resolution. Concrete lookup is indexed; unresolved lookup
 # scans this declaration's instances and type arguments. Substitution and body
 # walks retain their existing costs. Hosts may reenter and grow every arena.
@@ -50,6 +51,18 @@ checker_instances_bind=(input:ptr<CheckerInstanceInput>):>CIWord=>$unsafe {
     ci_index_len=0
     0
 }
+ci_packed_specializable=(decl:CIWord):>bool=>$unsafe {
+    if not tb_packed_seen and not ns_packed_parsed {return false}
+    if (CIWord(ci_nodes[0].ptr[decl].flags) & 4) not=? 0 or ci_nodes[0].ptr[decl].kind not=? 'fn_' {return false}
+    let np=CIWord(ci_nodes[0].ptr[decl].nlist)
+    let lim=if np <? 15 {np} else {15}
+    loop i in [CIWord(0)..lim) {
+        let ptn=CIWord(ci_nodes[0].ptr[kid(decl i)].a)
+        if ptn >? 0 and ci_nodes[0].ptr[ptn].kind =? 'tarray' and node_aux2(ci_nodes[0].ptr[ptn].op_ext) =? 0 {return true}
+    }
+    false
+}
+
 ci_record_mono=(decl:CIWord di:CIWord f:CIWord):>void=>$unsafe {
     if not decl_mono_enabled {return}
     let dn=ci_nodes[0].ptr + decl
@@ -259,7 +272,9 @@ ci_create_fn_inst=(decl:CIWord di:CIWord targs:array<int64> all_concrete:bool us
         if vt =? uint8(2) {ci_fns[0].ptr[f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])}
     }
     instance_validate(f sig use_pos)
-    if sig.generic or rest_type not=? 0 {
+    let pspec=not sig.generic and rest_type =? 0 and ci_packed_specializable(decl)
+    if pspec {source_force_body(decl)}
+    if sig.generic or rest_type not=? 0 or pspec {
         let body=clone(CIWord(ci_nodes[0].ptr[decl].b))
         ci_fns[0].ptr[f].body=int32<overflow='wrap'>(body)
     } else {ci_fns[0].ptr[f].body=ci_nodes[0].ptr[decl].b}
@@ -392,12 +407,14 @@ ci_get_policy_inst=(decl:CIWord targs:array<int64> use_pos:CIWord):>CIWord=>$uns
         if vt =? uint8(2) {ci_input[0].functions[0][f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])}
     }
     instance_validate(f sig use_pos)
+    let pspec=not sig.generic and rest_type =? 0 and code =? 0 and ci_packed_specializable(decl)
+    if pspec {source_force_body(decl)}
     let body=CIWord(ci_input[0].nodes[0].ptr[decl].b)
     if dir_code_any {
         if code =? 0 and not sig.generic and dir_code_can_vary(decl) and not dir_code_sources.has(decl) {dir_code_sources[decl]=clone(body)}
         if code not=? 0 {body=dir_code_sources.get(decl) ?? body}
     }
-    if sig.generic or rest_type not=? 0 or code not=? 0 {ci_input[0].functions[0][f].body=int32<overflow='wrap'>(clone(body))}
+    if sig.generic or rest_type not=? 0 or code not=? 0 or pspec {ci_input[0].functions[0][f].body=int32<overflow='wrap'>(clone(body))}
     else {ci_input[0].functions[0][f].body=int32<overflow='wrap'>(body)}
     if (CIWord(ci_input[0].nodes[0].ptr[decl].flags) & 4) not=? 0 and ci_input[0].functions[0].ptr[f].ret =? 0 {
         ci_input[0].functions[0][f].ret=int32<overflow='wrap'>(ci_input[0].void_type[0])

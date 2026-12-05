@@ -333,7 +333,14 @@ JO['checker_call_convert.jo'] += "call_mutable_cost = (a: int, p: int, bs: mut i
 JO_RESOLVE = dict(JO)
 JO_RESOLVE['check.jo'] += 'lib_dir = "/lib"\n'
 JO_RESOLVE['check.jo'] += 'resolve_type = (t: int) -> int: t\n'
-JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nutil_name_find = (s: str) -> int: -1\npath_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s\n'
+JO_RESOLVE['types.jo'] += 'is_int = (t: int) -> bool: tkind(t) == .int_\n'
+JO_RESOLVE['expr.jo'] += 'nd_elem = (t: int) -> int: 0\n'
+JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nintern = (s: str) -> int: 0\nutil_name_find = (s: str) -> int: -1\npath_eq_lib = (p: str, d: str, s: str) -> bool: p == d + s\n'
+JO_RESOLVE['numeric_library_types.dewy'] = 'is_nd=(t:int64):>bool=>false\nis_packed_nd=(t:int64):>bool=>false\npacked_nd_pack=(t:int64):>int64=>0\n'
+DOUBLES_RESOLVE = {**DOUBLES, 'checker_call_queries': {
+    'dewy': DOUBLES['checker_call_queries']['dewy'] + 'collect_module=(m:int64 name:int64 @out:array<int64>):>void=>{}\n',
+    'jo': DOUBLES['checker_call_queries']['jo'] + 'collect_module = (m: int, name: int, out: mut int[]): pass\n',
+}}
 
 
 @pytest.mark.core_quick
@@ -341,7 +348,7 @@ JO_RESOLVE['util.jo'] += 'name_of = (n: int) -> str: ""\nnames: str[] = [""]\nut
 def test_checker_call_resolve_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare(compiler, tmp_path, release, DRIVER + MAIN,
                      extra_stems=('checker_call_cost', 'checker_call_resolve'),
-                     doubles=DOUBLES, jo_doubles=JO_RESOLVE)
+                     doubles=DOUBLES_RESOLVE, jo_doubles=JO_RESOLVE)
     assert output.endswith(b'ok\n')
     assert b'capture-block:' in output and b'partial:' in output
     assert b'untyped:[]' in output and b'settle' in output
@@ -356,5 +363,5 @@ def test_checker_call_resolve_twins(compiler, tmp_path, release):  # noqa: F811
 def test_checker_call_resolve_errors(compiler, tmp_path, setup, status, message):  # noqa: F811
     output = compare(compiler, tmp_path, False, DRIVER + 'main = ():\n    prepare(); events = []\n    ' + setup + '\n',
                      status=status, extra_stems=('checker_call_cost', 'checker_call_resolve'),
-                     doubles=DOUBLES, jo_doubles=JO_RESOLVE)
+                     doubles=DOUBLES_RESOLVE, jo_doubles=JO_RESOLVE)
     assert message in output

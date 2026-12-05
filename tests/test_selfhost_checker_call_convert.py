@@ -47,6 +47,7 @@ lit_fits = (a: int, t: int) -> bool: nodes[a].ival >= -128 and nodes[a].ival <= 
 dewy_bigint_literal_target = (a: int, t: int) -> bool: false
 fn_value_adapts = (a: int, from: int, t: int) -> bool: true
 is_nd = (t: int) -> bool: false
+is_packed_nd = (t: int) -> bool: false
 nd_elem = (t: int) -> int: T_INT
 '''
 JO['ast.jo'] += r'''

@@ -6,7 +6,7 @@ from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
 
-from p"node_store.dewy" import (call_waits_hook node_aux2 node_with_aux2)
+from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_with_aux2)
 from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_note cac_fast_ready cac_fast_cx cac_fast_ctxs)
 from p"checker_types.dewy" import (StructInfo tb_prim_hi tb_structs tb_intersection_parts)
 from p"type_constructors.dewy" import (tb_packed_seen)
@@ -21,20 +21,20 @@ from p"overload_diagnostics.dewy" import (generic_specificity written_int_param 
 from p"default_arguments.dewy" import (default_arg default_uses_params)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
-from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole subst_partial param_in_union)
+from p"checks_thin_expr.dewy" import (call_warn_unsettled has_hole nd_elem subst_partial param_in_union)
 from p"checks_call_errors.dewy" import (call_type_arity call_rejection_text call_no_candidate call_resolve_error call_explicit_row_error call_ide_ref call_capture_block)
 from p"member_replay.jo" import (member_record)
 from p"member_admit.dewy" import (member_candidates)
 from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost call_candidate_cost_pos)
 from p"checker_call_convert.dewy" import (call_mutable_cost)
-from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments save_call_order)
+from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments collect_module save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg check_args_untyped)
 from p"check.jo" import (decl_infos fns lib_dir)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"effects.jo" import (effect_contracts)
 from p"poly_ops.dewy" import (poly_default_type poly_default_variant poly_fnref)
-from p"util.jo" import (name_of names pos_file files)
+from p"util.jo" import (intern name_of names pos_file files)
 from p"util_ops.dewy" import (path_eq_lib util_name_find)
 from p"time_grid_types.dewy" import grid_convert_call
 from p"ide.jo" import (ide_on)
@@ -48,11 +48,12 @@ from p"warn_if.jo" import (wi_any)
 from p"directives.jo" import (dir_floats_any)
 from p"check_constant.jo" import cc_any
 from p"constant_checks.dewy" import (cc_call cc_choose)
-from p"types.jo" import (types tkind prune has_var type_eq targ T_BOOL T_STR T_NEVER T_VOID)
+from p"types.jo" import (is_int types tkind prune has_var type_eq targ T_BOOL T_STR T_NEVER T_VOID)
 from p"checker_signature.dewy" import (fn_sig_ensure)
 from p"effect_contracts.dewy" import (callable_base mk_callable_contract callable_contract)
 from p"checks_thin.dewy" import (resolve_type)
 from p"expr_error_context.dewy" import remember_sort_key
+from p"numeric_library_types.dewy" import (is_nd is_packed_nd packed_nd_pack)
 # O(candidates * arguments), with candidate-local binding arrays.
 # Services may re-enter checking or grow arenas; retain indices, never elements.
 CRWord:type=int64<overflow='wrap'>
@@ -246,17 +247,34 @@ rfc_packed_sig=(decl:CRWord args:array<int64> np:CRWord):>CRWord=>$unsafe {
     if (CRWord(nodes.ptr[decl].flags) & 4) not=? 0 or nodes.ptr[decl].kind not=? 'fn_' {return 0}
     let ap=args.ptr
     let psig:CRWord=0
+    let dewy_decl=files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
     let lim=if np <? 15 {np} else {15}
     loop i in [CRWord(0)..lim) {
         let a=CRWord(ap[i])
         if a <=? 0 {continue}
         let nt=CRWord(nodes.ptr[a].type)
         if nt <=? 0 {continue}
-        let at=if types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt}
-        if types.ptr[at].kind =? 'array' and types.ptr[at].st >? 0 {
+        let at=representation_type(if types.ptr[nt].kind =? 'var' and types.ptr[nt].ref not=? 0 {prune(nt)} else {nt})
+        let atk=types.ptr[at].kind
+        let pk:CRWord=0
+        let is_nd_pk=false
+        if (atk =? 'array' or atk =? 'fixed') and types.ptr[at].st >? 0 {
+            pk=CRWord(types.ptr[at].st)
+        } else if dewy_decl and is_packed_nd(at) {
+            pk=packed_nd_pack(at)
+            is_nd_pk=true
+        }
+        if pk >? 0 {
             let ptn=CRWord(nodes.ptr[kid(decl i)].a)
             if ptn >? 0 and nodes.ptr[ptn].kind =? 'tarray' and node_aux2(nodes.ptr[ptn].op_ext) =? 0 {
-                psig |= (CRWord(types.ptr[at].st) << (4 * i))
+                let ok_p=if is_nd_pk {
+                    nodes.ptr[ptn].aux >=? 2 or nodes.ptr[ptn].ival =? 1
+                } else if atk =? 'fixed' {
+                    nodes.ptr[ptn].b =? 0 and nodes.ptr[ptn].aux <? 2
+                } else {
+                    nodes.ptr[ptn].aux <? 2
+                }
+                if ok_p {psig |= (pk << (4 * i))}
             }
         }
     }
@@ -801,6 +819,30 @@ rfc_finish_rare=(n:CRWord f:CRWord decl:CRWord closure:CRWord partial:bool captu
 
 rfc_collect_no_cand=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord ufcs:bool targs_here:array<int64> positional:bool):>CRWord=>$unsafe {
     let n_args=CRWord(args.length)
+    if n_args =? 1 and targs_here.length =? 0 and positional and name_of(name) =? "gpu" {
+        let a0=CRWord(args.ptr[0])
+        if a0 >? 0 and nodes.ptr[a0].type >? 0 {
+            let at0=representation_type(ntype(a0))
+            let atk=types.ptr[at0].kind
+            let nd_arg=is_nd(at0)
+            let et0:CRWord=if nd_arg {prune(nd_elem(at0))} else if atk =? 'array' or atk =? 'fixed' {prune(CRWord(types.ptr[at0].elem))} else {0}
+            if et0 >? 0 and types.ptr[et0].kind =? 'refined' and types.ptr[et0].bits >? 0 and is_int(representation_type(et0)) {
+                let helper_name=intern(if nd_arg {"__gpu_compact_int_nd"} else {"__gpu_compact_int"})
+                let hdecls:array<int64>=[]
+                loop d in decls {
+                    let gm=CRWord(node_mod(nodes.ptr[d].op_ext))
+                    if gm >=? 0 {
+                        collect_module(gm helper_name @hdecls)
+                        if hdecls.length >? 0 {break}
+                    }
+                }
+                if hdecls.length >? 0 {
+                    call_targs=[et0]
+                    return resolve_fn_call(n helper_name hdecls args expected 0 ufcs)
+                }
+            }
+        }
+    }
     let failure=CallFailure[]
     let recv_fits=false
     let a0t:CRWord=0

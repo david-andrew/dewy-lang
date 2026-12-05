@@ -3811,6 +3811,23 @@ gen_expr=(e:LGWord):>Val=>$unsafe {
                 let nt=prune(ntype(e))
                 if types.ptr[nt].kind =? 'array' and types.ptr[nt].st >? 0 {
                     V(e_call2(rt("__bit_not") gen_borrowed(LGWord(nodes.ptr[e].a)).v e_iconst(LGWord(types.ptr[nt].st)) VI) true)
+                } else if types.ptr[nt].kind =? 'fixed' and types.ptr[nt].st >? 0 {
+                    let pk:LGWord=LGWord(types.ptr[nt].st)
+                    let nbytes=tsize(nt)
+                    let src=place_addr(gen_place(LGWord(nodes.ptr[e].a) false) nt)
+                    let s=new_temp(nt)
+                    let d=e_slot(s)
+                    let i=vreg(VI)
+                    e_mov(i e_iconst(0));
+                    blk(); lop();
+                    brif_to(e_bin('ges' VI i e_iconst(nbytes)) ctl - 1);
+                    let b=e_load(VI e_bin('add' VI src i) 0 1)
+                    e_store(e_bin('add' VI d i) 0 e_bin('xor' VI b e_iconst(255)) 1);
+                    e_mov(i e_addi(i 1));
+                    br_to(ctl);
+                    endc(); endc();
+                    e_call3(rt("__bit_clear_tail") d e_iconst(fixed_len(nt)) e_iconst(pk) -1);
+                    Val[d true s]
                 } else {
                     V(gen_not(LGWord(nodes.ptr[e].a)) false)
                 }

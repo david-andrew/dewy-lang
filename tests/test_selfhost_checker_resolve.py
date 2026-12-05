@@ -233,6 +233,7 @@ RESOLVE_JO = {
     'expr.jo': {
         'collection_array': 'collection_array = (n: int, t: int) -> int: t',
         'is_nd': 'is_nd = (t: int) -> bool: false',
+        'is_packed_nd': 'is_packed_nd = (t: int) -> bool: false',
         'collection_check': 'collection_check = (n: int, expected: int) -> int: -1',
         'collection_value': 'collection_value = (n: int, t: int) -> int: t',
         'decimal_type': 'decimal_type = (pos: int) -> int: decimal(pos)',

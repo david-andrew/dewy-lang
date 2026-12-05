@@ -3,7 +3,7 @@ from p"checker_call_queries.dewy" import (collect_fns collect_in collect_module)
 from p"ast.jo" import (kid nkids nodes)
 from p"node_store.dewy" import (node_aux2)
 from p"type_constructors.dewy" import (tb_packed_seen)
-from p"util.jo" import (name_of)
+from p"util.jo" import (files name_of pos_file)
 from p"checker_method_receiver.dewy" import (module_of_type)
 from p"checker_module_lookup.dewy" import (ml_stamp)
 from p"call_argument_checks.dewy" import (match_type)
@@ -16,6 +16,8 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (dt)
 from p"checker_contexts.dewy" import (cur_mod)
 from p"expr.jo" import (ByTypesChoice ByTypesKey by_types_binds by_types_decl by_types_seen surface_hidden)
+from p"numeric_library_types.dewy" import (is_packed_nd packed_nd_pack)
+from p"refine_metadata.dewy" import (representation_type)
 
 OverloadTypeLookupWord:type=int64<overflow='wrap'>
 OtlUWord:type=uint64<overflow='wrap'>
@@ -114,13 +116,30 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
     let binds=by_types_binds_slot
     if tb_packed_seen and decl >? 0 and nodes.ptr[decl].kind =? 'fn_' and (OverloadTypeLookupWord(nodes.ptr[decl].flags) & 4) =? 0 {
         let psig:OverloadTypeLookupWord=0
+        let dewy_decl=files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
         let lim=if tlen <? 15 {tlen} else {15}
         loop i in [OverloadTypeLookupWord(0)..lim) {
-            let at=prune(ts.ptr[i])
-            if types.ptr[at].kind =? 'array' and types.ptr[at].st >? 0 {
+            let at=representation_type(prune(ts.ptr[i]))
+            let atk=types.ptr[at].kind
+            let pk:OverloadTypeLookupWord=0
+            let is_nd_pk=false
+            if (atk =? 'array' or atk =? 'fixed') and types.ptr[at].st >? 0 {
+                pk=OverloadTypeLookupWord(types.ptr[at].st)
+            } else if dewy_decl and is_packed_nd(at) {
+                pk=packed_nd_pack(at)
+                is_nd_pk=true
+            }
+            if pk >? 0 {
                 let ptn=OverloadTypeLookupWord(nodes.ptr[kid(decl i)].a)
                 if ptn >? 0 and nodes.ptr[ptn].kind =? 'tarray' and node_aux2(nodes.ptr[ptn].op_ext) =? 0 {
-                    psig |= (OverloadTypeLookupWord(types.ptr[at].st) << (4 * i))
+                    let ok_p=if is_nd_pk {
+                        nodes.ptr[ptn].aux >=? 2 or nodes.ptr[ptn].ival =? 1
+                    } else if atk =? 'fixed' {
+                        nodes.ptr[ptn].b =? 0 and nodes.ptr[ptn].aux <? 2
+                    } else {
+                        nodes.ptr[ptn].aux <? 2
+                    }
+                    if ok_p {psig |= (pk << (4 * i))}
                 }
             }
         }

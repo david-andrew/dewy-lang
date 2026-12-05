@@ -1,0 +1,101 @@
+rows_of = (g:array<bool length=[h w]>):>int64 => h
+generic_dims = <T>(g:array<T length=[h w]>):>int => h * 100 + w
+sum_true = (g:array<bool length=[h w]>):>int64 => {
+    let c:int64 = 0
+    loop r in [0..h) {
+        loop col in [0..w) {
+            if g[r col] { c += 1 }
+        }
+    }
+    c
+}
+flip00 = (@g:array<bool length=[h w]>) => {
+    if h >? 0 and w >? 0 { g[0 0] = not g[0 0] }
+}
+take_u8_nd = (g:array<bool length=[h w] packed=uint8>):>int64 => count(g true)
+len_1d = (xs:array<bool length=[n]>):>int64 => n + count(xs true)
+
+test_spreads = () => {
+    let xs:array<bool packed=uint8> = [true false]
+    let ys:array<bool packed=uint64> = [false true true]
+    let v1 = [xs... xs...]
+    let v2 = [xs... ys...]
+    let v3 = [xs... true]
+    let v4 = [true xs...]
+    let v5 = [[]... xs...]
+    let unp:array<bool> = [false false]
+    let v6 = [unp... xs...]
+    let fx:array<bool length=2 packed=uint8> = [true false]
+    let v7 = [fx... fx...]
+    let v8:array<bool length=4 packed=uint8> = [xs... xs...]
+    $runtime_assert v1.length =? 4 and count(v1 true) =? 2
+    $runtime_assert v2.length =? 5 and count(v2 true) =? 3
+    $runtime_assert v3.length =? 3 and count(v3 true) =? 2
+    $runtime_assert v4.length =? 3 and count(v4 true) =? 2
+    $runtime_assert v5.length =? 2 and count(v5 true) =? 1
+    $runtime_assert v6.length =? 4 and count(v6 true) =? 1
+    $runtime_assert v7.length =? 4 and count(v7 true) =? 2
+    $runtime_assert v8.length =? 4 and count(v8 true) =? 2
+}
+
+test_unpacked_nd_any_all = () => {
+    let g0:array<bool length=[2 3]> = fill(false 2 3)
+    $runtime_assert not any(g0) and not all(g0)
+    g0[1 2] = true
+    $runtime_assert any(g0) and not all(g0)
+    let g1:array<bool length=[2 3]> = fill(true 2 3)
+    $runtime_assert any(g1) and all(g1)
+    let g3:array<bool length=[2 2 2]> = fill(false 2 2 2)
+    $runtime_assert not any(g3) and not all(g3)
+    g3[1 0 1] = true
+    $runtime_assert any(g3) and not all(g3)
+}
+
+test_shaped_nd_spec = () => {
+    let g0:array<bool length=[2 3]> = fill(false 2 3)
+    g0[1 2] = true
+    flip00(@g0)
+    $runtime_assert g0[0 0] and rows_of(g0) =? 2 and sum_true(g0) =? 2
+    let p64:array<bool length=[2 70] packed=uint64> = fill(false 2 70)
+    p64[0 0] = true
+    p64[1 69] = true
+    $runtime_assert rows_of(p64) =? 2
+    $runtime_assert generic_dims(p64) =? 270
+    $runtime_assert sum_true(p64) =? 2
+    $runtime_assert take_u8_nd(p64) =? 2
+    let pmsb:array<bool length=[3 10] packed=uint16 bit_order='msb_first'> = fill(false 3 10)
+    pmsb[2 9] = true
+    $runtime_assert rows_of(pmsb) =? 3 and sum_true(pmsb) =? 1
+    flip00(@p64)
+    $runtime_assert not p64[0 0] and sum_true(p64) =? 1
+    let xs:array<bool packed=uint8> = [true false]
+    $runtime_assert len_1d(xs) =? 3
+}
+
+test_fixed_not = () => {
+    let f8:array<bool length=65 packed=uint8> = fill(false 65)
+    f8[3] = true
+    let ng8 = not f8
+    $runtime_assert count(ng8 true) =? 64 and ng8[0] and not ng8[3] and ng8[64]
+    let nng8 = not (not f8)
+    $runtime_assert count(nng8 true) =? 1 and nng8[3] and not nng8[0]
+    let fmsb:array<bool length=5 packed=uint8 bit_order='msb_first'> = [true false false true false]
+    let nmsb = not fmsb
+    $runtime_assert count(nmsb true) =? 3 and not nmsb[0] and nmsb[1] and nmsb[2] and not nmsb[3] and nmsb[4]
+    let f64:array<bool length=65 packed=uint64> = fill(false 65)
+    f64[64] = true
+    let ng64 = not f64
+    $runtime_assert count(ng64 true) =? 64 and ng64[0] and not ng64[64]
+    let hu:array<bool length=65> = fill(false 65)
+    hu[10] = true
+    let ku = not hu
+    $runtime_assert count(ku true) =? 64 and ku[0] and not ku[10] and ku[64]
+}
+
+main = () => {
+    test_spreads()
+    test_unpacked_nd_any_all()
+    test_shaped_nd_spec()
+    test_fixed_not()
+    printl("ok")
+}

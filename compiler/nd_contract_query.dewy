@@ -1,5 +1,5 @@
 $runtime_checks
-from p"numeric_library_types.dewy" import (is_nd)
+from p"numeric_library_types.dewy" import (is_nd is_packed_nd)
 from p"checker_type_entries.dewy" import (subst)
 from p"expression_types.dewy" import (ntype)
 
@@ -15,7 +15,7 @@ from p"nd_contracts.jo" import (fact_nd_functions fact_nd_names nd_mutable_check
 from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import (ownership_fact_type ownership_type)
 from p"refine.jo" import refine_entry
-from p"refine_metadata.dewy" import representation_type
+from p"refine_metadata.dewy" import (mk_refined representation_type)
 from p"refine_transfers.dewy" import (ref_assume ref_check)
 from p"sequence_selectors.dewy" import fact_sequence_classify
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_MATH_INT is_int prune structs telem tkind types)
@@ -115,6 +115,8 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__shape_value")]=104
         fact_nd_names[intern("__nd_1d")]=105
         fact_nd_names[intern("gpu")]=108
+        fact_nd_names[intern("__gpu_compact_int")]=108
+        fact_nd_names[intern("__gpu_compact_int_nd")]=108
         fact_nd_names[intern("cpu")]=114
         fact_nd_names[intern("to")]=115
         fact_nd_names[intern("sum")]=118
@@ -250,8 +252,19 @@ nd_mutable_types=(f:NdQueryWord):>array<int64>=>$unsafe {
     if cached not=? none {return cached}
     let declared=nd_mutable_signatures.get(NdQueryWord(fns.ptr[f].decl)) ?? []
     let instantiated:array<int64>=[]
-    loop t in declared {
-        instantiated.push(if t =? 0 {0} else {subst(t fns.ptr[f].targs)})
+    let ptypes=fns.ptr[f].ptypes
+    loop i in 0.. and t in declared {
+        let inst=if t =? 0 {0} else {subst(t fns.ptr[f].targs)}
+        if inst not=? 0 and i <? ptypes.length {
+            let pr=representation_type(ptypes.ptr[i])
+            if is_packed_nd(pr) {
+                let it=prune(inst)
+                if types.ptr[it].kind =? 'refined' and is_nd(NdQueryWord(types.ptr[it].elem)) and not is_packed_nd(NdQueryWord(types.ptr[it].elem)) {
+                    inst=mk_refined(pr NdQueryWord(types.ptr[it].st))
+                }
+            }
+        }
+        instantiated.push(inst)
     }
     nd_mutable_instances[f]=instantiated
     instantiated
