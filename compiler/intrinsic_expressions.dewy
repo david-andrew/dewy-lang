@@ -48,7 +48,7 @@ from p"program_settings.dewy" import (dir_program_setting)
 from p"directives.jo" import (dir_find dir_module_start dir_program_values dir_runtime_caps dir_runtime_policies dir_runtime_settings dir_scopes)
 from p"parser_loops.dewy" import (lx_combined_position)
 from p"checks_thin_expr.dewy" import (dewy_set_literal fmt_fallback fmt_field_order fmt_hidden is_dewy_cursor_iter is_dewy_grapheme_iter is_map_type nd_elem oversized_literal sequence_length_name struct_ctor_zero)
-from p"checks_thin.dewy" import (dewy_iterator_type fs_embed_get fs_embed_set jd runtime_demand)
+from p"checks_thin.dewy" import (dewy_iterator_type fs_embed_get fs_embed_set jd nd_of runtime_demand)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
@@ -69,7 +69,7 @@ from p"checks_static.dewy" import (assertion_refuted static_truth)
 from p"collection_checks.dewy" import (as_conversion)
 from p"call_argument_checks.dewy" import (arg_type nargs_check)
 from p"arena_ops.dewy" import (arena_check_result)
-from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U16 T_U32 T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
+from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I16 T_I32 T_I8 T_INT T_IVEC2 T_IVEC3 T_MAT4 T_MATH_INT T_NEVER T_RAWPTR T_STR T_U16 T_U32 T_U64 T_U8 T_VEC4 T_VOID fields has_var is_int is_union prune struct_targ structs talign targ telem tkind tsize type_eq types union_members variants)
 from p"node_store.dewy" import (Node node_aux2 node_sval node_with_aux2 node_with_sval)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_MUT NF_PRIVATE_SETLEN NF_SPREAD NF_SQUOTE NF_U64 RANGE_EXHAUSTION add_flag clear_flag clone has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"refinement_types.dewy" import (FactRequest RefAtom RefTerm)
@@ -559,6 +559,23 @@ ir_dewy_fmt=(n:int64 id:int64 args:array<int64> nargs:int64 expected:int64):>int
         if elem {writer=if is_nd(t) {"__fmt_elem"} else {"__dewy_fmt"}}
         # (refined elements are written as their base: the library's overloads take the base)
         let plain=representation_deep(t)
+        # (a grid of integers is written as int64's is, whatever its storage: a literal union's
+        # compact cells as the machine integer they are stored in, and packed integer cells by
+        # their own writer)
+        if not elem and is_nd(plain) {
+            let e=prune(nd_elem(plain))
+            let compact=types.ptr[e].kind =? 'refined' and types.ptr[e].bits >? 0
+            let base=if types.ptr[e].kind =? 'refined' {prune(IntrinsicExpressionsWord(types.ptr[e].elem))} else {e}
+            if is_packed_nd(plain) {
+                if is_int(base) {writer="__fmt_int_pgrid"}
+            }
+            else if compact {
+                let b=IntrinsicExpressionsWord(types.ptr[e].bits)
+                let sg=types.ptr[e].sign
+                let mi=if b =? 8 {if sg {T_I8} else {T_U8}} else if b =? 16 {if sg {T_I16} else {T_U16}} else {if sg {T_I32} else {T_U32}}
+                plain=nd_of(mi pos)
+            }
+        }
         if not type_eq(plain t) {wrap_conv(args[1] CV.none_ plain)}
         let c=bc_call(writer args pos)
         nodes[n] = nodes.ptr[c]
