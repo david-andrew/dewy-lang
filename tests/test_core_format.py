@@ -111,11 +111,11 @@ let m=reshape([1 2 3 4 5 6] 2 3)
 let part:NDArray<int>=m[[0..end] [1..end]]
 m[[..] end]=[20 22]
 m[[..] end] .+=10
-printl(part.data) printl(m.data) printl(m[0 [0..end+1)].data)
+printl(flatten(part)) printl(flatten(m)) printl(flatten(m[0 [0..end+1)]))
 let rows=[1,0..0]
-printl(m[rows [2,0..0]].data)
+printl(flatten(m[rows [2,0..0]]))
 m[rows (0..2]] .+= [1 2]
-printl(m[[..] [end,end-1..]].data)
+printl(flatten(m[[..] [end,end-1..]]))
 }
 ''',
     'unpack-leaf-types': 'main=():>void=>{const [x:int64 y:float64]=[20 22] printl(x+y)}',

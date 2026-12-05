@@ -2205,40 +2205,40 @@ printl"{gpu_available()} {engine.__gpu_vk}"
 let original:array<float64>=[1.0 2.0 3.0 4.0] let g=gpu(original) let saved=g
 original[0]=99.0
 let h=half.(g) .* 2.0 .+ 1.0
-$runtime_assert(cpu(h).data =? [2.5 3.5 4.5 5.5])
-$runtime_assert(cpu(.-(half.(g) .* 2.0 .+ 1.0)).data =? [-2.5 -3.5 -4.5 -5.5])
-$runtime_assert(cpu(.+g).data =? [1.0 2.0 3.0 4.0])
-$runtime_assert(cpu(hypot.(gpu([3.0 5.0]) gpu([4.0 12.0]))).data =? [5.0 13.0])
-let magnitudes=cpu(hypot.(gpu([3e30 3e-30 0.0 -3e30 float64.inf float64.nan float64.nan])
-                         gpu([4e30 4e-30 -0.0 4e30 float64.nan float64.inf 1.0]))).data
+$runtime_assert(flatten(cpu(h)) =? [2.5 3.5 4.5 5.5])
+$runtime_assert(flatten(cpu(.-(half.(g) .* 2.0 .+ 1.0))) =? [-2.5 -3.5 -4.5 -5.5])
+$runtime_assert(flatten(cpu(.+g)) =? [1.0 2.0 3.0 4.0])
+$runtime_assert(flatten(cpu(hypot.(gpu([3.0 5.0]) gpu([4.0 12.0])))) =? [5.0 13.0])
+let magnitudes=flatten(cpu(hypot.(gpu([3e30 3e-30 0.0 -3e30 float64.inf float64.nan float64.nan])
+                         gpu([4e30 4e-30 -0.0 4e30 float64.nan float64.inf 1.0]))))
 $runtime_assert(abs(magnitudes[0]/5e30-1.0) <? 1e-6)
 $runtime_assert(abs(magnitudes[1]/5e-30-1.0) <? 1e-6)
 $runtime_assert(magnitudes[2] =? 0.0 and 1.0/magnitudes[2] >? 0.0)
 $runtime_assert(abs(magnitudes[3]/5e30-1.0) <? 1e-6)
 $runtime_assert(magnitudes[4] =? float64.inf and magnitudes[5] =? float64.inf and is_nan(magnitudes[6]))
-let signed_zeros=cpu(.-gpu([0.0 -0.0])).data
+let signed_zeros=flatten(cpu(.-gpu([0.0 -0.0])))
 $runtime_assert(1.0/signed_zeros[0] <? 0.0 and 1.0/signed_zeros[1] >? 0.0)
 $runtime_assert(sum(h) =? 16.0 and min(h) =? 2.5 and max(h) =? 5.5)
-$runtime_assert(cpu(g .>? 2.0).data =? [0.0 0.0 1.0 1.0])
+$runtime_assert(flatten(cpu(g .>? 2.0)) =? [0.0 0.0 1.0 1.0])
 let m=gpu(reshape<float64>([1.0 2.0 3.0 4.0 5.0 6.0] 2 3))
 let row=gpu([10.0 20.0 30.0]) let col=gpu(reshape<float64>([100.0 200.0] 2 1))
 let result=cpu(m .+ row .+ col)
-$runtime_assert(result.shape =? [2 3] and result.data =? [111.0 122.0 133.0 214.0 225.0 236.0])
-$runtime_assert(cpu(m ./ 2.0).data =? [0.5 1.0 1.5 2.0 2.5 3.0])
+$runtime_assert(result.length =? [2 3] and flatten(result) =? [111.0 122.0 133.0 214.0 225.0 236.0])
+$runtime_assert(flatten(cpu(m ./ 2.0)) =? [0.5 1.0 1.5 2.0 2.5 3.0])
 let ints=gpu([int32<overflow='wrap'>(-7) 0 9])
-$runtime_assert(cpu(ints .* 2 .+ 1).data =? [-13 1 19])
-$runtime_assert(cpu(.-ints).data =? [7 0 -9])
-$runtime_assert(cpu(.+ints).data =? [-7 0 9])
+$runtime_assert(flatten(cpu(ints .* 2 .+ 1)) =? [-13 1 19])
+$runtime_assert(flatten(cpu(.-ints)) =? [7 0 -9])
+$runtime_assert(flatten(cpu(.+ints)) =? [-7 0 9])
 $runtime_assert(sum(ints) =? 2 and min(ints) =? -7 and max(ints) =? 9)
 let empty=gpu(zeros(0 3)) .+ row
-$runtime_assert(cpu(empty).shape =? [0 3] and size(cpu(empty)) =? 0 and sum(empty) =? 0.0)
+$runtime_assert(cpu(empty).length =? [0 3] and size(cpu(empty)) =? 0 and sum(empty) =? 0.0)
 let many=gpu(fill(float64(1.0) 4097)) .* 3.0
 $runtime_assert(sum(many) =? 12291.0 and min(many) =? 3.0 and max(many) =? 3.0)
 loop i in [0..24) {g .+= 0.5}
-$runtime_assert(cpu(g).data =? [13.0 14.0 15.0 16.0])
-$runtime_assert(cpu(saved).data =? [1.0 2.0 3.0 4.0])
+$runtime_assert(flatten(cpu(g)) =? [13.0 14.0 15.0 16.0])
+$runtime_assert(flatten(cpu(saved)) =? [1.0 2.0 3.0 4.0])
 let downloaded=cpu(saved) downloaded[0]=123.0
-$runtime_assert(cpu(saved).data =? [1.0 2.0 3.0 4.0])
+$runtime_assert(flatten(cpu(saved)) =? [1.0 2.0 3.0 4.0])
 }'''
     example = Path(__file__).resolve().parents[1] / 'examples/terrain_array.dewy'
     command, error = build_case_batch(compiler, tmp_path, {'gpu': program, 'terrain': example.read_text()},
@@ -2257,7 +2257,7 @@ $runtime_assert(cpu(saved).data =? [1.0 2.0 3.0 4.0])
 def test_core_metal_magnitude(compiler, tmp_path, release):
     # Source cross-compilation only: execution requires Apple hardware.
     source = tmp_path / 'magnitude.dewy'
-    source.write_text((RUNTIME_CHECKS) + ('main=():>void=>{printl(cpu(hypot.(gpu([3.0]) gpu([4.0]))).data)}'))
+    source.write_text((RUNTIME_CHECKS) + ('main=():>void=>{printl(flatten(cpu(hypot.(gpu([3.0]) gpu([4.0])))))}'))
     shaders = tmp_path / 'shaders'
     shaders.mkdir()
     env = {key: value for key, value in os.environ.items()
@@ -2281,7 +2281,7 @@ def test_core_metal_unary_plus(compiler, tmp_path, release):
     source = tmp_path / 'plus.dewy'
     source.write_text((RUNTIME_CHECKS) + ('''main=():>void=>{
 let floats=.+gpu([1.0 2.0]) let ints=.+gpu([1 -2])
-printl(cpu(floats).data) printl(cpu(ints).data)
+printl(flatten(cpu(floats))) printl(flatten(cpu(ints)))
 }'''))
     shaders = tmp_path / 'shaders'
     shaders.mkdir()
@@ -2754,9 +2754,9 @@ def test_core_numeric_matrix_range_reference(compiler, tmp_path, target, release
             f'let m=reshape(values {" ".join(map(str, shape))}) let saved=m\n'
             + '\n'.join(declarations) + '\n'
             + f'let picked=m[{selection}]\n'
-            + f'$runtime_assert(picked.shape =? {array(result_shape)} and picked.data =? {array(picked)})\n'
+            + f'$runtime_assert(picked.length =? {array(result_shape)} and flatten(picked) =? {array(picked)})\n'
             + f'm[{selection}]={array(replacement)}\nm[{selection}] .+= 5\n'
-            + f'$runtime_assert(m.data =? {array(updated)} and saved.data =? values)\nreturn 42\n}}')
+            + f'$runtime_assert(flatten(m) =? {array(updated)} and flatten(saved) =? values)\nreturn 42\n}}')
     body = [f'$runtime_assert(case_{i}() =? 42)' for i in range(len(cases))] + ['exit(42)']
     command, error = build_case_batch(compiler, tmp_path, cases, body, release, target)
     assert error is None, error
@@ -2778,7 +2778,7 @@ simulate=()=>{
 let field=fresh(8 6) let saved=field
 paint(@field 4 3 1)
 loop i in [0..8) advance(@field 0.035 0.062)
-$runtime_assert(saved.a.data =? fill(1.0 as float32 48) and saved.b.data =? fill(0.0 as float32 48))
+$runtime_assert(flatten(saved.a) =? fill(1.0 as float32 48) and flatten(saved.b) =? fill(0.0 as float32 48))
 $runtime_assert(saved.steps =? 0)
 let before=field paint(@field -100 -100 2) $runtime_assert(field =? before)
 return field
@@ -6139,13 +6139,13 @@ loop dims in [[0 3 2] [2 0 3] [3 7 5] [9 65 513] [3 64 512] [2 66 515]] {
     let b=reshape([loop i in [0..m*p) ((i%13)-6) as float64] m p)
     let saved_a=a let saved_b=b
     let c=a*b
-    $runtime_assert(c.shape =? [r p])
+    $runtime_assert(c.length =? [r p])
     loop i in [0..r) {loop j in [0..p) {
         let want:float64=0.0
         loop k in [0..m) {want+=a[i k]*b[k j]}
         $runtime_assert(c[i j] =? want)
     }}
-    $runtime_assert(a.data =? saved_a.data and b.data =? saved_b.data)
+    $runtime_assert(flatten(a) =? flatten(saved_a) and flatten(b) =? flatten(saved_b))
 }
 let ints=reshape([loop i in [0..2*65) (i%19)-9] 2 65)
 let ones=reshape([loop i in [0..65*3) 1] 65 3)

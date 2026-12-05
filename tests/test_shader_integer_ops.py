@@ -30,7 +30,7 @@ main=()=>{
     let b=gpu_buffer<int32>(3)
     dispatch(compute(@back) 3 Shift(a b))
     printl(cpu(b))
-    printl(cpu(step.(gpu([int32(-9) 5]))).data)
+    printl(flatten(cpu(step.(gpu([int32(-9) 5])))))
 }
 '''
 

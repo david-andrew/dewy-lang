@@ -30,7 +30,7 @@ main=()=>{
     let b=gpu_buffer<float32>(2)
     dispatch(compute(@k) 2 P(b))
     printl(cpu(b))
-    printl(cpu(f.(gpu([float32(1.0) 2.0]))).data)
+    printl(flatten(cpu(f.(gpu([float32(1.0) 2.0])))))
 }
 '''
 

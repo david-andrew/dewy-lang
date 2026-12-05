@@ -25,7 +25,7 @@ def test_broadcast_stride_cases_and_exact_fallback(compiler, tmp_path, release):
 
 f=(a:NDArray<int64> b:NDArray<int64> c:NDArray<int64>):>array<int64>=>{
     let h:NDArray<int64>=max.(a .+ b .+ c .- 3 0)
-    return h.data
+    return flatten(h)
 }
 values=(n:int64 x:int64):>array<int64>=>[loop i in [0..n) x+i%7]
 main=(args:array<string>)=>{

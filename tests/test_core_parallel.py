@@ -36,7 +36,7 @@ let squares=(inner*(inner+1)*(2*inner+1)//6) as float64
 loop i in [0..rows) {loop j in [0..cols) {
     $runtime_assert(product[i j] =? (i%3+1)*(j%5+1)*squares)
 }}
-$runtime_assert(product.shape =? [rows cols] and a.data =? saved.data)
+$runtime_assert(product.length =? [rows cols] and flatten(a) =? flatten(saved))
 product[0 0]=0.0
 $runtime_assert(a[0 0] =? 1.0 and b[0 0] =? 1.0)
 }''',

@@ -7,7 +7,7 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"error_ops.dewy" import (forward_member)
 from p"dewy_method_ops.dewy" import (dewy_type_method)
-from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD NF_U64 add_flag kid mk nkids nodes)
+from p"ast.jo" import (NF_CHECKED NF_LOOPCOUNT NF_MUT NF_SPREAD NF_U64 add_flag has_flag kid mk nkids nodes)
 from p"check.jo" import (locals modules)
 from p"checker_assignment_entry.dewy" import (soa_alias_of)
 from p"checks_thin.dewy" import (rational_one_spelling)
@@ -39,7 +39,7 @@ from p"refine_ops.dewy" import (ref_addr_max)
 from p"reflect_ops.dewy" import (reflect_name)
 from p"types.jo" import (T_INT T_MATH_INT is_float is_int is_vec prune structs types variants)
 from p"type_ops.dewy" import (dt)
-from p"util.jo" import (files name_of pos_file pos_in_lib)
+from p"util.jo" import (files name_of pos_file pos_in_lib pos_off)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"x64_encode.dewy" import (b)
@@ -69,6 +69,44 @@ field_private=(n:int64):>int64=>$unsafe {
     }
     a0
 }
+# `grid.shape` or `grid.data` in a program: an n-dimensional array's storage
+# fields are the library's; Dewy code reads `grid.length` and `flatten(grid)`.
+# Compiler-built reads carry NF_LOOPCOUNT. O(1).
+member_nd_storage=(n:int64 si:int64):>void=>$unsafe {
+    let pos=nodes.ptr[n].pos
+    if structs.ptr[si].name not=? "NDArray" or has_flag(n NF_LOOPCOUNT) or not dewy_at(pos) or pos_in_lib(pos) {return}
+    let sd=MemberHookWord(structs.ptr[si].decl)
+    if sd =? 0 or not pos_in_lib(nodes.ptr[sd].pos) {return}
+    let name=name_of(MemberHookWord(nodes.ptr[n].name))
+    let a=nd_receiver_text(pos name)
+    if name =? "shape" {
+        fatal(pos "an array has no `.shape` member: its dimensions are `{a}.length` (`{a}.length[0]` is the first)")
+    }
+    fatal(pos "an array has no `.data` member: `flatten({a})` gives its elements in row-major order")
+}
+# The receiver as written: the text from the member's start to its `.name` at
+# bracket depth 0 on the same line, else `x`. O(line length).
+nd_receiver_text=(pos:int64 name:string):>string=>$unsafe {
+    let text=files.ptr[pos_file(pos)].src
+    let src=text as array<uint8>
+    let start=pos_off(pos)
+    let depth=0
+    let i=start
+    loop i <? src.length and src[i] not=? uint8(10) {
+        let c=src[i]
+        if c =? uint8(40) or c =? uint8(91) or c =? uint8(123) {depth+=1}
+        else if c =? uint8(41) or c =? uint8(93) or c =? uint8(125) {
+            depth-=1
+            if depth <? 0 {return "x"}
+        } else if c =? uint8(46) and depth =? 0 and i >? start and i + 1 + name.length <=? src.length and text[i + 1..i + 1 + name.length) =? name {
+            let after=i + 1 + name.length
+            if after >=? src.length or not nd_word_byte(src[after]) {return text[start..i)}
+        }
+        i+=1
+    }
+    "x"
+}
+nd_word_byte=(c:uint8):>bool=>c =? uint8(95) or (c >=? uint8(97) and c <=? uint8(122)) or (c >=? uint8(65) and c <=? uint8(90)) or (c >=? uint8(48) and c <=? uint8(57))
 field_soa_alias=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
     let sl=soa_alias_of(a0)
     if sl =? 0 {return -1}

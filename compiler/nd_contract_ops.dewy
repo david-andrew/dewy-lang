@@ -45,7 +45,8 @@ from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkin
 from p"util.jo" import (err_notes intern name_of names pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
-from p"witness_ops.dewy" import (wit_fail wit_nd_bound wit_note wit_op wit_unknown)
+from p"@lib/core/str.jo" import (ends_with split starts_with)
+from p"witness_ops.dewy" import (wit_fail wit_nd_bound wit_nd_need wit_note wit_op wit_unknown)
 from p"directive_queries.dewy" import dir_index
 from p"directive_rules.dewy" import dir_defer
 from p"word_overflow.dewy" import (math_word_overflow)
@@ -387,12 +388,12 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
         } else if relation =? "reshape's dimensions multiply to its element count" and not left.wide and left.lo =? left.hi {
             let call=wit_text(n)
             let where=if call not=? "" {" in `{call}`"} else {""}
-            let count=if is_nd(representation_type(ntype(kid(n 0)))) {"data.data.length"} else {"data.length"}
+            let count=if is_nd(representation_type(ntype(kid(n 0)))) {"size(data)"} else {"data.length"}
             wit_unknown(n right "the data has {left.lo} elements{where}" repair="evaluate the arguments once in their written order, bind the first to `data`, and use the saved arguments inside `if {count} =? {left.lo}`")
         } else if relation =? "every stacked row has the same length" {
             # (an assertion cannot discharge it: a length guard or the run-time check does)
             wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair=nd_stack_repair(n))
-        } else {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
+        } else if not wit_nd_need(n @s op a b relation fact_nd_need_words(relation)) {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
     }
     truth =? 1
 }
@@ -444,6 +445,33 @@ fact_nd_literal_width=(@s:FactState rows0:NdWord):>int64=>$unsafe {
     }
     fact_constant(@s width)
 }
+# What an array operation needs, in the program's terms (`grid.length.length =? 2`,
+# "every index on axis 0 below `m.length[0]`"), for the bounds report's
+# headline; "" keeps the contract's own words. O(relation length)
+fact_nd_need_words=(relation:string):>string=>{
+    if starts_with(relation "size(") {return "`{relation}`"}
+    let words=split(relation " ")
+    if words.length =? 3 and (words[1] =? "=?" or words[1] =? "<=?") and ends_with(words[0] ".length.length") {return "`{relation}`"}
+    if words.length >=? 5 and words[0] =? "slice" and words[1] =? "axis" {
+        let axis=words[2]
+        let rest=join(words[3..] " ")
+        if rest =? "index is nonnegative" {return "every index on axis {axis} to be at least 0"}
+        if rest =? "start is nonnegative" {return "its start on axis {axis} to be at least 0"}
+        if rest =? "start is at most its end" {return "its start on axis {axis} to be at most its end"}
+        if words.length =? 7 and words[3] =? "index" and words[4] =? "is" and words[5] =? "below" {return "every index on axis {axis} below `{words[6]}`"}
+        if words.length =? 8 and words[3] =? "last" and words[6] =? "below" {return "every index on axis {axis} below `{words[7]}`"}
+        if words.length =? 7 and words[3] =? "end" and words[5] =? "most" {return "its end on axis {axis} to be at most `{words[6]}`"}
+        if words[words.length - 3] =? "positions" and words[words.length - 2] =? "in" {return "every index on axis {axis} below `{words[words.length - 1]}`"}
+    }
+    if relation =? "selected index is nonnegative" or relation =? "range first selected index is nonnegative" or relation =? "range start is nonnegative" {return "every selected index to be at least 0"}
+    if relation =? "selected index is below array length" or relation =? "range last selected index is below array length" or relation =? "range selects only positions in the array" {return "every selected index below the array's length"}
+    if relation =? "range end is at most array length" {return "its end to be at most the array's length"}
+    if relation =? "range start is at most its end" {return "its start to be at most its end"}
+    if relation =? "reshape's dimensions multiply to its element count" {return "its dimensions to multiply to the number of elements"}
+    if relation =? "reshape's shape is nonnegative and its product matches the data" {return "dimensions that are at least 0 and multiply to the number of elements"}
+    if relation =? "reshape's dimensions are nonnegative" {return "dimensions that are at least 0"}
+    ""
+}
 fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     if kind =? 116 {
         let height=fact_project(@s values[0] (-1) false T_INT)
@@ -482,7 +510,7 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     let t=ntype(kid(n 0))
     if kind =? 141 {
         let text=wit_text(kid(n 0))
-        let relation=if text not=? "" {"{text}.data.length matches its nonnegative shape"} else {"the broadcast operand's data length matches its nonnegative shape"}
+        let relation=if text not=? "" {"size({text}) =? product({text}.length)"} else {"the broadcast operand's size matches its dimensions"}
         fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) relation);
         return
     }
@@ -492,12 +520,12 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     if kind =? 118 {
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the sum axis is nonnegative");
         fact_nd_need(n @s 'lt' values[1] rank "the sum axis is below {text}'s rank");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         return
     }
     if kind =? 130 or kind =? 131 {
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         let left=fact_nd_dim(@s values[0] t fact_constant(@s 1))
         let other=wit_text(kid(n 1))
         if other =? "" {other="the right array"}
@@ -505,7 +533,7 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let relation="{text}.length[1] =? {other}.length"
         if kind =? 130 {
             fact_nd_need(n @s 'eq' fact_nd_rank(@s values[1] ntype(kid(n 1))) fact_constant(@s 2) "{other}.length.length =? 2");
-            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[1]) fact_constant(@s 1) "{other}.data.length matches its shape");
+            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[1]) fact_constant(@s 1) "size({other}) =? product({other}.length)");
             right=fact_nd_dim(@s values[1] ntype(kid(n 1)) fact_constant(@s 0))
             relation="{relation}[0]"
         }
@@ -515,7 +543,7 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         # Numeric linear algebra touches only a square matrix's own storage.
         # These are the actual boundary obligations; singularity is a result.
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2");
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         let rows=fact_nd_dim(@s values[0] t fact_constant(@s 0))
         let cols=fact_nd_dim(@s values[0] t fact_constant(@s 1))
         fact_nd_need(n @s 'eq' rows cols "{text}.length[0] =? {text}.length[1]");
@@ -531,7 +559,7 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         let can_lift=kind >=? 110
         fact_nd_need(n @s 'eq' rank fact_constant(@s count) "{text}.length.length =? {count}" "" can_lift);
         if kind <? 110 {return}
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape" "" true);
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)" "" true);
         let shown=wit_text(kid(n 0))
         let access=""
         if shown not=? "" {
@@ -549,7 +577,7 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     else if kind =? 112 or kind =? 113 {
         # (a matrix's row or column i: 0 <=? i <? that axis's extent)
         fact_nd_need(n @s 'eq' rank fact_constant(@s 2) "{text}.length.length =? 2" "" true);
-        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape" "" true);
+        fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)" "" true);
         let axis=kind - 112
         let extent=fact_nd_dim(@s values[0] t fact_constant(@s axis))
         let ix=wit_text(kid(n 1))
@@ -565,12 +593,12 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     else if kind =? 108 {
         if is_nd(representation_type(t)) {
             fact_nd_need(n @s 'le' rank fact_constant(@s 4) "{text}.length.length <=? 4" "reshape the array to at most four dimensions before passing it to `gpu`");
-            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");
+            fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");
         }
         fact_nd_upload_words(n @s values[0] text)
     }
     else if kind =? 102 {
-        if is_nd(representation_type(t)) {fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "{text}.data.length matches its shape");}
+        if is_nd(representation_type(t)) {fact_nd_need(n @s 'eq' fact_nd_valid(@s values[0]) fact_constant(@s 1) "size({text}) =? product({text}.length)");}
         fact_nd_need(n @s 'eq' rank values[1] "{text}.length.length =? {wit_text(kid(n 1))}");
     }
     else if kind =? 107 {

@@ -45,7 +45,6 @@ CASES = [
     'misc/signed_literal_overflow',
     'mutable_entry_contract/checked_at_run_time',
     'mutable_entry_contract/handle_at_run_time',
-    'nd_contracts/entry_storage',
     'notraps12/dictionary_runtime_store',
     'notraps12/fill_narrow_reject',
     'notraps18_predicates/changed_element',

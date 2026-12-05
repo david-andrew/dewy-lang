@@ -9,7 +9,7 @@ from p"type_inference.dewy" import tu_prune
 from p"member_receivers.dewy" import (dewy_method_field member_call member_receiver)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"checks_member_hooks.dewy" import (member_copy member_forward member_len_check member_module member_type member_vector member_deref member_fields member_field_ref member_method_value member_fn_value member_narrow_path member_error)
+from p"checks_member_hooks.dewy" import (member_copy member_forward member_len_check member_module member_type member_vector member_deref member_fields member_field_ref member_method_value member_fn_value member_narrow_path member_error member_nd_storage)
 from p"secret_checks.dewy" import secret_member
 from p"ide_text.dewy" import (ide_complete_members)
 # `x.f` owns member selection once its receiver is checked: secrets, string sets,
@@ -33,6 +33,8 @@ CheckerMemberInput:type=[
     path_narrows:ptr<int64>
     no_narrow_at:ptr<int64>
     string_type:ptr<int64>
+    shape_name:int64
+    data_name:int64
 ]
 let xd_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
 let xd_types:ptr<array<TypeInfo>>=$unsafe (uint64(0) as ptr<array<TypeInfo>>)
@@ -47,6 +49,9 @@ let xd_ptr_name:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xd_path_narrows:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xd_no_narrow_at:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let xd_string_type:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+# The interned `shape` and `data`: an n-dimensional array's storage fields.
+let xd_nd_shape:int64=-1
+let xd_nd_data:int64=-1
 checker_members_bind=(input:ptr<CheckerMemberInput>):>XDWord=>$unsafe {
     xd_nodes=input[0].nodes
     xd_types=input[0].types
@@ -61,6 +66,8 @@ checker_members_bind=(input:ptr<CheckerMemberInput>):>XDWord=>$unsafe {
     xd_path_narrows=input[0].path_narrows
     xd_no_narrow_at=input[0].no_narrow_at
     xd_string_type=input[0].string_type
+    xd_nd_shape=input[0].shape_name
+    xd_nd_data=input[0].data_name
     0
 }
 xd_kind=(t:XDWord):>TK=>$unsafe {xd_types[0].ptr[tu_prune(t)].kind}
@@ -183,6 +190,7 @@ xd_member_slow=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool bt0:XDWor
             let si=XDWord(xd_types[0].ptr[st].st)
             let fi=xd_field(si fname)
             if fi >=? 0 {
+                if fname =? xd_nd_shape or fname =? xd_nd_data {member_nd_storage(n si)}
                 xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
                 t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
                 let tk=xd_types[0].ptr[tu_prune(t)].kind
@@ -208,6 +216,7 @@ xd_member=(n:XDWord expected:XDWord spelled:XDWord is_callee:bool):>CheckerMembe
         let si=XDWord(xd_types[0].ptr[bt].st)
         let fi=xd_field(si fname)
         if fi >=? 0 {
+            if fname =? xd_nd_shape or fname =? xd_nd_data {member_nd_storage(n si)}
             xd_nodes[0].ptr[n].aux=int32<overflow='wrap'>(fi)
             let t=XDWord(xd_fields[0].ptr[XDWord(xd_structs[0].ptr[si].fields) + fi].type)
             let tk=xd_types[0].ptr[tu_prune(t)].kind

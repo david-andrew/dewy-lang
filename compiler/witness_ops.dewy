@@ -9,7 +9,7 @@ from p"nd_contracts.jo" import ND_STORAGE_VALID
 from p"ast.jo" import NF_LOOPCOUNT
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
-from p"@lib/core/str.jo" import (split starts_with)
+from p"@lib/core/str.jo" import (ends_with split starts_with)
 from p"ast.jo" import (NF_FLOW_RETURNS NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
 from p"check.jo" import (LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals index_update_sources locals)
 from p"checks_thin.dewy" import (library_exit_call)
@@ -41,7 +41,7 @@ from p"refine_ops.dewy" import (total_dict_keys)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefAtom RefTerm)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 fields is_int prune struct_targ structs tkind types)
 from p"type_ops.dewy" import (dt dt_named type_str zonk)
-from p"util.jo" import (err_held_on err_notes errors_only name_of pos_file pos_in_lib)
+from p"util.jo" import (err_held_on err_notes errors_only files name_of pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"error_display.dewy" import (err_binary_span err_hold)
@@ -1325,6 +1325,63 @@ wit_nd_bound_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord index_nod
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
 }
+# An array operation's need that is no single index bound, said as the bounds
+# report says one (`m[picks ..]` needs every index on axis 0 below
+# `m.length[0]`): its rank, its elements matching its dimensions, or its
+# selectors. `needs` "" leaves the caller's report. Error path only: O(1).
+wit_nd_need=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord relation:string needs:string):>bool=>{
+    if needs =? "" {return false}
+    wit_plain=true
+    wit_nd_need_report(n @s op a b relation needs)
+    wit_plain=false
+    true
+}
+wit_nd_need_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord relation:string needs:string):>void=>$unsafe {
+    if dir_defer_silent(n true) {return}
+    let access=wit_text(n)
+    if access =? "" {access=wit_access_source(nodes.ptr[n].pos)}
+    let who=if access not=? "" {"`{access}` needs {needs}"} else {"it needs {needs}"}
+    let storage=starts_with(relation "size(")
+    let words=split(relation " ")
+    let rank=not storage and words.length =? 3 and ends_with(words[0] ".length.length")
+    let named=if storage and words.length >=? 1 and ends_with(words[0] ")") {words[0][5..words[0].length - 1)} else {""}
+    let headline=if storage and named not=? "" {"cannot prove the elements of `{named}` match its dimensions: it needs {needs}"}
+        else if storage {"cannot prove the array's elements match its dimensions: it needs {needs}"}
+        else if starts_with(relation "reshape") {"cannot prove the dimensions fit the elements: {who}"}
+        else {"cannot prove index is in bounds: {who}"}
+    if dir_will_defer(n true) and dir_defer(n headline true) {return}
+    if rank {wit_relation(s s op WitSide(a 0 words[0] true false) WitSide(b 0 words[2] false true) false "");}
+    wit_context(0)
+    # (storage matching the dimensions comes from how the array was made: no
+    # assertion states it, so the repair is the run-time check)
+    if storage {err_notes.push([(-1) "help: use `$runtime_checks` in this block to check it at run time"])}
+    else if rank {wit_bounds_help(relation relation "its rank" "")}
+    else if starts_with(relation "reshape") {err_notes.push([(-1) "help: check the dimensions first, or use `$runtime_checks` in this block to check them at run time"])}
+    else {err_notes.push([(-1) "help: check the selection first, or use `$runtime_checks` in this block to check it at run time"])}
+    if dir_defer(n headline true) {return}
+    wit_fail(nodes.ptr[n].pos headline)
+}
+# An indexing as written at `pos`, `m[picks ..]`: a name (dotted) and its
+# bracketed selectors, on one line; "" otherwise. O(line length)
+wit_access_source=(pos:WitWord):>string=>$unsafe {
+    if pos <=? 0 or pos_file(pos) >=? files.length {return ""}
+    let text=files.ptr[pos_file(pos)].src
+    let src=text as array<uint8>
+    let start=pos_off(pos)
+    let i=start
+    loop i <? src.length and (src[i] =? uint8(95) or src[i] =? uint8(46) or (src[i] >=? uint8(97) and src[i] <=? uint8(122)) or (src[i] >=? uint8(65) and src[i] <=? uint8(90)) or (src[i] >=? uint8(48) and src[i] <=? uint8(57))) {i+=1}
+    if i =? start or i >=? src.length or src[i] not=? uint8(91) {return ""}
+    let depth=0
+    loop i <? src.length and src[i] not=? uint8(10) {
+        if src[i] =? uint8(91) or src[i] =? uint8(40) {depth+=1}
+        else if src[i] =? uint8(93) or src[i] =? uint8(41) {
+            depth-=1
+            if depth =? 0 {return text[start..i + 1)}
+        }
+        i+=1
+    }
+    ""
+}
 # A bounds failure on every path: no check would pass, so the only repairs are
 # a re-check after the change that broke an earlier one, or another constant.
 wit_refuted_help=(relation:string):>void=>{
@@ -1750,7 +1807,7 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
             if term.path.length =? 1 and term.path[0] =? ND_STORAGE_VALID {storage=true}
         }
     }
-    if storage {relation="{shown}.data.length matches its shape"}
+    if storage {relation="size({shown}) =? product({shown}.length)"}
     # (a bound another parameter projects, `i:int64<(<? ring.values.length)>`: named by the callee)
     if relation =? "" {
         let call=wit_call_holding(n)
@@ -1782,6 +1839,13 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     # (an argument's contract names the call that needs it: `g(x)`)
     let call=if relation =? "" or deferring {""} else {wit_call_text(wit_call_holding(n) 0)}
     let what=if relation =? "" {"refinement"} else if call not=? "" {"refinement `{relation}` for `{call}`"} else {"refinement `{relation}`"}
+    # (an array's storage matching its dimensions comes from how it was made: no
+    # assertion states it, so the help is the run-time check)
+    if storage {
+        let named=if shown not=? "" {"`{shown}`"} else {"the array"}
+        wit_unknown(n fact_bound(s self) "the elements of {named} match its dimensions: it needs `{relation}`" contract relation bare=true repair="use `$runtime_checks` in this block to check it at run time")
+        return
+    }
     wit_unknown(n fact_bound(s self) what contract relation bare=relation not=? "")
 }
 # A conversion that may overflow, said by what the value could be, not by

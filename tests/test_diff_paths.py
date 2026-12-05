@@ -24,7 +24,7 @@ from p"bits.jo" import bits, frombits
 values=(n:int64 x:int64):>array<int64>=>[loop i in [0..n) x+i%7]
 row=(a:NDArray<int64> b:NDArray<int64> c:NDArray<int64>):>array<int64>=>{
     let result:NDArray<int64>=max.(a .+ b .+ c .- 3 0)
-    return result.data
+    return flatten(result)
 }
 rows=(n:int64 mode:int64):>int64=>{
     let ac=if mode=?1 or mode=?4 1 else n
@@ -94,7 +94,7 @@ negative_stride=(n:int64):>int64=>{
     let m=reshape(values(n 3) 1 n)
     let selected=m[0 [end,end-1..]]
     let total:int64=0
-    loop i in [0..selected.data.length) {total+=selected.data[i]*(i+1)}
+    loop i in [0..flatten(selected).length) {total+=flatten(selected)[i]*(i+1)}
     return total
 }
 main=(args:array<string>)=>{

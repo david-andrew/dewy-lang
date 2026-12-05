@@ -17,12 +17,12 @@ main=()=>{
   let row:NDArray<int64>=make(@calls xs)[new ..] .+ 0
   let col:NDArray<int64>=make(@calls xs)[.. new] .+ 0
   $runtime_assert(calls =? 2)
-  $runtime_assert(row.shape =? [1 n])
-  $runtime_assert(col.shape =? [n 1])
-  $runtime_assert(row.data =? xs and col.data =? xs)
+  $runtime_assert(row.length =? [1 n])
+  $runtime_assert(col.length =? [n 1])
+  $runtime_assert(flatten(row) =? xs and flatten(col) =? xs)
   if n >? 0 {
    xs[0]=99
-   $runtime_assert(row.data[0] =? -5 and col.data[0] =? -5)
+   $runtime_assert(flatten(row)[0] =? -5 and flatten(col)[0] =? -5)
   }
  }
  printl("ok")

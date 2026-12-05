@@ -911,7 +911,7 @@ makes its checks and explicit panics panic for every caller.
 precondition is the caller's obligation where the library states it: `xs.first`
 and `xs.last`, along with `xs.min_by(key)` and `xs.max_by(key)`, take an array
 with `length >? 0`, as do `min(xs)` and `max(xs)` of an array (of an N-D array `m`,
-`m.data.length >? 0`), a set's `s.pop()`
+`size(m) >? 0`), a set's `s.pop()`
 and a heap's `h.pop()`, `h.peek()` and `h.peek_priority()`. The key functions retain their own effects.
 `sum(xs)` of an integer array, of any width, is an exact `int`, so it never overflows and
 has nothing to prove (`[9223372036854775807 1]` sums to 9223372036854775808, and
@@ -3493,7 +3493,7 @@ main = () => {
     $runtime_assert(saved[0 1] =? 1.0)
     let solution = solve(saved [9.0 8.0]) or_throw  # approximately [2.0 3.0]
     let product = saved*eye(2)
-    $runtime_assert(product.data =? saved.data)
+    $runtime_assert(flatten(product) =? flatten(saved))
 }
 ```
 
@@ -3545,11 +3545,10 @@ and a shaped result gives its checked shape facts back to the caller. When a
 helper returns a shaped array and omits its result annotation, the caller can
 use the rank, extents and storage validity shared by its successful returns.
 For example, returning a grid built with `length=[size size]` lets the caller
-read `grid.shape[0]` and use that extent for both axes. An N-D type written
+read `grid.length[0]` and use that extent for both axes. An N-D type written
 without a shape, `NDArray<int64>`, on a parameter, a record field or a tuple
-element still holds the array's storage invariant (its data length matches its
-shape): it is checked where a value enters, so a value whose `.data` was resized
-is rejected there, and every read knows it. A tuple element's written shape,
+element still holds the array's storage invariant (`size(grid) =? product(grid.length)`):
+it is checked where a value enters, and every read knows it. A tuple element's written shape,
 `[array<0|1 length=[n n]> int64]`, holds its rank and its equal axes the same way. A shaped
 `@` parameter constrains its entry value; subsequent writes invalidate facts
 about the value they replace. Taking a handle to a function with a shaped `@`
@@ -3625,9 +3624,7 @@ every replacement has it (`plate = step(plate)` with a shaped result,
 `loop _ in [0..k) result = result * p`).
 Element writes keep the shape, including across direct helpers whose analyzed
 returns preserve both the shape and data length. Read-only shape helpers keep
-the caller's evidence too. Replacing an array or its shape invalidates old
-extent facts; resizing `.data` also requires proving that its element count
-still matches the shape before indexing.
+the caller's evidence too. Replacing an array invalidates old extent facts.
 
 ```dewy
 let grid=zeros<int64>(2 3)
@@ -3646,8 +3643,7 @@ number of elements;
 that axis (`0 <=? i <? m.length[0]`), proven as an index is. `transpose`
 reverses the axes and retains known extents, storage length and storage
 validity in its independent result. `size(matrix)` counts all elements; `rows` and `cols`
-inspect a two-dimensional shape. Use these constructors rather than changing
-`shape` independently of `data`.
+inspect a two-dimensional shape.
 `linspace(start stop count)` is a 1-D `array<float64>` of `count` evenly
 spaced values from `start` to `stop`, both included: `linspace(0 1 5)` is
 `[0.0 0.25 0.5 0.75 1.0]`; a count of 1 gives `[start]` and 0 an empty array.
@@ -3772,7 +3768,7 @@ let block = matrix[[0..2) [1..3)]     # shape [2 2], values [2 3 5 6]
 matrix[[..] 1] = [20 50]
 matrix[0 [1..3)] = 99                # fill each selected element
 matrix[[..] 1] .*= 2                 # update a column elementwise
-$runtime_assert(column.data =? [2 5])
+$runtime_assert(flatten(column) =? [2 5])
 ```
 
 A scalar index removes that axis; a range keeps it, and omitted trailing axes
@@ -3870,8 +3866,8 @@ $runtime_checks                  # shapes are checked
 
 let xs = gpu([1.0 2.0 3.0])
 let shifted = xs .* 2.0 .+ 1.0
-$runtime_assert(cpu(shifted).data =? [3.0 5.0 7.0])
-$runtime_assert(cpu(xs).data =? [1.0 2.0 3.0])
+$runtime_assert(flatten(cpu(shifted)) =? [3.0 5.0 7.0])
+$runtime_assert(flatten(cpu(xs)) =? [1.0 2.0 3.0])
 ```
 
 Adjacent dotted operations fuse into one GPU program, including calls to named

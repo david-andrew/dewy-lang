@@ -47,7 +47,7 @@ def test_broadcast_rows_preserve_cancellation(compiler, tmp_path, release):
     source.write_text(('$runtime_checks\n\n') + ('''
 f=(m:array<int64 length=[4 4]> bias:array<int64> shift:array<int64> r:int64):>array<int64>=>{
     let h:NDArray<int64>=max.(m .+ bias[new ..] .+ shift[.. new] .- r 0)
-    return h.data
+    return flatten(h)
 }
 main=(args:array<string>)=>{
 let x=int64(int(args[1]) ?? 0)

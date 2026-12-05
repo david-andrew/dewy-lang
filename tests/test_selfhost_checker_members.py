@@ -87,7 +87,7 @@ xd_error_host = (n: int, code: int, t: int):
     print(events)
     print("error:{n}:{t}:{code}")
     exit(19)
-xd_inputs = CheckerMemberInput(&nodes, &types, &structs, &fields, &args, &files, &xd_sentinel_name, &xd_ide_on, &xd_len_id, &xd_ptr_id, &xd_narrows, &xd_no_narrow, &T_STR)
+xd_inputs = CheckerMemberInput(&nodes, &types, &structs, &fields, &args, &files, &xd_sentinel_name, &xd_ide_on, &xd_len_id, &xd_ptr_id, &xd_narrows, &xd_no_narrow, &T_STR, -5, -6)
 xd_binding = checker_members_bind(&xd_inputs)
 DEWY = 1 << 40
 member = (t: int, name: int, dewy: bool = true) -> int:
@@ -205,6 +205,7 @@ MEMBER_JO = {
         'member_narrow_path': 'member_narrow_path = (n: int, t: int) -> int: xd_narrow_host(n, t)',
         'member_missing': 'member_missing = (n: int, bt: int, expected: int, bypass: mut bool) -> int: xd_missing_host(n, bt, expected, bypass)',
         'member_error': 'member_error = (n: int, code: int, bt: int): xd_error_host(n, code, bt)',
+        'member_nd_storage': 'member_nd_storage = (n: int, si: int): xd_error_host(n, 9, si)',
     },
     'secrets.jo': {
         'secret_member': 'secret_member = (n: int, bt: int) -> int: xd_secret_host(n, bt)',

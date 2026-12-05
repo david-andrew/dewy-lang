@@ -141,10 +141,10 @@ height = (x:float32 y:float32):>float32 => x*x + y
 main = () => {
     let xs = gpu([1.0 2.0 3.0])
     let shifted = xs .* 2.0 .+ 1.0
-    printl(cpu(shifted).data)          # [3.0 5.0 7.0]
-    printl(cpu(xs).data)               # [1.0 2.0 3.0]: the upload is unchanged
+    printl(flatten(cpu(shifted)))      # [3.0 5.0 7.0]
+    printl(flatten(cpu(xs)))           # [1.0 2.0 3.0]: the upload is unchanged
     printl(sum(shifted))               # 15.0
-    printl(cpu(height.(xs xs)).data)   # [2.0 6.0 12.0]
+    printl(flatten(cpu(height.(xs xs))))  # [2.0 6.0 12.0]
 }
 ```
 
@@ -158,7 +158,7 @@ main = () => {
 ```dewy
 main = () => {
     let xs = gpu([1.0 2.0 3.0 4.0])
-    printl(cpu(xs .>? 2.0).data)                # [0.0 0.0 1.0 1.0]
+    printl(flatten(cpu(xs .>? 2.0)))            # [0.0 0.0 1.0 1.0]
     printl"{min(xs)} {max(xs)} {mean(xs)}"      # 1.0 4.0 2.5
     let row:array<float32> = [1.0 2.0 3.0]
     let column:array<float32> = [10.0 20.0]
@@ -192,7 +192,7 @@ GPU functions are checked at compile time, also when the CPU fallback will run t
 ```dewy
 scale = (x:int64):>int64 => x*2
 main = () => {
-    printl(cpu(scale.(gpu([1 2 3]))).data)
+    printl(flatten(cpu(scale.(gpu([1 2 3])))))
 }
 ```
 
