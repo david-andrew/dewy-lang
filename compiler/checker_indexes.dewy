@@ -5,7 +5,8 @@ from p"node_store.dewy" import Node
 from p"checker_types.dewy" import (TypeInfo StructInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
-from p"type_constructors.dewy" import tb_mk_array
+from p"type_constructors.dewy" import (tb_mk_array tb_mk_var)
+from p"type_inference.dewy" import tu_unify
 from p"checker_expr.dewy" import check_expr
 from p"member_receivers.dewy" import (index_deref)
 from p"literal_context.dewy" import (check_to)
@@ -85,9 +86,17 @@ xx_pick=(b:XXWord):>XXWord=>$unsafe {
 }
 # A bypass returns directly: a rewrite already published its result.
 CheckerIndexResult:type=[type:int64 bypass:bool]
-xx_index=(n:XXWord expected:XXWord bt:XXWord):>CheckerIndexResult=>$unsafe {
+xx_index=(n:XXWord expected:XXWord bt0:XXWord):>CheckerIndexResult=>$unsafe {
+    let bt=bt0
     let bk=xx_types[0].ptr[bt].kind
     let b=XXWord(xx_nodes[0].ptr[n].b)
+    # (`merged[merged.length - 1][1]` before the push that gives `merged = []` its elements, in
+    # Dewy: a value of a type not known yet indexed by a position is an array, its element type
+    # found later)
+    if bk =? 'var' and b not=? 0 and xx_in_dewy(n) and xx_nodes[0].ptr[b].kind not=? 'str_lit' and tu_unify(bt tb_mk_array(tb_mk_var())) {
+        bt=tu_prune(bt)
+        bk=xx_types[0].ptr[bt].kind
+    }
     # `Point[3 4]` in Dewy: the type's constructor.
     if bk =? 'typeval' and xx_in_dewy(n) {return [type=index_construct(n bt expected) bypass=true]}
     if bk =? 'tuple' and xx_in_dewy(n) {return [type=dewy_position_index(n bt expected) bypass=true]}
