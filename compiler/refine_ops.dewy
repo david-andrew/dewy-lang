@@ -1,12 +1,12 @@
 $runtime_checks
 from p"numeric_library_types.dewy" import (is_nd)
-from p"checker_state.dewy" import (cd_fast_member_ok local_vreg)
+from p"checker_state.dewy" import (cd_fast_member_ok local_outer local_vreg)
 from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
-from p"checked_expression_nodes.dewy" import (mk_ident_local)
+from p"checked_expression_nodes.dewy" import (mk_ident_global mk_ident_local)
 
 from p"ast.jo" import (lists nodes)
-from p"check.jo" import (FK_GENERATOR fns LF_MUTPARAM locals)
+from p"check.jo" import (FK_GENERATOR LF_CAPTURE LF_MUTPARAM fns globals locals)
 from p"refine_transfers.dewy" import (ref_generator_copy)
 from p"checker_types.dewy" import (TypeInfo)
 from p"checks_thin.dewy" import (resolve_type)
@@ -199,6 +199,20 @@ refine_ops_bind=(gen_site:ptr<int64> holder_text:ptr<string> ir_entry:ptr<array<
 }
 # (the type of the value ref_ir_term last gave: 0 for a constant)
 let ref_term_type:int64=0
+ref_captured_local=(f:RefineOpWord outer:RefineOpWord):>RefineOpWord=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return 0}
+    loop cap in fns.ptr[f].caps {
+        let o=RefineOpWord(cap.outer)
+        if o <=? 0 or cap.inner <=? 0 {continue}
+        if o =? outer {return RefineOpWord(cap.inner)}
+        let r=o
+        loop RefineOpWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and local_outer(r) >? 0 {
+            r=RefineOpWord(local_outer(r))
+            if r =? outer {return RefineOpWord(cap.inner)}
+        }
+    }
+    0
+}
 ref_ir_term=(term:RefTerm self:int64 args:array<int64> self_type:int64 arg_types:array<int64>):>int64=>$unsafe {
     ref_term_type=0
     if term.kind =? 1 {return e_iconst(term.value)}
@@ -220,16 +234,24 @@ ref_ir_term=(term:RefTerm self:int64 args:array<int64> self_type:int64 arg_types
         if value =? -1 {value=gen_expr(mk_ident_local(fns.ptr[cur_fn].params[term.value] (-1))).v}
     }
     else if term.kind =? 3 {
+        let local=RefineOpWord(term.value)
+        if RefineOpWord(locals.ptr[local].owner) not=? cur_fn {local=ref_captured_local(cur_fn local)}
         # (a constant of another function, as a generic instance's store of the caller's type
-        # meets it: not in this frame, so its checks are proved, never run)
-        if RefineOpWord(locals.ptr[term.value].owner) not=? cur_fn {
+        # meets it: not in this frame or its captures, so its checks are proved, never run)
+        if local <=? 0 {
             let site=ops_gen_site[0]
             let shown=if site >? 0 {wit_text(RefineOpWord(nodes.ptr[site].a))} else {""}
             let what=if shown =? "" {"a value"} else {"`{shown}`"}
             fatal(if site >? 0 {nodes.ptr[site].pos} else {-1} "cannot prove {what} keeps its contract on '{name_of(RefineOpWord(locals.ptr[term.value].name))}' here, and it cannot be checked at run time outside the function that declares '{name_of(RefineOpWord(locals.ptr[term.value].name))}'")
         }
-        t=RefineOpWord(locals.ptr[term.value].type)
-        value=gen_expr(mk_ident_local(term.value locals.ptr[term.value].pos)).v
+        t=RefineOpWord(locals.ptr[local].type)
+        value=gen_expr(mk_ident_local(local locals.ptr[local].pos)).v
+    }
+    else if term.kind =? 10 {
+        let d=RefineOpWord(globals.ptr[term.value].decl)
+        let pos=if d >? 0 {nodes.ptr[d].pos} else {-1}
+        t=RefineOpWord(globals.ptr[term.value].type)
+        value=gen_expr(mk_ident_global(term.value pos)).v
     }
     else if term.kind =? 6 {
         ref_term_type=T_INT

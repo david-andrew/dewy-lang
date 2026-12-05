@@ -36,7 +36,7 @@ from p"refine.jo" import (ref_spans refine_bindings)
 from p"refine_metadata.dewy" import (representation_type ref_validate_signature mk_refined ref_intern)
 from p"refine_predicates.dewy" import (ref_add)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_rare.dewy" import (ref_decl_mask ref_dimension_word ref_resolve_value)
+from p"refine_rare.dewy" import (ref_decl_mask ref_dimension_word ref_resolve_value ref_shape_expr)
 from p"refine_resolve.dewy" import (ref_resolve_term)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm RefAtom RefTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_select)
@@ -78,7 +78,11 @@ nd_shape_term=(n:NdWord bound:dict<int64 RefTerm>):>RefTerm=>$unsafe {
             return a
         }
     }
-    ref_resolve_term(@nodes @types @names @refine_bindings @ref_resolve_host n 0)
+    let prev_shape=ref_shape_expr
+    ref_shape_expr=true
+    let out=ref_resolve_term(@nodes @types @names @refine_bindings @ref_resolve_host n 0)
+    ref_shape_expr=prev_shape
+    out
 }
 nd_span=(predicate:NdWord pos:NdWord):>void=>{
     if nd_span_shared.has(predicate) {return}
@@ -173,6 +177,10 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
         }
         ref_validate_signature(checked 0 ref_decl_mask(decl) nodes.ptr[decl].pos)
     }
+    nd_return_shape(decl result bound)
+}
+# A function's or lambda's written return shape, `:>array<T length=[...]>`.
+nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$unsafe {
     let tn=NdWord(nodes.ptr[decl].a)
     # (an unshaped result keeps what the returns show: nd_result_shapes, return summaries)
     if result =? 0 or not nd_has_shape(tn) {return result}
@@ -199,6 +207,36 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
     let refined=mk_refined(result predicate)
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
+}
+# A lambda's written return shape: bind earlier shaped parameter dimension words, then attach.
+nd_lambda_return_shape=(lam:NdWord result:NdWord):>int64=>$unsafe {
+    let tn=NdWord(nodes.ptr[lam].a)
+    if result =? 0 or not nd_has_shape(tn) {return result}
+    let bound=dict<int64 RefTerm>()
+    let names:array<int64>=[loop p in kids(lam) NdWord(nodes.ptr[p].name)]
+    loop i in [0..nkids(lam)) {
+        let p=kid(lam i)
+        let ptn=NdWord(nodes.ptr[p].a)
+        if not nd_has_shape(ptn) or has_flag(p NF_MUT) {continue}
+        let nd=nodes.ptr[ptn].aux >=? 2
+        loop axis in [0..nkids(ptn)) {
+            let dim=kid(ptn axis)
+            if nodes.ptr[dim].kind not=? 'ident' {continue}
+            let name=NdWord(nodes.ptr[dim].name)
+            if names.contains(name) or bound.has(name) {continue}
+            let prev_game_ok=game_lookup_ok
+            game_lookup_ok=false
+            let sym=lookup(name)
+            game_lookup_ok=prev_game_ok
+            if sym not=? 0 and (syms.ptr[sym].kind =? 'local' or syms.ptr[sym].kind =? 'global' or syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'type_') {continue}
+            bound[name]=RefTerm(2 i path=(if nd {[int64(-3 - axis)]} else {[-1]}))
+        }
+    }
+    let saved_formals=refine_bindings.formals
+    refine_bindings.formals=names
+    let out=nd_return_shape(lam result bound)
+    refine_bindings.formals=saved_formals
+    out
 }
 # An N-D type written without a shape (`NDArray<int64>`) is still an array whose
 # data length matches its shape: the same storage atom a shaped type holds,
@@ -244,7 +282,11 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
                 game_lookup_ok=false
                 let sym=lookup(name)
                 game_lookup_ok=prev_game_ok
-                if sym not=? 0 and (syms.ptr[sym].kind =? 'global' or syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'type_') {term=ref_resolve_value(dim)}
+                if sym not=? 0 and (syms.ptr[sym].kind =? 'global' or syms.ptr[sym].kind =? 'const_' or syms.ptr[sym].kind =? 'type_') {
+                    ref_dimension_word=true
+                    term=ref_resolve_value(dim)
+                    ref_dimension_word=false
+                }
                 # (another word stands for an extent the record does not store: only the rank
                 # is held, and the axes that share the word are equal)
                 else {

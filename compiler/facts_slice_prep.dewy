@@ -5,7 +5,7 @@ from p"ast.jo" import (NF_ZIP_GRAPHEME NF_SQUOTE NF_COMPREHENSION NF_GLOBAL NF_I
 
 from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_node_children)
 
-from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns locals)
+from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns globals locals)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"directives.jo" import (dir_assumed_bounds_any dir_floats_any)
@@ -26,7 +26,7 @@ from p"member_replay.jo" import (member_compact_owners)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_get_call)
 from p"facts_changes.dewy" import (fact_enum_cast fact_handle_opaque fact_partial_opaque fact_pure_binary fact_pure_conversion fact_pure_intrinsic)
 from p"facts_forgets.dewy" import (fact_exposed fact_fn_in_lib fact_own_local fact_pointer_cast fact_written_root)
-from p"refine_rare.dewy" import (ref_named_locals)
+from p"refine_rare.dewy" import (ref_named_globals ref_named_locals)
 from p"facts_forks.dewy" import (fact_arm_argument fact_union_arms_argument fact_inline_forks fact_key_callback fact_parallel_array fact_parallel_endpoint fact_parallel_range_source fact_seed_lambdas)
 from p"facts_joins.dewy" import (fact_payload_node)
 from p"facts_library.dewy" import (fact_chosen_call fact_copy_length_call fact_count_call fact_empty_array_call fact_endpoint_call fact_entry_count_call fact_exact_sum_call fact_gpu_index_call fact_heap_call fact_integer_gcd_call fact_library_call fact_nonempty_call fact_same_length_call fact_set_made_call)
@@ -266,21 +266,48 @@ fact_type_names_locals=(t0:SlicePrepWord):>bool=>$unsafe {
     if t <? fsp_type_locals.length and fsp_type_locals.ptr[t] not=? int8(0) {return fsp_type_locals.ptr[t] =? int8(2)}
     fact_type_names_locals_slow(t)
 }
+fact_slice_term_globals=(t0:SlicePrepWord @out:array<int64> depth:SlicePrepWord):>void=>$unsafe {
+    if t0 <=? 0 or depth >? 4 {return}
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'refined' {
+        loop atom in ref_predicates[SlicePrepWord(types.ptr[t].st)] {
+            if atom.a.kind =? 10 {out.push(atom.a.value)}
+            if atom.b.kind =? 10 {out.push(atom.b.value)}
+        }
+        fact_slice_term_globals(SlicePrepWord(types.ptr[t].elem) @out depth + 1)
+    }
+    else if k =? 'array' or k =? 'fixed' or k =? 'generator' or k =? 'opt' {fact_slice_term_globals(SlicePrepWord(types.ptr[t].elem) @out depth + 1)}
+    else if k =? 'struct_' {
+        let si=SlicePrepWord(types.ptr[t].st)
+        loop i in [SlicePrepWord(0)..min(SlicePrepWord(structs.ptr[si].ntargs) 2)) {fact_slice_term_globals(struct_targ(si i) @out depth + 1)}
+    }
+}
+fact_slice_push_root_writers=(rkey:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
+    let edge=if rkey >=? 0 and rkey <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
+    loop edge >=? 0 {
+        let definition=writers.nodes.ptr[edge]
+        edge=writers.next.ptr[edge]
+        if nodes.ptr[definition].kind =? 'call' {
+            if fact_call_facts_on and nodes.ptr[definition].aux =? 0 and nodes.ptr[definition].sym >? 0 and fact_guard_callee(SlicePrepWord(nodes.ptr[definition].sym)) {fsp_push_val(definition)}
+            else {fsp_push_act(definition)}
+        }
+        else {fsp_push_val(definition)}
+    }
+}
 fact_slice_local_writers=(t:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
-    if ref_named_locals.length =? 0 or not fact_type_names_locals(t) {return}
-    let deps:array<int64>=[]
-    fact_slice_term_locals(t @deps 0)
-    loop o in deps {
-        let rkey=fact_root_key(PlaceIdentity('local' SlicePrepWord(locals.ptr[o].owner) o))
-        let edge=if rkey >=? 0 and rkey <? 262144 {fsp_wr_get(rkey)} else {fact_index_get_raw(writers.heads.ptr writers.heads.length rkey)}
-        loop edge >=? 0 {
-            let definition=writers.nodes.ptr[edge]
-            edge=writers.next.ptr[edge]
-            if nodes.ptr[definition].kind =? 'call' {
-                if fact_call_facts_on and nodes.ptr[definition].aux =? 0 and nodes.ptr[definition].sym >? 0 and fact_guard_callee(SlicePrepWord(nodes.ptr[definition].sym)) {fsp_push_val(definition)}
-                else {fsp_push_act(definition)}
-            }
-            else {fsp_push_val(definition)}
+    if ref_named_locals.length >? 0 and fact_type_names_locals(t) {
+        let deps:array<int64>=[]
+        fact_slice_term_locals(t @deps 0)
+        loop o in deps {
+            fact_slice_push_root_writers(fact_root_key(PlaceIdentity('local' SlicePrepWord(locals.ptr[o].owner) o)) writers)
+        }
+    }
+    if ref_named_globals.length >? 0 {
+        let gdeps:array<int64>=[]
+        fact_slice_term_globals(t @gdeps 0)
+        loop g in gdeps {
+            fact_slice_push_root_writers(fact_root_key(PlaceIdentity('global' SlicePrepWord(globals.ptr[g].mod) g)) writers)
         }
     }
 }

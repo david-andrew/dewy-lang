@@ -1,6 +1,6 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
-from p"storage_place_checks.dewy" import (check_place place_stable_note place_stable_reset)
+from p"storage_place_checks.dewy" import (check_place place_stable_global_note place_stable_note place_stable_reset)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"integer_conversions.dewy" import (wrap_conv)
 from p"numeric_library_types.dewy" import (is_nd)
@@ -15,7 +15,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value typ
 from p"expr.jo" import (CV)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
-from p"check.jo" import (FK_GENERATOR LF_ADDR LF_ASSIGNED LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
+from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ASSIGNED LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
 from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
@@ -69,8 +69,10 @@ from p"ir_builders.dewy" import (e_bin e_call e_iconst)
 from p"lower_primitives.dewy" import (e_call_nr e_daddr loc_data rt str_data)
 from p"map_coverage.dewy" import (coverage_key coverage_total coverage_reset coverage_enable)
 from p"refine_projection.dewy" import (ref_types_projection)
-from p"checker_state.dewy" import (RefineBindings psite_pause psite_resume)
+from p"checker_state.dewy" import (RefineBindings local_outer psite_pause psite_resume)
 from p"nd_contracts.jo" import (nd_contracts_reset)
+from p"checker_captures.dewy" import (capture_local)
+from p"checker_global_initialization.dewy" import (ensure_global)
 
 RefineRareWord:type=int64<overflow='wrap'>
 # a dictionary literal given for a totaldict: an entry for every key
@@ -197,8 +199,9 @@ ref_constant_meets=(t0:int64 v:int64):>int64=>$unsafe {
 # refinements of later parameters (`r:int64<r => r <? h>`): each word that names no binding
 # is that parameter's extent. Indexed by name, O(dimensions) per signature.
 let ref_signature_dims:dict<int64 RefTerm>=[]
-# Set while a parameter's shape resolves a dimension word (nd_signature).
+# Set while a parameter's shape resolves a dimension word (nd_signature) or expression (nd_shape_term).
 let ref_dimension_word:bool=false
+let ref_shape_expr:bool=false
 ref_signature_dims_enter=(decl:int64):>void=>$unsafe {
     let dims=dict<int64 RefTerm>()
     let names:array<int64>=[loop p in kids(decl) RefineRareWord(nodes.ptr[p].name)]
@@ -223,6 +226,7 @@ ref_signature_dims_leave=():>void=>{
 # The constants a contract names (`addr<(<? n)>`): only these need the facts that relate a
 # contract's term to the binding, in slices, generic instances and closures. Per compilation.
 let ref_named_locals:dict<int64 bool>=[]
+let ref_named_globals:dict<int64 bool>=[]
 ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     let name=RefineRareWord(nodes.ptr[n].name)
     if ref_holder_name not=? 0 and name =? ref_holder_name {return RefTerm(6)}
@@ -243,38 +247,93 @@ ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
         let result=ceval(value)
         return RefTerm(1 result.i ntype(value) =? T_U64 and result.i <? 0)
     }
+    if name =? ref_declaring {fatal(nodes.ptr[n].pos "'{name_of(name)}' is the binding being declared: its length can bound the direct element of its array, as in `array<int64<(<? {name_of(name)}.length)>>`, and nothing else")}
+    if sym not=? 0 and syms.ptr[sym].kind =? 'global' {
+        let g=RefineRareWord(syms.ptr[sym].ref)
+        if globals.ptr[g].type =? 0 {
+            let saved_formals=refine_bindings.formals
+            let saved_fields=refine_bindings.fields
+            let saved_self=refine_bindings.self
+            let saved_base=refine_bindings.base_type
+            let saved_dims=ref_signature_dims
+            let saved_word=ref_dimension_word
+            let saved_shape=ref_shape_expr
+            let saved_holder=ref_holder_name
+            let saved_decl=ref_declaring
+            let saved_pf=psite_pause()
+            ensure_global(g nodes.ptr[n].pos)
+            psite_resume(saved_pf)
+            rare_bindings[0].formals=saved_formals
+            rare_bindings[0].fields=saved_fields
+            rare_bindings[0].self=saved_self
+            rare_bindings[0].base_type=saved_base
+            ref_signature_dims=saved_dims
+            ref_dimension_word=saved_word
+            ref_shape_expr=saved_shape
+            rare_holder_name[0]=saved_holder
+            rare_declaring[0]=saved_decl
+        }
+        let gt=prune(RefineRareWord(globals.ptr[g].type))
+        let int_global=is_int(representation_type(gt))
+        if int_global or ref_dimension_word or ref_shape_expr {
+            if ref_dimension_word and not int_global {fatal(nodes.ptr[n].pos "refinement bound must be an integer")}
+            let nm=name_of(name)
+            if not readonly_global(g) {
+                if globals.ptr[g].fn_written or globals.ptr[g].init_written or globals.ptr[g].exposed {
+                    err_notes.push([(-1) "help: a contract names a module binding the program never changes: pass it in as a parameter, or bind an unchanged copy"])
+                    fatal(nodes.ptr[n].pos "'{nm}' is changed in this program, so a contract cannot name it")
+                }
+                place_stable_global_note(g nodes.ptr[n].pos ref_declaring)
+            }
+            globals.ptr[g].fn_accessed=true
+            ref_named_globals[g]=true
+            return RefTerm(10 g)
+        }
+    }
     if sym not=? 0 and syms.ptr[sym].kind =? 'local' {
         let l=RefineRareWord(syms.ptr[sym].ref)
-        if cx <? 0 or locals.ptr[l].owner not=? ctxs[cx].inst {fatal(nodes.ptr[n].pos "captured refinement dependencies await closure invariant checking")}
+        if cx <? 0 {fatal(nodes.ptr[n].pos "captured refinement dependencies await closure invariant checking")}
+        let root=l
+        loop RefineRareWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and local_outer(root) >? 0 {root=RefineRareWord(local_outer(root))}
+        let cur=RefineRareWord(ctxs[cx].inst)
+        let owner=RefineRareWord(locals.ptr[root].owner)
+        if owner not=? cur {
+            let enclosing=false
+            let c=RefineRareWord(ctxs[cx].parent)
+            loop c >=? 0 {
+                if RefineRareWord(ctxs[c].inst) =? owner {enclosing=true; break}
+                c=RefineRareWord(ctxs[c].parent)
+            }
+            if not enclosing {fatal(nodes.ptr[n].pos "captured refinement dependencies await closure invariant checking")}
+            if cur >? 0 and cur <? fns.length and (fns.ptr[cur].kind =? FK_LAMBDA or fns.ptr[cur].kind =? FK_GENERATOR) {
+                capture_local(l);
+            }
+        }
         # (a parameter or local the function never changes is stable: a later
         # write of it is an error, storage_place_checks place_stable_write)
-        if RefineRareWord(locals.ptr[l].flags) & LF_CONST =? 0 {
+        if RefineRareWord(locals.ptr[root].flags) & LF_CONST =? 0 {
             let nm=name_of(name)
-            if RefineRareWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 {
+            if RefineRareWord(locals.ptr[root].flags) & (LF_ASSIGNED | LF_SHARED | LF_ADDR | LF_EXPOSED) not=? 0 {
                 err_notes.push([(-1) "help: a contract names a binding the function never changes: copy it first, `let fixed = {nm}`, and name the copy"])
                 fatal(nodes.ptr[n].pos "'{nm}' is changed in this function, so a contract cannot name it")
             }
-            place_stable_note(l nodes.ptr[n].pos ref_declaring)
+            place_stable_note(root nodes.ptr[n].pos ref_declaring)
             # (a contract's check reads it)
-            locals.ptr[l].flags |= int32<overflow='wrap'>(LF_READ)
+            locals.ptr[root].flags |= int32<overflow='wrap'>(LF_READ)
         }
-        ref_named_locals[l]=true
-        return RefTerm(3 l)
+        let lt=prune(RefineRareWord(locals.ptr[root].type))
+        if ref_dimension_word and not is_int(representation_type(lt)) {fatal(nodes.ptr[n].pos "refinement bound must be an integer")}
+        ref_named_locals[root]=true
+        return RefTerm(3 root)
     }
     if sym =? 0 and ref_signature_dims.length >? 0 {
         let dim=ref_signature_dims.get(name)
         if dim not=? none {return dim}
     }
-    if name =? ref_declaring {fatal(nodes.ptr[n].pos "'{name_of(name)}' is the binding being declared: its length can bound the direct element of its array, as in `array<int64<(<? {name_of(name)}.length)>>`, and nothing else")}
     # (`Port:type = int64<1 <=? p ...>`: a name that is neither the value's nor a binding's)
     let v=name_of(name)
     if sym =? 0 and ref_holder_name =? 0 and ref_declaring =? 0 and not ref_projected_name(nodes.ptr[n].pos (v as array<uint8>).length) {
         fatal(nodes.ptr[n].pos "'{v}' names nothing here: a refinement names its value with a lambda, `int64<{v} => 0 <=? {v} and {v} <=? 9>`, by its parameter's, field's or binding's own name, or tests it with a partial operator, `int64<(>=? 0)>`")
-    }
-    # (`size = lines.length` at the top level, in a parameter's shape: no contract names
-    # such a binding yet, so the help shows the forms that work, nd_signature)
-    if ref_dimension_word and sym not=? 0 and syms.ptr[sym].kind =? 'global' {
-        err_notes.push([(-1) "help: `{v}` is a module binding, not a constant: pass it in as a parameter named `{v}`, which the shape then names, or give the dimension a word of its own, `length=[n n]`, and use that in the body"])
     }
     fatal(nodes.ptr[n].pos "unsupported refinement term '{name_of(name)}'")
     RefTerm()
@@ -1445,6 +1504,7 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
             let root:RefineRareWord=0
             if term.kind =? 0 {root=base}
             else if term.kind =? 3 {root=RefineRareWord(locals.ptr[term.value].type)}
+            else if term.kind =? 10 {root=RefineRareWord(globals.ptr[term.value].type)}
             if root =? 0 {continue}
             let actual=ref_projection_type(root term.path nodes.ptr[n].pos)
             if not has_var(actual) and not is_int(actual) {fatal(nodes.ptr[n].pos "refinement comparisons require scalar or length projections");}
@@ -1460,7 +1520,7 @@ resolve_refinement=(n:int64):>int64=>$unsafe {
     if nodes.ptr[n].aux =? 1 {return mk_refined_lit(base predicate)}
     mk_refined(base predicate)
 }
-ref_lexical_length_bound=(atoms:array<RefAtom>):>bool=>{ref_length_bound(atoms 3)}
+ref_lexical_length_bound=(atoms:array<RefAtom>):>bool=>{ref_length_bound(atoms 3) or ref_length_bound(atoms 10)}
 # Provisional, the same rule for a generator result's element contract naming a by-value
 # parameter's length, `:>generator<int64<(<? names.length)>>`: each element is a valid
 # index into the argument, so `>=? 0` too, unless the contract states its own lower bound.
@@ -1566,6 +1626,7 @@ refine_reset=():>void=>{
     ref_membership_seen=false
     ref_membership_fields=false
     ref_named_locals=[]
+    ref_named_globals=[]
     place_stable_reset()
     nd_contracts_reset()
     str_sets=[[]]

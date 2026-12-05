@@ -1,8 +1,8 @@
 $runtime_checks
 from p"map_coverage.dewy" import (coverage_enable)
-from p"checked_expression_nodes.dewy" import (mk_ident_local)
+from p"checked_expression_nodes.dewy" import (mk_ident_global mk_ident_local)
 from p"ast.jo" import (nodes)
-from p"check.jo" import (FK_GENERATOR LF_ASSIGNED LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns locals)
+from p"check.jo" import (FK_GENERATOR LF_ASSIGNED LF_CAPTURE LF_CONST LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals locals)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"facts.jo" import (FACT_MAP_TOTAL FactState fact_owner fact_policy fact_probe fact_probe_on fact_speculating fact_terms fact_validated)
@@ -37,6 +37,7 @@ from p"facts_membership.dewy" import (mem_assume mem_fail mem_truth)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
 from p"facts_guards.dewy" import (fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
+from p"checker_state.dewy" import (local_outer)
 
 # Checks and entries write Jo's holder, holder text and entry through places bound once;
 # validation, probe and note tables take direct element writes, as in the other fact leaves.
@@ -82,6 +83,12 @@ ref_value=(term:RefTerm self:int64 args:array<int64> base:int64 @s:FactState):>i
     }
     else if term.kind =? 3 {
         let e=mk_ident_local(term.value locals.ptr[term.value].pos)
+        value=fact_read(@s e)
+    }
+    else if term.kind =? 10 {
+        let d=RefineTransferWord(globals.ptr[term.value].decl)
+        let pos=if d >? 0 {nodes.ptr[d].pos} else {-1}
+        let e=mk_ident_global(term.value pos)
         value=fact_read(@s e)
     }
     else if term.kind =? 6 {value=ref_fact_holder}
@@ -238,6 +245,7 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
 # call keeps it. O(atoms of the signature's types).
 ref_foreign_entry=(f:int64 @s:FactState):>void=>$unsafe {
     if ref_named_locals.length =? 0 {return}
+    ref_capture_links(f @s)
     let named=fact_type_names_locals(RefineTransferWord(fns.ptr[f].ret))
     loop t in fns.ptr[f].ptypes {
         if not named and fact_type_names_locals(t) {named=true}
@@ -248,28 +256,34 @@ ref_foreign_entry=(f:int64 @s:FactState):>void=>$unsafe {
         fact_slice_term_locals(RefineTransferWord(fns.ptr[f].ret) @deps 0)
         ref_foreign_bind(f deps @s)
     }
-    ref_capture_links(f @s)
 }
 ref_foreign_bind=(f:int64 deps:array<int64> @s:FactState):>void=>$unsafe {
     loop l in deps {
         let owner=RefineTransferWord(locals.ptr[l].owner)
-        if owner =? f or RefineTransferWord(locals.ptr[l].flags) & LF_CONST =? 0 {continue}
+        if owner =? f {continue}
+        if RefineTransferWord(locals.ptr[l].flags) & LF_CONST =? 0 and not ref_named_locals.has(l) {continue}
         let p=PlaceIdentity('local' owner l)
         if fact_binding(s p) >=? 0 {continue}
         let t=RefineTransferWord(locals.ptr[l].type)
         fact_bind(@s p fact_new(@s fact_domain(t) FactTerm(type=t)))
     }
 }
-# A closure or lazy body capturing a constant holds a copy of the same value, which a contract
-# in it names by the constant (`lazy loop i in [0..n) i` yielding `addr<(<? n)>`): the constant's
-# place is the copy's value. Again after the creator's facts seed the copies (fact_fork_seed).
+# A closure or lazy body capturing a stable local holds a copy of the same value, which a contract
+# in it names by the declaring local (`lazy loop i in [0..n) i`, `(g:array<int length=[rows cols]>)`):
+# the declaring local's place (and any intermediate capture in nested lambdas) is the copy's value.
 # O(captures).
 ref_capture_links=(f:int64 @s:FactState):>void=>$unsafe {
     loop cap in fns.ptr[f].caps {
         let o=int64(cap.outer)
-        if o <=? 0 or cap.inner <=? 0 or not ref_named_locals.has(o) {continue}
+        if o <=? 0 or cap.inner <=? 0 {continue}
+        let root=o
+        loop RefineTransferWord(locals.ptr[root].flags) & LF_CAPTURE not=? 0 and local_outer(root) >? 0 {root=local_outer(root)}
+        if not ref_named_locals.has(o) and not ref_named_locals.has(root) {continue}
         let copy=fact_read(@s mk_ident_local(int64(cap.inner) locals.ptr[o].pos))
-        if copy not=? 0 {fact_bind(@s PlaceIdentity('local' RefineTransferWord(locals.ptr[o].owner) o) copy)}
+        if copy not=? 0 {
+            if ref_named_locals.has(o) {fact_bind(@s PlaceIdentity('local' RefineTransferWord(locals.ptr[o].owner) o) copy)}
+            if root not=? o and ref_named_locals.has(root) {fact_bind(@s PlaceIdentity('local' RefineTransferWord(locals.ptr[root].owner) root) copy)}
+        }
     }
 }
 refine_fact_entry=(f:int64 @s:FactState):>void=>$unsafe {
@@ -313,7 +327,11 @@ ref_capture_entry=(f:int64 @s:FactState):>void=>$unsafe {
         if types.ptr[t].kind not=? 'refined' {continue}
         let closed=true
         loop atom in ref_predicates[RefineTransferWord(types.ptr[t].st)] {
-            if atom.a.kind >? 1 or atom.b.kind >? 1 {closed=false}
+            let ka=atom.a.kind
+            let kb=atom.b.kind
+            let ok_a=ka <=? 1 or ka =? 10 or ka =? 3 and ref_named_locals.has(atom.a.value)
+            let ok_b=kb <=? 1 or kb =? 10 or kb =? 3 and ref_named_locals.has(atom.b.value)
+            if not ok_a or not ok_b {closed=false}
         }
         if not closed {continue}
         let value=fact_read(@s mk_ident_local(inner locals.ptr[inner].pos))

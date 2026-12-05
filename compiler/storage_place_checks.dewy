@@ -34,11 +34,28 @@ StoragePlaceChecksWord:type=int64<overflow='wrap'>
 # contract's position and the binding it constrains. A write of one is an
 # error, so a contract always names its binding's one value. Per compilation.
 let place_stable_deps:dict<int64 array<int64>>=[]
+let place_stable_global_deps:dict<int64 array<int64>>=[]
 place_stable_reset=():>void=>{
     if place_stable_deps.length >? 0 {place_stable_deps=[]}
+    if place_stable_global_deps.length >? 0 {place_stable_global_deps=[]}
 }
 place_stable_note=(l:StoragePlaceChecksWord at:StoragePlaceChecksWord declaring:StoragePlaceChecksWord):>void=>$unsafe {
     if not place_stable_deps.has(l) {place_stable_deps[l]=[at declaring]}
+}
+place_stable_global=(g:StoragePlaceChecksWord):>bool=>{
+    place_stable_global_deps.length >? 0 and place_stable_global_deps.has(g)
+}
+place_stable_global_note=(g:StoragePlaceChecksWord at:StoragePlaceChecksWord declaring:StoragePlaceChecksWord):>void=>$unsafe {
+    if not place_stable_global_deps.has(g) {place_stable_global_deps[g]=[at declaring]}
+}
+place_stable_global_write=(g:StoragePlaceChecksWord pos:StoragePlaceChecksWord):>void=>$unsafe {
+    if not place_stable_global_deps.has(g) {return}
+    let dep=place_stable_global_deps[g]
+    let nm=name_of(StoragePlaceChecksWord(globals.ptr[g].name))
+    let whose=if dep[1] not=? 0 {" of '{name_of(dep[1])}'"} else {""}
+    err_notes.push([dep[0] "note: the contract{whose} names '{nm}' here"])
+    err_notes.push([(-1) "help: a contract names a module binding the program never changes: pass it in as a parameter, or bind an unchanged copy"])
+    fatal(pos "'{nm}' is changed here, but a contract names it")
 }
 place_stable_write=(l:StoragePlaceChecksWord pos:StoragePlaceChecksWord):>void=>$unsafe {
     if not place_stable_deps.has(l) {return}
@@ -104,6 +121,7 @@ check_place_ident_rare=(n:int64 l:StoragePlaceChecksWord f0:StoragePlaceChecksWo
     if rf & (LF_CAPTURE | LF_VALUECAP) =? LF_CAPTURE | LF_VALUECAP and implicit_capture(r) {implicit_capture_write(r if place_write_pos_slot not=? 0 {place_write_pos_slot} else {nodes.ptr[n].pos})}
     let ag:StoragePlaceChecksWord=if rf & LF_ALIAS not=? 0 {alias_global(r)} else {-1}
     if ag >=? 0 and readonly_global(ag) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}'")}
+    if ag >=? 0 and place_stable_global_deps.length >? 0 {place_stable_global_write(ag nodes.ptr[n].pos)}
     if rf & LF_PARAM not=? 0 and rf & LF_MUTPARAM =? 0 and not consumed_receiver(r) {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); place_fatal(nodes.ptr[n].pos "cannot modify parameter '{nm}' (parameters are read-only; {jd(nodes.ptr[n].pos "mark it `mut`" "take it by place, `@{nm}`,")} or copy it with `let {nm} = {nm}`)")}
     if rf & LF_BYREF not=? 0 and via_closure {let nm=name_of(StoragePlaceChecksWord(locals.ptr[l].name)); fatal(nodes.ptr[n].pos "cannot modify loop variable '{nm}', a copy of an element, and the function changing it runs later: capture the element's position and update `xs[i]` in the function")}
     if rf & LF_BYREF not=? 0 {place_fatal(nodes.ptr[n].pos "cannot modify loop variable '{name_of(StoragePlaceChecksWord(locals.ptr[l].name))}' (use `{mutable_loop_syntax(nodes.ptr[n].pos)}` to modify elements)")}
@@ -210,6 +228,7 @@ check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
     if n <? -999999 {check_place_global(0 for_mut); return}
     let g=StoragePlaceChecksWord(nodes.ptr[n].sym)
     if readonly_global(g) {place_fatal(nodes.ptr[n].pos "cannot modify const '{name_of(StoragePlaceChecksWord(nodes.ptr[n].name))}'")}
+    if place_stable_global_deps.length >? 0 {place_stable_global_write(g nodes.ptr[n].pos)}
     if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
     if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
     if for_mut and not is_map_type(ntype(n)) {globals[g].exposed = true}
