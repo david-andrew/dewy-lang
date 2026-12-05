@@ -264,7 +264,9 @@ function activate(context, vscode) {
                 const items = Array.isArray(result) ? result : result.items || [];
                 return new vscode.CompletionList(items.map((item) => {
                     // LSP kinds are one-based; VS Code's corresponding enum is zero-based.
-                    const completion = new vscode.CompletionItem(item.label, (item.kind || 1) - 1);
+                    // (a symbol's, `\Delta`: the symbol itself beside it)
+                    const label = item.labelDetails ? { label: item.label, ...item.labelDetails } : item.label;
+                    const completion = new vscode.CompletionItem(label, (item.kind || 1) - 1);
                     completion.detail = item.detail;
                     completion.sortText = item.sortText;
                     completion.filterText = item.filterText;
@@ -277,7 +279,7 @@ function activate(context, vscode) {
                     return completion;
                 }), result.isIncomplete || false);
             },
-        }, '.', '$', '/', '"'),
+        }, '.', '$', '/', '"', '\\'),
         vscode.languages.registerRenameProvider(selector, {
             async prepareRename(doc, pos, token) {
                 if (!ready()) throw new Error('The Dewy language server is not running.');
@@ -299,14 +301,17 @@ function activate(context, vscode) {
                     const documentation = item.documentation?.value ?? item.documentation;
                     const signature = new vscode.SignatureInformation(item.label,
                         documentation ? new vscode.MarkdownString(documentation) : undefined);
-                    signature.parameters = (item.parameters || []).map((p) => new vscode.ParameterInformation(p.label));
+                    signature.parameters = (item.parameters || []).map((p) => new vscode.ParameterInformation(p.label,
+                        p.documentation ? new vscode.MarkdownString(p.documentation.value ?? p.documentation) : undefined));
+                    // (each form's own: a rest parameter stays active past its first argument)
+                    if (typeof item.activeParameter === 'number') signature.activeParameter = item.activeParameter;
                     return signature;
                 });
                 help.activeSignature = result.activeSignature || 0;
                 help.activeParameter = result.activeParameter || 0;
                 return help;
             },
-        }, { triggerCharacters: ['('], retriggerCharacters: [' ', ')', '='] }),
+        }, { triggerCharacters: ['(', ' '], retriggerCharacters: [')', '='] }),
         vscode.languages.registerInlayHintsProvider(selector, {
             onDidChangeInlayHints: results.event,
             async provideInlayHints(doc, visible, token) {
@@ -384,6 +389,7 @@ function activate(context, vscode) {
         old?.stop();
     } };
     context.subscriptions.push(active);
+    require('./core-symbols').activate(context, vscode, ask);
     start();
 }
 

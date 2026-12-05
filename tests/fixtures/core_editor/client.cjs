@@ -61,6 +61,13 @@ class SemanticTokens { constructor(data) { this.data = data; } }
 class SemanticTokensLegend { constructor(tokenTypes, tokenModifiers) { Object.assign(this, { tokenTypes, tokenModifiers }); } }
 class CodeAction { constructor(title, kind) { Object.assign(this, { title, kind }); } }
 class SymbolInformation { constructor(name, kind, containerName, location) { Object.assign(this, { name, kind, containerName, location }); } }
+class ThemeIcon { constructor(id) { this.id = id; } }
+let clipboard = '';
+let quick = null;
+const createQuickPick = () => (quick = {
+    items: [], selectedItems: [], show() {}, hide() {}, dispose() {},
+    onDidAccept: (fn) => { quick.accept = fn; }, onDidTriggerItemButton: (fn) => { quick.button = fn; }, onDidHide: () => {},
+});
 class CodeLens { constructor(range, command) { Object.assign(this, { range, command }); } }
 class DocumentSymbol {
     constructor(name, detail, kind, range, selectionRange) {
@@ -71,7 +78,9 @@ const vscode = {
     Position, Range, Location, Diagnostic, MarkdownString, Hover, CompletionItem, CompletionList, TextEdit, DocumentHighlight, DocumentSymbol, Uri: { parse: uri },
     EventEmitter, WorkspaceEdit, SignatureHelp, SignatureInformation, ParameterInformation, InlayHint, SemanticTokens,
     SemanticTokensLegend, CodeAction, CodeActionKind: { QuickFix: 'quickfix' }, SymbolInformation, CodeLens,
-    window: { createOutputChannel: () => ({ ...disposable, append: (s) => log.push(s), appendLine: (s) => log.push(s) }) },
+    ThemeIcon, QuickPickItemKind: { Separator: -1 }, env: { clipboard: { writeText: async (text) => { clipboard = text; } } },
+    window: { createOutputChannel: () => ({ ...disposable, append: (s) => log.push(s), appendLine: (s) => log.push(s) }),
+        createQuickPick, setStatusBarMessage: () => disposable, showWarningMessage: (m) => log.push(m), activeTextEditor: undefined },
     languages: {
         createDiagnosticCollection: () => ({
             ...disposable,
@@ -85,11 +94,11 @@ const vscode = {
         registerDocumentSymbolProvider: (_selector, p) => { providers.symbols = p; return disposable; },
         registerDocumentFormattingEditProvider: (_selector, p) => { providers.formatting = p; return disposable; },
         registerCompletionItemProvider: (_selector, p, ...triggers) => {
-            assert.deepEqual(triggers, ['.', '$', '/', '"']); providers.completion = p; return disposable;
+            assert.deepEqual(triggers, ['.', '$', '/', '"', '\\']); providers.completion = p; return disposable;
         },
         registerRenameProvider: (_selector, p) => { providers.rename = p; return disposable; },
         registerSignatureHelpProvider: (_selector, p, metadata) => {
-            assert.deepEqual(metadata.triggerCharacters, ['(']); providers.signature = p; return disposable;
+            assert.deepEqual(metadata.triggerCharacters, ['(', ' ']); providers.signature = p; return disposable;
         },
         registerInlayHintsProvider: (_selector, p) => { providers.inlay = p; return disposable; },
         registerDocumentSemanticTokensProvider: (_selector, p, legend) => {
@@ -110,7 +119,8 @@ const vscode = {
         onDidGrantWorkspaceTrust: on('trust'), onDidChangeWorkspaceFolders: on('folders'),
     },
 };
-const context = { subscriptions: [] };
+const remembered = new Map();
+const context = { subscriptions: [], globalState: { get: (k, d) => remembered.get(k) ?? d, update: async (k, v) => { remembered.set(k, v); } } };
 async function until(predicate) {
     const deadline = Date.now() + 8000;
     while (!predicate()) {
@@ -150,7 +160,8 @@ async function change(text, predicate) {
         const highlights = () => providers.highlights.provideDocumentHighlights(document, new Position(2, 9));
         const occurrences = await highlights();
         assert.deepEqual(occurrences.map((item) => item.range), refs.map((item) => item.range));
-        assert(occurrences.every((item) => item.kind === 0)); // VS Code Text
+        // (VS Code Write where the name is declared, Read where it is used)
+        assert.deepEqual(occurrences.map((item) => item.kind), [2, 1]);
         const symbols = () => providers.symbols.provideDocumentSymbols(document);
         const outline = await symbols();
         assert.deepEqual(outline.map((item) => [item.name, item.kind]), [['answer', 12], ['main', 11]]);
@@ -232,6 +243,27 @@ async function change(text, predicate) {
         assert.equal(notices.at(-1)[0].range.start.line, 1);
         await change('main=()=>{', (ds) => ds.length > 0 && !ds[0].message.includes('unknown_editor'));
         assert.deepEqual(await format(), []);
+        // Symbols: `\De` completes to Δ beside its name; the picker inserts at the cursors, or copies.
+        await change('main=()=>{\n    let x=\\De\n}', (ds) => ds.length > 0);
+        const escapes = await providers.completion.provideCompletionItems(document, new Position(1, 13));
+        const delta = escapes.items.find((item) => item.label.label === '\\Delta');
+        assert.equal(delta.label.description, 'Δ');
+        assert.equal(delta.insertText, 'Δ');
+        assert.deepEqual([delta.range.start.character, delta.range.end.character], [10, 13]);
+        const inserted = [];
+        vscode.window.activeTextEditor = { document: { isClosed: false }, selections: [new Range(new Position(0, 0), new Position(0, 0))],
+            edit: async (fn) => { fn({ replace: (_selection, text) => inserted.push(text) }); return true; } };
+        await commands.get('dewy.insertSymbol')();
+        const capital = quick.items.find((item) => item.description === '\\Delta');
+        assert.equal(capital.label, 'Δ');
+        quick.selectedItems = [capital];
+        await quick.accept();
+        assert.deepEqual(inserted, ['Δ']);
+        await commands.get('dewy.insertSymbol')();
+        assert.deepEqual(quick.items.slice(0, 2).map((item) => item.label), ['recently used', 'Δ']);
+        await quick.button({ item: quick.items.find((item) => item.description === '\\pi') });
+        assert.equal(clipboard, 'π');
+        vscode.window.activeTextEditor = undefined;
         await change('main=()=>42', (ds) => ds.length === 0);
         const seen = notices.length;
         commands.get('dewy.core.restartServer')();

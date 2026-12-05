@@ -1,0 +1,172 @@
+$runtime_checks
+# Which forms of a function family a call fits, from what its text says so far: explicit type
+# arguments (only a generic form takes them), how many arguments it gives (no more than a
+# form's parameters but for a rest parameter; a whole call at least its required ones), and the
+# type annotated on the name it is assigned to. Hover lists the forms that fit; signature help
+# opens at the one that fits best.
+
+from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
+from p"@lib/core/str.jo" import (starts_with trim)
+from p"checks_text.dewy" import (byte_find byte_rfind)
+from p"lexer_helpers.dewy" import (is_ident_char)
+from p"lsp_requests.dewy" import (dewy_arg_at sig_params str_mask)
+
+LspFormWord:type=int64<overflow='wrap'>
+# What a call says so far. args: how many arguments it gives (-1: not known, as with a spread);
+# whole: its `)` is written; want: the type annotated on the name it is assigned to ("" if none).
+CallSays:type=[
+    typed:bool=false
+    args:int64=0
+    whole:bool=false
+    want:string=""
+]
+# A call of the name at [s, e) in text, as far as it is written: f, f<T>, f(a b), f<T>(a b);
+# receiver: written x.f(…) with x a value, the first argument. A bare name (no type arguments, no
+# parentheses) has args -1.
+call_says=(text:string s:LspFormWord e:LspFormWord receiver:bool):>CallSays=>{
+    let n=(text as array<uint8>).length
+    let j=e
+    let typed=false
+    if j <? n and (text as array<uint8>)[j] =? b'<' {
+        let g=type_args_end(text j)
+        if g <? 0 {return CallSays(typed=false args=(-1) whole=false want="")}
+        typed=true
+        j=g
+    }
+    let want=want_of(text s)
+    if j >=? n or (text as array<uint8>)[j] not=? b'(' {return CallSays(typed=typed args=(-1) whole=false want=want)}
+    # (its `)`, past strings, comments and nested brackets)
+    let m=str_mask(text min(n j + 20000) true)
+    let k=j + 1
+    let depth:LspFormWord=0
+    let close:LspFormWord=-1
+    loop k <? m.length - 1 {
+        if m[k] not=? 0 and m[k + 1] not=? 0 {
+            k += 1
+            continue
+        }
+        let c=(text as array<uint8>)[k]
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1} else if c =? b')' or c =? b']' or c =? b'}' {
+            if depth =? 0 {
+                close=k
+                break
+            }
+            depth -= 1
+        }
+        k += 1
+    }
+    if close <? 0 {return CallSays(typed=typed args=(-1) whole=false want=want)}
+    let inner=trim(__str_slice(text j + 1 close))
+    let args:LspFormWord=0
+    if byte_find(inner "...") >=? 0 {args=-1} else if (inner as array<uint8>).length >? 0 {
+        let b=close
+        loop b >? j + 1 and ((text as array<uint8>)[b - 1] =? b' ' or (text as array<uint8>)[b - 1] =? b'\n' or (text as array<uint8>)[b - 1] =? b'\r' or (text as array<uint8>)[b - 1] =? b'\t') {b -= 1}
+        args=dewy_arg_at(text m j + 1 b)[0] + 1
+    }
+    if receiver and args >=? 0 {args += 1}
+    CallSays(typed=typed args=args whole=true want=want)
+}
+# Past the type arguments that start at j (`<`), or -1: `<?`, `>=?` are comparisons, `=>` and
+# `:>` arrows.
+type_args_end=(text:string j:LspFormWord):>int64=>{
+    let n=(text as array<uint8>).length
+    let depth:LspFormWord=0
+    let k=j
+    loop k <? n and k <? j + 2000 {
+        let c=(text as array<uint8>)[k]
+        let next=if k + 1 <? n {(text as array<uint8>)[k + 1]} else {b' '}
+        let prev=if k >? 0 {(text as array<uint8>)[k - 1]} else {b' '}
+        if c =? b'\n' {return -1}
+        if c =? b'<' and next not=? b'?' and next not=? b'=' {depth += 1} else if c =? b'>' and next not=? b'?' and next not=? b'=' and prev not=? b':' and prev not=? b'=' {
+            depth -= 1
+            if depth =? 0 {return k + 1}
+        }
+        k += 1
+    }
+    -1
+}
+# The type annotated on the name a call starting at s is assigned to: `let g:array<T> = f(…)`
+# gives "array<T>"; "" when there is none.
+want_of=(text:string s0:LspFormWord):>string=>{
+    let s=s0
+    # (x.f(…): from x)
+    loop s >? 1 and (text as array<uint8>)[s - 1] =? b'.' and is_ident_char((text as array<uint8>)[s - 2]) {
+        s -= 1
+        loop s >? 0 and is_ident_char((text as array<uint8>)[s - 1]) {s -= 1}
+    }
+    let k=s
+    loop k >? 0 and (text as array<uint8>)[k - 1] =? b' ' {k -= 1}
+    if k <? 2 or (text as array<uint8>)[k - 1] not=? b'=' {return ""}
+    let before=(text as array<uint8>)[k - 2]
+    if before =? b'=' or before =? b'<' or before =? b'>' or before =? b'!' or before =? b':' or before =? b'?' {return ""}
+    let ls=k - 1
+    loop ls >? 0 and (text as array<uint8>)[ls - 1] not=? b'\n' {ls -= 1}
+    let head=__str_slice(text ls k - 1)
+    let h=head as array<uint8>
+    loop c in [1..h.length) {
+        if h[c] =? b':' and is_ident_char(h[c - 1]) {
+            if c + 1 <? h.length and (h[c + 1] =? b'>' or h[c + 1] =? b'=') {return ""}
+            return trim(__str_slice(head c + 1 h.length))
+        }
+        if h[c] =? b'(' or h[c] =? b'=' {return ""}
+    }
+    ""
+}
+# How well form label fits a call (declared: the form as declared, before a call's types are put
+# in): -1 when it cannot take it; otherwise higher the better its result matches the annotation.
+form_fit=(label:string declared:string says:CallSays):>int64=>{
+    let lt=byte_find(declared "=<")
+    let open=byte_find(declared "(")
+    let generic=lt >=? 0 and open >? lt
+    if says.typed and not generic {return -1}
+    let texts=sig_params(label true)[2]
+    let rest=false
+    let required:LspFormWord=0
+    loop t in texts {
+        if starts_with(t "...") {rest=true} else if not has_default(t) {required += 1}
+    }
+    if says.args >=? 0 and not rest {
+        # (a call still being written may yet have fewer: only too many rules a form out)
+        if says.whole and says.args >? texts.length or not says.whole and says.args >? max(texts.length 1) {return -1}
+    }
+    if says.whole and says.args >=? 0 and says.args <? required {return -1}
+    let fit:LspFormWord=1
+    let want=says.want
+    let r=byte_rfind(declared "):>")
+    if (want as array<uint8>).length >? 0 and r >=? 0 {
+        let ret=__str_slice(declared r + 3 (declared as array<uint8>).length)
+        let we=elem_of(want)
+        let re=elem_of(ret)
+        if (we as array<uint8>).length >? 0 and (re as array<uint8>).length >? 0 {
+            if (byte_find(want "length=") >=? 0) =? (byte_find(ret "length=") >=? 0) {fit += 2}
+            if we =? re {fit += 2} else if generic and split(__str_slice(declared lt + 2 open - 1) " ").contains(re) {fit += 1}
+        }
+    }
+    fit
+}
+# a parameter with a default value, `b:int64=2` (not `length=[…]` inside its type, nor `>=?`)
+has_default=(t:string):>bool=>{
+    let b=t as array<uint8>
+    let depth:LspFormWord=0
+    loop k in [0..b.length) {
+        let c=b[k]
+        let next=if k + 1 <? b.length {b[k + 1]} else {b' '}
+        let prev=if k >? 0 {b[k - 1]} else {b' '}
+        if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' and next not=? b'?' and next not=? b'=' {depth += 1} else if c =? b')' or c =? b']' or c =? b'}' or c =? b'>' and next not=? b'?' and next not=? b'=' and prev not=? b':' and prev not=? b'=' {depth -= 1}
+        else if c =? b'=' and depth =? 0 and next not=? b'?' and next not=? b'=' and next not=? b'>' and prev not=? b'<' and prev not=? b'>' and prev not=? b'=' and prev not=? b'!' and prev not=? b':' {return true}
+    }
+    false
+}
+# an array type's element type, spaces dropped: array<0 | 1 length=[…]> gives "0|1"; "" if none
+elem_of=(t:string):>string=>{
+    let a=byte_find(t "<")
+    if a <? 0 {return ""}
+    let e=byte_find(t " length=" a)
+    if e <? 0 {e=byte_rfind(t ">")}
+    if e <=? a {return ""}
+    let out:array<uint8>=[]
+    loop c in (__str_slice(t a + 1 e) as array<uint8>) {
+        if c not=? b' ' {out.push(c)}
+    }
+    __str_from_bytes(out)
+}

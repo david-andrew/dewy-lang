@@ -14,13 +14,20 @@ Dewy is young and changes quickly; this extension tracks the compiler in the rep
   keywords, `$` directives, the names a module exports (`from p"model.dewy" import …`) and
   file paths in `p"…"` imports.
 - **Hover**: inferred types and signatures in Dewy notation (`array<int64>`, `<T>(x: T):>T`),
-  with the comments above a declaration as its documentation.
+  with the comments above a declaration as its documentation. On a call of a function with
+  several forms (`zeros`), the form it uses and only the others that fit what the call gives.
 - **Navigation**: Go to Definition (including into imported files and import paths), Find All
   References, highlighted occurrences, Outline and Go to Symbol in Workspace.
 - **Rename** across files, including workspace files that are not open; refused when it would
   collide with another name or touch the standard library.
 - **Signature help** for Dewy's space-separated arguments, following named arguments
-  (`f(scale=2)`) and nested calls.
+  (`f(scale=2)`) and nested calls. A function with several forms shows each as a page (↑/↓),
+  opening at the one that fits the call so far: its type arguments (`zeros<0|1>(`), the arguments
+  typed, and the type the result is assigned to.
+- **Symbols in names**: type `\Delta` and press Tab for `Δ` (Greek letters, `\_1` for `₁`,
+  `\^2` for `²`, `\hat` and other marks); in a rename's new name, `\Delta r` becomes `Δr`.
+  **Dewy: Insert Symbol…** (Ctrl+K then `\`; ⌘K `\` on macOS) searches them by name, inserts one at the
+  cursors, or copies it with its copy button for anywhere else.
 - **Semantic highlighting**: parameters, locals, fields, functions, methods, types and library
   names, with declarations and constants marked.
 - **Inlay hints**: the inferred types of variables and function results.
@@ -68,6 +75,7 @@ highlighting only.
 - **Dewy: Test Current File**, **… in Release Mode**, **Dewy: Watch Tests in Current File**:
   run the file's `$test` functions in a task terminal. Watching reruns them after saved
   edits to the file, its imports or embedded assets.
+- **Dewy: Insert Symbol…** (Ctrl+K then `\`): a symbol for a name, inserted or copied
 - **Dewy: Restart Language Server**
 
 Runs and tests save open files first; compiler errors also appear in Problems. Use

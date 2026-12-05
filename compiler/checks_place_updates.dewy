@@ -38,6 +38,7 @@ from p"unit_rare.dewy" import (time_core_type)
 from p"units.jo" import (is_quantity)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
+from p"ide.jo" import (ide_dim_axes ide_on)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -435,12 +436,33 @@ local_place_decl=(s:PlaceUpdateWord):>bool=>$unsafe {
     if temp not=? 0 {nodes.ptr[s]=nodes.ptr[temp]}
     true
 }
+# (for the editor: the parameter and axis a dimension name stands for, kept by the position of
+# the name that binds it; a name bound before by something else is not noted)
+shape_dim_note=(s:PlaceUpdateWord sym:PlaceUpdateWord):>void=>$unsafe {
+    let dim=PlaceUpdateWord(nodes.ptr[s].b)
+    if dim =? 0 or nodes.ptr[dim].kind not=? 'call' or nkids(dim) <? 2 {return}
+    let note="{name_of(PlaceUpdateWord(nodes.ptr[kid(dim 0)].name))} {nodes.ptr[kid(dim 1)].ival}"
+    let at=nodes.ptr[s].pos
+    # (a function's name, as `size` is, does not stop a dimension binding it)
+    if sym not=? 0 {
+        let sk=syms.ptr[sym].kind
+        if sk =? 'type_' or sk =? 'global' or sk =? 'const_' {return}
+        if sk =? 'local' {
+            at=locals.ptr[PlaceUpdateWord(syms.ptr[sym].ref)].pos
+            if ide_dim_axes.get(at) =? none {return}
+        }
+    }
+    let was=ide_dim_axes.get(at) ?? ""
+    if (was as array<uint8>).length =? 0 {ide_dim_axes[at]=note}
+    else if not split(was "\n").contains(note) {ide_dim_axes[at]="{was}\n{note}"}
+}
 shape_dim_decl=(s:PlaceUpdateWord):>void=>$unsafe {
     nodes.ptr[s].op_ext=node_with_aux2(nodes.ptr[s].op_ext 0)
     let prev_game=game_lookup_ok
     game_lookup_ok=false
     let sym=lookup(PlaceUpdateWord(nodes.ptr[s].name))
     game_lookup_ok=prev_game
+    if ide_on {shape_dim_note(s sym)}
     if sym =? 0 {return}
     let sk=syms.ptr[sym].kind
     let dim=PlaceUpdateWord(nodes.ptr[s].b)

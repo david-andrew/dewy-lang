@@ -8,6 +8,7 @@ from p"ide_text.dewy" import (ide_params_end)
 from p"json_doc.dewy" import (json_quote)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"lsp.jo" import (Diag Hit Ref Result docs empty_main sy_dewy sy_ls sy_text)
+from p"lsp_forms.dewy" import (call_says form_fit)
 from p"lsp_handlers.dewy" import (dewy_ends_op kind_name line_of line_starts_of map_off)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in jget jint jitems jpath jpos jstr lpos_of lsp_notify lsp_reply req_off text_of text_params_doc uri_of users_dirty)
 
@@ -190,18 +191,39 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     if (doc as array<uint8>).length >? 0 {md="{md}\n---\n{doc_markdown(doc code)}"}
     # (the name's declaration shows its first form)
     let shown:LspTextWord=max(x.form 0)
-    if forms.length >=? 4 {md="{md}\n---\n{other_forms(forms shown language)}"}
+    if forms.length >=? 4 {md="{md}\n---\n{other_forms(forms shown language forms_fitting(d off forms shown))}"}
     lsp_reply(id "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}\}")
+}
+# Which of a family's forms the call of the name at off fits, by what it says (lsp_forms.dewy):
+# [] when it is a bare name, which every form fits; the form shown always does.
+forms_fitting=(d:LspTextWord off:LspTextWord forms:array<string> shown:LspTextWord):>array<bool>=>{
+    let text=docs[d].text
+    if not ends_with(docs[d].path ".dewy") {return []}
+    let s=name_start(text off)
+    let e=name_end(text off)
+    let receiver=false
+    if s >? 1 and (text as array<uint8>)[s - 1] =? b'.' {
+        let rh=ref_at(d name_start(text s - 1))
+        receiver=not (rh.found and starts_with(rh.ref.info "module "))
+    }
+    let says=call_says(text s e receiver)
+    if says.args <? 0 and not says.typed {return []}
+    let keep:array<bool>=[]
+    loop k in [0..forms.length // 2) {keep.push(k =? shown or form_fit(forms[2 * k] forms[2 * k] says) >=? 0)}
+    keep
 }
 # A family's forms other than the one shown (form; -1: all of them), each after its own
 # description as comment lines; the first 8, then how many more. forms: label, doc, label, doc, …
-other_forms=(forms:array<string> form:LspTextWord language:string):>string=>{
+# keep: which forms fit the call ([]: all of them); the others are left out, and counted.
+other_forms=(forms:array<string> form:LspTextWord language:string keep:array<bool>):>string=>{
     let n=forms.length // 2
     let lines:array<string>=[]
     let listed:LspTextWord=0
+    let fitting:LspTextWord=0
     loop k in [0..n) {
-        if k =? form {continue}
-        if listed =? 8 {break}
+        if k =? form or keep.length >? 0 and not keep[k] {continue}
+        fitting += 1
+        if listed =? 8 {continue}
         listed += 1
         # (the first form's description is the family's, shown already)
         if k >? 0 {
@@ -212,9 +234,12 @@ other_forms=(forms:array<string> form:LspTextWord language:string):>string=>{
         lines.push(forms[2 * k])
     }
     let others=if form >=? 0 {n - 1} else {n}
-    let head=if form >=? 0 {"Form {form + 1} of {n}; the others:"} else {"{n} forms:"}
+    let unfit=others - fitting
+    if unfit >? 0 and fitting =? 0 {return "Form {form + 1} of {n}, the only one that fits this call."}
+    let head=if unfit >? 0 {"Form {form + 1} of {n}; the others that fit this call:"} else if form >=? 0 {"Form {form + 1} of {n}; the others:"} else {"{n} forms:"}
     let text="{head}\n```{language}\n{join(lines "\n")}\n```"
-    if others >? listed {text="{text}\nand {others - listed} more"}
+    if fitting >? listed {text="{text}\nand {fitting - listed} more"}
+    if unfit =? 1 {text="{text}\n\n(1 other form doesn't fit this call)"} else if unfit >? 1 {text="{text}\n\n({unfit} other forms don't fit this call)"}
     text
 }
 # file:line, for messages

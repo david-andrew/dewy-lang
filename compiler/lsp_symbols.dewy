@@ -1,0 +1,157 @@
+$runtime_checks
+# Typing the symbols a name can hold (any character past ASCII is part of a name): `\Delta` then
+# Tab gives `Δ`, as in Julia and LaTeX. One table serves every way in: completion after a
+# backslash, a rename's new name (`\Delta r` there is `Δr`: the rename box is no editor, so
+# nothing completes in it), and the editor's own picker (`dewy/symbols`), which inserts a symbol
+# or copies it. Greek letters, and the marks and digits that make names (`x₁` is `x_1`, `x²`
+# is `x‾2`, `ẋ` and `x̂` are names of their own).
+
+from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
+from p"@lib/core/str.jo" import (starts_with)
+from p"json_doc.dewy" import (json_quote)
+
+LspSymbolWord:type=int64<overflow='wrap'>
+# [escape name, symbol, what it is], made once (symbol_table)
+let lsp_symbols:array<[string string string]>=[]
+symbol_table=():>array<[string string string]>=>{
+    if lsp_symbols.length >? 0 {return lsp_symbols}
+    lsp_symbols.push(["alpha" "α" "Greek small letter alpha"])
+    lsp_symbols.push(["beta" "β" "Greek small letter beta"])
+    lsp_symbols.push(["gamma" "γ" "Greek small letter gamma"])
+    lsp_symbols.push(["delta" "δ" "Greek small letter delta"])
+    lsp_symbols.push(["epsilon" "ϵ" "Greek lunate epsilon"])
+    lsp_symbols.push(["varepsilon" "ε" "Greek small letter epsilon"])
+    lsp_symbols.push(["zeta" "ζ" "Greek small letter zeta"])
+    lsp_symbols.push(["eta" "η" "Greek small letter eta"])
+    lsp_symbols.push(["theta" "θ" "Greek small letter theta"])
+    lsp_symbols.push(["vartheta" "ϑ" "Greek theta symbol"])
+    lsp_symbols.push(["iota" "ι" "Greek small letter iota"])
+    lsp_symbols.push(["kappa" "κ" "Greek small letter kappa"])
+    lsp_symbols.push(["lambda" "λ" "Greek small letter lambda"])
+    lsp_symbols.push(["mu" "μ" "Greek small letter mu (also the micro sign µ)"])
+    lsp_symbols.push(["nu" "ν" "Greek small letter nu"])
+    lsp_symbols.push(["xi" "ξ" "Greek small letter xi"])
+    lsp_symbols.push(["pi" "π" "Greek small letter pi"])
+    lsp_symbols.push(["rho" "ρ" "Greek small letter rho"])
+    lsp_symbols.push(["sigma" "σ" "Greek small letter sigma"])
+    lsp_symbols.push(["tau" "τ" "Greek small letter tau"])
+    lsp_symbols.push(["upsilon" "υ" "Greek small letter upsilon"])
+    lsp_symbols.push(["phi" "ϕ" "Greek phi symbol"])
+    lsp_symbols.push(["varphi" "φ" "Greek small letter phi"])
+    lsp_symbols.push(["chi" "χ" "Greek small letter chi"])
+    lsp_symbols.push(["psi" "ψ" "Greek small letter psi"])
+    lsp_symbols.push(["omega" "ω" "Greek small letter omega"])
+    lsp_symbols.push(["Gamma" "Γ" "Greek capital letter gamma"])
+    lsp_symbols.push(["Delta" "Δ" "Greek capital letter delta"])
+    lsp_symbols.push(["Theta" "Θ" "Greek capital letter theta"])
+    lsp_symbols.push(["Lambda" "Λ" "Greek capital letter lambda"])
+    lsp_symbols.push(["Xi" "Ξ" "Greek capital letter xi"])
+    lsp_symbols.push(["Pi" "Π" "Greek capital letter pi"])
+    lsp_symbols.push(["Sigma" "Σ" "Greek capital letter sigma"])
+    lsp_symbols.push(["Upsilon" "Υ" "Greek capital letter upsilon"])
+    lsp_symbols.push(["Phi" "Φ" "Greek capital letter phi"])
+    lsp_symbols.push(["Psi" "Ψ" "Greek capital letter psi"])
+    lsp_symbols.push(["Omega" "Ω" "Greek capital letter omega"])
+    lsp_symbols.push(["ell" "ℓ" "script small l"])
+    lsp_symbols.push(["hbar" "ħ" "h bar"])
+    lsp_symbols.push(["partial" "∂" "partial differential"])
+    lsp_symbols.push(["nabla" "∇" "nabla"])
+    lsp_symbols.push(["degree" "°" "degree sign (the units module's °, °C, °F)"])
+    lsp_symbols.push(["prime" "′" "prime: x′"])
+    lsp_symbols.push(["_0" "₀" "subscript 0: x₀ is x_0"])
+    lsp_symbols.push(["_1" "₁" "subscript 1: x₁ is x_1"])
+    lsp_symbols.push(["_2" "₂" "subscript 2: x₂ is x_2"])
+    lsp_symbols.push(["_3" "₃" "subscript 3: x₃ is x_3"])
+    lsp_symbols.push(["_4" "₄" "subscript 4: x₄ is x_4"])
+    lsp_symbols.push(["_5" "₅" "subscript 5: x₅ is x_5"])
+    lsp_symbols.push(["_6" "₆" "subscript 6: x₆ is x_6"])
+    lsp_symbols.push(["_7" "₇" "subscript 7: x₇ is x_7"])
+    lsp_symbols.push(["_8" "₈" "subscript 8: x₈ is x_8"])
+    lsp_symbols.push(["_9" "₉" "subscript 9: x₉ is x_9"])
+    lsp_symbols.push(["_i" "ᵢ" "subscript i: xᵢ (not x_i)"])
+    lsp_symbols.push(["_j" "ⱼ" "subscript j: xⱼ (not x_j)"])
+    lsp_symbols.push(["_k" "ₖ" "subscript k: xₖ (not x_k)"])
+    lsp_symbols.push(["_n" "ₙ" "subscript n: xₙ (not x_n)"])
+    lsp_symbols.push(["^0" "⁰" "superscript 0: x⁰ is x‾0"])
+    lsp_symbols.push(["^1" "¹" "superscript 1: x¹ is x‾1"])
+    lsp_symbols.push(["^2" "²" "superscript 2: x² is x‾2"])
+    lsp_symbols.push(["^3" "³" "superscript 3: x³ is x‾3"])
+    lsp_symbols.push(["^4" "⁴" "superscript 4: x⁴ is x‾4"])
+    lsp_symbols.push(["^5" "⁵" "superscript 5: x⁵ is x‾5"])
+    lsp_symbols.push(["^6" "⁶" "superscript 6: x⁶ is x‾6"])
+    lsp_symbols.push(["^7" "⁷" "superscript 7: x⁷ is x‾7"])
+    lsp_symbols.push(["^8" "⁸" "superscript 8: x⁸ is x‾8"])
+    lsp_symbols.push(["^9" "⁹" "superscript 9: x⁹ is x‾9"])
+    lsp_symbols.push(["hat" "\u{302}" "combining hat, after a letter: x̂"])
+    lsp_symbols.push(["bar" "\u{304}" "combining bar, after a letter: x̄"])
+    lsp_symbols.push(["dot" "\u{307}" "combining dot, after a letter: ẋ"])
+    lsp_symbols.push(["ddot" "\u{308}" "combining two dots, after a letter: ẍ"])
+    lsp_symbols.push(["tilde" "\u{303}" "combining tilde, after a letter: x̃"])
+    lsp_symbols
+}
+# (the characters an escape's name is made of)
+symbol_name_byte=(c:uint8):>bool=>{
+    c >=? b'a' and c <=? b'z' or c >=? b'A' and c <=? b'Z' or c >=? b'0' and c <=? b'9' or c =? b'_' or c =? b'^'
+}
+# Where the escape being typed at off starts (its `\`), or -1.
+symbol_escape_start=(text:string off:LspSymbolWord):>int64=>{
+    let a=off
+    loop a >? 0 and off - a <? 16 and symbol_name_byte((text as array<uint8>)[a - 1]) {a -= 1}
+    if a >? 0 and (text as array<uint8>)[a - 1] =? b'\\' {a - 1} else {-1}
+}
+# The completion items for the escape typed so far (prefix: what follows its `\`), each replacing
+# range (a JSON range) with its symbol; filtered by prefix, ignoring case.
+symbol_items=(prefix:string range:string):>array<string>=>{
+    let items:array<string>=[]
+    let low=lower_ascii(prefix)
+    loop k in 0.. and [name sym what] in symbol_table() {
+        if not starts_with(lower_ascii(name) low) {continue}
+        let key="\\{name}"
+        let first=if starts_with(name prefix) {"0"} else {"1"}
+        let order="{first}{1000 + k}"
+        items.push("\{\"label\":{json_quote(key)},\"labelDetails\":\{\"description\":{json_quote(sym)}\},\"kind\":1,\"detail\":{json_quote("{sym}  {what}")},\"filterText\":{json_quote(key)},\"sortText\":{json_quote(order)},\"textEdit\":\{\"range\":{range},\"newText\":{json_quote(sym)}\}\}")
+    }
+    items
+}
+lower_ascii=(s:string):>string=>{
+    let out:array<uint8>=[]
+    loop c in (s as array<uint8>) {out.push(if c >=? b'A' and c <=? b'Z' {c + 32} else {c})}
+    __str_from_bytes(out)
+}
+# A new name with its escapes written as symbols: `\Delta` is `Δ`, the longest escape name that
+# starts there (`\Deltar` is `Δr`); a backslash naming none stays.
+expand_symbols=(name:string):>string=>{
+    let b=name as array<uint8>
+    if (b.index_of(b'\\') ?? (-1)) <? 0 {return name}
+    let out=""
+    let i:LspSymbolWord=0
+    loop i <? b.length {
+        if b[i] =? b'\\' {
+            let best:LspSymbolWord=-1
+            let len:LspSymbolWord=0
+            loop k in 0.. and [nm _sym _what] in symbol_table() {
+                let n=(nm as array<uint8>).length
+                if n >? len and i + 1 + n <=? b.length and __str_slice(name i + 1 i + 1 + n) =? nm {
+                    best=k
+                    len=n
+                }
+            }
+            if best >=? 0 {
+                out="{out}{symbol_table()[best][1]}"
+                i += 1 + len
+                # (a space after an escape ends it, as `\Delta r`)
+                if i <? b.length and b[i] =? b' ' {i += 1}
+                continue
+            }
+        }
+        out="{out}{__str_slice(name i i + 1)}"
+        i += 1
+    }
+    out
+}
+# The table, for the editor's picker: [{"name":…,"symbol":…,"description":…}, …]
+symbols_json=():>string=>{
+    let parts:array<string>=[]
+    loop [name sym what] in symbol_table() {parts.push("\{\"name\":{json_quote(name)},\"symbol\":{json_quote(sym)},\"description\":{json_quote(what)}\}")}
+    "[{join(parts ",")}]"
+}

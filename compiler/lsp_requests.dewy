@@ -11,9 +11,11 @@ from p"ide_text.dewy" import (ide_comment_end ide_str_start)
 from p"json_doc.dewy" import (json_quote)
 from p"lex.jo" import (keywords)
 from p"lexer_helpers.dewy" import (is_ident_char)
-from p"lsp.jo" import (Decl Diag Hit Item Result SemTok Use docs empty_main lsp_stop no_items root_lib sy_container sy_dewy sy_ok ws_files)
+from p"lsp.jo" import (Decl Diag Hit Item Ref Result SemTok Use docs empty_main lsp_stop no_items root_lib sy_container sy_dewy sy_ok ws_files)
 from p"lsp_drive.dewy" import (run_child)
 from p"lsp_fixes.dewy" import (split_pos take_lines)
+from p"lsp_forms.dewy" import (CallSays form_fit want_of)
+from p"lsp_symbols.dewy" import (symbol_escape_start symbol_items)
 from p"lsp_handlers.dewy" import (blank_out block_end comp_kind comp_words dewy_ends_op has_word line_starts_of refresh sem_type sym_json unmap_off wide_of ws_ensure_scanned)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in in_comment_or_str jpath jpos jstr lpos_of lsp_input_ready lsp_reply open_doc_at req_off text_of text_params_doc)
 from p"lsp_text.dewy" import (count_lead count_trail dewy_joins doc_markdown fn_decl_at ident_prefix indent_of name_end name_start param_doc ref_at shown_name skip_blanks utf16_units)
@@ -283,6 +285,15 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let off=req_off(d params)
     let paths=import_paths(d off)
     if (paths as array<uint8>).length >? 0 {return lsp_reply(id paths)}
+    # (`\Delta`: a symbol, lsp_symbols.dewy; not in strings, where `\` escapes)
+    if ends_with(docs[d].path ".dewy") {
+        let es=symbol_escape_start(text off)
+        if es >=? 0 and not in_comment_or_str(text es true) {
+            let ls=line_starts_of(text)
+            let range="\{\"start\":{jpos(lpos_of(text ls es))},\"end\":{jpos(lpos_of(text ls off))}\}"
+            return lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{join(symbol_items(__str_slice(text es + 1 off) range) ",")}]\}")
+        }
+    }
     # (typed / or ": only paths are wanted; $: directives)
     let trig=jstr(jpath(params "context" "triggerCharacter"))
     if (trig =? "/" or trig =? "\"") or trig =? "$" and (off <? 1 or (text as array<uint8>)[off - 1] not=? b'$') {return lsp_reply(id no_items)}
@@ -431,13 +442,15 @@ dewy_arg_at=(text:string m:array<uint8> a:LspRequestWord b:LspRequestWord):>[int
     }
     [index name]
 }
-# the parameters of a signature label (UTF-16 offsets [start, end] of each, and their names):
-# Dewy's are separated by spaces, (a:int64 @b:T c=…); the implementation language's by commas
-sig_params=(label:string dewy:bool):>[array<string> array<string>]=>{
+# the parameters of a signature label (UTF-16 offsets [start, end] of each, their names, and
+# their text): Dewy's are separated by spaces, (a:int64 @b:T c=…); the implementation
+# language's by commas
+sig_params=(label:string dewy:bool):>[array<string> array<string> array<string>]=>{
     let ps:array<string>=[]
     let names:array<string>=[]
+    let texts:array<string>=[]
     let a=find_byte(label b'(')
-    if a <? 0 {return [ps names]}
+    if a <? 0 {return [ps names texts]}
     let lm=str_mask(label (label as array<uint8>).length)
     let k=a + 1
     let dep:LspRequestWord=0
@@ -453,7 +466,7 @@ sig_params=(label:string dewy:bool):>[array<string> array<string>]=>{
         if cmp {}
         else if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' and dewy {dep += 1} else if c =? b')' or c =? b']' or c =? b'}' or c =? b'>' and dewy and (label as array<uint8>)[k - 1] not=? b':' and (label as array<uint8>)[k - 1] not=? b'=' {
             if dep =? 0 {
-                sig_param(label st k @ps @names)
+                sig_param(label st k @ps @names @texts)
                 break
             }
             dep -= 1
@@ -468,24 +481,62 @@ sig_params=(label:string dewy:bool):>[array<string> array<string>]=>{
                 if pv <? st or nx >=? (label as array<uint8>).length {split=false} else if dewy_op_byte((label as array<uint8>)[pv]) and not ((label as array<uint8>)[pv] =? b'>' and pv >? st and (label as array<uint8>)[pv - 1] not=? b':' and (label as array<uint8>)[pv - 1] not=? b'-' and (label as array<uint8>)[pv - 1] not=? b'=') or (label as array<uint8>)[nx] =? b'=' or (label as array<uint8>)[nx] =? b':' or (label as array<uint8>)[nx] =? b'|' or (label as array<uint8>)[nx] =? b'&' or (label as array<uint8>)[nx] =? b')' or (label as array<uint8>)[nx] >=? 0x80 {split=false}
             }
             if split {
-                sig_param(label st k @ps @names)
+                sig_param(label st k @ps @names @texts)
                 st=k + 1
             }
         }
         k += 1
     }
-    [ps names]
+    [ps names texts]
 }
-sig_param=(label:string x:LspRequestWord y:LspRequestWord @ps:array<string> @names:array<string>):>void=>{
+sig_param=(label:string x:LspRequestWord y:LspRequestWord @ps:array<string> @names:array<string> @texts:array<string>):>void=>{
     let x0=x + count_lead(label x)
     let y0=y - count_trail(label y)
     if y0 <=? x0 {return}
     ps.push("[{utf16_units(label 0 x0)},{utf16_units(label 0 y0)}]")
+    texts.push(__str_slice(label x0 y0))
     let q=x0
     if (label as array<uint8>)[q] =? b'@' {q += 1}
     let e=q
     loop e <? y0 and is_ident_char((label as array<uint8>)[e]) {e += 1}
     names.push(__str_slice(label q e))
+}
+# A call still being written, `f(a ` with its `)` to come, may not check, so its name refers to
+# nothing yet: the reference at s once the text is closed at off (what its line, from the call's
+# `(` at i, opened; the rest of the line left out). The last such check is kept.
+let sig_closed_text=""
+let sig_closed_res=Result()
+ref_closed=(d:LspRequestWord s:LspRequestWord i:LspRequestWord off:LspRequestWord m:array<uint8>):>Hit=>{
+    let text=docs[d].text
+    let n=(text as array<uint8>).length
+    let ls0=min(i off)
+    loop ls0 >? 0 and (text as array<uint8>)[ls0 - 1] not=? b'\n' {ls0 -= 1}
+    let le=off
+    loop le <? n and (text as array<uint8>)[le] not=? b'\n' {le += 1}
+    let closers=""
+    loop k in [ls0..off) {
+        if m[k] not=? 0 and m[k + 1] not=? 0 {continue}
+        let c=(text as array<uint8>)[k]
+        if c =? b'(' {closers="){closers}"} else if c =? b'[' {closers="]{closers}"}
+        else if c =? b'\{' {closers="\}{closers}"} else if (c =? b')' or c =? b']' or c =? b'}') and (closers as array<uint8>).length >? 0 {closers=__str_slice(closers 1 (closers as array<uint8>).length)}
+    }
+    if (closers as array<uint8>).length =? 0 {return Hit(false Ref() Result())}
+    let closed="{__str_slice(text 0 off)}{closers}{__str_slice(text le n)}"
+    if closed not=? sig_closed_text {
+        ide_texts[docs[d].path]=closed
+        let r=check_doc(docs[d].path (-1) false false)
+        ide_texts[docs[d].path]=text
+        if lsp_stop not=? 0 {return Hit(false Ref() Result())}
+        sig_closed_text=closed
+        sig_closed_res=r
+    }
+    let r=sig_closed_res
+    let f=file_in(r docs[d].path)
+    if f <? 0 {return Hit(false Ref() Result())}
+    loop x in r.refs {
+        if x.file =? f and s >=? x.off and s <=? x.off + x.len {return Hit(true x r)}
+    }
+    Hit(false Ref() Result())
 }
 on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let d=text_params_doc(params)
@@ -536,6 +587,7 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if s =? e {return lsp_reply(id "null")}
     if docs[d].dirty and not lsp_input_ready() {refresh(d)}
     let h=ref_at(d s)
+    if not h.found {h=ref_closed(d s i off m)}
     if not h.found {return lsp_reply(id "null")}
     let dc=h.res.decls.get(h.ref.decl) ?? Decl()
     let fl=h.res.forms.get(h.ref.decl) ?? []
@@ -582,44 +634,52 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
             if rh.found and starts_with(rh.ref.info "module ") {active -= 1}
         }
     }
-    # (the form shown first: the one the call resolves to, while what is typed fits it; else the
-    # first whose parameters reach the argument typed, generic when type arguments are given)
-    let counts:array<int64>=[]
-    let fits:array<bool>=[]
+    # (the forms that can take explicit type arguments, when the call gives them; first the one that
+    # fits best: its parameters reach the argument typed, and its result matches the annotation the
+    # call is assigned to; of those, the one the call resolves to)
+    let says=CallSays(typed=typed args=active + 1 whole=false want=if dewy {want_of(text s)} else {""})
+    let fit:array<int64>=[]
+    let shown:array<int64>=[]
     loop k in [0..labels.length) {
         let n=sig_params(labels[k] dewy)[0].length
-        # (a rest parameter, `...dims`, reaches every argument after it)
-        if byte_find(labels[k] "(...") >=? 0 or byte_find(labels[k] " ...") >=? 0 {n=max(n active + 1)}
-        counts.push(n)
-        let generic=byte_find(declared[k] "=<") >=? 0 and byte_find(declared[k] "=<") <? find_byte(declared[k] b'(')
-        fits.push((active <? n or active =? 0 and n =? 0) and (not typed or generic or labels.length =? 1))
+        let f=if dewy {form_fit(labels[k] declared[k] says)} else if active <? n or active =? 0 and n =? 0 {1} else {-1}
+        if dewy and typed and labels.length >? 1 and f <? 0 and form_fit(labels[k] declared[k] CallSays(typed=true args=(-1) whole=false want="")) <? 0 {continue}
+        fit.push(f)
+        shown.push(k)
     }
-    let pick:LspRequestWord=-1
-    if resolved >=? 0 and resolved <? labels.length and fits[resolved] {pick=resolved}
-    loop k in [0..labels.length) {
-        if pick <? 0 and fits[k] {pick=k}
+    if shown.length =? 0 {
+        loop k in [0..labels.length) {
+            fit.push(-1)
+            shown.push(k)
+        }
     }
-    if pick <? 0 {pick=if resolved >=? 0 and resolved <? labels.length {resolved} else {0}}
+    let pick:LspRequestWord=0
+    loop q in [0..shown.length) {
+        if fit[q] >? fit[pick] or fit[q] =? fit[pick] and shown[q] =? resolved {pick=q}
+    }
     let sigs:array<string>=[]
     let shown_active:LspRequestWord=active
-    loop k in [0..labels.length) {
+    loop q in [0..shown.length) {
+        let k=shown[q]
         let lb=labels[k]
         let sp=sig_params(lb dewy)
         let ps=sp[0]
         let act=active
         if (named as array<uint8>).length >? 0 {
-            let q=sp[1].index_of(named) ?? (-1)
-            if q >=? 0 {act=q}
+            let i=sp[1].index_of(named) ?? (-1)
+            if i >=? 0 {act=i}
         }
-        if k =? pick {shown_active=act}
+        # (past a rest parameter, `...dims`: still it)
+        if act >=? ps.length and ps.length >? 0 and starts_with(sp[2][ps.length - 1] "...") {act=ps.length - 1}
+        if q =? pick {shown_active=act}
         let pj:array<string>=[]
-        loop q in [0..ps.length) {
-            let pd=if q <? sp[1].length {param_doc(fdocs[k] lb sp[1][q])} else {""}
-            if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[q]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[q]}\}")}
+        loop i in [0..ps.length) {
+            let pd=if i <? sp[1].length {param_doc(fdocs[k] lb sp[1][i])} else {""}
+            if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[i]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[i]}\}")}
         }
         let sig="\{\"label\":{json_quote(lb)},\"parameters\":[{join(pj ",")}]"
         if (fdocs[k] as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(doc_markdown(fdocs[k] lb))}\}"}
-        if labels.length >? 1 {sig="{sig},\"activeParameter\":{act}"}
+        if shown.length >? 1 {sig="{sig},\"activeParameter\":{act}"}
         sigs.push("{sig}\}")
     }
     lsp_reply(id "\{\"signatures\":[{join(sigs ",")}],\"activeSignature\":{pick},\"activeParameter\":{shown_active}\}")
