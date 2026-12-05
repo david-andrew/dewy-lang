@@ -4,7 +4,7 @@ from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"@lib/core/os.jo" import (__ferr_none read_file)
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (ends_with is_digit replace starts_with trim)
-from p"ast.jo" import (NF_MUT has_flag kid nkids nodes)
+from p"ast.jo" import (NF_MUT dewy_param_kinds has_flag kid nkids nodes)
 from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos fns globals locals modules syms values_hint_label values_hint_pos)
 from p"checker_state.dewy" import (prelude_sym)
 from p"checks_thin_expr.dewy" import (surface_sees)
@@ -23,7 +23,7 @@ from p"ide_text.dewy" import (ide_alias_binds ide_comment_end ide_decl_of_ref id
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"module_paths.dewy" import (path_norm)
 from p"type_ops.dewy" import (type_str zonk)
-from p"types.jo" import (has_var prune tkind)
+from p"types.jo" import (has_var prune telem tkind)
 from p"util.jo" import (err_trail_fns err_trail_names files intern mkpos name_of pos_file pos_off)
 
 IdeDeclWord:type=int64<overflow='wrap'>
@@ -290,12 +290,18 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     let s="("
     loop i in [0..fns.ptr[f].ptypes.length) {
         if i >? 0 {s=if dewy {"{s} "} else {"{s}, "}}
+        # (a rest parameter as written, `...dims:int64`: its element type, not the array it gathers)
+        let kinds=if dewy {dewy_param_kinds.get(d) ?? []} else {[]}
+        let rest=i <? kinds.length and kinds[i] =? 3
+        let pt=zonk(fns.ptr[f].ptypes[i])
+        if rest and (tkind(pt) =? 'array' or tkind(pt) =? 'fixed') {pt=telem(prune(pt))}
         if i <? nkids(d) {
             if has_flag(kid(d i) NF_MUT) {s=if dewy {"{s}@"} else {"{s}mut "}}
+            if rest {s="{s}..."}
             s="{s}{name_of(IdeDeclWord(nodes.ptr[kid(d i)].name))}:"
             if not dewy {s="{s} "}
         }
-        s="{s}{ide_type_str(zonk(fns.ptr[f].ptypes[i]))}"
+        s="{s}{ide_type_str(pt)}"
         if dewy and i <? nkids(d) and nodes.ptr[kid(d i)].b not=? 0 {s="{s}={ide_default_text(kid(d i))}"}
     }
     s="{s})"

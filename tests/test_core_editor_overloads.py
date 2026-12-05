@@ -49,7 +49,7 @@ def test_hover_shows_the_form_used_then_the_others(session):
     assert 'at any rank' in text, text
     # (a generic form after type arguments: named, its refinements as written)
     text = hover(client, path, 'zeros<int64>', 1)
-    assert text.startswith('```dewy\nzeros=(dims:array<int64<(>=? 0)> length=2>):>NDArray<int64>\n```'), text
+    assert text.startswith('```dewy\nzeros=(...dims:int64<(>=? 0)>):>NDArray<int64>\n```'), text
     assert 'Form 4 of 4' in text and 'zeros=(n:int64):>array<float64>' in text, text
     assert '<refinement>' not in text, text
     # (a program's own family: each form with its own description)
@@ -74,7 +74,7 @@ def test_signature_help_offers_every_form(session):
     result = signature(client, path, SOURCE, 'zeros<int64>(size size)', len('zeros<int64>(size '), 3)
     assert result is not None and len(result['signatures']) == 4, result
     assert result['activeSignature'] == 3, result
-    assert result['signatures'][3]['label'] == 'zeros=(dims:array<int64<(>=? 0)> length=2>):>NDArray<int64>', result
+    assert result['signatures'][3]['label'] == 'zeros=(...dims:int64<(>=? 0)>):>NDArray<int64>', result
     assert all('<refinement>' not in s['label'] for s in result['signatures']), result
     # (while typing: the first form whose parameters reach the argument being typed)
     typing = SOURCE.replace('let a = zeros(size)', 'let a = zeros(size ')
