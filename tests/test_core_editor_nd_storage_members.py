@@ -25,13 +25,14 @@ def test_data_member_points_to_flatten(client, tmp_path):
                for m in found), found
 
 
-def test_storage_contract_names_size_and_length(client, tmp_path):
-    source = 'let dims:array<int64>=[-1 0]\nlet m=NDArray<int>[fill(0 __nd_count(dims)) dims]\nprintl(flatten(m .+ 1))\n'
+def test_rank_need_names_the_access(client, tmp_path):
+    source = ('make = (dims:array<int64>) => {\n    $runtime_checks\n    reshape(fill(0 4) dims...)\n}\n'
+              'main = () => {\n    let dims = [loop w in (read_line() ?? "2 2").split int64(w) ?? 1]\n'
+              '    let g = make(dims)\n    printl(g[0 0])\n}\n')
     found = messages(client, tmp_path, source, later=True)
-    text = '\n'.join(found)
-    assert 'cannot prove the elements of `m` match its dimensions: it needs `size(m) =? product(m.length)`' in text, found
-    assert 'help: use `$runtime_checks` in this block to check it at run time' in text, found
-    assert '.data' not in text and '.shape' not in text and 'contract' not in text, found
+    lines = [line for message in found for line in message.split('\n')]
+    assert any('cannot prove index is in bounds: `g[0 0]` needs `g.length.length =? 2`' in m for m in found), found
+    assert 'help: check its rank first (`if g.length.length =? 2 …`)' in lines, lines
 
 
 def test_slice_selector_says_what_it_needs(client, tmp_path):
