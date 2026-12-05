@@ -26,6 +26,7 @@
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D63 Q1a: `p"…"` starts beside the file that writes it; `Path(text)` reads user text from the working directory and replaces `p(text)`.
 - **(b) New syntax or surface:**
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
   - D41 Q1–Q3: `check_cancel()`, `protect_from_cancel(limit @work)`, `task.tasks(@body)` as ordinary calls;
@@ -48,6 +49,7 @@
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
   - D62 Q1: `for some n` after a result type whose size the function finds (`():>(array<int length=[n n]> for some n:PositiveInt) | error`).
+  - D63 Q2a: a literal as a parameter, `((0) => 0) & ((n:int) => …)`.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -69,6 +71,7 @@
   - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
   - D53 Q4: `Range` (was `IntRange`), `Interval<T>` (was `Range<T>`), `i.measure`, one `intervals` module.
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
+  - D63 Q1b: `cwd` for the working directory.
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -2512,6 +2515,50 @@ Allow `for some NAME`, `for some NAME:Type` or `for some (a b)` after a result's
 - **Unchanged:** two results already work as `return [grid size]` with `(grid size) = get_grid() or_throw`; `return (grid size)` stays an error whose message points to the bracket form.
 
 Dogfooded: 12 programs, ten at all 5s; the 4s are an offset axis (`[n (n + 1)]`) and a one-off inline bound. Tested cold (four sets of three readers): the grouped form read correctly by all three, confidence 4–5. Design, soundness rules and compiler plan: [proposals/result-sizes/round1.md](proposals/result-sizes/round1.md).
+
+---
+
+### D63. Paths start beside the file that writes them; literal parameters
+
+Your 2026 note says relative paths start at the file, with `cwd` for the working directory. This applies it to file reads and settles the hard cases.
+
+#### Q1a (a). A path written in a file starts beside that file
+
+```dewy
+lines = p"input".read_text or_throw              # beside this .dewy file, from any folder
+data = Path(argv[1]).read_text or_throw          # text from the user: from where they ran it
+p"{cwd}/report.html".write_text(page) or_throw;  # the working directory, said explicitly
+```
+
+Turn this on, and `p"…"` becomes a path literal (like `b"…"`) that the compiler folds to an absolute path beside the file it's written in, as `import p"…"` and `$include_bytes(p"…")` already resolve. Text read at run time (arguments, config, stdin) goes through `Path(text)`, which starts in the working directory as `p(text)` does today. `p(text)` is removed; the error's fix-it writes `Path(text)`.
+
+- **Rec:** yes. **Reversible:** yes.
+- **A built program** keeps the folder it was built in (absolute, folded in), so building doesn't change what it reads. Run elsewhere, it fails with `FileNotFound: /home/…/2026/03/input`; to ship data, embed it or take the path from the user. On the web, the page's root stands in for both folders.
+- **Why `Path(text)` is separate:** if `p` resolved every string beside the file, `p(argv[1])`, used at about 25 places in the repo, would silently read and write in the source folder (two of three cold readers: "very surprising"). Keeping `p(text)` for run-time text beside the literal `p"x"` was flagged by all three readers as an easy mix-up.
+- **Strongest counterargument:** `p"input"` and `Path("input")` hold the same text but name different files.
+
+#### Q1b (c). `cwd`
+
+`cwd` is the working directory as a path: `p"{cwd}/out.csv"`, `cwd.glob"*.txt"`. Your spelling; read correctly 3 of 3. `current_dir` was dropped: two of three took it for the script's folder.
+
+- **Rec:** `cwd`. **Reversible:** yes.
+
+#### Q2a (b). A literal as a parameter
+
+```dewy
+fib = ((0) => 0) & ((1) => 1) & ((n:int) => fib(n - 1) + fib(n - 2))
+cell = ((".") => 0) & (("#") => 1)
+```
+
+Allow a literal in a parameter list as shorthand for `(_:".")`, the same shorthand as the decided match arm `"." => 0`? Outside a `match` the parentheses are required, so `"a" => 1` can't be confused with the dictionary pair `"a" -> 1`.
+
+- **Rec:** yes. **Reversible:** yes.
+
+#### Taken and not asked
+
+- **A family picks its member by the argument's value at run time** when the value isn't known while compiling. Today `reason = ((_:200) => "OK") & ((code:int) => "Status {code}")` gives "OK" for `reason(200)` but "Status 200" for a variable holding 200, against the decided rule that a value behaves the same however it's produced. A value no member takes is a compile error. Implemented provisionally. Two ways now pick by value and order cases differently: a `match` takes the first arm that fits, a family the most specific member.
+
+Dogfooded: 13 path programs and 11 literal-parameter programs, all 5s but one 4 each (a shipped game can't name its executable's folder; a table that is better as a dictionary). Tested cold (four rounds of three readers): readers applied the recommended path rule 30 of 30. Design, the full table of hard cases (Windows, `..`, printing, library data files, paths passed between modules) and the implementation plan: [proposals/source-paths/round1.md](proposals/source-paths/round1.md).
 
 ---
 

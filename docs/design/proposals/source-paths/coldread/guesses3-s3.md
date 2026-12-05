@@ -1,0 +1,10 @@
+1 | /home/ana/proj/tools/data.csv | Very surprising: `p(argv[1])` resolves a user-supplied CLI argument relative to `report.dewy`'s folder instead of `cwd` (`/home/ana`); `Path(argv[1])` is needed here. | 5
+2 | /home/ana/proj/tools/input.txt | Easy to expect `cwd` (`/home/ana/input.txt`) if used to Python/C, though intentional for `p"..."`; also ties the compiled program to the source directory path. | 5
+3 | /home/ana/proj/tools/settings.toml | Easy to confuse `p("...")` with `Path("...")` and expect `cwd`-relative resolution instead of source-file-relative. | 5
+4 | /home/ana/proj/lib/words.txt | Easy to mistake the base as `cwd` (`/home/ana`) or the caller/main file (`/home/ana/proj/tools`), rather than `words.dewy`'s own folder (`/home/ana/proj/lib`). | 5
+5 | /home/ana/proj/tools/day1.txt | Easy to assume an interpolated `p"{name}.txt"` is treated like a runtime `cwd`-relative path, or overlook what happens if `name` contains `/` or `..`. | 5
+6 | /home/ana/proj/tools/out/summary.txt | Double surprise: `p(argv[2])` puts `out` under `report.dewy`'s folder instead of `cwd` (`/home/ana/out`), and `p"{dest}/summary.txt"` relies on `dest` stringifying cleanly as an absolute path. | 4
+7 | /home/ana/summary.txt | Subtle that `p"{cwd}/..."` overrides `p`'s source-relative base only because `cwd` interpolates as an absolute path (easy to wonder if `p` still prepends the source dir, or why `Path(...)` isn't used instead). | 5
+8 | /home/ana/proj/templates/page.html | Easy to misread `..` as starting from `cwd` (`/home/ana`, giving `/home/templates/page.html`) instead of `report.dewy`'s folder (`/home/ana/proj/tools`). | 5
+9 | /home/ana/proj/tools | Very surprising: `p"."` looks like "current working directory" (`/home/ana`), whereas here it means the source file's folder (`/home/ana/proj/tools`). | 5
+10 | /home/ana/proj/tools/settings.toml | Easy to think `p(s)` with a variable acts like `Path(s)` (`cwd`-relative) while only `p"..."` literals are source-relative, or to forget it uses the folder where `p` is written rather than where `s` was defined. | 5
