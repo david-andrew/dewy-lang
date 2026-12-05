@@ -6272,9 +6272,13 @@ branch's union elements hold is an array of that union: with `a:int|array<int|st
 `if a is? int [a] else a` is an `array<int|string>`. `??` also works after an optional has been narrowed
 to its value, and its fallback remains lazy.
 
-`match` supports typed bindings, literals and `_` as a fallback. Any other bare
-name arm also matches every value and binds it, with a warning: `limit => ...`
-shadows `limit` rather than comparing with it. An optional
+`match` supports typed bindings, literals and `_` as a fallback. A literal (a string,
+an integer, `true`, `false` or `none`), or literals joined with `|`, may stand bare on the
+left of an arm, inside sequence patterns too: `"quit" => ...`, `0 => ...`,
+`"+" | "-" => ...` and `("users" id) => ...` are `<"quit">`, `<0>`, `<'+'|'-'>` and
+`(<"users"> id)`. Any other bare name arm matches every value and binds it, with a
+warning; one that hides a value in scope is an error, since beside literal arms
+`limit => ...` reads as comparing with `limit`, which it does not. An optional
 payload arm such as `n:int64` also narrows the original variable or field to
 `int64` inside that arm; the binding `n` is an independent value. A union is
 written `int64|string`; union matches must cover its members or have a fallback.
@@ -6288,8 +6292,8 @@ Literal arms also work directly on unions:
 
 ```dewy
 classify = (value:int64|string):>string => match value {
-    <0> => "zero"
-    <"quit"> => "exit"
+    0 => "zero"
+    "quit" => "exit"
     n:int64 => "number {n}"
     text:string => text
 }

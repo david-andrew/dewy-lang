@@ -10394,6 +10394,35 @@ rd_dc_partial_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     ((reader_ctx.tokens[at].symbol =? 'lparen') and (dn_partial_operator(after) or ((after =? 'kw_not') and (dn_token_invert(reader_ctx.tokens[(int64<overflow='wrap'>(at) + 2)].symbol) not=? 'none'))))
 }
 
+# A bare literal pattern at the current token: one literal, a value (`plit`), or literals
+# joined with `|`, a type of those values (`ptype`), as the same in `<>` reads; 0 when the
+# token starts no literal. O(literals).
+rd_dc_bare_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int64=>$unsafe {
+    let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
+    let none_word:bool=(token.kind =? 'identifier') and (token.symbol =? 'none') and (int64<overflow='wrap'>(token.name) =? reader_ctx.reader.dn_none_id)
+    let text:bool=(token.kind =? 'quoted') and rd_dc_plain_quote(@reader_ctx token)
+    let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
+    if leaf =? 0 and (token.kind =? 'boolean' or none_word or text) {leaf = 1}
+    if leaf =? 0 {return 0}
+    let after:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
+    if after =? 'pipe' {
+        # (`"+" | "-"`, `1 | 2`: the type `<'+'|'-'>`, `<1|2>` reads)
+        reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
+        let t:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 0 pos)
+        reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
+        if t =? 0 {return 0}
+        let p:int64=node_mk(@reader_nodes 'ptype' pos)
+        reader_nodes[p].a = int32<overflow='wrap'>(t)
+        return p
+    }
+    let before:int64=reader_ctx.at
+    let value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
+    if ((value =? 0) or (reader_ctx.at not=? (int64<overflow='wrap'>(before) + int64<overflow='wrap'>(leaf)))) {return 0}
+    let p:int64=node_mk(@reader_nodes 'plit' pos)
+    reader_nodes[p].a = int32<overflow='wrap'>(value)
+    p
+}
+
 # A name binds (`_` nothing), `name:T` tests a type, `<literal>` a value (dw_pattern).
 rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
     let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
@@ -10510,6 +10539,10 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
         node_set_list(@reader_nodes @reader_ctx.stores.lists[0] p parts);
         return p
     }
+    # `"look" => ...`, `0 => ...`, `-1 | 1 => ...`, `"+" | "-" => ...`, `none => ...`: a bare literal,
+    # or literals joined with `|`, is the value pattern `<...>` (decided 2026-12-05, D49 Q3)
+    let bare:int64=rd_dc_bare_literal(@reader_ctx @reader_nodes pos)
+    if bare not=? 0 {return bare}
     if ((token.kind not=? 'identifier') or ((token.symbol not=? 'none') and (token.symbol not=? 'kw_test'))) {
         return 0
     }
@@ -13872,7 +13905,6 @@ rd_dc_unread=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
     rd_dc_foreign_habit(@reader_ctx at);
     rd_dc_optional_chain(@reader_ctx at);
     rd_dc_as_number(@reader_ctx at);
-    rd_dc_match_literal(@reader_ctx at);
     rd_dc_as_precedence(@reader_ctx at);
     rd_dc_line_habit(@reader_ctx at);
     rd_dc_place_type(@reader_ctx at);
@@ -13983,47 +14015,6 @@ rd_dc_as_number=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
                     break
                 }
                 j = (int64<overflow='wrap'>(j) + 1)
-            }
-        }
-        k = (int64<overflow='wrap'>(k) + 1)
-    }
-}
-
-# (`match cmd { "add" => ... }`: Python's `case "add":` as an arm, in an unread match: a value
-# pattern goes in angle brackets. Only the match's own arms, first on their line. O(statement).)
-rd_dc_match_literal=(@reader_ctx:ParserContext at:int64):>void=>$unsafe {
-    let k:int64=at
-    loop reader_ctx.tokens[k].symbol not=? 'kw_match' {
-        k = (int64<overflow='wrap'>(k) + 1)
-        if reader_ctx.tokens[k].kind =? 'eof' or reader_ctx.tokens[k].newline {return}
-    }
-    k = (int64<overflow='wrap'>(k) + 1)
-    let depth:int64=0
-    loop reader_ctx.tokens[k].kind not=? 'eof' {
-        let t:DewyLexeme=reader_ctx.tokens[k]
-        if t.symbol =? 'lbrace' {depth = (int64<overflow='wrap'>(depth) + 1)}
-        else if t.symbol =? 'rbrace' {
-            depth = (int64<overflow='wrap'>(depth) - 1)
-            if depth <=? 0 {return}
-        }
-        else if depth =? 1 and (t.newline or reader_ctx.tokens[(int64<overflow='wrap'>(k) - 1)].symbol =? 'lbrace') and (t.kind =? 'quoted' or t.kind =? 'integer' or t.kind =? 'source_integer') and reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].symbol =? 'function' {
-            let text:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source t.start t.stop)
-            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file t.start) "a value in a pattern goes in angle brackets: `<{text}> => ...`, and `_ => ...` takes the rest");
-        }
-        else if depth =? 1 and (t.newline or reader_ctx.tokens[(int64<overflow='wrap'>(k) - 1)].symbol =? 'lbrace') and t.symbol =? 'lparen' {
-            # (`("users" id) => ...`: the same inside a sequence pattern)
-            let j:int64=(int64<overflow='wrap'>(k) + 1)
-            let lit:int64=0
-            loop reader_ctx.tokens[j].symbol not=? 'rparen' and reader_ctx.tokens[j].kind not=? 'eof' and not reader_ctx.tokens[j].newline {
-                let e:DewyLexeme=reader_ctx.tokens[j]
-                let before:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(j) - 1)].symbol
-                if lit =? 0 and (e.kind =? 'quoted' or e.kind =? 'integer' or e.kind =? 'source_integer') and before not=? 'langle' and before not=? 'minus' {lit=j}
-                j = (int64<overflow='wrap'>(j) + 1)
-            }
-            if lit >? 0 and reader_ctx.tokens[j].symbol =? 'rparen' and reader_ctx.tokens[(int64<overflow='wrap'>(j) + 1)].symbol =? 'function' {
-                let v:DewyLexeme=reader_ctx.tokens[lit]
-                let text:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source v.start v.stop)
-                reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file v.start) "a value in a pattern goes in angle brackets, in a sequence pattern too: `<{text}>`");
             }
         }
         k = (int64<overflow='wrap'>(k) + 1)

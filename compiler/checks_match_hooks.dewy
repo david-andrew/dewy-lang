@@ -39,11 +39,16 @@ from p"node_store.dewy" import (node_aux2 node_sval node_with_aux2)
 
 MatchHookWord:type=int64<overflow='wrap'>
 # A bare name arm matches every value and binds it, shadowing what the name meant:
-# `_` is the idiom; any other name warns (`limit => ...` does not compare with limit)
+# `_` is the idiom; any other name warns (`limit => ...` does not compare with limit), and
+# one hiding a value in scope is an error, since beside literal arms it reads as comparing
+# with that value (decided 2026-12-05, D49 Q3)
 bare_arm_warning=(p:int64 name:int64):>void=>$unsafe {
     let s=lookup(name)
     let k=if s not=? 0 {syms.ptr[s].kind} else {SK.none_}
     let w=name_of(name)
+    if k =? 'local' or k =? 'global' or k =? 'const_' {
+        fatal(p "the bare name '{w}' hides the value '{w}': an arm's bare name matches every value and binds it, it does not compare with '{w}'; compare with a literal arm (`\"text\" => ...`, `0 => ...`), or bind another name (or `_`) for the rest")
+    }
     let what=if k =? 'struct_' or k =? 'enum_' or k =? 'type_' or k =? 'alias_' or k =? 'builtin' {", shadowing the type '{w}': `<{w}>` matches the type"} else if s not=? 0 {", shadowing the value '{w}' (an arm does not compare with it)"} else {""}
     warn(p "the bare name '{w}' matches every value and binds it{what}; `_` is the catch-all, `{w}:T` binds with a type")
 }
