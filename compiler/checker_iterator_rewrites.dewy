@@ -11,7 +11,10 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_bin capture_value type_node_of)
 from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_SQUOTE NF_ZIP_GRAPHEME add_flag has_flag kid kids mk nkids nodes set_kid set_list set_list2)
-from p"check.jo" import (syms throwing_iters universe)
+from p"check.jo" import (locals syms throwing_iters universe)
+from p"checker_expr.dewy" import (lookup)
+from p"checks_thin.dewy" import (resolve_type)
+from p"type_inference.dewy" import (tu_unify)
 from p"checks_builders.dewy" import (bc_bool bc_call bc_field bc_ident bc_int bc_let bc_method)
 from p"checks_stmt_hooks.dewy" import (for_date_range_value)
 from p"checks_thin.dewy" import (check_stmt dewy_iterator_type)
@@ -25,8 +28,9 @@ from p"parser_shared.dewy" import (lx_block lx_bool lx_if lx_index lx_let)
 from p"select_checks.dewy" import (standard_wait_outcome)
 from p"type_member_checks.dewy" import (handle_outcomes)
 from p"type_ops.dewy" import (is_soa)
-from p"types.jo" import (T_NONE T_STR prune structs types)
+from p"types.jo" import (T_NONE T_STR prune structs tkind types)
 from p"util.jo" import (intern name_of)
+from p"@lib/core/str.jo" import (starts_with)
 from p"node_store.dewy" import (node_sval node_with_sval)
 
 IteratorRewriteWord:type=int64<overflow='wrap'>
@@ -82,7 +86,15 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
         value=bc_call("__dewy_range_word" [bc_ident("{tag}cursor" pos)] pos)
         advance.push(lx_assign(bc_ident("{tag}cursor" pos) 'pluseq' bc_ident("{tag}delta" pos) pos))
     }
-    let head:array<int64>=[lx_assign(bc_ident(index pos) 'pluseq' bc_int(1 pos) pos) lx_if(done mk('break_' pos) pos) lx_let(name value pos)]
+    let bound=lx_let(name value pos)
+    # (a text's characters: each step is one grapheme, a `char`'s length (facts_capture), and
+    # a comprehension collecting them holds `char`s)
+    if fresh_text {
+        let char_type=mk('tname' pos)
+        nodes[char_type].name=IteratorRewriteI32(intern("char"))
+        text_collects_chars(IteratorRewriteWord(nodes[s].b) name char_type)
+    }
+    let head:array<int64>=[lx_assign(bc_ident(index pos) 'pluseq' bc_int(1 pos) pos) lx_if(done mk('break_' pos) pos) bound]
     let ordinal:IteratorRewriteWord=0
     if text not=? 0 {
         ordinal=bc_ident(index pos)
@@ -137,6 +149,29 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
         add_flag(done NF_ZIP_GRAPHEME)
     }
     true
+}
+
+# `[loop c in s c]`: a comprehension whose loop over a text collects the character itself
+# holds `char`s, `array<char>`, when nothing has fixed its element type yet. O(statements).
+text_collects_chars=(body:IteratorRewriteWord name:IteratorRewriteWord char_type:IteratorRewriteWord):>void=>$unsafe {
+    loop st in kids(body) {
+        if nodes[st].kind not=? 'exprstmt' {continue}
+        let call=IteratorRewriteWord(nodes[st].a)
+        if nodes[call].kind not=? 'call' or nkids(call) not=? 1 {continue}
+        let callee=IteratorRewriteWord(nodes[call].a)
+        let arg=kid(call 0)
+        if nodes[callee].kind not=? 'field' or name_of(IteratorRewriteWord(nodes[callee].name)) not=? "push" {continue}
+        if nodes[arg].kind not=? 'ident' or IteratorRewriteWord(nodes[arg].name) not=? name {continue}
+        let target=IteratorRewriteWord(nodes[callee].a)
+        if nodes[target].kind not=? 'ident' {continue}
+        let collection=name_of(IteratorRewriteWord(nodes[target].name))
+        if not starts_with(collection "$dewy_collection_") {continue}
+        let sym=lookup(IteratorRewriteWord(nodes[target].name))
+        if sym =? 0 or syms.ptr[sym].kind not=? 'local' {continue}
+        let held=prune(IteratorRewriteWord(locals.ptr[IteratorRewriteWord(syms.ptr[sym].ref)].type))
+        if tkind(held) not=? 'array' or tkind(IteratorRewriteWord(types.ptr[held].elem)) not=? 'var' {continue}
+        tu_unify(IteratorRewriteWord(types.ptr[held].elem) resolve_type(char_type));
+    }
 }
 
 dewy_iterator_loop=(s:IteratorRewriteWord place:IteratorRewriteWord=0):>bool=>{

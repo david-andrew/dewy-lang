@@ -12894,6 +12894,8 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
         let constraint:int64=0
         let pack_opt:int64=0
         let order_opt:int64=0
+        # (`string<length=1>`: the refinement `string<length=?1>`, as `length=` fixes an array's)
+        let text_length:int64=0
         # (its dimensions, from here on dc_shapes)
         let shape:int64=reader_ctx.reader.dc_shapes.length
         loop true {
@@ -13036,6 +13038,24 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                         if reader_nodes[n].ival not=? 0 or (chosen not=? "64" and chosen not=? "128") {return rd_dc_hint(@reader_ctx pos "a stored time type takes one width, 64 or 128")}
                         reader_nodes[n].ival=if chosen =? "64" {64} else {128}
                         if not rd_dc_closes(@reader_ctx) and not rd_dc_named_next(@reader_ctx) {return rd_dc_hint(@reader_ctx pos "a stored time type takes tick= and width=")}
+                        continue
+                    }
+                    if option =? "length" and (base =? "str" or base =? "string") and text_length =? 0 {
+                        let count:int64=0
+                        loop digit in (chosen as array<uint8>) {
+                            if digit >=? uint8(48) and digit <=? uint8(57) {count = count * 10 + int64(digit) - 48}
+                        }
+                        let member:int64=node_mk(@reader_nodes 'ident' pos)
+                        reader_nodes[member].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("length"))
+                        let fixed:int64=node_mk(@reader_nodes 'int_lit' pos)
+                        reader_nodes[fixed].ival = count
+                        text_length = node_mk(@reader_nodes 'binary' pos)
+                        reader_nodes[text_length].op_ext = node_with_op(reader_nodes[text_length].op_ext int32(69))
+                        reader_nodes[text_length].a = int32<overflow='wrap'>(member)
+                        reader_nodes[text_length].b = int32<overflow='wrap'>(fixed)
+                        if (not rd_dc_closes(@reader_ctx)) {
+                            return 0
+                        }
                         continue
                     }
                     reader_nodes[n].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("{base}_{option}_{chosen}"))
@@ -13193,6 +13213,13 @@ rd_dc_type_arguments=(@reader_ctx:ParserContext @reader_nodes:array<Node> n0:int
                 return 0
             }
             node_set_list(@reader_nodes @reader_ctx.stores.lists[0] n args);
+        }
+        if text_length not=? 0 {
+            reader_ctx.stores.host[0].g_refine_active_set(true)
+            let refined:int64=node_mk(@reader_nodes 'trefined' pos)
+            reader_nodes[refined].a = int32<overflow='wrap'>(n)
+            reader_nodes[refined].b = int32<overflow='wrap'>(text_length)
+            return refined
         }
     }
     n
