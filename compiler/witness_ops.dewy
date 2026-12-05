@@ -1303,7 +1303,7 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     wit_context(0)
     let getter=if get and not positions and not update and not hidden and not inclusive and base not=? "" and i.text not=? "" {"{base}.get({i.text})"} else {""}
     let what=if i.literal {"the length"} else {"the index"}
-    if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(relation relation what getter)}
+    if repair not=? "" {err_notes.push([(-1) "help: {repair}"])} else if relation not=? "" {wit_bounds_help(relation relation what getter wit_assertable(i.node))}
     if hi not=? 1 {wit_position_help(n shown_index a)}
     if lo not=? 1 {wit_parameter_lower_help(shown_index)}
     if dir_defer(n headline true) {return}
@@ -1329,7 +1329,7 @@ wit_nd_bound_report=(n:WitWord @s:FactState op:Tok a:WitWord b:WitWord index_nod
     if lower {wit_relation(s s 'ge' i zero refuted "lower bound");}
     else {wit_relation(s s 'lt' i extent refuted "upper bound");}
     wit_context(0)
-    if not refuted and relation not=? "" {wit_bounds_help(relation relation (if i.literal {"the length"} else {"the index"}) "")}
+    if not refuted and relation not=? "" {wit_bounds_help(relation relation (if i.literal {"the length"} else {"the index"}) "" wit_assertable(index_node))}
     else {wit_refuted_help(relation)}
     if dir_defer(n headline true) {return}
     wit_fail(nodes.ptr[n].pos headline)
@@ -1397,7 +1397,7 @@ wit_refuted_help=(relation:string):>void=>{
 # check before it, a read that gives `none` instead (`getter`, "" when there
 # is none), and last a check at run time. Erased proofs, GPU code, a relation
 # between constants and a re-check after a call keep wit_help's repairs.
-wit_bounds_help=(relation:string guard:string what:string getter:string):>void=>$unsafe {
+wit_bounds_help=(relation:string guard:string what:string getter:string assertable:bool=true):>void=>$unsafe {
     let erased=proof_active and fact_owner >? 0 and fact_owner <? fns.length and proof_decls.has(WitWord(fns.ptr[fact_owner].decl))
     let shader=fact_owner >? 0 and exact_shader_owners.has(fact_owner)
     if erased or shader or wit_decided(relation) not=? 0 or wit_after >? 0 and relation =? wit_after_relation {
@@ -1407,7 +1407,37 @@ wit_bounds_help=(relation:string guard:string what:string getter:string):>void=>
     wit_after=0
     let alt=if getter not=? "" {", or use `{getter}`, which gives `none` instead"} else {""}
     err_notes.push([(-1) "help: check {what} first (`if {guard} …`){alt}"])
-    err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])
+    # (an index the facts cannot follow, `(a*b) % 7`: asserting it would not reach this read)
+    if assertable {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])}
+    else {err_notes.push([(-1) "help: or opt in with `$runtime_checks` in this block to check it at run time"])}
+}
+# Whether a `$runtime_assert` naming index n would reach a read of it: n is names,
+# constants, lengths, fields and their sums, differences and products, which the facts
+# give the same value each time they meet them. O(nodes of n <= 32).
+wit_assertable=(n:WitWord):>bool=>$unsafe {
+    let budget:WitWord=32
+    wit_assertable_walk(n @budget)
+}
+wit_assertable_walk=(n:WitWord @budget:WitWord):>bool=>$unsafe {
+    budget -= 1
+    if n <=? 0 or budget <? 0 {return n <=? 0}
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' or k =? 'int_lit' {return true}
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {return wit_assertable_walk(kid(n 0) @budget)}
+    if k =? 'call' and nkids(n) =? 1 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+        # (a text's length, `line.length`)
+        let d=WitWord(fns.ptr[WitWord(nodes.ptr[n].sym)].decl)
+        if d >? 0 and pos_in_lib(nodes.ptr[d].pos) and name_of(WitWord(nodes.ptr[d].name)) =? "__dewy_string_length" {return wit_assertable_walk(kid(n 0) @budget)}
+        return false
+    }
+    if k =? 'field' or k =? 'unary' {return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
+    if k =? 'conv' {return nodes.ptr[n].aux =? int32(int64(CV.int_)) and wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget)}
+    if k =? 'binary' {
+        let op=node_op(nodes.ptr[n].op_ext)
+        if op not=? int32(58) and op not=? int32(59) and op not=? int32(60) {return false}
+        return wit_assertable_walk(WitWord(nodes.ptr[n].a) @budget) and wit_assertable_walk(WitWord(nodes.ptr[n].b) @budget)
+    }
+    false
 }
 # (`tokens[pos]` with `pos` a parameter: a position that cannot be negative says so where it is
 # declared, and each caller proves it. O(1))
