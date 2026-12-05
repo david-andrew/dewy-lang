@@ -1869,6 +1869,15 @@ rd_dc_block_tail_kind=(@reader_ctx:ParserContext @reader_nodes:array<Node> block
 # functions participate in the enclosing construction transaction: an unknown
 # head, label, declaration or expression is left unread (dc_unread).
 rd_dc_body=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe {
+    # (a top-level statement's body is the entry file's implicit main: `f = (x) => ...` there is
+    # a local function, as in any function body; module declarations are read by
+    # rd_dc_module_block)
+    if reader_ctx.reader.dc_top_level and not reader_ctx.flags.fn_body {
+        reader_ctx.flags.fn_body = true
+        let n:int64=rd_dc_body(@reader_ctx @reader_nodes)
+        reader_ctx.flags.fn_body = false
+        return n
+    }
     # (`=> $unsafe { ... }`: the boundary covers the block, which stays the body itself, dw_block)
     if (((reader_ctx.tokens[reader_ctx.at].kind =? 'metatag') and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'lbrace')) and rd_dc_unsafe_at(@reader_ctx reader_ctx.at)) {
         let toks_p=reader_ctx.tokens.ptr
