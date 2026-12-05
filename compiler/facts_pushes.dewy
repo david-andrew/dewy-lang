@@ -814,7 +814,7 @@ fact_carried_assigns=(n:PushWord):>array<int64>=>$unsafe {
             # (declared before the loop, so not in its body; the loop's own
             # element and hidden position are not carried)
             let l=PushWord(nodes.ptr[a].sym)
-            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) and is_int(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type)))) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
+            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type)))) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
         }
         let mask=isolation_children(k)
         if mask <? 0 {continue}
@@ -894,8 +894,45 @@ fact_iteration_body=(n:PushWord header:FactState range:bool base:PushWord lo:Pus
 # from it does too. Counted sums bound every head. Demanded by fact_iterates;
 # unsettled or exhausted, the caller havocs instead. O(rounds x body), within
 # the nest's shared speculation budget.
+# Whether a range or array loop modifies >=2 active outer scalars by plain
+# replacement with a sentinel constant at entry (or an incoming implication),
+# so iterating its header can discover lockstep implications (`br = -1; bc = -1`).
+# Demand-only: O(carried assigns), cached per loop.
+fact_lockstep_iterates=(n:PushWord s:FactState):>bool=>$unsafe {
+    if fact_slice.loop_indexes.length =? 0 {return false}
+    let seen:array<int64>=[]
+    let has_sentinel=s.conditional.length >? 0
+    let has_indexed=false
+    let assign_op=int32(47)
+    loop e in fact_carried_assigns(n) {
+        if fact_slice_flags(e) & (FACT_MEMBER | FACT_ACTIVE) =? FACT_MEMBER {continue}
+        if nodes.ptr[e].aux not=? 0 or node_op(nodes.ptr[e].op_ext) not=? assign_op {continue}
+        let l=PushWord(nodes.ptr[PushWord(nodes.ptr[e].a)].sym)
+        let t=fact_type(PushWord(locals.ptr[l].type))
+        let tk=tkind(t)
+        if tk not=? 'bool_' and not (tk =? 'int_' and t not=? T_U64) {continue}
+        if fact_mentions(PushWord(nodes.ptr[e].b) l) {continue}
+        if not seen.contains(l) {
+            seen.push(l)
+            if not has_indexed {
+                loop m in fact_slice.loop_indexes {
+                    if nodes.ptr[m].pos >=? nodes.ptr[n].pos and fact_mentions(m l) {has_indexed=true; break}
+                }
+            }
+            if not has_sentinel {
+                let bi=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+                if bi >=? 0 {
+                    let b=fact_bound(s s.bindings[bi].value)
+                    if not b.wide and b.lo =? b.hi and (tk =? 'bool_' or b.lo <? 0) {has_sentinel=true}
+                }
+            }
+            if seen.length >=? 2 and has_sentinel and has_indexed {return true}
+        }
+    }
+    false
+}
 fact_iterate=(n:PushWord @s:FactState range:bool base:PushWord lo:PushWord hi:PushWord pushes:array<[int64 int64]> sums:array<[int64 FactBound]>):>bool=>$unsafe {
-    if fact_loop_exhausted or not fact_iterates(n sums) {return false}
+    if fact_loop_exhausted or (not fact_iterates(n sums) and not fact_lockstep_iterates(n s)) {return false}
     # (a summary run that skips the body has no backedge to iterate)
     if fact_summary_owner not=? 0 and not fact_may_return(PushWord(nodes.ptr[n].b)) {return false}
     let outer=fact_speculating

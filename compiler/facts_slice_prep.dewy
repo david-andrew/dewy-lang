@@ -11,7 +11,7 @@ from p"checks_thin.dewy" import (library_exit_call)
 from p"directives.jo" import (dir_assumed_bounds_any dir_floats_any)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (PlaceIdentity)
-from p"facts.jo" import (FACT_ACTIVE FACT_CONTRACT FACT_MEMBER FACT_VALUE FactSlice FactSliceEdges fact_constructor_calls fact_divisors fact_fork_nodes fact_member_admitted fact_member_owner fact_member_shared fact_owner fact_panic_sites fact_plan_serial fact_policy fact_probe_on fact_query fact_slice fact_slice_cache)
+from p"facts.jo" import (FACT_ACTIVE FACT_CONTRACT FACT_MEMBER FACT_VALUE FactSlice FactSliceEdges fact_constructor_calls fact_divisors fact_fork_nodes fact_member_admitted fact_member_owner fact_member_shared fact_name_find fact_name_rfind fact_name_string_index fact_owner fact_panic_sites fact_plan_serial fact_policy fact_probe_on fact_query fact_slice fact_slice_cache)
 from p"facts_plan_cache.dewy" import (fact_plan_version)
 from p"facts_slice_builder.dewy" import (fact_mark_begin fact_root_key)
 from p"facts_index_writes.dewy" import (fact_index_put fact_index_sized)
@@ -60,7 +60,7 @@ from p"proofs.jo" import (proof_active result_active result_contracts)
 from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 is_int prune struct_targ structs tkind types)
-from p"util.jo" import (name_of)
+from p"util.jo" import (intern name_of)
 from p"warn_if.jo" import (wi_fact_calls)
 
 SlicePrepWord:type=int64<overflow='wrap'>
@@ -1530,8 +1530,8 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
     }
 }
 
-fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64>):>void=>$unsafe {
-    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes); return}
+fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool key:SlicePrepWord callees:array<int64> versions:array<int64> exact_demands:array<int64> index_demands:array<int64> loop_indexes:array<int64> text_search:bool=false):>void=>$unsafe {
+    if key <? -999999999 {fsp_finish_slice(probe_only carried rows share members 0 callees versions exact_demands index_demands loop_indexes false); return}
     let mflags=mark_flags_p
     let lo:SlicePrepWord=nodes.length
     let hi:SlicePrepWord=-1
@@ -1583,6 +1583,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
         if fsp_has_mark(@fsp_pw_gen x) and not fsp_has_mark(@fsp_sw_gen x) {fact_slice.loop_indexes.push(m)}
     }
     if share {fact_slice.float_context=dir_floats_any or ff_conversions.has(fact_owner)}
+    fact_slice.text_search=text_search
     if fact_precond_serial =? 0 {
         if not members or fact_member_admitted.length =? 0 {
             if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
@@ -1639,10 +1640,18 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     let carried=false
     let rows=false
     let probe_only=false
+    let str_flags:SlicePrepWord=0
     let members=fact_member_shared and f =? fact_member_owner and not summary
     let exact=not summary and exact_marks.length >? 0 and exact_owners.length >? 0 and exact_owners.has(f)
     let representation=exact and f <? exact_rep_owners.length and exact_rep_owners.ptr[f]
     let demand_static=not summary and (fact_probe_on or fact_policy =? 'RequireStatic')
+    if demand_static {
+        if fact_name_find =? 0 {
+            fact_name_find=intern("__dewy_find")
+            fact_name_rfind=intern("__dewy_rfind")
+        }
+        if fact_name_string_index =? 0 {fact_name_string_index=intern("__dewy_string_index")}
+    }
     let has_own=ownership_decls.length not=? 0 or ownership_fact_cleanup
     let has_nd_mut=nd_mutable_signatures.length not=? 0
     let skip_leaves=not exact and (summary or not has_nd_mut)
@@ -1721,7 +1730,17 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         if lk =? uint8(7) {
             let cflags:SlicePrepWord=SlicePrepWord(int64(demand_static)) | (SlicePrepWord(int64(summary)) << 1) | (SlicePrepWord(int64(share)) << 2) | (SlicePrepWord(int64(has_nd_mut)) << 3) | (SlicePrepWord(int64(has_own)) << 4) | (SlicePrepWord(int64(collect_panic)) << 5)
             if fsp_l1_call(n f cflags @writers @exposed_writes @forks @callees @versions @psites) {probe_only=true}
-            if demand_static {fact_loop_contract_call(n @loop_indexes)}
+            if demand_static {
+                fact_loop_contract_call(n @loop_indexes)
+                if str_flags not=? 3 and nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 {
+                    let d=SlicePrepWord(fns.ptr[SlicePrepWord(nodes.ptr[n].sym)].decl)
+                    if d >? 0 {
+                        let nm=SlicePrepWord(nodes.ptr[d].name)
+                        if nm =? fact_name_string_index {str_flags |= 1}
+                        else if nm =? fact_name_find or nm =? fact_name_rfind {str_flags |= 2}
+                    }
+                }
+            }
         } else if lk =? uint8(11) {
             if nodes.ptr[n].aux not=? 0 {
                 if collect_panic and nodes.ptr[n].aux =? 1 {psites.push(n)}
@@ -1774,7 +1793,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     if collect_panic {fact_panic_sites[f]=psites}
     if forks.length >? 0 {fsp_l1_forks(forks writers)}
     fsp_loop2(@writers @roots @exposed_writes @opaque_writes)
-    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes)
+    fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes str_flags =? 3)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
     fsp_forks=forks

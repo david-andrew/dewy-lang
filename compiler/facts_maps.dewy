@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_LENGTH FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -1609,7 +1609,36 @@ fact_map_member_elsewhere=(n:MapWord @s:FactState receiver:MapWord key:MapWord):
         }
         if within and fact_truth(s fact_map_member_key(@s v kid(n 1) key)) =? 1 {return true}
     }
+    # Constant table keys: a key drawn from an unchanged array literal (`loop s in STEPS`
+    # or `STEPS[i]`) whose literal elements are all keys of `own` is a member of `own`.
+    # Demand-only on unproven lookups into a literal dict: O(|arr|).
+    let arr_base:MapWord=0
+    let oi=fact_projection_find(s key FACT_ELEMENT_OWNER false)
+    if oi >=? 0 {arr_base=s.projections[oi].value}
+    else {
+        loop pi in [0..s.projections.length) {
+            let p=s.projections[pi]
+            if p.element and p.value =? key {arr_base=p.base; break}
+        }
+    }
+    if arr_base >? 0 and fact_array_literal_within(MapWord(fact_terms[arr_base].origin) own) {return true}
     false
+}
+# Whether `lit` is a non-empty array literal of string/int literals all present in `own`. O(elements).
+fact_array_literal_within=(lit:MapWord own:dict<int64 bool>):>bool=>$unsafe {
+    if lit <=? 0 or lit >=? nodes.length or nodes.ptr[lit].kind not=? 'array' or nodes.ptr[lit].aux not=? 0 or nodes.ptr[lit].b not=? 0 or nkids(lit) =? 0 {return false}
+    loop i in [0..nkids(lit)) {
+        let el=kid(lit i)
+        if has_flag(el NF_SPREAD) {return false}
+        loop el >? 0 and nodes.ptr[el].kind =? 'conv' {el=MapWord(nodes.ptr[el].a)}
+        if el <=? 0 {return false}
+        let encoded:MapWord=0
+        if nodes.ptr[el].kind =? 'str_lit' and nkids(el) =? 0 {encoded=MapWord(node_sval(nodes.ptr[el].op_ext)) * 2}
+        else if nodes.ptr[el].kind =? 'int_lit' {encoded=MapWord(nodes.ptr[el].ival) * 2 + 1}
+        else {return false}
+        if not own.has(encoded) {return false}
+    }
+    true
 }
 # A dictionary literal's keys when each is a string or integer literal (a string by its
 # interned id times two, an integer by itself times two plus one), else none. O(entries).

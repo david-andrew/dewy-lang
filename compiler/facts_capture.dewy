@@ -552,7 +552,7 @@ fc_str_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if c >=? 128 or c =? 13 {ascii=false}
         }
         if ascii {
-            let origin=if string_set_owners.length >? 0 and string_set_owners.has(fact_owner) {n} else {0}
+            let origin=if fact_slice.text_search or (string_set_owners.length >? 0 and string_set_owners.has(fact_owner)) {n} else {0}
             let value=fact_new(@s FactBound() FactTerm(origin=origin type=T_STR))
             # (and its byte view's: `"abc" as array<uint8>` has 3 elements)
             if CaptureWord(s.projections.length) + 4 <? FACT_CAP {
@@ -731,7 +731,7 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         return value
     }
     if nodes.ptr[n].aux =? 0 {
-        let value=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+        let value=fact_new(@s FactBound() FactTerm(origin=n type=ntype(n)))
         loop i in [CaptureWord(0)..nkids(n)) {
             let v=fact_capture(kid(n i) @s)
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value fact_constant(@s i) true v))}
@@ -786,6 +786,7 @@ fc_map_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 # during its ordinary evaluation. The nested block restores its caller's request.
 let fc_text_constructor:CaptureWord=0
 let fc_text_length:CaptureWord=0
+let fc_str_indexed_owner:CaptureWord=-1
 fc_text_collection=(n:CaptureWord constructor:CaptureWord literal:CaptureWord count:CaptureWord @s:FactState):>int64=>{
     let outer=fc_text_constructor
     let saved=fc_text_length
@@ -1507,6 +1508,7 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let bl=if tkind(bt) =? 'fixed' {fact_constant(@s fixed_len(bt))} else {fact_project(@s b (-1) false T_INT)}
         let v=fact_new(@s fact_domain(T_BOOL) FactTerm(a=al b=bl origin=n type=T_BOOL))
         if tkind(at) =? 'array' and tkind(bt) =? 'array' and telem(at) =? T_INT and telem(bt) =? T_INT {capture_equal_arrays[0][n]=[v a b]}
+        else if nodes.ptr[n].aux =? 2 and fact_slice.text_search and fc_str_indexed_owner =? fact_owner and a not=? 0 and b not=? 0 and ((fact_terms[a].a >? 0 and fact_terms[a].b >? 0) or (fact_terms[b].a >? 0 and fact_terms[b].b >? 0)) {capture_equal_arrays[0][n]=[v a b]}
         return v
     }
     if nodes.ptr[n].aux not=? 0 and not fact_pure_binary(n) {fact_forget(@s n 'call')}
@@ -2376,6 +2378,10 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         if string =? 1 {return length}
         if string =? 3 {return fact_string_slice(n @s values length)}
         fact_string_index(n @s values[1] length)
+        if fact_slice.text_search {
+            fc_str_indexed_owner=fact_owner
+            return fact_new(@s fact_domain(ntype(n)) FactTerm('eof' values[0] values[1] n ntype(n)))
+        }
         return fact_new(@s fact_domain(ntype(n)) FactTerm(type=ntype(n)))
     }
     -1

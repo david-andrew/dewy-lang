@@ -40,7 +40,7 @@ from p"facts_arith.dewy" import (fact_preread_local)
 from p"facts_routes.dewy" import (fact_read)
 from p"facts_changes.dewy" import (fact_changes)
 from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_condition_in fact_loop_stable_implications)
-from p"facts_joins.dewy" import (fact_field_node fact_hull fact_hull_type fact_join fact_join_into fact_join_take fact_join_grown fact_join_payload fact_known_none fact_projection_value)
+from p"facts_joins.dewy" import (fact_field_node fact_hull fact_hull_type fact_join fact_join_into fact_join_take fact_join_grown fact_join_lockstep fact_join_payload fact_known_none fact_projection_value fj_has_lockstep)
 from p"facts_pools.dewy" import (fact_pool_type)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_text.dewy" import (fact_string_call)
@@ -48,7 +48,7 @@ from p"nd_contracts.jo" import (ND_STORAGE_VALID)
 from p"nd_contract_ops.dewy" import (fact_nd_valid_held)
 from p"refine_metadata.dewy" import (ref_interval ref_nested_formals representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom)
-from p"types.jo" import (T_BOOL T_INT T_STR T_U8 telem tkind types)
+from p"types.jo" import (T_BOOL T_INT T_STR T_U8 T_U64 telem tkind types)
 
 LoopWord:type=int64<overflow='wrap'>
 # a - b <= limit, from rows or from the two intervals.
@@ -96,6 +96,10 @@ let lh_changed_v:array<int64>=[]
 let lh_changed_o:array<int64>=[]
 let lh_changed_bi:array<int64>=[]
 let lh_direct:array<FactDifference>=[]
+let lh_ls_a:array<int64>=[]
+let lh_ls_b:array<int64>=[]
+let lh_ls_m:array<int64>=[]
+let lh_ls_old:array<int64>=[]
 
 fact_loop_is_ch=(v:LoopWord):>bool=>$unsafe {
     v >=? 0 and v <? loop_ch_mark.length and loop_ch_mark.ptr[v] =? loop_mark_gen
@@ -499,6 +503,35 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             if x.lo not=? FACT_MIN and fact_add_fits(x.lo (-LoopWord(row[4]))) {y.lo=max(y.lo x.lo - row[4])}
             fact_set_bound(@s a x)
             fact_set_bound(@s b y)
+        }
+    }
+    if entry_live and back.live and fact_slice.loop_indexes.length >? 0 and lh_changed_h.length >? 0 and s.conditional.length <? 32 {
+        let has_ls=(entry.conditional.length >? 0 and fj_has_lockstep(entry)) or (back.conditional.length >? 0 and fj_has_lockstep(back))
+        if has_ls or lh_changed_h.length >=? 2 {
+            lh_ls_a.clear(); lh_ls_b.clear(); lh_ls_m.clear(); lh_ls_old.clear()
+            let ftp=fact_terms.ptr
+            loop ci in [0..lh_changed_h.length) {
+                let hv=s.bindings[lh_changed_h[ci]].value
+                let mt=LoopWord(ftp[hv].type)
+                if mt =? 0 {continue}
+                let ft=fact_type(mt)
+                let tk=tkind(ft)
+                if tk not=? 'bool_' and not (tk =? 'int_' and ft not=? T_U64) {continue}
+                lh_ls_a.push(lh_changed_v[ci])
+                lh_ls_b.push(lh_changed_o[ci])
+                lh_ls_m.push(hv)
+                let ov:LoopWord=0
+                if widen {
+                    let bi=lh_changed_bi[ci]
+                    let place=entry.bindings[bi].place
+                    let oi=fact_binding(old place)
+                    if oi >=? 0 {ov=old.bindings[oi].value}
+                }
+                lh_ls_old.push(ov)
+            }
+            if (fact_slice.loop_indexes.length >? 0 and lh_ls_m.length >=? 2) or (has_ls and lh_ls_m.length >=? 1) {
+                fact_join_lockstep(@s entry back lh_ls_a lh_ls_b lh_ls_m [] [] [] widen old lh_ls_old)
+            }
         }
     }
     s
