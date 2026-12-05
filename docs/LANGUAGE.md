@@ -3445,6 +3445,9 @@ dimension, at any rank (`zeros(2 3 4 5 6)`); spread a shape to copy it,
 or to pass one made at run time whose type says each dimension is `>=? 0`
 (`zeros(dims...)` with `dims:array<int64<(>=? 0)>>`). A shape passed whole,
 `zeros([2 3])`, is an error that shows the call with its dimensions written out.
+(Provisional.) An integer spreads as one argument, so `zeros(n...)` is `zeros(n)` and
+`zeros(a.length...)` copies the length of a flat `a` as it copies the shape of an N-D one;
+`ndim` of a flat array is 1.
 An expected numeric element type sets the type of the zeros or ones. For example,
 `let mask:array<0|1 length=[h w]> = ones(h w)` fills the matrix with integer ones.
 Without an element type, both constructors use `float64`. An integer type

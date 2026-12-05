@@ -99,7 +99,7 @@ def test_checker_value_calls_twins(compiler, tmp_path, release):
                    extra_stems=STEMS, doubles=DOUBLES, jo_doubles=JO).endswith(b'ok\n')
 
 @pytest.mark.parametrize('case,message', [
-    ('x = va_local(T_INT); add_flag(x, NF_SPREAD); pre: int[]; values_expand([x], pre, 0)', 'values_expand_error1'),
+    ('x = va_local(T_BOOL); add_flag(x, NF_SPREAD); pre: int[]; values_expand([x], pre, 0)', 'values_expand_error1'),
     ('x = va_local(int(tb_mk_array(T_INT))); add_flag(x, NF_SPREAD); pre: int[]; values_expand([x], pre, 0)', 'values_expand_error3'),
     ('x = va_node(.namedarg); n = va_node(.tuple, 0, [x]); values_group(n, 0)', 'values_group_error0'),
     ('x = va_call(0); node_mark(values_hits, x); pre: int[]; values_expand([x], pre, 0)', 'values_dynamic'),
