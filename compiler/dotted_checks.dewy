@@ -22,7 +22,7 @@ from p"index_end_walks.dewy" import (dewy_end_arithmetic)
 from p"gpu_type_checks.dewy" import (typed_array)
 from p"refine_metadata.dewy" import (representation_type)
 from p"type_ops.dewy" import (dt mk_array policy_int)
-from p"types.jo" import (T_F32 T_I32 T_MATH_INT is_float is_int is_numeric prune struct_targ telem tkind types)
+from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_I32 T_MATH_INT is_float is_int is_numeric prune struct_targ telem tkind types)
 from p"unit_ops.dewy" import (quantity_literal_syntax)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -252,6 +252,48 @@ dot_template=(n:DottedWord @leaves:array<int64> tag:string):>int64=>$unsafe {
     leaves.push(n)
     bc_ident("__b{tag}e{leaves.length - 1}" pos)
 }
+# `((x) => x * 2).(xs)`: a function literal called on each element takes its untyped
+# parameters' types from the elements its arguments are (`__b{tag}e{k}`, cells[k]), so every
+# copy of the template is typed as the loops check it. O(template).
+dotted_has_lambda=(n:DottedWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'call' {
+        if nodes.ptr[DottedWord(nodes.ptr[n].a)].kind =? 'lambda' {return true}
+        loop x in kids(n) {if dotted_has_lambda(x) {return true}}
+        return false
+    }
+    (k =? 'unary' or k =? 'binary' or k =? 'not_') and (dotted_has_lambda(DottedWord(nodes.ptr[n].a)) or dotted_has_lambda(DottedWord(nodes.ptr[n].b)))
+}
+dotted_lambda_params=(n:DottedWord cells:array<int64> ids:array<int64>):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'call' {
+        let lam=DottedWord(nodes.ptr[n].a)
+        if nodes.ptr[lam].kind =? 'lambda' and nkids(lam) =? nkids(n) {
+            loop i in [0..nkids(n)) {
+                let p=kid(lam i)
+                let arg=kid(n i)
+                if nodes.ptr[p].a not=? 0 {continue}
+                let ak=nodes.ptr[arg].kind
+                # (a literal stays in the template: its own type, as `x * 2.0` reads it)
+                let cell:DottedWord=if ak =? 'float_lit' {T_FLOAT} else if ak =? 'bool_lit' {T_BOOL} else if ak =? 'int_lit' {T_MATH_INT} else {0}
+                if ak =? 'ident' {
+                    let index=ids.index_of(DottedWord(nodes.ptr[arg].name)) ?? (-1)
+                    if index >=? 0 and index <? cells.length {cell=cells[index]}
+                }
+                if cell =? 0 {continue}
+                nodes.ptr[p].a=int32(type_node_of(cell nodes.ptr[p].pos))
+            }
+        }
+        loop x in kids(n) {dotted_lambda_params(x cells ids)}
+        return
+    }
+    if k =? 'unary' or k =? 'binary' or k =? 'not_' {
+        dotted_lambda_params(DottedWord(nodes.ptr[n].a) cells ids)
+        dotted_lambda_params(DottedWord(nodes.ptr[n].b) cells ids)
+    }
+}
 # (bc_loop_nd's names: one of its temporaries, and operand k's shape)
 dotted_id=(pre:string nm:string pos:DottedWord):>int64=>bc_ident("{pre}{nm}" pos)
 dotted_shape=(kinds:array<int64> arrs:array<string> k:DottedWord pos:DottedWord):>int64=>$unsafe {
@@ -473,6 +515,7 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
     let pre="__b{tag}"
     let stmts:array<int64>=[]
     let ranks:array<int64>=[]
+    let cells:array<int64>=[]
     let rank:DottedWord=0
     let gpu=false
     loop k in [0..leaves.length) {
@@ -498,10 +541,15 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             gpu=true
         }
         ranks.push(r)
+        cells.push(if r =? 1 {DottedWord(types.ptr[t].elem)} else if r =? 2 {nd_elem(t)} else if r =? 0 {t} else {0})
         if r >? rank and r <? 3 {rank=r}
         # Contract diagnostics refer to the captured source, not __b temporaries.
         index_update_sources[intern("{pre}d{k}")]=lf
         stmts.push(bc_let("{pre}d{k}" lf pos))
+    }
+    if dotted_has_lambda(tmpl) {
+        let ids:array<int64>=[loop k in [0..leaves.length) intern("__b{tag}e{k}")]
+        dotted_lambda_params(tmpl cells ids)
     }
     # scalars: the same value for every element
     loop k in [0..leaves.length) {
