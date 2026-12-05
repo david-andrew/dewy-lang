@@ -1,6 +1,6 @@
 $runtime_checks
 from p"ast.jo" import (NF_U64 has_flag kid kids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_QUIET LF_SHARED LF_SOAELEM fns locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_PARAM LF_QUIET LF_SHARED LF_SOAELEM fns locals)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -48,9 +48,19 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
     }
     let t=exact_representation(ntype(n))
     let width:FinalWidth=if is_int(t) {FinalWidth(types.ptr[t].bits) + FinalWidth(int64(not types.ptr[t].sign))} else {1}
-    if nodes.ptr[n].kind =? 'int_lit' and has_flag(n NF_U64) and nodes.ptr[n].ival <? 0 {width=65}
-    if exact_has_node(n) {
-        let k=nodes.ptr[n].kind
+    let k0=nodes.ptr[n].kind
+    let has_exact=exact_has_node(n)
+    if k0 =? 'int_lit' {
+        let v=nodes.ptr[n].ival
+        if has_flag(n NF_U64) and v <? 0 {width=65}
+        else {
+            let h:FinalWidth=if v <? 0 {-(FinalWidth(v) + 1)} else {FinalWidth(v)}
+            let ib=FinalWidth(exact_width_bits(uint64<overflow='wrap'>(h)))
+            if ib <? width {width=ib}
+        }
+    }
+    if has_exact {
+        let k=k0
         if k =? 'binary' {
             let a=exact_bits(FinalWidth(nodes.ptr[n].a))
             let b=exact_bits(FinalWidth(nodes.ptr[n].b))
@@ -103,10 +113,13 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
             }
         }
     }
-    let syntax=FinalWidth(exact_type_width(n))
-    if syntax >? 0 {
-        let syntax_bits:FinalWidth=syntax >> 1
-        if syntax_bits <? width {width=syntax_bits}
+    let need_syntax=has_exact or (k0 not=? 'int_lit' and not (k0 =? 'ident' and nodes.ptr[n].aux =? int32(1) and (FinalWidth(locals.ptr[FinalWidth(nodes.ptr[n].sym)].flags) & LF_CONST) =? 0))
+    if need_syntax {
+        let syntax=FinalWidth(exact_type_width(n))
+        if syntax >? 0 {
+            let syntax_bits:FinalWidth=syntax >> 1
+            if syntax_bits <? width {width=syntax_bits}
+        }
     }
     if n <? FinalWidth(exact_ranges.length) and exact_ranges.ptr[n] >? int8(0) {
         let rw:FinalWidth=FinalWidth(exact_ranges.ptr[n])
@@ -138,6 +151,12 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
 }
 exact_finish=():>void=>$unsafe {
     let retry=@fact_retry_owner
+    if exact_owners.length >? 0 {
+        if fns.length >? eg_demanded.length {eg_demanded.resize(fns.length)}
+        loop [owner _] in exact_owners {
+            if owner >? 0 and owner <? eg_demanded.length {eg_demanded[owner]=true}
+        }
+    }
     loop [n owner] in exact_stores {
         if not exact_decided(n) {
             retry=owner
@@ -145,22 +164,27 @@ exact_finish=():>void=>$unsafe {
             let s=FactState()
             exact_fact_store(n 0 @s);
         }
-        let src=FinalWidth(nodes.ptr[n].a)
-        exact_bits(src);
-        let need_eg=not exact_proved(n)
-        if not need_eg and nodes.ptr[src].kind =? 'binary' and exact_bits(FinalWidth(nodes.ptr[src].a)) >? 64 {need_eg=true}
-        if need_eg and exact_representation(ntype(n)) =? T_INT {
-            if owner >=? eg_demanded.length {eg_demanded.resize(fns.length)}
-            eg_demanded[owner]=true
+        if exact_measure_on or not exact_owners.has(owner) {
+            let src=FinalWidth(nodes.ptr[n].a)
+            exact_bits(src);
+            let need_eg=not exact_proved(n)
+            if not need_eg and nodes.ptr[src].kind =? 'binary' and exact_bits(FinalWidth(nodes.ptr[src].a)) >? 64 {need_eg=true}
+            if need_eg and exact_representation(ntype(n)) =? T_INT {
+                if owner >=? eg_demanded.length {eg_demanded.resize(fns.length)}
+                eg_demanded[owner]=true
+            }
         }
     }
-    loop n in exact_nodes {
-        if exact_has_node(n) {exact_bits(n);}
-    }
-    if exact_owners.length >? 0 {
-        if fns.length >? eg_demanded.length {eg_demanded.resize(fns.length)}
-        loop [owner _] in exact_owners {
-            if owner >? 0 and owner <? eg_demanded.length {eg_demanded[owner]=true}
+    if exact_measure_on {
+        loop n in exact_nodes {
+            if exact_has_node(n) {exact_bits(n);}
+        }
+    } else {
+        loop n in exact_nodes {
+            if exact_has_node(n) and nodes.ptr[n].kind =? 'binary' {
+                let op=node_op(nodes.ptr[n].op_ext)
+                if op =? 67 or op =? 79 {exact_bits(n);}
+            }
         }
     }
     retry=0

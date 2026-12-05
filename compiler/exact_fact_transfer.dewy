@@ -27,7 +27,7 @@ from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_joins.dewy" import (fact_host_finite)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_lengths.dewy" import (fact_difference)
-from p"facts_value_queries.dewy" import (fact_bound)
+from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
 from p"facts_values.dewy" import (fact_domain fact_type fact_unmodeled)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"type_ops.dewy" import (dt)
@@ -40,12 +40,12 @@ from p"node_store.dewy" import (node_op)
 TransferWord:type=int64<overflow='wrap'>
 TransferUnsigned:type=uint64<overflow='wrap'>
 
-exact_shift_fact=(n:TransferWord value:TransferWord s:FactState):>void=>$unsafe {
+exact_shift_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe {
     # Tok.shl and Tok.starstar in the checked node's operator field.
     if fact_speculating >? 0 or not exact_has_node(n) {return}
     let op=node_op(nodes.ptr[n].op_ext)
     if op not=? 67 and op not=? 79 {return}
-    let b=fact_bound(s value)
+    let b=fact_bound_ref(@s value)
     let hi=fact_relational(s value true)
     let bounded=not b.wide
     if value not=? 0 and fact_type(fact_terms[value].type) =? T_U64 {
@@ -274,7 +274,7 @@ exact_rep_value=(n:TransferWord owner:TransferWord):>bool=>$unsafe {
     let t=prune(ntype(n))
     t =? T_MATH_INT or types.ptr[t].kind =? 'int_' and types.ptr[t].bits >? 32 and exact_shader_owners.has(owner)
 }
-exact_value_fact=(n:TransferWord value:TransferWord s:FactState):>void=>$unsafe {
+exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe {
     if not s.live {return}
     if n >=? TransferWord(exact_ranges.length) {
         let n1:TransferWord=n + 1
@@ -295,7 +295,7 @@ exact_value_fact=(n:TransferWord value:TransferWord s:FactState):>void=>$unsafe 
         exact_range_meta.ptr[n]=uint8(4)
         return
     }
-    let b=fact_bound(s value)
+    let b=fact_bound_ref(@s value)
     let flags:TransferWord=(if not b.wide and b.lo >=? 0 {1} else {0}) | (if not b.wide and b.lo >? FACT_MIN {2} else {0})
     let old=TransferWord(prev_em)
     if old & 4 not=? 0 {flags &= old}

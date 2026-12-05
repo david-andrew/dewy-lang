@@ -877,19 +877,23 @@ __print_str = (s: str):
 # ---------------- arrays ----------------
 # Include allocator metadata and page rounding when checking the byte count.
 # In wasm the address space is 32-bit even though an array length is an int64.
-__arr_bytes = (cap: int, es: int) -> int:
+@noinline
+__arr_bytes_check = (cap: int, es: int):
     limit = 9223372036854775807 - 65535 - 16 - 24
     when TARGET == "wasm": limit = 4294967295 - 65535 - 16 - 24
-    if cap < 0 or es < 0: panic("array is too large")
+    if cap < 0 or es < 0 or (es > 0 and cap > limit / es): panic("array is too large")
+
+__arr_bytes = (cap: int, es: int) -> int:
     # Ordinary capacities and element sizes fit a product proved safe without
-    # division. Larger operands retain the exact bound, including zero sizes.
+    # division; unsigned compare also catches negative inputs in one branch.
     small = 2147483647
     when TARGET == "wasm": small = 65535
-    if (cap | es) > small and es > 0 and cap > limit / es: panic("array is too large")
+    if ((cap | es) as u64) > (small as u64): __arr_bytes_check(cap, es)
     24 + cap * es
 
 # (an array's elements past its length are not zeroed: whatever makes the array longer writes
 # them first)
+@noinline
 __arr_new_raw = (cap: int, es: int) -> *u8:
     p = __alloc_raw(__arr_bytes(cap, es))
     h = p as *int
@@ -1007,14 +1011,41 @@ __arr_grow = (slot: **u8, es: int, need: int):
             return
     slot[0] = __arr_new_raw(cap, es)
 
+@noinline
+__arr_push_slot_grow = (slot: **u8, p: *u8, es: int) -> *u8:
+    q = p
+    h = q as *int
+    n = h[1]
+    if h[2] <= n:
+        __arr_grow_more(slot, q, es, n + 1)
+        q = slot[0]
+        h = q as *int
+    h[1] = n + 1
+    q + 24 + n * es
+
+@noinline
 __arr_push_slot = (slot: **u8, es: int) -> *u8:
     p = slot[0]
-    n = 0
-    if p != null: n = (p as *int)[1]
-    __arr_grow(slot, es, n + 1)
-    p = slot[0]
-    (p as *int)[1] = n + 1
-    p + 24 + n * es
+    if p != null: return __arr_push_slot_grow(slot, p, es)
+    when __ARENAS:
+        c = __ts()[__TS_ARENA] as *int
+        if c != null:
+            cap = 4
+            if c[5] < 0: cap = 8
+            q = __arena_alloc(c, __arr_bytes(cap, es), false)
+            h = q as *int
+            h[0] = 1
+            h[1] = 1
+            h[2] = cap
+            slot[0] = q
+            return q + 24
+    q = __alloc_raw(__arr_bytes(4, es))
+    h = q as *int
+    h[0] = 1
+    h[1] = 1
+    h[2] = 4
+    slot[0] = q
+    q + 24
 
 # append the elements of src (a byte copy); returns the address of the first new element
 __arr_extend = (slot: **u8, src: *u8, es: int) -> *u8:
@@ -1252,6 +1283,7 @@ __hash_bytes = (p: *u8, n: int) -> u64:
     (h xor (h >> 29))
 
 # ---------------- string building ----------------
+@noinline
 __buf_reserve = (buf: mut u8[], extra: int) -> *u8:
     slot = &buf as **u8
     __arr_make_unique(slot, 1)
@@ -1272,6 +1304,7 @@ __buf_byte = (buf: mut u8[], b: int):
     p[24 + old] = u8(b & 255)
     (p as *int)[1] = old + 1
 
+@noinline
 __buf_append_str = (buf: mut u8[], s: str):
     __buf_append_raw(buf, data(s), len(s))
 

@@ -22,7 +22,7 @@ from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
 from p"facts_plans.dewy" import (fact_component_bounds fact_row_bounds)
 from p"facts_summaries.dewy" import (fact_constructor_field)
-from p"facts_elements.dewy" import (fact_inventory fact_inventory_bound)
+from p"facts_elements.dewy" import (fact_inventory fact_inventory_bound fact_inventory_ref)
 from p"facts_library.dewy" import (fact_field_args)
 from p"refine_rare.dewy" import (ref_self_element_row)
 from p"refine_siblings.dewy" import (ref_sib_element_row)
@@ -239,7 +239,7 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         fact_constructor_field(@s base selector v)
     }
     if element {
-        let parts=fact_inventory(s base)
+        let parts=fact_inventory_ref(@s base)
         if parts.length >? 0 {fact_inventory_bound(@s v parts t 0)}
     }
     if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(base selector element v))}
@@ -263,22 +263,22 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
 # a guard gave (`i <? xs.length` with i:uint64, then `xs[i]`). A nonnegative int64
 # converted to uint64 has the int64 as its twin. O(1) indexed projection reads.
 const FACT_SIGNED_TWIN = -40
-fact_twin_of=(s:FactState v:ValueBuildWord):>int64=>{
-    let i=fact_projection_find(s v FACT_SIGNED_TWIN false)
+fact_twin_of=(@s:FactState v:ValueBuildWord):>int64=>{
+    let i=fact_projection_find_ref(@s v FACT_SIGNED_TWIN false)
     if i >=? 0 {s.projections[i].value} else {0}
 }
 fact_twin_link=(@s:FactState v:ValueBuildWord twin:ValueBuildWord):>void=>{
-    if v not=? 0 and twin not=? 0 and s.projections.length <? FACT_CAP and fact_twin_of(s v) =? 0 {fact_add_projection(@s FactProjection(v FACT_SIGNED_TWIN false twin))}
+    if v not=? 0 and twin not=? 0 and s.projections.length <? FACT_CAP and fact_twin_of(@s v) =? 0 {fact_add_projection(@s FactProjection(v FACT_SIGNED_TWIN false twin))}
 }
 # (v's twin within b, the decoded interval: made when v has none)
 fact_signed_twin=(@s:FactState v:ValueBuildWord b:FactBound):>int64=>{
-    let twin=fact_twin_of(s v)
+    let twin=fact_twin_of(@s v)
     if twin =? 0 {
         twin=fact_new(@s b FactTerm(type=T_INT))
         fact_twin_link(@s v twin)
         return twin
     }
-    let c=fact_bound(s twin)
+    let c=fact_bound_ref(@s twin)
     if not c.wide and not b.wide and max(c.lo b.lo) <=? min(c.hi b.hi) {
         c.lo=max(c.lo b.lo)
         c.hi=min(c.hi b.hi)

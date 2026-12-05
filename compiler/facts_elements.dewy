@@ -17,8 +17,8 @@ from p"facts_compare.dewy" import (fact_assume fact_compare fact_distance fact_o
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_slot)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first fact_projection_origin)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_after_ref fact_projection_find fact_projection_find_ref fact_projection_first fact_projection_first_ref fact_projection_origin)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_arith.dewy" import (fact_fresh)
 from p"facts_plans.dewy" import (fact_component_bounds fact_component_selector fact_int_components fact_row_bounds)
@@ -590,9 +590,9 @@ fact_permuted_elements=(@s:FactState before:ElementWord after:ElementWord):>void
 }
 # The values of all of base's elements, when each is known by a constant index
 # (a literal's, at most 64 of them); none otherwise. O(base's projections).
-fact_inventory=(s:FactState base0:ElementWord):>array<int64>=>{
+fact_inventory_ref=(@s:FactState base0:ElementWord):>array<int64>=>{
     let base=base0
-    let source=fact_projection_find(s base FACT_ELEMENT_SOURCE false)
+    let source=fact_projection_find_ref(@s base FACT_ELEMENT_SOURCE false)
     if source >=? 0 {base=s.projections[source].value}
     let parts:array<int64>=[]
     let bt=fact_terms[base].type
@@ -600,23 +600,26 @@ fact_inventory=(s:FactState base0:ElementWord):>array<int64>=>{
         let bk=tkind(fact_type(bt))
         if bk not=? 'array' and bk not=? 'fixed' {return parts}
     }
-    let li=fact_projection_find(s base (-1) false)
+    let li=fact_projection_find_ref(@s base (-1) false)
     if li <? 0 {return parts}
-    let length=fact_bound(s s.projections[li].value)
+    let length=fact_bound_ref(@s s.projections[li].value)
     if length.wide or length.lo not=? length.hi or length.lo <=? 0 or length.hi >? 64 {return parts}
     let seen=dict<int64 bool>()
-    let pi=fact_projection_first(s base)
+    let pi=fact_projection_first_ref(@s base)
     loop pi >=? 0 {
         let p=s.projections[pi]
-        pi=fact_projection_after(s pi)
+        pi=fact_projection_after_ref(@s pi)
         if not p.element {continue}
-        let key=fact_bound(s p.selector)
+        let key=fact_bound_ref(@s p.selector)
         if key.wide or key.lo not=? key.hi or key.lo <? 0 or key.lo >=? length.lo or seen.has(key.lo) {continue}
         seen[key.lo]=true
         parts.push(p.value)
     }
     if seen.length not=? length.lo {parts.clear()}
     parts
+}
+fact_inventory=(s:FactState base0:ElementWord):>array<int64>=>{
+    fact_inventory_ref(@s base0)
 }
 # A selected scalar satisfies only relations shared by every inventory entry.
 # Candidate rows come from the first entry's indexed incident list; each other

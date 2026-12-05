@@ -26,7 +26,7 @@ from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_new fact_rebind fact_set_bound ft_is_active ft_record_bind)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_index_put)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_index_get fact_truth)
+from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_bound fact_index_get fact_truth)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first fact_projection_next_in)
 from p"facts_maps.dewy" import (fact_map_member_key)
 from p"facts_changes.dewy" import (fact_change_route fact_changing)
@@ -148,7 +148,7 @@ fact_place_raw=(p:PlaceIdentity):>bool=>$unsafe {
     if p.root =? 'global' {return globals.ptr[p.declaration].exposed}
     p.root not=? 'local' or ForgetWord(locals.ptr[p.declaration].flags) & LF_EXPOSED not=? 0
 }
-fact_exposed_bound=(s:FactState):>bool=>$unsafe {
+fact_exposed_bound=(@s:FactState):>bool=>$unsafe {
     loop i in [0..s.bindings.length) {
         if fact_exposed(s.bindings.ptr[i].place) {return true}
     }
@@ -548,7 +548,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     if nodes.ptr[n].aux =? 0 and mem_wanted() and fact_reach_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (and a program's function given only values that writes no place of the program's,
     # `nearest_rock(g.field t)`: facts_membership mem_global_free)
-    if nodes.ptr[n].aux =? 0 and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
+    if nodes.ptr[n].aux =? 0 and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(@s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (a callee opaque by its signature forgets the same exposed roots its
     # summary would: its call tree is not visited for it)
     if nodes.ptr[n].aux =? 0 and f >? 0 and f <? fns.length and not (fns.ptr[f].body not=? 0 and fns.ptr[f].state not=? 2) and effect_signature_opaque(f fact_call_facts_on and fact_summary_owner =? 0) {
@@ -568,7 +568,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     }
     # (a call can change only exposed roots and its place arguments: with
     # neither bound here, its effect row has nothing to tell this state)
-    if nodes.ptr[n].aux =? 0 and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(s) {return}
+    if nodes.ptr[n].aux =? 0 and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(@s) {return}
     if fact_probe_on and nodes.ptr[n].aux =? 0 {fact_probe_note(f)}
     if nodes.ptr[n].aux not=? 0 or not effects_demand(f true) {
         fact_forget_call(@s n 'call')
@@ -584,7 +584,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
         # (opaque only for calls of its own callbacks, known here: their rows
         # instead, fact_callback_events)
         let known:array<EffectEvent>=[]
-        if not (fact_exposed_bound(s) or fact_lent_field(n s)) or not fact_callback_ready(f) or not fact_callback_events(n f @known) {
+        if not (fact_exposed_bound(@s) or fact_lent_field(n @s)) or not fact_callback_ready(f) or not fact_callback_events(n f @known) {
             fact_forget_call(@s n 'call')
             return
         }
@@ -706,12 +706,12 @@ fact_callback_fn=(e0:ForgetWord):>ForgetWord=>$unsafe {
 }
 # A field of a bound local lent to this call. An opaque call would forget
 # its whole record, including sibling fields. O(actuals + their route depths).
-fact_lent_field=(n:ForgetWord s:FactState):>bool=>{
+fact_lent_field=(n:ForgetWord @s:FactState):>bool=>{
     let mask=ForgetWord(checked_call_mutmask(n))
     loop i in [0..min(nkids(n) 62)) {
         if mask & (ForgetWord(1) << i) =? 0 {continue}
         let route=place_route(kid(n i))
-        if route.parent not=? 0 and fact_binding(s place_base(route)) >=? 0 {return true}
+        if route.parent not=? 0 and fact_binding_ref(@s place_base(route)) >=? 0 {return true}
     }
     false
 }
@@ -808,7 +808,7 @@ fact_reach_free=(f:ForgetWord):>bool=>$unsafe {
 let fact_reach_free_fns:dict<int64 bool>=dict<int64 bool>()
 # Whether an exposed root s binds may hold memberships (a Pool, a container some
 # `contains` takes, or a record of them): what the rule above keeps. O(bindings).
-fact_exposed_holder=(s:FactState):>bool=>$unsafe {
+fact_exposed_holder=(@s:FactState):>bool=>$unsafe {
     loop i in [0..s.bindings.length) {
         let p=s.bindings.ptr[i].place
         if p.projection not=? 'root' or not fact_exposed(p) {continue}

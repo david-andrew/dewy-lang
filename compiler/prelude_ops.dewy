@@ -56,11 +56,35 @@ prelude_demand_units=(name:PreludeWord):>void=>{
     let e=pn_find(name)
     if e >=? 0 {prelude_demand_entry(e)}
 }
+let pm_unsorted_mods:array<int64>=[]
+pm_sort_decls=(m:PreludeWord):>void=>$unsafe {
+    if m <? 0 or m >=? PreludeWord(modules.length) {return}
+    let n=PreludeWord(modules.ptr[m].decls.length)
+    if n <=? 1 {return}
+    let dp=modules.ptr[m].decls.ptr
+    let np=nodes.ptr
+    let i:PreludeWord=1
+    loop i <? n {
+        let d=dp[i]
+        let p=np[d].pos
+        let j=i
+        loop j >? 0 and np[dp[j - 1]].pos >? p {
+            dp[j]=dp[j - 1]
+            j -= 1
+        }
+        dp[j]=d
+        i += 1
+    }
+}
 # Every unit still unparsed (a diagnostic listing every name, an explicit import of a whole module)
 prelude_demand_all=():>void=>{
     load_std_prelude()
     load_game_prelude()
     loop e in [0..pn_entries.length) {prelude_demand_entry(e)}
+    if pm_unsorted_mods.length >? 0 {
+        loop m in pm_unsorted_mods {pm_sort_decls(m)}
+        pm_unsorted_mods.clear()
+    }
 }
 prelude_known_names=():>void=>{
     loop nm in prelude_known {demand_prelude_name(intern(nm))}
@@ -456,55 +480,9 @@ prelude_parse_units=(us:array<int64>):>array<int64>=>{
     prelude_parse_units_into(us @out)
     out
 }
-let pm_decl_pos:array<array<int64>>=[]
-pm_sync_pos=(m:PreludeWord old_n:PreludeWord dp:ptr<int64> np:ptr<Node>):>void=>$unsafe {
-    if m <? -999999 {pm_sync_pos(0 0 dp np); return}
-    loop pm_decl_pos.length <=? m {pm_decl_pos.push([])}
-    let pa=pm_decl_pos.ptr[m]
-    if cap(pa) <? old_n {pa.reserve(max(old_n 64))}
-    __set_len(pa int64(old_n))
-    let pp=pa.ptr
-    let i:PreludeWord=0
-    loop i <? old_n {
-        pp[i]=np[dp[i]].pos
-        i += 1
-    }
-    pm_decl_pos[m]=pa
-}
 let po_span_decls:array<int64>=[]
 let po_multi_us:array<int64>=[]
 let po_multi_group:array<int64>=[]
-let pm_shift_tmp:array<int64>=[]
-pm_shift_right=(dp:ptr<int64> pp:ptr<int64> lo:PreludeWord count:PreludeWord add_n:PreludeWord):>void=>$unsafe {
-    if count <=? 0 {return}
-    if count <? 8 {
-        let sh=lo + count - 1
-        loop sh >=? lo {
-            dp[sh + add_n]=dp[sh]
-            pp[sh + add_n]=pp[sh]
-            sh -= 1
-        }
-        return
-    }
-    let nb=count * 8
-    if add_n >=? count {
-        mem_copy((dp + (lo + add_n)) as ptr<uint8> (dp + lo) as ptr<uint8> nb)
-        mem_copy((pp + (lo + add_n)) as ptr<uint8> (pp + lo) as ptr<uint8> nb)
-        return
-    }
-    if PreludeWord(cap(pm_shift_tmp)) <? count {
-        let nc=PreludeWord(cap(pm_shift_tmp)) * 2
-        if nc <? 256 {nc=256}
-        if nc <? count {nc=count}
-        pm_shift_tmp.reserve(int64(nc))
-    }
-    __set_len(pm_shift_tmp int64(count))
-    let tp=pm_shift_tmp.ptr as ptr<uint8>
-    mem_copy(tp (dp + lo) as ptr<uint8> nb)
-    mem_copy((dp + (lo + add_n)) as ptr<uint8> tp nb)
-    mem_copy(tp (pp + lo) as ptr<uint8> nb)
-    mem_copy((pp + (lo + add_n)) as ptr<uint8> tp nb)
-}
 prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     let add_n=PreludeWord(decls.length)
     if add_n =? 0 {return}
@@ -524,14 +502,8 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
     } else {
         mem_copy((prelude_new_decls.ptr + pnd_old) as ptr<uint8> decls_p as ptr<uint8> add_n * 8)
     }
-    let di:PreludeWord=0
-    # (the module's declarations stay in file order)
     let old_n=PreludeWord(modules.ptr[m].decls.length)
     let tot_n=old_n + add_n
-    let np=nodes.ptr
-    if m >=? PreludeWord(pm_decl_pos.length) or PreludeWord(pm_decl_pos.ptr[m].length) not=? old_n {
-        pm_sync_pos(m old_n modules.ptr[m].decls.ptr np)
-    }
     let cur_cap=PreludeWord(cap(modules.ptr[m].decls))
     if cur_cap <? tot_n {
         let nc=cur_cap * 2
@@ -540,96 +512,17 @@ prelude_merge_decls=(m:PreludeWord decls:array<int64>):>void=>$unsafe {
         modules.ptr[m].decls.reserve(int64(nc))
     }
     __set_len(modules.ptr[m].decls int64(tot_n))
-    let p_cap=PreludeWord(cap(pm_decl_pos.ptr[m]))
-    if p_cap <? tot_n {
-        let nc=p_cap * 2
-        if nc <? 64 {nc=64}
-        if nc <? tot_n {nc=tot_n}
-        pm_decl_pos.ptr[m].reserve(int64(nc))
-    }
-    __set_len(pm_decl_pos.ptr[m] int64(tot_n))
     let dp=modules.ptr[m].decls.ptr
-    let pp=pm_decl_pos.ptr[m].ptr
-    let d0=decls_p[0]
-    let p0=np[d0].pos
     if add_n =? 1 {
-        if old_n =? 0 or pp[old_n - 1] <=? p0 {
-            dp[old_n]=d0
-            pp[old_n]=p0
-        } else {
-            let lo:PreludeWord=0
-            let hi=old_n
-            loop lo <? hi {
-                let mid=(lo + hi) >> 1
-                if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
-            }
-            pm_shift_right(dp pp lo old_n - lo 1)
-            dp[lo]=d0
-            pp[lo]=p0
-        }
-        return
+        dp[old_n]=decls_p[0]
+    } else {
+        mem_copy((dp + old_n) as ptr<uint8> decls_p as ptr<uint8> add_n * 8)
     }
-    let mono=true
-    let prev_p=p0
-    di=1
-    loop di <? add_n {
-        let pi=np[decls_p[di]].pos
-        if pi <? prev_p {mono=false; break}
-        prev_p=pi
-        di += 1
+    let seen=false
+    loop um in pm_unsorted_mods {
+        if um =? m {seen=true; break}
     }
-    if mono {
-        if old_n =? 0 or pp[old_n - 1] <=? p0 {
-            di=0
-            loop di <? add_n {
-                let d=decls_p[di]
-                dp[old_n + di]=d
-                pp[old_n + di]=np[d].pos
-                di += 1
-            }
-            return
-        }
-        let lo:PreludeWord=0
-        let hi=old_n
-        loop lo <? hi {
-            let mid=(lo + hi) >> 1
-            if pp[mid] <=? p0 {lo=mid + 1} else {hi=mid}
-        }
-        if lo =? old_n or prev_p <=? pp[lo] {
-            pm_shift_right(dp pp lo old_n - lo add_n)
-            let np2=nodes.ptr
-            di=0
-            loop di <? add_n {
-                let d=decls_p[di]
-                dp[lo + di]=d
-                pp[lo + di]=np2[d].pos
-                di += 1
-            }
-            return
-        }
-    }
-    let cur_n=old_n
-    di=0
-    loop di <? add_n {
-        let d=decls_p[di]
-        let dpos=nodes.ptr[d].pos
-        if cur_n =? 0 or pp[cur_n - 1] <=? dpos {
-            dp[cur_n]=d
-            pp[cur_n]=dpos
-        } else {
-            let lo:PreludeWord=0
-            let hi=cur_n
-            loop lo <? hi {
-                let mid=(lo + hi) >> 1
-                if pp[mid] <=? dpos {lo=mid + 1} else {hi=mid}
-            }
-            pm_shift_right(dp pp lo cur_n - lo 1)
-            dp[lo]=d
-            pp[lo]=dpos
-        }
-        cur_n += 1
-        di += 1
-    }
+    if not seen {pm_unsorted_mods.push(m)}
 }
 prelude_demand_multi=(k0_in:PreludeWord):>void=>$unsafe {
     if k0_in <? 0 {prelude_demand_multi(0); return}

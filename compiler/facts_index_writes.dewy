@@ -144,7 +144,7 @@ ft_record_diff=(idx:IndexWord old:FactDifference):>void=>{
     ft_diff_idx.push(int32<overflow='wrap'>(idx))
     ft_diff_old.push(old)
 }
-ft_begin=(s:FactState):>FactCheckpoint=>$unsafe {
+ft_begin=(@s:FactState):>FactCheckpoint=>$unsafe {
     ft_active += 1
     FactCheckpoint(
         s.ids.length
@@ -641,14 +641,14 @@ fact_reindex=(@s:FactState):>void=>$unsafe {
 fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>$unsafe {
     let n:IndexWord=s.ids.length
     let v:IndexWord=fact_terms.length
-    if n >? 0 and n <? FACT_CAP and v >? 1 and v <? 0x80000000 {
+    if n >? 0 and n <? FACT_CAP and v >? 1 and v <? 0x80000000 and v <? IndexWord(cap(fact_terms)) and n <? IndexWord(cap(s.ids)) and n <? IndexWord(cap(s.bounds)) {
         let ftp=fact_terms.ptr
         let fth=(ftp as ptr<int64>) - 3
         let idsp=s.ids.ptr
         let bndp=s.bounds.ptr
         let idsh=(idsp as ptr<int64>) - 3
         let bndh=(bndp as ptr<int64>) - 3
-        if fth[0] =? 1 and v <? IndexWord(fth[2]) and idsh[0] =? 1 and n <? IndexWord(idsh[2]) and bndh[0] =? 1 and n <? IndexWord(bndh[2]) {
+        if v <? IndexWord(fth[2]) and n <? IndexWord(idsh[2]) and n <? IndexWord(bndh[2]) {
             fth[1]=int64(v + 1)
             let ft=ftp + v
             ft[0].op='eof'
@@ -740,11 +740,10 @@ fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$
         b.wide=true
         b.nz=true
     }
-    let bp=s.bounds.ptr
-    if bp[i] =? b {return}
-    if ft_active >? 0 {ft_record_bound(i bp[i])}
-    if ((bp as ptr<int64>) - 3)[0] =? 1 {bp[i]=b}
-    else {s.bounds[i]=b}
+    let old=s.bounds[i]
+    if old =? b {return}
+    if ft_active >? 0 {ft_record_bound(i old)}
+    s.bounds[i]=b
 }
 
 from p"facts_values.dewy" import (fact_pair_key fact_projection_key)
