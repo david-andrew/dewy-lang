@@ -7,7 +7,7 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAP
 from p"effect_values.dewy" import (effect_value)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type oversized_literal)
-from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MEMBER FACT_POOL_POSITIONS FACT_ROW_SOURCE FactProjection FactState fact_name_vals fact_return_escapes_cache)
+from p"facts.jo" import (FACT_ACTIVE FACT_CAP FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FACT_MEMBER FACT_POOL_POSITIONS FACT_ROW_SOURCE FactProjection FactState fact_name_vals fact_return_escapes_cache fact_terms)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_slice_prep.dewy" import (fact_slice_children)
 from p"facts_values.dewy" import (fact_domain fact_type fact_place fact_project)
@@ -110,30 +110,44 @@ fact_change_shape=(@s:FactState old0:ChangeWord fresh0:ChangeWord chain:array<in
             let t=fact_type(ntype(ChangeWord(nodes.ptr[c].a)))
             if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return}
             # (an element write never resizes the array it indexes)
-            if types.ptr[t].kind =? 'fixed' {return}
-            # (the length of the old value is an evaluation too, even if unread so far)
-            let length=fact_project(@s old (-1) false T_INT)
-            if length not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false length))}
-            if j >? 0 and nodes.ptr[chain[j - 1]].kind =? 'index' {
-                let source=fact_projection_find(s old FACT_ROW_SOURCE false)
-                if source >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh FACT_ROW_SOURCE false s.projections[source].value))}
-                # (nor the length of any element: `grid[y][x] = v` in a loop
-                # keeps what every row's length is)
-                loop selector in [FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH] {
-                    let held=fact_projection_find(s old selector false)
-                    if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh selector false s.projections[held].value))}
+            if types.ptr[t].kind =? 'array' {
+                # (the length of the old value is an evaluation too, even if unread so far)
+                let length=fact_project(@s old (-1) false T_INT)
+                if length not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false length))}
+                if j >? 0 and nodes.ptr[chain[j - 1]].kind =? 'index' {
+                    let source=fact_projection_find(s old FACT_ROW_SOURCE false)
+                    if source >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh FACT_ROW_SOURCE false s.projections[source].value))}
+                    # (nor the length of any element: `grid[y][x] = v` in a loop
+                    # keeps what every row's length is)
+                    loop selector in [FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH] {
+                        let held=fact_projection_find(s old selector false)
+                        if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh selector false s.projections[held].value))}
+                    }
                 }
             }
-            if j >? 0 or paths.length >? 0 {
-                let parts:array<FactProjection>=[]
-                let pi=fact_projection_first(s old)
-                loop pi >=? 0 {
-                    let p=s.projections[pi]
-                    pi=fact_projection_after(s pi)
-                    if p.element {parts.push(p)}
-                }
+            let parts:array<FactProjection>=[]
+            let pi=fact_projection_first(s old)
+            loop pi >=? 0 {
+                let p=s.projections[pi]
+                pi=fact_projection_after(s pi)
+                if p.element {parts.push(p)}
+            }
+            if parts.length >? 0 {
+                # An indexed write whose context-free index bound cannot overlap
+                # a tracked element's selector leaves that element untouched.
+                # Demanded only when old already holds element projections; O(tracked elements).
+                let idx_b=fact_write_bound(ChangeWord(nodes.ptr[c].b) @s 0)
+                let has_idx_b=not idx_b.wide and idx_b.lo not=? FACT_MIN and idx_b.hi not=? FACT_MAX
                 loop p in parts {
                     if s.projections.length >=? FACT_CAP {break}
+                    if has_idx_b and p.selector >? 0 and fact_type(fact_terms[p.selector].type) not=? T_U64 {
+                        let pb=fact_bound(s p.selector)
+                        if not pb.wide and ((pb.hi not=? FACT_MAX and pb.hi <? idx_b.lo) or (pb.lo not=? FACT_MIN and pb.lo >? idx_b.hi)) {
+                            fact_add_projection(@s FactProjection(fresh p.selector true p.value))
+                            continue
+                        }
+                    }
+                    if j =? 0 and paths.length =? 0 {continue}
                     let child_type=refine_storage(c ntype(c))
                     # (the written element may be any tracked one: each keeps
                     # what the callee leaves, its unwritten fields)
@@ -605,8 +619,12 @@ fact_changes_walk=(n:ChangeWord @s:FactState at:ChangeWord reason:FactReason='lo
                     if l >? 0 and ChangeWord(locals.ptr[l].flags) & LF_ALIAS =? 0 and types.ptr[fact_type(ntype(base))].kind =? 'fixed' {
                         let p=fact_place(base)
                         if p.declaration =? l and not fact_exposed(p) {
-                            if fc_is_killed(l) {skip_kill=true}
-                            else {mark_l=l}
+                            let bi=fact_binding(s p)
+                            let has_proj=bi >=? 0 and (ChangeWord(s.proj_base_mask) & (ChangeWord(1) << (ChangeWord(s.bindings[bi].value) & 63))) not=? 0
+                            if not has_proj {
+                                if fc_is_killed(l) {skip_kill=true}
+                                else {mark_l=l}
+                            }
                         }
                     }
                 }
