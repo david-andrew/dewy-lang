@@ -47,6 +47,7 @@
   - D53 Q2, Q3: `interval[...]`/`interval(...)` for intervals with integer ends; `.length` and `.reversed` on ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
+  - D62 Q1: `for some n` after a result type whose size the function finds (`():>(array<int length=[n n]> for some n:PositiveInt) | error`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2469,6 +2470,48 @@ Allow `...name` (or bare `...`) as one element of a `length=[ ]` shape, binding 
 Strongest counterargument: all three cold readers assumed a plain `array<float64>` parameter already accepts a 2-D image, as does your early note ("Array is non-specific in the number of dimensions it has"). Honoring that means `xs.length` can't be an int in any parameter, which breaks ordinary 1-D code; the fix-it covers the first encounter.
 
 Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a rank-1 field (inherent, as in NumPy and Julia); a 3 and another 4 come from follow-ups outside this design (spread inside an index, a lambda inference bug). Tested cold (three readers): every `[...dims]` snippet read correctly, confidence 3–5. Rejected: `rank=n` (gives the rank but not the shape), `length=dims` (readers split between 1-D and the whole shape), `[..]` (read as a typo), a second member such as `.extents`, and a public `NDArray` or `tensor` type. Design and grades: [proposals/rank-generic/round1.md](proposals/rank-generic/round1.md).
+
+---
+
+### D62. A result whose size the function finds: `for some n`
+
+A helper that reads a grid from a file already returns it with its shape when the result type is left off (works on master):
+
+```dewy
+get_grid = () => {
+    lines = p'input'.read_text.trim.split or_throw
+    side = lines.length
+    if side =? 0 return error"empty grid"
+    let g:array<0|1 length=[side side]> = zeros(side side)
+    # fill g
+    return g
+}
+p1 = (grid:array<0|1 length=[size size]>) => printl"size={size}"
+main = () => p1(get_grid() or_throw)
+```
+
+The caller can't yet index `g[0 0]` after it, though the helper rejected an empty grid. That's a prover gap, fixed without syntax. This item is only about writing such a result type out, for a library interface or a function handle. The size there is chosen by the body, not the caller, so `<size>()` (a caller-chosen parameter) doesn't fit.
+
+#### Q1 (b). `for some` after a result's type
+
+```dewy
+PositiveInt:type = int<(>=? 1)>
+get_grid = ():>(array<0|1 length=[side side]> for some side:PositiveInt) | error => { … }
+g = get_grid() or_throw
+n = g.length[0]            # the caller names the size from the value
+printl(g[0 0])             # allowed: side is at least 1
+```
+
+Allow `for some NAME`, `for some NAME:Type` or `for some (a b)` after a result's array type? Each successful return proves the shape with its own value for the name, so two calls may give different sizes, and the caller can't assume they're equal without comparing. Next to `| error`, the success type and its `for some` go in parentheses.
+
+- **Rec:** yes. **Reversible:** yes, until libraries publish interfaces with it.
+- **Alternatives:**
+  - `<size>()`: all three cold readers read it as chosen by the caller.
+  - A bare unbound name in the result's shape, as a parameter's type binds one today (`():>array<0|1 length=[side side]>`): shortest and consistent with parameters, but a typo (`[heigth w]`) silently weakens the promise, and readers split on who picks the value.
+  - `?n`, `let n`, inline `[some n]`: read as optional, as an unfinished declaration, or as two axes.
+- **Unchanged:** two results already work as `return [grid size]` with `(grid size) = get_grid() or_throw`; `return (grid size)` stays an error whose message points to the bracket form.
+
+Dogfooded: 12 programs, ten at all 5s; the 4s are an offset axis (`[n (n + 1)]`) and a one-off inline bound. Tested cold (four sets of three readers): the grouped form read correctly by all three, confidence 4–5. Design, soundness rules and compiler plan: [proposals/result-sizes/round1.md](proposals/result-sizes/round1.md).
 
 ---
 

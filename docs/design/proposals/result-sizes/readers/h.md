@@ -1,0 +1,10 @@
+1 | Function returns a 2-D int array whose height and width are chosen by the function, not passed in by the caller. | Caller learns the shape only from the returned array's length; no fixed dimensions are promised. | 3
+2 | Function returns an int array with a square side length, where the side is an unknown positive integer chosen by the function. | Caller cannot assume a particular side; the only bound is that it is positive. | 3
+3 | Binds `grid` to the result of `read_grid()` with a declared square shape, but `side` is not in scope here. | Unclear whether this compiles; if it does, the declared shape is asserted without a visible proof. | 2
+4 | `read_grid` returns a positive-side square int array or an error, with the side chosen by the function. | Caller must handle the error path; the side is unknown to the caller. | 3
+5 | Function returns a batch of square int tiles, where batch count and tile side are both chosen by the function. | Caller gets no fixed count or size; must read the sizes from the result. | 3
+6 | Sets `side` to the first axis length of `grid`. | `side` is a runtime value, not a type-level name; unclear whether it can be used inside a `length=[...]` type. | 2
+7 | Same as line 4 with the `| error` written after the `for some` clause. | Error path is still present; unclear whether clause order changes meaning. | 2
+8 | Function returns tiles with a variadic batch and a square side, where `some` is applied inline and no `for` clause names them. | Unclear what `some` introduces and whether the names are usable afterwards; the `...` marker's meaning is ambiguous. | 2
+9 | Same shape as line 2 but written with an explicit `for some side:PositiveInt` clause; square grid, side unknown. | Caller receives no error path and must trust that the function never fails. | 3
+10 | Same as line 1 but height and width are introduced by two separate `for some` clauses. | Shape is still unknown to the caller; unclear whether the two clauses are equivalent to the tuple form. | 3
