@@ -38,8 +38,13 @@ script_binding_name=(d:ScriptLocalWord):>ScriptLocalWord=>$unsafe {
 # `counts = [k -> 0 ...]`): where main's facts (lengths, keys, lockstep growth) matter. Scalars
 # keep their literal's bounds as globals (fact_global_integer); others keep main's checks that
 # a top-level binding has another way (places, owners, unit readings, late values).
+# (a later `x = []` is still an assignment when the scan runs: the first declaration registered
+# starts it, and each assignment becomes a declaration as it is registered)
 script_collection_decl=(d:ScriptLocalWord):>bool=>$unsafe {
-    if nodes.ptr[d].kind not=? 'vardecl' or nodes.ptr[d].nlist not=? 0 {return false}
+    let k0=nodes.ptr[d].kind
+    if k0 =? 'assign' {
+        if script_binding_name(d) =? 0 {return false}
+    } else if k0 not=? 'vardecl' or nodes.ptr[d].nlist not=? 0 {return false}
     let init=ScriptLocalWord(nodes.ptr[d].b)
     if init =? 0 {return false}
     let k=nodes.ptr[init].kind
@@ -91,11 +96,13 @@ script_locals_scan=(m:ScriptLocalWord decls:array<int64>):>void=>$unsafe {
         }
         let name=if script_statement_kind(d) {script_binding_name(d)} else {0}
         if name =? 0 {continue}
-        if declared.get(name) =? none {
+        let first_binding=declared.get(name) =? none
+        if first_binding {
             declared[name]=i
             if script_collection_decl(d) {order.push(name)}
         }
-        if nodes.ptr[d].kind =? 'vardecl' {lets[name]=(lets.get(name) ?? 0) + 1}
+        # (an assignment declares only a name nothing bound before it)
+        if nodes.ptr[d].kind =? 'vardecl' or first_binding {lets[name]=(lets.get(name) ?? 0) + 1}
     }
     if order.length =? 0 or order.length >? SCRIPT_LOCAL_NAMES {return}
     # (first, by text: a candidate a function, type or test spells stays global, found at its first
