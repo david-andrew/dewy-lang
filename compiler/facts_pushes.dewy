@@ -934,7 +934,7 @@ fact_carried_assigns=(n:PushWord):>array<int64>=>$unsafe {
             # (declared before the loop, so not in its body; the loop's own
             # element and hidden position are not carried)
             let l=PushWord(nodes.ptr[a].sym)
-            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type)))) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
+            if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and l not=? PushWord(nodes.ptr[n].sym) and l not=? PushWord(nodes.ptr[n].c) and (fact_scalar(PushWord(locals.ptr[l].type)) or is_nd(fact_type(PushWord(locals.ptr[l].type))) or tkind(fact_type(PushWord(locals.ptr[l].type))) =? 'array' and fact_literal_replaced(e)) and locals.ptr[l].pos <? nodes.ptr[n].pos {out.push(e)}
         }
         let mask=isolation_children(k)
         if mask <? 0 {continue}
@@ -963,7 +963,8 @@ fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
     loop e in fact_carried_assigns(n) {
         if fact_slice_flags(e) & (FACT_MEMBER | FACT_ACTIVE) =? FACT_MEMBER {continue}
         let l=PushWord(nodes.ptr[PushWord(nodes.ptr[e].a)].sym)
-        if not fact_carried_type(PushWord(locals.ptr[l].type) fact_owner) {continue}
+        # (or an array the loop sets to a literal, `start = [r c]`: its length settles at once)
+        if not fact_carried_type(PushWord(locals.ptr[l].type) fact_owner) and not fact_literal_replaced(e) {continue}
         if not fact_carried_demanded(n l) {continue}
         let counted=false
         loop sum in sums {
@@ -972,6 +973,13 @@ fact_iterates=(n:PushWord sums:array<[int64 FactBound]>):>bool=>$unsafe {
         if not counted {return true}
     }
     false
+}
+# An assignment of a whole array literal, `start = [r c]`, to an array local. O(elements).
+fact_literal_replaced=(e:PushWord):>bool=>$unsafe {
+    let v=PushWord(nodes.ptr[e].b)
+    if v =? 0 or nodes.ptr[v].kind not=? 'array' or nodes.ptr[v].b not=? 0 or nkids(v) =? 0 {return false}
+    loop x in kids(v) {if has_flag(x NF_SPREAD) {return false}}
+    true
 }
 # Whether an unsigned carried local l is worth iterating loop n's header for:
 # an exact-fit obligation inside or after the loop names it (`h0*r0` of a
