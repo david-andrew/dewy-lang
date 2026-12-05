@@ -151,6 +151,7 @@ RETURN_JO = {
         'return_throws': 'return_throws = (inst: int) -> bool: xt_throws(inst)',
         'return_note': 'return_note = (s: int): xt_note(s)',
         'shape_returned': 'shape_returned = (value: int, rt: int) -> int: xt_shaped(value, rt)',
+        'shape_result_value': 'shape_result_value = (value: int): return',
         'union_has_void': 'union_has_void = (t: int) -> bool: xt_void_member(t)',
         'return_void_value': 'return_void_value = (s: int, rt: int): xt_void_value(s, rt)',
         'return_error': 'return_error = (s: int, t: int, code: int): xt_error(s, t, code)',

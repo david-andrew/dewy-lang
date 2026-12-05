@@ -535,10 +535,45 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
     check_expr(bc_call("__shape_value" [value sizes] pos) rt);
     last_checked
 }
+# A shaped constructor a function returns takes its written result's dimensions:
+# `make=(h w):>array<int64 length=[h w]> => zeros()`, whose final value the parser
+# wraps as `__shape_value(zeros() [h w])`, and `return zeros()`. O(rank).
+shape_result_value=(value:PlaceUpdateWord):>void=>$unsafe {
+    if nodes.ptr[value].kind not=? 'call' {return}
+    let callee=PlaceUpdateWord(nodes.ptr[value].a)
+    if nkids(value) =? 2 and nodes.ptr[callee].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[callee].name)) =? "__shape_value" {
+        let sizes=kid(value 1)
+        if nodes.ptr[sizes].kind =? 'array' {shape_supply(kid(value 0) kids(sizes))}
+        return
+    }
+    let d=PlaceUpdateWord(fns.ptr[PlaceUpdateWord(ctxs[cx].inst)].decl)
+    if d =? 0 or nodes.ptr[d].kind not=? 'fn_' or nodes.ptr[d].a =? 0 {return}
+    shape_from_annotation(value PlaceUpdateWord(nodes.ptr[d].a))
+}
 # (provisional, D60) A shaped constructor that leaves its dimensions out takes the annotation's:
 # `let g:array<0|1 length=[h w]> = zeros()`, `= fill(0)`, `= reshape(xs)`. O(rank).
 shape_from_annotation=(value:PlaceUpdateWord tn:PlaceUpdateWord):>void=>$unsafe {
-    if nodes.ptr[value].kind not=? 'call' or nkids(tn) =? 0 {return}
+    shape_supply(value shape_annotation_dims(tn))
+}
+# The dimensions an array annotation writes, as nodes: `length=[h w]` gives h and w,
+# `length=4` gives 4; none for any other type. O(rank).
+shape_annotation_dims=(tn:PlaceUpdateWord):>array<int64>=>$unsafe {
+    if tn =? 0 {return []}
+    if nodes.ptr[tn].kind =? 'trefined' {return shape_annotation_dims(PlaceUpdateWord(nodes.ptr[tn].a))}
+    if nodes.ptr[tn].kind not=? 'tarray' {return []}
+    if nodes.ptr[tn].ival =? 1 {return kids(tn)}
+    if nodes.ptr[tn].b not=? 0 {return [PlaceUpdateWord(nodes.ptr[tn].b)]}
+    []
+}
+# `let f:array<int64 length=4> = fill(2)`: a fixed length is one dimension. O(1).
+shape_fixed_value=(s:PlaceUpdateWord):>void=>$unsafe {
+    let value=PlaceUpdateWord(nodes.ptr[s].b)
+    if value not=? 0 {shape_from_annotation(value PlaceUpdateWord(nodes.ptr[s].a))}
+}
+# The library's shaped constructor at value, `zeros()`, `fill(v)`, `reshape(xs)`, takes these
+# dimensions (each cloned) when it leaves its own out. O(rank).
+shape_supply=(value:PlaceUpdateWord dims:array<int64>):>void=>$unsafe {
+    if nodes.ptr[value].kind not=? 'call' or dims.length =? 0 {return}
     let callee=PlaceUpdateWord(nodes.ptr[value].a)
     if nodes.ptr[callee].kind =? 'typeapply' {callee=PlaceUpdateWord(nodes.ptr[callee].a)}
     if nodes.ptr[callee].kind not=? 'ident' {return}
@@ -554,7 +589,7 @@ shape_from_annotation=(value:PlaceUpdateWord tn:PlaceUpdateWord):>void=>$unsafe 
         if sk not=? 'fns' or d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return}
     }
     let args=kids(value)
-    loop dim in kids(tn) {args.push(clone(dim))}
+    loop dim in dims {args.push(clone(dim))}
     set_list(value args)
     # (its `()` holds the annotation's dimensions now: no style hint to drop it, AUX2_EMPTY_PARENS)
     if node_aux2(nodes.ptr[value].op_ext) =? int32(-13) {nodes.ptr[value].op_ext=node_with_aux2(nodes.ptr[value].op_ext 0)}

@@ -118,6 +118,7 @@ BODY_RESULT_JO = {
         'body_result_hint': 'body_result_hint = (f: int, decl: int): xe_hint_host(f, decl)',
         'void_arm_end': 'void_arm_end = (body: int, r: int) -> bool: xe_void_end_host(body, r)',
         'body_result_error': 'body_result_error = (n: int, code: int, r: int, decl: int): xe_error_host(n, code, r, decl)',
+        'shape_result_value': 'shape_result_value = (value: int): return',
     },
     'expr.jo': {
         'lit_default': 'lit_default = (n: int) -> int: xe_default_host(n)',

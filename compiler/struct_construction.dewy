@@ -32,6 +32,7 @@ from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checks_builders.dewy" import (bc_field bc_ident)
 from p"unit_rare.dewy" import (time_core_type)
 from p"checker_state.dewy" import (FnCtx)
+from p"checks_place_updates.dewy" import (shape_annotation_dims shape_supply)
 
 StructConstructionWord:type=int64<overflow='wrap'>
 let sc_mapped_pool:array<int64>=[]
@@ -271,6 +272,38 @@ struct_ctor_dependent=(n:int64 t:int64 decl:int64 si:StructConstructionWord nf:S
     t
 }
 
+# (D60) A shaped field's constructor leaves its dimensions out and takes the field's, its
+# sibling fields named there read as their arguments: `Grid[2 3 zeros()]` for
+# `cells:array<int64 length=[rows cols]>` is `zeros(2 3)`. Each dimension must be a literal
+# or a sibling whose argument is a literal or a name, so nothing is evaluated twice. O(fields × rank).
+struct_field_shape=(decl:StructConstructionWord si:StructConstructionWord nf:StructConstructionWord mapped:array<int64> i:StructConstructionWord a:StructConstructionWord):>void=>$unsafe {
+    let fbase=StructConstructionWord(structs.ptr[si].fields)
+    let fname=StructConstructionWord(fields.ptr[fbase + i].name)
+    let tn:StructConstructionWord=0
+    loop k in [0..nkids(decl)) {
+        let f=kid(decl k)
+        if StructConstructionWord(nodes.ptr[f].name) =? fname {tn=StructConstructionWord(nodes.ptr[f].a); break}
+    }
+    let dims=shape_annotation_dims(tn)
+    if dims.length =? 0 {return}
+    let given:array<int64>=[]
+    loop dim in dims {
+        let k=nodes.ptr[dim].kind
+        if k =? 'int_lit' {given.push(dim); continue}
+        if k not=? 'ident' {return}
+        let at:StructConstructionWord=-1
+        loop j in [0..nf) {
+            if StructConstructionWord(fields.ptr[fbase + j].name) =? StructConstructionWord(nodes.ptr[dim].name) {at=j; break}
+        }
+        if at <? 0 or mapped.ptr[at] =? 0 {return}
+        let sibling=unnamed(mapped.ptr[at])
+        let sk=nodes.ptr[sibling].kind
+        if sk not=? 'int_lit' and sk not=? 'ident' {return}
+        given.push(sibling)
+    }
+    shape_supply(a given)
+}
+
 struct_ctor_check_dependent=(si:StructConstructionWord nf:StructConstructionWord mapped:array<int64>):>bool=>$unsafe {
     if nf <? -999999 {return struct_ctor_check_dependent(si 0 mapped)}
     let fbase=StructConstructionWord(structs.ptr[si].fields)
@@ -373,6 +406,15 @@ struct_ctor=(n:int64 st_type:int64 decl:int64 args:array<int64> expected:int64):
             if cap(sc_mapped_pool) <? cap(mapped) {sc_mapped_pool=mapped}
         }
         return r
+    }
+    # (before any argument is checked: a sibling a shape names is still as written)
+    if decl_dewy {
+        loop i in [0..nf) {
+            let a=mapped.ptr[i]
+            if a =? 0 or nodes.ptr[unnamed(a)].kind not=? 'call' {continue}
+            let fk=tkind(StructConstructionWord(fields.ptr[StructConstructionWord(structs.ptr[si].fields) + i].type))
+            if fk =? 'refined' or fk =? 'fixed' {struct_field_shape(decl si nf mapped i unnamed(a))}
+        }
     }
     let fin=sc_fin_pool
     sc_fin_pool=[]
