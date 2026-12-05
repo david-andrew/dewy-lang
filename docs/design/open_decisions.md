@@ -2479,7 +2479,7 @@ Code that works at any number of dimensions has no spelling today except the int
 
 Taken without asking (semantics, reversible):
 - `array<T>` stays 1-D, generic code included, so `xs.length` stays an int. Passing a 2-D array to it suggests `array<T length=[...]>`.
-- `NDArray` becomes internal: writing it is an error naming the replacement.
+- `NDArray` becomes internal: writing it, as a type or to build one (`NDArray<T>[data dims]`), is an error naming the replacement; `reshape(data dims...)` builds a shaped array from flat data, checked. Until you answer, both build paths are checked at compile time.
 - Under an any-rank type, `a.length` is the shape list at every rank (`[100]` at rank 1), since the rank isn't known statically. NumPy's `.shape` and Julia's `size` do the same.
 - An integer spreads as one argument, so unannotated `like = (a) => zeros(a.length...)` on a 1-D array is `zeros(n)`. Julia's `zeros(3...)` works the same way.
 
