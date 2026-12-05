@@ -18,7 +18,7 @@ from p"exact.jo" import (exact_marks exact_progress_math exact_rep_owners)
 from p"exact_marks.dewy" import (exact_has_node exact_has_store)
 from p"exact_fact_transfer.dewy" import (exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
-from p"facts.jo" import (fact_rest_elements FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
+from p"facts.jo" import (fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -1488,7 +1488,13 @@ fc_binary=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         return fact_floor_unsigned(@s n (if op =? 'slash' {1} else {2}) a b)
     }
     if nodes.ptr[n].aux =? 0 and (op =? 'slash' or op =? 'percent') and fact_scalar(ntype(n)) and fact_type(ntype(n)) not=? T_U64 and fact_scalar(ntype(CaptureWord(nodes.ptr[n].a))) and fact_scalar(ntype(CaptureWord(nodes.ptr[n].b))) {
-        return fact_floor(@s n (if op =? 'slash' {1} else {2}) a b files[pos_file(nodes.ptr[n].pos)].is_dewy)
+        let r=fact_floor(@s n (if op =? 'slash' {1} else {2}) a b files[pos_file(nodes.ptr[n].pos)].is_dewy)
+        # (`n % 2`: n's parity, kept on n for a stepped loop over it, facts_elements)
+        if op =? 'percent' and r >? 0 and a >? 0 and files[pos_file(nodes.ptr[n].pos)].is_dewy and s.projections.length <? FACT_CAP {
+            let two=fact_bound(s b)
+            if not two.wide and two.lo =? 2 and two.hi =? 2 and fact_projection_find(s a FACT_PARITY false) <? 0 {fact_add_projection(@s FactProjection(a FACT_PARITY false r))}
+        }
+        return r
     }
     if nodes.ptr[n].aux =? 0 and (op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'shr' or op =? 'shl') and fact_scalar(ntype(n)) and is_int(ntype(n)) {
         exact_shift_fact(n b s)
