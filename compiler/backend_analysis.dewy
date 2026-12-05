@@ -56,6 +56,24 @@ let x_has_overflow_pair:bool=false
 let x_has_slot:bool=false
 let x_has_any_call:bool=false
 
+# (slot + constant) address folds made at a def, as [d a b] triples: a loop can
+# redefine a or b after d's def, so ba_fold_recheck undoes the fold once every
+# def is counted.
+let ba_folds:array<int64>=[]
+ba_fold_recheck=(vl:ptr<IrUsePlan> loc_arr:ptr<int64>):>void=>$unsafe {
+    let n=ba_folds.length
+    let fp=ba_folds.ptr
+    let i:int64=0
+    loop i <? n {
+        let d=fp[i]
+        let a=fp[i + 1]
+        let b=fp[i + 2]
+        if loc_arr[d] =? LOC_SLOT and (loc_arr[a] not=? LOC_SLOT or vl[a].ndef not=? 1 or vl[b].ndef not=? 1) {loc_arr[d]=LOC_SPILL}
+        i+=3
+    }
+    __set_len(ba_folds 0)
+}
+
 ba_loc_def=(ins:ptr<Ins> d:int64 vl:ptr<IrUsePlan> loc_arr:ptr<int64>):>void=>$unsafe {
     let op=ins[0].op
     if op =? 'add' {
@@ -67,6 +85,9 @@ ba_loc_def=(ins:ptr<Ins> d:int64 vl:ptr<IrUsePlan> loc_arr:ptr<int64>):>void=>$u
                     loc_arr[d]=LOC_SLOT
                     vslot[d]=vslot[a]
                     vsoff[d]=BackendWord(vsoff[a]) + BackendWord(vcval[b])
+                    ba_folds.push(d)
+                    ba_folds.push(a)
+                    ba_folds.push(b)
                 }
             }
         }
@@ -253,6 +274,7 @@ ba_straight_begin=(@ir:IrFn):>int64=>$unsafe {
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
+    if ba_folds.length >? 0 {__set_len(ba_folds 0)}
     if v_live_storage.length <? nv {ba_grow(nv)}
     let vl=v_live
     let loc_arr=vloc
@@ -874,6 +896,7 @@ backend_analyze_loop_fast=(@ir:IrFn @ir_operand_layout:array<int64>):>void=>$uns
         }
         __set_len(call_pos cw)
     }
+    if ba_folds.length >? 0 {ba_fold_recheck(vl loc_arr)}
     let nl=loop_s.length
     let ord_w:int64=0
     if nl =? 0 {
@@ -956,6 +979,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
+    if ba_folds.length >? 0 {__set_len(ba_folds 0)}
     if not dbg_on and not target_wasm and not ra_stat and plan_starts and not cold_tails {
         if no_loops {
             if defer_hit {backend_analyze_straight_compact(@ir @ir_operand_layout ba_defer_any_mov ba_defer_checked_flags)}
@@ -1272,6 +1296,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
         }
         ins=ins + 1
     }
+    if ba_folds.length >? 0 {ba_fold_recheck(vl loc_arr)}
     x_has_narrow32=features & IR_NARROW32 not=? 0
     x_has_overflow_pair=features & IR_OVERFLOW not=? 0
     if features & IR_CHECKED not=? 0 {x_has_any_call=true}
