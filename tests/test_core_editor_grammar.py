@@ -117,55 +117,57 @@ def scope_of(grammar, line, text):
 @pytest.mark.parametrize(('line', 'text', 'scope'), [
     ('# a comment with "quotes" and {braces}', '# a comment with "quotes" and {braces}', 'comment.line.number-sign'),
     ('let x=1 # trailing', '# trailing', 'comment.line'),
-    ('let x=1', 'let', 'storage.type'),
-    ('const limit=10', 'const', 'storage.type'),
+    ('let x=1', 'let', 'keyword.declaration'),
+    ('const limit=10', 'const', 'keyword.declaration'),
     ('if x >? 0 { return x } else { return 0 }', 'if', 'keyword.control'),
     ('if x >? 0 { return x } else { return 0 }', 'else', 'keyword.control'),
     ('if x >? 0 { return x } else { return 0 }', '>?', 'keyword.operator.comparison'),
     ('if x >? 0 { return x } else { return 0 }', 'return', 'keyword.control'),
     ('loop item in items { break $rows }', 'loop', 'keyword.control'),
-    ('loop item in items { break $rows }', 'in', 'keyword.operator.word'),
+    ('loop item in items { break $rows }', 'in', 'keyword.other.word-operator'),
     ('loop item in items { break $rows }', '$rows', 'entity.name.label'),
     ('let item=invoice(line) or_throw', 'or_throw', 'keyword.control'),
-    ('if good is? error { }', 'is?', 'keyword.operator.comparison.word'),
-    ('if a isnt? none and b not in? xs { }', 'isnt?', 'keyword.operator.comparison.word'),
-    ('if a isnt? none and b not in? xs { }', 'in?', 'keyword.operator.comparison.word'),
+    ('if good is? error { }', 'is?', 'keyword.other.word-operator.comparison'),
+    ('if a isnt? none and b not in? xs { }', 'isnt?', 'keyword.other.word-operator.comparison'),
+    ('if a isnt? none and b not in? xs { }', 'in?', 'keyword.other.word-operator.comparison'),
     ('if a isnt? none and b not in? xs { }', 'none', 'constant.language'),
-    ('if a isnt? none and b not in? xs { }', 'and', 'keyword.operator.word'),
-    ('let ok=a not=? b', 'not=?', 'keyword.operator.comparison'),
+    ('if a isnt? none and b not in? xs { }', 'and', 'keyword.other.word-operator'),
+    ('let ok=a not=? b', 'not=?', 'keyword.other.word-operator.comparison'),
     ('let ok=xs .>=? 2', '.>=?', 'keyword.operator.comparison'),
     ('let t=true or false xor not ok', 'true', 'constant.language'),
-    ('let t=true or false xor not ok', 'xor', 'keyword.operator.word'),
+    ('let t=true or false xor not ok', 'xor', 'keyword.other.word-operator'),
     ('let delay=300ms', '300', 'constant.numeric.decimal'),
     ('let delay=300ms', 'ms', 'keyword.other.unit'),
     ('let g=9.81m/s^2', 'm', 'keyword.other.unit'),
     ('let g=9.81m/s^2', '9.81', 'constant.numeric.decimal'),
     ('let big=1_000_000', '1_000_000', 'constant.numeric.decimal'),
     ('let e=2.5e-3', '2.5e-3', 'constant.numeric.decimal'),
-    ('let mask=0xFF00', '0xFF00', 'constant.numeric.integer.based'),
-    ('let bits=0b1010', '0b1010', 'constant.numeric.integer.based'),
-    ('let data=0x"ff00"', '0x"ff00"', 'constant.numeric.bytes'),
+    ('let mask=0xFF00', '0x', 'storage.type.numeric.prefix'),
+    ('let mask=0xFF00', 'FF00', 'constant.numeric.integer.based'),
+    ('let bits=0b1010', '1010', 'constant.numeric.integer.based'),
+    ('let data=0x"ff00"', '0x', 'storage.type.numeric.prefix'),
+    ('let data=0x"ff00"', '"ff00"', 'constant.numeric.bytes'),
     ('loop i in [0..n) { }', '0', 'constant.numeric.decimal'),
     ('loop i in [0..n) { }', '..', 'keyword.operator.range'),
     ('let all=[xs... 4]', '...', 'keyword.operator.spread'),
     ('let n=x ?? 0', '??', 'keyword.operator.coalesce'),
-    ('let text="hi {name}!"', 'name', 'source.dewy.embedded'),
-    ('let text="hi {name}!"', '{', 'punctuation.section.interpolation.begin'),
+    ('let text="hi {name}!"', 'name', 'meta.embedded.line'),
+    ('let text="hi {name}!"', '{', 'punctuation.definition.template-expression.begin'),
     ('let text="hi {name}!"', 'hi ', 'string.quoted.double'),
     ('let text="a\\tb\\u{1F642}"', '\\t', 'constant.character.escape'),
     ('let text="a\\tb\\u{1F642}"', '\\u{1F642}', 'constant.character.escape'),
     ("let text='single {x}'", 'single ', 'string.quoted.single'),
     ('let path=r"C:\\{raw}"', 'C:\\{raw}', 'string.quoted.raw.double'),
-    ('from p"model.dewy" import fresh, advance', 'p', 'storage.type.string.prefix'),
+    ('from p"model.dewy" import fresh, advance', 'p', 'entity.name.function.call'),
     ('from p"model.dewy" import fresh, advance', 'model.dewy', 'string.quoted.double'),
     ('from p"model.dewy" import fresh, advance', 'from', 'keyword.control.import'),
     ('from p"model.dewy" import fresh, advance', 'import', 'keyword.control.import'),
-    ('import p"model.dewy" as model', 'as', 'keyword.operator.word'),
-    ('$runtime_assert (good.total =? 105)', '$runtime_assert', 'keyword.other.directive'),
-    ('$assert(n >? 0, "positive")', '$assert', 'keyword.other.directive'),
-    ('let next=($capture @count) => { count+=1 }', '$capture', 'keyword.other.directive'),
+    ('import p"model.dewy" as model', 'as', 'keyword.other.word-operator'),
+    ('$runtime_assert (good.total =? 105)', 'runtime_assert', 'keyword.other.directive'),
+    ('$assert(n >? 0, "positive")', 'assert', 'keyword.other.directive'),
+    ('let next=($capture @count) => { count+=1 }', 'capture', 'keyword.other.directive'),
     ('let next=($capture @count) => { count+=1 }', '@', 'storage.modifier.reference'),
-    ('let next=($capture @count) => { count+=1 }', '=>', 'storage.type.function.arrow'),
+    ('let next=($capture @count) => { count+=1 }', '=>', 'keyword.operator.arrow'),
     ('let next=($capture @count) => { count+=1 }', '+=', 'keyword.operator.assignment.compound'),
     ('let ys=xs.map(@double)', '@', 'storage.modifier.reference'),
     ('let ys=xs.map(@double)', 'map', 'entity.name.function.member'),
@@ -173,7 +175,7 @@ def scope_of(grammar, line, text):
     ('Point:type=[x:float64 y:float64]', 'type', 'support.type'),
     ('Point:type=[x:float64 y:float64]', 'float64', 'support.type.builtin'),
     ('Box:type=<T>[value:T]', 'Box', 'entity.name.type'),
-    ('BadNumber:type=type of error & [text:string]', 'of', 'keyword.operator.word'),
+    ('BadNumber:type=type of error & [text:string]', 'of', 'keyword.other.word-operator'),
     ('BadNumber:type=type of error & [text:string]', 'string', 'support.type.builtin'),
     ('advance=(@world:World dt:float64):>void=>{', 'advance', 'entity.name.function'),
     ('advance=(@world:World dt:float64):>void=>{', ':>', 'keyword.operator.type.returns'),
@@ -189,8 +191,8 @@ def scope_of(grammar, line, text):
     ('let counts=["apple"->3 "pear"->5]', '->', 'keyword.operator.mapping'),
     ('let r=xs |> sorted', '|>', 'keyword.operator.pipe'),
     ('let value:(int64|string)?=none', '?', 'keyword.operator.type'),
-    ('$test(cases=(1 2))', '$test', 'keyword.other.directive'),
-    ('    $expect add(1 2) =? 3, "sum"', '$expect', 'keyword.other.directive'),
+    ('$test(cases=(1 2))', 'test', 'keyword.other.directive'),
+    ('    $expect add(1 2) =? 3, "sum"', 'expect', 'keyword.other.directive'),
     ('let x=a//b', '//', 'keyword.operator.arithmetic'),
     ('let x=a.*b', '.*', 'keyword.operator.arithmetic'),
 ])
@@ -215,20 +217,20 @@ def test_grammar_block_comments(grammar):
     assert [t for t, s in lines[0] if 'comment.block.dewy' in s] == ['#{', ' one ', '#{', ' nested ', '}#', ' still']
     assert sum('comment.block.dewy' in s for t, s in lines[0] if t == '#{') == 2
     assert [t for t, s in lines[1] if 'comment.block.dewy' in s] == ['more ', '}#']
-    assert any('storage.type.dewy' in s for t, s in lines[1] if t == 'let')
+    assert any('keyword.declaration.dewy' in s for t, s in lines[1] if t == 'let')
     assert any(s[-1].startswith('string.quoted.double') for t, s in lines[1] if '#' in t)
     assert not any('comment' in str(s) for t, s in lines[2] if t.strip() == 'x')
     assert stack == []
     # A line comment that mentions #{ opens nothing.
     lines, stack = grammar.tokenize('# not #{ a block\nlet c=1')
-    assert stack == [] and any('storage.type.dewy' in s for t, s in lines[1] if t == 'let')
+    assert stack == [] and any('keyword.declaration.dewy' in s for t, s in lines[1] if t == 'let')
 
 
 def test_grammar_multiline_strings(grammar):
     lines, stack = grammar.tokenize('let caption = """He said "go".\nNext frame: {42}"""\nlet after=1')
     assert any(s[-1].startswith('string.quoted.triple') for t, s in lines[0] if t == 'He said "go".')
     assert any('constant.numeric.decimal.dewy' in s for t, s in lines[1] if t == '42')
-    assert any('storage.type.dewy' in s for t, s in lines[2] if t == 'let')
+    assert any('keyword.declaration.dewy' in s for t, s in lines[2] if t == 'let')
     assert stack == []
 
 
