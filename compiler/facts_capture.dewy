@@ -1367,7 +1367,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     # (positions the body keeps below a length: fact_loop_bounds)
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
-    let pre=s
+    let pre=if indexed and mem_wanted() {s} else {FactState(live=false)}
     let hulls=indexed and fact_push_open(n @s base)
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
@@ -1382,9 +1382,11 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     let prep=if indexed {FACT_PREP_INDEXED} else if mapped {FACT_PREP_MAPPED} else {FACT_PREP_CAPTURE}
     if indexed and s.live and mem_wanted() {fact_range_memberships(n pre @s 0 0 prep base [pushes... growers...])}
+    pre=FactState(live=false)
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands prep base 0 0 [pushes... growers...])
     let after=s
     let body=s
+    s=FactState(live=false)
     fact_loop_prepare(n @body prep base [pushes... growers...])
     loop sb in shift_body {
         let i=fact_binding(body PlaceIdentity('local' CaptureWord(locals.ptr[sb[0]].owner) sb[0]))
@@ -1402,6 +1404,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let outer_spec=fact_speculating
         fact_speculating += 1
         fact_loop_body(n @spec);
+        spec=FactState(live=false)
         fact_speculating=outer_spec
         if not fact_loop_exhausted {
             fact_key_push_verify_while();
@@ -1411,17 +1414,21 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if map_vals {fact_map_val_round_reset()}
     let edges=fact_loop_body(n @body)
+    body=FactState(live=false)
+    let has_exits=edges.exits.live
     # (an iterated or bounded header holds at every head, not inside the
     # body: a break joins it)
-    s=if iterated or bounded {fact_join(after edges.exits n)} else {after}
-    if indexed and nodes.ptr[n].aux =? 1 and base not=? 0 and edges.back.live and not edges.exits.live {
+    if iterated or bounded {fact_join_into(@after @edges.exits n)}
+    s=after
+    after=FactState(live=false)
+    if indexed and nodes.ptr[n].aux =? 1 and base not=? 0 and edges.back.live and not has_exits {
         fact_ensured_close(n base @edges.back @s)
         fact_validated_close(n base @edges.back @s)
     }
     if hulls {fact_push_close(n @s)}
     if stores {fact_store_close(n @s)}
     if key_pushes {fact_key_push_close(n @s)}
-    if map_vals {fact_map_val_close(n @edges.back edges.exits.live @s)}
+    if map_vals {fact_map_val_close(n @edges.back has_exits @s)}
     fact_growing_lengths(@s growers)
     if pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 {
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
@@ -2802,6 +2809,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     if mark & FACT_VALUE =? 0 {
         fact_join_into(@yes @s n)
         s=yes
+        yes=FactState(live=false)
     } else {
         s=fact_join(yes no n)
     }
@@ -2809,6 +2817,8 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
     let joined=if payload_only and s.live {y} else {fact_new(@s result FactTerm(type=hull))}
     if mark & FACT_VALUE not=? 0 and joined not=? y {fact_join_length(@s joined yes y no z n)}
+    yes=FactState(live=false)
+    no=FactState(live=false)
     # (`d.get(k) ?? 0` of a refined payload type: the fallback was converted to that
     # type, so either arm holds its contract, as the payload alone did)
     if refine_active and k =? 'coalesce' {
@@ -2834,7 +2844,9 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let len_ok=fact_call_facts_on and fact_guard_sized(ntype(n))
     let len_bound=FactBound()
     let len_seen=false
-    loop j in [CaptureWord(0)..nkids(n)) {
+    let valued=not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER
+    let n_arms=nkids(n)
+    loop j in [CaptureWord(0)..n_arms) {
         let arm=kid(n j)
         let wild=false
         let low:CaptureWord=0
@@ -2846,6 +2858,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if nodes.ptr[p].kind =? 'prange' {high=fact_capture(CaptureWord(nodes.ptr[p].b) @s)}
         }
         let path=s
+        if wild or (j =? n_arms - 1 and valued) {s=FactState(live=false)}
         # (a range arm, as a guard `k:int64<0 <=? k <? 3>` becomes: its bounds hold in the body)
         if nkids(arm) =? 1 and nodes.ptr[kid(arm 0)].kind =? 'prange' and fact_scalar(ntype(subject)) and is_int(fact_type(ntype(subject))) and types.ptr[fact_type(ntype(subject))].sign {
             fact_assume(@path fact_new(@path fact_domain(T_BOOL) FactTerm('le' low value)) true)
@@ -2856,7 +2869,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if wanted >=? 0 {
             fact_tag(@path value wanted true)
             # (a literal can fail on its own member)
-            if nodes.ptr[kid(arm 0)].kind not=? 'plit' or not is_union(prune(ntype(subject))) {fact_tag(@s value wanted false)}
+            if s.live and (nodes.ptr[kid(arm 0)].kind not=? 'plit' or not is_union(prune(ntype(subject)))) {fact_tag(@s value wanted false)}
         }
         let r:int64=0
         if fact_precond_collecting {
@@ -2886,9 +2899,9 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if wild {s.live=false}
     }
     # Without a value, no arm matching falls through; with one, it panics.
-    let valued=not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER
     if not valued {fact_join_into(@exits @s n)}
     s=exits
+    exits=FactState(live=false)
     # (an arm's owned binding, or the subject the match owns, ends here)
     if ownership_fact_cleanup and s.live and ownership_fact_type(ntype(subject)) {fact_drop_forget(@s n fact_drop_footprint(ntype(subject)))}
     let out=fact_new(@s if first {fact_domain(ntype(n))} else {result} FactTerm(type=ntype(n)))

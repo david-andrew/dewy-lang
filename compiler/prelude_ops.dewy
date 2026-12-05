@@ -255,7 +255,7 @@ defer_prelude=(path:string sub:string):>bool=>$unsafe {
 }
 pn_init=():>void=>$unsafe {
     if pn_slots.length <? 0 {pn_init(); return}
-    pn_slots=fill(int32(0) 1 << 12)
+    pn_slots=fill(int32(0) 1 << 13)
     pn_entries.reserve(1024)
     pn_posts.reserve(1024)
 }
@@ -393,6 +393,13 @@ pn_find=(name:PreludeWord):>int64=>$unsafe {
     let i=h & mask
     let s0=PreludeWord(pn_slots.ptr[i])
     if s0 =? 0 {return -1}
+    let tag:PreludeWord=(h >> 16) & 0x1FFF
+    if (s0 >> 18) not=? tag {
+        let i1=(i + 1) & mask
+        let s1=PreludeWord(pn_slots.ptr[i1])
+        if s1 =? 0 {return -1}
+        return pn_find_probe(name h i1 s1 mask)
+    }
     pn_find_probe(name h i s0 mask)
 }
 # Parse units (of one module, in file order) directly into @out.
@@ -826,7 +833,10 @@ demand_prelude_name=(name:PreludeWord):>void=>$unsafe {
     }
     # (all overload owners before one is selected; registration and later lazy body checks can
     # demand further names, reaching a fixed point)
-    if pn_pending >? 0 {prelude_demand_units(name)}
+    if pn_pending >? 0 {
+        let e=pn_find(name)
+        if e >=? 0 {prelude_demand_entry(e)}
+    }
 }
 dp_scan=():>void=>{
     if dp_disk_scanned {return}

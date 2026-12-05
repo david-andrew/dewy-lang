@@ -26,14 +26,14 @@ from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next
 from p"facts_arith.dewy" import (fact_u64_capped)
 from p"facts_changes.dewy" import (fact_changes)
 from p"facts_elements.dewy" import (fact_found_payload fact_index_carried)
-from p"facts_joins.dewy" import (fact_join fact_known_none)
+from p"facts_joins.dewy" import (fact_join fact_join_into fact_known_none)
 from p"facts_library.dewy" import (fact_clamped)
 from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare)
 from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_carried_exit fact_counted_lengths fact_counted_pushes fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_range_body fact_range_body_in fact_range_invariants fact_range_sums fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_open fact_sum_body fact_sum_units)
 from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_membership.dewy" import (MEM_LOOP_PASSES MemProbe mem_loop_assume mem_loop_candidates mem_loop_kept mem_loop_routes mem_probes mem_probes_assume mem_probes_held mem_routes_assume mem_routes_kept mem_wanted)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_contracts)
@@ -109,18 +109,11 @@ fact_open_range=(n:RangeWord):>bool=>$unsafe {
 fact_range_assumed=(n:RangeWord):>bool=>$unsafe {
     node_aux2(nodes.ptr[n].op_ext) =? int32(RANGE_EXHAUSTION) and nodes.ptr[n].ival not=? 0 and dir_value(dir_name_assumed_bounds nodes.ptr[n].pos) not=? 1
 }
-fact_range_exhaustion=(n:RangeWord entry:FactState first:RangeWord second:RangeWord edges:FactLoop):>void=>$unsafe {
+fact_range_exhaustion_bounds=(n:RangeWord start:FactBound delta:FactBound edges:FactLoop):>void=>$unsafe {
     if not fact_open_range(n) or fact_speculating not=? 0 or fact_summary_owner not=? 0 {return}
     if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
     fact_validated[n]=true
     let t=fact_type(RangeWord(locals.ptr[RangeWord(nodes.ptr[n].sym)].type))
-    let start=fact_bound(entry first)
-    let delta=FactBound(1 1)
-    if second not=? 0 {
-        let stop=fact_bound(entry second)
-        delta=FactBound(wide=true)
-        if not start.wide and not stop.wide and start.lo not=? FACT_MIN and start.hi not=? FACT_MIN and fact_add_fits(stop.lo (-start.hi)) and fact_add_fits(stop.hi (-start.lo)) {delta=FactBound(stop.lo - start.hi stop.hi - start.lo)}
-    }
     let assumed=is_int(t) and types.ptr[t].bits =? 64 and dir_value(dir_name_assumed_bounds nodes.ptr[n].pos) not=? 1 and not start.wide and start.lo >=? -72057594037927936 and start.hi <=? 72057594037927936 and not delta.wide and delta.lo =? delta.hi and delta.lo >=? -65536 and delta.hi <=? 65536
     let proven=assumed or not edges.back.live
     if not proven {
@@ -143,6 +136,17 @@ fact_range_exhaustion=(n:RangeWord entry:FactState first:RangeWord second:RangeW
         if dir_defer(n "cannot prove the open range does not exhaust its integer type" true) {return}
         wit_fail(nodes.ptr[n].pos "cannot prove the open range does not exhaust its integer type")
     }
+}
+fact_range_exhaustion=(n:RangeWord entry:FactState first:RangeWord second:RangeWord edges:FactLoop):>void=>$unsafe {
+    if not fact_open_range(n) or fact_speculating not=? 0 or fact_summary_owner not=? 0 {return}
+    let start=fact_bound(entry first)
+    let delta=FactBound(1 1)
+    if second not=? 0 {
+        let stop=fact_bound(entry second)
+        delta=FactBound(wide=true)
+        if not start.wide and not stop.wide and start.lo not=? FACT_MIN and start.hi not=? FACT_MIN and fact_add_fits(stop.lo (-start.hi)) and fact_add_fits(stop.hi (-start.lo)) {delta=FactBound(stop.lo - start.hi stop.hi - start.lo)}
+    }
+    fact_range_exhaustion_bounds(n start delta edges)
 }
 fact_step_check=(n:RangeWord @s:FactState first:RangeWord second:RangeWord first_node:RangeWord second_node:RangeWord):>void=>$unsafe {
     if fact_speculating not=? 0 or not (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on) {return}
@@ -453,8 +457,8 @@ fact_range_length_rows=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:R
     loop round in [0..2) {
         let trial=s
         fact_length_rows_assume(@trial rows n)
-        let body=fact_range_body(n trial lo hi)
-        let edges=fact_loop_body(n @body)
+        fact_range_body_in(@trial n lo hi)
+        let edges=fact_loop_body(n @trial)
         if not edges.back.live and not edges.exits.live {break}
         let kept:array<[PlaceIdentity PlaceIdentity bool bool int64]>=[]
         loop row in rows {
@@ -502,9 +506,9 @@ fact_range_memberships=(n:RangeWord pre:FactState @s:FactState lo:RangeWord hi:R
         mem_probes_assume(@trial base @probes true)
         mem_loop_assume(@trial carried)
         if not trial.live {break}
-        let body=if prep =? FACT_PREP_RANGE {fact_range_body(n trial lo hi)} else {trial}
-        if prep not=? FACT_PREP_RANGE {fact_loop_prepare(n @body prep base pushes)}
-        let edges=fact_loop_body(n @body)
+        if prep =? FACT_PREP_RANGE {fact_range_body_in(@trial n lo hi)}
+        else {fact_loop_prepare(n @trial prep base pushes)}
+        let edges=fact_loop_body(n @trial)
         let kept=mem_loop_kept(carried [edges.back edges.exits])
         let unchanged=mem_routes_kept(pre routes edges.back)
         let probed=mem_probes_held(probes edges.back)
@@ -576,7 +580,10 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     }
     # (positions the body keeps below a length, held at entry: fact_loop_bounds)
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @s)
-    let pre=s
+    let open_exh=fact_open_range(n) and fact_speculating =? 0 and fact_summary_owner =? 0
+    let pre_start=if open_exh {fact_bound(s lo)} else {FactBound()}
+    let need_pre=RangeWord(nodes.ptr[n].sym) not=? 0 or mem_wanted()
+    let pre=if need_pre {s} else {FactState(live=false)}
     let hulls=fact_push_open(n @s)
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
@@ -605,9 +612,12 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_invariants(n pre @s lo hi)}
     if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_length_rows(n pre @s lo hi)}
     if s.live and mem_wanted() {fact_range_memberships(n pre @s lo hi)}
+    pre=FactState(live=false)
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands FACT_PREP_RANGE 0 lo hi [pushes... growers...])
     let after=s
-    let body=fact_range_body(n s lo hi)
+    let body=s
+    s=FactState(live=false)
+    fact_range_body_in(@body n lo hi)
     loop sb in shift_body {
         let i=fact_binding(body PlaceIdentity('local' RangeWord(locals.ptr[sb[0]].owner) sb[0]))
         if i >=? 0 {fact_set_bound(@body body.bindings[i].value sb[1])}
@@ -638,6 +648,7 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
         let outer_spec=fact_speculating
         fact_speculating += 1
         fact_loop_body(n @spec);
+        spec=FactState(live=false)
         fact_speculating=outer_spec
         if not fact_loop_exhausted {
             fact_key_push_verify_while();
@@ -647,18 +658,31 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     }
     if map_vals {fact_map_val_round_reset()}
     let edges=fact_loop_body(n @body)
-    fact_range_exhaustion(n pre lo 0 edges)
-    s=if iterated or bounded {fact_join(after edges.exits n)} else {after}
-    if fact_call_facts_on and nodes.ptr[iterator].b not=? 0 and edges.back.live and not edges.exits.live and RangeWord(nodes.ptr[n].sym) >? 0 {
+    body=FactState(live=false)
+    if open_exh {fact_range_exhaustion_bounds(n pre_start FactBound(1 1) edges)}
+    let has_exits=edges.exits.live
+    let carried_ok=iterated and fact_speculating =? 0 and after.live and has_exits and kept.length >? 0
+    if not (iterated or bounded) {
+        s=after
+        after=FactState(live=false)
+    } else if not carried_ok {
+        fact_join_into(@after @edges.exits n)
+        s=after
+        after=FactState(live=false)
+    } else {
+        s=fact_join(after edges.exits n)
+    }
+    if fact_call_facts_on and nodes.ptr[iterator].b not=? 0 and edges.back.live and not has_exits and RangeWord(nodes.ptr[n].sym) >? 0 {
         fact_map_range_close(n lo hi has_flag(iterator NF_INCLUSIVE) @edges.back @s)
     }
-    if iterated and fact_speculating =? 0 and after.live and edges.exits.live {
+    if carried_ok {
         loop entry in kept {fact_carried_exit(@s entry[0] after @edges.exits)}
+        after=FactState(live=false)
     }
     if hulls {fact_push_close(n @s)}
     if stores {fact_store_close(n @s)}
     if key_pushes {fact_key_push_close(n @s)}
-    if map_vals {fact_map_val_close(n @edges.back edges.exits.live @s)}
+    if map_vals {fact_map_val_close(n @edges.back has_exits @s)}
     fact_growing_lengths(@s growers)
     if (pushes.length >? 0 or scaled.length >? 0 or units.length >? 0) and nodes.ptr[iterator].b not=? 0 {
         # (the iteration count, hi-lo or hi-lo+1, when the range is not reversed)

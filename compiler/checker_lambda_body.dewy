@@ -7,7 +7,8 @@ from p"checker_block_entries.dewy" import (check_block)
 from p"checker_scope_symbols.dewy" import (new_local scope_mark scope_reset sym_mark_now sym_reclaim)
 from p"ast.jo" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_RECORD NF_VOID add_flag clone has_flag kid kids nkids nodes)
 from p"ast_rest.dewy" import (lambda_captures)
-from p"check.jo" import (LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms)
+from p"check.jo" import (LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms type_exposures)
+from p"checker_bodies.dewy" import (cb_nested_binds cb_nested_exposed cb_nested_vars)
 from p"checker_place_escapes.dewy" import (returned_place)
 from p"checker_body_end.dewy" import (void_arm_end)
 from p"checker_expr.dewy" import (check_expr lookup)
@@ -23,7 +24,7 @@ from p"refine.jo" import (refine_active refine_bindings)
 from p"refine_metadata.dewy" import (ref_validate_signature)
 from p"refine_rare.dewy" import (ref_decl_mask)
 from p"type_ops.dewy" import (dt is_values mk_var unify)
-from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind types)
+from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind type_binds types var_counter)
 from p"node_store.dewy" import (node_aux2)
 from p"nd_contract_ops.dewy" import (nd_has_shape nd_lambda_return_shape)
 
@@ -36,6 +37,19 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     let saved_zg=zg_slot
     let saved_zm=zm_slot
     let saved_pf=psite_pause()
+    let vars0=LambdaBodyWord(var_counter)
+    let binds0=LambdaBodyWord(type_binds)
+    let exposed0=LambdaBodyWord(type_exposures)
+    let nv_slot=@cb_nested_vars
+    let nb_slot=@cb_nested_binds
+    let ne_slot=@cb_nested_exposed
+    let nv0=nv_slot
+    let nb0=nb_slot
+    let ne0=ne_slot
+    let lam_clean=ret_hint =? 0 or not has_var(ret_hint)
+    if lam_clean {
+        loop pt in fns[f].ptypes {if has_var(pt) {lam_clean=false; break}}
+    }
     zi_slot=0
     zg_slot=0
     zm_slot=-1
@@ -173,6 +187,22 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     if spawned_hint not=? 0 {unify(spawned_hint LambdaBodyWord(ctxs[context].ret));}
     fns[f].ret=ctxs[context].ret
     fns[f].state=2
+    if lam_clean {
+        let own_e=(LambdaBodyWord(type_exposures) - exposed0) - (ne_slot - ne0)
+        let lr=prune(LambdaBodyWord(fns[f].ret))
+        if own_e =? 0 and lr >? 0 and not has_var(lr) {
+            let caps_clean=true
+            loop l in fns[f].locals {
+                if (LambdaBodyWord(locals[l].flags) & LF_CAPTURE) not=? 0 and has_var(LambdaBodyWord(locals[l].type)) {caps_clean=false; break}
+            }
+            if caps_clean {
+                let own_v=(LambdaBodyWord(var_counter) - vars0) - (nv_slot - nv0)
+                let own_b=(LambdaBodyWord(type_binds) - binds0) - (nb_slot - nb0)
+                if own_v >? 0 {nv_slot += own_v}
+                if own_b >? 0 {nb_slot += own_b}
+            }
+        }
+    }
     scope_reset(mark)
     sym_reclaim(sym_mark)
     ctxs.pop();

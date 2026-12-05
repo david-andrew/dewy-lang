@@ -26,11 +26,34 @@ tm_match=(pat0:MWord a0:MWord @binds:array<int64> depth:MWord):>MWord=>$unsafe {
         let pk0=pi[0].kind
         if (MWord(pi[0].flags) & 1) =? 0 and pk0 not=? 'var' and pk0 not=? 'callable' and pk0 not=? 'param' {return 0}
     }
-    if tp[pat0].kind =? 'param' and not tm_active[0] {
+    let pk0=tp[pat0].kind
+    if pk0 =? 'param' {
         let ak=tp[a0].kind
-        if ak not=? 'var' and ak not=? 'callable' and a0 not=? 0 {
-            let cur=binds.ptr[MWord(tp[pat0].id)]
+        if a0 not=? 0 and a0 not=? tm_never[0] and ak not=? 'var' and ak not=? 'callable' and (not tm_active[0] or ak not=? 'refined') {
+            let id=MWord(tp[pat0].id)
+            let cur=binds.ptr[id]
             if cur =? a0 {return 0}
+            if cur =? 0 {
+                binds[id]=a0
+                return if depth =? 0 {3} else {0}
+            }
+        }
+    } else if pk0 =? 'array' or pk0 =? 'ptr' or pk0 =? 'opt' {
+        if tp[a0].kind =? pk0 {
+            let pe=MWord(tp[pat0].elem)
+            if tp[pe].kind =? 'param' {
+                let ae=MWord(tp[a0].elem)
+                let aek=tp[ae].kind
+                if ae not=? 0 and ae not=? tm_never[0] and aek not=? 'var' and aek not=? 'callable' and (not tm_active[0] or aek not=? 'refined') {
+                    let id=MWord(tp[pe].id)
+                    let cur=binds.ptr[id]
+                    if cur =? ae {return 0}
+                    if cur =? 0 {
+                        binds[id]=ae
+                        return 0
+                    }
+                }
+            }
         }
     }
     tm_match_slow(pat0 a0 @binds depth)

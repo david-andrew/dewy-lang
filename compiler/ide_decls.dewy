@@ -34,6 +34,7 @@ let rs_hint2_text:string=""
 let rs_hint2_has:bool=false
 let rs_cpath:array<uint8>=[]
 let rs_stat:array<uint64>=[]
+let rs_buf:array<uint8>=[]
 read_source_hint=(path:string text:string):>void=>{
     if rs_hint_has and rs_hint_path not=? path {
         rs_hint2_path=rs_hint_path
@@ -81,26 +82,44 @@ read_source=(path:string):>string | none=>$unsafe {
             cp[n]=uint8(0)
             let fd=syscall(2 cp 0 0)
             if fd <? 0 {return __ferr_none(fd)}
+            if rs_buf.length <? 65536 {rs_buf=fill(uint8(0) 65536)}
+            let rbp=rs_buf.ptr
+            let r0:IdeDeclWord=0
+            loop true {
+                r0=syscall(0 fd rbp 65536)
+                if r0 not=? -4 {break}
+            }
+            if r0 <? 0 {
+                syscall(3 fd);
+                return __ferr_none(r0)
+            }
+            if r0 =? 0 {
+                syscall(3 fd);
+                return ""
+            }
+            if r0 <? 65536 {
+                syscall(3 fd);
+                let buf:array<uint8>=[]
+                buf.reserve(int64(r0 + 16))
+                let bp=buf.ptr
+                mem_copy(bp rbp r0)
+                __set_len(buf int64(r0))
+                mem_set(bp + r0 uint8(0) 16)
+                return __str_from_bytes(buf)
+            }
             if rs_stat.length <? 18 {rs_stat=fill(uint64(0) 18)}
             let sp=rs_stat.ptr
             let sr=syscall(5 fd sp)
             if sr =? 0 {
                 let ftype=uint32<overflow='wrap'>(sp[3]) & uint32(0xF000)
-                if ftype =? uint32(0x4000) {
-                    syscall(3 fd);
-                    return __ferr_none(-21)
-                }
                 if ftype =? uint32(0x8000) {
                     let size=IdeDeclWord(sp[6])
-                    if size =? 0 {
-                        syscall(3 fd);
-                        return ""
-                    }
-                    if size >? 0 {
+                    if size >=? r0 {
                         let buf:array<uint8>=[]
                         buf.reserve(int64(size + 16))
                         let bp=buf.ptr
-                        let got:IdeDeclWord=0
+                        mem_copy(bp rbp r0)
+                        let got:IdeDeclWord=r0
                         loop got <? size {
                             let r=syscall(0 fd bp + got size - got)
                             if r =? -4 {continue}

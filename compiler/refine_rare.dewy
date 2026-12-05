@@ -15,7 +15,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin capture_value typ
 from p"expr.jo" import (CV)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_RDONLY add_flag clone has_flag kid kids mk nkids nodes set_list NF_RECORD)
-from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ASSIGNED LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
+from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_CAPTURE LF_CONST LF_EXPOSED LF_MUTPARAM LF_READ LF_SHARED ctxs cx fns globals locals syms lib_dir refine_deferred)
 from p"checker_store_checks.dewy" import (assign_value)
 from p"checker_compound_values.dewy" import (compound_checked)
 from p"checker_selector_capture.dewy" import (index_update_path)
@@ -41,6 +41,7 @@ from p"lower_group.dewy" import (gen_expr)
 from p"lower_storage.dewy" import (arr_len release endc iff)
 from p"math_ops.dewy" import (math_call math_word)
 from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_op)
+from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict)
 from p"refine.jo" import (RefArrayCall ref_arm_checks ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
 from p"refine_transfers.dewy" import (ref_assume ref_value)
 from p"refine_metadata.dewy" import (is_total_dict ref_dependent_ancestor ref_interval ref_place_alias refine_storage representation_type str_set_of ref_safe_path_ancestor ref_dependent_record ref_storage_contract ref_repr_match ref_has_formals mk_refined mk_refined_lit ref_intern)
@@ -837,6 +838,7 @@ ref_self_validate=(atoms:array<RefAtom> base:RefineRareWord pos:RefineRareWord):
         fatal(pos "only the length of the array being declared can bound its elements")
     }
     ref_self_active=true
+    cac_fast_ref_self=true
 }
 # array<int64<(<? name.length)>> resolved: the contract moves onto the array.
 ref_self_array=(array_type:RefineRareWord pos:RefineRareWord):>int64=>$unsafe {
@@ -1119,7 +1121,13 @@ ref_length_mutation=(n:int64 r:int64):>int64=>$unsafe {
     r
 }
 ref_field_store=(statement:int64 target:int64):>int64=>$unsafe {
-    let lhs=ref_place_alias(RefineRareWord(nodes.ptr[statement].a))
+    let a=RefineRareWord(nodes.ptr[statement].a)
+    let ak=nodes.ptr[a].kind
+    if ak =? 'ident' and (nodes.ptr[a].aux not=? int32(1) or (RefineRareWord(locals.ptr[RefineRareWord(nodes.ptr[a].sym)].flags) & LF_ALIAS) =? 0) {
+        return 0
+    }
+    if ak not=? 'field' and ak not=? 'ident' and not ref_self_active {return 0}
+    let lhs=if ak =? 'ident' {ref_place_alias(a)} else {a}
     if nodes.ptr[lhs].kind not=? 'field' {return ref_sib_list_store(statement lhs target)}
     if ut_safe_used and ref_safe_path_ancestor(lhs) {fatal(nodes.ptr[statement].pos "a SafePath's representation cannot be mutated; replace the whole SafePath with a proven path");}
     let parent=RefineRareWord(nodes.ptr[lhs].a)
@@ -1632,6 +1640,7 @@ refine_reset=():>void=>{
     str_sets=[[]]
     total_literals=dict<int64 bool>()
     total_dict_seen=false
+    cac_fast_total_dict=false
     coverage_reset()
     ref_arm_checks=dict<int64 bool>()
     ref_union_arms=dict<int64 array<int64>>()
@@ -1649,6 +1658,7 @@ refine_reset=():>void=>{
     ref_holder_elems=dict<int64 int64>()
     ref_holder_name=0
     ref_self_active=false
+    cac_fast_ref_self=false
     ref_self_elements=dict<int64 int64>()
     ref_self_established=dict<int64 bool>()
     ref_self_shrinks=dict<int64 [int64 IN]>()

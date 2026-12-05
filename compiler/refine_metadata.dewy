@@ -22,6 +22,48 @@ from p"refine_rare.dewy" import (ref_self_misplaced ref_sib_fields ref_projectio
 from p"type_refinement.dewy" import (tr_make)
 
 RefineWord:type=int64<overflow='wrap'>
+let ref_fp_seen:int64=0
+let ref_fp_addr:uint64=uint64(0)
+let ref_any_field_pred:bool=false
+let ref_any_formal_pred:bool=false
+let ref_dep_struct:array<uint8>=[]
+let ref_dep_saddr:uint64=uint64(0)
+let ref_dep_slen:int64=0
+
+ref_sync_preds=():>void=>$unsafe {
+    let n=ref_predicates.length
+    let addr=ref_predicates.ptr as uint64
+    if n <? ref_fp_seen or addr not=? ref_fp_addr {
+        ref_fp_seen=0
+        ref_fp_addr=addr
+        ref_any_field_pred=false
+        ref_any_formal_pred=false
+        ref_dep_struct=[]
+        ref_dep_slen=0
+    }
+    if ref_fp_seen =? n {return}
+    if ref_any_field_pred and ref_any_formal_pred {ref_fp_seen=n; return}
+    let rp=ref_predicates.ptr
+    loop i in [RefineWord(ref_fp_seen)..RefineWord(n)) {
+        let atoms=rp[i]
+        let ap=atoms.ptr
+        loop j in [RefineWord(0)..RefineWord(atoms.length)) {
+            let ka=ap[j].a.kind
+            let kb=ap[j].b.kind
+            if ka =? 5 or kb =? 5 {ref_any_field_pred=true}
+            if ka =? 2 or kb =? 2 {ref_any_formal_pred=true}
+        }
+    }
+    ref_fp_seen=n
+}
+ref_sync_field_pred=():>bool=>$unsafe {
+    if not ref_any_field_pred or ref_predicates.length <? ref_fp_seen or (ref_predicates.ptr as uint64) not=? ref_fp_addr {ref_sync_preds()}
+    ref_any_field_pred
+}
+ref_has_formal_pred=():>bool=>$unsafe {
+    if ref_predicates.length not=? ref_fp_seen or (ref_predicates.ptr as uint64) not=? ref_fp_addr {ref_sync_preds()}
+    ref_any_formal_pred
+}
 representation_type_slow=(t0:int64):>int64=>$unsafe {
     let t=prune(t0)
     if types[t].kind =? 'refined' {return prune(RefineWord(types[t].elem))}
@@ -46,8 +88,14 @@ refine_read_type_slow=(t0:int64):>int64=>$unsafe {
     representation_type(t)
 }
 refine_read_type=(t0:int64):>int64=>$unsafe {
-    let k=types.ptr[t0].kind
+    let tp=types.ptr
+    let k=tp[t0].kind
     if k not=? 'var' and k not=? 'refined' and k not=? 'array' and k not=? 'generator' {return t0}
+    if k =? 'array' or k =? 'generator' {
+        let ek=tp[RefineWord(tp[t0].elem)].kind
+        if ek not=? 'refined' and ek not=? 'var' and ek not=? 'array' and ek not=? 'fixed' and ek not=? 'opt' and ek not=? 'generator' and ek not=? 'tuple' {return t0}
+        if not ref_has_formal_pred() {return t0}
+    }
     refine_read_type_slow(t0)
 }
 # the string set a type is, or 0
@@ -142,15 +190,75 @@ ref_repr_match=(actual:int64 expected:int64 path:array<int64>):>bool=>{
     expected =? T_U64 and path.length >? 0 and path[RefineWord(path.length) - 1] =? -1
 }
 ref_has_fields=(t0:int64):>bool=>$unsafe {
-    let t=prune(t0)
+    if not ref_any_field_pred and ref_predicates.length =? ref_fp_seen and (ref_predicates.ptr as uint64) =? ref_fp_addr {return false}
+    if not ref_sync_field_pred() {return false}
+    let k0=types.ptr[t0].kind
+    let t=if k0 =? 'var' and t0 not=? 0 and types.ptr[t0].ref not=? 0 {prune(t0)} else {t0}
     if types.ptr[t].kind not=? 'refined' {return false}
     ref_atoms_have_kind(ref_predicates[RefineWord(types.ptr[t].st)] 5)
 }
 ref_dependent_record=(t:int64):>bool=>$unsafe {
-    if tkind(t) not=? 'struct_' {return false}
-    let si=RefineWord(types.ptr[prune(t)].st)
-    loop i in [RefineWord(0)..RefineWord(structs.ptr[si].nfields)) {
-        if ref_has_fields(RefineWord(fields.ptr[RefineWord(structs.ptr[si].fields) + i].type)) {return true}
+    if not ref_any_field_pred and ref_predicates.length =? ref_fp_seen and (ref_predicates.ptr as uint64) =? ref_fp_addr {return false}
+    if not ref_sync_field_pred() {return false}
+    let k0=types.ptr[t].kind
+    let pt=if k0 =? 'var' and t not=? 0 and types.ptr[t].ref not=? 0 {prune(t)} else {t}
+    if types.ptr[pt].kind not=? 'struct_' {return false}
+    let si=RefineWord(types.ptr[pt].st)
+    let sn=structs.length
+    let sp=structs.ptr
+    let saddr=sp as uint64
+    if sn <? ref_dep_slen or saddr not=? ref_dep_saddr {
+        ref_dep_struct=[]
+        ref_dep_slen=sn
+        ref_dep_saddr=saddr
+    }
+    if si <? ref_dep_struct.length {
+        let cached=ref_dep_struct.ptr[si]
+        if cached not=? uint8(0) {return cached =? uint8(2)}
+    }
+    let nf=RefineWord(sp[si].nfields)
+    let f0=RefineWord(sp[si].fields)
+    let fp=fields.ptr
+    let tp=types.ptr
+    let saw_var=false
+    loop i in [RefineWord(0)..nf) {
+        let ft0=RefineWord(fp[f0 + i].type)
+        let fk=tp[ft0].kind
+        if fk =? 'var' {
+            saw_var=true
+            let ft=prune(ft0)
+            if tp[ft].kind =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft].st)] 5) {
+                if si >=? ref_dep_struct.length {
+                    let old=ref_dep_struct.length
+                    let nl=si + 1
+                    ref_dep_struct.resize(nl)
+                    mem_set(ref_dep_struct.ptr + old 0 nl - old)
+                }
+                ref_dep_struct.ptr[si]=uint8(2)
+                if sn >? ref_dep_slen {ref_dep_slen=sn}
+                return true
+            }
+        } else if fk =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(tp[ft0].st)] 5) {
+            if si >=? ref_dep_struct.length {
+                let old=ref_dep_struct.length
+                let nl=si + 1
+                ref_dep_struct.resize(nl)
+                mem_set(ref_dep_struct.ptr + old 0 nl - old)
+            }
+            ref_dep_struct.ptr[si]=uint8(2)
+            if sn >? ref_dep_slen {ref_dep_slen=sn}
+            return true
+        }
+    }
+    if not saw_var and nf >? 0 and sp[si].resolved {
+        if si >=? ref_dep_struct.length {
+            let old=ref_dep_struct.length
+            let nl=si + 1
+            ref_dep_struct.resize(nl)
+            mem_set(ref_dep_struct.ptr + old 0 nl - old)
+        }
+        ref_dep_struct.ptr[si]=uint8(1)
+        if sn >? ref_dep_slen {ref_dep_slen=sn}
     }
     false
 }
@@ -186,6 +294,8 @@ ref_pair_erased=(s:int64):>bool=>$unsafe {
 }
 ref_dependent_ancestor=(n:int64 members_free:bool=false):>bool=>$unsafe {
     if ut_safe_used and ref_safe_path_ancestor(n) {return true}
+    if not ref_any_field_pred and ref_predicates.length =? ref_fp_seen and (ref_predicates.ptr as uint64) =? ref_fp_addr {return false}
+    if not ref_sync_field_pred() {return false}
     let value=ref_place_alias(n)
     loop nodes.ptr[value].kind =? 'field' or nodes.ptr[value].kind =? 'index' {
         value=RefineWord(nodes.ptr[value].a)
@@ -220,7 +330,15 @@ ref_self_stored=(t0:int64):>bool=>$unsafe {
     types.ptr[t].kind =? 'refined' and ref_atoms_have_kind(ref_predicates[RefineWord(types.ptr[t].st)] 6) and tkind(t) not=? 'array' and is_int(representation_type(t))
 }
 # One shared, noncapturing service; resolution owns its reentrant context.
-ref_storage_contract=(t0:int64):>bool=>{
+ref_storage_contract=(t0:int64):>bool=>$unsafe {
+    let k=types.ptr[t0].kind
+    if k =? 'refined' {return true}
+    if k not=? 'var' and k not=? 'opt' and k not=? 'array' and k not=? 'fixed' and k not=? 'tuple' and k not=? 'struct_' {return false}
+    if k =? 'opt' or k =? 'array' or k =? 'fixed' {
+        let ek=types.ptr[RefineWord(types.ptr[t0].elem)].kind
+        if ek =? 'refined' {return true}
+        if ek not=? 'var' and ek not=? 'opt' and ek not=? 'array' and ek not=? 'fixed' and ek not=? 'tuple' and ek not=? 'struct_' {return false}
+    }
     ref_types_storage(@types @structs @fields @type_args @ref_fields_host t0)
 }
 ref_nested_formals=(t0:int64 nested:bool=false depth:int64=0):>bool=>{
@@ -269,6 +387,7 @@ ref_membership_elements=(t:int64):>bool=>$unsafe {
     true
 }
 ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>void=>$unsafe {
+    if not ref_has_formal_pred() {return}
     let tp=types.ptr
     let np=params.length
     let pp=params.ptr
@@ -279,7 +398,10 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
         if tk =? 'refined' or tk =? 'var' {
             any_param_refined=true
             if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
-        } else if tk =? 'array' or tk =? 'fixed' or tk =? 'opt' or tk =? 'generator' or tk =? 'tuple' {
+        } else if tk =? 'array' or tk =? 'fixed' or tk =? 'opt' or tk =? 'generator' {
+            let ek=tp[RefineWord(tp[t].elem)].kind
+            if (ek =? 'refined' or ek =? 'var' or ek =? 'array' or ek =? 'fixed' or ek =? 'opt' or ek =? 'generator' or ek =? 'tuple') and ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
+        } else if tk =? 'tuple' {
             if ref_nested_formals(t) {fatal(pos "dependent element contracts require instantiated storage authority"); tp=types.ptr}
         }
     }
@@ -292,7 +414,8 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
     # `(names:array<string>):>generator<int64<(<? names.length)>>`)
     # (an array's the same, built where it is returned and read in the caller as the call made
     # it: `bodies = (w:World):>array<Body<(in? w)>>`)
-    let element=if rk =? 'generator' or (rk =? 'array' and ref_membership_elements(result)) {prune(RefineWord(tp[result].elem))} else {0}
+    let r_elem_k=if rk =? 'array' or rk =? 'fixed' or rk =? 'opt' or rk =? 'generator' {tp[RefineWord(tp[result].elem)].kind} else {tp[0].kind}
+    let element=if rk =? 'generator' or (rk =? 'array' and (r_elem_k =? 'refined' or r_elem_k =? 'var') and ref_membership_elements(result)) {prune(RefineWord(tp[result].elem))} else {0}
     if element not=? 0 and types.ptr[element].kind =? 'refined' and not ref_nested_formals(RefineWord(types.ptr[element].elem)) {
         loop atom in ref_predicates[RefineWord(types.ptr[element].st)] {
             loop term in [atom.a atom.b] {
@@ -306,7 +429,7 @@ ref_validate_signature=(params:array<int64> ret:int64 mask:int64 pos:int64):>voi
             }
         }
     }
-    else if (rk =? 'refined' or rk =? 'array' or rk =? 'fixed' or rk =? 'opt' or rk =? 'generator' or rk =? 'tuple') and ref_nested_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
+    else if (rk =? 'refined' or rk =? 'tuple' or ((rk =? 'array' or rk =? 'fixed' or rk =? 'opt' or rk =? 'generator') and (r_elem_k =? 'refined' or r_elem_k =? 'var' or r_elem_k =? 'array' or r_elem_k =? 'fixed' or r_elem_k =? 'opt' or r_elem_k =? 'generator' or r_elem_k =? 'tuple'))) and ref_nested_formals(result) {fatal(pos "a result's element contract cannot depend on parameters");}
     let refined=false
     if any_param_refined {
         loop i in [RefineWord(0)..np) {

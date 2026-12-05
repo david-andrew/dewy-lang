@@ -568,7 +568,15 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
     if id <? dx_g_word_count {
         let sym_u64=DxUWord(((dx_g_words + id) as ptr<uint8>)[0])
         let kind_u64:DxUWord=if id =? dx_g_state.true_id or id =? dx_g_state.false_id {3} else {2}
-        if n >=? 1 and n <=? 8 and not (n =? 1 and bytes[start] =? b'r') {
+        if n =? 1 and bytes[start] <? 128 {
+            if sym_u64 =? 0 and kind_u64 =? 2 and id >? 0 {
+                dx_id1_p[bytes[start]]=int32<overflow='wrap'>(id)
+                if dx_id1_sample_id =? 0 {
+                    dx_id1_sample_id=id
+                    dx_id1_sample_ptr=dx_ntp[id]
+                }
+            }
+        } else if n >=? 2 and n <=? 8 {
             let icp=dx_ic_p
             let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
             let sfx_bit:DxUWord=if id =? dx_g_state.is_id or id =? dx_g_state.isnt_id or id =? dx_g_state.in_id or dx_g_words[id] =? 'kw_and' or dx_g_words[id] =? 'kw_or' or dx_g_words[id] =? 'kw_xor' {DxUWord(1) << 16} else {0}
@@ -602,13 +610,13 @@ dx_intern_finish=(bytes:ptr<uint8> i0_in:DxWord stopw:DxWord flags:DxWord sl:ptr
         }
         return i0
     }
-    if n =? 1 and bytes[start] =? b'r' and id >? 0 {
-        dx_id1_p[114]=int32<overflow='wrap'>(id)
+    if n =? 1 and bytes[start] <? 128 and id >? 0 {
+        dx_id1_p[bytes[start]]=int32<overflow='wrap'>(id)
         if dx_id1_sample_id =? 0 {
             dx_id1_sample_id=id
             dx_id1_sample_ptr=dx_ntp[id]
         }
-    } else if n >=? 1 and n <=? 8 and not (n =? 1 and bytes[start] =? b'r') {
+    } else if n >=? 2 and n <=? 8 {
         let icp=dx_ic_p
         let key:DxUWord=((bytes + start) as ptr<uint64>)[0] & icp[n - 16]
         let slot=icp + (((key * 0x9E3779B97F4A7C15) >> 52) << 1)
@@ -839,6 +847,30 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
         let dk=dx_fast_tbl[c0]
         if dk =? 129 {
             let start:DxWord=i
+            let c1_next=bytes[start + 1]
+            if dx_fast_tbl[c1_next] <? 128 {
+                if c0 =? b'r' and (c1_next =? b'"' or c1_next =? b'\'') {
+                    i=dx_handle_raw_or_unicode(bytes start stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
+                    sl=(dx_g_slots + dx_g_count) as ptr<uint64>
+                    flags=dx_g_flags
+                    break
+                }
+                i=start + 1
+                sl[1]=DxUWord(start)
+                sl[2]=DxUWord(i)
+                let id1=DxWord(dx_id1_p[c0])
+                if id1 >? 0 {
+                    sl[0]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id1)) << 32)
+                    sl[3]=DxUWord(flags)
+                    sl=sl + 4
+                    flags=0
+                    continue
+                }
+                i=dx_intern_finish(bytes i stopw flags sl)
+                sl=sl + 4
+                flags=0
+                continue
+            }
             let n:DxWord=__dx_ident_len16(bytes start)
             i=start + n
             sl[1]=DxUWord(start)
@@ -863,17 +895,15 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                     flags=0
                     continue
                 }
-                if key =? 114 {
-                    let q1=bytes[i]
-                    if q1 =? b'"' or q1 =? b'\'' {
-                        i=dx_handle_raw_or_unicode(bytes start stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
-                        sl=(dx_g_slots + dx_g_count) as ptr<uint64>
-                        flags=dx_g_flags
-                        break
-                    }
-                    let id1=DxWord(dx_id1_p[114])
-                    if id1 >? 0 {
-                        sl[0]=DxUWord(2) | (DxUWord(uint32<overflow='wrap'>(id1)) << 32)
+            } else if n <? 16 {
+                let icp=dx_ic_p
+                let k0:DxUWord=((bytes + start) as ptr<uint64>)[0]
+                let k1:DxUWord=((bytes + start + 8) as ptr<uint64>)[0] & icp[n - 24]
+                let slot=icp + 8192 + ((((k0 + (k1 << 3)) * 0x9E3779B97F4A7C15) >> 54) << 2)
+                if slot[0] =? k0 and slot[1] =? k1 {
+                    let v=slot[2]
+                    if (v transmute int64) >=? 0 {
+                        sl[0]=v
                         sl[3]=DxUWord(flags)
                         sl=sl + 4
                         flags=0

@@ -3,9 +3,10 @@ from p"checker_call_queries.dewy" import (intrinsic_of)
 from p"checker_home_index.dewy" import (module_lookup_now)
 from p"prelude_ops.dewy" import (demand_prelude_name)
 from p"ide.jo" import (ide_on)
-from p"check.jo" import (game_lookup_ok ml_tick ml_name_tick ml_struct modules demanded ml_at ml_mod ml_sym syms)
-from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
+from p"check.jo" import (game_lookup_ok ml_tick ml_name_tick ml_struct mod_bits modules demanded ml_at ml_mod ml_sym name_first syms)
+from p"prelude.jo" import (dp_by_name dp_scanned prelude_game_pending prelude_std_pending)
 from p"secrets.jo" import (secret_name)
+from p"types.jo" import (T_MAT4 types)
 from p"util.jo" import (name_of names)
 from p"checker_state.dewy" import (MlSlot ml_slots ml_slots_p ml_slots_n)
 
@@ -63,17 +64,39 @@ module_lookup=(m:CheckerModuleLookupWord name:CheckerModuleLookupWord):>CheckerM
         let st=int32<overflow='wrap'>(ml_struct)
         let tk=e[0].tick
         if tk >? st {st=tk}
-        if e[0].at =? st and CheckerModuleLookupWord(e[0].mod) =? m {return CheckerModuleLookupWord(e[0].sym)}
+        if e[0].at =? st {
+            let em=CheckerModuleLookupWord(e[0].mod)
+            if em =? -3 {return CheckerModuleLookupWord(e[0].sym)}
+            let mk0:CheckerModuleLookupWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
+            if em =? mk0 {return CheckerModuleLookupWord(e[0].sym)}
+        }
     }
     let s=module_lookup_now(m name)
-    if not ide_on and m >=? -1 and m <=? 32767 and (s not=? 0 or (not prelude_std_pending and not prelude_game_pending) or game_lookup_ok) {
+    let mk:CheckerModuleLookupWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
+    if not ide_on and mk >=? -2 and mk <=? 32767 and (s not=? 0 or (not prelude_std_pending and not prelude_game_pending) or game_lookup_ok) {
         if ml_slots_n <=? name {ml_slots_grow(name)}
         let e=ml_slots_p + name
         let st=int32<overflow='wrap'>(ml_struct)
         let tk=e[0].tick
         if tk >? st {st=tk}
+        let store_mod=mk
+        if s not=? 0 and (name >=? name_first.length or name_first.ptr[name] =? 0) {
+            let sp=((names.ptr as ptr<ptr<int64>>) + name)[0]
+            let slen=if sp not=? (uint64(0) as ptr<int64>) {sp[1]} else {0}
+            let c0=if slen >? 0 {((sp + 3) as ptr<uint8>)[0]} else {uint8(0)}
+            let c1=if slen >? 1 {((sp + 3) as ptr<uint8>)[1]} else {uint8(0)}
+            let is_dunder=c0 =? b'_' and c1 =? b'_'
+            let is_pub=c0 not=? b'_'
+            let dp_ok=is_dunder or (is_pub and dp_scanned and name <? dp_by_name.length and dp_by_name.ptr[name] =? 1 and not (slen =? 6 and (c0 =? b'w' or c0 =? b's')))
+            if dp_ok {
+                let sk=syms.ptr[s].kind
+                let std_ok=not prelude_std_pending or sk not=? 'fns' or syms.ptr[s].surface not=? 2
+                let game_ok=not prelude_game_pending or sk not=? 'type_' or (types.ptr[CheckerModuleLookupWord(syms.ptr[s].ref)].kind not=? 'vec' and CheckerModuleLookupWord(syms.ptr[s].ref) not=? T_MAT4)
+                if std_ok and game_ok {store_mod=-3}
+            }
+        }
         e[0].at=st
-        e[0].mod=int16<overflow='wrap'>(m)
+        e[0].mod=int16<overflow='wrap'>(store_mod)
         e[0].sym=int32<overflow='wrap'>(s)
         e[0].sym_fns=if s not=? 0 and syms.ptr[s].kind =? 'fns' {uint8(1)} else {uint8(0)}
     }

@@ -9,7 +9,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"directive_queries.dewy" import (dir_index)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_terms fact_validated)
+from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated)
 from p"facts_guards.dewy" import (fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -22,10 +22,10 @@ from p"facts_projection_queries.dewy" import (fact_projection_after fact_project
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_arith.dewy" import (fact_fresh)
 from p"facts_plans.dewy" import (fact_component_bounds fact_component_selector fact_int_components fact_row_bounds)
-from p"facts_ranges.dewy" import (fact_host_endpoint fact_range_exhaustion fact_step_check)
+from p"facts_ranges.dewy" import (fact_host_endpoint fact_open_range fact_range_exhaustion fact_range_exhaustion_bounds fact_step_check)
 from p"facts_changes.dewy" import (fact_changes fact_partial_opaque)
 from p"facts_conditions.dewy" import (fact_implication)
-from p"facts_joins.dewy" import (fact_hull fact_join fact_join_take fact_known_none)
+from p"facts_joins.dewy" import (fact_hull fact_join fact_join_into fact_join_take fact_known_none)
 from p"facts_loops.dewy" import (fact_loop_body)
 from p"facts_maps.dewy" import (fact_keys_element)
 from p"facts_probes.dewy" import (fact_probe_record)
@@ -253,24 +253,38 @@ fact_stepped=(n:ElementWord @s:FactState):>void=>$unsafe {
             }
         }
     }
-    let entry=s
+    let open_exh=fact_open_range(n) and fact_speculating =? 0 and fact_summary_owner =? 0
+    let pre_start=FactBound()
+    let pre_delta=FactBound(1 1)
+    if open_exh {
+        pre_start=fact_bound(s first)
+        if second not=? 0 {
+            let stop=fact_bound(s second)
+            pre_delta=FactBound(wide=true)
+            if not pre_start.wide and not stop.wide and pre_start.lo not=? FACT_MIN and pre_start.hi not=? FACT_MIN and fact_add_fits(stop.lo (-pre_start.hi)) and fact_add_fits(stop.hi (-pre_start.lo)) {pre_delta=FactBound(stop.lo - pre_start.hi stop.hi - pre_start.lo)}
+        }
+    }
     let iterated=fact_iterate(n @s true second first end_ [] sums)
     if not iterated {
         fact_changes(n @s n)
         fact_counted_bounds(@s sums)
     }
     let after=s
-    let body=fact_stepped_body(n s first second end_)
+    let body=s
+    s=FactState(live=false)
+    fact_stepped_body_in(@body n first second end_)
     let edges=fact_loop_body(n @body)
-    fact_range_exhaustion(n entry first second edges)
+    body=FactState(live=false)
+    if open_exh {fact_range_exhaustion_bounds(n pre_start pre_delta edges)}
     # (an iterated header holds at every head, not inside the body: a break joins it)
-    s=if iterated {fact_join_take(@after @edges.exits n)} else {after}
+    if iterated {fact_join_into(@after @edges.exits n)}
+    s=after
+    after=FactState(live=false)
 }
 # A stepped range loop's body with its loop value bound and, when the step's
 # sign is known, between first and end.
-fact_stepped_body=(n:ElementWord s:FactState first:ElementWord second:ElementWord end_:ElementWord):>FactState=>$unsafe {
+fact_stepped_body_in=(@body:FactState n:ElementWord first:ElementWord second:ElementWord end_:ElementWord):>void=>$unsafe {
     let iterator=ElementWord(nodes.ptr[n].a)
-    let body=s
     let up=fact_compare(body 'lt' first second) =? 1
     let down=fact_compare(body 'lt' second first) =? 1
     let l=ElementWord(nodes.ptr[n].sym)
@@ -296,6 +310,10 @@ fact_stepped_body=(n:ElementWord s:FactState first:ElementWord second:ElementWor
             }
         }
     }
+}
+fact_stepped_body=(n:ElementWord s:FactState first:ElementWord second:ElementWord end_:ElementWord):>FactState=>$unsafe {
+    let body=s
+    fact_stepped_body_in(@body n first second end_)
     body
 }
 # Each iteration's hidden index lies in [0, length) of the source's entry

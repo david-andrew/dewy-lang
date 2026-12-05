@@ -5,7 +5,8 @@ from p"type_expression_forms.dewy" import (value_type_member)
 from p"check_metadata.dewy" import (dewy_type_word)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"ast.jo" import (kid kid2 nkids nkids2 nodes)
-from p"check.jo" import (ctxs cx fns globals jo_type_names locals syms universe)
+from p"check.jo" import (check_scopes ctxs cx fns globals jo_type_names locals ml_struct mod_bits syms universe)
+from p"checker_state.dewy" import (ml_slots_p ml_slots_n)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_resolve.dewy" import (CheckerTypeName)
 from p"checks_hints.dewy" import (habit_name suggestion type_names)
@@ -283,7 +284,31 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
         let fl:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
         if fl =? uint8(0) or (fl =? uint8(1) and (tnd[0].pos <=? 0 or not files.ptr[TypeNameWord(tnd[0].pos) >> 40].is_dewy)) {
             let nl=tnd[0].nlist
-            let s=lookup(nm)
+            let s:TypeNameWord=0
+            let hit=false
+            let c=cx
+            if nm <? check_scopes.top.length {
+                let i=check_scopes.top.ptr[nm]
+                let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
+                if i >=? floor {s=TypeNameWord(check_scopes.syms.ptr[i]); hit=true}
+            }
+            if not hit and nm <? ml_slots_n {
+                let e=ml_slots_p + nm
+                let stamp=int32<overflow='wrap'>(ml_struct)
+                let tk=e[0].tick
+                if tk >? stamp {stamp=tk}
+                if e[0].at =? stamp {
+                    let em=TypeNameWord(e[0].mod)
+                    if em =? -3 {
+                        s=TypeNameWord(e[0].sym); hit=true
+                    } else {
+                        let m:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].mod)} else {-1}
+                        let mk:TypeNameWord=if m >=? 0 and m <? mod_bits.length and (mod_bits.ptr[m] & 3) =? 1 {-2} else {m}
+                        if em =? mk {s=TypeNameWord(e[0].sym); hit=true}
+                    }
+                }
+            }
+            if not hit {s=lookup(nm)}
             if s =? 0 {return rtn_missing(tn nm)}
             let sp=syms.ptr + s
             let sk=sp[0].kind

@@ -344,7 +344,12 @@ vd_decl=(s:VWord):>void=>$unsafe {
             if ik1 =? 'binary' or ik1 =? 'unary' {unit=vd_literal_unit(b1)}
         }
         let t_prim=t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types
-        let is_union=dewy and t not=? 0 and not t_prim and vd_union(t)
+        let is_union=false
+        if dewy and t not=? 0 and not t_prim {
+            let tk0=vd_types[0].ptr[t].kind
+            if tk0 =? 'enum_' {is_union=vd_structs[0].ptr[VWord(vd_types[0].ptr[t].st)].union_}
+            else if tk0 =? 'var' {is_union=vd_union(t)}
+        }
         let literal:VWord=0
         if is_union {literal=sibling_syntax_type(b1)}
         let et=decl_values(b1 t)
@@ -358,11 +363,16 @@ vd_decl=(s:VWord):>void=>$unsafe {
             }
             let v=VWord(vd_nodes[0].ptr[s].b)
             let settled=false
-            if t_prim {
-                let vn=vd_nodes[0].ptr + v
-                if VWord(vn[0].type) =? t and (VWord(vn[0].flags) & 256) =? 0 {
-                    let vnk=vn[0].kind
-                    if vnk not=? 'str_lit' and vnk not=? 'float_lit' {settled=true}
+            let vn=vd_nodes[0].ptr + v
+            if VWord(vn[0].type) =? t and (VWord(vn[0].flags) & 256) =? 0 {
+                let vnk=vn[0].kind
+                if vnk not=? 'str_lit' and vnk not=? 'float_lit' {
+                    if t_prim {
+                        settled=true
+                    } else {
+                        let ti=vd_types[0].ptr + t
+                        if (VWord(ti[0].flags) & 1) =? 0 and ti[0].kind not=? 'refined' and ti[0].kind not=? 'callable' {settled=true}
+                    }
                 }
             }
             if not settled and not cq_settled(vd_nodes vd_types v t) {vd_nodes[0].ptr[s].b=int32<overflow='wrap'>(coerce(v t))}
@@ -375,11 +385,12 @@ vd_decl=(s:VWord):>void=>$unsafe {
                 }
                 if need_obs {t=decl_observed(s t)}
             }
-            let k=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}
+            let k=vd_types[0].ptr[t].kind
+            if k =? 'var' {k=vd_kind(t)}
             tk=k; tk_for=t
             if k =? 'tuple' and vd_sibling_literals[0].length >? 0 and vd_sibling_literals[0].has(VWord(vd_nodes[0].ptr[s].b)) {t=decl_sibling(s t 1)}
             # (`let s = Circle[...]` that the block later gives a Square: their union, followed)
-            else if dewy and k =? 'struct_' and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
+            else if dewy and k =? 'struct_' and vd_parents[0].length >? 0 and vd_scalar_followed(s t) {t=decl_sibling(s t 2)}
             # (NF_LITERAL 256: the literal's default, or float64 for a decimal a float was written to)
             if VWord(vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[s].b)].flags) & 256 not=? 0 {
                 t=decl_literal(s)
@@ -390,7 +401,11 @@ vd_decl=(s:VWord):>void=>$unsafe {
                 t=decl_quantity_literal(s t)
                 literal_init=true
             }
-            if t not=? tk_for {tk=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}; tk_for=t}
+            if t not=? tk_for {
+                tk=vd_types[0].ptr[t].kind
+                if tk =? 'var' {tk=vd_kind(t)}
+                tk_for=t
+            }
             if tk =? 'none_lit' {decl_error(s t 1)}
         }
     }
@@ -403,7 +418,10 @@ vd_decl=(s:VWord):>void=>$unsafe {
     }
     if t =? 0 {decl_error(s 0 2)}
     if unit not=? 0 {t=decl_temperature(s t unit)}
-    if t not=? tk_for {tk=if t >? 0 and t <=? VWord(tb_prim_hi) and vd_types =? tb_prim_types {vd_types[0].ptr[t].kind} else {vd_kind(t)}}
+    if t not=? tk_for {
+        tk=vd_types[0].ptr[t].kind
+        if tk =? 'var' {tk=vd_kind(t)}
+    }
     if tk =? 'void_' or tk =? 'null_' or tk =? 'typeval' or tk =? 'module' {vd_bad_type_error(s t tk)}
     let l=new_local(VWord(vd_nodes[0].ptr[s].name) t pos)
     if vd_sibling_pending[0].length >? 0 {decl_after(s l t 3)}
@@ -423,7 +441,11 @@ vd_decl=(s:VWord):>void=>$unsafe {
     lp[0].flags=int32<overflow='wrap'>(lfl)
     if (sfl & 262144) not=? 0 {lp[0].const_init=int32<overflow='wrap'>(b)}
     sn2[0].sym=int32<overflow='wrap'>(l)
-    if dewy or unset or vd_ide[0] or saux2 =? 1792 or tk =? 'generator' or (t =? vd_math_int_type[0] and b not=? 0) {
+    let need_tail=unset or (vd_ide[0] and not typed) or saux2 =? 1792 or tk =? 'generator' or (t =? vd_math_int_type[0] and (b not=? 0 or (not typed and dewy)))
+    if not need_tail and dewy {
+        need_tail=(not typed and t =? vd_str_type[0]) or ((sfl & 262144) not=? 0 and b not=? 0) or (tk =? 'struct_' and b not=? 0 and vd_refining[0])
+    }
+    if need_tail {
         vd_post_tail(s l t tk b sfl typed dewy unset saux2)
     }
 }

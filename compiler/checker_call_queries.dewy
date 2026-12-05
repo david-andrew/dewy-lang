@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"node_store.dewy" import (NK Node call_waits_hook call_waits_never node_aux2 node_op)
 from p"source_types.dewy" import SrcFile
-from p"checker_state.dewy" import (FnInst Sym FnCtx ml_slots_p ml_slots_n)
+from p"checker_state.dewy" import (FnInst Sym FnCtx ml_slots_p ml_slots_n ml_mod_bits)
 # Questions the call checker asks of a call's names and arguments: which intrinsic a
 # name is, whether an argument takes its type from the parameter it meets (so it is
 # checked after the overload is picked), and the common cases of two per-call checks
@@ -354,6 +354,7 @@ checker_collect_bind=(input:ptr<CheckerCollectInput>):>CGWord=>$unsafe {
     cl_g_context=input[0].context
     cl_g_contexts=input[0].contexts
     cl_g_mod_bits=input[0].mod_bits
+    ml_mod_bits=input[0].mod_bits
     cl_g_ml_tick=input[0].ml_name_tick
     cl_g_ml_struct=input[0].ml_struct
     cl_g_named_first=input[0].named_first
@@ -532,6 +533,10 @@ cl_prelude_reach=(m:CGWord dm:CGWord):>void=>$unsafe {
 collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
     cl_demand(name)
     let m=cl_cur_mod()
+    if m >=? 0 and (cl_in[0].mod_bits[0].ptr[m] & 1) not=? 0 {
+        collect_in(-1 name 0 @out)
+        return
+    }
     collect_module(m name @out)
     let user=false
     let dewy=false
@@ -543,14 +548,18 @@ collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
     # (of the prelude's `_` names, only the one a debug build's dropped failure calls:
     # sink_failure_warning)
     # (and the shape a spread passes as dimensions, checker_call_convert nd_dims_spread)
-    if dewy and (not cg_names[0].ptr[name].startswith("_") or cg_names[0].ptr[name] =? "__dropped_failure" or cg_names[0].ptr[name] =? "__nd_dims") {
-        let dm=cl_prelude_module(name)
-        if dm >=? 0 and name_family(dm name 0) not=? 0 {
-            if dm not=? m {
-                collect_in(dm name 0 @out)
-                cl_prelude_reach(m dm)
+    if dewy {
+        let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[name]
+        let ok_dp:bool=if nhdr =? (uint64(0) as ptr<uint8>) or (nhdr as ptr<int64>)[1] =? 0 or nhdr[24] not=? uint8(95) {true} else {cg_names[0].ptr[name] =? "__dropped_failure" or cg_names[0].ptr[name] =? "__nd_dims"}
+        if ok_dp {
+            let dm=cl_prelude_module(name)
+            if dm >=? 0 and name_family(dm name 0) not=? 0 {
+                if dm not=? m {
+                    collect_in(dm name 0 @out)
+                    cl_prelude_reach(m dm)
+                }
+                return
             }
-            return
         }
     }
     let hide:CGWord=0
@@ -577,7 +586,8 @@ cl_stamp=(name:CGWord):>CGWord=>$unsafe {
 cl_method=(d:CGWord):>bool=>$unsafe {
     if cg_nodes[0].ptr[d].nlist <? 1 {return false}
     let p=CGWord(cg_lists[0].ptr[CGWord(cg_nodes[0].ptr[d].list)])
-    cg_names[0].ptr[CGWord(cg_nodes[0].ptr[p].name)].startswith("$self")
+    let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[CGWord(cg_nodes[0].ptr[p].name)]
+    nhdr not=? (uint64(0) as ptr<uint8>) and (nhdr as ptr<int64>)[1] >=? 5 and ((nhdr + 24) as ptr<uint32>)[0] =? uint32(0x6C657324) and nhdr[28] =? uint8(102)
 }
 # A bare name in a Dewy module names one binding: the module's own declarations of it
 # shadow the families it would otherwise see, as a whole (methods, reached through their
@@ -687,7 +697,7 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh out])
         cl_in[0].named_first[0].ptr[name]=fams[0].length
     }
-    if mod =? -1 and nh =? 0 and nd >? 0 and cur >=? 0 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
+    if mod =? -1 and nh =? 0 and nd >? 0 and cur >=? -2 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
         let sl=ml_slots_p + name
         sl[0].nf_gen=int32<overflow='wrap'>(gen)
         sl[0].nf_cur=int16<overflow='wrap'>(cur)
@@ -700,8 +710,23 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         cl_named_now(name mod @out)
         return
     }
-    let cur=cl_cur_mod()
-    let gen=cl_stamp(name)
+    let raw_cur=cl_cur_mod()
+    let jo_pre=raw_cur >=? 0 and raw_cur <? cl_g_mod_bits[0].length and (cl_g_mod_bits[0].ptr[raw_cur] & 3) =? 1
+    let mod_key:CGWord=if mod =? -2 and jo_pre {-1} else {mod}
+    let cur:CGWord=if mod_key =? -1 and jo_pre {-2} else {raw_cur}
+    let gen:CGWord=cl_g_ml_struct[0]
+    if name >=? 0 and name <? ml_slots_n {
+        let sl=ml_slots_p + name
+        let tk=CGWord(sl[0].tick)
+        if tk >? gen {gen=tk}
+        if mod_key =? -1 and sl[0].nf_ok not=? uint8(0) and CGWord(sl[0].nf_gen) =? gen and CGWord(sl[0].nf_cur) =? cur {
+            out=sl[0].nf_decls
+            return
+        }
+    } else {
+        let ticks=cl_g_ml_tick
+        if name <? ticks[0].length and ticks[0].ptr[name] >? gen {gen=ticks[0].ptr[name]}
+    }
     let fams=cl_g_named
     let found:CGWord=-1
     if name <? cl_g_named_first[0].length {
@@ -710,11 +735,11 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
             let fp=(((fams as ptr<ptr<uint8>>)[0]) + 24) as ptr<NamedFamily>
             loop e not=? 0 {
                 let f=fp + (e - 1)
-                if f[0].mod =? mod and f[0].cur =? cur {
+                if f[0].mod =? mod_key and f[0].cur =? cur {
                     if f[0].gen =? gen {
                         if f[0].ndecls >? 0 {
                             out=f[0].decls_arr
-                            if mod =? -1 and f[0].nhidden =? 0 and cur >=? 0 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
+                            if mod_key =? -1 and f[0].nhidden =? 0 and cur >=? -2 and cur <=? 32767 and gen <=? 2147483647 and name >=? 0 and name <? ml_slots_n {
                                 let sl=ml_slots_p + name
                                 sl[0].nf_gen=int32<overflow='wrap'>(gen)
                                 sl[0].nf_cur=int16<overflow='wrap'>(cur)
@@ -734,7 +759,7 @@ collect_named=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
             }
         }
     }
-    collect_named_miss(name mod cur gen found @out)
+    collect_named_miss(name mod_key cur gen found @out)
 }
 collect_named_clean=(name:CGWord mod:CGWord @out:array<int64>):>bool=>$unsafe {
     let sh=cl_g_surface_hidden

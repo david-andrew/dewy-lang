@@ -615,9 +615,19 @@ xh_match_body=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
     result
 }
 
-xh_match=(m:XHWord expected:XHWord):>XHWord=>{
-    let state=scope_join_begin(m)
+xh_match=(m:XHWord expected:XHWord):>XHWord=>$unsafe {
+    let np=xh_nodes[0].ptr
+    let n=XHWord(np[m].nlist)
+    let any_unscoped=false
+    if n >? 0 {
+        let lp=xh_lists[0].ptr + XHWord(np[m].list)
+        loop i in [XHWord(0)..n) {
+            let arm_b=XHWord(np[XHWord(lp[i])].b)
+            if arm_b not=? 0 and (XHWord(np[arm_b].flags) & 4) not=? 0 {any_unscoped=true; break}
+        }
+    }
+    let state:XHWord=if any_unscoped {scope_join_begin(m)} else {0}
     let result=xh_match_body(m expected)
-    scope_join_end(m state result)
+    if state not=? 0 {scope_join_end(m state result)}
     result
 }

@@ -3,7 +3,7 @@ from p"errors.jo" import (nominal_parent)
 from p"ast.jo" import (nodes)
 from p"check.jo" import (decl_infos)
 from p"checker_signature.dewy" import (fn_sig_ensure)
-from p"error_ops.dewy" import (family_annotation value_members)
+from p"error_ops.dewy" import (family_annotation nominal_has_parent value_members)
 from p"types.jo" import (prune structs type_eq types)
 from p"node_store.dewy" import (node_mod)
 
@@ -31,9 +31,10 @@ module_of_type=(t0:MethodReceiverWord):>MethodReceiverWord=>$unsafe {
 # The modules whose functions are methods of t: its own, then those of the types it is
 # minted under (a minted child has its parents' methods, wherever they were declared)
 method_modules=(t0:MethodReceiverWord):>array<int64>=>$unsafe {
-    if nominal_parent.length =? 0 {
-        let t:MethodReceiverWord=if types.ptr[t0].kind =? 'var' and types.ptr[t0].ref not=? 0 {prune(t0)} else {t0}
-        let k=types.ptr[t].kind
+    let t:MethodReceiverWord=if types.ptr[t0].kind =? 'var' and types.ptr[t0].ref not=? 0 {prune(t0)} else {t0}
+    let k=types.ptr[t].kind
+    if k not=? 'struct_' and k not=? 'enum_' and (nominal_parent.length =? 0 or k not=? 'refined') {return []}
+    if nominal_parent.length =? 0 or t >=? nominal_has_parent.length or not nominal_has_parent.ptr[t] {
         if k not=? 'struct_' and k not=? 'enum_' {return []}
         let m=MethodReceiverWord(node_mod(nodes.ptr[MethodReceiverWord(structs.ptr[MethodReceiverWord(types.ptr[t].st)].decl)].op_ext))
         if m <? 0 {return []}
@@ -44,7 +45,6 @@ method_modules=(t0:MethodReceiverWord):>array<int64>=>$unsafe {
         return single
     }
     let out:array<int64>=[]
-    let t=prune(t0)
     loop t not=? 0 {
         let m=module_of_type(t)
         if m >=? 0 and not out.contains(m) {out.push(m)}

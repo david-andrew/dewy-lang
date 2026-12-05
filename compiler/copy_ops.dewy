@@ -124,7 +124,7 @@ copy_in_sync=():>void=>$unsafe {
     mem_set(bp 0 nbytes)
     let lim=nbytes << 3
     loop [k _] in copy_inputs {
-        if k >=? 0 and k <? lim {bp[k >> 3] |= uint8(1) << uint8(k & 7)}
+        if k >=? 0 and k <? lim {bp[k >> 3] |= uint8<overflow='wrap'>(CopyWord(1) << (k & 7))}
     }
     copy_in_bits_p=bp
     copy_in_lim=lim
@@ -134,7 +134,7 @@ copy_consumes=(f:CopyWord i:CopyWord):>bool=>$unsafe {
     if dl =? 0 or f <=? 0 or i >=? fns.ptr[f].params.length {return false}
     if dl not=? copy_in_len {copy_in_sync()}
     let p=CopyWord(fns.ptr[f].params.ptr[i])
-    p >=? 0 and p <? copy_in_lim and (copy_in_bits_p[p >> 3] & (uint8(1) << uint8(p & 7))) not=? uint8(0)
+    p >=? 0 and p <? copy_in_lim and ((CopyWord(copy_in_bits_p[p >> 3]) >> (p & 7)) & 1) not=? 0
 }
 # Does this local cross an owning boundary? Scalar projections and read-only
 # direct calls do not. Unknown calls and escaping aggregate results fail closed.

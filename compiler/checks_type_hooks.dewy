@@ -204,7 +204,7 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
     ctxs.push(FnCtx(0 int32<overflow='wrap'>(parent) int32<overflow='wrap'>(T_VOID) false 0 node_mod(doe) floor))
     cx=ctxs.length - 1
     let shaped=false
-    if nk >? 0 {
+    if nk >? 0 and refine_active {
         let ndp=nodes.ptr
         let lp=lists.ptr
         loop i in [0..nk) {
@@ -212,8 +212,17 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
             let pa=TypeHookWord(ndp[p].a)
             if pa not=? 0 {
                 let pk=ndp[pa].kind
-                if pk =? 'tarray' or pk =? 'trefined' {
-                    if pk =? 'tarray' and ndp[pa].ival =? 1 {shaped=true}
+                if pk =? 'tarray' {
+                    if ndp[pa].ival =? 1 {shaped=true}
+                    else if ndp[pa].ival =? 0 and ndp[pa].b =? 0 and ndp[pa].aux <? 2 {
+                        let ea=TypeHookWord(ndp[pa].a)
+                        if ea not=? 0 and ndp[ea].kind =? 'trefined' {
+                            ref_holder_candidate(p)
+                            ndp=nodes.ptr
+                            lp=lists.ptr
+                        }
+                    }
+                } else if pk =? 'trefined' {
                     ref_holder_candidate(p)
                     ndp=nodes.ptr
                     lp=lists.ptr

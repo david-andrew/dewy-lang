@@ -4433,6 +4433,115 @@ rd_dc_expr_int=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
     rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
 }
 
+rd_dc_expr_str=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_str(@reader_ctx @reader_nodes 0)}
+    let at=int64<overflow='wrap'>(reader_ctx.at)
+    let p=reader_ctx.tokens.ptr + at
+    let kind:DewyKind=p[0].kind
+    let start:int64<overflow='wrap'>=p[0].start
+    let stop:int64<overflow='wrap'>=p[0].stop
+    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+    let i:int64<overflow='wrap'>=0
+    let stopw:int64<overflow='wrap'>=0
+    if kind =? 'rawquoted' {
+        let opening:int64<overflow='wrap'>=start + 1
+        let width:int64<overflow='wrap'>=if opening + 2 <? stop and bytes[opening + 1] =? bytes[opening] and bytes[opening + 2] =? bytes[opening] {3} else {1}
+        i=opening + width
+        stopw=stop - width
+        if i >? stopw {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+    } else {
+        if (reader_ctx.reader.dn_string_problem.message as array<uint8>).length not=? 0 {
+            return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+        }
+        let width:int64<overflow='wrap'>=if start + 2 <? stop and bytes[start + 1] =? bytes[start] and bytes[start + 2] =? bytes[start] {3} else {1}
+        i=start + width
+        stopw=stop - width
+        if i >? stopw {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+        let scan:int64<overflow='wrap'>=i
+        loop scan <? stopw {
+            let c:uint8=bytes[scan]
+            if c =? b'\{' or c =? b'\\' {return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)}
+            scan += 1
+        }
+    }
+    let sid:int64=reader_ctx.stores.host[0].intern_sub(reader_ctx.source i int64(stopw - i))
+    let oe:uint32=node_with_sval(uint32(0) int32<overflow='wrap'>(sid))
+    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | start
+    let sp=reader_nodes.ptr
+    let sh=(sp as ptr<int64>) - 3
+    let idx=int64<overflow='wrap'>(sh[1])
+    if sh[0] =? 1 and idx <? int64<overflow='wrap'>(sh[2]) {
+        reader_ctx.at = at + 1
+        sh[1]=idx + 1
+        let dst=sp + idx
+        mem_set(dst as ptr<uint8> 0 size_of<Node>)
+        dst[0].kind='str_lit'
+        dst[0].pos=pos
+        dst[0].op_ext=oe
+        return idx
+    }
+    reader_ctx.at = at + 1
+    let n:int64=node_mk(@reader_nodes 'str_lit' pos)
+    reader_nodes.ptr[n].op_ext=oe
+    n
+}
+
+rd_dc_expr_at=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
+    if minimum <? -999999 {return rd_dc_expr_at(@reader_ctx @reader_nodes 0)}
+    if (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) <? 255 {
+        let at=int64<overflow='wrap'>(reader_ctx.at)
+        let p=reader_ctx.tokens.ptr + at
+        let s1:DewyToken=p[1].symbol
+        if s1 =? 'none' or s1 =? 'kw_test' {
+            let nm1:int32=p[1].name
+            if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(nm1) & 255] =? uint8(0) {
+                let ord2:uint8=((p + 2) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                if RD_EXPR_MODE[ord2] =? uint8(1) or (p[2].space and int64(RD_CONT[ord2]) <=? minimum) or p[2].kind =? 'eof' {
+                    let sp=reader_nodes.ptr
+                    let sh=(sp as ptr<int64>) - 3
+                    let idx=int64<overflow='wrap'>(sh[1])
+                    if sh[0] =? 1 and idx <? int64<overflow='wrap'>(sh[2]) {
+                        let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[1].start
+                        reader_ctx.at = at + 2
+                        sh[1]=idx + 1
+                        let dst=sp + idx
+                        mem_set(dst as ptr<uint8> 0 size_of<Node>)
+                        dst[0].kind='ident'
+                        dst[0].pos=pos
+                        dst[0].name=nm1
+                        dst[0].flags=int32<overflow='wrap'>(NF_MUT | NF_AT)
+                        return idx
+                    }
+                } else if p[2].symbol =? 'dot' and not p[2].newline and reader_ctx.reader.dc_targets_made =? 0 and p[3].kind =? 'identifier' and int64(p[3].name) not=? reader_ctx.reader.dn_len_id {
+                    let ord4:uint8=((p + 4) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                    if RD_EXPR_MODE[ord4] =? uint8(1) or (p[4].space and int64(RD_CONT[ord4]) <=? minimum) or p[4].kind =? 'eof' {
+                        let sp=reader_nodes.ptr
+                        let sh=(sp as ptr<int64>) - 3
+                        let idx=int64<overflow='wrap'>(sh[1])
+                        if sh[0] =? 1 and idx + 2 <=? int64<overflow='wrap'>(sh[2]) {
+                            let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[1].start
+                            reader_ctx.at = at + 4
+                            sh[1]=idx + 2
+                            let dst=sp + idx
+                            mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
+                            dst[0].kind='ident'
+                            dst[0].pos=pos
+                            dst[0].name=nm1
+                            dst[1].kind='field'
+                            dst[1].pos=pos
+                            dst[1].a=int32<overflow='wrap'>(idx)
+                            dst[1].name=p[3].name
+                            dst[1].flags=int32<overflow='wrap'>(NF_MUT | NF_AT)
+                            return idx + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+}
+
 rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
     if minimum <? -999999 {return rd_dc_expr_field(@reader_ctx @reader_nodes 0)}
     if minimum <=? 170 and reader_ctx.reader.dc_targets_made =? 0 {
@@ -4441,24 +4550,249 @@ rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
         if not p[1].newline and p[0].kind =? 'identifier' and (p[0].symbol =? 'none' or p[0].symbol =? 'kw_test') and p[2].kind =? 'identifier' {
             let nm0:int32=p[0].name
             let nm2:int32=p[2].name
-            if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(nm0) & 255] =? uint8(0) and int64(nm2) not=? reader_ctx.reader.dn_len_id {
-                let sp=reader_nodes.ptr
-                let sh=(sp as ptr<int64>) - 3
-                let idx=int64<overflow='wrap'>(sh[1])
-                if sh[0] =? 1 and idx + 2 <=? int64<overflow='wrap'>(sh[2]) {
-                    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[0].start
-                    reader_ctx.at = at + 3
-                    sh[1]=idx + 2
-                    let dst=sp + idx
-                    mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
-                    dst[0].kind='ident'
-                    dst[0].pos=pos
-                    dst[0].name=nm0
-                    dst[1].kind='field'
-                    dst[1].pos=pos
-                    dst[1].a=int32<overflow='wrap'>(idx)
-                    dst[1].name=nm2
-                    return idx + 1
+            let end_id=reader_ctx.reader.dn_end_id
+            let len_id=reader_ctx.reader.dn_len_id
+            if rd_sp_end =? end_id and rd_sp_tp[int64(nm0) & 255] =? uint8(0) and int64(nm2) not=? len_id {
+                let ord3:uint8=((p + 3) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                let m3=RD_EXPR_MODE[ord3]
+                if m3 =? uint8(1) or (p[3].space and int64(RD_CONT[ord3]) <=? minimum) or p[3].kind =? 'eof' {
+                    let sp=reader_nodes.ptr
+                    let sh=(sp as ptr<int64>) - 3
+                    let idx=int64<overflow='wrap'>(sh[1])
+                    if sh[0] =? 1 and idx + 2 <=? int64<overflow='wrap'>(sh[2]) {
+                        let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[0].start
+                        reader_ctx.at = at + 3
+                        sh[1]=idx + 2
+                        let dst=sp + idx
+                        mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
+                        dst[0].kind='ident'
+                        dst[0].pos=pos
+                        dst[0].name=nm0
+                        dst[1].kind='field'
+                        dst[1].pos=pos
+                        dst[1].a=int32<overflow='wrap'>(idx)
+                        dst[1].name=nm2
+                        return idx + 1
+                    }
+                } else if m3 =? uint8(3) and not p[3].space and not p[3].newline and (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) <? 255 {
+                    let s4:DewyToken=p[4].symbol
+                    if s4 =? 'rparen' {
+                        let after_p=p + 5
+                        let ord5:uint8=(after_p as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                        if RD_EXPR_MODE[ord5] =? uint8(1) or (after_p[0].space and int64(RD_CONT[ord5]) <=? minimum) or after_p[0].kind =? 'eof' {
+                            let sp=reader_nodes.ptr
+                            let sh=(sp as ptr<int64>) - 3
+                            let idx=int64<overflow='wrap'>(sh[1])
+                            if sh[0] =? 1 and idx + 3 <=? int64<overflow='wrap'>(sh[2]) {
+                                let pos0:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[0].start
+                                reader_ctx.at = at + 5
+                                sh[1]=idx + 3
+                                let dst=sp + idx
+                                mem_set(dst as ptr<uint8> 0 size_of<Node> * 3)
+                                dst[0].kind='ident'
+                                dst[0].pos=pos0
+                                dst[0].name=nm0
+                                dst[0].flags=int32<overflow='wrap'>(NF_MUT)
+                                dst[1].kind='field'
+                                dst[1].pos=pos0
+                                dst[1].a=int32<overflow='wrap'>(idx)
+                                dst[1].name=nm2
+                                dst[2].kind='call'
+                                dst[2].pos=pos0
+                                dst[2].flags=int32<overflow='wrap'>(NF_JUXT)
+                                dst[2].a=int32<overflow='wrap'>(idx + 1)
+                                dst[2].list=int32<overflow='wrap'>(reader_ctx.stores.lists[0].length)
+                                let joined:bool=(after_p[0].symbol =? 'lbrack') or (after_p[0].symbol =? 'lparen') or (after_p[0].kind =? 'quoted') or (after_p[0].kind =? 'rawquoted') or ((after_p[0].symbol =? 'lbrace') and (not after_p[0].space))
+                                if not joined {rd_set_aux2(@reader_nodes idx + 2 int32<overflow='wrap'>(AUX2_EMPTY_PARENS))}
+                                return idx + 2
+                            }
+                        }
+                    } else if p[5].symbol =? 'rparen' {
+                        let ord6:uint8=((p + 6) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                        if RD_EXPR_MODE[ord6] =? uint8(1) or (p[6].space and int64(RD_CONT[ord6]) <=? minimum) or p[6].kind =? 'eof' {
+                            let k4:DewyKind=p[4].kind
+                            let ok4=false
+                            let is_id4=false
+                            let iv4:int64=0
+                            if k4 =? 'identifier' and (s4 =? 'none' or s4 =? 'kw_test') and rd_sp_tp[int64(p[4].name) & 255] =? uint8(0) {
+                                ok4=true; is_id4=true
+                            } else if k4 =? 'source_integer' and (int64<overflow='wrap'>(p[4].stop) - int64<overflow='wrap'>(p[4].start)) =? 1 {
+                                iv4=int64(uint8<overflow='wrap'>((reader_ctx.source as array<uint8>).ptr[p[4].start]) - uint8<overflow='wrap'>(b'0'))
+                                ok4=true
+                            }
+                            if ok4 {
+                                let sp=reader_nodes.ptr
+                                let lp=reader_ctx.stores.lists[0].ptr
+                                if lp not=? (uint64(0) as ptr<int32>) {
+                                    let sh=(sp as ptr<int64>) - 3
+                                    let lh=(lp as ptr<int64>) - 3
+                                    let idx=int64<overflow='wrap'>(sh[1])
+                                    let lidx=int64<overflow='wrap'>(lh[1])
+                                    if sh[0] =? 1 and lh[0] =? 1 and idx + 4 <=? int64<overflow='wrap'>(sh[2]) and lidx + 1 <=? int64<overflow='wrap'>(lh[2]) {
+                                        let fsh:int64=int64<overflow='wrap'>(reader_ctx.file) << 40
+                                        let pos0:int64=fsh | p[0].start
+                                        reader_ctx.at = at + 6
+                                        sh[1]=idx + 4
+                                        lh[1]=lidx + 1
+                                        lp[lidx]=int32<overflow='wrap'>(idx + 3)
+                                        let dst=sp + idx
+                                        mem_set(dst as ptr<uint8> 0 size_of<Node> * 4)
+                                        dst[0].kind='ident'
+                                        dst[0].pos=pos0
+                                        dst[0].name=nm0
+                                        dst[0].flags=int32<overflow='wrap'>(NF_MUT)
+                                        dst[1].kind='field'
+                                        dst[1].pos=pos0
+                                        dst[1].a=int32<overflow='wrap'>(idx)
+                                        dst[1].name=nm2
+                                        dst[2].kind='call'
+                                        dst[2].pos=pos0
+                                        dst[2].flags=int32<overflow='wrap'>(NF_JUXT)
+                                        dst[2].a=int32<overflow='wrap'>(idx + 1)
+                                        dst[2].list=int32<overflow='wrap'>(lidx)
+                                        dst[2].nlist=int32(1)
+                                        dst[3].pos=fsh | p[4].start
+                                        if is_id4 {
+                                            dst[3].kind='ident'
+                                            dst[3].name=p[4].name
+                                        } else {
+                                            dst[3].kind='int_lit'
+                                            dst[3].ival=iv4
+                                            dst[3].flags=int32<overflow='wrap'>(NF_LITERAL)
+                                        }
+                                        return idx + 2
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if m3 =? uint8(2) and not p[3].newline and p[4].kind =? 'identifier' and int64(p[4].name) not=? len_id {
+                    let ord5:uint8=((p + 5) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                    if RD_EXPR_MODE[ord5] =? uint8(1) or (p[5].space and int64(RD_CONT[ord5]) <=? minimum) or p[5].kind =? 'eof' {
+                        let sp=reader_nodes.ptr
+                        let sh=(sp as ptr<int64>) - 3
+                        let idx=int64<overflow='wrap'>(sh[1])
+                        if sh[0] =? 1 and idx + 3 <=? int64<overflow='wrap'>(sh[2]) {
+                            let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | p[0].start
+                            reader_ctx.at = at + 5
+                            sh[1]=idx + 3
+                            let dst=sp + idx
+                            mem_set(dst as ptr<uint8> 0 size_of<Node> * 3)
+                            dst[0].kind='ident'
+                            dst[0].pos=pos
+                            dst[0].name=nm0
+                            dst[1].kind='field'
+                            dst[1].pos=pos
+                            dst[1].a=int32<overflow='wrap'>(idx)
+                            dst[1].name=nm2
+                            dst[2].kind='field'
+                            dst[2].pos=pos
+                            dst[2].a=int32<overflow='wrap'>(idx + 1)
+                            dst[2].name=p[4].name
+                            return idx + 2
+                        }
+                    }
+                } else if m3 >=? uint8(5) and m3 <=? uint8(8) and (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) <? 255 {
+                    let k4:DewyKind=p[4].kind
+                    if k4 =? 'identifier' or k4 =? 'source_integer' {
+                        let ord5:uint8=((p + 5) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+                        if RD_EXPR_MODE[ord5] =? uint8(1) or (p[5].space and int64(RD_CONT[ord5]) <=? minimum) or p[5].kind =? 'eof' {
+                            let bin_kind:NK='binary'
+                            let bin_op:int32=0
+                            let inv=false
+                            let op_ok=true
+                            if m3 =? uint8(5) {
+                                if minimum >? 120 or (p[3].space and not p[4].space) {op_ok=false}
+                                else {bin_op=int32<overflow='wrap'>(RD_BINOP[ord3])}
+                            } else if m3 =? uint8(6) {
+                                if int64(RD_POWER[ord3]) <? minimum {op_ok=false}
+                                else {bin_op=int32<overflow='wrap'>(RD_BINOP[ord3])}
+                            } else if m3 =? uint8(7) {
+                                if minimum >? 80 {op_ok=false}
+                                else {
+                                    let sc:uint8=RD_UNINVERT[ord3]
+                                    bin_op=int32<overflow='wrap'>(RD_BINOP[sc])
+                                    inv=sc not=? ord3
+                                }
+                            } else {
+                                if not p[3].space or int64(RD_POWER[ord3]) <? minimum {op_ok=false}
+                                else {
+                                    bin_kind=if ord3 =? uint8(78) {'and_'} else if ord3 =? uint8(76) {'or_'} else {'binary'}
+                                    bin_op=int32<overflow='wrap'>(RD_BINOP[ord3])
+                                }
+                            }
+                            if op_ok {
+                                let iv4:int64=0
+                                let r_ok=false
+                                if k4 =? 'identifier' {
+                                    if (p[4].symbol =? 'none' or p[4].symbol =? 'kw_test') and rd_sp_tp[int64(p[4].name) & 255] =? uint8(0) {r_ok=true}
+                                } else {
+                                    let f4:int64<overflow='wrap'>=p[4].start
+                                    let s4:int64<overflow='wrap'>=p[4].stop
+                                    let l4:int64<overflow='wrap'>=s4 - f4
+                                    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+                                    if l4 =? 1 {
+                                        iv4=int64(uint8<overflow='wrap'>(bytes[f4]) - uint8<overflow='wrap'>(b'0'))
+                                        r_ok=true
+                                    } else if l4 >=? 2 and l4 <=? 18 and not (bytes[f4] =? b'0' and bytes[f4 + 1] =? b'd') {
+                                        let v4:uint64<overflow='wrap'>=0
+                                        let ok4=true
+                                        let kk4:int64<overflow='wrap'>=f4
+                                        loop kk4 <? s4 {
+                                            let c:uint8=bytes[kk4]
+                                            if c =? b'_' {ok4=false; break}
+                                            v4 = v4 * 10 + uint64<overflow='wrap'>(uint8<overflow='wrap'>(c) - uint8<overflow='wrap'>(b'0'))
+                                            kk4 += 1
+                                        }
+                                        if ok4 {iv4=(v4 transmute int64); r_ok=true}
+                                    }
+                                }
+                                if r_ok {
+                                    let need:int64=if inv {5} else {4}
+                                    let sp=reader_nodes.ptr
+                                    let sh=(sp as ptr<int64>) - 3
+                                    let idx=int64<overflow='wrap'>(sh[1])
+                                    if sh[0] =? 1 and idx + need <=? int64<overflow='wrap'>(sh[2]) {
+                                        let fsh:int64=int64<overflow='wrap'>(reader_ctx.file) << 40
+                                        let pos0:int64=fsh | p[0].start
+                                        let pos4:int64=fsh | p[4].start
+                                        reader_ctx.at = at + 5
+                                        sh[1]=idx + need
+                                        let dst=sp + idx
+                                        mem_set(dst as ptr<uint8> 0 size_of<Node> * need)
+                                        dst[0].kind='ident'
+                                        dst[0].pos=pos0
+                                        dst[0].name=nm0
+                                        dst[1].kind='field'
+                                        dst[1].pos=pos0
+                                        dst[1].a=int32<overflow='wrap'>(idx)
+                                        dst[1].name=nm2
+                                        dst[2].pos=pos4
+                                        if k4 =? 'identifier' {
+                                            dst[2].kind='ident'
+                                            dst[2].name=p[4].name
+                                        } else {
+                                            dst[2].kind='int_lit'
+                                            dst[2].ival=iv4
+                                            dst[2].flags=int32<overflow='wrap'>(NF_LITERAL)
+                                        }
+                                        dst[3].kind=bin_kind
+                                        dst[3].pos=pos0
+                                        dst[3].op_ext=uint32<overflow='wrap'>(bin_op) & uint32(255)
+                                        dst[3].a=int32<overflow='wrap'>(idx + 1)
+                                        dst[3].b=int32<overflow='wrap'>(idx + 2)
+                                        if inv {
+                                            dst[4].kind='not_'
+                                            dst[4].pos=pos0
+                                            dst[4].a=int32<overflow='wrap'>(idx + 3)
+                                            return idx + 4
+                                        }
+                                        return idx + 3
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -4834,6 +5168,9 @@ rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>
                 if open_kind =? 'source_integer' or open_kind =? 'boolean' {
                     return rd_dc_expr_int(@reader_ctx @reader_nodes minimum)
                 }
+                if open_kind =? 'quoted' or open_kind =? 'rawquoted' {
+                    return rd_dc_expr_str(@reader_ctx @reader_nodes minimum)
+                }
                 return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
             }
             let open_sym:DewyToken=opening_p[0].symbol
@@ -4846,11 +5183,13 @@ rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>
                 }
                 return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes minimum)
             }
+        } else if opening_p[0].symbol =? 'at' and opening_p[1].kind =? 'identifier' {
+            return rd_dc_expr_at(@reader_ctx @reader_nodes minimum)
         } else if opening_p[2].kind not=? 'eof' {
+            let m1=RD_EXPR_MODE[next_ord]
+            if m1 =? uint8(2) {return rd_dc_expr_field(@reader_ctx @reader_nodes minimum)}
             let ord3:uint8=((opening_p + 3) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
             if RD_EXPR_MODE[ord3] =? uint8(1) or (opening_p[3].space and int64(RD_CONT[ord3]) <=? minimum) or opening_p[3].kind =? 'eof' {
-                let m1=RD_EXPR_MODE[next_ord]
-                if m1 =? uint8(2) {return rd_dc_expr_field(@reader_ctx @reader_nodes minimum)}
                 if m1 =? uint8(3) {return rd_dc_expr_call(@reader_ctx @reader_nodes minimum)}
                 if m1 =? uint8(4) {return rd_dc_expr_index(@reader_ctx @reader_nodes minimum)}
                 if m1 >=? uint8(5) and m1 <=? uint8(8) {return rd_dc_expr_bin(@reader_ctx @reader_nodes minimum)}

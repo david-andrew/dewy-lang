@@ -459,9 +459,13 @@ fact_loop_header=(@entry:FactState back:FactState old:FactState at:LoopWord wide
             if not upper and not fact_entails(entry other start row.limit) {continue}
             if widen {
                 let p=fact_binding(old back.bindings[found].place)
-                if p >=? 0 and old.bindings[p].value not=? start {
-                    let r=if upper {fact_row_find(old old.bindings[p].value other)} else {fact_row_find(old other old.bindings[p].value)}
-                    if r <? 0 or old.differences[r].limit <? row.limit {loop_header_widened=true; continue}
+                if p >=? 0 {
+                    if old.bindings[p].value not=? start {
+                        let r=if upper {fact_row_find(old old.bindings[p].value other)} else {fact_row_find(old other old.bindings[p].value)}
+                        if r <? 0 or old.differences[r].limit <? row.limit {loop_header_widened=true; continue}
+                    } else if other =? start and row.limit >? 0 {
+                        loop_header_widened=true; continue
+                    }
                 }
             }
             let o=fact_bound(s other)
@@ -1261,6 +1265,7 @@ fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>int8=>$unsafe
     fact_speculating=outer
     if fact_loop_exhausted {return int8(0)}
     if not first_yes.live {return int8(2)}
+    first_yes=FactState(live=false)
     # Every header is either entry or the result of adding one below stop.
     # Strict comparison makes this representable even when stop is INT64_MAX.
     # The only writes replace this private cursor and any pure bool flags.
@@ -1425,6 +1430,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let outer=fact_speculating
     let entry=s
     let header=s
+    s=FactState(live=false)
     let text_sums:array<[int64 FactBound]>=[]
     if fact_text_whiles.length >? 0 {
         let tl=fact_text_whiles.get(n)
@@ -1436,12 +1442,14 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let ch_res:int8=if nodes.ptr[cond].kind =? 'and_' {fact_cursor_header(n entry @header)} else {int8(0)}
     if ch_res not=? int8(0) {
         if outer >? 0 and (ch_res =? int8(2) or fact_loop_bound_demands(n).length =? 0) {
+            entry=FactState(live=false)
             let dummy_s=FactState(live=false)
             fact_cond_out(cond @header @dummy_s true false false);
             s=header
             return
         }
         if ch_res =? int8(2) {
+            entry=FactState(live=false)
             let exit_no=FactState(live=false)
             fact_cond_out(cond @header @exit_no true true true);
             let edges=fact_loop_body(n @header)
@@ -1452,7 +1460,6 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         return
     }
     let kp=fact_key_push_open(n @entry)
-    s=FactState(live=false)
     let settled=false
     let prev_try_active=fact_try_active
     let prev_try_aborted=fact_try_aborted
@@ -1510,6 +1517,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                 fact_try_epn_clean=my_epn_clean
                 fact_cond_out(cond @body_s @exit_no true true true);
                 edges=fact_loop_body(n @body_s)
+                body_s=FactState(live=false)
                 fact_speculating=1
                 ft_set_back_only(outer =? 0);
                 if fact_loop_exhausted {
@@ -1541,6 +1549,8 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                             if not prev_try_active {fact_try_commit()}
                             else {fact_try_active=false}
                             if not same {
+                                header=FactState(live=false)
+                                entry=FactState(live=false)
                                 loop m in demands_entry {fact_loop_bound_assume(@final_h m n)}
                                 let dummy_e=FactState(live=false)
                                 fact_cond_out(cond @final_h @dummy_e true false false);
@@ -1574,11 +1584,13 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             fact_cond_out(cond @body_s @dummy_s true false true);
             if kp {fact_key_push_round_reset()}
             edges=fact_loop_body(n @body_s)
+            body_s=FactState(live=false)
             let next=fact_loop_header(@entry edges.back header n true)
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             if kp {fact_key_push_assume(@next)}
             settled=fact_loop_stable(header next)
             if settled {break}
+            edges=FactLoop()
             header=next
         }
         if kp and settled and not fact_loop_exhausted and fact_key_push_verify_while() {
@@ -1605,6 +1617,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         # (inside an enclosing loop's speculation nothing is published: a
         # header that narrowing left unchanged—or with no live breaks—exits directly)
         if (same or not edges.exits.live) and outer >? 0 {
+            entry=FactState(live=false)
             fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
             fact_speculating=outer
             if prev_try_active {
@@ -1621,6 +1634,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             return
         }
     }
+    edges=FactLoop()
     if prev_try_active {
         fact_try_active=true
         fact_try_aborted=prev_try_aborted
@@ -1631,6 +1645,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         fact_try_saw_unproven=prev_unprov
     }
     fact_speculating=outer
+    let exit_demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
     if not settled or fact_loop_exhausted {
         if kp {
             fact_key_push_close(n @header false)
@@ -1639,15 +1654,16 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         # Restart at top for every syntactically changing route, then validate
         # normally. Speculative obligation answers are never published.
         header=entry
+        entry=FactState(live=false)
         fact_changes(n @header n 'budget')
         if text_sums.length >? 0 {fact_counted_bounds(@header text_sums)}
+    } else {
+        entry=FactState(live=false)
     }
-    s=fact_while_exit(n @entry @header)
+    s=fact_while_exit_demands(n exit_demands @header)
     if kp {fact_key_push_close(n @s true)}
 }
-fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$unsafe {
-    # (positions the body keeps below a length: fact_loop_bounds)
-    let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
+fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState):>FactState=>$unsafe {
     if demands.length >? 0 {fact_loop_bounds(n @header demands FACT_PREP_CONDITION 0 0 0 []);}
     let exit_no=FactState(live=false)
     # (`loop i <? a or j <? b`: the body keeps that the refuted side implies the other,
@@ -1658,6 +1674,12 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
     fact_either_wanted=outer_either
     let edges=fact_loop_body(n @header)
     fact_join_take(@exit_no @edges.exits n)
+}
+fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$unsafe {
+    # (positions the body keeps below a length: fact_loop_bounds)
+    let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
+    entry=FactState(live=false)
+    fact_while_exit_demands(n demands @header)
 }
 
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)

@@ -55,16 +55,13 @@ exact_shift_fact=(n:TransferWord value:TransferWord s:FactState):>void=>$unsafe 
         } else {bounded=false}
     }
     let limit:TransferWord=if bounded and hi <? 1048576 {max(0 hi)} else {-1}
-    # A sliced proof can omit the count while preparation retains an immutable bound.
-    if limit <? 0 {
+    # A sliced proof can omit the count (or widen it to the type domain) while
+    # preparation retains a tighter immutable bound such as `k & 7 <= 7`.
+    if limit <? 0 or limit >? 31 {
         let bound=exact_count_bound(int64(nodes.ptr[n].b))
         if not bound.wide and bound.hi <? 1048576 {
-            if fact_try_active {
-                let had=exact_shifts.has(n)
-                fact_try_note_sh(n (if had {exact_shifts[n]} else {0}) had)
-            }
-            exact_shifts[n]=max(0 bound.hi)
-            return
+            let static_limit:TransferWord=max(0 bound.hi)
+            if limit <? 0 or static_limit <? limit {limit=static_limit}
         }
     }
     let had_sh=exact_shifts.has(n)

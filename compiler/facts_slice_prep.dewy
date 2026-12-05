@@ -5,7 +5,7 @@ from p"ast.jo" import (NF_ZIP_GRAPHEME NF_SQUOTE NF_COMPREHENSION NF_GLOBAL NF_I
 
 from p"isolation_ops.dewy" import (iso_child_p isolation_children isolation_node_children)
 
-from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns globals locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_SHARED fns globals locals)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"directives.jo" import (dir_assumed_bounds_any dir_floats_any)
@@ -43,7 +43,7 @@ from p"facts_pushes.dewy" import (fact_text_shape fact_carried_type fact_push_re
 from p"facts_ranges.dewy" import (fact_floor_call fact_open_range fact_range_call fact_range_first fact_stepped_loop)
 from p"facts_summaries.dewy" import (fact_constructor_body fact_constructor_type fact_record_arrays fact_record_maps fact_summary_payload fact_summary_record_type)
 from p"refine_metadata.dewy" import (representation_type)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_call_slice_cache fact_guard_callee fact_guard_member fact_guard_sized fact_guard_type fact_summary_guarding)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_slice_cache fact_guard_callee fact_guard_member fact_guard_sized fact_guard_type fact_precond_collecting fact_summary_guarding)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_serial fact_preconds)
 from p"facts_text.dewy" import (fact_affix_call fact_lines_call fact_regex_call fact_search_call fact_split_call fact_string_call fact_words_call)
 from p"facts_value_queries.dewy" import (fact_index_get fact_index_get_raw)
@@ -56,7 +56,7 @@ from p"places.jo" import (place_locked)
 from p"predicate_facts.jo" import (fact_predicate_lambdas)
 from p"predicate_summaries.dewy" import (fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (ref_refined_result)
-from p"proofs.jo" import (proof_active result_active result_contracts)
+from p"proofs.jo" import (proof_active proof_decls result_active result_contracts)
 from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 is_int prune struct_targ structs tkind types)
@@ -424,6 +424,7 @@ let fsp_active:array<int64>=[]
 let fsp_exposed:array<int64>=[]
 let fsp_opaque:array<int64>=[]
 let fsp_forks:array<int64>=[]
+let fsp_exits:array<int64>=[]
 let fsp_pnodes:array<int64>=[]
 let fsp_pnext:array<int64>=[]
 let fsp_wnodes:array<int64>=[]
@@ -616,7 +617,7 @@ fsp_visit_dag=(c:SlicePrepWord n:SlicePrepWord):>void=>$unsafe {
     }
 }
 
-fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsafe {
+fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
     let mstamp=mark_stamp_p
     let mgen=mark_gen
     if mstamp[c] =? mgen {
@@ -634,9 +635,11 @@ fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsaf
     } else {
         fsp_grow_buf(0 c 0)
     }
-    if skip_leaves and FSP_L1_KTAB[((nodes.ptr + c) as ptr<uint8>)[0]] =? uint8(0) {
-        mark_flags_p[c]=uint8(FACT_MEMBER)
-        return
+    if skip_mode not=? 0 and FSP_L1_KTAB[((nodes.ptr + c) as ptr<uint8>)[0]] =? uint8(0) {
+        if skip_mode =? 1 or c >=? exact_marks.length or ((exact_marks.ptr[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? exact_rep_demands.length or not exact_rep_demands.ptr[c])) {
+            mark_flags_p[c]=uint8(FACT_MEMBER)
+            return
+        }
     }
     mark_flags_p[c]=uint8(0)
     let wh=fsp_wk_h
@@ -649,7 +652,7 @@ fsp_visit_child=(c:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsaf
         fsp_grow_buf(1 c 0)
     }
 }
-fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:bool):>void=>$unsafe {
+fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_mode:SlicePrepWord):>void=>$unsafe {
     let mstamp=mark_stamp_p
     let mgen=mark_gen
     let mhead=mark_head_p
@@ -658,6 +661,10 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:
     let wh=fsp_wk_h
     let np=nodes.ptr
     let lp=lists.ptr
+    let em_p=exact_marks.ptr
+    let em_n=SlicePrepWord(exact_marks.length)
+    let erd_p=exact_rep_demands.ptr
+    let erd_n=SlicePrepWord(exact_rep_demands.length)
     let i:SlicePrepWord=0
     loop i <? walk {
         let c=SlicePrepWord(lp[l0 + i])
@@ -678,9 +685,11 @@ fsp_visit_list=(l0:SlicePrepWord walk:SlicePrepWord n:SlicePrepWord skip_leaves:
             fsp_grow_buf(0 c 0)
             mh=fsp_mt_h
         }
-        if skip_leaves and FSP_L1_KTAB[((np + c) as ptr<uint8>)[0]] =? uint8(0) {
-            mflags[c]=uint8(FACT_MEMBER)
-            continue
+        if skip_mode not=? 0 and FSP_L1_KTAB[((np + c) as ptr<uint8>)[0]] =? uint8(0) {
+            if skip_mode =? 1 or c >=? em_n or ((em_p[c] & uint8(138)) =? uint8(0) and (skip_mode =? 2 or c >=? erd_n or not erd_p[c])) {
+                mflags[c]=uint8(FACT_MEMBER)
+                continue
+            }
         }
         mflags[c]=uint8(0)
         let wn=wh[1]
@@ -889,18 +898,30 @@ fsp_l1_vardecl=(n:SlicePrepWord @writers:FactSliceEdges has_own:bool):>void=>$un
         if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.refinement))) {fact_predicate_record_lambda(n)}
     }
     let locals_p=locals.ptr
-    if has_own and nodes.ptr[n].b not=? 0 and ownership_fact_type(ntype(SlicePrepWord(nodes.ptr[n].b))) {fsp_push_act(n)}
+    if has_own and init not=? 0 and ownership_fact_type(ntype(init)) {fsp_push_act(n)}
     let l=SlicePrepWord(nodes.ptr[n].sym)
     if l not=? 0 {
-        let p=if has_flag(n NF_GLOBAL) {PlaceIdentity('global' 0 l)} else {PlaceIdentity('local' SlicePrepWord(locals_p[l].owner) l)}
-        fact_slice_writer(@writers p n)
+        if not has_flag(n NF_GLOBAL) and l >? 0 and (l << 3) <? 262144 {
+            let key=l << 3
+            if key >=? fsp_wr_gen.length {fsp_wr_grow(key)}
+            let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+            writers.next.push(prev)
+            fsp_wr_gen.ptr[key]=fsp_wr_g
+            fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
+            writers.nodes.push(n)
+        } else {
+            let p=if has_flag(n NF_GLOBAL) {PlaceIdentity('global' 0 l)} else {PlaceIdentity('local' SlicePrepWord(locals_p[l].owner) l)}
+            fact_slice_writer(@writers p n)
+        }
     }
     let nk=SlicePrepWord(nodes.ptr[n].nlist)
-    let l0=SlicePrepWord(nodes.ptr[n].list)
-    loop j in [SlicePrepWord(0)..nk) {
-        let c=SlicePrepWord(lists.ptr[l0 + j])
-        let cl=SlicePrepWord(nodes.ptr[c].sym)
-        if cl >? 0 and not has_flag(c NF_GLOBAL) {fact_slice_writer(@writers PlaceIdentity('local' SlicePrepWord(locals_p[cl].owner) cl) n)}
+    if nk >? 0 {
+        let l0=SlicePrepWord(nodes.ptr[n].list)
+        loop j in [SlicePrepWord(0)..nk) {
+            let c=SlicePrepWord(lists.ptr[l0 + j])
+            let cl=SlicePrepWord(nodes.ptr[c].sym)
+            if cl >? 0 and not has_flag(c NF_GLOBAL) {fact_slice_writer(@writers PlaceIdentity('local' SlicePrepWord(locals_p[cl].owner) cl) n)}
+        }
     }
 }
 
@@ -908,11 +929,40 @@ fsp_l1_assign=(n:SlicePrepWord f:SlicePrepWord @writers:FactSliceEdges @exposed_
     if n <? 0 {return fsp_l1_assign(0 f @writers @exposed_writes @opaque_writes demand_static)}
     let carried=false
     let target=SlicePrepWord(nodes.ptr[n].a)
-    if nodes.ptr[target].kind =? 'ident' and nodes.ptr[target].aux =? int32(1) {
-        let tl=SlicePrepWord(nodes.ptr[target].sym)
+    let tnd=nodes.ptr + target
+    if tnd[0].kind =? 'ident' and tnd[0].aux =? int32(1) {
+        let tl=SlicePrepWord(tnd[0].sym)
         if fact_carried_type(SlicePrepWord(locals.ptr[tl].type) f) {carried=true}
-        if fact_loop_step(SlicePrepWord(nodes.ptr[n].b) tl) or fact_loop_unbounded_field(SlicePrepWord(nodes.ptr[n].b)) {fsp_set_mark(@fsp_sw_gen tl)}
+        let rhs=SlicePrepWord(nodes.ptr[n].b)
+        if fact_loop_step(rhs tl) or fact_loop_unbounded_field(rhs) {fsp_set_mark(@fsp_sw_gen tl)}
         else {fsp_set_mark(@fsp_pw_gen tl)}
+        if demand_static and fact_shift_obliged(n) {fsp_push_val(n)}
+        if tl >? 0 {
+            let tfl=SlicePrepWord(locals.ptr[tl].flags)
+            if (tfl & (LF_CAPTURE | LF_ALIAS)) =? 0 {
+                let key=tl << 3
+                if key <? 262144 {
+                    if key >=? fsp_wr_gen.length {fsp_wr_grow(key)}
+                    let prev:SlicePrepWord=if fsp_wr_gen.ptr[key] =? fsp_wr_g {SlicePrepWord(fsp_wr_head.ptr[key])} else {-1}
+                    writers.next.push(prev)
+                    fsp_wr_gen.ptr[key]=fsp_wr_g
+                    fsp_wr_head.ptr[key]=int32<overflow='wrap'>(writers.nodes.length)
+                    writers.nodes.push(n)
+                } else {
+                    fact_slice_writer(@writers PlaceIdentity('local' SlicePrepWord(locals.ptr[tl].owner) tl) n)
+                }
+                if (tfl & (LF_MUTPARAM | LF_SHARED | LF_ADDR | LF_BYREF | LF_EXPOSED)) not=? 0 {
+                    let p=PlaceIdentity('local' SlicePrepWord(locals.ptr[tl].owner) tl)
+                    if fact_exposed(p) and not fact_own_local(p) {exposed_writes.push(n)}
+                }
+                return carried
+            }
+        }
+        fact_slice_target(@writers target n)
+        let p=fact_place(target)
+        if p.declaration not=? 0 and fact_exposed(p) and not fact_own_local(p) {exposed_writes.push(n)}
+        else if p.declaration =? 0 {opaque_writes.push(n)}
+        return carried
     }
     fact_slice_target(@writers target n)
     if demand_static and fact_shift_obliged(n) {fsp_push_val(n)}
@@ -947,38 +997,39 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
     if lib_sp {
         if fsp_lib_loop1(n nk l0 (flags & 15) @forks) {probe_only=true}
     } else if (result_active and (if direct {result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))} else {fact_predicate_lambdas.length >? 0})) or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) {fsp_push_val(n)}
-    else if demand_static and (has_nd_mut and nd_mutable_call(n) or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
+    else if demand_static and (has_nd_mut and nd_mutable_call(n) or direct and (nk =? 2 and mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n))) {
         fsp_push_act(n)
         fsp_push_val(n)
         loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
     }
+    let has_rua=ref_union_arms.length >? 0
     loop j in [SlicePrepWord(0)..nk) {
         let arg=SlicePrepWord(lists.ptr[l0 + j])
         if has_own and ownership_fact_type(ntype(arg)) {fsp_push_act(n)}
-        if nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
-            if direct {
-                mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
-                fact_slice_contract_actuals(n arg)
-            } else {fsp_push_val(n)}
-        }
-        # (a refined arm's value made the parameter's union, `pin(w body at)`: its payload's
-        # contract is the call's, facts_forks fact_arm_argument)
-        else if fact_arm_argument(arg) {
-            if direct {
-                mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
-                fsp_push_val(arg)
-                fact_slice_contract_actuals(n kid(arg 0))
-            } else {fsp_push_val(n)}
-        }
-        # (a union reaching refined arms of the parameter's: each arm's check, facts_forks
-        # fact_union_arms_argument)
-        else if fact_union_arms_argument(arg) {
-            if direct {
-                mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
-                fsp_push_val(arg)
-                let arms=ref_union_arms[arg]
-                loop k in [0..arms.length >> 1) {fact_slice_contract_actuals(n arms[2 * k + 1])}
-            } else {fsp_push_val(n)}
+        let ak=nodes.ptr[arg].kind
+        if ak =? 'conv' {
+            if nodes.ptr[arg].aux =? int32(int64(CV.refinement)) {
+                if direct {
+                    mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                    fact_slice_contract_actuals(n arg)
+                } else {fsp_push_val(n)}
+            } else if has_rua and ref_union_arms.has(arg) {
+                if direct {
+                    mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                    fsp_push_val(arg)
+                    let arms=ref_union_arms[arg]
+                    loop k in [0..arms.length >> 1) {fact_slice_contract_actuals(n arms[2 * k + 1])}
+                } else {fsp_push_val(n)}
+            }
+        } else if ak =? 'call' and nodes.ptr[arg].aux =? int32(3) and nodes.ptr[arg].nlist =? int32(1) {
+            let ac=SlicePrepWord(lists.ptr[SlicePrepWord(nodes.ptr[arg].list)])
+            if nodes.ptr[ac].kind =? 'conv' and nodes.ptr[ac].aux =? int32(int64(CV.refinement)) {
+                if direct {
+                    mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
+                    fsp_push_val(arg)
+                    fact_slice_contract_actuals(n ac)
+                } else {fsp_push_val(n)}
+            }
         }
     }
     if wi_fact_calls.length >? 0 and wi_fact_calls.has(n) {
@@ -1004,7 +1055,11 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
         callees.push(callee)
         versions.push(fact_plan_version(callee))
     }
-    if direct and ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {fsp_push_val(n)}
+    if direct {
+        let rt=SlicePrepWord(fns.ptr[callee].ret)
+        let rtk=types.ptr[rt].kind
+        if rtk =? 'refined' or ((rtk =? 'var' or rtk =? 'opt' or rtk =? 'enum_') and ref_refined_result(rt)) {fsp_push_val(n)}
+    }
     # (on demand: a guard callee may establish facts about an argument place, so
     # a downstream obligation on that place pulls this call into fc_call)
     if fact_call_facts_on and direct and not in_lib and fact_guard_callee(callee) {
@@ -1083,8 +1138,28 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
     if n <? 0 {return fsp_l2_ident(0 flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
     let any_root=(flags & 1) not=? 0
     let any_exposed=(flags & 2) not=? 0
-    let p=fact_place(n)
-    let root:SlicePrepWord=SlicePrepWord(fact_root_key(p))
+    let nd=nodes.ptr + n
+    let fast_loc=false
+    let root:SlicePrepWord=0
+    let fast_l:SlicePrepWord=0
+    let fast_lfl:SlicePrepWord=0
+    let p=PlaceIdentity()
+    if nd[0].aux =? int32(1) {
+        let l=SlicePrepWord(nd[0].sym)
+        if l >? 0 {
+            let lfl=SlicePrepWord(locals.ptr[l].flags)
+            if (lfl & (LF_CAPTURE | LF_ALIAS)) =? 0 {
+                fast_loc=true
+                fast_l=l
+                fast_lfl=lfl
+                root=l << 3
+            }
+        }
+    }
+    if not fast_loc {
+        p=fact_place(n)
+        root=SlicePrepWord(fact_root_key(p))
+    }
     let seen_root=false
     if root >=? 0 and root <? 262144 {
         if root >=? fsp_rt_gen.length {fsp_rt_gen_grow(root)}
@@ -1131,17 +1206,20 @@ fsp_l2_ident=(n:SlicePrepWord flags:SlicePrepWord @writers:FactSliceEdges @roots
         let on=opaque_writes.length
         loop wi in [SlicePrepWord(0)..on) {fsp_push_val(op[wi])}
     }
-    if not any_exposed and p.declaration not=? 0 and fact_exposed(p) {
-        any_exposed=true
-        let ep=exposed_writes.ptr
-        let en=exposed_writes.length
-        loop wi in [SlicePrepWord(0)..en) {
-            let write=ep[wi]
-            if nodes.ptr[write].kind =? 'call' {fsp_push_act(write)}
-            else {fsp_push_val(write)}
+    if not any_exposed {
+        let check_exp=if fast_loc {(fast_lfl & (LF_MUTPARAM | LF_SHARED | LF_ADDR | LF_BYREF | LF_EXPOSED)) not=? 0 and fact_exposed(PlaceIdentity('local' SlicePrepWord(locals.ptr[fast_l].owner) fast_l))} else {p.declaration not=? 0 and fact_exposed(p)}
+        if check_exp {
+            any_exposed=true
+            let ep=exposed_writes.ptr
+            let en=exposed_writes.length
+            loop wi in [SlicePrepWord(0)..en) {
+                let write=ep[wi]
+                if nodes.ptr[write].kind =? 'call' {fsp_push_act(write)}
+                else {fsp_push_val(write)}
+            }
         }
     }
-    if nodes.ptr[n].aux =? int32(1) {
+    if not fast_loc and nodes.ptr[n].aux =? int32(1) {
         let l=SlicePrepWord(nodes.ptr[n].sym)
         if SlicePrepWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {fsp_push_val(SlicePrepWord(locals.ptr[l].alias))}
     }
@@ -1255,13 +1333,13 @@ fsp_l1_parallel=(n:SlicePrepWord demand_static:bool):>void=>$unsafe {
     if n <? 0 {fsp_l1_parallel(0 demand_static); return}
     if dir_assumed_bounds_any {
         let ca=SlicePrepWord(nodes.ptr[n].a)
-        if ca not=? 0 {fsp_visit_child(ca n false)}
+        if ca not=? 0 {fsp_visit_child(ca n 0)}
     }
     else if demand_static and nodes.ptr[SlicePrepWord(nodes.ptr[n].a)].kind =? 'call' and nkids(SlicePrepWord(nodes.ptr[n].a)) >? 0 {
         fsp_push_act(n)
         let call=SlicePrepWord(nodes.ptr[n].a)
         let source=kid(call 0)
-        fsp_visit_child(source call false)
+        fsp_visit_child(source call 0)
         fsp_push_val(source)
         if fact_parallel_array(call) and fact_parallel_range_source(source) {
             loop e in [kid(source 0) kid(source 2)] {
@@ -1360,8 +1438,62 @@ fsp_l2_act_special=(n:SlicePrepWord ak:uint8):>void=>$unsafe {
     }
 }
 
-fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64>):>void=>$unsafe {
-    if writers.nodes.length <? 0 {fsp_loop2(@writers @roots @exposed_writes @opaque_writes); return}
+fsp_control_relevant=(e:SlicePrepWord):>bool=>$unsafe {
+    if e <? -999999 {return fsp_control_relevant(0)}
+    let mstamp=mark_stamp_p
+    let mflags=mark_flags_p
+    let mhead=mark_head_p
+    let mgen=mark_gen
+    let np=nodes.ptr
+    let ek=np[e].kind
+    if ek =? 'break_' or ek =? 'continue_' {
+        let p:SlicePrepWord=SlicePrepWord(mhead[e])
+        loop p >? 0 {
+            let pk=np[p].kind
+            if pk =? 'while_' or pk =? 'for_' {
+                if mstamp[p] =? mgen and (SlicePrepWord(mflags[p]) & FACT_ACTIVE) not=? 0 {return true}
+            }
+            p=SlicePrepWord(mhead[p])
+        }
+        return p <=? -2
+    }
+    if ek =? 'defer_' {
+        let p:SlicePrepWord=SlicePrepWord(mhead[e])
+        if p <=? -2 {return true}
+        return p >? 0 and mstamp[p] =? mgen and (SlicePrepWord(mflags[p]) & FACT_ACTIVE) not=? 0
+    }
+    let child:SlicePrepWord=e
+    let p:SlicePrepWord=SlicePrepWord(mhead[child])
+    let lp=lists.ptr
+    loop p >? 0 {
+        let pm:SlicePrepWord=if mstamp[p] =? mgen {SlicePrepWord(mflags[p])} else {0}
+        if (pm & FACT_ACTIVE) not=? 0 {
+            let pk=np[p].kind
+            if pk =? 'block' {
+                let l0:SlicePrepWord=SlicePrepWord(np[p].list)
+                let k:SlicePrepWord=SlicePrepWord(np[p].nlist) - 1
+                loop k >=? 0 {
+                    let sib:SlicePrepWord=SlicePrepWord(lp[l0 + k])
+                    if sib =? child {break}
+                    if (mstamp[sib] =? mgen and (SlicePrepWord(mflags[sib]) & FACT_ACTIVE) not=? 0) or np[sib].kind =? 'defer_' {
+                        return true
+                    }
+                    k -= 1
+                }
+            } else if pk =? 'if_' or pk =? 'iflet' or pk =? 'match_' or pk =? 'arm' or pk =? 'exprstmt' {
+                if (pm & FACT_VALUE) not=? 0 {return true}
+            } else {
+                return true
+            }
+        }
+        child=p
+        p=SlicePrepWord(mhead[p])
+    }
+    p <=? -2
+}
+
+fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int64> @opaque_writes:array<int64> @exits:array<int64>):>void=>$unsafe {
+    if writers.nodes.length <? 0 {fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits); return}
     let mstamp=mark_stamp_p
     let mflags=mark_flags_p
     let mhead=mark_head_p
@@ -1374,7 +1506,26 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
     let wnodes_p=writers.nodes.ptr
     let wnext_p=writers.next.ptr
     let iso_p=iso_child_p
-    loop cursor <? fsp_val_h[1] or acursor <? fsp_act_h[1] {
+    loop true {
+        if cursor >=? fsp_val_h[1] and acursor >=? fsp_act_h[1] {
+            let en:SlicePrepWord=SlicePrepWord(exits.length)
+            if en =? 0 {break}
+            let wi:SlicePrepWord=0
+            let added=false
+            loop ei in [SlicePrepWord(0)..en) {
+                let ex=SlicePrepWord(exits.ptr[ei])
+                if mstamp[ex] =? mgen and (SlicePrepWord(mflags[ex]) & FACT_ACTIVE) not=? 0 {continue}
+                if fsp_control_relevant(ex) {
+                    fsp_push_act(ex)
+                    added=true
+                } else {
+                    exits.ptr[wi]=ex
+                    wi += 1
+                }
+            }
+            __set_len(exits wi)
+            if not added {break}
+        }
         if acursor <? fsp_act_h[1] {
             let p:SlicePrepWord=((fsp_act_h + 3) as ptr<int64>)[acursor]; acursor += 1
             let nodes_p=nodes.ptr
@@ -1500,7 +1651,18 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             continue
         }
         if vk =? uint8(1) {
-            id_flags=fsp_l2_ident(n id_flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)
+            let fast_done=false
+            if (id_flags & 1) not=? 0 and nd[0].aux =? int32(1) {
+                let l=SlicePrepWord(nd[0].sym)
+                if l >? 0 {
+                    let lfl=SlicePrepWord(locals.ptr[l].flags)
+                    if (lfl & (LF_CAPTURE | LF_ALIAS)) =? 0 and ((id_flags & 2) not=? 0 or (lfl & (LF_MUTPARAM | LF_SHARED | LF_ADDR | LF_BYREF | LF_EXPOSED)) =? 0) {
+                        let rk=l << 3
+                        if rk <? fsp_rt_gen.length and fsp_rt_gen.ptr[rk] =? fsp_wr_g {fast_done=true}
+                    }
+                }
+            }
+            if not fast_done {id_flags=fsp_l2_ident(n id_flags @writers @roots @exposed_writes @opaque_writes wnodes_p wnext_p)}
         } else if vk =? uint8(6) {
             fsp_l2_call(n writers)
         } else if vk =? uint8(2) {
@@ -1584,7 +1746,7 @@ fsp_finish_slice=(probe_only:bool carried:bool rows:bool share:bool members:bool
     }
     if share {fact_slice.float_context=dir_floats_any or ff_conversions.has(fact_owner)}
     fact_slice.text_search=text_search
-    if fact_precond_serial =? 0 {
+    if fact_precond_serial =? 0 and not fact_precond_collecting {
         if not members or fact_member_admitted.length =? 0 {
             if fact_call_facts_on {fact_call_slice_cache[key]=fact_slice}
             else {fact_slice_cache[key]=fact_slice}
@@ -1602,9 +1764,10 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     fsp_px_h=fsp_init_i64(@fsp_pnext 256)
     fsp_val_h=fsp_init_i64(@fsp_values 256)
     fsp_act_h=fsp_init_i64(@fsp_active 256)
-    let wnodes=fsp_wnodes; fsp_wnodes=[]; wnodes.clear()
-    let wnext=fsp_wnext; fsp_wnext=[]; wnext.clear()
-    let writers=FactSliceEdges([] wnodes wnext)
+    let writers=FactSliceEdges([] fsp_wnodes fsp_wnext)
+    fsp_wnodes=[]; fsp_wnext=[]
+    if writers.nodes.length >? 0 {__set_len(writers.nodes 0)}
+    if writers.next.length >? 0 {__set_len(writers.next 0)}
     let roots:array<int64>=[]
     let exposed_writes=fsp_exposed; fsp_exposed=[]; exposed_writes.clear()
     let opaque_writes=fsp_opaque; fsp_opaque=[]; opaque_writes.clear()
@@ -1623,6 +1786,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         wkd0[0]=body
     }
     let forks=fsp_forks; fsp_forks=[]; forks.clear()
+    let exits=fsp_exits; fsp_exits=[]; exits.clear()
     if fact_seed_lambdas.length >? 0 {
         let seeded=fact_seed_lambdas.get(f)
         if seeded not=? none {
@@ -1654,8 +1818,9 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     }
     let has_own=ownership_decls.length not=? 0 or ownership_fact_cleanup
     let has_nd_mut=nd_mutable_signatures.length not=? 0
-    let skip_leaves=not exact and (summary or not has_nd_mut)
+    let skip_mode:SlicePrepWord=if not (summary or not has_nd_mut) {0} else if not exact {1} else if not representation {2} else {3}
     let fn_has_rc=result_active and result_contracts.has(SlicePrepWord(fns.ptr[f].decl))
+    let fn_keep_ret=summary or fn_has_rc or has_own or fact_precond_collecting or (proof_active and proof_decls.has(SlicePrepWord(fns.ptr[f].decl)))
     if summary or fn_has_rc {fsp_push_val(body)}
     if summary {
         loop l in fns.ptr[f].params {
@@ -1707,20 +1872,20 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         if mask >? 0 {
             if (mask & 1) not=? 0 {
                 let ca=SlicePrepWord(nd[0].a)
-                if ca not=? 0 {fsp_visit_child(ca n skip_leaves)}
+                if ca not=? 0 {fsp_visit_child(ca n skip_mode)}
             }
             if (mask & 2) not=? 0 {
                 let cb=SlicePrepWord(nd[0].b)
-                if cb not=? 0 {fsp_visit_child(cb n skip_leaves)}
+                if cb not=? 0 {fsp_visit_child(cb n skip_mode)}
             }
             if (mask & 4) not=? 0 {
                 let cc=SlicePrepWord(nd[0].c)
-                if cc not=? 0 {fsp_visit_child(cc n skip_leaves)}
+                if cc not=? 0 {fsp_visit_child(cc n skip_mode)}
             }
             if (mask & 16) not=? 0 {
                 let walk:SlicePrepWord=SlicePrepWord(nd[0].nlist)
                 if members and lk =? uint8(2) and walk >? 1 and fact_member_admit(n) {walk=1}
-                if walk >? 0 {fsp_visit_list(SlicePrepWord(nd[0].list) walk n skip_leaves)}
+                if walk >? 0 {fsp_visit_list(SlicePrepWord(nd[0].list) walk n skip_mode)}
             }
         }
         if lk =? uint8(1) {
@@ -1781,10 +1946,12 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             let iflags:SlicePrepWord=SlicePrepWord(int64(collect_panic)) | (SlicePrepWord(int64(summary)) << 1) | (SlicePrepWord(int64(rows)) << 2)
             if fsp_l1_intrinsic(n iflags @writers @exposed_writes @opaque_writes @psites) {rows=true}
         } else if lk =? uint8(6) {
-            fsp_push_act(n)
+            if fn_keep_ret {fsp_push_act(n)}
+            else {exits.push(n)}
             if summary or fn_has_rc {fsp_push_val(SlicePrepWord(nodes.ptr[n].a))}
         } else if lk =? uint8(5) {
-            fsp_push_act(n)
+            if has_own and nodes.ptr[n].kind =? 'defer_' {fsp_push_act(n)}
+            else {exits.push(n)}
         } else {
             fsp_l1_rare(n mask demand_static has_own collect_panic @writers @exposed_writes @opaque_writes @psites)
         }
@@ -1792,11 +1959,14 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     }
     if collect_panic {fact_panic_sites[f]=psites}
     if forks.length >? 0 {fsp_l1_forks(forks writers)}
-    fsp_loop2(@writers @roots @exposed_writes @opaque_writes)
+    if fsp_val_h[1] >? 0 or fsp_act_h[1] >? 0 {
+        fsp_loop2(@writers @roots @exposed_writes @opaque_writes @exits)
+    }
     fsp_finish_slice(probe_only carried rows share members key callees versions exact_demands index_demands loop_indexes str_flags =? 3)
     fsp_exposed=exposed_writes
     fsp_opaque=opaque_writes
     fsp_forks=forks
+    fsp_exits=exits
     fsp_wnodes=writers.nodes
     fsp_wnext=writers.next
     fsp_in_prepare=false
@@ -1807,7 +1977,7 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
         member_expand_owner(f)
     }
     let key:SlicePrepWord=(f << 4) | SlicePrepWord(int64(summary)) | (SlicePrepWord(int64(fact_probe_on)) << 1) | (SlicePrepWord(int64(fact_policy =? 'RequireStatic')) << 2) | (SlicePrepWord(int64(result_active or proof_active)) << 3)
-    if fact_precond_serial =? 0 {
+    if fact_precond_serial =? 0 and not fact_precond_collecting {
         if fact_call_facts_on {
             key=(key << 1) | SlicePrepWord(int64(summary and fact_summary_guarding))
             let cached0=fact_call_slice_cache.get(key)
@@ -1817,7 +1987,7 @@ fact_slice_prepare_fast=(f:SlicePrepWord summary:bool=false):>void=>$unsafe {
             if cached0 not=? none {fact_slice=cached0; return}
         }
     }
-    let share=fact_precond_serial =? 0 and not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
+    let share=fact_precond_serial =? 0 and not fact_precond_collecting and not summary and fact_policy =? 'RequireStatic' and not fact_call_facts_on
     let peer:SlicePrepWord=key xor 2
     if share {
         let cached1=fact_slice_cache.get(peer)

@@ -228,7 +228,53 @@ new_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
     }
     if name not=? 0 {
         if css_underscore_id =? 0 {css_underscore_id=intern("_")}
-        if name not=? css_underscore_id {push_scope_sym(name new_sym(name 'local' l 0))}
+        if name not=? css_underscore_id {
+            let nw=CheckerScopeSymbolsWord(name)
+            let sp=syms.ptr
+            let syh=(sp as ptr<CheckerScopeSymbolsWord>) - 3
+            let sym_id=syh[1]
+            if syh[0] =? 1 and sym_id <? syh[2] {
+                let sq=sp + sym_id
+                sq[0].name=int32<overflow='wrap'>(nw)
+                sq[0].kind='local'
+                sq[0].ref=int32<overflow='wrap'>(l)
+                sq[0].decl=0
+                sq[0].next=0
+                sq[0].surface=0
+                syh[1]=sym_id + 1
+            } else {
+                new_sym_push_slow(nw 'local' l 0)
+            }
+            let sc=css_scopes_p
+            let pushed=false
+            if sc not=? (uint64(0) as ptr<CheckerScope>) and nw >=? 0 {
+                let hdrs=sc as ptr<ptr<CheckerScopeSymbolsWord>>
+                let nh=hdrs[0]
+                let sh=hdrs[1]
+                let ph=hdrs[2]
+                let th=hdrs[3]
+                if th not=? (uint64(0) as ptr<CheckerScopeSymbolsWord>) and nh not=? (uint64(0) as ptr<CheckerScopeSymbolsWord>) and sh not=? (uint64(0) as ptr<CheckerScopeSymbolsWord>) and ph not=? (uint64(0) as ptr<CheckerScopeSymbolsWord>) {
+                    let nlen=nh[1]
+                    if nw <? th[1] and ((th[0] - 1) | (nh[0] - 1) | (sh[0] - 1) | (ph[0] - 1)) =? 0 and nlen <? nh[2] and nlen <? sh[2] and nlen <? ph[2] {
+                        let top_p=th + 3
+                        let prev=top_p[nw]
+                        top_p[nw]=nlen
+                        let pp=ph + 3
+                        let np=nh + 3
+                        let sp2=sh + 3
+                        pp[nlen]=prev
+                        np[nlen]=nw
+                        sp2[nlen]=sym_id
+                        let n1=nlen + 1
+                        ph[1]=n1
+                        nh[1]=n1
+                        sh[1]=n1
+                        pushed=true
+                    }
+                }
+            }
+            if not pushed {push_scope_sym_slow(nw sym_id)}
+        }
     }
     int64(l)
 }

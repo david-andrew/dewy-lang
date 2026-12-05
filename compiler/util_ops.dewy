@@ -241,10 +241,66 @@ util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
     util_intern_miss_long(s start n)
 }
 
+let ui_slabs:array<array<uint8>>=[]
+let ui_slab_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let ui_slab_pos:UtilWord=0
+let ui_slab_end:UtilWord=0
+let ui_str_box:array<ptr<uint8>>=[]
+let ui_str_box_p:ptr<ptr<uint8>>=$unsafe (uint64(0) as ptr<ptr<uint8>>)
+
+ui_slab_grow=():>void=>$unsafe {
+    if ui_slab_pos <? -999999 {ui_slab_grow(); return}
+    let slab:array<uint8>=[]
+    slab.reserve(65536)
+    __set_len(slab 65536)
+    ui_slab_p=slab.ptr
+    ui_slab_pos=0
+    ui_slab_end=65536
+    ui_slabs.push(slab)
+    if ui_str_box.length =? 0 {
+        ui_str_box.push(uint64(0) as ptr<uint8>)
+        ui_str_box_p=ui_str_box.ptr
+    }
+}
+
 # Use the byte slice primitive so even malformed source bytes survive intact.
-util_intern_new=(s:string start:UtilWord n:UtilWord h:int64):>int64=>{
-    if start =? 0 and n =? (s as array<uint8>).length {return name_add(@names @name_hash @name_tab s h)}
-    name_add(@names @name_hash @name_tab __str_slice(s start start + n) h)
+util_intern_new=(s:string start:UtilWord n:UtilWord h:int64):>int64=>$unsafe {
+    let slen=UtilWord((s as array<uint8>).length)
+    if start =? 0 and n =? slen {return name_add(@names @name_hash @name_tab s h)}
+    if n =? 0 and start >=? 0 and start <=? slen {return name_add(@names @name_hash @name_tab "" h)}
+    if n <=? 0 or n >? 16384 or start <? 0 or start + n >? slen {return name_add(@names @name_hash @name_tab __str_slice(s start start + n) h)}
+    let need:UtilWord=(n + 32) & -8
+    if ui_slab_pos + need >? ui_slab_end {ui_slab_grow()}
+    let dst=ui_slab_p + ui_slab_pos
+    ui_slab_pos += need
+    let hdr=dst as ptr<int64>
+    hdr[0]=-1
+    hdr[1]=int64(n)
+    hdr[2]=int64(n + 1)
+    let src=(s as array<uint8>).ptr + start
+    let d24=dst + 24
+    if n <=? 8 {
+        if n >=? 4 {
+            let d32a=d24 as ptr<uint32>
+            let d32b=(d24 + (n - 4)) as ptr<uint32>
+            d32a[0]=(src as ptr<uint32>)[0]
+            d32b[0]=((src + (n - 4)) as ptr<uint32>)[0]
+        } else {
+            d24[0]=src[0]
+            if n >=? 2 {d24[1]=src[1]}
+            if n =? 3 {d24[2]=src[2]}
+        }
+    } else if n <=? 16 {
+        let d64a=d24 as ptr<uint64>
+        let d64b=(d24 + (n - 8)) as ptr<uint64>
+        d64a[0]=(src as ptr<uint64>)[0]
+        d64b[0]=((src + (n - 8)) as ptr<uint64>)[0]
+    } else {
+        mem_copy(d24 src n)
+    }
+    d24[n]=0
+    ui_str_box_p[0]=dst
+    name_add(@names @name_hash @name_tab (ui_str_box_p as ptr<string>)[0] h)
 }
 
 util_name_of=(id:int64):>string=>names[id]
