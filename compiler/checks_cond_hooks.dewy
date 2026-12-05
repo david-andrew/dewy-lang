@@ -1,10 +1,12 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
-from p"coercion_queries.dewy" import (join_types)
+from p"coercion_queries.dewy" import (can_coerce join_types)
+from p"expression_types.dewy" import (ntype)
+from p"types.jo" import (is_union prune telem tkind)
 from p"path_narrowing.dewy" import (narrow_promote)
 from p"checker_scope_symbols.dewy" import (scope_reset)
 
-from p"ast.jo" import (clone nodes)
+from p"ast.jo" import (clone kid nkids nodes set_kid)
 from p"check.jo" import (LF_UNNARROWED locals)
 from p"checks_thin.dewy" import (narrow_merge resolve_type)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
@@ -57,10 +59,32 @@ cond_union=(a:int64 b:int64):>int64=>{
 }
 # (both values take the expected type; without one, their join)
 cond_join=(va:int64 vb:int64 ex:int64 pos:int64):>int64=>{
-    if ex =? 0 {return join_types(va vb pos)}
+    if ex =? 0 {
+        let wide=cond_widen_literal(va vb)
+        if wide =? 0 {wide=cond_widen_literal(vb va)}
+        if wide not=? 0 {return wide}
+        return join_types(va vb pos)
+    }
     coerce(va ex);
     coerce(vb ex);
     ex
+}
+# `if a is? int [a] else a`, a an `int | array<...>`: an array literal of values the other
+# branch's union (or optional) elements hold is an array of those, so the two join.
+cond_widen_literal=(lit:CondHookWord other:CondHookWord):>CondHookWord=>$unsafe {
+    if nodes.ptr[lit].kind not=? 'array' or nodes.ptr[lit].aux =? int32(2) or nkids(lit) =? 0 {return 0}
+    let tl=prune(ntype(lit))
+    let to=prune(ntype(other))
+    if tl =? to or tkind(tl) not=? 'array' or tkind(to) not=? 'array' {return 0}
+    let elem=prune(telem(to))
+    if not is_union(elem) and tkind(elem) not=? 'opt' {return 0}
+    loop i in [0..nkids(lit)) {
+        let c=kid(lit i)
+        if not can_coerce(c ntype(c) elem) {return 0}
+    }
+    loop i in [0..nkids(lit)) {set_kid(lit i coerce(kid(lit i) elem))}
+    nodes.ptr[lit].type=int32(to)
+    to
 }
 cond_error=(n:int64 t:int64 code:int64):>void=>$unsafe {
     if code =? 1 {

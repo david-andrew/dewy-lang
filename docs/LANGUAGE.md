@@ -6242,7 +6242,9 @@ record literal the record whose fields it names (`return [name="ada"]` for
 `Customer|NotFound`), a dictionary literal the dictionary, an array literal the
 array. In `if flag xs else []`, a container literal in the `else` branch takes
 the type of the first branch; in `if flag [42] else xs`, a then-branch literal made
-of literals takes the `else` branch's. `??` also works after an optional has been narrowed
+of literals takes the `else` branch's. An array literal whose values the other
+branch's union elements hold is an array of that union: with `a:int|array<int|string>`,
+`if a is? int [a] else a` is an `array<int|string>`. `??` also works after an optional has been narrowed
 to its value, and its fallback remains lazy.
 
 `match` supports typed bindings, literals and `_` as a fallback. Any other bare
