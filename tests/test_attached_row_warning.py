@@ -22,7 +22,7 @@ def test_attached_row_is_a_separator(compiler, tmp_path):
     source.write_text(SOURCE)
     run = subprocess.run([compiler, source], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert run.stdout == '[1 2; 3 4]\n[5 7]\n[1 2; 3 4]\n'
+    assert run.stdout == '[1  2\n 3  4]\n[5 7]\n[1  2\n 3  4]\n'
     assert 'warning:' not in run.stderr
 
 

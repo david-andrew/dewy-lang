@@ -1140,16 +1140,26 @@ __nd_product_rows[T] = (c: *T, a: *T, b: *T, m: int, p: int, lo: int, hi: int, s
     a .- b
 
 # ---------------- printing ----------------
-# [1.0 2.0 3.0], [1.0 2.0; 3.0 4.0], and higher dimensions as lists of those: [[1 2; 3 4], [5 6; 7 8]]
+# print(m) prints an array as NumPy does, in a form that reads back as the same literal: a row
+# a line, its columns lined up (numbers and bools to the right, text to the left), and the
+# blocks of each axis above the rows a blank line more apart:
+#
+#   [1  2
+#    3  4
+#
+#    5  6
+#    7  8]
+#
+# An array of more than 1000 cells leaves out the middle of each axis longer than 6 (...),
+# keeping 3 at each end; floats show 6 significant digits. Inside a list or a struct, and in
+# to_text, an array is exact and on one line: [1 2; 3 4;; 5 6; 7 8]
 __fmt[T] = (buf: mut u8[], m: T[,]):
-    __fmt_nd(buf, m.data, m.shape, 0, 0)
+    if m.shape.len() == 0: return __fmt_nd(buf, m.data, m.shape)
+    __fmt_cells(buf, m.shape, (i: int) -> str: __fmt_text(m.data[i]))
 
-# print(m) of a matrix of numbers: a row a line, its columns lined up, 6 significant digits, the
-# middle of a large one left out (...). Inside a list or a struct, and in to_text, each number
-# is exact, on one line
 __fmt = (buf: mut u8[], m: f64[,]):
-    if m.shape.len() != 2 or m.shape[0] < 2: return __fmt_nd(buf, m.data, m.shape, 0, 0)
-    __fmt_grid(buf, m.shape[0], m.shape[1], (i: int) -> str: __fmt_short(m.data[i]))
+    if m.shape.len() == 0: return __fmt_nd(buf, m.data, m.shape)
+    __fmt_cells(buf, m.shape, (i: int) -> str: __fmt_short(m.data[i]))
 
 __fmt = (buf: mut u8[], m: int[,]): __fmt_int_grid(buf, m)
 # (every integer width, and the literal unions stored in them, prints as int does)
@@ -1162,74 +1172,103 @@ __fmt = (buf: mut u8[], m: u16[,]): __fmt_int_grid(buf, m)
 __fmt = (buf: mut u8[], m: u8[,]): __fmt_int_grid(buf, m)
 
 __fmt_int_grid[T] = (buf: mut u8[], m: T[,]):
-    if m.shape.len() != 2 or m.shape[0] < 2: return __fmt_nd(buf, m.data, m.shape, 0, 0)
-    __fmt_grid(buf, m.shape[0], m.shape[1], (i: int) -> str: "{m.data[i]}")
+    if m.shape.len() == 0: return __fmt_nd(buf, m.data, m.shape)
+    __fmt_cells(buf, m.shape, (i: int) -> str: "{m.data[i]}")
 
-# (the cells, cell(index), lined up in columns)
-__fmt_grid = (buf: mut u8[], rows: int, cols: int, cell: (int) -> str):
-    rs = __fmt_show(rows)
-    cs = __fmt_show(cols)
-    cells: str[][]
-    loop r in rs:
-        row: str[]
-        loop c in cs:
-            if r < 0 or c < 0: row.push("...")
-            else: row.push(cell(r * cols + c))
-        cells.push(row)
+__fmt_text[T] = (x: T) -> str:
+    b: u8[]
+    __fmt_elem(b, x)
+    __buf_finish_val(b)
+
+# (an array of shape `shape` as print shows it, cell(i) the text of its i-th cell in row-major
+# order)
+__fmt_cells = (buf: mut u8[], shape: int[], cell: (int) -> str):
+    if __nd_extent(shape) == 0: return __buf_append_str(buf, "[]")
+    cut = __nd_extent(shape) > 1000
+    starts: int[]
+    gaps: int[]
+    __fmt_rows(shape, cut, 0, 0, 0, starts, gaps)
+    cs = __fmt_show(shape[shape.len() - 1], cut)
+    texts: str[][]
     widths = fill(0, cs.len())
-    loop row in cells:
-        loop j in 0.. and t in row: widths[j] = max(widths[j], len(t))
-    loop i in 0.. and row in cells:
-        if i == 0: __buf_byte(buf, '[')
-        else: __buf_append_str(buf, "\n ")
-        if rs[i] < 0:
-            __buf_append_str(buf, "...")
-            continue
+    loop s in starts:
+        row: str[]
+        if s >= 0:
+            loop j in 0.. and c in cs:
+                t = "..."
+                if c >= 0:
+                    t = cell(s + c)
+                    widths[j] = max(widths[j], __dewy_string_length(t))
+                row.push(t)
+        texts.push(row)
+    sep = "  "
+    if starts.len() < 2: sep = " "
+    loop k in 0.. and row in texts:
+        if k == 0: __buf_byte(buf, '[')
+        else:
+            loop g in [0..gaps[k]): __buf_byte(buf, '\n')
+            __buf_byte(buf, ' ')
+        if starts[k] < 0: __buf_append_str(buf, "...")
         loop j in 0.. and t in row:
-            if j > 0: __buf_append_str(buf, "  ")
-            __buf_append_str(buf, pad_start(t, widths[j]))
+            if j > 0: __buf_append_str(buf, sep)
+            if cs[j] < 0: __buf_append_str(buf, t)
+            else if starts_with(t, "\""):
+                if j + 1 < row.len(): __buf_append_str(buf, pad_end(t, widths[j]))
+                else: __buf_append_str(buf, t)
+            else: __buf_append_str(buf, pad_start(t, widths[j]))
     __buf_byte(buf, ']')
 
-__fmt_elem = (buf: mut u8[], m: f64[,]): __fmt_nd(buf, m.data, m.shape, 0, 0)
-__fmt_elem = (buf: mut u8[], m: int[,]): __fmt_nd(buf, m.data, m.shape, 0, 0)
+# (the rows of the block at axis d that starts at cell `start`: where each row starts, -1 for
+# rows or blocks left out, and the line breaks before each: one more per axis above the rows)
+__fmt_rows = (shape: int[], cut: bool, d: int, start: int, gap: int, starts: mut int[], gaps: mut int[]):
+    if d == shape.len() - 1:
+        starts.push(start)
+        gaps.push(gap)
+        return
+    sub = __nd_extent(shape[d + 1..])
+    g = gap
+    loop i in __fmt_show(shape[d], cut):
+        if i < 0:
+            starts.push(-1)
+            gaps.push(g)
+        else: __fmt_rows(shape, cut, d + 1, start + i * sub, g, starts, gaps)
+        g = shape.len() - 1 - d
 
-# (which rows or columns show: all up to 20, else the first and last 8 around a -1, the gap)
-__fmt_show = (n: int) -> int[]:
-    if n <= 20: return [0..n)
-    out = [0..8)
+# (which indexes of an axis of n show: all, or when cut and n is over 6, the first and last 3
+# around a -1, the gap)
+__fmt_show = (n: int, cut: bool) -> int[]:
+    if not cut or n <= 6: return [0..n)
+    out = [0..3)
     out.push(-1)
-    loop i in [n - 8..n): out.push(i)
+    loop i in [n - 3..n): out.push(i)
     out
+
+__fmt_elem[T] = (buf: mut u8[], m: T[,]): __fmt_nd(buf, m.data, m.shape)
 
 __fmt_short = (x: f64) -> str:
     s = "{x:.6g}"
     if find(s, ".") < 0 and find(s, "e") < 0 and find(s, "n") < 0: s += ".0"
     s
 
-__fmt_nd[T] = (buf: mut u8[], data: T[], shape: int[], dim: int, start: int):
-    r = shape.len() - dim
+# (an array on one line, each cell exact)
+__fmt_nd[T] = (buf: mut u8[], data: T[], shape: int[]):
     __buf_byte(buf, '[')
-    if r <= 1:
-        n = 1
-        if r == 1: n = shape[dim]
-        loop i in [0..n):
-            if i > 0: __buf_byte(buf, ' ')
-            __fmt_elem(buf, data[start + i])
-    else if r == 2:
-        c = shape[dim + 1]
-        loop i in [0..shape[dim]):
-            if i > 0: __buf_append_str(buf, "; ")
-            loop j in [0..c):
-                if j > 0: __buf_byte(buf, ' ')
-                __fmt_elem(buf, data[start + i * c + j])
-    else:
-        sub = __nd_extent(shape[dim + 1..])
-        loop i in [0..shape[dim]):
-            if i > 0: __buf_append_str(buf, ", ")
-            __fmt_nd(buf, data, shape, dim + 1, start + i * sub)
-        __buf_byte(buf, ']')
-        return
+    loop i in [0..__nd_extent(shape)):
+        if i > 0: __fmt_gap(buf, shape, i)
+        __fmt_elem(buf, data[i])
     __buf_byte(buf, ']')
+
+# (the gap before cell i of an array on one line: a space after it, and before it a ; for the
+# end of a row, one more for the end of a block, and so on)
+__fmt_gap = (buf: mut u8[], shape: int[], i: int):
+    span = 1
+    d = shape.len() - 1
+    loop d > 0:
+        span *= shape[d]
+        if i % span != 0: break
+        __buf_byte(buf, ';')
+        d -= 1
+    __buf_byte(buf, ' ')
 
 # ---------------- placement ----------------
 # `x.to(device)`: data placed on a device, computation following it (decisions.md, GPU).
@@ -1688,42 +1727,27 @@ all[A] = (m: __PackedNDArray[A, bool]) -> bool: count(m.data, true) == __nd_exte
 (==)[A, T] = (a: A, b: __PackedNDArray[A, T]) -> bool: b == a
 
 __fmt[A, T] = (buf: mut u8[], m: __PackedNDArray[A, T]):
-    __fmt_pnd(buf, m.data, m.shape, m.row_bits, 0, 0)
+    if m.shape.len() == 0: return __fmt_pnd(buf, m.data, m.shape, m.row_bits)
+    c = m.shape[m.shape.len() - 1]
+    __fmt_cells(buf, m.shape, (i: int) -> str: __fmt_text(m.data[(i / c) * m.row_bits + i % c]))
 
 __fmt_elem[A, T] = (buf: mut u8[], m: __PackedNDArray[A, T]):
-    __fmt_pnd(buf, m.data, m.shape, m.row_bits, 0, 0)
+    __fmt_pnd(buf, m.data, m.shape, m.row_bits)
 
-# (print(m) of a packed matrix of integers, as one of int: the compiler picks it for them)
+# (print(m) of a packed array of integers, as one of int: the compiler picks it for them)
 __fmt_int_pgrid[A, T] = (buf: mut u8[], m: __PackedNDArray[A, T]):
-    if m.shape.len() != 2 or m.shape[0] < 2: return __fmt_pnd(buf, m.data, m.shape, m.row_bits, 0, 0)
-    c = m.shape[1]
-    __fmt_grid(buf, m.shape[0], c, (i: int) -> str: "{m.data[(i / c) * m.row_bits + i % c]}")
+    if m.shape.len() == 0: return __fmt_pnd(buf, m.data, m.shape, m.row_bits)
+    c = m.shape[m.shape.len() - 1]
+    __fmt_cells(buf, m.shape, (i: int) -> str: "{m.data[(i / c) * m.row_bits + i % c]}")
 
-__fmt_pnd[A] = (buf: mut u8[], data: A, shape: int[], rb: int, dim: int, start: int):
-    r = shape.len() - dim
+# (a packed array on one line: each row's cells start a row's bits, rb, after the last row's)
+__fmt_pnd[A] = (buf: mut u8[], data: A, shape: int[], rb: int):
     __buf_byte(buf, '[')
-    if r <= 1:
-        n = 1
-        if r == 1: n = shape[dim]
-        loop i in [0..n):
-            if i > 0: __buf_byte(buf, ' ')
-            __fmt_elem(buf, data[start + i])
-    else if r == 2:
-        c = shape[dim + 1]
-        loop i in [0..shape[dim]):
-            if i > 0: __buf_append_str(buf, "; ")
-            loop j in [0..c):
-                if j > 0: __buf_byte(buf, ' ')
-                __fmt_elem(buf, data[start + i * rb + j])
-    else:
-        sub_outer = 1
-        loop d in [dim + 1..shape.len() - 1): sub_outer *= shape[d]
-        sub = sub_outer * rb
-        loop i in [0..shape[dim]):
-            if i > 0: __buf_append_str(buf, ", ")
-            __fmt_pnd(buf, data, shape, rb, dim + 1, start + i * sub)
-        __buf_byte(buf, ']')
-        return
+    c = 1
+    if shape.len() > 0: c = shape[shape.len() - 1]
+    loop i in [0..__nd_extent(shape)):
+        if i > 0: __fmt_gap(buf, shape, i)
+        __fmt_elem(buf, data[(i / c) * rb + i % c])
     __buf_byte(buf, ']')
 
 any = (m: bool[,]) -> bool: any(m.data)

@@ -3553,6 +3553,22 @@ where that is known, as after `if xs.length =? ys.length` or with `ys` a
 comprehension over `xs`; otherwise it needs `$runtime_checks`, which checks the
 lengths when the grid is built.
 
+`printl` shows an array of two or more axes as NumPy does, in the literal's own
+layout: a row per line with its columns lined up, and a blank line more between
+the blocks of each higher axis. `printl([1 2; 3 4;; 5 6; 7 80])` prints
+
+```
+[1   2
+ 3   4
+
+ 5   6
+ 7  80]
+```
+
+An array of more than 1000 elements shows the first and last 3 entries of each
+axis longer than 6, with `...` between. Inside a list, a record or `to_text`, an
+array prints exactly, on one line: `[1 2; 3 4;; 5 6; 7 80]`.
+
 The shape belongs in the type: `array<float64 length=[m n]>` is a 2-D array,
 `array<float64 length=[n]>` a 1-D one. In a parameter, a dimension named by a
 word not yet bound binds it, and later mentions check it; an annotated `let`
