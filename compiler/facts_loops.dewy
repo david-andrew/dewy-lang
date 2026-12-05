@@ -8,10 +8,23 @@ from p"check.jo" import (LF_ADDR LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF
 from p"checked_eval.dewy" import (cx_token_values)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"effect_control.dewy" import (effects_demand)
-from p"effects.jo" import (effect_summaries)
+from p"directives.jo" import (DIR_RUNTIME DIR_STATIC dir_floats_any dir_obligations dir_proven dir_sites)
+from p"directive_queries.dewy" import (dir_policy)
+from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_summaries loan_owners)
+from p"exact.jo" import (exact_marks exact_measure_on exact_range_meta exact_ranges exact_rep_owners exact_shader_owners exact_shifts)
 from p"expr.jo" import (CV IN)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_cursor_shapes fact_either_wanted fact_grown_roots fact_loop_exhausted fact_loops fact_returns_cache fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_PREP_CONDITION FACT_PROJECTION_SCAN FactBinding FactDifference FactLoop FactPaths FactProjection FactState fact_cursor_shapes fact_dead_refinements fact_deferred fact_either_wanted fact_grown_roots fact_loop_exhausted fact_loops fact_member_shared fact_owner fact_policy fact_probe_on fact_query fact_returns_cache fact_speculating fact_summary_field fact_summary_owner fact_terms fact_validated)
+from p"facts_guards.dewy" import (fact_call_retry_exact fact_call_retry_unproven fact_cursor_nobare fact_precond_armed fact_precond_collecting fact_try_aborted fact_try_active fact_try_allow_rt fact_try_dead_ref fact_try_epn_clean fact_try_exm_n fact_try_exm_old fact_try_exr_imprecise fact_try_exr_meta fact_try_exr_n fact_try_exr_old fact_try_proven fact_try_proven_old fact_try_saw_rassert fact_try_saw_unproven fact_try_sh_had fact_try_sh_n fact_try_sh_old fact_try_val_had fact_try_val_n fact_try_val_old)
+from p"facts_membership.dewy" import (mem_passing)
+from p"floats.jo" import (ff_conversions)
+from p"ide.jo" import (ide_on)
+from p"nd_contracts.jo" import (nd_mutable_signatures)
+from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
+from p"proofs.jo" import (ResultEvidence proof_active result_active result_contracts)
+from p"refine.jo" import (ref_predicates ref_self_active refine_active)
+from p"warn_if.jo" import (wi_fact_requests)
+from p"witness.jo" import (wit_collect wit_measure)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw fact_root_key)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_children)
@@ -33,9 +46,6 @@ from p"facts_summaries.dewy" import (fact_summary_payload)
 from p"facts_text.dewy" import (fact_string_call)
 from p"nd_contracts.jo" import (ND_STORAGE_VALID)
 from p"nd_contract_ops.dewy" import (fact_nd_valid_held)
-from p"ownership.jo" import (ownership_fact_cleanup)
-from p"proofs.jo" import (ResultEvidence)
-from p"refine.jo" import (ref_predicates refine_active)
 from p"refine_metadata.dewy" import (ref_interval ref_nested_formals representation_type)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom)
 from p"types.jo" import (T_BOOL T_INT T_STR T_U8 telem tkind types)
@@ -1046,18 +1056,22 @@ fact_cursor_local=(n:LoopWord):>bool=>$unsafe {
 }
 # Only boolean combinations of scalar reads, byte indexing and direct,
 # checked byte predicates whose complete write footprint is empty.
-fact_cursor_predicate=(n:LoopWord cursor:LoopWord @budget:LoopWord):>bool=>$unsafe {
+fact_cursor_predicate=(n:LoopWord cursor:LoopWord @budget:LoopWord @bare:bool):>bool=>$unsafe {
     if n =? 0 or budget <=? 0 {return false}
     budget -= 1
     let k=nodes.ptr[n].kind
     let a=LoopWord(nodes.ptr[n].a)
     let b=LoopWord(nodes.ptr[n].b)
     if k =? 'and_' or k =? 'or_' or k =? 'binary' and nodes.ptr[n].aux =? 0 and fact_comparison_raw(node_op(nodes.ptr[n].op_ext)) {
-        return fact_cursor_predicate(a cursor @budget) and fact_cursor_predicate(b cursor @budget)
+        return fact_cursor_predicate(a cursor @budget @bare) and fact_cursor_predicate(b cursor @budget @bare)
     }
-    if k =? 'not_' {return fact_cursor_predicate(a cursor @budget)}
+    if k =? 'not_' {return fact_cursor_predicate(a cursor @budget @bare)}
     if k =? 'int_lit' or k =? 'bool_lit' {return true}
-    if k =? 'ident' {return fact_cursor_local(n) and (ntype(n) =? T_BOOL or ntype(n) =? T_U8 or ntype(n) =? T_STR or is_int(fact_type(ntype(n))))}
+    if k =? 'ident' {
+        if not (fact_cursor_local(n) and (ntype(n) =? T_BOOL or ntype(n) =? T_U8 or ntype(n) =? T_STR or is_int(fact_type(ntype(n))))) {return false}
+        if LoopWord(nodes.ptr[n].sym) =? cursor {bare=true}
+        return true
+    }
     if k =? 'index' {
         if not fact_cursor_local(a) or tkind(ntype(a)) not=? 'array' or nkids(n) not=? 1 or kid(n 0) not=? b or not fact_preread_local(b) or LoopWord(nodes.ptr[b].sym) not=? cursor {return false}
         let et=telem(ntype(a))
@@ -1069,7 +1083,7 @@ fact_cursor_predicate=(n:LoopWord cursor:LoopWord @budget:LoopWord):>bool=>$unsa
     let arg=kid(n 0)
     let param=fns.ptr[f].params.ptr[0]
     let pt=LoopWord(locals.ptr[param].type)
-    if (pt not=? T_U8 and pt not=? T_STR and not is_int(fact_type(pt))) or LoopWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or ntype(arg) not=? pt or not fact_cursor_predicate(arg cursor @budget) {return false}
+    if (pt not=? T_U8 and pt not=? T_STR and not is_int(fact_type(pt))) or LoopWord(locals.ptr[param].flags) & LF_MUTPARAM not=? 0 or ntype(arg) not=? pt or not fact_cursor_predicate(arg cursor @budget @bare) {return false}
     if fact_summary_owner not=? 0 and (f >=? effect_summaries.length or not effect_summaries.ptr[f].done) {return false}
     if not effects_demand(f true) or effect_summaries.ptr[f].cut or effect_summaries.ptr[f].callbacks not=? 0 or effect_summaries.ptr[f].opaque_other {return false}
     loop event in effect_summaries.ptr[f].events {
@@ -1121,7 +1135,8 @@ fact_cursor_body_stmt=(stmt0:LoopWord cursor:LoopWord limit:LoopWord cond:LoopWo
     let stmt=if nodes.ptr[stmt0].kind =? 'exprstmt' {LoopWord(nodes.ptr[stmt0].a)} else {stmt0}
     if fact_cursor_flag_assign(stmt cursor limit cond @budget) >? 0 {return true}
     if nodes.ptr[stmt].kind =? 'if_' {
-        if not fact_cursor_predicate(LoopWord(nodes.ptr[stmt].a) cursor @budget) {return false}
+        let bare_ig=false
+        if not fact_cursor_predicate(LoopWord(nodes.ptr[stmt].a) cursor @budget @bare_ig) {return false}
         if fact_cursor_flag_assign(LoopWord(nodes.ptr[stmt].b) cursor limit cond @budget) <=? 0 {return false}
         let ec=LoopWord(nodes.ptr[stmt].c)
         if ec not=? 0 and fact_cursor_flag_assign(ec cursor limit cond @budget) <=? 0 {return false}
@@ -1174,19 +1189,21 @@ fact_cursor_shape=(n:LoopWord):>bool=>$unsafe {
     } else if op not=? 'pluseq' {return false}
     if nodes.ptr[rhs].kind not=? 'int_lit' or nodes.ptr[rhs].ival not=? 1 or ntype(rhs) not=? T_INT {return false}
     let budget:LoopWord=64
-    if not fact_cursor_predicate(LoopWord(nodes.ptr[condition].b) csym @budget) {return false}
+    let bare=false
+    if not fact_cursor_predicate(LoopWord(nodes.ptr[condition].b) csym @budget @bare) {return false}
     loop si in [0..nstmts - 1) {
         if not fact_cursor_body_stmt(kid(body si) csym lsym condition @budget) {return false}
     }
+    fact_cursor_nobare[n]=not bare
     true
 }
 # O(predicate size + demanded effect rows) once per candidate. Bounds and
 # relations depend on this entry, so recompute them even on a shape cache hit.
-fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>bool=>$unsafe {
-    if ownership_fact_cleanup or fact_loop_exhausted {return false}
+fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>int8=>$unsafe {
+    if ownership_fact_cleanup or fact_loop_exhausted {return int8(0)}
     let known=fact_cursor_shapes.get(n)
     if known =? none {known=fact_cursor_shape(n); fact_cursor_shapes[n]=known ?? false}
-    if not (known ?? false) {return false}
+    if not (known ?? false) {return int8(0)}
     let guard=LoopWord(nodes.ptr[LoopWord(nodes.ptr[n].a)].a)
     let place=fact_place(LoopWord(nodes.ptr[guard].a))
     let start=fact_guard_value(LoopWord(nodes.ptr[guard].a) entry)
@@ -1196,11 +1213,11 @@ fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>bool=>$unsafe
         let base=fact_guard_value(kid(gb 0) header)
         if base not=? 0 {stop=fact_project(@header base (-1) false T_INT)}
     }
-    if start =? 0 or stop =? 0 or header.ids.length >=? FACT_CAP {return false}
+    if start =? 0 or stop =? 0 or header.ids.length >=? FACT_CAP {return int8(0)}
     let x=fact_bound(header start)
     let y=fact_bound(header stop)
-    if x.wide or y.wide {return false}
-    if fact_compare(header 'lt' start stop) =? 0 {return true}
+    if x.wide or y.wide {return int8(0)}
+    if fact_compare(header 'lt' start stop) =? 0 {return int8(2)}
     # Preserve the exact entry if the old transfer can refute the first
     # trip (including a byte or flag known false only at the entry cursor).
     let outer=fact_speculating
@@ -1209,16 +1226,17 @@ fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>bool=>$unsafe
     let dummy_s=FactState(live=false)
     fact_cond_out(LoopWord(nodes.ptr[n].a) @first_yes @dummy_s true false true);
     fact_speculating=outer
-    if fact_loop_exhausted {return false}
-    if not first_yes.live {return true}
+    if fact_loop_exhausted {return int8(0)}
+    if not first_yes.live {return int8(2)}
     # Every header is either entry or the result of adding one below stop.
     # Strict comparison makes this representable even when stop is INT64_MAX.
     # The only writes replace this private cursor and any pure bool flags.
     let value=fact_new(@header FactBound(x.lo max(x.hi y.hi) reason='loop_' witness=n) FactTerm(type=T_INT))
-    if value =? 0 {return false}
+    if value =? 0 {return int8(0)}
     fact_rebind(@header place value n start)
     fact_difference(@header start value 0 n)
-    if fact_entails(header start stop 0) {fact_difference(@header value stop 0 n)}
+    let bounded=fact_entails(header start stop 0)
+    if bounded {fact_difference(@header value stop 0 n)}
     let body=LoopWord(nodes.ptr[n].b)
     let nstmts=nkids(body)
     if nstmts >? 1 {
@@ -1238,15 +1256,139 @@ fact_cursor_header=(n:LoopWord entry:FactState @header:FactState):>bool=>$unsafe
             let fi=fact_binding(entry fplace)
             let fprior=if fi >=? 0 {entry.bindings.ptr[fi].value} else {0}
             let fv=fact_new(@header fact_domain(T_BOOL 'loop_' n) FactTerm(type=T_BOOL))
-            if fv =? 0 {return false}
+            if fv =? 0 {return int8(0)}
             fact_rebind(@header fplace fv n fprior)
         }
     }
+    if bounded and (fact_cursor_nobare.get(n) ?? false) {int8(2)} else {int8(1)}
+}
+fact_try_commit=():>void=>{
+    if fact_try_proven.length >? 0 {fact_try_proven.clear(); fact_try_proven_old.clear()}
+    if fact_try_val_n.length >? 0 {
+        fact_try_val_n.clear()
+        fact_try_val_old.clear()
+        fact_try_val_had.clear()
+    }
+    if fact_try_dead_ref.length >? 0 {fact_try_dead_ref.clear()}
+    if fact_try_exm_n.length >? 0 {fact_try_exm_n.clear(); fact_try_exm_old.clear()}
+    if fact_try_exr_n.length >? 0 {fact_try_exr_n.clear(); fact_try_exr_old.clear(); fact_try_exr_meta.clear()}
+    if fact_try_sh_n.length >? 0 {fact_try_sh_n.clear(); fact_try_sh_old.clear(); fact_try_sh_had.clear()}
+    fact_try_active=false
+    fact_try_aborted=false
+    fact_try_saw_rassert=false
+    fact_try_exr_imprecise=false
+    fact_try_allow_rt=false
+    fact_try_epn_clean=false
+    fact_try_saw_unproven=false
+}
+fact_while_no_const_int=(s:FactState):>bool=>$unsafe {
+    if s.differences.length >? 0 {return false}
+    let bp=s.bindings.ptr
+    loop i in [LoopWord(0)..s.bindings.length) {
+        let p=bp[i].place
+        if p.root not=? 'local' {continue}
+        if types.ptr[fact_type(LoopWord(locals.ptr[p.declaration].type))].kind not=? 'int_' {continue}
+        let b=fact_bound(s bp[i].value)
+        if not b.wide and b.lo =? b.hi {return false}
+    }
     true
 }
+fact_while_no_int_locals=(s:FactState):>bool=>$unsafe {
+    if s.differences.length >? 0 {return false}
+    let bp=s.bindings.ptr
+    loop i in [LoopWord(0)..s.bindings.length) {
+        let p=bp[i].place
+        if p.root not=? 'local' {continue}
+        if types.ptr[fact_type(LoopWord(locals.ptr[p.declaration].type))].kind =? 'int_' {return false}
+    }
+    true
+}
+fact_try_rollback_to=(m_prov:LoopWord m_val:LoopWord m_dead:LoopWord m_exm:LoopWord m_exr:LoopWord m_sh:LoopWord m_sites:LoopWord m_rtu:LoopWord m_rte:LoopWord epn_clean:bool):>void=>$unsafe {
+    let pi:LoopWord=fact_try_proven.length - 1
+    loop pi >=? m_prov {
+        let cn=fact_try_proven.ptr[pi]
+        let ost=fact_try_proven_old.ptr[pi]
+        if ost =? int8(0) {dir_proven.remove(cn);}
+        else if ost =? int8(1) {dir_proven[cn]=false}
+        else {dir_proven[cn]=true}
+        pi -= 1
+    }
+    if fact_try_proven.length >? m_prov {
+        fact_try_proven.truncate(m_prov)
+        fact_try_proven_old.truncate(m_prov)
+    }
+    let vi:LoopWord=fact_try_val_n.length - 1
+    loop vi >=? m_val {
+        let cn=fact_try_val_n.ptr[vi]
+        let old_iv=fact_try_val_old.ptr[vi]
+        if old_iv >=? 0 {nodes.ptr[cn].ival=old_iv}
+        if not fact_try_val_had.ptr[vi] {fact_validated.remove(cn);}
+        vi -= 1
+    }
+    if fact_try_val_n.length >? m_val {
+        fact_try_val_n.truncate(m_val)
+        fact_try_val_old.truncate(m_val)
+        fact_try_val_had.truncate(m_val)
+    }
+    let di:LoopWord=fact_try_dead_ref.length - 1
+    loop di >=? m_dead {
+        fact_dead_refinements.remove(fact_try_dead_ref.ptr[di]);
+        di -= 1
+    }
+    if fact_try_dead_ref.length >? m_dead {fact_try_dead_ref.truncate(m_dead)}
+    let mi:LoopWord=fact_try_exm_n.length - 1
+    loop mi >=? m_exm {
+        exact_marks.ptr[fact_try_exm_n.ptr[mi]]=fact_try_exm_old.ptr[mi]
+        mi -= 1
+    }
+    if fact_try_exm_n.length >? m_exm {
+        fact_try_exm_n.truncate(m_exm)
+        fact_try_exm_old.truncate(m_exm)
+    }
+    let ri:LoopWord=fact_try_exr_n.length - 1
+    loop ri >=? m_exr {
+        let cn=fact_try_exr_n.ptr[ri]
+        exact_ranges.ptr[cn]=fact_try_exr_old.ptr[ri]
+        exact_range_meta.ptr[cn]=fact_try_exr_meta.ptr[ri]
+        ri -= 1
+    }
+    if fact_try_exr_n.length >? m_exr {
+        fact_try_exr_n.truncate(m_exr)
+        fact_try_exr_old.truncate(m_exr)
+        fact_try_exr_meta.truncate(m_exr)
+    }
+    let si:LoopWord=fact_try_sh_n.length - 1
+    loop si >=? m_sh {
+        let cn=fact_try_sh_n.ptr[si]
+        if fact_try_sh_had.ptr[si] {exact_shifts[cn]=fact_try_sh_old.ptr[si]}
+        else {exact_shifts.remove(cn);}
+        si -= 1
+    }
+    if fact_try_sh_n.length >? m_sh {
+        fact_try_sh_n.truncate(m_sh)
+        fact_try_sh_old.truncate(m_sh)
+        fact_try_sh_had.truncate(m_sh)
+    }
+    if dir_sites.length >? m_sites {dir_sites.truncate(m_sites)}
+    if fact_call_retry_unproven.length >? m_rtu {fact_call_retry_unproven.truncate(m_rtu)}
+    if fact_call_retry_exact.length >? m_rte {fact_call_retry_exact.truncate(m_rte)}
+    if epn_clean and fact_owner >? 0 and effect_panic_nodes.has(fact_owner) {
+        effect_panic_nodes.remove(fact_owner);
+        effect_panic_texts.remove(fact_owner);
+        effect_panic_pending.remove(fact_owner);
+    }
+    fact_try_active=false
+    fact_try_aborted=false
+    fact_try_saw_rassert=false
+    fact_try_exr_imprecise=false
+    fact_try_allow_rt=false
+    fact_try_epn_clean=false
+    fact_try_saw_unproven=false
+}
 fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
+    let cond=LoopWord(nodes.ptr[n].a)
     let roots:LoopWord=32
-    fact_loop_roots(LoopWord(nodes.ptr[n].a) @s @roots)
+    fact_loop_roots(cond @s @roots)
     let outer=fact_speculating
     let entry=s
     let header=s
@@ -1258,11 +1400,19 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             if trips >=? 0 {text_sums=fact_counted_sums(n entry trips)}
         }
     }
-    if nodes.ptr[LoopWord(nodes.ptr[n].a)].kind =? 'and_' and fact_cursor_header(n entry @header) {
-        if outer >? 0 and fact_loop_bound_demands(n).length =? 0 {
+    let ch_res:int8=if nodes.ptr[cond].kind =? 'and_' {fact_cursor_header(n entry @header)} else {int8(0)}
+    if ch_res not=? int8(0) {
+        if outer >? 0 and (ch_res =? int8(2) or fact_loop_bound_demands(n).length =? 0) {
             let dummy_s=FactState(live=false)
-            fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
+            fact_cond_out(cond @header @dummy_s true false false);
             s=header
+            return
+        }
+        if ch_res =? int8(2) {
+            let exit_no=FactState(live=false)
+            fact_cond_out(cond @header @exit_no true true true);
+            let edges=fact_loop_body(n @header)
+            s=fact_join_take(@exit_no @edges.exits n)
             return
         }
         s=fact_while_exit(n @entry @header)
@@ -1271,6 +1421,19 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let kp=fact_key_push_open(n @entry)
     s=FactState(live=false)
     let settled=false
+    let prev_try_active=fact_try_active
+    let prev_try_aborted=fact_try_aborted
+    let prev_allow_rt=fact_try_allow_rt
+    let prev_epn_clean=fact_try_epn_clean
+    let prev_saw_ra=fact_try_saw_rassert
+    let prev_exr_imp=fact_try_exr_imprecise
+    let prev_unprov=fact_try_saw_unproven
+    let pol=if outer =? 0 and not kp {dir_policy(nodes.ptr[n].pos)} else {-1}
+    let allow_rt=pol =? DIR_RUNTIME and not effect_panics_demanded and not dir_obligations and not ide_on and (fact_deferred.length =? 0 or not fact_deferred.has(fact_owner)) and exact_shader_owners.length =? 0
+    let can_try=outer =? 0 and not prev_try_aborted and not kp and (pol =? DIR_STATIC or allow_rt) and nodes.ptr[cond].kind not=? 'or_' and fact_summary_owner =? 0 and fact_summary_field =? 0 and not fact_probe_on and not fact_query and not wit_collect and not wit_measure and not dir_obligations and not ide_on and not fact_member_shared and not fact_precond_collecting and not fact_precond_armed and not ownership_fact_cleanup and ownership_decls.length =? 0 and not proof_active and not (result_active and fact_owner >? 0 and result_contracts.has(LoopWord(fns.ptr[fact_owner].decl))) and loan_owners.length =? 0 and not mem_passing(fact_owner) and not dir_floats_any and ff_conversions.length =? 0 and nd_mutable_signatures.length =? 0 and wi_fact_requests.length =? 0 and not exact_measure_on and (fact_owner >=? exact_rep_owners.length or not exact_rep_owners.ptr[fact_owner]) and not ref_self_active
+    let demands_entry:array<int64>=if can_try {fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)} else {[]}
+    let try_on_first=can_try and demands_entry.length =? 0 and ((nodes.ptr[cond].kind =? 'bool_lit' and fact_while_no_const_int(entry)) or fact_while_no_int_locals(entry))
+    fact_try_active=false
     fact_speculating += 1
     # Eager interval widening converges quickly; a fourth round lets
     # dependencies between changing counters settle before validation.
@@ -1281,8 +1444,101 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         if kp {fact_key_push_assume(@header)}
         loop iteration in [0..4) {
             if fact_loop_exhausted {break}
+            let do_try=can_try and (iteration >=? 1 or try_on_first)
+            if do_try and demands_entry.length >? 0 {
+                loop m in demands_entry {
+                    if not fact_loop_bound_holds(@header m) {do_try=false; break}
+                }
+                if do_try {
+                    loop m in demands_entry {fact_loop_bound_assume(@header m n)}
+                }
+            }
+            if do_try {
+                let m_prov=fact_try_proven.length
+                let m_val=fact_try_val_n.length
+                let m_dead=fact_try_dead_ref.length
+                let m_exm=fact_try_exm_n.length
+                let m_exr=fact_try_exr_n.length
+                let m_sh=fact_try_sh_n.length
+                let m_sites=dir_sites.length
+                let m_rtu=fact_call_retry_unproven.length
+                let m_rte=fact_call_retry_exact.length
+                let my_epn_clean=fact_owner >? 0 and not effect_panic_nodes.has(fact_owner)
+                let body_s=header
+                let exit_no=FactState(live=false)
+                fact_speculating=0
+                ft_set_back_only(false);
+                fact_try_active=true
+                fact_try_aborted=false
+                fact_try_saw_rassert=false
+                fact_try_exr_imprecise=false
+                fact_try_saw_unproven=false
+                fact_try_allow_rt=allow_rt
+                fact_try_epn_clean=my_epn_clean
+                fact_cond_out(cond @body_s @exit_no true true true);
+                edges=fact_loop_body(n @body_s)
+                fact_speculating=1
+                ft_set_back_only(outer =? 0);
+                if fact_loop_exhausted {
+                    fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte my_epn_clean)
+                    break
+                }
+                let aborted=fact_try_aborted
+                if aborted {
+                    fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte my_epn_clean)
+                    can_try=false
+                } else {
+                    let saw_ra=fact_try_saw_rassert
+                    let exr_imp=fact_try_exr_imprecise
+                    let saw_unprov=fact_try_saw_unproven
+                    let next=fact_loop_header(@entry edges.back header n true)
+                    if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
+                    settled=fact_loop_stable(header next)
+                    if settled {
+                        let same=true
+                        let final_h=header
+                        if loop_header_widened {
+                            let nnext=fact_loop_header(@entry edges.back header n false)
+                            if text_sums.length >? 0 {fact_counted_bounds(@nnext text_sums)}
+                            same=fact_loop_stable(header nnext)
+                            if not same {final_h=nnext}
+                        }
+                        let narrow_ok=not edges.exits.live and not saw_ra and not exr_imp and not saw_unprov and fact_try_sh_n.length =? m_sh
+                        if same or narrow_ok {
+                            if not prev_try_active {fact_try_commit()}
+                            else {fact_try_active=false}
+                            if not same {
+                                loop m in demands_entry {fact_loop_bound_assume(@final_h m n)}
+                                let dummy_e=FactState(live=false)
+                                fact_cond_out(cond @final_h @dummy_e true false false);
+                                exit_no=final_h
+                            }
+                            if prev_try_active {
+                                fact_try_active=true
+                                fact_try_aborted=prev_try_aborted
+                                fact_try_allow_rt=prev_allow_rt
+                                fact_try_epn_clean=prev_epn_clean
+                                fact_try_saw_rassert=prev_saw_ra or saw_ra
+                                fact_try_exr_imprecise=prev_exr_imp or exr_imp
+                                fact_try_saw_unproven=prev_unprov or saw_unprov
+                            }
+                            ft_set_back_only(prev_back_only);
+                            fact_speculating=outer
+                            s=fact_join_take(@exit_no @edges.exits n)
+                            return
+                        }
+                        fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte my_epn_clean)
+                        header=final_h
+                        loop_header_widened=false
+                        break
+                    }
+                    fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte my_epn_clean)
+                    header=next
+                    continue
+                }
+            }
             let body_s=header
-            fact_cond_out(LoopWord(nodes.ptr[n].a) @body_s @dummy_s true false true);
+            fact_cond_out(cond @body_s @dummy_s true false true);
             if kp {fact_key_push_round_reset()}
             edges=fact_loop_body(n @body_s)
             let next=fact_loop_header(@entry edges.back header n true)
@@ -1318,10 +1574,28 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         if (same or not edges.exits.live) and outer >? 0 {
             fact_cond_out(LoopWord(nodes.ptr[n].a) @header @dummy_s true false false);
             fact_speculating=outer
+            if prev_try_active {
+                fact_try_active=true
+                fact_try_aborted=prev_try_aborted
+                fact_try_allow_rt=prev_allow_rt
+                fact_try_epn_clean=prev_epn_clean
+                fact_try_saw_rassert=prev_saw_ra
+                fact_try_exr_imprecise=prev_exr_imp
+                fact_try_saw_unproven=prev_unprov
+            }
             s=fact_join_take(@header @edges.exits n)
             if kp {fact_key_push_close(n @s true)}
             return
         }
+    }
+    if prev_try_active {
+        fact_try_active=true
+        fact_try_aborted=prev_try_aborted
+        fact_try_allow_rt=prev_allow_rt
+        fact_try_epn_clean=prev_epn_clean
+        fact_try_saw_rassert=prev_saw_ra
+        fact_try_exr_imprecise=prev_exr_imp
+        fact_try_saw_unproven=prev_unprov
     }
     fact_speculating=outer
     if not settled or fact_loop_exhausted {

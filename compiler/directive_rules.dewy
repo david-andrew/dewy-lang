@@ -10,7 +10,7 @@ from p"directive_queries.dewy" import (dir_policy)
 from p"exact.jo" import (exact_shader_owners)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panics_demanded effect_syntax effects_active)
 from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_query fact_retry_owner)
-from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_epn_clean fact_try_saw_unproven)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
@@ -39,6 +39,7 @@ dir_find_scan=(setting:DirRuleWord p:DirRuleWord skip:DirRuleWord):>int64=>{
 # Fast check for whether dir_defer will accept and discard err_notes without emitting
 # any user-visible text (normal runtime-check builds without --obligations, IDE, or panic rows).
 dir_defer_silent=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
+    if fact_try_active and not (fact_try_allow_rt and fact_try_epn_clean) {return false}
     if not deferrable or n <=? 0 or fact_query {return false}
     if fact_member_shared {
         fact_member_failed=true
@@ -66,6 +67,7 @@ dir_defer_silent=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
     }
     if err_notes.length >? 0 {err_notes=[]}
     dir_sites.push(DirSite(p "" policy))
+    if fact_try_active {fact_try_saw_unproven=true}
     if deferred {
         let pending=fact_deferred_checks.get(owner) ?? []
         pending.push(n)
@@ -86,6 +88,24 @@ dir_will_defer=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
 # The decision for an unproven (or refuted) obligation the analysis reports:
 # true when its scope defers it to a runtime check, which lowering keeps.
 dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
+    if fact_try_active {
+        if fact_try_allow_rt and fact_try_epn_clean and deferrable and n >? 0 and not fact_query {
+            let p=nodes.ptr[n].pos
+            let lib_index=nodes.ptr[n].kind =? 'index' and has_flag(n NF_LIB_INDEX)
+            if not lib_index and dir_policy(p) =? DIR_RUNTIME {
+                err_notes=[]
+                dir_sites.push(DirSite(p what DIR_RUNTIME))
+                let owner=fact_retry_owner
+                if fact_owner >? 0 {owner=fact_owner}
+                effect_panic_note(owner n what false)
+                fact_try_saw_unproven=true
+                return true
+            }
+        }
+        fact_try_aborted=true
+        err_notes=[]
+        return true
+    }
     # (an `$assert` condition, and what it reads, must be proven)
     if not deferrable or n <=? 0 or fact_query {return false}
     # (a shared member decision is tentative: the body is decided again)

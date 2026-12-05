@@ -3,7 +3,7 @@ from p"expression_types.dewy" import (ntype)
 
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effects.jo" import (EffectEdge effect_callback_add effect_contracts effect_counters effect_exact_rep effect_footprints_only effect_for_marks effect_limit effect_moved_out effect_policy effect_tree_facts effect_seen effect_summaries effects_active)
-from p"effect_costs.dewy" import (effect_bounds effect_cleanup effect_failure effect_intrinsic_cost effect_plan_cost)
+from p"effect_costs.dewy" import (effect_bounds effect_cleanup effect_const_i64 effect_failure effect_intrinsic_cost effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_discharged effect_note_let_bound effect_plan_cost effect_refine_discharged)
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
@@ -11,7 +11,7 @@ from p"isolation.jo" import (IsolationReason)
 from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEPARAM fns globals locals)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (readonly_global)
-from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_MUT NF_SPREAD NF_STMT NF_U64 RANGE_EXHAUSTION has_flag kid kid2 lists nkids nkids2 nodes)
+from p"ast.jo" import (NF_ALIASDECL NF_EXCL_FIRST NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_MUT NF_SPREAD NF_STEP NF_STMT NF_U64 RANGE_EXHAUSTION has_flag kid kid2 lists nkids nkids2 nodes)
 from p"type_layout.dewy" import (TF_BOXED)
 from p"types.jo" import (T_MATH_INT T_NEVER T_VOID fields is_int is_vec prune struct_targ structs telem tkind type_eq types)
 from p"type_ops.dewy" import (is_managed layout zonk)
@@ -21,7 +21,7 @@ from p"effect_contracts.dewy" import (callable_base callable_contract)
 from p"copies.jo" import (copies_on copy_bindings)
 from p"copy_ops.dewy" import (copy_strict)
 from p"ir.jo" import (dbg_on)
-from p"effect_graph.dewy" import (effect_add effect_mark_callback effect_opaque effect_skip_local_reads)
+from p"effect_graph.dewy" import (effect_add effect_mark_callback effect_opaque effect_skip_local_reads effect_skip_local_writes effect_skip_panics)
 from p"effect_values.dewy" import (effect_count_literal effect_float effect_float_op effect_owner_record effect_plain effect_scalar effect_share effect_tree_value effect_simple_enum effect_value effect_word_op)
 from p"effect_lattice.dewy" import (effect_intern place_base)
 from p"effect_control.dewy" import (effect_name)
@@ -74,8 +74,9 @@ effect_export=(f:EffectScanWord p0:PlaceIdentity):>PlaceIdentity=>$unsafe {
 # box_unique (allocation/detach) while taking the address of a scalar leaf.
 # Consult the same layout/boxed-field decision as both lowerers.
 let es_inv_root:EffectScanWord=0
+let es_inv_fdepth:EffectScanWord=0
 effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe {
-    if depth =? 0 {es_inv_root=0}
+    if depth =? 0 {es_inv_root=0; es_inv_fdepth=0}
     if n =? 0 or depth >? 32 {return false}
     let k=nodes.ptr[n].kind
     if k =? 'addr' {return effect_place_inventory(EffectScanWord(nodes.ptr[n].a) depth + 1)}
@@ -90,6 +91,7 @@ effect_place_inventory=(n:EffectScanWord depth:EffectScanWord=0):>bool=>$unsafe 
         layout(t);
         let fi:EffectScanWord=EffectScanWord(structs.ptr[EffectScanWord(types.ptr[t].st)].fields) + EffectScanWord(nodes.ptr[n].aux)
         if fields.ptr[fi].boxed {return false}
+        es_inv_fdepth += 1
         return effect_place_inventory(EffectScanWord(nodes.ptr[n].a) depth + 1)
     }
     if k not=? 'ident' {return false}
@@ -315,14 +317,29 @@ effect_range_loop=(n:EffectScanWord):>bool=>$unsafe {
     if not small and not effect_scalar(EffectScanWord(locals.ptr[l].type)) {return false}
     if EffectScanWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED) not=? 0 {return false}
     let bound:EffectScanWord=0
-    loop c in [EffectScanWord(nodes.ptr[it].a) EffectScanWord(nodes.ptr[it].b) EffectScanWord(nodes.ptr[it].c)] {
-        if c =? 0 {continue}
+    let ra=EffectScanWord(nodes.ptr[it].a)
+    if ra not=? 0 {
         if small {
-            let m=effect_small(c)
+            let m=effect_small(ra)
             if m <? 0 {return false}
             bound=max(bound m + 1)
-        }
-        else if not effect_scalar(ntype(c)) and not effect_count_literal(c) {return false}
+        } else if not effect_scalar(ntype(ra)) and not effect_count_literal(ra) {return false}
+    }
+    let rb=EffectScanWord(nodes.ptr[it].b)
+    if rb not=? 0 {
+        if small {
+            let m=effect_small(rb)
+            if m <? 0 {return false}
+            bound=max(bound m + 1)
+        } else if not effect_scalar(ntype(rb)) and not effect_count_literal(rb) {return false}
+    }
+    let rc=EffectScanWord(nodes.ptr[it].c)
+    if rc not=? 0 {
+        if small {
+            let m=effect_small(rc)
+            if m <? 0 {return false}
+            bound=max(bound m + 1)
+        } else if not effect_scalar(ntype(rc)) and not effect_count_literal(rc) {return false}
     }
     if small {effect_counters[l] = bound;}
     return true
@@ -336,9 +353,12 @@ effect_big_range_loop=(n:EffectScanWord):>bool=>$unsafe {
     let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
     if prune(EffectScanWord(locals.ptr[l].type)) not=? T_MATH_INT {return false}
     if EffectScanWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED) not=? 0 {return false}
-    loop c in [EffectScanWord(nodes.ptr[it].a) EffectScanWord(nodes.ptr[it].b) EffectScanWord(nodes.ptr[it].c)] {
-        if c not=? 0 and prune(ntype(c)) not=? T_MATH_INT and not effect_scalar(ntype(c)) {return false}
-    }
+    let ra=EffectScanWord(nodes.ptr[it].a)
+    if ra not=? 0 and prune(ntype(ra)) not=? T_MATH_INT and not effect_scalar(ntype(ra)) {return false}
+    let rb=EffectScanWord(nodes.ptr[it].b)
+    if rb not=? 0 and prune(ntype(rb)) not=? T_MATH_INT and not effect_scalar(ntype(rb)) {return false}
+    let rc=EffectScanWord(nodes.ptr[it].c)
+    if rc not=? 0 and prune(ntype(rc)) not=? T_MATH_INT and not effect_scalar(ntype(rc)) {return false}
     return true
 }
 # A fixed array literal is built in place: its elements, zeros, or one element
@@ -404,11 +424,11 @@ effect_access=(f:EffectScanWord n:EffectScanWord write:bool):>void=>$unsafe {
         layout(t);
         if EffectScanWord(types.ptr[t].flags) & TF_BOXED not=? 0 {effect_plan_cost(f n 1 << 2);}
     }
-    if inv_ok and es_inv_root >? 0 {
+    if inv_ok and es_inv_root >? 0 and es_inv_fdepth <? 8 {
         let rl=es_inv_root
         let rfl:EffectScanWord=EffectScanWord(locals.ptr[rl].flags)
         if (rfl & LF_MUTPARAM) =? 0 {return}
-        if not write and effect_skip_local_reads and EffectScanWord(locals.ptr[rl].owner) =? f {return}
+        if (not write and effect_skip_local_reads or write and effect_skip_local_writes) and EffectScanWord(locals.ptr[rl].owner) =? f {return}
     }
     let route=effect_route(n)
     let p=effect_export(f route)
@@ -812,6 +832,7 @@ effect_scan_fused_producer=(f:EffectScanWord sidx:int64):>void=>$unsafe {
     }
 }
 effect_scan_begin=(f:EffectScanWord):>void=>$unsafe {
+    effect_loop_bound_reset()
     if es_ro_owner =? f {es_ro_owner=-1}
     es_fuse_root=0
     es_fuse_active=false
@@ -1290,6 +1311,12 @@ es_slow_vardecl=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     else {
         let l:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
         if effect_readonly_binding(n) {return 1}
+        if not effect_skip_panics and not effect_footprints_only and not has_flag(n NF_GLOBAL) and l >? 0 and nodes.ptr[n].b not=? 0 {
+            let lfl=EffectScanWord(locals.ptr[l].flags)
+            if (lfl & (LF_ASSIGNED | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED | LF_ALIAS)) =? 0 and is_int(prune(EffectScanWord(locals.ptr[l].type))) {
+                effect_note_let_bound(l EffectScanWord(nodes.ptr[n].b))
+            }
+        }
         supported=l >? 0 and (effect_moved_out.has(n) or effect_value(EffectScanWord(locals.ptr[l].type)) or is_fn_type(EffectScanWord(locals.ptr[l].type)) and effect_bare(EffectScanWord(nodes.ptr[n].b))) and EffectScanWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF) =? 0
         # (a Dewy binding its closures capture by value: each takes its own
         # snapshot, so the binding is still a private local, checker_captures)
@@ -1449,7 +1476,7 @@ es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
             supported=true
             if not type_eq(ntype(EffectScanWord(nodes.ptr[n].a)) EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {effect_plan_cost(f n 1 << 2);}
         }
-        if supported and not type_eq(ntype(EffectScanWord(nodes.ptr[n].a)) EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) {effect_failure(f n);}
+        if supported and not type_eq(ntype(EffectScanWord(nodes.ptr[n].a)) EffectScanWord(node_aux2(nodes.ptr[n].op_ext))) and not effect_refine_discharged(n) {effect_failure(f n);}
     # (wrapping a value as an optional, or one union as a wider one, fills the
     # flag or tag and the payload in place)
     }
@@ -1467,7 +1494,7 @@ es_slow_conv=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     }
     else if aux =? int32<overflow='wrap'>(1) and prune(ntype(EffectScanWord(nodes.ptr[n].a))) =? T_MATH_INT and effect_scalar(ntype(n)) and effect_small(EffectScanWord(nodes.ptr[n].a)) <? 0 {
         supported=true
-        effect_failure(f n);
+        if not effect_narrow_discharged(n) {effect_failure(f n);}
     # (an `int` wrapped or saturated to a fixed width is total: a read of its
     # low limbs, lib/math_runtime.jo __mi_low_word and __mi_clamp_word)
     }
@@ -1556,10 +1583,56 @@ es_slow_for=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
     let small_range=effect_range_loop(n)
     let big_range=not small_range and effect_big_range_loop(n)
     if small_range or big_range {
-        loop c in [EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].a) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].b) EffectScanWord(nodes.ptr[EffectScanWord(nodes.ptr[n].a)].c) EffectScanWord(nodes.ptr[n].b)] {effect_scan_node(f c);}
+        let it=EffectScanWord(nodes.ptr[n].a)
+        let ra=EffectScanWord(nodes.ptr[it].a)
+        let rb=EffectScanWord(nodes.ptr[it].b)
+        let rc=EffectScanWord(nodes.ptr[it].c)
+        if ra not=? 0 {effect_scan_node(f ra);}
+        if rb not=? 0 {effect_scan_node(f rb);}
+        if rc not=? 0 {effect_scan_node(f rc);}
+        let saved_lb=effect_loop_bound_mark()
+        if small_range and not effect_skip_panics and not effect_footprints_only and rb not=? 0 and not has_flag(it NF_EXCL_FIRST) {
+            let [ok_a va]=effect_const_i64(ra)
+            if ok_a {
+                let [ok_b vb]=effect_const_i64(rb)
+                if ok_b {
+                    let incl=has_flag(it NF_INCLUSIVE)
+                    let ok_r=false
+                    let lo:EffectScanWord=0
+                    let hi:EffectScanWord=0
+                    if not has_flag(it NF_STEP) {
+                        lo=va
+                        hi=if incl {vb} else {vb - 1}
+                        ok_r=true
+                    } else if rc not=? 0 {
+                        let [ok_c vc]=effect_const_i64(rc)
+                        if ok_c and vc not=? va {
+                            if vc >? va {
+                                lo=va
+                                hi=if incl {vb} else {vb - 1}
+                                ok_r=true
+                            } else {
+                                lo=if incl {vb} else {vb + 1}
+                                hi=va
+                                ok_r=true
+                            }
+                        }
+                    }
+                    if ok_r and lo <=? hi and lo >=? -1073741824 and hi <=? 1073741824 {
+                        let l=EffectScanWord(nodes.ptr[n].sym)
+                        let lt=prune(EffectScanWord(locals.ptr[l].type))
+                        if lt =? T_MATH_INT or (types.ptr[lt].kind =? 'int_' and (types.ptr[lt].sign or lo >=? 0)) {
+                            effect_loop_bound_push(l lo hi)
+                        }
+                    }
+                }
+            }
+        }
+        effect_scan_node(f EffectScanWord(nodes.ptr[n].b));
+        effect_loop_bound_pop(saved_lb)
         if big_range {effect_plan_cost(f n 1 << 2);}
         # (a zero step fails unless the owner's facts show it is not: facts.jo fact_step_check)
-        if fact_open_range(n) or fact_stepped_loop(n) and not panic_literal_step(EffectScanWord(nodes.ptr[n].a)) {effect_failure(f n);}
+        if fact_open_range(n) or fact_stepped_loop(n) and not panic_literal_step(it) {effect_failure(f n);}
         return 1
     }
     let t=ntype(EffectScanWord(nodes.ptr[n].a))

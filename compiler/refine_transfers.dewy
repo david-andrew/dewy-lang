@@ -35,7 +35,9 @@ from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_ref_side wit_refinement)
 from p"facts_membership.dewy" import (mem_assume mem_fail mem_truth)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
-from p"facts_guards.dewy" import (fact_precond_collecting)
+from p"directives.jo" import (DIR_RUNTIME)
+from p"directive_queries.dewy" import (dir_policy)
+from p"facts_guards.dewy" import (fact_precond_collecting fact_try_aborted fact_try_active fact_try_allow_rt fact_try_note_val fact_try_saw_unproven)
 from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
 from p"checker_state.dewy" import (local_outer)
 
@@ -163,6 +165,15 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
     if not s.live {return}
     if types.ptr[t].bits =? -1 {
         let proven=fact_map_total(s self)
+        if fact_try_active {
+            if not proven {fact_try_aborted=true; return}
+            let had=fact_validated.has(n)
+            let old_iv=nodes.ptr[n].ival
+            if not had or old_iv not=? 1 {fact_try_note_val(n old_iv had)}
+            nodes.ptr[n].ival=1
+            fact_validated[n]=true
+            return
+        }
         if fact_probe_on {fact_probe[n]=proven and (fact_probe.get(n) ?? true)}
         else if not proven {total_dict_unproven(n t)}
         nodes.ptr[n].ival=if proven {1} else {0}
@@ -171,6 +182,11 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
     }
     # (a permutation of the array, or a growth whose new values were checked: ref_self_establish)
     if ref_self_active and ref_self_established.has(n) {
+        if fact_try_active {
+            let had=fact_validated.has(n)
+            let old_iv=nodes.ptr[n].ival
+            if not had or old_iv not=? 1 {fact_try_note_val(n old_iv had)}
+        }
         nodes.ptr[n].ival=1
         fact_validated[n]=true
         ref_assume(t self args @s)
@@ -179,6 +195,11 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
     # (a binding whose every written value the type holds: string_domains.jo; a record's tied
     # fields read before a run changes them: ref_pair_reads)
     if int_domain_proven.has(n) or ref_pair_held.length >? 0 and ref_pair_held.has(n) {
+        if fact_try_active {
+            let had=fact_validated.has(n)
+            let old_iv=nodes.ptr[n].ival
+            if not had or old_iv not=? 1 {fact_try_note_val(n old_iv had)}
+        }
         nodes.ptr[n].ival=1
         fact_validated[n]=true
         ref_assume(t self args @s)
@@ -230,6 +251,29 @@ ref_check_held=(n:int64 self:int64 args:array<int64> @s:FactState):>void=>$unsaf
             proven=false
             if fact_policy =? 'RequireStatic' {wit_refinement(n t atom self a b s false)}
         }
+    }
+    if fact_try_active {
+        if not proven {
+            if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME {
+                let had=fact_validated.has(n)
+                let old_iv=nodes.ptr[n].ival
+                if not had or old_iv not=? 0 {fact_try_note_val(n old_iv had)}
+                nodes.ptr[n].ival=0
+                fact_validated[n]=true
+                fact_try_saw_unproven=true
+                ref_assume(t self args @s)
+                return
+            }
+            fact_try_aborted=true
+            ref_assume(t self args @s)
+            return
+        }
+        let had=fact_validated.has(n)
+        let old_iv=nodes.ptr[n].ival
+        if not had or old_iv not=? 1 {fact_try_note_val(n old_iv had)}
+        nodes.ptr[n].ival=1
+        fact_validated[n]=true
+        return
     }
     # Keep metadata even when erased so calls can publish checked guarantees.
     nodes.ptr[n].ival=if proven {1} else {0}

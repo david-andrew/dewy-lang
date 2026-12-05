@@ -49,7 +49,7 @@ from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_va
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
 from p"facts_summaries.dewy" import (fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_try_aborted fact_try_active fact_try_saw_rassert)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_index fact_preconds)
 from p"facts_text.dewy" import (fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_words_call)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
@@ -68,7 +68,7 @@ from p"place_routes.dewy" import (place_route)
 from p"predicate_facts.jo" import (fact_predicate_lambdas)
 from p"predicate_summaries.dewy" import (fact_predicate_apply fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (proof_call proof_exit ref_arm_publish result_activate result_exit result_publish)
-from p"proofs.jo" import (proof_active proof_decls result_active)
+from p"proofs.jo" import (proof_active proof_decls result_active result_contracts)
 from p"refine.jo" import (fact_pair_transient ref_pair_stmts ref_self_active refine_active refine_owners)
 from p"refine_transfers.dewy" import (ref_assume ref_check ref_fact_current_entry)
 from p"refine_metadata.dewy" import (refine_storage representation_type str_set_of)
@@ -150,7 +150,7 @@ fact_index_success=(n:CaptureWord @s:FactState index:CaptureWord length:CaptureW
     # (a membership summary's member pass reads the callee's normal exits, which a
     # failed check never reaches: facts_membership mem_pass_run)
     let passing=fact_speculating not=? 0 and mem_passing(fact_owner)
-    if not passing and (fact_speculating not=? 0 or fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {return}
+    if not passing and (fact_speculating not=? 0 or fact_try_active or fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC) {return}
     if proof_active and fact_owner >? 0 and proof_decls.has(CaptureWord(fns.ptr[fact_owner].decl)) {return}
     if index =? 0 or length =? 0 or not s.live {return}
     let ib=fact_bound(s index)
@@ -959,7 +959,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     # During loop speculation (outside summaries/ownership/proofs), an arm that
     # unconditionally returns (or breaks when exits are ignored) cannot reach the
     # backedge: skip evaluating that arm and assume the surviving branch in place.
-    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not mem_passing(fact_owner) and not ownership_fact_cleanup and ownership_decls.length =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active {
+    if fact_speculating >? 0 and (mark & FACT_VALUE) =? 0 and fact_summary_owner =? 0 and fact_summary_field =? 0 and not mem_passing(fact_owner) and not ownership_fact_cleanup and ownership_decls.length =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) {
         let tb=CaptureWord(nodes.ptr[n].b)
         let ec=CaptureWord(nodes.ptr[n].c)
         let back_only=ft_back_only()
@@ -978,7 +978,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     # Fast zero-clone trailed path for statement `if cond { ... return/break/continue }`:
     # mutate @s in place for the diverging then-arm and roll back for the else/fallthrough.
-    if (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not result_active and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
+    if (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
         let cn=CaptureWord(nodes.ptr[n].a)
         let sense=true
         let membership=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
@@ -2001,6 +2001,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let no_s=FactState(live=false)
         fact_cond_out(kid(n 0) @s @no_s true (fact_speculating =? 0) true);
         if fact_speculating =? 0 {
+            if fact_try_active {fact_try_aborted=true; return 0}
             capture_validated[0][n]=true
             let proven=not no_s.live or fact_range_assumed(n)
             if fact_probe_on {fact_probe_record(n proven)}
@@ -2012,6 +2013,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if id =? IN.static_assert {
         if nkids(n) =? 0 or fact_speculating >? 0 {return 0}
+        if fact_try_active {fact_try_aborted=true; return 0}
         capture_validated[0][n]=true
         capture_query[0]=true
         let paths=fact_condition(kid(n 0) s)
@@ -2031,6 +2033,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         return 0
     }
     if id =? IN.assert and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) and fact_speculating =? 0 and nkids(n) >? 0 {
+        if fact_try_active {fact_try_aborted=true; return 0}
         # (an unpacking's or a spread's length: proven, its check goes; unproven, it stays
         # where the scope allows a runtime check, and is an error elsewhere)
         capture_validated[0][n]=true
@@ -2050,8 +2053,14 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     if id =? IN.runtime_assert or id =? IN.assert {
         let no_s=FactState(live=false)
-        fact_cond_out(kid(n 0) @s @no_s true false true);
-        if fact_speculating =? 0 and id =? IN.runtime_assert and not s.live {assertion_refuted(kid(n 0) 0)}
+        let want_no=fact_speculating =? 0 and id =? IN.runtime_assert and fact_try_active
+        fact_cond_out(kid(n 0) @s @no_s true want_no true);
+        if fact_speculating =? 0 and id =? IN.runtime_assert {
+            if fact_try_active {
+                if not s.live {fact_try_aborted=true; return 0}
+                if no_s.live {fact_try_saw_rassert=true}
+            } else if not s.live {assertion_refuted(kid(n 0) 0)}
+        }
         # Messages execute only on failure, never on this success edge.
         return 0
     }

@@ -2,7 +2,7 @@ $runtime_checks
 
 from p"dewy_reader_types.dewy" import (EffectKind)
 from p"effect_types.dewy" import (EffectAtom EffectContract EffectEvent PlaceIdentity)
-from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effect_tree_facts effects_active loan_owners)
+from p"effects.jo" import (EffectBody EffectEventKey EffectPolicy EffectSummary effect_bodies effect_body_cache effect_body_owner effect_body_panics effect_bound_sites effect_bounds_proven effect_contracts effect_declared effect_event_index effect_final effect_footprints_only effect_for_marks effect_inference_busy effect_ix_locals effect_ix_nodes effect_limit effect_obligations effect_panics_demanded effect_plain_cache effect_policy effect_seen effect_serial effect_share_cache effect_solving effect_stack effect_summaries effect_syntax effect_value_cache effect_tree_facts effects_active loan_owners)
 from p"check.jo" import (FK_LAMBDA decl_infos fns globals main_fn)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"checks_thin.dewy" import (check_fn_body)
@@ -14,7 +14,7 @@ from p"int_cost_notes.dewy" import (int_cost_notes)
 from p"arena.jo" import (arena_fns)
 from p"effect_contracts.dewy" import (callable_base callable_contract effect_subst)
 from p"effect_lattice.dewy" import (effect_allows effect_excluded effect_rows_fit place_base)
-from p"effect_graph.dewy" import (effect_graph_reset effect_set_skip_local_reads effect_visit)
+from p"effect_graph.dewy" import (effect_graph_reset effect_set_skip_modes effect_visit)
 from p"effect_scan.dewy" import (effect_seen_bump effect_seen_ensure effect_seen_reset)
 from p"effect_classifiers.dewy" import (effect_library_reset)
 from p"facts.jo" import (fact_policy)
@@ -39,7 +39,7 @@ from p"witness_nodes.dewy" import wit_text
 # Effect demand and finalization; shared state has one owner in effects.jo.
 ControlWord:type=int64<overflow='wrap'>
 effects_reset=():>void=>$unsafe {
-    effect_set_skip_local_reads(false)
+    effect_set_skip_modes(false false false)
     effect_tree_facts=false
     effect_footprints_only=false
     effect_bodies=dict<int64 EffectBody>()
@@ -248,8 +248,8 @@ effect_root=(f:ControlWord):>bool=>$unsafe {
 # footprints, which discharging a failure cannot change. Discharging only
 # removes failures, so it is demanded only when the charged graph breaks a
 # contract (effect_contracts_hold); no other summary use reads failures.
-effect_settle_bounds=():>void=>$unsafe {
-    effect_body_cache=true
+effect_settle_bounds=(cache_bodies:bool=true):>void=>$unsafe {
+    effect_body_cache=cache_bodies
     effect_bound_sites=[]
     loop obligation in effect_obligations {effect_source_row(obligation.source);}
     loop f in [1..effect_limit) {
@@ -293,24 +293,43 @@ effects_finalize=():>void=>$unsafe {
     effect_final=true
     effect_graph_reset();
     let skip_reads=effect_obligations.length =? 0 and (ControlWord(effect_policy.prohibitions) & 1) =? 0
-    if skip_reads {
+    let skip_writes=effect_obligations.length =? 0 and (ControlWord(effect_policy.prohibitions) & 2) =? 0 and loan_owners.length =? 0 and arena_fns.length =? 0
+    let skip_panics=effect_obligations.length =? 0 and (ControlWord(effect_policy.prohibitions) & 32) =? 0 and not effect_panics_demanded
+    if skip_reads or skip_writes or skip_panics {
         loop ci in [1..effect_contracts.length) {
             let c=effect_contracts.ptr[ci]
-            if not c.open or c.variables.length >? 0 {skip_reads=false; break}
+            if not c.open or c.variables.length >? 0 {skip_reads=false; skip_writes=false; skip_panics=false; break}
             loop ex in c.exclusions {
-                if ex.kind =? 'read' {skip_reads=false; break}
+                let ek=ex.kind
+                if ek =? 'read' {skip_reads=false}
+                else if ek =? 'write' {skip_writes=false}
+                else if ek =? 'panic' {skip_panics=false}
             }
-            if not skip_reads {break}
+            if not skip_reads and not skip_writes and not skip_panics {break}
         }
     }
-    effect_set_skip_local_reads(skip_reads)
-    effect_settle_bounds();
+    effect_set_skip_modes(skip_reads skip_writes skip_panics)
+    effect_settle_bounds(not skip_panics);
     if effect_bound_sites.length >? 0 and effect_contracts_hold(false) {
         effect_bound_sites=[]
+        effect_set_skip_modes(false false false)
+        if skip_writes {
+            effect_limit=0
+            effect_summaries=[]
+            effect_bodies=dict<int64 EffectBody>()
+            effect_body_cache=false
+        }
         return
     }
     effect_discharge_bounds();
     effect_contracts_hold(true);
+    effect_set_skip_modes(false false false)
+    if skip_writes {
+        effect_limit=0
+        effect_summaries=[]
+        effect_bodies=dict<int64 EffectBody>()
+        effect_body_cache=false
+    }
 }
 effect_kind_bit=(k:EffectKind):>ControlWord=>{
     match k {

@@ -3,15 +3,18 @@ from p"expression_types.dewy" import (ntype)
 
 from p"effect_types.dewy" import (EffectAtom EffectEvent PlaceIdentity)
 from p"effect_library.jo" import (EffectClass effect_class_text)
-from p"effects.jo" import (EffectEdge effect_bound_sites effect_bounds_proven effect_limit effect_policy effect_summaries effects_active)
+from p"effects.jo" import (EffectEdge effect_bound_sites effect_bounds_proven effect_footprints_only effect_limit effect_policy effect_summaries effects_active)
 from p"dewy_reader_types.dewy" import (EffectKind)
-from p"check.jo" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns lib_dir locals)
+from p"check.jo" import (FK_INIT FK_PARTIAL LF_MUTPARAM fns globals lib_dir locals)
 from p"expr.jo" import (IN)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type)
 from p"ast.jo" import (NF_EXTERN NF_INBOUNDS NF_U64 RANGE_EXHAUSTION has_flag nodes)
-from p"types.jo" import (T_MATH_INT T_STR T_VOID fields prune struct_targ structs telem tkind types)
-from p"type_ops.dewy" import (fixed_len layout)
-from p"effect_graph.dewy" import (effect_add effect_declared_row effect_opaque)
+from p"types.jo" import (T_MATH_INT T_STR T_VOID fields is_int prune struct_targ structs telem tkind types)
+from p"type_ops.dewy" import (fixed_len int_policy layout zonk)
+from p"effect_graph.dewy" import (effect_add effect_declared_row effect_opaque effect_skip_panics)
+from p"exact_marks.dewy" import (exact_has_node)
+from p"node_store.dewy" import (node_aux2 node_op)
+from p"refine.jo" import (ref_predicates)
 from p"effect_classifiers.dewy" import (effect_library_class)
 from p"effect_control.dewy" import (effects_enable_tree_facts)
 from p"effect_values.dewy" import (effect_owner_record effect_scalar effect_signature_value effect_tree_value effect_value)
@@ -158,24 +161,342 @@ effect_cleanup=(f:EffectCostsWord t0:EffectCostsWord n:EffectCostsWord p:PlaceId
         if ownership_type(ft) {effect_cleanup(f ft n p depth + 1);}
     }
 }
+let ec_lb_sym:array<int64>=[]
+let ec_lb_lo:array<int64>=[]
+let ec_lb_hi:array<int64>=[]
+let ec_lb_n:EffectCostsWord=0
+effect_loop_bound_reset=():>void=>{ec_lb_n=0}
+effect_loop_bound_mark=():>EffectCostsWord=>ec_lb_n
+effect_loop_bound_pop=(saved:EffectCostsWord):>void=>{ec_lb_n=saved}
+effect_loop_bound_push=(sym:EffectCostsWord lo:EffectCostsWord hi:EffectCostsWord):>void=>$unsafe {
+    if ec_lb_n >=? ec_lb_sym.length {
+        let nc:EffectCostsWord=if ec_lb_sym.length >? 0 {ec_lb_sym.length * 2} else {16}
+        ec_lb_sym.resize(nc)
+        ec_lb_lo.resize(nc)
+        ec_lb_hi.resize(nc)
+    }
+    ec_lb_sym.ptr[ec_lb_n]=sym
+    ec_lb_lo.ptr[ec_lb_n]=lo
+    ec_lb_hi.ptr[ec_lb_n]=hi
+    ec_lb_n += 1
+}
+effect_const_i64=(n:EffectCostsWord depth:EffectCostsWord=0):>[bool EffectCostsWord]=>$unsafe {
+    if n <=? 0 or depth >? 4 {return [false 0]}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'int_lit' {
+        if has_flag(n NF_U64) {return [false 0]}
+        return [true EffectCostsWord(nd[0].ival)]
+    }
+    if k =? 'unary' and node_op(nd[0].op_ext) =? int32(59) {
+        let [ok v]=effect_const_i64(EffectCostsWord(nd[0].a) depth + 1)
+        if ok and v >=? -1073741824 and v <=? 1073741824 {return [true -v]}
+        return [false 0]
+    }
+    if k =? 'conv' and (nd[0].aux =? int32(0) or nd[0].aux =? int32(1)) {
+        let a=EffectCostsWord(nd[0].a)
+        let ta=prune(ntype(a))
+        let tn=prune(ntype(n))
+        if is_int(ta) and is_int(tn) and (tn =? T_MATH_INT or (types.ptr[tn].bits >=? types.ptr[ta].bits and (types.ptr[ta].sign =? types.ptr[tn].sign or (not types.ptr[ta].sign and types.ptr[tn].bits >? types.ptr[ta].bits)))) {
+            return effect_const_i64(a depth + 1)
+        }
+        return [false 0]
+    }
+    if k =? 'ident' and nd[0].aux =? int32(2) {
+        let g=EffectCostsWord(nd[0].sym)
+        if g >? 0 and g <? globals.length and globals.ptr[g].is_const {
+            return effect_const_i64(EffectCostsWord(globals.ptr[g].init) depth + 1)
+        }
+    }
+    [false 0]
+}
+const EC_LIM:EffectCostsWord=288230376151711744
+ec_type_bound=(t0:EffectCostsWord):>[bool EffectCostsWord EffectCostsWord]=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'int_' {
+        if t =? T_MATH_INT {return [false 0 0]}
+        let bits=EffectCostsWord(types.ptr[t].bits)
+        if bits >? 32 {return [false 0 0]}
+        if not types.ptr[t].sign {return [true 0 (EffectCostsWord(1) << bits) - 1]}
+        let half=EffectCostsWord(1) << (bits - 1)
+        return [true -half half - 1]
+    }
+    if k not=? 'refined' or types.ptr[t].bits =? -1 {return [false 0 0]}
+    let base=representation_type(t)
+    if types.ptr[base].kind not=? 'int_' or base =? T_MATH_INT {return [false 0 0]}
+    if not types.ptr[base].sign and types.ptr[base].bits =? 64 {return [false 0 0]}
+    let has_lo=false
+    let has_hi=false
+    let lo:EffectCostsWord=0
+    let hi:EffectCostsWord=0
+    let bits=EffectCostsWord(types.ptr[base].bits)
+    if bits <=? 32 {
+        has_lo=true; has_hi=true
+        if not types.ptr[base].sign {lo=0; hi=(EffectCostsWord(1) << bits) - 1}
+        else {let half=EffectCostsWord(1) << (bits - 1); lo=-half; hi=half - 1}
+    } else if not types.ptr[base].sign {has_lo=true; lo=0}
+    loop atom in ref_predicates.ptr[EffectCostsWord(types.ptr[t].st)] {
+        if atom.a.unsigned or atom.b.unsigned {continue}
+        if atom.a.kind =? 0 and atom.a.path.length =? 0 and atom.a.offset =? 0 and atom.b.kind =? 1 and atom.b.path.length =? 0 and atom.b.offset =? 0 {
+            let v=EffectCostsWord(atom.b.value)
+            if v <? -EC_LIM or v >? EC_LIM {continue}
+            let op=atom.op
+            if op =? 'lt' {if not has_hi or v - 1 <? hi {hi=v - 1; has_hi=true}}
+            else if op =? 'le' {if not has_hi or v <? hi {hi=v; has_hi=true}}
+            else if op =? 'gt' {if not has_lo or v + 1 >? lo {lo=v + 1; has_lo=true}}
+            else if op =? 'ge' {if not has_lo or v >? lo {lo=v; has_lo=true}}
+            else if op =? 'eq' {
+                if not has_lo or v >? lo {lo=v; has_lo=true}
+                if not has_hi or v <? hi {hi=v; has_hi=true}
+            }
+        } else if atom.b.kind =? 0 and atom.b.path.length =? 0 and atom.b.offset =? 0 and atom.a.kind =? 1 and atom.a.path.length =? 0 and atom.a.offset =? 0 {
+            let v=EffectCostsWord(atom.a.value)
+            if v <? -EC_LIM or v >? EC_LIM {continue}
+            let op=atom.op
+            if op =? 'lt' {if not has_lo or v + 1 >? lo {lo=v + 1; has_lo=true}}
+            else if op =? 'le' {if not has_lo or v >? lo {lo=v; has_lo=true}}
+            else if op =? 'gt' {if not has_hi or v - 1 <? hi {hi=v - 1; has_hi=true}}
+            else if op =? 'ge' {if not has_hi or v <? hi {hi=v; has_hi=true}}
+            else if op =? 'eq' {
+                if not has_lo or v >? lo {lo=v; has_lo=true}
+                if not has_hi or v <? hi {hi=v; has_hi=true}
+            }
+        }
+    }
+    if has_lo and has_hi and lo <=? hi and lo >=? -EC_LIM and hi <=? EC_LIM {return [true lo hi]}
+    [false 0 0]
+}
+ec_eval_bound=(n:EffectCostsWord depth:EffectCostsWord):>[bool EffectCostsWord EffectCostsWord]=>$unsafe {
+    if n <=? 0 or depth >? 24 {return [false 0 0]}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'int_lit' {
+        if has_flag(n NF_U64) {return [false 0 0]}
+        let v=EffectCostsWord(nd[0].ival)
+        if v >=? -EC_LIM and v <=? EC_LIM {return [true v v]}
+        return [false 0 0]
+    }
+    if k =? 'ident' {
+        if exact_has_node(n) {return [false 0 0]}
+        if nd[0].aux =? int32(1) {
+            let sym=EffectCostsWord(nd[0].sym)
+            let i=ec_lb_n
+            loop i >? 0 {
+                i -= 1
+                if ec_lb_sym.ptr[i] =? sym {return [true ec_lb_lo.ptr[i] ec_lb_hi.ptr[i]]}
+            }
+            let [ok lt_lo lt_hi]=ec_type_bound(EffectCostsWord(locals.ptr[sym].type))
+            if ok {return [true lt_lo lt_hi]}
+            return ec_type_bound(ntype(n))
+        }
+        if nd[0].aux =? int32(2) {
+            let g=EffectCostsWord(nd[0].sym)
+            if g >? 0 and g <? globals.length and globals.ptr[g].is_const {
+                let [ok v]=effect_const_i64(EffectCostsWord(globals.ptr[g].init) 0)
+                if ok and v >=? -EC_LIM and v <=? EC_LIM {return [true v v]}
+            }
+            if g >? 0 and g <? globals.length {
+                let [ok gt_lo gt_hi]=ec_type_bound(EffectCostsWord(globals.ptr[g].type))
+                if ok {return [true gt_lo gt_hi]}
+            }
+            return ec_type_bound(ntype(n))
+        }
+        return [false 0 0]
+    }
+    if k =? 'index' and nd[0].b not=? 0 {
+        if exact_has_node(n) {return [false 0 0]}
+        let ia=EffectCostsWord(nd[0].a)
+        let [ok1 l1 h1]=ec_type_bound(ntype(n))
+        if ok1 {return [true l1 h1]}
+        let arr_t=representation_type(ntype(ia))
+        if tkind(arr_t) =? 'fixed' or tkind(arr_t) =? 'array' {
+            return ec_type_bound(telem(arr_t))
+        }
+        return [false 0 0]
+    }
+    if k =? 'unary' and node_op(nd[0].op_ext) =? int32(59) {
+        let bt=representation_type(ntype(n))
+        if is_int(bt) and int_policy(bt) =? 0 {
+            let [ok l h]=ec_eval_bound(EffectCostsWord(nd[0].a) depth + 1)
+            if ok and l >=? -EC_LIM and h <=? EC_LIM {return [true -h -l]}
+        }
+        return [false 0 0]
+    }
+    if k =? 'conv' and (nd[0].aux =? int32(0) or nd[0].aux =? int32(1) or nd[0].aux =? int32(14) or nd[0].aux =? int32(21)) {
+        let a=EffectCostsWord(nd[0].a)
+        let aux=nd[0].aux
+        let ta=representation_type(ntype(a))
+        let tn=representation_type(ntype(n))
+        if is_int(ta) and is_int(tn) {
+            let wide_ok=tn =? T_MATH_INT or (types.ptr[tn].bits >=? types.ptr[ta].bits and (types.ptr[ta].sign =? types.ptr[tn].sign or (not types.ptr[ta].sign and types.ptr[tn].bits >? types.ptr[ta].bits)))
+            if wide_ok or ((aux =? int32(1) or aux =? int32(21)) and types.ptr[tn].sign and types.ptr[tn].bits =? 64) {
+                let [ok l h]=ec_eval_bound(a depth + 1)
+                if ok {return [true l h]}
+            }
+        }
+        return [false 0 0]
+    }
+    if k =? 'binary' and nd[0].aux =? int32(0) {
+        let bt=representation_type(ntype(n))
+        if not is_int(bt) or int_policy(bt) not=? 0 {return [false 0 0]}
+        if not exact_has_node(n) and bt not=? T_MATH_INT and not (types.ptr[bt].sign and types.ptr[bt].bits =? 64) {return [false 0 0]}
+        let op=node_op(nd[0].op_ext)
+        let na=EffectCostsWord(nd[0].a)
+        let nb=EffectCostsWord(nd[0].b)
+        if op =? int32(63) {
+            let [ok2 l2 h2]=ec_eval_bound(nb depth + 1)
+            if ok2 and l2 =? h2 and l2 >=? 0 and l2 <=? EC_LIM {return [true 0 l2]}
+            let [ok1 l1 h1]=ec_eval_bound(na depth + 1)
+            if ok1 and l1 =? h1 and l1 >=? 0 and l1 <=? EC_LIM {return [true 0 l1]}
+            if ok1 and ok2 {
+                if l1 >=? -1 and h1 <=? 0 {return [true min(0 l2) max(0 h2)]}
+                if l2 >=? -1 and h2 <=? 0 {return [true min(0 l1) max(0 h1)]}
+            }
+            return [false 0 0]
+        }
+        if op =? int32(65) {
+            let [ok1 l1 h1]=ec_eval_bound(na depth + 1)
+            if not ok1 {return [false 0 0]}
+            let [ok2 l2 h2]=ec_eval_bound(nb depth + 1)
+            if not ok2 {return [false 0 0]}
+            if l1 >=? -536870912 and h1 <=? 536870911 and l2 >=? -536870912 and h2 <=? 536870911 {
+                let p:EffectCostsWord=1
+                loop p <=? 536870912 and (l1 <? -p or h1 >=? p or l2 <? -p or h2 >=? p) {p=p << 1}
+                if l1 >=? 0 and l2 >=? 0 {return [true 0 p - 1]}
+                return [true -p p - 1]
+            }
+            return [false 0 0]
+        }
+        if op not=? int32(58) and op not=? int32(59) and op not=? int32(60) and op not=? int32(61) and op not=? int32(62) and op not=? int32(67) and op not=? int32(68) {return [false 0 0]}
+        let [ok1 l1 h1]=ec_eval_bound(na depth + 1)
+        if not ok1 {return [false 0 0]}
+        let [ok2 l2 h2]=ec_eval_bound(nb depth + 1)
+        if not ok2 {return [false 0 0]}
+        if op =? int32(58) {
+            let lo=l1 + l2; let hi=h1 + h2
+            if lo >=? -EC_LIM and hi <=? EC_LIM {return [true lo hi]}
+        } else if op =? int32(59) {
+            let lo=l1 - h2; let hi=h1 - l2
+            if lo >=? -EC_LIM and hi <=? EC_LIM {return [true lo hi]}
+        } else if op =? int32(60) {
+            if l1 >=? -2147483647 and h1 <=? 2147483647 and l2 >=? -2147483647 and h2 <=? 2147483647 {
+                let p1=l1 * l2; let p2=l1 * h2; let p3=h1 * l2; let p4=h1 * h2
+                let lo=min(min(p1 p2) min(p3 p4))
+                let hi=max(max(p1 p2) max(p3 p4))
+                if lo >=? -EC_LIM and hi <=? EC_LIM {return [true lo hi]}
+            }
+        } else if op =? int32(61) {
+            if l1 >=? 0 and l2 =? h2 and l2 >? 0 {return [true l1 // l2 h1 // l2]}
+        } else if op =? int32(62) {
+            if l1 >=? 0 and l2 =? h2 and l2 >? 0 {return [true 0 l2 - 1]}
+        } else if op =? int32(67) {
+            if l1 >=? 0 and h1 <=? 268435456 and l2 =? h2 and l2 >=? 0 and l2 <=? 28 {return [true l1 << l2 h1 << l2]}
+        } else if op =? int32(68) {
+            if l2 =? h2 and l2 >=? 0 and l2 <=? 62 {return [true l1 >> l2 h1 >> l2]}
+        }
+        return [false 0 0]
+    }
+    if not exact_has_node(n) and (k =? 'field' or k =? 'call') {return ec_type_bound(ntype(n))}
+    [false 0 0]
+}
+effect_note_let_bound=(sym:EffectCostsWord init:EffectCostsWord):>void=>$unsafe {
+    if init <=? 0 {return}
+    let [ok lo hi]=ec_eval_bound(init 0)
+    if ok {effect_loop_bound_push(sym lo hi)}
+}
+effect_index_discharged=(n:EffectCostsWord):>bool=>$unsafe {
+    if has_flag(n NF_INBOUNDS) {return true}
+    let ix:EffectCostsWord=EffectCostsWord(nodes.ptr[n].b)
+    let t=representation_type(ntype(EffectCostsWord(nodes.ptr[n].a)))
+    if tkind(t) not=? 'fixed' {return false}
+    let flen=fixed_len(t)
+    if nodes.ptr[ix].kind =? 'int_lit' and not has_flag(ix NF_U64) and nodes.ptr[ix].ival >=? 0 and nodes.ptr[ix].ival <? flen {return true}
+    let it=prune(ntype(ix))
+    if types.ptr[it].kind =? 'int_' and not types.ptr[it].sign and EffectCostsWord(types.ptr[it].bits) <? 32 and (1 << EffectCostsWord(types.ptr[it].bits)) <=? flen {return true}
+    let [ok lo hi]=ec_eval_bound(ix 0)
+    ok and lo >=? 0 and hi <? flen
+}
+effect_refine_proved=(n:EffectCostsWord):>bool=>$unsafe {
+    let t=zonk(EffectCostsWord(node_aux2(nodes.ptr[n].op_ext)))
+    if types.ptr[t].kind not=? 'refined' or types.ptr[t].bits =? -1 {return false}
+    let base=representation_type(t)
+    if types.ptr[base].kind not=? 'int_' or (not types.ptr[base].sign and types.ptr[base].bits =? 64) {return false}
+    let preds=ref_predicates.ptr[EffectCostsWord(types.ptr[t].st)]
+    if preds.length =? 0 {return false}
+    let [ok lo hi]=ec_eval_bound(EffectCostsWord(nodes.ptr[n].a) 0)
+    if not ok {return false}
+    loop atom in preds {
+        if atom.a.unsigned or atom.b.unsigned {return false}
+        if atom.a.kind =? 0 and atom.a.path.length =? 0 and atom.a.offset =? 0 and atom.b.kind =? 1 and atom.b.path.length =? 0 and atom.b.offset =? 0 {
+            let v=EffectCostsWord(atom.b.value)
+            let op=atom.op
+            if op =? 'lt' {if not (hi <? v) {return false}}
+            else if op =? 'le' {if not (hi <=? v) {return false}}
+            else if op =? 'gt' {if not (lo >? v) {return false}}
+            else if op =? 'ge' {if not (lo >=? v) {return false}}
+            else if op =? 'eq' {if not (lo =? v and hi =? v) {return false}}
+            else if op =? 'ne' {if not (hi <? v or lo >? v) {return false}}
+            else {return false}
+        } else if atom.b.kind =? 0 and atom.b.path.length =? 0 and atom.b.offset =? 0 and atom.a.kind =? 1 and atom.a.path.length =? 0 and atom.a.offset =? 0 {
+            let v=EffectCostsWord(atom.a.value)
+            let op=atom.op
+            if op =? 'lt' {if not (lo >? v) {return false}}
+            else if op =? 'le' {if not (lo >=? v) {return false}}
+            else if op =? 'gt' {if not (hi <? v) {return false}}
+            else if op =? 'ge' {if not (hi <=? v) {return false}}
+            else if op =? 'eq' {if not (lo =? v and hi =? v) {return false}}
+            else if op =? 'ne' {if not (hi <? v or lo >? v) {return false}}
+            else {return false}
+        } else {return false}
+    }
+    true
+}
+effect_refine_discharged=(n:EffectCostsWord):>bool=>$unsafe {
+    if effect_skip_panics or effect_footprints_only {return true}
+    effect_refine_proved(n)
+}
+effect_narrow_proved=(n:EffectCostsWord):>bool=>$unsafe {
+    let tn=representation_type(ntype(n))
+    if types.ptr[tn].kind not=? 'int_' or tn =? T_MATH_INT {return false}
+    let [ok lo hi]=ec_eval_bound(EffectCostsWord(nodes.ptr[n].a) 0)
+    if not ok {return false}
+    let bits=EffectCostsWord(types.ptr[tn].bits)
+    if types.ptr[tn].sign {
+        if bits =? 64 {return true}
+        let half=EffectCostsWord(1) << (bits - 1)
+        return lo >=? -half and hi <? half
+    }
+    if lo <? 0 {return false}
+    if bits =? 64 {return true}
+    hi <? (EffectCostsWord(1) << bits)
+}
+effect_narrow_discharged=(n:EffectCostsWord):>bool=>$unsafe {
+    if effect_skip_panics or effect_footprints_only {return true}
+    effect_narrow_proved(n)
+}
 # An element access can fail unless its index is proven in bounds: by the
 # checker (a constant into a fixed array, a generated in-bounds index), by an
 # unsigned index type covering a fixed array, or by the owner body's facts.
 effect_bounds=(f:EffectCostsWord n:EffectCostsWord):>void=>$unsafe {
-    if has_flag(n NF_INBOUNDS) or effect_bounds_proven.has(n) {return}
+    if effect_skip_panics or effect_footprints_only or has_flag(n NF_INBOUNDS) or effect_bounds_proven.has(n) {return}
     let ix:EffectCostsWord=EffectCostsWord(nodes.ptr[n].b)
     let t=representation_type(ntype(EffectCostsWord(nodes.ptr[n].a)))
     if tkind(t) =? 'fixed' {
         if nodes.ptr[ix].kind =? 'int_lit' and not has_flag(ix NF_U64) and nodes.ptr[ix].ival >=? 0 and nodes.ptr[ix].ival <? fixed_len(t) {return}
         let it=prune(ntype(ix))
         if types.ptr[it].kind =? 'int_' and not types.ptr[it].sign and EffectCostsWord(types.ptr[it].bits) <? 32 and (1 << EffectCostsWord(types.ptr[it].bits)) <=? fixed_len(t) {return}
+        if ec_lb_n >? 0 {
+            let [ok lo hi]=ec_eval_bound(ix 0)
+            if ok and lo >=? 0 and hi <? fixed_len(t) {return}
+        }
     }
     effect_failure(f n);
 }
 # A possible failure at n (an index, a divisor, a refinement check) unless the
 # owner body's facts discharge it; the facts probe answers each site.
 effect_failure=(f:EffectCostsWord n:EffectCostsWord):>void=>$unsafe {
-    if effect_bounds_proven.has(n) or fact_range_assumed(n) {return}
+    if effect_skip_panics or effect_footprints_only or effect_bounds_proven.has(n) or fact_range_assumed(n) {return}
     effect_bound_sites.push([f n]);
     effect_add(f EffectEvent[EffectAtom['panic'] n]);
 }

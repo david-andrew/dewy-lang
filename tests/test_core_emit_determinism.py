@@ -22,7 +22,7 @@ pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]), p
 
 # Default builds align functions to 64 bytes, so only release builds can land a run off its
 # 32-byte phase; two release programs keep that from depending on one program's cut sizes.
-PROGRAMS = [('dunes', []), ('paddle', ['--release']), ('controls', []), ('controls', ['--release'])]
+PROGRAMS = [('dunes', []), ('paddle', ['--release']), ('netpong', []), ('controls', ['--release'])]
 
 
 def build(compiler, name, flags, output, workers):

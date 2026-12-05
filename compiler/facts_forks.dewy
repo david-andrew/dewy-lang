@@ -9,6 +9,7 @@ from p"expr.jo" import (CV)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"facts.jo" import (FACT_CAP FACT_CONTRACT FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_VALUE FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_SELF_BOUND FACT_SIB_BOUND FactDifference FactForkEntry FactKeyParam FactProjection FactState fact_covered fact_fork_entries fact_fork_nodes fact_key_names fact_key_params fact_name_parallel_arrays fact_owner fact_parallel_bounds fact_pending fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_validated)
+from p"facts_guards.dewy" import (fact_try_aborted fact_try_active)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -109,6 +110,7 @@ fact_seed_note=(creator:ForkWord lam:ForkWord):>void=>{
 # bounded relaxations for k <= 16 captured terms. A general closure (fact_seed_lambdas) may
 # be created at more than one evaluation: each record keeps only what every one gave.
 fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
+    if fact_try_active {fact_try_aborted=true; return}
     let f=ForkWord(nodes.ptr[lam].sym)
     if f <=? 0 or f >=? fns.length {return}
     let general=fact_general_forks.has(lam) and not fact_inline_forks.has(lam)
@@ -227,6 +229,7 @@ fact_parallel_range_bound=(r:ForkWord @s:FactState t:ForkWord):>FactBound=>$unsa
 }
 fact_parallel_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or not fact_parallel_array(n) {return}
+    if fact_try_active {fact_try_aborted=true; return}
     let f=ForkWord(nodes.ptr[kid(n 1)].sym)
     if f <=? 0 or fns.ptr[f].params.length not=? 1 {return}
     let t=fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))
@@ -274,6 +277,7 @@ fact_key_callback=(n:ForkWord):>ForkWord=>$unsafe {
 # hulls its bound and keeps only rows both give. O(captures).
 fact_key_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or base =? 0 {return}
+    if fact_try_active {fact_try_aborted=true; return}
     let lam=fact_key_callback(n)
     let f=ForkWord(nodes.ptr[lam].sym)
     let entry=fact_fork_entries.get(lam) ?? FactForkEntry()

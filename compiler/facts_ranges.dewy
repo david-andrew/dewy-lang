@@ -29,7 +29,7 @@ from p"facts_elements.dewy" import (fact_found_payload fact_index_carried)
 from p"facts_joins.dewy" import (fact_join fact_known_none)
 from p"facts_library.dewy" import (fact_clamped)
 from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_precond_collecting fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_lift_range)
 from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_range_close fact_map_val_close fact_map_val_open fact_map_val_round_reset)
 from p"facts_probes.dewy" import (fact_probe_record)
@@ -111,6 +111,7 @@ fact_range_assumed=(n:RangeWord):>bool=>$unsafe {
 }
 fact_range_exhaustion=(n:RangeWord entry:FactState first:RangeWord second:RangeWord edges:FactLoop):>void=>$unsafe {
     if not fact_open_range(n) or fact_speculating not=? 0 or fact_summary_owner not=? 0 {return}
+    if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
     fact_validated[n]=true
     let t=fact_type(RangeWord(locals.ptr[RangeWord(nodes.ptr[n].sym)].type))
     let start=fact_bound(entry first)
@@ -274,6 +275,7 @@ fact_narrow_check=(n:RangeWord @s:FactState value:RangeWord):>bool=>$unsafe {
         return proven
     }
     if proven or n =? fact_covered or not s.live or not (fact_policy =? 'RequireStatic' or fact_query) {return proven}
+    if fact_try_active {fact_try_aborted=true; return false}
     if not unsigned and fact_precond_collecting and fact_precond_lift_range(n @s value low high lc hc) {return true}
     let upper=hc not=? 1 and (lc not=? 0 or hc =? 0)
     let side=wit_side(value RangeWord(nodes.ptr[n].a))

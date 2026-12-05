@@ -398,12 +398,34 @@ lx_skip_str=(i0:LexHelpWord raw:bool):>int64=>$unsafe {
     -1
 }
 
+lx_indent_err=(q:LexHelpWord base:LexHelpWord top:LexHelpWord ind:LexHelpWord):>void=>$unsafe {
+    if q <? -999999 {lx_indent_err(0 0 0 0); return}
+    let mn=mixed_indent_note()
+    if (mn as array<uint8>).length >? 0 {lx_err(q "inconsistent indentation{mn}")}
+    let lv:array<int64>=[]
+    if lx_ctx.length =? 1 and (base >=? lx_indents.length or lx_indents.ptr[base] not=? 0) {lv.push(0)}
+    loop k in [base..lx_indents.length) {lv.push(lx_indents.ptr[k])}
+    if top not=? lx_indents.ptr[LexHelpWord(lx_indents.length) - 1] {lv.push(top)}
+    let at=""
+    loop j in 0.. and v in lv {
+        if j >? 0 and j =? lv.length - 1 {at="{at} or "}
+        else if j >? 0 {at="{at}, "}
+        at="{at}{v}"
+    }
+    lx_err(q "this line is indented {ind} spaces, which matches no line above it: a line goes at the same place as one of the lines before it, indented {at}")
+}
+
 lx_line_start=():>void=>$unsafe {
     let p=lx_p
+    let n=LexHelpWord(lx_n)
     loop true {
         let ind:LexHelpWord=0
         let q=LexHelpWord(lx_i)
         let lx_i0=q
+        if p[q] =? 32 {
+            loop q + 8 <=? n and ((p + q) as ptr<uint64>)[0] =? uint64(0x2020202020202020) {q += 8; ind += 8}
+            if q + 4 <=? n and ((p + q) as ptr<uint32>)[0] =? uint32(0x20202020) {q += 4; ind += 4}
+        }
         loop true {
             let c=p[q]
             if c =? 32 {ind += 1}
@@ -413,24 +435,32 @@ lx_line_start=():>void=>$unsafe {
             q += 1
         }
         let c=p[q]
-        if q >=? lx_n {lx_i=q; return}
+        if q >=? n {lx_i=q; return}
         if c =? 10 or c =? 35 {
-            if c =? 35 {q=__find_newline(p q lx_n)}
-            if q <? lx_n {q += 1}
+            if c =? 35 {q=__find_newline(p q n)}
+            if q <? n {q += 1}
             lx_i=q
             continue
         }
         lx_i=q
         lx_line_indent=ind
-        if q >? lx_i0 and p[lx_i0] =? 9 {lx_tab_indent=true}
-        else if q >? lx_i0 and p[lx_i0] =? 32 {lx_space_indent=true}
-        if not lx_top_block() {return}
-        let base=lx_top_base()
+        if q >? lx_i0 {
+            let c0=p[lx_i0]
+            if c0 =? 32 {lx_space_indent=true}
+            else if c0 =? 9 {lx_tab_indent=true}
+        }
+        let ctx_top=LexHelpWord(lx_ctx.ptr[LexHelpWord(lx_ctx.length) - 1])
+        if ctx_top & 1 =? 0 {return}
         let top=lx_indents.ptr[LexHelpWord(lx_indents.length) - 1]
+        if ind =? top and lx_ctx.length =? 1 {
+            lx_line_tok0=lx_count
+            return
+        }
         if ind >? top {
             lx_indents.push(ind)
             lx_emit('indent' q 0)
         } else {
+            let base=(ctx_top >> 1) & 0x7FFFFF
             loop lx_indents.length >? base and ind <? lx_indents.ptr[LexHelpWord(lx_indents.length) - 1] {
                 lx_indents.pop();
                 lx_emit('dedent' q 0)
@@ -441,19 +471,7 @@ lx_line_start=():>void=>$unsafe {
                 return
             }
             if ind not=? lx_indents.ptr[LexHelpWord(lx_indents.length) - 1] {
-                let mn=mixed_indent_note()
-                if (mn as array<uint8>).length >? 0 {lx_err(q "inconsistent indentation{mn}")}
-                let lv:array<int64>=[]
-                if lx_ctx.length =? 1 and (base >=? lx_indents.length or lx_indents.ptr[base] not=? 0) {lv.push(0)}
-                loop k in [base..lx_indents.length) {lv.push(lx_indents.ptr[k])}
-                if top not=? lx_indents.ptr[LexHelpWord(lx_indents.length) - 1] {lv.push(top)}
-                let at=""
-                loop j in 0.. and v in lv {
-                    if j >? 0 and j =? lv.length - 1 {at="{at} or "}
-                    else if j >? 0 {at="{at}, "}
-                    at="{at}{v}"
-                }
-                lx_err(q "this line is indented {ind} spaces, which matches no line above it: a line goes at the same place as one of the lines before it, indented {at}")
+                lx_indent_err(q base top ind)
             }
         }
         lx_line_tok0=lx_count

@@ -1,6 +1,7 @@
 $runtime_checks
 from p"integer_conversions.dewy" import (integer_constant)
 from p"checker_state.dewy" import (local_outer)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_U64 has_flag kid nkids nodes)
@@ -18,11 +19,11 @@ from p"exact_static_widths.dewy" import (exact_tv_get exact_tw_get exact_type_wi
 from p"expr.jo" import (CV IN)
 
 from p"facts_values.dewy" import (fact_domain)
-from p"lower_scalars.dewy" import (positive_modulus)
 from p"refine.jo" import (ref_predicates)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound)
 from p"types.jo" import (T_MATH_INT is_int prune telem tkind tsize types)
 from p"util.jo" import (files name_of pos_file)
+from p"@lib/core/str.jo" import (ends_with starts_with)
 from p"word_overflow.dewy" import (math_word_overflow)
 
 # Endpoint arithmetic keeps the frozen twin's machine-word behaviour: every
@@ -180,14 +181,14 @@ ecb_ident=(n:CountWord):>FactBound=>$unsafe {
 ecb_call=(n:CountWord):>FactBound=>$unsafe {
     if n <? -999999 {return ecb_call(0)}
     let out=FactBound(wide=true)
-    if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {
-        let modulus:CountWord=positive_modulus(n)
-        if modulus >? 0 {return FactBound(0 modulus - 1)}
-        return out
-    }
+    if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return out}
     let f=CountWord(nodes.ptr[n].sym)
     let d=CountWord(fns.ptr[f].decl)
-    if d >? 0 and prune(CountWord(fns.ptr[f].ret)) =? T_MATH_INT and files.ptr[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/math_int.jo" {
+    if d >? 0 {
+        let rt=CountWord(fns.ptr[f].ret)
+        if rt =? T_MATH_INT or (rt >? CountWord(tb_prim_hi) and prune(rt) =? T_MATH_INT) {
+        let mp=files.ptr[pos_file(nodes.ptr[d].pos)].path
+        if (mp as array<uint8>).length =? (lib_dir as array<uint8>).length + 12 and starts_with(mp lib_dir) and ends_with(mp "/math_int.jo") {
         let name=name_of(CountWord(nodes.ptr[d].name))
         let na=nkids(n)
         if na =? 1 and name =? "abs" {
@@ -228,17 +229,23 @@ ecb_call=(n:CountWord):>FactBound=>$unsafe {
                 }
             }
         }
+        }
+        }
     }
     out
 }
 
 ecb_binary=(n:CountWord):>FactBound=>$unsafe {
     if n <? -999999 {return ecb_binary(0)}
-    let modulus:CountWord=positive_modulus(n)
-    if modulus >? 0 {return FactBound(0 modulus - 1)}
     let out=FactBound(wide=true)
     if nodes.ptr[n].aux not=? 0 {return out}
-    let op=cx_token_values.ptr[CountWord(node_op(nodes.ptr[n].op_ext))]
+    let oe=nodes.ptr[n].op_ext
+    let op_id=node_op(oe)
+    if op_id =? int32<overflow='wrap'>(62) and node_aux2(oe) =? -1 {
+        let [known divisor]=integer_constant(CountWord(nodes.ptr[n].b))
+        if known and divisor >? 0 {return FactBound(0 divisor - 1)}
+    }
+    let op=cx_token_values.ptr[CountWord(op_id)]
     if op =? 'plus' or op =? 'minus' {
         let a=exact_count_bound(CountWord(nodes.ptr[n].a))
         let b=exact_count_bound(CountWord(nodes.ptr[n].b))
@@ -332,54 +339,97 @@ ecb_other=(n:CountWord t:CountWord):>FactBound=>$unsafe {
         if rk =? 'str_' {return FactBound(0 281474976710655)}
         return out
     }
-    let modulus:CountWord=positive_modulus(n)
-    if modulus >? 0 {return FactBound(0 modulus - 1)}
     out
+}
+
+ecb_wide_type=(n:CountWord):>FactBound=>$unsafe {
+    if exact_has_node(n) {return FactBound(wide=true)}
+    let nt=CountWord(nodes.ptr[n].type)
+    if nt <=? CountWord(tb_prim_hi) {
+        if is_int(nt) and nt not=? T_MATH_INT and (types.ptr[nt].sign or types.ptr[nt].bits <? 64) {return fact_domain(nt)}
+        return FactBound(wide=true)
+    }
+    let t=exact_representation(nt)
+    if types.ptr[prune(nt)].kind =? 'refined' {
+        let allow_len=not dir_assumed_bounds_any or (nodes.ptr[n].pos >? 0 and not dir_assumed_bounds_file(CountWord(nodes.ptr[n].pos) >> 40))
+        let r=exact_count_refined(nt allow_len)
+        if not r.wide {
+            if is_int(t) and t not=? T_MATH_INT and not exact_count_fits(r.lo r.hi t) {return FactBound(wide=true)}
+            return r
+        }
+    }
+    if is_int(t) and t not=? T_MATH_INT and (types.ptr[t].sign or types.ptr[t].bits <? 64) {return fact_domain(t)}
+    FactBound(wide=true)
 }
 
 exact_count_bound=(n:CountWord):>FactBound=>$unsafe {
     if n =? 0 {return FactBound(wide=true)}
-    if nodes.ptr[n].kind =? 'int_lit' {
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' {
         if has_flag(n NF_U64) and nodes.ptr[n].ival <? 0 {return FactBound(wide=true)}
         return FactBound(nodes.ptr[n].ival nodes.ptr[n].ival)
     }
+    if k =? 'ident' {
+        let ax=nodes.ptr[n].aux
+        if ax =? int32(1) {
+            let l=CountWord(nodes.ptr[n].sym)
+            let flags=CountWord(locals.ptr[l].flags)
+            if flags & LF_CAPTURE =? 0 and flags & (LF_ASSIGNED | LF_MUTPARAM | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {
+                return ecb_wide_type(n)
+            }
+        } else if ax not=? int32(2) {
+            return ecb_wide_type(n)
+        }
+    } else if k =? 'call' {
+        if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return ecb_wide_type(n)}
+        let rt=CountWord(fns.ptr[CountWord(nodes.ptr[n].sym)].ret)
+        if rt not=? T_MATH_INT and rt <=? CountWord(tb_prim_hi) {return ecb_wide_type(n)}
+    } else if k not=? 'binary' and k not=? 'conv' and k not=? 'unary' and k not=? 'block' and k not=? 'if_' and k not=? 'intrinsic' {
+        return ecb_wide_type(n)
+    }
     if exact_count_bounds.length =? 0 and ecb_used >? 0 {ecb_clear()}
+    let slot_h:CountWord=-1
     if ecb_mask >? 0 {
         let mask=ecb_mask
         let kp=ecb_keys_p
         let h=(n xor (n >> 8)) & mask
         loop true {
-            let k=CountWord(kp[h])
-            if k =? 0 {break}
-            if k =? n {return exact_count_bounds.ptr[CountWord(ecb_vals_p[h]) - 1]}
+            let ek=CountWord(kp[h])
+            if ek =? 0 {slot_h=h; break}
+            if ek =? n {return exact_count_bounds.ptr[CountWord(ecb_vals_p[h]) - 1]}
             h=(h + 1) & mask
         }
     }
     let out=FactBound(wide=true)
-    if (ecb_used + 1) * 2 >? ecb_mask + 1 {ecb_grow()}
     let slot=exact_count_bounds.length
     exact_count_bounds.push(out)
-    let mask=ecb_mask
-    let kp=ecb_keys_p
-    let h=(n xor (n >> 8)) & mask
-    loop kp[h] not=? int32(0) {h=(h + 1) & mask}
-    kp[h]=int32<overflow='wrap'>(n)
-    ecb_vals_p[h]=int32<overflow='wrap'>(slot + 1)
+    if slot_h <? 0 or (ecb_used + 1) * 2 >? ecb_mask + 1 {
+        if (ecb_used + 1) * 2 >? ecb_mask + 1 {ecb_grow()}
+        let mask=ecb_mask
+        let kp=ecb_keys_p
+        let h=(n xor (n >> 8)) & mask
+        loop kp[h] not=? int32(0) {h=(h + 1) & mask}
+        slot_h=h
+    }
+    ecb_keys_p[slot_h]=int32<overflow='wrap'>(n)
+    ecb_vals_p[slot_h]=int32<overflow='wrap'>(slot + 1)
     ecb_used += 1
-    let k=nodes.ptr[n].kind
-    let t=exact_representation(ntype(n))
+    let nt=CountWord(nodes.ptr[n].type)
+    let t=if nt <=? CountWord(tb_prim_hi) {nt} else {exact_representation(nt)}
     match k {
         <'ident'> => {out=ecb_ident(n)}
         <'binary'> => {out=ecb_binary(n)}
         <'call'> => {out=ecb_call(n)}
         _ => {out=ecb_other(n t)}
     }
-    if out.wide and not exact_has_node(n) and types.ptr[prune(ntype(n))].kind =? 'refined' {
-        let allow_len=not dir_assumed_bounds_any or (nodes.ptr[n].pos >? 0 and not dir_assumed_bounds_file(CountWord(nodes.ptr[n].pos) >> 40))
-        out=exact_count_refined(ntype(n) allow_len)
+    if not exact_has_node(n) {
+        if out.wide and nt >? CountWord(tb_prim_hi) and types.ptr[prune(nt)].kind =? 'refined' {
+            let allow_len=not dir_assumed_bounds_any or (nodes.ptr[n].pos >? 0 and not dir_assumed_bounds_file(CountWord(nodes.ptr[n].pos) >> 40))
+            out=exact_count_refined(nt allow_len)
+        }
+        if out.wide and is_int(t) and t not=? T_MATH_INT and (types.ptr[t].sign or types.ptr[t].bits <? 64) {out=fact_domain(t)}
+        if not out.wide and is_int(t) and t not=? T_MATH_INT and not exact_count_fits(out.lo out.hi t) {out=FactBound(wide=true)}
     }
-    if out.wide and is_int(t) and t not=? T_MATH_INT and not exact_has_node(n) and (types.ptr[t].sign or types.ptr[t].bits <? 64) {out=fact_domain(t)}
-    if not out.wide and is_int(t) and t not=? T_MATH_INT and not exact_has_node(n) and not exact_count_fits(out.lo out.hi t) {out=FactBound(wide=true)}
     exact_count_bounds.ptr[slot]=out
     out
 }

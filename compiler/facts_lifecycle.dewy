@@ -13,19 +13,24 @@ from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts.jo" import (FactProbeRun)
 from p"facts.jo" import (FactKeyParam)
 from p"facts.jo" import (FactForkEntry)
-from p"ast.jo" import (NF_GLOBAL NF_INBOUNDS has_flag kid lists nkids nodes set_list)
-from p"node_store.dewy" import (Node)
-from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals locals)
+from p"ast.jo" import (NF_EXCL_FIRST NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_STEP has_flag kid lists nkids nodes set_list)
+from p"node_store.dewy" import (Node node_with_aux2)
+from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals locals)
 from p"directives.jo" import (dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_sites dir_value)
 from p"directive_queries.dewy" import (dir_index dir_uniform_runtime)
 from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_unavailable loan_owners)
-from p"exact.jo" import (exact_count_nodes exact_marks exact_owners exact_proof_demands exact_shader_owners exact_stores)
+from p"exact.jo" import (exact_count_nodes exact_marks exact_measure_on exact_owners exact_proof_demands exact_range_meta exact_ranges exact_rep_demands exact_shader_owners exact_stores)
 from p"exact_finalization.dewy" import (exact_finish)
 from p"exact_lifecycle.dewy" import (exact_reset)
-from p"exact_marks.dewy" import (exact_decided exact_has_store)
+from p"exact_marks.dewy" import (exact_decide exact_decided exact_has_node exact_has_store)
+from p"exact_check_hooks.dewy" import (exact_representation)
+from p"exact_static_widths.dewy" import (exact_width_bits)
+from p"effect_costs.dewy" import (ec_eval_bound effect_const_i64 effect_index_discharged effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_proved effect_note_let_bound effect_refine_proved)
+from p"panic_inventory.dewy" import (panic_literal_step)
+from p"type_ops.dewy" import (zonk)
 from p"exact_preparation.dewy" import (exact_shader_demand)
 from p"exact_fact_transfer.dewy" import (exact_fact_store)
 from p"expr.jo" import (CV IN)
@@ -40,7 +45,7 @@ from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
-from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed)
+from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
@@ -59,9 +64,9 @@ from p"proof_ops.dewy" import (proof_erase proof_exit proof_prepare result_exit)
 from p"refine_rare.dewy" import (ref_named_locals)
 from p"refine.jo" import (ref_predicates ref_union_arms refine_active refine_entry refine_owners refine_requests)
 from p"refine_transfers.dewy" import (ref_capture_links refine_fact_entry)
-from p"refine_metadata.dewy" import (is_total_dict ref_wrapped_check)
+from p"refine_metadata.dewy" import (is_total_dict ref_wrapped_check representation_type)
 from p"refinement_types.dewy" import (FACT_MIN FactBound FactPolicy FactTerm)
-from p"types.jo" import (tkind types)
+from p"types.jo" import (T_U64 tkind types)
 from p"util.jo" import (err_held err_held_on err_notes errors_only more_errors quiet_errors)
 from p"diagnostic_exit.dewy" import (fatal stop)
 from p"error_display.dewy" import (err_flush)
@@ -228,8 +233,12 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
         let n=work.pop()
         if n =? 0 or fact_dead_refinements.has(n) {continue}
         fact_dead_refinements[n]=true
+        if fact_try_active {fact_try_dead_ref.push(n)}
         if nodes.ptr[n].kind =? 'lambda' {continue}
-        if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {fact_validated[n]=true}
+        if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
+            if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
+            fact_validated[n]=true
+        }
         fact_slice_push_children(@work n)
     }
 }
@@ -256,6 +265,281 @@ fact_terms_reset=():>void=>$unsafe {
         fact_terms.truncate(1)
         fact_terms.ptr[0]=FactTerm()
     }
+}
+
+let fl_iv_sk:array<int8>=[]
+let fl_iv_sn:array<int64>=[]
+let fl_iv_en:array<int64>=[]
+let fl_iv_elo:array<int64>=[]
+let fl_iv_ehi:array<int64>=[]
+let fo_first_ob:LifeWord=0
+
+fact_local_iv_fast_ok=():>bool=>$unsafe {
+    let n=fo_first_ob
+    if n <=? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'conv' {
+        let aux=nodes.ptr[n].aux
+        if aux =? int32(int64(CV.refinement)) {
+            let rt=zonk(LifeWord(node_aux2(nodes.ptr[n].op_ext)))
+            if types.ptr[rt].kind not=? 'refined' or types.ptr[rt].bits =? -1 {return false}
+            return types.ptr[representation_type(rt)].kind =? 'int_'
+        }
+        return aux =? int32(int64(CV.int_)) or exact_has_store(n)
+    }
+    if k =? 'index' {
+        return tkind(representation_type(ntype(LifeWord(nodes.ptr[n].a)))) =? 'fixed'
+    }
+    false
+}
+
+fact_local_iv_walk=(n:LifeWord depth:LifeWord is_exact_owner:bool):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    if depth >? 64 {return false}
+    if n <? exact_marks.length and (exact_marks.ptr[n] & uint8(128)) not=? uint8(0) {return false}
+    if n <? exact_rep_demands.length and exact_rep_demands.ptr[n] {return false}
+    if is_exact_owner and exact_has_node(n) {
+        if exact_representation(ntype(n)) not=? T_U64 {
+            let [ok lo hi]=ec_eval_bound(n 0)
+            if ok {
+                fl_iv_en.push(n); fl_iv_elo.push(lo); fl_iv_ehi.push(hi)
+            }
+        }
+    }
+    let k=nodes.ptr[n].kind
+    if k not=? 'conv' and exact_has_store(n) and not exact_decided(n) {return false}
+    if k =? 'lambda' {return true}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux =? int32(1) {
+            let l=LifeWord(nodes.ptr[n].sym)
+            if l >? 0 and (LifeWord(locals.ptr[l].flags) & LF_ALIAS) not=? 0 and locals.ptr[l].alias not=? 0 {return false}
+        }
+        return true
+    }
+    if k =? 'block' {
+        let saved=effect_loop_bound_mark()
+        let nk=LifeWord(nodes.ptr[n].nlist)
+        let l0=LifeWord(nodes.ptr[n].list)
+        loop i in [LifeWord(0)..nk) {
+            if not fact_local_iv_walk(LifeWord(lists.ptr[l0 + i]) depth + 1 is_exact_owner) {
+                effect_loop_bound_pop(saved)
+                return false
+            }
+        }
+        effect_loop_bound_pop(saved)
+        return true
+    }
+    if k =? 'vardecl' {
+        let init=LifeWord(nodes.ptr[n].b)
+        if init not=? 0 and not fact_local_iv_walk(init depth + 1 is_exact_owner) {return false}
+        if not has_flag(n NF_GLOBAL) and nodes.ptr[n].sym >? 0 and init not=? 0 and nodes.ptr[n].nlist =? 0 {
+            let l=LifeWord(nodes.ptr[n].sym)
+            let lfl=LifeWord(locals.ptr[l].flags)
+            if (lfl & (LF_ASSIGNED | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED | LF_ALIAS)) =? 0 and is_int(prune(LifeWord(locals.ptr[l].type))) {
+                effect_note_let_bound(l init)
+            }
+        }
+        return true
+    }
+    if k =? 'for_' {
+        if fact_open_range(n) {return false}
+        let it=LifeWord(nodes.ptr[n].a)
+        if fact_stepped_loop(n) and not panic_literal_step(it) {return false}
+        if nodes.ptr[n].aux =? 0 and nodes.ptr[it].kind =? 'range' {
+            let ra=LifeWord(nodes.ptr[it].a)
+            let rb=LifeWord(nodes.ptr[it].b)
+            let rc=LifeWord(nodes.ptr[it].c)
+            if ra not=? 0 and not fact_local_iv_walk(ra depth + 1 is_exact_owner) {return false}
+            if rb not=? 0 and not fact_local_iv_walk(rb depth + 1 is_exact_owner) {return false}
+            if rc not=? 0 and not fact_local_iv_walk(rc depth + 1 is_exact_owner) {return false}
+            let saved=effect_loop_bound_mark()
+            let l=LifeWord(nodes.ptr[n].sym)
+            if l >? 0 and rb not=? 0 and not has_flag(it NF_EXCL_FIRST) {
+                let lfl=LifeWord(locals.ptr[l].flags)
+                if (lfl & (LF_ASSIGNED | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ADDR | LF_EXPOSED)) =? 0 {
+                    let [ok_a va]=effect_const_i64(ra)
+                    if ok_a {
+                        let [ok_b vb]=effect_const_i64(rb)
+                        if ok_b {
+                            let incl=has_flag(it NF_INCLUSIVE)
+                            let ok_r=false
+                            let lo:LifeWord=0
+                            let hi:LifeWord=0
+                            if not has_flag(it NF_STEP) {
+                                lo=va
+                                hi=if incl {vb} else {vb - 1}
+                                ok_r=true
+                            } else if rc not=? 0 {
+                                let [ok_c vc]=effect_const_i64(rc)
+                                if ok_c and vc not=? va {
+                                    if vc >? va {
+                                        lo=va; hi=if incl {vb} else {vb - 1}; ok_r=true
+                                    } else {
+                                        lo=if incl {vb} else {vb + 1}; hi=va; ok_r=true
+                                    }
+                                }
+                            }
+                            if ok_r and lo <=? hi and lo >=? -1073741824 and hi <=? 1073741824 {
+                                let lt=prune(LifeWord(locals.ptr[l].type))
+                                if lt =? T_MATH_INT or (types.ptr[lt].kind =? 'int_' and (types.ptr[lt].sign or lo >=? 0)) {
+                                    effect_loop_bound_push(l lo hi)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let ok=fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner)
+            effect_loop_bound_pop(saved)
+            return ok
+        }
+        if not fact_local_iv_walk(it depth + 1 is_exact_owner) {return false}
+        return fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner)
+    }
+    if k =? 'index' {
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner) {return false}
+        let nk=LifeWord(nodes.ptr[n].nlist)
+        if nk >? 0 {
+            let l0=LifeWord(nodes.ptr[n].list)
+            loop i in [LifeWord(0)..nk) {
+                if not fact_local_iv_walk(LifeWord(lists.ptr[l0 + i]) depth + 1 is_exact_owner) {return false}
+            }
+        }
+        if not has_flag(n NF_INBOUNDS) and fact_bounded_index(n) {
+            if effect_index_discharged(n) {fl_iv_sk.push(int8(1)); fl_iv_sn.push(n)}
+            else {return false}
+        }
+        return true
+    }
+    if k =? 'conv' {
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+        if ff_integer_demand(n) {return false}
+        let aux=nodes.ptr[n].aux
+        if exact_has_store(n) and not exact_decided(n) {
+            if (exact_marks.ptr[n] & uint8(32)) not=? uint8(0) {return false}
+            if effect_narrow_proved(n) {fl_iv_sk.push(int8(3)); fl_iv_sn.push(n)}
+            else {return false}
+        }
+        if aux =? int32(int64(CV.refinement)) {
+            if effect_refine_proved(n) {fl_iv_sk.push(int8(2)); fl_iv_sn.push(n)}
+            else {return false}
+        } else if aux =? int32(int64(CV.arr2fixed)) {
+            return false
+        } else if aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and ref_union_arms.has(n) {
+            return false
+        } else if aux =? int32(int64(CV.int_)) and prune(ntype(LifeWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT {
+            if not effect_narrow_proved(n) {return false}
+        }
+        return true
+    }
+    if k =? 'binary' {
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner) {return false}
+        if nodes.ptr[n].aux =? 0 {
+            let op=node_op(nodes.ptr[n].op_ext)
+            if (op =? int32(61) or op =? int32(62)) and is_int(ntype(LifeWord(nodes.ptr[n].b))) and not fact_literal_nonzero(LifeWord(nodes.ptr[n].b)) {return false}
+            if fact_shift_obliged(n) {return false}
+        }
+        return true
+    }
+    if k =? 'assign' {
+        if node_op(nodes.ptr[n].op_ext) not=? int32(47) and is_exact_owner {return false}
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+        if not fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner) {return false}
+        if fact_shift_obliged(n) {return false}
+        return true
+    }
+    if k =? 'call' or k =? 'intrinsic' {
+        if fact_obligation_node(n) {return false}
+    }
+    let mask=LifeWord(isolation_children(k))
+    if mask =? 0 {return true}
+    if mask <? 0 {mask=7 | 16 | 32}
+    if (mask & 1) not=? 0 and not fact_local_iv_walk(LifeWord(nodes.ptr[n].a) depth + 1 is_exact_owner) {return false}
+    if (mask & 2) not=? 0 {
+        let saved=effect_loop_bound_mark()
+        let ok=fact_local_iv_walk(LifeWord(nodes.ptr[n].b) depth + 1 is_exact_owner)
+        effect_loop_bound_pop(saved)
+        if not ok {return false}
+    }
+    if (mask & 4) not=? 0 {
+        let saved=effect_loop_bound_mark()
+        let ok=fact_local_iv_walk(LifeWord(nodes.ptr[n].c) depth + 1 is_exact_owner)
+        effect_loop_bound_pop(saved)
+        if not ok {return false}
+    }
+    if (mask & 16) not=? 0 {
+        let nk=LifeWord(nodes.ptr[n].nlist)
+        let l0=LifeWord(nodes.ptr[n].list)
+        loop i in [LifeWord(0)..nk) {
+            if not fact_local_iv_walk(LifeWord(lists.ptr[l0 + i]) depth + 1 is_exact_owner) {return false}
+        }
+    }
+    if (mask & 32) not=? 0 and (nodes.ptr[n].op_ext >> uint32(8)) not=? uint32(0) {
+        let nk2=LifeWord(nkids2(n))
+        loop i in [LifeWord(0)..nk2) {
+            if not fact_local_iv_walk(LifeWord(kid2(n i)) depth + 1 is_exact_owner) {return false}
+        }
+    }
+    true
+}
+
+fact_local_interval_decide=(f:LifeWord):>bool=>$unsafe {
+    if not fact_local_iv_fast_ok() {return false}
+    let body=LifeWord(fns.ptr[f].body)
+    if body <=? 0 {return false}
+    if fl_iv_sk.length >? 0 {fl_iv_sk.truncate(0)}
+    if fl_iv_sn.length >? 0 {fl_iv_sn.truncate(0)}
+    if fl_iv_en.length >? 0 {fl_iv_en.truncate(0)}
+    if fl_iv_elo.length >? 0 {fl_iv_elo.truncate(0)}
+    if fl_iv_ehi.length >? 0 {fl_iv_ehi.truncate(0)}
+    let is_exact_owner=exact_owners.length >? 0 and exact_owners.has(f)
+    effect_loop_bound_reset()
+    let ok=fact_local_iv_walk(body 0 is_exact_owner)
+    effect_loop_bound_reset()
+    if not ok {return false}
+    loop i in [LifeWord(0)..fl_iv_sk.length) {
+        let kind=fl_iv_sk.ptr[i]
+        let cn=LifeWord(fl_iv_sn.ptr[i])
+        if kind =? int8(1) {
+            dir_index(cn true)
+        } else if kind =? int8(2) {
+            let rt=zonk(LifeWord(node_aux2(nodes.ptr[cn].op_ext)))
+            nodes.ptr[cn].op_ext=node_with_aux2(nodes.ptr[cn].op_ext int32(rt))
+            nodes.ptr[cn].ival=1
+            fact_validated[cn]=true
+        } else if kind =? int8(3) {
+            exact_decide(cn true)
+        }
+    }
+    if fl_iv_en.length >? 0 {
+        loop i in [LifeWord(0)..fl_iv_en.length) {
+            let cn=LifeWord(fl_iv_en.ptr[i])
+            if cn >=? LifeWord(exact_ranges.length) {
+                let n1:LifeWord=cn + 1
+                let nl:LifeWord=LifeWord(nodes.length)
+                let need:LifeWord=(if n1 >? nl {n1} else {nl}) + 2048
+                exact_ranges.resize(need)
+                exact_range_meta.resize(need)
+            }
+            let lo=LifeWord(fl_iv_elo.ptr[i])
+            let hi=LifeWord(fl_iv_ehi.ptr[i])
+            let flags:LifeWord=(if lo >=? 0 {1} else {0}) | (if lo >? FACT_MIN {2} else {0})
+            let old=LifeWord(exact_range_meta.ptr[cn])
+            if old & 4 not=? 0 {flags &= old}
+            exact_range_meta.ptr[cn]=uint8(flags | 4)
+            let cur=LifeWord(exact_ranges.ptr[cn])
+            if cur >=? 0 {
+                let low:LifeWord=if lo <? 0 {-(lo + 1)} else {lo}
+                let high:LifeWord=if hi <? 0 {-(hi + 1)} else {hi}
+                let mag:LifeWord=if low >? high {low} else {high}
+                let width=exact_width_bits(uint64<overflow='wrap'>(mag))
+                if width >? cur {exact_ranges.ptr[cn]=int8<overflow='wrap'>(width)}
+            }
+        }
+    }
+    true
 }
 
 fact_decide_body=(f:LifeWord):>void=>$unsafe {
@@ -507,7 +791,7 @@ facts_finalize=():>void=>$unsafe {
         fact_panic_collect=true
         if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
         let uniform_defer=not dir_obligations and not ide_on and not dir_forced and (exact_proof_demands.length =? 0 or not exact_proof_demands.has(f)) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
-        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not result_active and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged(LifeWord(fns.ptr[f].body))) {
+        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged(LifeWord(fns.ptr[f].body))) {
             if not uniform_defer and fact_panic_collect {
                 fact_panic_sites[f]=fact_panic_pending
                 if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
@@ -532,6 +816,11 @@ facts_finalize=():>void=>$unsafe {
         fact_terms_reset()
         if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
         if fact_member_candidate(f) and fact_member_decide(f) {
+            fact_policy=previous_policy
+            ic_restore(icb)
+            continue
+        }
+        if (f >=? 0 and f <? nf and (ffp[f] & uint8(18)) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and not dir_obligations and not ide_on and not wit_measure and not exact_measure_on and not effect_panics_demanded and not fact_precond_collecting and (fact_preconds.length =? 0 or not fact_preconds.has(f)) and fact_fork_entries.length =? 0 and fact_parallel_bounds.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 and (exact_shader_owners.length =? 0 or not exact_shader_owners.has(f)) and nd_mutable_signatures.length =? 0 and fact_local_interval_decide(f) {
             fact_policy=previous_policy
             ic_restore(icb)
             continue
@@ -1043,6 +1332,7 @@ fo_push_panic=(n:LifeWord):>void=>$unsafe {
 
 fact_obliged=(n0:LifeWord):>bool=>$unsafe {
     let nn:LifeWord=nodes.length
+    fo_first_ob=0
     if n0 <=? 0 or n0 >=? nn {return false}
     if not fo_kind_ready {fo_init_bits()}
     let base:LifeWord=fo_stk_top
@@ -1137,9 +1427,9 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
             em_n=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}; em_p=exact_marks.ptr
             stp=fo_stk_p; scap=fo_stk_cap
             if ob {
-                if fact_deferred_proving {fo_stk_top=base; return true}
+                if fact_deferred_proving {fo_first_ob=n; fo_stk_top=base; return true}
                 let policy=dir_policy(nd[0].pos)
-                if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE or dir_obligations or ide_on or dir_forced {fo_stk_top=base; return true}
+                if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE or dir_obligations or ide_on or dir_forced {fo_first_ob=n; fo_stk_top=base; return true}
                 np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nd=np + n
                 discovery_deferred[0]=true
             }

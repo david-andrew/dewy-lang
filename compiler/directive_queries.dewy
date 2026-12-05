@@ -4,7 +4,7 @@ from p"ast.jo" import (kid nkids nodes)
 from p"directives.jo" import (dir_code_any dir_code_by_inst DIR_DEFAULT DIR_IMPLICIT DIR_PROTOTYPE DIR_RUNTIME DIR_STATIC dir_assumed_bounds_any dir_bounds_files dir_bounds_gen dir_copies_any dir_entry_positions dir_find dir_forced dir_mixed_files dir_name_assumed_bounds dir_name_copies dir_name_prototype dir_name_runtime dir_prior_static dir_proven dir_scopes dir_scopes_gen dir_uniform_files dir_value)
 from p"directive_code.dewy" import (dir_code_current dir_code_never_static dir_code_policy)
 from p"facts.jo" import (fact_member_failed fact_member_shared fact_policy fact_speculating)
-from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_unproven fact_precond_armed fact_precond_collecting)
+from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_unproven fact_precond_armed fact_precond_collecting fact_try_aborted fact_try_active fact_try_allow_rt fact_try_proven fact_try_proven_old fact_try_saw_unproven)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"util.jo" import (files pos_file pos_in_lib)
 
@@ -62,8 +62,32 @@ dir_policy=(p:DirWord):>DirWord=>{
     if static {DIR_STATIC} else {DIR_IMPLICIT}
 }
 # Every analyzed visit of an index must prove it before its check is dropped.
-dir_index=(n:DirWord proven:bool):>void=>{
+dir_index=(n:DirWord proven:bool):>void=>$unsafe {
     if fact_speculating >? 0 {return}
+    if fact_try_active {
+        if not proven {
+            if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME {
+                let had=dir_proven.has(n)
+                let old_st:int8=if not had {int8(0)} else if dir_proven[n] {int8(2)} else {int8(1)}
+                if old_st not=? int8(1) {
+                    fact_try_proven.push(n)
+                    fact_try_proven_old.push(old_st)
+                    dir_proven[n]=false
+                }
+                if fact_call_retry_armed {fact_call_retry_unproven.push(n)}
+                fact_try_saw_unproven=true
+                return
+            }
+            fact_try_aborted=true
+            return
+        }
+        if not dir_proven.has(n) {
+            dir_proven[n]=true
+            fact_try_proven.push(n)
+            fact_try_proven_old.push(int8(0))
+        }
+        return
+    }
     if not proven and fact_member_shared {fact_member_failed=true}
     if not proven {
         if fact_call_retry_armed or fact_precond_armed or fact_precond_collecting {fact_call_retry_unproven.push(n)}

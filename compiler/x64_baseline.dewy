@@ -7,11 +7,11 @@ $runtime_checks
 # the ordinary IR lowering pipeline with identical semantics.
 
 from p"arena.jo" import (arena_runtime_ready)
-from p"checker_state.dewy" import (local_env_off)
+from p"checker_state.dewy" import (SK local_env_off prelude_sym)
 from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_INDEX_CAPTURED NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists nkids nkids2 nodes)
 from p"callback_ops.dewy" import (callback_key)
 from p"callback_specialize.jo" import (callback_calls)
-from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq value_equal_fns want_loop_watch)
+from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP decl_infos fns globals lib_dir locals modules runtime_memeq runtime_streq syms value_equal_fns want_loop_watch)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_constant_queries.dewy" import (sa_fits)
@@ -2950,7 +2950,9 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
         let op=cx_token_values.ptr[BlWord(node_op(nodes.ptr[n].op_ext))]
         if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
-            return bl_exact_2word_ok(BlWord(nodes.ptr[n].a)) and bl_exact_2word_ok(BlWord(nodes.ptr[n].b))
+            let a:BlWord=BlWord(nodes.ptr[n].a)
+            let b0:BlWord=BlWord(nodes.ptr[n].b)
+            return (bl_exact_2word_ok(a) and bl_exact_2word_ok(b0)) or (bl_exact_3word_ok(a) and bl_exact_3word_ok(b0))
         }
         if exact_bits(n) >? 128 {return false}
         let a:BlWord=BlWord(nodes.ptr[n].a)
@@ -2976,7 +2978,7 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
                 return bl_scan_node(a) and bl_scan_node(b0)
             }
             if exact_bits(n) <=? 64 and bl_exact_1word_ok(a) and bl_exact_1word_ok(b0) {return true}
-            return false
+            return (bl_hdr_in_lib or bl_scan_loops =? 0) and bl_exact_2word_ok(a) and bl_exact_2word_ok(b0)
         }
         return false
     }
@@ -2984,6 +2986,65 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
     if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? 59 {return bl_exact_2word_ok(BlWord(nodes.ptr[n].a))}
     if k =? 'exprstmt' or (k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)))) {
         return bl_exact_2word_ok(BlWord(nodes.ptr[n].a))
+    }
+    false
+}
+
+bl_exact_3word_ok=(n:BlWord):>bool=>$unsafe {
+    if n <=? 0 {return false}
+    if n <? exact_marks.length and (BlWord(exact_marks.ptr[n]) & 128) not=? 0 {return false}
+    if exact_join_blocks.length >? 0 and exact_join_blocks.has(n) {return false}
+    if not exact_has_node(n) {
+        let t=exact_representation(ntype(n))
+        return t not=? T_MATH_INT and bl_type_ok(t) and vc(t) =? VC_INT and bl_scan_node(n)
+    }
+    if exact_bits(n) <=? 128 and bl_exact_2word_ok(n) {return true}
+    if bl_scan_loops >? 0 {
+        bl_scan_exact_in_loop=true
+        bl_scan_exact_wide_in_loop=true
+    }
+    if (exact_word_reads.length >? 0 and exact_word_reads.has(n)) or (exact_progress_math.length >? 0 and exact_progress_math.has(n)) {return false}
+    bl_scan_nodes += 1
+    let k=nodes.ptr[n].kind
+    if k =? 'binary' and nodes.ptr[n].aux =? 0 {
+        let op=cx_token_values.ptr[BlWord(node_op(nodes.ptr[n].op_ext))]
+        let a:BlWord=BlWord(nodes.ptr[n].a)
+        let b0:BlWord=BlWord(nodes.ptr[n].b)
+        if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
+            return bl_exact_3word_ok(a) and bl_exact_3word_ok(b0)
+        }
+        if exact_bits(n) >? 192 {return false}
+        if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' {
+            return bl_exact_3word_ok(a) and bl_exact_3word_ok(b0)
+        }
+        if op =? 'shl' or op =? 'shr' {
+            let [known_c lit_c]=integer_constant(b0)
+            if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 {
+                return bl_exact_3word_ok(a)
+            }
+            return false
+        }
+        return false
+    }
+    if exact_bits(n) >? 192 {return false}
+    if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? 59 {return bl_exact_3word_ok(BlWord(nodes.ptr[n].a))}
+    if k =? 'exprstmt' or (k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)))) {
+        return bl_exact_3word_ok(BlWord(nodes.ptr[n].a))
+    }
+    false
+}
+
+bl_exact_has_wide3=(n:BlWord):>bool=>$unsafe {
+    if n <=? 0 or not exact_has_node(n) {return false}
+    if exact_bits(n) >? 128 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'exprstmt' or k =? 'unary' or (k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)))) {
+        return bl_exact_has_wide3(BlWord(nodes.ptr[n].a))
+    }
+    if k =? 'binary' and nodes.ptr[n].aux =? 0 {
+        let op=cx_token_values.ptr[BlWord(node_op(nodes.ptr[n].op_ext))]
+        if op =? 'shl' or op =? 'shr' {return bl_exact_has_wide3(BlWord(nodes.ptr[n].a))}
+        return bl_exact_has_wide3(BlWord(nodes.ptr[n].a)) or bl_exact_has_wide3(BlWord(nodes.ptr[n].b))
     }
     false
 }
@@ -3010,7 +3071,7 @@ bl_exact_low_ok=(n:BlWord):>bool=>$unsafe {
     if k =? 'exprstmt' or (k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)))) {
         return bl_exact_low_ok(BlWord(nodes.ptr[n].a))
     }
-    bl_exact_1word_ok(n) or bl_exact_2word_ok(n)
+    bl_exact_1word_ok(n) or bl_exact_2word_ok(n) or bl_exact_3word_ok(n)
 }
 
 bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
@@ -3036,7 +3097,8 @@ bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
                 if bl_exact_1word_ok(BlWord(nodes.ptr[rn].a)) and bl_exact_1word_ok(BlWord(nodes.ptr[rn].b)) {return true}
             }
             if bl_exact_1word_ok(ln) and bl_exact_1word_ok(rn) {return true}
-            return bl_exact_2word_ok(ln) and bl_exact_2word_ok(rn)
+            if bl_exact_2word_ok(ln) and bl_exact_2word_ok(rn) {return true}
+            return bl_exact_3word_ok(ln) and bl_exact_3word_ok(rn)
         }
         if exact_bits(n) >? 64 {return false}
         if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' {
@@ -3052,7 +3114,8 @@ bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
                     return bl_exact_2word_ok(a)
                 }
             }
-            return bl_exact_is_u64_leaf(a) and bl_exact_is_u64_leaf(b0) and bl_scan_node(a) and bl_scan_node(b0)
+            if bl_exact_is_u64_leaf(a) and bl_exact_is_u64_leaf(b0) and bl_scan_node(a) and bl_scan_node(b0) {return true}
+            return (bl_hdr_in_lib or bl_scan_loops =? 0) and bl_exact_2word_ok(a) and bl_exact_2word_ok(b0)
         }
         if op =? 'shl' or op =? 'shr' {
             let b0:BlWord=BlWord(nodes.ptr[n].b)
@@ -3090,7 +3153,7 @@ bl_exact_store_ok=(e:BlWord):>bool=>$unsafe {
         let bnd=positive_bound(source  true)
         if bnd >=? 0 and sa_fits(bnd  t) {proven=true}
     }
-    if proven {return bl_exact_low_ok(source) or bl_exact_2word_ok(source)}
+    if proven {return bl_exact_low_ok(source) or bl_exact_2word_ok(source) or bl_exact_3word_ok(source)}
     loop exact_has_node(source) and (nodes.ptr[source].kind =? 'exprstmt' or (nodes.ptr[source].kind =? 'conv' and (nodes.ptr[source].aux =? int32(int64(CV.int_)) or nodes.ptr[source].aux =? int32(int64(CV.none_))))) {
         source=BlWord(nodes.ptr[source].a)
     }
@@ -3130,7 +3193,7 @@ bl_exact_store_ok=(e:BlWord):>bool=>$unsafe {
             }
         }
     }
-    bl_exact_1word_ok(source) or bl_exact_2word_ok(source)
+    bl_exact_1word_ok(source) or bl_exact_2word_ok(source) or bl_exact_3word_ok(source)
 }
 
 bl_exact_float_ok=(a:BlWord):>bool=>$unsafe {
@@ -3705,6 +3768,12 @@ bl_scan_assign=(e:BlWord):>bool=>$unsafe {
 bl_ref_term_ok=(term:RefTerm base:BlWord call_e:BlWord):>bool=>$unsafe {
     let k=term.kind
     let plen=term.path.length
+    if base =? T_MATH_INT {
+        if plen not=? 0 {return false}
+        if k =? 0 {return true}
+        if k =? 1 {return not term.unsigned and term.value >=? -4611686018427387904 and term.value <=? 4611686018427387903}
+        return false
+    }
     if plen >? 1 or (plen =? 1 and term.path.ptr[0] not=? -1) {return false}
     if k =? 1 {return plen =? 0}
     if k =? 0 {
@@ -3754,12 +3823,13 @@ bl_refinement_ok=(e:BlWord call_e:BlWord):>bool=>$unsafe {
     if rt <=? 0 or types.ptr[rt].kind not=? 'refined' {return false}
     let base=representation_type(rt)
     let bk=types.ptr[base].kind
-    if not ((base not=? T_MATH_INT and is_int(base) and (bl_tinfo(base) & 13) =? 5) or bk =? 'array' or bk =? 'fixed') {return false}
+    if not ((is_int(base) and (base =? T_MATH_INT or (bl_tinfo(base) & 13) =? 5)) or bk =? 'array' or bk =? 'fixed') {return false}
     let st:BlWord=BlWord(types.ptr[rt].st)
     if st <? 0 or st >=? ref_predicates.length {return false}
     loop atom in ref_predicates.ptr[st] {
         if atom.op not=? 'lt' and atom.op not=? 'le' and atom.op not=? 'ne' {return false}
         if atom.a.offset not=? 0 {return false}
+        if base =? T_MATH_INT and atom.b.offset not=? 0 {return false}
         if not bl_ref_term_ok(atom.a  base  call_e) or not bl_ref_term_ok(atom.b  base  call_e) {return false}
     }
     true
@@ -4816,7 +4886,7 @@ bl_scan_node_slow=(e:BlWord):>bool=>$unsafe {
             let aux=nodes.ptr[e].aux
             let sym:BlWord=BlWord(nodes.ptr[e].sym)
             if aux =? 1 {return sym >? 0 and (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) not=? 0}
-            if aux =? 0 {
+            if aux =? 0 or aux =? 3 {
                 if sym <=? 0 or fns.ptr[sym].cabi or fns.ptr[sym].has_env {return false}
                 if (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) =? 0 {return false}
                 bl_scan_managed=true
@@ -4908,7 +4978,6 @@ bl_scan_node_slow=(e:BlWord):>bool=>$unsafe {
                 else if (linfo & 64) not=? 0 {
                     let op=cx_token_values.ptr[BlWord(node_op(nodes.ptr[e].op_ext))]
                     if op not=? 'plus' and op not=? 'minus' and op not=? 'star' and op not=? 'slash' and op not=? 'percent' and op not=? 'amp' and op not=? 'pipe' and op not=? 'caret' and op not=? 'shl' and op not=? 'shr' and op not=? 'eq' and op not=? 'ne' and op not=? 'lt' and op not=? 'le' and op not=? 'gt' and op not=? 'ge' {return false}
-                    if pos_in_lib(nodes.ptr[e].pos) and (op =? 'shl' or op =? 'shr') and not (bl_is_small_math(a) and nodes.ptr[b0].kind =? 'int_lit' and not has_flag(b0 NF_U64) and nodes.ptr[b0].ival >=? 0 and nodes.ptr[b0].ival <? 64 and (op =? 'shr' or bl_is_small_math(e))) {return false}
                     if (op =? 'amp' or op =? 'pipe' or op =? 'caret') and bl_scan_loops >? 0 and not (bl_is_small_math(a) and bl_is_small_math(b0)) {bl_scan_math_bit_in_loop=true}
                 }
             }
@@ -5165,7 +5234,6 @@ bl_sp_binary_slow=(e:BlWord aux:BlWord op_tok:BlWord at0:BlWord et0:BlWord):>boo
             if op not=? 'plus' and op not=? 'minus' and op not=? 'star' and op not=? 'slash' and op not=? 'percent' and op not=? 'amp' and op not=? 'pipe' and op not=? 'caret' and op not=? 'shl' and op not=? 'shr' and op not=? 'eq' and op not=? 'ne' and op not=? 'lt' and op not=? 'le' and op not=? 'gt' and op not=? 'ge' {return false}
             let a:BlWord=BlWord(nodes.ptr[e].a)
             let b0:BlWord=BlWord(nodes.ptr[e].b)
-            if pos_in_lib(nodes.ptr[e].pos) and (op =? 'shl' or op =? 'shr') and not (bl_is_small_math(a) and nodes.ptr[b0].kind =? 'int_lit' and not has_flag(b0 NF_U64) and nodes.ptr[b0].ival >=? 0 and nodes.ptr[b0].ival <? 64 and (op =? 'shr' or bl_is_small_math(e))) {return false}
             if (op =? 'amp' or op =? 'pipe' or op =? 'caret') and bl_scan_loops >? 0 and not (bl_is_small_math(a) and bl_is_small_math(b0)) {bl_scan_math_bit_in_loop=true}
         }
         return true
@@ -5695,7 +5763,8 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
         is_ok_lam=bl_lambda_caps_ok(fi)
         fp=fns.ptr + fi
     }
-    if (fp[0].kind not=? FK_NORMAL and fp[0].kind not=? FK_INIT and not is_ok_lam) or fp[0].cabi or (fp[0].has_env and not is_ok_lam) or (fp[0].export_name as array<uint8>).length >? 0 {return false}
+    let is_cabi=fp[0].cabi
+    if (fp[0].kind not=? FK_NORMAL and fp[0].kind not=? FK_INIT and not is_ok_lam) or (is_cabi and fp[0].kind not=? FK_NORMAL) or (fp[0].has_env and not is_ok_lam) or (fp[0].export_name as array<uint8>).length >? 0 {return false}
     let decl:BlWord=BlWord(fp[0].decl)
     let in_lib_fn=decl not=? 0 and pos_in_lib(nodes.ptr[decl].pos)
     if in_lib_fn and bl_is_hot_lib_fn(decl  BlWord(fp[0].mod)) {return false}
@@ -5728,6 +5797,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             if (rinfo & 1) =? 0 {return false}
         }
     }
+    if is_cabi and rtp not=? T_NEVER and (rinfo & 12) =? 12 {return false}
     bl_hdr_rtp=rtp
     bl_hdr_rinfo=rinfo
     bl_scan_has_float=rtp not=? T_NEVER and (rinfo & 12) =? 8
@@ -5737,6 +5807,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_scan_sret=sret_extra not=? 0
     let locp=locals.ptr
     let npar:BlWord=BlWord(fp[0].params.length)
+    let is_dewy_cabi=is_cabi and decl not=? 0 and files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
     if npar >? 0 {
         let parp=fp[0].params.ptr
         loop pi in [BlWord(0)..npar) {
@@ -5750,6 +5821,10 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             }
             let fl:BlWord=BlWord(locp[p].flags)
             if fl & (LF_CAPTURE | LF_SHARED | LF_ALIAS | LF_BYREF | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {return false}
+            if is_cabi {
+                if (fl & LF_MUTPARAM) not=? 0 or (pinfo & 12) =? 12 {return false}
+                if is_dewy_cabi and types.ptr[(pinfo >> 8) & 0xFFFFFF].kind =? 'str_' {return false}
+            }
             if (fl & LF_MUTPARAM) =? 0 and (fl & LF_ASSIGNED) not=? 0 and (pinfo & 16) not=? 0 {return false}
             if (pinfo & 64) not=? 0 and (fl & LF_ASSIGNED) not=? 0 {bl_scan_mut_math=true}
             if copies_on and copy_inputs.length >? 0 and copy_inputs.has(p) {
@@ -7212,7 +7287,53 @@ bl_eval_binary_math=(e:BlWord a:BlWord b0:BlWord op_tok:BlWord lt:BlWord):>void=
         if bl_bail {return}
         mov_rr(RCX  RAX)
         mov_rm_rbp(RAX  -aoff)
-        bl_math_shift_regs(op  types.ptr[prune(ntype(b0))].sign  nodes.ptr[e].pos)
+        let signed_cnt=types.ptr[prune(ntype(b0))].sign
+        let small_res=op =? 'shr' or bl_is_small_math(e)
+        let word_res=small_res or (e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) and exact_ranges.ptr[e] <=? int8(64)) or not exact_count_bound(e).wide or positive_bound(e  true) >=? 0
+        if bl_is_small_math(a) and word_res {
+            if signed_cnt {
+                bl_test_rr(RCX)
+                let ok_s=jcc32(CC_GE)
+                bl_emit_int_overflow(nodes.ptr[e].pos)
+                patch_here(ok_s)
+            }
+            if op =? 'shr' {
+                bl_cmp_imm(RCX  64)
+                let big=jcc32(CC_AE)
+                rex(true  0  0  RAX  false); b(0xD3); modrr(7  RAX)
+                let done=jmp32()
+                patch_here(big)
+                bl_sh_imm(7  RAX  63)
+                patch_here(done)
+                bl_alu_imm(4  RAX  -2)
+                bl_last_owned=false
+                return
+            }
+            bl_sh_imm(7  RAX  1)
+            bl_cmp_imm(RCX  64)
+            let big=jcc32(CC_AE)
+            rex(true  0  0  RAX  false); b(0xD3); modrr(4  RAX)
+            let done=jmp32()
+            patch_here(big)
+            b16(0xC031)
+            patch_here(done)
+            if small_res {
+                bl_sh_imm(4  RAX  1)
+                bl_last_owned=false
+                return
+            }
+            if bl_sp_mode {bl_scan_calls += 1; bl_scan_managed=true}
+            mov_rr(RDI  RAX)
+            op_rr(0x01  true  RAX  RAX)
+            let ok_w=jcc32(1) # jno
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__mi_word"))
+            patch_here(ok_w)
+            bl_last_owned=true
+            bl_last_slot=-1
+            return
+        }
+        bl_math_shift_regs(op  signed_cnt  nodes.ptr[e].pos)
         bl_last_owned=true
         bl_last_slot=-1
         return
@@ -11264,10 +11385,14 @@ bl_eval_exact_i128=(n:BlWord):>void=>$unsafe {
                 bl_last_owned=false
                 return
             }
-            bl_eval_exact_pair(a  b0)
-            bl_emit_alu(op_tok  T_INT  T_INT  dewy_at(nodes.ptr[n].pos)  nodes.ptr[n].pos  b0)
-            b(0x48); b(0x99) # cqo
-            bl_last_owned=false
+            if bl_exact_is_1word(a) and bl_exact_is_1word(b0) and exact_bits(n) <=? 64 {
+                bl_eval_exact_pair(a  b0)
+                bl_emit_alu(op_tok  T_INT  T_INT  dewy_at(nodes.ptr[n].pos)  nodes.ptr[n].pos  b0)
+                b(0x48); b(0x99) # cqo
+                bl_last_owned=false
+                return
+            }
+            bl_eval_exact_div128(n  op =? 'percent'  a  b0)
             return
         }
         if op =? 'star' and bl_exact_is_1word(a) and bl_exact_is_1word(b0) {
@@ -11302,6 +11427,356 @@ bl_eval_exact_i128=(n:BlWord):>void=>$unsafe {
         bl_last_owned=false
         return
     }
+}
+
+bl_eval_exact_div128=(n:BlWord modulo:bool a:BlWord b0:BlWord):>void=>$unsafe {
+    if n <? -999999 {bl_eval_exact_div128(0 modulo a b0); return}
+    bl_eval_exact_i128_pair(a  b0)
+    # Zero divisor check: (b0 | b1) == 0 -> __div_zero
+    mov_rr(R9  RCX)
+    op_rr(0x09  true  R8  R9)
+    let nz_ok=jcc32(CC_NE)
+    rel_fixup_lea(RDI  0  XWord(loc_data(nodes.ptr[n].pos)))
+    bl_set_pos(nodes.ptr[n].pos)
+    bl_call_pos(rt("__div_zero"))
+    b16(0x0B0F)
+    patch_here(nz_ok)
+    # Fast path: nonnegative 128-bit dividend (a_hi >= 0) and positive 64-bit divisor (b_hi == 0)
+    bl_test_rr(R8)
+    let slow0=jcc32(CC_NE)
+    bl_test_rr(RDX)
+    let slow1=jcc32(CC_L)
+    mov_rr(R10  RAX)
+    mov_rr(RAX  RDX)
+    b16(0xD231) # xor edx, edx
+    rex(true  0  0  RCX  false); b(0xF7); modrr(6  RCX) # div rcx -> rax=q_hi, rdx=r_hi
+    mov_rr(R11  RAX)
+    mov_rr(RAX  R10)
+    rex(true  0  0  RCX  false); b(0xF7); modrr(6  RCX) # div rcx -> rax=q_lo, rdx=rem
+    if modulo {
+        mov_rr(RAX  RDX)
+        b16(0xD231)
+    } else {
+        mov_rr(RDX  R11)
+    }
+    let done_fast=jmp32()
+    # General 128-bit restoring division (signed + optional Dewy floor adjustment)
+    patch_here(slow0)
+    patch_here(slow1)
+    let off=bl_tmp_alloc(48  8)
+    mov_mr_rbp(-off  RCX)
+    mov_mr_rbp(-off + 8  R8)
+    mov_imm(R11  0)
+    bl_test_rr(RDX)
+    let a_pos=jcc32(CC_GE)
+    bl_alu_imm(1  R11  1)
+    rex(true  0  0  RAX  false); b(0xF7); modrr(2  RAX)
+    rex(true  0  0  RDX  false); b(0xF7); modrr(2  RDX)
+    bl_alu_imm(0  RAX  1)
+    bl_alu_imm(2  RDX  0)
+    patch_here(a_pos)
+    bl_test_rr(R8)
+    let b_pos=jcc32(CC_GE)
+    bl_alu_imm(1  R11  2)
+    rex(true  0  0  RCX  false); b(0xF7); modrr(2  RCX)
+    rex(true  0  0  R8  false); b(0xF7); modrr(2  R8)
+    bl_alu_imm(0  RCX  1)
+    bl_alu_imm(2  R8  0)
+    patch_here(b_pos)
+    mov_mr_rbp(-off + 16  RCX)
+    mov_mr_rbp(-off + 24  R8)
+    mov_mr_rbp(-off + 32  R11)
+    mov_imm(R8  0)
+    mov_imm(R9  0)
+    mov_imm(R10  0)
+    mov_imm(R11  128)
+    let ltop=XWord(x_code[0].length)
+    op_rr(0x01  true  RAX  RAX) # add rax, rax
+    op_rr(0x11  true  RDX  RDX) # adc rdx, rdx
+    op_rr(0x11  true  R8  R8)   # adc r8, r8
+    op_rr(0x11  true  R9  R9)   # adc r9, r9
+    op_rr(0x11  true  R10  R10) # adc r10, r10
+    bl_test_rr(R10)
+    let do_sub0=jcc32(CC_NE)
+    op_rm(0x3B  true  R9  RBP  -off + 24)
+    let skip_sub0=jcc32(CC_B)
+    let do_sub1=jcc32(CC_A)
+    op_rm(0x3B  true  R8  RBP  -off + 16)
+    let skip_sub1=jcc32(CC_B)
+    patch_here(do_sub0)
+    patch_here(do_sub1)
+    op_rm(0x2B  true  R8  RBP  -off + 16)
+    op_rm(0x1B  true  R9  RBP  -off + 24)
+    bl_alu_imm(3  R10  0) # sbb r10, 0
+    bl_alu_imm(1  RAX  1) # or rax, 1
+    patch_here(skip_sub0)
+    patch_here(skip_sub1)
+    bl_alu_imm(5  R11  1)
+    let back=jcc32(CC_NE)
+    patch_branch(back  ltop)
+    mov_rm_rbp(RCX  -off + 32)
+    mov_rr(R10  RCX)
+    bl_sh_imm(5  R10  1)
+    op_rr(0x31  true  RCX  R10)
+    bl_test_r_imm(R10  1)
+    let no_nq=jcc32(CC_E)
+    rex(true  0  0  RAX  false); b(0xF7); modrr(2  RAX)
+    rex(true  0  0  RDX  false); b(0xF7); modrr(2  RDX)
+    bl_alu_imm(0  RAX  1)
+    bl_alu_imm(2  RDX  0)
+    patch_here(no_nq)
+    bl_test_r_imm(RCX  1)
+    let no_nr=jcc32(CC_E)
+    rex(true  0  0  R8  false); b(0xF7); modrr(2  R8)
+    rex(true  0  0  R9  false); b(0xF7); modrr(2  R9)
+    bl_alu_imm(0  R8  1)
+    bl_alu_imm(2  R9  0)
+    patch_here(no_nr)
+    if dewy_at(nodes.ptr[n].pos) {
+        bl_test_r_imm(R10  1)
+        let no_fl0=jcc32(CC_E)
+        mov_rr(R11  R8)
+        op_rr(0x09  true  R9  R11)
+        let no_fl1=jcc32(CC_E)
+        bl_alu_imm(5  RAX  1)
+        bl_alu_imm(3  RDX  0)
+        op_rm(0x03  true  R8  RBP  -off)
+        op_rm(0x13  true  R9  RBP  -off + 8)
+        patch_here(no_fl0)
+        patch_here(no_fl1)
+    }
+    if modulo {
+        mov_rr(RAX  R8)
+        mov_rr(RDX  R9)
+    }
+    patch_here(done_fast)
+    bl_last_owned=false
+}
+
+bl_eval_exact_i192=(n:BlWord dst_off:XWord):>void=>$unsafe {
+    if n <? -999999 {bl_eval_exact_i192(0 dst_off); return}
+    if not exact_has_node(n) {
+        bl_eval_borrowed(n)
+        let t=exact_representation(ntype(n))
+        let is_u64=(is_int(t) and not types.ptr[t].sign and types.ptr[t].bits =? 64) or (nodes.ptr[n].kind =? 'int_lit' and has_flag(n NF_U64) and nodes.ptr[n].ival <? 0)
+        mov_mr_rbp(-dst_off  RAX)
+        if is_u64 {b16(0xD231)} else {b(0x48); b(0x99)}
+        mov_mr_rbp(-dst_off + 8  RDX)
+        mov_mr_rbp(-dst_off + 16  RDX)
+        bl_last_owned=false
+        return
+    }
+    if not bl_exact_has_wide3(n) {
+        bl_eval_exact_i128(n)
+        mov_mr_rbp(-dst_off  RAX)
+        mov_mr_rbp(-dst_off + 8  RDX)
+        bl_sh_imm(7  RDX  63)
+        mov_mr_rbp(-dst_off + 16  RDX)
+        bl_last_owned=false
+        return
+    }
+    let k=nodes.ptr[n].kind
+    if k =? 'exprstmt' or (k =? 'conv' and (nodes.ptr[n].aux =? int32(int64(CV.int_)) or nodes.ptr[n].aux =? int32(int64(CV.none_)))) {
+        bl_eval_exact_i192(BlWord(nodes.ptr[n].a)  dst_off)
+        return
+    }
+    if k =? 'unary' {
+        bl_eval_exact_i192(BlWord(nodes.ptr[n].a)  dst_off)
+        mov_rm_rbp(RCX  -dst_off)
+        mov_rm_rbp(R8  -dst_off + 8)
+        mov_rm_rbp(R9  -dst_off + 16)
+        rex(true  0  0  RCX  false); b(0xF7); modrr(2  RCX)
+        rex(true  0  0  R8  false); b(0xF7); modrr(2  R8)
+        rex(true  0  0  R9  false); b(0xF7); modrr(2  R9)
+        bl_alu_imm(0  RCX  1)
+        bl_alu_imm(2  R8  0)
+        bl_alu_imm(2  R9  0)
+        mov_mr_rbp(-dst_off  RCX)
+        mov_mr_rbp(-dst_off + 8  R8)
+        mov_mr_rbp(-dst_off + 16  R9)
+        bl_last_owned=false
+        return
+    }
+    if k =? 'binary' {
+        let op_tok:BlWord=BlWord(node_op(nodes.ptr[n].op_ext))
+        let op=cx_token_values.ptr[op_tok]
+        let a:BlWord=BlWord(nodes.ptr[n].a)
+        let b0:BlWord=BlWord(nodes.ptr[n].b)
+        if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
+            bl_eval_exact_low(n)
+            mov_mr_rbp(-dst_off  RAX)
+            b16(0xD231)
+            mov_mr_rbp(-dst_off + 8  RDX)
+            mov_mr_rbp(-dst_off + 16  RDX)
+            bl_last_owned=false
+            return
+        }
+        if op =? 'shl' or op =? 'shr' {
+            let [known_c lit_c]=integer_constant(b0)
+            bl_eval_exact_i192(a  dst_off)
+            if known_c and lit_c >? 0 {
+                mov_rm_rbp(RAX  -dst_off)
+                mov_rm_rbp(RDX  -dst_off + 8)
+                mov_rm_rbp(R8  -dst_off + 16)
+                if op =? 'shl' {
+                    if lit_c >=? 192 {
+                        b16(0xC031); b16(0xD231); mov_imm(R8  0)
+                    } else if lit_c >=? 128 {
+                        mov_rr(R8  RAX)
+                        if lit_c >? 128 {bl_sh_imm(4  R8  XWord(lit_c - 128))}
+                        b16(0xC031); b16(0xD231)
+                    } else if lit_c >=? 64 {
+                        mov_rr(R8  RDX)
+                        mov_rr(RDX  RAX)
+                        b16(0xC031)
+                        if lit_c >? 64 {
+                            let s=XWord(lit_c - 64)
+                            rex(true  RDX  0  R8  false); b(0x0F); b(0xA4); modrr(RDX  R8); b(s)
+                            bl_sh_imm(4  RDX  s)
+                        }
+                    } else {
+                        let s=XWord(lit_c)
+                        rex(true  RDX  0  R8  false); b(0x0F); b(0xA4); modrr(RDX  R8); b(s)
+                        rex(true  RAX  0  RDX  false); b(0x0F); b(0xA4); modrr(RAX  RDX); b(s)
+                        bl_sh_imm(4  RAX  s)
+                    }
+                } else {
+                    if lit_c >=? 192 {
+                        bl_sh_imm(7  R8  63); mov_rr(RDX  R8); mov_rr(RAX  R8)
+                    } else if lit_c >=? 128 {
+                        mov_rr(RAX  R8)
+                        if lit_c >? 128 {bl_sh_imm(7  RAX  XWord(lit_c - 128))}
+                        bl_sh_imm(7  R8  63); mov_rr(RDX  R8)
+                    } else if lit_c >=? 64 {
+                        mov_rr(RAX  RDX)
+                        mov_rr(RDX  R8)
+                        bl_sh_imm(7  R8  63)
+                        if lit_c >? 64 {
+                            let s=XWord(lit_c - 64)
+                            rex(true  RDX  0  RAX  false); b(0x0F); b(0xAC); modrr(RDX  RAX); b(s)
+                            bl_sh_imm(7  RDX  s)
+                        }
+                    } else {
+                        let s=XWord(lit_c)
+                        rex(true  RDX  0  RAX  false); b(0x0F); b(0xAC); modrr(RDX  RAX); b(s)
+                        rex(true  R8  0  RDX  false); b(0x0F); b(0xAC); modrr(R8  RDX); b(s)
+                        bl_sh_imm(7  R8  s)
+                    }
+                }
+                mov_mr_rbp(-dst_off  RAX)
+                mov_mr_rbp(-dst_off + 8  RDX)
+                mov_mr_rbp(-dst_off + 16  R8)
+            }
+            bl_last_owned=false
+            return
+        }
+        bl_eval_exact_i192(a  dst_off)
+        let boff=bl_tmp_alloc(24  8)
+        bl_eval_exact_i192(b0  boff)
+        if op =? 'star' {
+            mov_rm_rbp(RAX  -dst_off)
+            mov_rm_rbp(RCX  -boff)
+            rex(true  0  0  RCX  false); b(0xF7); modrr(4  RCX) # mul rcx -> rdx:rax
+            mov_rr(R8  RAX)
+            mov_rr(R9  RDX)
+            mov_imm(R10  0)
+            mov_rm_rbp(RAX  -dst_off)
+            mov_rm_rbp(RCX  -boff + 8)
+            rex(true  0  0  RCX  false); b(0xF7); modrr(4  RCX)
+            op_rr(0x01  true  RAX  R9)
+            op_rr(0x11  true  RDX  R10)
+            mov_rm_rbp(RAX  -dst_off + 8)
+            mov_rm_rbp(RCX  -boff)
+            rex(true  0  0  RCX  false); b(0xF7); modrr(4  RCX)
+            op_rr(0x01  true  RAX  R9)
+            op_rr(0x11  true  RDX  R10)
+            mov_rm_rbp(RAX  -dst_off)
+            mov_rm_rbp(RCX  -boff + 16)
+            rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)
+            op_rr(0x01  true  RAX  R10)
+            mov_rm_rbp(RAX  -dst_off + 8)
+            mov_rm_rbp(RCX  -boff + 8)
+            rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)
+            op_rr(0x01  true  RAX  R10)
+            mov_rm_rbp(RAX  -dst_off + 16)
+            mov_rm_rbp(RCX  -boff)
+            rex(true  RAX  0  RCX  false); b(0x0F); b(0xAF); modrr(RAX  RCX)
+            op_rr(0x01  true  RAX  R10)
+            mov_mr_rbp(-dst_off  R8)
+            mov_mr_rbp(-dst_off + 8  R9)
+            mov_mr_rbp(-dst_off + 16  R10)
+            bl_last_owned=false
+            return
+        }
+        mov_rm_rbp(RAX  -dst_off)
+        mov_rm_rbp(RDX  -dst_off + 8)
+        mov_rm_rbp(R8  -dst_off + 16)
+        mov_rm_rbp(RCX  -boff)
+        mov_rm_rbp(R9  -boff + 8)
+        mov_rm_rbp(R10  -boff + 16)
+        if op =? 'plus' {
+            op_rr(0x01  true  RCX  RAX)
+            op_rr(0x11  true  R9  RDX)
+            op_rr(0x11  true  R10  R8)
+        } else if op =? 'minus' {
+            op_rr(0x29  true  RCX  RAX)
+            op_rr(0x19  true  R9  RDX)
+            op_rr(0x19  true  R10  R8)
+        } else if op =? 'amp' {
+            op_rr(0x21  true  RCX  RAX)
+            op_rr(0x21  true  R9  RDX)
+            op_rr(0x21  true  R10  R8)
+        } else if op =? 'pipe' {
+            op_rr(0x09  true  RCX  RAX)
+            op_rr(0x09  true  R9  RDX)
+            op_rr(0x09  true  R10  R8)
+        } else if op =? 'caret' {
+            op_rr(0x31  true  RCX  RAX)
+            op_rr(0x31  true  R9  RDX)
+            op_rr(0x31  true  R10  R8)
+        }
+        mov_mr_rbp(-dst_off  RAX)
+        mov_mr_rbp(-dst_off + 8  RDX)
+        mov_mr_rbp(-dst_off + 16  R8)
+        bl_last_owned=false
+        return
+    }
+}
+
+bl_eval_exact_cmp192=(op:Tok ln:BlWord rn:BlWord):>void=>$unsafe {
+    if ln <? -999999 {bl_eval_exact_cmp192(op 0 rn); return}
+    let aoff=bl_tmp_alloc(24  8)
+    let boff=bl_tmp_alloc(24  8)
+    bl_eval_exact_i192(ln  aoff)
+    bl_eval_exact_i192(rn  boff)
+    mov_rm_rbp(RAX  -aoff)
+    mov_rm_rbp(RDX  -aoff + 8)
+    mov_rm_rbp(R8  -aoff + 16)
+    mov_rm_rbp(RCX  -boff)
+    mov_rm_rbp(R9  -boff + 8)
+    mov_rm_rbp(R10  -boff + 16)
+    if op =? 'eq' or op =? 'ne' {
+        op_rr(0x31  true  RCX  RAX)
+        op_rr(0x31  true  R9  RDX)
+        op_rr(0x31  true  R10  R8)
+        op_rr(0x09  true  RDX  RAX)
+        op_rr(0x09  true  R8  RAX)
+        setcc(if op =? 'eq' {CC_E} else {CC_NE})
+        bl_last_owned=false
+        return
+    }
+    op_rr(0x39  true  R10  R8) # cmp r8, r10
+    let hi_diff=jcc32(CC_NE)
+    op_rr(0x39  true  R9  RDX) # cmp rdx, r9
+    let mid_diff=jcc32(CC_NE)
+    op_rr(0x39  true  RCX  RAX) # cmp rax, rcx
+    patch_here(mid_diff)
+    setcc(if op =? 'lt' {CC_B} else if op =? 'le' {CC_BE} else if op =? 'gt' {CC_A} else {CC_AE})
+    let done_j=jmp32()
+    patch_here(hi_diff)
+    setcc(if op =? 'lt' {CC_L} else if op =? 'le' {CC_LE} else if op =? 'gt' {CC_G} else {CC_GE})
+    patch_here(done_j)
+    bl_last_owned=false
 }
 
 bl_eval_exact_low=(n:BlWord):>void=>$unsafe {
@@ -11346,6 +11821,10 @@ bl_eval_exact_low=(n:BlWord):>void=>$unsafe {
                 return
             }
             if not bl_exact_is_1word(a) or not bl_exact_is_1word(b0) {
+                if bl_exact_has_wide3(a) or bl_exact_has_wide3(b0) {
+                    bl_eval_exact_cmp192(op  a  b0)
+                    return
+                }
                 bl_eval_exact_cmp128(op  a  b0)
                 return
             }
@@ -11361,6 +11840,10 @@ bl_eval_exact_low=(n:BlWord):>void=>$unsafe {
             if known_c and not has_flag(b0 NF_U64) and lit_c >=? 0 and bl_exact_is_1word(a) and lit_c <? 64 and exact_bits(n) <=? 64 {
                 bl_eval_exact_low(a)
                 bl_sh_imm(if op =? 'shl' {4} else {7}  RAX  XWord(lit_c))
+            } else if bl_exact_has_wide3(n) {
+                let soff=bl_tmp_alloc(24  8)
+                bl_eval_exact_i192(n  soff)
+                mov_rm_rbp(RAX  -soff)
             } else {
                 bl_eval_exact_i128(n)
             }
@@ -11470,6 +11953,31 @@ bl_eval_exact_store=(e:BlWord):>void=>$unsafe {
     if bl_exact_is_1word(source) {
         bl_eval_exact_low(source)
         bl_emit_exact_range_check(t  false  pos)
+        bl_last_owned=false
+        return
+    }
+    if bl_exact_has_wide3(source) {
+        let soff=bl_tmp_alloc(24  8)
+        bl_eval_exact_i192(source  soff)
+        mov_rm_rbp(RAX  -soff)
+        mov_rm_rbp(RDX  -soff + 8)
+        mov_rm_rbp(R8  -soff + 16)
+        mov_rr(RCX  RAX)
+        bl_norm(RCX  t)
+        op_rr(0x39  true  RAX  RCX)
+        let bad0=jcc32(CC_NE)
+        if signed {
+            bl_sh_imm(7  RCX  63)
+            op_rr(0x31  true  RCX  RDX)
+            op_rr(0x31  true  RCX  R8)
+            op_rr(0x09  true  R8  RDX)
+        } else {
+            op_rr(0x09  true  R8  RDX)
+        }
+        let ok_hi=jcc32(CC_E)
+        patch_here(bad0)
+        bl_emit_int_overflow(pos)
+        patch_here(ok_hi)
         bl_last_owned=false
         return
     }
@@ -11731,11 +12239,54 @@ bl_emit_ref_term=(reg:XWord term:RefTerm self_off:XWord self_base:BlWord call_e:
 bl_emit_refinement_check=(e:BlWord self_off:XWord call_e:BlWord call_base_off:XWord call_mm:BlWord):>void=>$unsafe {
     let reft=zonk(BlWord(node_aux2(nodes.ptr[e].op_ext)))
     let base=representation_type(reft)
-    let biased=is_int(base) and not types.ptr[base].sign
+    let is_math=base =? T_MATH_INT
+    let biased=not is_math and is_int(base) and not types.ptr[base].sign
     let shown=wit_text(BlWord(nodes.ptr[e].a))
     if shown =? "" {shown="the value"}
     let hide=secret_checks.length >? 0 and secret_checks.has(e)
     loop atom in ref_predicates.ptr[BlWord(types.ptr[reft].st)] {
+        if is_math {
+            if atom.a.kind =? 0 {mov_rm_rbp(RAX  -self_off)} else {mov_imm(RAX  XWord(BlWord(atom.a.value) << 1))}
+            if atom.b.kind =? 0 {mov_rm_rbp(RCX  -self_off)} else {mov_imm(RCX  XWord(BlWord(atom.b.value) << 1))}
+            let aoff=bl_tmp_alloc(8)
+            let boff=bl_tmp_alloc(8)
+            mov_mr_rbp(-aoff  RAX)
+            mov_mr_rbp(-boff  RCX)
+            bl_math_compare_regs(atom.op  nodes.ptr[e].pos  hide)
+            bl_test_rr(RAX)
+            let ok_j=jcc32(CC_NE)
+            let left=wit_ref_text(atom.a  shown)
+            let right=wit_ref_text(atom.b  shown)
+            if left =? "" {left="the bound"}
+            if right =? "" {right="the bound"}
+            let seen_left=if hide or atom.a.kind =? 1 {""} else {left}
+            let seen_right=if hide or atom.b.kind =? 1 {""} else {right}
+            let relation=atom.op
+            let swapped=false
+            if atom.b.kind =? 0 and atom.a.kind not=? 0 and (relation =? 'lt' or relation =? 'le') {
+                let tmp_s=left; left=right; right=tmp_s
+                tmp_s=seen_left; seen_left=seen_right; seen_right=tmp_s
+                relation=if relation =? 'lt' {'gt'} else {'ge'}
+                swapped=true
+            }
+            if swapped {
+                mov_rm_rbp(RCX  -boff)
+                mov_rm_rbp(R9  -aoff)
+            } else {
+                mov_rm_rbp(RCX  -aoff)
+                mov_rm_rbp(R9  -boff)
+            }
+            let message=if ref_narrowing.has(e) {"integer overflow: value does not fit {dt(ref_narrowing[e])}"} else {"refinement failed: `{left} {wit_op(relation)} {right}`"}
+            rel_fixup_lea(RDI  0  XWord(str_data(message)))
+            rel_fixup_lea(RSI  0  XWord(loc_data(nodes.ptr[e].pos)))
+            rel_fixup_lea(RDX  0  XWord(str_data(seen_left)))
+            rel_fixup_lea(R8  0  XWord(str_data(seen_right)))
+            bl_set_pos(nodes.ptr[e].pos)
+            bl_call_pos(rt("__mi_requirement_fail"))
+            b16(0x0B0F)
+            patch_here(ok_j)
+            continue
+        }
         bl_emit_ref_term(RAX  atom.a  self_off  base  call_e  call_base_off  call_mm)
         bl_emit_ref_term(RCX  atom.b  self_off  base  call_e  call_base_off  call_mm)
         let c:BlWord=BlWord(atom.b.offset)
@@ -12697,7 +13248,7 @@ bl_eval_fnref=(e:BlWord):>void=>$unsafe {
         return
     }
     if bl_sp_mode {
-        if aux not=? 0 or sym <=? 0 or fns.ptr[sym].cabi or fns.ptr[sym].has_env or (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) =? 0 {bl_bail=true; return}
+        if (aux not=? 0 and aux not=? 3) or sym <=? 0 or fns.ptr[sym].cabi or fns.ptr[sym].has_env or (bl_tinfo(BlWord(nodes.ptr[e].type)) & 1) =? 0 {bl_bail=true; return}
         bl_scan_managed=true
     }
     if fns.ptr[sym].parallel_api {parallel_direct(sym  nodes.ptr[e].pos)}
@@ -15513,6 +16064,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         }
         int_i += 1
     }
+    let is_cabi=fp[0].cabi
     loop i in [0..nparams) {
         let p:BlWord=BlWord(fp[0].params.ptr[i])
         let idx=bl_loc_idx(p)
@@ -15529,14 +16081,33 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
             }
             flt_i += 1
         } else {
+            let norm_cabi=is_cabi and (BlWord(locals.ptr[p].flags) & LF_MUTPARAM) =? 0
+            let pt_cabi:BlWord=if norm_cabi {prune(BlWord(locals.ptr[p].type))} else {0}
+            let need_norm=norm_cabi and types.ptr[pt_cabi].kind =? 'int_' and tsize(pt_cabi) <? 8
             if int_i <? 6 {
-                mov_mr_rbp(-off  XWord(int_arg_regs.ptr[int_i]))
+                let areg=XWord(int_arg_regs.ptr[int_i])
+                if need_norm {
+                    mov_rr(RAX  areg)
+                    bl_norm(RAX  pt_cabi)
+                    mov_mr_rbp(-off  RAX)
+                } else {
+                    mov_mr_rbp(-off  areg)
+                }
             } else {
                 mov_rm_rbp(RAX  XWord(16 + 8 * stack_k))
+                if need_norm {bl_norm(RAX  pt_cabi)}
                 mov_mr_rbp(-off  RAX)
                 stack_k += 1
             }
             int_i += 1
+        }
+    }
+    if is_cabi {
+        let ct=prelude_sym(intern("__ts_main"))
+        if ct not=? 0 and syms.ptr[ct].kind =? SK.global {
+            rel_fixup_lea(RAX  1  XWord(global_addr_off(BlWord(syms.ptr[ct].ref))))
+            mov_imm(RCX  1)
+            mov_mr(RAX  0  RCX)
         }
     }
 

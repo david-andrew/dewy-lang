@@ -29,7 +29,14 @@ from p"node_store.dewy" import (node_sval)
 GraphWord:type=int64<overflow='wrap'>
 let eg_placeless_mask:array<uint16>=[]
 let effect_skip_local_reads:bool=false
+let effect_skip_local_writes:bool=false
+let effect_skip_panics:bool=false
 effect_set_skip_local_reads=(v:bool):>void=>{effect_skip_local_reads=v}
+effect_set_skip_modes=(reads:bool writes:bool panics:bool):>void=>{
+    effect_skip_local_reads=reads
+    effect_skip_local_writes=writes
+    effect_skip_panics=panics
+}
 eg_placeless_bit=(k:EffectKind):>uint16=>{
     match k {
         <'alloc'> => uint16(1)
@@ -46,6 +53,8 @@ effect_graph_reset=(reuse_bodies:bool=false):>void=>$unsafe {
     effect_footprints_only=false
     if not reuse_bodies {
         effect_skip_local_reads=false
+        effect_skip_local_writes=false
+        effect_skip_panics=false
         effect_bodies=dict<int64 EffectBody>()
         effect_body_cache=false
     }
@@ -249,7 +258,9 @@ effect_add=(f:GraphWord event:EffectEvent):>bool=>$unsafe {
         }
     }
     else if effect_footprints_only and kind not=? 'write' and kind not=? 'remainder' {return false}
-    else if effect_skip_local_reads and kind =? 'read' and event.atom.place.declaration not=? 0 and place_base(event.atom.place).root not=? 'global' {return false}
+    else if effect_skip_panics and kind =? 'panic' {return false}
+    else if effect_skip_local_writes and kind =? 'write' {return false}
+    else if effect_skip_local_reads and kind =? 'read' and event.atom.place.declaration not=? 0 and (effect_skip_local_writes or place_base(event.atom.place).root not=? 'global') {return false}
     if f =? effect_body_owner and kind =? 'panic' {effect_add_body_panic(event)}
     # (allocation proven within an arena's acquired capacity is not hidden: arena.jo)
     if arena_fns.length >? 0 and arena_capacity_exempt(event) {return false}

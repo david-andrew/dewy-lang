@@ -47,7 +47,8 @@ let fj_renamed_at=dict<int64 int64>()
 
 fj_ensure_same=(need:JoinWord):>int32=>$unsafe {
     if fj_same_gen.length <? need {
-        let sz=need + 256
+        let cur=JoinWord(fj_same_gen.length)
+        let sz=if cur * 2 >? need + 256 {cur * 2} else {need + 256}
         fj_same_gen.resize(sz)
     }
     fj_same_g=int32<overflow='wrap'>(int64(fj_same_g) + 1)
@@ -60,7 +61,8 @@ fj_ensure_same=(need:JoinWord):>int32=>$unsafe {
 
 fj_ensure_ren=(need:JoinWord):>int32=>$unsafe {
     if fj_lm_gen.length <? need {
-        let sz=need + 256
+        let cur=JoinWord(fj_lm_gen.length)
+        let sz=if cur * 2 >? need + 256 {cur * 2} else {need + 256}
         fj_lm_gen.resize(sz); fj_lm_val.resize(sz)
         fj_rm_gen.resize(sz); fj_rm_val.resize(sz)
         fj_lr_gen.resize(sz); fj_lr_val.resize(sz)
@@ -409,6 +411,7 @@ fact_join_into_live=(@a:FactState @b:FactState at:JoinWord):>void=>$unsafe {
                                 a.index[0].difference_next=[]
                             }
                             fact_join_shared_rows(@a @a_snap @b)
+                            a_snap=FactState(live=false)
                         }
                     }
                     a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
@@ -615,27 +618,10 @@ fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
 fact_join_take=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
     if not a.live {let r=b; b=FactState(live=false); return r}
     if not b.live {let r=a; a=FactState(live=false); return r}
-    let same_ids=a.ids.length =? b.ids.length and (a.ids.ptr =? b.ids.ptr or a.ids =? b.ids)
-    let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
-    let flags:JoinWord=(if same_ids {1} else {0}) | (if same_cond {2} else {0})
-    if same_ids and same_cond {
-        let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
-        flags |= 8 | (if same_bind {4} else {0})
-        if same_bind {
-            let same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
-            flags |= 32 | (if same_proj {16} else {0})
-            if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
-                a.cmp_mask=JoinWord(a.cmp_mask) | JoinWord(b.cmp_mask)
-                a.full=false
-                fact_hull_all(@a @b a.bounds.length at)
-                let r=a
-                a=FactState(live=false)
-                b=FactState(live=false)
-                return r
-            }
-        }
-    }
-    fact_join_full(@a @b at flags true)
+    fact_join_into_live(@a @b at)
+    let r=a
+    a=FactState(live=false)
+    r
 }
 
 fj_common_id_prefix=(aids:ptr<int64> bids:ptr<int64> common:JoinWord):>JoinWord=>$unsafe {

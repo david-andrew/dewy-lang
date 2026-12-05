@@ -56,7 +56,7 @@ from p"places.jo" import (place_locked)
 from p"predicate_facts.jo" import (fact_predicate_lambdas)
 from p"predicate_summaries.dewy" import (fact_predicate_callee fact_predicate_record_lambda fact_predicate_summary)
 from p"proof_ops.dewy" import (ref_refined_result)
-from p"proofs.jo" import (proof_active result_active)
+from p"proofs.jo" import (proof_active result_active result_contracts)
 from p"refine.jo" import (ref_predicates ref_self_active ref_union_arms refine_active)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"types.jo" import (T_BOOL T_MATH_INT T_NEVER T_U64 is_int prune struct_targ structs tkind types)
@@ -847,7 +847,7 @@ fsp_lib_loop1=(n:SlicePrepWord nk:SlicePrepWord l0:SlicePrepWord flags:SlicePrep
             fsp_push_val(SlicePrepWord(lists.ptr[l0]))
         }
     }
-    if result_active or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) or fact_rational_constructor(n) or fact_rational_promotion(n) or fact_rational_divmod(n) {fsp_push_val(n)}
+    if (result_active and result_contracts.has(SlicePrepWord(fns.ptr[SlicePrepWord(nodes.ptr[n].sym)].decl))) or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) or fact_rational_constructor(n) or fact_rational_promotion(n) or fact_rational_divmod(n) {fsp_push_val(n)}
     else if demand_static and fact_string_call(n) >=? 2 {fsp_push_val(n)}
     else if demand_static and fact_rational_zero_test(n) >=? 0 {
         fsp_push_val(n)
@@ -946,7 +946,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
     let lib_sp=in_lib and fsp_is_lib_sp(n callee)
     if lib_sp {
         if fsp_lib_loop1(n nk l0 (flags & 15) @forks) {probe_only=true}
-    } else if result_active or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) {fsp_push_val(n)}
+    } else if (result_active and (if direct {result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))} else {fact_predicate_lambdas.length >? 0})) or proof_active or fact_divisors.length >? 0 and fact_divisors.has(n) {fsp_push_val(n)}
     else if demand_static and (has_nd_mut and nd_mutable_call(n) or mem_call(n) or checked_call_mutmask(n) not=? 0 and mem_holder_call(n)) {
         fsp_push_act(n)
         fsp_push_val(n)
@@ -1191,7 +1191,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
     } else if direct and not lib_sp {
         if nk =? 1 and fact_nd_call(n) not=? 0 {
             loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
-        } else if not result_active and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
+        } else if not (result_active and result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))) and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
             push_summary_args=true
         } else {fsp_push_children_val(n)}
     } else if has_flag(n NF_ZIP_GRAPHEME) and fact_library_call(n "__dewy_grapheme_done") {
@@ -1201,7 +1201,7 @@ fsp_l2_call=(n:SlicePrepWord writers:FactSliceEdges):>void=>$unsafe {
         loop j in [SlicePrepWord(0)..nk) {fsp_push_val(SlicePrepWord(lists.ptr[l0 + j]))}
     } else if fact_count_call(n) or fact_exact_sum_call(n) or fact_map_snapshot_call(n) or fact_copy_length_call(n) or fact_set_made_call(n) or fact_endpoint_call(n) not=? 0 or fact_same_length_call(n) or fact_chosen_call(n) {
         fsp_push_val(SlicePrepWord(lists.ptr[l0]))
-    } else if direct and not result_active and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and (not fact_fn_in_lib(callee) or (not fact_rational_constructor(n) and not fact_rational_promotion(n) and not fact_rational_divmod(n) and fact_floor_call(n) =? 0 and fact_string_call(n) =? 0 and not fact_extremum_call(n) and not fact_abs_call(n) and not fact_mod_call(n) and not fact_empty_array_call(n) and not fact_entry_count_call(n) and not fact_split_call(n) and not fact_words_call(n) and not fact_lines_call(n) and not fact_search_call(n) and not fact_affix_call(n) and not fact_parallel_array(n))) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
+    } else if direct and not (result_active and result_contracts.has(SlicePrepWord(fns.ptr[callee].decl))) and not proof_active and (fact_divisors.length =? 0 or not fact_divisors.has(n)) and (not fact_fn_in_lib(callee) or (not fact_rational_constructor(n) and not fact_rational_promotion(n) and not fact_rational_divmod(n) and fact_floor_call(n) =? 0 and fact_string_call(n) =? 0 and not fact_extremum_call(n) and not fact_abs_call(n) and not fact_mod_call(n) and not fact_empty_array_call(n) and not fact_entry_count_call(n) and not fact_split_call(n) and not fact_words_call(n) and not fact_lines_call(n) and not fact_search_call(n) and not fact_affix_call(n) and not fact_parallel_array(n))) and not ref_refined_result(SlicePrepWord(fns.ptr[callee].ret)) {
         push_summary_args=true
     } else {fsp_push_children_val(n)}
     if fact_call_facts_on and direct and not lib_sp and fact_guard_callee(callee) {
@@ -1646,7 +1646,8 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
     let has_own=ownership_decls.length not=? 0 or ownership_fact_cleanup
     let has_nd_mut=nd_mutable_signatures.length not=? 0
     let skip_leaves=not exact and (summary or not has_nd_mut)
-    if summary or result_active {fsp_push_val(body)}
+    let fn_has_rc=result_active and result_contracts.has(SlicePrepWord(fns.ptr[f].decl))
+    if summary or fn_has_rc {fsp_push_val(body)}
     if summary {
         loop l in fns.ptr[f].params {
             let lt=SlicePrepWord(locals.ptr[l].type)
@@ -1762,7 +1763,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
             if fsp_l1_intrinsic(n iflags @writers @exposed_writes @opaque_writes @psites) {rows=true}
         } else if lk =? uint8(6) {
             fsp_push_act(n)
-            if summary or result_active {fsp_push_val(SlicePrepWord(nodes.ptr[n].a))}
+            if summary or fn_has_rc {fsp_push_val(SlicePrepWord(nodes.ptr[n].a))}
         } else if lk =? uint8(5) {
             fsp_push_act(n)
         } else {
