@@ -45,7 +45,7 @@
   - D50 Q1: `max(xs default=d)`, `min(xs default=d)` and `default=` on `min_by`/`max_by`.
   - D51 Q1: `...args` ends a variadic C function's parameters (`printf = (format:string ...args):>int32`).
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
-  - D53 Q1: `.length` and `.reversed` on integer ranges.
+  - D53 Q2, Q3: `interval[...]`/`interval(...)` for intervals with integer ends; `.length` and `.reversed` on ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
 - **(c) Names only:**
@@ -68,6 +68,7 @@
   - D48 Q7: `T.type_text` and the argparse names (`dispatch`, `Subcommand`, `env=`, `check=`, `Parsed`, `separator=`).
   - D54 Q1: `h in? c` for handle membership; `pool.has` goes.
   - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
+  - D53 Q4: `Range` (was `IntRange`), `Interval<T>` (was `Range<T>`), `i.measure`, one `intervals` module.
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
@@ -2272,21 +2273,69 @@ Dogfooded (13 programs, 65 of 65 marks at 5 after one change: the proof carries 
 
 ---
 
-### D53. `.length` and `.reversed` on integer ranges
+### D53. Ranges count integers; intervals measure
 
 ```dewy
 loop p in [0..pieces.length).reversed { ... }     # today: [pieces.length - 1, pieces.length - 2..0]
 let pages = [0, size..total).length               # 10 for size 10, total 95
+[0..10].length                                    # 11; (0..10).length is 9 and prints [1..9]
+if t in? interval[0..1) { ... }                   # t:float64; `t in? [0..1)` is a type error
+minutes = (r:Interval<Instant>) => r.measure / 1minute
 ```
 
-#### Q1 (b). Members of a stored integer range
+Your direction (2026-12-05), taken: a range with integer ends is the sequence of integers it
+produces, so `3.14159 in? [0..10)` is a compile-time type error. Ends that are not integers (`[t0..t1)` of
+times, `[0.0..1.0)`, text) make an interval, as written today, so D15d and the time code are
+unchanged. `interval[...]` is needed only for an interval with integer ends. Dates stay walkable, as a
+range of days. A compound form for each kind (`[1..5] | [8..12]`, `interval[9..12) | interval[13..17)`)
+is left for a later round.
 
-Give an integer range (`[0..n)`, `[a, b..c]`, `(0..n]`, a stored `IntRange`) `r.length`, the number of elements, and `r.reversed`, the same elements in the opposite order? `.length` is an exact `int` (the full signed-word range has 2^64 elements, which no 64-bit count holds) and 0 for an empty range such as `[5..0]`. `.reversed` is itself a range, lazy like any other (`[0..5)` gives 4 3 2 1 0, `[0, 3..10)` gives 9 6 3 0, `(0..3]` gives 3 2 1, and a descending range ascends), so it still works in `and` headers, `xs[r]` and `r:IntRange` parameters. Today `[0..5).length` and `[0..5).reversed` are "IntRange has no field"; arrays already have both (`xs.reversed` as a new array), and no design doc or discussion note gives ranges members.
+Q1 (round 1's members question) is replaced by Q2 and Q3.
 
-- **Rec:** yes, with `.reversed` a range. An array result would allocate and lose `xs[r]`, `and` headers and a common type for `if down r.reversed else r`; Python, Rust and Swift all return a lazy reversed range. Rejected: `.first`/`.last`/`.is_empty` here (an empty range's `first` is an optional; no program needed them). **Reversible:** yes, additive.
-- **Unblocks:** ladder 153's `[pieces.length - 1, pieces.length - 2..0]` and `[n, n - 1..0]`; page and frame counts without the ceiling-division idiom.
+#### Q2 (b). `interval` is a prefix glued to the range's own bracket
 
-Dogfooded (13 programs, 65 of 65 marks at 5 after two changes: `.length` is an exact `int` rather than `uint64`, and `.reversed` is a range rather than an array, found when programs 4, 6, 8 and 12 scored 2 to 4). Programs and grades: [proposals/ranges/members-round1.md](proposals/ranges/members-round1.md).
+```dewy
+interval[0..10)        # 0 <= x < 10
+interval(0..10)        # 0 < x < 10; today this is a call with the closed 0..10
+interval(0..1]
+```
+
+Make `interval` a literal prefix, as `p"..."` is, so the bracket after it is the range's first
+bracket? A stored range cannot be converted instead: `(0..10)` is already `[1..9]`, so
+`(0..10).interval` would give `[1, 9]`.
+
+- **Rec:** yes. **Reversible:** yes.
+- **You give up:** a function named `interval`; `interval [0..1)` with a space is an error with a fix-it.
+- **Unblocks:** float tests against integer ends (`x in? interval[0..W)`), generic numeric code.
+
+#### Q3 (b). `.length` and `.reversed` on ranges only
+
+Give a range `r.length`, the number of values (an exact `int`, 0 when empty), and `r.reversed`,
+the same values walked the other way as a lazy range with no storage? On an interval, `.length`,
+`.reversed` and `loop` are compile errors whose help names `i.measure`.
+
+- **Rec:** yes. **Reversible:** yes, additive.
+- **Unblocks:** ladder 153's descending bounds; pages and frames without ceiling division; AoC
+  span counts without `hi - lo + 1`.
+
+#### Q4 (c). Names
+
+Use `Range` for the integer sequence (today `IntRange`) and `Interval<T>` for the continuous set
+(today `Range<T>`)? `i.measure` would become a member (today `intervals.measure(i)`, instants and
+durations only), and one `intervals` module would hold D56's words, which also take integer ranges with
+integer adjacency. D56 Q1's `ranges.*` names change with this.
+
+- **Rec:** yes. **Reversible:** yes (renames).
+
+Dogfooded: 14 programs, 67 of 70 marks at 5. The three 4s come from the type error: a float
+tested against integer ends fails until rewritten, where Python accepts it. Names tested cold, in two
+rounds of three readers:
+- Once ranges are introduced as integer sequences, `[0..10].length`, `(0..10).length` and
+  `[0..10).length` read as 11, 9 and 10 by all three.
+- `interval(0..10)` reads as the open interval by all three.
+- `interval[0..10].length` reads as 10 by two of three, so it does not compile.
+
+Design, census, programs and grades: [proposals/ranges/members-round2.md](proposals/ranges/members-round2.md).
 
 ---
 

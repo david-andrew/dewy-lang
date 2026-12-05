@@ -1,0 +1,19 @@
+1 | 10, the number of integers in the range 0 through 9 | Could be mistaken for the span (end minus start); here count and span agree, but they differ for `[0..10]` (11) | 4
+2 | An interval value of real numbers from 0 (included) to 10 (excluded), built from the integer endpoints; possibly a type name used as a constructor | Capital `Interval` may be the type rather than a constructor, so this could be a compile error; it is also unclear whether the endpoints are integers or reals | 2
+3 | 10, the measure (size, 10 - 0) of the real interval from 0 up to but not including 10 | Measure is a real-valued span, not an element count; open versus closed ends do not change it | 3
+4 | false, since the left range holds 0..9 and the right holds 0..9 too, so actually true: both contain exactly the integers 0 through 9 | Equal only because the elements are integers; the same bounds as real intervals would differ. Whether `=?` compares elements or bounds is unclear | 3
+5 | A reversed interval going from 10 down to 0, or possibly a compile error because a real interval cannot be iterated or reversed | Reversing an interval of reals has no sensible element order; it may be an error | 2
+6 | 10, the width (size on the number line) of the interval from 0 to 10 | Same as measure/length for real intervals; may be 10 rather than a count of elements | 3
+7 | A real-number range of floats from 0.0 up to but not including 10.0, probably an interval of reals, since floats cannot be counted step by step | Cannot be used in a counting loop without a step; it is probably a compile error to loop over it | 3
+8 | The integers 9, 8, ..., 0, the range in reverse order, 10 values | Easy to assume the reversed range includes 10 because the excluded end flips, but it still excludes 10 | 4
+9 | Converts the open integer range 1..9 into an interval (real-number set) from 0 to 10, both ends excluded | A range bracket pair is not a value with a member `interval`, so this may be a compile error; the integer set 1..9 and the real interval (0,10) differ | 3
+10 | 10, the length of the closed real interval from 0 to 10 | A closed interval has length 10, not 11, unlike the integer range `[0..10].length`, which would be 11 | 3
+11 | false, because 3.14159 is not an integer; possibly a compile error because a range of integers can't be checked against a real | A programmer might expect true since 3.14159 lies between 0 and 10; it depends on whether the range is integers only | 3
+12 | true, since 5 lies within the interval from 0 up to 10 | Fine for an integer; the open right end matters only at 10 | 5
+13 | The elapsed time between start and finish, a duration | It is a duration, not a count; the open end does not change it for continuous time | 3
+14 | A compile error, or a loop that cannot run because a real interval has no next value to step to | A programmer might expect it to run once for 0 only, or iterate over reals; there is no step so it is likely rejected | 4
+15 | false, since the interval from 0 up to 10 (excluded) differs from the interval from 0 to 9 inclusive, as sets of reals | For reals, 9.5 is in the first but not the second; compare with line 4, where the integers are the same | 4
+16 | true, since 3.14159 lies in the real interval from 0 up to 10 | Unlike the integer range on line 11, a real interval contains non-integers | 5
+17 | An interval value for the open real interval from 0 to 10 with neither end included, built by a function-call-like syntax | Spacing may make it read as a function call, so a compile error is possible; both ends are excluded | 2
+18 | 9, the number of integers strictly between 0 and 10 (1 through 9) | Easy to assume 10; both ends are excluded, so the answer is 9 | 4
+19 | 11, the count of integers from 0 to 10 inclusive | Easy to say 10 (the span) instead of 11 | 4
