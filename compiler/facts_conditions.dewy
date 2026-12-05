@@ -1,17 +1,19 @@
 $runtime_checks
 
 from p"string_domains.jo" import (string_set_owners string_set_tests)
-from p"ast.jo" import (NF_GLOBAL has_flag kid lists nkids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED locals)
+from p"ast.jo" import (NF_COMPREHENSION NF_GLOBAL has_flag kid lists nkids nodes)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_SHARED fns locals)
 from p"checker_tokens.dewy" import (Tok)
 from p"effects.jo" import (effect_summaries)
-from p"expr.jo" import (CV)
-from p"facts.jo" import (FACT_CAP FactImplication FactPaths FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_terms)
+from p"expr.jo" import (CV IN)
+from p"facts.jo" import (FACT_CAP FACT_ELEMENT_SAME_LENGTH FactImplication FactPaths FactProjection FactState fact_either_wanted fact_implications fact_owner fact_query fact_speculating fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison fact_comparison_raw)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_place fact_string_set fact_type fact_project)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_inverse)
-from p"facts_index_writes.dewy" import (fact_constant fact_new)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new)
+from p"facts_text.dewy" import (fact_string_call)
+from p"util.jo" import (name_of pos_in_lib)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_slot_ref fact_truth fact_truth_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_origin fact_projection_origin_ref)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -172,6 +174,72 @@ let fco_leaves_pool:array<int64>=[]
 # In-place condition evaluation: @state holds the entry state and receives the
 # `sense` branch; @other receives the `not sense` branch when `need_other`.
 # Avoids FactPaths triple-FactState copies and drops on the hot non-query path.
+let fact_all_lift_on:bool=true
+# `all(xs)` of the library, over a comprehension `[loop x in arr body]`. O(1).
+fact_all_call=(n:ConditionWord):>bool=>$unsafe {
+    if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 1 {return false}
+    let d=ConditionWord(fns.ptr[ConditionWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) or name_of(ConditionWord(nodes.ptr[d].name)) not=? "all" {return false}
+    let b=kid(n 0)
+    nodes.ptr[b].kind =? 'block' and has_flag(b NF_COMPREHENSION) and nkids(b) =? 3
+}
+# `all([loop x in arr body])` holds in s: each conjunct of body that gives x's length,
+# `x.length =? size`, by a name or constant that is not x, gives every element of arr
+# that length, as a validation loop over arr would (facts_elements, fact_validated_close).
+# O(conjuncts <= 8).
+fact_all_lift=(n:ConditionWord @s:FactState):>void=>$unsafe {
+    if not s.live or fact_speculating not=? 0 or s.projections.length + 2 >=? FACT_CAP {return}
+    let b=kid(n 0)
+    let loop_=kid(b 1)
+    if nodes.ptr[loop_].kind not=? 'for_' or nodes.ptr[loop_].aux not=? 1 {return}
+    let it=ConditionWord(nodes.ptr[loop_].a)
+    let x=ConditionWord(nodes.ptr[loop_].sym)
+    let body=ConditionWord(nodes.ptr[loop_].b)
+    if x <=? 0 or nodes.ptr[it].kind not=? 'ident' or body =? 0 or nkids(body) not=? 1 or nodes.ptr[kid(body 0)].kind not=? 'exprstmt' {return}
+    let push=ConditionWord(nodes.ptr[kid(body 0)].a)
+    # (the comprehension's own push onto its accumulator, the block's first declaration)
+    let acc=ConditionWord(nodes.ptr[kid(b 0)].sym)
+    if nodes.ptr[push].kind not=? 'intrinsic' or nkids(push) not=? 2 or nodes.ptr[kid(push 0)].kind not=? 'ident' or ConditionWord(nodes.ptr[kid(push 0)].sym) not=? acc {return}
+    let bi=fact_binding(s fact_place(it))
+    if bi <? 0 {return}
+    let base=s.bindings[bi].value
+    fact_all_conjuncts(kid(push 1) x base @s 8)
+}
+fact_all_conjuncts=(c:ConditionWord x:ConditionWord base:ConditionWord @s:FactState depth:ConditionWord):>void=>$unsafe {
+    if depth <=? 0 or c <=? 0 {return}
+    let k=nodes.ptr[c].kind
+    if k =? 'and_' {
+        fact_all_conjuncts(ConditionWord(nodes.ptr[c].a) x base @s depth - 1)
+        fact_all_conjuncts(ConditionWord(nodes.ptr[c].b) x base @s depth - 1)
+        return
+    }
+    # (`=?`: token 69 of the compact operators, facts_capture capture_tokens)
+    if k not=? 'binary' or node_op(nodes.ptr[c].op_ext) not=? int32(69) {return}
+    loop side in [0..2) {
+        let length=ConditionWord(if side =? 0 {nodes.ptr[c].a} else {nodes.ptr[c].b})
+        let other=ConditionWord(if side =? 0 {nodes.ptr[c].b} else {nodes.ptr[c].a})
+        if not fact_element_length_of(length x) {continue}
+        let ok=nodes.ptr[other].kind =? 'int_lit' or nodes.ptr[other].kind =? 'ident' and not (nodes.ptr[other].aux =? int32(1) and ConditionWord(nodes.ptr[other].sym) =? x)
+        if not ok {return}
+        # (read where it is bound: the comprehension's own nodes are not this state's to capture)
+        let v:ConditionWord=0
+        if nodes.ptr[other].kind =? 'int_lit' {v=fact_constant(@s ConditionWord(nodes.ptr[other].ival))}
+        else {
+            let oi=fact_binding(s fact_place(other))
+            if oi >=? 0 {v=s.bindings[oi].value}
+        }
+            if v >? 0 and s.projections.length <? FACT_CAP and fact_projection_find(s base FACT_ELEMENT_SAME_LENGTH false) <? 0 {fact_add_projection(@s FactProjection(base FACT_ELEMENT_SAME_LENGTH false v))}
+        return
+    }
+}
+# n reads x's length: `x.length` of an array or of text. O(1).
+fact_element_length_of=(n:ConditionWord x:ConditionWord):>bool=>$unsafe {
+    let k=nodes.ptr[n].kind
+    let arg:ConditionWord=0
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.len)) and nkids(n) =? 1 {arg=kid(n 0)}
+    else if k =? 'call' and nkids(n) =? 1 and fact_string_call(n) =? 1 {arg=kid(n 0)}
+    arg >? 0 and nodes.ptr[arg].kind =? 'ident' and nodes.ptr[arg].aux =? int32(1) and ConditionWord(nodes.ptr[arg].sym) =? x
+}
 fact_cond_and_or=(n:ConditionWord is_and:bool @state:FactState @other:FactState need_state:bool need_other:bool sense:bool membership_owner:bool):>FactCondMeta=>$unsafe {
     if n <? -999999 {return fact_cond_and_or(0 is_and @state @other need_state need_other sense membership_owner)}
     let same_side=is_and =? sense
@@ -389,6 +457,14 @@ fact_cond_block=(n:ConditionWord @state:FactState @other:FactState need_state:bo
 
 fact_cond_out=(n:ConditionWord @state:FactState @other:FactState need_state:bool need_other:bool sense:bool):>FactCondMeta=>$unsafe {
     let k=nodes.ptr[n].kind
+    # (`all([loop x in xs ...])`: on the side where it holds, what it says of x holds of every element)
+    if k =? 'call' and fact_all_lift_on and fact_all_call(n) {
+        fact_all_lift_on=false
+        let m=fact_cond_out(n @state @other need_state need_other sense)
+        fact_all_lift_on=true
+        if sense {fact_all_lift(n @state)} else {fact_all_lift(n @other)}
+        return m
+    }
     let membership_owner=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
     let membership=membership_owner and string_set_tests.has(n)
     if not membership and k =? 'not_' {
