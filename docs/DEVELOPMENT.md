@@ -315,7 +315,7 @@ holds `dewy-core/` with `bin/`, `lib/`, `PACKAGE.json` (payload hashes) and
 and `revision` lines.
 
 Two channels name releases. **Nightly** is the newest published release:
-`.github/workflows/nightly.yml` runs twice a day, at 16:00 and 05:30 UTC (or by hand:
+`.github/workflows/nightly.yml` runs twice a day, at 15:17 and 04:47 UTC, off the hour because GitHub delays top-of-hour schedules by hours (or by hand:
 `gh workflow run nightly.yml`), picks master's newest first-parent commit
 with a successful push run of CI that certifies (`release nightly`), and
 calls `release.yml` for it. It publishes nothing when that commit already
