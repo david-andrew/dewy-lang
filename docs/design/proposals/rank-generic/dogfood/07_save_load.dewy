@@ -1,0 +1,24 @@
+# Save and load an array of any rank: rank, extents, then the values.
+save = (path:string a:array<float32 length=[...dims]>):>void | error => {
+    let f = open(path 'w') or_throw
+    f.write_int(dims.length)
+    loop d in dims f.write_int(d)
+    loop x in flatten(a) f.write_float32(x)
+}
+
+load = (path:string):>array<float32 length=[...]> | error => {
+    let f = open(path 'r') or_throw
+    let rank = f.read_int() or_throw
+    let dims = [loop _ in [0..rank) f.read_int() or_throw]
+    let values = [loop _ in [0..product(dims)) f.read_float32() or_throw]
+    reshape(values dims...)
+}
+
+save("w.bin" rand<float32>(3 4 5)) or_throw
+let w = load("w.bin") or_throw
+# The caller states the rank it expects; a match arm proves it (binding extents in an arm is the
+# natural extension of parameter binding; today the arm's type test parses but binds no names).
+match w {
+    v:array<float32 length=[a b c]> => printl("volume {a}x{b}x{c}")
+    _ => printl("expected 3 axes, found {w.length}")
+}

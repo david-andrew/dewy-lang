@@ -47,6 +47,7 @@
   - D52 Q1: refinements on times (`Duration<(>? 0s)>`), so division by a proven nonzero time has no `OutOfRange`.
   - D53 Q1: `.length` and `.reversed` on integer ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
+  - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2414,6 +2415,36 @@ Add a `chars=` option to `string<…>`, next to the existing `string<length >? 0
 - **Unblocks:** validating input once with no copy; total-dictionary counting straight from text. D11's `check=` stays for whole-string rules (e.g. "starts and ends with the same color").
 
 Dogfooded: 12 programs, 49 of 60 marks at 5 with `chars=`. The eleven 4s are addressed by the semantics above (constant-dict totality, split rules) plus guide examples and the runtime-value diagnostic. Names tested cold (three readers): `union_of` 3 of 3; `literal_union` failed (one reader took `literal_union(order)` as the single value `'roygbv'`); `set(order) as type` 3 of 3 at low confidence; all three string spellings 3 of 3, `chars=` most confident. Design, cold read, programs and grades: [proposals/advent-of-code/day02-round1.md](proposals/advent-of-code/day02-round1.md), [cold read](proposals/advent-of-code/day02-cold-read.md), [dogfood](proposals/advent-of-code/day02-dogfood.md).
+
+### D61. Arrays of any rank: `array<T length=[...dims]>`
+
+```dewy
+like      = (a:array<float64 length=[...dims]>) => zeros(dims...)     # any rank, 1-D included
+total     = (a:array<float64 length=[...]>):>float64 => sum(a)          # nothing to name
+bmm       = (a:array<float64 length=[...batch m k]> b:array<float64 length=[...batch k n]>)
+            :>array<float64 length=[...batch m n]> => ...               # leading axes, shapes checked
+Param:type = [name:string values:array<float32 length=[...]>]          # a field of any rank
+```
+
+Code that works at any number of dimensions has no spelling today except the internal `NDArray<T>`. This also covers your D60 follow-up: `zeros(a.length...)` breaking when `a` is 1-D.
+
+Taken without asking (semantics, reversible):
+- `array<T>` stays 1-D, generic code included, so `xs.length` stays an int. Passing a 2-D array to it suggests `array<T length=[...]>`.
+- `NDArray` becomes internal: writing it is an error naming the replacement.
+- Under an any-rank type, `a.length` is the shape list at every rank (`[100]` at rank 1), since the rank isn't known statically. NumPy's `.shape` and Julia's `size` do the same.
+- An integer spreads as one argument, so unannotated `like = (a) => zeros(a.length...)` on a 1-D array is `zeros(n)`. Julia's `zeros(3...)` works the same way.
+
+#### Q1 (b). The rest pattern in a shape
+
+Allow `...name` (or bare `...`) as one element of a `length=[ ]` shape, binding the extents it covers as a list?
+
+- **Rec:** yes. It reuses the rest-parameter spelling inside the shape list `length=[r c]` already uses. A repeated `dims` across parameters requires equal shapes, and in a result it hands the caller the input's shape.
+- **Reversible:** yes.
+- **Unblocks:** any-rank parameters, fields and results (normalize, loss functions, checkpoints, printing), batched matrix code, and removing `NDArray` from user code.
+
+Strongest counterargument: all three cold readers assumed a plain `array<float64>` parameter already accepts a 2-D image, as does your early note ("Array is non-specific in the number of dimensions it has"). Honoring that means `xs.length` can't be an int in any parameter, which breaks ordinary 1-D code; the fix-it covers the first encounter.
+
+Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a rank-1 field (inherent, as in NumPy and Julia); a 3 and another 4 come from follow-ups outside this design (spread inside an index, a lambda inference bug). Tested cold (three readers): every `[...dims]` snippet read correctly, confidence 3–5. Rejected: `rank=n` (gives the rank but not the shape), `length=dims` (readers split between 1-D and the whole shape), `[..]` (read as a typo), a second member such as `.extents`, and a public `NDArray` or `tensor` type. Design and grades: [proposals/rank-generic/round1.md](proposals/rank-generic/round1.md).
 
 ---
 
