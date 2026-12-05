@@ -899,3 +899,22 @@ section linked. ROADMAP.md lists them in one line each.
   integer ends, the members (`.length`, `.reversed`, `.measure`) and the type
   names are open as D53 Q2–Q4. Compound (multi-segment) ranges and intervals
   are a later round.
+- **Advent of Code day 3, second pass** (David, 2026-12-05):
+  - **Bare literal arms** (D49 Q3, following
+    [friction round 1](proposals/friction/round1.md)). A literal (string,
+    integer, `true`, `false`, `none`) or a `|` of literals on the left of a
+    `match` arm, inside sequence patterns too, is shorthand for `<"…">`:
+    `"." => 0`. A bare name that hides a value in scope becomes an error, since
+    it would read as a comparison. Rejected: always requiring `<>`. Whether a
+    function parameter may also be a bare literal is a later round.
+  - **`stack`** (D39 Q2, following
+    [array literals round 2](proposals/array-literals/round2.md)) combines
+    nested arrays along a new leading axis: `stack(rows)`, so a grid read as
+    rows needs no `flatten` and `reshape`. Rejected: `stack_rows` (suggests two
+    dimensions only). Whether a length mismatch is a compile-time error, a
+    returned error, or the caller's choice is open, together with the same
+    question for `reshape`.
+  - **`char`** is the prelude name for `string<length=1>`, as in his earlier
+    notes.
+  - **`string<length=1>`** is accepted as well as `string<length=?1>`:
+    `length=` on a string fixes its length as it does on an array.
