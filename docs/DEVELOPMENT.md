@@ -95,6 +95,17 @@ To update selected expectations, run those tests with `--leaf-oracle=capture
 --leaf-capture DIR` in a fresh directory, then run `python3 -m tests.leaf_oracle DIR`
 and review the fixture diff. Recording drops unused shared values.
 
+Records do not depend on diagnostic wording. Before recording and comparing,
+the oracle reduces each compiler diagnostic to its place and severity
+(`file:line:col: error`), keeps its source line and caret, and drops its
+message, `note:` and `help:` lines; probe stubs' `error:N:message` lines keep
+only their numbers. Exit status, counts, program output, IR dumps and every
+other line stay as they were. Message wording is tested by the golden cases'
+`.err` files (`tests/cases/`), so rewording a message changes no leaf record.
+To convert records taken from a branch recorded before this, run
+`python3 -m tests.leaf_oracle --normalize`. Editor sessions (JSON-RPC) are
+recorded in full.
+
 The oracle keys repeated values by a prefix of their canonical JSON's SHA-256.
 A string in the run list references a whole run. Within a run, a field such as
 `$stdout` references a shared value for `stdout`. Module files merge by test name.
