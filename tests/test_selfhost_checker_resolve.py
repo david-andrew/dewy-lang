@@ -108,7 +108,8 @@ alias_leave = (scope: CheckerAliasScope): pass
 alias_resolve = (n: int) -> int: int(ct_resolve_type(n))
 alias_name = (n: int) -> str: names[n]
 alias_note = (d: int, t: int): events.push("noted:{d}:{t}")
-alias_host = CheckerAliasHost(alias_resume, alias_error, alias_atomic, alias_enter, alias_leave, alias_resolve, alias_name, policy_type, alias_note)
+alias_knot = (d: int, t: int) -> int: t
+alias_host = CheckerAliasHost(alias_resume, alias_error, alias_atomic, alias_enter, alias_leave, alias_resolve, alias_name, policy_type, alias_note, alias_knot)
 alias_binding = checker_alias_bind(&nodes, &lists, &alias_host)
 node = (kind: NK, a: int = 0, value: int = 0, aux: int = 0, children: int[] = [], formals: int[] = []) -> int:
     n = nodes.len()

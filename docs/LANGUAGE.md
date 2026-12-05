@@ -2550,7 +2550,12 @@ main = () => {
 Copies remain independent when nested values change. The compiler manages
 recursive storage automatically; no pointer syntax or manual allocation is
 needed. A recursive type must admit a finite value: `next:Node?` can end with
-`none`, whereas `next:Node` alone cannot. Recursive values also support equality,
+`none`, whereas `next:Node` alone cannot. A union alias may name itself the same
+way: `Packet:type = int | array<Packet>` holds an `int` or an array of packets,
+built from literals (`let p:Packet = [1 [2 3]]`), taken apart with `is?` and
+`match`, and ended by its `int` (or an empty array). A union alias with type
+parameters cannot name itself, and neither can a type with nothing else to
+hold (`A:type = array<A>`, `B:type = B | int`). Recursive values also support equality,
 dictionary keys, formatting and JSON conversion. Private callback captures keep
 their copy semantics inside these values; `$capture @name` still opts into sharing.
 Recursive managed layouts cannot cross the C ABI; use an explicit C pointer

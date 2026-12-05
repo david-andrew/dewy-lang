@@ -53,7 +53,8 @@ policy = (t: int, p: int, pos: int) -> int:
 note = (d: int, t: int):
     assert(nodes[d].aux == 0 and int(nodes[d].type) == t)
     events.push("note:{d}:{t}:{depth}")
-host = CheckerAliasHost(resume, error, atomic, enter, leave, resolve, name, policy, note)
+knot = (d: int, t: int) -> int: t
+host = CheckerAliasHost(resume, error, atomic, enter, leave, resolve, name, policy, note, knot)
 binding = checker_alias_bind(&nodes, &lists, &host)
 node = (kind: NK, a: int = 0, name: int = 0, value: int = 0) -> int:
     n = nodes.len()

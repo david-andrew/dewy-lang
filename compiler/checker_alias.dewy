@@ -15,6 +15,7 @@ CheckerAliasHost:type=[
     name:<(id:int64):>string>
     policy:<(type_id:int64 policy:int64 position:int64):>int64>
     note:<(decl:int64 type_id:int64):>void>
+    knot:<(decl:int64 type_id:int64):>int64>
 ]
 let ca_nodes:ptr<array<Node>>=$unsafe (uint64(0) as ptr<array<Node>>)
 let ca_lists:ptr<array<int32>>=$unsafe (uint64(0) as ptr<array<int32>>)
@@ -31,7 +32,12 @@ ca_resolve_alias=(d:CAWord targs:array<int64> use_pos:CAWord):>CAWord=>$unsafe {
         ca_nodes[0][d].type = int32<overflow='wrap'>(ca_host[0].atomic_order())
         return CAWord(ca_nodes[0].ptr[d].type)
     }
-    if ca_nodes[0].ptr[d].aux =? 1 {ca_host[0].error(2 d use_pos 0)}
+    if ca_nodes[0].ptr[d].aux =? 1 {
+        # (`Packet:type = int | array<Packet>`: a union naming itself stands for itself)
+        let p=if ntp =? 0 {ca_host[0].knot(d 0)} else {0}
+        if p =? 0 {ca_host[0].error(2 d use_pos 0)}
+        return p
+    }
     ca_nodes[0][d].aux = 1
     let scope=ca_host[0].enter(d targs)
     let t=ca_host[0].resolve_type(CAWord(ca_nodes[0].ptr[d].a))
@@ -49,6 +55,7 @@ ca_resolve_alias=(d:CAWord targs:array<int64> use_pos:CAWord):>CAWord=>$unsafe {
     }
     ca_host[0].leave(scope)
     ca_nodes[0][d].aux = 0
+    if ntp =? 0 {t=ca_host[0].knot(d t)}
     if ntp =? 0 {ca_nodes[0][d].type = int32<overflow='wrap'>(t)}
     if ntp =? 0 {
         ca_host[0].note(d t)

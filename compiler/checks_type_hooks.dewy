@@ -19,7 +19,8 @@ from p"checker_ffi_layout.dewy" import (check_c_boxes)
 from p"check_metadata.dewy" import (no_web_check)
 from p"checks_thin.dewy" import (new_inst push_type_params refine_resume written_refinement)
 from p"checker_alias.dewy" import (CheckerAliasScope)
-from p"checker_types.dewy" import TypeInfo
+from p"checker_types.dewy" import (StructInfo TypeInfo)
+from p"type_unions.dewy" import (uu_knots uu_rebind)
 from p"checker_type_tests.dewy" import xi_note_path_brand
 from p"safe_paths.jo" import (ut_safe_name ut_safe_used)
 from p"checker_expr.dewy" import (check_expr lookup)
@@ -99,6 +100,49 @@ alias_error=(kind:int64 d:int64 use_pos:int64 count:int64):>void=>$unsafe {
     }
     if kind =? 3 {fatal(nodes.ptr[d].pos "overflow policy requires a string")}
     fatal(nodes.ptr[d].pos "unknown overflow policy")
+}
+# A union alias that names itself (`Packet:type = int | array<Packet>`): while its body
+# resolves, `Packet` is a placeholder union of its own; the body's union then lends it its
+# members, so `array<Packet>` holds the alias's own type. A recursive type must admit a finite
+# value, which a union with a member besides itself does (an array may be empty).
+alias_knot=(d:int64 t:int64):>int64=>$unsafe {
+    if t not=? 0 and uu_knots.length =? 0 {return t}
+    if t =? 0 {
+        let seen=uu_knots.get(d)
+        if seen isnt? none {return seen as int64}
+        let body=TypeHookWord(nodes.ptr[d].a)
+        if body =? 0 or nodes.ptr[body].kind not=? 'tunion' or nodes.ptr[body].aux =? int32(11) {return 0}
+        let idx=structs.length
+        structs.push(StructInfo[name=name_of(TypeHookWord(nodes.ptr[d].name)) union_=true resolved=true])
+        types.push(TypeInfo[kind='enum_' st=int32(idx)])
+        let p=types.length - 1
+        structs.ptr[idx].type=int32(p)
+        uu_knots[d]=p
+        return p
+    }
+    let seen=uu_knots.get(d)
+    if seen is? none {return t}
+    let p=seen as int64
+    let u=prune(t)
+    # (`J:type = none | int | array<J>`: an optional union; the alias is that optional)
+    if types.ptr[u].kind =? 'opt' {
+        let inner=prune(TypeHookWord(types.ptr[u].elem))
+        if types.ptr[inner].kind =? 'enum_' and structs.ptr[TypeHookWord(types.ptr[inner].st)].union_ {
+            types.ptr[p]=types.ptr[u]
+            return p
+        }
+    }
+    if types.ptr[u].kind not=? 'enum_' or not structs.ptr[TypeHookWord(types.ptr[u].st)].union_ {alias_error(2 d nodes.ptr[d].pos 0)}
+    let ps=TypeHookWord(types.ptr[p].st)
+    let si=structs.ptr[TypeHookWord(types.ptr[u].st)]
+    si.name=structs.ptr[ps].name
+    si.type=int32(p)
+    structs.ptr[ps]=si
+    let ti=types.ptr[u]
+    ti.st=int32(ps)
+    types.ptr[p]=ti
+    uu_rebind(u p)
+    p
 }
 alias_atomic_order=():>int64=>{
     str_set_type(["relaxed" "acquire" "release" "acq_rel" "seq_cst"])
