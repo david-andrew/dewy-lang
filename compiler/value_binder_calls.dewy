@@ -173,3 +173,31 @@ bound_literal=(decl:VBWord id:VBWord a:VBWord dflt:VBWord):>VBWord=>$unsafe {
     }
     dflt
 }
+# `<T of PositiveInt>`, `<T of char>`: reading a refined value gives its representation type
+# (`int`, `string`), so promote an inferred base type to the constrained refined parent and let
+# the call's refinement check prove or refute the argument. O(type parameters).
+bound_refined_binds=(decl:VBWord @binds:array<int64>):>void=>$unsafe {
+    if not has_flag(decl NF_GENERIC) {return}
+    let ps=kids2(decl)
+    loop i in [0..min(ps.length binds.length)) {
+        let p=VBWord(ps[i])
+        if nodes.ptr[p].aux not=? 3 {continue}
+        let t=prune(binds.ptr[i])
+        if t =? 0 {continue}
+        let parent=prune(resolve_binding_type(VBWord(nodes.ptr[p].a)))
+        if vb_subtype(t parent) {continue}
+        if types.ptr[parent].kind =? 'refined' and type_eq(t prune(VBWord(types.ptr[parent].elem))) {
+            binds.ptr[i]=parent
+            continue
+        }
+        if is_union(parent) {
+            let found:VBWord=0
+            let count:VBWord=0
+            loop m0 in union_members(parent) {
+                let m=prune(m0)
+                if types.ptr[m].kind =? 'refined' and type_eq(t prune(VBWord(types.ptr[m].elem))) {found=m; count += 1}
+            }
+            if count =? 1 {binds.ptr[i]=found}
+        }
+    }
+}

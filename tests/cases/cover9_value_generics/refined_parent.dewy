@@ -1,0 +1,57 @@
+# Differential checks for value generics, <T of parent> (including refined parents), and
+# inferred result shapes across targets.
+Number:type = int64 | float64
+PositiveInt:type = int<(>=? 1)>
+PosOrChar:type = PositiveInt | char
+
+head_num = <T of Number n:PositiveInt>(row:array<T length=[n]>):>T => row[0]
+
+transpose_2d = <r:PositiveInt c:PositiveInt>(m:array<int length=[r c]>):>array<int length=[c r]> => {
+    let out:array<int length=[c r]> = zeros<int>(c r)
+    loop i in [0..r) {
+        loop j in [0..c) {
+            out[j i] = m[i j]
+        }
+    }
+    return out
+}
+
+sq_expr = <side:PositiveInt>():>array<int length=[side side]> => ones<int>(3 3)
+
+make_rect = (big:bool) => {
+    if big {return ones<int>(4 4)}
+    return zeros<int>(2 2)
+}
+
+echo_pos = <T of PositiveInt>(x:T):>T => x
+echo_char = <T of char>(x:T):>T => x
+echo_either = <T of PosOrChar>(x:T):>T => x
+pair_num = <A of Number B of Number>(a:A b:B):>[A B] => [a b]
+
+main = ():>void => {
+    let r1:array<int64 length=[3]> = [10 20 30]
+    let r2:array<float64 length=[2]> = [1.5 2.5]
+    printl("head_num: {head_num(r1)} {head_num(r2)}")
+
+    let m:array<int length=[2 3]> = [1 2 3 ; 4 5 6]
+    let mt = transpose_2d(m)
+    printl("transpose: {mt.length} {mt[0 0]} {mt[2 1]}")
+
+    let se = sq_expr
+    printl("sq_expr: {se.length} {se[0 0]}")
+
+    let mr = make_rect(false)
+    printl("make_rect: {mr.length} {mr[0 0]} {mr[1 1]}")
+
+    let p:PositiveInt = 5
+    let n = 8
+    let guarded = if n >=? 1 {echo_pos(n)} else {1}
+    printl("echo_pos: {echo_pos(p)} {echo_pos(9)} {guarded}")
+
+    let c:char = "é"
+    printl("echo_char: {echo_char(c)} {echo_char("a")}")
+    printl("echo_either: {echo_either(p)} {echo_either(c)}")
+
+    let [pa pb] = pair_num(3 4.5)
+    printl("pair_num: {pa} {pb}")
+}

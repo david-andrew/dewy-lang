@@ -332,7 +332,8 @@ MAIN = r'''main = ():
 # A module boundary double isolates the scoring/resolver leaf from conversion.
 JO['time_grid_types.dewy'] = 'grid_convert_call=(n:int64 name:int64 decl:int64 arg:int64 target:int64):>int64=>-1\n'
 JO['value_binder_calls.dewy'] = ('call_value_args=(n:int64 d:int64 targs:array<int64> args:array<int64>):>array<int64>=>targs\n'
-                                  'bound_literal=(decl:int64 id:int64 a:int64 dflt:int64):>int64=>dflt\n')
+                                  'bound_literal=(decl:int64 id:int64 a:int64 dflt:int64):>int64=>dflt\n'
+                                  'bound_refined_binds=(decl:int64 @binds:array<int64>):>void=>{}\n')
 JO['checker_call_convert.dewy'] = r'''from p"expr.jo" import call_conversion_double
 arg_cost_rest=(a:int64 p:int64 @bs:array<int64>):>int64=>call_conversion_double(a p @bs)
 '''
