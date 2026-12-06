@@ -142,3 +142,55 @@ hw_check_string_range=(pos:int64 a_pos:int64 b_pos:int64):>void=>$unsafe {
     let concat="\"{hw_interp_part(a_txt)}{hw_interp_part(b_txt)}\""
     habit_warn(pos "`{a_txt} .. {b_txt}` makes a string interval, not concatenation: write `{concat}` to concatenate, or `[{a_txt}..{b_txt}]` for a string interval")
 }
+
+# Habit #8: `[val; count]` (Rust repeat-array habit; 2 elements separated by `;`, second an int).
+hw_check_repeat_array=(pos:int64):>void=>$unsafe {
+    if pos_in_lib(pos) {return}
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let off=pos_off(pos)
+    if off <? 0 or off >=? n or bytes[off] not=? b'[' {return}
+    let depth=1
+    let semi_i:int64=(-1)
+    let semi_count=0
+    let close_i:int64=(-1)
+    let i=off + 1
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'\n' {return}
+        if c =? b'"' or c =? b'\'' {
+            let q=c
+            i += 1
+            loop i <? n {
+                if bytes[i] =? b'\\' and i + 1 <? n {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                if bytes[i] =? b'\n' {return}
+                i += 1
+            }
+            continue
+        }
+        if c =? b'[' or c =? b'(' or c =? b'\{' {depth += 1; i += 1; continue}
+        if c =? b']' or c =? b')' or c =? b'}' {
+            depth -= 1
+            if depth =? 0 {
+                if c =? b']' {close_i=i}
+                break
+            }
+            i += 1
+            continue
+        }
+        if depth =? 1 and c =? b';' {
+            semi_i=i
+            semi_count += 1
+        }
+        i += 1
+    }
+    if semi_count not=? 1 or close_i <=? semi_i {return}
+    let v_txt=trim(__str_slice(src off + 1 semi_i))
+    let c_txt=trim(__str_slice(src semi_i + 1 close_i))
+    if (v_txt as array<uint8>).length =? 0 or (c_txt as array<uint8>).length =? 0 {return}
+    habit_warn(pos "`[{v_txt}; {c_txt}]` is a 2-element array, not `{c_txt}` copies of `{v_txt}`: write `fill({v_txt} {c_txt})` to repeat, or `[{v_txt} {c_txt}]` for a 2-element array")
+}
