@@ -47,6 +47,7 @@
   - D53 Q2, Q3: `interval[...]`/`interval(...)` for intervals with integer ends; `.length` and `.reversed` on ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
+  - D62 Q2, Q3: `<T n:int>` and `<side:PositiveInt>` declare values in the generic block; `get_grid<5>()` requires a 5×5 result.
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
@@ -2471,6 +2472,44 @@ Allow `...name` (or bare `...`) as one element of a `length=[ ]` shape, binding 
 Strongest counterargument: all three cold readers assumed a plain `array<float64>` parameter already accepts a 2-D image, as does your early note ("Array is non-specific in the number of dimensions it has"). Honoring that means `xs.length` can't be an int in any parameter, which breaks ordinary 1-D code; the fix-it covers the first encounter.
 
 Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a rank-1 field (inherent, as in NumPy and Julia); a 3 and another 4 come from follow-ups outside this design (spread inside an index, a lambda inference bug). Tested cold (three readers): every `[...dims]` snippet read correctly, confidence 3–5. Rejected: `rank=n` (gives the rank but not the shape), `length=dims` (readers split between 1-D and the whole shape), `[..]` (read as a typo), a second member such as `.extents`, and a public `NDArray` or `tensor` type. Design and grades: [proposals/rank-generic/round1.md](proposals/rank-generic/round1.md).
+
+---
+
+### D62. Values in the generic block
+
+Your direction (decided): the generic block holds values as well as types, each chosen by whatever uses it. This is the spelling review you asked for.
+
+```dewy
+PositiveInt:type = int<(>=? 1)>
+get_grid = <side:PositiveInt>():>array<0|1 length=[side side]> | error => {
+    lines = p'input'.read_text.trim.split or_throw
+    side = lines.length
+    if side =? 0 return error"empty grid"
+    let g:array<0|1 length=[side side]> = zeros(side side)
+    # fill g
+    return g
+}
+copy_square = <T n:int>(g:array<T length=[n n]>):>array<T length=[n n]> => g
+g = get_grid() or_throw
+printl(g[0 0])             # allowed: side is at least 1
+n = g.length[0]
+```
+
+#### Q2 (b). `name:Type` declares a value in the generic block
+
+`<T>` stays a type; `<n:int>` is a value, `<side:PositiveInt>` or `<side:int<(>=? 1)>>` a refined one, and `<T n:int>` mixes them. An argument whose shape uses `n` supplies it at entry; if only the result uses it, each successful return supplies its own (and must prove the refinement there, so `side = lines.length` may be 0 until the guard); if both do, the result must match the input. A parameter's shape pattern (`(grid:array<T length=[n n]>)`) keeps binding `n` implicitly; writing `<n:int>` is for a refinement, a result-only value, or to keep an outer `n` from being captured. With D61, `<dims:array<int64>>` binds a list the same way.
+
+- **Rec:** yes. `<T of Bound>` stays a bound on a type; `<E:Effect>` keeps its meaning. **Reversible:** yes.
+- **Counterargument:** cold readers read the declaration and the square guarantee correctly, but split on who supplies a result-only `side` (caller, the file, the call). Teaching pairs `copy_square(g)` with `get_grid()`.
+
+#### Q3 (b). `get_grid<5>()` requires the result's size
+
+When the function finds `side` itself, should `get_grid<5>()` mean "a successful result must be 5×5", checked like `let g:array<0|1 length=[5 5]> = get_grid() or_throw` (proved, or checked under `$runtime_checks`)? It can't feed 5 into the body. For an input-bound `n`, an explicit `<5>` must match the argument before the call, as today.
+
+- **Rec:** yes. One call spelling, the same rule as a receiving annotation. **Reversible:** yes.
+- **Alternative:** reject explicit values for result-only parameters; write the receiving annotation instead.
+
+Dogfooded: 8 programs, five 4s on discoverability where a dimension's source needs explaining, the rest 5s. Tested cold (three readers). Round 1 (rejected `for some`) and round 2: [proposals/result-sizes/](proposals/result-sizes/round2.md).
 
 ---
 
