@@ -47,7 +47,7 @@
   - D53 Q2, Q3: `interval[...]`/`interval(...)` for intervals with integer ends; `.length` and `.reversed` on ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
-  - D62 Q2, Q3: `<T n:int>` and `<side:PositiveInt>` declare values in the generic block; `get_grid<5>()` requires a 5×5 result.
+  - D62 Q3: `get_grid<5>()` requires a 5×5 result when the function finds the size.
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
@@ -2475,9 +2475,9 @@ Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a ra
 
 ---
 
-### D62. Values in the generic block
+### D62. An explicit value for a size the function finds
 
-Your direction (decided): the generic block holds values as well as types, each chosen by whatever uses it. This is the spelling review you asked for.
+Decided: the generic block holds values as well as types (`<T of parent>`, `<n:int>`, or a bare `<x>` either way), each supplied by whatever uses it. One question remains.
 
 ```dewy
 PositiveInt:type = int<(>=? 1)>
@@ -2494,13 +2494,6 @@ g = get_grid() or_throw
 printl(g[0 0])             # allowed: side is at least 1
 n = g.length[0]
 ```
-
-#### Q2 (b). `name:Type` declares a value in the generic block
-
-`<T>` stays a type; `<n:int>` is a value, `<side:PositiveInt>` or `<side:int<(>=? 1)>>` a refined one, and `<T n:int>` mixes them. An argument whose shape uses `n` supplies it at entry; if only the result uses it, each successful return supplies its own (and must prove the refinement there, so `side = lines.length` may be 0 until the guard); if both do, the result must match the input. A parameter's shape pattern (`(grid:array<T length=[n n]>)`) keeps binding `n` implicitly; writing `<n:int>` is for a refinement, a result-only value, or to keep an outer `n` from being captured. With D61, `<dims:array<int64>>` binds a list the same way.
-
-- **Rec:** yes. `<T of Bound>` stays a bound on a type; `<E:Effect>` keeps its meaning. **Reversible:** yes.
-- **Counterargument:** cold readers read the declaration and the square guarantee correctly, but split on who supplies a result-only `side` (caller, the file, the call). Teaching pairs `copy_square(g)` with `get_grid()`.
 
 #### Q3 (b). `get_grid<5>()` requires the result's size
 

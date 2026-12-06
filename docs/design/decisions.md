@@ -925,8 +925,10 @@ section linked. ROADMAP.md lists them in one line each.
   - **`p"…"` is always relative to the file it's written in**, interpolated
     run-time text included; `p"{cwd}/…"` is relative to the working
     directory. One rule, because people get this wrong when it varies.
-    A path built from command-line arguments with no reference point is an
-    error pointing to the fix: `p"{argv[1]}"` → `p"{cwd}/{argv[1]}"`.
+    A path built from command-line arguments with no reference point is a
+    warning (amended 2026-12-06, not an error) that explains `p` starts at the
+    file and suggests `p"{cwd}/{argv[1]}"`. `p(text)` stays valid, also with
+    the warning for `argv`; `p"{text}"` is the preferred style.
     Rejected: a separate `Path(text)` for run-time text that starts in the
     working directory (inconsistent behavior to make it feel convenient). A
     built program keeps the folder it was built in, as the round proposed.
@@ -952,3 +954,12 @@ section linked. ROADMAP.md lists them in one line each.
     ("not Dewy at all"), and a bare unbound name in the result
     (`():>array<0|1 length=[side side]>`), which appears from nowhere or reads
     as an outer `side`.
+- **Values in the generic block: spelling** (D62 Q2, David, 2026-12-06,
+  following [result sizes round 2](proposals/result-sizes/round2.md)).
+  `<T of parent>` constrains a type to a subtype of `parent`; `<n:int>` (or
+  `<side:PositiveInt>`, `<side:int<(>=? 1)>>`) declares a value of that type;
+  a bare `<x>` is generic either way, a type or a value depending on how it's
+  used. Each is supplied by whatever uses it: an argument at entry, each
+  successful return when only the result uses it, and the result must match
+  the input when both do. A parameter's shape pattern keeps binding a fresh
+  name implicitly. Rejected: requiring every value to be annotated.
