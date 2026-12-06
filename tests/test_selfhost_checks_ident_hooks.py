@@ -6,7 +6,7 @@ import pytest
 pytestmark = pytest.mark.nightly
 
 CASES = [
-    'multi/written_mixed_types_hint',
+    'multi/written_mixed_types_group',
     'units/dimensioned_power',
     'import_cycles/use_before_init_one_file',
     'missing/name',

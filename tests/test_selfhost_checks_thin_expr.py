@@ -44,7 +44,7 @@ CASES = [
     'game/polyline_joins',
     'frontend/flows_flow_fallback_diagnostics_5',
     'units/mixed_array',
-    'multi/written_mixed_types_hint',
+    'multi/written_mixed_types_group',
     'handle/closure_needs_arguments',
     'handle/function_expected',
     'object/const_receiver',

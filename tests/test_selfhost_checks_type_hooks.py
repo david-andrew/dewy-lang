@@ -20,7 +20,7 @@ CASES = [
     'syntax/function_type_parens',
     'misc/main_record_result',
     'dictionary/totaldict_missing',
-    'multi/written_mixed_types_hint',
+    'multi/written_mixed_types_group',
     'frontend/migrated_migrated_diagnostics_8',
     'misc/proof_directive',
     'rational/word_width',
