@@ -118,7 +118,7 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
 
 # The characters past ASCII a name may hold, as [first, last, kind] triples in order: kind 1 is a
 # letter that starts or continues a name (Greek letters with ϵ, the double-struck
-# ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾, ℵ ℒ, and ‾ ° µ), kind 2 a decoration that follows one (sub- and
+# ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾, ℵ ℒ, and ‾ ° µ), kind 2 a decoration that goes with one (sub- and
 # superscripts, ℠ ™ © ®, the primes ′ ″ ‴ ⁗). No other character past ASCII is in a name.
 const DX_NAME_CHARS:array<uint32 length=150>=[
     0xA9 0xA9 2 0xAE 0xAE 2 0xB0 0xB0 1 0xB2 0xB3 2 \
@@ -162,15 +162,19 @@ dx_name_char=(bytes:ptr<uint8> i:DxWord stopw:DxWord):>DxWord=>$unsafe {
 }
 
 # The end of the name whose text starts at start and is read from i on: ASCII letters, digits and
-# `_`, and the characters past ASCII that DX_NAME_CHARS lists. A decoration cannot start a name.
-# Any other character past ASCII is a mistake there (a Unicode operator, `≤` or `×`, is not yet
-# part of the language). O(bytes).
+# `_`, and the characters past ASCII that DX_NAME_CHARS lists. Decorations may come before or
+# after the name's letters, but a name needs a letter: a decoration alone is a mistake. Any other
+# character past ASCII is a mistake there (a Unicode operator, `≤` or `×`, is not yet part of
+# the language). O(bytes).
 dx_name_end=(host:ptr<DewyLexHost> source:string bytes:ptr<uint8> start:DxWord i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
     let i:DxWord=i0
+    let letter=false
     loop i <? stopw {
         let c=bytes[i]
         if c <? 0x80 {
-            if (DX_CLASSES[c] & 2) =? 0 {break}
+            let k=DX_CLASSES[c]
+            if (k & 2) =? 0 {break}
+            if (k & 1) not=? 0 {letter=true}
             i+=1
             continue
         }
@@ -181,10 +185,12 @@ dx_name_end=(host:ptr<DewyLexHost> source:string bytes:ptr<uint8> start:DxWord i
             if w =? 1 {host[0].error(i "invalid UTF-8 in Dewy source");}
             host[0].error(i "'{host[0].slice(source i i + w)}' is not a name character");
         }
-        if kind =? 2 and i =? start {
-            host[0].error(i "'{host[0].slice(source i i + w)}' decorates a name and cannot start one");
-        }
+        if kind =? 1 {letter=true}
         i+=w
+    }
+    if not letter {
+        let w=dx_name_char(bytes start stopw) & 7
+        host[0].error(start "'{host[0].slice(source start start + w)}' decorates a name: it needs a letter beside it");
     }
     i
 }

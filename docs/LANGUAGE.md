@@ -6183,10 +6183,10 @@ decorations (`xᵢ`) stay distinct from `x_i`.
 
 Past ASCII, a name holds only these characters: Greek letters (with `ϵ`),
 `ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ`, `‾`, `°` and `µ` start or continue it; subscripts,
-superscripts, `℠™©®` and the primes `′″‴⁗` decorate it after its first
-character (`x²`, `Δt₀′`). Any other character past ASCII outside a string or
-comment, such as `≤`, `×` or `é`, is an error that says it is not a name
-character.
+superscripts, `℠™©®` and the primes `′″‴⁗` decorate it, before or after its
+letters (`x²`, `Δt₀′`), though a name needs at least one letter. Any other
+character past ASCII outside a string or comment, such as `≤`, `×` or `é`, is an
+error that says it is not a name character.
 
 ```dewy
 #{ outer
