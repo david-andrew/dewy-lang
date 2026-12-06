@@ -3,7 +3,7 @@
 # rd_ distinguishes this implementation from the frozen seed group (rt_).
 $runtime_checks
 
-from p"dewy_builders.dewy" import ParserBuilderHost, db_type_name, db_value_name
+from p"dewy_builders.dewy" import ParserBuilderHost, db_singleton_and, db_singleton_bound, db_singleton_int, db_singleton_value, db_type_name, db_value_name
 from p"dewy_grammar.dewy" import dn_can_start, dn_directive_form, dn_double_closes, dn_juxt_excluded, dn_juxt_excluded_message, dn_juxtaposed, dn_operator_habit, dn_partial_operator, dn_power, dn_prefix_power, dn_range_bound, dn_right_associative, dw_chain_way, dw_designed_directive
 from p"dewy_lex.dewy" import dn_quote_width, dn_tok_recycle
 from p"dewy_parser.dewy" import ParserContext, dc_parser_hint, dc_parser_report, dc_parser_word
@@ -9082,9 +9082,31 @@ rd_dc_literal_operand=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int
     rd_dc_literal_node(@reader_ctx @reader_nodes n)
 }
 
+# Provisional: inclusive integer range type `lo..hi` (and unions mixing ranges with integer singletons).
+# Produces the same compact refined `i64` AST as `dw_int_singleton_type`: `lo <= $singleton <= hi`
+# with `$singleton != g` for each gap `g`. O(gaps) = O(1) since gaps <= 24.
+rd_dc_int_range_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> lo:int64 hi:int64 gaps:array<int64> pos:int64):>int64=>$unsafe {
+    let binder:int64=reader_ctx.stores.host[0].intern("$singleton")
+    let predicate:int64=db_singleton_bound(@reader_nodes 72 db_singleton_int(@reader_nodes lo pos) db_singleton_value(@reader_nodes binder pos) pos)
+    predicate = db_singleton_and(@reader_nodes predicate db_singleton_bound(@reader_nodes 72 db_singleton_value(@reader_nodes binder pos) db_singleton_int(@reader_nodes hi pos) pos) pos)
+    loop g in gaps {
+        predicate = db_singleton_and(@reader_nodes predicate db_singleton_bound(@reader_nodes 70 db_singleton_value(@reader_nodes binder pos) db_singleton_int(@reader_nodes g pos) pos) pos)
+    }
+    let base:int64=node_mk(@reader_nodes 'tname' pos)
+    reader_nodes[base].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("i64"))
+    let n:int64=node_mk(@reader_nodes 'trefined' pos)
+    reader_nodes[n].a = int32<overflow='wrap'>(base)
+    reader_nodes[n].name = int32<overflow='wrap'>(binder)
+    reader_nodes[n].b = int32<overflow='wrap'>(predicate)
+    reader_nodes[n].aux = int32(1)
+    reader_ctx.stores.host[0].g_refine_active_set(true);
+    n
+}
+
 # A union with a literal member, from the members read so far (union, its leaves): the integers
 # one refined int64, the strings one string set, then the other members in order (dw_literal_type,
-# dw_pipe_leaves).
+# dw_pipe_leaves). `ints` holds inclusive [lo, hi] pairs (singletons as [v, v], provisional `lo..hi`
+# ranges as [lo, hi]).
 rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:int64 boundary:int64 pos:int64):>int64=>$unsafe {
     let texts:array<string>=[]
     let ints:array<int64>=[]
@@ -9106,17 +9128,54 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
     }
     let parts:array<int64>=[]
     if (ints.length >? 0) {
-        let lo:int64=ints[0]
-        let hi:int64=ints[0]
-        loop v in ints {
-            lo = min(lo v)
-            hi = max(hi v)
+        let count:int64=(ints.length // 2)
+        if (count =? 1) {
+            let empty_gaps:array<int64>=[]
+            parts.push(rd_dc_int_range_type(@reader_ctx @reader_nodes ints[0] ints[1] empty_gaps pos));
         }
-        # (too many gaps: dw_int_singleton_type's mistake, should nothing else read it)
-        if (((int64<overflow='wrap'>((int64<overflow='wrap'>((int64<overflow='wrap'>(hi) - int64<overflow='wrap'>(lo))) - int64<overflow='wrap'>(ints.length))) + 1) >? 24) or ((int64<overflow='wrap'>(hi) - int64<overflow='wrap'>(lo)) <? 0)) {
-            return rd_dc_hint(@reader_ctx pos "an integer singleton union with more than 24 missing values between its least and greatest members")
+        else {
+            # Sort intervals by lower bound (insertion sort; K = written integer members/ranges).
+            let i:int64=1
+            loop i <? count {
+                let klo:int64=ints[(2 * i)]
+                let khi:int64=ints[((2 * i) + 1)]
+                let j:int64=(i - 1)
+                loop (j >=? 0) and (ints[(2 * j)] >? klo) {
+                    ints[(2 * (j + 1))] = ints[(2 * j)]
+                    ints[((2 * (j + 1)) + 1)] = ints[((2 * j) + 1)]
+                    j = (j - 1)
+                }
+                ints[(2 * (j + 1))] = klo
+                ints[((2 * (j + 1)) + 1)] = khi
+                i = (i + 1)
+            }
+            let lo:int64=ints[0]
+            let hi:int64=ints[1]
+            let gaps:array<int64>=[]
+            let k:int64=1
+            loop k <? count {
+                let nlo:int64=ints[(2 * k)]
+                let nhi:int64=ints[((2 * k) + 1)]
+                if (nlo <=? hi) or ((hi <? 9223372036854775807) and (nlo =? (hi + 1))) {
+                    if (nhi >? hi) {
+                        hi = nhi
+                    }
+                }
+                else {
+                    let g:int64=(hi + 1)
+                    loop g <? nlo {
+                        if (gaps.length >=? 24) {
+                            return rd_dc_hint(@reader_ctx pos "an integer singleton union with more than 24 missing values between its least and greatest members")
+                        }
+                        gaps.push(g);
+                        g = (g + 1)
+                    }
+                    hi = nhi
+                }
+                k = (k + 1)
+            }
+            parts.push(rd_dc_int_range_type(@reader_ctx @reader_nodes lo hi gaps pos));
         }
-        parts.push(reader_ctx.stores.host[0].dw_int_singleton_type(ints pos));
     }
     if (texts.length >? 0) {
         let strings:int64=node_mk(@reader_nodes 'tname' pos)
@@ -10601,9 +10660,10 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
             reader_nodes[p].a = int32<overflow='wrap'>(t)
             return p
         }
-        # `<0|1|2>`, `<-1|1>`: integer singletons, a type (dw_literal_type)
+        # `<0|1|2>`, `<-1|1>`, `<0..4>`: integer singletons or provisional inclusive range, a type
         let leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
-        if ((leaf >? 0) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol =? 'pipe')) {
+        let after_leaf:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
+        if ((leaf >? 0) and ((after_leaf =? 'pipe') or (after_leaf =? 'range'))) {
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) + 1)
             let t:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
             reader_ctx.reader.dc_type_args = (int64<overflow='wrap'>(reader_ctx.reader.dc_type_args) - 1)
@@ -10698,7 +10758,8 @@ rd_dc_pattern=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$uns
     if ((leaf =? 0) and (((written.kind =? 'boolean') or ((written.kind =? 'quoted') and rd_dc_plain_quote(@reader_ctx written))) or ((written.kind =? 'identifier') and (int64<overflow='wrap'>(written.name) =? reader_ctx.reader.dn_none_id)))) {
         leaf = 1
     }
-    if ((leaf >? 0) and (reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol not=? 'pipe')) {
+    let after_pat_leaf:DewyToken=reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>(leaf))].symbol
+    if ((leaf >? 0) and (after_pat_leaf not=? 'pipe') and (after_pat_leaf not=? 'range')) {
         let before:int64=reader_ctx.at
         let value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
         if ((value =? 0) or (reader_ctx.at not=? (int64<overflow='wrap'>(before) + int64<overflow='wrap'>(leaf)))) {
@@ -13688,9 +13749,28 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
         if ((((value =? 0) or (reader_ctx.at not=? (int64<overflow='wrap'>(before) + int64<overflow='wrap'>(leaf)))) or (reader_nodes[value].kind not=? 'int_lit')) or rd_has_flag(@reader_nodes value NF_U64)) {
             return (-1)
         }
-        if (not (reader_nodes[value].ival in? ints)) {
-            ints.push(reader_nodes[value].ival);
+        let lo:int64=reader_nodes[value].ival
+        let hi:int64=lo
+        # Provisional: inclusive integer range type `lo..hi` with integer literal bounds.
+        if (rd_dn_peek(@reader_ctx) =? 'range') {
+            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+            let hi_leaf:int64=rd_dc_int_leaf(@reader_ctx reader_ctx.at)
+            if (hi_leaf <=? 0) {
+                return (-1)
+            }
+            let hi_before:int64=reader_ctx.at
+            let hi_value:int64=rd_dc_atom(@reader_ctx @reader_nodes)
+            if ((((hi_value =? 0) or (reader_ctx.at not=? (int64<overflow='wrap'>(hi_before) + int64<overflow='wrap'>(hi_leaf)))) or (reader_nodes[hi_value].kind not=? 'int_lit')) or rd_has_flag(@reader_nodes hi_value NF_U64)) {
+                return (-1)
+            }
+            hi = reader_nodes[hi_value].ival
+            if (lo >? hi) {
+                rd_dc_hint(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[before].start) "an integer range type's lower bound ({lo}) cannot exceed its upper bound ({hi})");
+                return (-1)
+            }
         }
+        ints.push(lo);
+        ints.push(hi);
         return 0
     }
     let n:int64=rd_dc_type_term(@reader_ctx @reader_nodes)

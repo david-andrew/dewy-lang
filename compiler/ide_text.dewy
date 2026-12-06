@@ -146,6 +146,26 @@ ide_doc_of=(p:IdeTextWord):>string=>{
     }
     out
 }
+# Provisional: if `src` at `a` begins with a plain inclusive integer range type `lo..hi`,
+# return its equivalent refinement predicate text `(>=? lo) (<=? hi)`; else "". O(length of bounds).
+ide_range_predicate_text=(src:string a:IdeTextWord):>string=>{
+    let bytes=src as array<uint8>
+    let n=bytes.length
+    let i=a
+    if i <? n and bytes[i] =? b'-' {i += 1}
+    let lo_digits=i
+    loop i <? n and ((bytes[i] >=? b'0' and bytes[i] <=? b'9') or bytes[i] =? b'_') {i += 1}
+    if i =? lo_digits or i + 1 >=? n or bytes[i] not=? b'.' or bytes[i + 1] not=? b'.' {return ""}
+    let lo=__str_slice(src a i)
+    i += 2
+    let hi_start=i
+    if i <? n and bytes[i] =? b'-' {i += 1}
+    let hi_digits=i
+    loop i <? n and ((bytes[i] >=? b'0' and bytes[i] <=? b'9') or bytes[i] =? b'_') {i += 1}
+    if i =? hi_digits {return ""}
+    let hi=__str_slice(src hi_start i)
+    "(>=? {lo}) (<=? {hi})"
+}
 # A refinement's predicate as written, from where it starts (pos: its `(`, or the name it binds)
 # to the `>` that closes it: `(>=? 0)`; "" when that text cannot be read back. O(its length).
 ide_predicate_text=(pos:IdeTextWord):>string=>{
@@ -155,6 +175,8 @@ ide_predicate_text=(pos:IdeTextWord):>string=>{
     let n=(src as array<uint8>).length
     let a=pos_off(pos)
     if a <? 0 or a >=? n {return ""}
+    let range_pred=ide_range_predicate_text(src a)
+    if (range_pred as array<uint8>).length >? 0 {return range_pred}
     let parens:IdeTextWord=0
     let angles:IdeTextWord=0
     let i=a
