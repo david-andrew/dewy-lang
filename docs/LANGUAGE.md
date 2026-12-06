@@ -6181,6 +6181,13 @@ digits (`x₁₂`, `x₁_2` and `x_12` are one name), superscript digits are `�
 digits (`x¹²` is `x‾12`), and the micro sign `µ` is Greek `μ`. Letter
 decorations (`xᵢ`) stay distinct from `x_i`.
 
+Past ASCII, a name holds only these characters: Greek letters (with `ϵ`),
+`ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ`, `‾`, `°` and `µ` start or continue it; subscripts,
+superscripts, `℠™©®` and the primes `′″‴⁗` decorate it after its first
+character (`x²`, `Δt₀′`). Any other character past ASCII outside a string or
+comment, such as `≤`, `×` or `é`, is an error that says it is not a name
+character.
+
 ```dewy
 #{ outer
    #{ nested }#
