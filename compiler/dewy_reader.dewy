@@ -32,6 +32,7 @@ const DC_HOLE:int64=4
 const DC_LAZY_BODY:int64=(-314)
 const DC_LAZY_SPAN:int64=(-315)
 let rd_file_has_lazy_body:bool=false
+let rd_unbraced_if_indent:int64=(-1)
 const DC_LENGTH:int64=16
 const DC_MAIN:int64=3
 const DC_MUTATES:int64=12
@@ -6640,15 +6641,35 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
     if ((fold >=? 0) and rd_dc_unsafe_at(@reader_ctx reader_ctx.at)) {
         return 0
     }
+    let body_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
+    let unbraced_body:bool=(body_tok.symbol not=? 'lbrace') and (body_tok.symbol not=? 'lparen')
+    let saved_uif:int64=rd_unbraced_if_indent
+    if (token.symbol =? 'kw_if') and unbraced_body and rd_is_line_start(reader_ctx.source token.start) {
+        rd_unbraced_if_indent = rd_line_indent(reader_ctx.source token.start)
+    } else if not unbraced_body {
+        rd_unbraced_if_indent = (-1)
+    }
     let body:int64=rd_dc_body(@reader_ctx @reader_nodes)
+    rd_unbraced_if_indent = saved_uif
     if (body =? 0) {
         return 0
+    }
+    if unbraced_body and body_tok.newline and (rd_dn_peek(@reader_ctx) not=? 'kw_else') {
+        rd_dc_indent_habit(@reader_ctx token body_tok reader_ctx.tokens.ptr[reader_ctx.at]);
     }
     reader_nodes[n].b = int32<overflow='wrap'>(body)
     let alternative:int64=0
     let rest:int64=0
     let rest_live:bool=true
+    let else_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
     if rd_dn_accept(@reader_ctx 'kw_else') {
+        if (token.symbol =? 'kw_if') and (saved_uif >=? 0) and else_tok.newline and rd_is_line_start(reader_ctx.source token.start) and rd_is_line_start(reader_ctx.source else_tok.start) {
+            let inner_indent:int64=rd_line_indent(reader_ctx.source token.start)
+            let else_indent:int64=rd_line_indent(reader_ctx.source else_tok.start)
+            if (else_indent <? inner_indent) and (else_indent >=? saved_uif) {
+                rd_dc_habit_warn(@reader_ctx rd_mkpos(reader_ctx.file else_tok.start) "this `else` attaches to the inner `if`, not the outer `if` it aligns with: wrap the outer `if` body in `\{ ... }` to attach `else` to the outer `if`, or indent `else` to match the inner `if` to keep this meaning");
+            }
+        }
         if ((rd_dn_peek(@reader_ctx) =? 'kw_if') or (rd_dn_peek(@reader_ctx) =? 'kw_match')) {
             let rest_at:int64=reader_ctx.at
             let saved_dropping:int64=reader_ctx.reader.dc_dropping
@@ -6676,9 +6697,14 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
             if ((fold >=? 0) and rd_dc_unsafe_at(@reader_ctx reader_ctx.at)) {
                 return 0
             }
+            let alt_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
+            let unbraced_alt:bool=(alt_tok.symbol not=? 'lbrace') and (alt_tok.symbol not=? 'lparen')
             alternative = rd_dc_body(@reader_ctx @reader_nodes)
             if (alternative =? 0) {
                 return 0
+            }
+            if unbraced_alt and alt_tok.newline {
+                rd_dc_indent_habit(@reader_ctx else_tok alt_tok reader_ctx.tokens.ptr[reader_ctx.at]);
             }
         }
         reader_nodes[n].c = int32<overflow='wrap'>(alternative)
@@ -14910,6 +14936,21 @@ rd_dc_return_newline_habit=(@reader_ctx:ParserContext ret_tok:DewyLexeme next_to
     if e <=? next_tok.start {return}
     let expr:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source next_tok.start e)
     rd_dc_habit_warn(@reader_ctx pos "`return` ends at the newline and returns `void`, so the indented line below does not run: write `return ({expr})` to return it, or `return;` and align the next line to keep `return` empty");
+}
+
+# Habit #11: misleading indentation after unbraced `if`/`else`/`loop`.
+rd_dc_indent_habit=(@reader_ctx:ParserContext kw_tok:DewyLexeme body_tok:DewyLexeme next_tok:DewyLexeme):>void=>$unsafe {
+    if not next_tok.newline or next_tok.kind =? 'eof' {return}
+    let ns:DewyToken=next_tok.symbol
+    if ns =? 'rbrace' or ns =? 'rparen' or ns =? 'rbrack' or ns =? 'kw_else' {return}
+    if not rd_is_line_start(reader_ctx.source kw_tok.start) or not rd_is_line_start(reader_ctx.source body_tok.start) or not rd_is_line_start(reader_ctx.source next_tok.start) {return}
+    let kw_indent:int64=rd_line_indent(reader_ctx.source kw_tok.start)
+    let body_indent:int64=rd_line_indent(reader_ctx.source body_tok.start)
+    let next_indent:int64=rd_line_indent(reader_ctx.source next_tok.start)
+    if body_indent >? kw_indent and next_indent >=? body_indent {
+        let kw:string=if kw_tok.symbol =? 'kw_if' {"if"} else if kw_tok.symbol =? 'kw_loop' {"loop"} else {"else"}
+        rd_dc_habit_warn(@reader_ctx rd_mkpos(reader_ctx.file next_tok.start) "this indented line is outside the unbraced `{kw}` above and runs unconditionally: wrap the `{kw}` body in `\{ ... }` to include it, or align this line with `{kw}` to keep it outside");
+    }
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {
