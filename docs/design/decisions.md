@@ -990,3 +990,13 @@ section linked. ROADMAP.md lists them in one line each.
   together with the extra name characters he had considered in the same file:
   Latin `ÆØÞßæøþẞ`, `‽¢£¥€§†‡※`, units `℃℉℥ℨ` and the Greek variants
   `ϕϖϗϰϱϴ`.
+
+- **`!` is a name character; decorations may lead** (David, 2026-12-06):
+  ASCII `!` stays in the name set as the earlier parser had it (`n!`, `x!`).
+  The C habit `x!=y` would then assign to a new name `x!`; when `x` is bound,
+  `x!` is not, and `x!=y` is written without spaces, the compiler warns and
+  suggests `x != y` (spaces silence the warning). Considered: leaving `!` out
+  to avoid the trap; rejected because `x != y` with spaces is as likely and
+  has no trap, and the warning catches the rest. Decorations (sub- and
+  superscripts, primes, `℠™©®`) may come before the first letter, as in the
+  earlier parser: `²x` is a name, a decoration alone (`²`) is not.
