@@ -49,6 +49,39 @@ xo_dewy=(n:XOWord):>bool=>$unsafe {
 }
 # A bypass returns directly: exception rewriting already published its result.
 CheckerOptionalResult:type=[type:int64 bypass:bool]
+xo_utf8_valid=(s:string):>bool=>$unsafe {
+    let b=s as array<uint8>
+    let n=b.length
+    let i:XOWord=0
+    loop i <? n {
+        let c=b.ptr[i]
+        if c <? uint8(0x80) {i += 1; continue}
+        let more:XOWord=0
+        let lo:uint8=0x80
+        let hi:uint8=0xBF
+        if c >=? uint8(0xC2) and c <=? uint8(0xDF) {more=1}
+        else if c >=? uint8(0xE0) and c <=? uint8(0xEF) {
+            more=2
+            if c =? uint8(0xE0) {lo=0xA0} else if c =? uint8(0xED) {hi=0x9F}
+        }
+        else if c >=? uint8(0xF0) and c <=? uint8(0xF4) {
+            more=3
+            if c =? uint8(0xF0) {lo=0x90} else if c =? uint8(0xF4) {hi=0x8F}
+        }
+        else {return false}
+        if i + more >=? n {return false}
+        let k:XOWord=1
+        loop k <=? more {
+            let d=b.ptr[i + k]
+            if d <? lo or d >? hi {return false}
+            lo=0x80
+            hi=0xBF
+            k += 1
+        }
+        i += more + 1
+    }
+    true
+}
 # A `char?` with a fallback that is some other string: a plain string fallback, or a literal
 # not one grapheme long (another refined string keeps its contract: `v ?? ""` must fit it). O(1) for ASCII.
 xo_text_widens=(inner:XOWord btt:XOWord fallback:XOWord):>bool=>$unsafe {
@@ -59,7 +92,10 @@ xo_text_widens=(inner:XOWord btt:XOWord fallback:XOWord):>bool=>$unsafe {
     let fb=xo_nodes[0].ptr + fallback
     if fb[0].kind =? 'str_lit' and fb[0].aux =? 0 and fb[0].nlist =? 0 {
         let sv=node_sval(fb[0].op_ext)
-        if sv >=? 0 and name_of(sv).length =? 1 {return false}
+        if sv >=? 0 {
+            let s=name_of(sv)
+            if xo_utf8_valid(s) and s.length =? 1 {return false}
+        }
     }
     true
 }
