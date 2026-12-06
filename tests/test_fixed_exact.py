@@ -59,7 +59,7 @@ def test_exact_unbounded_shift_rejected(compiler, tmp_path):
     source.write_text(('$runtime_checks\n\n') + ('f=(a:int32 n:int64):>int32=>(a << n) >> n\nmain=()=>printl(f(1 3))\n'))
     result = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'width' in result.stderr and 'guard' in result.stderr
+    assert 'shift count' in result.stderr and 'upper bound' in result.stderr
 
 
 @pytest.mark.parametrize('release', [False, True])
@@ -135,7 +135,7 @@ def test_exact_store_policy_diagnostics(compiler, tmp_path):
         source.write_text(directive + '\nf=(a:int64):>int64=>a+1\nmain=()=>{f(0);}\n')
         result = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
         assert result.returncode != 0
-        assert 'fits int64' in result.stderr and 'guard' in result.stderr
+        assert 'fits in int64' in result.stderr and 'check it first' in result.stderr
 
 
 @pytest.mark.parametrize('release', [False, True])

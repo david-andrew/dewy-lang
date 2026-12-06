@@ -238,7 +238,7 @@ main=():>void & no panics=>{
                          capture_output=True, text=True, timeout=60)
     assert res.returncode != 0
     err = res.stdout + res.stderr
-    assert 'may panic' in err and 'exact integer result fits int64' in err, err
+    assert 'may panic' in err and 'fits in int64' in err, err
 
     # --obligations must still record deferred sites when dir_obligations is enabled.
     src_ok = tmp_path / 'b71_obl.dewy'
@@ -254,4 +254,4 @@ main=():>void=>{
         capture_output=True, text=True, timeout=60,
     )
     assert res_obl.returncode == 0, res_obl.stdout + res_obl.stderr
-    assert 'exact integer result fits int64' in (res_obl.stdout + res_obl.stderr)
+    assert 'fits in int64' in (res_obl.stdout + res_obl.stderr)
