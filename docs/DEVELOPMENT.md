@@ -104,7 +104,11 @@ other line stay as they were. Message wording is tested by the golden cases'
 `.err` files (`tests/cases/`), so rewording a message changes no leaf record.
 To convert records taken from a branch recorded before this, run
 `python3 -m tests.leaf_oracle --normalize`. Editor sessions (JSON-RPC) are
-recorded in full.
+recorded in full except their completion lists, which keep the program's own
+names, the keywords and the names the session's source uses (`names` in the
+record), and give the number of other names as a power-of-two bucket with
+their kinds and fields, so adding a library name changes no session record
+(`--normalize` leaves a session record without `names` as it is: re-capture it).
 
 The oracle keys repeated values by a prefix of their canonical JSON's SHA-256.
 A string in the run list references a whole run. Within a run, a field such as
