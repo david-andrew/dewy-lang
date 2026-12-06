@@ -20,7 +20,7 @@ return count
 main=()=>printl(advance(10))
 ''')
     built = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
-    assert built.returncode != 0 and 'cannot prove exact integer result fits' in built.stderr, built.stderr
+    assert built.returncode != 0 and 'fits in int64:' in built.stderr, built.stderr
 
 
 def test_inserted_counter_value_retains_check(compiler, tmp_path):

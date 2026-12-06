@@ -36,7 +36,7 @@ def test_refinement_runtime_and_strict(compiler, tmp_path, release, source):
         result = subprocess.run([compiler, command, path, *(['-o', binary] if command == 'build' else [])],
                                 capture_output=True, text=True)
         assert result.returncode != 0
-        assert ('cannot prove exact integer result fits' if 'f(127)' in source else 'cannot prove refinement') in result.stderr and 'help:' in result.stderr, result.stderr
+        assert ('fits in int8:' if 'f(127)' in source else 'cannot prove refinement') in result.stderr and 'help:' in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize('release', [False, True])

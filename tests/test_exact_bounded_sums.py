@@ -47,7 +47,7 @@ sum=(x:int32):>int64=>{let total:int64=0
     result = subprocess.run([compiler, 'build', source, '-o', tmp_path/'unknown'],
                             capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'cannot prove exact integer result fits' in result.stderr
+    assert 'fits in int64:' in result.stderr, result.stderr
 
 
 def test_overflowing_trip_total_is_rejected(compiler, tmp_path):
@@ -65,4 +65,4 @@ printl(sum(2))
     result = subprocess.run([compiler, 'build', source, '-o', tmp_path/'overflow'],
                             capture_output=True, text=True)
     assert result.returncode != 0
-    assert 'cannot prove exact integer result fits' in result.stderr
+    assert 'fits in int64:' in result.stderr, result.stderr

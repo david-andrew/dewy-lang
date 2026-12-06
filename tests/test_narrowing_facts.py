@@ -120,4 +120,4 @@ def test_obligations_demands_exact_store_inputs(compiler, tmp_path):
     path.write_text('$runtime_checks\n\nf=(x:int64):>int64=>{if 0 <=? x <? 100 return x+1 return 0}\nprintl(f(10))\n')
     checked = subprocess.run([compiler, 'check', '--obligations', path], capture_output=True, text=True)
     assert checked.returncode == 0, checked.stderr
-    assert 'exact integer result fits' not in checked.stdout, checked.stdout
+    assert 'fits in int64' not in checked.stdout, checked.stdout

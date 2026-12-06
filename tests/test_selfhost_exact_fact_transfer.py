@@ -15,4 +15,4 @@ def test_exact_fact_transfer_twins(compiler, tmp_path, monkeypatch):  # noqa: F8
                              flags=((), ('--release',)))
     assert len(results) == 2 * len(cases)
     assert any(r[2] == 0 for r in results)
-    assert any(r[2] and 'cannot prove exact integer result fits' in r[4] for r in results)
+    assert any(r[2] and 'fits in ' in r[4] for r in results)

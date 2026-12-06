@@ -24,8 +24,8 @@ OBLIGATION = re.compile(
     r'(.+?):(\d+):(\d+): (.*?) \((?:\$runtime_checks|\$prototype|library|Sloppy source)\)'
 )
 EXIT_CALL = re.compile(r'\bexit\s*\(')
-# (an integer conversion that may not fit: "`x` fits in uint8: it could be ...")
-INTEGER_FIT = re.compile(r' fits in \w+: it could be ')
+# (an integer conversion or operation that may not fit: "`x` fits in uint8: it could be ...")
+INTEGER_FIT = re.compile(r' fits in \w+: it (?:could be |overflows )')
 
 
 def kind(message: str, test_exit: bool = False) -> str:
@@ -36,7 +36,7 @@ def kind(message: str, test_exit: bool = False) -> str:
         return 'array shape/index contract'
     if 'fixed-size array conversion' in message:
         return 'fixed-size array conversion'
-    if 'exact integer result fits' in message or 'the exact sum' in message:
+    if 'exact integer result fits' in message or 'the exact sum' in message or 'it overflows when ' in message:
         return 'fixed-width arithmetic'
     if 'for the conversion to ' in message and 'is a number within' in message:
         return 'float-to-integer conversion'

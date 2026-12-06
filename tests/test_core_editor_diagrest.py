@@ -1,0 +1,34 @@
+"""Plain-language diagnostics for overflow, float conversions, call bindings and proof limits reach LSP."""
+# Covers compiler/exact_fact_transfer.dewy and compiler/witness_nodes.dewy.
+from tests.test_core_editor_features import Client, compiler_path
+from tests.test_core_editor_diagnostic_help import messages
+import pytest
+
+
+@pytest.fixture
+def client(tmp_path):
+    client = Client(compiler_path(), tmp_path)
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+def lines_of(client, tmp_path, source):
+    found = messages(client, tmp_path, source, later=True)
+    return found, [line for message in found for line in message.split('\n')]
+
+
+def test_integer_overflow_report_reaches_the_editor(client, tmp_path):
+    source = 'inc = (a:int64):>int64 => a + 1\nmain = () => printl(inc(1))\n'
+    found, lines = lines_of(client, tmp_path, source)
+    text = '\n'.join(lines)
+    assert 'cannot prove `a + 1` fits in int64: it overflows when `a` is `int64.max`' in text, found
+    assert 'widen the destination' not in text, found
+    assert 'a guard' not in text, found
+    helps = [line for line in lines if line.startswith('help: ')]
+    assert helps == [
+        'help: check it first (`if a <? int64.max …`)',
+        "help: or keep it an `int`, or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it",
+        'help: or stop the program when it fails: `$runtime_assert a <? int64.max`',
+    ], helps

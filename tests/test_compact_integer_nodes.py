@@ -57,7 +57,7 @@ main=():>void=>printl(over(5))
     checked = subprocess.run([compiler, 'check', '--obligations', source],
                              capture_output=True, text=True, timeout=30)
     assert checked.returncode != 0
-    assert 'cannot prove exact integer result fits int16' in checked.stderr
+    assert 'fits in int16:' in checked.stderr, checked.stderr
     # A policy literal cannot be reconstructed as an untyped guard: its
     # contextual conversion would itself demand the unproved upper bound.
     assert 'nothing bounds `s % 32768 + 1`' not in checked.stderr

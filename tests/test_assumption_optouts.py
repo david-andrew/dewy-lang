@@ -27,10 +27,9 @@ def test_no_assumed_bounds_demand_proof_with_repair(compiler, tmp_path, expressi
 
     strict = check(compiler, tmp_path, '$no_assumed_bounds\n$runtime_checks=false\n\n' + setup + '\n')
     assert strict.returncode != 0, strict.stderr
-    assert 'cannot prove exact integer result fits int64' in strict.stderr
-    assert f'nothing bounds `{expression}`' in strict.stderr
-    assert 'help: widen the destination to `int`' in strict.stderr
-    assert 'state the domain as a refinement' in strict.stderr
+    assert f'cannot prove `{expression}` fits in int64:' in strict.stderr, strict.stderr
+    assert 'help: check it first (' in strict.stderr, strict.stderr
+    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in strict.stderr, strict.stderr
 
 
 def test_local_assert_optout_demand_proof_with_repair(compiler, tmp_path):

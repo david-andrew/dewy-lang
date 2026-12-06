@@ -54,11 +54,12 @@ def test_did_you_mean_reaches_the_editor(client, tmp_path):
 def test_help_and_notes_reach_the_editor_on_their_own_lines(client, tmp_path):
     found = messages(client, tmp_path, UNPROVEN, later=True)
     text = '\n'.join(found)
-    assert 'cannot prove exact integer result fits int64' in text, found
+    assert 'cannot prove `abs(step)` fits in int64: it overflows when `step` is `int64.min`' in text, found
     lines = [line for message in found for line in message.split('\n')]
     assert 'help: check it first (`if step >? int64.min …`)' in lines, lines
+    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>` or `int64<overflow='saturate'>` to wrap or saturate it" in lines, lines
     assert 'help: or stop the program when it fails: `$runtime_assert step >? int64.min`' in lines, lines
-    assert sum(line.startswith('help: ') for line in lines) >= 2, lines
+    assert sum(line.startswith('help: ') for line in lines) >= 3, lines
 
 
 def test_notes_with_a_headline_reach_the_editor(client, tmp_path):

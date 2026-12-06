@@ -247,7 +247,7 @@ main = () => printl(sum_lens(['ab']))
         check_only=True,
     )
     assert no_bounds.returncode != 0
-    assert "cannot prove exact integer result fits int64" in no_bounds.stderr, no_bounds.stderr
+    assert "fits in int64:" in no_bounds.stderr, no_bounds.stderr
 
     # Narrow 32-bit counter gets no progress axiom.
     narrow = _run_dewy(

@@ -25,11 +25,11 @@ main=()=>printl(f({arguments}))'''
 REJECTED = {
     'max_over_open': (branch(f'n >=? 1 and ({MAX} // n) <? 1'), 'index is'),
     'min_over_open': (branch(f'n >=? 1 and (({MIN}) // n) >? -2'), 'index is'),
-    'sum_below': (stored_sum('a >=? 0 and b >=? 0 and a+b <? m', f'{MAX} {MAX} 2^70'), 'exact integer result fits int64'),
-    'sum_at_most': (stored_sum('a >=? 0 and b >=? 0 and a+b <=? m', f'{MAX} {MAX} 2^70'), 'exact integer result fits int64'),
-    'sum_flipped': (stored_sum('a >=? 0 and b >=? 0 and m >? a+b', f'{MAX} {MAX} 2^70'), 'exact integer result fits int64'),
-    'sum_equal': (stored_sum('a >=? 0 and b >=? 0 and a+b =? m', f'{MAX} {MAX} 2^64-2'), 'exact integer result fits int64'),
-    'sum_above': (stored_sum('a <=? 0 and b <=? 0 and a+b >? m', f'({MIN}) ({MIN}) (-2^70)'), 'exact integer result fits int64'),
+    'sum_below': (stored_sum('a >=? 0 and b >=? 0 and a+b <? m', f'{MAX} {MAX} 2^70'), 'fits in int64:'),
+    'sum_at_most': (stored_sum('a >=? 0 and b >=? 0 and a+b <=? m', f'{MAX} {MAX} 2^70'), 'fits in int64:'),
+    'sum_flipped': (stored_sum('a >=? 0 and b >=? 0 and m >? a+b', f'{MAX} {MAX} 2^70'), 'fits in int64:'),
+    'sum_equal': (stored_sum('a >=? 0 and b >=? 0 and a+b =? m', f'{MAX} {MAX} 2^64-2'), 'fits in int64:'),
+    'sum_above': (stored_sum('a <=? 0 and b <=? 0 and a+b >? m', f'({MIN}) ({MIN}) (-2^70)'), 'fits in int64:'),
     'sum_branch': (f'''const XS:array<int64 length=3>=[10 20 30]
 f=(a:int64 b:int64 m:int):>int64=>{{ let i=0  if a >=? 0 and b >=? 0 and a+b <? m and a+b >? {MAX} {{ i=50000000000 }}  XS[i] }}
 main=()=>printl(f({MAX} {MAX} 2^70))''', 'index is'),
