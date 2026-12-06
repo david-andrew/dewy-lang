@@ -7,7 +7,9 @@ $runtime_checks
 # O(1) when empty (0 allocations on ordinary code).
 from p"directive_ops.dewy" import (dir_no_habit_warnings)
 from p"source_warnings.dewy" import (warn)
-from p"util.jo" import (pos_in_lib)
+from p"util.jo" import (files pos_file pos_in_lib pos_off)
+from p"@lib/core/rt.jo" import (__str_slice)
+from p"@lib/core/str.jo" import (trim)
 
 HabitWord:type=int64<overflow='wrap'>
 
@@ -47,4 +49,96 @@ hw_queue_flush=(mark:int64=0):>void=>{
     }
     hw_pending_pos.truncate(mark)
     hw_pending_msg.truncate(mark)
+}
+
+hw_expr_end=(src:string start:int64):>int64=>$unsafe {
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let i=start
+    let depth=0
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'"' or c =? b'\'' {
+            let q=c
+            i += 1
+            loop i <? n {
+                if bytes[i] =? b'\\' and i + 1 <? n {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                i += 1
+            }
+            if depth =? 0 {break}
+            continue
+        }
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1; i += 1; continue}
+        if c =? b')' or c =? b']' or c =? b'}' {
+            if depth =? 0 {break}
+            depth -= 1
+            i += 1
+            if depth =? 0 {break}
+            continue
+        }
+        if depth =? 0 and (c =? b' ' or c =? b'\t' or c =? b'\n' or c =? b'\r' or c =? b';' or c =? b',' or c =? b'#') {break}
+        i += 1
+    }
+    i
+}
+
+hw_interp_part=(s:string):>string=>$unsafe {
+    let b=s as array<uint8>
+    let n=b.length
+    if n >=? 2 and ((b[0] =? b'"' and b[n - 1] =? b'"') or (b[0] =? b'\'' and b[n - 1] =? b'\'')) {
+        let q=b[0]
+        let ok=true
+        let i=1
+        loop i <? n - 1 {
+            if b[i] =? b'\\' {i += 2; continue}
+            if b[i] =? q or b[i] =? b'"' {ok=false; break}
+            i += 1
+        }
+        if ok {return __str_slice(s 1 n - 1)}
+    }
+    "\{{s}}"
+}
+
+# Habit #9: bare `a .. b` between strings outside `[...]` (Lua concat habit).
+hw_check_string_range=(pos:int64 a_pos:int64 b_pos:int64):>void=>$unsafe {
+    if pos_in_lib(pos) {return}
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let off=pos_off(pos)
+    if off <? 0 or off >=? n {return}
+    if bytes[off] =? b'[' or bytes[off] =? b'(' {return}
+    let before=off
+    loop before >? 0 and (bytes[before - 1] =? b' ' or bytes[before - 1] =? b'\t') {before -= 1}
+    if before >? 0 and (bytes[before - 1] =? b'[' or bytes[before - 1] =? b'(') {return}
+    let a0=pos_off(a_pos)
+    let b0=pos_off(b_pos)
+    if a0 <? 0 or b0 <=? a0 or b0 >=? n {return}
+    # Find `..` between a0 and b0.
+    let dd:int64=(-1)
+    let i=a0
+    loop i + 1 <? b0 {
+        if bytes[i] =? b'"' or bytes[i] =? b'\'' {
+            let q=bytes[i]
+            i += 1
+            loop i <? b0 {
+                if bytes[i] =? b'\\' and i + 1 <? b0 {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                i += 1
+            }
+            continue
+        }
+        if bytes[i] =? b'.' and bytes[i + 1] =? b'.' {dd=i; break}
+        i += 1
+    }
+    if dd <=? a0 {return}
+    let a_txt=trim(__str_slice(src a0 dd))
+    let b_end=hw_expr_end(src b0)
+    if b_end <=? b0 {return}
+    let b_txt=trim(__str_slice(src b0 b_end))
+    let concat="\"{hw_interp_part(a_txt)}{hw_interp_part(b_txt)}\""
+    habit_warn(pos "`{a_txt} .. {b_txt}` makes a string interval, not concatenation: write `{concat}` to concatenate, or `[{a_txt}..{b_txt}]` for a string interval")
 }
