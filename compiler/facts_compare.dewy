@@ -947,6 +947,48 @@ fact_below=(s:FactState v:CompareWord b:CompareWord d:CompareWord):>bool=>{
     }
     best not=? FACT_MAX and fact_add_fits(best (-CompareWord(low.lo))) and best - CompareWord(low.lo) <=? d
 }
+# Cancel a common (or bounded) variable addend between a = y*w + x (+ x2) and
+# a retained sum u = off_b + h*w, then relate u to b: `base + r*cols + c <? buf.length`
+# from `buf.length =? base + rows*cols`, `r <? rows` and `0 <=? c <? cols`.
+# O(1) per candidate retained sum term.
+fact_product_offset_below=(s:FactState u:CompareWord b:CompareWord limit:CompareWord y:CompareWord w:CompareWord wl:CompareWord x:CompareWord x2:CompareWord):>bool=>{
+    let ut=fact_terms[u]
+    if ut.op not=? 'plus' or ut.a =? 0 or ut.b =? 0 or fact_bound(s u).wide {return false}
+    loop uside in [0..2) {
+        let off_b:CompareWord=if uside =? 0 {ut.a} else {ut.b}
+        let v:CompareWord=if uside =? 0 {ut.b} else {ut.a}
+        let vt=fact_terms[v]
+        if vt.op not=? 'star' or vt.a not=? w and vt.b not=? w {continue}
+        let h:CompareWord=if vt.a =? w {vt.b} else {vt.a}
+        if h =? 0 or fact_bound(s v).wide {continue}
+        let dy:CompareWord=fact_gap(s y h)
+        if dy =? FACT_MAX or dy >? 0 {continue}
+        loop aside in [0..2) {
+            if aside =? 1 and x2 =? 0 {break}
+            let off:CompareWord=if aside =? 0 {x} else {x2}
+            let rem:CompareWord=if aside =? 0 {x2} else {x}
+            let doff:CompareWord=if off =? off_b {0} else {fact_gap(s off off_b)}
+            if doff =? FACT_MAX or doff =? FACT_MIN {continue}
+            let rem_b=if rem =? 0 {FactBound(0 0)} else {fact_signed_bound(s rem)}
+            if rem_b.wide {continue}
+            let drem:CompareWord=if rem =? 0 {FACT_MAX} else {fact_gap(s rem w)}
+            let wl_eff:CompareWord=wl
+            if wl_eff <? 0 and rem not=? 0 and drem not=? FACT_MAX and drem not=? FACT_MIN and CompareWord(rem_b.lo) not=? FACT_MIN and fact_add_fits(CompareWord(rem_b.lo) (-drem)) {wl_eff=max(wl_eff CompareWord(rem_b.lo) - drem)}
+            if wl_eff <? 0 or math_word_overflow(2 dy wl_eff) {continue}
+            let up:CompareWord=FACT_MAX
+            if rem =? 0 {up=dy * wl_eff}
+            else {
+                if CompareWord(rem_b.hi) not=? FACT_MAX and fact_add_fits(dy * wl_eff CompareWord(rem_b.hi)) {up=dy * wl_eff + CompareWord(rem_b.hi)}
+                if dy <=? -1 and drem not=? FACT_MAX and not math_word_overflow(2 dy + 1 wl_eff) and fact_add_fits((dy + 1) * wl_eff drem) {up=min(up (dy + 1) * wl_eff + drem)}
+            }
+            if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(up doff) {continue}
+            up += doff
+            if up =? FACT_MAX or up =? FACT_MIN or not fact_add_fits(limit (-up)) {continue}
+            if fact_below(s u b limit - up) {return true}
+        }
+    }
+    false
+}
 # A product with a shared factor, on demand: a = y*w (+ x) against a
 # retained t = h*w, then t - b. With w >= wl >= 0 and y - h <= dy <= 0,
 # a - t = (y-h)*w + x <= dy*wl + x, and with dy <= -1 and x - w <= dx,
@@ -1004,10 +1046,14 @@ fact_product_compare=(s:FactState a:CompareWord b:CompareWord limit:CompareWord)
             let dx:CompareWord=if x =? 0 {FACT_MAX} else if x2 =? 0 {fact_gap(s x w)} else {fact_pair_gap(s x x2 w)}
             # (x <= w + dx with x >= x.lo: w >= x.lo - dx)
             if wl <? 0 and dx not=? FACT_MAX and dx not=? FACT_MIN and CompareWord(xb.lo) not=? FACT_MIN and fact_add_fits(CompareWord(xb.lo) (-dx)) {wl=max(wl CompareWord(xb.lo) - dx)}
-            if wl <? 0 {continue}
+            if x not=? 0 and fact_terms[b].op =? 'plus' and fact_product_offset_below(s b b limit y w wl x x2) {return true}
             loop v in s.ids {
                 let tt=fact_terms[v]
-                if tt.op not=? 'star' or tt.a not=? w and tt.b not=? w {continue}
+                if tt.op =? 'plus' {
+                    if x not=? 0 and fact_product_offset_below(s v b limit y w wl x x2) {return true}
+                    continue
+                }
+                if wl <? 0 or tt.op not=? 'star' or tt.a not=? w and tt.b not=? w {continue}
                 let h:CompareWord=if tt.a =? w {tt.b} else {tt.a}
                 if h =? 0 or fact_bound(s v).wide {continue}
                 let dy:CompareWord=fact_gap(s y h)
