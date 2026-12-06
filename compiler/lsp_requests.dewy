@@ -14,7 +14,7 @@ from p"lexer_helpers.dewy" import (is_ident_char)
 from p"lsp.jo" import (Decl Diag Hit Item Ref Result SemTok Use docs empty_main lsp_stop no_items root_lib sy_container sy_dewy sy_ok ws_files)
 from p"lsp_drive.dewy" import (run_child)
 from p"lsp_fixes.dewy" import (split_pos take_lines)
-from p"lsp_forms.dewy" import (CallSays form_fit want_of)
+from p"lsp_forms.dewy" import (CallSays apply_type_args form_fit want_of)
 from p"lsp_symbols.dewy" import (symbol_escape_start symbol_items)
 from p"lsp_handlers.dewy" import (blank_out block_end comp_kind comp_words dewy_ends_op has_word line_starts_of refresh sem_type sym_json unmap_off wide_of ws_ensure_scanned)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in in_comment_or_str jpath jpos jstr lpos_of lsp_input_ready lsp_reply open_doc_at req_off text_of text_params_doc)
@@ -568,17 +568,24 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     loop e >? 0 and (text as array<uint8>)[e - 1] =? b' ' {e -= 1}
     # (f<int64>(...): past the type arguments)
     let typed=false
+    let targs_text=""
     if dewy and e >? 0 and (text as array<uint8>)[e - 1] =? b'>' {
         let g=e - 1
         let dg:LspRequestWord=0
+        let tb=text as array<uint8>
         loop g >? 0 {
-            if (text as array<uint8>)[g] =? b'>' {dg += 1} else if (text as array<uint8>)[g] =? b'<' {
+            let c=tb[g]
+            let next=if g + 1 <? tb.length {tb[g + 1]} else {b' '}
+            let prev=if g >? 0 {tb[g - 1]} else {b' '}
+            if c =? b'>' and next not=? b'?' and next not=? b'=' and prev not=? b':' and prev not=? b'=' {dg += 1}
+            else if c =? b'<' and next not=? b'?' and next not=? b'=' {
                 dg -= 1
                 if dg =? 0 {break}
             }
             g -= 1
         }
-        if g >? 0 {
+        if g >? 0 and dg =? 0 {
+            targs_text=trim(__str_slice(text g + 1 e - 1))
             e=g
             typed=true
         }
@@ -617,6 +624,13 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
         }
         resolved=h.ref.form
         if resolved >=? 0 and resolved <? labels.length and (label as array<uint8>).length >? 0 {labels[resolved]=label}
+    }
+    if dewy and typed and (targs_text as array<uint8>).length >? 0 {
+        loop k in [0..labels.length) {
+            if k not=? resolved or labels[k] =? declared[k] {
+                labels[k]=apply_type_args(declared[k] targs_text)
+            }
+        }
     }
     # x.f(a): the receiver is the first argument (m.f(a) of a module m is not)
     let active=commas

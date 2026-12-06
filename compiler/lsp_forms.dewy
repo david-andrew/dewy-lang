@@ -8,7 +8,7 @@ $runtime_checks
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (starts_with trim)
 from p"checks_text.dewy" import (byte_find byte_rfind)
-from p"lexer_helpers.dewy" import (is_ident_char)
+from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"lsp_requests.dewy" import (dewy_arg_at sig_params str_mask)
 
 LspFormWord:type=int64<overflow='wrap'>
@@ -169,4 +169,96 @@ elem_of=(t:string):>string=>{
         if c not=? b' ' {out.push(c)}
     }
     __str_from_bytes(out)
+}
+# Normalize union spacing inside a written type argument (`0|1` -> `0 | 1`) to match formatted types.
+normalize_type_arg=(text:string):>string=>{
+    let b=trim(text) as array<uint8>
+    let out:array<uint8>=[]
+    let k:LspFormWord=0
+    loop k <? b.length {
+        let c=b[k]
+        if c =? b'|' {
+            if out.length >? 0 and out[out.length - 1] not=? b' ' {out.push(b' ')}
+            out.push(b'|')
+            if k + 1 <? b.length and b[k + 1] not=? b' ' {out.push(b' ')}
+        }
+        else {out.push(c)}
+        k += 1
+    }
+    __str_from_bytes(out)
+}
+# Split explicit Dewy type arguments from inside `<...>`, respecting nested brackets and operators.
+split_type_args=(text:string):>array<string>=>{
+    let s=trim(text)
+    let b=s as array<uint8>
+    let out:array<string>=[]
+    if b.length =? 0 {return out}
+    let depth:LspFormWord=0
+    let start:LspFormWord=0
+    let k:LspFormWord=0
+    loop k <? b.length {
+        let c=b[k]
+        let next=if k + 1 <? b.length {b[k + 1]} else {b' '}
+        let prev=if k >? 0 {b[k - 1]} else {b' '}
+        let cmp=(c =? b'<' or c =? b'>') and (next =? b'?' or next =? b'=')
+        if cmp {}
+        else if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' {depth += 1}
+        else if (c =? b')' or c =? b']' or c =? b'}' or (c =? b'>' and prev not=? b':' and prev not=? b'=')) and depth >? 0 {depth -= 1}
+        else if depth =? 0 and (c =? b' ' or c =? b'\t') {
+            let pv=k - 1
+            loop pv >? start and (b[pv] =? b' ' or b[pv] =? b'\t') {pv -= 1}
+            let nx=k + 1
+            loop nx <? b.length and (b[nx] =? b' ' or b[nx] =? b'\t') {nx += 1}
+            let join_prev=pv <? start or b[pv] =? b'|' or b[pv] =? b'&' or b[pv] =? b'=' or b[pv] =? b',' or (b[pv] =? b'>' and pv >? start and (b[pv - 1] =? b':' or b[pv - 1] =? b'='))
+            let join_next=nx >=? b.length or b[nx] =? b'|' or b[nx] =? b'&' or b[nx] =? b'=' or b[nx] =? b'?' or (b[nx] =? b':' and nx + 1 <? b.length and b[nx + 1] =? b'>')
+            if not join_prev and not join_next {
+                let part=normalize_type_arg(__str_slice(s start k))
+                if (part as array<uint8>).length >? 0 {out.push(part)}
+                start=nx
+                k=nx
+                continue
+            }
+        }
+        k += 1
+    }
+    let tail=normalize_type_arg(__str_slice(s start b.length))
+    if (tail as array<uint8>).length >? 0 {out.push(tail)}
+    out
+}
+# Substitute explicit type arguments into a generic signature label (`zeros=<T>(n:int64):>array<T>`
+# with `0|1` -> `zeros=(n:int64):>array<0 | 1>`). Leaves non-matching forms unchanged. O(label).
+apply_type_args=(label:string targs_text:string):>string=>{
+    let lt=byte_find(label "=<")
+    let open=byte_find(label "(")
+    if lt <? 0 or open <=? lt + 2 or (label as array<uint8>)[open - 1] not=? b'>' {return label}
+    let tparams:array<string>=[]
+    loop p in split(trim(__str_slice(label lt + 2 open - 1)) " ") {
+        if (p as array<uint8>).length >? 0 {tparams.push(p)}
+    }
+    let targs=split_type_args(targs_text)
+    if tparams.length =? 0 or targs.length =? 0 or targs.length >? tparams.length {return label}
+    let head=__str_slice(label 0 lt + 1)
+    if targs.length <? tparams.length {
+        head="{head}<{tparams[targs.length..].join(" ")}>"
+    }
+    let body=__str_slice(label open (label as array<uint8>).length)
+    let bb=body as array<uint8>
+    let out:array<uint8>=[]
+    let k:LspFormWord=0
+    loop k <? bb.length {
+        if is_ident_start(bb[k]) and (k =? 0 or not is_ident_char(bb[k - 1])) {
+            let we=k + 1
+            loop we <? bb.length and is_ident_char(bb[we]) {we += 1}
+            let is_label=we <? bb.length and bb[we] =? b':' and (we + 1 >=? bb.length or bb[we + 1] not=? b'>')
+            let word=__str_slice(body k we)
+            let idx=if is_label {-1} else {tparams.index_of(word) ?? (-1)}
+            let rep=if idx >=? 0 and idx <? targs.length {targs[idx]} else {word}
+            loop ch in (rep as array<uint8>) {out.push(ch)}
+            k=we
+            continue
+        }
+        out.push(bb[k])
+        k += 1
+    }
+    "{head}{__str_from_bytes(out)}"
 }

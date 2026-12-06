@@ -87,7 +87,7 @@ def test_signature_help_offers_every_form(session):
     assert result['activeSignature'] == 1, result
     typing = SOURCE.replace('let a = zeros(size)', 'let a = zeros<int64>(')
     result = signature(client, path, typing, 'zeros<int64>(', len('zeros<int64>('), 5)
-    assert [s['label'].startswith('zeros=<T>(n:int64)') or '...dims' in s['label'] for s in result['signatures']] == [True, True], result
+    assert [s['label'].startswith('zeros=(n:int64):>array<int64>') or '...dims' in s['label'] for s in result['signatures']] == [True, True], result
     # (a program's own family)
     result = signature(client, path, SOURCE, 'area2(2 3)', len('area2(2 '), 6)
     assert [s['label'] for s in result['signatures']] == ['area2=(w:int64):>int64', 'area2=(w:int64 h:int64):>int64']
