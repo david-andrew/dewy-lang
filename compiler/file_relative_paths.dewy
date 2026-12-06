@@ -13,7 +13,6 @@ from p"ast.jo" import (kid kids nkids nodes set_list)
 from p"check.jo" import (LF_ASSIGNED LF_PARAM LF_VALUEPARAM fns locals target_windows)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"checks_builders.dewy" import (bc_str)
-from p"checker_expr.dewy" import (call_by_name)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"directive_ops.dewy" import (dir_no_file_relative_argv_paths)
 from p"module_paths.dewy" import (module_key path_dir)
@@ -51,16 +50,21 @@ path_base=(pos:FileRelativeWord):>string=>$unsafe {
     path_dir(module_key(path cwd()))
 }
 
-# `p(text)` or `p"…"` at n, with the library's p in module pm: `__path_at(text folder)`
-path_call=(n:FileRelativeWord callee:FileRelativeWord args:array<int64> pm:FileRelativeWord expected:FileRelativeWord):>FileRelativeWord=>$unsafe {
+# `p(text)` or `p"…"` at n, with the library's p in module pm, becomes `__path_at(text folder)`:
+# the arguments of that call (the checker calls it by the callee's new name)
+path_args=(n:FileRelativeWord callee:FileRelativeWord args:array<int64> pm:FileRelativeWord):>array<int64>=>$unsafe {
     let pos=nodes.ptr[callee].pos
     let text=args[0]
     if target_windows {drive_relative_check(text pos)}
-    let at=path_at_name()
     let both:array<int64>=[text bc_str(path_base(pos) pos)]
-    nodes[callee].name=int32<overflow='wrap'>(at)
+    nodes[callee].name=int32<overflow='wrap'>(path_at_name())
     set_list(n both)
-    let r=call_by_name(n at pm both expected false)
+    both
+}
+
+# after the call is checked (its text's names are bound)
+path_finish=(n:FileRelativeWord callee:FileRelativeWord):>void=>$unsafe {
+    let pos=nodes.ptr[callee].pos
     # (text that starts with a Path continues from that path: no folder is added)
     if nkids(n) =? 2 and leads_with_path(kid(n 0)) {
         let b=kid(n 1)
@@ -68,7 +72,6 @@ path_call=(n:FileRelativeWord callee:FileRelativeWord args:array<int64> pm:FileR
     }
     # (the text is checked now: its names are bound)
     if not pos_in_lib(pos) and nkids(n) >? 0 and argv_text(kid(n 0) 0) {argv_path_warning(callee)}
-    r
 }
 
 # the text is a Path, or an interpolation whose first piece is one (`p"{dir}/x"`)
