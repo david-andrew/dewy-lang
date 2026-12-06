@@ -79,7 +79,7 @@ printl(ready)
 
 ## match
 
-`match` compares a value against patterns and gives the value of the first arm that fits. A literal goes in angle brackets, `|` joins alternatives inside them, and `_` takes everything else.
+`match` compares a value against patterns and gives the value of the first arm that fits. A literal can stand alone (`7 => "seven"`) or in angle brackets (`<7>`), `|` joins alternatives, and `_` takes everything else.
 
 <!-- dewy-example: {"mode": "run", "stdout": "seven\nvowel\n"} -->
 ```dewy
