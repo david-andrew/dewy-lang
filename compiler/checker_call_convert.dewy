@@ -324,6 +324,10 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
                     }
                     # (a collector never holds Canceled: it forwards it, collection_cancellation.dewy)
                     inferred=spread_source(inferred)
+                    # (a values group unpacks into array elements: infer from its first member)
+                    if types.ptr[inferred].kind =? 'tuple' and types.ptr[inferred].sign and types.ptr[inferred].nargs >? 0 {
+                        inferred=prune(targ(inferred 0))
+                    }
                     if match_type(et inferred @binds 1) <? 0 {return -1}
                     break
                 }
@@ -347,6 +351,17 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
                 # collection_cancellation.dewy)
                 else if nodes.ptr[element].type not=? 0 and spread_source(ntype(element)) not=? prune(ntype(element)) {
                     r=match_type(ep spread_source(ntype(element)) @binds 0)
+                }
+                else if nodes.ptr[element].type not=? 0 and types.ptr[prune(ntype(element))].kind =? 'tuple' and types.ptr[prune(ntype(element))].sign {
+                    let vt=prune(ntype(element))
+                    let vn=CVWord(types.ptr[vt].nargs)
+                    let vr:CVWord=0
+                    loop j in [0..vn) {
+                        let mr=match_type(ep targ(vt j) @binds (if types.ptr[prune(ep)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(ep)].id)] =? 0 {1} else {0}))
+                        if mr <? 0 {vr=-1; break}
+                        vr=max(vr mr)
+                    }
+                    r=vr
                 }
                 else if types.ptr[prune(ep)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(ep)].id)] =? 0 and not ctx_dependent(element) {
                     if is_lit(element) {r=if lit_default(element) =? T_MATH_INT {2} else {1}}

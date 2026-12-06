@@ -13,7 +13,7 @@ from p"ast.jo" import (NF_BROADCAST NF_CABI NF_CHECKED NF_COMPREHENSION NF_LITER
 from p"coercion_queries.dewy" import (can_coerce)
 from p"integer_conversions.dewy" import (lit_fits)
 from p"ir.jo" import (dbg_on)
-from p"check.jo" import (FK_LAMBDA assign_root fns spread_calls syms target_arm64 target_wasm)
+from p"check.jo" import (FK_LAMBDA assign_root fns globals locals spread_calls syms target_arm64 target_wasm)
 from p"checker_node_marks.dewy" import (node_mark)
 from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (jd mk_packed_array_checked new_inst resolve_type zonk_tree)
@@ -28,6 +28,7 @@ from p"errors.jo" import (nominal_parent)
 from p"exact_check_hooks.dewy" import (exact_int_result)
 from p"expr.jo" import (collection_contributions CV IN coerce_hint last_checked spread_count)
 from p"call_argument_checks.dewy" import (unnamed)
+from p"checker_call_queries.dewy" import (collect_fns)
 from p"call_lookup_context.dewy" import (ci)
 from p"aggregate_sources.dewy" import (dewy_classify_spread dewy_spread_source_type fixed_literal literal_union_member values_spread_call)
 from p"numeric_library_types.dewy" import (bundled_bigint_type is_nd is_packed_nd)
@@ -600,6 +601,43 @@ in_range_error=(n:int64):>void=>$unsafe {
 # (provisional, D39 Q2) `stack(rows)` whose rows are known alike when checked, literal rows
 # written with one length: the array itself, `stack(rows) ?? panic(...)`, the fallback never
 # reached; true when n became that. O(rows).
+stack_sym_type=(sym:int64):>ValueHookWord=>$unsafe {
+    if sym <=? 0 {return 0}
+    let sk=syms.ptr[sym].kind
+    if sk =? 'local' {return ValueHookWord(locals.ptr[ValueHookWord(syms.ptr[sym].ref)].type)}
+    if sk =? 'global' {return ValueHookWord(globals.ptr[ValueHookWord(syms.ptr[sym].ref)].type)}
+    0
+}
+stack_cell_may_unpack=(cell:int64):>bool=>$unsafe {
+    if has_flag(cell NF_SPREAD) {return true}
+    let ck=nodes.ptr[cell].kind
+    if ck =? 'tuple' and nodes.ptr[cell].aux =? int32(TUPLE_VALUES) {return true}
+    if ck =? 'ident' {
+        let st=stack_sym_type(lookup(ValueHookWord(nodes.ptr[cell].name)))
+        if st >? 0 and is_values(st) {return true}
+        return false
+    }
+    if ck =? 'call' {
+        let cal=ValueHookWord(nodes.ptr[cell].a)
+        if nodes.ptr[cal].kind not=? 'ident' {return true}
+        let fds:array<int64>=[]
+        collect_fns(ValueHookWord(nodes.ptr[cal].name) @fds)
+        loop d in fds {
+            let di=fn_sig_ensure(d)
+            let rt=decl_infos.ptr[di].sig.ret
+            if rt =? 0 or is_values(rt) {return true}
+        }
+        let st=stack_sym_type(lookup(ValueHookWord(nodes.ptr[cal].name)))
+        if st >? 0 {
+            let pst=prune(st)
+            if types.ptr[pst].kind =? 'fn_' {
+                let rt=ValueHookWord(types.ptr[pst].elem)
+                if rt =? 0 or is_values(rt) {return true}
+            }
+        }
+    }
+    false
+}
 let stack_alike_calls:dict<int64 bool>=[]   # the calls this made: each stays the fallible call
 call_stack_alike=(n:int64):>bool=>$unsafe {
     if nkids(n) not=? 1 or (stack_alike_calls.length >? 0 and stack_alike_calls.has(n)) {return false}
@@ -610,7 +648,7 @@ call_stack_alike=(n:int64):>bool=>$unsafe {
         alike=true
         loop row in kids(a) {
             if has_flag(row NF_SPREAD) or nodes.ptr[row].kind not=? 'array' {alike=false; break}
-            loop cell in kids(row) {if has_flag(cell NF_SPREAD) {alike=false}}
+            loop cell in kids(row) {if stack_cell_may_unpack(cell) {alike=false}}
             if width >=? 0 and nkids(row) not=? width {alike=false}
             width=nkids(row)
         }
