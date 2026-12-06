@@ -2876,7 +2876,7 @@ rd_dc_closing=(@reader_ctx:ParserContext at:int64):>int64=>$unsafe {
 # arithmetic down to the literal it starts with; its last right operand is quoted when it is a word.
 rd_dc_coalesce_arithmetic=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int64 left_at:int64 right:int64 right_at:int64):>void=>$unsafe {
     let leaf:DewyLexeme=reader_ctx.tokens[right_at]
-    if (((leaf.kind not=? 'source_integer') and (leaf.kind not=? 'integer')) and (leaf.kind not=? 'source_real')) {
+    if (((leaf.kind not=? 'source_integer') and (leaf.kind not=? 'integer')) and (leaf.kind not=? 'source_real')) and not ((leaf.kind =? 'identifier') and (leaf.symbol =? 'none')) {
         return
     }
     let first:int64=right
@@ -2923,7 +2923,7 @@ rd_dc_coalesce_arithmetic=(@reader_ctx:ParserContext @reader_nodes:array<Node> l
         }
         break
     }
-    if (((sym =? "") or ((reader_nodes[first].kind not=? 'int_lit') and (reader_nodes[first].kind not=? 'float_lit'))) or (rd_pos_off(reader_nodes[first].pos) not=? leaf.start)) {
+    if (((sym =? "") or ((reader_nodes[first].kind not=? 'int_lit') and (reader_nodes[first].kind not=? 'float_lit') and (reader_nodes[first].kind not=? 'ident'))) or (rd_pos_off(reader_nodes[first].pos) not=? leaf.start)) {
         return
     }
     let name:string=rd_dc_operand_text(@reader_ctx @reader_nodes left left_at)
@@ -2945,7 +2945,7 @@ rd_dc_coalesce_arithmetic=(@reader_ctx:ParserContext @reader_nodes:array<Node> l
             }
         }
     }
-    reader_ctx.stores.host[0].warn(reader_nodes[right].pos "arithmetic binds more tightly than `??`, so this fallback includes `{lit} {sym} {tail}`, not just `{lit}`: write `({name} ?? {lit}) {sym} {tail}` to use the chosen value, or `{name} ?? ({lit} {sym} {tail})` to keep this meaning");
+    rd_dc_habit_warn(@reader_ctx reader_nodes[right].pos "arithmetic binds more tightly than `??`, so this fallback includes `{lit} {sym} {tail}`, not just `{lit}`: write `({name} ?? {lit}) {sym} {tail}` to use the chosen value, or `{name} ?? ({lit} {sym} {tail})` to keep this meaning");
 }
 
 # A comprehension's statement collecting into `accumulator` (dw_collect): a value is pushed (a
