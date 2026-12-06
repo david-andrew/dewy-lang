@@ -116,6 +116,79 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
     i
 }
 
+# The characters past ASCII a name may hold, as [first, last, kind] triples in order: kind 1 is a
+# letter that starts or continues a name (Greek letters with ϵ, the double-struck
+# ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾, ℵ ℒ, and ‾ ° µ), kind 2 a decoration that follows one (sub- and
+# superscripts, ℠ ™ © ®, the primes ′ ″ ‴ ⁗). No other character past ASCII is in a name.
+const DX_NAME_CHARS:array<uint32 length=150>=[
+    0xA9 0xA9 2 0xAE 0xAE 2 0xB0 0xB0 1 0xB2 0xB3 2 \
+    0xB5 0xB5 1 0xB9 0xB9 2 0x2B0 0x2B0 2 0x2B2 0x2B3 2 \
+    0x2B7 0x2B8 2 0x2E1 0x2E3 2 0x391 0x3A1 1 0x3A3 0x3A9 1 \
+    0x3B1 0x3C9 1 0x3F5 0x3F5 1 0x1D2C 0x1D2E 2 0x1D30 0x1D31 2 \
+    0x1D33 0x1D3C 2 0x1D3E 0x1D43 2 0x1D45 0x1D49 2 0x1D4D 0x1D4D 2 \
+    0x1D4F 0x1D50 2 0x1D52 0x1D52 2 0x1D56 0x1D58 2 0x1D5B 0x1D5B 2 \
+    0x1D5D 0x1D6A 2 0x1D9C 0x1D9C 2 0x1DA0 0x1DA0 2 0x1DBB 0x1DBB 2 \
+    0x1DBF 0x1DBF 2 0x2032 0x2034 2 0x203E 0x203E 1 0x2057 0x2057 2 \
+    0x2070 0x2071 2 0x2074 0x208E 2 0x2090 0x2093 2 0x2095 0x209C 2 \
+    0x2102 0x2102 1 0x210D 0x210D 1 0x2112 0x2112 1 0x2115 0x2115 1 \
+    0x2119 0x211A 1 0x211D 0x211D 1 0x2120 0x2120 2 0x2122 0x2122 2 \
+    0x2124 0x2124 1 0x2135 0x2135 1 0x2C7C 0x2C7C 2 0xA71D 0xA71D 2 \
+    0x1D53C 0x1D53E 1 0x1D54A 0x1D54B 1
+]
+
+# The character that starts at i (a byte from 0x80) as part of a name: its width in bytes in the
+# low three bits and its kind above them (1 a letter, 2 a decoration, 0 not a name character).
+# A broken UTF-8 sequence is one byte of kind 0. O(1): at most 50 range checks, and only for
+# characters past ASCII.
+dx_name_char=(bytes:ptr<uint8> i:DxWord stopw:DxWord):>DxWord=>$unsafe {
+    let b0=DxWord(bytes[i])
+    let w:DxWord=if b0 >=? 0xF0 {4} else if b0 >=? 0xE0 {3} else {2}
+    if b0 <? 0xC2 or b0 >? 0xF4 or i + w >? stopw {return 1}
+    let cp:DxWord=b0 & (0x7F >> w)
+    let k:DxWord=1
+    loop k <? w {
+        let b=DxWord(bytes[i + k])
+        if (b & 0xC0) not=? 0x80 {return 1}
+        cp=(cp << 6) | (b & 0x3F)
+        k+=1
+    }
+    let at:DxWord=0
+    loop at <? 150 {
+        if cp <? DxWord(DX_NAME_CHARS[at]) {break}
+        if cp <=? DxWord(DX_NAME_CHARS[at + 1]) {return (DxWord(DX_NAME_CHARS[at + 2]) << 3) | w}
+        at+=3
+    }
+    w
+}
+
+# The end of the name whose text starts at start and is read from i on: ASCII letters, digits and
+# `_`, and the characters past ASCII that DX_NAME_CHARS lists. A decoration cannot start a name.
+# Any other character past ASCII is a mistake there (a Unicode operator, `≤` or `×`, is not yet
+# part of the language). O(bytes).
+dx_name_end=(host:ptr<DewyLexHost> source:string bytes:ptr<uint8> start:DxWord i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
+    let i:DxWord=i0
+    loop i <? stopw {
+        let c=bytes[i]
+        if c <? 0x80 {
+            if (DX_CLASSES[c] & 2) =? 0 {break}
+            i+=1
+            continue
+        }
+        let r=dx_name_char(bytes i stopw)
+        let w=r & 7
+        let kind=r >> 3
+        if kind =? 0 {
+            if w =? 1 {host[0].error(i "invalid UTF-8 in Dewy source");}
+            host[0].error(i "'{host[0].slice(source i i + w)}' is not a name character");
+        }
+        if kind =? 2 and i =? start {
+            host[0].error(i "'{host[0].slice(source i i + w)}' decorates a name and cannot start one");
+        }
+        i+=w
+    }
+    i
+}
+
 dx_lex_unicode=(@state:DewyLexState host:ptr<DewyLexHost> source:string bytes:ptr<uint8> start0:DxWord stopw:DxWord classes:ptr<uint8> words:ptr<DewyToken> slots:ptr<DewyLexeme> @count:DxWord @flags:DxWord):>DxWord=>$unsafe {
     let start:DxWord=start0
     let i:DxWord=start0
@@ -125,7 +198,7 @@ dx_lex_unicode=(@state:DewyLexState host:ptr<DewyLexHost> source:string bytes:pt
         flags=(if slots[count].space {1} else {0}) | (if slots[count].newline {2} else {0})
         i=start
     }
-    loop i <? stopw and (DX_CLASSES[bytes[i]] & 34) not=? 0 {i+=1}
+    i=dx_name_end(host source bytes start i stopw)
     let id=host[0].canonical(source start i)
     let kind:DewyKind='identifier'
     let symbol:DewyToken='none'
@@ -190,9 +263,7 @@ dx_lex_no_intern=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comme
                 if c >=? 0x80 and count >? 0 and slots[count - 1].stop =? start and slots[count - 1].kind =? 'identifier' {
                     count-=1; start=slots[count].start; spaced=slots[count].space; newline=slots[count].newline; i=start
                 }
-                let m:uint8=if c <? 0x80 {2} else {34}
-                if c <? 0x80 {i+=1}
-                loop i <? stopw and (DX_CLASSES[bytes[i]] & m) not=? 0 {i+=1}
+                i=dx_name_end(host source bytes start i stopw)
                 kind='identifier'
                 let value:string=host[0].slice(source start i)
                 if value =? "true" or value =? "false" {kind='boolean'}
