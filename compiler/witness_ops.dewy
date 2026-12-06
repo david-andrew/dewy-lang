@@ -1869,6 +1869,111 @@ wit_call_holding=(n0:WitWord):>WitWord=>$unsafe {
     }
     0
 }
+# Depth of `target` inside nested `'array'` literals rooted at `root` (0 when
+# `root == target`, 1 for `[..., target, ...]`, -1 when absent). O(literal size).
+wit_array_depth=(root:WitWord target:WitWord max_depth:WitWord):>WitWord=>$unsafe {
+    if root =? target {return 0}
+    if root <=? 0 or max_depth <=? 0 or nodes.ptr[root].kind not=? 'array' {return -1}
+    loop i in [0..nkids(root)) {
+        let d=wit_array_depth(kid(root i) target max_depth - 1)
+        if d >=? 0 {return d + 1}
+    }
+    -1
+}
+# Span of an inline refinement annotation `depth` array-element layers inside
+# `tn0`; 0 when the annotation names a type alias instead. O(depth).
+wit_type_contract_pos=(tn0:WitWord depth:WitWord):>WitWord=>$unsafe {
+    let tn=tn0
+    let rem=depth
+    loop tn >? 0 and rem >? 0 {
+        if nodes.ptr[tn].kind =? 'trefined' {tn=WitWord(nodes.ptr[tn].a)}
+        else if nodes.ptr[tn].kind =? 'tarray' {
+            tn=WitWord(nodes.ptr[tn].a)
+            rem -= 1
+        }
+        else {return 0}
+    }
+    if tn >? 0 and nodes.ptr[tn].kind =? 'trefined' {return WitWord(nodes.ptr[tn].pos)}
+    0
+}
+# The declaring contract span for obligation node `n0` when its contract is
+# written inline on a callee parameter (including variadic/array elements),
+# local binding annotation, or enclosing function return type. O(function size),
+# error path only.
+wit_contract_span=(n0:WitWord t:WitWord):>WitWord=>$unsafe {
+    if fact_owner <=? 0 or fact_owner >=? fns.length or fns.ptr[fact_owner].body =? 0 {return 0}
+    let n=n0
+    loop [conversion arms] in ref_union_arms {
+        loop k in [0..arms.length >> 1) {
+            if arms[2 * k + 1] =? n0 {n=conversion}
+        }
+    }
+    let is_shape=nd_shape_predicates.has(WitWord(types.ptr[t].st))
+    let owner_decl=WitWord(fns.ptr[fact_owner].decl)
+    let owner_ret=if owner_decl not=? 0 and nodes.ptr[owner_decl].kind =? 'fn_' {WitWord(nodes.ptr[owner_decl].a)} else {0}
+    let body=WitWord(fns.ptr[fact_owner].body)
+    let stack=[body]
+    let visits:WitWord=0
+    loop stack.length >? 0 and visits <? 200000 {
+        let e=stack.pop()
+        visits += 1
+        if e <=? 0 or e >=? nodes.length or nodes.ptr[e].kind =? 'lambda' {continue}
+        let k=nodes.ptr[e].kind
+        if k =? 'call' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 {
+            let d=WitWord(fns.ptr[WitWord(nodes.ptr[e].sym)].decl)
+            if d not=? 0 and nodes.ptr[d].kind =? 'fn_' {
+                loop i in [0..min(nkids(e) nkids(d))) {
+                    let arg=kid(e i)
+                    if arg >? 0 and nodes.ptr[arg].kind =? 'call' and nodes.ptr[arg].aux =? 3 and nkids(arg) =? 1 {arg=kid(arg 0)}
+                    let depth=wit_array_depth(arg n 4)
+                    if depth <? 0 {continue}
+                    let p=kid(d i)
+                    if is_shape {return WitWord(nodes.ptr[p].pos)}
+                    if nodes.ptr[p].kind =? 'param' and nodes.ptr[p].a not=? 0 {
+                        let pos=wit_type_contract_pos(WitWord(nodes.ptr[p].a) depth)
+                        if pos not=? 0 {return pos}
+                        if depth =? 0 {
+                            let pos1=wit_type_contract_pos(WitWord(nodes.ptr[p].a) 1)
+                            if pos1 not=? 0 {return pos1}
+                        }
+                    }
+                }
+            }
+        }
+        else if k =? 'vardecl' and nodes.ptr[e].a not=? 0 {
+            let depth=wit_array_depth(WitWord(nodes.ptr[e].b) n 4)
+            if depth >=? 0 {
+                let pos=wit_type_contract_pos(WitWord(nodes.ptr[e].a) depth)
+                if pos not=? 0 {return pos}
+            }
+        }
+        else if k =? 'return_' and owner_ret not=? 0 {
+            let depth=wit_array_depth(WitWord(nodes.ptr[e].a) n 4)
+            if depth >=? 0 {
+                let pos=wit_type_contract_pos(owner_ret depth)
+                if pos not=? 0 {return pos}
+            }
+        }
+        stack.push(WitWord(nodes.ptr[e].a))
+        stack.push(WitWord(nodes.ptr[e].b))
+        stack.push(kid_c(e))
+        stack.push(kid_d(e))
+        loop i in [0..nkids(e)) {stack.push(kid(e i))}
+    }
+    if owner_ret not=? 0 {
+        let tail=body
+        if nodes.ptr[tail].kind =? 'block' and nkids(tail) >? 0 {
+            let last=kid(tail nkids(tail) - 1)
+            if nodes.ptr[last].kind =? 'exprstmt' {tail=WitWord(nodes.ptr[last].a)}
+        }
+        let depth=wit_array_depth(tail n 4)
+        if depth >=? 0 {
+            let pos=wit_type_contract_pos(owner_ret depth)
+            if pos not=? 0 {return pos}
+        }
+    }
+    0
+}
 # A refinement obligation at its use, with the contract's declaration span.
 wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWord s:FactState refuted:bool):>void=>$unsafe {
     if not refuted and dir_defer_silent(n true) {return}
@@ -1898,21 +2003,12 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
     let contract:WitWord=0
     if not deferring {
         contract=if ref_narrowing.has(n) {0} else {ref_spans.get(WitWord(types.ptr[t].st)) ?? 0}
-        # An argument's contract written on its parameter is the parameter's: an
-        # interned predicate's first span may be any declaration with the same
-        # predicate. (A named refinement keeps its own declaration.)
+        # A contract written inline on a parameter, local annotation, or return
+        # type keeps its own declaration span rather than the first interned one.
+        # (A named refinement alias keeps its own declaration.)
         if contract not=? 0 or nd_shape_predicates.has(WitWord(types.ptr[t].st)) {
-            let call=wit_call_holding(n)
-            let d=if call >? 0 and nodes.ptr[call].aux =? 0 and nodes.ptr[call].sym >? 0 {WitWord(fns.ptr[WitWord(nodes.ptr[call].sym)].decl)} else {0}
-            if d not=? 0 and nodes.ptr[d].kind =? 'fn_' {
-                loop i in [0..min(nkids(call) nkids(d))) {
-                    let p=kid(d i)
-                    if kid(call i) not=? n {continue}
-                    # (a shape contract: the parameter itself, as its relation is said)
-                    if nd_shape_predicates.has(WitWord(types.ptr[t].st)) {contract=nodes.ptr[p].pos}
-                    else if nodes.ptr[p].kind =? 'param' and nodes.ptr[p].a not=? 0 and nodes.ptr[WitWord(nodes.ptr[p].a)].kind =? 'trefined' {contract=nodes.ptr[WitWord(nodes.ptr[p].a)].pos}
-                }
-            }
+            let own=wit_contract_span(n t)
+            if own not=? 0 {contract=own}
         }
     }
     # (a bound another parameter projects, `i:int64<(<? ring.values.length)>`: named by the callee)
