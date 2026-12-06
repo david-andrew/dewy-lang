@@ -896,10 +896,17 @@ __arr_bytes = (cap: int, es: int) -> int:
 @noinline
 __arr_new_raw = (cap: int, es: int) -> *u8:
     p = __alloc_raw(__arr_bytes(cap, es))
+    actual = cap
+    if es > 0:
+        avail = __alloc_size(p) - 24
+        if es == 8: actual = avail >> 3
+        else if es == 4: actual = avail >> 2
+        else if es == 1: actual = avail
+        else: actual = avail / es
     h = p as *int
     h[0] = 1
     h[1] = 0
-    h[2] = cap
+    h[2] = actual
     p
 
 # n zeroed elements
@@ -940,14 +947,7 @@ __arr_clone = (p: *u8, es: int) -> *u8:
             __copy_report(n, es)
     cap = if n < 16: n + 4 else if n < 1073741824: n + (n >> 2) else: n
     q = __arr_new_raw(cap, es)
-    if es > 0:
-        avail = __alloc_size(q) - 24
-        if es == 8: cap = avail >> 3
-        else if es == 4: cap = avail >> 2
-        else if es == 1: cap = avail
-        else: cap = avail / es
     (q as *int)[1] = n
-    (q as *int)[2] = cap
     mem_copy(q + 24, p + 24, n * es)
     if h[0] > 0:
         if __mt_active: __atomic_add(h, -1)
@@ -1039,11 +1039,11 @@ __arr_push_slot = (slot: **u8, es: int) -> *u8:
             h[2] = cap
             slot[0] = q
             return q + 24
-    q = __alloc_raw(__arr_bytes(4, es))
+    # Use __arr_new_raw so the initial push allocation records the full
+    # usable capacity of its allocator block, matching __arr_grow.
+    q = __arr_new_raw(4, es)
     h = q as *int
-    h[0] = 1
     h[1] = 1
-    h[2] = 4
     slot[0] = q
     q + 24
 

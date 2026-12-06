@@ -2592,6 +2592,10 @@ let bl_map_hash_id:BlWord=0
 let bl_map_tag_id:BlWord=0
 let bl_map_probe_id:BlWord=0
 let bl_map_find_id:BlWord=0
+let bl_map_contains_id:BlWord=0
+let bl_map_has_id:BlWord=0
+let bl_map_get_id:BlWord=0
+let bl_map_entry_present_id:BlWord=0
 let bl_hk_word_id:BlWord=0
 let bl_hk_bytes_id:BlWord=0
 let bl_hk_mum_id:BlWord=-1
@@ -2624,6 +2628,10 @@ bl_ensure_map_ids=():>void=>$unsafe {
         bl_map_tag_id=intern("__map_tag")
         bl_map_probe_id=intern("__map_probe")
         bl_map_find_id=intern("__map_find")
+        bl_map_contains_id=intern("contains")
+        bl_map_has_id=intern("has")
+        bl_map_get_id=intern("get")
+        bl_map_entry_present_id=intern("__map_entry_present")
         bl_hk_word_id=intern("__hk_word")
         bl_hk_bytes_id=intern("__hk_bytes")
         bl_hash_key_id=intern("__hash_key")
@@ -17732,6 +17740,381 @@ bl_emit_math_fast_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
     false
 }
 
+bl_find_hk_bytes_lf=(b:BlWord):>BlWord=>$unsafe {
+    if b <=? 0 {return -1}
+    loop i in [0..nkids(b)) {
+        let st=kid(b i)
+        let sk=nodes.ptr[st].kind
+        if sk =? 'block' {
+            let r=bl_find_hk_bytes_lf(st)
+            if r >=? 0 {return r}
+        }
+        else if sk =? 'vardecl' and nkids(st) =? 0 {
+            let rhs=BlWord(nodes.ptr[st].b)
+            if rhs >? 0 and nodes.ptr[rhs].kind =? 'call' and nodes.ptr[rhs].aux =? 0 and nodes.ptr[rhs].sym >? 0 and nkids(rhs) =? 1 {
+                let cf=BlWord(nodes.ptr[rhs].sym)
+                let cd=BlWord(fns.ptr[cf].decl)
+                if cd not=? 0 and BlWord(nodes.ptr[cd].name) =? bl_map_hash_id {
+                    let mb=BlWord(fns.ptr[cf].body)
+                    if mb >? 0 and nkids(mb) =? 1 {
+                        let ms=kid(mb 0)
+                        if nodes.ptr[ms].kind =? 'exprstmt' {
+                            let mc=BlWord(nodes.ptr[ms].a)
+                            if mc >? 0 and nodes.ptr[mc].kind =? 'call' and nodes.ptr[mc].aux =? 0 and mc >? 0 and nodes.ptr[mc].sym >? 0 {
+                                let hf=BlWord(nodes.ptr[mc].sym)
+                                let hd=BlWord(fns.ptr[hf].decl)
+                                if hd not=? 0 and BlWord(nodes.ptr[hd].name) =? bl_hk_bytes_id {return lf_of_inst(hf)}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    -1
+}
+
+bl_emit_map_wrapper_body=(lf:BlWord fi:BlWord nm:BlWord):>bool=>$unsafe {
+    if bl_hash_key_g <? 0 {return false}
+    let fp=fns.ptr + fi
+    let kind:BlWord=-1
+    if nm =? bl_map_contains_id or nm =? bl_map_has_id {
+        if inst_mutmask(fi) not=? 0 or prune(BlWord(fp[0].ret)) not=? T_BOOL {return false}
+        kind=0
+    }
+    else if nm =? bl_map_entry_present_id {
+        if inst_mutmask(fi) not=? 1 or prune(BlWord(fp[0].ret)) not=? T_INT {return false}
+        kind=1
+    }
+    else if nm =? bl_map_get_id {
+        if inst_mutmask(fi) not=? 0 {return false}
+        kind=2
+    }
+    else {return false}
+    let mt=prune(BlWord(fp[0].ptypes.ptr[0]))
+    if types.ptr[mt].kind not=? 'struct_' {return false}
+    layout(mt)
+    let msi:BlWord=BlWord(types.ptr[mt].st)
+    if structs.ptr[msi].nfields <? 3 {return false}
+    let mf0:BlWord=BlWord(structs.ptr[msi].fields)
+    if fields.ptr[mf0].offset not=? 0 or fields.ptr[mf0 + 1].offset not=? 8 or fields.ptr[mf0 + 2].offset not=? 16 {return false}
+    let st_arr=prune(BlWord(fields.ptr[mf0 + 2].type))
+    if types.ptr[st_arr].kind not=? 'array' {return false}
+    let slot_t=prune(BlWord(types.ptr[st_arr].elem))
+    if types.ptr[slot_t].kind not=? 'struct_' {return false}
+    layout(slot_t)
+    if tsize(slot_t) not=? 16 {return false}
+    let ssi:BlWord=BlWord(types.ptr[slot_t].st)
+    if structs.ptr[ssi].nfields not=? 2 {return false}
+    let sf0:BlWord=BlWord(structs.ptr[ssi].fields)
+    if fields.ptr[sf0].offset not=? 0 or fields.ptr[sf0 + 1].offset not=? 8 {return false}
+    let kt0=BlWord(fp[0].ptypes.ptr[1])
+    let kt=prune(kt0)
+    if tkind(kt) =? 'secret' or ownership_type(kt) or eq_has_secret(kt) or types.ptr[kt0].kind =? 'refined' {return false}
+    let is_int_key=kt =? T_INT or kt =? T_U64
+    let is_str_key=kt =? T_STR
+    if not is_int_key and not is_str_key {return false}
+    let v_managed=false
+    if kind =? 2 {
+        let rt0=prune(BlWord(fp[0].ret))
+        if types.ptr[rt0].kind not=? 'opt' or ptr_optional(rt0) or math_optional(rt0) or vc(rt0) not=? VC_AGG {return false}
+        layout(rt0)
+        if tsize(rt0) not=? 16 {return false}
+        let vt0=BlWord(types.ptr[rt0].elem)
+        let vt=prune(vt0)
+        if types.ptr[vt0].kind =? 'refined' or tkind(vt) =? 'secret' or ownership_type(vt) or type_has_fn(vt) {return false}
+        if tsize(vt) not=? 8 or owner_stride(vt) not=? 8 {return false}
+        let qv=quantity_base(vt)
+        let vk=types.ptr[qv].kind
+        if vk =? 'array' or vk =? 'str_' {
+            if copies_on {return false}
+            v_managed=true
+        }
+        else if is_managed(qv) or vc(qv) not=? VC_INT or qv =? T_MATH_INT or math_optional(qv) {return false}
+    }
+    let panic_lf:BlWord=-1
+    let panic_msg:XWord=0
+    if kind =? 1 {
+        panic_lf=rt("__panic")
+        panic_msg=XWord(str_data("the dictionary has no entry for this key to change: d[k] += 1 changes an entry that is there; to count, write `if k in? d \{d[k] += 1} else \{d[k] = 1}`"))
+    }
+    if is_int_key {
+        if kind not=? 2 {
+            let fn_start=bl_fn_begin(lf 192)
+            mov_rm(RCX  RDI  16)
+            bl_test_rr(RCX)
+            let miss0=jcc32(CC_E)
+            mov_rm(R8  RCX  8)
+            bl_test_rr(R8)
+            let miss1=jcc32(CC_LE)
+            bl_load_global(RAX  bl_hash_key_g)
+            mov_rr(R9  RAX)
+            op_rr(0x31  true  RSI  RAX)
+            mov_imm(RDX  XWord(uint64(0xE7037ED1A0B428DB)))
+            op_rr(0x31  true  RDX  R9)
+            rex(true  0  0  R9  false)
+            b(0xF7)
+            modrr(4  R9)
+            op_rr(0x31  true  RDX  RAX)
+            bl_add_imm(R8  -1)
+            mov_rr(R9  RAX)
+            op_rr(0x21  true  R8  R9)
+            bl_add_imm(RCX  24)
+            let ltop=XWord(x_code[0].length)
+            mov_rr(R10  R9)
+            bl_sh_imm(4  R10  4)
+            op_rr(0x01  true  RCX  R10)
+            mov_rm(RAX  R10  8)
+            bl_test_rr(RAX)
+            let not_pos=jcc32(CC_LE)
+            mov_rm(R11  R10  0)
+            op_rr(0x39  true  RSI  R11)
+            let next0=jcc32(CC_NE)
+            if kind =? 0 {mov_imm(RAX  1)}
+            else {bl_add_imm(RAX  -1)}
+            b(0xC3)
+            patch_here(not_pos)
+            let miss2=jcc32(CC_E)
+            patch_here(next0)
+            bl_add_imm(R9  1)
+            op_rr(0x21  true  R8  R9)
+            let back=jmp32()
+            patch_branch(back  ltop)
+            patch_here(miss0)
+            patch_here(miss1)
+            patch_here(miss2)
+            if kind =? 0 {
+                mov_imm(RAX  0)
+                b(0xC3)
+            } else {
+                rel_fixup_lea(RDI  0  panic_msg)
+                bl_tail_jmp(panic_lf)
+            }
+            bl_fn_end(lf fn_start)
+            return true
+        }
+        # kind == 2: get(m, k) -> opt(V) with sret in RDI, &m in RSI, k in RDX
+        let fn_start=bl_fn_begin(lf 256)
+        mov_rm(RCX  RSI  16)
+        bl_test_rr(RCX)
+        let miss0=jcc32(CC_E)
+        mov_rm(R8  RCX  8)
+        bl_test_rr(R8)
+        let miss1=jcc32(CC_LE)
+        mov_rr(R11  RDX)
+        bl_load_global(RAX  bl_hash_key_g)
+        mov_rr(R9  RAX)
+        op_rr(0x31  true  R11  RAX)
+        mov_imm(RDX  XWord(uint64(0xE7037ED1A0B428DB)))
+        op_rr(0x31  true  RDX  R9)
+        rex(true  0  0  R9  false)
+        b(0xF7)
+        modrr(4  R9)
+        op_rr(0x31  true  RDX  RAX)
+        bl_add_imm(R8  -1)
+        mov_rr(R9  RAX)
+        op_rr(0x21  true  R8  R9)
+        bl_add_imm(RCX  24)
+        let ltop=XWord(x_code[0].length)
+        mov_rr(R10  R9)
+        bl_sh_imm(4  R10  4)
+        op_rr(0x01  true  RCX  R10)
+        mov_rm(RAX  R10  8)
+        bl_test_rr(RAX)
+        let not_pos=jcc32(CC_LE)
+        mov_rm(RDX  R10  0)
+        op_rr(0x39  true  R11  RDX)
+        let next0=jcc32(CC_NE)
+        bl_add_imm(RAX  -1)
+        mov_rm(RCX  RSI  8)
+        use_index(RAX  3)
+        mov_rm(RAX  RCX  24)
+        use_index(-1  0)
+        mov_mr(RDI  0  RAX)
+        mov_imm(RDX  1)
+        mov_mr(RDI  8  RDX)
+        if v_managed {
+            if st_rc_only {
+                bl_rc_inc()
+            } else {
+                bl_test_rr(RAX)
+                let jnull=jcc32(CC_E)
+                bl_push(RDI)
+                mov_rr(RDI  RAX)
+                bl_call(rt("__rc_inc"))
+                bl_pop(RDI)
+                patch_here(jnull)
+            }
+        }
+        mov_rr(RAX  RDI)
+        b(0xC3)
+        patch_here(not_pos)
+        let miss2=jcc32(CC_E)
+        patch_here(next0)
+        bl_add_imm(R9  1)
+        op_rr(0x21  true  R8  R9)
+        let back=jmp32()
+        patch_branch(back  ltop)
+        patch_here(miss0)
+        patch_here(miss1)
+        patch_here(miss2)
+        mov_imm(RAX  0)
+        mov_mr(RDI  0  RAX)
+        mov_mr(RDI  8  RAX)
+        mov_rr(RAX  RDI)
+        b(0xC3)
+        bl_fn_end(lf fn_start)
+        return true
+    }
+    # is_str_key
+    let hk_lf=bl_find_hk_bytes_lf(BlWord(fp[0].body))
+    if hk_lf <? 0 {return false}
+    let eq_lf=rt("__str_eq")
+    let fn_start=bl_fn_begin(lf 384)
+    let m_reg:XWord=if kind =? 2 {RSI} else {RDI}
+    let k_reg:XWord=if kind =? 2 {RDX} else {RSI}
+    mov_rm(RCX  m_reg  16)
+    bl_test_rr(RCX)
+    let empty0=jcc32(CC_E)
+    mov_rm(R8  RCX  8)
+    bl_test_rr(R8)
+    let empty1=jcc32(CC_LE)
+    bl_push(RBP)
+    bl_push(RBX)
+    bl_push(R12)
+    bl_push(R13)
+    bl_push(R14)
+    bl_push(R15)
+    bl_add_imm(RSP  -24)
+    if kind =? 2 {
+        mov_mr(RSP  0  RDI)
+        mov_rm(RAX  RSI  8)
+        mov_mr(RSP  16  RAX)
+    }
+    mov_rm(RBX  m_reg  0)
+    bl_add_imm(RBX  24)
+    mov_rr(R12  k_reg)
+    lea(R13  RCX  24)
+    lea(R14  R8  -1)
+    mov_imm(RDI  0)
+    mov_imm(RSI  0)
+    bl_test_rr(R12)
+    let hk_null=jcc32(CC_E)
+    lea(RDI  R12  24)
+    mov_rm(RSI  R12  8)
+    patch_here(hk_null)
+    bl_call(hk_lf)
+    mov_rr(RBP  RAX)
+    mov_rr(R15  RAX)
+    op_rr(0x21  true  R14  R15)
+    let ltop=XWord(x_code[0].length)
+    mov_rr(R10  R15)
+    bl_sh_imm(4  R10  4)
+    op_rr(0x01  true  R13  R10)
+    mov_rm(RAX  R10  8)
+    bl_test_rr(RAX)
+    let not_pos=jcc32(CC_LE)
+    mov_rm(R11  R10  0)
+    op_rr(0x39  true  RBP  R11)
+    let next0=jcc32(CC_NE)
+    bl_add_imm(RAX  -1)
+    mov_mr(RSP  8  RAX)
+    use_index(RAX  3)
+    mov_rm(RDI  RBX  0)
+    use_index(-1  0)
+    op_rr(0x39  true  R12  RDI)
+    let found_fast=jcc32(CC_E)
+    mov_rr(RSI  R12)
+    bl_call(eq_lf)
+    bl_test_rr(RAX)
+    let found_call=jcc32(CC_NE)
+    patch_here(next0)
+    let next_lbl=XWord(x_code[0].length)
+    bl_add_imm(R15  1)
+    op_rr(0x21  true  R14  R15)
+    let back=jmp32()
+    patch_branch(back  ltop)
+    patch_here(not_pos)
+    let tomb_j=jcc32(CC_NE)
+    patch_branch(tomb_j  next_lbl)
+    if kind =? 0 {
+        mov_imm(RAX  0)
+    } else if kind =? 1 {
+        bl_add_imm(RSP  24)
+        bl_pop(R15)
+        bl_pop(R14)
+        bl_pop(R13)
+        bl_pop(R12)
+        bl_pop(RBX)
+        bl_pop(RBP)
+        rel_fixup_lea(RDI  0  panic_msg)
+        bl_tail_jmp(panic_lf)
+    } else {
+        mov_rm(RDI  RSP  0)
+        mov_imm(RAX  0)
+        mov_mr(RDI  0  RAX)
+        mov_mr(RDI  8  RAX)
+        mov_rr(RAX  RDI)
+    }
+    let done_j=jmp32()
+    patch_here(found_fast)
+    patch_here(found_call)
+    if kind =? 0 {
+        mov_imm(RAX  1)
+    } else if kind =? 1 {
+        mov_rm(RAX  RSP  8)
+    } else {
+        mov_rm(RAX  RSP  8)
+        mov_rm(RCX  RSP  16)
+        mov_rm(RDI  RSP  0)
+        use_index(RAX  3)
+        mov_rm(RAX  RCX  24)
+        use_index(-1  0)
+        mov_mr(RDI  0  RAX)
+        mov_imm(RDX  1)
+        mov_mr(RDI  8  RDX)
+        if v_managed {
+            if st_rc_only {
+                bl_rc_inc()
+            } else {
+                bl_test_rr(RAX)
+                let jnull=jcc32(CC_E)
+                mov_rr(RDI  RAX)
+                bl_call(rt("__rc_inc"))
+                mov_rm(RDI  RSP  0)
+                patch_here(jnull)
+            }
+        }
+        mov_rr(RAX  RDI)
+    }
+    patch_here(done_j)
+    bl_add_imm(RSP  24)
+    bl_pop(R15)
+    bl_pop(R14)
+    bl_pop(R13)
+    bl_pop(R12)
+    bl_pop(RBX)
+    bl_pop(RBP)
+    b(0xC3)
+    patch_here(empty0)
+    patch_here(empty1)
+    if kind =? 0 {
+        mov_imm(RAX  0)
+        b(0xC3)
+    } else if kind =? 1 {
+        rel_fixup_lea(RDI  0  panic_msg)
+        bl_tail_jmp(panic_lf)
+    } else {
+        mov_imm(RAX  0)
+        mov_mr(RDI  0  RAX)
+        mov_mr(RDI  8  RAX)
+        mov_rr(RAX  RDI)
+        b(0xC3)
+    }
+    bl_fn_end(lf fn_start)
+    true
+}
+
 bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
     if lf <? -999999 {return bl_emit_map_probe_find_body(0 fi decl)}
     let fp=fns.ptr + fi
@@ -17891,6 +18274,9 @@ bl_emit_map_probe_find_body=(lf:BlWord fi:BlWord decl:BlWord):>bool=>$unsafe {
             return true
         }
         return false
+    }
+    if fp[0].ptypes.length =? 2 and (nm =? bl_map_contains_id or nm =? bl_map_has_id or nm =? bl_map_get_id or nm =? bl_map_entry_present_id) {
+        return bl_emit_map_wrapper_body(lf  fi  nm)
     }
     if fp[0].ptypes.length not=? 3 {return false}
     let is_probe=nm =? bl_map_probe_id

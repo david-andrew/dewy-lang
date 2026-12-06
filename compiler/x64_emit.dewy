@@ -1145,6 +1145,34 @@ x_sw_find=():>XWord=>$unsafe {
                 else if op =? 'neg' or op =? 'not_' or op =? 'sext8' or op =? 'sext16' or op =? 'sext32' or op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {
                     if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) {ok=false}
                 }
+                else if op =? 'mulhu' or op =? 'mulhs' {
+                    if no_rdx or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  false) {ok=false}
+                    else if p + 2 <? xe_ncode and (ins + 1)[0].op =? 'mul' and (ins + 2)[0].op =? 'xor' {
+                        let m1=ins + 1
+                        let m2=ins + 2
+                        let ma=XWord(ins[0].a)
+                        let mb=XWord(ins[0].b)
+                        let mna=XWord(m1[0].a)
+                        let mnb=XWord(m1[0].b)
+                        let mnd=XWord(m1[0].dst)
+                        let m2d=XWord(m2[0].dst)
+                        if ((mna =? ma and mnb =? mb) or (mna =? mb and mnb =? ma)) and mnd not=? d and v_live[d].nuse =? 1 and v_live[mnd].nuse =? 1 and ((XWord(m2[0].a) =? d and XWord(m2[0].b) =? mnd) or (XWord(m2[0].a) =? mnd and XWord(m2[0].b) =? d)) {
+                            if m2d <? xe_nparams {ok=false}
+                            else {
+                                let m2l=vloc[m2d]
+                                if m2l >=? 0 {
+                                    if m2l >=? XMM or m2l =? 3 or m2l =? 5 or m2l >=? 12 or (param_int_mask & (XWord(1) << m2l)) not=? 0 or ndefs >=? 128 {ok=false}
+                                    else {defs_p[ndefs]=m2d; ndefs += 1}
+                                }
+                                else if m2l not=? LOC_NONE {ok=false}
+                            }
+                            if ok {
+                                sw_skip1=p + 1
+                                sw_skip2=p + 2
+                            }
+                        }
+                    }
+                }
                 else {ok=false}
             }
         }
@@ -4826,7 +4854,11 @@ x_test_ops=(a:XWord bb:XWord branch:bool):>void=>$unsafe {
     }
     let left=a
     let right=bb
-    if vloc[left] =? LOC_CONST or(vloc[right] =? LOC_SPILL and vloc[left] not=? LOC_SPILL) {
+    if vloc[right] =? RAX and vloc[left] not=? RAX {
+        left=bb
+        right=a
+    }
+    else if vloc[left] not=? RAX and (vloc[left] =? LOC_CONST or (vloc[right] =? LOC_SPILL and vloc[left] not=? LOC_SPILL)) {
         left=bb
         right=a
     }
@@ -5354,8 +5386,10 @@ x_emit_mulhs=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 if pos + 2 <? xe_ncode and v_live[d].nuse =? 1 and v_live[nd].nuse =? 1 {
                     let n2=xe_instructions + pos + 2
                     if n2[0].op =? 'xor' and ((XWord(n2[0].a) =? d and XWord(n2[0].b) =? nd) or (XWord(n2[0].a) =? nd and XWord(n2[0].b) =? d)) {
+                        let n2d=XWord(n2[0].dst)
                         op_rr(0x31  true  RDX  RAX)
-                        st(XWord(n2[0].dst)  RAX)
+                        if x_ret_direct(pos + 2  n2d) {ret_in_rax=pos + 3}
+                        else {st(n2d  RAX)}
                         fuse_skip=pos + 1
                         fuse_skip2=pos + 2
                         return

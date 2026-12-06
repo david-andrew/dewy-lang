@@ -4236,7 +4236,10 @@ gen_value_istype=(e:LGWord):>Val=>$unsafe {
     layout(at);
     return V(e_bin('eq' VI e_load(VI addr 0 4) e_iconst(vi)) false)
 }
+let map_fused_call:LGWord=0
+let map_fused_idx:LGWord=-1
 gen_value_call=(e:LGWord):>Val=>$unsafe {
+    if e =? map_fused_call {return V(map_fused_idx false)}
     let nt=LGWord(nodes[e].type)
     let t=if types.ptr[nt].kind not=? 'var' {nt} else {prune(nt)}
     # A guarded numeric map already proved every intermediate fits a word.
@@ -5204,18 +5207,18 @@ lg_core_map_path=():>string=>{
     }
     lg_map_path
 }
-map_set_scan=(b:LGWord map_path:string @fh:LGWord @fp:LGWord @fa:LGWord):>void=>$unsafe {
+map_set_scan=(b:LGWord map_path:string @fh:LGWord @fp:LGWord @ff:LGWord @fa:LGWord):>void=>$unsafe {
     if b <=? 0 {return}
     loop i in [0..nkids(b)) {
         let st=kid(b i)
         let sk=nodes.ptr[st].kind
         if sk =? 'block' {
-            map_set_scan(st map_path @fh @fp @fa)
+            map_set_scan(st map_path @fh @fp @ff @fa)
             continue
         }
         if sk =? 'if_' {
-            map_set_scan(LGWord(nodes.ptr[st].b) map_path @fh @fp @fa)
-            if nodes.ptr[st].c not=? 0 {map_set_scan(LGWord(nodes.ptr[st].c) map_path @fh @fp @fa)}
+            map_set_scan(LGWord(nodes.ptr[st].b) map_path @fh @fp @ff @fa)
+            if nodes.ptr[st].c not=? 0 {map_set_scan(LGWord(nodes.ptr[st].c) map_path @fh @fp @ff @fa)}
             continue
         }
         if sk =? 'vardecl' and nkids(st) =? 0 {
@@ -5227,6 +5230,7 @@ map_set_scan=(b:LGWord map_path:string @fh:LGWord @fp:LGWord @fa:LGWord):>void=>
                     let cname=name_of(LGWord(nodes.ptr[cd].name))
                     if cname =? "__map_hash" and nkids(rhs) =? 1 and nodes.ptr[kid(rhs 0)].kind =? 'ident' {fh=cf}
                     else if cname =? "__map_probe" and nkids(rhs) =? 3 {fp=cf}
+                    else if cname =? "__map_find" and nkids(rhs) =? 3 {ff=cf}
                 }
             }
         }
@@ -5240,102 +5244,70 @@ map_set_scan=(b:LGWord map_path:string @fh:LGWord @fp:LGWord @fa:LGWord):>void=>
         }
     }
 }
-try_gen_map_insert_if_absent=(e:LGWord):>bool=>$unsafe {
-    if copies_on or partition_active or ownership_decls.length not=? 0 {return false}
-    let body=LGWord(nodes.ptr[e].b)
-    if body <=? 0 or nodes.ptr[body].kind not=? 'block' or nkids(body) <? 1 {return false}
-    let first=kid(body 0)
-    if nodes.ptr[first].kind not=? 'exprstmt' {return false}
-    let sc=LGWord(nodes.ptr[first].a)
-    if sc <=? 0 or nodes.ptr[sc].kind not=? 'call' or nodes.ptr[sc].aux not=? 0 or nodes.ptr[sc].c not=? 0 or nkids(sc) not=? 3 or nodes.ptr[sc].sym <=? 0 {return false}
-    let fn_set=LGWord(nodes.ptr[sc].sym)
-    let sd=LGWord(fns.ptr[fn_set].decl)
-    if sd =? 0 or name_of(LGWord(nodes.ptr[sd].name)) not=? "[]=" {return false}
-    let map_path=lg_core_map_path()
-    if files.ptr[pos_file(nodes.ptr[sd].pos)].path not=? map_path {return false}
-    let cond=LGWord(nodes.ptr[e].a)
-    let d1:LGWord=0
-    let k1:LGWord=0
-    let ck=nodes.ptr[cond].kind
-    if ck =? 'istype' and nodes.ptr[cond].aux =? LGI32(-1) {
-        let gc=LGWord(nodes.ptr[cond].a)
-        if gc <=? 0 or nodes.ptr[gc].kind not=? 'call' or nodes.ptr[gc].c not=? 0 or nkids(gc) not=? 2 {return false}
-        if node_aux2(nodes.ptr[cond].op_ext) =? 0 {
-            if nodes.ptr[gc].aux not=? 0 or nodes.ptr[gc].sym <=? 0 {return false}
-            let gd=LGWord(fns.ptr[LGWord(nodes.ptr[gc].sym)].decl)
-            if gd =? 0 or name_of(LGWord(nodes.ptr[gd].name)) not=? "get" or files.ptr[pos_file(nodes.ptr[gd].pos)].path not=? map_path {return false}
+map_key_ident=(n:LGWord):>LGWord=>$unsafe {
+    if n <=? 0 {return 0}
+    if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? LGI32(1) {return n}
+    if nodes.ptr[n].kind =? 'conv' and (nodes.ptr[n].aux =? LGI32(int64(CV.int_)) or nodes.ptr[n].aux =? LGI32(int64(CV.none_))) {
+        let inner=LGWord(nodes.ptr[n].a)
+        if inner >? 0 and nodes.ptr[inner].kind =? 'ident' and nodes.ptr[inner].aux =? LGI32(1) {return inner}
+    }
+    0
+}
+map_entry_present_call=(call:LGWord dl:LGWord kl:LGWord map_path:string):>bool=>$unsafe {
+    if call <=? 0 or nodes.ptr[call].kind not=? 'call' or nodes.ptr[call].aux not=? 0 or nkids(call) not=? 2 or nodes.ptr[call].sym <=? 0 {return false}
+    let cd=LGWord(fns.ptr[LGWord(nodes.ptr[call].sym)].decl)
+    if cd =? 0 or files.ptr[pos_file(nodes.ptr[cd].pos)].path not=? map_path or name_of(LGWord(nodes.ptr[cd].name)) not=? "__map_entry_present" {return false}
+    let cd0=kid(call 0)
+    let ck0=map_key_ident(kid(call 1))
+    nodes.ptr[cd0].kind =? 'ident' and nodes.ptr[cd0].aux =? LGI32(1) and LGWord(nodes.ptr[cd0].sym) =? dl and ck0 >? 0 and LGWord(nodes.ptr[ck0].sym) =? kl
+}
+map_place_entry_call=(place:LGWord dl:LGWord kl:LGWord map_path:string):>LGWord=>$unsafe {
+    let cur=place
+    loop cur >? 0 and nodes.ptr[cur].kind =? 'field' {
+        if nodes.ptr[cur].aux =? -4 {return 0}
+        cur=LGWord(nodes.ptr[cur].a)
+    }
+    if cur <=? 0 or nodes.ptr[cur].kind not=? 'index' or not has_flag(cur NF_INBOUNDS) {return 0}
+    let fld=LGWord(nodes.ptr[cur].a)
+    if fld <=? 0 or nodes.ptr[fld].kind not=? 'field' or name_of(LGWord(nodes.ptr[fld].name)) not=? "vals" {return 0}
+    let dnode=LGWord(nodes.ptr[fld].a)
+    if dnode <=? 0 or nodes.ptr[dnode].kind not=? 'ident' or nodes.ptr[dnode].aux not=? LGI32(1) or LGWord(nodes.ptr[dnode].sym) not=? dl {return 0}
+    let call=LGWord(nodes.ptr[cur].b)
+    if map_entry_present_call(call dl kl map_path) {call} else {0}
+}
+map_present_stmt_entry=(st:LGWord dl:LGWord kl:LGWord d1:LGWord map_path:string):>LGWord=>$unsafe {
+    let sk=nodes.ptr[st].kind
+    if sk =? 'block' and nkids(st) >=? 1 {
+        let s0=kid(st 0)
+        if nodes.ptr[s0].kind =? 'vardecl' and nkids(s0) =? 0 and map_entry_present_call(LGWord(nodes.ptr[s0].b) dl kl map_path) {return LGWord(nodes.ptr[s0].b)}
+        return 0
+    }
+    if sk =? 'vardecl' and nkids(st) =? 0 {
+        if map_entry_present_call(LGWord(nodes.ptr[st].b) dl kl map_path) {return LGWord(nodes.ptr[st].b)}
+        return 0
+    }
+    if sk =? 'assign' {
+        let aux=LGWord(nodes.ptr[st].aux)
+        if aux not=? 0 and aux not=? 2 and aux not=? 3 {return 0}
+        let lhs=LGWord(nodes.ptr[st].a)
+        let rhs=LGWord(nodes.ptr[st].b)
+        if rhs <=? 0 or mentions_local(rhs dl) or may_write_root(rhs d1) {return 0}
+        return map_place_entry_call(lhs dl kl map_path)
+    }
+    if sk =? 'exprstmt' {
+        let ex=LGWord(nodes.ptr[st].a)
+        if ex >? 0 and nodes.ptr[ex].kind =? 'intrinsic' and (nodes.ptr[ex].aux as IN) =? IN.push and nkids(ex) =? 2 {
+            let val=kid(ex 1)
+            if mentions_local(val dl) or may_write_root(val d1) {return 0}
+            return map_place_entry_call(kid(ex 0) dl kl map_path)
         }
-        d1=kid(gc 0)
-        k1=kid(gc 1)
     }
-    else if ck =? 'binary' and nodes.ptr[cond].aux =? 6 and node_aux2(nodes.ptr[cond].op_ext) not=? 0 and cx_token_values.ptr[LGWord(node_op(nodes.ptr[cond].op_ext))] =? 'eq' {
-        let gc=LGWord(nodes.ptr[cond].a)
-        if gc <=? 0 or nodes.ptr[gc].kind not=? 'call' or nodes.ptr[gc].c not=? 0 or nkids(gc) not=? 2 {return false}
-        d1=kid(gc 0)
-        k1=kid(gc 1)
-    }
-    else if ck =? 'not_' {
-        let hc=LGWord(nodes.ptr[cond].a)
-        if hc <=? 0 or nodes.ptr[hc].kind not=? 'call' or nodes.ptr[hc].aux not=? 0 or nodes.ptr[hc].c not=? 0 or nkids(hc) not=? 2 or nodes.ptr[hc].sym <=? 0 {return false}
-        let hd=LGWord(fns.ptr[LGWord(nodes.ptr[hc].sym)].decl)
-        if hd =? 0 or files.ptr[pos_file(nodes.ptr[hd].pos)].path not=? map_path {return false}
-        let hname=name_of(LGWord(nodes.ptr[hd].name))
-        if hname not=? "has" and hname not=? "contains" {return false}
-        d1=kid(hc 0)
-        k1=kid(hc 1)
-    }
-    else {return false}
-    let d2=kid(sc 0)
-    let k2=kid(sc 1)
-    let v_expr=kid(sc 2)
-    if nodes.ptr[d1].kind not=? 'ident' or nodes.ptr[d1].aux not=? LGI32(1) or nodes.ptr[d2].kind not=? 'ident' or nodes.ptr[d2].aux not=? LGI32(1) or nodes.ptr[d1].sym not=? nodes.ptr[d2].sym {return false}
-    if nodes.ptr[k1].kind not=? 'ident' or nodes.ptr[k1].aux not=? LGI32(1) or nodes.ptr[k2].kind not=? 'ident' or nodes.ptr[k2].aux not=? LGI32(1) or nodes.ptr[k1].sym not=? nodes.ptr[k2].sym {return false}
-    let dl=LGWord(nodes.ptr[d2].sym)
-    let kl=LGWord(nodes.ptr[k2].sym)
-    if dl <=? 0 or kl <=? 0 or dl =? kl {return false}
-    if is_shared(dl) or LGWord(locals.ptr[dl].flags) & (LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_CAPTURED | LF_EXPOSED) not=? 0 {return false}
-    let kfl=LGWord(locals.ptr[kl].flags)
-    if is_shared(kl) or kfl & (LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_EXPOSED) not=? 0 {return false}
-    if kfl & LF_ALIAS not=? 0 and locals.ptr[kl].alias =? 0 {return false}
-    if kfl & LF_BYREF not=? 0 and kfl & LF_VALUEITER =? 0 {return false}
-    let mt0=ntype(d2)
-    let kt0=ntype(k2)
-    let vt0=ntype(v_expr)
-    if types.ptr[mt0].kind =? 'refined' or types.ptr[kt0].kind =? 'refined' or types.ptr[vt0].kind =? 'refined' {return false}
-    let mt=prune(mt0)
-    let kt=prune(kt0)
-    let vt=prune(vt0)
-    if not is_map_type(mt) or vc(kt) =? VC_AGG or vc(vt) =? VC_AGG or ownership_type(kt) or ownership_type(vt) {return false}
-    if mentions_local(v_expr dl) or may_write_root(v_expr d2) or may_write_root(v_expr k2) {return false}
-    let fh:LGWord=0
-    let fp:LGWord=0
-    let fa:LGWord=0
-    map_set_scan(LGWord(fns.ptr[fn_set].body) map_path @fh @fp @fa)
-    if fh <=? 0 or fp <=? 0 or fa <=? 0 {return false}
-    if fns.ptr[fh].ptypes.length not=? 1 or fns.ptr[fp].ptypes.length not=? 3 or fns.ptr[fa].ptypes.length not=? 5 {return false}
-    if not type_eq(kt prune(LGWord(fns.ptr[fh].ptypes.ptr[0]))) or not type_eq(vt prune(LGWord(fns.ptr[fa].ptypes.ptr[2]))) {return false}
-    let has_else=nodes.ptr[e].c not=? 0
-    stmt_begin();
-    let d_addr=place_addr(gen_place(d2 true) mt)
-    let k_val=gen_borrowed(k1).v
-    let h=e_call1(lf_of_inst(fh) k_val VI)
-    let idx=e_call3(lf_of_inst(fp) d_addr k_val h VI)
-    stmt_end();
-    blk();
-    let end_level=ctl
-    if has_else {blk();}
-    let else_level=ctl
-    brif_to(e_bin('ges' VI idx e_iconst(0)) else_level);
-    enter_cond();
-    scope_push();
-    stmt_begin();
-    let v_val=gen_borrowed(v_expr).v
-    let slot0=e_bin('sub' VI e_iconst(-2) idx)
-    e_call(lf_of_inst(fa) [d_addr k_val v_val h slot0] -1);
-    stmt_end();
+    0
+}
+gen_map_body_tail=(body:LGWord start:LGWord):>void=>$unsafe {
     let guarded=lower_length_guards.length
     let nbody=nkids(body)
-    loop bi in [1..nbody) {
+    loop bi in [start..nbody) {
         cur_block=body
         cur_block_i=bi
         let st=kid(body bi)
@@ -5349,13 +5321,232 @@ try_gen_map_insert_if_absent=(e:LGWord):>bool=>$unsafe {
         lower_length_guard(st);
     }
     lower_length_guards.truncate(guarded);
-    scope_pop();
-    if has_else {
-        br_to(end_level);
-        endc();
+}
+try_gen_map_insert_if_absent=(e:LGWord):>bool=>$unsafe {
+    if copies_on or partition_active or ownership_decls.length not=? 0 {return false}
+    let map_path=lg_core_map_path()
+    let cond=LGWord(nodes.ptr[e].a)
+    let d1:LGWord=0
+    let k1:LGWord=0
+    let absent_is_then=true
+    let ck=nodes.ptr[cond].kind
+    if ck =? 'call' {
+        if nodes.ptr[cond].aux not=? 0 or nkids(cond) not=? 2 or nodes.ptr[cond].sym <=? 0 {return false}
+        let hd=LGWord(fns.ptr[LGWord(nodes.ptr[cond].sym)].decl)
+        if hd =? 0 or files.ptr[pos_file(nodes.ptr[hd].pos)].path not=? map_path {return false}
+        let hname=name_of(LGWord(nodes.ptr[hd].name))
+        if hname not=? "has" and hname not=? "contains" {return false}
+        absent_is_then=false
+        d1=kid(cond 0)
+        k1=kid(cond 1)
+    }
+    else if ck =? 'istype' and nodes.ptr[cond].aux =? LGI32(-1) {
+        let gc=LGWord(nodes.ptr[cond].a)
+        if gc <=? 0 or nodes.ptr[gc].kind not=? 'call' or nodes.ptr[gc].c not=? 0 or nkids(gc) not=? 2 {return false}
+        if node_aux2(nodes.ptr[cond].op_ext) =? 0 {
+            if nodes.ptr[gc].aux not=? 0 or nodes.ptr[gc].sym <=? 0 {return false}
+            let gd=LGWord(fns.ptr[LGWord(nodes.ptr[gc].sym)].decl)
+            if gd =? 0 or name_of(LGWord(nodes.ptr[gd].name)) not=? "get" or files.ptr[pos_file(nodes.ptr[gd].pos)].path not=? map_path {return false}
+        }
+        d1=kid(gc 0)
+        k1=kid(gc 1)
+    }
+    else if ck =? 'binary' and nodes.ptr[cond].aux =? 6 and node_aux2(nodes.ptr[cond].op_ext) not=? 0 {
+        let bop=cx_token_values.ptr[LGWord(node_op(nodes.ptr[cond].op_ext))]
+        if bop =? 'eq' {absent_is_then=true}
+        else if bop =? 'ne' {absent_is_then=false}
+        else {return false}
+        let gc=LGWord(nodes.ptr[cond].a)
+        if gc <=? 0 or nodes.ptr[gc].kind not=? 'call' or nodes.ptr[gc].c not=? 0 or nkids(gc) not=? 2 {return false}
+        d1=kid(gc 0)
+        k1=kid(gc 1)
+    }
+    else if ck =? 'not_' {
+        let hc=LGWord(nodes.ptr[cond].a)
+        if hc <=? 0 {return false}
+        if nodes.ptr[hc].kind =? 'call' {
+            if nodes.ptr[hc].aux not=? 0 or nkids(hc) not=? 2 or nodes.ptr[hc].sym <=? 0 {return false}
+            let hd=LGWord(fns.ptr[LGWord(nodes.ptr[hc].sym)].decl)
+            if hd =? 0 or files.ptr[pos_file(nodes.ptr[hd].pos)].path not=? map_path {return false}
+            let hname=name_of(LGWord(nodes.ptr[hd].name))
+            if hname not=? "has" and hname not=? "contains" {return false}
+            d1=kid(hc 0)
+            k1=kid(hc 1)
+        }
+        else if nodes.ptr[hc].kind =? 'istype' and nodes.ptr[hc].aux =? LGI32(-1) {
+            let gc=LGWord(nodes.ptr[hc].a)
+            if gc <=? 0 or nodes.ptr[gc].kind not=? 'call' or nodes.ptr[gc].c not=? 0 or nkids(gc) not=? 2 {return false}
+            if node_aux2(nodes.ptr[hc].op_ext) =? 0 {
+                if nodes.ptr[gc].aux not=? 0 or nodes.ptr[gc].sym <=? 0 {return false}
+                let gd=LGWord(fns.ptr[LGWord(nodes.ptr[gc].sym)].decl)
+                if gd =? 0 or name_of(LGWord(nodes.ptr[gd].name)) not=? "get" or files.ptr[pos_file(nodes.ptr[gd].pos)].path not=? map_path {return false}
+            }
+            absent_is_then=false
+            d1=kid(gc 0)
+            k1=kid(gc 1)
+        }
+        else {return false}
+    }
+    else {return false}
+    if nodes.ptr[d1].kind not=? 'ident' or nodes.ptr[d1].aux not=? LGI32(1) {return false}
+    let k1_id=map_key_ident(k1)
+    if k1_id <=? 0 {return false}
+    let dl=LGWord(nodes.ptr[d1].sym)
+    let kl=LGWord(nodes.ptr[k1_id].sym)
+    if dl <=? 0 or kl <=? 0 or dl =? kl {return false}
+    if is_shared(dl) or LGWord(locals.ptr[dl].flags) & (LF_ALIAS | LF_BYREF | LF_CAPTURE | LF_CAPTURED | LF_EXPOSED) not=? 0 {return false}
+    let kfl=LGWord(locals.ptr[kl].flags)
+    if is_shared(kl) or kfl & (LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_EXPOSED) not=? 0 {return false}
+    if kfl & LF_ALIAS not=? 0 and locals.ptr[kl].alias =? 0 {return false}
+    if kfl & LF_BYREF not=? 0 and kfl & LF_VALUEITER =? 0 {return false}
+    let mt0=ntype(d1)
+    let kt0=ntype(k1)
+    if types.ptr[mt0].kind =? 'refined' or types.ptr[kt0].kind =? 'refined' {return false}
+    let mt=prune(mt0)
+    let kt=prune(kt0)
+    if not is_map_type(mt) or vc(kt) =? VC_AGG or ownership_type(kt) {return false}
+    let absent_body=if absent_is_then {LGWord(nodes.ptr[e].b)} else {LGWord(nodes.ptr[e].c)}
+    let present_body=if absent_is_then {LGWord(nodes.ptr[e].c)} else {LGWord(nodes.ptr[e].b)}
+    let fh:LGWord=0
+    let fp:LGWord=0
+    let ff:LGWord=0
+    let fa:LGWord=0
+    let v_expr:LGWord=0
+    let fuse_absent=false
+    if absent_body >? 0 and nodes.ptr[absent_body].kind =? 'block' and nkids(absent_body) >=? 1 {
+        let first=kid(absent_body 0)
+        if nodes.ptr[first].kind =? 'exprstmt' {
+            let sc=LGWord(nodes.ptr[first].a)
+            if sc >? 0 and nodes.ptr[sc].kind =? 'call' and nodes.ptr[sc].aux =? 0 and nkids(sc) =? 3 and nodes.ptr[sc].sym >? 0 {
+                let fn_set=LGWord(nodes.ptr[sc].sym)
+                let sd=LGWord(fns.ptr[fn_set].decl)
+                if sd not=? 0 and name_of(LGWord(nodes.ptr[sd].name)) =? "[]=" and files.ptr[pos_file(nodes.ptr[sd].pos)].path =? map_path {
+                    let d2=kid(sc 0)
+                    let k2_id=map_key_ident(kid(sc 1))
+                    let ve=kid(sc 2)
+                    if nodes.ptr[d2].kind =? 'ident' and nodes.ptr[d2].aux =? LGI32(1) and LGWord(nodes.ptr[d2].sym) =? dl and k2_id >? 0 and LGWord(nodes.ptr[k2_id].sym) =? kl {
+                        let vt0=ntype(ve)
+                        let vt=prune(vt0)
+                        if types.ptr[vt0].kind not=? 'refined' and vc(vt) not=? VC_AGG and not ownership_type(vt) and not mentions_local(ve dl) and not may_write_root(ve d2) and not may_write_root(ve k2_id) {
+                            map_set_scan(LGWord(fns.ptr[fn_set].body) map_path @fh @fp @ff @fa)
+                            if fh >? 0 and fp >? 0 and fa >? 0 and fns.ptr[fh].ptypes.length =? 1 and fns.ptr[fp].ptypes.length =? 3 and fns.ptr[fa].ptypes.length =? 5 and type_eq(kt prune(LGWord(fns.ptr[fh].ptypes.ptr[0]))) and type_eq(vt prune(LGWord(fns.ptr[fa].ptypes.ptr[2]))) {
+                                v_expr=ve
+                                fuse_absent=true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let entry_call:LGWord=0
+    if present_body >? 0 and nodes.ptr[present_body].kind =? 'block' and nkids(present_body) >=? 1 {
+        let pfirst=kid(present_body 0)
+        let ec=map_present_stmt_entry(pfirst dl kl d1 map_path)
+        if ec >? 0 {
+            if fuse_absent {entry_call=ec}
+            else {
+                let pfh:LGWord=0
+                let pfp:LGWord=0
+                let pff:LGWord=0
+                let pfa:LGWord=0
+                map_set_scan(LGWord(fns.ptr[LGWord(nodes.ptr[ec].sym)].body) map_path @pfh @pfp @pff @pfa)
+                if pfh >? 0 and pff >? 0 and fns.ptr[pfh].ptypes.length =? 1 and fns.ptr[pff].ptypes.length =? 3 and type_eq(kt prune(LGWord(fns.ptr[pfh].ptypes.ptr[0]))) {
+                    fh=pfh
+                    ff=pff
+                    entry_call=ec
+                }
+            }
+        }
+    }
+    if not fuse_absent and entry_call <=? 0 {return false}
+    let lookup_fn=if fuse_absent {fp} else {ff}
+    let has_else=nodes.ptr[e].c not=? 0
+    stmt_begin();
+    let d_addr=place_addr(gen_place(d1 true) mt)
+    let k_val=gen_borrowed(k1).v
+    let h=e_call1(lf_of_inst(fh) k_val VI)
+    let idx=e_call3(lf_of_inst(lookup_fn) d_addr k_val h VI)
+    stmt_end();
+    blk();
+    let end_level=ctl
+    if has_else {blk();}
+    let else_level=ctl
+    if absent_is_then {brif_to(e_bin('ges' VI idx e_iconst(0)) else_level);}
+    else {brif_to(e_bin('lts' VI idx e_iconst(0)) else_level);}
+    enter_cond();
+    if absent_is_then {
         scope_push();
-        gen_block_stmts(LGWord(nodes.ptr[e].c));
+        if fuse_absent {
+            stmt_begin();
+            let v_val=gen_borrowed(v_expr).v
+            let slot0=e_bin('sub' VI e_iconst(-2) idx)
+            e_call(lf_of_inst(fa) [d_addr k_val v_val h slot0] -1);
+            stmt_end();
+            gen_map_body_tail(absent_body 1);
+        } else {
+            gen_block_stmts(absent_body);
+        }
         scope_pop();
+        if has_else {
+            br_to(end_level);
+            endc();
+            scope_push();
+            if entry_call >? 0 {
+                let pguard=lower_length_guards.length
+                let prev_fc=map_fused_call
+                let prev_fi=map_fused_idx
+                map_fused_call=entry_call
+                map_fused_idx=idx
+                cur_block=present_body
+                cur_block_i=0
+                gen_stmt(kid(present_body 0));
+                map_fused_call=prev_fc
+                map_fused_idx=prev_fi
+                lower_length_guard(kid(present_body 0));
+                gen_map_body_tail(present_body 1);
+                lower_length_guards.truncate(pguard);
+            } else {
+                gen_block_stmts(present_body);
+            }
+            scope_pop();
+        }
+    } else {
+        scope_push();
+        if entry_call >? 0 {
+            let pguard=lower_length_guards.length
+            let prev_fc=map_fused_call
+            let prev_fi=map_fused_idx
+            map_fused_call=entry_call
+            map_fused_idx=idx
+            cur_block=present_body
+            cur_block_i=0
+            gen_stmt(kid(present_body 0));
+            map_fused_call=prev_fc
+            map_fused_idx=prev_fi
+            lower_length_guard(kid(present_body 0));
+            gen_map_body_tail(present_body 1);
+            lower_length_guards.truncate(pguard);
+        } else {
+            gen_block_stmts(present_body);
+        }
+        scope_pop();
+        if has_else {
+            br_to(end_level);
+            endc();
+            scope_push();
+            if fuse_absent {
+                stmt_begin();
+                let v_val=gen_borrowed(v_expr).v
+                let slot0=e_bin('sub' VI e_iconst(-2) idx)
+                e_call(lf_of_inst(fa) [d_addr k_val v_val h slot0] -1);
+                stmt_end();
+                gen_map_body_tail(absent_body 1);
+            } else {
+                gen_block_stmts(absent_body);
+            }
+            scope_pop();
+        }
     }
     leave_cond();
     endc();
@@ -5366,7 +5557,7 @@ gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
     if not val {
         let c0=LGWord(nodes.ptr[e].a)
         let ck0=nodes.ptr[c0].kind
-        if (ck0 =? 'istype' or (ck0 =? 'binary' and node_aux2(nodes.ptr[c0].op_ext) not=? 0) or ck0 =? 'not_') and nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'call' and try_gen_map_insert_if_absent(e) {return V(-1 false)}
+        if (ck0 =? 'call' or ((ck0 =? 'istype' or (ck0 =? 'binary' and node_aux2(nodes.ptr[c0].op_ext) not=? 0) or ck0 =? 'not_') and (nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'call' or nodes.ptr[LGWord(nodes.ptr[c0].a)].kind =? 'istype'))) and try_gen_map_insert_if_absent(e) {return V(-1 false)}
     }
     let has_else=nodes.ptr[e].c not=? 0
     let rs:LGWord=-1

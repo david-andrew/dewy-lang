@@ -42,8 +42,8 @@ def test_owner_growth_failure(compiler, tmp_path, release, operation):
         body = ('let a:array<Owner>=[] loop i in [0..100) {a.push(Owner[i])}'
                 if operation == 'push' else
                 'let a:dict<int64 Owner>=[] loop i in [0..100) {a[i]=Owner[i]}')
-        # __arr_new_raw initially reserves four slots; the fifth is pending.
-        expected = 5
+        # __arr_new_raw's 128-byte block holds five 16-byte slots; the sixth is pending.
+        expected = 6
     runtime.write_text(text)
     source = tmp_path / 'failure.dewy'
     source.write_text(('$runtime_checks\n\n') + ('''Owner=type of [value:int64
