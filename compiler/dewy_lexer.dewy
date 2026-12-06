@@ -116,6 +116,8 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
     i
 }
 
+# (ASCII `!` is a name character too, `n!`: DX_CLASSES gives it, and the fast table reads it on
+# the slow path, so that alone, `! x` or `x != y`, it stays the `!` token.)
 # The characters past ASCII a name may hold, as [first, last, kind] triples in order: kind 1 is a
 # letter that starts or continues a name (Greek letters with ϵ, the double-struck
 # ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾, ℵ ℒ, and ‾ ° µ), kind 2 a decoration that goes with one (sub- and
@@ -374,12 +376,13 @@ let dx_saw_dunder:bool=false
 
 # Unified 256-byte dispatch + solo-token + multi-char starter row + ident-cont table:
 # 1..25=solo 1-char op (value IS DewyToken ordinal), 32..45=multi-char op starter (row=dk-32),
-# 46=#, 47=quote, 48=$, 49=\, 50=other/invalid, 51=non-ASCII ident start,
+# 46=#, 47=quote, 48=$, 49=\, 50=other/invalid, 51=non-ASCII ident start or `!` (a name character
+# read on the slow path, which joins it to the name before it: `n!`),
 # 128=digit (0-9), 129=ASCII ident start (A-Z, a-z, _). ASCII ident cont is >=? 128.
 const dx_fast_tbl:array<uint8 length=256>=[
      50  50  50  50  50  50  50  50  50  50  50  50  50  50  50  50 \
      50  50  50  50  50  50  50  50  50  50  50  50  50  50  50  50 \
-     50  24  47  46  48  32  33  47   1   2  34  35  11  36  37  38 \
+     50  51  47  46  48  32  33  47   1   2  34  35  11  36  37  38 \
     128 128 128 128 128 128 128 128 128 128  39  12  40  41  42  43 \
      19 129 129 129 129 129 129 129 129 129 129 129 129 129 129 129 \
     129 129 129 129 129 129 129 129 129 129 129   3  49   4  44 129 \
@@ -797,6 +800,21 @@ dx_handle_num_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord sl:ptr<DewyLexeme
 dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord flags:DxWord):>DxWord=>$unsafe {
     if i <? 0 {return dx_handle_other(bytes 0 stopw dk count flags)}
     if dk =? 51 {
+        # (`!` is a name character, `n!`, `!x`; standing alone, `! x`, `x != y`, it is the `!`
+        # token as before)
+        if bytes[i] =? b'!' {
+            let joined=count >? 0 and dx_g_slots[count - 1].stop =? i and dx_g_slots[count - 1].kind =? 'identifier'
+            let named=i + 1 <? stopw and (DX_CLASSES[bytes[i + 1]] & 1) not=? 0
+            if not joined and not named {
+                let sl=(dx_g_slots + count) as ptr<uint64>
+                sl[0]=1
+                sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
+                sl[3]=DxUWord(flags) | (DxUWord(24) << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
+                dx_g_count=count + 1
+                dx_g_flags=0
+                return i + 1
+            }
+        }
         return dx_handle_raw_or_unicode(bytes i stopw count flags bytes[i])
     }
     if dk =? 47 {

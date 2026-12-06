@@ -284,6 +284,8 @@ DECL_JO = {
 from tests.selfhost_expr_double import isolate_hooks
 JO_DOUBLES = jo_doubles(DECL_JO)
 isolate_hooks(JO_DOUBLES)
+# (the `x!=y` habit warning reads names and source: bang_names.dewy's own test covers it)
+JO_DOUBLES['bang_names.dewy'] = 'bang_assign_warning=(s:int64):>void=>{}\n'
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_checker_vardecls_twins(compiler, tmp_path, release):  # noqa: F811

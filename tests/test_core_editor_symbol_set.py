@@ -7,7 +7,7 @@ import pytest
 from tests.test_core_editor_features import Client, compiler_path
 
 GREEK = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεϵζηθικλμνξοπρςστυφχψω'
-LETTERS = GREEK + 'ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ' + '‾°µ'
+LETTERS = GREEK + 'ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ' + '‾°µ!'
 SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢᵣᵤᵥⱼᵦᵧᵨᵩᵪ'
 SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᴬᴭᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴻᴼᴾᴿᵀᵁᵂᵃᵅᵆᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᵝᵞᵟᵠᵡᶿꜝ'
 DECORATIONS = SUBSCRIPTS + SUPERSCRIPTS + '℠™©®' + '′″‴⁗'
@@ -48,6 +48,7 @@ def test_the_added_symbols_are_there(table):
     by_name = {entry['name']: entry['symbol'] for entry in entries}
     assert by_name['bbR'] == 'ℝ' and by_name['aleph'] == 'ℵ' and by_name['scrL'] == 'ℒ'
     assert by_name['dprime'] == '″' and by_name['^n'] == 'ⁿ' and by_name['overline'] == '‾'
+    assert by_name['bang'] == '!'
 
 
 def test_the_lexer_takes_every_symbol(table, tmp_path):
