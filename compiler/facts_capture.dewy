@@ -30,7 +30,7 @@ from p"facts_elements.dewy" import (fact_fixed_check fact_inventory fact_permute
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_slice_capture)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
-from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length)
+from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
@@ -3025,6 +3025,8 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let len_ok=fact_call_facts_on and fact_guard_sized(ntype(n))
     let len_bound=FactBound()
     let len_seen=false
+    let nd_join=is_nd(representation_type(ntype(n)))
+    let nd_val:CaptureWord=0
     let valued=not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER
     let n_arms=nkids(n)
     let can_trail=fact_speculating =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and ft_depth() <? 8
@@ -3097,7 +3099,20 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 }
             }
         }
-        fact_join_into(@exits @path n)
+        if nd_join and path.live {
+            if not exits.live {
+                fact_join_into(@exits @path n)
+                nd_val=r
+            } else {
+                let merged_exits=fact_join(exits path n)
+                let next_nd=fact_new(@merged_exits FactBound() FactTerm(type=ntype(n)))
+                fact_join_nd_shape(@merged_exits next_nd exits nd_val path r n)
+                exits=merged_exits
+                nd_val=next_nd
+            }
+        } else {
+            fact_join_into(@exits @path n)
+        }
         if wild {s.live=false}
     }
     # Without a value, no arm matching falls through; with one, it panics.
@@ -3106,6 +3121,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     exits=FactState(live=false)
     # (an arm's owned binding, or the subject the match owns, ends here)
     if ownership_fact_cleanup and s.live and ownership_fact_type(ntype(subject)) {fact_drop_forget(@s n fact_drop_footprint(ntype(subject)))}
+    if nd_join and nd_val not=? 0 and fact_slot(s nd_val) >=? 0 {return nd_val}
     let out=fact_new(@s if first {fact_domain(ntype(n))} else {result} FactTerm(type=ntype(n)))
     if len_ok and len_seen and s.projections.length <? FACT_CAP {
         fact_add_projection(@s FactProjection(out (-1) false fact_new(@s len_bound FactTerm(type=T_INT))))
