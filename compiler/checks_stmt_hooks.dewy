@@ -746,9 +746,24 @@ zonk_definite=(body:int64 mark:int64):>void=>{
 # group a, held as a binding holds one, its values of any types, when the result is
 # inferred or written as a group; false otherwise (an error at s). O(values).
 return_values=(s:int64 a:int64 ret:int64 infer:bool):>bool=>$unsafe {
-    if not ((infer and tkind(prune(ret)) =? 'var') or is_values(prune(ret))) {return false}
-    let t=values_init(a (if is_values(prune(ret)) {prune(ret)} else {0}) false)
-    nodes.ptr[s].a=int32<overflow='wrap'>(last_checked)
+    let r=prune(ret)
+    let target:StmtHookWord=0
+    if infer and tkind(r) =? 'var' {target=0}
+    else if is_values(r) {target=r}
+    else if is_union(r) {
+        loop m in union_members(r) {
+            let pm=prune(m)
+            if is_values(pm) {target=pm; break}
+        }
+        if target =? 0 {return false}
+    } else {return false}
+    let t=values_init(a target false)
+    let v=last_checked
+    if is_union(r) {
+        nodes.ptr[s].a=int32<overflow='wrap'>(coerce(v r))
+        return true
+    }
+    nodes.ptr[s].a=int32<overflow='wrap'>(v)
     tu_unify(ret t)
 }
 # `:>(int string) => {1 "a"}`: the values a block expresses last, one per value of a written

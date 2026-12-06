@@ -1,0 +1,28 @@
+# Written fallible value-group results `:>(T U) | error` work with `return a, b`,
+# trailing `(a b)`, `or_throw`, and diverse ABI types across targets.
+PairRec:type = [k:string v:int]
+
+parse_pair = (s:string):>(int string) | error => {
+    if s.is_empty return error"empty"
+    if s =? "zero" return 0, "z"
+    (s.length s)
+}
+
+multi_abi = (n:int):>(uint8 float64 string bool char array<int> PairRec) | error => {
+    if n <? 0 return error"neg"
+    let u:uint8 = uint8<overflow='wrap'>(n)
+    let fl:float64 = float64(n) + 0.5
+    let c:char = "é"
+    return u, fl, "v{n}", n % 2 =? 0, c, [n n * 2], PairRec[k="k" v=n]
+}
+
+main = () => {
+    (a b) = parse_pair("hello") or_throw
+    (c d) = parse_pair("zero") or_throw
+    let err = parse_pair("")
+    printl("parse: {a}/{b} {c}/{d} err={err is? error}")
+
+    (u fl s b2 ch xs rec) = multi_abi(6) or_throw
+    let err2 = multi_abi(-1)
+    printl("abi: {u} {fl} {s} {b2} {ch} {xs} {rec.k}={rec.v} err={err2 is? error}")
+}
