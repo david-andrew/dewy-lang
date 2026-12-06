@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checks_index_hooks.dewy" import index_grid_pair
 from p"numeric_library_types.dewy" import is_nd
-from p"index_operand_checks.dewy" import (is_part_index)
+from p"index_operand_checks.dewy" import (check_speculative_clone is_part_index)
 from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"checker_method_receiver.dewy" import (module_of_type)
 from p"checked_expression_nodes.dewy" import (bc_assign)
@@ -20,7 +20,6 @@ from p"slice_checks.dewy" import (dewy_index_end_bindings)
 from p"type_ops.dewy" import (is_soa)
 from p"types.jo" import (prune types)
 from p"util.jo" import (intern)
-from p"checker_state.dewy" import (psite_pause psite_resume)
 
 IndexWriteWord:type=int64<overflow='wrap'>
 IndexWriteI32:type=int32<overflow='wrap'>
@@ -46,9 +45,7 @@ dewy_end_assign=(s:IndexWriteWord):>IndexWriteWord=>{
     if ix =? 0 {return 0}
     let pos=nodes[ix].pos
     let receiver=IndexWriteWord(nodes[ix].a)
-    let saved_pf=psite_pause()
-    let source_type=prune(check_expr(clone(receiver) 0))
-    psite_resume(saved_pf)
+    let source_type=prune(check_speculative_clone(receiver))
     let stable=dewy_end_place(last_checked)
     let stmts:array<int64>=[]
     capture_receiver_indices(receiver @stmts)
@@ -85,14 +82,10 @@ elem_field_assign=(s:IndexWriteWord):>IndexWriteWord=>{
         if nodes[candidate].kind not=? 'index' or nodes[candidate].b =? 0 {continue}
         if candidate =? lhs and node_op(nodes[s].op_ext) =? 47 {continue}
         # Checking an overloaded index rewrites it. Keep the original receiver for writeback.
-        let saved_pf=psite_pause()
-        let bt=prune(check_expr(clone(IndexWriteWord(nodes[candidate].a)) 0))
-        psite_resume(saved_pf)
+        let bt=prune(check_speculative_clone(IndexWriteWord(nodes[candidate].a)))
         if is_nd(bt) and candidate =? IndexWriteWord(nodes[lhs].a) and nodes[lhs].b not=? 0 and node_sval(nodes[candidate].op_ext) =? 0 {
-            let pause=psite_pause()
-            check_expr(clone(candidate) 0);
+            check_speculative_clone(candidate);
             let read=last_checked
-            psite_resume(pause)
             if index_grid_pair(lhs read candidate) {return 0}
         }
         if types[bt].kind =? 'struct_' and not is_map_type(bt) and not is_soa(bt) and not is_part_index(candidate bt) {

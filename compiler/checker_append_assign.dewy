@@ -1,10 +1,10 @@
 $runtime_checks
-from p"ast.jo" import (clone kid kids nkids nodes set_list)
+from p"ast.jo" import (kid kids nkids nodes set_list)
 from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_SHARED LF_SOAELEM interp_appends locals syms)
-from p"checker_expr.dewy" import (check_expr lookup)
+from p"checker_expr.dewy" import (lookup)
+from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"types.jo" import (T_STR prune tkind)
 from p"node_store.dewy" import (node_op node_sval node_with_op)
-from p"checker_state.dewy" import (psite_pause psite_resume)
 
 AppendAssignWord:type=int64<overflow='wrap'>
 # Frozen Tok ordinals stored in checked nodes.
@@ -25,9 +25,7 @@ append_assign=(s:AppendAssignWord):>void=>{
     if spine.length =? 0 or nodes[n].kind not=? 'ident' or nodes[n].name not=? nodes[lhs].name {return}
     let sy=lookup(AppendAssignWord(nodes[lhs].name))
     if sy =? 0 or (syms[sy].kind not=? 'local' and syms[sy].kind not=? 'global') {return}
-    let saved_pf=psite_pause()
-    let kind=tkind(prune(check_expr(clone(lhs) 0)))
-    psite_resume(saved_pf)
+    let kind=tkind(prune(check_speculative_clone(lhs)))
     if kind not=? 'str_' and kind not=? 'array' {return}
     # Keep the remaining terms of the left-associative chain in order.
     let rest=nodes[spine[AppendAssignWord(spine.length) - 1]].b

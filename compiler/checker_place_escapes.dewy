@@ -1,11 +1,11 @@
 $runtime_checks
 from p"ast.jo" import (NF_MUT NF_RDONLY clone has_flag nodes)
-from p"check.jo" import (globals locals syms)
-from p"checker_expr.dewy" import (check_expr lookup)
+from p"check.jo" import (fns globals locals syms)
+from p"checker_expr.dewy" import (lookup)
+from p"index_operand_checks.dewy" import (check_speculative_clone check_speculative_node)
 from p"checks_thin_expr.dewy" import (is_fn_type)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"util.jo" import (files name_of pos_file)
-from p"checker_state.dewy" import (psite_pause psite_resume)
 
 PlaceEscapeWord:type=int64<overflow='wrap'>
 
@@ -16,10 +16,11 @@ global_place_decl=(d:PlaceEscapeWord):>void=>{
     if nodes[d].a not=? 0 or has_flag(d NF_RDONLY) or not has_flag(init NF_MUT) or not files[pos_file(nodes[d].pos)].is_dewy {return}
     let kind=nodes[init].kind
     if kind not=? 'ident' and kind not=? 'index' and kind not=? 'field' {return}
+    let fn_from=PlaceEscapeWord(fns.length)
+    let clone_lo=PlaceEscapeWord(nodes.length)
     let probe=clone(init)
-    let saved_pf=psite_pause()
-    let pt=check_expr(probe 0)
-    psite_resume(saved_pf)
+    let clone_hi=PlaceEscapeWord(nodes.length)
+    let pt=check_speculative_node(probe clone_lo clone_hi fn_from)
     if is_fn_type(pt) {return}
     # The checked identifier stores the frozen local (1) or global (2) symbol ordinal.
     if kind =? 'ident' and (nodes[probe].kind not=? 'ident' or (nodes[probe].aux not=? 1 and nodes[probe].aux not=? 2)) {return}
@@ -38,9 +39,7 @@ returned_place=(v:PlaceEscapeWord):>void=>{
         if syms[s].kind =? 'local' and is_fn_type(PlaceEscapeWord(locals[PlaceEscapeWord(syms[s].ref)].type)) {return}
         if syms[s].kind =? 'global' and is_fn_type(PlaceEscapeWord(globals[PlaceEscapeWord(syms[s].ref)].type)) {return}
     } else {
-        let saved_pf=psite_pause()
-        let pt=check_expr(clone(v) 0)
-        psite_resume(saved_pf)
+        let pt=check_speculative_clone(v)
         if is_fn_type(pt) {return}
     }
     fatal(nodes[v].pos "a function gives back a value, not a place: drop the `@` (a place goes to an `@` parameter or `let name = @place`)")

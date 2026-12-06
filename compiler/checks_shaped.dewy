@@ -7,6 +7,7 @@ from p"checked_expression_nodes.dewy" import (bc_assign bc_bin type_node_of)
 from p"ast.jo" import (NF_LOOPCOUNT NF_STMT add_flag clone has_flag kid kids mk nkids nodes set_list)
 from p"checks_thin.dewy" import (resolve_type)
 from p"checker_expr.dewy" import (check_expr)
+from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_stmt bc_str)
 from p"checks_read_code.dewy" import (bc_logic)
 from p"expr.jo" import (ShapeArm last_checked)
@@ -22,7 +23,6 @@ from p"type_ops.dewy" import (dt union_index)
 from p"util.jo" import (name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_op node_sval)
-from p"checker_state.dewy" import (psite_pause psite_resume)
 
 ShapedWord:type=int64<overflow='wrap'>
 # A literal arm on a union's literal member (`<'fast'>`, `<1>` on
@@ -107,9 +107,7 @@ shape_match_wanted=(m:ShapedWord):>bool=>$unsafe {
     # is the member's test and then the guard's)
     let sc=ShapedWord(nodes.ptr[m].a)
     if not guarded or not plain_path(sc) and has_lambda(sc) {return false}
-    let saved_pf=psite_pause()
-    let st=prune(check_expr(clone(sc) 0))
-    psite_resume(saved_pf)
+    let st=prune(check_speculative_clone(sc))
     if is_union(st) {return true}
     # (and on an optional union's: the value is present, then the same)
     if types.ptr[st].kind =? 'opt' and (is_union(ShapedWord(types.ptr[st].elem)) or is_int(ShapedWord(types.ptr[st].elem)) or prune(ShapedWord(types.ptr[st].elem)) =? T_MATH_INT) {return true}
@@ -378,9 +376,7 @@ check_shaped_match=(m:ShapedWord expected:ShapedWord):>int64=>$unsafe {
     loop i in 0.. and value in values {
         if plain_path(value) and nodes.ptr[sc].kind not=? 'tuple' {
             let subj=clone(value)
-            let saved_pf=psite_pause()
-            subject_types.push(prune(check_expr(clone(value) 0)))
-            psite_resume(saved_pf)
+            subject_types.push(prune(check_speculative_clone(value)))
             subjects.push(subj)
             continue
         }

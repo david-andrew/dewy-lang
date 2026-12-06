@@ -10,6 +10,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_MUT NF_PRIVATE_SETLEN add_flag clone has_flag kid kid_c kid_d kids mk nkids nodes set_list)
 from p"check.jo" import (ctxs cx index_update_sources)
 from p"checker_expr.dewy" import (check_expr)
+from p"index_operand_checks.dewy" import (check_speculative_clone)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_if bc_int bc_let bc_method bc_stmt)
 from p"checks_thin_expr.dewy" import (bc_bcast_index bc_step d0_leaf dewy_axis_end_name dewy_axis_full dewy_axis_new dewy_index_end is_gpu_array nd_elem)
@@ -27,7 +28,6 @@ from p"unit_ops.dewy" import (quantity_literal_syntax)
 from p"util.jo" import (intern name_of)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_aux2 node_op node_sval node_with_aux2 node_with_op node_with_sval)
-from p"checker_state.dewy" import (psite_pause psite_resume)
 
 DottedWord:type=int64<overflow='wrap'>
 # (`m[0 [..]] =? [1 2]`: a 1-D selection against a literal of its elements; `m * [1.0 0.0]`:
@@ -50,9 +50,7 @@ dewy_new_axis=(n:DottedWord expected:DottedWord):>int64=>$unsafe {
     let entries=kids(n)
     let base=if node_sval(nodes.ptr[n].op_ext) not=? 0 {name_of(DottedWord(node_sval(nodes.ptr[n].op_ext)))} else {""}
     let receiver=DottedWord(nodes.ptr[n].a)
-    let saved_pf=psite_pause()
-    let t=prune(check_expr(clone(receiver) 0))
-    psite_resume(saved_pf)
+    let t=prune(check_speculative_clone(receiver))
     if is_nd(t) {
         # (an n-dimensional array: a singleton axis at each `new`, `..` keeping an axis)
         let at:array<int64>=[]
@@ -493,9 +491,7 @@ bc_flat_new_axis=(n:DottedWord):>int64=>$unsafe {
     let column=dewy_axis_full(first) and dewy_axis_new(second)
     if not row and not column {return n}
     let receiver=DottedWord(nodes.ptr[n].a)
-    let saved_pf=psite_pause()
-    let t=prune(check_expr(clone(receiver) 0))
-    psite_resume(saved_pf)
+    let t=prune(check_speculative_clone(receiver))
     if types.ptr[t].kind not=? 'array' or not is_numeric(DottedWord(types.ptr[t].elem)) {return n}
     let pos=nodes.ptr[n].pos
     let name="$flat_axis{bc_count}"

@@ -86,7 +86,7 @@ dewy_bracket_call=(n:int64):>bool=>$unsafe {
 
 # Drop obligation requests queued by a speculative throwaway check of a cloned
 # expression; keep requests belonging to any newly instantiated callee. O(new).
-drop_speculative_requests=(@rs:array<FactRequest> from_:IndexOperandWord owner:IndexOperandWord fn_from:IndexOperandWord clone_lo:IndexOperandWord clone_hi:IndexOperandWord):>void=>$unsafe {
+drop_speculative_requests=(@rs:array<FactRequest> from_:IndexOperandWord owner:IndexOperandWord fn_from:IndexOperandWord clone_lo:IndexOperandWord clone_hi:IndexOperandWord drop_owners:bool=false):>void=>$unsafe {
     if rs.length <=? from_ {return}
     let w=from_
     loop i in [from_..rs.length) {
@@ -97,12 +97,46 @@ drop_speculative_requests=(@rs:array<FactRequest> from_:IndexOperandWord owner:I
             let d=IndexOperandWord(fns.ptr[o].decl)
             if (k =? FK_LAMBDA or k =? FK_PARTIAL) and d >=? clone_lo and d <? clone_hi {drop=true}
         }
-        if not drop {
+        if drop {
+            if drop_owners and o not=? owner and refine_owners.has(o) {refine_owners.remove(o);}
+        } else {
             rs[w]=rs[i]
             w += 1
         }
     }
     rs.truncate(w)
+}
+
+# Check a cloned expression speculatively and drop any obligation requests
+# queued by the throwaway check. O(1) when no requests are added, O(new) otherwise.
+check_speculative_node=(copy:int64 clone_lo:int64 clone_hi:int64 fn_from:int64):>int64=>$unsafe {
+    let owner=if cx >=? 0 {IndexOperandWord(ctxs.ptr[cx].inst)} else {0}
+    let fr_from=IndexOperandWord(fact_requests.length)
+    let ffr_from=IndexOperandWord(fact_fixed_requests.length)
+    let rr_from=IndexOperandWord(refine_requests.length)
+    let pc_from=IndexOperandWord(proof_calls.length)
+    let wi_from=IndexOperandWord(wi_fact_requests.length)
+    let had_ref_owner=refine_owners.length >? 0 and refine_owners.has(owner)
+    let saved_pf=psite_pause()
+    let t=check_expr(copy 0)
+    psite_resume(saved_pf)
+    drop_speculative_requests(@fact_requests fr_from owner fn_from clone_lo clone_hi)
+    drop_speculative_requests(@fact_fixed_requests ffr_from owner fn_from clone_lo clone_hi)
+    if refine_requests.length >? rr_from {
+        drop_speculative_requests(@refine_requests rr_from owner fn_from clone_lo clone_hi true)
+        if not had_ref_owner and refine_owners.length >? 0 and refine_owners.has(owner) {refine_owners.remove(owner);}
+    }
+    drop_speculative_requests(@proof_calls pc_from owner fn_from clone_lo clone_hi)
+    drop_speculative_requests(@wi_fact_requests wi_from owner fn_from clone_lo clone_hi)
+    t
+}
+
+check_speculative_clone=(n:int64):>int64=>$unsafe {
+    let fn_from=IndexOperandWord(fns.length)
+    let clone_lo=IndexOperandWord(nodes.length)
+    let copy=clone(n)
+    let clone_hi=IndexOperandWord(nodes.length)
+    check_speculative_node(copy clone_lo clone_hi fn_from)
 }
 
 # A matrix part can use literal ranges, stored IntRange values or index arrays.
@@ -113,29 +147,10 @@ is_part_index=(n:int64 receiver:int64=0):>bool=>$unsafe {
         if nodes.ptr[x].kind =? 'range' {return true}
     }
     if is_nd(receiver) {
-        let owner=if cx >=? 0 {IndexOperandWord(ctxs.ptr[cx].inst)} else {0}
         loop x in ixs {
             let xk=nodes.ptr[x].kind
             if xk =? 'int_lit' or xk =? 'bool_lit' or xk =? 'str_lit' or xk =? 'float_lit' {continue}
-            let fn_from=IndexOperandWord(fns.length)
-            let clone_lo=IndexOperandWord(nodes.length)
-            let copy=clone(x)
-            let clone_hi=IndexOperandWord(nodes.length)
-            let fr_from=IndexOperandWord(fact_requests.length)
-            let ffr_from=IndexOperandWord(fact_fixed_requests.length)
-            let rr_from=IndexOperandWord(refine_requests.length)
-            let pc_from=IndexOperandWord(proof_calls.length)
-            let wi_from=IndexOperandWord(wi_fact_requests.length)
-            let had_ref_owner=refine_owners.has(owner)
-            let saved_pf=psite_pause()
-            let t=representation_type(check_expr(copy 0))
-            psite_resume(saved_pf)
-            drop_speculative_requests(@fact_requests fr_from owner fn_from clone_lo clone_hi)
-            drop_speculative_requests(@fact_fixed_requests ffr_from owner fn_from clone_lo clone_hi)
-            drop_speculative_requests(@refine_requests rr_from owner fn_from clone_lo clone_hi)
-            drop_speculative_requests(@proof_calls pc_from owner fn_from clone_lo clone_hi)
-            drop_speculative_requests(@wi_fact_requests wi_from owner fn_from clone_lo clone_hi)
-            if not had_ref_owner and refine_requests.length =? rr_from and refine_owners.has(owner) {refine_owners.remove(owner);}
+            let t=representation_type(check_speculative_clone(x))
             if is_dewy_range_type(t "IntRange") {return true}
             if (tkind(t) =? 'array' or tkind(t) =? 'fixed') and is_int(telem(t)) {return true}
         }

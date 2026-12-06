@@ -1,0 +1,58 @@
+wrap_mod = (a:int m:int<(>? 0)>):>int<(>=? 0) (<? m)> => ((a % m) + m) % m
+make_arr = (n:int<(>? 0)>):>array<int> => [loop i in [0..n) i]
+make_i64_arr = (n:int64<(>? 0)>):>array<int64> => [loop i in [0..n) i]
+
+# checks_index_hooks.dewy: index_end probes receiver
+f_end = (n:int):>int => {
+    if n <=? 0 { return 0 }
+    make_arr(n)[end]
+}
+
+# dotted_checks.dewy: dewy_new_axis probes receiver
+f_newaxis = (n:int):>int => {
+    if n <=? 0 { return 0 }
+    m = make_arr(n)[new ..]
+    m.length
+}
+
+# dotted_checks.dewy: bc_flat_new_axis probes receiver
+f_flat_newaxis = (n:int64):>int64 => {
+    if n <=? 0 { return 0 }
+    xs = make_i64_arr(n)[new ..] .+ [int64(1)]
+    xs.length[0]
+}
+
+# checks_shaped.dewy: needs_shaped_match probes scrutinee
+f_match = (a:int m:int):>int => {
+    if m <=? 0 { return 0 }
+    match wrap_mod(a m) {
+        x:int<x >? 0> => x
+        _ => 0
+    }
+}
+
+# checker_index_writebacks.dewy: dewy_end_assign probes receiver
+f_end_assign = (a:int m:int):>int => {
+    if m <=? 0 or m >? 2 { return 0 }
+    rows = [[1 2] [3 4]]
+    rows[wrap_mod(a m)][end] = 9
+    rows.length
+}
+
+# checker_index_writebacks.dewy: elem_field_assign probes receiver
+Point:type = [x:int y:int]
+f_elem_field = (a:int m:int):>int => {
+    if m <=? 0 or m >? 2 { return 0 }
+    pts = [Point(1 2) Point(3 4)]
+    pts[wrap_mod(a m)].x = 7
+    pts[0].x + pts[1].x
+}
+
+main = () => {
+    printl(f_end(3))
+    printl(f_newaxis(3))
+    printl(f_flat_newaxis(3))
+    printl(f_match(5 3))
+    printl(f_end_assign(1 2))
+    printl(f_elem_field(1 2))
+}
