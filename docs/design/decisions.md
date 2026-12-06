@@ -972,3 +972,18 @@ section linked. ROADMAP.md lists them in one line each.
   constrained there (the fix: annotate the receiving binding,
   `let g:array<0|1 length=[5 5]> = get_grid() or_throw`). Rejected: treating
   it as a checked requirement on the result.
+- **`ShapeMismatch`** (D64 Q4, David, 2026-12-06, following
+  [text grids](proposals/text-grids/round1.md)) is the failure when nested
+  rows or a reshape's dimensions don't fit, replacing D39's provisional
+  `Ragged`. Rejected: `Ragged`/`RaggedRows` (read as unequal rows only),
+  `DimensionMismatch` (missed unequal rows). Also accepted with it: `loop c in
+  s` binds a `char`, `s.chars` is `array<char>`, and `s as array<char>`.
+- **Identifier characters are the original set** (David, 2026-12-06): the
+  character sets of the earlier parser (`dewy/parser/t0.py` before
+  `e0eca0cf6`): names start with ASCII letters, Greek letters (with `ϵ`),
+  `ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ`, or `_ ‾ ! ° µ` (`µ` names the same binding as `μ`);
+  continue with those and digits; and may carry decorations: sub- and
+  superscripts, `℠™©®` and primes `′″‴⁗`. Other non-ASCII characters are not
+  name characters. Don't extend the set without a good reason. Which Unicode
+  math operators (`⋅ ∧ ∘ ⊕ ⊗ ∇ ∑ …`, his list in `resources/discussion_points.md`,
+  "Math symbols for methods") join the language is a later design question.

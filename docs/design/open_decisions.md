@@ -69,7 +69,6 @@
   - D55 Q1: POSIX names (`time.from_posix`, `unit=`, `nanos=`, `t.posix`, `t.posix_count`, `t.strict_posix`, `InLeapSecond`).
   - D53 Q4: `Range` (was `IntRange`), `Interval<T>` (was `Range<T>`), `i.measure`, one `intervals` module.
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
-  - D64 Q4: `ShapeMismatch` (replacing `Ragged`).
   - D65 Q1: `$no_file_relative_argv_paths` makes a base-less `argv` path an error (in `$bulletproof`).
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
@@ -2511,13 +2510,8 @@ Turn this on, and `or_throw`, `??`, `??<E>` or `?? return` written on a `stack` 
 
 - **Rec:** yes. Cold readers 3/3 (confidence 5, 5, 4); best in the dogfood. **Reversible:** yes.
 - **Rejected:** a parameter (`on_mismatch='error'`: two of three readers took it to panic), twins (`strict_stack`, `try_stack`), a call-site metatag, an annotation admitting the failure, and "prove it if you can, else the result includes the failure" (a type that changes as the prover improves).
+- **Your concern (2026-12-06), and it holds:** nothing in Dewy today is a compile error unless a handler is written; proven and fallible are separate spellings (`d[k]` and `d.get(k)`, `xs[i]` and `xs.get(i)`). The consistent alternative is a fallible twin of each (`stack`/`reshape` proven, a second name returning `ShapeMismatch`); its name would need a short cold read (`strict_stack` read as panicking; a `.get`-style name wasn't tried).
 - **Counterargument:** `or_throw` today only forwards; here it also picks the overload, so `t = stack(rows); t or_throw` doesn't compile where `stack(rows) or_throw` does (the fix-it moves the handler). The same rule could later serve `max(xs) ?? 0` (D50) and D31 Q6's prefix question; not proposed here.
-
-#### Q4 (c). `ShapeMismatch`
-
-The failure's name. Two of three readers took it to cover unequal rows, a wrong row length and a wrong count. `Ragged` and `RaggedRows` read as unequal rows only; `DimensionMismatch` (Julia's) missed unequal rows.
-
-- **Rec:** `ShapeMismatch`, replacing D39's `Ragged`. **Reversible:** yes.
 
 #### Taken and not asked
 
