@@ -74,6 +74,7 @@ from p"checker_state.dewy" import (RefineBindings local_outer psite_pause psite_
 from p"nd_contracts.jo" import (nd_contracts_reset)
 from p"checker_captures.dewy" import (capture_local)
 from p"checker_global_initialization.dewy" import (ensure_global)
+from p"value_binders.dewy" import (value_binders)
 
 RefineRareWord:type=int64<overflow='wrap'>
 # a dictionary literal given for a totaldict: an entry for every key
@@ -200,6 +201,9 @@ ref_constant_meets=(t0:int64 v:int64):>int64=>$unsafe {
 # refinements of later parameters (`r:int64<r => r <? h>`): each word that names no binding
 # is that parameter's extent. Indexed by name, O(dimensions) per signature.
 let ref_signature_dims:dict<int64 RefTerm>=[]
+# (D62 Q2) Those the generic block declares, `<n:int>`: they name the extent, whatever an outer
+# binding of the same name holds.
+let ref_signature_declared:dict<int64 bool>=[]
 # Set while a parameter's shape resolves a dimension word (nd_signature) or expression (nd_shape_term).
 let ref_dimension_word:bool=false
 let ref_shape_expr:bool=false
@@ -220,9 +224,13 @@ ref_signature_dims_enter=(decl:int64):>void=>$unsafe {
         }
     }
     ref_signature_dims=dims
+    let declared=dict<int64 bool>()
+    loop b in (value_binders.get(decl) ?? []) {declared[RefineRareWord(nodes.ptr[b].name)]=true}
+    ref_signature_declared=declared
 }
 ref_signature_dims_leave=():>void=>{
     if ref_signature_dims.length >? 0 {ref_signature_dims=dict<int64 RefTerm>()}
+    if ref_signature_declared.length >? 0 {ref_signature_declared=dict<int64 bool>()}
 }
 # The constants a contract names (`addr<(<? n)>`): only these need the facts that relate a
 # contract's term to the binding, in slices, generic instances and closures. Per compilation.
@@ -231,6 +239,10 @@ let ref_named_globals:dict<int64 bool>=[]
 ref_resolve_value=(n:int64):>RefTerm=>$unsafe {
     let name=RefineRareWord(nodes.ptr[n].name)
     if ref_holder_name not=? 0 and name =? ref_holder_name {return RefTerm(6)}
+    if ref_signature_declared.length >? 0 and ref_signature_declared.has(name) {
+        let dim=ref_signature_dims.get(name)
+        if dim not=? none {return dim}
+    }
     let sym=lookup(name)
     if sym not=? 0 and syms.ptr[sym].kind =? 'type_' {
         let literal=integer_parameter_literal(n)

@@ -7140,12 +7140,20 @@ rd_dc_fn_check_metatag=(@reader_ctx:ParserContext name:string):>void=>$unsafe {
     }
 }
 
-rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name_id:int32 opening:DewyLexeme type_params:array<int64>=[] lambda:bool=false bare:bool=false):>int64=>$unsafe {
+rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name_id:int32 opening:DewyLexeme generic_block:array<int64>=[] lambda:bool=false bare:bool=false):>int64=>$unsafe {
     let callable_tag=if lambda {0} else {reader_ctx.reader.dc_callable_tag}
     if not lambda {reader_ctx.reader.dc_callable_tag=0}
     let name:string=rd_name_of(@reader_ctx int64<overflow='wrap'>(name_id))
     let n:int64=node_mk(@reader_nodes (if lambda {'lambda'} else {'fn_'}) rd_mkpos(reader_ctx.file opening.start))
     reader_nodes.ptr[n].name = name_id
+    # (`<T n:int>`: the values the block declares, aux 2, are no type parameters: the
+    # declaration keeps them by its identity, value_binders.dewy)
+    let type_params:array<int64>=[]
+    let value_params:array<int64>=[]
+    loop b in generic_block {
+        if reader_nodes[b].aux =? 2 {value_params.push(b)} else {type_params.push(b)}
+    }
+    if value_params.length >? 0 {reader_ctx.stores.host[0].g_value_binders_item_set(n value_params)}
     if (type_params.length >? 0) {
         node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n type_params);
         rd_add_flag(@reader_nodes n NF_GENERIC);
@@ -13679,6 +13687,16 @@ rd_dc_type_params=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>array<i
         # (`<E:Effect>`: an effect row's parameter, dw_type_params)
         if rd_dc_effect_param(@reader_ctx) {
             reader_nodes[t].aux = 1
+        }
+        # (`<n:int>`, `<side:PositiveInt>`: a value of that type, aux 2 (D62 Q2); `<T of parent>`:
+        # a type that is a subtype of parent, aux 3; a holds the written type)
+        else if rd_dn_peek(@reader_ctx) =? 'colon' or rd_dn_peek(@reader_ctx) =? 'kw_of' {
+            let value=rd_dn_peek(@reader_ctx) =? 'colon'
+            reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+            let written:int64=rd_dc_annotation(@reader_ctx @reader_nodes)
+            if written =? 0 {return []}
+            reader_nodes[t].aux = (if value 2 else 3)
+            reader_nodes[t].a = int32<overflow='wrap'>(written)
         }
         type_params.push(t);
     }

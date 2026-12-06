@@ -12,6 +12,7 @@ from p"checker_compound_values.dewy" import (compound_op)
 from p"checker_selector_capture.dewy" import (index_update_path)
 from p"checker_update_selectors.dewy" import (pool_update_read)
 from p"checker_expr.dewy" import (check_expr lookup)
+from p"value_binders.dewy" import (value_binders)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_if bc_int bc_let bc_stmt)
 from p"checks_call_hints.dewy" import (a_type)
@@ -458,6 +459,12 @@ shape_dim_note=(s:PlaceUpdateWord sym:PlaceUpdateWord):>void=>$unsafe {
 }
 shape_dim_decl=(s:PlaceUpdateWord):>void=>$unsafe {
     nodes.ptr[s].op_ext=node_with_aux2(nodes.ptr[s].op_ext 0)
+    # (D62 Q2: a name the generic block declares, `<n:int>`, is the argument's extent, whatever
+    # an outer `n` holds)
+    let d=PlaceUpdateWord(fns.ptr[PlaceUpdateWord(ctxs[cx].inst)].decl)
+    loop b in (value_binders.get(d) ?? []) {
+        if nodes.ptr[b].name =? nodes.ptr[s].name {return}
+    }
     let prev_game=game_lookup_ok
     game_lookup_ok=false
     let sym=lookup(PlaceUpdateWord(nodes.ptr[s].name))
@@ -551,7 +558,13 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
     let pos=nodes.ptr[value].pos
     if nodes.ptr[value].type not=? 0 {add_flag(value NF_CHECKED)}
     let dims:array<int64>=[]
-    loop dim in kids(tn) {dims.push(clone(dim))}
+    loop dim in kids(tn) {
+        # (D62 Q2: a declared value only the result names, `<side:PositiveInt>`, is given by
+        # the returned extent, which the result's refinement checks; a body that binds the
+        # name itself, `side = lines.length`, has its return checked against that value)
+        if nodes.ptr[dim].kind =? 'ident' and (value_binders.get(d) ?? []).length >? 0 and lookup(PlaceUpdateWord(nodes.ptr[dim].name)) =? 0 {return value}
+        dims.push(clone(dim))
+    }
     let sizes=mk('array' pos)
     set_list(sizes dims)
     check_expr(bc_call("__shape_value" [value sizes] pos) rt);

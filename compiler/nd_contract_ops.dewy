@@ -32,7 +32,8 @@ from p"lower_primitives.dewy" import (rt)
 from p"lower_storage.dewy" import (arr_len endc field_val_addr iff load_val)
 from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_plain_store fact_nd_reads_only nd_mutable_signatures nd_shape_predicates nd_span_shared)
 from p"nd_slices.dewy" import (fact_nd_integer_picks fact_nd_remember fact_nd_slice)
-from p"refine.jo" import (ref_spans refine_bindings)
+from p"refine.jo" import (ref_predicates ref_spans refine_bindings)
+from p"value_binders.dewy" import (value_binders)
 from p"checks_thin.dewy" import (resolve_binding_type)
 from p"refine_metadata.dewy" import (representation_type ref_validate_signature mk_refined ref_intern)
 from p"refine_predicates.dewy" import (ref_add)
@@ -86,6 +87,32 @@ nd_shape_term=(n:NdWord bound:dict<int64 RefTerm>):>RefTerm=>$unsafe {
     ref_shape_expr=prev_shape
     out
 }
+# (D62 Q2) The value `name` that decl's generic block declares, `<side:PositiveInt>`, or 0.
+nd_value_binder=(decl:NdWord name:NdWord):>NdWord=>$unsafe {
+    let bs=value_binders.get(decl) ?? []
+    loop b in bs {if NdWord(nodes.ptr[b].name) =? name {return b}}
+    0
+}
+# What a declared value's written type requires of term, the extent that supplies it:
+# `<side:PositiveInt>`, `side >=? 1`. O(atoms of its refinement).
+nd_binder_atoms=(b:NdWord term:RefTerm @atoms:array<RefAtom>):>void=>$unsafe {
+    let t=prune(resolve_binding_type(NdWord(nodes.ptr[b].a)))
+    if not is_int(t) and types.ptr[t].kind not=? 'refined' {fatal(nodes.ptr[b].pos "'{name_of(NdWord(nodes.ptr[b].name))}' is given by a length here, so its type is an integer type, `<{name_of(NdWord(nodes.ptr[b].name))}:int>`")}
+    if types.ptr[t].kind not=? 'refined' {return}
+    loop atom in ref_predicates[NdWord(types.ptr[t].st)] {
+        let x=atom.a
+        let y=atom.b
+        if x.kind =? 0 {
+            if x.path.length >? 0 {continue}
+            x=RefTerm(kind=term.kind value=term.value path=term.path offset=term.offset + x.offset)
+        }
+        if y.kind =? 0 {
+            if y.path.length >? 0 {continue}
+            y=RefTerm(kind=term.kind value=term.value path=term.path offset=term.offset + y.offset)
+        }
+        ref_add(atom.op x y @atoms)
+    }
+}
 nd_span=(predicate:NdWord pos:NdWord):>void=>{
     if nd_span_shared.has(predicate) {return}
     let at=ref_spans.get(predicate)
@@ -118,7 +145,15 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
                 let name=NdWord(nodes.ptr[dim].name)
                 if bound.has(name) {term=bound[name]} else {
                     let ordinal=refine_bindings.formals.index_of(name) ?? (-1)
+                    let declared=nd_value_binder(decl name)
                     if ordinal >=? 0 {term=RefTerm(2 ordinal)}
+                    else if declared not=? 0 {
+                        # (`<n:PositiveInt>(row:array<int length=[n]>)`: the argument's extent
+                        # gives n, and owes what n's type says, `n >=? 1`)
+                        bound[name]=RefTerm(2 i path=path)
+                        nd_binder_atoms(declared RefTerm(path=path) @atoms)
+                        continue
+                    }
                     else {
                         let prev_game_ok=game_lookup_ok
                         game_lookup_ok=false
@@ -191,13 +226,32 @@ nd_return_shape=(decl:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$u
     nd_shape_member(decl tn result bound)
 }
 # result refined by the shape tn writes, `array<T length=[n n]>`, its dimensions bound by the
-# parameters' (bound).
+# parameters' (bound) or, for a declared value only the result names, by the result itself.
 nd_shape_member=(decl:NdWord tn:NdWord result:NdWord bound:dict<int64 RefTerm>):>int64=>$unsafe {
     let atoms:array<RefAtom>=[]
     let nd=is_nd(representation_type(result))
     if nd {ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)}
+    # (D62 Q2: `<side:PositiveInt>():>array<int length=[side side]>`: a declared value only the
+    # result names is given by each successful return's extent, its first occurrence; the
+    # others and its type's requirement are what each return owes)
+    let found=dict<int64 RefTerm>()
     loop axis in [0..nkids(tn)) {
         let dim=kid(tn axis)
+        let here:array<int64>=if nd {[int64(-3 - axis)]} else {[-1]}
+        if nodes.ptr[dim].kind =? 'ident' and not bound.has(NdWord(nodes.ptr[dim].name)) {
+            let name=NdWord(nodes.ptr[dim].name)
+            let seen=found.get(name)
+            if seen not=? none {
+                ref_add('eq' RefTerm(path=here) seen @atoms)
+                continue
+            }
+            let declared=nd_value_binder(decl name)
+            if declared not=? 0 {
+                found[name]=RefTerm(path=here)
+                nd_binder_atoms(declared RefTerm(path=here) @atoms)
+                continue
+            }
+        }
         let term=nd_shape_term(dim bound)
         # Shape binders snapshot entry values. A mutable formal's current
         # projection is not that snapshot; retain the original return check
