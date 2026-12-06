@@ -1,0 +1,61 @@
+# Differential checks for lexicographic array ordering (including array<char>, refined ints,
+# bigints, bools, empty arrays, nested arrays), stack(rows), and numpy N-D printing.
+PositiveInt:type = int<(>=? 1)>
+
+lex_int_old = (a:array<int> b:array<int>):>bool => {
+    let n = min(a.length b.length)
+    loop i in [0..n) {
+        if a[i] <? b[i] { return true }
+        if b[i] <? a[i] { return false }
+    }
+    a.length <? b.length
+}
+
+main = () => {
+    # 1. Lexicographic ordering vs explicit loop comparator
+    let empty_i:array<int> = []
+    let seqs:array<array<int>> = [empty_i [1] [1 2] [1 2 0] [1 3] [2] [-10 5] [-2 1]]
+    let ok = true
+    loop a in seqs {
+        loop b in seqs {
+            if (a <? b) not=? lex_int_old(a b) { ok = false }
+            if (a >? b) not=? lex_int_old(b a) { ok = false }
+            if (a <=? b) not=? (not lex_int_old(b a)) { ok = false }
+            if (a >=? b) not=? (not lex_int_old(a b)) { ok = false }
+        }
+    }
+    printl("lex_ints: {ok}")
+
+    # 2. array<char> ordering matches string ordering
+    let words = ["" "a" "ab" "aba" "ac" "b" "aé" "a😀"]
+    let cok = true
+    loop a in words {
+        loop b in words {
+            if (a.chars <? b.chars) not=? (a <? b) { cok = false }
+            if (a.chars <=? b.chars) not=? (a <=? b) { cok = false }
+        }
+    }
+    let sorted_chars = [loop w in ["ac" "a" "aba" "ab"] w.chars].sorted
+    printl("lex_chars: {cok} {sorted_chars.length} {sorted_chars[0].join("")}/{sorted_chars[3].join("")}")
+
+    # 3. Refined int arrays, bool arrays, bigint arrays, nested arrays
+    let p1:array<PositiveInt> = [1 2]
+    let p2:array<PositiveInt> = [1 3]
+    printl("lex_refined: {p1 <? p2} {p2 <? p1}")
+    printl("lex_bool: {[false true] <? [true false]} {[false] <? [false false]}")
+    printl("lex_big: {[100000000000000000000] <? [100000000000000000001]}")
+    printl("lex_nested: {[[1 2] [3]] <? [[1 2] [3 0]]} {[[1] empty_i] <? [[1] [0]]}")
+
+    # 4. stack(rows) edge cases + numpy printing
+    let s2x0 = stack([[] []] as array<array<int>>) or_throw
+    printl("stack_2x0: {s2x0.length} {s2x0}")
+    let s_chars = stack(["ab".chars "cd".chars]) or_throw
+    printl("stack_chars: {s_chars.length}")
+    printl(s_chars)
+    let r13 = stack([[1 20 300]])
+    let r31 = stack([[1] [20] [300]])
+    printl(r13)
+    printl(r31)
+    let f32g:array<float32 length=[2 2]> = fill(float32(1.5) 2 2)
+    printl(f32g)
+}
