@@ -1,5 +1,6 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
+from p"coercion_queries.dewy" import (can_coerce)
 from p"literal_context.dewy" import (lit_default)
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"checker_source_positions.dewy" import (dewy_at)
@@ -14,6 +15,7 @@ from p"checker_body_end.dewy" import (void_arm_end)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_sinks.dewy" import (pack_written sink_body_kind sink_pack_body sink_written)
 from p"checker_state.dewy" import (FnCtx lambda_self_name lambda_self_node lambda_self_pos live_body_global_mod live_body_indexes live_body_user_globals pending_set_count psite_begin psite_end psite_pause psite_resume)
+from p"one_off_errors.dewy" import (open_error_finish open_error_instance open_error_results open_error_returns open_error_start)
 from p"pending_sets.dewy" import (pending_set_check_locals pending_set_flush)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_stmt_hooks.dewy" import (body_result_throws)
@@ -25,7 +27,7 @@ from p"refine.jo" import (refine_active refine_bindings)
 from p"refine_metadata.dewy" import (ref_validate_signature)
 from p"refine_rare.dewy" import (ref_decl_mask)
 from p"type_ops.dewy" import (decl_fn_labels dt is_values mk_fn mk_var unify)
-from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind type_binds types var_counter)
+from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind type_binds type_eq types var_counter)
 from p"node_store.dewy" import (node_aux2 node_d)
 from p"nd_contract_ops.dewy" import (nd_has_shape nd_lambda_return_shape)
 
@@ -152,7 +154,16 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     bindings.formals=old_formals
     bindings.self=old_self
     if refine_active {ref_validate_signature(fns[f].ptypes declared ref_decl_mask(lam) nodes[lam].pos)}
-    if declared not=? 0 {ctxs[context].ret=int32<overflow='wrap'>(declared)} else if ret_hint not=? 0 and not has_var(prune(ret_hint)) {ctxs[context].ret=int32<overflow='wrap'>(ret_hint)} else {
+    if declared not=? 0 {
+        fns[f].ret=int32<overflow='wrap'>(declared)
+        open_error_instance(lam f)
+        if open_error_results.length >? 0 and open_error_results.has(f) {
+            open_error_start(f)
+            declared=LambdaBodyWord(ctxs[context].ret)
+        } else {
+            ctxs[context].ret=int32<overflow='wrap'>(declared)
+        }
+    } else if ret_hint not=? 0 and not has_var(prune(ret_hint)) {ctxs[context].ret=int32<overflow='wrap'>(ret_hint)} else {
         # (a `spawn` body infers what it throws, as a function with no declared result does;
         # its result, with them, then settles what the call wants)
         if node_aux2(nodes[lam].op_ext) =? 17 and dewy_at(nodes[lam].pos) {
@@ -261,8 +272,12 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     sink=sinks.length
     psite_begin(f);
     let bt=check_block(body exp want)
+    if open_error_returns.length >? 0 and open_error_returns.has(f) {open_error_finish(f)}
     sink=saved_sink
     let r=prune(LambdaBodyWord(ctxs[context].ret))
+    if not infer and nodes[body].aux not=? 0 and not type_eq(bt r) and can_coerce(block_value(body) bt r) {
+        set_block_value(body coerce(block_value(body) r))
+    }
     if infer {
         if types[r].kind =? 'var' {
             if nodes[body].aux not=? 0 {

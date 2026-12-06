@@ -1,0 +1,79 @@
+# Differential checks for recursive local functions (including `:>T | error` with one-off errors,
+# multi-capture, generics) and pending `set[]` literals across targets.
+Pt:type = [x:int y:int]
+
+gen_rec = <T>(xs:array<T> target:T):>int => {
+    let find = (i:int):>int => {
+        if i <? 0 or i >=? xs.length { return -1 }
+        if xs[i] =? target { return i }
+        find(i + 1)
+    }
+    find(0)
+}
+
+main = () => {
+    # 1. Recursive local closure + pending set[] with $capture @seen
+    let seen = set[]
+    let dfs = (n:int $capture @seen):>void => {
+        if n <? 0 or n in? seen { return }
+        seen.push(n)
+        dfs(n - 1)
+    }
+    dfs(4)
+    let seen_explicit:set<int> = set[0 1 2 3 4]
+    printl("dfs_seen: {seen.length =? seen_explicit.length} {0 in? seen} {4 in? seen}")
+
+    # 2. Recursive local closure returning `:>int | error` with one-off `error"..."`
+    let parse_depth = (n:int):>int | error => {
+        if n <? 0 { return error"neg" }
+        if n =? 0 { return 0 }
+        let sub = parse_depth(n - 1) or_throw
+        sub + 1
+    }
+    let pd_ok = parse_depth(4) or_throw
+    let pd_err = parse_depth(-1)
+    printl("rec_err: {pd_ok} {pd_err is? error}")
+
+    # 3. Recursive local closure inside a generic function
+    printl("gen_rec: {gen_rec([10 20 30] 20)} {gen_rec(["a" "b" "c"] "c")}")
+
+    # 4. Multiple value + $capture @ captures
+    let mult = 3
+    let bias = 1
+    let log:array<int> = []
+    let count = 0
+    let walk = (n:int $capture @log $capture @count):>int => {
+        if n <=? 0 { return bias }
+        count += 1
+        log.push(n * mult)
+        walk(n - 1) + n
+    }
+    let wr = walk(3)
+    printl("multi_cap: {wr} count={count} log={log}")
+
+    # 5. Pending set[] edge cases: branch, RHS of |, record, tuple, alias
+    let empty_br = set[]
+    if false { empty_br.push(1) }
+    printl("empty_br: {empty_br.length}")
+
+    let rhs = set[]
+    let u_rhs = set[1 2] | rhs
+    printl("rhs_union: {u_rhs.length}")
+
+    let pts = set[]
+    pts.push(Pt[x=1 y=2])
+    pts.push(Pt[x=1 y=2])
+    pts.push(Pt[x=3 y=4])
+    printl("pts: {pts.length} {Pt[x=1 y=2] in? pts}")
+
+    let tups = set[]
+    tups.push([1 "a"])
+    tups.push([1 "a"])
+    tups.push([2 "b"])
+    printl("tups: {tups.length}")
+
+    let orig = set[]
+    let alias = orig
+    alias.push(42)
+    printl("alias: {orig.length} {alias.length}")
+}
