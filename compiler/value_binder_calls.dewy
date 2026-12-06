@@ -15,6 +15,8 @@ from p"types.jo" import (T_MATH_INT is_int is_union prune type_eq types union_me
 from p"checks_thin.dewy" import (resolve_binding_type)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"util.jo" import (name_of)
+from p"refine.jo" import (ref_predicates)
+from p"refinement_types.dewy" import (RefTerm)
 from p"@lib/core/str.jo" import (split)
 
 VBWord:type=int64<overflow='wrap'>
@@ -53,6 +55,27 @@ vb_value=(t:VBWord b:VBWord pos:VBWord):>VBWord=>$unsafe {
     if not known or bounds.length not=? 2 or bounds[0] not=? bounds[1] {fatal(pos "'{name_of(VBWord(nodes.ptr[b].name))}' is a value, and {dt(t)} is not one known number")}
     bounds[0]
 }
+# The call n gives d's value b the number v: an error unless b's written type takes it,
+# `<W:int<(>=? 1)>>` and `<0>`. O(intervals).
+vb_value_fits=(b:VBWord v:VBWord n:VBWord d:VBWord):>void=>$unsafe {
+    let t=prune(resolve_binding_type(VBWord(nodes.ptr[b].a)))
+    if types.ptr[t].kind not=? 'refined' {return}
+    loop atom in ref_predicates[VBWord(types.ptr[t].st)] {
+        let x=vb_term_value(atom.a v)
+        let y=vb_term_value(atom.b v)
+        if x =? none or y =? none {continue}
+        let l=x ?? 0
+        let r=y ?? 0
+        let holds=if atom.op =? 'lt' {l <? r} else if atom.op =? 'le' {l <=? r} else if atom.op =? 'ne' {l not=? r} else {true}
+        if not holds {fatal(nodes.ptr[n].pos "{name_of(VBWord(nodes.ptr[d].name))}'s '{name_of(VBWord(nodes.ptr[b].name))}' takes only {dt(t)}, and this call gives it {v}")}
+    }
+}
+# A refinement term's number when the value is v: the value itself or a literal; none otherwise.
+vb_term_value=(term:RefTerm v:VBWord):>VBWord?=>{
+    if term.kind =? 0 and term.path.length =? 0 {return v + term.offset}
+    if term.kind =? 1 {return term.value + term.offset}
+    none
+}
 # The written result with each given value in place of its name, `array<0|1 length=[5 5]>`.
 vb_result_text=(shape:VBWord given:dict<int64 int64>):>string=>$unsafe {
     let dims:array<string>=[]
@@ -74,9 +97,15 @@ vb_result_text=(shape:VBWord given:dict<int64 int64>):>string=>$unsafe {
 # arguments that remain. O(block + parameters' dimensions).
 call_value_args=(n:VBWord d:VBWord targs:array<int64> args:array<int64>):>array<int64>=>$unsafe {
     let values=value_binders.get(d) ?? []
-    if values.length =? 0 {return targs}
     let block:array<int64>=[]
-    if has_flag(d NF_GENERIC) {loop t in kids2(d) {block.push(t)}}
+    let standalone=false
+    if has_flag(d NF_GENERIC) {
+        loop t in kids2(d) {
+            block.push(t)
+            if nodes.ptr[t].aux =? 2 {standalone=true}
+        }
+    }
+    if values.length =? 0 and not standalone {return targs}
     loop v in values {
         let at=block.length
         loop at >? 0 and nodes.ptr[block[at - 1]].pos >? nodes.ptr[v].pos {at -= 1}
@@ -93,6 +122,13 @@ call_value_args=(n:VBWord d:VBWord targs:array<int64> args:array<int64>):>array<
         let b=VBWord(block[i])
         let name=VBWord(nodes.ptr[b].name)
         given[name]=vb_value(targs[i] b nodes.ptr[n].pos)
+        # (a value the call alone gives, `find_marker<4>(chars)`, stays the instance's argument:
+        # it owes what its type says, `int<(>=? 1)>`)
+        if not values.contains(b) {
+            vb_value_fits(b given[name] n d)
+            kept.push(targs[i])
+            continue
+        }
         let p=vb_supplier(d name)
         if p >=? 0 {
             if not checked.contains(p) {checked.push(p)}

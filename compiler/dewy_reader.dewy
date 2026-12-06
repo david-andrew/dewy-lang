@@ -7191,22 +7191,19 @@ rd_dc_shape_names=(@reader_ctx:ParserContext @reader_nodes:array<Node> tn:int64 
     }
     false
 }
-# (D62 Q2) Each value the generic block declares is given by a parameter's shape or the
-# result's, `<n:int>(row:array<int length=[n]>)`; an error names one nothing gives.
-rd_dc_values_supplied=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 ps:array<int64> values:array<int64>):>bool=>$unsafe {
+# (D62 Q2) The values the generic block declares that no parameter's or result's shape gives,
+# `<W:int<(>=? 1)>>(chars:array<char>)`: the call gives each, `find_marker<4>(chars)`.
+rd_dc_values_standalone=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64 ps:array<int64> values:array<int64>):>array<int64>=>$unsafe {
+    let out:array<int64>=[]
     loop b in values {
         let name=reader_nodes.ptr[b].name
         let given=rd_dc_shape_names(@reader_ctx @reader_nodes int64(reader_nodes.ptr[n].a) name)
         loop p in ps {
             if not given and rd_dc_shape_names(@reader_ctx @reader_nodes int64(reader_nodes.ptr[p].a) name) {given=true}
         }
-        if not given {
-            let shown=rd_name_of(@reader_ctx int64(name))
-            rd_dc_fail_now(@reader_ctx reader_nodes.ptr[b].pos "no parameter's or result's shape gives '{shown}': name it as a length, `(row:array<int length=[{shown}]>)` or `:>array<int length=[{shown}]>`, or leave it out of the generic block");
-            return false
-        }
+        if not given {out.push(b)}
     }
-    true
+    out
 }
 
 rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name_id:int32 opening:DewyLexeme generic_block:array<int64>=[] lambda:bool=false bare:bool=false):>int64=>$unsafe {
@@ -7492,8 +7489,28 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
     if callable_tag >? 0 {
         return rd_dc_fn_callable_tag(@reader_ctx @reader_nodes n ps name callable_tag type_params)
     }
-    if value_params.length >? 0 and not rd_dc_values_supplied(@reader_ctx @reader_nodes n ps value_params) {
-        return 0
+    # (a value no shape gives is the call's to give, `find_marker<4>(chars)`: a type parameter
+    # bound to its number, aux 2 still, as `Buffer<int64 3>` binds one)
+    let standalone:array<int64>=if value_params.length >? 0 {rd_dc_values_standalone(@reader_ctx @reader_nodes n ps value_params)} else {[]}
+    if standalone.length >? 0 {
+        if captures.length >? 0 and type_params.length =? 0 {
+            let listed:int64=node_mk(@reader_nodes 'block' reader_nodes.ptr[n].pos)
+            node_set_list(@reader_nodes @reader_ctx.stores.lists[0] listed captures);
+            reader_nodes.ptr[n].op_ext=node_with_d(reader_nodes.ptr[n].op_ext (int32<overflow='wrap'>(listed)))
+        }
+        let kept:array<int64>=[]
+        loop b in value_params {
+            if not standalone.contains(b) {kept.push(b)}
+        }
+        value_params=kept
+        reader_ctx.stores.host[0].g_value_binders_item_set(n value_params)
+        let merged:array<int64>=[]
+        loop b in generic_block {
+            if reader_nodes[b].aux not=? 2 or standalone.contains(b) {merged.push(b)}
+        }
+        type_params=merged
+        node_set_list2(@reader_nodes @reader_ctx.stores.lists[0] n type_params);
+        rd_add_flag(@reader_nodes n NF_GENERIC);
     }
     if (not rd_dn_accept(@reader_ctx 'function')) {
         return 0

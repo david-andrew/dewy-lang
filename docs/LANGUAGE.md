@@ -2702,11 +2702,14 @@ closure's captured state after explicitly supplied arguments, in parameter order
 
 `<T of Number>` takes only subtypes of `Number` for `T` (a literal argument takes the
 first member it fits). The generic block also declares values: `<n:int>`,
-`<side:PositiveInt>` or `<side:int<(>=? 1)>>` names an integer that a shape gives.
+`<side:PositiveInt>` or `<side:int<(>=? 1)>>` names an integer that a shape or the call gives.
 An argument's shape gives it at entry, `<n:int>(row:array<int length=[n]>)`, whatever
 an outer `n` holds; a value only the result names is given by each successful return,
 `<side:PositiveInt>():>array<0|1 length=[side side]> | error`, which owes the square
-and `side >=? 1` there, and the caller knows both. A value no shape gives is an error.
+and `side >=? 1` there, and the caller knows both. A value no shape gives is the
+call's: `find_marker = <W:int<(>=? 1)>>(chars:array<char>)` is called
+`find_marker<4>(chars)`, `W` is that number while compiling, the call owes `W >=? 1`,
+and leaving it out is an error that asks for it.
 An explicit value for one an argument gives checks that argument, `first<3>(row)`;
 one only the result names is the body's choice, so `get_grid<5>()` is an error that
 suggests annotating the receiving binding, `let g:array<0|1 length=[5 5]> = get_grid() or_throw`.
