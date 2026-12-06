@@ -8,7 +8,8 @@ import pytest
 from tests.support import compiler  # noqa: F401
 from tests.test_core_editor import Client
 
-SOURCE = """f=()=>5
+SOURCE = """$no_habit_warnings
+f=()=>5
 main=()=>{
     printl([1 2; 3 4])
     printl([f(); 7])
