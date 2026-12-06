@@ -2,15 +2,15 @@ $runtime_checks
 from p"numeric_library_types.dewy" import (is_nd)
 from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (kid kids nkids nodes)
-from p"check.jo" import (LF_ALIAS globals locals)
+from p"check.jo" import (LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_VALUECAP globals locals)
 from p"expr.jo" import (CV)
 from p"facts_values.dewy" import (fact_type)
 from p"refine.jo" import (ref_pair_checks ref_predicates ref_self_active ref_self_direct ref_self_elements ref_spans)
 from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_interval ref_atoms_intern)
-from p"refinement_types.dewy" import (FACT_MIN FactBound RefTerm RefAtom)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefTerm RefAtom)
 from p"safe_paths.jo" import (ut_safe_used)
 from p"types.jo" import (T_U64 fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types type_args T_INT T_MATH_INT T_STR)
-from p"checker_state.dewy" import (text_char_type_id)
+from p"checker_state.dewy" import (local_outer text_char_type_id)
 from p"host_binds.jo" import (ref_fields_host)
 from p"refine_storage.dewy" import (ref_types_storage)
 from p"refine_queries.dewy" import (ref_types_nested_formals)
@@ -325,6 +325,17 @@ ref_membership_record=(t0:int64):>bool=>$unsafe {
 # Mutable args of shape-refined N-D storage (checked in facts) and replaced N-D local roots.
 let nd_shaped_mut_args:dict<int64 int64>=[]
 let nd_replaced_locals:dict<int64 bool>=[]
+# Whole-lifetime monotonic bounds [lo hi] on mutably captured `int` roots (populated by string_domain_ops).
+let int_shared_bounds:dict<int64 [int64 int64]>=[]
+int_shared_bound=(l:int64):>[int64 int64]=>$unsafe {
+    if int_shared_bounds.length =? 0 or l <=? 0 {return [FACT_MIN FACT_MAX]}
+    let r=l
+    loop RefineWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and RefineWord(locals.ptr[r].flags) & LF_VALUECAP =? 0 and local_outer(r) >? 0 {
+        r=local_outer(r)
+    }
+    if RefineWord(locals.ptr[r].flags) & (LF_EXPOSED | LF_BYREF | LF_ALIAS | LF_MUTPARAM) not=? 0 {return [FACT_MIN FACT_MAX]}
+    int_shared_bounds.get(r) ?? [FACT_MIN FACT_MAX]
+}
 # Does a swap have the array itself, in place of a private candidate?
 ref_self_direct_place=(a:int64):>bool=>{
     ref_self_direct.length >? 0 and ref_self_direct.has(a) or nd_shaped_mut_args.length >? 0 and nd_shaped_mut_args.has(a)

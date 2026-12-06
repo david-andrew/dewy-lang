@@ -13,9 +13,10 @@ from p"checks_thin_expr.dewy" import (int_intervals)
 from p"checks_builders.dewy" import (bc_block)
 from p"int_domains.dewy" import (IntDomain INT_CAPTURE INT_DECL INT_DELTA INT_OPEN INT_POINT id_intervals id_record id_settle id_text)
 from p"intervals.dewy" import (interval_missing interval_text)
-from p"node_store.dewy" import (Node node_sval node_with_sval)
+from p"node_store.dewy" import (Node node_op node_sval node_with_sval)
 from p"refine.jo" import (str_sets str_set_types)
-from p"refine_metadata.dewy" import (representation_type)
+from p"refine_metadata.dewy" import (int_shared_bounds representation_type)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN)
 from p"refine_rare.dewy" import (str_set_text)
 from p"refine_ops.dewy" import (str_set_const)
 from p"string_domains.jo" import (domain_leaf domain_literals int_domain_conversions int_domain_matches int_domain_proven int_domain_states int_log string_domain_captures string_domain_conversion_stops string_domain_conversions string_domain_proofs string_domain_matches string_domain_sequence_fns string_domain_sequences string_domains)
@@ -281,8 +282,78 @@ int_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
     int_record(binding INT_DECL site 0)
     loop v in values {int_record(binding INT_POINT v 0)}
 }
+# Mutably captured `int` roots whose writes are all literals and same-direction constant deltas
+# (e.g. `pos = 0` with `pos += 1`) keep their monotonic bound inside closures and across calls.
+# Demand-driven O(log length) only when at least one `int` local is shared via `$capture @`.
+let int_shared_locals:dict<int64 bool>=[]
+let int_shared_meta:dict<int64 array<int64>>=[]
+let int_shared_cursor:int64=0
+int_shared_reset=():>void=>{
+    if int_shared_locals.length >? 0 {int_shared_locals=[]}
+    if int_shared_meta.length >? 0 {int_shared_meta=[]}
+    if int_shared_bounds.length >? 0 {int_shared_bounds=[]}
+    int_shared_cursor=0
+}
+int_domain_share=(r:DomainWord):>void=>$unsafe {
+    if r >? 0 and locals.ptr[r].type =? int32(T_MATH_INT) {int_shared_locals[r]=true}
+}
+int_shared_settle=():>void=>$unsafe {
+    if int_shared_locals.length =? 0 {return}
+    let i:DomainWord=int_shared_cursor
+    loop i + 3 <? int_log.length {
+        let b=int_log[i]
+        if int_shared_locals.has(b) {
+            let kind=int_log[i + 1]
+            # meta: [seen_decl, open, has_point, min_pt, max_pt, has_pos_delta, has_neg_delta]
+            let m=int_shared_meta.get(b) ?? [0 0 0 FACT_MAX FACT_MIN 0 0]
+            if kind =? INT_DECL {m[0]=1}
+            else if kind =? INT_OPEN {m[1]=1}
+            else if kind =? INT_POINT {
+                let v=int_log[i + 2]
+                if m[2] =? 0 {m[2]=1; m[3]=v; m[4]=v}
+                else {
+                    if v <? m[3] {m[3]=v}
+                    if v >? m[4] {m[4]=v}
+                }
+            }
+            else if kind =? INT_DELTA {
+                let d=int_log[i + 2]
+                if d >? 0 {m[5]=1}
+                else if d <? 0 {m[6]=1}
+            }
+            int_shared_meta[b]=m
+        }
+        i += 4
+    }
+    int_shared_cursor=int_log.length
+    loop [b m] in int_shared_meta {
+        if m[0] =? 0 or m[1] not=? 0 or m[2] =? 0 {
+            if int_shared_bounds.has(b) {int_shared_bounds.remove(b);}
+            continue
+        }
+        let lo:int64=if m[6] =? 0 {m[3]} else {FACT_MIN}
+        let hi:int64=if m[5] =? 0 {m[4]} else {FACT_MAX}
+        if lo not=? FACT_MIN or hi not=? FACT_MAX {int_shared_bounds[b]=[lo hi]}
+        else if int_shared_bounds.has(b) {int_shared_bounds.remove(b);}
+    }
+}
+int_same_binding=(n:DomainWord binding:DomainWord):>bool=>$unsafe {
+    let e=domain_leaf(n)
+    if e =? 0 or nodes.ptr[e].kind not=? 'ident' {return false}
+    if nodes.ptr[e].aux =? int32(1) {return string_domain_binding(e) =? binding}
+    if nodes.ptr[e].aux not=? 0 {return false}
+    let sym=lookup(DomainWord(nodes.ptr[e].name))
+    if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return false}
+    let l=DomainWord(syms.ptr[sym].ref)
+    loop true {
+        if DomainWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and DomainWord(locals.ptr[l].flags) & LF_VALUECAP =? 0 {l=DomainWord(local_outer(int64(l)))}
+        else if narrowed_var(l) not=? 0 {l=narrowed_var(l)}
+        else {break}
+    }
+    l =? binding
+}
 # op: 0 for `=`, else the compound token. A write the set cannot follow opens it.
-int_domain_write=(lhs:DomainWord value:DomainWord op:DomainWord):>void=>{
+int_domain_write=(lhs:DomainWord value:DomainWord op:DomainWord):>void=>$unsafe {
     let binding=string_domain_binding(lhs)
     if binding =? 0 {return}
     let values:array<int64>=[]
@@ -290,9 +361,36 @@ int_domain_write=(lhs:DomainWord value:DomainWord op:DomainWord):>void=>{
         loop v in values {int_record(binding INT_POINT v 0)}
         return
     }
+    if op =? 0 and binding >? 0 and value not=? 0 {
+        let leaf=domain_leaf(value)
+        if leaf not=? 0 and nodes.ptr[leaf].kind =? 'binary' and nodes.ptr[leaf].aux =? 0 {
+            let bop=DomainWord(node_op(nodes.ptr[leaf].op_ext))
+            if bop =? 58 or bop =? 59 {
+                let a=DomainWord(nodes.ptr[leaf].a)
+                let b=DomainWord(nodes.ptr[leaf].b)
+                let dvals:array<int64>=[]
+                if int_same_binding(a binding) and domain_literals(b false @dvals) and dvals.length =? 1 {
+                    let delta=dvals[0]
+                    if bop =? 59 {
+                        if delta =? FACT_MIN {int_record(binding INT_OPEN 0 0); return}
+                        delta=-delta
+                    }
+                    int_record(binding INT_DELTA delta int_site())
+                    return
+                }
+                if bop =? 58 and int_same_binding(b binding) and domain_literals(a false @dvals) and dvals.length =? 1 {
+                    int_record(binding INT_DELTA dvals[0] int_site())
+                    return
+                }
+            }
+        }
+    }
     if (op =? 48 or op =? 49) and binding >? 0 and domain_literals(value false @values) and values.length =? 1 {
         let delta=values[0]
-        if op =? 49 {delta=-delta}
+        if op =? 49 {
+            if delta =? FACT_MIN {int_record(binding INT_OPEN 0 0); return}
+            delta=-delta
+        }
         int_record(binding INT_DELTA delta int_site())
         return
     }
@@ -324,6 +422,7 @@ int_domain_conversion=(n:DomainWord target:DomainWord):>void=>$unsafe {
     if binding not=? 0 {int_domain_conversions.push([n binding target])}
 }
 int_domains_finish=():>void=>$unsafe {
+    if int_shared_locals.length >? 0 {int_shared_settle()}
     if int_domain_matches.length =? 0 and int_domain_conversions.length =? 0 {return}
     int_domain_settle()
     loop request in int_domain_matches {
@@ -341,6 +440,7 @@ int_domains_finish=():>void=>$unsafe {
         if known and interval_missing(domain allowed).length =? 0 {int_domain_proven[request[0]]=true}
     }
     int_log=[]
+    int_shared_cursor=0
     int_domain_matches=[]
     int_domain_conversions=[]
     int_domain_states=dict<int64 IntDomain>()

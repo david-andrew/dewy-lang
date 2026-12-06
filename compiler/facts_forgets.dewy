@@ -44,9 +44,9 @@ from p"place_routes.dewy" import (place_path place_route)
 from p"places.jo" import (place_locked)
 from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_metadata.dewy" import (nd_shaped_mut_args representation_type)
-from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
-from p"types.jo" import (fields structs telem types T_BOOL T_INT T_NEVER T_STR tkind)
+from p"refine_metadata.dewy" import (int_shared_bound int_shared_bounds nd_shaped_mut_args representation_type)
+from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm)
+from p"types.jo" import (fields structs telem types T_BOOL T_INT T_MATH_INT T_NEVER T_STR tkind)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"ownership.jo" import (ownership_decls owner_map_copies ownership_copies ownership_fact_cleanup ownership_moves)
 from p"ownership_types.dewy" import (ow_field_types ow_parents ow_representation ow_variant_types ownership_callable_cap ownership_fact_type)
@@ -198,6 +198,10 @@ fact_forget=(@s:FactState at:ForgetWord reason:FactReason all:bool=false written
             }
         }
         if not kept_shape {fact_holds_contract(@s t v)}
+        if int_shared_bounds.length >? 0 and p.root =? 'local' and t =? T_MATH_INT and v not=? 0 {
+            let sb=int_shared_bound(p.declaration)
+            if sb[0] not=? FACT_MIN or sb[1] not=? FACT_MAX {fact_set_bound(@s v FactBound(sb[0] sb[1] sb[0] >? 0 or sb[1] <? 0))}
+        }
         if ft_is_active() {ft_record_bind(i s.bindings.ptr[i])}
         s.bindings[i]=FactBinding(p v at old)
     }
@@ -709,6 +713,10 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
                 }
             }
             if not kept_shape {fact_holds_contract(@s t value)}
+            if int_shared_bounds.length >? 0 and p.root =? 'local' and t =? T_MATH_INT and value not=? 0 {
+                let sb=int_shared_bound(p.declaration)
+                if sb[0] not=? FACT_MIN or sb[1] not=? FACT_MAX {fact_set_bound(@s value FactBound(sb[0] sb[1] sb[0] >? 0 or sb[1] <? 0))}
+            }
             # The footprint names an actual global write. Query just this
             # (callee, global) pair if the caller was tracking its length:
             # indexed lookup, at most 32 body nodes and 128 transfers on miss.
@@ -1319,6 +1327,10 @@ fact_forget_mutable_maps=(n:ForgetWord @s:FactState lent:bool=false at0:ForgetWo
         if ft_is_active() {ft_record_bind(j s.bindings.ptr[j])}
         let fresh=fact_new(@s fact_domain(t reason at) FactTerm(type=t))
         fact_holds_contract(@s t fresh)
+        if int_shared_bounds.length >? 0 and p.root =? 'local' and t =? T_MATH_INT and fresh not=? 0 {
+            let sb=int_shared_bound(p.declaration)
+            if sb[0] not=? FACT_MIN or sb[1] not=? FACT_MAX {fact_set_bound(@s fresh FactBound(sb[0] sb[1] sb[0] >? 0 or sb[1] <? 0))}
+        }
         s.bindings[j]=FactBinding(p fresh at if s.bindings[j].event =? at {s.bindings[j].prior} else {s.bindings[j].value})
     }
 }

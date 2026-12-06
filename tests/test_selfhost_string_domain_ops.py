@@ -71,6 +71,7 @@ int_intervals = (t: int) -> (bool, int[]):
     print("int_intervals {t}")
     (allowed_known, [0, 10])
 representation_type = (t: int) -> int: t
+int_shared_bounds: {int: (int, int)} = {}
 str_set_const = (set: int, i: int, pos: int) -> int:
     # (making a node can move the arena under a caller's chosen destination)
     loop nodes.len() % 4096 != 0: nodes.push(Node())
