@@ -77,15 +77,22 @@ HABIT_CASES = [
         '03_chain_bit_and',
         'f = (a: int b: int c: int d: int):> bool => a <? b & c <? d\nprintl(f(1 3 3 5))\n',
         '`&` binds tighter than comparisons',
-        'b and c',
-        '(b & c)',
+        'a <? b and c <? d',
+        'a <? (b & c) <? d',
+    ),
+    (
+        '03_chain_eq_bit_and',
+        'f = (x: int y: int):> bool => x =? 1 & y =? 2\nprintl(f(1 2))\n',
+        '`&` binds tighter than comparisons',
+        'x =? 1 and y =? 2',
+        'x =? (1 & y) =? 2',
     ),
     (
         '03_chain_bit_or',
         'f = (a: int b: int c: int d: int):> bool => a <? b | c <? d\nprintl(f(1 2 1 5))\n',
         '`|` binds tighter than comparisons',
-        'b or c',
-        '(b | c)',
+        'a <? b or c <? d',
+        'a <? (b | c) <? d',
     ),
     (
         '05_xor_hex',
@@ -93,6 +100,13 @@ HABIT_CASES = [
         'is exponentiation, not bitwise XOR',
         '0xFF xor 0x0F',
         '255 ^ 15',
+    ),
+    (
+        '05_xor_bin',
+        'x = 0b1010 ^ 0b1100\nprintl(x)\n',
+        'is exponentiation, not bitwise XOR',
+        '0b1010 xor 0b1100',
+        '10 ^ 12',
     ),
     (
         '05_xor_uint',
@@ -151,6 +165,13 @@ HABIT_CASES = [
         '["a".."z"]',
     ),
     (
+        '09_string_range_vars',
+        'a = "hi "\nb = "dewy"\ns = a .. b\nprintl("k" in? s)\n',
+        'makes a string interval, not concatenation',
+        '"{a}{b}"',
+        '[a..b]',
+    ),
+    (
         '10_leading_zero_octal',
         'mode = 0755\nprintl(mode)\n',
         'leading zero in `0755` is decimal `755`, not octal',
@@ -184,6 +205,13 @@ HABIT_CASES = [
         '`return` ends at the newline and returns `void`',
         'return (x + 1)',
         'return;\n    x + 1',
+    ),
+    (
+        '13_byval_array_standalone',
+        'add_one = (xs: array<int>) => {\n    xs.push(1)\n}\n',
+        "parameter 'xs' is passed by value, so mutating it here",
+        '@xs: array<int>',
+        '_ = xs',
     ),
     (
         '13_byval_array_push',
@@ -408,9 +436,9 @@ def test_habit_warnings_lsp_hover_and_dual_quickfixes(compiler, tmp_path, monkey
             p_edits = preferred[0]['edit']['changes'][uri]
             fixed_primary = apply_text_edits(source, p_edits)
             assert want_primary in fixed_primary, (case_id, fixed_primary)
-            # Note: #13 primary adds `@param` to header; callers also need `@arg`, so check syntax/warnings on #13 header
-            # or full check on every other case.
-            if not case_id.startswith('13_'):
+            # Note: #13 primary adds `@param` to header; callers also need `@arg`, so check
+            # standalone #13 directly and every other case directly.
+            if not case_id.startswith('13_') or case_id == '13_byval_array_standalone':
                 chk_p = check_source(compiler, tmp_path, f'{case_id}_p.dewy', fixed_primary)
                 assert chk_p.returncode == 0, (case_id, fixed_primary, chk_p.stderr)
                 assert 'warning:' not in chk_p.stderr, (case_id, fixed_primary, chk_p.stderr)
