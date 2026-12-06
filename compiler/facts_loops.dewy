@@ -18,7 +18,8 @@ from p"facts_guards.dewy" import (fact_call_retry_exact fact_call_retry_unproven
 from p"facts_membership.dewy" import (mem_passing)
 from p"floats.jo" import (ff_conversions)
 from p"ide.jo" import (ide_on)
-from p"nd_contracts.jo" import (nd_mutable_signatures)
+from p"nd_contracts.jo" import (fact_nd_call nd_mutable_signatures)
+from p"nd_contract_ops.dewy" import (fact_nd_dim)
 from p"ownership.jo" import (ownership_decls ownership_fact_cleanup)
 from p"proofs.jo" import (ResultEvidence proof_active result_active result_contracts)
 from p"refine.jo" import (ref_predicates ref_self_active refine_active)
@@ -1790,17 +1791,63 @@ fact_generator_element=(n:LoopWord source:LoopWord @body:FactState):>void=>$unsa
 }
 
 # Checked arena IDs; paths may have conversion/field wrappers. No view escapes.
+# Extract a carried local from `x` or `x +/- c` (integer literal c). O(conv depth).
+fact_loop_expr_local=(e0:LoopWord):>LoopWord=>$unsafe {
+    let x:LoopWord=e0
+    loop x >? 0 and nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
+    if x <=? 0 {return 0}
+    if nodes.ptr[x].kind =? 'ident' and nodes.ptr[x].aux =? 1 {return LoopWord(nodes.ptr[x].sym)}
+    if nodes.ptr[x].kind =? 'binary' and nodes.ptr[x].aux =? 0 {
+        let op=node_op(nodes.ptr[x].op_ext)
+        if op =? 58 or op =? 59 {
+            let a=LoopWord(nodes.ptr[x].a)
+            let b=LoopWord(nodes.ptr[x].b)
+            loop a >? 0 and nodes.ptr[a].kind =? 'conv' {a=LoopWord(nodes.ptr[a].a)}
+            loop b >? 0 and nodes.ptr[b].kind =? 'conv' {b=LoopWord(nodes.ptr[b].a)}
+            if a >? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? 1 and b >? 0 and nodes.ptr[b].kind =? 'int_lit' {return LoopWord(nodes.ptr[a].sym)}
+            if op =? 58 and b >? 0 and nodes.ptr[b].kind =? 'ident' and nodes.ptr[b].aux =? 1 and a >? 0 and nodes.ptr[a].kind =? 'int_lit' {return LoopWord(nodes.ptr[b].sym)}
+        }
+    }
+    0
+}
+# N-D index demands `grid[r c]` / `grid[sr - 1 sc]`: argument node -> [call, axis].
+let fact_loop_nd_args:dict<int64 [int64 int64]>=dict<int64 [int64 int64]>()
+fact_loop_nd_call=(n:LoopWord @out:array<int64>):>void=>$unsafe {
+    let k=fact_nd_call(n)
+    if k not=? 110 and k not=? 111 {return}
+    let count=LoopWord(nkids(n)) - (if k =? 110 {1} else {2})
+    if count <? 1 or count >? 4 {return}
+    let a=kid(n 0)
+    loop a >? 0 and (nodes.ptr[a].kind =? 'addr' or nodes.ptr[a].kind =? 'conv' or fact_field_node(a)) {a=LoopWord(nodes.ptr[a].a)}
+    if a <=? 0 or nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 {return}
+    loop axis in [0..count) {
+        let arg=kid(n 1 + axis)
+        if fact_loop_expr_local(arg) >? 0 {
+            fact_loop_nd_args[arg]=[n axis]
+            out.push(arg)
+        }
+    }
+}
+# Whether demand m can benefit from a weak upper bound `x <=? hi`: an N-D index
+# or a subtracted offset `x - k` (k >= 1), where `x <=? hi` proves `x - k <? hi`.
+fact_loop_weak_demand=(m:LoopWord):>bool=>$unsafe {
+    if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {return true}
+    if nodes.ptr[m].kind not=? 'index' {return false}
+    let x:LoopWord=LoopWord(nodes.ptr[m].b)
+    loop x >? 0 and nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
+    if x <=? 0 or nodes.ptr[x].kind not=? 'binary' or nodes.ptr[x].aux not=? 0 or node_op(nodes.ptr[x].op_ext) not=? 59 {return false}
+    let b=LoopWord(nodes.ptr[x].b)
+    loop b >? 0 and nodes.ptr[b].kind =? 'conv' {b=LoopWord(nodes.ptr[b].a)}
+    b >? 0 and nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival >=? 1
+}
 fact_loop_index_local=(m:LoopWord):>LoopWord=>$unsafe {
+    if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {return fact_loop_expr_local(m)}
     if nodes.ptr[m].kind =? 'conv' {return fact_loop_contract_local(m)}
     if tkind(fact_type(ntype(LoopWord(nodes.ptr[m].a)))) not=? 'array' {return 0}
     let a:LoopWord=LoopWord(nodes.ptr[m].a)
     loop fact_field_node(a) {a=LoopWord(nodes.ptr[a].a)}
     if nodes.ptr[a].kind not=? 'ident' or nodes.ptr[a].aux not=? 1 {return 0}
-    let x:LoopWord=LoopWord(nodes.ptr[m].b)
-    loop nodes.ptr[x].kind =? 'conv' {x=LoopWord(nodes.ptr[x].a)}
-    # SK.local is the frozen node-ABI ordinal 1.
-    if nodes.ptr[x].kind not=? 'ident' or nodes.ptr[x].aux not=? 1 {return 0}
-    LoopWord(nodes.ptr[x].sym)
+    fact_loop_expr_local(LoopWord(nodes.ptr[m].b))
 }
 
 # `use(net prev)` against `a:addr<(<? net.names.length)>`: a refined argument that is a local,
@@ -1905,6 +1952,16 @@ fact_loop_bound_terms=(@s:FactState m:LoopWord):>[int64 int64]=>$unsafe {
     let l=fact_loop_index_local(m)
     let i=fact_binding(s PlaceIdentity('local' LoopWord(locals.ptr[l].owner) l))
     if i <? 0 {return [0 0]}
+    if fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m) {
+        let info=fact_loop_nd_args[m]
+        let call=info[0]
+        let axis=info[1]
+        let arr=kid(call 0)
+        loop arr >? 0 and (nodes.ptr[arr].kind =? 'addr' or nodes.ptr[arr].kind =? 'conv') {arr=LoopWord(nodes.ptr[arr].a)}
+        let held=fact_route_last(@s fact_route(arr @s))
+        if held =? 0 {return [0 0]}
+        return [s.bindings[i].value fact_nd_dim(@s held ntype(kid(call 0)) fact_constant(@s axis))]
+    }
     if nodes.ptr[m].kind =? 'conv' {
         let length=fact_loop_contract_length(@s m)
         return if length =? 0 {[0 0]} else {[s.bindings[i].value length]}
@@ -1918,25 +1975,34 @@ fact_loop_bound_entry=(demands:array<int64> @s:FactState):>array<int64>=>{
     if demands.length =? 0 or not s.live {return kept}
     loop m in demands {
         if fact_loop_bound_holds(@s m) {kept.push(m)}
+        else if fact_loop_weak_demand(m) and fact_loop_bound_holds(@s (-m)) {kept.push(-m)}
     }
     kept
 }
-fact_loop_bound_holds=(@s:FactState m:LoopWord):>bool=>$unsafe {
+fact_loop_bound_holds=(@s:FactState m0:LoopWord):>bool=>$unsafe {
     if not s.live {return true}
+    let weak=m0 <? 0
+    let m=if weak {-m0} else {m0}
     let terms=fact_loop_bound_terms(@s m)
     if terms[0] =? 0 {return false}
     # (an argument's contract bounds it from above only: fact_loop_contracts)
     let zero=fact_constant(@s 0)
-    (nodes.ptr[m].kind =? 'conv' or fact_compare(s 'le' zero terms[0]) =? 1) and fact_compare(s 'lt' terms[0] terms[1]) =? 1
+    let is_contract=nodes.ptr[m].kind =? 'conv' and not (fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m))
+    (is_contract or fact_compare(s 'le' zero terms[0]) =? 1) and fact_compare(s (if weak {'le'} else {'lt'}) terms[0] terms[1]) =? 1
 }
-fact_loop_bound_assume=(@s:FactState m:LoopWord at:LoopWord):>void=>$unsafe {
+fact_loop_bound_assume=(@s:FactState m0:LoopWord at:LoopWord):>void=>$unsafe {
+    let weak=m0 <? 0
+    let m=if weak {-m0} else {m0}
     let terms=fact_loop_bound_terms(@s m)
     if terms[0] =? 0 {return}
-    fact_difference(@s terms[0] terms[1] (-1) at)
+    fact_difference(@s terms[0] terms[1] (if weak {0} else {-1}) at)
     let b=fact_bound(s terms[0])
     let h:LoopWord=fact_bound(s terms[1]).hi
-    if nodes.ptr[m].kind not=? 'conv' {b.lo=max(b.lo 0)}
-    if h >? 0 and h not=? FACT_MAX {b.hi=min(b.hi h - 1)}
+    let is_contract=nodes.ptr[m].kind =? 'conv' and not (fact_loop_nd_args.length >? 0 and fact_loop_nd_args.has(m))
+    if not is_contract {b.lo=max(b.lo 0)}
+    if weak {
+        if h >=? 0 and h not=? FACT_MAX {b.hi=min(b.hi h)}
+    } else if h >? 0 and h not=? FACT_MAX {b.hi=min(b.hi h - 1)}
     fact_set_bound(@s terms[0] b)
 }
 

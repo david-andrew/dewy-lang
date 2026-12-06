@@ -577,8 +577,9 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
     let shift_body:array<[int64 FactBound]>=if fact_sum_body.length >? 0 {[fact_sum_body...]} else {[]}
     # A local the body sets only to the loop's value (`best=i`, the argmax)
     # holds its entry value or some earlier i: at most hi-1 whenever its
-    # entry value is (a sentinel -1, a first index 0).
-    let kept:array<[int64 FactBound bool bool]>=[]
+    # entry value is (a sentinel -1, a first index 0), or at most hi when its
+    # entry value is at most hi (0 <= h).
+    let kept:array<[int64 FactBound int64 bool]>=[]
     # (an optional set only to it, `let best:int? = none`: a present payload is some i)
     let found:array<int64>=[]
     if nodes.ptr[iterator].b not=? 0 and not has_flag(iterator NF_INCLUSIVE) and RangeWord(nodes.ptr[n].sym) not=? 0 {
@@ -590,7 +591,8 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
                 if fact_known_none(s e) {found.push(l)}
                 continue
             }
-            kept.push([l fact_bound(s e) fact_entails(s e hi (-1)) fact_entails(s e lo 0)])
+            let upper:RangeWord=if fact_entails(s e hi (-1)) {1} else if fact_entails(s e hi 0) {2} else {0}
+            kept.push([l fact_bound(s e) upper fact_entails(s e lo 0)])
         }
     }
     # (positions the body keeps below a length, held at entry: fact_loop_bounds)
@@ -621,7 +623,8 @@ fact_range=(n:RangeWord @s:FactState):>void=>$unsafe {
         b.lo=max(b.lo min(entry[1].lo x.lo))
         if y.hi not=? FACT_MIN {b.hi=min(b.hi max(entry[1].hi y.hi - 1))}
         fact_set_bound(@s v b)
-        if entry[2] {fact_difference(@s v hi (-1) n)}
+        if entry[2] =? 1 {fact_difference(@s v hi (-1) n)}
+        else if entry[2] =? 2 {fact_difference(@s v hi 0 n)}
     }
     loop l in found {fact_found_payload(@s l lo hi)}
     if s.live and RangeWord(nodes.ptr[n].sym) not=? 0 {fact_range_invariants(n pre @s lo hi)}
