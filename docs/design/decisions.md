@@ -1000,3 +1000,25 @@ section linked. ROADMAP.md lists them in one line each.
   has no trap, and the warning catches the rest. Decorations (sub- and
   superscripts, primes, `℠™©®`) may come before the first letter, as in the
   earlier parser: `²x` is a name, a decoration alone (`²`) is not.
+
+- **Warnings for other-language habits** (David, 2026-12-06; D66): valid Dewy
+  that another language's habit would misread (`0755` is decimal,
+  `x =? 1 & y =? 2` reads as `x =? (1 & y) =? 2`, `[0; 10]` is two elements,
+  unspaced `x!=y` assigns to `x!`, …) gets a warning by default. Each warning
+  names the likely fix and a rewrite that keeps Dewy's meaning; either
+  silences it, and the editor offers both. One metatag turns them all off:
+  `$no_habit_warnings` (his name). They stay warnings under `$bulletproof`.
+  Considered: an opt-in tag per language (`$I_was_a_c_programmer`); rejected
+  because the people who need the warnings wouldn't know to opt in, and most
+  habits come from several languages at once (`x!=y` is C, Java, JavaScript,
+  Python, Rust and Go). Also considered: no tag at all, or a tag per warning.
+  Proposal: [proposals/habit-warnings/round1.md](proposals/habit-warnings/round1.md).
+- **`!` is a decoration** (David, 2026-12-06; D66 Q2): `!` joins the
+  decorations (sub- and superscripts, primes, `℠™©®`) rather than the
+  ordinary name characters. A name needs a character that isn't a
+  decoration, so `!` alone is not a name: `x != y` is an error whose hint
+  points to `not=?` (Dewy has no `!=`), while `n!` and `x!` are names. This
+  replaces the earlier entry's "`!` stays in the name set"; its `x!=y`
+  warning stands, and suggests `x not=? y` to compare or `x! = y` to keep
+  the assignment. Considered: `!` as an ordinary name character, under which
+  `if a != b { … }` with a `bool` `a` would run its block every time.
