@@ -1,0 +1,32 @@
+# Differential checks for `first(stream)` and array-to-stream coercion (generic, non-generic,
+# empty, infinite lazy stream evaluated once, binding annotation) across targets.
+let side_runs = 0
+let gen_steps = 0
+make_arr = ():>array<int> => { side_runs += 1; [10 20 30] }
+step_gen = (i:int):>int => { gen_steps += 1; i * 2 }
+
+lead_gen = <T>(s:generator<T>):>T? => first(s)
+collect_gen = <T>(s:generator<T>):>array<T> => [loop v in s v]
+
+main = ():>void => {
+    let xs = [10 20 30]
+    let ys = ["alpha" "beta"]
+    let empty_i:array<int> = []
+    let empty_s:array<string> = []
+
+    printl("lead_gen: {lead_gen(xs) ?? -1} {lead_gen(ys) ?? "none"}")
+    printl("lead_empty: {lead_gen(empty_i) ?? -1} {lead_gen(empty_s) ?? "none"}")
+    printl("collect_eq: {collect_gen(xs) =? xs} {collect_gen(ys) =? ys}")
+
+    let arr_once = lead_gen(make_arr())
+    printl("once: {arr_once ?? -1} runs={side_runs}")
+
+    let inf_first = first(lazy loop i in 10.. step_gen(i))
+    printl("inf: {inf_first ?? -1} steps={gen_steps}")
+
+    let empty_stream = first(lazy loop i in [0..0) i)
+    printl("empty_stream: {empty_stream ?? -1}")
+
+    let bound:generator<int> = xs
+    printl("bound: {first(bound) ?? -1}")
+}
