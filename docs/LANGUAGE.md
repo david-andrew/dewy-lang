@@ -136,6 +136,8 @@ call no other functions, then apply one local optimization pass per function.
 Read-only walks through recursive records avoid per-node copies in development
 builds as well as release builds.
 `watch` and the interactive prompt retain calls so definitions can be replaced.
+A built program keeps the folder its source was built in as the start of its
+relative paths (see "Files, paths and processes").
 `--release` adds broader inlining and further loop optimization. A program may
 choose its build mode and target in its main file (`$build.mode = 'release'`,
 `$target = 'wasm32'`; see "Modules and games"); `--release`, `--debug` and `--target`
@@ -4991,22 +4993,49 @@ also reads every byte or limb. Lengths stay public, as in Python's
 ## Files, paths and processes
 
 `p"dir/file.txt"` is a path literal and `p(text)` builds a path at run time.
-Both make a `Path`, which holds its text in `.path`. A path interpolates as its
-text, and `path as string` is that text too, so paths are joined by
-interpolation: `p"{root}/{name}.csv"`. There is no `join` method.
+Both make a `Path`, which holds its text in `.path`. A relative path starts at
+the folder of the file it is written in, whatever folder the program runs in;
+that includes interpolated run-time text (`p"inputs/{day}.txt"`) and `p(text)`.
+`cwd` is the working directory, so `p"{cwd}/out.csv"` starts there. A path
+interpolates as its text, and `path as string` is that text too, so paths are
+joined by interpolation: `p"{root}/{name}.csv"`. There is no `join` method.
 
 ```dewy
 main = ():>void => {
-    let source = p"project/src/main.dewy"
+    let source = p"project/src/main.dewy"   # beside this file
     match source.read_text {
         text:string => printl(text)
         <FileNotFound> => printl"no such file: {source}"
         _ => printl"cannot read {source}"
     }
-    printl(source.with_suffix(".udewy"))   # project/src/main.udewy
-    printl(source.parent.name)             # src
+    printl(source.with_suffix(".udewy").name)   # main.udewy
+    printl(source.parent.name)                  # src
 }
 ```
+
+A path is absolute once made: `p"input"` in `~/aoc/day3/main.dewy` is
+`~/aoc/day3/input` (written out in full), whether the program is run as
+`dewy day3/main.dewy` from `~/aoc` or from anywhere else. An absolute literal
+(`p"/etc/hosts"`, `p"C:/data"`) and run-time text that turns out to be absolute
+are kept as written. Leading `..` parts fold into the folder, as `cd ..` does
+(`p"../shared/x"`), and inner ones stay as written. Text joined to `cwd` that is
+itself absolute stays as it is, as the system reads it from the working
+directory, so `p"{cwd}/{argv[1]}"` is right for a path the user types, relative
+or absolute. `cwd` is read each time it is used; on the web it is `/`. A program
+read from standard input, and the interactive prompt, have no file: their paths
+start in the working directory. A built program keeps the folder it was built
+in, so moving the executable doesn't change which files it names; to ship data
+with it, embed it (`$include_bytes`, `embed_dir`) or take its path from the user.
+On Windows the folder is written with `/`, `p"\\x"` (a root without a drive)
+takes the folder's drive, and `p"C:x"` (a drive without a root) is an error: it
+names the current folder on drive C, which no file has a part in. In a web build
+the page's root stands in for the folder.
+
+A path built from the command line with no reference point (`p(argv[1])`,
+`p"{name}"` where `name` came from `argv`) is a warning: `p` starts at the
+file's folder, not where the program was run. The fix, which the editor
+applies, is `p"{cwd}/{argv[1]}"`. `p"{text}"` is the preferred spelling of
+`p(text)`.
 
 The methods follow Python's `pathlib`. The lexical ones read only the text:
 `name`, `stem`, `suffix` (with its dot; `.bashrc` has none), `parent`, `parts` (a
@@ -5112,7 +5141,8 @@ turns it off. `--` ends the options. A misspelled name is answered with the near
 (`include=a include=b`; a positional array takes the remaining words) and defaults to empty;
 `T?` defaults to `none`; any other argument without a default is required. Each value is
 read by its type's text reader, `T(text)`, so a literal union accepts its members and a
-refined integer its range ("level: '10' is not from 1 to 9"). Declare the spec as a type to keep
+refined integer its range ("level: '10' is not from 1 to 9"). A `Path` argument keeps the text as
+typed, so a relative one starts in the working directory, where the user is. Declare the spec as a type to keep
 its written order: an anonymous record's fields are in name order, so an anonymous spec with two
 or more positionals is a compile error.
 
@@ -5208,7 +5238,7 @@ base and reaches a file operation without either gets a warning with the same
 fixes: the file operations carry the soft precondition
 `$warn_if path isnt? SafePath "may escape its base"`. They are reading, writing,
 listing, `exists`, `size`, and the others above. A hardcoded path never warns,
-and neither does a path taken whole (`p(args()[1])`, `p(env("HOME") ?? "/")`):
+and neither does a path taken whole (`p"{cwd}/{argv[1]}"`, `p(env("HOME") ?? "/")`):
 it has no base to escape. A helper that joins its own parameter to a base warns
 only where a call gives it unproven text. `$confine_external_paths` (provisional
 spelling) in a module, function or block asks every path a file operation gets
