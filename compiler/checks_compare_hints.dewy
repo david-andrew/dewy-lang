@@ -14,6 +14,7 @@ from p"check_metadata.dewy" import (op_text)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_hints.dewy" import (suggestion)
 from p"error_ops.dewy" import (exception_member value_members)
+from p"errors.jo" import (error_type exception_type)
 from p"expr.jo" import (KEY_NAMES)
 from p"checks_thin_expr.dewy" import (nd_elem)
 from p"checks_call_hints.dewy" import (a_type)
@@ -103,13 +104,17 @@ union_operand_why=(n:CompareWord u:CompareWord):>string=>$unsafe {
     if not hint_dewy_at(nodes.ptr[n].pos) {return " (find out which it holds first: `if x is int: ...` or a `match`)"}
     let member:CompareWord=0
     let others:CompareWord=0
+    let has_tz_failure=false
+    let has_error_root=false
     loop m in value_members(prune(u)) {
+        if m =? error_type or m =? exception_type {has_error_root=true}
         if exception_member(m) {
-            if time_core_type(m "Gap") or time_zone_failure(m) {return time_policy_why}
+            if time_core_type(m "Gap") or time_zone_failure(m) {has_tz_failure=true}
             continue
         }
         if member =? 0 and is_numeric(m) {member=m} else {others += 1}
     }
+    if has_tz_failure and not has_error_root {return time_policy_why}
     # (`Oops | array<int64>`: one value member that is not a number, and its failures)
     if member =? 0 and others =? 1 {
         loop m in value_members(prune(u)) {
