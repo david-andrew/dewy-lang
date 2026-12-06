@@ -17,7 +17,7 @@ from p"checker_state.dewy" import (FnCtx lambda_self_name lambda_self_node lambd
 from p"pending_sets.dewy" import (pending_set_check_locals pending_set_flush)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_stmt_hooks.dewy" import (body_result_throws)
-from p"checks_thin.dewy" import (push_type_params resolve_result_type set_block_value)
+from p"checks_thin.dewy" import (has_value_return push_type_params resolve_result_type set_block_value)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"errors.jo" import (infer_returns infer_throws)
 from p"expr.jo" import (capture_decl)
@@ -222,19 +222,38 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
     mode=sink_body_kind(body infer and types[prune(LambdaBodyWord(ctxs[context].ret))].kind =? 'var' want LambdaBodyWord(ctxs[context].ret) not infer and sink_written(lam))
     if fns[f].pack_n >? 0 {exp=sink_pack_body(f)} else if pack not=? 0 {
         # (as the type says: `(int64 int64)`, that many values, as a written result; an array's
-        # element, any number of them, pushed)
-        mode=SINK_BODY
-        let element = @sink_want_elem
+        # element, any number of them, pushed. Mixed-type groups or bodies using `return` return
+        # their group directly rather than expressing values one by one.)
         let lp=prune(pack)
+        let mixed_or_ret=false
         if is_values(lp) {
-            let arity = @sink_want_n
-            arity=LambdaBodyWord(types[lp].nargs)
-            element=targ(lp 0)
-        } else {
-            element=LambdaBodyWord(types[lp].elem)
-            no_tuple=true
+            if has_value_return(body) {mixed_or_ret=true}
+            else {
+                loop i in [1..LambdaBodyWord(types[lp].nargs)) {if prune(targ(lp i)) not=? prune(targ(lp 0)) {mixed_or_ret=true}}
+            }
         }
-        exp=0
+        if mixed_or_ret {
+            if nkids(body) >? 0 {
+                let last=kid(body LambdaBodyWord(nkids(body)) - 1)
+                if nodes[last].kind =? 'exprstmt' {
+                    let v=LambdaBodyWord(nodes[last].a)
+                    if nodes[v].kind =? 'tuple' and nodes[v].aux =? 7 {nodes[last].kind='return_'}
+                }
+            }
+            exp=lp
+        } else {
+            mode=SINK_BODY
+            let element = @sink_want_elem
+            if is_values(lp) {
+                let arity = @sink_want_n
+                arity=LambdaBodyWord(types[lp].nargs)
+                element=targ(lp 0)
+            } else {
+                element=LambdaBodyWord(types[lp].elem)
+                no_tuple=true
+            }
+            exp=0
+        }
     }
     pack=0
     # (a parallel or spawn body the compiler made keeps its values as the array it collects)

@@ -25,7 +25,7 @@ from p"directives.jo" import (dir_floats_any dir_runtime_policies)
 from p"surface_names.dewy" import (dewy_quantity_name removed_reader_check)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"call_lookup_context.dewy" import (decl_in_prelude)
-from p"type_ops.dewy" import (decl_fn_labels dt mk_cfn mk_fn)
+from p"type_ops.dewy" import (decl_fn_labels dt is_values mk_cfn mk_fn)
 from p"effect_contracts.dewy" import (callable_base callable_contract effect_contract_fits effect_subst mk_callable_contract)
 from p"expr.jo" import (fn_used quantity_call_names)
 from p"coercion_queries.dewy" import (can_coerce)
@@ -167,11 +167,12 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     let keeps:FunctionValueChecksWord=0
     if et =? 0 and closure =? 0 and fn_has_defaults(d) {keeps=f}
     let labels=if et not=? 0 and types.ptr[et].kind =? 'fn_' {FunctionValueChecksWord(types.ptr[et].st)} else {decl_fn_labels(d)}
-    if et not=? 0 and types.ptr[et].kind =? 'fn_' and fn_type_pack(et) not=? (fns.ptr[f].pack not=? 0) {
+    let gives_pack=fns.ptr[f].pack not=? 0 or is_values(prune(FunctionValueChecksWord(fns.ptr[f].ret)))
+    if et not=? 0 and types.ptr[et].kind =? 'fn_' and fn_type_pack(et) not=? gives_pack {
         let fname=name_of(FunctionValueChecksWord(nodes.ptr[n].name))
-        fatal(nodes.ptr[n].pos if fns.ptr[f].pack not=? 0 {"'{fname}' gives several values, and {dt(et)} gives one"} else {"'{fname}' gives one value, and {dt(et)} gives several"})
+        fatal(nodes.ptr[n].pos if gives_pack {"'{fname}' gives several values, and {dt(et)} gives one"} else {"'{fname}' gives one value, and {dt(et)} gives several"})
     }
-    let t=mk_fn(fns.ptr[f].ptypes FunctionValueChecksWord(fns.ptr[f].ret) mm labels keeps fns.ptr[f].pack not=? 0)
+    let t=mk_fn(fns.ptr[f].ptypes FunctionValueChecksWord(fns.ptr[f].ret) mm labels keeps gives_pack)
     if et not=? 0 and types.ptr[et].kind =? 'cfn' {
         if not fns.ptr[f].cabi {fatal(nodes.ptr[n].pos "'{name_of(FunctionValueChecksWord(nodes.ptr[n].name))}' must be marked {jd(nodes.ptr[n].pos "@cabi" "`$export`")} to be used as a C function pointer")}
         # (C sees a refined result's base: the body proves the refinement)
