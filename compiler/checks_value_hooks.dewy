@@ -17,7 +17,7 @@ from p"check.jo" import (FK_LAMBDA assign_root fns globals locals spread_calls s
 from p"checker_node_marks.dewy" import (node_mark)
 from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (jd mk_packed_array_checked new_inst resolve_type zonk_tree)
-from p"checker_expr.dewy" import (check_expr lookup)
+from p"checker_expr.dewy" import (check_args_untyped check_expr lookup)
 from p"checker_sinks.dewy" import (sink_values_use)
 from p"checker_types.dewy" import (TK)
 from p"checker_values.dewy" import (values_flatten values_grouped)
@@ -55,7 +55,7 @@ from p"refine_metadata.dewy" import (is_total_dict representation_type ref_valid
 from p"refine_rare.dewy" import (total_literal_check)
 from p"reflect_ops.dewy" import (reflect_name reflect_record)
 from p"sibling_ops.dewy" import (sibling_index_narrow)
-from p"types.jo" import (T_BOOL T_MATH_INT has_var is_int prune struct_targ structs targ tkind types)
+from p"types.jo" import (T_BOOL T_MATH_INT T_STR has_var is_int prune struct_targ structs targ tkind type_eq types)
 from p"type_ops.dewy" import (dt is_soa is_values mk_array mk_tuple)
 from p"units.jo" import (quantity_unary_literal)
 from p"unit_ops.dewy" import (quantity_constant quantity_unary)
@@ -681,12 +681,63 @@ dispatch_make_call=(orig_callee:int64 is_qual:bool fname:string call_args:array<
     }
     bc_call(fname call_args pos)
 }
+dispatch_param_refines=(pt0:int64 wt0:int64):>bool=>$unsafe {
+    let pt=prune(pt0)
+    let wt=prune(wt0)
+    if str_set_of(pt) not=? 0 {return representation_type(wt) =? T_STR}
+    if types.ptr[pt].kind =? 'refined' and is_int(prune(ValueHookWord(types.ptr[pt].elem))) {
+        return is_int(representation_type(wt))
+    }
+    false
+}
+dispatch_pick_wide=(wides:array<int64> args:array<int64> ufcs:bool):>int64=>$unsafe {
+    check_args_untyped(args)
+    let exact_wide:ValueHookWord=-1
+    let exact_count:ValueHookWord=0
+    let fit_wide:ValueHookWord=-1
+    let fit_count:ValueHookWord=0
+    loop w in wides {
+        let wsig=decl_infos.ptr[fn_sig_ensure(w)].sig
+        let wp=wsig.params
+        let wmut=ValueHookWord(wsig.mutmask)
+        let fits=true
+        let exact=true
+        loop i in [0..args.length) {
+            let a=args[i]
+            let param_mut=(wmut & (1 << i)) not=? 0
+            let arg_mut=has_flag(a NF_MUT)
+            if param_mut and not arg_mut {fits=false; break}
+            if not param_mut and arg_mut and not (ufcs and i =? 0) {fits=false; break}
+            let wt=prune(ValueHookWord(wp[i]))
+            let at_t=prune(ntype(a))
+            if at_t =? 0 {
+                exact=false
+                if nodes.ptr[a].kind =? 'lambda' and tkind(wt) not=? 'fn_' and tkind(wt) not=? 'cfn' and tkind(wt) not=? 'callable' {fits=false; break}
+                continue
+            }
+            if type_eq(at_t wt) {continue}
+            exact=false
+            if not can_coerce(a at_t wt) {fits=false; break}
+        }
+        if fits {
+            fit_wide=w
+            fit_count += 1
+            if exact {
+                exact_wide=w
+                exact_count += 1
+            }
+        }
+    }
+    if exact_count =? 1 {return exact_wide}
+    if exact_count =? 0 and fit_count =? 1 {return fit_wide}
+    -1
+}
 let value_dispatched:dict<int64 bool>=[]
 call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> expected:int64):>int64=>$unsafe {
     if decls.length <? 2 or args.length =? 0 or not dewy_at(nodes.ptr[n].pos) or value_dispatched.has(n) {return -1}
     loop a in args {if nodes.ptr[a].kind =? 'namedarg' or has_flag(a NF_SPREAD) {return -1}}
-    let wide:ValueHookWord=-1
-    let narrow:array<int64>=[]
+    let wides:array<int64>=[]
+    let all_narrow:array<int64>=[]
     loop d in decls {
         if decl_in_prelude(d) {return -1}
         if nkids(d) not=? args.length {continue}
@@ -695,26 +746,42 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
         if ps.length not=? args.length or decl_infos.ptr[di].sig.generic {return -1}
         let literal=false
         loop t in ps {if dispatch_values(t).length >? 0 {literal=true}}
-        if literal {narrow.push(d)}
-        else {
-            if wide >=? 0 {return -1}
-            wide=d
-        }
+        if literal {all_narrow.push(d)}
+        else {wides.push(d)}
     }
-    if wide <? 0 or narrow.length =? 0 {return -1}
+    if wides.length =? 0 or all_narrow.length =? 0 {return -1}
+    let orig_callee0=ValueHookWord(nodes.ptr[n].a)
+    let is_ufcs=(nodes.ptr[n].kind =? 'field' and orig_callee0 =? args[0]) or (orig_callee0 >? 0 and nodes.ptr[orig_callee0].kind =? 'field' and ValueHookWord(nodes.ptr[orig_callee0].a) =? args[0])
+    let wide:ValueHookWord=dispatch_pick_wide(wides args is_ufcs)
+    if wide <? 0 {return -1}
     let wsig=decl_infos.ptr[fn_sig_ensure(wide)].sig
     let wp=wsig.params
     let wmut=ValueHookWord(wsig.mutmask)
+    let narrow:array<int64>=[]
     let at:ValueHookWord=-1
-    loop d in narrow {
-        let ps=decl_infos.ptr[fn_sig_ensure(d)].sig.params
+    loop d in all_narrow {
+        let dsig=decl_infos.ptr[fn_sig_ensure(d)].sig
+        if ValueHookWord(dsig.mutmask) not=? wmut {continue}
+        let ps=dsig.params
+        let diff:ValueHookWord=-1
+        let multi=false
+        let matches_wide=true
         loop i in [0..ps.length) {
-            if prune(ValueHookWord(ps[i])) =? prune(ValueHookWord(wp[i])) {continue}
-            if dispatch_values(ps[i]).length =? 0 or (at >=? 0 and at not=? i) {return -1}
-            at=i
+            if type_eq(prune(ValueHookWord(ps[i])) prune(ValueHookWord(wp[i]))) {continue}
+            if dispatch_values(ps[i]).length >? 0 and dispatch_param_refines(ps[i] wp[i]) {
+                if diff >=? 0 {multi=true}
+                else {diff=i}
+            } else {
+                matches_wide=false
+                break
+            }
         }
+        if not matches_wide or diff <? 0 {continue}
+        if multi or (at >=? 0 and at not=? diff) {return -1}
+        at=diff
+        narrow.push(d)
     }
-    if at <? 0 or (wmut & (1 << at)) not=? 0 {return -1}
+    if at <? 0 or narrow.length =? 0 or (wmut & (1 << at)) not=? 0 {return -1}
     let ak=nodes.ptr[args[at]].kind
     if ak =? 'int_lit' or (ak =? 'str_lit' and nodes.ptr[args[at]].aux =? 0) {return -1}
     if ak =? 'unary' and nodes.ptr[ValueHookWord(nodes.ptr[args[at]].a)].kind =? 'int_lit' {return -1}
