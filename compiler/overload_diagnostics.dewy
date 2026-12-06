@@ -40,8 +40,28 @@ pattern_size=(t0:OverloadDiagWord depth:OverloadDiagWord):>OverloadDiagWord=>$un
     }
     total
 }
+# Whether member a is narrower than member b: each parameter's type the same as b's or a
+# refinement of it (an integer's of any integer type: `_:200` beside `code:int`), one at
+# least narrower. The narrower member of a call both take wins (D63). O(parameters).
+cand_narrower=(a:Cand b:Cand):>bool=>$unsafe {
+    let pa=decl_infos.ptr[a.di].sig.params
+    let pb=decl_infos.ptr[b.di].sig.params
+    if pa.length not=? pb.length or pa.length =? 0 {return false}
+    let narrower=false
+    loop i in [0..pa.length) {
+        let ta=tu_prune(OverloadDiagWord(pa[i]))
+        let tb=tu_prune(OverloadDiagWord(pb[i]))
+        if ta =? tb {continue}
+        if types.ptr[ta].kind not=? 'refined' {return false}
+        let base=tu_prune(OverloadDiagWord(types.ptr[ta].elem))
+        if base not=? tb and not (types.ptr[base].kind =? 'int_' and types.ptr[tb].kind =? 'int_') {return false}
+        narrower=true
+    }
+    narrower
+}
 call_tie_error=(n:OverloadDiagWord name:OverloadDiagWord args:array<int64> cands:array<Cand> best:OverloadDiagWord):>void=>$unsafe {
     loop index in 0.. and cd in cands {
+        if index not=? best and cand_narrower(cands[best] cd) {continue}
         let cd_gen=decl_infos.ptr[cd.di].sig.generic
         let best_gen=decl_infos.ptr[cands[best].di].sig.generic
         if index =? best or cd.cost not=? cands[best].cost or cd_gen not=? best_gen {continue}

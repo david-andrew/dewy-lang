@@ -17,7 +17,7 @@ from p"rational_lookup.dewy" import (exact_family_name)
 from p"literal_context.dewy" import (is_lit lit_default)
 from p"argument_order.dewy" import (exact_args rest_inst_binds)
 from p"rational_lookup.dewy" import (exact_members_for)
-from p"overload_diagnostics.dewy" import (generic_specificity written_int_param call_tie_error)
+from p"overload_diagnostics.dewy" import (cand_narrower generic_specificity written_int_param call_tie_error)
 from p"default_arguments.dewy" import (default_arg default_uses_params)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
@@ -550,7 +550,14 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
             else if bc_gen and cd_gen and decl_in_prelude(bc.decl) =? decl_in_prelude(cd.decl) and generic_specificity(cd) >? generic_specificity(bc) {best=ci}
         }
     }
-    if not decl_in_prelude(cands.ptr[best].decl) {call_tie_error(n name args cands best)}
+    # (`_:200` beside `code:int`, `'loud'` beside `string`: a tie the narrower member settles,
+    # overload_diagnostics cand_narrower, D63)
+    if not decl_in_prelude(cands.ptr[best].decl) {
+        loop ci in [0..cands.length) and cd in cands {
+            if ci not=? best and cd.cost =? cands.ptr[best].cost and cand_narrower(cd cands.ptr[best]) {best=ci}
+        }
+        call_tie_error(n name args cands best)
+    }
     first=cands.ptr[best]
     best
 }
