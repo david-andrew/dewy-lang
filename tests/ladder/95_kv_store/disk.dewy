@@ -21,6 +21,9 @@ DiskError:type = type of error & [message:string]
 FaultKind:type = 'append' | 'before_manifest' | 'before_cleanup'
 Fault:type = [kind:FaultKind thousandths:int64<i => 0 <=? i <? 1000>=0]
 
+# a path the user names, from the working directory
+file_at = (text:string):>Path => p"{cwd}/{text}"
+
 Disk:type = [
     root:string
     fault:Fault?=none
@@ -49,11 +52,11 @@ Disk:type = [
             let prefix = data[0..keep)
             let existing = read(name)
             if existing is? (error|Canceled) return DiskError["cannot reread {name}"]
-            let written = p"{cwd}/{path(name)}".write_bytes([existing... prefix...])
+            let written = file_at(path(name)).write_bytes([existing... prefix...])
             if written is? (error|Canceled) return DiskError["cannot write {name}"]
             return Crashed["append"]
         }
-        let file = p"{cwd}/{path(name)}"
+        let file = file_at(path(name))
         let written = file.append_bytes(bytes(text))
         if written is? (error|Canceled) return DiskError["cannot append to {name}"]
         let synced = file.sync
@@ -65,33 +68,33 @@ Disk:type = [
     # file, syncs it and renames it over the name; the directory's sync makes the
     # rename last.
     write = (name:string data:array<uint8>):>void|DiskError => {
-        let written = p"{cwd}/{path(name)}".write_bytes(data)
+        let written = file_at(path(name)).write_bytes(data)
         if written is? (error|Canceled) return DiskError["cannot write {name}"]
-        let settled = p"{cwd}/{root}".sync
+        let settled = file_at(root).sync
         if settled is? (error|Canceled) return DiskError["cannot sync {root}"]
         writes += 1
     }
 
     # The bytes of a file; a missing file reads as empty.
     read = (name:string):>array<uint8>|DiskError => {
-        let file = p"{cwd}/{path(name)}"
+        let file = file_at(path(name))
         if not file.exists return []
         let data = file.read_bytes
         if data is? (error|Canceled) return DiskError["cannot read {name}"]
         return data
     }
 
-    exists = (name:string):>bool => p"{cwd}/{path(name)}".exists
+    exists = (name:string):>bool => file_at(path(name)).exists
 
     remove = (name:string):>void|DiskError => {
-        let file = p"{cwd}/{path(name)}"
+        let file = file_at(path(name))
         if not file.exists return
         let removed = file.unlink
         if removed is? (error|Canceled) return DiskError["cannot remove {name}"]
     }
 
     list = ():>array<string>|DiskError => {
-        let names = p"{cwd}/{root}".list
+        let names = file_at(root).list
         if names is? (error|Canceled) return DiskError["cannot list {root}"]
         names.sort()
         return names
@@ -99,7 +102,7 @@ Disk:type = [
 ]
 
 open_disk = (root:string):>Disk|DiskError => {
-    let dir = p"{cwd}/{root}"
+    let dir = file_at(root)
     if not dir.exists {
         let made = dir.mkdir
         if made is? (error|Canceled) return DiskError["cannot create {root}"]

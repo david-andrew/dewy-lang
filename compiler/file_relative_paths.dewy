@@ -40,14 +40,20 @@ path_at_name=():>FileRelativeWord=>frp_id(0 "__path_at")
 # the library's working directory, `cwd`
 cwd_name=():>FileRelativeWord=>frp_id(4 "cwd")
 
-# the folder a relative path written at pos starts in: "" for a file with none
+# the folder a relative path written at pos starts in: "" for a file with none. Found once per
+# file (a path's folder needs the working directory and a normalization).
+let frp_bases:dict<int64 string>=[]
 path_base=(pos:FileRelativeWord):>string=>$unsafe {
-    let path=files.ptr[pos_file(pos)].path
+    let fi=pos_file(pos)
+    let known=frp_bases.get(fi)
+    if known isnt? none {return known ?? ""}
+    let path=files.ptr[fi].path
     let b=path as array<uint8>
     let slash=b.length - 1
     loop slash >=? 0 and b[slash] not=? b'/' {slash -= 1}
-    if slash + 1 <? b.length and b[slash + 1] =? b'<' {return ""}
-    path_dir(module_key(path cwd()))
+    let base=if slash + 1 <? b.length and b[slash + 1] =? b'<' {""} else {path_dir(module_key(path cwd()))}
+    frp_bases[fi]=base
+    base
 }
 
 # `p(text)` or `p"…"` at n, with the library's p in module pm, becomes `__path_at(text folder)`:
@@ -68,7 +74,7 @@ path_finish=(n:FileRelativeWord callee:FileRelativeWord):>void=>$unsafe {
     # (text that starts with a Path continues from that path: no folder is added)
     if nkids(n) =? 2 and leads_with_path(kid(n 0)) {
         let b=kid(n 1)
-        if nodes.ptr[b].kind =? 'str_lit' {nodes[b].op_ext=node_with_sval(nodes.ptr[b].op_ext int32(intern("")))}
+        if nodes.ptr[b].kind =? 'str_lit' {nodes[b].op_ext=node_with_sval(nodes.ptr[b].op_ext int32(frp_id(5 "")))}
     }
     # (the text is checked now: its names are bound)
     if not pos_in_lib(pos) and nkids(n) >? 0 and argv_text(kid(n 0) 0) {argv_path_warning(callee)}
