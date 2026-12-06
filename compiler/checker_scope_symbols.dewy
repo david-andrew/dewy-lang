@@ -279,6 +279,22 @@ new_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
     int64(l)
 }
 
+# Bind a local recursive lambda's own name inside its body without adding a stack slot to fns[inst].locals.
+# LF_SELF (67108864) | LF_CONST (131072) | LF_QUIET (65536) | LF_DECL (512) = 67305984.
+new_self_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
+    let inst=CheckerScopeSymbolsWord(ctxs.ptr[cx].inst)
+    let l=CheckerScopeSymbolsWord(locals.length)
+    new_local_push_slow(name t inst pos loop_serials.length)
+    locals.ptr[l].flags=int32<overflow='wrap'>(67305984)
+    if name not=? 0 {
+        let nw=CheckerScopeSymbolsWord(name)
+        let sym_id=CheckerScopeSymbolsWord(syms.length)
+        new_sym_push_slow(nw 'local' l 0)
+        push_scope_sym_slow(nw sym_id)
+    }
+    int64(l)
+}
+
 # An indexed target's forms (checker_assigns.dewy va_index, given the receiver's type bt):
 # 1 Dewy ranges made values, 2 a range of an array's elements, 3 a stepped range off an
 # n-dimensional array refused, 4 a record's soa element, part or `[]=` call, 5 an array's

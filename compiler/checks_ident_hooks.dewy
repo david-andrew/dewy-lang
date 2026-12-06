@@ -16,8 +16,9 @@ from p"checks_text.dewy" import (sym_kind_of)
 from p"checks_text.dewy" import (byte_find)
 from p"@lib/core/os.jo" import (file_exists)
 from p"@lib/core/str.jo" import (lower starts_with)
-from p"ast.jo" import (clone mk nkids2 nodes)
-from p"check.jo" import (globals locals syms)
+from p"ast.jo" import (NF_CHECKED add_flag clone mk nkids2 nodes)
+from p"check.jo" import (assign_root ctxs cx globals locals syms)
+from p"effect_contracts.dewy" import (callable_base)
 from p"checker_type_names.dewy" import (jo_type_spelling)
 from p"checker_captures.dewy" import (capture_local capture_narrowed)
 from p"checks_thin.dewy" import (jd resolve_alias)
@@ -242,4 +243,36 @@ ident_error=(n:int64 kind:int64):>void=>$unsafe {
     if sk =? 'builtin' {fatal(nodes.ptr[n].pos "'{name_of(nm)}' must be called")}
     if sk =? 'reflected' {fatal(nodes.ptr[n].pos "field descriptors cannot escape into runtime storage; use .name or .type")}
     fatal(nodes.ptr[n].pos "invalid use of '{name_of(nm)}'")
+}
+ident_self_use=(n:int64 l:int64 is_callee:bool expected:int64):>int64=>$unsafe {
+    let owner=IdentHookWord(locals.ptr[l].owner)
+    let nm=name_of(IdentHookWord(locals.ptr[l].name))
+    let inst=IdentHookWord(ctxs.ptr[cx].inst)
+    if owner not=? inst {
+        fatal(nodes.ptr[n].pos "cannot reference local recursive function '{nm}' from inside a nested closure; call it from the function itself or define '{nm}' at the top level")
+    }
+    let t=IdentHookWord(locals.ptr[l].type)
+    if t =? 0 {
+        fatal(nodes.ptr[n].pos "recursive local function '{nm}' needs an explicit result type (e.g. `:>int` or `:>void`)")
+    }
+    if n =? assign_root {
+        fatal(nodes.ptr[n].pos "cannot assign to local recursive function '{nm}' inside its own body")
+    }
+    if is_callee {
+        nodes.ptr[n].kind='fnref'
+        nodes.ptr[n].aux=int32(16)
+        nodes.ptr[n].sym=int32(owner)
+        nodes.ptr[n].type=int32(t)
+        add_flag(n NF_CHECKED)
+        last_checked=n
+        return t
+    }
+    let ft=callable_base(t)
+    if dewy_bare_fn(n false) and types.ptr[ft].kind =? 'fn_' and IdentHookWord(types.ptr[ft].nargs) =? 0 {
+        let ex=prune(expected)
+        if not (expected not=? 0 and is_fn_type(ex) and not is_fn_type(IdentHookWord(types.ptr[ft].elem))) {
+            return bare_call(n expected)
+        }
+    }
+    fatal(nodes.ptr[n].pos "local recursive function '{nm}' can only be called directly inside its own body")
 }

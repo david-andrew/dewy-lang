@@ -712,12 +712,17 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
     if ide_on and (sk =? 'struct_' or sk =? 'type_' or sk =? 'enum_') and nodes.ptr[n].a not=? 0 {ide_sym_ref(CDWord(nodes.ptr[n].a) s)}
     if sk =? 'local' or sk =? 'global' {
         let vt:CDWord=0
-        if sk =? 'local' {vt=CDWord(locals.ptr[CDWord(syms.ptr[s].ref)].type)}
+        let self_fn=false
+        if sk =? 'local' {
+            let l=CDWord(syms.ptr[s].ref)
+            self_fn=(CDWord(locals.ptr[l].flags) & 67108864) not=? 0
+            vt=CDWord(locals.ptr[l].type)
+        }
         else {
             ensure_global(CDWord(syms.ptr[s].ref) nodes.ptr[n].pos)
             vt=CDWord(globals.ptr[CDWord(syms.ptr[s].ref)].type)
         }
-        if tkind(vt) =? 'fn_' or tkind(vt) =? 'cfn' or tkind(vt) =? 'polyfn' or tkind(vt) =? 'callable' {
+        if self_fn or tkind(vt) =? 'fn_' or tkind(vt) =? 'cfn' or tkind(vt) =? 'polyfn' or tkind(vt) =? 'callable' {
             let callee=mk('ident' nodes.ptr[n].pos)
             nodes.ptr[callee].name = int32(name)
             callee_at=callee

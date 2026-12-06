@@ -536,22 +536,31 @@ fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactStat
 # A settled summary can preserve exposed roots across read-only calls.
 # Opaque/callback/hidden-helper effects still invalidate every exposed root.
 fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
+    let aux=ForgetWord(nodes.ptr[n].aux)
     let f=ForgetWord(nodes.ptr[n].sym)
+    let direct=aux =? 0
+    if aux =? 1 {
+        let ca=ForgetWord(nodes.ptr[n].a)
+        if ca >? 0 and nodes.ptr[ca].kind =? 'fnref' and nodes.ptr[ca].aux =? int32<overflow='wrap'>(16) and nodes.ptr[ca].sym >? 0 {
+            f=ForgetWord(nodes.ptr[ca].sym)
+            direct=true
+        }
+    }
     fact_forget_mutable_maps(n @s)
     # Formatting operands have already run. These bundled text sinks touch
     # runtime output buffers only, never a program's global or lent places.
     # Keep their full I/O/cost effects; this is solely a write-footprint rule.
-    if nodes.ptr[n].aux =? 0 and fact_text_sink(f) {fact_forget(@s n 'call' text_sink=true lib_only=mem_wanted()); return}
+    if aux =? 0 and fact_text_sink(f) {fact_forget(@s n 'call' text_sink=true lib_only=mem_wanted()); return}
     # (so does a library function that takes only plain values, `polygon(points
     # color)` or `w.bodies_at(p)` sorting with its own callback: the program's
     # places are out of its reach, where memberships are held: fact_reach_free)
-    if nodes.ptr[n].aux =? 0 and mem_wanted() and fact_reach_free(f) {fact_forget(@s n 'call' lib_only=true); return}
+    if aux =? 0 and mem_wanted() and fact_reach_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (and a program's function given only values that writes no place of the program's,
     # `nearest_rock(g.field t)`: facts_membership mem_global_free)
-    if nodes.ptr[n].aux =? 0 and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(@s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
+    if direct and mem_wanted() and checked_call_mutmask(n) =? 0 and not fact_owner_in_lib() and not fact_fn_in_lib(f) and fact_exposed_holder(@s) and fact_opaque_callee(f) and mem_global_free(f) {fact_forget(@s n 'call' lib_only=true); return}
     # (a callee opaque by its signature forgets the same exposed roots its
     # summary would: its call tree is not visited for it)
-    if nodes.ptr[n].aux =? 0 and f >? 0 and f <? fns.length and not (fns.ptr[f].body not=? 0 and fns.ptr[f].state not=? 2) and effect_signature_opaque(f fact_call_facts_on and fact_summary_owner =? 0) {
+    if direct and f >? 0 and f <? fns.length and not (fns.ptr[f].body not=? 0 and fns.ptr[f].state not=? 2) and effect_signature_opaque(f fact_call_facts_on and fact_summary_owner =? 0) {
         # A reviewed library class writes only its mutable actuals. With
         # none, allocator/bookkeeping opacity cannot change caller places.
         # Reuse the cached contract, O(1); do not walk a runtime call tree.
@@ -562,15 +571,15 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     }
     # (a return summary's run does not settle callee effect rows for itself:
     # a callee not yet settled forgets every exposed root, as an opaque call)
-    if fact_summary_owner not=? 0 and nodes.ptr[n].aux =? 0 and f >? 0 and f <? effect_summaries.length and not effect_summaries.ptr[f].done {
+    if fact_summary_owner not=? 0 and direct and f >? 0 and f <? effect_summaries.length and not effect_summaries.ptr[f].done {
         fact_forget_call(@s n 'call')
         return
     }
     # (a call can change only exposed roots and its place arguments: with
     # neither bound here, its effect row has nothing to tell this state)
-    if nodes.ptr[n].aux =? 0 and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(@s) {return}
-    if fact_probe_on and nodes.ptr[n].aux =? 0 {fact_probe_note(f)}
-    if nodes.ptr[n].aux not=? 0 or not effects_demand(f true) {
+    if direct and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(@s) {return}
+    if fact_probe_on and direct {fact_probe_note(f)}
+    if not direct or not effects_demand(f true) {
         fact_forget_call(@s n 'call')
         return
     }

@@ -6,7 +6,7 @@ from p"checker_types.dewy" import (TypeInfo TK)
 from p"checker_state.dewy" import (Local Global FnInst FnCtx live_body_user_globals live_body_global_mod)
 from p"type_inference.dewy" import tu_prune
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_effects xl_exact_measure xl_last)
-from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error)
+from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error ident_self_use)
 # A name read as a value, once its binding is found: a local (narrowed, captured and
 # marked read), a global (initialized on demand, its first-use order and narrowed
 # paths), a constant, a function, a type or a module; then bare function values and
@@ -120,7 +120,7 @@ xj_local_slow=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
 xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
     let lp=xj_locals[0].ptr + l00
     let fl=XJWord(lp[0].flags)
-    if (fl & 2056) =? 0 and not views {
+    if (fl & 67110920) =? 0 and not views {
         let c=xj_context[0]
         if XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[c].inst) {
             if n not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
@@ -178,7 +178,10 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     if xj_ide[0] and kind not=? 3 {ident_ide_ref(n s)}
     xj_nodes[0].ptr[n].aux=int32<overflow='wrap'>(kind)
     let t:XJWord=0
-    if kind =? 1 {t=xj_local(n ref flags & 1 not=? 0)}
+    if kind =? 1 {
+        if (XJWord(xj_locals[0].ptr[ref].flags) & 67108864) not=? 0 {return [type=ident_self_use(n ref is_callee expected) bypass=true]}
+        t=xj_local(n ref flags & 1 not=? 0)
+    }
     else if kind =? 2 {
         let bypass=false
         t=xj_global(n ref expected flags & 2 not=? 0 @bypass)
@@ -203,7 +206,7 @@ xj_ident=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord)
     if kind =? 1 and not xj_ide[0] and (flags & 1) =? 0 {
         let lp=xj_locals[0].ptr + ref
         let fl=XJWord(lp[0].flags)
-        if (fl & 2056) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {
+        if (fl & 67110920) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {
             let t=XJWord(lp[0].type)
             if xj_tk_special_p[int64(((xj_types[0].ptr + t) as ptr<uint8>)[0])] =? uint8(0) and not xl_exact_measure[0] {
                 let nhdr=(xj_nodes as ptr<ptr<int64>>)[0]

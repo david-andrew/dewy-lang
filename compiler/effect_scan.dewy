@@ -1118,9 +1118,15 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         effect_isolation_block(f IsolationReason.node n);
         return 1
     }
+    let self_callee:EffectScanWord=0
     if aux =? 1 {
-        effect_indirect(f n);
-        return 1
+        let ca=EffectScanWord(nodes.ptr[n].a)
+        if ca >? 0 and nodes.ptr[ca].kind =? 'fnref' and nodes.ptr[ca].aux =? int32<overflow='wrap'>(16) and nodes.ptr[ca].sym >? 0 {
+            self_callee=EffectScanWord(nodes.ptr[ca].sym)
+        } else {
+            effect_indirect(f n);
+            return 1
+        }
     }
     # (a builtin floor `//` or `%` on words is the inline word operation; only
     # a divisor not proven nonzero can fail)
@@ -1133,8 +1139,8 @@ es_slow_call=(f:EffectScanWord n:EffectScanWord):>int64=>$unsafe {
         loop j in [0..nkids(n)) {effect_scan_node(f kid(n j));}
         return 1
     }
-    if aux =? 0 {
-        let g:EffectScanWord=EffectScanWord(nodes.ptr[n].sym)
+    if aux =? 0 or self_callee >? 0 {
+        let g:EffectScanWord=if self_callee >? 0 {self_callee} else {EffectScanWord(nodes.ptr[n].sym)}
         let routes:array<PlaceIdentity>=[]
         if g <=? 0 or g >=? effect_limit {
             effect_opaque(f n);

@@ -166,6 +166,7 @@ IDENT_JO = {
         'ident_bare_value': 'ident_bare_value = (n: int, t: int, local: bool, is_callee: bool, expected: int) -> int: xj_bare_host(n, t, local, is_callee, expected)',
         'ident_type_use': 'ident_type_use = (n: int, t: int, is_callee: bool, expected: int) -> int: xj_type_use_host(n, t, is_callee, expected)',
         'ident_error': 'ident_error = (n: int, kind: int): xj_error_host(n, kind)',
+        'ident_self_use': 'ident_self_use = (n: int, l: int, is_callee: bool, expected: int) -> int: 0',
     },
     'check.jo': {
         'narrowed_var': 'narrowed_var = (l: int) -> int: xj_narrowed_host(l)',

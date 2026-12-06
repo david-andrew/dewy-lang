@@ -1239,7 +1239,31 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     release_arg_snapshots(snaps);
     return finish_call(ret rv rslot)
 }
+gen_self_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$unsafe {
+    let ft=callable_base(ntype(callee))
+    let ret:LGWord=LGWord(types.ptr[ft].elem)
+    let known:LGWord=LGWord(nodes.ptr[callee].sym)
+    let rslot:LGWord=-1
+    let argv:array<int64>=[]
+    if vc(ret) =? VC_AGG {
+        rslot=new_temp(ret)
+        argv.push(e_slot(rslot));
+    }
+    argv.push(env_v);
+    let pts:array<int64>=[]
+    loop i in [0..LGWord(types.ptr[ft].nargs)) {pts.push(targ(ft i));}
+    let mark=copy_backs.length
+    let snaps=arg_snapshots.length
+    call_args(args pts LGWord(types.ptr[ft].mutmask) @argv order = order);
+    if refine_active {refine_gen_args(args argv if vc(ret) =? VC_AGG {2} else {1} LGWord(types.ptr[ft].mutmask));}
+    if ib_len_var.length >? 0 {ib_len_clear()}
+    let rv=e_call(lf_of_inst(known) argv ret_vt(ret))
+    copy_back(mark);
+    release_arg_snapshots(snaps);
+    return finish_call(ret rv rslot)
+}
 gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$unsafe {
+    if nodes.ptr[callee].kind =? 'fnref' and nodes.ptr[callee].aux =? 16 {return gen_self_call(callee args order)}
     let ft=callable_base(ntype(callee))
     let ret:LGWord=LGWord(types.ptr[ft].elem)
     let source=callee
@@ -1439,6 +1463,13 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
 gen_fnref=(e:LGWord):>Val=>$unsafe {
     let f:LGWord=LGWord(nodes.ptr[e].sym)
     parallel_direct(f nodes.ptr[e].pos);
+    if nodes.ptr[e].aux =? 16 {
+        let s=new_slot(closure_size() ptr_size)
+        let a=e_slot(s)
+        e_store(a 0 e_faddr(lf_of_inst(f)) ptr_size);
+        e_store(a ptr_size env_v ptr_size);
+        return Val[a false s]
+    }
     if nodes.ptr[e].aux =? 2 {
         let source=gen_expr(LGWord(nodes.ptr[e].a))
         borrow(source ntype(LGWord(nodes.ptr[e].a)));

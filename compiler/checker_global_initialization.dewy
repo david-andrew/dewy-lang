@@ -30,7 +30,7 @@ from p"checker_binding_inputs.dewy" import (check_binding_input)
 from p"types.jo" import (T_MATH_INT T_STR has_var prune targ tkind types)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_RDONLY add_flag clone has_flag kid kids nkids nodes set_list)
 from p"coerce_expression.dewy" import (coerce)
-from p"checker_state.dewy" import (live_psite_fn psite_pause psite_resume)
+from p"checker_state.dewy" import (lambda_self_name lambda_self_node lambda_self_pos live_psite_fn psite_pause psite_resume)
 
 GlobalInitWord:type=int64<overflow='wrap'>
 
@@ -108,7 +108,22 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
             global_place_decl(d)
             if t =? 0 and dewy_at(nodes.ptr[d].pos) {tk_unit=tk_literal_unit(GlobalInitWord(nodes.ptr[d].b))}
             if t =? 0 and nodes.ptr[GlobalInitWord(nodes.ptr[d].b)].kind =? 'array' {t=list_expected(0 nodes.ptr[d].pos)}
-            let et=values_init(GlobalInitWord(nodes.ptr[d].b) t)
+            let init_b=GlobalInitWord(nodes.ptr[d].b)
+            let et:GlobalInitWord=0
+            if dewy_at(nodes.ptr[d].pos) and init_b >? 0 and nodes.ptr[init_b].kind =? 'lambda' and (GlobalInitWord(nodes.ptr[init_b].flags) & 64) =? 0 and nodes.ptr[d].name not=? 0 {
+                let prev_node=lambda_self_node
+                let prev_name=lambda_self_name
+                let prev_pos=lambda_self_pos
+                lambda_self_node=init_b
+                lambda_self_name=GlobalInitWord(nodes.ptr[d].name)
+                lambda_self_pos=nodes.ptr[d].pos
+                et=values_init(init_b t)
+                lambda_self_node=prev_node
+                lambda_self_name=prev_name
+                lambda_self_pos=prev_pos
+            } else {
+                et=values_init(init_b t)
+            }
             nodes[d].b = int32<overflow='wrap'>(last_checked)
             if quat_nodes.has(GlobalInitWord(nodes.ptr[d].b)) {quat_globals[g] = true}
             if t not=? 0 {nodes[d].b = int32<overflow='wrap'>(coerce(GlobalInitWord(nodes.ptr[d].b) t))}

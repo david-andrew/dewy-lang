@@ -4,8 +4,8 @@ from p"literal_context.dewy" import (lit_default)
 from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_block_entries.dewy" import (check_block)
-from p"checker_scope_symbols.dewy" import (new_local scope_mark scope_reset sym_mark_now sym_reclaim)
-from p"ast.jo" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_RECORD NF_VOID add_flag clone has_flag kid kids nkids nodes)
+from p"checker_scope_symbols.dewy" import (new_local new_self_local scope_mark scope_reset sym_mark_now sym_reclaim)
+from p"ast.jo" import (NF_GENERIC NF_LANG_BODY NF_LOOPCOUNT NF_LITERAL NF_MUT NF_RECORD NF_VOID add_flag clone has_flag kid kid2 kids nkids nkids2 nodes)
 from p"ast_rest.dewy" import (lambda_captures)
 from p"check.jo" import (LF_CAPTURE LF_MUTPARAM LF_PARAM SINK_BODY check_scopes ctxs cx fns locals sink_body_mode sink_fn sink_lambda_pack sink_no_tuple sink_want_elem sink_want_n sinks syms type_exposures)
 from p"checker_bodies.dewy" import (cb_nested_binds cb_nested_exposed cb_nested_vars)
@@ -13,7 +13,7 @@ from p"checker_place_escapes.dewy" import (returned_place)
 from p"checker_body_end.dewy" import (void_arm_end)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_sinks.dewy" import (pack_written sink_body_kind sink_pack_body sink_written)
-from p"checker_state.dewy" import (FnCtx live_body_global_mod live_body_indexes live_body_user_globals psite_begin psite_end psite_pause psite_resume)
+from p"checker_state.dewy" import (FnCtx lambda_self_name lambda_self_node lambda_self_pos live_body_global_mod live_body_indexes live_body_user_globals psite_begin psite_end psite_pause psite_resume)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"checks_stmt_hooks.dewy" import (body_result_throws)
 from p"checks_thin.dewy" import (push_type_params resolve_result_type set_block_value)
@@ -23,12 +23,53 @@ from p"expr.jo" import (capture_decl)
 from p"refine.jo" import (refine_active refine_bindings)
 from p"refine_metadata.dewy" import (ref_validate_signature)
 from p"refine_rare.dewy" import (ref_decl_mask)
-from p"type_ops.dewy" import (dt is_values mk_var unify)
+from p"type_ops.dewy" import (decl_fn_labels dt is_values mk_fn mk_var unify)
 from p"types.jo" import (T_NEVER T_VOID has_var prune targ tkind type_binds types var_counter)
-from p"node_store.dewy" import (node_aux2)
+from p"node_store.dewy" import (node_aux2 node_d)
 from p"nd_contract_ops.dewy" import (nd_has_shape nd_lambda_return_shape)
 
 LambdaBodyWord:type=int64<overflow='wrap'>
+# Scan an unchecked lambda body for calls or references to its own binding name.
+# O(body nodes), demanded only when a named vardecl directly binds a non-generic lambda.
+lambda_self_mention=(n:LambdaBodyWord name:LambdaBodyWord @called:bool @referenced:bool):>void=>$unsafe {
+    if n <=? 0 or called {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'fn_' or k =? 'struct_' or k =? 'enum_' or k =? 'tname' or k =? 'tarray' or k =? 'tmap' or k =? 'ttuple' or k =? 'topt' or k =? 'tptr' or k =? 'tfn' or k =? 'tunion' or k =? 'trecord' or k =? 'tquantity' or k =? 'trefined' or k =? 'typealias' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'str_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'pwild' {return}
+    if k =? 'ident' {
+        if LambdaBodyWord(nodes.ptr[n].name) =? name {referenced=true}
+        return
+    }
+    let a=LambdaBodyWord(nodes.ptr[n].a)
+    if k =? 'call' and a >? 0 and nodes.ptr[a].kind =? 'ident' and LambdaBodyWord(nodes.ptr[a].name) =? name {
+        called=true
+        referenced=true
+        return
+    }
+    if a >? 0 {lambda_self_mention(a name @called @referenced)}
+    if called {return}
+    let b=LambdaBodyWord(nodes.ptr[n].b)
+    if b >? 0 {lambda_self_mention(b name @called @referenced)}
+    if called {return}
+    if k not=? 'for_' {
+        let c=LambdaBodyWord(nodes.ptr[n].c)
+        if c >? 0 {lambda_self_mention(c name @called @referenced)}
+        if called {return}
+        if k not=? 'partial' {
+            let d=LambdaBodyWord(node_d(nodes.ptr[n].op_ext))
+            if d >? 0 {lambda_self_mention(d name @called @referenced)}
+            if called {return}
+        }
+    }
+    loop i in [0..nkids(n)) {
+        lambda_self_mention(kid(n i) name @called @referenced)
+        if called {return}
+    }
+    loop i in [0..nkids2(n)) {
+        lambda_self_mention(kid2(n i) name @called @referenced)
+        if called {return}
+    }
+}
+
 check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):>void=>{
     let zi_slot=@live_body_indexes
     let zg_slot=@live_body_user_globals
@@ -122,6 +163,40 @@ check_lambda_body=(f:LambdaBodyWord lam:LambdaBodyWord ret_hint:LambdaBodyWord):
         ctxs[context].infer_ret=true
     }
     let body=LambdaBodyWord(fns[f].body)
+    if lambda_self_node =? lam and lambda_self_name not=? 0 {
+        let self_name=LambdaBodyWord(lambda_self_name)
+        let self_pos=LambdaBodyWord(lambda_self_pos)
+        lambda_self_node=0
+        lambda_self_name=0
+        lambda_self_pos=0
+        let shadowed=false
+        loop i in [0..nkids(lam)) {
+            if LambdaBodyWord(nodes[kid(lam i)].name) =? self_name {shadowed=true; break}
+        }
+        if not shadowed {
+            let called=false
+            let referenced=false
+            lambda_self_mention(body self_name @called @referenced)
+            let bind_self=called
+            if not bind_self and referenced {
+                let outer=lookup(self_name)
+                if outer =? 0 or (nkids(lam) =? 0 and syms[outer].kind =? 'fns') {bind_self=true}
+            }
+            if bind_self {
+                let self_ret:LambdaBodyWord=if declared not=? 0 {declared} else if ret_hint not=? 0 and not has_var(prune(ret_hint)) {prune(ret_hint)} else {0}
+                let self_ft:LambdaBodyWord=0
+                if self_ret not=? 0 {
+                    let mm:LambdaBodyWord=0
+                    loop i in [0..nkids(lam)) {
+                        if has_flag(kid(lam i) NF_MUT) {mm |= LambdaBodyWord(1) << i}
+                    }
+                    let lang_body=has_flag(lam NF_LANG_BODY)
+                    self_ft=mk_fn(fns[f].ptypes self_ret mm decl_fn_labels(lam) 0 fns[f].pack not=? 0 and not lang_body)
+                }
+                new_self_local(self_name self_ft self_pos);
+            }
+        }
+    }
     let infer=ctxs[context].infer_ret
     let want=infer or tkind(LambdaBodyWord(ctxs[context].ret)) not=? 'void_'
     let exp:LambdaBodyWord=0
