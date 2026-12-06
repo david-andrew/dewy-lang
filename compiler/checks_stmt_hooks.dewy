@@ -80,7 +80,9 @@ from p"temperature_ops.dewy" import (temperature_binding)
 from p"types.jo" import (T_INT T_MATH_INT T_NONE structs fields T_FLOAT T_NEVER is_int is_union prune telem tkind types union_members)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"type_properties.dewy" import (tp_type_has_fn)
-from p"type_ops.dewy" import (dt is_soa)
+from p"type_ops.dewy" import (dt is_soa is_values)
+from p"type_inference.dewy" import (tu_unify)
+from p"checker_values.dewy" import (values_init)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -731,4 +733,34 @@ zonk_copy_warnings=(f:int64):>void=>{
 zonk_definite=(body:int64 mark:int64):>void=>{
     da_check_fn(body mark)
     return
+}
+
+# `return (grid size)`, `return grid, size` (decided 2026-12-06): statement s returns the
+# group a, held as a binding holds one, its values of any types, when the result is
+# inferred or written as a group; false otherwise (an error at s). O(values).
+return_values=(s:int64 a:int64 ret:int64 infer:bool):>bool=>$unsafe {
+    if not ((infer and tkind(prune(ret)) =? 'var') or is_values(prune(ret))) {return false}
+    let t=values_init(a (if is_values(prune(ret)) {prune(ret)} else {0}) false)
+    nodes.ptr[s].a=int32<overflow='wrap'>(last_checked)
+    tu_unify(ret t)
+}
+# `:>(int string) => {1 "a"}`: the values a block expresses last, one per value of a written
+# group result of different types, are its result as `return 1, "a"` gives it (decided
+# 2026-12-06). Statements before them stay as they are. O(statements).
+body_values_group=(body:int64 count:int64):>void=>$unsafe {
+    let n=nkids(body)
+    if count <? 2 or n <? count {return}
+    let ks=kids(body)
+    loop i in [n - count..n) {if nodes.ptr[ks[i]].kind not=? 'exprstmt' {return}}
+    let group=mk('tuple' nodes.ptr[ks[n - count]].pos)
+    nodes.ptr[group].aux=int32<overflow='wrap'>(7)
+    let items:array<int64>=[]
+    loop i in [n - count..n) {items.push(StmtHookWord(nodes.ptr[ks[i]].a))}
+    set_list(group items)
+    let ret=mk('return_' nodes.ptr[ks[n - count]].pos)
+    nodes.ptr[ret].a=int32<overflow='wrap'>(group)
+    let keep:array<int64>=[]
+    loop i in [0..n - count) {keep.push(ks[i])}
+    keep.push(ret)
+    set_list(body keep)
 }

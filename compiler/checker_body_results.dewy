@@ -6,12 +6,12 @@ from p"node_store.dewy" import Node
 from p"checker_types.dewy" import (TypeInfo TK)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (FnInst FnCtx)
-from p"type_inference.dewy" import (tu_prune tu_unify tu_zonk)
+from p"type_inference.dewy" import (tu_prune tu_targ tu_unify tu_zonk)
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_body_end.dewy" import (void_arm_end)
 from p"checks_thin.dewy" import (never_skip_result)
 from p"checks_place_updates.dewy" import (shape_result_value)
-from p"checks_stmt_hooks.dewy" import (body_result_entry body_result_init body_result_check stmt_terminates body_result_throws body_result_hint body_result_error)
+from p"checks_stmt_hooks.dewy" import (body_result_entry body_result_init body_result_check stmt_terminates body_result_throws body_result_hint body_result_error body_values_group)
 # A function body's result obligations: an inferred result from its value, its end
 # or nothing; a declared result given on every path; `never` functions not finishing;
 # inferred throws finished. Work is O(1) beyond checking the body and the demanded
@@ -82,6 +82,19 @@ xe_body=(f:XEWord decl:XEWord):>void=>$unsafe {
     if not infer {exp=xe_ret()}
     # (a shaped constructor as the value takes the written result's dimensions)
     if not infer and xe_count(body) >? 0 and xe_nodes[0].ptr[xe_kid(body xe_count(body) - 1)].kind =? 'exprstmt' {shape_result_value(xe_value(body))}
+    # (`:>(int string) => (1 "a")`: a group of values of different types written last is the
+    # result as `return (1 "a")` gives it, held as a binding holds it, decided 2026-12-06)
+    if not infer and xe_count(body) >? 0 {
+        let last=xe_kid(body xe_count(body) - 1)
+        let rt=tu_prune(xe_ret())
+        if xe_nodes[0].ptr[last].kind =? 'exprstmt' and xe_types[0].ptr[rt].kind =? 'tuple' and xe_types[0].ptr[rt].sign {
+            let v=XEWord(xe_nodes[0].ptr[last].a)
+            let mixed=false
+            loop i in [1..XEWord(xe_types[0].ptr[rt].nargs)) {if tu_prune(tu_targ(rt i)) not=? tu_prune(tu_targ(rt 0)) {mixed=true}}
+            if mixed and xe_nodes[0].ptr[v].kind =? 'tuple' and xe_nodes[0].ptr[v].aux =? 7 {xe_nodes[0][last].kind='return_'}
+            else if mixed {body_values_group(body XEWord(xe_types[0].ptr[rt].nargs))}
+        }
+    }
     let bt=body_result_check(f decl body infer want exp)
     let r=tu_prune(xe_ret())
     let n=xe_count(body)

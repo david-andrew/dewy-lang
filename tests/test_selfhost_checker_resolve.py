@@ -93,8 +93,8 @@ pack_count = (n: int) -> int:
 contract = (n: int, base: int, ps: int[], labels: int[], mask: int) -> int:
     events.push("contract:{n}:{base}:{ps}:{labels}:{mask}:{binders.formals}:{binders.self}")
     base
-pack_error = (n: int, i: int, t: int, first: int):
-    print("pack:{n}:{i}:{t}:{first}")
+pack_error = (n: int):
+    print("pack:{n}")
     exit(17)
 resolve_input = CheckerResolveInput(&nodes, &lists, &types, &names, &binders, &refine, &values_ok, &pack_ok, &T_VOID, &T_INT)
 resolve_binding = checker_resolve_bind(&resolve_input)
@@ -207,7 +207,7 @@ RESOLVE_JO = {
         'resolve_type_map_decl': 'resolve_type_map_decl = (tn: int) -> int: map_decl(tn)',
         'pack_result_count': 'pack_result_count = (tn: int) -> int: pack_count(tn)',
         'resolve_type_contract': 'resolve_type_contract = (tn: int, base: int, ps: int[], names: int[], mm: int) -> int: contract(tn, base, ps, names, mm)',
-        'resolve_type_pack_error': 'resolve_type_pack_error = (tn: int, i: int, t: int, first: int): pack_error(tn, i, t, first)',
+        'resolve_type_pack_error': 'resolve_type_pack_error = (tn: int): pack_error(tn)',
     },
     'types.jo': {
         'policy_int': 'policy_int = (base: int, policy: int, pos: int) -> int: policy_type(base, policy, pos)',
@@ -284,7 +284,7 @@ def test_checker_resolve_record_errors(compiler, tmp_path, duplicate):  # noqa: 
     assert compare(compiler, tmp_path, False, driver, 17).startswith(f'error:{error}:'.encode())
 
 
-@pytest.mark.parametrize('allowed,same', [(False, True), (True, False)])
+@pytest.mark.parametrize('allowed,same', [(False, True)])
 def test_checker_resolve_pack_errors(compiler, tmp_path, allowed, same):  # noqa: F811
     driver = DRIVER.split('main = ():')[0] + f'''main = ():
     prepare()

@@ -157,12 +157,20 @@ many, each of the written type, as statements of its own block: a value in a
 loop or a branch, or from a call whose count is not written, has no fixed count
 and is an error, as are more or fewer values. A call of such a function behaves
 like a call of an inferred one (collected, `[pair()]`, or an error in a
-one-value place). The values share one type for now; `(int64 string)` is an
-error. Parenthesized values are a type only as a function's result or as a
-binding's whole type, `let p:(int64 int64) = …` (where the types may differ,
-`(int64 string)`, as a group's).
-*Flagged: one type per group and the static count are conservative choices;
-both are reversible.*
+one-value place). The values may have different types (decided 2026-12-06):
+`:>(int64 string)` gives its group as a binding holds one, the values the body ends with or
+a `return` giving it, and the caller takes it apart, `(a b) = f()`. Parenthesized
+values are a type only as a function's result or as a binding's whole type,
+`let p:(int64 int64) = …` (where the types may differ, `(int64 string)`, as a
+group's).
+*Flagged: the static count is a conservative choice; reversible.*
+
+**Several values return as they bind** (decided 2026-12-06): `return (grid size)`
+and `return grid, size` (`,` is sugar for the parenthesized group) end the function
+giving both, of any types, as `p = (grid size)` holds them: an expression behaves
+the same across a function boundary as it does directly. The function's result is
+the group, `(array<int> int)`; `(g n) = f()` takes it apart, and `x = f()` holds it.
+A `[a b]` tuple stays one value.
 
 `return value` gives back that one value and ends the function. A function that
 expresses values before its end and also uses `return value` is an error for

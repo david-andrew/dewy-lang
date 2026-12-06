@@ -44,7 +44,6 @@ from p"checks_call_hints.dewy" import (a_type)
 from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_let bc_stmt bc_str)
 from p"ide.jo" import (ide_on)
 from p"lexer_errors.dewy" import (tok_text_at)
-from p"expr_source_hints.dewy" import (written_group)
 from p"refine.jo" import (ref_nd_receivers)
 from p"refine_metadata.dewy" import (ref_dependent_ancestor refine_storage representation_type ref_storage_contract)
 from p"refine_ops.dewy" import (copy_checked ref_nd_receiver)
@@ -668,11 +667,10 @@ sink_pack_error=(n:int64 f:int64):>void=>$unsafe {
     let ln=line_col(fns.ptr[f].pack)[0]
     fatal(nodes.ptr[n].pos "'{name}' gives several values (its body expresses one before its end, at line {ln}), and only one is taken here: collect them, `[{name}(...)]`, or attach `;` to each value its body should discard, `f();`")
 }
-# An explicit return takes one value. A typed tuple keeps each position's
-# type even when the enclosing function infers its result and thrown errors.
+# `return a, b` in a function whose written result is not that group: the written
+# result says what one return gives, so the group needs it written as a group.
 return_group_error=(group:AssignHookWord):>void=>$unsafe {
     let pos=nodes.ptr[group].pos
-    let source=written_group(pos "")
     let t=prune(values_init(group 0))
     let count=AssignHookWord(types.ptr[t].nargs)
     let binders:array<string>=[]
@@ -690,12 +688,11 @@ return_group_error=(group:AssignHookWord):>void=>$unsafe {
         parts.push(dt_named(targ(t i)))
     }
     let pattern=join(binders " ")
-    let values=if source =? "" {pattern} else {__str_slice(source 1 (source as array<uint8>).length - 1)}
     let decl=AssignHookWord(fns.ptr[AssignHookWord(ctxs[cx].inst)].decl)
     let fn=if decl not=? 0 and nodes.ptr[decl].name >? 0 {name_of(AssignHookWord(nodes.ptr[decl].name))} else {"f"}
     let args=if decl not=? 0 and nkids(decl) >? 0 {"..."} else {""}
-    err_notes.push([(-1) "help: return a tuple with `return [{values}] as [{join(parts " ")}]`, then unpack it with `[{pattern}] = {fn}({args}) or_throw`"])
-    fatal(pos "this gives {count} values, and an explicit return takes one")
+    err_notes.push([(-1) "help: write the result as the group, `:>({join(parts " ")})`, or leave it out; a caller unpacks it with `({pattern}) = {fn}({args})`"])
+    fatal(pos "this gives {count} values, and '{fn}' is written to return {dt(prune(AssignHookWord(ctxs[cx].ret)))}")
 }
 sink_values_error=(n:int64 t:int64):>void=>$unsafe {
     let count=AssignHookWord(types.ptr[prune(t)].nargs)

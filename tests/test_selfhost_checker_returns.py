@@ -155,6 +155,7 @@ RETURN_JO = {
         'union_has_void': 'union_has_void = (t: int) -> bool: xt_void_member(t)',
         'return_void_value': 'return_void_value = (s: int, rt: int): xt_void_value(s, rt)',
         'return_error': 'return_error = (s: int, t: int, code: int): xt_error(s, t, code)',
+        'return_values': 'return_values = (s: int, a: int, ret: int, infer: bool) -> bool: false',
     },
     'errors.jo': {
         'infer_throw': 'infer_throw = (s: int, t0: int) -> bool: xt_thrown(s, t0)',

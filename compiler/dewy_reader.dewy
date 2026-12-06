@@ -12206,7 +12206,23 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             let n:int64=node_mk(@reader_nodes 'return_' pos)
             let rp=reader_ctx.tokens.ptr + reader_ctx.at
             if not rp[0].newline and rp[0].symbol not=? 'rbrace' and rp[0].symbol not=? 'semi' and dn_can_start(@reader_ctx.tokens reader_ctx.at) {
+                # (`return grid, size`: `,` is the group `(grid size)`, decided 2026-12-06)
+                let saved_comma:bool=reader_ctx.flags.comma_stop
+                reader_ctx.flags.comma_stop = true
                 let value:int64=rd_dc_expr(@reader_ctx @reader_nodes 0)
+                if value not=? 0 and reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'comma' {
+                    let values:array<int64>=[value]
+                    loop value not=? 0 and rd_dn_accept(@reader_ctx 'comma') {
+                        value = rd_dc_expr(@reader_ctx @reader_nodes 0)
+                        values.push(value)
+                    }
+                    if value not=? 0 {
+                        value = node_mk(@reader_nodes 'tuple' pos)
+                        reader_nodes.ptr[value].aux = int32(7)
+                        node_set_list(@reader_nodes @reader_ctx.stores.lists[0] value values);
+                    }
+                }
+                reader_ctx.flags.comma_stop = saved_comma
                 if (value =? 0) {
                     return 0
                 }

@@ -287,7 +287,11 @@ values: `pair = () => { 1 2 }` or `pair = () => (1 2)` makes `[pair()]` `[1 2]`.
 body must express exactly that many, in its own block. `@pair` keeps it, with the
 count, in its type, `(():>(int64 int64))`, so a call through it gives that many
 values too (`f = @pair; add(f)` fills both parameters). A fixed number of values
-is returned in place, with no array.
+is returned in place, with no array. Several values also return as they bind:
+`return (grid size)` and `return grid, size` (`,` is the parenthesized group) give
+both, of any types, as `p = (grid size)` holds them, and the caller takes them apart
+with `(g n) = f()`; a written result may mix types, `:>(array<int> int)`, given last
+or by `return`.
 
 `{ ... }` is a scoped block and `( ... )` an unscoped one; either may stand wherever an
 expression block may. Names declared inside braces stay inside; names declared inside
