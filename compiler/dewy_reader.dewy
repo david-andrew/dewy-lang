@@ -1094,7 +1094,7 @@ rd_dc_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
             nd[0].ival = int64(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
             nd[0].flags = int32<overflow='wrap'>(NF_LITERAL)
             return n
-        } else if slen >? 1 and slen <=? 18 and not (bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+        } else if slen >? 1 and slen <=? 18 and bytes[first] not=? b'0' {
             let value:uint64<overflow='wrap'>=0
             let ok=true
             let k:int64<overflow='wrap'>=first
@@ -1112,8 +1112,12 @@ rd_dc_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
                 return n
             }
         }
-        if (((first + 1) <? stop) and (bytes[first] =? b'0')) and (bytes[(first + 1)] =? b'd') {
-            first += 2
+        if (((first + 1) <? stop) and (bytes[first] =? b'0')) {
+            if (bytes[(first + 1)] =? b'd') {
+                first += 2
+            } else {
+                rd_dc_octal_habit(@reader_ctx first stop pos);
+            }
         }
         let value:uint64=0
         let wide:bool=false
@@ -4410,7 +4414,7 @@ rd_dc_expr_int=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
     let stop:int64<overflow='wrap'>=opening_p[0].stop
     let slen:int64<overflow='wrap'>=stop - first
     let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
-    if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+    if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[first] =? b'0') {
         let value:uint64<overflow='wrap'>=0
         let ok=true
         if slen =? 1 {
@@ -4748,7 +4752,7 @@ rd_dc_expr_field=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
                                     if l4 =? 1 {
                                         iv4=int64(uint8<overflow='wrap'>(bytes[f4]) - uint8<overflow='wrap'>(b'0'))
                                         r_ok=true
-                                    } else if l4 >=? 2 and l4 <=? 18 and not (bytes[f4] =? b'0' and bytes[f4 + 1] =? b'd') {
+                                    } else if l4 >=? 2 and l4 <=? 18 and bytes[f4] not=? b'0' {
                                         let v4:uint64<overflow='wrap'>=0
                                         let ok4=true
                                         let kk4:int64<overflow='wrap'>=f4
@@ -4860,7 +4864,7 @@ rd_dc_expr_bin=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
         let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
         if l0 =? 1 {
             iv0=int64(uint8<overflow='wrap'>(bytes[f0]) - uint8<overflow='wrap'>(b'0'))
-        } else if l0 >=? 2 and l0 <=? 18 and not (bytes[f0] =? b'0' and bytes[f0 + 1] =? b'd') {
+        } else if l0 >=? 2 and l0 <=? 18 and bytes[f0] not=? b'0' {
             let v0:uint64<overflow='wrap'>=0
             let kk:int64<overflow='wrap'>=f0
             loop kk <? s0 {
@@ -4886,7 +4890,7 @@ rd_dc_expr_bin=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int6
         let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
         if l2 =? 1 {
             iv2=int64(uint8<overflow='wrap'>(bytes[f2]) - uint8<overflow='wrap'>(b'0'))
-        } else if l2 >=? 2 and l2 <=? 18 and not (bytes[f2] =? b'0' and bytes[f2 + 1] =? b'd') {
+        } else if l2 >=? 2 and l2 <=? 18 and bytes[f2] not=? b'0' {
             let v2:uint64<overflow='wrap'>=0
             let kk:int64<overflow='wrap'>=f2
             loop kk <? s2 {
@@ -5314,7 +5318,7 @@ rd_dc_expr_lbrack=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
             let value:uint64<overflow='wrap'>=0
             let wide:bool=false
             let parsed_fast=false
-            if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[s1_start] =? b'0' and bytes[s1_start + 1] =? b'd') {
+            if slen >=? 1 and slen <=? 18 and not (slen >=? 2 and bytes[s1_start] =? b'0') {
                 let ok=true
                 let k:int64<overflow='wrap'>=s1_start
                 loop k <? s1_stop {
@@ -5328,8 +5332,12 @@ rd_dc_expr_lbrack=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int6
             if not parsed_fast {
                 value=0
                 let first:int64<overflow='wrap'>=s1_start
-                if first + 1 <? s1_stop and bytes[first] =? b'0' and bytes[first + 1] =? b'd' {
-                    first += 2
+                if first + 1 <? s1_stop and bytes[first] =? b'0' {
+                    if bytes[first + 1] =? b'd' {
+                        first += 2
+                    } else {
+                        rd_dc_octal_habit(@reader_ctx first s1_stop rd_mkpos(reader_ctx.file first));
+                    }
                 }
                 let k:int64<overflow='wrap'>=first
                 loop k <? s1_stop {
@@ -5655,8 +5663,12 @@ rd_dc_source_int_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> tok:D
     let first:int64<overflow='wrap'>=tok.start
     let stop:int64<overflow='wrap'>=tok.stop
     let value:uint64<overflow='wrap'>=0
-    if first + 1 <? stop and bytes[first] =? b'0' and bytes[first + 1] =? b'd' {
-        first += 2
+    if first + 1 <? stop and bytes[first] =? b'0' {
+        if bytes[first + 1] =? b'd' {
+            first += 2
+        } else {
+            rd_dc_octal_habit(@reader_ctx first stop pos);
+        }
     }
     let k:int64<overflow='wrap'>=first
     loop k <? stop {
@@ -5718,7 +5730,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         if slen =? 1 {
             value = uint64<overflow='wrap'>(uint8<overflow='wrap'>(bytes[first]) - uint8<overflow='wrap'>(b'0'))
             parsed_fast = true
-        } else if slen >? 1 and slen <=? 18 and not (bytes[first] =? b'0' and bytes[first + 1] =? b'd') {
+        } else if slen >? 1 and slen <=? 18 and bytes[first] not=? b'0' {
             let ok=true
             let k:int64<overflow='wrap'>=first
             loop k <? stop {
@@ -14646,6 +14658,27 @@ rd_dc_habit_warn=(@reader_ctx:ParserContext pos:int64 msg:string):>void=>$unsafe
         reader_ctx.reader.dn_edit_at.push((int64<overflow='wrap'>(DN_EDIT_HABIT) - prev));
         reader_ctx.reader.dn_edit_was.push(DewyLexeme['eof' 0 0 0 false false]);
     }
+}
+
+# Habit #10: leading-zero integer of octal digits (`0755`, `010`, `0644`).
+rd_dc_octal_habit=(@reader_ctx:ParserContext start:int64 stop:int64 pos:int64):>void=>$unsafe {
+    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+    if (stop - start) <? 2 or bytes[start] not=? b'0' {return}
+    let nonzero=false
+    let k:int64=start
+    loop k <? stop {
+        let c:uint8=bytes[k]
+        k += 1
+        if c =? b'_' {continue}
+        if c <? b'0' or c >? b'7' {return}
+        if c >? b'0' {nonzero=true}
+    }
+    if not nonzero {return}
+    let t0:int64=start
+    loop t0 <? stop and (bytes[t0] =? b'0' or bytes[t0] =? b'_') {t0 += 1}
+    let raw:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source start stop)
+    let trimmed:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source t0 stop)
+    rd_dc_habit_warn(@reader_ctx pos "leading zero in `{raw}` is decimal `{trimmed}`, not octal: write `0o{trimmed}` for octal, or `{trimmed}` for decimal");
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {
