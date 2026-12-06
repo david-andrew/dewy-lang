@@ -1,0 +1,249 @@
+$runtime_checks
+# `p"…"` and `p(text)` start at the folder of the file they are written in (D63). A call of the
+# library's `p` from Dewy code becomes `__path_at(text "<folder>")` (lib/std/files.jo), the
+# folder absolute and as it is while compiling: a built program keeps the folder it was built
+# in. A file with no folder (a program read from standard input, the REPL's inputs) passes "",
+# so its paths start in the working directory. `p"{cwd}/…"` starts there explicitly.
+#
+# A path whose text starts with the command line's arguments has no reference point the
+# program wrote: it warns, and the fix writes `p"{cwd}/…"`. The test follows the argument's
+# text back through `let` initializers, indexing, method calls and `??` to `main`'s parameter
+# or `args()`. Demand-driven: it runs only on `p` calls, each a walk of its argument (bounded).
+from p"ast.jo" import (kid kids nkids nodes set_list)
+from p"check.jo" import (LF_ASSIGNED LF_PARAM LF_VALUEPARAM fns locals target_windows)
+from p"isolation_ops.dewy" import (isolation_children)
+from p"checks_builders.dewy" import (bc_str)
+from p"checker_expr.dewy" import (call_by_name)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"module_paths.dewy" import (module_key path_dir)
+from p"node_store.dewy" import (node_sval)
+from p"source_warnings.dewy" import (warn)
+from p"types.jo" import (prune structs types)
+from p"util.jo" import (files intern name_of pos_file pos_in_lib pos_off)
+from p"@lib/core/os.jo" import cwd
+from p"@lib/core/rt.jo" import (__str_slice)
+
+FileRelativeWord:type=int64<overflow='wrap'>
+
+let frp_ids:array<int64>=[]
+
+frp_id=(slot:FileRelativeWord s:string):>FileRelativeWord=>$unsafe {
+    if frp_ids.length =? 0 {frp_ids=[0 0 0 0 0 0]}
+    if frp_ids[slot] =? 0 {frp_ids[slot]=intern(s)}
+    frp_ids[slot]
+}
+
+# the library's helper a `p` call becomes
+path_at_name=():>FileRelativeWord=>frp_id(0 "__path_at")
+
+# the folder a relative path written at pos starts in: "" for a file with none
+path_base=(pos:FileRelativeWord):>string=>$unsafe {
+    let path=files.ptr[pos_file(pos)].path
+    let b=path as array<uint8>
+    let slash=b.length - 1
+    loop slash >=? 0 and b[slash] not=? b'/' {slash -= 1}
+    if slash + 1 <? b.length and b[slash + 1] =? b'<' {return ""}
+    path_dir(module_key(path cwd()))
+}
+
+# `p(text)` or `p"…"` at n, with the library's p in module pm: `__path_at(text folder)`
+path_call=(n:FileRelativeWord callee:FileRelativeWord args:array<int64> pm:FileRelativeWord expected:FileRelativeWord):>FileRelativeWord=>$unsafe {
+    let pos=nodes.ptr[callee].pos
+    let text=args[0]
+    if target_windows {drive_relative_check(text pos)}
+    let at=path_at_name()
+    let both:array<int64>=[text bc_str(path_base(pos) pos)]
+    nodes[callee].name=int32<overflow='wrap'>(at)
+    set_list(n both)
+    let r=call_by_name(n at pm both expected false)
+    # (the text is checked now: its names are bound)
+    if not pos_in_lib(pos) and nkids(n) >? 0 and argv_text(kid(n 0) 0) {argv_path_warning(callee)}
+    r
+}
+
+# `p"C:x"`: a drive without a root names the current folder on that drive, not a file's
+drive_relative_check=(text:FileRelativeWord pos:FileRelativeWord):>void=>$unsafe {
+    if nodes.ptr[text].kind not=? 'str_lit' or nodes.ptr[text].aux not=? 0 {return}
+    let s=name_of(FileRelativeWord(node_sval(nodes.ptr[text].op_ext)))
+    let b=s as array<uint8>
+    if b.length <? 2 or b[1] not=? b':' {return}
+    let c=b[0] | 32
+    if c <? b'a' or c >? b'z' {return}
+    if b.length >? 2 and (b[2] =? b'/' or b[2] =? b'\\') {return}
+    fatal(pos "p\"{s}\" names the current folder on drive {__str_slice(s 0 1)}, which a program's file has no part in: write the drive's root, p\"{__str_slice(s 0 2)}/{__str_slice(s 2 b.length)}\", or start at the working directory, p\"\{cwd}/{__str_slice(s 2 b.length)}\"")
+}
+
+# the text x comes from the command line: main's parameter, or args() (depth bounds the walk
+# through `let` initializers)
+argv_text=(x:FileRelativeWord depth:FileRelativeWord):>bool=>$unsafe {
+    if x <=? 0 or depth >? 8 {return false}
+    let k=nodes.ptr[x].kind
+    if k =? 'str_lit' {
+        if nodes.ptr[x].aux =? 0 {return false}
+        # (an interpolation starts where its first piece does: written text or a Path is a
+        # reference point)
+        let pieces=kids(x)
+        loop part in pieces {
+            if nodes.ptr[part].kind =? 'str_lit' and nodes.ptr[part].aux =? 0 {
+                let s=name_of(FileRelativeWord(node_sval(nodes.ptr[part].op_ext)))
+                if (s as array<uint8>).length =? 0 {continue}
+                return false
+            }
+            let v=part
+            if nodes.ptr[v].kind =? 'pair' {v=FileRelativeWord(nodes.ptr[v].a)}
+            if is_path_type(FileRelativeWord(nodes.ptr[v].type)) {return false}
+            return argv_text(v depth + 1)
+        }
+        return false
+    }
+    if k =? 'ident' {
+        let l=FileRelativeWord(nodes.ptr[x].sym)
+        if nodes.ptr[x].aux not=? int32(1) or l <=? 0 or l >=? locals.length {return false}
+        let fl=FileRelativeWord(locals.ptr[l].flags)
+        if fl & (LF_PARAM | LF_VALUEPARAM) not=? 0 {
+            let f=FileRelativeWord(locals.ptr[l].owner)
+            if f <=? 0 or f >=? fns.length {return false}
+            let d=FileRelativeWord(fns.ptr[f].decl)
+            return d >? 0 and FileRelativeWord(nodes.ptr[d].name) =? frp_id(1 "main")
+        }
+        if fl & LF_ASSIGNED not=? 0 {return false}
+        let init=FileRelativeWord(locals.ptr[l].const_init)
+        if init <=? 0 {init=local_init(l)}
+        return init >? 0 and argv_text(init depth + 1)
+    }
+    if k =? 'index' or k =? 'field' or k =? 'coalesce' or k =? 'unwrap' or k =? 'cast' or k =? 'conv' or k =? 'propagate' {return argv_text(FileRelativeWord(nodes.ptr[x].a) depth + 1)}
+    if k =? 'if_' {return branch_argv(FileRelativeWord(nodes.ptr[x].b) depth) or branch_argv(FileRelativeWord(nodes.ptr[x].c) depth)}
+    if k =? 'call' {
+        let callee=FileRelativeWord(nodes.ptr[x].a)
+        if callee <=? 0 {return false}
+        let ck=nodes.ptr[callee].kind
+        if ck =? 'ident' and FileRelativeWord(nodes.ptr[callee].name) =? frp_id(2 "args") and nkids(x) =? 0 {return true}
+        if ck =? 'field' or ck =? 'dotname' {return argv_text(FileRelativeWord(nodes.ptr[callee].a) depth + 1)}
+        # (a method written as a call of its receiver: `get(argv 1)`)
+        if nkids(x) >? 0 {return argv_text(kid(x 0) depth + 1)}
+    }
+    false
+}
+# the value a local that is never assigned again was declared with: its declaration, found in
+# its function's body (a walk of the body, only for a local a `p` call is given)
+local_init=(l:FileRelativeWord):>FileRelativeWord=>$unsafe {
+    let f=FileRelativeWord(locals.ptr[l].owner)
+    if f <=? 0 or f >=? fns.length {return 0}
+    let todo:array<int64>=[FileRelativeWord(fns.ptr[f].body)]
+    loop todo.length >? 0 {
+        let x=todo.pop()
+        if x <=? 0 {continue}
+        let k=nodes.ptr[x].kind
+        if k =? 'vardecl' and FileRelativeWord(nodes.ptr[x].sym) =? l {return FileRelativeWord(nodes.ptr[x].b)}
+        let mask=isolation_children(k)
+        if mask <=? 0 {continue}
+        if mask & 1 not=? 0 {todo.push(FileRelativeWord(nodes.ptr[x].a))}
+        if mask & 2 not=? 0 {todo.push(FileRelativeWord(nodes.ptr[x].b))}
+        if mask & 4 not=? 0 {todo.push(FileRelativeWord(nodes.ptr[x].c))}
+        if mask & 16 not=? 0 {
+            loop i in [FileRelativeWord(0)..nkids(x)) {todo.push(kid(x i))}
+        }
+    }
+    0
+}
+branch_argv=(b:FileRelativeWord depth:FileRelativeWord):>bool=>$unsafe {
+    if b <=? 0 {return false}
+    if nodes.ptr[b].kind =? 'block' {
+        let n=nkids(b)
+        if n =? 0 {return false}
+        let last=kid(b n - 1)
+        if nodes.ptr[last].kind =? 'exprstmt' {return argv_text(FileRelativeWord(nodes.ptr[last].a) depth + 1)}
+        return argv_text(last depth + 1)
+    }
+    argv_text(b depth + 1)
+}
+is_path_type=(t0:FileRelativeWord):>bool=>$unsafe {
+    if t0 <=? 0 {return false}
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'struct_' {return false}
+    let st=FileRelativeWord(types.ptr[t].st)
+    if st <? 0 or st >=? structs.length {return false}
+    let d=FileRelativeWord(structs.ptr[st].decl)
+    d not=? 0 and FileRelativeWord(nodes.ptr[d].name) =? frp_id(3 "Path") and pos_in_lib(nodes.ptr[d].pos)
+}
+
+# the warning, with the rewrite the editor applies: `p(x)` -> `p"{cwd}/{x}"`, `p"…"` -> `p"{cwd}/…"`
+argv_path_warning=(callee:FileRelativeWord):>void=>$unsafe {
+    let pos=nodes.ptr[callee].pos
+    let src=files.ptr[pos_file(pos)].src
+    let off=FileRelativeWord(pos_off(pos))
+    let stop=path_call_end(src off)
+    let fix="p\"\{cwd}/\{argv[1]}\""
+    if stop >? off + 2 {
+        let open=(src as array<uint8>)[off + 1]
+        let inner=__str_slice(src off + 2 stop - 1)
+        fix=if open =? b'(' {"p\"\{cwd}/\{{inner}}\""} else {"p\"\{cwd}/{inner}\""}
+    }
+    warn(pos "this path comes from the command line, and `p` starts at the folder of the file it is written in, not where the program was run: write `{fix}` to start at the working directory")
+}
+
+# where `p(…)` or `p"…"` written at off ends (just past its `)` or quote), -1 when it can't
+# tell. Strings inside are skipped, and an interpolation's braces nest.
+path_call_end=(src:string off:FileRelativeWord):>FileRelativeWord=>$unsafe {
+    let b=src as array<uint8>
+    let n=b.length
+    if off + 1 >=? n or b[off] not=? b'p' {return -1}
+    let open=b[off + 1]
+    if open =? b'(' {
+        let i=off + 2
+        let depth=1
+        loop i <? n {
+            let c=b[i]
+            if c =? b'"' or c =? b'\'' {
+                i=string_end(b i)
+                if i <? 0 {return -1}
+                continue
+            }
+            if c =? b'(' or c =? b'[' or c =? uint8(123) {depth += 1}
+            if c =? b')' or c =? b']' or c =? uint8(125) {
+                depth -= 1
+                if depth =? 0 {return i + 1}
+            }
+            if c =? b'\n' {return -1}
+            i += 1
+        }
+        return -1
+    }
+    if open =? b'"' or open =? b'\'' {return string_end(b off + 1)}
+    -1
+}
+# just past the string whose quote is at i
+string_end=(b:array<uint8> i0:FileRelativeWord):>FileRelativeWord=>$unsafe {
+    let q=b[i0]
+    let i=i0 + 1
+    let n=b.length
+    loop i <? n {
+        let c=b[i]
+        if c =? b'\\' {
+            i += 2
+            continue
+        }
+        if c =? q {return i + 1}
+        if c =? b'\n' {return -1}
+        if c =? uint8(123) {
+            # (an interpolation: to its closing brace, past any strings inside)
+            let depth=1
+            i += 1
+            loop i <? n and depth >? 0 {
+                let d=b[i]
+                if d =? b'"' or d =? b'\'' {
+                    i=string_end(b i)
+                    if i <? 0 {return -1}
+                    continue
+                }
+                if d =? uint8(123) {depth += 1}
+                if d =? uint8(125) {depth -= 1}
+                if d =? b'\n' {return -1}
+                i += 1
+            }
+            continue
+        }
+        i += 1
+    }
+    -1
+}

@@ -21,6 +21,7 @@ LEAF_HOMES = {
     'string_membership': 'expr.jo',
     'format_word_observations': 'expr.jo',
     'surface_names': 'expr.jo',
+    'file_relative_paths': 'expr.jo',
     'member_handles': 'expr.jo',
     'checker_global_initialization': 'check.jo',
     'checker_runtime_functions': 'check.jo',

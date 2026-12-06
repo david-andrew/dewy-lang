@@ -9,7 +9,7 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"prelude_ops.dewy" import (demand_prelude_name dewy_prelude_lookup)
 from p"prelude.jo" import (prelude_std_pending)
 from p"checker_startup.dewy" import (load_std_file)
-from p"checker_expr.dewy" import (check_expr)
+from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_state.dewy" import (FnCtx prelude_sym)
 from p"ast.jo" import (nkids nodes)
 from p"check.jo" import (check_scopes ctxs cx fns modules prelude syms)
@@ -141,14 +141,20 @@ ci=(slot:LookupWord s:string):>LookupWord=>$unsafe {
 }
 
 # `p"a/b.txt"` (a `p` written against its quote) is a path literal in Dewy: its `p` is the
-# library's, whatever the program binds to p (`let p = r` below it). The library module that
-# declares it, or -1 for any other call. O(1).
+# library's, whatever the program binds to p (`let p = r` below it). `p(text)` is the library's
+# when the program binds no `p` of its own. The library module that declares it, or -1 for any
+# other call. O(1).
 path_literal_module=(n:LookupWord callee:LookupWord args:array<int64>):>LookupWord=>$unsafe {
     if LookupWord(nodes.ptr[callee].name) not=? ci(43 "p") or args.length not=? 1 or not dewy_at(nodes.ptr[n].pos) {return -1}
     let src_s=files.ptr[pos_file(nodes.ptr[callee].pos)].src
     let off=LookupWord(pos_off(nodes.ptr[callee].pos)) + 1
-    if off >=? (src_s as array<uint8>).length or ((src_s as array<uint8>).ptr[off] not=? 34 and (src_s as array<uint8>).ptr[off] not=? 39) {return -1}
+    if off >=? (src_s as array<uint8>).length {return -1}
+    let open=(src_s as array<uint8>).ptr[off]
     let name=LookupWord(nodes.ptr[callee].name)
+    if open not=? 34 and open not=? 39 {
+        let own=lookup(name)
+        if own not=? 0 and not decl_in_prelude(LookupWord(syms.ptr[own].decl)) {return -1}
+    }
     if prelude_std_pending {load_std_file("files.jo");}
     demand_prelude_name(name)
     let s0=prelude_sym(int64(name))

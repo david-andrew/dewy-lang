@@ -1,6 +1,7 @@
-# Dewy's paths and file system. `p"dir/file.txt"` is a Path (`p` is its constructor, so
-# `p(text)` makes one at run time); it holds its text in `.path` and interpolates as that text,
-# so `p"{root}/{name}"` joins paths. Its methods follow Python's pathlib: the lexical ones read
+# Dewy's paths and file system. `p"dir/file.txt"` is a Path (`p(text)` makes one at run time);
+# a relative one starts at the folder of the file it is written in (the compiler makes each
+# call `__path_at(text folder)`), and `p"{cwd}/x"` at the working directory. A path holds its
+# text in `.path` and interpolates as that text, so `p"{root}/{name}"` joins paths. Its methods follow Python's pathlib: the lexical ones read
 # only the text, and the file-system ones give every outcome as a value: the result, or one of
 # FileNotFound, FileAccessDenied, IsDirectory, FileExists, FileError (lib/std/errors.jo), with
 # InvalidUtf8 for text that is not UTF-8. The same operations exist as functions of a path's
@@ -12,6 +13,48 @@ struct Path:
     path: str
 
 p = (path: str) -> Path: Path(path = path)
+
+# `p"…"` and `p(text)` in Dewy: a relative path starts at base, the folder of the file it is
+# written in ("" for none: a program read from standard input, the REPL, so the working
+# directory). On the web the page's root stands in for it. Leading `..` parts fold into the
+# folder, as `cd ..` does; inner ones stay as written. An absolute path is kept as written, and
+# on Windows a root without a drive (`\x`) takes the folder's drive.
+__path_at = (path: str, base: str) -> Path:
+    b = base
+    when TARGET == "wasm":
+        b = "/"
+    if len(b) == 0: return Path(path = path)
+    ps = __fsys_parts(path)
+    if ps.len() > 0 and __fsys_root(ps[0]):
+        when TARGET == "windows":
+            if ps[0] == "/" and len(b) >= 2 and b[1] == ':' and not (len(path) >= 2 and __fsys_sep(path[1])):
+                return Path(path = b[0..2) + path)
+        return Path(path = path)
+    bs = __fsys_parts(b)
+    i = 0
+    loop i < ps.len() and ps[i] == "..":
+        if bs.len() > 0 and not __fsys_root(bs[bs.len() - 1]): bs.pop()
+        i += 1
+    out = __fsys_text(bs, bs.len())
+    loop j in [i..ps.len()):
+        if not __fsys_root(out): out = out + "/"
+        out = out + ps[j]
+    Path(path = out)
+
+# The working directory, as a path: absolute, read each time it is used ("/" on the web, "."
+# when the system cannot say).
+cwd = () -> Path: Path(path = __fsys_cwd())
+
+__fsys_cwd = () -> str:
+    when TARGET == "wasm":
+        return "/"
+    else when TARGET == "windows":
+        return __w32_cwd()
+    else:
+        buf = fill(u8(0), 4096)
+        n = syscall(79, data(buf), 4096)
+        if n <= 0: return "."
+        str_from_bytes(buf[..n - 1))
 
 # `path as string`, and "{path}": its text
 __as__ = (path: Path) -> str: path.path

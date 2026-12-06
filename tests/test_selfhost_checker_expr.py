@@ -416,6 +416,7 @@ check_soa_method = (n: int, recv: int, fname: int, args: int[], expected: int) -
     T_FLOAT
 dewy_len_check = (callee: int, member: bool, rt: int, recv: int): events.push("member-len:{rt}:{recv}")
 path_literal_module = (n: int, callee: int, args: int[]) -> int: zc_module
+path_call = (n: int, callee: int, args: int[], pm: int, expected: int) -> int: exit(19)
 call_name_early = (n: int, name: int, mod_scope: int, args: int[], expected: int, ufcs: bool) -> int:
     if mod_scope >= 0 or args.len() != 1: events.push("by-name:{name}:{mod_scope}:{args}:{ufcs}")
     zn_early
