@@ -566,8 +566,16 @@ fc_str_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             }
             return value
         }
-        # (another is one value too, so guards on its byte view reach `byte_slice`)
-        if nodes.ptr[n].aux =? 0 and nkids(n) =? 0 {return fact_new(@s FactBound() FactTerm(origin=n type=T_STR))}
+        # (another is one value too, so guards on its byte view reach `byte_slice`;
+        # its grapheme count and byte count are known from the literal itself)
+        if nodes.ptr[n].aux =? 0 and nkids(n) =? 0 {
+            let value=fact_new(@s FactBound() FactTerm(origin=n type=T_STR))
+            if CaptureWord(s.projections.length) + 3 <? FACT_CAP {
+                fact_add_projection(@s FactProjection(value (-1) false fact_constant(@s text.length)))
+                fact_add_projection(@s FactProjection(fact_byte_view(@s value) (-1) false fact_constant(@s (text as array<uint8>).length)))
+            }
+            return value
+        }
     }
     if nodes.ptr[n].aux =? 0 {return 0}
     # Interpolation evaluates each part in order, then calls its formatter,
