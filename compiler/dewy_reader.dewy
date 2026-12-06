@@ -6017,9 +6017,13 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             <6> => {
                 let power:int64=int64(RD_POWER[op_ord])
                 if power <? minimum {break}
+                let bin_op_at6:int64=reader_ctx.at
                 reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
                 let right:int64=rd_dc_expr(@reader_ctx @reader_nodes power + 1)
                 if right =? 0 {return 0}
+                if power =? 110 {
+                    rd_dc_shift_add_habit(@reader_ctx @reader_nodes tok_p[0].symbol left right first_at bin_op_at6 (bin_op_at6 + 1) reader_ctx.at pos);
+                }
                 left = rd_mk_bin(@reader_nodes 'binary' pos int32<overflow='wrap'>(RD_BINOP[op_ord]) left right)
                 compared = false
                 juxt_head = false
@@ -6218,6 +6222,7 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             if rd_dc_expr_chain_step(@reader_ctx @reader_nodes op int64(op_ord) tok_sym int64(scalar_ord) left power pos first_at compared_op compared_at @chain) =? 0 {return 0}
             continue
         }
+        let bin_op_at:int64=reader_ctx.at
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         if (tok_sym =? 'kw_not') {
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
@@ -6250,6 +6255,9 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
             return 0
         }
         if binop_tok not=? 0 {
+            if op =? 'shl' or op =? 'shr' {
+                rd_dc_shift_add_habit(@reader_ctx @reader_nodes op left right first_at bin_op_at compared_at reader_ctx.at pos);
+            }
             let bn:int64=rd_mk_bin(@reader_nodes (if op_ord =? uint8(78) {'and_'} else if op_ord =? uint8(76) {'or_'} else {'binary'}) pos int32<overflow='wrap'>(binop_tok) left right)
             if op =? 'kw_and' or op =? 'kw_or' or op =? 'kw_xor' {reader_nodes.ptr[bn].name=word}
             if scalar_ord not=? op_ord {
@@ -14775,6 +14783,56 @@ rd_dc_as_arith_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:i
     let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[op_i + 1].start reader_ctx.tokens.ptr[as_at - 1].stop)
     let t_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[as_at + 1].start reader_ctx.tokens.ptr[end_at - 1].stop)
     rd_dc_habit_warn(@reader_ctx pos "`as` binds looser than `{sym}`, so `{a_txt} {sym} {b_txt} as {t_txt}` means `({a_txt} {sym} {b_txt}) as {t_txt}`: write `{a_txt} {sym} ({b_txt} as {t_txt})` to convert `{b_txt}` first, or `({a_txt} {sym} {b_txt}) as {t_txt}` to keep this meaning");
+}
+
+# Habit #15: unparenthesized `+`/`-` adjacent to `<<`/`>>`.
+rd_dc_shift_add_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyToken left:int64 right:int64 first_at:int64 op_at:int64 right_at:int64 end_at:int64 pos:int64):>void=>$unsafe {
+    let sh:string=if op =? 'shl' {"<<"} else {">>"}
+    let rk:NK=reader_nodes.ptr[right].kind
+    if rk =? 'binary' {
+        let rt:int64=int64<overflow='wrap'>(node_op(reader_nodes.ptr[right].op_ext))
+        if (rt =? 58 or rt =? 59) and not ((reader_ctx.tokens.ptr[right_at].symbol =? 'lparen') and (rd_dc_closing(@reader_ctx right_at) =? (end_at - 1))) {
+            let want:DewyToken=if rt =? 58 {'plus'} else {'minus'}
+            let asym:string=if rt =? 58 {"+"} else {"-"}
+            let add_i:int64=(-1)
+            let depth:int64=0
+            loop i in [right_at..end_at) {
+                let s:DewyToken=reader_ctx.tokens.ptr[i].symbol
+                if s =? 'lparen' or s =? 'lbrack' or s =? 'lbrace' {depth += 1}
+                else if s =? 'rparen' or s =? 'rbrack' or s =? 'rbrace' {depth -= 1}
+                else if depth =? 0 and s =? want {add_i = i}
+            }
+            if add_i >? right_at and (add_i + 1) <? end_at {
+                let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[first_at].start reader_ctx.tokens.ptr[op_at - 1].stop)
+                let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[right_at].start reader_ctx.tokens.ptr[add_i - 1].stop)
+                let c_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[add_i + 1].start reader_ctx.tokens.ptr[end_at - 1].stop)
+                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {sh} {b_txt} {asym} {c_txt}` means `{a_txt} {sh} ({b_txt} {asym} {c_txt})`: write `({a_txt} {sh} {b_txt}) {asym} {c_txt}` to shift first, or `{a_txt} {sh} ({b_txt} {asym} {c_txt})` to keep this meaning");
+                return
+            }
+        }
+    }
+    let lk:NK=reader_nodes.ptr[left].kind
+    if lk =? 'binary' {
+        let lt:int64=int64<overflow='wrap'>(node_op(reader_nodes.ptr[left].op_ext))
+        if (lt =? 58 or lt =? 59) and not ((reader_ctx.tokens.ptr[first_at].symbol =? 'lparen') and (rd_dc_closing(@reader_ctx first_at) =? (op_at - 1))) {
+            let want:DewyToken=if lt =? 58 {'plus'} else {'minus'}
+            let asym:string=if lt =? 58 {"+"} else {"-"}
+            let add_i:int64=(-1)
+            let depth:int64=0
+            loop i in [first_at..op_at) {
+                let s:DewyToken=reader_ctx.tokens.ptr[i].symbol
+                if s =? 'lparen' or s =? 'lbrack' or s =? 'lbrace' {depth += 1}
+                else if s =? 'rparen' or s =? 'rbrack' or s =? 'rbrace' {depth -= 1}
+                else if depth =? 0 and s =? want {add_i = i}
+            }
+            if add_i >? first_at and (add_i + 1) <? op_at {
+                let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[first_at].start reader_ctx.tokens.ptr[add_i - 1].stop)
+                let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[add_i + 1].start reader_ctx.tokens.ptr[op_at - 1].stop)
+                let c_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[right_at].start reader_ctx.tokens.ptr[end_at - 1].stop)
+                rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {asym} {b_txt} {sh} {c_txt}` means `({a_txt} {asym} {b_txt}) {sh} {c_txt}`: write `{a_txt} {asym} ({b_txt} {sh} {c_txt})` to shift first, or `({a_txt} {asym} {b_txt}) {sh} {c_txt}` to keep this meaning");
+            }
+        }
+    }
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {
