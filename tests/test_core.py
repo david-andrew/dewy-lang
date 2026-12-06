@@ -1767,7 +1767,7 @@ main=():>void=>{
 
 
 @pytest.mark.parametrize(('name', 'expression', 'expected'), [
-    ('constant-interpolation', '"answer {42}"', 'answer 42'),
+    ('constant-interpolation', '"answer {40 + 2}"', 'answer 42'),
 ])
 @pytest.mark.parametrize('target', ['native', 'wasm'])
 @pytest.mark.parametrize('release', [False, True], ids=['debug', 'release'])
