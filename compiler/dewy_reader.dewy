@@ -2822,6 +2822,7 @@ rd_dc_clamp=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
         }
     }
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    if rd_dc_range_eq_mistake(@reader_ctx) {return false}
     let last:int64=0
     if dn_range_bound(@reader_ctx.tokens reader_ctx.at) {
         last = rd_dc_expr(@reader_ctx @reader_nodes 101)
@@ -5487,6 +5488,7 @@ rd_dc_expr_range=(@reader_ctx:ParserContext @reader_nodes:array<Node> op0:DewyTo
         return 0
     }
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    if rd_dc_range_eq_mistake(@reader_ctx) {return 0}
     let last:int64=0
     if dn_range_bound(@reader_ctx.tokens reader_ctx.at) {
         last = rd_dc_expr(@reader_ctx @reader_nodes (int64<overflow='wrap'>(power) + 1))
@@ -7912,10 +7914,9 @@ rd_dc_head_mistake=(@reader_ctx:ParserContext @reader_nodes:array<Node> head:int
         return false
     }
     let it:int64=int64<overflow='wrap'>(reader_nodes[head].a)
-    let it_name:string="it"
-    if (((reader_nodes[it].kind =? 'call') and (rd_nkids(@reader_nodes it) =? 1)) and (reader_nodes[rd_kid(@reader_ctx @reader_nodes it 0)].kind =? 'ident')) {
-        it_name = rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_nodes[rd_kid(@reader_ctx @reader_nodes it 0)].name))
-    }
+    let it_is_ident:bool=reader_nodes[it].kind =? 'ident' or (((reader_nodes[it].kind =? 'call') and (rd_nkids(@reader_nodes it) =? 1)) and (reader_nodes[rd_kid(@reader_ctx @reader_nodes it 0)].kind =? 'ident'))
+    if not it_is_ident {return false}
+    let it_name:string=if reader_nodes[it].kind =? 'ident' {rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_nodes[it].name))} else {rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_nodes[rd_kid(@reader_ctx @reader_nodes it 0)].name))}
     rd_dc_report(@reader_ctx reader_nodes[head].pos "bind the iterator first, then loop over its place so the body can steer it: `let {it_name}=source` then `loop item in @{it_name} \{ ... }`");
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     (rd_dc_expr(@reader_ctx @reader_nodes 11) not=? 0)
@@ -8370,6 +8371,7 @@ rd_dc_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64):>bool=
             reader_nodes[n].b = int32<overflow='wrap'>(range)
             return true
         }
+        if rd_dc_range_eq_mistake(@reader_ctx) {return false}
         if ((first =? 0) and (not dn_range_bound(@reader_ctx.tokens reader_ctx.at))) {
             return rd_dc_no_operand(@reader_ctx)
         }
@@ -9307,6 +9309,7 @@ rd_dc_member_mistake=(@reader_ctx:ParserContext member:DewyLexeme):>int64=>$unsa
 # The open range at `..` (its first bound 0), as a membership reads it (dw_iterable's slice).
 rd_dc_member_range=(@reader_ctx:ParserContext @reader_nodes:array<Node> pos:int64):>int64=>$unsafe {
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
+    if rd_dc_range_eq_mistake(@reader_ctx) {return 0}
     let last:int64=0
     if dn_range_bound(@reader_ctx.tokens reader_ctx.at) {
         last = rd_dc_expr(@reader_ctx @reader_nodes 101)
@@ -10887,6 +10890,7 @@ rd_dc_range=(@reader_ctx:ParserContext @reader_nodes:array<Node> bracketed:bool 
             return 0
         }
     }
+    if rd_dc_range_eq_mistake(@reader_ctx) {return rd_dc_range_fail(@reader_ctx)}
     let last:int64=0
     if dn_range_bound(@reader_ctx.tokens reader_ctx.at) and (bracketed or not reader_ctx.tokens[reader_ctx.at].space) {
         last = rd_dc_expr(@reader_ctx @reader_nodes 101)
@@ -11001,6 +11005,15 @@ rd_dc_range_cast=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$
         return rd_dc_range_fail(@reader_ctx)
     }
     reader_ctx.stores.host[0].dn_error(reader_ctx.tokens[reader_ctx.at].start "expected an expression, found ')': `{dn_token_text(op)}` binds more loosely than `..`, so here it converts the whole range; parenthesize the bound, as in `[0..(n as int64))`")
+}
+
+rd_dc_range_eq_mistake=(@reader_ctx:ParserContext):>bool=>$unsafe {
+    if reader_ctx.tokens[reader_ctx.at].symbol not=? 'assign' or reader_ctx.tokens[reader_ctx.at].space {return false}
+    let pos=rd_mkpos(reader_ctx.file reader_ctx.tokens[reader_ctx.at].start)
+    let msg="ranges with `..` are already inclusive (`a..b` includes `b`, `[a..b)` excludes it): write `a..b` without `=`"
+    if reader_ctx.flags.report_now {rd_dc_fail_now(@reader_ctx pos msg);}
+    else {rd_dc_hint(@reader_ctx pos msg);}
+    true
 }
 
 rd_dc_range_fail=(@reader_ctx:ParserContext):>int64=>$unsafe {
