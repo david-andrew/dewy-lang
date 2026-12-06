@@ -70,7 +70,9 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
 9. **REPL comfort (lowest priority; David, 12-06: not before other work is clear and quota is
    plentiful):** (a) rich multi-line editing like recent Python REPLs: move to any earlier line of
    an incomplete expression and edit it (research the best UX: Python 3.13, prompt_toolkit,
-   fish, Julia; don't just copy "read while incomplete"); (b) syntax highlighting of input.
+   fish, Julia; don't just copy "read while incomplete"), with a way to force a new line when the
+   expression looks complete (ideally Ctrl+Enter, made to work in terminals; trailing `\` as the
+   fallback); (b) syntax highlighting of input.
 
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
