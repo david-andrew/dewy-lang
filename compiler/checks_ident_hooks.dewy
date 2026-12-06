@@ -42,7 +42,8 @@ from p"checks_call_hints.dewy" import (braced_alone file_ext_after in_text_call 
 from p"checks_compare_hints.dewy" import (bare_variant_hint variant_names)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_sym_ref)
-from p"ide_ops.dewy" import (ide_fn_ref)
+from p"ide_ops.dewy" import (ide_fn_decl_ref ide_fn_ref)
+from p"checker_call_queries.dewy" import (collect_named)
 from p"juxtapose.dewy" import (juxt_spaced_unit)
 from p"node_store.dewy" import (Node node_op)
 from p"types.jo" import (has_var prune structs telem tkind types)
@@ -173,8 +174,14 @@ ident_function=(n:int64 expected:int64 is_callee:bool):>int64=>$unsafe {
     if dewy_bare_fn(n is_callee) {
         let ex_fn=expected not=? 0 and is_fn_type(ex)
         let calls=bare_fns_call(nm (-1))
-        if ex_fn and calls not=? 2 {bare_fn_error(n name_of(nm) false)}
-        if calls =? 0 {bare_fn_error(n name_of(nm) true)}
+        if (ex_fn and calls not=? 2) or calls =? 0 {
+            if ide_on {
+                let decls:array<int64>=[]
+                collect_named(nm (-1) @decls)
+                if decls.length >? 0 {ide_fn_decl_ref(fpos nm decls[0])}
+            }
+            bare_fn_error(n name_of(nm) not (ex_fn and calls not=? 2))
+        }
         return bare_call(n expected)
     }
     let t=fn_value(n expected)

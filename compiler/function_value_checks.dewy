@@ -34,6 +34,8 @@ from p"checks_compare_hints.dewy" import (bare_variant_hint)
 from p"ast.jo" import (NF_MUT has_flag kid nkids nodes)
 from p"node_store.dewy" import (node_sval)
 from p"effect_control.dewy" import effect_callback_error
+from p"ide.jo" import (ide_on)
+from p"ide_ops.dewy" import (ide_fn_decl_ref)
 
 FunctionValueChecksWord:type=int64<overflow='wrap'>
 
@@ -49,6 +51,7 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
     }
     # (`@sin`: the trigonometry takes angles, so it is no function of a plain number)
     if mod <? 0 and closure =? 0 and dewy_quantity_name(FunctionValueChecksWord(nodes.ptr[n].name)) and nodes.ptr[n].name not=? int32<overflow='wrap'>(quantity_call_names[0]) and dewy_at(nodes.ptr[n].pos) and decls.length >? 0 and decl_in_prelude(decls[0]) and not bound_here(FunctionValueChecksWord(nodes.ptr[n].name)) {
+        if ide_on {ide_fn_decl_ref(nodes.ptr[n].pos FunctionValueChecksWord(nodes.ptr[n].name) decls[0])}
         let fname=name_of(FunctionValueChecksWord(nodes.ptr[n].name))
         fatal(nodes.ptr[n].pos "{fname} takes an angle, so `@{fname}` is no function of a plain number: write `(x:float64) => {fname}(x * rad)` for radians (`from units import rad`)")
     }
@@ -104,7 +107,10 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
                 if b =? 0 {complete=false}
             }
             if not complete {continue}
-            if selected not=? 0 {fatal(nodes.ptr[n].pos "multiple versions of '{name_of(FunctionValueChecksWord(nodes.ptr[n].name))}' match these type arguments; give the function value a callable type")}
+            if selected not=? 0 {
+                if ide_on and decls.length >? 0 {ide_fn_decl_ref(nodes.ptr[n].pos FunctionValueChecksWord(nodes.ptr[n].name) decls[0])}
+                fatal(nodes.ptr[n].pos "multiple versions of '{name_of(FunctionValueChecksWord(nodes.ptr[n].name))}' match these type arguments; give the function value a callable type")
+            }
             selected=d
             selected_binds=binds
         }
@@ -129,6 +135,7 @@ fn_value=(n:int64 expected:int64 explicit_types:array<int64>=[] mod:int64=-1 clo
         if fits =? 1 {return fn_adapter(n et expected)}
     }
     if f =? 0 {
+        if ide_on and decls.length >? 0 {ide_fn_decl_ref(nodes.ptr[n].pos FunctionValueChecksWord(nodes.ptr[n].name) decls[0])}
         if explicit_types.length >? 0 {fatal(nodes.ptr[n].pos "no version of '{name_of(FunctionValueChecksWord(nodes.ptr[n].name))}' matches these type arguments and callable type")}
         if et not=? 0 and types.ptr[et].kind =? 'fn_' {
             let nm=name_of(FunctionValueChecksWord(nodes.ptr[n].name))
