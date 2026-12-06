@@ -2413,10 +2413,9 @@ gen_intrinsic_loan_address=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let arg0:LGWord=LGWord(lists.ptr[arg_start])
     let p=gen_borrowed(arg0).v
     let r=vreg(VI)
-    e_mov(r e_iconst(0));
-    iff(e_bin('ne' VI p e_iconst(0)));
-    e_mov(r e_addi(p 24));
-    endc();
+    let z=e_iconst(0)
+    let p24=e_addi(p 24)
+    emit('select' VI r e_bin('ne' VI p z) p24 z 0);
     return V(r false)
 }
 gen_intrinsic_loan_load=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
@@ -2762,6 +2761,7 @@ gen_intrinsic_insert=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     store_val(et slotp 0 val.v);
     owner_element_live(slotp et);
     if ownership_type(et) {owner_forget_slot(val.slot);}
+    if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
     note_uniq_expr(arg0);
     return V(-1 false)
 }
@@ -2939,6 +2939,7 @@ gen_intrinsic_extend=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         endc();
     }
     if not sliced {release(ys.v at);}
+    if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
     return V(-1 false)
 }
 gen_intrinsic_reserve=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
@@ -2999,6 +3000,7 @@ gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         iff(e_bin('ne' VI p e_iconst(0)));
         hdr_store(p 8 n);
         endc();
+        if opt_release {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
         return V(-1 false)
     }
     if is_managed(et) {
@@ -3024,6 +3026,7 @@ gen_intrinsic_resize=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         hdr_store(p 8 n);
         endc();
         endc();
+        if opt_release and not is_managed(et) {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
         return V(-1 false)
     }
     let sa=place_addr(pl at)
@@ -3046,10 +3049,9 @@ gen_intrinsic_arrdata=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
         return V(e_addi(h 24) false)
     }
     let r=vreg(VI)
-    e_mov(r e_iconst(0));
-    iff(e_bin('ne' VI p e_iconst(0)));
-    e_mov(r e_addi(p 24));
-    endc();
+    let z=e_iconst(0)
+    let p24=e_addi(p 24)
+    emit('select' VI r e_bin('ne' VI p z) p24 z 0);
     return V(r false)
 }
 arrdata_elements=(e:LGWord):>LGWord=>$unsafe {
@@ -5860,7 +5862,11 @@ gen_vardecl=(s:LGWord):>void=>$unsafe {
         if stack {locals.ptr[l].offset = LGI32(val.slot);}
         else {write_place(pl t val.v);}
         if ownership_type(t) {owner_forget_slot(val.slot);}
-        if nodes.ptr[iv].kind =? 'array' and (nodes.ptr[iv].b not=? 0 or nkids(iv) =? 0 or not all_const(iv LGWord(types.ptr[prune(t)].elem))) {note_uniq_id(l);}
+        let fresh_arr=(nodes.ptr[iv].kind =? 'array' and (nodes.ptr[iv].b not=? 0 or nkids(iv) =? 0 or not all_const(iv LGWord(types.ptr[prune(t)].elem)))) or (nodes.ptr[iv].kind =? 'intrinsic' and (nodes.ptr[iv].aux as IN) =? IN.fill)
+        if fresh_arr {
+            note_uniq_id(l);
+            if opt_release and types.ptr[prune(t)].kind =? 'array' {emit('assume' 0 0 read_place(pl t) 0 0 A_RC1);}
+        }
     }
     else {
         if pl.mem {e_zero(pl.v tsize(t));}

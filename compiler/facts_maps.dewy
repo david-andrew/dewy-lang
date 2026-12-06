@@ -13,7 +13,7 @@ from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place f
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_slot fact_truth)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref fact_slot fact_truth fact_truth_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
@@ -216,7 +216,8 @@ fact_map_entry=(@s:FactState n:MapWord map:MapWord key:MapWord):>MapWord=>$unsaf
     if (ft =? T_STR or tkind(ft) =? 'array') and s.projections.length <? FACT_CAP {
         let hull=fact_projection_find(s map FACT_ELEMENT_LENGTH false)
         if hull >=? 0 and fact_projection_find(s entry (-1) false) <? 0 {
-            fact_add_projection(@s FactProjection(entry (-1) false fact_new(@s fact_bound(s s.projections[hull].value) FactTerm(type=T_INT))))
+            let hb=fact_bound_ref(@s s.projections[hull].value)
+            fact_add_projection(@s FactProjection(entry (-1) false fact_new(@s hb FactTerm(type=T_INT))))
         }
     }
     entry
@@ -831,7 +832,8 @@ fact_map_loop=(n:MapWord base:MapWord @s:FactState):>void=>$unsafe {
                 let hull=fact_projection_find(s array FACT_ELEMENT_LENGTH false)
                 if hull >=? 0 and s.projections.length + 2 <? FACT_CAP {
                     let value=fact_fresh(@s lt)
-                    let len_v=fact_new(@s fact_bound(s s.projections[hull].value) FactTerm(type=T_INT))
+                    let hb=fact_bound_ref(@s s.projections[hull].value)
+                    let len_v=fact_new(@s hb FactTerm(type=T_INT))
                     fact_add_projection(@s FactProjection(value (-1) false len_v))
                     fact_bind(@s PlaceIdentity('local' MapWord(locals.ptr[l].owner) l) value)
                 }
@@ -1104,7 +1106,8 @@ fact_array_all_keys=(@s:FactState arr_val:MapWord dict_val:MapWord):>bool=>$unsa
     loop elem in parts {
         let orig=if elem >? 0 and elem <? fact_terms.length {MapWord(fact_terms[elem].origin)} else {0}
         let kexpr=if orig >? 0 and nodes.ptr[orig].kind =? 'str_lit' {orig} else {0}
-        if fact_truth(s fact_map_member_key(@s dict_val kexpr elem)) not=? 1 {return false}
+        let mk=fact_map_member_key(@s dict_val kexpr elem)
+        if fact_truth_ref(@s mk) not=? 1 {return false}
     }
     true
 }
@@ -1255,7 +1258,8 @@ fact_key_push_record=(n:MapWord @s:FactState value:MapWord):>void=>$unsafe {
                 continue
             }
             let cur_dict=s.bindings[di].value
-            if fact_truth(s fact_map_member_key(@s cur_dict kid(n 1) value)) =? 1 {
+            let mk=fact_map_member_key(@s cur_dict kid(n 1) value)
+            if fact_truth_ref(@s mk) =? 1 {
                 fact_key_push_frames[f].recorded[j][n]=true
             } else {
                 fact_key_push_frames[f].failed[j]=true
@@ -1435,7 +1439,8 @@ fact_map_vals_nonempty_entry=(@s:FactState dv:MapWord):>bool=>$unsafe {
             let parts=fact_inventory(s s.projections[vp].value)
             if parts.length >? 0 {
                 loop elem in parts {
-                    if fact_bound(s fact_project(@s elem (-1) false T_INT)).lo <? 1 {return false}
+                    let elen=fact_project(@s elem (-1) false T_INT)
+                    if fact_bound_ref(@s elen).lo <? 1 {return false}
                 }
                 return true
             }
@@ -1607,7 +1612,10 @@ fact_map_member_elsewhere=(n:MapWord @s:FactState receiver:MapWord key:MapWord):
         loop [k _] in theirs {
             if not own.has(k) {within=false; break}
         }
-        if within and fact_truth(s fact_map_member_key(@s v kid(n 1) key)) =? 1 {return true}
+        if within {
+            let mk=fact_map_member_key(@s v kid(n 1) key)
+            if fact_truth_ref(@s mk) =? 1 {return true}
+        }
     }
     # Constant table keys: a key drawn from an unchanged array literal (`loop s in STEPS`
     # or `STEPS[i]`) whose literal elements are all keys of `own` is a member of `own`.

@@ -18,11 +18,11 @@ from p"facts.jo" import (FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEM
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active)
 from p"facts_plans.dewy" import (fact_component_selector)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
-from p"facts_compare.dewy" import (fact_compare)
+from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_binding fact_bound)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_row_queries.dewy" import (fact_row_find)
 from p"facts_elements.dewy" import (fact_inventory fact_loop_elements)
@@ -760,11 +760,18 @@ ref_sib_lists_truth=(@s:FactState value:RefineSibWord atom:RefAtom args:array<in
     if copy >=? 0 and ref_sib_truth_at(@s s.projections[copy].value limit atom args) =? 1 {return 1}
     let hull=fact_projection_find(s value fact_component_selector(FACT_ROW_ELEMENTS false) false)
     if hull >=? 0 {
-        let hi=fact_bound(s s.projections[hull].value).hi
-        if hi <? FACT_MAX and fact_compare(s 'le' fact_constant(@s hi) limit) =? 1 {return 1}
+        let hi=fact_bound_ref(@s s.projections[hull].value).hi
+        if hi <? FACT_MAX {
+            let hc=fact_constant(@s hi)
+            if fact_compare_ref(@s 'le' hc limit) =? 1 {return 1}
+        }
     }
     let below=fact_projection_find(s value fact_component_selector(FACT_ROW_ELEMENTS true) false)
-    if below >=? 0 and fact_compare(s 'le' s.projections[below].value ref_sib_limit(atom args @s 1)) =? 1 {return 1}
+    if below >=? 0 {
+        let bv=s.projections[below].value
+        let slim=ref_sib_limit(atom args @s 1)
+        if fact_compare_ref(@s 'le' bv slim) =? 1 {return 1}
+    }
     -1
 }
 # A dictionary literal's values against the bound: each an integer literal; else -1. O(entries).

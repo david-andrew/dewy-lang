@@ -6,7 +6,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"lex.jo" import (keywords)
 from p"lexer_errors.dewy" import (mixed_indent_note tok_name)
 from p"ast_access.dewy" import (ast_nodes_p)
-from p"node_store.dewy" import (NK Node node_tpl_record node_with_fval node_with_op)
+from p"node_store.dewy" import (NK Node ast_zero_cap ast_zero_hi node_tpl_record node_with_fval node_with_op)
 from p"parse.jo" import (id_cfn id_end id_soa id_void p_header p_id_async p_id_await p_id_underscore p_index p_list_buf p_matrix p_no_tuple p_ntoks p_src p_toks p_top_decl ti)
 from p"parser_ops.dewy" import (is_keyword_tok)
 from p"parser_shared.dewy" import (expect expect_ident expect_name habit)
@@ -439,12 +439,11 @@ pf_mk_a=(kind:NK pos:int64 a:FormWord name:int64):>FormWord=>$unsafe {
     let np=ast_nodes_p
     if np not=? (uint64(0) as ptr<array<Node>>) {
         let sh=(np as ptr<ptr<int64>>)[0]
-        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and sh[2] =? ast_zero_cap {
             let idx=FormWord(sh[1])
-            if idx <? FormWord(sh[2]) {
+            if idx <? ast_zero_hi {
                 sh[1]=int64(idx + 1)
                 let dst=((sh + 3) as ptr<Node>) + idx
-                mem_set(dst as ptr<uint8> 0 size_of<Node>)
                 dst[0].kind=kind
                 dst[0].pos=pos
                 dst[0].a=int32<overflow='wrap'>(a)
@@ -499,16 +498,15 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                     if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
                         let sh=(np as ptr<ptr<int64>>)[0]
                         let lh=(lp as ptr<int64>) - 3
-                        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and lh[0] =? 1 {
+                        if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and sh[2] =? ast_zero_cap and lh[0] =? 1 {
                             let idx=FormWord(sh[1])
                             let lidx=FormWord(lh[1])
-                            if idx + 2 <=? FormWord(sh[2]) and lidx + 1 <=? FormWord(lh[2]) {
+                            if idx + 2 <=? ast_zero_hi and lidx + 1 <=? FormWord(lh[2]) {
                                 ti=t + 3
                                 sh[1]=int64(idx + 2)
                                 lh[1]=int64(lidx + 1)
                                 lp[lidx]=int32<overflow='wrap'>(idx + 1)
                                 let dst=((sh + 3) as ptr<Node>) + idx
-                                mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
                                 dst[0].kind='call'
                                 dst[0].pos=pos
                                 dst[0].a=int32<overflow='wrap'>(e)
@@ -537,17 +535,16 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                         if np not=? (uint64(0) as ptr<array<Node>>) and lp not=? (uint64(0) as ptr<int32>) {
                             let sh=(np as ptr<ptr<int64>>)[0]
                             let lh=(lp as ptr<int64>) - 3
-                            if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and lh[0] =? 1 {
+                            if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and sh[2] =? ast_zero_cap and lh[0] =? 1 {
                                 let idx=FormWord(sh[1])
                                 let lidx=FormWord(lh[1])
-                                if idx + 3 <=? FormWord(sh[2]) and lidx + 2 <=? FormWord(lh[2]) {
+                                if idx + 3 <=? ast_zero_hi and lidx + 2 <=? FormWord(lh[2]) {
                                     ti=t + 5
                                     sh[1]=int64(idx + 3)
                                     lh[1]=int64(lidx + 2)
                                     lp[lidx]=int32<overflow='wrap'>(idx + 1)
                                     lp[lidx + 1]=int32<overflow='wrap'>(idx + 2)
                                     let dst=((sh + 3) as ptr<Node>) + idx
-                                    mem_set(dst as ptr<uint8> 0 size_of<Node> * 3)
                                     dst[0].kind='call'
                                     dst[0].pos=pos
                                     dst[0].a=int32<overflow='wrap'>(e)
@@ -598,13 +595,12 @@ parse_postfix=(e0:FormWord):>int64=>$unsafe {
                 let np=ast_nodes_p
                 if np not=? (uint64(0) as ptr<array<Node>>) {
                     let sh=(np as ptr<ptr<int64>>)[0]
-                    if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 {
+                    if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and sh[2] =? ast_zero_cap {
                         let idx=FormWord(sh[1])
-                        if idx + 2 <=? FormWord(sh[2]) {
+                        if idx + 2 <=? ast_zero_hi {
                             ti=t + 3
                             sh[1]=int64(idx + 2)
                             let dst=((sh + 3) as ptr<Node>) + idx
-                            mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
                             dst[0].kind='index'
                             dst[0].pos=pos
                             dst[0].a=int32<overflow='wrap'>(e)
@@ -693,10 +689,9 @@ parse_params=(f:FormWord):>void=>$unsafe {
                 let sp=nodes.ptr
                 let sh=(sp as ptr<int64>) - 3
                 let idx=FormWord(sh[1])
-                if sh[0] =? 1 and idx + 2 <=? FormWord(sh[2]) {
+                if sh not=? (uint64(0) as ptr<int64>) and sh[0] =? 1 and sh[2] =? ast_zero_cap and idx + 2 <=? ast_zero_hi {
                     sh[1]=int64(idx + 2)
                     let dst=sp + idx
-                    mem_set(dst as ptr<uint8> 0 size_of<Node> * 2)
                     dst[0].kind='param'
                     dst[0].pos=tp[t].pos
                     dst[0].name=int32<overflow='wrap'>(tp[t].ival)

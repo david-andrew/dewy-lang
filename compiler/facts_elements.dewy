@@ -324,11 +324,12 @@ fact_loop_index=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
     if types.ptr[t].kind not=? 'array' and types.ptr[t].kind not=? 'fixed' {return}
     let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s base (-1) false T_INT)}
     let l=ElementWord(nodes.ptr[n].c)
-    let hi=fact_bound(s length).hi
+    let hi=fact_bound_ref(@s length).hi
     let v=fact_new(@s FactBound(0 (if hi >? FACT_MIN {hi - 1} else {hi}) reason='loop_' witness=n) FactTerm(type=ElementWord(locals.ptr[l].type)))
     fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) v)
     fact_difference(@s v length (-1) n)
-    fact_set_bound(@s v fact_bound(s v))
+    let vb=fact_bound_ref(@s v)
+    fact_set_bound(@s v vb)
 }
 # A readonly iteration over a complete finite element inventory takes its
 # interval hull, never one selected element's facts. Demand-only, O(P), capped
@@ -482,7 +483,8 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
         let pi=fact_projection_find(s base FACT_ELEMENT_LENGTH false)
         if pi >=? 0 {
             let value=fact_new(@s FactBound() FactTerm(type=t))
-            let lv=fact_new(@s fact_bound(s s.projections[pi].value) FactTerm(type=T_INT))
+            let pb=fact_bound_ref(@s s.projections[pi].value)
+            let lv=fact_new(@s pb FactTerm(type=T_INT))
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false lv))}
             if len_max >=? 0 {fact_apply_length_at_most(@s base lv n)}
             if fact_hull_owner =? fact_owner and tkind(t) =? 'array' {fact_row_bounds(@s base value)}
@@ -492,7 +494,7 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
         if len_max >=? 0 {
             let value=fact_new(@s FactBound() FactTerm(type=t))
             let top=s.projections[len_max].value
-            let tb=fact_bound(s top)
+            let tb=fact_bound_ref(@s top)
             let lv=fact_new(@s FactBound(0 (if not tb.wide and tb.hi <? fact_length_max() {max(0 tb.hi)} else {fact_length_max()})) FactTerm(type=T_INT))
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false lv))}
             fact_apply_length_at_most(@s base lv n)
@@ -503,7 +505,10 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
     }
     # (an element hull, without a complete inventory)
     let hull=if not fact_scalar(t) or fact_hull_owner not=? fact_owner {-1} else {fact_projection_find(s base FACT_ELEMENT_VALUE false)}
-    if hull >=? 0 {fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) fact_new(@s fact_bound(s s.projections[hull].value) FactTerm(type=t)))}
+    if hull >=? 0 {
+        let hb=fact_bound_ref(@s s.projections[hull].value)
+        fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) fact_new(@s hb FactTerm(type=t)))
+    }
     let parts=fact_inventory(s base)
     if parts.length =? 0 {
         # (a tuple's integer components, by the facts every element's have)

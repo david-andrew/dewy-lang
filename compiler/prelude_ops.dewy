@@ -38,12 +38,18 @@ PreludeWord:type=int64<overflow='wrap'>
 PreludeI32:type=int32<overflow='wrap'>
 # Jo entries in the Dewy prelude use the shared prelude namespace even when
 # imported explicitly first. Decide before module_added and register_module.
+let prelude_jo_lib_dir:string=""
+let prelude_jo_dir:string=""
 prelude_jo_module=(key:string):>bool=>{
     if not ends_with(key ".jo") {return false}
     let directory=path_dir(key)
     if not ends_with(directory "/prelude") {return false}
-    let ldb=lib_dir as array<uint8>
-    directory =? module_key("{lib_dir}/prelude" if ldb.length >? 0 and ldb[0] =? b'/' {""} else {cwd()})
+    if prelude_jo_dir =? "" or prelude_jo_lib_dir not=? lib_dir {
+        let ldb=lib_dir as array<uint8>
+        prelude_jo_lib_dir=lib_dir
+        prelude_jo_dir=module_key("{lib_dir}/prelude" if ldb.length >? 0 and ldb[0] =? b'/' {""} else {cwd()})
+    }
+    directory =? prelude_jo_dir
 }
 # Whether the prelude is indexed: interactive sessions need future names and complete completion
 # lists, and so parse it all
@@ -146,10 +152,8 @@ dp_file_index=(file:string):>PreludeWord=>$unsafe {
     }
     -1
 }
-dp_file_route=(nm:string):>PreludeWord=>$unsafe {
-    let n=PreludeWord((nm as array<uint8>).length)
+dp_file_route_raw=(p:ptr<uint8> n:PreludeWord):>PreludeWord=>$unsafe {
     if n =? 0 {return -1}
-    let p=(nm as array<uint8>).ptr
     let mask=(PreludeWord((DP_PREFIX_SPEC as array<uint8>).length) >> 1) - 2
     let b=(17 * PreludeWord(p[0]) + 31 * PreludeWord(p[n >> 1]) + 7 * PreludeWord(p[n - 1]) + n) & mask
     let off=(DP_PREFIX_SPEC as array<uint8>).ptr as ptr<uint16>
@@ -163,6 +167,9 @@ dp_file_route=(nm:string):>PreludeWord=>$unsafe {
     }
     -1
 }
+dp_file_route=(nm:string):>PreludeWord=>$unsafe {
+    dp_file_route_raw((nm as array<uint8>).ptr PreludeWord((nm as array<uint8>).length))
+}
 let dp_srcs:array<string>=[]
 let dp_src_paths:array<string>=[]
 dp_init=():>void=>{
@@ -173,20 +180,35 @@ dp_init=():>void=>{
     dp_srcs=[]
     dp_src_paths=[]
 }
+dp_by_name_grow=(n:PreludeWord):>void=>$unsafe {
+    if n <? -999999 {dp_by_name_grow(0); return}
+    dp_by_name.resize(int64(n * 2 + 64))
+}
 dewy_prelude_module=(name:int64):>int64=>$unsafe {
     if not dp_scanned {dp_init()}
     let n:PreludeWord=PreludeWord(name)
-    if PreludeWord(dp_by_name.length) <=? n {dp_by_name.resize(n * 2 + 64)}
-    if dp_by_name.ptr[n] =? 0 {
-        let f:PreludeWord=if dp_disk_scanned {PreludeWord(dp_names.get(name_of(n)) ?? -1)} else {dp_file_route(name_of(n))}
+    if PreludeWord(dp_by_name.length) <=? n {dp_by_name_grow(n)}
+    let v=PreludeWord(dp_by_name.ptr[n])
+    if v =? 0 {
+        let f:PreludeWord=-1
+        let hdr=(names.ptr as ptr<ptr<uint8>>)[n]
+        let slen:PreludeWord=if hdr not=? (uint64(0) as ptr<uint8>) {PreludeWord((hdr as ptr<int64>)[1])} else {0}
+        if dp_disk_scanned {
+            f=PreludeWord(dp_names.get(name_of(n)) ?? -1)
+        } else if slen >? 0 {
+            f=dp_file_route_raw(hdr + 24 slen)
+        }
         # (the hidden function a debug build's dropped failure calls, sink_failure_warning,
-        # which the index of `_`-free names leaves out)
-        if f <? 0 and n =? dp_dropped_name() {f=dp_named_file("dropped.dewy")}
-        # (and the shape a spread passes as dimensions, checker_call_convert nd_dims_spread)
-        if f <? 0 and name_of(n) =? "__nd_dims" {f=dp_named_file("nd.dewy")}
-        dp_by_name.ptr[n]=f + 2
+        # which the index of `_`-free names leaves out; and `__nd_dims`)
+        if f <? 0 and slen >=? 9 and ((hdr + 24) as ptr<uint16>)[0] =? uint16(0x5F5F) {
+            if n =? dp_dropped_name() {f=dp_named_file("dropped.dewy")}
+            if f <? 0 and name_of(n) =? "__nd_dims" {f=dp_named_file("nd.dewy")}
+        }
+        v=f + 2
+        let dbp=dp_by_name.ptr
+        dbp[n]=int64(v)
     }
-    let f:PreludeWord=PreludeWord(dp_by_name.ptr[n]) - 2
+    let f:PreludeWord=v - 2
     if f <? 0 {return -1}
     dp_load(f)
 }
@@ -222,11 +244,18 @@ prelude_shown_path=(path:string):>string=>{
     path
 }
 # The Dewy prelude's binding of name, or 0
-dewy_prelude_lookup=(name:PreludeWord):>int64=>{
-    if name_of(name) =? "within" or name_of(name) =? "select" {ensure_bundled_import("time/provider_mono.dewy" "$dewy_mono_provider" 0)}
+dewy_prelude_lookup=(name:PreludeWord):>int64=>$unsafe {
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[name]
+    if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] =? 6 {
+        let c0=hdr[24]
+        if (c0 =? b'w' or c0 =? b's') and (name_of(name) =? "within" or name_of(name) =? "select") {
+            ensure_bundled_import("time/provider_mono.dewy" "$dewy_mono_provider" 0)
+        }
+    }
+    if dp_scanned and name <? PreludeWord(dp_by_name.length) and dp_by_name.ptr[name] =? 1 {return 0}
     let m=dewy_prelude_module(name)
     if m <? 0 {return 0}
-    modules[m].names.get(name) ?? 0
+    modules.ptr[m].names.get(name) ?? 0
 }
 
 # Index the prelude file at path as a module of its own; false: load it whole (load_module)
@@ -404,12 +433,8 @@ pn_find_probe=(name:PreludeWord h:PreludeWord i0:PreludeWord s0_in:PreludeWord m
     }
     -1
 }
-# The entry of an interned name, or -1 (looked for once per name)
-pn_find=(name:PreludeWord):>int64=>$unsafe {
-    if pn_pending =? 0 {return -1}
-    if name <? pn_seen.length and pn_seen.ptr[name] {return -1}
-    if pn_seen.length <=? name {pn_seen_grow(name)}
-    pn_seen.ptr[name]=true
+# Unchecked probe for callers (demand_name) that already deduplicated via `demanded`.
+pn_find_raw=(name:PreludeWord):>int64=>$unsafe {
     let slen=PreludeWord(pn_slots.length)
     if slen =? 0 {return -1}
     let h=PreludeWord(name_hash.ptr[name])
@@ -425,6 +450,15 @@ pn_find=(name:PreludeWord):>int64=>$unsafe {
         return pn_find_probe(name h i1 s1 mask)
     }
     pn_find_probe(name h i s0 mask)
+}
+# The entry of an interned name, or -1 (looked for once per name)
+pn_find=(name:PreludeWord):>int64=>$unsafe {
+    if pn_pending =? 0 {return -1}
+    if name <? pn_seen.length and pn_seen.ptr[name] {return -1}
+    if pn_seen.length <=? name {pn_seen_grow(name)}
+    let sp=pn_seen.ptr
+    sp[name]=true
+    pn_find_raw(name)
 }
 # Parse units (of one module, in file order) directly into @out.
 prelude_parse_units_into=(us:array<int64> @out:array<int64>):>void=>$unsafe {
@@ -716,6 +750,17 @@ demand_prelude_dunder_slow=(name:PreludeWord):>void=>$unsafe {
     if not math_eval_loaded and starts_with(name_of(name) "__mc_") {
         math_eval_loaded=true
         prelude_load_runtime("{lib_dir}/math_eval.jo" true)
+    }
+}
+demand_prelude_name_once=(name:PreludeWord):>void=>$unsafe {
+    let tp=names.ptr as ptr<ptr<uint8>>
+    let hdr=tp[name]
+    if hdr not=? (uint64(0) as ptr<uint8>) and (hdr as ptr<int64>)[1] >=? 5 and ((hdr + 24) as ptr<uint16>)[0] =? uint16(0x5F5F) {
+        demand_prelude_dunder_slow(name)
+    }
+    if pn_pending >? 0 {
+        let e=pn_find_raw(name)
+        if e >=? 0 {prelude_demand_entry(e)}
     }
 }
 demand_prelude_name=(name:PreludeWord):>void=>$unsafe {

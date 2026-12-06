@@ -14,7 +14,7 @@ LAYOUTS = {
     'Local': 'name:4 type:4 flags:4 const_init:4 alias:4 owner:4 offset:4 dloops:4 pos:8',
     'Global': 'name:4 type:4 decl:4 mod:4 sym:8 state:4 is_const:1 init:4 addr:4 fn_written:1 init_written:1 fn_accessed:1 exposed:1',
     'Capture': 'outer:4 inner:4',
-    'FnInst': 'decl:4 body:4 targs:8 ptypes:8 params:8 ret:4 sym:8 state:4 kind:4 has_env:1 task_api:1 caps:8 env_size:4 mod:4 partial:4 target:4 locals:8 fntype:4 cabi:1 deterministic:1 parallel_api:1 atomic_api:1 write_sites:8 writes_ready:1 no_indexes:1 no_user_globals:1 noinline:1 gdepth:4 export_name:8 aux_void:1 clib:8 csym:8 cvariadic:4 use_pos:8 made_in:4 pack:8 pack_n:8 pack_k:8',
+    'FnInst': 'decl:4 body:4 targs:8 ptypes:8 params:8 ret:4 state:4 kind:4 mod:4 has_env:1 task_api:1 float_key_checked:1 parallel_api:1 atomic_api:1 cabi:1 deterministic:1 noinline:1 fntype:4 env_size:4 sym:8 caps:8 partial:4 target:4 locals:8 write_sites:8 writes_ready:1 no_indexes:1 no_user_globals:1 aux_void:1 gdepth:4 export_name:8 clib:8 csym:8 cvariadic:4 made_in:4 use_pos:8 sym_id:4 pack:8 pack_n:8 pack_k:8',
     'FnSig': 'contract:4 ntp:4 nexplicit:4 params:8 ret:4 mutmask:4 generic:1 done:1',
     'DeclInfo': 'insts:8 sig:40',
     'FnInstanceKey': 'decl:8 args:8',

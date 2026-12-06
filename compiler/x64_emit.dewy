@@ -107,8 +107,8 @@ rsp_row=(depth:XWord):>void=>$unsafe {
 rsp_adjust=(delta:XWord):>void=>$unsafe {
     rsp_extra += delta
     if rsp_frame {
-        let d:XWord=(if x_no_frame {XWord(0)} else {x_rsp_depth}) + rsp_extra
-        if (ra_saved_mask & (XWord(1) << 5)) not=? 0 {d |= 0x20000000}
+        let d:XWord=(if x_no_frame or x_sw_active {XWord(0)} else {x_rsp_depth}) + rsp_extra
+        if not x_sw_active and (ra_saved_mask & (XWord(1) << 5)) not=? 0 {d |= 0x20000000}
         rsp_row(d)
     }
 }
@@ -920,6 +920,12 @@ x_all_calls_tail=():>bool=>$unsafe {
     }
     true
 }
+x_sw_is_reg=(u:XWord):>bool=>$unsafe {
+    if u <? 0 or xe_vtype(u) not=? VI {return false}
+    if u <? xe_nparams {return x_sw_orig_loc.ptr[u] not=? LOC_NONE}
+    let ul=vloc[u]
+    ul >=? 0 and ul <? XMM and ul not=? 3 and ul not=? 5 and ul <? 12
+}
 x_sw_use_ok=(u:XWord allow_c64:bool allow_glob:bool allow_none:bool):>bool=>$unsafe {
     if u <? 0 or xe_vtype(u) not=? VI {return false}
     if u <? xe_nparams {
@@ -945,7 +951,7 @@ x_sw_find=():>XWord=>$unsafe {
     if x_sw_orig_loc.length =? 0 {
         x_sw_orig_loc=fill(0 16)
         x_sw_abi_loc=fill(0 16)
-        x_sw_defs=fill(0 64)
+        x_sw_defs=fill(0 128)
     }
     let orig_p=x_sw_orig_loc.ptr
     let abi_p=x_sw_abi_loc.ptr
@@ -972,17 +978,25 @@ x_sw_find=():>XWord=>$unsafe {
         }
         else {return -1}
     }
-    let no_scratch=(param_int_mask & ((XWord(1) << RCX) | (XWord(1) << RDX))) not=? 0
-    x_sw_no_scratch=no_scratch
+    let no_rcx=(param_int_mask & (XWord(1) << RCX)) not=? 0
+    let no_rdx=(param_int_mask & (XWord(1) << RDX)) not=? 0
+    x_sw_no_scratch=no_rcx or no_rdx
     let defs_p=x_sw_defs.ptr
     let ndefs:XWord=0
     let depth:XWord=0
     let blk_exit=false
     let best_split:XWord=-1
+    let sw_skip1:XWord=-1
+    let sw_skip2:XWord=-1
     let ins=xe_instructions
-    let lim=min(xe_ncode  96)
+    let lim=min(xe_ncode  160)
     let p:XWord=0
     loop p <? lim {
+        if p =? sw_skip1 or p =? sw_skip2 {
+            ins=ins + 1
+            p += 1
+            continue
+        }
         let op=ins[0].op
         let ok=true
         if op =? 'block' {
@@ -990,7 +1004,7 @@ x_sw_find=():>XWord=>$unsafe {
             if depth =? 1 {blk_exit=false}
         }
         else if op =? 'if_' {
-            if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) {ok=false}
+            if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) {ok=false}
             else {
                 depth += 1
                 if depth =? 1 {blk_exit=false}
@@ -1024,7 +1038,7 @@ x_sw_find=():>XWord=>$unsafe {
             if depth <=? 0 or XWord(ins[0].imm) >=? depth {ok=false}
         }
         else if op =? 'brif' {
-            if depth <=? 0 or XWord(ins[0].imm) >=? depth or not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) {ok=false}
+            if depth <=? 0 or XWord(ins[0].imm) >=? depth or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) {ok=false}
         }
         else if op =? 'ret' {
             if depth <=? 0 {ok=false}
@@ -1034,6 +1048,27 @@ x_sw_find=():>XWord=>$unsafe {
                 else {blk_exit=true}
             }
         }
+        else if op =? 'call' {
+            if depth <=? 0 or xe_no_tco or not xe_can_rsp or not x_tail_call_plan(p  ins  false) {ok=false}
+            else {
+                let ca=XWord(ins[0].a)
+                let cb=XWord(ins[0].b)
+                loop ak in [0..cb) {
+                    let av=XWord(xe_arguments[ca + ak])
+                    if xe_vtype(av) =? VI {
+                        if not x_sw_use_ok(av  true  true  false) {ok=false; break}
+                    }
+                    else if not ((av <? xe_nparams and orig_p[av] not=? LOC_NONE) or (av >=? xe_nparams and vloc[av] =? LOC_FCONST)) {
+                        ok=false; break
+                    }
+                }
+                if ok {
+                    blk_exit=true
+                    sw_skip1=x_tail_skip1
+                    sw_skip2=x_tail_skip2
+                }
+            }
+        }
         else if op =? 'zero' {
             let za=XWord(ins[0].a)
             let za_reg=za >=? 0 and (if za <? xe_nparams {orig_p[za] not=? LOC_NONE and xe_vtype(za) =? VI} else {vloc[za] >=? 0 and vloc[za] <? XMM and vloc[za] not=? 3 and vloc[za] not=? 5 and vloc[za] <? 12})
@@ -1041,7 +1076,15 @@ x_sw_find=():>XWord=>$unsafe {
         }
         else if op =? 'store' {
             let mode=XWord(ins[0].c)
-            if (mode & (M_FLOAT | M_INDEX)) not=? 0 or not x_sw_use_ok(XWord(ins[0].a)  false  true  false) or not x_sw_use_ok(XWord(ins[0].b)  true  true  false) {ok=false}
+            let sa=XWord(ins[0].a)
+            let sb=XWord(ins[0].b)
+            if (mode & M_FLOAT) not=? 0 or not x_sw_use_ok(sb  true  true  false) {ok=false}
+            else if (mode & M_INDEX) not=? 0 {
+                let a_ok=if no_rcx {x_sw_is_reg(sa)} else {x_sw_use_ok(sa  false  true  false)}
+                let i_ok=if no_rdx {x_sw_is_reg(XWord(ins[0].dst))} else {x_sw_use_ok(XWord(ins[0].dst)  false  false  false)}
+                if not a_ok or not i_ok {ok=false}
+            }
+            else if not (x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_GLOBAL) or (not no_rcx and x_sw_use_ok(sa  false  true  false))) {ok=false}
         }
         else if op =? 'nop' or op =? 'assume' {}
         else {
@@ -1050,7 +1093,7 @@ x_sw_find=():>XWord=>$unsafe {
             else {
                 let dl=vloc[d]
                 if dl >=? 0 {
-                    if dl >=? XMM or dl =? 3 or dl =? 5 or dl >=? 12 or (param_int_mask & (XWord(1) << dl)) not=? 0 or ndefs >=? 64 {ok=false}
+                    if dl >=? XMM or dl =? 3 or dl =? 5 or dl >=? 12 or (param_int_mask & (XWord(1) << dl)) not=? 0 or ndefs >=? 128 {ok=false}
                     else {defs_p[ndefs]=d; ndefs += 1}
                 }
                 else if dl not=? LOC_NONE and dl not=? LOC_CONST and dl not=? LOC_CONST64 and dl not=? LOC_GLOBAL {ok=false}
@@ -1063,32 +1106,44 @@ x_sw_find=():>XWord=>$unsafe {
                 }
                 else if op =? 'load' {
                     let mode=XWord(ins[0].c)
+                    let la=XWord(ins[0].a)
                     if (mode & (M_FLOAT | M_NULLF)) not=? 0 {ok=false}
                     else if (mode & M_INDEX) not=? 0 {
-                        if no_scratch or not x_sw_use_ok(XWord(ins[0].a)  false  true  false) or not x_sw_use_ok(XWord(ins[0].b)  false  false  false) {ok=false}
+                        let a_ok=if no_rcx {x_sw_is_reg(la)} else {x_sw_use_ok(la  false  true  false)}
+                        let b_ok=if no_rdx {x_sw_is_reg(XWord(ins[0].b))} else {x_sw_use_ok(XWord(ins[0].b)  false  false  false)}
+                        if not a_ok or not b_ok {ok=false}
                     }
-                    else if not x_sw_use_ok(XWord(ins[0].a)  false  true  false) {ok=false}
+                    else if not (x_sw_is_reg(la) or (la >=? xe_nparams and vloc[la] =? LOC_GLOBAL) or (not no_rcx and x_sw_use_ok(la  false  true  false))) {ok=false}
                 }
                 else if tag >=? 19 and tag <=? 28 {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  true) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  true) {ok=false}
                 }
                 else if op =? 'and_' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  true) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  true) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  true) {ok=false}
                 }
                 else if op =? 'add' or op =? 'sub' or op =? 'or_' or op =? 'xor' or op =? 'mul' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_scratch  not no_scratch  false) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) or not x_sw_use_ok(XWord(ins[0].b)  not no_rcx  not no_rcx  false) {ok=false}
                 }
                 else if op =? 'shl' or op =? 'shru' or op =? 'shrs' {
                     if op =? 'shl' and vloc[d] =? LOC_NONE {
-                        if not x_sw_use_ok(XWord(ins[0].a)  false  false  false) or not x_sw_use_ok(XWord(ins[0].b)  false  false  true) {ok=false}
+                        let a_ok=if no_rcx {x_sw_is_reg(XWord(ins[0].a))} else {x_sw_use_ok(XWord(ins[0].a)  false  false  false)}
+                        if not a_ok or not x_sw_use_ok(XWord(ins[0].b)  false  false  true) {ok=false}
                     }
                     else {
-                        let b_ok=if no_scratch {vloc[XWord(ins[0].b)] =? LOC_CONST} else {x_sw_use_ok(XWord(ins[0].b)  false  false  true)}
-                        if not b_ok or not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  false  false) {ok=false}
+                        let b_ok=if no_rcx {vloc[XWord(ins[0].b)] =? LOC_CONST} else {x_sw_use_ok(XWord(ins[0].b)  false  false  true)}
+                        if not b_ok or not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  false  false) {ok=false}
                     }
                 }
+                else if op =? 'select' {
+                    let sa=XWord(ins[0].a)
+                    let sb=XWord(ins[0].b)
+                    let sc=XWord(ins[0].c)
+                    let a_ok=if no_rcx {x_sw_is_reg(sa) or (sa >=? xe_nparams and vloc[sa] =? LOC_NONE)} else {x_sw_use_ok(sa  false  false  true)}
+                    let b_ok=if no_rdx {x_sw_is_reg(sb)} else {x_sw_use_ok(sb  true  true  false)}
+                    if xe_vtype(d) not=? VI or not a_ok or not b_ok or not x_sw_use_ok(sc  true  true  false) {ok=false}
+                }
                 else if op =? 'neg' or op =? 'not_' or op =? 'sext8' or op =? 'sext16' or op =? 'sext32' or op =? 'zext8' or op =? 'zext16' or op =? 'zext32' {
-                    if not x_sw_use_ok(XWord(ins[0].a)  not no_scratch  not no_scratch  false) {ok=false}
+                    if not x_sw_use_ok(XWord(ins[0].a)  not no_rcx  not no_rcx  false) {ok=false}
                 }
                 else {ok=false}
             }
@@ -1103,7 +1158,7 @@ x_sw_apply_params=():>void=>$unsafe {
     if x_sw_orig_loc.length =? 0 {
         x_sw_orig_loc=fill(0 16)
         x_sw_abi_loc=fill(0 16)
-        x_sw_defs=fill(0 64)
+        x_sw_defs=fill(0 128)
     }
     let orig_p=x_sw_orig_loc.ptr
     let abi_p=x_sw_abi_loc.ptr
@@ -1115,7 +1170,7 @@ x_sw_restore_params=():>void=>$unsafe {
     if x_sw_orig_loc.length =? 0 {
         x_sw_orig_loc=fill(0 16)
         x_sw_abi_loc=fill(0 16)
-        x_sw_defs=fill(0 64)
+        x_sw_defs=fill(0 128)
     }
     let orig_p=x_sw_orig_loc.ptr
     loop p in [0..xe_nparams) {vloc[p]=orig_p[p]}
@@ -6500,6 +6555,11 @@ x_emit_store=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         let rb=reg_of(bb  RAX)
         if ix >=? 0 {use_index(ix  (mode >> 8) & 3)}
         store_sized(base  disp  rb  size)
+        if xe_opt_release and not xe_debug and not x_in_cold and size =? 8 and ix <? 0 and al =? LOC_SLOT {
+            x_last_slot_disp=disp
+            x_last_slot_r=rb
+            x_last_slot_ip=x_hdr[1]
+        }
     }
     if ix >=? 0 {cur_index=-1}
 }
@@ -7300,7 +7360,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             do_tail=x_tail_call_plan(pos  ins  false)
             if not do_tail {xe_error("planned tail call fell back"); return}
         }
-        else if xe_opt_release and not xe_no_tco and not xe_debug and not xe_windows and xe_can_rsp and not x_has_slot and xe_nslots =? 0 and not x_in_cold and rsp_extra =? 0 and (not x_in_call_saves or save_active.length =? 0) and nchk_open <? 0 {
+        else if xe_opt_release and not xe_no_tco and not xe_debug and not xe_windows and xe_can_rsp and (x_sw_active or (not x_has_slot and xe_nslots =? 0)) and not x_in_cold and rsp_extra =? 0 and (not x_in_call_saves or save_active.length =? 0) and nchk_open <? 0 {
             do_tail=x_tail_call_plan(pos  ins  true)
         }
         if do_tail {
@@ -7317,6 +7377,7 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             if x_tail_skip2 >=? 0 {fuse_skip2=x_tail_skip2}
             return
         }
+        if x_sw_active {xe_error("sw tail call fell back"); return}
         emit_call_args(a  bb  -1  0)
         b(0xE8)
         b32(0)
@@ -9532,7 +9593,7 @@ x64_emit=(input:ptr<IrFn> start:XWord debug:bool windows:bool fused:bool mt_acti
         if pos not=? fuse_skip and pos not=? fuse_skip2 {
             if pos =? next_call {
                 let nsaves=XWord(save_list.length)
-                if nsaves >? 0 {x64_emit_call_saves(pos  ins  ci  save_list.ptr as ptr<XWord>  nsaves)}
+                if nsaves >? 0 and not x_sw_active {x64_emit_call_saves(pos  ins  ci  save_list.ptr as ptr<XWord>  nsaves)}
                 else {emit_ins(pos  ins)}
                 ci += 1
                 next_call=if ci <? XWord(call_pos.length) {(call_pos.ptr as ptr<XWord>)[ci]} else {-1}

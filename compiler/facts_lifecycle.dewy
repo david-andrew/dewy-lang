@@ -519,7 +519,9 @@ fact_local_interval_decide=(f:LifeWord):>bool=>$unsafe {
             if cn >=? LifeWord(exact_ranges.length) {
                 let n1:LifeWord=cn + 1
                 let nl:LifeWord=LifeWord(nodes.length)
-                let need:LifeWord=(if n1 >? nl {n1} else {nl}) + 2048
+                let base:LifeWord=(if n1 >? nl {n1} else {nl}) + 2048
+                let dbl:LifeWord=LifeWord(exact_ranges.length) * 2
+                let need:LifeWord=if base >? dbl {base} else {dbl}
                 exact_ranges.resize(need)
                 exact_range_meta.resize(need)
             }
@@ -696,7 +698,7 @@ facts_finalize=():>void=>$unsafe {
         let seeds:array<[int64 int64 int64]>=[]
         loop f in dlist {
             if f <=? 0 or f >=? nf or fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR or fns.ptr[f].caps.length =? 0 or fns.ptr[f].body =? 0 or fn_in_lib(f) {continue}
-            if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged(LifeWord(fns.ptr[f].body)) {continue}
+            if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f)) {continue}
             let creator=fact_seed_creator(f)
             if creator >? 0 and creator <? nf and fns.ptr[creator].state =? 2 and not fn_in_lib(creator) {seeds.push([creator LifeWord(fns.ptr[f].decl) f])}
         }
@@ -791,7 +793,7 @@ facts_finalize=():>void=>$unsafe {
         fact_panic_collect=true
         if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
         let uniform_defer=not dir_obligations and not ide_on and not dir_forced and (exact_proof_demands.length =? 0 or not exact_proof_demands.has(f)) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
-        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged(LifeWord(fns.ptr[f].body))) {
+        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f))) {
             if not uniform_defer and fact_panic_collect {
                 fact_panic_sites[f]=fact_panic_pending
                 if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
@@ -1026,7 +1028,11 @@ facts_finalize=():>void=>$unsafe {
     err_held_on=false
     if wit_collected >? 0 and not wit_measure {stop(1)}
 }
+let fo_alias_scanned:LifeWord=0
+let fo_alias_fn:array<bool>=[]
 facts_reset=():>void=>{
+    fo_alias_scanned=0
+    fo_alias_fn=[]
     fact_text_loops=dict<int64 TextLoop>()
     fact_text_whiles=dict<int64 TextLoop>()
     fact_sum_units=[]
@@ -1196,7 +1202,7 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         fact_has_deferred=false
         fact_panic_collect=true
         fact_panic_pending=[]
-        let obliged=fact_obliged(LifeWord(fns.ptr[f].body))
+        let obliged=fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f))
         if not obliged and not fact_has_deferred {
             if fact_panic_collect {fact_panic_sites[f]=fact_panic_pending}
             fact_panic_collect=false
@@ -1330,7 +1336,35 @@ fo_push_panic=(n:LifeWord):>void=>$unsafe {
     if n <? 0 {fo_noinline_hook()}
 }
 
-fact_obliged=(n0:LifeWord):>bool=>$unsafe {
+fo_sync_aliases=():>void=>$unsafe {
+    let n=LifeWord(locals.length)
+    if n =? fo_alias_scanned {return}
+    if n <? fo_alias_scanned {
+        fo_alias_scanned=0
+        if fo_alias_fn.length >? 0 {mem_set(fo_alias_fn.ptr as ptr<uint8> 0 fo_alias_fn.length)}
+    }
+    let lp=locals.ptr
+    let i=fo_alias_scanned
+    loop i <? n {
+        if (LifeWord(lp[i].flags) & LF_ALIAS) not=? 0 and lp[i].alias not=? 0 {
+            let ow=LifeWord(lp[i].owner)
+            if ow >=? 0 {
+                if ow >=? fo_alias_fn.length {fo_alias_fn.resize(max(ow + 64 fns.length + 64))}
+                fo_alias_fn.ptr[ow]=true
+            }
+        }
+        i += 1
+    }
+    fo_alias_scanned=n
+}
+fo_fn_has_alias=(f:LifeWord):>bool=>$unsafe {
+    if LifeWord(locals.length) not=? fo_alias_scanned {fo_sync_aliases()}
+    f >=? 0 and f <? fo_alias_fn.length and fo_alias_fn.ptr[f]
+}
+
+fact_obliged=(n0:LifeWord):>bool=>fact_obliged_fn(n0 true)
+
+fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
     let nn:LifeWord=nodes.length
     fo_first_ob=0
     if n0 <=? 0 or n0 >=? nn {return false}
@@ -1345,7 +1379,7 @@ fact_obliged=(n0:LifeWord):>bool=>$unsafe {
     let locp=locals.ptr
     let fbp=fo_kind_p
     let icp=iso_child_p
-    let ident_tag=fo_ident_tag
+    let ident_tag:LifeWord=if has_alias {fo_ident_tag} else {-1}
     let nn_lim=uint64<overflow='wrap'>(nn - 1)
     let em_n:LifeWord=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}
     let em_p=exact_marks.ptr

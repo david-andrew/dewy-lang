@@ -10,7 +10,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"directive_ops.dewy" import (dir_panic_fix)
 from p"directives.jo" import (DIR_RUNTIME)
 from p"directive_queries.dewy" import (dir_policy)
-from p"directive_rules.dewy" import (dir_defer)
+from p"directive_rules.dewy" import (dir_defer dir_defer_silent)
 from p"exact.jo" import (exact_marks exact_measure_on exact_measure_sites exact_range_meta exact_ranges exact_shader_owners exact_shifts exact_stores)
 from p"exact_marks.dewy" import (exact_decide exact_decided exact_has_node exact_proved)
 from p"exact_check_hooks.dewy" import (HOOK_TOK_MINUS HOOK_TOK_PLUS exact_representation)
@@ -194,7 +194,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
         if fact_try_active {
             if exact_decided(n) {ok=ok and exact_proved(n)}
             if not ok {
-                if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME and dir_defer(n "cannot prove exact integer result fits {dt(t)}" true) {
+                if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME and (dir_defer_silent(n true) or dir_defer(n "cannot prove exact integer result fits {dt(t)}" true)) {
                     let om=exact_marks.ptr[n]
                     exact_decide(n false);
                     if exact_marks.ptr[n] not=? om {fact_try_note_exm(n om)}
@@ -219,7 +219,7 @@ exact_fact_store=(n:TransferWord value:TransferWord @s:FactState):>int64=>$unsaf
             site.hi=b.hi
             exact_measure_sites[n]=site
         }
-        if not ok {
+        if not ok and not dir_defer_silent(n true) {
             let what="cannot prove exact integer result fits {dt(t)}"
             if not dir_defer(n what true) {
                 if fact_call_retry_armed {
@@ -279,7 +279,9 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
     if n >=? TransferWord(exact_ranges.length) {
         let n1:TransferWord=n + 1
         let nl:TransferWord=TransferWord(nodes.length)
-        let need:TransferWord=(if n1 >? nl {n1} else {nl}) + 2048
+        let base:TransferWord=(if n1 >? nl {n1} else {nl}) + 2048
+        let dbl:TransferWord=TransferWord(exact_ranges.length) * 2
+        let need:TransferWord=if base >? dbl {base} else {dbl}
         exact_ranges.resize(need)
         exact_range_meta.resize(need)
     }

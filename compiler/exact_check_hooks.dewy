@@ -83,48 +83,71 @@ exact_format_remainder=(n:ExactCheckWord):>bool=>$unsafe {
     source not=? n and positive_modulus(source) >? 0
 }
 
+exact_note_record=(n:ExactCheckWord):>void=>$unsafe {
+    if cx <? 0 {return}
+    let f=ExactCheckWord(ctxs.ptr[cx].inst)
+    if f >? 0 {
+        if f >=? exact_candidate_heads.length {exact_candidate_heads.resize(max(max(f + 1 fns.length) exact_candidate_heads.length * 2 + 64))}
+        let hp=exact_candidate_heads.ptr
+        let prev=hp[f]
+        if prev =? 0 {exact_owners[f] = true}
+        exact_candidate_nodes.push(n)
+        exact_candidate_next.push(prev)
+        hp[f] = exact_candidate_nodes.length
+    }
+}
+
 exact_int_result=(n:ExactCheckWord observe_unsigned:bool=false):>int64=>$unsafe {
-    if not dewy_at(nodes.ptr[n].pos) {return ntype(n)}
-    if ntype(n) not=? T_INT and not (observe_unsigned and exact_type(ntype(n) nodes.ptr[n].pos) and exact_potential(n)) {return ntype(n)}
+    let nd=nodes.ptr + n
+    let pos=nd[0].pos
+    if not dewy_at(pos) {return ExactCheckWord(nd[0].type)}
+    let nt=ExactCheckWord(nd[0].type)
+    if nt not=? T_INT and not (observe_unsigned and exact_type(nt pos) and exact_potential(n)) {return nt}
     wrap_conv(n CV.int_ T_MATH_INT)
-    exact_note(ExactCheckWord(nodes.ptr[n].a))
+    let inner=ExactCheckWord(nodes.ptr[n].a)
+    let ind=nodes.ptr + inner
+    if ind[0].kind =? 'binary' and ind[0].aux =? 0 {
+        let op=node_op(ind[0].op_ext)
+        if op =? HOOK_TOK_PLUS or op =? HOOK_TOK_MINUS or op =? HOOK_TOK_STAR {
+            exact_note_record(inner)
+            return T_MATH_INT
+        }
+        if op =? int32(62) and not exact_measure_on {return T_MATH_INT}
+    }
+    exact_note(inner)
     T_MATH_INT
 }
 
 exact_operation=(n:ExactCheckWord):>bool=>$unsafe {
-    let k=nodes.ptr[n].kind
-    if k =? 'intrinsic' {return nodes.ptr[n].aux =? int32(int64(IN.fixed_abs))}
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'intrinsic' {return nd[0].aux =? int32(int64(IN.fixed_abs))}
     if k =? 'unary' {
-        if node_op(nodes.ptr[n].op_ext) not=? HOOK_TOK_MINUS {return false}
+        if node_op(nd[0].op_ext) not=? HOOK_TOK_MINUS {return false}
     }
-    else if k =? 'binary' and nodes.ptr[n].aux =? 0 {
-        let op=node_op(nodes.ptr[n].op_ext)
+    else if k =? 'binary' and nd[0].aux =? 0 {
+        let op=node_op(nd[0].op_ext)
         if op not=? HOOK_TOK_PLUS and op not=? HOOK_TOK_MINUS and op not=? HOOK_TOK_STAR and op not=? HOOK_TOK_STARSTAR and op not=? HOOK_TOK_SLASH and op not=? HOOK_TOK_SHL {return false}
     }
     else {return false}
-    if nodes.ptr[n].type =? 0 or not exact_type(ntype(n) nodes.ptr[n].pos) {return false}
-    k not=? 'binary' or node_op(nodes.ptr[n].op_ext) not=? HOOK_TOK_SLASH or types.ptr[exact_representation(ntype(n))].sign
+    let nt=ExactCheckWord(nd[0].type)
+    if nt =? 0 or not exact_type(nt nd[0].pos) {return false}
+    k not=? 'binary' or node_op(nd[0].op_ext) not=? HOOK_TOK_SLASH or types.ptr[exact_representation(nt)].sign
 }
 
 exact_note=(n:ExactCheckWord):>void=>$unsafe {
     if cx <? 0 {return}
-    let k=nodes[n].kind
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
     let ok=false
     if k =? 'binary' {
-        let op=node_op(nodes[n].op_ext)
+        let op=node_op(nd[0].op_ext)
         if op =? HOOK_TOK_AMP or op =? HOOK_TOK_PIPE or op =? HOOK_TOK_CARET {ok=exact_potential(n)}
         else {ok=exact_operation(n)}
     }
     else if k =? 'unary' or k =? 'intrinsic' {ok=exact_operation(n)}
     else if k =? 'if_' or k =? 'iflet' or k =? 'coalesce' or k =? 'match_' {ok=exact_potential(n)}
-    else if k =? 'conv' {ok=nodes[n].aux =? int32(int64(CV.int2float)) and exact_potential(ExactCheckWord(nodes[n].a))}
+    else if k =? 'conv' {ok=nd[0].aux =? int32(int64(CV.int2float)) and exact_potential(ExactCheckWord(nd[0].a))}
     if not ok and not (exact_measure_on and exact_measure_candidate(n)) {return}
-    let f=ExactCheckWord(ctxs.ptr[cx].inst)
-    if f >? 0 {
-        exact_owners[f] = true
-        if f >=? exact_candidate_heads.length {exact_candidate_heads.resize(max(f + 1 fns.length))}
-        exact_candidate_nodes.push(n)
-        exact_candidate_next.push(exact_candidate_heads[f])
-        exact_candidate_heads[f] = exact_candidate_nodes.length
-    }
+    exact_note_record(n)
 }

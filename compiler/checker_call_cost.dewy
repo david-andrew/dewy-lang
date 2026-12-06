@@ -3,6 +3,7 @@ $runtime_checks
 from p"check.jo" import (decl_infos)
 from p"ast.jo" import nodes
 from p"types.jo" import (types)
+from p"checker_state.dewy" import (cd_fast_member_ok)
 from p"checker_types.dewy" import (tb_prim_hi)
 from p"type_inference.dewy" import tu_prune
 from p"checker_call_queries.dewy" import ctx_dependent
@@ -29,14 +30,29 @@ arg_cost=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
     let nt=CCWord(an[0].type)
     let afl=CCWord(an[0].flags)
     let ak=an[0].kind
-    if nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
+    if (afl & 256) =? 0 {
+        if nt not=? 0 and (ak not=? 'str_lit' or (cd_fast_member_ok and types.ptr[pat].kind =? 'str_')) and ak not=? 'float_lit' {
+            let tp=types.ptr
+            let t:CCWord=if tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {tu_prune(pat)} else {pat}
+            let nt1:CCWord=if nt =? t {t} else if tp[nt].kind =? 'var' and tp[nt].ref not=? 0 {tu_prune(nt)} else {nt}
+            if nt1 =? t and (CCWord(tp[t].flags) & 1) =? 0 {
+                let tk=tp[t].kind
+                if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
+                    if not ctx_dependent(a) {return 0}
+                }
+            }
+        }
+    } else if cd_fast_member_ok and ak =? 'int_lit' and nt >? 0 and nt <=? CCWord(tb_prim_hi) and (afl & 2097152) =? 0 and pat <=? CCWord(tb_prim_hi) {
         let tp=types.ptr
-        let t:CCWord=if tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {tu_prune(pat)} else {pat}
-        let nt1:CCWord=if nt =? t {t} else if tp[nt].kind =? 'var' and tp[nt].ref not=? 0 {tu_prune(nt)} else {nt}
-        if nt1 =? t and (CCWord(tp[t].flags) & 1) =? 0 {
-            let tk=tp[t].kind
-            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and not (tk =? 'struct_' and bundled_word_rational_type(t)) {
-                if not ctx_dependent(a) {return 0}
+        let pti=tp + pat
+        if pti[0].kind =? 'int_' and (pti[0].st =? 0 or pti[0].st =? -1) {
+            let nti=tp + nt
+            if nti[0].kind =? 'int_' and (nti[0].st =? -1 or (nti[0].st =? 0 and nti[0].bits =? 64 and nti[0].sign)) {
+                if pat =? nt {return 0}
+                if pti[0].st =? -1 or (pti[0].bits =? 64 and pti[0].sign) {return 1}
+                if an[0].ival >=? 0 and an[0].ival <=? 127 {
+                    return if nti[0].st =? -1 {2} else {1}
+                }
             }
         }
     }
@@ -88,7 +104,7 @@ arg_cost_plain=(a:CCWord pat:CCWord @binds:array<int64>):>CCWord=>$unsafe {
     let an=nodes.ptr + a
     let nt=CCWord(an[0].type)
     let ak=an[0].kind
-    if nt not=? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
+    if nt not=? 0 and (ak not=? 'str_lit' or (cd_fast_member_ok and types.ptr[pat].kind =? 'str_')) and ak not=? 'float_lit' {
         let tp=types.ptr
         let t:CCWord=if tp[pat].kind =? 'var' and tp[pat].ref not=? 0 {tu_prune(pat)} else {pat}
         let nt1:CCWord=if nt =? t {t} else if tp[nt].kind =? 'var' and tp[nt].ref not=? 0 {tu_prune(nt)} else {nt}

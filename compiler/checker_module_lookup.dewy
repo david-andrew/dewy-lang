@@ -1,7 +1,7 @@
 $runtime_checks
 from p"checker_call_queries.dewy" import (intrinsic_of)
 from p"checker_home_index.dewy" import (module_lookup_now)
-from p"prelude_ops.dewy" import (demand_prelude_name)
+from p"prelude_ops.dewy" import (demand_prelude_name_once)
 from p"ide.jo" import (ide_on)
 from p"check.jo" import (game_lookup_ok ml_tick ml_name_tick ml_struct mod_bits modules demanded ml_at ml_mod ml_sym name_first syms)
 from p"prelude.jo" import (dp_by_name dp_scanned prelude_game_pending prelude_std_pending)
@@ -14,11 +14,12 @@ CheckerModuleLookupWord:type=int64<overflow='wrap'>
 
 ml_slots_grow=(name:CheckerModuleLookupWord):>void=>$unsafe {
     if name <? -999999 {ml_slots_grow(0); return}
-    let g1=ml_slots_n + (ml_slots_n >> 1) + 64
+    let cur=CheckerModuleLookupWord(ml_slots_n)
+    let g1=cur + (cur >> 1) + 64
     let g2=CheckerModuleLookupWord(names.length) + 512
     let grown=if g1 >? g2 {g1} else {g2}
     if grown <=? name {grown=name + 256}
-    ml_slots.resize(grown)
+    ml_slots.resize(int64(grown))
     ml_slots_p=ml_slots.ptr
     ml_slots_n=ml_slots.length
 }
@@ -54,8 +55,9 @@ demanded_grow=(name:CheckerModuleLookupWord):>void=>$unsafe {
 demand_name=(name:int64):>void=>$unsafe {
     if name <? demanded.length and demanded.ptr[name] {return}
     if demanded.length <=? name {demanded_grow(CheckerModuleLookupWord(name))}
-    demanded.ptr[name]=true
-    demand_prelude_name(name)
+    let dp=demanded.ptr
+    dp[name]=true
+    demand_prelude_name_once(CheckerModuleLookupWord(name))
 }
 
 module_lookup=(m:CheckerModuleLookupWord name:CheckerModuleLookupWord):>CheckerModuleLookupWord=>$unsafe {

@@ -1209,8 +1209,37 @@ ow_add_fact=(c:int64 truth:int64):>void=>$unsafe {
     let dop=int64(o_regs[c].dop)
     if dop <? 19 or dop >? 28 or not ow_def_is(c dop) {return}
     let db=int64(o_regs[c].db)
-    if not ow_is_k(db) {return}
     let da=int64(o_regs[c].da)
+    if not ow_is_k(db) {
+        let nz_reg:OptWord=-1
+        let nn_reg:OptWord=-1
+        if truth not=? 0 {
+            if dop =? 25 {nz_reg=db}
+            else if dop =? 27 {nz_reg=da}
+            else if dop =? 21 and (ow_fact_nonneg(da) or ow_nonnegative(da)) {nz_reg=db; nn_reg=db}
+            else if dop =? 23 and (ow_fact_nonneg(db) or ow_nonnegative(db)) {nz_reg=da; nn_reg=da}
+            else if dop =? 22 and (ow_fact_nonneg(da) or ow_nonnegative(da)) {nn_reg=db; if ow_fact_true(da) {nz_reg=db}}
+            else if dop =? 24 and (ow_fact_nonneg(db) or ow_nonnegative(db)) {nn_reg=da; if ow_fact_true(db) {nz_reg=da}}
+        } else {
+            if dop =? 28 {nz_reg=db}
+            else if dop =? 26 {nz_reg=da}
+            else if dop =? 24 and (ow_fact_nonneg(da) or ow_nonnegative(da)) {nz_reg=db; nn_reg=db}
+            else if dop =? 22 and (ow_fact_nonneg(db) or ow_nonnegative(db)) {nz_reg=da; nn_reg=da}
+            else if dop =? 23 and (ow_fact_nonneg(da) or ow_nonnegative(da)) {nn_reg=db; if ow_fact_true(da) {nz_reg=db}}
+            else if dop =? 21 and (ow_fact_nonneg(db) or ow_nonnegative(db)) {nn_reg=da; if ow_fact_true(db) {nz_reg=da}}
+        }
+        if nn_reg >=? 0 {ow_add_nonneg(nn_reg)}
+        if nz_reg >=? 0 {
+            ow_add_fact_one(nz_reg 1)
+            if int64(o_regs[nz_reg].dop) =? -2 and o_regs[nz_reg].dvb =? o_regs[nz_reg].ver {
+                let ap=int64(o_regs[nz_reg].da)
+                if ap >=? 0 and o_regs[ap].ver =? o_regs[nz_reg].dva {
+                    ow_add_fact_one(ap 1)
+                }
+            }
+        }
+        return
+    }
     let k=o_regs[db].cval
     let da_nz=false
     let da_z=false
@@ -1687,6 +1716,127 @@ ow_select_empty_elim=(d:int64):>int64=>$unsafe {
     if (o_sel_bad.ptr[d] & bad_bit) =? uint8(0) {return 1}
     0
 }
+# Returns 2 if d (from Jo's select(p!=0, p+24, 0)) is unconditionally dereferenced
+# in this basic block (proving p != 0), 1 if every use of d in the function is a
+# non-escaping deref with imm >= 0 (safe to drop select without proving p != 0), or 0.
+ow_select_null_deref=(d:int64):>int64=>$unsafe {
+    if o_cur_pos <? 0 or opt_input_count <=? o_cur_pos + 1 {return 0}
+    let inp=opt_input
+    if inp[o_cur_pos].op not=? 'select' or int64(inp[o_cur_pos].dst) not=? d {return 0}
+    if o_sel_t.length =? 0 {
+        o_sel_t=fill(0 32)
+        o_sel_h=fill(false 32)
+    }
+    let st=o_sel_t.ptr
+    st[0]=d
+    let nt:OptWord=1
+    let lim=min(opt_input_count o_cur_pos + 65)
+    let regs=o_regs
+    let dec=opt_decode
+    let q=o_cur_pos + 1
+    let d_known_bad=false
+    loop q <? lim {
+        let qins=inp + q
+        let qop=qins[0].op
+        let qdw=dec[oc_tag(qins)]
+        if qop =? 'load' {
+            let qa=int64(qins[0].a)
+            let qi=qins[0].imm
+            let idxed=(int64(qins[0].c) & 128) not=? 0
+            if (idxed and int64(qins[0].b) =? d) or (qa =? d and qi <? 0) {d_known_bad=true}
+            if qi >=? 0 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa {return 2}
+                }
+            }
+        }
+        else if qop =? 'store' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            let idxed=(int64(qins[0].c) & 128) not=? 0
+            if qb =? d or (idxed and int64(qins[0].dst) =? d) or (qa =? d and qins[0].imm <? 0) {d_known_bad=true}
+            if qins[0].imm >=? 0 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa {return 2}
+                }
+            }
+        }
+        else if qop =? 'copy' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            if (qa =? d or qb =? d) and qins[0].imm <? 1 {d_known_bad=true}
+            if qins[0].imm >=? 1 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa or st[k] =? qb {return 2}
+                }
+            }
+        }
+        else if qop =? 'zero' {
+            let qa=int64(qins[0].a)
+            if qa =? d and qins[0].imm <? 1 {d_known_bad=true}
+            if qins[0].imm >=? 1 {
+                loop k in [OptWord(0)..nt) {
+                    if st[k] =? qa {return 2}
+                }
+            }
+        }
+        let old_nt=nt
+        if qop =? 'mov' {
+            let qa=int64(qins[0].a)
+            if nt <? 32 {
+                loop k in [OptWord(0)..old_nt) {
+                    if st[k] =? qa {st[nt]=int64(qins[0].dst); nt += 1; break}
+                }
+            }
+        }
+        else if qop =? 'add' {
+            let qa=int64(qins[0].a)
+            let qb=int64(qins[0].b)
+            if nt <? 32 {
+                loop k in [OptWord(0)..old_nt) {
+                    if st[k] =? qa or st[k] =? qb {
+                        let other=if st[k] =? qa {qb} else {qa}
+                        let ok_off=true
+                        if ow_is_k(other) {if regs[other].cval <? 0 {ok_off=false}}
+                        else {
+                            let odp=int64(regs[other].defpos)
+                            if ow_stable(other) and odp >=? 0 and odp <? opt_input_count and inp[odp].op =? 'iconst' and inp[odp].imm <? 0 {ok_off=false}
+                        }
+                        if ok_off {st[nt]=int64(qins[0].dst); nt += 1}
+                        break
+                    }
+                }
+            }
+        }
+        else if qop =? 'if_' or qop =? 'else_' or qop =? 'end' or qop =? 'br' or qop =? 'brif' or qop =? 'brtable' or qop =? 'ret' or qop =? 'trap' or qop =? 'call' or qop =? 'calli' or qop =? 'callc' or qop =? 'syscall' or qop =? 'intr' or qop =? 'divs' or qop =? 'divu' or qop =? 'rems' or qop =? 'remu' or qop =? 'checked_add' or qop =? 'checked_sub' or qop =? 'checked_mul' {
+            if not d_known_bad {
+                let bmask=(qdw >> 8) & 255
+                if bmask =? 16 or bmask =? 20 {
+                    let a0=int64(qins[0].a)
+                    let a1=a0 + int64(qins[0].b)
+                    let args=opt_args
+                    loop ak in [a0..a1) {if int64(args[ak]) =? d {d_known_bad=true; break}}
+                    if bmask =? 20 and int64(qins[0].c) =? d {d_known_bad=true}
+                }
+                else if bmask =? 32 and int64(qins[0].a) =? d {d_known_bad=true}
+                else if bmask =? 1 and int64(qins[0].a) =? d {d_known_bad=true}
+                else if bmask =? 3 and (int64(qins[0].a) =? d or int64(qins[0].b) =? d) {d_known_bad=true}
+            }
+            break
+        }
+        if (qdw & 1) not=? 0 {
+            let qd=int64(qins[0].dst)
+            loop k in [OptWord(0)..old_nt) {
+                if st[k] =? qd {st[k]=-1}
+            }
+        }
+        q += 1
+    }
+    if d_known_bad {return 0}
+    if not o_sel_bad_ready {ow_sel_build_bad()}
+    if (o_sel_bad.ptr[d] & uint8(8)) =? uint8(0) {return 1}
+    0
+}
 # Is v's current value known nonnegative? A bounded look back over the output for
 # its nearest definition: a nonnegative mask, directly or through copies. Entering
 # a construct keeps that definition dominating; a join or loop head ends the search.
@@ -1864,9 +2014,9 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(value) 0 0 0)
                 continue
             }
-            if o_cse and opt_allow_cse and o_cur_pos >=? 0 and opt_empty_str_off >=? 0 {
+            if o_cse and opt_allow_cse and o_cur_pos >=? 0 {
                 let cc=int64(ins[0].c)
-                if ow_stable(cc) and ow_stable(a) {
+                if opt_empty_str_off >=? 0 and ow_stable(cc) and ow_stable(a) {
                     let cdp=int64(o_regs[cc].defpos)
                     let adp=int64(o_regs[a].defpos)
                     if cdp >=? 0 and cdp <? opt_input_count and opt_input[cdp].op =? 'daddr' and opt_input[cdp].imm =? opt_empty_str_off and adp >=? 0 and adp <? opt_input_count and opt_input[adp].op =? 'ne' {
@@ -1881,6 +2031,30 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                             let elim=ow_select_empty_elim(d)
                             if elim not=? 0 {
                                 if elim =? 2 {ow_add_fact_one(bb 1)}
+                                ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(bb) 0 0 0)
+                                continue
+                            }
+                        }
+                    }
+                }
+                if ow_is_k(cc) and o_regs[cc].cval =? 0 and ow_stable(a) and ow_def_is(a 20) and ow_stable(bb) and ow_def_is(bb 4) {
+                    let da=int64(o_regs[a].da)
+                    let db=int64(o_regs[a].db)
+                    let p:OptWord=-1
+                    if ow_is_k(db) and o_regs[db].cval =? 0 {p=da}
+                    else if ow_is_k(da) and o_regs[da].cval =? 0 {p=db}
+                    if p >=? 0 {
+                        let ba=int64(o_regs[bb].da)
+                        let bbb=int64(o_regs[bb].db)
+                        let is_p24=(ba =? p and ow_is_k(bbb) and o_regs[bbb].cval =? 24) or (bbb =? p and ow_is_k(ba) and o_regs[ba].cval =? 24)
+                        if is_p24 {
+                            if ow_fact_true(p) {
+                                ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(bb) 0 0 0)
+                                continue
+                            }
+                            let elim=ow_select_null_deref(d)
+                            if elim not=? 0 {
+                                if elim =? 2 {ow_add_fact_one(p 1)}
                                 ins[0]=Ins('mov' 0 OptIndex(d) OptIndex(bb) 0 0 0)
                                 continue
                             }
@@ -2021,6 +2195,47 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                     if adp >=? 0 and adp <? opt_input_count {
                         let aop=opt_input[adp].op
                         if aop =? 'faddr' or aop =? 'gaddr' or aop =? 'daddr' or aop =? 'slot' {nz=true}
+                        else if aop =? 'select' and opt_empty_str_off >=? 0 {
+                            let sc=int64(opt_input[adp].c)
+                            let sa=int64(opt_input[adp].a)
+                            let sb=int64(o_regs[int64(opt_input[adp].b)].repl)
+                            if ow_stable(sc) and ow_stable(sa) and ow_def_is(sa 20) {
+                                let scdp=int64(o_regs[sc].defpos)
+                                if scdp >=? 0 and scdp <? opt_input_count and opt_input[scdp].op =? 'daddr' and opt_input[scdp].imm =? opt_empty_str_off {
+                                    let sda=int64(o_regs[sa].da)
+                                    let sdb=int64(o_regs[sa].db)
+                                    if (sda =? sb and ow_is_k(sdb) and o_regs[sdb].cval =? 0) or (sdb =? sb and ow_is_k(sda) and o_regs[sda].cval =? 0) {nz=true}
+                                }
+                            }
+                        }
+                        else if aop =? 'add' and ow_def_is(a 4) and opt_empty_str_off >=? 0 {
+                            let aa=int64(o_regs[a].da)
+                            let ab=int64(o_regs[a].db)
+                            let base:OptWord=-1
+                            let off:OptWord=0
+                            if ow_is_k(ab) {base=aa; off=o_regs[ab].cval}
+                            else if ow_is_k(aa) {base=ab; off=o_regs[aa].cval}
+                            if base >=? 0 and off >? 0 and off <=? 4096 and ow_stable(base) {
+                                let bdp=int64(o_regs[base].defpos)
+                                if bdp >=? 0 and bdp <? opt_input_count {
+                                    let bop=opt_input[bdp].op
+                                    if bop =? 'faddr' or bop =? 'gaddr' or bop =? 'daddr' or bop =? 'slot' {nz=true}
+                                    else if bop =? 'select' {
+                                        let sc=int64(opt_input[bdp].c)
+                                        let sa=int64(opt_input[bdp].a)
+                                        let sb=int64(o_regs[int64(opt_input[bdp].b)].repl)
+                                        if ow_stable(sc) and ow_stable(sa) and ow_def_is(sa 20) {
+                                            let scdp=int64(o_regs[sc].defpos)
+                                            if scdp >=? 0 and scdp <? opt_input_count and opt_input[scdp].op =? 'daddr' and opt_input[scdp].imm =? opt_empty_str_off {
+                                                let sda=int64(o_regs[sa].da)
+                                                let sdb=int64(o_regs[sa].db)
+                                                if (sda =? sb and ow_is_k(sdb) and o_regs[sdb].cval =? 0) or (sdb =? sb and ow_is_k(sda) and o_regs[sda].cval =? 0) {nz=true}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

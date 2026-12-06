@@ -33,7 +33,7 @@ from p"refine_metadata.dewy" import (ref_dependent_record ref_has_formals ref_me
 from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"facts_changes.dewy" import (fact_changing)
 from p"facts_loops.dewy" import (FACT_GENERATOR_ELEMENT fact_array_element)
-from p"directive_rules.dewy" import (dir_defer)
+from p"directive_rules.dewy" import (dir_defer dir_defer_silent)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_values.dewy" import (effect_value)
@@ -50,7 +50,7 @@ from p"refine.jo" import (refine_active refine_entry refine_owners)
 from p"refine_transfers.dewy" import (refine_fact_entry)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_bind fact_constant fact_new fact_set_bound)
-from p"facts_compare.dewy" import (fact_assume fact_compare fact_note_apart)
+from p"facts_compare.dewy" import (fact_assume fact_compare fact_compare_ref fact_note_apart)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_truth)
 from p"facts_maps.dewy" import (fact_key_push_frames fact_map_val_frames)
 from p"facts_pushes.dewy" import (fact_store_frames)
@@ -582,6 +582,7 @@ mem_holds_term=(s:FactState v:MemWord depth:MemWord):>bool=>$unsafe {
 # An unproven or refuted membership at check n (the converted value is n's
 # operand), named by the handle and the container as written (round1 §4.7).
 mem_fail=(n:MemWord container:string refuted:bool ct:MemWord=0):>void=>$unsafe {
+    if not refuted and dir_defer_silent(n true) {return}
     let h=wit_text(MemWord(nodes.ptr[n].a))
     let named=h not=? "" and container not=? ""
     # (`get` is offered only where the container has one)
@@ -1975,7 +1976,9 @@ mem_pass_exit=(@s:FactState r:MemWord):>void=>$unsafe {
         let ft=MemWord(fields.ptr[fi].type)
         if not is_int(fact_type(ft)) {continue}
         let name=MemWord(fields.ptr[fi].name)
-        if fact_compare(s 'ne' fact_project(@s r name false ft) fact_project(@s mem_pass.probe name false ft)) =? 1 {return}
+        let rv=fact_project(@s r name false ft)
+        let pv=fact_project(@s mem_pass.probe name false ft)
+        if fact_compare_ref(@s 'ne' rv pv) =? 1 {return}
     }
     mem_pass.fresh=false
 }
@@ -2269,7 +2272,9 @@ mem_injective_on=(cf:MemWord ct:MemWord ht:MemWord name:MemWord):>bool=>$unsafe 
         if not is_int(fact_type(gt)) {return false}
         let g=MemWord(fields.ptr[fi].name)
         if g =? name {continue}
-        if fact_compare(s 'eq' fact_project(@s a g false gt) fact_project(@s b g false gt)) not=? 1 {return false}
+        let av=fact_project(@s a g false gt)
+        let bv=fact_project(@s b g false gt)
+        if fact_compare_ref(@s 'eq' av bv) not=? 1 {return false}
     }
     mem_injective[id]=true
     true

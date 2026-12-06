@@ -23,12 +23,21 @@ bind_module_name=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>
 let prelude_dict_ver:int64=0
 let prelude_bind_order:array<int32>=[]
 prelude_bind=(name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe {
-    if prelude_syms.length <=? name {prelude_syms.resize(name * 2 + 64)}
+    if prelude_syms.length <=? name {
+        let need=name * 2 + 64
+        prelude_syms.resize(if need >? 4096 {need} else {4096})
+        cs_prelude_syms_p=prelude_syms.ptr
+        cs_prelude_syms_n=prelude_syms.length
+    } else if cs_prelude_syms_n not=? prelude_syms.length {
+        cs_prelude_syms_p=prelude_syms.ptr
+        cs_prelude_syms_n=prelude_syms.length
+    }
     let old=prelude_syms.ptr[name]
     prelude_syms.ptr[name]=s
-    if old =? 0 {prelude_bind_order.push(ModuleNameI32(name))}
-    cs_prelude_syms_p=prelude_syms.ptr
-    cs_prelude_syms_n=prelude_syms.length
+    if old =? 0 {
+        if prelude_bind_order.length =? 0 and cap(prelude_bind_order) <? 512 {prelude_bind_order.reserve(512)}
+        prelude_bind_order.push(ModuleNameI32(name))
+    }
     cs_prelude_ver += 1
 }
 prelude_ensure_dict=():>void=>$unsafe {
@@ -46,7 +55,10 @@ prelude_ensure_dict=():>void=>$unsafe {
 }
 
 name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe {
-    if name_first.length <=? name {name_first.resize(name * 2 + 64)}
+    if name_first.length <=? name {
+        let need=name * 2 + 64
+        name_first.resize(if need >? 2048 {need} else {2048})
+    }
     let e=ModuleNameWord(name_first.ptr[name])
     if e not=? 0 {
         let mp=name_mod.ptr
@@ -58,6 +70,11 @@ name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe
             }
             e=ModuleNameWord(np[e - 1])
         }
+    }
+    if name_mod.length =? 0 and cap(name_mod) <? 256 {
+        name_mod.reserve(256)
+        name_sym.reserve(256)
+        name_next.reserve(256)
     }
     name_mod.push(m)
     name_sym.push(s)

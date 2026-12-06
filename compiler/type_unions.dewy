@@ -31,9 +31,10 @@ let uu_instances:dict<array<int64> int64>=[]
 let uu_pair_cache:dict<int64 int64>=[]
 let uu_knots:dict<int64 int64>=[]  # a recursive union alias's declaration -> its own union (checks_type_hooks)
 let uu_candidates:array<int64>=[]
+let uu_work:array<int64>=[]
 let uu_alias_names:dict<int64 int64>=[]
 let uu_id_zero:UWord=0
-type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_alias_names=[]; uu_knots=[]; uu_id_zero=0; 0}
+type_union_bind=(input:ptr<TypeUnionInput>):>UWord=>{uu_inputs=input; uu_instances=[]; uu_pair_cache=[]; uu_candidates=[]; uu_work=[]; uu_alias_names=[]; uu_knots=[]; uu_id_zero=0; 0}
 uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     let pair_key:UWord=0
     if ms0.length =? 2 {
@@ -78,11 +79,15 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     let has_none=false
     let flattened_none=false
     let payload_none=false
-    let work=ms0
-    let i:UWord=0
-    loop i <? work.length {
-        let m=tu_prune(work[i])
-        i += 1
+    let mn=UWord(ms0.length)
+    let mp=ms0.ptr
+    let mi:UWord=0
+    let w0=UWord(uu_work.length)
+    let wi:UWord=w0
+    loop mi <? mn or wi <? UWord(uu_work.length) {
+        let m:UWord=0
+        if mi <? mn {m=tu_prune(UWord(mp[mi])); mi += 1}
+        else {m=tu_prune(UWord(uu_work.ptr[wi])); wi += 1}
         let k=uu_inputs[0].types[0].ptr[m].kind
         if m =? uu_inputs[0].never[0] {continue} # (a value that never exists adds nothing)
         if k =? 'none_lit' {has_none=true}
@@ -92,7 +97,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
         else if k =? 'opt' and not tu_has_var(UWord(uu_inputs[0].types[0].ptr[m].elem)) and uu_inputs[0].types[0].ptr[tu_prune(UWord(uu_inputs[0].types[0].ptr[m].elem))].kind not=? 'opt' {
             has_none=true
             flattened_none=true
-            work.push(UWord(uu_inputs[0].types[0].ptr[m].elem))
+            uu_work.push(UWord(uu_inputs[0].types[0].ptr[m].elem))
         }
         else if k =? 'enum_' and uu_inputs[0].structs[0].ptr[UWord(uu_inputs[0].types[0].ptr[m].st)].union_ {
             # m is already pruned. Growing this private work list cannot move
@@ -101,7 +106,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             let first=UWord(uu_inputs[0].structs[0].ptr[si].targs)
             let count=UWord(uu_inputs[0].structs[0].ptr[si].ntargs)
             let members=uu_inputs[0].args[0].ptr
-            loop i in [UWord(0)..count) {work.push(UWord(members[first + i]))}
+            loop j in [UWord(0)..count) {uu_work.push(UWord(members[first + j]))}
         }
         else {
             if k =? 'opt' {payload_none=true}
@@ -112,6 +117,7 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             if not dup {ms.push(m)}
         }
     }
+    if UWord(uu_work.length) >? w0 {__set_len(uu_work w0)}
     # Literal string sets join into one set: `Damage | 'none'` with
     # `Damage = 'torn' | 'checksum'` is the set of all three.
     if uu_inputs[0].sets[0].length >? 2 {

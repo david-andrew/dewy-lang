@@ -277,16 +277,96 @@ call_waits_bind=(f:<(node:int64):>int64>):>int64=>{
 }
 node_noinline_noop=():>void=>{}
 let node_noinline_hook:<():>void>=@node_noinline_noop
+let ast_zero_cap:NodeWord=-1
+let ast_zero_hi:NodeWord=0
+
+node_mark_os_zeroed=(@store:array<Node>):>void=>$unsafe {
+    let sp=store.ptr
+    if sp not=? (uint64(0) as ptr<Node>) {
+        let sh=(sp as ptr<int64>) - 3
+        if sh[0] =? 1 {
+            let c=NodeWord(sh[2])
+            ast_zero_cap=c
+            ast_zero_hi=c
+        }
+    }
+}
+
+node_zero_truncate=(@store:array<Node> mark:int64):>void=>$unsafe {
+    let old_len=NodeWord(store.length)
+    let m=NodeWord(mark)
+    if m <? old_len {
+        let sp=store.ptr
+        if sp not=? (uint64(0) as ptr<Node>) {
+            let sh=(sp as ptr<int64>) - 3
+            if NodeWord(sh[2]) =? ast_zero_cap and sh[0] =? 1 {
+                mem_set((sp + m) as ptr<uint8> 0 int64(old_len - m) * size_of<Node>)
+            }
+        }
+        store.truncate(mark)
+    }
+}
+
 node_mk_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     # Indirect dispatch keeps this cold growth path out-of-line so node_mk/mk stay tiny.
+    let old_cap=NodeWord(cap(store))
+    let is_main=ast_zero_cap >? 0 and old_cap =? ast_zero_cap
     let oc=NodeWord(store.length)
-    let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
-    store.reserve(int64(nc))
+    if oc >=? old_cap {
+        let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
+        store.reserve(int64(nc))
+    }
     __set_len(store int64(oc + 1))
-    let dst=store.ptr + oc
+    let sp=store.ptr
+    let dst=sp + oc
     mem_set(dst as ptr<uint8> 0 size_of<Node>)
     dst[0].kind=kind
     dst[0].pos=pos
+    if is_main {
+        let sh=(sp as ptr<int64>) - 3
+        if sh[0] =? 1 {
+            let c=NodeWord(sh[2])
+            let next=oc + 1
+            if c not=? ast_zero_cap or next >=? ast_zero_hi {
+                let end_=if next + 64 <=? c {next + 64} else {c}
+                if end_ >? next {
+                    mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
+                }
+                ast_zero_cap=c
+                ast_zero_hi=end_
+            }
+        }
+    }
+    if oc <? 0 {node_noinline_hook()}
+    int64(oc)
+}
+node_mk_main_slow=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
+    let oc=NodeWord(store.length)
+    if oc >=? NodeWord(cap(store)) {
+        let nc:NodeWord=if oc <? 128 {128} else {oc * 2}
+        store.reserve(int64(nc))
+    }
+    __set_len(store int64(oc + 1))
+    let sp=store.ptr
+    let dst=sp + oc
+    mem_set(dst as ptr<uint8> 0 size_of<Node>)
+    dst[0].kind=kind
+    dst[0].pos=pos
+    if ast_zero_cap >? 0 {
+        let sh=(sp as ptr<int64>) - 3
+        if sh[0] =? 1 {
+            let c=NodeWord(sh[2])
+            let next=oc + 1
+            if c not=? ast_zero_cap or next >=? ast_zero_hi {
+                let end_=if next + 64 <=? c {next + 64} else {c}
+                if end_ >? next {
+                    mem_set((sp + next) as ptr<uint8> 0 int64(end_ - next) * size_of<Node>)
+                }
+                ast_zero_cap=c
+                ast_zero_hi=end_
+            }
+        }
+    }
     if oc <? 0 {node_noinline_hook()}
     int64(oc)
 }
@@ -294,13 +374,23 @@ node_mk=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
     let sp=store.ptr
     let sh=(sp as ptr<int64>) - 3
     let idx=NodeWord(sh[1])
-    if sh[0] =? 1 and idx <? NodeWord(sh[2]) {
-        sh[1]=int64(idx + 1)
-        let dst=sp + idx
-        mem_set(dst as ptr<uint8> 0 size_of<Node>)
-        dst[0].kind=kind
-        dst[0].pos=pos
-        return int64(idx)
+    if sh[0] =? 1 {
+        let c=NodeWord(sh[2])
+        if c =? ast_zero_cap and idx <? ast_zero_hi {
+            sh[1]=int64(idx + 1)
+            let dst=sp + idx
+            dst[0].kind=kind
+            dst[0].pos=pos
+            return int64(idx)
+        }
+        if idx <? c {
+            sh[1]=int64(idx + 1)
+            let dst=sp + idx
+            mem_set(dst as ptr<uint8> 0 size_of<Node>)
+            dst[0].kind=kind
+            dst[0].pos=pos
+            return int64(idx)
+        }
     }
     node_mk_slow(@store kind pos)
 }
@@ -337,17 +427,25 @@ node_run=(@lists:array<int32> xs:array<int64>):>int64=>$unsafe {
 }
 
 node_set_list_grow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64> start:NodeWord count:NodeWord):>void=>$unsafe {
-    let need=start + count
-    node_lists_grow(@lists need)
-    __set_len(lists int64(need))
-    let src=xs.ptr
-    let dst=lists.ptr + start
-    let i:NodeWord=0
-    loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    if count >? 0 {
+        let need=start + count
+        node_lists_grow(@lists need)
+        __set_len(lists int64(need))
+        let src=xs.ptr
+        let dst=lists.ptr + start
+        let i:NodeWord=0
+        loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    }
     let nd=store.ptr + NodeWord(n)
     nd[0].list=int32<overflow='wrap'>(start)
     nd[0].nlist=int32<overflow='wrap'>(count)
-    if need <? 0 {node_noinline_hook()}
+    if start <? 0 {node_noinline_hook()}
+}
+
+node_set_list_slow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>):>void=>$unsafe {
+    let start=NodeWord(lists.length)
+    let count=NodeWord(xs.length)
+    node_set_list_grow(@store @lists n xs start count)
 }
 
 # n's children (list) and its second list (list2) are xs, as a new run of lists
@@ -378,6 +476,80 @@ node_set_list=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>
     let nd=store.ptr + NodeWord(n)
     nd[0].list=int32<overflow='wrap'>(start)
     nd[0].nlist=int32<overflow='wrap'>(count)
+}
+
+node_set_list_1_grow=(@store:array<Node> @lists:array<int32> n:int64 a:int64 start:NodeWord):>void=>$unsafe {
+    let need=start + 1
+    node_lists_grow(@lists need)
+    __set_len(lists int64(need))
+    lists.ptr[start]=int32<overflow='wrap'>(a)
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=1
+    if need <? 0 {node_noinline_hook()}
+}
+
+node_set_list_1=(@store:array<Node> @lists:array<int32> n:int64 a:int64)=>$unsafe {
+    let lp=lists.ptr
+    let lh=(lp as ptr<int64>) - 3
+    let start=NodeWord(lh[1])
+    let need=start + 1
+    if lh[0] not=? 1 or need >? NodeWord(lh[2]) {
+        node_set_list_1_grow(@store @lists n a start)
+        return
+    }
+    lh[1]=int64(need)
+    lp[start]=int32<overflow='wrap'>(a)
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=1
+}
+
+node_set_list_2_grow=(@store:array<Node> @lists:array<int32> n:int64 a:int64 b:int64 start:NodeWord):>void=>$unsafe {
+    let need=start + 2
+    node_lists_grow(@lists need)
+    __set_len(lists int64(need))
+    let lp=lists.ptr
+    lp[start]=int32<overflow='wrap'>(a)
+    lp[start + 1]=int32<overflow='wrap'>(b)
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=2
+    if need <? 0 {node_noinline_hook()}
+}
+
+node_set_list_2=(@store:array<Node> @lists:array<int32> n:int64 a:int64 b:int64)=>$unsafe {
+    let lp=lists.ptr
+    let lh=(lp as ptr<int64>) - 3
+    let start=NodeWord(lh[1])
+    let need=start + 2
+    if lh[0] not=? 1 or need >? NodeWord(lh[2]) {
+        node_set_list_2_grow(@store @lists n a b start)
+        return
+    }
+    lh[1]=int64(need)
+    lp[start]=int32<overflow='wrap'>(a)
+    lp[start + 1]=int32<overflow='wrap'>(b)
+    let nd=store.ptr + NodeWord(n)
+    nd[0].list=int32<overflow='wrap'>(start)
+    nd[0].nlist=2
+}
+
+node_set_list2_slow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>$unsafe {
+    let start=NodeWord(lists.length)
+    let count=NodeWord(xs.length)
+    if count >? 0 {
+        let need=start + count
+        node_lists_grow(@lists need)
+        __set_len(lists int64(need))
+        let src=xs.ptr
+        let dst=lists.ptr + start
+        let i:NodeWord=0
+        loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+    }
+    let oe=node_with_list2_pair(store.ptr[NodeWord(n)].op_ext int32<overflow='wrap'>(start) int32<overflow='wrap'>(count))
+    store.ptr[NodeWord(n)].op_ext=oe
+    if start <? 0 {node_noinline_hook()}
 }
 
 node_set_list2=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>$unsafe {

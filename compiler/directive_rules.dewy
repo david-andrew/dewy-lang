@@ -9,7 +9,7 @@ from p"directives.jo" import (DIR_IMPLICIT DIR_PROTOTYPE DIR_RUNTIME DIR_STATIC 
 from p"directive_queries.dewy" import (dir_policy)
 from p"exact.jo" import (exact_shader_owners)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panics_demanded effect_syntax effects_active)
-from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_query fact_retry_owner)
+from p"facts.jo" import (fact_deferred fact_deferred_checks fact_member_failed fact_member_shared fact_owner fact_policy fact_probe_on fact_query fact_retry_owner)
 from p"facts_guards.dewy" import (fact_call_retry_armed fact_call_retry_needed fact_try_aborted fact_try_active fact_try_allow_rt fact_try_epn_clean fact_try_saw_unproven)
 from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
@@ -42,6 +42,7 @@ dir_defer_silent=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
     if fact_try_active and not (fact_try_allow_rt and fact_try_epn_clean) {return false}
     if not deferrable or n <=? 0 or fact_query {return false}
     if fact_member_shared {
+        if fact_try_active {return false}
         fact_member_failed=true
         return true
     }
@@ -66,7 +67,7 @@ dir_defer_silent=(n:DirRuleWord deferrable:bool):>bool=>$unsafe {
         }
     }
     if err_notes.length >? 0 {err_notes=[]}
-    dir_sites.push(DirSite(p "" policy))
+    if fact_probe_on {dir_sites.push(DirSite(p "" policy))}
     if fact_try_active {fact_try_saw_unproven=true}
     if deferred {
         let pending=fact_deferred_checks.get(owner) ?? []
@@ -94,7 +95,7 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
             let lib_index=nodes.ptr[n].kind =? 'index' and has_flag(n NF_LIB_INDEX)
             if not lib_index and dir_policy(p) =? DIR_RUNTIME {
                 err_notes=[]
-                dir_sites.push(DirSite(p what DIR_RUNTIME))
+                if dir_obligations or fact_probe_on {dir_sites.push(DirSite(p what DIR_RUNTIME))}
                 let owner=fact_retry_owner
                 if fact_owner >? 0 {owner=fact_owner}
                 effect_panic_note(owner n what false)
@@ -132,7 +133,7 @@ dir_defer=(n:DirRuleWord what:string deferrable:bool):>bool=>$unsafe {
         return true
     }
     err_notes=[]
-    dir_sites.push(DirSite(p what policy))
+    if dir_obligations or fact_probe_on {dir_sites.push(DirSite(p what policy))}
     let owner=fact_retry_owner
     if fact_owner >? 0 {owner=fact_owner}
     # (a pool update's own failure is its `__pool_index` membership, an obligation of its

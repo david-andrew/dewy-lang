@@ -121,18 +121,25 @@ es_unused_value=(k:NK op:ESWord a:ESWord pos:ESWord t:ESWord):>void=>$unsafe {
 }
 # (NF_CHECKED 128, NF_STMT 16; a spawn call has aux2 17.)
 es_statement=(s:ESWord):>void=>$unsafe {
-    if es_flag(s 128) {return}
-    let e=ESWord(es_nodes[0].ptr[s].a)
+    let sn=es_nodes[0].ptr + s
+    if (ESWord(sn[0].flags) & 128) not=? 0 {return}
+    let e=ESWord(sn[0].a)
+    let en=es_nodes[0].ptr + e
+    let k=en[0].kind
     # `:type name` at the REPL, for a function: its versions as written.
-    if es_repl[0] and es_nodes[0].ptr[e].kind =? 'ident' {es_host[0].repl(e)}
-    if es_nodes[0].ptr[e].kind =? 'match_' {es_nodes[0][e].flags=es_nodes[0].ptr[e].flags | 16}
-    let k=es_nodes[0].ptr[e].kind
+    if es_repl[0] and k =? 'ident' {
+        es_host[0].repl(e)
+        en=es_nodes[0].ptr + e
+        k=en[0].kind
+    }
+    if k =? 'match_' {en[0].flags=en[0].flags | 16}
     let named=k =? 'ident' or k =? 'field'
-    let op=ESWord(node_op(es_nodes[0].ptr[e].op_ext))
-    let a=ESWord(es_nodes[0].ptr[e].a)
-    let pos=es_nodes[0].ptr[e].pos
+    let eoe=en[0].op_ext
+    let op=ESWord(node_op(eoe))
+    let a=ESWord(en[0].a)
+    let pos=en[0].pos
     # A `spawn` statement hands its task to the group and expresses nothing.
-    let spawned=k =? 'call' and node_aux2(es_nodes[0].ptr[e].op_ext) =? 17
+    let spawned=k =? 'call' and (eoe >> uint32(8)) not=? uint32(0) and node_aux2(eoe) =? 17
     let saved_site=es_pack_site[0]
     es_pack_site[0]=e
     let dropped=es_discarding[0]
@@ -142,11 +149,15 @@ es_statement=(s:ESWord):>void=>$unsafe {
     es_pack_site[0]=saved_site
     let pack=es_pack_hit[0] not=? 0 and es_pack_hit[0] =? e
     es_pack_hit[0]=0
+    es_nodes[0].ptr[s].a=int32<overflow='wrap'>(es_last[0])
+    if not spawned {
+        let ti=es_types[0].ptr + t
+        if (ESWord(ti[0].flags) & 1) =? 0 and ti[0].kind =? 'void_' {return}
+    }
     if named {
         let tk=es_kind(t)
         if tk =? 'fn_' or tk =? 'cfn' {es_host[0].error(e)}
     }
-    es_nodes[0][s].a=int32<overflow='wrap'>(es_last[0])
     # A Dewy block expresses the value (multi_expressions.md); `[loop x in xs spawn
     # work(x)]`: a spawn gives the collection nothing.
     let count=es_sinks[0].length

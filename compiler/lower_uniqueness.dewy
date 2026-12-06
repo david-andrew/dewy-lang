@@ -13,6 +13,9 @@ let uq_has_defer=false
 let uq_lambda=false
 let uq_calls=false
 let fn_uniq_cands:array<int64>=[]
+uq_intrinsic_ok=(id:IN):>bool=>$unsafe {
+    isolation_intrinsic(id) or id =? IN.setlen or id =? IN.arrdata or id =? IN.memcpy or id =? IN.memset or id =? IN.panic or id =? IN.assert or id =? IN.static_assert or id =? IN.runtime_assert
+}
 uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     # ctx: 0 = the value escapes (copied, passed, captured), 1 = indexed read, 2 = indexed write
     if n =? 0 {return}
@@ -20,7 +23,7 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     # An unclassified operation may also affect its local actuals. Merely
     # marking ambient calls would still allow caching a private local array.
     let mask=isolation_node_children(n)
-    if mask <? 0 or k =? 'intrinsic' and not isolation_intrinsic(nodes.ptr[n].aux as IN) {
+    if mask <? 0 or k =? 'intrinsic' and not uq_intrinsic_ok(nodes.ptr[n].aux as IN) {
         uq_lambda=true
         return
     }
@@ -66,12 +69,12 @@ uq_scan=(n:UQWord ctx:UQWord):>void=>$unsafe {
     }
     if k =? 'intrinsic' {
         let id=nodes.ptr[n].aux as IN
-        if nkids(n) >? 0 and (id =? IN.len or id =? IN.arrcap) {
+        if nkids(n) >? 0 and (id =? IN.len or id =? IN.arrcap or id =? IN.arrdata) {
             uq_scan(kid(n 0) 1)
             loop i in [1..nkids(n)) {uq_scan(kid(n i) 0)}
             return
         }
-        if nkids(n) >? 0 and (id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend) {
+        if nkids(n) >? 0 and (id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.setlen or id =? IN.extend) {
             uq_scan(kid(n 0) 2)
             loop i in [1..nkids(n)) {uq_scan(kid(n i) 0)}
             return

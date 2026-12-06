@@ -107,6 +107,9 @@ let bl_line_lo:BlWord=0
 let bl_line_span:uint64<overflow='wrap'>=uint64(0)
 let bl_ls_epoch:BlWord=-1
 let bl_ls_f:BlWord=-1
+let bl_ls_base:BlWord=0
+let bl_ls_p:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let bl_ls_n:BlWord=0
 let bl_ls_li:BlWord=0
 let bl_ls_hieof:BlWord=0
 
@@ -114,6 +117,9 @@ bl_sync_hdrs=():>void=>$unsafe {
     if bl_ls_epoch not=? lower_epoch {
         bl_ls_epoch=lower_epoch
         bl_ls_f=-1
+        bl_ls_hieof=0
+        bl_ls_p=uint64(0) as ptr<int64>
+        bl_ls_n=0
         bl_line_span=uint64(0)
     }
     let ip=ir_positions.ptr
@@ -319,16 +325,23 @@ bl_ls_file_slow=(src_pos:BlWord):>BlWord=>$unsafe {
     let l_lo=BlWord(ls_p[lo])
     let l_hi:BlWord=if lo + 1 <? ls_n {BlWord(ls_p[lo + 1])} else {hieof}
     bl_ls_f=f
+    bl_ls_base=f << 40
+    bl_ls_p=ls_p
+    bl_ls_n=ls_n
     bl_ls_li=lo
     bl_ls_hieof=hieof
-    bl_line_lo=(f << 40) + l_lo
+    bl_line_lo=bl_ls_base + l_lo
     bl_line_span=uint64<overflow='wrap'>(l_hi - l_lo)
     lo + 1
 }
 
 bl_set_pos_slow=(src_pos:BlWord line_num:BlWord):>void=>$unsafe {
     if src_pos <? -999999 {bl_set_pos_slow(0 0); return}
-    if ir_lines.length not=? ir_positions.length {ir_line_fill()}
+    if ir_lines.length not=? ir_positions.length {
+        ir_line_fill()
+        bl_ls_f=-1
+        bl_ls_hieof=0
+    }
     if cap(ir_positions) <=? ir_positions.length {ir_positions.reserve(max(cap(ir_positions) * 2 4096))}
     if cap(ir_lines) <=? ir_lines.length {ir_lines.reserve(max(cap(ir_lines) * 2 4096))}
     let p=XWord(ir_positions.length)
@@ -360,12 +373,11 @@ bl_set_pos_slow=(src_pos:BlWord line_num:BlWord):>void=>$unsafe {
 
 bl_set_pos_miss=(src_pos:BlWord):>void=>$unsafe {
     if src_pos <? -999999 {bl_set_pos_miss(0); return}
-    let f:BlWord=src_pos >> 40
-    let off:BlWord=src_pos & 0xFFFFFFFFFF
+    let off:BlWord=src_pos - bl_ls_base
     let line_num:BlWord=0
-    if f =? bl_ls_f and off <? bl_ls_hieof {
-        let ls_p=src_lines.starts.ptr[f].ptr
-        let ls_n=BlWord(src_lines.starts.ptr[f].length)
+    if uint64<overflow='wrap'>(off) <? uint64<overflow='wrap'>(bl_ls_hieof) {
+        let ls_p=bl_ls_p
+        let ls_n=bl_ls_n
         let li=bl_ls_li
         let l_lo:BlWord=0
         let l_hi:BlWord=0
@@ -425,7 +437,7 @@ bl_set_pos_miss=(src_pos:BlWord):>void=>$unsafe {
             }
         }
         bl_ls_li=li
-        bl_line_lo=(f << 40) + l_lo
+        bl_line_lo=bl_ls_base + l_lo
         bl_line_span=uint64<overflow='wrap'>(l_hi - l_lo)
         line_num=li + 1
     } else {
@@ -457,19 +469,17 @@ bl_set_pos_miss=(src_pos:BlWord):>void=>$unsafe {
 }
 
 bl_set_pos_body=(src_pos:BlWord):>void=>$unsafe {
-    let f:BlWord=src_pos >> 40
-    let off:BlWord=src_pos & 0xFFFFFFFFFF
-    if f =? bl_ls_f and off <? bl_ls_hieof {
-        let ls_p=src_lines.starts.ptr[f].ptr
-        let ls_n=BlWord(src_lines.starts.ptr[f].length)
+    let off:BlWord=src_pos - bl_ls_base
+    if uint64<overflow='wrap'>(off) <? uint64<overflow='wrap'>(bl_ls_hieof) {
+        let ls_p=bl_ls_p
         let li=bl_ls_li
-        if li + 2 <? ls_n {
+        if li + 2 <? bl_ls_n {
             let lo1=BlWord(ls_p[li + 1])
             if off >=? lo1 {
                 let hi1=BlWord(ls_p[li + 2])
                 if off <? hi1 {
                     bl_ls_li=li + 1
-                    bl_line_lo=(src_pos - off) + lo1
+                    bl_line_lo=bl_ls_base + lo1
                     bl_line_span=uint64<overflow='wrap'>(hi1 - lo1)
                     if bl_pos_lim >? 0 {
                         let ih=bl_irpos_hdr
@@ -16405,8 +16415,8 @@ bl_emit_return_stmt=(s:BlWord):>void=>$unsafe {
     bl_emit_return_expr(BlWord(nd[0].a)  BlWord(nd[0].pos))
 }
 
-bl_emit_stmt=(s:BlWord):>void=>$unsafe {
-    if bl_bail {return}
+bl_emit_stmt_slow=(s:BlWord):>void=>$unsafe {
+    if s <? -999999 {bl_emit_stmt_slow(0); return}
     let nd0=nodes.ptr + s
     let k=nd0[0].kind
     let sp=BlWord(nd0[0].pos)
@@ -16415,6 +16425,35 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
         if k not=? 'block' {bl_scan_nodes += 1}
     }
     if sp not=? 0 and uint64<overflow='wrap'>(sp - bl_line_lo) >=? bl_line_span {bl_set_pos_body(sp)}
+    match k {
+        <'const_'> => bl_emit_const_stmt(s)
+        <'vardecl'> => bl_emit_vardecl_stmt(s)
+        <'assign'> => bl_emit_assign_stmt(s)
+        <'exprstmt'> => bl_emit_exprstmt(s)
+        <'if_'> => bl_eval_if(s)
+        <'iflet'> => bl_eval_iflet(s)
+        <'match_'> => bl_eval_match(s)
+        <'while_'> => bl_emit_while(s)
+        <'for_'> => bl_emit_for(s)
+        <'break_'> => bl_emit_break_continue(s  true)
+        <'continue_'> => bl_emit_break_continue(s  false)
+        <'defer_'> => bl_emit_defer_stmt(s)
+        <'return_'> => bl_emit_return_stmt(s)
+        <'block'> => bl_emit_block(s  -1  0  2)
+        _ => {if bl_sp_mode {bl_bail=true}}
+    }
+}
+
+bl_emit_stmt=(s:BlWord):>void=>$unsafe {
+    if bl_bail {return}
+    let nd0=nodes.ptr + s
+    let sp=BlWord(nd0[0].pos)
+    if (bl_sp_mode and bl_fn_exact) or (sp not=? 0 and uint64<overflow='wrap'>(sp - bl_line_lo) >=? bl_line_span) {
+        bl_emit_stmt_slow(s)
+        return
+    }
+    let k=nd0[0].kind
+    if bl_sp_mode and k not=? 'block' {bl_scan_nodes += 1}
     match k {
         <'const_'> => bl_emit_const_stmt(s)
         <'vardecl'> => bl_emit_vardecl_stmt(s)
