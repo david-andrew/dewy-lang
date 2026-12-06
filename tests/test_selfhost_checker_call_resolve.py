@@ -66,6 +66,7 @@ struct CallFailure:
     last_err_arg: int
 setting_site = 0
 rational_module_found = -1
+exact_named: bool[]
 call_targs: int[]
 place_method = 0
 dewy_literal_method_name = 71
@@ -219,11 +220,19 @@ for _name in JO:
 DOUBLES = {
     'checker_expr': {
         'dewy': '''from p"services.jo" import (cr_check cr_finish cr_untyped)
+from p"ast.jo" import (kid nkids)
 check_expr=(a:int64 pt:int64):>int64=>cr_check(a pt)
 finish_arg=(a:int64 pt:int64 mutable:bool):>void=>cr_finish(a pt mutable)
 check_args_untyped=(xs:array<int64>):>void=>cr_untyped(xs)
+xe_untyped=(a:int64):>void=>cr_untyped([a])
+xe_args_pop=(n:int64):>array<int64>=>{
+    let out:array<int64>=[]
+    loop i in [0..nkids(n)) {out.push(kid(n i))}
+    out
+}
+xe_args_put=(@xs:array<int64>):>void=>{xs=[]}
 ''',
-        'jo': "use 'services.jo'\ncheck_expr = (a: int, pt: int) -> int: cr_check(a, pt)\nfinish_arg = (a: int, pt: int, mutable: bool): cr_finish(a, pt, mutable)\ncheck_args_untyped = (xs: int[]): cr_untyped(xs)\n",
+        'jo': "use 'services.jo'\nuse 'ast.jo'\ncheck_expr = (a: int, pt: int) -> int: cr_check(a, pt)\nfinish_arg = (a: int, pt: int, mutable: bool): cr_finish(a, pt, mutable)\ncheck_args_untyped = (xs: int[]): cr_untyped(xs)\nxe_untyped = (a: int): cr_untyped([a])\nxe_args_pop = (n: int) -> int[]:\n    out: int[]\n    loop i in 0..nkids(n): out.push(kid(n, i))\n    out\nxe_args_put = (xs: mut int[]): xs = []\n",
     },
     'checker_call_queries': {
         'dewy': '''from p"services.jo" import (cr_context cr_mutable cr_order)

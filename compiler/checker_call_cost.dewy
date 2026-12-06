@@ -3,6 +3,7 @@ $runtime_checks
 from p"check.jo" import (decl_infos)
 from p"ast.jo" import nodes
 from p"types.jo" import (types)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"type_inference.dewy" import tu_prune
 from p"checker_call_queries.dewy" import ctx_dependent
 from p"rational_types.dewy" import (bundled_word_rational_type)
@@ -105,7 +106,7 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
     let np=CCWord(cd.args.length)
     cd.plain=later =? 0
     let mutmask=CCWord(decl_infos.ptr[cd.di].sig.mutmask)
-    if refine_active and cd.binds.length >? 0 and mutmask not=? 0 {
+    if refine_active and cd.binds.length >? 0 and mutmask not=? 0 and (later not=? 0 or mutmask >? 1) {
         return ccc_ordered(@cd @recv_fits later lit_mask ctx_mask)
     }
     let args_p=cd.args.ptr
@@ -127,6 +128,10 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
             if nt =? pt and nt not=? 0 {
                 let ak=an[0].kind
                 if ak not=? 'str_lit' and ak not=? 'float_lit' {
+                    if pt <=? CCWord(tb_prim_hi) {
+                        if i =? 0 {recv_fits=true}
+                        continue
+                    }
                     let tp=types.ptr + pt
                     if (CCWord(tp[0].flags) & 1) =? 0 {
                         let tk=tp[0].kind
@@ -137,7 +142,7 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
                     }
                 }
             }
-            let r=arg_cost_plain(a pt @cd.binds)
+            let r=if nt not=? pt and pt <=? CCWord(tb_prim_hi) and nt <=? CCWord(tb_prim_hi) {arg_cost_rest(a pt @cd.binds)} else {arg_cost_plain(a pt @cd.binds)}
             if i =? 0 and r >=? 0 {recv_fits=true}
             if r <? 0 {return i + 1}
             cost+=r
@@ -168,6 +173,10 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
                 if nt =? pt and nt not=? 0 {
                     let ak=an[0].kind
                     if ak not=? 'str_lit' and ak not=? 'float_lit' {
+                        if pt <=? CCWord(tb_prim_hi) {
+                            if i =? 0 {recv_fits=true}
+                            continue
+                        }
                         let tp=types.ptr + pt
                         if (CCWord(tp[0].flags) & 1) =? 0 {
                             let tk=tp[0].kind

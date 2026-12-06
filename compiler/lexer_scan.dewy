@@ -1348,7 +1348,7 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     }
     lx_i=begin
     # (about a token per five bytes of source; in a library file the bodies are mostly skipped)
-    let ncap:LexScanWord=(LexScanWord(lx_n) - LexScanWord(lx_i)) // 5 + 16
+    let ncap:LexScanWord=((LexScanWord(lx_n) - LexScanWord(lx_i)) >> 2) + 16
     if lx_lazy and ncap >? 512 {ncap=512}
     lx_toks=lx_tok_pool
     lx_tok_pool=[]
@@ -1362,7 +1362,7 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     if cap(lx_indents) <? 16 {lx_indents.reserve(16)}
     __set_len(lx_indents 1)
     lx_indents.ptr[0]=0
-    lx_decl_reset()
+    if lx_lazy {lx_decl_reset()}
     lx_line_tok0=0
     lx_tab_indent=false
     lx_space_indent=false
@@ -1376,27 +1376,33 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     }
     lx_at=(lx_file << 40) | lx_base
     let q0:LexScanWord=lx_i
-    let sp0=__lx_space_len16(lx_p q0)
-    let q1:LexScanWord=q0 + sp0
-    if sp0 <? 16 and q1 <? lx_n and lx_p[q1] not=? 10 and lx_p[q1] not=? 35 and lx_p[q1] not=? 9 and lx_p[q1] not=? 13 {
-        lx_i=q1
-        lx_line_indent=sp0
-        lx_top_indent=sp0
-        if sp0 >? 0 {
-            lx_space_indent=true
-            __set_len(lx_indents 2)
-            lx_indents.ptr[1]=sp0
-            let sl0=lx_slots as ptr<uint64>
-            sl0[0]=2
-            sl0[1]=LexScanUWord(lx_at + q1)
-            sl0[2]=LexScanUWord(q1)
-            sl0[3]=0
-            lx_count=1
-            lx_line_tok0=1
-        }
+    let c0_start:uint8=if q0 <? lx_n {lx_p[q0]} else {0}
+    if q0 <? lx_n and (c0_start >? 35 or (c0_start not=? 32 and c0_start not=? 10 and c0_start not=? 35 and c0_start not=? 9 and c0_start not=? 13)) {
+        lx_line_indent=0
+        lx_top_indent=0
     } else {
-        lx_line_start()
-        lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
+        let sp0=__lx_space_len16(lx_p q0)
+        let q1:LexScanWord=q0 + sp0
+        if sp0 <? 16 and q1 <? lx_n and lx_p[q1] not=? 10 and lx_p[q1] not=? 35 and lx_p[q1] not=? 9 and lx_p[q1] not=? 13 {
+            lx_i=q1
+            lx_line_indent=sp0
+            lx_top_indent=sp0
+            if sp0 >? 0 {
+                lx_space_indent=true
+                __set_len(lx_indents 2)
+                lx_indents.ptr[1]=sp0
+                let sl0=lx_slots as ptr<uint64>
+                sl0[0]=2
+                sl0[1]=LexScanUWord(lx_at + q1)
+                sl0[2]=LexScanUWord(q1)
+                sl0[3]=0
+                lx_count=1
+                lx_line_tok0=1
+            }
+        } else {
+            lx_line_start()
+            lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
+        }
     }
     lx_cap_guard=LexScanWord(lx_cap) - 2
     lx_slots_guard=lx_slots + lx_cap_guard

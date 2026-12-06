@@ -19,7 +19,7 @@ from p"checker_ffi_layout.dewy" import (check_c_boxes)
 from p"check_metadata.dewy" import (no_web_check)
 from p"checks_thin.dewy" import (new_inst push_type_params refine_resume written_refinement)
 from p"checker_alias.dewy" import (CheckerAliasScope)
-from p"checker_types.dewy" import (StructInfo TypeInfo)
+from p"checker_types.dewy" import (StructInfo TypeInfo tb_prim_hi)
 from p"type_unions.dewy" import (uu_knots uu_rebind)
 from p"checker_type_tests.dewy" import xi_note_path_brand
 from p"safe_paths.jo" import (ut_safe_name ut_safe_used)
@@ -296,7 +296,16 @@ signature_leave=(scope:CheckerSignatureScope):>void=>{
     cx=scope.context
 }
 signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
-    if error_context.length >? 0 and not has_flag(decl NF_EXTERN) and dewy_at(nodes.ptr[decl].pos) {
+    let sr0=TypeHookWord(sig.ret)
+    let all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
+    if all_prim {
+        let np0=sig.params.length
+        let pp0=sig.params.ptr
+        loop i in [0..np0) {
+            if pp0[i] >? TypeHookWord(tb_prim_hi) {all_prim=false; break}
+        }
+    }
+    if not all_prim and error_context.length >? 0 and not has_flag(decl NF_EXTERN) and dewy_at(nodes.ptr[decl].pos) {
         loop i in [0..sig.params.length) {sig.params[i]=context_parameter(sig.params[i])}
     }
     if shaped {sig.ret=int32<overflow='wrap'>(nd_signature(decl @sig.params int64(sig.ret)))}
@@ -313,7 +322,7 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         loop atom in atoms {proof_atom_type(atom sig.params nodes.ptr[decl].pos);}
         proof_predicates[decl]=ref_intern(atoms)
     }
-    if refine_active {
+    if not all_prim and refine_active {
         let sr=int64(sig.ret)
         let srk=types.ptr[sr].kind
         if srk =? 'generator' or srk =? 'var' {sig.ret=int32<overflow='wrap'>(ref_generator_element_nonnegative(sr))}
@@ -327,7 +336,7 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
             }
         }
     }
-    if effects_active and has_flag(decl NF_EXTERN) {
+    if not all_prim and effects_active and has_flag(decl NF_EXTERN) {
         let seen:array<int64>=[]
         if effect_qualified_type(int64(sig.ret) @seen) {fatal(nodes.ptr[decl].pos "extern callable effect contracts require a checked implementation")}
     }

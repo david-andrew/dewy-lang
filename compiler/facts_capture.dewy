@@ -2797,6 +2797,39 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
     # The value path knows the tag and binds the payload; the other path
     # knows none. Each path's own writes invalidate as anywhere else.
     let value=fact_capture(CaptureWord(nodes.ptr[n].a) @s)
+    if k =? 'coalesce' and s.live and fact_speculating =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and ft_depth() <? 8 and s.ids.length <? FACT_CAP - 128 and fact_simple_diverges(CaptureWord(nodes.ptr[n].b)) {
+        let fallback=CaptureWord(nodes.ptr[n].b)
+        let cp=ft_begin(@s)
+        fact_tag(@s value 1 false)
+        if fact_precond_collecting {
+            let was_live=s.live
+            fact_precond_branch_depth += 1
+            fact_capture(fallback @s);
+            fact_precond_branch_depth -= 1
+            if was_live and not s.live {fact_precond_exited=true}
+        } else {fact_capture(fallback @s);}
+        ft_rollback(@s cp)
+        fact_tag(@s value 1 true)
+        let optional=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
+        let payload=if tkind(optional) =? 'opt' {telem(optional)} else {ntype(n)}
+        let y:CaptureWord=if nodes.ptr[n].aux =? 1 {value} else {fact_project(@s value (-4) false payload)}
+        let payload_only=s.live and y not=? 0 and tkind(optional) =? 'opt' and mem_handle_type(telem(optional))
+        let joined=if payload_only {y} else {fact_new(@s fact_bound(s y) FactTerm(type=fact_terms.ptr[y].type))}
+        if mark & FACT_VALUE not=? 0 and joined not=? y and s.live and y not=? 0 and fact_guard_sized(fact_terms.ptr[joined].type) and s.projections.length <? FACT_CAP {
+            let pi=fact_projection_find(s y (-1) false)
+            if pi >=? 0 {
+                let cb=fact_bound(s s.projections.ptr[pi].value)
+                if not cb.wide {fact_add_projection(@s FactProjection(joined (-1) false fact_new(@s cb FactTerm(type=T_INT))))}
+            }
+        }
+        if refine_active {
+            let opt2=prune(ntype(CaptureWord(nodes.ptr[n].a)))
+            let pay2=if tkind(opt2) =? 'opt' {prune(telem(opt2))} else {0}
+            let checked=nodes.ptr[fallback].kind =? 'conv' and nodes.ptr[fallback].aux =? int32(int64(CV.refinement)) and prune(CaptureWord(node_aux2(nodes.ptr[fallback].op_ext))) =? pay2
+            if pay2 not=? 0 and tkind(pay2) =? 'refined' and (checked or prune(ntype(fallback)) =? pay2) {ref_assume(pay2 joined [] @s)}
+        }
+        return joined
+    }
     let yes=s
     fact_tag(@yes value 1 true)
     fact_tag(@s value 1 false)
@@ -2876,6 +2909,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let len_seen=false
     let valued=not has_flag(n NF_STMT) and vc(ntype(n)) not=? VC_VOID and ntype(n) not=? T_NEVER
     let n_arms=nkids(n)
+    let can_trail=fact_speculating =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and ft_depth() <? 8
     loop j in [CaptureWord(0)..n_arms) {
         let arm=kid(n j)
         let wild=false
@@ -2887,6 +2921,27 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if nodes.ptr[p].kind =? 'plit' or nodes.ptr[p].kind =? 'prange' {low=fact_capture(CaptureWord(nodes.ptr[p].a) @s)}
             if nodes.ptr[p].kind =? 'prange' {high=fact_capture(CaptureWord(nodes.ptr[p].b) @s)}
         }
+        let arm_body=CaptureWord(nodes.ptr[arm].b)
+        let wanted=if nkids(arm) =? 1 {fact_pattern_tag(kid(arm 0) prune(ntype(subject)))} else {-1}
+        if can_trail and s.live and not wild and not (j =? n_arms - 1 and valued) and s.ids.length <? FACT_CAP - 128 and fact_simple_diverges(arm_body) {
+            let cp=ft_begin(@s)
+            if nkids(arm) =? 1 and nodes.ptr[kid(arm 0)].kind =? 'prange' and fact_scalar(ntype(subject)) and is_int(fact_type(ntype(subject))) and types.ptr[fact_type(ntype(subject))].sign {
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' low value)) true)
+                let upper=if has_flag(kid(arm 0) NF_INCLUSIVE) {Tok.le} else {Tok.lt}
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm(upper value high)) true)
+            }
+            if wanted >=? 0 {fact_tag(@s value wanted true)}
+            if fact_precond_collecting {
+                let was_live=s.live
+                fact_precond_branch_depth += 1
+                fact_capture(arm_body @s);
+                fact_precond_branch_depth -= 1
+                if was_live and not s.live {fact_precond_exited=true}
+            } else {fact_capture(arm_body @s);}
+            ft_rollback(@s cp)
+            if wanted >=? 0 and (nodes.ptr[kid(arm 0)].kind not=? 'plit' or not is_union(prune(ntype(subject)))) {fact_tag(@s value wanted false)}
+            continue
+        }
         let path=s
         if wild or (j =? n_arms - 1 and valued) {s=FactState(live=false)}
         # (a range arm, as a guard `k:int64<0 <=? k <? 3>` becomes: its bounds hold in the body)
@@ -2895,7 +2950,6 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let upper=if has_flag(kid(arm 0) NF_INCLUSIVE) {Tok.le} else {Tok.lt}
             fact_assume(@path fact_new(@path fact_domain(T_BOOL) FactTerm(upper value high)) true)
         }
-        let wanted=if nkids(arm) =? 1 {fact_pattern_tag(kid(arm 0) prune(ntype(subject)))} else {-1}
         if wanted >=? 0 {
             fact_tag(@path value wanted true)
             # (a literal can fail on its own member)
@@ -2905,10 +2959,10 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if fact_precond_collecting {
             let was_live=path.live
             fact_precond_branch_depth += 1
-            r=fact_capture(CaptureWord(nodes.ptr[arm].b) @path)
+            r=fact_capture(arm_body @path)
             fact_precond_branch_depth -= 1
             if was_live and not path.live {fact_precond_exited=true}
-        } else {r=fact_capture(CaptureWord(nodes.ptr[arm].b) @path)}
+        } else {r=fact_capture(arm_body @path)}
         if path.live {
             result=if first {fact_bound(path r)} else {fact_hull(result fact_bound(path r) n)}
             first=false

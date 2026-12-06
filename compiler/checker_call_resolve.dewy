@@ -7,12 +7,12 @@ from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_with_aux2)
-from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_note cac_fast_ready cac_fast_cx cac_fast_ctxs cac_fast_ref_self cac_fast_total_dict)
+from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_cx cac_fast_ctxs cac_fast_ref_self cac_fast_total_dict)
 from p"checker_types.dewy" import (StructInfo tb_prim_hi tb_structs tb_intersection_parts)
 from p"type_constructors.dewy" import (tb_packed_seen)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
 from p"value_binder_calls.dewy" import (bound_literal call_value_args)
-from p"expr.jo" import (setting_site rational_module_found call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
+from p"expr.jo" import (setting_site rational_module_found exact_named call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
 from p"call_argument_checks.dewy" import (call_decl_checks call_map_candidate call_note_contracts call_reject_candidate comprehension_settle match_type unnamed)
 from p"rational_lookup.dewy" import (exact_family_name)
 from p"literal_context.dewy" import (is_lit lit_default)
@@ -30,7 +30,7 @@ from p"member_admit.dewy" import (member_candidates)
 from p"checker_call_cost.dewy" import (Cand arg_cost call_candidate_cost call_candidate_cost_pos)
 from p"checker_call_convert.dewy" import (call_mutable_cost)
 from p"checker_call_queries.dewy" import (ctx_dependent check_mutable_arguments collect_module save_call_order)
-from p"checker_expr.dewy" import (check_expr finish_arg check_args_untyped)
+from p"checker_expr.dewy" import (check_expr finish_arg check_args_untyped xe_untyped xe_args_pop xe_args_put)
 from p"check.jo" import (decl_infos fns lib_dir)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
@@ -364,24 +364,183 @@ rfc_exact_family_slow=(n:CRWord name:CRWord decls0:array<int64> args0:array<int6
     resolve_fn_call_slow(n name decls args0 expected closure ufcs rfc_empty_arr)
 }
 
+rfc_direct_fallback=(n:CRWord name:CRWord decls:array<int64> expected:CRWord):>CRWord=>$unsafe {
+    if n <? -999999 {return rfc_direct_fallback(0 name decls expected)}
+    let args=xe_args_pop(n)
+    let r=resolve_fn_call_slow(n name decls args expected 0 false rfc_empty_arr)
+    xe_args_put(@args)
+    r
+}
+
+# Zero-copy direct call fast path for single-decl monomorphic calls whose callee is an
+# ident with no cd_fast_mask special bits (including exact_family_name) and aux2 == 0.
+# Returns -1 without side effects if pre-check conditions miss; once xe_untyped runs on
+# arguments, any rejection falls through to rfc_direct_fallback so xe_untyped never runs twice.
+rfc_direct_fast=(n:CRWord name:CRWord decls:array<int64> n_args:CRWord expected:CRWord):>CRWord=>$unsafe {
+    if name >=? rfc_dim_n {rfc_sync_dim_ids()}
+    if rfc_dim_any and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {return -1}
+    if member_record >=? 0 or call_targs.length >? 0 {return -1}
+    let decl=CRWord(decls.ptr[0])
+    let di0:CRWord=CRWord(nodes.ptr[decl].sym)
+    let di:CRWord=if di0 not=? 0 {di0} else {decl_info(decl)}
+    if not decl_infos.ptr[di].sig.done {fn_sig_ensure(decl);}
+    let np:CRWord=CRWord(nodes.ptr[decl].nlist)
+    let mutmask=CRWord(decl_infos.ptr[di].sig.mutmask)
+    if decl_infos.ptr[di].sig.generic or decl_infos.ptr[di].sig.ntp not=? 0 or n_args not=? np or np >? 31 or (dewy_param_kinds.length >? 0 and rfc_has_pk(decl)) {return -1}
+    if tb_packed_seen or ide_on or not decl_mono_enabled {return -1}
+    let f:CRWord=CRWord(decl_infos.ptr[di].sig.mono_fn)
+    if refine_active and mutmask =? 1 and (f <=? 0 or fns.ptr[f].ret =? 0 or rfc_need_ref_mut(decl di f)) {return -1}
+    let exact_mask:CRWord=0
+    let all_exact_mask:CRWord=0
+    if np >? 0 {
+        if refine_active {
+            let lb0=CRWord(nodes.ptr[n].list)
+            loop i in [CRWord(0)..np) {
+                let nd0=nodes.ptr + CRWord(lists.ptr[lb0 + i])
+                let ak=nd0[0].kind
+                if ak =? 'block' or (ak =? 'array' and nd0[0].nlist >? 0) {return -1}
+            }
+        }
+        loop i in [CRWord(0)..np) {
+            xe_untyped(CRWord(lists.ptr[CRWord(nodes.ptr[n].list) + i]))
+        }
+        if rfc_safe_mask =? CRU64(0) {rfc_init_safe_mask()}
+        let safe_mask=rfc_safe_mask
+        let recv_fits0=false
+        let rat_on=rational_module_found >=? 0
+        let bit:CRWord=1
+        let ok=true
+        loop i in [CRWord(0)..np) {
+            let a=CRWord(lists.ptr[CRWord(nodes.ptr[n].list) + i])
+            if a =? 0 {ok=false; break}
+            let an=nodes.ptr + a
+            let ak=an[0].kind
+            let afl=CRWord(an[0].flags)
+            let nt=CRWord(an[0].type)
+            let ktag=CRU64((an as ptr<uint8>)[0])
+            if (afl & 4096) not=? 0 or ktag >=? CRU64(64) or ((safe_mask >> ktag) & CRU64(1)) =? CRU64(0) {
+                if ak =? 'namedarg' {ok=false; break}
+                if not (ak =? 'call' and nt not=? 0 and ((an[0].op_ext >> uint32(8)) =? uint32(0) or node_aux2(an[0].op_ext) not=? -1)) {
+                    if ctx_dependent(a) {ok=false; break}
+                }
+            }
+            let pt=CRWord(decl_infos.ptr[di].sig.params.ptr[i])
+            if mutmask not=? 0 and (mutmask & bit) not=? 0 {
+                if call_mutable_cost(a pt @rfc_empty_arr @recv_fits0 i =? 0) <? 0 {ok=false; break}
+            } else {
+                let exact=false
+                if nt =? pt and nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
+                    if pt <=? CRWord(tb_prim_hi) {
+                        exact=true
+                        if (afl & 129) =? 128 {exact_mask |= bit}
+                    } else {
+                        let pti=types.ptr + pt
+                        if (CRWord(pti[0].flags) & 1) =? 0 {
+                            let tk=pti[0].kind
+                            if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and (tk not=? 'struct_' or not rat_on or not bundled_word_rational_type(pt)) {
+                                exact=true
+                                if (afl & 129) =? 128 {exact_mask |= bit}
+                            }
+                        }
+                    }
+                }
+                if not exact and arg_cost(a pt @rfc_empty_arr) <? 0 {ok=false; break}
+            }
+            bit += bit
+        }
+        if not ok {return rfc_direct_fallback(n name decls expected)}
+        all_exact_mask=bit - 1
+    }
+    let skip_dc=false
+    if cac_fast_ready {
+        let tag=decl_infos.ptr[di].sig.check_tag
+        if tag =? uint8(1) or tag =? uint8(128) {
+            let cxv=CRWord(cac_fast_cx[0])
+            let ci:CRWord=if cxv >=? 0 {CRWord(cac_fast_ctxs[0].ptr[cxv].inst)} else {0}
+            if ci <=? 0 or CRWord(fns.ptr[ci].decl) not=? decl {skip_dc=true}
+        }
+    }
+    if not skip_dc {
+        if np =? 0 {
+            call_decl_checks(n name decl rfc_empty_arr rfc_empty_arr 0 false)
+        } else {
+            let dargs=xe_args_pop(n)
+            call_decl_checks(n name decl dargs dargs np false)
+            xe_args_put(@dargs)
+        }
+    }
+    if f <=? 0 or fns.ptr[f].ret =? 0 {f=get_fn_inst(decl rfc_empty_arr nodes.ptr[n].pos)}
+    if np >? 0 {
+        if not (mutmask =? 0 and exact_mask =? all_exact_mask and fns.ptr[f].ptypes.ptr =? decl_infos.ptr[di].sig.params.ptr) {
+            let fbit:CRWord=1
+            loop i in [CRWord(0)..np) {
+                let is_mut=mutmask not=? 0 and (mutmask & fbit) not=? 0
+                let fpt=CRWord(fns.ptr[f].ptypes.ptr[i])
+                if not is_mut and (exact_mask & fbit) not=? 0 and fpt =? CRWord(decl_infos.ptr[di].sig.params.ptr[i]) {fbit += fbit; continue}
+                let a=CRWord(lists.ptr[CRWord(nodes.ptr[n].list) + i])
+                if i =? 0 and is_mut and dewy_is_method(decl) and place_method =? 0 {
+                    place_method=if nodes.ptr[decl].kind =? 'fn_' {CRWord(nodes.ptr[decl].name)} else {dewy_literal_method_name}
+                    finish_arg(a fpt is_mut)
+                    place_method=0
+                } else {
+                    finish_arg(a fpt is_mut)
+                }
+                fbit += fbit
+            }
+        }
+        if mutmask not=? 0 and (mutmask & (mutmask - 1)) not=? 0 {
+            let margs=xe_args_pop(n)
+            check_mutable_arguments(margs mutmask nodes.ptr[n].pos)
+            xe_args_put(@margs)
+        }
+    }
+    let nn=nodes.ptr + n
+    nn[0].sym=int32<overflow='wrap'>(f)
+    nn[0].aux=0
+    nn[0].kind='call'
+    nn[0].a=0
+    if live_psite_fn >? 0 {psite_note_slow(live_psite_fn n)}
+    let dc=nodes.ptr[decl].c
+    if proof_active or dir_floats_any or (wi_any and dc not=? 0) {call_note_contracts(n f decl false 0)}
+    let r0=CRWord(fns.ptr[f].ret)
+    let result_type:CRWord=if r0 <=? CRWord(tb_prim_hi) {
+        r0
+    } else {
+        let r0k=types.ptr[r0].kind
+        if refine_active and (r0k =? 'refined' or r0k =? 'array' or r0k =? 'generator' or r0k =? 'var') {refine_read_type(r0)} else if (CRWord(types.ptr[r0].flags) & 1) =? 0 {r0} else {prune(r0)}
+    }
+    nodes.ptr[n].type=int32<overflow='wrap'>(result_type)
+    if cc_any and dc not=? 0 {
+        let narrowed=cc_call(n f decl)
+        if narrowed not=? 0 {return narrowed}
+    }
+    if wi_any and cc_any and dc not=? 0 {call_warn_unsettled(n f decl)}
+    result_type
+}
+
 resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
     if decls.length >? 1 and closure =? 0 and not ufcs {
         let dispatched=call_value_dispatch(n name decls args expected)
         if dispatched >=? 0 {return dispatched}
     }
-    if rational_module_found >=? 0 and exact_family_name(name) {
-        return rfc_exact_family_slow(n name decls args expected closure ufcs)
+    if rational_module_found >=? 0 {
+        let enl=exact_named.length
+        if enl =? 0 {
+            if exact_family_name(name) {return rfc_exact_family_slow(n name decls args expected closure ufcs)}
+        } else if name >=? 0 and name <? enl and exact_named.ptr[name] {
+            return rfc_exact_family_slow(n name decls args expected closure ufcs)
+        }
     }
     if name >=? rfc_dim_n {rfc_sync_dim_ids()}
     if rfc_dim_any and decls.length >? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones or name =? rfc_id_rand or name =? rfc_id_randn or name =? rfc_id_eye) {
         return rfc_dim_rewrite_slow(n name decls args expected closure ufcs)
     }
     if member_record >=? 0 {member_candidates(decls)}
-    if decls.length =? 1 and refine_active {
+    let n_args=CRWord(args.length)
+    if n_args >? 0 and decls.length =? 1 and refine_active {
         let ap0=args.ptr
-        let na0=CRWord(args.length)
         let rows=false
-        loop i in [CRWord(0)..na0) {
+        loop i in [CRWord(0)..n_args) {
             let nd0=nodes.ptr + CRWord(ap0[i])
             let ak=nd0[0].kind
             if ak =? 'block' or ak =? 'array' and nd0[0].nlist >? 0 {rows=true; break}
@@ -389,7 +548,6 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
         if rows {return rfc_row_rewrite_slow(n name decls args expected closure ufcs)}
     }
     if call_targs.length >? 0 {return rfc_with_targs(n name decls args expected closure ufcs)}
-    let n_args=CRWord(args.length)
     if n_args >? 0 {check_args_untyped(args)}
     let n_oe=nodes.ptr[n].op_ext
     if decls.length =? 1 and closure =? 0 and ((n_oe >> uint32(8)) =? uint32(0) or node_aux2(n_oe) not=? int32(AUX2_PARTIAL)) {
@@ -408,6 +566,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
             let exact_mask:CRWord=0
             let recv_fits0=false
             let rat_on=rational_module_found >=? 0
+            let bit:CRWord=1
             loop i in [CRWord(0)..np) {
                 let a=CRWord(ap[i])
                 if a =? 0 {ok=false; break}
@@ -423,29 +582,31 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                     }
                 }
                 let pt=CRWord(sig_p[i])
-                if (mutmask & (CRWord(1) << i)) not=? 0 {
+                if mutmask not=? 0 and (mutmask & bit) not=? 0 {
                     if call_mutable_cost(a pt @rfc_empty_arr @recv_fits0 i =? 0) <? 0 {ok=false; break}
                 } else {
                     let exact=false
                     if nt =? pt and nt not=? 0 and (afl & 256) =? 0 and ak not=? 'str_lit' and ak not=? 'float_lit' {
                         if pt <=? CRWord(tb_prim_hi) {
                             exact=true
-                            if (afl & 129) =? 128 {exact_mask |= (CRWord(1) << i)}
+                            if (afl & 129) =? 128 {exact_mask |= bit}
                         } else {
                             let pti=types.ptr + pt
                             if (CRWord(pti[0].flags) & 1) =? 0 {
                                 let tk=pti[0].kind
                                 if tk not=? 'opt' and tk not=? 'refined' and tk not=? 'callable' and tk not=? 'polyfn' and (tk not=? 'struct_' or not rat_on or not bundled_word_rational_type(pt)) {
                                     exact=true
-                                    if (afl & 129) =? 128 {exact_mask |= (CRWord(1) << i)}
+                                    if (afl & 129) =? 128 {exact_mask |= bit}
                                 }
                             }
                         }
                     }
                     if not exact and arg_cost(a pt @rfc_empty_arr) <? 0 {ok=false; break}
                 }
+                bit += bit
             }
             if ok {
+                let all_exact_mask=bit - 1
                 let skip_dc=false
                 if cac_fast_ready and (n_oe >> uint32(8)) =? uint32(0) {
                     let tag=decl_infos.ptr[di].sig.check_tag
@@ -465,12 +626,12 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 if ide_on {call_ide_ref(n name args decl f)}
                 if refine_active and mutmask =? 1 and rfc_need_ref_mut(decl di f) {return rfc_fast_finish_mut(n decl di f np args exact_mask)}
                 let fp=fns.ptr[f].ptypes.ptr
-                if np >? 0 and not (mutmask =? 0 and exact_mask =? (CRWord(1) << np) - 1 and fp =? sig_p) {
+                if np >? 0 and not (mutmask =? 0 and exact_mask =? all_exact_mask and fp =? sig_p) {
+                    let fbit:CRWord=1
                     loop i in [CRWord(0)..np) {
-                        let bit=CRWord(1) << i
-                        let is_mut=(mutmask & bit) not=? 0
+                        let is_mut=mutmask not=? 0 and (mutmask & fbit) not=? 0
                         let fpt=CRWord(fp[i])
-                        if not is_mut and (exact_mask & bit) not=? 0 and fpt =? CRWord(sig_p[i]) {continue}
+                        if not is_mut and (exact_mask & fbit) not=? 0 and fpt =? CRWord(sig_p[i]) {fbit += fbit; continue}
                         let a=CRWord(ap[i])
                         if i =? 0 and is_mut and dewy_is_method(decl) and place_method =? 0 {
                             place_method=if nodes.ptr[decl].kind =? 'fn_' {CRWord(nodes.ptr[decl].name)} else {dewy_literal_method_name}
@@ -479,6 +640,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                         } else {
                             finish_arg(a fpt is_mut)
                         }
+                        fbit += fbit
                     }
                 }
                 if mutmask not=? 0 and (mutmask & (mutmask - 1)) not=? 0 {check_mutable_arguments(args mutmask nodes.ptr[n].pos)}
@@ -495,7 +657,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 nn[0].aux = 0
                 nn[0].kind = 'call'
                 nn[0].a = 0
-                psite_note(n)
+                if live_psite_fn >? 0 {psite_note_slow(live_psite_fn n)}
                 let dc=nodes.ptr[decl].c
                 if proof_active or dir_floats_any or (wi_any and dc not=? 0) {call_note_contracts(n f decl false 0)}
                 let r0=CRWord(fns.ptr[f].ret)
@@ -1039,6 +1201,44 @@ rfc_finish_special=(n:CRWord name:CRWord decl:CRWord f:CRWord np:CRWord mutmask:
     result_type
 }
 
+rfc_try_cand_extra=(d:CRWord di:CRWord args:array<int64> targs_here:array<int64> sntp:CRWord ntargs:CRWord n_args:CRWord pos_exact:bool has_kinds:bool ufcs:bool pos_later:CRWord pos_lit_mask:CRWord pos_ctx_mask:CRWord @bpool:array<int64> @has_bpool:bool @recv_fits:bool @first:Cand @cands:array<Cand> @has_cands_pool:bool @nfit:CRWord):>void=>$unsafe {
+    if d <? -999999 {rfc_try_cand_extra(0 di args targs_here sntp ntargs n_args pos_exact has_kinds ufcs pos_later pos_lit_mask pos_ctx_mask @bpool @has_bpool @recv_fits @first @cands @has_cands_pool @nfit); return}
+    let cd=Cand[decl=d di=di]
+    if pos_exact {
+        cd.args = args
+    } else if not rfc_map_candidate_slow(d args @cd has_kinds ufcs @recv_fits) {return}
+    if sntp >? 0 {
+        if not has_bpool {bpool = rfc_binds_pool; rfc_binds_pool = []; has_bpool = true}
+        if CRWord(cap(bpool)) <? sntp {bpool.reserve(if sntp >? 8 {sntp} else {8})}
+        __set_len(bpool sntp)
+        let bpp=bpool.ptr
+        loop k in [CRWord(0)..sntp) {bpp[k]=0}
+        cd.binds = bpool
+        bpool = []
+    }
+    if ntargs >? 0 {
+        let tp=targs_here.ptr
+        loop i in [CRWord(0)..ntargs) {cd.binds.ptr[i] = tp[i]}
+    }
+    let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@cd @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@cd @recv_fits)}
+    if failed not=? 0 {
+        if sntp >? 0 {
+            bpool = cd.binds
+            cd.binds = []
+        }
+        return
+    }
+    if not has_cands_pool {
+        cands = rfc_cands_pool
+        rfc_cands_pool = []
+        cands.clear()
+        has_cands_pool = true
+    }
+    if nfit =? 1 {cands.push(first)}
+    cands.push(cd)
+    nfit += 1
+}
+
 resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool targs_here:array<int64>):>CRWord=>$unsafe {
     if n <? 0 {return resolve_fn_call_slow(0 name decls args expected closure ufcs targs_here)}
     let positional=true
@@ -1053,6 +1253,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     let a0_done=decls.length <=? 1
     if rfc_safe_mask =? CRU64(0) {rfc_init_safe_mask()}
     let safe_mask=rfc_safe_mask
+    let pbit:CRWord=1
     loop i in [CRWord(0)..n_args) {
         let arg=CRWord(ap[i])
         if arg =? 0 {
@@ -1078,10 +1279,10 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             if n_args <=? 64 {
                 if is_ctx {
                     pos_later |= 2
-                    pos_ctx_mask |= (CRWord(1) << i)
+                    pos_ctx_mask |= pbit
                 } else if (afl & 256) not=? 0 {
                     pos_later |= 1
-                    pos_lit_mask |= (CRWord(1) << i)
+                    pos_lit_mask |= pbit
                 }
             }
         }
@@ -1097,6 +1298,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             }
             a0_done=true
         }
+        pbit += pbit
     }
     let cands:array<Cand>=[]
     let has_cands_pool=false
@@ -1131,12 +1333,11 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
             }
         }
     }
-    let bpool=rfc_binds_pool
-    rfc_binds_pool=[]
+    let bpool:array<int64>=[]
+    let has_bpool=false
     let ntargs:CRWord=CRWord(targs_here.length)
     # zeros/ones have a concrete float64 default plus a generic overload.
     # With a result annotation, keep the overload that can produce that type.
-    if name >=? rfc_dim_n {rfc_sync_dim_ids()}
     let numeric_fill=rfc_dim_any and expected not=? 0 and ntargs =? 0 and (name =? rfc_id_zeros or name =? rfc_id_ones) and decls.length >? 0 and rfc_is_nd_file(CRWord(decls.ptr[0]))
     # (one written count, `zeros(n)`: the 1-D form, not the dimensions' rest form; 1024 is
     # NF_SPREAD, a spread kept whole for a rest parameter)
@@ -1147,8 +1348,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     if any_pk and dewy_param_kinds.length not=? rfc_pk_len {rfc_sync_pk()}
     let pk_bits_p=rfc_pk_bits_p
     let pk_lim=rfc_pk_lim
-    let cd=Cand[]
-    let cd_has_args=false
+    let first_has_args=false
     loop di0 in [CRWord(0)..ndecls) {
         let d=CRWord(dp[di0])
         let np:CRWord=CRWord(nodes.ptr[d].nlist)
@@ -1184,63 +1384,51 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
         }
         let pos_exact=positional and n_args =? np and not has_kinds
         let sntp=CRWord(decl_infos.ptr[di].sig.ntp)
-        cd.decl = d
-        cd.di = di
-        cd.cost = 0
-        cd.ok = false
-        cd.plain = false
-        cd.missing = false
+        if nfit not=? 0 {
+            rfc_try_cand_extra(d di args targs_here sntp ntargs n_args pos_exact has_kinds ufcs pos_later pos_lit_mask pos_ctx_mask @bpool @has_bpool @recv_fits @first @cands @has_cands_pool @nfit)
+            continue
+        }
+        first.decl = d
+        first.di = di
+        first.cost = 0
+        first.ok = false
+        first.plain = false
+        first.missing = false
         if pos_exact {
-            if not cd_has_args {
-                cd.args = args
-                cd_has_args = true
+            if not first_has_args {
+                first.args = args
+                first_has_args = true
             }
         } else {
-            cd_has_args = false
-            if not rfc_map_candidate_slow(d args @cd has_kinds ufcs @recv_fits) {continue}
+            first_has_args = false
+            if not rfc_map_candidate_slow(d args @first has_kinds ufcs @recv_fits) {continue}
         }
         if sntp >? 0 {
+            if not has_bpool {bpool = rfc_binds_pool; rfc_binds_pool = []; has_bpool = true}
             if CRWord(cap(bpool)) <? sntp {bpool.reserve(if sntp >? 8 {sntp} else {8})}
             __set_len(bpool sntp)
             let bpp=bpool.ptr
             loop k in [CRWord(0)..sntp) {bpp[k]=0}
-            cd.binds = bpool
+            first.binds = bpool
             bpool = []
-        } else if cd.binds.length >? 0 {
-            cd.binds = []
+        } else if first.binds.length >? 0 {
+            first.binds = []
         }
         if ntargs >? 0 {
             let tp=targs_here.ptr
-            loop i in [CRWord(0)..ntargs) {cd.binds.ptr[i] = tp[i]}
+            loop i in [CRWord(0)..ntargs) {first.binds.ptr[i] = tp[i]}
         }
-        let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@cd @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@cd @recv_fits)}
+        let failed=if pos_exact and n_args <=? 64 {call_candidate_cost_pos(@first @recv_fits pos_later pos_lit_mask pos_ctx_mask)} else {call_candidate_cost(@first @recv_fits)}
         if failed not=? 0 {
             if sntp >? 0 {
-                bpool = cd.binds
-                cd.binds = []
+                bpool = first.binds
+                first.binds = []
             }
             continue
         }
-        if nfit =? 0 {
-            first = cd
-            cd = Cand[]
-            cd_has_args = false
-            nfit = 1
-        } else {
-            if not has_cands_pool {
-                cands = rfc_cands_pool
-                rfc_cands_pool = []
-                cands.clear()
-                has_cands_pool = true
-            }
-            if nfit =? 1 {cands.push(first)}
-            cands.push(cd)
-            cd = Cand[]
-            cd_has_args = false
-            nfit += 1
-        }
+        nfit = 1
     }
-    if cap(rfc_binds_pool) <? cap(bpool) {bpool.clear(); rfc_binds_pool = bpool}
+    if has_bpool and cap(rfc_binds_pool) <? cap(bpool) {bpool.clear(); rfc_binds_pool = bpool}
     # Settle comprehensions before comparing multiple surviving candidates.
     if nfit >? 1 and comprehension_settle(args) {
         if has_cands_pool {

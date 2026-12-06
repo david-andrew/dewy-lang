@@ -39,6 +39,8 @@ let generator_name:TypeNameWord=0
 let rtn_flags:array<uint8>=[]
 let rtn_flags_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let rtn_flags_n:TypeNameWord=0
+let rtn_last_file:TypeNameWord=-1
+let rtn_last_dewy:bool=false
 rtn_noinline_noop=():>void=>{}
 let rtn_noinline_hook:<():>void>=@rtn_noinline_noop
 
@@ -176,6 +178,7 @@ rtn_build_flags=():>void=>$unsafe {
     rtn_flags=tbl
     rtn_flags_p=rtn_flags.ptr
     rtn_flags_n=rtn_flags.length
+    rtn_last_file=-1
 }
 
 rtn_init_names=():>void=>{
@@ -282,14 +285,31 @@ resolve_type_name=(tn:TypeNameWord):>CheckerTypeName=>$unsafe {
     if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
         let nm=TypeNameWord(tnd[0].name)
         let fl:uint8=if nm <? rtn_flags_n {rtn_flags_p[nm]} else {uint8(0)}
-        if fl =? uint8(0) or (fl =? uint8(1) and (tnd[0].pos <=? 0 or not files.ptr[TypeNameWord(tnd[0].pos) >> 40].is_dewy)) {
+        let fl_ok=fl =? uint8(0)
+        if not fl_ok and fl =? uint8(1) {
+            let tpos=TypeNameWord(tnd[0].pos)
+            if tpos <=? 0 {
+                fl_ok=true
+            } else {
+                let pf=tpos >> 40
+                if pf =? rtn_last_file {
+                    fl_ok=not rtn_last_dewy
+                } else {
+                    let is_d=pf <? files.length and files.ptr[pf].is_dewy
+                    rtn_last_file=pf
+                    rtn_last_dewy=is_d
+                    fl_ok=not is_d
+                }
+            }
+        }
+        if fl_ok {
             let nl=tnd[0].nlist
             let s:TypeNameWord=0
             let hit=false
             let c=cx
-            if nm <? check_scopes.top.length {
+            let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
+            if check_scopes.names.length >? floor and nm <? check_scopes.top.length {
                 let i=check_scopes.top.ptr[nm]
-                let floor:TypeNameWord=if c >=? 0 {TypeNameWord(ctxs.ptr[c].floor)} else {0}
                 if i >=? floor {s=TypeNameWord(check_scopes.syms.ptr[i]); hit=true}
             }
             if not hit and nm <? ml_slots_n {

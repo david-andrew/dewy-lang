@@ -6,7 +6,7 @@ from p"diagnostic_exit.dewy" import (fatal)
 from p"lex.jo" import (keywords)
 from p"lexer_errors.dewy" import (mixed_indent_note tok_name)
 from p"ast_access.dewy" import (ast_nodes_p)
-from p"node_store.dewy" import (NK Node node_with_fval node_with_op)
+from p"node_store.dewy" import (NK Node node_tpl_record node_with_fval node_with_op)
 from p"parse.jo" import (id_cfn id_end id_soa id_void p_header p_id_async p_id_await p_id_underscore p_index p_list_buf p_matrix p_no_tuple p_ntoks p_src p_toks p_top_decl ti)
 from p"parser_ops.dewy" import (is_keyword_tok)
 from p"parser_shared.dewy" import (expect expect_ident expect_name habit)
@@ -738,7 +738,7 @@ parse_params=(f:FormWord):>void=>$unsafe {
     set_list_span(f @p_list_buf base)
 }
 
-parse_fn_literal=(kind:NK name:FormWord pos:FormWord):>int64=>$unsafe {
+parse_fn_literal=(kind:NK name:FormWord pos:FormWord has_tps:bool=false):>int64=>$unsafe {
     p_lambda_seen += 1
     let f=mk(kind pos)
     nodes.ptr[f].name=int32<overflow='wrap'>(name)
@@ -769,7 +769,19 @@ parse_fn_literal=(kind:NK name:FormWord pos:FormWord):>int64=>$unsafe {
         p_no_tuple=lambda and pk() not=? 'newline'
         let vr0=p_val_ret_seen
         let lam0=p_lambda_seen
+        let rec_gen=not lambda and has_tps
+        if not lambda and not rec_gen {
+            loop i in [0..nkids(f)) {
+                if nodes.ptr[kid(f i)].a =? 0 {rec_gen=true; break}
+            }
+        }
+        let n0:FormWord=if rec_gen {FormWord(nodes.length)} else {0}
+        let l0:FormWord=if rec_gen {FormWord(lists.length)} else {0}
         let b=parse_block()
+        if rec_gen {
+            let n1=FormWord(nodes.length)
+            if n1 - n0 >=? 4 {node_tpl_record(b n0 n1 l0 FormWord(lists.length))}
+        }
         if not lambda and nodes.ptr[f].a =? 0 and not has_flag(f NF_VOID) {
             if p_val_ret_seen =? vr0 {cr_note_body_ret(b uint8(1))}
             else if p_lambda_seen =? lam0 {cr_note_body_ret(b uint8(2))}

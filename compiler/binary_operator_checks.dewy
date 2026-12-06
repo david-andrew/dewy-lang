@@ -387,8 +387,29 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
     let tka0=types.ptr[ta0].kind
     let tkb0=types.ptr[tb0].kind
     if (flags & 12) =? 0 {
-        if tka0 =? 'int_' and tkb0 =? 'int_' and op_ord not=? 67 and op_ord not=? 68 {
-            return xw_numeric(n int32<overflow='wrap'>(op_ord) a0 b0 ta0 tb0 op_ord >=? 69 and op_ord <=? 74)
+        if tka0 =? 'int_' and tkb0 =? 'int_' {
+            if op_ord not=? 67 and op_ord not=? 68 {
+                return xw_numeric(n int32<overflow='wrap'>(op_ord) a0 b0 ta0 tb0 op_ord >=? 69 and op_ord <=? 74)
+            }
+            if not (is_lit(a0) and is_lit(b0)) {
+                let is_dewy=dewy_at(nodes.ptr[n].pos)
+                if not is_dewy {
+                    if ta0 not=? T_MATH_INT and not is_lit(a0) and not is_lit(b0) and not (op_ord =? 68 and ta0 =? T_U64 and nodes.ptr[a0].kind =? 'binary' and node_op(nodes.ptr[a0].op_ext) =? 59) {
+                        nodes.ptr[n].type=int32<overflow='wrap'>(ta0)
+                        return ta0
+                    }
+                    return br_shift_binary(n a0 b0 (if op_ord =? 67 {'shl'} else {'shr'}))
+                }
+                if not (nodes.ptr[b0].kind =? 'int_lit' and nodes.ptr[b0].ival <? 0 and not has_flag(b0 NF_U64)) {
+                    return br_shift_binary(n a0 b0 (if op_ord =? 67 {'shl'} else {'shr'}))
+                }
+            }
+        }
+        if tka0 =? 'ptr' and (op_ord =? 58 or op_ord =? 59) and tkb0 =? 'int_' {
+            if tb0 not=? T_INT or is_lit(b0) {coerce(b0 T_INT);}
+            nodes.ptr[n].aux=4
+            nodes.ptr[n].type=int32<overflow='wrap'>(ta0)
+            return ta0
         }
         if op_ord >=? 69 and op_ord <=? 74 {
             if ta0 =? T_STR and tb0 =? T_STR and str_sets.length <=? 1 {
@@ -406,10 +427,53 @@ binary_rest=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 hint:i
                     nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
                     return T_BOOL
                 }
+            } else if op_ord =? 69 or op_ord =? 70 {
+                if tka0 =? 'ptr' and tkb0 =? 'null_' {
+                    coerce(b0 ta0);
+                    nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
+                    return T_BOOL
+                }
+                if tka0 =? 'null_' and tkb0 =? 'ptr' {
+                    nodes.ptr[n].a = int32<overflow='wrap'>(b0)
+                    nodes.ptr[n].b = int32<overflow='wrap'>(a0)
+                    coerce(a0 tb0);
+                    nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
+                    return T_BOOL
+                }
+                if tka0 =? 'opt' and nodes.ptr[b0].kind =? 'none_lit' {
+                    note_value_helpers(ta0)
+                    nodes.ptr[n].aux = 6
+                    let mpf=map_presence_fn(a0)
+                    nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32<overflow='wrap'>(mpf))
+                    nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
+                    return T_BOOL
+                }
+                if tkb0 =? 'opt' and nodes.ptr[a0].kind =? 'none_lit' {
+                    note_value_helpers(tb0)
+                    nodes.ptr[n].a = int32<overflow='wrap'>(b0)
+                    nodes.ptr[n].b = int32<overflow='wrap'>(a0)
+                    nodes.ptr[n].aux = 6
+                    let mpf=map_presence_fn(b0)
+                    nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32<overflow='wrap'>(mpf))
+                    nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
+                    return T_BOOL
+                }
             }
+        } else if op_ord =? 58 and ta0 =? T_STR and tb0 =? T_STR and str_sets.length <=? 1 and not dewy_at(nodes.ptr[n].pos) {
+            nodes.ptr[n].aux = 2
+            nodes.ptr[n].type = int32<overflow='wrap'>(T_STR)
+            return T_STR
         } else if ta0 =? T_BOOL and tb0 =? T_BOOL and op_ord >=? 63 and op_ord <=? 65 {
             nodes.ptr[n].type = int32<overflow='wrap'>(T_BOOL)
             return T_BOOL
+        }
+        if tka0 =? 'float_' and tkb0 =? 'float_' and op_ord not=? 67 and op_ord not=? 68 {
+            let ak=nodes.ptr[a0].kind
+            let bk=nodes.ptr[b0].kind
+            let pdec=(ak =? 'float_lit' and node_sval(nodes.ptr[a0].op_ext) not=? 0 and is_lit(a0)) or (bk =? 'float_lit' and node_sval(nodes.ptr[b0].op_ext) not=? 0 and is_lit(b0))
+            if not pdec and not (op_ord =? 69 and (ak =? 'ident' or ak =? 'field') and (bk =? 'int_lit' or bk =? 'float_lit')) {
+                return xw_numeric(n int32<overflow='wrap'>(op_ord) a0 b0 ta0 tb0 op_ord >=? 69 and op_ord <=? 74)
+            }
         }
     }
     binary_rest_slow(n expected a0 b0 ta0 tb0 hint flags op_ord)

@@ -280,17 +280,52 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                 if wp >? wlim {break}
                 continue
             }
-            if v =? 0 {
-                wp[0]=3
-                wp[1]=uint8<overflow='wrap'>(d & 127)
-                wp[2]=1
-                wp += 3
+            if DUWord(v) <? DUWord(16384) {
+                if v =? 0 {
+                    wp[0]=3
+                    wp[1]=uint8<overflow='wrap'>(d & 127)
+                    wp[2]=1
+                    wp += 3
+                } else {
+                    let w32=wp as ptr<uint32>
+                    w32[0]=uint32<overflow='wrap'>(0x20003 | ((d & 127) << 8) | DWord(DUWord((v & 127) | 128) << 24))
+                    wp[4]=uint8<overflow='wrap'>(v >> 7)
+                    wp[5]=1
+                    wp += 6
+                    addr=rk
+                }
                 last_pos_id=pos_id
                 line=l
                 rp += 2
                 if wp >? wlim {break}
                 continue
             }
+        } else if DUWord(d + 8192) <? DUWord(16384) and DUWord(v) <? DUWord(16384) {
+            wp[0]=3
+            wp[1]=uint8<overflow='wrap'>((d & 127) | 128)
+            wp[2]=uint8<overflow='wrap'>((d >> 7) & 127)
+            if v =? 0 {
+                wp[3]=1
+                wp += 4
+            } else if v <? 128 {
+                wp[3]=2
+                wp[4]=uint8<overflow='wrap'>(v)
+                wp[5]=1
+                wp += 6
+                addr=rk
+            } else {
+                wp[3]=2
+                wp[4]=uint8<overflow='wrap'>((v & 127) | 128)
+                wp[5]=uint8<overflow='wrap'>(v >> 7)
+                wp[6]=1
+                wp += 7
+                addr=rk
+            }
+            last_pos_id=pos_id
+            line=l
+            rp += 2
+            if wp >? wlim {break}
+            continue
         }
         break
     }

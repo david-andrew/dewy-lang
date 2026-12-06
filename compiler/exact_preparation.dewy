@@ -29,6 +29,7 @@ from p"isolation_ops.dewy" import (iso_child_p isolation_children)
 from p"node_store.dewy" import (NK Node node_op node_with_aux2 node_with_op)
 from p"pcheck_drive.dewy" import (pc_restore)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT is_int prune telem tkind types)
+from p"util.jo" import (files)
 
 PrepareWord:type=int64<overflow='wrap'>
 # Fixed SK and Tok ordinals from checker_state and checker_tokens.
@@ -625,6 +626,8 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
     let em=exact_marks_p
     let eml=exact_marks_len
     let meas=exact_measure_on
+    let owner_file:PrepareWord=PrepareWord(np[root0].pos) >> 40
+    let owner_dewy:bool=owner_file >? 0 and owner_file <? files.length and files.ptr[owner_file].is_dewy
     let sp:PrepareWord=0
     let ki0=PrepareWord(EXACT_KINFO_TAB[((np + root0) as ptr<uint8>)[0]])
     let item:PrepareWord=(root0 << 32) | (ki0 << 16) | (if store0 {2} else {0})
@@ -800,9 +803,29 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 if nd[0].aux =? 0 {
                     let nt=PrepareWord(nd[0].type)
                     if nt =? T_BOOL {eflags=4}
-                    else if nt not=? 0 {
-                        let tk=types.ptr[nt].kind
-                        if tk =? 'int_' or tk =? 'refined' or tk =? 'var' or tk =? 'secret' {
+                    else if nt not=? 0 and nt not=? T_MATH_INT {
+                        let ti=types.ptr + nt
+                        let tk=ti[0].kind
+                        if tk =? 'int_' {
+                            if ti[0].st =? int32(0) {
+                                let is_et=ti[0].bits <? int32(64)
+                                if not is_et {
+                                    let pf=PrepareWord(nd[0].pos) >> 40
+                                    is_et=if pf >? 0 and pf =? owner_file {owner_dewy} else {dewy_at(nd[0].pos)}
+                                }
+                                if is_et {
+                                    eflags=2
+                                    let op=node_op(nd[0].op_ext)
+                                    if op =? PREP_TOK_PLUS or op =? PREP_TOK_MINUS or op =? PREP_TOK_STAR or op =? PREP_TOK_SHL or op =? PREP_TOK_STARSTAR or (op =? PREP_TOK_SLASH and ti[0].sign) {
+                                        eflags=3
+                                        if op =? PREP_TOK_SHL or op =? PREP_TOK_STARSTAR {
+                                            exact_prep_shift(n owner)
+                                            np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
+                                        }
+                                    }
+                                }
+                            }
+                        } else if tk =? 'refined' or tk =? 'var' or tk =? 'secret' {
                             eflags=exact_prep_pre(n owner k)
                             np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
                         }
@@ -837,7 +860,11 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             if k =? 'block' {
                 if nd[0].aux =? 0 {has_post=0}
             } else if k =? 'vardecl' {
-                exact_prep_post_vardecl(n)
+                let vsym=PrepareWord(nd[0].sym)
+                if vsym >? 0 and (PrepareWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+                    if vsym <? exact_initializers.length {exact_initializers.ptr[vsym]=PrepareWord(nd[0].b)}
+                    else {exact_prep_post_vardecl(n)}
+                }
                 has_post=0
             } else if k =? 'exprstmt' {
                 let nt=PrepareWord(nd[0].type)
@@ -865,9 +892,10 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                     let nt=PrepareWord(nd[0].type)
                     if nt not=? T_MATH_INT and (nt =? 0 or types.ptr[nt].kind not=? 'var') {
                         let called=PrepareWord(nd[0].sym)
-                        if called <=? 0 or (nd[0].nlist not=? 3 and (nd[0].nlist =? 0 or (called <? exact_fn_mutparam.length and exact_fn_mutparam.ptr[called] =? int8(1)))) {
-                            has_post=0
+                        if called >? 0 and (nd[0].nlist =? 3 or (nd[0].nlist >? 0 and not (called <? exact_fn_mutparam.length and exact_fn_mutparam.ptr[called] =? int8(1)))) {
+                            exact_prep_post_call(n)
                         }
+                        has_post=0
                     }
                 }
             } else if (kf & 8) not=? 0 {
@@ -880,7 +908,27 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                         has_post=0
                     }
                 }
-            } else if eflags =? 0 and (k =? 'binary' or k =? 'unary') {
+            } else if k =? 'binary' {
+                if eflags =? 0 {
+                    if nd[0].aux not=? 0 {
+                        has_post=0
+                    } else {
+                        let nt=PrepareWord(nd[0].type)
+                        if nt not=? T_MATH_INT and (nt =? 0 or types.ptr[nt].kind not=? 'var') {
+                            has_post=0
+                        }
+                    }
+                } else if eflags =? 4 or eflags =? 2 {
+                    let ca=PrepareWord(nd[0].a)
+                    let cb=PrepareWord(nd[0].b)
+                    if ca >? 0 and cb >? 0 and (PrepareWord(EXACT_KINFO_TAB[((np + ca) as ptr<uint8>)[0]]) & 16) not=? 0 and (PrepareWord(EXACT_KINFO_TAB[((np + cb) as ptr<uint8>)[0]]) & 16) not=? 0 and (ca >=? eml or (em[ca] & uint8(1)) =? uint8(0)) and (cb >=? eml or (em[cb] & uint8(1)) =? uint8(0)) {
+                        if sp =? 0 {break}
+                        sp -= 1
+                        item=PrepareWord(stk[sp])
+                        continue
+                    }
+                }
+            } else if eflags =? 0 and k =? 'unary' {
                 if nd[0].aux not=? 0 {
                     has_post=0
                 } else {
@@ -1006,6 +1054,7 @@ exact_prepare=():>void=>$unsafe {
         let nl:PrepareWord=PrepareWord(nodes.length)
         prepare_marks[0]=fill(uint8(0) nl + (nl >> 2) + 256)
         exact_sync_marks()
+        if exact_initializers.length <? locals.length {exact_initializers.resize(locals.length)}
         if fns.length <? exact_fn_mutparam_fns {
             if exact_fn_mutparam.length >? 0 {mem_set(exact_fn_mutparam.ptr as ptr<uint8> 0 exact_fn_mutparam.length)}
             exact_fn_mutparam_fns=0

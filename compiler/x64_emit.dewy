@@ -1701,7 +1701,22 @@ x_short_fwd_ex=(start_pos:XWord depth:XWord stop_at_else:bool extra:XWord):>bool
                 est += 5
             }
             <5> => {
-                if in_loop and p + 1 <? xe_ncode and ins_p[p + 1].op =? 'end' and XWord(q[0].imm) >=? 1 and XWord(q[0].imm) <=? 3 {return false}
+                if p + 1 <? xe_ncode and ins_p[p + 1].op =? 'end' and XWord(q[0].imm) >=? 1 and XWord(q[0].imm) <=? 3 {
+                    if in_loop {return false}
+                    if d =? 0 {
+                        let cqlim=min(xe_ncode  p + 66)
+                        let cq=p + 2
+                        let cob=XWord(q[0].imm)
+                        loop cq <? cqlim {
+                            let cop=ins_p[cq].op
+                            if cop =? 'block' or cop =? 'if_' {cob += 1}
+                            else if cop =? 'end' {cob -= 1; if cob =? 0 {break}}
+                            else if cop =? 'call' and (ins_p[cq].c =? 1 or ins_p[cq].c =? 2) {return false}
+                            else if cop =? 'loop' or cop =? 'brtable' {break}
+                            cq += 1
+                        }
+                    }
+                }
                 prev_cmp_v=-1
                 est += 5
             }
@@ -7540,7 +7555,7 @@ x_in_call_pos=(p:XWord calls:ptr<XWord> ncalls:XWord):>bool=>$unsafe {
 # (e.g. exact_chain_store 128-bit fallback, array push grow/bump slow path) to the function tail
 # so the hot fast path falls straight through without an unconditional jump or cold-code I-cache bloat.
 x_cold_br_end=(pos:XWord depth:XWord):>XWord=>$unsafe {
-    if x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or x_loop_depth <=? 0 or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 {return -1}
+    if not xe_opt_release or x_sw_active or x_loop_line not=? 32 or xe_debug or x_in_cold or rsp_extra not=? 0 or nchk_open >=? 0 or fold_load >=? 0 or cmp_load >=? 0 or cmp_reload_at >=? 0 or sel_fused >=? 0 or store_val_skip >=? 0 or store_in_rax >=? 0 or ret_in_rax >=? 0 or fused_cc >=? 0 {return -1}
     if depth <? 1 or depth >? 3 or xctl_n <=? depth or pos + 2 >=? xe_ncode or xe_instructions[pos + 1].op not=? 'end' {return -1}
     let target=xctl_n - 1 - depth
     if xctl_p[xctl_n - 1].fix_head <? 0 {return -1}
@@ -7585,6 +7600,10 @@ x_defer_cold_br=(pos:XWord depth:XWord):>bool=>$unsafe {
     x_patch_fix_list(XWord(xctl_p[target].fix_head))
     let resume_ip=XWord(x_code[0].length)
     x_padding_floor=resume_ip
+    x_last_cmp_ip=-1
+    x_last_slot_ip=-1
+    x_last_spill_v=-1
+    x_last_spill_ip=-1
     let f0=XWord(xctl_p[xctl_n - 1].fix_head)
     let f1:XWord=if depth >=? 2 {XWord(xctl_p[xctl_n - 2].fix_head)} else {-1}
     let f2:XWord=if depth >=? 3 {XWord(xctl_p[xctl_n - 3].fix_head)} else {-1}
