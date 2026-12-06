@@ -13,7 +13,7 @@ def test_formatter_frontend_twins(compiler, tmp_path, monkeypatch):
     binaries = leaf_compilers(compiler, tmp_path, ('formatter_frontend',))
     inputs = [b'', b'main=()=>{let x=1\nprintl(x)}\n',
               b'# tail\nmain = () => {\n # nested #{block}#\n printl("{1}")\n}\n',
-              'main=()=>{let é="café"\nprintl(é)}\n'.encode(),
+              'main=()=>{let δ="café"\nprintl(δ)}\n'.encode(),
               b'main=()=>{printl("unterminated)\n', b'main=()=>{(}\n',
               b'# malformed byte in comment \xff\nmain=()=>{}\n']
     for source in inputs:

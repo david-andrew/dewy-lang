@@ -9,13 +9,13 @@ from tests.support import compiler  # noqa: F401
 
 TRANSCRIPTS = [
     # (completions that agree up to the middle of a character)
-    'let éaé=1\nlet éaè=2\né\t\n:quit\n',
+    'let δaδ=1\nlet δaε=2\nδ\t\n:quit\n',
     # (Delete and ctrl-d with the cursor before a two-, three- and four-byte character)
     '1+中\x1b[D\x1b[3~\n:quit\n',
     '"é"\x1b[D\x1b[D\x04\n:quit\n',
     '"😀"\x1b[D\x1b[D\x1b[3~\n:quit\n',
     # (backspace and kill after wide characters; word deletion)
-    'let y="😀é"\n"😀é\x7f\x7f"\n1+é中\x1b[D\x0b\nlet é=3\né é\x17é\n:quit\n',
+    'let y="😀é"\n"😀é\x7f\x7f"\n1+é中\x1b[D\x0b\nlet δ=3\nδ δ\x17δ\n:quit\n',
 ]
 
 
@@ -72,10 +72,10 @@ def test_editing_keys_take_whole_characters(compiler, tmp_path, monkeypatch):
 
 def test_completion_stops_between_characters(compiler, tmp_path, monkeypatch):
     """Names that agree up to the middle of a character complete to the characters they share."""
-    lines = [b'let \xc3\xa9a\xc3\xa9=1\n', b'let \xc3\xa9a\xc3\xa8=2\n', b'\xc3\xa9\t\n', b':quit\n']
+    lines = [b'let \xce\xb4a\xce\xb4=1\n', b'let \xce\xb4a\xce\xb5=2\n', b'\xce\xb4\t\n', b':quit\n']
     run = compare_repl(compiler, tmp_path, monkeypatch, ('repl_ops',), [b''.join(lines)], paced=True)[0]
     assert 'panic' not in run[2], run
-    assert run[3].split(b'\n')[2] == b'\xc3\xa9a', run[3]
+    assert run[3].split(b'\n')[2] == b'\xce\xb4a', run[3]
 
 
 # (typed keys, the column the cursor is moved to when the line is drawn last): the prompt is four columns, a wide

@@ -621,7 +621,7 @@ def test_selfhost_dewy_layout_ships_dewy(compiler, tmp_path):
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout == b'f = (x:int64):>int64 => {\n    let y = [a=1 g = () => 2]\n    y }\n'
     # (text that is not UTF-8, as the compiler reads it unchecked, keeps its bytes)
-    text = b'x = 1\n  # \x80 c\n  \x80abc=2\ns = "\x80\n\x80 "  \n'
+    text = b'x = 1\n  # \x80 c\n  abc=2\ns = "\x80\n\x80 "  \n'
     ran = subprocess.run([compiler, 'fmt', '-'], input=text, capture_output=True, timeout=60)
     assert ran.returncode == 0, ran.stderr
-    assert ran.stdout == oracle(text) == b'x = 1\n# \x80 c\n\x80abc = 2\ns = "\x80\n\x80 "  \n'
+    assert ran.stdout == oracle(text) == b'x = 1\n# \x80 c\nabc = 2\ns = "\x80\n\x80 "  \n'

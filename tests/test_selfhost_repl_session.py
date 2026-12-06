@@ -28,6 +28,6 @@ def test_repl_session_errors_exit_and_crash_match_twin(compiler, tmp_path, monke
 def test_repl_session_raw_keys_match_twin(compiler, tmp_path, monkeypatch):
     # (paced: the terminal is raw while each line is read; tab completion, backspace, ctrl-c)
     transcripts = [b'let total_score=40\ntotal_s\t+2\nlet y=13\x7f2\ny\n:quit\n',
-                   b'let caf\xc3\xa9=1\ncaf\xc3\xa9+1\n\x03\n:quit\n']
+                   b'let caf\xce\xb4=1\ncaf\xce\xb4+1\n\x03\n:quit\n']
     runs = compare_repl(compiler, tmp_path, monkeypatch, ('repl_session',), transcripts, paced=True, raw=True)
     assert runs[0][1].split()[-2:] == ['42', '12'] or '42' in runs[0][1], runs
