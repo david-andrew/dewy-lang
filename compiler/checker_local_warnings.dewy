@@ -1,9 +1,9 @@
 $runtime_checks
 from p"@lib/core/str.jo" import (lower starts_with upper)
 from p"ast.jo" import (nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_PARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM copy_writes dewy_target_dropped fns globals locals modules)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_DECL LF_ELEMALIAS LF_MUTPARAM LF_PARAM LF_QUIET LF_READ LF_SHARED LF_SOAELEM LF_VALUEPARAM copy_writes dewy_target_dropped fns globals locals modules)
 from p"checker_warning_queries.dewy" import (dewy_unused_name_hint target_dropped_use)
-from p"checks_thin.dewy" import (warn_unused_copy)
+from p"checks_thin.dewy" import (warn_unused_copy warn_unused_copy_param)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"poly_closure.jo" import (poly_families poly_pending_warnings)
 from p"source_warnings.dewy" import (warn)
@@ -24,7 +24,11 @@ copy_write_warnings=(f:LocalWarningWord):>void=>{
         if not copy_writes.has(l) or LocalWarningWord(locals[l].flags) & skip not=? 0 {continue}
         let nm=name_of(LocalWarningWord(locals[l].name))
         if starts_with(nm "#") or starts_with(nm "$") or starts_with(nm "__") or pos_in_lib(locals[l].pos) {continue}
-        warn_unused_copy(copy_writes[l] nm)
+        if LocalWarningWord(locals[l].flags) & LF_VALUEPARAM not=? 0 {
+            warn_unused_copy_param(copy_writes[l] nm LocalWarningWord(locals[l].type))
+        } else {
+            warn_unused_copy(copy_writes[l] nm)
+        }
     }
 }
 
