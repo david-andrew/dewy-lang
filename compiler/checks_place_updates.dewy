@@ -511,8 +511,11 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     let proven=false
     if known.length >? 0 {
         let written:array<int64>=[]
+        let has_var=false
         loop dim in kids(tn) {
-            if nodes.ptr[dim].kind =? 'int_lit' {written.push(PlaceUpdateWord(nodes.ptr[dim].ival))} else {written.push(-1)}
+            if nodes.ptr[dim].kind =? 'int_lit' {written.push(PlaceUpdateWord(nodes.ptr[dim].ival))}
+            else if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {written.push(-1)}
+            else {written.push(-1); has_var=true}
         }
         let same=written.length =? known.length
         if same {
@@ -523,21 +526,40 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
         if not same {
             fatal(pos "this literal has shape {place_shape_text(known)}, but its type says {place_shape_text(written)}")
         }
-        # (every dimension written as a literal and matched: nothing is left to check)
-        proven=not written.contains(-1)
+        # (every non-wildcard dimension written as a literal and matched: nothing is left to check)
+        proven=not has_var
     }
     # (the value takes the declared type first: a literal's elements adapt to it)
     let t=resolve_type(tn)
     let dims:array<int64>=[]
-    loop dim in kids(tn) {dims.push(clone(dim))}
-    shape_from_annotation(value tn)
-    let grid=call_shaped_rows(value dims t)
-    if grid not=? 0 {nodes.ptr[s].b=int32(grid); return}
+    let has_wild=false
+    loop dim in kids(tn) {
+        if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {has_wild=true}
+        dims.push(clone(dim))
+    }
+    if not has_wild {
+        shape_from_annotation(value tn)
+        let grid=call_shaped_rows(value dims t)
+        if grid not=? 0 {nodes.ptr[s].b=int32(grid); return}
+    }
     check_expr(value t);
     let typed=coerce(last_checked t)
     add_flag(typed NF_CHECKED)
     if proven {
         nodes.ptr[s].b=int32(typed)
+        return
+    }
+    if has_wild {
+        let held="__shape_{s}"
+        let bind=bc_let(held typed pos)
+        add_flag(bind NF_LOOPCOUNT)
+        let stmts:array<int64>=[bind bc_stmt(bc_call("__shape_rank" [bc_ident(held pos) bc_int(dims.length pos)] pos) pos)]
+        loop i in 0.. and dim in dims {
+            if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {continue}
+            stmts.push(bc_stmt(bc_call("__shape_check" [bc_ident(held pos) bc_int(i pos) dim] pos) pos))
+        }
+        stmts.push(bc_stmt(bc_ident(held pos) pos))
+        nodes.ptr[s].b=int32(bc_block(stmts pos))
         return
     }
     let sizes=mk('array' pos)
@@ -564,6 +586,7 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
     if nodes.ptr[value].type not=? 0 {add_flag(value NF_CHECKED)}
     let dims:array<int64>=[]
     loop dim in kids(tn) {
+        if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {return value}
         # (D62 Q2: a declared value only the result names, `<side:PositiveInt>`, is given by
         # the returned extent, which the result's refinement checks; a body that binds the
         # name itself, `side = lines.length`, has its return checked against that value)
@@ -617,7 +640,13 @@ shape_annotation_dims=(tn:PlaceUpdateWord):>array<int64>=>$unsafe {
     if tn =? 0 {return []}
     if nodes.ptr[tn].kind =? 'trefined' {return shape_annotation_dims(PlaceUpdateWord(nodes.ptr[tn].a))}
     if nodes.ptr[tn].kind not=? 'tarray' {return []}
-    if nodes.ptr[tn].ival =? 1 {return kids(tn)}
+    if nodes.ptr[tn].ival =? 1 {
+        let dims=kids(tn)
+        loop dim in dims {
+            if nodes.ptr[dim].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[dim].name)) =? "_" {return []}
+        }
+        return dims
+    }
     if nodes.ptr[tn].b not=? 0 {return [PlaceUpdateWord(nodes.ptr[tn].b)]}
     []
 }

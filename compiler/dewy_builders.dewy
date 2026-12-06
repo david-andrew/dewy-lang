@@ -132,12 +132,13 @@ db_has_shape=(@store:array<Node> t:int64):>bool=>{
     t not=? 0 and store[t].kind =? 'tarray' and store[t].ival =? 1
 }
 
-db_shape_prologue=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHost param:int64 @out:array<int64>)=>{
+db_shape_prologue=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> param:int64 @out:array<int64>)=>{
     let t=int64(store[param].a)
     let pos=store[param].pos
     out.push(db_stmt(@store db_call(@store @lists @host "__shape_rank" [db_parameter_value(@store param) db_singleton_int(@store int64(store[t].nlist) pos)] pos) pos))
     loop i in [0..) and dim in node_kids(@store @lists t) {
         if store[dim].kind =? 'ident' {
+            if texts[int64(store[dim].name)] =? "_" {continue}
             let local=node_mk(@store 'vardecl' store[dim].pos)
             store[local].name = store[dim].name
             store[local].op_ext=node_with_aux2(store[local].op_ext DB_SHAPE_DIM)
@@ -190,7 +191,7 @@ db_finish_function=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHo
         prefix.push(local)
     }
     loop param in ps {
-        if db_has_shape(@store int64(store.ptr[param].a)) {db_shape_prologue(@store @lists @host param @prefix)}
+        if db_has_shape(@store int64(store.ptr[param].a)) {db_shape_prologue(@store @lists @host @texts param @prefix)}
     }
     if is_main {
         loop param in ps {
@@ -215,11 +216,17 @@ db_finish_function=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHo
             if store.ptr[last].kind =? 'exprstmt' {
                 let pos=store.ptr[last].pos
                 let dims:array<int64>=[]
-                loop dim in node_kids(@store @lists int64(store.ptr[n].a)) {dims.push(node_clone(@store @lists dim))}
-                let sizes=node_mk(@store 'array' pos)
-                node_set_list(@store @lists sizes dims)
-                let shaped=int32(db_call(@store @lists @host "__shape_value" [int64(store.ptr[last].a) sizes] pos))
-                store.ptr[last].a=shaped
+                let has_wild=false
+                loop dim in node_kids(@store @lists int64(store.ptr[n].a)) {
+                    if store.ptr[dim].kind =? 'ident' and txtp[int64(store.ptr[dim].name)] =? "_" {has_wild=true}
+                    dims.push(node_clone(@store @lists dim))
+                }
+                if not has_wild {
+                    let sizes=node_mk(@store 'array' pos)
+                    node_set_list(@store @lists sizes dims)
+                    let shaped=int32(db_call(@store @lists @host "__shape_value" [int64(store.ptr[last].a) sizes] pos))
+                    store.ptr[last].a=shaped
+                }
             }
         }
         node_set_list(@store @lists body prefix)

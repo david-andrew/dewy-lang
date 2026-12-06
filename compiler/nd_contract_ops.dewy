@@ -143,6 +143,7 @@ nd_signature=(decl:NdWord @params:array<int64> result:NdWord=0):>int64=>$unsafe 
             let term=RefTerm()
             if nodes.ptr[dim].kind =? 'ident' {
                 let name=NdWord(nodes.ptr[dim].name)
+                if name_of(name) =? "_" {continue}
                 if bound.has(name) {term=bound[name]} else {
                     let ordinal=refine_bindings.formals.index_of(name) ?? (-1)
                     let declared=nd_value_binder(decl name)
@@ -238,18 +239,21 @@ nd_shape_member=(decl:NdWord tn:NdWord result:NdWord bound:dict<int64 RefTerm>):
     loop axis in [0..nkids(tn)) {
         let dim=kid(tn axis)
         let here:array<int64>=if nd {[int64(-3 - axis)]} else {[-1]}
-        if nodes.ptr[dim].kind =? 'ident' and not bound.has(NdWord(nodes.ptr[dim].name)) {
+        if nodes.ptr[dim].kind =? 'ident' {
             let name=NdWord(nodes.ptr[dim].name)
-            let seen=found.get(name)
-            if seen not=? none {
-                ref_add('eq' RefTerm(path=here) seen @atoms)
-                continue
-            }
-            let declared=nd_value_binder(decl name)
-            if declared not=? 0 {
-                found[name]=RefTerm(path=here)
-                nd_binder_atoms(declared RefTerm(path=here) @atoms)
-                continue
+            if name_of(name) =? "_" {continue}
+            if not bound.has(name) {
+                let seen=found.get(name)
+                if seen not=? none {
+                    ref_add('eq' RefTerm(path=here) seen @atoms)
+                    continue
+                }
+                let declared=nd_value_binder(decl name)
+                if declared not=? 0 {
+                    found[name]=RefTerm(path=here)
+                    nd_binder_atoms(declared RefTerm(path=here) @atoms)
+                    continue
+                }
             }
         }
         let term=nd_shape_term(dim bound)
@@ -280,7 +284,7 @@ nd_lambda_return_shape=(lam:NdWord result:NdWord):>int64=>$unsafe {
             let dim=kid(ptn axis)
             if nodes.ptr[dim].kind not=? 'ident' {continue}
             let name=NdWord(nodes.ptr[dim].name)
-            if names.contains(name) or bound.has(name) {continue}
+            if name_of(name) =? "_" or names.contains(name) or bound.has(name) {continue}
             let prev_game_ok=game_lookup_ok
             game_lookup_ok=false
             let sym=lookup(name)
@@ -310,6 +314,7 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
         let term=RefTerm()
         if nodes.ptr[dim].kind =? 'ident' {
             let name=NdWord(nodes.ptr[dim].name)
+            if name_of(name) =? "_" {continue}
             if bound.has(name) {term=bound[name]}
             else {
                 let prev_game_ok=game_lookup_ok
