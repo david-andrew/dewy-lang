@@ -1,0 +1,40 @@
+# Mutably captured N-D arrays keep declared and unreplaced shapes inside and
+# after closures (nd_contract_ops, nd_contract_query, checks_stmt_hooks,
+# storage_place_checks, checker_call_convert, refine_metadata, refine_rare,
+# facts_forks, facts_forgets, facts_lifecycle, facts_slice_prep).
+
+bump = (@g:array<int length=[h w]>):>void => {
+    if h >? 0 and w >? 0 { g[0 0] = 7 }
+}
+
+main = () => {
+    let screen:array<0|1 length=[6 40]> = zeros<0|1>(6 40)
+    tick = ($capture @screen r:int<(>=? 0) (<? 6)> c:int<(>=? 0) (<? 40)>):>void => {
+        screen[r c] = 1
+    }
+    tick(0 0)
+    tick(5 39)
+    printl(screen[0 0] + screen[5 39])
+
+    # Unannotated N-D array with element writes only keeps shape across $capture @.
+    grid = zeros<int>(3 4)
+    paint = ($capture @grid r:int<(>=? 0) (<? 3)> c:int<(>=? 0) (<? 4)>):>void => {
+        grid[r c] = 9
+    }
+    paint(2 3)
+    printl(grid[2 3])
+
+    # Annotated N-D array reassigned to matching shape inside closure keeps shape.
+    let board:array<int length=[2 3]> = zeros<int>(2 3)
+    reset = ($capture @board):>void => {
+        board = zeros<int>(2 3)
+        board[1 2] = 5
+    }
+    reset()
+    printl(board[1 2])
+
+    # Annotated N-D array passed mutably to a shape-preserving helper keeps shape.
+    let img:array<int length=[2 3]> = zeros<int>(2 3)
+    bump(@img)
+    printl(img[0 0])
+}

@@ -32,6 +32,7 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_primitives.dewy" import (call_eval_order)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_call_entry nd_mutable_check)
 from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_shape fact_nd_store)
+from p"nd_contract_query.dewy" import (nd_shape_stable_local)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
@@ -97,8 +98,9 @@ fact_seed_creator=(f:ForkWord):>ForkWord=>$unsafe {
 }
 fact_seed_capture=(o:ForkWord inner:ForkWord):>bool=>$unsafe {
     let flags=ForkWord(locals.ptr[inner].flags)
-    if flags & LF_VALUECAP =? 0 or flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
     let t=fact_type(ForkWord(locals.ptr[o].type))
+    if is_nd(t) and nd_shape_stable_local(inner) {return true}
+    if flags & LF_VALUECAP =? 0 or flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
     tkind(t) =? 'array' or is_nd(t) or fact_scalar(t) and is_int(t) and t not=? T_U64
 }
 fact_seed_note=(creator:ForkWord lam:ForkWord):>void=>{
@@ -126,7 +128,7 @@ fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
         let t=fact_type(ForkWord(locals.ptr[o].type))
         let snapshot=flags & LF_VALUECAP not=? 0
         let array=tkind(t) =? 'array' and (snapshot or flags & LF_PARTBORROW not=? 0)
-        let nd=snapshot and flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and is_nd(t)
+        let nd=is_nd(t) and (snapshot and flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 or nd_shape_stable_local(inner))
         let map=snapshot and flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and is_map_type(t) and not (ownership_decls.length not=? 0 and ownership_fact_type(t))
         if not array and not nd and not map and not (snapshot and fact_scalar(t) and is_int(t) and t not=? T_U64) {continue}
         let p=PlaceIdentity('local' ForkWord(locals.ptr[o].owner) o)

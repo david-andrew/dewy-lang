@@ -4,7 +4,7 @@ from p"checker_runtime_functions.dewy" import (runtime_fn)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_MUT NF_SPREAD has_flag kid kids nkids nodes rest_bundles)
-from p"check.jo" import (fns game_lookup_ok locals syms)
+from p"check.jo" import (LF_CONST LF_MUTPARAM LF_PARAM ctxs cx fns game_lookup_ok locals syms)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
@@ -12,7 +12,7 @@ from p"checks_thin_expr.dewy" import (nd_elem)
 from p"facts.jo" import (fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
-from p"facts_compare.dewy" import (fact_compare fact_add_fits)
+from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
@@ -34,16 +34,16 @@ from p"nd_contracts.jo" import (ND_STORAGE_VALID fact_nd_plain_store fact_nd_rea
 from p"nd_slices.dewy" import (fact_nd_integer_picks fact_nd_remember fact_nd_slice)
 from p"refine.jo" import (ref_predicates ref_spans refine_bindings)
 from p"value_binders.dewy" import (value_binders)
-from p"checks_thin.dewy" import (resolve_binding_type)
+from p"checks_thin.dewy" import (readonly_global resolve_binding_type)
 from p"refine_metadata.dewy" import (representation_type ref_validate_signature mk_refined ref_intern)
 from p"refine_predicates.dewy" import (ref_add)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_rare.dewy" import (ref_decl_mask ref_dimension_word ref_resolve_value ref_shape_expr)
+from p"refine_rare.dewy" import (ref_constant_names ref_constant_value ref_decl_mask ref_dimension_word ref_resolve_value ref_shape_expr)
 from p"refine_resolve.dewy" import (ref_resolve_term)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm RefAtom RefTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array mk_union)
-from p"types.jo" import (T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
 from p"util.jo" import (err_notes files intern name_of names pos_file pos_in_lib pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
@@ -371,6 +371,82 @@ nd_field_shape=(tn:NdWord t:NdWord siblings:array<int64>):>int64=>$unsafe {
     nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
     refined
 }
+# A variable binding's declared N-D shape, `let screen:array<0|1 length=[6 40]> = ...`:
+# keeps rank, constant/read-only extents, and equal-axis relations on the storage type
+# so element writes and mutable captures preserve the shape and reassignments check it.
+# O(dimensions).
+nd_binding_shape=(tn:NdWord t:NdWord):>int64=>$unsafe {
+    let atoms:array<RefAtom>=[]
+    if not is_nd(representation_type(t)) {return t}
+    ref_add('eq' RefTerm(path=[-2]) RefTerm(1 nkids(tn)) @atoms)
+    let free=dict<int64 RefTerm>()
+    loop axis in [0..nkids(tn)) {
+        let dim=kid(tn axis)
+        let axis_term=RefTerm(path=[int64(-3 - axis)])
+        if nodes.ptr[dim].kind =? 'int_lit' {
+            ref_add('eq' axis_term RefTerm(1 nodes.ptr[dim].ival) @atoms)
+            continue
+        }
+        if nodes.ptr[dim].kind =? 'ident' {
+            let name=NdWord(nodes.ptr[dim].name)
+            if name_of(name) =? "_" {continue}
+            let prev_game_ok=game_lookup_ok
+            game_lookup_ok=false
+            let sym=lookup(name)
+            game_lookup_ok=prev_game_ok
+            let resolved=false
+            let term=RefTerm()
+            if sym not=? 0 {
+                let sk=syms.ptr[sym].kind
+                if sk =? 'const_' or sk =? 'type_' or sk =? 'global' and readonly_global(NdWord(syms.ptr[sym].ref)) {
+                    ref_dimension_word=true
+                    term=ref_resolve_value(dim)
+                    ref_dimension_word=false
+                    resolved=true
+                }
+                else if sk =? 'local' and cx >=? 0 {
+                    let l=NdWord(syms.ptr[sym].ref)
+                    let fl=NdWord(locals.ptr[l].flags)
+                    if locals.ptr[l].owner =? ctxs.ptr[cx].inst and (fl & LF_CONST not=? 0 or fl & LF_PARAM not=? 0 and fl & LF_MUTPARAM =? 0) and is_int(representation_type(prune(NdWord(locals.ptr[l].type)))) {
+                        ref_dimension_word=true
+                        term=ref_resolve_value(dim)
+                        ref_dimension_word=false
+                        resolved=true
+                    }
+                }
+            }
+            if resolved {
+                ref_add('eq' axis_term term @atoms)
+                continue
+            }
+            let earlier=free.get(name)
+            if earlier =? none {free[name]=axis_term}
+            else {ref_add('eq' axis_term earlier @atoms)}
+            continue
+        }
+        if ref_constant_names(dim 0) {
+            ref_add('eq' axis_term RefTerm(1 ref_constant_value(dim)) @atoms)
+        }
+    }
+    let predicate=ref_intern(atoms)
+    nd_span(predicate nodes.ptr[tn].pos)
+    let refined=mk_refined(t predicate)
+    nd_shape_predicates[NdWord(types.ptr[refined].st)]=true
+    refined
+}
+# Verify that a call borrowing a shape-refined N-D local as `@` preserves its shape. O(1).
+nd_shaped_mut_check=(n:NdWord arg:NdWord ok:bool):>void=>$unsafe {
+    if fact_speculating not=? 0 {return}
+    if fact_probe_on {fact_probe_record(n ok); return}
+    if ok {return}
+    let name=wit_text(arg)
+    if name =? "" {name="this array"}
+    let message="cannot prove this call keeps `{name}`'s declared shape"
+    if not dir_defer(n message true) {
+        err_notes.push([(-1) "help: edit elements in place without replacing the parameter, or drop the declared shape annotation if the call may resize `{name}`"])
+        wit_fail(nodes.ptr[arg].pos message)
+    }
+}
 # Runtime projection is total even before the separate rank obligation has
 # been checked (predicate interning may reorder atoms). Missing axes are -1;
 # a legitimate array never has a negative extent.
@@ -637,7 +713,9 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         fact_nd_upload_words(n @s values[0] text)
     }
     else if kind =? 102 {
-        fact_nd_need(n @s 'eq' rank values[1] "{text}.length.length =? {wit_text(kid(n 1))}");
+        if not fact_nd_need(n @s 'eq' rank values[1] "{text}.length.length =? {wit_text(kid(n 1))}") {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' rank values[1])) true)
+        }
     }
     else if kind =? 107 {
         if is_nd(representation_type(t)) {
@@ -651,11 +729,15 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
             fact_nd_need(n @s 'lt' values[1] rank "shape axis is below the rank");
         }
         let extent=fact_nd_dim(@s values[0] t values[1])
-        fact_nd_need(n @s 'eq' extent values[2] "{text}.length[{wit_text(kid(n 1))}] =? {wit_text(kid(n 2))}");
+        if not fact_nd_need(n @s 'eq' extent values[2] "{text}.length[{wit_text(kid(n 1))}] =? {wit_text(kid(n 2))}") {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' extent values[2])) true)
+        }
     }
     else if kind =? 104 {
         let length=fact_project(@s values[1] (-1) false T_INT)
-        fact_nd_need(n @s 'eq' rank length "{text}.length has the declared rank");
+        if not fact_nd_need(n @s 'eq' rank length "{text}.length has the declared rank") {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' rank length)) true)
+        }
         let b=fact_bound(s length)
         if b.lo not=? b.hi or b.hi >? 32 {
             fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "{text}.length matches its declared shape");
@@ -687,9 +769,12 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
                         wit_fail(nodes[n].pos message)
                     }
                 }
+                if truth not=? 1 {fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' extent expected)) true)}
                 continue
             }
-            fact_nd_need(n @s 'eq' extent expected "{text}.length[{axis}] matches its declared extent");
+            if not fact_nd_need(n @s 'eq' extent expected "{text}.length[{axis}] matches its declared extent") {
+                fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('eq' extent expected)) true)
+            }
         }
     }
 }

@@ -4,7 +4,8 @@ from p"checker_type_entries.dewy" import (subst)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (kid mk nkids nodes)
-from p"check.jo" import (FK_NORMAL LF_MUTPARAM fns lib_dir locals)
+from p"check.jo" import (FK_INIT FK_NORMAL LF_ALIAS LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_VALUECAP fns lib_dir locals modules)
+from p"checker_state.dewy" import (local_outer)
 from p"checks_thin_expr.dewy" import nd_elem
 from p"effect_values.dewy" import effect_share
 from p"expr.jo" import (CV)
@@ -15,7 +16,7 @@ from p"nd_contracts.jo" import (fact_nd_functions fact_nd_names nd_mutable_check
 from p"ownership.jo" import ownership_decls
 from p"ownership_types.dewy" import (ownership_fact_type ownership_type)
 from p"refine.jo" import refine_entry
-from p"refine_metadata.dewy" import (mk_refined representation_type)
+from p"refine_metadata.dewy" import (mk_refined nd_replaced_locals nd_shaped_mut_args representation_type)
 from p"refine_transfers.dewy" import (ref_assume ref_check)
 from p"sequence_selectors.dewy" import fact_sequence_classify
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_MATH_INT is_int prune structs telem tkind types)
@@ -333,6 +334,38 @@ nd_query_mutable_handle=(n:NdQueryWord):>bool=>$unsafe {
     (k =? 'fnref' or k =? 'lambda' or k =? 'partial') and nd_mutable_types(NdQueryWord(nodes.ptr[n].sym)).length not=? 0
 }
 
+# A call passing a shape-refined N-D local as `@`: facts must prove the callee keeps its shape.
+nd_query_shaped_mut_call=(n:NdQueryWord):>bool=>$unsafe {
+    if nd_shaped_mut_args.length =? 0 or nodes.ptr[n].kind not=? 'call' {return false}
+    let nk=nkids(n)
+    loop i in [NdQueryWord(0)..nk) {
+        if nd_shaped_mut_args.has(kid(n i)) {return true}
+    }
+    false
+}
+
+# An N-D local whose root is never whole-variable reassigned or passed mutably outside
+# element writes keeps its shape across closures and calls. O(capture depth).
+nd_shape_stable_local=(l:NdQueryWord):>bool=>$unsafe {
+    if l <=? 0 {return false}
+    let lf=NdQueryWord(locals.ptr[l].flags)
+    if lf & (LF_EXPOSED | LF_BYREF | LF_ALIAS) not=? 0 {return false}
+    let r=l
+    loop NdQueryWord(locals.ptr[r].flags) & LF_CAPTURE not=? 0 and NdQueryWord(locals.ptr[r].flags) & LF_VALUECAP =? 0 and local_outer(r) >? 0 {
+        r=NdQueryWord(local_outer(r))
+    }
+    let rf=NdQueryWord(locals.ptr[r].flags)
+    if rf & (LF_EXPOSED | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_PARTBORROW | LF_OWNERBORROW) not=? 0 {return false}
+    if nd_replaced_locals.length >? 0 and nd_replaced_locals.has(r) {return false}
+    let lt=NdQueryWord(locals.ptr[r].type)
+    if not is_nd(representation_type(lt)) {return false}
+    if ownership_decls.length not=? 0 and ownership_fact_type(lt) {return false}
+    let f=NdQueryWord(locals.ptr[r].owner)
+    if f <=? 0 or f >=? fns.length {return false}
+    if fns.ptr[f].decl =? 0 {return fns.ptr[f].kind =? FK_INIT and files[NdQueryWord(modules[NdQueryWord(fns.ptr[f].mod)].file)].is_dewy}
+    files[pos_file(nodes.ptr[NdQueryWord(fns.ptr[f].decl)].pos)].is_dewy
+}
+
 # Re-read borrowed routes after all arguments evaluate, using their saved selectors.
 nd_query_call_entry=(n:NdQueryWord @s:FactState @values:array<int64>):>void=>$unsafe {
     if nd_query_plain_store(n) {values[0]=fact_after_call(n kid(n 0) @s)}
@@ -351,6 +384,8 @@ nd_query_reset=():>void=>{
     nd_mutable_instances=dict<int64 array<int64>>()
     nd_mutable_checks=dict<int64 array<int64>>()
     nd_return_shape_checks=dict<int64 bool>()
+    nd_shaped_mut_args=dict<int64 int64>()
+    nd_replaced_locals=dict<int64 bool>()
     fact_nd_names=dict<int64 int64>()
     fact_nd_functions=[]
 }

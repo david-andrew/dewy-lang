@@ -38,12 +38,13 @@ from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_note)
 from p"facts_summaries.dewy" import (fact_summary fact_summary_actual)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
-from p"nd_contract_ops.dewy" import (fact_nd_data_length)
+from p"nd_contract_ops.dewy" import (fact_nd_data_length nd_shaped_mut_check)
+from p"nd_contract_query.dewy" import (nd_shape_stable_local)
 from p"place_routes.dewy" import (place_path place_route)
 from p"places.jo" import (place_locked)
 from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
-from p"refine_metadata.dewy" import (representation_type)
+from p"refine_metadata.dewy" import (nd_shaped_mut_args representation_type)
 from p"refinement_types.dewy" import (FactBound FactReason FactTerm)
 from p"types.jo" import (fields structs telem types T_BOOL T_INT T_NEVER T_STR tkind)
 from p"isolation_ops.dewy" import (isolation_children)
@@ -179,12 +180,24 @@ fact_forget=(@s:FactState at:ForgetWord reason:FactReason all:bool=false written
         if not all and (fact_disjoint(written p) or keep_written and p =? written or fact_type_disjoint(written p)) {continue}
         let t=if p.root =? 'local' {ForgetWord(locals.ptr[p.declaration].type)} else {ForgetWord(globals.ptr[p.declaration].type)}
         let v=fact_new(@s fact_domain(t reason at) FactTerm(type=t))
-        fact_holds_contract(@s t v)
         let old=s.bindings.ptr[i].value
-        if not all and fact_raw_exposed_array(p) and old not=? 0 and v not=? 0 {
-            let length=fact_project(@s old (-1) false T_INT)
-            if length not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v (-1) false length))}
+        let kept_shape=false
+        if not all and old not=? 0 and v not=? 0 {
+            if fact_raw_exposed_array(p) {
+                let length=fact_project(@s old (-1) false T_INT)
+                if length not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v (-1) false length))}
+            }
+            else if p.root =? 'local' and nd_shape_stable_local(p.declaration) {
+                let sp=fact_projection_find(s old intern("shape") false)
+                if sp >=? 0 and s.projections.length + 3 <? FACT_CAP {
+                    fact_add_projection(@s FactProjection(v intern("shape") false s.projections[sp].value))
+                    let data=fact_project(@s v intern("data") false mk_array(nd_elem(representation_type(t))))
+                    fact_add_projection(@s FactProjection(data (-1) false fact_nd_data_length(@s old)))
+                    kept_shape=true
+                }
+            }
         }
+        if not kept_shape {fact_holds_contract(@s t v)}
         if ft_is_active() {ft_record_bind(i s.bindings.ptr[i])}
         s.bindings[i]=FactBinding(p v at old)
     }
@@ -320,6 +333,34 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     }
     fact_call_effects(n @s)
     if members_before.length >? 0 {mem_after_call(n @s members_before)}
+    if nd_shaped_mut_args.length >? 0 {
+        let shaped_idxs:array<int64>=[]
+        loop i in [0..nkids(n)) {
+            if nd_shaped_mut_args.has(kid(n i)) {shaped_idxs.push(i)}
+        }
+        if shaped_idxs.length >? 0 {
+            let direct=nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0
+            let smask:ForgetWord=0
+            if direct {
+                let cf=ForgetWord(nodes.ptr[n].sym)
+                if cf =? fact_summary_owner {
+                    smask=0
+                } else {
+                    effects_demand(cf true);
+                    fact_summary(cf true);
+                    smask=fact_shape_summaries.get(cf) ?? 0
+                }
+            }
+            if not (direct and ForgetWord(nodes.ptr[n].sym) =? fact_summary_owner) {
+                let cf:ForgetWord=if direct {ForgetWord(nodes.ptr[n].sym)} else {0}
+                loop i in shaped_idxs {
+                    let same_contract=direct and i <? fns.ptr[cf].ptypes.length and ForgetWord(fns.ptr[cf].ptypes[i]) =? nd_shaped_mut_args[kid(n i)]
+                    let ok=same_contract or direct and i <? 62 and smask & (ForgetWord(1) << ForgetWord(i)) not=? 0
+                    nd_shaped_mut_check(n kid(n i) ok)
+                }
+            }
+        }
+    }
     if lengths.length =? 0 and shapes.length =? 0 and record_lengths.length =? 0 and map_places.length =? 0 {return}
     # Only demand the callee's body summary when fact_call_effects actually
     # replaced or invalidated at least one tracked length, shape or map place.
@@ -657,7 +698,17 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
             if fact_exposed(p) {fact_forget(@s n 'call' false p true)}
             let t=if p.root =? 'local' {ForgetWord(locals.ptr[p.declaration].type)} else {ForgetWord(globals.ptr[p.declaration].type)}
             let value=fact_new(@s fact_domain(t 'call' n) FactTerm(type=t))
-            fact_holds_contract(@s t value)
+            let kept_shape=false
+            if p.root =? 'local' and nd_shape_stable_local(p.declaration) and old not=? 0 and value not=? 0 {
+                let sp=fact_projection_find(s old intern("shape") false)
+                if sp >=? 0 and s.projections.length + 3 <? FACT_CAP {
+                    fact_add_projection(@s FactProjection(value intern("shape") false s.projections[sp].value))
+                    let data=fact_project(@s value intern("data") false mk_array(nd_elem(representation_type(t))))
+                    fact_add_projection(@s FactProjection(data (-1) false fact_nd_data_length(@s old)))
+                    kept_shape=true
+                }
+            }
+            if not kept_shape {fact_holds_contract(@s t value)}
             # The footprint names an actual global write. Query just this
             # (callee, global) pair if the caller was tracking its length:
             # indexed lookup, at most 32 body nodes and 128 transfers on miss.
@@ -1266,6 +1317,8 @@ fact_forget_mutable_maps=(n:ForgetWord @s:FactState lent:bool=false at0:ForgetWo
         let j:ForgetWord=fact_binding(s p)
         if j <? 0 {continue}
         if ft_is_active() {ft_record_bind(j s.bindings.ptr[j])}
-        s.bindings[j]=FactBinding(p fact_new(@s fact_domain(t reason at) FactTerm(type=t)) at if s.bindings[j].event =? at {s.bindings[j].prior} else {s.bindings[j].value})
+        let fresh=fact_new(@s fact_domain(t reason at) FactTerm(type=t))
+        fact_holds_contract(@s t fresh)
+        s.bindings[j]=FactBinding(p fresh at if s.bindings[j].event =? at {s.bindings[j].prior} else {s.bindings[j].value})
     }
 }
