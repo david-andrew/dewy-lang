@@ -1,4 +1,4 @@
-"""The editor's symbol table holds exactly characters a name may hold: the original character set
+"""compiler/lsp_symbols.dewy: the editor's symbol table holds exactly characters a name may hold: the original character set
 (decisions.md, "Identifier characters are the original set"), and the lexer takes each of them."""
 import subprocess
 
