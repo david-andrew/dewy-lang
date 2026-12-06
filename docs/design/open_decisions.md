@@ -47,7 +47,6 @@
   - D53 Q2, Q3: `interval[...]`/`interval(...)` for intervals with integer ends; `.length` and `.reversed` on ranges.
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
-  - D62 Q3: `get_grid<5>()` requires a 5×5 result when the function finds the size.
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
@@ -71,6 +70,7 @@
   - D53 Q4: `Range` (was `IntRange`), `Interval<T>` (was `Range<T>`), `i.measure`, one `intervals` module.
   - D56 Q1: `intervals.relation`, Allen's 13 words, `EmptyOperand`, `ranges.intersects`, `covers`, `touches`, `hull`.
   - D64 Q4: `ShapeMismatch` (replacing `Ragged`).
+  - D65 Q1: `$no_file_relative_argv_paths` makes a base-less `argv` path an error (in `$bulletproof`).
 - **Unchanged:** D30 (function types without parentheses), D32 (time zone data license) and D21 (packages).
 
 ---
@@ -2475,37 +2475,6 @@ Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a ra
 
 ---
 
-### D62. An explicit value for a size the function finds
-
-Decided: the generic block holds values as well as types (`<T of parent>`, `<n:int>`, or a bare `<x>` either way), each supplied by whatever uses it. One question remains.
-
-```dewy
-PositiveInt:type = int<(>=? 1)>
-get_grid = <side:PositiveInt>():>array<0|1 length=[side side]> | error => {
-    lines = p'input'.read_text.trim.split or_throw
-    side = lines.length
-    if side =? 0 return error"empty grid"
-    let g:array<0|1 length=[side side]> = zeros(side side)
-    # fill g
-    return g
-}
-copy_square = <T n:int>(g:array<T length=[n n]>):>array<T length=[n n]> => g
-g = get_grid() or_throw
-printl(g[0 0])             # allowed: side is at least 1
-n = g.length[0]
-```
-
-#### Q3 (b). `get_grid<5>()` requires the result's size
-
-When the function finds `side` itself, should `get_grid<5>()` mean "a successful result must be 5×5", checked like `let g:array<0|1 length=[5 5]> = get_grid() or_throw` (proved, or checked under `$runtime_checks`)? It can't feed 5 into the body. For an input-bound `n`, an explicit `<5>` must match the argument before the call, as today.
-
-- **Rec:** yes. One call spelling, the same rule as a receiving annotation. **Reversible:** yes.
-- **Alternative:** reject explicit values for result-only parameters; write the receiving annotation instead.
-
-Dogfooded: 8 programs, five 4s on discoverability where a dimension's source needs explaining, the rest 5s. Tested cold (three readers). Round 1 (rejected `for some`) and round 2: [proposals/result-sizes/](proposals/result-sizes/round2.md).
-
----
-
 ### D64. Text grids: loops as arguments, strings in dotted operators, shape failures on request
 
 From Advent of Code day 3. No new syntax: each form below is an error today and gains a meaning.
@@ -2556,6 +2525,22 @@ The failure's name. Two of three readers took it to cover unequal rows, a wrong 
 - `first(stream)` like `xs.first`; arrays fit `generator<T>`.
 
 Dogfooded: 14, 15 and 13 programs (Q1 54/70 marks at 5, Q2 57/70, Q3 222/225 beside the type call; the remaining 4s are inherent or in the out-of-scope list). Tested cold (two rounds of three readers). Design, probes and what was found outside this item (no `count` of true values, no mask assignment `z[mask] = 1`, dotted `and`/`or` on masks): [proposals/text-grids/round1.md](proposals/text-grids/round1.md).
+
+---
+
+### D65. The metatag that makes a base-less `argv` path an error
+
+`p"{argv[1]}"` (or `p(argv[1])`) warns that `p` starts at the file it's written in and suggests `p"{cwd}/{argv[1]}"`. On the way up to `$bulletproof`, a metatag turns that warning into an error.
+
+#### Q1 (c). `$no_file_relative_argv_paths`
+
+```dewy
+$no_file_relative_argv_paths
+data = p"{argv[1]}".read_text or_throw         # error: say the base, e.g. p"{cwd}/{argv[1]}"
+```
+
+- **Rec:** `$no_file_relative_argv_paths`, included in `$bulletproof`. **Reversible:** yes.
+- **Tested cold** (three readers, two rounds): it, `$no_bare_argv_paths`, `$explicit_base_for_argv_paths` and `$argv_paths_need_base` all read correctly (confidence 3–4). Dropped: `$explicit_path_base`, `$no_implied_path_base` and `$anchored_paths`, which readers took to cover every path literal, and `$strict_paths` (vague).
 
 ---
 

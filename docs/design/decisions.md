@@ -928,7 +928,8 @@ section linked. ROADMAP.md lists them in one line each.
     A path built from command-line arguments with no reference point is a
     warning (amended 2026-12-06, not an error) that explains `p` starts at the
     file and suggests `p"{cwd}/{argv[1]}"`. `p(text)` stays valid, also with
-    the warning for `argv`; `p"{text}"` is the preferred style.
+    the warning for `argv`; `p"{text}"` is the preferred style. A metatag in
+    `$bulletproof` makes it an error (the name is D65).
     Rejected: a separate `Path(text)` for run-time text that starts in the
     working directory (inconsistent behavior to make it feel convenient). A
     built program keeps the folder it was built in, as the round proposed.
@@ -963,3 +964,11 @@ section linked. ROADMAP.md lists them in one line each.
   successful return when only the result uses it, and the result must match
   the input when both do. A parameter's shape pattern keeps binding a fresh
   name implicitly. Rejected: requiring every value to be annotated.
+- **An explicit value for a size the function finds is an error** (D62 Q3,
+  David, 2026-12-06). With `get_grid = <side:PositiveInt>():>array<0|1
+  length=[side side]> | error`, `get_grid<5>()` would ask for a 5×5 result,
+  but the 5 can't reach into the body that reads the file, so the call is a
+  compile error saying `side` is chosen by `get_grid`'s body and can't be
+  constrained there (the fix: annotate the receiving binding,
+  `let g:array<0|1 length=[5 5]> = get_grid() or_throw`). Rejected: treating
+  it as a checked requirement on the result.
