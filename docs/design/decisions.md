@@ -986,4 +986,7 @@ section linked. ROADMAP.md lists them in one line each.
   superscripts, `℠™©®` and primes `′″‴⁗`. Other non-ASCII characters are not
   name characters. Don't extend the set without a good reason. Which Unicode
   math operators (`⋅ ∧ ∘ ⊕ ⊗ ∇ ∑ …`, his list in `resources/discussion_points.md`,
-  "Math symbols for methods") join the language is a later design question.
+  "Math symbols for methods") join the language is a later design question,
+  together with the extra name characters he had considered in the same file:
+  Latin `ÆØÞßæøþẞ`, `‽¢£¥€§†‡※`, units `℃℉℥ℨ` and the Greek variants
+  `ϕϖϗϰϱϴ`.
