@@ -31,7 +31,8 @@ from p"facts_text.dewy" import (fact_string_call)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_primitives.dewy" import (call_eval_order)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_call_entry nd_mutable_check)
-from p"nd_contract_ops.dewy" import (fact_nd_store)
+from p"nd_contract_ops.dewy" import (fact_nd_dim fact_nd_shape fact_nd_store)
+from p"numeric_library_types.dewy" import (is_nd)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"refine_transfers.dewy" import (ref_assume ref_capture_links ref_check ref_fact_current_entry)
@@ -43,7 +44,7 @@ from p"refine_rare.dewy" import (ref_signature_has)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_store fact_sequence_store_call)
 from p"types.jo" import (T_INT T_MATH_INT T_STR T_U64 is_int prune struct_targ telem tkind types)
-from p"type_ops.dewy" import (zonk)
+from p"type_ops.dewy" import (mk_array zonk)
 from p"util.jo" import (intern pos_in_lib)
 from p"node_store.dewy" import (node_aux2 node_op)
 
@@ -98,7 +99,7 @@ fact_seed_capture=(o:ForkWord inner:ForkWord):>bool=>$unsafe {
     let flags=ForkWord(locals.ptr[inner].flags)
     if flags & LF_VALUECAP =? 0 or flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
     let t=fact_type(ForkWord(locals.ptr[o].type))
-    tkind(t) =? 'array' or fact_scalar(t) and is_int(t) and t not=? T_U64
+    tkind(t) =? 'array' or is_nd(t) or fact_scalar(t) and is_int(t) and t not=? T_U64
 }
 fact_seed_note=(creator:ForkWord lam:ForkWord):>void=>{
     let held=fact_seed_lambdas.get(creator) ?? []
@@ -125,8 +126,9 @@ fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
         let t=fact_type(ForkWord(locals.ptr[o].type))
         let snapshot=flags & LF_VALUECAP not=? 0
         let array=tkind(t) =? 'array' and (snapshot or flags & LF_PARTBORROW not=? 0)
+        let nd=snapshot and flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and is_nd(t)
         let map=snapshot and flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) =? 0 and is_map_type(t) and not (ownership_decls.length not=? 0 and ownership_fact_type(t))
-        if not array and not map and not (snapshot and fact_scalar(t) and is_int(t) and t not=? T_U64) {continue}
+        if not array and not nd and not map and not (snapshot and fact_scalar(t) and is_int(t) and t not=? T_U64) {continue}
         let p=PlaceIdentity('local' ForkWord(locals.ptr[o].owner) o)
         let i=fact_binding(s p)
         let v:ForkWord=0
@@ -136,10 +138,26 @@ fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
             fact_bind(@s p v)
         }
         if v =? 0 {continue}
+        if nd {
+            let shape=fact_nd_shape(@s v)
+            let rb=fact_bound(s fact_project(@s shape (-1) false T_INT))
+            if not rb.wide and rb.lo =? rb.hi and rb.lo >=? 1 and rb.lo <=? 4 and values.length + rb.lo <=? 16 {
+                loop axis in [0..rb.lo) {
+                    let dim=fact_nd_dim(@s v t fact_constant(@s axis))
+                    entry.inner.push(inner)
+                    entry.length.push(false)
+                    entry.maps.push(false)
+                    entry.nd_axis.push(axis)
+                    values.push(dim)
+                }
+            }
+            continue
+        }
         if array {v=fact_project(@s v (-1) false T_INT)}
         entry.inner.push(inner)
         entry.length.push(array)
         entry.maps.push(map)
+        entry.nd_axis.push(-1)
         values.push(v)
     }
     loop v in values {entry.bounds.push(fact_bound(s v))}
@@ -154,7 +172,7 @@ fact_fork_record=(lam:ForkWord @s:FactState):>void=>$unsafe {
     let previous=if general {fact_fork_entries.get(lam)} else {none}
     if previous not=? none {
         let before:FactForkEntry=previous
-        if before.inner not=? entry.inner or before.length not=? entry.length {return}
+        if before.inner not=? entry.inner or before.length not=? entry.length or before.nd_axis not=? entry.nd_axis {return}
         loop i in [0..entry.bounds.length) {entry.bounds[i]=fact_hull(before.bounds[i] entry.bounds[i] lam)}
         let kept:array<FactDifference>=[]
         loop r in entry.rows {
@@ -419,13 +437,28 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
     }
     let entry=fact_fork_entries.get(ForkWord(fns.ptr[f].decl)) ?? FactForkEntry()
     let values:array<int64>=[]
+    let nd_dims:array<int64>=[]
     loop i in [0..entry.inner.length) {
         let inner=entry.inner[i]
         let p=PlaceIdentity('local' f inner)
+        let ax:ForkWord=if i <? entry.nd_axis.length {entry.nd_axis[i]} else {-1}
         let capture_type=if entry.maps[i] {ForkWord(locals.ptr[inner].type)} else {T_INT}
         let v=fact_new(@s entry.bounds[i] FactTerm(type=capture_type))
         values.push(v)
-        if entry.length[i] {
+        if ax >=? 0 {
+            if ax =? 0 {nd_dims=[]}
+            nd_dims.push(v)
+            let last_ax=i + 1 >=? entry.inner.length or entry.inner[i + 1] not=? inner or (if i + 1 <? entry.nd_axis.length {entry.nd_axis[i + 1]} else {-1}) <? 0
+            if last_ax and s.projections.length + nd_dims.length + 2 <? FACT_CAP {
+                let shape=fact_new(@s FactBound() FactTerm(type=mk_array(T_INT)))
+                fact_add_projection(@s FactProjection(shape (-1) false fact_constant(@s nd_dims.length)))
+                loop a in [0..nd_dims.length) {fact_add_projection(@s FactProjection(shape fact_constant(@s a) true nd_dims[a]))}
+                let arr=fact_new(@s FactBound() FactTerm(type=ForkWord(locals.ptr[inner].type)))
+                fact_add_projection(@s FactProjection(arr intern("shape") false shape))
+                fact_bind(@s p arr)
+            }
+        }
+        else if entry.length[i] {
             let t=ForkWord(locals.ptr[inner].type)
             let array=fact_new(@s FactBound() FactTerm(type=t))
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(array (-1) false v))}

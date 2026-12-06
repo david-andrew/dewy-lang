@@ -1226,9 +1226,13 @@ fact_exposed=(p:PlaceIdentity):>bool=>$unsafe {
     if flags & FACT_LENT =? LF_ADDR and fact_dewy_local(p.declaration) {return false}
     # Snapshot captures own their copy. Owner place captures remain exposed.
     if flags & FACT_LENT =? LF_ADDR | LF_CAPTURED and fact_dewy_local(p.declaration) and not (ownership_decls.length not=? 0 and ownership_fact_type(ForgetWord(locals.ptr[p.declaration].type))) {return false}
-    # A closure's or lazy body's own scalar snapshot that the body never writes
+    # A closure's or lazy body's own snapshot that the body never writes
     # or lends: no call can reach it.
-    if flags & (FACT_LENT | LF_ASSIGNED) =? LF_CAPTURE and flags & LF_VALUECAP not=? 0 and fact_scalar(fact_type(ForgetWord(locals.ptr[p.declaration].type))) and fact_dewy_local(p.declaration) {return false}
+    if flags & (FACT_LENT | LF_ASSIGNED) =? LF_CAPTURE and flags & LF_VALUECAP not=? 0 and fact_dewy_local(p.declaration) {
+        let lt=ForgetWord(locals.ptr[p.declaration].type)
+        let ft=fact_type(lt)
+        if fact_scalar(ft) or (tkind(ft) =? 'array' or is_nd(ft)) and not (ownership_decls.length not=? 0 and ownership_fact_type(lt)) {return false}
+    }
     # Only the closed checked partition ABI supplies disjoint mutable arrays.
     if fact_probe_disjoint not=? 0 and fact_owner =? fact_probe_disjoint and ForgetWord(locals.ptr[p.declaration].owner) =? fact_probe_disjoint and tkind(ForgetWord(locals.ptr[p.declaration].type)) =? 'array' and ForgetWord(locals.ptr[p.declaration].flags) & LF_MUTPARAM not=? 0 {return false}
     flags & (LF_MUTPARAM | LF_SHARED | LF_CAPTURE | LF_ADDR | LF_BYREF | LF_EXPOSED) not=? 0
