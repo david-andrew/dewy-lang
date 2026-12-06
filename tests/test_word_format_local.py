@@ -12,7 +12,7 @@ def test_word_format_local_twins(compiler, tmp_path, monkeypatch):  # noqa: F811
     results = compare_builds(compiler, tmp_path, monkeypatch, ('checker_vardecls', 'checks_thin', 'lower_group'),
                              paths, flags=(('--ir',), ('--release',)))
     assert all(result[2] == 0 for result in results), [result[4] for result in results]
-    finite, fallback, custom = [result[3] for result in results if result[1] == ('--ir',)]
+    finite, fallback, custom = [result[3] for result in results if '--ir' in result[1]]
     assert 'fn f___fmt_word_' in finite
     assert 'fn f___mi_format_' not in finite
     assert 'fn f___mi_format_' in fallback
