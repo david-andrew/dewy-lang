@@ -9,7 +9,7 @@ from p"checked_expression_nodes.dewy" import (type_node_of)
 
 from p"error_ops.dewy" import (check_propagate)
 from p"checker_generators.dewy" import (check_lazy gen_check_fail_yield)
-from p"ast.jo" import (NF_BROADCAST NF_CABI NF_CHECKED NF_COMPREHENSION NF_LITERAL NF_MUT NF_SPREAD TUPLE_VALUES add_flag clear_flag has_flag kid kids lists mk nkids nodes set_kid set_list)
+from p"ast.jo" import (NF_BROADCAST NF_CABI NF_CHECKED NF_COMPREHENSION NF_LITERAL NF_MUT NF_SPREAD TUPLE_VALUES add_flag clear_flag clone has_flag kid kids lists mk nkids nodes set_kid set_list)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"integer_conversions.dewy" import (lit_fits)
 from p"ir.jo" import (dbg_on)
@@ -634,6 +634,15 @@ call_stack_alike=(n:int64):>bool=>$unsafe {
 # literal there selects (overload_diagnostics cand_narrower), the wide member the rest. Only
 # when one wide member stands beside members differing from it at one parameter, each taking
 # literals there; a literal or constant argument stays static. -1 otherwise. O(members × values).
+dispatch_make_call=(orig_callee:int64 is_qual:bool fname:string call_args:array<int64> pos:int64):>int64=>$unsafe {
+    if is_qual {
+        let c=mk('call' pos)
+        nodes.ptr[c].a=int32(clone(orig_callee))
+        set_list(c call_args)
+        return c
+    }
+    bc_call(fname call_args pos)
+}
 let value_dispatched:dict<int64 bool>=[]
 call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> expected:int64):>int64=>$unsafe {
     if decls.length <? 2 or args.length =? 0 or not dewy_at(nodes.ptr[n].pos) or value_dispatched.has(n) {return -1}
@@ -641,7 +650,8 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
     let wide:ValueHookWord=-1
     let narrow:array<int64>=[]
     loop d in decls {
-        if decl_in_prelude(d) or nkids(d) not=? args.length {return -1}
+        if decl_in_prelude(d) {return -1}
+        if nkids(d) not=? args.length {continue}
         let di=fn_sig_ensure(d)
         let ps=decl_infos.ptr[di].sig.params
         if ps.length not=? args.length or decl_infos.ptr[di].sig.generic {return -1}
@@ -654,7 +664,9 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
         }
     }
     if wide <? 0 or narrow.length =? 0 {return -1}
-    let wp=decl_infos.ptr[fn_sig_ensure(wide)].sig.params
+    let wsig=decl_infos.ptr[fn_sig_ensure(wide)].sig
+    let wp=wsig.params
+    let wmut=ValueHookWord(wsig.mutmask)
     let at:ValueHookWord=-1
     loop d in narrow {
         let ps=decl_infos.ptr[fn_sig_ensure(d)].sig.params
@@ -664,27 +676,40 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
             at=i
         }
     }
-    if at <? 0 {return -1}
-    let k=nodes.ptr[args[at]].kind
-    if k =? 'int_lit' or k =? 'str_lit' or k =? 'unary' {return -1}
+    if at <? 0 or (wmut & (1 << at)) not=? 0 {return -1}
+    let ak=nodes.ptr[args[at]].kind
+    if ak =? 'int_lit' or (ak =? 'str_lit' and nodes.ptr[args[at]].aux =? 0) {return -1}
+    if ak =? 'unary' and nodes.ptr[ValueHookWord(nodes.ptr[args[at]].a)].kind =? 'int_lit' {return -1}
     let pos=nodes.ptr[n].pos
     let fname=name_of(name)
+    let orig_callee=ValueHookWord(nodes.ptr[n].a)
+    let is_qual=orig_callee >? 0 and nodes.ptr[orig_callee].kind =? 'field' and ValueHookWord(nodes.ptr[orig_callee].a) not=? args[0]
     let statements:array<int64>=[]
-    loop i in 0.. and a in args {statements.push(bc_let("$value{n}_{i}" a pos))}
+    loop i in 0.. and a in args {
+        if i not=? at and (wmut & (1 << i)) not=? 0 {continue}
+        if has_flag(a NF_MUT) {clear_flag(a NF_MUT)}
+        statements.push(bc_let("$value{n}_{i}" a pos))
+    }
     let rest_args:array<int64>=[]
-    loop i in [0..args.length) {rest_args.push(bc_ident("$value{n}_{i}" pos))}
-    let rest=bc_call(fname rest_args pos)
+    loop i in [0..args.length) {
+        rest_args.push(if i not=? at and (wmut & (1 << i)) not=? 0 {clone(args[i])} else {bc_ident("$value{n}_{i}" pos)})
+    }
+    let rest=dispatch_make_call(orig_callee is_qual fname rest_args pos)
     value_dispatched[rest]=true
     let choice=bc_block([bc_stmt(rest pos)] pos)
     loop d in narrow {
         let t=decl_infos.ptr[fn_sig_ensure(d)].sig.params[at]
         loop v in dispatch_values(t) {
             let call_args:array<int64>=[]
-            loop i in [0..args.length) {call_args.push(if i =? at {dispatch_literal(t v pos)} else {bc_ident("$value{n}_{i}" pos)})}
+            loop i in [0..args.length) {
+                if i =? at {call_args.push(dispatch_literal(t v pos))}
+                else if (wmut & (1 << i)) not=? 0 {call_args.push(clone(args[i]))}
+                else {call_args.push(bc_ident("$value{n}_{i}" pos))}
+            }
             let test=bc_bin('eq' bc_ident("$value{n}_{at}" pos) dispatch_literal(t v pos) pos)
             let branch=mk('if_' pos)
             nodes.ptr[branch].a=int32(test)
-            nodes.ptr[branch].b=int32(bc_block([bc_stmt(bc_call(fname call_args pos) pos)] pos))
+            nodes.ptr[branch].b=int32(bc_block([bc_stmt(dispatch_make_call(orig_callee is_qual fname call_args pos) pos)] pos))
             nodes.ptr[branch].c=int32(choice)
             choice=bc_block([bc_stmt(branch pos)] pos)
         }
@@ -717,6 +742,5 @@ dispatch_values=(t0:int64):>array<int64>=>$unsafe {
 dispatch_literal=(t0:int64 v:int64 pos:int64):>int64=>$unsafe {
     let set=str_set_of(prune(t0))
     if set not=? 0 {return bc_str(str_sets[set].sorted()[-1 - v] pos)}
-    if v <? 0 {return bc_bin('minus' bc_int(0 pos) bc_int(-v pos) pos)}
     bc_int(v pos)
 }

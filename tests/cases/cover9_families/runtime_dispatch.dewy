@@ -1,0 +1,53 @@
+# Differential checks for function families with literal parameters and run-time member
+# selection, including negative literals, unary expressions, interpolated strings, UFCS,
+# mutable args, multi-arity families, and recursion, compared against explicit if/else.
+f = (0 => "zero") & (1 => "one") & ((_:-1) => "neg1") & ((n:int) => "n={n}")
+f_old = (n:int):>string => if n =? 0 {"zero"} else if n =? 1 {"one"} else if n =? -1 {"neg1"} else {"n={n}"}
+
+g = ("ok" => 1) & ("no" => 2) & ((_s:string) => 0)
+g_old = (s:string):>int => if s =? "ok" {1} else if s =? "no" {2} else {0}
+
+fib = (0 => 0) & (1 => 1) & ((n:int):>int => fib(n - 1) + fib(n - 2))
+fib_old = (n:int):>int => if n =? 0 {0} else if n =? 1 {1} else {fib_old(n - 1) + fib_old(n - 2)}
+
+add_at = ((@a:int _:0) => { a += 100 }) & ((@a:int b:int) => { a += b })
+
+multi_arity = (0 => "zero") & ((n:int) => "one:{n}") & ((a:int b:int) => "two:{a},{b}")
+
+let calls = 0
+bump = (v:int):>int => { calls += 1; v }
+
+main = ():>void => {
+    let ok = true
+    loop v in [-2 -1 0 1 2] {
+        if f(v) not=? f_old(v) {ok = false}
+        if f(-v) not=? f_old(-v) {ok = false}
+        if v.f not=? f_old(v) {ok = false}
+    }
+    printl("int_fam: {ok}")
+
+    let prefix_ok = "o"
+    let prefix_no = "n"
+    let prefix_x = "x"
+    let gok = g("{prefix_ok}k") =? g_old("ok") and g("{prefix_no}o") =? g_old("no") and g("{prefix_x}k") =? g_old("xk")
+    printl("str_fam: {gok}")
+
+    let fok = true
+    loop n in [0 1 2 5 8] {
+        if fib(n) not=? fib_old(n) {fok = false}
+    }
+    printl("fib: {fok}")
+
+    let acc = 1
+    let z = 0
+    let five = 5
+    add_at(@acc z)
+    let after0 = acc
+    add_at(@acc five)
+    printl("mut_arg: {after0} {acc}")
+
+    printl("multi_arity: {multi_arity(z)} {multi_arity(five)} {multi_arity(2 3)}")
+
+    let side = f(bump(-1))
+    printl("once: {side} calls={calls}")
+}
