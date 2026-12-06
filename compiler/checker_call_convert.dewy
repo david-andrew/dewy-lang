@@ -514,6 +514,19 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
     let tk0=tp[target].kind
     let at0:CVWord=if nt0 not=? 0 {if tp[nt0].kind =? 'var' and tp[nt0].ref not=? 0 {prune(nt0)} else {nt0}} else {0}
     let ak0=if at0 not=? 0 {tp[at0].kind} else {'void_'}
+    # (rows held in a name where a grid goes: converted as written rows are, coerce_expression)
+    if tk0 =? 'struct_' and ak0 =? 'array' and is_nd(target) and not is_packed_nd(target) and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
+        let row=representation_type(CVWord(types.ptr[at0].elem))
+        if tkind(row) =? 'array' {
+            let re=prune(CVWord(types.ptr[row].elem))
+            let te=prune(nd_elem(target))
+            if type_eq(re te) {return 3}
+            if has_var(te) {
+                let r:CVWord=match_type(te re @binds 1)
+                if r >=? 0 {return r + 3}
+            }
+        }
+    }
     if tk0 =? 'struct_' or ak0 =? 'struct_' {
         if rational_module_found >=? 0 {
             if tk0 =? 'struct_' and (ak_nd =? 'float_lit' or ak_nd =? 'unary' or ak_nd =? 'binary') and bundled_rational_type(target) and decimal_literal_tree(a) {return 0}

@@ -27,7 +27,7 @@ from p"type_ops.dewy" import (dt fixed_len int_policy is_soa mk_array mk_fixed m
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"callable_compatibility.dewy" import (callable_fits)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
-from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd math_rep_type)
+from p"numeric_library_types.dewy" import (bundled_bigint_type dewy_bigint_literal_target is_nd is_packed_nd math_rep_type)
 from p"array_element_conversion.dewy" import (array_elems_subsume storage_elem_subsumes)
 from p"types.jo" import (T_INT T_MATH_INT T_NEVER T_RAWPTR has_var is_float is_int is_numeric is_union prune structs telem tkind type_eq types union_members)
 from p"node_store.dewy" import (node_sval)
@@ -72,6 +72,12 @@ can_coerce_slow=(n:int64 from0:int64 to0:int64):>bool=>$unsafe {
     if source_type =? T_NEVER {return true}
     let fk=tp[source_type].kind
     let tk=tp[to].kind
+    # (rows, `[[0 1] [1 0]]` held in a name, where a grid goes: built as written rows are,
+    # coerce_expression; their equal lengths are the grid's check)
+    if fk =? 'array' and n >? 0 and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and is_nd(representation_type(to)) and not is_packed_nd(representation_type(to)) {
+        let row=representation_type(telem(source_type))
+        if tkind(row) =? 'array' and type_eq(prune(telem(row)) prune(nd_elem(representation_type(to)))) {return true}
+    }
     if fk =? 'struct_' or tk =? 'struct_' {
         if tk =? 'struct_' and source_type =? T_MATH_INT and (math_rep_type(to) or (n not=? 0 and bundled_bigint_type(to))) {return true}
         if fk =? 'struct_' and to =? T_MATH_INT and (math_rep_type(source_type) or (n not=? 0 and bundled_bigint_type(source_type))) {return true}

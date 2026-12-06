@@ -144,6 +144,19 @@ coerce_struct_special=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
     if n <? -999999 {return coerce_struct_special(n source_type to)}
     let sk=types.ptr[source_type].kind
     let tk=types.ptr[to].kind
+    if sk =? 'array' and tk =? 'struct_' and is_nd(to) and not is_packed_nd(to) and dewy_at(nodes.ptr[n].pos) {
+        let row=representation_type(telem(source_type))
+        if tkind(row) =? 'array' and type_eq(prune(telem(row)) prune(nd_elem(to))) {
+            let pos=nodes.ptr[n].pos
+            let source=nodes.length
+            nodes.push(nodes.ptr[n])
+            psite_move(n source)
+            add_flag(source NF_CHECKED)
+            nodes[n]=nodes.ptr[bc_call("__array2_rows" [source] pos)]
+            check_expr(n 0);
+            return coerce(n to)
+        }
+    }
     if (source_type =? T_MATH_INT and tk =? 'struct_' and math_rep_type(to)) or (to =? T_MATH_INT and sk =? 'struct_' and math_rep_type(source_type)) {
         wrap_conv(n CV.none_ to)
         return n
@@ -703,16 +716,6 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
         }
         let wanted=if asked.length =? 1 {"`{asked[0]}`"} else {"that type"}
         fatal(err_trail[err_trail.length - 1] "`convert` has no form that makes {wanted} from this value: a time quantity makes a `Duration`, a `Duration` its `Duration<width=64>` and an `Instant` its `Instant<width=64>`. For a compact duration from a quantity, make the `Duration` first: `let d:Duration = 90s`, then `convert<Duration<width=64>>(d)`")
-    }
-    # (a named array of rows given a grid's type, `let h:array<bool length=[n n]> = rows`: built
-    # as a written comprehension's rows are, D39 Q1, their equal lengths checked as `stack` does)
-    if dewy and (why as array<uint8>).length =? 0 and tkind(prune(source_type)) =? 'array' and is_nd(representation_type(to)) and not is_packed_nd(representation_type(to)) {
-        let row=prune(telem(prune(source_type)))
-        if tkind(row) =? 'array' and type_eq(prune(telem(row)) prune(nd_elem(representation_type(to)))) {
-            let grid=bc_call("__array2_rows" [n] nodes.ptr[n].pos)
-            check_expr(grid 0);
-            return coerce(last_checked to)
-        }
     }
     regroup_note(n)
     fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{why}{coerce_hint}")
