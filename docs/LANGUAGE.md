@@ -3578,8 +3578,15 @@ array prints exactly, on one line: `[1 2; 3 4;; 5 6; 7 80]`.
 The shape belongs in the type: `array<float64 length=[m n]>` is a 2-D array,
 `array<float64 length=[n]>` a 1-D one. In a parameter, a dimension named by a
 word not yet bound binds it, and later mentions check it; an annotated `let`
-checks its value's shape. A later parameter's refinement can name a bound
-dimension: `at = (g:array<int64 length=[h w]> r:int64<r => 0 <=? r and r <? h>) => g[r 0]`.
+checks its value's shape. The name is the extent itself, an `int64` that every
+part of the function can use: the body (`p = (grid:array<0|1 length=[size size]>) => printl(size)`),
+another parameter's shape or refinement, before or after it
+(`at = (g:array<int64 length=[h w]> r:int64<(>=? 0) (<? h)>) => g[r 0]`), the
+result type (`diag = (g:array<int length=[n n]>):>array<int length=[n]> => ...`,
+`side = (g:array<int length=[n n]>):>int64<(=? n)> => n`), and an element's shape
+inside a nested array (`rows:array<array<int length=[w]>>` beside `g:array<int length=[h w]>`).
+A nested element's shape names a dimension bound elsewhere; it does not bind one,
+since an empty outer array has no element to take it from.
 A word naming a constant (`const N = 8`), an unchanged module binding
 (`size = lines.length`), or an unchanged captured local in a lambda is checked
 against its value. A shaped parameter is a refinement: the caller must
@@ -3588,7 +3595,10 @@ parameters. A known mismatch is a compile-time error; an unknown relation
 needs `$runtime_checks` at the call. The function receives those shape facts,
 and a shaped result gives its checked shape facts back to the caller. When a
 helper returns a shaped array and omits its result annotation, the caller can
-use the rank and extents shared by its successful returns.
+use the rank and extents shared by its successful returns, the least extent every
+successful return proves (a helper that returns an error for empty input gives a
+grid of at least one row), and that its axes are equal when each return is square,
+even of different sizes.
 For example, returning a grid built with `length=[size size]` lets the caller
 read `grid.length[0]` and use that extent for both axes. Every N-D value's
 elements match its dimensions (`size(grid) =? product(grid.length)`), whatever its
