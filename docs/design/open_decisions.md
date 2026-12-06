@@ -26,6 +26,7 @@
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D66 Q2: a name made only of `!` is not a name, so `x != y` stays an error that points to `not=?`;
 - **(b) New syntax or surface:**
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
   - D41 Q1–Q3: `check_cancel()`, `protect_from_cancel(limit @work)`, `task.tasks(@body)` as ordinary calls;
@@ -48,6 +49,7 @@
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
+  - D66 Q1: warnings for other-language habits (`0755`, `x =? 1 & y =? 2`, `x!=y`, …) are on by default and silenced by rewriting the line, with no opt-out tag.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2535,6 +2537,42 @@ data = p"{argv[1]}".read_text or_throw         # error: say the base, e.g. p"{cw
 
 - **Rec:** `$no_file_relative_argv_paths`, included in `$bulletproof`. **Reversible:** yes.
 - **Tested cold** (three readers, two rounds): it, `$no_bare_argv_paths`, `$explicit_base_for_argv_paths` and `$argv_paths_need_base` all read correctly (confidence 3–4). Dropped: `$explicit_path_base`, `$no_implied_path_base` and `$anchored_paths`, which readers took to cover every path literal, and `$strict_paths` (vague).
+
+---
+
+### D66. Warnings for other-language habits
+
+Some habits from other languages are valid Dewy that means something else. The compiler warns on them by default. Each warning names the likely fix and a rewrite that keeps Dewy's meaning; either one silences it, and the editor offers both as quick fixes.
+
+```dewy
+perms = 0755                # warning: this is decimal 755; octal is 0o755 (write 755 to keep decimal)
+if x =? 1 & y =? 2 { … }    # warning: reads as x =? (1 & y) =? 2; use `and`
+buf = [0; 10]               # warning: a 2-element array; fill(0 10) makes ten zeros
+x!=y                        # warning: assigns y to a new name `x!`; compare with x not=? y (x! = y keeps the assignment)
+```
+
+The round found 16 such habits, from C, Java, JavaScript, Python, Rust, Go, MATLAB, Lua and shell. None of them fires anywhere in the 727 `.dewy` files of the compiler, libraries and examples. Habits that are already errors keep their hints; differences that idiomatic Dewy uses on purpose (`"${price}"`, `7 / 2` as a rational, inclusive `0..n`) get no warning.
+
+#### Q1 (b). No opt-out tags
+
+Every warning goes away by rewriting the line, so there is no tag to turn them off, per language or otherwise. They stay warnings under `$bulletproof`.
+
+- **Rec:** yes. Per-language tags don't work, because 14 of the 16 habits come from four to eight languages at once (`x!=y` is C, Java, JavaScript, Python, Rust and Go). A tag per warning adds 16 tags for patterns that occur nowhere in real Dewy. Keeping them warnings under `$bulletproof` means a later compiler can add a new habit warning without breaking a program that compiled before. **Unblocks:** the full set of warnings in one round. **Reversible:** yes; one tag (such as `$habit_warnings = false`, for generated code) can be added later.
+- **Against:** a whole file of generated or ported code can't silence them at once, and a `$bulletproof` program can't make a silent trap like `0755` a hard error.
+
+#### Q2 (a). A name made only of `!` is not a name
+
+Since `!` became a name character, `!` alone is a name, so `x != y` reads as `x` followed by `! = y`. In `if a != b { … }` with a `bool` `a`, the block then runs every time. Dewy's inequality is `not=?`, so `!=` was never an operator.
+
+```dewy
+if a != b { … }     # error: `!` alone isn't a name; to compare, write a not=? b
+!done               # error: unknown name `!done`; `not done` negates
+n! = factorial(n)   # fine: `n!` is a name
+```
+
+- **Rec:** yes, the same rule as for decorations (`²` alone isn't a name). `x != y` then stays an error with the hint it has today, and only the unspaced `x!=y` needs the warning. **Unblocks:** the `!` change as you decided it, without a silent trap. **Reversible:** yes.
+
+Dogfooded: 14 programs (10 written the way newcomers from other languages would write them, which hold 28 silent bugs today, 26 caught; 4 in idiomatic Dewy, with no warnings). No new names, so no cold read. Design, inventory and probes: [proposals/habit-warnings/round1.md](proposals/habit-warnings/round1.md).
 
 ---
 
