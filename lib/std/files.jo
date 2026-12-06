@@ -24,12 +24,17 @@ __path_at = (path: str, base: str) -> Path:
     when TARGET == "wasm":
         b = "/"
     if len(b) == 0: return Path(path = path)
-    ps = __fsys_parts(path)
+    t = __fsys_from_cwd(path)
+    # (`p"{cwd}/x"` when the working directory is the root: "//x" is "/x", but on Windows,
+    # where it starts a share)
+    when TARGET != "windows":
+        if len(t) > 2 and t[0] == '/' and t[1] == '/' and t[2] != '/': t = t[1..]
+    ps = __fsys_parts(t)
     if ps.len() > 0 and __fsys_root(ps[0]):
         when TARGET == "windows":
-            if ps[0] == "/" and len(b) >= 2 and b[1] == ':' and not (len(path) >= 2 and __fsys_sep(path[1])):
-                return Path(path = b[0..2) + path)
-        return Path(path = path)
+            if ps[0] == "/" and len(b) >= 2 and b[1] == ':' and not (len(t) >= 2 and __fsys_sep(t[1])):
+                return Path(path = b[0..2) + t)
+        return Path(path = t)
     bs = __fsys_parts(b)
     i = 0
     loop i < ps.len() and ps[i] == "..":
@@ -40,6 +45,24 @@ __path_at = (path: str, base: str) -> Path:
         if not __fsys_root(out): out = out + "/"
         out = out + ps[j]
     Path(path = out)
+
+# (`p"{cwd}/{text}"`: text from the working directory, as the system reads it, so an absolute
+# one stays as it is: "/home/me//etc/hosts" is "/etc/hosts" when /home/me is the working
+# directory. The working directory is read only when an absolute part follows a separator.)
+__fsys_from_cwd = (path: str) -> str:
+    n = len(path)
+    k = 1
+    loop k < n:
+        if __fsys_sep(path[k - 1]) and (__fsys_sep(path[k]) or (k + 2 < n and path[k + 1] == ':' and __fsys_sep(path[k + 2]))): break
+        k += 1
+    if k >= n: return path
+    c = __fsys_cwd()
+    m = len(c)
+    if n > m + 1 and path[..m) == c and __fsys_sep(path[m]):
+        rest = path[m + 1..]
+        rs = __fsys_parts(rest)
+        if rs.len() > 0 and __fsys_root(rs[0]): return rest
+    path
 
 # The working directory, as a path: absolute, read each time it is used ("/" on the web, "."
 # when the system cannot say).

@@ -15,6 +15,7 @@ from p"lsp_handlers.dewy" import (esc_split line_starts_of qf_json quoted unmap_
 from p"lsp_ops.dewy" import (ensure_checked jget jint jitems jstr lens_json lsp_reply open_doc_at remap_key text_params_doc uri_of)
 from p"lsp_text.dewy" import (ident_prefix is_word name_end off_of ref_at word_near)
 from p"module_paths.dewy" import (path_norm)
+from p"path_call_text.dewy" import (path_call_end)
 
 LspFixWord:type=int64<overflow='wrap'>
 # the end of the headers of the next message (after \r\n\r\n), or -1
@@ -340,6 +341,17 @@ on_code_action=(id:LspFixWord params:LspFixWord):>int64=>{
             if (arg as array<uint8>).length >? 0 and not starts_with(arg "[") and starts_with(__str_slice(text p (text as array<uint8>).length) arg) {
                 let after=p + (arg as array<uint8>).length
                 out.push(qf_json(d "Forward cancellation: `{arg} or_throw<Canceled>`" dg after after " or_throw<Canceled>"))
+            }
+            continue
+        }
+        # (a path from the command line: start it at the working directory, `p"{cwd}/…"`)
+        if byte_find(msg "and `p` starts at the folder of the file it is written in") >=? 0 {
+            let w=byte_find(msg "write `")
+            let e=byte_find(msg "` to start at the working directory")
+            let stop=path_call_end(text p)
+            if w >=? 0 and e >? w and stop >? p {
+                let fix=__str_slice(msg w + 7 e)
+                out.push(qf_json(d "Start at the working directory: `{fix}`" dg p stop fix))
             }
             continue
         }

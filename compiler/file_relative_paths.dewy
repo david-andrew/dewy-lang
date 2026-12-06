@@ -22,6 +22,7 @@ from p"types.jo" import (prune structs types)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib pos_off)
 from p"@lib/core/os.jo" import cwd
 from p"@lib/core/rt.jo" import (__str_slice)
+from p"path_call_text.dewy" import (path_call_end)
 
 FileRelativeWord:type=int64<overflow='wrap'>
 
@@ -35,6 +36,9 @@ frp_id=(slot:FileRelativeWord s:string):>FileRelativeWord=>$unsafe {
 
 # the library's helper a `p` call becomes
 path_at_name=():>FileRelativeWord=>frp_id(0 "__path_at")
+
+# the library's working directory, `cwd`
+cwd_name=():>FileRelativeWord=>frp_id(4 "cwd")
 
 # the folder a relative path written at pos starts in: "" for a file with none
 path_base=(pos:FileRelativeWord):>string=>$unsafe {
@@ -115,7 +119,8 @@ argv_text=(x:FileRelativeWord depth:FileRelativeWord):>bool=>$unsafe {
     if k =? 'if_' {return branch_argv(FileRelativeWord(nodes.ptr[x].b) depth) or branch_argv(FileRelativeWord(nodes.ptr[x].c) depth)}
     if k =? 'call' {
         let callee=FileRelativeWord(nodes.ptr[x].a)
-        if callee <=? 0 {return false}
+        # (a resolved method call keeps its receiver as its first argument)
+        if callee <=? 0 {return nkids(x) >? 0 and argv_text(kid(x 0) depth + 1)}
         let ck=nodes.ptr[callee].kind
         if ck =? 'ident' and FileRelativeWord(nodes.ptr[callee].name) =? frp_id(2 "args") and nkids(x) =? 0 {return true}
         if ck =? 'field' or ck =? 'dotname' {return argv_text(FileRelativeWord(nodes.ptr[callee].a) depth + 1)}
@@ -180,70 +185,4 @@ argv_path_warning=(callee:FileRelativeWord):>void=>$unsafe {
         fix=if open =? b'(' {"p\"\{cwd}/\{{inner}}\""} else {"p\"\{cwd}/{inner}\""}
     }
     warn(pos "this path comes from the command line, and `p` starts at the folder of the file it is written in, not where the program was run: write `{fix}` to start at the working directory")
-}
-
-# where `p(…)` or `p"…"` written at off ends (just past its `)` or quote), -1 when it can't
-# tell. Strings inside are skipped, and an interpolation's braces nest.
-path_call_end=(src:string off:FileRelativeWord):>FileRelativeWord=>$unsafe {
-    let b=src as array<uint8>
-    let n=b.length
-    if off + 1 >=? n or b[off] not=? b'p' {return -1}
-    let open=b[off + 1]
-    if open =? b'(' {
-        let i=off + 2
-        let depth=1
-        loop i <? n {
-            let c=b[i]
-            if c =? b'"' or c =? b'\'' {
-                i=string_end(b i)
-                if i <? 0 {return -1}
-                continue
-            }
-            if c =? b'(' or c =? b'[' or c =? uint8(123) {depth += 1}
-            if c =? b')' or c =? b']' or c =? uint8(125) {
-                depth -= 1
-                if depth =? 0 {return i + 1}
-            }
-            if c =? b'\n' {return -1}
-            i += 1
-        }
-        return -1
-    }
-    if open =? b'"' or open =? b'\'' {return string_end(b off + 1)}
-    -1
-}
-# just past the string whose quote is at i
-string_end=(b:array<uint8> i0:FileRelativeWord):>FileRelativeWord=>$unsafe {
-    let q=b[i0]
-    let i=i0 + 1
-    let n=b.length
-    loop i <? n {
-        let c=b[i]
-        if c =? b'\\' {
-            i += 2
-            continue
-        }
-        if c =? q {return i + 1}
-        if c =? b'\n' {return -1}
-        if c =? uint8(123) {
-            # (an interpolation: to its closing brace, past any strings inside)
-            let depth=1
-            i += 1
-            loop i <? n and depth >? 0 {
-                let d=b[i]
-                if d =? b'"' or d =? b'\'' {
-                    i=string_end(b i)
-                    if i <? 0 {return -1}
-                    continue
-                }
-                if d =? uint8(123) {depth += 1}
-                if d =? uint8(125) {depth -= 1}
-                if d =? b'\n' {return -1}
-                i += 1
-            }
-            continue
-        }
-        i += 1
-    }
-    -1
 }

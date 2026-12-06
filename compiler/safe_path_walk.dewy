@@ -18,7 +18,7 @@ from p"types.jo" import (T_NEVER T_STR fields is_union prune struct_targ structs
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"util.jo" import (files name_of pos_file pos_in_lib)
 from p"source_warnings.dewy" import (warn)
-from p"file_relative_paths.dewy" import (path_at_name)
+from p"file_relative_paths.dewy" import (cwd_name path_at_name)
 from p"source_queries.dewy" import (line_col)
 from p"warn_if.jo" import (WI_PATH wi_decls)
 from p"ownership.jo" import ownership_decls
@@ -991,6 +991,8 @@ ut_origin_text=(o:PathWalkWord p:PathWalkWord):>string=>$unsafe {
 # program wrote, a proven-safe component and a SafePath are proven; a piece that is this
 # function's own parameter (or a field of one) is decided at each call instead.
 ut_joined=(pieces:array<int64> n:PathWalkWord):>void=>$unsafe {
+    # (`p"{cwd}/{text}"` takes the text whole, from the working directory: no base to escape)
+    if pieces.length >? 0 and ut_is_cwd(pieces[0]) {return}
     let based=false
     let seen=false
     loop part in pieces {
@@ -1041,6 +1043,15 @@ ut_joined=(pieces:array<int64> n:PathWalkWord):>void=>$unsafe {
         if ut_is_path(vt) {based=true}
         seen=true
     }
+}
+# the library's `cwd`, the working directory
+ut_is_cwd=(x0:PathWalkWord):>bool=>$unsafe {
+    let x=x0
+    if x not=? 0 and nodes.ptr[x].kind =? 'pair' {x=PathWalkWord(nodes.ptr[x].a)}
+    x=ut_strip(x)
+    if x =? 0 or nodes.ptr[x].kind not=? 'call' or nkids(x) not=? 0 {return false}
+    let d=ut_callee_decl(x)
+    d not=? 0 and PathWalkWord(nodes.ptr[d].name) =? cwd_name() and pos_in_lib(nodes.ptr[d].pos)
 }
 # the parameter (index + 1) of the function being walked that x is, or a field of: 0 for none
 # (and for a lambda's, whose calls are not seen)
