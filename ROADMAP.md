@@ -67,6 +67,11 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    (94 today), the pure-Dewy build as fast as the fastest mixed build (extends item 3).
    ARM hosts (machine rules): a Pi 4B (3.8 GB; native host for self-builds) and a Pi 3B+ (light runs).
 
+9. **REPL comfort (lowest priority; David, 12-06: not before other work is clear and quota is
+   plentiful):** (a) rich multi-line editing like recent Python REPLs: move to any earlier line of
+   an incomplete expression and edit it (research the best UX: Python 3.13, prompt_toolkit,
+   fish, Julia; don't just copy "read while incomplete"); (b) syntax highlighting of input.
+
 ## Decided (David; full text in [docs/design/decisions.md](docs/design/decisions.md))
 
 - `int` is arbitrary precision; `intN`/`uintN` wrap. Decimal literals are exact
