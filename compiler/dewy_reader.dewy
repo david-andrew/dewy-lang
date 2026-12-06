@@ -2684,6 +2684,7 @@ rd_dc_chain_build=(@reader_ctx:ParserContext @reader_nodes:array<Node> mark:int6
         }
         way = w
     }
+    rd_dc_chain_bitop_habit(@reader_ctx @reader_nodes mark);
     let statements:array<int64>=[]
     let first:int64=reader_ctx.reader.dc_chain_operands[mark]
     if (not rd_dc_chain_plain(@reader_ctx @reader_nodes mark)) {
@@ -14832,6 +14833,38 @@ rd_dc_shift_add_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:De
                 rd_dc_habit_warn(@reader_ctx pos "`{asym}` binds tighter than `{sh}`, so `{a_txt} {asym} {b_txt} {sh} {c_txt}` means `({a_txt} {asym} {b_txt}) {sh} {c_txt}`: write `{a_txt} {asym} ({b_txt} {sh} {c_txt})` to shift first, or `({a_txt} {asym} {b_txt}) {sh} {c_txt}` to keep this meaning");
             }
         }
+    }
+}
+
+# Habit #3: unparenthesized `&`/`|` inside a comparison chain (`x =? 1 & y =? 2`).
+rd_dc_chain_bitop_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> mark:int64):>void=>$unsafe {
+    let n:int64=reader_ctx.reader.dc_chain_operands.length
+    loop k in [(mark + 1)..(n - 1)) {
+        let opnd:int64=reader_ctx.reader.dc_chain_operands[k]
+        if reader_nodes.ptr[opnd].kind not=? 'binary' {continue}
+        let bop:int64=int64<overflow='wrap'>(node_op(reader_nodes.ptr[opnd].op_ext))
+        if bop not=? 63 and bop not=? 64 {continue}
+        let opnd_start:int64=reader_ctx.reader.dc_chain_starts[k]
+        let next_start:int64=reader_ctx.reader.dc_chain_starts[k + 1]
+        let cmp_at:int64=next_start - 1
+        if cmp_at >? opnd_start and reader_ctx.tokens.ptr[cmp_at - 1].symbol =? 'kw_not' {cmp_at -= 1}
+        if cmp_at <=? opnd_start {continue}
+        if reader_ctx.tokens.ptr[opnd_start].symbol =? 'lparen' and rd_dc_closing(@reader_ctx opnd_start) =? (cmp_at - 1) {continue}
+        let want:DewyToken=if bop =? 63 {'amp'} else {'pipe'}
+        let sym:string=if bop =? 63 {"&"} else {"|"}
+        let kw:string=if bop =? 63 {"and"} else {"or"}
+        let bit_i:int64=(-1)
+        let depth:int64=0
+        loop i in [opnd_start..cmp_at) {
+            let s:DewyToken=reader_ctx.tokens.ptr[i].symbol
+            if s =? 'lparen' or s =? 'lbrack' or s =? 'lbrace' {depth += 1}
+            else if s =? 'rparen' or s =? 'rbrack' or s =? 'rbrace' {depth -= 1}
+            else if depth =? 0 and s =? want {bit_i = i}
+        }
+        if bit_i <=? opnd_start or (bit_i + 1) >=? cmp_at {continue}
+        let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[opnd_start].start reader_ctx.tokens.ptr[bit_i - 1].stop)
+        let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[bit_i + 1].start reader_ctx.tokens.ptr[cmp_at - 1].stop)
+        rd_dc_habit_warn(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[opnd_start].start) "`{sym}` binds tighter than comparisons, so `{a_txt} {sym} {b_txt}` chains inside the comparison as `({a_txt} {sym} {b_txt})`: write `{kw}` to join comparisons, or `({a_txt} {sym} {b_txt})` to keep bitwise `{sym}`");
     }
 }
 
