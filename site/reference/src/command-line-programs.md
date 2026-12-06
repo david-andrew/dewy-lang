@@ -231,13 +231,15 @@ Settings that change how a program compiles are written in the source, never rea
 
 ## Paths
 
-`p"dir/file.txt"` is a path literal and `p(text)` builds a path at run time. Both make a `Path`, which holds its text in `.path`. A path interpolates as its text, so paths are joined by interpolation: `p"{root}/{name}.csv"`. There is no `join` method.
+`p"dir/file.txt"` is a path literal and `p(text)` builds a path at run time. Both make a `Path`, which holds its text in `.path`. A relative path starts at the folder of the file it is written in, whatever folder the program runs in, and `cwd` is the working directory: `p"{cwd}/out.csv"` starts there, and `p"{cwd}/{argv[1]}"` is a path the user typed, relative or absolute. A built program keeps the folder it was built in. A path interpolates as its text, so paths are joined by interpolation: `p"{root}/{name}.csv"`. There is no `join` method.
+
+A path built from the command line with no reference point (`p(argv[1])`) is a warning, whose fix is `p"{cwd}/{argv[1]}"`.
 
 The lexical methods read only the text and follow Python's `pathlib`:
 
-<!-- dewy-example: {"mode":"run","stdout":"main.dewy main .dewy\nproject/src src\n[\"project\" \"src\" \"main.dewy\"]\nproject/src/main.md\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"main.dewy main .dewy\n/project/src src\n[\"/\" \"project\" \"src\" \"main.dewy\"]\n/project/src/main.md\n"} -->
 ```dewy
-let src = p"project/src/main.dewy"
+let src = p"/project/src/main.dewy"
 printl"{src.name} {src.stem} {src.suffix}"
 printl"{src.parent} {src.parent.name}"
 printl(src.parts)
@@ -266,7 +268,7 @@ The file-system methods give every outcome as a value:
 
 A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or `FileError` (any other failure). A `FileNotFound` holds the `path` it was about. All are `error`s. `FileError` is their sibling, not their parent, so list the kinds you forward or leave the result type to be inferred. The operations are also cancellation points, so their results include `Canceled` (see [Concurrency](concurrency.md#canceled)).
 
-<!-- dewy-example: {"mode":"run","fixtures":{"notes.txt":"alpha\nbeta\n"},"stdout":"alpha\nbeta\nwrote 9 bytes; size 9\n[\"report.txt\"]\nFileNotFound[path=\"missing.txt\"]\nfalse\n"} -->
+<!-- dewy-example: {"mode":"run","fixtures":{"notes.txt":"alpha\nbeta\n"},"stdout":"alpha\nbeta\nwrote 9 bytes; size 9\n[\"report.txt\"]\ntrue\nfalse\n"} -->
 ```dewy
 main = () => {
     match p"notes.txt".read_text {
@@ -279,7 +281,7 @@ main = () => {
     let n = out.write_text("total 42\n") or_throw
     printl"wrote {n} bytes; size {out.size or_throw}"
     printl(p"out".list or_throw)
-    printl(p"missing.txt".read_text)
+    printl(p"missing.txt".read_text is? FileNotFound)
     out.unlink or_throw;
     p"out".rmdir or_throw;
     printl(p"out".exists)
@@ -298,10 +300,10 @@ A `SafePath` is a `Path` proven not to escape its base. It passes wherever a `Pa
 
 A path that joins unproven text to a base is a plain `Path`. `root.confine(p)` gives it as a `SafePath`, or `PathEscape` when it leaves `root`. `root.contains(p)` is the same test as a `bool`, and narrows `p` to a `SafePath` in its true branch.
 
-<!-- dewy-example: {"mode":"run","stdout":"inside: site/docs/b.dewy\nfalse\n"} -->
+<!-- dewy-example: {"mode":"run","stdout":"inside: /srv/site/docs/b.dewy\nfalse\n"} -->
 ```dewy
 main = () => {
-    let root = p"site"
+    let root = p"/srv/site"
     let name = "docs/b.dewy"
     match root.confine(p"{root}/{name}") {
         safe:SafePath => printl"inside: {safe}"
