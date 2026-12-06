@@ -9,7 +9,8 @@ from p"refine.jo" import (ref_pair_checks ref_predicates ref_self_active ref_sel
 from p"refine_predicates.dewy" import (ref_atoms_have_kind ref_atoms_interval ref_atoms_intern)
 from p"refinement_types.dewy" import (FACT_MIN FactBound RefTerm RefAtom)
 from p"safe_paths.jo" import (ut_safe_used)
-from p"types.jo" import (T_U64 fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types type_args T_INT T_MATH_INT)
+from p"types.jo" import (T_U64 fields has_var is_int is_union prune struct_targ structs targ tkind type_eq types type_args T_INT T_MATH_INT T_STR)
+from p"checker_state.dewy" import (text_char_type_id)
 from p"host_binds.jo" import (ref_fields_host)
 from p"refine_storage.dewy" import (ref_types_storage)
 from p"refine_queries.dewy" import (ref_types_nested_formals)
@@ -529,8 +530,28 @@ ref_validate_record_fields=(t:int64 pos:int64):>void=>$unsafe {
 ref_intern=(atoms:array<RefAtom>):>int64=>{
     ref_atoms_intern(@ref_predicates atoms)
 }
-mk_refined=(base0:int64 predicate:int64):>int64=>{
-    tr_make(base0 predicate ref_spans.get(predicate) ?? -1)
+# (`string<length=1>`, `char`: exact length 1, normalized to `1 <= length` and `length <= 1`)
+is_char_predicate=(predicate:int64):>bool=>$unsafe {
+    let atoms=ref_predicates[predicate]
+    if atoms.length not=? 2 {return false}
+    let has_lo=false
+    let has_hi=false
+    loop atom in atoms {
+        if atom.op not=? 'le' {return false}
+        let a_len=atom.a.kind =? 0 and atom.a.offset =? 0 and atom.a.path.length =? 1 and atom.a.path[0] =? -1
+        let b_len=atom.b.kind =? 0 and atom.b.offset =? 0 and atom.b.path.length =? 1 and atom.b.path[0] =? -1
+        let a_one=atom.a.kind =? 1 and not atom.a.unsigned and atom.a.offset =? 0 and atom.a.path.length =? 0 and atom.a.value =? 1
+        let b_one=atom.b.kind =? 1 and not atom.b.unsigned and atom.b.offset =? 0 and atom.b.path.length =? 0 and atom.b.value =? 1
+        if a_one and b_len {has_lo=true}
+        else if a_len and b_one {has_hi=true}
+        else {return false}
+    }
+    has_lo and has_hi
+}
+mk_refined=(base0:int64 predicate:int64):>int64=>$unsafe {
+    let made=tr_make(base0 predicate ref_spans.get(predicate) ?? -1)
+    if text_char_type_id =? 0 and base0 =? T_STR and is_char_predicate(predicate) {text_char_type_id=made}
+    made
 }
 mk_refined_lit=(base0:int64 predicate:int64):>int64=>{
     tr_make(base0 predicate ref_spans.get(predicate) ?? -1 true)
