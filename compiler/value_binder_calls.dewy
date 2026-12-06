@@ -1,0 +1,123 @@
+$runtime_checks
+# Explicit values for the values a generic block declares (D62 Q2, Q3), `f<5>(row)`,
+# `get_grid<5>()`, read where a call gives its explicit generic arguments.
+from p"value_binders.dewy" import (value_binders)
+from p"ast.jo" import (NF_GENERIC clone has_flag kid kids kids2 mk nkids nodes set_list)
+from p"checks_builders.dewy" import (bc_call)
+from p"checks_thin_expr.dewy" import (int_intervals)
+from p"checks_read_code.dewy" import (written_type_text)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"type_ops.dewy" import (dt)
+from p"util.jo" import (name_of)
+from p"@lib/core/str.jo" import (split)
+
+VBWord:type=int64<overflow='wrap'>
+
+# The shaped array type a declaration's result writes, `array<T length=[n n]>`, alone or as
+# the member of a union, `... | error`; 0 for none.
+vb_result_shape=(d:VBWord):>VBWord=>$unsafe {
+    let tn=VBWord(nodes.ptr[d].a)
+    if tn =? 0 {return 0}
+    if nodes.ptr[tn].kind =? 'tarray' and nodes.ptr[tn].ival =? 1 {return tn}
+    if nodes.ptr[tn].kind =? 'tunion' {
+        loop m in kids(tn) {
+            if nodes.ptr[m].kind =? 'tarray' and nodes.ptr[m].ival =? 1 {return m}
+        }
+    }
+    0
+}
+# Whether the shaped type tn names `name` as one of its dimensions.
+vb_names=(tn:VBWord name:VBWord):>bool=>$unsafe {
+    if tn =? 0 or nodes.ptr[tn].kind not=? 'tarray' or nodes.ptr[tn].ival not=? 1 {return false}
+    loop dim in kids(tn) {
+        if nodes.ptr[dim].kind =? 'ident' and VBWord(nodes.ptr[dim].name) =? name {return true}
+    }
+    false
+}
+# The parameter of d whose shape gives `name`, or -1.
+vb_supplier=(d:VBWord name:VBWord):>VBWord=>$unsafe {
+    loop i in [0..nkids(d)) {
+        if vb_names(VBWord(nodes.ptr[kid(d i)].a) name) {return i}
+    }
+    -1
+}
+# The integer a explicit argument t gives, `5`; an error for anything else.
+vb_value=(t:VBWord b:VBWord pos:VBWord):>VBWord=>$unsafe {
+    let [known bounds]=int_intervals(t)
+    if not known or bounds.length not=? 2 or bounds[0] not=? bounds[1] {fatal(pos "'{name_of(VBWord(nodes.ptr[b].name))}' is a value, and {dt(t)} is not one known number")}
+    bounds[0]
+}
+# The written result with each given value in place of its name, `array<0|1 length=[5 5]>`.
+vb_result_text=(shape:VBWord given:dict<int64 int64>):>string=>$unsafe {
+    let dims:array<string>=[]
+    loop dim in kids(shape) {
+        let v=if nodes.ptr[dim].kind =? 'ident' {given.get(VBWord(nodes.ptr[dim].name))} else {none}
+        dims.push(if v not=? none {"{v}"} else if nodes.ptr[dim].kind =? 'ident' {name_of(VBWord(nodes.ptr[dim].name))} else {"…"})
+    }
+    let text=written_type_text(shape)
+    let parts=split(text "length=[")
+    if parts.length not=? 2 {return text}
+    let after=split(parts[1] "]")
+    let rest=if after.length >? 1 {after[after.length - 1]} else {">"}
+    "{parts[0]}length=[{dims.join(" ")}]{rest}"
+}
+# `f<5>(row)`, `get_grid<5>()` (D62 Q2, Q3): the explicit arguments n gives d, in the order its
+# generic block writes them. A value an argument's shape gives must equal what the argument
+# brings: that argument is checked as `__shape_value(row [5])` checks a shape. A value only the
+# result names is chosen by the body, so a call cannot constrain it (D62 Q3). Gives the type
+# arguments that remain. O(block + parameters' dimensions).
+call_value_args=(n:VBWord d:VBWord targs:array<int64> args:array<int64>):>array<int64>=>$unsafe {
+    let values=value_binders.get(d) ?? []
+    if values.length =? 0 {return targs}
+    let block:array<int64>=[]
+    if has_flag(d NF_GENERIC) {loop t in kids2(d) {block.push(t)}}
+    loop v in values {
+        let at=block.length
+        loop at >? 0 and nodes.ptr[block[at - 1]].pos >? nodes.ptr[v].pos {at -= 1}
+        block.insert(v at)
+    }
+    let kept:array<int64>=[]
+    let given=dict<int64 int64>()
+    let checked:array<int64>=[]
+    loop i in [0..targs.length) {
+        if i >=? block.length or nodes.ptr[block[i]].aux not=? 2 {
+            kept.push(targs[i])
+            continue
+        }
+        let b=VBWord(block[i])
+        let name=VBWord(nodes.ptr[b].name)
+        given[name]=vb_value(targs[i] b nodes.ptr[n].pos)
+        let p=vb_supplier(d name)
+        if p >=? 0 {
+            if not checked.contains(p) {checked.push(p)}
+            continue
+        }
+        let fname=name_of(VBWord(nodes.ptr[d].name))
+        let shape=vb_result_shape(d)
+        if vb_names(shape name) {
+            let fails=nodes.ptr[VBWord(nodes.ptr[d].a)].kind =? 'tunion'
+            fatal(nodes.ptr[n].pos "'{name_of(name)}' is chosen by {fname}'s body, so a call can't constrain it: annotate the binding that receives the result, `let g:{vb_result_text(shape given)} = {fname}(){if fails {" or_throw"} else {""}}`")
+        }
+        fatal(nodes.ptr[n].pos "no parameter's or result's shape gives '{name_of(name)}', so it has no value to check")
+    }
+    # (each argument whose shape a given value fixes is checked to have that shape)
+    loop p in checked {
+        if p <? 0 or p >=? args.length {continue}
+        let a=VBWord(args[p])
+        let tn=VBWord(nodes.ptr[kid(d p)].a)
+        let dims:array<int64>=[]
+        loop dim in kids(tn) {
+            let v=if nodes.ptr[dim].kind =? 'ident' {given.get(VBWord(nodes.ptr[dim].name))} else {none}
+            if v =? none {fatal(nodes.ptr[n].pos "give every size of '{name_of(VBWord(nodes.ptr[kid(d p)].name))}' to check it here, or leave the values out: its argument gives them")}
+            let lit=mk('int_lit' nodes.ptr[a].pos)
+            nodes.ptr[lit].ival=v ?? 0
+            dims.push(lit)
+        }
+        let sizes=mk('array' nodes.ptr[a].pos)
+        set_list(sizes dims)
+        let held=clone(a)
+        let check=bc_call("__shape_value" [held sizes] nodes.ptr[a].pos)
+        nodes.ptr[a]=nodes.ptr[check]
+    }
+    kept
+}

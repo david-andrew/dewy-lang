@@ -11,6 +11,7 @@ from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled psite_not
 from p"checker_types.dewy" import (StructInfo tb_prim_hi tb_structs tb_intersection_parts)
 from p"type_constructors.dewy" import (tb_packed_seen)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
+from p"value_binder_calls.dewy" import (call_value_args)
 from p"expr.jo" import (setting_site rational_module_found call_targs CallFailure AUX2_PARTIAL place_method dewy_literal_method_name)
 from p"call_argument_checks.dewy" import (call_decl_checks call_map_candidate call_note_contracts call_reject_candidate comprehension_settle match_type unnamed)
 from p"rational_lookup.dewy" import (exact_family_name)
@@ -179,8 +180,10 @@ rfc_has_pk=(d:CRWord):>bool=>$unsafe {
 }
 rfc_with_targs=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord ufcs:bool):>CRWord=>$unsafe {
     if n <? 0 {return rfc_with_targs(0 name decls args expected closure ufcs)}
-    let targs_here=call_targs
+    let targs0=call_targs
     call_targs=[]
+    # (D62 Q2: `f<5>(row)`: the values the generic block declares are checked, not bound)
+    let targs_here=if decls.length =? 1 {call_value_args(n decls[0] targs0 args)} else {targs0}
     if args.length >? 0 {check_args_untyped(args)}
     if targs_here.length =? 1 and args.length =? 1 and decls.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? int32(AUX2_PARTIAL) {
         let grid=grid_convert_call(n name decls.ptr[0] args.ptr[0] targs_here.ptr[0])
