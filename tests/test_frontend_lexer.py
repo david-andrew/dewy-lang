@@ -21,6 +21,8 @@ main = () -> int:
     loop code in [1..int(DewyToken.multiply_apply)):
         word = dn_token_text(DewyToken(code))
         if len(word) == 0 or dn_ident_start(word[0]): continue
+        # (`!` is a name character beside a name, `n!`, `!x`: tests/cases/bang_names)
+        if word == "!": continue
         loop following in [0..256):
             text = word + chr(following)
             files = [SrcFile(path = "punct.dewy", src = text, is_dewy = true)]
