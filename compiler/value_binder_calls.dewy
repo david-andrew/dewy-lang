@@ -8,6 +8,9 @@ from p"checks_thin_expr.dewy" import (int_intervals)
 from p"checks_read_code.dewy" import (written_type_text)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (dt)
+from p"types.jo" import (is_union prune type_eq types union_members)
+from p"checks_thin.dewy" import (resolve_binding_type)
+from p"coercion_queries.dewy" import (can_coerce)
 from p"util.jo" import (name_of)
 from p"@lib/core/str.jo" import (split)
 
@@ -120,4 +123,53 @@ call_value_args=(n:VBWord d:VBWord targs:array<int64> args:array<int64>):>array<
         nodes.ptr[a]=nodes.ptr[check]
     }
     kept
+}
+# Whether t is a subtype of parent: the same type, one of its union's members (or a union of
+# them), or a refinement of it, `int<(>=? 1)>` of int.
+vb_subtype=(t0:VBWord parent0:VBWord):>bool=>$unsafe {
+    let t=prune(t0)
+    let parent=prune(parent0)
+    if type_eq(t parent) {return true}
+    if types.ptr[t].kind =? 'refined' and vb_subtype(VBWord(types.ptr[t].elem) parent) {return true}
+    if is_union(parent) {
+        let ms=union_members(parent)
+        if is_union(t) {
+            loop m in union_members(t) {
+                if not vb_subtype(m parent) {return false}
+            }
+            return true
+        }
+        loop m in ms {
+            if vb_subtype(t m) {return true}
+        }
+    }
+    false
+}
+# `<T of parent>` (D62 Q2): each type argument of a generic function's instance is a subtype
+# of the parent its type parameter writes. O(type parameters).
+type_bounds_check=(decl:VBWord targs:array<int64> use_pos:VBWord):>void=>$unsafe {
+    if not has_flag(decl NF_GENERIC) {return}
+    let ps=kids2(decl)
+    loop i in [0..min(ps.length targs.length)) {
+        let p=VBWord(ps[i])
+        if nodes.ptr[p].aux not=? 3 {continue}
+        let parent=resolve_binding_type(VBWord(nodes.ptr[p].a))
+        if not vb_subtype(targs[i] parent) {
+            fatal(use_pos "{name_of(VBWord(nodes.ptr[decl].name))}'s '{name_of(VBWord(nodes.ptr[p].name))}' takes only subtypes of {dt(parent)}, and this call gives it {dt(targs[i])}")
+        }
+    }
+}
+# A literal argument's type for type parameter id of decl: its default, `3` an int, unless the
+# parameter writes a parent, `<T of int64 | float64>`, whose first member it fits it takes.
+bound_literal=(decl:VBWord id:VBWord a:VBWord dflt:VBWord):>VBWord=>$unsafe {
+    if not has_flag(decl NF_GENERIC) {return dflt}
+    let ps=kids2(decl)
+    if id <? 0 or id >=? ps.length or nodes.ptr[ps[id]].aux not=? 3 {return dflt}
+    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[ps[id]].a)))
+    if vb_subtype(dflt parent) {return dflt}
+    let ms=if is_union(parent) {union_members(parent)} else {[parent]}
+    loop m in ms {
+        if can_coerce(a dflt m) {return m}
+    }
+    dflt
 }
