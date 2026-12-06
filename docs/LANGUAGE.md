@@ -1380,7 +1380,9 @@ test the member and its value. A literal-typed parameter specializes an overload
 & ((n:int64 d:int64 & ~0):>int64 => n // d)` sends a literal argument to the method
 whose values hold it, ahead of a plain integer method, and the call has that
 method's result type; `(mode:'loud' ...)` and `(mode:'quiet' ...)` do the same for
-strings. `loop m in members(U)` unrolls over a literal
+strings. A literal alone can be the one parameter: `0 => 0` is `(_:0) => 0`, so
+`fib = (0 => 0) & (1 => 1) & ((n:int):>int => fib(n - 1) + fib(n - 2))` (dictionary
+pairs use `->`). `loop m in members(U)` unrolls over a literal
 union's members in one order whatever the spelling (the integers rising, then the
 strings in text order), each typed as its own singleton, so `if text =? m return m` returns a `U`. As a value, `members(U)` is
 the array of those members in the same order, an `array<U>` unless its context gives the

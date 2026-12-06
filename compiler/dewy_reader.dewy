@@ -6105,6 +6105,17 @@ rd_dc_expr_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int
         if ((op =? 'comma') and reader_ctx.flags.comma_stop) {
             break
         }
+        # (`0 => 0`, `"look" => ...`: a literal written alone as the one parameter, D63, decided
+        # 2026-12-06; `(_:0) => 0`. Dictionary pairs use `->`)
+        if op =? 'function' and minimum <=? 30 and left =? int64<overflow='wrap'>(reader_nodes.length) - 1 and (reader_nodes.ptr[left].kind =? 'int_lit' or reader_nodes.ptr[left].kind =? 'str_lit') and (open_kind =? 'integer' or open_kind =? 'source_integer' or open_kind =? 'quoted') and toks_p[int64<overflow='wrap'>(reader_ctx.at) - 1].start =? open_start {
+            left = rd_dc_expr_ident_lambda(@reader_ctx @reader_nodes left opening_p[0])
+            if (left =? 0) {
+                return 0
+            }
+            juxt_head = false
+            group = (-1)
+            continue
+        }
         if (((((((op =? 'function') and (minimum <=? 30)) and (left =? (int64<overflow='wrap'>(reader_nodes.length) - 1))) and (reader_nodes.ptr[left].kind =? 'ident')) and (open_kind =? 'identifier')) and (toks_p[(int64<overflow='wrap'>(reader_ctx.at) - 1)].start =? open_start)) and rd_dc_lambda_next_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) - 1))) {
             left = rd_dc_expr_ident_lambda(@reader_ctx @reader_nodes left opening_p[0])
             if (left =? 0) {
@@ -6943,7 +6954,7 @@ rd_dc_function=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
     reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 3)
     # (`name = (<T>(xs:T) => ...)`: a group of one generic member, below)
     # (`((w h):array<int64 length=2>) => ...`: a grouped parameter pattern opens the list)
-    if (((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'lparen') and (not ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'langle') and rd_dc_generic_lambda_next_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 1))))) or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'lparen') and rd_dc_lambda_next_at(@reader_ctx reader_ctx.at))) {
+    if (((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol not=? 'lparen') and (not ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'langle') and rd_dc_generic_lambda_next_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 1)))) and not rd_dc_bare_literal_param_at(@reader_ctx int64<overflow='wrap'>(reader_ctx.at) + 1)) or ((reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) + 1)].symbol =? 'lparen') and rd_dc_lambda_next_at(@reader_ctx reader_ctx.at))) {
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         reader_ctx.reader.dc_literal_at = (int64<overflow='wrap'>(reader_ctx.at) - 1)
         let n:int64=rd_dc_function_literal(@reader_ctx @reader_nodes token.name reader_ctx.tokens[(int64<overflow='wrap'>(reader_ctx.at) - 1)])
@@ -6987,7 +6998,10 @@ rd_dc_function=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
         let toks_p=reader_ctx.tokens.ptr
     let opening:DewyLexeme=toks_p[reader_ctx.at]
         let type_params:array<int64>=[]
-        if (opening.symbol =? 'langle') {
+        # (`(0 => 0)`: a member whose one parameter is a literal written alone, D63)
+        let literal_member:bool=rd_dc_bare_literal_param_at(@reader_ctx reader_ctx.at)
+        if literal_member {}
+        else if (opening.symbol =? 'langle') {
             type_params = rd_dc_type_params(@reader_ctx @reader_nodes)
             if (type_params.length =? 0) {
                 return 0
@@ -6997,7 +7011,7 @@ rd_dc_function=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$un
             return 0
         }
         reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>((if (reader_ctx.reader.dc_made.length =? 0) int64(1) else int64(2))))
-        let n:int64=rd_dc_function_literal(@reader_ctx @reader_nodes token.name opening type_params)
+        let n:int64=if literal_member {rd_dc_function_literal(@reader_ctx @reader_nodes token.name opening bare=true)} else {rd_dc_function_literal(@reader_ctx @reader_nodes token.name opening type_params)}
         if ((n =? 0) or (not rd_dn_accept(@reader_ctx 'rparen'))) {
             return 0
         }
@@ -7196,6 +7210,16 @@ rd_dc_function_literal=(@reader_ctx:ParserContext @reader_nodes:array<Node> name
             by_place = rd_dc_mutable_pattern(@reader_ctx parameter)
         }
         let p:int64=node_mk(@reader_nodes 'param' rd_mkpos(reader_ctx.file (if angled {parameter.start} else {first.start})))
+        # (`0 => 0`: a bare literal parameter, the value `_:0` takes)
+        if bare and (parameter.kind =? 'integer' or parameter.kind =? 'source_integer' or parameter.kind =? 'quoted') {
+            let held:int64=rd_dc_literal_union(@reader_ctx @reader_nodes 0 0 rd_mkpos(reader_ctx.file parameter.start))
+            if held =? 0 {return 0}
+            reader_nodes.ptr[p].name = int32<overflow='wrap'>(reader_ctx.stores.host[0].intern("_"))
+            reader_nodes.ptr[p].a = int32<overflow='wrap'>(held)
+            reader_ctx.reader.dc_kinds.push(0);
+            ps.push(p);
+            break
+        }
         let pattern:bool=(((((parameter.symbol =? 'lbrack') or (parameter.symbol =? 'lparen')) and (not bare)) and (not by_place)) and (not angled))
         if pattern {
             if not rd_dc_fn_pattern_param(@reader_ctx @reader_nodes p parameter.symbol) {return 0}
@@ -8637,6 +8661,12 @@ rd_dc_lambda_extern=(@reader_ctx:ParserContext):>bool=>$unsafe {
 }
 
 # A lambda opens here: a name then `=>`, or a parenthesized list then `=>` or `:>`.
+# A literal written alone as a function's one parameter at token at: `0 => 0`, `"look" => ...`
+# (D63, decided 2026-12-06). O(1).
+rd_dc_bare_literal_param_at=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
+    let t:DewyLexeme=reader_ctx.tokens[at]
+    (t.kind =? 'integer' or t.kind =? 'source_integer' or t.kind =? 'quoted') and reader_ctx.tokens[int64<overflow='wrap'>(at) + 1].symbol =? 'function'
+}
 rd_dc_lambda_next=(@reader_ctx:ParserContext):>bool=>$unsafe {
     rd_dc_lambda_next_at(@reader_ctx reader_ctx.at)
 }
