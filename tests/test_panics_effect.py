@@ -53,7 +53,7 @@ pick=(x:int64):>int64=>{
 }
 twice=(x:int64):>int64 & no panics=>{
     $no_hidden_costs
-    pick(x)*2
+    int64<overflow='wrap'>(pick(x))*2
 }
 main=()=>{
     $no_hidden_costs=false

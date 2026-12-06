@@ -27,7 +27,11 @@ def test_bulletproof_rejects_unproven_counter(compiler, tmp_path):
 f=(step:int64):>int64=>{let count:int64=0;loop i in [0..10) {count+=step};return count}
 main=():>void=>{f(1);}
 ''')
-    assert result.returncode != 0 and 'fits int64' in result.stderr, result.stderr
+    assert result.returncode != 0
+    assert "cannot prove `count + step` fits in int64: it could be outside int64's range" in result.stderr, result.stderr
+    assert 'help: check it first (`if int64.min <=? (count + step) and (count + step) <=? int64.max …`)' in result.stderr, result.stderr
+    assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
+    assert '$runtime_assert' not in result.stderr, result.stderr
 
 
 def test_bulletproof_finite_float_contract(compiler, tmp_path):

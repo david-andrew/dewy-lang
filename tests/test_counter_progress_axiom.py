@@ -26,7 +26,11 @@ main=()=>printl(f(1))
     normal = check(compiler, tmp_path, body)
     assert normal.returncode == 0, normal.stderr
     strict = check(compiler, tmp_path, '$no_assumed_bounds\n\n' + body)
-    assert strict.returncode != 0 and f'fits {kind}' in strict.stderr
+    want = f'it could be larger than `{kind}.max`' if kind.startswith('uint') else f"it could be outside {kind}'s range"
+    assert strict.returncode != 0
+    assert f'cannot prove `count + step` fits in {kind}: {want}' in strict.stderr, strict.stderr
+    assert 'help: check it first (' in strict.stderr, strict.stderr
+    assert f"help: or keep it an `int`, or use `{kind}<overflow='wrap'>`" in strict.stderr, strict.stderr
 
 
 @pytest.mark.parametrize('kind', ['int32', 'uint32', 'int8'])
@@ -36,7 +40,11 @@ def test_narrow_counters_never_assumed(compiler, tmp_path, kind):
 f=(step:{kind}):>{kind}=>{{let count:{kind}=0; loop i in [0..10) {{count+=step}}; return count}}
 main=()=>printl(f(1))
 ''')
-    assert result.returncode != 0 and f'fits {kind}' in result.stderr
+    want = f'it could be larger than `{kind}.max`' if kind.startswith('uint') else f"it could be outside {kind}'s range"
+    assert result.returncode != 0
+    assert f'cannot prove `count + step` fits in {kind}: {want}' in result.stderr, result.stderr
+    assert 'help: check it first (' in result.stderr, result.stderr
+    assert f"help: or keep it an `int`, or use `{kind}<overflow='wrap'>`" in result.stderr, result.stderr
 
 
 def test_progress_optout_accepts_real_proof(compiler, tmp_path):
@@ -68,7 +76,9 @@ f=(step:int64):>int64=>{
 main=()=>printl(f(1))
 '''
     result = check(compiler, tmp_path, prefix)
-    assert result.returncode != 0 and 'fits int64' in result.stderr
+    assert result.returncode != 0
+    assert "cannot prove `count + step` fits in int64: it could be outside int64's range" in result.stderr, result.stderr
+    assert 'help: check it first (`if int64.min <=? (count + step) and (count + step) <=? int64.max …`)' in result.stderr, result.stderr
     restored = prefix.replace('$no_assumed_bounds', '$no_assumed_bounds=false')
     result = check(compiler, tmp_path, '$no_assumed_bounds\n\n' + restored)
     assert result.returncode == 0, result.stderr

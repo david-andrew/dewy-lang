@@ -30,7 +30,9 @@ def test_out_of_range_constant_is_a_compile_error(compiler, tmp_path, code):
 def test_computed_code_needs_a_proof(compiler, tmp_path):
     result = run(compiler, tmp_path, 'main = () => exit(args().length * 100)\n', 'check')
     assert result.returncode != 0
-    assert 'fits uint8' in result.stderr, result.stderr
+    assert "cannot prove `args().length*100` fits in uint8: it could be outside uint8's range" in result.stderr, result.stderr
+    assert 'help: bind the call result first, then check that it fits in uint8' in result.stderr, result.stderr
+    assert "help: or keep it an `int`, or use `uint8<overflow='wrap'>`" in result.stderr, result.stderr
 
 
 @pytest.mark.parametrize('code', ['min(args().length * 100 255)', 'args().length * 100 & 255'])

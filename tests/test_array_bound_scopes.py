@@ -25,7 +25,14 @@ main=()=>printl(f([1 2 3]))
 ''')
         result = subprocess.run([compiler, 'check', source], capture_output=True, text=True)
         assert (result.returncode != 0) == disabled, result.stderr
-        if disabled: assert 'fits int64' in result.stderr
+        if disabled:
+            assert f'cannot prove `{expression}*16` fits in int64: it could be larger than `int64.max`' in result.stderr, result.stderr
+            if alias == 'helper':
+                assert 'help: bind the call result first, then check that it fits in int64' in result.stderr, result.stderr
+                assert '$runtime_assert' not in result.stderr, result.stderr
+            else:
+                assert f'help: check it first (`if ({expression}*16) <=? int64.max …`)' in result.stderr, result.stderr
+            assert "help: or keep it an `int`, or use `int64<overflow='wrap'>`" in result.stderr, result.stderr
 
 
 def test_runtime_optout_retains_check_after_length_alias(compiler, tmp_path):
