@@ -14,6 +14,7 @@ from p"source_queries.dewy" import (pos_str)
 from p"type_ops.dewy" import (dt)
 from p"types.jo" import (structs tkind types)
 from p"type_inference.dewy" import (tu_prune tu_struct_targ)
+from p"refine_metadata.dewy" import (str_set_of)
 from p"util.jo" import (err_notes name_of)
 from p"node_store.dewy" import (node_aux2 node_mod node_sval)
 
@@ -52,6 +53,11 @@ cand_narrower=(a:Cand b:Cand):>bool=>$unsafe {
         let ta=tu_prune(OverloadDiagWord(pa[i]))
         let tb=tu_prune(OverloadDiagWord(pb[i]))
         if ta =? tb {continue}
+        # (`'loud'` beside `string`: a set of texts is narrower than text)
+        if str_set_of(ta) not=? 0 and types.ptr[tb].kind =? 'str_' {
+            narrower=true
+            continue
+        }
         if types.ptr[ta].kind not=? 'refined' {return false}
         let base=tu_prune(OverloadDiagWord(types.ptr[ta].elem))
         if base not=? tb and not (types.ptr[base].kind =? 'int_' and types.ptr[tb].kind =? 'int_') {return false}
@@ -61,7 +67,7 @@ cand_narrower=(a:Cand b:Cand):>bool=>$unsafe {
 }
 call_tie_error=(n:OverloadDiagWord name:OverloadDiagWord args:array<int64> cands:array<Cand> best:OverloadDiagWord):>void=>$unsafe {
     loop index in 0.. and cd in cands {
-        if index not=? best and cand_narrower(cands[best] cd) {continue}
+        if index not=? best and (cand_narrower(cands[best] cd) or cand_narrower(cd cands[best])) {continue}
         let cd_gen=decl_infos.ptr[cd.di].sig.generic
         let best_gen=decl_infos.ptr[cands[best].di].sig.generic
         if index =? best or cd.cost not=? cands[best].cost or cd_gen not=? best_gen {continue}

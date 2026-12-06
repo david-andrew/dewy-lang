@@ -242,8 +242,8 @@ printl(make())
 ''',
 })
 PANICS = {'panic_later': b'assert', 'bounds_later': b'index', 'different_facts': b'index'}
-REJECTED = {'later_proof_fails', 'singleton_overloads', 'later_conversion_fails',
-            'constant_diagnostic_order'}
+# (`singleton_overloads`: the narrower member takes each singleton, D63)
+REJECTED = {'later_proof_fails', 'later_conversion_fails', 'constant_diagnostic_order'}
 
 
 @pytest.mark.parametrize('name', SOURCES)

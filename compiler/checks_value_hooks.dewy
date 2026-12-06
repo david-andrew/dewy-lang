@@ -38,11 +38,18 @@ from p"expr_rare.dewy" import (check_matrix dewy_record_spread_entries)
 from p"dotted_checks.dewy" import (dewy_new_axis)
 from p"checks_thin_expr.dewy" import (ce_expected ce_finish check_lambda check_range_value is_map_type nd_elem)
 from p"checks_call_hints.dewy" import (name_before_eq)
-from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_int bc_stmt bc_str mk_name)
+from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_ident bc_int bc_let bc_stmt bc_str mk_name)
+from p"checked_expression_nodes.dewy" import (bc_bin)
+from p"checker_signature.dewy" import (fn_sig_ensure)
+from p"call_lookup_context.dewy" import (decl_in_prelude)
+from p"checks_thin_expr.dewy" import (int_intervals)
+from p"refine_metadata.dewy" import (str_set_of)
+from p"check.jo" import (decl_infos)
+
 from p"ide_index.dewy" import (ide_complete_names never_cascade)
 from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_signature)
-from p"refine.jo" import (ref_predicates refine_active refine_bindings)
+from p"refine.jo" import (ref_predicates refine_active refine_bindings str_sets)
 from p"refine_metadata.dewy" import (is_total_dict representation_type ref_validate_signature)
 from p"refine_rare.dewy" import (total_literal_check)
 from p"reflect_ops.dewy" import (reflect_name reflect_record)
@@ -619,4 +626,97 @@ call_stack_alike=(n:int64):>bool=>$unsafe {
     nodes.ptr[either].b=int32<overflow='wrap'>(fallback)
     nodes.ptr[n]=nodes.ptr[either]
     true
+}
+# (provisional, D63: decided that a literal is a parameter; choosing a member by the argument's
+# value at run time is unasked) A family call whose argument is not known while compiling
+# picks its member by the value: `reason(c)` with `(_:200) => "OK"` beside `(code:int) => ...`
+# is `{ let a = c; if a =? 200 {reason(200)} else {reason(a)} }`, each branch the member a
+# literal there selects (overload_diagnostics cand_narrower), the wide member the rest. Only
+# when one wide member stands beside members differing from it at one parameter, each taking
+# literals there; a literal or constant argument stays static. -1 otherwise. O(members × values).
+let value_dispatched:dict<int64 bool>=[]
+call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> expected:int64):>int64=>$unsafe {
+    if decls.length <? 2 or args.length =? 0 or not dewy_at(nodes.ptr[n].pos) or value_dispatched.has(n) {return -1}
+    loop a in args {if nodes.ptr[a].kind =? 'namedarg' or has_flag(a NF_SPREAD) {return -1}}
+    let wide:ValueHookWord=-1
+    let narrow:array<int64>=[]
+    loop d in decls {
+        if decl_in_prelude(d) or nkids(d) not=? args.length {return -1}
+        let di=fn_sig_ensure(d)
+        let ps=decl_infos.ptr[di].sig.params
+        if ps.length not=? args.length or decl_infos.ptr[di].sig.generic {return -1}
+        let literal=false
+        loop t in ps {if dispatch_values(t).length >? 0 {literal=true}}
+        if literal {narrow.push(d)}
+        else {
+            if wide >=? 0 {return -1}
+            wide=d
+        }
+    }
+    if wide <? 0 or narrow.length =? 0 {return -1}
+    let wp=decl_infos.ptr[fn_sig_ensure(wide)].sig.params
+    let at:ValueHookWord=-1
+    loop d in narrow {
+        let ps=decl_infos.ptr[fn_sig_ensure(d)].sig.params
+        loop i in [0..ps.length) {
+            if prune(ValueHookWord(ps[i])) =? prune(ValueHookWord(wp[i])) {continue}
+            if dispatch_values(ps[i]).length =? 0 or (at >=? 0 and at not=? i) {return -1}
+            at=i
+        }
+    }
+    if at <? 0 {return -1}
+    let k=nodes.ptr[args[at]].kind
+    if k =? 'int_lit' or k =? 'str_lit' or k =? 'unary' {return -1}
+    let pos=nodes.ptr[n].pos
+    let fname=name_of(name)
+    let statements:array<int64>=[]
+    loop i in 0.. and a in args {statements.push(bc_let("$value{n}_{i}" a pos))}
+    let rest_args:array<int64>=[]
+    loop i in [0..args.length) {rest_args.push(bc_ident("$value{n}_{i}" pos))}
+    let rest=bc_call(fname rest_args pos)
+    value_dispatched[rest]=true
+    let choice=bc_block([bc_stmt(rest pos)] pos)
+    loop d in narrow {
+        let t=decl_infos.ptr[fn_sig_ensure(d)].sig.params[at]
+        loop v in dispatch_values(t) {
+            let call_args:array<int64>=[]
+            loop i in [0..args.length) {call_args.push(if i =? at {dispatch_literal(t v pos)} else {bc_ident("$value{n}_{i}" pos)})}
+            let test=bc_bin('eq' bc_ident("$value{n}_{at}" pos) dispatch_literal(t v pos) pos)
+            let branch=mk('if_' pos)
+            nodes.ptr[branch].a=int32(test)
+            nodes.ptr[branch].b=int32(bc_block([bc_stmt(bc_call(fname call_args pos) pos)] pos))
+            nodes.ptr[branch].c=int32(choice)
+            choice=bc_block([bc_stmt(branch pos)] pos)
+        }
+    }
+    statements.push(kid(choice 0))
+    let block=bc_block(statements pos)
+    nodes.ptr[n]=nodes.ptr[block]
+    check_expr(n expected)
+}
+# The literals a parameter type takes as values: an integer singleton's (or small set's)
+# integers, a string set's texts (as their index into str_sets, negated); none for others.
+dispatch_values=(t0:int64):>array<int64>=>$unsafe {
+    let t=prune(t0)
+    let set=str_set_of(t)
+    if set not=? 0 {
+        let out:array<int64>=[]
+        loop i in [0..str_sets[set].length) {out.push(-1 - i)}
+        return out
+    }
+    if types.ptr[t].kind not=? 'refined' or not is_int(prune(ValueHookWord(types.ptr[t].elem))) {return []}
+    let [known values]=int_intervals(t)
+    if not known or values.length =? 0 or values.length >? 16 {return []}
+    let out:array<int64>=[]
+    loop k in [0..values.length // 2) {
+        if values[2 * k + 1] - values[2 * k] >? 16 {return []}
+        loop v in [values[2 * k]..values[2 * k + 1]] {out.push(v)}
+    }
+    out
+}
+dispatch_literal=(t0:int64 v:int64 pos:int64):>int64=>$unsafe {
+    let set=str_set_of(prune(t0))
+    if set not=? 0 {return bc_str(str_sets[set].sorted()[-1 - v] pos)}
+    if v <? 0 {return bc_bin('minus' bc_int(0 pos) bc_int(-v pos) pos)}
+    bc_int(v pos)
 }

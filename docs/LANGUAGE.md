@@ -1382,7 +1382,11 @@ whose values hold it, ahead of a plain integer method, and the call has that
 method's result type; `(mode:'loud' ...)` and `(mode:'quiet' ...)` do the same for
 strings. A literal alone can be the one parameter: `0 => 0` is `(_:0) => 0`, so
 `fib = (0 => 0) & (1 => 1) & ((n:int):>int => fib(n - 1) + fib(n - 2))` (dictionary
-pairs use `->`). `loop m in members(U)` unrolls over a literal
+pairs use `->`). A literal argument goes to the narrowest member that takes it.
+**Provisional:** an argument known only at run time picks its member by its value, the
+literal member that takes it or else the wide one, so `fib(n - 1)` reaches `0 => 0` and
+`let c:int = 200` then `reason(c)` gives what `reason(200)` gives; a value known while
+compiling chooses statically. `loop m in members(U)` unrolls over a literal
 union's members in one order whatever the spelling (the integers rising, then the
 strings in text order), each typed as its own singleton, so `if text =? m return m` returns a `U`. As a value, `members(U)` is
 the array of those members in the same order, an `array<U>` unless its context gives the

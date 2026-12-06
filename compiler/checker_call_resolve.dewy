@@ -18,6 +18,7 @@ from p"literal_context.dewy" import (is_lit lit_default)
 from p"argument_order.dewy" import (exact_args rest_inst_binds)
 from p"rational_lookup.dewy" import (exact_members_for)
 from p"overload_diagnostics.dewy" import (cand_narrower generic_specificity written_int_param call_tie_error)
+from p"checks_value_hooks.dewy" import (call_value_dispatch value_dispatched)
 from p"default_arguments.dewy" import (default_arg default_uses_params)
 from p"call_wait_inference.dewy" import (expected_binds)
 from p"partial_checks.dewy" import (finish_partial)
@@ -361,6 +362,10 @@ rfc_exact_family_slow=(n:CRWord name:CRWord decls0:array<int64> args0:array<int6
 }
 
 resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expected:CRWord closure:CRWord=0 ufcs:bool=false):>CRWord=>$unsafe {
+    if decls.length >? 1 and closure =? 0 and not ufcs {
+        let dispatched=call_value_dispatch(n name decls args expected)
+        if dispatched >=? 0 {return dispatched}
+    }
     if rational_module_found >=? 0 and exact_family_name(name) {
         return rfc_exact_family_slow(n name decls args expected closure ufcs)
     }
@@ -553,8 +558,11 @@ rfc_pick_best=(n:CRWord name:CRWord args:array<int64> @cands:array<Cand> @first:
     # (`_:200` beside `code:int`, `'loud'` beside `string`: a tie the narrower member settles,
     # overload_diagnostics cand_narrower, D63)
     if not decl_in_prelude(cands.ptr[best].decl) {
+        # (the rest of a run-time choice, call_value_dispatch, is the wide member's)
+        let wide=value_dispatched.length >? 0 and value_dispatched.has(n)
         loop ci in [0..cands.length) and cd in cands {
-            if ci not=? best and cd.cost =? cands.ptr[best].cost and cand_narrower(cd cands.ptr[best]) {best=ci}
+            if ci =? best or cd.cost not=? cands.ptr[best].cost {continue}
+            if (not wide and cand_narrower(cd cands.ptr[best])) or (wide and cand_narrower(cands.ptr[best] cd)) {best=ci}
         }
         call_tie_error(n name args cands best)
     }

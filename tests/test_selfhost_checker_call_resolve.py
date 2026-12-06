@@ -110,6 +110,8 @@ call_rejection_text = (failure: mut CallFailure): events.push("rejections:{failu
 call_tie_error = (n: int, name: int, xs: int[], cands: Cand[], best: int): events.push("ties:{best}")
 generic_specificity = (cd: Cand) -> int: 0
 cand_narrower = (a: Cand, b: Cand) -> bool: false
+call_value_dispatch = (n: int, name: int, decls: int[], args: int[], expected: int) -> int: -1
+value_dispatched: {int: bool} = {}
 call_no_candidate = (n: int, name: int, ds: int[], xs: int[], expected: int, ufcs: bool, recv: bool, failure: mut CallFailure) -> int:
     print(events); print("no-candidate:{failure.last_err_arg}:{recv}"); exit(31)
     0
