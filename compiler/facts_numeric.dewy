@@ -436,6 +436,37 @@ fact_scaled_division=(@s:FactState n:NumericWord a:NumericWord b:NumericWord flo
     }
     0
 }
+# Whether state s proves v != k (an integer constant k), from v's interval or an
+# assumed `v != k` / `not (v == k)` comparison. Demand-only O(|s.ids|).
+fact_ne_const=(s:FactState v:NumericWord k:NumericWord):>bool=>$unsafe {
+    if v =? 0 {return false}
+    let b=fact_bound(s v)
+    if not b.wide and (b.hi <? k or b.lo >? k) {return true}
+    if k =? 0 and b.nz {return true}
+    if s.cmp_mask =? 0 {return false}
+    let nids:NumericWord=s.ids.length
+    let idp=s.ids.ptr
+    let bp=s.bounds.ptr
+    let tp=fact_terms.ptr
+    loop i in [NumericWord(0)..nids) {
+        let blo:NumericWord=bp[i].lo
+        if blo not=? NumericWord(bp[i].hi) or (blo & (-2)) not=? 0 {continue}
+        let term=tp + idp[i]
+        let top=term[0].op
+        if not (top =? 'ne' and blo =? 1 or top =? 'eq' and blo =? 0) {continue}
+        let ta=NumericWord(term[0].a)
+        let tb=NumericWord(term[0].b)
+        if ta =? v and tb not=? 0 {
+            let ob=fact_bound(s tb)
+            if not ob.wide and ob.lo =? k and ob.hi =? k {return true}
+        }
+        else if tb =? v and ta not=? 0 {
+            let ob=fact_bound(s ta)
+            if not ob.wide and ob.lo =? k and ob.hi =? k {return true}
+        }
+    }
+    false
+}
 fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericWord floor:bool):>NumericWord=>{
     let x=fact_bound(s a)
     let y=fact_bound(s b)
@@ -474,14 +505,52 @@ fact_floor=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord b:NumericW
     else if kind =? 1 and y.hi <? 0 {
         # The four corners bound division on a strictly negative denominator
         # interval. MIN / -1 is outside the host domain: decline, never wrap.
-        if not fact_host_endpoint(s b false) {return fact_unmodeled(@s n 'unsupported')}
-        if x.lo =? FACT_MIN and y.hi =? -1 {return fact_unmodeled(@s n 'unsupported')}
-        let ll=fact_quotient(x.lo y.lo floor)
-        let lh=fact_quotient(x.lo y.hi floor)
-        let hl=fact_quotient(x.hi y.lo floor)
-        let hh=fact_quotient(x.hi y.hi floor)
+        let y_hi:NumericWord=y.hi
+        if y_hi =? -1 and fact_ne_const(s b (-1)) {y_hi=-2}
+        if y.lo >? y_hi {return fact_unmodeled(@s n 'unsupported')}
+        if x.lo =? FACT_MIN and y_hi =? -1 {return fact_unmodeled(@s n 'unsupported')}
+        let finite_lo=fact_host_endpoint(s b false)
+        let ll=if finite_lo {fact_quotient(x.lo y.lo floor)} else if x.lo >? 0 and floor {-1} else {0}
+        let hl=if finite_lo {fact_quotient(x.hi y.lo floor)} else if x.hi >? 0 and floor {-1} else {0}
+        let lh=fact_quotient(x.lo y_hi floor)
+        let hh=fact_quotient(x.hi y_hi floor)
         let low=min(min(ll lh) min(hl hh))
         let high=max(max(ll lh) max(hl hh))
+        return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=ntype(n)))
+    }
+    else if kind =? 1 and y.lo <=? 0 and y.hi >=? 0 and not open_top and fact_host_finite(s a) and (y.nz or fact_ne_const(s b 0)) {
+        # A nonzero divisor spanning zero splits into [y.lo, -1] (or -2 when b != -1)
+        # and [1, y.hi]. Hull the active sides; MIN / -1 still declines.
+        let neg_hi:NumericWord=if fact_ne_const(s b (-1)) {-2} else {-1}
+        let has_neg=y.lo <=? neg_hi
+        let has_pos=y.hi >=? 1
+        if not has_neg and not has_pos {return fact_unmodeled(@s n 'unsupported')}
+        if has_neg and x.lo =? FACT_MIN and neg_hi =? -1 {return fact_unmodeled(@s n 'unsupported')}
+        let low:NumericWord=FACT_MAX
+        let high:NumericWord=FACT_MIN
+        if has_neg {
+            let finite_lo=fact_host_endpoint(s b false)
+            let ll=if finite_lo {fact_quotient(x.lo y.lo floor)} else if x.lo >? 0 and floor {-1} else {0}
+            let hl=if finite_lo {fact_quotient(x.hi y.lo floor)} else if x.hi >? 0 and floor {-1} else {0}
+            let lh=fact_quotient(x.lo neg_hi floor)
+            let hh=fact_quotient(x.hi neg_hi floor)
+            low=min(min(ll lh) min(hl hh))
+            high=max(max(ll lh) max(hl hh))
+        }
+        if has_pos {
+            let finite_hi=fact_host_endpoint(s b true)
+            let pl=if finite_hi {fact_quotient(x.lo y.hi floor)} else if x.lo <? 0 and floor {-1} else {0}
+            let ph=if finite_hi {fact_quotient(x.hi y.hi floor)} else if x.hi <? 0 and floor {-1} else {0}
+            let plo=min(min(x.lo pl) min(x.hi ph))
+            let phi=max(max(x.lo pl) max(x.hi ph))
+            if has_neg {
+                low=min(low plo)
+                high=max(high phi)
+            } else {
+                low=plo
+                high=phi
+            }
+        }
         return fact_new(@s FactBound(low high low >? 0 or high <? 0) FactTerm(type=ntype(n)))
     }
     else if kind =? 2 and floor and y.hi <? 0 {
