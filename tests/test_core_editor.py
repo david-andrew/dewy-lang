@@ -263,12 +263,12 @@ const text=r"""
 fake=()=>0
 """
 # missing=()=>0
-éclair=()=>42
+δclair=()=>42
 unfinished=()=>{
 '''
     expected = [('answer', 14), ('state', 13), ('Point', 23), ('Alias', 5),
                 ('Box', 23), ('identity', 12), ('main', 12), ('text', 14),
-                ('éclair', 12), ('unfinished', 12)]
+                ('δclair', 12), ('unfinished', 12)]
     client = Client(Path(value).resolve(strict=True), tmp_path)
     try:
         # Outline navigation remains available while the final function is unfinished.
@@ -432,7 +432,7 @@ def test_dewy_hover_type_spelling(tmp_path, declarations, body, name, expected):
      {'helper': 'helper=(@value:int64 amount:int64=2):>void'}, []),
     ('from p"support.jo" import answer\nmain=()=>{ans§}',
      {'answer': 'answer=(x:int64 n:int64=2):>int64'}, []),
-    ('main=()=>{let café=[value=42] let text="🙂 {café.§}" return 42}', {'value': 'int'}, []),
+    ('main=()=>{let cafδ=[value=42] let text="🙂 {cafδ.§}" return 42}', {'value': 'int'}, []),
     ('main=()=>42 # ans§', {}, ['printl', 'struct']),
     ('main=()=>{let text="ans§" return 42}', {}, ['printl', 'struct']),
     ('main=()=>{let text=r"{ans§}" return 42}', {}, ['printl']),
@@ -482,7 +482,7 @@ def test_dewy_completions(tmp_path, text, wanted, absent):
     'main=()=>{\nlet xs=[20 22]\nloop §x in xs {\nloop x in [0..2) {printl(x)}\nx+=1\n}\nreturn 42}',
     'main=()=>{let game=[items=[[hp=20] [hp=22]]] loop §item in game.items {item.hp+=1} return 42}',
     'main=()=>{let xs:array<int64 length=2>=[20 22] loop §x in xs {x+=1} return 42}',
-    'main=()=>{let text="🙂" let xs=[20 22] loop §café in xs {café+=1} return 42}',
+    'main=()=>{let text="🙂" let xs=[20 22] loop §cafδ in xs {cafδ+=1} return 42}',
     'main=()=>{let xs=[20 22] loop §x in xs # stored values\n{x+=1} return 42}',
 ])
 def test_dewy_mutable_loop_quickfix(tmp_path, marked):

@@ -7,8 +7,11 @@ import pytest
 from tests.support import compiler  # noqa: F401
 
 SOURCES = {
-    'main.dewy': 'main=():>void=>{\n    let é=1\n    let x=é+é\n    let y=é .+= 2\n    let z=é**é\n'
-                 '    printl(x+中 y**é z.+=😀)\n}\n',
+    'main.dewy': 'main=():>void=>{\n    let δ=1\n    let x=δ+δ\n    let y=δ .+= 2\n    let z=δ**δ\n'
+                 '    printl(x+Δ y**δ z.+=ω)\n}\n',
+    # (characters no name may hold: a lexer error, not a panic)
+    'not_names.dewy': 'main=():>void=>{\n    let é=1\n    let x=é+é\n    let y=é .+= 2\n    let z=é**é\n'
+                      '    printl(x+中 y**é z.+=😀)\n}\n',
     'legacy.jo': 'main = () -> int:\n    é = 1\n    x = é+é\n    z = é**é\n    return x+中\n',
     'stray.dewy': b'a=1\n\x80=2\nx=a+\x80 +\xbf\nb=a**\xc3\n',
 }
@@ -22,7 +25,7 @@ def test_fmt_does_not_panic(compiler, tmp_path, name):
     for arguments in (['fmt', str(path)], ['fmt', '--check', str(path)]):
         done = subprocess.run([compiler, *arguments], capture_output=True, timeout=60, cwd=tmp_path)
         message = done.stderr.decode('utf-8', 'replace')
-        assert done.returncode >= 0 and 'panic' not in message, message
+        assert done.returncode >= 0 and 'panic' not in message.replace(str(path), ''), message
 
 
 PATTERNS = {
@@ -40,4 +43,4 @@ def test_format_patterns_do_not_panic(compiler, tmp_path, name):
     path.write_bytes(source if isinstance(source, bytes) else source.encode())
     done = subprocess.run([compiler, str(path)], capture_output=True, timeout=60, cwd=tmp_path)
     message = done.stderr.decode('utf-8', 'replace')
-    assert done.returncode >= 0 and 'panic' not in message, message
+    assert done.returncode >= 0 and 'panic' not in message.replace(str(path), ''), message
