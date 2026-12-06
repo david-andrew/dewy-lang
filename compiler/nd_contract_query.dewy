@@ -88,6 +88,7 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__nd_full")]=17
         fact_nd_names[intern("__pnd_full")]=17
         fact_nd_names[intern("__pnd_wrap")]=17
+        fact_nd_names[intern("stack")]=18
         fact_nd_names[intern("__pnd_not")]=119
         fact_nd_names[intern("__pnd_repack_to_pnd")]=119
         fact_nd_names[intern("__pnd_repack_to_nd")]=119
@@ -177,6 +178,11 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
     }
     if kind =? 119 {return if (nkids(n) =? 1 or nkids(n) =? 2) and is_nd_jo {kind} else {0}}
     if kind =? 17 {return if nkids(n) >=? 2 and nkids(n) <=? 4 and is_nd_jo {kind} else {0}}
+    if kind =? 18 {
+        if nkids(n) not=? 1 or is_nd_jo {return 0}
+        let arg=representation_type(ntype(kid(n 0)))
+        return if tkind(arg) =? 'array' and tkind(representation_type(telem(arg))) =? 'array' {kind} else {0}
+    }
     if kind =? 116 {return if nkids(n) =? 4 {kind} else {0}}
     if kind =? 117 {return if nkids(n) =? 1 and is_nd_jo {kind} else {0}}
     if kind <=? 3 {return if is_nd(representation_type(ntype(n))) {kind} else {0}}
@@ -313,6 +319,10 @@ nd_query_mutable_check=(n:NdQueryWord @s:FactState values:array<int64>):>void=>$
 nd_query_reads_only=(n:NdQueryWord):>bool=>{
     let k=nd_query_call(n)
     if k =? 160 or k =? 163 or k =? 166 or k =? 169 {return true}
+    if k =? 18 {
+        let cell=telem(representation_type(telem(representation_type(ntype(kid(n 0))))))
+        return not ownership_type(cell) and effect_share(cell)
+    }
     if k =? 118 or k >=? 4 and k <=? 16 or k >=? 100 and k <=? 105 or k >=? 114 and k <=? 117 or k >=? 120 and k <=? 122 or k =? 130 or k =? 131 or k =? 140 or k =? 141 or k =? 150 or k =? 154 or k =? 155 {return true}
     k =? 110 and effect_share(nd_elem(representation_type(ntype(kid(n 0)))))
 }
