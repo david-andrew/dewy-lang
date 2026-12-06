@@ -1285,9 +1285,14 @@ rd_dc_atom=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
         return n
     }
     if (((op =? 'plus') or (op =? 'minus')) or (op =? 'kw_not')) {
+        let rhs_at:int64=reader_ctx.at
+        let double_prefix:bool=(((op =? 'minus') or (op =? 'plus')) and (reader_ctx.tokens.ptr[rhs_at].symbol =? op) and (not reader_ctx.tokens.ptr[rhs_at].space) and (not reader_ctx.tokens.ptr[rhs_at].newline) and ((at =? 0) or (reader_ctx.tokens.ptr[at - 1].symbol not=? op) or tok_p[0].space or tok_p[0].newline))
         let e:int64=rd_dc_expr(@reader_ctx @reader_nodes dn_prefix_power(op false))
         if (e =? 0) {
             return 0
+        }
+        if double_prefix {
+            rd_dc_double_prefix_habit(@reader_ctx op rhs_at pos);
         }
         let ep=reader_nodes.ptr + e
         if (((op =? 'minus') and (ep[0].kind =? 'int_lit')) and (node_aux2(ep[0].op_ext) =? 0)) {
@@ -14679,6 +14684,20 @@ rd_dc_octal_habit=(@reader_ctx:ParserContext start:int64 stop:int64 pos:int64):>
     let raw:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source start stop)
     let trimmed:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source t0 stop)
     rd_dc_habit_warn(@reader_ctx pos "leading zero in `{raw}` is decimal `{trimmed}`, not octal: write `0o{trimmed}` for octal, or `{trimmed}` for decimal");
+}
+
+# Habit #6: adjacent prefix `--x` / `++x` (double unary op, not decrement/increment).
+rd_dc_double_prefix_habit=(@reader_ctx:ParserContext op:DewyToken rhs_at:int64 pos:int64):>void=>$unsafe {
+    if (rhs_at + 1) >=? reader_ctx.at {return}
+    let inner_start:int64=reader_ctx.tokens.ptr[rhs_at + 1].start
+    let inner_stop:int64=reader_ctx.tokens.ptr[int64<overflow='wrap'>(reader_ctx.at) - 1].stop
+    if inner_stop <=? inner_start {return}
+    let x_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source inner_start inner_stop)
+    if op =? 'minus' {
+        rd_dc_habit_warn(@reader_ctx pos "`--{x_txt}` is double negation `-(-{x_txt})`, not decrement: write `{x_txt} -= 1` to decrement, or `-(-{x_txt})` to keep this meaning");
+    } else {
+        rd_dc_habit_warn(@reader_ctx pos "`++{x_txt}` is double unary plus `+(+{x_txt})`, not increment: write `{x_txt} += 1` to increment, or `+(+{x_txt})` to keep this meaning");
+    }
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {
