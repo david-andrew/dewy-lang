@@ -39,8 +39,12 @@ sink_written=(d:int64):>bool=>$unsafe {
 pack_written=(f:int64 tn:int64):>void=>$unsafe {
     let n=pack_result_count(tn)
     if n =? 0 {return}
-    # (values of different types, `:>(int string)`, are returned as one group, as a binding
-    # holds it, decided 2026-12-06; values of one type stay expressed one by one)
+    # (values returned with `return a, b` or `return (a b)`, or values of different types,
+    # `:>(int string)`, are returned as one group, as a binding holds it, decided 2026-12-06;
+    # same-type bodies without `return` stay expressed one by one)
+    let decl=SNWord(fns.ptr[f].decl)
+    let body=if fns.ptr[f].body not=? 0 {SNWord(fns.ptr[f].body)} else if decl not=? 0 {SNWord(nodes.ptr[decl].b)} else {0}
+    if body not=? 0 and has_value_return(body) {return}
     # (an instance's result is settled first, its type parameters substituted, `:>(T T)`)
     let t=prune(if fns.ptr[f].ret not=? 0 {SNWord(fns.ptr[f].ret)} else {resolve_result_type(tn)})
     if types.ptr[t].kind =? 'tuple' {
