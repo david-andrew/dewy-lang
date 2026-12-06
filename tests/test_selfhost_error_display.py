@@ -23,10 +23,10 @@ ASSERTS = '''main = ():>void => {
 }
 '''
 
-# (the lexer corpus's generated-14: an error on a line holding bytes that are not UTF-8, its
-# start inside no character; the Jo original showed the line's bytes as they are)
+# (the lexer corpus's generated-14: an error on a line holding a byte that is not UTF-8, in a string
+# so that no name holds it; the Jo original showed the line's bytes as they are)
 GENERATED_14 = (b'ab {}]:\t{#[\'{\n<9}a\t#\'b"({a\t(b:?]>_?b(\'\xff(:"<#\\\'[a0# "[#0\xff(:\t\xff{a: \t"<('
-                b'\n\x80<><(c<".<')
+                b'\n"\x80"<><(c<".<')
 
 # (a caret after multi-byte characters, and an assert's condition holding them)
 WIDE = 'main = ():>void => {\n    let s = "é…"\n    $runtime_assert(s =? "ü" or s.length =? 9)\n    let x:int64 = "µ" + 1\n}\n'
