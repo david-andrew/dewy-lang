@@ -26,7 +26,7 @@ from p"checker_receivers.dewy" import (xs_field xs_index)
 from p"checker_variants.dewy" import xv_check
 from p"checker_type_apply.dewy" import xa_check
 from p"checker_unary.dewy" import xu_check
-from p"checker_logic.dewy" import xg_check
+from p"checker_logic.dewy" import (xg_check xg_bool_rhs)
 from p"checker_type_tests.dewy" import xi_check
 from p"checker_optional.dewy" import xo_check
 from p"checker_aggregates.dewy" import xr_check
@@ -1020,7 +1020,17 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let tb:XEWord=0
     np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let bk=np[b].kind
-    if bk =? 'none_lit' or bk =? 'null_lit' or bk =? 'dotname' {
+    if (op =? 63 or op =? 64) and tp[ta].kind =? 'bool_' {
+        tb=xg_bool_rhs(n op =? 63)
+        np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+        a=XEWord(np[n].a)
+        b=XEWord(np[n].b)
+        tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+        if tp[tb].kind =? 'bool_' {
+            np[n].kind=if op =? 63 {'and_'} else {'or_'}
+            return xl_finish(n xe_bool_type[0] expected)
+        }
+    } else if bk =? 'none_lit' or bk =? 'null_lit' or bk =? 'dotname' {
         let tb0=XEWord(check_expr(b ta))
         tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
         tb=if (XEWord(tp[tb0].flags) & 1) =? 0 {tb0} else {tu_prune(tb0)}
@@ -1138,6 +1148,17 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 if is_cmp and bk0 =? 'int_lit' {
                     if XE_BIN_OK[((np + a) as ptr<uint8>)[0]] =? uint8(2) {h=xe_binary_cmp_hint(a b h)}
                 }
+            } else if (op =? 63 or op =? 64) and tk =? 'bool_' {
+                let tb=xg_bool_rhs(n op =? 63)
+                np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
+                a=XEWord(np[n].a)
+                b=XEWord(np[n].b)
+                tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
+                if tp[tb].kind =? 'bool_' {
+                    np[n].kind=if op =? 63 {'and_'} else {'or_'}
+                    return xl_finish(n xe_bool_type[0] expected)
+                }
+                return xe_binary_finish_slow(n expected op a b ta tb hint is_cmp qflags)
             }
             let it=xe_int_type[0]
             let ut=xe_u64_type[0]

@@ -1,0 +1,63 @@
+let calls = 0
+bump = (v:bool):>bool => { calls += 1; v }
+bump_int = (v:int):>int => { calls += 1; v }
+
+A:type = [x:int]
+B:type = [y:int]
+AB:type = A & B
+
+check_opt = (x:int | none y:int | none):>int => {
+    let ok = (x isnt? none) & (x >? 0)
+    let ok2 = (x is? none) | (x >? 0)
+    if (x isnt? none) & (y isnt? none) {
+        return x + y + (if ok {1} else {0}) + (if ok2 {10} else {0})
+    }
+    0
+}
+
+main = () => {
+    # literal LHS (slow path)
+    let r1 = false & bump(true)
+    let r2 = true | bump(false)
+    printl"{r1} {r2} {calls}"
+
+    # variable LHS (fast path)
+    let f = false
+    let t = true
+    let r3 = f & bump(true)
+    let r4 = t | bump(false)
+    printl"{r3} {r4} {calls}"
+
+    # conditions
+    if false & bump(true) { printl"bad1" }
+    if f & bump(true) { printl"bad2" }
+    if true | bump(false) { printl"ok1 {calls}" }
+    if t | bump(false) { printl"ok2 {calls}" }
+
+    # non-short-circuiting branch runs RHS
+    let r5 = true & bump(true)
+    let r6 = false | bump(true)
+    printl"{r5} {r6} {calls}"
+
+    # compound &= and |= on bools short-circuit
+    let a = false
+    a &= bump(true)
+    let b = true
+    b |= bump(false)
+    printl"{a} {b} {calls}"
+    a |= bump(true)
+    b &= bump(false)
+    printl"{a} {b} {calls}"
+
+    # integer bitwise & and | stay eager
+    let m1 = 0 & bump_int(7)
+    let m2 = -1 | bump_int(3)
+    printl"{m1} {m2} {calls}"
+
+    # narrowing through & and |
+    printl"{check_opt(3 4)} {check_opt(none 4)}"
+
+    # type intersection stays intact
+    let p:AB = [x=2 y=5]
+    printl"{p.x + p.y}"
+}
