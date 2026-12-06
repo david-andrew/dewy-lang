@@ -1,0 +1,50 @@
+$runtime_checks
+
+# Other-language habit warnings (D66): default on, silenced locally or by
+# `$no_habit_warnings`, always warnings even under `$bulletproof`.
+# Parser-phase warnings buffer here so speculative parse backtracks can undo
+# them and so block/module `$no_habit_warnings` scopes are applied before emit.
+# O(1) when empty (0 allocations on ordinary code).
+from p"directive_ops.dewy" import (dir_no_habit_warnings)
+from p"source_warnings.dewy" import (warn)
+from p"util.jo" import (pos_in_lib)
+
+HabitWord:type=int64<overflow='wrap'>
+
+let hw_pending_pos:array<int64>=[]
+let hw_pending_msg:array<string>=[]
+
+habit_warn=(pos:int64 msg:string):>void=>{
+    if pos_in_lib(pos) {return}
+    if dir_no_habit_warnings(pos) {return}
+    warn(pos msg)
+}
+
+hw_queue_len=():>int64=>{
+    hw_pending_pos.length
+}
+
+hw_queue_push=(pos:int64 msg:string):>int64=>{
+    let prev=hw_pending_pos.length
+    hw_pending_pos.push(pos)
+    hw_pending_msg.push(msg)
+    prev
+}
+
+hw_queue_truncate=(n:int64):>void=>{
+    if hw_pending_pos.length >? n {
+        hw_pending_pos.truncate(n)
+        hw_pending_msg.truncate(n)
+    }
+}
+
+hw_queue_flush=(mark:int64=0):>void=>{
+    if hw_pending_pos.length <=? mark {return}
+    let i=mark
+    loop i <? hw_pending_pos.length {
+        habit_warn(hw_pending_pos[i] hw_pending_msg[i])
+        i += 1
+    }
+    hw_pending_pos.truncate(mark)
+    hw_pending_msg.truncate(mark)
+}

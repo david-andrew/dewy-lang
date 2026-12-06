@@ -46,6 +46,7 @@ const DC_TOTALDICT:int64=8
 const DN_EDIT_BIGINT:int64=(-1099511627776)
 const DN_EDIT_LIVE:int64=(-1125899906842624)
 const DN_EDIT_METHODS:int64=(-36028797018963968)
+const DN_EDIT_HABIT:int64=(-72057594037927936)
 const NF_AT:int64=2147483648
 const NF_BROADCAST:int64=16384
 const NF_COMPREHENSION:int64=67108864
@@ -14615,6 +14616,9 @@ rd_dn_edits_undo=(@reader_ctx:ParserContext mark:int64=0 kept:bool=false):>void=
             if kept {
                 at = 0
             }
+            else if (at <=? DN_EDIT_HABIT) {
+                reader_ctx.stores.host[0].habit_warn_truncate((int64<overflow='wrap'>(DN_EDIT_HABIT) - int64<overflow='wrap'>(at)));
+            }
             else if (at <=? DN_EDIT_METHODS) {
                 reader_ctx.stores.host[0].g_dewy_methods_truncate((int64<overflow='wrap'>(DN_EDIT_METHODS) - int64<overflow='wrap'>(at)));
             }
@@ -14634,6 +14638,14 @@ rd_dn_edits_undo=(@reader_ctx:ParserContext mark:int64=0 kept:bool=false):>void=
         i = (int64<overflow='wrap'>(i) - 1)
     }
     rd_dn_edits_clear(@reader_ctx mark);
+}
+
+rd_dc_habit_warn=(@reader_ctx:ParserContext pos:int64 msg:string):>void=>$unsafe {
+    let prev:int64=reader_ctx.stores.host[0].habit_warn_push(pos msg)
+    if reader_ctx.reader.dn_edits_on {
+        reader_ctx.reader.dn_edit_at.push((int64<overflow='wrap'>(DN_EDIT_HABIT) - prev));
+        reader_ctx.reader.dn_edit_was.push(DewyLexeme['eof' 0 0 0 false false]);
+    }
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {

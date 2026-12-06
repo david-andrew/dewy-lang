@@ -143,8 +143,11 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     let h=ref_at(d off)
     if not h.found {
         loop diag in docs[d].res.diags {
-            if diag.path =? docs[d].path and diag.off =? off and contains(diag.msg "help:") {
-                return lsp_reply(id "\{\"contents\":\{\"kind\":\"plaintext\",\"value\":{json_quote(diag.msg)}\}\}")
+            if diag.path =? docs[d].path and (diag.warning or contains(diag.msg "help:")) {
+                let dend=name_end(docs[d].text diag.off)
+                if diag.off =? off or (off >=? diag.off and off <? dend) {
+                    return lsp_reply(id "\{\"contents\":\{\"kind\":\"plaintext\",\"value\":{json_quote(diag.msg)}\}\}")
+                }
             }
         }
         return lsp_reply(id "null")
@@ -192,6 +195,15 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     # (the name's declaration shows its first form)
     let shown:LspTextWord=max(x.form 0)
     if forms.length >=? 4 {md="{md}\n---\n{other_forms(forms shown language forms_fitting(d off forms shown))}"}
+    loop diag in docs[d].res.diags {
+        if diag.path =? docs[d].path and diag.warning {
+            let dend=name_end(docs[d].text diag.off)
+            if diag.off =? off or diag.off =? x.off or (off >=? diag.off and off <? dend) {
+                md="{md}\n---\nWarning: {diag.msg}"
+                break
+            }
+        }
+    }
     lsp_reply(id "\{\"contents\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}\}")
 }
 # Which of a family's forms the call of the name at off fits, by what it says (lsp_forms.dewy):
