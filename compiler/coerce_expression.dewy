@@ -1,5 +1,6 @@
 $runtime_checks
 from p"checker_call_queries.dewy" import (collect_fns)
+from p"collection_checks.dewy" import (comprehension_binding)
 from p"function_value_checks.dewy" import (fn_value)
 from p"literal_number_forms.dewy" import (word_rational_source)
 from p"source_warnings.dewy" import (warn)
@@ -690,6 +691,29 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
                 why=" (an array's elements are not converted one by one: give it its type where it is made, `let {named}:{dt(to)} = ...`, so its elements are {dt(te)} from the start)"
             }
             else {why=" (each element must be {dt(te)} when the array is built)"}
+        }
+        else if tkind(fe) =? 'array' and tkind(te) =? 'fixed' {
+            let fee=telem(prune(fe))
+            let tee=telem(prune(te))
+            if type_eq(prune(fee) prune(tee)) or can_coerce(0 fee tee) {
+                if nodes.ptr[n].kind =? 'ident' {
+                    let named=name_of(CoerceExpressionWord(nodes.ptr[n].name))
+                    if comprehension_binding(n) {why=" (growable rows cannot become fixed-length rows: annotate `{named}:{dt_named(to)} = ...`, or return the comprehension directly)"}
+                    else {why=" (growable rows cannot become fixed-length rows: annotate `{named}:{dt_named(to)} = ...` where it is made)"}
+                }
+                else {why=" (each row must have fixed length {fixed_len(te)} when the array is built)"}
+            }
+        }
+    }
+    if dewy and (why as array<uint8>).length =? 0 and fk =? 'array' and tk =? 'fixed' {
+        let fee=telem(prune(source_type))
+        let tee=telem(prune(to))
+        if type_eq(prune(fee) prune(tee)) or can_coerce(0 fee tee) {
+            if nodes.ptr[n].kind =? 'ident' {
+                let named=name_of(CoerceExpressionWord(nodes.ptr[n].name))
+                if comprehension_binding(n) {why=" (a growable array cannot become fixed-length {dt_named(to)}: annotate `{named}:{dt_named(to)} = ...`, or return the comprehension directly)"}
+                else {why=" (a growable array cannot become fixed-length {dt_named(to)}: annotate `{named}:{dt_named(to)} = ...` where it is made)"}
+            }
         }
     }
     # (`let g:array<int length=[n n]> = f`, f an array of float64: an n-dimensional

@@ -1,0 +1,64 @@
+# An annotated function return flows back to an unannotated collection local
+# that is only returned (direct, tail, tuple, branched, optional, error union).
+Vec3:type = array<int length=3>
+Fail:type = type of error
+
+shift_ret = (pts:array<Vec3> dx:int):>array<Vec3> => {
+    placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+    return placed
+}
+
+shift_tail = (pts:array<Vec3> dx:int):>array<Vec3> => {
+    placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+    placed
+}
+
+shift_tuple = (pts:array<Vec3> dx:int):>(bool Vec3 array<Vec3>) => {
+    if pts.length >? 0 {
+        placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+        return true, [dx 0 0], placed
+    }
+    return false, [0 0 0], []
+}
+
+shift_branch = (pts:array<Vec3> dx:int):>array<Vec3> => {
+    placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+    if dx not=? 0 {
+        return placed
+    }
+    return pts
+}
+
+shift_opt = (pts:array<Vec3> dx:int):>array<Vec3>? => {
+    if pts.length =? 0 return none
+    placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+    return placed
+}
+
+shift_err = (pts:array<Vec3> dx:int):>array<Vec3> | Fail => {
+    if pts.length =? 0 return Fail[]
+    placed = [loop p in pts [p[0] + dx p[1] p[2]]]
+    return placed
+}
+
+make_lit = ():>array<Vec3> => {
+    pts = [[1 2 3] [4 5 6]]
+    return pts
+}
+
+make_vec = (x:int):>Vec3 => {
+    v = [x x + 1 x + 2]
+    return v
+}
+
+main = () => {
+    pts = make_lit()
+    printl(shift_ret(pts 10))
+    printl(shift_tail(pts 20))
+    (ok off shifted) = shift_tuple(pts 30)
+    printl"{ok} {off} {shifted}"
+    printl(shift_branch(pts 5))
+    printl(shift_opt(pts 1) ?? [])
+    printl(shift_err(pts 2) or_throw)
+    printl(make_vec(7))
+}

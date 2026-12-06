@@ -1,13 +1,16 @@
 $runtime_checks
 from p"checker_expr.dewy" import lookup
-from p"check.jo" import (locals syms universe)
-from p"ast.jo" import (NF_RDONLY NF_U64 NF_UNSCOPED has_flag kid nkids nodes)
+from p"check.jo" import (fns locals syms universe)
+from p"ast.jo" import (NF_RDONLY NF_U64 NF_UNSCOPED TUPLE_VALUES has_flag kid nkids nodes)
+from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import fatal
+from p"error_ops.dewy" import (exception_member)
 from p"node_store.dewy" import node_op
+from p"numeric_library_types.dewy" import (is_nd)
 from p"integer_conversions.dewy" import int_fits
 from p"refine_metadata.dewy" import representation_type
-from p"type_ops.dewy" import (dt get_struct_inst mk_array mk_var)
-from p"types.jo" import (T_BOOL T_FLOAT T_MATH_INT T_STR fields is_int structs telem tkind type_eq types)
+from p"type_ops.dewy" import (dt get_struct_inst is_values mk_array mk_var)
+from p"types.jo" import (T_BOOL T_FLOAT T_MATH_INT T_STR fields is_int is_union prune structs targ telem tkind type_eq types union_members)
 from p"util.jo" import (err_notes intern name_of)
 from p"checker_state.dewy" import (prelude_sym)
 
@@ -253,4 +256,257 @@ dict_hint_type=(key:ListWord value:ListWord):>int64=>$unsafe {
     let vk=if value =? 0 {'nil'} else {nodes.ptr[value].kind}
     let vt=if vk =? 'int_lit' {T_MATH_INT} else if vk =? 'str_lit' {T_STR} else if vk =? 'bool_lit' {T_BOOL} else if vk =? 'float_lit' {T_FLOAT} else {mk_var()}
     get_struct_inst(ListWord(syms.ptr[map].ref) [key vt])
+}
+
+# An annotated function return flows back to an unannotated collection local that is
+# only returned (and never mutated, indexed, reassigned, captured, or read elsewhere).
+# Demand-driven: runs only for unannotated comprehension/array/parallel locals inside
+# functions with an explicit return annotation containing a directable collection type.
+# Complexity: O(remaining AST nodes in the enclosing block), exiting on first non-return use.
+return_success_type=(ret0:ListWord):>int64=>$unsafe {
+    let r=prune(ret0)
+    if r =? 0 {return 0}
+    let k=tkind(r)
+    if k =? 'var' or k =? 'void_' {return 0}
+    if k =? 'opt' {return prune(telem(r))}
+    if is_union(r) {
+        let found:ListWord=0
+        loop m in union_members(r) {
+            let pm=prune(m)
+            let pk=tkind(pm)
+            if exception_member(pm) or pk =? 'none_lit' or pk =? 'void_' {continue}
+            if found not=? 0 {return 0}
+            found=pm
+        }
+        return found
+    }
+    r
+}
+
+return_directable_type=(t0:ListWord empty_lit:bool):>bool=>$unsafe {
+    let t=prune(t0)
+    if t =? 0 or (ListWord(types.ptr[t].flags) & 1) not=? 0 {return false}
+    let rep=representation_type(t)
+    let k=tkind(rep)
+    if k =? 'array' or k =? 'fixed' or is_nd(rep) {return true}
+    empty_lit and is_map_type(rep)
+}
+
+return_has_directable=(ret:ListWord empty_lit:bool):>bool=>$unsafe {
+    if is_values(ret) {
+        loop i in [0..ListWord(types.ptr[ret].nargs)) {
+            if return_directable_type(targ(ret i) empty_lit) {return true}
+        }
+        return false
+    }
+    return_directable_type(ret empty_lit)
+}
+
+return_has_ident=(root:ListWord name:ListWord):>bool=>$unsafe {
+    if root <=? 0 {return false}
+    let stack:array<int64>=[root]
+    loop stack.length >? 0 {
+        let n=ListWord(stack.pop())
+        if n <=? 0 {continue}
+        let k=nodes.ptr[n].kind
+        if k =? 'ident' {
+            if ListWord(nodes.ptr[n].name) =? name {return true}
+            continue
+        }
+        if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'pwild' or k =? 'tname' {continue}
+        if k =? 'namedarg' or k =? 'field' or k =? 'propagate' or k =? 'typeapply' or k =? 'lazy_' {
+            if nodes.ptr[n].a not=? 0 {stack.push(ListWord(nodes.ptr[n].a))}
+            continue
+        }
+        if k =? 'lambda' {
+            let shadowed=false
+            loop i in [0..nkids(n)) {
+                let p=kid(n i)
+                if ListWord(nodes.ptr[p].name) =? name {shadowed=true; break}
+            }
+            if not shadowed and nodes.ptr[n].b not=? 0 {stack.push(ListWord(nodes.ptr[n].b))}
+            continue
+        }
+        let c=nkids(n) - 1
+        loop c >=? 0 {
+            stack.push(kid(n c))
+            c -= 1
+        }
+        if nodes.ptr[n].c not=? 0 {stack.push(ListWord(nodes.ptr[n].c))}
+        if nodes.ptr[n].b not=? 0 {stack.push(ListWord(nodes.ptr[n].b))}
+        if nodes.ptr[n].a not=? 0 {stack.push(ListWord(nodes.ptr[n].a))}
+    }
+    false
+}
+
+return_pat_binds=(p:ListWord name:ListWord):>bool=>$unsafe {
+    if p <=? 0 {return false}
+    let k=nodes.ptr[p].kind
+    if k =? 'pwild' or k =? 'ptype' or k =? 'plit' or k =? 'ident' {
+        return ListWord(nodes.ptr[p].name) =? name
+    }
+    if k =? 'pshape' or k =? 'pseq' or k =? 'pvariant' {
+        loop i in [0..nkids(p)) {
+            if return_pat_binds(kid(p i) name) {return true}
+        }
+    }
+    false
+}
+
+return_note_target=(want:ListWord @target:int64 @ok:bool):>void=>{
+    if want =? 0 {ok=false; return}
+    if target =? 0 {target=want}
+    else if not type_eq(target want) {ok=false}
+}
+
+return_scan_return_value=(expr:ListWord name:ListWord ret:ListWord @target:int64 @ok:bool):>void=>$unsafe {
+    if expr <=? 0 or not ok {return}
+    let k=nodes.ptr[expr].kind
+    if k =? 'ident' and ListWord(nodes.ptr[expr].name) =? name {
+        if is_values(ret) {ok=false; return}
+        return_note_target(ret @target @ok)
+        return
+    }
+    if k =? 'tuple' and nodes.ptr[expr].aux =? int32(TUPLE_VALUES) and is_values(ret) {
+        let nargs=ListWord(types.ptr[ret].nargs)
+        loop j in [0..nkids(expr)) {
+            let elem=kid(expr j)
+            if nodes.ptr[elem].kind =? 'ident' and ListWord(nodes.ptr[elem].name) =? name {
+                if j >=? nargs {ok=false; return}
+                return_note_target(prune(targ(ret j)) @target @ok)
+                if not ok {return}
+            } else if return_has_ident(elem name) {
+                ok=false
+                return
+            }
+        }
+        return
+    }
+    if return_has_ident(expr name) {ok=false}
+}
+
+return_scan_if=(node:ListWord name:ListWord ret:ListWord is_tail:bool @target:int64 @ok:bool):>void=>$unsafe {
+    if return_has_ident(ListWord(nodes.ptr[node].a) name) {ok=false; return}
+    return_scan_branch(ListWord(nodes.ptr[node].b) name ret is_tail @target @ok)
+    if ok {return_scan_branch(ListWord(nodes.ptr[node].c) name ret is_tail @target @ok)}
+}
+
+return_scan_match=(node:ListWord name:ListWord ret:ListWord is_tail:bool @target:int64 @ok:bool):>void=>$unsafe {
+    if return_has_ident(ListWord(nodes.ptr[node].a) name) {ok=false; return}
+    loop j in [0..nkids(node)) {
+        if not ok {return}
+        let arm=kid(node j)
+        if return_pat_binds(ListWord(nodes.ptr[arm].a) name) {continue}
+        if return_has_ident(ListWord(nodes.ptr[arm].c) name) {ok=false; return}
+        return_scan_branch(ListWord(nodes.ptr[arm].b) name ret is_tail @target @ok)
+    }
+}
+
+return_scan_tail_expr=(expr:ListWord name:ListWord ret:ListWord @target:int64 @ok:bool):>void=>$unsafe {
+    if expr <=? 0 or not ok {return}
+    let k=nodes.ptr[expr].kind
+    if k =? 'if_' {return_scan_if(expr name ret true @target @ok); return}
+    if k =? 'match_' {return_scan_match(expr name ret true @target @ok); return}
+    if k =? 'block' and not has_flag(expr NF_UNSCOPED) {
+        return_scan_stmts(expr 0 name ret true @target @ok)
+        return
+    }
+    return_scan_return_value(expr name ret @target @ok)
+}
+
+return_scan_branch=(branch:ListWord name:ListWord ret:ListWord is_tail:bool @target:int64 @ok:bool):>void=>$unsafe {
+    if branch <=? 0 or not ok {return}
+    let k=nodes.ptr[branch].kind
+    if k =? 'block' {
+        if has_flag(branch NF_UNSCOPED) {
+            if return_has_ident(branch name) {ok=false}
+            return
+        }
+        return_scan_stmts(branch 0 name ret is_tail @target @ok)
+        return
+    }
+    if k =? 'return_' {return_scan_return_value(ListWord(nodes.ptr[branch].a) name ret @target @ok); return}
+    if k =? 'if_' {return_scan_if(branch name ret is_tail @target @ok); return}
+    if k =? 'match_' {return_scan_match(branch name ret is_tail @target @ok); return}
+    if is_tail {return_scan_tail_expr(branch name ret @target @ok); return}
+    if return_has_ident(branch name) {ok=false}
+}
+
+return_scan_stmts=(block:ListWord from_idx:ListWord name:ListWord ret:ListWord is_tail:bool @target:int64 @ok:bool):>void=>$unsafe {
+    let n=nkids(block)
+    loop i in [from_idx..n) {
+        if not ok {return}
+        let st=kid(block i)
+        let k=nodes.ptr[st].kind
+        let last_here=is_tail and i =? n - 1
+        if k =? 'return_' {
+            return_scan_return_value(ListWord(nodes.ptr[st].a) name ret @target @ok)
+        } else if k =? 'exprstmt' {
+            let a=ListWord(nodes.ptr[st].a)
+            if last_here {
+                return_scan_tail_expr(a name ret @target @ok)
+            } else if a >? 0 and nodes.ptr[a].kind =? 'if_' {
+                return_scan_if(a name ret false @target @ok)
+            } else if a >? 0 and nodes.ptr[a].kind =? 'match_' {
+                return_scan_match(a name ret false @target @ok)
+            } else if return_has_ident(a name) {
+                ok=false
+                return
+            }
+        } else if k =? 'vardecl' or k =? 'const_' {
+            if return_has_ident(ListWord(nodes.ptr[st].b) name) {ok=false; return}
+            let shadows=false
+            if nkids(st) =? 0 {
+                if ListWord(nodes.ptr[st].name) =? name {shadows=true}
+            } else {
+                loop j in [0..nkids(st)) {
+                    if ListWord(nodes.ptr[kid(st j)].name) =? name {shadows=true; break}
+                }
+            }
+            if shadows {return}
+        } else if k =? 'if_' {
+            return_scan_if(st name ret last_here @target @ok)
+        } else if k =? 'match_' {
+            return_scan_match(st name ret last_here @target @ok)
+        } else if k =? 'while_' {
+            if return_has_ident(ListWord(nodes.ptr[st].a) name) {ok=false; return}
+            return_scan_branch(ListWord(nodes.ptr[st].b) name ret false @target @ok)
+        } else if k =? 'for_' {
+            if return_has_ident(ListWord(nodes.ptr[st].a) name) {ok=false; return}
+            let shadows=false
+            loop j in [0..nkids(st)) {
+                if ListWord(nodes.ptr[kid(st j)].name) =? name {shadows=true; break}
+            }
+            if not shadows {return_scan_branch(ListWord(nodes.ptr[st].b) name ret false @target @ok)}
+        } else if k =? 'block' {
+            if has_flag(st NF_UNSCOPED) {
+                if return_has_ident(st name) {ok=false; return}
+            } else {
+                return_scan_stmts(st 0 name ret last_here @target @ok)
+            }
+        } else {
+            if return_has_ident(st name) {ok=false; return}
+        }
+    }
+}
+
+return_local_hint=(d:ListWord block:ListWord start_idx:ListWord ret0:ListWord inst:ListWord):>int64=>$unsafe {
+    if block =? 0 or has_flag(block NF_UNSCOPED) {return 0}
+    if start_idx <? 0 or start_idx >=? nkids(block) or kid(block start_idx) not=? d {return 0}
+    let ret=return_success_type(ret0)
+    if ret =? 0 {return 0}
+    let b=ListWord(nodes.ptr[d].b)
+    let empty_lit=b >? 0 and nodes.ptr[b].kind =? 'array' and nkids(b) =? 0 and nodes.ptr[b].b =? 0
+    if not return_has_directable(ret empty_lit) {return 0}
+    let name=ListWord(nodes.ptr[d].name)
+    let is_tail=ListWord(fns.ptr[inst].body) =? block
+    let target:int64=0
+    let ok=true
+    return_scan_stmts(block start_idx + 1 name ret is_tail @target @ok)
+    if not ok or target =? 0 {return 0}
+    if not return_directable_type(target empty_lit) {return 0}
+    let pt=prune(target)
+    let rep=representation_type(pt)
+    if is_nd(rep) {return pt}
+    rep
 }
