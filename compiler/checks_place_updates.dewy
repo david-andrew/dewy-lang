@@ -562,7 +562,10 @@ shape_returned=(value:PlaceUpdateWord rt:PlaceUpdateWord):>int64=>$unsafe {
         # (D62 Q2: a declared value only the result names, `<side:PositiveInt>`, is given by
         # the returned extent, which the result's refinement checks; a body that binds the
         # name itself, `side = lines.length`, has its return checked against that value)
-        if nodes.ptr[dim].kind =? 'ident' and (value_binders.get(d) ?? []).length >? 0 and lookup(PlaceUpdateWord(nodes.ptr[dim].name)) =? 0 {return value}
+        if nodes.ptr[dim].kind =? 'ident' and (value_binders.get(d) ?? []).length >? 0 {
+            let sym=lookup(PlaceUpdateWord(nodes.ptr[dim].name))
+            if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return value}
+        }
         dims.push(clone(dim))
     }
     let sizes=mk('array' pos)
@@ -578,6 +581,19 @@ shape_result_value=(value:PlaceUpdateWord):>void=>$unsafe {
     let callee=PlaceUpdateWord(nodes.ptr[value].a)
     if nkids(value) =? 2 and nodes.ptr[callee].kind =? 'ident' and name_of(PlaceUpdateWord(nodes.ptr[callee].name)) =? "__shape_value" {
         let sizes=kid(value 1)
+        # (D62 Q2: a value only the result names, `<n:int>():>array<int length=[n n]> => ...`,
+        # is given by the value, which the result's refinement checks: no sizes to check against)
+        let d=PlaceUpdateWord(fns.ptr[PlaceUpdateWord(ctxs[cx].inst)].decl)
+        if nodes.ptr[sizes].kind =? 'array' and (value_binders.get(d) ?? []).length >? 0 {
+            loop dim in kids(sizes) {
+                if nodes.ptr[dim].kind not=? 'ident' {continue}
+                let sym=lookup(PlaceUpdateWord(nodes.ptr[dim].name))
+                if sym =? 0 or syms.ptr[sym].kind not=? 'local' {
+                    nodes.ptr[value]=nodes.ptr[kid(value 0)]
+                    return
+                }
+            }
+        }
         if nodes.ptr[sizes].kind =? 'array' {shape_supply(kid(value 0) kids(sizes))}
         return
     }
