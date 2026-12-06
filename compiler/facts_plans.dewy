@@ -10,6 +10,7 @@ from p"checks_static.dewy" import (assertion_refuted prove_assertion)
 from p"checker_state.dewy" import (SK)
 from p"comptime.jo" import (ct_values)
 from p"directives.jo" import (dir_floats_any)
+from p"exact.jo" import (exact_shader_owners)
 from p"expr.jo" import (CV IN)
 from p"facts.jo" import (FACT_CAP FACT_COMPONENT_FACTS FACT_ELEMENT_BELOW FACT_ELEMENT_VALUE FACT_ROW_ELEMENTS FactProjection FactSlice FactState fact_owner fact_requests)
 from p"facts_plan_cache.dewy" import (fact_plan_version)
@@ -28,7 +29,9 @@ from p"proof_ops.dewy" import (proof_term)
 from p"refinement_types.dewy" import (FactBound FactRequest)
 from p"types.jo" import (T_U64 is_int targ telem tkind types)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"witness_ops.dewy" import (wit_help wit_note)
+from p"util.jo" import (err_notes)
+from p"witness_nodes.dewy" import (wit_text)
+from p"witness_ops.dewy" import (wit_forbids_panics wit_note)
 
 PlanWord:type=int64<overflow='wrap'>
 # O(demand roots + direct callees + changed rows), rows bounded by the effect budget.
@@ -177,8 +180,12 @@ fact_pure=(e:PlanWord @budget:PlanWord):>PlanWord=>$unsafe {
     e
 }
 fact_queue=(n:PlanWord cond:PlanWord message:PlanWord):>void=>$unsafe {
+    let owner=if cx >=? 0 {PlanWord(ctxs[cx].inst)} else {0}
+    let can_rt=not wit_forbids_panics(owner) and not exact_shader_owners.has(owner) and not (proof_active and owner >? 0 and owner <? fns.length and proof_decls.has(PlanWord(fns.ptr[owner].decl)))
     if message not=? 0 and (nodes.ptr[message].kind not=? 'str_lit' or nodes.ptr[message].aux not=? 0) {
-        fatal(nodes.ptr[message].pos "cannot prove assertion: unsupported symbolic message; erased operands must be pure scalar fact terms")
+        let rt_hint=if can_rt {", or use `$runtime_assert` to format a message at run time"} else {""}
+        err_notes.push([(-1) "help: pass a plain string literal as the message{rt_hint}"])
+        fatal(nodes.ptr[message].pos "cannot prove assertion: `$assert` message must be a plain string literal")
     }
     # Keep settled narrowing tests, but never erase an effectful tested value.
     if nodes.ptr[cond].kind =? 'istype' and nodes.ptr[cond].aux =? -3 {
@@ -204,13 +211,26 @@ fact_queue=(n:PlanWord cond:PlanWord message:PlanWord):>void=>$unsafe {
     }
     let budget:PlanWord=128
     let bad=fact_pure(cond @budget)
-    if budget <? 0 {fact_unknown(cond FactBound(reason='budget' witness=bad))}
-    if bad not=? 0 {
-        if bad not=? cond {wit_note(nodes.ptr[bad].pos "this operand is outside the fact language")}
-        wit_help("")
-        fatal(nodes.ptr[cond].pos "cannot prove assertion: unsupported symbolic operand; erased operands must be pure scalar fact terms")
+    if budget <? 0 {
+        if bad not=? 0 and bad not=? cond {wit_note(nodes.ptr[bad].pos "the checker stopped following this condition here")}
+        err_notes.push([(-1) "help: split this condition into smaller `$assert` checks or helper functions"])
+        if can_rt {err_notes.push([(-1) "help: or check it at run time with `$runtime_assert`"])}
+        fatal(nodes.ptr[cond].pos "cannot prove assertion: this condition is too large to check at compile time")
     }
-    let owner=if cx >=? 0 {PlanWord(ctxs[cx].inst)} else {0}
+    if bad not=? 0 {
+        if nodes.ptr[bad].kind =? 'call' {
+            let call_text=wit_text(bad)
+            let who=if call_text not=? "" {"`{call_text}`"} else {"this call"}
+            if bad not=? cond {wit_note(nodes.ptr[bad].pos "{who} is a call, and `$assert` is erased before running")}
+            err_notes.push([(-1) "help: bind the call's result to a variable first (`let v = ...`) and assert on `v`"])
+            if can_rt {err_notes.push([(-1) "help: or check it at run time with `$runtime_assert`"])}
+            fatal(nodes.ptr[cond].pos "cannot prove assertion: `$assert` cannot evaluate {who} at compile time")
+        }
+        if bad not=? cond {wit_note(nodes.ptr[bad].pos "this expression cannot be checked at compile time by `$assert`")}
+        err_notes.push([(-1) "help: `$assert` checks integer and boolean facts at compile time; rewrite it using variables, fields, lengths and integer comparisons"])
+        if can_rt {err_notes.push([(-1) "help: or check it at run time with `$runtime_assert`"])}
+        fatal(nodes.ptr[cond].pos "cannot prove assertion: this expression cannot be checked at compile time by `$assert`")
+    }
     fact_requests.push(FactRequest(n owner))
 }
 

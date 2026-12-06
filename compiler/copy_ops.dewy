@@ -1416,7 +1416,10 @@ copy_own=(e:CopyWord value:Val t:CopyWord):>Val=>$unsafe {
         }
         if owner_adoptions.has(e) {fatal(nodes.ptr[e].pos "a hook result requires fresh construction or a proven last-use local")}
         if ownership_copyable(t) {return own(value t)}
-        if copy_proof_budget =? 0 {fatal(nodes.ptr[e].pos "move proof budget exhausted; cannot copy a move-only owner")}
+        if copy_proof_budget =? 0 {
+            err_notes.push([(-1) "help: move this transfer into a smaller helper function so the checker can prove it is the last use"])
+            fatal(nodes.ptr[e].pos "cannot prove this is the last use of a move-only value: this function is too large for the move checker to follow")
+        }
         if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
             let at=copy_later_use(CopyWord(fns.ptr[cur_fn].body) CopyWord(nodes.ptr[e].sym) nodes.ptr[e].pos)
             if at >? 0 {err_notes.push([at "note: later use of '{name_of(CopyWord(nodes.ptr[e].name))}' prevents this transfer"])}

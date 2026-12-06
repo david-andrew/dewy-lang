@@ -89,4 +89,5 @@ main = ():
         if mode == 'bound':
             assert a == (0, b'ok\n', b'')
         else:
-            assert a[0] != 0 and b'cannot prove a finite machine width' in a[2]
+            expected = b'cannot prove the shift count is bounded' if mode == 'shift' else b'cannot prove the exponent is bounded'
+            assert a[0] != 0 and expected in a[2], a[2]

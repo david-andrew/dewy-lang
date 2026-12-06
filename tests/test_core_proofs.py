@@ -23,8 +23,8 @@ def check(compiler, tmp_path, source):
     ('$proof\np=():><0 =? 0>=>{q()}\n$proof\nq=():><0 =? 0>=>{p()}\nmain=()=>p()', 'cyclic proof dependency'),
     (ORDERED + 'main=()=>{let x=ordered(0 1 2)}', 'cannot assign a value with no type (void)'),
     (ORDERED + 'main=()=>{let x=@ordered}', 'proof cannot be used as a value'),
-    (ORDERED + 'runtime=():>int64=>{printl("effect"); return 0}\nmain=()=>ordered(runtime() 1 2)', 'pure fact terms'),
-    (ORDERED + 'runtime=():>int64=>0\nmain=()=>ordered(runtime() 1 2)', 'pure fact terms'),
+    (ORDERED + 'runtime=():>int64=>{printl("effect"); return 0}\nmain=()=>ordered(runtime() 1 2)', 'cannot evaluate `runtime()` in a `$proof`'),
+    (ORDERED + 'runtime=():>int64=>0\nmain=()=>ordered(runtime() 1 2)', 'cannot evaluate `runtime()` in a `$proof`'),
     ('$proof\np=(a:int64):><a >? 0>=>{}\nmain=()=>p(1)', 'cannot prove proof exit proposition'),
     ('$proof\np=(a:int64):><a >? 0>=>{if a >? 0 {return}; return}\nmain=()=>p(1)', 'proof exit proposition'),
     (ORDERED + 'main=()=>ordered(3 2 1)', 'proof precondition refuted'),
@@ -33,7 +33,7 @@ def check(compiler, tmp_path, source):
     ('$proof\np=(a:int64=1):><a =? a>=>{}\nmain=()=>p()', 'defaults and place parameters'),
     ('$proof\np=(@a:int64):><a =? a>=>{}\nmain=()=>{let a:int64=1; p(@a)}', 'defaults and place parameters'),
     ('$proof\np=():><0 =? 0>=>{printl("runtime")}\nmain=()=>p()', 'bodies allow only'),
-    ('let global:int64=1\n$proof\np=():><0 =? 0>=>{$assert global >? 0}\nmain=()=>p()', 'globals cannot be erased'),
+    ('let global:int64=1\n$proof\np=():><0 =? 0>=>{$assert global >? 0}\nmain=()=>p()', 'cannot read global `global` in a `$proof`'),
     # `$prototype` cannot defer a proof's obligations: erased proofs have no runtime check.
     ('$prototype\n\n' + ORDERED + 'f=(a:int64 b:int64)=>ordered(a b b)\nmain=()=>f(1 2)', 'cannot prove proof precondition'),
 ])

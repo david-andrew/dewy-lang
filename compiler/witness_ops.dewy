@@ -9,8 +9,11 @@ from p"ast.jo" import NF_LOOPCOUNT
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (ends_with split starts_with)
-from p"ast.jo" import (NF_FLOW_RETURNS NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
-from p"check.jo" import (LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM fns globals index_update_sources locals)
+from p"ast.jo" import (NF_FLOW_RETURNS NF_GENERIC NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
+from p"check.jo" import (FK_LAMBDA LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM decl_infos fns globals index_update_sources locals)
+from p"checker_decl_slots.dewy" import (decl_info)
+from p"effect_contracts.dewy" import (callable_contract effect_subst)
+from p"effect_types.dewy" import (EffectAtom)
 from p"checks_thin.dewy" import (library_exit_call)
 from p"checks_static.dewy" import (assertion_refuted)
 from p"checks_stmt_hooks.dewy" import (stmt_terminates)
@@ -193,6 +196,20 @@ wit_decided=(relation:string):>WitWord=>{
     let holds=if op =? "<?" {a <? c} else if op =? "<=?" {a <=? c} else if op =? ">?" {a >? c} else if op =? ">=?" {a >=? c} else if op =? "=?" {a =? c} else if op =? "not=?" {a not=? c} else {return 0}
     if holds {1} else {2}
 }
+# Whether function `f` forbids panics: its effect contract excludes `panics`
+# (`& no panics`, `$no_hidden_costs`, `$bulletproof`), or is a closed row that
+# does not permit failure (`& no_effects`). Error path only; O(row size).
+wit_forbids_panics=(f:WitWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return false}
+    let d=WitWord(fns.ptr[f].decl)
+    if d =? 0 or node_sval(nodes.ptr[d].op_ext) =? 0 {return false}
+    let contract=if fns.ptr[f].kind =? int32(FK_LAMBDA) and not has_flag(d NF_GENERIC) {callable_contract(WitWord(fns.ptr[f].fntype))} else {effect_subst(WitWord(decl_infos[decl_info(d)].sig.contract) fns.ptr[f].targs)}
+    if contract =? 0 {return false}
+    let row=effect_contracts[contract]
+    if row.exclusions.contains(EffectAtom('panic')) {return true}
+    if not row.open and row.variables.length =? 0 and not row.atoms.contains(EffectAtom('panic')) and not row.atoms.contains(EffectAtom('opaque')) {return true}
+    false
+}
 # Repairs are current evidence or an explicit runtime check, never `$assert`;
 # a relation between constants has neither, only another value: an argument's is the
 # parameter's contract (`formal`, `n >? 0`).
@@ -238,6 +255,7 @@ wit_help=(relation:string runtime:bool=true contract:WitWord=0 before:string="" 
     }
     # (GPU code cannot check at run time either: exact_shader_owners)
     else if runtime and fact_owner >? 0 and exact_shader_owners.has(fact_owner) {err_notes.push([(-1) "help: check {it}{at}{check}: GPU code cannot stop at run time"])}
+    else if runtime and wit_forbids_panics(fact_owner) {err_notes.push([(-1) "help: check {it}{at}{check}, or state it in a parameter or type contract: this scope forbids panics"])}
     else if runtime {
         err_notes.push([(-1) "help: check {it}{at}{check}"])
         if relation not=? "" {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])}
@@ -415,7 +433,23 @@ wit_unsupported=(w:WitWord):>string=>$unsafe {
         }
         if plain not=? 0 {return "nothing bounds `{name_of(WitWord(nodes.ptr[plain].name))}` here, so this has no known range: check it first"}
     }
-    "this operation is outside the fact language"
+    if nodes.ptr[w].kind =? 'binary' and (node_op(nodes.ptr[w].op_ext) =? int32(67) or node_op(nodes.ptr[w].op_ext) =? int32(79)) {
+        let is_shift=node_op(nodes.ptr[w].op_ext) =? int32(67)
+        let kind_name=if is_shift {"shift count"} else {"exponent"}
+        let rhs_node=WitWord(nodes.ptr[w].b)
+        loop rhs_node >? 0 and nodes.ptr[rhs_node].kind =? 'conv' {rhs_node=WitWord(nodes.ptr[rhs_node].a)}
+        let rhs=wit_text(rhs_node)
+        let base_node=WitWord(nodes.ptr[w].a)
+        loop base_node >? 0 and nodes.ptr[base_node].kind =? 'conv' {base_node=WitWord(nodes.ptr[base_node].a)}
+        let lhs=wit_text(base_node)
+        let rhs_part=if rhs not=? "" {"the {kind_name} `{rhs}`"} else {"the {kind_name}"}
+        if lhs not=? "" and base_node >? 0 and nodes.ptr[base_node].kind not=? 'int_lit' {
+            return "{rhs_part} and `{lhs}` are not bounded tightly enough here"
+        }
+        let op_name=if is_shift {"shift"} else {"power"}
+        return "{rhs_part} has no small upper bound here, so this {op_name} has no known range"
+    }
+    "the checker cannot follow this operation"
 }
 # Function-level context: the generic instance being analyzed.
 wit_context=(contract:WitWord):>void=>$unsafe {
@@ -936,16 +970,56 @@ wit_unknown=(n:WitWord b:FactBound what:string contract:WitWord=0 relation:strin
     if not dir_will_defer(n deferrable) {
         wit_cause(b n)
         wit_context(contract)
+        let erased=proof_active and fact_owner >? 0 and fact_owner <? fns.length and proof_decls.has(WitWord(fns.ptr[fact_owner].decl))
+        let shader=fact_owner >? 0 and exact_shader_owners.has(fact_owner)
+        let no_panics=wit_forbids_panics(fact_owner)
         if b.reason =? 'unsupported' {
-            if deferrable and not exact_shader_owners.has(fact_owner) and not (proof_active and fact_owner >? 0 and proof_decls.has(WitWord(fns.ptr[fact_owner].decl))) {
+            let bw=b.witness
+            let is_shift_pow=bw >? 0 and nodes.ptr[bw].kind =? 'binary' and (node_op(nodes.ptr[bw].op_ext) =? int32(67) or node_op(nodes.ptr[bw].op_ext) =? int32(79))
+            if is_shift_pow {
+                let is_shift=node_op(nodes.ptr[bw].op_ext) =? int32(67)
+                let kind_name=if is_shift {"shift count"} else {"exponent"}
+                let rhs_node=WitWord(nodes.ptr[bw].b)
+                loop rhs_node >? 0 and nodes.ptr[rhs_node].kind =? 'conv' {rhs_node=WitWord(nodes.ptr[rhs_node].a)}
+                let base_node=WitWord(nodes.ptr[bw].a)
+                loop base_node >? 0 and nodes.ptr[base_node].kind =? 'conv' {base_node=WitWord(nodes.ptr[base_node].a)}
+                let const_base=base_node >? 0 and nodes.ptr[base_node].kind =? 'int_lit'
+                let rhs=wit_text(rhs_node)
+                let extra=if const_base {""} else {", along with the base"}
+                if rhs not=? "" and not wit_evaluates_call(rhs_node) {
+                    err_notes.push([(-1) "help: bound the {kind_name} first (`if 0 <=? {rhs} <? ...`){extra}"])
+                } else {
+                    err_notes.push([(-1) "help: bind and bound the {kind_name}{extra} before this operation"])
+                }
+                if deferrable and not shader and not erased and not no_panics {
+                    err_notes.push([(-1) "help: or use `$runtime_checks` in this block to check it at run time"])
+                }
+            } else if deferrable and not shader and not erased and not no_panics {
                 let check=if relation =? "" {"the operation"} else {"`{relation}`"}
                 err_notes.push([(-1) "help: use `$runtime_checks` in this block to check {check} at run time"])
-            } else {err_notes.push([(-1) "help: express this proof using operations the checker can establish"])}
+            } else if no_panics {
+                err_notes.push([(-1) "help: bound the operands with an `if` check or a parameter or type contract: this scope forbids panics"])
+            } else {
+                err_notes.push([(-1) "help: rewrite this condition using comparisons and arithmetic the checker can follow"])
+            }
+        } else if b.reason =? 'budget' {
+            if relation =? "" {
+                err_notes.push([(-1) "help: split this function or condition into smaller helpers so the checker can follow it"])
+                if runtime and not shader and not erased and not no_panics {
+                    if what =? "assertion" {err_notes.push([(-1) "help: or check it at run time with `$runtime_assert`"])}
+                    else {err_notes.push([(-1) "help: or use `$runtime_checks` in this block to check it at run time"])}
+                }
+            } else {
+                wit_help(relation runtime contract)
+                let at=err_notes.length
+                if at >? 0 and starts_with(err_notes[at - 1][1] "help: or stop the program") {at -= 1}
+                err_notes.insert([(-1) "help: or move part of this function into a helper so the checker can follow it"] at)
+            }
         } else if repair =? "" {wit_help(relation runtime contract)} else {err_notes.push([(-1) "help: {repair}"])}
-        # (another ordinary repair goes before stopping the program)
+        # (another ordinary repair goes before stopping the program or runtime checks)
         if also not=? "" {
             let at=err_notes.length
-            if at >? 0 and starts_with(err_notes[at - 1][1] "help: or stop the program") {at -= 1}
+            if at >? 0 and (starts_with(err_notes[at - 1][1] "help: or stop the program") or starts_with(err_notes[at - 1][1] "help: or use `$runtime_checks`")) {at -= 1}
             err_notes.insert([(-1) "help: or {also}"] at)
         }
         wit_counter_help(n b)
@@ -1411,6 +1485,7 @@ wit_bounds_help=(relation:string guard:string what:string getter:string assertab
     wit_after=0
     let alt=if getter not=? "" {", or use `{getter}`, which gives `none` instead"} else {""}
     err_notes.push([(-1) "help: check {what} first (`if {guard} …`){alt}"])
+    if wit_forbids_panics(fact_owner) {return}
     # (an index the facts cannot follow, `(a*b) % 7`: asserting it would not reach this read)
     if assertable {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {relation}`"])}
     else {err_notes.push([(-1) "help: or opt in with `$runtime_checks` in this block to check it at run time"])}
@@ -1988,6 +2063,6 @@ wit_proof=(n:WitWord s:FactState atom:RefAtom a:WitWord b:WitWord f:WitWord self
 
 from p"facts_values.dewy" import (fact_place)
 from p"node_store.dewy" import (node_d node_op node_sval)
-from p"effects.jo" import effect_summaries
+from p"effects.jo" import (effect_contracts effect_summaries)
 from p"effect_sites.dewy" import effect_scalar_sites
 from p"effect_lattice.dewy" import place_base

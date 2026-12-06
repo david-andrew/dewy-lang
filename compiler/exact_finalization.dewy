@@ -21,8 +21,10 @@ from p"math_lower.jo" import (math_word_limits math_writes)
 from p"math_ops.dewy" import (math_length_counter_limit math_prepare_writes)
 from p"refinement_types.dewy" import (FactTerm)
 from p"types.jo" import (T_INT is_int prune types)
+from p"type_ops.dewy" import (dt)
 from p"util.jo" import (err_notes)
 from p"node_store.dewy" import (node_op)
+from p"witness_nodes.dewy" import (wit_text)
 
 FinalWidth:type=int64<overflow='wrap'>
 let ef_gen:int64=0
@@ -87,8 +89,19 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
                 let independent=fixed_base and (op =? 67 and base =? 0 or op =? 79 and base >=? -1 and base <=? 1 and (base >=? 0 or types.ptr[exact_representation(ntype(FinalWidth(nodes.ptr[n].a)))].sign))
                 if limit <? 0 and independent {limit=0}
                 if limit <? 0 {
-                    err_notes.push([(-1) "help: bound the shift count or exponent with a guard, compute in explicit int, or choose an overflow policy type"])
-                    fatal(nodes.ptr[n].pos "cannot prove a finite machine width for exact shift or power");
+                    let is_shift=op =? 67
+                    let kind_name=if is_shift {"shift count"} else {"exponent"}
+                    let rhs_node=FinalWidth(nodes.ptr[n].b)
+                    loop rhs_node >? 0 and nodes.ptr[rhs_node].kind =? 'conv' {rhs_node=FinalWidth(nodes.ptr[rhs_node].a)}
+                    let rhs=wit_text(rhs_node)
+                    let expr=wit_text(n)
+                    let target=dt(exact_representation(ntype(n)))
+                    let who=if rhs not=? "" {"{kind_name} `{rhs}`"} else {"the {kind_name}"}
+                    let where=if expr not=? "" {" for `{expr}`"} else {""}
+                    if rhs not=? "" {err_notes.push([(-1) "help: check an upper bound on `{rhs}` first (`if 0 <=? {rhs} <? ...`)"])}
+                    else {err_notes.push([(-1) "help: bind the {kind_name} and check an upper bound on it first"])}
+                    err_notes.push([(-1) "help: or keep it an `int`, or use `{target}<overflow='wrap'>` or `{target}<overflow='saturate'>`"])
+                    fatal(nodes.ptr[n].pos "cannot prove {who} is bounded{where}");
                 }
                 if op =? 79 {
                     let pbits:FinalWidth=a * limit + 1

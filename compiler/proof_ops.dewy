@@ -30,6 +30,8 @@ from p"refinement_types.dewy" import (FactBound FactTerm RefAtom)
 from p"types.jo" import (T_BOOL T_INT T_U64 T_VOID has_var is_int is_union prune type_eq types union_members)
 from p"type_ops.dewy" import (union_index)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"util.jo" import (err_notes name_of)
+from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_proof)
 from p"refine_rare.dewy" import (ref_atoms ref_projection_type)
 
@@ -38,7 +40,10 @@ ProofWord:type=int64<overflow='wrap'>
 # calls, or overloaded operators may disappear with an erased call/body.
 proof_term=(n:ProofWord depth:ProofWord=0):>void=>$unsafe {
     if n =? 0 {return}
-    if depth >? 128 {fatal(nodes.ptr[n].pos "proof fact-term budget exhausted")}
+    if depth >? 128 {
+        err_notes.push([(-1) "help: split this expression into smaller `let` bindings or separate `$assert` checks"])
+        fatal(nodes.ptr[n].pos "this `$proof` expression is too deeply nested to check at compile time (limit: 128 levels)")
+    }
     let k=nodes.ptr[n].kind
     if k =? 'int_lit' or k =? 'bool_lit' {return}
     if k =? 'ident' and nodes.ptr[n].aux =? int32(1) {return}
@@ -61,13 +66,26 @@ proof_term=(n:ProofWord depth:ProofWord=0):>void=>$unsafe {
     if k =? 'and_' or k =? 'or_' or k =? 'binary' and nodes.ptr[n].aux =? 0 {
         let op=cx_token_values.ptr[ProofWord(node_op(nodes.ptr[n].op_ext))]
         if k =? 'binary' and not fact_comparison(op) and op not=? 'plus' and op not=? 'minus' and op not=? 'star' {
-            fatal(nodes.ptr[n].pos "proof arguments and conditions require pure fact terms")
+            err_notes.push([(-1) "help: `$proof` expressions support only comparisons, `+`, `-`, `*`, `and`, `or` and `not`"])
+            fatal(nodes.ptr[n].pos "cannot use this operator in a `$proof`: proofs cannot evaluate it at compile time")
         }
         proof_term(ProofWord(nodes.ptr[n].a) depth + 1)
         proof_term(ProofWord(nodes.ptr[n].b) depth + 1)
         return
     }
-    fatal(nodes.ptr[n].pos "proof arguments and conditions require pure fact terms; runtime calls and globals cannot be erased")
+    if k =? 'call' {
+        let call_text=wit_text(n)
+        let who=if call_text not=? "" {"`{call_text}`"} else {"a call"}
+        err_notes.push([(-1) "help: compute the value in a local variable before the proof call (`let v = ...`), then pass `v`"])
+        fatal(nodes.ptr[n].pos "cannot evaluate {who} in a `$proof`: proofs are erased at compile time and cannot run calls")
+    }
+    if k =? 'ident' and nodes.ptr[n].aux =? int32(2) {
+        let gname=name_of(ProofWord(nodes.ptr[n].name))
+        err_notes.push([(-1) "help: pass the value as a parameter of the `$proof` instead"])
+        fatal(nodes.ptr[n].pos "cannot read global `{gname}` in a `$proof`: proofs cannot depend on global variables")
+    }
+    err_notes.push([(-1) "help: pass the value as a local variable or parameter; proofs can refer only to locals, fields, lengths, constants and integer arithmetic"])
+    fatal(nodes.ptr[n].pos "cannot use this expression in a `$proof`: proofs cannot evaluate it at compile time")
 }
 proof_walk=(n:ProofWord body:bool statement:bool=false):>void=>$unsafe {
     if n =? 0 {return}
