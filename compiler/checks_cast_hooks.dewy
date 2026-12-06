@@ -13,7 +13,9 @@ from p"checks_text.dewy" import (sym_kind_ordinal)
 from p"checks_thin.dewy" import (jd)
 from p"checks_text.dewy" import (byte_find)
 
-from p"ast.jo" import (NF_CHECKED add_flag kid mk nkids nodes set_list)
+from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_JUXT add_flag has_flag kid mk nkids nodes set_list)
+from p"habit_warnings.dewy" import (hw_check_as_arith)
+from p"node_store.dewy" import (Node node_aux2 node_op node_with_aux2 node_with_sval)
 from p"checker_state.dewy" import (prelude_sym)
 from p"check.jo" import (fns prelude syms)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
@@ -35,7 +37,6 @@ from p"ide_text.dewy" import (ide_complete_variants)
 from p"ide_index.dewy" import (ide_variant_ref)
 from p"ide_ops.dewy" import (ide_fn_ref)
 from p"lower_storage.dewy" import (V)
-from p"node_store.dewy" import (Node node_aux2 node_with_aux2 node_with_sval)
 from p"refine_metadata.dewy" import (refine_storage ref_storage_contract representation_type)
 from p"refine_rare.dewy" import (str_set_coerce refine_coerce)
 from p"secret_checks.dewy" import (secret_hint)
@@ -47,9 +48,51 @@ from p"util.jo" import (files intern name_of pos_file pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 
 CastHookWord:type=int64<overflow='wrap'>
+cast_leftmost_pos=(x0:CastHookWord):>int64=>$unsafe {
+    let x=x0
+    let steps:CastHookWord=0
+    loop x >? 0 and steps <? 32 {
+        steps += 1
+        let k=nodes.ptr[x].kind
+        if k =? 'binary' or k =? 'field' or k =? 'index' or k =? 'cast' or k =? 'conv' or k =? 'unwrap' or k =? 'narrow' {
+            if nodes.ptr[x].a >? 0 {x=CastHookWord(nodes.ptr[x].a); continue}
+        } else if k =? 'call' and nkids(x) =? 2 and nodes.ptr[x].a >? 0 and nodes.ptr[CastHookWord(nodes.ptr[x].a)].kind =? 'ident' {
+            let cn=name_of(CastHookWord(nodes.ptr[CastHookWord(nodes.ptr[x].a)].name))
+            if cn =? "__dewy_divide" or cn =? "__dewy_power" or cn =? "__floor_div" or cn =? "__floor_mod" {
+                x=CastHookWord(kid(x 0))
+                continue
+            }
+        }
+        break
+    }
+    if x >? 0 {nodes.ptr[x].pos} else {0}
+}
 cast_unit=(n:int64):>int64=>$unsafe {
-    if not quantity_unit_syntax(CastHookWord(nodes.ptr[n].b)) {return -1}
-    quantity_as_unit(n)
+    if quantity_unit_syntax(CastHookWord(nodes.ptr[n].b)) {
+        let u=quantity_as_unit(n)
+        if u >=? 0 {return u}
+    }
+    let left=CastHookWord(nodes.ptr[n].a)
+    if left >? 0 and not has_flag(left NF_JUXT) {
+        let lk=nodes.ptr[left].kind
+        let sym=""
+        if lk =? 'binary' {
+            let op=CastHookWord(node_op(nodes.ptr[left].op_ext))
+            if op =? 58 {sym="+"}
+            else if op =? 59 {sym="-"}
+            else if op =? 60 {sym="*"}
+        } else if lk =? 'call' and nkids(left) =? 2 and nodes.ptr[left].a >? 0 and nodes.ptr[CastHookWord(nodes.ptr[left].a)].kind =? 'ident' {
+            let cn=name_of(CastHookWord(nodes.ptr[CastHookWord(nodes.ptr[left].a)].name))
+            if cn =? "__dewy_divide" {sym="/"}
+            else if cn =? "__dewy_power" {sym="^"}
+            else if cn =? "__floor_div" {sym="//"}
+            else if cn =? "__floor_mod" {sym="%"}
+        }
+        if sym not=? "" {
+            hw_check_as_arith(nodes.ptr[n].pos cast_leftmost_pos(left) nodes.ptr[left].pos nodes.ptr[CastHookWord(nodes.ptr[n].b)].pos sym)
+        }
+    }
+    -1
 }
 cast_size=(t:int64):>int64=>{
     tsize(t)

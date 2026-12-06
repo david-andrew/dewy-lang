@@ -232,6 +232,10 @@ hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int
         i += 1
     }
     if caret <=? a0 {return}
+    # Broadcast `.^` / `.^=` on arrays is elementwise exponentiation, not bitwise XOR.
+    let before_caret=caret
+    loop before_caret >? a0 and (bytes[before_caret - 1] =? b' ' or bytes[before_caret - 1] =? b'\t') {before_caret -= 1}
+    if before_caret >? a0 and bytes[before_caret - 1] =? b'.' {return}
     let a_based=a_is_intlit and hw_is_based_lit(src a0)
     let b_based=b_is_intlit and hw_is_based_lit(src b0)
     if not is_assign and not a_based and not b_based and not both_uint {return}
@@ -323,4 +327,111 @@ hw_check_bang_assign=(pos:int64 stem:string):>void=>$unsafe {
     let y_txt=trim(__str_slice(src eq_i + 1 y_end))
     if (y_txt as array<uint8>).length =? 0 {return}
     habit_warn(pos "`{stem}!={y_txt}` assigns `{y_txt}` to a new name `{stem}!`, not inequality: write `{stem} not=? {y_txt}` to compare, or `{stem}! = {y_txt}` with spaces to keep the assignment")
+}
+
+hw_type_end=(src:string start:int64):>int64=>$unsafe {
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let i=start
+    let depth=0
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'<' or c =? b'(' or c =? b'[' {depth += 1; i += 1; continue}
+        if c =? b'>' or c =? b')' or c =? b']' {
+            if depth =? 0 {break}
+            depth -= 1
+            i += 1
+            continue
+        }
+        if depth =? 0 and (c =? b' ' or c =? b'\t' or c =? b'\n' or c =? b'\r' or c =? b';' or c =? b',' or c =? b'}' or c =? b'#') {break}
+        i += 1
+    }
+    i
+}
+
+# Habit #14: unparenthesized arithmetic directly left of a type cast `as T` (skips unit conversions).
+hw_check_as_arith=(cast_pos:int64 first_pos:int64 _op_pos:int64 t_pos:int64 sym:string):>void=>$unsafe {
+    if pos_in_lib(cast_pos) {return}
+    let f=pos_file(cast_pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    if pos_file(first_pos) not=? f or pos_file(t_pos) not=? f {return}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let first_off=pos_off(first_pos)
+    let t_off=pos_off(t_pos)
+    let slen=(sym as array<uint8>).length
+    if first_off <? 0 or t_off <=? first_off or t_off >=? n or slen =? 0 {return}
+    # Locate the `as` keyword directly before `t_off`.
+    let as_end=t_off
+    loop as_end >? first_off and (bytes[as_end - 1] =? b' ' or bytes[as_end - 1] =? b'\t') {as_end -= 1}
+    if as_end <? first_off + 2 or bytes[as_end - 2] not=? b'a' or bytes[as_end - 1] not=? b's' {return}
+    let as_off=as_end - 2
+    let end_left=as_off
+    loop end_left >? first_off and (bytes[end_left - 1] =? b' ' or bytes[end_left - 1] =? b'\t') {end_left -= 1}
+    if end_left <=? first_off {return}
+    # Expand `a_start` backward past any leading `(` belonging to a parenthesized LHS subexpression (e.g. `(v - lo) / span`).
+    let unm=0
+    let k=end_left
+    loop k >? first_off {
+        k -= 1
+        if bytes[k] =? b')' {unm += 1}
+        else if bytes[k] =? b'(' and unm >? 0 {unm -= 1}
+    }
+    let a_start=first_off
+    loop unm >? 0 and a_start >? 0 {
+        a_start -= 1
+        if bytes[a_start] =? b'(' {unm -= 1}
+        else if bytes[a_start] =? b')' {unm += 1}
+    }
+    # If the entire expression before `as` is wrapped in `(...)`, no warning.
+    if bytes[a_start] =? b'(' and bytes[end_left - 1] =? b')' {
+        let j=a_start + 1
+        let depth=1
+        loop j <? end_left - 1 and depth >? 0 {
+            if bytes[j] =? b'(' {depth += 1}
+            else if bytes[j] =? b')' {depth -= 1}
+            j += 1
+        }
+        if depth =? 1 {return}
+    }
+    # Find depth-0 `sym` between `a_start` and `end_left` (first for `^`, last for left-assoc ops).
+    let op_off:int64=(-1)
+    let depth=0
+    let i=a_start
+    let s0=(sym as array<uint8>)[0]
+    loop i + slen <=? end_left {
+        let c=bytes[i]
+        if c =? b'"' or c =? b'\'' {
+            let q=c
+            i += 1
+            loop i <? end_left {
+                if bytes[i] =? b'\\' and i + 1 <? end_left {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                i += 1
+            }
+            continue
+        }
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1; i += 1; continue}
+        if c =? b')' or c =? b']' or c =? b'}' {depth -= 1; i += 1; continue}
+        if depth =? 0 and c =? s0 and (slen =? 1 or bytes[i + 1] =? (sym as array<uint8>)[1]) {
+            if slen =? 1 and s0 =? b'/' and ((i + 1 <? end_left and bytes[i + 1] =? b'/') or (i >? a_start and bytes[i - 1] =? b'/')) {
+                i += 1
+                continue
+            }
+            op_off=i
+            if s0 =? b'^' {break}
+            i += slen
+            continue
+        }
+        i += 1
+    }
+    if op_off <=? a_start or op_off + slen >=? end_left {return}
+    let a_txt=trim(__str_slice(src a_start op_off))
+    let b_txt=trim(__str_slice(src op_off + slen end_left))
+    let t_end=hw_type_end(src t_off)
+    if t_end <=? t_off {return}
+    let t_txt=trim(__str_slice(src t_off t_end))
+    if (a_txt as array<uint8>).length =? 0 or (b_txt as array<uint8>).length =? 0 or (t_txt as array<uint8>).length =? 0 {return}
+    habit_warn(cast_pos "`as` binds looser than `{sym}`, so `{a_txt} {sym} {b_txt} as {t_txt}` means `({a_txt} {sym} {b_txt}) as {t_txt}`: write `{a_txt} {sym} ({b_txt} as {t_txt})` to convert `{b_txt}` first, or `({a_txt} {sym} {b_txt}) as {t_txt}` to keep this meaning")
 }

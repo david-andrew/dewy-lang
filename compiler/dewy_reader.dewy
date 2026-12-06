@@ -5545,12 +5545,6 @@ rd_dc_expr_type_op=(@reader_ctx:ParserContext @reader_nodes:array<Node> op:DewyT
     if (t =? 0) {
         return 0
     }
-    if op =? 'kw_as' {
-        let wrapped:bool=(reader_ctx.tokens.ptr[first_at].symbol =? 'lparen') and (rd_dc_closing(@reader_ctx first_at) =? (as_at - 1))
-        if not wrapped {
-            rd_dc_as_arith_habit(@reader_ctx @reader_nodes left first_at as_at reader_ctx.at pos);
-        }
-    }
     let n:int64=node_mk(@reader_nodes (if ((op =? 'kw_as') or (op =? 'kw_transmute')) 'cast' else 'istype') pos)
     reader_nodes.ptr[n].a = int32<overflow='wrap'>(left)
     reader_nodes.ptr[n].b = int32<overflow='wrap'>(t)
@@ -14774,45 +14768,6 @@ rd_dc_unary_mod_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> e:int
     let lhs_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[rhs_at].start reader_ctx.tokens.ptr[op_i - 1].stop)
     let rhs_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[op_i + 1].start reader_ctx.tokens.ptr[int64<overflow='wrap'>(reader_ctx.at) - 1].stop)
     rd_dc_habit_warn(@reader_ctx pos "unary `-` binds looser than `{sym}`, so `-{lhs_txt} {sym} {rhs_txt}` means `-({lhs_txt} {sym} {rhs_txt})`: write `(-{lhs_txt}) {sym} {rhs_txt}` to negate `{lhs_txt}` first, or `-({lhs_txt} {sym} {rhs_txt})` to keep this meaning");
-}
-
-# Habit #14: unparenthesized arithmetic directly left of `as T`.
-rd_dc_as_arith_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> left:int64 first_at:int64 as_at:int64 end_at:int64 pos:int64):>void=>$unsafe {
-    let k:NK=reader_nodes.ptr[left].kind
-    let want:DewyToken='none'
-    let sym:string=""
-    if k =? 'binary' and (not rd_has_flag(@reader_nodes left NF_JUXT)) {
-        let t:int64=int64<overflow='wrap'>(node_op(reader_nodes.ptr[left].op_ext))
-        if t =? 58 {want = 'plus'; sym = "+"}
-        else if t =? 59 {want = 'minus'; sym = "-"}
-        else if t =? 60 {want = 'star'; sym = "*"}
-    } else if k =? 'call' and (not rd_has_flag(@reader_nodes left NF_JUXT)) and rd_nkids(@reader_nodes left) =? 2 {
-        let cal:int64=int64<overflow='wrap'>(reader_nodes.ptr[left].a)
-        if reader_nodes.ptr[cal].kind =? 'ident' {
-            let cname:int64=int64<overflow='wrap'>(reader_nodes.ptr[cal].name)
-            if cname =? rd_dc_builtin(@reader_ctx 0) {want = 'slash'; sym = "/"}
-            else if cname =? rd_dc_builtin(@reader_ctx 1) {want = 'caret'; sym = "^"}
-            else if cname =? rd_dc_builtin(@reader_ctx 2) {want = 'floor'; sym = "//"}
-            else if cname =? rd_dc_builtin(@reader_ctx 3) {want = 'percent'; sym = "%"}
-        }
-    }
-    if sym =? "" {return}
-    let op_i:int64=(-1)
-    let depth:int64=0
-    loop i in [first_at..as_at) {
-        let s:DewyToken=reader_ctx.tokens.ptr[i].symbol
-        if s =? 'lparen' or s =? 'lbrack' or s =? 'lbrace' {depth += 1}
-        else if s =? 'rparen' or s =? 'rbrack' or s =? 'rbrace' {depth -= 1}
-        else if depth =? 0 and s =? want {
-            op_i = i
-            if want =? 'caret' {break}
-        }
-    }
-    if op_i <=? first_at or (op_i + 1) >=? as_at or (as_at + 1) >=? end_at {return}
-    let a_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[first_at].start reader_ctx.tokens.ptr[op_i - 1].stop)
-    let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[op_i + 1].start reader_ctx.tokens.ptr[as_at - 1].stop)
-    let t_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[as_at + 1].start reader_ctx.tokens.ptr[end_at - 1].stop)
-    rd_dc_habit_warn(@reader_ctx pos "`as` binds looser than `{sym}`, so `{a_txt} {sym} {b_txt} as {t_txt}` means `({a_txt} {sym} {b_txt}) as {t_txt}`: write `{a_txt} {sym} ({b_txt} as {t_txt})` to convert `{b_txt}` first, or `({a_txt} {sym} {b_txt}) as {t_txt}` to keep this meaning");
 }
 
 # Habit #15: unparenthesized `+`/`-` adjacent to `<<`/`>>`.
