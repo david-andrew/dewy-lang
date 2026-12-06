@@ -12295,6 +12295,7 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
             return n
         }
         if (op =? 'kw_return') {
+            let ret_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
             reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
             let n:int64=node_mk(@reader_nodes 'return_' pos)
             let rp=reader_ctx.tokens.ptr + reader_ctx.at
@@ -12320,6 +12321,8 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
                     return 0
                 }
                 reader_nodes.ptr[n].a = int32<overflow='wrap'>(value)
+            } else if rp[0].newline and rp[0].symbol not=? 'rbrace' and rp[0].symbol not=? 'rparen' and rp[0].symbol not=? 'rbrack' and rp[0].symbol not=? 'kw_else' and rp[0].kind not=? 'eof' and dn_can_start(@reader_ctx.tokens reader_ctx.at) {
+                rd_dc_return_newline_habit(@reader_ctx ret_tok rp[0] pos);
             }
             if reader_ctx.tokens.ptr[reader_ctx.at].symbol =? 'semi' {reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)}
             return n
@@ -14866,6 +14869,47 @@ rd_dc_chain_bitop_habit=(@reader_ctx:ParserContext @reader_nodes:array<Node> mar
         let b_txt:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source reader_ctx.tokens.ptr[bit_i + 1].start reader_ctx.tokens.ptr[cmp_at - 1].stop)
         rd_dc_habit_warn(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens.ptr[opnd_start].start) "`{sym}` binds tighter than comparisons, so `{a_txt} {sym} {b_txt}` chains inside the comparison as `({a_txt} {sym} {b_txt})`: write `{kw}` to join comparisons, or `({a_txt} {sym} {b_txt})` to keep bitwise `{sym}`");
     }
+}
+
+rd_line_indent=(source:string off:int64):>int64=>$unsafe {
+    let bytes:ptr<uint8>=(source as array<uint8>).ptr
+    let a:int64=off
+    loop a >? 0 and bytes[a - 1] not=? b'\n' {a -= 1}
+    let col:int64=0
+    loop a <? off {
+        let c:uint8=bytes[a]
+        if c =? b' ' {col += 1}
+        else if c =? b'\t' {col += 4}
+        else {break}
+        a += 1
+    }
+    col
+}
+
+rd_is_line_start=(source:string off:int64):>bool=>$unsafe {
+    let bytes:ptr<uint8>=(source as array<uint8>).ptr
+    let a:int64=off
+    loop a >? 0 and bytes[a - 1] not=? b'\n' {
+        a -= 1
+        let c:uint8=bytes[a]
+        if c not=? b' ' and c not=? b'\t' and c not=? b'\r' {return false}
+    }
+    true
+}
+
+# Habit #12: `return` followed by a newline and a more-indented expression.
+rd_dc_return_newline_habit=(@reader_ctx:ParserContext ret_tok:DewyLexeme next_tok:DewyLexeme pos:int64):>void=>$unsafe {
+    if not rd_is_line_start(reader_ctx.source ret_tok.start) {return}
+    if not rd_is_line_start(reader_ctx.source next_tok.start) {return}
+    if rd_line_indent(reader_ctx.source next_tok.start) <=? rd_line_indent(reader_ctx.source ret_tok.start) {return}
+    let bytes:ptr<uint8>=(reader_ctx.source as array<uint8>).ptr
+    let slen:int64=(reader_ctx.source as array<uint8>).length
+    let e:int64=next_tok.start
+    loop e <? slen and bytes[e] not=? b'\n' and bytes[e] not=? b'\r' and bytes[e] not=? b'#' {e += 1}
+    loop e >? next_tok.start and (bytes[e - 1] =? b' ' or bytes[e - 1] =? b'\t') {e -= 1}
+    if e <=? next_tok.start {return}
+    let expr:string=reader_ctx.stores.host[0].bytes_slice(reader_ctx.source next_tok.start e)
+    rd_dc_habit_warn(@reader_ctx pos "`return` ends at the newline and returns `void`, so the indented line below does not run: write `return ({expr})` to return it, or `return;` and align the next line to keep `return` empty");
 }
 
 rd_dn_matches=(source:ptr<uint8> at:int64 stop:int64 value:string):>bool=>$unsafe {
