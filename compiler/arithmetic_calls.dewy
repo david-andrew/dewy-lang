@@ -12,6 +12,7 @@ from p"member_receivers.dewy" import (is_struct_like)
 from p"units.jo" import (is_quantity quantity_base quantity_left_literal quantity_right_literal)
 from p"util.jo" import (intern)
 from p"literal_context.dewy" import (finalize_literal is_lit)
+from p"habit_warnings.dewy" import (hw_check_power_xor)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"facts.jo" import (fact_divisors)
 from p"checker_exact.dewy" import (exact_math_operand exact_potential)
@@ -134,6 +135,16 @@ dewy_arithmetic_call=(n:int64 name:int64 args:array<int64> expected:int64):>int6
     }
     let modulo=name =? ac_id_mod
     let power=name =? ac_id_pow
+    if power {
+        let ta_p=prune(ntype(a))
+        let tb_p=prune(ntype(b))
+        if (is_int(ta_p) or bundled_bigint_type(ta_p)) and (is_int(tb_p) or bundled_bigint_type(tb_p)) {
+            let a_il=nodes.ptr[a].kind =? 'int_lit'
+            let b_il=nodes.ptr[b].kind =? 'int_lit'
+            let both_u=(not a_il) and (not b_il) and types.ptr[ta_p].kind =? 'int_' and (not types.ptr[ta_p].sign) and types.ptr[tb_p].kind =? 'int_' and (not types.ptr[tb_p].sign)
+            hw_check_power_xor(nodes.ptr[n].pos nodes.ptr[a].pos nodes.ptr[b].pos a_il nodes.ptr[a].ival b_il nodes.ptr[b].ival both_u)
+        }
+    }
     # (an integer base with a negative constant exponent is a rational: 2^(-2) is 1/(2^2))
     if power and (is_int(prune(ntype(a))) or bundled_bigint_type(prune(ntype(a)))) {
         let [known k]=integer_constant(b)

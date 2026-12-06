@@ -194,3 +194,62 @@ hw_check_repeat_array=(pos:int64):>void=>$unsafe {
     if (v_txt as array<uint8>).length =? 0 or (c_txt as array<uint8>).length =? 0 {return}
     habit_warn(pos "`[{v_txt}; {c_txt}]` is a 2-element array, not `{c_txt}` copies of `{v_txt}`: write `fill({v_txt} {c_txt})` to repeat, or `[{v_txt} {c_txt}]` for a 2-element array")
 }
+
+hw_is_based_lit=(src:string off:int64):>bool=>$unsafe {
+    let n=(src as array<uint8>).length
+    if off <? 0 or off + 1 >=? n {return false}
+    let bytes=(src as array<uint8>).ptr
+    if bytes[off] not=? b'0' {return false}
+    let c=bytes[off + 1]
+    c =? b'x' or c =? b'X' or c =? b'b' or c =? b'B' or c =? b'o' or c =? b'O'
+}
+
+# Habit #5: `0xFF ^ 0x0F`, `0b1010 ^ 0b1100`, `u1 ^ u2` (both uint*), or integer `a ^= b`.
+hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int64 b_is_intlit:bool b_val:int64 both_uint:bool):>void=>$unsafe {
+    if pos_in_lib(pos) {return}
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let a0=pos_off(a_pos)
+    let b0=pos_off(b_pos)
+    if a0 <? 0 or b0 <=? a0 or b0 >=? n {return}
+    # Scan between a0 and b0 for `^=` or `^`.
+    let caret:int64=(-1)
+    let is_assign=false
+    let i=a0
+    let depth=0
+    loop i <? b0 {
+        let c=bytes[i]
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1; i += 1; continue}
+        if c =? b')' or c =? b']' or c =? b'}' {depth -= 1; i += 1; continue}
+        if depth =? 0 and c =? b'^' {
+            caret=i
+            is_assign=i + 1 <? b0 and bytes[i + 1] =? b'='
+            break
+        }
+        i += 1
+    }
+    if caret <=? a0 {return}
+    let a_based=a_is_intlit and hw_is_based_lit(src a0)
+    let b_based=b_is_intlit and hw_is_based_lit(src b0)
+    if not is_assign and not a_based and not b_based and not both_uint {return}
+    let a_txt=trim(__str_slice(src a0 caret))
+    let b_end=hw_expr_end(src b0)
+    if b_end <=? b0 {return}
+    let b_txt=trim(__str_slice(src b0 b_end))
+    if (a_txt as array<uint8>).length =? 0 or (b_txt as array<uint8>).length =? 0 {return}
+    if is_assign {
+        let keep_b=if b_based {"{b_val}"} else {b_txt}
+        habit_warn(pos "`{a_txt} ^= {b_txt}` raises `{a_txt}` to the power `{b_txt}`, not bitwise XOR: write `{a_txt} xor= {b_txt}` for bitwise XOR, or `{a_txt} = {a_txt} ^ {keep_b}` for exponentiation")
+        return
+    }
+    if a_based or b_based {
+        let dec_a=if a_based {"{a_val}"} else {a_txt}
+        let dec_b=if b_based {"{b_val}"} else {b_txt}
+        habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR: write `{a_txt} xor {b_txt}` for bitwise XOR, or `{dec_a} ^ {dec_b}` for exponentiation")
+        return
+    }
+    habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR: write `{a_txt} xor {b_txt}` for bitwise XOR, or `int({a_txt}) ^ {b_txt}` for exponentiation")
+}
