@@ -472,6 +472,7 @@ EXPR_NUMERIC_JO = {
     },
     'util.jo': {
         'pos_in_lib': 'pos_in_lib = (p: int) -> bool: xe_num_library(p)',
+        'name_of': 'name_of = (id: int) -> str: ""',
     },
 }
 

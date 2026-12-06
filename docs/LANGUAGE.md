@@ -1339,8 +1339,9 @@ later change of one is an error), and on a signed integer each may add or subtra
 constant (`at:int64<0 <=? at and at+4 <=? b.length>`). A string is refined by its length in graphemes
 (`nonempty = string<length >? 0>`); an ASCII literal's length is known when compiling.
 `string<length=1>` fixes the length as `length=` fixes an array's (the same type as
-`string<length=?1>`), and the prelude names it `char`: looping over a string gives its
-characters as `char`s, so `[loop c in line c]` is an `array<char>`.
+`string<length=?1>`), and the prelude names it `char`. A string's characters are `char`s:
+`loop c in line` binds one, `line[i]` is one, and `line.chars`, `line as array<char>` and
+`[loop c in line c]` are an `array<char>`.
 Predicates cannot contain calls or other arithmetic.
 
 An integer literal in a type position is its singleton type, and a union of

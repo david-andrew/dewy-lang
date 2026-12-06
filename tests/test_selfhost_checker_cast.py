@@ -195,6 +195,7 @@ main = ():
 # The Jo services checker_cast calls, routed to the driver.
 CAST_JO = {
     'expr.jo': {
+        'bc_method': 'bc_method = (receiver: int, name: str, args: int[], pos: int) -> int: 0',
         'cast_unit': 'cast_unit = (n: int) -> int: xc_unit_host(n)',
         'finalize_literal': 'finalize_literal = (n: int) -> int: xc_finalize_host(n)',
         'cast_size': 'cast_size = (t: int) -> int: xc_size_host(t)',

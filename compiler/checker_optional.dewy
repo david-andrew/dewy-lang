@@ -1,6 +1,8 @@
 $runtime_checks
 
-from p"node_store.dewy" import Node
+from p"node_store.dewy" import (Node node_sval)
+from p"util.jo" import (name_of)
+from p"checker_state.dewy" import (text_char_type_id)
 from p"checker_types.dewy" import TypeInfo
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
@@ -47,6 +49,20 @@ xo_dewy=(n:XOWord):>bool=>$unsafe {
 }
 # A bypass returns directly: exception rewriting already published its result.
 CheckerOptionalResult:type=[type:int64 bypass:bool]
+# A `char?` with a fallback that is some other string: a plain string fallback, or a literal
+# not one byte long (another refined string keeps its contract: `v ?? ""` must fit it). O(1).
+xo_text_widens=(inner:XOWord btt:XOWord fallback:XOWord):>bool=>$unsafe {
+    let i=tu_prune(inner)
+    if xo_types[0].ptr[i].kind not=? 'refined' or xo_types[0].ptr[tu_prune(XOWord(xo_types[0].ptr[i].elem))].kind not=? 'str_' {return false}
+    if text_char_type_id =? 0 or i not=? tu_prune(text_char_type_id) {return false}
+    if xo_types[0].ptr[btt].kind not=? 'str_' {return false}
+    let fb=xo_nodes[0].ptr + fallback
+    if fb[0].kind =? 'str_lit' and fb[0].aux =? 0 and fb[0].nlist =? 0 {
+        let sv=node_sval(fb[0].op_ext)
+        if sv >=? 0 and (name_of(sv) as array<uint8>).length =? 1 {return false}
+    }
+    true
+}
 xo_check=(n:XOWord expected:XOWord ex:XOWord):>CheckerOptionalResult=>$unsafe {
     let unwrap=xo_nodes[0].ptr[n].kind =? 'unwrap'
     let h:XOWord=0
@@ -89,6 +105,11 @@ xo_check=(n:XOWord expected:XOWord ex:XOWord):>CheckerOptionalResult=>$unsafe {
     } else if ex not=? 0 and xo_host[0].union(ex) {
         xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) ex);
         t=ex
+    } else if xo_text_widens(inner btt fallback) {
+        # (`cs.get(i) ?? ""`: a `char` or any string, so a string)
+        let base=tu_prune(XOWord(xo_types[0].ptr[tu_prune(inner)].elem))
+        xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) base);
+        t=base
     } else {xo_host[0].coerce(XOWord(xo_nodes[0].ptr[n].b) inner);}
     [type=t bypass=false]
 }

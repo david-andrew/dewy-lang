@@ -3893,7 +3893,7 @@ main=():>void=>exit(entry()) entry=()=>{
         loop i in 0.. and c in large {if i =? 3 break if i =? 1 continue sum+=i+bytes(c).length}
         if sum not=? 4 return 3
         let saved:array<string>=[]
-        loop c in "é👩‍👩‍👧‍👦🇺🇸" {saved.push(c) c="changed"}
+        loop c in "é👩‍👩‍👧‍👦🇺🇸" {saved.push(c) c="x"}
         if saved not=? ["é" "👩‍👩‍👧‍👦" "🇺🇸"] return 4
         let seen=""
         loop c in input() {shared="replacement" seen="{seen}{c}"}

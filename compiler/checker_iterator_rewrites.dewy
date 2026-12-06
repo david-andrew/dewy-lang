@@ -12,6 +12,7 @@ from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (bc_bin capture_value type_node_of)
 from p"ast.jo" import (NF_CHECKED NF_INCLUSIVE NF_MUT NF_SQUOTE NF_ZIP_GRAPHEME add_flag has_flag kid kids mk nkids nodes set_kid set_list set_list2)
 from p"check.jo" import (locals syms throwing_iters universe)
+from p"checker_state.dewy" import (text_char_type_id)
 from p"checker_expr.dewy" import (lookup)
 from p"checks_thin.dewy" import (resolve_type)
 from p"type_inference.dewy" import (tu_unify)
@@ -87,11 +88,12 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
         advance.push(lx_assign(bc_ident("{tag}cursor" pos) 'pluseq' bc_ident("{tag}delta" pos) pos))
     }
     let bound=lx_let(name value pos)
-    # (a text's characters: each step is one grapheme, a `char`'s length (facts_capture), and
-    # a comprehension collecting them holds `char`s)
+    # (a text's characters: each is a `char`, its step one grapheme (facts_capture), and a
+    # comprehension collecting them holds `char`s)
     if fresh_text {
         let char_type=mk('tname' pos)
         nodes[char_type].name=IteratorRewriteI32(intern("char"))
+        nodes[bound].a=IteratorRewriteI32(char_type)
         text_collects_chars(IteratorRewriteWord(nodes[s].b) name char_type)
     }
     let head:array<int64>=[lx_assign(bc_ident(index pos) 'pluseq' bc_int(1 pos) pos) lx_if(done mk('break_' pos) pos) bound]
@@ -133,6 +135,8 @@ dewy_cursor_loop=(s:IteratorRewriteWord):>bool=>{
     nodes[s]=nodes[replacement]
     check_stmt(s)
     if literal >=? 0 {string_cursor_sources.remove(value);}
+    # (the step under its `char` conversion)
+    if nodes[value].kind =? 'conv' {value=IteratorRewriteWord(nodes[value].a)}
     if fresh_text and fact_library_call(done "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
         if push not=? 0 {coverage_note_text(s source push)}
         let loop_node=setup[setup.length - 1]
@@ -170,7 +174,9 @@ text_collects_chars=(body:IteratorRewriteWord name:IteratorRewriteWord char_type
         if sym =? 0 or syms.ptr[sym].kind not=? 'local' {continue}
         let held=prune(IteratorRewriteWord(locals.ptr[IteratorRewriteWord(syms.ptr[sym].ref)].type))
         if tkind(held) not=? 'array' or tkind(IteratorRewriteWord(types.ptr[held].elem)) not=? 'var' {continue}
-        tu_unify(IteratorRewriteWord(types.ptr[held].elem) resolve_type(char_type));
+        let c=resolve_type(char_type)
+        text_char_type_id=c
+        tu_unify(IteratorRewriteWord(types.ptr[held].elem) c);
     }
 }
 

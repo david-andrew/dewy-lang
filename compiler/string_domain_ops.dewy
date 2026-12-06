@@ -34,17 +34,22 @@ DomainWord:type=int64<overflow='wrap'>
 # While checking a fresh cursor's value declaration, retain its literal source.
 # Later assignments and closure writes use the ordinary binding-domain machinery.
 let string_cursor_sources:dict<int64 [int64 int64]>=[]
-string_domain_declare=(binding:DomainWord value:DomainWord):>void=>$unsafe {
+string_domain_declare=(binding:DomainWord value0:DomainWord):>void=>$unsafe {
+    # (a text's `char` binding holds its step under the conversion to `char`)
+    let value=value0
+    loop value not=? 0 and nodes.ptr[value].kind =? 'conv' and nodes.ptr[value].a not=? 0 {value=DomainWord(nodes.ptr[value].a)}
     if value not=? 0 and nodes.ptr[value].kind =? 'str_lit' and nodes.ptr[value].aux not=? 1 {
         string_domains[binding]=[DomainWord(node_sval(nodes.ptr[value].op_ext))]
         statement_watch.text_domains=string_domains.length
         return
     }
     let values:array<int64>=[]
-    if string_cursor_sources.length >? 0 and string_cursor_sources.has(value) and fact_library_call(string_cursor_sources[value][1] "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
+    # (the conversion took the step's node: the source is noted under it)
+    let key=if string_cursor_sources.has(value0) {value0} else {value}
+    if string_cursor_sources.length >? 0 and string_cursor_sources.has(key) and fact_library_call(string_cursor_sources[key][1] "__dewy_grapheme_done") and fact_library_call(value "__dewy_grapheme_value") {
         # A tagged literal source follows the binder through writes and captures.
         # Defer segmentation until a conversion, match or members() needs it.
-        values.push(-2 - DomainWord(string_cursor_sources[value][0]))
+        values.push(-2 - DomainWord(string_cursor_sources[key][0]))
     }
     else if not domain_literals(value true @values) {return}
     if values.length >? 0 {

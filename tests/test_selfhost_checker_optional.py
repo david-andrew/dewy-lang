@@ -108,10 +108,14 @@ main = ():
 '''
 
 
+# The text widening's literal lookup (a `char?` with another string as its fallback).
+OPTIONAL_JO = {'util.jo': 'name_of = (id: int) -> str: ""\n'}
+
+
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_checker_optional_twins(compiler, tmp_path, release):  # noqa: F811
     assert compare(compiler, tmp_path, release, DRIVER,
-                   extra_stems=('checker_optional',)).endswith(b'ok\n')
+                   extra_stems=('checker_optional',), jo_doubles=OPTIONAL_JO).endswith(b'ok\n')
 
 
 @pytest.mark.parametrize('kind', ['unwrap', 'coalesce'])
@@ -123,4 +127,4 @@ def test_checker_optional_errors(compiler, tmp_path, kind):  # noqa: F811
     assert(false)
 '''
     assert compare(compiler, tmp_path, False, driver, 19,
-                   extra_stems=('checker_optional',)).startswith(b'error:')
+                   extra_stems=('checker_optional',), jo_doubles=OPTIONAL_JO).startswith(b'error:')

@@ -42,7 +42,7 @@ from p"checks_builders.dewy" import (bc_field bc_ident release_call relocate_cal
 from p"ast.jo" import (NF_EXCL_FIRST NF_SQUOTE NF_CHECKED NF_JUXT NF_PRIVATE_COORD RANGE_EXHAUSTION add_flag has_flag id_chars id_find id_index_of id_rfind kid kids mk nkids nkids2 nodes set_kid set_list)
 from p"node_store.dewy" import (Node node_aux2)
 from p"types.jo" import (T_INT T_MATH_INT T_STR fields is_int is_numeric prune structs tkind types)
-from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa policy_int simple_enum)
+from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa mk_array policy_int simple_enum)
 from p"rational_types.dewy" import (bundled_word_rational_type)
 from p"unit_ops.dewy" import (dewy_quantity_call)
 from p"checker_expr.dewy" import (call_by_name check_expr check_intrinsic finish_arg lookup)
@@ -54,6 +54,7 @@ from p"checks_thin.dewy" import (resolve_alias resolve_type)
 from p"dewy_method_ops.dewy" import (dewy_type_method)
 from p"exact_check_hooks.dewy" import (exact_int_result exact_type)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib)
+from p"checker_state.dewy" import (text_char_type_id)
 from p"checker_signature.dewy" import (fn_sig)
 from p"reflection.jo" import (id_members reflect_active)
 from p"reflect_ops.dewy" import (members_array reflect_fields reflect_member reflect_members reflect_name)
@@ -468,6 +469,12 @@ call_member_tail=(n:CDWord callee:CDWord recv:CDWord rt:CDWord @member_name:int6
             if keyed not=? 0 {return keyed}
         }
         member_name=dewy_member_name(callee rt fname args)
+        # (`s.chars`: an `array<char>`, text_chars)
+        if member_name not=? fname and args.length =? 0 and tkind(prune(rt)) =? 'str_' and member_name =? ci(48 "graphemes") {
+            add_flag(recv 128)
+            set_list(n [recv])
+            return text_chars(n call_by_name(n member_name -1 [recv] expected true))
+        }
     }
     -1
 }
@@ -566,7 +573,7 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
                 add_flag(a0 NF_CHECKED)
             }
             let k0=tkind(prune(ntype(a0)))
-            if k0 =? 'str_' and name =? id_chars {return call_by_name(n ci(1 "graphemes") mod_scope args expected false)}
+            if k0 =? 'str_' and name =? id_chars {return text_chars(n call_by_name(n ci(1 "graphemes") mod_scope args expected false))}
             if k0 =? 'str_' and name not=? id_index_of and name not=? id_chars {return call_by_name(n call_search_name(name) mod_scope args expected false)}
             if k0 =? 'array' and name =? id_index_of and args.length =? 2 {return call_by_name(n ci(2 "__dewy_index_of") mod_scope args expected false)}
         }
@@ -822,4 +829,24 @@ call_name_collect=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expec
         }
     }
     call_name_collect_slow(n name mod_scope args expected ufcs @decls)
+}
+# `s.chars`, `s as array<char>`: the text's graphemes, each one character, so an `array<char>`
+# (the same storage as `array<string>`); n the checked call, t its type. O(1).
+let text_char_type:CDWord=0
+let text_chars_type:CDWord=0
+# The prelude's `char`, resolved once at position pos. O(1).
+char_type_at=(pos:CDWord):>CDWord=>$unsafe {
+    if text_char_type =? 0 {
+        let name=mk('tname' pos)
+        nodes.ptr[name].name=int32<overflow='wrap'>(intern("char"))
+        text_char_type=resolve_type(name)
+        text_char_type_id=text_char_type
+    }
+    text_char_type
+}
+text_chars=(n:CDWord t:CDWord):>CDWord=>$unsafe {
+    if tkind(prune(t)) not=? 'array' or prune(CDWord(types.ptr[prune(t)].elem)) not=? T_STR {return t}
+    if text_chars_type =? 0 {text_chars_type=mk_array(char_type_at(nodes.ptr[n].pos))}
+    nodes.ptr[n].type=int32<overflow='wrap'>(text_chars_type)
+    text_chars_type
 }
