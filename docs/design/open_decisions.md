@@ -48,6 +48,7 @@
   - D58 Q1, Q2: `union_of(order)` makes a type from a known value; `string<chars=T>` types text by its characters.
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
+  - D67 Q1: `s.split_once(sep)` gives the text before and after the first `sep`, or `Missing`: `(key value) = line.split_once"=" or_throw`.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2535,6 +2536,24 @@ data = p"{argv[1]}".read_text or_throw         # error: say the base, e.g. p"{cw
 
 - **Rec:** `$no_file_relative_argv_paths`, included in `$bulletproof`. **Reversible:** yes.
 - **Tested cold** (three readers, two rounds): it, `$no_bare_argv_paths`, `$explicit_base_for_argv_paths` and `$argv_paths_need_base` all read correctly (confidence 3–4). Dropped: `$explicit_path_base`, `$no_implied_path_base` and `$anchored_paths`, which readers took to cover every path literal, and `$strict_paths` (vague).
+
+---
+
+### D67. Splitting text in two at the first separator
+
+```dewy
+(key value) = line.split_once"=" or_throw      # "name=Ada=x" gives "name" and "Ada=x"
+(a b) = "no separator".split_once"=" or_throw  # Missing, passed on
+```
+
+#### Q1 (b). `s.split_once(sep)`
+
+It gives a group of two texts, before and after the first `sep`, or `Missing` (the failure `find` and `index_of` already give). Today each program splits, then asserts there were two parts.
+
+- **Rec:** yes. It came up in 3 of 12 programs in the proof-burden round and 4 of 15 in the latest AoC sweep. Rust has the same name and meaning. **Unblocks:** "this line has two parts" as one handled step. **Reversible:** yes, a library addition.
+- **Tested cold** (three readers): `split_once` read correctly by all three, both for what it returns and for failing when the separator is missing (confidence 3–4); `split_at_first` also read correctly (3). Dropped: `partition` and `cut`, which readers took for Python's and Go's forms that never fail; `split_first`, `split_pair` and `split2` read less reliably.
+
+Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
 
 ---
 

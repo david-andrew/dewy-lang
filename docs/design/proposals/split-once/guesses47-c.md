@@ -1,0 +1,7 @@
+split_once | Returns the group ("a" "b,c"): the text before the first "," and everything after it, split at only the first occurrence. | Returns an error/none (nothing to split on), which the caller handles or passes on with or_throw. | 4
+cut | Returns the group ("a" "b,c" found): the text before the first ",", the text after it, and probably a flag saying whether the separator was found. | Returns the whole string as the first part, an empty second part, and found = false; no error. | 3
+split_first | Returns the group ("a" "b,c"): the first piece before the first "," and the rest of the text. | Probably returns ("a,b,c" "") with the whole string as the first piece and an empty rest, though it might be an error instead. | 3
+split2 | Returns two pieces ("a" "b,c"), splitting on "," into at most two parts. | Probably an error, since exactly two parts were asked for and only one exists; possibly a single-piece result instead. | 2
+split_pair | Returns the pair ("a" "b,c"), split at the first ","; it might instead require exactly one separator and fail on "a,b,c". | Returns an error, because no pair can be formed. | 3
+split_at_first | Returns the group ("a" "b,c"), split at the first occurrence of ",", with the separator dropped. | Probably returns an error; possibly the whole string plus an empty second part. | 3
+partition | Returns the three-part group ("a" "," "b,c"): the text before the first ",", the separator itself, and the text after, as in Python. | Returns ("a,b,c" "" "") with the whole string first and two empty strings; no error. | 4
