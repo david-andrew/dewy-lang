@@ -10,6 +10,8 @@ JO = dict(CONVERT_JO)
 # This driver exercises call routing; nested inbox adaptation has its own tests.
 JO['merged_checks.dewy'] = 'merged_nested_waits=(n:int64):>void=>{}\n'
 JO['merged_checks.jo'] = 'merged_nested_waits = (n: int): return\n'
+JO['pending_sets.dewy'] = 'pending_set_member=(n:int64 callee:int64 recv:int64 @rt:int64 fname:int64 args:array<int64> expected:int64):>int64=>-1\n'
+JO['pending_sets.jo'] = 'pending_set_member = (n: int, callee: int, recv: int, rt: mut int, fname: int, args: int[], expected: int) -> int: -1\n'
 DOUBLES = {name: dict(pair) for name, pair in CONVERT_DOUBLES.items()}
 EXTRA = {
     'expr.jo': r'''

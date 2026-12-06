@@ -67,7 +67,8 @@ from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"juxtapose.dewy" import (juxt_chain_numeric juxt_head_numeric juxt_power juxt_product juxt_text juxt_value_head)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
 from p"string_domain_ops.dewy" import (string_domain_members)
-from p"checker_state.dewy" import (cd_fast_console_t cd_fast_mask_len cd_fast_mask_p cd_fast_member_ok cs_prelude_syms_n prelude_sym psite_note)
+from p"checker_state.dewy" import (cd_fast_console_t cd_fast_mask_len cd_fast_mask_p cd_fast_member_ok cs_prelude_syms_n pending_set_count prelude_sym psite_note)
+from p"pending_sets.dewy" import (pending_set_member)
 from p"effect_contracts.dewy" import (effect_generic_argument)
 # Call dispatch uses interned names and indices; services may grow the arenas.
 CDWord:type=int64<overflow='wrap'>
@@ -388,6 +389,11 @@ call_dotname=(n:CDWord expected:CDWord):>CDWord=>$unsafe {
 call_member_prepare=(n:CDWord callee:CDWord recv:CDWord @receiver_type:int64 args:array<int64> expected:CDWord):>CDWord=>$unsafe {
     let rt=receiver_type
     let fname:CDWord=CDWord(nodes.ptr[callee].name)
+    if pending_set_count >? 0 and types.ptr[rt].kind =? 'var' {
+        let settled=pending_set_member(n callee recv @receiver_type fname args expected)
+        if settled >=? 0 {return settled}
+        rt=receiver_type
+    }
     if cd_member_ready and ide_sentinel =? 0 and str_sets.length <=? 1 and id_breakpoint not=? 0 and cd_mask_bp =? id_breakpoint and cd_mask_ulen =? universe.length and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) {
         if fname <? 0 or fname >=? cd_mask_len or (cd_mask_ptr[fname] & uint16(64)) =? uint16(0) {
             if types.ptr[rt].kind not=? 'struct_' {return -1}

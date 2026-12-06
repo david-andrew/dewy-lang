@@ -30,7 +30,8 @@ from p"checker_binding_inputs.dewy" import (check_binding_input)
 from p"types.jo" import (T_MATH_INT T_STR has_var prune targ tkind types)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_RDONLY add_flag clone has_flag kid kids nkids nodes set_list)
 from p"coerce_expression.dewy" import (coerce)
-from p"checker_state.dewy" import (lambda_self_name lambda_self_node lambda_self_pos live_psite_fn psite_pause psite_resume)
+from p"checker_state.dewy" import (lambda_self_name lambda_self_node lambda_self_pos live_psite_fn pending_set_node psite_pause psite_resume)
+from p"pending_sets.dewy" import (pending_set_is)
 
 GlobalInitWord:type=int64<overflow='wrap'>
 
@@ -121,6 +122,11 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
                 lambda_self_node=prev_node
                 lambda_self_name=prev_name
                 lambda_self_pos=prev_pos
+            } else if dewy_at(nodes.ptr[d].pos) and t =? 0 and init_b >? 0 and nodes.ptr[init_b].kind =? 'call' and nkids(init_b) =? 1 {
+                let prev_pset=pending_set_node
+                pending_set_node=init_b
+                et=values_init(init_b t)
+                pending_set_node=prev_pset
             } else {
                 et=values_init(init_b t)
             }
@@ -153,7 +159,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
             # (enemies = [] at the top level: its elements' type comes from a function that pushes
             # one, as a local's does; settled once everything is checked)
             let vk=nodes.ptr[GlobalInitWord(nodes.ptr[d].b)].kind
-            if nodes.ptr[d].a =? 0 and vk =? 'array' and nkids(GlobalInitWord(nodes.ptr[d].b)) =? 0 and tkind(t) =? 'array' {open_globals.push(g)}
+            if nodes.ptr[d].a =? 0 and ((vk =? 'array' and nkids(GlobalInitWord(nodes.ptr[d].b)) =? 0 and tkind(t) =? 'array') or pending_set_is(t)) {open_globals.push(g)}
             else {fatal(nodes.ptr[d].pos "cannot infer the type of '{name_of(GlobalInitWord(globals[g].name))}'; add a type annotation{empty_hint(name_of(GlobalInitWord(globals[g].name)) t)}")}
         }
         if tkind(t) =? 'void_' {

@@ -3,6 +3,8 @@ $runtime_checks
 from p"ast.jo" import (nodes)
 from p"check.jo" import (fns globals locals open_globals)
 from p"checks_hints.dewy" import (empty_hint)
+from p"checker_state.dewy" import (pending_set_count)
+from p"pending_sets.dewy" import (pending_set_flush pending_set_is pending_set_unsettled_error)
 from p"checks_thin.dewy" import (zonk_tree)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"type_ops.dewy" import (zonk)
@@ -13,10 +15,12 @@ OpenGlobalWord:type=int64<overflow='wrap'>
 # the open globals' types, now that every function is checked: each is settled, or an error;
 # what was checked before it was settled sees its type now
 settle_open_globals=():>void=>$unsafe {
+    if pending_set_count >? 0 {pending_set_flush()}
     loop g in open_globals {
         let t=zonk(OpenGlobalWord(globals.ptr[g].type))
         if has_var(t) {
             let nm=name_of(OpenGlobalWord(globals.ptr[g].name))
+            if pending_set_is(t) {pending_set_unsettled_error(nodes.ptr[OpenGlobalWord(globals.ptr[g].decl)].pos nm)}
             fatal(nodes.ptr[OpenGlobalWord(globals.ptr[g].decl)].pos "cannot infer the type of '{nm}' (nothing is put in it); add a type annotation{empty_hint(nm t)}");
         }
         globals.ptr[g].type=int32(t)

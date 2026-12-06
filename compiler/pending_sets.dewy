@@ -1,0 +1,208 @@
+$runtime_checks
+# Deferred empty `set[]` literals: an unannotated `seen = set[]` receives a type
+# variable recorded in `pending_sets`. The first `seen.push(e)`, `e in? seen`,
+# `seen.has(e)`, `seen.contains(e)`, `seen.remove(e)`, `seen.pop(e)` or unification
+# settles the variable to `Set[T]` and checks the held literal node against it.
+# Work is O(1) per pending set (zero when `pending_set_count == 0`).
+
+from p"ast.jo" import (NF_CHECKED NF_LITERAL add_flag clear_flag has_flag kid nodes set_list)
+from p"check.jo" import (FK_NORMAL fns globals locals open_globals syms)
+from p"checker_bodies.dewy" import (cb_check_fn_body)
+from p"checker_expr.dewy" import (call_by_name check_expr)
+from p"checker_state.dewy" import (pending_set_count prelude_sym psite_pause psite_resume)
+from p"checks_builders.dewy" import (bc_call)
+from p"diagnostic_exit.dewy" import (fatal)
+from p"expr.jo" import (last_checked)
+from p"expression_types.dewy" import (ntype)
+from p"literal_context.dewy" import (lit_default)
+from p"refine_metadata.dewy" import (representation_type)
+from p"set_type_queries.dewy" import (is_dewy_set_type)
+from p"type_ops.dewy" import (dt get_struct_inst mk_array mk_var unify)
+from p"types.jo" import (has_var prune struct_targ tkind types)
+from p"util.jo" import (intern name_of pos_in_lib)
+
+PendingSetWord:type=int64<overflow='wrap'>
+let pending_sets:dict<int64 int64>=dict<int64 int64>()
+
+pending_set_create=(lit:int64):>int64=>{
+    let tv=mk_var()
+    pending_sets[tv]=lit
+    pending_set_count=pending_sets.length
+    tv
+}
+
+pending_set_is=(t0:int64):>bool=>$unsafe {
+    if pending_set_count =? 0 or t0 =? 0 {return false}
+    let p=prune(t0)
+    types.ptr[p].kind =? 'var' and pending_sets.has(p)
+}
+
+# If a pending set belongs to an open global, force queued user functions so a
+# helper like `add = (x:int):>void => seen.push(x)` can settle it before read.
+pending_set_try_open=(t0:int64):>bool=>$unsafe {
+    if not pending_set_is(t0) or open_globals.length =? 0 {return false}
+    let p=prune(t0)
+    let is_open=false
+    loop g in open_globals {
+        if prune(PendingSetWord(globals.ptr[g].type)) =? p {is_open=true; break}
+    }
+    if not is_open {return false}
+    let saved_last=last_checked
+    let k:PendingSetWord=1
+    loop k <? fns.length {
+        if fns.ptr[k].state =? 0 and fns.ptr[k].kind =? FK_NORMAL {
+            let d=PendingSetWord(fns.ptr[k].decl)
+            if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {
+                cb_check_fn_body(k)
+                if not pending_set_is(p) {break}
+            }
+        }
+        k += 1
+    }
+    last_checked=saved_last
+    not pending_set_is(p)
+}
+
+pending_set_unsettled_error=(pos:int64 name:string):>void=>{
+    if (name as array<uint8>).length >? 0 {
+        fatal(pos "cannot infer the type of an empty set '{name}'; add a type annotation: `let {name}:set<int64> = set[]`")
+    }
+    fatal(pos "cannot infer the type of an empty set; add a type annotation: `let values:set<int64> = set[]`")
+}
+
+pending_set_unsettled_node_error=(pos:int64 recv:int64):>void=>$unsafe {
+    let nm=""
+    if recv >? 0 and nodes.ptr[recv].kind =? 'ident' and nodes.ptr[recv].name not=? 0 {
+        nm=name_of(PendingSetWord(nodes.ptr[recv].name))
+    }
+    pending_set_unsettled_error(pos nm)
+}
+
+pending_set_settle_node=(tv:int64 set_type:int64):>void=>$unsafe {
+    let lit=pending_sets.get(tv) ?? 0
+    if lit =? 0 {return}
+    pending_sets.remove(tv);
+    pending_set_count=pending_sets.length
+    let saved_last=last_checked
+    let saved_pf=psite_pause()
+    let empty_arr=kid(lit 0)
+    let elem_t=struct_targ(PendingSetWord(types.ptr[set_type].st) 0)
+    check_expr(empty_arr mk_array(elem_t));
+    empty_arr=last_checked
+    add_flag(empty_arr NF_CHECKED)
+    nodes[lit]=nodes.ptr[bc_call("__dewy_make_set" [empty_arr] nodes.ptr[lit].pos)]
+    check_expr(lit set_type);
+    psite_resume(saved_pf)
+    last_checked=saved_last
+}
+
+pending_set_settle_elem=(tv:int64 elem_type:int64 pos:int64):>int64=>$unsafe {
+    let set_sym=prelude_sym(intern("Set"))
+    if set_sym =? 0 {fatal(pos "Set type is not available")}
+    let st=get_struct_inst(PendingSetWord(syms.ptr[set_sym].ref) [elem_type])
+    unify(tv st);
+    pending_set_settle_node(tv st)
+    st
+}
+
+# Attempt to settle a pending set receiver `recv` (type var `rt`) from a member call.
+# Returns -1 if `call_member` should proceed normally (with `rt` updated to `Set[T]`),
+# or a checked type >= 0 if this helper already completed the call.
+pending_set_member=(n:int64 callee:int64 recv:int64 @rt:int64 fname:int64 args:array<int64> expected:int64):>int64=>$unsafe {
+    if pending_set_count =? 0 or not pending_sets.has(rt) {return -1}
+    let nm=name_of(fname)
+    if nm =? "add" and args.length =? 1 {
+        let rname=if recv >? 0 and nodes.ptr[recv].kind =? 'ident' and nodes.ptr[recv].name not=? 0 {name_of(PendingSetWord(nodes.ptr[recv].name))} else {"s"}
+        fatal(nodes.ptr[callee].pos "sets insert with push: replace `{rname}.add(value)` with `{rname}.push(value)`")
+    }
+    let settles=(nm =? "push" or nm =? "has" or nm =? "contains" or nm =? "remove") and args.length =? 1
+    let is_pop=nm =? "pop" and (args.length =? 1 or args.length =? 2)
+    if not settles and not is_pop {
+        if pending_set_try_open(rt) {
+            let st=prune(rt)
+            rt=st
+            nodes.ptr[recv].type=int32<overflow='wrap'>(st)
+            return -1
+        }
+        pending_set_unsettled_node_error(nodes.ptr[n].pos recv)
+    }
+    let arg0=args[0]
+    let arg=arg0
+    let is_named=nodes.ptr[arg0].kind =? 'namedarg'
+    let is_default_label=false
+    if is_named {
+        let lname=name_of(PendingSetWord(nodes.ptr[arg0].name))
+        if lname =? "value" {arg=PendingSetWord(nodes.ptr[arg0].a)}
+        else if is_pop and lname =? "default" {arg=PendingSetWord(nodes.ptr[arg0].a); is_default_label=true}
+        else {return -1}
+    }
+    let replaced=false
+    let et:PendingSetWord=0
+    if not has_flag(arg NF_CHECKED) {
+        et=check_expr(arg 0)
+        let after=last_checked
+        if after not=? arg {
+            arg=after
+            if is_named {nodes.ptr[arg0].a=int32<overflow='wrap'>(arg)}
+            else {replaced=true}
+        }
+        add_flag(arg NF_CHECKED)
+    } else {
+        et=ntype(arg)
+    }
+    et=prune(et)
+    if has_flag(arg NF_LITERAL) {et=lit_default(arg)}
+    if is_pop and is_default_label and types.ptr[et].kind =? 'opt' {et=prune(PendingSetWord(types.ptr[et].elem))}
+    et=representation_type(et)
+    let ek=types.ptr[et].kind
+    if et <=? 0 or has_var(et) or ek =? 'void_' or ek =? 'null_' or ek =? 'none_lit' or ek =? 'typeval' or ek =? 'module' {
+        return -1
+    }
+    let st=pending_set_settle_elem(rt et nodes.ptr[n].pos)
+    rt=st
+    nodes.ptr[recv].type=int32<overflow='wrap'>(st)
+    if replaced {
+        let full:array<int64>=[recv arg]
+        loop i in [1..args.length) {full.push(args[i])}
+        add_flag(recv NF_CHECKED)
+        set_list(n full)
+        return call_by_name(n fname (-1) full expected true)
+    }
+    -1
+}
+
+# Settle any pending sets whose type variables were unified externally (assignment,
+# return, typed parameter, set union `|`, etc.). Unsettled variables stay pending
+# so zonk / settle_open_globals report the empty-set error.
+pending_set_flush=():>void=>$unsafe {
+    if pending_set_count =? 0 {return}
+    let keys:array<int64>=[]
+    loop [k _] in pending_sets {keys.push(k)}
+    loop tv in keys {
+        if not pending_sets.has(tv) {continue}
+        let p=prune(tv)
+        if types.ptr[p].kind =? 'var' or has_var(p) {continue}
+        if not is_dewy_set_type(p) {
+            let lit=pending_sets.get(tv) ?? 0
+            pending_sets.remove(tv);
+            pending_set_count=pending_sets.length
+            let pos=if lit >? 0 {nodes.ptr[lit].pos} else {0}
+            fatal(pos "cannot use an empty set as {dt(p)}")
+        }
+        pending_set_settle_node(tv p)
+    }
+}
+
+# Report any local of a lambda body still holding an unsettled pending set.
+pending_set_check_locals=(f:int64):>void=>$unsafe {
+    if pending_set_count =? 0 {return}
+    loop l in fns.ptr[f].locals {
+        let lt=PendingSetWord(locals.ptr[l].type)
+        if pending_set_is(lt) {
+            let p=prune(lt)
+            pending_sets.remove(p);
+            pending_set_count=pending_sets.length
+            pending_set_unsettled_error(locals.ptr[l].pos name_of(PendingSetWord(locals.ptr[l].name)))
+        }
+    }
+}

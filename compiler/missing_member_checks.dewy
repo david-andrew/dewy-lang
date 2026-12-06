@@ -24,6 +24,7 @@ from p"call_style.dewy" import (call_style_implicit)
 from p"checks_builders.dewy" import (bc_block bc_call bc_int bc_stmt)
 from p"node_store.dewy" import (Node node_with_aux2)
 from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD add_flag id_dewy_len mk nodes)
+from p"pending_sets.dewy" import (pending_set_is pending_set_try_open pending_set_unsettled_node_error)
 
 MissingMemberChecksWord:type=int64<overflow='wrap'>
 
@@ -31,6 +32,14 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
     let last_checked_slot=@last_checked
     let fname=MissingMemberChecksWord(nodes.ptr[n].name)
     let bk=types.ptr[bt].kind
+    if bk =? 'var' and pending_set_is(bt) {
+        if pending_set_try_open(bt) {
+            nodes.ptr[MissingMemberChecksWord(nodes.ptr[n].a)].type=int32<overflow='wrap'>(prune(bt))
+            bypass=true
+            return check_expr(n expected)
+        }
+        pending_set_unsettled_node_error(nodes.ptr[n].pos MissingMemberChecksWord(nodes.ptr[n].a))
+    }
     let t:MissingMemberChecksWord=0
     # (`pair.length` of a `[int64 string]`: its number of positions)
     if t =? 0 and bk =? 'tuple' and (fname =? id_dewy_len or name_of(fname) =? "length") and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy {

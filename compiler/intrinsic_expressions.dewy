@@ -53,7 +53,8 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (demand_name module_lookup)
 from p"data_access.dewy" import (data_access_note)
 from p"check.jo" import (FK_INIT lib_dir ctxs cx fns locals prelude syms throwing_iters value_loops)
-from p"checker_state.dewy" import (live_body_indexes psite_move psite_note prelude_sym)
+from p"checker_state.dewy" import (live_body_indexes pending_set_node psite_move psite_note prelude_sym)
+from p"pending_sets.dewy" import (pending_set_create pending_set_is pending_set_unsettled_node_error)
 from p"concurrency_types.dewy" import (concurrency_require_zero)
 from p"concurrency_tasks.dewy" import (concurrency_report)
 from p"call_lookup_context.dewy" import (ci program_str_fn)
@@ -361,6 +362,14 @@ ir_dewy_iter_set=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64
             add_flag(args[0] NF_CHECKED)
         }
         else if nodes.ptr[args[0]].kind =? 'array' and nkids(args[0]) =? 0 {
+            if pending_set_node =? n {
+                pending_set_node=0
+                let tv=pending_set_create(n)
+                nodes.ptr[n].type=int32<overflow='wrap'>(tv)
+                add_flag(n NF_CHECKED)
+                last_checked_slot=n
+                return tv
+            }
             fatal(nodes.ptr[n].pos "cannot infer the type of an empty set; add a type annotation: `let values:set<int64> = set[]`")
         }
         nodes[n] = nodes.ptr[bc_call("__dewy_make_set" args nodes.ptr[n].pos)]
@@ -379,6 +388,7 @@ ir_dewy_iter_set=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64
             }
         }
         let t=arg_type(args 0 0)
+        if pending_set_is(t) {pending_set_unsettled_node_error(nodes.ptr[n].pos args[0])}
         add_flag(args[0] NF_CHECKED)
         if tkind(t) =? 'str_' {
             nodes[n] = nodes.ptr[bc_call("__dewy_grapheme_iter" args nodes.ptr[n].pos)]
@@ -408,6 +418,7 @@ ir_dewy_iter_set=(n:int64 id:int64 args0:array<int64> nargs:int64 expected:int64
     else if id =? int64(IN.dewy_iter_done) or id =? int64(IN.dewy_iter_value) or id =? int64(IN.dewy_iter_pair) {
         nargs_check(n nargs 2 2 "Dewy loop iterator")
         let t=arg_type(args 0 0)
+        if pending_set_is(t) {pending_set_unsettled_node_error(nodes.ptr[n].pos args[0])}
         add_flag(args[0] NF_CHECKED)
         let pos=nodes.ptr[n].pos
         if tkind(t) =? 'generator' {
