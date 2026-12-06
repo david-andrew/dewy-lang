@@ -9,7 +9,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"directive_queries.dewy" import (dir_index)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
+from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
 from p"facts_guards.dewy" import (fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -342,8 +342,9 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
     if nodes.ptr[n].aux not=? 1 or l <=? 0 or base =? 0 {return}
     let place=PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l)
     let below=fact_projection_find(s base FACT_ELEMENT_BELOW false)
+    let at_most=if fact_hull_owner =? fact_owner {fact_projection_find(s base FACT_ELEMENT_AT_MOST false)} else {-1}
     let field_keys=fact_projection_find(s base FACT_FIELD_KEYS false)
-    if below <? 0 and field_keys <? 0 and fact_projection_find(s base FACT_KEYS_SOURCE false) <? 0 {
+    if below <? 0 and at_most <? 0 and field_keys <? 0 and fact_projection_find(s base FACT_KEYS_SOURCE false) <? 0 {
         fact_loop_element(n base @s)
         let bo=ElementWord(fact_terms[base].origin)
         if bo >? 0 and nodes.ptr[bo].kind =? 'array' and s.projections.length <? FACT_CAP {
@@ -363,6 +364,18 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
     i=fact_binding(s place)
     let value=if i >=? 0 and s.bindings[i].value not=? before {s.bindings[i].value} else {fact_fresh(@s ElementWord(locals.ptr[l].type))}
     if below >=? 0 {fact_difference(@s value s.projections[below].value (-1) n 16)}
+    if at_most >=? 0 {
+        let pi=fact_projection_first(s base)
+        let applied:ElementWord=0
+        loop pi >=? 0 and applied <? 4 {
+            let p=s.projections[pi]
+            pi=fact_projection_after(s pi)
+            if not p.element and p.selector =? FACT_ELEMENT_AT_MOST {
+                fact_difference(@s value p.value 0 n 16)
+                applied += 1
+            }
+        }
+    }
     fact_bind(@s place fact_keys_element(@s base value))
     fact_loop_ascii(base place @s)
     # (the element's field the dictionary took its keys from is a key of it)
@@ -425,6 +438,18 @@ fact_field_keys=(@s:FactState view:ElementWord value:ElementWord t0:ElementWord)
         }
     }
 }
+fact_apply_length_at_most=(@s:FactState base:ElementWord lv:ElementWord at:ElementWord):>void=>{
+    let pi=fact_projection_first(s base)
+    let applied:ElementWord=0
+    loop pi >=? 0 and applied <? 4 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if not p.element and p.selector =? FACT_ELEMENT_LENGTH_AT_MOST {
+            fact_difference(@s lv p.value 0 at 16)
+            applied += 1
+        }
+    }
+}
 fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
     let l=ElementWord(nodes.ptr[n].sym)
     let uniform=fact_projection_find(s base FACT_ELEMENT_COPY false)
@@ -444,10 +469,12 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
         }
     }
     if sized {
+        let len_max=if fact_hull_owner =? fact_owner {fact_projection_find(s base FACT_ELEMENT_LENGTH_AT_MOST false)} else {-1}
         let same=fact_projection_find(s base FACT_ELEMENT_SAME_LENGTH false)
         if same >=? 0 {
             let value=fact_new(@s FactBound() FactTerm(type=t))
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false s.projections[same].value))}
+            if len_max >=? 0 {fact_apply_length_at_most(@s base s.projections[same].value n)}
             if fact_hull_owner =? fact_owner and tkind(t) =? 'array' {fact_row_bounds(@s base value)}
             fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) value)
             return
@@ -455,7 +482,20 @@ fact_loop_element=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe {
         let pi=fact_projection_find(s base FACT_ELEMENT_LENGTH false)
         if pi >=? 0 {
             let value=fact_new(@s FactBound() FactTerm(type=t))
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false fact_new(@s fact_bound(s s.projections[pi].value) FactTerm(type=T_INT))))}
+            let lv=fact_new(@s fact_bound(s s.projections[pi].value) FactTerm(type=T_INT))
+            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false lv))}
+            if len_max >=? 0 {fact_apply_length_at_most(@s base lv n)}
+            if fact_hull_owner =? fact_owner and tkind(t) =? 'array' {fact_row_bounds(@s base value)}
+            fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) value)
+            return
+        }
+        if len_max >=? 0 {
+            let value=fact_new(@s FactBound() FactTerm(type=t))
+            let top=s.projections[len_max].value
+            let tb=fact_bound(s top)
+            let lv=fact_new(@s FactBound(0 (if not tb.wide and tb.hi <? fact_length_max() {max(0 tb.hi)} else {fact_length_max()})) FactTerm(type=T_INT))
+            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value (-1) false lv))}
+            fact_apply_length_at_most(@s base lv n)
             if fact_hull_owner =? fact_owner and tkind(t) =? 'array' {fact_row_bounds(@s base value)}
             fact_bind(@s PlaceIdentity('local' ElementWord(locals.ptr[l].owner) l) value)
             return
@@ -582,7 +622,7 @@ fact_permuted_elements=(@s:FactState before:ElementWord after:ElementWord):>void
     if ownership_decls.length not=? 0 and ownership_fact_type(telem(t)) {return}
     # (what holds of every element, as a comprehension's value hull, holds of
     # every element of the permutation: `[loop i in [0..n) i].sorted(key=f)`)
-    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW] {
+    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW FACT_ELEMENT_AT_MOST FACT_ELEMENT_LENGTH_AT_MOST FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET] {
         let held=fact_projection_find(s before selector false)
         if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after selector false s.projections[held].value))}
     }

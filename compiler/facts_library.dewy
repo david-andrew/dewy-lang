@@ -7,14 +7,14 @@ from p"check.jo" import (fns lib_dir modules)
 from p"directive_rules.dewy" import (dir_defer)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_gpu_array is_gpu_buffer is_map_type nd_elem)
-from p"facts.jo" import (FACT_CAP FACT_CLAMPED FACT_ELEMENT_COPY FACT_ELEMENT_VALUE FactProjection FactState fact_gpu_file fact_gpu_files_seen fact_hull_owner fact_name_count fact_name_first fact_name_gpu_atomics fact_name_gpu_read fact_name_gpu_write fact_name_graphemes fact_name_last fact_name_least fact_name_len fact_name_max_by fact_name_min_by fact_name_most fact_name_peek fact_name_peek_priority fact_name_push fact_name_sorted fact_name_sorted_by fact_name_sorted_with fact_name_sum fact_name_take fact_owner fact_policy fact_probe_on fact_query fact_speculating fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_CLAMPED FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_LENGTHS_SOURCE FactProjection FactState fact_gpu_file fact_gpu_files_seen fact_hull_owner fact_name_count fact_name_first fact_name_gpu_atomics fact_name_gpu_read fact_name_gpu_write fact_name_graphemes fact_name_last fact_name_least fact_name_len fact_name_max_by fact_name_min_by fact_name_most fact_name_peek fact_name_peek_priority fact_name_push fact_name_sorted fact_name_sorted_by fact_name_sorted_with fact_name_sum fact_name_take fact_owner fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
-from p"facts_value_queries.dewy" import (fact_bound)
-from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_value_queries.dewy" import (fact_bound fact_slot)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
 from p"facts_numeric.dewy" import (fact_offset_value)
 from p"facts_routes.dewy" import (fact_route fact_route_last)
 from p"facts_elements.dewy" import (fact_inventory)
@@ -404,8 +404,9 @@ fact_exact_sum_bound=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWo
     fact_new(@s FactBound(range[1] range[2]) FactTerm(type=ntype(n)))
 }
 # An array's min or max is one of its elements, so it lies in their hull:
-# `[loop c in cells c.row].max` keeps the rows' refinement. The picked value,
-# or 0 when the call is not one or no hull is known. O(1) indexed lookups.
+# `[loop c in cells c.row].max` keeps the rows' refinement. For integer `max`,
+# every element of the array (and of any source whose elements or element lengths
+# it holds) is at most the result. O(inventory + projections on base).
 fact_array_extremum=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWord=>$unsafe {
     if values.length =? 0 or values[0] =? 0 {return 0}
     let name=LibraryWord(nodes.ptr[LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)].name)
@@ -414,9 +415,98 @@ fact_array_extremum=(n:LibraryWord @s:FactState values:array<int64>):>LibraryWor
     if tkind(t) not=? 'array' and tkind(t) not=? 'fixed' {return 0}
     let e=fact_type(telem(t))
     if e not=? fact_type(ntype(n)) or not fact_scalar(e) {return 0}
-    let hull=fact_refined_hull(@s fact_element_hull(@s fact_map_receiver(@s n values[0]) e) telem(t) e)
-    if hull.wide {return 0}
-    fact_new(@s hull FactTerm(type=ntype(n)))
+    let base=fact_map_receiver(@s n values[0])
+    let hull=fact_refined_hull(@s fact_element_hull(@s base e) telem(t) e)
+    let parts=fact_inventory(s base)
+    if parts.length >? 0 {
+        let b=fact_bound(s parts[0])
+        loop i in [1..parts.length) {
+            let p=fact_bound(s parts[i])
+            let lo=if name =? fact_name_most {max(b.lo p.lo)} else {min(b.lo p.lo)}
+            let hi=if name =? fact_name_most {max(b.hi p.hi)} else {min(b.hi p.hi)}
+            let wide=(b.wide or p.wide) and (lo =? FACT_MIN or hi =? FACT_MAX)
+            b=FactBound(lo hi b.nz and p.nz or lo >? 0 or hi <? 0 wide=wide)
+        }
+        hull=fact_refined_hull(@s b telem(t) e)
+    }
+    let upper=name =? fact_name_most and is_int(e) and e not=? T_U64
+    if hull.wide and not upper {return 0}
+    let result=fact_new(@s hull FactTerm(type=ntype(n)))
+    if upper {fact_max_bound(@s base result n)}
+    result
+}
+fact_has_projection_value=(s:FactState base:LibraryWord selector:LibraryWord value:LibraryWord):>bool=>{
+    let pi=fact_projection_first(s base)
+    loop pi >=? 0 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if not p.element and p.selector =? selector and p.value =? value {return true}
+    }
+    false
+}
+fact_max_apply_values=(@s:FactState base:LibraryWord result:LibraryWord at:LibraryWord):>void=>{
+    if base =? 0 or fact_slot(s base) <? 0 {return}
+    if s.projections.length <? FACT_CAP and not fact_has_projection_value(s base FACT_ELEMENT_AT_MOST result) {
+        fact_add_projection(@s FactProjection(base FACT_ELEMENT_AT_MOST false result))
+    }
+    let elems:array<int64>=[]
+    let pi=fact_projection_first(s base)
+    loop pi >=? 0 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if p.element and p.value >? 0 {elems.push(p.value)}
+    }
+    loop v in elems {
+        fact_difference(@s v result 0 at 16)
+        let vb=fact_bound(s v)
+        let rb=fact_bound(s result)
+        if not vb.wide and vb.lo >? rb.lo {
+            let nhi=if rb.wide {FACT_MAX} else {rb.hi}
+            let nw=rb.wide and nhi =? FACT_MAX
+            fact_set_bound(@s result FactBound(vb.lo nhi rb.nz or vb.lo >? 0 wide=nw))
+        }
+    }
+}
+fact_max_apply_lengths=(@s:FactState base:LibraryWord result:LibraryWord at:LibraryWord):>void=>{
+    if base =? 0 or fact_slot(s base) <? 0 {return}
+    if s.projections.length <? FACT_CAP and not fact_has_projection_value(s base FACT_ELEMENT_LENGTH_AT_MOST result) {
+        fact_add_projection(@s FactProjection(base FACT_ELEMENT_LENGTH_AT_MOST false result))
+    }
+    let elems:array<int64>=[]
+    let pi=fact_projection_first(s base)
+    loop pi >=? 0 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if p.element and p.value >? 0 {elems.push(p.value)}
+    }
+    loop v in elems {
+        let li=fact_projection_find(s v (-1) false)
+        if li >=? 0 {fact_difference(@s s.projections[li].value result 0 at 16)}
+    }
+}
+fact_max_bound=(@s:FactState base:LibraryWord result:LibraryWord at:LibraryWord):>void=>{
+    if base =? 0 or result =? 0 {return}
+    fact_hull_owner=fact_owner
+    fact_max_apply_values(@s base result at)
+    let pi=fact_projection_first(s base)
+    let seen:LibraryWord=0
+    let targets:array<[int64 int64]>=[]
+    loop pi >=? 0 and seen <? 8 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if not p.element and (p.selector =? FACT_LENGTHS_SOURCE or p.selector =? FACT_ELEMENT_SUPERSET or p.selector =? FACT_ELEMENT_SOURCE) {
+            targets.push([p.selector p.value])
+            seen += 1
+        }
+    }
+    loop item in targets {
+        if item[0] =? FACT_LENGTHS_SOURCE {fact_max_apply_lengths(@s item[1] result at)}
+        else {
+            fact_max_apply_values(@s item[1] result at)
+            let ls=fact_projection_find(s item[1] FACT_LENGTHS_SOURCE false)
+            if ls >=? 0 {fact_max_apply_lengths(@s s.projections[ls].value result at)}
+        }
+    }
 }
 # What every element of base (of type e) lies in: a fill's value, else the
 # comprehension hull within e's range. O(1) indexed lookups.

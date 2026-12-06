@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_U64 has_flag nodes)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_check_hooks.dewy" import (exact_representation)
-from p"facts.jo" import (FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_COPY FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
+from p"facts.jo" import (FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_arith.dewy" import (fact_fresh_type fact_unknown fact_fresh)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_new fact_set_bound)
@@ -212,6 +212,19 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         }
         let below:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_BELOW false)
         if below >=? 0 {fact_difference(@s v s.projections.ptr[below].value (-1) 0 16)}
+        let at_most:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_AT_MOST false)
+        if at_most >=? 0 {
+            let pi:ValueBuildWord=fact_projection_first_ref(@s base)
+            let applied:ValueBuildWord=0
+            loop pi >=? 0 and applied <? 4 {
+                let p=s.projections.ptr[pi]
+                pi=fact_projection_after_ref(@s pi)
+                if not p.element and p.selector =? FACT_ELEMENT_AT_MOST {
+                    fact_difference(@s v p.value 0 0 16)
+                    applied += 1
+                }
+            }
+        }
         if tkind(fact_type(t)) =? 'tuple' {fact_component_bounds(@s base v fact_type(t))}
         else if tkind(fact_type(t)) =? 'array' {fact_row_bounds(@s base v)}
     }
@@ -237,6 +250,30 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         let hull:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_LENGTH false)
         if hull >=? 0 and s.projections.length <? FACT_CAP and fact_projection_find_ref(@s v (-1) false) <? 0 {
             fact_add_projection(@s FactProjection(v (-1) false fact_new(@s fact_bound_ref(@s s.projections.ptr[hull].value) FactTerm(type=T_INT))))
+        }
+        if fact_hull_owner =? fact_owner {
+            let len_max:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_LENGTH_AT_MOST false)
+            if len_max >=? 0 {
+                let li:ValueBuildWord=fact_projection_find_ref(@s v (-1) false)
+                let lv:ValueBuildWord=0
+                if li >=? 0 {lv=s.projections.ptr[li].value}
+                else if s.projections.length <? FACT_CAP {
+                    lv=fact_new(@s FactBound(0 fact_length_max()) FactTerm(type=T_INT))
+                    fact_add_projection(@s FactProjection(v (-1) false lv))
+                }
+                if lv >? 0 {
+                    let pi:ValueBuildWord=fact_projection_first_ref(@s base)
+                    let applied:ValueBuildWord=0
+                    loop pi >=? 0 and applied <? 4 {
+                        let p=s.projections.ptr[pi]
+                        pi=fact_projection_after_ref(@s pi)
+                        if not p.element and p.selector =? FACT_ELEMENT_LENGTH_AT_MOST {
+                            fact_difference(@s lv p.value 0 0 16)
+                            applied += 1
+                        }
+                    }
+                }
+            }
         }
     }
     if not element and selector >=? 0 and fact_constructor_actuals.length >? 0 and (tkind(fact_type(t)) =? 'array' or tkind(fact_type(fact_terms[base].type)) =? 'tuple' and fact_scalar(t) and is_int(t)) and fact_constructor_actuals.has(base) {
