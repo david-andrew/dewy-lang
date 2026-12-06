@@ -17,6 +17,7 @@ from p"type_ops.dewy" import (dt)
 from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_type)
 from p"util.jo" import (files name_of pos_file pos_in_lib pos_off)
 from p"source_warnings.dewy" import (warn)
+from p"ide_ops.dewy" import (ide_dim_shadow_hint)
 from p"diagnostic_exit.dewy" import (fatal)
 
 JuxtWord:type=int64<overflow='wrap'>
@@ -283,6 +284,15 @@ juxt_shadow_check=(r:JuxtWord h:JuxtWord t:JuxtWord):>void=>$unsafe {
     collect_fns(JuxtWord(nodes.ptr[h].name) @fns_)
     if fns_.length =? 0 {return}
     let nm=name_of(JuxtWord(nodes.ptr[h].name))
+    let s=lookup(JuxtWord(nodes.ptr[h].name))
+    if s not=? 0 and syms.ptr[s].kind =? 'local' {
+        let l=JuxtWord(syms.ptr[s].ref)
+        let prelude_fn=false
+        loop d in fns_ {
+            if d >? 0 and d <? nodes.length and pos_in_lib(nodes.ptr[d].pos) {prelude_fn=true; break}
+        }
+        if prelude_fn and ide_dim_shadow_hint(nodes.ptr[h].pos locals.ptr[l].pos nm) {return}
+    }
     if juxt_numeric(t) {warn(nodes.ptr[h].pos "`{nm}` here is {a_type(t)}, which hides the function `{nm}`, so `{nm}(...)` multiplies by it instead of calling the function: rename the value, or write `{nm} * (...)` to keep the product")}
     else {warn(nodes.ptr[h].pos "`{nm}` here is {a_type(t)}, which hides the function `{nm}`, so `{nm}(...)` is not a call of the function: rename the value, or index it, `{nm}[...]`")}
 }

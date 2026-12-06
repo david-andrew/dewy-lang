@@ -92,6 +92,7 @@ collect_fns = (name: int, out: mut int[]):
     if functions.has(name): out.push(name)
 fatal = (pos: int, msg: str): print("fatal {pos}: {msg}")
 warn = (pos: int, msg: str): print("warn {pos}: {msg}")
+ide_dim_shadow_hint = (use_pos: int, decl_pos: int, nm: str) -> bool: false
 pos_file = (pos: int) -> int: pos >> 40
 pos_off = (pos: int) -> int: pos & 0xFFFFFFFFFF
 pos_in_lib = (pos: int) -> bool: pos >= 1 << 41
@@ -319,7 +320,7 @@ def test_juxtapose_twins(compiler, tmp_path, release):  # noqa: F811
     output = compare_narrow(compiler, tmp_path, release,
                             ('checker_tokens', 'source_types', 'node_store', 'checker_types', 'checker_state', 'juxtapose'), DRIVER,
                             doubles={'services.jo': SERVICES},
-                            services=('ast', 'check', 'checker_expr', 'checker_call_queries', 'expr', 'lex', 'types', 'units', 'util'))
+                            services=('ast', 'check', 'checker_expr', 'checker_call_queries', 'expr', 'ide_ops', 'lex', 'types', 'units', 'util'))
     assert output.endswith(b'juxtapose ok\n')
     for text in (b'a function or a number', b'does not multiply', b'hides the function', b'not a coefficient', b'is two expressions', b'whitespace separates', b'[9.81]'):
         assert text in output, text
