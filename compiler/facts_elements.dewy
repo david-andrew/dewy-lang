@@ -783,20 +783,60 @@ fact_inventory_bound=(@s:FactState value:ElementWord parts:array<int64> t:Elemen
         joined.reason='missing'
         joined.witness=0
         fact_add_projection(@s FactProjection(value selector false fact_new(@s joined FactTerm(type=ct))))
-        # (arrays of one short length: each position's hull, as a tuple's)
-        if not sized or t =? T_STR or joined.wide or joined.lo not=? joined.hi or joined.hi >? 8 {continue}
+        if not sized or t =? T_STR {continue}
         let et=fact_type(ElementWord(types.ptr[t].elem))
-        if not fact_scalar(et) {continue}
-        loop k in [0..joined.lo) {
-            let item=FactBound()
-            loop j in [0..parts.length) {
-                let part=fact_project(@s parts[j] fact_constant(@s k) true et)
-                let b=fact_bound(s part)
-                item=if j =? 0 {b} else {fact_hull(item b at)}
+        # (nested arrays/strings of arrays: hull each part's element lengths so
+        # dynamic indexing into a 3-D literal keeps its innermost row length)
+        if (et =? T_STR or tkind(et) =? 'array') and fact_projection_find(s value FACT_ELEMENT_LENGTH false) <? 0 and s.projections.length <? FACT_CAP {
+            let el_joined=FactBound()
+            let el_seen=false
+            let el_ok=true
+            loop part in parts {
+                let pi=fact_projection_find(s part FACT_ELEMENT_LENGTH false)
+                if pi >=? 0 {
+                    let b=fact_bound(s s.projections[pi].value)
+                    el_joined=if el_seen {fact_hull(el_joined b at)} else {b}
+                    el_seen=true
+                    continue
+                }
+                let sub=fact_inventory(s part)
+                if sub.length =? 0 {el_ok=false; break}
+                loop elem in sub {
+                    let b=fact_bound(s fact_project(@s elem (-1) false T_INT))
+                    el_joined=if el_seen {fact_hull(el_joined b at)} else {b}
+                    el_seen=true
+                }
             }
-            item.reason='missing'
-            item.witness=0
-            if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value fact_constant(@s k) true fact_new(@s item FactTerm(type=et))))}
+            if el_ok and el_seen and not el_joined.wide and (el_joined.lo >? 0 or el_joined.hi <? fact_length_max()) {
+                el_joined.reason='missing'
+                el_joined.witness=0
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value FACT_ELEMENT_LENGTH false fact_new(@s el_joined FactTerm(type=T_INT))))}
+            }
+        }
+        # (arrays of one short length: each position's hull, as a tuple's)
+        if joined.wide or joined.lo not=? joined.hi or joined.hi >? 8 {continue}
+        if fact_scalar(et) {
+            loop k in [0..joined.lo) {
+                let item=FactBound()
+                loop j in [0..parts.length) {
+                    let part=fact_project(@s parts[j] fact_constant(@s k) true et)
+                    let b=fact_bound(s part)
+                    item=if j =? 0 {b} else {fact_hull(item b at)}
+                }
+                item.reason='missing'
+                item.witness=0
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value fact_constant(@s k) true fact_new(@s item FactTerm(type=et))))}
+            }
+        }
+        else if depth + 1 <? 4 and (tkind(et) =? 'array' or et =? T_STR or tkind(et) =? 'struct_' or tkind(et) =? 'tuple') {
+            loop k in [0..joined.lo) {
+                if s.projections.length >=? FACT_CAP {break}
+                let children:array<int64>=[]
+                loop part in parts {children.push(fact_project(@s part fact_constant(@s k) true et))}
+                let child=fact_new(@s FactBound() FactTerm(type=et))
+                fact_inventory_bound(@s child children et at depth + 1)
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value fact_constant(@s k) true child))}
+            }
         }
     }
 }
