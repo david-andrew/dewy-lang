@@ -2685,7 +2685,9 @@ rd_dc_chain_build=(@reader_ctx:ParserContext @reader_nodes:array<Node> mark:int6
         }
         way = w
     }
-    rd_dc_chain_bitop_habit(@reader_ctx @reader_nodes mark);
+    if reader_ctx.reader.dc_chain_operands.length >? (mark + 2) {
+        rd_dc_chain_bitop_habit(@reader_ctx @reader_nodes mark);
+    }
     let statements:array<int64>=[]
     let first:int64=reader_ctx.reader.dc_chain_operands[mark]
     if (not rd_dc_chain_plain(@reader_ctx @reader_nodes mark)) {
@@ -6638,7 +6640,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
     let body_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
     let unbraced_body:bool=(body_tok.symbol not=? 'lbrace') and (body_tok.symbol not=? 'lparen')
     let saved_uif:int64=rd_unbraced_if_indent
-    if (token.symbol =? 'kw_if') and unbraced_body and rd_is_line_start(reader_ctx.source token.start) {
+    if unbraced_body and body_tok.newline and (token.symbol =? 'kw_if') and rd_is_line_start(reader_ctx.source token.start) {
         rd_unbraced_if_indent = rd_line_indent(reader_ctx.source token.start)
     } else if not unbraced_body {
         rd_unbraced_if_indent = (-1)
@@ -6655,9 +6657,10 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
     let alternative:int64=0
     let rest:int64=0
     let rest_live:bool=true
-    let else_tok:DewyLexeme=reader_ctx.tokens.ptr[reader_ctx.at]
     if rd_dn_accept(@reader_ctx 'kw_else') {
-        if (token.symbol =? 'kw_if') and (saved_uif >=? 0) and else_tok.newline and rd_is_line_start(reader_ctx.source token.start) and rd_is_line_start(reader_ctx.source else_tok.start) {
+        let else_at:int64=int64<overflow='wrap'>(reader_ctx.at) - 1
+        if (saved_uif >=? 0) and (token.symbol =? 'kw_if') and reader_ctx.tokens.ptr[else_at].newline and rd_is_line_start(reader_ctx.source token.start) and rd_is_line_start(reader_ctx.source reader_ctx.tokens.ptr[else_at].start) {
+            let else_tok:DewyLexeme=reader_ctx.tokens.ptr[else_at]
             let inner_indent:int64=rd_line_indent(reader_ctx.source token.start)
             let else_indent:int64=rd_line_indent(reader_ctx.source else_tok.start)
             if (else_indent <? inner_indent) and (else_indent >=? saved_uif) {
@@ -6698,7 +6701,7 @@ rd_dc_flow=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$unsafe
                 return 0
             }
             if unbraced_alt and alt_tok.newline {
-                rd_dc_indent_habit(@reader_ctx else_tok alt_tok reader_ctx.tokens.ptr[reader_ctx.at]);
+                rd_dc_indent_habit(@reader_ctx reader_ctx.tokens.ptr[else_at] alt_tok reader_ctx.tokens.ptr[reader_ctx.at]);
             }
         }
         reader_nodes[n].c = int32<overflow='wrap'>(alternative)
