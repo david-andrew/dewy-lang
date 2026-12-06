@@ -143,8 +143,13 @@ xm_lambda=(lam:XMWord expected:XMWord):>XMWord=>$unsafe {
     }
     xm_nodes[0][lam].sym=int32<overflow='wrap'>(f)
     psite_note(lam)
+    let has_defaults=false
+    loop i in [0..np) {
+        if xm_nodes[0].ptr[xm_kid(lam i)].b not=? 0 {has_defaults=true; break}
+    }
+    let keeps:XMWord=if et =? 0 and has_defaults and not lang_body {f} else {0}
     let labels=if et not=? 0 {XMWord(xm_types[0].ptr[et].st)} else {xm_host[0].labels(lam)}
-    let t=tb_mk_fn(zp XMWord(xm_fns[0].ptr[f].ret) mm labels 0 packs and not lang_body)
+    let t=tb_mk_fn(zp XMWord(xm_fns[0].ptr[f].ret) mm labels keeps packs and not lang_body)
     if node_sval(xm_nodes[0].ptr[lam].op_ext) not=? 0 {t=xm_host[0].contract(t lam zp)}
     xm_nodes[0][lam].type=int32<overflow='wrap'>(t)
     if xm_effects[0] {t=xm_host[0].effects(lam expected)}
@@ -152,9 +157,9 @@ xm_lambda=(lam:XMWord expected:XMWord):>XMWord=>$unsafe {
     t=xm_host[0].ownership(t f)
     xm_nodes[0][lam].type=int32<overflow='wrap'>(t)
     xm_fns[0][f].fntype=int32<overflow='wrap'>(t)
-    if node_sval(xm_nodes[0].ptr[lam].op_ext) not=? 0 {
+    if keeps not=? 0 or node_sval(xm_nodes[0].ptr[lam].op_ext) not=? 0 {
         # Later conversions may wrap or rewrite the expression; keep the declaration
-        # immutable so final verification cannot lose its effect row.
+        # immutable so final verification and default arguments keep their original node.
         let declaration=xm_nodes[0].length
         let copy=xm_nodes[0].ptr[lam]
         xm_nodes[0].push(copy)
