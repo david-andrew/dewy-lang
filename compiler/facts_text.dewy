@@ -58,6 +58,19 @@ fact_words_call=(n:TextWord):>bool=>$unsafe {
     path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo")
 }
 # Whitespace trimming of the bundled text (one argument: the `chars` form trims others).
+# core/str.jo pad_end(s width) with its default fill, or one ASCII character written
+# as the fill: the result is s, or s padded to width; its length is max(s.length width).
+# (another fill could join the last character into one grapheme with the next)
+fact_pad_end_call=(n:TextWord):>bool=>$unsafe {
+    if (nkids(n) not=? 2 and nkids(n) not=? 3) or not fact_library_call(n "pad_end") {return false}
+    let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
+    if files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/core/str.jo" {return false}
+    if nkids(n) =? 2 {return true}
+    let fill=kid(n 2)
+    if nodes.ptr[fill].kind not=? 'str_lit' or nodes.ptr[fill].aux =? 1 or node_sval(nodes.ptr[fill].op_ext) <? 0 {return false}
+    let text=name_of(TextWord(node_sval(nodes.ptr[fill].op_ext))) as array<uint8>
+    text.length =? 1 and text[0] >=? uint8(32) and text[0] <? uint8(127)
+}
 fact_trim_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 1 or not fact_library_call(n "trim") {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
