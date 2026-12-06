@@ -31,12 +31,20 @@ main = () -> int:
                     assert(ts[0].symbol == expected)
                     assert(ts[0].start == 0)
                     assert(ts[0].stop == len(dn_token_text(expected)))
-            # Include a following punctuation or Unicode identifier in the span.
-            if following == 61 or following == 63 or following == 62 or following >= 128:
+            # Include a following punctuation in the span (a byte from 128 would have to be
+            # part of a name character: the Greek letter below is).
+            if following == 61 or following == 63 or following == 62:
                 expected = dx_symbol(data(text), 0, len(text))
                 ts = dn_lex(0, 0, len(text))
                 assert(ts[0].symbol == expected)
                 assert(ts[0].stop == len(dn_token_text(expected)))
+        # A following Greek letter is a name of its own, after a name's end.
+        text = word + "α"
+        files = [SrcFile(path = "punct.dewy", src = text, is_dewy = true)]
+        expected = dx_symbol(data(text), 0, len(text))
+        ts = dn_lex(0, 0, len(text))
+        assert(ts[0].symbol == expected)
+        assert(ts[0].stop == len(dn_token_text(expected)))
     42
 ''')
     binary = tmp_path / 'punctuation'
