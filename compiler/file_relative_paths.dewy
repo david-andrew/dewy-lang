@@ -16,7 +16,7 @@ from p"checks_builders.dewy" import (bc_str)
 from p"checker_expr.dewy" import (call_by_name)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"module_paths.dewy" import (module_key path_dir)
-from p"node_store.dewy" import (node_sval)
+from p"node_store.dewy" import (node_sval node_with_sval)
 from p"source_warnings.dewy" import (warn)
 from p"types.jo" import (prune structs types)
 from p"util.jo" import (files intern name_of pos_file pos_in_lib pos_off)
@@ -60,9 +60,34 @@ path_call=(n:FileRelativeWord callee:FileRelativeWord args:array<int64> pm:FileR
     nodes[callee].name=int32<overflow='wrap'>(at)
     set_list(n both)
     let r=call_by_name(n at pm both expected false)
+    # (text that starts with a Path continues from that path: no folder is added)
+    if nkids(n) =? 2 and leads_with_path(kid(n 0)) {
+        let b=kid(n 1)
+        if nodes.ptr[b].kind =? 'str_lit' {nodes[b].op_ext=node_with_sval(nodes.ptr[b].op_ext int32(intern("")))}
+    }
     # (the text is checked now: its names are bound)
     if not pos_in_lib(pos) and nkids(n) >? 0 and argv_text(kid(n 0) 0) {argv_path_warning(callee)}
     r
+}
+
+# the text is a Path, or an interpolation whose first piece is one (`p"{dir}/x"`)
+leads_with_path=(x:FileRelativeWord):>bool=>$unsafe {
+    if x <=? 0 {return false}
+    let k=nodes.ptr[x].kind
+    if k =? 'str_lit' and nodes.ptr[x].aux not=? 0 {
+        loop part in kids(x) {
+            if nodes.ptr[part].kind =? 'str_lit' and nodes.ptr[part].aux =? 0 {
+                if (name_of(FileRelativeWord(node_sval(nodes.ptr[part].op_ext))) as array<uint8>).length =? 0 {continue}
+                return false
+            }
+            let v=part
+            if nodes.ptr[v].kind =? 'pair' {v=FileRelativeWord(nodes.ptr[v].a)}
+            return leads_with_path(v)
+        }
+        return false
+    }
+    if k =? 'conv' or k =? 'cast' {return leads_with_path(FileRelativeWord(nodes.ptr[x].a))}
+    is_path_type(FileRelativeWord(nodes.ptr[x].type))
 }
 
 # `p"C:x"`: a drive without a root names the current folder on that drive, not a file's
