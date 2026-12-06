@@ -918,3 +918,37 @@ section linked. ROADMAP.md lists them in one line each.
     notes.
   - **`string<length=1>`** is accepted as well as `string<length=?1>`:
     `length=` on a string fixes its length as it does on an array.
+- **Paths, literal parameters, several return values, values in the generic
+  block** (David, 2026-12-06, on D62 and D63; proposals
+  [result sizes](proposals/result-sizes/) and
+  [source paths](proposals/source-paths/)):
+  - **`p"…"` is always relative to the file it's written in**, interpolated
+    run-time text included; `p"{cwd}/…"` is relative to the working
+    directory. One rule, because people get this wrong when it varies.
+    A path built from command-line arguments with no reference point is an
+    error pointing to the fix: `p"{argv[1]}"` → `p"{cwd}/{argv[1]}"`.
+    Rejected: a separate `Path(text)` for run-time text that starts in the
+    working directory (inconsistent behavior to make it feel convenient). A
+    built program keeps the folder it was built in, as the round proposed.
+  - **`cwd`** names the working directory (his spelling).
+  - **A literal can be a parameter**, with no extra parentheses:
+    `fib = (0 => 0) & (1 => 1) & ((n:int) => fib(n - 1) + fib(n - 2))`.
+    Dictionary pairs use `->`, so `0 => 0` is unambiguous; parentheses never
+    carry meaning. Rejected: requiring `(0) => 0` outside a `match`.
+    Provisional and unasked: a family picks its member by the argument's value
+    at run time when it isn't known while compiling.
+  - **Several values return as they bind**: `return (grid size)` and
+    `return grid, size` (`,` is sugar for the parenthesized group) work, as
+    `grid, size = grid, size` does, by the rule that an expression behaves the
+    same across a function boundary as directly. Values in a group may have
+    different types.
+  - **The generic block holds values as well as types**: a result whose size
+    the function finds is written with a value parameter, along the lines of
+    `get_grid = <side:PositiveInt>():>array<0|1 length=[side side]> | error`.
+    A generic parameter is chosen by whatever uses it: the caller when an
+    argument has its type, the function itself when only the result does.
+    Generic values may take part in refinements. The exact spelling inside
+    the block is a short review. Rejected: `for some n` after the result
+    ("not Dewy at all"), and a bare unbound name in the result
+    (`():>array<0|1 length=[side side]>`), which appears from nowhere or reads
+    as an outer `side`.
