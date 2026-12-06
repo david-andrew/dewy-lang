@@ -37,6 +37,7 @@ from p"rational_types.dewy" import (bundled_rational_type bundled_word_rational_
 from p"util.jo" import (err_notes files name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"node_store.dewy" import (node_fval node_op)
+from p"witness_nodes.dewy" import (wit_text)
 
 FloatWord:type=int64<overflow='wrap'>
 # Checks that float v (of IR type ft) truncates to a value of integer type
@@ -1056,7 +1057,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         let proven=not x.nan and ff_int_fits(x prune(to))
         if proven and to not=? T_MATH_INT {ff_int_proven[n]=true}
         if ff_probing {ff_probe[n]=(ff_probe.get(n) ?? true) and proven}
-        else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {ff_int_obligation(n prune(to))}
+        else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {ff_int_obligation(n prune(to) x)}
         return ff_top()
     }
     ff_top()
@@ -1082,20 +1083,49 @@ ff_int_fits=(x:FR to:FloatWord):>bool=>{
 }
 # An unproven float-to-integer conversion (docs/design/no_traps.md): NaN, an
 # infinity or a value outside the target fails, so a range guard proves it.
-ff_int_obligation=(n:FloatWord to:FloatWord):>void=>$unsafe {
-    let shown=ff_shown(FloatWord(nodes.ptr[n].a))
-    let what=if to =? T_MATH_INT {"{shown} is finite"} else {"{shown} is a number within the {dt(to)} range"}
-    let claim="cannot prove {what} for the conversion to {dt(to)}"
+ff_int_obligation=(n:FloatWord to:FloatWord x:FR):>void=>$unsafe {
+    let operand=FloatWord(nodes.ptr[n].a)
+    let text=wit_text(operand)
+    let shown=if text not=? "" {"`{text}`"} else {ff_shown(operand)}
+    let r=ff_int_range(to)
+    let target=dt(to)
+    let may_nan=x.nan
+    let may_inf=ff_may_inf(x)
+    let may_lo=x.lo <? r.lo
+    let may_hi=if to =? T_MATH_INT {x.hi >? r.hi} else {x.hi >=? r.hi}
+    let parts:array<string>=[]
+    if may_nan {parts.push("NaN")}
+    if may_inf {parts.push("infinite")}
+    if to not=? T_MATH_INT {
+        let signed=is_int(to) and types.ptr[to].sign
+        if may_lo and may_hi {parts.push("outside {target}'s range")}
+        else if may_hi {parts.push("larger than `{target}.max`")}
+        else if may_lo {parts.push(if signed {"smaller than `{target}.min`"} else {"negative"})}
+    }
+    let could=if parts.length =? 1 {parts[0]} else if parts.length =? 2 {"{parts[0]} or {parts[1]}"} else if parts.length >=? 3 {"{parts[0]}, {parts[1]}, or {parts[2]}"} else {"outside {target}'s range"}
+    let claim="cannot prove {shown} fits in {target}: it could be {could}"
     if dir_defer(n claim true) {
         effect_panic_note(ff_fn n claim);
         return
     }
-    let name=if (shown as array<uint8>)[0] =? b'`' and (shown as array<uint8>)[1] not=? b'.' {__str_slice(shown 1 (shown as array<uint8>).length - 1)} else {"x"}
-    let r=ff_int_range(to)
+    if not may_nan and not may_inf {
+        if x.lo =? x.hi {err_notes.push([(-1) "note: {shown} is {x.lo}"])}
+        else if x.lo >? -FF_MAX and x.hi <? FF_MAX {err_notes.push([(-1) "note: {shown} is between {x.lo} and {x.hi}"])}
+    } else if may_nan and not may_inf and not may_lo and not may_hi and to not=? T_MATH_INT {
+        err_notes.push([(-1) "note: NaN fails ordered comparisons and is not excluded by a negated range check"])
+    }
+    let name=if text not=? "" {text} else {"x"}
     let low=if FloatWord(types.ptr[to].bits) =? 64 and types.ptr[to].sign {"float64(int64.min)"} else {"{int64(r.lo)}.0"}
     let high=if FloatWord(types.ptr[to].bits) =? 64 and types.ptr[to].sign {"float64(int64.max)"} else if FloatWord(types.ptr[to].bits) =? 64 {"1.8e19"} else {"{int64(r.hi)}.0"}
-    let guard=if to =? T_MATH_INT {"is_finite({name})"} else {"{low} <=? {name} and {name} <? {high}"}
-    err_notes.push([(-1) "help: NaN, an infinity or a value out of range fails the conversion: guard it (`if {guard}`, a comparison that holds only for numbers), or check it at run time with `$runtime_checks`"])
+    let guard=if may_nan and not may_inf and not may_lo and not may_hi {"not is_nan({name})"}
+        else if to =? T_MATH_INT {"is_finite({name})"}
+        else if may_lo and may_hi {"{low} <=? {name} and {name} <? {high}"}
+        else if may_hi {"{name} <? {high}"}
+        else {"{low} <=? {name}"}
+    if text not=? "" {err_notes.push([(-1) "help: check it first (`if {guard} …`)"])}
+    else {err_notes.push([(-1) "help: bind it to `x` first and check `if {guard} …`"])}
+    if to not=? T_MATH_INT and not may_nan and not may_inf {err_notes.push([(-1) "help: or keep it an `int`"])}
+    if text not=? "" {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
     fatal(nodes.ptr[n].pos claim);
 }
 # After checking: walk the functions in `$no_nan`/`$no_inf` scopes, and those

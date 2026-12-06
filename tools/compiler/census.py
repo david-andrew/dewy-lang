@@ -40,6 +40,8 @@ def kind(message: str, test_exit: bool = False) -> str:
         return 'fixed-width arithmetic'
     if 'for the conversion to ' in message and 'is a number within' in message:
         return 'float-to-integer conversion'
+    if INTEGER_FIT.search(message) and ('NaN' in message or 'infinite' in message):
+        return 'float-to-integer conversion'
     if 'for the conversion to ' in message or INTEGER_FIT.search(message):
         return 'test exit narrowing' if test_exit else 'integer fit conversion'
     if message.startswith('runtime check: refinement'):
