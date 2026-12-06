@@ -253,3 +253,52 @@ hw_check_power_xor=(pos:int64 a_pos:int64 b_pos:int64 a_is_intlit:bool a_val:int
     }
     habit_warn(pos "`{a_txt} ^ {b_txt}` is exponentiation, not bitwise XOR: write `{a_txt} xor {b_txt}` for bitwise XOR, or `int({a_txt}) ^ {b_txt}` for exponentiation")
 }
+
+# Habit #16: pure final expression discarded with `;` in unannotated function (`=> { a + b; }`).
+hw_warn_discarded_final=(pos:int64):>void=>$unsafe {
+    if pos_in_lib(pos) {return}
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let off=pos_off(pos)
+    if off <? 0 or off >=? n {return}
+    # Explicit `_ = expr` is intentional discard, not trailing `;`.
+    if bytes[off] =? b'_' and (off + 1 >=? n or bytes[off + 1] =? b' ' or bytes[off + 1] =? b'=') {return}
+    # Find the trailing `;` ending this statement at depth 0.
+    let i=off
+    let depth=0
+    let semi_i:int64=(-1)
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'"' or c =? b'\'' {
+            let q=c
+            i += 1
+            loop i <? n {
+                if bytes[i] =? b'\\' and i + 1 <? n {i += 2; continue}
+                if bytes[i] =? q {i += 1; break}
+                i += 1
+            }
+            continue
+        }
+        if c =? b'#' {
+            loop i <? n and bytes[i] not=? b'\n' {i += 1}
+            continue
+        }
+        if c =? b'(' or c =? b'[' or c =? b'\{' {depth += 1; i += 1; continue}
+        if c =? b')' or c =? b']' or c =? b'}' {
+            if depth =? 0 {break}
+            depth -= 1
+            i += 1
+            continue
+        }
+        if depth =? 0 and c =? b';' {semi_i=i; break}
+        if depth =? 0 and c =? b'\n' {break}
+        i += 1
+    }
+    if semi_i <=? off {return}
+    let expr_txt=trim(__str_slice(src off semi_i))
+    if (expr_txt as array<uint8>).length =? 0 {return}
+    habit_warn(pos "`;` discards `{expr_txt}` here, so this unannotated function returns `void`: remove `;` to return `{expr_txt}`, or annotate `:>void` to keep returning `void`")
+}
