@@ -22,10 +22,10 @@ p = (path: str) -> Path: Path(path = path)
 __path_at = (path: str, base: str) -> Path:
     b = base
     when TARGET == "wasm":
-        b = "/"
+        if len(b) > 0: b = "/"
     t = __fsys_from_cwd(path)
     when TARGET != "windows":
-        if len(t) > 2 and t[0] == '/' and t[1] == '/' and t[2] != '/': t = t[1..]  # (cwd "/" and "/x")
+        if len(t) >= 2 and t[0] == '/' and t[1] == '/' and (len(t) == 2 or t[2] != '/'): t = t[1..]  # (cwd "/" and "/x" or "/")
     if len(b) == 0: return Path(path = t)
     ps = __fsys_parts(t)
     if ps.len() > 0 and __fsys_root(ps[0]):
@@ -51,12 +51,18 @@ __fsys_from_cwd = (path: str) -> str:
     n = len(path)
     k = 1
     loop k < n:
-        if __fsys_sep(path[k - 1]) and (__fsys_sep(path[k]) or (k + 2 < n and path[k + 1] == ':' and __fsys_sep(path[k + 2]))): break
+        if __fsys_sep(path[k - 1]):
+            if __fsys_sep(path[k]): break
+            when TARGET == "windows":
+                if k + 2 < n and ((path[k] >= 'a' and path[k] <= 'z') or (path[k] >= 'A' and path[k] <= 'Z')) and path[k + 1] == ':' and __fsys_sep(path[k + 2]): break
         k += 1
     if k >= n: return path
     c = __fsys_cwd()
     m = len(c)
-    if n > m + 2 and path[..m) == c and __fsys_sep(path[m]) and (__fsys_sep(path[m + 1]) or path[m + 2] == ':'): return path[m + 1..]
+    if n >= m + 2 and path[..m) == c and __fsys_sep(path[m]):
+        if __fsys_sep(path[m + 1]): return path[m + 1..]
+        when TARGET == "windows":
+            if n >= m + 4 and ((path[m + 1] >= 'a' and path[m + 1] <= 'z') or (path[m + 1] >= 'A' and path[m + 1] <= 'Z')) and path[m + 2] == ':' and __fsys_sep(path[m + 3]): return path[m + 1..]
     path
 
 # The working directory, as a path: absolute, read each time it is used ("/" on the web, "."
@@ -101,7 +107,7 @@ __fsys_parts = (text: str) -> str[]:
                 return out
             out.push("//" + text[2..i1) + "/" + text[i1 + 1..min(i2, n)) + "/")
             start = i2 + 1
-        else if n >= 3 and text[1] == ':' and __fsys_sep(text[2]):
+        else if n >= 3 and ((text[0] >= 'a' and text[0] <= 'z') or (text[0] >= 'A' and text[0] <= 'Z')) and text[1] == ':' and __fsys_sep(text[2]):
             out.push(text[0..2) + "/")
             start = 3
         else if n > 0 and __fsys_sep(text[0]): out.push("/")

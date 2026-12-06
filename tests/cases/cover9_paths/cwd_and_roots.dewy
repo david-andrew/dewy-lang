@@ -1,0 +1,63 @@
+# Differential checks for file-relative paths, cwd, relative Path continuation, and drives.
+gen_path = <T>(_x:T):>Path => p"sub/item.txt"
+
+main = ():>void => {
+    # Root "/" joined after cwd stays "/" on every target.
+    let root_str = "/"
+    let from_cwd_root = p"{cwd}/{root_str}"
+    printl("cwd_root: {from_cwd_root =? p"/"} {from_cwd_root.path =? "/"}")
+
+    # Trailing slash on cwd on wasm (where cwd is "/") collapses "//" to "/".
+    if $target =? "wasm32" {
+        printl("cwd_slash: {p"{cwd}/".path =? "/"}")
+    } else {
+        printl("cwd_slash: {p"{cwd}/".path =? "{cwd}/"}")
+    }
+
+    # Relative path with colon + double slash stays under cwd on every target.
+    let colon_dbl = "x:y//z"
+    let colon_dbl_p = p"{cwd}/{colon_dbl}"
+    let expected_colon_dbl = if $target =? "wasm32" {"/x:y//z"} else {"{cwd}/x:y//z"}
+    printl("colon_dbl: {colon_dbl_p.path =? expected_colon_dbl}")
+
+    # Non-letter before ":/" is never a Windows drive root on any target.
+    let num_colon = "1:/foo"
+    let num_colon_p = p"{cwd}/{num_colon}"
+    let expected_num_colon = if $target =? "wasm32" {"/1:/foo"} else {"{cwd}/1:/foo"}
+    printl("num_colon: {num_colon_p.path =? expected_num_colon} {num_colon_p.is_absolute}")
+
+    # Letter + ":/" is a drive root only on Windows; on POSIX/web it is relative to cwd.
+    let drive_like = "a:/b"
+    let drive_like_p = p"{cwd}/{drive_like}"
+    if $target.os =? "windows" {
+        printl("drive_like: {drive_like_p.path =? "a:/b"} {drive_like_p.is_absolute}")
+    } else {
+        let expected_drive = if $target =? "wasm32" {"/a:/b"} else {"{cwd}/a:/b"}
+        printl("drive_like: {drive_like_p.path =? expected_drive} {drive_like_p.is_absolute}")
+    }
+
+    # Windows UNC share and backslash root from cwd.
+    if $target.os =? "windows" {
+        let unc = "\\\\srv\\share\\f.txt"
+        let bs = "\\foo"
+        let d2 = "C:\\dir\\a.txt"
+        printl("win_extra: {p"{cwd}/{unc}".path =? unc} {p"{cwd}/{bs}".path =? bs} {p"{cwd}/{d2}".path =? d2}")
+    } else {
+        printl("win_extra: true true true")
+    }
+
+    # Continuing from a relative Path stays relative on every target including web.
+    let rel_dir = Path(path = "rel")
+    let cont = p"{rel_dir}/file.txt"
+    printl("cont_rel: {cont.path =? "rel/file.txt"} {not cont.is_absolute}")
+
+    # Empty p"" equals p"." (the file's folder), and excessive leading ".." clamps at root.
+    printl("empty_eq_dot: {p"" =? p"."}")
+    let way_up = p"../../../../../../../../../../../../../../leaf.txt"
+    printl("way_up: {way_up.path =? "/leaf.txt" or way_up.path.endswith(":/leaf.txt")}")
+
+    # Generic function containing p"..." instantiated at two types gives identical paths.
+    let g1 = gen_path(1)
+    let g2 = gen_path("two")
+    printl("gen_path: {g1 =? g2} {g1.path.endswith("/sub/item.txt")}")
+}
