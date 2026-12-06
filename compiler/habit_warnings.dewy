@@ -307,28 +307,6 @@ hw_warn_discarded_final=(pos:int64):>void=>$unsafe {
     habit_warn(pos "`;` discards `{expr_txt}` here, so this unannotated function returns `void`: remove `;` to return `{expr_txt}`, or annotate `:>void` to keep returning `void`")
 }
 
-# Habit #1: unspaced `x!=y` when `x` is bound and `x!` is unbound (`!` decoration rule).
-hw_check_bang_assign=(pos:int64 stem:string):>void=>$unsafe {
-    if pos_in_lib(pos) {return}
-    let f=pos_file(pos)
-    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
-    let src=files[f].src
-    let bytes=(src as array<uint8>).ptr
-    let n=(src as array<uint8>).length
-    let off=pos_off(pos)
-    let slen=(stem as array<uint8>).length
-    let eq_i=off + slen + 1
-    if off <? 0 or eq_i + 1 >=? n {return}
-    if bytes[off + slen] not=? b'!' or bytes[eq_i] not=? b'=' {return}
-    let nxt=bytes[eq_i + 1]
-    if nxt =? b' ' or nxt =? b'\t' or nxt =? b'\n' or nxt =? b'\r' or nxt =? b'?' or nxt =? b'>' or nxt =? b'=' {return}
-    let y_end=hw_expr_end(src eq_i + 1)
-    if y_end <=? eq_i + 1 {return}
-    let y_txt=trim(__str_slice(src eq_i + 1 y_end))
-    if (y_txt as array<uint8>).length =? 0 {return}
-    habit_warn(pos "`{stem}!={y_txt}` assigns `{y_txt}` to a new name `{stem}!`, not inequality: write `{stem} not=? {y_txt}` to compare, or `{stem}! = {y_txt}` with spaces to keep the assignment")
-}
-
 hw_type_end=(src:string start:int64):>int64=>$unsafe {
     let bytes=(src as array<uint8>).ptr
     let n=(src as array<uint8>).length

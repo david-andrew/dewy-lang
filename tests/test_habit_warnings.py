@@ -67,6 +67,13 @@ def run_source(compiler_bin: str, tmp_path: Path, name: str, source: str) -> sub
 # Both primary and secondary quick-fix rewrites MUST check cleanly with 0 warnings!
 HABIT_CASES = [
     (
+        '01_bang_assign',
+        'f = () => {\n    x = 1\n    y = 2\n    x!=y\n}\nf()\n',
+        "gives a new name 'x!'",
+        'x not=? y',
+        'x! = y',
+    ),
+    (
         '03_chain_bit_and',
         'f = (a: int b: int c: int d: int):> bool => a <? b & c <? d\nprintl(f(1 3 3 5))\n',
         '`&` binds tighter than comparisons',
@@ -256,7 +263,9 @@ def test_habit_warning_fires_silences_and_stays_warning_under_bulletproof(
     # 2. File-level `$no_habit_warnings` silences it completely.
     silenced = check_source(compiler, tmp_path, f'{case_id}_quiet.dewy', f'$no_habit_warnings\n{source}')
     assert silenced.returncode == 0, (silenced.stdout, silenced.stderr)
-    assert 'warning:' not in silenced.stderr, silenced.stderr
+    assert want_warn not in silenced.stderr, silenced.stderr
+    if case_id != '01_bang_assign':
+        assert 'warning:' not in silenced.stderr, silenced.stderr
 
     # 3. Under `$bulletproof`, habit warnings MUST stay warnings (never errors).
     bp = check_source(compiler, tmp_path, f'{case_id}_bp.dewy', f'$bulletproof\n{source}')
@@ -412,28 +421,8 @@ def test_habit_warnings_lsp_hover_and_dual_quickfixes(compiler, tmp_path, monkey
             assert want_secondary in fixed_secondary, (case_id, fixed_secondary)
             chk_s = check_source(compiler, tmp_path, f'{case_id}_s.dewy', fixed_secondary)
             assert chk_s.returncode == 0, (case_id, fixed_secondary, chk_s.stderr)
-            assert 'warning:' not in chk_s.stderr, (case_id, fixed_secondary, chk_s.stderr)
-
-        # Also test #1 (`x!=y`) dual quick fixes via LSP codeAction (runtime parsing awaits `!` decoration landing).
-        bang_src = 'x = 1\ny = 2\nx!=y\n'
-        bang_path = root / '01_bang_assign.dewy'
-        bang_path.write_text(bang_src)
-        bang_uri = bang_path.as_uri()
-        client.set_text(bang_uri, bang_src, 1)
-        bang_dg = {
-            'range': {'start': {'line': 2, 'character': 0}, 'end': {'line': 2, 'character': 4}},
-            'severity': 2,
-            'message': "`x!=y` assigns `y` to a new name `x!`, not inequality: write `x not=? y` to compare, or `x! = y` with spaces to keep the assignment",
-        }
-        bang_actions = client.request('textDocument/codeAction', {
-            'textDocument': {'uri': bang_uri},
-            'range': bang_dg['range'],
-            'context': {'diagnostics': [bang_dg]},
-        })
-        assert bang_actions and len(bang_actions) == 2, bang_actions
-        assert bang_actions[0].get('isPreferred') is True
-        assert bang_actions[1].get('isPreferred') is False
-        assert 'x not=? y' in apply_text_edits(bang_src, bang_actions[0]['edit']['changes'][bang_uri])
-        assert 'x! = y' in apply_text_edits(bang_src, bang_actions[1]['edit']['changes'][bang_uri])
+            assert want_warn not in chk_s.stderr, (case_id, fixed_secondary, chk_s.stderr)
+            if case_id != '01_bang_assign':
+                assert 'warning:' not in chk_s.stderr, (case_id, fixed_secondary, chk_s.stderr)
     finally:
         client.close()

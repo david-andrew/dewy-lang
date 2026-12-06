@@ -258,15 +258,23 @@ habit_quickfixes=(d:LspHabitWord p:LspHabitWord dg:LspHabitWord msg:string @out:
         return true
     }
 
-    # #1: unspaced `x!=y`
-    if contains(msg "not inequality: write `") {
+    # #1: unspaced `x!=y` (from `bang_names.dewy`)
+    if contains(msg "gives a new name '") and contains(msg "to compare, write `") {
         let orig=bt_after(msg "`")
-        let fix=bt_between(msg "not inequality: write `" "` to compare")
-        let keep=bt_between(msg "to compare, or `" "` with spaces")
-        let ol=(orig as array<uint8>).length
-        if ol >? 0 and (fix as array<uint8>).length >? 0 and (keep as array<uint8>).length >? 0 and p + ol <=? n and __str_slice(text p p + ol) =? orig {
-            out.push(qf_json(d "Change '{orig}' to '{fix}'" dg p p + ol fix true))
-            out.push(qf_json(d "Add spaces: '{keep}'" dg p p + ol keep false))
+        let fix=bt_between(msg "to compare, write `" "`")
+        let keep=bt_between(msg "to keep the assignment, write `" "`")
+        let eq_k=byte_find(orig "=")
+        if eq_k >? 1 and (fix as array<uint8>).length >? 0 and (keep as array<uint8>).length >? 0 {
+            let ol=(orig as array<uint8>).length
+            if not ends_with(orig "=...") and p + ol <=? n and __str_slice(text p p + ol) =? orig {
+                out.push(qf_json(d "Change '{orig}' to '{fix}'" dg p p + ol fix true))
+                out.push(qf_json(d "Add spaces: '{keep}'" dg p p + ol keep false))
+            } else if p + eq_k + 1 <=? n and __str_slice(text p p + eq_k + 1) =? __str_slice(orig 0 eq_k + 1) {
+                let stem=__str_slice(orig 0 eq_k - 1)
+                let bang_nm=__str_slice(orig 0 eq_k)
+                out.push(qf_json(d "Compare with 'not=?'" dg p p + eq_k + 1 "{stem} not=? " true))
+                out.push(qf_json(d "Add spaces: '{bang_nm} = ...'" dg p p + eq_k + 1 "{bang_nm} = " false))
+            }
         }
         return true
     }
