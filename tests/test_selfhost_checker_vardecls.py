@@ -269,6 +269,7 @@ DECL_JO = {
         'decl_pattern': 'decl_pattern = (s: int, t: int, code: int) -> int: dv_pattern(s, t, code)',
         'decl_after': 'decl_after = (s: int, l: int, t: int, code: int): dv_after(s, l, t, code)',
         'decl_error': 'decl_error = (s: int, t: int, code: int): dv_error(s, t, code)',
+        'decl_bang_warning': 'decl_bang_warning = (s: int): return',
     },
     'expr.jo': {
         'struct_default': 'struct_default = (t0: int, pos: int) -> int: dv_default(t0, pos)',
@@ -284,8 +285,6 @@ DECL_JO = {
 from tests.selfhost_expr_double import isolate_hooks
 JO_DOUBLES = jo_doubles(DECL_JO)
 isolate_hooks(JO_DOUBLES)
-# (the `x!=y` habit warning reads names and source: bang_names.dewy's own test covers it)
-JO_DOUBLES['bang_names.dewy'] = 'bang_assign_warning=(s:int64):>void=>{}\n'
 
 @pytest.mark.parametrize('release', [False, True], ids=['default', 'release'])
 def test_checker_vardecls_twins(compiler, tmp_path, release):  # noqa: F811
