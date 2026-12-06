@@ -7,10 +7,10 @@ import pytest
 from tests.test_core_editor_features import Client, compiler_path
 
 GREEK = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεϵζηθικλμνξοπρςστυφχψω'
-LETTERS = GREEK + 'ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ' + '‾°µ!'
+LETTERS = GREEK + 'ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾ℵℒ' + '‾°µ'
 SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢᵣᵤᵥⱼᵦᵧᵨᵩᵪ'
 SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᴬᴭᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴻᴼᴾᴿᵀᵁᵂᵃᵅᵆᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᵝᵞᵟᵠᵡᶿꜝ'
-DECORATIONS = SUBSCRIPTS + SUPERSCRIPTS + '℠™©®' + '′″‴⁗'
+DECORATIONS = SUBSCRIPTS + SUPERSCRIPTS + '℠™©®' + '′″‴⁗' + '!'
 
 
 @pytest.fixture(scope='module')

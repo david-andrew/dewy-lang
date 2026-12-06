@@ -116,8 +116,9 @@ dx_lex_number=(@lx:DewyLexer host:ptr<DewyLexHost> bytes:ptr<uint8> start:DxWord
     i
 }
 
-# (ASCII `!` is a name character too, `n!`: DX_CLASSES gives it, and the fast table reads it on
-# the slow path, so that alone, `! x` or `x != y`, it stays the `!` token.)
+# (ASCII `!` is a decoration too, D66, `n!`, `!done`: DX_CLASSES gives it, dx_name_end counts it
+# no letter, and the fast table reads it on the slow path, so that alone, `! x` or `x != y`, it
+# stays the `!` token.)
 # The characters past ASCII a name may hold, as [first, last, kind] triples in order: kind 1 is a
 # letter that starts or continues a name (Greek letters with ϵ, the double-struck
 # ℂℕℤℚℝℙℍ𝔼𝕊𝕋𝔽𝔾, ℵ ℒ, and ‾ ° µ), kind 2 a decoration that goes with one (sub- and
@@ -176,7 +177,8 @@ dx_name_end=(host:ptr<DewyLexHost> source:string bytes:ptr<uint8> start:DxWord i
         if c <? 0x80 {
             let k=DX_CLASSES[c]
             if (k & 2) =? 0 {break}
-            if (k & 1) not=? 0 {letter=true}
+            # (`!` is a decoration, D66: it makes no name alone)
+            if (k & 1) not=? 0 and c not=? b'!' {letter=true}
             i+=1
             continue
         }
@@ -376,7 +378,7 @@ let dx_saw_dunder:bool=false
 
 # Unified 256-byte dispatch + solo-token + multi-char starter row + ident-cont table:
 # 1..25=solo 1-char op (value IS DewyToken ordinal), 32..45=multi-char op starter (row=dk-32),
-# 46=#, 47=quote, 48=$, 49=\, 50=other/invalid, 51=non-ASCII ident start or `!` (a name character
+# 46=#, 47=quote, 48=$, 49=\, 50=other/invalid, 51=non-ASCII ident start or `!` (a decoration
 # read on the slow path, which joins it to the name before it: `n!`),
 # 128=digit (0-9), 129=ASCII ident start (A-Z, a-z, _). ASCII ident cont is >=? 128.
 const dx_fast_tbl:array<uint8 length=256>=[
@@ -800,7 +802,7 @@ dx_handle_num_slow=(bytes:ptr<uint8> start:DxWord stopw:DxWord sl:ptr<DewyLexeme
 dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord flags:DxWord):>DxWord=>$unsafe {
     if i <? 0 {return dx_handle_other(bytes 0 stopw dk count flags)}
     if dk =? 51 {
-        # (`!` is a name character, `n!`, `!x`; standing alone, `! x`, `x != y`, it is the `!`
+        # (`!` decorates a name, `n!`, `!x` (D66); standing alone, `! x`, `x != y`, it is the `!`
         # token as before)
         if bytes[i] =? b'!' {
             let joined=count >? 0 and dx_g_slots[count - 1].stop =? i and dx_g_slots[count - 1].kind =? 'identifier'

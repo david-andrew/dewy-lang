@@ -5,6 +5,8 @@ from p"coerce_expression.dewy" import (coerce)
 from p"checker_global_initialization.dewy" import (ensure_global)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"@lib/core/rt.jo" import (__str_slice)
+from p"checker_expr.dewy" import (lookup)
+from p"util.jo" import (intern)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
@@ -61,9 +63,10 @@ ident_unknown=(n:int64 expected:int64 nm:int64):>void=>$unsafe {
             if v =? nm {fatal(nodes.ptr[n].pos "unknown name '{name_of(nm)}' (the {dt(ex)} is written `.{name_of(nm)}`)")}
         }
     }
-    # (`!x` with no name `!x`: C's negation, now a name since `!` is a name character)
+    # (`!done` with done bound and no name `!done`: C's negation, a name since `!` decorates
+    # one, D66)
     let bang=name_of(nm) as array<uint8>
-    if bang.length >? 1 and bang[0] =? b'!' and dewy_at(nodes.ptr[n].pos) {fatal(nodes.ptr[n].pos "unknown name '{name_of(nm)}' (`not x` negates: `not {__str_slice(name_of(nm) 1 bang.length)}`; `!` is a name character)")}
+    if bang.length >? 1 and bang[0] =? b'!' and dewy_at(nodes.ptr[n].pos) and lookup(intern(__str_slice(name_of(nm) 1 bang.length))) not=? 0 {fatal(nodes.ptr[n].pos "unknown name '{name_of(nm)}' (`not {__str_slice(name_of(nm) 1 bang.length)}` negates; `!` decorates a name)")}
     # (score += 1 with Score = 0 above: its capitals)
     let capsug=suggestion(name_of(nm) visible_names())
     if byte_find(capsug "capital letters") >=? 0 {fatal(nodes.ptr[n].pos "unknown name '{name_of(nm)}'{capsug}")}

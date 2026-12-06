@@ -6254,10 +6254,11 @@ letters (`x²`, `Δt₀′`), though a name needs at least one letter. Any other
 character past ASCII outside a string or comment, such as `≤`, `×` or `é`, is an
 error that says it is not a name character.
 
-ASCII `!` is a name character too: `n!` and `x!` are names. Standing alone, `! x` or
-`x != y` with spaces, it is no name. `x!=y` written without spaces gives a new name
-`x!`; when `x` is bound and `x!` is not, a warning suggests `x != y`, and spaces,
-`x! = y`, say the new name is meant.
+ASCII `!` decorates a name too, as a prime does: `n!`, `x!` and `!done` are names, and
+`!` alone is none, so `! x` and `a != b` stay errors that point to `not x` and
+`a not=? b`. `x!=y` written without spaces gives a new name `x!`; when `x` is bound and
+`x!` is not, a warning suggests `x not=? y` to compare, or `x! = y` to keep the
+assignment. An unknown `!done` says `not done` negates.
 
 ```dewy
 #{ outer
