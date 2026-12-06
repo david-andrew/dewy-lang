@@ -33,13 +33,13 @@ A program, file, function or block that prefers runtime checks says `$runtime_ch
 
 Rust's `i32` overflow panics in a debug build and wraps in a release build, so the same program can behave differently by build mode. In Dewy, arithmetic on `int32`, `uint8` and the other fixed-width types is exact like `int`; the width is a storage property. Storing a result back into a narrower binding, field, parameter or return is the narrowing obligation: free when the compiler proves it fits, otherwise a compile error with fix-its. Wrapping and saturating are still available, but only when the type says so (`uint32<overflow='wrap'>` for hashes and checksums).
 
-<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove exact integer result fits int32"} -->
+<!-- dewy-example: {"mode": "reject", "diagnostic": "cannot prove `x + 1` fits in int32"} -->
 ```dewy
 let x:int32 = 2147483647
 let y:int32 = x + 1
 ```
 
-The error offers three fixes: widen the destination to `int`, state the domain as a refinement, or say what overflow means in the type:
+The error offers fixes: check the value first, keep it an `int`, or say what overflow means in the type:
 
 <!-- dewy-example: {"mode": "run", "stdout": "1\n"} -->
 ```dewy
