@@ -32,7 +32,7 @@ from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_c
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
-from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_some_elements)
+from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
@@ -2484,6 +2484,67 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
             }
         }
     }
+    if fact_set_push_call(n) {
+        if fact_push_frames.length >? 0 {fact_push_record(n @s values[1])}
+        let st=representation_type(ntype(kid(n 0)))
+        let et=fact_type(struct_targ(CaptureWord(types.ptr[st].st) 0))
+        if (ownership_decls.length =? 0 or not ownership_fact_type(ntype(kid(n 0)))) and fact_map_builtin_key(et) {
+            let route=fact_receiver_route(n @s)
+            if route.root not=? 0 and fact_place(route.root).declaration not=? 0 {
+                let written=fact_place(route.root)
+                let before=fact_route_last(@s route)
+                if fact_exposed(written) {fact_forget(@s n 'call' false written true)}
+                let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
+                let old_len=fact_project(@s before (-1) false T_INT)
+                let old_b=fact_bound(s old_len)
+                let lim=fact_length_max()
+                let nlo=max(1 old_b.lo)
+                let nhi=if not old_b.wide and old_b.hi <? lim {old_b.hi + 1} else {lim}
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false fact_new(@s FactBound(nlo nhi) FactTerm(type=T_INT))))}
+                let keys:array<int64>=[]
+                let ki=fact_projection_first(s before)
+                loop ki >=? 0 {
+                    let q=s.projections[ki]
+                    ki=fact_projection_after(s ki)
+                    if q.element and fact_truth(s q.value) =? 1 {keys.push(q.selector)}
+                }
+                loop key in keys {fact_assume(@s fact_project(@s fresh key true T_BOOL) true)}
+                fact_assume(@s fact_map_member(@s n fresh values[1]) true)
+                let sized=et =? T_STR or tkind(et) =? 'array'
+                let scalar_int=fact_scalar(et) and is_int(et) and et not=? T_U64
+                if (sized or scalar_int) and s.projections.length <? FACT_CAP {
+                    let selector=if sized {FACT_ELEMENT_LENGTH} else {FACT_ELEMENT_VALUE}
+                    let pv=if sized {fact_project(@s values[1] (-1) false T_INT)} else {values[1]}
+                    let pb=fact_bound(s pv)
+                    if not pb.wide {
+                        let empty=not old_b.wide and old_b.hi =? 0
+                        if empty {
+                            fact_hull_owner=fact_owner
+                            fact_add_projection(@s FactProjection(fresh selector false fact_new(@s pb FactTerm(type=if sized {T_INT} else {et}))))
+                            if sized and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh FACT_ELEMENT_SAME_LENGTH false pv))}
+                        } else {
+                            let held=fact_projection_find(s before selector false)
+                            if held >=? 0 {
+                                let hb=fact_bound(s s.projections[held].value)
+                                if not hb.wide {
+                                    fact_hull_owner=fact_owner
+                                    fact_add_projection(@s FactProjection(fresh selector false fact_new(@s fact_hull(hb pb n) FactTerm(type=if sized {T_INT} else {et}))))
+                                }
+                            }
+                            if sized {
+                                let same=fact_projection_find(s before FACT_ELEMENT_SAME_LENGTH false)
+                                if same >=? 0 and fact_compare(s 'eq' pv s.projections[same].value) =? 1 and s.projections.length <? FACT_CAP {
+                                    fact_add_projection(@s FactProjection(fresh FACT_ELEMENT_SAME_LENGTH false s.projections[same].value))
+                                }
+                            }
+                        }
+                    }
+                }
+                fact_store_route(@s route fresh n true)
+                return 0
+            }
+        }
+    }
     if (fact_policy =? 'RequireStatic' or fact_query or fact_probe_on or coverage_active) and fact_map_insert_call(n) {
         let stored=fact_map_store(n @s values fact_map_receiver(@s n values[0]))
         if stored not=? 0 {return stored}
@@ -2678,6 +2739,11 @@ fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int
     }
     if fact_set_made_call(n) {
         fact_some_elements(@s entry[0] result)
+        let src_len=fact_project(@s entry[0] (-1) false T_INT)
+        let sb=fact_bound(s src_len)
+        if not sb.wide and sb.hi =? 0 and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(result (-1) false fact_new(@s FactBound(0 0) FactTerm(type=T_INT))))
+        }
         contracted=true
     }
     if fact_words_call(n) {
