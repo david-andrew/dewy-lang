@@ -6553,6 +6553,20 @@ an unproven one does:
   the warnings. Obligations of `$proof` functions and `$assert` are never
   deferred.
 
+By default the compiler also warns on valid Dewy syntax that commonly reflects a
+habit from another language with a different meaning here (such as leading-zero
+decimal literals like `0755`, bitwise XOR habits with `^`/`^=`, `--x`/`++x`,
+`-x % n`, `[v; n]`, bare `"a" .. "b"`, unparenthesized `&`/`|` inside a
+comparison chain, misleading indentation or dangling `else`, `return` followed
+by an indented expression on the next line, unread mutation of a by-value
+container parameter, unparenthesized `a + b as T` / `1 << n + 1` / `x ?? b + 1`,
+unspaced `x!=y` assigning `x!`, or a pure final `expr;` discarded in an
+unannotated function). Every warning offers both a likely intended fix and an
+explicit rewrite that keeps the current meaning, and stays a warning even under
+`$bulletproof`. `$no_habit_warnings` silences these warnings for a file,
+function or block (`$no_habit_warnings = false` re-enables them inside a nested
+scope).
+
 ### The version a module means
 
 `$dewy.version = '0.1.0'`, at the top level of a module, says which Dewy its bare
