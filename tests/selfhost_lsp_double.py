@@ -1,6 +1,8 @@
 """Build live compiler probes and record language-server sessions."""
 import json
 import os
+import re
+from pathlib import Path
 
 from tests import leaf_oracle
 from tests.selfhost_lower_double import cached_driver, modules_for
@@ -26,6 +28,37 @@ def leaf_compilers(compiler, tmp_path, leaves, recorded=True):
     return binary, None
 
 
+def source_names(texts):
+    """The names a program's code uses: not its comments, nor the words inside its strings (only the
+    code in their braces)."""
+    names = set()
+    for text in texts:
+        code, quote, depth, i = [], None, 0, 0
+        while i < len(text):
+            c = text[i]
+            if quote is None or depth:
+                if quote is None and c == '#':
+                    i = text.find('\n', i) if '\n' in text[i:] else len(text)
+                    continue
+                if quote is None and c in '"\'':
+                    quote = c
+                elif quote is not None and c in '{}':
+                    depth += 1 if c == '{' else -1
+                    code.append(' ')
+                else:
+                    code.append(c)
+            elif c == '\\':
+                i += 1
+            elif c == quote:
+                quote = None
+            elif c == '{':
+                depth = 1
+                code.append(' ')
+            i += 1
+        names.update(re.findall(r'[A-Za-z_][A-Za-z0-9_]*', ''.join(code)))
+    return sorted(names)
+
+
 class Recorder(Client):
     """Every message the server sends, in order."""
 
@@ -43,6 +76,9 @@ def session(compiler, root, steps):
     """steps: (method, params) requests, ('notify', (method, params)) notifications and ('text', (uri,
     text, version)) edits; the server's messages in order. Lowering in the server's pauses is off: whether
     a pause is long enough depends on the machine's load, and so would the diagnostics it publishes."""
+    # (the names the session's documents use: its completion lists keep those, tests/leaf_oracle.py)
+    texts = [path.read_text() for path in sorted(Path(root).rglob('*')) if path.suffix in ('.dewy', '.jo')]
+    texts += [step[1][1] for step in steps if step[0] == 'text']
     os.environ['DEWY_LSP_NO_IDLE_LOWERING'] = '1'
     try:
         client = Recorder(compiler, root)
@@ -70,6 +106,6 @@ def session(compiler, root, steps):
         # notification may come before or after a reply, or again, so the record holds each distinct
         # message once, sorted.)
         messages = sorted({json.dumps(m, sort_keys=True) for m in client.log})
-        leaf_oracle.check_entry(lambda: {'args': ['lsp'], 'status': 0,
+        leaf_oracle.check_entry(lambda: {'args': ['lsp'], 'status': 0, 'names': source_names(texts),
                                          'stdout': [json.loads(leaf_oracle.without(root, m.encode())) for m in messages]})
     return transcript

@@ -187,15 +187,61 @@ def wordless(text):
     return ''.join(kept)
 
 
-def normalized(value, key=None):
-    """An entry with diagnostics' wording dropped from every output (arguments stay as given)."""
+def _wordless_tree(value, key=None):
     if isinstance(value, str):
         return value if key == 'args' else wordless(value)
     if isinstance(value, dict):
-        return {k: normalized(v, key if key == 'args' else k) for k, v in value.items()}
+        return {k: _wordless_tree(v, key if key == 'args' else k) for k, v in value.items()}
     if isinstance(value, list):
-        return [normalized(v, key) for v in value]
+        return [_wordless_tree(v, key) for v in value]
     return value
+
+
+# A completion reply lists every name in scope, the whole prelude and library included, so it changes
+# whenever a library name or form is added. A session record keeps the items it is about (the program's
+# own names, the keywords, and the names its source uses: `names` in the entry, from the session's
+# documents) in full, and states how many others there were in a power-of-two bucket, with their kinds
+# and fields, so the protocol shape of the rest is still held.
+LISTED = {'label', 'kind', 'detail', 'documentation', 'sortText'}
+
+
+def _bucket(count):
+    return f'{1 << (count.bit_length() - 1)}+' if count else '0'
+
+
+def _in_scope_library(item, names):
+    """Whether a completion item is a plain scope name (sort group 1) the session's source never uses."""
+    return (isinstance(item, dict) and item.get('label') not in names and set(item) <= LISTED
+            and str(item.get('sortText', ''))[:1] == '1')
+
+
+def _reduced_message(message, names):
+    result = message.get('result') if isinstance(message, dict) else None
+    items = result.get('items') if isinstance(result, dict) else None
+    if not isinstance(items, list) or 'isIncomplete' not in result:
+        return message
+    omitted = [item for item in items if _in_scope_library(item, names)]
+    if not omitted:
+        return message
+    summary = {'count': _bucket(len(omitted)), 'kinds': sorted({i.get('kind') for i in omitted}),
+               'fields': [list(f) for f in sorted({tuple(sorted(i)) for i in omitted})]}
+    kept = [item for item in items if not _in_scope_library(item, names)]
+    return {**message, 'result': {**result, 'items': kept, 'omitted': summary}}
+
+
+def reduced(entry):
+    """An editor session's completion lists without the names its source does not use."""
+    names, out = entry.get('names'), entry.get('stdout')
+    if names is None or not isinstance(out, list):
+        return entry
+    names = set(names)
+    return {**entry, 'stdout': [_reduced_message(m, names) for m in out]}
+
+
+def normalized(value):
+    """An entry with diagnostics' wording dropped from every output (arguments stay as given) and an
+    editor session's completion lists reduced to the names its source uses."""
+    return reduced(_wordless_tree(value))
 
 
 def _compact(entry):
