@@ -58,6 +58,7 @@ from p"parallel_ops.dewy" import parallel_prepare
 from p"effect_contracts.dewy" import callable_base
 from p"util.jo" import (pos_in_lib)
 from p"type_ops.dewy" import (is_soa)
+from p"check.jo" import (sink_pack_hit sink_pack_site)
 from p"ast.jo" import id_dewy_len
 from p"concurrency_tasks.dewy" import (concurrency_atomic_call)
 # The expression dispatcher: an already checked node, then each kind sent to its
@@ -376,6 +377,29 @@ xe_untyped_kids=(n:XEWord):>void=>$unsafe {
         i=i + 1
     }
 }
+# A literal's elements, settled before the call's parameters are known: a call among them
+# that gives several values, `[sq(3)]`, gives them all as the literal's elements, as it
+# does once the literal is checked (checker_aggregates, xr_elements): a spread of them.
+xe_untyped_elements=(n:XEWord):>void=>$unsafe {
+    let base=XEWord(xe_nodes[0].ptr[n].list)
+    let count=XEWord(xe_nodes[0].ptr[n].nlist)
+    let i:XEWord=0
+    loop i <? count {
+        let c=XEWord(xe_lists[0].ptr[base + i])
+        if xe_nodes[0].ptr[c].kind =? 'call' and (XEWord(xe_nodes[0].ptr[c].flags) & 1152) =? 0 {
+            let saved=sink_pack_site
+            sink_pack_site=c
+            xe_untyped(c)
+            sink_pack_site=saved
+            let hit=sink_pack_hit not=? 0 and sink_pack_hit =? c
+            sink_pack_hit=0
+            let t=tu_prune(XEWord(xe_nodes[0].ptr[c].type))
+            if hit and t not=? 0 and xe_types[0].ptr[t].kind =? 'array' {xe_nodes[0].ptr[c].flags=xe_nodes[0].ptr[c].flags | 1024}
+        }
+        else {xe_untyped(c)}
+        i=i + 1
+    }
+}
 xe_untyped_pairs=(n:XEWord):>void=>$unsafe {
     let base=XEWord(xe_nodes[0].ptr[n].list)
     let count=XEWord(xe_nodes[0].ptr[n].nlist)
@@ -432,7 +456,7 @@ xe_untyped_slow=(a0:XEWord):>void=>$unsafe {
         return
     }
     if k =? 'array' and xe_files[0].ptr[xe_nodes[0].ptr[a].pos >> 40].is_dewy and ctx_dependent(a) {
-        xe_untyped_kids(a)
+        xe_untyped_elements(a)
         return
     }
     if (XEWord(xe_nodes[0].ptr[a].flags) & 128) not=? 0 {return}

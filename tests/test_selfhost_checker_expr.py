@@ -488,6 +488,8 @@ values_call = (n: int, expected: int) -> int:
     events.push("values:{n}:{expected}")
     zc_values
 sink_pack_call = (n: int): events.push("pack:{n}")
+sink_pack_site = 0
+sink_pack_hit = 0
 module_lookup = (m: int, name: int) -> int:
     events.push("module-lookup:{m}:{name}")
     zn_module_sym
