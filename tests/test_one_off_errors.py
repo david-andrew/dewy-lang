@@ -83,6 +83,11 @@ def test_round_two_program(compiler, tmp_path, name, input_name, data, argv, cod
             text = text.replace('            e:error =>',
                                 '            c:Canceled => return c\n            e:error =>')
         source.write_text(text)
+    else:
+        # (built beside its input: a relative path starts at the program's own folder)
+        copy = tmp_path / source.name
+        copy.write_text(source.read_text())
+        source = copy
     subprocess.run([compiler, 'build', source, '-o', binary],
                    check=True, capture_output=True, text=True, timeout=60)
     run = subprocess.run([binary, *argv], cwd=tmp_path, capture_output=True, text=True, timeout=15)
