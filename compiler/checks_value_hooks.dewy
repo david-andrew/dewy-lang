@@ -38,7 +38,7 @@ from p"expr_rare.dewy" import (check_matrix dewy_record_spread_entries)
 from p"dotted_checks.dewy" import (dewy_new_axis)
 from p"checks_thin_expr.dewy" import (ce_expected ce_finish check_lambda check_range_value is_map_type nd_elem)
 from p"checks_call_hints.dewy" import (name_before_eq)
-from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_int bc_stmt mk_name)
+from p"checks_builders.dewy" import (bc_bool bc_block bc_call bc_int bc_stmt bc_str mk_name)
 from p"ide_index.dewy" import (ide_complete_names never_cascade)
 from p"nd_contracts.jo" import (nd_mutable_instances nd_mutable_signatures nd_shape_predicates)
 from p"nd_contract_ops.dewy" import (nd_signature)
@@ -589,4 +589,34 @@ range_value_error=(n:int64):>void=>$unsafe {
 }
 in_range_error=(n:int64):>void=>$unsafe {
     fatal(nodes.ptr[n].pos "invalid range")
+}
+# (provisional, D39 Q2) `stack(rows)` whose rows are known alike when checked, literal rows
+# written with one length: the array itself, `stack(rows) ?? panic(...)`, the fallback never
+# reached; true when n became that. O(rows).
+let stack_alike_calls:dict<int64 bool>=[]   # the calls this made: each stays the fallible call
+call_stack_alike=(n:int64):>bool=>$unsafe {
+    if nkids(n) not=? 1 or (stack_alike_calls.length >? 0 and stack_alike_calls.has(n)) {return false}
+    let a=kid(n 0)
+    let alike=false
+    if nodes.ptr[a].kind =? 'array' and nkids(a) >? 0 {
+        let width:ValueHookWord=-1
+        alike=true
+        loop row in kids(a) {
+            if has_flag(row NF_SPREAD) or nodes.ptr[row].kind not=? 'array' {alike=false; break}
+            loop cell in kids(row) {if has_flag(cell NF_SPREAD) {alike=false}}
+            if width >=? 0 and nkids(row) not=? width {alike=false}
+            width=nkids(row)
+        }
+    }
+    if not alike {return false}
+    let pos=nodes.ptr[n].pos
+    let call=nodes.length
+    nodes.push(nodes.ptr[n])
+    stack_alike_calls[call]=true
+    let fallback=bc_call("panic" [bc_str("stack: rows known alike differ" pos)] pos)
+    let either=mk('coalesce' pos)
+    nodes.ptr[either].a=int32<overflow='wrap'>(call)
+    nodes.ptr[either].b=int32<overflow='wrap'>(fallback)
+    nodes.ptr[n]=nodes.ptr[either]
+    true
 }

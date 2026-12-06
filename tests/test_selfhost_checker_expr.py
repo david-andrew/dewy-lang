@@ -443,6 +443,7 @@ call_int_literal = (n: int, ex: int) -> int:
     if zc_literal >= 0: nodes[n].op_ext = node_with_aux2(nodes[n].op_ext, i32(0))
     zc_literal
 call_shaped_rows = (n: int, dims: int[], ex: int) -> int: 0
+call_stack_alike = (n: int) -> bool: false
 expr_shaped_rows = (n: int, expected: int) -> int: 0
 call_map_rows = (n: int, ex: int): events.push("map-rows:{n}:{ex}")
 is_nd = (t: int) -> bool: zc_nd

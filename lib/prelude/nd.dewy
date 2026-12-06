@@ -36,3 +36,29 @@ __nd_dims = <T>(m:NDArray<T>):>array<int64<(>=? 0)>> => [loop d in __nd_length(m
 
 # the identity matrix
 eye = (n:int64<(>=? 0)>):>NDArray<float64>=>__nd_eye(n)
+
+# (provisional, D39 Q2 and D64 Q4: the name `stack` is decided; `ShapeMismatch` and when a
+# mismatch fails are open) stack(rows): nested arrays along a new leading axis, `rows.length`
+# by the rows' common length; a frame of n-D arrays adds an axis in front of their shape. The
+# rows differing, or none to take the width from, is a ShapeMismatch to handle: `stack(rows)
+# or_throw`. Rows written alike (`stack([[1 2] [3 4]])`) give the array itself
+# (checks_value_hooks, call_stack_alike).
+stack = (<T>(rows:array<array<T>>):>NDArray<T> | ShapeMismatch => {
+    if rows.length =? 0 {return ShapeMismatch["stack needs at least one row: no row gives the width"]}
+    let width = rows[0].length
+    let cells:array<T> = []
+    loop i in 0.. and row in rows {
+        if row.length not=? width {return ShapeMismatch["row {i} has {row.length} elements, but row 0 has {width}"]}
+        loop cell in row cells.push(cell)
+    }
+    ndarray(cells [rows.length width])
+}) & (<T>(frames:array<NDArray<T>>):>NDArray<T> | ShapeMismatch => {
+    if frames.length =? 0 {return ShapeMismatch["stack needs at least one frame: no frame gives the shape"]}
+    let shape = __nd_length(frames[0])
+    let cells:array<T> = []
+    loop i in 0.. and frame in frames {
+        if __nd_length(frame) not=? shape {return ShapeMismatch["frame {i} has shape {__nd_length(frame)}, but frame 0 has {shape}"]}
+        loop cell in flatten(frame) cells.push(cell)
+    }
+    ndarray(cells [frames.length shape...])
+})
