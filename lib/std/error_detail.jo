@@ -1,0 +1,30 @@
+# What an error reaching main says after its kind when it came from a file operation: what the
+# operation was doing and the full path it tried, relative to the working directory:
+#
+#   error: FileNotFound: input
+#       reading file /home/me/aoc/input
+#
+# Kept on the main thread: a task's or a parallel body's file failure says only its kind.
+
+__file_failed: str[]        # the last file failure on the main thread: what it was doing, the path
+
+@noinline
+__error_file_failed = (op: str, path: str):
+    if __ts_main != 1 or __ts_by_stack() == __tstate: __file_failed = [op, path]
+
+# the lines after an error's text (its kind first) when it reaches main
+__error_detail = (message: str) -> str:
+    # (a file failure's kind, then its message or, in a debug build, its fields)
+    if __file_failed.len() == 2:
+        loop k in ["FileNotFound", "FileAccessDenied", "FileExists", "FileError", "IsDirectory"]:
+            if message == k or starts_with(message, k + ":") or starts_with(message, k + "["):
+                return "\n    {__file_failed[0]} {__error_full_path(__file_failed[1])}"
+    ""
+
+# (a relative path from the working directory; a web build's files have none)
+__error_full_path = (path: str) -> str:
+    when TARGET == "wasm":
+        return path
+    else:
+        if starts_with(path, "/") or len(path) > 1 and path[1] == ':': return path
+        "{cwd()}/{path}"

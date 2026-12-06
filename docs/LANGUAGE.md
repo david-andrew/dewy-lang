@@ -4894,8 +4894,15 @@ in-range constant proves for free. An error reaching `main` is printed on
 standard error as its kind and its `message` text field, if it has one, else its `path`
 (`error: ParseError: ...`, `error: FileNotFound: data.txt`; the rest of a payload may
 hold secrets, so only a build with `dewy build -g` prints it whole:
-`error: ParseError[message="..."]`) and ends
-the program with
+`error: ParseError[message="..."]`). A failed file operation adds a line saying
+what it was doing and the full path it tried:
+
+```
+error: FileNotFound: input
+    reading file /home/me/aoc/input
+```
+
+The report ends the program with
 its kind's exit code: 1, 2, 3, … in the order the kinds are declared, or as a
 declared result lists them, up to 100 (101 is a failed runtime check). An error type with an `exit_code` field
 pins its own code (its default, 1 to 100). The field is an integer refined to
@@ -5029,8 +5036,9 @@ outcome as a value:
 
 A failure is `FileNotFound`, `FileAccessDenied`, `IsDirectory`, `FileExists` or
 `FileError` (any other failure), and `read_text` adds `InvalidUtf8`. A `FileNotFound`
-holds the `path` it was about, which an error reaching `main` prints:
-`error: FileNotFound: data.txt`. `FileError` is
+holds the `path` it was about, which an error reaching `main` prints, with
+the operation and the full path it tried: `error: FileNotFound: data.txt`, then
+`reading file /home/me/data.txt`. `FileError` is
 their sibling, not their parent: `or_throw` in a function declared
 `:>T | FileError` cannot pass a `FileNotFound` on, so list the kinds or leave the
 result type to be inferred. All are

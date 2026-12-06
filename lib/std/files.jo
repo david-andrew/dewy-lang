@@ -172,10 +172,10 @@ confine = (root: Path, path: Path) -> SafePath | PathEscape:
 # ---------------- the file system ----------------
 
 # (the failure a -errno result names, kept as the last one, as Linux gives them)
-__fsys_failure = (r: int, path: str = "") -> __FileFailure:
+__fsys_failure = (r: int, path: str = "", op: str = "") -> __FileFailure:
     if __task_canceled(): return Canceled
     __ferr(r)
-    __file_failure(path)
+    __file_failure(path, op)
 
 # (each operation starts with no failure kept, so one it does not explain is a FileError)
 __fsys_begin = ():
@@ -344,24 +344,24 @@ __fsys_kind = (path: str) -> int:
 __fsys_read_bytes = (path: str) -> u8[] | __FileFailure:
     if __task_canceled(): return Canceled
     if let b = __fsys_read(path): return b
-    __file_failure(path)
+    __file_failure(path, "reading file")
 
 __fsys_read_text = (path: str) -> str | __FileFailure | InvalidUtf8:
     if __task_canceled(): return Canceled
     if let b = __fsys_read(path):
         if let text = __dewy_decode_utf8(b): return text
         return InvalidUtf8()
-    __file_failure(path)
+    __file_failure(path, "reading file")
 
 __fsys_write_text = (path: str, text: str, private: bool = false) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     if __fsys_write(path, text, private): return len(text)
-    __file_failure(path)
+    __file_failure(path, "writing file")
 
 __fsys_write_bytes = (path: str, b: u8[], private: bool = false) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     if __fsys_write(path, str_from_bytes(b), private): return b.len()
-    __file_failure(path)
+    __file_failure(path, "writing file")
 
 __fsys_append = (path: str, text: str) -> int | __FileFailure:
     if __task_canceled(): return Canceled
@@ -371,12 +371,12 @@ __fsys_append = (path: str, text: str) -> int | __FileFailure:
         old = ""
         if let b = __fsys_read(path): old = str_from_bytes(b)
         else:
-            if __task_file_code() != 2: return __file_failure(path)
+            if __task_file_code() != 2: return __file_failure(path, "appending to file")
         if __fsys_write(path, old + text): return len(text)
-        return __file_failure(path)
+        return __file_failure(path, "appending to file")
     else:
         if append_file(path, text): return len(text)
-        return __file_failure(path)
+        return __file_failure(path, "appending to file")
 
 # A directory's entries (without . and ..), in the order the system gives them.
 __fsys_list = (path: str) -> str[] | __FileFailure:
@@ -385,11 +385,11 @@ __fsys_list = (path: str) -> str[] | __FileFailure:
     when TARGET == "wasm":
         buf = fill(u8(0), 4096)
         n = __wasm_list_dir(data(path), len(path), data(buf), 4096)
-        if n < 0: return __fsys_failure(n, path)
+        if n < 0: return __fsys_failure(n, path, "listing directory")
         if n > 4096:
             buf = fill(u8(0), n)
             n = __wasm_list_dir(data(path), len(path), data(buf), n)
-            if n < 0: return __fsys_failure(n, path)
+            if n < 0: return __fsys_failure(n, path, "listing directory")
         out: str[]
         if n > 0:
             loop entry in split(str_from_bytes(buf[..n)), "\n"): out.push(entry)
@@ -397,10 +397,10 @@ __fsys_list = (path: str) -> str[] | __FileFailure:
     else:
         when TARGET == "windows":
             kind = __fsys_kind(path)
-            if kind == 0: return __fsys_failure(-2, path)
-            if kind != 2: return __fsys_failure(-20, path)
+            if kind == 0: return __fsys_failure(-2, path, "listing directory")
+            if kind != 2: return __fsys_failure(-20, path, "listing directory")
         names = list_dir(path)
-        if names.len() == 0 and __task_file_code() != 0: return __file_failure(path)
+        if names.len() == 0 and __task_file_code() != 0: return __file_failure(path, "listing directory")
         return names
 
 # Make a directory (FileExists when something is there already).
@@ -409,15 +409,15 @@ __fsys_mkdir = (path: str) -> bool | __FileFailure:
     __fsys_begin()
     when TARGET == "wasm":
         r = __wasm_fs(1, data(path), len(path))
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "making directory")
         return true
     else when TARGET == "windows":
-        if file_exists(path): return __fsys_failure(-17, path)
+        if file_exists(path): return __fsys_failure(-17, path, "making directory")
         if mkdir(path): return true
-        return __file_failure(path)
+        return __file_failure(path, "making directory")
     else:
         r = syscall(83, data(__zstr(path)), 0x1ED)
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "making directory")
         return true
 
 # Remove an empty directory.
@@ -426,14 +426,14 @@ __fsys_rmdir = (path: str) -> bool | __FileFailure:
     __fsys_begin()
     when TARGET == "wasm":
         r = __wasm_fs(2, data(path), len(path))
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "removing directory")
         return true
     else when TARGET == "windows":
         if delete_dir(path): return true
-        return __file_failure(path)
+        return __file_failure(path, "removing directory")
     else:
         r = syscall(84, data(__zstr(path)))
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "removing directory")
         return true
 
 # Remove a file (IsDirectory for a directory).
@@ -442,15 +442,15 @@ __fsys_unlink = (path: str) -> bool | __FileFailure:
     __fsys_begin()
     when TARGET == "wasm":
         r = __wasm_fs(3, data(path), len(path))
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "removing file")
         return true
     else when TARGET == "windows":
-        if is_dir(path): return __fsys_failure(-21, path)
+        if is_dir(path): return __fsys_failure(-21, path, "removing file")
         if delete_file(path): return true
-        return __file_failure(path)
+        return __file_failure(path, "removing file")
     else:
         r = syscall(87, data(__zstr(path)))
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "removing file")
         return true
 
 # ---------------- durability (provisional surface) ----------------
@@ -460,7 +460,7 @@ __fsys_sync = (path: str) -> bool | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
     when TARGET == "wasm":
-        if __fsys_kind(path) == 0: return __fsys_failure(-2, path)
+        if __fsys_kind(path) == 0: return __fsys_failure(-2, path, "syncing file")
         return true
     else when TARGET == "windows":
         # (a directory's entries are durable once written: only files are flushed)
@@ -468,18 +468,18 @@ __fsys_sync = (path: str) -> bool | __FileFailure:
         h = CreateFileW(data(__wide(path)), u32(0x40000000), 7, null, 3, 0x80, null)    # GENERIC_WRITE, OPEN_EXISTING
         if (h as int) == -1:
             __w32_ferr()
-            return __file_failure(path)
+            return __file_failure(path, "syncing file")
         ok = FlushFileBuffers(h) != 0
         CloseHandle(h)
         if ok: return true
         __w32_ferr()
-        return __file_failure(path)
+        return __file_failure(path, "syncing file")
     else:
         fd = syscall(2, data(__zstr(path)), 0, 0)    # (read-only opens a directory too)
-        if fd < 0: return __fsys_failure(fd, path)
+        if fd < 0: return __fsys_failure(fd, path, "syncing file")
         r = syscall(74, fd)                          # fsync
         syscall(3, fd)
-        if r < 0: return __fsys_failure(r, path)
+        if r < 0: return __fsys_failure(r, path, "syncing file")
         return true
 
 # Rename `from` to `to` in one step, replacing what is at `to`: a reader sees the old file or
@@ -490,14 +490,14 @@ __fsys_replace = (from: str, to: str) -> bool | __FileFailure:
     when TARGET == "wasm":
         # (a web build's files have no rename: copied, then removed)
         if let b = __fsys_read(from):
-            if not __fsys_write(to, str_from_bytes(b)): return __file_failure(to)
+            if not __fsys_write(to, str_from_bytes(b)): return __file_failure(to, "moving a file to")
             r = __wasm_fs(3, data(from), len(from))
-            if r < 0: return __fsys_failure(r, to)
+            if r < 0: return __fsys_failure(r, to, "moving a file to")
             return true
-        return __file_failure(to)
+        return __file_failure(to, "moving a file to")
     else:
         if rename_file(from, to): return true
-        return __file_failure(to)
+        return __file_failure(to, "moving a file to")
 
 __fsys_append_bytes = (path: str, b: u8[]) -> int | __FileFailure:
     if __task_canceled(): return Canceled
@@ -509,28 +509,28 @@ __fsys_append_bytes = (path: str, b: u8[]) -> int | __FileFailure:
 __fsys_read_at = (path: str, offset: int, count: int) -> u8[] | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
-    if offset < 0 or count < 0: return __fsys_failure(-22, path)
+    if offset < 0 or count < 0: return __fsys_failure(-22, path, "reading file")
     when TARGET == "wasm" or TARGET == "windows":
         if let b = __fsys_read(path):
             lo = min(offset, b.len())
             hi = lo + min(count, b.len() - lo)
             return b[lo..hi)
-        return __file_failure(path)
+        return __file_failure(path, "reading file")
     else:
         fd = syscall(2, data(__zstr(path)), 0, 0)
-        if fd < 0: return __fsys_failure(fd, path)
+        if fd < 0: return __fsys_failure(fd, path, "reading file")
         defer syscall(3, fd)
         # (a directory: a read of nothing says so; its size means nothing)
-        if syscall(17, fd, data(path), 0, 0) == -21: return __fsys_failure(-21, path)
+        if syscall(17, fd, data(path), 0, 0) == -21: return __fsys_failure(-21, path, "reading file")
         size = syscall(8, fd, 0, 2)                  # (lseek to the end: the size)
-        if size < 0: return __fsys_failure(size, path)
+        if size < 0: return __fsys_failure(size, path, "reading file")
         n = 0
         if offset < size: n = min(count, size - offset)
         out = fill(u8(0), n)
         got = 0
         loop got < n:
             r = syscall(17, fd, data(out) + got, n - got, offset + got)     # pread64
-            if r < 0: return __fsys_failure(r, path)
+            if r < 0: return __fsys_failure(r, path, "reading file")
             if r == 0: break
             got += r
         out.truncate(got)
@@ -617,7 +617,7 @@ read_at = (path: Path, offset: int, count: int) -> u8[] | __FileFailure: __fsys_
 copy_to = (path: Path, target: Path) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     if let b = __fsys_read(path.path): return __fsys_write_bytes(target.path, b)
-    __file_failure(path.path)
+    __file_failure(path.path, "reading file")
 
 # p.rename(q): moves p's file or directory to q in one step (a file at q is replaced)
 @warn_if(path is not SafePath, "may escape its base")
@@ -632,11 +632,11 @@ make_dirs = (path: Path) -> bool | __FileFailure:
     __fsys_begin()
     kind = __fsys_kind(path.path)
     if kind == 2: return true
-    if kind != 0: return __fsys_failure(-17, path.path)
+    if kind != 0: return __fsys_failure(-17, path.path, "making directory")
     up = parent(path)
     if up.path != path.path and up.path != "." and up.path != "/":
         make_dirs(up)
-        if __fsys_kind(up.path) != 2: return __file_failure(path.path)
+        if __fsys_kind(up.path) != 2: return __file_failure(path.path, "making directory")
     r = __fsys_mkdir(path.path)
     if __fsys_kind(path.path) == 2: return true
     r
@@ -648,8 +648,8 @@ walk = (path: Path) -> Path[] | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
     if __fsys_kind(path.path) != 2:
-        if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path)
-        return __fsys_failure(-20, path.path)
+        if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "listing directory")
+        return __fsys_failure(-20, path.path, "listing directory")
     out: Path[]
     loop rel in walk_dir(path.path): out.push(Path(path = join_path(path.path, rel)))
     out
@@ -668,17 +668,17 @@ size = (path: Path) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
     kind = __fsys_kind(path.path)
-    if kind == 0: return __fsys_failure(-2, path.path)
-    if kind == 2: return __fsys_failure(-21, path.path)
+    if kind == 0: return __fsys_failure(-2, path.path, "reading the size of")
+    if kind == 2: return __fsys_failure(-21, path.path, "reading the size of")
     when TARGET == "wasm" or TARGET == "windows":
         if let b = __fsys_read(path.path): return b.len()
-        return __file_failure(path.path)
+        return __file_failure(path.path, "reading the size of")
     else:
         fd = syscall(2, data(__zstr(path.path)), 0, 0)
-        if fd < 0: return __fsys_failure(fd, path.path)
+        if fd < 0: return __fsys_failure(fd, path.path, "reading the size of")
         n = syscall(8, fd, 0, 2)                     # (lseek to the end: the size)
         syscall(3, fd)
-        if n < 0: return __fsys_failure(n, path.path)
+        if n < 0: return __fsys_failure(n, path.path, "reading the size of")
         return n
 
 # when the file or directory was last changed, in nanoseconds since 1970 (Dewy's `p.modified`,
@@ -687,17 +687,17 @@ __modified_ns = (path: Path) -> int | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
     if let t = __file_time_ns(path.path): return t
-    if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path)
-    __file_failure(path.path)
+    if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "reading the time of")
+    __file_failure(path.path, "reading the time of")
 
 # p.chmod(0o644): sets the file's permission bits (nothing to set on Windows)
 @warn_if(path is not SafePath, "may escape its base")
 chmod = (path: Path, mode: int) -> bool | __FileFailure:
     if __task_canceled(): return Canceled
     __fsys_begin()
-    if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path)
+    if __fsys_kind(path.path) == 0: return __fsys_failure(-2, path.path, "changing the permissions of")
     if chmod(path.path, mode): return true
-    __file_failure(path.path)
+    __file_failure(path.path, "changing the permissions of")
 
 # reading from an open file in a canceled task gives Canceled
 read_bytes = (f: mut File, n: int) -> (u8[] | Canceled): __task_file_bytes(f, n)
