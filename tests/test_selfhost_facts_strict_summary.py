@@ -21,7 +21,7 @@ main=()=>printl(ordinary([1 2 3])+strict([1 2 3]))
 ''')
     results = compare_builds(compiler, tmp_path, monkeypatch, LEAVES, [source])
     assert results[0][2] != 0
-    assert 'fits int64' in results[0][4]
+    assert 'fits in int64' in results[0][4]
 
 
 def test_record_field_length_summary_twins(compiler, tmp_path, monkeypatch):
