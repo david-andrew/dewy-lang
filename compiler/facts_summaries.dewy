@@ -16,7 +16,7 @@ from p"facts_slice_builder.dewy" import (fact_slice_prepare)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_slice_prep.dewy" import (fact_slice_push_children)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_pair_key fact_place fact_project)
-from p"facts_compare.dewy" import (fact_assume fact_distance fact_shortest fact_add_fits)
+from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_distance fact_shortest)
 from p"facts_lengths.dewy" import (fact_difference fact_length_max fact_length_strict)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
@@ -42,6 +42,7 @@ from p"refine.jo" import (refine_active refine_entry refine_owners)
 from p"refine_transfers.dewy" import (refine_fact_entry)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm RefAtom RefTerm)
 from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 T_VOID fields is_int is_union structs tkind type_args types union_members)
+from p"error_ops.dewy" import (exception_member)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
 from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_guarding)
@@ -271,6 +272,20 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             }
         }
         t=member[0]
+    }
+    let nd_member:[int64 int64]=if fact_call_facts_on and payload =? 0 and rec_t =? 0 and tup_t =? 0 and member[0] =? 0 and fact_summary_field =? 0 {fact_nd_member(t)} else {[0 (-1)]}
+    if nd_member[0] not=? 0 {
+        if r not=? 0 {
+            let tag=fact_bound(s fact_project(@s r (-3) false T_INT))
+            if not tag.wide and (tag.hi <? nd_member[1] or tag.lo >? nd_member[1]) {return}
+            if not tag.wide and tag.lo =? nd_member[1] and tag.hi =? nd_member[1] {
+                r=fact_project(@s r (-4) false nd_member[0])
+            } else {
+                let pi=fact_projection_find(s r (-4) false)
+                r=if pi >=? 0 and fact_type(fact_terms[s.projections[pi].value].type) =? nd_member[0] {s.projections[pi].value} else {0}
+            }
+        }
+        t=nd_member[0]
     }
     if (payload not=? 0 or rec_t not=? 0 and tkind(t) =? 'opt') and fact_summary_field =? 0 {
         let pt_ret=if payload not=? 0 {payload} else {rec_t}
@@ -575,6 +590,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # N-D return rank & storage validity.
     let nd_rank:SummaryWord=0
     let nd_valid=false
+    let nd_lo:SummaryWord=0
+    let nd_equal=false
     if fact_call_facts_on and fact_summary_field =? 0 and r not=? 0 and is_nd(t) {
         let shape=fact_nd_shape(@s r)
         let rb=fact_bound(s fact_project(@s shape (-1) false T_INT))
@@ -583,6 +600,21 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         let vd=not vb.wide and vb.lo =? 1
         nd_rank=if not fact_summary_acc.seen {rk} else if fact_summary_acc.nd_rank =? rk {rk} else {0}
         nd_valid=(not fact_summary_acc.seen or fact_summary_acc.nd_valid) and vd
+        # (every axis's least proven extent, the smallest across exits, and whether the
+        # axes are equal on each exit, a square of its own size: 2×2 on one, 4×4 on another)
+        if nd_rank >? 0 {
+            let lo:SummaryWord=FACT_MAX
+            let equal=nd_rank >=? 2
+            let first:SummaryWord=0
+            loop axis in [0..nd_rank) {
+                let d=fact_nd_dim(@s r t fact_constant(@s axis))
+                let b=fact_bound(s d)
+                lo=min(lo (if b.wide or b.lo <? 0 {0} else {b.lo}))
+                if axis =? 0 {first=d} else if equal and fact_compare(s 'eq' d first) not=? 1 {equal=false}
+            }
+            nd_lo=if not fact_summary_acc.seen {lo} else {min(fact_summary_acc.nd_lo lo)}
+            nd_equal=(not fact_summary_acc.seen or fact_summary_acc.nd_equal) and equal
+        }
     }
     # Returned dictionary key coverage (total or guaranteed integer interval [lo..hi]).
     let map_total=false
@@ -814,6 +846,8 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         }
     }
     fact_summary_acc=FactSummary(length value true same delta upper upper_delta host post lengths upper_field post_field global_post kept_fields lower_param lower_delta lower_const upper_cond_param upper_cond_delta upper_cond_const nd_rank nd_valid map_total map_key_lo map_key_hi field_summaries kept_maps inserted_keys tuple_slots tuple_rels)
+    fact_summary_acc.nd_lo=nd_lo
+    fact_summary_acc.nd_equal=nd_equal
     # A hull only widens. Once it says nothing the result's own domain does
     # not, and no argument-length relation survives (once lost, it stays
     # lost), the rest of the run cannot bound anything a caller asks: stop it
@@ -844,6 +878,44 @@ fact_summary_record_shapes=(@s:FactState):>void=>$unsafe {
 }
 # An optional integer result (`:>int?`, a position or none): its summary
 # describes the payload of the present returns. O(1).
+# A union's one N-D member beside exceptions only (`array<int length=[n n]> | error`),
+# and its tag, as `[member tag]`; `[0 (-1)]` for none. O(members).
+fact_nd_member=(t0:SummaryWord):>[int64 int64]=>$unsafe {
+    let t=fact_type(t0)
+    if not is_union(t) {return [0 (-1)]}
+    let members=union_members(t)
+    let found:SummaryWord=0
+    let tag:SummaryWord=-1
+    loop i in [0..members.length) {
+        let m=fact_type(members[i])
+        if is_nd(representation_type(m)) {
+            if found not=? 0 {return [0 (-1)]}
+            found=m
+            tag=i
+        }
+        else if not exception_member(m) {return [0 (-1)]}
+    }
+    [found tag]
+}
+# An N-D result's summary at a call: its rank, and what every success exit proved of
+# its axes, a least extent and that they are equal. O(rank <= 4).
+fact_summary_nd_apply=(@s:FactState value:SummaryWord t:SummaryWord summary:FactSummary):>void=>$unsafe {
+    if value =? 0 or summary.nd_rank <=? 0 or s.projections.length + 2 >=? FACT_CAP {return}
+    let shape=fact_nd_shape(@s value)
+    let slen=fact_project(@s shape (-1) false T_INT)
+    fact_set_bound(@s slen FactBound(summary.nd_rank summary.nd_rank true))
+    if summary.nd_lo <=? 0 and not summary.nd_equal {return}
+    let first=fact_nd_dim(@s value t fact_constant(@s 0))
+    loop axis in [0..summary.nd_rank) {
+        let d=if axis =? 0 {first} else {fact_nd_dim(@s value t fact_constant(@s axis))}
+        let b=fact_bound(s d)
+        if summary.nd_lo >? 0 and (b.wide or b.lo <? summary.nd_lo) {fact_set_bound(@s d FactBound(summary.nd_lo (if b.wide {FACT_MAX} else {max(b.hi summary.nd_lo)})))}
+        if summary.nd_equal and axis >? 0 {
+            fact_difference(@s d first 0)
+            fact_difference(@s first d 0)
+        }
+    }
+}
 fact_summary_payload=(t:SummaryWord):>SummaryWord=>$unsafe {
     if tkind(t) not=? 'opt' {return 0}
     let e=fact_type(SummaryWord(types.ptr[t].elem))
@@ -984,7 +1056,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     let ret_t=fact_type(SummaryWord(fns.ptr[f].ret))
     # Payload bounds describe only present/member returns. A caller's array facts
     # must also hold on absent/error returns; cache that demand independently.
-    let places_only=places and field =? 0 and (fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0))
+    let places_only=places and field =? 0 and (fact_summary_payload(ret_t) not=? 0 or call_facts and (tkind(ret_t) =? 'opt' and fact_summary_record_type(ret_t) not=? 0 or fact_guard_member(ret_t)[0] not=? 0 or fact_nd_member(ret_t)[0] not=? 0))
     let key0=if places_only {fact_pair_key(f 0x80000000)} else if field =? 0 {f} else {fact_pair_key(f (if field <? 0 {0x80000000 - field} else {field}))}
     # (a strict caller's summaries are cached apart: fact_length_max)
     let key=if strict {-1 - key0} else {key0}
@@ -1005,6 +1077,7 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
     else if fact_summary_payload(t) not=? 0 {t=fact_summary_payload(t)}
     else if call_facts and not in_lib and fact_summary_record_type(t) not=? 0 {rec_t=fact_summary_record_type(t); t=rec_t}
     else if call_facts and not in_lib and fact_guard_member(t)[0] not=? 0 {t=fact_guard_member(t)[0]}
+    else if call_facts and not in_lib and fact_nd_member(t)[0] not=? 0 {t=fact_nd_member(t)[0]}
     let sized=if call_facts and not in_lib {fact_guard_sized(t)} else {tkind(t) =? 'array'}
     let nd_ret=call_facts and field =? 0 and not in_lib and is_nd(t)
     let map_ret=call_facts and field =? 0 and not in_lib and is_map_type(t)
