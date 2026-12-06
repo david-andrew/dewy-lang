@@ -45,7 +45,7 @@ from p"types.jo" import (T_INT T_MATH_INT T_U64 is_int prune tkind types)
 from p"type_ops.dewy" import (dt zonk)
 from p"util.jo" import (err_notes intern name_of pos_in_lib)
 from p"witness.jo" import (WitSide)
-from p"witness_ops.dewy" import (wit_context wit_fail wit_fit_claim wit_fit_repair wit_help wit_relation wit_relation_text wit_side wit_unknown)
+from p"witness_ops.dewy" import (wit_context wit_evaluates_call wit_fail wit_fit_claim wit_fit_repair wit_help wit_relation wit_relation_text wit_side wit_unknown)
 from p"node_store.dewy" import (node_aux2)
 
 RangeWord:type=int64<overflow='wrap'>
@@ -311,9 +311,22 @@ fact_narrow_check=(n:RangeWord @s:FactState value:RangeWord):>bool=>$unsafe {
     # (only for an error: a check deferred to run time drops its notes, dir_defer)
     let held=if fact_query or dir_policy(nodes.ptr[n].pos) =? DIR_STATIC {fact_pushed_into(n)} else {""}
     if held not=? "" {err_notes.push([(-1) "help: the destination is an element of `{held}`, an array<{dt(ntype(n))}> by the values it was made from: make it hold `int` where it is made, `let {held}:array<int> = ...`"])}
-    let repair=if lc not=? 1 and hc not=? 1 {"{name}.min <=? {side.text} and {side.text} <=? {name}.max"} else {relation}
-    if lc not=? 1 and hc not=? 1 and low =? 0 {repair="0 <=? {side.text} and {side.text} <=? {name}.max"}
-    wit_unknown(n fact_bound(s value) wit_fit_claim(side.text to hc not=? 1 lc not=? 1) 0 repair bare=true also=wit_fit_repair(to))
+    let has_name=side.text not=? "" and side.text not=? "the value"
+    let v_lo=if low =? 0 {"0"} else {"{name}.min"}
+    let call_repair=""
+    if has_name and wit_evaluates_call(side.node) {
+        let v_check=if lc not=? 1 and hc not=? 1 {"{v_lo} <=? v and v <=? {name}.max"}
+            else if upper {"v <=? {name}.max"}
+            else {"v >=? {v_lo}"}
+        call_repair="bind it first (`let v = {side.text}`), then check `if {v_check} …` and convert `v`"
+    } else if not has_name {
+        let v_check=if lc not=? 1 and hc not=? 1 {"{v_lo} <=? v and v <=? {name}.max"}
+            else if upper {"v <=? {name}.max"}
+            else {"v >=? {v_lo}"}
+        call_repair="bind the value first (`let v = ...`), then check `if {v_check} …` and convert `v`"
+    }
+    let check=if lc not=? 1 and hc not=? 1 {"{v_lo} <=? {side.text} and {side.text} <=? {name}.max"} else {relation}
+    wit_unknown(n fact_bound(s value) wit_fit_claim(side.text to hc not=? 1 lc not=? 1) 0 (if call_repair not=? "" {""} else {check}) repair=call_repair bare=true also=wit_fit_repair(to))
     false
 }
 # The local array a narrowed value is pushed onto (`cur.push(x)`, `cur` made by `let cur = [i]`

@@ -407,8 +407,9 @@ wit_unsupported=(w:WitWord):>string=>$unsafe {
             let l=WitWord(nodes.ptr[e].sym)
             if tkind(WitWord(locals.ptr[l].type)) =? 'refined' {continue}
             let name=name_of(WitWord(nodes.ptr[e].name))
-            if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 {
-                return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(prune(WitWord(locals.ptr[l].type)))}<(>=? 0)>`"
+            let pt=prune(WitWord(locals.ptr[l].type))
+            if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 and is_int(pt) and types.ptr[pt].sign {
+                return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(pt)}<(>=? 0)>`"
             }
             if plain =? 0 {plain=e}
         }
@@ -1862,8 +1863,32 @@ wit_refinement=(n:WitWord t:WitWord atom:RefAtom self:WitWord a:WitWord b:WitWor
         return
     }
     if relation not=? "" and ref_narrowing.has(n) {
+        let to=representation_type(ref_narrowing[n])
+        let name=dt(to)
         let upper=(op =? 'lt' or op =? 'le') not=? wit_constant(s x.value)
-        wit_unknown(n fact_bound(s self) wit_fit_claim(shown ref_narrowing[n] upper not upper) contract relation bare=true also=wit_fit_repair(ref_narrowing[n]))
+        let b_self=fact_bound(s self)
+        let repair=""
+        let target_node=if x.node >? 0 {x.node} else {WitWord(nodes.ptr[n].a)}
+        if shown not=? "" and shown not=? "the value" and wit_evaluates_call(target_node) {
+            let lo_missing=not upper
+            let hi_missing=upper
+            let src_u64=self >? 0 and self <? fact_terms.length and representation_type(fact_terms[self].type) =? T_U64
+            if not src_u64 and is_int(to) and types.ptr[to].bits <? 64 {
+                let bits=WitWord(types.ptr[to].bits)
+                let signed=types.ptr[to].sign
+                let lo_lim:WitWord=if not signed {0} else {-(WitWord(1) << (bits - 1))}
+                let hi_lim:WitWord=if signed {(WitWord(1) << (bits - 1)) - 1} else {(WitWord(1) << bits) - 1}
+                if b_self.wide or b_self.lo <? lo_lim {lo_missing=true}
+                if b_self.wide or b_self.hi >? hi_lim {hi_missing=true}
+            }
+            let signed=is_int(to) and types.ptr[to].sign
+            let v_lo=if signed {"{name}.min"} else {"0"}
+            let v_check=if lo_missing and hi_missing {"{v_lo} <=? v and v <=? {name}.max"}
+                else if hi_missing {"v <=? {name}.max"}
+                else {"v >=? {v_lo}"}
+            repair="bind it first (`let v = {shown}`), then check `if {v_check} …` and convert `v`"
+        }
+        wit_unknown(n b_self wit_fit_claim(shown ref_narrowing[n] upper not upper) contract (if repair not=? "" {""} else {relation}) repair=repair bare=true also=wit_fit_repair(ref_narrowing[n]))
         return
     }
     # (an argument's contract names the call that needs it: `g(x)`)

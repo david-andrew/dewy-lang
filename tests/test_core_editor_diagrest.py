@@ -1,5 +1,6 @@
 """Plain-language diagnostics for overflow, float conversions, call bindings and proof limits reach LSP."""
-# Covers compiler/exact_fact_transfer.dewy, compiler/witness_nodes.dewy and compiler/float_ops.dewy.
+# Covers compiler/exact_fact_transfer.dewy, compiler/witness_nodes.dewy, compiler/float_ops.dewy,
+# compiler/facts_ranges.dewy and compiler/witness_ops.dewy.
 from tests.test_core_editor_features import Client, compiler_path
 from tests.test_core_editor_diagnostic_help import messages
 import pytest
@@ -42,4 +43,14 @@ def test_float_to_int_report_reaches_the_editor(client, tmp_path):
     assert 'for the conversion to' not in text, found
     assert 'help: check it first (`if float64(int64.min) <=? x and x <? float64(int64.max) …`)' in lines, lines
     assert 'help: or stop the program when it fails: `$runtime_assert float64(int64.min) <=? x and x <? float64(int64.max)`' in lines, lines
+
+
+def test_call_conversion_binds_before_checking_in_editor(client, tmp_path):
+    source = 'run = ():>int => if args().length >? 0 {300} else {-5}\nmain = () => printl(uint8(run()))\n'
+    found, lines = lines_of(client, tmp_path, source)
+    text = '\n'.join(lines)
+    assert "cannot prove `run()` fits in uint8: it could be outside uint8's range" in text, found
+    assert 'help: bind it first (`let v = run()`), then check `if 0 <=? v and v <=? uint8.max …` and convert `v`' in lines, lines
+    assert 'run() and run()' not in text, found
+
 
