@@ -2,13 +2,16 @@ $runtime_checks
 # Explicit values for the values a generic block declares (D62 Q2, Q3), `f<5>(row)`,
 # `get_grid<5>()`, read where a call gives its explicit generic arguments.
 from p"value_binders.dewy" import (value_binders)
-from p"ast.jo" import (NF_GENERIC clone has_flag kid kids kids2 mk nkids nodes set_list)
+from p"ast.jo" import (NF_GENERIC NF_SPREAD clone has_flag kid kids kids2 mk nkids nodes set_list)
 from p"checks_builders.dewy" import (bc_call)
 from p"checks_thin_expr.dewy" import (int_intervals)
 from p"checks_read_code.dewy" import (written_type_text)
 from p"diagnostic_exit.dewy" import (fatal)
+from p"expression_types.dewy" import (ntype)
+from p"integer_conversions.dewy" import (lit_fits)
+from p"literal_context.dewy" import (is_lit lit_default)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (is_union prune type_eq types union_members)
+from p"types.jo" import (T_MATH_INT is_int is_union prune type_eq types union_members)
 from p"checks_thin.dewy" import (resolve_binding_type)
 from p"coercion_queries.dewy" import (can_coerce)
 from p"util.jo" import (name_of)
@@ -172,6 +175,74 @@ bound_literal=(decl:VBWord id:VBWord a:VBWord dflt:VBWord):>VBWord=>$unsafe {
         if can_coerce(a dflt m) {return m}
     }
     dflt
+}
+# Unwrap array / refined-array parameter types alongside matching array literal arguments,
+# collecting leaf expressions when the element type is a type parameter. O(literal leaves).
+vb_array_leaves=(p0:VBWord a:VBWord @leaves:array<int64>):>VBWord=>$unsafe {
+    let p=prune(p0)
+    if types.ptr[p].kind =? 'refined' {p=prune(VBWord(types.ptr[p].elem))}
+    if types.ptr[p].kind =? 'param' {
+        leaves.push(a)
+        return VBWord(types.ptr[p].id)
+    }
+    if types.ptr[p].kind not=? 'array' or nodes.ptr[a].kind not=? 'array' or nodes.ptr[a].b not=? 0 or nkids(a) =? 0 {return -1}
+    let elem=prune(VBWord(types.ptr[p].elem))
+    let id:VBWord=-1
+    loop i in [0..nkids(a)) {
+        let el=kid(a i)
+        if has_flag(el NF_SPREAD) {return -1}
+        let sub=vb_array_leaves(elem el @leaves)
+        if sub <? 0 {return -1}
+        if id >=? 0 and id not=? sub {return -1}
+        id=sub
+    }
+    id
+}
+# An untyped array literal against `<T of parent>` (e.g. `[1 2 3]` for `xs:array<T>`):
+# pick the first member of `parent` that every element fits, directing how the literal builds.
+bound_array_literal=(decl:VBWord p:VBWord a:VBWord @binds:array<int64>):>bool=>$unsafe {
+    if not has_flag(decl NF_GENERIC) or nodes.ptr[a].kind not=? 'array' or nodes.ptr[a].b not=? 0 or nkids(a) =? 0 {return false}
+    let ps=kids2(decl)
+    let has_bound=false
+    loop tp in ps {if nodes.ptr[tp].aux =? 3 {has_bound=true; break}}
+    if not has_bound {return false}
+    let leaves:array<int64>=[]
+    let id=vb_array_leaves(p a @leaves)
+    if id <? 0 or id >=? ps.length or id >=? binds.length or nodes.ptr[ps[id]].aux not=? 3 or leaves.length =? 0 {return false}
+    let cur=prune(binds.ptr[id])
+    if cur not=? 0 and types.ptr[cur].kind not=? 'var' {return false}
+    let parent=prune(resolve_binding_type(VBWord(nodes.ptr[ps[id]].a)))
+    let any_lit=false
+    let same_default:VBWord=0
+    let uniform=true
+    loop el in leaves {
+        let et:VBWord=if is_lit(el) {any_lit=true; lit_default(el)} else {prune(ntype(el))}
+        if et =? 0 {return false}
+        if same_default =? 0 {same_default=et}
+        else if not type_eq(same_default et) {uniform=false}
+    }
+    if not any_lit {return false}
+    if uniform and vb_subtype(same_default parent) {return false}
+    let ms=if is_union(parent) {union_members(parent)} else {[parent]}
+    loop m in ms {
+        let ok=true
+        let pm=prune(m)
+        loop el in leaves {
+            if is_lit(el) {
+                let d=lit_default(el)
+                if not can_coerce(el d m) {ok=false; break}
+                if nodes.ptr[el].kind =? 'int_lit' and is_int(pm) and pm not=? T_MATH_INT and not lit_fits(el pm) {ok=false; break}
+            } else {
+                let et=prune(ntype(el))
+                if not vb_subtype(et m) {ok=false; break}
+            }
+        }
+        if ok {
+            binds.ptr[id]=m
+            return true
+        }
+    }
+    false
 }
 # `<T of PositiveInt>`, `<T of char>`: reading a refined value gives its representation type
 # (`int`, `string`), so promote an inferred base type to the constrained refined parent and let
