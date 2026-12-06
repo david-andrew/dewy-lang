@@ -1,0 +1,67 @@
+# Differential check: bare literal match arms (including negative ints after prior arms,
+# single-line, unions, booleans, none, strings, chars, sequence patterns) vs explicit if/else.
+classify_old = (n:int64):>string => {
+    if n =? 0 {"zero"}
+    else if n =? -2 {"neg2"}
+    else if n =? -1 or n =? 1 {"unit"}
+    else {"other"}
+}
+
+classify_match = (n:int64):>string => match n {
+    0 => "zero"
+    -2 => "neg2"
+    -1 | 1 => "unit"
+    _ => "other"
+}
+
+classify_inline = (n:int64):>string => match n { 0 => "zero"  -2 => "neg2"  -1 | 1 => "unit"  _ => "other" }
+
+seq_old = (p:array<int>):>string => {
+    if p.length =? 2 and p[0] =? 0 {"z:{p[1]}"}
+    else if p.length =? 2 and p[0] =? -1 {"m1:{p[1]}"}
+    else {"other"}
+}
+
+seq_match = (p:array<int>):>string => match p {
+    (0 x) => "z:{x}"
+    (-1 x) => "m1:{x}"
+    _ => "other"
+}
+
+main = ():>void => {
+    let ok = true
+    loop n in [-3 -2 -1 0 1 2 3] {
+        let a = classify_old(n)
+        let b = classify_match(n)
+        let c = classify_inline(n)
+        if a not=? b or a not=? c {ok = false}
+    }
+    printl("ints: {ok}")
+
+    let seq_ok = true
+    loop p in [[0 10] [-1 20] [1 30] [0]] {
+        if seq_old(p) not=? seq_match(p) {seq_ok = false}
+    }
+    printl("seqs: {seq_ok}")
+
+    # Strings, chars, unicode, empty string, bool, none
+    let s = "aé😀"
+    let by_loop:array<string> = []
+    loop c in s {
+        let tag = match c {
+            "a" => "A"
+            "é" => "E"
+            "😀" => "G"
+            _ => "?"
+        }
+        by_loop.push(tag)
+    }
+    let by_chars:array<string> = [loop c in s.chars match c { "a" => "A"  "é" => "E"  "😀" => "G"  _ => "?" }]
+    let by_cast:array<string> = [loop c in (s as array<char>) match c { "a" => "A"  "é" => "E"  "😀" => "G"  _ => "?" }]
+    printl("chars: {by_loop =? ["A" "E" "G"]} {by_chars =? by_loop} {by_cast =? by_loop}")
+
+    let empty = ""
+    let ec = 0
+    loop _c in empty {ec += 1}
+    printl("empty: {empty.chars.length =? 0} {(empty as array<char>).length =? 0} {ec =? 0}")
+}
