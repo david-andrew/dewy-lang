@@ -29,6 +29,7 @@ from p"facts_plans.dewy" import (fact_component_selector fact_int_component fact
 from p"facts_changes.dewy" import (fact_changes fact_partial_opaque)
 from p"facts_conditions.dewy" import (fact_implication)
 from p"facts_elements.dewy" import (fact_inventory fact_loop_index fact_stepped_body fact_stepped_body_in)
+from p"refine_metadata.dewy" import (ref_interval refine_storage)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
 from p"facts_joins.dewy" import (fact_hull)
 from p"facts_library.dewy" import (fact_copy_length_call fact_element_hull fact_length_through fact_same_length_call fact_set_push_call)
@@ -37,7 +38,7 @@ from p"facts_loops.dewy" import (fact_entails fact_loop_body fact_loop_header fa
 from p"facts_progress.dewy" import (fact_progress_same fact_progress_strip)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 is_int struct_targ targ telem tkind types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 is_int prune struct_targ targ telem tkind types)
 
 PushWord:type=int64<overflow='wrap'>
 # A counted push: a local array the loop body pushes onto exactly once on
@@ -677,6 +678,25 @@ fact_delta_bound=(rhs0:PushWord induction:PushWord bounds:FactBound depth:PushWo
     if nodes.ptr[rhs].kind =? 'int_lit' and not oversized_literal(rhs) and not has_flag(rhs NF_U64) {
         return FactBound(nodes.ptr[rhs].ival nodes.ptr[rhs].ival)
     }
+    if nodes.ptr[rhs].kind =? 'unary' and node_op(nodes.ptr[rhs].op_ext) =? int32(59) {
+        let a=fact_delta_bound(PushWord(nodes.ptr[rhs].a) induction bounds depth + 1)
+        if not a.wide and a.lo not=? FACT_MIN and a.hi not=? FACT_MIN {
+            return FactBound(-PushWord(a.hi) -PushWord(a.lo))
+        }
+    }
+    if nodes.ptr[rhs].kind =? 'block' and nkids(rhs) >? 0 {
+        let last=kid(rhs nkids(rhs) - 1)
+        if nodes.ptr[last].kind =? 'exprstmt' {
+            return fact_delta_bound(PushWord(nodes.ptr[last].a) induction bounds depth + 1)
+        }
+    }
+    if nodes.ptr[rhs].kind =? 'if_' and nodes.ptr[rhs].b not=? 0 and nodes.ptr[rhs].c not=? 0 {
+        let a=fact_delta_bound(PushWord(nodes.ptr[rhs].b) induction bounds depth + 1)
+        let b=fact_delta_bound(PushWord(nodes.ptr[rhs].c) induction bounds depth + 1)
+        if not a.wide and not b.wide {
+            return FactBound(min(a.lo b.lo) max(a.hi b.hi))
+        }
+    }
     if induction not=? 0 and nodes.ptr[rhs].kind =? 'ident' and nodes.ptr[rhs].aux =? int32(1) and PushWord(nodes.ptr[rhs].sym) =? induction {
         return bounds
     }
@@ -702,65 +722,148 @@ fact_delta_bound=(rhs0:PushWord induction:PushWord bounds:FactBound depth:PushWo
             if not b.wide and b.lo >=? 0 {return FactBound(0 b.hi)}
         }
     }
-    if fact_type(ntype(rhs)) =? T_MATH_INT or fact_type(ntype(rhs)) =? T_U64 {return FactBound()}
-    fact_domain(ntype(rhs))
+    let rt=prune(refine_storage(rhs ntype(rhs)))
+    if types.ptr[rt].kind =? 'refined' and fact_type(rt) not=? T_U64 {
+        let rb=ref_interval(rt fact_domain(rt))
+        if not rb.wide and rb.lo not=? FACT_MIN and rb.hi not=? FACT_MAX {return rb}
+    }
+    if fact_type(rt) =? T_MATH_INT or fact_type(rt) =? T_U64 {return FactBound()}
+    fact_domain(rt)
 }
-# Match a shift accumulator RHS: `(v << sh) | rhs`, `(v << sh) + rhs`, or `v << sh`
-# (either operand order for `|`/`+`). Returns [sh rhs is_or] with sh in [1..63], else [0 0 0]. O(1).
+# Match a shift/multiply subterm `v << sh` (mode=1, sh in [1..63]) or
+# `v * k` / `k * v` (mode=3, k >= 2). Returns [mode factor], else [0 0]. O(1).
+fact_scale_term=(target:PushWord e0:PushWord):>[int64 int64]=>$unsafe {
+    let e=e0
+    loop e >? 0 and exact_has_store(e) {e=PushWord(nodes.ptr[e].a)}
+    e=fact_progress_strip(e)
+    if e <=? 0 or nodes.ptr[e].kind not=? 'binary' or nodes.ptr[e].aux not=? 0 {return [0 0]}
+    let op=node_op(nodes.ptr[e].op_ext)
+    if op =? int32(67) {
+        if fact_progress_same(target PushWord(nodes.ptr[e].a)) {
+            let sh_node=fact_progress_strip(PushWord(nodes.ptr[e].b))
+            if sh_node >? 0 and nodes.ptr[sh_node].kind =? 'int_lit' and not oversized_literal(sh_node) and not has_flag(sh_node NF_U64) {
+                let sh=nodes.ptr[sh_node].ival
+                if sh >=? 1 and sh <=? 63 {return [1 sh]}
+            }
+        }
+        return [0 0]
+    }
+    if op =? int32(60) {
+        loop side in [0..2) {
+            let v_node=PushWord(if side =? 0 {nodes.ptr[e].a} else {nodes.ptr[e].b})
+            let k_node=fact_progress_strip(PushWord(if side =? 0 {nodes.ptr[e].b} else {nodes.ptr[e].a}))
+            if fact_progress_same(target v_node) and k_node >? 0 and nodes.ptr[k_node].kind =? 'int_lit' and not oversized_literal(k_node) and not has_flag(k_node NF_U64) {
+                let k=nodes.ptr[k_node].ival
+                if k >=? 2 {return [3 k]}
+            }
+        }
+    }
+    [0 0]
+}
+# Match a shift or multiply accumulator RHS: `(v << sh) | rhs`, `(v << sh) + rhs`,
+# `v << sh`, `(v * k) + rhs`, `(v * k) | rhs`, or `v * k` (either operand order).
+# Returns [mode factor rhs] where mode: 1 = shift-or, 2 = shift-add, 3 = mul-add,
+# 4 = mul-or; 0 = no match. O(1).
 fact_shift_match=(target:PushWord op0:PushWord):>[int64 int64 int64]=>$unsafe {
     let op_node=op0
     loop op_node >? 0 and exact_has_store(op_node) {op_node=PushWord(nodes.ptr[op_node].a)}
     op_node=fact_progress_strip(op_node)
     if op_node <=? 0 or nodes.ptr[op_node].kind not=? 'binary' or nodes.ptr[op_node].aux not=? 0 {return [0 0 0]}
     let op=node_op(nodes.ptr[op_node].op_ext)
-    if op =? int32(67) {
-        if fact_progress_same(target PushWord(nodes.ptr[op_node].a)) {
-            let sh_node=fact_progress_strip(PushWord(nodes.ptr[op_node].b))
-            if sh_node >? 0 and nodes.ptr[sh_node].kind =? 'int_lit' and not oversized_literal(sh_node) and not has_flag(sh_node NF_U64) {
-                let sh=nodes.ptr[sh_node].ival
-                if sh >=? 1 and sh <=? 63 {return [sh 0 1]}
-            }
-        }
+    if op =? int32(67) or op =? int32(60) {
+        let sc=fact_scale_term(target op_node)
+        if sc[0] >? 0 {return [sc[0] sc[1] 0]}
         return [0 0 0]
     }
     if op not=? int32(64) and op not=? int32(58) {return [0 0 0]}
-    let is_or:PushWord=if op =? int32(64) {1} else {0}
+    let is_or=op =? int32(64)
     loop side in [0..2) {
         let lhs=PushWord(if side =? 0 {nodes.ptr[op_node].a} else {nodes.ptr[op_node].b})
         let rhs=PushWord(if side =? 0 {nodes.ptr[op_node].b} else {nodes.ptr[op_node].a})
-        loop lhs >? 0 and exact_has_store(lhs) {lhs=PushWord(nodes.ptr[lhs].a)}
-        lhs=fact_progress_strip(lhs)
-        if lhs >? 0 and nodes.ptr[lhs].kind =? 'binary' and nodes.ptr[lhs].aux =? 0 and node_op(nodes.ptr[lhs].op_ext) =? int32(67) and fact_progress_same(target PushWord(nodes.ptr[lhs].a)) {
-            let sh_node=fact_progress_strip(PushWord(nodes.ptr[lhs].b))
-            if sh_node >? 0 and nodes.ptr[sh_node].kind =? 'int_lit' and not oversized_literal(sh_node) and not has_flag(sh_node NF_U64) {
-                let sh=nodes.ptr[sh_node].ival
-                if sh >=? 1 and sh <=? 63 {return [sh rhs is_or]}
-            }
-        }
+        let sc=fact_scale_term(target lhs)
+        if sc[0] =? 1 {return [if is_or {1} else {2} sc[1] rhs]}
+        if sc[0] =? 3 {return [if is_or {4} else {3} sc[1] rhs]}
     }
     [0 0 0]
+}
+# Constant or loop-invariant bound for a nested range endpoint. O(1).
+fact_inner_endpoint=(outer:PushWord e0:PushWord s:FactState want_hi:bool):>[bool int64]=>$unsafe {
+    let e=fact_progress_strip(e0)
+    if e <=? 0 {return [false 0]}
+    if nodes.ptr[e].kind =? 'int_lit' and not oversized_literal(e) and not has_flag(e NF_U64) {
+        return [true nodes.ptr[e].ival]
+    }
+    if nodes.ptr[e].kind =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) {
+        let inner=fact_progress_strip(PushWord(nodes.ptr[e].a))
+        if inner >? 0 and nodes.ptr[inner].kind =? 'int_lit' and not oversized_literal(inner) and not has_flag(inner NF_U64) and nodes.ptr[inner].ival not=? FACT_MIN {
+            return [true (-nodes.ptr[inner].ival)]
+        }
+    }
+    if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+        let l=PushWord(nodes.ptr[e].sym)
+        if PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {return [false 0]}
+        if fact_carried_assigns(outer).contains(l) {return [false 0]}
+        let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
+        if i <? 0 {return [false 0]}
+        let b=fact_bound(s s.bindings[i].value)
+        if b.wide {return [false 0]}
+        if want_hi and b.hi not=? FACT_MAX {return [true b.hi]}
+        if not want_hi and b.lo not=? FACT_MIN {return [true b.lo]}
+    }
+    [false 0]
+}
+# Max trip count of a nested range `for_` loop, or -1 if dynamic/stepped. O(1).
+fact_inner_for_count=(outer:PushWord e:PushWord s:FactState):>PushWord=>$unsafe {
+    if nodes.ptr[e].kind not=? 'for_' or nodes.ptr[e].aux not=? 0 {return -1}
+    let it=PushWord(nodes.ptr[e].a)
+    if it <=? 0 or nodes.ptr[it].kind not=? 'range' or nodes.ptr[it].b =? 0 or has_flag(it NF_STEP) {return -1}
+    let [lo_ok lo_v]=fact_inner_endpoint(outer PushWord(nodes.ptr[it].a) s false)
+    let [hi_ok hi_v]=fact_inner_endpoint(outer PushWord(nodes.ptr[it].b) s true)
+    if not lo_ok or not hi_ok or not fact_add_fits(hi_v (-lo_v)) {return -1}
+    let c:PushWord=max(0 hi_v - lo_v)
+    if has_flag(it NF_INCLUSIVE) {
+        if c =? FACT_MAX {return -1}
+        c += 1
+    }
+    c
 }
 # The sums of a loop that runs at most count times (see fact_range_sums).
 # A stepped loop may also supply the bounds of its unmodified induction value.
 # Populates fact_sum_units with [local entry_const] for monotone +0/+1 counters
-# and fact_sum_body with [local pre-iteration bound] for shift accumulators.
+# and fact_sum_body with [local pre-iteration bound] for shift/mul accumulators.
 fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bounds:FactBound=FactBound()):>array<[int64 FactBound]>=>$unsafe {
     if fact_sum_units.length >? 0 {fact_sum_units.clear()}
     if fact_sum_body.length >? 0 {fact_sum_body.clear()}
     let out:array<[int64 FactBound]>=[]
     let exact=count >=? 0 and exact_proof_demands.has(fact_owner) and count <=? 1048576
-    let work=[PushWord(nodes.ptr[n].b)]
+    let work:array<[int64 int64]>=[[PushWord(nodes.ptr[n].b) 1]]
     let stores:array<[int64 int64]>=[]
-    let shifts:array<[int64 int64 int64 int64]>=[]
+    let shifts:array<[int64 int64 int64 int64 int64]>=[]
     let seen=dict<int64 bool>()
     let bad=dict<int64 bool>()
+    let local_inits=dict<int64 int64>()
     loop work.length >? 0 {
-        let e=work.pop()
+        let item=work.pop()
+        let e=PushWord(item[0])
+        let step_mult=PushWord(item[1])
         if e =? 0 {continue}
         let k=nodes.ptr[e].kind
         # (creating a partial application, like a handle, writes nothing; its
         # calls write only places the flags below exclude)
-        if k =? 'while_' or k =? 'for_' or k =? 'lambda' or k =? 'partial' and fact_partial_opaque(e) or k =? 'defer_' {return out}
+        if k =? 'for_' {
+            if count <? 1 {return out}
+            let ic=fact_inner_for_count(n e s)
+            if ic <? 0 {return out}
+            if ic =? 0 {continue}
+            if step_mult >? 64 // ic or count >? 64 // (step_mult * ic) {return out}
+            work.push([PushWord(nodes.ptr[e].b) step_mult * ic])
+            continue
+        }
+        if k =? 'while_' or k =? 'lambda' or k =? 'partial' and fact_partial_opaque(e) or k =? 'defer_' {return out}
+        if k =? 'vardecl' and nodes.ptr[e].sym >? 0 and nodes.ptr[e].b not=? 0 {
+            let vl=PushWord(nodes.ptr[e].sym)
+            if not local_inits.has(vl) {local_inits[vl]=PushWord(nodes.ptr[e].b)}
+        }
         if k =? 'assign' {
             let a=PushWord(nodes.ptr[e].a)
             if nodes.ptr[a].kind =? 'tuple' {return out}
@@ -781,13 +884,13 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
                     # path that completes the assignment.
                     operation=PushWord(nodes.ptr[store].a)
                 }
-                if operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
+                if step_mult =? 1 and operation >? 0 and nodes.ptr[operation].kind =? 'binary' and nodes.ptr[operation].aux =? 0 and (node_op(nodes.ptr[operation].op_ext) =? int32(58) or node_op(nodes.ptr[operation].op_ext) =? int32(59)) and fact_progress_same(a PushWord(nodes.ptr[operation].a)) {
                     stores.push([l operation])
                 }
-                else if count >=? 1 and count <=? 64 {
+                else if count >=? 1 and step_mult <=? 64 and count <=? 64 // step_mult {
                     let sh_op:PushWord=if operation >? 0 {operation} else {store}
                     let sm=fact_shift_match(a sh_op)
-                    if sm[0] >? 0 {shifts.push([l sm[0] sm[1] sm[2]])}
+                    if sm[0] >? 0 {shifts.push([l sm[0] sm[1] sm[2] step_mult])}
                     else {bad[l]=true}
                 }
                 else {bad[l]=true}
@@ -795,21 +898,25 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         }
         let mask=isolation_children(k)
         if mask <? 0 {return out}
-        if mask & 1 not=? 0 {work.push(PushWord(nodes.ptr[e].a))}
-        if mask & 2 not=? 0 {work.push(PushWord(nodes.ptr[e].b))}
-        if mask & 4 not=? 0 {work.push(PushWord(nodes.ptr[e].c))}
+        if mask & 1 not=? 0 {work.push([PushWord(nodes.ptr[e].a) step_mult])}
+        if mask & 2 not=? 0 {work.push([PushWord(nodes.ptr[e].b) step_mult])}
+        if mask & 4 not=? 0 {work.push([PushWord(nodes.ptr[e].c) step_mult])}
         if mask & 16 not=? 0 {
-            loop j in [0..nkids(e)) {work.push(kid(e j))}
+            loop j in [0..nkids(e)) {work.push([kid(e j) step_mult])}
         }
     }
     loop sh_item in shifts {
         let l=sh_item[0]
+        let mode=sh_item[1]
+        let factor=sh_item[2]
+        let rhs_n=sh_item[3]
+        let step_mult=sh_item[4]
         if bad.has(l) or PushWord(locals.ptr[l].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {continue}
         let i=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[l].owner) l))
         if i <? 0 {continue}
         let lt=fact_type(PushWord(locals.ptr[l].type))
         if not is_int(lt) {continue}
-        if lt not=? T_MATH_INT and sh_item[1] >=? PushWord(types.ptr[lt].bits) {continue}
+        if (mode =? 1 or mode =? 2) and lt not=? T_MATH_INT and factor >=? PushWord(types.ptr[lt].bits) {continue}
         let entry=fact_bound(s s.bindings[i].value)
         if entry.wide {continue}
         let e_lo:uint64<overflow='wrap'>=0
@@ -823,29 +930,54 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
             e_hi=uint64<overflow='wrap'>(entry.hi)
         }
         let r_max:uint64<overflow='wrap'>=0
-        if sh_item[2] >? 0 {
-            let rb=fact_delta_bound(sh_item[2] induction bounds)
-            if rb.wide or rb.lo <? 0 {continue}
+        if rhs_n >? 0 {
+            let rb=fact_delta_bound(rhs_n induction bounds)
+            if rb.wide or rb.lo <? 0 or rb.hi =? FACT_MAX {
+                let rn=fact_progress_strip(rhs_n)
+                if rn >? 0 and nodes.ptr[rn].kind =? 'ident' and nodes.ptr[rn].aux =? int32(1) {
+                    let rl=PushWord(nodes.ptr[rn].sym)
+                    if not seen.has(rl) and local_inits.has(rl) {rb=fact_delta_bound(local_inits[rl] induction bounds)}
+                    else if not seen.has(rl) and PushWord(locals.ptr[rl].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) =? 0 and fact_type(PushWord(locals.ptr[rl].type)) not=? T_U64 {
+                        let ri=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[rl].owner) rl))
+                        if ri >=? 0 {rb=fact_bound(s s.bindings[ri].value)}
+                    }
+                }
+            }
+            if rb.wide or rb.lo <? 0 or rb.hi =? FACT_MAX {continue}
             r_max=uint64<overflow='wrap'>(rb.hi)
         }
+        let is_or=mode =? 1 or mode =? 4
         let add_mask=r_max
-        if sh_item[3] not=? 0 {
+        if is_or {
             add_mask=0
             loop add_mask <? r_max {add_mask=(add_mask << 1) | 1}
         }
-        let sh=uint64<overflow='wrap'>(sh_item[1])
+        let total_steps=count * step_mult
+        let pre_steps=(count - 1) * step_mult
         let umax=uint64<overflow='wrap'>(18446744073709551615)
         let cur=e_hi
         let body_hi:uint64<overflow='wrap'>=e_hi
         let ok=true
-        loop step in [0..count) {
-            if step =? count - 1 {body_hi=cur}
-            if cur >? (umax >> sh) {ok=false; break}
-            let shifted=cur << sh
-            if sh_item[3] not=? 0 {cur=shifted | add_mask}
-            else {
-                if shifted >? umax - add_mask {ok=false; break}
-                cur=shifted + add_mask
+        let sh=uint64<overflow='wrap'>(factor)
+        let pow2_mul=mode =? 4 and (sh & (sh - uint64<overflow='wrap'>(1))) =? uint64<overflow='wrap'>(0)
+        loop step in [0..total_steps) {
+            if step =? pre_steps {body_hi=cur}
+            if mode =? 1 or mode =? 2 {
+                if cur >? (umax >> sh) {ok=false; break}
+                let shifted=cur << sh
+                if mode =? 1 {cur=shifted | add_mask}
+                else {
+                    if shifted >? umax - add_mask {ok=false; break}
+                    cur=shifted + add_mask
+                }
+            } else {
+                if cur >? umax // sh {ok=false; break}
+                let scaled=cur * sh
+                if pow2_mul {cur=scaled | add_mask}
+                else {
+                    if scaled >? umax - add_mask {ok=false; break}
+                    cur=scaled + add_mask
+                }
             }
         }
         if not ok {continue}
@@ -869,6 +1001,17 @@ fact_counted_sums=(n:PushWord s:FactState count:PushWord induction:PushWord=0 bo
         let entry=fact_bound(s s.bindings[i].value)
         let rhs=PushWord(nodes.ptr[e].b)
         let delta=fact_delta_bound(rhs induction bounds)
+        if delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {
+            let rn=fact_progress_strip(rhs)
+            if rn >? 0 and nodes.ptr[rn].kind =? 'ident' and nodes.ptr[rn].aux =? int32(1) {
+                let rl=PushWord(nodes.ptr[rn].sym)
+                if not seen.has(rl) and local_inits.has(rl) {delta=fact_delta_bound(local_inits[rl] induction bounds)}
+                else if not seen.has(rl) and PushWord(locals.ptr[rl].flags) & (LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) =? 0 and fact_type(PushWord(locals.ptr[rl].type)) not=? T_U64 {
+                    let ri=fact_binding(s PlaceIdentity('local' PushWord(locals.ptr[rl].owner) rl))
+                    if ri >=? 0 {delta=fact_bound(s s.bindings[ri].value)}
+                }
+            }
+        }
         if entry.wide or delta.wide or delta.lo <? -2147483648 or delta.hi >? 2147483647 {continue}
         let dlo:PushWord=PushWord(delta.lo)
         let dhi:PushWord=PushWord(delta.hi)

@@ -1,0 +1,57 @@
+# Fixed 3x3 bit-accumulation loop (nested [-1..1] x [-1..1]), base-10 accumulation,
+# unannotated if-bit, fixed-width int64, and commuted operand orders.
+lookup_3x3 = (alg:array<0|1 length=512> grid:array<0|1 length=[_ _]> r:int c:int):>0|1 => {
+    idx = 0
+    loop dr in [-1..1] {
+        loop dc in [-1..1] {
+            rr = r + dr
+            cc = c + dc
+            bit:0|1 = if rr >=? 0 and rr <? grid.length[0] and cc >=? 0 and cc <? grid.length[1] {
+                grid[rr cc]
+            } else {
+                0
+            }
+            idx = idx * 2 + bit
+        }
+    }
+    return alg[idx]
+}
+
+lookup_unannotated_if = (alg:array<0|1 length=512> x:int):>0|1 => {
+    idx = 0
+    loop dr in [-1..1] {
+        loop dc in [-1..1] {
+            bit = if (x + dr + dc) % 2 =? 0 { 1 } else { 0 }
+            idx = bit + 2 * idx
+        }
+    }
+    alg[idx]
+}
+
+lookup_base10 = (table:array<int length=1000> d:int<(>=? 0) (<=? 9)>):>int => {
+    n = 0
+    loop i in [0..3) {
+        n = n * 10 + d
+    }
+    table[n]
+}
+
+lookup_i64 = (alg:array<0|1 length=512> bit:0|1):>0|1 => {
+    idx:int64 = 0
+    loop dr in [0..3) {
+        loop dc in [0..3) {
+            idx = idx * 2 + int64(bit)
+        }
+    }
+    alg[idx]
+}
+
+main = () => {
+    alg:array<0|1 length=512> = [loop i in [0..512) if i =? 511 { 1 } else { 0 }]
+    grid = ones<0|1>(3 3)
+    table:array<int length=1000> = [loop i in [0..1000) i]
+    printl(lookup_3x3(alg grid 1 1))
+    printl(lookup_unannotated_if(alg 0))
+    printl(lookup_base10(table 7))
+    printl(lookup_i64(alg 1))
+}
