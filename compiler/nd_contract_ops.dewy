@@ -13,6 +13,7 @@ from p"facts.jo" import (fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FAC
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
+from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
@@ -43,7 +44,7 @@ from p"refine_resolve.dewy" import (ref_resolve_term)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason FactTerm RefAtom RefTerm)
 from p"sequence_selectors.dewy" import (fact_sequence_select)
 from p"type_ops.dewy" import (dt fixed_len int_policy mk_array mk_union)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT fields is_int prune structs telem tkind types union_members)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_U64 fields is_int prune structs telem tkind types union_members)
 from p"util.jo" import (err_notes files intern name_of names pos_file pos_in_lib pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
@@ -846,7 +847,19 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         # Every returning count fits above. Only a value below int64.min
         # can differ from the original, and then both counts are negative.
         if not b.wide and b.lo >? FACT_MIN {return v}
-        let count=if b.wide {fact_new(@s fact_domain(T_INT) FactTerm(a=v origin=n type=T_INT))} else {fact_new(@s FactBound(b.lo b.hi) FactTerm(a=v origin=n type=T_INT))}
+        let count:NdWord=0
+        if b.wide {
+            let vt=if v not=? 0 {fact_type(fact_terms[v].type)} else {0}
+            let lo:NdWord=if vt =? T_U64 {0} else if b.lo >? FACT_MIN {b.lo} else {FACT_MIN}
+            if lo <? 0 and v not=? 0 and fact_compare(s 'ge' v fact_constant(@s 0)) =? 1 {lo=0}
+            count=fact_new(@s FactBound(lo FACT_MAX lo >? 0) FactTerm(a=v origin=n type=T_INT))
+            if lo >=? 0 and v not=? 0 {
+                fact_difference(@s count v 0 n)
+                fact_difference(@s v count 0 n)
+            }
+        } else {
+            count=fact_new(@s FactBound(b.lo b.hi) FactTerm(a=v origin=n type=T_INT))
+        }
         # max(0, n) is unchanged even when a very negative n was clamped.
         # Share that projection without assuming any allocation has succeeded.
         if v not=? 0 and count not=? 0 and s.projections.length + 2 <? FACT_CAP {
