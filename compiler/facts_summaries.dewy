@@ -590,7 +590,7 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
     # N-D return rank & storage validity.
     let nd_rank:SummaryWord=0
     let nd_valid=false
-    let nd_lo:SummaryWord=0
+    let nd_lo:array<int64>=[]
     let nd_equal=false
     if fact_call_facts_on and fact_summary_field =? 0 and r not=? 0 and is_nd(t) {
         let shape=fact_nd_shape(@s r)
@@ -600,19 +600,24 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
         let vd=not vb.wide and vb.lo =? 1
         nd_rank=if not fact_summary_acc.seen {rk} else if fact_summary_acc.nd_rank =? rk {rk} else {0}
         nd_valid=(not fact_summary_acc.seen or fact_summary_acc.nd_valid) and vd
-        # (every axis's least proven extent, the smallest across exits, and whether the
-        # axes are equal on each exit, a square of its own size: 2×2 on one, 4×4 on another)
+        # (each axis's least proven extent across exits, and whether the axes are equal
+        # on each exit, a square of its own size: 2×2 on one, 4×4 on another)
         if nd_rank >? 0 {
-            let lo:SummaryWord=FACT_MAX
             let equal=nd_rank >=? 2
             let first:SummaryWord=0
+            let any_lo=false
+            let prev_lo=fact_summary_acc.nd_lo
+            let axis_lo:array<int64>=[]
             loop axis in [0..nd_rank) {
                 let d=fact_nd_dim(@s r t fact_constant(@s axis))
                 let b=fact_bound(s d)
-                lo=min(lo (if b.wide or b.lo <? 0 {0} else {b.lo}))
+                let cur:SummaryWord=if b.wide or b.lo <? 0 {0} else {b.lo}
+                let lo:SummaryWord=if not fact_summary_acc.seen {cur} else if axis <? prev_lo.length {min(prev_lo[axis] cur)} else {0}
+                axis_lo.push(lo)
+                if lo >? 0 {any_lo=true}
                 if axis =? 0 {first=d} else if equal and fact_compare(s 'eq' d first) not=? 1 {equal=false}
             }
-            nd_lo=if not fact_summary_acc.seen {lo} else {min(fact_summary_acc.nd_lo lo)}
+            if any_lo {nd_lo=axis_lo}
             nd_equal=(not fact_summary_acc.seen or fact_summary_acc.nd_equal) and equal
         }
     }
@@ -898,18 +903,19 @@ fact_nd_member=(t0:SummaryWord):>[int64 int64]=>$unsafe {
     [found tag]
 }
 # An N-D result's summary at a call: its rank, and what every success exit proved of
-# its axes, a least extent and that they are equal. O(rank <= 4).
+# its axes, per-axis least extents and that they are equal. O(rank <= 4).
 fact_summary_nd_apply=(@s:FactState value:SummaryWord t:SummaryWord summary:FactSummary):>void=>$unsafe {
     if value =? 0 or summary.nd_rank <=? 0 or s.projections.length + 2 >=? FACT_CAP {return}
     let shape=fact_nd_shape(@s value)
     let slen=fact_project(@s shape (-1) false T_INT)
     fact_set_bound(@s slen FactBound(summary.nd_rank summary.nd_rank true))
-    if summary.nd_lo <=? 0 and not summary.nd_equal {return}
+    if summary.nd_lo.length =? 0 and not summary.nd_equal {return}
     let first=fact_nd_dim(@s value t fact_constant(@s 0))
     loop axis in [0..summary.nd_rank) {
         let d=if axis =? 0 {first} else {fact_nd_dim(@s value t fact_constant(@s axis))}
         let b=fact_bound(s d)
-        if summary.nd_lo >? 0 and (b.wide or b.lo <? summary.nd_lo) {fact_set_bound(@s d FactBound(summary.nd_lo (if b.wide {FACT_MAX} else {max(b.hi summary.nd_lo)})))}
+        let lo:SummaryWord=if axis <? summary.nd_lo.length {summary.nd_lo[axis]} else {0}
+        if lo >? 0 and (b.wide or b.lo <? lo) {fact_set_bound(@s d FactBound(lo (if b.wide {FACT_MAX} else {max(b.hi lo)})))}
         if summary.nd_equal and axis >? 0 {
             fact_difference(@s d first 0)
             fact_difference(@s first d 0)
