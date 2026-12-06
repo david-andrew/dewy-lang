@@ -152,7 +152,7 @@ def test_windows_machine_zone_reads_as_linux_does(compiler, tmp_path):
 
 # Windows reads `\` as a separator and `C:\` or `\\server\share\` as a root, as pathlib does.
 WINDOWS_PATHS = r"""main = ():>void => {
-    loop text in ["C:\\Users\\ann\\notes.txt" "\\\\srv\\share\\d\\f.txt" "dir\\sub\\x.tar.gz" "C:\\" "a/b\\c"] {
+    loop text in ["C:\\Users\\ann\\notes.txt" "\\\\srv\\share\\d\\f.txt" "D:\\dir\\sub\\x.tar.gz" "C:\\" "C:/a/b\\c"] {
         let q = p(text)
         printl"{q.name} {q.parent} {q.parts} {q.is_absolute} {q.with_suffix(".md")}"
     }
@@ -166,6 +166,6 @@ def test_windows_paths_split_at_backslashes(compiler, tmp_path):
     assert (status, out.splitlines()) == (0, [
         'notes.txt C:/Users/ann ["C:/" "Users" "ann" "notes.txt"] true C:/Users/ann/notes.md',
         'f.txt //srv/share/d ["//srv/share/" "d" "f.txt"] true //srv/share/d/f.md',
-        'x.tar.gz dir/sub ["dir" "sub" "x.tar.gz"] false dir/sub/x.tar.md',
+        'x.tar.gz D:/dir/sub ["D:/" "dir" "sub" "x.tar.gz"] true D:/dir/sub/x.tar.md',
         ' C:/ ["C:/"] true C:/.md',
-        'c a/b ["a" "b" "c"] false a/b/c.md']), err
+        'c C:/a/b ["C:/" "a" "b" "c"] true C:/a/b/c.md']), err

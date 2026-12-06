@@ -16,8 +16,8 @@ from tests.test_core_editor import Client
 WARNING = 'this path comes from the command line'
 
 READER = '''main=(argv:array<string>):>void=>{
-    printl(p"data/greeting.txt".read_text or_throw)
-    printl(p"{cwd}/{argv[1]}".read_text or_throw)
+    match p"data/greeting.txt".read_text { text:string => print(text)  _ => printl"missing" }
+    match p"{cwd}/{argv[1]}".read_text { text:string => print(text)  _ => printl"missing" }
 }
 '''
 
@@ -40,20 +40,21 @@ def test_built_program_keeps_its_build_folder(compiler, tmp_path):
     for typed in ('mine.txt', str(work / 'mine.txt')):
         ran = subprocess.run([elsewhere / 'app', typed], cwd=work, capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stdout + ran.stderr
-        assert ran.stdout == 'beside the source\n\nin the working directory\n\n', ran.stdout
+        assert ran.stdout == 'beside the source\nin the working directory\n', ran.stdout
 
 
 def test_stdin_program_starts_in_the_working_directory(compiler, tmp_path):
     (tmp_path / 'here.txt').write_text('found\n')
-    program = 'main=():>void=>{\n    printl(p"here.txt")\n    printl(p"here.txt".read_text or_throw)\n}\n'
-    ran = subprocess.run([compiler], input=program, cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    program = 'printl(p"here.txt")\nmatch p"here.txt".read_text { text:string => print(text)  _ => printl"missing" }\n'
+    ran = subprocess.run([compiler], input=program, cwd=tmp_path, capture_output=True, text=True, timeout=300,
+                         env={**os.environ, 'TMPDIR': str(tmp_path)})
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert ran.stdout == 'here.txt\nfound\n\n', ran.stdout
+    assert ran.stdout == 'here.txt\nfound\n', ran.stdout
 
 
 def test_repl_starts_in_the_working_directory(compiler, tmp_path):
     (tmp_path / 'here.txt').write_text('found')
-    ran = run_repl(compiler, 'p"here.txt".read_text or_throw\n:quit\n', tmp_path, {'TMPDIR': str(tmp_path)})
+    ran = run_repl(compiler, 'match p"here.txt".read_text { text:string => print(text)  _ => printl"missing" }\n:quit\n', tmp_path, {'TMPDIR': str(tmp_path)})
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert 'found' in ran.stdout, ran.stdout + ran.stderr
 
