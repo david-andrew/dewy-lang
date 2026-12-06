@@ -14,7 +14,7 @@ body_locals: Local[] = [Local()]
 trail: int[] = [99]
 trail_names: str[] = ["outside"]
 trail_fns: int[] = [99]
-scopes = CheckerScope(names = [7], syms = [7], prev = [0], top = [0])
+scopes = CheckerScope(entries = [ScopeEntry(name = 7, sym = 7, prev = 0)], top = [0])
 definite_decls: int[]
 exposures = 0
 skipped_never = false
@@ -42,14 +42,14 @@ bt_force = (d: int, f: int):
     assert(functions[f].state == 1)
     events.push("force:{f}:{context}")
 body_type_params = (d: int, ts: int[]):
-    assert(contexts[context].floor == scopes.names.len())
-    scopes.names.push(d)
+    assert(contexts[context].floor == scopes.entries.len())
+    scopes.entries.push(ScopeEntry(name = i32(d)))
 body_local = (nm: int, t: int, pos: int) -> int:
     body_locals.push(Local(name = i32(nm), type = i32(t), owner = contexts[context].inst))
-    scopes.names.push(nm)
+    scopes.entries.push(ScopeEntry(name = i32(nm)))
     body_locals.len() - 1
 bt_skip = (d: int) -> bool: nodes[d].aux == 99
-body_reset = (mark: int): scopes.names.resize(mark)
+body_reset = (mark: int): scopes.entries.resize(mark)
 bt_infer = (f: int, d: int):
     assert(contexts[context].infer_ret and types[int(contexts[context].ret)].kind == .var)
     events.push("infer:{f}")
@@ -63,7 +63,7 @@ bt_expression = (f: int, d: int):
         body_grow = false
         body_snapshot = functions; context_snapshot = contexts
         saved = context
-        saved_scopes = scopes.names
+        saved_scopes = scopes.entries.len()
         saved_trail = trail
         loop i in [0..128): functions.push(FnInst()); nodes.push(Node()); body_locals.push(Local())
         # Force context capacity growth without retaining extra active contexts.
@@ -71,7 +71,7 @@ bt_expression = (f: int, d: int):
         contexts.resize(saved + 1)
         cb_check_fn_body(nested_body)
         assert(context == saved and contexts[context].inst == f)
-        assert(scopes.names == saved_scopes and trail == saved_trail)
+        assert(scopes.entries.len() == saved_scopes and scopes.entries[0].name == 7 and trail == saved_trail)
     if contexts[context].infer_ret:
         tu_unify(int(contexts[context].ret), T_INT)
         cb_ensure_ret(f, 70)
@@ -97,7 +97,7 @@ main = ():
     outer_body = body_fn(true, 0)
     body_grow = true
     cb_check_fn_body(outer_body)
-    assert(context == 0 and contexts.len() == 1 and scopes.names == [7])
+    assert(context == 0 and contexts.len() == 1 and scopes.entries.len() == 1 and scopes.entries[0].name == 7)
     assert(trail == [99] and trail_names == ["outside"] and trail_fns == [99])
     assert(functions[outer_body].state == 2 and functions[nested_body].state == 2)
     assert(body_snapshot[outer_body].state == 1 and body_snapshot[outer_body].ret == 0)
@@ -114,7 +114,7 @@ main = ():
     assert(skipped_never and functions[skipped].state == 2)
     decimal = body_fn(false, T_INT); functions[decimal].kind = 77
     cb_check_fn_body(decimal)
-    assert(functions[decimal].state == 2 and context == 0 and scopes.names == [7])
+    assert(functions[decimal].state == 2 and context == 0 and scopes.entries.len() == 1 and scopes.entries[0].name == 7)
     recursive = body_fn(false, 0); functions[recursive].state = 1
     cb_ensure_ret(recursive, 72)
     assert(functions[recursive].ret == i32(T_VOID) and functions[recursive].aux_void)

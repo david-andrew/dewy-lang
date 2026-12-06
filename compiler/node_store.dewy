@@ -396,9 +396,19 @@ node_mk=(@store:array<Node> kind:NK pos:int64):>int64=>$unsafe {
 }
 
 node_lists_grow=(@lists:array<int32> need:NodeWord):>void=>$unsafe {
-    let cur=NodeWord(cap(lists))
-    let nc:NodeWord=if cur <? 256 {256} else {cur * 2}
-    if nc <? need {nc=need}
+    let lp=lists.ptr
+    let cur:NodeWord=0
+    let uniq=false
+    if lp not=? (uint64(0) as ptr<int32>) {
+        let lh=(lp as ptr<int64>) - 3
+        cur=NodeWord(lh[2])
+        uniq=lh[0] =? 1
+    }
+    if uniq and cur >=? need {return}
+    let nc:NodeWord=if cur <? need {
+        let d:NodeWord=if cur <? 256 {256} else {cur * 2}
+        if d <? need {need} else {d}
+    } else {cur}
     lists.reserve(int64(nc))
     if need <? 0 {node_noinline_hook()}
 }
@@ -443,8 +453,26 @@ node_set_list_grow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int6
 }
 
 node_set_list_slow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>):>void=>$unsafe {
-    let start=NodeWord(lists.length)
+    let lp=lists.ptr
+    let start:NodeWord=if lp not=? (uint64(0) as ptr<int32>) {NodeWord(((lp as ptr<int64>) - 3)[1])} else {0}
     let count=NodeWord(xs.length)
+    if count >? 0 {
+        let need=start + count
+        if lp not=? (uint64(0) as ptr<int32>) {
+            let lh=(lp as ptr<int64>) - 3
+            if lh[0] =? 1 and need <=? NodeWord(lh[2]) {
+                lh[1]=int64(need)
+                let src=xs.ptr
+                let dst=lp + start
+                let i:NodeWord=0
+                loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
+                let nd=store.ptr + NodeWord(n)
+                nd[0].list=int32<overflow='wrap'>(start)
+                nd[0].nlist=int32<overflow='wrap'>(count)
+                return
+            }
+        }
+    }
     node_set_list_grow(@store @lists n xs start count)
 }
 
@@ -536,14 +564,26 @@ node_set_list_2=(@store:array<Node> @lists:array<int32> n:int64 a:int64 b:int64)
 }
 
 node_set_list2_slow=(@store:array<Node> @lists:array<int32> n:int64 xs:array<int64>)=>$unsafe {
-    let start=NodeWord(lists.length)
+    let lp=lists.ptr
+    let start:NodeWord=if lp not=? (uint64(0) as ptr<int32>) {NodeWord(((lp as ptr<int64>) - 3)[1])} else {0}
     let count=NodeWord(xs.length)
     if count >? 0 {
         let need=start + count
-        node_lists_grow(@lists need)
-        __set_len(lists int64(need))
+        let grew=true
+        if lp not=? (uint64(0) as ptr<int32>) {
+            let lh=(lp as ptr<int64>) - 3
+            if lh[0] =? 1 and need <=? NodeWord(lh[2]) {
+                lh[1]=int64(need)
+                grew=false
+            }
+        }
+        if grew {
+            node_lists_grow(@lists need)
+            __set_len(lists int64(need))
+            lp=lists.ptr
+        }
         let src=xs.ptr
-        let dst=lists.ptr + start
+        let dst=lp + start
         let i:NodeWord=0
         loop i <? count {dst[i]=int32<overflow='wrap'>(src[i]); i+=1}
     }

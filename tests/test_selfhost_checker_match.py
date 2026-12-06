@@ -90,20 +90,20 @@ xh_none_name_host = () -> int:
     xh_none_id
 xh_narrow_local_host = (l: int, ms: int[], pos: int):
     events.push("narrow-local:{l}:{ms}")
-    xh_scope.names.push(l)
+    xh_scope.entries.push(ScopeEntry(name = i32(l)))
 xh_opt_wild_host = (l: int, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild:{l}:{st}:{ms}:{none_seen}")
 xh_opt_wild_path_host = (sc: int, key: str, st: int, ms: int[], none_seen: bool, pos: int): events.push("opt-wild-path:{sc}:{key}:{ms}:{none_seen}")
 xh_narrow_path_host = (sc: int, ms: int[], pos: int, key: str): events.push("narrow-path:{sc}:{ms}:{key}")
 # A body's ival: 1 logs a narrowing write.
 xh_block_host = (b: int, expected: int, value: bool, jumps: mut int) -> int:
     jumps = 3
-    events.push("block:{b}:{expected}:{value}:{xh_scope.names.len()}")
+    events.push("block:{b}:{expected}:{value}:{xh_scope.entries.len()}")
     if nodes[b].ival & 1 != 0: xh_log.push(5)
     int(nodes[b].type)
 xh_returned_host = (changes: int, jumps: int, body: int): events.push("returned:{changes}:{jumps}:{body}")
 xh_reset_host = (mark: int):
     events.push("reset:{mark}")
-    xh_scope.names.truncate(mark)
+    xh_scope.entries.truncate(mark)
 xh_restore_host = (changes: int) -> int[]:
     events.push("restore:{changes}")
     out: int[]
@@ -181,9 +181,13 @@ enum_type = (vnames: int[], union_types: int[] = []) -> int:
     structs.push(StructInfo(variants = i32(first), nvariants = i32(vnames.len()), union_ = union_types.len() > 0, targs = i32(ta), ntargs = i32(union_types.len()), resolved = union_types.len() > 0))
     types.push(TypeInfo(kind = .enum_, st = i32(structs.len() - 1)))
     types.len() - 1
+xh_scope_names = () -> int[]:
+    out: int[]
+    loop e in xh_scope.entries: out.push(int(e.name))
+    out
 run = (m: int, expected: int = 0):
     t = xh_match(m, expected)
-    print("{m}:{t}:{node_aux2(nodes[m].op_ext)}:{nodes[m].sym}:{xh_scope.names}:{xh_path_count}")
+    print("{m}:{t}:{node_aux2(nodes[m].op_ext)}:{nodes[m].sym}:{xh_scope_names()}:{xh_path_count}")
 prepare_match = ():
     prepare()
     files.push(SrcFile(is_dewy = true))

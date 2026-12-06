@@ -757,6 +757,7 @@ panic_node_walk=(f:PanicWord root:PanicWord):>void=>$unsafe {
 panic_psite_replay=(f:PanicWord):>bool=>$unsafe {
     let cur=PanicWord(psite_head.ptr[f])
     if cur =? 0 {return true}
+    if panic_stop and panic_witness.ptr[f] not=? 0 {return true}
     if panic_ktbl_p =? (uint64(0) as ptr<uint16>) {panic_init_ktbl()}
     let ktbl=panic_ktbl_p
     let edge_mark=panic_edges.length
@@ -766,25 +767,46 @@ panic_psite_replay=(f:PanicWord):>bool=>$unsafe {
     let d_mark=panic_draw and f <? draw_required.length and draw_required.ptr[f]
     panic_cur_f=f
     let nodes_p=nodes.ptr
+    let nn=PanicWord(nodes.length)
     let bp=psite_buf_p
+    let pa_p=panic_answer.ptr
+    let pa_n=PanicWord(panic_answer.length)
+    let fast_call=not panic_calls_only and draw_context_guard =? 0
     loop cur >? 0 {
-        if panic_stop and panic_witness.ptr[f] not=? 0 {return true}
         let entry=bp[cur - 1]
         let n=PanicWord(entry & 0xffffffff)
         cur=PanicWord(entry >> 32)
-        if n <=? 0 or n >=? nodes.length {continue}
-        let k=nodes_p[n].kind
-        loop k =? 'conv' or k =? 'narrow' or (k =? 'call' and nodes_p[n].aux =? int32(3) and nodes_p[n].nlist =? int32(1)) {
-            n=if k =? 'call' {PanicWord(lists.ptr[PanicWord(nodes_p[n].list)])} else {PanicWord(nodes_p[n].a)}
+        if n <=? 0 or n >=? nn {continue}
+        let nd=nodes_p + n
+        let k=nd[0].kind
+        if k =? 'call' {
+            if nd[0].aux =? int32(0) {
+                let callee=PanicWord(nd[0].sym)
+                if callee <=? 0 or (fast_call and callee <? pa_n and pa_p[callee] =? 1) {continue}
+                if panic_walk_site(n 49) {return true}
+                nodes_p=nodes.ptr; nn=PanicWord(nodes.length)
+                pa_p=panic_answer.ptr; pa_n=PanicWord(panic_answer.length)
+                continue
+            }
+            if nd[0].aux not=? int32(3) or nd[0].nlist not=? int32(1) {continue}
+        }
+        loop k =? 'conv' or k =? 'narrow' or (k =? 'call' and nd[0].aux =? int32(3) and nd[0].nlist =? int32(1)) {
+            n=if k =? 'call' {PanicWord(lists.ptr[PanicWord(nd[0].list)])} else {PanicWord(nd[0].a)}
             if n <=? 0 {break}
-            k=nodes_p[n].kind
+            nd=nodes_p + n
+            k=nd[0].kind
         }
         if n <=? 0 {continue}
-        let info=int64(ktbl[int64(((nodes_p + n) as ptr<uint8>)[0])])
+        let info=int64(ktbl[int64((nd as ptr<uint8>)[0])])
         if info >=? 32 {
-            if (info & 128) =? 0 or nodes_p[n].aux =? 1 {
+            if (info & 128) =? 0 or nd[0].aux =? 1 {
+                if (info & 32) not=? 0 and nd[0].aux =? int32(0) {
+                    let callee=PanicWord(nd[0].sym)
+                    if callee <=? 0 or (fast_call and callee <? pa_n and pa_p[callee] =? 1) {continue}
+                }
                 if panic_walk_site(n info) {return true}
-                nodes_p=nodes.ptr
+                nodes_p=nodes.ptr; nn=PanicWord(nodes.length)
+                pa_p=panic_answer.ptr; pa_n=PanicWord(panic_answer.length)
             }
         } else if (info & 64) =? 0 {
             panic_edges.truncate(edge_mark)

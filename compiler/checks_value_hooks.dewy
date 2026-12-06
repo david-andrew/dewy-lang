@@ -734,7 +734,7 @@ dispatch_pick_wide=(wides:array<int64> args:array<int64> ufcs:bool):>int64=>$uns
 }
 let value_dispatched:dict<int64 bool>=[]
 call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> expected:int64):>int64=>$unsafe {
-    if decls.length <? 2 or args.length =? 0 or not dewy_at(nodes.ptr[n].pos) or value_dispatched.has(n) {return -1}
+    if decls.length <? 2 or args.length =? 0 or (not refine_active and str_sets.length <=? 1) or not dewy_at(nodes.ptr[n].pos) or value_dispatched.has(n) {return -1}
     loop a in args {if nodes.ptr[a].kind =? 'namedarg' or has_flag(a NF_SPREAD) {return -1}}
     let wides:array<int64>=[]
     let all_narrow:array<int64>=[]
@@ -745,7 +745,7 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
         let ps=decl_infos.ptr[di].sig.params
         if ps.length not=? args.length or decl_infos.ptr[di].sig.generic {return -1}
         let literal=false
-        loop t in ps {if dispatch_values(t).length >? 0 {literal=true}}
+        loop t in ps {if has_dispatch_values(t) {literal=true; break}}
         if literal {all_narrow.push(d)}
         else {wides.push(d)}
     }
@@ -768,7 +768,7 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
         let matches_wide=true
         loop i in [0..ps.length) {
             if type_eq(prune(ValueHookWord(ps[i])) prune(ValueHookWord(wp[i]))) {continue}
-            if dispatch_values(ps[i]).length >? 0 and dispatch_param_refines(ps[i] wp[i]) {
+            if has_dispatch_values(ps[i]) and dispatch_param_refines(ps[i] wp[i]) {
                 if diff >=? 0 {multi=true}
                 else {diff=i}
             } else {
@@ -823,6 +823,22 @@ call_value_dispatch=(n:int64 name:int64 decls:array<int64> args:array<int64> exp
     let block=bc_block(statements pos)
     nodes.ptr[n]=nodes.ptr[block]
     check_expr(n expected)
+}
+has_dispatch_values=(t0:int64):>bool=>$unsafe {
+    let t=prune(t0)
+    let set=str_set_of(t)
+    if set not=? 0 {return str_sets[set].length >? 0}
+    if types.ptr[t].kind not=? 'refined' or not is_int(prune(ValueHookWord(types.ptr[t].elem))) {return false}
+    let [known values]=int_intervals(t)
+    if not known or values.length =? 0 or values.length >? 16 {return false}
+    let any=false
+    loop k in [0..values.length // 2) {
+        let lo=values[2 * k]
+        let hi=values[2 * k + 1]
+        if hi - lo >? 16 {return false}
+        if lo <=? hi {any=true}
+    }
+    any
 }
 # The literals a parameter type takes as values: an integer singleton's (or small set's)
 # integers, a string set's texts (as their index into str_sets, negated); none for others.

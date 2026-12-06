@@ -27,10 +27,10 @@ raw = (k: NK, children: int[] = [], a: int = 0) -> int:
 named = (name: int) -> int:
     n = raw(.ident); nodes[n].name = i32(name); n
 bind = (name: int, s: int):
-    loop xe_scope.syms.len() <= 10 + name: xe_scope.syms.push(0)
-    xe_scope.syms[10 + name] = s
+    loop xe_scope.entries.len() <= 10 + name: xe_scope.entries.push(ScopeEntry())
+    xe_scope.entries[10 + name].sym = i32(s)
     loop xe_scope.top.len() <= name: xe_scope.top.push(-1)
-    xe_scope.top[name] = 10 + name
+    xe_scope.top[name] = ((10 + name) << 32) | s
 show_all = (label: str, ns: int[]):
     loop n in ns: print("{label}:{n}:{int(nodes[n].kind)}:{nodes[n].type}:{int(nodes[n].flags)}")
 '''

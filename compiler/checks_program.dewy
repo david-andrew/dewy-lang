@@ -31,6 +31,7 @@ from p"settings.jo" import (build_target_at build_target_seen file_mode_at file_
 from p"spelling.dewy" import (edit_distance)
 from p"types.jo" import (ts_dewy)
 from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib)
+from p"util_ops.dewy" import (util_name_find)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -80,15 +81,38 @@ program_setting_errors=(mainm:ProgramWord):>void=>{
 program_callback_checks=(mainm:ProgramWord has_upd:bool has_drw:bool):>void=>$unsafe {
     dir_version_warnings()
     # (two updates, as a Scratch project's scripts, one per sprite: only the first would run)
-    loop gname in ["update" "draw" "main"] {
-        let first:ProgramWord=0
-        loop d in modules[mainm].decls {
-            if nodes.ptr[d].kind not=? 'fn_' or name_of(ProgramWord(nodes.ptr[d].name)) not=? gname or dewy_is_method(d) {continue}
-            if first =? 0 {first=d} else {
-                let what="runs every frame"
-                if gname =? "draw" {what="draws every frame"} else if gname =? "main" {what="runs once, after the top of the file"}
-                let [fl fc]=line_col(nodes.ptr[first].pos)
-                fatal(nodes.ptr[d].pos "a second {gname} (the first is on line {fl}): a program has one {gname}, which {what}; put the lines of both in it, or make each a function of its own that {gname} calls")
+    let id_upd=ProgramWord(util_name_find("update"))
+    let id_drw=ProgramWord(util_name_find("draw"))
+    let id_main=ProgramWord(util_name_find("main"))
+    if id_upd >=? 0 or id_drw >=? 0 or id_main >=? 0 {
+        let first_upd:ProgramWord=0
+        let first_drw:ProgramWord=0
+        let first_main:ProgramWord=0
+        let decls=modules[mainm].decls
+        let dp=decls.ptr
+        let nd=ProgramWord(decls.length)
+        loop i in [ProgramWord(0)..nd) {
+            let d=ProgramWord(dp[i])
+            if nodes.ptr[d].kind not=? 'fn_' {continue}
+            let nm=ProgramWord(nodes.ptr[d].name)
+            if nm =? id_upd {
+                if dewy_is_method(d) {continue}
+                if first_upd =? 0 {first_upd=d} else {
+                    let [fl fc]=line_col(nodes.ptr[first_upd].pos)
+                    fatal(nodes.ptr[d].pos "a second update (the first is on line {fl}): a program has one update, which runs every frame; put the lines of both in it, or make each a function of its own that update calls")
+                }
+            } else if nm =? id_drw {
+                if dewy_is_method(d) {continue}
+                if first_drw =? 0 {first_drw=d} else {
+                    let [fl fc]=line_col(nodes.ptr[first_drw].pos)
+                    fatal(nodes.ptr[d].pos "a second draw (the first is on line {fl}): a program has one draw, which draws every frame; put the lines of both in it, or make each a function of its own that draw calls")
+                }
+            } else if nm =? id_main {
+                if dewy_is_method(d) {continue}
+                if first_main =? 0 {first_main=d} else {
+                    let [fl fc]=line_col(nodes.ptr[first_main].pos)
+                    fatal(nodes.ptr[d].pos "a second main (the first is on line {fl}): a program has one main, which runs once, after the top of the file; put the lines of both in it, or make each a function of its own that main calls")
+                }
             }
         }
     }
@@ -104,8 +128,15 @@ program_callback_checks=(mainm:ProgramWord has_upd:bool has_drw:bool):>void=>$un
     }
     # (the game ignores what update and draw give back: their last line is a statement, as
     # `world.step(dt)` or a mistaken `pos == pos + v`, which then gets its warning)
-    loop gn in ["update" "draw"] {
-        let gs=game_fn(mainm gn)
+    if id_upd >=? 0 {
+        let gs=game_fn(mainm "update")
+        if gs not=? none {
+            let gd=ProgramWord(syms.ptr[gs].decl)
+            if syms.ptr[gs].kind =? 'fns' and gd not=? 0 and nodes.ptr[gd].kind =? 'fn_' and nodes.ptr[gd].a =? 0 {add_flag(gd NF_VOID)}
+        }
+    }
+    if id_drw >=? 0 {
+        let gs=game_fn(mainm "draw")
         if gs not=? none {
             let gd=ProgramWord(syms.ptr[gs].decl)
             if syms.ptr[gs].kind =? 'fns' and gd not=? 0 and nodes.ptr[gd].kind =? 'fn_' and nodes.ptr[gd].a =? 0 {add_flag(gd NF_VOID)}
@@ -114,34 +145,40 @@ program_callback_checks=(mainm:ProgramWord has_upd:bool has_drw:bool):>void=>$un
     # (Godot's callbacks, which nothing here calls)
     if not has_upd and not has_drw {
         loop gn in ["_process" "_physics_process" "_ready" "_draw" "_input" "Awake" "FixedUpdate" "LateUpdate" "OnGUI"] {
-            let gs=modules[mainm].names.get(intern(gn))
+            let gid=util_name_find(gn)
+            if gid <? 0 {continue}
+            let gs=modules[mainm].names.get(gid)
             if gs not=? none {
                 if syms.ptr[gs].decl not=? 0 {callback_warn(gs "nothing calls {gn}: a game is {jd(nodes.ptr[ProgramWord(syms.ptr[gs].decl)].pos "`update = (dt: f64): ...`" "`update = (dt:float64):>void => \{...}`")}, called each frame, and {jd(nodes.ptr[ProgramWord(syms.ptr[gs].decl)].pos "`draw = (): ...`" "`draw = ():>void => \{...}`")} after it; what runs once goes at the top level")}
             }
         }
     }
     # (Draw = ():, updte = (dt: f64): a near miss of the name the game calls, and nothing runs)
-    loop want in ["draw" "update"] {
-        if game_fn(mainm want) not=? none {continue}
-        let lim:ProgramWord=1
-        if want =? "update" {lim=2}
-        loop [nm gs] in modules[mainm].names {
-            if syms.ptr[gs].kind not=? 'fns' or syms.ptr[gs].decl =? 0 {continue}
-            let s=name_of(nm)
-            # (a game's: no main, and the parameters the game would give it)
-            let gd=ProgramWord(syms.ptr[gs].decl)
-            let np:ProgramWord=0
-            if want =? "update" {np=1}
-            if modules[mainm].names.get(intern("main")) not=? none or nodes.ptr[gd].kind not=? 'fn_' or nkids(gd) not=? np {continue}
-            if abs((s as array<uint8>).length - (want as array<uint8>).length) <=? 1 and edit_distance(s want lim) <=? lim {
-                callback_warn(gs "nothing calls {s}: the game calls `{want}` each frame (did you mean `{want}`?)")
+    let has_main=id_main >=? 0 and modules[mainm].names.get(id_main) not=? none
+    if not has_main {
+        loop want in ["draw" "update"] {
+            if game_fn(mainm want) not=? none {continue}
+            let lim:ProgramWord=1
+            if want =? "update" {lim=2}
+            let np:ProgramWord=if want =? "update" {1} else {0}
+            loop [nm gs] in modules[mainm].names {
+                if syms.ptr[gs].kind not=? 'fns' or syms.ptr[gs].decl =? 0 {continue}
+                let gd=ProgramWord(syms.ptr[gs].decl)
+                if nodes.ptr[gd].kind not=? 'fn_' or nkids(gd) not=? np {continue}
+                let s=name_of(nm)
+                if abs((s as array<uint8>).length - (want as array<uint8>).length) <=? 1 and edit_distance(s want lim) <=? lim {
+                    callback_warn(gs "nothing calls {s}: the game calls `{want}` each frame (did you mean `{want}`?)")
+                }
             }
         }
     }
     # (a quit hook under another name: on_close, Unity's OnApplicationQuit)
-    if modules[mainm].names.get(intern("on_quit")) =? none {
+    let id_oq=util_name_find("on_quit")
+    if id_oq <? 0 or modules[mainm].names.get(id_oq) =? none {
         loop gn in ["on_close" "onClose" "onQuit" "on_exit" "onExit" "OnApplicationQuit" "on_quit_game" "at_exit" "atexit" "_exit_tree" "beforeunload"] {
-            let gs=modules[mainm].names.get(intern(gn))
+            let gid=util_name_find(gn)
+            if gid <? 0 {continue}
+            let gs=modules[mainm].names.get(gid)
             if gs not=? none {
                 if syms.ptr[gs].kind =? 'fns' and syms.ptr[gs].decl not=? 0 {callback_warn(gs "nothing calls {gn}: when the game closes, it calls `{jd(nodes.ptr[ProgramWord(syms.ptr[gs].decl)].pos "on_quit = (): ..." "on_quit = () => ...")}` (did you mean `on_quit`?)")}
             }
@@ -149,14 +186,18 @@ program_callback_checks=(mainm:ProgramWord has_upd:bool has_drw:bool):>void=>$un
     }
     # (Unity's collision callbacks: contacts are read, each frame)
     loop gn in ["OnCollisionEnter" "OnCollisionStay" "OnCollisionExit" "OnTriggerEnter" "OnTriggerStay" "OnTriggerExit"] {
-        let gs=modules[mainm].names.get(intern(gn))
+        let gid=util_name_find(gn)
+        if gid <? 0 {continue}
+        let gs=modules[mainm].names.get(gid)
         if gs not=? none {
             if syms.ptr[gs].kind =? 'fns' and syms.ptr[gs].decl not=? 0 {callback_warn(gs "nothing calls {gn}: read `w.contacts(b)` in update, each frame (`{jd(nodes.ptr[ProgramWord(syms.ptr[gs].decl)].pos "if c.new:" "if c.new")}` for a touch that just began; sensors' are there too)")}
         }
     }
     # (LÖVE's input callbacks: input is asked for, each frame)
     loop gn in ["keypressed" "keyreleased" "mousepressed" "mousereleased" "textinput" "wheelmoved"] {
-        let gs=modules[mainm].names.get(intern(gn))
+        let gid=util_name_find(gn)
+        if gid <? 0 {continue}
+        let gs=modules[mainm].names.get(gid)
         if gs not=? none {
             if syms.ptr[gs].kind =? 'fns' and syms.ptr[gs].decl not=? 0 {callback_warn(gs "nothing calls {gn}: in update, ask each frame (`key_pressed(.space)`, `mouse_pressed(.left)`, `text_input()`, `mouse_wheel()`)")}
         }

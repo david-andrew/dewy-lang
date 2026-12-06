@@ -16,15 +16,17 @@ sig_snapshot = FnSig()
 sig_nodes: Node[]
 sig_declarations: DeclInfo[]
 sig_resume = (d: int): events.push("sig-resume:{d}")
-sig_enter = (d: int) -> CheckerSignatureScope:
+sig_enter = (d: int) -> int:
     saved = sig_depth
     sig_depth += 1
     events.push("sig-enter:{d}:{binders.formals}:{binders.self}")
-    CheckerSignatureScope(saved, d)
-sig_leave = (scope: CheckerSignatureScope):
-    assert(sig_depth == scope.context + 1)
-    sig_depth = scope.context
-    events.push("sig-leave:{scope.mark}:{binders.formals}:{binders.self}")
+    (saved << 32) | d
+sig_leave = (scope: int):
+    saved = scope >> 32
+    mark = int(i32(scope))
+    assert(sig_depth == saved + 1)
+    sig_depth = saved
+    events.push("sig-leave:{mark}:{binders.formals}:{binders.self}")
 sig_finish = (d: int, sig: mut FnSig, shaped: bool, mask: int):
     assert(sig.done and binders.self == 0)
     if sig.params.len() == 40: assert(mask == (1 << 40) - 1 and sig.mutmask == -1, "validation keeps the full word mask")
@@ -96,8 +98,8 @@ SIGNATURE_JO = {
         'checker_signature.dewy': "use 'checker_signature.dewy'",
         'checker_state.dewy': "use 'checker_state.dewy'",
         'signature_resume': 'signature_resume = (decl: int): sig_resume(decl)',
-        'signature_enter': 'signature_enter = (decl: int) -> CheckerSignatureScope: sig_enter(decl)',
-        'signature_leave': 'signature_leave = (scope: CheckerSignatureScope): sig_leave(scope)',
+        'signature_enter': 'signature_enter = (decl: int) -> int: sig_enter(decl)',
+        'signature_leave': 'signature_leave = (scope: int): sig_leave(scope)',
         'signature_finish': 'signature_finish = (decl: int, sig: mut FnSig, shaped: bool, mask: int): sig_finish(decl, sig, shaped, mask)',
     },
 }

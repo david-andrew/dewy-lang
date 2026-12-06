@@ -76,16 +76,14 @@ new_sym = (name: int, kind: SK, r: int, decl: int) -> int:
     syms.len() - 1
 push_scope_sym = (name: int, sym: int):
     loop check_scopes.top.len() <= name: check_scopes.top.push(-1)
-    check_scopes.names.push(name)
-    check_scopes.syms.push(sym)
-    check_scopes.prev.push(check_scopes.top[name])
-    check_scopes.top[name] = check_scopes.names.len() - 1
-scope_mark = () -> int: check_scopes.names.len()
+    idx = check_scopes.entries.len()
+    check_scopes.entries.push(ScopeEntry(name=i32(name), sym=i32(sym), prev=check_scopes.top[name]))
+    check_scopes.top[name] = (idx << 32) | sym
+scope_mark = () -> int: check_scopes.entries.len()
 scope_reset = (mark: int):
-    loop check_scopes.names.len() > mark:
-        name = check_scopes.names.pop()
-        check_scopes.syms.pop()
-        check_scopes.top[name] = check_scopes.prev.pop()
+    loop check_scopes.entries.len() > mark:
+        e = check_scopes.entries.pop()
+        check_scopes.top[int(e.name)] = e.prev
 sym_pin_perm = (): return
 new_inst = (kind: int, m: int, base: str) -> int:
     fns.push(FnInst(kind=i32(kind), mod=i32(m), sym=base))
@@ -110,7 +108,7 @@ syntactic_void = (body: int) -> bool:
     void_bodies.has(body)
 copy_write_warnings = (f: int): print("copy_write_warnings {f}")
 check_lambda_body = (f: int, lam: int, hint: int):
-    print("body {f} {lam} {hint} cx={cx} frames={ctxs.len()} top={check_scopes.names.len()} serials={loop_serials} parent={if cx >= 0: int(ctxs[cx].parent) else: -2} floor={if cx >= 0: int(ctxs[cx].floor) else: -2}")
+    print("body {f} {lam} {hint} cx={cx} frames={ctxs.len()} top={check_scopes.entries.len()} serials={loop_serials} parent={if cx >= 0: int(ctxs[cx].parent) else: -2} floor={if cx >= 0: int(ctxs[cx].floor) else: -2}")
     # (a body can make more functions, moving the arena)
     loop i in [0..body_grows): fns.push(FnInst())
     if body_marks_void.has(int(fns[f].decl)):
@@ -254,13 +252,13 @@ main = ():
     al = int(locals[second].alias)
     print("{second} {al != alias_of} {nodes[al].kind == .narrow} {nodes[int(nodes[al].a)].sym} {nodes[int(nodes[al].a)].kind == .ident} {frozen.len()}")
     # Entering a family: its frames rebased over the caller's scope; leaving restores everything.
-    before = check_scopes.names.len()
+    before = check_scopes.entries.len()
     saved = poly_enter(1)
-    print("{saved.current} {saved.frames} {saved.mark} {saved.loops} cx={cx} serials={loop_serials} names={check_scopes.names.len() - before}")
+    print("{saved.current} {saved.frames} {saved.mark} {saved.loops} cx={cx} serials={loop_serials} names={check_scopes.entries.len() - before}")
     loop i in [saved.frames..ctxs.len()): print(frame_text(ctxs[i]))
-    print(check_scopes.top[65] >= before)
+    print((check_scopes.top[65] >> 32) >= before)
     poly_leave(saved)
-    print("{cx} {ctxs.len()} {loop_serials} {check_scopes.names.len()} {check_scopes.top[63]}")
+    print("{cx} {ctxs.len()} {loop_serials} {check_scopes.entries.len()} {check_scopes.top[63] >> 32}")
     # Declaring a family: its own node, environment, pending warnings up the chain, with and without an expected function type.
     sig = FnSig(params=[900, 901], ret=0, mutmask=0, ntp=2)
     lam_body = mk(.block, 3)

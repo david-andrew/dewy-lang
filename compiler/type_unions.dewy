@@ -51,6 +51,9 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
             let tb=tp + b
             let ka=ta[0].kind
             let kb=tb[0].kind
+            if a =? b and ka not=? 'none_lit' and ka not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) {
+                return a
+            }
             if ((UWord(ta[0].flags) | UWord(tb[0].flags)) & 1) =? 0 {
                 let lo=if a <? b {a} else {b}
                 let hi=if a <? b {b} else {a}
@@ -70,8 +73,6 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
                     if pair_key not=? 0 {uu_pair_cache[pair_key]=r}
                     return r
                 }
-            } else if ka not=? 'opt' and kb not=? 'opt' and not (ka =? 'enum_' and stp[UWord(ta[0].st)].union_) and not (kb =? 'enum_' and stp[UWord(tb[0].st)].union_) {
-                if a =? b {return a}
             }
         }
     }
@@ -111,8 +112,11 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
         else {
             if k =? 'opt' {payload_none=true}
             let dup=false
-            loop x in ms {
-                if tu_equal(x  m) {dup=true}
+            let msn=UWord(ms.length)
+            let msp=ms.ptr
+            loop j in [UWord(0)..msn) {
+                let x=UWord(msp[j])
+                if x =? m or tu_equal(x  m) {dup=true; break}
             }
             if not dup {ms.push(m)}
         }
@@ -122,18 +126,43 @@ uu_mk_union=(ms0:array<int64>):>UWord=>$unsafe {
     # `Damage = 'torn' | 'checksum'` is the set of all three.
     if uu_inputs[0].sets[0].length >? 2 {
         let sets:UWord=0
+        let total_texts:UWord=0
+        let set_arr_p=uu_inputs[0].sets[0].ptr
         loop m in ms {
-            if uu_inputs[0].host[0].str_set_of(m) not=? 0 {sets += 1}
+            let sid=uu_inputs[0].host[0].str_set_of(m)
+            if sid not=? 0 {sets += 1; total_texts += UWord(set_arr_p[sid].length)}
         }
         if sets >? 1 {
             let texts:array<string>=[]
+            texts.reserve(int64(total_texts))
             let rest:array<int64>=[]
+            let first_set=true
             loop m in ms {
                 let set=uu_inputs[0].host[0].str_set_of(m)
                 if set =? 0 {rest.push(m)}
                 else {
-                    loop text in uu_inputs[0].sets[0].ptr[set] {
-                        if not texts.contains(text) {texts.push(text)}
+                    let src=set_arr_p[set]
+                    let slen=src.length
+                    let sp=src.ptr
+                    if first_set {
+                        first_set=false
+                        loop si in [0..slen) {texts.push(sp[si])}
+                    } else {
+                        let shp=sp as ptr<ptr<int64>>
+                        loop si in [0..slen) {
+                            let th=shp[si]
+                            let tl=if th not=? (uint64(0) as ptr<int64>) {th[1]} else {0}
+                            let thp=texts.ptr as ptr<ptr<int64>>
+                            let tlen=texts.length
+                            let has_it=false
+                            loop ti in [0..tlen) {
+                                let eh=thp[ti]
+                                if eh =? th {has_it=true; break}
+                                let el=if eh not=? (uint64(0) as ptr<int64>) {eh[1]} else {0}
+                                if el =? tl and (tl =? 0 or __mem_eq((eh + 3) as ptr<uint8> (th + 3) as ptr<uint8> tl)) {has_it=true; break}
+                            }
+                            if not has_it {texts.push(sp[si])}
+                        }
                     }
                 }
             }

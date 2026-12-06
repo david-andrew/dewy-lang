@@ -21,12 +21,17 @@ CheckerSignatureInput:type=[
 let cs_input:ptr<CheckerSignatureInput>=$unsafe (uint64(0) as ptr<CheckerSignatureInput>)
 let cs_formals_pool:array<int64>=[]
 checker_signature_bind=(input:ptr<CheckerSignatureInput>):>CSWord=>{cs_input=input; cs_formals_pool=[]; 0}
+cs_decl_info_push_slow=(decl:CSWord):>CSWord=>$unsafe {
+    if decl <? -999999 {return cs_decl_info_push_slow(0)}
+    cs_input[0].declarations[0].push(DeclInfo[])
+    let di=CSWord(cs_input[0].declarations[0].length) - 1
+    cs_input[0].nodes[0].ptr[decl].sym = int32<overflow='wrap'>(di)
+    di
+}
 cs_decl_info=(decl:CSWord):>CSWord=>$unsafe {
-    if cs_input[0].nodes[0].ptr[decl].sym =? 0 {
-        cs_input[0].declarations[0].push(DeclInfo[])
-        cs_input[0].nodes[0].ptr[decl].sym = int32<overflow='wrap'>(cs_input[0].declarations[0].length - 1)
-    }
-    CSWord(cs_input[0].nodes[0].ptr[decl].sym)
+    let di=CSWord(cs_input[0].nodes[0].ptr[decl].sym)
+    if di not=? 0 {return di}
+    cs_decl_info_push_slow(decl)
 }
 cs_nkids=(n:CSWord):>CSWord=>$unsafe {CSWord(cs_input[0].nodes[0].ptr[n].nlist)}
 cs_kid=(n:CSWord i:CSWord):>CSWord=>$unsafe {CSWord(cs_input[0].lists[0].ptr[CSWord(cs_input[0].nodes[0].ptr[n].list) + i])}

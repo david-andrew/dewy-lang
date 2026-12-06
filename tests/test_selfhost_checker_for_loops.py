@@ -36,7 +36,7 @@ fl_literal_host = (n: int) -> int:
 fl_binding_host = (name: int, t: int, pos: int) -> int:
     events.push("binding:{name}:{t}")
     locals.push(Local(name = i32(name), type = i32(t)))
-    scopes.names.push(name)
+    scopes.entries.push(ScopeEntry(name = i32(name)))
     locals.len() - 1
 fl_open_host = (s: int): events.push("open:{s}")
 fl_view_host = (s: int, t: int) -> int:
@@ -63,7 +63,7 @@ fl_map_ref_host = (l: int): events.push("map-ref:{l}")
 fl_body_host = (b: int): events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}:{serials}:{value_loops.len()}")
 fl_reset_host = (mark: int):
     events.push("reset:{mark}")
-    scopes.names.truncate(mark)
+    scopes.entries.truncate(mark)
 fl_error_host = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
@@ -96,7 +96,7 @@ named_struct = (name: str, field_types: int[]) -> int:
     types.len() - 1
 run = (s: int):
     fl_for(s)
-    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].aux}:{nodes[s].c}:{node_d(nodes[s].op_ext)}:{node_aux2(nodes[s].op_ext)}:{ctxs[cx].loop_depth}:{serials}:{value_loops.len()}:{scopes.names.len()}")
+    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].aux}:{nodes[s].c}:{node_d(nodes[s].op_ext)}:{node_aux2(nodes[s].op_ext)}:{ctxs[cx].loop_depth}:{serials}:{value_loops.len()}:{scopes.entries.len()}")
     if nodes[s].sym > 0: print("  {locals[int(nodes[s].sym)].flags}")
 prepare_for = ():
     prepare_loops()

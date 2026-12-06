@@ -1,10 +1,10 @@
 $runtime_checks
 
 from p"ast.jo" import (nodes)
-from p"facts.jo" import (FACT_CAP FactDifference FactProjection FactState fact_loans fact_pending fact_stamp fact_stamp_gen fact_summary_entry fact_summary_fields fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_RECORD FactDifference FactProjection FactState fact_loans fact_pending fact_stamp fact_stamp_gen fact_summary_entry fact_summary_fields fact_terms)
 from p"facts_index_writes.dewy" import (fact_reindex fact_set_bound ft_is_active)
-from p"facts_value_queries.dewy" import (fact_bound fact_slot)
-from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_first)
+from p"facts_value_queries.dewy" import (fact_bound fact_index_get_raw fact_slot)
+from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_after_ref fact_projection_first fact_projection_first_ref)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next)
 from p"facts_numeric.dewy" import (fact_quotient_divisor)
 from p"facts_ranges.dewy" import (fact_floor_call fact_host_value)
@@ -86,7 +86,6 @@ fact_compact=(@s:FactState):>void=>{
     s.full=ids.length >? FACT_CAP - FACT_CAP // 8
 }
 let fc_work:array<int64>=[]
-let fc_depth:array<int64>=[]
 fact_collect=(@s:FactState boundary:CollectWord result:CollectWord):>void=>$unsafe {
     if ft_is_active() {return}
     let n_ids:CollectWord=s.ids.length
@@ -107,64 +106,128 @@ fact_collect=(@s:FactState boundary:CollectWord result:CollectWord):>void=>$unsa
     fact_stamp_gen += 1
     let gen=fact_stamp_gen
     fc_work.clear()
-    fc_depth.clear()
-    fc_work.push(result)
+    if result >? 0 and result <? n_terms {fc_work.push(result << 2)}
     let b_p=s.bindings.ptr
     loop j in [CollectWord(0)..CollectWord(s.bindings.length)) {
-        fc_work.push(b_p[j].value)
-        fc_work.push(b_p[j].prior)
+        let bv=CollectWord(b_p[j].value)
+        if bv >? 0 and bv <? n_terms {fc_work.push(bv << 2)}
+        let bp=CollectWord(b_p[j].prior)
+        if bp >? 0 and bp <? n_terms {fc_work.push(bp << 2)}
     }
-    loop c in s.conditional {
-        fc_work.push(c.result)
-        if c.payload not=? 0 {fc_work.push(c.payload)}
-        loop x in c.values {fc_work.push(x)}
+    if s.conditional.length >? 0 {
+        loop c in s.conditional {
+            if c.result >? 0 and c.result <? n_terms {fc_work.push(CollectWord(c.result) << 2)}
+            if c.payload >? 0 and c.payload <? n_terms {fc_work.push(CollectWord(c.payload) << 2)}
+            loop x in c.values {if x >? 0 and x <? n_terms {fc_work.push(CollectWord(x) << 2)}}
+        }
     }
     let re_p=refine_entry.ptr
-    loop j in [CollectWord(0)..CollectWord(refine_entry.length)) {fc_work.push(re_p[j])}
-    loop loan in fact_loans {fc_work.push(loan.capacity)}
-    loop x in fact_pending {fc_work.push(x)}
-    loop x in fact_summary_entry {fc_work.push(x)}
-    loop entry in fact_summary_fields {fc_work.push(entry[2])}
-    fc_depth.resize(fc_work.length)
-    let dp0=fc_depth.ptr
-    if fc_depth.length >? 0 {mem_set(dp0 as ptr<uint8> 0 fc_depth.length * 8)}
+    loop j in [CollectWord(0)..CollectWord(refine_entry.length)) {
+        let rx=CollectWord(re_p[j])
+        if rx >? 0 and rx <? n_terms {fc_work.push(rx << 2)}
+    }
+    if fact_loans.length >? 0 {
+        loop loan in fact_loans {if loan.capacity >? 0 and loan.capacity <? n_terms {fc_work.push(CollectWord(loan.capacity) << 2)}}
+    }
+    if fact_pending.length >? 0 {
+        loop x in fact_pending {if x >? 0 and x <? n_terms {fc_work.push(CollectWord(x) << 2)}}
+    }
+    if fact_summary_entry.length >? 0 {
+        loop x in fact_summary_entry {if x >? 0 and x <? n_terms {fc_work.push(CollectWord(x) << 2)}}
+    }
+    if fact_summary_fields.length >? 0 {
+        loop entry in fact_summary_fields {if entry[2] >? 0 and entry[2] <? n_terms {fc_work.push(CollectWord(entry[2]) << 2)}}
+    }
     let stamp_p=fact_stamp.ptr
     let terms_p=fact_terms.ptr
     let projs_p=s.projections.ptr
+    let n_proj:CollectWord=s.projections.length
+    let pmask:CollectWord=s.proj_base_mask
     let diffs_p=s.differences.ptr
+    let n_diff:CollectWord=s.differences.length
+    let bmask:CollectWord=s.diff_b_mask
+    let amask:CollectWord=s.diff_a_mask
+    let abmask:CollectWord=amask | bmask
+    let idx=s.index.ptr
+    let p_indexed=idx[0].projection_next.length not=? 0
+    let d_indexed=idx[0].difference_next.length not=? 0
+    let dval_p=idx[0].difference_value.ptr
+    let dval_n:CollectWord=idx[0].difference_value.length
+    let drec_p=idx[0].difference_record.ptr
+    let dnext_p=idx[0].difference_next.ptr
     let i:CollectWord=0
     loop i <? fc_work.length {
-        let v=CollectWord(fc_work.ptr[i])
-        let d=CollectWord(fc_depth.ptr[i])
+        let item=CollectWord(fc_work.ptr[i])
         i += 1
-        if v <=? 0 or v >=? n_terms or stamp_p[v] =? gen {continue}
+        let v:CollectWord=item >> 2
+        if stamp_p[v] =? gen {continue}
         stamp_p[v]=gen
+        let d:CollectWord=item & 3
         if d <? 2 {
-            fc_work.push(terms_p[v].a)
-            fc_work.push(terms_p[v].b)
-            fc_depth.push(d + 1)
-            fc_depth.push(d + 1)
+            let nd=d + 1
+            let ta=CollectWord(terms_p[v].a)
+            if ta >? 0 and ta <? n_terms and stamp_p[ta] not=? gen {fc_work.push((ta << 2) | nd)}
+            let tb=CollectWord(terms_p[v].b)
+            if tb >? 0 and tb <? n_terms and stamp_p[tb] not=? gen {fc_work.push((tb << 2) | nd)}
         }
-        let pi=fact_projection_first(s v)
-        loop pi >=? 0 {
-            let pp=projs_p + pi
-            pi=fact_projection_after(s pi)
-            fc_work.push(pp[0].value)
-            fc_depth.push(d)
-            if pp[0].element {
-                fc_work.push(pp[0].selector)
-                fc_depth.push(d)
+        let vbit:CollectWord=CollectWord(1) << (v & 63)
+        if n_proj >? 0 and (pmask & vbit) not=? 0 {
+            if p_indexed {
+                let pi=fact_projection_first_ref(@s v)
+                loop pi >=? 0 {
+                    let pp=projs_p + pi
+                    pi=fact_projection_after_ref(@s pi)
+                    let pv=CollectWord(pp[0].value)
+                    if pv >? 0 and pv <? n_terms and stamp_p[pv] not=? gen {fc_work.push((pv << 2) | d)}
+                    if pp[0].element {
+                        let ps=CollectWord(pp[0].selector)
+                        if ps >? 0 and ps <? n_terms and stamp_p[ps] not=? gen {fc_work.push((ps << 2) | d)}
+                    }
+                }
+            } else {
+                loop pi in [CollectWord(0)..n_proj) {
+                    let pp=projs_p + pi
+                    if pp[0].base not=? v {continue}
+                    let pv=CollectWord(pp[0].value)
+                    if pv >? 0 and pv <? n_terms and stamp_p[pv] not=? gen {fc_work.push((pv << 2) | d)}
+                    if pp[0].element {
+                        let ps=CollectWord(pp[0].selector)
+                        if ps >? 0 and ps <? n_terms and stamp_p[ps] not=? gen {fc_work.push((ps << 2) | d)}
+                    }
+                }
             }
         }
         # (a row relates its endpoints: a temporary between two live values,
         # `i+1 <? n`, still says something about them)
-        loop direction in [CollectWord(0)..CollectWord(2)) {
-            let ri=fact_difference_head(s v direction)
-            loop ri >=? 0 {
-                let rowp=diffs_p + ri
-                ri=fact_difference_next(s ri direction)
-                fc_work.push(if direction =? 0 {rowp[0].a} else {rowp[0].b})
-                fc_depth.push(0)
+        if n_diff >? 0 and (abmask & vbit) not=? 0 {
+            if d_indexed {
+                let r:CollectWord=fact_index_get_raw(dval_p dval_n v)
+                if r >=? 0 {
+                    let ri:CollectWord=drec_p[r * FACT_RECORD + 1]
+                    loop ri >=? 0 {
+                        let ra=CollectWord(diffs_p[ri].a)
+                        ri=dnext_p[ri * 2]
+                        if ra >? 0 and ra <? n_terms and stamp_p[ra] not=? gen {fc_work.push(ra << 2)}
+                    }
+                    ri=drec_p[r * FACT_RECORD + 3]
+                    loop ri >=? 0 {
+                        let rb=CollectWord(diffs_p[ri].b)
+                        ri=dnext_p[ri * 2 + 1]
+                        if rb >? 0 and rb <? n_terms and stamp_p[rb] not=? gen {fc_work.push(rb << 2)}
+                    }
+                }
+            } else {
+                loop ri in [CollectWord(0)..n_diff) {
+                    let rowp=diffs_p + ri
+                    if rowp[0].b =? v {
+                        let ra=CollectWord(rowp[0].a)
+                        if ra >? 0 and ra <? n_terms and stamp_p[ra] not=? gen {fc_work.push(ra << 2)}
+                    }
+                    if rowp[0].a =? v {
+                        let rb=CollectWord(rowp[0].b)
+                        if rb >? 0 and rb <? n_terms and stamp_p[rb] not=? gen {fc_work.push(rb << 2)}
+                    }
+                }
             }
         }
     }
@@ -186,7 +249,6 @@ fact_collect=(@s:FactState boundary:CollectWord result:CollectWord):>void=>$unsa
         }
     }
     let projections:array<FactProjection>=[]
-    let n_proj:CollectWord=s.projections.length
     loop j in [CollectWord(0)..n_proj) {
         let pp=projs_p + j
         let pb=pp[0].base
@@ -194,7 +256,6 @@ fact_collect=(@s:FactState boundary:CollectWord result:CollectWord):>void=>$unsa
         if pb >? 0 and pb <? n_terms and stamp_p[pb] =? gen and pv >? 0 and pv <? n_terms and stamp_p[pv] =? gen {projections.push(pp[0])}
     }
     let differences:array<FactDifference>=[]
-    let n_diff:CollectWord=s.differences.length
     loop j in [CollectWord(0)..n_diff) {
         let rp=diffs_p + j
         if stamp_p[rp[0].a] =? gen and stamp_p[rp[0].b] =? gen {differences.push(rp[0])}

@@ -811,76 +811,235 @@ fn_writes_direct=(f:LAWord):>FnWrites=>$unsafe {
     fw_direct[f] = w;
     return w
 }
-fw_global=(n:LAWord @w:FnWrites):>void=>$unsafe {
-    let r=write_root(n)
-    if r not=? 0 and nodes.ptr[r].aux =? int32(2) and not w.globals.contains(LAWord(nodes.ptr[r].sym)) {w.globals.push(LAWord(nodes.ptr[r].sym));}
-}
-fw_scan=(n:LAWord @w:FnWrites):>void=>$unsafe {
-    if n <=? 0 {return}
-    let nd=nodes.ptr + n
-    let k=nd[0].kind
-    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or k =? 'lazy_' {return}
-    if k =? 'ident' {
-        if nd[0].aux =? int32(2) {
-            let sym=LAWord(nd[0].sym)
-            if not w.mentions.contains(sym) {w.mentions.push(sym);}
+# 1=leaf (skip), 2=ident, 4=special_op (assign/intrinsic/for_/call/pair/binary)
+const FW_KIND_FLAGS:array<uint8 length=128>=[
+    1 1 1 0 1 1 1 2 0 1 4 0 0 4 0 0 \
+    0 0 0 1 0 0 0 0 0 0 0 0 0 0 4 0 \
+    0 0 0 0 4 0 4 0 0 4 0 1 1 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
+    0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+]
+let fw_stk:array<int64>=[]
+let fw_seen_glob:array<int32>=[]
+let fw_seen_ment:array<int32>=[]
+let fw_seen_call:array<int32>=[]
+let fw_gen:int32=int32(0)
+
+fw_add_glob=(sym:LAWord @w:FnWrites):>void=>$unsafe {
+    if sym >=? 0 {
+        let g=fw_gen
+        if sym >=? LAWord(fw_seen_glob.length) {
+            let need=if sym + 1 >? LAWord(fw_seen_glob.length) * 2 {sym + 1} else {LAWord(fw_seen_glob.length) * 2}
+            fw_seen_glob.resize(if need <? 256 {256} else {int64(need)})
         }
+        if fw_seen_glob.ptr[sym] =? g {return}
+        fw_seen_glob.ptr[sym]=g
+        w.globals.push(sym)
         return
     }
-    let a=LAWord(nd[0].a)
-    let b=LAWord(nd[0].b)
-    let c=if k =? 'for_' {0} else {LAWord(nd[0].c)}
-    let oe=nd[0].op_ext
-    let d=if oe =? uint32(0) or k =? 'for_' or k =? 'partial' {0} else {LAWord(node_d(oe))}
-    let n1=LAWord(nd[0].nlist)
-    let l1=LAWord(nd[0].list)
-    let aux0=nd[0].aux
-    let sym0=LAWord(nd[0].sym)
-    let fl0=LAWord(nd[0].flags)
-    let n2=if oe =? uint32(0) {0} else {LAWord(node_nlist2(oe))}
-    let l2=if n2 >? 0 {LAWord(node_list2(oe))} else {0}
-    if (k =? 'binary' and aux0 =? int32(1)) or (k =? 'intrinsic' and aux0 =? int32(24)) {
-        loop f in value_helper_calls(n) {
-            if not w.calls.contains(f) {w.calls.push(f);}
+    loop x in w.globals {if x =? sym {return}}
+    w.globals.push(sym)
+}
+fw_add_ment=(sym:LAWord @w:FnWrites):>void=>$unsafe {
+    if sym >=? 0 {
+        let g=fw_gen
+        if sym >=? LAWord(fw_seen_ment.length) {
+            let need=if sym + 1 >? LAWord(fw_seen_ment.length) * 2 {sym + 1} else {LAWord(fw_seen_ment.length) * 2}
+            fw_seen_ment.resize(if need <? 256 {256} else {int64(need)})
         }
+        if fw_seen_ment.ptr[sym] =? g {return}
+        fw_seen_ment.ptr[sym]=g
+        w.mentions.push(sym)
+        return
     }
-    if k =? 'assign' {fw_global(a @w);}
-    else if k =? 'intrinsic' and n1 >? 0 {
-        let id=aux0 as IN
-        if id =? IN.fmt_struct or id =? IN.json_fields {w.all = true;}
-        if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fw_global(LAWord(lists.ptr[l1]) @w);}
+    loop x in w.mentions {if x =? sym {return}}
+    w.mentions.push(sym)
+}
+fw_add_call=(sym:LAWord @w:FnWrites):>void=>$unsafe {
+    if sym >=? 0 {
+        let g=fw_gen
+        if sym >=? LAWord(fw_seen_call.length) {
+            let need=if sym + 1 >? LAWord(fw_seen_call.length) * 2 {sym + 1} else {LAWord(fw_seen_call.length) * 2}
+            fw_seen_call.resize(if need <? 256 {256} else {int64(need)})
+        }
+        if fw_seen_call.ptr[sym] =? g {return}
+        fw_seen_call.ptr[sym]=g
+        w.calls.push(sym)
+        return
     }
-    else if k =? 'for_' and (fl0 & NF_MUT) not=? 0 {fw_global(a @w);}
-    else if k =? 'call' or (k =? 'pair' and sym0 >? 0) {
-        let mm=checked_call_mutmask(n)
-        if mm not=? 0 {
-            loop i in [0..n1) {
-                if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lists.ptr[l1 + i]) @w);}
+    loop x in w.calls {if x =? sym {return}}
+    w.calls.push(sym)
+}
+fw_global=(n:LAWord @w:FnWrites):>void=>$unsafe {
+    let r=write_root(n)
+    if r not=? 0 and nodes.ptr[r].aux =? int32(2) {fw_add_glob(LAWord(nodes.ptr[r].sym) @w)}
+}
+fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
+    if root0 <=? 0 {return}
+    fw_gen=int32<overflow='wrap'>(int64(fw_gen) + 1)
+    if fw_gen =? int32(0) {
+        if fw_seen_glob.length >? 0 {mem_set(fw_seen_glob.ptr as ptr<uint8> 0 fw_seen_glob.length * 4)}
+        if fw_seen_ment.length >? 0 {mem_set(fw_seen_ment.ptr as ptr<uint8> 0 fw_seen_ment.length * 4)}
+        if fw_seen_call.length >? 0 {mem_set(fw_seen_call.ptr as ptr<uint8> 0 fw_seen_call.length * 4)}
+        fw_gen=int32(1)
+    }
+    if cap(fw_stk) <? 256 {fw_stk.reserve(256)}
+    let np=nodes.ptr
+    let lp=lists.ptr
+    let stk=fw_stk.ptr
+    let stk_cap=LAWord(cap(fw_stk))
+    let sp:LAWord=0
+    let n=root0
+    loop true {
+        let nd=np + n
+        let ktag=LAWord((nd as ptr<uint8>)[0])
+        let kf=if ktag <? 128 {FW_KIND_FLAGS[ktag]} else {uint8(0)}
+        if kf =? uint8(1) {
+            if sp =? 0 {break}
+            sp -= 1; n=LAWord(stk[sp]); continue
+        }
+        if kf =? uint8(2) {
+            if nd[0].aux =? int32(2) {fw_add_ment(LAWord(nd[0].sym) @w)}
+            if sp =? 0 {break}
+            sp -= 1; n=LAWord(stk[sp]); continue
+        }
+        let k=nd[0].kind
+        let a=LAWord(nd[0].a)
+        let b=LAWord(nd[0].b)
+        let c=if k =? 'for_' {0} else {LAWord(nd[0].c)}
+        let oe=nd[0].op_ext
+        let has_ext=(oe >> uint32(8)) not=? uint32(0)
+        let d:LAWord=if has_ext and k not=? 'for_' and k not=? 'partial' {LAWord(node_d(oe))} else {0}
+        let n1=LAWord(nd[0].nlist)
+        let l1=LAWord(nd[0].list)
+        let n2:LAWord=if has_ext {LAWord(node_nlist2(oe))} else {0}
+        let l2:LAWord=if n2 >? 0 {LAWord(node_list2(oe))} else {0}
+        if kf =? uint8(4) {
+            let aux0=nd[0].aux
+            if k =? 'binary' {
+                if aux0 =? int32(1) {
+                    loop f in value_helper_calls(n) {fw_add_call(f @w)}
+                    np=nodes.ptr; lp=lists.ptr
+                }
+            } else if k =? 'call' {
+                let mm=checked_call_mutmask(n)
+                if mm not=? 0 {
+                    loop i in [0..n1) {
+                        if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
+                    }
+                }
+                if aux0 =? int32(1) or aux0 =? int32(4) {w.all = true}
+                else if aux0 =? int32(0) {fw_add_call(LAWord(nd[0].sym) @w)}
+            } else if k =? 'assign' {
+                fw_global(a @w)
+            } else if k =? 'intrinsic' {
+                if aux0 =? int32(24) {
+                    loop f in value_helper_calls(n) {fw_add_call(f @w)}
+                    np=nodes.ptr; lp=lists.ptr
+                }
+                if n1 >? 0 {
+                    let id=aux0 as IN
+                    if id =? IN.fmt_struct or id =? IN.json_fields {w.all = true}
+                    if id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {fw_global(LAWord(lp[l1]) @w)}
+                }
+            } else if k =? 'for_' {
+                if (LAWord(nd[0].flags) & NF_MUT) not=? 0 {fw_global(a @w)}
+            } else {
+                # pair
+                let sym0=LAWord(nd[0].sym)
+                if sym0 >? 0 {
+                    let mm=checked_call_mutmask(n)
+                    if mm not=? 0 {
+                        loop i in [0..n1) {
+                            if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
+                        }
+                    }
+                    fw_add_call(sym0 @w)
+                }
             }
         }
-        let aux=if k =? 'pair' {0} else {LAWord(aux0)}
-        if aux =? 1 or aux =? 4 {w.all = true;}
-        else if aux =? 0 and not w.calls.contains(sym0) {w.calls.push(sym0);}
-    }
-    if a >? 0 {fw_scan(a @w);}
-    if b >? 0 {fw_scan(b @w);}
-    if c >? 0 {fw_scan(c @w);}
-    if d >? 0 {fw_scan(d @w);}
-    if n1 >? 0 {
-        let i:LAWord=0
-        loop i <? n1 {
-            let ch=LAWord(lists.ptr[l1 + i])
-            if ch >? 0 {fw_scan(ch @w);}
-            i += 1
+        let need=sp + n1 + n2 + 4
+        if need >? stk_cap {
+            let nc=if stk_cap <? 256 {256} else {stk_cap * 2}
+            loop nc <? need {nc=nc * 2}
+            fw_stk.reserve(int64(nc))
+            stk=fw_stk.ptr
+            stk_cap=LAWord(cap(fw_stk))
         }
-    }
-    if n2 >? 0 {
-        let i:LAWord=0
-        loop i <? n2 {
-            let ch=LAWord(lists.ptr[l2 + i])
-            if ch >? 0 {fw_scan(ch @w);}
-            i += 1
+        if n2 >? 0 {
+            let i=n2
+            loop i >? 0 {
+                i -= 1
+                let ch=LAWord(lp[l2 + i])
+                if ch >? 0 {
+                    let ck=LAWord(((np + ch) as ptr<uint8>)[0])
+                    let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+                    if ckf =? uint8(2) {
+                        if np[ch].aux =? int32(2) {fw_add_ment(LAWord(np[ch].sym) @w)}
+                    } else if ckf not=? uint8(1) {
+                        stk[sp]=int64(ch); sp += 1
+                    }
+                }
+            }
         }
+        if n1 >? 0 {
+            let i=n1
+            loop i >? 0 {
+                i -= 1
+                let ch=LAWord(lp[l1 + i])
+                if ch >? 0 {
+                    let ck=LAWord(((np + ch) as ptr<uint8>)[0])
+                    let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+                    if ckf =? uint8(2) {
+                        if np[ch].aux =? int32(2) {fw_add_ment(LAWord(np[ch].sym) @w)}
+                    } else if ckf not=? uint8(1) {
+                        stk[sp]=int64(ch); sp += 1
+                    }
+                }
+            }
+        }
+        if d >? 0 {
+            let ck=LAWord(((np + d) as ptr<uint8>)[0])
+            let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+            if ckf =? uint8(2) {
+                if np[d].aux =? int32(2) {fw_add_ment(LAWord(np[d].sym) @w)}
+            } else if ckf not=? uint8(1) {
+                stk[sp]=int64(d); sp += 1
+            }
+        }
+        if c >? 0 {
+            let ck=LAWord(((np + c) as ptr<uint8>)[0])
+            let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+            if ckf =? uint8(2) {
+                if np[c].aux =? int32(2) {fw_add_ment(LAWord(np[c].sym) @w)}
+            } else if ckf not=? uint8(1) {
+                stk[sp]=int64(c); sp += 1
+            }
+        }
+        if b >? 0 {
+            let ck=LAWord(((np + b) as ptr<uint8>)[0])
+            let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+            if ckf =? uint8(2) {
+                if np[b].aux =? int32(2) {fw_add_ment(LAWord(np[b].sym) @w)}
+            } else if ckf not=? uint8(1) {
+                stk[sp]=int64(b); sp += 1
+            }
+        }
+        if a >? 0 {
+            let ck=LAWord(((np + a) as ptr<uint8>)[0])
+            let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+            if ckf =? uint8(2) {
+                if np[a].aux =? int32(2) {fw_add_ment(LAWord(np[a].sym) @w)}
+            } else if ckf not=? uint8(1) {
+                n=a; continue
+            }
+        }
+        if sp =? 0 {break}
+        sp -= 1
+        n=LAWord(stk[sp])
     }
 }
 fn_resizes=(f:LAWord):>array<int64>=>$unsafe {

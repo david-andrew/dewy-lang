@@ -39,7 +39,7 @@ render_type = (t: int) -> str: "t{t}"
 union_host = TypeUnionHost(optional, set_of, set_type, render_type, render_type, intern_text)
 union_input = TypeUnionInput(&types, &structs, &args, &fields, &variants, &sets, &T_NEVER, &T_NONE, &union_host)
 union_binding = type_union_bind(&union_input)
-lookup_type = (n: int) -> CheckerTypeName:
+lookup_type = (n: int) -> int:
     events.push("name:{n}:{binders.fields}:{binders.formals}:{binders.self}:{values_ok}:{pack_ok}")
     if grow:
         grow = false
@@ -49,7 +49,7 @@ lookup_type = (n: int) -> CheckerTypeName:
         saved_self = binders.self
         ct_resolve_type(nested_type)
         assert(binders.formals == saved_formals and binders.self == saved_self)
-    CheckerTypeName(int(nodes[n].aux), int(nodes[n].ival))
+    (int(nodes[n].aux) << 56) | int(nodes[n].ival)
 policy_type = (t: int, p: int, pos: int) -> int:
     events.push("policy:{t}:{p}:{pos}")
     t
@@ -192,7 +192,7 @@ def compare(compiler, tmp_path, release, driver, status=0, extra_stems=(), doubl
 # The Jo services checker_resolve calls, routed to the driver.
 RESOLVE_JO = {
     'check.jo': {
-        'resolve_type_name': 'resolve_type_name = (tn: int) -> CheckerTypeName: lookup_type(tn)',
+        'resolve_type_name': 'resolve_type_name = (tn: int) -> int: lookup_type(tn)',
         'resolve_type_ide': 'resolve_type_ide = (tn: int): ide(tn)',
         'fixed_size_arg': 'fixed_size_arg = (tn: int) -> bool: fixed_arg(tn)',
         'fixed_size': 'fixed_size = (n: int) -> int: resolve_fixed_size_double(n)',

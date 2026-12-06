@@ -20,11 +20,37 @@ from p"refine_metadata.dewy" import (mk_refined nd_replaced_locals nd_shaped_mut
 from p"refine_transfers.dewy" import (ref_assume ref_check)
 from p"sequence_selectors.dewy" import fact_sequence_classify
 from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_MATH_INT is_int prune structs telem tkind types)
-from p"util.jo" import (files intern pos_file pos_in_lib)
+from p"util.jo" import (files intern names pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
 
 NdQueryWord:type=int64<overflow='wrap'>
+
+let fact_nd_file_cls:array<uint8>=[]
+let fact_nd_file_dir:string=""
+
+fact_nd_classify_file=(fid:NdQueryWord):>uint8=>$unsafe {
+    if fid <? 0 or fid >=? files.length {return uint8(1)}
+    if (fact_nd_file_dir as array<uint8>).ptr not=? (lib_dir as array<uint8>).ptr and fact_nd_file_dir not=? lib_dir {
+        fact_nd_file_cls=[]
+        fact_nd_file_dir=lib_dir
+    } else if (fact_nd_file_dir as array<uint8>).ptr not=? (lib_dir as array<uint8>).ptr {
+        fact_nd_file_dir=lib_dir
+    }
+    if fid >=? fact_nd_file_cls.length {fact_nd_file_cls.resize(fid + 64)}
+    let c=fact_nd_file_cls.ptr[fid]
+    if c not=? uint8(0) {return c}
+    let path=files.ptr[fid].path
+    let cls:uint8=uint8(1)
+    if path_eq_lib(path lib_dir "/std/nd.jo") {cls=uint8(6)}
+    else if path_eq_lib(path lib_dir "/prelude/nd.dewy") {cls=uint8(7)}
+    else if path_eq_lib(path lib_dir "/prelude/integers.dewy") {cls=uint8(2)}
+    else if path_eq_lib(path lib_dir "/core/array.jo") {cls=uint8(3)}
+    else if path_eq_lib(path lib_dir "/std/dewy_ranges.jo") {cls=uint8(4)}
+    else if path_eq_lib(path lib_dir "/game/gpuarray.jo") {cls=uint8(5)}
+    fact_nd_file_cls.ptr[fid]=cls
+    cls
+}
 
 # Memoize the class by function instance, including negative answers.
 nd_query_call=(n:NdQueryWord):>int64=>$unsafe {
@@ -36,9 +62,15 @@ nd_query_call=(n:NdQueryWord):>int64=>$unsafe {
         if cached >=? 0 {return cached}
     }
     let kind=fact_nd_classify(n)
-    let current=fact_nd_functions.length
-    if f >=? current {fact_nd_functions.extend(fill(int64(-1) NdQueryWord(fns.length) + 64 - NdQueryWord(current)))}
-    fact_nd_functions[f]=kind
+    let current=NdQueryWord(fact_nd_functions.length)
+    if f >=? current {
+        let need=NdQueryWord(fns.length) + 64
+        if need <=? f {need=f + 64}
+        fact_nd_functions.resize(need)
+        let fp=fact_nd_functions.ptr
+        loop i in [current..need) {fp[i]=-1}
+    }
+    fact_nd_functions.ptr[f]=kind
     kind
 }
 
@@ -80,12 +112,54 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
     let f=NdQueryWord(nodes.ptr[n].sym)
     let d=NdQueryWord(fns.ptr[f].decl)
     if d =? 0 {return 0}
+    let dpos=nodes.ptr[d].pos
     # Kind 115 passes the evaluated first operand through unchanged.
-    if not pos_in_lib(nodes.ptr[d].pos) {return if nkids(n) =? 1 and fact_nd_identity(f) {115} else {0}}
+    if not pos_in_lib(dpos) {return if nkids(n) =? 1 and fact_nd_identity(f) {115} else {0}}
+    let fid=NdQueryWord(pos_file(dpos))
+    let cls:uint8=if fid >=? 0 and fid <? fact_nd_file_cls.length and (fact_nd_file_dir as array<uint8>).ptr =? (lib_dir as array<uint8>).ptr {fact_nd_file_cls.ptr[fid]} else {uint8(0)}
+    if cls =? uint8(0) {cls=fact_nd_classify_file(fid)}
+    if cls =? uint8(1) {return 0}
+    let argc=NdQueryWord(nkids(n))
+    if argc =? 0 {return 0}
+    let nm=NdQueryWord(nodes.ptr[d].name)
+    if cls =? uint8(2) {
+        return if argc =? 1 and names.ptr[nm] =? "__dewy_allocation_count" {16} else {0}
+    }
+    if cls =? uint8(3) {
+        if argc <? 2 or argc >? 3 {return 0}
+        let s=names.ptr[nm]
+        let sb=s as array<uint8>
+        if sb.length <? 10 or sb.ptr[0] not=? uint8(95) or sb.ptr[1] not=? uint8(95) {return 0}
+        let k:NdQueryWord=if s =? "__pick_indices" {166} else if s =? "__put_indices" {167} else if s =? "__pick_mask" {169} else if s =? "__put_mask" {170} else {0}
+        return if k not=? 0 {fact_sequence_classify(n k files.ptr[fid].path)} else {0}
+    }
+    if cls =? uint8(4) {
+        let s=names.ptr[nm]
+        let sb=s as array<uint8>
+        if sb.length <? 5 or sb.ptr[0] not=? uint8(95) or sb.ptr[1] not=? uint8(95) {return 0}
+        let k:NdQueryWord=if s =? "__dewy_range" {13} else if s =? "__dewy_slice_range" {14} else if s =? "__dewy_range_tail" {15} else if s =? "__pick" {160} else if s =? "__put" {161} else if s =? "__dewy_pick_slice" {163} else if s =? "__dewy_put_slice" {164} else {0}
+        if k =? 0 {return 0}
+        if k >=? 160 {return fact_sequence_classify(n k files.ptr[fid].path)}
+        let arity=if k =? 13 {5} else if k =? 14 {7} else {1}
+        return if argc =? arity {k} else {0}
+    }
+    if cls =? uint8(5) {
+        if argc not=? 1 {return 0}
+        let s=names.ptr[nm]
+        if s =? "gpu" or s =? "__gpu_compact_int" or s =? "__gpu_compact_int_nd" {
+            let t=representation_type(ntype(kid(n 0)))
+            if is_nd(t) {return 108}
+            let tk=tkind(t)
+            return if tk =? 'array' or tk =? 'fixed' {108} else {0}
+        }
+        if s =? "cpu" {
+            return if is_nd(representation_type(ntype(n))) {114} else {0}
+        }
+        return 0
+    }
     if fact_nd_names.length =? 0 {
         loop name in ["zeros" "ones" "rand" "randn"] {fact_nd_names[intern(name)]=1}
         fact_nd_names[intern("eye")]=2
-        fact_nd_names[intern("__dewy_allocation_count")]=16
         fact_nd_names[intern("__nd_full")]=17
         fact_nd_names[intern("__pnd_full")]=17
         fact_nd_names[intern("__pnd_wrap")]=17
@@ -107,19 +181,12 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__nd_count")]=10
         fact_nd_names[intern("__nd_axis_slice")]=11
         fact_nd_names[intern("__nd_axis")]=12
-        fact_nd_names[intern("__dewy_range")]=13
-        fact_nd_names[intern("__dewy_slice_range")]=14
-        fact_nd_names[intern("__dewy_range_tail")]=15
         fact_nd_names[intern("rows")]=100
         fact_nd_names[intern("cols")]=101
         fact_nd_names[intern("__shape_rank")]=102
         fact_nd_names[intern("__shape_check")]=103
         fact_nd_names[intern("__shape_value")]=104
         fact_nd_names[intern("__nd_1d")]=105
-        fact_nd_names[intern("gpu")]=108
-        fact_nd_names[intern("__gpu_compact_int")]=108
-        fact_nd_names[intern("__gpu_compact_int_nd")]=108
-        fact_nd_names[intern("cpu")]=114
         fact_nd_names[intern("to")]=115
         fact_nd_names[intern("sum")]=118
         fact_nd_names[intern("dot")]=109
@@ -138,37 +205,10 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__nd_slice")]=150
         fact_nd_names[intern("__nd_slice_set")]=151
         fact_nd_names[intern("__nd_bound_part")]=154
-        fact_nd_names[intern("__pick")]=160
-        fact_nd_names[intern("__put")]=161
-        fact_nd_names[intern("__dewy_pick_slice")]=163
-        fact_nd_names[intern("__dewy_put_slice")]=164
-        fact_nd_names[intern("__pick_indices")]=166
-        fact_nd_names[intern("__put_indices")]=167
-        fact_nd_names[intern("__pick_mask")]=169
-        fact_nd_names[intern("__put_mask")]=170
     }
-    let kind=NdQueryWord(fact_nd_names.get(NdQueryWord(nodes.ptr[d].name)) ?? 0)
-    if kind =? 0 or nkids(n) =? 0 {return 0}
-    let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
-    if kind =? 16 {return if nkids(n) =? 1 and path_eq_lib(path lib_dir "/prelude/integers.dewy") {kind} else {0}}
-    if kind >=? 160 {return fact_sequence_classify(n kind path)}
-    if kind >=? 13 and kind <=? 15 {
-        let arity=if kind =? 13 {5} else if kind =? 14 {7} else {1}
-        return if nkids(n) =? arity and path_eq_lib(path lib_dir "/std/dewy_ranges.jo") {kind} else {0}
-    }
-    # Uploading a plain array gives rank one. N-D inputs prove storage and rank.
-    if kind =? 108 {
-        if nkids(n) not=? 1 or not path_eq_lib(path lib_dir "/game/gpuarray.jo") {return 0}
-        let t=representation_type(ntype(kid(n 0)))
-        if is_nd(t) {return kind}
-        let tk=tkind(t)
-        return if tk =? 'array' or tk =? 'fixed' {kind} else {0}
-    }
-    if kind =? 114 {
-        return if nkids(n) =? 1 and path_eq_lib(path lib_dir "/game/gpuarray.jo") and is_nd(representation_type(ntype(n))) {kind} else {0}
-    }
-    let is_nd_jo=path_eq_lib(path lib_dir "/std/nd.jo")
-    if not is_nd_jo and not path_eq_lib(path lib_dir "/prelude/nd.dewy") {return 0}
+    let kind=NdQueryWord(fact_nd_names.get(nm) ?? 0)
+    if kind =? 0 {return 0}
+    let is_nd_jo=cls =? uint8(6)
     # Moving to a device preserves the shape of values without lifecycle hooks.
     if kind =? 115 {
         return if nkids(n) =? 2 and not (ownership_decls.length not=? 0 and ownership_fact_type(representation_type(ntype(kid(n 0))))) {kind} else {0}
@@ -388,4 +428,6 @@ nd_query_reset=():>void=>{
     nd_replaced_locals=dict<int64 bool>()
     fact_nd_names=dict<int64 int64>()
     fact_nd_functions=[]
+    fact_nd_file_cls=[]
+    fact_nd_file_dir=""
 }

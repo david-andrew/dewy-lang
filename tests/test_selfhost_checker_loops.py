@@ -39,18 +39,18 @@ xb_source = (n: int) -> int:
     int(nodes[n].a)
 xb_binding = (name: int, t: int, pos: int) -> int:
     events.push("binding:{name}:{t}:{pos}")
-    scopes.names.push(name)
+    scopes.entries.push(ScopeEntry(name = i32(name)))
     77
 xb_body = (b: int):
     events.push("body:{b}:{ctxs[cx].loop_depth}:{labels.len()}")
-    loop i in [0..xb_names): scopes.names.push(i)
+    loop i in [0..xb_names): scopes.entries.push(ScopeEntry(name = i32(i)))
     xb_names = 0
     loop k in kids(b):
         if nodes[k].kind == .while_: xb_while(k)
         else: xb_jump(k)
 xb_reset = (mark: int):
     events.push("reset:{mark}")
-    scopes.names.truncate(mark)
+    scopes.entries.truncate(mark)
 xb_error = (n: int, t: int, code: int):
     print(events)
     print("error:{n}:{t}:{code}")
@@ -75,7 +75,7 @@ loop_of = (cond: int, body: int[], label: int = 0, let_name: int = 0) -> int:
 jump = (k: NK, label: int = 0) -> int:
     s = node(k); nodes[s].name = i32(label); s
 show = (s: int):
-    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{serials}:{serial_next}:{labels.len()}:{scopes.names.len()}")
+    print("{s}:{nodes[s].a}:{nodes[s].sym}:{nodes[s].ival}:{ctxs[cx].loop_depth}:{serials}:{serial_next}:{labels.len()}:{scopes.entries.len()}")
 prepare_loops = ():
     prepare()
     ctxs.push(FnCtx(inst = 1, parent = -1)); ctxs.push(FnCtx(inst = 2, parent = 0))

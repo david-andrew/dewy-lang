@@ -5588,6 +5588,8 @@ let bl_hdr_rtp:BlWord=0
 let bl_hdr_rinfo:BlWord=0
 let bl_hdr_loc_lo:BlWord=0
 let bl_hdr_loc_hi:BlWord=0
+let bl_hdr_pinfo:array<int64>=[]
+let bl_hdr_linfo:array<int64>=[]
 
 bl_sp_tinfo_miss=(t0:BlWord):>BlWord=>$unsafe {
     if t0 <? -999999 {return bl_sp_tinfo_miss(0)}
@@ -6205,6 +6207,8 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
     let npar:BlWord=BlWord(fp[0].params.length)
     let is_dewy_cabi=is_cabi and decl not=? 0 and files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy
     if npar >? 0 {
+        if cap(bl_hdr_pinfo) <? npar {bl_hdr_pinfo.reserve(if npar >? 32 {npar} else {32})}
+        let hpp=bl_hdr_pinfo.ptr
         let parp=fp[0].params.ptr
         loop pi in [BlWord(0)..npar) {
             let p:BlWord=BlWord(parp[pi])
@@ -6227,12 +6231,15 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
                 if not bl_hdr_copy_input_ok(decl body p fl) {return false}
             }
             if (fl & LF_MUTPARAM) =? 0 and (pinfo & 12) =? 8 {bl_scan_has_float=true}
+            hpp[pi]=int64(pinfo | (if (fl & LF_MUTPARAM) not=? 0 {BlWord(1) << 62} else {0}))
         }
     }
     let nloc:BlWord=BlWord(fp[0].locals.length)
     bl_hdr_loc_lo=0
     bl_hdr_loc_hi=0
     if nloc >? 0 {
+        if cap(bl_hdr_linfo) <? nloc {bl_hdr_linfo.reserve(if nloc >? 64 {nloc} else {64})}
+        let hlp=bl_hdr_linfo.ptr
         let flp=fp[0].locals.ptr
         let lo:BlWord=BlWord(flp[0])
         let hi:BlWord=lo
@@ -6241,7 +6248,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             if l <? lo {lo=l}
             if l >? hi {hi=l}
             let fl:BlWord=BlWord(locp[l].flags)
-            if (fl & LF_PARAM) not=? 0 {continue}
+            if (fl & LF_PARAM) not=? 0 {hlp[i]=-1; continue}
             if fl & (LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {return false}
             if (fl & LF_CAPTURE) not=? 0 {
                 if not is_ok_lam or is_shared(l) or (math_word_captures.length >? 0 and math_word_captures.has(l)) {return false}
@@ -6249,6 +6256,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             if fl & LF_ALIAS not=? 0 {
                 if locp[l].alias <=? 0 {return false}
                 bl_fn_has_alias=true
+                hlp[i]=-2
                 continue
             }
             let lt0:BlWord=BlWord(locp[l].type)
@@ -6261,6 +6269,7 @@ bl_can_emit_header=(_lf:BlWord fi:BlWord):>bool=>$unsafe {
             if (linfo & 12) =? 8 {bl_scan_has_float=true}
             if (fl & LF_BYREF) =? 0 and (fl & LF_ASSIGNED) not=? 0 and (linfo & 16) not=? 0 {bl_scan_managed=true}
             if (linfo & 64) not=? 0 and (fl & LF_ASSIGNED) not=? 0 {bl_scan_mut_math=true}
+            hlp[i]=if (fl & LF_CAPTURE) not=? 0 {-3} else if (fl & LF_BYREF) not=? 0 {-4} else {int64(linfo)}
         }
         if hi - lo >=? 4096 {return false}
         bl_hdr_loc_lo=lo
@@ -9059,6 +9068,11 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     }
     # Direct call (aux == 0)
     let sym:BlWord=BlWord(nd0[0].sym)
+    let e_ty:BlWord=BlWord(nd0[0].type)
+    let na:BlWord=BlWord(nd0[0].nlist)
+    let lbase:BlWord=BlWord(nd0[0].list)
+    let ordered_c=nd0[0].c
+    let epos=BlWord(nd0[0].pos)
     if sym <=? 0 {
         if bl_sp_mode {bl_eval_call_sp_pre(e  sym);}
         return
@@ -9081,7 +9095,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let mm:BlWord=BlWord(cm[0].mm)
     let cm_pt0:BlWord=BlWord(cm[0].pt0)
     if bl_sp_mode {
-        if rtp not=? T_NEVER and (rinfo & 1) not=? 0 and BlWord(nodes.ptr[e].type) =? rtp0 {
+        if rtp not=? T_NEVER and (rinfo & 1) not=? 0 and e_ty =? rtp0 {
             if (rinfo & 80) =? 16 {bl_scan_managed=true}
         } else if not bl_eval_call_sp_post(e  rtp0  rtp  rinfo) {return}
     }
@@ -9089,10 +9103,6 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
     let has_sret=rtp not=? T_NEVER and (rinfo & 12) =? 12
     let rslot:XWord=-1
     if has_sret {rslot=bl_tmp_alloc(bl_ti_size(rinfo)  bl_ti_align(rinfo))}
-    let nd1=nodes.ptr + e
-    let na:BlWord=BlWord(nd1[0].nlist)
-    let lbase:BlWord=BlWord(nd1[0].list)
-    let ordered_c=nd1[0].c
     if mm not=? 0 {bl_eval_call_mut_check(e  sym  na  lbase  mm)}
     let snap_mark=bl_snap_n
     let stack_bytes:XWord=0
@@ -9263,7 +9273,6 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             }
         }
     }
-    let epos=BlWord(nodes.ptr[e].pos)
     if epos not=? 0 and uint64<overflow='wrap'>(epos - bl_line_lo) >=? bl_line_span {bl_set_pos_body(epos)}
     bl_call_pos(target_lf)
     if stack_bytes >? 0 {bl_add_imm(RSP  stack_bytes)}
@@ -11335,51 +11344,57 @@ bl_cond_fail_ptr_field=(a:BlWord v:int64 fail_cc:XWord):>bool=>$unsafe {
 
 bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
     if bl_bail {return}
-    let k=nodes.ptr[cond].kind
+    let cnd=nodes.ptr + cond
+    let k=cnd[0].kind
     if k =? 'not_' {
+        let ca=BlWord(cnd[0].a)
         if bl_sp_mode {
             if bl_fn_exact and not bl_sp_exact_check(cond) {return}
             bl_scan_nodes += 1
         }
-        bl_emit_cond_fail(BlWord(nodes.ptr[cond].a)  not invert)
+        bl_emit_cond_fail(ca  not invert)
         return
     }
     if not bl_fn_has_unscoped_block and k =? 'and_' and not invert {
+        let ca=BlWord(cnd[0].a)
+        let cb=BlWord(cnd[0].b)
         if bl_sp_mode {
             if bl_fn_exact and not bl_sp_exact_check(cond) {return}
             bl_scan_nodes += 1
         }
-        bl_emit_cond_fail(BlWord(nodes.ptr[cond].a)  false)
+        bl_emit_cond_fail(ca  false)
         if bl_bail {return}
         if bl_sp_mode {bl_in_shortcircuit += 1}
-        bl_emit_cond_fail(BlWord(nodes.ptr[cond].b)  false)
+        bl_emit_cond_fail(cb  false)
         if bl_sp_mode {bl_in_shortcircuit -= 1}
         return
     }
     if not bl_fn_has_unscoped_block and k =? 'or_' and invert {
+        let ca=BlWord(cnd[0].a)
+        let cb=BlWord(cnd[0].b)
         if bl_sp_mode {
             if bl_fn_exact and not bl_sp_exact_check(cond) {return}
             bl_scan_nodes += 1
         }
-        bl_emit_cond_fail(BlWord(nodes.ptr[cond].a)  true)
+        bl_emit_cond_fail(ca  true)
         if bl_bail {return}
         if bl_sp_mode {bl_in_shortcircuit += 1}
-        bl_emit_cond_fail(BlWord(nodes.ptr[cond].b)  true)
+        bl_emit_cond_fail(cb  true)
         if bl_sp_mode {bl_in_shortcircuit -= 1}
         return
     }
-    if k =? 'binary' and nodes.ptr[cond].aux =? 0 and not (bl_fn_exact and exact_has_node(cond)) {
-        let op=cx_token_values.ptr[BlWord(node_op(nodes.ptr[cond].op_ext))]
+    if k =? 'binary' and cnd[0].aux =? 0 and not (bl_fn_exact and exact_has_node(cond)) {
+        let op=cx_token_values.ptr[BlWord(node_op(cnd[0].op_ext))]
         if op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge' {
-            let a:BlWord=BlWord(nodes.ptr[cond].a)
+            let a:BlWord=BlWord(cnd[0].a)
+            let b0:BlWord=BlWord(cnd[0].b)
+            let ct0:BlWord=BlWord(cnd[0].type)
             let at0:BlWord=BlWord(nodes.ptr[a].type)
             let ainfo=bl_ty_info.ptr[at0]
             if ainfo =? 0 {ainfo=bl_tinfo_slow(at0)}
             if (ainfo & 77) =? 5 {
-                let b0:BlWord=BlWord(nodes.ptr[cond].b)
                 if bl_sp_mode {
                     if bl_fn_exact and not bl_sp_exact_check(cond) {return}
-                    let ct0:BlWord=BlWord(nodes.ptr[cond].type)
                     if (bl_ty_info.ptr[ct0] & 1) =? 0 and bl_sp_tinfo_miss(ct0) =? 0 {return}
                     bl_scan_nodes += 1
                 }
@@ -11394,16 +11409,19 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                 let ok_cc:XWord=if (fail_cc & 1) =? 0 {fail_cc + 1} else {fail_cc - 1}
                 let tm=bl_temps_n
                 let sm=bl_sp
-                if nodes.ptr[b0].kind =? 'int_lit' and nodes.ptr[b0].ival >=? -2147483648 and nodes.ptr[b0].ival <=? 2147483647 {
+                let bnd=nodes.ptr + b0
+                if bnd[0].kind =? 'int_lit' and bnd[0].ival >=? -2147483648 and bnd[0].ival <=? 2147483647 {
+                    let v=bnd[0].ival
+                    let bt0:BlWord=BlWord(bnd[0].type)
                     if bl_sp_mode {
                         if bl_fn_exact and not bl_sp_exact_check(b0) {return}
-                        let bt0:BlWord=BlWord(nodes.ptr[b0].type)
                         if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
                         bl_scan_nodes += 1
                     }
-                    let v=nodes.ptr[b0].ival
                     # Direct (x & mask) == 0 / (x % pow2) == 0 -> test reg, mask; jcc
-                    if v =? 0 and (op =? 'eq' or op =? 'ne') and nodes.ptr[a].kind =? 'binary' and nodes.ptr[a].aux =? 0 {
+                    let and_=nodes.ptr + a
+                    let ak=and_[0].kind
+                    if v =? 0 and (op =? 'eq' or op =? 'ne') and ak =? 'binary' and and_[0].aux =? 0 {
                         if bl_cond_fail_mask(a ainfo fail_cc ok_cc tm sm) {return}
                     }
                     let areg=bl_plain_local_reg(a)
@@ -11418,7 +11436,7 @@ bl_emit_cond_fail=(cond:BlWord invert:bool):>void=>$unsafe {
                         return
                     }
                     # Direct ptr[i].field == imm / != imm (e.g. slots[i].entry != 0)
-                    if not bl_fn_exact and bl_ti_size(ainfo) =? 8 and nodes.ptr[a].kind =? 'field' and nodes.ptr[a].aux >=? 0 {
+                    if not bl_fn_exact and bl_ti_size(ainfo) =? 8 and ak =? 'field' and nodes.ptr[a].aux >=? 0 {
                         if bl_cond_fail_ptr_field(a v fail_cc) {return}
                     }
                     let aoff=bl_plain_local_off(a)
@@ -14297,11 +14315,12 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
             bl_eval_int_slow(e)
         }
         <'bool_lit'> => {
+            let nd=nodes.ptr + e
+            let iv=XWord(nd[0].ival)
             if bl_sp_mode {
-                let t0:BlWord=BlWord(nodes.ptr[e].type)
+                let t0:BlWord=BlWord(nd[0].type)
                 if (bl_ty_info.ptr[t0] & 1) =? 0 {bl_eval_bool_sp_miss(e  t0); return}
             }
-            let iv=XWord(nodes.ptr[e].ival)
             let header=x_hdr
             if cur_index <? 0 and not x_pad_track and header not=? (uint64(0) as ptr<XWord>) and header[1] + 5 <=? header[2] {
                 let old=header[1]
@@ -16423,8 +16442,8 @@ bl_emit_return_stmt=(s:BlWord):>void=>$unsafe {
     bl_emit_return_expr(BlWord(nd[0].a)  BlWord(nd[0].pos))
 }
 
-bl_emit_stmt_slow=(s:BlWord):>void=>$unsafe {
-    if s <? -999999 {bl_emit_stmt_slow(0); return}
+bl_emit_stmt=(s:BlWord):>void=>$unsafe {
+    if bl_bail {return}
     let nd0=nodes.ptr + s
     let k=nd0[0].kind
     let sp=BlWord(nd0[0].pos)
@@ -16433,35 +16452,6 @@ bl_emit_stmt_slow=(s:BlWord):>void=>$unsafe {
         if k not=? 'block' {bl_scan_nodes += 1}
     }
     if sp not=? 0 and uint64<overflow='wrap'>(sp - bl_line_lo) >=? bl_line_span {bl_set_pos_body(sp)}
-    match k {
-        <'const_'> => bl_emit_const_stmt(s)
-        <'vardecl'> => bl_emit_vardecl_stmt(s)
-        <'assign'> => bl_emit_assign_stmt(s)
-        <'exprstmt'> => bl_emit_exprstmt(s)
-        <'if_'> => bl_eval_if(s)
-        <'iflet'> => bl_eval_iflet(s)
-        <'match_'> => bl_eval_match(s)
-        <'while_'> => bl_emit_while(s)
-        <'for_'> => bl_emit_for(s)
-        <'break_'> => bl_emit_break_continue(s  true)
-        <'continue_'> => bl_emit_break_continue(s  false)
-        <'defer_'> => bl_emit_defer_stmt(s)
-        <'return_'> => bl_emit_return_stmt(s)
-        <'block'> => bl_emit_block(s  -1  0  2)
-        _ => {if bl_sp_mode {bl_bail=true}}
-    }
-}
-
-bl_emit_stmt=(s:BlWord):>void=>$unsafe {
-    if bl_bail {return}
-    let nd0=nodes.ptr + s
-    let sp=BlWord(nd0[0].pos)
-    if (bl_sp_mode and bl_fn_exact) or (sp not=? 0 and uint64<overflow='wrap'>(sp - bl_line_lo) >=? bl_line_span) {
-        bl_emit_stmt_slow(s)
-        return
-    }
-    let k=nd0[0].kind
-    if bl_sp_mode and k not=? 'block' {bl_scan_nodes += 1}
     match k {
         <'const_'> => bl_emit_const_stmt(s)
         <'vardecl'> => bl_emit_vardecl_stmt(s)
@@ -16636,8 +16626,32 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     bl_loop_brk_n=0
     bl_loop_cont_n=0
 
-    # Build dense local lookup table for fi without mutating locals[].
+    # Reserve sret slot if returning aggregate.
+    let ret_info:BlWord=bl_hdr_rinfo
+    let has_sret=bl_cur_ret not=? T_NEVER and (ret_info & 12) =? 12
+    if has_sret {bl_sret_off=bl_tmp_alloc(8)}
+
+    if fp[0].kind =? FK_LAMBDA and fp[0].caps.length >? 0 {
+        env_layout(fi)
+        fp=fns.ptr + fi
+    }
+    let body_n=BlWord(nodes.ptr[body].nlist)
+    let body_l0=BlWord(nodes.ptr[body].list)
+    let nparams=fp[0].params.length
+    let par_sp0:XWord=bl_sp
+    let check_pview=nparams >? 0 and body_n >? 0 and fp[0].decl not=? 0 and files.ptr[pos_file(nodes.ptr[BlWord(fp[0].decl)].pos)].is_dewy
+    if check_pview {
+        let s0nd=nodes.ptr + BlWord(lists.ptr[body_l0])
+        if s0nd[0].kind not=? 'vardecl' or (s0nd[0].op_ext >> uint32(8)) =? uint32(0) or node_aux2(s0nd[0].op_ext) not=? 1 {check_pview=false}
+    }
+    let alias_guard=bl_sp_mode and bl_fn_has_alias
+    let hpp=bl_hdr_pinfo.ptr
+    let hlp=bl_hdr_linfo.ptr
+    let param_view_end:BlWord=0
+
+    # Build dense local lookup table and allocate slots using pre-scanned bl_hdr_pinfo/linfo.
     bl_loc_base=0; bl_loc_span=0
+    let locs_p=bl_locs.ptr
     if nloc >? 0 {
         let floc_p=fp[0].locals.ptr
         let lo:BlWord=bl_hdr_loc_lo
@@ -16650,131 +16664,146 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         if bl_loc_span not=? nloc {mem_set(lmap_p as ptr<uint8>  0  bl_loc_span * 4)}
         if cap(bl_locs) <? nloc {bl_locs.reserve(if nloc >? 64 {nloc} else {64})}
         __set_len(bl_locs nloc)
-        let locs_q=bl_locs.ptr as ptr<uint64>
-        loop i in [0..nloc) {
-            lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
-            locs_q[i * 2]=uint64(0)
-            locs_q[i * 2 + 1]=uint64(0)
+        locs_p=bl_locs.ptr
+        bl_locs_p=locs_p
+        let locs_q=locs_p as ptr<uint64>
+        if not check_pview {
+            let sp:XWord=par_sp0 + XWord(nparams * 8)
+            loop i in [0..nloc) {
+                lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
+                locs_q[i * 2]=uint64(0)
+                locs_q[i * 2 + 1]=uint64(0)
+                let info=BlWord(hlp[i])
+                if info =? -1 {continue}
+                let ls=locs_p + i
+                if info =? -2 {
+                    ls[0].kind=int8(2)
+                    continue
+                }
+                if info <? 0 {
+                    sp += 8
+                    ls[0].off=int32<overflow='wrap'>(sp)
+                    ls[0].kind=int8(1)
+                    if info =? -3 {ls[0].inited=true}
+                    continue
+                }
+                let lsz=bl_ti_size(info)
+                let lal=bl_ti_align(info)
+                if lal <=? 8 {
+                    let step:XWord=if lsz <=? 8 {8} else {(lsz + 7) & -8}
+                    sp += step
+                    ls[0].off=int32<overflow='wrap'>(sp)
+                    if not alias_guard and (info & 13) =? 5 and lsz =? 8 {
+                        ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
+                    }
+                } else {
+                    bl_sp=sp
+                    ls[0].off=int32<overflow='wrap'>(bl_tmp_alloc(lsz  lal))
+                    sp=bl_sp
+                }
+            }
+            bl_sp=sp
+            if sp >? bl_frame_max {bl_frame_max=sp}
+            if nparams >? 0 {
+                let parp=fp[0].params.ptr
+                let psp:XWord=par_sp0
+                loop i in [0..nparams) {
+                    let idx=BlWord(lmap_p[BlWord(parp[i]) - lo]) - 1
+                    let pi_raw=BlWord(hpp[i])
+                    let byptr=(pi_raw & (BlWord(1) << 62)) not=? 0 or (pi_raw & 12) =? 12
+                    psp += 8
+                    let ls=locs_p + idx
+                    ls[0].off=int32<overflow='wrap'>(psp)
+                    ls[0].kind=if byptr {int8(1)} else {int8(0)}
+                    ls[0].inited=true
+                    if not byptr and not alias_guard and (pi_raw & 13) =? 5 and bl_ti_size(pi_raw) =? 8 {
+                        ls[0].pad=if psp <=? 128 {uint8(2)} else {uint8(1)}
+                    }
+                }
+            }
+        } else {
+            loop i in [0..nloc) {
+                lmap_p[BlWord(floc_p[i]) - lo]=int32<overflow='wrap'>(i + 1)
+                locs_q[i * 2]=uint64(0)
+                locs_q[i * 2 + 1]=uint64(0)
+            }
+            let parp=fp[0].params.ptr
+            let sp:XWord=par_sp0
+            loop i in [0..nparams) {
+                let idx=BlWord(lmap_p[BlWord(parp[i]) - lo]) - 1
+                let pi_raw=BlWord(hpp[i])
+                let byptr=(pi_raw & (BlWord(1) << 62)) not=? 0 or (pi_raw & 12) =? 12
+                sp += 8
+                let ls=locs_p + idx
+                ls[0].off=int32<overflow='wrap'>(sp)
+                ls[0].kind=if byptr {int8(1)} else {int8(0)}
+                ls[0].inited=true
+                if not byptr and not alias_guard and (pi_raw & 13) =? 5 and bl_ti_size(pi_raw) =? 8 {
+                    ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
+                }
+            }
+            bl_sp=sp
+            if sp >? bl_frame_max {bl_frame_max=sp}
+            loop i in [0..body_n) {
+                let s=BlWord(lists.ptr[body_l0 + i])
+                let snd=nodes.ptr + s
+                if snd[0].kind not=? 'vardecl' {break}
+                let soe=snd[0].op_ext
+                if (soe >> uint32(8)) =? uint32(0) or node_aux2(soe) not=? 1 {break}
+                param_view_end=i + 1
+                if not bl_is_param_view_decl(s) {continue}
+                snd=nodes.ptr + s
+                let l:BlWord=BlWord(snd[0].sym)
+                let src:BlWord=BlWord(nodes.ptr[BlWord(snd[0].b)].sym)
+                let idx=bl_loc_idx(l)
+                let sidx=bl_loc_idx(src)
+                if idx >=? 0 and sidx >=? 0 {
+                    let ls=locs_p + idx
+                    let sls=locs_p + sidx
+                    ls[0].off=sls[0].off
+                    ls[0].kind=sls[0].kind
+                    ls[0].pad=sls[0].pad
+                    ls[0].src1=int32<overflow='wrap'>(sidx + 1)
+                    ls[0].inited=true
+                }
+            }
+            loop i in [0..nloc) {
+                let ls=locs_p + i
+                if ls[0].off not=? int32(0) {continue}
+                let info=BlWord(hlp[i])
+                if info =? -1 {continue}
+                if info =? -2 {
+                    ls[0].kind=int8(2)
+                    continue
+                }
+                if info <? 0 {
+                    sp += 8
+                    ls[0].off=int32<overflow='wrap'>(sp)
+                    ls[0].kind=int8(1)
+                    if info =? -3 {ls[0].inited=true}
+                    continue
+                }
+                let lsz=bl_ti_size(info)
+                let lal=bl_ti_align(info)
+                if lal <=? 8 {
+                    let step:XWord=if lsz <=? 8 {8} else {(lsz + 7) & -8}
+                    sp += step
+                    ls[0].off=int32<overflow='wrap'>(sp)
+                    if not alias_guard and (info & 13) =? 5 and lsz =? 8 {
+                        ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
+                    }
+                } else {
+                    bl_sp=sp
+                    ls[0].off=int32<overflow='wrap'>(bl_tmp_alloc(lsz  lal))
+                    sp=bl_sp
+                }
+            }
+            bl_sp=sp
+            if sp >? bl_frame_max {bl_frame_max=sp}
         }
     } else if bl_locs.length not=? 0 {
         __set_len(bl_locs 0)
-    }
-
-    # Reserve sret slot if returning aggregate.
-    let ret_info:BlWord=bl_hdr_rinfo
-    let has_sret=bl_cur_ret not=? T_NEVER and (ret_info & 12) =? 12
-    if has_sret {bl_sret_off=bl_tmp_alloc(8)}
-
-    let locs_p=bl_locs.ptr
-    bl_locs_p=locs_p
-    let tip=bl_ty_info.ptr
-    let alias_guard=bl_sp_mode and bl_fn_has_alias
-
-    # Allocate parameter slots.
-    let nparams=fp[0].params.length
-    let par_sp0:XWord=bl_sp
-    if nparams >? 0 {
-        let parp=fp[0].params.ptr
-        let locp=locals.ptr
-        let sp:XWord=bl_sp
-        loop i in [0..nparams) {
-            let p:BlWord=BlWord(parp[i])
-            let idx=bl_loc_idx(p)
-            let fl:BlWord=BlWord(locp[p].flags)
-            let pinfo=tip[BlWord(locp[p].type)]
-            let byptr=(fl & LF_MUTPARAM) not=? 0 or (pinfo & 12) =? 12
-            sp += 8
-            let ls=locs_p + idx
-            ls[0].off=int32<overflow='wrap'>(sp)
-            ls[0].kind=if byptr {int8(1)} else {int8(0)}
-            ls[0].inited=true
-            if not byptr and not alias_guard and (pinfo & 13) =? 5 and bl_ti_size(pinfo) =? 8 {
-                ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
-            }
-        }
-        bl_sp=sp
-        if sp >? bl_frame_max {bl_frame_max=sp}
-    }
-
-    # Detect read-only Dewy synthetic value-parameter prefix (aux2 == 1).
-    let body_n=BlWord(nodes.ptr[body].nlist)
-    let body_l0=BlWord(nodes.ptr[body].list)
-    let param_view_end:BlWord=0
-    if fp[0].params.length >? 0 and fp[0].decl not=? 0 and files.ptr[pos_file(nodes.ptr[BlWord(fp[0].decl)].pos)].is_dewy {
-        loop i in [0..body_n) {
-            let s=BlWord(lists.ptr[body_l0 + i])
-            let snd=nodes.ptr + s
-            if snd[0].kind not=? 'vardecl' {break}
-            let soe=snd[0].op_ext
-            if (soe >> uint32(8)) =? uint32(0) or node_aux2(soe) not=? 1 {break}
-            param_view_end=i + 1
-            if not bl_is_param_view_decl(s) {continue}
-            snd=nodes.ptr + s
-            let l:BlWord=BlWord(snd[0].sym)
-            let src:BlWord=BlWord(nodes.ptr[BlWord(snd[0].b)].sym)
-            let idx=bl_loc_idx(l)
-            let sidx=bl_loc_idx(src)
-            if idx >=? 0 and sidx >=? 0 {
-                let ls=locs_p + idx
-                let sls=locs_p + sidx
-                ls[0].off=sls[0].off
-                ls[0].kind=sls[0].kind
-                ls[0].pad=sls[0].pad
-                ls[0].src1=int32<overflow='wrap'>(sidx + 1)
-                ls[0].inited=true
-            }
-        }
-    }
-
-    # Allocate slots for remaining non-param, non-aliased locals.
-    if fp[0].kind =? FK_LAMBDA and fp[0].caps.length >? 0 {
-        env_layout(fi)
-        fp=fns.ptr + fi
-    }
-    if nloc >? 0 {
-        let floc_p2=fp[0].locals.ptr
-        let locp=locals.ptr
-        let sp:XWord=bl_sp
-        loop i in [0..nloc) {
-            let ls=locs_p + i
-            if ls[0].off not=? int32(0) {continue}
-            let l:BlWord=BlWord(floc_p2[i])
-            let fl:BlWord=BlWord(locp[l].flags)
-            if (fl & LF_ALIAS) not=? 0 {
-                ls[0].kind=int8(2)
-                continue
-            }
-            if (fl & LF_CAPTURE) not=? 0 {
-                sp += 8
-                ls[0].off=int32<overflow='wrap'>(sp)
-                ls[0].kind=int8(1)
-                ls[0].inited=true
-                continue
-            }
-            if (fl & LF_BYREF) not=? 0 {
-                sp += 8
-                ls[0].off=int32<overflow='wrap'>(sp)
-                ls[0].kind=int8(1)
-                continue
-            }
-            let linfo=tip[BlWord(locp[l].type)]
-            let lsz=bl_ti_size(linfo)
-            let lal=bl_ti_align(linfo)
-            if lal <=? 8 {
-                let step:XWord=if lsz <=? 8 {8} else {(lsz + 7) & -8}
-                sp += step
-                ls[0].off=int32<overflow='wrap'>(sp)
-                if not alias_guard and (linfo & 13) =? 5 and lsz =? 8 {
-                    ls[0].pad=if sp <=? 128 {uint8(2)} else {uint8(1)}
-                }
-            } else {
-                bl_sp=sp
-                ls[0].off=int32<overflow='wrap'>(bl_tmp_alloc(lsz  lal))
-                sp=bl_sp
-            }
-        }
-        bl_sp=sp
-        if sp >? bl_frame_max {bl_frame_max=sp}
+        bl_locs_p=bl_locs.ptr
     }
 
     # Save rollback marks before beginning code emission.
@@ -16850,7 +16879,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
                 let idx=bl_loc_idx(p)
                 let ls=locs_p + idx
                 let off=XWord(ls[0].off)
-                let pinfo:BlWord=if ls[0].kind =? int8(0) {tip[BlWord(locals.ptr[p].type)]} else {0}
+                let pinfo:BlWord=if ls[0].kind =? int8(0) {BlWord(hpp[i])} else {0}
                 if (pinfo & 12) =? 8 {
                     if flt_i <? 8 {
                         sse_rm(if bl_ti_size(pinfo) =? 4 {0xF3} else {0xF2}  0x11  XWord(flt_i)  RBP  -off)
@@ -16907,7 +16936,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
             bl_fn_has_unscoped_block=true
         }
         let bt0:BlWord=BlWord(nodes.ptr[body].type)
-        if bt0 >? 0 and (tip[bt0] & 1) =? 0 and bl_sp_tinfo_miss(bt0) =? 0 {
+        if bt0 >? 0 and (bl_ty_info.ptr[bt0] & 1) =? 0 and bl_sp_tinfo_miss(bt0) =? 0 {
             bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
             return false
         }
@@ -16917,28 +16946,44 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     let n=body_n
     let implicit_ret=(fp[0].kind =? FK_NORMAL or fp[0].kind =? FK_LAMBDA) and nodes.ptr[body].aux not=? 0 and bl_cur_ret not=? T_NEVER and (ret_info & 12) not=? 0
     let did_fallthrough_ret=false
-    loop i in [0..n) {
-        let st=BlWord(lists.ptr[body_l0 + i])
-        if i <? param_view_end {
+    if param_view_end >? 0 {
+        loop i in [0..param_view_end) {
+            let st=BlWord(lists.ptr[body_l0 + i])
             let lidx=bl_loc_idx(BlWord(nodes.ptr[st].sym))
             if lidx >=? 0 and bl_locs.ptr[lidx].src1 >? int32(0) {
                 if sp_mode {bl_scan_nodes += 2}
                 continue
             }
-        }
-        if i =? n - 1 and implicit_ret and nodes.ptr[st].kind =? 'exprstmt' {
-            if sp_mode {
-                if bl_fn_exact and not bl_sp_exact_check(st) {break}
-                if refine_active and ref_pair_erased(st) {bl_bail=true; break}
-                bl_scan_nodes += 1
-            }
-            bl_emit_return_expr(BlWord(nodes.ptr[st].a)  nodes.ptr[st].pos  true)
+            bl_emit_stmt(st)
             if bl_bail {break}
-            did_fallthrough_ret=true
-            continue
         }
-        bl_emit_stmt(st)
-        if bl_bail {break}
+    }
+    if not bl_bail {
+        let last_expr:BlWord=0
+        let n_main=n
+        if implicit_ret and n >? param_view_end {
+            let lst=BlWord(lists.ptr[body_l0 + n - 1])
+            if nodes.ptr[lst].kind =? 'exprstmt' {
+                last_expr=lst
+                n_main=n - 1
+            }
+        }
+        loop i in [param_view_end..n_main) {
+            bl_emit_stmt(BlWord(lists.ptr[body_l0 + i]))
+            if bl_bail {break}
+        }
+        if not bl_bail and last_expr not=? 0 {
+            let ok_last=true
+            if sp_mode {
+                if bl_fn_exact and not bl_sp_exact_check(last_expr) {ok_last=false}
+                else if refine_active and ref_pair_erased(last_expr) {bl_bail=true; ok_last=false}
+                else {bl_scan_nodes += 1}
+            }
+            if ok_last {
+                bl_emit_return_expr(BlWord(nodes.ptr[last_expr].a)  nodes.ptr[last_expr].pos  true)
+                if not bl_bail {did_fallthrough_ret=true}
+            }
+        }
     }
 
     if sp_mode {

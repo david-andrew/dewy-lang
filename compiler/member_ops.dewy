@@ -271,34 +271,94 @@ member_lower_table=(parts:array<MemberLowered> index:MoveWord count:MoveWord):>i
         if has_text {loop text in t.texts {str_data(text);}}
         member_lower_layout(parts.ptr[0] count)
     }
-    loop rodata.length % 8 not=? 0 {rodata.push(0);}
-    let base=rodata.length
+    let pad0=(8 - (rodata.length & 7)) & 7
+    let base=rodata.length + pad0
     ro_starts.push(base);
     let width=parts.ptr[0].literals.length
     # Relative offsets refer only within this block, including fused workers.
-    let text_at=width * count * 8
+    let table_bytes=width * count * 8
+    let text_at=table_bytes
     let strings:array<string>=[]
-    loop row in [0..count) {
-        let literals=if index >=? 0 {parts.ptr[0].literals} else {parts.ptr[row].literals}
+    if index >=? 0 {
+        let lp0=parts.ptr[0].literals.ptr
+        let has_str=false
         loop j in [0..width) {
-            let literal=literals.ptr[j]
-            let value=if index >=? 0 {columns.ptr[j].ptr[row]} else {literal.value}
-            if literal.kind =? 0 {push_i64(@rodata value);}
-            else {
-                let text=name_of(value)
-                push_i64(@rodata text_at);
-                strings.push(text);
-                text_at += (24 + (text as array<uint8>).length + 1 + 7) // 8 * 8;
+            if lp0[j].kind not=? 0 {has_str=true; break}
+        }
+        if has_str {strings.reserve(count)}
+        loop row in [0..count) {
+            loop j in [0..width) {
+                if lp0[j].kind not=? 0 {
+                    let text=name_of(columns.ptr[j].ptr[row])
+                    strings.push(text)
+                    text_at += (24 + (text as array<uint8>).length + 1 + 7) & ~7
+                }
             }
         }
-    }
-    loop text in strings {
-        push_i64(@rodata -1);
-        push_i64(@rodata (text as array<uint8>).length);
-        push_i64(@rodata (text as array<uint8>).length + 1);
-        loop byte in (text as array<uint8>) {rodata.push(byte);}
-        rodata.push(0);
-        loop rodata.length % 8 not=? 0 {rodata.push(0);}
+        rodata.resize(base + text_at)
+        let rp=rodata.ptr + base
+        let wp=rp as ptr<int64>
+        let wi:MoveWord=0
+        let soff=table_bytes
+        let si:MoveWord=0
+        let sp=strings.ptr
+        loop row in [0..count) {
+            loop j in [0..width) {
+                if lp0[j].kind =? 0 {
+                    wp[wi]=columns.ptr[j].ptr[row]
+                } else {
+                    wp[wi]=soff
+                    let st=sp[si]
+                    si += 1
+                    let slen=(st as array<uint8>).length
+                    let sh=(rp + soff) as ptr<int64>
+                    sh[0]=-1
+                    sh[1]=slen
+                    sh[2]=slen + 1
+                    if slen >? 0 {mem_copy(rp + soff + 24 (st as array<uint8>).ptr slen)}
+                    soff += (24 + slen + 1 + 7) & ~7
+                }
+                wi += 1
+            }
+        }
+    } else {
+        loop row in [0..count) {
+            let lp=parts.ptr[row].literals.ptr
+            loop j in [0..width) {
+                if lp[j].kind not=? 0 {
+                    let text=name_of(lp[j].value)
+                    strings.push(text)
+                    text_at += (24 + (text as array<uint8>).length + 1 + 7) & ~7
+                }
+            }
+        }
+        rodata.resize(base + text_at)
+        let rp=rodata.ptr + base
+        let wp=rp as ptr<int64>
+        let wi:MoveWord=0
+        let soff=table_bytes
+        let si:MoveWord=0
+        let sp=strings.ptr
+        loop row in [0..count) {
+            let lp=parts.ptr[row].literals.ptr
+            loop j in [0..width) {
+                if lp[j].kind =? 0 {
+                    wp[wi]=lp[j].value
+                } else {
+                    wp[wi]=soff
+                    let st=sp[si]
+                    si += 1
+                    let slen=(st as array<uint8>).length
+                    let sh=(rp + soff) as ptr<int64>
+                    sh[0]=-1
+                    sh[1]=slen
+                    sh[2]=slen + 1
+                    if slen >? 0 {mem_copy(rp + soff + 24 (st as array<uint8>).ptr slen)}
+                    soff += (24 + slen + 1 + 7) & ~7
+                }
+                wi += 1
+            }
+        }
     }
     if fused_on {fz_note_raw(base 8);}
     return base

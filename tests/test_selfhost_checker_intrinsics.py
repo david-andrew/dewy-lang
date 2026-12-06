@@ -49,10 +49,11 @@ typed = (k: NK, t: int, flags: int = 0) -> int:
     if k == .ident and flags & 128 == 0:
         # (an unchecked name: a local of type t, bound in scope)
         drv_name += 1
-        loop xe_scope.syms.len() <= drv_name: xe_scope.syms.push(0)
-        xe_scope.syms[drv_name] = sym_of(.local, local_of(t, 1))
+        s = sym_of(.local, local_of(t, 1))
+        loop xe_scope.entries.len() <= drv_name: xe_scope.entries.push(ScopeEntry())
+        xe_scope.entries[drv_name].sym = i32(s)
         loop xe_scope.top.len() <= drv_name: xe_scope.top.push(-1)
-        xe_scope.top[drv_name] = drv_name
+        xe_scope.top[drv_name] = (drv_name << 32) | s
         named = node(.ident)
         nodes[named].name = i32(drv_name); nodes[named].flags = i32(flags)
         return named

@@ -89,7 +89,7 @@ EXTRA['check.jo']['prepare_value_helpers'] = '''prepare_value_helpers = () -> bo
         return true
     false
 '''
-EXTRA['check.jo']['scope_mark'] = 'scope_mark = () -> int: check_scopes.names.len()'
+EXTRA['check.jo']['scope_mark'] = 'scope_mark = () -> int: check_scopes.entries.len()'
 EXTRA['check.jo']['enter_module_context'] = 'enter_module_context = (m: int) -> bool: events.push("enter:{m}"); true'
 EXTRA['check.jo']['leave_module_context'] = 'leave_module_context = (m: int, entered: bool): events.push("leave:{m}:{entered}:{cx}")'
 EXTRA['decimals.jo']['decimal_wants'] = 'decimal_wants = (f: int) -> bool: f == hk_decimal'
@@ -135,7 +135,7 @@ hk_locals_snapshot: Local[]
 hk_prepare = ():
     prepare(); events = []
     ctxs = [FnCtx(floor=9)]; cx = -1; module_ctx = [0]
-    check_scopes.names = [1, 2]
+    check_scopes.entries = [ScopeEntry(name = 1), ScopeEntry(name = 2)]
     a = va_node(.int_lit, T_INT); b = va_node(.block, 0, [a])
     locals.push(Local(type=i32(T_BOOL)))
     fns = [FnInst(), FnInst(kind=FK_NORMAL), FnInst(kind=FK_INIT, mod=0, body=i32(b), locals=[1]), FnInst(kind=FK_INIT), FnInst(kind=1)]

@@ -72,11 +72,11 @@ db_terminates = (s: int) -> bool:
     nodes[s].ival != 0
 db_reset = (mark: int):
     events.push("reset:{mark}")
-    scopes.names.truncate(mark)
+    scopes.entries.truncate(mark)
 db_special = (s: int, code: int):
     events.push("special:{s}:{code}:{nodes[s].flags}")
     if code == 2: nodes[s].kind = .test_
-    if code == 4: scopes.names.push(s)
+    if code == 4: scopes.entries.push(ScopeEntry(name = i32(s)))
 db_assign = (s: int) -> bool:
     events.push("declares:{s}")
     db_declares
@@ -114,7 +114,7 @@ if_of = (other: bool = false, flags: int = 0) -> int:
     n
 run = (b: int, expected: int = 0, want: bool = false):
     r = bk_block(b, expected, want)
-    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{dv_block}:{dv_index}:{dv_flow_local}:{db_discarding}:{db_arm}:{scopes.names.len()}:{literal_last}:{xf_scope.names.len()}")
+    print("{b}:{r}:{nodes[b].type}:{nodes[b].aux}:{nodes[b].nlist}:{dv_block}:{dv_index}:{dv_flow_local}:{db_discarding}:{db_arm}:{scopes.entries.len()}:{literal_last}:{xf_scope.entries.len()}")
     print("  {events}")
     events = []
 prepare_blocks = ():

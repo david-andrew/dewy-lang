@@ -38,10 +38,10 @@ xf_finalize_host = (n: int) -> int:
 xf_block_host = (b: int, expected: int, value: bool, jumps: mut int) -> int:
     xf_jump += 1
     jumps = xf_jump
-    events.push("block:{b}:{expected}:{value}:{xf_scope.names.len()}:{xf_log.len()}")
+    events.push("block:{b}:{expected}:{value}:{xf_scope.entries.len()}:{xf_log.len()}")
     bits = nodes[b].ival
     if bits & 2 != 0: xf_log.push(locals.len() - 1)
-    if bits & 4 != 0: xf_scope.names.push(b)
+    if bits & 4 != 0: xf_scope.entries.push(ScopeEntry(name = i32(b)))
     if bits & 8 != 0: locals.push(Local())
     int(nodes[b].type)
 xf_returned_host = (changes: int, jumps: int, b: int):
@@ -52,11 +52,11 @@ xf_terminates_host = (s: int) -> bool:
     nodes[s].ival & 1 != 0
 xf_narrow_host = (c: int, holds: bool):
     events.push("narrow:{c}:{holds}")
-    xf_scope.names.push(c)
+    xf_scope.entries.push(ScopeEntry(name = i32(c)))
     locals.push(Local())
 xf_reset_host = (mark: int):
     events.push("reset:{mark}")
-    xf_scope.names.truncate(mark)
+    xf_scope.entries.truncate(mark)
 xf_restored: int[][]
 xf_restore_host = (changes: int):
     events.push("restore:{changes}")
@@ -134,12 +134,16 @@ branch = (cond: int, b: int, c: int = 0, stmt: bool = false, aux2: int = 0) -> i
     n = node(.if_, cond); nodes[n].b = i32(b); nodes[n].c = i32(c); nodes[n].op_ext = node_with_aux2(nodes[n].op_ext, i32(i32(aux2)))
     if stmt: nodes[n].flags = i32(16)
     n
+xf_scope_names = () -> int[]:
+    out: int[]
+    loop e in xf_scope.entries: out.push(int(e.name))
+    out
 run = (n: int, ex: int = 0):
     t = xf_if(n, ex)
-    print("if:{n}:{t}:{int(nodes[n].kind)}:{nodes[n].flags}:{xf_scope.names}:{xf_log}")
+    print("if:{n}:{t}:{int(nodes[n].kind)}:{nodes[n].flags}:{xf_scope_names()}:{xf_log}")
 run_let = (n: int, ex: int = 0):
     t = xf_iflet(n, ex)
-    print("let:{n}:{t}:{nodes[n].a}:{nodes[n].sym}:{xf_scope.names}:{xf_log}")
+    print("let:{n}:{t}:{nodes[n].a}:{nodes[n].sym}:{xf_scope_names()}:{xf_log}")
 prepare_conditionals = ():
     prepare()
     files.push(SrcFile(is_dewy = true))

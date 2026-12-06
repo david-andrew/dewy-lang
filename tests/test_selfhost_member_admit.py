@@ -189,8 +189,9 @@ main = ():
     # (identifiers visible in scope, by what they hold)
     bind = (nm: int, kind: SK, r: int):
         syms.push(Sym(kind=kind, ref=i32(r)))
-        check_scopes.syms.push(syms.len() - 1)
-        check_scopes.top[nm] = check_scopes.syms.len() - 1
+        idx = check_scopes.entries.len()
+        check_scopes.entries.push(ScopeEntry(name=i32(nm), sym=i32(syms.len() - 1), prev=check_scopes.top[nm]))
+        check_scopes.top[nm] = (idx << 32) | (syms.len() - 1)
     local_of = (t: int, flags: int) -> int:
         locals.push(Local(type=i32(t), flags=i32(flags)))
         locals.len() - 1
@@ -204,7 +205,7 @@ main = ():
     bind(81, .global, globals.len() - 1)
     bind(82, .fns, 0)
     loop nm in [61, 62, 63, 66, 70, 78, 64, 80, 81, 82, 150, 199]: syntax("ident {nm}", ident(nm, 3), false)
-    ctxs[0].floor = i32(check_scopes.syms.len())
+    ctxs[0].floor = i32(check_scopes.entries.len())
     syntax("below floor", ident(62, 3), false)
     ctxs[0].floor = 0
     vd = (nm: int, a: int, b: int) -> int:

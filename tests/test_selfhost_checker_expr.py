@@ -165,10 +165,10 @@ sym_of = (kind: SK, ref: int) -> int:
     syms.len() - 1
 # Name 2 bound in scope at index i, to symbol s.
 scoped = (s: int, at: int):
-    loop xe_scope.syms.len() <= at: xe_scope.syms.push(0)
-    xe_scope.syms[at] = s
+    loop xe_scope.entries.len() <= at: xe_scope.entries.push(ScopeEntry())
+    xe_scope.entries[at].sym = i32(s)
     loop xe_scope.top.len() <= 2: xe_scope.top.push(-1)
-    xe_scope.top[2] = at
+    xe_scope.top[2] = (at << 32) | s
 cached = (m: int, s: int, stamp: int):
     loop xe_at.len() <= 2: xe_at.push(0); xe_mods.push(0); xe_found.push(0)
     xe_at[2] = stamp; xe_mods[2] = m; xe_found[2] = s

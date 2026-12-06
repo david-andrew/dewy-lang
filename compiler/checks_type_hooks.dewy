@@ -26,7 +26,6 @@ from p"safe_paths.jo" import (ut_safe_name ut_safe_used)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_fields.dewy" import (CheckerFieldScope)
 from p"checker_results.dewy" import (CheckerResultCandidate)
-from p"checker_signature.dewy" import (CheckerSignatureScope)
 from p"checker_state.dewy" import (FnCtx FnSig psite_pause psite_resume prelude_sym)
 from p"checks_main.dewy" import (exit_code_field_type)
 from p"concurrency.jo" import (concurrency_first_ok_module concurrency_protocol_module concurrency_task_module concurrency_thread_module)
@@ -150,7 +149,7 @@ alias_enter=(d:int64 targs:array<int64>):>CheckerAliasScope=>$unsafe {
     if nodes.ptr[d].kind =? 'struct_' {
         loop i in [0..nkids(d)) {ref_holder_candidate(kid(d i))}
     }
-    ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "typedef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.names.length)))
+    ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "typedef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.entries.length)))
     cx=ctxs.length - 1
     let mark=scope_mark()
     push_type_params(d targs)
@@ -179,7 +178,7 @@ field_enter=(d:int64 si:int64):>CheckerFieldScope=>$unsafe {
     if nodes.ptr[d].kind =? 'struct_' {
         loop i in [0..nkids(d)) {ref_holder_candidate(kid(d i))}
     }
-    ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "fielddef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.names.length)))
+    ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "fielddef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.entries.length)))
     cx=ctxs.length - 1
     let mark=scope_mark()
     push_type_params(d targs)
@@ -234,11 +233,11 @@ field_intersection_error=(pos:int64 name:int64 a:int64 b:int64):>void=>{
 signature_resume=(decl:int64):>void=>$unsafe {
     if refine_deferred.length >? 0 and not refine_active and refine_deferred.has(TypeHookWord(node_mod(nodes.ptr[decl].op_ext))) and written_refinement(decl) {refine_resume(TypeHookWord(node_mod(nodes.ptr[decl].op_ext)))}
 }
-signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
+signature_enter=(decl:int64):>int64=>$unsafe {
     let saved=cx
     let dnd0=nodes.ptr + decl
     let parent=if dnd0[0].kind =? 'lambda' {cx} else {-1}
-    let mark=check_scopes.names.length
+    let mark=check_scopes.entries.length
     let floor=if parent >=? 0 {ctxs.ptr[parent].floor} else {int32<overflow='wrap'>(mark)}
     let doe=dnd0[0].op_ext
     let lbase=TypeHookWord(dnd0[0].list)
@@ -287,22 +286,28 @@ signature_enter=(decl:int64):>CheckerSignatureScope=>$unsafe {
     }
     # (dimensions later refinements can name: only a signature with a shaped parameter has any)
     if shaped and refine_active {ref_signature_dims_enter(decl)}
-    CheckerSignatureScope(saved mark)
+    (TypeHookWord(saved) << 32) | TypeHookWord(mark)
 }
-signature_leave=(scope:CheckerSignatureScope):>void=>{
+signature_leave=(scope:int64):>void=>{
+    let mark=TypeHookWord(int32<overflow='wrap'>(scope))
+    let saved=TypeHookWord(scope) >> 32
     if ref_signature_dims.length >? 0 {ref_signature_dims_leave()}
-    if check_scopes.names.length >? scope.mark {scope_reset(scope.mark)}
+    if check_scopes.entries.length >? mark {scope_reset(mark)}
     ctxs.pop();
-    cx=scope.context
+    cx=saved
 }
 signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
-    let sr0=TypeHookWord(sig.ret)
-    let all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
-    if all_prim {
-        let np0=sig.params.length
-        let pp0=sig.params.ptr
-        loop i in [0..np0) {
-            if pp0[i] >? TypeHookWord(tb_prim_hi) {all_prim=false; break}
+    let need_prim=error_context.length >? 0 or refine_active or effects_active
+    let all_prim=true
+    if need_prim {
+        let sr0=TypeHookWord(sig.ret)
+        all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
+        if all_prim {
+            let np0=sig.params.length
+            let pp0=sig.params.ptr
+            loop i in [0..np0) {
+                if pp0[i] >? TypeHookWord(tb_prim_hi) {all_prim=false; break}
+            }
         }
     }
     if not all_prim and error_context.length >? 0 and not has_flag(decl NF_EXTERN) and dewy_at(nodes.ptr[decl].pos) {

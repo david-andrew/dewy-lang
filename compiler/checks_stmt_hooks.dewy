@@ -88,7 +88,7 @@ from p"type_ops.dewy" import (dt is_soa is_values)
 from p"type_inference.dewy" import (tu_unify)
 from p"checker_values.dewy" import (values_init)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (files intern name_of pos_file)
+from p"util.jo" import (files intern name_of names pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_binding_inputs.dewy" import (binding_leaves check_binding_input)
 
@@ -521,7 +521,13 @@ empty_braces=(b:StmtHookWord):>bool=>$unsafe {
 }
 empty_braces_text=(nm:string):>string=>"`\{}` is an empty block, which gives no value: an empty dictionary is `[]` with its type, `let {nm}:dict<string int> = []`"
 # (`x!=y`, the C habit, now gives a name `x!`: bang_names.dewy)
-decl_bang_warning=(s:int64):>void=>{
+decl_bang_warning=(s:int64):>void=>$unsafe {
+    let nm=StmtHookWord(nodes.ptr[s].name)
+    if nm <=? 0 {return}
+    let hdr=(names.ptr as ptr<ptr<uint8>>)[nm]
+    if hdr =? (uint64(0) as ptr<uint8>) {return}
+    let n=(hdr as ptr<int64>)[1]
+    if n <? 2 or hdr[24 + n - 1] not=? b'!' {return}
     bang_assign_warning(s)
 }
 decl_error=(s:int64 t:int64 code:int64):>void=>$unsafe {

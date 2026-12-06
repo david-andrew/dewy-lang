@@ -78,23 +78,25 @@ ct_kind=(t:CTWord):>TK=>$unsafe {
 ct_noinline_noop=():>void=>{}
 let ct_noinline_hook:<():>void>=@ct_noinline_noop
 
-ct_resolve_tname_slow=(tn:CTWord named:CheckerTypeName):>CTWord=>$unsafe {
+ct_resolve_tname_slow=(tn:CTWord named:CTWord):>CTWord=>$unsafe {
     if tn <? 0 {ct_noinline_hook()}
-    if named.kind =? 5 {
+    let nkind=named >> 56
+    let nref=CTWord(int32<overflow='wrap'>(named))
+    if nkind =? 5 {
         if ct_nkids(tn) =? 0 {return decimal_type(ct_input[0].nodes[0].ptr[tn].pos)}
         if ct_nkids(tn) =? 1 and ct_resolve_type(ct_kid(tn   0)) =? ct_input[0].int_type[0] {return word_rational_type(ct_input[0].nodes[0].ptr[tn].pos)}
         resolve_type_error(8   tn   0)
     }
-    if named.kind =? 4 {return tb_mk_secret(ct_resolve_type(ct_kid(tn   0)))}
-    if named.kind =? 6 {
+    if nkind =? 4 {return tb_mk_secret(ct_resolve_type(ct_kid(tn   0)))}
+    if nkind =? 6 {
         ct_input[0].values[0] = true
         let elem=ct_resolve_type(ct_kid(tn   0))
         ct_input[0].values[0] = false
         return tb_mk_generator(elem)
     }
-    if named.kind =? 1 {
+    if nkind =? 1 {
         let targs:array<int64>=[]
-        let d=named.ref
+        let d=nref
         let nk=ct_nkids(tn)
         let nk2=ct_nkids2(d)
         loop i in [0..nk) {
@@ -103,15 +105,15 @@ ct_resolve_tname_slow=(tn:CTWord named:CheckerTypeName):>CTWord=>$unsafe {
         }
         return nominal_family(ca_resolve_alias(d   type_param_defaults(d targs)   ct_input[0].nodes[0].ptr[tn].pos))
     }
-    if named.kind =? 3 {
-        if ct_kind(named.ref) =? 'effect' {resolve_type_error(5   tn   0)}
+    if nkind =? 3 {
+        if ct_kind(nref) =? 'effect' {resolve_type_error(5   tn   0)}
         if ct_input[0].nodes[0].ptr[tn].nlist >? 0 {
-            if fixed_size_arg(tn) {return mk_fixed_checked(named.ref   fixed_size(ct_kid(tn   0))   ct_input[0].nodes[0].ptr[tn].pos)}
+            if fixed_size_arg(tn) {return mk_fixed_checked(nref   fixed_size(ct_kid(tn   0))   ct_input[0].nodes[0].ptr[tn].pos)}
             resolve_type_error(6   tn   0)
         }
-        return nominal_family(named.ref)
+        return nominal_family(nref)
     }
-    let d=named.ref
+    let d=nref
     let ntp=ct_nkids2(d)
     if ntp =? 0 and fixed_size_arg(tn) {
         return mk_fixed_checked(get_struct_inst(d   [])   fixed_size(ct_kid(tn   0))   ct_input[0].nodes[0].ptr[tn].pos)
@@ -247,8 +249,8 @@ ct_resolve_type_other=(tn:CTWord):>CTWord=>$unsafe {
             return policy_int(ct_resolve_type(CTWord(nd0[0].a)) iv pos)
         }
         ct_input[0].values[0] = false
-        let named=resolve_type_name(tn)
-        if named.kind =? 0 {return named.ref}
+        let named=CTWord(resolve_type_name(tn))
+        if (named >> 56) =? 0 {return named}
         return ct_resolve_tname_slow(tn named)
     }
     let values_ok=ct_input[0].values[0]
@@ -314,8 +316,8 @@ ct_resolve_type=(tn:CTWord):>CTWord=>$unsafe {
     let nd0=ct_input[0].nodes[0].ptr + tn
     if nd0[0].kind =? 'tname' and nd0[0].aux >=? 0 {
         ct_input[0].values[0] = false
-        let named=resolve_type_name(tn)
-        if named.kind =? 0 {return named.ref}
+        let named=CTWord(resolve_type_name(tn))
+        if (named >> 56) =? 0 {return named}
         return ct_resolve_tname_slow(tn named)
     }
     ct_resolve_type_other(tn)

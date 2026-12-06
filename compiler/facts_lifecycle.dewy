@@ -700,7 +700,7 @@ facts_finalize=():>void=>$unsafe {
         let seeds:array<[int64 int64 int64]>=[]
         loop f in dlist {
             if f <=? 0 or f >=? nf or fns.ptr[f].kind not=? FK_LAMBDA and fns.ptr[f].kind not=? FK_GENERATOR or fns.ptr[f].caps.length =? 0 or fns.ptr[f].body =? 0 or fn_in_lib(f) {continue}
-            if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f)) {continue}
+            if dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos) or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f)) {continue}
             let creator=fact_seed_creator(f)
             if creator >? 0 and creator <? nf and fns.ptr[creator].state =? 2 and not fn_in_lib(creator) {seeds.push([creator LifeWord(fns.ptr[f].decl) f])}
         }
@@ -795,7 +795,7 @@ facts_finalize=():>void=>$unsafe {
         fact_panic_collect=true
         if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
         let uniform_defer=not dir_obligations and not ide_on and not dir_forced and (exact_proof_demands.length =? 0 or not exact_proof_demands.has(f)) and dir_uniform_runtime(nodes.ptr[LifeWord(fns.ptr[f].body)].pos)
-        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f))) {
+        if (f <? 0 or f >=? nf or ffp[f] & uint8(2) =? uint8(0)) and not (result_active and result_contracts.has(LifeWord(fns.ptr[f].decl))) and not (proof_active and proof_decls.has(LifeWord(fns.ptr[f].decl))) and ownership_decls.length =? 0 and (loan_owners.length =? 0 or not loan_owners.has(f)) and (uniform_defer or not fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f))) {
             if not uniform_defer and fact_panic_collect {
                 fact_panic_sites[f]=fact_panic_pending
                 if fact_panic_pending.length >? 0 {fact_panic_pending=[]}
@@ -1204,7 +1204,7 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         fact_has_deferred=false
         fact_panic_collect=true
         fact_panic_pending=[]
-        let obliged=fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f))
+        let obliged=fact_obliged_fn(LifeWord(fns.ptr[f].body) fo_fn_has_alias(f) fo_fn_has_em(f))
         if not obliged and not fact_has_deferred {
             if fact_panic_collect {fact_panic_sites[f]=fact_panic_pending}
             fact_panic_collect=false
@@ -1285,8 +1285,8 @@ facts_discovery_bind=(collect:ptr<bool> deferred:ptr<bool> pending:ptr<array<int
 # Bit flags per NodeKind ordinal: 1=panic_site, 2=obligation_cand, 4=special(ident/lambda/parallel_region/binary),
 # 8=non_ident_need, 16=child_interesting(iso_child or bit 8), 32=binary, 64=assign
 let fo_kind_ready:bool=false
-let fo_kind_bits:array<uint8>=[]
-let fo_kind_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let fo_meta:array<uint16>=[]
+let fo_meta_p:ptr<uint16>=$unsafe (uint64(0) as ptr<uint16>)
 let fo_ident_tag:LifeWord=-1
 let fo_stk:array<int32>=[]
 let fo_stk_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
@@ -1297,28 +1297,33 @@ let fo_noinline_hook:<():>void>=@fo_noinline_noop
 
 fo_init_bits=():>void=>$unsafe {
     isolation_children('nil');
-    let tab=fill(uint8(0) 256)
+    let mtab=fill(uint16(0) 256)
     let tmp=[Node[kind='nil']]
     let tp=tmp.ptr as ptr<uint8>
-    tmp.ptr[0].kind='intrinsic';       tab.ptr[int64(tp[0])]=uint8(1 | 2 | 8)
-    tmp.ptr[0].kind='call';            tab.ptr[int64(tp[0])]=uint8(1 | 2 | 8)
-    tmp.ptr[0].kind='fnref';           tab.ptr[int64(tp[0])]=uint8(1 | 8)
-    tmp.ptr[0].kind='lambda';          tab.ptr[int64(tp[0])]=uint8(1 | 4 | 8)
-    tmp.ptr[0].kind='pair';            tab.ptr[int64(tp[0])]=uint8(1 | 8)
-    tmp.ptr[0].kind='partial';         tab.ptr[int64(tp[0])]=uint8(1 | 8)
-    tmp.ptr[0].kind='index';           tab.ptr[int64(tp[0])]=uint8(2)
-    tmp.ptr[0].kind='binary';          tab.ptr[int64(tp[0])]=uint8(4 | 32)
-    tmp.ptr[0].kind='assign';          tab.ptr[int64(tp[0])]=uint8(64)
-    tmp.ptr[0].kind='for_';            tab.ptr[int64(tp[0])]=uint8(2)
-    tmp.ptr[0].kind='conv';            tab.ptr[int64(tp[0])]=uint8(2)
-    tmp.ptr[0].kind='parallel_region'; tab.ptr[int64(tp[0])]=uint8(4 | 8)
-    tmp.ptr[0].kind='ident';           fo_ident_tag=int64(tp[0]); tab.ptr[fo_ident_tag]=uint8(4)
+    tmp.ptr[0].kind='intrinsic';       mtab.ptr[int64(tp[0])]=uint16(1 | 2 | 8)
+    tmp.ptr[0].kind='call';            mtab.ptr[int64(tp[0])]=uint16(1 | 2 | 8)
+    tmp.ptr[0].kind='fnref';           mtab.ptr[int64(tp[0])]=uint16(1 | 8)
+    tmp.ptr[0].kind='lambda';          mtab.ptr[int64(tp[0])]=uint16(1 | 4 | 8)
+    tmp.ptr[0].kind='pair';            mtab.ptr[int64(tp[0])]=uint16(1 | 8)
+    tmp.ptr[0].kind='partial';         mtab.ptr[int64(tp[0])]=uint16(1 | 8)
+    tmp.ptr[0].kind='index';           mtab.ptr[int64(tp[0])]=uint16(2)
+    tmp.ptr[0].kind='binary';          mtab.ptr[int64(tp[0])]=uint16(4 | 32)
+    tmp.ptr[0].kind='assign';          mtab.ptr[int64(tp[0])]=uint16(64)
+    tmp.ptr[0].kind='for_';            mtab.ptr[int64(tp[0])]=uint16(2)
+    tmp.ptr[0].kind='conv';            mtab.ptr[int64(tp[0])]=uint16(2)
+    tmp.ptr[0].kind='parallel_region'; mtab.ptr[int64(tp[0])]=uint16(4 | 8)
+    tmp.ptr[0].kind='ident';           fo_ident_tag=int64(tp[0]); mtab.ptr[fo_ident_tag]=uint16(4)
     let ip=iso_child_p
+    let mp=mtab.ptr
     loop i in [LifeWord(0)..LifeWord(256)) {
-        if ip[i] not=? int8(0) or (tab.ptr[i] & uint8(8)) not=? uint8(0) {tab.ptr[i] |= uint8(16)}
+        let ic=ip[i]
+        let lo=mp[i]
+        if ic not=? int8(0) or (lo & uint16(8)) not=? uint16(0) {lo |= uint16(16)}
+        let mhi:uint16=if ic <? int8(0) {uint16(7 | 16 | 32)} else {uint16(uint8<overflow='wrap'>(ic))}
+        mp[i]=lo | (mhi << uint16(8))
     }
-    fo_kind_bits=tab
-    fo_kind_p=fo_kind_bits.ptr
+    fo_meta=mtab
+    fo_meta_p=fo_meta.ptr
     fo_kind_ready=true
     if fo_ident_tag <? 0 {fo_noinline_hook()}
 }
@@ -1364,13 +1369,151 @@ fo_fn_has_alias=(f:LifeWord):>bool=>$unsafe {
     f >=? 0 and f <? fo_alias_fn.length and fo_alias_fn.ptr[f]
 }
 
-fact_obliged=(n0:LifeWord):>bool=>fact_obliged_fn(n0 true)
+let fo_em_fn:array<uint8>=[]
+let fo_em_scanned:LifeWord=0
+fo_sync_em=():>void=>$unsafe {
+    let n=LifeWord(exact_count_nodes.length)
+    if n =? fo_em_scanned {return}
+    if n <? fo_em_scanned {
+        fo_em_scanned=0
+        if fo_em_fn.length >? 0 {mem_set(fo_em_fn.ptr as ptr<uint8> 0 fo_em_fn.length)}
+    }
+    let i=fo_em_scanned
+    loop i <? n {
+        let ow=LifeWord(exact_count_nodes.ptr[i][1])
+        if ow >=? 0 {
+            if ow >=? fo_em_fn.length {fo_em_fn.resize(max(ow + 64 fns.length + 64))}
+            fo_em_fn.ptr[ow]=uint8(1)
+        }
+        i += 1
+    }
+    fo_em_scanned=n
+}
+fo_fn_has_em=(f:LifeWord):>bool=>$unsafe {
+    if exact_count_nodes.length =? 0 {return exact_owners.length =? 0 and exact_marks.length >? 0}
+    if LifeWord(exact_count_nodes.length) not=? fo_em_scanned {fo_sync_em()}
+    f >=? 0 and f <? fo_em_fn.length and fo_em_fn.ptr[f] not=? uint8(0)
+}
 
-fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
+fact_obliged=(n0:LifeWord):>bool=>fact_obliged_fn(n0 true true)
+
+fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
+    if nn0 <? -999999 {return fact_obliged_plain(0 0)}
+    let base:LifeWord=fo_stk_top
+    let stp=fo_stk_p
+    if base + 64 >? fo_stk_cap {stp=fo_stk_grow(base + 128)}
+    let top:LifeWord=base
+    let np=nodes.ptr
+    let lp=lists.ptr
+    let mp=fo_meta_p
+    let nn_lim=uint64<overflow='wrap'>(nn0 - 1)
+    let n=n0
+    loop true {
+        let nd=np + n
+        let meta:LifeWord=LifeWord(mp[int64((nd as ptr<uint8>)[0])])
+        if (meta & 5) not=? 0 and fact_panic_collect {
+            if (meta & 1) not=? 0 {
+                fo_push_panic(n)
+                np=nodes.ptr; lp=lists.ptr; nd=np + n
+            } else {
+                let k0=nd[0].kind
+                if k0 =? 'binary' {
+                    if nd[0].aux =? 1 {
+                        fo_push_panic(n)
+                        np=nodes.ptr; lp=lists.ptr; nd=np + n
+                    }
+                } else if k0 =? 'parallel_region' {discovery_collect[0]=false}
+            }
+        }
+        let mask:LifeWord=meta >> 8
+        if mask =? 0 {
+            if top <=? base {break}
+            top -= 1
+            n=LifeWord(stp[top])
+            continue
+        }
+        let need_ob=(meta & 2) not=? 0
+        if not need_ob and (meta & 96) not=? 0 and nd[0].aux =? 0 {
+            let op=LifeWord(nd[0].op_ext) & 255
+            if (meta & 32) not=? 0 {need_ob=op =? 61 or op =? 62 or op =? 67 or op =? 68}
+            else {need_ob=op =? 56 or op =? 57}
+        }
+        if need_ob {
+            fo_stk_top=top
+            let ob=fact_obligation_node(n)
+            np=nodes.ptr; lp=lists.ptr; nn_lim=uint64<overflow='wrap'>(LifeWord(nodes.length) - 1); nd=np + n
+            stp=fo_stk_p
+            if ob {
+                if fact_deferred_proving {fo_first_ob=n; fo_stk_top=base; return true}
+                let policy=dir_policy(nd[0].pos)
+                if policy =? DIR_STATIC or policy =? DIR_PROTOTYPE or dir_obligations or ide_on or dir_forced {fo_first_ob=n; fo_stk_top=base; return true}
+                np=nodes.ptr; lp=lists.ptr; nd=np + n
+                discovery_deferred[0]=true
+            }
+        }
+        let nk:LifeWord=if (mask & 16) not=? 0 {LifeWord(nd[0].nlist)} else {0}
+        let nk2:LifeWord=if (mask & 32) not=? 0 and (nd[0].op_ext >> uint32(8)) not=? uint32(0) {LifeWord(nkids2(n))} else {0}
+        if top + nk + nk2 + 4 >? fo_stk_cap {
+            stp=fo_stk_grow(top + nk + nk2 + 64)
+            np=nodes.ptr; lp=lists.ptr; nd=np + n
+        }
+        if nk2 >? 0 {
+            let i=nk2
+            loop i >? 0 {
+                i -= 1
+                let ch=LifeWord(kid2(n i))
+                if uint64<overflow='wrap'>(ch - 1) <? nn_lim {stp[top]=int32<overflow='wrap'>(ch); top += 1}
+            }
+            np=nodes.ptr; lp=lists.ptr; nd=np + n
+        }
+        if nk >? 0 {
+            let l0=LifeWord(nd[0].list)
+            let j=nk
+            loop j >? 0 {
+                j -= 1
+                let ch=LifeWord(lp[l0 + j])
+                if uint64<overflow='wrap'>(ch - 1) <? nn_lim and (mp[int64(((np + ch) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                    stp[top]=int32<overflow='wrap'>(ch); top += 1
+                }
+            }
+        }
+        if (mask & 4) not=? 0 {
+            let cc=LifeWord(nd[0].c)
+            if uint64<overflow='wrap'>(cc - 1) <? nn_lim and (mp[int64(((np + cc) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                stp[top]=int32<overflow='wrap'>(cc); top += 1
+            }
+        }
+        if (mask & 2) not=? 0 {
+            let cb=LifeWord(nd[0].b)
+            if uint64<overflow='wrap'>(cb - 1) <? nn_lim and (mp[int64(((np + cb) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                stp[top]=int32<overflow='wrap'>(cb); top += 1
+            }
+        }
+        if (mask & 1) not=? 0 {
+            let ca=LifeWord(nd[0].a)
+            if uint64<overflow='wrap'>(ca - 1) <? nn_lim and (mp[int64(((np + ca) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                n=ca
+                continue
+            }
+        }
+        if top <=? base {break}
+        top -= 1
+        n=LifeWord(stp[top])
+    }
+    fo_stk_top=base
+    false
+}
+
+fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
     let nn:LifeWord=nodes.length
     fo_first_ob=0
     if n0 <=? 0 or n0 >=? nn {return false}
     if not fo_kind_ready {fo_init_bits()}
+    let em_n:LifeWord=if not has_em or (exact_owners.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}
+    let has_nd=nd_mutable_signatures.length not=? 0
+    if not has_alias and not has_nd and em_n =? 0 {
+        return fact_obliged_plain(n0 nn)
+    }
     let base:LifeWord=fo_stk_top
     let stp=fo_stk_p
     let scap=fo_stk_cap
@@ -1379,19 +1522,17 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
     let np=nodes.ptr
     let lp=lists.ptr
     let locp=locals.ptr
-    let fbp=fo_kind_p
-    let icp=iso_child_p
+    let mp=fo_meta_p
     let ident_tag:LifeWord=if has_alias {fo_ident_tag} else {-1}
     let nn_lim=uint64<overflow='wrap'>(nn - 1)
-    let em_n:LifeWord=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}
     let em_p=exact_marks.ptr
     let pcollect=fact_panic_collect
-    let has_nd=nd_mutable_signatures.length not=? 0
     let n=n0
     loop true {
         let nd=np + n
         let rk:LifeWord=int64((nd as ptr<uint8>)[0])
-        let fb:LifeWord=LifeWord(fbp[rk])
+        let meta:LifeWord=LifeWord(mp[rk])
+        let fb:LifeWord=meta & 255
         if fb & 5 not=? 0 {
             if pcollect {
                 if fb & 1 not=? 0 {
@@ -1441,7 +1582,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
                 }
             }
         }
-        let mask:LifeWord=int64(icp[rk])
+        let mask:LifeWord=meta >> 8
         if mask =? 0 {
             if top <=? base {break}
             top -= 1
@@ -1470,7 +1611,6 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
                 discovery_deferred[0]=true
             }
         }
-        if mask <? 0 {mask=7 | 16 | 32}
         let nk:LifeWord=if mask & 16 not=? 0 {LifeWord(nd[0].nlist)} else {0}
         let nk2:LifeWord=if mask & 32 not=? 0 and (nd[0].op_ext >> uint32(8)) not=? uint32(0) {LifeWord(nkids2(n))} else {0}
         if top + nk + nk2 + 4 >? scap {
@@ -1496,7 +1636,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
                 if uint64<overflow='wrap'>(ch - 1) <? nn_lim {
                     let cnd=np + ch
                     let ck:LifeWord=int64((cnd as ptr<uint8>)[0])
-                    if (fbp[ck] & uint8(16)) not=? uint8(0) {
+                    if (mp[ck] & uint16(16)) not=? uint16(0) {
                         stp[top]=int32<overflow='wrap'>(ch); top += 1
                     } else if ck =? ident_tag and cnd[0].aux =? int32(1) {
                         let l=LifeWord(cnd[0].sym)
@@ -1512,7 +1652,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
             if uint64<overflow='wrap'>(cc - 1) <? nn_lim {
                 let cnd=np + cc
                 let ck:LifeWord=int64((cnd as ptr<uint8>)[0])
-                if (fbp[ck] & uint8(16)) not=? uint8(0) {
+                if (mp[ck] & uint16(16)) not=? uint16(0) {
                     stp[top]=int32<overflow='wrap'>(cc); top += 1
                 } else if ck =? ident_tag and cnd[0].aux =? int32(1) {
                     let l=LifeWord(cnd[0].sym)
@@ -1527,7 +1667,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
             if uint64<overflow='wrap'>(cb - 1) <? nn_lim {
                 let cnd=np + cb
                 let ck:LifeWord=int64((cnd as ptr<uint8>)[0])
-                if (fbp[ck] & uint8(16)) not=? uint8(0) {
+                if (mp[ck] & uint16(16)) not=? uint16(0) {
                     stp[top]=int32<overflow='wrap'>(cb); top += 1
                 } else if ck =? ident_tag and cnd[0].aux =? int32(1) {
                     let l=LifeWord(cnd[0].sym)
@@ -1542,7 +1682,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool):>bool=>$unsafe {
             if uint64<overflow='wrap'>(ca - 1) <? nn_lim {
                 let cnd=np + ca
                 let ck:LifeWord=int64((cnd as ptr<uint8>)[0])
-                if (fbp[ck] & uint8(16)) not=? uint8(0) {
+                if (mp[ck] & uint16(16)) not=? uint16(0) {
                     n=ca
                     continue
                 } else if ck =? ident_tag and cnd[0].aux =? int32(1) {

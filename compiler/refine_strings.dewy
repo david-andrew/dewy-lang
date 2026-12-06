@@ -5,24 +5,34 @@ from p"checker_services.dewy" import CheckerInternHost
 from p"node_store.dewy" import Node, node_mk, NODE_CHECKED
 
 let ref_set_hashes:array<int64>=[]
+let ref_set_next:array<int64>=[]
+let ref_set_head:dict<int64 int64>=dict<int64 int64>()
+let ref_set_hashed_len:int64=0
 
-ref_str_hash=(s:string):>int64=>$unsafe {
-    let n=(s as array<uint8>).length
-    let p=(s as array<uint8>).ptr
-    let h:int64<overflow='wrap'>=int64<overflow='wrap'>(0x811c9dc5) xor int64<overflow='wrap'>(n)
-    loop i in [0..n) {
-        h=(h xor int64<overflow='wrap'>(p[i])) * int64<overflow='wrap'>(0x01000193)
-    }
-    h
+ref_str_eq_raw=(ha:ptr<int64> hb:ptr<int64>):>bool=>$unsafe {
+    if ha =? hb {return true}
+    let la=if ha not=? (uint64(0) as ptr<int64>) {ha[1]} else {0}
+    let lb=if hb not=? (uint64(0) as ptr<int64>) {hb[1]} else {0}
+    if la not=? lb {return false}
+    if la =? 0 {return true}
+    __mem_eq((ha + 3) as ptr<uint8> (hb + 3) as ptr<uint8> la)
 }
 
 ref_set_sig=(values:array<string>):>int64=>$unsafe {
     let vn=values.length
-    let vp=values.ptr
+    let hp=values.ptr as ptr<ptr<int64>>
     let x:int64<overflow='wrap'>=0
     let sum:int64<overflow='wrap'>=0
     loop i in [0..vn) {
-        let h=int64<overflow='wrap'>(ref_str_hash(vp[i]))
+        let hdr=hp[i]
+        let n=if hdr not=? (uint64(0) as ptr<int64>) {hdr[1]} else {0}
+        let h:int64<overflow='wrap'>=int64<overflow='wrap'>(0x811c9dc5) xor int64<overflow='wrap'>(n)
+        if n >? 0 {
+            let p=(hdr + 3) as ptr<uint8>
+            loop k in [0..n) {
+                h=(h xor int64<overflow='wrap'>(p[k])) * int64<overflow='wrap'>(0x01000193)
+            }
+        }
         x=x xor h
         sum=sum + h
     }
@@ -30,33 +40,86 @@ ref_set_sig=(values:array<string>):>int64=>$unsafe {
 }
 
 # The owner lends all published arenas. Preserve first-spelled set order and
-# the existing O(S * M^2) membership search; only a new set calls the host.
+# hash-bucketed membership lookup; only a new set calls the host.
 ref_string_set_type=(@sets:array<array<string>> @set_types:array<int64> @types:array<TypeInfo> @structs:array<StructInfo> @variants:array<Variant> @host:CheckerInternHost field_count:int64 values:array<string>):>int64=>$unsafe {
     let id:int64=0
     let vn=values.length
-    let vp=values.ptr
     let vh=ref_set_sig(values)
-    if ref_set_hashes.length not=? sets.length {
+    let sn=sets.length
+    if ref_set_hashes.length not=? sn {
         ref_set_hashes.clear()
-        loop i in [0..sets.length) {ref_set_hashes.push(ref_set_sig(sets.ptr[i]))}
+        ref_set_next.clear()
+        if ref_set_head.length >? 0 {ref_set_head.clear()}
+        ref_set_hashed_len=0
+        loop i in [0..sn) {
+            ref_set_hashes.push(if i =? 0 {0} else {ref_set_sig(sets.ptr[i])})
+        }
     }
-    let hp=ref_set_hashes.ptr
-    loop i in [1..sets.length) {
-        if hp[i] not=? vh {continue}
-        let si=sets.ptr[i]
-        if si.length =? vn {
-            let sp=si.ptr
-            let same=true
-            loop j in [0..vn) {
-                if sp[j] not=? vp[j] {same=false; break}
-            }
-            if not same {
-                same=true
+    let vhp=values.ptr as ptr<ptr<int64>>
+    if sn <=? 32 {
+        let hp=ref_set_hashes.ptr
+        loop i in [1..sn) {
+            if hp[i] not=? vh {continue}
+            let si=sets.ptr[i]
+            if si.length =? vn {
+                let shp=si.ptr as ptr<ptr<int64>>
+                let same=true
                 loop j in [0..vn) {
-                    if not si.contains(vp[j]) {same=false; break}
+                    if not ref_str_eq_raw(shp[j] vhp[j]) {same=false; break}
                 }
+                if not same {
+                    same=true
+                    loop j in [0..vn) {
+                        let target=vhp[j]
+                        let found=false
+                        loop k in [0..vn) {
+                            if ref_str_eq_raw(shp[k] target) {found=true; break}
+                        }
+                        if not found {same=false; break}
+                    }
+                }
+                if same {id=i; break}
             }
-            if same {id=i; break}
+        }
+    } else {
+        if ref_set_hashed_len not=? sn {
+            ref_set_next.clear()
+            if ref_set_head.length >? 0 {ref_set_head.clear()}
+            let hp=ref_set_hashes.ptr
+            ref_set_next.reserve(sn + 16)
+            ref_set_next.push(0)
+            loop i in [1..sn) {
+                let hi=hp[i]
+                let prev=ref_set_head.get(hi 0)
+                ref_set_next.push(prev)
+                ref_set_head[hi]=i
+            }
+            ref_set_hashed_len=sn
+        }
+        let cur=ref_set_head.get(vh 0)
+        let np=ref_set_next.ptr
+        loop cur >? 0 {
+            let si=sets.ptr[cur]
+            if si.length =? vn {
+                let shp=si.ptr as ptr<ptr<int64>>
+                let same=true
+                loop j in [0..vn) {
+                    if not ref_str_eq_raw(shp[j] vhp[j]) {same=false; break}
+                }
+                if not same {
+                    same=true
+                    loop j in [0..vn) {
+                        let target=vhp[j]
+                        let found=false
+                        loop k in [0..vn) {
+                            if ref_str_eq_raw(shp[k] target) {found=true; break}
+                        }
+                        if not found {same=false; break}
+                    }
+                }
+                if same {id=cur; break}
+            }
+            cur=np[cur]
         }
     }
     if id =? 0 {
@@ -64,6 +127,12 @@ ref_string_set_type=(@sets:array<array<string>> @set_types:array<int64> @types:a
         set_types.push(0)
         ref_set_hashes.push(vh)
         id=sets.length - 1
+        if ref_set_hashed_len =? sn and sn >? 32 {
+            let prev=ref_set_head.get(vh 0)
+            ref_set_next.push(prev)
+            ref_set_head[vh]=id
+            ref_set_hashed_len=id + 1
+        }
     }
     if set_types.ptr[id] not=? 0 {return set_types.ptr[id]}
     let vs=sets.ptr[id]

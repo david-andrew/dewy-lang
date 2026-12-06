@@ -1135,10 +1135,12 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                             continue
                         }
                         if ind >? top_ind {
-                            let ilen=LexScanWord(lx_indents.length)
-                            if ilen <? LexScanWord(cap(lx_indents)) and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
-                                __set_len(lx_indents ilen + 1)
-                                lx_indents.ptr[ilen]=ind
+                            let ip=lx_indents.ptr
+                            let ih=(ip as ptr<int64>) - 3
+                            let ilen=LexScanWord(ih[1])
+                            if ih[0] =? 1 and ilen <? LexScanWord(ih[2]) and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
+                                ih[1]=int64(ilen + 1)
+                                ip[ilen]=ind
                                 lx_top_indent=ind
                                 if (sl as LexScanUWord) >? (base as LexScanUWord) {
                                     let lk=((sl - 4) as ptr<uint8>)[0]
@@ -1162,9 +1164,11 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
                                 continue
                             }
                         } else {
-                            let ilen=LexScanWord(lx_indents.length)
-                            if ilen >=? 2 and lx_indents.ptr[ilen - 2] =? ind and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
-                                __set_len(lx_indents ilen - 1)
+                            let ip=lx_indents.ptr
+                            let ih=(ip as ptr<int64>) - 3
+                            let ilen=LexScanWord(ih[1])
+                            if ih[0] =? 1 and ilen >=? 2 and ip[ilen - 2] =? ind and ((sl + 8) as LexScanUWord) <=? (lx_slots_guard as LexScanUWord) {
+                                ih[1]=int64(ilen - 1)
                                 lx_top_indent=ind
                                 if (sl as LexScanUWord) >? (base as LexScanUWord) {
                                     let lk=((sl - 4) as ptr<uint8>)[0]
@@ -1327,24 +1331,51 @@ lx_init_caches_slow=():>void=>$unsafe {
 }
 
 let lx_pad_buf:array<uint8>=[]
+let lx_pad_src:string=""
+let lx_pad_n:LexScanWord=0
+
+lx_pad_copy_slow=(src:string n:LexScanWord):>void=>$unsafe {
+    if n <? -999999 {lx_pad_copy_slow(src 0); return}
+    let need:LexScanWord=n + 16
+    if cap(lx_pad_buf) <? need {lx_pad_buf.reserve(need)}
+    __set_len(lx_pad_buf need)
+    let pp=lx_pad_buf.ptr
+    mem_copy(pp lx_p n)
+    mem_set(pp + n uint8(0) 16)
+    lx_pad_src=src
+    lx_pad_n=n
+    lx_p=pp
+}
+
+lx_refresh_caches_slow=():>void=>$unsafe {
+    if lx_kw_n <? -999999 {lx_refresh_caches_slow(); return}
+    lx_kw_p=kw_tok.ptr
+    lx_kw_n=LexScanWord(kw_tok.length)
+    lx_nsp=name_tab.ptr
+    lx_nhp=name_hash.ptr
+    lx_ntp=names.ptr as ptr<ptr<uint8>>
+    lx_nmask=LexScanWord(name_tab.length) - 1
+    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or ((lx_ic_dirty or lx_id1_sample_id >? 0) and (names.length <? lx_ic_min_len or lx_kw_p not=? lx_ic_kw_p or lx_kw_n not=? lx_ic_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)))) {
+        lx_init_caches_slow()
+    }
+}
 
 # A requested byte span retains its original source positions (lazy bodies).
 lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array<Token>=>$unsafe {
     lx_file=file
-    lx_src=src
-    lx_p=(src as array<uint8>).ptr
+    let sp=(src as array<uint8>).ptr
+    if (lx_src as array<uint8>).ptr not=? sp {lx_src=src}
+    lx_p=sp
     # (a nil string, the zero value, has no bytes and no 0 after them: the empty text's do)
     if lx_p =? (uint64(0) as ptr<uint8>) {lx_p=("" as array<uint8>).ptr}
     lx_n=(src as array<uint8>).length
     if stop >=? 0 {lx_n=stop}
     if lx_n >? 0 and cap(src as array<uint8>) <? lx_n + 16 {
-        let need:LexScanWord=LexScanWord(lx_n) + 16
-        if cap(lx_pad_buf) <? need {lx_pad_buf.reserve(need)}
-        __set_len(lx_pad_buf need)
-        let pp=lx_pad_buf.ptr
-        mem_copy(pp lx_p lx_n)
-        mem_set(pp + lx_n uint8(0) 16)
-        lx_p=pp
+        if (lx_pad_src as array<uint8>).ptr =? sp and lx_pad_n =? lx_n {
+            lx_p=lx_pad_buf.ptr
+        } else {
+            lx_pad_copy_slow(src lx_n)
+        }
     }
     lx_i=begin
     # (about a token per five bytes of source; in a library file the bodies are mostly skipped)
@@ -1353,22 +1384,28 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     lx_toks=lx_tok_pool
     lx_tok_pool=[]
     if cap(lx_toks) <? ncap {lx_toks.reserve(ncap)}
-    ncap=LexScanWord(cap(lx_toks))
-    __set_len(lx_toks ncap)
-    lx_slots=lx_toks.ptr
+    let tp=lx_toks.ptr
+    let th=(tp as ptr<int64>) - 3
+    ncap=LexScanWord(th[2])
+    th[1]=int64(ncap)
+    lx_slots=tp
     lx_count=0
     lx_cap=ncap
     lx_cap_guard=ncap - 2
-    if cap(lx_indents) <? 16 {lx_indents.reserve(16)}
-    __set_len(lx_indents 1)
-    lx_indents.ptr[0]=0
+    if lx_indents.length not=? 1 or cap(lx_indents) <? 16 {
+        if cap(lx_indents) <? 16 {lx_indents.reserve(16)}
+        __set_len(lx_indents 1)
+        lx_indents.ptr[0]=0
+    }
     if lx_lazy {lx_decl_reset()}
     lx_line_tok0=0
     lx_tab_indent=false
     lx_space_indent=false
-    if cap(lx_ctx) <? 64 {lx_ctx.reserve(64)}
-    __set_len(lx_ctx 1)
-    lx_ctx.ptr[0]=3
+    if lx_ctx.length not=? 1 or cap(lx_ctx) <? 64 {
+        if cap(lx_ctx) <? 64 {lx_ctx.reserve(64)}
+        __set_len(lx_ctx 1)
+        lx_ctx.ptr[0]=3
+    }
     if lx_op_mode =? (uint64(0) as ptr<uint8>) {
         if kw_tok.length =? 0 {init_keywords()}
         if lx_cls =? (uint64(0) as ptr<uint8>) {lx_init_classes()}
@@ -1389,8 +1426,10 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
             lx_top_indent=sp0
             if sp0 >? 0 {
                 lx_space_indent=true
-                __set_len(lx_indents 2)
-                lx_indents.ptr[1]=sp0
+                let ip=lx_indents.ptr
+                let ih=(ip as ptr<int64>) - 3
+                ih[1]=2
+                ip[1]=sp0
                 let sl0=lx_slots as ptr<uint64>
                 sl0[0]=2
                 sl0[1]=LexScanUWord(lx_at + q1)
@@ -1406,20 +1445,13 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     }
     lx_cap_guard=LexScanWord(lx_cap) - 2
     lx_slots_guard=lx_slots + lx_cap_guard
-    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or lx_ic_dirty or (names.ptr as ptr<ptr<uint8>>) not=? lx_ntp or name_tab.ptr not=? lx_nsp or LexScanWord(names.length) not=? lx_ic_min_len or LexScanWord(kw_tok.length) not=? lx_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)) {
-        lx_kw_p=kw_tok.ptr
-        lx_kw_n=LexScanWord(kw_tok.length)
-        lx_nsp=name_tab.ptr
-        lx_nhp=name_hash.ptr
-        lx_ntp=names.ptr as ptr<ptr<uint8>>
-        lx_nmask=LexScanWord(name_tab.length) - 1
-        if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or ((lx_ic_dirty or lx_id1_sample_id >? 0) and (names.length <? lx_ic_min_len or lx_kw_p not=? lx_ic_kw_p or lx_kw_n not=? lx_ic_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)))) {
-            lx_init_caches_slow()
-        }
+    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or lx_ic_dirty or (names.ptr as ptr<ptr<uint8>>) not=? lx_ntp or name_tab.ptr not=? lx_nsp or LexScanWord(names.length) <? lx_ic_min_len or LexScanWord(kw_tok.length) not=? lx_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)) {
+        lx_refresh_caches_slow()
     }
-    lx_ctx_p=lx_ctx.ptr
-    lx_ctx_n=lx_ctx.length
-    lx_ctx_cap=cap(lx_ctx)
+    let ch=(lx_ctx.ptr as ptr<int64>) - 3
+    lx_ctx_p=ch + 3
+    lx_ctx_n=ch[1]
+    lx_ctx_cap=ch[2]
     lex_scan_loop(lx_p lx_i lx_n lx_op_mode lx_at)
     lx_ic_min_len=names.length
     if lx_ctx_n >? 1 {
@@ -1447,7 +1479,8 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
             }
         }
         if nded_eof >? 0 {
-            __set_len(lx_indents 1)
+            let ih2=(lx_indents.ptr as ptr<int64>) - 3
+            ih2[1]=1
             loop d in [0..nded_eof) {
                 let dd=slots + (cnt << 2)
                 dd[0]=3
@@ -1475,12 +1508,21 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
         if LexScanWord(lx_cap) - LexScanWord(lx_count) <? LX_SPARE {
             lx_cap=LexScanWord(lx_count) + LX_SPARE
             if cap(lx_toks) <? lx_cap {lx_toks.reserve(lx_cap)}
-            __set_len(lx_toks lx_cap)
-            lx_slots=lx_toks.ptr
+            let tp2=lx_toks.ptr
+            let th2=(tp2 as ptr<int64>) - 3
+            th2[1]=int64(lx_cap)
+            lx_slots=tp2
         }
     }
-    mem_set((lx_slots + lx_count) as ptr<uint8> 0 LX_SPARE * size_of<Token>)
-    __set_len(lx_toks lx_count)
+    let zq=(lx_slots + lx_count) as ptr<uint64>
+    if LX_SPARE =? 8 {
+        zq[0]=0; zq[4]=0; zq[8]=0; zq[12]=0
+        zq[16]=0; zq[20]=0; zq[24]=0; zq[28]=0
+    } else {
+        mem_set(zq as ptr<uint8> 0 LX_SPARE * size_of<Token>)
+    }
+    let th3=(lx_slots as ptr<int64>) - 3
+    th3[1]=int64(lx_count)
     lx_slots=uint64(0) as ptr<Token>
     let out=lx_toks
     lx_toks=[]
