@@ -5035,7 +5035,9 @@ A path built from the command line with no reference point (`p(argv[1])`,
 `p"{name}"` where `name` came from `argv`) is a warning: `p` starts at the
 file's folder, not where the program was run. The fix, which the editor
 applies, is `p"{cwd}/{argv[1]}"`. `p"{text}"` is the preferred spelling of
-`p(text)`.
+`p(text)`. `$no_file_relative_argv_paths` (provisional spelling, part of `$bulletproof`)
+in a module, function or block makes it an error there; `=false` opts a nested
+scope out.
 
 The methods follow Python's `pathlib`. The lexical ones read only the text:
 `name`, `stem`, `suffix` (with its dot; `.bashrc` has none), `parent`, `parts` (a
@@ -6666,8 +6668,9 @@ not classify is rejected there. `$realtime` is reserved for a stronger future bu
 (described with waiting tasks), `$finite_floats`,
 `$no_deadlocks`, and each assumption the compiler can be told not to make
 (`$no_assumed_bounds`, `$assume_local_asserts = false`, `$confine_external_paths`; the list is
-docs/design/assumptions.md), and `$no_implicitly_ignored_errors`, which makes a bare call that
-may fail an error instead of a warning.
+docs/design/assumptions.md), `$no_implicitly_ignored_errors`, which makes a bare call that
+may fail an error instead of a warning, and `$no_file_relative_argv_paths`, which does the same
+for a path built from the command line with no reference point.
 
 ## Modules and games
 
