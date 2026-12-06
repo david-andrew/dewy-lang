@@ -44,8 +44,8 @@ changes. Wall clock only on a quiet pinned machine or a CI runner. Kernels:
    (`bench --baseline`; waive with `bench: accept <reason>`). The push family is
    reopened: arena reached 1.42×; the last large saving needs an arena-residency
    proof. Default builds already inline known callbacks (checked 11-20). Dictionaries
-   (12-06, measured): library-only changes bound under 1.5×; the gains are codegen
-   (check-then-update fusion 1.30× on dict_words, baseline fast paths), queued for Neon.
+   (12-06): codegen fusion + baseline fast paths landed (6c93651d8): dict_words 1.50×
+   default / 1.45× release, graph 1.10×.
 5. **Decided surface still to build** ([decisions.md](docs/design/decisions.md)):
    the rest of the time system (decided parts built 11-30; the rest waits on D29, D31,
    D35, D37, D47, D52); D17 done (one nesting level, 12-01); examples needing `$runtime_checks`: none of 32 (11-29: handle validity, `h in? c`
