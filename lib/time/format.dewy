@@ -356,6 +356,7 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
     let yday:int64=0
     let has_month=false
     let has_day=false
+    let hour_is_twelve=false
     let at:int64=0
     loop at <? bytes.length {
         let b=_canon(int64(bytes[at]))
@@ -450,18 +451,24 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
                 if v <? 1 {return ParseError["'{text}' has day {v} of the year, which counts from 1"]}
                 yday=v
             }
-            else if b =? 72 {r.hour=v}
+            else if b =? 72 {
+                r.hour=v
+                hour_is_twelve=false
+            }
             else if b =? 107 {
                 if v <? 1 or v >? 24 {return ParseError["'{text}' has hour {v}, which `k` reads as 1 to 24"]}
                 r.hour=v%24
+                hour_is_twelve=false
             }
             else if b =? 75 {
                 if v >? 11 {return ParseError["'{text}' has hour {v}, which `K` reads as 0 to 11"]}
                 r.hour=v
+                hour_is_twelve=true
             }
             else if b =? 104 {
                 if v <? 1 or v >? 12 {return ParseError["'{text}' has hour {v}, which `h` reads as 1 to 12"]}
                 r.hour=if v =? 12 {0} else {v}
+                hour_is_twelve=true
             }
             else if b =? 109 {r.minute=v}
             else {r.second=v}
@@ -469,7 +476,12 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
         at=at+count
     }
     if c.at not=? (text as array<uint8>).length {return ParseError["'{text}' has more than `{pattern}` reads"]}
-    if r.afternoon =? 1 {r.hour=r.hour+12}
+    if hour_is_twelve {
+        if r.afternoon =? 1 {r.hour=r.hour+12}
+    } else if r.afternoon >=? 0 and r.hour <=? 23 {
+        let is_pm=r.hour >=? 12
+        if is_pm not=? (r.afternoon =? 1) {return _bad(text pattern if is_pm {"PM"} else {"AM"})}
+    }
     if yday >? 0 {
         let start=days_from_civil(r.year 1 1)
         let length=(days_from_civil(r.year+1 1 1)-start).to_int64() ?? 0
