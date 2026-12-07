@@ -19,7 +19,7 @@ from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source)
 from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_store)
 from p"exact_fact_transfer.dewy" import (exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
-from p"facts.jo" import (fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
+from p"facts.jo" import (fact_requests fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SELF_INDEX FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh fact_preread fact_selected fact_selected_rows fact_sum_source fact_unknown)
 from p"facts_arrays.dewy" import (fact_array_call fact_array_call_check fact_array_get fact_array_get_call fact_single_bcast_call fact_slice_elements)
@@ -289,7 +289,7 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if opt_release {return fact_capture_math(n @s)}
     }
     if not s.live {
-        if refine_owners.length >? 0 or (fact_speculating =? 0 and exact_marks.length >? 0) {return fact_capture_value_body(n @s 0)}
+        if refine_owners.length >? 0 or (fact_speculating =? 0 and (exact_marks.length >? 0 or fact_requests.length >? 0)) {return fact_capture_value_body(n @s 0)}
         return 0
     }
     let mark:CaptureWord=0
@@ -611,7 +611,7 @@ fact_capture_value_slow=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n =? 0 {return 0}
     if not s.live {
-        if refine_owners.length >? 0 or (fact_speculating =? 0 and exact_marks.length >? 0) {return fact_capture_value_body(n @s 0)}
+        if refine_owners.length >? 0 or (fact_speculating =? 0 and (exact_marks.length >? 0 or fact_requests.length >? 0)) {return fact_capture_value_body(n @s 0)}
         return 0
     }
     let mark:CaptureWord=0
@@ -874,6 +874,13 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if (et =? T_STR or tkind(et) =? 'array') and s.projections.length <? FACT_CAP {
                 fact_add_projection(@s FactProjection(value FACT_ELEMENT_SAME_LENGTH false fact_project(@s element (-1) false T_INT)))
             }
+            if fact_scalar(et) and is_int(et) and et not=? T_U64 and (fact_slice.index_demands.length >? 0 or fact_summary_owner not=? 0) and s.projections.length <? FACT_CAP {
+                let eb=fact_bound(s element)
+                if not eb.wide and eb.lo >=? 0 and (eb.hi =? 0 or fact_bound(s size).hi =? 0 or fact_compare(s 'lt' element size) =? 1) {
+                    fact_hull_owner=fact_owner
+                    fact_add_projection(@s FactProjection(value FACT_SELF_INDEX false fact_constant(@s 1)))
+                }
+            }
         }
         return value
     }
@@ -919,6 +926,24 @@ fc_array=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             }
             # (`["key:value" "x"]`: every element is ASCII text, as a loop over it reads)
             if ascii and fact_slot(s value) >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(value FACT_ELEMENT_ASCII false fact_constant(@s 1)))}
+            # An integer array literal whose every element is proven in `[0, length)`
+            # (including empty `[]`) carries `FACT_SELF_INDEX` when demanded. O(elements).
+            if (fact_slice.index_demands.length >? 0 or fact_summary_owner not=? 0) and tkind(fact_type(ntype(n))) =? 'array' and fact_slot(s value) >=? 0 and s.projections.length <? FACT_CAP {
+                let et=fact_type(telem(fact_type(ntype(n))))
+                if fact_scalar(et) and is_int(et) and et not=? T_U64 {
+                    let self_ok=true
+                    let elen=elements.length
+                    loop v in elements {
+                        if v =? 0 {self_ok=false; break}
+                        let vb=fact_bound(s v)
+                        if vb.wide or vb.lo <? 0 or vb.hi >=? elen {self_ok=false; break}
+                    }
+                    if self_ok {
+                        fact_hull_owner=fact_owner
+                        fact_add_projection(@s FactProjection(value FACT_SELF_INDEX false fact_constant(@s 1)))
+                    }
+                }
+            }
             fact_pending.truncate(pending)
         }
         return value
@@ -2194,6 +2219,13 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         else if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false size))}
         if plain and id =? IN.push {
+            if fact_projection_find(s base FACT_SELF_INDEX false) >=? 0 and position not=? 0 and s.projections.length <? FACT_CAP {
+                let pb=fact_bound(s position)
+                if not pb.wide and pb.lo >=? 0 and (fact_compare(s 'le' position length) =? 1 or fact_compare(s 'lt' position size) =? 1) {
+                    fact_hull_owner=fact_owner
+                    fact_add_projection(@s FactProjection(fresh FACT_SELF_INDEX false fact_constant(@s 1)))
+                }
+            }
             loop selector in [FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET] {
                 let held=fact_projection_find(s base selector false)
                 if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh selector false s.projections[held].value))}
@@ -3619,7 +3651,7 @@ fc_shared_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 }
 fc_unreachable_ret=(n:CaptureWord):>int64=>$unsafe {
     if n <? -999999 {return fc_unreachable_ret(0)}
-    if refine_owners.length >? 0 or exact_marks.length >? 0 {fact_refinements_unreachable(n)}
+    if refine_owners.length >? 0 or exact_marks.length >? 0 or fact_requests.length >? 0 {fact_refinements_unreachable(n)}
     0
 }
 fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {

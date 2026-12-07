@@ -82,7 +82,7 @@ from p"isolation_ops.dewy" import (iso_child_p isolation_children)
 from p"nd_contracts.jo" import (nd_mutable_handle)
 
 from p"directives.jo" import (dir_assumed_bounds_any)
-from p"ast.jo" import (RANGE_EXHAUSTION)
+from p"ast.jo" import (RANGE_EXHAUSTION UNPACK_OBLIGATION)
 from p"facts_forks.dewy" import (fact_key_callback fact_parallel_array fact_regex_replace_callback)
 from p"facts_library.dewy" import (fact_gpu_index_call fact_nonempty_call)
 from p"types.jo" import (T_MATH_INT is_int prune)
@@ -233,7 +233,8 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_probe_on or fact_query or wit_tentative {return}
     let has_ref=refine_owners.has(fact_owner)
     let has_exact=exact_stores.length >? 0
-    if not has_ref and not has_exact {return}
+    let has_req=fact_requests.length >? 0
+    if not has_ref and not has_exact and not has_req {return}
     let work:array<int64>=[root]
     loop work.length >? 0 {
         let n=work.pop()
@@ -244,6 +245,14 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
         if has_ref and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
             if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
             fact_validated[n]=true
+        }
+        if has_req and nodes.ptr[n].kind =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.assert)) and node_aux2(nodes.ptr[n].op_ext) =? int32(UNPACK_OBLIGATION) {
+            if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
+            fact_validated[n]=true
+            if not fact_try_active {
+                nodes.ptr[n].aux=int32(int64(IN.static_assert))
+                set_list(n [])
+            }
         }
         if has_exact and exact_has_store(n) and not exact_decided(n) {
             if fact_try_active {fact_try_note_exm(n exact_marks.ptr[n])}
