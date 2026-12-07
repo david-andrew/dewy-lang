@@ -1109,7 +1109,7 @@ required width cannot be bounded by facts is a compile error. For a left shift
 or power, guard the count/exponent, compute in explicit `int`, or choose an
 overflow policy type. Plain `int64` shifts and powers can use arbitrary precision
 when their count or exponent is not statically bounded. A bounded expression uses
-statically sized words even when its intermediate exceeds the eventual store. Floating types are `float32` and `float64`; text is `string`. The
+statically sized words even when its intermediate exceeds the eventual store. Floating types are `float32` and `float64`; text is `string`. Byte literals spell a single `uint8` (`b'a'`) or an `array<uint8>` (`b"..."`), and `bytes as string ?? ""` decodes UTF-8 with a fallback (see **Loops, text and optional values** below). The
 implementation's short names (`i64`, `u8`, `f64`, `str`, `byte`) are rejected. Literals in an explicit
 numeric context must fit that type exactly. A call parameter supplies that context
 to `if` and `match` branch values, just as a binding annotation does. In `=?`
@@ -6264,7 +6264,9 @@ printl(caption)
 Standard escapes include `\n`, `\r`, `\t`, `\0`, `\a`, `\b`, `\v`, `\f`,
 backslash, quotes and braces. A backslash immediately followed by a newline
 continues the string without that newline. Interpolations can contain nested
-strings, blocks and comments.
+strings, blocks and comments. For raw byte literals (`b'a'` as `uint8`, `b"..."`
+as `array<uint8>`) and UTF-8 decoding (`bytes as string | none`,
+`bytes as string ?? ""`), see the `bytes(...)` section below.
 
 `#` begins a line comment; `#{` and `}#` delimit a block comment, which nests and
 may span lines. Comment markers inside strings are string contents. A
