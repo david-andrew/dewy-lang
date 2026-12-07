@@ -1,0 +1,66 @@
+Small:type = int64<x => -1000 <=? x and x <=? 1000>
+Bit:type = int64<x => 0 <=? x and x <=? 1>
+
+mul_small = (a:array<Small length=[n k]> b:array<Small length=[k m]>):>array<int64 length=[n m]> & no panics => {
+    if k <=? 1000 { return a * b }
+    zeros<int64>(n m)
+}
+
+mul_bits = (a:array<Bit length=[n k]> b:array<Bit length=[k m]>):>array<int64 length=[n m]> & no panics => a * b
+
+mul_fill_var = (v:Small n:int64<(>=? 0) (<=? 10)>):>array<int64 length=[n n]> & no panics => {
+    a = fill(v n n)
+    a * a
+}
+
+mul_zero_unbounded = (b:array<int64 length=[k m]>):>array<int64 length=[2 m]> & no panics => {
+    z = zeros<int64>(2 k)
+    z * b
+}
+
+mul_empty_k = (a:array<int64 length=[n 0]> b:array<int64 length=[0 m]>):>array<int64 length=[n m]> & no panics => a * b
+
+mul_matvec_small = (a:array<Small length=[n 3]> v:array<Small length=[3]>):>array<int64 length=[n]> & no panics => a * v
+
+test_literals_and_chain = () => {
+    a:array<int64 length=[2 2]> = [1 2; 3 4]
+    b:array<int64 length=[2 2]> = [5 6; 7 8]
+    p = a * b
+    tp = transpose(a) * a
+    cp = (a * b) * a
+    printl(p[0 0] p[1 1] tp[0 0] cp[0 0])
+}
+
+test_fill_ones_reshape = () => {
+    f1 = fill(int64(3) 2 4)
+    f2 = fill(int64(-2) 4 2)
+    fp = f1 * f2
+    o1 = ones<int64>(2 3)
+    o2 = ones<int64>(3 2)
+    op = o1 * o2
+    r1 = reshape([loop i in [0..6) int64(i)] 2 3)
+    r2 = reshape([loop i in [0..6) int64(i)] 3 2)
+    rp = r1 * r2
+    printl(fp[0 0] op[0 0] rp[0 0] rp[1 1])
+}
+
+main = () => {
+    test_literals_and_chain()
+    test_fill_ones_reshape()
+
+    sa:array<Small length=[2 3]> = [1 2 3; 4 5 6]
+    sb:array<Small length=[3 2]> = [1 2; 3 4; 5 6]
+    sp = mul_small(sa sb)
+    sv:array<Small length=[3]> = [10 20 30]
+    mv = mul_matvec_small(sa sv)
+    printl(sp[0 0] sp[1 1] mv[0] mv[1])
+
+    ba:array<Bit length=[2 2]> = [1 0; 1 1]
+    bb:array<Bit length=[2 2]> = [1 1; 0 1]
+    bp = mul_bits(ba bb)
+    fv = mul_fill_var(5 3)
+    b:array<int64 length=[2 2]> = [5 6; 7 8]
+    e1:array<int64 length=[2 0]> = zeros<int64>(2 0)
+    e2:array<int64 length=[0 2]> = zeros<int64>(0 2)
+    printl(bp[0 0] bp[1 1] fv[0 0] mul_zero_unbounded(b)[0 0] mul_empty_k(e1 e2)[0 0])
+}

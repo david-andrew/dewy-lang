@@ -9,7 +9,7 @@ from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
 from p"checks_thin_expr.dewy" import (nd_elem)
-from p"facts.jo" import (fact_hull_owner fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
+from p"facts.jo" import (fact_hull_owner fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
@@ -21,7 +21,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
 from p"facts_changes.dewy" import (fact_change_route)
 from p"facts_forgets.dewy" import (fact_path_call_effects)
-from p"facts_library.dewy" import (fact_clamped)
+from p"facts_library.dewy" import (fact_clamped fact_element_hull fact_refined_hull)
 from p"facts_guards.dewy" import (fact_precond_collecting)
 from p"facts_preconds.dewy" import (fact_precond_lift_cmp)
 from p"facts_probes.dewy" import (fact_probe_record)
@@ -673,6 +673,19 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
             relation="{relation}[0]"
         }
         fact_nd_need(n @s 'eq' left right relation);
+        if representation_type(nd_elem(representation_type(t))) =? T_INT {
+            let [ok _ _]=fact_nd_int64_product_range(@s n values kind left right)
+            if fact_speculating =? 0 {
+                if fact_probe_on {fact_probe_record(n ok)}
+                else if not ok and (fact_policy =? 'RequireStatic' or fact_query) {
+                    let claim="cannot prove matrix product `{text} * {other}` fits in int64"
+                    if not dir_defer(n claim true) {
+                        err_notes.push([(-1) "help: bound the elements and inner dimension so their products and sum fit in int64, use exact `int`, or opt in with `$runtime_checks`"])
+                        wit_fail(nodes[n].pos claim)
+                    }
+                }
+            }
+        }
     }
     else if kind >=? 120 and kind <=? 122 {
         # Numeric linear algebra touches only a square matrix's own storage.
@@ -939,9 +952,13 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         if is_packed_nd(representation_type(ntype(n))) {
             return result
         }
-        let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
+        let elem=nd_elem(representation_type(ntype(n)))
+        let data=fact_project(@s result intern("data") false mk_array(elem))
         let length=fact_nd_count(@s values[1])
         fact_add_projection(@s FactProjection(data (-1) false length))
+        if values.length >? 0 and values[0] not=? 0 and is_int(representation_type(elem)) and s.projections.length <? FACT_CAP {
+            fact_add_projection(@s FactProjection(data FACT_ELEMENT_COPY false values[0]))
+        }
         return result
     }
     if kind =? 18 {
@@ -983,13 +1000,35 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 9 {return fact_nd_transpose(n @s values[0])}
     if kind =? 130 or kind =? 131 {
         let rows=fact_nd_dim(@s values[0] ntype(kid(n 0)) fact_constant(@s 0))
+        let elem=representation_type(nd_elem(representation_type(ntype(kid(n 0)))))
+        let has_range=false
+        let rlo:int64=0
+        let rhi:int64=0
+        if elem =? T_INT {
+            let left=fact_nd_dim(@s values[0] ntype(kid(n 0)) fact_constant(@s 1))
+            let right=if kind =? 130 {fact_nd_dim(@s values[1] ntype(kid(n 1)) fact_constant(@s 0))} else {fact_project(@s values[1] (-1) false T_INT)}
+            let [ok lo hi]=fact_nd_int64_product_range(@s n values kind left right)
+            has_range=ok
+            rlo=lo
+            rhi=hi
+        }
         if kind =? 130 {
             let cols=fact_nd_dim(@s values[1] ntype(kid(n 1)) fact_constant(@s 1))
-            return fact_nd_make(n @s [rows cols])
+            let made=fact_nd_make(n @s [rows cols])
+            if has_range and s.projections.length + 2 <? FACT_CAP {
+                let data=fact_project(@s made intern("data") false mk_array(T_INT))
+                fact_hull_owner=fact_owner
+                fact_add_projection(@s FactProjection(data FACT_ELEMENT_VALUE false fact_new(@s FactBound(rlo rhi rlo >? 0 or rhi <? 0) FactTerm(type=T_INT))))
+            }
+            return made
         }
         let result=fact_fresh(@s ntype(n))
         let length=fact_clamped(@s rows n)
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-1) false length))}
+        if has_range and s.projections.length <? FACT_CAP {
+            fact_hull_owner=fact_owner
+            fact_add_projection(@s FactProjection(result FACT_ELEMENT_VALUE false fact_new(@s FactBound(rlo rhi rlo >? 0 or rhi <? 0) FactTerm(type=T_INT))))
+        }
         return result
     }
     if kind =? 120 or kind =? 121 {
@@ -1021,6 +1060,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         return result
     }
     if kind =? 1 {
+        let made:NdWord=0
         # (the dimensions' rest form, `zeros(2 3 4 5 6)` or `zeros(dims...)`: one array value,
         # each written dimension an element of it)
         if values.length =? 1 and nkids(n) =? 1 and rest_bundles.length >? 0 and rest_bundles.has(kid(n 0)) {
@@ -1033,16 +1073,28 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
             let b=kid(n 0)
             if spread_of =? 0 and fact_rest_elements.has(b) {
                 let dims=fact_rest_elements[b]
-                if dims.length =? nkids(b) {return fact_nd_make(n @s dims)}
+                if dims.length =? nkids(b) {made=fact_nd_make(n @s dims)}
             }
-            # (the gathered array is the shape: no second copy of it, FACT_CAP)
-            let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-            fact_add_projection(@s FactProjection(result intern("shape") false shape))
-            let data=fact_project(@s result intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
-            fact_add_projection(@s FactProjection(data (-1) false fact_nd_count(@s shape)))
-            return result
+            if made =? 0 {
+                # (the gathered array is the shape: no second copy of it, FACT_CAP)
+                made=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+                fact_add_projection(@s FactProjection(made intern("shape") false shape))
+                let data=fact_project(@s made intern("data") false mk_array(nd_elem(representation_type(ntype(n)))))
+                fact_add_projection(@s FactProjection(data (-1) false fact_nd_count(@s shape)))
+            }
+        } else {
+            made=fact_nd_make(n @s values)
         }
-        return fact_nd_make(n @s values)
+        let elem=nd_elem(representation_type(ntype(n)))
+        if is_int(representation_type(elem)) and nodes.ptr[n].sym >? 0 and s.projections.length + 2 <? FACT_CAP {
+            let d=NdWord(fns.ptr[NdWord(nodes.ptr[n].sym)].decl)
+            let nm=if d >? 0 {name_of(NdWord(nodes.ptr[d].name))} else {""}
+            if nm =? "zeros" or nm =? "ones" {
+                let data=fact_project(@s made intern("data") false mk_array(elem))
+                fact_add_projection(@s FactProjection(data FACT_ELEMENT_COPY false fact_constant(@s (if nm =? "ones" {1} else {0}))))
+            }
+        }
+        return made
     }
     if kind =? 2 {return fact_nd_make(n @s [values[0] values[0]])}
     if kind =? 3 {
@@ -1303,8 +1355,37 @@ fact_nd_transpose=(n:NdWord @s:FactState input:NdWord):>int64=>{
     let rank=fact_nd_rank(@s input ntype(kid(n 0)))
     let count=fact_bound(s rank)
     let length=fact_nd_data_length(@s input)
-    let data=fact_fresh(@s mk_array(nd_elem(representation_type(ntype(n)))))
+    let elem=nd_elem(representation_type(ntype(n)))
+    let data=fact_fresh(@s mk_array(elem))
     if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(data (-1) false length))}
+    if is_int(representation_type(elem)) and s.projections.length + 2 <? FACT_CAP {
+        let in_data=fact_project(@s input intern("data") false mk_array(elem))
+        let copy=fact_projection_find(s in_data FACT_ELEMENT_COPY false)
+        if copy >=? 0 {
+            fact_add_projection(@s FactProjection(data FACT_ELEMENT_COPY false s.projections[copy].value))
+        } else {
+            let val=fact_projection_find(s in_data FACT_ELEMENT_VALUE false)
+            if val >=? 0 {
+                fact_hull_owner=fact_owner
+                fact_add_projection(@s FactProjection(data FACT_ELEMENT_VALUE false s.projections[val].value))
+            } else {
+                let parts=fact_inventory(s in_data)
+                if parts.length >? 0 {
+                    let inv=fact_bound(s parts[0])
+                    loop i in [1..parts.length) {
+                        let pb=fact_bound(s parts[i])
+                        let lo=min(inv.lo pb.lo)
+                        let hi=max(inv.hi pb.hi)
+                        inv=FactBound(lo hi inv.nz and pb.nz or lo >? 0 or hi <? 0 wide=(inv.wide or pb.wide) and (lo =? FACT_MIN or hi =? FACT_MAX))
+                    }
+                    if not inv.wide {
+                        fact_hull_owner=fact_owner
+                        fact_add_projection(@s FactProjection(data FACT_ELEMENT_VALUE false fact_new(@s inv FactTerm(type=representation_type(elem)))))
+                    }
+                }
+            }
+        }
+    }
     let result:NdWord=0
     if not count.wide and count.lo =? count.hi and count.lo >=? 0 and count.hi <=? 32 {
         let dims:array<int64>=[]
@@ -1462,6 +1543,99 @@ fact_nd_parts_need=(n:NdWord @s:FactState value:NdWord data0:string dims0:string
 
 # The array a rest parameter's gathered spread of `m.length` names (m, an identifier), or 0:
 # the checker's `let t = []; t.extend(__nd_dims(m)); t` (or `__nd_length(m)`). O(1).
+# Signed int64 magnitude as uint64, exact including INT64_MIN. O(1).
+nd_i64_abs_mag=(x:int64):>uint64=>{
+    if x >=? 0 {uint64<overflow='wrap'>(x)} else {uint64<overflow='wrap'>(-(x + 1)) + uint64<overflow='wrap'>(1)}
+}
+# Whether x * y fits in int64: [fits, negative, |x * y|]. O(1).
+nd_i64_prod_fits=(x:int64 y:int64):>[bool bool uint64]=>{
+    if x =? 0 or y =? 0 {return [true false uint64<overflow='wrap'>(0)]}
+    let ax=nd_i64_abs_mag(x)
+    let ay=nd_i64_abs_mag(y)
+    let neg=(x <? 0) not=? (y <? 0)
+    let top=uint64<overflow='wrap'>(FACT_MAX)
+    let limit=if neg {top + uint64<overflow='wrap'>(1)} else {top}
+    if ax >? limit // ay {return [false neg uint64<overflow='wrap'>(0)]}
+    [true neg ax * ay]
+}
+nd_int64_declared_elem=(ty:NdWord nd_arg:bool):>NdWord=>$unsafe {
+    if ty <=? 0 {return 0}
+    let rt=representation_type(ty)
+    if nd_arg and is_nd(rt) {return nd_elem(rt)}
+    if not nd_arg and (tkind(rt) =? 'array' or tkind(rt) =? 'fixed') {return telem(rt)}
+    0
+}
+fact_nd_int64_elem_hull=(@s:FactState value:NdWord arg:NdWord nd_arg:bool):>FactBound=>$unsafe {
+    let data=if nd_arg {fact_project(@s value intern("data") false mk_array(T_INT))} else {value}
+    let hull=fact_element_hull(@s data T_INT)
+    let parts=fact_inventory(s data)
+    if parts.length >? 0 {
+        let inv=fact_bound(s parts[0])
+        loop i in [1..parts.length) {
+            let pb=fact_bound(s parts[i])
+            let lo=min(inv.lo pb.lo)
+            let hi=max(inv.hi pb.hi)
+            inv=FactBound(lo hi inv.nz and pb.nz or lo >? 0 or hi <? 0 wide=(inv.wide or pb.wide) and (lo =? FACT_MIN or hi =? FACT_MAX))
+        }
+        if not inv.wide {hull=FactBound(max(hull.lo inv.lo) min(hull.hi inv.hi) hull.nz or inv.nz)}
+    }
+    let de=nd_int64_declared_elem(if value >? 0 {fact_terms[value].type} else {0} nd_arg)
+    if de >? 0 and types.ptr[prune(de)].kind =? 'refined' {hull=fact_refined_hull(@s hull de T_INT)}
+    if arg >? 0 {
+        let de2=nd_int64_declared_elem(ntype(arg) nd_arg)
+        if de2 >? 0 and de2 not=? de and types.ptr[prune(de2)].kind =? 'refined' {hull=fact_refined_hull(@s hull de2 T_INT)}
+        if nodes.ptr[arg].kind =? 'ident' and nodes.ptr[arg].aux =? int32(1) and nodes.ptr[arg].sym >? 0 {
+            let de3=nd_int64_declared_elem(NdWord(locals.ptr[NdWord(nodes.ptr[arg].sym)].type) nd_arg)
+            if de3 >? 0 and de3 not=? de and de3 not=? de2 and types.ptr[prune(de3)].kind =? 'refined' {hull=fact_refined_hull(@s hull de3 T_INT)}
+        } else if nodes.ptr[arg].kind =? 'call' and nodes.ptr[arg].aux =? 0 and nodes.ptr[arg].sym >? 0 {
+            let de3=nd_int64_declared_elem(NdWord(fns.ptr[NdWord(nodes.ptr[arg].sym)].ret) nd_arg)
+            if de3 >? 0 and de3 not=? de and de3 not=? de2 and types.ptr[prune(de3)].kind =? 'refined' {hull=fact_refined_hull(@s hull de3 T_INT)}
+        }
+    }
+    hull
+}
+# Prove that every pairwise product and running K-term sum in an int64 matrix
+# or matrix-vector product fits in int64, returning [fits, lo, hi]. Demand-driven:
+# runs only for int64 `*` calls; O(1) for fill/refined/hulls, O(elements <= 64) for literals.
+fact_nd_int64_product_range=(@s:FactState n:NdWord values:array<int64> kind:NdWord left:NdWord right:NdWord):>[bool int64 int64]=>$unsafe {
+    let kb=fact_bound(s left)
+    let rb=fact_bound(s right)
+    if not kb.wide and kb.hi <=? 0 or not rb.wide and rb.hi <=? 0 {return [true 0 0]}
+    let ah=fact_nd_int64_elem_hull(@s values[0] kid(n 0) true)
+    let bh=fact_nd_int64_elem_hull(@s values[1] kid(n 1) kind =? 130)
+    let alo=if ah.wide {FACT_MIN} else {ah.lo}
+    let ahi=if ah.wide {FACT_MAX} else {ah.hi}
+    let blo=if bh.wide {FACT_MIN} else {bh.lo}
+    let bhi=if bh.wide {FACT_MAX} else {bh.hi}
+    let max_pos=uint64<overflow='wrap'>(0)
+    let max_neg=uint64<overflow='wrap'>(0)
+    loop cx in [alo ahi] {
+        loop cy in [blo bhi] {
+            let [ok neg mag]=nd_i64_prod_fits(cx cy)
+            if not ok {return [false 0 0]}
+            if neg {
+                if mag >? max_neg {max_neg=mag}
+            } else {
+                if mag >? max_pos {max_pos=mag}
+            }
+        }
+    }
+    if max_pos =? uint64<overflow='wrap'>(0) and max_neg =? uint64<overflow='wrap'>(0) {return [true 0 0]}
+    if kb.wide and rb.wide {return [false 0 0]}
+    let khi=if kb.wide {rb.hi} else if rb.wide {kb.hi} else {min(kb.hi rb.hi)}
+    if khi <=? 0 {return [true 0 0]}
+    let ku=uint64<overflow='wrap'>(khi)
+    let top=uint64<overflow='wrap'>(FACT_MAX)
+    let bottom=top + uint64<overflow='wrap'>(1)
+    if max_pos not=? uint64<overflow='wrap'>(0) and ku >? top // max_pos {return [false 0 0]}
+    if max_neg not=? uint64<overflow='wrap'>(0) and ku >? bottom // max_neg {return [false 0 0]}
+    let up=ku * max_pos
+    let down=ku * max_neg
+    let res_lo=if down =? uint64<overflow='wrap'>(0) {int64(0)} else {-int64<overflow='wrap'>(down - uint64<overflow='wrap'>(1)) - 1}
+    let res_hi=int64<overflow='wrap'>(up)
+    [true res_lo res_hi]
+}
+
 fact_nd_spread_source=(b:NdWord):>NdWord=>$unsafe {
     if nodes.ptr[b].kind not=? 'block' or nkids(b) not=? 3 {return 0}
     let st=kid(b 1)

@@ -984,9 +984,13 @@ rfc_resolve_binds=(n:CRWord name:CRWord @cd:Cand expected:CRWord closure:CRWord 
         if b =? 0 or tkind(b) =? 'var' {call_resolve_error(5 n name decl i partial)}
         # (the library's `sum` adds plain numbers: `array<Level>` sums to an exact `int`, which
         # its elements' contract need not admit)
-        if refine_active and tkind(b) =? 'refined' and library_sum(decl) {
-            sum_refined_elements[int64(nodes.ptr[n].pos)]=b
-            if types.ptr[b].bits =? 0 {cd.binds.ptr[i]=representation_type(b)}
+        if refine_active and tkind(b) =? 'refined' {
+            if library_sum(decl) {
+                sum_refined_elements[int64(nodes.ptr[n].pos)]=b
+                if types.ptr[b].bits =? 0 {cd.binds.ptr[i]=representation_type(b)}
+            } else if library_nd_matmul(decl) and types.ptr[b].bits =? 0 {
+                cd.binds.ptr[i]=representation_type(b)
+            }
         }
     }
     if closure not=? 0 {
@@ -1087,9 +1091,13 @@ rfc_plain_bind_slow=(n:CRWord name:CRWord decl:CRWord @first:Cand i:CRWord parti
         b=first.binds.ptr[i]
     }
     if b =? 0 or tkind(b) =? 'var' {call_resolve_error(5 n name decl i partial)}
-    if refine_active and tkind(b) =? 'refined' and library_sum(decl) {
-        sum_refined_elements[int64(nodes.ptr[n].pos)]=b
-        if types.ptr[b].bits =? 0 {first.binds.ptr[i]=representation_type(b)}
+    if refine_active and tkind(b) =? 'refined' {
+        if library_sum(decl) {
+            sum_refined_elements[int64(nodes.ptr[n].pos)]=b
+            if types.ptr[b].bits =? 0 {first.binds.ptr[i]=representation_type(b)}
+        } else if library_nd_matmul(decl) and types.ptr[b].bits =? 0 {
+            first.binds.ptr[i]=representation_type(b)
+        }
     }
 }
 
@@ -1720,4 +1728,10 @@ library_sum=(decl:CRWord):>bool=>$unsafe {
     if decl <=? 0 or name_of(CRWord(nodes.ptr[decl].name)) not=? "sum" {return false}
     let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
     path_eq_lib(path lib_dir "/core/array.jo") or path_eq_lib(path lib_dir "/std/nd.jo")
+}
+# The bundled matrix product `a * b` widens refined element types (such as Small)
+# to their underlying number type so the product's cells need not satisfy the input contract.
+library_nd_matmul=(decl:CRWord):>bool=>$unsafe {
+    if decl <=? 0 or name_of(CRWord(nodes.ptr[decl].name)) not=? "*" {return false}
+    path_eq_lib(files.ptr[pos_file(nodes.ptr[decl].pos)].path lib_dir "/std/nd.jo")
 }
