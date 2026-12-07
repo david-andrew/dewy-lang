@@ -5343,6 +5343,12 @@ main = ():>void | net.NetError | Canceled => {
   for other streaming reads.
 - `tcp_close` closes a stream or a listener.
 
+`tcp_connect`, `tcp_accept`, `tcp_receive`, and `tcp_send` also take a keyword
+`timeout=` duration (`net.tcp_receive(peer timeout=50ms)`), adding `Timeout` to
+the result when the deadline passes before the call completes. As on channels,
+`timeout=0s` is a poll: a ready connection, buffered bytes, or room to write
+wins it.
+
 Cancellation reaches the group's own thread as well: a server can accept on the
 thread that opened the group while a spawned client cancels the group when it
 is done. Native

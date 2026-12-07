@@ -1,0 +1,44 @@
+# modes: native native-release
+import net
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+
+    # Poll and short timeout on idle listener.
+    printl("accept_poll={net.tcp_accept(server timeout=0s) is? Timeout}")
+    printl("accept_wait={net.tcp_accept(server timeout=20ms) is? Timeout}")
+
+    # Connect and accept within timeout.
+    let client_r = net.tcp_connect("127.0.0.1" server.port timeout=1s)
+    if client_r is? Timeout { printl("unexpected connect timeout"); return }
+    let client = client_r or_throw
+    defer net.tcp_close(client)
+
+    let peer_r = net.tcp_accept(server timeout=1s)
+    if peer_r is? Timeout { printl("unexpected accept timeout"); return }
+    let peer = peer_r or_throw
+    defer net.tcp_close(peer)
+
+    # Poll and short timeout on idle stream.
+    printl("recv_poll={net.tcp_receive(peer timeout=0s) is? Timeout}")
+    printl("recv_wait={net.tcp_receive(peer timeout=20ms) is? Timeout}")
+
+    # Send within timeout, receive 1 byte, then poll remaining buffered bytes with timeout=0s.
+    let sent = net.tcp_send(client "abc" timeout=1s)
+    printl("send_ok={not (sent is? Timeout)}")
+    if sent is? net.NetError or sent is? Canceled { sent or_throw }
+
+    let first_r = net.tcp_receive(peer 1 timeout=1s)
+    if first_r is? array<uint8> { printl("first={first_r as string | none ?? ""}") }
+
+    let rest_r = net.tcp_receive(peer timeout=0s)
+    if rest_r is? array<uint8> { printl("rest={rest_r as string | none ?? ""}") }
+
+    # EOF after close, including with timeout=0s poll.
+    net.tcp_close(client)
+    let eof1 = net.tcp_receive(peer timeout=1s)
+    printl("eof1={eof1 is? none}")
+    let eof0 = net.tcp_receive(peer timeout=0s)
+    printl("eof0={eof0 is? none}")
+}

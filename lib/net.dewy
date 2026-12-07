@@ -66,6 +66,22 @@ tcp_accept=(server:TcpListener):>TcpStream | NetError | Canceled=>{
         if not __again(code) return __failure("cannot accept a connection" code)
     }
 }
+tcp_accept=<D>(server:TcpListener ... timeout:D):>TcpStream | NetError | Canceled | Timeout=>__tcp_accept_until(server __chan_deadline(__task_nanoseconds(timeout)))
+$unsafe
+__tcp_accept_until=(server:TcpListener deadline:int64):>TcpStream | NetError | Canceled | Timeout=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
+    loop true {
+        let ready=__wait_until(server.handle __READ deadline) or_throw
+        let handle=__accept(server.handle)
+        if handle >=? 0 {
+            __prepare(handle)
+            return TcpStream[handle]
+        }
+        let code=__last_error
+        if not __again(code) return __failure("cannot accept a connection" code)
+        if time_ns() >=? deadline return Timeout
+    }
+}
 
 # A connection to host's port (a numeric address or localhost), waiting until it is made.
 $unsafe
@@ -95,6 +111,37 @@ tcp_connect=(host:string port:int64):>TcpStream | NetError | Canceled=>{
     __prepare(handle)
     return TcpStream[handle]
 }
+tcp_connect=<D>(host:string port:int64 ... timeout:D):>TcpStream | NetError | Canceled | Timeout=>__tcp_connect_until(host port __chan_deadline(__task_nanoseconds(timeout)))
+$unsafe
+__tcp_connect_until=(host:string port:int64 deadline:int64):>TcpStream | NetError | Canceled | Timeout=>{
+    let address=__address(host port) or_throw
+    let handle=__open(address.family)
+    if handle <? 0 return __failure("cannot make a socket" __last_error())
+    let size=int32(address.bytes.length)
+    if __connect(handle address.bytes.ptr size) not=? 0 {
+        let code=__last_error
+        if not __in_progress(code) {
+            __close(handle)
+            return __failure("cannot connect to {host}:{port}" code)
+        }
+        let ready=__wait_until(handle __WRITE deadline)
+        if ready is? Canceled {
+            __close(handle)
+            return Canceled
+        }
+        if ready is? Timeout {
+            __close(handle)
+            return Timeout
+        }
+        let failed=__socket_error(handle)
+        if failed not=? 0 {
+            __close(handle)
+            return __failure("cannot connect to {host}:{port}" failed)
+        }
+    }
+    __prepare(handle)
+    return TcpStream[handle]
+}
 
 # Sends all of data, waiting while the other side is slow to take it.
 $unsafe
@@ -114,11 +161,32 @@ tcp_send=(stream:TcpStream data:array<uint8>):>void | NetError | Canceled=>{
     }
 }
 tcp_send=(stream:TcpStream text:string):>void | NetError | Canceled=>tcp_send(stream bytes(text))
+tcp_send=<D>(stream:TcpStream data:array<uint8> ... timeout:D):>void | NetError | Canceled | Timeout=>__tcp_send_until(stream data __chan_deadline(__task_nanoseconds(timeout)))
+tcp_send=<D>(stream:TcpStream text:string ... timeout:D):>void | NetError | Canceled | Timeout=>__tcp_send_until(stream bytes(text) __chan_deadline(__task_nanoseconds(timeout)))
+$unsafe
+__tcp_send_until=(stream:TcpStream data:array<uint8> deadline:int64):>void | NetError | Canceled | Timeout=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
+    let buf=data
+    let at:int64=0
+    loop at <? buf.length {
+        let ready=__wait_until(stream.handle __WRITE deadline) or_throw
+        let sent=__send(stream.handle buf.ptr + at buf.length - at)
+        if sent >=? 0 {
+            at+=sent
+        } else {
+            let code=__last_error
+            if not __again(code) return __failure("cannot send" code)
+            if time_ns() >=? deadline return Timeout
+        }
+    }
+}
 
 # The bytes that have arrived (at least one and at most `largest`), waiting for
-# some; none once the other side has closed the connection and everything it
-# sent has been received.
+# some; none once the other side has closed and everything it sent has been
+# received.
 tcp_receive=(stream:TcpStream largest:int64=65536):>array<uint8> | none | NetError | Canceled=>__tcp_receive(stream largest)
+tcp_receive=<D>(stream:TcpStream ... timeout:D):>array<uint8> | none | NetError | Canceled | Timeout=>__tcp_receive_until(stream 65536 __chan_deadline(__task_nanoseconds(timeout)))
+tcp_receive=<D>(stream:TcpStream largest:int64 ... timeout:D):>array<uint8> | none | NetError | Canceled | Timeout=>__tcp_receive_until(stream largest __chan_deadline(__task_nanoseconds(timeout)))
 $unsafe
 __tcp_receive=(stream:TcpStream largest:int64):>array<uint8> | none | NetError | Canceled=>{
     if $target =? 'wasm32' return __tcp_unavailable()
@@ -131,6 +199,21 @@ __tcp_receive=(stream:TcpStream largest:int64):>array<uint8> | none | NetError |
         if got =? 0 return none
         let code=__last_error
         if not __again(code) return __failure("cannot receive" code)
+    }
+}
+$unsafe
+__tcp_receive_until=(stream:TcpStream largest:int64 deadline:int64):>array<uint8> | none | NetError | Canceled | Timeout=>{
+    if $target =? 'wasm32' return __tcp_unavailable()
+    let buffer:array<uint8>=fill(uint8(0) max(largest 1))
+    loop true {
+        let ready=__wait_until(stream.handle __READ deadline) or_throw
+        let got=__receive(stream.handle buffer.ptr buffer.length)
+        if got >? buffer.length return __failure("cannot receive" 0)
+        if got >? 0 return buffer[0..got)
+        if got =? 0 return none
+        let code=__last_error
+        if not __again(code) return __failure("cannot receive" code)
+        if time_ns() >=? deadline return Timeout
     }
 }
 
@@ -174,6 +257,27 @@ __wait=(handle:int64 events:int32):>int32 | Canceled=>{
         if __task_canceled() return Canceled
         let got=__poll_one(handle events 100)
         if got >? 0 return got
+    }
+}
+
+$unsafe
+__wait_until=(handle:int64 events:int32 deadline:int64):>int32 | Canceled | Timeout=>{
+    loop true {
+        if __task_canceled() return Canceled
+        let now=time_ns()
+        let wait_ms:int32=0
+        if deadline >? now {
+            let rem_ns=deadline - now
+            if rem_ns >=? 100000000 {
+                wait_ms=100
+            } else {
+                wait_ms=int32((rem_ns + 999999) // 1000000)
+            }
+        }
+        let got=__poll_one(handle events wait_ms)
+        if got >? 0 return got
+        if __task_canceled() return Canceled
+        if time_ns() >=? deadline return Timeout
     }
 }
 

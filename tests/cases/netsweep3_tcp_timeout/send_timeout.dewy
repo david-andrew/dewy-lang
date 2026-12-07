@@ -1,0 +1,38 @@
+# modes: native native-release
+import net
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+    let client = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(client)
+    let peer = net.tcp_accept(server) or_throw
+    defer net.tcp_close(peer)
+
+    # Fill the loopback socket buffer without reading from peer until tcp_send times out.
+    let chunk = fill(uint8(65) 65536)
+    let timed_out = false
+    loop _ in [0..512) {
+        let r = net.tcp_send(client chunk timeout=20ms)
+        if r is? Timeout {
+            timed_out = true
+            break
+        }
+        r or_throw
+    }
+    printl("send_wait_timeout={timed_out}")
+
+    # Buffer is full: a 0s poll must time out immediately.
+    let poll_r = net.tcp_send(client chunk timeout=0s)
+    printl("send_poll_timeout={poll_r is? Timeout}")
+
+    # Drain peer and confirm sending succeeds again.
+    loop true {
+        let got = net.tcp_receive(peer timeout=0s)
+        if got is? Timeout { break }
+        if got is? none { break }
+        let _ = got or_throw
+    }
+    let after = net.tcp_send(client "ok" timeout=1s)
+    printl("send_after_drain={not (after is? Timeout)}")
+}
