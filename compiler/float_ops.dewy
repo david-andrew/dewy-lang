@@ -289,15 +289,28 @@ ff_mode_at=(p:FloatWord):>FloatWord=>{
     if dir_value(dir_name_no_inf p) =? 1 {m=m | FF_INF}
     m
 }
+const FF_F32_MAX:float64=3.4028234663852886e38
+ff_is_f32=(t0:FloatWord):>bool=>$unsafe {
+    if t0 <=? 0 {return false}
+    let t=prune(t0)
+    types.ptr[t].kind =? 'float_' and FloatWord(types.ptr[t].bits) =? 32
+}
+ff_max_for=(f32:bool):>float64=>{
+    if f32 {FF_F32_MAX} else {FF_MAX}
+}
 # (`float64.nan` is the one literal with no number to bound)
 ff_literal=(x:float64):>FR=>{
     if x =? x {FR(x x)} else {FR((-__INF) __INF true)}
 }
-ff_top=():>FR=>{
+ff_top_for=(f32:bool):>FR=>{
     # (finite under `$no_inf`, and a NaN unless `$no_nan` holds too: a caller outside the scope
     # proves nothing it cannot follow)
-    if ff_assume & FF_INF not=? 0 {return FR((-FF_MAX) FF_MAX ff_assume & FF_NAN =? 0)}
+    let lim=ff_max_for(f32)
+    if ff_assume & FF_INF not=? 0 {return FR((-lim) lim ff_assume & FF_NAN =? 0)}
     FR((-__INF) __INF ff_assume & FF_NAN =? 0)
+}
+ff_top=():>FR=>{
+    ff_top_for(false)
 }
 # a value entering the scope: it may be NaN
 ff_enter=():>FR=>{
@@ -316,8 +329,17 @@ ff_may_zero=(a:FR):>bool=>{
     ff_has(a 0.0)
 }
 # (the finite values of a: the ends an infinity can be approached from)
+ff_finite_for=(a:FR f32:bool):>FR=>{
+    let lim=ff_max_for(f32)
+    FR(max(a.lo (-lim)) min(a.hi lim) a.nan)
+}
 ff_finite=(a:FR):>FR=>{
-    FR(max(a.lo (-FF_MAX)) min(a.hi FF_MAX) a.nan)
+    ff_finite_for(a false)
+}
+# Monotone IEEE 754 float64 -> float32 rounding on interval endpoints; magnitudes
+# from 2^128 - 2^103 upward widen to ±inf.
+ff_round_f32=(a:FR):>FR=>{
+    FR(float64(float32(a.lo)) float64(float32(a.hi)) a.nan)
 }
 # (an end computed from infinite ends can be NaN: it then bounds nothing)
 ff_end=(x:float64 fallback:float64):>float64=>{
@@ -382,18 +404,19 @@ ff_use=(n:FloatWord r:FR):>FR=>$unsafe {
     if r.nan and mode & FF_NAN not=? 0 {ff_obligation(n FF_ENTER "{ff_shown(n)} is not NaN")}
     if ff_may_inf(r) and mode & FF_INF not=? 0 {ff_obligation(n FF_ENTER_INF "{ff_shown(n)} is finite")}
     if (not r.nan or mode & FF_NAN =? 0) and (not ff_may_inf(r) or mode & FF_INF =? 0) {return r}
+    let lim=ff_max_for(ff_is_f32(ntype(n)))
     let l=ff_local(n)
     if l >? 0 and ff_env.has(l) {
         let k=ff_env[l]
         if mode & FF_NAN not=? 0 {k.nan=false}
         if mode & FF_INF not=? 0 {
-            k.lo=max(k.lo (-FF_MAX))
-            k.hi=min(k.hi FF_MAX)
+            k.lo=max(k.lo (-lim))
+            k.hi=min(k.hi lim)
         }
         ff_env[l]=k
     }
-    let lo=if mode & FF_INF not=? 0 {max(r.lo (-FF_MAX))} else {r.lo}
-    let hi=if mode & FF_INF not=? 0 {min(r.hi FF_MAX)} else {r.hi}
+    let lo=if mode & FF_INF not=? 0 {max(r.lo (-lim))} else {r.lo}
+    let hi=if mode & FF_INF not=? 0 {min(r.hi lim)} else {r.hi}
     FR(lo hi r.nan and mode & FF_NAN =? 0)
 }
 ff_shown=(n0:FloatWord):>string=>$unsafe {
@@ -423,39 +446,41 @@ ff_obligation=(n:FloatWord kind:FloatWord what:string by:string=""):>void=>$unsa
     fatal(p claim);
 }
 # Bounds of a op b, with the obligations of the settings in force at n.
-ff_arith=(n:FloatWord op:Tok a:FR b:FR):>FR=>$unsafe {
+ff_arith=(n:FloatWord op:Tok a:FR b:FR f32:bool=false):>FR=>$unsafe {
     let m=ff_mode_at(nodes.ptr[n].pos)
     let sym=if op =? 'plus' {"+"} else if op =? 'minus' {"-"} else if op =? 'star' {"*"} else {"/"}
-    if op =? 'minus' {return ff_arith_signed(n m sym a FR((-b.hi) (-b.lo) b.nan) 'plus')}
-    ff_arith_signed(n m sym a b op)
+    if op =? 'minus' {return ff_arith_signed(n m sym a FR((-b.hi) (-b.lo) b.nan) 'plus' f32)}
+    ff_arith_signed(n m sym a b op f32)
 }
-ff_arith_signed=(n:FloatWord m:FloatWord sym:string a:FR b:FR op:Tok):>FR=>{
+ff_arith_signed=(n:FloatWord m:FloatWord sym:string a:FR b:FR op:Tok f32:bool=false):>FR=>{
     let nan=false
     let inf=false
     let r=FR((-__INF) __INF)
     if op =? 'plus' {
         nan=a.hi =? __INF and b.lo =? -__INF or a.lo =? -__INF and b.hi =? __INF
-        let fa=ff_finite(a)
-        let fb=ff_finite(b)
-        let lo=fa.lo + fb.lo
-        let hi=fa.hi + fb.hi
+        let fa=ff_finite_for(a f32)
+        let fb=ff_finite_for(b f32)
+        let lo=if f32 {float64(float32(fa.lo + fb.lo))} else {fa.lo + fb.lo}
+        let hi=if f32 {float64(float32(fa.hi + fb.hi))} else {fa.hi + fb.hi}
         inf=lo =? -__INF or hi =? __INF
         r=FR(ff_end(a.lo + b.lo (-__INF)) ff_end(a.hi + b.hi __INF))
+        if f32 {r=ff_round_f32(r)}
     }
     else if op =? 'star' {
         nan=ff_may_zero(a) and ff_may_inf(b) or ff_may_inf(a) and ff_may_zero(b)
-        let fa=ff_finite(a)
-        let fb=ff_finite(b)
-        let p1=fa.lo * fb.lo
-        let p2=fa.lo * fb.hi
-        let p3=fa.hi * fb.lo
-        let p4=fa.hi * fb.hi
+        let fa=ff_finite_for(a f32)
+        let fb=ff_finite_for(b f32)
+        let p1=if f32 {float64(float32(fa.lo * fb.lo))} else {fa.lo * fb.lo}
+        let p2=if f32 {float64(float32(fa.lo * fb.hi))} else {fa.lo * fb.hi}
+        let p3=if f32 {float64(float32(fa.hi * fb.lo))} else {fa.hi * fb.lo}
+        let p4=if f32 {float64(float32(fa.hi * fb.hi))} else {fa.hi * fb.hi}
         inf=max(max(p1 p2) max(p3 p4)) =? __INF or min(min(p1 p2) min(p3 p4)) =? -__INF
         let q1=ff_end(a.lo * b.lo __INF)
         let q2=ff_end(a.lo * b.hi __INF)
         let q3=ff_end(a.hi * b.lo __INF)
         let q4=ff_end(a.hi * b.hi __INF)
         r=FR(min(min(ff_end(a.lo * b.lo (-__INF)) ff_end(a.lo * b.hi (-__INF))) min(ff_end(a.hi * b.lo (-__INF)) ff_end(a.hi * b.hi (-__INF)))) max(max(q1 q2) max(q3 q4)))
+        if f32 {r=ff_round_f32(r)}
     }
     else {
         nan=ff_may_zero(a) and ff_may_zero(b) or ff_may_inf(a) and ff_may_inf(b)
@@ -463,19 +488,20 @@ ff_arith_signed=(n:FloatWord m:FloatWord sym:string a:FR b:FR op:Tok):>FR=>{
             inf=true
         }
         else {
-            let fa=ff_finite(a)
-            let fb=ff_finite(b)
+            let fa=ff_finite_for(a f32)
+            let fb=ff_finite_for(b f32)
             # (b keeps one sign: the quotient's extremes are at the ends)
-            let p1=fa.lo / fb.lo
-            let p2=fa.lo / fb.hi
-            let p3=fa.hi / fb.lo
-            let p4=fa.hi / fb.hi
+            let p1=if f32 {float64(float32(fa.lo / fb.lo))} else {fa.lo / fb.lo}
+            let p2=if f32 {float64(float32(fa.lo / fb.hi))} else {fa.lo / fb.hi}
+            let p3=if f32 {float64(float32(fa.hi / fb.lo))} else {fa.hi / fb.lo}
+            let p4=if f32 {float64(float32(fa.hi / fb.hi))} else {fa.hi / fb.hi}
             inf=max(max(p1 p2) max(p3 p4)) =? __INF or min(min(p1 p2) min(p3 p4)) =? -__INF
             let q1=a.lo / b.lo
             let q2=a.lo / b.hi
             let q3=a.hi / b.lo
             let q4=a.hi / b.hi
             r=FR(min(min(ff_end(q1 (-__INF)) ff_end(q2 (-__INF))) min(ff_end(q3 (-__INF)) ff_end(q4 (-__INF)))) max(max(ff_end(q1 __INF) ff_end(q2 __INF)) max(ff_end(q3 __INF) ff_end(q4 __INF))))
+            if f32 {r=ff_round_f32(r)}
         }
     }
     if nan and m & FF_NAN not=? 0 {ff_obligation(n FF_NAN "`{sym}` produces no NaN")}
@@ -484,7 +510,7 @@ ff_arith_signed=(n:FloatWord m:FloatWord sym:string a:FR b:FR op:Tok):>FR=>{
         ff_obligation(n FF_INF what)
     }
     # (a checked or proven result obeys the settings)
-    if m & FF_INF not=? 0 {r=ff_finite(r)}
+    if m & FF_INF not=? 0 {r=ff_finite_for(r f32)}
     r.nan=m & FF_NAN =? 0 and (nan or a.nan or b.nan)
     r
 }
@@ -504,8 +530,13 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     if nkids(n) =? 1 and (name =? "to_float64" or name =? "to_float32" or name =? "_word_float64" or name =? "_word_float32") {
         let d=FloatWord(fns.ptr[FloatWord(nodes.ptr[n].sym)].decl)
         if files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/rational.dewy" {
+            let f32=ff_is_f32(ntype(n))
             let r=ff_rational_bounds(kid(n 0))
-            if ff_may_inf(r) and m & FF_INF not=? 0 {ff_obligation(n FF_INF "the rational fits a float")}
+            if f32 {r=ff_round_f32(r)}
+            if ff_may_inf(r) and m & FF_INF not=? 0 {
+                ff_obligation(n FF_INF "the rational fits a float")
+                r=ff_finite_for(r f32)
+            }
             return r
         }
     }
@@ -608,9 +639,17 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
     if n <=? 0 {return ff_top()}
     let k=nodes.ptr[n].kind
     let t=ntype(n)
-    if k =? 'float_lit' {return ff_literal(node_fval(nodes.ptr[n].op_ext))}
+    if k =? 'float_lit' {
+        let r=ff_literal(node_fval(nodes.ptr[n].op_ext))
+        if ff_is_f32(t) {return ff_round_f32(r)}
+        return r
+    }
     if k =? 'int_lit' {
-        if t >? 0 and is_float(t) {return FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))}
+        if t >? 0 and is_float(t) {
+            let r=FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))
+            if ff_is_f32(t) {return ff_round_f32(r)}
+            return r
+        }
         return ff_top()
     }
     if k =? 'ident' {return ff_get(n)}
@@ -630,7 +669,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
             a=ff_use(FloatWord(nodes.ptr[n].a) a)
             b=ff_use(FloatWord(nodes.ptr[n].b) b)
         }
-        if arith and (op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'slash') {return ff_arith(n op a b)}
+        if arith and (op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'slash') {return ff_arith(n op a b ff_is_f32(t))}
         if arith and op =? 'caret' {return ff_math(n "pow" [a b])}
         return ff_top()
     }
@@ -674,8 +713,9 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
                     if ff_may_inf(args[i]) and scope & FF_INF not=? 0 {
                         ff_obligation(c FF_ENTER_INF "{ff_shown(c)} is finite" "`{name_of(FloatWord(nodes.ptr[decl].name))}` takes it under `$no_inf`")
                     }
-                    let lo=if scope & FF_INF not=? 0 {max(args[i].lo (-FF_MAX))} else {args[i].lo}
-                    let hi=if scope & FF_INF not=? 0 {min(args[i].hi FF_MAX)} else {args[i].hi}
+                    let lim=ff_max_for(ff_is_f32(ntype(c)))
+                    let lo=if scope & FF_INF not=? 0 {max(args[i].lo (-lim))} else {args[i].lo}
+                    let hi=if scope & FF_INF not=? 0 {min(args[i].hi lim)} else {args[i].hi}
                     args[i]=FR(lo hi args[i].nan and scope & FF_NAN =? 0)
                 }
             }
@@ -691,7 +731,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
             return ff_math(n name args)
         }
         if decl >? 0 and scope not=? 0 {
-            let hi=if scope & FF_INF not=? 0 {FF_MAX} else {__INF}
+            let hi=if scope & FF_INF not=? 0 {ff_max_for(ff_is_f32(t))} else {__INF}
             return FR((-hi) hi scope & FF_NAN =? 0)
         }
         return ff_enter()
@@ -925,7 +965,7 @@ ff_assign=(n:FloatWord):>FR=>$unsafe {
         }
         if float and nodes.ptr[n].aux =? 0 {
             let arith=if op =? 'pluseq' {Tok.plus} else if op =? 'minuseq' {Tok.minus} else if op =? 'stareq' {Tok.star} else if op =? 'slasheq' {Tok.slash} else {Tok.eof}
-            if arith not=? 'eof' {r=ff_arith(n arith old b)}
+            if arith not=? 'eof' {r=ff_arith(n arith old b ff_is_f32(t))}
         }
     }
     let l=ff_local(target)
@@ -1024,8 +1064,9 @@ ff_refine_test=(c:FloatWord holds:bool):>void=>$unsafe {
     if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return}
     let name=name_of(FloatWord(nodes.ptr[d].name))
     let x=kid(c 0)
-    let limit=FR(FF_MAX FF_MAX)
-    let below=FR((-FF_MAX) (-FF_MAX))
+    let lim=ff_max_for(ff_is_f32(ntype(x)))
+    let limit=FR(lim lim)
+    let below=FR((-lim) (-lim))
     if name =? "is_finite" and holds {
         ff_bound(x 'le' limit true)
         ff_bound(x 'ge' below true)
@@ -1039,8 +1080,16 @@ ff_refine_test=(c:FloatWord holds:bool):>void=>$unsafe {
 # (bounds of an operand already evaluated: constants and tracked locals only)
 ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'float_lit' {return ff_literal(node_fval(nodes.ptr[n].op_ext))}
-    if k =? 'int_lit' {return FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))}
+    if k =? 'float_lit' {
+        let r=ff_literal(node_fval(nodes.ptr[n].op_ext))
+        if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
+        return r
+    }
+    if k =? 'int_lit' {
+        let r=FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))
+        if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
+        return r
+    }
     if k =? 'unary' {
         let uop=node_op(nodes.ptr[n].op_ext)
         if uop =? int32(59) {
@@ -1066,6 +1115,11 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
                 return FR(lo hi)
             }
         }
+        if nodes.ptr[n].aux =? int32(int64(CV.float_)) {
+            let r=ff_eval_pure(FloatWord(nodes.ptr[n].a))
+            if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
+            return r
+        }
         return ff_eval_pure(FloatWord(nodes.ptr[n].a))
     }
     let l=ff_local(n)
@@ -1083,7 +1137,7 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
 # x op other: x's new bounds, when x is a tracked float local.
 ff_bound=(x0:FloatWord op:Tok other:FR ordered:bool):>void=>$unsafe {
     let x=x0
-    loop x >? 0 and nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.float_)) {x=FloatWord(nodes.ptr[x].a)}
+    loop x >? 0 and nodes.ptr[x].kind =? 'conv' and nodes.ptr[x].aux =? int32(int64(CV.float_)) and (not ff_is_f32(ntype(x)) or ff_is_f32(ntype(FloatWord(nodes.ptr[x].a)))) {x=FloatWord(nodes.ptr[x].a)}
     let l=ff_local(x)
     if l =? 0 {
         l=ff_field_key(x)
@@ -1159,11 +1213,15 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
     let cv=nodes.ptr[n].aux
     let to=ntype(n)
     if cv =? int32(int64(CV.float_)) {
-        if to >? 0 and types.ptr[prune(to)].kind =? 'float_' and FloatWord(types.ptr[prune(to)].bits) =? 32 {
+        if ff_is_f32(to) {
             let m=ff_mode_at(nodes.ptr[n].pos)
             # (from 2^128 - 2^103 on, a float64 rounds to a float32 infinity)
-            let limit=3.4028235677973366e38
-            if (x.lo <? -limit or x.hi >? limit) and m & FF_INF not=? 0 {ff_obligation(n FF_INF "the value fits float32")}
+            let out=ff_round_f32(x)
+            if ff_may_inf(out) and m & FF_INF not=? 0 {
+                ff_obligation(n FF_INF "the value fits float32")
+                out=ff_finite_for(out true)
+            }
+            return out
         }
         return x
     }
@@ -1174,8 +1232,12 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         }
         if ntype(a) =? T_MATH_INT {
             let m=ff_mode_at(nodes.ptr[n].pos)
-            if m & FF_INF not=? 0 {ff_obligation(n FF_INF "the `int` fits a float")}
-            return FR((-__INF) __INF)
+            let out=FR((-__INF) __INF)
+            if m & FF_INF not=? 0 {
+                ff_obligation(n FF_INF "the `int` fits a float")
+                out=ff_finite_for(out ff_is_f32(to))
+            }
+            return out
         }
         # (a narrow or refined integer converts within its bounds: a
         # `count:int64<(>? 0)>` divides without making a NaN)
@@ -1183,6 +1245,7 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         let b=ref_interval(st fact_domain(st))
         let lo=if b.lo =? FACT_MIN {-18446744073709551616.0} else {float64(b.lo)}
         let hi=if b.hi =? FACT_MAX {18446744073709551616.0} else {float64(b.hi)}
+        if ff_is_f32(to) {return ff_round_f32(FR(lo hi))}
         return FR(lo hi)
     }
     if cv =? int32(int64(CV.float2int)) {
@@ -1374,7 +1437,7 @@ ff_walk=(f:FloatWord):>void=>$unsafe {
     loop l in fns.ptr[f].params {
         if ff_tracked(l) and FloatWord(locals.ptr[l].type) >? 0 {
             let lt=FloatWord(locals.ptr[l].type)
-            if is_float(lt) {ff_env[l]=if entering {ff_enter()} else {ff_top()}}
+            if is_float(lt) {ff_env[l]=if entering {ff_enter()} else {ff_top_for(ff_is_f32(lt))}}
             else if ff_float_or_opt(lt) {ff_env[l]=ff_enter()}
         }
     }
