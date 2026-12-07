@@ -76,8 +76,16 @@ coalesce_failures=(n:int64 at:int64 expected:int64):>int64=>{
     let void_fallback=nodes[fallback].kind =? 'ident' and nodes[fallback].name =? int32(intern("void"))
     if void_fallback {fallback=bc_block([] nodes[fallback].pos)}
     let values:array<int64>=[]
+    let has_non_none_covered=false
     loop i in 0.. and m in members {
+        if covers[i] and m not=? T_NONE {has_non_none_covered=true}
         if not covers[i] and (m not=? canceled or cancel_named) {values.push(m)}
+    }
+    if values.length =? 0 and has_non_none_covered {
+        let has_none=members.contains(T_NONE)
+        let hint_msg=if listed.length =? 0 and has_none {": every alternative of {dt(at)} is an exception, so `??` would replace all of them with the fallback (write `??<none>` to default only `none`, or test with `is? none`)"}
+        else {": `??` covers every alternative of {dt(at)}, so its value would always be discarded"}
+        fatal(pos "`??` leaves no value from {dt(at)}{hint_msg}")
     }
     let target=if expected not=? 0 and is_union(expected) {expected} else if values.length =? 1 {values[0]} else {mk_union(values)}
     let probe=clone(fallback)
