@@ -354,7 +354,8 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
     let c=_Cursor[text 0]
     let r=Read[0 1 1 0 0 0 0 -1 -1 -1000000000 ""]
     let yday:int64=0
-    let month_or_day=false
+    let has_month=false
+    let has_day=false
     let at:int64=0
     loop at <? bytes.length {
         let b=_canon(int64(bytes[at]))
@@ -388,7 +389,7 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
             }
             if found =? 0 {return _bad(text pattern "a month's name")}
             r.month=found
-            month_or_day=true
+            has_month=true
         } else if b =? 69 {
             let found:int64=-1
             loop i in [0..7) {
@@ -437,9 +438,14 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
         } else {
             let v=_number(@c count if b =? 68 {3} else {2})
             if v <? 0 {return _bad(text pattern "a number")}
-            if b =? 77 or b =? 100 {month_or_day=true}
-            if b =? 77 {r.month=v}
-            else if b =? 100 {r.day=v}
+            if b =? 77 {
+                r.month=v
+                has_month=true
+            }
+            else if b =? 100 {
+                r.day=v
+                has_day=true
+            }
             else if b =? 68 {
                 if v <? 1 {return ParseError["'{text}' has day {v} of the year, which counts from 1"]}
                 yday=v
@@ -469,7 +475,11 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
         let length=(days_from_civil(r.year+1 1 1)-start).to_int64() ?? 0
         if yday >? length {return ParseError["{_year_text(r.year)} has no day {yday}"]}
         let [y m d]=civil_from_days(start+yday-1)
-        if month_or_day and (m not=? r.month or d not=? r.day) {return ParseError["'{text}' names day {yday} of {_year_text(r.year)}, which is {_year_text(r.year)}-{pad(m 2)}-{pad(d 2)}, not {_year_text(r.year)}-{pad(r.month 2)}-{pad(r.day 2)}"]}
+        if (has_month and m not=? r.month) or (has_day and d not=? r.day) {
+            let shown_m=if has_month {r.month} else {m}
+            let shown_d=if has_day {r.day} else {d}
+            return ParseError["'{text}' names day {yday} of {_year_text(r.year)}, which is {_year_text(r.year)}-{pad(m 2)}-{pad(d 2)}, not {_year_text(r.year)}-{pad(shown_m 2)}-{pad(shown_d 2)}"]
+        }
         r.month=m
         r.day=d
     }
