@@ -624,5 +624,35 @@ habit_quickfixes=(d:LspHabitWord p:LspHabitWord dg:LspHabitWord msg:string @out:
         return true
     }
 
+    # `find(lit)` + byte/code-point offset literal (`text[idx + 4..]` -> `text[idx + "\r\n\r\n".length..]`)
+    if starts_with(msg "`") and contains(msg " in Dewy (") and contains(msg "); write `") {
+        let wm=byte_find(msg "); write `")
+        let mn=(msg as array<uint8>).length
+        if wm >=? 0 and wm + 10 <? mn - 1 and (msg as array<uint8>)[mn - 1] =? b'`' {
+            let fix=__str_slice(msg wm + 10 mn - 1)
+            let rep=""
+            if ends_with(fix ".length") {
+                let plus_k=byte_find(fix " + ")
+                if plus_k >? 0 {rep=__str_slice(fix plus_k + 3 (fix as array<uint8>).length)}
+            } else {
+                let len_k=byte_find(fix ".length + ")
+                if len_k >? 0 {rep=__str_slice(fix 0 len_k + 7)}
+            }
+            let b=text as array<uint8>
+            if (rep as array<uint8>).length >? 0 and p >=? 0 and p <? n and b[p] >=? b'0' and b[p] <=? b'9' {
+                let e=p + 1
+                loop e <? n {
+                    let c=b[e]
+                    let ok=(c >=? b'0' and c <=? b'9') or c =? b'_' or (c >=? b'a' and c <=? b'f') or (c >=? b'A' and c <=? b'F') or c =? b'x' or c =? b'X' or c =? b'o' or c =? b'O'
+                    if not ok {break}
+                    e += 1
+                }
+                let lit_num=__str_slice(text p e)
+                out.push(qf_json(d "Replace '{lit_num}' with '{rep}'" dg p e rep true))
+            }
+        }
+        return true
+    }
+
     false
 }

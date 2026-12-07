@@ -8,8 +8,9 @@ from p"checks_thin_expr.dewy" import (is_map_type)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"expr.jo" import (intrinsics)
 from p"expression_types.dewy" import (ntype)
-from p"habit_warnings.dewy" import (habit_warn hw_warn_discarded_final)
+from p"habit_warnings.dewy" import (habit_warn hw_check_find_index_offset hw_take_find_index_fn hw_warn_discarded_final)
 from p"isolation_ops.dewy" import (isolation_children)
+from p"node_store.dewy" import (node_op node_sval)
 from p"poly_closure.jo" import (poly_families poly_pending_warnings)
 from p"source_warnings.dewy" import (warn)
 from p"spelling.dewy" import (edit_distance)
@@ -250,6 +251,7 @@ copy_write_warnings=(f:LocalWarningWord):>void=>{
     if fns[f].decl not=? 0 and pos_in_lib(nodes[LocalWarningWord(fns[f].decl)].pos) {return}
     if poly_families.length >? 1 and (poly_pending_warnings.get(f) ?? false) {return}
     discarded_final_warning(f)
+    if hw_take_find_index_fn(f) {find_index_length_warnings(f)}
     let param_warned=param_container_mut_warnings(f)
     unused_local_warnings(f)
     if copy_writes.length =? 0 {return}
@@ -323,4 +325,269 @@ unused_local_warnings=(f:LocalWarningWord):>void=>{
         } else if flags & LF_ASSIGNED not=? 0 and near =? "" {warn(locals[l].pos "'{nm}' is given a value here, and changed, but never read")}
         else {warn(locals[l].pos "'{nm}' is given a value here but never used{near}")}
     }
+}
+
+const FL_PLUS:int32=58
+
+FindLitInfo:type=[
+    sval:int64
+    pos:int64
+    var_name:string
+]
+
+FindAddInfo:type=[
+    lit_pos:int64
+    info:FindLitInfo
+    idx_txt:string
+    k:int64
+    lit_on_right:bool
+]
+
+fl_root_local=(l:LocalWarningWord):>LocalWarningWord=>$unsafe {
+    let cur=l
+    let steps:LocalWarningWord=0
+    loop cur >=? 0 and cur <? locals.length and (LocalWarningWord(locals.ptr[cur].flags) & LF_ALIAS) not=? 0 and locals.ptr[cur].alias not=? 0 and steps <? 8 {
+        let ae=fl_unwrap(LocalWarningWord(locals.ptr[cur].alias))
+        if ae <=? 0 or nodes.ptr[ae].kind not=? 'ident' or nodes.ptr[ae].aux not=? int32(1) {break}
+        let next=LocalWarningWord(nodes.ptr[ae].sym)
+        if next <? 0 or next =? cur {break}
+        cur=next
+        steps += 1
+    }
+    cur
+}
+
+fl_unwrap=(n:LocalWarningWord):>LocalWarningWord=>$unsafe {
+    let e=n
+    loop e >? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'cast' {e=LocalWarningWord(nodes.ptr[e].a); continue}
+        break
+    }
+    e
+}
+
+fl_callee_name=(n:LocalWarningWord):>string=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return ""}
+    let fn_i=LocalWarningWord(nodes.ptr[n].sym)
+    if fn_i >=? fns.length or fns.ptr[fn_i].decl =? 0 {return ""}
+    name_of(LocalWarningWord(nodes.ptr[LocalWarningWord(fns.ptr[fn_i].decl)].name))
+}
+
+fl_str_lit=(n:LocalWarningWord str_lits:dict<int64 FindLitInfo>):>FindLitInfo?=>$unsafe {
+    let e=fl_unwrap(n)
+    if e <=? 0 {return none}
+    let k=nodes.ptr[e].kind
+    if k =? 'str_lit' and nodes.ptr[e].aux =? 0 and nkids(e) =? 0 {
+        let sv=LocalWarningWord(node_sval(nodes.ptr[e].op_ext))
+        if sv >=? 0 {return FindLitInfo(sv nodes.ptr[e].pos "")}
+    }
+    if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+        return str_lits.get(fl_root_local(LocalWarningWord(nodes.ptr[e].sym)))
+    }
+    if k =? 'ident' and nodes.ptr[e].aux =? int32(2) {
+        let g=LocalWarningWord(nodes.ptr[e].sym)
+        if g >=? 0 and g <? globals.length {
+            let d=LocalWarningWord(globals.ptr[g].decl)
+            if d >? 0 {
+                let rhs=fl_unwrap(LocalWarningWord(nodes.ptr[d].b))
+                if rhs >? 0 and nodes.ptr[rhs].kind =? 'str_lit' and nodes.ptr[rhs].aux =? 0 and nkids(rhs) =? 0 {
+                    let sv=LocalWarningWord(node_sval(nodes.ptr[rhs].op_ext))
+                    if sv >=? 0 {return FindLitInfo(sv nodes.ptr[rhs].pos name_of(LocalWarningWord(globals.ptr[g].name)))}
+                }
+            }
+        }
+    }
+    none
+}
+
+fl_eval_find=(n:LocalWarningWord str_lits:dict<int64 FindLitInfo> find_lits:dict<int64 FindLitInfo>):>FindLitInfo?=>$unsafe {
+    let e=fl_unwrap(n)
+    if e <=? 0 {return none}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+        return find_lits.get(fl_root_local(LocalWarningWord(nodes.ptr[e].sym)))
+    }
+    if k =? 'call' {
+        let cname=fl_callee_name(e)
+        if (cname =? "__dewy_find" or cname =? "__dewy_rfind") and nkids(e) >=? 2 {
+            if tkind(prune(ntype(kid(e 0)))) =? 'str_' and tkind(prune(ntype(kid(e 1)))) =? 'str_' {
+                return fl_str_lit(kid(e 1) str_lits)
+            }
+        }
+        return none
+    }
+    if k =? 'coalesce' or k =? 'exprstmt' {
+        return fl_eval_find(LocalWarningWord(nodes.ptr[e].a) str_lits find_lits)
+    }
+    if k =? 'block' {
+        let nb=nkids(e)
+        if nb >? 0 {return fl_eval_find(kid(e nb - 1) str_lits find_lits)}
+        return none
+    }
+    if k =? 'if_' or k =? 'iflet' {
+        let r1=fl_eval_find(LocalWarningWord(nodes.ptr[e].b) str_lits find_lits)
+        if r1 not=? none {return r1}
+        return fl_eval_find(LocalWarningWord(nodes.ptr[e].c) str_lits find_lits)
+    }
+    none
+}
+
+fl_idx_name=(n:LocalWarningWord):>string=>$unsafe {
+    let e=fl_unwrap(n)
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' {return ""}
+    let nm=""
+    if nodes.ptr[e].aux =? int32(1) {
+        let l=LocalWarningWord(nodes.ptr[e].sym)
+        if l >=? 0 and l <? locals.length {nm=name_of(LocalWarningWord(locals.ptr[l].name))}
+    } else if nodes.ptr[e].aux =? int32(2) {
+        let g=LocalWarningWord(nodes.ptr[e].sym)
+        if g >=? 0 and g <? globals.length {nm=name_of(LocalWarningWord(globals.ptr[g].name))}
+    }
+    if nm =? "" or starts_with(nm "$") or starts_with(nm "__") {return ""}
+    nm
+}
+
+fl_match_add=(n:LocalWarningWord str_lits:dict<int64 FindLitInfo> find_lits:dict<int64 FindLitInfo>):>FindAddInfo?=>$unsafe {
+    let e=fl_unwrap(n)
+    if e <=? 0 or nodes.ptr[e].kind not=? 'binary' or node_op(nodes.ptr[e].op_ext) not=? FL_PLUS {return none}
+    let lhs=fl_unwrap(LocalWarningWord(nodes.ptr[e].a))
+    let rhs=fl_unwrap(LocalWarningWord(nodes.ptr[e].b))
+    if rhs >? 0 and nodes.ptr[rhs].kind =? 'int_lit' {
+        let info=fl_eval_find(lhs str_lits find_lits)
+        if info not=? none {
+            let idx_txt=fl_idx_name(lhs)
+            if (idx_txt as array<uint8>).length >? 0 {
+                return FindAddInfo(nodes.ptr[rhs].pos info idx_txt nodes.ptr[rhs].ival true)
+            }
+        }
+    }
+    if lhs >? 0 and nodes.ptr[lhs].kind =? 'int_lit' {
+        let info=fl_eval_find(rhs str_lits find_lits)
+        if info not=? none {
+            let idx_txt=fl_idx_name(rhs)
+            if (idx_txt as array<uint8>).length >? 0 {
+                return FindAddInfo(nodes.ptr[lhs].pos info idx_txt nodes.ptr[lhs].ival false)
+            }
+        }
+    }
+    none
+}
+
+fl_check_index_arg=(arg:LocalWarningWord str_lits:dict<int64 FindLitInfo> find_lits:dict<int64 FindLitInfo> add_lits:dict<int64 FindAddInfo> @warned:dict<int64 bool>):>void=>$unsafe {
+    let m=fl_match_add(arg str_lits find_lits)
+    if m =? none {
+        let u=fl_unwrap(arg)
+        if u >? 0 and nodes.ptr[u].kind =? 'ident' and nodes.ptr[u].aux =? int32(1) {
+            m=add_lits.get(fl_root_local(LocalWarningWord(nodes.ptr[u].sym)))
+        }
+    }
+    if m not=? none and not warned.has(m.lit_pos) {
+        warned[m.lit_pos]=true
+        hw_check_find_index_offset(m.lit_pos m.info.sval m.info.pos m.info.var_name m.idx_txt m.k m.lit_on_right)
+    }
+}
+
+fl_bind_local=(l0:LocalWarningWord rhs:LocalWarningWord @str_lits:dict<int64 FindLitInfo> @find_lits:dict<int64 FindLitInfo> @add_lits:dict<int64 FindAddInfo>):>void=>$unsafe {
+    let l=fl_root_local(l0)
+    if l <? 0 or l >=? locals.length {return}
+    let ur=fl_unwrap(rhs)
+    if ur >? 0 and nodes.ptr[ur].kind =? 'str_lit' and nodes.ptr[ur].aux =? 0 and nkids(ur) =? 0 {
+        let sv=LocalWarningWord(node_sval(nodes.ptr[ur].op_ext))
+        if sv >=? 0 {
+            let nm=name_of(LocalWarningWord(locals.ptr[l].name))
+            let vnm=if starts_with(nm "$") or starts_with(nm "__") {""} else {nm}
+            str_lits[l]=FindLitInfo(sv nodes.ptr[ur].pos vnm)
+        } else if str_lits.has(l) {str_lits.remove(l);}
+    } else if str_lits.has(l) {str_lits.remove(l);}
+    let fi=fl_eval_find(rhs str_lits find_lits)
+    if fi not=? none {find_lits[l]=fi}
+    else if find_lits.has(l) {find_lits.remove(l);}
+    let ai=fl_match_add(rhs str_lits find_lits)
+    if ai not=? none {add_lits[l]=ai}
+    else if add_lits.has(l) {add_lits.remove(l);}
+}
+
+fl_walk=(n:LocalWarningWord @str_lits:dict<int64 FindLitInfo> @find_lits:dict<int64 FindLitInfo> @add_lits:dict<int64 FindAddInfo> @warned:dict<int64 bool>):>void=>$unsafe {
+    if n <=? 0 {return}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' {return}
+    if k =? 'vardecl' {
+        let rhs=LocalWarningWord(nodes.ptr[n].b)
+        fl_walk(rhs @str_lits @find_lits @add_lits @warned)
+        fl_bind_local(LocalWarningWord(nodes.ptr[n].sym) rhs @str_lits @find_lits @add_lits)
+        return
+    }
+    if k =? 'assign' {
+        let lhs=LocalWarningWord(nodes.ptr[n].a)
+        let rhs=LocalWarningWord(nodes.ptr[n].b)
+        fl_walk(lhs @str_lits @find_lits @add_lits @warned)
+        fl_walk(rhs @str_lits @find_lits @add_lits @warned)
+        if lhs >? 0 and nodes.ptr[lhs].kind =? 'ident' and nodes.ptr[lhs].aux =? int32(1) {
+            fl_bind_local(LocalWarningWord(nodes.ptr[lhs].sym) rhs @str_lits @find_lits @add_lits)
+        }
+        return
+    }
+    if k =? 'iflet' {
+        let src=LocalWarningWord(nodes.ptr[n].a)
+        fl_walk(src @str_lits @find_lits @add_lits @warned)
+        let l=LocalWarningWord(nodes.ptr[n].sym)
+        if l >=? 0 {
+            let fi=fl_eval_find(src str_lits find_lits)
+            if fi not=? none {find_lits[l]=fi}
+        }
+        fl_walk(LocalWarningWord(nodes.ptr[n].b) @str_lits @find_lits @add_lits @warned)
+        fl_walk(LocalWarningWord(nodes.ptr[n].c) @str_lits @find_lits @add_lits @warned)
+        return
+    }
+    if k =? 'call' {
+        loop c in kids(n) {fl_walk(c @str_lits @find_lits @add_lits @warned)}
+        let cname=fl_callee_name(n)
+        if cname =? "__dewy_string_slice" and nkids(n) >=? 5 {
+            fl_check_index_arg(kid(n 1) str_lits find_lits add_lits @warned)
+            let stop_n=kid(n 4)
+            if nodes.ptr[stop_n].kind =? 'bool_lit' and nodes.ptr[stop_n].ival not=? 0 {
+                fl_check_index_arg(kid(n 2) str_lits find_lits add_lits @warned)
+            }
+        } else if cname =? "__dewy_string_index" and nkids(n) >=? 2 {
+            fl_check_index_arg(kid(n 1) str_lits find_lits add_lits @warned)
+        }
+        return
+    }
+    if k =? 'match_' {
+        let sc=LocalWarningWord(nodes.ptr[n].a)
+        fl_walk(sc @str_lits @find_lits @add_lits @warned)
+        let hidden=LocalWarningWord(nodes.ptr[n].sym)
+        if hidden >=? 0 {fl_bind_local(hidden sc @str_lits @find_lits @add_lits)}
+        loop arm in kids(n) {
+            fl_walk(LocalWarningWord(nodes.ptr[arm].a) @str_lits @find_lits @add_lits @warned)
+            fl_walk(LocalWarningWord(nodes.ptr[arm].b) @str_lits @find_lits @add_lits @warned)
+        }
+        return
+    }
+    if k =? 'block' {
+        loop c in kids(n) {fl_walk(c @str_lits @find_lits @add_lits @warned)}
+        return
+    }
+    let mask=isolation_children(k)
+    if mask >=? 0 {
+        if mask & 1 not=? 0 {fl_walk(LocalWarningWord(nodes.ptr[n].a) @str_lits @find_lits @add_lits @warned)}
+        if mask & 2 not=? 0 {fl_walk(LocalWarningWord(nodes.ptr[n].b) @str_lits @find_lits @add_lits @warned)}
+        if mask & 4 not=? 0 {fl_walk(LocalWarningWord(nodes.ptr[n].c) @str_lits @find_lits @add_lits @warned)}
+        if mask & 16 not=? 0 {
+            loop c in kids(n) {fl_walk(c @str_lits @find_lits @add_lits @warned)}
+        }
+    }
+}
+
+find_index_length_warnings=(f:LocalWarningWord):>void=>$unsafe {
+    let decl=LocalWarningWord(fns.ptr[f].decl)
+    let body=LocalWarningWord(fns.ptr[f].body)
+    if body =? 0 {return}
+    if decl not=? 0 and (not files[pos_file(nodes.ptr[decl].pos)].is_dewy or pos_in_lib(nodes.ptr[decl].pos)) {return}
+    let str_lits:dict<int64 FindLitInfo>=[]
+    let find_lits:dict<int64 FindLitInfo>=[]
+    let add_lits:dict<int64 FindAddInfo>=[]
+    let warned:dict<int64 bool>=[]
+    fl_walk(body @str_lits @find_lits @add_lits @warned)
 }

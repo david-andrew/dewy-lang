@@ -7,7 +7,7 @@ $runtime_checks
 # O(1) when empty (0 allocations on ordinary code).
 from p"directive_ops.dewy" import (dir_no_habit_warnings)
 from p"source_warnings.dewy" import (warn)
-from p"util.jo" import (files pos_file pos_in_lib pos_off)
+from p"util.jo" import (files name_of pos_file pos_in_lib pos_off)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/str.jo" import (trim)
 
@@ -15,6 +15,30 @@ HabitWord:type=int64<overflow='wrap'>
 
 let hw_pending_pos:array<int64>=[]
 let hw_pending_msg:array<string>=[]
+let hw_find_index_fns:dict<int64 bool>=[]
+
+hw_str_may_differ=(s:string):>bool=>$unsafe {
+    let bytes=(s as array<uint8>).ptr
+    let n=(s as array<uint8>).length
+    let i=0
+    loop i <? n {
+        let c=bytes[i]
+        if c >=? uint8(128) {return true}
+        if c =? b'\r' and i + 1 <? n and bytes[i + 1] =? b'\n' {return true}
+        i += 1
+    }
+    false
+}
+
+hw_mark_find_index_fn=(f:int64):>void=>{
+    if f >? 0 {hw_find_index_fns[f]=true}
+}
+
+hw_take_find_index_fn=(f:int64):>bool=>{
+    if hw_find_index_fns.length =? 0 or not hw_find_index_fns.has(f) {return false}
+    hw_find_index_fns.remove(f);
+    true
+}
 
 habit_warn=(pos:int64 msg:string):>void=>{
     if pos_in_lib(pos) {return}
@@ -412,4 +436,79 @@ hw_check_as_arith=(cast_pos:int64 first_pos:int64 _op_pos:int64 t_pos:int64 sym:
     let t_txt=trim(__str_slice(src t_off t_end))
     if (a_txt as array<uint8>).length =? 0 or (b_txt as array<uint8>).length =? 0 or (t_txt as array<uint8>).length =? 0 {return}
     habit_warn(cast_pos "`as` binds looser than `{sym}`, so `{a_txt} {sym} {b_txt} as {t_txt}` means `({a_txt} {sym} {b_txt}) as {t_txt}`: write `{a_txt} {sym} ({b_txt} as {t_txt})` to convert `{b_txt}` first, or `({a_txt} {sym} {b_txt}) as {t_txt}` to keep this meaning")
+}
+
+hw_escape_str=(s:string):>string=>$unsafe {
+    let bytes=(s as array<uint8>).ptr
+    let n=(s as array<uint8>).length
+    let out="\""
+    let i=0
+    loop i <? n {
+        let c=bytes[i]
+        if c =? b'\r' {out="{out}\\r"}
+        else if c =? b'\n' {out="{out}\\n"}
+        else if c =? b'\t' {out="{out}\\t"}
+        else if c =? b'\\' {out="{out}\\\\"}
+        else if c =? b'"' {out="{out}\\\""}
+        else {out="{out}{__str_slice(s i i + 1)}"}
+        i += 1
+    }
+    "{out}\""
+}
+
+hw_str_lit_source=(pos:int64 sval:int64):>string=>$unsafe {
+    let f=pos_file(pos)
+    if f >=? 0 and f <? files.length {
+        let src=files[f].src
+        let bytes=(src as array<uint8>).ptr
+        let n=(src as array<uint8>).length
+        let off=pos_off(pos)
+        if off >=? 0 and off <? n {
+            let raw=false
+            let q_at=off
+            if bytes[off] =? b'r' and off + 1 <? n and (bytes[off + 1] =? b'"' or bytes[off + 1] =? b'\'') {
+                raw=true
+                q_at=off + 1
+            }
+            if bytes[q_at] =? b'"' or bytes[q_at] =? b'\'' {
+                let q=bytes[q_at]
+                let i=q_at + 1
+                loop i <? n {
+                    if not raw and bytes[i] =? b'\\' and i + 1 <? n {i += 2; continue}
+                    if bytes[i] =? q {return __str_slice(src off i + 1)}
+                    i += 1
+                }
+            }
+        }
+    }
+    hw_escape_str(name_of(sval))
+}
+
+# Habit (D66): indexing/slicing a string with `idx + k` after `find(lit)` where `k`
+# equals `lit`'s byte or code-point count rather than its grapheme count.
+hw_check_find_index_offset=(lit_pos:int64 lit_sval:int64 lit_src_pos:int64 var_name:string idx_txt:string k:int64 lit_on_right:bool):>void=>$unsafe {
+    if lit_sval <? 0 or k <=? 0 or pos_in_lib(lit_pos) {return}
+    let f=pos_file(lit_pos)
+    if f <? 0 or f >=? files.length or not files[f].is_dewy {return}
+    let s=name_of(lit_sval)
+    let bytes=(s as array<uint8>).ptr
+    let b_len=(s as array<uint8>).length
+    let g_len=s.length
+    if k =? g_len {return}
+    let cp_len=0
+    let has_crlf=false
+    let i=0
+    loop i <? b_len {
+        let c=bytes[i]
+        if (c & uint8(0xC0)) not=? uint8(0x80) {cp_len += 1}
+        if c =? b'\r' and i + 1 <? b_len and bytes[i + 1] =? b'\n' {has_crlf=true}
+        i += 1
+    }
+    if k not=? b_len and k not=? cp_len {return}
+    let lit_src=hw_str_lit_source(lit_src_pos lit_sval)
+    let target=if (var_name as array<uint8>).length >? 0 {var_name} else {lit_src}
+    let fix=if lit_on_right {"{idx_txt} + {target}.length"} else {"{target}.length + {idx_txt}"}
+    let chars_word=if g_len =? 1 {"character"} else {"characters"}
+    let reason=if has_crlf and (k =? cp_len or b_len =? cp_len) {"a CR LF pair is one"} else if k =? cp_len and g_len <? cp_len {"strings index by grapheme cluster, not code point"} else {"strings index by character, not byte"}
+    habit_warn(lit_pos "`{lit_src}` is {g_len} {chars_word} in Dewy ({reason}); write `{fix}`")
 }
