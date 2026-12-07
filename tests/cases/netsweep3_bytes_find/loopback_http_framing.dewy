@@ -1,0 +1,29 @@
+# modes: native native-release
+import net
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+    let client = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(client)
+    let peer = net.tcp_accept(server) or_throw
+    defer net.tcp_close(peer)
+
+    net.tcp_send(client "POST /x HTTP/1.1\r\nContent-Length: 4\r\n\r\nDATA") or_throw
+    net.tcp_close(client)
+
+    let buf:array<uint8> = []
+    loop true {
+        let got = net.tcp_receive(peer)
+        if got is? none break
+        let chunk = got or_throw
+        loop b in chunk { buf.push(b) }
+    }
+    let sep = bytes("\r\n\r\n")
+    let at = buf.find(sep)
+    if at isnt? Missing {
+        let head = buf[..at)
+        let body = buf[at + sep.length..]
+        printl("head_ok={head.length =? 35} body={body as string | none ?? ""}")
+    }
+}

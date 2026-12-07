@@ -6170,7 +6170,8 @@ grapheme `start`. A found text position is at most `text.length`, so after a fou
 `close`, `text[..close)` and `close + 1` need no check. It is not necessarily an
 index for all text, even for a nonempty part: a match inside the last character counts that
 character (`"e\u{301}".find("\u{301}")` is 1, the length), so `text[close + 1..]`
-needs `close <? text.length` first. `xs.index_of(x)` gives the first position of `x` in an array, or
+needs `close <? text.length` first. `bytes.find(sub)` on `array<uint8>` gives the first
+index of the subsequence `sub`, or `Missing`, like `text.find(part)`. `xs.index_of(x)` gives the first position of `x` in an array, or
 `Missing`. `Missing` is the prelude's exception for a search that found nothing:
 it is neither `none` nor -1. Default it with `??` (`text.find("=") ?? -1`), test
 it with `is? Missing`, forward it with `or_throw`, or `match` it.

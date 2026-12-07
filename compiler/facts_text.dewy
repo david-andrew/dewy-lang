@@ -91,17 +91,26 @@ fact_lines_call=(n:TextWord):>bool=>$unsafe {
     path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo")
 }
 fact_search_call=(n:TextWord):>bool=>{
-    fact_array_search_call(n) or fact_text_search_call(n)
+    fact_array_search_call(n) or fact_bytes_search_call(n) or fact_text_search_call(n)
 }
 fact_array_search_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 2 or not fact_library_call(n "__dewy_index_of") {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
     path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo")
 }
+fact_bytes_search_call=(n:TextWord):>bool=>$unsafe {
+    if nkids(n) not=? 2 or not fact_library_call(n "find") {return false}
+    let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
+    if not path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {return false}
+    let t0=fact_type(ntype(kid(n 0)))
+    let t1=fact_type(ntype(kid(n 1)))
+    tkind(t0) =? 'array' and tkind(t1) =? 'array' and representation_type(telem(t0)) =? T_U8 and representation_type(telem(t1)) =? T_U8
+}
 # The bundled array search reads its arguments and writes nothing when its
 # elements compare by the builtin equality or the library's own (a program's
 # `__eq__` may do anything), and copy without lifecycle hooks. O(1).
 fact_search_reads_only=(n:TextWord):>bool=>$unsafe {
+    if fact_bytes_search_call(n) {return true}
     if not fact_array_search_call(n) {return false}
     let t=representation_type(telem(fact_type(ntype(kid(n 0)))))
     if effect_scalar(t) or effect_float(t) or t =? T_STR {return true}
@@ -227,6 +236,22 @@ fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState)
     if tag <? 0 {return}
     let selector=result_selector(f result @s)
     let payload=fact_project(@s result (-4) false T_INT)
+    if fact_bytes_search_call(n) {
+        let first=fact_constant(@s 0)
+        let extent=fact_project(@s values[0] (-1) false T_INT)
+        let part=fact_project(@s values[1] (-1) false T_INT)
+        let last=extent
+        let x=fact_bound(s extent)
+        let y=fact_bound(s part)
+        if not x.wide and not y.wide and x.lo >=? 0 and y.lo >=? 0 {
+            last=fact_new(@s FactBound(TextWord(x.lo) - y.hi TextWord(x.hi) - y.lo) FactTerm('minus' extent part n T_INT))
+            if y.lo not=? y.hi and part not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(part FACT_SEARCH_LIMIT false last))}
+            fact_difference(@s last extent (-TextWord(y.lo)) n)
+            if y.lo =? y.hi {fact_difference(@s extent last y.lo n)}
+        }
+        s.conditional.push(ResultEvidence(selector tag fact_text_bounds_predicate [first last] [T_INT T_INT] payload T_INT))
+        return
+    }
     if not fact_text_search_call(n) {
         fact_project(@s values[0] (-1) false T_INT);
         s.conditional.push(ResultEvidence(selector tag fact_search_predicate values fns.ptr[f].ptypes payload T_INT))

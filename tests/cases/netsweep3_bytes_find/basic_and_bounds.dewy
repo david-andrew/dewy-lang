@@ -1,0 +1,45 @@
+# quick
+split_at_sep = (@buf:array<uint8> sep:array<uint8>):>array<uint8> | Missing => {
+    let idx = buf.find(sep) or_throw
+    let head = buf[..idx)
+    buf = buf[idx + sep.length..]
+    head
+}
+
+main = () => {
+    let raw = bytes("GET / HTTP/1.1\r\nHost: x\r\n\r\nbody")
+    let sep = bytes("\r\n\r\n")
+    let idx = raw.find(sep)
+    if idx isnt? Missing {
+        let head = raw[..idx)
+        let body = raw[idx + sep.length..]
+        printl("idx={idx} head_len={head.length} body={body as string | none ?? ""}")
+    }
+
+    # Helper mutating @buf keeps bounds facts across buf.find(sep).
+    let work = bytes("one\r\n\r\ntwo")
+    let h = split_at_sep(@work sep)
+    if h is? array<uint8> {
+        printl("split={h as string | none ?? ""}|{work as string | none ?? ""}")
+    }
+
+    # Binary (non-UTF-8), overlapping, empty, missing, free-function, and predicate overload.
+    let bin:array<uint8> = [uint8(0xFF) uint8(0x00) uint8(0x0D) uint8(0x0A) uint8(0xFE)]
+    let crlf:array<uint8> = [uint8(0x0D) uint8(0x0A)]
+    printl("bin={bin.find(crlf) ?? -1}")
+    printl("free={find(bin crlf) ?? -1}")
+
+    let ov:array<uint8> = [uint8(1) uint8(1) uint8(2)]
+    let pat:array<uint8> = [uint8(1) uint8(2)]
+    printl("overlap={ov.find(pat) ?? -1}")
+
+    let empty:array<uint8> = []
+    printl("empty_sub={ov.find(empty) ?? -1}")
+    printl("empty_both={empty.find(empty) ?? -1}")
+    printl("missing={ov.find(crlf) is? Missing}")
+    printl("longer={pat.find(ov) is? Missing}")
+
+    # Predicate overload on array<uint8> stays intact.
+    let pred = bin.find(b => b =? uint8(0xFE))
+    printl("pred={pred ?? uint8(0)}")
+}
