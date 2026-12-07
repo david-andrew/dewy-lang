@@ -21,12 +21,40 @@ from p"refine.jo" import (ref_spans)
 from p"type_refinement.dewy" import (tr_make)
 from p"frontend.jo" import (source_force_body)
 from p"value_binder_calls.dewy" import (type_bounds_check)
+from p"util.jo" import (err_trail err_trail_fns err_trail_names)
 
 let cte_packed_insts:dict<string int64>=[]
 let cte_packed_seen_fns:int64=0
+let cte_struct_use_pos:dict<int64 int64>=[]
+let cte_struct_seen:int64=0
+
+note_struct_inst_pos=(t:int64 pos:int64):>void=>$unsafe {
+    if structs.length <? cte_struct_seen {cte_struct_use_pos=dict<int64 int64>()}
+    cte_struct_seen=structs.length
+    if pos <=? 0 or t <=? 0 {return}
+    let p=prune(t)
+    if types.ptr[p].kind not=? 'struct_' and types.ptr[p].kind not=? 'enum_' {return}
+    let si=CheckerTypeEntriesWord(types.ptr[p].st)
+    if si >? 0 and structs.ptr[si].ntargs >? 0 and not cte_struct_use_pos.has(si) {
+        cte_struct_use_pos[si]=pos
+    }
+}
 
 check_struct_fields=(si:int64):>void=>$unsafe {
-    if not structs.ptr[si].resolved {cf_check_struct_fields(si)}
+    if not structs.ptr[si].resolved {
+        let use_pos=if si >? 0 and structs.ptr[si].ntargs >? 0 and cte_struct_use_pos.length >? 0 {cte_struct_use_pos.get(si) ?? 0} else {0}
+        if use_pos >? 0 {
+            err_trail.push(use_pos)
+            err_trail_names.push(structs.ptr[si].name)
+            err_trail_fns.push(-(si + 1))
+            cf_check_struct_fields(si)
+            err_trail.pop();
+            err_trail_names.pop();
+            err_trail_fns.pop();
+            return
+        }
+        cf_check_struct_fields(si)
+    }
 }
 
 get_packed_fn_inst=(decl:int64 targs:array<int64> pack_sig:int64 use_pos:int64):>int64=>$unsafe {

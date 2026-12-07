@@ -200,6 +200,7 @@ RESOLVE_JO = {
         'mk_packed_array_checked': 'mk_packed_array_checked = (e: int, pk: int, pos: int) -> int: e',
         'mk_packed_fixed_checked': 'mk_packed_fixed_checked = (e: int, n: int, pk: int, pos: int) -> int: fixed(e, n, pos)',
         'type_param_defaults': 'type_param_defaults = (d: int, targs: int[]) -> int[]: targs',
+        'note_struct_inst_pos': 'note_struct_inst_pos = (t: int, pos: int): pass',
         'resolve_type_error': 'resolve_type_error = (kind: int, tn: int, count: int): error(kind, tn, count)',
         'nd_of': 'nd_of = (t: int, pos: int) -> int: nd(t, pos)',
         'packed_nd_of': 'packed_nd_of = (t: int, pk: int, pos: int) -> int: nd(t, pos)',
