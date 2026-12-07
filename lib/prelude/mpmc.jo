@@ -36,12 +36,13 @@ __q_park = (seq: *int, s: int, waiting: *int, spins: int):
     else: __task_pause()
 
 # The shared state of Dewy's `mpmc<T>(capacity)` (lib/prelude/queues.dewy): Vyukov's
-# bounded queue. Each slot has a sequence word: 2*pos when it is free for the send claiming
-# position pos, 2*pos + 1 once that send has written it. A send claims a position by moving
-# `enq` on, a receive by moving `deq` on; the close bit in `enq` stops every later claim.
-# Invariant: free and occupied generations never coincide, including capacity one.
-# Publishing 2*pos+1 releases the payload write; observing it acquires that write.
-# Publishing 2*(pos+cap) releases the read/clear before the next writer acquires it.
+# bounded queue. Each slot has a sequence word: 4*pos when it is free for the send claiming
+# position pos, 4*pos + 1 once that send has written it, and 4*pos + 2 when a reservation
+# was given up without a value. A send claims a position by moving `enq` on, a receive by
+# moving `deq` on; the close bit in `enq` stops every later claim.
+# Invariant: free, occupied and abandoned generations never coincide, including capacity one.
+# Publishing 4*pos+1 releases the payload write; observing it acquires that write.
+# Publishing 4*(pos+cap) releases the read/clear before the next writer acquires it.
 # __q_load/add/cas provide acquire/release ordering (locked RMW on x86,
 # ldaxr/stlxr on ARM); enq/deq CAS grants each position to exactly one task.
 # A non-waiting attempt that loses a claim, or finds a slot another task is still writing
@@ -67,7 +68,7 @@ __mpmc_new[T] = (capacity: int) -> __Mpmc[T]:
     slots: T?[] = fill(none, n)
     seqs: int[]
     seqs.resize(n)
-    loop i in [0..n): seqs[i] = 2 * i
+    loop i in [0..n): seqs[i] = 4 * i
     cell: __MpmcState[T][] = [__MpmcState[T](0, 0, 0, 0, n, seqs, slots)]
     p = __task_data(cell)
     __Mpmc[T](cell, p)
@@ -87,7 +88,7 @@ __mpmc_try_send[T] = (q: __Mpmc[T], v: T) -> int:
     if pos & __MPMC_CLOSED != 0: return 1
     i = pos % p.cap
     sq = __mpmc_seq(p, i)
-    d = __q_load(sq) - 2 * pos
+    d = __q_load(sq) - 4 * pos
     if d < 0:
         # (the slot still holds the value sent a lap ago: full, unless a receive has claimed it
         # or it is a given-up reservation at the head, which this send passes over)
@@ -107,7 +108,7 @@ __mpmc_take_at[T] = (p: *__MpmcState[T], pos: int) -> T:
     i = pos % p.cap
     v = p.slots[i]!
     p.slots[i] = none
-    __q_add(__mpmc_seq(p, i), 2 * p.cap - 1)
+    __q_add(__mpmc_seq(p, i), 4 * p.cap - 1)
     __q_changed(&p.seq, &p.waiting)
     v
 
@@ -120,18 +121,19 @@ __mpmc_try_claim[T] = (q: __Mpmc[T]) -> int:
         if __task_canceled(): return -2
         pos = __q_load(&p.deq)
         i = pos % p.cap
-        d = __q_load(__mpmc_seq(p, i)) - (2 * pos + 1)
-        if d < 0:
+        sq = __mpmc_seq(p, i)
+        d = __q_load(sq) - 4 * pos
+        if d <= 0:
             # (not written yet: empty, unless a send has claimed it and is still writing, or
             # holds it reserved)
             e = __q_load(&p.enq)
             if e & (__MPMC_CLOSED - 1) != pos: return -4
             if e & __MPMC_CLOSED != 0: return -1
             return -3
-        if d > 0: return -4
+        if d > 2: return -4
         if __q_cas(&p.deq, pos, pos + 1) != pos: return -4
-        if p.slots[i] != none: return pos
-        __q_add(__mpmc_seq(p, i), 2 * p.cap - 1)
+        if d == 1: return pos
+        __q_add(sq, 4 * p.cap - 2)
         __q_changed(&p.seq, &p.waiting)
     -4
 
@@ -186,7 +188,7 @@ __mpmc_try_reserve[T] = (q: __Mpmc[T]) -> int:
     pos = __q_load(&p.enq)
     if pos & __MPMC_CLOSED != 0: return -1
     i = pos % p.cap
-    d = __q_load(__mpmc_seq(p, i)) - 2 * pos
+    d = __q_load(__mpmc_seq(p, i)) - 4 * pos
     if d < 0:
         if __q_load(&p.deq) > pos - p.cap or __mpmc_pass_empty(p): return -4
         return -3
@@ -224,13 +226,13 @@ __mpmc_fill[T] = (q: __Mpmc[T], pos: int, v: T):
     __q_add(__mpmc_seq(p, i), 1)
     __q_changed(&p.seq, &p.waiting)
 
-# A reserved position given up: published empty, so receives pass over it. Only the holder
-# moves a slot from 2*pos (claimed) on, so finding it moved on means it was filled.
+# A reserved position given up: published empty via 4*pos+2, so receives and senders pass
+# over it using the sequence word alone without racing on p.slots[i].
 __mpmc_unreserve[T] = (q: __Mpmc[T], pos: int):
     p = q.__p
     sq = __mpmc_seq(p, pos % p.cap)
-    if __q_load(sq) != 2 * pos: return
-    __q_add(sq, 1)
+    if __q_load(sq) != 4 * pos: return
+    __q_add(sq, 2)
     __q_changed(&p.seq, &p.waiting)
     __mpmc_pass_empty(p)
 
@@ -240,9 +242,9 @@ __mpmc_pass_empty[T] = (p: *__MpmcState[T]) -> bool:
     pos = __q_load(&p.deq)
     i = pos % p.cap
     sq = __mpmc_seq(p, i)
-    if __q_load(sq) != 2 * pos + 1 or p.slots[i] != none: return false
+    if __q_load(sq) != 4 * pos + 2: return false
     if __q_cas(&p.deq, pos, pos + 1) != pos: return false
-    __q_add(sq, 2 * p.cap - 1)
+    __q_add(sq, 4 * p.cap - 2)
     __q_changed(&p.seq, &p.waiting)
     true
 

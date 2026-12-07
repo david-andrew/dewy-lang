@@ -1,0 +1,47 @@
+# modes: native native-release
+$runtime_checks
+
+Item:type = [a:int64 b:int64 tag:string]
+
+main = () => {
+    let q = mpmc<Item>(1)
+    let count = atomic(0)
+    let bad = atomic(0)
+    concurrent {
+        spawn {
+            concurrent {
+                # Producer 1: reserve and drop unsent half the time, fill half the time
+                spawn {
+                    loop i in [0..80) {
+                        match q.reserve {
+                            p:Reserved<Item> => {
+                                if i % 2 =? 0 { p.send(Item[i i "r-{i}"]) }
+                            }
+                            _ => break
+                        }
+                    }
+                }
+                # Producer 2: direct sends competing for the single slot
+                spawn {
+                    loop i in [100..140) {
+                        q.send(Item[i i "d-{i}"]) or_throw
+                    }
+                }
+            }
+            q.close()
+        }
+        loop _ in [0..2) {
+            spawn {
+                loop true {
+                    let m = q.receive
+                    if m is? Closed break
+                    let it = m or_throw
+                    count.add(1);
+                    let exp = if it.a <? 100 "r-{it.a}" else "d-{it.a}"
+                    if it.a not=? it.b or it.tag not=? exp { bad.add(1); }
+                }
+            }
+        }
+    }
+    printl"{count.load} {bad.load}"
+}
