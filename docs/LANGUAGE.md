@@ -929,7 +929,7 @@ makes its checks and explicit panics panic for every caller.
 `& no panics` forbids it outright, whatever the scope, local asserts included. A library function's
 precondition is the caller's obligation where the library states it: `xs.first`
 and `xs.last`, along with `xs.min_by(key)` and `xs.max_by(key)`, take an array
-with `length >? 0`, as do `min(xs)` and `max(xs)` of an array (of an N-D array `m`,
+with `length >? 0`, as do `min(xs)`, `max(xs)` and `mean(xs)` of an array (of an N-D array `m`,
 `size(m) >? 0`), a set's `s.pop()`
 and a heap's `h.pop()`, `h.peek()` and `h.peek_priority()`. The key functions retain their own effects.
 `sum(xs)` of an integer array, of any width, is an exact `int`, so it never overflows and
@@ -3754,10 +3754,10 @@ also requires one right-hand-side value per row. These relations can be proven
 from constructors or shaped parameters. A successful `solve` retains the
 right-hand side's length, and a successful `inverse` retains the square shape.
 Later changes to an input do not alter the returned value's facts.
-Matrix products on `float32` and `float64` require rank-two operands, matching
+Matrix products on `float32`, `float64`, `int` and `rational` require rank-two operands, matching
 storage and equal inner dimensions; a matrix-vector product instead requires
 its vector length to equal the matrix's column count. Their results retain the
-outer dimensions, including zero extents. Integer and custom element products
+outer dimensions, including zero extents. Fixed-width integer and custom element products
 retain their arithmetic or operator obligations.
 
 `dot(a b)` computes a dot product of two `float64` arrays of equal length
