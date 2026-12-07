@@ -174,7 +174,7 @@ main = ():
     run(decl(17, typed(.ident, T_INT)))
     dv_pending = []; dv_flow_next = 0; dv_flow_local = 0
     # Temperatures, decimals, growth, quaternions.
-    mul = node(.binary, lit(.int_lit, T_INT)); nodes[mul].op_ext = node_with_op(nodes[mul].op_ext, i32(60)); nodes[mul].b = i32(node(.ident)); nodes[int(nodes[mul].b)].name = 4; nodes[mul].type = i32(T_INT)
+    mul = node(.binary, lit(.int_lit, T_INT)); nodes[mul].op_ext = node_with_op(nodes[mul].op_ext, i32(60)); nodes[mul].flags = i32(536870912); nodes[mul].b = i32(node(.ident)); nodes[int(nodes[mul].b)].name = 4; nodes[mul].type = i32(T_INT)
     run(decl(18, mul))
     neg = node(.unary, mul); nodes[neg].op_ext = node_with_op(nodes[neg].op_ext, i32(59)); nodes[neg].type = i32(T_INT)
     run(decl(18, neg))

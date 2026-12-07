@@ -10,7 +10,7 @@ from p"checked_expression_nodes.dewy" import (bc_bin)
 from p"checks_text.dewy" import (sym_kind_of)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"@lib/core/str.jo" import (starts_with)
-from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_U64 add_flag has_flag kid mk nkids nodes set_list)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_EXCL_FIRST NF_JUXT NF_U64 add_flag has_flag kid mk nkids nodes set_list)
 from p"check.jo" import (game_lookup_ok lib_dir syms target_wasm universe)
 from p"check_metadata.dewy" import (no_web_check written_op)
 from p"checks_thin.dewy" import (resolve_type)
@@ -657,12 +657,12 @@ quantity_become=(n:UnitWord e:UnitWord tag:UnitWord):>int64=>$unsafe {
     ntype(n)
 }
 # Literal-looking operands (`20°C`, `-5°F`), before they are checked. A converted one,
-# `(20°C as °F)`, is a value of its own: a point.
+# `(20°C as °F)`, or an explicit product, `20*°C`, is a value of its own: a point.
 quantity_literal_syntax=(e:UnitWord):>bool=>$unsafe {
     if e =? 0 or has_flag(e NF_CHECKED) {return false}
     let k=nodes.ptr[e].kind
     if k =? 'unary' {return quantity_literal_syntax(UnitWord(nodes.ptr[e].a))}
-    if k =? 'binary' and node_op(nodes.ptr[e].op_ext) =? int32(60) {
+    if k =? 'binary' and node_op(nodes.ptr[e].op_ext) =? int32(60) and has_flag(e NF_JUXT) {
         let x=nodes.ptr[UnitWord(nodes.ptr[e].a)].kind
         return (x =? 'int_lit' or x =? 'float_lit') and nodes.ptr[UnitWord(nodes.ptr[e].b)].kind =? 'ident'
     }

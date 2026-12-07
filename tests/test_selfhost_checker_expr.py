@@ -208,7 +208,7 @@ binaries = ():
     xe_watch_counts.decimal_adapted = 0
     lit2 = fresh(.int_lit)
     m = name_node(); nodes[m].pos = (1 << 40) + m
-    scaled = binop(.star, lit2, m)
+    scaled = binop(.star, lit2, m); nodes[scaled].flags = i32(536870912)
     show(binop(.plus, scaled, done(T_INT)), T_INT)
     m2 = name_node()
     show(binop(.star, fresh(.int_lit), m2), T_INT)
