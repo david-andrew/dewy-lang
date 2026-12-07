@@ -1,8 +1,20 @@
 $runtime_checks
-from p"util.jo" import (files pos_file)
+from p"util.jo" import (files pos_file pos_off)
 
 # Suggestions are spelled in the language of the source they are about.
 dewy_at=(pos:int64):>bool=>$unsafe {
     let f=pos_file(pos)
     pos >? 0 and f <? files.length and files.ptr[f].is_dewy
+}
+# Whether pos immediately follows `[` in source (ignoring spaces/newlines): distinguishes
+# bracketed `[0..4]` from plain `0..4`. O(preceding whitespace).
+pos_after_bracket=(pos:int64):>bool=>$unsafe {
+    if pos <=? 0 {return false}
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return false}
+    let bytes=files.ptr[f].src as array<uint8>
+    let i=pos_off(pos) - 1
+    if i >=? bytes.length {return false}
+    loop i >=? 0 and (bytes.ptr[i] =? 32 or bytes.ptr[i] =? 9 or bytes.ptr[i] =? 10 or bytes.ptr[i] =? 13) {i -= 1}
+    i >=? 0 and bytes.ptr[i] =? 91
 }

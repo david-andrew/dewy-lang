@@ -1,6 +1,6 @@
 $runtime_checks
 from p"coerce_expression.dewy" import (coerce)
-from p"checker_source_positions.dewy" import (dewy_at)
+from p"checker_source_positions.dewy" import (dewy_at pos_after_bracket)
 from p"checker_block_entries.dewy" import (check_block)
 from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"checker_contexts.dewy" import (cur_mod)
@@ -97,6 +97,35 @@ literal_members=(t0:ReflectWord pos:ReflectWord @out:array<int64> @singletons:ar
         }
     }
 }
+members_int_lit=(e:ReflectWord):>[bool int64]=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k =? 'int_lit' and not has_flag(e NF_U64) {return [true nodes.ptr[e].ival]}
+    if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) and nodes.ptr[ReflectWord(nodes.ptr[e].a)].kind =? 'int_lit' and not has_flag(ReflectWord(nodes.ptr[e].a) NF_U64) {
+        return [true -nodes.ptr[ReflectWord(nodes.ptr[e].a)].ival]
+    }
+    [false 0]
+}
+# Plain `lo..hi` with integer literal bounds parsed as a range expression (`__dewy_range`).
+# Bracketed ranges (`[lo..hi]`, `[lo..hi)`, `(lo..hi]`) and stepped ranges are excluded.
+members_range_leaf=(e:ReflectWord @ranges:array<int64>):>bool=>$unsafe {
+    if nodes.ptr[e].kind not=? 'call' or nkids(e) not=? 5 {return false}
+    let callee=ReflectWord(nodes.ptr[e].a)
+    if callee =? 0 or nodes.ptr[callee].kind not=? 'ident' or name_of(ReflectWord(nodes.ptr[callee].name)) not=? "__dewy_range" {return false}
+    let arg0=kid(e 0)
+    let arg2=kid(e 2)
+    let arg3=kid(e 3)
+    let arg4=kid(e 4)
+    if nodes.ptr[arg3].kind not=? 'bool_lit' or nodes.ptr[arg3].ival not=? 0 {return false}
+    if nodes.ptr[arg4].kind not=? 'bool_lit' or nodes.ptr[arg4].ival not=? 1 {return false}
+    if pos_after_bracket(nodes.ptr[e].pos) {return false}
+    let [ok_lo lo]=members_int_lit(arg0)
+    let [ok_hi hi]=members_int_lit(arg2)
+    if not ok_lo or not ok_hi {return false}
+    if lo >? hi {fatal(nodes.ptr[arg0].pos "an integer range type's lower bound ({lo}) cannot exceed its upper bound ({hi})")}
+    ranges.push(lo)
+    ranges.push(hi)
+    true
+}
 # The leaves of `|` written as an expression: the text of string literals, the
 # values of integer literals, and the types of the other members.
 members_leaves=(e:ReflectWord @texts:array<string> @ints:array<int64> @others:array<int64>):>void=>$unsafe {
@@ -119,6 +148,26 @@ members_leaves=(e:ReflectWord @texts:array<string> @ints:array<int64> @others:ar
     else if k =? 'binary' or k =? 'str_lit' or k =? 'int_lit' or k =? 'unary' {others.push(expr_as_type(e))}
     else {others.push(members_type(e))}
 }
+# Same leaf walk for `members_type`, also recognizing plain `lo..hi` range leaves.
+members_collect=(e:ReflectWord @texts:array<string> @ints:array<int64> @ranges:array<int64> @others:array<int64>):>void=>$unsafe {
+    let k=nodes.ptr[e].kind
+    if k =? 'binary' and node_op(nodes.ptr[e].op_ext) =? int32(64) {
+        members_collect(ReflectWord(nodes.ptr[e].a) @texts @ints @ranges @others)
+        members_collect(ReflectWord(nodes.ptr[e].b) @texts @ints @ranges @others)
+    }
+    else if k =? 'str_lit' and nodes.ptr[e].aux not=? 1 {
+        if not texts.contains(name_of(ReflectWord(node_sval(nodes.ptr[e].op_ext)))) {texts.push(name_of(ReflectWord(node_sval(nodes.ptr[e].op_ext))))}
+    }
+    else if k =? 'int_lit' and not has_flag(e NF_U64) {
+        if not ints.contains(nodes.ptr[e].ival) {ints.push(nodes.ptr[e].ival)}
+    }
+    else if k =? 'unary' and node_op(nodes.ptr[e].op_ext) =? int32(59) and nodes.ptr[ReflectWord(nodes.ptr[e].a)].kind =? 'int_lit' and not has_flag(ReflectWord(nodes.ptr[e].a) NF_U64) {
+        if not ints.contains(-nodes.ptr[ReflectWord(nodes.ptr[e].a)].ival) {ints.push(-nodes.ptr[ReflectWord(nodes.ptr[e].a)].ival)}
+    }
+    else if members_range_leaf(e @ranges) {}
+    else if k =? 'binary' or k =? 'str_lit' or k =? 'int_lit' or k =? 'unary' or k =? 'call' {others.push(expr_as_type(e))}
+    else {others.push(members_type(e))}
+}
 # integer singletons as one refined int, as in a type position: lo <= v <= hi, v != each gap
 members_int_type=(values:array<int64> pos:ReflectWord):>ReflectWord=>{
     let lo=values[0]
@@ -134,19 +183,75 @@ members_int_type=(values:array<int64> pos:ReflectWord):>ReflectWord=>{
     }
     mk_refined_lit(T_INT ref_intern(atoms))
 }
+# Inclusive integer intervals [lo, hi] as one refined int (matching rd_dc_literal_union).
+members_int_ranges_type=(intervals:array<int64> pos:ReflectWord):>ReflectWord=>{
+    let count=intervals.length // 2
+    if count =? 1 {
+        let atoms=[RefAtom('le' RefTerm(1 intervals[0]) RefTerm()) RefAtom('le' RefTerm() RefTerm(1 intervals[1]))]
+        return mk_refined_lit(T_INT ref_intern(atoms))
+    }
+    let i:ReflectWord=1
+    loop i <? count {
+        let klo=intervals[2 * i]
+        let khi=intervals[2 * i + 1]
+        let j=i - 1
+        loop j >=? 0 and intervals[2 * j] >? klo {
+            intervals[2 * (j + 1)]=intervals[2 * j]
+            intervals[2 * (j + 1) + 1]=intervals[2 * j + 1]
+            j -= 1
+        }
+        intervals[2 * (j + 1)]=klo
+        intervals[2 * (j + 1) + 1]=khi
+        i += 1
+    }
+    let lo=intervals[0]
+    let hi=intervals[1]
+    let gaps:array<int64>=[]
+    let k:ReflectWord=1
+    loop k <? count {
+        let nlo=intervals[2 * k]
+        let nhi=intervals[2 * k + 1]
+        if nlo <=? hi or hi <? 9223372036854775807 and nlo =? hi + 1 {
+            if nhi >? hi {hi=nhi}
+        }
+        else {
+            let g=hi + 1
+            loop g <? nlo {
+                if gaps.length >=? 24 {fatal(pos "an integer singleton union with more than 24 missing values between its least and greatest members")}
+                gaps.push(g)
+                g += 1
+            }
+            hi=nhi
+        }
+        k += 1
+    }
+    let atoms=[RefAtom('le' RefTerm(1 lo) RefTerm()) RefAtom('le' RefTerm() RefTerm(1 hi))]
+    loop g in gaps {atoms.push(RefAtom('ne' RefTerm() RefTerm(1 g)))}
+    mk_refined_lit(T_INT ref_intern(atoms))
+}
 # members(U)'s type: a name, type syntax (`members(<'a' | 1>)`), or an inline
-# union of literals parsed as an expression (`members('a' | 'b')`), which means
-# what it means in a type position
+# union of literals parsed as an expression (`members('a' | 'b')`, `members(0..4)`),
+# which means what it means in a type position
 members_type=(e:ReflectWord):>ReflectWord=>$unsafe {
     let k=nodes.ptr[e].kind
     if k =? 'tname' or k =? 'tunion' or k =? 'trefined' {return resolve_type(e)}
+    if k =? 'call' {
+        let ranges:array<int64>=[]
+        if members_range_leaf(e @ranges) {return members_int_ranges_type(ranges nodes.ptr[e].pos)}
+        return expr_as_type(e)
+    }
     if k not=? 'binary' and k not=? 'str_lit' and k not=? 'int_lit' and k not=? 'unary' {return expr_as_type(e)}
     let texts:array<string>=[]
     let ints:array<int64>=[]
+    let ranges:array<int64>=[]
     let others:array<int64>=[]
-    members_leaves(e @texts @ints @others)
+    members_collect(e @texts @ints @ranges @others)
     let parts:array<int64>=[]
-    if ints.length >? 0 {parts.push(members_int_type(ints nodes.ptr[e].pos))}
+    if ranges.length >? 0 {
+        loop v in ints {ranges.push(v); ranges.push(v)}
+        parts.push(members_int_ranges_type(ranges nodes.ptr[e].pos))
+    }
+    else if ints.length >? 0 {parts.push(members_int_type(ints nodes.ptr[e].pos))}
     if texts.length >? 0 {parts.push(str_set_type(texts))}
     loop other in others {parts.push(other)}
     if parts.length =? 1 {return parts[0]}

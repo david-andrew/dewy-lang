@@ -64,6 +64,7 @@ check_block = (b: int, e: int, v: bool): print("check_block {nodes[b].kind == .b
 check_struct_fields = (si: int): print("check_struct_fields {si}")
 cur_mod = () -> int: 8
 dewy_at = (pos: int) -> bool: pos < dewy_pos_limit
+pos_after_bracket = (pos: int) -> bool: false
 new_sym = (name: int, kind: SK, r: int, decl: int) -> int:
     syms.push(Sym(name=i32(name), kind=kind, ref=i32(r), decl=i32(decl)))
     print("new_sym {name} {r} {decl}")

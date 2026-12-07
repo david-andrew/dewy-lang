@@ -393,10 +393,10 @@ stays mathematical `int` either way: `let count = 0; count += 1` and
 
 Inclusive integer ranges `lo..hi` with integer literal bounds (`lo <= hi`) are
 also writable in type position (provisional): `let x:0..4 = 2`,
-`xs:array<0..4> = [0 1 2 3 4]`, and `zeros<0..4>(5)`. `0..4` is the same type
-as `0|1|2|3|4` (an integer refined to `lo` through `hi`) and may be combined in
-unions (`0..4 | 6`). Only the plain `lo..hi` form is accepted in type position,
-not bracketed half-open ranges.
+`xs:array<0..4> = [0 1 2 3 4]`, `zeros<0..4>(5)`, and `members(0..4)`. `0..4`
+is the same type as `0|1|2|3|4` (an integer refined to `lo` through `hi`) and
+may be combined in unions (`0..4 | 6`). Only the plain `lo..hi` form is
+accepted in type position, not bracketed half-open ranges.
 
 Types can be inferred, including generic functions. `:>` writes a result type;
 use `:>void` for a function with no result. Named arguments such as `add(b=2 a=40)`
