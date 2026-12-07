@@ -539,6 +539,28 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     else if name =? "tanh" {
         r=FR((-1.0) 1.0)
     }
+    else if name =? "floor" and args.length =? 1 {
+        let lo=if x.lo =? -__INF {-__INF} else if x.lo =? __INF {__INF} else {max((-FF_MAX) x.lo - 1.0)}
+        r=FR(lo x.hi)
+    }
+    else if name =? "ceil" and args.length =? 1 {
+        let hi=if x.hi =? __INF {__INF} else if x.hi =? -__INF {-__INF} else {min(FF_MAX x.hi + 1.0)}
+        r=FR(x.lo hi)
+    }
+    else if name =? "round" and args.length >=? 1 {
+        let lo=if x.lo =? -__INF {-__INF} else if x.lo =? __INF {__INF} else {max((-FF_MAX) x.lo - 1.0)}
+        let hi=if x.hi =? __INF {__INF} else if x.hi =? -__INF {-__INF} else {min(FF_MAX x.hi + 1.0)}
+        r=FR(lo hi m & FF_NAN =? 0 and x.nan)
+        if m & FF_INF not=? 0 {r=ff_finite(r)}
+        return r
+    }
+    else if name =? "clamp" and args.length =? 3 {
+        let lo=args[1]
+        let hi=args[2]
+        if not lo.nan and not hi.nan and lo.hi <=? hi.lo {
+            r=FR(min(hi.lo max(lo.lo x.lo)) min(hi.hi max(lo.hi x.hi)))
+        }
+    }
     else {
         # (another library function: NaN in, NaN out, and those that make one from numbers; one
         # given no float, as a parser, gives a value entering the scope)
@@ -659,8 +681,10 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         if not ff_float_or_opt(t) {return ff_top()}
         if decl >? 0 and pos_in_lib(nodes.ptr[decl].pos) {
             let name=name_of(FloatWord(nodes.ptr[decl].name))
-            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "asin" or name =? "acos" or name =? "pow" or name =? "tanh" {
-                loop i in 0.. and c in kids(n) {args[i]=ff_use(c args[i])}
+            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "asin" or name =? "acos" or name =? "pow" or name =? "tanh" or name =? "floor" or name =? "ceil" or name =? "round" or name =? "clamp" {
+                loop i in 0.. and c in kids(n) {
+                    if ff_float(c) {args[i]=ff_use(c args[i])}
+                }
             }
             return ff_math(n name args)
         }
