@@ -17,7 +17,7 @@ from p"facts_preconds.dewy" import (fact_precond_local_sig fact_precond_sig)
 from p"ide.jo" import (IK_BUILTIN IK_CONST IK_ENUM IK_FIELD IK_FN IK_GLOBAL IK_MODULE IK_PARAM IK_STRUCT IK_TYPE IK_VARIANT decl_done ide_alias_at ide_dim_axes ide_doc ide_hint_fns ide_hint_locals ide_refs ide_texts)
 from p"ide_output.dewy" import (ide_flush)
 from p"ide_index.dewy" import (ide_decl_node ide_default_text ide_esc ide_indexed ide_internal_pnd_form ide_local_root ide_module_decls ide_name_at ide_ref_name)
-from p"ide_ops.dewy" import (ide_decl ide_emit ide_local_kind ide_pos_str ide_self_ref ide_type_info ide_type_str)
+from p"ide_ops.dewy" import (ide_decl ide_emit ide_field_ref ide_local_kind ide_pos_str ide_self_ref ide_type_info ide_type_str)
 from p"ide_text.dewy" import (ide_alias_binds ide_comment_end ide_decl_of_ref ide_dewy_type_node ide_doc_of ide_fn_header ide_form_doc ide_param_text ide_params_end ide_skip_str ide_snippet ide_str_start ide_variant_text)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"module_paths.dewy" import (path_norm)
@@ -513,6 +513,69 @@ ide_forms=(p:IdeDeclWord fam:array<int64>):>void=>$unsafe {
     }
     ide_emit(join(parts "\t"))
 }
+# Record field references inside a field's refinement predicates (`rows:int64<rows >=? 0>`,
+# `idx:int64<0 <=? idx <? rows>`) so hover, references, and rename include them.
+ide_walk_refinement_expr=(e:IdeDeclWord d:IdeDeclWord binder:IdeDeclWord):>void=>$unsafe {
+    if e <=? 0 {return}
+    let k=nodes.ptr[e].kind
+    if k =? 'ident' {
+        let nm=IdeDeclWord(nodes.ptr[e].name)
+        if nm =? 0 or (binder not=? 0 and nm =? binder) {return}
+        loop j in [0..nkids(d)) {
+            if IdeDeclWord(nodes.ptr[kid(d j)].name) =? nm {
+                ide_field_ref(nodes.ptr[e].pos nm d j 0)
+                return
+            }
+        }
+        return
+    }
+    if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'range' {
+        ide_walk_refinement_expr(IdeDeclWord(nodes.ptr[e].a) d binder)
+        ide_walk_refinement_expr(IdeDeclWord(nodes.ptr[e].b) d binder)
+        return
+    }
+    if k =? 'unary' or k =? 'not_' or k =? 'field' or k =? 'exprstmt' {
+        ide_walk_refinement_expr(IdeDeclWord(nodes.ptr[e].a) d binder)
+        return
+    }
+    if k =? 'call' {
+        ide_walk_refinement_expr(IdeDeclWord(nodes.ptr[e].a) d binder)
+        loop ci in [0..nkids(e)) {ide_walk_refinement_expr(kid(e ci) d binder)}
+        return
+    }
+}
+ide_walk_field_refinements=(tn:IdeDeclWord d:IdeDeclWord self_name:IdeDeclWord):>void=>$unsafe {
+    if tn <=? 0 {return}
+    let k=nodes.ptr[tn].kind
+    if k =? 'trefined' {
+        ide_walk_field_refinements(IdeDeclWord(nodes.ptr[tn].a) d self_name)
+        let b=IdeDeclWord(nodes.ptr[tn].b)
+        let binder=IdeDeclWord(nodes.ptr[tn].name)
+        if binder not=? 0 and binder =? self_name and b >? 0 {
+            let f=pos_file(nodes.ptr[tn].pos)
+            let o1=pos_off(nodes.ptr[tn].pos)
+            let o2=pos_off(nodes.ptr[b].pos)
+            if f >=? 0 and f <? files.length and o1 >=? 0 and o2 >? o1 and o2 <=? (files[f].src as array<uint8>).length {
+                if not contains(__str_slice(files[f].src o1 o2) "=>") {binder=0}
+            } else {binder=0}
+        }
+        ide_walk_refinement_expr(b d binder)
+        return
+    }
+    if k =? 'tarray' or k =? 'topt' or k =? 'tptr' {
+        ide_walk_field_refinements(IdeDeclWord(nodes.ptr[tn].a) d self_name)
+        return
+    }
+    if k =? 'tmap' {
+        ide_walk_field_refinements(IdeDeclWord(nodes.ptr[tn].a) d self_name)
+        ide_walk_field_refinements(IdeDeclWord(nodes.ptr[tn].b) d self_name)
+        return
+    }
+    if k =? 'tname' or k =? 'tunion' or k =? 'ttuple' {
+        loop ci in [0..nkids(tn)) {ide_walk_field_refinements(kid(tn ci) d self_name)}
+        return
+    }
+}
 ide_sym_decls=(s0:IdeDeclWord):>void=>$unsafe {
     let s=s0
     loop s not=? 0 {
@@ -551,6 +614,9 @@ ide_sym_decls=(s0:IdeDeclWord):>void=>$unsafe {
                     if fk =? IK_VARIANT {sn=ide_variant_text(d fd)}
                     ide_decl(fp IdeDeclWord(nodes.ptr[fd].name) fk sn ide_doc_of(nodes.ptr[fd].pos))
                     ide_self_ref(fp IdeDeclWord(nodes.ptr[fd].name) "")
+                    if sk =? 'struct_' and nodes.ptr[fd].a not=? 0 {
+                        ide_walk_field_refinements(IdeDeclWord(nodes.ptr[fd].a) d IdeDeclWord(nodes.ptr[fd].name))
+                    }
                 }
             }
             else if sk =? 'alias_' {
