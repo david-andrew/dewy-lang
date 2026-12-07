@@ -5,15 +5,15 @@ from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import NF_EXCL_FIRST
 from p"ast.jo" import (NF_JUXT has_flag kid mk nkids nodes)
-from p"check.jo" import (fns globals lib_dir locals universe)
-from p"checker_state.dewy" import (Global cd_fast_mask_p cd_fast_member_ok)
+from p"check.jo" import (LF_CAPTURE LF_ELEMALIAS LF_MUTPARAM LF_PARAM LF_SOAELEM LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals syms universe)
+from p"checker_state.dewy" import (Global cd_fast_mask_p cd_fast_member_ok local_outer)
 from p"expr.jo" import (CV)
 from p"type_ops.dewy" import (dt)
 from p"time_grid_types.dewy" import grid_family
 from p"types.jo" import (is_float is_int is_numeric prune structs types)
 from p"unit_ops.dewy" import (base_dimension mk_dimension quantity_constant_scale quantity_dimension)
 from p"units.jo" import (quantity_base quantity_dimension_names quantity_scales)
-from p"util.jo" import (files intern name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file pos_off)
 from p"source_queries.dewy" import (line_col)
 from p"node_store.dewy" import (node_with_aux2)
 UnitRareWord:type=int64<overflow='wrap'>
@@ -105,6 +105,93 @@ hidden_unit_why=(n:UnitRareWord a:UnitRareWord b:UnitRareWord):>string=>$unsafe 
     let [ln c]=line_col(made)
     let nm=name_of(UnitRareWord(nodes.ptr[b].name))
     " (`{nm}` here is the local variable made on line {ln}, a {dt(ntype(b))}, which hides any unit named `{nm}`: rename the variable to use the unit)"
+}
+unit_shadow_unit_name=(nm:string):>string=>{
+    if nm =? "s" or nm =? "second" or nm =? "seconds" {return "seconds"}
+    if nm =? "ms" or nm =? "millisecond" or nm =? "milliseconds" {return "milliseconds"}
+    if nm =? "us" or nm =? "microsecond" or nm =? "microseconds" {return "microseconds"}
+    if nm =? "ns" or nm =? "nanosecond" or nm =? "nanoseconds" {return "nanoseconds"}
+    if nm =? "minute" {return "minutes"}
+    if nm =? "hour" {return "hours"}
+    if nm =? "m" or nm =? "metre" or nm =? "meter" {return "metres"}
+    if nm =? "km" {return "kilometres"}
+    if nm =? "cm" {return "centimetres"}
+    if nm =? "mm" {return "millimetres"}
+    if nm =? "L" {return "litres"}
+    if nm =? "mL" {return "millilitres"}
+    if nm =? "kg" or nm =? "kilogram" {return "kilograms"}
+    if nm =? "g" {return "grams"}
+    if nm =? "mg" {return "milligrams"}
+    if nm =? "A" {return "amperes"}
+    if nm =? "K" {return "kelvin"}
+    if nm =? "mol" {return "moles"}
+    if nm =? "cd" {return "candelas"}
+    if nm =? "turn" {return "turns"}
+    if nm =? "°" or nm =? "deg" or nm =? "degree" or nm =? "degrees" {return "degrees"}
+    if nm =? "rad" or nm =? "radian" or nm =? "radians" {return "radians"}
+    if nm =? "Hz" {return "hertz"}
+    if nm =? "N" {return "newtons"}
+    if nm =? "Pa" {return "pascals"}
+    if nm =? "J" {return "joules"}
+    if nm =? "W" {return "watts"}
+    if nm =? "V" {return "volts"}
+    if nm =? "inch" or nm =? "inches" {return "inches"}
+    if nm =? "ft" or nm =? "foot" or nm =? "feet" {return "feet"}
+    if nm =? "yd" or nm =? "yard" or nm =? "yards" {return "yards"}
+    if nm =? "mile" or nm =? "miles" {return "miles"}
+    if nm =? "kJ" {return "kilojoules"}
+    if nm =? "kW" {return "kilowatts"}
+    if nm =? "kWh" {return "kilowatt-hours"}
+    if nm =? "BTU" {return "BTU"}
+    if nm =? "°C" {return "degrees Celsius"}
+    if nm =? "°F" {return "degrees Fahrenheit"}
+    "the unit `{nm}`"
+}
+unit_shadow_is_ident=(c:uint8):>bool=>{
+    (c >=? b'a' and c <=? b'z') or (c >=? b'A' and c <=? b'Z') or (c >=? b'0' and c <=? b'9') or c =? b'_'
+}
+unit_shadow_is_loop=(p:UnitRareWord):>bool=>{
+    if p <=? 0 {return false}
+    let f=pos_file(p)
+    if f <? 0 or f >=? files.length {return false}
+    let bs=files[f].src as array<uint8>
+    let off=pos_off(p)
+    if off + 4 <=? bs.length and bs[off] =? b'l' and bs[off + 1] =? b'o' and bs[off + 2] =? b'o' and bs[off + 3] =? b'p' and (off + 4 =? bs.length or not unit_shadow_is_ident(bs[off + 4])) {return true}
+    if off + 3 <=? bs.length and bs[off] =? b'f' and bs[off + 1] =? b'o' and bs[off + 2] =? b'r' and (off + 3 =? bs.length or not unit_shadow_is_ident(bs[off + 3])) {return true}
+    false
+}
+unit_shadow_local_role=(l0:UnitRareWord):>string=>$unsafe {
+    let l=l0
+    loop UnitRareWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) not=? 0 {
+        l=UnitRareWord(local_outer(int64(l)))
+    }
+    let fl=UnitRareWord(locals.ptr[l].flags)
+    if fl & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 {return "your parameter"}
+    if fl & (LF_VALUEITER | LF_SOAELEM | LF_ELEMALIAS) not=? 0 or unit_shadow_is_loop(locals.ptr[l].pos) {return "your loop variable"}
+    "your local variable"
+}
+# (`0s`, `5m` when a non-unit local hides a unit in scope: warning at the unit token)
+unit_shadow_message=(n:UnitRareWord a:UnitRareWord b:UnitRareWord outer_unit:bool):>string=>$unsafe {
+    if not has_flag(n NF_JUXT) {return ""}
+    let a0=a
+    if nodes.ptr[a0].kind =? 'conv' {a0=UnitRareWord(nodes.ptr[a0].a)}
+    if nodes.ptr[a0].kind not=? 'int_lit' and nodes.ptr[a0].kind not=? 'float_lit' {return ""}
+    if nodes.ptr[b].kind not=? 'ident' or nodes.ptr[b].aux not=? int32(1) {return ""}
+    let bt=prune(ntype(b))
+    if types.ptr[bt].kind =? 'quantity' or types.ptr[bt].kind =? 'typeval' {return ""}
+    let nm_id=UnitRareWord(nodes.ptr[b].name)
+    let is_unit=outer_unit
+    if not is_unit {
+        let us=universe.get(nm_id)
+        if us not=? none and syms.ptr[us].kind =? 'const_' {
+            let g=UnitRareWord(syms.ptr[us].ref)
+            if globals.ptr[g].init >? 0 and nodes.ptr[UnitRareWord(globals.ptr[g].init)].kind =? 'unit_lit' {is_unit=true}
+        }
+    }
+    if not is_unit {return ""}
+    let nm=name_of(nm_id)
+    let role=unit_shadow_local_role(UnitRareWord(nodes.ptr[b].sym))
+    "`{nm}` here is {role}, not {unit_shadow_unit_name(nm)}; rename it"
 }
 # The dimension type names and the prelude's time units, once at the start of checking.
 register_quantity_names=():>void=>$unsafe {
