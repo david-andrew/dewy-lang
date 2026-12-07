@@ -32,11 +32,21 @@ dl_scan_calls=(f:GraphWord n:GraphWord):>void=>$unsafe {
             dl_callers[g]=list
         }
         if k =? 'call' {
-            loop a in kids(n) {
-                if is_fn_type(ntype(a)) {
-                    let list=dl_givens.get(g) ?? []
-                    list.push(a)
-                    dl_givens[g]=list
+            let skip_given=false
+            if GraphWord(fns.ptr[g].mod) =? concurrency_task_module {
+                let d=GraphWord(fns.ptr[g].decl)
+                if d not=? 0 {
+                    let dnm=name_of(GraphWord(nodes.ptr[d].name))
+                    if dnm =? "__task_spawn" or dnm =? "__item_spawn" or dnm =? "__item_spawn_failing" {skip_given=true}
+                }
+            }
+            if not skip_given {
+                loop a in kids(n) {
+                    if is_fn_type(ntype(a)) {
+                        let list=dl_givens.get(g) ?? []
+                        list.push(a)
+                        dl_givens[g]=list
+                    }
                 }
             }
         }
