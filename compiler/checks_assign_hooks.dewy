@@ -33,7 +33,7 @@ from p"exact_check_hooks.dewy" import (exact_type)
 from p"expr.jo" import (last_checked path_narrows)
 from p"path_narrowing.dewy" import (copy_path narrow_expr path_forget path_key path_rooted)
 from p"literal_context.dewy" import (is_lit lit_default)
-from p"index_operand_checks.dewy" import (dewy_index_ranges index_array_fn is_part_index)
+from p"index_operand_checks.dewy" import (dewy_index_ranges index_array_fn nd_index_kind)
 from p"path_narrowing.dewy" import (narrow_path path_name)
 from p"optional_fill.dewy" import (opt_fill opt_fill_at)
 from p"soa_helpers.dewy" import (soa_assign)
@@ -392,26 +392,45 @@ assign_index=(s:int64 bt:int64 code:int64):>int64=>$unsafe {
         return 0
     }
     if is_soa(bt) and nodes.ptr[lhs].b not=? 0 {return soa_assign(s)}
-    if types.ptr[bt].kind =? 'struct_' and is_part_index(lhs bt) {
-        # m[.., j] = xs: writes into a part of m
-        if has_flag(s NF_BROADCAST) and is_nd(bt) {return dewy_selection_update(s true)}
-        if op not=? 47 {fatal(nodes.ptr[s].pos "compound assignment to a part of an array (write m[...] = m[...] .+ x)")}
-        let recv=AssignHookWord(nodes.ptr[lhs].a)
-        add_flag(recv NF_MUT)
-        ref_nd_receivers[recv]=true
-        # (a named selector keeps what is known of it across an assigned value's loops)
-        if files[pos_file(nodes.ptr[s].pos)].is_dewy {
-            elem_tmp_n += 1
-            let picked="$selection_index{elem_tmp_n}"
-            let block=bc_block([bc_let(picked part_spec(lhs) nodes.ptr[s].pos) bc_stmt(bc_call("__nd_slice_set" [recv bc_ident(picked nodes.ptr[s].pos) AssignHookWord(nodes.ptr[s].b)] nodes.ptr[s].pos) nodes.ptr[s].pos)] nodes.ptr[s].pos)
-            check_stmt(block)
-            return block
+    if types.ptr[bt].kind =? 'struct_' {
+        let nd_kind=nd_index_kind(lhs bt)
+        if nd_kind =? 3 {
+            fatal(nodes.ptr[lhs].pos "a boolean mask cannot be combined with other indices in one subscript (index with `a[mask]` by itself)")
+            return 0
         }
-        let call=bc_call("__nd_slice_set" [recv part_spec(lhs) AssignHookWord(nodes.ptr[s].b)] nodes.ptr[s].pos)
-        let es=mk('exprstmt' nodes.ptr[s].pos)
-        check_expr(call 0);
-        nodes.ptr[es].a=int32(last_checked)
-        return es
+        if nd_kind =? 2 {
+            if op not=? 47 {fatal(nodes.ptr[s].pos "compound assignment to picked elements (write m[mask] = m[mask] .+ x)")}
+            let recv=AssignHookWord(nodes.ptr[lhs].a)
+            add_flag(recv NF_MUT)
+            ref_nd_receivers[recv]=true
+            let mask=if nodes.ptr[lhs].b not=? 0 {AssignHookWord(nodes.ptr[lhs].b)} else {kid(lhs 0)}
+            let call=bc_call("__nd_mask_set" [recv mask AssignHookWord(nodes.ptr[s].b)] nodes.ptr[s].pos)
+            let es=mk('exprstmt' nodes.ptr[s].pos)
+            check_expr(call 0);
+            nodes.ptr[es].a=int32(last_checked)
+            return es
+        }
+        if nd_kind =? 1 {
+            # m[.., j] = xs: writes into a part of m
+            if has_flag(s NF_BROADCAST) and is_nd(bt) {return dewy_selection_update(s true)}
+            if op not=? 47 {fatal(nodes.ptr[s].pos "compound assignment to a part of an array (write m[...] = m[...] .+ x)")}
+            let recv=AssignHookWord(nodes.ptr[lhs].a)
+            add_flag(recv NF_MUT)
+            ref_nd_receivers[recv]=true
+            # (a named selector keeps what is known of it across an assigned value's loops)
+            if files[pos_file(nodes.ptr[s].pos)].is_dewy {
+                elem_tmp_n += 1
+                let picked="$selection_index{elem_tmp_n}"
+                let block=bc_block([bc_let(picked part_spec(lhs) nodes.ptr[s].pos) bc_stmt(bc_call("__nd_slice_set" [recv bc_ident(picked nodes.ptr[s].pos) AssignHookWord(nodes.ptr[s].b)] nodes.ptr[s].pos) nodes.ptr[s].pos)] nodes.ptr[s].pos)
+                check_stmt(block)
+                return block
+            }
+            let call=bc_call("__nd_slice_set" [recv part_spec(lhs) AssignHookWord(nodes.ptr[s].b)] nodes.ptr[s].pos)
+            let es=mk('exprstmt' nodes.ptr[s].pos)
+            check_expr(call 0);
+            nodes.ptr[es].a=int32(last_checked)
+            return es
+        }
     }
     # (m[k] += x for a map changes the value in place: see map_elem_place)
     if types.ptr[bt].kind =? 'struct_' and not (op not=? 47 and is_map_type(bt) and nodes.ptr[lhs].b not=? 0) {

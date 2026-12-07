@@ -19,7 +19,7 @@ from p"refine.jo" import refine_entry
 from p"refine_metadata.dewy" import (mk_refined nd_replaced_locals nd_shaped_mut_args representation_type)
 from p"refine_transfers.dewy" import (ref_assume ref_check)
 from p"sequence_selectors.dewy" import fact_sequence_classify
-from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_MATH_INT is_int prune structs telem tkind types)
+from p"types.jo" import (T_BOOL T_F32 T_FLOAT T_MATH_INT is_int prune structs telem tkind type_eq types)
 from p"util.jo" import (files intern names pos_file pos_in_lib)
 from p"util_ops.dewy" import (path_eq_lib)
 from p"node_store.dewy" import (node_aux2 node_with_aux2)
@@ -220,6 +220,7 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__nd_slice_set")]=151
         fact_nd_names[intern("__nd_bound_part")]=154
         fact_nd_names[intern("__nd_mask_pick")]=156
+        fact_nd_names[intern("__nd_mask_set")]=157
     }
     let kind=NdQueryWord(fact_nd_names.get(nm) ?? 0)
     if kind =? 0 {return 0}
@@ -312,12 +313,19 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
             else if tkind(other) =? 'array' {kind=152}
         }
     }
-    if kind =? 156 {
-        if nkids(n) not=? 2 {return 0}
+    if kind =? 156 or kind =? 157 {
+        let arity=if kind =? 156 {2} else {3}
+        if nkids(n) not=? arity {return 0}
         if ownership_type(nd_elem(base)) or not effect_share(nd_elem(base)) {return 0}
         let mtype=representation_type(ntype(kid(n 1)))
         let valid_mask=if is_nd(mtype) {representation_type(nd_elem(mtype)) =? T_BOOL} else {(tkind(mtype) =? 'array' or tkind(mtype) =? 'fixed') and representation_type(telem(mtype)) =? T_BOOL}
         if not valid_mask {return 0}
+        if kind =? 157 {
+            let other=representation_type(ntype(kid(n 2)))
+            let elem=representation_type(nd_elem(base))
+            if (tkind(other) =? 'array' or tkind(other) =? 'fixed') and type_eq(representation_type(telem(other)) elem) {kind=158}
+            else if not type_eq(other elem) {return 0}
+        }
     }
     if kind =? 112 or kind =? 113 {
         if nkids(n) not=? 2 or not is_int(representation_type(ntype(kid(n 1)))) {return 0}
@@ -339,7 +347,7 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
 # Stores without lifecycle hooks replace data while preserving shape.
 nd_query_plain_store=(n:NdQueryWord):>bool=>{
     let k=nd_query_call(n)
-    if k not=? 111 and not (k >=? 151 and k <=? 153) {return false}
+    if k not=? 111 and not (k >=? 151 and k <=? 153) and not (k =? 157 or k =? 158) {return false}
     effect_share(nd_elem(representation_type(ntype(kid(n 0)))))
 }
 
