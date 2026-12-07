@@ -6,7 +6,7 @@
 #     let client=net.tcp_connect("127.0.0.1" server.port) or_throw
 #     let peer=net.tcp_accept(server) or_throw
 #     net.tcp_send(client "hello") or_throw
-#     let data=net.tcp_receive(peer) or_throw        # some bytes, or none at the end
+#     let data=net.tcp_receive(peer) or_throw<net.NetError | Canceled>  # some bytes, or none at the end
 #
 # The game library's WebSocket messages (`net.listen`, `net.connect`,
 # `net.receive`, `net.send`, ...) come from lib/net.jo, re-exported here.
@@ -100,10 +100,11 @@ tcp_connect=(host:string port:int64):>TcpStream | NetError | Canceled=>{
 $unsafe
 tcp_send=(stream:TcpStream data:array<uint8>):>void | NetError | Canceled=>{
     if $target =? 'wasm32' return __tcp_unavailable()
+    let buf=data
     let at:int64=0
-    loop at <? data.length {
+    loop at <? buf.length {
         let ready=__wait(stream.handle __WRITE) or_throw
-        let sent=__send(stream.handle data.ptr + at data.length - at)
+        let sent=__send(stream.handle buf.ptr + at buf.length - at)
         if sent >=? 0 {
             at+=sent
         } else {

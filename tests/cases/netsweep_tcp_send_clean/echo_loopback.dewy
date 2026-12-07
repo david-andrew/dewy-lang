@@ -1,0 +1,53 @@
+# modes: native native-release
+import net
+
+echo_peer = (peer:net.TcpStream):>void | net.NetError | Canceled => {
+    defer net.tcp_close(peer)
+    loop true {
+        let chunk = net.tcp_receive(peer) or_throw<net.NetError | Canceled>
+        if chunk is? none break
+        net.tcp_send(peer chunk) or_throw
+    }
+}
+
+roundtrip = (port:int64 msg:string):>string | net.NetError | Canceled => {
+    let conn = net.tcp_connect("127.0.0.1" port) or_throw
+    defer net.tcp_close(conn)
+    net.tcp_send(conn msg) or_throw
+    let need = bytes(msg).length
+    let buf:array<uint8> = []
+    loop buf.length <? need {
+        let got = net.tcp_receive(conn) or_throw<net.NetError | Canceled>
+        if got is? none break
+        buf.extend(got)
+    }
+    buf as string ?? ""
+}
+
+main = ():>void | net.NetError | Canceled => {
+    let listener = net.tcp_listen(0) or_throw
+    defer net.tcp_close(listener)
+    let port = listener.port
+    let ok = atomic(0)
+
+    concurrent g {
+        spawn {
+            loop true {
+                let peer = net.tcp_accept(listener)
+                if peer is? Canceled break
+                let stream = peer or_throw
+                spawn(g) echo_peer(stream)
+            }
+        }
+        concurrent {
+            loop i in [0..3) {
+                spawn {
+                    let msg = "echo-clean-{i}"
+                    if (roundtrip(port msg) or_throw) =? msg { ok.add(1); }
+                }
+            }
+        }
+        cancel(g)
+    }
+    printl"tcp_send_clean ok={ok.load}"
+}
