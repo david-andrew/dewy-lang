@@ -185,7 +185,7 @@ float_not_nan=(n:FloatWord):>bool=>$unsafe {
     if k =? 'float_lit' {return node_fval(nodes.ptr[n].op_ext) =? node_fval(nodes.ptr[n].op_ext)}
     if k =? 'int_lit' {return true}
     if k =? 'conv' {return is_int(prune(ntype(FloatWord(nodes.ptr[n].a)))) or float_not_nan(FloatWord(nodes.ptr[n].a))}
-    if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? int32(59) {return float_not_nan(FloatWord(nodes.ptr[n].a))}
+    if k =? 'unary' and (node_op(nodes.ptr[n].op_ext) =? int32(59) or node_op(nodes.ptr[n].op_ext) =? int32(58)) {return float_not_nan(FloatWord(nodes.ptr[n].a))}
     false
 }
 # Lowering: the runtime check of a key or element (or each element of an array), on its value v.
@@ -317,7 +317,7 @@ ff_may_zero=(a:FR):>bool=>{
 }
 # (the finite values of a: the ends an infinity can be approached from)
 ff_finite=(a:FR):>FR=>{
-    FR(max(a.lo (-FF_MAX)) min(a.hi FF_MAX))
+    FR(max(a.lo (-FF_MAX)) min(a.hi FF_MAX) a.nan)
 }
 # (an end computed from infinite ends can be NaN: it then bounds nothing)
 ff_end=(x:float64 fallback:float64):>float64=>{
@@ -426,7 +426,7 @@ ff_obligation=(n:FloatWord kind:FloatWord what:string by:string=""):>void=>$unsa
 ff_arith=(n:FloatWord op:Tok a:FR b:FR):>FR=>$unsafe {
     let m=ff_mode_at(nodes.ptr[n].pos)
     let sym=if op =? 'plus' {"+"} else if op =? 'minus' {"-"} else if op =? 'star' {"*"} else {"/"}
-    if op =? 'minus' {return ff_arith_signed(n m sym a FR((-b.hi) (-b.lo)) 'plus')}
+    if op =? 'minus' {return ff_arith_signed(n m sym a FR((-b.hi) (-b.lo) b.nan) 'plus')}
     ff_arith_signed(n m sym a b op)
 }
 ff_arith_signed=(n:FloatWord m:FloatWord sym:string a:FR b:FR op:Tok):>FR=>{
@@ -616,7 +616,9 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
     if k =? 'ident' {return ff_get(n)}
     if k =? 'unary' {
         let a=ff_eval(FloatWord(nodes.ptr[n].a))
-        if node_op(nodes.ptr[n].op_ext) =? int32(59) and t >? 0 and is_float(t) {return FR((-a.hi) (-a.lo) a.nan)}
+        let uop=node_op(nodes.ptr[n].op_ext)
+        if uop =? int32(59) and t >? 0 and is_float(t) {return FR((-a.hi) (-a.lo) a.nan)}
+        if uop =? int32(58) and t >? 0 and is_float(t) {return a}
         return ff_top()
     }
     if k =? 'binary' {
@@ -950,9 +952,13 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'float_lit' {return ff_literal(node_fval(nodes.ptr[n].op_ext))}
     if k =? 'int_lit' {return FR(float64(nodes.ptr[n].ival) float64(nodes.ptr[n].ival))}
-    if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? int32(59) {
-        let a=ff_eval_pure(FloatWord(nodes.ptr[n].a))
-        return FR((-a.hi) (-a.lo))
+    if k =? 'unary' {
+        let uop=node_op(nodes.ptr[n].op_ext)
+        if uop =? int32(59) {
+            let a=ff_eval_pure(FloatWord(nodes.ptr[n].a))
+            return FR((-a.hi) (-a.lo) a.nan)
+        }
+        if uop =? int32(58) {return ff_eval_pure(FloatWord(nodes.ptr[n].a))}
     }
     if k =? 'conv' {
         if nodes.ptr[n].aux =? int32(int64(CV.int2float)) {
