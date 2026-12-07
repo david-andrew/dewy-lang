@@ -1,0 +1,104 @@
+# Runnable verification for 09_swiss_probe
+W64:type = uint64<overflow='wrap'>
+const EMPTY_GROUP:array<uint8 length=8> = [0x80 0x80 0x80 0x80 0x80 0x80 0x80 0x80]
+const LO_BYTES:W64 = 0x0101010101010101
+const HI_BYTES:W64 = 0x8080808080808080
+
+match_tag = (word:W64 tag:uint8):>W64 => {
+    let eq = word xor (LO_BYTES * W64(tag))
+    (eq - LO_BYTES) & ~eq & HI_BYTES
+}
+
+hash64 = (k:uint64):>W64 => {
+    let x = W64(k) + W64(0x9E3779B97F4A7C15)
+    x = (x xor (x >> 30)) * W64(0xBF58476D1CE4E5B9)
+    x = (x xor (x >> 27)) * W64(0x94D049BB133111EB)
+    x xor (x >> 31)
+}
+
+ProbeMap:type = [
+    ctrl:array<uint8>
+    keys:array<uint64>
+    vals:array<int64>
+    mask:int64
+]
+
+map_new = (cap:int64<(>=? 8)>):>ProbeMap => {
+    let ctrl:array<uint8> = []
+    loop _ in [0..cap // 8) { ctrl.extend(EMPTY_GROUP) }
+    ProbeMap[ctrl=ctrl keys=fill(uint64(0) cap) vals=fill(int64(0) cap) mask=cap - 1]
+}
+
+map_insert = (@m:ProbeMap k:uint64 v:int64):>bool => {
+    let h = hash64(k)
+    let tag = uint8<overflow='wrap'>(h & W64(0x7F))
+    let g = int64<overflow='wrap'>(h >> 7) & (m.mask & ~7)
+    let ngroups = m.ctrl.length // 8
+    loop step in [0..ngroups) {
+        let base = (g + step * 8) & (m.mask & ~7)
+        let ctrl = m.ctrl
+        if base <? 0 or base + 8 >? ctrl.length { return false }
+        let word = W64(ctrl.read<uint64>(base))
+        let hits = match_tag(word tag)
+        loop hits not=? W64(0) {
+            let tz = hits.trailing_zeros
+            if tz >=? 0 and tz <? 64 {
+                let slot = base + (tz >> 3)
+                if slot <? m.keys.length and slot <? m.vals.length and m.keys[slot] =? k {
+                    m.vals[slot] = v
+                    return true
+                }
+            }
+            hits &= hits - W64(1)
+        }
+        let empty = match_tag(word uint8(0x80))
+        if empty not=? W64(0) {
+            let tz = empty.trailing_zeros
+            if tz >=? 0 and tz <? 64 {
+                let slot = base + (tz >> 3)
+                if slot <? m.ctrl.length and slot <? m.keys.length and slot <? m.vals.length {
+                    m.ctrl[slot] = tag
+                    m.keys[slot] = k
+                    m.vals[slot] = v
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+map_lookup = (m:ProbeMap k:uint64):>int64? => {
+    let h = hash64(k)
+    let tag = uint8<overflow='wrap'>(h & W64(0x7F))
+    let g = int64<overflow='wrap'>(h >> 7) & (m.mask & ~7)
+    let ngroups = m.ctrl.length // 8
+    loop step in [0..ngroups) {
+        let base = (g + step * 8) & (m.mask & ~7)
+        let ctrl = m.ctrl
+        if base <? 0 or base + 8 >? ctrl.length { return none }
+        let word = W64(ctrl.read<uint64>(base))
+        let hits = match_tag(word tag)
+        loop hits not=? W64(0) {
+            let tz = hits.trailing_zeros
+            if tz >=? 0 and tz <? 64 {
+                let slot = base + (tz >> 3)
+                if slot <? m.keys.length and slot <? m.vals.length and m.keys[slot] =? k {
+                    return m.vals[slot]
+                }
+            }
+            hits &= hits - W64(1)
+        }
+        if match_tag(word uint8(0x80)) not=? W64(0) { return none }
+    }
+    none
+}
+
+main = ():>void => {
+    let m = map_new(64)
+    loop i in [0..30) { map_insert(@m uint64(i * 100 + 7) i * i); }
+    let sum = 0
+    loop i in [0..30) { sum += map_lookup(m uint64(i * 100 + 7)) ?? -1 }
+    let miss = map_lookup(m uint64(99999)) ?? -1
+    printl"sum={sum} miss={miss}"
+}

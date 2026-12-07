@@ -1,0 +1,55 @@
+# Dogfood 10: 8-bit CPU emulator ALU + flag register (Z, N, C, V, P via popcount, rotate, xor)
+W8:type = uint8<overflow='wrap'>
+
+const FLAG_C:uint8 = 0x01   # Carry
+const FLAG_Z:uint8 = 0x02   # Zero
+const FLAG_P:uint8 = 0x04   # Even parity
+const FLAG_V:uint8 = 0x40   # Signed overflow
+const FLAG_N:uint8 = 0x80   # Negative (bit 7)
+
+AluOut:type = [val:W8 flags:uint8]
+
+alu_flags = (res:W8 carry:bool overflow:bool):>uint8 => {
+    let f:uint8 = 0
+    if carry { f |= FLAG_C }
+    if res =? W8(0) { f |= FLAG_Z }
+    if (res.popcount & 1) =? 0 { f |= FLAG_P }
+    if overflow { f |= FLAG_V }
+    if res & W8(0x80) not=? W8(0) { f |= FLAG_N }
+    f
+}
+
+alu_add = (a:W8 b:W8):>AluOut => {
+    let wide = uint16(a) + uint16(b)
+    let res = W8(wide)
+    let carry = wide >? uint16(0xFF)
+    let overflow = (((a xor res) & (b xor res)) & W8(0x80)) not=? W8(0)
+    AluOut[val=res flags=alu_flags(res carry overflow)]
+}
+
+alu_xor = (a:W8 b:W8):>AluOut => {
+    let res = a xor b
+    AluOut[val=res flags=alu_flags(res false false)]
+}
+
+alu_rol = (a:W8 k:uint8):>AluOut => {
+    let res = a.rotate_left(k)
+    let carry = (res & W8(1)) not=? W8(0)
+    AluOut[val=res flags=alu_flags(res carry false)]
+}
+
+alu_ror = (a:W8 k:uint8):>AluOut => {
+    let res = a.rotate_right(k)
+    let carry = (res & W8(0x80)) not=? W8(0)
+    AluOut[val=res flags=alu_flags(res carry false)]
+}
+
+main = ():>void => {
+    # ROM test bytes using \xHH
+    let rom = b"\x7f\x01\x80\xff\x03"
+    let r1 = alu_add(W8(rom[0]) W8(rom[1]))   # 0x7F + 0x01 = 0x80: N=1, V=1, C=0, P=0 (1 bit)
+    let r2 = alu_xor(W8(rom[2]) W8(rom[3]))   # 0x80 xor 0xFF = 0x7F: P=0 (7 bits)
+    let r3 = alu_rol(W8(rom[2]) uint8(1))     # 0x80 rol 1 = 0x01: C=1
+    let r4 = alu_ror(W8(rom[4]) uint8(1))     # 0x03 ror 1 = 0x81: N=1, C=1, P=1 (2 bits)
+    printl"add={fmt'02x'(r1.val)}/{fmt'02x'(r1.flags)} xor={fmt'02x'(r2.val)}/{fmt'02x'(r2.flags)} rol={fmt'02x'(r3.val)}/{fmt'02x'(r3.flags)} ror={fmt'02x'(r4.val)}/{fmt'02x'(r4.flags)}"
+}

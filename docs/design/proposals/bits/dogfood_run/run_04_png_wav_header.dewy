@@ -1,0 +1,101 @@
+# Runnable verification for 04_png_wav_header
+PngInfo:type = [width:uint32 height:uint32 bit_depth:uint8 color_type:uint8]
+WavInfo:type = [channels:uint16 rate:uint32 bits:uint16 data_size:uint32]
+
+const PNG_MAGIC:array<uint8 length=8> = [0x89 b'P' b'N' b'G' b'\r' b'\n' 0x1a b'\n']
+
+read_be32 = (b:array<uint8> i:int64):>uint32 => {
+    if i <? 0 or i + 4 >? b.length { return uint32(0) }
+    uint32<overflow='wrap'>(b.read<uint32>(i).byte_swap >> 32)
+}
+push_be32 = (@out:array<uint8> v:uint32):>void => {
+    out.push(uint8<overflow='wrap'>(v >> 24))
+    out.push(uint8<overflow='wrap'>(v >> 16))
+    out.push(uint8<overflow='wrap'>(v >> 8))
+    out.push(uint8<overflow='wrap'>(v))
+}
+push_le16 = (@out:array<uint8> v:uint16):>void => {
+    out.push(uint8<overflow='wrap'>(v))
+    out.push(uint8<overflow='wrap'>(v >> 8))
+}
+push_le32 = (@out:array<uint8> v:uint32):>void => {
+    out.push(uint8<overflow='wrap'>(v))
+    out.push(uint8<overflow='wrap'>(v >> 8))
+    out.push(uint8<overflow='wrap'>(v >> 16))
+    out.push(uint8<overflow='wrap'>(v >> 24))
+}
+write_le32 = (@b:array<uint8> i:int64 v:uint32):>void => {
+    if i <? 0 or i + 4 >? b.length { return }
+    b[i]     = uint8<overflow='wrap'>(v)
+    b[i + 1] = uint8<overflow='wrap'>(v >> 8)
+    b[i + 2] = uint8<overflow='wrap'>(v >> 16)
+    b[i + 3] = uint8<overflow='wrap'>(v >> 24)
+}
+
+parse_png_ihdr = (buf:array<uint8>):>PngInfo? => {
+    if buf.length <? 33 { return none }
+    if buf[0..8) not=? PNG_MAGIC { return none }
+    if read_be32(buf 8) not=? uint32(13) { return none }
+    if buf[12..16) not=? b"IHDR" { return none }
+    PngInfo[
+        width      = read_be32(buf 16)
+        height     = read_be32(buf 20)
+        bit_depth  = buf[24]
+        color_type = buf[25]
+    ]
+}
+
+make_wav = (channels:uint16 rate:uint32 bits:uint16 samples:array<int16>):>array<uint8> => {
+    let align = uint16<overflow='wrap'>(channels * (bits // 8))
+    let byte_rate = uint32<overflow='wrap'>(rate * align)
+    let data_size = uint32<overflow='wrap'>(samples.length * 2)
+    let out:array<uint8> = []
+    out.extend(b"RIFF")
+    push_le32(@out uint32(0))
+    out.extend(b"WAVEfmt ")
+    push_le32(@out uint32(16))
+    push_le16(@out uint16(1))
+    push_le16(@out channels)
+    push_le32(@out rate)
+    push_le32(@out byte_rate)
+    push_le16(@out align)
+    push_le16(@out bits)
+    out.extend(b"data")
+    push_le32(@out data_size)
+    loop s in samples { push_le16(@out s transmute uint16) }
+    write_le32(@out 4 uint32<overflow='wrap'>(out.length - 8))
+    out
+}
+
+parse_wav = (buf:array<uint8>):>WavInfo? => {
+    if buf.length <? 44 { return none }
+    if buf[0..4) not=? b"RIFF" or buf[8..16) not=? b"WAVEfmt " or buf[36..40) not=? b"data" { return none }
+    if buf.read<uint32>(16) not=? uint32(16) or buf.read<uint16>(20) not=? uint16(1) { return none }
+    let data_size = buf.read<uint32>(40)
+    if 44 + int64(data_size) >? buf.length { return none }
+    WavInfo[
+        channels  = buf.read<uint16>(22)
+        rate      = buf.read<uint32>(24)
+        bits      = buf.read<uint16>(34)
+        data_size = data_size
+    ]
+}
+
+main = ():>void => {
+    let png:array<uint8> = []
+    png.extend(PNG_MAGIC)
+    push_be32(@png uint32(13))
+    png.extend(b"IHDR")
+    push_be32(@png uint32(1920))
+    push_be32(@png uint32(1080))
+    png.extend([uint8(8) uint8(6) uint8(0) uint8(0) uint8(0)])
+    push_be32(@png uint32(0))
+    let pinfo = parse_png_ihdr(png)
+    if pinfo is? none { panic("png parse failed") }
+
+    let wav = make_wav(uint16(2) uint32(44100) uint16(16) [int16(-1000) int16(1000) int16(-500) int16(500)])
+    let winfo = parse_wav(wav)
+    if winfo is? none { panic("wav parse failed") }
+    let s0 = if wav.length >=? 46 { wav.read<uint16>(44) transmute int16 } else { int16(0) }
+    printl"{pinfo.width}x{pinfo.height} wav={winfo.channels}/{winfo.rate}/{winfo.data_size} s0={s0}"
+}

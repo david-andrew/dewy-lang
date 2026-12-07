@@ -1,0 +1,73 @@
+# Dogfood 04: Binary file header parser & builder (PNG IHDR big-endian + WAV little-endian)
+PngInfo:type = [width:uint32 height:uint32 bit_depth:uint8 color_type:uint8]
+WavInfo:type = [channels:uint16 rate:uint32 bits:uint16 data_size:uint32]
+
+const PNG_MAGIC:array<uint8 length=8> = b"\x89PNG\r\n\x1a\n"
+
+parse_png_ihdr = (buf:array<uint8>):>PngInfo? => {
+    if buf.length <? 33 { return none }
+    if buf[0..8) not=? PNG_MAGIC { return none }
+    if buf.read_be<uint32>(8) not=? uint32(13) { return none }
+    if buf[12..16) not=? b"IHDR" { return none }
+    PngInfo[
+        width      = buf.read_be<uint32>(16)
+        height     = buf.read_be<uint32>(20)
+        bit_depth  = buf[24]
+        color_type = buf[25]
+    ]
+}
+
+make_wav = (channels:uint16 rate:uint32 bits:uint16 samples:array<int16>):>array<uint8> => {
+    let align = uint16(channels * (bits // 8))
+    let byte_rate = uint32(rate * align)
+    let data_size = uint32(samples.length * 2)
+    let out:array<uint8> = []
+    out.extend(b"RIFF")
+    out.push_le(uint32(0))               # placeholder for RIFF size, patched below
+    out.extend(b"WAVEfmt ")
+    out.push_le(uint32(16))
+    out.push_le(uint16(1))               # PCM
+    out.push_le(channels)
+    out.push_le(rate)
+    out.push_le(byte_rate)
+    out.push_le(align)
+    out.push_le(bits)
+    out.extend(b"data")
+    out.push_le(data_size)
+    loop s in samples { out.push_le(s) }
+    out.write_le(4 uint32(out.length - 8))   # patch RIFF size in place
+    out
+}
+
+parse_wav = (buf:array<uint8>):>WavInfo? => {
+    if buf.length <? 44 { return none }
+    if buf[0..4) not=? b"RIFF" or buf[8..16) not=? b"WAVEfmt " or buf[36..40) not=? b"data" { return none }
+    if buf.read_le<uint32>(16) not=? uint32(16) or buf.read_le<uint16>(20) not=? uint16(1) { return none }
+    let data_size = buf.read_le<uint32>(40)
+    if 44 + int64(data_size) >? buf.length { return none }
+    WavInfo[
+        channels  = buf.read_le<uint16>(22)
+        rate      = buf.read_le<uint32>(24)
+        bits      = buf.read_le<uint16>(34)
+        data_size = data_size
+    ]
+}
+
+main = ():>void => {
+    let png:array<uint8> = []
+    png.extend(PNG_MAGIC)
+    png.push_be(uint32(13))
+    png.extend(b"IHDR")
+    png.push_be(uint32(1920))
+    png.push_be(uint32(1080))
+    png.extend(b"\x08\x06\x00\x00\x00")
+    png.push_be(uint32(0))   # dummy CRC
+    let pinfo = parse_png_ihdr(png)
+    if pinfo is? none { panic("png parse failed") }
+
+    let wav = make_wav(uint16(2) uint32(44100) uint16(16) [int16(-1000) int16(1000) int16(-500) int16(500)])
+    let winfo = parse_wav(wav)
+    if winfo is? none { panic("wav parse failed") }
+    let s0 = wav.read_le<int16>(44)
+    printl"{pinfo.width}x{pinfo.height} wav={winfo.channels}/{winfo.rate}/{winfo.data_size} s0={s0}"
+}

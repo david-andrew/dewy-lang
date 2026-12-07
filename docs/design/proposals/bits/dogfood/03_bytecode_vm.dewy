@@ -1,0 +1,75 @@
+# Dogfood 03: Stack bytecode VM with signed/unsigned immediates (target Dewy surface)
+const OP_HALT:uint8  = 0x00
+const OP_PUSH:uint8  = 0x01   # followed by int32 LE immediate
+const OP_ADD:uint8   = 0x02
+const OP_XOR:uint8   = 0x03
+const OP_ROTL:uint8  = 0x04   # followed by uint8 rotate count
+const OP_JZ:uint8    = 0x05   # followed by uint16 LE target PC
+const OP_POPCNT:uint8 = 0x06
+
+W32:type = int32<overflow='wrap'>
+
+vm_run = (code:array<uint8>):>int32? => {
+    let stack:array<W32 length=64> = []
+    let sp:int64 = 0
+    let pc:int64 = 0
+    loop pc <? code.length {
+        let op = code[pc]
+        pc += 1
+        match op {
+            <OP_HALT> => {
+                if sp <? 1 { return none }
+                return int32(stack[sp - 1])
+            }
+            <OP_PUSH> => {
+                if pc + 4 >? code.length or sp >=? 64 { return none }
+                stack[sp] = code.read_le<W32>(pc)
+                pc += 4
+                sp += 1
+            }
+            <OP_ADD> => {
+                if sp <? 2 { return none }
+                stack[sp - 2] = stack[sp - 2] + stack[sp - 1]
+                sp -= 1
+            }
+            <OP_XOR> => {
+                if sp <? 2 { return none }
+                stack[sp - 2] = stack[sp - 2] xor stack[sp - 1]
+                sp -= 1
+            }
+            <OP_ROTL> => {
+                if pc >=? code.length or sp <? 1 { return none }
+                let k = code[pc]
+                pc += 1
+                stack[sp - 1] = stack[sp - 1].rotate_left(k)
+            }
+            <OP_JZ> => {
+                if pc + 2 >? code.length or sp <? 1 { return none }
+                let target = int64(code.read_le<uint16>(pc))
+                pc += 2
+                sp -= 1
+                if stack[sp] =? W32(0) { pc = target }
+            }
+            <OP_POPCNT> => {
+                if sp <? 1 { return none }
+                stack[sp - 1] = W32(stack[sp - 1].popcount)
+            }
+            _ => { return none }
+        }
+    }
+    none
+}
+
+main = ():>void => {
+    # Assemble: PUSH -5, PUSH 12, ADD (= 7), ROTL 4 (= 0x70), POPCNT (= 3), HALT
+    let prog:array<uint8> = []
+    prog.push(OP_PUSH); prog.push_le(int32(-5))
+    prog.push(OP_PUSH); prog.push_le(int32(12))
+    prog.push(OP_ADD)
+    prog.push(OP_ROTL); prog.push(uint8(4))
+    prog.push(OP_POPCNT)
+    prog.push(OP_HALT)
+    # Also test hand-encoded raw bytecode literal with \xHH
+    let raw = b"\x01\x0f\x00\x00\x00\x01\x03\x00\x00\x00\x03\x00"   # PUSH 15; PUSH 3; XOR (=12); HALT
+    printl"{vm_run(prog) ?? -1} {vm_run(raw) ?? -1}"
+}

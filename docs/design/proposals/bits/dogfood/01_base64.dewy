@@ -1,0 +1,92 @@
+# Dogfood 01: RFC 4648 Base64 encode & decode (target Dewy surface)
+const B64_ENC:array<uint8 length=64> = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+b64_val = (c:uint8):>int64 => {
+    if c >=? b'A' and c <=? b'Z' { return int64(c - b'A') }
+    if c >=? b'a' and c <=? b'z' { return int64(c - b'a') + 26 }
+    if c >=? b'0' and c <=? b'9' { return int64(c - b'0') + 52 }
+    if c =? b'+' { return 62 }
+    if c =? b'/' { return 63 }
+    -1
+}
+
+b64_encode = (src:array<uint8>):>array<uint8> => {
+    let out:array<uint8> = []
+    let n = src.length
+    out.reserve(((n + 2) // 3) * 4)
+    let i:int64 = 0
+    loop i + 3 <=? n {
+        let v:uint32 = (uint32(src[i]) << 16) | (uint32(src[i + 1]) << 8) | uint32(src[i + 2])
+        out.push(B64_ENC[(v >> 18) & uint32(63)])
+        out.push(B64_ENC[(v >> 12) & uint32(63)])
+        out.push(B64_ENC[(v >> 6) & uint32(63)])
+        out.push(B64_ENC[v & uint32(63)])
+        i += 3
+    }
+    let rem = n - i
+    if rem =? 1 {
+        let v:uint32 = uint32(src[i]) << 16
+        out.push(B64_ENC[(v >> 18) & uint32(63)])
+        out.push(B64_ENC[(v >> 12) & uint32(63)])
+        out.push(b'=')
+        out.push(b'=')
+    } else if rem =? 2 {
+        let v:uint32 = (uint32(src[i]) << 16) | (uint32(src[i + 1]) << 8)
+        out.push(B64_ENC[(v >> 18) & uint32(63)])
+        out.push(B64_ENC[(v >> 12) & uint32(63)])
+        out.push(B64_ENC[(v >> 6) & uint32(63)])
+        out.push(b'=')
+    }
+    out
+}
+
+b64_decode = (src:array<uint8>):>array<uint8>? => {
+    let n = src.length
+    if n % 4 not=? 0 { return none }
+    let out:array<uint8> = []
+    if n =? 0 { return out }
+    out.reserve((n // 4) * 3)
+    let i:int64 = 0
+    loop i + 4 <=? n {
+        let c0 = b64_val(src[i])
+        let c1 = b64_val(src[i + 1])
+        if c0 <? 0 or c1 <? 0 { return none }
+        let b2 = src[i + 2]
+        let b3 = src[i + 3]
+        if b2 =? b'=' {
+            if b3 not=? b'=' or i + 4 not=? n { return none }
+            let v:uint32 = (uint32(c0) << 18) | (uint32(c1) << 12)
+            out.push(uint8<overflow='wrap'>(v >> 16))
+        } else if b3 =? b'=' {
+            if i + 4 not=? n { return none }
+            let c2 = b64_val(b2)
+            if c2 <? 0 { return none }
+            let v:uint32 = (uint32(c0) << 18) | (uint32(c1) << 12) | (uint32(c2) << 6)
+            out.push(uint8<overflow='wrap'>(v >> 16))
+            out.push(uint8<overflow='wrap'>(v >> 8))
+        } else {
+            let c2 = b64_val(b2)
+            let c3 = b64_val(b3)
+            if c2 <? 0 or c3 <? 0 { return none }
+            let v:uint32 = (uint32(c0) << 18) | (uint32(c1) << 12) | (uint32(c2) << 6) | uint32(c3)
+            out.push(uint8<overflow='wrap'>(v >> 16))
+            out.push(uint8<overflow='wrap'>(v >> 8))
+            out.push(uint8<overflow='wrap'>(v))
+        }
+        i += 4
+    }
+    out
+}
+
+main = ():>void => {
+    # Mixed ASCII + binary test vector using \xHH in byte literals
+    let raw = b"\x00\x10\x83\x10\x51\x87\x20\x92\x8b\x30\xd3\x8f"
+    let enc = b64_encode(raw)
+    if enc not=? b"ABCDEFGHIJKLMNOP" { panic("b64 encode mismatch") }
+    let dec = b64_decode(enc)
+    if dec is? none or dec not=? raw { panic("b64 decode mismatch") }
+    let msg = b"Hello, Dewy!\n\x00\x7f\x80\xff"
+    let rt = b64_decode(b64_encode(msg))
+    if rt is? none or rt not=? msg { panic("b64 roundtrip mismatch") }
+    printl"{enc as string ?? ""} {msg.length}"
+}

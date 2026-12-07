@@ -1,0 +1,64 @@
+# Runnable verification for 02_crc32 (shim for push_le/read_le<W32> and \xHH)
+W32:type = uint32<overflow='wrap'>
+
+push_u32_le = (@out:array<uint8> v:uint32):>void => {
+    out.push(uint8<overflow='wrap'>(v))
+    out.push(uint8<overflow='wrap'>(v >> 8))
+    out.push(uint8<overflow='wrap'>(v >> 16))
+    out.push(uint8<overflow='wrap'>(v >> 24))
+}
+
+make_crc_table = ():>array<W32 length=256> => {
+    let table:array<W32 length=256> = []
+    loop i in [0..256) {
+        let c = W32(i)
+        loop _ in [0..8) {
+            if c & W32(1) not=? W32(0) {
+                c = c >> 1 xor W32(0xEDB88320)
+            } else {
+                c = c >> 1
+            }
+        }
+        table[i] = c
+    }
+    table
+}
+
+crc32 = (table:array<W32 length=256> data:array<uint8>):>W32 => {
+    let crc = ~W32(0)
+    loop b in data {
+        crc = crc >> 8 xor table[(crc xor W32(b)) & W32(0xFF)]
+    }
+    ~crc
+}
+
+frame_pack = (table:array<W32 length=256> payload:array<uint8>):>array<uint8> => {
+    let out:array<uint8> = []
+    out.extend([uint8(0xde) uint8(0xad)])
+    push_u32_le(@out uint32(payload.length))
+    out.extend(payload)
+    push_u32_le(@out uint32(crc32(table payload)))
+    out
+}
+
+frame_verify = (table:array<W32 length=256> frame:array<uint8>):>bool => {
+    if frame.length <? 10 { return false }
+    if frame[0] not=? uint8(0xde) or frame[1] not=? uint8(0xad) { return false }
+    let n = int64(frame.read<uint32>(2))
+    if 6 + n + 4 not=? frame.length { return false }
+    let got = crc32(table frame[6..6 + n))
+    let want = W32(frame.read<uint32>(6 + n))
+    (got xor want) =? W32(0)
+}
+
+main = ():>void => {
+    let table = make_crc_table
+    let check = crc32(table b"123456789")
+    if check not=? W32(0xCBF43926) { panic("crc32 check vector") }
+    let framed = frame_pack(table b"123456789")
+    if not frame_verify(table framed) { panic("valid frame rejected") }
+    let bad = framed.copy
+    bad[7] xor= uint8(1)
+    if frame_verify(table bad) { panic("corrupt frame accepted") }
+    printl"{fmt'08x'(check)} {framed.length}"
+}

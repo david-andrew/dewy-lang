@@ -1,0 +1,94 @@
+# Runnable verification for 08_net_packet
+Ipv4Udp:type = [
+    src_ip:uint32
+    dst_ip:uint32
+    src_port:uint16
+    dst_port:uint16
+    payload_len:uint16
+    checksum:uint16
+]
+
+read_be16 = (b:array<uint8> i:int64):>uint16 => {
+    if i <? 0 or i + 2 >? b.length { return uint16(0) }
+    (uint16(b[i]) << 8) | uint16(b[i + 1])
+}
+read_be32 = (b:array<uint8> i:int64):>uint32 => {
+    if i <? 0 or i + 4 >? b.length { return uint32(0) }
+    uint32<overflow='wrap'>(b.read<uint32>(i).byte_swap >> 32)
+}
+push_be16 = (@out:array<uint8> v:uint16):>void => {
+    out.push(uint8<overflow='wrap'>(v >> 8))
+    out.push(uint8<overflow='wrap'>(v))
+}
+push_be32 = (@out:array<uint8> v:uint32):>void => {
+    out.push(uint8<overflow='wrap'>(v >> 24))
+    out.push(uint8<overflow='wrap'>(v >> 16))
+    out.push(uint8<overflow='wrap'>(v >> 8))
+    out.push(uint8<overflow='wrap'>(v))
+}
+write_be16 = (@b:array<uint8> i:int64 v:uint16):>void => {
+    if i <? 0 or i + 2 >? b.length { return }
+    b[i]     = uint8<overflow='wrap'>(v >> 8)
+    b[i + 1] = uint8<overflow='wrap'>(v)
+}
+
+internet_checksum = (hdr:array<uint8> len:int64):>uint16 => {
+    let sum:uint32<overflow='wrap'> = 0
+    let i:int64 = 0
+    loop i + 2 <=? len and i + 2 <=? hdr.length {
+        sum += uint32<overflow='wrap'>(read_be16(hdr i))
+        i += 2
+    }
+    loop (sum >> 16) not=? uint32<overflow='wrap'>(0) {
+        sum = (sum & uint32<overflow='wrap'>(0xFFFF)) + (sum >> 16)
+    }
+    uint16(~uint16<overflow='wrap'>(sum))
+}
+
+build_ipv4_udp = (src_ip:uint32 dst_ip:uint32 src_port:uint16 dst_port:uint16 payload:array<uint8>):>array<uint8> => {
+    let total_len = uint16<overflow='wrap'>(28 + payload.length)
+    let udp_len = uint16<overflow='wrap'>(8 + payload.length)
+    let out:array<uint8> = []
+    out.extend([uint8(0x45) uint8(0x00)])
+    push_be16(@out uint16(total_len))
+    push_be16(@out uint16(0x1234))
+    push_be16(@out uint16(0x4000))
+    out.extend([uint8(0x40) uint8(0x11)])
+    push_be16(@out uint16(0))
+    push_be32(@out src_ip)
+    push_be32(@out dst_ip)
+    let cksum = internet_checksum(out 20)
+    write_be16(@out 10 cksum)
+    push_be16(@out src_port)
+    push_be16(@out dst_port)
+    push_be16(@out uint16(udp_len))
+    push_be16(@out uint16(0))
+    out.extend(payload)
+    out
+}
+
+parse_ipv4_udp = (pkt:array<uint8>):>Ipv4Udp? => {
+    if pkt.length <? 28 { return none }
+    if (pkt[0] >> 4) not=? uint8(4) { return none }
+    let ihl = int64(pkt[0] & uint8(0x0F)) * 4
+    if ihl not=? 20 or pkt[9] not=? uint8(17) { return none }
+    if internet_checksum(pkt 20) not=? uint16(0) { return none }
+    let udp_len = read_be16(pkt 24)
+    if udp_len <? uint16(8) or 20 + int64(udp_len) >? pkt.length { return none }
+    Ipv4Udp[
+        src_ip      = read_be32(pkt 12)
+        dst_ip      = read_be32(pkt 16)
+        src_port    = read_be16(pkt 20)
+        dst_port    = read_be16(pkt 22)
+        payload_len = udp_len - uint16(8)
+        checksum    = read_be16(pkt 10)
+    ]
+}
+
+main = ():>void => {
+    let pkt = build_ipv4_udp(uint32(0x0A000001) uint32(0x0A000002) uint16(5353) uint16(53) b"ping")
+    let parsed = parse_ipv4_udp(pkt)
+    if parsed is? none { panic("valid packet rejected") }
+    let swapped = uint16<overflow='wrap'>(parsed.dst_port.byte_swap >> 48)
+    printl"{parsed.src_port}->{parsed.dst_port} len={parsed.payload_len} cksum={fmt'04x'(parsed.checksum)} swap={fmt'04x'(swapped)}"
+}

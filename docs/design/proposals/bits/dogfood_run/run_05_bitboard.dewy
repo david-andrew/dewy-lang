@@ -1,0 +1,45 @@
+# Runnable check for 05_bitboard (using today's 64-bit bit methods + explicit range guards where prover doesn't yet know [0..64])
+BB:type = uint64<overflow='wrap'>
+
+const NOT_A_FILE:BB = 0xFEFEFEFEFEFEFEFE
+const NOT_H_FILE:BB = 0x7F7F7F7F7F7F7F7F
+const NOT_AB_FILE:BB = 0xFCFCFCFCFCFCFCFC
+const NOT_GH_FILE:BB = 0x3F3F3F3F3F3F3F3F
+
+knight_attacks = (sq:int64<(0 <=? sq and sq <? 64)>):>BB => {
+    let b = BB(1) << uint64(sq)
+    let h1 = ((b >> 1) & NOT_H_FILE) | ((b << 1) & NOT_A_FILE)
+    let h2 = ((b >> 2) & NOT_GH_FILE) | ((b << 2) & NOT_AB_FILE)
+    (h1 << 16) | (h1 >> 16) | (h2 << 8) | (h2 >> 8)
+}
+
+flip_vertical = (bb:BB):>BB => bb.byte_swap
+
+msb_square = (bb:BB):>int64 => {
+    if bb =? BB(0) { return -1 }
+    let lz = bb.leading_zeros
+    if lz <? 0 or lz >? 63 { return -1 }   # vanishes once prover knows leading_zeros in [0..63] for bb != 0
+    63 - lz
+}
+
+score_squares = (bb0:BB weights:array<int64 length=64>):>int64 => {
+    let bb = bb0
+    let total:int64 = 0
+    loop bb not=? BB(0) {
+        let sq = bb.trailing_zeros
+        if sq >=? 0 and sq <? 64 { total += weights[sq] }   # guard vanishes once prover knows [0..63]
+        bb &= bb - BB(1)
+    }
+    total
+}
+
+main = ():>void => {
+    let weights:array<int64 length=64> = []
+    loop i in [0..64) { weights[i] = i + 1 }
+    let atk = knight_attacks(27)        # d4: 8 knight targets
+    let mob = atk.popcount
+    let flipped = flip_vertical(atk)
+    let top = msb_square(atk)
+    let sc = score_squares(atk weights)
+    printl"mob={mob} top={top} score={sc} flip_mob={flipped.popcount} flip_top={msb_square(flipped)}"
+}

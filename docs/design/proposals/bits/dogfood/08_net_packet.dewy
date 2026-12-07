@@ -1,0 +1,69 @@
+# Dogfood 08: IPv4 + UDP network packet header parser, builder & checksum
+Ipv4Udp:type = [
+    src_ip:uint32
+    dst_ip:uint32
+    src_port:uint16
+    dst_port:uint16
+    payload_len:uint16
+    checksum:uint16
+]
+
+internet_checksum = (hdr:array<uint8> len:int64):>uint16 => {
+    let sum:uint32 = 0
+    let i:int64 = 0
+    loop i + 2 <=? len and i + 2 <=? hdr.length {
+        sum += uint32(hdr.read_be<uint16>(i))
+        i += 2
+    }
+    loop (sum >> 16) not=? uint32(0) {
+        sum = (sum & uint32(0xFFFF)) + (sum >> 16)
+    }
+    ~uint16<overflow='wrap'>(sum)
+}
+
+build_ipv4_udp = (src_ip:uint32 dst_ip:uint32 src_port:uint16 dst_port:uint16 payload:array<uint8>):>array<uint8> => {
+    let total_len = uint16(28 + payload.length)
+    let udp_len = uint16(8 + payload.length)
+    let out:array<uint8> = []
+    out.extend(b"\x45\x00")           # version 4, IHL 5, DSCP 0
+    out.push_be(total_len)
+    out.push_be(uint16(0x1234))       # identification
+    out.push_be(uint16(0x4000))       # don't fragment
+    out.extend(b"\x40\x11")           # TTL 64, proto UDP (17)
+    out.push_be(uint16(0))            # header checksum placeholder at offset 10
+    out.push_be(src_ip)
+    out.push_be(dst_ip)
+    let cksum = internet_checksum(out 20)
+    out.write_be(10 cksum)            # patch checksum in place
+    out.push_be(src_port)
+    out.push_be(dst_port)
+    out.push_be(udp_len)
+    out.push_be(uint16(0))            # UDP checksum optional
+    out.extend(payload)
+    out
+}
+
+parse_ipv4_udp = (pkt:array<uint8>):>Ipv4Udp? => {
+    if pkt.length <? 28 { return none }
+    if (pkt[0] >> 4) not=? uint8(4) { return none }
+    let ihl = int64(pkt[0] & uint8(0x0F)) * 4
+    if ihl not=? 20 or pkt[9] not=? uint8(17) { return none }
+    if internet_checksum(pkt 20) not=? uint16(0) { return none }
+    let udp_len = pkt.read_be<uint16>(24)
+    if udp_len <? uint16(8) or 20 + int64(udp_len) >? pkt.length { return none }
+    Ipv4Udp[
+        src_ip      = pkt.read_be<uint32>(12)
+        dst_ip      = pkt.read_be<uint32>(16)
+        src_port    = pkt.read_be<uint16>(20)
+        dst_port    = pkt.read_be<uint16>(22)
+        payload_len = udp_len - uint16(8)
+        checksum    = pkt.read_be<uint16>(10)
+    ]
+}
+
+main = ():>void => {
+    let pkt = build_ipv4_udp(uint32(0x0A000001) uint32(0x0A000002) uint16(5353) uint16(53) b"ping")
+    let parsed = parse_ipv4_udp(pkt)
+    if parsed is? none { panic("valid packet rejected") }
+    printl"{parsed.src_port}->{parsed.dst_port} len={parsed.payload_len} cksum={fmt'04x'(parsed.checksum)} swap={fmt'04x'(parsed.dst_port.byte_swap)}"
+}

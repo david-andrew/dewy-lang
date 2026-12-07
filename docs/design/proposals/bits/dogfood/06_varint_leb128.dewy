@@ -1,0 +1,74 @@
+# Dogfood 06: ULEB128 / SLEB128 varint codec + leading_zeros size predictor
+U64:type = uint64<overflow='wrap'>
+I64:type = int64<overflow='wrap'>
+
+# Exact byte length of ULEB128 encoding without looping, via leading_zeros
+uleb128_size = (v:uint64):>int64 => {
+    if v =? uint64(0) { return 1 }
+    let bits = 64 - v.leading_zeros
+    (bits + 6) // 7
+}
+
+encode_uleb128 = (@out:array<uint8> v0:uint64):>void => {
+    let v = v0
+    loop true {
+        let byte = uint8<overflow='wrap'>(v & uint64(0x7F))
+        v >>= 7
+        if v not=? uint64(0) {
+            out.push(byte | uint8(0x80))
+        } else {
+            out.push(byte)
+            break
+        }
+    }
+}
+
+decode_uleb128 = (buf:array<uint8> start:int64):>[uint64 int64]? => {
+    let result = U64(0)
+    let shift:uint64 = 0
+    let pos = start
+    loop true {
+        if pos <? 0 or pos >=? buf.length { return none }
+        let b = buf[pos]
+        pos += 1
+        if shift >=? uint64(64) { return none }
+        if shift =? uint64(63) and (b & uint8(0x7F)) >? uint8(1) { return none }
+        result |= U64(b & uint8(0x7F)) << shift
+        if b & uint8(0x80) =? uint8(0) {
+            return [uint64(result) pos]
+        }
+        shift += 7
+    }
+    none
+}
+
+encode_sleb128 = (@out:array<uint8> v0:int64):>void => {
+    let v = I64(v0)
+    loop true {
+        let byte = uint8<overflow='wrap'>(v & I64(0x7F))
+        v >>= 7
+        let sign = byte & uint8(0x40) not=? uint8(0)
+        if (v =? I64(0) and not sign) or (v =? I64(-1) and sign) {
+            out.push(byte)
+            break
+        }
+        out.push(byte | uint8(0x80))
+    }
+}
+
+main = ():>void => {
+    # DWARF standard test vector: 624485 -> 0xE5 0x8E 0x26
+    let want = b"\xe5\x8e\x26"
+    let out:array<uint8> = []
+    encode_uleb128(@out uint64(624485))
+    if out not=? want { panic("uleb128 mismatch") }
+    if uleb128_size(uint64(624485)) not=? out.length { panic("size predictor mismatch") }
+    let dec = decode_uleb128(want 0)
+    if dec is? none { panic("decode failed") }
+    let [v next] = dec
+    # Signed -123456 -> 0xC0 0xBB 0x78
+    let sout:array<uint8> = []
+    encode_sleb128(@sout int64(-123456))
+    if sout not=? b"\xc0\xbb\x78" { panic("sleb128 mismatch") }
+    printl"{v} {next} {uleb128_size(uint64.max)} {sout.length}"
+}

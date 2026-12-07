@@ -26,6 +26,7 @@
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D71 Q2: `buf.read_le<T>(i)` and `buf.read_be<T>(i)` replace `buf.read<T>(i)`, with `write_le`/`write_be`/`push_le`/`push_be`;
   - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
@@ -53,7 +54,9 @@
   - D67 Q1: `s.split_once(sep)` gives the text before and after the first `sep`, or `Missing`: `(key value) = line.split_once"=" or_throw`.
   - D68 Q1, Q3: dotted logic operators (`m1 .and m2`, `.or`, `.xor`, `.not m`, `.&`, `.|`, `.~`, and their `=` forms); `mask.true_indices` for the positions of the trues.
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
+  - D71 Q3, Q4: mixing `|` with word `xor` unparenthesized is an error (xor keeps its precedence); `\xHH` in byte literals `b"…"`.
 - **(c) Names only:**
+  - D71 Q1: bit methods `x.popcount`, `x.leading_zeros`, `x.trailing_zeros`, `x.rotate_left(n)`, `x.rotate_right(n)`, `x.byte_swap`;
   - D69 Q3: `import csv`, `csv.CsvError`, `delimiter=` (or `separator=`, as D48), `header=`, `columns=`;
   - D70 Q1: `tcp_close_send(conn)` ends this side's sending (half-close) and keeps receiving;
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
@@ -2674,6 +2677,47 @@ A client that sends a request and then reads until the server closes needs to te
 - **Tested cold** (three readers): `tcp_close_send` and `tcp_close_write` read correctly by all three (confidence 4, 4, 4), as did `tcp_done_sending` (3–5) and `tcp_end_send` (3–4). Dropped: `tcp_shutdown`, the Unix word, which readers took as both directions or unclear (2, 2, 2), and `tcp_half_close` (didn't say which half).
 
 Taken as natural extensions, no question: `timeout=` on `tcp_connect`, `tcp_accept`, `tcp_receive` and `tcp_send`, as channels have it, and a socket's receive as a wait in `select(...)`. Cold read and the sweep's report: [proposals/tcp-half-close/](proposals/tcp-half-close/).
+
+---
+
+### D71. Bits and bytes
+
+```dewy
+n    = flags.popcount                       # on uint8…uint64, int8…int64
+slot = (hits.trailing_zeros) + base
+v    = header.read_le<uint32>(4)            # proven in bounds
+out.push_be(uint16(len))
+if (a xor b) =? 0 { … }
+magic = b"\x89PNG\r\n\x1a\n"
+```
+
+A sweep of 10 C/Rust/Zig-style programs hand-wrote popcount, count-trailing-zeros, byte swaps and endian readers. Most already exist in the library from the previous implementation, undocumented and never approved; this confirms or renames them.
+
+#### Q1 (c). Bit methods
+
+`x.popcount`, `x.leading_zeros`, `x.trailing_zeros`, `x.rotate_left(n)`, `x.rotate_right(n)` and `x.byte_swap`, as methods on fixed-width integers (counts are proven in `0..width`); on plain `int` they're an error, since its width isn't fixed.
+
+- **Rec:** yes. **Tested cold** (three readers): all six read correctly (confidence 4–5). `count_ones` read as well as `popcount` (5, 5, 5) if you prefer plain English. **Reversible:** yes.
+
+#### Q2 (a). Endian reads and writes on byte arrays
+
+Your 2026-10-23 answer approved `b.read<uint64>(i)` (little-endian). Cold readers took the bare `read` as the machine's byte order, so the round recommends naming the order: `buf.read_le<T>(i)`, `buf.read_be<T>(i)`, `buf.write_le(i v)`, `buf.write_be(i v)`, `buf.push_le(v)`, `buf.push_be(v)`, for 8–64-bit integers and floats, offsets proven in bounds.
+
+- **Rec:** yes, replacing `read<T>`. **Tested cold:** all six read correctly (4–5); `append_le`/`append_be` read as well as `push_le`/`push_be`. **Reversible:** yes.
+
+#### Q3 (b). `xor` with `|`
+
+`xor` keeps its word precedence, below comparisons, so `(a xor b) =? 0` needs its parentheses (moving `xor` above `=?` would silently change `a =? 0 xor b =? 0`). Mixing it unparenthesized with `|` (`a xor b | c`) becomes an error with a fix-it, since the reading differs from C's.
+
+- **Rec:** yes. **Tested cold:** no symbol for xor read correctly (the best, `^^`, at 2, 2, 4; readers thought of tetration). **Reversible:** yes.
+
+#### Q4 (b). `\xHH` in byte literals
+
+`b"\x89PNG\r\n\x1a\n"`: exactly two hex digits, one byte, in `b"…"` and `b'…'` only. Text strings keep no `\x`, as your note in discussion_points.md says (a string is code points, not an encoding); there the error points to `\u{…}` or `b"…"`. `0x"ff00"` already spells all-hex bytes; this covers text and bytes mixed, as in file signatures and protocol headers.
+
+- **Rec:** yes. **Reversible:** yes.
+
+Dogfooded: 10 programs (base64, CRC32, a bytecode VM, a binary header parser, a bitboard, LEB128, hash mixing, a packet header, a tzcnt probe, an emulator's flags), 49 of 50 marks at 5, all running without `$runtime_checks`. Design, cold reads and probes: [proposals/bits/round1.md](proposals/bits/round1.md).
 
 ---
 
