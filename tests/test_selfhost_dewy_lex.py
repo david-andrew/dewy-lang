@@ -144,11 +144,18 @@ class Scanner:
                     first = i
                 if nesting == 0:
                     self.open = first
-                if self.suspect < 0 and i + 1 < stop and s[i + 1] == q:
+                bq = i + 1
+                while bq < stop and s[bq] == 123:
+                    bq += 1
+                quote_after_brace = bq < stop and s[bq] == q
+                if self.suspect < 0 and quote_after_brace:
                     self.suspect = i
                 e = self.interpolation_end(i + 1, stop, nesting + 1, incomplete)
                 if e < 0:
                     return -1
+                if not incomplete and width == 1 and quote_after_brace and self.width(bq, stop) == 1:
+                    if 10 in s[bq:e]:
+                        return self.fail(i, OPEN)
                 i = e + 1
                 continue
             i += 1
