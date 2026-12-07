@@ -42,7 +42,7 @@ from p"refine_intervals.dewy" import (ref_type_intervals ref_type_intervals_wide
 from p"secret_checks.dewy" import (secret_binary)
 from p"type_match.dewy" import (tm_param_in_union)
 from p"type_substitute.dewy" import (ts_partial)
-from p"types.jo" import (T_F32 T_I32 T_INT T_MATH_INT T_NONE T_STR T_U8 has_var is_float is_union prune struct_targ structs tkind types union_members)
+from p"types.jo" import (T_F32 T_I32 T_INT T_MATH_INT T_NONE T_STR T_U8 fields has_var is_float is_union prune struct_targ structs targ tkind types union_members variants)
 from p"type_ops.dewy" import (dt fixed_len mk_array union_holder)
 from p"units.jo" import (quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
@@ -242,7 +242,45 @@ sequence_length_name=(t:ThinExprWord):>string=>{
     if library_len_fits(t) and not (fn_name_for(t intern("length")) and receiver_fits("length" t)) {return "len"}
     "length"
 }
+copy_has_generator=(t0:ThinExprWord @seen:dict<int64 bool>):>bool=>$unsafe {
+    let t=prune(t0)
+    if t <=? 0 or t >=? types.length or seen.has(t) {return false}
+    seen[t]=true
+    let k=types.ptr[t].kind
+    if k =? 'generator' {return true}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'box' or k =? 'secret' or k =? 'refined' or k =? 'quantity' {
+        return copy_has_generator(ThinExprWord(types.ptr[t].elem) @seen)
+    }
+    if k =? 'tuple' {
+        loop i in [0..ThinExprWord(types.ptr[t].nargs)) {
+            if copy_has_generator(targ(t i) @seen) {return true}
+        }
+        return false
+    }
+    if k =? 'struct_' {
+        let si=ThinExprWord(types.ptr[t].st)
+        loop i in [0..ThinExprWord(structs.ptr[si].nfields)) {
+            if copy_has_generator(ThinExprWord(fields.ptr[ThinExprWord(structs.ptr[si].fields) + i].type) @seen) {return true}
+        }
+        return false
+    }
+    if k =? 'enum_' {
+        let si=ThinExprWord(types.ptr[t].st)
+        loop v in [0..ThinExprWord(structs.ptr[si].nvariants)) {
+            let vi=ThinExprWord(structs.ptr[si].variants) + v
+            loop i in [0..ThinExprWord(variants.ptr[vi].nfields)) {
+                if copy_has_generator(ThinExprWord(fields.ptr[ThinExprWord(variants.ptr[vi].fields) + i].type) @seen) {return true}
+            }
+        }
+        return false
+    }
+    false
+}
 check_copy=(n:ThinExprWord receiver:ThinExprWord t:ThinExprWord):>int64=>$unsafe {
+    let seen:dict<int64 bool>=dict<int64 bool>()
+    if copy_has_generator(t @seen) {
+        fatal(nodes.ptr[n].pos "cannot copy a generator ({dt(t)}); generators are move-only and can only be moved at their last use")
+    }
     nodes.ptr[n]=Node(kind='conv' pos=nodes.ptr[n].pos a=int32(receiver) aux=int32(int64(CV.explicit_copy)) type=int32(t) flags=int32(NF_CHECKED))
     last_checked=n
     t
