@@ -393,6 +393,38 @@ fact_affix_floor=(p:TextWord):>TextWord=>$unsafe {
     }
     bytes.length
 }
+# Printable ASCII (0x20..0x7E) literal string ID, else -1. Every byte of such a
+# literal starts its own grapheme except possibly the first byte after a Prepend
+# character, which itself already starts a new grapheme after any preceding ASCII byte.
+fact_printable_ascii_lit=(p:TextWord):>TextWord=>$unsafe {
+    if p <=? 0 or nodes.ptr[p].kind not=? 'str_lit' or nodes.ptr[p].aux not=? 0 or nkids(p) not=? 0 {return -1}
+    let id=TextWord(node_sval(nodes.ptr[p].op_ext))
+    if id <? 0 {return -1}
+    let bytes=name_of(id) as array<uint8>
+    if bytes.length =? 0 {return -1}
+    loop c in bytes {
+        if c <? uint8(0x20) or c >? uint8(0x7E) {return -1}
+    }
+    id
+}
+# Minimum grapheme count of any valid UTF-8 string starting with printable-ASCII
+# literal `p_id` and ending with printable-ASCII literal `q_id`: `P + Q - max_overlap`.
+fact_affix_pair_floor=(p_id:TextWord q_id:TextWord):>TextWord=>$unsafe {
+    let pb=name_of(p_id) as array<uint8>
+    let qb=name_of(q_id) as array<uint8>
+    let pn=pb.length
+    let qn=qb.length
+    let ov=min(pn qn)
+    loop ov >? 0 {
+        let same=true
+        loop i in [0..ov) {
+            if pb.ptr[pn - ov + i] not=? qb.ptr[i] {same=false; break}
+        }
+        if same {break}
+        ov -= 1
+    }
+    pn + qn - ov
+}
 fact_init_string_names=():>void=>$unsafe {
     fact_name_string_length=intern("__dewy_string_length")
     fact_name_string_index=intern("__dewy_string_index")

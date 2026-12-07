@@ -3,7 +3,7 @@ $runtime_checks
 from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (fns)
 from p"checker_tokens.dewy" import (Tok)
-from p"facts.jo" import (FACT_CAP FACT_RECORD FACT_TEXT_ID FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_shared_literals fact_terms)
+from p"facts.jo" import (FACT_CAP FACT_ENDS_LIT FACT_RECORD FACT_STARTS_LIT FACT_TEXT_ID FactAffine FactDifference FactProjection FactState fact_equal_arrays fact_name_starts_with fact_shared_literals fact_terms)
 from p"facts_slice_builder.dewy" import (fact_comparison)
 from p"facts_values.dewy" import (fact_domain fact_pair_key fact_project fact_signed_twin fact_twin_of fact_type)
 from p"facts_arith.dewy" import (fact_u64_literal)
@@ -14,7 +14,7 @@ from p"facts_projection_queries.dewy" import (fact_projection_after fact_project
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
 from p"facts_row_queries.dewy" import (fact_difference_head fact_difference_next fact_row_find)
-from p"facts_text.dewy" import (fact_affix_call fact_affix_floor)
+from p"facts_text.dewy" import (fact_affix_call fact_affix_floor fact_affix_pair_floor fact_printable_ascii_lit)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref fact_index_get fact_index_get_raw fact_signed_bound fact_slot_slow_raw fact_truth fact_truth_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"types.jo" import (T_BOOL T_INT T_U64 fields structs types)
@@ -1587,11 +1587,32 @@ fact_assume_noncmp=(@s:FactState v:CompareWord t_a:CompareWord t_b:CompareWord t
         return
     }
     if truth and fact_affix_call(t_origin) {
-        if fact_bound_ref(@s t_b).lo >? 0 {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' t_a fact_constant(@s fact_affix_floor(kid(t_origin 1))))) true)
+        let str_len=fact_project(@s t_a (-1) false T_INT)
+        let pat_len=fact_project(@s t_b (-1) false T_INT)
+        let is_starts=nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t_origin].sym)].decl)].name =? int32(fact_name_starts_with)
+        if fact_bound_ref(@s pat_len).lo >? 0 {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' str_len fact_constant(@s fact_affix_floor(kid(t_origin 1))))) true)
         }
-        if nodes.ptr[CompareWord(fns.ptr[CompareWord(nodes.ptr[t_origin].sym)].decl)].name =? int32(fact_name_starts_with) {
-            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' t_b t_a)) true)
+        if is_starts {
+            fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('le' pat_len str_len)) true)
+        }
+        let lit_id=fact_printable_ascii_lit(kid(t_origin 1))
+        if lit_id >=? 0 {
+            let own_sel=if is_starts {FACT_STARTS_LIT} else {FACT_ENDS_LIT}
+            let other_sel=if is_starts {FACT_ENDS_LIT} else {FACT_STARTS_LIT}
+            if fact_projection_find(s t_a own_sel false) <? 0 and s.projections.length <? FACT_CAP {
+                fact_add_projection(@s FactProjection(t_a own_sel false fact_constant(@s lit_id)))
+            }
+            let other_pi=fact_projection_find(s t_a other_sel false)
+            if other_pi >=? 0 {
+                let ob=fact_bound(s s.projections[other_pi].value)
+                if not ob.wide and ob.lo =? ob.hi and ob.lo >=? 0 {
+                    let p_id=if is_starts {lit_id} else {CompareWord(ob.lo)}
+                    let q_id=if is_starts {CompareWord(ob.lo)} else {lit_id}
+                    let min_len=fact_affix_pair_floor(p_id q_id)
+                    fact_assume(@s fact_new(@s fact_domain(T_BOOL) FactTerm('ge' str_len fact_constant(@s min_len))) true)
+                }
+            }
         }
     }
 }
