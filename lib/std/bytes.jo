@@ -59,7 +59,7 @@ __sign_extend = (v: int, size: int) -> int:
     v
 
 # ---------------- bits ----------------
-# how many bits are 1 (a negative number as its 64 bits; a uint64 as it is)
+# how many bits are 1 (signed values use their own width's two's-complement bits)
 popcount = (x: int) -> int: popcount(u64(x))
 popcount = (x: u64) -> int:
     v = x
@@ -67,30 +67,86 @@ popcount = (x: u64) -> int:
     v = (v & 0x3333333333333333) + ((v >> 2) & 0x3333333333333333)
     v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0F
     int((v * 0x0101010101010101) >> 56)
+popcount = (x: u32) -> int: popcount(u64(x))
+popcount = (x: i32) -> int: popcount(u64(u32(x)))
+popcount = (x: u16) -> int: popcount(u64(x))
+popcount = (x: i16) -> int: popcount(u64(u16(x)))
+popcount = (x: u8) -> int: popcount(u64(x))
+popcount = (x: i8) -> int: popcount(u64(u8(x)))
 
-# how many 0 bits come before the highest 1 (64 for 0)
+# how many 0 bits come before the highest 1 (width for 0)
 leading_zeros = (x: int) -> int: leading_zeros(u64(x))
 leading_zeros = (x: u64) -> int:
     if x == 0: return 64
     v = x
     n = 0
-    loop s in [32, 16, 8, 4, 2, 1]:
-        if v >> u64(64 - s) == 0:
-            n += s
-            v = v << u64(s)
+    if (v >> u64(32)) == 0:
+        n += 32
+        v = v << u64(32)
+    if (v >> u64(48)) == 0:
+        n += 16
+        v = v << u64(16)
+    if (v >> u64(56)) == 0:
+        n += 8
+        v = v << u64(8)
+    if (v >> u64(60)) == 0:
+        n += 4
+        v = v << u64(4)
+    if (v >> u64(62)) == 0:
+        n += 2
+        v = v << u64(2)
+    if (v >> u64(63)) == 0:
+        n += 1
     n
+leading_zeros = (x: u32) -> int:
+    if x == u32(0): return 32
+    leading_zeros(u64(x)) - 32
+leading_zeros = (x: i32) -> int: leading_zeros(u32(x))
+leading_zeros = (x: u16) -> int:
+    if x == u16(0): return 16
+    leading_zeros(u64(x)) - 48
+leading_zeros = (x: i16) -> int: leading_zeros(u16(x))
+leading_zeros = (x: u8) -> int:
+    if x == u8(0): return 8
+    leading_zeros(u64(x)) - 56
+leading_zeros = (x: i8) -> int: leading_zeros(u8(x))
 
-# how many 0 bits come after the lowest 1 (64 for 0)
+# how many 0 bits come after the lowest 1 (width for 0)
 trailing_zeros = (x: int) -> int: trailing_zeros(u64(x))
 trailing_zeros = (x: u64) -> int:
     if x == 0: return 64
     v = x
     n = 0
-    loop s in [32, 16, 8, 4, 2, 1]:
-        if v << u64(64 - s) == 0:
-            n += s
-            v = v >> u64(s)
+    if (v << u64(32)) == 0:
+        n += 32
+        v = v >> u64(32)
+    if (v << u64(48)) == 0:
+        n += 16
+        v = v >> u64(16)
+    if (v << u64(56)) == 0:
+        n += 8
+        v = v >> u64(8)
+    if (v << u64(60)) == 0:
+        n += 4
+        v = v >> u64(4)
+    if (v << u64(62)) == 0:
+        n += 2
+        v = v >> u64(2)
+    if (v << u64(63)) == 0:
+        n += 1
     n
+trailing_zeros = (x: u32) -> int:
+    if x == u32(0): return 32
+    trailing_zeros(u64(x))
+trailing_zeros = (x: i32) -> int: trailing_zeros(u32(x))
+trailing_zeros = (x: u16) -> int:
+    if x == u16(0): return 16
+    trailing_zeros(u64(x))
+trailing_zeros = (x: i16) -> int: trailing_zeros(u16(x))
+trailing_zeros = (x: u8) -> int:
+    if x == u8(0): return 8
+    trailing_zeros(u64(x))
+trailing_zeros = (x: i8) -> int: trailing_zeros(u8(x))
 
 # the bits turned by n places (those going out at one end come back at the other)
 rotate_left = (x: int, n: int) -> int: int(rotate_left(u64(x), n))
@@ -98,15 +154,63 @@ rotate_left = (x: u64, n: int) -> u64:
     k = n & 63
     if k == 0: return x
     (x << u64(k)) | (x >> u64(64 - k))
-rotate_right = (x: int, n: int) -> int: rotate_left(x, 64 - (n & 63))
-rotate_right = (x: u64, n: int) -> u64: rotate_left(x, 64 - (n & 63))
+rotate_left = (x: u32, n: int) -> u32:
+    k = n & 31
+    if k == 0: return x
+    u = u64(x)
+    u32((u << u64(k)) | (u >> u64(32 - k)))
+rotate_left = (x: i32, n: int) -> i32: i32(rotate_left(u32(x), n))
+rotate_left = (x: u16, n: int) -> u16:
+    k = n & 15
+    if k == 0: return x
+    u = u64(x)
+    u16((u << u64(k)) | (u >> u64(16 - k)))
+rotate_left = (x: i16, n: int) -> i16: i16(rotate_left(u16(x), n))
+rotate_left = (x: u8, n: int) -> u8:
+    k = n & 7
+    if k == 0: return x
+    u = u64(x)
+    u8((u << u64(k)) | (u >> u64(8 - k)))
+rotate_left = (x: i8, n: int) -> i8: i8(rotate_left(u8(x), n))
 
-# the bytes of a size-byte number in the other order (0x1234, 2 -> 0x3412)
+rotate_right = (x: int, n: int) -> int: int(rotate_right(u64(x), n))
+rotate_right = (x: u64, n: int) -> u64:
+    k = n & 63
+    if k == 0: return x
+    (x >> u64(k)) | (x << u64(64 - k))
+rotate_right = (x: u32, n: int) -> u32:
+    k = n & 31
+    if k == 0: return x
+    u = u64(x)
+    u32((u >> u64(k)) | (u << u64(32 - k)))
+rotate_right = (x: i32, n: int) -> i32: i32(rotate_right(u32(x), n))
+rotate_right = (x: u16, n: int) -> u16:
+    k = n & 15
+    if k == 0: return x
+    u = u64(x)
+    u16((u >> u64(k)) | (u << u64(16 - k)))
+rotate_right = (x: i16, n: int) -> i16: i16(rotate_right(u16(x), n))
+rotate_right = (x: u8, n: int) -> u8:
+    k = n & 7
+    if k == 0: return x
+    u = u64(x)
+    u8((u >> u64(k)) | (u << u64(8 - k)))
+rotate_right = (x: i8, n: int) -> i8: i8(rotate_right(u8(x), n))
+
+# the bytes of a size-byte number in the other order (defaults to x's byte width)
 byte_swap = (x: int, size: int = 8) -> int: int(byte_swap(u64(x), size))
 byte_swap = (x: u64, size: int = 8) -> u64:
     v = u64(0)
     loop i in [0..size): v = (v << 8) | ((x >> u64(8 * i)) & 0xFF)
     v
+byte_swap = (x: u32, size: int = 4) -> u32: u32(byte_swap(u64(x), size))
+byte_swap = (x: i32, size: int = 4) -> i32: i32(byte_swap(u32(x), size))
+byte_swap = (x: u16, size: int = 2) -> u16: u16(byte_swap(u64(x), size))
+byte_swap = (x: i16, size: int = 2) -> i16: i16(byte_swap(u16(x), size))
+byte_swap = (x: u8, size: int = 1) -> u8:
+    if size == 1: return x
+    u8(byte_swap(u64(x), size))
+byte_swap = (x: i8, size: int = 1) -> i8: i8(byte_swap(u8(x), size))
 
 # ---------------- from C ----------------
 # a copy of the n bytes at p

@@ -39,6 +39,7 @@ ci = (slot: int, s: str) -> int: 0
 console_type = () -> int: 0
 conversion = (n: int, to0: int, args: int[]) -> int: 0
 dewy_arithmetic_call = (n: int, name: int, args: int[], expected: int) -> int: 0
+dewy_bit_call = (n: int, name: int, args: int[], expected: int, ufcs: bool) -> int: -1
 dewy_byte_read = (n: int, callee: int, base: int, args: int[], expected: int) -> int: 0
 dewy_console_call = (n: int, member: str, args: int[], expected: int) -> int: 0
 dewy_len_check = (n: int, member: bool, t0: int, object: int): return
