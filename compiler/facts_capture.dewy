@@ -30,7 +30,7 @@ from p"facts_conditions.dewy" import (fact_cond_out fact_condition fact_conditio
 from p"facts_elements.dewy" import (fact_fixed_check fact_inventory fact_permuted_elements fact_stepped fact_validated_close)
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_regex_replace_callback fact_regex_replace_record fact_slice_capture fact_union_arms_check)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_prune_nd_temps fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
@@ -969,10 +969,14 @@ fc_block_contents=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             # A statement's end drops its temporaries and replaced
             # owners: forget what their hooks may write (facts_forgets).
             if ownership_fact_cleanup and s.live {fact_drop_forget(@s c fact_drop_statement(c))}
-            if long_block and s.live and CaptureWord(s.ids.length) >=? collect_at {
+            let trigger=if long_block {collect_at} else if collect_at >? 160 {collect_at} else {160}
+            if s.live and CaptureWord(s.ids.length) >=? trigger {
                 fact_collect(@s boundary r)
                 let slen:CaptureWord=CaptureWord(s.ids.length)
-                collect_at=slen + (if slen >? 32 {slen} else {32})
+                let step=if slen >? 32 {slen} else {32}
+                let next_at=slen + step
+                let cap_at=FACT_CAP - 80
+                collect_at=if long_block {next_at} else if slen + 32 >? cap_at {slen + 32} else if next_at >? cap_at {cap_at} else {next_at}
             }
         }
     }
@@ -2984,6 +2988,42 @@ fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:arr
         }
     }
 }
+# True when `e` is a side-effect-free temporary array-literal tree feeding a
+# stacked N-D literal (`__array2_rows` / `__array_stack`), so temporary
+# sub-literal projections and ids created while evaluating `e` are dead once
+# the enclosing N-D result is materialized. Bounded to depth 8.
+fc_nd_pure_stack_arg=(e:CaptureWord depth:CaptureWord=0):>bool=>$unsafe {
+    if e <=? 0 or depth >? 8 {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'str_lit' or k =? 'ident' {return true}
+    if k =? 'unary' or k =? 'conv' or k =? 'narrow' {return fc_nd_pure_stack_arg(CaptureWord(nodes.ptr[e].a) depth + 1)}
+    if k =? 'binary' {return fc_nd_pure_stack_arg(CaptureWord(nodes.ptr[e].a) depth + 1) and fc_nd_pure_stack_arg(CaptureWord(nodes.ptr[e].b) depth + 1)}
+    if k =? 'array' {
+        loop i in [0..nkids(e)) {
+            if not fc_nd_pure_stack_arg(kid(e i) depth + 1) {return false}
+        }
+        return true
+    }
+    if k =? 'call' and nodes.ptr[e].aux =? 0 {
+        let nd=fact_nd_call(e)
+        if nd =? 3 or nd =? 117 or nd =? 127 {
+            loop i in [0..nkids(e)) {
+                if not fc_nd_pure_stack_arg(kid(e i) depth + 1) {return false}
+            }
+            return true
+        }
+    }
+    false
+}
+fc_call_args_prune=(n:CaptureWord @s:FactState):>[int64 int64]=>$unsafe {
+    if nodes.ptr[n].aux not=? 0 or nkids(n) not=? 1 or not is_nd(representation_type(ntype(n))) {return [0 0]}
+    let nd=fact_nd_call(n)
+    if nd not=? 117 and nd not=? 127 {return [0 0]}
+    let arg=kid(n 0)
+    loop arg >? 0 and (nodes.ptr[arg].kind =? 'conv' or nodes.ptr[arg].kind =? 'narrow') {arg=CaptureWord(nodes.ptr[arg].a)}
+    if arg <=? 0 or nodes.ptr[arg].kind not=? 'array' or not fc_nd_pure_stack_arg(arg) {return [0 0]}
+    [s.projections.length fact_terms.length]
+}
 fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if rational_constants.length >? 0 {
         let fraction=rational_constants.get(n)
@@ -3008,6 +3048,13 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     capture_route_call[0]=n
     let sum_operand=fact_sum_operand
     if lib_sp and fact_floor_call(n) =? 1 {capture_sum_operand[0]=fact_sum_source(kid(n 0))}
+    let stack_proj_mark:int64=0
+    let stack_terms_mark:int64=0
+    if aux =? 0 and nkids(n) =? 1 {
+        let [pm tm]=fc_call_args_prune(n @s)
+        stack_proj_mark=pm
+        stack_terms_mark=tm
+    }
     let values=fact_call_arguments(n @s)
     capture_sum_operand[0]=sum_operand
     capture_route_call[0]=outer_call
@@ -3024,11 +3071,18 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         if values.length =? 1 and is_nd(prune(ntype(n))) {
             let nd=fact_nd_call(n)
-            if nd not=? 0 {return fact_nd_capture(n @s values nd)}
+            if nd not=? 0 {
+                let res=fact_nd_capture(n @s values nd)
+                if stack_terms_mark >? 0 and res >? 0 {fact_prune_nd_temps(@s stack_proj_mark stack_terms_mark res intern("shape") intern("data"))}
+                return res
+            }
         }
     } else {
         let early=fc_call_lib_pre(n @s @values)
-        if early >=? 0 {return early}
+        if early >=? 0 {
+            if stack_terms_mark >? 0 and early >? 0 {fact_prune_nd_temps(@s stack_proj_mark stack_terms_mark early intern("shape") intern("data"))}
+            return early
+        }
     }
     if aux =? 2 {return fc_call_struct_ctor(n @s values)}
     if fact_preconds.length >? 0 and not lib_sp and fact_speculating =? 0 and (fact_policy =? 'RequireStatic' or fact_query) {

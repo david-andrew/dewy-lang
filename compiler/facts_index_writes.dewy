@@ -414,6 +414,77 @@ fact_index_projection=(@s:FactState p:FactProjection):>void=>$unsafe {
     fact_index_proj_at(@s i p)
     s.projections.push(p)
 }
+# Prune dead sub-literal temporary projections, ids, and differences added since
+# `proj_mark` / `terms_mark` once a stacked N-D literal (`__array2_rows` /
+# `__array_stack`) has materialized its `result`. Keeps everything `< terms_mark`,
+# plus `result`, its `shape` and `data`, and any values they directly reference.
+# Skipped inside speculative `ft_begin` trails (`ft_is_active()`).
+fact_prune_nd_temps=(@s:FactState proj_mark:IndexWord terms_mark:IndexWord result:IndexWord shape_sel:IndexWord data_sel:IndexWord):>void=>$unsafe {
+    if ft_is_active() or result <=? 0 {return}
+    let n:IndexWord=s.projections.length
+    let shape:IndexWord=0
+    let data:IndexWord=0
+    if n >? proj_mark {
+        loop i in [proj_mark..n) {
+            let p=s.projections.ptr[i]
+            if p.base =? result and not p.element {
+                if p.selector =? shape_sel {shape=p.value}
+                else if p.selector =? data_sel {data=p.value}
+            }
+        }
+    }
+    let keep=dict<int64 bool>()
+    keep[result]=true
+    if shape not=? 0 {keep[shape]=true}
+    if data not=? 0 {keep[data]=true}
+    let kept_proj:array<FactProjection>=[]
+    let dropped=false
+    loop i in [IndexWord(0)..n) {
+        let p=s.projections.ptr[i]
+        if i <? proj_mark or IndexWord(p.base) <? terms_mark or keep.has(p.base) {
+            kept_proj.push(p)
+            if IndexWord(p.value) >=? terms_mark {keep[p.value]=true}
+            if p.element and IndexWord(p.selector) >=? terms_mark {keep[p.selector]=true}
+        } else {
+            dropped=true
+        }
+    }
+    loop b in s.bindings {
+        if IndexWord(b.value) >=? terms_mark {keep[b.value]=true}
+        if IndexWord(b.prior) >=? terms_mark {keep[b.prior]=true}
+    }
+    loop c in s.conditional {
+        if IndexWord(c.result) >=? terms_mark {keep[c.result]=true}
+        if IndexWord(c.payload) >=? terms_mark {keep[c.payload]=true}
+        loop x in c.values {if IndexWord(x) >=? terms_mark {keep[x]=true}}
+    }
+    let kept_ids:array<int64>=[]
+    let kept_bounds:array<FactBound>=[]
+    let n_ids:IndexWord=s.ids.length
+    loop i in [IndexWord(0)..n_ids) {
+        let idv=IndexWord(s.ids.ptr[i])
+        if idv <? terms_mark or keep.has(idv) {
+            kept_ids.push(idv)
+            kept_bounds.push(s.bounds.ptr[i])
+        } else {
+            dropped=true
+        }
+    }
+    if not dropped {return}
+    let kept_diffs:array<FactDifference>=[]
+    loop row in s.differences {
+        let a=IndexWord(row.a)
+        let b=IndexWord(row.b)
+        if (a <? terms_mark or keep.has(a)) and (b <? terms_mark or keep.has(b)) {
+            kept_diffs.push(row)
+        }
+    }
+    s.ids=kept_ids
+    s.bounds=kept_bounds
+    s.projections=kept_proj
+    s.differences=kept_diffs
+    fact_reindex(@s)
+}
 # (v's row record, made on its first row; counts the row)
 fact_difference_touch=(@s:FactState v:IndexWord):>int64=>$unsafe {
     let idx=s.index.ptr
