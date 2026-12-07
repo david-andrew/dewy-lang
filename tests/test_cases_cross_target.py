@@ -15,8 +15,15 @@ from tools import cases
 
 pytestmark = pytest.mark.nightly
 
-TARGET_SPECIFIC = re.compile(r'\$extern|\$target\b|\$supported_targets')
-POSIX_ONLY = ('process/', 'coverlib/process_capture_status', 'game/headless_window')
+TARGET_SPECIFIC = re.compile(r'\$extern|\$supported_targets')
+POSIX_ONLY = (
+    'process/',
+    'coverlib/process_capture_status',
+    'game/headless_window',
+    'target/unbraced_left_out_statements',
+    'target/unbraced_left_out_values',
+    'target/value_if',
+)
 
 
 def chosen(target: str) -> list[cases.Case]:
