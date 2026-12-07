@@ -30,7 +30,10 @@ top_item=(text:string off:LspRequestWord):>Item=>{
         let e=a
         loop e <? (text as array<uint8>).length and (text as array<uint8>)[e] not=? b'\n' {e += 1}
         let t=__str_slice(text a e)
-        if (t as array<uint8>).length >? 0 and (t as array<uint8>)[0] not=? b' ' and (t as array<uint8>)[0] not=? b'\t' and (t as array<uint8>)[0] not=? b'#' and not starts_with(t "else") {break}
+        if (t as array<uint8>).length >? 0 {
+            let tc=(t as array<uint8>)[0]
+            if tc not=? b' ' and tc not=? b'\t' and tc not=? b'#' and tc not=? b'\}' and tc not=? b']' and tc not=? b')' and not starts_with(t "else") {break}
+        }
         if a =? 0 {return Item((-1) (-1) "")}
         a -= 1
         loop a >? 0 and (text as array<uint8>)[a - 1] not=? b'\n' {a -= 1}
@@ -54,6 +57,11 @@ top_item=(text:string off:LspRequestWord):>Item=>{
             break
         }
         let c=(text as array<uint8>)[n]
+        if c =? b'\}' or c =? b']' or c =? b')' {
+            b=n
+            loop b <? (text as array<uint8>).length and (text as array<uint8>)[b] not=? b'\n' {b += 1}
+            break
+        }
         if c not=? b' ' and c not=? b'\t' and c not=? b'\n' and c not=? b'#' and not starts_with(__str_slice(text n min(n + 4 (text as array<uint8>).length)) "else") {break}
         b=n
         loop b <? (text as array<uint8>).length and (text as array<uint8>)[b] not=? b'\n' {b += 1}
@@ -93,10 +101,12 @@ check_doc=(path:string completing:LspRequestWord lower:bool wide:bool):>Result=>
         }
         if sentinel and r.comps.length >? 0 {break}
         let ei:LspRequestWord=-1
+        let nerr:LspRequestWord=0
         loop i in [nd..r.diags.length) {
-            if not r.diags[i].warning {ei=i}
+            if not r.diags[i].warning {ei=i; nerr += 1}
         }
         if ei <? 0 {break}
+        if lower and nerr >? 1 {break}
         let e=r.diags[ei]
         # (errors that follow from leaving something out are not the program's)
         let follows=e.cascade

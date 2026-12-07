@@ -5,7 +5,11 @@ $runtime_checks
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (contains ends_with starts_with trim)
-from p"ide_decls.dewy" import (trail_sig)
+from p"ide_decls.dewy" import (ide_finish trail_sig)
+from p"ide.jo" import (ide_on ide_sentinel)
+from p"ide_index.dewy" import (ide_esc)
+from p"ide_ops.dewy" import (ide_emit ide_pos_str)
+from p"ide_output.dewy" import (ide_flush)
 from p"lazy_force.dewy" import (dc_replay)
 from p"util.jo" import (err_held err_held_on err_more_note err_notes err_prior err_trail err_trail_fns err_trail_names files lib_root pos_file pos_in_lib pos_off)
 from p"source_queries.dewy" import (line_col pos_str)
@@ -123,10 +127,33 @@ err_hold=(p0:ErrWord msg0:string):>void=>{
     let [p msg notes]=err_locate(p0 msg0)
     let extra=err_notes
     err_notes=[]
+    if ide_on {
+        loop n in notes {
+            let verb=if err_trail_fns[n] <? 0 {"instantiated at"} else {"called at"}
+            msg="{msg}\nnote: in {trail_sig(n)}, {verb} {pos_str(err_trail[n])}"
+        }
+        loop e in extra {msg="{msg}\n{e[1]}"}
+        err_held.push([p msg])
+        return
+    }
     err_held.push([p err_block(p msg notes extra)])
 }
 # the held errors, with the runs' before, in source order, each once; then the compile stops
 err_flush=():>void=>{
+    if ide_on {
+        let seen=dict<string bool>()
+        loop [p msg] in err_held {
+            let ps=if p >=? 0 {ide_pos_str(p)} else {"-1"}
+            let key="{ps}\u{1f}{msg}"
+            if seen.get(key) not=? none {continue}
+            seen[key]=true
+            ide_emit("E\t{ps}\t{ide_esc(msg)}\t-1")
+        }
+        err_held=[]
+        err_held_on=false
+        if ide_sentinel =? 0 {ide_finish()} else {ide_flush()}
+        stop(0)
+    }
     err_prior=[err_prior... err_held...]
     err_held=[]
     err_held_on=false
