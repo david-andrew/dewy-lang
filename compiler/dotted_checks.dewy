@@ -386,7 +386,21 @@ bc_loop_nd=(tmpl:DottedWord arrs:array<string> kinds:array<int64> pre:string epr
     loop step in advance {body.push(step)}
     rowpre.push(bc_loop("{pre}j" dotted_id(pre "in" pos) body pos))
     let slow=[bc_loop("{pre}r" dotted_id(pre "on" pos) rowpre pos)]
-    stmts.push(bc_if(bc_bin('eq' dotted_id(pre "in" pos) dotted_id(pre "n" pos) pos) fast slow pos))
+    # `in == n` also holds when leading axes are 1 (e.g. shape [1 n]) and an operand is stretched;
+    # take the flat loop only when every array operand actually has n elements.
+    let all_full:DottedWord=0
+    loop k in [0..kinds.length) {
+        if kinds[k] =? 0 {continue}
+        let c=bc_bin('eq' bc_call("len" [dotted_id(pre "x{k}" pos)] pos) dotted_id(pre "n" pos) pos)
+        if all_full =? 0 {all_full=c} else {
+            let x=mk('and_' pos)
+            nodes.ptr[x].a=int32(all_full)
+            nodes.ptr[x].b=int32(c)
+            all_full=x
+        }
+    }
+    if all_full =? 0 {all_full=bc_bin('eq' dotted_id(pre "in" pos) dotted_id(pre "n" pos) pos)}
+    stmts.push(bc_if(all_full fast slow pos))
     stmts.push(bc_stmt(bc_call("NDArray" [bc_ident(out pos) dotted_id(pre "shp" pos)] pos) pos))
     stmts
 }
@@ -492,7 +506,9 @@ bc_flat_new_axis=(n:DottedWord):>int64=>$unsafe {
     if not row and not column {return n}
     let receiver=DottedWord(nodes.ptr[n].a)
     let t=prune(check_speculative_clone(receiver))
-    if types.ptr[t].kind not=? 'array' or not is_numeric(DottedWord(types.ptr[t].elem)) {return n}
+    if types.ptr[t].kind not=? 'array' or types.ptr[t].st not=? 0 {return n}
+    let elem=prune(DottedWord(types.ptr[t].elem))
+    if types.ptr[elem].kind =? 'array' or types.ptr[elem].kind =? 'fixed' or is_nd(elem) {return n}
     let pos=nodes.ptr[n].pos
     let name="$flat_axis{bc_count}"
     bc_count += 1
