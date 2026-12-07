@@ -418,25 +418,61 @@ wit_cause=(b:FactBound n:WitWord):>void=>$unsafe {
     else if b.reason =? 'budget' and (nodes.ptr[w].kind =? 'while_' or nodes.ptr[w].kind =? 'for_') {wit_note(nodes.ptr[w].pos "the checker stopped following this loop, so what it changes is unknown")}
     else if b.reason =? 'budget' {wit_note(nodes.ptr[w].pos "the checker stopped following facts here")}
 }
-# Why arithmetic has no known range: a plain parameter (or else local) among its operands has no bound
-# here, which the program can state. O(1).
-wit_unsupported=(w:WitWord):>string=>$unsafe {
-    if nodes.ptr[w].kind =? 'binary' and (node_op(nodes.ptr[w].op_ext) =? int32(58) or node_op(nodes.ptr[w].op_ext) =? int32(59) or node_op(nodes.ptr[w].op_ext) =? int32(60)) {
-        let plain:WitWord=0
-        loop operand in [WitWord(nodes.ptr[w].a) WitWord(nodes.ptr[w].b)] {
-            let e=operand
-            loop e not=? 0 and nodes.ptr[e].kind =? 'conv' {e=WitWord(nodes.ptr[e].a)}
-            if e =? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? int32(1) {continue}
-            let l=WitWord(nodes.ptr[e].sym)
-            if tkind(WitWord(locals.ptr[l].type)) =? 'refined' {continue}
-            let name=name_of(WitWord(nodes.ptr[e].name))
-            let pt=prune(WitWord(locals.ptr[l].type))
-            if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 and is_int(pt) and types.ptr[pt].sign {
-                return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(pt)}<(>=? 0)>`"
-            }
-            if plain =? 0 {plain=e}
+# Whether an operand already has a lower bound in `s` beyond its integer domain
+# (so we do not claim nothing bounds it or suggest `<(>=? 0)>` on it).
+wit_operand_bounded=(s:FactState ov:WitWord pt:WitWord):>bool=>$unsafe {
+    if not s.live or ov <=? 0 or ov >=? fact_terms.length {return false}
+    let ob=fact_bound(s ov)
+    if ob.wide {return false}
+    let lo_lim:int64=FACT_MIN
+    if is_int(pt) and types.ptr[pt].kind =? 'int_' {
+        let bits=WitWord(types.ptr[pt].bits)
+        if types.ptr[pt].sign {
+            if bits <? 64 {lo_lim=-(int64(1) << (bits - 1))}
+        } else {
+            lo_lim=0
         }
-        if plain not=? 0 {return "nothing bounds `{name_of(WitWord(nodes.ptr[plain].name))}` here, so this has no known range: check it first"}
+    }
+    ob.lo >? lo_lim
+}
+# Why arithmetic has no known range: a plain parameter (or else local or field)
+# among its operands has no bound here, which the program can state. O(1).
+wit_unsupported=(w:WitWord s:FactState=FactState(live=false) value:WitWord=0):>string=>$unsafe {
+    if nodes.ptr[w].kind =? 'binary' and (node_op(nodes.ptr[w].op_ext) =? int32(58) or node_op(nodes.ptr[w].op_ext) =? int32(59) or node_op(nodes.ptr[w].op_ext) =? int32(60)) {
+        let plain:string=""
+        let term_a:WitWord=if value >? 0 and value <? fact_terms.length {fact_terms[value].a} else {0}
+        let term_b:WitWord=if value >? 0 and value <? fact_terms.length {fact_terms[value].b} else {0}
+        let operands:[int64 int64]=[WitWord(nodes.ptr[w].a) WitWord(nodes.ptr[w].b)]
+        let op_vals:[int64 int64]=[term_a term_b]
+        loop idx in [0..2) {
+            let e=WitWord(operands[idx])
+            let ov=WitWord(op_vals[idx])
+            loop e not=? 0 and nodes.ptr[e].kind =? 'conv' {e=WitWord(nodes.ptr[e].a)}
+            if e =? 0 {continue}
+            if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
+                let l=WitWord(nodes.ptr[e].sym)
+                if tkind(WitWord(locals.ptr[l].type)) =? 'refined' {continue}
+                let pt=prune(WitWord(locals.ptr[l].type))
+                if ov <=? 0 and s.live {
+                    loop bi in s.bindings {
+                        if bi.place.root =? 'local' and bi.place.declaration =? l and bi.place.projection =? 'root' {ov=bi.value; break}
+                    }
+                }
+                if wit_operand_bounded(s ov pt) {continue}
+                let name=name_of(WitWord(nodes.ptr[e].name))
+                if WitWord(locals.ptr[l].flags) & (LF_PARAM | LF_MUTPARAM | LF_VALUEPARAM) not=? 0 and is_int(pt) and types.ptr[pt].sign {
+                    return "nothing bounds `{name}` here, so this has no known range: check it first, or state it where the parameter is declared, `{name}:{dt(pt)}<(>=? 0)>`"
+                }
+                if plain =? "" {plain=name}
+            } else if nodes.ptr[e].kind =? 'field' {
+                if tkind(ntype(e)) =? 'refined' {continue}
+                let pt=prune(ntype(e))
+                if wit_operand_bounded(s ov pt) {continue}
+                let shown=wit_text(e)
+                if shown not=? "" and plain =? "" {plain=shown}
+            }
+        }
+        if plain not=? "" {return "nothing bounds `{plain}` here, so this has no known range: check it first"}
     }
     if nodes.ptr[w].kind =? 'binary' and (node_op(nodes.ptr[w].op_ext) =? int32(67) or node_op(nodes.ptr[w].op_ext) =? int32(79)) {
         let is_shift=node_op(nodes.ptr[w].op_ext) =? int32(67)
