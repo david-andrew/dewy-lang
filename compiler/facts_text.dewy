@@ -11,7 +11,7 @@ from p"constant_checks.dewy" import (cc_constant)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_values.dewy" import (effect_float effect_scalar)
 from p"expr.jo" import (IN)
-from p"facts.jo" import (FACT_SEARCH_LIMIT FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FACT_TEXT_ID FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_slice fact_speculating fact_terms)
+from p"facts.jo" import (FACT_SEARCH_LIMIT FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FACT_ELEMENT_GROUPS FACT_TEXT_ID FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_slice fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare)
 from p"facts_index_writes.dewy" import (fact_constant fact_new)
@@ -276,16 +276,19 @@ fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState)
     s.conditional.push(ResultEvidence(selector tag fact_text_bounds_predicate [first last] [T_INT T_INT] payload T_INT))
 }
 let fact_name_regex_replace:TextWord=0
+let fact_name_regex_find_all:TextWord=0
 fact_regex_call=(n:TextWord):>bool=>$unsafe {
-    if nkids(n) not=? 1 and nkids(n) not=? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
+    let nk=nkids(n)
+    if nk <? 1 or nk >? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
     let d=TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)
     if d =? 0 {return false}
     if fact_name_regex =? 0 {
         fact_name_regex=intern("regex")
         fact_name_regex_find=intern("__dewy_find")
+        fact_name_regex_find_all=intern("find_all")
     }
     let name=TextWord(nodes.ptr[d].name)
-    (name =? fact_name_regex and nkids(n) =? 1 or name =? fact_name_regex_find and nkids(n) =? 3) and path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/regex.jo")
+    ((name =? fact_name_regex and nk =? 1) or (name =? fact_name_regex_find_all and nk =? 2) or (name =? fact_name_regex_find and nk =? 3)) and path_eq_lib(files[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/regex.jo")
 }
 fact_regex_replace_call=(n:TextWord):>bool=>$unsafe {
     if nkids(n) not=? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return false}
@@ -341,7 +344,7 @@ fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:Fact
         loop t in union_members(fact_type(ntype(n))) {
             if ownership_fact_type(t) {return}
         }
-        if nkids(n) =? 3 and ownership_fact_type(ntype(kid(n 1))) {return}
+        if nkids(n) >=? 2 and ownership_fact_type(ntype(kid(n 1))) {return}
     }
     let named=name_of(TextWord(nodes.ptr[TextWord(fns.ptr[TextWord(nodes.ptr[n].sym)].decl)].name))
     if named =? "regex" and nkids(n) =? 1 {
@@ -352,6 +355,12 @@ fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:Fact
             let payload=fact_project(@s result (-4) false t)
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(payload intern("groups") false fact_constant(@s count)))}
         }
+        return
+    }
+    if nkids(n) =? 2 and named =? "find_all" and values.length >=? 2 {
+        let count=fact_project(@s values[1] intern("groups") false T_INT)
+        let length=fact_clamped(@s count n)
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_ELEMENT_GROUPS false length))}
         return
     }
     if nkids(n) not=? 3 or named not=? "__dewy_find" {return}

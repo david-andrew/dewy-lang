@@ -4,7 +4,7 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import (NF_U64 has_flag nodes)
 from p"exact_marks.dewy" import (exact_has_node)
 from p"exact_check_hooks.dewy" import (exact_representation)
-from p"facts.jo" import (FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
+from p"facts.jo" import (FACT_CAP FactProjection FactState fact_query FACT_ASCII_TEXT FACT_ELEMENT_ASCII FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_TEXT_ID FACT_ELEMENT_VALUE FACT_ELEMENT_BELOW FACT_ROW_SOURCE FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST fact_terms fact_hull_owner fact_owner fact_constructor_actuals)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_arith.dewy" import (fact_fresh_type fact_unknown fact_fresh)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_projection_new fact_constant fact_new fact_set_bound)
@@ -14,7 +14,7 @@ from p"refine_transfers.dewy" import (ref_assume)
 from p"refine_metadata.dewy" import (ref_encoded ref_has_fields)
 from p"refinement_types.dewy" import (FACT_MAX FactBound FactReason FactTerm)
 from p"string_domains.jo" import (string_set_tests)
-from p"types.jo" import (T_MATH_INT T_U64 is_int secrets_seen types T_INT T_STR tkind telem)
+from p"types.jo" import (T_MATH_INT T_U64 fields is_int secrets_seen structs types T_INT T_STR tkind telem)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"place_routes.dewy" import (place_scalar_root)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
@@ -27,7 +27,7 @@ from p"facts_library.dewy" import (fact_field_args)
 from p"refine_rare.dewy" import (ref_self_element_row)
 from p"refine_siblings.dewy" import (ref_sib_element_row)
 from p"utf8_text.dewy" import (utf8_run)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file)
 
 from p"ast.jo" import (kid kids)
 from p"checks_thin_expr.dewy" import (is_gpu_buffer)
@@ -239,6 +239,27 @@ fact_project=(@s:FactState base:ValueBuildWord selector:ValueBuildWord element:b
         # (an element of an array of ASCII texts is one: its find positions count bytes)
         if t =? T_STR and ValueBuildWord(s.projections.length) + 1 <? FACT_CAP and fact_projection_find_ref(@s base FACT_ELEMENT_ASCII false) >=? 0 {
             fact_add_projection_new(@s FactProjection(v FACT_ASCII_TEXT false fact_constant(@s 1)))
+        }
+        # (an element of `find_all(s, re)` carries the pattern's capture group count)
+        if ftk =? 'struct_' and ValueBuildWord(s.projections.length) + 2 <? FACT_CAP {
+            let gi:ValueBuildWord=fact_projection_find_ref(@s base FACT_ELEMENT_GROUPS false)
+            if gi >=? 0 {
+                let gname:ValueBuildWord=intern("groups")
+                let si:ValueBuildWord=ValueBuildWord(types.ptr[ft_el].st)
+                let first:ValueBuildWord=ValueBuildWord(structs.ptr[si].fields)
+                let nf:ValueBuildWord=ValueBuildWord(structs.ptr[si].nfields)
+                loop fi in [ValueBuildWord(0)..nf) {
+                    if ValueBuildWord(fields.ptr[first + fi].name) =? gname {
+                        let gt:ValueBuildWord=fact_type(ValueBuildWord(fields.ptr[first + fi].type))
+                        if tkind(gt) =? 'array' and telem(gt) =? T_STR {
+                            let gv=s.projections.ptr[gi].value
+                            let groups=fact_project(@s v gname false gt)
+                            if fact_projection_find_ref(@s groups (-1) false) <? 0 {fact_add_projection_new(@s FactProjection(groups (-1) false gv))}
+                        }
+                        break
+                    }
+                }
+            }
         }
         if ftk =? 'array' {
             let source:ValueBuildWord=fact_projection_find_ref(@s base FACT_ROW_SOURCE false)

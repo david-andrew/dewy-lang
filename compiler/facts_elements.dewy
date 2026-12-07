@@ -1,4 +1,4 @@
-from p"facts_forgets.dewy" import (fact_exposed)
+from p"facts_forgets.dewy" import (fact_call_field_type fact_exposed)
 $runtime_checks
 from p"integer_conversions.dewy" import (integer_constant)
 from p"expression_types.dewy" import (ntype)
@@ -9,7 +9,7 @@ from p"checker_tokens.dewy" import (Tok)
 from p"directive_queries.dewy" import (dir_index)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
+from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
 from p"facts_guards.dewy" import (fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -43,7 +43,7 @@ from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_STR T_U64 fields is_int prune
 from p"refine.jo" import (refine_active)
 from p"refine_transfers.dewy" import (ref_assume)
 from p"type_ops.dewy" import (fixed_len is_managed)
-from p"util.jo" import (files pos_file)
+from p"util.jo" import (files intern pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"witness_nodes.dewy" import (wit_text)
 from p"witness_ops.dewy" import (wit_unknown)
@@ -355,6 +355,7 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
             }
         }
         fact_loop_ascii(base place @s)
+        fact_loop_groups(n base place @s)
         if refine_active {fact_loop_stored(n place @s)}
         if fact_array_contracts {fact_loop_contract(n base place @s)}
         return
@@ -379,10 +380,33 @@ fact_loop_elements=(n:ElementWord base:ElementWord @s:FactState):>void=>$unsafe 
     }
     fact_bind(@s place fact_keys_element(@s base value))
     fact_loop_ascii(base place @s)
+    fact_loop_groups(n base place @s)
     # (the element's field the dictionary took its keys from is a key of it)
     if field_keys >=? 0 {fact_field_keys(@s s.projections[field_keys].value value ElementWord(locals.ptr[l].type))}
     if refine_active {fact_loop_stored(n place @s)}
     if fact_array_contracts {fact_loop_contract(n base place @s)}
+}
+let fact_loop_groups_name:ElementWord=0
+# A loop over `find_all(s, re)` binds Match elements whose `groups` array has the
+# pattern's capture count. Demand-driven: O(1) projection lookup, zero work otherwise.
+fact_loop_groups=(n:ElementWord base:ElementWord place:PlaceIdentity @s:FactState):>void=>$unsafe {
+    let gi=fact_projection_find(s base FACT_ELEMENT_GROUPS false)
+    if gi <? 0 or s.projections.length + 2 >=? FACT_CAP {return}
+    if fact_loop_groups_name =? 0 {fact_loop_groups_name=intern("groups")}
+    let l=ElementWord(nodes.ptr[n].sym)
+    let mt=fact_type(ElementWord(locals.ptr[l].type))
+    let gt=fact_call_field_type(mt fact_loop_groups_name)
+    if tkind(gt) not=? 'array' or telem(gt) not=? T_STR {return}
+    let i=fact_binding(s place)
+    let value=if i >=? 0 {s.bindings[i].value} else {0}
+    if value =? 0 {
+        value=fact_new(@s FactBound() FactTerm(type=mt))
+        fact_bind(@s place value)
+    }
+    let groups=fact_project(@s value fact_loop_groups_name false gt)
+    if fact_projection_find(s groups (-1) false) <? 0 {
+        fact_add_projection(@s FactProjection(groups (-1) false s.projections[gi].value))
+    }
 }
 # A loop over ASCII texts binds ASCII text (`loop line in ["k:v" "x"]`). O(1) indexed.
 fact_loop_ascii=(base:ElementWord place:PlaceIdentity @s:FactState):>void=>$unsafe {
@@ -632,7 +656,7 @@ fact_permuted_elements=(@s:FactState before:ElementWord after:ElementWord):>void
     if ownership_decls.length not=? 0 and ownership_fact_type(telem(t)) {return}
     # (what holds of every element, as a comprehension's value hull, holds of
     # every element of the permutation: `[loop i in [0..n) i].sorted(key=f)`)
-    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW FACT_ELEMENT_AT_MOST FACT_ELEMENT_LENGTH_AT_MOST FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET] {
+    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW FACT_ELEMENT_AT_MOST FACT_ELEMENT_LENGTH_AT_MOST FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_GROUPS] {
         let held=fact_projection_find(s before selector false)
         if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after selector false s.projections[held].value))}
     }
