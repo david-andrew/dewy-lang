@@ -9,7 +9,7 @@ from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
 from p"checks_thin_expr.dewy" import (nd_elem)
-from p"facts.jo" import (fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
+from p"facts.jo" import (fact_hull_owner fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
@@ -1096,6 +1096,13 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         let result=fact_fresh(@s ntype(n))
         let length=fact_project(@s values[0] (-1) false T_INT)
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-1) false length))}
+        if kind =? 22 and s.projections.length + 2 <? FACT_CAP {
+            let lb=fact_bound(s length)
+            let hi:NdWord=if lb.wide or lb.hi =? FACT_MAX {FACT_MAX} else if lb.hi >? 0 {lb.hi - 1} else {0}
+            fact_hull_owner=fact_owner
+            fact_add_projection(@s FactProjection(result FACT_ELEMENT_VALUE false fact_new(@s FactBound(0 hi false wide=lb.wide and hi =? FACT_MAX) FactTerm(type=T_INT))))
+            fact_add_projection(@s FactProjection(result FACT_ELEMENT_BELOW false length))
+        }
         return result
     }
     if kind =? 21 {
