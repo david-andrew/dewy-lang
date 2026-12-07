@@ -206,30 +206,76 @@ tsd=(jo:string dewy:string):>string=>{
 dt=(t:TypeOpWord):>string=>{
     type_str(t ts_dewy)
 }
+dt_alias_trackable=(t:TypeOpWord):>bool=>$unsafe {
+    let k=types.ptr[t].kind
+    if k =? 'refined' {return types.ptr[t].bits not=? -1}
+    if k =? 'fixed' or k =? 'array' {return true}
+    if k =? 'tuple' {return not types.ptr[t].sign}
+    if k =? 'struct_' {
+        let nm=structs.ptr[TypeOpWord(types.ptr[t].st)].name
+        return nm =? "NDArray" or nm =? "__PackedNDArray"
+    }
+    false
+}
+dt_alias_name=(t:TypeOpWord):>TypeOpWord=>$unsafe {
+    let alias=uu_alias_name(t)
+    if alias not=? 0 {return alias}
+    refined_alias_names.get(prune(t)) ?? 0
+}
 dt_named=(t:TypeOpWord):>string=>$unsafe {
-    let alias=if ts_dewy {uu_alias_name(t)} else {0}
-    if alias not=? 0 {return name_of(alias)}
     if not ts_dewy {return dt(t)}
+    let alias=dt_alias_name(t)
+    if alias not=? 0 {return name_of(alias)}
     let p=prune(t)
-    if types.ptr[p].kind =? 'refined' and (refined_alias_names.get(p) ?? 0) not=? 0 {return name_of(refined_alias_names[p])}
-    if types.ptr[p].kind =? 'tuple' and dt_named_inner(p) {
+    let k=types.ptr[p].kind
+    if k =? 'tuple' and dt_named_inner(p) {
         let parts:array<string>=[]
         loop i in [0..TypeOpWord(types.ptr[p].nargs)) {parts.push(dt_named(targ(p i)))}
+        if types.ptr[p].sign {return "({join(parts " ")})"}
         return "[{join(parts " ")}]"
     }
-    if types.ptr[p].kind =? 'array' and dt_named_inner(p) {return "array<{dt_named(TypeOpWord(types.ptr[p].elem))}{tf_pack_suffix(TypeOpWord(types.ptr[p].st))}>"}
+    if k =? 'array' and dt_named_inner(p) {return "array<{dt_named(TypeOpWord(types.ptr[p].elem))}{tf_pack_suffix(TypeOpWord(types.ptr[p].st))}>"}
+    if k =? 'fixed' and dt_named_inner(p) {return "array<{dt_named(TypeOpWord(types.ptr[p].elem))} length={types.ptr[p].bits}{tf_pack_suffix(TypeOpWord(types.ptr[p].st))}>"}
+    if k =? 'opt' and dt_named_inner(p) {return "{dt_named(TypeOpWord(types.ptr[p].elem))}?"}
+    if k =? 'struct_' and dt_named_inner(p) {
+        let si=TypeOpWord(types.ptr[p].st)
+        let nm=structs.ptr[si].name
+        if nm =? "NDArray" and TypeOpWord(structs.ptr[si].ntargs) =? 1 {
+            return "array<{dt_named(struct_targ(si 0))} length=[…]>"
+        }
+        if nm =? "__PackedNDArray" and TypeOpWord(structs.ptr[si].ntargs) =? 2 {
+            let da=prune(struct_targ(si 0))
+            return "array<{dt_named(TypeOpWord(types.ptr[da].elem))}{tf_pack_suffix(TypeOpWord(types.ptr[da].st))}>"
+        }
+    }
     dt(t)
 }
-# (a tuple's or array's parts include a named union or refinement)
+# (a compound type's parts include a named union, refinement or array-shaped alias)
 dt_named_inner=(p:TypeOpWord):>bool=>$unsafe {
-    let parts:array<int64>=[]
-    if types.ptr[p].kind =? 'tuple' {
-        loop i in [0..TypeOpWord(types.ptr[p].nargs)) {parts.push(prune(targ(p i)))}
+    let k=types.ptr[p].kind
+    if k =? 'tuple' {
+        loop i in [0..TypeOpWord(types.ptr[p].nargs)) {
+            let c=prune(targ(p i))
+            if dt_alias_name(c) not=? 0 or dt_named_inner(c) {return true}
+        }
+        return false
     }
-    else {parts.push(prune(TypeOpWord(types.ptr[p].elem)))}
-    loop c in parts {
-        if uu_alias_name(c) not=? 0 or (refined_alias_names.get(c) ?? 0) not=? 0 {return true}
-        if (types.ptr[c].kind =? 'tuple' or types.ptr[c].kind =? 'array') and dt_named_inner(c) {return true}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' {
+        let c=prune(TypeOpWord(types.ptr[p].elem))
+        return dt_alias_name(c) not=? 0 or dt_named_inner(c)
+    }
+    if k =? 'struct_' {
+        let si=TypeOpWord(types.ptr[p].st)
+        let nm=structs.ptr[si].name
+        if nm =? "NDArray" and TypeOpWord(structs.ptr[si].ntargs) =? 1 {
+            let c=prune(struct_targ(si 0))
+            return dt_alias_name(c) not=? 0 or dt_named_inner(c)
+        }
+        if nm =? "__PackedNDArray" and TypeOpWord(structs.ptr[si].ntargs) =? 2 {
+            let da=prune(struct_targ(si 0))
+            let c=prune(TypeOpWord(types.ptr[da].elem))
+            return dt_alias_name(c) not=? 0 or dt_named_inner(c)
+        }
     }
     false
 }
@@ -252,7 +298,7 @@ mk_union=(ms:array<int64>):>int64=>{
 union_alias_note=(t0:TypeOpWord name:TypeOpWord):>void=>$unsafe {
     uu_alias_note(t0 name)
     let t=prune(t0)
-    if types.ptr[t].kind not=? 'refined' or types.ptr[t].bits =? -1 {return}
+    if not dt_alias_trackable(t) {return}
     # (a second spelling makes it ambiguous: 0, shown expanded)
     let seen=refined_alias_names.get(t)
     if seen not=? none {

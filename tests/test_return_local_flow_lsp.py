@@ -49,5 +49,5 @@ def test_return_local_flow_hover_and_growable_hint(client, tmp_path):
     found = messages(client, tmp_path, bad_source, name='bad.dewy')
     text = '\n'.join(found)
     assert 'growable rows cannot become fixed-length rows' in text, found
-    assert 'annotate `placed:array<array<int length=3>> = ...`' in text, found
+    assert 'annotate `placed:array<Vec3> = ...`' in text, found
     assert 'or return the comprehension directly' in text, found
