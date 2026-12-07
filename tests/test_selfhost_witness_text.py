@@ -44,6 +44,8 @@ def corpus():
     blob, steps, expected = bytearray(), [], []
     texts = [b'', b'$', b'plain', b'__s', b'__s0', b'__s9x', b'__size', b'__k1',
              b'__ix2', b'__each3', b'__has4', b'__index5', b'__index\xff',
+             b'__sequence0', b'__sequence0i', b'__sequencex', b'__grapheme0',
+             b'__step0', b'__iterator0',
              b'__s\xc2\xb2', b'__s\x00', b'__s\x809', b'"', b'\\', b'{', b'}']
     texts += [bytes([c]) for c in range(256)]
     texts += [bytes(rng.randrange(256) for _ in range(rng.randrange(40))) for _ in range(300)]
@@ -52,7 +54,7 @@ def corpus():
         at = len(blob)
         blob += text
         steps += [f'H {at} {len(text)}', f'Q {at} {len(text)}']
-        hidden = bool(re.match(rb'^(?:\$|__(?:s|k|ix|each|has|index)[0-9])', text))
+        hidden = bool(re.match(rb'^(?:\$|__(?:s|k|ix|each|has|index|sequence|grapheme|step|iterator)[0-9])', text))
         quote = not any(c < 32 or c > 126 or c in b'"\\{}' for c in text)
         expected += [str(hidden).lower(), '"' + text.decode('ascii') + '"' if quote else '']
     ends = [MIN, MIN + 1, -(1 << 62), -(1 << 62) + 1, -1, 0, 1,
