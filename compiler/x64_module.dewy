@@ -84,6 +84,7 @@ x64_emit_entry_win=(inits:array<int64> main_lf:XWord main_code:bool entry_end_lf
 # (rdi, rsi, xmm6-15). Taking the function's address gives the adapter's (cabi_fix).
 let cabi_adapter:dict<int64 int64>=[] # function -> its adapter's offset
 x64_emit_adapter=(lf:XWord ptypes:array<int64>):>XWord=>$unsafe {
+    x_encode_begin(256 + XWord(ptypes.length) * 24)
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
     let start=XWord(x_code[0].length)
     cabi_adapter[lf] = start
@@ -96,28 +97,65 @@ x64_emit_adapter=(lf:XWord ptypes:array<int64>):>XWord=>$unsafe {
     modrr(5  RSP)
     b32(160)
     loop i in [0..10) {vmov_mr(RSP  16 * i  6 + i  VX)}
+    # Count SysV stack-passed parameters (7th+ integer, 9th+ float) and reserve
+    # a 16-byte-aligned outgoing argument area below the saved XMM registers.
+    let nin:XWord=0
+    let nfl:XWord=0
+    loop k in [XWord(0)..XWord(ptypes.length)) {
+        if ptypes[k] =? VI {nin += 1}
+        else {nfl += 1}
+    }
+    let nstack:XWord=(if nin >? 6 {nin - 6} else {0}) + (if nfl >? 8 {nfl - 8} else {0})
+    let stack_bytes:XWord=(nstack + (nstack & 1)) * 8
+    if stack_bytes >? 0 {
+        rex(true  0  0  RSP  false) # sub rsp, stack_bytes
+        b(0x81)
+        modrr(5  RSP)
+        b32(stack_bytes)
+    }
     # (in order: no argument is overwritten before it is moved)
     let wregs:array<int64>=[RCX  RDX  8  9]
     let ni:XWord=0
     let nf:XWord=0
+    let sk:XWord=0
     loop k in [XWord(0)..XWord(ptypes.length)) {
         let t=ptypes[k]
         # (from the fifth on, on the caller's stack: above the return address and 32 bytes of
         # shadow space)
         if t =? VI {
-            if k <? 4 {mov_rr(int_arg_regs[ni]  wregs[k])}
-            else {mov_rm(int_arg_regs[ni]  RBP  48 + 8 * (k - 4))}
+            if ni <? 6 {
+                if k <? 4 {mov_rr(int_arg_regs[ni]  wregs[k])}
+                else {mov_rm(int_arg_regs[ni]  RBP  48 + 8 * (k - 4))}
+            }
+            else {
+                mov_rm(RAX  RBP  48 + 8 * (k - 4))
+                mov_mr(RSP  8 * sk  RAX)
+                sk += 1
+            }
             ni += 1
         }
         else {
-            if k <? 4 {vmov_rr(nf  k  VX)}
-            else {sse_rm(0xF2  0x10  nf  RBP  48 + 8 * (k - 4))} # movsd
+            if nf <? 8 {
+                if k <? 4 {vmov_rr(nf  k  VX)}
+                else {sse_rm(0xF2  0x10  nf  RBP  48 + 8 * (k - 4))} # movsd
+            }
+            else {
+                mov_rm(RAX  RBP  48 + 8 * (k - 4))
+                mov_mr(RSP  8 * sk  RAX)
+                sk += 1
+            }
             nf += 1
         }
     }
     b(0xE8)
     b32(0)
     call_fix.push([XWord(x_code[0].length) - 4  lf])
+    if stack_bytes >? 0 {
+        rex(true  0  0  RSP  false) # add rsp, stack_bytes
+        b(0x81)
+        modrr(0  RSP)
+        b32(stack_bytes)
+    }
     loop i in [0..10) {vmov_rm(6 + i  RSP  16 * i  VX)}
     rex(true  0  0  RSP  false) # add rsp, 160
     b(0x81)
@@ -127,6 +165,7 @@ x64_emit_adapter=(lf:XWord ptypes:array<int64>):>XWord=>$unsafe {
     b(0x5F) # pop rdi
     b(0x5D) # pop rbp
     b(0xC3)
+    x_encode_end()
     start
 }
 # Null checks by fault (x64_emit.dewy nchk_rows): the SIGSEGV handler the runtime installs
