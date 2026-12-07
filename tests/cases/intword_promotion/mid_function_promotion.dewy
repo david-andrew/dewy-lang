@@ -1,0 +1,53 @@
+# modes: native native-release web web-release
+# Proven-word int bindings that promote to arbitrary precision mid-function.
+
+identity_int = (v:int):>int => v
+
+promote_from_index = (xs:array<int64> scale:int):>int => {
+    if xs.length =? 0 return scale
+    let i = xs.length - 1
+    let sum = 0
+    loop i >? 0 {
+        let p = (i - 1) // 2
+        sum = sum + xs[i] + xs[p]
+        i = p
+    }
+    sum = sum + xs[0]
+    # Mutable binding starts small, then promotes to arbitrary precision mid-function.
+    let x = xs.length - 1
+    let first = xs[x]
+    x = (1 << 100) + sum + first + scale
+    x
+}
+
+edge_word_promotions = (a:int64 b:int64):>void => {
+    let x:int = a
+    let y:int = b
+    # x and y fit int64, but x + y, x * y, -x, abs(x), and x << 64 promote cleanly.
+    printl(x + y)
+    printl(x * y)
+    printl(-x)
+    printl(abs(x))
+    printl(identity_int(x))
+    printl(x << 4)
+}
+
+intermediate_overflow_word_result = (xs:array<int64>):>void => {
+    let big = 1 << 70
+    let zero_diff = big - big
+    let idx = if xs.length >? 0 { zero_diff } else { 0 }
+    let v = if idx >=? 0 and idx <? xs.length { xs[idx] } else { int64(0) }
+    let half_max:int = 4611686018427387904
+    # half_max + half_max == 2^63 (overflows signed int64), >> 1 == 2^62 (fits int64).
+    let avg = (half_max + half_max) >> 1
+    let avg_idx = avg - 4611686018427387903
+    let v2 = if avg_idx >=? 0 and avg_idx <? xs.length { xs[avg_idx] } else { int64(0) }
+    printl("{v} {v2} {zero_diff} {avg}")
+}
+
+main = ():>void => {
+    printl(promote_from_index([10 20 30 40] 5))
+    edge_word_promotions(int64.max 2)
+    edge_word_promotions(int64.min (-1))
+    intermediate_overflow_word_result([77 88])
+}
