@@ -26,6 +26,7 @@
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
   - D41 Q1–Q3: `check_cancel()`, `protect_from_cancel(limit @work)`, `task.tasks(@body)` as ordinary calls;
@@ -49,6 +50,7 @@
   - D61 Q1: `array<T length=[...dims]>` for an array of any rank (`[...]` when nothing is named, `[...batch m n]` for leading axes).
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
   - D67 Q1: `s.split_once(sep)` gives the text before and after the first `sep`, or `Missing`: `(key value) = line.split_once"=" or_throw`.
+  - D68 Q1, Q3: dotted logic operators (`m1 .and m2`, `.or`, `.xor`, `.not m`, `.&`, `.|`, `.~`, and their `=` forms); `mask.true_indices` for the positions of the trues.
 - **(c) Names only:**
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
@@ -2556,6 +2558,43 @@ It gives a group of two texts, before and after the first `sep`, or `Missing` (t
 - **Tested cold** (three readers): `split_once` read correctly by all three, both for what it returns and for failing when the separator is missing (confidence 3–4); `split_at_first` also read correctly (3). Dropped: `partition` and `cut`, which readers took for Python's and Go's forms that never fail; `split_first`, `split_pair` and `split2` read less reliably.
 
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
+
+---
+
+### D68. Logic on boolean arrays
+
+```dewy
+in_band = img .>=? lo .and img .<=? hi      # no parentheses: word logic binds below comparisons
+born    = .not alive .and neighbours .=? 3  # Game of Life
+img[.not in_band] = 0.0
+hits    = in_band.count(true)               # unchanged: count already takes the value
+spots   = in_band.true_indices              # [[r c] …], row-major
+```
+
+Your D59 answer left element-wise `and`/`or`/`xor` for a later round; this is it. Today `m1 .* m2` on bool arrays, `.and` and `.&` are all rejected, so programs write `(1 .* m1) .* m2` or helper functions. Counting stays `mask.count(true)`: readers took a bare `mask.count` for the length.
+
+#### Q1 (b). Dotted logic operators
+
+Every logic operator gets its dotted twin at its scalar precedence: `.and`, `.or`, `.xor`, `.nand`, `.nor`, `.xnor`, prefix `.not`, the symbol forms `.&`, `.|`, prefix `.~`, and `.and=`, `.or=`, `.xor=`, `.&=`, `.|=`. They broadcast against scalars and stretched axes like `.+`, work on `0|1` and integer arrays (bitwise, as the scalar forms are), and never short-circuit.
+
+- **Rec:** yes. **Unblocks:** masks combined directly, ranges tested without parentheses (dotted comparisons don't chain). **Reversible:** yes.
+- **Tested cold** (three readers): every dotted form read correctly (confidence 4–5); no reader took `.and` for a member, and all three caught the precedence trap in `img .>=? lo .& img .<=? hi`.
+
+#### Q2 (a). Plain logic on same-shape arrays
+
+`m1 and m2`, `m1 or m2`, `m1 xor m2` and `not m` work element by element when the shapes match; the dot is needed only to broadcast.
+
+- **Rec:** yes. It is the rule tensors.md already states ("`a + b` on same-shape arrays is elementwise") and keeps today's `not m`, which already works on bool arrays. **Reversible:** yes.
+- **Against (the round's recommendation):** dotted only, so plain `and`/`or` always mean the scalar, short-circuiting operators, and `not m` becomes an error pointing to `.not m`. All three cold readers expected plain `m1 and m2` to be an error. Dotted only can be relaxed later without breaking code; the reverse can't.
+
+#### Q3 (b). `mask.true_indices`
+
+The positions of the true elements: `array<int64>` for 1-D, `[r c]` pairs in row-major order for 2-D (any rank likewise), each proven in bounds. 7 of 13 dogfood programs needed it.
+
+- **Rec:** yes. **Reversible:** yes, a library addition.
+- **Tested cold** (three readers): `true_indices` read correctly at 1-D and 2-D (confidence 4–5). Dropped: `argwhere` (1-D read as `[[1] [3]]`), `nonzero` and `where` (2-D read as two parallel arrays), `indices` (read as `[0..n)`), `find_all` (low confidence; `find` gives elements).
+
+Dogfooded: 13 programs (thresholding, Life, sieve, AoC grids, NaN cleaning, k-means, histograms, bit flags), 64 of 65 marks at 5 under Q1 dotted-only. Design, probes and cold reads: [proposals/mask-logic/round1.md](proposals/mask-logic/round1.md).
 
 ---
 
