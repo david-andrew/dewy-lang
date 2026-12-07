@@ -19,6 +19,8 @@ from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_loops.dewy" import (fact_entails)
 from p"facts_maps.dewy" import (fact_map_builtin_key fact_map_member_key fact_map_shift)
 from p"facts_routes.dewy" import (fact_read)
+from p"facts_record_invs.dewy" import (fact_rec_invs)
+from p"facts_summaries.dewy" import (fact_summary_actual)
 from p"facts_value_queries.dewy" import (fact_bound fact_truth)
 from p"facts_values.dewy" import (fact_project fact_scalar fact_type)
 from p"isolation_ops.dewy" import (iso_child_p)
@@ -32,7 +34,7 @@ from p"poly_closure.jo" import (poly_families)
 from p"refine_metadata.dewy" import (representation_type str_set_of)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound RefAtom RefTerm)
 from p"type_ops.dewy" import (fixed_len)
-from p"types.jo" import (T_BOOL T_INT T_STR T_U64 is_int prune tkind types)
+from p"types.jo" import (T_BOOL T_INT T_STR T_U64 fields is_int prune structs tkind types)
 from p"source_queries.dewy" import (line_col)
 from p"util.jo" import (err_notes errors_only files name_of pos_file pos_in_lib)
 from p"witness_nodes.dewy" import (wit_text)
@@ -355,6 +357,27 @@ pc_seed_binding=(@state:FactState kind:PrecondWord slot:PrecondWord l:PrecondWor
     if is_map_type(pt) {
         fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot) pv nm true))
     }
+    if tkind(pt) =? 'struct_' and not is_nd(pt) and not is_map_type(pt) {
+        let st=PrecondWord(types.ptr[pt].st)
+        if fact_rec_invs.length >? 0 and fact_rec_invs.has(st) and structs.ptr[st].nvariants =? 0 and not structs.ptr[st].union_ and not structs.ptr[st].soa_ {
+            let seeded:PrecondWord=0
+            loop k in [PrecondWord(0)..PrecondWord(structs.ptr[st].nfields)) {
+                if seeded >=? 8 {break}
+                let fi=PrecondWord(structs.ptr[st].fields) + k
+                let fname=PrecondWord(fields.ptr[fi].name)
+                let ft=fact_type(PrecondWord(fields.ptr[fi].type))
+                if tkind(ft) not=? 'array' and tkind(ft) not=? 'fixed' {continue}
+                let fv=fact_project(@state pv fname false ft)
+                if fv =? 0 {continue}
+                let lv=if tkind(ft) =? 'fixed' {fact_constant(@state fixed_len(ft))} else {fact_project(@state fv (-1) false T_INT)}
+                if lv not=? 0 {
+                    let flabel=if nm =? "self" or nm =? "$self" or nm =? "__self" {"{name_of(fname)}.length"} else {"{nm}.{name_of(fname)}.length"}
+                    fact_precond_entries.push(FactPrecondEntry(RefTerm(kind slot false [fname (-1)]) lv flabel false))
+                    seeded += 1
+                }
+            }
+        }
+    }
 }
 
 fact_precond_collect_begin=(f:PrecondWord @state:FactState):>void=>$unsafe {
@@ -594,7 +617,7 @@ fact_precond_lift_map=(n:PrecondWord @s:FactState receiver:PrecondWord key_val:P
 }
 
 pc_is_length_like=(t:RefTerm):>bool=>{
-    (t.kind =? 2 or t.kind =? 3) and t.path.length >? 0 and (t.path[0] =? -1 or t.path[0] <=? -3)
+    (t.kind =? 2 or t.kind =? 3) and t.path.length >? 0 and (t.path[0] =? -1 or t.path[0] <=? -3 or t.path[t.path.length - 1] =? -1)
 }
 
 fact_precond_finish_collect=(f:PrecondWord):>bool=>{
@@ -691,6 +714,16 @@ pc_eval_path=(@s:FactState base:PrecondWord base_type:PrecondWord path:array<int
         } else if sel <=? -3 {
             v=fact_nd_dim(@s v t fact_constant(@s -3 - sel))
             t=T_INT
+        } else if sel >=? 0 and tkind(t) =? 'struct_' {
+            let st=PrecondWord(types.ptr[t].st)
+            let ftype:PrecondWord=0
+            loop k in [PrecondWord(0)..PrecondWord(structs.ptr[st].nfields)) {
+                let fi=PrecondWord(structs.ptr[st].fields) + k
+                if PrecondWord(fields.ptr[fi].name) =? sel {ftype=fact_type(PrecondWord(fields.ptr[fi].type)); break}
+            }
+            if ftype =? 0 {return 0}
+            v=fact_project(@s v sel false ftype)
+            t=ftype
         } else {return 0}
         if v =? 0 {return 0}
     }
@@ -715,6 +748,19 @@ pc_eval_callee_term=(f:PrecondWord @s:FactState term:RefTerm):>PrecondWord=>$uns
         }
     }
     0
+}
+
+fact_precond_assume_collected=(@state:FactState from_idx:PrecondWord):>void=>$unsafe {
+    let f=fact_precond_owner
+    if f <=? 0 {return}
+    loop i in [from_idx..PrecondWord(fact_precond_collected.length)) {
+        let pa=fact_precond_collected[i]
+        if pa.atom.op =? 'kw_in' {continue}
+        let va=pc_eval_callee_term(f @state pa.atom.a)
+        let vb=pc_eval_callee_term(f @state pa.atom.b)
+        let d:PrecondWord=pa.atom.b.offset - pa.atom.a.offset
+        pc_apply_relation(@state pa.atom.op va vb d pa.site)
+    }
 }
 
 fact_precond_assume_entry=(f:PrecondWord @state:FactState):>void=>$unsafe {
@@ -795,7 +841,13 @@ pc_eval_call_term=(n:PrecondWord @s:FactState values:array<int64> term:RefTerm):
     if term.kind =? 1 {return fact_constant(@s term.value)}
     if term.kind =? 2 {
         if term.value <? 0 or term.value >=? values.length or term.value >=? nkids(n) {return 0}
-        return pc_eval_path(@s values[term.value] ntype(kid(n term.value)) term.path)
+        let arg=kid(n term.value)
+        let bv=values[term.value]
+        if nodes.ptr[arg].kind =? 'addr' or (term.value <? 62 and (checked_call_mutmask(n) & (PrecondWord(1) << term.value)) not=? 0) {
+            let cur=fact_summary_actual(n term.value @s)
+            if cur >? 0 {bv=cur}
+        }
+        return pc_eval_path(@s bv ntype(arg) term.path)
     }
     if term.kind =? 3 {
         let o=term.value

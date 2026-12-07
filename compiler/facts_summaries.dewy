@@ -46,6 +46,8 @@ from p"error_ops.dewy" import (exception_member)
 from p"refine_metadata.dewy" import (ref_intern representation_type)
 from p"facts_membership.dewy" import (mem_last_restore mem_last_save)
 from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_summaries fact_guard_cached fact_guard_callee fact_guard_drop fact_guard_member fact_guard_sized fact_guard_store fact_guard_type fact_summary_guarding)
+from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_preconds)
+from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry)
 from p"type_ops.dewy" import (fixed_len)
 from p"util.jo" import (pos_in_lib)
 
@@ -1335,6 +1337,8 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
         }
     }
     if guarding {fact_guard_begin(f @state)}
+    if fact_rec_inv_active {fact_rec_inv_assume_entry(f @state)}
+    if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
     let entry=state
     let r=fact_capture(SummaryWord(fns.ptr[f].body) @state)
     if state.live {fact_summary_record(@state r)}
@@ -1825,4 +1829,15 @@ fact_summary_actual=(n:SummaryWord i:SummaryWord @s:FactState known:bool=false):
         return v
     }
     fact_route_last(@s fact_route(e @s))
+}
+fact_summary_invalidate=(f:SummaryWord):>void=>{
+    let pk=fact_pair_key(f 0x80000000)
+    fact_summaries.remove(f);
+    fact_summaries.remove(pk);
+    fact_summaries.remove(-1 - f);
+    fact_summaries.remove(-1 - pk);
+    fact_call_summaries.remove(f);
+    fact_call_summaries.remove(pk);
+    fact_call_summaries.remove(-1 - f);
+    fact_call_summaries.remove(-1 - pk);
 }

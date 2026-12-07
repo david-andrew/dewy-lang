@@ -1,0 +1,80 @@
+# Generic Union-Find (Disjoint Set Union) with path compression and union by size.
+# Proves statically with no bounds guards and no `$runtime_checks`.
+
+UnionFind:type = <T>[
+    ids:dict<T int64> = []
+    parent:array<int64> = []
+    size:array<int> = []
+    groups:int64 = 0
+
+    ensure = (x:T):>int64 => {
+        let existing = ids.get(x)
+        if existing is? int64 return existing
+        let id = parent.length
+        ids[x] = id
+        parent.push(id)
+        size.push(1)
+        groups += 1
+        return id
+    }
+
+    find_id = (id:int64):>int64 => {
+        let root = id
+        loop parent[root] not=? root {
+            root = parent[root]
+        }
+        let cur = id
+        loop cur not=? root {
+            let nxt = parent[cur]
+            parent[cur] = root
+            cur = nxt
+        }
+        return root
+    }
+
+    unite = (a:T b:T):>bool => {
+        let ra = find_id(ensure(a))
+        let rb = find_id(ensure(b))
+        if ra =? rb return false
+        if size[ra] <? size[rb] {
+            [ra rb] = [rb ra]
+        }
+        parent[rb] = ra
+        size[ra] += size[rb]
+        groups -= 1
+        return true
+    }
+
+    connected = (a:T b:T):>bool => {
+        let ia = ids.get(a)
+        let ib = ids.get(b)
+        if ia is? none or ib is? none return false
+        return find_id(ia) =? find_id(ib)
+    }
+
+    component_size = (x:T):>int => {
+        let ix = ids.get(x)
+        if ix is? none return 0
+        let r = find_id(ix)
+        return size[r]
+    }
+]
+
+main = ():>void => {
+    let uf_str = UnionFind<string>[]
+    uf_str.unite("a" "b");
+    uf_str.unite("b" "c");
+    uf_str.unite("d" "e");
+    printl("str a~c={uf_str.connected("a" "c")} a~d={uf_str.connected("a" "d")} size(a)={uf_str.component_size("a")} groups={uf_str.groups}")
+    uf_str.unite("c" "e");
+    printl("str after merge a~d={uf_str.connected("a" "d")} size(d)={uf_str.component_size("d")} groups={uf_str.groups}")
+
+    let uf_int = UnionFind<int64>[]
+    loop i in [0..6) {
+        uf_int.ensure(i);
+    }
+    uf_int.unite(0 2);
+    uf_int.unite(2 4);
+    uf_int.unite(1 3);
+    printl("int 0~4={uf_int.connected(0 4)} 0~1={uf_int.connected(0 1)} size(4)={uf_int.component_size(4)} groups={uf_int.groups}")
+}

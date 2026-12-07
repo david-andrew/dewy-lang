@@ -1,0 +1,1116 @@
+$runtime_checks
+from p"ast.jo" import (NF_EXTERN NF_GLOBAL has_flag kid lists nkids nodes)
+from p"check.jo" import (FK_INIT LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURED LF_EXPOSED LF_MUTPARAM export_fns fns globals locals)
+from p"checked_expression_nodes.dewy" import (mk_ident_local)
+from p"checks_thin_expr.dewy" import (is_map_type)
+from p"directive_queries.dewy" import (dir_policy dir_proven_remove)
+from p"directives.jo" import (DIR_STATIC dir_sites)
+from p"exact.jo" import (exact_marks)
+from p"effect_types.dewy" import (PlaceIdentity)
+from p"expr.jo" import (IN)
+from p"expression_types.dewy" import (ntype)
+from p"facts.jo" import (FACT_CAP FACT_SELF_INDEX FactProjection FactSlice FactState fact_constructor_actuals fact_hull_owner fact_loop_exhausted fact_loop_steps fact_loops fact_owner fact_pending_defers fact_policy fact_probe_on fact_query fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts_capture.dewy" import (fact_capture)
+from p"facts_compare.dewy" import (fact_compare)
+from p"facts_forgets.dewy" import (fact_call_field_type)
+from p"facts_guards.dewy" import (fact_call_budget fact_call_facts_on fact_call_retry_exact fact_call_retry_unproven fact_precond_armed fact_precond_collecting fact_precond_needed)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_constant fact_set_bound)
+from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_maps.dewy" import (fact_map_call fact_map_clear_call fact_map_insert_call fact_map_reserve_call fact_map_store_call)
+from p"facts_pools.dewy" import (fact_pool_type)
+from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_preconds)
+from p"facts_projection_queries.dewy" import (fact_projection_find)
+from p"facts_routes.dewy" import (fact_read fact_route fact_route_last)
+from p"facts_slice_builder.dewy" import (fact_slice_prepare)
+from p"facts_summaries.dewy" import (fact_summary_actual fact_summary_invalidate)
+from p"facts_value_queries.dewy" import (fact_binding fact_bound)
+from p"facts_values.dewy" import (fact_place fact_project fact_scalar fact_type)
+from p"isolation_ops.dewy" import (iso_child_p)
+from p"lower_analysis.dewy" import (checked_call_mutmask)
+from p"numeric_library_types.dewy" import (is_nd)
+from p"ownership.jo" import (ownership_decls)
+from p"ownership_types.dewy" import (ownership_fact_type)
+from p"proofs.jo" import (proof_active result_active)
+from p"refine.jo" import (refine_active refine_entry refine_owners)
+from p"refine_transfers.dewy" import (refine_fact_entry)
+from p"refinement_types.dewy" import (FactBound)
+from p"types.jo" import (T_INT T_U64 fields is_int prune struct_targ structs telem tkind types)
+from p"util.jo" import (pos_in_lib)
+
+RecInvWord:type=int64<overflow='wrap'>
+
+# Demand-driven closed-world record invariants for self-indexed integer arrays
+# (`parent`), same-length sibling arrays (`size`), and index-valued maps (`ids`).
+# Runs only after a function still has an unproven obligation following call-summary
+# retry, and only for concrete non-exported structs with a scalar signed int array
+# field. State is indexed by concrete struct ID `st`.
+#
+# Complexity:
+# - Fast path (no demanded struct): O(1) bool check (`fact_rec_inv_active`).
+# - Closed-world scan: O(non-lib AST), built lazily at most once per compilation.
+# - Houdini verification per demanded struct `st`: at most 3 rounds over the
+#   constructors and writers of `st` (O(3 * |writers(st)| * |writer AST|)).
+FactRecordInv:type=[
+    self_arrays:array<int64>=[]
+    tied_pairs:array<[int64 int64]>=[]
+    map_targets:array<[int64 int64]>=[]
+]
+
+let fact_rec_inv_active:bool=false
+let fact_rec_inv_verifying:bool=false
+let fact_rec_inv_ver_owner:int64=0
+let fact_rec_invs:dict<int64 FactRecordInv>=dict<int64 FactRecordInv>()
+let fact_rec_inv_done:dict<int64 bool>=dict<int64 bool>()
+
+let fri_graph_ready:bool=false
+let fri_ineligible:dict<int64 bool>=dict<int64 bool>()
+let fri_writers:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
+let fri_ctors:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
+let fri_all_fns:dict<int64 array<int64>>=dict<int64 array<int64>>()
+
+let fri_ver_st:int64=0
+let fri_ver_param:int64=0
+let fri_ver_inv:FactRecordInv=FactRecordInv()
+let fri_ver_entry_lens:dict<int64 int64>=dict<int64 int64>()
+let fri_ver_fail_self:dict<int64 bool>=dict<int64 bool>()
+let fri_ver_fail_tied:dict<int64 bool>=dict<int64 bool>()
+let fri_ver_fail_map:dict<int64 bool>=dict<int64 bool>()
+let fri_ver_pending_map:array<array<int64>>=[]
+let fri_ver_map_dirty:array<bool>=[]
+let fact_rec_inv_ctor_checking:bool=false
+let fri_ver_ctor_node:int64=0
+let fri_ver_ctor_seen:bool=false
+
+fact_rec_inv_reset=():>void=>{
+    fact_rec_inv_active=false
+    fact_rec_inv_verifying=false
+    fact_rec_inv_ver_owner=0
+    fact_rec_invs=dict<int64 FactRecordInv>()
+    fact_rec_inv_done=dict<int64 bool>()
+    fri_graph_ready=false
+    fri_ineligible=dict<int64 bool>()
+    fri_writers=dict<int64 array<[int64 int64]>>()
+    fri_ctors=dict<int64 array<[int64 int64]>>()
+    fri_all_fns=dict<int64 array<int64>>()
+    fri_ver_st=0
+    fri_ver_param=0
+    fri_ver_inv=FactRecordInv()
+    fri_ver_entry_lens=dict<int64 int64>()
+    fri_ver_fail_self=dict<int64 bool>()
+    fri_ver_fail_tied=dict<int64 bool>()
+    fri_ver_fail_map=dict<int64 bool>()
+    fri_ver_pending_map=[]
+    fri_ver_map_dirty=[]
+    fact_rec_inv_ctor_checking=false
+    fri_ver_ctor_node=0
+    fri_ver_ctor_seen=false
+}
+
+fri_scalar_int_array=(t0:RecInvWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    if tkind(t) not=? 'array' {return false}
+    let et=fact_type(telem(t))
+    fact_scalar(et) and is_int(et) and et not=? T_U64
+}
+
+fri_int_map=(t0:RecInvWord):>bool=>$unsafe {
+    let t=fact_type(t0)
+    if not is_map_type(t) {return false}
+    let si=RecInvWord(types.ptr[t].st)
+    let vt=fact_type(struct_targ(si 1))
+    fact_scalar(vt) and is_int(vt) and vt not=? T_U64
+}
+
+fri_struct_eligible_shape=(t0:RecInvWord):>RecInvWord=>$unsafe {
+    let t=fact_type(t0)
+    if tkind(t) not=? 'struct_' or is_nd(t) or is_map_type(t) or fact_pool_type(t) {return 0}
+    if ownership_decls.length not=? 0 and ownership_fact_type(t) {return 0}
+    let st=RecInvWord(types.ptr[t].st)
+    if st <=? 0 or structs.ptr[st].nvariants not=? 0 or structs.ptr[st].union_ or structs.ptr[st].soa_ {return 0}
+    let sd=RecInvWord(structs.ptr[st].decl)
+    if sd >? 0 and pos_in_lib(nodes.ptr[sd].pos) {return 0}
+    let has_int_arr=false
+    let f0=RecInvWord(structs.ptr[st].fields)
+    loop k in [RecInvWord(0)..RecInvWord(structs.ptr[st].nfields)) {
+        let raw_ft=prune(RecInvWord(fields.ptr[f0 + k].type))
+        if tkind(raw_ft) =? 'refined' or (tkind(raw_ft) =? 'array' and tkind(prune(telem(raw_ft))) =? 'refined') {return 0}
+        if fri_scalar_int_array(raw_ft) {has_int_arr=true}
+    }
+    if has_int_arr {st} else {0}
+}
+
+fri_field_type=(st:RecInvWord fname:RecInvWord):>RecInvWord=>$unsafe {
+    let f0=RecInvWord(structs.ptr[st].fields)
+    loop k in [RecInvWord(0)..RecInvWord(structs.ptr[st].nfields)) {
+        if RecInvWord(fields.ptr[f0 + k].name) =? fname {return fact_type(RecInvWord(fields.ptr[f0 + k].type))}
+    }
+    0
+}
+
+fri_field_index=(st:RecInvWord fname:RecInvWord):>RecInvWord=>$unsafe {
+    let f0=RecInvWord(structs.ptr[st].fields)
+    loop k in [RecInvWord(0)..RecInvWord(structs.ptr[st].nfields)) {
+        if RecInvWord(fields.ptr[f0 + k].name) =? fname {return k}
+    }
+    -1
+}
+
+fri_fn_exported=(f:RecInvWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return true}
+    if fns.ptr[f].cabi {return true}
+    let d=RecInvWord(fns.ptr[f].decl)
+    if d not=? 0 and has_flag(d NF_EXTERN) {return true}
+    loop ef in export_fns {
+        if ef =? f {return true}
+    }
+    false
+}
+
+fri_note_fn=(st:RecInvWord f:RecInvWord):>void=>{
+    let existing=fri_all_fns.get(st)
+    if existing =? none {fri_all_fns[st]=[f]; return}
+    let arr=existing
+    loop x in arr {if x =? f {return}}
+    arr.push(f)
+    fri_all_fns[st]=arr
+}
+
+fri_note_writer=(st:RecInvWord f:RecInvWord pi:RecInvWord):>void=>{
+    let existing=fri_writers.get(st)
+    if existing =? none {fri_writers[st]=[[f pi]]; return}
+    let arr=existing
+    loop x in arr {if x[0] =? f and x[1] =? pi {return}}
+    arr.push([f pi])
+    fri_writers[st]=arr
+}
+
+fri_note_ctor=(st:RecInvWord f:RecInvWord n:RecInvWord):>void=>{
+    let existing=fri_ctors.get(st)
+    if existing =? none {fri_ctors[st]=[[f n]]; return}
+    let arr=existing
+    arr.push([f n])
+    fri_ctors[st]=arr
+}
+
+fri_root_field_struct=(e0:RecInvWord):>[int64 int64 int64]=>$unsafe {
+    # Returns [struct_id, base_local_id, field_name] if e0 accesses a field of an eligible struct
+    # (directly or through indexing, e.g., `r.parent[i]`), else [0, 0, 0].
+    let e=e0
+    let depth:RecInvWord=0
+    loop e >? 0 and depth <? 16 {
+        depth += 1
+        let k=nodes.ptr[e].kind
+        if k =? 'index' or k =? 'addr' or k =? 'conv' or k =? 'narrow' {e=RecInvWord(nodes.ptr[e].a); continue}
+        if k =? 'field' and nodes.ptr[e].aux >=? 0 {
+            let base=RecInvWord(nodes.ptr[e].a)
+            let st=fri_struct_eligible_shape(ntype(base))
+            if st >? 0 {
+                let bl:RecInvWord=if nodes.ptr[base].kind =? 'ident' and nodes.ptr[base].aux =? int32(1) and not has_flag(base NF_GLOBAL) {RecInvWord(nodes.ptr[base].sym)} else {-1}
+                return [st bl RecInvWord(nodes.ptr[e].name)]
+            }
+            e=base
+            continue
+        }
+        break
+    }
+    [0 0 0]
+}
+
+fri_is_mut_param_of=(f:RecInvWord l:RecInvWord st:RecInvWord):>bool=>$unsafe {
+    if l <=? 0 {return false}
+    loop i in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
+        let pl=RecInvWord(fns.ptr[f].params[i])
+        if pl =? l and RecInvWord(locals.ptr[pl].flags) & (LF_MUTPARAM | LF_BYREF) not=? 0 and fri_struct_eligible_shape(RecInvWord(locals.ptr[pl].type)) =? st {return true}
+    }
+    false
+}
+
+fri_build_graph=():>void=>$unsafe {
+    if fri_graph_ready {return}
+    fri_graph_ready=true
+    # Any eligible struct stored in a global is conservatively ineligible.
+    loop g in [RecInvWord(1)..RecInvWord(globals.length)) {
+        let st=fri_struct_eligible_shape(RecInvWord(globals.ptr[g].type))
+        if st >? 0 {fri_ineligible[st]=true}
+    }
+    let work:array<int64>=[]
+    loop f in [RecInvWord(1)..RecInvWord(fns.length)) {
+        if fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {continue}
+        let d=RecInvWord(fns.ptr[f].decl)
+        if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {continue}
+        let exp=fri_fn_exported(f)
+        let rt_st=fri_struct_eligible_shape(RecInvWord(fns.ptr[f].ret))
+        if rt_st >? 0 {
+            if exp {fri_ineligible[rt_st]=true}
+            else {fri_note_fn(rt_st f)}
+        }
+        loop pi in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
+            let l=RecInvWord(fns.ptr[f].params[pi])
+            let lt=fact_type(RecInvWord(locals.ptr[l].type))
+            if tkind(lt) =? 'ptr' {
+                let pst=fri_struct_eligible_shape(telem(lt))
+                if pst >? 0 {fri_ineligible[pst]=true}
+            }
+            let st=fri_struct_eligible_shape(lt)
+            if st <=? 0 {continue}
+            let fl=RecInvWord(locals.ptr[l].flags)
+            if exp or fl & (LF_CAPTURED | LF_EXPOSED) not=? 0 {
+                fri_ineligible[st]=true
+                continue
+            }
+            fri_note_fn(st f)
+            if fl & (LF_MUTPARAM | LF_BYREF) not=? 0 {
+                fri_note_writer(st f pi)
+            }
+        }
+        # Any captured mutable local of eligible struct type makes it ineligible.
+        loop cap in fns.ptr[f].caps {
+            let o=RecInvWord(cap.outer)
+            if o >? 0 {
+                let st=fri_struct_eligible_shape(RecInvWord(locals.ptr[o].type))
+                if st >? 0 {fri_ineligible[st]=true}
+            }
+        }
+        work.clear()
+        work.push(RecInvWord(fns.ptr[f].body))
+        loop work.length >? 0 {
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'call' and nodes.ptr[n].aux =? int32(2) {
+                let st=fri_struct_eligible_shape(ntype(n))
+                if st >? 0 {fri_note_ctor(st f n)}
+            } else if k =? 'addr' {
+                let op=RecInvWord(nodes.ptr[n].a)
+                if op >? 0 {
+                    let ost=fri_struct_eligible_shape(ntype(op))
+                    if ost >? 0 {
+                        # Address-of a struct is normal only as an @ argument to a call;
+                        # check parent via flags on locals instead (LF_ADDR), and block
+                        # taking address of a field of an eligible struct outside calls.
+                    }
+                }
+            } else if k =? 'assign' {
+                let lhs=RecInvWord(nodes.ptr[n].a)
+                let [st bl _]=fri_root_field_struct(lhs)
+                if st >? 0 and not fri_is_mut_param_of(f bl st) {
+                    fri_ineligible[st]=true
+                }
+            } else if k =? 'intrinsic' {
+                let id=IN(int64(nodes.ptr[n].aux))
+                if (id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.truncate or id =? IN.resize or id =? IN.extend or id =? IN.setlen) and nkids(n) >? 0 {
+                    let [st bl _]=fri_root_field_struct(kid(n 0))
+                    if st >? 0 and not fri_is_mut_param_of(f bl st) {
+                        fri_ineligible[st]=true
+                    }
+                }
+            } else if k =? 'call' and nodes.ptr[n].aux =? int32(1) {
+                loop ai in [RecInvWord(0)..nkids(n)) {
+                    let arg=kid(n ai)
+                    if nodes.ptr[arg].kind =? 'addr' {
+                        let op=RecInvWord(nodes.ptr[arg].a)
+                        let ost=fri_struct_eligible_shape(ntype(op))
+                        if ost >? 0 {fri_ineligible[ost]=true}
+                        let [fst _ _]=fri_root_field_struct(op)
+                        if fst >? 0 {fri_ineligible[fst]=true}
+                    }
+                }
+            } else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+                let mm=checked_call_mutmask(n)
+                if mm not=? 0 {
+                    loop ai in [RecInvWord(0)..min(nkids(n) RecInvWord(62))) {
+                        if (mm & (RecInvWord(1) << ai)) =? 0 {continue}
+                        let [st bl _]=fri_root_field_struct(kid(n ai))
+                        if st >? 0 and not fri_is_mut_param_of(f bl st) {
+                            fri_ineligible[st]=true
+                        }
+                    }
+                }
+            }
+            if k =? 'lambda' {continue}
+            let mask:RecInvWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 {let c=RecInvWord(nodes.ptr[n].a); if c not=? 0 {work.push(c)}}
+            if mask & 2 not=? 0 {let c=RecInvWord(nodes.ptr[n].b); if c not=? 0 {work.push(c)}}
+            if mask & 4 not=? 0 {let c=RecInvWord(nodes.ptr[n].c); if c not=? 0 {work.push(c)}}
+            if mask & 16 not=? 0 {
+                let l0=RecInvWord(nodes.ptr[n].list)
+                let nk=RecInvWord(nodes.ptr[n].nlist)
+                loop i in [RecInvWord(0)..nk) {let c=RecInvWord(lists.ptr[l0 + i]); if c not=? 0 {work.push(c)}}
+            }
+        }
+    }
+    # Any local of eligible struct type whose address escaped (`LF_CAPTURED | LF_EXPOSED`)
+    # makes that struct ineligible.
+    loop l in [RecInvWord(1)..RecInvWord(locals.length)) {
+        let fl=RecInvWord(locals.ptr[l].flags)
+        if fl & (LF_CAPTURED | LF_EXPOSED) =? 0 {continue}
+        let st=fri_struct_eligible_shape(RecInvWord(locals.ptr[l].type))
+        if st >? 0 {fri_ineligible[st]=true}
+    }
+}
+
+fact_rec_inv_has_candidate=(f:RecInvWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length or fns.ptr[f].state not=? 2 or fns.ptr[f].body =? 0 {return false}
+    let d=RecInvWord(fns.ptr[f].decl)
+    if d not=? 0 and pos_in_lib(nodes.ptr[d].pos) {return false}
+    loop i in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
+        let l=RecInvWord(fns.ptr[f].params[i])
+        let st=fri_struct_eligible_shape(RecInvWord(locals.ptr[l].type))
+        if st >? 0 and not fact_rec_inv_done.has(st) {return true}
+    }
+    false
+}
+
+fact_rec_inv_apply_val=(@s:FactState val:RecInvWord st:RecInvWord):>void=>$unsafe {
+    if val <=? 0 or st <=? 0 {return}
+    let inv=fact_rec_invs.get(st)
+    if inv =? none {return}
+    loop f_arr in inv.self_arrays {
+        let ft=fri_field_type(st f_arr)
+        if ft =? 0 {continue}
+        let av=fact_project(@s val f_arr false ft)
+        if av >? 0 and fact_projection_find(s av FACT_SELF_INDEX false) <? 0 and s.projections.length <? FACT_CAP {
+            fact_hull_owner=fact_owner
+            fact_add_projection(@s FactProjection(av FACT_SELF_INDEX false fact_constant(@s 1)))
+        }
+    }
+    loop pair in inv.tied_pairs {
+        let ft_a=fri_field_type(st pair[0])
+        let ft_b=fri_field_type(st pair[1])
+        if ft_a =? 0 or ft_b =? 0 {continue}
+        let av=fact_project(@s val pair[0] false ft_a)
+        let bv=fact_project(@s val pair[1] false ft_b)
+        if av <=? 0 or bv <=? 0 {continue}
+        let la=fact_project(@s av (-1) false T_INT)
+        let lb=fact_project(@s bv (-1) false T_INT)
+        if la >? 0 and lb >? 0 and la not=? lb {
+            fact_difference(@s la lb 0 0 16)
+            fact_difference(@s lb la 0 0 16)
+        }
+    }
+}
+
+fact_rec_inv_assume_entry=(f:RecInvWord @s:FactState):>void=>$unsafe {
+    if not fact_rec_inv_active or f <=? 0 or f >=? fns.length {return}
+    loop i in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
+        let l=RecInvWord(fns.ptr[f].params[i])
+        let pt=fact_type(RecInvWord(locals.ptr[l].type))
+        if tkind(pt) not=? 'struct_' {continue}
+        let st=RecInvWord(types.ptr[pt].st)
+        if not fact_rec_invs.has(st) {continue}
+        let pv=fact_read(@s mk_ident_local(l locals.ptr[l].pos))
+        if pv >? 0 {fact_rec_inv_apply_val(@s pv st)}
+    }
+}
+
+fact_rec_inv_after_call=(n:RecInvWord @s:FactState):>void=>$unsafe {
+    if not fact_rec_inv_active or n <=? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? int32(0) or nodes.ptr[n].sym <=? 0 {return}
+    let f=RecInvWord(nodes.ptr[n].sym)
+    let np=min(RecInvWord(fns.ptr[f].params.length) nkids(n))
+    loop i in [RecInvWord(0)..np) {
+        let l=RecInvWord(fns.ptr[f].params[i])
+        if RecInvWord(locals.ptr[l].flags) & (LF_MUTPARAM | LF_BYREF) =? 0 {continue}
+        let pt=fact_type(RecInvWord(locals.ptr[l].type))
+        if tkind(pt) not=? 'struct_' {continue}
+        let st=RecInvWord(types.ptr[pt].st)
+        if not fact_rec_invs.has(st) {continue}
+        let after_v=fact_summary_actual(n i @s)
+        if after_v >? 0 {fact_rec_inv_apply_val(@s after_v st)}
+    }
+}
+
+fri_cur_param_val=(s:FactState):>RecInvWord=>$unsafe {
+    if fri_ver_param <=? 0 {return 0}
+    let bi=fact_binding(s PlaceIdentity('local' RecInvWord(locals.ptr[fri_ver_param].owner) fri_ver_param))
+    if bi <? 0 {return 0}
+    s.bindings[bi].value
+}
+
+fri_flush_pending_map=(@s:FactState k:RecInvWord):>bool=>$unsafe {
+    let rv=fri_cur_param_val(s)
+    if rv <=? 0 {return false}
+    let a_fld=fri_ver_inv.map_targets[k][1]
+    let ft_a=fri_field_type(fri_ver_st a_fld)
+    if ft_a =? 0 {return false}
+    let av=fact_project(@s rv a_fld false ft_a)
+    let cur_len=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
+    if cur_len <=? 0 {return false}
+    let rem:array<int64>=[]
+    loop pv in fri_ver_pending_map[k] {
+        if fact_compare(s 'lt' pv cur_len) not=? 1 {rem.push(pv)}
+    }
+    fri_ver_pending_map[k]=rem
+    if rem.length =? 0 {
+        fri_ver_map_dirty[k]=false
+        return true
+    }
+    false
+}
+
+fact_rec_inv_apply_map_read=(@s:FactState n:RecInvWord recv_expr:RecInvWord result:RecInvWord is_opt:bool):>void=>$unsafe {
+    if not fact_rec_inv_active or result <=? 0 or recv_expr <=? 0 {return}
+    let e=recv_expr
+    loop e >? 0 and (nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv') {e=RecInvWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'field' or nodes.ptr[e].aux <? 0 {return}
+    let base_expr=RecInvWord(nodes.ptr[e].a)
+    let bt=fact_type(ntype(base_expr))
+    if tkind(bt) not=? 'struct_' {return}
+    let st=RecInvWord(types.ptr[bt].st)
+    let inv=fact_rec_invs.get(st)
+    if inv =? none or inv.map_targets.length =? 0 {return}
+    let f_map=RecInvWord(nodes.ptr[e].name)
+    let a_fld:RecInvWord=0
+    let mi:RecInvWord=-1
+    loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {
+        if inv.map_targets[k][0] =? f_map {a_fld=inv.map_targets[k][1]; mi=k; break}
+    }
+    if a_fld =? 0 {return}
+    if fact_rec_inv_verifying and fact_rec_inv_ver_owner =? fact_owner and fact_summary_owner =? 0 and st =? fri_ver_st and mi >=? 0 and mi <? fri_ver_map_dirty.length {
+        if fri_ver_fail_map.has(mi) {return}
+        if fri_ver_map_dirty[mi] and not fri_flush_pending_map(@s mi) {
+            fri_ver_fail_map[mi]=true
+            return
+        }
+    }
+    let ft_a=fri_field_type(st a_fld)
+    if ft_a =? 0 {return}
+    let rv:RecInvWord=0
+    if nodes.ptr[base_expr].kind =? 'ident' and nodes.ptr[base_expr].aux =? int32(1) {
+        let bi=fact_binding(s fact_place(base_expr))
+        if bi >=? 0 {rv=s.bindings[bi].value}
+    } else {
+        rv=fact_route_last(@s fact_route(base_expr @s))
+    }
+    if rv <=? 0 {return}
+    let av=fact_project(@s rv a_fld false ft_a)
+    if av <=? 0 {return}
+    let len_v=fact_project(@s av (-1) false T_INT)
+    if len_v <=? 0 {return}
+    let target=if is_opt {fact_project(@s result (-4) false T_INT)} else {result}
+    if target <=? 0 {return}
+    let b=fact_bound(s target)
+    if b.lo <? 0 {fact_set_bound(@s target FactBound(0 b.hi b.nz b.wide b.reason b.witness))}
+    fact_difference(@s target len_v (-1) n 16)
+}
+
+fact_rec_inv_record_map_store=(@s:FactState target_expr:RecInvWord val:RecInvWord):>void=>$unsafe {
+    if not fact_rec_inv_verifying or fact_rec_inv_ver_owner not=? fact_owner or fact_summary_owner not=? 0 or not s.live {return}
+    let e=target_expr
+    loop e >? 0 and (nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv') {e=RecInvWord(nodes.ptr[e].a)}
+    if e <=? 0 or nodes.ptr[e].kind not=? 'field' or nodes.ptr[e].aux <? 0 {return}
+    let base_expr=RecInvWord(nodes.ptr[e].a)
+    if nodes.ptr[base_expr].kind not=? 'ident' or nodes.ptr[base_expr].aux not=? int32(1) or RecInvWord(nodes.ptr[base_expr].sym) not=? fri_ver_param {return}
+    let f_map=RecInvWord(nodes.ptr[e].name)
+    let rv=fri_cur_param_val(s)
+    loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.map_targets.length)) {
+        if fri_ver_inv.map_targets[k][0] not=? f_map or fri_ver_fail_map.has(k) {continue}
+        if val <=? 0 {fri_ver_fail_map[k]=true; continue}
+        let vb=fact_bound(s val)
+        if vb.wide or vb.lo <? 0 {fri_ver_fail_map[k]=true; continue}
+        let a_fld=fri_ver_inv.map_targets[k][1]
+        let ft_a=fri_field_type(fri_ver_st a_fld)
+        let av=if rv >? 0 and ft_a not=? 0 {fact_project(@s rv a_fld false ft_a)} else {0}
+        let cur_len=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
+        if cur_len >? 0 and fact_compare(s 'lt' val cur_len) =? 1 {continue}
+        fri_ver_pending_map[k].push(val)
+        fri_ver_map_dirty[k]=true
+    }
+}
+
+fact_rec_inv_check_ctor=(n:RecInvWord @s:FactState values:array<int64>):>void=>$unsafe {
+    if not fact_rec_inv_ctor_checking or n not=? fri_ver_ctor_node or not s.live {return}
+    fri_ver_ctor_seen=true
+    let st=fri_ver_st
+    loop f_arr in fri_ver_inv.self_arrays {
+        if fri_ver_fail_self.has(f_arr) {continue}
+        let fi=fri_field_index(st f_arr)
+        if fi <? 0 or fi >=? values.length {fri_ver_fail_self[f_arr]=true; continue}
+        if kid(n fi) =? 0 {continue}
+        let v=values[fi]
+        if v <=? 0 or fact_projection_find(s v FACT_SELF_INDEX false) <? 0 {fri_ver_fail_self[f_arr]=true}
+    }
+    loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.tied_pairs.length)) {
+        if fri_ver_fail_tied.has(k) {continue}
+        let fa=fri_field_index(st fri_ver_inv.tied_pairs[k][0])
+        let fb=fri_field_index(st fri_ver_inv.tied_pairs[k][1])
+        if fa <? 0 or fb <? 0 or fa >=? values.length or fb >=? values.length {fri_ver_fail_tied[k]=true; continue}
+        let la=if kid(n fa) =? 0 {fact_constant(@s 0)} else {fact_project(@s values[fa] (-1) false T_INT)}
+        let lb=if kid(n fb) =? 0 {fact_constant(@s 0)} else {fact_project(@s values[fb] (-1) false T_INT)}
+        if la <=? 0 or lb <=? 0 or fact_compare(s 'eq' la lb) not=? 1 {fri_ver_fail_tied[k]=true}
+    }
+    loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.map_targets.length)) {
+        if fri_ver_fail_map.has(k) {continue}
+        let fm=fri_field_index(st fri_ver_inv.map_targets[k][0])
+        if fm <? 0 or fm >=? values.length {fri_ver_fail_map[k]=true; continue}
+        if kid(n fm) =? 0 {continue}
+        let v=values[fm]
+        let li=if v >? 0 {fact_projection_find(s v (-1) false)} else {-1}
+        if li <? 0 or fact_bound(s s.projections[li].value).hi not=? 0 {fri_ver_fail_map[k]=true}
+    }
+}
+
+fact_rec_inv_check_exit=(@s:FactState):>void=>$unsafe {
+    if not fact_rec_inv_verifying or fact_rec_inv_ver_owner not=? fact_owner or fact_summary_owner not=? 0 or not s.live {return}
+    let rv=fri_cur_param_val(s)
+    if rv <=? 0 {
+        loop f_arr in fri_ver_inv.self_arrays {fri_ver_fail_self[f_arr]=true}
+        loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.tied_pairs.length)) {fri_ver_fail_tied[k]=true}
+        loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.map_targets.length)) {fri_ver_fail_map[k]=true}
+        return
+    }
+    loop f_arr in fri_ver_inv.self_arrays {
+        if fri_ver_fail_self.has(f_arr) {continue}
+        let ft=fri_field_type(fri_ver_st f_arr)
+        let av=if ft not=? 0 {fact_project(@s rv f_arr false ft)} else {0}
+        if av <=? 0 or fact_projection_find(s av FACT_SELF_INDEX false) <? 0 {
+            fri_ver_fail_self[f_arr]=true
+        }
+    }
+    loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.tied_pairs.length)) {
+        if fri_ver_fail_tied.has(k) {continue}
+        let fa=fri_ver_inv.tied_pairs[k][0]
+        let fb=fri_ver_inv.tied_pairs[k][1]
+        let fta=fri_field_type(fri_ver_st fa)
+        let ftb=fri_field_type(fri_ver_st fb)
+        let av=if fta not=? 0 {fact_project(@s rv fa false fta)} else {0}
+        let bv=if ftb not=? 0 {fact_project(@s rv fb false ftb)} else {0}
+        let la=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
+        let lb=if bv >? 0 {fact_project(@s bv (-1) false T_INT)} else {0}
+        if la <=? 0 or lb <=? 0 or fact_compare(s 'eq' la lb) not=? 1 {
+            fri_ver_fail_tied[k]=true
+        }
+    }
+    loop k in [RecInvWord(0)..RecInvWord(fri_ver_inv.map_targets.length)) {
+        if fri_ver_fail_map.has(k) {continue}
+        let a_fld=fri_ver_inv.map_targets[k][1]
+        let fta=fri_field_type(fri_ver_st a_fld)
+        let av=if fta not=? 0 {fact_project(@s rv a_fld false fta)} else {0}
+        let cur_len=if av >? 0 {fact_project(@s av (-1) false T_INT)} else {0}
+        let entry_len=fri_ver_entry_lens.get(a_fld) ?? 0
+        if cur_len <=? 0 or entry_len <=? 0 or fact_compare(s 'le' entry_len cur_len) not=? 1 {
+            fri_ver_fail_map[k]=true
+            continue
+        }
+        loop pv in fri_ver_pending_map[k] {
+            if fact_compare(s 'lt' pv cur_len) not=? 1 {
+                fri_ver_fail_map[k]=true
+                break
+            }
+        }
+    }
+}
+
+fri_expr_is_empty_array=(e0:RecInvWord):>bool=>$unsafe {
+    if e0 =? 0 {return true}
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=RecInvWord(nodes.ptr[e].a)}
+    e >? 0 and nodes.ptr[e].kind =? 'array' and nkids(e) =? 0
+}
+
+fri_expr_is_empty_map=(e0:RecInvWord):>bool=>$unsafe {
+    if e0 =? 0 {return true}
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=RecInvWord(nodes.ptr[e].a)}
+    if e <=? 0 {return false}
+    if nodes.ptr[e].kind =? 'map_lit' and nkids(e) =? 0 {return true}
+    if nodes.ptr[e].kind =? 'call' and nodes.ptr[e].aux =? int32(2) and is_map_type(fact_type(ntype(e))) {
+        loop i in [RecInvWord(0)..nkids(e)) {if kid(e i) not=? 0 {return false}}
+        return true
+    }
+    false
+}
+
+fri_check_map_ast_hygiene=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
+    if inv.map_targets.length =? 0 {return}
+    let writers=fri_writers.get(st)
+    if writers =? none {return}
+    let bad=dict<int64 bool>()
+    let work:array<int64>=[]
+    loop w in writers {
+        let f=w[0]
+        let pl=RecInvWord(fns.ptr[f].params[w[1]])
+        work.clear()
+        work.push(RecInvWord(fns.ptr[f].body))
+        loop work.length >? 0 {
+            let n=work.pop()
+            if n <=? 0 {continue}
+            let k=nodes.ptr[n].kind
+            if k =? 'assign' {
+                let [fst bl fnm]=fri_root_field_struct(RecInvWord(nodes.ptr[n].a))
+                if fst =? st and bl =? pl {
+                    let rhs=RecInvWord(nodes.ptr[n].b)
+                    if not fri_expr_is_empty_map(rhs) {bad[fnm]=true}
+                }
+            } else if k =? 'call' and nodes.ptr[n].aux =? int32(0) and nodes.ptr[n].sym >? 0 {
+                let mm=checked_call_mutmask(n)
+                if mm not=? 0 {
+                    loop ai in [RecInvWord(0)..min(nkids(n) RecInvWord(62))) {
+                        if (mm & (RecInvWord(1) << ai)) =? 0 {continue}
+                        let [fst bl fnm]=fri_root_field_struct(kid(n ai))
+                        if fst not=? st or bl not=? pl {continue}
+                        let ok=ai =? 0 and (fact_map_store_call(n) or fact_map_insert_call(n) or fact_map_clear_call(n) or fact_map_reserve_call(n))
+                        if not ok and ai =? 0 {
+                            let mc=fact_map_call(n)
+                            if mc =? 1 or mc =? 2 or mc =? 4 or mc =? 6 {ok=true}
+                        }
+                        if not ok {bad[fnm]=true}
+                    }
+                }
+            }
+            if k =? 'lambda' {continue}
+            let mask:RecInvWord=int64(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
+            if mask <=? 0 {continue}
+            if mask & 1 not=? 0 {let c=RecInvWord(nodes.ptr[n].a); if c not=? 0 {work.push(c)}}
+            if mask & 2 not=? 0 {let c=RecInvWord(nodes.ptr[n].b); if c not=? 0 {work.push(c)}}
+            if mask & 4 not=? 0 {let c=RecInvWord(nodes.ptr[n].c); if c not=? 0 {work.push(c)}}
+            if mask & 16 not=? 0 {
+                let l0=RecInvWord(nodes.ptr[n].list)
+                let nk=RecInvWord(nodes.ptr[n].nlist)
+                loop i in [RecInvWord(0)..nk) {let c=RecInvWord(lists.ptr[l0 + i]); if c not=? 0 {work.push(c)}}
+            }
+        }
+    }
+    if bad.length >? 0 {
+        let kept:array<[int64 int64]>=[]
+        loop p in inv.map_targets {
+            if not bad.has(p[0]) {kept.push(p)}
+        }
+        inv.map_targets=kept
+    }
+}
+
+fri_filter_inv=(inv:FactRecordInv):>FactRecordInv=>{
+    let out=FactRecordInv()
+    loop f_arr in inv.self_arrays {
+        if not fri_ver_fail_self.has(f_arr) {out.self_arrays.push(f_arr)}
+    }
+    loop k in [RecInvWord(0)..RecInvWord(inv.tied_pairs.length)) {
+        if not fri_ver_fail_tied.has(k) {out.tied_pairs.push(inv.tied_pairs[k])}
+    }
+    loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {
+        if not fri_ver_fail_map.has(k) {out.map_targets.push(inv.map_targets[k])}
+    }
+    out
+}
+
+fri_inv_empty=(inv:FactRecordInv):>bool=>{
+    inv.self_arrays.length =? 0 and inv.tied_pairs.length =? 0 and inv.map_targets.length =? 0
+}
+
+fri_inv_eq=(a:FactRecordInv b:FactRecordInv):>bool=>{
+    a.self_arrays.length =? b.self_arrays.length and a.tied_pairs.length =? b.tied_pairs.length and a.map_targets.length =? b.map_targets.length
+}
+
+fri_invalidate_st=(st:RecInvWord):>void=>{
+    let f_list=fri_all_fns.get(st)
+    if f_list =? none {return}
+    loop fn_id in f_list {fact_summary_invalidate(fn_id)}
+}
+
+fri_verify_ctors=(st:RecInvWord @inv:FactRecordInv):>void=>$unsafe {
+    let ctors=fri_ctors.get(st)
+    if ctors =? none or ctors.length =? 0 {
+        let f0=RecInvWord(structs.ptr[st].fields)
+        fri_ver_fail_self=dict<int64 bool>()
+        fri_ver_fail_tied=dict<int64 bool>()
+        fri_ver_fail_map=dict<int64 bool>()
+        loop f_arr in inv.self_arrays {
+            let fi=fri_field_index(st f_arr)
+            if fi <? 0 or not fri_expr_is_empty_array(RecInvWord(fields.ptr[f0 + fi].defval)) {fri_ver_fail_self[f_arr]=true}
+        }
+        loop k in [RecInvWord(0)..RecInvWord(inv.tied_pairs.length)) {
+            let fa=fri_field_index(st inv.tied_pairs[k][0])
+            let fb=fri_field_index(st inv.tied_pairs[k][1])
+            if fa <? 0 or fb <? 0 or not fri_expr_is_empty_array(RecInvWord(fields.ptr[f0 + fa].defval)) or not fri_expr_is_empty_array(RecInvWord(fields.ptr[f0 + fb].defval)) {fri_ver_fail_tied[k]=true}
+        }
+        loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {
+            let fm=fri_field_index(st inv.map_targets[k][0])
+            if fm <? 0 or not fri_expr_is_empty_map(RecInvWord(fields.ptr[f0 + fm].defval)) {fri_ver_fail_map[k]=true}
+        }
+        inv=fri_filter_inv(inv)
+        return
+    }
+    fri_ver_st=st
+    fri_ver_inv=inv
+    fri_ver_fail_self=dict<int64 bool>()
+    fri_ver_fail_tied=dict<int64 bool>()
+    fri_ver_fail_map=dict<int64 bool>()
+    loop entry in ctors {
+        let cf=entry[0]
+        let cn=entry[1]
+        # Fast path: every candidate field is empty (`[]` or zero-default).
+        let all_trivial=true
+        loop f_arr in inv.self_arrays {
+            let fi=fri_field_index(st f_arr)
+            if fi <? 0 or fi >=? nkids(cn) or not fri_expr_is_empty_array(kid(cn fi)) {all_trivial=false; break}
+        }
+        if all_trivial {
+            loop p in inv.tied_pairs {
+                let fa=fri_field_index(st p[0])
+                let fb=fri_field_index(st p[1])
+                if fa <? 0 or fb <? 0 or fa >=? nkids(cn) or fb >=? nkids(cn) or not fri_expr_is_empty_array(kid(cn fa)) or not fri_expr_is_empty_array(kid(cn fb)) {all_trivial=false; break}
+            }
+        }
+        if all_trivial {
+            loop p in inv.map_targets {
+                let fm=fri_field_index(st p[0])
+                if fm <? 0 or fm >=? nkids(cn) or not fri_expr_is_empty_map(kid(cn fm)) {all_trivial=false; break}
+            }
+        }
+        if all_trivial {continue}
+        # Non-trivial constructor: speculatively capture `cf` and check the structlit values.
+        let saved_owner=fact_owner
+        let saved_spec=fact_speculating
+        let saved_sum=fact_summary_owner
+        let saved_slice=fact_slice
+        let saved_loops=fact_loops
+        let saved_steps=fact_loop_steps
+        let saved_exh=fact_loop_exhausted
+        let saved_proof=proof_active
+        let saved_res=result_active
+        let saved_defers=fact_pending_defers
+        let saved_probe=fact_probe_on
+        let saved_query=fact_query
+        let saved_hull=fact_hull_owner
+        let saved_ref=refine_entry
+        let saved_call=fact_call_facts_on
+        let saved_budget=fact_call_budget
+        fact_owner=cf
+        fact_speculating += 1
+        fact_summary_owner=0
+        fact_loops=[]
+        fact_loop_steps=0
+        fact_loop_exhausted=false
+        proof_active=false
+        result_active=false
+        fact_pending_defers=0
+        fact_probe_on=false
+        fact_query=false
+        refine_entry=[]
+        fact_call_facts_on=true
+        fact_call_budget=4096
+        let state=FactState()
+        if refine_active or refine_owners.has(cf) {refine_fact_entry(cf @state)}
+        fact_slice=FactSlice()
+        fact_rec_inv_ctor_checking=true
+        fri_ver_ctor_node=cn
+        fri_ver_ctor_seen=false
+        fact_capture(RecInvWord(fns.ptr[cf].body) @state);
+        fact_rec_inv_ctor_checking=false
+        fri_ver_ctor_node=0
+        if not fri_ver_ctor_seen or fact_loop_exhausted {
+            loop f_arr in inv.self_arrays {fri_ver_fail_self[f_arr]=true}
+            loop k in [RecInvWord(0)..RecInvWord(inv.tied_pairs.length)) {fri_ver_fail_tied[k]=true}
+            loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {fri_ver_fail_map[k]=true}
+        }
+        fact_owner=saved_owner
+        fact_speculating=saved_spec
+        fact_summary_owner=saved_sum
+        fact_slice=saved_slice
+        fact_loops=saved_loops
+        fact_loop_steps=saved_steps
+        fact_loop_exhausted=saved_exh
+        proof_active=saved_proof
+        result_active=saved_res
+        fact_pending_defers=saved_defers
+        fact_probe_on=saved_probe
+        fact_query=saved_query
+        fact_hull_owner=saved_hull
+        refine_entry=saved_ref
+        fact_call_facts_on=saved_call
+        fact_call_budget=saved_budget
+    }
+    inv=fri_filter_inv(inv)
+}
+
+fri_verify_writer_once=(f:RecInvWord pi:RecInvWord st:RecInvWord inv:FactRecordInv):>bool=>$unsafe {
+    let saved_owner=fact_owner
+    let saved_spec=fact_speculating
+    let saved_sum=fact_summary_owner
+    let saved_slice=fact_slice
+    let saved_loops=fact_loops
+    let saved_steps=fact_loop_steps
+    let saved_exh=fact_loop_exhausted
+    let saved_proof=proof_active
+    let saved_res=result_active
+    let saved_defers=fact_pending_defers
+    let saved_probe=fact_probe_on
+    let saved_query=fact_query
+    let saved_hull=fact_hull_owner
+    let saved_ref=refine_entry
+    let saved_call=fact_call_facts_on
+    let saved_budget=fact_call_budget
+    let saved_pol=fact_policy
+    fact_owner=f
+    fact_speculating += 1
+    fact_summary_owner=0
+    fact_loops=[]
+    fact_loop_steps=0
+    fact_loop_exhausted=false
+    proof_active=false
+    result_active=false
+    fact_pending_defers=0
+    fact_probe_on=false
+    fact_query=false
+    fact_policy='RequireStatic'
+    refine_entry=[]
+    fact_call_facts_on=true
+    fact_call_budget=4096
+    let state=FactState()
+    if refine_active or refine_owners.has(f) {refine_fact_entry(f @state)}
+    fact_rec_inv_assume_entry(f @state)
+    if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
+    let pl=RecInvWord(fns.ptr[f].params[pi])
+    fri_ver_st=st
+    fri_ver_param=pl
+    fri_ver_inv=inv
+    fri_ver_entry_lens=dict<int64 int64>()
+    let rv=fact_read(@state mk_ident_local(pl locals.ptr[pl].pos))
+    if rv >? 0 {
+        loop p in inv.map_targets {
+            let a_fld=p[1]
+            if fri_ver_entry_lens.has(a_fld) {continue}
+            let fta=fri_field_type(st a_fld)
+            if fta not=? 0 {
+                let av=fact_project(@state rv a_fld false fta)
+                if av >? 0 {fri_ver_entry_lens[a_fld]=fact_project(@state av (-1) false T_INT)}
+            }
+        }
+    }
+    fri_ver_pending_map=[]
+    fri_ver_map_dirty=[]
+    loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {
+        fri_ver_pending_map.push([])
+        fri_ver_map_dirty.push(false)
+    }
+    fact_slice=FactSlice()
+    fact_rec_inv_verifying=true
+    fact_rec_inv_ver_owner=f
+    let prev_fail_self=fri_ver_fail_self.length
+    let prev_fail_tied=fri_ver_fail_tied.length
+    let prev_fail_map=fri_ver_fail_map.length
+    fact_capture(RecInvWord(fns.ptr[f].body) @state);
+    if state.live {fact_rec_inv_check_exit(@state)}
+    let exh=fact_loop_exhausted
+    fact_rec_inv_verifying=false
+    fact_rec_inv_ver_owner=0
+    fact_owner=saved_owner
+    fact_speculating=saved_spec
+    fact_summary_owner=saved_sum
+    fact_slice=saved_slice
+    fact_loops=saved_loops
+    fact_loop_steps=saved_steps
+    fact_loop_exhausted=saved_exh
+    proof_active=saved_proof
+    result_active=saved_res
+    fact_pending_defers=saved_defers
+    fact_probe_on=saved_probe
+    fact_query=saved_query
+    fact_hull_owner=saved_hull
+    refine_entry=saved_ref
+    fact_call_facts_on=saved_call
+    fact_call_budget=saved_budget
+    fact_policy=saved_pol
+    if exh {
+        loop f_arr in inv.self_arrays {fri_ver_fail_self[f_arr]=true}
+        loop k in [RecInvWord(0)..RecInvWord(inv.tied_pairs.length)) {fri_ver_fail_tied[k]=true}
+        loop k in [RecInvWord(0)..RecInvWord(inv.map_targets.length)) {fri_ver_fail_map[k]=true}
+        return false
+    }
+    fri_ver_fail_self.length =? prev_fail_self and fri_ver_fail_tied.length =? prev_fail_tied and fri_ver_fail_map.length =? prev_fail_map
+}
+
+fri_try_lift_writer_precond=(f:RecInvWord):>bool=>$unsafe {
+    if fact_preconds.has(f) or not fact_precond_can_try(f) or not fact_precond_prepare_callers(f) {return false}
+    let saved_owner=fact_owner
+    let saved_spec=fact_speculating
+    let saved_sum=fact_summary_owner
+    let saved_slice=fact_slice
+    let saved_loops=fact_loops
+    let saved_steps=fact_loop_steps
+    let saved_exh=fact_loop_exhausted
+    let saved_proof=proof_active
+    let saved_res=result_active
+    let saved_defers=fact_pending_defers
+    let saved_probe=fact_probe_on
+    let saved_query=fact_query
+    let saved_hull=fact_hull_owner
+    let saved_ref=refine_entry
+    let saved_call=fact_call_facts_on
+    let saved_budget=fact_call_budget
+    let saved_pol=fact_policy
+    let saved_armed=fact_precond_armed
+    let saved_needed=fact_precond_needed
+    let saved_coll=fact_precond_collecting
+    fact_owner=f
+    fact_speculating=0
+    fact_summary_owner=0
+    fact_loops=[]
+    fact_loop_steps=0
+    fact_loop_exhausted=false
+    proof_active=false
+    result_active=false
+    fact_pending_defers=0
+    fact_probe_on=false
+    fact_query=false
+    fact_policy='RequireStatic'
+    refine_entry=[]
+    fact_call_facts_on=true
+    fact_call_budget=4096
+    fact_precond_armed=false
+    fact_precond_needed=false
+    fact_precond_collecting=true
+    let saved_sites:RecInvWord=dir_sites.length
+    let saved_unprov_len:RecInvWord=fact_call_retry_unproven.length
+    let saved_exact_len:RecInvWord=fact_call_retry_exact.length
+    let state=FactState()
+    if refine_active or refine_owners.has(f) {refine_fact_entry(f @state)}
+    fact_rec_inv_assume_entry(f @state)
+    fact_precond_collect_begin(f @state)
+    fact_slice_prepare(f)
+    fact_capture(RecInvWord(fns.ptr[f].body) @state);
+    let ok=fact_precond_finish_collect(f)
+    if dir_sites.length >? saved_sites {dir_sites.truncate(saved_sites)}
+    loop ui in [saved_unprov_len..RecInvWord(fact_call_retry_unproven.length)) {dir_proven_remove(fact_call_retry_unproven[ui])}
+    if fact_call_retry_unproven.length >? saved_unprov_len {fact_call_retry_unproven.truncate(saved_unprov_len)}
+    loop ei in [saved_exact_len..RecInvWord(fact_call_retry_exact.length)) {exact_marks[fact_call_retry_exact[ei]] &= 231}
+    if fact_call_retry_exact.length >? saved_exact_len {fact_call_retry_exact.truncate(saved_exact_len)}
+    fact_owner=saved_owner
+    fact_speculating=saved_spec
+    fact_summary_owner=saved_sum
+    fact_slice=saved_slice
+    fact_loops=saved_loops
+    fact_loop_steps=saved_steps
+    fact_loop_exhausted=saved_exh
+    proof_active=saved_proof
+    result_active=saved_res
+    fact_pending_defers=saved_defers
+    fact_probe_on=saved_probe
+    fact_query=saved_query
+    fact_hull_owner=saved_hull
+    refine_entry=saved_ref
+    fact_call_facts_on=saved_call
+    fact_call_budget=saved_budget
+    fact_policy=saved_pol
+    fact_precond_armed=saved_armed
+    fact_precond_needed=saved_needed
+    fact_precond_collecting=saved_coll
+    if ok {fact_summary_invalidate(f)}
+    ok
+}
+
+fri_verify_struct=(st:RecInvWord):>bool=>$unsafe {
+    if fact_rec_inv_done.has(st) {return false}
+    fact_rec_inv_done[st]=true
+    if fri_ineligible.has(st) {return false}
+    let inv=FactRecordInv()
+    let f0=RecInvWord(structs.ptr[st].fields)
+    let nf=RecInvWord(structs.ptr[st].nfields)
+    let arr_fields:array<int64>=[]
+    let map_fields:array<int64>=[]
+    loop k in [RecInvWord(0)..nf) {
+        let fnm=RecInvWord(fields.ptr[f0 + k].name)
+        let ft=RecInvWord(fields.ptr[f0 + k].type)
+        if fri_scalar_int_array(ft) and inv.self_arrays.length <? 4 {
+            inv.self_arrays.push(fnm)
+            arr_fields.push(fnm)
+        } else if tkind(fact_type(ft)) =? 'array' {
+            arr_fields.push(fnm)
+        } else if fri_int_map(ft) and map_fields.length <? 4 {
+            map_fields.push(fnm)
+        }
+    }
+    if inv.self_arrays.length =? 0 {return false}
+    loop fa in inv.self_arrays {
+        loop fb in arr_fields {
+            if fa =? fb or inv.tied_pairs.length >=? 8 {continue}
+            inv.tied_pairs.push([fa fb])
+        }
+        loop fm in map_fields {
+            if inv.map_targets.length >=? 4 {break}
+            inv.map_targets.push([fm fa])
+        }
+    }
+    fri_verify_ctors(st @inv)
+    fri_check_map_ast_hygiene(st @inv)
+    if fri_inv_empty(inv) {return false}
+    let writers=fri_writers.get(st)
+    if writers =? none or writers.length =? 0 {
+        fact_rec_invs[st]=inv
+        fact_rec_inv_active=true
+        fri_invalidate_st(st)
+        return true
+    }
+    let lifted_pcs:array<int64>=[]
+    let saved_ctors=fact_constructor_actuals
+    let converged=false
+    loop round in [RecInvWord(0)..3) {
+        if fri_inv_empty(inv) {break}
+        fact_rec_invs[st]=inv
+        fact_rec_inv_active=true
+        fri_invalidate_st(st)
+        fri_ver_fail_self=dict<int64 bool>()
+        fri_ver_fail_tied=dict<int64 bool>()
+        fri_ver_fail_map=dict<int64 bool>()
+        loop w in writers {
+            let wf=w[0]
+            let wpi=w[1]
+            let snap_self=fri_ver_fail_self
+            let snap_tied=fri_ver_fail_tied
+            let snap_map=fri_ver_fail_map
+            if not fri_verify_writer_once(wf wpi st inv) {
+                if not fact_preconds.has(wf) and fri_try_lift_writer_precond(wf) {
+                    fri_ver_fail_self=snap_self
+                    fri_ver_fail_tied=snap_tied
+                    fri_ver_fail_map=snap_map
+                    if fri_verify_writer_once(wf wpi st inv) {
+                        lifted_pcs.push(wf)
+                    } else {
+                        fact_preconds.remove(wf);
+                        fact_summary_invalidate(wf)
+                    }
+                }
+            }
+        }
+        let next=fri_filter_inv(inv)
+        if fri_inv_eq(next inv) {
+            converged=true
+            break
+        }
+        inv=next
+    }
+    fact_constructor_actuals=saved_ctors
+    if converged and not fri_inv_empty(inv) {
+        fact_rec_invs[st]=inv
+        fact_rec_inv_active=true
+        fri_invalidate_st(st)
+        loop lf in lifted_pcs {fact_precond_enqueue_callers(lf)}
+        return true
+    }
+    fact_rec_invs.remove(st);
+    fact_rec_inv_active=fact_rec_invs.length >? 0
+    loop lf in lifted_pcs {
+        fact_preconds.remove(lf);
+        fact_summary_invalidate(lf)
+    }
+    fri_invalidate_st(st)
+    false
+}
+
+fact_rec_inv_try=(f:RecInvWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return false}
+    let cands:array<int64>=[]
+    loop i in [RecInvWord(0)..RecInvWord(fns.ptr[f].params.length)) {
+        let l=RecInvWord(fns.ptr[f].params[i])
+        let st=fri_struct_eligible_shape(RecInvWord(locals.ptr[l].type))
+        if st >? 0 and not fact_rec_inv_done.has(st) and not cands.contains(st) {cands.push(st)}
+    }
+    if cands.length =? 0 {return false}
+    fri_build_graph()
+    let any_new=false
+    loop st in cands {
+        if fri_verify_struct(st) {any_new=true}
+    }
+    any_new
+}

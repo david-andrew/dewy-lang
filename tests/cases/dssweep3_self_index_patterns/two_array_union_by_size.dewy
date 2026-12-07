@@ -1,0 +1,63 @@
+# Two-array union-find (parent + size): both standalone arrays and record-backed.
+
+standalone_uf = (n:int64 a:int64 b:int64):>int => {
+    if n <=? 3 or a <? 0 or a >=? n or b <? 0 or b >=? n return 0
+    let parent = [loop i in [0..n) i]
+    let size:array<int> = fill(1 n)
+    parent[1] = 0
+    size[0] = 2
+
+    let ra = a
+    loop parent[ra] not=? ra { ra = parent[ra] }
+    let cur = a
+    loop cur not=? ra { let nxt = parent[cur]; parent[cur] = ra; cur = nxt }
+
+    let rb = b
+    loop parent[rb] not=? rb { rb = parent[rb] }
+    if ra not=? rb {
+        if size[ra] <? size[rb] { [ra rb] = [rb ra] }
+        parent[rb] = ra
+        size[ra] += size[rb]
+    }
+    let root = parent[parent[b]]
+    size[root]
+}
+
+DSU:type = [
+    parent:array<int64> = []
+    size:array<int> = []
+
+    find_id = (id:int64):>int64 => {
+        let root = id
+        loop parent[root] not=? root { root = parent[root] }
+        let cur = id
+        loop cur not=? root {
+            let nxt = parent[cur]
+            parent[cur] = root
+            cur = nxt
+        }
+        return root
+    }
+
+    unite = (a:int64 b:int64):>bool => {
+        if not (0 <=? a <? parent.length and 0 <=? b <? parent.length) return false
+        let ra = find_id(a)
+        let rb = find_id(b)
+        if ra =? rb return false
+        if size[ra] <? size[rb] { [ra rb] = [rb ra] }
+        parent[rb] = ra
+        size[ra] += size[rb]
+        return true
+    }
+]
+
+record_uf = (n:int64):>int => {
+    if n <=? 3 return 0
+    let uf = DSU[parent=[loop i in [0..n) i] size=fill(1 n)]
+    uf.unite(0 1);
+    uf.unite(1 2);
+    let r = uf.find_id(2)
+    uf.size[r]
+}
+
+printl("{standalone_uf(6 1 2)} {record_uf(6)}")

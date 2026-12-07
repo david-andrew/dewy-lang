@@ -48,6 +48,8 @@ from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
 from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
+from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_assume_entry fact_rec_inv_has_candidate fact_rec_inv_reset fact_rec_inv_try)
+from p"facts_summaries.dewy" import (fact_summary_invalidate)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
 from p"facts_probes.dewy" import (fact_probe_record fact_probe_reusable)
@@ -573,6 +575,7 @@ fact_decide_body=(f:LifeWord):>void=>$unsafe {
         fact_fork_seed(f @state)
     }
     if refine_active or refine_requests.length >? 0 {refine_fact_entry(f @state)}
+    if fact_rec_inv_active {fact_rec_inv_assume_entry(f @state)}
     if fact_precond_collecting {fact_precond_collect_begin(f @state)}
     else if fact_preconds.length >? 0 and fact_preconds.has(f) {fact_precond_assume_entry(f @state)}
     fact_slice_prepare(f)
@@ -894,13 +897,34 @@ facts_finalize=():>void=>$unsafe {
                     fact_terms_reset()
                     if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
                 }
+                let try_rec=fact_policy =? 'RequireStatic' and not fact_probe_on and not wit_collect and not wit_tentative and not errors_only and not dir_obligations and not effect_panics_demanded and fact_rec_inv_has_candidate(f)
                 let try_precond=fact_policy =? 'RequireStatic' and not fact_probe_on and not wit_collect and not wit_tentative and fact_precond_can_try(f)
-                if try_precond {
+                if try_precond or try_rec {
                     fact_precond_armed=true
                     fact_precond_needed=false
                 }
                 fact_decide_body(f)
                 fact_precond_armed=false
+                if try_rec and fact_precond_needed {
+                    if fact_rec_inv_try(f) {
+                        fact_retry_rollback(f saved_sites had_panic)
+                        fact_terms_reset()
+                        if fact_constructor_actuals.length >? 0 {fact_constructor_actuals=dict<int64 array<int64>>()}
+                        try_precond=fact_policy =? 'RequireStatic' and not fact_probe_on and not wit_collect and not wit_tentative and fact_precond_can_try(f)
+                        if try_precond {
+                            fact_precond_armed=true
+                            fact_precond_needed=false
+                        } else {
+                            fact_precond_needed=false
+                        }
+                        fact_decide_body(f)
+                        fact_precond_armed=false
+                    } else if not try_precond {
+                        fact_precond_needed=false
+                        fact_retry_rollback(f saved_sites had_panic)
+                        fact_decide_body(f)
+                    }
+                }
                 if try_precond and fact_precond_needed {
                     fact_precond_needed=false
                     let lifted=false
@@ -909,6 +933,7 @@ facts_finalize=():>void=>$unsafe {
                         fact_precond_collecting=true
                         fact_decide_body(f)
                         if fact_precond_finish_collect(f) {
+                            fact_summary_invalidate(f)
                             fact_retry_rollback(f saved_sites had_panic)
                             fact_precond_armed=true
                             fact_precond_needed=false
@@ -920,6 +945,7 @@ facts_finalize=():>void=>$unsafe {
                             } else {
                                 fact_precond_needed=false
                                 fact_preconds.remove(f);
+                                fact_summary_invalidate(f)
                             }
                         }
                     }
@@ -1116,6 +1142,7 @@ facts_reset=():>void=>{
     fact_init_reset()
     fact_guard_reset()
     fact_precond_reset()
+    fact_rec_inv_reset()
     fact_selector_sources=dict<int64 int64>()
     fact_shape_summaries=dict<int64 int64>()
     fact_summary_shape_mask=0
