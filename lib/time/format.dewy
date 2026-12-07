@@ -35,8 +35,29 @@ _run=(pattern:string at:int64):>int64=>$unsafe {
 _closing=(pattern:string at:int64):>int64=>$unsafe {
     let bytes=pattern as array<uint8>
     let i=at+1
-    loop i <? bytes.length and bytes[i] not=? 39 {i=i+1}
+    if i <? bytes.length and bytes[i] =? 39 {return i}
+    loop i <? bytes.length {
+        if bytes[i] =? 39 {
+            if i+1 <? bytes.length and bytes[i+1] =? 39 {
+                i=i+2
+                continue
+            }
+            return i
+        }
+        i=i+1
+    }
     i
+}
+_quoted=(pattern:string at:int64 close:int64):>string=>$unsafe {
+    if close =? at+1 {return "'"}
+    let bytes=pattern as array<uint8>
+    let out:array<uint8>=[]
+    let i=at+1
+    loop i <? close {
+        out.push(bytes[i])
+        if bytes[i] =? 39 and i+1 <? close and bytes[i+1] =? 39 {i=i+2} else {i=i+1}
+    }
+    str_from_bytes(out)
 }
 _slice=(text:string a:int64 b:int64):>string=>$unsafe {
     let bytes=text as array<uint8>
@@ -161,7 +182,7 @@ render=(p:Parts pattern:string):>string=>$unsafe {
         let b=int64(bytes[at])
         if b =? 39 {
             let close=_closing(pattern at)
-            if close =? at+1 {out="{out}'"} else {out="{out}{_slice(pattern at+1 close)}"}
+            out="{out}{_quoted(pattern at close)}"
             at=close+1
             continue
         }
@@ -363,7 +384,7 @@ read_pattern=(text:string pattern:string leap:bool=false):>Read|ParseError=>$uns
         if b =? 39 {
             let close=_closing(pattern at)
             if close >=? bytes.length {return ParseError["a quote in a pattern closes with a quote"]}
-            let quoted=if close =? at+1 {"'"} else {_slice(pattern at+1 close)}
+            let quoted=_quoted(pattern at close)
             if not _word(@c quoted) {return _bad(text pattern "'{quoted}'")}
             at=close+1
             continue
