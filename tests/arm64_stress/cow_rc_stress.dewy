@@ -1,0 +1,93 @@
+# modes: native native-release
+# ARM64 stress probe: COW acquire-uniqueness handoff, managed elements, and leak check.
+$runtime_checks
+
+Item:type = [tag:string next:Item?]
+
+run_cow = (rounds:int64):>int64 => {
+    let ch = channel<array<int64>>(2)
+    let sch = channel<array<string>>(2)
+    let bch = channel<array<bool packed=uint64>>(2)
+    let ich = channel<Item>(2)
+    let bad = atomic(0)
+
+    concurrent {
+        spawn {
+            loop r in [0..rounds) {
+                let a = [r r + 1 r + 2 r + 3 r + 4 r + 5 r + 6 r + 7]
+                let a2 = a
+                if ch.send(a) is? Unsent<array<int64>> { bad.add(1); }
+                if a2[0] not=? r or a2[7] not=? r + 7 { bad.add(1); }
+
+                let s = ["p-{r}" "q-{r}" "r-{r}" "s-{r}"]
+                let s2 = s
+                if sch.send(s) is? Unsent<array<string>> { bad.add(1); }
+                if s2[0] not=? "p-{r}" or s2[3] not=? "s-{r}" { bad.add(1); }
+
+                let b:array<bool packed=uint64> = fill(false 130)
+                b[r % 130] = true
+                let b2 = b
+                if bch.send(b) is? Unsent<array<bool packed=uint64>> { bad.add(1); }
+                if not b2[r % 130] { bad.add(1); }
+
+                let it = Item["top-{r}" Item["sub-{r}" none]]
+                let it2 = it
+                if ich.send(it) is? Unsent<Item> { bad.add(1); }
+                if it2.tag not=? "top-{r}" { bad.add(1); }
+            }
+            ch.close()
+            sch.close()
+            bch.close()
+            ich.close()
+        }
+        spawn {
+            loop true {
+                let a = ch.receive
+                if a is? Closed break
+                if a is? Canceled break
+                a[0] = -1
+            }
+        }
+        spawn {
+            loop true {
+                let s = sch.receive
+                if s is? Closed break
+                if s is? Canceled break
+                let t = s[0]
+                s[0] = "x-{t}"
+                if not starts_with(s[0] "x-p-") or not starts_with(s[3] "s-") { bad.add(1); }
+            }
+        }
+        spawn {
+            loop true {
+                let b = bch.receive
+                if b is? Closed break
+                if b is? Canceled break
+                b[0] = true
+            }
+        }
+        spawn {
+            loop true {
+                let it = ich.receive
+                if it is? Closed break
+                if it is? Canceled break
+                let t = it.tag
+                it.tag = "m-{t}"
+                if not starts_with(it.tag "m-top-") { bad.add(1); }
+                match it.next {
+                    <none> => { bad.add(1); }
+                    c:Item => { if not starts_with(c.tag "sub-") { bad.add(1); } }
+                }
+            }
+        }
+    }
+    bad.load
+}
+
+main = () => {
+    let w = run_cow(200)
+    let before = alloc_count
+    let bad = run_cow(4000)
+    let leaked = alloc_count - before
+    printl"cow bad={w + bad} leaked_zero={leaked =? 0}"
+}

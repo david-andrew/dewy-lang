@@ -1,0 +1,95 @@
+# modes: native native-release
+# ARM64 stress probe: bounded MPMC, SPSC, and Channel with reserve/drop and string payloads.
+$runtime_checks
+
+Msg:type = [id:int64 text:string]
+
+main = () => {
+    let mpmc_q = mpmc<int64>(1)
+    let mpmc_sum = atomic(0)
+    let mpmc_n:int64 = 2000
+    concurrent {
+        loop p in [0..2) {
+            spawn {
+                loop i in [0..mpmc_n) {
+                    if i % 11 =? 0 {
+                        let drop_r = mpmc_q.reserve
+                        if drop_r is? Closed break
+                        if drop_r is? Canceled break
+                    }
+                    let r = mpmc_q.reserve
+                    if r is? Closed break
+                    if r is? Canceled break
+                    r.send(p * mpmc_n + i + 1)
+                }
+            }
+        }
+        loop c in [0..2) {
+            spawn {
+                let got:int64 = 0
+                loop got <? mpmc_n {
+                    let v = mpmc_q.receive
+                    if v is? Closed break
+                    if v is? Canceled break
+                    mpmc_sum.add(v);
+                    got += 1
+                }
+            }
+        }
+    }
+
+    let [tx rx] = spsc<int64 1>().split
+    let spsc_sum = atomic(0)
+    let spsc_n:int64 = 4000
+    concurrent {
+        spawn {
+            loop i in [1..spsc_n + 1) {
+                if i % 13 =? 0 {
+                    let drop_r = tx.reserve
+                    if drop_r is? Closed break
+                    if drop_r is? Canceled break
+                }
+                let r = tx.reserve
+                if r is? Closed break
+                if r is? Canceled break
+                r.send(i)
+            }
+            tx.close()
+        }
+        spawn {
+            loop true {
+                let v = rx.receive
+                if v is? Closed break
+                if v is? Canceled break
+                spsc_sum.add(v);
+            }
+        }
+    }
+
+    let ch = channel<Msg>(4)
+    let ch_bad = atomic(0)
+    let ch_count = atomic(0)
+    let ch_n:int64 = 2000
+    concurrent {
+        spawn {
+            loop i in [0..ch_n) {
+                if ch.send(Msg[i "msg-{i}"]) is? Unsent<Msg> { ch_bad.add(1); }
+            }
+            ch.close()
+        }
+        loop r in [0..2) {
+            spawn {
+                loop true {
+                    let m = ch.receive
+                    if m is? Closed break
+                    if m is? Canceled break
+                    if m.text not=? "msg-{m.id}" { ch_bad.add(1); }
+                    ch_count.add(1);
+                }
+            }
+        }
+    }
+    let exp_mpmc = (2 * mpmc_n) * (2 * mpmc_n + 1) // 2
+    let exp_spsc = spsc_n * (spsc_n + 1) // 2
+    printl"queues mpmc={mpmc_sum.load =? exp_mpmc} spsc={spsc_sum.load =? exp_spsc} ch={ch_count.load =? ch_n} bad={ch_bad.load}"
+}

@@ -1,0 +1,27 @@
+# modes: native native-release
+# ARM64 stress probe: parallel bit-packed writes, reductions, and managed string arrays.
+$runtime_checks
+
+main = () => {
+    let n:int64 = 4096
+    let bits:array<bool packed=uint64> = [loop i in [0..n) i % 3 =? 0]
+    parallel @b in bits { b = not b }
+    parallel @b in bits { b = not b }
+    let set_count:int64 = 0
+    loop i in [0..n) {
+        if bits[i] { set_count += 1 }
+    }
+    let expected_bits = (n - 1) // 3 + 1
+
+    let squares = [parallel i in [0..n) i * i]
+    let sum_sq:int64 = 0
+    loop v in squares { sum_sq += v }
+    let expected_sq = (n - 1) * n * (2 * n - 1) // 6
+
+    let labels = [parallel i in [0..1024) "item-{i}"]
+    let bad:int64 = 0
+    loop i in [0..1024) {
+        if labels[i] not=? "item-{i}" { bad += 1 }
+    }
+    printl"parallel bits={set_count =? expected_bits} sq={sum_sq =? expected_sq} labels_bad={bad}"
+}

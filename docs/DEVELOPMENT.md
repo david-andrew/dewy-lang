@@ -234,6 +234,14 @@ The compiler cross-builds for Windows x64, macOS ARM64 and Linux ARM64
 (`python3 -m tools.compiler.hosts build`); the `compiler_hosts` check covers
 those builds.
 
+To run the ARM64 concurrency stress suite on real hardware, run
+`python3 -m tools.pi_stress --host pi4 --repeat 50` (add `--probes-only` for
+just the stress probes in `tests/arm64_stress/`, or `-k WORDS` to filter). It
+cross-builds the threaded golden cases and stress probes for `aarch64-linux` in
+debug and release modes, runs each binary up to `--repeat` times (capped by
+`--max-secs`) on the target over SSH, and exits 0 with `SKIP` when the host is
+unreachable.
+
 ## Speed and bench
 
 ```sh

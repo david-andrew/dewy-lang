@@ -1,0 +1,46 @@
+# modes: native native-release
+# ARM64 stress probe: multi-mutex lock_all in opposing orders with total-sum invariant.
+$runtime_checks
+
+main = () => {
+    let m0 = mutex<int64>(1000)
+    let m1 = mutex<int64>(1000)
+    let m2 = mutex<int64>(1000)
+    let m3 = mutex<int64>(1000)
+    let rounds:int64 = 1500
+    let bad = atomic(0)
+
+    concurrent {
+        spawn {
+            loop i in [0..rounds) {
+                let [a b] = @(lock_all(m0 m1)) or_throw
+                a -= 1; b += 1
+            }
+        }
+        spawn {
+            loop i in [0..rounds) {
+                let [b a] = @(lock_all(m1 m2)) or_throw
+                b -= 1; a += 1
+            }
+        }
+        spawn {
+            loop i in [0..rounds) {
+                let [c d] = @(lock_all(m2 m3)) or_throw
+                c -= 1; d += 1
+            }
+        }
+        spawn {
+            loop i in [0..rounds) {
+                let [d a] = @(lock_all(m3 m0)) or_throw
+                d -= 1; a += 1
+                if i % 50 =? 0 {
+                    let [x0 x1 x2 x3] = @(lock_all(m3 m1 m0 m2)) or_throw
+                    if x0 + x1 + x2 + x3 not=? 4000 { bad.add(1); }
+                }
+            }
+        }
+    }
+    let [v0 v1 v2 v3] = @(lock_all(m0 m1 m2 m3)) or_throw
+    let total = v0 + v1 + v2 + v3
+    printl"lock_all total={total} bad={bad.load}"
+}

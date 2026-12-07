@@ -1,0 +1,53 @@
+# modes: native native-release
+# ARM64 stress probe: cancel, within, race, select over channels, and lazy generators across tasks.
+$runtime_checks
+
+gen_range = (lo:int64 hi:int64):>generator<int64> => lazy loop i in [lo..hi) { i }
+
+main = () => {
+    let winner = race(
+        () => { sleep(200ms); 1 }
+        () => { 42 }
+    )
+    let timed = within(10ms () => { sleep(500ms); 99 })
+    let timed_ok = timed is? Timeout
+
+    let c1 = channel<int64>(4)
+    let c2 = channel<int64>(4)
+    let sel_sum = atomic(0)
+    concurrent {
+        spawn {
+            loop i in [1..501) {
+                if c1.send(i) is? Unsent<int64> break
+            }
+            c1.close()
+        }
+        spawn {
+            loop i in [501..1001) {
+                if c2.send(i) is? Unsent<int64> break
+            }
+            c2.close()
+        }
+        spawn {
+            let m = merged(@c1.receive @c2.receive)
+            loop true {
+                let v = m.next
+                if v is? int64 { sel_sum.add(v); }
+                else break
+            }
+        }
+    }
+
+    let gen_sum = atomic(0)
+    concurrent {
+        loop w in [0..4) {
+            spawn {
+                let s:int64 = 0
+                loop v in gen_range(w * 250 + 1 (w + 1) * 250 + 1) { s += v }
+                gen_sum.add(s);
+            }
+        }
+    }
+    let exp = 1000 * 1001 // 2
+    printl"ctrl race={winner =? 42} within={timed_ok} select={sel_sum.load =? exp} gen={gen_sum.load =? exp}"
+}
