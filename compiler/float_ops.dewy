@@ -147,7 +147,12 @@ float_key_obligation=(key:FloatWord what:FloatWord=FK_KEY):>void=>$unsafe {
             return
         }
         let k=nodes.ptr[key].kind
-        if what & FK_EACH =? 0 and (k =? 'tuple' or k =? 'call' and nodes.ptr[key].aux =? 2) {return}
+        if what & FK_EACH =? 0 and (k =? 'tuple' or k =? 'call' and nodes.ptr[key].aux =? 2) {
+            loop c in kids(key) {
+                if key_holds_float(ntype(c)) {float_key_obligation(c what)}
+            }
+            return
+        }
     }
     float_key_unproven(key what)
 }
@@ -184,7 +189,14 @@ float_not_nan=(n:FloatWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'float_lit' {return node_fval(nodes.ptr[n].op_ext) =? node_fval(nodes.ptr[n].op_ext)}
     if k =? 'int_lit' {return true}
-    if k =? 'conv' {return is_int(prune(ntype(FloatWord(nodes.ptr[n].a)))) or float_not_nan(FloatWord(nodes.ptr[n].a))}
+    if k =? 'conv' {
+        let cv=nodes.ptr[n].aux
+        if cv =? int32(int64(CV.int2float)) {return is_int(prune(ntype(FloatWord(nodes.ptr[n].a))))}
+        if cv =? int32(int64(CV.float_)) or cv =? int32(int64(CV.explicit_copy)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.quantity_const)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.none_)) {
+            return float_not_nan(FloatWord(nodes.ptr[n].a))
+        }
+        return false
+    }
     if k =? 'unary' and (node_op(nodes.ptr[n].op_ext) =? int32(59) or node_op(nodes.ptr[n].op_ext) =? int32(58)) {return float_not_nan(FloatWord(nodes.ptr[n].a))}
     false
 }
@@ -379,7 +391,7 @@ ff_get=(n:FloatWord):>FR=>$unsafe {
     if l >? 0 {
         let r=ff_env.get(l)
         if r not=? none {return r}
-        return ff_top()
+        return ff_top_for(ff_is_f32(ntype(n)))
     }
     # (a global, a variable of the function around this one, a loop's element, a variable
     # written through a reference or by a closure: what it holds may come from outside)
@@ -540,10 +552,10 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
             return r
         }
     }
-    let x=if args.length >? 0 {args[0]} else {ff_top()}
+    let x=if args.length >? 0 {args[0]} else {ff_enter()}
     let nan=false
     let inf=false
-    let r=ff_top()
+    let r=FR((-__INF) __INF)
     if name =? "log" or name =? "log2" or name =? "log10" {
         nan=x.lo <? 0.0
         inf=ff_may_zero(x)
@@ -570,6 +582,45 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
     else if name =? "tanh" {
         r=FR((-1.0) 1.0)
     }
+    else if name =? "abs" and args.length =? 1 {
+        r=if x.lo >=? 0.0 {FR(x.lo x.hi)} else {FR(0.0 max((-x.lo) x.hi))}
+    }
+    else if name =? "min" and args.length >=? 2 {
+        let lo=args[0].lo
+        let hi=args[0].hi
+        loop i in [1..args.length) {
+            lo=min(lo args[i].lo)
+            hi=min(hi args[i].hi)
+        }
+        r=FR(lo hi)
+    }
+    else if name =? "max" and args.length >=? 2 {
+        let lo=args[0].lo
+        let hi=args[0].hi
+        loop i in [1..args.length) {
+            lo=max(lo args[i].lo)
+            hi=max(hi args[i].hi)
+        }
+        r=FR(lo hi)
+    }
+    else if name =? "trunc" and args.length =? 1 {
+        let lo=if x.lo =? -__INF {-__INF} else if x.lo =? __INF {__INF} else if x.lo >=? 0.0 {max(0.0 x.lo - 1.0)} else {x.lo}
+        let hi=if x.hi =? __INF {__INF} else if x.hi =? -__INF {-__INF} else if x.hi <=? 0.0 {min(0.0 x.hi + 1.0)} else {x.hi}
+        r=FR(lo hi)
+    }
+    else if name =? "sign" and args.length =? 1 {
+        r=FR((-1.0) 1.0)
+    }
+    else if name =? "atan" and args.length =? 1 {
+        r=FR((-2.0) 2.0)
+    }
+    else if name =? "atan2" and args.length =? 2 {
+        nan=ff_may_inf(args[0]) and ff_may_inf(args[1])
+        r=FR((-4.0) 4.0)
+    }
+    else if name =? "radians" and args.length =? 1 {
+        r=FR(x.lo * 0.017453292519943295 x.hi * 0.017453292519943295)
+    }
     else if name =? "floor" and args.length =? 1 {
         let lo=if x.lo =? -__INF {-__INF} else if x.lo =? __INF {__INF} else {max((-FF_MAX) x.lo - 1.0)}
         r=FR(lo x.hi)
@@ -582,7 +633,7 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
         let lo=if x.lo =? -__INF {-__INF} else if x.lo =? __INF {__INF} else {max((-FF_MAX) x.lo - 1.0)}
         let hi=if x.hi =? __INF {__INF} else if x.hi =? -__INF {-__INF} else {min(FF_MAX x.hi + 1.0)}
         r=FR(lo hi m & FF_NAN =? 0 and x.nan)
-        if m & FF_INF not=? 0 {r=ff_finite(r)}
+        if m & FF_INF not=? 0 {r=ff_finite_for(r ff_is_f32(ntype(n)))}
         return r
     }
     else if name =? "clamp" and args.length =? 3 {
@@ -593,22 +644,13 @@ ff_math=(n:FloatWord name:string args:array<FR>):>FR=>$unsafe {
         }
     }
     else {
-        # (another library function: NaN in, NaN out, and those that make one from numbers; one
-        # given no float, as a parser, gives a value entering the scope)
-        r=ff_top()
-        let floats=false
-        loop a in args {
-            if a.nan {r.nan=true}
-        }
-        loop c in kids(n) {
-            if ff_float(c) {floats=true}
-        }
-        if not floats or name =? "fmod" or name =? "remainder" or name =? "log1p" or name =? "acosh" or name =? "atanh" or name =? "to_float" or name =? "float" {r.nan=true}
-        return r
+        # (any other library function may return NaN or infinity, including parsers,
+        # bit-casts, mod/fract/lerp/remap/hypot, and statistics)
+        return ff_enter()
     }
     if nan and m & FF_NAN not=? 0 {ff_obligation(n FF_NAN "`{name}` produces no NaN")}
     if inf and m & FF_INF not=? 0 {ff_obligation(n FF_INF "`{name}` produces no infinity")}
-    if m & FF_INF not=? 0 {r=ff_finite(r)}
+    if m & FF_INF not=? 0 {r=ff_finite_for(r ff_is_f32(ntype(n)))}
     r.nan=m & FF_NAN =? 0 and nan
     loop a in args {
         if a.nan and m & FF_NAN =? 0 {r.nan=true}
@@ -658,6 +700,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         let uop=node_op(nodes.ptr[n].op_ext)
         if uop =? int32(59) and t >? 0 and is_float(t) {return FR((-a.hi) (-a.lo) a.nan)}
         if uop =? int32(58) and t >? 0 and is_float(t) {return a}
+        if ff_float_or_opt(t) {return ff_enter()}
         return ff_top()
     }
     if k =? 'binary' {
@@ -671,6 +714,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         }
         if arith and (op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'slash') {return ff_arith(n op a b ff_is_f32(t))}
         if arith and op =? 'caret' {return ff_math(n "pow" [a b])}
+        if ff_float_or_opt(t) {return ff_enter()}
         return ff_top()
     }
     if k =? 'conv' {return ff_conv(n)}
@@ -685,16 +729,35 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         ff_refine(kid(n 0) true)
         return ff_top()
     }
-    if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(int64(IN.sqrt)) or nodes.ptr[n].aux =? int32(int64(IN.fabs))) {
+    if k =? 'intrinsic' and nkids(n) >? 0 and (nodes.ptr[n].aux =? int32(int64(IN.sqrt)) or nodes.ptr[n].aux =? int32(int64(IN.fabs)) or nodes.ptr[n].aux =? int32(int64(IN.floor_)) or nodes.ptr[n].aux =? int32(int64(IN.ceil_)) or nodes.ptr[n].aux =? int32(int64(IN.fmin)) or nodes.ptr[n].aux =? int32(int64(IN.fmax))) {
+        let aux=nodes.ptr[n].aux
         let a=ff_eval(kid(n 0))
-        if nodes.ptr[n].aux =? int32(int64(IN.fabs)) {
+        if aux =? int32(int64(IN.fabs)) {
             if a.lo >=? 0.0 {return a}
             return FR(0.0 max((-a.lo) a.hi) a.nan)
+        }
+        if aux =? int32(int64(IN.floor_)) {
+            let lo=if a.lo =? -__INF {-__INF} else if a.lo =? __INF {__INF} else {max((-FF_MAX) a.lo - 1.0)}
+            return FR(lo a.hi a.nan)
+        }
+        if aux =? int32(int64(IN.ceil_)) {
+            let hi=if a.hi =? __INF {__INF} else if a.hi =? -__INF {-__INF} else {min(FF_MAX a.hi + 1.0)}
+            return FR(a.lo hi a.nan)
+        }
+        if (aux =? int32(int64(IN.fmin)) or aux =? int32(int64(IN.fmax))) and nkids(n) >=? 2 {
+            let b=ff_eval(kid(n 1))
+            if aux =? int32(int64(IN.fmin)) {return FR(min(a.lo b.lo) min(a.hi b.hi) a.nan or b.nan)}
+            return FR(max(a.lo b.lo) max(a.hi b.hi) a.nan or b.nan)
         }
         a=ff_use(kid(n 0) a)
         let m=ff_mode_at(nodes.ptr[n].pos)
         if a.lo <? 0.0 and m & FF_NAN not=? 0 {ff_obligation(n FF_NAN "the square root's operand is not negative")}
         return FR(0.0 ff_end(sqrt(max(a.hi 0.0)) __INF) m & FF_NAN =? 0 and (a.nan or a.lo <? 0.0))
+    }
+    if k =? 'intrinsic' and (nodes.ptr[n].aux =? int32(int64(IN.zeroed)) or nodes.ptr[n].aux =? int32(int64(IN.default_init))) {
+        ff_children(n)
+        if t >? 0 and is_float(t) {return FR(0.0 0.0)}
+        return ff_top()
     }
     if k =? 'call' and nodes.ptr[n].sym >? 0 {
         let args:array<FR>=[]
@@ -723,14 +786,14 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         if not ff_float_or_opt(t) {return ff_top()}
         if decl >? 0 and pos_in_lib(nodes.ptr[decl].pos) {
             let name=name_of(FloatWord(nodes.ptr[decl].name))
-            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "asin" or name =? "acos" or name =? "pow" or name =? "tanh" or name =? "floor" or name =? "ceil" or name =? "round" or name =? "clamp" {
+            if name =? "log" or name =? "log2" or name =? "log10" or name =? "exp" or name =? "sin" or name =? "cos" or name =? "tan" or name =? "asin" or name =? "acos" or name =? "pow" or name =? "tanh" or name =? "floor" or name =? "ceil" or name =? "round" or name =? "clamp" or name =? "abs" or name =? "min" or name =? "max" or name =? "trunc" or name =? "sign" or name =? "atan" or name =? "atan2" or name =? "radians" {
                 loop i in 0.. and c in kids(n) {
                     if ff_float(c) {args[i]=ff_use(c args[i])}
                 }
             }
             return ff_math(n name args)
         }
-        if decl >? 0 and scope not=? 0 {
+        if decl >? 0 and scope not=? 0 and ff_float(n) {
             let hi=if scope & FF_INF not=? 0 {ff_max_for(ff_is_f32(t))} else {__INF}
             return FR((-hi) hi scope & FF_NAN =? 0)
         }
@@ -741,7 +804,7 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         ff_children(n)
         return ff_enter()
     }
-    if (k =? 'field' or k =? 'index') and t >? 0 and is_float(t) {
+    if (k =? 'field' or k =? 'index') and ff_float_or_opt(t) {
         ff_children(n)
         let key=ff_field_key(n)
         if key not=? 0 {
@@ -751,11 +814,31 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         return ff_enter()
     }
     if k =? 'vardecl' {
-        let r=ff_eval(FloatWord(nodes.ptr[n].b))
+        let init=FloatWord(nodes.ptr[n].b)
+        if nkids(n) >? 0 and not has_flag(n NF_GLOBAL) {
+            if init >? 0 and nodes.ptr[init].kind =? 'tuple' and nkids(init) =? nkids(n) {
+                loop i in [0..nkids(n)) {
+                    let elem=ff_eval(kid(init i))
+                    let dst=kid(n i)
+                    if nodes.ptr[dst].kind =? 'hole' {continue}
+                    let bl=FloatWord(nodes.ptr[dst].sym)
+                    if bl >? 0 and ff_tracked(bl) and ff_float_or_opt(FloatWord(locals.ptr[bl].type)) {ff_env[bl]=elem}
+                }
+                return ff_top()
+            }
+            ff_eval(init);
+            loop dst in kids(n) {
+                if nodes.ptr[dst].kind =? 'hole' {continue}
+                let bl=FloatWord(nodes.ptr[dst].sym)
+                if bl >? 0 and ff_tracked(bl) and ff_float_or_opt(FloatWord(locals.ptr[bl].type)) {ff_env[bl]=ff_enter()}
+            }
+            return ff_top()
+        }
+        let r=ff_eval(init)
         let l=FloatWord(nodes.ptr[n].sym)
         if nkids(n) =? 0 and not has_flag(n NF_GLOBAL) and ff_tracked(l) and t >=? 0 {
             let lt=FloatWord(locals.ptr[l].type)
-            if lt >? 0 and is_float(lt) {ff_env[l]=r}
+            if lt >? 0 and ff_float_or_opt(lt) {ff_env[l]=r}
         }
         return r
     }
@@ -780,11 +863,13 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         return ff_hull(y z)
     }
     if k =? 'while_' or k =? 'for_' {
-        # (the loop runs any number of times: what it assigns is unknown in it and after it)
+        # (the loop runs zero or more times: what it assigns is unknown in it and after it,
+        # and any NaN or infinity held before the loop may survive the zero-trip path)
         ff_forget_assigned(n)
+        let before_loop=ff_env
         # (a loop's variable holds elements: they enter)
         let lv=if k =? 'for_' {FloatWord(nodes.ptr[n].sym)} else {0}
-        if lv >? 0 and lv <? locals.length and ff_tracked(lv) and FloatWord(locals.ptr[lv].type) >? 0 and is_float(FloatWord(locals.ptr[lv].type)) {ff_env[lv]=ff_enter()}
+        if lv >? 0 and lv <? locals.length and ff_tracked(lv) and FloatWord(locals.ptr[lv].type) >? 0 and ff_float_or_opt(FloatWord(locals.ptr[lv].type)) {ff_env[lv]=ff_enter()}
         # Only a literal inventory supplies rational element bounds. O(elements),
         # demanded by this float-policy walk; other rational arrays stay unbounded.
         if lv >? 0 and FloatWord(locals.ptr[lv].flags) & (LF_CAPTURED | LF_ADDR | LF_ALIAS | LF_ELEMALIAS | LF_SOAELEM | LF_CAPTURE) =? 0 and (ff_tracked(lv) or FloatWord(locals.ptr[lv].flags) & LF_VALUEITER not=? 0) and bundled_rational_type(FloatWord(locals.ptr[lv].type)) {
@@ -796,7 +881,9 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
             }
         }
         ff_children(n)
+        if lv >? 0 {ff_env.remove(lv);}
         ff_forget_assigned(n)
+        ff_join(before_loop)
         return ff_top()
     }
     if k =? 'block' {
@@ -822,15 +909,18 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
     }
     let mask=isolation_children(k)
     if mask <? 0 or k =? 'lambda' {
-        ff_env=dict<int64 FR>()
+        ff_forget_all()
+        if ff_float_or_opt(t) {return ff_enter()}
         return ff_top()
     }
     if k =? 'coalesce' and ff_float_or_opt(t) {
         # (`x ?? y`: either one, as a parsed `to_float(s) ?? 0.0` may be NaN)
         ff_forget_assigned(n)
+        let before_c=ff_env
         let a=ff_eval(FloatWord(nodes.ptr[n].a))
         let b=ff_eval(FloatWord(nodes.ptr[n].b))
         ff_forget_assigned(n)
+        ff_join(before_c)
         return ff_hull(a b)
     }
     if k =? 'unwrap' or k =? 'narrow' {
@@ -917,14 +1007,23 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         if has_val {return val}
         return ff_top()
     }
+    if k =? 'none_lit' {return ff_top()}
+    if k =? 'cast' {
+        ff_eval(FloatWord(nodes.ptr[n].a));
+        if ff_float_or_opt(t) {return ff_enter()}
+        return ff_top()
+    }
     if k =? 'and_' or k =? 'or_' or k =? 'coalesce' or k =? 'arm' {
         # (evaluated on some paths only: what they assign is unknown after them)
         ff_forget_assigned(n)
+        let before_p=ff_env
         ff_children(n)
         ff_forget_assigned(n)
+        ff_join(before_p)
         return ff_top()
     }
     ff_children(n)
+    if ff_float_or_opt(t) {return ff_enter()}
     ff_top()
 }
 ff_diverges=(n:FloatWord):>bool=>$unsafe {
@@ -966,17 +1065,33 @@ ff_assign=(n:FloatWord):>FR=>$unsafe {
         if float and nodes.ptr[n].aux =? 0 {
             let arith=if op =? 'pluseq' {Tok.plus} else if op =? 'minuseq' {Tok.minus} else if op =? 'stareq' {Tok.star} else if op =? 'slasheq' {Tok.slash} else {Tok.eof}
             if arith not=? 'eof' {r=ff_arith(n arith old b ff_is_f32(t))}
+            else {r=ff_enter()}
         }
+        else if ff_float_or_opt(t) {r=ff_enter()}
     }
     let l=ff_local(target)
     if l >? 0 {
-        if float {ff_env[l]=r}
+        if ff_float_or_opt(t) {ff_env[l]=r}
         else {ff_env.remove(l);}
         ff_forget_fields(l)
     }
     let key=ff_field_key(target)
     if key not=? 0 {ff_env.remove(key);}
     r
+}
+# Clear tight bounds for all tracked locals, keeping any possible NaN or infinity.
+ff_forget_all=():>void=>{
+    if ff_env.length =? 0 {return}
+    let kept=dict<int64 FR>()
+    let top=ff_top()
+    loop [l r] in ff_env {
+        if l <? (FloatWord(1) << 32) and (r.nan or ff_may_inf(r)) {
+            let lo=if ff_may_inf(r) {-__INF} else {top.lo}
+            let hi=if ff_may_inf(r) {__INF} else {top.hi}
+            kept[l]=FR(lo hi r.nan or top.nan)
+        }
+    }
+    ff_env=kept
 }
 # Every tracked local assigned inside n forgets its bounds.
 ff_forget_assigned=(n:FloatWord):>void=>$unsafe {
@@ -985,10 +1100,15 @@ ff_forget_assigned=(n:FloatWord):>void=>$unsafe {
     if k =? 'assign' {
         let l=ff_local(FloatWord(nodes.ptr[n].a))
         if l >? 0 {
-            # (one that may hold an entering NaN still may)
-            let nan=ff_env.has(l) and ff_env[l].nan
+            # (one that may hold an entering NaN or infinity still may)
+            let had=ff_env.get(l)
             ff_env.remove(l);
-            if nan {ff_env[l]=ff_enter()}
+            if had not=? none and (had.nan or ff_may_inf(had)) {
+                let top=ff_top()
+                let lo=if ff_may_inf(had) {-__INF} else {top.lo}
+                let hi=if ff_may_inf(had) {__INF} else {top.hi}
+                ff_env[l]=FR(lo hi had.nan or top.nan)
+            }
             ff_forget_fields(l)
         }
         let key=ff_field_key(FloatWord(nodes.ptr[n].a))
@@ -1104,7 +1224,11 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
             if known not=? none and not ff_may_inf(known) {return known}
             let a=FloatWord(nodes.ptr[n].a)
             let ak=nodes.ptr[a].kind
-            if ak =? 'int_lit' {return FR(float64(nodes.ptr[a].ival) float64(nodes.ptr[a].ival))}
+            if ak =? 'int_lit' {
+                let r=FR(float64(nodes.ptr[a].ival) float64(nodes.ptr[a].ival))
+                if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
+                return r
+            }
             if ntype(a) not=? T_MATH_INT and is_int(ntype(a)) {
                 let st=refine_storage(a ntype(a))
                 let b=ref_interval(st fact_domain(st))
@@ -1120,6 +1244,7 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
             if ff_is_f32(ntype(n)) {return ff_round_f32(r)}
             return r
         }
+        if nodes.ptr[n].aux =? int32(int64(CV.bits)) {return FR((-__INF) __INF)}
         return ff_eval_pure(FloatWord(nodes.ptr[n].a))
     }
     let l=ff_local(n)
@@ -1149,7 +1274,7 @@ ff_bound=(x0:FloatWord op:Tok other:FR ordered:bool):>void=>$unsafe {
         let lt=FloatWord(locals.ptr[l].type)
         if lt <=? 0 or not is_float(lt) {return}
     }
-    let r=ff_env.get(l) ?? ff_top()
+    let r=ff_env.get(l) ?? ff_top_for(ff_is_f32(ntype(x)))
     if ordered and r.nan {
         r.nan=false
         ff_env[l]=r
@@ -1261,6 +1386,8 @@ ff_conv=(n:FloatWord):>FR=>$unsafe {
         else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {ff_int_obligation(n prune(to) x)}
         return ff_top()
     }
+    if (cv =? int32(int64(CV.opt)) or cv =? int32(int64(CV.explicit_copy)) or cv =? int32(int64(CV.refinement)) or cv =? int32(int64(CV.quantity_const)) or cv =? int32(int64(CV.promote)) or cv =? int32(int64(CV.none_))) and ff_float_or_opt(ntype(a)) {return x}
+    if ff_float_or_opt(to) {return ff_enter()}
     ff_top()
 }
 # The range a float must lie in to convert to integer type `to` (an `int`: finite).
