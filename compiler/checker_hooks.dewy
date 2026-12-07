@@ -19,7 +19,7 @@ from p"script_locals.dewy" import (script_local_names)
 from p"checks_stmt_hooks.dewy" import (zonk_local_error)
 from p"type_ops.dewy" import (zonk)
 from p"definite_walk.dewy" import (da_record)
-from p"decimal_ops.dewy" import (decimal_assign_begin decimal_binding_type decimal_check_body decimal_local decimal_local_record decimal_quantity_start decimal_wants)
+from p"decimal_ops.dewy" import (decimal_assign_begin decimal_binding_type decimal_check_body decimal_const_after_decl decimal_const_before_decl decimal_local decimal_local_record decimal_quantity_start decimal_wants)
 from p"growth_ops.dewy" import (growth_assign growth_decl_after growth_decl_before)
 from p"ide_index.dewy" import (ide_hint_local)
 from p"string_domain_ops.dewy" import (int_domain_declare string_domain_declare)
@@ -27,6 +27,7 @@ from p"ast.jo" import (kid nkids nodes)
 from p"pcheck_drive.dewy" import (pc_try)
 from p"sibling_ops.dewy" import (sibling_annotated sibling_binding sibling_establish sibling_flow_end sibling_flow_loops sibling_flow_start sibling_scalar sibling_statement sibling_syntax_type)
 from p"checker_state.dewy" import (psite_begin psite_end)
+from p"checker_types.dewy" import (ident_cold_flags)
 from p"nd_result_shapes.dewy" import (nd_result_binding)
 from p"checker_generators.dewy" import (gen_after_decl)
 # Demand-driven checker hooks and pending body execution.
@@ -64,6 +65,8 @@ decl_quantity_literal=(s:int64 t:int64):>int64=>$unsafe {
     if wanted not=? t {nodes.ptr[s].b=int32(coerce(HKWord(nodes.ptr[s].b) wanted))}
     wanted
 }
+decl_decimal_const_before=(s:int64 b0:int64):>int64=>decimal_const_before_decl(s b0)
+decl_decimal_const_after=(s:int64 l:int64 t:int64 handle:int64):>bool=>decimal_const_after_decl(s l t handle)
 decl_after=(s:int64 l:int64 t:int64 code:int64):>void=>$unsafe {
     if code =? 1 {growth_decl_before(s)}
     else if code =? 3 {sibling_establish(l)}
@@ -113,9 +116,14 @@ check_init_now=(k:int64):>void=>$unsafe {
     let saved_block=sibling_block
     let saved_index=sibling_index
     sibling_block=body
+    let had_dc=ident_cold_flags >=? 0 and (ident_cold_flags & 64) not=? 0
+    if had_dc {ident_cold_flags &= ~64}
     loop j in [0..nkids(body)) {
         sibling_index=j
         check_stmt(kid(body j))
+    }
+    if ident_cold_flags >=? 0 {
+        if had_dc {ident_cold_flags |= 64} else {ident_cold_flags &= ~64}
     }
     sibling_block=saved_block
     sibling_index=saved_index

@@ -3,7 +3,7 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_scope_symbols.dewy" import (new_local scope_reset sym_mark_now sym_reclaim)
 
 from p"node_store.dewy" import Node
-from p"checker_types.dewy" import TypeInfo
+from p"checker_types.dewy" import (TypeInfo ident_cold_flags)
 from p"checker_state.dewy" import (FnInst FnCtx Local CheckerScope live_body_indexes live_body_user_globals live_body_global_mod psite_begin psite_end)
 from p"type_inference.dewy" import (tu_prune tu_has_var tu_unify)
 from p"type_constructors.dewy" import tb_mk_var
@@ -212,7 +212,12 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     live_body_user_globals=0
     live_body_global_mod=-1
     let saved_pf=psite_begin(f)
+    let had_dc=ident_cold_flags >=? 0 and (ident_cold_flags & 64) not=? 0
+    if had_dc {ident_cold_flags &= ~64}
     body_expression(f decl)
+    if ident_cold_flags >=? 0 {
+        if had_dc {ident_cold_flags |= 64} else {ident_cold_flags &= ~64}
+    }
     let dv_nest=cb_nested_vars - nv0
     let db_nest=cb_nested_binds - nb0
     let de_nest=cb_nested_exposed - ne0

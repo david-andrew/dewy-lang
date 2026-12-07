@@ -7,9 +7,9 @@ from p"integer_list_inference.dewy" import (empty_dict_hint list_local_hint list
 from p"checker_assignment_decls.dewy" import (decl_observed)
 from p"checker_scope_symbols.dewy" import (new_local)
 
-from p"checker_hooks.dewy" import (decl_annotated decl_sibling decl_literal decl_quantity_literal decl_after)
+from p"checker_hooks.dewy" import (decl_annotated decl_decimal_const_after decl_decimal_const_before decl_sibling decl_literal decl_quantity_literal decl_after)
 from p"node_store.dewy" import (Node node_aux2 node_op node_when_known)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK tb_prim_hi tb_prim_types tf_nd_seen)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_struct_defaults_flag ident_cold_flags tb_prim_hi tb_prim_types tf_nd_seen)
 from p"source_types.dewy" import SrcFile
 from p"checker_state.dewy" import (Local FnCtx StatementWatch cd_bang_flag_p cd_names_p lambda_self_node lambda_self_name lambda_self_pos pending_set_node)
 from p"type_inference.dewy" import (tu_prune tu_targ)
@@ -354,10 +354,32 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let tk_for:VWord=-1
     let tk:TK='void_'
     let b0=sb0
+    let dec_const:VWord=0
     if b0 not=? 0 {
         # (growth's reading of the value starts here: a whole literal start is noted, and
         # a loop carrying an exact binding, or a reading left over, asks the host)
         let ik=vd_nodes[0].ptr[b0].kind
+        if dewy {
+            if not typed {
+                let dc_try=ik =? 'float_lit' or ik =? 'record_lit'
+                if not dc_try {
+                    if (ident_cold_flags >? 0 and (ident_cold_flags & 64) not=? 0) or vd_watch[0].decimal_consts >? 0 {
+                        dc_try=ik =? 'ident' or ik =? 'field' or ik =? 'unary' or ik =? 'binary' or ik =? 'call'
+                    }
+                    if not dc_try and decimal_struct_defaults_flag {
+                        dc_try=ik =? 'index' or ik =? 'call' or ik =? 'ident'
+                    }
+                    if not dc_try {
+                        if ik =? 'unary' {dc_try=vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].a)].kind =? 'float_lit'}
+                        else if ik =? 'binary' {dc_try=vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].a)].kind =? 'float_lit' or vd_nodes[0].ptr[VWord(vd_nodes[0].ptr[b0].b)].kind =? 'float_lit'}
+                        else if ik =? 'call' and vd_nodes[0].ptr[b0].nlist =? 2 {dc_try=vd_nodes[0].ptr[vd_kid(b0 0)].kind =? 'float_lit' or vd_nodes[0].ptr[vd_kid(b0 1)].kind =? 'float_lit'}
+                    }
+                }
+                if dc_try {dec_const=decl_decimal_const_before(s b0)}
+            } else if decimal_struct_defaults_flag and (ik =? 'index' or ik =? 'call' or ik =? 'ident') {
+                dec_const=decl_decimal_const_before(s b0)
+            }
+        }
         let b1=b0
         if vd_growth_pending[0] not=? 0 or (not typed and (ik =? 'float_lit' or (dewy and (vd_watch[0].growth >? 0 or vd_decimal_cached[0] not=? 0) and vd_context[0] >=? 0 and vd_contexts[0].ptr[vd_context[0]].loop_depth >? 0))) {
             decl_after(s 0 0 1)
@@ -519,12 +541,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
     }
     if tk =? 'void_' or tk =? 'null_' or tk =? 'typeval' or tk =? 'module' {vd_bad_type_error(s t tk)}
     let l=new_local(VWord(vd_nodes[0].ptr[s].name) t pos)
+    let is_dec_const=false
+    if dec_const not=? 0 {is_dec_const=decl_decimal_const_after(s l t dec_const)}
     if vd_sibling_pending[0].length >? 0 {decl_after(s l t 3)}
     if vd_flow_next[0] not=? 0 {vd_flow_local[0]=l}
     if dewy and not typed and tk =? 'array' and list_sites.length >? 0 and list_sites.has(pos) {decl_after(s l t 4)}
-    if literal_init and (tk =? 'struct_' or tk =? 'quantity' or vd_watch[0].decimal_adapted >? 0) {decl_after(s l t 4)}
+    if not is_dec_const and literal_init and (tk =? 'struct_' or tk =? 'quantity' or vd_watch[0].decimal_adapted >? 0) {decl_after(s l t 4)}
     if dewy and not typed and tk =? 'struct_' and vd_watch[0].decimals >? 0 {decl_after(s l t 15)}
-    if vd_growth_pending[0] not=? 0 or (dewy and not typed and tk =? 'struct_' and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
+    if vd_growth_pending[0] not=? 0 or (not is_dec_const and dewy and not typed and tk =? 'struct_' and VWord(vd_nodes[0].ptr[s].flags) & 262144 =? 0) {decl_after(s l t 5)}
     let sn2=vd_nodes[0].ptr + s
     let b=VWord(sn2[0].b)
     if unit not=? 0 or (b not=? 0 and vd_watch[0].quaternions >? 0) {vd_post_rare(s l b unit)}
@@ -543,5 +567,9 @@ vd_decl=(s:VWord):>void=>$unsafe {
     }
     if need_tail {
         vd_post_tail(s l t tk b sfl typed dewy unset saux2)
+    }
+    if is_dec_const {
+        vd_nodes[0][s].kind='block'
+        vd_nodes[0][s].nlist=0
     }
 }

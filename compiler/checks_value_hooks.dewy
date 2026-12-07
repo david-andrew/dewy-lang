@@ -63,7 +63,7 @@ from p"util.jo" import (err_notes files intern name_of pos_file)
 from p"source_warnings.dewy" import (warn)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"mixed_sign_compare.dewy" import (mixed_sign_compare)
-from p"node_store.dewy" import (node_aux2 node_with_aux2)
+from p"node_store.dewy" import (node_aux2 node_sval node_with_aux2 node_with_sval)
 from p"effect_control.dewy" import effect_callback_error
 from p"type_constructors.dewy" import (tb_packed_seen)
 
@@ -279,7 +279,17 @@ unary_quantity=(n:int64 expected:int64 literal:bool):>int64=>{
 unary_overload=(n:int64):>int64=>{
     op_overload(n "-")
 }
-unary_exact=(n:int64):>int64=>{
+unary_exact=(n:int64):>int64=>$unsafe {
+    if nodes.ptr[n].kind =? 'float_lit' {
+        let sv=ValueHookWord(node_sval(nodes.ptr[n].op_ext))
+        if sv not=? 0 {
+            let s=name_of(sv)
+            let bytes=s as array<uint8>
+            let neg=if bytes.length >? 0 and bytes[0] =? b'-' {s[1..)} else {"-{s}"}
+            nodes.ptr[n].op_ext=node_with_sval(nodes.ptr[n].op_ext int32(intern(neg)))
+        }
+        return ValueHookWord(nodes.ptr[n].type)
+    }
     exact_int_result(n)
 }
 unary_error=(n:int64 at:int64 code:int64):>void=>$unsafe {

@@ -103,6 +103,8 @@ def isolate_hooks(modules):
         'decl_sibling': ('s:int64 t:int64 code:int64', 's t code', 'int64'),
         'decl_literal': ('s:int64', 's', 'int64'),
         'decl_quantity_literal': ('s:int64 t:int64', 's t', 'int64'),
+        'decl_decimal_const_before': ('s:int64 b0:int64', 's b0', 'int64'),
+        'decl_decimal_const_after': ('s:int64 l:int64 t:int64 handle:int64', 's l t handle', 'bool'),
         'decl_after': ('s:int64 l:int64 t:int64 code:int64', 's l t code', 'void'),
     })
 

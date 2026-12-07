@@ -6,7 +6,7 @@ from p"checker_types.dewy" import (TypeInfo TK)
 from p"checker_state.dewy" import (Local Global FnInst FnCtx live_body_user_globals live_body_global_mod)
 from p"type_inference.dewy" import tu_prune
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_effects xl_exact_measure xl_last)
-from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error ident_self_use)
+from p"checks_ident_hooks.dewy" import (ident_ide_ref ident_capture ident_const_view ident_decimal_const_global ident_decimal_const_local ident_ensure_global ident_quantity ident_early_use ident_decimal_use ident_path_alias ident_constant ident_function ident_type_value ident_bare_value ident_type_use ident_error ident_self_use)
 # A name read as a value, once its binding is found: a local (narrowed, captured and
 # marked read), a global (initialized on demand, its first-use order and narrowed
 # paths), a constant, a function, a type or a module; then bare function values and
@@ -133,7 +133,7 @@ xj_local=(n:XJWord l00:XJWord views:bool):>XJWord=>$unsafe {
 # A bypass returns directly: an owner already published the result.
 CheckerIdentResult:type=[type:int64 bypass:bool]
 # A global read (frozen FK_INIT ordinal 4). Returns -1 for a bypassed quantity constant.
-xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool @bypass:bool):>XJWord=>$unsafe {
+xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool dec_consts:bool @bypass:bool):>XJWord=>$unsafe {
     let pos=xj_nodes[0].ptr[n].pos
     if xj_globals[0].ptr[g].state not=? 2 {ident_ensure_global(g pos)}
     let c=xj_context[0]
@@ -159,6 +159,13 @@ xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool @bypass:bool):>XJWord
     if d not=? 0 and xj_nodes[0].ptr[d].pos >? pos and xj_contexts[0].ptr[c].parent <? 0 and xj_fns[0].ptr[XJWord(xj_contexts[0].ptr[c].inst)].kind =? 4 and not xj_test_mode[0] {
         ident_early_use(n g)
     }
+    if dec_consts and n not=? xj_assign_root[0] {
+        let dc=ident_decimal_const_global(n g expected)
+        if dc >=? 0 {
+            bypass=true
+            return dc
+        }
+    }
     xj_nodes[0][n].sym=int32<overflow='wrap'>(g)
     if live_body_user_globals =? 0 {
         let gm=XJWord(xj_globals[0].ptr[g].mod)
@@ -172,7 +179,7 @@ xj_global=(n:XJWord g:XJWord expected:XJWord decimals:bool @bypass:bool):>XJWord
 }
 # Frozen SK ordinals: local 1, global 2, functions 3, struct 4, enum 5, const 6, module 7,
 # type 8, builtin 9, alias 10, reflected 11. `flags`: 1 constant views exist, 2 decimal
-# globals exist (the host's own tables).
+# globals exist, 4 local decimal constants exist, 8 any decimal constants exist.
 xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord):>CheckerIdentResult=>$unsafe {
     let is_callee=n =? xj_callee[0]
     if xj_ide[0] and kind not=? 3 {ident_ide_ref(n s)}
@@ -180,11 +187,15 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     let t:XJWord=0
     if kind =? 1 {
         if (XJWord(xj_locals[0].ptr[ref].flags) & 67108864) not=? 0 {return [type=ident_self_use(n ref is_callee expected) bypass=true]}
+        if (flags & 4) not=? 0 and n not=? xj_assign_root[0] {
+            let dc=ident_decimal_const_local(n ref expected)
+            if dc >=? 0 {return [type=dc bypass=true]}
+        }
         t=xj_local(n ref flags & 1 not=? 0)
     }
     else if kind =? 2 {
         let bypass=false
-        t=xj_global(n ref expected flags & 2 not=? 0 @bypass)
+        t=xj_global(n ref expected flags & 2 not=? 0 flags & 8 not=? 0 @bypass)
         if bypass {return [type=t bypass=true]}
     } else if kind =? 6 {return [type=ident_constant(n ref expected) bypass=true]}
     else if kind =? 3 {return [type=ident_function(n expected is_callee) bypass=true]}
@@ -203,7 +214,7 @@ xj_ident_slow=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJ
     [type=xl_finish_plain(n t expected) bypass=false]
 }
 xj_ident=(n:XJWord expected:XJWord kind:XJWord ref:XJWord s:XJWord flags:XJWord):>CheckerIdentResult=>$unsafe {
-    if kind =? 1 and not xj_ide[0] and (flags & 1) =? 0 {
+    if kind =? 1 and not xj_ide[0] and (flags & 5) =? 0 {
         let lp=xj_locals[0].ptr + ref
         let fl=XJWord(lp[0].flags)
         if (fl & 67110920) =? 0 and XJWord(lp[0].owner) =? XJWord(xj_contexts[0].ptr[xj_context[0]].inst) {

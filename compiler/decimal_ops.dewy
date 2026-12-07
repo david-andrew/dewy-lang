@@ -7,15 +7,17 @@ from p"expression_types.dewy" import (ntype)
 from p"ast.jo" import nkids2
 from p"ast.jo" import nkids
 from p"@lib/core/os.jo" import (exit)
-from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_EXTERN NF_JUXT NF_RDONLY NF_RECORD clear_flag clone has_flag kid kid2 kid_c kid_d lists nodes)
+from p"ast.jo" import (NF_AT NF_BROADCAST NF_CHECKED NF_EXCL_FIRST NF_EXTERN NF_JUXT NF_MUT NF_RDONLY NF_RECORD clear_flag clone has_flag kid kid2 kid_c kid_d lists mk nodes set_list)
 from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL ctxs cx fns globals lib_dir locals modules statement_watch syms)
 from p"checks_thin.dewy" import (check_body_now check_fn_body)
 from p"checker_expr.dewy" import (lookup)
+from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checker_state.dewy" import (psite_invalidate)
+from p"checker_types.dewy" import (decimal_compound_consts_flag decimal_const_fields_flag decimal_struct_defaults_flag ident_cold_flags)
 from p"checker_hooks.dewy" import (check_init_now)
 from p"checker_signature.dewy" import (fn_sig)
 from p"one_off_errors.dewy" import open_error_results
-from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalFieldSite DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_copies decimal_copy_marks decimal_durations decimal_field_names decimal_floats decimal_frame decimal_frame_mark decimal_global_fields decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fields decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_rec_nodes decimal_saved_fns decimal_stale decimal_struct_fields decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
+from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalFieldSite DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_const_global_fields decimal_const_globals decimal_const_local_fields decimal_const_locals decimal_const_record_globals decimal_copies decimal_copy_marks decimal_durations decimal_field_names decimal_floats decimal_frame decimal_frame_mark decimal_global_fields decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fields decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_rec_nodes decimal_saved_fns decimal_stale decimal_struct_fields decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
 from p"integer_list_inference.dewy" import (list_candidate list_choose list_compatible list_expected list_fits list_sites)
 from p"literal_number_forms.dewy" import (decimal_literal_tree)
 from p"facts.jo" import (fact_requests)
@@ -34,11 +36,16 @@ from p"units.jo" import (is_quantity quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension)
 from p"unit_rare.dewy" import (time_constant_duration time_core_type)
-from p"util.jo" import (files name_of pos_file)
+from p"util.jo" import (files intern name_of pos_file)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
-from p"node_store.dewy" import (node_list2 node_nlist2 node_op node_sval)
+from p"node_store.dewy" import (node_list2 node_mod node_nlist2 node_op node_sval)
 DecimalWord:type=int64<overflow='wrap'>
+DecimalRecPending:type=[named:dict<int64 int64> pos:array<int64>]
+let decimal_const_rec_pending:array<DecimalRecPending>=[]
+let decimal_const_written_fn:DecimalWord=-1
+let decimal_const_written_names:dict<int64 bool>=dict<int64 bool>()
+let dc_id_div:DecimalWord=0
 decimal_quantity_at:DecimalWord=0 # (the last binding decimal_quantity_start found: only those may start over)
 decimal_let=(n:DecimalWord):>void=>$unsafe {
     if nodes.ptr[n].kind =? 'vardecl' and nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and not has_flag(n NF_RDONLY) and (decimal_start(DecimalWord(nodes.ptr[n].b)) or list_candidate(n)) {decimal_lets += 1}
@@ -261,6 +268,7 @@ decimal_restore=(c:DecimalWord m:DecimalMarks):>void=>$unsafe {
         }
     }
     fns.ptr[f]=decimal_saved_fns[c]
+    decimal_const_written_fn=-1
     psite_invalidate(f)
 }
 # __check_fn_body for a body that may start over
@@ -374,8 +382,8 @@ decimal_duration_target=(source:DecimalWord to:DecimalWord):>DecimalWord=>$unsaf
     }
     0
 }
-decimal_record_field=(rec:DecimalWord fname:DecimalWord fpos:DecimalWord):>void=>{
-    if decimal_quantity_at not=? fpos {return}
+decimal_record_field=(rec:DecimalWord fname:DecimalWord fpos:DecimalWord plain:bool=false):>void=>{
+    if not plain and decimal_quantity_at not=? fpos {return}
     let list=decimal_rec_nodes.get(rec) ?? []
     list.push(DecimalFieldSite(name_of(fname) fpos))
     decimal_rec_nodes[rec]=list
@@ -394,6 +402,17 @@ decimal_record_propagate=(rec:DecimalWord fname:DecimalWord child:DecimalWord):>
 }
 decimal_struct_field_start=(f:DecimalWord si:DecimalWord cl:DecimalWord t:DecimalWord):>DecimalWord=>$unsafe {
     let fpos=nodes.ptr[f].pos
+    if bundled_rational_type(t) {
+        let raw=DecimalWord(nodes.ptr[f].b)
+        if not decimal_literal_tree(raw) {return t}
+        let wanted=decimal_binding_type(fpos t)
+        if wanted not=? t {return wanted}
+        let fname=DecimalWord(nodes.ptr[f].name)
+        decimal_struct_fields["{si}:{fname}"]=fpos
+        decimal_field_names[fname]=true
+        decimal_watch()
+        return t
+    }
     let wanted=decimal_quantity_start(fpos cl t)
     if wanted not=? t {return wanted}
     if decimal_quantity_at =? fpos {
@@ -427,7 +446,18 @@ decimal_global=(g:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
         statement_watch.decimal_globals=decimal_globals.length
     }
 }
-decimal_global_record=(g:DecimalWord pos:DecimalWord init:DecimalWord):>void=>{
+decimal_global_record=(g:DecimalWord pos:DecimalWord init:DecimalWord):>void=>$unsafe {
+    if decimal_const_record_globals.length >? 0 and decimal_const_record_globals.has(g) {
+        let raw_b=decimal_const_record_globals[g]
+        decimal_const_record_globals[g]=0
+        if raw_b not=? 0 {
+            let gt=prune(DecimalWord(globals.ptr[g].type))
+            if types.ptr[gt].kind =? 'struct_' {
+                let rec=decimal_rec_extract(raw_b DecimalWord(globals.ptr[g].mod))
+                decimal_register_record_const(g false DecimalWord(types.ptr[gt].st) rec)
+            }
+        }
+    }
     if init not=? 0 and decimal_rec_nodes.length >? 0 and decimal_rec_nodes.has(init) and dewy_at(pos) and decimal_global_inits.has(g) {
         loop item in decimal_rec_nodes[init] {
             decimal_global_fields["{g}:{item.path}"]=item.pos
@@ -544,7 +574,8 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
     let target_t=prune(to)
     let dur_t=decimal_duration_target(source target_t)
     let quantity=decimal_exact_quantity(target_t) and is_quantity(source) and tkind(quantity_base(source)) =? 'float_' and quantity_dimension(source) =? quantity_dimension(target_t)
-    if dur_t =? 0 and not quantity {return false}
+    let plain=bundled_rational_type(target_t) and tkind(source) =? 'float_'
+    if dur_t =? 0 and not quantity and not plain {return false}
     if decimal_frame =? 0 or decimal_root() not=? decimal_frame {return false}
     let s=-2 - decimal_target
     let lhs=DecimalWord(nodes.ptr[s].a)
@@ -568,7 +599,7 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
             let fpos=decimal_local_fields.get("{l}:{chain}") ?? 0
             if fpos not=? 0 {
                 if (decimal_local_fns.get(l) ?? 0) not=? decimal_frame {return false}
-                let next_t=if dur_t not=? 0 {dur_t} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+                let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(source))}
                 if dur_t not=? 0 {decimal_durations[fpos]=dur_t}
                 else {
                     decimal_floats[fpos]=true
@@ -610,7 +641,7 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
     # 2. Named record field (`Acc:type = [total = 0s]; let a = Acc[]; a.total += d`)
     let sfpos=decimal_struct_fields.get("{si}:{fname}") ?? 0
     if sfpos not=? 0 {
-        let next_t=if dur_t not=? 0 {dur_t} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+        let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(source))}
         if dur_t not=? 0 {decimal_durations[sfpos]=dur_t}
         else {
             decimal_floats[sfpos]=true
@@ -719,40 +750,76 @@ decimal_nested_in_frame=(f:DecimalWord):>bool=>{
 # list_argument checks the resolved symbol before recording a constraint.
 let list_global_names:dict<int64 bool>=[]
 decimal_writers_first=():>void=>$unsafe {
+    decimal_const_locals=dict<int64 int64>()
+    decimal_const_globals=dict<int64 int64>()
+    decimal_const_local_fields=dict<string int64>()
+    decimal_const_global_fields=dict<string int64>()
+    decimal_const_record_globals=dict<int64 int64>()
+    decimal_const_rec_pending=[]
+    decimal_const_written_fn=-1
+    decimal_const_written_names=dict<int64 bool>()
+    decimal_const_fields_flag=false
+    decimal_struct_defaults_flag=false
+    decimal_compound_consts_flag=false
+    statement_watch.decimal_consts=0
     let names=dict<int64 bool>()
     let has_struct_fields=false
+    let any_dec_seed=false
+    let rec_struct_exists=false
     loop mi in [0..modules.length) {
         let m=modules[mi]
         if m.is_prelude {continue}
         loop d in m.decls {
             let dk=nodes.ptr[d].kind
-            if dk =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and (decimal_start(DecimalWord(nodes.ptr[d].b)) or list_candidate(d)) {
-                let g=DecimalWord(nodes.ptr[d].sym)
-                if g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
-                    let name=DecimalWord(nodes.ptr[d].name)
-                    names[name]=true
-                    if list_sites.has(nodes.ptr[d].pos) {list_global_names[name]=true}
-                    dc_force_module(DecimalWord(globals.ptr[g].mod))
-                    decimal_global_inits[g]=clone(DecimalWord(nodes.ptr[d].b))
-                    decimal_record_collect_names(DecimalWord(nodes.ptr[d].b))
-                    decimal_watch()
-                    decimal_modules[DecimalWord(globals.ptr[g].mod)]=true
+            if dk =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and dewy_at(nodes.ptr[d].pos) {
+                let db=DecimalWord(nodes.ptr[d].b)
+                if not any_dec_seed and (decimal_literal_tree(db) or decimal_div_seed(db) or decimal_record_tree(db)) {any_dec_seed=true}
+                if not has_flag(d NF_RDONLY) and (decimal_start(db) or list_candidate(d)) {
+                    let g=DecimalWord(nodes.ptr[d].sym)
+                    if g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
+                        let name=DecimalWord(nodes.ptr[d].name)
+                        names[name]=true
+                        if list_sites.has(nodes.ptr[d].pos) {list_global_names[name]=true}
+                        dc_force_module(DecimalWord(globals.ptr[g].mod))
+                        decimal_global_inits[g]=clone(db)
+                        decimal_record_collect_names(db)
+                        decimal_watch()
+                        decimal_modules[DecimalWord(globals.ptr[g].mod)]=true
+                    }
+                }
+            }
+            else if dk =? 'const_' and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and dewy_at(nodes.ptr[d].pos) {
+                let db=DecimalWord(nodes.ptr[d].b)
+                if decimal_literal_tree(db) or decimal_div_seed(db) or decimal_record_tree(db) {
+                    any_dec_seed=true
+                    statement_watch.decimal_consts += 1
                 }
             }
             else if dk =? 'struct_' and dewy_at(nodes.ptr[d].pos) {
                 loop i in [0..nkids(d)) {
                     let f=kid(d i)
-                    if nodes.ptr[f].a =? 0 and nodes.ptr[f].b not=? 0 and decimal_unit_tree(DecimalWord(nodes.ptr[f].b)) {
-                        decimal_field_names[DecimalWord(nodes.ptr[f].name)]=true
-                        decimal_lets += 1
-                        has_struct_fields=true
-                        decimal_modules[mi]=true
-                        decimal_watch()
+                    if nodes.ptr[f].a =? 0 and nodes.ptr[f].b not=? 0 {
+                        let fb=DecimalWord(nodes.ptr[f].b)
+                        let is_unit=decimal_unit_tree(fb)
+                        let is_dec=not is_unit and (decimal_literal_tree(fb) or decimal_div_seed(fb))
+                        if is_unit or is_dec {
+                            decimal_field_names[DecimalWord(nodes.ptr[f].name)]=true
+                            decimal_lets += 1
+                            has_struct_fields=true
+                            decimal_modules[mi]=true
+                            decimal_watch()
+                            if is_dec {
+                                rec_struct_exists=true
+                                decimal_struct_defaults_flag=true
+                                any_dec_seed=true
+                            }
+                        }
                     }
                 }
             }
         }
     }
+    if any_dec_seed {decimal_collect_const_globals(rec_struct_exists @names)}
     if names.length =? 0 and not has_struct_fields {return}
     dc_force_all()
     let writers:array<int64>=[]
@@ -863,4 +930,514 @@ decimal_compared=(e:DecimalWord):>void=>$unsafe {
     decimal_compared(DecimalWord(nodes.ptr[e].a))
     decimal_compared(DecimalWord(nodes.ptr[e].b))
     loop i in [0..nkids(e)) {decimal_compared(kid(e i))}
+}
+
+# Read-only constant decimal bindings (local, module-level, and record-field defaults)
+# adapt at each use as the literal itself would: float64 in float contexts, exact in
+# exact/integer/comparison/print contexts. Demand-driven: functions without decimal
+# bindings pay nothing; mutable bindings keep the write-adaptation and loop-growth paths.
+dc_div_id=():>DecimalWord=>{
+    if dc_id_div =? 0 {dc_id_div=intern("__dewy_divide")}
+    dc_id_div
+}
+decimal_div_seed=(n:DecimalWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'float_lit' {return node_sval(nodes.ptr[n].op_ext) not=? 0}
+    if k =? 'unary' {return decimal_div_seed(DecimalWord(nodes.ptr[n].a))}
+    if k =? 'binary' {return decimal_div_seed(DecimalWord(nodes.ptr[n].a)) or decimal_div_seed(DecimalWord(nodes.ptr[n].b))}
+    if k =? 'call' and not has_flag(n NF_BROADCAST) and nkids(n) =? 2 {
+        let cal=DecimalWord(nodes.ptr[n].a)
+        if cal not=? 0 and nodes.ptr[cal].kind =? 'ident' and DecimalWord(nodes.ptr[cal].name) =? dc_div_id() {
+            return decimal_div_seed(kid(n 0)) or decimal_div_seed(kid(n 1))
+        }
+    }
+    false
+}
+decimal_root_ident=(n:DecimalWord):>DecimalWord=>$unsafe {
+    let cur=n
+    loop cur not=? 0 {
+        let k=nodes.ptr[cur].kind
+        if k =? 'ident' {return DecimalWord(nodes.ptr[cur].name)}
+        if k =? 'field' or k =? 'index' or k =? 'addr' {cur=DecimalWord(nodes.ptr[cur].a)}
+        else {return 0}
+    }
+    0
+}
+decimal_collect_writes=(n:DecimalWord @written:dict<int64 bool>):>void=>$unsafe {
+    if n =? 0 {return}
+    let k=nodes.ptr[n].kind
+    if has_flag(n NF_MUT) or has_flag(n NF_AT) {
+        if k =? 'ident' {written[DecimalWord(nodes.ptr[n].name)]=true}
+        else if k =? 'field' or k =? 'index' or k =? 'addr' {
+            let r=decimal_root_ident(n)
+            if r not=? 0 {written[r]=true}
+            if k =? 'field' {written[DecimalWord(nodes.ptr[n].name)]=true}
+        }
+        else if nodes.ptr[n].name not=? 0 {written[DecimalWord(nodes.ptr[n].name)]=true}
+    }
+    if k =? 'assign' {
+        let lhs=DecimalWord(nodes.ptr[n].a)
+        if lhs not=? 0 {
+            let r=decimal_root_ident(lhs)
+            if r not=? 0 {written[r]=true}
+            if nodes.ptr[lhs].kind =? 'field' {written[DecimalWord(nodes.ptr[lhs].name)]=true}
+        }
+    }
+    else if k =? 'addr' {
+        let inner=DecimalWord(nodes.ptr[n].a)
+        if inner not=? 0 {
+            let r=decimal_root_ident(inner)
+            if r not=? 0 {written[r]=true}
+            if nodes.ptr[inner].kind =? 'field' {written[DecimalWord(nodes.ptr[inner].name)]=true}
+        }
+    }
+    else if k =? 'call' {
+        let cal=DecimalWord(nodes.ptr[n].a)
+        if cal not=? 0 and nodes.ptr[cal].kind =? 'field' {
+            let recv=DecimalWord(nodes.ptr[cal].a)
+            if recv not=? 0 and nodes.ptr[recv].kind =? 'ident' {written[DecimalWord(nodes.ptr[recv].name)]=true}
+        }
+    }
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' or k =? 'bool_lit' or k =? 'none_lit' {return}
+    decimal_collect_writes(DecimalWord(nodes.ptr[n].a) @written)
+    decimal_collect_writes(DecimalWord(nodes.ptr[n].b) @written)
+    decimal_collect_writes(kid_c(n) @written)
+    decimal_collect_writes(kid_d(n) @written)
+    loop i in [0..nkids(n)) {decimal_collect_writes(kid(n i) @written)}
+    loop i in [0..nkids2(n)) {decimal_collect_writes(kid2(n i) @written)}
+}
+decimal_local_written=(name:DecimalWord):>bool=>$unsafe {
+    let f=decimal_root()
+    if f <=? 0 {return true}
+    if decimal_const_written_fn not=? f {
+        decimal_const_written_fn=f
+        decimal_const_written_names=dict<int64 bool>()
+        let body=DecimalWord(fns.ptr[f].body)
+        if body not=? 0 {decimal_collect_writes(body @decimal_const_written_names)}
+    }
+    decimal_const_written_names.has(name)
+}
+decimal_has_field=(si:DecimalWord fname:DecimalWord):>bool=>$unsafe {
+    let base=DecimalWord(structs.ptr[si].fields)
+    loop i in [0..DecimalWord(structs.ptr[si].nfields)) {
+        if DecimalWord(fields.ptr[base + i].name) =? fname {return true}
+    }
+    false
+}
+decimal_scan_nonfield=(n:DecimalWord target:DecimalWord si:DecimalWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'field' {
+        let recv=DecimalWord(nodes.ptr[n].a)
+        if recv not=? 0 and nodes.ptr[recv].kind =? 'ident' and DecimalWord(nodes.ptr[recv].name) =? target {
+            if not decimal_has_field(si DecimalWord(nodes.ptr[n].name)) {return true}
+        }
+    }
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'ident' {return false}
+    if decimal_scan_nonfield(DecimalWord(nodes.ptr[n].a) target si) or decimal_scan_nonfield(DecimalWord(nodes.ptr[n].b) target si) or decimal_scan_nonfield(kid_c(n) target si) or decimal_scan_nonfield(kid_d(n) target si) {return true}
+    loop i in [0..nkids(n)) {
+        if decimal_scan_nonfield(kid(n i) target si) {return true}
+    }
+    loop i in [0..nkids2(n)) {
+        if decimal_scan_nonfield(kid2(n i) target si) {return true}
+    }
+    false
+}
+decimal_local_method_called=(name:DecimalWord si:DecimalWord):>bool=>$unsafe {
+    let f=decimal_root()
+    if f <=? 0 {return true}
+    let body=DecimalWord(fns.ptr[f].body)
+    body not=? 0 and decimal_scan_nonfield(body name si)
+}
+decimal_lookup=(name:DecimalWord mod_id:DecimalWord):>DecimalWord=>{
+    if mod_id >=? 0 {module_lookup(mod_id name)} else {lookup(name)}
+}
+decimal_const_expand=(e:DecimalWord depth:DecimalWord @budget:DecimalWord mod_id:DecimalWord):>[bool bool DecimalWord]=>$unsafe {
+    if e =? 0 or depth >? 16 or budget <=? 0 {return [false false 0]}
+    budget -= 1
+    let k=nodes.ptr[e].kind
+    if k =? 'float_lit' {
+        if node_sval(nodes.ptr[e].op_ext) =? 0 {return [false false 0]}
+        let c=clone(e)
+        clear_flag(c NF_CHECKED)
+        nodes.ptr[c].type=0
+        return [true true c]
+    }
+    if k =? 'int_lit' {
+        let c=clone(e)
+        clear_flag(c NF_CHECKED)
+        nodes.ptr[c].type=0
+        return [true false c]
+    }
+    if k =? 'unary' {
+        let op=node_op(nodes.ptr[e].op_ext)
+        if (op not=? int32(58) and op not=? int32(59)) or has_flag(e NF_BROADCAST) {return [false false 0]}
+        let [ok has_dec inner]=decimal_const_expand(DecimalWord(nodes.ptr[e].a) depth + 1 @budget mod_id)
+        if not ok {return [false false 0]}
+        let c=clone(e)
+        nodes.ptr[c].a=int32(inner)
+        clear_flag(c NF_CHECKED)
+        nodes.ptr[c].type=0
+        return [true has_dec c]
+    }
+    if k =? 'binary' {
+        let op=node_op(nodes.ptr[e].op_ext)
+        if (op not=? int32(58) and op not=? int32(59) and op not=? int32(60)) or has_flag(e NF_BROADCAST) {return [false false 0]}
+        let [ok_a dec_a na]=decimal_const_expand(DecimalWord(nodes.ptr[e].a) depth + 1 @budget mod_id)
+        if not ok_a {return [false false 0]}
+        let [ok_b dec_b nb]=decimal_const_expand(DecimalWord(nodes.ptr[e].b) depth + 1 @budget mod_id)
+        if not ok_b {return [false false 0]}
+        let c=clone(e)
+        nodes.ptr[c].a=int32(na)
+        nodes.ptr[c].b=int32(nb)
+        clear_flag(c NF_CHECKED)
+        nodes.ptr[c].type=0
+        return [true (dec_a or dec_b) c]
+    }
+    if k =? 'call' and not has_flag(e NF_BROADCAST) and nkids(e) =? 2 {
+        let cal=DecimalWord(nodes.ptr[e].a)
+        if cal not=? 0 and nodes.ptr[cal].kind =? 'ident' and DecimalWord(nodes.ptr[cal].name) =? dc_div_id() {
+            let [ok_a dec_a na]=decimal_const_expand(kid(e 0) depth + 1 @budget mod_id)
+            if not ok_a {return [false false 0]}
+            let [ok_b dec_b nb]=decimal_const_expand(kid(e 1) depth + 1 @budget mod_id)
+            if not ok_b or not (dec_a or dec_b) {return [false false 0]}
+            let c=mk('call' nodes.ptr[e].pos)
+            let cc=clone(cal)
+            clear_flag(cc NF_CHECKED)
+            nodes.ptr[cc].type=0
+            nodes.ptr[c].a=int32(cc)
+            set_list(c [na nb])
+            return [true true c]
+        }
+        return [false false 0]
+    }
+    if k =? 'ident' {
+        let sy=decimal_lookup(DecimalWord(nodes.ptr[e].name) mod_id)
+        if sy =? 0 {return [false false 0]}
+        let sk=syms.ptr[sy].kind
+        let ref=DecimalWord(syms.ptr[sy].ref)
+        if sk =? 'local' and mod_id <? 0 and decimal_const_locals.length >? 0 and decimal_const_locals.has(ref) {
+            return [true true clone(decimal_const_locals[ref])]
+        }
+        if sk =? 'global' and decimal_const_globals.length >? 0 and decimal_const_globals.has(ref) {
+            return [true true clone(decimal_const_globals[ref])]
+        }
+        if sk =? 'const_' {
+            let cd=DecimalWord(globals.ptr[ref].decl)
+            if cd not=? 0 and nodes.ptr[cd].a not=? 0 {return [false false 0]}
+            let init_n:DecimalWord=if globals.ptr[ref].init not=? 0 {DecimalWord(globals.ptr[ref].init)} else if cd not=? 0 {DecimalWord(nodes.ptr[cd].b)} else {0}
+            if init_n not=? 0 {return decimal_const_expand(init_n depth + 1 @budget DecimalWord(globals.ptr[ref].mod))}
+        }
+        return [false false 0]
+    }
+    if k =? 'field' {
+        let recv=DecimalWord(nodes.ptr[e].a)
+        if recv =? 0 or nodes.ptr[recv].kind not=? 'ident' {return [false false 0]}
+        let sy=decimal_lookup(DecimalWord(nodes.ptr[recv].name) mod_id)
+        if sy =? 0 {return [false false 0]}
+        let sk=syms.ptr[sy].kind
+        let ref=DecimalWord(syms.ptr[sy].ref)
+        let fname=DecimalWord(nodes.ptr[e].name)
+        if sk =? 'local' and mod_id <? 0 and decimal_const_local_fields.length >? 0 {
+            let fexpr=decimal_const_local_fields.get("{ref}:{fname}") ?? 0
+            if fexpr not=? 0 {return [true true clone(fexpr)]}
+        }
+        if (sk =? 'global' or sk =? 'const_') and decimal_const_global_fields.length >? 0 {
+            let fexpr=decimal_const_global_fields.get("{ref}:{fname}") ?? 0
+            if fexpr not=? 0 {return [true true clone(fexpr)]}
+        }
+        if sk =? 'module' {
+            let ms=module_lookup(ref fname)
+            if ms not=? 0 {
+                let msk=syms.ptr[ms].kind
+                let mref=DecimalWord(syms.ptr[ms].ref)
+                if msk =? 'global' and decimal_const_globals.length >? 0 and decimal_const_globals.has(mref) {
+                    return [true true clone(decimal_const_globals[mref])]
+                }
+                if msk =? 'const_' {
+                    let cd=DecimalWord(globals.ptr[mref].decl)
+                    if cd not=? 0 and nodes.ptr[cd].a not=? 0 {return [false false 0]}
+                    let init_n:DecimalWord=if globals.ptr[mref].init not=? 0 {DecimalWord(globals.ptr[mref].init)} else if cd not=? 0 {DecimalWord(nodes.ptr[cd].b)} else {0}
+                    if init_n not=? 0 {return decimal_const_expand(init_n depth + 1 @budget ref)}
+                }
+            }
+        }
+    }
+    [false false 0]
+}
+decimal_const_operand=(n:DecimalWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'float_lit' {return node_sval(nodes.ptr[n].op_ext) not=? 0}
+    if k =? 'unary' {
+        let op=node_op(nodes.ptr[n].op_ext)
+        return (op =? int32(58) or op =? int32(59)) and not has_flag(n NF_BROADCAST) and decimal_const_operand(DecimalWord(nodes.ptr[n].a))
+    }
+    if k =? 'binary' {
+        let op=node_op(nodes.ptr[n].op_ext)
+        if (op not=? int32(58) and op not=? int32(59) and op not=? int32(60)) or has_flag(n NF_BROADCAST) {return false}
+        let a=DecimalWord(nodes.ptr[n].a)
+        let b=DecimalWord(nodes.ptr[n].b)
+        let da=decimal_const_operand(a)
+        let db=decimal_const_operand(b)
+        if not da and not db {return false}
+        return (da or nodes.ptr[a].kind =? 'int_lit') and (db or nodes.ptr[b].kind =? 'int_lit')
+    }
+    if k =? 'call' and not has_flag(n NF_BROADCAST) and nkids(n) =? 2 {
+        let cal=DecimalWord(nodes.ptr[n].a)
+        if cal not=? 0 and nodes.ptr[cal].kind =? 'ident' and DecimalWord(nodes.ptr[cal].name) =? dc_div_id() {
+            let a=kid(n 0)
+            let b=kid(n 1)
+            let da=decimal_const_operand(a)
+            let db=decimal_const_operand(b)
+            if not da and not db {return false}
+            return (da or nodes.ptr[a].kind =? 'int_lit') and (db or nodes.ptr[b].kind =? 'int_lit')
+        }
+        return false
+    }
+    if k =? 'ident' {
+        let sy=lookup(DecimalWord(nodes.ptr[n].name))
+        if sy =? 0 {return false}
+        let sk=syms.ptr[sy].kind
+        let ref=DecimalWord(syms.ptr[sy].ref)
+        if sk =? 'local' {return decimal_const_locals.length >? 0 and decimal_const_locals.has(ref)}
+        if sk =? 'global' {return decimal_const_globals.length >? 0 and decimal_const_globals.has(ref)}
+        if sk =? 'const_' {
+            let cd=DecimalWord(globals.ptr[ref].decl)
+            if cd not=? 0 and nodes.ptr[cd].a not=? 0 {return false}
+            let init_n:DecimalWord=if globals.ptr[ref].init not=? 0 {DecimalWord(globals.ptr[ref].init)} else if cd not=? 0 {DecimalWord(nodes.ptr[cd].b)} else {0}
+            return init_n not=? 0 and (decimal_literal_tree(init_n) or decimal_div_seed(init_n))
+        }
+        return false
+    }
+    if k =? 'field' and decimal_const_fields_flag {
+        let recv=DecimalWord(nodes.ptr[n].a)
+        if recv =? 0 or nodes.ptr[recv].kind not=? 'ident' {return false}
+        let sy=lookup(DecimalWord(nodes.ptr[recv].name))
+        if sy =? 0 {return false}
+        let sk=syms.ptr[sy].kind
+        let ref=DecimalWord(syms.ptr[sy].ref)
+        let fname=DecimalWord(nodes.ptr[n].name)
+        if sk =? 'local' {return decimal_const_local_fields.has("{ref}:{fname}")}
+        if sk =? 'global' or sk =? 'const_' {
+            if decimal_const_global_fields.has("{ref}:{fname}") {return true}
+            return decimal_const_record_globals.has(ref)
+        }
+    }
+    false
+}
+decimal_rec_extract=(b0:DecimalWord mod_id:DecimalWord):>DecimalRecPending=>$unsafe {
+    let named=dict<int64 int64>()
+    let pos:array<int64>=[]
+    let bk=nodes.ptr[b0].kind
+    let args:array<int64>=[]
+    if bk =? 'record_lit' or bk =? 'call' {
+        loop i in [0..nkids(b0)) {args.push(kid(b0 i))}
+    }
+    else if bk =? 'index' {
+        if nkids(b0) >? 0 {
+            loop i in [0..nkids(b0)) {args.push(kid(b0 i))}
+        }
+        else if nodes.ptr[b0].b not=? 0 {args.push(DecimalWord(nodes.ptr[b0].b))}
+    }
+    loop arg in args {
+        let budget:DecimalWord=32
+        if nodes.ptr[arg].kind =? 'namedarg' {
+            let [ok has_dec tree]=decimal_const_expand(DecimalWord(nodes.ptr[arg].a) 0 @budget mod_id)
+            named[DecimalWord(nodes.ptr[arg].name)]=if ok and has_dec {tree} else {-1}
+        }
+        else {
+            let [ok has_dec tree]=decimal_const_expand(arg 0 @budget mod_id)
+            pos.push(if ok and has_dec {tree} else {-1})
+        }
+    }
+    DecimalRecPending(named pos)
+}
+decimal_is_type_ctor=(b0:DecimalWord mod_id:DecimalWord):>bool=>$unsafe {
+    let bk=nodes.ptr[b0].kind
+    let head:DecimalWord=if bk =? 'ident' {b0} else if bk =? 'index' or bk =? 'call' {DecimalWord(nodes.ptr[b0].a)} else {0}
+    if head =? 0 or nodes.ptr[head].kind not=? 'ident' {return false}
+    let sy=decimal_lookup(DecimalWord(nodes.ptr[head].name) mod_id)
+    if sy =? 0 {return false}
+    let sk=syms.ptr[sy].kind
+    sk =? 'struct_' or sk =? 'alias_'
+}
+decimal_register_record_const=(owner:DecimalWord is_local:bool si:DecimalWord rec:DecimalRecPending):>void=>$unsafe {
+    let decl=DecimalWord(structs.ptr[si].decl)
+    let nf=DecimalWord(structs.ptr[si].nfields)
+    let base=DecimalWord(structs.ptr[si].fields)
+    let decl_mod:DecimalWord=if decl not=? 0 {DecimalWord(node_mod(nodes.ptr[decl].op_ext))} else {-1}
+    loop i in [0..nf) {
+        let fi=base + i
+        let ft=prune(DecimalWord(fields.ptr[fi].type))
+        if not bundled_rational_type(ft) {continue}
+        let fname=DecimalWord(fields.ptr[fi].name)
+        let tree:DecimalWord=0
+        if rec.named.has(fname) {tree=rec.named[fname]}
+        else if i <? rec.pos.length {tree=rec.pos[i]}
+        else if decl not=? 0 and not has_flag(decl NF_RECORD) {
+            let unannotated=false
+            loop k in [0..nkids(decl)) {
+                let fd=kid(decl k)
+                if DecimalWord(nodes.ptr[fd].name) =? fname {
+                    unannotated=nodes.ptr[fd].a =? 0
+                    break
+                }
+            }
+            let dv=DecimalWord(fields.ptr[fi].defval)
+            if unannotated and dv not=? 0 {
+                let budget:DecimalWord=32
+                let [ok has_dec expanded]=decimal_const_expand(dv 0 @budget decl_mod)
+                if ok and has_dec {tree=expanded}
+            }
+        }
+        if tree >? 0 {
+            if is_local {decimal_const_local_fields["{owner}:{fname}"]=tree}
+            else {
+                decimal_const_global_fields["{owner}:{fname}"]=tree
+                statement_watch.decimal_consts += 1
+            }
+            decimal_const_fields_flag=true
+            if nodes.ptr[tree].kind not=? 'float_lit' {decimal_compound_consts_flag=true}
+        }
+    }
+}
+decimal_const_before_decl=(s:DecimalWord b0:DecimalWord):>DecimalWord=>$unsafe {
+    if b0 =? 0 {return 0}
+    let name=DecimalWord(nodes.ptr[s].name)
+    if name =? 0 {return 0}
+    if nodes.ptr[s].a =? 0 {
+        let budget:DecimalWord=32
+        let [ok has_dec tree]=decimal_const_expand(b0 0 @budget (-1))
+        if ok and has_dec {
+            if decimal_local_written(name) {return 0}
+            return tree
+        }
+    }
+    let bk=nodes.ptr[b0].kind
+    if bk =? 'record_lit' {
+        let rec=decimal_rec_extract(b0 (-1))
+        let any=false
+        loop [_ v] in rec.named {
+            if v >? 0 {any=true; break}
+        }
+        if not any or decimal_local_written(name) {return 0}
+        let idx=decimal_const_rec_pending.length
+        decimal_const_rec_pending.push(rec)
+        return -1 - idx
+    }
+    if decimal_struct_defaults_flag and decimal_is_type_ctor(b0 (-1)) {
+        if decimal_local_written(name) {return 0}
+        let rec=decimal_rec_extract(b0 (-1))
+        let idx=decimal_const_rec_pending.length
+        decimal_const_rec_pending.push(rec)
+        return -1 - idx
+    }
+    0
+}
+decimal_const_after_decl=(s:DecimalWord l:DecimalWord t:DecimalWord handle:DecimalWord):>bool=>$unsafe {
+    if handle =? 0 {return false}
+    let pos=nodes.ptr[s].pos
+    if not dewy_at(pos) {return false}
+    if handle >? 0 {
+        if bundled_rational_type(t) {
+            decimal_const_locals[l]=handle
+            ident_cold_flags |= 64
+            if nodes.ptr[handle].kind not=? 'float_lit' {decimal_compound_consts_flag=true}
+            return true
+        }
+        return false
+    }
+    let idx=-1 - handle
+    if idx <? 0 or idx >=? decimal_const_rec_pending.length {return false}
+    let rec=decimal_const_rec_pending[idx]
+    if idx =? decimal_const_rec_pending.length - 1 {decimal_const_rec_pending.pop();}
+    let pt=prune(t)
+    if types.ptr[pt].kind not=? 'struct_' {return false}
+    let si=DecimalWord(types.ptr[pt].st)
+    if decimal_local_method_called(DecimalWord(nodes.ptr[s].name) si) {return false}
+    decimal_register_record_const(l true si rec)
+    false
+}
+decimal_const_local_expr=(l:DecimalWord):>DecimalWord=>{
+    if decimal_const_locals.length =? 0 {return 0}
+    decimal_const_locals.get(l) ?? 0
+}
+decimal_const_global_expr=(g:DecimalWord):>DecimalWord=>{
+    if decimal_const_globals.length =? 0 {return 0}
+    decimal_const_globals.get(g) ?? 0
+}
+decimal_const_local_field_expr=(l:DecimalWord fname:DecimalWord):>DecimalWord=>{
+    if decimal_const_local_fields.length =? 0 {return 0}
+    decimal_const_local_fields.get("{l}:{fname}") ?? 0
+}
+decimal_const_global_field_expr=(g:DecimalWord fname:DecimalWord):>DecimalWord=>{
+    if decimal_const_global_fields.length =? 0 {return 0}
+    decimal_const_global_fields.get("{g}:{fname}") ?? 0
+}
+decimal_collect_const_globals=(rec_struct_exists:bool @names:dict<int64 bool>):>void=>$unsafe {
+    dc_force_all()
+    let written=dict<int64 bool>()
+    loop m in modules {
+        if m.is_prelude {continue}
+        loop d in m.decls {
+            if nodes.ptr[d].kind =? 'fn_' and not has_flag(d NF_EXTERN) and nodes.ptr[d].b not=? 0 {
+                decimal_collect_writes(DecimalWord(nodes.ptr[d].b) @written)
+            }
+        }
+        let init_f=DecimalWord(m.init_fn)
+        if init_f >? 0 and fns.ptr[init_f].body not=? 0 {
+            decimal_collect_writes(DecimalWord(fns.ptr[init_f].body) @written)
+        }
+    }
+    let pass:DecimalWord=0
+    loop pass <? 4 {
+        let changed=false
+        loop mi in [0..modules.length) {
+            let m=modules[mi]
+            if m.is_prelude {continue}
+            loop d in m.decls {
+                let dk=nodes.ptr[d].kind
+                if (dk not=? 'vardecl' and dk not=? 'const_') or nodes.ptr[d].nlist not=? 0 or nodes.ptr[d].b =? 0 or not dewy_at(nodes.ptr[d].pos) {continue}
+                let g=DecimalWord(nodes.ptr[d].sym)
+                if g <=? 0 or DecimalWord(globals.ptr[g].decl) not=? d {continue}
+                let name=DecimalWord(nodes.ptr[d].name)
+                let ro=dk =? 'const_' or has_flag(d NF_RDONLY) or globals.ptr[g].is_const
+                if not ro and written.has(name) {continue}
+                let db=DecimalWord(nodes.ptr[d].b)
+                if dk =? 'vardecl' and nodes.ptr[d].a =? 0 and not decimal_const_globals.has(g) {
+                    let budget:DecimalWord=32
+                    let [ok has_dec tree]=decimal_const_expand(db 0 @budget mi)
+                    if ok and has_dec {
+                        decimal_const_globals[g]=tree
+                        statement_watch.decimal_consts += 1
+                        if nodes.ptr[tree].kind not=? 'float_lit' {decimal_compound_consts_flag=true}
+                        if decimal_global_inits.has(g) {
+                            decimal_global_inits.remove(g);
+                            decimal_watch()
+                        }
+                        changed=true
+                        continue
+                    }
+                }
+                if not decimal_const_globals.has(g) and not decimal_const_record_globals.has(g) {
+                    if nodes.ptr[db].kind =? 'record_lit' or (rec_struct_exists and decimal_is_type_ctor(db mi)) {
+                        decimal_const_record_globals[g]=clone(db)
+                        decimal_const_fields_flag=true
+                        statement_watch.decimal_consts += 1
+                        if decimal_global_inits.has(g) {
+                            decimal_global_inits.remove(g);
+                            decimal_watch()
+                        }
+                        changed=true
+                    }
+                }
+            }
+        }
+        if not changed {break}
+        pass += 1
+    }
+    # Drop names of globals that turned out to be read-only constants if no other mutable global shares the name.
+    if decimal_global_inits.length =? 0 and list_global_names.length =? 0 {names=dict<int64 bool>()}
 }

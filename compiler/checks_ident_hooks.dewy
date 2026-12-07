@@ -11,7 +11,7 @@ from p"checker_type_entries.dewy" import (check_struct_fields)
 from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
-from p"decimal_ops.dewy" import (decimal_use)
+from p"decimal_ops.dewy" import (decimal_const_global_expr decimal_const_local_expr decimal_use)
 from p"checks_text.dewy" import (sym_kind_of)
 from p"checks_text.dewy" import (byte_find)
 from p"@lib/core/os.jo" import (file_exists)
@@ -147,6 +147,29 @@ ident_early_use=(n:int64 g:int64):>void=>$unsafe {
 ident_decimal_use=(g:int64):>void=>{
     decimal_use(g)
     return
+}
+ident_decimal_const_local=(n:int64 ref:int64 expected:int64):>int64=>$unsafe {
+    let expr=decimal_const_local_expr(ref)
+    if expr =? 0 {return -1}
+    locals.ptr[ref].flags=locals.ptr[ref].flags | 32768
+    let v=clone(expr)
+    let p=nodes.ptr[n].pos
+    nodes.ptr[n]=nodes.ptr[v]
+    nodes.ptr[n].pos=p
+    check_expr(n expected);
+    last_checked=n
+    ntype(n)
+}
+ident_decimal_const_global=(n:int64 g:int64 expected:int64):>int64=>$unsafe {
+    let expr=decimal_const_global_expr(g)
+    if expr =? 0 {return -1}
+    let v=clone(expr)
+    let p=nodes.ptr[n].pos
+    nodes.ptr[n]=nodes.ptr[v]
+    nodes.ptr[n].pos=p
+    check_expr(n expected);
+    last_checked=n
+    ntype(n)
 }
 ident_path_alias=(n:int64 t:int64):>int64=>$unsafe {
     let al=path_alias(n)

@@ -364,6 +364,7 @@ binary_membership = (n: int, expected: int) -> int: xe_member_host(n, expected)
 range_membership_ordered = (n: int, expected: int) -> int: -1
 binary_quantity_hint = (t: int) -> int: xe_quantity_hint_host(t)
 binary_decimal = (e: int): xe_decimal_host(e)
+binary_decimal_const = (e: int) -> bool: false
 dewy_set_literal = (a: int) -> bool: xe_set_host(a)
 binary_context = (e: int, t: int, op: int) -> bool: xe_context_host(e, t, op)
 binary_nd_hint = (n: int, ta: int, h: int) -> int: xe_nd_host(n, ta, h)

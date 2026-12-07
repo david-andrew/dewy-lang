@@ -1,0 +1,52 @@
+# Record-field defaults: read-only records adapt constant decimal fields per use,
+# and mutable records with decimal field defaults adapt when written a float64.
+$runtime_checks
+
+Cfg:type = [dt = 0.016 g = 9.8 drag = 0.985]
+Pinned:type = [exact_dt:rational = 0.016]
+Body:type = [x = 0.0 y = 0.0]
+
+let G_CFG = Cfg[]
+const C_CFG = Cfg[]
+
+main = ():>void => {
+    # Named struct defaults (read-only)
+    let c = Cfg[]
+    let c2 = Cfg[dt = 0.008]
+    let anon = [dt = 0.016 drag = 0.985]
+
+    let vy:float64 = 2.0
+    vy -= c.g * c.dt
+    vy *= c.drag
+    printl"{vy >? 1.8 and vy <? 1.82}"
+    printl"{c.drag * 1000 =? 985}"
+    printl"{c.drag}"
+
+    # Overridden field takes the override value, omitted fields keep defaults
+    let half_step:float64 = c2.g * c2.dt
+    printl"{abs(half_step - 0.0784) <? 1e-12}"
+    printl"{c2.dt * 1000 =? 8}"
+
+    # Anonymous record and module-level constant records
+    let a1:float64 = anon.drag * 2.0
+    let g1:float64 = G_CFG.g * G_CFG.dt
+    let k1:float64 = C_CFG.g * C_CFG.dt
+    printl"{a1 =? 1.97}"
+    printl"{abs(g1 - k1) <? 1e-12}"
+    printl"{G_CFG.dt * 1000 =? 16}"
+
+    # Explicitly annotated rational field stays rational
+    let p = Pinned[]
+    printl"{p.exact_dt =? 16 / 1000}"
+
+    # Mutable record with decimal field default adapts when written a float64
+    let dx:float64 = 0.25
+    let b = Body[]
+    b.x += dx
+    printl"{b.x =? 0.25}"
+
+    # Anonymous mutable record with decimal field adapts when written a float64
+    let acc = [x = 0.0]
+    acc.x += dx
+    printl"{acc.x =? 0.25}"
+}

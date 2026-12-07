@@ -8,11 +8,14 @@ from p"checked_expression_nodes.dewy" import (mk_ident_local)
 
 from p"error_ops.dewy" import (forward_member)
 from p"dewy_method_ops.dewy" import (dewy_type_method)
-from p"ast.jo" import (NF_CHECKED NF_LOOPCOUNT NF_MUT NF_SPREAD NF_U64 add_flag has_flag kid mk nkids nodes)
-from p"check.jo" import (locals modules)
+from p"ast.jo" import (NF_CHECKED NF_LOOPCOUNT NF_MUT NF_SPREAD NF_U64 add_flag clone has_flag kid mk nkids nodes)
+from p"check.jo" import (assign_root global_read globals locals modules syms)
 from p"checker_assignment_entry.dewy" import (soa_alias_of)
+from p"checker_global_initialization.dewy" import (ensure_global)
 from p"checks_thin.dewy" import (rational_one_spelling)
-from p"checker_expr.dewy" import (check_expr)
+from p"checker_expr.dewy" import (check_expr lookup)
+from p"decimal_ops.dewy" import (decimal_const_global_field_expr decimal_const_local_field_expr)
+from p"expression_types.dewy" import (ntype)
 from p"checks_loop_copies.dewy" import (soa_alias_field)
 from p"concurrency_types.dewy" import (concurrency_builtin_type)
 from p"call_style.dewy" import (call_style_implicit)
@@ -31,7 +34,7 @@ from p"checks_compare_hints.dewy" import (variant_hint_for)
 from p"checks_builders.dewy" import (bc_int)
 from p"ffi_checks.dewy" import (ffi_deref)
 from p"ide.jo" import (IK_CONST IK_FIELD ide_on)
-from p"ide_index.dewy" import (ide_ref ide_variant_ref)
+from p"ide_index.dewy" import (ide_ref ide_sym_ref ide_variant_ref)
 from p"ide_ops.dewy" import (ide_field_ref)
 from p"juxtapose.dewy" import (juxt_member_check)
 from p"node_store.dewy" import (Node node_with_aux2 node_with_fval)
@@ -114,6 +117,37 @@ field_soa_alias=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
     if sl =? 0 {return -1}
     nodes.ptr[n]=nodes.ptr[soa_alias_field(n sl)]
     check_expr(n expected)
+}
+field_decimal_const=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {
+    if n =? assign_root {return -1}
+    let sy=lookup(MemberHookWord(nodes.ptr[a0].name))
+    if sy =? 0 {return -1}
+    let sk=syms.ptr[sy].kind
+    let fname=MemberHookWord(nodes.ptr[n].name)
+    let expr:MemberHookWord=0
+    if sk =? 'local' {
+        let l=MemberHookWord(syms.ptr[sy].ref)
+        expr=decimal_const_local_field_expr(l fname)
+        if expr =? 0 {return -1}
+        locals.ptr[l].flags=locals.ptr[l].flags | 32768
+    }
+    else if sk =? 'global' or sk =? 'const_' {
+        let g=MemberHookWord(syms.ptr[sy].ref)
+        if globals.ptr[g].state not=? 2 {ensure_global(g nodes.ptr[a0].pos)}
+        expr=decimal_const_global_field_expr(g fname)
+        if expr =? 0 {return -1}
+        loop global_read.length <=? g {global_read.push(false)}
+        global_read[g]=true
+    }
+    else {return -1}
+    if ide_on {ide_sym_ref(a0 sy)}
+    let v=clone(expr)
+    let p=nodes.ptr[n].pos
+    nodes.ptr[n]=nodes.ptr[v]
+    nodes.ptr[n].pos=p
+    check_expr(n expected);
+    last_checked=n
+    ntype(n)
 }
 # ps[i].x on a soa array is ps.x[i]
 field_soa_index=(n:int64 a0:int64 expected:int64):>int64=>$unsafe {

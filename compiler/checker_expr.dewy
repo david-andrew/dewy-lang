@@ -2,7 +2,7 @@ $runtime_checks
 from p"unresolved_call_names.dewy" import (call_name_unknown)
 from p"binary_operator_checks.dewy" import (binary_rest)
 from p"coercion_queries.dewy" import (num_join)
-from p"string_membership.dewy" import (binary_decimal binary_membership)
+from p"string_membership.dewy" import (binary_decimal binary_decimal_const binary_membership)
 from p"numeric_library_types.dewy" import (is_nd)
 from p"moved_argument_data.dewy" import (dewy_data_after_give)
 from p"checker_module_lookup.dewy" import (module_lookup)
@@ -14,7 +14,7 @@ from p"checker_call_services.dewy" import (call_head call_typeapply call_ident_s
 from p"checker_call_convert.dewy" import arg_finish_rest
 from p"checker_call_resolve.dewy" import (resolve_fn_call rfc_direct_fast)
 from p"node_store.dewy" import (Node node_aux2 node_kids node_mod node_op node_set_list node_when_known node_with_aux2 node_with_op)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags tb_nominal_parent tb_prim_hi tb_prim_types)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK decimal_compound_consts_flag ident_cold_flags tb_nominal_parent tb_prim_hi tb_prim_types)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
@@ -696,6 +696,8 @@ xe_read=(n:XEWord t:XEWord):>XEWord=>$unsafe {
 xe_ident_miss=(n:XEWord expected:XEWord sk:SK ref:XEWord s:XEWord):>XEWord=>$unsafe {
     let flags:XEWord=if xe_watch[0].const_views >? 0 {1} else {0}
     if xe_watch[0].decimal_globals >? 0 {flags=flags | 2}
+    if (ident_cold_flags & 64) not=? 0 {flags=flags | 4}
+    if xe_watch[0].decimal_consts >? 0 {flags=flags | 8}
     let kind:XEWord=if sk =? 'local' {1} else {xe_kind(sk)}
     let t=xj_ident_slow(n expected kind ref s flags).type
     if xe_temperature[0] or xe_values[0] {return xe_read(n t)}
@@ -724,7 +726,7 @@ xe_ident_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let sp=((((xe_syms as ptr<ptr<uint8>>)[0] + 24) as ptr<Sym>) + s)
     let sk=sp[0].kind
     let ref=XEWord(sp[0].ref)
-    if sk =? 'local' and c >=? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 {
+    if sk =? 'local' and c >=? 0 and not xj_ide[0] and xe_watch[0].const_views <=? 0 and (ident_cold_flags & 64) =? 0 {
         let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
         if lhdr not=? (uint64(0) as ptr<int64>) and lhdr[0] =? 1 {
             let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
@@ -1072,6 +1074,13 @@ xe_binary_slow=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     # Type-checking the typed operand first supplies context without moving either
     # operand in the runtime expression or checking it twice.
     if a_literal and not b_literal {hint=xe_literal_hint(a xe_first(b) op hint)}
+    else if hint =? 0 and not is_shift and op not=? 69 and op not=? 70 and xe_files[0].ptr[nd[0].pos >> 40].is_dewy and (decimal_compound_consts_flag or ak0 =? 'binary' or ak0 =? 'unary' or ak0 =? 'call') {
+        if (bk0 =? 'ident' or bk0 =? 'field' or bk0 =? 'index' or bk0 =? 'binary' or bk0 =? 'unary' or bk0 =? 'conv' or bk0 =? 'cast' or bk0 =? 'call') and binary_decimal_const(a) and not binary_decimal_const(b) and not ctx_dependent(b) {
+            let tb0=xe_first(b)
+            if xe_types[0].ptr[tb0].kind =? 'float_' and (XEWord(xe_nodes[0].ptr[b].flags) & 256) =? 0 {hint=tb0}
+            np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>); nd=np + n
+        }
+    }
     let ta0=XEWord(check_expr(a hint))
     let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
     let ta:XEWord=if (XEWord(tp[ta0].flags) & 1) =? 0 {ta0} else {tu_prune(ta0)}
@@ -1159,7 +1168,7 @@ xe_binary=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let np=(((xe_nodes as ptr<ptr<uint8>>)[0] + 24) as ptr<Node>)
     let nd=np + n
     let op=XEWord(nd[0].op_ext & uint32(255))
-    if op >=? 58 and op <=? 74 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and xe_quantity_right[0] =? 0 {
+    if op >=? 58 and op <=? 74 and op not=? 67 and op not=? 68 and xe_watch[0].decimal_adapted <=? 0 and not decimal_compound_consts_flag and xe_quantity_right[0] =? 0 {
         let a=XEWord(nd[0].a)
         let b=XEWord(nd[0].b)
         let acls=XE_BIN_OK[((np + a) as ptr<uint8>)[0]]

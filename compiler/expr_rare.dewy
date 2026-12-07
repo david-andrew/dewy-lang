@@ -12,7 +12,9 @@ from p"checker_call_queries.dewy" import (save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg lookup)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"coerce_expression.dewy" import (coerce)
-from p"decimal_ops.dewy" import (decimal_quantity_start decimal_record_field decimal_record_propagate)
+from p"decimal_ops.dewy" import (decimal_binding_type decimal_quantity_start decimal_record_field decimal_record_propagate)
+from p"literal_number_forms.dewy" import (decimal_literal_tree)
+from p"rational_types.dewy" import (bundled_rational_type)
 from p"units.jo" import (is_quantity)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
@@ -154,10 +156,20 @@ dewy_record_type=(n:int64):>int64=>$unsafe {
         if names.has(name) {fatal(nodes.ptr[field].pos "duplicate record field '{name_of(name)}'")}
         names[name]=true
         let value=RareExprWord(nodes.ptr[field].a)
+        let raw_decimal=decimal_literal_tree(value)
         let widened=nodes.ptr[value].kind =? 'cast'   # (`c as int64` keeps the field plain)
         check_expr(value 0);
         let t=finalize_literal(value)
-        if is_quantity(t) and dewy_at(nodes.ptr[field].pos) {
+        if bundled_rational_type(t) and raw_decimal and dewy_at(nodes.ptr[field].pos) {
+            let wanted=decimal_binding_type(nodes.ptr[field].pos t)
+            if wanted not=? t {
+                value=coerce(value wanted)
+                nodes.ptr[field].a=int32(value)
+                t=wanted
+            }
+            else {decimal_record_field(n name nodes.ptr[field].pos true)}
+        }
+        else if is_quantity(t) and dewy_at(nodes.ptr[field].pos) {
             let wanted=decimal_quantity_start(nodes.ptr[field].pos value t)
             if wanted not=? t {
                 value=coerce(value wanted)

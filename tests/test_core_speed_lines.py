@@ -8,7 +8,7 @@ from tests.support import ROOT, compiler  # noqa: F401
 from tools.compiler import speed_corpus as corpus
 
 PLAIN = 'printl"hello"\n'
-WITH_FMT = "let x=3.14159\nprintl\"{fmt'.2f'(x)}\"\n"
+WITH_FMT = "let x:rational=3.14159\nprintl\"{fmt'.2f'(x)}\"\n"
 FMT_FILES = {'prelude/formats.dewy', 'bigint.dewy', 'rational.dewy'}
 
 

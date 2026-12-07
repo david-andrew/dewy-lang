@@ -1,0 +1,48 @@
+# Read-only local decimal constants adapt per use: float64 in float contexts,
+# exact in =?, with integers, when printed, and among overloads.
+$runtime_checks
+
+take_f64 = (x:float64):>float64 => x * 2.0
+pick = ((x:rational):>string => "exact")
+    & ((x:float64):>string => "float")
+Box:type = [v:float64]
+
+main = ():>void => {
+    let dt = 0.016
+    let gravity = 9.8
+    let drag = 0.985
+    let step = gravity * dt
+    let inv = 1.0 / 60.0
+    let a = 0.1
+    let b = 0.2
+    let third = 1 / 3
+
+    # Float64 contexts (including reversed operand order, float32, params, fields, lambdas)
+    let vy:float64 = 2.0
+    let vx:float64 = 1.0
+    vy -= gravity * dt
+    vy *= drag
+    let rev1 = drag * vx
+    let rev2 = step + vy
+    let rev3 = (gravity * dt) + vy
+    let f32:float32 = drag
+    let f_param = take_f64(drag)
+    let box = Box[drag]
+    let scaled = () => vx * drag + inv
+    printl"{vy >? 1.8 and vy <? 1.82}"
+    printl"{rev1 =? 0.985}"
+    printl"{abs(rev2 - rev3) <? 1e-12}"
+    printl"{f32 >? float32(0.98) and f32 <? float32(0.99)}"
+    printl"{f_param =? 1.97}"
+    printl"{box.v =? 0.985}"
+    printl"{scaled >? 1.0 and scaled <? 1.01}"
+
+    # Exact contexts (=?, with ints, printing, rational members, overloads, integer fractions)
+    printl"{a + b =? 0.3}"
+    printl"{drag =? 985 / 1000}"
+    printl"{drag * 1000 =? 985}"
+    printl"{drag}"
+    printl"{drag.numerator}/{drag.denominator}"
+    printl"{pick(drag)}"
+    printl"{third * 3 =? 1}"
+}

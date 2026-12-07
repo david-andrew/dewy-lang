@@ -196,6 +196,7 @@ RECEIVER_JO = {
         'field_reflect_name': 'field_reflect_name = (n: int): rv_reflect_name_host(n)',
         'field_private': 'field_private = (n: int) -> int: rv_private_host(n)',
         'field_soa_alias': 'field_soa_alias = (n: int, a0: int, expected: int) -> int: rv_soa_alias_host(n, a0, expected)',
+        'field_decimal_const': 'field_decimal_const = (n: int, a0: int, expected: int) -> int: -1',
         'field_soa_index': 'field_soa_index = (n: int, a0: int, expected: int) -> int: rv_soa_index_host(n, a0, expected)',
         'dewy_bracket_call': 'dewy_bracket_call = (n: int) -> bool: rv_bracket_host(n)',
         'index_end': 'index_end = (n: int, expected: int) -> int: rv_end_host(n, expected)',
