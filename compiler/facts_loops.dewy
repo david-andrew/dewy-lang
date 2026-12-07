@@ -1555,6 +1555,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                         }
                         let narrow_ok=not edges.exits.live and not saw_ra and not exr_imp and not saw_unprov and fact_try_sh_n.length =? m_sh
                         if same or narrow_ok {
+                            let off_ls=fact_while_offset_lockstep_find(@entry @header @edges)
                             if not prev_try_active {fact_try_commit()}
                             else {fact_try_active=false}
                             if not same {
@@ -1577,6 +1578,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                             ft_set_back_only(prev_back_only);
                             fact_speculating=outer
                             s=fact_join_take(@exit_no @edges.exits n)
+                            if off_ls.length >? 0 {fact_while_offset_lockstep_apply(n @s off_ls)}
                             return
                         }
                         fact_try_rollback_to(m_prov m_val m_dead m_exm m_exr m_sh m_sites m_rtu m_rte my_epn_clean)
@@ -1618,6 +1620,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     }
     ft_set_back_only(prev_back_only);
     if settled and not fact_loop_exhausted {
+        let off_ls:array<[PlaceIdentity PlaceIdentity int64]>=if outer >? 0 {fact_while_offset_lockstep_find(@entry @header @edges)} else {[]}
         # A settled round's header equals the one it ran with, so its
         # backedge is what a run with the settled header gives: narrow from
         # it rather than walking the body again. When widening changed nothing,
@@ -1647,6 +1650,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                 fact_try_saw_unproven=prev_unprov
             }
             s=fact_join_take(@header @edges.exits n)
+            if off_ls.length >? 0 {fact_while_offset_lockstep_apply(n @s off_ls)}
             if kp {fact_key_push_close(n @s true)}
             if map_vals {fact_map_val_close(n @edges.back edges.exits.live @s true)}
             if arenas {fact_arena_close(n @s true)}
@@ -1665,7 +1669,8 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     }
     fact_speculating=outer
     let exit_demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
-    if not settled or fact_loop_exhausted {
+    let keep_entry=settled and not fact_loop_exhausted
+    if not keep_entry {
         if kp {
             fact_key_push_close(n @header false)
             kp=false
@@ -1684,18 +1689,101 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         entry=FactState(live=false)
         fact_changes(n @header n 'budget')
         if text_sums.length >? 0 {fact_counted_bounds(@header text_sums)}
-    } else {
-        entry=FactState(live=false)
     }
     if map_vals {fact_map_val_round_reset()}
     if arenas {fact_arena_round_reset()}
-    s=fact_while_exit_demands(n exit_demands @header)
+    s=fact_while_exit_demands(n exit_demands @header @entry)
+    entry=FactState(live=false)
     if kp {fact_key_push_close(n @s true)}
     if map_vals {fact_map_val_close(n @dummy_s true @s true)}
     if arenas {fact_arena_close(n @s true)}
 }
-fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState):>FactState=>$unsafe {
+
+# Detect pairs of lockstep constant-step counters `(i, lit)` where `lit` starts
+# at 0, `i` starts at a symbolic value `start` (e.g. `let start = i`), and both
+# advance by the exact same constant step on every backedge (and same delta on
+# any break), establishing `start + lit =? i` at loop exit. O(changed locals <= 8).
+fact_while_offset_lockstep_find=(@entry:FactState @header:FactState @edges:FactLoop):>array<[PlaceIdentity PlaceIdentity int64]>=>$unsafe {
+    let out:array<[PlaceIdentity PlaceIdentity int64]>=[]
+    if not entry.live or not header.live or not edges.back.live {return out}
+    let places:array<PlaceIdentity>=[]
+    let evals:array<int64>=[]
+    let steps:array<int64>=[]
+    let ex_steps:array<int64>=[]
+    let ftp=fact_terms.ptr
+    loop binding in header.bindings {
+        if places.length >=? 8 {break}
+        if binding.place.root not=? 'local' {continue}
+        let ft=fact_type(LoopWord(locals.ptr[binding.place.declaration].type))
+        if types.ptr[ft].kind not=? 'int_' or ft =? T_U64 {continue}
+        let ei=fact_binding_ref(@entry binding.place)
+        if ei <? 0 {continue}
+        let ev=entry.bindings.ptr[ei].value
+        let hv=binding.value
+        if ev =? hv {continue}
+        let bi=fact_binding_ref(@edges.back binding.place)
+        if bi <? 0 {continue}
+        let bv=edges.back.bindings.ptr[bi].value
+        let tm=ftp[bv]
+        if tm.op not=? 'plus' and tm.op not=? 'minus' or tm.a =? 0 or tm.b =? 0 {continue}
+        let step_v:LoopWord=0
+        if tm.a =? hv {step_v=tm.b}
+        else if tm.op =? 'plus' and tm.b =? hv {step_v=tm.a}
+        else {continue}
+        let sb=fact_bound_ref(@edges.back step_v)
+        if sb.wide or sb.lo not=? sb.hi or sb.lo =? 0 or sb.lo =? FACT_MIN {continue}
+        let step:LoopWord=if tm.op =? 'plus' {sb.lo} else {-LoopWord(sb.lo)}
+        let ex_step:LoopWord=0
+        if edges.exits.live {
+            let xi=fact_binding_ref(@edges.exits binding.place)
+            if xi <? 0 {continue}
+            let xv=edges.exits.bindings.ptr[xi].value
+            if xv =? hv {ex_step=0}
+            else if fact_entails(edges.exits xv hv step) and fact_entails(edges.exits hv xv (-step)) {ex_step=step}
+            else {continue}
+        }
+        places.push(binding.place)
+        evals.push(ev)
+        steps.push(step)
+        ex_steps.push(ex_step)
+    }
+    if places.length <? 2 {return out}
+    loop i in [0..places.length) {
+        let ea=fact_bound_ref(@entry evals[i])
+        if ea.wide or ea.lo =? ea.hi {continue}
+        loop j in [0..places.length) {
+            if i =? j or out.length >=? 4 {continue}
+            if steps[i] not=? steps[j] or ex_steps[i] not=? ex_steps[j] {continue}
+            let eb=fact_bound_ref(@entry evals[j])
+            if eb.wide or eb.lo not=? 0 or eb.hi not=? 0 {continue}
+            out.push([places[i] places[j] evals[i]])
+        }
+    }
+    out
+}
+
+fact_while_offset_lockstep_apply=(n:LoopWord @s:FactState pairs:array<[PlaceIdentity PlaceIdentity int64]>):>void=>$unsafe {
+    if not s.live {return}
+    loop pair in pairs {
+        if s.ids.length >=? FACT_CAP - 4 {break}
+        let ev=pair[2]
+        if fact_slot_ref(@s ev) <? 0 {continue}
+        let ii=fact_binding_ref(@s pair[0])
+        let ji=fact_binding_ref(@s pair[1])
+        if ii <? 0 or ji <? 0 {continue}
+        let si=s.bindings.ptr[ii].value
+        let sj=s.bindings.ptr[ji].value
+        let bi=fact_bound_ref(@s si)
+        let bj=fact_bound_ref(@s sj)
+        if bi.wide or bj.wide {continue}
+        let sum_v=fact_new(@s bi FactTerm('plus' ev sj 0 T_INT))
+        fact_difference(@s sum_v si 0 n)
+        fact_difference(@s si sum_v 0 n)
+    }
+}
+fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState @entry:FactState):>FactState=>$unsafe {
     if demands.length >? 0 {fact_loop_bounds(n @header demands FACT_PREP_CONDITION 0 0 0 []);}
+    let hdr_pre=if entry.live {header} else {FactState(live=false)}
     let exit_no=FactState(live=false)
     # (`loop i <? a or j <? b`: the body keeps that the refuted side implies the other,
     # so a guard `j >=? b` gives `i <? a`; fact_either, only for an `or` condition)
@@ -1704,13 +1792,18 @@ fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState):>Fac
     fact_cond_out(LoopWord(nodes.ptr[n].a) @header @exit_no true true true);
     fact_either_wanted=outer_either
     let edges=fact_loop_body(n @header)
-    fact_join_take(@exit_no @edges.exits n)
+    let off_ls=if hdr_pre.live {fact_while_offset_lockstep_find(@entry @hdr_pre @edges)} else {[]}
+    hdr_pre=FactState(live=false)
+    let out=fact_join_take(@exit_no @edges.exits n)
+    if off_ls.length >? 0 {fact_while_offset_lockstep_apply(n @out off_ls)}
+    out
 }
 fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$unsafe {
     # (positions the body keeps below a length: fact_loop_bounds)
     let demands=fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)
+    let no_entry=FactState(live=false)
     entry=FactState(live=false)
-    fact_while_exit_demands(n demands @header)
+    fact_while_exit_demands(n demands @header @no_entry)
 }
 
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
