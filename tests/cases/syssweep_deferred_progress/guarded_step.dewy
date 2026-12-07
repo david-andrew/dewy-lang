@@ -1,0 +1,24 @@
+# modes: native native-release
+# Deferred progress axiom admits a signed 64-bit additive update whose step is
+# proven bounded by facts at the store site, even when conservative dependency
+# analysis marks the step's source opaque (e.g. a mutated struct).
+S:type = [n:int64 = 0]
+bump = (@s:S v:int64):>void => { s.n = v }
+read_s = (s:S):>int64? => s.n
+
+main = ():>void => {
+    let s = S[]
+    let sum:int64 = 0
+    loop i in [0..128) {
+        bump(@s 1000 + i)
+        let v = read_s(s)
+        if v is? none or v not=? 1000 + i { panic("bad") }
+        sum += v
+    }
+    let acc:int64 = 1
+    loop i in [0..10) {
+        let step = if acc >? 10 { 10 } else { acc }
+        acc += step
+    }
+    printl"{sum} {acc}"
+}
