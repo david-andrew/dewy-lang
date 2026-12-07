@@ -164,10 +164,18 @@ STUB = re.compile(r'^(?P<at>(?:error|warning|warn|note|fatal):(?:-?\d+:)*)[^\d\s
                   r'|^(?P<place>-?\d+:(?:error|warning|note|help)): \S.*$')
 
 
+# A panic trace names library frames by line (`in pow (math_int.jo:84)`); those lines move whenever the
+# library is edited, so records keep the library file and drop its line. Program frames keep theirs.
+LIBRARY_FRAME = re.compile(r'(\(|\s)([\w.-]+\.jo):\d+\)')
+
+
 def wordless(text):
-    """Output with each diagnostic's message reduced to its place and severity."""
+    """Output with each diagnostic's message reduced to its place and severity, and library panic frames
+    to their file."""
     if ':' not in text:
         return text
+    if '.jo:' in text:
+        text = LIBRARY_FRAME.sub(r'\1\2)', text)
     kept, inside = [], False
     for line in text.splitlines(keepends=True):
         body = line.rstrip('\r\n')
