@@ -32,8 +32,8 @@ from p"exact.jo" import (exact_join_blocks exact_marks exact_owners exact_progre
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_count_bounds.dewy" import (exact_count_bound exact_count_refined exact_small_math)
 from p"exact_finalization.dewy" import (exact_bits)
-from p"exact_loop.jo" import (exact_map_active exact_map_stores)
-from p"exact_marks.dewy" import (exact_has_node exact_match_literals exact_proved)
+from p"exact_loop.jo" import (exact_loop_fast exact_map_active exact_map_stores)
+from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_word_read exact_match_literals exact_proved)
 from p"exact_static_widths.dewy" import (exact_type_width)
 from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"expression_types.dewy" import (ntype)
@@ -45,7 +45,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"ir.jo" import (ir_lines ir_pos ir_positions)
 from p"ir_builders.dewy" import (ir_line_fill)
 from p"lower.jo" import (BOX_HDR HK LK_HELPER LK_INST VC_AGG VC_FLT VC_INT VC_VOID cur_fn lfuncs lower_epoch mt_active_off once_slots ro_starts rodata stack_closure_passed)
-from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable mut_alias_check place_text place_var same_var shares_mut_root write_root)
+from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change fn_leaves_globals index_stable mut_alias_check mut_alias_check_span place_text place_var same_var shares_mut_root write_root)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
 from p"lower_closures.dewy" import (closure_env_shareable env_layout spawn_owned_capture stack_closure_local)
 from p"lower_determinism.dewy" import (det_check)
@@ -1423,12 +1423,14 @@ bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
         return true
     }
     if k =? 'struct_' or k =? 'tuple' {
-        let fs=field_list(t)
-        let n=fs.length
+        layout(t)
+        let is_st=k =? 'struct_'
+        let f0:BlWord=if is_st {BlWord(structs.ptr[BlWord(types.ptr[t].st)].fields)} else {0}
+        let n:BlWord=if is_st {BlWord(structs.ptr[BlWord(types.ptr[t].st)].nfields)} else {BlWord(types.ptr[t].nargs)}
         let need_call=false
         let nman:BlWord=0
         loop i in [0..n) {
-            let ft=fs.ptr[i][0]
+            let ft=if is_st {field_store_type(f0 + i)} else {targ(t i)}
             if not is_managed(ft) {continue}
             if not bl_plain_managed_field(ft copy) {return false}
             nman += 1
@@ -1442,9 +1444,11 @@ bl_emit_helper_drop_copy=(lf:BlWord t:BlWord copy:bool):>bool=>$unsafe {
             base=RBX
         }
         loop i in [0..n) {
-            let fo=fs.ptr[if copy {i} else {n - 1 - i}]
-            if not is_managed(fo[0]) {continue}
-            bl_emit_field_op(base  XWord(fo[1])  fo[0]  copy)
+            let idx=if copy {i} else {n - 1 - i}
+            let ft=if is_st {field_store_type(f0 + idx)} else {targ(t idx)}
+            if not is_managed(ft) {continue}
+            let foff=if is_st {XWord(fields.ptr[f0 + idx].offset)} else {XWord(tuple_off(t idx))}
+            bl_emit_field_op(base  foff  ft  copy)
         }
         if need_call {bl_pop(RBX)}
         b(0xC3)
@@ -1571,7 +1575,7 @@ bl_emit_helper_thunk=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     let n=BlWord(fp[0].ptypes.length)
     loop i in [0..n) {
         let t:BlWord=prune(BlWord(fp[0].ptypes.ptr[i]))
-        if (mm & (BlWord(1) << i)) not=? 0 {
+        if mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 {
             ni += 1
         } else {
             let c=vc(t)
@@ -1975,7 +1979,7 @@ bl_emit_helper_eq=(lf:BlWord htype:BlWord inst:BlWord):>bool=>$unsafe {
     let hp=prune(htype)
     if types.ptr[hp].kind =? 'refined' and types.ptr[hp].bits >? 0 {return false}
     let t=quantity_base(htype)
-    if eq_has_secret(t) or helper_callback_snapshot(t) or (value_equal_fns.get(t) ?? 0) not=? 0 {return false}
+    if eq_has_secret(t) or helper_callback_snapshot(t) or (value_equal_fns.length >? 0 and (value_equal_fns.get(t) ?? 0) not=? 0) {return false}
     if t =? T_MATH_INT {
         let fn_start=bl_fn_begin(lf 96)
         bl_push(RBX)
@@ -2157,10 +2161,13 @@ bl_emit_helper_eq=(lf:BlWord htype:BlWord inst:BlWord):>bool=>$unsafe {
         return true
     }
     if k =? 'struct_' or k =? 'tuple' {
-        let fs=field_list(t)
-        let n=fs.length
+        layout(t)
+        let is_st=k =? 'struct_'
+        let f0:BlWord=if is_st {BlWord(structs.ptr[BlWord(types.ptr[t].st)].fields)} else {0}
+        let n:BlWord=if is_st {BlWord(structs.ptr[BlWord(types.ptr[t].st)].nfields)} else {BlWord(types.ptr[t].nargs)}
         loop i in [0..n) {
-            if not bl_plain_eq_field(fs.ptr[i][0]) {return false}
+            let ft=if is_st {field_store_type(f0 + i)} else {targ(t i)}
+            if not bl_plain_eq_field(ft) {return false}
         }
         let fn_start=bl_fn_begin(lf 96 + n * 64)
         bl_push(RBX)
@@ -2170,8 +2177,9 @@ bl_emit_helper_eq=(lf:BlWord htype:BlWord inst:BlWord):>bool=>$unsafe {
         mov_rr(R13  RSI)
         let fails:array<int64>=[]
         loop i in [0..n) {
-            let fo=fs.ptr[i]
-            bl_emit_eq_member(R12  R13  XWord(fo[1])  fo[0]  @fails)
+            let ft=if is_st {field_store_type(f0 + i)} else {targ(t i)}
+            let foff=if is_st {XWord(fields.ptr[f0 + i].offset)} else {XWord(tuple_off(t i))}
+            bl_emit_eq_member(R12  R13  foff  ft  @fails)
         }
         mov_imm(RAX  1)
         let done_j=jmp32()
@@ -2290,6 +2298,7 @@ BlLocSlot:type=[
     pad:uint8=0
 ]
 let bl_loc_map:array<int32>=[]
+let bl_loc_map_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let bl_locs:array<BlLocSlot>=[]
 let bl_locs_p:ptr<BlLocSlot>=$unsafe (uint64(0) as ptr<BlLocSlot>)
 let bl_em_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
@@ -2731,7 +2740,7 @@ bl_tmp_alloc=(sz:XWord al:XWord=8):>XWord=>$unsafe {
 bl_loc_idx=(l:BlWord):>BlWord=>$unsafe {
     let d=l - bl_loc_base
     if uint64<overflow='wrap'>(d) >=? uint64<overflow='wrap'>(bl_loc_span) {return -1}
-    BlWord(bl_loc_map.ptr[d]) - 1
+    BlWord(bl_loc_map_p[d]) - 1
 }
 
 bl_is_small_math_neg_safe=(e:BlWord):>bool=>$unsafe {
@@ -3305,9 +3314,10 @@ bl_exact_is_u64_leaf=(n:BlWord):>bool=>$unsafe {
 
 bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
     if n <=? 0 {return false}
-    if n <? exact_marks.length and (BlWord(exact_marks.ptr[n]) & 128) not=? 0 {return false}
+    let em:BlWord=if n <? exact_marks.length {BlWord(exact_marks.ptr[n])} else {0}
+    if (em & 128) not=? 0 {return false}
     if exact_join_blocks.length >? 0 and exact_join_blocks.has(n) {return false}
-    if not exact_has_node(n) {
+    if (em & 1) =? 0 or exact_loop_fast {
         let t=exact_representation(ntype(n))
         return t not=? T_MATH_INT and bl_type_ok(t) and vc(t) =? VC_INT and bl_scan_node(n)
     }
@@ -3315,7 +3325,7 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
         bl_scan_exact_in_loop=true
         if exact_bits(n) >? 64 {bl_scan_exact_wide_in_loop=true}
     }
-    if (exact_word_reads.length >? 0 and exact_word_reads.has(n)) or (exact_progress_math.length >? 0 and exact_progress_math.has(n)) {return false}
+    if (em & 64) not=? 0 or exact_has_word_read(n) {return false}
     bl_scan_nodes += 1
     let k=nodes.ptr[n].kind
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
@@ -3363,9 +3373,10 @@ bl_exact_2word_ok=(n:BlWord):>bool=>$unsafe {
 
 bl_exact_3word_ok=(n:BlWord):>bool=>$unsafe {
     if n <=? 0 {return false}
-    if n <? exact_marks.length and (BlWord(exact_marks.ptr[n]) & 128) not=? 0 {return false}
+    let em:BlWord=if n <? exact_marks.length {BlWord(exact_marks.ptr[n])} else {0}
+    if (em & 128) not=? 0 {return false}
     if exact_join_blocks.length >? 0 and exact_join_blocks.has(n) {return false}
-    if not exact_has_node(n) {
+    if (em & 1) =? 0 or exact_loop_fast {
         let t=exact_representation(ntype(n))
         return t not=? T_MATH_INT and bl_type_ok(t) and vc(t) =? VC_INT and bl_scan_node(n)
     }
@@ -3374,7 +3385,7 @@ bl_exact_3word_ok=(n:BlWord):>bool=>$unsafe {
         bl_scan_exact_in_loop=true
         bl_scan_exact_wide_in_loop=true
     }
-    if (exact_word_reads.length >? 0 and exact_word_reads.has(n)) or (exact_progress_math.length >? 0 and exact_progress_math.has(n)) {return false}
+    if (em & 64) not=? 0 or exact_has_word_read(n) {return false}
     bl_scan_nodes += 1
     let k=nodes.ptr[n].kind
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
@@ -3422,14 +3433,15 @@ bl_exact_has_wide3=(n:BlWord):>bool=>$unsafe {
 
 bl_exact_low_ok=(n:BlWord):>bool=>$unsafe {
     if n <=? 0 {return false}
-    if n <? exact_marks.length and (BlWord(exact_marks.ptr[n]) & 128) not=? 0 {return false}
+    let em:BlWord=if n <? exact_marks.length {BlWord(exact_marks.ptr[n])} else {0}
+    if (em & 128) not=? 0 {return false}
     if exact_join_blocks.length >? 0 and exact_join_blocks.has(n) {return false}
-    if not exact_has_node(n) {
+    if (em & 1) =? 0 or exact_loop_fast {
         let t=exact_representation(ntype(n))
         return t not=? T_MATH_INT and bl_type_ok(t) and vc(t) =? VC_INT and bl_scan_node(n)
     }
     if bl_scan_loops >? 0 {bl_scan_exact_in_loop=true}
-    if (exact_word_reads.length >? 0 and exact_word_reads.has(n)) or (exact_progress_math.length >? 0 and exact_progress_math.has(n)) {return false}
+    if (em & 64) not=? 0 or exact_has_word_read(n) {return false}
     bl_scan_nodes += 1
     let k=nodes.ptr[n].kind
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
@@ -3447,11 +3459,12 @@ bl_exact_low_ok=(n:BlWord):>bool=>$unsafe {
 
 bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
     if n <=? 0 {return false}
-    if n <? exact_marks.length and (BlWord(exact_marks.ptr[n]) & 128) not=? 0 {return false}
+    let em:BlWord=if n <? exact_marks.length {BlWord(exact_marks.ptr[n])} else {0}
+    if (em & 128) not=? 0 {return false}
     if exact_join_blocks.length >? 0 and exact_join_blocks.has(n) {return false}
-    if not exact_has_node(n) {return bl_exact_is_1word(n) and bl_scan_node(n)}
+    if (em & 1) =? 0 or exact_loop_fast {return bl_exact_is_1word(n) and bl_scan_node(n)}
     if bl_scan_loops >? 0 {bl_scan_exact_in_loop=true}
-    if (exact_word_reads.length >? 0 and exact_word_reads.has(n)) or (exact_progress_math.length >? 0 and exact_progress_math.has(n)) {return false}
+    if (em & 64) not=? 0 or exact_has_word_read(n) {return false}
     bl_scan_nodes += 1
     let k=nodes.ptr[n].kind
     if k =? 'binary' and nodes.ptr[n].aux =? 0 {
@@ -3508,10 +3521,11 @@ bl_exact_1word_ok=(n:BlWord):>bool=>$unsafe {
 }
 
 bl_exact_store_ok=(e:BlWord):>bool=>$unsafe {
-    if e <? exact_marks.length and (BlWord(exact_marks.ptr[e]) & 128) not=? 0 {return false}
+    let em:BlWord=if e <? exact_marks.length {BlWord(exact_marks.ptr[e])} else {0}
+    if (em & 128) not=? 0 {return false}
     if exact_map_active and exact_map_stores.has(e) {return false}
     if bl_scan_loops >? 0 {bl_scan_exact_in_loop=true}
-    if (exact_word_reads.length >? 0 and exact_word_reads.has(e)) or (exact_progress_math.length >? 0 and exact_progress_math.has(e)) {
+    if (em & 64) not=? 0 or exact_has_word_read(e) {
         let a:BlWord=BlWord(nodes.ptr[e].a)
         let to=prune(ntype(e))
         return bl_type_ok(to) and bl_type_ok(prune(ntype(a))) and vc(to) =? VC_INT and bl_scan_node(a)
@@ -4249,7 +4263,7 @@ bl_scan_conv=(e:BlWord):>bool=>$unsafe {
         return bl_exact_store_ok(e)
     }
     if bl_fn_exact {
-        if (exact_word_reads.length >? 0 and exact_word_reads.has(e)) or (exact_progress_math.length >? 0 and exact_progress_math.has(e)) {
+        if exact_has_word_read(e) or exact_has_progress_math(e) {
             if (bl_tinfo(to) & 13) not=? 5 or (bl_tinfo(fr) & 1) =? 0 {return false}
             bl_scan_push(a)
             return true
@@ -4445,7 +4459,7 @@ bl_scan_call=(e:BlWord):>bool=>$unsafe {
             let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[arg].type)}
             let pinfo=bl_tinfo(pt0)
             if (pinfo & 1) =? 0 {return false}
-            let is_mut=(mm & (BlWord(1) << i)) not=? 0
+            let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
             if is_mut {
                 if not bl_can_mut_place(arg) {return false}
             } else {
@@ -7949,7 +7963,7 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
     let et0:BlWord=BlWord(nd[0].type)
     let at0:BlWord=BlWord(nodes.ptr[a].type)
     let linfo=bl_ty_info.ptr[at0]
-    let rinfo=bl_ty_info.ptr[et0]
+    let rinfo=if et0 =? at0 {linfo} else {bl_ty_info.ptr[et0]}
     if bl_sp_mode {
         if (aux | ((linfo & 77) xor 5) | ((rinfo & (1 | BL_TI_SAT)) xor 1)) not=? 0 {
             if not bl_sp_binary_slow(e  aux  op_tok  at0  et0) {bl_bail=true; return}
@@ -8015,7 +8029,7 @@ bl_eval_binary=(e:BlWord):>void=>$unsafe {
                 if bl_sp_mode {
                     if bl_fn_exact and not bl_sp_exact_check(b0) {return}
                     let bt0:BlWord=BlWord(nodes.ptr[b0].type)
-                    if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
+                    if bt0 not=? at0 and (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
                     bl_scan_nodes += 1
                 }
                 let areg=if (op =? 'plus' or op =? 'minus') and (rinfo & BL_TI_WRAP) =? 0 {bl_plain_local_reg(a)} else {-1}
@@ -8477,7 +8491,7 @@ bl_eval_call_ordered_args=(e:BlWord sym:BlWord na:BlWord mm:BlWord base_off:XWor
         let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[arg].type)}
         let pinfo=bl_tinfo(pt0)
         if bl_sp_mode and (pinfo & 1) =? 0 {bl_bail=true; return}
-        if (mm & (BlWord(1) << i)) not=? 0 {
+        if mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 {
             bl_place_addr(arg  true)
             if bl_bail {return}
             mov_mr_rbp(disp  RAX)
@@ -8525,11 +8539,11 @@ bl_eval_call_mut_check=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord):>v
     if na <? 0 {bl_eval_call_mut_check(e sym 0 lbase mm); return}
     let need_check=false
     loop i in [0..na) {
-        if (mm & (BlWord(1) << i)) =? 0 {continue}
+        if mm =? 0 or i >=? 64 or (mm & (BlWord(1) << (BlWord(i) & 63))) =? 0 {continue}
         let arg=BlWord(lists.ptr[lbase + i])
         if nodes.ptr[arg].kind not=? 'ident' or (nodes.ptr[arg].aux =? 1 and (BlWord(locals.ptr[BlWord(nodes.ptr[arg].sym)].flags) & LF_ALIAS) not=? 0) {need_check=true; break}
     }
-    if need_check {mut_alias_check(kids(e)  mm  sym)}
+    if need_check {mut_alias_check_span(lbase  na  mm  sym)}
 }
 
 bl_eval_call_push_stack=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWord has_sret:bool base_off:XWord):>XWord=>$unsafe {
@@ -8540,7 +8554,7 @@ bl_eval_call_push_stack=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWord 
     let tip=bl_ty_info.ptr
     let til:BlWord=BlWord(bl_ty_info.length)
     loop i in [0..na) {
-        let is_mut=(mm & (BlWord(1) << i)) not=? 0
+        let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
         let is_flt=false
         if not is_mut {
             let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[BlWord(lists.ptr[lbase + i])].type)}
@@ -8563,7 +8577,7 @@ bl_eval_call_push_stack=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWord 
     let i=na - 1
     loop i >=? 0 {
         let disp:XWord=-base_off + XWord(i * 8)
-        let is_mut=(mm & (BlWord(1) << i)) not=? 0
+        let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
         let is_flt=false
         if not is_mut {
             let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[BlWord(lists.ptr[lbase + i])].type)}
@@ -8634,7 +8648,7 @@ bl_eval_call_load_flt_args=(sym:BlWord na:BlWord lbase:BlWord npt:BlWord mm:BlWo
     let flt_i:BlWord=0
     loop i in [0..na) {
         let disp:XWord=-base_off + XWord(i * 8)
-        let is_mut=(mm & (BlWord(1) << i)) not=? 0
+        let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
         let pinfo:BlWord=0
         if not is_mut {
             let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[BlWord(lists.ptr[lbase + i])].type)}
@@ -8700,7 +8714,7 @@ bl_safe_borrow_arg=(e:BlWord arg:BlWord mm:BlWord sym:BlWord i:BlWord na:BlWord)
         if bl_map_file_id <? 0 or sd =? 0 or pos_file(nodes.ptr[sd].pos) not=? bl_map_file_id or not fn_leaves_globals(sym) {return false}
     } else if mm not=? 0 {
         loop j in [0..na) {
-            if (mm & (BlWord(1) << j)) =? 0 {continue}
+            if mm =? 0 or j >=? 64 or (mm & (BlWord(1) << (BlWord(j) & 63))) =? 0 {continue}
             let wr=write_root(BlWord(lists.ptr[lbase + j]))
             if wr =? 0 or (nodes.ptr[wr].aux =? 1 and BlWord(nodes.ptr[wr].sym) =? l) {return false}
         }
@@ -8867,7 +8881,7 @@ bl_try_direct_call_args=(e:BlWord sym:BlWord na:BlWord lbase:BlWord mm:BlWord ha
         let pt0:BlWord=if i <? npt {BlWord(fns.ptr[sym].ptypes.ptr[i])} else {BlWord(nodes.ptr[arg0].type)}
         let pinfo=tip[pt0]
         if (pinfo & 1) =? 0 or (pinfo & 12) =? 8 or (pinfo & 12) =? 0 {return false}
-        let is_mut=(mm & (BlWord(1) << i)) not=? 0
+        let is_mut=mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0
         let arg=arg0
         if not is_mut {
             loop nodes.ptr[arg].kind =? 'conv' and (nodes.ptr[arg].aux =? int32(int64(CV.none_)) or nodes.ptr[arg].aux =? int32(int64(CV.quantity_const)) or nodes.ptr[arg].aux =? int32(int64(CV.ptr))) {
@@ -9163,7 +9177,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
                 } else if pinfo =? 0 {
                     pinfo=bl_tinfo_slow(pt0)
                 }
-                if (mm & (BlWord(1) << i)) not=? 0 {
+                if mm not=? 0 and i <? 64 and (mm & (BlWord(1) << (BlWord(i) & 63))) not=? 0 {
                     bl_place_addr(arg  true)
                     if bl_bail {return}
                     mov_mr_rbp(disp  RAX)
@@ -9205,7 +9219,7 @@ bl_eval_call=(e:BlWord):>void=>$unsafe {
             if has_call_ref {
                 loop i in [0..na) {
                     let arg=BlWord(lists.ptr[lbase + i])
-                    if (mm & (BlWord(1) << i)) =? 0 and nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) and nodes.ptr[arg].ival not=? 1 {
+                    if (mm =? 0 or i >=? 64 or (mm & (BlWord(1) << (BlWord(i) & 63))) =? 0) and nodes.ptr[arg].kind =? 'conv' and nodes.ptr[arg].aux =? int32(int64(CV.refinement)) and nodes.ptr[arg].ival not=? 1 {
                         bl_emit_refinement_check(arg  base_off - XWord(i * 8)  e  base_off  mm)
                     }
                 }
@@ -13553,7 +13567,7 @@ bl_eval_conv=(e:BlWord):>void=>$unsafe {
         bl_eval_exact_store(e)
         return
     }
-    if bl_fn_exact and ((exact_word_reads.length >? 0 and exact_word_reads.has(e)) or (exact_progress_math.length >? 0 and exact_progress_math.has(e))) {
+    if bl_fn_exact and (exact_has_word_read(e) or exact_has_progress_math(e)) {
         if bl_sp_mode and ((bl_tinfo(to) & 13) not=? 5 or (bl_tinfo(fr) & 1) =? 0) {bl_bail=true; return}
         bl_eval_borrowed(a)
         if bl_bail {return}
@@ -14721,7 +14735,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
                 if bl_sp_mode {
                     if bl_fn_exact and not bl_sp_exact_check(b0) {return}
                     let bt0:BlWord=BlWord(nodes.ptr[b0].type)
-                    if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
+                    if bt0 not=? at0 and (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
                     bl_scan_nodes += 1
                 }
                 bl_add_m64_imm(RBP  -aoff  XWord(v))
@@ -14731,7 +14745,7 @@ bl_emit_assign=(s:BlWord):>void=>$unsafe {
                 if bl_sp_mode {
                     if bl_fn_exact and not bl_sp_exact_check(b0) {return}
                     let bt0:BlWord=BlWord(nodes.ptr[b0].type)
-                    if (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
+                    if bt0 not=? at0 and (bl_ty_info.ptr[bt0] & 13) not=? 5 and not bl_sp_int_ok(bt0) {bl_bail=true; return}
                     bl_scan_nodes += 1
                 }
                 bl_add_m64_imm(RBP  -aoff  XWord(-v))
@@ -16471,6 +16485,16 @@ bl_emit_stmt=(s:BlWord):>void=>$unsafe {
     }
 }
 
+bl_emit_defers_pop=(dmark:BlWord):>void=>$unsafe {
+    if dmark <? -999999 {bl_emit_defers_pop(0); return}
+    let todo:array<int64>=[]
+    loop bl_defer_n >? dmark {bl_defer_n -= 1; todo.push(bl_defer_nodes.ptr[bl_defer_n])}
+    loop dn in todo {
+        bl_emit_defer_body(BlWord(dn))
+        if bl_bail {return}
+    }
+}
+
 # unscoped_mode: 0 always scoped (branch/match arm/loop body), 1 NF_UNSCOPED only (value block), 2 NF_UNSCOPED or aux==5 (stmt block)
 bl_emit_block=(bnode:BlWord val_off:XWord val_ty:BlWord unscoped_mode:BlWord=0):>void=>$unsafe {
     if bl_bail {return}
@@ -16535,12 +16559,8 @@ bl_emit_block=(bnode:BlWord val_off:XWord val_ty:BlWord unscoped_mode:BlWord=0):
     if not unscoped {
         bl_blk_n -= 1
         if bl_defer_n >? dmark {
-            let todo:array<int64>=[]
-            loop bl_defer_n >? dmark {bl_defer_n -= 1; todo.push(bl_defer_nodes.ptr[bl_defer_n])}
-            loop dn in todo {
-                bl_emit_defer_body(BlWord(dn))
-                if bl_bail {return}
-            }
+            bl_emit_defers_pop(dmark)
+            if bl_bail {return}
         }
         if bl_scope_n >? smark {bl_scope_pop(smark)}
     }
@@ -16635,8 +16655,12 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         env_layout(fi)
         fp=fns.ptr + fi
     }
-    let body_n=BlWord(nodes.ptr[body].nlist)
-    let body_l0=BlWord(nodes.ptr[body].list)
+    let bnd=nodes.ptr + body
+    let body_n=BlWord(bnd[0].nlist)
+    let body_l0=BlWord(bnd[0].list)
+    let body_fl=BlWord(bnd[0].flags)
+    let body_aux=bnd[0].aux
+    let body_ty=BlWord(bnd[0].type)
     let nparams=fp[0].params.length
     let par_sp0:XWord=bl_sp
     let check_pview=nparams >? 0 and body_n >? 0 and fp[0].decl not=? 0 and files.ptr[pos_file(nodes.ptr[BlWord(fp[0].decl)].pos)].is_dewy
@@ -16661,6 +16685,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         if cap(bl_loc_map) <? bl_loc_span {bl_loc_map.reserve(if bl_loc_span >? 64 {bl_loc_span} else {64})}
         __set_len(bl_loc_map bl_loc_span)
         let lmap_p=bl_loc_map.ptr
+        bl_loc_map_p=lmap_p
         if bl_loc_span not=? nloc {mem_set(lmap_p as ptr<uint8>  0  bl_loc_span * 4)}
         if cap(bl_locs) <? nloc {bl_locs.reserve(if nloc >? 64 {nloc} else {64})}
         __set_len(bl_locs nloc)
@@ -16806,13 +16831,21 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
         bl_locs_p=bl_locs.ptr
     }
 
-    # Save rollback marks before beginning code emission.
-    let code_mark:BlWord=BlWord(code.length)
-    let lr_mark:BlWord=BlWord(line_rows.length)
-    let cs_mark:BlWord=BlWord(call_sites.length)
-    let cf_mark:BlWord=BlWord(call_fix.length)
-    let df_mark:BlWord=BlWord(x_data_fix[0].length)
-    let sf_mark:BlWord=BlWord(stub_fix.length)
+    # Save rollback marks before beginning code emission (only needed in single-pass mode).
+    let code_mark:BlWord=0
+    let lr_mark:BlWord=0
+    let cs_mark:BlWord=0
+    let cf_mark:BlWord=0
+    let df_mark:BlWord=0
+    let sf_mark:BlWord=0
+    if sp_mode {
+        code_mark=BlWord(code.length)
+        lr_mark=BlWord(line_rows.length)
+        cs_mark=BlWord(call_sites.length)
+        cf_mark=BlWord(call_fix.length)
+        df_mark=BlWord(x_data_fix[0].length)
+        sf_mark=BlWord(stub_fix.length)
+    }
 
     # Begin machine code emission.
     let est:BlWord=if sp_mode {body_n * 64 + 256} else {bl_scan_nodes * 24 + 128}
@@ -16928,15 +16961,14 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
             bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
             return false
         }
-        if has_flag(body NF_UNSCOPED) or nodes.ptr[body].aux =? 5 {
+        if (body_fl & NF_UNSCOPED) not=? 0 or body_aux =? 5 {
             if dir_runtime_settings {
                 bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
                 return false
             }
             bl_fn_has_unscoped_block=true
         }
-        let bt0:BlWord=BlWord(nodes.ptr[body].type)
-        if bt0 >? 0 and (bl_ty_info.ptr[bt0] & 1) =? 0 and bl_sp_tinfo_miss(bt0) =? 0 {
+        if body_ty >? 0 and (bl_ty_info.ptr[body_ty] & 1) =? 0 and bl_sp_tinfo_miss(body_ty) =? 0 {
             bl_rollback_emit(lf code_mark lr_mark cs_mark cf_mark df_mark sf_mark)
             return false
         }
@@ -16944,7 +16976,7 @@ bl_emit_inst=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     }
     bl_blk_push(0 0)
     let n=body_n
-    let implicit_ret=(fp[0].kind =? FK_NORMAL or fp[0].kind =? FK_LAMBDA) and nodes.ptr[body].aux not=? 0 and bl_cur_ret not=? T_NEVER and (ret_info & 12) not=? 0
+    let implicit_ret=(fp[0].kind =? FK_NORMAL or fp[0].kind =? FK_LAMBDA) and body_aux not=? 0 and bl_cur_ret not=? T_NEVER and (ret_info & 12) not=? 0
     let did_fallthrough_ret=false
     if param_view_end >? 0 {
         loop i in [0..param_view_end) {

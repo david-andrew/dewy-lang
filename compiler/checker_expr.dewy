@@ -18,7 +18,7 @@ from p"checker_types.dewy" import (TypeInfo StructInfo TK ident_cold_flags tb_no
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import tu_prune
 from p"type_constructors.dewy" import tb_mk_array
-from p"checker_state.dewy" import (FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes pending_set_count cd_fast_console_t cd_fast_mask_p cd_fast_mask_len cd_fast_member_ok cd_str_sets_any fn_pack_any ml_slots_p ml_slots_n ml_mod_bits psite_note cac_fast_cx cac_fast_ctxs)
+from p"checker_state.dewy" import (FnInst FnCtx CheckerScope Sym SK StatementWatch Local ValueLoop live_body_indexes pending_set_count cd_fast_console_t cd_fast_mask_p cd_fast_mask_len cd_fast_member_ok cd_str_sets_any cd_names_p fn_pack_any ml_slots_p ml_slots_n ml_mod_bits psite_note cac_fast_cx cac_fast_ctxs)
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_check_int xl_check_str xl_check_scalar xl_exact_measure xl_effects xl_refine xl_last xl_string_type)
 from p"checker_idents.dewy" import (xj_ident xj_ident_slow xj_ide xj_tk_special_p XJ_TK_SPECIAL xj_assign_root)
 from p"checker_conditionals.dewy" import (xf_if xf_iflet)
@@ -244,6 +244,7 @@ checker_call_bind=(input:ptr<CheckerCallInput>):>XEWord=>$unsafe {
     xe_set_name=input[0].set_name
     xe_call_host=input[0].host
     xe_names=input[0].names
+    cd_names_p=input[0].names
     xe_values_hit=input[0].values_hit
     xe_spread_call=input[0].spread_call
     xe_functions=input[0].functions
@@ -254,14 +255,16 @@ xe_marked=(marks:ptr<array<bool>> a:XEWord):>bool=>$unsafe {a <? marks[0].length
 # false answers): written `@x` (NF_MUT 1), unbound, bound to neither a variable nor a
 # function, or a local of a type that holds one value and is not callable. Globals and
 # functions are the host's.
-xe_one_value=(a:XEWord):>bool=>$unsafe {
-    let an=xe_nodes[0].ptr + a
+xe_one_value_in=(a:XEWord stamp:bool):>bool=>$unsafe {
+    let nhdr=(xe_nodes as ptr<ptr<int64>>)[0]
+    let an=(((nhdr as ptr<uint8>) + 24) as ptr<Node>) + a
     if (XEWord(an[0].flags) & 1) not=? 0 {return true}
     let nm=XEWord(an[0].name)
     let s:XEWord=0
     let c=xe_context[0]
     let sc=xe_scopes
     let hit=false
+    let cinst:XEWord=0
     if c >=? 0 {
         let th=(sc as ptr<ptr<int64>>)[1]
         if th not=? (uint64(0) as ptr<int64>) and nm <? th[1] {
@@ -269,6 +272,7 @@ xe_one_value=(a:XEWord):>bool=>$unsafe {
             let cp=((((xe_contexts as ptr<ptr<uint8>>)[0] + 24) as ptr<FnCtx>) + c)
             if (entry >> 32) >=? XEWord(cp[0].floor) {
                 s=XEWord(int32<overflow='wrap'>(entry))
+                cinst=XEWord(cp[0].inst)
                 hit=true
             }
         }
@@ -278,12 +282,44 @@ xe_one_value=(a:XEWord):>bool=>$unsafe {
     let sp=xe_syms[0].ptr + s
     let sk=sp[0].kind
     if sk =? 'local' {
-        let held=XEWord(xe_locals[0].ptr[XEWord(sp[0].ref)].type)
-        if held =? 0 or (held <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types) {return true}
+        let ref=XEWord(sp[0].ref)
+        let lhdr=(xe_locals as ptr<ptr<int64>>)[0]
+        let lp=(((lhdr as ptr<uint8>) + 24) as ptr<Local>) + ref
+        let held=XEWord(lp[0].type)
+        if held =? 0 {return true}
+        let is_prim=held <=? XEWord(tb_prim_hi) and xe_types =? tb_prim_types
+        if is_prim {
+            if stamp and hit and lhdr[0] =? 1 and nhdr[0] =? 1 {
+                let fl=XEWord(lp[0].flags)
+                if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+                    if (fl & 32768) =? 0 and a not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                    an[0].aux=int32<overflow='wrap'>(1)
+                    an[0].sym=int32<overflow='wrap'>(ref)
+                    an[0].type=int32<overflow='wrap'>(held)
+                    an[0].flags |= 128
+                }
+            }
+            return true
+        }
         let tp=(((xe_types as ptr<ptr<uint8>>)[0] + 24) as ptr<TypeInfo>)
         let t0=if (XEWord(tp[held].flags) & 1) =? 0 {held} else {tu_prune(held)}
         let k=tp[t0].kind
-        return (k not=? 'tuple' or not tp[t0].sign) and k not=? 'fn_' and k not=? 'callable' and k not=? 'var'
+        let one=(k not=? 'tuple' or not tp[t0].sign) and k not=? 'fn_' and k not=? 'callable' and k not=? 'var'
+        if one and stamp and hit and lhdr[0] =? 1 and XJ_TK_SPECIAL[int64(((tp + held) as ptr<uint8>)[0]) & 63] =? uint8(0) {
+            let nhdr2=(xe_nodes as ptr<ptr<int64>>)[0]
+            if nhdr2[0] =? 1 {
+                let fl=XEWord(lp[0].flags)
+                if (fl & 67110920) =? 0 and XEWord(lp[0].owner) =? cinst {
+                    if (fl & 32768) =? 0 and a not=? xj_assign_root[0] {lp[0].flags=int32<overflow='wrap'>(fl | 32768)}
+                    let an2=(((nhdr2 as ptr<uint8>) + 24) as ptr<Node>) + a
+                    an2[0].aux=int32<overflow='wrap'>(1)
+                    an2[0].sym=int32<overflow='wrap'>(ref)
+                    an2[0].type=int32<overflow='wrap'>(held)
+                    an2[0].flags |= 128
+                }
+            }
+        }
+        return one
     }
     sk not=? 'global' and sk not=? 'fns'
 }
@@ -305,7 +341,7 @@ xe_callee_internal=(np:ptr<Node> callee:XEWord):>bool=>$unsafe {
     }
     false
 }
-values_settled=(n:XEWord):>bool=>$unsafe {
+values_settled_in=(n:XEWord stamp:bool):>bool=>$unsafe {
     let np=xe_nodes[0].ptr
     let nd=np + n
     let callee=XEWord(nd[0].a)
@@ -341,7 +377,7 @@ values_settled=(n:XEWord):>bool=>$unsafe {
             if k =? 'ident' {
                 if not named {
                     if checked_int =? 0 {if xe_callee_internal(np callee) {return true}; checked_int=1}
-                    if not xe_one_value(a) {return false}
+                    if not xe_one_value_in(a stamp) {return false}
                     np=xe_nodes[0].ptr
                     lp=xe_lists[0].ptr
                 }
@@ -355,6 +391,7 @@ values_settled=(n:XEWord):>bool=>$unsafe {
     }
     true
 }
+values_settled=(n:XEWord):>bool=>$unsafe {values_settled_in(n false)}
 # Before an overload is picked, each argument's literal shape is settled: set, record,
 # map and Dewy array literals by their members; a function named as a value (a module
 # function, or a Dewy function-typed local not written with `@`) is marked
@@ -365,7 +402,12 @@ check_args_untyped=(args:array<int64>):>void=>$unsafe {
     let n:XEWord=XEWord(args.length)
     let i:XEWord=0
     loop i <? n {
-        xe_untyped(ap[i])
+        let a=XEWord(ap[i])
+        let an=xe_nodes[0].ptr + a
+        let ak=an[0].kind
+        if (XEWord(an[0].flags) & 128) =? 0 or (ak not=? 'ident' and ak not=? 'int_lit' and ak not=? 'str_lit' and ak not=? 'binary' and ak not=? 'field' and ak not=? 'index' and ak not=? 'bool_lit' and ak not=? 'float_lit') {
+            xe_untyped(a)
+        }
         i=i + 1
     }
 }
@@ -1425,7 +1467,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let ar=cce_aux2_rare(n aux2 expected)
         if ar >=? 0 {return ar}
     }
-    if count >? 0 and aux2 =? int32(0) and xe_dewy_at(npos0) and not values_settled(n) and not xe_numeric_head(n) {
+    if count >? 0 and aux2 =? int32(0) and xe_dewy_at(npos0) and not values_settled_in(n ident_cold_flags =? 0 and (XEWord(xe_nodes[0].ptr[n].flags) & 536870912) =? 0) and not xe_numeric_head(n) {
         let vt=values_call(n expected)
         if vt >=? 0 {return xl_finish(n vt expected)}
     }

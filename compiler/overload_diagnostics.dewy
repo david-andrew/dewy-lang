@@ -4,21 +4,37 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"checker_module_lookup.dewy" import (module_lookup)
 from p"decimal_ops.dewy" import list_argument
 from p"expression_types.dewy" import (ntype)
-from p"ast.jo" import (decl_has_rest kid nkids nodes rest_bundles)
+from p"ast.jo" import (decl_has_rest kid lists nkids nodes rest_bundles)
 from p"check.jo" import (decl_infos syms universe)
 from p"checker_call_cost.dewy" import (Cand)
+from p"checker_types.dewy" import (tf_nd_seen)
+from p"coercion_queries.dewy" import (can_coerce)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"expr.jo" import (AUX2_PARTIAL)
+from p"expr.jo" import (AUX2_PARTIAL rational_module_found)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"source_queries.dewy" import (pos_str)
 from p"type_ops.dewy" import (dt)
-from p"types.jo" import (structs tkind types)
+from p"types.jo" import (T_MATH_INT structs tkind types)
 from p"type_inference.dewy" import (tu_prune tu_struct_targ)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"util.jo" import (err_notes name_of)
-from p"node_store.dewy" import (node_aux2 node_mod node_sval)
+from p"node_store.dewy" import (node_aux2 node_list2 node_mod node_nlist2 node_sval)
 
 OverloadDiagWord:type=int64<overflow='wrap'>
+OverloadDiagU32:type=uint32<overflow='wrap'>
+let od_bits_ready:bool=false
+let od_k_arr:OverloadDiagU32=OverloadDiagU32(0)
+let od_k_fix:OverloadDiagU32=OverloadDiagU32(0)
+let od_k_struct:OverloadDiagU32=OverloadDiagU32(0)
+od_init_bits=():>void=>$unsafe {
+    let tmp=[types.ptr[0]]
+    let tp=tmp.ptr
+    let tagp=tp as ptr<uint8>
+    tp[0].kind='array'; od_k_arr=OverloadDiagU32(1) << (OverloadDiagU32(tagp[0]) & OverloadDiagU32(31))
+    tp[0].kind='fixed'; od_k_fix=OverloadDiagU32(1) << (OverloadDiagU32(tagp[0]) & OverloadDiagU32(31))
+    tp[0].kind='struct_'; od_k_struct=OverloadDiagU32(1) << (OverloadDiagU32(tagp[0]) & OverloadDiagU32(31))
+    od_bits_ready=true
+}
 
 # How much fixed structure a generic signature's parameter types have around its type
 # parameters: of two generic overloads that both fit, the more specific one is chosen
@@ -110,4 +126,87 @@ written_int_param=(d:OverloadDiagWord i:OverloadDiagWord):>bool=>$unsafe {
     let s=universe.get(name) ?? 0
     if s =? 0 or syms.ptr[s].kind not=? 'type_' or module_lookup(OverloadDiagWord(node_mod(nodes.ptr[d].op_ext)) name) not=? s {return false}
     tkind(OverloadDiagWord(syms.ptr[s].ref)) =? 'int_'
+}
+
+# Pre-signature rejection using only the written type syntax of parameter a0i.
+# Returns true only when the resolved parameter type is guaranteed to be rejected
+# by the post-signature a0 filter in resolve_fn_call_slow, avoiding eager fn_sig_ensure.
+written_param_incompat=(d:OverloadDiagWord a0i:OverloadDiagWord a0t:OverloadDiagWord a0_incompat:OverloadDiagU32 a0_is_num:bool a0_is_flt:bool a0_is_arr:bool a0_struct_decl:OverloadDiagWord rat_on:bool):>bool=>$unsafe {
+    let dnd=nodes.ptr + d
+    if a0i >=? OverloadDiagWord(dnd[0].nlist) {return false}
+    let pn=if lists.length >? 0 {OverloadDiagWord(lists.ptr[OverloadDiagWord(dnd[0].list) + a0i])} else {kid(d a0i)}
+    let tn=OverloadDiagWord(nodes.ptr[pn].a)
+    if tn =? 0 {return false}
+    let tnd=nodes.ptr + tn
+    let k=tnd[0].kind
+    if k =? 'tptr' or k =? 'tfn' {return true}
+    if k =? 'ttuple' {return tnd[0].nlist >? 0 and tnd[0].aux not=? int32(7)}
+    if k =? 'tarray' {
+        if tnd[0].ival >=? 0 and tnd[0].aux <? 2 and (OverloadDiagWord(tnd[0].flags) & 131072) =? 0 and node_aux2(tnd[0].op_ext) =? 0 {
+            if not od_bits_ready {od_init_bits()}
+            if tnd[0].b =? 0 {return (a0_incompat & od_k_arr) not=? OverloadDiagU32(0)}
+            return (a0_incompat & od_k_fix) not=? OverloadDiagU32(0)
+        }
+        return false
+    }
+    if k =? 'tmap' {
+        if tnd[0].aux =? 1 {return false}
+        if not od_bits_ready {od_init_bits()}
+        return a0_is_num or a0_is_arr or (a0_incompat & od_k_struct) not=? OverloadDiagU32(0)
+    }
+    if k =? 'trecord' {
+        if not od_bits_ready {od_init_bits()}
+        return a0_is_num or a0_is_arr or (a0_incompat & od_k_struct) not=? OverloadDiagU32(0)
+    }
+    if k =? 'trefined' {
+        if not a0_is_flt {return false}
+        let inner=OverloadDiagWord(tnd[0].a)
+        if inner =? 0 or nodes.ptr[inner].kind not=? 'tname' or nodes.ptr[inner].nlist not=? 0 or node_sval(nodes.ptr[inner].op_ext) not=? 0 {return false}
+        let nm=OverloadDiagWord(nodes.ptr[inner].name)
+        let s=universe.get(nm) ?? 0
+        if s =? 0 or syms.ptr[s].kind not=? 'type_' or module_lookup(OverloadDiagWord(node_mod(dnd[0].op_ext)) nm) not=? s {return false}
+        return tkind(OverloadDiagWord(syms.ptr[s].ref)) =? 'int_'
+    }
+    if k =? 'tname' {
+        if tnd[0].aux <? 0 or node_sval(tnd[0].op_ext) not=? 0 {return false}
+        let nm=OverloadDiagWord(tnd[0].name)
+        let tn_nlist=tnd[0].nlist
+        let doe=dnd[0].op_ext
+        let has_tp=(doe >> uint32(8)) not=? uint32(0) and node_nlist2(doe) >? 0
+        if tn_nlist =? 0 and has_tp {
+            let l2b=OverloadDiagWord(node_list2(doe))
+            let n2=OverloadDiagWord(node_nlist2(doe))
+            let lp=lists.ptr
+            let ndp=nodes.ptr
+            loop j in [OverloadDiagWord(0)..n2) {
+                if OverloadDiagWord(ndp[OverloadDiagWord(lp[l2b + j])].name) =? nm {return false}
+            }
+        }
+        let s=OverloadDiagWord(module_lookup(OverloadDiagWord(node_mod(doe)) nm))
+        if s <=? 0 {return false}
+        let sk=syms.ptr[s].kind
+        if sk =? 'type_' and tn_nlist =? 0 {
+            let p0=OverloadDiagWord(syms.ptr[s].ref)
+            if p0 <=? 0 {return false}
+            let pk0_bit=OverloadDiagU32(1) << (OverloadDiagU32(((types.ptr + p0) as ptr<uint8>)[0]) & OverloadDiagU32(31))
+            if (a0_incompat & pk0_bit) not=? OverloadDiagU32(0) {return true}
+            if a0_is_num and not has_tp {
+                let pk0=types.ptr[p0].kind
+                if p0 not=? a0t and (pk0 =? 'vec' or pk0 =? 'int_' or pk0 =? 'float_') and not can_coerce(0 a0t p0) {return true}
+            }
+            return false
+        }
+        if sk =? 'struct_' {
+            if not od_bits_ready {od_init_bits()}
+            if (a0_incompat & od_k_struct) not=? OverloadDiagU32(0) {return true}
+            if a0_is_flt {return true}
+            if a0_is_num and not rat_on and a0t not=? T_MATH_INT {return true}
+            if a0_struct_decl >? 0 and not tf_nd_seen {
+                let sd=OverloadDiagWord(syms.ptr[s].decl)
+                if sd >? 0 and sd not=? a0_struct_decl and (not rat_on or OverloadDiagWord(node_mod(nodes.ptr[sd].op_ext)) not=? OverloadDiagWord(rational_module_found)) {return true}
+            }
+            return false
+        }
+    }
+    false
 }

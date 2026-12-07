@@ -75,6 +75,7 @@ replace('services.jo', 'cr_check', r'''cr_check = (a: int, pt: int) -> int:
     int(nodes[a].type)
 ''')
 JO['types.jo'] += r'''
+values_any = true
 is_values = (t: int) -> bool: t > 0 and types[prune(t)].kind == .tuple and types[prune(t)].sign
 fn_type_pack = (t: int) -> bool: t > 0 and types[t].kind == .fn_ and types[t].sign
 mk_values = (ts: int[]) -> int: int(tb_mk_values(ts))

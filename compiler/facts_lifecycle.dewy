@@ -17,7 +17,7 @@ from p"ast.jo" import (NF_EXCL_FIRST NF_GLOBAL NF_INBOUNDS NF_INCLUSIVE NF_STEP 
 from p"node_store.dewy" import (Node node_with_aux2)
 from p"check.jo" import (FK_GENERATOR FK_LAMBDA LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals locals)
 from p"directives.jo" import (dir_floats_any dir_forced dir_name_assumed_bounds dir_obligations dir_proven dir_sites dir_value)
-from p"directive_queries.dewy" import (dir_index dir_uniform_runtime)
+from p"directive_queries.dewy" import (dir_index dir_proven_remove dir_uniform_runtime)
 from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
@@ -42,6 +42,7 @@ from p"facts_slice_builder.dewy" import (fact_root_key fact_slice_prepare)
 from p"facts_plan_cache.dewy" import (fact_plan_forget)
 from p"facts_slice_prep.dewy" import (fact_slice_push_children fsp_is_lib_sp fsp_reset)
 from p"facts_values.dewy" import (fact_domain fact_type)
+from p"facts_projection_queries.dewy" import (fact_proj_neg_reset)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
@@ -262,6 +263,7 @@ let fact_deferred_bits:array<uint8>=[]
 let fact_deferred_count:LifeWord=0
 fact_terms_reset=():>void=>$unsafe {
     fact_cmp_invalidate()
+    fact_proj_neg_reset()
     if fact_terms.length =? 0 {fact_terms=[FactTerm()]}
     else {
         fact_terms.truncate(1)
@@ -565,7 +567,7 @@ fact_decide_body=(f:LifeWord):>void=>$unsafe {
 }
 fact_retry_rollback=(f:LifeWord saved_sites:LifeWord had_panic:bool):>void=>$unsafe {
     if dir_sites.length >? saved_sites {dir_sites.truncate(saved_sites)}
-    loop un in fact_call_retry_unproven {dir_proven.remove(un);}
+    loop un in fact_call_retry_unproven {dir_proven_remove(un)}
     if fact_call_retry_unproven.length >? 0 {fact_call_retry_unproven.clear()}
     loop ex in fact_call_retry_exact {exact_marks[ex] &= 231}
     if fact_call_retry_exact.length >? 0 {fact_call_retry_exact.clear()}
@@ -1196,7 +1198,7 @@ fact_complete_deferred=(f:LifeWord):>void=>$unsafe {
         loop n in pending {
             if exact_has_store(n) {exact_marks[n] &= 231}
             fact_validated.remove(n);
-            if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {dir_proven.remove(n);}
+            if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.arr2fixed)) {dir_proven_remove(n)}
         }
     }
     let icb=ic_fn(IC_FACTS f)
@@ -1401,17 +1403,19 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
     if nn0 <? -999999 {return fact_obliged_plain(0 0)}
     let base:LifeWord=fo_stk_top
     let stp=fo_stk_p
-    if base + 64 >? fo_stk_cap {stp=fo_stk_grow(base + 128)}
+    let scap=fo_stk_cap
+    if base + 64 >? scap {stp=fo_stk_grow(base + 128); scap=fo_stk_cap}
     let top:LifeWord=base
     let np=nodes.ptr
     let lp=lists.ptr
     let mp=fo_meta_p
     let nn_lim=uint64<overflow='wrap'>(nn0 - 1)
+    let pcollect=fact_panic_collect
     let n=n0
     loop true {
         let nd=np + n
         let meta:LifeWord=LifeWord(mp[int64((nd as ptr<uint8>)[0])])
-        if (meta & 5) not=? 0 and fact_panic_collect {
+        if (meta & 5) not=? 0 and pcollect {
             if (meta & 1) not=? 0 {
                 fo_push_panic(n)
                 np=nodes.ptr; lp=lists.ptr; nd=np + n
@@ -1422,7 +1426,7 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
                         fo_push_panic(n)
                         np=nodes.ptr; lp=lists.ptr; nd=np + n
                     }
-                } else if k0 =? 'parallel_region' {discovery_collect[0]=false}
+                } else if k0 =? 'parallel_region' {discovery_collect[0]=false; pcollect=false}
             }
         }
         let mask:LifeWord=meta >> 8
@@ -1442,7 +1446,7 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
             fo_stk_top=top
             let ob=fact_obligation_node(n)
             np=nodes.ptr; lp=lists.ptr; nn_lim=uint64<overflow='wrap'>(LifeWord(nodes.length) - 1); nd=np + n
-            stp=fo_stk_p
+            stp=fo_stk_p; scap=fo_stk_cap
             if ob {
                 if fact_deferred_proving {fo_first_ob=n; fo_stk_top=base; return true}
                 let policy=dir_policy(nd[0].pos)
@@ -1453,8 +1457,8 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
         }
         let nk:LifeWord=if (mask & 16) not=? 0 {LifeWord(nd[0].nlist)} else {0}
         let nk2:LifeWord=if (mask & 32) not=? 0 and (nd[0].op_ext >> uint32(8)) not=? uint32(0) {LifeWord(nkids2(n))} else {0}
-        if top + nk + nk2 + 4 >? fo_stk_cap {
-            stp=fo_stk_grow(top + nk + nk2 + 64)
+        if top + nk + nk2 + 4 >? scap {
+            stp=fo_stk_grow(top + nk + nk2 + 64); scap=fo_stk_cap
             np=nodes.ptr; lp=lists.ptr; nd=np + n
         }
         if nk2 >? 0 {
@@ -1468,6 +1472,25 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
         }
         if nk >? 0 {
             let l0=LifeWord(nd[0].list)
+            if (mask & 7) =? 0 {
+                let j=nk
+                loop j >? 1 {
+                    j -= 1
+                    let ch=LifeWord(lp[l0 + j])
+                    if uint64<overflow='wrap'>(ch - 1) <? nn_lim and (mp[int64(((np + ch) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                        stp[top]=int32<overflow='wrap'>(ch); top += 1
+                    }
+                }
+                let c0=LifeWord(lp[l0])
+                if uint64<overflow='wrap'>(c0 - 1) <? nn_lim and (mp[int64(((np + c0) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                    n=c0
+                    continue
+                }
+                if top <=? base {break}
+                top -= 1
+                n=LifeWord(stp[top])
+                continue
+            }
             let j=nk
             loop j >? 0 {
                 j -= 1
@@ -1486,6 +1509,10 @@ fact_obliged_plain=(n0:LifeWord nn0:LifeWord):>bool=>$unsafe {
         if (mask & 2) not=? 0 {
             let cb=LifeWord(nd[0].b)
             if uint64<overflow='wrap'>(cb - 1) <? nn_lim and (mp[int64(((np + cb) as ptr<uint8>)[0])] & uint16(16)) not=? uint16(0) {
+                if (mask & 1) =? 0 {
+                    n=cb
+                    continue
+                }
                 stp[top]=int32<overflow='wrap'>(cb); top += 1
             }
         }
@@ -1601,7 +1628,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
             fo_stk_top=top
             let ob=fact_obligation_node(n)
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nn=nodes.length; nn_lim=uint64<overflow='wrap'>(nn - 1); nd=np + n
-            em_n=if exact_owners.length >? 0 and exact_count_nodes.length =? 0 {0} else {exact_marks.length}; em_p=exact_marks.ptr
+            em_n=if not has_em or (exact_owners.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}; em_p=exact_marks.ptr
             stp=fo_stk_p; scap=fo_stk_cap
             if ob {
                 if fact_deferred_proving {fo_first_ob=n; fo_stk_top=base; return true}

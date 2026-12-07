@@ -9,7 +9,7 @@ from p"node_store.dewy" import (Node node_aux2 node_d node_nlist2 node_op node_s
 from p"checker_state.dewy" import (Local)
 from p"check.jo" import (fns locals)
 from p"directives.jo" import (dir_proven)
-from p"directive_queries.dewy" import (dir_index)
+from p"directive_queries.dewy" import (dir_index dir_proven_restore dir_proven_snapshot dir_proven_state)
 from p"exact.jo" import (exact_marks exact_owners)
 from p"expr.jo" import (rational_constants)
 from p"facts.jo" import (FactState fact_constructor_actuals fact_fork_entries fact_member_admitted fact_member_failed fact_member_owner fact_member_shared fact_member_template fact_owner fact_parallel_bounds fact_policy fact_probe_on fact_query fact_speculating fact_summary_owner fact_terms fact_validated)
@@ -209,8 +209,8 @@ fact_member_block=(b:MemberWord @s:FactState):>bool=>{
         loop i in [0..pairs.length // 2) {
             let x=pairs[2 * i]
             let y=pairs[2 * i + 1]
-            let proven=dir_proven.get(x)
-            if proven not=? none {dir_index(y proven)}
+            let pst=dir_proven_state(x)
+            if pst not=? int8(0) {dir_index(y pst =? int8(2))}
             if fact_validated.has(x) {fact_validated[y]=true}
         }
     }
@@ -218,7 +218,7 @@ fact_member_block=(b:MemberWord @s:FactState):>bool=>{
 }
 # f decided with shared member blocks; false: no decision kept, decide it again.
 fact_member_decide=(f:MemberWord):>bool=>$unsafe {
-    let proven=dir_proven
+    let proven=dir_proven_snapshot()
     let validated=fact_validated
     let notes=err_notes
     member_fact_view(f true)
@@ -251,7 +251,7 @@ fact_member_decide=(f:MemberWord):>bool=>$unsafe {
         return true
     }
     fact_member_admitted=dict<int64 array<int64>>()
-    dir_proven=proven
+    dir_proven_restore(proven)
     fact_validated=validated
     err_notes=notes
     fact_terms=[FactTerm()]

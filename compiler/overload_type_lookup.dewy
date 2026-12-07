@@ -69,12 +69,16 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
         if otl_cache.length =? 256 {
             let e=otl_cache.ptr + fslot
             if e[0].decl not=? 0 and e[0].name =? name and e[0].mod =? cm and e[0].tlen =? tlen and e[0].t0 =? ft0 and e[0].t1 =? ft1 and e[0].t2 =? ft2 and e[0].gen =? ml_stamp(name) {
-                if choice_only {
-                    by_types_decl_slot=e[0].decl
-                    by_types_binds_slot=e[0].binds
-                    return e[0].decl
+                if e[0].decl <? 0 {
+                    if not required {return 0}
+                } else {
+                    if choice_only {
+                        by_types_decl_slot=e[0].decl
+                        by_types_binds_slot=e[0].binds
+                        return e[0].decl
+                    }
+                    return get_fn_inst(e[0].decl e[0].binds pos)
                 }
-                return get_fn_inst(e[0].decl e[0].binds pos)
             }
         }
     }
@@ -111,7 +115,16 @@ resolve_by_types=(name:int64 ts:array<int64> pos:int64 required:bool choice_only
     }
     let ok=choose_from_types(name decls ts pos required)
     if cap(otl_decls_pool) =? 0 {otl_decls_pool=decls}
-    if not ok {return 0}
+    if not ok {
+        if use_fast and not required and surface_hidden.length =? hidden_mark and ml_stamp(name) =? gen {
+            if otl_cache.length <? 256 {otl_cache.resize(256)}
+            if otl_cache.ptr[fslot].decl <=? 0 {
+                otl_cache[fslot]=OtlCacheEntry(name cm tlen ft0 ft1 ft2 gen -1 [])
+                otl_cache_used=true
+            }
+        }
+        return 0
+    }
     let decl=by_types_decl_slot
     let binds=by_types_binds_slot
     if tb_packed_seen and decl >? 0 and nodes.ptr[decl].kind =? 'fn_' and (OverloadTypeLookupWord(nodes.ptr[decl].flags) & 4) =? 0 {

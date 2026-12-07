@@ -14,7 +14,7 @@ from p"directives.jo" import (DIR_STATIC)
 from p"effect_scan.dewy" import (effect_seen_grow_if_active)
 from p"effects.jo" import (effect_ix_locals effect_ix_nodes effect_seen effect_unavailable)
 from p"exact.jo" import (ExactMeasure exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_collect_writes exact_control_head exact_control_parents exact_control_values exact_count_nodes exact_demands exact_effect_owners exact_float_purity exact_full_owners exact_initializers exact_iteration_sources exact_local_widths exact_lower_sites exact_marks exact_measure_on exact_measure_sites exact_owners exact_progress_assignments exact_progress_opaque exact_proof_demands exact_raw_values exact_rep_demands exact_rep_owners exact_shader_owners exact_shader_roots exact_shifts exact_stores exact_type_values exact_type_widths exact_word_reads exact_write_controls exact_write_heads exact_write_next exact_write_plain exact_write_seen exact_write_targets exact_write_values)
-from p"exact_marks.dewy" import (exact_decided exact_has_node exact_has_store exact_mark exact_match_literals exact_unmark)
+from p"exact_marks.dewy" import (exact_decided exact_has_node exact_has_store exact_has_word_read exact_mark exact_match_literals exact_unmark exact_word_read_mark)
 from p"exact_check_hooks.dewy" import (exact_operation exact_representation exact_type)
 from p"exact_cold_walk.dewy" import (exact_marks_len exact_marks_p exact_reserve exact_shader_calls exact_sync_marks)
 from p"exact_count_bounds.dewy" import (exact_bounded_count exact_count_bound)
@@ -28,7 +28,7 @@ from p"facts_ranges.dewy" import (fact_floor_call)
 from p"isolation_ops.dewy" import (iso_child_p isolation_children)
 from p"node_store.dewy" import (NK Node node_op node_with_aux2 node_with_op)
 from p"pcheck_drive.dewy" import (pc_restore)
-from p"types.jo" import (T_BOOL T_INT T_MATH_INT is_int prune telem tkind types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT T_VOID is_int prune telem tkind types)
 from p"util.jo" import (files)
 
 PrepareWord:type=int64<overflow='wrap'>
@@ -162,6 +162,7 @@ exact_prepare_operand=(n:PrepareWord):>int64=>$unsafe {
     nodes.ptr[word].aux = int32(int64(CV.int_))
     nodes.ptr[word].type = int32(T_INT)
     exact_word_reads[word] = true
+    exact_word_read_mark(word)
     word
 }
 
@@ -292,7 +293,7 @@ exact_prep_shift=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
 
 exact_prep_post_conv=(n:PrepareWord owner:PrepareWord):>void=>$unsafe {
     let source=PrepareWord(nodes[n].a)
-    let has_wr=exact_word_reads.length >? 0 and exact_word_reads.has(n)
+    let has_wr=exact_has_word_read(n)
     if exact_named_constant(source) and not has_wr {
         let word=exact_prepare_operand(source)
         if word not=? source {
@@ -771,12 +772,103 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
             item=PrepareWord(stk[sp])
             continue
         }
+        if not meas {
+            if ki =? 268 {
+                let nt0=nd[0].type
+                if nt0 =? int32(0) or nt0 =? int32(T_VOID) {
+                    let ca=PrepareWord(nd[0].a)
+                    if ca >? 0 {
+                        let cnd=np + ca
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                            item=(ca << 32) | (ckf << 16)
+                            continue
+                        }
+                    }
+                    if sp =? 0 {break}
+                    sp -= 1
+                    item=PrepareWord(stk[sp])
+                    continue
+                }
+            } else if ki =? 517 {
+                if exact_collect_writes {exact_push_lower_site(n)}
+                let vsym=PrepareWord(nd[0].sym)
+                if vsym >? 0 and (PrepareWord(nd[0].flags) & NF_GLOBAL) =? 0 {
+                    if vsym <? exact_initializers.length {exact_initializers.ptr[vsym]=PrepareWord(nd[0].b)}
+                    else {exact_prep_post_vardecl(n)}
+                }
+                let cb=PrepareWord(nd[0].b)
+                if cb >? 0 {
+                    let cnd=np + cb
+                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                    if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                        item=(cb << 32) | (ckf << 16) | 2
+                        continue
+                    }
+                }
+                if sp =? 0 {break}
+                sp -= 1
+                item=PrepareWord(stk[sp])
+                continue
+            } else if ki =? 4108 and nd[0].aux =? int32(0) {
+                let nk=PrepareWord(nd[0].nlist)
+                if nk >? 0 {
+                    if sp + nk + 2 >? stk_cap {exact_stk_grow(sp + nk + 2); stk=exact_stk_p; stk_cap=exact_stk_cap}
+                    let lbase=PrepareWord(nd[0].list)
+                    let lp=lists.ptr
+                    let i=nk
+                    loop i >? 1 {
+                        i -= 1
+                        let ci=PrepareWord(lp[lbase + i])
+                        if ci >? 0 {
+                            let cnd=np + ci
+                            let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                            if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                                stk[sp]=int64((ci << 32) | (ckf << 16))
+                                sp += 1
+                            }
+                        }
+                    }
+                    let c0=PrepareWord(lp[lbase])
+                    if c0 >? 0 {
+                        let cnd=np + c0
+                        let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                        if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                            item=(c0 << 32) | (ckf << 16)
+                            continue
+                        }
+                    }
+                }
+                if sp =? 0 {break}
+                sp -= 1
+                item=PrepareWord(stk[sp])
+                continue
+            } else if ki =? 257 {
+                if exact_collect_writes {exact_push_lower_site(n)}
+                let ca=PrepareWord(nd[0].a)
+                if ca >? 0 {
+                    let cnd=np + ca
+                    let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
+                    if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
+                        item=(ca << 32) | (ckf << 16) | 2
+                        continue
+                    }
+                }
+                if sp =? 0 {break}
+                sp -= 1
+                item=PrepareWord(stk[sp])
+                continue
+            }
+        }
         let kf=ki & 255
         if (kf & 32) not=? 0 {
-            let ktag=exact_prep_pre_rewrite(n nd[0].kind)
-            ki=PrepareWord(EXACT_KINFO_TAB[uint8<overflow='wrap'>(ktag)])
-            kf=ki & 255
-            np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
+            let rk=nd[0].kind
+            if (rk =? 'conv' and nd[0].aux =? int32(int64(CV.none_))) or (rk =? 'assign' and nd[0].aux =? 0 and node_op(nd[0].op_ext) not=? PREP_TOK_ASSIGN) {
+                let ktag=exact_prep_pre_rewrite(n rk)
+                ki=PrepareWord(EXACT_KINFO_TAB[uint8<overflow='wrap'>(ktag)])
+                kf=ki & 255
+                np=nodes.ptr; nd=np + n; em=exact_marks_p; eml=exact_marks_len
+            }
         }
         if (kf & 1) not=? 0 {
             if exact_collect_writes {exact_push_lower_site(n)}
@@ -868,7 +960,7 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                 has_post=0
             } else if k =? 'exprstmt' {
                 let nt=PrepareWord(nd[0].type)
-                if nt =? 0 {
+                if nt =? 0 or nt =? T_VOID {
                     has_post=0
                 } else {
                     let tk=types.ptr[nt].kind
@@ -988,7 +1080,12 @@ exact_prep_rec=(root0:PrepareWord owner:PrepareWord store0:bool):>void=>$unsafe 
                         let cnd=np + cb
                         let ckf=PrepareWord(EXACT_KINFO_TAB[(cnd as ptr<uint8>)[0]])
                         if (ckf & 144) =? 0 or ((ckf & 16) =? 0 and cnd[0].nlist not=? 0) {
-                            stk[sp]=int64((cb << 32) | (ckf << 16) | (if (eflags & 39) =? 0 {2} else {0}))
+                            let bstore:PrepareWord=if (eflags & 39) =? 0 {2} else {0}
+                            if (mask & 1) =? 0 {
+                                item=(cb << 32) | (ckf << 16) | bstore
+                                continue
+                            }
+                            stk[sp]=int64((cb << 32) | (ckf << 16) | bstore)
                             sp += 1
                         }
                     }

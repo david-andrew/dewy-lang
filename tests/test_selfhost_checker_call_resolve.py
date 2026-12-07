@@ -80,6 +80,7 @@ exact_members_for = (ds: int[], n: int, xs: int[]) -> int[]:
     rational_module_found = -1
     ds + extra_family
 written_int_param = (d: int, i: int) -> bool: node_sval(nodes[d].op_ext) == 1
+written_param_incompat = (d: int, a0i: int, a0t: int, a0_incompat: u32, a0_is_num: bool, a0_is_flt: bool, a0_is_arr: bool, a0_struct_decl: int, rat_on: bool) -> bool: a0_is_flt and written_int_param(d, a0i)
 can_coerce = (n: int, a: int, b: int) -> bool: a == b
 ntype = (a: int) -> int: int(nodes[a].type)
 is_lit = (a: int) -> bool: int(nodes[a].flags) & 256 != 0

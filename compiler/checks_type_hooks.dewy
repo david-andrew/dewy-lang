@@ -299,14 +299,26 @@ signature_leave=(scope:int64):>void=>{
 signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     let need_prim=error_context.length >? 0 or refine_active or effects_active
     let all_prim=true
+    let any_ref_shape=false
     if need_prim {
         let sr0=TypeHookWord(sig.ret)
         all_prim=sr0 <=? TypeHookWord(tb_prim_hi)
-        if all_prim {
-            let np0=sig.params.length
+        if not all_prim {
+            let srk0=types.ptr[sr0].kind
+            if srk0 =? 'refined' or srk0 =? 'var' or srk0 =? 'array' or srk0 =? 'fixed' or srk0 =? 'opt' or srk0 =? 'generator' or srk0 =? 'tuple' {any_ref_shape=true}
+        }
+        let np0=sig.params.length
+        if np0 >? 0 and (all_prim or (refine_active and not any_ref_shape)) {
             let pp0=sig.params.ptr
+            let tp0=types.ptr
             loop i in [0..np0) {
-                if pp0[i] >? TypeHookWord(tb_prim_hi) {all_prim=false; break}
+                let pi=pp0[i]
+                if pi >? TypeHookWord(tb_prim_hi) {
+                    all_prim=false
+                    if not refine_active {break}
+                    let pk0=tp0[pi].kind
+                    if pk0 =? 'refined' or pk0 =? 'var' or pk0 =? 'array' or pk0 =? 'fixed' or pk0 =? 'opt' or pk0 =? 'generator' or pk0 =? 'tuple' {any_ref_shape=true; break}
+                }
             }
         }
     }
@@ -328,11 +340,13 @@ signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
         proof_predicates[decl]=ref_intern(atoms)
     }
     if not all_prim and refine_active {
-        let sr=int64(sig.ret)
-        let srk=types.ptr[sr].kind
-        if srk =? 'generator' or srk =? 'var' {sig.ret=int32<overflow='wrap'>(ref_generator_element_nonnegative(sr))}
-        ref_validate_signature(sig.params int64(sig.ret) mask nodes.ptr[decl].pos)
-        if ref_membership_seen {membership_instances(sig.params int64(sig.ret) nodes.ptr[decl].pos)}
+        if any_ref_shape or shaped or error_context.length >? 0 {
+            let sr=int64(sig.ret)
+            let srk=types.ptr[sr].kind
+            if srk =? 'generator' or srk =? 'var' {sig.ret=int32<overflow='wrap'>(ref_generator_element_nonnegative(sr))}
+            ref_validate_signature(sig.params int64(sig.ret) mask nodes.ptr[decl].pos)
+            if ref_membership_seen {membership_instances(sig.params int64(sig.ret) nodes.ptr[decl].pos)}
+        }
         if has_flag(decl NF_EXTERN) {
             # (a refined result is the unsafe declaration's claim, trusted like
             # `ptr<T>` being non-null; a parameter would be a claim about Dewy's values)
@@ -384,9 +398,10 @@ result_lookup=(name:int64):>int64=>{
 # is checked on typed placeholders and kept nowhere. O(atoms) per signature,
 # and only for a membership atom.
 membership_instances=(params:array<int64> ret:int64 pos:int64):>void=>$unsafe {
-    let ts=[params... ret]
-    loop t0 in ts {
-        let t=prune(t0)
+    let np=TypeHookWord(params.length)
+    loop idx in [TypeHookWord(0)..np + 1) {
+        let t0=if idx <? np {params.ptr[idx]} else {ret}
+        let t=if t0 <=? TypeHookWord(tb_prim_hi) {t0} else if types.ptr[t0].kind =? 'var' {prune(t0)} else {t0}
         loop types.ptr[t].kind =? 'opt' {t=prune(TypeHookWord(types.ptr[t].elem))}
         if types.ptr[t].kind not=? 'refined' {continue}
         loop atom in ref_predicates[TypeHookWord(types.ptr[t].st)] {

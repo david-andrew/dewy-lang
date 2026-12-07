@@ -70,7 +70,7 @@ ccc_ordered=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord ctx_mask:CCWo
         if phase >? 0 and (later & phase) =? 0 {continue}
         loop mutable_pass in [0..2) {
             loop i in [CCWord(0)..np) {
-                let bit=CCWord(1) << i
+                let bit=if i <? 64 {CCWord(1) << (i & 63)} else {0}
                 let mutable_arg=(mutmask & bit) not=? 0
                 if mutable_arg not=? (mutable_pass =? 0) {continue}
                 let a=CCWord(args_p[i])
@@ -133,7 +133,7 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
             let a=CCWord(args_p[i])
             if a =? 0 {continue}
             let pt=CCWord(params_p[i])
-            if (mutmask & (CCWord(1) << i)) not=? 0 {
+            if mutmask not=? 0 and (mutmask & (CCWord(1) << (i & 63))) not=? 0 {
                 let r=call_mutable_cost(a pt @cd.binds @recv_fits i =? 0)
                 if r <? 0 {return -(i + 1)}
                 cost+=r
@@ -173,7 +173,7 @@ call_candidate_cost_pos=(@cd:Cand @recv_fits:bool later:CCWord lit_mask:CCWord c
         loop i in [CCWord(0)..np) {
             let a=CCWord(args_p[i])
             if a =? 0 {continue}
-            let bit=CCWord(1) << i
+            let bit=CCWord(1) << (i & 63)
             let cls:CCWord=if (ctx_mask & bit) not=? 0 {2} else if (lit_mask & bit) not=? 0 {1} else {0}
             if cls not=? phase {continue}
             let pt=CCWord(params_p[i])
@@ -227,8 +227,8 @@ call_candidate_cost=(@cd:Cand @recv_fits:bool):>CCWord=>$unsafe {
         loop i in [0..np) {
             let a=CCWord(args_p[i])
             if a =? 0 {continue}
-            if ctx_dependent(a) {later|=2; ctx_mask|=(CCWord(1) << i)}
-            else if (CCWord(nodes.ptr[a].flags) & 256) not=? 0 {later|=1; lit_mask|=(CCWord(1) << i)}
+            if ctx_dependent(a) {later|=2; ctx_mask|=(CCWord(1) << (CCWord(i) & 63))}
+            else if (CCWord(nodes.ptr[a].flags) & 256) not=? 0 {later|=1; lit_mask|=(CCWord(1) << (CCWord(i) & 63))}
         }
     } else {
         loop i in [0..np) {
@@ -254,7 +254,7 @@ call_candidate_cost=(@cd:Cand @recv_fits:bool):>CCWord=>$unsafe {
         if phase >? 0 and (later & phase) =? 0 {continue}
         loop mp in [CCWord(0)..npasses) {
             loop i in [CCWord(0)..np) {
-                let bit=CCWord(1) << i
+                let bit=if i <? 64 {CCWord(1) << (i & 63)} else {0}
                 let mutable_arg=(mutmask & bit) not=? 0
                 if split_mut and mutable_arg not=? (mp =? 0) {continue}
                 let a=CCWord(args_p[i])

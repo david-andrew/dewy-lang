@@ -260,7 +260,7 @@ e_call_nr=(f:LPWord args:array<int64> rtype:LPWord):>int64=>$unsafe {
     return -1
 }
 let empty_str_off:LPWord=-1
-let str_tab_slots:array<int32>=[]
+let str_tab_slots:array<uint64>=[]
 let str_tab_hashes:array<int64>=[]
 let str_tab_strs:array<string>=[]
 let str_tab_offs:array<int32>=[]
@@ -308,24 +308,24 @@ str_data_id=(id:LPWord):>int64=>$unsafe {
 str_tab_grow=():>void=>$unsafe {
     let first=str_tab_slots.length =? 0
     let ncap:LPWord=if first {1024} else {LPWord(str_tab_slots.length) * 2}
+    let half:LPWord=ncap >> 1
+    if cap(str_tab_strs) <? half {str_tab_strs.reserve(half)}
+    if str_tab_hashes.length <? half {str_tab_hashes.resize(half)}
+    if str_tab_offs.length <? half {str_tab_offs.resize(half)}
     if first {
-        if cap(str_tab_strs) <? 512 {
-            str_tab_strs.reserve(512)
-            str_tab_hashes.reserve(512)
-            str_tab_offs.reserve(512)
-            ro_starts.reserve(512)
-        }
+        if cap(ro_starts) <? 512 {ro_starts.reserve(512)}
         if cap(rodata) <? 16384 {rodata.reserve(16384)}
     }
-    str_tab_slots=fill(int32(0) ncap)
+    str_tab_slots=fill(uint64(0) ncap)
     let mask=ncap - 1
     let sp=str_tab_slots.ptr
     let hp=str_tab_hashes.ptr
     let n:LPWord=str_tab_strs.length
     loop k in [LPWord(0)..n) {
-        let j:LPWord=LPWord(hp[k]) & mask
-        loop sp[j] not=? int32(0) {j=(j + 1) & mask}
-        sp[j]=int32<overflow='wrap'>(k + 1)
+        let hk:uint64<overflow='wrap'>=uint64<overflow='wrap'>(hp[k])
+        let j:LPWord=LPWord(hk) & mask
+        loop sp[j] not=? uint64(0) {j=(j + 1) & mask}
+        sp[j]=(hk & uint64(0xFFFFFFFF00000000)) | uint64<overflow='wrap'>(k + 1)
     }
 }
 str_off_enable_mirror=():>void=>$unsafe {
@@ -346,19 +346,22 @@ str_off_find=(s:string):>int64=>$unsafe {
     if nslots =? 0 {return -1}
     let p=(s as array<uint8>).ptr
     let h=hash_bytes(p slen)
+    let htag:uint64<overflow='wrap'>=uint64<overflow='wrap'>(h) >> 32
     let mask=nslots - 1
     let sp=str_tab_slots.ptr
     let hp=str_tab_hashes.ptr
     let tp=str_tab_strs.ptr as ptr<ptr<uint8>>
     let i:LPWord=LPWord(h) & mask
     loop true {
-        let e:LPWord=LPWord(sp[i])
-        if e =? 0 {return -1}
-        let id=e - 1
-        if hp[id] =? h {
-            let hdr=tp[id]
-            if (hdr as ptr<int64>)[1] =? slen and same_bytes(hdr + 24 p slen) {
-                return int64(str_tab_offs.ptr[id])
+        let e:uint64<overflow='wrap'>=sp[i]
+        if e =? uint64(0) {return -1}
+        if (e >> 32) =? htag {
+            let id:LPWord=LPWord(uint32<overflow='wrap'>(e)) - 1
+            if hp[id] =? h {
+                let hdr=tp[id]
+                if hdr + 24 =? p or ((hdr as ptr<int64>)[1] =? slen and same_bytes(hdr + 24 p slen)) {
+                    return int64(str_tab_offs.ptr[id])
+                }
             }
         }
         i=(i + 1) & mask
@@ -372,20 +375,23 @@ str_data_h=(s:string h:int64 slen:LPWord rlen:LPWord):>int64=>$unsafe {
         nslots=str_tab_slots.length
     }
     let mask=nslots - 1
+    let htag:uint64<overflow='wrap'>=uint64<overflow='wrap'>(h) >> 32
     let sp=str_tab_slots.ptr
     let hp=str_tab_hashes.ptr
     let tp=str_tab_strs.ptr as ptr<ptr<uint8>>
     let i:LPWord=LPWord(h) & mask
     loop true {
-        let e:LPWord=LPWord(sp[i])
-        if e =? 0 {break}
-        let id=e - 1
-        if hp[id] =? h {
-            let hdr=tp[id]
-            if (hdr as ptr<int64>)[1] =? slen and same_bytes(hdr + 24 p slen) {
-                let o:LPWord=LPWord(str_tab_offs.ptr[id])
-                if fused_on and o >=? fz_r0 {fz_note_text(2 o s);}
-                return o
+        let e:uint64<overflow='wrap'>=sp[i]
+        if e =? uint64(0) {break}
+        if (e >> 32) =? htag {
+            let id:LPWord=LPWord(uint32<overflow='wrap'>(e)) - 1
+            if hp[id] =? h {
+                let hdr=tp[id]
+                if hdr + 24 =? p or ((hdr as ptr<int64>)[1] =? slen and same_bytes(hdr + 24 p slen)) {
+                    let o:LPWord=LPWord(str_tab_offs.ptr[id])
+                    if fused_on and o >=? fz_r0 {fz_note_text(2 o s);}
+                    return o
+                }
             }
         }
         i=(i + 1) & mask
@@ -397,9 +403,7 @@ str_data_h=(s:string h:int64 slen:LPWord rlen:LPWord):>int64=>$unsafe {
     if cap(rodata) <? end_ {rodata.reserve(max(end_ LPWord(cap(rodata)) * 2 + 256))}
     __set_len(rodata end_);
     let rp=rodata.ptr
-    if pad >? 0 {
-        loop pi in [rlen..o) {rp[pi]=uint8(0)}
-    }
+    if pad >? 0 {let zp=(rp + rlen) as ptr<int64>; zp[0]=0}
     let wp=(rp + o) as ptr<int64>
     wp[0]=-1
     wp[1]=slen
@@ -408,9 +412,9 @@ str_data_h=(s:string h:int64 slen:LPWord rlen:LPWord):>int64=>$unsafe {
     rp[o + 24 + slen]=uint8(0)
     let id:LPWord=str_tab_strs.length
     str_tab_strs.push(s)
-    str_tab_hashes.push(h)
-    str_tab_offs.push(int32<overflow='wrap'>(o))
-    sp[i]=int32<overflow='wrap'>(id + 1)
+    hp[id]=h
+    str_tab_offs.ptr[id]=int32<overflow='wrap'>(o)
+    sp[i]=(htag << 32) | uint64<overflow='wrap'>(id + 1)
     if (id + 1) * 2 >=? nslots {str_tab_grow()}
     str_tab_ro_len=end_
     if str_off_mirror {str_off[s]=o}

@@ -15,7 +15,7 @@ from p"check.jo" import (fns globals locals sink_bind_expect sink_bind_next sink
 from p"checker_node_marks.dewy" import (node_marked)
 from p"checks_thin.dewy" import (check_fn_body pack_result_count)
 from p"checks_assign_hooks.dewy" import (values_init_error)
-from p"types.jo" import (fn_type_pack prune types)
+from p"types.jo" import (fn_type_pack prune types values_any)
 from p"type_ops.dewy" import (get_struct_inst is_values mk_values)
 from p"effect_contracts.dewy" import (callable_base)
 # Visit only requested values; retain indices across reentrant checker services.
@@ -71,25 +71,8 @@ values_parts=(v:int64 @pre:array<int64>):>array<int64>=>$unsafe {
 }
 # A binding's value `x = e` (or `let x = e`): one value, or several, which the binding holds
 # as one `(T T)`. A call giving a static number of values is held through its array.
-values_init=(e:int64 expected:int64 unpacking:bool=false):>int64=>$unsafe {
-    if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
-    let saved=sink_pack_site
-    sink_pack_site=e
-    if nodes.ptr[e].kind =? 'block' and not has_flag(e NF_COMPREHENSION) and not has_flag(e NF_CHECKED) {
-        sink_bind_next=e
-        sink_bind_expect=if is_values(expected) {prune(expected)} else {0}
-    }
-    let hint=if is_values(expected) and nodes.ptr[e].kind =? 'block' {0} else {expected}
-    let t=check_expr(e hint)
-    sink_bind_next=0
-    sink_bind_expect=0
-    let v=last_checked
-    if is_values(expected) and is_values(t) and types.ptr[prune(t)].nargs not=? types.ptr[prune(expected)].nargs {values_init_error(1 v expected t)}
-    sink_pack_site=saved
-    let hit=sink_pack_hit not=? 0 and sink_pack_hit =? e
-    sink_pack_hit=0
-    last_checked=v
-    if not hit or is_values(t) {return t}
+values_init_pack=(v:int64 expected:int64 t:int64 unpacking:bool):>int64=>$unsafe {
+    if values_any and is_values(t) {return t}
     let k=values_count(v)
     if k =? 0 and unpacking {return t}
     if k =? 0 {values_init_error(2 v expected t)}
@@ -112,6 +95,29 @@ values_init=(e:int64 expected:int64 unpacking:bool=false):>int64=>$unsafe {
     add_flag(b NF_CHECKED)
     last_checked=b
     vt
+}
+values_init=(e:int64 expected:int64 unpacking:bool=false):>int64=>$unsafe {
+    if not dewy_at(nodes.ptr[e].pos) {return check_expr(e expected)}
+    let saved=sink_pack_site
+    sink_pack_site=e
+    let is_blk=nodes.ptr[e].kind =? 'block'
+    let exp_vals=values_any and is_values(expected)
+    if is_blk and not has_flag(e NF_COMPREHENSION) and not has_flag(e NF_CHECKED) {
+        sink_bind_next=e
+        sink_bind_expect=if exp_vals {prune(expected)} else {0}
+    }
+    let hint=if exp_vals and is_blk {0} else {expected}
+    let t=check_expr(e hint)
+    sink_bind_next=0
+    sink_bind_expect=0
+    let v=last_checked
+    if exp_vals and is_values(t) and types.ptr[prune(t)].nargs not=? types.ptr[prune(expected)].nargs {values_init_error(1 v expected t)}
+    sink_pack_site=saved
+    let hit=sink_pack_hit not=? 0 and sink_pack_hit =? e
+    sink_pack_hit=0
+    last_checked=v
+    if not hit {return t}
+    values_init_pack(v expected t unpacking)
 }
 # Nested groups and spread array literals, spliced as written: `add((1 2))`, `add([1 2]...)`.
 values_flatten=(items:array<int64>):>array<int64>=>$unsafe {

@@ -3,7 +3,7 @@ from p"coerce_expression.dewy" import (coerce)
 from p"coercion_queries.dewy" import (can_coerce)
 
 from p"node_store.dewy" import (Node node_aux2)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK tf_nd_seen)
 from p"source_types.dewy" import SrcFile
 from p"type_inference.dewy" import (tu_prune tu_equal tu_unify)
 from p"type_constructors.dewy" import tb_mk_array
@@ -128,11 +128,13 @@ xc_check=(n:XCWord expected:XCWord):>CheckerCastResult=>$unsafe {
                 }
             }
         }
-        let ft0=if xc_kind(ft) =? 'refined' {tu_prune(xc_elem(ft))} else {ft}
-        let tt0=if xc_kind(tt) =? 'refined' {tu_prune(xc_elem(tt))} else {tt}
-        if (xc_kind(ft0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[ft0].st)].name =? "__PackedNDArray") or (xc_kind(tt0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[tt0].st)].name =? "__PackedNDArray") {
-            let pt=cast_record(n a ft tt)
-            if pt not=? 0 {return [type=pt bypass=true]}
+        if tf_nd_seen {
+            let ft0=if xc_kind(ft) =? 'refined' {tu_prune(xc_elem(ft))} else {ft}
+            let tt0=if xc_kind(tt) =? 'refined' {tu_prune(xc_elem(tt))} else {tt}
+            if (xc_kind(ft0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[ft0].st)].name =? "__PackedNDArray") or (xc_kind(tt0) =? 'struct_' and xc_structs[0].ptr[XCWord(xc_types[0].ptr[tt0].st)].name =? "__PackedNDArray") {
+                let pt=cast_record(n a ft tt)
+                if pt not=? 0 {return [type=pt bypass=true]}
+            }
         }
         if ft =? xc_math_int[0] or tt =? xc_math_int[0] {cast_error(n a ft tt 1)}
         if not xc_numeric(ft) or not xc_numeric(tt) or cast_size(ft) not=? cast_size(tt) {cast_error(n a ft tt 2)}

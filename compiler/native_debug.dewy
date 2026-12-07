@@ -149,10 +149,34 @@ nd_put_varint_slow=(wp0:ptr<uint8> v0:NWord):>ptr<uint8>=>$unsafe {
     wp[0]=uint8<overflow='wrap'>(v)
     wp + 1
 }
+nd_line_file_idx=(f:NWord file_index:ptr<int64> @fnames:array<string> @fname_bytes:NWord):>NWord=>$unsafe {
+    let nf=NWord(dw_inputs[0].files[0].length)
+    if f <? 0 or f >=? nf {return -1}
+    let fi:NWord=NWord(file_index[f])
+    if fi <? 0 {
+        let files=dw_inputs[0].files[0].ptr
+        fi = NWord(fnames.length)
+        file_index[f] = fi
+        let path=files[f].path
+        let s=nd_rfind(path  47)
+        if s >=? 0 {path=__str_slice(path s + 1  (path as array<uint8>).length)}
+        fname_bytes += NWord((path as array<uint8>).length) + 4
+        fnames.push(path)
+    }
+    fi
+}
+nd_line_grow=(@body:array<uint8> @bcap:NWord used:NWord need_extra:NWord):>ptr<uint8> =>$unsafe {
+    let want:NWord=used + need_extra
+    let nc:NWord=bcap * 2 + 64
+    if nc <? want {nc = want + 64}
+    bcap = nc
+    body.reserve(nc)
+    __set_len(body nc)
+    body.ptr
+}
 x64_line_table=():>array<uint8>=>$unsafe {
     let nc=NWord(call_sites.length)
     let calls=call_sites.ptr
-    let files=dw_inputs[0].files[0].ptr
     let nf=NWord(dw_inputs[0].files[0].length)
     let positions=dw_inputs[0].ir_positions[0].ptr
     if nc =? 0 {return []}
@@ -164,65 +188,95 @@ x64_line_table=():>array<uint8>=>$unsafe {
     if has_ir_lines {dw_inputs[0].host[0].ir_line(0);}
     let ir_lines_p=if has_ir_lines {dw_inputs[0].ir_lines[0].ptr} else {uint64(0) as ptr<int64>}
     let ir_lines_n:NWord=if has_ir_lines {NWord(dw_inputs[0].ir_lines[0].length)} else {0}
-    let bcap:NWord=(nc >> 1) * 7 + 64
+    let ir_lines_lim:uint64<overflow='wrap'>=if ir_lines_n >? 1 {uint64<overflow='wrap'>(ir_lines_n - 1)} else {uint64(0)}
+    let bcap:NWord=(nc >> 1) * 4 + 64
     let body:array<uint8>=[]
     body.reserve(bcap)
     __set_len(body bcap)
     let bp=body.ptr
     let wp=bp
-    let wlim=bp + (bcap - 32)
+    let bend=bp + bcap
     let last:NWord=0
-    let n_entries:NWord=0
+    let n_skipped:NWord=0
     let prev_f:NWord=-1
     let prev_fi:NWord=-1
-    let k:NWord=0
-    loop k <? nc {
-        let pos_id:NWord=NWord(calls[k + 1])
-        let f:NWord=NWord(dw_pos_file(positions[pos_id]))
-        let fi:NWord=prev_fi
-        if f not=? prev_f {
-            if f <? 0 or f >=? nf {
-                k += 2
-                continue
+    let cp=calls
+    let cend=calls + nc
+    if has_ir_lines {
+        loop cp <? cend {
+            let pos_id:NWord=NWord(cp[1])
+            let f:NWord=NWord(positions[pos_id]) >> 40
+            let fi:NWord=prev_fi
+            if f not=? prev_f {
+                fi = nd_line_file_idx(f file_index @fnames @fname_bytes)
+                if fi <? 0 {
+                    n_skipped += 1
+                    cp += 2
+                    continue
+                }
+                prev_f=f
+                prev_fi=fi
             }
-            fi=NWord(file_index[f])
-            if fi <? 0 {
-                fi = NWord(fnames.length)
-                file_index[f] = fi
-                let path=files[f].path
-                let s=nd_rfind(path  47)
-                if s >=? 0 {path=__str_slice(path s + 1  (path as array<uint8>).length)}
-                fname_bytes += NWord((path as array<uint8>).length) + 4
-                fnames.push(path)
-            }
-            prev_f=f
-            prev_fi=fi
-        }
-        if wp >? wlim {
-            let used:NWord=(wp as NWord) - (bp as NWord)
-            bcap = bcap * 2 + 64
-            body.reserve(bcap)
-            __set_len(body bcap)
-            bp=body.ptr
-            wp=bp + used
-            wlim=bp + (bcap - 32)
-        }
-        let addr:NWord=NWord(calls[k])
-        let v0:NWord=addr - last
-        last=addr
-        let v2:NWord=if not has_ir_lines {NWord(dw_inputs[0].host[0].ir_line(pos_id))} else if pos_id >? 0 and pos_id <? ir_lines_n {NWord(ir_lines_p[pos_id])} else {0}
-        if uint64<overflow='wrap'>(v0 | fi) <? uint64(128) and uint64<overflow='wrap'>(v2) <? uint64(16384) {
-            wp[0]=uint8<overflow='wrap'>(v0)
-            wp[1]=uint8<overflow='wrap'>(fi)
-            if v2 <? 128 {
-                wp[2]=uint8<overflow='wrap'>(v2)
-                wp+=3
+            let addr:NWord=NWord(cp[0])
+            let v0:NWord=addr - last
+            last=addr
+            let v2:NWord=if uint64<overflow='wrap'>(pos_id - 1) <? ir_lines_lim {NWord(ir_lines_p[pos_id])} else {0}
+            if uint64<overflow='wrap'>(v0 | fi) <? uint64(128) and uint64<overflow='wrap'>(v2) <? uint64(16384) {
+                wp[0]=uint8<overflow='wrap'>(v0)
+                wp[1]=uint8<overflow='wrap'>(fi)
+                if v2 <? 128 {
+                    wp[2]=uint8<overflow='wrap'>(v2)
+                    wp+=3
+                } else {
+                    wp[2]=uint8<overflow='wrap'>((v2 & 127) | 128)
+                    wp[3]=uint8<overflow='wrap'>(v2 >> 7)
+                    wp+=4
+                }
             } else {
-                wp[2]=uint8<overflow='wrap'>((v2 & 127) | 128)
-                wp[3]=uint8<overflow='wrap'>(v2 >> 7)
-                wp+=4
+                let rem4:NWord=((cend as NWord) - (cp as NWord)) >> 2
+                if wp + (rem4 + 32) >? bend {
+                    let used:NWord=(wp as NWord) - (bp as NWord)
+                    bp=nd_line_grow(@body @bcap used rem4 + 64)
+                    wp=bp + used
+                    bend=bp + bcap
+                }
+                if uint64<overflow='wrap'>(v0) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
+                else if uint64<overflow='wrap'>(v0) <? uint64(16384) {wp[0]=uint8<overflow='wrap'>((v0 & 127) | 128); wp[1]=uint8<overflow='wrap'>(v0 >> 7); wp+=2}
+                else {wp=nd_put_varint_slow(wp v0)}
+                if uint64<overflow='wrap'>(fi) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(fi); wp+=1}
+                else {wp=nd_put_varint_slow(wp fi)}
+                if uint64<overflow='wrap'>(v2) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
+                else if uint64<overflow='wrap'>(v2) <? uint64(16384) {wp[0]=uint8<overflow='wrap'>((v2 & 127) | 128); wp[1]=uint8<overflow='wrap'>(v2 >> 7); wp+=2}
+                else {wp=nd_put_varint_slow(wp v2)}
             }
-        } else {
+            cp += 2
+        }
+    } else {
+        loop cp <? cend {
+            let pos_id:NWord=NWord(cp[1])
+            let f:NWord=NWord(positions[pos_id]) >> 40
+            let fi:NWord=prev_fi
+            if f not=? prev_f {
+                fi = nd_line_file_idx(f file_index @fnames @fname_bytes)
+                if fi <? 0 {
+                    n_skipped += 1
+                    cp += 2
+                    continue
+                }
+                prev_f=f
+                prev_fi=fi
+            }
+            let addr:NWord=NWord(cp[0])
+            let v0:NWord=addr - last
+            last=addr
+            let v2:NWord=NWord(dw_inputs[0].host[0].ir_line(pos_id))
+            let rem4:NWord=((cend as NWord) - (cp as NWord)) >> 2
+            if wp + (rem4 + 32) >? bend {
+                let used:NWord=(wp as NWord) - (bp as NWord)
+                bp=nd_line_grow(@body @bcap used rem4 + 64)
+                wp=bp + used
+                bend=bp + bcap
+            }
             if uint64<overflow='wrap'>(v0) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v0); wp+=1}
             else if uint64<overflow='wrap'>(v0) <? uint64(16384) {wp[0]=uint8<overflow='wrap'>((v0 & 127) | 128); wp[1]=uint8<overflow='wrap'>(v0 >> 7); wp+=2}
             else {wp=nd_put_varint_slow(wp v0)}
@@ -231,10 +285,10 @@ x64_line_table=():>array<uint8>=>$unsafe {
             if uint64<overflow='wrap'>(v2) <? uint64(128) {wp[0]=uint8<overflow='wrap'>(v2); wp+=1}
             else if uint64<overflow='wrap'>(v2) <? uint64(16384) {wp[0]=uint8<overflow='wrap'>((v2 & 127) | 128); wp[1]=uint8<overflow='wrap'>(v2 >> 7); wp+=2}
             else {wp=nd_put_varint_slow(wp v2)}
+            cp += 2
         }
-        n_entries += 1
-        k += 2
     }
+    let n_entries:NWord=(nc >> 1) - n_skipped
     let body_len:NWord=(wp as NWord) - (bp as NWord)
     let total_len:NWord=12 + fname_bytes + body_len
     let out:array<uint8>=[]

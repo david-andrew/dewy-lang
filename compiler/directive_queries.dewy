@@ -61,18 +61,96 @@ dir_policy=(p:DirWord):>DirWord=>{
     let static=if dir_forced {dir_prior_static} else {fact_policy =? 'RequireStatic'}
     if static {DIR_STATIC} else {DIR_IMPLICIT}
 }
+DirUWord:type=uint64<overflow='wrap'>
+let dir_p_bits:array<uint64>=[]
+let dir_p_keys:array<int32>=[]
+dir_proven_grow=(wi:DirWord):>void=>$unsafe {
+    if wi <? -999999 {dir_proven_grow(0); return}
+    let want:DirWord=wi + 1
+    let nc:DirWord=max(want DirWord(dir_p_bits.length) * 2 + 64)
+    dir_p_bits.resize(int64(nc))
+}
+dir_proven_state=(n:DirWord):>int8=>$unsafe {
+    let wi:DirWord=n >> 5
+    if DirUWord(wi) <? DirUWord(dir_p_bits.length) {
+        let sh:DirUWord=DirUWord((n & 31) << 1)
+        return int8<overflow='wrap'>((DirUWord(dir_p_bits.ptr[wi]) >> (sh & 63)) & DirUWord(3))
+    }
+    int8(0)
+}
+dir_proven_set=(n:DirWord st:int8):>void=>$unsafe {
+    if n <? 0 {return}
+    let wi:DirWord=n >> 5
+    if wi >=? DirWord(dir_p_bits.length) {
+        if st =? int8(0) {return}
+        dir_proven_grow(wi)
+    }
+    let sh:DirUWord=DirUWord((n & 31) << 1)
+    let cur:DirUWord=DirUWord(dir_p_bits.ptr[wi])
+    let old:DirUWord=(cur >> (sh & 63)) & DirUWord(3)
+    let nv:DirUWord=DirUWord(st) & DirUWord(3)
+    if old =? nv {return}
+    if old =? DirUWord(0) {dir_p_keys.push(int32<overflow='wrap'>(n))}
+    let m:DirUWord=(DirUWord(3) << (sh & 63)) xor DirUWord(-1)
+    dir_p_bits.ptr[wi]=uint64((cur & m) | (nv << (sh & 63)))
+}
+dir_proven_remove=(n:DirWord):>void=>$unsafe {
+    let wi:DirWord=n >> 5
+    if DirUWord(wi) <? DirUWord(dir_p_bits.length) {
+        let sh:DirUWord=DirUWord((n & 31) << 1)
+        let m:DirUWord=(DirUWord(3) << (sh & 63)) xor DirUWord(-1)
+        dir_p_bits.ptr[wi]=uint64(DirUWord(dir_p_bits.ptr[wi]) & m)
+    }
+}
+dir_proven_reset=():>void=>$unsafe {
+    let kn=DirWord(dir_p_keys.length)
+    if kn >? 0 {
+        let kp=dir_p_keys.ptr
+        let bp=dir_p_bits.ptr
+        loop i in [DirWord(0)..kn) {
+            bp[DirWord(kp[i]) >> 5]=uint64(0)
+        }
+        dir_p_keys.clear()
+    }
+}
+dir_proven_keys=():>array<int32>=>dir_p_keys
+dir_proven_snapshot=():>array<int64>=>$unsafe {
+    let snap:array<int64>=[]
+    let kn=DirWord(dir_p_keys.length)
+    let kp=dir_p_keys.ptr
+    let bp=dir_p_bits.ptr
+    loop i in [DirWord(0)..kn) {
+        let k=DirWord(kp[i])
+        let sh:DirUWord=DirUWord((k & 31) << 1)
+        let st:DirUWord=(DirUWord(bp[k >> 5]) >> (sh & 63)) & DirUWord(3)
+        if st not=? DirUWord(0) {
+            snap.push(int64(k))
+            snap.push(int64(st))
+        }
+    }
+    snap
+}
+dir_proven_restore=(snap:array<int64>):>void=>$unsafe {
+    dir_proven_reset()
+    let sn=DirWord(snap.length)
+    let sp=snap.ptr
+    let i:DirWord=0
+    loop i + 1 <? sn {
+        dir_proven_set(DirWord(sp[i]) int8(sp[i + 1]))
+        i += 2
+    }
+}
 # Every analyzed visit of an index must prove it before its check is dropped.
 dir_index=(n:DirWord proven:bool):>void=>$unsafe {
     if fact_speculating >? 0 {return}
     if fact_try_active {
         if not proven {
             if fact_try_allow_rt and dir_policy(nodes.ptr[n].pos) =? DIR_RUNTIME {
-                let had=dir_proven.has(n)
-                let old_st:int8=if not had {int8(0)} else if dir_proven[n] {int8(2)} else {int8(1)}
+                let old_st:int8=dir_proven_state(n)
                 if old_st not=? int8(1) {
                     fact_try_proven.push(n)
                     fact_try_proven_old.push(old_st)
-                    dir_proven[n]=false
+                    dir_proven_set(n int8(1))
                 }
                 if fact_call_retry_armed {fact_call_retry_unproven.push(n)}
                 fact_try_saw_unproven=true
@@ -81,8 +159,8 @@ dir_index=(n:DirWord proven:bool):>void=>$unsafe {
             fact_try_aborted=true
             return
         }
-        if not dir_proven.has(n) {
-            dir_proven[n]=true
+        if dir_proven_state(n) =? int8(0) {
+            dir_proven_set(n int8(2))
             fact_try_proven.push(n)
             fact_try_proven_old.push(int8(0))
         }
@@ -91,9 +169,21 @@ dir_index=(n:DirWord proven:bool):>void=>$unsafe {
     if not proven and fact_member_shared {fact_member_failed=true}
     if not proven {
         if fact_call_retry_armed or fact_precond_armed or fact_precond_collecting {fact_call_retry_unproven.push(n)}
-        dir_proven[n]=false
+        dir_proven_set(n int8(1))
     }
-    else if not dir_proven.has(n) {dir_proven[n]=true}
+    else {
+        let wi:DirWord=n >> 5
+        if DirUWord(wi) <? DirUWord(dir_p_bits.length) {
+            let sh:DirUWord=DirUWord((n & 31) << 1)
+            let cur:DirUWord=DirUWord(dir_p_bits.ptr[wi])
+            if ((cur >> (sh & 63)) & DirUWord(3)) =? DirUWord(0) {
+                dir_p_bits.ptr[wi]=uint64(cur | (DirUWord(2) << (sh & 63)))
+                dir_p_keys.push(int32<overflow='wrap'>(n))
+            }
+        } else {
+            dir_proven_set(n int8(2))
+        }
+    }
 }
 # `$explicit_copies`, written for the module, a function or a block.
 dir_explicit_copies=(p:DirWord):>bool=>{

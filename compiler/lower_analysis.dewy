@@ -291,23 +291,17 @@ mut_plain_root=(r:LAWord):>bool=>$unsafe {
     let fl:LAWord=LAWord(locals.ptr[l].flags)
     return fl & (LF_MUTPARAM | LF_SHARED | LF_BYREF | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ELEMALIAS | LF_SOAELEM | LF_ELEMENTVIEW | LF_OWNERBORROW) =? 0 and not is_shared(l) and not held_views.contains(l)
 }
-mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe {
-    let ap=args.ptr
-    let na:LAWord=LAWord(args.length)
-    loop i in [LAWord(0)..na) {
-        if mutmask & (LAWord(1) << i) =? 0 {continue}
-        let a:LAWord=LAWord(ap[i])
-        let r=elem_root(a)
-        if r =? 0 {continue}
-        # (a place only in a box, not an array: the box is kept while the call runs, call_args)
-        let in_arr=pw_heap
-        let hint=""
-        if in_arr {hint=" (pass the index instead)"}
-        let sa=place_steps(a)
-        let nm=name_of(LAWord(nodes.ptr[r].name))
+mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutmask:LAWord callee:LAWord):>void=>$unsafe {
+    let r=elem_root(a)
+    if r =? 0 {return}
+    # (a place only in a box, not an array: the box is kept while the call runs, call_args)
+    let in_arr=pw_heap
+    if na >? 1 {
+        let sa:array<int64>=[]
+        let have_sa=false
         loop j in [LAWord(0)..na) {
             if j =? i {continue}
-            let b:LAWord=LAWord(ap[j])
+            let b:LAWord=if ap not=? (uint64(0) as ptr<int64>) {LAWord(ap[j])} else {LAWord(lists.ptr[lbase + j])}
             let bmut=mutmask & (LAWord(1) << j) not=? 0
             let w=place_var(b)
             # (another place that holds this one or is inside it: xs and xs[0], xs[0] and
@@ -315,35 +309,58 @@ mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe 
             # reading numbers out of the array)
             let nested=false
             if w not=? 0 and same_var(w r) and (bmut or is_managed(ntype(b))) {
+                if not have_sa {sa=place_steps(a); have_sa=true}
                 let sb=place_steps(b)
                 nested=steps_overlap(sa sb) and not (bmut and sa.length =? sb.length)
             }
             if nested or may_write_root(b r) {
+                let hint=if in_arr {" (pass the index instead)"} else {""}
+                let nm=name_of(LAWord(nodes.ptr[r].name))
                 fatal(nodes.ptr[b].pos "{place_text(a)} is passed as {jd(nodes.ptr[b].pos "a `mut` argument" "an `@` argument")}, so this argument cannot also hold or change '{nm}'{hint}");
             }
         }
-        let glob=nodes.ptr[r].aux =? int32(2)
-        let lf:LAWord=0
-        if not glob {lf=LAWord(locals.ptr[LAWord(nodes.ptr[r].sym)].flags)}
-        let mutparam=lf & LF_MUTPARAM not=? 0
-        # (a variable a closure changes: the callee may be that closure, or call it)
-        if lf & LF_SHARED not=? 0 and (callee <=? 0 or fn_writes(callee).all) {
-            fatal(nodes.ptr[a].pos "'{nm}' is changed by a closure, which this call may run, so {place_text(a)} cannot be passed as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
+    }
+    let glob=nodes.ptr[r].aux =? int32(2)
+    let lf:LAWord=0
+    if not glob {lf=LAWord(locals.ptr[LAWord(nodes.ptr[r].sym)].flags)}
+    let mutparam=lf & LF_MUTPARAM not=? 0
+    # (a variable a closure changes: the callee may be that closure, or call it)
+    if lf & LF_SHARED not=? 0 and (callee <=? 0 or fn_writes(callee).all) {
+        let hint=if in_arr {" (pass the index instead)"} else {""}
+        let nm=name_of(LAWord(nodes.ptr[r].name))
+        fatal(nodes.ptr[a].pos "'{nm}' is changed by a closure, which this call may run, so {place_text(a)} cannot be passed as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
+    }
+    if glob or mutparam {
+        # (what the callee changes, as far as it names it; a call of a function value it
+        # makes is not counted, or nearly every call into a library would be refused)
+        let fw=FnWrites[false [] [] []]
+        if callee >? 0 {fw=fn_writes_named(callee)}
+        if glob and fw.globals.contains(LAWord(nodes.ptr[r].sym)) {
+            let hint=if in_arr {" (pass the index instead)"} else {""}
+            let nm=name_of(LAWord(nodes.ptr[r].name))
+            let who=if callee >? 0 {"'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"} else {"the function called"}
+            fatal(nodes.ptr[a].pos "{who} may change the global '{nm}' (or call something that does), so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
         }
-        if glob or mutparam {
-            let who="the function called"
-            if callee >? 0 {who="'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"}
-            # (what the callee changes, as far as it names it; a call of a function value it
-            # makes is not counted, or nearly every call into a library would be refused)
-            let fw=FnWrites[false [] [] []]
-            if callee >? 0 {fw=fn_writes_named(callee)}
-            if glob and fw.globals.contains(LAWord(nodes.ptr[r].sym)) {
-                fatal(nodes.ptr[a].pos "{who} may change the global '{nm}' (or call something that does), so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
-            }
-            if mutparam and in_arr and param_may_alias(fw.globals nodes.ptr[a].pos) {
-                fatal(nodes.ptr[a].pos "{who} changes globals, and '{nm}' ({jd(nodes.ptr[a].pos "a `mut` parameter" "an `@` parameter")}) may be one of them, so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")}{hint}");
-            }
+        if mutparam and in_arr and param_may_alias(fw.globals nodes.ptr[a].pos) {
+            let nm=name_of(LAWord(nodes.ptr[r].name))
+            let who=if callee >? 0 {"'{name_of(LAWord(nodes.ptr[LAWord(fns.ptr[callee].decl)].name))}'"} else {"the function called"}
+            fatal(nodes.ptr[a].pos "{who} changes globals, and '{nm}' ({jd(nodes.ptr[a].pos "a `mut` parameter" "an `@` parameter")}) may be one of them, so {place_text(a)} cannot be passed to it as {jd(nodes.ptr[a].pos "a `mut` argument" "an `@` argument")} (pass the index instead)");
         }
+    }
+}
+mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe {
+    let ap=args.ptr
+    let na:LAWord=LAWord(args.length)
+    loop i in [LAWord(0)..na) {
+        if mutmask & (LAWord(1) << i) =? 0 {continue}
+        mut_alias_check_one(LAWord(ap[i]) i ap 0 na mutmask callee)
+    }
+}
+mut_alias_check_span=(lbase:LAWord na:LAWord mutmask:LAWord callee:LAWord):>void=>$unsafe {
+    let ap=uint64(0) as ptr<int64>
+    loop i in [LAWord(0)..na) {
+        if mutmask & (LAWord(1) << i) =? 0 {continue}
+        mut_alias_check_one(LAWord(lists.ptr[lbase + i]) i ap lbase na mutmask callee)
     }
 }
 param_may_alias=(written:array<int64> pos:LAWord):>bool=>$unsafe {

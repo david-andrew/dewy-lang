@@ -56,7 +56,7 @@ from p"exact_guards.jo" import (eg_active eg_stack)
 from p"exact_guard_ops.dewy" import (eg_begin eg_end eg_loop eg_nonneg eg_write)
 from p"exact.jo" import (exact_join_blocks exact_lower_active exact_progress_math exact_word_reads)
 from p"exact_finalization.dewy" import (exact_counter_bound)
-from p"exact_marks.dewy" import (exact_has_node exact_match_literals)
+from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_word_read exact_match_literals)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_emit.dewy" import (exact_gen_float exact_gen_math exact_gen_policy exact_gen_store exact_low_word exact_pack_words exact_value)
 from p"exact_words.dewy" import (exact_compare exact_extend)
@@ -143,7 +143,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
         let l=ls.ptr[k]
         if LGWord(l) =? skip_local {k -= 1; continue}
         let t=store_type(l)
-        if parallel_owned.has(l) {
+        if parallel_owned.length >? 0 and parallel_owned.has(l) {
             loop value in parallel_scalars[l] {
                 release(value parallel_owned[l]);
                 e_mov(value e_iconst(0));
@@ -359,11 +359,13 @@ ib_len_local=(n0:LGWord):>LGWord=>$unsafe {
         if not fns.ptr[cur_fn].writes_ready {return 0}
         let l=LGWord(nodes.ptr[n].sym)
         if l >? 0 and LGWord(locals.ptr[l].flags) & (LF_ASSIGNED | LF_MUTPARAM | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_EXPOSED) =? 0 {
-            let a=len_of_local.get(l)
-            if a not=? none {
-                let al=LGWord(a)
-                if al >? 0 and not is_shared(al) and LGWord(locals.ptr[al].flags) & (LF_MUTPARAM | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_RESIZED) =? 0 {
-                    return al
+            if len_of_local.length >? 0 {
+                let a=len_of_local.get(l)
+                if a not=? none {
+                    let al=LGWord(a)
+                    if al >? 0 and not is_shared(al) and LGWord(locals.ptr[al].flags) & (LF_MUTPARAM | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_BYREF | LF_RESIZED) =? 0 {
+                        return al
+                    }
                 }
             }
             if ib_len_var.length >? 0 and ib_len_fn =? cur_fn and fixed_paths.length >? 0 {
@@ -716,7 +718,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
             if desc >=? 0 {
                 let idx=gen_index(LGWord(nodes.ptr[e].b))
                 let length=partition_lengths[LGWord(nodes.ptr[a].sym)]
-                if not has_flag(e NF_INBOUNDS) and not (partition_proven.get(e) ?? false) and index_safety(a LGWord(nodes.ptr[e].b)) =? 0 and not ib_has(a LGWord(nodes.ptr[e].b)) {
+                if not has_flag(e NF_INBOUNDS) and not (partition_proven.length >? 0 and (partition_proven.get(e) ?? false)) and index_safety(a LGWord(nodes.ptr[e].b)) =? 0 and not ib_has(a LGWord(nodes.ptr[e].b)) {
                     iff(e_bin('geu' VI idx length));
                     e_call_nr3(rt("__panic_bounds") idx length e_daddr(loc_data(nodes.ptr[e].pos)) -1);
                     endc();
@@ -724,7 +726,7 @@ gen_place=(e:LGWord write:bool):>Place=>$unsafe {
                 let data=partition_data[LGWord(nodes.ptr[a].sym)]
                 let pk:LGWord=LGWord(types.ptr[bt].st)
                 if pk >? 0 {
-                    let off=partition_offsets.get(LGWord(nodes.ptr[a].sym)) ?? 0
+                    let off=if partition_offsets.length >? 0 {partition_offsets.get(LGWord(nodes.ptr[a].sym)) ?? 0} else {0}
                     let bidx=if off not=? 0 {e_bin('add' VI off idx)} else {idx}
                     return Place[true data false pk bidx true]
                 }
@@ -1436,7 +1438,7 @@ gen_lambda=(e:LGWord stack:bool=false):>Val=>$unsafe {
         }
         let t:LGWord=LGWord(locals.ptr[outer].type)
         let id=if copies_on {ids.ptr[index]} else {mk_ident_local(outer nodes.ptr[e].pos)}
-        if math_word_captures.has(inn) {
+        if math_word_captures.length >? 0 and math_word_captures.has(inn) {
             store_val(T_INT env LGWord(local_env_off(int64(inn))) math_word_expr(id));
             index += 1;
             if resource {hdr_store(env 24 e_iconst(index));}
@@ -1936,7 +1938,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         if not plain_string and not plain_resource and not plain_bytes and pv not=? 0 {keep_left=not unchanged_by(a b)}
     }
     if aux =? 1 and byte_eq_type(lt) and byte_eq_type(prune(ntype(b))) {
-        let r=gen_byte_eq(a b lt keep_left secret_compares.get(e) not=? none)
+        let r=gen_byte_eq(a b lt keep_left secret_compares.length >? 0 and secret_compares.get(e) not=? none)
         if op =? 'ne' {r=e_bin('xor' VI r e_iconst(1))}
         return V(r false)
     }
@@ -1961,7 +1963,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         let bd:LGWord=0
         if is_slice(b) {bd=kept_operand_addr(b lt)}
         else {bd=place_addr(gen_place(b false) lt)}
-        let mode:LGWord=if secret_compares.get(e) =? none {0} else if tkind(lt) =? 'array' and telem(lt) =? T_MATH_INT {1} else {2}
+        let mode:LGWord=if secret_compares.length =? 0 or secret_compares.get(e) =? none {0} else if tkind(lt) =? 'array' and telem(lt) =? T_MATH_INT {1} else {2}
         let r=if mode not=? 0 {e_call2(lf_helper(HK.eq lt mode) ad bd VI)} else {gen_eq(lt ad bd)}
         if op =? 'ne' {r=e_bin('xor' VI r e_iconst(1))}
         return V(r false)
@@ -1978,7 +1980,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         return V(e_bin('ne' VI has e_iconst(0)) false)
     }
     if aux =? 2 {
-        if opt_release and (op =? 'eq' or op =? 'ne') and secret_compares.get(e) =? none {
+        if opt_release and (op =? 'eq' or op =? 'ne') and (secret_compares.length =? 0 or secret_compares.get(e) =? none) {
             let lit_b=nodes.ptr[b].kind =? 'str_lit' and nodes.ptr[b].aux =? 0
             let lit_a=not lit_b and nodes.ptr[a].kind =? 'str_lit' and nodes.ptr[a].aux =? 0
             if lit_b or lit_a {
@@ -1996,12 +1998,12 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         if op =? 'plus' {return V(e_call2(rt("__str_concat") va vb VI) true)}
         if op =? 'eq' or op =? 'ne' {
             # (a secret operand: constant-time, secrets.jo)
-            let eq=if secret_compares.get(e) not=? none {"__ct_str_eq"} else {"__str_eq"}
+            let eq=if secret_compares.length >? 0 and secret_compares.get(e) not=? none {"__ct_str_eq"} else {"__str_eq"}
             let r=e_call2(rt(eq) va vb VI)
             if op =? 'ne' {r=e_bin('xor' VI r e_iconst(1))}
             return V(r false)
         }
-        let cmp=if secret_compares.get(e) not=? none {"__ct_str_cmp"} else {"__str_cmp"}
+        let cmp=if secret_compares.length >? 0 and secret_compares.get(e) not=? none {"__ct_str_cmp"} else {"__str_cmp"}
         let c=e_call2(rt(cmp) va vb VI)
         return V(e_bin(int_op(op true) VI c e_iconst(0)) false)
     }
@@ -2054,7 +2056,7 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         let va=gen_left(a lt keep_left)
         if op =? 'shl' or op =? 'shr' {return math_shift(op va math_shift_count(b) types.ptr[prune(ntype(b))].sign)}
         let vb=gen_borrowed(b).v
-        if is_cmp {return V(math_compare(op va vb secret_compares.get(e) not=? none) false)}
+        if is_cmp {return V(math_compare(op va vb secret_compares.length >? 0 and secret_compares.get(e) not=? none) false)}
         return math_binary(op va vb)
     }
     if aux >=? 7 {return gen_vec_binary(e keep_left)}
@@ -3423,7 +3425,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
     if (cv =? CV.wrap_int or cv =? CV.saturate_int) and exact_has_node(a) {return exact_gen_policy(e)}
     if (cv =? CV.int_ or cv =? CV.none_) and to =? T_MATH_INT and exact_has_node(a) {return exact_gen_math(a)}
     if cv =? CV.fixed_store {return exact_gen_store(e)}
-    if exact_word_reads.has(e) or exact_progress_math.length >? 0 and exact_progress_math.has(e) {return V(math_word_expr(a) false)}
+    if exact_has_word_read(e) or exact_has_progress_math(e) {return V(math_word_expr(a) false)}
     if cv =? CV.int2float and exact_has_node(a) {return exact_gen_float(a to)}
     if cv =? CV.refinement {return refine_gen(e)}
     if cv =? CV.promote {return arena_gen_promote(e)}

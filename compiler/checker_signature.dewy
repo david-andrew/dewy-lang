@@ -19,8 +19,19 @@ CheckerSignatureInput:type=[
     void_type:ptr<int64>
 ]
 let cs_input:ptr<CheckerSignatureInput>=$unsafe (uint64(0) as ptr<CheckerSignatureInput>)
-let cs_formals_pool:array<int64>=[]
-checker_signature_bind=(input:ptr<CheckerSignatureInput>):>CSWord=>{cs_input=input; cs_formals_pool=[]; 0}
+let cs_formals_stack:array<array<int64>>=[]
+checker_signature_bind=(input:ptr<CheckerSignatureInput>):>CSWord=>{cs_input=input; cs_formals_stack=[]; 0}
+cs_formals_push_slow=(bn:ptr<RefineBindings>):>void=>$unsafe {
+    if cs_formals_stack.length <? -999999 {cs_formals_push_slow(bn); return}
+    cs_formals_stack.push(bn[0].formals)
+    bn[0].formals=[]
+}
+cs_formals_pop_slow=(bn:ptr<RefineBindings>):>void=>$unsafe {
+    if cs_formals_stack.length <? -999999 {cs_formals_pop_slow(bn); return}
+    let last=cs_formals_stack.length - 1
+    bn[0].formals=cs_formals_stack[last]
+    cs_formals_stack.truncate(last)
+}
 cs_decl_info_push_slow=(decl:CSWord):>CSWord=>$unsafe {
     if decl <? -999999 {return cs_decl_info_push_slow(0)}
     cs_input[0].declarations[0].push(DeclInfo[])
@@ -73,25 +84,19 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
     let lbase=CSWord(dnd[0].list)
     let ret_node=CSWord(dnd[0].a)
     let old_self=bn[0].self
-    let save_formals=ref_on or bn[0].formals.length >? 0
-    let old_formals:array<int64>=[]
-    let used_pool=false
-    if save_formals {
-        old_formals=bn[0].formals
-        if ref_on and nparams >? 0 {
-            let formals=cs_formals_pool
-            cs_formals_pool=[]
-            if cap(formals) <? nparams {formals.reserve(nparams)}
-            __set_len(formals nparams)
-            let fp=formals.ptr
-            let ndp0=inp[0].nodes[0].ptr
-            let lp0=inp[0].lists[0].ptr
-            loop i in [0..nparams) {fp[i]=CSWord(ndp0[CSWord(lp0[lbase + i])].name)}
-            bn[0].formals = formals
-            used_pool=true
-        } else {
-            bn[0].formals = []
+    let has_old_formals=bn[0].formals.length >? 0
+    if has_old_formals {cs_formals_push_slow(bn)}
+    if ref_on and nparams >? 0 {
+        let fp=bn[0].formals.ptr
+        if fp =? (uint64(0) as ptr<int64>) or ((fp as ptr<int64>) - 3)[0] not=? 1 or CSWord(((fp as ptr<int64>) - 3)[2]) <? nparams {
+            bn[0].formals.reserve(if nparams >? 16 {nparams} else {16})
+            fp=bn[0].formals.ptr
         }
+        let fh=(fp as ptr<int64>) - 3
+        fh[1]=nparams
+        let ndp0=inp[0].nodes[0].ptr
+        let lp0=inp[0].lists[0].ptr
+        loop i in [0..nparams) {fp[i]=CSWord(ndp0[CSWord(lp0[lbase + i])].name)}
     }
     let mm:CSWord=0
     let shaped=ret_node not=? 0 and inp[0].nodes[0].ptr[ret_node].kind =? 'tarray' and inp[0].nodes[0].ptr[ret_node].ival =? 1
@@ -104,9 +109,8 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
         }
     }
     if nparams >? 0 {
-        let ps:array<int64>=[]
-        ps.reserve(nparams)
-        let psp=ps.ptr
+        sig.params.reserve(nparams)
+        let psp=sig.params.ptr
         loop i in [0..nparams) {
             let ndp=inp[0].nodes[0].ptr
             let p=CSWord(inp[0].lists[0].ptr[lbase + i])
@@ -122,11 +126,10 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
                 psp[i]=tb_mk_param(ntp)
                 ntp += 1
             }
-            if (pfl & 1) not=? 0 {mm |= 1 << i}
+            if (pfl & 1) not=? 0 {mm |= CSWord(1) << (i & 63)}
         }
         let psh=(psp as ptr<int64>) - 3
         psh[1]=nparams
-        sig.params = ps
     }
     sig.mutmask = int32<overflow='wrap'>(mm)
     sig.ntp = int32<overflow='wrap'>(ntp)
@@ -136,12 +139,16 @@ fn_sig_slow=(decl:CSWord di0:CSWord):>CSWord=>$unsafe {
     else if (CSWord(inp[0].nodes[0].ptr[decl].flags) & 4194304) not=? 0 {sig.ret = int32<overflow='wrap'>(inp[0].void_type[0])}
     signature_finish(decl @sig shaped mm)
     signature_leave(scope)
-    if used_pool {
-        let ret_formals=bn[0].formals
-        bn[0].formals = old_formals
-        if cs_formals_pool.length =? 0 {cs_formals_pool = ret_formals}
-    } else if save_formals {
-        bn[0].formals = old_formals
+    if has_old_formals {
+        cs_formals_pop_slow(bn)
+    } else if ref_on and nparams >? 0 {
+        let fp2=bn[0].formals.ptr
+        if fp2 not=? (uint64(0) as ptr<int64>) {
+            let fh2=(fp2 as ptr<int64>) - 3
+            if fh2[0] =? 1 {fh2[1]=0} else {bn[0].formals = []}
+        } else {
+            bn[0].formals = []
+        }
     }
     if ref_on or old_self not=? 0 {bn[0].self = old_self}
     inp[0].declarations[0].ptr[di].sig = sig

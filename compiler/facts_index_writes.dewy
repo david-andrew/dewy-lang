@@ -5,7 +5,7 @@ from p"facts.jo" import (FACT_CAP FACT_PROJECTION_SCAN FACT_RECORD FACT_ROW_SCAN
 from p"facts_slice_builder.dewy" import (fact_comparison fact_root_key)
 from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_collect.dewy" import (fact_compact)
-from p"facts_projection_queries.dewy" import (fact_projection_find fact_projection_find_ref fact_projections_indexed)
+from p"facts_projection_queries.dewy" import (fact_proj_neg_note fact_projection_find fact_projection_find_ref fact_projections_indexed)
 from p"facts_row_queries.dewy" import (fact_rows_indexed)
 from p"facts_value_queries.dewy" import (fact_binding fact_binding_ref fact_index_get fact_index_get_raw fact_index_hash fact_slot fact_slot_ref)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
@@ -358,12 +358,37 @@ fact_index_proj_at=(@s:FactState i:IndexWord p:FactProjection):>void=>$unsafe {
     if tail >=? 0 {idx[0].projection_next.ptr[tail]=i} else {fact_index_put(@idx[0].projection_head p.base i)}
     fact_index_put(@idx[0].projection_tail p.base i)
 }
+fact_add_projection_new=(@s:FactState p:FactProjection):>void=>$unsafe {
+    fact_mark_named(IndexWord(p.value))
+    fact_mark_named(IndexWord(p.base))
+    if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
+    else if not p.element and p.selector <? 0 {fact_proj_neg_note(IndexWord(p.selector))}
+    s.proj_base_mask=IndexWord(s.proj_base_mask) | (IndexWord(1) << (IndexWord(p.base) & 63))
+    if s.index.ptr[0].projection_next.length =? 0 {
+        let np:IndexWord=s.projections.length
+        if np + 1 <? FACT_PROJECTION_SCAN {
+            s.projections.push(p)
+            return
+        }
+        let sz=np * 2
+        s.index[0].projection_index=fact_index_sized(sz)
+        let idx=s.index.ptr
+        idx[0].projection_value=fact_index_sized(sz)
+        idx[0].projection_head=fact_index_sized(np)
+        idx[0].projection_tail=fact_index_sized(np)
+        idx[0].projection_next=fill(int64(-1) np)
+        let pp=s.projections.ptr
+        loop i in [IndexWord(0)..np) {fact_index_proj_at(@s i pp[i])}
+    }
+    fact_index_projection(@s p)
+}
 fact_add_projection=(@s:FactState p:FactProjection):>void=>$unsafe {
     fact_mark_named(IndexWord(p.value))
     fact_mark_named(IndexWord(p.base))
     if p.selector >? 0 {fact_mark_named(IndexWord(p.selector))}
     let existing=fact_projection_find_ref(@s p.base p.selector p.element)
     if existing >=? 0 and s.projections.ptr[existing].value =? p.value {return}
+    if not p.element and p.selector <? 0 {fact_proj_neg_note(IndexWord(p.selector))}
     s.proj_base_mask=IndexWord(s.proj_base_mask) | (IndexWord(1) << (IndexWord(p.base) & 63))
     if s.index.ptr[0].projection_next.length =? 0 {
         let np:IndexWord=s.projections.length
@@ -740,7 +765,7 @@ fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$
         b.wide=true
         b.nz=true
     }
-    let old=s.bounds[i]
+    let old=s.bounds.ptr[i]
     if old =? b {return}
     if ft_active >? 0 {ft_record_bound(i old)}
     s.bounds[i]=b

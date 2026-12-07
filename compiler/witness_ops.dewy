@@ -11,6 +11,7 @@ from p"@lib/core/os.jo" import (eprint)
 from p"@lib/core/str.jo" import (ends_with split starts_with)
 from p"ast.jo" import (NF_FLOW_RETURNS NF_GENERIC NF_INCLUSIVE NF_LIB_INDEX NF_RDONLY has_flag kid kid_c kid_d kids nkids nodes rest_bundles)
 from p"check.jo" import (FK_LAMBDA LF_VALUECAP LF_MUTPARAM LF_PARAM LF_VALUEPARAM decl_infos fns globals index_update_sources locals)
+from p"checker_state.dewy" import (iu_maybe_source)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"effect_contracts.dewy" import (callable_contract effect_subst)
 from p"effect_types.dewy" import (EffectAtom)
@@ -1303,12 +1304,12 @@ wit_index_report=(n:WitWord @s:FactState index:WitWord length:WitWord lo:WitWord
     # (`pair[i]` of a `[int64 string]` reads a fixed array of its positions)
     let positions=nodes.ptr[a].kind =? 'ident' and starts_with(name_of(WitWord(nodes.ptr[a].name)) "$position_values")
     # (an update's captured selector, `xs[u] += 1`, is the source's own index)
-    let update=index_update_sources.length >? 0 and nodes.ptr[WitWord(nodes.ptr[n].b)].kind =? 'ident' and index_update_sources.has(WitWord(nodes.ptr[WitWord(nodes.ptr[n].b)].name))
+    let update=nodes.ptr[WitWord(nodes.ptr[n].b)].kind =? 'ident' and iu_maybe_source(WitWord(nodes.ptr[WitWord(nodes.ptr[n].b)].name) index_update_sources.length) and index_update_sources.has(WitWord(nodes.ptr[WitWord(nodes.ptr[n].b)].name))
     let hidden=wit_hidden_read(n) and not positions and not update
     # (and through a conversion: an update reads and writes it, so it has no `.get` form)
     let selector=WitWord(nodes.ptr[n].b)
     loop selector >? 0 and (nodes.ptr[selector].kind =? 'narrow' or nodes.ptr[selector].kind =? 'conv') {selector=WitWord(nodes.ptr[selector].a)}
-    if selector >? 0 and nodes.ptr[selector].kind =? 'ident' and index_update_sources.has(WitWord(nodes.ptr[selector].name)) {update=true}
+    if selector >? 0 and nodes.ptr[selector].kind =? 'ident' and iu_maybe_source(WitWord(nodes.ptr[selector].name) index_update_sources.length) and index_update_sources.has(WitWord(nodes.ptr[selector].name)) {update=true}
     if hidden {read=if base not=? "" {"the loop's read of `{base}`"} else {"the loop's element read"}}
     let shown_index=if index_node >=? 0 {index_node} else {WitWord(nodes.ptr[n].b)}
     let i=wit_side(index shown_index)

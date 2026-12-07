@@ -15,7 +15,8 @@ from p"directives.jo" import (DIR_STATIC dir_assumed_bounds_any)
 from p"effect_owners.dewy" import (loan_error)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"exact.jo" import (exact_marks exact_progress_math exact_rep_owners)
-from p"exact_marks.dewy" import (exact_has_node exact_has_store)
+from p"checker_state.dewy" import (iu_maybe_array iu_maybe_source)
+from p"exact_marks.dewy" import (exact_has_node exact_has_progress_math exact_has_store)
 from p"exact_fact_transfer.dewy" import (exact_fact_signed exact_fact_store exact_rep_value exact_shift_fact exact_value_fact)
 from p"expr.jo" import (CV IN rational_constants)
 from p"facts.jo" import (fact_rest_elements FACT_PARITY FACT_ELEMENT_VALUE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_ACTIVE FACT_ASCII_TEXT FACT_CAP FACT_ELEMENT_AT_MOST FACT_ELEMENT_COPY FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SUPERSET FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FACT_MAP_POSITIONS FACT_MEMBER FACT_PREP_CAPTURE FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_SIB_BOUND FACT_TEXT_ID FACT_VALUE FactLoop FactLoan FactPaths FactProjection FactRoute FactState FactSummary fact_comprehension_sources fact_comprehensions fact_constructor_actuals fact_constructor_budget fact_constructor_calls fact_covered fact_divisors fact_either_wanted fact_equal_arrays fact_fork_entries fact_fork_nodes fact_hull_owner fact_loans fact_loop_exhausted fact_loop_steps fact_loops fact_member_shared fact_member_template fact_name_rational_lt fact_name_vals fact_owner fact_pending_defers fact_policy fact_probe_on fact_push_frames fact_query fact_route_call fact_route_reuse fact_route_selectors fact_saving fact_selector_sources fact_shared_literals fact_slice fact_speculating fact_step_limit fact_sum_operand fact_summary_field fact_summary_owner fact_terms fact_validated FACT_ELEMENT_ASCII FACT_TRIMMED)
@@ -486,9 +487,11 @@ fact_capture_value_slow=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if mark & FACT_ACTIVE =? 0 {return 0}
         }
         if (mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0 {
-            let k=nodes.ptr[n].kind
+            let nd=nodes.ptr + n
+            let k=nd[0].kind
             if k =? 'ident' {return fact_read(@s n)}
             if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+            if k =? 'exprstmt' {return fact_capture(CaptureWord(nd[0].a) @s)}
             if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
         }
     }
@@ -519,9 +522,11 @@ fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             if mark & FACT_ACTIVE =? 0 {return 0}
         }
         if (mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0 {
-            let k=nodes.ptr[n].kind
+            let nd=nodes.ptr + n
+            let k=nd[0].kind
             if k =? 'ident' {return fact_read(@s n)}
             if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+            if k =? 'exprstmt' {return fact_capture(CaptureWord(nd[0].a) @s)}
             if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
         }
     }
@@ -882,7 +887,7 @@ fc_comprehension_source=(n:CaptureWord r:CaptureWord @s:FactState):>void=>$unsaf
     if nodes.ptr[push].kind not=? 'intrinsic' or nodes.ptr[push].aux not=? int32(int64(IN.push)) or nkids(push) not=? 2 {return}
     let recv=kid(push 0)
     if nodes.ptr[recv].kind not=? 'ident' or CaptureWord(nodes.ptr[recv].sym) not=? acc {return}
-    let src=fact_comprehension_sources.get(loop_) ?? 0
+    let src=if fact_comprehension_sources.length >? 0 {fact_comprehension_sources.get(loop_) ?? 0} else {0}
     if src <=? 0 or fact_slot(s src) <? 0 {return}
     let expr=kid(push 1)
     loop expr >? 0 and nodes.ptr[expr].kind =? 'conv' and nodes.ptr[expr].aux =? int32(int64(CV.int_)) {
@@ -968,7 +973,7 @@ fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let ik=nodes.ptr[init].kind
         if ik =? 'lambda' or ik =? 'fnref' or (fact_predicate_lambdas.length >? 0 and ik =? 'ident') or (ik =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.refinement))) {fact_predicate_record_lambda(n)}
     }
-    if init not=? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_GLOBAL) and index_update_sources.length >? 0 {
+    if init not=? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_GLOBAL) and iu_maybe_source(CaptureWord(nodes.ptr[n].name) index_update_sources.length) {
         let source=index_update_sources.get(CaptureWord(nodes.ptr[n].name))
         if source not=? none {
             if source =? init {capture_selector_sources[0][CaptureWord(nodes.ptr[n].sym)]=source}
@@ -979,7 +984,7 @@ fc_vardecl=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     # (an update's captured array selector, `xs[u] += 1` for an `int` u:
     # the bounds check at its uses is the narrowing's, as for a read)
     let outer=fact_covered
-    if init not=? 0 and nodes.ptr[init].kind =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.int_)) and index_update_arrays.length >? 0 and index_update_arrays.has(CaptureWord(nodes.ptr[n].name)) {capture_covered[0]=init}
+    if init not=? 0 and nodes.ptr[init].kind =? 'conv' and nodes.ptr[init].aux =? int32(int64(CV.int_)) and iu_maybe_array(CaptureWord(nodes.ptr[n].name) index_update_arrays.length) and index_update_arrays.has(CaptureWord(nodes.ptr[n].name)) {capture_covered[0]=init}
     let r=if init not=? 0 {fact_capture(init @s)} else {fact_default_value(n @s)}
     capture_covered[0]=outer
     capture_saving[0]=saving
@@ -1427,7 +1432,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let indexed=k =? 'for_' and (nodes.ptr[n].aux =? 1 or nodes.ptr[n].aux =? 2) and nodes.ptr[n].c not=? 0 and files[pos_file(nodes.ptr[n].pos)].is_dewy
     let mapped=k =? 'for_' and nodes.ptr[n].aux =? 3 and is_map_entries_type(fact_type(ntype(CaptureWord(nodes.ptr[n].a))))
     if indexed or mapped {base=fact_capture(CaptureWord(nodes.ptr[n].a) @s)}
-    if indexed and fact_comprehensions.has(n) {capture_comprehension_sources[0][n]=base}
+    if indexed and fact_comprehensions.length >? 0 and fact_comprehensions.has(n) {capture_comprehension_sources[0][n]=base}
     let pushes:array<[int64 int64]>=[]
     let growers:array<[int64 int64]>=[]
     let sums:array<[int64 FactBound]>=[]
@@ -1801,7 +1806,7 @@ fc_conv=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         let proven=fact_narrow_check(n @s a)
         # A progress-axiom narrowing supplies its fixed storage domain;
         # its mathematical intermediate must not remain unbounded downstream.
-        if proven and exact_progress_math.has(n) {return fact_new(@s fact_domain(to) FactTerm(type=to))}
+        if proven and exact_has_progress_math(n) {return fact_new(@s fact_domain(to) FactTerm(type=to))}
         if to not=? T_U64 {
             # Successful checked narrowing preserves the mathematical
             # value too. Its obligation is still checked above; a summary
@@ -2232,7 +2237,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         capture_query[0]=true
         let paths=fact_condition(kid(n 0) s)
         capture_query[0]=false
-        if (not paths.yes.live or paths.no.live) and string_set_obligations.has(n) {
+        if (not paths.yes.live or paths.no.live) and string_set_obligations.length >? 0 and string_set_obligations.has(n) {
             if fact_call_retry_armed {
                 fact_call_retry_needed=true
                 return 0
@@ -2323,7 +2328,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         let floor_probe=fact_probe_on and nkids(n) =? 2 and (fact_floor_call(n) =? 1 or fact_floor_call(n) =? 2)
         # (a divisor's call keeps its two operands: a wrapper takes the
         # obligation along, expr.jo move_divisor)
-        let obligation=if values.length =? 2 {fact_divisors.get(n) ?? (if fact_rational_constructor(n) or fact_rational_divmod(n) {1} else {0})} else {0}
+        let obligation=if values.length =? 2 {(if fact_divisors.length >? 0 {fact_divisors.get(n)} else {none}) ?? (if fact_rational_constructor(n) or fact_rational_divmod(n) {1} else {0})} else {0}
         if obligation not=? 0 {
             let proven=fact_divisor(@s n values[0] values[1] obligation =? 2)
             if floor_probe {fact_probe_record(n proven)}
@@ -3041,7 +3046,7 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             fact_set_bound(@s result bound)
         }
     }
-    if result not=? 0 and fact_constructor_calls.has(n) {
+    if result not=? 0 and fact_constructor_calls.length >? 0 and fact_constructor_calls.has(n) {
         capture_terms[0][result].origin=n
         capture_constructor_actuals[0][result]=values
     }
@@ -3329,7 +3334,7 @@ fc_lambda_handle=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_lambda_handle(n @s)}
     let k=nodes.ptr[n].kind
     if nd_mutable_signatures.length not=? 0 and nd_mutable_handle(n) {fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "function handle checks its mutable shaped parameters on entry");}
-    if k =? 'lambda' and fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
+    if k =? 'lambda' and fact_speculating =? 0 and fact_fork_nodes.length >? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
     if k =? 'lambda' and ownership_decls.length =? 0 {return 0}
     fact_capture(CaptureWord(nodes.ptr[n].a) @s);
     loop j in [CaptureWord(0)..nkids(n)) {fact_capture(kid(n j) @s);}
@@ -3338,7 +3343,7 @@ fc_lambda_handle=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 }
 fc_lazy=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fc_lazy(0 @s)}
-    if fact_speculating =? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
+    if fact_speculating =? 0 and fact_fork_nodes.length >? 0 and fact_fork_nodes.has(n) {fact_fork_record(n @s)}
     if refine_active and ownership_decls.length =? 0 {return fact_fresh(@s ntype(n))}
     fc_opaque_fallback(n @s)
 }

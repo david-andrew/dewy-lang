@@ -9,9 +9,9 @@ from p"checker_scope_symbols.dewy" import (new_local)
 
 from p"checker_hooks.dewy" import (decl_annotated decl_sibling decl_literal decl_quantity_literal decl_after)
 from p"node_store.dewy" import (Node node_aux2 node_op node_when_known)
-from p"checker_types.dewy" import (TypeInfo StructInfo TK tb_prim_hi tb_prim_types)
+from p"checker_types.dewy" import (TypeInfo StructInfo TK tb_prim_hi tb_prim_types tf_nd_seen)
 from p"source_types.dewy" import SrcFile
-from p"checker_state.dewy" import (Local FnCtx StatementWatch lambda_self_node lambda_self_name lambda_self_pos pending_set_node)
+from p"checker_state.dewy" import (Local FnCtx StatementWatch cd_names_p lambda_self_node lambda_self_name lambda_self_pos pending_set_node)
 from p"type_inference.dewy" import (tu_prune tu_targ)
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_store_checks.dewy" import (decl_values)
@@ -301,14 +301,31 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let pf=pos >> 40
     let dewy=pos >? 0 and pf <? vd_files[0].length and vd_files[0].ptr[pf].is_dewy
     # (`x!=y`, the C habit, now gives a name `x!`: bang_names.dewy)
-    if dewy and sn0[0].name >? 0 {decl_bang_warning(s); sn0=vd_nodes[0].ptr + s}
+    if dewy and sn0[0].name >? 0 {
+        let nm=VWord(sn0[0].name)
+        let np_n=cd_names_p
+        if np_n =? (uint64(0) as ptr<array<string>>) {
+            decl_bang_warning(s)
+            sn0=vd_nodes[0].ptr + s
+        } else {
+            let nh=(np_n[0].ptr as ptr<ptr<uint8>>)[nm]
+            if nh not=? (uint64(0) as ptr<uint8>) {
+                let nl=(nh as ptr<int64>)[1]
+                if nl >=? 2 and nh[24 + nl - 1] =? b'!' {
+                    decl_bang_warning(s)
+                    sn0=vd_nodes[0].ptr + s
+                }
+            }
+        }
+    }
     let sfl0=VWord(sn0[0].flags)
     let sb0=VWord(sn0[0].b)
     let sa0=VWord(sn0[0].a)
     let need_forms=(sfl0 & 8521728) not=? 0 or sn0[0].nlist >? 0 or (sa0 not=? 0 and sb0 not=? 0 and vd_nodes[0].ptr[sa0].kind =? 'tarray')
     if not need_forms and sb0 not=? 0 {
         let bn0=vd_nodes[0].ptr + sb0
-        need_forms=(VWord(bn0[0].flags) & 1) not=? 0 or (bn0[0].op_ext >> uint32(8)) not=? uint32(0) or bn0[0].kind =? 'propagate'
+        let bnk0=bn0[0].kind
+        need_forms=(VWord(bn0[0].flags) & 1) not=? 0 or bnk0 =? 'propagate' or ((bnk0 =? 'call' or bnk0 =? 'field') and (bn0[0].op_ext >> uint32(8)) not=? uint32(0))
     }
     if need_forms {
         if vd_forms(s) {return}
@@ -434,9 +451,14 @@ vd_decl=(s:VWord):>void=>$unsafe {
                         let k0=vd_types[0].ptr[t].kind
                         fast_ok=k0 not=? 'var' and k0 not=? 'tuple' and k0 not=? 'none_lit' and k0 not=? 'void_' and k0 not=? 'null_' and k0 not=? 'typeval' and k0 not=? 'module' and k0 not=? 'generator'
                     }
-                } else if is_prim and unit =? 0 and node_when_known and bv not=? 0 and VD_OBS_KIND[((vd_nodes[0].ptr + bv) as ptr<uint8>)[0]] =? uint8(0) {
-                    let k0=vd_types[0].ptr[t].kind
-                    fast_ok=k0 =? 'int_' or k0 =? 'bool_' or k0 =? 'float_'
+                } else if unit =? 0 and node_when_known and bv not=? 0 and VD_OBS_KIND[((vd_nodes[0].ptr + bv) as ptr<uint8>)[0]] =? uint8(0) {
+                    if is_prim {
+                        let k0=vd_types[0].ptr[t].kind
+                        fast_ok=k0 =? 'int_' or k0 =? 'bool_' or k0 =? 'float_'
+                    } else if not vd_effects[0] {
+                        let k0=vd_types[0].ptr[t].kind
+                        fast_ok=k0 =? 'opt' or k0 =? 'enum_' or k0 =? 'ptr' or (k0 =? 'array' and list_sites.length =? 0)
+                    }
                 }
                 if fast_ok {
                     let sn_f=vd_nodes[0].ptr + s
@@ -513,7 +535,7 @@ vd_decl=(s:VWord):>void=>$unsafe {
     sn2[0].sym=int32<overflow='wrap'>(l)
     let need_tail=unset or (vd_ide[0] and not typed) or saux2 =? 1792 or tk =? 'generator' or (t =? vd_math_int_type[0] and (b not=? 0 or (not typed and dewy)))
     if not need_tail and dewy {
-        need_tail=(not typed and t =? vd_str_type[0]) or ((sfl & 262144) not=? 0 and b not=? 0) or ((tk =? 'struct_' or tk =? 'refined') and b not=? 0 and vd_refining[0]) or ((sfl & 33554432) not=? 0 and tk =? 'refined')
+        need_tail=(not typed and t =? vd_str_type[0]) or ((sfl & 262144) not=? 0 and b not=? 0) or (tf_nd_seen and (tk =? 'struct_' or tk =? 'refined') and b not=? 0 and vd_refining[0]) or ((sfl & 33554432) not=? 0 and tk =? 'refined')
     }
     if need_tail {
         vd_post_tail(s l t tk b sfl typed dewy unset saux2)

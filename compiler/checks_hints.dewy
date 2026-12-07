@@ -219,6 +219,16 @@ method_names=(recv:HintWord):>array<int64>=>$unsafe {
 # diagnostic listing every spelling. Probe complete overload chains in the
 # same visible tables; an unrelated name must not demand its signatures.
 # O(visible method modules + overloads of name), with indexed name lookup.
+method_name_in_mod=(m:HintWord name:HintWord rt:HintWord):>bool=>$unsafe {
+    let s=modules.ptr[m].names.get(name) ?? 0
+    loop s not=? 0 {
+        if syms.ptr[s].kind =? 'fns' and syms.ptr[s].decl not=? 0 and nkids(HintWord(syms.ptr[s].decl)) >? 0 {
+            if method_receiver_for(HintWord(syms.ptr[s].decl) rt) {return true}
+        }
+        s=HintWord(syms.ptr[s].next)
+    }
+    false
+}
 method_name_for=(recv:HintWord name:HintWord):>bool=>$unsafe {
     demand_name(name)
     let rt=prune(recv)
@@ -229,20 +239,12 @@ method_name_for=(recv:HintWord name:HintWord):>bool=>$unsafe {
         }
         ps=HintWord(syms.ptr[ps].next)
     }
-    let tables=[modules[cur_mod()].names]
-    loop tm in method_modules(rt) {
-        if tm not=? cur_mod() {tables.push(modules[tm].names)}
-    }
+    let cm=cur_mod()
+    if method_name_in_mod(cm name rt) {return true}
     let dm=dewy_prelude_method_module(name)
-    if dm >=? 0 {tables.push(modules[dm].names)}
-    loop tbl in tables {
-        let s=tbl.get(name) ?? 0
-        loop s not=? 0 {
-            if syms.ptr[s].kind =? 'fns' and syms.ptr[s].decl not=? 0 and nkids(HintWord(syms.ptr[s].decl)) >? 0 {
-                if method_receiver_for(HintWord(syms.ptr[s].decl) rt) {return true}
-            }
-            s=HintWord(syms.ptr[s].next)
-        }
+    if dm >=? 0 and dm not=? cm and method_name_in_mod(dm name rt) {return true}
+    loop tm in method_modules(rt) {
+        if tm not=? cm and tm not=? dm and method_name_in_mod(tm name rt) {return true}
     }
     false
 }

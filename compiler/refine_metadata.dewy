@@ -110,45 +110,62 @@ is_total_dict=(t0:int64):>bool=>$unsafe {
     types.ptr[t].kind =? 'refined' and types.ptr[t].bits =? -1
 }
 refine_storage=(n:int64 fallback:int64):>int64=>$unsafe {
-    if nodes.ptr[n].kind =? 'field' {
-        let t=representation_type(ntype(RefineWord(nodes.ptr[n].a)))
-        if types.ptr[t].kind =? 'tuple' and nodes.ptr[n].aux =? -2 {return targ(t nodes.ptr[n].ival)}
-        if types.ptr[t].kind =? 'struct_' and nodes.ptr[n].aux >=? 0 {
-            return RefineWord(fields.ptr[RefineWord(structs.ptr[RefineWord(types.ptr[t].st)].fields) + RefineWord(nodes.ptr[n].aux)].type)
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
+    if k =? 'ident' {
+        let aux=nd[0].aux
+        if aux =? int32(1) {
+            let l=RefineWord(nd[0].sym)
+            let lp=locals.ptr + l
+            if (RefineWord(lp[0].flags) & LF_ALIAS) not=? 0 and lp[0].alias not=? 0 {return refine_storage(RefineWord(lp[0].alias) fallback)}
+            return RefineWord(lp[0].type)
         }
+        if aux =? int32(2) {return RefineWord(globals.ptr[RefineWord(nd[0].sym)].type)}
+        return fallback
     }
-    if nodes.ptr[n].kind =? 'index' and nodes.ptr[n].aux =? 0 {
-        let t=representation_type(ntype(RefineWord(nodes.ptr[n].a)))
-        if ref_self_active and types.ptr[t].kind =? 'array' {
-            let element=ref_self_elements.get(prune(refine_storage(RefineWord(nodes.ptr[n].a) ntype(RefineWord(nodes.ptr[n].a)))))
-            if element not=? none {return element}
+    if k =? 'field' {
+        let at=ntype(RefineWord(nd[0].a))
+        let atk=types.ptr[at].kind
+        let t=if atk =? 'var' or atk =? 'refined' {representation_type(at)} else {at}
+        let tk=types.ptr[t].kind
+        if tk =? 'struct_' and nd[0].aux >=? 0 {
+            return RefineWord(fields.ptr[RefineWord(structs.ptr[RefineWord(types.ptr[t].st)].fields) + RefineWord(nd[0].aux)].type)
         }
-        if types.ptr[t].kind =? 'array' or types.ptr[t].kind =? 'fixed' {return RefineWord(types.ptr[t].elem)}
+        if tk =? 'tuple' and nd[0].aux =? -2 {return targ(t nd[0].ival)}
+        return fallback
     }
-    if nodes.ptr[n].kind =? 'ident' {
-        if nodes.ptr[n].aux =? int32(1) {
-            let l=RefineWord(nodes.ptr[n].sym)
-            if RefineWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {return refine_storage(RefineWord(locals.ptr[l].alias) fallback)}
+    if k =? 'index' {
+        if nd[0].aux =? 0 {
+            let at=ntype(RefineWord(nd[0].a))
+            let atk=types.ptr[at].kind
+            let t=if atk =? 'var' or atk =? 'refined' {representation_type(at)} else {at}
+            let tk=types.ptr[t].kind
+            if ref_self_active and tk =? 'array' and ref_self_elements.length >? 0 {
+                let element=ref_self_elements.get(prune(refine_storage(RefineWord(nd[0].a) at)))
+                if element not=? none {return element}
+            }
+            if tk =? 'array' or tk =? 'fixed' {return RefineWord(types.ptr[t].elem)}
         }
-        if nodes.ptr[n].aux =? int32(1) {return RefineWord(locals.ptr[RefineWord(nodes.ptr[n].sym)].type)}
-        if nodes.ptr[n].aux =? int32(2) {return RefineWord(globals.ptr[RefineWord(nodes.ptr[n].sym)].type)}
+        return fallback
     }
-    if nodes.ptr[n].kind =? 'unwrap' {
+    if k =? 'unwrap' {
         # Narrowed aliases read the payload representation, but writes still
         # owe the payload contract declared on the containing optional place.
-        let a=RefineWord(nodes.ptr[n].a)
+        let a=RefineWord(nd[0].a)
         let t=representation_type(refine_storage(a ntype(a)))
         if types.ptr[t].kind =? 'opt' {return RefineWord(types.ptr[t].elem)}
+        return fallback
     }
-    if nodes.ptr[n].kind =? 'narrow' {
+    if k =? 'narrow' {
         # The tag selects a declared union member even after the payload's
         # read type has erased its outer refinement. Resolve through optional
         # and local aliases first, just as for an unwrapped optional payload.
-        let a=RefineWord(nodes.ptr[n].a)
+        let a=RefineWord(nd[0].a)
         let t=representation_type(refine_storage(a ntype(a)))
-        if is_union(t) {return struct_targ(RefineWord(types.ptr[t].st) RefineWord(nodes.ptr[n].aux))}
+        if is_union(t) {return struct_targ(RefineWord(types.ptr[t].st) RefineWord(nd[0].aux))}
+        return fallback
     }
-    if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.union_)) {
+    if k =? 'conv' and nd[0].aux =? int32(int64(CV.union_)) {
         # A narrowed subset retains its declared member types; the conversion
         # is a view of the same union storage, not an unrefined replacement.
         return ntype(n)
@@ -374,7 +391,7 @@ ref_signature_term=(params:array<int64> t:int64 i:int64 term:RefTerm mask:int64 
     let rep=representation_type(t)
     let a=if tkind(rep) =? 'array' or tkind(rep) =? 'str_' or is_nd(rep) {T_INT} else {rep}
     let b=ref_projection_type(params[j] term.path pos)
-    let shape_int=b =? T_MATH_INT and nd_shape_predicates.has(RefineWord(types.ptr[t].st))
+    let shape_int=b =? T_MATH_INT and nd_shape_predicates.length >? 0 and nd_shape_predicates.has(RefineWord(types.ptr[t].st))
     if not shape_int and not ref_repr_match(b a term.path) {fatal(pos "dependent scalar refinement requires matching integer representations");}
 }
 # Type i's contract dependencies, in atom order; whether it is refined at all.
@@ -565,10 +582,12 @@ is_char_predicate=(predicate:int64):>bool=>$unsafe {
     has_lo and has_hi
 }
 mk_refined=(base0:int64 predicate:int64):>int64=>$unsafe {
-    let made=tr_make(base0 predicate ref_spans.get(predicate) ?? -1)
+    let sp=if ref_spans.length >? 0 {ref_spans.get(predicate) ?? -1} else {-1}
+    let made=tr_make(base0 predicate sp)
     if text_char_type_id =? 0 and base0 =? T_STR and is_char_predicate(predicate) {text_char_type_id=made}
     made
 }
 mk_refined_lit=(base0:int64 predicate:int64):>int64=>{
-    tr_make(base0 predicate ref_spans.get(predicate) ?? -1 true)
+    let sp=if ref_spans.length >? 0 {ref_spans.get(predicate) ?? -1} else {-1}
+    tr_make(base0 predicate sp true)
 }

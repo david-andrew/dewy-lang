@@ -37,6 +37,31 @@ exact_unmark=(n:ExactMarkWord):>void=>$unsafe {
     exact_marks.ptr[n] &= 254
 }
 
+ExactMarkUWord:type=uint64<overflow='wrap'>
+let exact_word_read_arr:array<uint64>=[]
+
+exact_word_read_mark=(n:ExactMarkWord):>void=>$unsafe {
+    if n <? 0 {return}
+    let wi:ExactMarkWord=n >> 6
+    if wi >=? ExactMarkWord(exact_word_read_arr.length) {
+        exact_word_read_arr.resize(int64(max(wi + 1 ExactMarkWord(exact_word_read_arr.length) * 2 + 16)))
+    }
+    exact_word_read_arr.ptr[wi]=uint64(ExactMarkUWord(exact_word_read_arr.ptr[wi]) | (ExactMarkUWord(1) << (ExactMarkUWord(n) & 63)))
+}
+
+exact_word_read_reset=():>void=>$unsafe {
+    exact_word_read_arr=[]
+}
+
+exact_has_word_read=(n:ExactMarkWord):>bool=>$unsafe {
+    let wi:ExactMarkWord=n >> 6
+    ExactMarkUWord(wi) <? ExactMarkUWord(exact_word_read_arr.length) and (ExactMarkUWord(exact_word_read_arr.ptr[wi]) & (ExactMarkUWord(1) << (ExactMarkUWord(n) & 63))) not=? ExactMarkUWord(0)
+}
+
+exact_has_progress_math=(n:ExactMarkWord):>bool=>$unsafe {
+    uint64<overflow='wrap'>(n) <? uint64<overflow='wrap'>(exact_marks.length) and (exact_marks.ptr[n] & uint8(64)) not=? uint8(0)
+}
+
 exact_range_flags=(n:ExactMarkWord):>int64=>$unsafe {
     if n <? 0 or n >=? exact_range_meta.length {return 0}
     ExactMarkWord(exact_range_meta.ptr[n])

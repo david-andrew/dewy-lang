@@ -255,8 +255,13 @@ name_family=(m:CGWord name:CGWord hide:CGWord):>CGWord=>$unsafe {
     }
     if s =? 0 {return 0}
     if hide not=? 0 {
-        let text=cg_names[0].ptr[name]
-        if text.startswith("_") and not (hide =? 2 and text.startswith("__")) {return 0}
+        let nhdr=(cg_names[0].ptr as ptr<ptr<uint8>>)[name]
+        if nhdr not=? (uint64(0) as ptr<uint8>) {
+            let nlen=(nhdr as ptr<int64>)[1]
+            if nlen >=? 1 and nhdr[24] =? uint8(95) {
+                if not (hide =? 2 and nlen >=? 2 and nhdr[25] =? uint8(95)) {return 0}
+            }
+        }
     }
     if cg_syms[0].ptr[s].kind not=? 'fns' {return 0}
     s
@@ -487,9 +492,8 @@ cl_bound_in=(m:CGWord name:CGWord):>bool=>$unsafe {
     }
     false
 }
-collect_module=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
+collect_module_demanded=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
     if m <? 0 {return}
-    cl_demand(name)
     if (cl_in[0].mod_bits[0].ptr[m] & 1) not=? 0 {
         collect_in(-1 name 0 @out)
         return
@@ -510,6 +514,11 @@ collect_module=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
         else if cl_bound_in(u name) {collect_in(u name 1 @out)}
         i=i + 1
     }
+}
+collect_module=(m:CGWord name:CGWord @out:array<int64>):>void=>$unsafe {
+    if m <? 0 {return}
+    cl_demand(name)
+    collect_module_demanded(m name @out)
 }
 # (the Dewy prelude module declaring name, -1 none: the host's until it is loaded)
 cl_prelude_module=(name:CGWord):>CGWord=>$unsafe {
@@ -537,7 +546,7 @@ collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
         collect_in(-1 name 0 @out)
         return
     }
-    collect_module(m name @out)
+    collect_module_demanded(m name @out)
     let user=false
     let dewy=false
     if m >=? 0 {

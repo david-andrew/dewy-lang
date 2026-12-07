@@ -173,7 +173,7 @@ fact_replace=(@s:FactState base:RouteWord selector:RouteWord element:bool value:
 fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
     if nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32(1) {
         let l=RouteWord(nodes.ptr[e].sym)
-        if RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and not place_locked.has(l) {return fact_capture(RouteWord(locals.ptr[l].alias) @s)}
+        if RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and (place_locked.length =? 0 or not place_locked.has(l)) {return fact_capture(RouteWord(locals.ptr[l].alias) @s)}
     }
     let p=fact_place(e)
     if p.declaration =? 0 {return fact_new(@s FactBound(reason='unsupported' witness=e) FactTerm(type=ntype(e)))}
@@ -394,7 +394,7 @@ fact_route=(e:RouteWord @s:FactState depth:RouteWord=0):>FactRoute=>$unsafe {
     if k =? 'ident' {
         if nodes.ptr[e].aux =? int32(1) {
             let l=RouteWord(nodes.ptr[e].sym)
-            if RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and not place_locked.has(l) {return fact_route(RouteWord(locals.ptr[l].alias) @s depth + 1)}
+            if RouteWord(locals.ptr[l].flags) & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 and (place_locked.length =? 0 or not place_locked.has(l)) {return fact_route(RouteWord(locals.ptr[l].alias) @s depth + 1)}
         }
         return FactRoute(e)
     }
@@ -406,7 +406,7 @@ fact_route=(e:RouteWord @s:FactState depth:RouteWord=0):>FactRoute=>$unsafe {
             # A dictionary store after an effectful RHS uses the captured key
             # but a fresh position, with a fresh membership obligation.
             let known:[int64 int64]=[0 0]
-            if fact_route_reuse not=? 0 and not has_flag(e NF_RELOOKUP) {known=fact_route_selectors.get(e) ?? known}
+            if fact_route_reuse not=? 0 and fact_route_selectors.length >? 0 and not has_flag(e NF_RELOOKUP) {known=fact_route_selectors.get(e) ?? known}
             # The bounds obligation also proves an int selector fits int64,
             # just as for a read. Keep the original value for that obligation.
             let outer=fact_covered

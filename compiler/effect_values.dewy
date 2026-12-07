@@ -23,14 +23,18 @@ ValueWord:type=int64<overflow='wrap'>
 # adapters and other managed operations stay top, even with an Alloc event:
 # allocation permission alone never promises failure-free execution.
 effect_scalar=(t0:ValueWord):>bool=>$unsafe {
-    let t=representation_type(t0)
-    return types.ptr[t].kind =? 'bool_' or types.ptr[t].kind =? 'int_' and t not=? T_MATH_INT
+    let k0=types.ptr[t0].kind
+    let t:ValueWord=if k0 =? 'refined' or k0 =? 'var' {representation_type(t0)} else {t0}
+    let k=types.ptr[t].kind
+    return k =? 'bool_' or (k =? 'int_' and t not=? T_MATH_INT)
 }
 # A fixed-width float is a word as well: copying, reading or storing one costs
 # nothing hidden, and its `+ - * /` and comparisons are single instructions
 # that never fail (a `$finite_floats` obligation is checked by floats.jo).
 effect_float=(t0:ValueWord):>bool=>$unsafe {
-    return types.ptr[representation_type(t0)].kind =? 'float_'
+    let k0=types.ptr[t0].kind
+    let t:ValueWord=if k0 =? 'refined' or k0 =? 'var' {representation_type(t0)} else {t0}
+    return types.ptr[t].kind =? 'float_'
 }
 effect_float_op=(op:Tok):>bool=>$unsafe {
     return op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'slash' or op =? 'eq' or op =? 'ne' or op =? 'lt' or op =? 'le' or op =? 'gt' or op =? 'ge'
@@ -50,23 +54,23 @@ let ev_fast:array<uint8>=[]
 # Inline POD records use the same layout decision as lowering. A recursive
 # box, custom lifecycle or managed field is never certified as a free copy.
 effect_plain=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
-    let t=representation_type(t0)
+    let k0=types.ptr[t0].kind
+    let t:ValueWord=if k0 =? 'refined' or k0 =? 'var' {representation_type(t0)} else {t0}
     let k=types.ptr[t].kind
-    if k =? 'bool_' or (k =? 'int_' and t not=? T_MATH_INT) or k =? 'float_' or is_vec(t) {return true}
+    if k =? 'bool_' or (k =? 'int_' and t not=? T_MATH_INT) or k =? 'float_' or k =? 'vec' {return true}
+    if k not=? 'struct_' and k not=? 'enum_' and k not=? 'tuple' and k not=? 'fixed' and k not=? 'opt' {return false}
     if depth =? 0 {
-        if k =? 'struct_' or k =? 'enum_' or k =? 'tuple' or k =? 'fixed' or k =? 'opt' {
-            if effect_plain_cache.length =? 0 {
-                if ep_fast.length >? 0 {__set_len(ep_fast 0)}
-            } else if t <? ep_fast.length {
-                let cv=ep_fast.ptr[t]
-                if cv not=? uint8(0) {return cv =? uint8(2)}
-            }
-            let answer=effect_plain_type(t)
-            effect_plain_cache[t] = answer;
-            if ep_fast.length <=? t {ep_fast.resize(int64(t) + 256)}
-            ep_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
-            return answer
+        if effect_plain_cache.length =? 0 {
+            if ep_fast.length >? 0 {__set_len(ep_fast 0)}
+        } else if t <? ep_fast.length {
+            let cv=ep_fast.ptr[t]
+            if cv not=? uint8(0) {return cv =? uint8(2)}
         }
+        let answer=effect_plain_type(t)
+        effect_plain_cache[t] = answer;
+        if ep_fast.length <=? t {ep_fast.resize(int64(t) + 256)}
+        ep_fast.ptr[t]=if answer {uint8(2)} else {uint8(1)}
+        return answer
     }
     return effect_plain_type(t depth)
 }
@@ -112,8 +116,9 @@ effect_plain_type=(t:ValueWord depth:ValueWord=0):>bool=>$unsafe {
 # A payload-free enum (a literal union such as `'ready' | 'blocked'`) is one
 # word: its members are constants and `=?` compares words.
 effect_simple_enum=(t0:ValueWord):>bool=>$unsafe {
-    let t=representation_type(t0)
-    if tkind(t) not=? 'enum_' {return false}
+    let k0=types.ptr[t0].kind
+    let t:ValueWord=if k0 =? 'refined' or k0 =? 'var' {representation_type(t0)} else {t0}
+    if types.ptr[t].kind not=? 'enum_' {return false}
     layout(t);
     return structs.ptr[ValueWord(types.ptr[t].st)].simple_enum
 }
@@ -123,9 +128,10 @@ effect_simple_enum=(t0:ValueWord):>bool=>$unsafe {
 # allocation: reading, binding, passing, returning or building one inline is
 # free (a recursive box still allocates, effect_access).
 effect_share=(t0:ValueWord depth:ValueWord=0):>bool=>$unsafe {
-    let t=representation_type(t0)
+    let k0=types.ptr[t0].kind
+    let t:ValueWord=if k0 =? 'refined' or k0 =? 'var' {representation_type(t0)} else {t0}
     let k=types.ptr[t].kind
-    if k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or is_vec(t) {return true}
+    if k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'str_' or k =? 'vec' {return true}
     if depth <=? 16 and (k =? 'struct_' or k =? 'enum_' or k =? 'tuple' or k =? 'opt') {
         if effect_share_cache.length =? 0 {
             if es_fast.length >? 0 {__set_len(es_fast 0)}

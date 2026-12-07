@@ -5,7 +5,10 @@ from p"checker_source_positions.dewy" import (dewy_at)
 from p"expression_types.dewy" import (ntype)
 
 from p"exact.jo" import (exact_candidate_heads exact_candidate_next exact_candidate_nodes exact_measure_on exact_owners)
-from p"ast.jo" import (kids nodes)
+from p"facts.jo" import (fact_divisors)
+from p"union_conversion_nodes.dewy" import (move_divisor)
+from p"ast.jo" import (NF_CHECKED kids nodes)
+from p"node_store.dewy" import (Node node_op)
 from p"check.jo" import (ctxs cx fns)
 from p"checker_exact.dewy" import (exact_math_operand exact_potential)
 from p"checks_assign_hooks.dewy" import (block_value)
@@ -16,7 +19,6 @@ from p"refine_metadata.dewy" import (representation_type)
 from p"type_ops.dewy" import (int_policy)
 from p"types.jo" import (T_INT T_MATH_INT T_NEVER T_U64 is_int types)
 from p"checker_types.dewy" import (tb_prim_hi)
-from p"node_store.dewy" import (node_op)
 
 ExactCheckWord:type=int64<overflow='wrap'>
 # Fixed Tok ordinals in the checked node operator field.
@@ -103,17 +105,35 @@ exact_int_result=(n:ExactCheckWord observe_unsigned:bool=false):>int64=>$unsafe 
     if not dewy_at(pos) {return ExactCheckWord(nd[0].type)}
     let nt=ExactCheckWord(nd[0].type)
     if nt not=? T_INT and not (observe_unsigned and exact_type(nt pos) and exact_potential(n)) {return nt}
-    wrap_conv(n CV.int_ T_MATH_INT)
-    let inner=ExactCheckWord(nodes.ptr[n].a)
-    let ind=nodes.ptr + inner
-    if ind[0].kind =? 'binary' and ind[0].aux =? 0 {
-        let op=node_op(ind[0].op_ext)
+    if nd[0].kind =? 'binary' and nd[0].aux =? 0 {
+        let op=node_op(nd[0].op_ext)
+        let nhdr=(nodes.ptr as ptr<int64>) - 3
+        let inner=ExactCheckWord(nhdr[1])
+        if nhdr[0] =? 1 and inner <? ExactCheckWord(nhdr[2]) {
+            let np=nodes.ptr
+            np[inner]=np[n]
+            nhdr[1]=int64(inner + 1)
+        } else {
+            nodes.push(nodes.ptr[n])
+        }
+        if (op =? HOOK_TOK_SLASH or op =? int32(62)) and fact_divisors.length >? 0 {move_divisor(n inner)}
+        nodes.ptr[n]=Node(kind='conv' pos=pos a=int32<overflow='wrap'>(inner) aux=int32<overflow='wrap'>(int64(CV.int_)) type=int32<overflow='wrap'>(T_MATH_INT) flags=int32<overflow='wrap'>(NF_CHECKED))
         if op =? HOOK_TOK_PLUS or op =? HOOK_TOK_MINUS or op =? HOOK_TOK_STAR {
             exact_note_record(inner)
             return T_MATH_INT
         }
         if op =? int32(62) and not exact_measure_on {return T_MATH_INT}
+        if (op =? HOOK_TOK_AMP or op =? HOOK_TOK_PIPE or op =? HOOK_TOK_CARET) and not exact_measure_on {
+            let ind=nodes.ptr + inner
+            let ak=nodes.ptr[ExactCheckWord(ind[0].a)].kind
+            let bk=nodes.ptr[ExactCheckWord(ind[0].b)].kind
+            if (ak =? 'ident' or ak =? 'int_lit' or ak =? 'field' or ak =? 'index' or ak =? 'cast') and (bk =? 'ident' or bk =? 'int_lit' or bk =? 'field' or bk =? 'index' or bk =? 'cast') {return T_MATH_INT}
+        }
+        exact_note(inner)
+        return T_MATH_INT
     }
+    wrap_conv(n CV.int_ T_MATH_INT)
+    let inner=ExactCheckWord(nodes.ptr[n].a)
     exact_note(inner)
     T_MATH_INT
 }

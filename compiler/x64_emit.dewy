@@ -432,21 +432,21 @@ emit_moves=(mask:XWord):>void=>$unsafe {
         let progress=false
         let any_reg=false
         loop k in [0..pm_count) {
-            if pending & (XWord(1) << k) =? 0 {continue}
+            if pending & (XWord(1) << (XWord(k) & 63)) =? 0 {continue}
             let m=(pmoves.ptr + k)
             let src=m[0].src
             if src <? 0 or src =? m[0].dst {continue}
             any_reg=true
             let blocked=false
             loop j in [0..pm_count) {
-                if pending & (XWord(1) << j) =? 0 {continue}
+                if pending & (XWord(1) << (XWord(j) & 63)) =? 0 {continue}
                 let o=(pmoves.ptr + j)
                 if o[0].src =? m[0].dst and o[0].dst not=? m[0].dst {blocked=true}
             }
             if not blocked {
                 if is_xmm(m[0].dst) {movsd_rr(m[0].dst - XMM  src - XMM  VF)}
                 else {mov_rr(m[0].dst  src)}
-                pending &= ((XWord(1) << k) xor -1)
+                pending &= ((XWord(1) << (XWord(k) & 63)) xor -1)
                 progress=true
             }
         }
@@ -455,7 +455,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
             # Swap a standalone 2-register GPR cycle in place with xchg (no stack traffic).
             let swapped=false
             loop k in [0..pm_count) {
-                if pending & (XWord(1) << k) =? 0 {continue}
+                if pending & (XWord(1) << (XWord(k) & 63)) =? 0 {continue}
                 let m=(pmoves.ptr + k)
                 let src=m[0].src
                 let dst=m[0].dst
@@ -463,7 +463,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
                 let partner:XWord=-1
                 let shared=false
                 loop j in [0..pm_count) {
-                    if j =? k or (pending & (XWord(1) << j) =? 0) {continue}
+                    if j =? k or (pending & (XWord(1) << (XWord(j) & 63)) =? 0) {continue}
                     let o=(pmoves.ptr + j)
                     if o[0].src =? dst and o[0].dst =? src {partner=j}
                     else if o[0].src =? src or o[0].src =? dst {shared=true}
@@ -472,7 +472,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
                     rex(true  dst  0  src  false)
                     b(0x87)
                     modrr(dst  src)
-                    pending &= (((XWord(1) << k) | (XWord(1) << partner)) xor -1)
+                    pending &= (((XWord(1) << (XWord(k) & 63)) | (XWord(1) << (partner & 63))) xor -1)
                     swapped=true
                     break
                 }
@@ -480,7 +480,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
             if swapped {continue}
             # Save one source, emit the remaining graph, then finish the cycle.
             loop k in [0..pm_count) {
-                if pending & (XWord(1) << k) =? 0 {continue}
+                if pending & (XWord(1) << (XWord(k) & 63)) =? 0 {continue}
                 let m=(pmoves.ptr + k)
                 let src=m[0].src
                 if src >=? 0 and src not=? m[0].dst {
@@ -494,7 +494,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
                     }
                     rsp_adjust(8)
                     let dst=m[0].dst
-                    emit_moves(pending & ((XWord(1) << k) xor -1))
+                    emit_moves(pending & ((XWord(1) << (XWord(k) & 63)) xor -1))
                     if is_xmm(dst) {
                         b(0x58)
                         movq_xr(dst - XMM  RAX)
@@ -510,7 +510,7 @@ emit_moves=(mask:XWord):>void=>$unsafe {
         }
     }
     loop k in [0..pm_count) {
-        if pending & (XWord(1) << k) =? 0 {continue}
+        if pending & (XWord(1) << (XWord(k) & 63)) =? 0 {continue}
         let m=(pmoves.ptr + k)
         if m[0].src =? m[0].dst {continue}
         if is_xmm(m[0].dst) {lds(m[0].dst - XMM  m[0].v  xe_vtype(m[0].v))}

@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"checker_types.dewy" import (TK TypeInfo StructInfo Field)
+from p"checker_types.dewy" import (TK TypeInfo StructInfo Field tf_nd_seen)
 from p"type_inference.dewy" import (tu_prune tu_has_var tu_equal tu_targ tu_struct_targ)
 from p"type_unions.dewy" import (uu_mk_union)
 from p"type_format.dewy" import (tf_string)
@@ -37,7 +37,7 @@ let tc_ht_count:CWord=0
 let tc_ht_mono_any:bool=false
 type_factory_bind=(input:ptr<TypeFactoryInput>):>CWord=>{
     tc_inputs=input; tc_nest=[]; tc_instances=[]; tc_instance_groups=[]
-    tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; 0
+    tc_ht_keys=[]; tc_ht_grp=[]; tc_ht_mono=[]; tc_ht_count=0; tc_ht_mono_any=false; tf_nd_seen=false; 0
 }
 tc_ht_find=(decl:CWord):>CWord=>$unsafe {
     let cap=CWord(tc_ht_keys.length)
@@ -247,6 +247,7 @@ tc_struct_inst=(decl:CWord targs:array<int64>):>CWord=>$unsafe {
         }
     }
     let info=tc_inputs[0].host[0].declaration(decl)
+    if info.name =? "NDArray" or info.name =? "__PackedNDArray" {tf_nd_seen=true}
     let si=StructInfo[decl = int32(decl)  ntargs = int32(nt)  name = info.name  record_ = info.record]
     si.targs = int32(tc_inputs[0].args[0].length)
     loop i in [CWord(0)..nt) {

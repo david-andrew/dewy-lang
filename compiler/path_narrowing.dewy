@@ -16,7 +16,7 @@ from p"ast.jo" import (NF_CHECKED add_flag mk nodes)
 from p"check.jo" import (LF_ALIAS LF_UNNARROWED check_scopes ctxs cx game_lookup_ok locals syms)
 from p"expr.jo" import (CV opt_rest_aliases path_narrows path_rooted_g path_rooted_l)
 from p"types.jo" import (is_union prune telem tkind type_eq types union_members)
-from p"util.jo" import (intern name_of)
+from p"util.jo" import (files intern name_of)
 from p"node_store.dewy" import (node_op)
 
 PathNarrowWord:type=int64<overflow='wrap'>
@@ -440,30 +440,66 @@ narrow_opt_rest_by=(c:int64):>void=>$unsafe {
 
 # where condition c is `holds` (true or false), variables it tests with `is` stand for the member
 narrow_by=(c:int64 holds:bool):>void=>$unsafe {
-    if holds and string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
-    let k=nodes.ptr[c].kind
-    if k =? 'istype' {narrow_var(c holds)}
-    else if k =? 'binary' and (node_op(nodes.ptr[c].op_ext) =? 70 or node_op(nodes.ptr[c].op_ext) =? 69) and nodes.ptr[PathNarrowWord(nodes.ptr[c].b)].kind =? 'none_lit' {
-        # x != none: as `x is T` holding (x is its value from here)
-        let isn=mk('istype' nodes.ptr[c].pos)
-        nodes[isn].a = nodes.ptr[c].a
-        nodes[isn].aux = -2
-        narrow_var(isn holds =? (node_op(nodes.ptr[c].op_ext) =? 70))
+    let nd=nodes.ptr + c
+    match nd[0].kind {
+        <'binary'> => {
+            let op=node_op(nd[0].op_ext)
+            if op not=? 69 and op not=? 70 {return}
+            if holds and op =? 69 and string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c); nd=nodes.ptr + c}
+            let b=PathNarrowWord(nd[0].b)
+            let bk=nodes.ptr[b].kind
+            if bk =? 'none_lit' {
+                # x != none: as `x is T` holding (x is its value from here)
+                let isn=mk('istype' nd[0].pos)
+                nodes[isn].a = nodes.ptr[c].a
+                nodes[isn].aux = -2
+                narrow_var(isn holds =? (op =? 70))
+            } else if (op =? 69 and holds) or (op =? 70 and not holds) {
+                let a=PathNarrowWord(nd[0].a)
+                let pg_ok=(bk =? 'int_lit' and nodes.ptr[b].ival >=? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? 1) or (nodes.ptr[a].kind =? 'int_lit' and nodes.ptr[a].ival >=? 0 and bk =? 'ident' and nodes.ptr[b].aux =? 1)
+                if pg_ok {
+                    let pos=nd[0].pos
+                    let pf=pos >> 40
+                    if pos >? 0 and pf <? files.length and files.ptr[pf].is_dewy {position_guard_note(c holds)}
+                }
+            }
+        }
+        <'istype'> => {
+            if holds and string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
+            narrow_var(c holds)
+        }
+        <'not_'> => {
+            if holds and string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
+            narrow_by(PathNarrowWord(nodes.ptr[c].a) not holds)
+        }
+        <'and_'> => {
+            if holds {
+                if string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
+                narrow_by(PathNarrowWord(nodes.ptr[c].a) true)
+                narrow_by(PathNarrowWord(nodes.ptr[c].b) true)
+            } else {
+                let a=PathNarrowWord(nodes.ptr[c].a)
+                if nodes.ptr[a].kind =? 'binary' and node_op(nodes.ptr[a].op_ext) =? 70 and nodes.ptr[PathNarrowWord(nodes.ptr[a].b)].kind =? 'none_lit' {
+                    narrow_opt_rest_by(c)
+                }
+            }
+        }
+        <'or_'> => {
+            if not holds {
+                narrow_by(PathNarrowWord(nodes.ptr[c].a) false)
+                narrow_by(PathNarrowWord(nodes.ptr[c].b) false)
+            } else {
+                if string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
+                # x is A or x is B: x is an A | B
+                let ak=nodes.ptr[PathNarrowWord(nodes.ptr[c].a)].kind
+                if ak =? 'istype' or ak =? 'or_' {
+                    let tests:array<int64>=[]
+                    if or_tests(c @tests) {narrow_some(tests)}
+                }
+            }
+        }
+        _ => {
+            if holds and string_set_tests.length >? 0 and string_set_tests.has(c) {narrow_string_set(c)}
+        }
     }
-    else if k =? 'not_' {narrow_by(PathNarrowWord(nodes.ptr[c].a) not holds)}
-    else if k =? 'and_' and holds {
-        narrow_by(PathNarrowWord(nodes.ptr[c].a) true)
-        narrow_by(PathNarrowWord(nodes.ptr[c].b) true)
-    }
-    else if k =? 'or_' and not holds {
-        narrow_by(PathNarrowWord(nodes.ptr[c].a) false)
-        narrow_by(PathNarrowWord(nodes.ptr[c].b) false)
-    }
-    else if k =? 'or_' and holds {
-        # x is A or x is B: x is an A | B
-        let tests:array<int64>=[]
-        if or_tests(c @tests) {narrow_some(tests)}
-    }
-    else if k =? 'and_' and not holds {narrow_opt_rest_by(c)}
-    else if k =? 'binary' {position_guard_note(c holds)}
 }

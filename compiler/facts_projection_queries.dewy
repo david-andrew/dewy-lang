@@ -4,6 +4,17 @@ from p"facts.jo" import (FactProjection FactState)
 from p"facts_value_queries.dewy" import (fact_index_get fact_index_get_raw)
 
 ProjectionWord:type=int64<overflow='wrap'>
+ProjectionUWord:type=uint64<overflow='wrap'>
+
+# Per-function negative-selector bitmask for selectors in -63..-2 (bit -sel).
+# Defaults to all-ones so isolated leaf tests without fact_terms_reset() never filter anything.
+let fact_proj_neg_mask:ProjectionUWord=~ProjectionUWord(0)
+fact_proj_neg_reset=():>void=>{fact_proj_neg_mask=ProjectionUWord(0)}
+fact_proj_neg_note=(sel:ProjectionWord):>void=>{
+    if sel <? -1 and sel >? -64 {
+        fact_proj_neg_mask |= ProjectionUWord(1) << (ProjectionUWord(-sel) & ProjectionUWord(63))
+    }
+}
 
 # Read-only queries over a state's projection records. Below
 # FACT_PROJECTION_SCAN records a state has no indexes and is scanned in order;
@@ -11,23 +22,35 @@ ProjectionWord:type=int64<overflow='wrap'>
 fact_projections_indexed=(s:FactState):>bool=>$unsafe {s.index.ptr[0].projection_next.length not=? 0}
 fact_projection_find_ref=(@s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
+    if not element and selector <? -1 and selector >? -64 {
+        if (fact_proj_neg_mask & (ProjectionUWord(1) << (ProjectionUWord(-selector) & ProjectionUWord(63)))) =? ProjectionUWord(0) {return -1}
+    }
     let idx=s.index.ptr
     if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_index.ptr idx[0].projection_index.length fact_projection_key(base selector element))}
-    let ps=s.projections.ptr
+    let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
-    loop i in [0..n) {
-        if ps[i].base =? base and ps[i].selector =? selector and ps[i].element =? element {return i}
+    let i:ProjectionWord=0
+    loop i <? n {
+        if p[0].base =? base and p[0].selector =? selector and p[0].element =? element {return i}
+        p=p + 1
+        i += 1
     }
     -1
 }
 fact_projection_find=(s:FactState base:ProjectionWord selector:ProjectionWord element:bool):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
+    if not element and selector <? -1 and selector >? -64 {
+        if (fact_proj_neg_mask & (ProjectionUWord(1) << (ProjectionUWord(-selector) & ProjectionUWord(63)))) =? ProjectionUWord(0) {return -1}
+    }
     let idx=s.index.ptr
     if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_index.ptr idx[0].projection_index.length fact_projection_key(base selector element))}
-    let ps=s.projections.ptr
+    let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
-    loop i in [0..n) {
-        if ps[i].base =? base and ps[i].selector =? selector and ps[i].element =? element {return i}
+    let i:ProjectionWord=0
+    loop i <? n {
+        if p[0].base =? base and p[0].selector =? selector and p[0].element =? element {return i}
+        p=p + 1
+        i += 1
     }
     -1
 }
@@ -35,10 +58,13 @@ fact_projection_first_ref=(@s:FactState base:ProjectionWord):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
     let idx=s.index.ptr
     if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_head.ptr idx[0].projection_head.length base)}
-    let ps=s.projections.ptr
+    let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
-    loop i in [0..n) {
-        if ps[i].base =? base {return i}
+    let i:ProjectionWord=0
+    loop i <? n {
+        if p[0].base =? base {return i}
+        p=p + 1
+        i += 1
     }
     -1
 }
@@ -46,10 +72,13 @@ fact_projection_first=(s:FactState base:ProjectionWord):>int64=>$unsafe {
     if (ProjectionWord(s.proj_base_mask) & (ProjectionWord(1) << (base & 63))) =? 0 {return -1}
     let idx=s.index.ptr
     if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_head.ptr idx[0].projection_head.length base)}
-    let ps=s.projections.ptr
+    let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
-    loop i in [0..n) {
-        if ps[i].base =? base {return i}
+    let i:ProjectionWord=0
+    loop i <? n {
+        if p[0].base =? base {return i}
+        p=p + 1
+        i += 1
     }
     -1
 }
@@ -59,8 +88,12 @@ fact_projection_after_ref=(@s:FactState i:ProjectionWord):>int64=>$unsafe {
     let ps=s.projections.ptr
     let base=ps[i].base
     let n:ProjectionWord=s.projections.length
-    loop j in [i + 1..n) {
-        if ps[j].base =? base {return j}
+    let j:ProjectionWord=i + 1
+    let p=ps + j
+    loop j <? n {
+        if p[0].base =? base {return j}
+        p=p + 1
+        j += 1
     }
     -1
 }
@@ -70,8 +103,12 @@ fact_projection_after=(s:FactState i:ProjectionWord):>int64=>$unsafe {
     let ps=s.projections.ptr
     let base=ps[i].base
     let n:ProjectionWord=s.projections.length
-    loop j in [i + 1..n) {
-        if ps[j].base =? base {return j}
+    let j:ProjectionWord=i + 1
+    let p=ps + j
+    loop j <? n {
+        if p[0].base =? base {return j}
+        p=p + 1
+        j += 1
     }
     -1
 }
@@ -82,18 +119,25 @@ fact_projection_next_in=(projections:array<FactProjection> links:array<int64> i:
     let ps=projections.ptr
     let base=ps[i].base
     let n:ProjectionWord=projections.length
-    loop j in [i + 1..n) {
-        if ps[j].base =? base {return j}
+    let j:ProjectionWord=i + 1
+    let p=ps + j
+    loop j <? n {
+        if p[0].base =? base {return j}
+        p=p + 1
+        j += 1
     }
     -1
 }
 fact_projection_origin_ref=(@s:FactState value:ProjectionWord):>int64=>$unsafe {
     let idx=s.index.ptr
     if idx[0].projection_next.length not=? 0 {return fact_index_get_raw(idx[0].projection_value.ptr idx[0].projection_value.length value)}
-    let ps=s.projections.ptr
+    let p=s.projections.ptr
     let n:ProjectionWord=s.projections.length
-    loop i in [0..n) {
-        if not ps[i].element and ps[i].value =? value {return i}
+    let i:ProjectionWord=0
+    loop i <? n {
+        if not p[0].element and p[0].value =? value {return i}
+        p=p + 1
+        i += 1
     }
     -1
 }

@@ -1,6 +1,6 @@
 $runtime_checks
 
-from p"node_store.dewy" import Node, node_clone, node_kids, node_kids2, node_mk, node_set_list, node_set_list2, node_with_aux2, node_with_op
+from p"node_store.dewy" import Node, ast_zero_cap, ast_zero_hi, node_clone, node_kids, node_kids2, node_lists_grow, node_mk, node_set_list, node_set_list2, node_with_aux2, node_with_op
 
 # Checker-node builders. Stores cross by place; only name misses and fatal
 # unsupported forms use noncapturing host services. Node allocation stays in Dewy.
@@ -155,33 +155,73 @@ db_background_tasks=(@store:array<Node> @texts:array<string> t:int64):>bool=>{
     t not=? 0 and store[t].kind =? 'tname' and texts[int64(store[t].name)] =? "BackgroundTasks"
 }
 
+let db_prefix_pool:array<int64>=[]
+
 db_finish_function=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHost @texts:array<string> n:int64 parameters:array<int64> body:int64 name:string):>int64=>$unsafe {
     let ps=parameters
     let is_main=(name as array<uint8>).length =? 4 and name =? "main"
-    let prefix:array<int64>=[]
-    let bnlist0=int64<overflow='wrap'>(store.ptr[body].nlist)
+    let prefix:array<int64>=db_prefix_pool
+    db_prefix_pool=[]
+    if prefix.length >? 0 {prefix.clear()}
     let txtp=texts.ptr
-    loop param in ps {
-        if (int64(store[param].flags) & DB_MUT) not=? 0 {continue}
-        let pname=txtp[int64(store[param].name)]
-        if (pname as array<uint8>).length =? 1 and (pname as array<uint8>).ptr[0] =? 95 {continue}
-        if prefix.length =? 0 {prefix.reserve(int64<overflow='wrap'>(ps.length) + bnlist0)}
-        let ppos=store[param].pos
-        let pnm=store[param].name
-        let pnlist=int64(store[param].nlist)
-        let pa=store[param].a
-        let local=node_mk(@store 'vardecl' ppos)
-        store.ptr[local].op_ext=node_with_aux2(store.ptr[local].op_ext 1) # synthesized value-parameter binding
+    let txth=texts.ptr as ptr<ptr<uint8>>
+    let pslen=int64<overflow='wrap'>(ps.length)
+    let psp=ps.ptr
+    let any_shape=false
+    let aux2_one:uint32=uint32(0)
+    loop pi in [int64<overflow='wrap'>(0)..pslen) {
+        let param=psp[pi]
+        let pnd=store.ptr + param
+        let pa=pnd[0].a
+        if pa not=? 0 and store.ptr[int64(pa)].kind =? 'tarray' and store.ptr[int64(pa)].ival =? 1 {any_shape=true}
+        if (int64(pnd[0].flags) & DB_MUT) not=? 0 {continue}
+        let pnm=pnd[0].name
+        let phdr=txth[int64(pnm)]
+        if phdr not=? (uint64(0) as ptr<uint8>) and (phdr as ptr<int64>)[1] =? 1 and phdr[24] =? uint8(95) {continue}
+        let ppos=pnd[0].pos
+        let pnlist=int64(pnd[0].nlist)
+        if prefix.length =? 0 {
+            if cap(prefix) <? pslen {prefix.reserve(pslen)}
+            aux2_one=node_with_aux2(uint32(0) 1)
+        }
+        let local:int64=0
+        let value:int64=0
+        if not is_main and pnlist =? 0 {
+            let sp0=store.ptr
+            if sp0 not=? (uint64(0) as ptr<Node>) {
+                let sh=(sp0 as ptr<int64>) - 3
+                if sh[0] =? 1 and sh[2] =? ast_zero_cap {
+                    let idx=int64<overflow='wrap'>(sh[1])
+                    if idx + 2 <=? ast_zero_hi {
+                        sh[1]=int64(idx + 2)
+                        let dst=sp0 + idx
+                        dst[0].kind='vardecl'
+                        dst[0].pos=ppos
+                        dst[0].name=pnm
+                        dst[0].op_ext=aux2_one
+                        dst[0].b=int32<overflow='wrap'>(idx + 1)
+                        dst[1].kind='ident'
+                        dst[1].pos=ppos
+                        dst[1].name=pnm
+                        dst[1].op_ext=aux2_one
+                        prefix.push(idx)
+                        continue
+                    }
+                }
+            }
+        }
+        local=node_mk(@store 'vardecl' ppos)
+        store.ptr[local].op_ext=aux2_one # synthesized value-parameter binding
         store.ptr[local].name = pnm
         if pnlist >? 0 {node_set_list(@store @lists local node_kids(@store @lists param))}
-        let value=node_mk(@store 'ident' ppos)
+        value=node_mk(@store 'ident' ppos)
         store.ptr[value].name = pnm
-        store.ptr[value].op_ext=node_with_aux2(store.ptr[value].op_ext 1) # the parameter's value itself, even a function
+        store.ptr[value].op_ext=aux2_one # the parameter's value itself, even a function
         if is_main {
-            if ps.length not=? 1 {return host.unsupported(store.ptr[n].pos "multiple entry-point parameters")}
+            if pslen not=? 1 {return host.unsupported(store.ptr[n].pos "multiple entry-point parameters")}
             # (`main = (app:BackgroundTasks)`: the program's group, D4 Q3)
             let value_name=int32(host.intern_name(if db_background_tasks(@store @texts int64(pa)) {"__program_tasks"} else {"args"}))
-            store[value].name=value_name
+            store.ptr[value].name=value_name
             let call=node_mk(@store 'call' ppos)
             store.ptr[call].a = int32(value)
             value=call
@@ -190,8 +230,10 @@ db_finish_function=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHo
         store.ptr[local].b = int32(value)
         prefix.push(local)
     }
-    loop param in ps {
-        if db_has_shape(@store int64(store.ptr[param].a)) {db_shape_prologue(@store @lists @host @texts param @prefix)}
+    if any_shape {
+        loop param in ps {
+            if db_has_shape(@store int64(store.ptr[param].a)) {db_shape_prologue(@store @lists @host @texts param @prefix)}
+        }
     }
     if is_main {
         loop param in ps {
@@ -204,33 +246,67 @@ db_finish_function=(@store:array<Node> @lists:array<int32> @host:ParserBuilderHo
     let bnlist=int64<overflow='wrap'>(store.ptr[body].nlist)
     let has_ret_shape=db_has_shape(@store int64(store.ptr[n].a))
     if prefix.length >? 0 or has_ret_shape {
-        if bnlist >? 0 {
-            prefix.reserve(int64<overflow='wrap'>(prefix.length) + bnlist)
+        let plen=int64<overflow='wrap'>(prefix.length)
+        if not has_ret_shape {
+            let tot=plen + bnlist
+            let src_p=prefix.ptr
             let lp=lists.ptr
-            loop i in [int64<overflow='wrap'>(0)..bnlist) {prefix.push(int64(lp[blist + i]))}
-        }
-        # (a shaped result, `:>array<T length=[m p]>`: the final value is checked as it leaves;
-        # a `return` is checked where it is)
-        if has_ret_shape and prefix.length >? 0 {
-            let last=int64<overflow='wrap'>(prefix.ptr[int64<overflow='wrap'>(prefix.length) - 1])
-            if store.ptr[last].kind =? 'exprstmt' {
-                let pos=store.ptr[last].pos
-                let dims:array<int64>=[]
-                let has_wild=false
-                loop dim in node_kids(@store @lists int64(store.ptr[n].a)) {
-                    if store.ptr[dim].kind =? 'ident' and txtp[int64(store.ptr[dim].name)] =? "_" {has_wild=true}
-                    dims.push(node_clone(@store @lists dim))
-                }
-                if not has_wild {
-                    let sizes=node_mk(@store 'array' pos)
-                    node_set_list(@store @lists sizes dims)
-                    let shaped=int32(db_call(@store @lists @host "__shape_value" [int64(store.ptr[last].a) sizes] pos))
-                    store.ptr[last].a=shaped
+            let start:int64<overflow='wrap'>=if lp not=? (uint64(0) as ptr<int32>) {int64<overflow='wrap'>(((lp as ptr<int64>) - 3)[1])} else {0}
+            let need=start + tot
+            if lp not=? (uint64(0) as ptr<int32>) and ((lp as ptr<int64>) - 3)[0] =? 1 and need <=? int64<overflow='wrap'>(((lp as ptr<int64>) - 3)[2]) {
+                let lh=(lp as ptr<int64>) - 3
+                lh[1]=int64(need)
+            } else {
+                node_lists_grow(@lists need)
+                __set_len(lists int64(need))
+                lp=lists.ptr
+            }
+            let dst=lp + start
+            let i:int64<overflow='wrap'>=0
+            loop i <? plen {dst[i]=int32<overflow='wrap'>(src_p[i]); i += 1}
+            if bnlist >? 0 {
+                let d2=dst + plen
+                let s2=lp + blist
+                let j:int64<overflow='wrap'>=0
+                loop j <? bnlist {d2[j]=s2[j]; j += 1}
+            }
+            let bnd=store.ptr + body
+            bnd[0].list=int32<overflow='wrap'>(start)
+            bnd[0].nlist=int32<overflow='wrap'>(tot)
+        } else {
+            if bnlist >? 0 {
+                let tot=plen + bnlist
+                if cap(prefix) <? tot {prefix.reserve(tot)}
+                __set_len(prefix tot)
+                let dst=prefix.ptr + plen
+                let lp=lists.ptr + blist
+                loop i in [int64<overflow='wrap'>(0)..bnlist) {dst[i]=int64(lp[i])}
+            }
+            # (a shaped result, `:>array<T length=[m p]>`: the final value is checked as it leaves;
+            # a `return` is checked where it is)
+            if prefix.length >? 0 {
+                let last=int64<overflow='wrap'>(prefix.ptr[int64<overflow='wrap'>(prefix.length) - 1])
+                if store.ptr[last].kind =? 'exprstmt' {
+                    let pos=store.ptr[last].pos
+                    let dims:array<int64>=[]
+                    let has_wild=false
+                    loop dim in node_kids(@store @lists int64(store.ptr[n].a)) {
+                        if store.ptr[dim].kind =? 'ident' and txtp[int64(store.ptr[dim].name)] =? "_" {has_wild=true}
+                        dims.push(node_clone(@store @lists dim))
+                    }
+                    if not has_wild {
+                        let sizes=node_mk(@store 'array' pos)
+                        node_set_list(@store @lists sizes dims)
+                        let shaped=int32(db_call(@store @lists @host "__shape_value" [int64(store.ptr[last].a) sizes] pos))
+                        store.ptr[last].a=shaped
+                    }
                 }
             }
+            node_set_list(@store @lists body prefix)
         }
-        node_set_list(@store @lists body prefix)
     }
+    prefix.clear()
+    if cap(db_prefix_pool) <? cap(prefix) {db_prefix_pool=prefix}
     store.ptr[n].b = int32(body)
     return n
 # Caller validates both endpoints; flags are ast.jo's NF_STEP/INCLUSIVE/EXCL_FIRST.
