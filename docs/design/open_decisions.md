@@ -55,6 +55,7 @@
   - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
 - **(c) Names only:**
   - D69 Q3: `import csv`, `csv.CsvError`, `delimiter=` (or `separator=`, as D48), `header=`, `columns=`;
+  - D70 Q1: `tcp_close_send(conn)` ends this side's sending (half-close) and keeps receiving;
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
   - D38 Q2: prefer familiar words;
@@ -943,6 +944,8 @@ totals_do_not_depend_on_wake_order = (seed:int) => {
 ```
 
 Dogfooded (34 programs, three revisions; grades now 4.94, 4.96 and 4.97, and what is left under 5 is inherent). Names tested cold (six rounds, three readers each). Full rules, what was considered and what was found outside this design (a wall-clock wait, a per-test time limit, codec rounding): [proposals/time/clocks-round1.md](proposals/time/clocks-round1.md).
+
+More evidence for Q1 (2026-12-07): ten loopback network programs wrote `or_throw<net.NetError | Canceled>` on every `tcp_receive` where nothing could cancel. Report: [proposals/tcp-half-close/netsweep-report.md](proposals/tcp-half-close/netsweep-report.md).
 
 ---
 
@@ -2254,6 +2257,8 @@ Let `Duration` and `Instant` take the refinement spelling integers have, with ti
 
 Dogfooded (13 programs, 65 of 65 marks at 5 after one change: the proof carries through `d / 1s`, found when a guard-only window-rate program scored 3 and 4). Programs and grades: [proposals/time/refinements-round1.md](proposals/time/refinements-round1.md).
 
+More evidence for Q1 (2026-12-07): in a network sweep, `Duration // Duration` stayed `int | OutOfRange` even after `if period >? 0s`, and gave `int` rather than `int64`. Report: [proposals/tcp-half-close/netsweep-report.md](proposals/tcp-half-close/netsweep-report.md).
+
 ---
 
 ### D53. Ranges count integers; intervals measure
@@ -2573,6 +2578,8 @@ Today `find` can match inside a grapheme cluster, as LANGUAGE.md documents (`"e\
 - **Rec:** yes. Swift does the same, and it matches how Dewy indexes text (by grapheme). `text.byte_slice` and `text as array<uint8>` still search bytes. **Unblocks:** `line[eq + 1..]` and `tmpl[open + 2..]` with no guard (an everyday-scripts sweep hit both). **Reversible:** yes.
 - **Against:** a search for a combining mark alone (`"\u0301"`) no longer finds it inside `"e\u0301"`; that needs the bytes or the code points.
 
+**Evidence from a network sweep (2026-12-07).** A CR LF pair is one grapheme, so `"\r\n\r\n".length` is 2. The Go and Python habit `text[idx + 4..]` after finding `"\r\n\r\n"` silently drops two characters of every HTTP body, and a line reader's `buf[nl + 1..]` after `find("\n")` in `"a\r\n"` (2, the length) drops the next character. `split_once` (Q1) and `lines` avoid both; a habit warning now catches `idx + 4` after such a find. **For Q2:** under boundary-only matching, `"a\r\n".find("\n")` is `Missing`, since the `\n` is inside the CR LF pair, as in Swift. A reader looking for `"\n"` in CRLF text then never finds it, and has to search for `"\r\n"`, use `lines`, or search the bytes.
+
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
 
 ---
@@ -2647,6 +2654,25 @@ An everyday-scripts sweep had to hand-write a 54-line RFC 4180 parser where Pyth
 - **Against:** JSON is in the prelude (`from_json<T>`, `to_json`), and `from_csv<Sale>` read well cold; but CSV needs eight functions and an error type, and Python, Go and Rust users reach for `import csv`. `delimiter=` is Python's and Rust's word and read best (4, 5, 5); `separator=` (D48's word for argparse lists) also read correctly (4, 4, 4), so it's a one-word swap if you'd rather the library use one word.
 
 Dogfooded: 12 programs (CSV to JSON, column sums, filters, joins, TSV export, a streamed log, bad-row reports), all 5s, run against a working prototype. Design, prototype and cold reads: [proposals/csv/round1.md](proposals/csv/round1.md).
+
+---
+
+### D70. Half-closing a TCP connection
+
+```dewy
+tcp_send(conn request) or_throw
+tcp_close_send(conn) or_throw          # the peer sees end of input; we can still read
+reply = tcp_receive(conn) or_throw
+```
+
+A client that sends a request and then reads until the server closes needs to tell the server it's done sending, without closing its own reading side (Go's `CloseWrite`, Python's `shutdown(SHUT_WR)`). Dewy's TCP library has no way to say that; a network sweep hit it.
+
+#### Q1 (c). `tcp_close_send(conn)`
+
+- **Rec:** `tcp_close_send`, matching `tcp_send` and `tcp_close`. **Reversible:** yes, a library addition.
+- **Tested cold** (three readers): `tcp_close_send` and `tcp_close_write` read correctly by all three (confidence 4, 4, 4), as did `tcp_done_sending` (3–5) and `tcp_end_send` (3–4). Dropped: `tcp_shutdown`, the Unix word, which readers took as both directions or unclear (2, 2, 2), and `tcp_half_close` (didn't say which half).
+
+Taken as natural extensions, no question: `timeout=` on `tcp_connect`, `tcp_accept`, `tcp_receive` and `tcp_send`, as channels have it, and a socket's receive as a wait in `select(...)`. Cold read and the sweep's report: [proposals/tcp-half-close/](proposals/tcp-half-close/).
 
 ---
 
