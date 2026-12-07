@@ -5093,7 +5093,9 @@ scope out.
 The methods follow Python's `pathlib`. The lexical ones read only the text:
 `name`, `stem`, `suffix` (with its dot; `.bashrc` has none), `parent`, `parts` (a
 leading `/` is the root part), `is_absolute`, `with_name(name)`,
-`with_stem(stem)` and `with_suffix(suffix)`. On Windows `\` separates parts too, and
+`with_stem(stem)` and `with_suffix(suffix)`. `relative_to(base)` returns the
+lexical `Path` under `base` (`"."` when equal), or `PathEscape` when the path is
+not under `base`. On Windows `\` separates parts too, and
 a drive's root (`C:\`) or a share's (`\\server\share\`) is the root part; the
 methods write the paths they make with `/`. The file-system ones give every
 outcome as a value:

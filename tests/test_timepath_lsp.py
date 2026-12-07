@@ -88,3 +88,20 @@ def test_duration_zero_inference_clean_in_lsp(client, tmp_path):
     path = tmp_path / 'dur_ok.dewy'
     hover = hover_text(client, at(path, source, 'printl(total', 7, 0))
     assert 'Duration' in hover, hover
+
+
+def test_path_relative_to_in_lsp(client, tmp_path):
+    source = (
+        'main = () => {\n'
+        '    let rel = p"/a/b/c".relative_to(p"/a")\n'
+        '    match rel {\n'
+        '        ok: Path => printl(ok)\n'
+        '        <PathEscape> => printl("escape")\n'
+        '    }\n'
+        '}\n'
+    )
+    found = messages(client, tmp_path, source, name='rel_ok.dewy', later=False)
+    assert not found, found
+    path = tmp_path / 'rel_ok.dewy'
+    hover = hover_text(client, at(path, source, 'relative_to', 2, 0))
+    assert 'Path' in hover and 'PathEscape' in hover, hover
