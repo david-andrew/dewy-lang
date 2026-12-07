@@ -1,7 +1,7 @@
 """numsweep2 diagnostics show cleanly in LSP with user-facing messages."""
 # Covers compiler/facts_library.dewy, compiler/facts_slice_prep.dewy,
 # compiler/facts_text.dewy, compiler/facts_capture.dewy, compiler/facts_forks.dewy,
-# compiler/coerce_expression.dewy, compiler/refine_rare.dewy, compiler/refine_ops.dewy,
+# compiler/facts_routes.dewy, compiler/coerce_expression.dewy, compiler/refine_rare.dewy, compiler/refine_ops.dewy,
 # compiler/lower_group.dewy, compiler/nd_contract_ops.dewy, compiler/nd_contract_query.dewy,
 # compiler/checks_call_errors.dewy, compiler/explicit_conversions.dewy,
 # compiler/binary_operator_checks.dewy, compiler/float_ops.dewy.
