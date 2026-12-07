@@ -16,7 +16,7 @@ from p"expr.jo" import (intrinsics)
 from p"ide.jo" import (IK_CONST IK_ENUM IK_FN IK_GLOBAL IK_LOCAL IK_MODULE IK_STRUCT IK_TYPE IK_VARIANT IdeRef ide_alias_of ide_doc ide_files ide_hint_locals ide_on ide_refs ide_sentinel ide_skipped_never ide_wide)
 from p"ide_output.dewy" import (ide_flush next_error_run)
 from p"ide_decls.dewy" import (ide_dewy_alt ide_finish ide_skippable ide_sym_decls ide_sym_detail ide_sym_doc)
-from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_form_doc ide_line_end ide_line_start ide_skip_str ide_snippet ide_str_start)
+from p"ide_text.dewy" import (ide_dewy_type_node ide_doc_of ide_find_name ide_fn_header ide_form_doc ide_line_end ide_line_start ide_params_end ide_skip_str ide_snippet ide_str_start)
 from p"ide_ops.dewy" import (ide_decl ide_emit ide_is_name_byte ide_local_kind ide_pos_str ide_type_str)
 from p"lexer_helpers.dewy" import (is_ident_char is_ident_start)
 from p"module_paths.dewy" import (path_norm)
@@ -175,6 +175,27 @@ ide_default_text=(param:IdeIndexWord):>string=>$unsafe {
     t
 }
 ide_op_char=(c:uint8):>bool=>c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'&' or c =? b'|' or c =? b'^' or c =? b'~' or c =? b'?'
+ide_idx_place_ret=(d:IdeIndexWord):>string=>$unsafe {
+    let p=IdeIndexWord(nodes.ptr[d].pos)
+    let fi=pos_file(p)
+    if p <=? 0 or fi <? 0 or fi >=? files.length or not ends_with(files[fi].path ".dewy") {return ""}
+    let src=files[fi].src
+    let n=(src as array<uint8>).length
+    let i=ide_params_end(src pos_off(p))
+    if i <? 0 {return ""}
+    loop i <? n and ((src as array<uint8>)[i] =? b' ' or (src as array<uint8>)[i] =? b'\t') {i += 1}
+    if i + 1 >=? n or (src as array<uint8>)[i] not=? b':' or (src as array<uint8>)[i + 1] not=? b'>' {return ""}
+    i += 2
+    loop i <? n and ((src as array<uint8>)[i] =? b' ' or (src as array<uint8>)[i] =? b'\t') {i += 1}
+    if i >=? n or (src as array<uint8>)[i] not=? b'@' {return ""}
+    let start=i
+    loop i <? n and (src as array<uint8>)[i] not=? b'\n' {
+        if i + 1 <? n and (src as array<uint8>)[i] =? b'=' and (src as array<uint8>)[i + 1] =? b'>' {break}
+        if (src as array<uint8>)[i] =? b'#' {break}
+        i += 1
+    }
+    trim(__str_slice(src start i))
+}
 ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
     let method=nkids(d) >? 0 and starts_with(name_of(IdeIndexWord(nodes.ptr[kid(d 0)].name)) "$self")
     let recv=""
@@ -220,7 +241,10 @@ ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
     if starts_with(shown "__") and ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)) not=? 0 {shown=name_of(ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)))}
     let head=if method and (recv as array<uint8>).length >? 0 {"{recv}.{shown}"} else {shown}
     let text="{head}={prefix}({params.join(" ")})"
-    if nodes.ptr[d].a not=? 0 {text="{text}:>{ide_dewy_type_node(IdeIndexWord(nodes.ptr[d].a))}"} else if has_flag(d NF_VOID) {text="{text}:>void"}
+    let pr=ide_idx_place_ret(d)
+    if (pr as array<uint8>).length >? 0 {text="{text}:>{pr}"}
+    else if nodes.ptr[d].a not=? 0 {text="{text}:>{ide_dewy_type_node(IdeIndexWord(nodes.ptr[d].a))}"}
+    else if has_flag(d NF_VOID) {text="{text}:>void"}
     text
 }
 ide_ref_name=(p:IdeIndexWord):>string=>{
@@ -294,12 +318,27 @@ ide_fatal=(p:IdeIndexWord msg:string cascade:bool=false):>void=>{
     if ide_sentinel =? 0 {ide_finish()} else {ide_flush()}
     stop(0)
 }
+ide_internal_type_node=(n:IdeIndexWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'tname' {
+        let nm=name_of(IdeIndexWord(nodes.ptr[n].name))
+        if starts_with(nm "__") and nm not=? "__dewy_int" and nm not=? "__GpuInt" and nm not=? "__FileFailure" {return true}
+        loop c in kids(n) {
+            if ide_internal_type_node(c) {return true}
+        }
+        return false
+    }
+    if k =? 'tarray' or k =? 'tptr' or k =? 'topt' or k =? 'trefined' {return ide_internal_type_node(IdeIndexWord(nodes.ptr[n].a))}
+    if k =? 'tmap' {return ide_internal_type_node(IdeIndexWord(nodes.ptr[n].a)) or ide_internal_type_node(IdeIndexWord(nodes.ptr[n].b))}
+    false
+}
 ide_internal_pnd_form=(d:IdeIndexWord):>bool=>$unsafe {
     if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return false}
     let np=nkids(d)
     loop i in [0..np) {
         let pt=IdeIndexWord(nodes.ptr[kid(d i)].a)
-        if pt not=? 0 and nodes.ptr[pt].kind =? 'tname' and name_of(IdeIndexWord(nodes.ptr[pt].name)) =? "__PackedNDArray" {return true}
+        if ide_internal_type_node(pt) {return true}
     }
     false
 }
@@ -335,7 +374,7 @@ ide_emit_comp=(nm:IdeIndexWord s:IdeIndexWord reached:bool=false):>void=>$unsafe
         collect_named(nm -1 @found)
         if found.contains(seen[0]) {
             loop d in found {
-                if d =? 0 or seen.contains(d) or library_length and pos_in_lib(nodes.ptr[d].pos) {continue}
+                if d =? 0 or seen.contains(d) or ide_internal_pnd_form(d) or library_length and pos_in_lib(nodes.ptr[d].pos) {continue}
                 seen.push(d)
                 ide_emit("C\t{label}\t{IK_FN}\t{ide_esc(ide_fn_header(d))}\t{ide_esc(ide_form_doc(d))}")
             }

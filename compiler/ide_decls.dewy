@@ -4,8 +4,8 @@ from p"checker_narrow_writes.dewy" import (narrowed_var)
 from p"@lib/core/os.jo" import (__ferr_none read_file)
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (ends_with is_digit replace starts_with trim)
-from p"ast.jo" import (NF_MUT dewy_param_kinds has_flag kid nkids nodes)
-from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns globals locals modules syms values_hint_label values_hint_pos)
+from p"ast.jo" import (NF_MUT dewy_param_kinds has_flag kid kid2 nkids nkids2 nodes)
+from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns globals lib_dir locals modules syms values_hint_label values_hint_pos)
 from p"checker_call_queries.dewy" import (collect_named)
 from p"checker_state.dewy" import (FnCtx prelude_sym)
 from p"checks_thin_expr.dewy" import (surface_sees)
@@ -22,7 +22,7 @@ from p"ide_text.dewy" import (ide_alias_binds ide_comment_end ide_decl_of_ref id
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"module_paths.dewy" import (path_norm)
 from p"type_ops.dewy" import (type_str zonk)
-from p"types.jo" import (has_var prune structs telem tkind)
+from p"types.jo" import (has_var prune struct_targ structs telem tkind types)
 from p"util.jo" import (err_trail_fns err_trail_names files intern mkpos name_of pos_file pos_off)
 
 IdeDeclWord:type=int64<overflow='wrap'>
@@ -310,6 +310,27 @@ trail_sig=(k:IdeDeclWord):>string=>$unsafe {
     s
 }
 # a function instance's signature: (a: int, b: str) -> int
+ide_decl_place_ret=(d:IdeDeclWord):>string=>$unsafe {
+    let p=IdeDeclWord(nodes.ptr[d].pos)
+    let fi=pos_file(p)
+    if p <=? 0 or fi <? 0 or fi >=? files.length or not ends_with(files[fi].path ".dewy") {return ""}
+    let src=files[fi].src
+    let n=(src as array<uint8>).length
+    let i=ide_params_end(src pos_off(p))
+    if i <? 0 {return ""}
+    loop i <? n and ((src as array<uint8>)[i] =? b' ' or (src as array<uint8>)[i] =? b'\t') {i += 1}
+    if i + 1 >=? n or (src as array<uint8>)[i] not=? b':' or (src as array<uint8>)[i + 1] not=? b'>' {return ""}
+    i += 2
+    loop i <? n and ((src as array<uint8>)[i] =? b' ' or (src as array<uint8>)[i] =? b'\t') {i += 1}
+    if i >=? n or (src as array<uint8>)[i] not=? b'@' {return ""}
+    let start=i
+    loop i <? n and (src as array<uint8>)[i] not=? b'\n' {
+        if i + 1 <? n and (src as array<uint8>)[i] =? b'=' and (src as array<uint8>)[i + 1] =? b'>' {break}
+        if (src as array<uint8>)[i] =? b'#' {break}
+        i += 1
+    }
+    trim(__str_slice(src start i))
+}
 ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     let dewy=ends_with(ide_doc ".dewy")
     let d=IdeDeclWord(fns.ptr[f].decl)
@@ -341,7 +362,40 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     }
     s="{s})"
     let r=zonk(IdeDeclWord(fns.ptr[f].ret))
-    if dewy {s="{s}:>{ide_type_str(r)}"} else if r not=? 0 and tkind(r) not=? 'void_' {s="{s} -> {ide_type_str(r)}"}
+    let pr=if dewy {ide_decl_place_ret(d)} else {""}
+    if (pr as array<uint8>).length >? 0 {
+        let rest=""
+        let ptext=__str_slice(pr 1 (pr as array<uint8>).length)
+        let pn=(ptext as array<uint8>).length
+        let cut=pn
+        loop ci in [0..pn) {
+            if (ptext as array<uint8>)[ci] =? b' ' or (ptext as array<uint8>)[ci] =? b'|' {
+                cut=ci
+                break
+            }
+        }
+        if cut <? pn {
+            rest=__str_slice(ptext cut pn)
+            ptext=__str_slice(ptext 0 cut)
+        }
+        if method and fns.ptr[f].ptypes.length >? 0 {
+            let rt0=prune(zonk(fns.ptr[f].ptypes[0]))
+            if types.ptr[rt0].kind =? 'struct_' {
+                let si=IdeDeclWord(types.ptr[rt0].st)
+                let sd=IdeDeclWord(structs.ptr[si].decl)
+                if sd not=? 0 {
+                    let ntp=IdeDeclWord(structs.ptr[si].ntargs)
+                    loop ti in [0..ntp) {
+                        if ti <? nkids2(sd) and name_of(IdeDeclWord(nodes.ptr[kid2(sd ti)].name)) =? ptext {
+                            ptext=ide_type_str(struct_targ(si ti))
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        s="{s}:>@{ptext}{rest}"
+    } else if dewy {s="{s}:>{ide_type_str(r)}"} else if r not=? 0 and tkind(r) not=? 'void_' {s="{s} -> {ide_type_str(r)}"}
     # (the inferred `panics` effect, once the program's checks are settled)
     if dewy and effect_panics_settled and effect_panics(f) {s="{s} & panics"}
     if dewy {
@@ -397,7 +451,11 @@ ide_family=(fd:IdeDeclWord):>array<int64>=>$unsafe {
     let dm=ide_document_module()
     if dm >=? 0 and nm <? demanded.length and demanded[nm] {
         let reached=ide_reached_forms(dm nm)
-        if reached.length >? 1 and reached.contains(fd) {return reached}
+        let filtered:array<int64>=[]
+        loop rd in reached {
+            if rd =? fd or not ide_internal_pnd_form(rd) {filtered.push(rd)}
+        }
+        if filtered.length >? 1 and filtered.contains(fd) {return filtered}
     }
     let f=pos_file(nodes.ptr[fd].pos)
     let dewy=ends_with(ide_doc ".dewy")
@@ -587,7 +645,16 @@ ide_finish=():>void=>$unsafe {
         ide_decl_of_ref(r)
         let info=""
         if int64(r.kind) =? IK_FN and r.inst >? 0 {info=ide_fn_sig(int64(r.inst))} else if int64(r.kind) =? IK_BUILTIN {info="(builtin) {ide_ref_name(r.pos)}"}
-        else if int64(r.kind) =? IK_MODULE {info="module {files[int64(r.inst)].path}"} else {
+        else if int64(r.kind) =? IK_MODULE {
+            let mp=path_norm(files[int64(r.inst)].path)
+            let lp="{path_norm(lib_dir)}/"
+            if starts_with(mp lp) {
+                mp=__str_slice(mp (lp as array<uint8>).length (mp as array<uint8>).length)
+                if ends_with(mp ".dewy") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 5)}
+                else if ends_with(mp ".jo") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 3)}
+            }
+            info="module {mp}"
+        } else {
             info=ide_type_info(int64(r.type))
             if lreq_by_pos.length >? 0 and r.decl >=? 0 {
                 let lr=lreq_by_pos.get(r.decl)
