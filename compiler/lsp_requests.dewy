@@ -557,6 +557,32 @@ ref_closed=(d:LspRequestWord s:LspRequestWord i:LspRequestWord off:LspRequestWor
     }
     Hit(false Ref() Result())
 }
+# Signature and description for Dewy compiler builtins and scalar type conversions.
+builtin_sig_info=(name:string):>[string string]=>{
+    if name =? "printl" {return ["printl=(...values:any sep:string=\" \" end:string=\"\\n\" file:File=stdout):>void" "Print values separated by sep, followed by end (newline by default)."]}
+    if name =? "print" {return ["print=(...values:any sep:string=\" \" end:string=\"\" file:File=stdout):>void" "Print values separated by sep without a trailing newline."]}
+    if name =? "push" {return ["array<T>.push=(value:T):>void" "Append a value to the end of the array."]}
+    if name =? "pop" {return ["array<T>.pop=(index:int64=-1):>T" "Remove and return an element (the last element by default)."]}
+    if name =? "insert" {return ["array<T>.insert=(value:T index:int64):>void" "Insert a value at the given index."]}
+    if name =? "extend" {return ["array<T>.extend=(items:array<T>):>void" "Append every element of another array."]}
+    if name =? "clear" {return ["clear=():>void" "Remove all elements from the collection."]}
+    if name =? "reserve" {return ["array<T>.reserve=(capacity:int64):>void" "Ensure storage for at least capacity elements without reallocating."]}
+    if name =? "resize" {return ["array<T>.resize=(length:int64):>void" "Set the array's length, zero-initializing any added elements."]}
+    if name =? "fill" {return ["fill=<T>(value:T count:int64):>array<T>" "Create an array containing count copies of value."]}
+    if name =? "bytes" {return ["bytes=(text:string):>array<uint8>" "Return the UTF-8 byte sequence of text."]}
+    if name =? "len" {return ["len=(x:any):>int64" "Number of elements."]}
+    if name =? "copy" {return ["copy=():>T" "Return an independent copy of the value."]}
+    if name =? "exit" {return ["exit=(code:int64=0):>never" "Terminate the process with the given exit code."]}
+    if name =? "int" or name =? "int8" or name =? "int16" or name =? "int32" or name =? "int64" or name =? "uint8" or name =? "uint16" or name =? "uint32" or name =? "uint64" {
+        return ["{name}=(value:any):>{name}" "Convert a number, boolean, or decimal text to {name}."]
+    }
+    if name =? "float32" or name =? "float64" {
+        return ["{name}=(value:any):>{name}" "Convert a number or text to {name}."]
+    }
+    if name =? "string" {return ["string=(value:any):>string" "Format a value as text."]}
+    if name =? "bool" {return ["bool=(value:any):>bool" "Convert a value to bool."]}
+    ["" ""]
+}
 on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let d=text_params_doc(params)
     if d <? 0 {return lsp_reply(id "null")}
@@ -617,10 +643,17 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if not h.found {return lsp_reply(id "null")}
     let dc=h.res.decls.get(h.ref.decl) ?? Decl()
     let fl=h.res.forms.get(h.ref.decl) ?? []
-    if (dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0) and fl.length <? 4 {return lsp_reply(id "null")}
     let label=dc.snippet
+    let bdoc=dc.doc
+    if (dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0) and fl.length <? 4 {
+        if not dewy {return lsp_reply(id "null")}
+        let bi=builtin_sig_info(__str_slice(text s e))
+        if (bi[0] as array<uint8>).length =? 0 {return lsp_reply(id "null")}
+        label=bi[0]
+        bdoc=bi[1]
+    }
     # (the instance used here, as hover shows it: its parameters' types)
-    if dewy and (h.ref.info as array<uint8>).length >? 0 {
+    if dewy and (h.ref.info as array<uint8>).length >? 0 and not starts_with(h.ref.info "(builtin) ") {
         if starts_with(h.ref.info "(") {
             let shown=dc.name
             if (shown as array<uint8>).length =? 0 {shown=__str_slice(text s e)}
@@ -632,7 +665,7 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     }
     # (every form of a family, in order: the one the call resolves to as it is used there)
     let labels:array<string>=[label]
-    let fdocs:array<string>=[dc.doc]
+    let fdocs:array<string>=[bdoc]
     let declared:array<string>=[label]
     let resolved:LspRequestWord=0
     if fl.length >=? 4 {

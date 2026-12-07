@@ -135,6 +135,25 @@ doc_markdown=(doc:string code:string):>string=>{
     if bullets.length >? 0 {text="{text}\n\n{join(bullets "\n")}"}
     text
 }
+# Signature and concise description for Dewy compiler builtins (shown on hover).
+builtin_hover_info=(name:string):>[string string]=>{
+    if name =? "printl" {return ["printl=(...values:any sep:string=\" \" end:string=\"\\n\" file:File=stdout):>void" "Print values separated by sep, followed by end (newline by default)."]}
+    if name =? "print" {return ["print=(...values:any sep:string=\" \" end:string=\"\" file:File=stdout):>void" "Print values separated by sep without a trailing newline."]}
+    if name =? "push" {return ["array<T>.push=(value:T):>void" "Append a value to the end of the array."]}
+    if name =? "pop" {return ["array<T>.pop=(index:int64=-1):>T" "Remove and return an element (the last element by default)."]}
+    if name =? "insert" {return ["array<T>.insert=(value:T index:int64):>void" "Insert a value at the given index."]}
+    if name =? "extend" {return ["array<T>.extend=(items:array<T>):>void" "Append every element of another array."]}
+    if name =? "clear" {return ["clear=():>void" "Remove all elements from the collection."]}
+    if name =? "reserve" {return ["array<T>.reserve=(capacity:int64):>void" "Ensure storage for at least capacity elements without reallocating."]}
+    if name =? "resize" {return ["array<T>.resize=(length:int64):>void" "Set the array's length, zero-initializing any added elements."]}
+    if name =? "fill" {return ["fill=<T>(value:T count:int64):>array<T>" "Create an array containing count copies of value."]}
+    if name =? "bytes" {return ["bytes=(text:string):>array<uint8>" "Return the UTF-8 byte sequence of text."]}
+    if name =? "length" {return ["(property) length: int64" "Number of elements (for strings, extended grapheme clusters)."]}
+    if name =? "len" {return ["len=(x:any):>int64" "Number of elements."]}
+    if name =? "copy" {return ["copy=():>T" "Return an independent copy of the value."]}
+    if name =? "exit" {return ["exit=(code:int64=0):>never" "Terminate the process with the given exit code."]}
+    ["" ""]
+}
 on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
     let d=text_params_doc(params)
     if d <? 0 {return lsp_reply(id "null")}
@@ -182,7 +201,17 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
         else if k =? IK_CONST and (starts_with(x.info "secret<") or starts_with(x.info "secret[")) {code="{dc.name}: {x.info} = <redacted>"} else if k =? IK_FIELD and (x.info as array<uint8>).length >? 0 and not contains(code ":") {code="{code}: {x.info}"}
         if k not=? IK_FN and k not=? IK_STRUCT and k not=? IK_ENUM {code="({kind_name(k)}) {code}"}
     }
-    else if (x.info as array<uint8>).length >? 0 {code=x.info}
+    else if (x.info as array<uint8>).length >? 0 {
+        code=x.info
+        if ends_with(docs[d].path ".dewy") and starts_with(code "(builtin) ") {
+            let bname=__str_slice(code 10 (code as array<uint8>).length)
+            let bi=builtin_hover_info(bname)
+            if (bi[0] as array<uint8>).length >? 0 {
+                code=bi[0]
+                doc=bi[1]
+            }
+        }
+    }
     if (code as array<uint8>).length =? 0 {return lsp_reply(id "null")}
     let language=if ends_with(docs[d].path ".dewy") {"dewy"} else {"jo"}
     # (a function in a family: the form used here, with its own description, then the others)
