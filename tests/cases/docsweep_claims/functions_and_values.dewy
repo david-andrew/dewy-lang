@@ -1,0 +1,55 @@
+twice = (x) => x+x
+add = (a:int b:int=2):>int => a+b
+combine = (a b=a) => a+b
+pair = () => (1 2)
+
+pair_sum = ([left right]:array<int length=2>) => left+right
+score = ([damage armor]:[damage:int armor:int]) => damage-armor
+make_adder = (bias:int) => (([a b]:array<int length=2>) => a+b+bias)
+
+read_val = (@x:int64):>int64 & reads<x> => x
+write_val = (@x:int64 value:int64):>void & mutates<x> => { x = value }
+quiet = (x:int32):>int64 & no_effects => x*2
+Action:type = <E:Effect>(x:int64:>int64 & E)
+apply_act = <E:Effect>(f:Action<E> x:int64):>int64 & E => f(x)
+
+Pt:type = [x:int64 y:int64
+    __as__ = ():>string => "pt({x},{y})"
+]
+
+kind = (v:int64 | string):>string => if v is? int64 "int" else if v is? string "str"
+classify = (value:int64|string):>string => match value {
+    0 => "zero"
+    "quit" => "exit"
+    n:int64 => "number {n}"
+    text:string => text
+}
+sign_label = (x:int64):>string => match x {
+    a:int64<a <? 0> => "neg"
+    b:int64<b >=? 0> => "nonneg"
+}
+Num:type = [sign:-1|1 limbs:array<int64>]
+signed_len = (n:Num):>int64 => match n {
+    [sign:1 limbs] => limbs.length
+    [sign:-1 limbs] => -limbs.length
+}
+bucket = (v:int64|string|bool):>string => match v {
+    _:int64|string => "sub"
+    _ => "bool"
+}
+
+main = () => {
+    printl"{add(twice(20))} {combine(20)} {[{1 2} 3]} {add(pair)}"
+    let add2 = make_adder(2)
+    printl"{pair_sum([20 22])} {score([damage=20 armor=5])} {add2([20 20])}"
+    let x:int64 = 10
+    write_val(@x 42)
+    printl"{read_val(@x)} {apply_act((v:int64):>int64 & no_effects => v quiet(21))}"
+    let p = Pt[3 4]
+    printl"{p} {p as string}"
+    let a:int64 | string = 3
+    let b:int64 | string = "3"
+    printl"{kind(a)} {kind(b)} {a =? 3} {b =? 3}"
+    printl"{classify(0)} {classify('quit')} {classify(7)} {classify('hi')}"
+    printl"{sign_label(-3)} {sign_label(0)} {signed_len(Num[1 [1 2]])} {signed_len(Num[-1 [1 2]])} {bucket(5)} {bucket(true)}"
+}

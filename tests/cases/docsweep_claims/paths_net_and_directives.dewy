@@ -1,0 +1,58 @@
+# modes: native native-release
+import net
+
+Level:type = int64<v => 1 <=? v and v <=? 9>
+Mode:type = 'tokens' | 'ast'
+Config:type = [file:SafePath]
+Point:type = [x:int64 y:int64]
+
+copy_fields = <T>(value:T) =>
+    [loop f in fields(T) $field(f.name) = value.$field(f.name)]
+
+count_arena = ():>int64 | OutOfMemory => {
+    $no_hidden_costs
+    let a = arena(4096) or_throw
+    let n = $allocator(@a) {
+        let xs:array<int64> = [1 2 3]
+        xs.length
+    }
+    n
+}
+
+valid_idx = (i:int xs:array<int>):>bool => 0 <=? i <? xs.length
+
+main = ():>void | net.NetError | PathEscape | ValidationError | OutOfMemory | Canceled => {
+    let rc = p"/home/u/.bashrc"
+    let rel = p"/a/sub/x.txt".relative_to(p"/a") or_throw
+    let esc = p"/b/x.txt".relative_to(p"/a")
+    printl"{rc.name}|{rc.stem}|{rc.suffix}|{rel}|{esc is? PathEscape}"
+
+    let d = Duration("90s") or_throw
+    let lv = Level("7") or_throw
+    let cfg = Config[p"/srv/cache/report"]
+    let files:array<SafePath> = [cfg.file]
+    files.push(p"/srv/cache/next")
+    printl"{d} {lv} {Mode.spelling} {files.length}"
+
+    let server = net.tcp_listen(0) or_throw
+    let client = net.tcp_connect("127.0.0.1" server.port) or_throw
+    let peer = net.tcp_accept(server) or_throw
+    let timed_out = match net.tcp_receive(peer timeout=0s) { <Timeout> => true _ => false }
+    net.tcp_send(client "hello") or_throw
+    let got = match select(@peer.tcp_receive timeout=1s) {
+        data:array<uint8> => data as string ?? ""
+        _ => ""
+    }
+    loop stream in [client peer] net.tcp_close(stream)
+    net.tcp_close(server)
+    printl"{timed_out} {got}"
+
+    let copied = copy_fields(Point[1 2])
+    let n = count_arena() or_throw
+    let arr = [10 20 30 40]
+    let share = if arr.length >? 0 arr[arr.length*3 // 4] else 0
+    let plain:array<int> = [10 20]
+    let idx:int = 0
+    let pick = if valid_idx(idx plain) plain[idx] else 0
+    printl"{copied} {n} {share} {pick} {[1 2 3][$clamp 1..]}"
+}

@@ -1,0 +1,60 @@
+# modes: native native-release
+produce = (out:Channel<int64> n:int64):>void | Unsent<int64> => {
+    loop i in [0..n) { out.send(i) or_throw }
+    out.close()
+}
+square = (n:int):>int => n * n
+
+main = ():>void | Closed<int> | Unsent<int64> | Unsent<string> | Canceled => {
+    let numbers = channel<int64>(16)
+    let total:int64 = 0
+    concurrent {
+        spawn produce(numbers 100)
+        loop true {
+            let n = numbers.receive
+            if n is? Closed break
+            total += n or_throw
+        }
+    }
+    printl(total)
+
+    let a = channel<string>(4)
+    let b = channel<string>(4)
+    b.send("one") or_throw
+    match select(@a.receive @b.receive timeout=0s) {
+        line:a.string => printl"a {line}"
+        line:b.string => printl"b {line}"
+        <a.Closed> => printl"a closed"
+        <b.Closed> => printl"b closed"
+        _ => printl"nothing"
+    }
+
+    let c1 = channel<int64>(4)
+    let c2 = channel<int64>(4)
+    concurrent {
+        spawn { loop i in [0..3) { c1.send(i) or_throw }  c1.close() }
+        spawn { c2.send(10) or_throw  c2.close() }
+        let mtotal = 0
+        loop item in merged(@c1.receive @c2.receive) or_throw { mtotal += item }
+        printl(mtotal)
+    }
+
+    let [tx rx] = spsc<int64 16>.split
+    let stotal:int64 = 0
+    concurrent {
+        spawn { loop i in [0..10) { if tx.send(i) is? Unsent<int64> break } }
+        loop true {
+            let n = rx.receive
+            if n is? Closed break
+            stotal += n or_throw
+        }
+    }
+    printl(stotal)
+
+    let served = serve(@square (s:Service<int int>):>int | Closed<int> | Canceled => {
+        (s.request(3) or_throw) + (s.request(4) or_throw)
+    }) or_throw
+    let seeds:array<int> = [6]
+    let path = pipeline(2 seeds (n:int):>int => n + 1  (r:int):>array<int> => if r <? 9 [r] else []) or_throw
+    printl"{served} {path}"
+}
