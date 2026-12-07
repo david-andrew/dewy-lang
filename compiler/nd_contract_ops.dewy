@@ -517,6 +517,8 @@ fact_nd_need=(n:NdWord @s:FactState op:Tok a:NdWord b:NdWord relation:string rep
         } else if relation =? "every stacked row has the same length" {
             # (an assertion cannot discharge it: a length guard or the run-time check does)
             wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair=nd_stack_repair(n))
+        } else if relation =? "every stacked array has the same shape" {
+            wit_unknown(n left "array shape/index contract `{relation}`" 0 relation repair="check the stacked arrays' shapes before stacking, or opt in to the run-time check with `$runtime_checks`")
         } else if not wit_nd_need(n @s op a b relation fact_nd_need_words(relation)) {wit_unknown(n left "array shape/index contract `{relation}`" 0 relation)}
     }
     truth =? 1
@@ -554,6 +556,33 @@ fact_nd_rows_width=(n:NdWord @s:FactState rows:NdWord):>int64=>$unsafe {
         else if fact_compare(s 'eq' width length) not=? 1 {return 0}
     }
     width
+}
+# Common shape of stacked N-D arrays ([parts.length, d0, d1, ...]), or [] when not known equal.
+# O(parts * rank), bounded to at most 64 parts and rank 32.
+fact_nd_stack_shape=(n:NdWord @s:FactState parts:NdWord):>array<int64>=>$unsafe {
+    let plen=fact_project(@s parts (-1) false T_INT)
+    let count=fact_bound_ref(@s plen)
+    if count.wide or count.lo not=? count.hi or count.lo <? 1 or count.hi >? 64 {return []}
+    let part_type=telem(representation_type(ntype(kid(n 0))))
+    let dims:array<int64>=[]
+    let rank:NdWord=-1
+    loop i in [0..count.lo) {
+        let part=fact_project(@s parts fact_constant(@s i) true part_type)
+        let rb=fact_bound(s fact_nd_rank(@s part part_type))
+        if rb.wide or rb.lo not=? rb.hi or rb.lo <? 0 or rb.hi >? 32 {return []}
+        if i =? 0 {
+            rank=rb.lo
+            dims.push(plen)
+            loop a in [0..rank) {dims.push(fact_nd_dim(@s part part_type fact_constant(@s a)))}
+        } else {
+            if rb.lo not=? rank {return []}
+            loop a in [0..rank) {
+                let d=fact_nd_dim(@s part part_type fact_constant(@s a))
+                if fact_compare(s 'eq' dims[a + 1] d) not=? 1 {return []}
+            }
+        }
+    }
+    dims
 }
 # Literal rows written alike (`[[0 1] [1 0]]`) all have the length written. O(rows).
 fact_nd_literal_width=(@s:FactState rows0:NdWord):>int64=>$unsafe {
@@ -619,6 +648,14 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         if fact_bound(s height).hi =? 0 {return}
         let same=if fact_nd_rows_width(n @s values[0]) not=? 0 {1} else {0}
         fact_nd_need(n @s 'eq' fact_constant(@s same) fact_constant(@s 1) "every stacked row has the same length");
+        return
+    }
+    if kind =? 127 {
+        # (`[a ; b]` of N-D arrays: all parts share one shape, or there are none)
+        let height=fact_project(@s values[0] (-1) false T_INT)
+        if fact_bound(s height).hi =? 0 {return}
+        let same=if fact_nd_stack_shape(n @s values[0]).length >? 0 {1} else {0}
+        fact_nd_need(n @s 'eq' fact_constant(@s same) fact_constant(@s 1) "every stacked array has the same shape");
         return
     }
     if kind =? 115 or kind =? 126 {return}
@@ -981,6 +1018,13 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         let width=fact_nd_rows_width(n @s values[0])
         if fact_bound(s height).hi =? 0 {width=fact_constant(@s 0)}
         return fact_nd_make(n @s [height (if width not=? 0 {width} else {fact_fresh(@s T_INT)})])
+    }
+    if kind =? 127 {
+        let height=fact_project(@s values[0] (-1) false T_INT)
+        if fact_bound(s height).hi =? 0 {return fact_nd_make(n @s [fact_constant(@s 0)])}
+        let dims=fact_nd_stack_shape(n @s values[0])
+        if dims.length >? 0 {return fact_nd_make(n @s dims)}
+        return fact_fresh(@s ntype(n))
     }
     if kind =? 118 or kind =? 123 {
         let input=ntype(kid(n 0))
