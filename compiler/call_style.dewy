@@ -83,13 +83,19 @@ call_style_form=(n:StyleWord):>int64=>$unsafe {
     if k =? 'field' and call_style_after_in(nodes.ptr[n].pos) {return 0}
     StyleWord(nodes.ptr[callee].name) * 8 + (if k =? 'field' {4} else {0}) + 2
 }
+call_style_implicit_self=(n:StyleWord):>bool=>$unsafe {
+    if nkids(n) <? 1 {return false}
+    let r=kid(n 0)
+    loop r >? 0 and (nodes.ptr[r].kind =? 'addr' or nodes.ptr[r].kind =? 'conv') {r=StyleWord(nodes.ptr[r].a)}
+    r >? 0 and nodes.ptr[r].kind =? 'ident' and name_of(StyleWord(nodes.ptr[r].name)).startswith("$self")
+}
 # A call written `f` or `x.f` (packed as call_style_form's, plus 1), now checked as type t: a hint when
 # it returns nothing.
 call_style_implicit=(n:StyleWord packed:int64 t:StyleWord):>void=>$unsafe {
     if not call_style_nothing(t) or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].pos <=? 0 {return}
     if files[pos_file(nodes.ptr[n].pos)].is_dewy and not settings_path.endswith(".jo") {
         let name=name_of(packed // 8)
-        let shown=if (packed // 4) % 2 =? 1 {".{name}"} else {name}
+        let shown=if (packed // 4) % 2 =? 1 and not call_style_implicit_self(n) {".{name}"} else {name}
         warn(nodes.ptr[n].pos "write `{shown}()`: it is called for its side effect")
     }
 }
@@ -112,7 +118,7 @@ call_style_droppable=(n:StyleWord packed:int64):>bool=>$unsafe {
 call_style_check=(n:StyleWord packed:int64 t:StyleWord):>void=>$unsafe {
     if nodes.ptr[n].kind not=? 'call' or call_style_nothing(t) {return}
     let name=name_of(packed // 8)
-    let shown=if (packed // 4) % 2 =? 1 {".{name}"} else {name}
+    let shown=if (packed // 4) % 2 =? 1 and not call_style_implicit_self(n) {".{name}"} else {name}
     if nodes.ptr[n].aux =? 0 and nodes.ptr[n].sym >? 0 and not has_flag(n NF_STMT) and call_style_value(t) and call_style_droppable(n packed) {
         warn(nodes.ptr[n].pos "drop the `()`: `{shown}` gives a value")
     }
