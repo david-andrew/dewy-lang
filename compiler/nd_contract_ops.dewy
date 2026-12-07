@@ -644,9 +644,16 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     let rank=fact_nd_rank(@s values[0] t)
     let text=wit_text(kid(n 0))
     if text =? "" {text="the array"}
-    if kind =? 118 {
-        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the sum axis is nonnegative");
-        fact_nd_need(n @s 'lt' values[1] rank "the sum axis is below {text}'s rank");
+    if kind =? 118 or kind =? 123 {
+        let op=if nodes[n].sym >? 0 and fns[NdWord(nodes[n].sym)].decl >? 0 {name_of(NdWord(nodes[NdWord(fns[NdWord(nodes[n].sym)].decl)].name))} else {"sum"}
+        fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the {op} axis is nonnegative");
+        fact_nd_need(n @s 'lt' values[1] rank "the {op} axis is below {text}'s rank");
+        if kind =? 123 {
+            let extent=fact_nd_dim(@s values[0] t values[1])
+            let axis_text=wit_text(kid(n 1))
+            if axis_text =? "" {axis_text="axis"}
+            fact_nd_need(n @s 'gt' extent fact_constant(@s 0) "{text}.length[{axis_text}] >? 0");
+        }
         return
     }
     if kind =? 130 or kind =? 131 {
@@ -950,7 +957,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         if fact_bound(s height).hi =? 0 {width=fact_constant(@s 0)}
         return fact_nd_make(n @s [height (if width not=? 0 {width} else {fact_fresh(@s T_INT)})])
     }
-    if kind =? 118 {
+    if kind =? 118 or kind =? 123 {
         let input=ntype(kid(n 0))
         let r=fact_nd_rank(@s values[0] input)
         let rank=fact_bound(s r)

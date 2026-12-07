@@ -190,6 +190,9 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
         fact_nd_names[intern("__nd_1d")]=105
         fact_nd_names[intern("to")]=115
         fact_nd_names[intern("sum")]=118
+        fact_nd_names[intern("mean")]=118
+        fact_nd_names[intern("min")]=123
+        fact_nd_names[intern("max")]=123
         fact_nd_names[intern("dot")]=109
         fact_nd_names[intern("row")]=112
         fact_nd_names[intern("col")]=113
@@ -214,9 +217,13 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
     if kind =? 115 {
         return if nkids(n) =? 2 and not (ownership_decls.length not=? 0 and ownership_fact_type(representation_type(ntype(kid(n 0))))) {kind} else {0}
     }
-    if kind =? 118 {
+    if kind =? 118 or kind =? 123 {
+        if nkids(n) not=? 2 or not is_nd_jo {return 0}
         let input=representation_type(ntype(kid(n 0)))
-        return if nkids(n) =? 2 and is_nd(input) and nd_elem(input) =? T_BOOL and is_nd_jo {kind} else {0}
+        if not is_nd(input) or not is_int(representation_type(ntype(kid(n 1)))) {return 0}
+        if not effect_share(nd_elem(input)) {return 0}
+        if ownership_decls.length not=? 0 and ownership_fact_type(input) {return 0}
+        return kind
     }
     if kind =? 119 {return if (nkids(n) =? 1 or nkids(n) =? 2) and is_nd_jo {kind} else {0}}
     if kind =? 17 {return if nkids(n) >=? 2 and nkids(n) <=? 4 and is_nd_jo {kind} else {0}}
@@ -369,7 +376,7 @@ nd_query_reads_only=(n:NdQueryWord):>bool=>{
         let cell=telem(representation_type(telem(representation_type(ntype(kid(n 0))))))
         return not ownership_type(cell) and effect_share(cell)
     }
-    if k =? 142 or k =? 118 or k >=? 4 and k <=? 16 or k >=? 100 and k <=? 105 or k >=? 114 and k <=? 117 or k >=? 120 and k <=? 122 or k =? 130 or k =? 131 or k =? 140 or k =? 141 or k =? 150 or k =? 154 or k =? 155 {return true}
+    if k =? 142 or k =? 118 or k =? 123 or k >=? 4 and k <=? 16 or k >=? 100 and k <=? 105 or k >=? 114 and k <=? 117 or k >=? 120 and k <=? 122 or k =? 130 or k =? 131 or k =? 140 or k =? 141 or k =? 150 or k =? 154 or k =? 155 {return true}
     k =? 110 and effect_share(nd_elem(representation_type(ntype(kid(n 0)))))
 }
 
