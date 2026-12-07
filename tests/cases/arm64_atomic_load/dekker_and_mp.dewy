@@ -1,0 +1,96 @@
+# modes: native native-release
+# Dekker store-buffering and message-passing spin-load tests.
+# Exercises seq_cst ordering and ensures Atomic.load does not LL/SC-livelock on ARMv8.0.
+$runtime_checks
+
+Record4:type = [a:int64 b:int64 c:int64 d:int64]
+
+main = () => {
+    let x = atomic(0)
+    let y = atomic(0)
+    let r1 = atomic(-1)
+    let r2 = atomic(-1)
+    let go = atomic(0)
+    let done1 = atomic(0)
+    let done2 = atomic(0)
+    let stop = atomic(0)
+    let violations = atomic(0)
+    let rounds:int64 = 4000
+
+    concurrent {
+        spawn {
+            let round:int64 = 1
+            loop true {
+                loop go.load <? round {
+                    if stop.load not=? 0 break
+                }
+                if stop.load not=? 0 break
+                x.store(1)
+                r1.store(y.load)
+                done1.store(round)
+                round += 1
+            }
+        }
+        spawn {
+            let round:int64 = 1
+            loop true {
+                loop go.load <? round {
+                    if stop.load not=? 0 break
+                }
+                if stop.load not=? 0 break
+                y.store(1)
+                r2.store(x.load)
+                done2.store(round)
+                round += 1
+            }
+        }
+        spawn {
+            loop round in [1..rounds + 1) {
+                x.store(0)
+                y.store(0)
+                r1.store(-1)
+                r2.store(-1)
+                go.store(round)
+                loop done1.load <? round {}
+                loop done2.load <? round {}
+                if r1.load =? 0 and r2.load =? 0 {
+                    violations.add(1);
+                }
+            }
+            stop.store(1)
+        }
+    }
+
+    let slot = mutex<Record4>(Record4[0 0 0 0])
+    let ready = atomic(0)
+    let ack = atomic(0)
+    let mp_bad = atomic(0)
+    concurrent {
+        spawn {
+            loop r in [1..rounds + 1) {
+                {
+                    let s = @(slot.lock())
+                    s.a = r
+                    s.b = r * 2
+                    s.c = r * 3
+                    s.d = r * 4
+                }
+                ready.store(r)
+                loop ack.load <? r {}
+            }
+        }
+        spawn {
+            loop r in [1..rounds + 1) {
+                loop ready.load <? r {}
+                {
+                    let s = @(slot.lock())
+                    if s.a not=? r or s.b not=? r * 2 or s.c not=? r * 3 or s.d not=? r * 4 {
+                        mp_bad.add(1);
+                    }
+                }
+                ack.store(r)
+            }
+        }
+    }
+    printl"dekker={violations.load} mp={mp_bad.load}"
+}
