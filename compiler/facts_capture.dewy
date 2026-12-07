@@ -33,7 +33,7 @@ from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_c
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
 from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
-from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
+from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
@@ -91,6 +91,26 @@ from p"witness.jo" import (WitSide wit_obligation)
 from p"witness_ops.dewy" import (wit_string_guard wit_assertion wit_fail wit_index wit_operation wit_side wit_slice)
 from p"node_store.dewy" import (node_aux2 node_op node_sval)
 
+
+let fact_args_len_id:int64=0
+let fact_args_len_owner:int64=0
+fact_args_length_term=(@s:FactState):>int64=>$unsafe {
+    if fact_args_len_owner not=? fact_owner or fact_args_len_id <=? 0 or fact_args_len_id >=? fact_terms.length or fact_terms.ptr[fact_args_len_id].origin not=? -77 {
+        fact_args_len_owner=fact_owner
+        fact_args_len_id=fact_new(@s FactBound(0 fact_length_max()) FactTerm(origin=-77 type=T_INT))
+    } else if fact_bound(s fact_args_len_id).wide {
+        fact_add_value(@s fact_args_len_id FactBound(0 fact_length_max()))
+    }
+    fact_args_len_id
+}
+# `args()` returns a fresh array of the process's constant argument list, so every
+# call in a function shares one immutable length term. O(1).
+fact_args_result=(n:CaptureWord @s:FactState):>CaptureWord=>$unsafe {
+    let len_id=fact_args_length_term(@s)
+    let fresh=fact_new(@s FactBound() FactTerm(type=ntype(n)))
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(fresh (-1) false len_id))}
+    fresh
+}
 
 # Bind Jo-owned write places once. Recursive calls never copy this shared state.
 let capture_comprehension_sources:ptr<dict<int64 int64>>=$unsafe (uint64(0) as ptr<dict<int64 int64>>)
@@ -2389,6 +2409,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         let pattern=fact_project(@s values[1] (-1) false T_INT)
         return fact_new(@s fact_domain(T_BOOL) FactTerm(a=length b=pattern origin=n))
     }
+    if fact_args_call(n) {return fact_args_result(n @s)}
     if fact_empty_array_call(n) {
         let t=fact_type(ntype(kid(n 0)))
         let length=if types.ptr[t].kind =? 'fixed' {fact_constant(@s fixed_len(t))} else {fact_project(@s values[0] (-1) false T_INT)}
