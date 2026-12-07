@@ -321,9 +321,26 @@ dc_analyze=():>void=>{
     let send_decider:dict<string int64>=[]
     let recv_decider:dict<string int64>=[]
     dc_peer_deciders(@send_decider @recv_decider)
+    let filler_owner:dict<string int64>=[]
+    let unresolved_filler=false
+    loop a in [0..dc_actors.length) {
+        let multi=dc_actors[a].multi
+        loop e in dc_actors[a].events {
+            if e.kind not=? 1 and e.kind not=? 6 {continue}
+            let exact_f=(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
+            if not exact_f {
+                unresolved_filler=true
+                continue
+            }
+            let k=dl_key(e.loc)
+            if multi {filler_owner[k]=-2}
+            else {dc_mark_decider(@filler_owner k a);}
+        }
+    }
     loop a in [0..dc_actors.length) {
         let actor=dc_actors[a]
-        loop e in actor.events {
+        loop i in [0..actor.events.length) {
+            let e=actor.events[i]
             if e.kind not=? 1 and e.kind not=? 2 {continue}
             let exact=(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
             if not exact and dl_report_warn(e.site) {
@@ -333,7 +350,8 @@ dc_analyze=():>void=>{
             let qt=dc_loc_types.get(key) ?? 0
             let unknown_hit=dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
             let peer_decided=exact and (if e.kind =? 1 {dc_has_peer(send_decider key a)} else {dc_has_peer(recv_decider key a)})
-            if not peer_decided and (unknown_hit or dc_attempts.has(key)) and dl_report_warn(e.site) {
+            let fits_cap=exact and e.kind =? 1 and dc_complete and not unresolved_filler and not unknown_hit and (filler_owner.get(key) ?? -2) =? a and dc_send_waits(a key i true) =? 0
+            if not peer_decided and not fits_cap and (unknown_hit or dc_attempts.has(key)) and dl_report_warn(e.site) {
                 dl_undecided(e.site "queue wait on {dl_name(e.loc)} after non-waiting attempts: the compiler cannot prove the queue's occupancy or that an attempt succeeds; it may wait forever")
             }
         }
