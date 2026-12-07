@@ -36,7 +36,7 @@ from p"facts_library.dewy" import (fact_array_extremum fact_chosen fact_chosen_c
 from p"integer_conversions.dewy" import (integer_constant)
 from p"facts_lifecycle.dewy" import (fact_owner_value fact_parallel_count_check fact_parallel_range_call fact_refinements_unreachable fact_scope_exit)
 from p"facts_loops.dewy" import (fact_array_contracts fact_array_element fact_generator_call fact_loop_body fact_loop_bound_demands fact_loop_bound_entry fact_loop_bounds fact_loop_prepare fact_while)
-from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
+from p"facts_maps.dewy" import (fact_arena_active fact_arena_apply_array_read fact_arena_apply_map_read fact_arena_assume fact_arena_close fact_arena_has_live fact_arena_is_arena fact_arena_open fact_arena_record_array_store fact_arena_record_push fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_frames fact_key_push_open fact_key_push_record fact_key_push_round_reset fact_key_push_verify_while fact_map_val_close fact_map_val_open fact_map_val_round_reset fact_map_builtin_key fact_ensured_close fact_keys_copy fact_keys_element fact_map_bounded fact_map_bounded_call fact_map_call fact_map_check fact_map_clear fact_map_clear_call fact_map_entry fact_map_insert_call fact_map_reserve_call fact_map_key fact_literal_coverage fact_map_total fact_map_literal fact_map_member fact_map_of fact_map_optional fact_map_position fact_map_receiver fact_map_snapshot fact_map_snapshot_call fact_map_store fact_map_store_call fact_map_value_refined fact_reflexive_key fact_snapshot_length)
 from p"facts_members.dewy" import (fact_member_block fact_member_literal)
 from p"facts_numeric.dewy" import (fact_abs fact_abs_call fact_bitwise fact_divisor fact_extremum fact_extremum_call fact_floor fact_floor_unsigned fact_mod_call fact_power_call fact_power_check fact_rational_constructor fact_rational_divmod fact_rational_made fact_rational_promotion fact_rational_zero_test fact_shift_obliged)
 from p"facts_pools.dewy" import (fact_pool_call fact_pool_capture)
@@ -44,7 +44,7 @@ from p"facts_membership.dewy" import (mem_pass_exit mem_passing mem_capture mem_
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_divisor fact_probe_index fact_probe_record)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first)
-from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
+from p"facts_pushes.dewy" import (fact_apply_unit_counters fact_text_shape fact_literal_collection_length fact_counted_lengths fact_counted_pushes fact_counted_sums fact_growing_lengths fact_growing_pushes fact_iterate fact_push_any fact_push_close fact_push_open fact_push_record fact_scaled_lengths fact_scaled_pushes fact_store_close fact_store_frames fact_store_open fact_store_record fact_sum_body fact_sum_units)
 from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnegative fact_range fact_range_assumed fact_range_first fact_range_memberships fact_refinement_covers fact_step_check)
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
@@ -733,6 +733,7 @@ fc_index=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             }
             let element=fact_keys_element(@s base fact_project(@s base index true CaptureWord(types.ptr[t].elem)))
             if fact_array_contracts {fact_array_element(@s base element)}
+            if fact_arena_active {fact_arena_apply_array_read(@s n CaptureWord(nodes.ptr[n].a) element)}
             return element
         }
         return fact_unmodeled(@s n 'unsupported')
@@ -1043,6 +1044,9 @@ fc_assign=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     capture_route_reuse[0]=outer_reuse
     if fact_store_frames.length >? 0 and route.selectors.length =? 1 and route.elements[0] {
         fact_store_record(n @s route.root r)
+    }
+    if fact_arena_active and route.selectors.length =? 1 and route.elements[0] {
+        fact_arena_record_array_store(n @s route.root r)
     }
     fact_store_route(@s route r n op =? 'assign')
     return r
@@ -1465,6 +1469,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let stores=fact_store_open(n @s)
     let key_pushes=fact_key_push_open(n @s)
     let map_vals=fact_map_val_open(n @s)
+    let arenas=(not (indexed or mapped) or fact_push_any) and fact_arena_open(n @s)
     let iterated=indexed and fact_iterate(n @s false base 0 0 [pushes... growers...] sums)
     if not iterated {
         fact_changes(n @s n)
@@ -1476,6 +1481,26 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let prep=if indexed {FACT_PREP_INDEXED} else if mapped {FACT_PREP_MAPPED} else {FACT_PREP_CAPTURE}
     if indexed and s.live and mem_wanted() {fact_range_memberships(n pre @s 0 0 prep base [pushes... growers...])}
     pre=FactState(live=false)
+    if arenas and not fact_loop_exhausted {
+        loop attempt in [0..3) {
+            if not fact_arena_has_live() or fact_loop_exhausted {break}
+            let spec=s
+            fact_loop_prepare(n @spec prep base [pushes... growers...])
+            fact_arena_assume(@spec)
+            fact_arena_round_reset()
+            let outer_spec=fact_speculating
+            let prev_bo=ft_set_back_only(true)
+            fact_speculating += 1
+            fact_loop_body(n @spec);
+            spec=FactState(live=false)
+            ft_set_back_only(prev_bo);
+            fact_speculating=outer_spec
+            if fact_loop_exhausted or not fact_arena_verify_round() {break}
+        }
+        if not fact_loop_exhausted {fact_arena_assume(@s)}
+        else {fact_arena_close(n @s false); arenas=false}
+        fact_arena_round_reset()
+    }
     let bounded=demands.length >? 0 and fact_loop_bounds(n @s demands prep base 0 0 [pushes... growers...])
     let after=s
     let body=s
@@ -1522,6 +1547,7 @@ fc_loop=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if stores {fact_store_close(n @s)}
     if key_pushes {fact_key_push_close(n @s)}
     if map_vals {fact_map_val_close(n @edges.back has_exits @s)}
+    if arenas {fact_arena_close(n @s true)}
     fact_growing_lengths(@s growers)
     if pushes.length >? 0 or scaled.length >? 0 or units.length >? 0 {
         let t=fact_type(ntype(CaptureWord(nodes.ptr[n].a)))
@@ -1971,6 +1997,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         }
         if id =? IN.push and fact_push_frames.length >? 0 {fact_push_record(n @s position)}
         if id =? IN.push and fact_key_push_frames.length >? 0 {fact_key_push_record(n @s position)}
+        if id =? IN.push and fact_arena_active {fact_arena_record_push(n @s a position)}
         let route=fact_route(a @s)
         let base=fact_route_last(@s route)
         let length=fact_project(@s base (-1) false T_INT)
@@ -1986,6 +2013,7 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             let at=fact_type(ntype(a))
             let et=if types.ptr[at].kind =? 'array' and tkind(CaptureWord(types.ptr[at].elem)) =? 'refined' {CaptureWord(types.ptr[at].elem)} else {ntype(n)}
             result=fact_project(@s base last true et)
+            if fact_arena_active {fact_arena_apply_array_read(@s n a result)}
         }
         let size=fact_new(@s FactBound(0 fact_length_max() reason='write' witness=n))
         if id =? IN.clear {size=fact_constant(@s 0)}
@@ -2011,7 +2039,8 @@ fc_intrinsic=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 fact_difference(@s length size (CaptureWord(0) - delta) n)
             }
             # (in a loop, an insertion's row only says it grew: a head keeps a length the backedge
-            # holds at least at entry's, fact_loop_shape)
+            # holds at least at entry's, fact_loop_shape; active arenas need strict `<` for `idx = a.length; a.push(...)`)
+            else if delta =? 1 and fact_arena_active and fact_arena_is_arena(a) {fact_difference(@s length size (-1) n)}
             else if old.lo not=? old.hi and delta >? 0 and fact_incident(s length) >=? 0 {fact_difference(@s length size 0 n)}
             # (a sibling bound's elements stay below a length that only grew, though it was a constant)
             else if old.lo =? old.hi and delta >? 0 and ref_self_active {fact_difference(@s length size 0 n)}
@@ -2576,6 +2605,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
             if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-3) false member))}
             if ref_self_active {ref_sib_map_read(@s values[0] result n)}
             if refine_active {fact_map_value_refined(@s n result)}
+            if fact_arena_active {fact_arena_apply_map_read(@s n kid(n 0) result true)}
             return result
         }
         if map >? 3 or not builtin {fact_path_call_effects(n @s)}
@@ -2584,6 +2614,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         if map =? 2 {
             let entry=fact_map_entry(@s n (if builtin {before} else {fact_map_receiver(@s n values[0])}) values[1])
             if ref_self_active {ref_sib_map_read(@s values[0] entry n)}
+            if fact_arena_active {fact_arena_apply_map_read(@s n kid(n 0) entry false)}
             return entry
         }
         # (the entry is there now, in d's value after the change, and so is
@@ -2606,6 +2637,7 @@ fc_call_lib_pre=(n:CaptureWord @s:FactState @values:array<int64>):>int64=>$unsaf
         let other=fact_new(@s fact_domain(ntype(n) 'missing' n) FactTerm(type=ntype(n)))
         if ref_self_active and (map =? 4 or map =? 6) {ref_sib_map_read(@s values[0] other n)}
         if refine_active and (map =? 4 or map =? 6) {fact_map_value_refined(@s n other)}
+        if fact_arena_active and (map =? 4 or map =? 6) {fact_arena_apply_map_read(@s n kid(n 0) other (map =? 6))}
         return other
     }
     let zero_test=fact_rational_zero_test(n)
@@ -2660,6 +2692,11 @@ fc_call_struct_ctor=(n:CaptureWord @s:FactState values:array<int64>):>int64=>$un
     if fact_heap_type(ntype(n)) and values.length >=? 1 and s.projections.length <? FACT_CAP {
         let items=if kid(n 0) =? 0 {fact_constant(@s 0)} else {fact_project(@s values[0] (-1) false T_INT)}
         fact_add_projection(@s FactProjection(result (-1) false items))
+    }
+    if nv =? 6 and is_map_type(fact_type(ntype(n))) and s.projections.length <? FACT_CAP {
+        let all_default=true
+        loop i in [CaptureWord(0)..nv) {if kid(n i) not=? 0 {all_default=false; break}}
+        if all_default {fact_add_projection(@s FactProjection(result (-1) false fact_constant(@s 0)))}
     }
     result
 }

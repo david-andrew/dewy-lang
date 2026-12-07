@@ -1453,6 +1453,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
         return
     }
     let kp=fact_key_push_open(n @entry)
+    let arenas=fact_arena_open(n @entry)
     let settled=false
     let prev_try_active=fact_try_active
     let prev_try_aborted=fact_try_aborted
@@ -1461,9 +1462,9 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let prev_saw_ra=fact_try_saw_rassert
     let prev_exr_imp=fact_try_exr_imprecise
     let prev_unprov=fact_try_saw_unproven
-    let pol=if outer =? 0 and not kp {dir_policy(nodes.ptr[n].pos)} else {-1}
+    let pol=if outer =? 0 and not kp and not arenas {dir_policy(nodes.ptr[n].pos)} else {-1}
     let allow_rt=pol =? DIR_RUNTIME and not effect_panics_demanded and not dir_obligations and not ide_on and (fact_deferred.length =? 0 or not fact_deferred.has(fact_owner)) and exact_shader_owners.length =? 0
-    let can_try=outer =? 0 and not prev_try_aborted and not kp and (pol =? DIR_STATIC or allow_rt) and nodes.ptr[cond].kind not=? 'or_' and fact_summary_owner =? 0 and fact_summary_field =? 0 and not fact_probe_on and not fact_query and not wit_collect and not wit_measure and not dir_obligations and not ide_on and not fact_member_shared and not fact_precond_collecting and not fact_precond_armed and not ownership_fact_cleanup and ownership_decls.length =? 0 and not proof_active and not (result_active and fact_owner >? 0 and result_contracts.has(LoopWord(fns.ptr[fact_owner].decl))) and loan_owners.length =? 0 and not mem_passing(fact_owner) and not dir_floats_any and ff_conversions.length =? 0 and nd_mutable_signatures.length =? 0 and wi_fact_requests.length =? 0 and not exact_measure_on and (fact_owner >=? exact_rep_owners.length or not exact_rep_owners.ptr[fact_owner]) and not ref_self_active
+    let can_try=outer =? 0 and not prev_try_aborted and not kp and not arenas and (pol =? DIR_STATIC or allow_rt) and nodes.ptr[cond].kind not=? 'or_' and fact_summary_owner =? 0 and fact_summary_field =? 0 and not fact_probe_on and not fact_query and not wit_collect and not wit_measure and not dir_obligations and not ide_on and not fact_member_shared and not fact_precond_collecting and not fact_precond_armed and not ownership_fact_cleanup and ownership_decls.length =? 0 and not proof_active and not (result_active and fact_owner >? 0 and result_contracts.has(LoopWord(fns.ptr[fact_owner].decl))) and loan_owners.length =? 0 and not mem_passing(fact_owner) and not dir_floats_any and ff_conversions.length =? 0 and nd_mutable_signatures.length =? 0 and wi_fact_requests.length =? 0 and not exact_measure_on and (fact_owner >=? exact_rep_owners.length or not exact_rep_owners.ptr[fact_owner]) and not ref_self_active
     let demands_entry:array<int64>=if can_try {fact_loop_bound_entry(fact_loop_bound_demands(n) @entry)} else {[]}
     let try_on_first=can_try and demands_entry.length =? 0 and ((nodes.ptr[cond].kind =? 'bool_lit' and fact_while_no_const_int(entry)) or fact_while_no_int_locals(entry))
     fact_try_active=false
@@ -1473,8 +1474,9 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     let dummy_s=FactState(live=false)
     let edges=FactLoop()
     let prev_back_only=ft_set_back_only(outer =? 0)
-    loop attempt in [0..2) {
+    loop attempt in [0..3) {
         if kp {fact_key_push_assume(@header)}
+        if arenas {fact_arena_assume(@header)}
         loop iteration in [0..4) {
             if fact_loop_exhausted {break}
             let do_try=can_try and (iteration >=? 1 or try_on_first)
@@ -1574,20 +1576,26 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
                 }
             }
             let body_s=header
-            fact_cond_out(cond @body_s @dummy_s true false true);
             if kp {fact_key_push_round_reset()}
+            if arenas {fact_arena_round_reset()}
+            fact_cond_out(cond @body_s @dummy_s true false true);
             edges=fact_loop_body(n @body_s)
             body_s=FactState(live=false)
             let next=fact_loop_header(@entry edges.back header n true)
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             if kp {fact_key_push_assume(@next)}
+            if arenas {fact_arena_assume(@next)}
             settled=fact_loop_stable(header next)
             if settled {break}
             edges=FactLoop()
             header=next
         }
-        if kp and settled and not fact_loop_exhausted and fact_key_push_verify_while() {
+        let kp_retry=kp and settled and not fact_loop_exhausted and fact_key_push_verify_while()
+        let arena_retry=arenas and settled and not fact_loop_exhausted and fact_arena_verify_round()
+        if kp_retry or arena_retry {
             header=entry
+            if kp {fact_key_push_assume(@header)}
+            if arenas {fact_arena_assume(@header)}
             settled=false
             continue
         }
@@ -1604,6 +1612,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             let next=fact_loop_header(@entry edges.back header n false)
             if text_sums.length >? 0 {fact_counted_bounds(@next text_sums)}
             if kp {fact_key_push_assume(@next)}
+            if arenas {fact_arena_assume(@next)}
             same=fact_loop_stable(header next)
             if not same {header=next}
         }
@@ -1624,6 +1633,7 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             }
             s=fact_join_take(@header @edges.exits n)
             if kp {fact_key_push_close(n @s true)}
+            if arenas {fact_arena_close(n @s true)}
             return
         }
     }
@@ -1644,6 +1654,10 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
             fact_key_push_close(n @header false)
             kp=false
         }
+        if arenas {
+            fact_arena_close(n @header false)
+            arenas=false
+        }
         # Restart at top for every syntactically changing route, then validate
         # normally. Speculative obligation answers are never published.
         header=entry
@@ -1653,8 +1667,10 @@ fact_while=(n:LoopWord @s:FactState):>void=>$unsafe {
     } else {
         entry=FactState(live=false)
     }
+    if arenas {fact_arena_round_reset()}
     s=fact_while_exit_demands(n exit_demands @header)
     if kp {fact_key_push_close(n @s true)}
+    if arenas {fact_arena_close(n @s true)}
 }
 fact_while_exit_demands=(n:LoopWord demands:array<int64> @header:FactState):>FactState=>$unsafe {
     if demands.length >? 0 {fact_loop_bounds(n @header demands FACT_PREP_CONDITION 0 0 0 []);}
@@ -1678,7 +1694,7 @@ fact_while_exit=(n:LoopWord @entry:FactState @header:FactState):>FactState=>$uns
 from p"facts.jo" import (FACT_ACTIVE FACT_MEMBER FACT_PREP_INDEXED FACT_PREP_MAPPED FACT_PREP_RANGE fact_loop_steps fact_slice)
 from p"facts_pushes.dewy" import (fact_carried_assigns fact_counted_bounds fact_counted_sums fact_growing_lengths fact_iteration_body fact_literal_collection_length fact_text_whiles)
 from p"facts_elements.dewy" import (fact_loop_index)
-from p"facts_maps.dewy" import (fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_loop)
+from p"facts_maps.dewy" import (fact_arena_assume fact_arena_close fact_arena_open fact_arena_round_reset fact_arena_verify_round fact_key_push_assume fact_key_push_close fact_key_push_open fact_key_push_round_reset fact_key_push_verify_while fact_map_loop)
 from p"refine_siblings.dewy" import (ref_sib_loop_elements)
 from p"facts_slice_prep.dewy" import (fact_slice_flags)
 from p"facts_routes.dewy" import (fact_route fact_route_last)
