@@ -930,7 +930,25 @@ ff_eval_pure=(n:FloatWord):>FR=>$unsafe {
         let a=ff_eval_pure(FloatWord(nodes.ptr[n].a))
         return FR((-a.hi) (-a.lo))
     }
-    if k =? 'conv' {return ff_eval_pure(FloatWord(nodes.ptr[n].a))}
+    if k =? 'conv' {
+        if nodes.ptr[n].aux =? int32(int64(CV.int2float)) {
+            let known=ff_integer_bounds.get(n)
+            if known not=? none and not ff_may_inf(known) {return known}
+            let a=FloatWord(nodes.ptr[n].a)
+            let ak=nodes.ptr[a].kind
+            if ak =? 'int_lit' {return FR(float64(nodes.ptr[a].ival) float64(nodes.ptr[a].ival))}
+            if ntype(a) not=? T_MATH_INT and is_int(ntype(a)) {
+                let st=refine_storage(a ntype(a))
+                let b=ref_interval(st fact_domain(st))
+                let is_u64=fact_type(st) =? T_U64
+                let lo=if b.lo =? FACT_MIN and is_u64 {-18446744073709551616.0} else {float64(b.lo)}
+                let hi=if b.hi =? FACT_MAX and is_u64 {18446744073709551616.0} else {float64(b.hi)}
+                if FloatWord(types.ptr[prune(ntype(n))].bits) =? 32 {return FR(float64(float32(lo)) float64(float32(hi)))}
+                return FR(lo hi)
+            }
+        }
+        return ff_eval_pure(FloatWord(nodes.ptr[n].a))
+    }
     let l=ff_local(n)
     if l >? 0 {
         let r=ff_env.get(l)
