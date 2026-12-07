@@ -24,6 +24,24 @@ import_wt=(t0:WasmWord):>WasmWord=>$unsafe {
     if k =? 'int_' and WasmWord(types.ptr[t].bits) =? 64 {return WT_I64}
     WT_I32
 }
+import_ret_norm=(t0:WasmWord):>WasmWord=>$unsafe {
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'bool_' {return 5}
+    if k =? 'int_' {
+        let b=WasmWord(types.ptr[t].bits)
+        if types.ptr[t].sign {
+            if b =? 32 {return 1}
+            if b =? 16 {return 2}
+            if b =? 8 {return 3}
+        }
+        else {
+            if b =? 16 {return 4}
+            if b =? 8 {return 5}
+        }
+    }
+    0
+}
 is_import=(lf:WasmWord):>bool=>$unsafe {
     let l=lfuncs.ptr[lf]
     l.kind =? LK_INST and fns.ptr[l.inst].decl not=? 0 and has_flag(WasmWord(fns.ptr[l.inst].decl) NF_EXTERN)
@@ -57,7 +75,10 @@ wasm_module=(inits:array<int64> main_lf:WasmWord frame_lf:WasmWord):>array<uint8
             abi.signed.push(types.ptr[tt].kind =? 'int_' and types.ptr[tt].sign)
         }
         let rt=WasmWord(fns.ptr[inst].ret)
-        if tkind(rt) not=? 'void_' {abi.ret=import_wt(rt)}
+        if tkind(rt) not=? 'void_' {
+            abi.ret=import_wt(rt)
+            abi.ret_norm=import_ret_norm(rt)
+        }
         wm_abi.ptr[lf]=abi
     }
     wasm_user_pos=fill(false ir_positions.length)

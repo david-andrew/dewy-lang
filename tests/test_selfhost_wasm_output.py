@@ -29,6 +29,7 @@ struct WasmABI:
     params: int[]
     ret: int = -1
     signed: bool[]
+    ret_norm: int = 0
 nodes: Node[]
 types: TypeInfo[]
 fns: FnInst[]

@@ -25,6 +25,7 @@ const INF_POS = 1 << 60
 const RO_BASE = 1024
 let wasm_import_params:array<array<int64>>=[]
 let wasm_import_results:array<int64>=[] # -2: internal; -1: void import; otherwise wasm type
+let wasm_import_ret_norm:array<int64>=[] # 0: u32/ptr, 1: s32, 2: s16, 3: s8, 4: u16, 5: u8/bool
 let wasm_grow:array<bool>=[]
 let wasm_user_pos:array<bool>=[]
 let wasm_mt_active_off=0
@@ -406,7 +407,31 @@ call_result=(ins:Ins lf:int64):>void=>$unsafe {
         let rt=results[lf]
         if rt not=? -1 {
             if rt =? WT_I32 {
-                to_i64_from_i32()
+                let rn=if lf <? wasm_import_ret_norm.length {wasm_import_ret_norm.ptr[lf]} else {0}
+                if rn =? 1 {
+                    op(0xAC)
+                }
+                else if rn =? 2 {
+                    op(0xAC)
+                    op(0xC3)
+                }
+                else if rn =? 3 {
+                    op(0xAC)
+                    op(0xC2)
+                }
+                else if rn =? 4 {
+                    to_i64_from_i32()
+                    i64c(0xFFFF)
+                    op(0x83)
+                }
+                else if rn =? 5 {
+                    to_i64_from_i32()
+                    i64c(0xFF)
+                    op(0x83)
+                }
+                else {
+                    to_i64_from_i32()
+                }
             }
             if d >=? 0 {
                 lset(d)
