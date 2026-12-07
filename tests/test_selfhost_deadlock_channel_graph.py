@@ -39,6 +39,8 @@ dc_attempts: {str: bool}
 dc_cancelable_groups: {str: bool}
 dc_ends: {str: bool}
 dc_unknown_attempt = false
+dc_unknown_attempt_types: {int: bool}
+dc_loc_types: {str: int}
 dc_warned: {int: bool}
 collects = 0
 dc_collect_double = (): collects += 1
@@ -86,7 +88,7 @@ event = (kind: int, loc: DlLoc, site: int, times: int = 1, branch: bool = false)
 clear = ():
     dc_actors = []; dc_edges = []; dc_edge_at = {}; events = []; err_notes = []
     dc_precise = true; dc_complete = true; dc_exclusive = {}; dc_attempts = {}
-    dc_cancelable_groups = {}; dc_ends = {}; dc_unknown_attempt = false; dc_warned = {}
+    dc_cancelable_groups = {}; dc_ends = {}; dc_unknown_attempt = false; dc_unknown_attempt_types = {}; dc_loc_types = {}; dc_warned = {}
 main = ():
     a = DlLoc(2, node(.vardecl), 1, "", true); nodes[a.id].name = 1
     b = DlLoc(2, node(.vardecl), 1, "", true); nodes[b.id].name = 2

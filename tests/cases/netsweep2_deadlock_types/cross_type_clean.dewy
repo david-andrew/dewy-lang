@@ -1,0 +1,50 @@
+# modes: native native-release
+# Unresolved try_send on Channel<string> must not taint waits on Channel<int64>,
+# Mpmc<int64>, or SpscReceiver<int64>.
+main = ():>void => {
+    let nums = channel<int64>(4)
+    let mq = mpmc<int64>(4)
+    let [tx rx] = spsc<int64 4>().split
+    let map:dict<int64 Channel<string>> = []
+    map[1] = channel<string>(4)
+    let got_num:int64 = 0
+    let got_mpmc:int64 = 0
+    let got_spsc:int64 = 0
+
+    concurrent {
+        spawn {
+            nums.send(10) or_throw
+            nums.close()
+        }
+        spawn {
+            mq.send(20) or_throw
+            mq.close()
+        }
+        spawn {
+            tx.send(30) or_throw
+            tx.close()
+        }
+        spawn {
+            loop {k ch} in map { ch.try_send("hi-{k}"); }
+        }
+        loop true {
+            let v = nums.receive
+            if v is? Closed break
+            if v is? Canceled break
+            got_num = v
+        }
+        loop true {
+            let v = mq.receive
+            if v is? Closed break
+            if v is? Canceled break
+            got_mpmc = v
+        }
+        loop true {
+            let v = rx.receive
+            if v is? Closed break
+            if v is? Canceled break
+            got_spsc = v
+        }
+    }
+    printl"cross_type num={got_num} mpmc={got_mpmc} spsc={got_spsc}"
+}

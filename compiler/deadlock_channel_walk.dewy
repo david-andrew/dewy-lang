@@ -1,17 +1,35 @@
 $runtime_checks
 
-from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_trips dc_precise dc_closes dc_attempts dc_unknown_attempt dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors)
+from p"deadlock.jo" import (DlLoc DlHeld DcPermit dc_permits DcEvent DcSpawn DcActor dc_count DC_EVENTS DC_ACTORS DC_DEPTH dc_complete dc_loops dc_held dc_ev dc_branch dc_trips dc_precise dc_closes dc_attempts dc_unknown_attempt dc_unknown_attempt_types dc_loc_types dc_smod dc_ends dc_pending dc_ffns dc_fcalls dc_multi dc_cancels dl_relevant dc_actors)
 from p"deadlock_channels.dewy" import (dc_loc dc_chan_call dc_trip_count dc_wait_set dc_wait_source dc_propagate_inner dc_reserve_call dc_strip dc_protocols)
 from p"deadlock_locations.dewy" import (dl_receiver dl_key dl_line)
 from p"deadlock_walk.dewy" import (dl_lock_call dl_fn_arg)
 from p"ast.jo" import (nodes kids kids2 kid nkids)
 from p"ast_rest.dewy" import (written_args)
 from p"check.jo" import (fns init_fns main_fn)
+from p"expression_types.dewy" import (ntype)
+from p"refine_metadata.dewy" import (representation_type)
+from p"types.jo" import (struct_targ tkind types)
 from p"util.jo" import (name_of pos_in_lib files pos_file)
 from p"lower_helpers.dewy" import value_helper_calls
 from p"isolation_ops.dewy" import isolation_children
 
 ChannelWalkWord:type=int64<overflow='wrap'>
+# Canonical queue type key for a channel/mpmc/spsc call (0 if unknown).
+# SpscSender<T> and SpscReceiver<T> share the same negative key -(T + 1) so
+# an unresolved attempt on one end still taints waits on the matching end.
+dc_queue_type=(n:ChannelWalkWord):>int64=>$unsafe {
+    if n <=? 0 or nkids(n) =? 0 {return 0}
+    let r=dc_strip(kid(n 0))
+    if r =? 0 {return 0}
+    let t=representation_type(ntype(r))
+    if t <=? 0 or tkind(t) not=? 'struct_' {return 0}
+    if ChannelWalkWord(fns.ptr[ChannelWalkWord(nodes.ptr[n].sym)].mod) =? dc_smod {
+        let elem=representation_type(struct_targ(ChannelWalkWord(types.ptr[t].st) 0))
+        return if elem >? 0 {-(elem + 1)} else {0}
+    }
+    t
+}
 dc_event=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord):>void=>dc_event_at(kind loc site dc_branch >? 0)
 dc_event_at=(kind:ChannelWalkWord loc:DlLoc site:ChannelWalkWord branch:bool):>void=>{
     dc_count=ChannelWalkWord(dc_count) + 1
@@ -251,12 +269,18 @@ dc_call=(n:ChannelWalkWord):>void=>$unsafe {
     if op >? 0 {
         loop i in [1..nkids(n)) {dc_walk(kid(n i))}
         let loc=dc_loc(kid(n 0))
-        if fns.ptr[ChannelWalkWord(nodes.ptr[n].sym)].mod =? dc_smod {dc_ends[dl_key(loc)]=true}
+        let key=dl_key(loc)
+        let qt=dc_queue_type(n)
+        if qt not=? 0 {dc_loc_types[key]=qt}
+        if fns.ptr[ChannelWalkWord(nodes.ptr[n].sym)].mod =? dc_smod {dc_ends[key]=true}
         if loc.root =? 0 or not loc.exact or loc.route.length >? 0 or loc.root not=? 2 and loc.root not=? 1 {dc_precise=false}
         if op =? 3 {dc_closes=true}
         if op =? 6 or op =? 7 {
-            dc_attempts[dl_key(loc)]=true
-            if loc.root not=? 1 and loc.root not=? 2 or not loc.exact or loc.route.length >? 0 {dc_unknown_attempt=true}
+            dc_attempts[key]=true
+            if loc.root not=? 1 and loc.root not=? 2 or not loc.exact or loc.route.length >? 0 {
+                if qt not=? 0 {dc_unknown_attempt_types[qt]=true}
+                else {dc_unknown_attempt=true}
+            }
         }
         dc_event(op loc pos)
         return
