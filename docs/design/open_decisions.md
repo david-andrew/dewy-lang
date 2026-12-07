@@ -26,6 +26,7 @@
   - D31 Q2: `$program.time_zone*` settings under your entry-point rule;
   - D31 Q6: the prefix (`strict_`, `try_`, or per function);
   - D49 Q1, Q2: `end` and `new` as field names; a `=>` body that is one assignment.
+  - D67 Q2: `text.find(part)` matches only at grapheme boundaries, so `line[eq + 1..]` after a find proves;
   - D68 Q2: plain `and`/`or`/`xor`/`not` on same-shape bool arrays work element by element (today only `not m` does);
 - **(b) New syntax or surface:**
   - D44 Q3: `$until_others_finish` for work that shouldn't keep its group alive;
@@ -2556,6 +2557,19 @@ It gives a group of two texts, before and after the first `sep`, or `Missing` (t
 
 - **Rec:** yes. It came up in 3 of 12 programs in the proof-burden round and 4 of 15 in the latest AoC sweep. Rust has the same name and meaning. **Unblocks:** "this line has two parts" as one handled step. **Reversible:** yes, a library addition.
 - **Tested cold** (three readers): `split_once` read correctly by all three, both for what it returns and for failing when the separator is missing (confidence 3–4); `split_at_first` also read correctly (3). Dropped: `partition` and `cut`, which readers took for Python's and Go's forms that never fail; `split_first`, `split_pair` and `split2` read less reliably.
+
+#### Q2 (a). `find` matches only whole graphemes
+
+```dewy
+eq = line.find("=") or_throw
+value = line[eq + 1..]        # proven: a match ends at or before the last grapheme
+"\u0600=".find("=")           # Missing: "=" is inside the cluster "\u0600=" (today: 1, the length)
+```
+
+Today `find` can match inside a grapheme cluster, as LANGUAGE.md documents (`"e\u0301".find("\u0301")` is 1, the length). Then `line[eq + 1..]` can't be proven in bounds, so the common "find, then slice after it" needs a guard. Matching only where both ends of the match are grapheme boundaries makes it prove.
+
+- **Rec:** yes. Swift does the same, and it matches how Dewy indexes text (by grapheme). `text.byte_slice` and `text as array<uint8>` still search bytes. **Unblocks:** `line[eq + 1..]` and `tmpl[open + 2..]` with no guard (an everyday-scripts sweep hit both). **Reversible:** yes.
+- **Against:** a search for a combining mark alone (`"\u0301"`) no longer finds it inside `"e\u0301"`; that needs the bytes or the code points.
 
 Dogfooded in the proof-burden round (programs 06–08) and the third AoC sweep. Cold read and evidence: [proposals/split-once/round1.md](proposals/split-once/round1.md).
 
