@@ -28,7 +28,7 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAP
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
-from p"ast.jo" import (NF_COMPREHENSION NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
+from p"ast.jo" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
 from p"types.jo" import (T_F32 T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
 from p"type_ops.dewy" import (fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
@@ -1213,8 +1213,9 @@ gen_direct_call=(f:LGWord args:array<int64> order:array<int64>=[] call_node:LGWo
     let snaps=arg_snapshots.length
     call_args(args fns.ptr[f].ptypes inst_mutmask(f) @argv f order);
     if refine_active {refine_gen_args(args argv if vc(ret) =? VC_AGG {1} else {0} inst_mutmask(f));}
-    # (a `$export` function takes a string as C's `char *`, as C calls it: lower_functions.dewy)
-    if fns.ptr[f].cabi and fns.ptr[f].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LGWord(fns.ptr[f].decl)].pos)].is_dewy {
+    # (a `$export` function takes a string as C's `char *`, as C calls it: lower_functions.dewy;
+    # a wasm32 `$extern` has no native thunk, so the call site passes `char *` directly too)
+    if fns.ptr[f].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LGWord(fns.ptr[f].decl)].pos)].is_dewy and (fns.ptr[f].cabi or target_wasm and has_flag(LGWord(fns.ptr[f].decl) NF_EXTERN)) {
         let base=if vc(ret) =? VC_AGG {1} else {0}
         loop i in [0..fns.ptr[f].ptypes.length) {
             if tkind(fns.ptr[f].ptypes.ptr[i]) =? 'str_' {argv.ptr[base + i]=e_call1(rt("__c_str") argv.ptr[base + i] VI)}

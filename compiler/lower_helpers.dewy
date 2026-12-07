@@ -8,7 +8,7 @@ from p"lower_scalars.dewy" import (vec_comps)
 from p"lower_storage.dewy" import (V rc_assume_mt rc_assume_st release_expanded st_rc_only arr_len blk box_val br_to brif_to copy_at drop_at els endc env_guard env_guarded field_store_type hdr_load hdr_store iff is_shared load_val lop new_temp opt_has opt_value own release ret_vt retain retain_elems store_type store_val vc vt_of)
 from p"lower_analysis.dewy" import (fn_writes)
 from p"lower.jo" import (BOX_HDR VC_AGG VC_FLT VC_INT Val ctl hk_key lfuncs opt_release value_member_cache)
-from p"check.jo" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms value_equal_fns value_hash_fns)
+from p"check.jo" import (FK_PARTIAL LF_ASSIGNED LF_EXPOSED LF_VALUECAP fns locals prelude syms target_wasm value_equal_fns value_hash_fns)
 from p"ir.jo" import (M_FLOAT VI VS ir ir_cold mulh_ok)
 from p"types.jo" import (T_MATH_INT T_STR fields prune secrets_seen ptr_size structs targ telem tkind tsize types variants)
 from p"type_ops.dewy" import (fixed_len is_managed layout math_optional type_has_fn)
@@ -18,7 +18,7 @@ from p"checked_eval.dewy" import (cx_token_values)
 from p"util.jo" import (files intern pos_file)
 from p"diagnostic_exit.dewy" import (ice)
 from p"checks_thin_expr.dewy" import (is_fn_type)
-from p"ast.jo" import (kid nkids nodes)
+from p"ast.jo" import (NF_EXTERN has_flag kid nkids nodes)
 from p"ownership.jo" import (ownership_copies ownership_moves)
 from p"ownership_lower.dewy" import (helper_capture_drop owner_begin owner_element_drop owner_end owner_forget_slot owner_hook_into owner_register owner_stride owner_value)
 from p"ownership_types.dewy" import (ownership_callable_cap ownership_copyable ownership_inline ownership_type)
@@ -1015,6 +1015,12 @@ helper_thunk=(f:LHWord):>void=>$unsafe {
     }
     ir.nparams = ir.vtypes.length;
     ir.ret = ret_vt(ret);
+    if fns.ptr[f].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LHWord(fns.ptr[f].decl)].pos)].is_dewy and (fns.ptr[f].cabi or target_wasm and has_flag(LHWord(fns.ptr[f].decl) NF_EXTERN)) {
+        let base=if sret {1} else {0}
+        loop i in [0..n) {
+            if tkind(fns.ptr[f].ptypes.ptr[i]) =? 'str_' {argv.ptr[base + i]=e_call1(rt("__c_str") argv.ptr[base + i] VI)}
+        }
+    }
     let r=e_call(lf_of_inst(f) argv ret_vt(ret))
     if sret {e_ret(argv.ptr[0]);}
     else {e_ret(r);}
@@ -1053,7 +1059,15 @@ helper_partial=(th:LHWord):>void=>$unsafe {
         }
     }
     let r:LHWord=0
-    if target not=? 0 {r=e_call(lf_of_inst(target) argv ret_vt(ret))}
+    if target not=? 0 {
+        if fns.ptr[target].decl not=? 0 and files.ptr[pos_file(nodes.ptr[LHWord(fns.ptr[target].decl)].pos)].is_dewy and (fns.ptr[target].cabi or target_wasm and has_flag(LHWord(fns.ptr[target].decl) NF_EXTERN)) {
+            let base=(if sret {1} else {0}) + (if nodes.ptr[e].aux =? 1 {1} else {0})
+            loop i in [0..fns.ptr[target].ptypes.length) {
+                if tkind(fns.ptr[target].ptypes.ptr[i]) =? 'str_' {argv.ptr[base + i]=e_call1(rt("__c_str") argv.ptr[base + i] VI)}
+            }
+        }
+        r=e_call(lf_of_inst(target) argv ret_vt(ret))
+    }
     else {
         let fp=e_load(VI env 24 ptr_size)
         r=e_calli(fp argv ret_vt(ret) false)
