@@ -1,0 +1,28 @@
+# rng(seed) accepts arbitrary-precision int without proof; int64 seeds match exact 64-bit sequences.
+make_rng = (seed:int):>Rng & no panics => rng(seed)
+
+main = ():>void => {
+    # Exact bit-for-bit preservation of int64 seeds (including int64.min / int64.max).
+    loop s in [int64(0) int64(42) int64(-1) int64.min int64.max] {
+        let r = rng(s)
+        let r_int = make_rng(int(s))
+        let a = r.next_u64
+        let b = r.next_u64
+        let a2 = r_int.next_u64
+        let b2 = r_int.next_u64
+        printl"{s}: {a} {b} {a =? a2 and b =? b2}"
+    }
+    # Wider than 64-bit seeds fold deterministically by hashing with no proof needed.
+    let big1 = 1 << 100
+    let big2 = (1 << 100) + 1
+    let big_neg = -(1 << 100)
+    let r1a = make_rng(big1)
+    let r1b = make_rng(big1)
+    let r2 = make_rng(big2)
+    let r3 = make_rng(big_neg)
+    let v1a = r1a.next_u64
+    let v1b = r1b.next_u64
+    let v2 = r2.next_u64
+    let v3 = r3.next_u64
+    printl"{v1a =? v1b} {v1a not=? v2} {v1a not=? v3} {v2 not=? v3}"
+}
