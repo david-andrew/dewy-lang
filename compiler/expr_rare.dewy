@@ -327,15 +327,28 @@ check_matrix=(n:RareExprWord expected:RareExprWord):>int64=>$unsafe {
     let args:array<int64>=[]
     let fname="__array2"
     if ncols =? 1 and els.length >? 0 {
-        let row_hint:RareExprWord=0
-        if ex not=? 0 and is_nd(ex) {
-            let e0k=nodes.ptr[els[0]].kind
-            if e0k =? 'array' {row_hint=mk_array(nd_elem(ex))}
-            else if e0k =? 'matrix' {row_hint=ex}
+        let e0=els[0]
+        let k0=nodes.ptr[e0].kind
+        if k0 =? 'array' or (k0 =? 'block' and (RareExprWord(nodes.ptr[e0].flags) & 67108864) not=? 0) {
+            fname="__array2_rows"
+        } else if k0 =? 'matrix' {
+            if nodes.ptr[e0].aux =? 0 or (nkids(e0) >? 0 and (nodes.ptr[kid(e0 0)].kind =? 'array' or nodes.ptr[kid(e0 0)].kind =? 'matrix')) {
+                fname="__array_stack"
+            } else if nkids(e0) >? 0 and (nodes.ptr[kid(e0 0)].kind =? 'int_lit' or nodes.ptr[kid(e0 0)].kind =? 'float_lit' or nodes.ptr[kid(e0 0)].kind =? 'bool_lit' or nodes.ptr[kid(e0 0)].kind =? 'str_lit' or nodes.ptr[kid(e0 0)].kind =? 'unit_lit') {
+                fname="__array2_rows"
+            } else {
+                let row_hint:RareExprWord=if ex not=? 0 and is_nd(ex) {ex} else {0}
+                let t0=prune(check_expr(e0 row_hint))
+                els[0]=last_checked
+                if types.ptr[t0].kind =? 'array' {fname="__array2_rows"; add_flag(els[0] NF_CHECKED)}
+                else if is_nd(t0) {fname="__array_stack"; add_flag(els[0] NF_CHECKED)}
+            }
+        } else if k0 not=? 'int_lit' and k0 not=? 'float_lit' and k0 not=? 'bool_lit' and k0 not=? 'str_lit' and k0 not=? 'unit_lit' and not (k0 =? 'unary' and nodes.ptr[e0].a >? 0 and (nodes.ptr[RareExprWord(nodes.ptr[e0].a)].kind =? 'int_lit' or nodes.ptr[RareExprWord(nodes.ptr[e0].a)].kind =? 'float_lit')) {
+            let t0=prune(check_expr(e0 0))
+            els[0]=last_checked
+            if types.ptr[t0].kind =? 'array' {fname="__array2_rows"; add_flag(els[0] NF_CHECKED)}
+            else if is_nd(t0) {fname="__array_stack"; add_flag(els[0] NF_CHECKED)}
         }
-        let t0=prune(check_expr(els[0] row_hint))
-        els[0]=last_checked
-        if types.ptr[t0].kind =? 'array' {fname="__array2_rows"} else if is_nd(t0) {fname="__array_stack"}
     }
     set_list(arr els)
     if nodes.ptr[n].aux =? 1 and fname =? "__array2" {
@@ -344,12 +357,26 @@ check_matrix=(n:RareExprWord expected:RareExprWord):>int64=>$unsafe {
         if nkids(n) =? 2 and is_int(prune(ntype(kid(n 1)))) {hw_check_repeat_array(pos)}
         return rt
     }
+    if ex not=? 0 and not has_var(ex) and is_nd(ex) {
+        # with a known element type, literals take it (m: f32[,] = [1 2; 3 4], [[1.0 2.0]; [3.0 4.0]])
+        let elem=nd_elem(ex)
+        let packed=structs.ptr[RareExprWord(types.ptr[ex].st)].name =? "__PackedNDArray"
+        if fname =? "__array2" {
+            check_expr(arr mk_array(elem));
+            arr=last_checked
+            add_flag(arr NF_CHECKED)
+        } else if fname =? "__array2_rows" {
+            check_expr(arr mk_array(mk_array(elem)));
+            arr=last_checked
+            add_flag(arr NF_CHECKED)
+        } else if fname =? "__array_stack" and not packed {
+            check_expr(arr mk_array(ex));
+            arr=last_checked
+            add_flag(arr NF_CHECKED)
+        }
+    }
     args.push(arr)
     if fname =? "__array2" {
-        # with a known element type, literals take it (m: f32[,] = [1 2; 3 4])
-        if ex not=? 0 and is_nd(ex) {
-            check_expr(arr mk_array(nd_elem(ex)));
-        }
         let rows:RareExprWord=0
         if ncols >? 0 {rows=els.length // ncols}
         args.push(bc_int(rows pos))

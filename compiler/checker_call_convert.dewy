@@ -477,6 +477,86 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
         if pk =? 'param' and has_var(target) {return 3}
         return -1
     }
+    if k =? 'matrix' and nkids(a) >? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
+        target=p
+        if pk =? 'param' and binds.ptr[CVWord(types.ptr[p].id)] not=? 0 {target=prune(binds.ptr[CVWord(types.ptr[p].id)])}
+        if refine_active {target=representation_type(target)}
+        let cost:CVWord=0
+        if types.ptr[target].kind =? 'opt' {
+            target=prune(CVWord(types.ptr[target].elem))
+            cost=2
+            if refine_active {target=representation_type(target)}
+        }
+        let mode:CVWord=0
+        if nodes.ptr[a].ival =? 1 {
+            let e0=kid(a 0)
+            let k0=nodes.ptr[e0].kind
+            if k0 =? 'array' or (k0 =? 'block' and has_flag(e0 NF_COMPREHENSION)) {mode=2}
+            else if k0 =? 'matrix' {
+                if nodes.ptr[e0].aux =? 0 or (nkids(e0) >? 0 and (nodes.ptr[kid(e0 0)].kind =? 'array' or nodes.ptr[kid(e0 0)].kind =? 'matrix')) {mode=3}
+                else {mode=2}
+            }
+            else if nodes.ptr[e0].type not=? 0 {
+                let t0=representation_type(ntype(e0))
+                if types.ptr[t0].kind =? 'array' {mode=2}
+                else if is_nd(t0) {mode=3}
+                else if nodes.ptr[a].aux =? 1 {mode=1}
+            }
+            else if nodes.ptr[a].aux =? 1 {mode=1}
+        }
+        let tk=types.ptr[target].kind
+        if mode =? 1 {
+            if tk =? 'array' or (tk =? 'fixed' and (fixed_literal_ok(a target) or array_has_spread(a))) {
+                let et:CVWord=CVWord(types.ptr[target].elem)
+                let element_cost:CVWord=0
+                loop element in kids(a) {
+                    let ep=if has_flag(element NF_SPREAD) {mk_array(et)} else {et}
+                    if types.ptr[prune(ep)].kind =? 'param' {
+                        let bound=binds.ptr[CVWord(types.ptr[prune(ep)].id)]
+                        if bound not=? 0 and not has_var(prune(bound)) {ep=bound}
+                    }
+                    let r:CVWord=0
+                    if types.ptr[prune(ep)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(ep)].id)] =? 0 and not ctx_dependent(element) {
+                        if is_lit(element) {r=if lit_default(element) =? T_MATH_INT {2} else {1}}
+                        else {
+                            r=match_type(ep ntype(element) @binds 1)
+                            if r >=? 0 {r += 1}
+                        }
+                    } else {r=arg_cost(element ep @binds)}
+                    if r <? 0 {return -1}
+                    element_cost=max(element_cost r)
+                }
+                return cost + element_cost
+            }
+            if pk =? 'param' and has_var(target) {return 3}
+            return -1
+        }
+        if is_nd(target) {
+            let et:CVWord=nd_elem(target)
+            let ep:CVWord=if mode =? 2 {mk_array(et)} else if mode =? 3 {target} else {et}
+            let element_cost:CVWord=0
+            loop element in kids(a) {
+                let cur=ep
+                if types.ptr[prune(cur)].kind =? 'param' {
+                    let bound=binds.ptr[CVWord(types.ptr[prune(cur)].id)]
+                    if bound not=? 0 and not has_var(prune(bound)) {cur=bound}
+                }
+                let r:CVWord=0
+                if types.ptr[prune(cur)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(cur)].id)] =? 0 and not ctx_dependent(element) {
+                    if is_lit(element) {r=if lit_default(element) =? T_MATH_INT {2} else {1}}
+                    else {
+                        r=match_type(cur ntype(element) @binds 1)
+                        if r >=? 0 {r += 1}
+                    }
+                } else {r=arg_cost(element cur @binds)}
+                if r <? 0 {return -1}
+                element_cost=max(element_cost r)
+            }
+            return cost + element_cost
+        }
+        if pk =? 'param' and has_var(target) {return 3}
+        return -1
+    }
     if k =? 'array' or (k =? 'block' and has_flag(a NF_COMPREHENSION)) or k =? 'parallel_region' {
         if pk =? 'array' {return 0}
         if nkids(a) =? 0 and not has_flag(a NF_CHECKED) and dewy_record_target(p) not=? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {return 0}

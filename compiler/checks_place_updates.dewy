@@ -494,7 +494,30 @@ shape_checked_value=(s:PlaceUpdateWord):>void=>$unsafe {
     let pos=nodes.ptr[value].pos
     # (a literal's shape is known now: a mismatch is a compile-time error)
     let known:array<int64>=[]
-    if nodes.ptr[value].kind =? 'matrix' and nodes.ptr[value].ival >? 0 {known=[nkids(value) // PlaceUpdateWord(nodes.ptr[value].ival) PlaceUpdateWord(nodes.ptr[value].ival)]}
+    if nodes.ptr[value].kind =? 'matrix' and nodes.ptr[value].ival >? 0 {
+        if nodes.ptr[value].aux =? 0 and nodes.ptr[value].ival >? 1 {
+            known=[nkids(value) // PlaceUpdateWord(nodes.ptr[value].ival) PlaceUpdateWord(nodes.ptr[value].ival)]
+        } else if nkids(value) >? 0 and not array_has_spread(value) {
+            let k0=nodes.ptr[kid(value 0)].kind
+            if k0 =? 'array' {
+                let width=nkids(kid(value 0))
+                let ragged=false
+                loop row in kids(value) {if nodes.ptr[row].kind not=? 'array' or array_has_spread(row) or nkids(row) not=? width {ragged=true}}
+                if not ragged {known=[nkids(value) width]}
+            } else if k0 =? 'matrix' and nodes.ptr[kid(value 0)].aux =? 0 and nodes.ptr[kid(value 0)].ival >? 1 {
+                let cols=PlaceUpdateWord(nodes.ptr[kid(value 0)].ival)
+                let rows=nkids(kid(value 0)) // cols
+                let ragged=false
+                loop part in kids(value) {
+                    if nodes.ptr[part].kind not=? 'matrix' or nodes.ptr[part].aux not=? 0 or PlaceUpdateWord(nodes.ptr[part].ival) not=? cols or nkids(part) // cols not=? rows {ragged=true}
+                }
+                if not ragged {known=[nkids(value) rows cols]}
+            } else if k0 =? 'int_lit' or k0 =? 'float_lit' or k0 =? 'bool_lit' or k0 =? 'str_lit' or k0 =? 'unit_lit' {
+                if nodes.ptr[value].aux =? 1 {known=[nkids(value)]}
+                else {known=[nkids(value) 1]}
+            }
+        }
+    }
     else if nkids(tn) =? 2 and nested_rows(value) {
         # (literal rows under a 2-D type: their count and common length, or the rows check)
         let width=nkids(kid(value 0))
