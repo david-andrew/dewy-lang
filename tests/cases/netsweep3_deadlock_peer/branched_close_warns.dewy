@@ -1,0 +1,20 @@
+# modes: native native-release
+# A branched close does not prove the peer closes the channel: still warns.
+main = ():>void => {
+    let inbox = channel<string>(4)
+    let do_close = atomic(1)
+    let got = ""
+    concurrent {
+        spawn {
+            inbox.try_send("hi");
+            if do_close.load not=? 0 { inbox.close() }
+        }
+        loop true {
+            let m = inbox.receive
+            if m is? Closed break
+            if m is? Canceled break
+            got = m
+        }
+    }
+    printl"branched={got}"
+}

@@ -262,20 +262,78 @@ dc_report=(path:array<int64> sure:bool):>void=>$unsafe {
     loop j in path {sites.push(dc_edges.ptr[j].site)}
     dl_undecided(first.site "{msg}, so they may wait forever{undecided}" sites)
 }
+dc_mark_decider=(@m:dict<string int64> key:string p:ChannelGraphWord):>bool=>{
+    let prev=m.get(key)
+    if prev =? none {
+        m[key]=p
+        return true
+    }
+    if prev not=? p and prev not=? -2 {
+        m[key]=-2
+        return true
+    }
+    false
+}
+dc_has_peer=(m:dict<string int64> key:string a:ChannelGraphWord):>bool=>{
+    let who=m.get(key)
+    who not=? none and (who =? -2 or who not=? a)
+}
+dc_peer_deciders=(@send_decider:dict<string int64> @recv_decider:dict<string int64>):>void=>$unsafe {
+    let changed=true
+    loop changed {
+        changed=false
+        loop p in [0..dc_actors.length) {
+            let evs=dc_actors.ptr[p].events
+            loop j in [0..evs.length) {
+                let ev=evs.ptr[j]
+                let exact=(ev.loc.root =? 1 or ev.loc.root =? 2) and ev.loc.exact and ev.loc.route.length =? 0
+                if exact and not ev.branch {
+                    let k=dl_key(ev.loc)
+                    if ev.kind =? 3 {
+                        if dc_mark_decider(@send_decider k p) {changed=true}
+                        if dc_mark_decider(@recv_decider k p) {changed=true}
+                    } else if (ev.kind =? 2 or ev.kind =? 8) and ev.loops.length >? 0 {
+                        if dc_mark_decider(@send_decider k p) {changed=true}
+                    }
+                }
+                if ev.kind =? 1 {
+                    if not exact {break}
+                    let k=dl_key(ev.loc)
+                    let qt=dc_loc_types.get(k) ?? 0
+                    let unk=dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
+                    let known_safe=dc_send_waits(p k j true) =? 0 and not dc_attempts.has(k) and not unk
+                    if not known_safe and not dc_has_peer(send_decider k p) {break}
+                } else if ev.kind =? 2 {
+                    if not exact {break}
+                    let k=dl_key(ev.loc)
+                    if not dc_has_peer(recv_decider k p) {break}
+                } else if ev.kind =? 4 or ev.kind =? 5 or ev.kind =? 8 {
+                    break
+                }
+            }
+        }
+    }
+}
 dc_analyze=():>void=>{
     dc_collect()
     dc_edges_build()
     dc_cycles()
-    loop actor in dc_actors {
+    let send_decider:dict<string int64>=[]
+    let recv_decider:dict<string int64>=[]
+    dc_peer_deciders(@send_decider @recv_decider)
+    loop a in [0..dc_actors.length) {
+        let actor=dc_actors[a]
         loop e in actor.events {
             if e.kind not=? 1 and e.kind not=? 2 {continue}
-            if (e.loc.root not=? 1 and e.loc.root not=? 2 or not e.loc.exact or e.loc.route.length >? 0) and dl_report_warn(e.site) {
+            let exact=(e.loc.root =? 1 or e.loc.root =? 2) and e.loc.exact and e.loc.route.length =? 0
+            if not exact and dl_report_warn(e.site) {
                 dl_undecided(e.site "queue wait with an unresolved queue identity: the compiler cannot follow its peer; it may wait forever")
             }
             let key=dl_key(e.loc)
             let qt=dc_loc_types.get(key) ?? 0
             let unknown_hit=dc_unknown_attempt or (if qt not=? 0 {dc_unknown_attempt_types.has(qt)} else {dc_unknown_attempt_types.length >? 0})
-            if (unknown_hit or dc_attempts.has(key)) and dl_report_warn(e.site) {
+            let peer_decided=exact and (if e.kind =? 1 {dc_has_peer(send_decider key a)} else {dc_has_peer(recv_decider key a)})
+            if not peer_decided and (unknown_hit or dc_attempts.has(key)) and dl_report_warn(e.site) {
                 dl_undecided(e.site "queue wait on {dl_name(e.loc)} after non-waiting attempts: the compiler cannot prove the queue's occupancy or that an attempt succeeds; it may wait forever")
             }
         }

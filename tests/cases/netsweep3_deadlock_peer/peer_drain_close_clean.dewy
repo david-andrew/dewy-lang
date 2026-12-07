@@ -1,0 +1,37 @@
+# modes: native native-release
+# Channel waits whose peer unconditionally drains (for send) or closes (for
+# receive/send) are decided despite non-waiting attempts on the same queue/type.
+main = ():>void => {
+    let events = channel<string>(4)
+    let clients:dict<int64 Channel<string>> = []
+    let got = ""
+
+    concurrent {
+        spawn {
+            loop true {
+                let ev = events.receive
+                if ev is? Closed break
+                if ev is? Canceled break
+                loop {_ ch} in clients { ch.try_send(ev); }
+            }
+        }
+        spawn {
+            let inbox = channel<string>(4)
+            defer { events.try_send("leave"); }
+            if events.send("hello") is? Unsent return
+            concurrent {
+                spawn {
+                    loop true {
+                        let m = inbox.receive
+                        if m is? Closed break
+                        if m is? Canceled break
+                    }
+                }
+                if events.send("world") is? Unsent { inbox.close(); return }
+                inbox.close()
+            }
+        }
+        events.close()
+    }
+    printl"peer_clean ok{got}"
+}

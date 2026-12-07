@@ -1,6 +1,7 @@
 # modes: native native-release
-# Unresolved try_send on Channel<string> still warns on Channel<string> waits,
-# and unresolved try_send on SpscSender<int64> still warns on SpscReceiver<int64> waits.
+# Unresolved try_send on Channel<string> still warns on Channel<string> waits
+# without a peer close, and unresolved try_send on SpscSender<int64> still warns
+# on SpscReceiver<int64> waits without a peer close.
 SenderBox:type = [tx:SpscSender<int64>]
 
 main = ():>void => {
@@ -16,30 +17,20 @@ main = ():>void => {
     concurrent {
         spawn {
             inbox.send("ok") or_throw
-            inbox.close()
         }
         spawn {
             loop {k ch} in other_map { ch.try_send("msg-{k}"); }
         }
         spawn {
             tx1.send(77) or_throw
-            tx1.close()
         }
         spawn {
             held.tx.try_send(1);
         }
-        loop true {
-            let m = inbox.receive
-            if m is? Closed break
-            if m is? Canceled break
-            got_str = m
-        }
-        loop true {
-            let v = rx1.receive
-            if v is? Closed break
-            if v is? Canceled break
-            got_spsc = v
-        }
+        let m = inbox.receive
+        if m is? string { got_str = m }
+        let v = rx1.receive
+        if v is? int64 { got_spsc = v }
     }
     printl"same_type str={got_str} spsc={got_spsc}"
 }
