@@ -834,6 +834,9 @@ fact_shortest=(s:FactState a:CompareWord b:CompareWord):>int64=>$unsafe {
 # possible wrap. O(terms) candidates, two bounded relaxations each.
 fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>$unsafe {
     let rows:array<FactDifference>=[]
+    if s.differences.length =? 0 {return rows}
+    let am=CompareWord(s.diff_a_mask)
+    let bm=CompareWord(s.diff_b_mask)
     loop i in 0.. and t in s.ids {
         let term=fact_terms[t]
         if term.a =? 0 or term.b =? 0 {continue}
@@ -853,16 +856,28 @@ fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>
                 let down:CompareWord=fact_shortest(s t other)
                 if down not=? FACT_MAX {rows.push(FactDifference(term.a 0 down))}
             }
-            else if term.op =? 'minus' and term.origin >? 0 and term.origin <? nodes.length and nodes.ptr[term.origin].kind =? 'binary' {
-                let up:CompareWord=fact_shortest(s other t)
-                if up not=? FACT_MAX {
-                    let d:CompareWord=fact_shortest(s mine term.b)
-                    if d not=? FACT_MAX and fact_add_fits(d up) {rows.push(FactDifference(0 term.a d + up))}
-                }
-                let down:CompareWord=fact_shortest(s t other)
-                if down not=? FACT_MAX {
-                    let d:CompareWord=fact_shortest(s term.b mine)
-                    if d not=? FACT_MAX and fact_add_fits(d down) {rows.push(FactDifference(term.a 0 d + down))}
+            else if term.op =? 'minus' {
+                let tbit=CompareWord(1) << (t & 63)
+                let obit=CompareWord(1) << (other & 63)
+                let mbit=CompareWord(1) << (mine & 63)
+                let tbbit=CompareWord(1) << (CompareWord(term.b) & 63)
+                let try_up=(am & obit) not=? 0 and (bm & tbit) not=? 0 and (am & mbit) not=? 0 and (bm & tbbit) not=? 0
+                let try_dn=(am & tbit) not=? 0 and (bm & obit) not=? 0 and (am & tbbit) not=? 0 and (bm & mbit) not=? 0
+                if (try_up or try_dn) and term.origin >? 0 and term.origin <? nodes.length and nodes.ptr[term.origin].kind =? 'binary' {
+                    if try_up {
+                        let up:CompareWord=fact_shortest(s other t)
+                        if up not=? FACT_MAX {
+                            let d:CompareWord=fact_shortest(s mine term.b)
+                            if d not=? FACT_MAX and fact_add_fits(d up) {rows.push(FactDifference(0 term.a d + up))}
+                        }
+                    }
+                    if try_dn {
+                        let down:CompareWord=fact_shortest(s t other)
+                        if down not=? FACT_MAX {
+                            let d:CompareWord=fact_shortest(s term.b mine)
+                            if d not=? FACT_MAX and fact_add_fits(d down) {rows.push(FactDifference(term.a 0 d + down))}
+                        }
+                    }
                 }
             }
             if rows.length >=? 8 {return rows}
@@ -1817,11 +1832,15 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         if y.lo >? y0.lo {fact_row_narrow(@s b false)}
     }
     let ft=fact_terms.ptr
-    if op =? 'lt' or op =? 'le' or op =? 'eq' {
+    if op =? 'lt' or op =? 'le' {
         let ta_op=ft[a].op
-        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x t_origin)}
+        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x t_origin x.lo >? x0.lo x.hi <? x0.hi)}
         let tb_op=ft[b].op
-        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y t_origin)}
+        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y t_origin y.lo >? y0.lo y.hi <? y0.hi)}
+    }
+    else if op =? 'eq' {
+        if ft[a].op =? 'minus' and ft[a].a not=? 0 and ft[a].b not=? 0 and (x.lo >? x0.lo or x.hi <? x0.hi) {fact_offset_narrow(@s a x t_origin x.lo >? x0.lo x.hi <? x0.hi)}
+        if ft[b].op =? 'minus' and ft[b].a not=? 0 and ft[b].b not=? 0 and (y.lo >? y0.lo or y.hi <? y0.hi) {fact_offset_narrow(@s b y t_origin y.lo >? y0.lo y.hi <? y0.hi)}
     }
     if op =? 'eq' or op =? 'ne' {
         if a >? 0 and ft[a].op =? 'eof' and ft[a].a not=? 0 and ft[a].b not=? 0 and ft[a].origin >? 0 {fact_remainder_decided(@s a)}
@@ -1877,7 +1896,7 @@ fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:Compa
 }
 # A compared offset `i+c` (or `i-c`) narrows i too: `i+1 <? stop` bounds i
 # below stop-1, so a counter guarded at an offset stays below a length. O(1).
-fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0):>void=>{
+fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0 lo_tight:bool=true hi_tight:bool=true):>void=>{
     let t=fact_terms[v]
     if t.op not=? 'plus' and t.op not=? 'minus' or t.a =? 0 or t.b =? 0 {return}
     let c=fact_bound_ref(@s t.b)
@@ -1888,7 +1907,7 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0):>vo
         operand=t.b
     }
     if c.lo not=? c.hi or c.lo =? FACT_MIN or c.lo =? FACT_MAX {
-        fact_sum_narrow(@s t b at)
+        fact_sum_narrow(@s t b at lo_tight hi_tight)
         return
     }
     let k:CompareWord=if t.op =? 'plus' {c.lo} else {-CompareWord(c.lo)}
@@ -1912,17 +1931,17 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0):>vo
 # difference `a - b`, a finite bound on `a - b` also records `b - a <= -lo`
 # and `a - b <= hi` directly so `let rem = n - i; if rem =? 1 { xs[i] }`
 # proves `i <? n`. O(1).
-fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound at:CompareWord=0):>void=>$unsafe {
+fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound at:CompareWord=0 lo_tight:bool=true hi_tight:bool=true):>void=>$unsafe {
     if b.wide {return}
     let x=fact_bound_ref(@s t.a)
     let y=fact_bound_ref(@s t.b)
     if x.wide or y.wide or x.reason =? 'budget' or y.reason =? 'budget' {return}
     let plus=t.op =? 'plus'
-    if not plus and t.origin >? 0 and t.origin <? nodes.length and nodes.ptr[t.origin].kind =? 'binary' {
-        if CompareWord(b.lo) not=? FACT_MIN and CompareWord(b.lo) not=? FACT_MAX {
+    if not plus and (lo_tight or hi_tight) and t.origin >? 0 and t.origin <? nodes.length and nodes.ptr[t.origin].kind =? 'binary' {
+        if lo_tight and CompareWord(b.lo) not=? FACT_MIN and CompareWord(b.lo) not=? FACT_MAX {
             fact_difference(@s t.b t.a (-CompareWord(b.lo)) at 16)
         }
-        if CompareWord(b.hi) not=? FACT_MIN and CompareWord(b.hi) not=? FACT_MAX {
+        if hi_tight and CompareWord(b.hi) not=? FACT_MIN and CompareWord(b.hi) not=? FACT_MAX {
             fact_difference(@s t.a t.b CompareWord(b.hi) at 16)
         }
     }
