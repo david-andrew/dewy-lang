@@ -1,0 +1,33 @@
+# Custom sequences whose `length` returns a scalar integer record field prove `0 <=? index <? s.count` in loops.
+
+RingBuffer:type = <T N>[
+    slots:array<T? length=N> = []
+    head:int64<0 <=? head <? N> = 0
+    count:int64<0 <=? count <=? N> = 0
+
+    push = (value:T):>void => {
+        if count <? N {
+            slots[(head + count) % N] = value
+            count += 1
+        } else {
+            slots[head] = value
+            head = (head + 1) % N
+        }
+    }
+]
+
+length = <T N>(r:RingBuffer<T N>):>int64 => r.count
+
+__index__ = <T N>(r:RingBuffer<T N> index:int64<0 <=? index <? r.count>):>T? => {
+    r.slots[(r.head + index) % N]
+}
+
+main = ():>void => {
+    let rb = RingBuffer<int64 4>[]
+    loop x in [10 20 30 40 50] { rb.push(x) }
+    printl("int: {[loop x in rb x]}")
+
+    let srb = RingBuffer<string 3>[]
+    loop w in ["a" "b" "c" "d"] { srb.push(w) }
+    printl("str: {[loop w in srb w]}")
+}

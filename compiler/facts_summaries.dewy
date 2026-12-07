@@ -481,7 +481,9 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
                 let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
                 if b <? 0 {continue}
                 let pt=fact_type(SummaryWord(locals.ptr[l].type))
-                let field=fact_project(@s s.bindings[b].value entry[1] false fact_call_field_type(pt entry[1]))
+                let ft=fact_call_field_type(pt entry[1])
+                if ft =? 0 or tkind(fact_type(ft)) not=? 'array' {continue}
+                let field=fact_project(@s s.bindings[b].value entry[1] false ft)
                 if field =? 0 {continue}
                 let field_length=fact_project(@s field (-1) false T_INT)
                 if not fact_entails(s r field_length (-1)) {continue}
@@ -570,6 +572,10 @@ fact_summary_record=(@s:FactState r0:SummaryWord):>void=>$unsafe {
             let b=fact_binding(s PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l))
             if b <? 0 {continue}
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
+            if not fact_is_nested_field(entry[1]) {
+                let ft=fact_call_field_type(pt entry[1])
+                if ft =? 0 or tkind(fact_type(ft)) not=? 'array' {continue}
+            }
             let field=fact_record_field(@s s.bindings[b].value pt entry[1])
             if field =? 0 {continue}
             let current=fact_project(@s field (-1) false T_INT)
@@ -1261,18 +1267,24 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
         }
     }
     fact_summary_fields=[]
-    if (places or fact_scalar(t) and is_int(t) and t not=? T_U64) and field =? 0 {
+    let scalar_ret=fact_scalar(t) and is_int(t) and t not=? T_U64
+    if (places or scalar_ret) and field =? 0 {
         loop i in [0..fns.ptr[f].params.length) {
             let l=fns.ptr[f].params[i]
             let pt=fact_type(SummaryWord(locals.ptr[l].type))
-            if not fact_record_arrays(pt) {continue}
+            let has_arrays=fact_record_arrays(pt)
+            if not has_arrays and not (scalar_ret and tkind(pt) =? 'struct_' and not is_nd(pt) and not is_map_type(pt) and not fact_pool_type(pt)) {continue}
             let si=SummaryWord(types.ptr[pt].st)
             let value:SummaryWord=0
             loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
                 if fact_summary_fields.length >=? 8 {break}
                 let name=SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name)
                 let ft=fact_call_field_type(pt name)
-                if ft =? 0 or tkind(fact_type(ft)) not=? 'array' {continue}
+                if ft =? 0 {continue}
+                let ftk=fact_type(ft)
+                let is_arr=tkind(ftk) =? 'array'
+                let is_sint=scalar_ret and fact_scalar(ftk) and is_int(ftk) and ftk not=? T_U64
+                if not is_arr and not is_sint {continue}
                 if value =? 0 {
                     let place=PlaceIdentity('local' SummaryWord(locals.ptr[l].owner) l)
                     let b=fact_binding(state place)
@@ -1282,9 +1294,10 @@ fact_summary=(f:SummaryWord places:bool=false field:SummaryWord=0):>FactSummary=
                         fact_bind(@state place value)
                     }
                 }
-                let length=fact_project(@state fact_project(@state value name false ft) (-1) false T_INT)
-                if length not=? 0 {fact_summary_fields.push([i name length])}
+                let projected=if is_arr {fact_project(@state fact_project(@state value name false ft) (-1) false T_INT)} else {fact_project(@state value name false ft)}
+                if projected not=? 0 {fact_summary_fields.push([i name projected])}
             }
+            if not has_arrays {continue}
             # (a record field's own array fields, `e.graph.slots`)
             loop k in [0..SummaryWord(structs.ptr[si].nfields)) {
                 let name=SummaryWord(fields.ptr[SummaryWord(structs.ptr[si].fields) + k].name)
@@ -1786,8 +1799,11 @@ fact_summary_length=(@s:FactState value:SummaryWord field:SummaryWord f:SummaryW
         return fact_project(@s value (-1) false T_INT)
     }
     let pt=fact_type(SummaryWord(locals.ptr[fns.ptr[f].params[i]].type))
-    let inner=fact_project(@s value field false fact_call_field_type(pt field))
-    if inner =? 0 {0} else {fact_project(@s inner (-1) false T_INT)}
+    let ft=fact_call_field_type(pt field)
+    let inner=fact_project(@s value field false ft)
+    if inner =? 0 {return 0}
+    if ft not=? 0 and fact_scalar(fact_type(ft)) and is_int(fact_type(ft)) {return inner}
+    fact_project(@s inner (-1) false T_INT)
 }
 # A postcondition's current mutable actual. Place routes contain only named
 # fields; a missing/unsupported route supplies no evidence. O(route depth).
