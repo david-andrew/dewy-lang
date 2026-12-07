@@ -132,6 +132,32 @@ err_flush=():>void=>{
     err_held_on=false
     stop(1)
 }
+# Strip specialization instantiation notes so identical type-independent errors
+# across generic specializations at the same position deduplicate to one report.
+err_dedup_key=(block:string):>string=>{
+    let b=block as array<uint8>
+    let n=b.length
+    let out=""
+    let i:ErrWord=0
+    let skip_ctx:ErrWord=0
+    loop i <=? n {
+        let start=i
+        loop i <? n and b[i] not=? b'\n' {i += 1}
+        let line=__str_slice(block start i)
+        i += 1
+        if skip_ctx >? 0 and starts_with(line "    ") and not starts_with(line "    note: ") and not starts_with(line "    help: ") {
+            skip_ctx -= 1
+            continue
+        }
+        skip_ctx=0
+        if contains(line ": note: in ") and (ends_with(line ", instantiated here") or ends_with(line ", called here")) {
+            skip_ctx=2
+            continue
+        }
+        if (out as array<uint8>).length >? 0 {out="{out}\n{line}"} else {out=line}
+    }
+    out
+}
 err_prior_show=():>void=>{
     let held=err_prior
     err_prior=[]
@@ -144,10 +170,26 @@ err_prior_show=():>void=>{
             j -= 1
         }
     }
+    let keys:array<string>=[]
+    let shown:ErrWord=0
     loop i in [0..held.length) {
-        if i >? 0 and held[i][0] =? held[i - 1][0] and held[i][1] =? held[i - 1][1] {continue}
-        if i >? 0 {eprint("")}
+        let dup=false
+        if i >? 0 and held[i][0] =? held[i - 1][0] {
+            let ki=err_dedup_key(held[i][1])
+            let k=i - 1
+            loop k >=? 0 and held[k][0] =? held[i][0] {
+                if keys[k] =? "" {keys[k]=err_dedup_key(held[k][1])}
+                if keys[k] =? ki {dup=true; break}
+                k -= 1
+            }
+            keys.push(ki)
+        } else {
+            keys.push("")
+        }
+        if dup {continue}
+        if shown >? 0 {eprint("")}
         eprint(held[i][1])
+        shown += 1
     }
     if err_more_note {
         err_more_note=false
