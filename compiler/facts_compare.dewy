@@ -1805,13 +1805,13 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
         if y.lo >? y0.lo {fact_row_narrow(@s b false)}
     }
     let ft=fact_terms.ptr
-    if op =? 'lt' or op =? 'le' {
+    if op =? 'lt' or op =? 'le' or op =? 'eq' {
         let ta_op=ft[a].op
-        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x)}
+        if (ta_op =? 'plus' or ta_op =? 'minus') and ft[a].a not=? 0 and ft[a].b not=? 0 {fact_offset_narrow(@s a x t_origin)}
         let tb_op=ft[b].op
-        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y)}
+        if (tb_op =? 'plus' or tb_op =? 'minus') and ft[b].a not=? 0 and ft[b].b not=? 0 {fact_offset_narrow(@s b y t_origin)}
     }
-    else {
+    if op =? 'eq' or op =? 'ne' {
         if a >? 0 and ft[a].op =? 'eof' and ft[a].a not=? 0 and ft[a].b not=? 0 and ft[a].origin >? 0 {fact_remainder_decided(@s a)}
         if b >? 0 and ft[b].op =? 'eof' and ft[b].a not=? 0 and ft[b].b not=? 0 and ft[b].origin >? 0 {fact_remainder_decided(@s b)}
     }
@@ -1865,7 +1865,7 @@ fact_twin_below=(@s:FactState a:CompareWord b:CompareWord d:CompareWord at:Compa
 }
 # A compared offset `i+c` (or `i-c`) narrows i too: `i+1 <? stop` bounds i
 # below stop-1, so a counter guarded at an offset stays below a length. O(1).
-fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
+fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound at:CompareWord=0):>void=>{
     let t=fact_terms[v]
     if t.op not=? 'plus' and t.op not=? 'minus' or t.a =? 0 or t.b =? 0 {return}
     let c=fact_bound_ref(@s t.b)
@@ -1876,7 +1876,7 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
         operand=t.b
     }
     if c.lo not=? c.hi or c.lo =? FACT_MIN or c.lo =? FACT_MAX {
-        fact_sum_narrow(@s t b)
+        fact_sum_narrow(@s t b at)
         return
     }
     let k:CompareWord=if t.op =? 'plus' {c.lo} else {-CompareWord(c.lo)}
@@ -1896,14 +1896,24 @@ fact_offset_narrow=(@s:FactState v:CompareWord b:FactBound):>void=>{
 
 # A compared sum or difference of two varying operands narrows each by the
 # other's interval: `i + run <? n` with i >=? 0 keeps run below n, so a
-# counter guarded beside another stays below a length. Intervals only (no
-# relation is claimed between the operands); O(1).
-fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound):>void=>{
+# counter guarded beside another stays below a length. For an exact binary
+# difference `a - b`, a finite bound on `a - b` also records `b - a <= -lo`
+# and `a - b <= hi` directly so `let rem = n - i; if rem =? 1 { xs[i] }`
+# proves `i <? n`. O(1).
+fact_sum_narrow=(@s:FactState t:FactTerm b:FactBound at:CompareWord=0):>void=>$unsafe {
     if b.wide {return}
     let x=fact_bound_ref(@s t.a)
     let y=fact_bound_ref(@s t.b)
     if x.wide or y.wide or x.reason =? 'budget' or y.reason =? 'budget' {return}
     let plus=t.op =? 'plus'
+    if not plus and t.origin >? 0 and t.origin <? nodes.length and nodes.ptr[t.origin].kind =? 'binary' {
+        if CompareWord(b.lo) not=? FACT_MIN and CompareWord(b.lo) not=? FACT_MAX {
+            fact_difference(@s t.b t.a (-CompareWord(b.lo)) at 16)
+        }
+        if CompareWord(b.hi) not=? FACT_MIN and CompareWord(b.hi) not=? FACT_MAX {
+            fact_difference(@s t.a t.b CompareWord(b.hi) at 16)
+        }
+    }
     # (v = a + b: a <= v.hi - b.lo and a >= v.lo - b.hi; v = a - b: a <= v.hi + b.hi, a >= v.lo + b.lo)
     let x2=x
     let y2=y
