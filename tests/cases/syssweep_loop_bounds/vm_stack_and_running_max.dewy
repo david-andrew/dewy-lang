@@ -1,0 +1,51 @@
+# modes: native native-release
+# 1) A 64-bit loop counter guarded by constant bounds (even alongside smaller
+#    lower checks like `sp <? 1`, `sp <? 2`, `sp <? 3`) keeps its ceiling.
+# 2) A loop-carried running maximum over a bounded range holds its first join
+#    step before widening, so it settles at the bounded range instead of int64.max.
+vm_step = (ops:array<uint8>):>int64<overflow='wrap'> => {
+    let stack:array<int64<overflow='wrap'> length=64> = []
+    let sp:int64 = 0
+    let ip:int64 = 0
+    let n = ops.length
+    loop ip <? n {
+        let op = ops[ip]
+        ip += 1
+        if op =? uint8(1) {
+            if sp >=? 64 { break }
+            stack[sp] = int64<overflow='wrap'>(ip)
+            sp += 1
+        } else if op =? uint8(2) {
+            if sp <? 1 { break }
+            sp -= 1
+        } else if op =? uint8(3) {
+            if sp <? 2 { break }
+            sp -= 1
+            stack[sp - 1] = stack[sp - 1] + stack[sp]
+        } else if op =? uint8(4) {
+            if sp <? 3 { break }
+            sp -= 1
+            stack[sp - 2] = stack[sp - 2] + stack[sp]
+        } else {
+            break
+        }
+    }
+    if sp >? 0 { stack[sp - 1] } else { int64<overflow='wrap'>(0) }
+}
+
+running_max = (xs:array<uint8>):>uint8 => {
+    let best:int64 = 0
+    let i:int64 = 0
+    let n = xs.length
+    loop i <? n {
+        let v = int64(xs[i])
+        if v >? best { best = v }
+        i += 1
+    }
+    uint8(best)
+}
+
+main = ():>void => {
+    printl(vm_step([uint8(1) uint8(1) uint8(1) uint8(4) uint8(3)]))
+    printl(running_max([uint8(10) uint8(250) uint8(7)]))
+}

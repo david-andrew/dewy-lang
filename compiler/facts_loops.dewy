@@ -366,16 +366,22 @@ fact_loop_header=(@entry:FactState @back:FactState @old:FactState at:LoopWord wi
         if widen and previous >=? 0 {
             let before=fact_bound_ref(@old old_b[previous].value)
             if bound.lo <? before.lo or bound.hi >? before.hi {
-                let orig_lo=bound.lo
-                let orig_hi=bound.hi
-                let domain=fact_domain(t 'loop_' at)
-                let local=if place.root =? 'local' and types.ptr[fact_type(t)].kind =? 'int_' and types.ptr[fact_type(t)].bits <? 64 {place.declaration} else {0}
-                bound.lo=if bound.lo >=? before.lo {before.lo} else if local >? 0 {max(domain.lo fact_loop_threshold(at local bound.lo false))} else {domain.lo}
-                let limit=fact_length_max()
-                let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
-                let stop=if local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at local bound.hi true))} else {domain.hi}
-                bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
-                if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
+                let hold_join=before.lo =? before.hi and peer >=? 0 and fact_terms.ptr[peer_value].op =? 'eof' and not bound.wide and bound.lo >=? -65536 and bound.hi <=? 65536 and (bound.hi >? before.hi + 1 or bound.lo <? before.lo - 1)
+                if not hold_join {
+                    let orig_lo=bound.lo
+                    let orig_hi=bound.hi
+                    let domain=fact_domain(t 'loop_' at)
+                    let ft=fact_type(t)
+                    let is_i=place.root =? 'local' and types.ptr[ft].kind =? 'int_' and ft not=? T_U64
+                    let local=if is_i {place.declaration} else {0}
+                    let wide64=is_i and types.ptr[ft].bits >=? 64
+                    bound.lo=if bound.lo >=? before.lo {before.lo} else if local >? 0 {max(domain.lo fact_loop_threshold(at local bound.lo false wide64))} else {domain.lo}
+                    let limit=fact_length_max()
+                    let offset=lh_offsets.length >? 0 and place.root =? 'local' and place.declaration in? lh_offsets
+                    let stop=if local >? 0 and bound.hi >? before.hi {min(domain.hi fact_loop_threshold(at local bound.hi true wide64))} else {domain.hi}
+                    bound.hi=if bound.hi <=? before.hi {before.hi} else if offset and before.hi <? limit and bound.hi <=? limit and domain.hi >? limit {limit} else {stop}
+                    if bound.lo not=? orig_lo or bound.hi not=? orig_hi {loop_header_widened=true}
+                }
             } else {
                 if bound.lo not=? before.lo or bound.hi not=? before.hi {loop_header_widened=true}
                 bound.lo=before.lo
@@ -585,8 +591,9 @@ fact_loop_lockstep_val=(@s:FactState entry:FactState back:FactState old:FactStat
 # (`if near <? 10 { near += 1 }` stops at 10), else the domain's end. The next header keeps it
 # only when the body holds l there; each widening moves past it, so a loop settles after at
 # most one stop per constant. O(loop nodes) per widened local.
-fact_loop_threshold=(at:LoopWord l:LoopWord past:LoopWord up:bool):>LoopWord=>$unsafe {
+fact_loop_threshold=(at:LoopWord l:LoopWord past:LoopWord up:bool farthest:bool=false):>LoopWord=>$unsafe {
     let best=if up {FACT_MAX} else {FACT_MIN}
+    let found=false
     let work:array<int64>=[at]
     let seen:LoopWord=0
     loop work.length >? 0 and seen <? 4096 {
@@ -601,13 +608,21 @@ fact_loop_threshold=(at:LoopWord l:LoopWord past:LoopWord up:bool):>LoopWord=>$u
                 let b=LoopWord(nodes.ptr[n].b)
                 loop nodes.ptr[a].kind =? 'conv' {a=LoopWord(nodes.ptr[a].a)}
                 loop nodes.ptr[b].kind =? 'conv' {b=LoopWord(nodes.ptr[b].a)}
-                let c=if nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[a].kind =? 'ident' and LoopWord(nodes.ptr[a].sym) =? l {b} else if nodes.ptr[a].kind =? 'int_lit' and nodes.ptr[b].kind =? 'ident' and LoopWord(nodes.ptr[b].sym) =? l {a} else {0}
+                let a_is_l=nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[a].kind =? 'ident' and LoopWord(nodes.ptr[a].sym) =? l
+                let c=if a_is_l {b} else if nodes.ptr[a].kind =? 'int_lit' and nodes.ptr[b].kind =? 'ident' and LoopWord(nodes.ptr[b].sym) =? l {a} else {0}
                 if c >? 0 {
                     let v=nodes.ptr[c].ival
                     if v >? -(LoopWord(1) << 62) and v <? (LoopWord(1) << 62) {
-                        loop candidate in [v (if up {v + 1} else {v - 1})] {
-                            if up and candidate >=? past and candidate <? best {best=candidate}
-                            if not up and candidate <=? past and candidate >? best {best=candidate}
+                        if farthest {
+                            let inclusive=if a_is_l {if up {op =? 'le' or op =? 'gt'} else {op =? 'ge' or op =? 'lt'}} else {if up {op =? 'ge' or op =? 'lt'} else {op =? 'le' or op =? 'gt'}}
+                            let cand=if inclusive {(if up {v + 1} else {v - 1})} else {v}
+                            if up and v >=? 2 and cand >=? past and (not found or cand >? best) {best=cand; found=true}
+                            if not up and v <=? -2 and cand <=? past and (not found or cand <? best) {best=cand; found=true}
+                        } else {
+                            loop candidate in [v (if up {v + 1} else {v - 1})] {
+                                if up and candidate >=? past and candidate <? best {best=candidate}
+                                if not up and candidate <=? past and candidate >? best {best=candidate}
+                            }
                         }
                     }
                 }
