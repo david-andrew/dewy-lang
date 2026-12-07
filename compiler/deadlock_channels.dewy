@@ -70,6 +70,18 @@ dc_chan_call=(n:ChannelWord):>int64=>$unsafe {
     if nm =? "try_receive" {return 7}
     0
 }
+# The expression inside a checked `or_throw` block (`propagate_rewrite`), else 0.
+dc_propagate_inner=(e:ChannelWord):>int64=>$unsafe {
+    if e =? 0 or nodes.ptr[e].kind not=? 'block' or nkids(e) <? 2 {return 0}
+    let first=kid(e 0)
+    if nodes.ptr[first].kind not=? 'vardecl' or nodes.ptr[first].sym <=? 0 {return 0}
+    if not name_of(ChannelWord(nodes.ptr[first].name)).startswith("$propagate") {return 0}
+    let last=kid(e nkids(e) - 1)
+    if nodes.ptr[last].kind =? 'exprstmt' {last=ChannelWord(nodes.ptr[last].a)}
+    loop last not=? 0 and (nodes.ptr[last].kind =? 'conv' or nodes.ptr[last].kind =? 'narrow' or nodes.ptr[last].kind =? 'unwrap') {last=ChannelWord(nodes.ptr[last].a)}
+    if last =? 0 or nodes.ptr[last].kind not=? 'ident' or ChannelWord(nodes.ptr[last].name) not=? ChannelWord(nodes.ptr[first].name) {return 0}
+    ChannelWord(nodes.ptr[first].b)
+}
 # The `reserve` call that e is, through conversions, a narrowing and `or_throw`, else 0.
 dc_reserve_call=(e0:ChannelWord):>int64=>$unsafe {
     let e=dc_strip(e0)
@@ -80,7 +92,19 @@ dc_reserve_call=(e0:ChannelWord):>int64=>$unsafe {
 }
 dc_strip=(e0:ChannelWord):>int64=>$unsafe {
     let e=e0
-    loop e not=? 0 and (nodes.ptr[e].kind =? 'conv' or nodes.ptr[e].kind =? 'narrow' or nodes.ptr[e].kind =? 'unwrap' or nodes.ptr[e].kind =? 'propagate') {e=ChannelWord(nodes.ptr[e].a)}
+    loop e not=? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'propagate' {
+            e=ChannelWord(nodes.ptr[e].a)
+            continue
+        }
+        let inner=dc_propagate_inner(e)
+        if inner not=? 0 {
+            e=inner
+            continue
+        }
+        break
+    }
     e
 }
 # `select(@a.receive ...)` is 1 and `merged(@a.receive ...)` 2: calls whose receives consume

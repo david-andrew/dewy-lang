@@ -105,13 +105,14 @@ def test_dropped_permits_are_quiet(compiler, tmp_path):  # noqa: F811
 
 
 def test_held_permit_past_capacity_is_a_deadlock(compiler, tmp_path):  # noqa: F811
-    status, lines = check(compiler, tmp_path, HELD_PAST_CAPACITY)
-    assert status != 0
-    assert any("sends more values into 'q' than the 1 it holds" in line for line in lines), lines
+    for program in (HELD_PAST_CAPACITY, HELD_OR_THROW):
+        status, lines = check(compiler, tmp_path, program)
+        assert status != 0
+        assert any("sends more values into 'q' than the 1 it holds" in line for line in lines), lines
 
 
 def test_permits_that_may_hold_a_slot_still_warn(compiler, tmp_path):  # noqa: F811
-    for program in (HELD_OR_THROW, SENT_IN_AN_ARM, GIVEN_AWAY):
+    for program in (SENT_IN_AN_ARM, GIVEN_AWAY):
         status, lines = check(compiler, tmp_path, program)
         assert status == 0
         assert any("may wait to send into 'q'" in line for line in lines), lines

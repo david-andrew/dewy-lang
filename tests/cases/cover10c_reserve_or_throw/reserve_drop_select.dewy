@@ -1,0 +1,21 @@
+# modes: native native-release
+$runtime_checks
+
+main = () => {
+    let ch = channel<string>(1)
+    {
+        let p = ch.reserve or_throw
+        let _ = 1
+    }
+    ch.send("after-drop") or_throw
+    let got1 = ch.receive or_throw
+
+    let stop = channel<bool>(1)
+    let sent_via_select = false
+    match select(@ch.reserve @stop.receive timeout=50ms) {
+        p:Reserved<string> => { p.send("via-select"); sent_via_select = true }
+        _ => {}
+    }
+    let got2 = ch.receive or_throw
+    printl"{got1} {sent_via_select} {got2}"
+}
