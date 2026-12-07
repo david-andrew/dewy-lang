@@ -904,7 +904,7 @@ length had on entry that the body respects: after `if xs.is_empty return`,
 however often (`if keep(v) xs.push(v)`), keeps a nonempty array nonempty. Rows pushed in a loop into an array that was
 empty before it and is only pushed there all have one length when every push has it
 (`if cells.length not=? header.length continue` then `rows.push(cells)`), a length
-the loop does not change. `text.chars()` has `text.length`
+the loop does not change. `text.chars` has `text.length`
 elements. Iterating over the text directly gives the same count, including
 when the text or the resulting array is a constant. A comprehension collecting the same number of values for every element,
 `[loop x in xs {1.0 x x^2}]`, has that many times `xs.length`. A method called
@@ -930,8 +930,8 @@ makes its checks and explicit panics panic for every caller.
 precondition is the caller's obligation where the library states it: `xs.first`
 and `xs.last`, along with `xs.min_by(key)` and `xs.max_by(key)`, take an array
 with `length >? 0`, as do `min(xs)`, `max(xs)` and `mean(xs)` of an array (of an N-D array `m`,
-`size(m) >? 0`), a set's `s.pop()`
-and a heap's `h.pop()`, `h.peek()` and `h.peek_priority()`. The key functions retain their own effects.
+`size(m) >? 0`), a set's `s.pop`
+and a heap's `h.pop`, `h.peek` and `h.peek_priority`. The key functions retain their own effects.
 `sum(xs)` of an integer array, of any width, is an exact `int`, so it never overflows and
 has nothing to prove (`[9223372036854775807 1]` sums to 9223372036854775808, and
 `uint8` bytes count past 255). Storing it in a fixed-width integer needs the usual proof:
@@ -954,7 +954,7 @@ nor that entry changes otherwise. A guard on a computed key such as
 are unchanged, even when a later loop updates `i`. These rules also apply to a dictionary lent by
 `@(m.lock())` and to a helper taking it by `@`, while the guard is held; `d.get(k)` and `d.pop(k default=v)` take a missing key as a value.
 Keys with builtin equality and hashing selected or iterated from `d.keys.values`
-or `d.keys.sorted()` remain members of that dictionary snapshot, and of `d` while
+or `d.keys.sorted` remain members of that dictionary snapshot, and of `d` while
 only its entries change (`loop k in d.keys.values d[k] += 1`). Copying, slicing, sorting or reversing
 the key array preserves this fact; replacing its elements or otherwise changing the
 dictionary can require a new membership guard. A dictionary built by a comprehension
@@ -2232,10 +2232,10 @@ counts are errors: a constant one at compilation; a signed count is proven
 `a and= f()` means `a = a and f()`, so on booleans `and=`/`or=` short-circuit:
 `f()` runs only when it can change `a`.
 
-`^` (also `.pow(nonnegative_exponent)`), `.abs()` and `.gcd(other)` operate exactly;
-`gcd(0 0)` is zero and `0.pow(0)` is one. `.to_int64()` and `.to_uint64()`
-return an optional word, never silently truncate. `.to_float32()` and
-`.to_float64()` round to the nearest floating value, with ties to even; overflow
+`^` (also `.pow(nonnegative_exponent)`), `.abs` and `.gcd(other)` operate exactly;
+`gcd(0 0)` is zero and `0.pow(0)` is one. `.to_int64` and `.to_uint64`
+return an optional word, never silently truncate. `.to_float32` and
+`.to_float64` round to the nearest floating value, with ties to even; overflow
 produces signed infinity. Interpolation formats decimal text. Values are
 independent copies and can be dictionary keys.
 
@@ -2325,7 +2325,7 @@ warn.
 Arithmetic `+`, `-`, `*`, `/`, comparisons, and unary minus work with fractions
 and integers in either order. `//` returns an `int` floor quotient;
 `%` returns a `rational` remainder with the divisor's sign. `.divmod(other)`
-returns both. `.floor()`, `.ceil()` and `.round()` return `int`, and `int(q)`
+returns both. `.floor`, `.ceil` and `.round` return `int`, and `int(q)`
 truncates toward zero. Exact numbers round as people do, a half away from zero:
 `round(5/2)` and `round(2.5)` are 3, `round(-2.5)` is −3. Floats follow IEEE
 754 instead, a half to the even neighbour: `round(f)` is `2.0` for
@@ -2334,7 +2334,7 @@ truncates toward zero. Exact numbers round as people do, a half away from zero:
 `'floor'`, `'ceil'`, `'toward_zero'` or `'away_from_zero'`, as in
 `round(f rounding='nearest_away')`. The five nearest modes choose where a
 half goes; the other four direct every non-integral value. Time's `round`
-and `quantize` use the same nine modes. `.abs()`, `.reciprocal()` and `.pow(signed_exponent)` return
+and `quantize` use the same nine modes. `.abs`, `.reciprocal` and `.pow(signed_exponent)` return
 fractions. `abs`, `min` and `max` of fractions (an integer beside one included) are
 exact fractions, and `sign(q)` is an `int`; beside a float they give a float. A nonzero divisor of `/`, `//` and `%` is an obligation, as an
 integer division's, when the divisor is an integer or a constant (`x/n` after
@@ -2346,7 +2346,7 @@ default, and panic under `$runtime_checks`; a base tested nonzero (`if q =? 0
 return ...`) takes any whole exponent. Zero to the zeroth power is one. Copies are independent, and
 normalized values can be dictionary keys.
 
-`.to_float32()` and `.to_float64()` round the exact ratio once, to nearest with
+`.to_float32` and `.to_float64` round the exact ratio once, to nearest with
 ties to even. They handle very large parts without first rounding the numerator
 and denominator separately. Overflow produces signed infinity; underflow can
 produce signed zero. A float annotation, parameter, or operand supplies a
@@ -3446,7 +3446,7 @@ Repeated `pop()` calls use a retained tail cursor instead of collecting the set'
 members each time. Arbitrary removals and internal compaction keep the cursor
 valid, and copied sets retain independent cursor and member values.
 
-`values.sorted()` returns an independent sorted array; `values.sort()` updates
+`values.sorted` returns an independent sorted array; `values.sort()` updates
 the receiver. `reverse = true` sorts largest first, and `key=` sorts by a key
 function, such as a function handle, a closure or a partial operator:
 
@@ -5723,7 +5723,7 @@ of the element. The mutable place itself cannot be kept through an explicit
 shared capture for later changes.
 
 Read-only helpers may inspect the source during a mutable loop, including through
-method syntax such as `values.first()`. The resolved parameter types determine
+method syntax such as `values.first`. The resolved parameter types determine
 whether a call can mutate its arguments. Calls that can resize the source through
 an `@` parameter or a global still cannot run inside that loop.
 
@@ -6475,10 +6475,10 @@ values check the stride as well as the bounds, without constructing an array.
 Custom containers can provide a `contains(container needle):>bool` overload;
 a callable field named `contains` is not used by membership.
 
-Random numbers: `random()` gives a float in `[0, 1)`, `random_int(lo hi)` a
+Random numbers: `random` gives a float in `[0, 1)`, `random_int(lo hi)` a
 whole number in `[lo..hi)`, `random_bytes(n)` an `array<uint8>` from the same
 generator (it never fails), and `rng(seed)` a generator of its own whose
-`next_int(lo hi)`, `next_float()` and friends repeat for the same seed. Both
+`next_int(lo hi)`, `next_float` and friends repeat for the same seed. Both
 integer forms give a result in `[lo..hi)`, so `xs[random_int(0 xs.length)]`
 needs no guard. The
 shared generator is seeded once per process from the operating system's random

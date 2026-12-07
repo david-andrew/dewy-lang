@@ -264,7 +264,7 @@ readings = ():>generator<int> => lazy {
 }
 
 main = () => {
-    let _unused = readings()
+    let _unused = readings
     printl("made one, never started")
     loop x in readings() {
         printl(x)
