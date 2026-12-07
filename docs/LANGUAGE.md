@@ -3758,7 +3758,9 @@ Matrix products on `float32`, `float64`, `int` and `rational` require rank-two o
 storage and equal inner dimensions; a matrix-vector product instead requires
 its vector length to equal the matrix's column count. Their results retain the
 outer dimensions, including zero extents. Fixed-width integer and custom element products
-retain their arithmetic or operator obligations.
+retain their arithmetic or operator obligations; for `int64`, bounded elements (from literals,
+`fill`, `zeros`, `ones`, or refined element types) and a bounded inner dimension whose products
+and sum fit in `int64` prove statically.
 
 `dot(a b)` computes a dot product of two `float64` arrays of equal length
 (`a.length =? b.length`, the caller's obligation). `norm(values)` computes the Euclidean length
