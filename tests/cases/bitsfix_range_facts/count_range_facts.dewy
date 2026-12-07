@@ -1,0 +1,66 @@
+# Bit counts (`leading_zeros`, `trailing_zeros`, `popcount`) carry static range facts `0..W`
+# (and `0..W-1` for zeros, `1..W` for popcount when the operand is nonzero).
+bitboard_sum = (bb0:uint64 weights:array<int length=64>):>int => {
+    let bb = bb0
+    let total = 0
+    loop bb not=? uint64(0) {
+        total += weights[bb.trailing_zeros]
+        bb &= bb - uint64(1)
+    }
+    total
+}
+
+highest_bit_64 = (bb:uint64):>int64 => {
+    if bb =? uint64(0) { return -1 }
+    let s:int64 = int64(63) - bb.leading_zeros
+    s
+}
+
+index_all_widths = (
+    u8v:uint8 u16v:uint16 u32v:uint32 u64v:uint64
+    i8v:int8 i16v:int16 i32v:int32 i64v:int64
+    w32v:uint32<overflow='wrap'>
+):>int => {
+    let t9:array<int length=9> = [loop i in [0..9) i]
+    let t17:array<int length=17> = [loop i in [0..17) i]
+    let t33:array<int length=33> = [loop i in [0..33) i]
+    let t65:array<int length=65> = [loop i in [0..65) i]
+    let sum = 0
+    sum += t9[u8v.leading_zeros] + t9[u8v.trailing_zeros] + t9[u8v.popcount]
+    sum += t9[i8v.leading_zeros] + t9[i8v.trailing_zeros] + t9[i8v.popcount]
+    sum += t17[u16v.leading_zeros] + t17[u16v.trailing_zeros] + t17[u16v.popcount]
+    sum += t17[i16v.leading_zeros] + t17[i16v.trailing_zeros] + t17[i16v.popcount]
+    sum += t33[u32v.leading_zeros] + t33[u32v.trailing_zeros] + t33[u32v.popcount]
+    sum += t33[i32v.leading_zeros] + t33[i32v.trailing_zeros] + t33[i32v.popcount]
+    sum += t33[w32v.leading_zeros] + t33[w32v.trailing_zeros] + t33[w32v.popcount]
+    sum += t65[u64v.leading_zeros] + t65[u64v.trailing_zeros] + t65[u64v.popcount]
+    sum += t65[i64v.leading_zeros] + t65[i64v.trailing_zeros] + t65[i64v.popcount]
+    sum
+}
+
+nonzero_tight = (u8v:uint8 u32v:uint32 i64v:int64):>int => {
+    let t8:array<int length=8> = [loop i in [0..8) i]
+    let t32:array<int length=32> = [loop i in [0..32) i]
+    let t64:array<int length=64> = [loop i in [0..64) i]
+    let acc = 0
+    if u8v not=? uint8(0) {
+        acc += t8[u8v.leading_zeros] + t8[7 - u8v.leading_zeros] + t8[u8v.trailing_zeros] + (64 // u8v.popcount)
+    }
+    if u32v not=? uint32(0) {
+        acc += t32[u32v.leading_zeros] + t32[31 - u32v.leading_zeros] + t32[u32v.trailing_zeros] + (64 // u32v.popcount)
+    }
+    if i64v not=? int64(0) {
+        acc += t64[i64v.leading_zeros] + t64[63 - i64v.leading_zeros] + t64[i64v.trailing_zeros] + (64 // i64v.popcount)
+    }
+    acc
+}
+
+main = ():>void => {
+    let weights:array<int length=64> = [loop i in [0..64) i + 1]
+    let bb:uint64 = uint64(0x8000000000000005)
+    let p_byte:uint8 = uint8(bb.popcount)
+    let sub:int64 = int64(63) - bb.leading_zeros
+    printl"bb={bitboard_sum(bb weights)} hi={highest_bit_64(bb)} sub={sub} p={p_byte}"
+    printl"all={index_all_widths(uint8(0) uint16(0) uint32(0) uint64(0) int8(-1) int16(-1) int32(-1) int64(-1) uint32<overflow='wrap'>(0x80000000))}"
+    printl"nz={nonzero_tight(uint8(0x80) uint32(0x80000000) int64(-9223372036854775808))}"
+}

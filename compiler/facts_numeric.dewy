@@ -873,6 +873,54 @@ fact_mod_call=(n:NumericWord):>bool=>$unsafe {
 fact_abs_call=(n:NumericWord):>bool=>{
     nkids(n) =? 1 and fact_scalar(ntype(n)) and is_int(ntype(n)) and fact_type(ntype(n)) not=? T_U64 and fact_prelude_call(n "abs")
 }
+let fact_name_popcount:int64=0
+let fact_name_lz:int64=0
+let fact_name_tz:int64=0
+# The prelude's fixed-width bit counts (`lib/std/bytes.jo`): popcount (1),
+# leading_zeros (2), trailing_zeros (3). Pure, O(1), bounded by [0..width].
+fact_bit_count_call=(n:NumericWord):>NumericWord=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 1 {return 0}
+    if not fact_scalar(ntype(n)) or not is_int(ntype(n)) or fact_type(ntype(n)) =? T_U64 {return 0}
+    let d=NumericWord(fns.ptr[NumericWord(nodes.ptr[n].sym)].decl)
+    if d =? 0 or not pos_in_lib(nodes.ptr[d].pos) {return 0}
+    if fact_name_popcount =? 0 {
+        fact_name_popcount=intern("popcount")
+        fact_name_lz=intern("leading_zeros")
+        fact_name_tz=intern("trailing_zeros")
+    }
+    let nm=NumericWord(nodes.ptr[d].name)
+    let kind:NumericWord=if nm =? fact_name_popcount {1} else if nm =? fact_name_lz {2} else if nm =? fact_name_tz {3} else {0}
+    if kind =? 0 {return 0}
+    let at=fact_type(ntype(kid(n 0)))
+    if not is_int(at) or at =? T_MATH_INT {return 0}
+    let bits=NumericWord(types.ptr[at].bits)
+    if bits not=? 8 and bits not=? 16 and bits not=? 32 and bits not=? 64 {return 0}
+    if files[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/bytes.jo" {return 0}
+    kind
+}
+fact_bit_count=(@s:FactState n:NumericWord kind:NumericWord a:NumericWord):>NumericWord=>$unsafe {
+    let at=fact_type(ntype(kid(n 0)))
+    let width=NumericWord(types.ptr[at].bits)
+    let x=fact_bound(s a)
+    let is_zero=false
+    let is_nz=false
+    if at =? T_U64 {
+        is_zero=not x.wide and x.lo =? FACT_MIN and x.hi =? FACT_MIN
+        is_nz=not x.wide and x.lo >? FACT_MIN
+    } else {
+        let zero=fact_constant(@s 0)
+        is_zero=(not x.wide and x.lo =? 0 and x.hi =? 0) or fact_compare(s 'eq' a zero) =? 1
+        is_nz=x.nz or (not x.wide and (x.lo >? 0 or x.hi <? 0)) or fact_compare(s 'ne' a zero) =? 1
+    }
+    let b=if is_zero {
+        if kind =? 1 {FactBound(0 0 false)} else {FactBound(width width true)}
+    } else if is_nz {
+        if kind =? 1 {FactBound(1 width true)} else {FactBound(0 width - 1 false)}
+    } else {
+        FactBound(0 width false)
+    }
+    fact_new(@s b FactTerm(type=ntype(n)))
+}
 fact_abs=(@s:FactState n:NumericWord a:NumericWord):>NumericWord=>{
     let x=fact_bound(s a)
     let nz=x.nz or not x.wide and (x.lo >? 0 or x.hi <? 0)
