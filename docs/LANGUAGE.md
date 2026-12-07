@@ -3033,11 +3033,13 @@ selection reads either directly. A bare `values[[]]` selects no elements.
 The same selections support updates: `pair[..] = 0`, `pair[0..1] = [20 22]`,
 `values[0, 2..] = 42`, `values[indexes] = replacements` and `values[mask] = 0`.
 A scalar fills the selected elements; an array supplies exactly one replacement
-per selected element. Updates preserve the fixed length and independent copies,
-including nested managed values and overlapping source/destination selections.
-They also work inside record fields, dictionaries and custom containers such as
-`Pool`. As with ordinary arrays, compound assignment to a selection needs an
-explicit loop.
+per selected element. Boolean-mask reads, assignments and dotted updates also
+work on N-D arrays of matching shape, selecting elements in row-major order as
+a flat 1-D array and accepting a scalar or a 1-D replacement array. Updates
+preserve the fixed length and independent copies, including nested managed
+values and overlapping source/destination selections. They also work inside
+record fields, dictionaries and custom containers such as `Pool`. As with
+ordinary arrays, compound assignment to a selection needs an explicit loop.
 Spreading inline arrays into ordinary arrays works. Converting a growable array
 or spread literal to a fixed array requires its length to match:
 `let pair:Pair<int64> = [xs...]`. A known length or a guard such as
@@ -3270,9 +3272,12 @@ Contiguous slices accept the same assignments:
 These assignments retain the array's length. Dotted updates such as
 `values[1..3) .+= 10` also work on slices, stepped ranges, index lists and masks.
 Known range endpoints and short index lists prove selected bounds and result
-lengths. Boolean masks require the source length; a known mask also proves
-its selected count for result indexing and array replacements. Mutating a
-selector or destination requires checking its current values again.
+lengths. Boolean masks also work on N-D arrays: `let mask = img .>=? 3.0; img[mask]`
+collects the selected elements in row-major order into a flat 1-D array, and
+`img[mask] = 0.0`, `img[mask] = replacements` and `img[mask] .*= 2.0` update
+them in place. Boolean masks require the source length or N-D shape; a known
+mask also proves its selected count for result indexing and array replacements.
+Mutating a selector or destination requires checking its current values again.
 Stepped string slicing is not implemented.
 
 Comprehensions are eager. Nested loops and block bodies work; every value a body
