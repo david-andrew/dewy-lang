@@ -635,6 +635,10 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         fact_nd_broadcast(n @s values[0]);
         return
     }
+    if kind =? 142 {
+        fact_nd_new_axes(n @s values[0] values[1]);
+        return
+    }
     let t=ntype(kid(n 0))
     if kind =? 141 {return}
     let rank=fact_nd_rank(@s values[0] t)
@@ -841,6 +845,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     if kind =? 114 {return fact_nd_download(n @s values[0])}
     if kind >=? 11 and kind <=? 15 {return fact_nd_remember(n @s values ntype(n))}
     if kind =? 140 {return fact_nd_broadcast(n @s values[0])}
+    if kind =? 142 {return fact_nd_new_axes(n @s values[0] values[1])}
     if kind =? 16 {
         let v=values[0]
         let b=fact_bound(s v)
@@ -1224,6 +1229,69 @@ fact_nd_transpose=(n:NdWord @s:FactState input:NdWord):>int64=>{
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(shape (-1) false rank))}
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("data") false data))}
     }
+    result
+}
+# New-axis insertion adds singleton dimensions at the requested positions and
+# preserves the input storage count. Proves `__nd_new_axes` cannot run past
+# `m.shape.len()`. Demand-driven, O(output rank <= 32).
+fact_nd_new_axes=(n:NdWord @s:FactState input:NdWord at:NdWord):>int64=>{
+    let input_t=ntype(kid(n 0))
+    let rank=fact_nd_rank(@s input input_t)
+    let count=fact_bound(s rank)
+    let length=fact_nd_data_length(@s input)
+    let data=fact_fresh(@s mk_array(nd_elem(representation_type(ntype(n)))))
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(data (-1) false length))}
+    let at_len=fact_bound(s fact_project(@s at (-1) false T_INT))
+    let at_ok=not at_len.wide and at_len.lo =? at_len.hi and at_len.lo >=? 0 and at_len.lo <=? 32
+    let positions:array<int64>=[]
+    let max_pos:NdWord=(-1)
+    if at_ok {
+        loop j in [0..at_len.lo) {
+            let pb=fact_bound(s fact_project(@s at fact_constant(@s j) true T_INT))
+            if pb.wide or pb.lo not=? pb.hi or pb.lo <? 0 or pb.lo >? 64 {
+                at_ok=false
+                break
+            }
+            loop prev in positions {
+                if prev =? pb.lo {at_ok=false; break}
+            }
+            if not at_ok {break}
+            if pb.lo >? max_pos {max_pos=pb.lo}
+            positions.push(pb.lo)
+        }
+    }
+    if not at_ok {
+        fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "new-axis positions fit within the array's axes");
+        let result=fact_fresh(@s ntype(n))
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("data") false data))}
+        return result
+    }
+    let need_rank:NdWord=if positions.length =? 0 {0} else {max_pos + 1 - positions.length}
+    let text=wit_text(kid(n 0))
+    if text =? "" {text="the array"}
+    if need_rank >? 0 {
+        fact_nd_need(n @s 'ge' rank fact_constant(@s need_rank) "{text}.length.length >=? {need_rank}");
+    } else if fact_probe_on {
+        fact_probe_record(n true)
+    }
+    if not count.wide and count.lo =? count.hi and count.lo >=? need_rank and count.lo <=? 32 and count.lo + positions.length <=? 32 {
+        let out_rank=count.lo + positions.length
+        let is_new=fill(false out_rank)
+        loop p in positions {is_new[p]=true}
+        let one=fact_constant(@s 1)
+        let dims:array<int64>=[]
+        let k:NdWord=0
+        loop axis in [0..out_rank) {
+            if is_new[axis] {dims.push(one)}
+            else {
+                dims.push(fact_nd_dim(@s input input_t fact_constant(@s k)))
+                k += 1
+            }
+        }
+        return fact_nd_make(n @s dims data)
+    }
+    let result=fact_fresh(@s ntype(n))
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("data") false data))}
     result
 }
 fact_nd_store=(n:NdWord @s:FactState at:NdWord reason:FactReason):>void=>$unsafe {
