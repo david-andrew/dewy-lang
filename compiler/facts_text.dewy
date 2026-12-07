@@ -188,6 +188,19 @@ fact_literal_search_bound=(literal:TextWord needle:TextWord size:TextWord):>bool
     fact_literal_searches[key]=safe
     safe
 }
+# A nonempty ASCII needle starting with Control/CR (not LF) always starts a
+# fresh grapheme cluster by UAX #29 GB5 (even after Prepend or CR), and its
+# remaining ASCII bytes contribute at least its own grapheme count regardless
+# of any following text. O(|needle|).
+fact_search_needle_breaks=(pat:TextWord):>bool=>$unsafe {
+    if pat <? 0 {return false}
+    let bs=name_of(pat) as array<uint8>
+    if bs.length =? 0 or bs[0] >=? uint8(0x20) or bs[0] =? uint8(0x0A) {return false}
+    loop c in bs {
+        if c >=? uint8(128) {return false}
+    }
+    true
+}
 # Whether two non-empty strings disagree at some byte before the end of the
 # shorter one, so text starting with `a` cannot begin with `b`. O(min(|a|, |b|)).
 fact_text_bytes_disjoint=(a:string b:string):>bool=>$unsafe {
@@ -225,18 +238,23 @@ fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState)
     let last=extent
     let ascii=fact_projection_find(s values[0] FACT_ASCII_TEXT false) >=? 0
     let needle=cc_constant(kid(n 1))
-    # If `t[start]` was read and proven equal to a string that disagrees with
-    # `needle` before the shorter ends, a match cannot start at `start` (at > from,
-    # so __dewy_find adds at least 1 grapheme). Demand-only, O(t's projections).
-    if fact_slice.text_search {
-        let pat=needle
-        if pat <? 0 and values.length >=? 2 and values[1] not=? 0 {
+    let pat=needle
+    if pat <? 0 and values.length >=? 2 and values[1] not=? 0 {
+        let on=fact_terms[values[1]].origin
+        if on >? 0 and nodes.ptr[on].kind =? 'str_lit' and nodes.ptr[on].aux =? 0 and nkids(on) =? 0 and node_sval(nodes.ptr[on].op_ext) >=? 0 {
+            pat=TextWord(node_sval(nodes.ptr[on].op_ext))
+        } else {
             let npi=fact_projection_find(s values[1] FACT_TEXT_ID false)
             if npi >=? 0 {
                 let nb=fact_bound(s s.projections[npi].value)
                 if not nb.wide and nb.lo =? nb.hi and nb.lo >=? 0 {pat=nb.lo}
             }
         }
+    }
+    # If `t[start]` was read and proven equal to a string that disagrees with
+    # `needle` before the shorter ends, a match cannot start at `start` (at > from,
+    # so __dewy_find adds at least 1 grapheme). Demand-only, O(t's projections).
+    if fact_slice.text_search {
         if pat >=? 0 and values[0] not=? 0 {
             let ei=fact_projection_first(s values[0])
             let elem:TextWord=0
@@ -262,7 +280,7 @@ fact_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState)
             }
         }
     }
-    if ascii or fact_search_aligned(cc_constant(kid(n 0)) needle) {
+    if ascii or fact_search_aligned(cc_constant(kid(n 0)) needle) or fact_search_needle_breaks(pat) {
         let part=fact_text_extent(kid(n 1) values[1] @s)
         let x=fact_bound(s extent)
         let y=fact_bound(s part)
