@@ -3,10 +3,11 @@ from p"numeric_library_types.dewy" import (is_nd)
 
 from p"effect_library.jo" import (EffectClass effect_class_cache effect_class_text)
 from p"check.jo" import (LF_MUTPARAM fns locals)
-from p"types.jo" import (T_INT T_MATH_INT T_STR T_U8 T_VOID prune struct_targ types)
+from p"types.jo" import (T_INT T_MATH_INT T_STR T_U8 T_VOID fields prune struct_targ structs targ tkind types variants)
 from p"util.jo" import (files lib_root name_of pos_file)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"ast.jo" import (nodes)
+from p"ownership_types.dewy" import (ownership_type)
 from p"refine_metadata.dewy" import (representation_type)
 from p"effect_values.dewy" import (effect_scalar effect_share effect_value)
 # Demanded library classification; shared state has one owner in effect_library.jo.
@@ -28,6 +29,57 @@ effect_library_leaf=(t0:ClassWord):>bool=>$unsafe {
     if t =? T_STR or t =? T_MATH_INT {return true}
     let k=types.ptr[t].kind
     return k =? 'int_' or k =? 'float_' or k =? 'bool_'
+}
+# True when `from_json<T>` writes only its result: plain value types with no
+# custom drop hooks, boxes, callbacks, or user field default expressions
+# (transitively, since `__default_init` runs default expressions). O(type size),
+# bounded to depth 12.
+effect_json_no_defaults=(t0:ClassWord depth:ClassWord=0):>bool=>$unsafe {
+    if depth >? 12 or t0 <=? 0 {return false}
+    let pt=prune(t0)
+    let t=representation_type(pt)
+    let k=tkind(t)
+    if types.ptr[pt].kind =? 'refined' and k not=? 'int_' {return false}
+    if k =? 'bool_' or k =? 'int_' or k =? 'float_' or k =? 'vec' or t =? T_STR {return true}
+    if k =? 'opt' or k =? 'array' or k =? 'fixed' {
+        return effect_json_no_defaults(ClassWord(types.ptr[t].elem) depth + 1)
+    }
+    if k =? 'tuple' {
+        loop i in [0..ClassWord(types.ptr[t].nargs)) {
+            if not effect_json_no_defaults(targ(t i) depth + 1) {return false}
+        }
+        return true
+    }
+    if k =? 'struct_' {
+        if ownership_type(t) {return false}
+        let si=ClassWord(types.ptr[t].st)
+        if si <=? 0 or si >=? structs.length or structs.ptr[si].drop_fn not=? 0 {return false}
+        if is_map_type(t) {
+            return effect_json_no_defaults(struct_targ(si 0) depth + 1) and effect_json_no_defaults(struct_targ(si 1) depth + 1)
+        }
+        loop i in [0..ClassWord(structs.ptr[si].nfields)) {
+            let fi=ClassWord(structs.ptr[si].fields) + i
+            if fields.ptr[fi].defval not=? 0 or fields.ptr[fi].boxed {return false}
+            if not effect_json_no_defaults(ClassWord(fields.ptr[fi].type) depth + 1) {return false}
+        }
+        return true
+    }
+    if k =? 'enum_' {
+        if ownership_type(t) {return false}
+        let si=ClassWord(types.ptr[t].st)
+        if si <=? 0 or si >=? structs.length or structs.ptr[si].drop_fn not=? 0 {return false}
+        loop v in [0..ClassWord(structs.ptr[si].nvariants)) {
+            let vi=ClassWord(structs.ptr[si].variants) + v
+            loop j in [0..ClassWord(variants.ptr[vi].nfields)) {
+                let fi=ClassWord(variants.ptr[vi].fields) + j
+                if representation_type(ClassWord(fields.ptr[fi].type)) =? T_VOID {continue}
+                if fields.ptr[fi].defval not=? 0 or fields.ptr[fi].boxed {return false}
+                if not effect_json_no_defaults(ClassWord(fields.ptr[fi].type) depth + 1) {return false}
+            }
+        }
+        return true
+    }
+    false
 }
 # The buffer is a mutable byte array; the remaining parameters are leaves.
 effect_library_formatter=(g:ClassWord):>bool=>$unsafe {
@@ -172,6 +224,15 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         return EffectClass.allocates_panics
     # (`set"..."`: a fresh set of the text's graphemes, as a character class
     # collects them; it writes only its own result)
+    }
+    if file =? "/std/text.jo" {
+        if name =? "from_json" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR and fns.ptr[g].targs.length =? 1 {
+            if effect_json_no_defaults(ClassWord(fns.ptr[g].targs.ptr[0])) {
+                effect_class_text[g] = true;
+                return EffectClass.allocates_panics
+            }
+        }
+        return EffectClass.unclassified
     }
     if file =? "/std/json.jo" {
         if name =? "parse_json" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {

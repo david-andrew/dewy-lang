@@ -1,0 +1,45 @@
+# modes: native native-release
+import net
+
+Tag:type = [k:string v:int64]
+Envelope:type = [name:string tags:array<Tag> meta:dict<string string> note:string?]
+
+pop_json_line = (@buf:array<uint8>):>Envelope | none => {
+    let nl = buf.index_of(uint8(10))
+    if nl is? Missing return none
+    let line = buf[..nl) as string ?? ""
+    let parsed = from_json<Envelope>(line)
+    # `@buf` bounds must survive `from_json<Envelope>` since Envelope has no field defaults.
+    buf = buf[nl + 1..]
+    if parsed is? TextError return none
+    parsed
+}
+
+main = ():>void | net.NetError | Canceled => {
+    let l = net.tcp_listen(0) or_throw
+    defer net.tcp_close(l)
+    let port = l.port
+    let summary = ""
+
+    concurrent {
+        spawn {
+            let p = net.tcp_accept(l) or_throw
+            defer net.tcp_close(p)
+            let msg = to_json(Envelope["job" [Tag["a" 1] Tag["b" 2]] ["env"->"ok"] none])
+            net.tcp_send(p "{msg}\n") or_throw
+        }
+        let c = net.tcp_connect("127.0.0.1" port) or_throw
+        defer net.tcp_close(c)
+        let buf:array<uint8> = []
+        loop true {
+            let got = net.tcp_receive(c) or_throw<net.NetError | Canceled>
+            if got is? none break
+            buf.extend(got)
+        }
+        let env = pop_json_line(@buf)
+        if env isnt? none {
+            summary = "{env.name}:{env.tags.length}:{env.meta.get("env") ?? ""}"
+        }
+    }
+    printl"from_json_facts {summary}"
+}

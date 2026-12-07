@@ -1,0 +1,17 @@
+# A struct with a transitive user field default must stay unclassified in
+# `from_json<T>`, so `@buf` bounds are conservatively forgotten across the call.
+InnerDef:type = [n:int64 = 7]
+OuterDef:type = [inner:InnerDef]
+
+pop_with_def = (@buf:array<uint8>):>void => {
+    let nl = buf.index_of(uint8(10))
+    if nl is? Missing return
+    let line = buf[..nl) as string ?? ""
+    let _ = from_json<OuterDef>(line)
+    buf = buf[nl + 1..]
+}
+
+main = ():>void => {
+    let b:array<uint8> = bytes("\{\}\n")
+    pop_with_def(@b)
+}
