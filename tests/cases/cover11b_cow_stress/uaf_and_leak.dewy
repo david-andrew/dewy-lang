@@ -1,0 +1,104 @@
+# modes: native native-release
+# Concurrent COW stress test targeting managed-element UAF (helper_arruniq/helper_boxuniq)
+# and concurrent clone allocation leaks (__arr_clone/__bit_clone/__bit_grow) on x86-64 and arm64.
+$runtime_checks
+
+CowNode:type = [label:string detail:string next:CowNode?]
+
+run_stress = (rounds:int64):>int64 => {
+    let ach = channel<array<int64>>(2)
+    let sch = channel<array<string>>(2)
+    let bch = channel<array<bool packed=uint64>>(2)
+    let nch = channel<CowNode>(2)
+    let bad = atomic(0)
+
+    concurrent {
+        spawn {
+            loop r in [0..rounds) {
+                let a = [r r + 1 r + 2 r + 3 r + 4 r + 5 r + 6 r + 7]
+                let a2 = a
+                if ach.send(a) is? Unsent<array<int64>> { bad.add(1); }
+                if a2[0] not=? r or a2[7] not=? r + 7 { bad.add(1); }
+
+                let xs = ["alpha-{r}" "beta-{r}" "gamma-{r}" "delta-{r}" "eps-{r}" "zeta-{r}"]
+                let xs2 = xs
+                if sch.send(xs) is? Unsent<array<string>> { bad.add(1); }
+                if xs2[0] not=? "alpha-{r}" or xs2[5] not=? "zeta-{r}" { bad.add(1); }
+
+                let bits:array<bool packed=uint64> = fill(false 130)
+                bits[r % 130] = true
+                let bits2 = bits
+                if bch.send(bits) is? Unsent<array<bool packed=uint64>> { bad.add(1); }
+                if not bits2[r % 130] { bad.add(1); }
+
+                let nd = CowNode["node-{r}" "body-{r}" CowNode["child-{r}" "leaf-{r}" none]]
+                let nd2 = nd
+                if nch.send(nd) is? Unsent<CowNode> { bad.add(1); }
+                if nd2.label not=? "node-{r}" or nd2.detail not=? "body-{r}" { bad.add(1); }
+            }
+            ach.close()
+            sch.close()
+            bch.close()
+            nch.close()
+        }
+        spawn {
+            loop true {
+                let a = ach.receive
+                if a is? Closed break
+                if a is? Canceled break
+                a[0] = -1
+                if a[0] not=? -1 { bad.add(1); }
+            }
+        }
+        spawn {
+            loop true {
+                let xs = sch.receive
+                if xs is? Closed break
+                if xs is? Canceled break
+                let tag = xs[0]
+                xs[0] = "mut-{tag}"
+                if not starts_with(xs[0] "mut-alpha-") or not starts_with(xs[1] "beta-") or not starts_with(xs[5] "zeta-") {
+                    bad.add(1);
+                }
+            }
+        }
+        spawn {
+            loop true {
+                let bits = bch.receive
+                if bits is? Closed break
+                if bits is? Canceled break
+                bits[0] = true
+                if not bits[0] { bad.add(1); }
+            }
+        }
+        spawn {
+            loop true {
+                let nd = nch.receive
+                if nd is? Closed break
+                if nd is? Canceled break
+                let lbl = nd.label
+                nd.label = "edited-{lbl}"
+                if not starts_with(nd.label "edited-node-") or not starts_with(nd.detail "body-") {
+                    bad.add(1);
+                }
+                match nd.next {
+                    <none> => { bad.add(1); }
+                    c:CowNode => {
+                        if not starts_with(c.label "child-") or not starts_with(c.detail "leaf-") {
+                            bad.add(1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bad.load
+}
+
+main = () => {
+    let warm = run_stress(200)
+    let before = alloc_count
+    let bad = run_stress(5000)
+    let leaked = alloc_count - before
+    printl"cow_stress bad={warm + bad} leaked_zero={leaked =? 0}"
+}
