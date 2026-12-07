@@ -10,7 +10,7 @@ from p"checks_text.dewy" import (byte_find)
 from p"@lib/core/str.jo" import (ends_with replace starts_with)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_SPREAD add_flag has_flag kid kid2 kids mk nkids nkids2 nodes rest_bundles set_list)
 from p"literal_context.dewy" import (lit_default)
-from p"check.jo" import (fns syms)
+from p"check.jo" import (decl_infos fns syms)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checks_thin.dewy" import (jd)
@@ -37,7 +37,7 @@ from p"ide_ops.dewy" import (ide_fn_ref)
 from p"node_store.dewy" import (Node node_aux2 node_nlist2 node_sval node_with_aux2)
 from p"refine.jo" import (str_sets)
 from p"refine_metadata.dewy" import (str_set_of)
-from p"types.jo" import (T_NEVER T_NONE has_var is_int is_numeric is_union prune telem tkind types union_members)
+from p"types.jo" import (T_NEVER T_NONE has_var is_int is_numeric is_union prune struct_targ structs telem tkind types union_members)
 from p"type_ops.dewy" import (dt)
 from p"util.jo" import (err_notes files intern name_of pos_file pos_in_lib)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -47,6 +47,77 @@ from p"effect_contracts.dewy" import (callable_contract effect_subst)
 from p"effect_lattice.dewy" import effect_rows_fit
 
 CallErrorWord:type=int64<overflow='wrap'>
+type_has_param=(t0:CallErrorWord tp_id:CallErrorWord depth:CallErrorWord=0):>bool=>$unsafe {
+    if t0 <=? 0 or depth >? 8 {return false}
+    let t=prune(t0)
+    let k=types.ptr[t].kind
+    if k =? 'param' {return CallErrorWord(types.ptr[t].id) =? tp_id}
+    if k =? 'array' or k =? 'fixed' or k =? 'opt' or k =? 'refined' {
+        return type_has_param(CallErrorWord(types.ptr[t].elem) tp_id depth + 1)
+    }
+    if k =? 'struct_' or k =? 'tuple' or k =? 'enum_' {
+        let si=CallErrorWord(types.ptr[t].st)
+        if si >? 0 {
+            let nt=CallErrorWord(structs.ptr[si].ntargs)
+            loop i in [0..nt) {
+                if type_has_param(struct_targ(si i) tp_id depth + 1) {return true}
+            }
+        }
+    }
+    false
+}
+type_binds_param=(pat0:CallErrorWord act0:CallErrorWord tp_id:CallErrorWord bt:CallErrorWord depth:CallErrorWord=0):>bool=>$unsafe {
+    if pat0 <=? 0 or act0 <=? 0 or depth >? 8 {return false}
+    let pat=prune(pat0)
+    let act=prune(act0)
+    let pk=types.ptr[pat].kind
+    if pk =? 'param' {return CallErrorWord(types.ptr[pat].id) =? tp_id and act =? prune(bt)}
+    if (pk =? 'array' or pk =? 'fixed' or pk =? 'opt') and types.ptr[act].kind =? pk {
+        return type_binds_param(CallErrorWord(types.ptr[pat].elem) CallErrorWord(types.ptr[act].elem) tp_id bt depth + 1)
+    }
+    if pk =? 'opt' or pk =? 'refined' {
+        return type_binds_param(CallErrorWord(types.ptr[pat].elem) act tp_id bt depth + 1)
+    }
+    if (pk =? 'struct_' or pk =? 'tuple' or pk =? 'enum_') and types.ptr[act].kind =? pk {
+        let psi=CallErrorWord(types.ptr[pat].st)
+        let asi=CallErrorWord(types.ptr[act].st)
+        if psi >? 0 and asi >? 0 and structs.ptr[psi].ntargs =? structs.ptr[asi].ntargs {
+            let nt=CallErrorWord(structs.ptr[psi].ntargs)
+            loop i in [0..nt) {
+                if type_binds_param(struct_targ(psi i) struct_targ(asi i) tp_id bt depth + 1) {return true}
+            }
+        }
+    }
+    false
+}
+# When a generic call rejects argument fi because a type parameter was inferred
+# from another argument, say which argument supplied that binding. O(params * tparams).
+generic_binding_origin=(d:CallErrorWord fi:CallErrorWord cd:Cand):>string=>$unsafe {
+    if cd.di <=? 0 or not decl_infos.ptr[cd.di].sig.generic or cd.binds.length =? 0 or nkids2(d) =? 0 {return ""}
+    let params=decl_infos.ptr[cd.di].sig.params
+    if fi <? 0 or fi >=? params.length {return ""}
+    let raw_pt=params.ptr[fi]
+    let nbinds=cd.binds.length
+    let ntp=nkids2(d)
+    let nargs=cd.args.length
+    loop tp_id in [0..nbinds) {
+        if tp_id <? call_targs.length or tp_id >=? ntp {continue}
+        let bt=cd.binds.ptr[tp_id]
+        if bt <=? 0 or tkind(bt) =? 'var' {continue}
+        if not type_has_param(raw_pt tp_id) {continue}
+        loop oj in [0..nargs) {
+            if oj =? fi or oj >=? params.length {continue}
+            let oa=cd.args.ptr[oj]
+            if oa <=? 0 or nodes.ptr[oa].type =? 0 {continue}
+            if not type_binds_param(params.ptr[oj] ntype(oa) tp_id bt) {continue}
+            let tp_name=name_of(CallErrorWord(nodes.ptr[kid2(d tp_id)].name))
+            let oname=name_of(CallErrorWord(nodes.ptr[kid(d oj)].name))
+            let where=if starts_with(oname "$self") {"the receiver"} else if starts_with(oname "$parameter") {"argument {oj + 1}"} else {"argument '{oname}'"}
+            return " (`{tp_name}` is `{dt(bt)}` from {where})"
+        }
+    }
+    ""
+}
 # Why candidate d rejects argument fi (a, wanting ptx): built only when the
 # call fails or two candidates' reasons at one argument are compared.
 rfc_arg_message=(d:CallErrorWord fi:CallErrorWord a:CallErrorWord ptx:CallErrorWord cd:Cand):>string=>$unsafe {
@@ -67,7 +138,7 @@ rfc_arg_message=(d:CallErrorWord fi:CallErrorWord a:CallErrorWord ptx:CallErrorW
     if refuted not=? "" {last_err=refuted}
     else if nodes.ptr[a].type not=? 0 {
         let at=if nodes.ptr[a].kind =? 'float_lit' and has_flag(a NF_LITERAL) and node_sval(nodes.ptr[a].op_ext) not=? 0 and dewy_at(nodes.ptr[a].pos) {lit_default(a)} else {ntype(a)}
-        last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' expects {param_type_text(d kid(d fi) ptx)}, found {dt(at)}{variant_hint(a ptx)}{array_elems_gap_text(at ptx)}{if dewy_at(nodes.ptr[a].pos) {hidden_unit_in(a)} else {""}}"
+        last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' expects {param_type_text(d kid(d fi) ptx)}, found {dt(at)}{generic_binding_origin(d fi cd)}{variant_hint(a ptx)}{array_elems_gap_text(at ptx)}{if dewy_at(nodes.ptr[a].pos) {hidden_unit_in(a)} else {""}}"
         # (`sum_all(sizes)`, sizes an `array<int64>` where an `array<int>` is wanted)
         # (`counts[d]`-style calls with d from `t.in_zone(z).date`: the failure it may hold, for the program to answer)
         if dewy_at(nodes.ptr[a].pos) and is_union(ntype(a)) and not is_union(ptx) and tkind(ptx) not=? 'opt' {
@@ -84,7 +155,7 @@ rfc_arg_message=(d:CallErrorWord fi:CallErrorWord a:CallErrorWord ptx:CallErrorW
         let vn=CallErrorWord(nodes.ptr[a].name)
         last_err="{dt(ptx)} has no variant '{name_of(vn)}'{variant_hint_for(ptx name_of(vn))}"
     }
-    else {last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' has the wrong type (expects {sig_dt(d ptx)})"}
+    else {last_err="argument '{name_of(CallErrorWord(nodes.ptr[kid(d fi)].name))}' has the wrong type (expects {sig_dt(d ptx)}){generic_binding_origin(d fi cd)}"}
     # (['easy' 'nromal'] where a list of 'easy' | 'normal' is wanted: the word that is not one of them)
     if nodes.ptr[a].type =? 0 and nodes.ptr[a].kind =? 'array' and tkind(ptx) =? 'array' and str_set_of(telem(prune(ptx))) not=? 0 {
         let words=str_sets[str_set_of(telem(prune(ptx)))]
