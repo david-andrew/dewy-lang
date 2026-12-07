@@ -687,9 +687,13 @@ min = (xs: f64[]) -> f64:
         if x < m: m = x
     m
 
-# the average (0 for none)
-mean = (xs: f64[]) -> f64: sum(xs) / f64(max(xs.len(), 1))
-mean = (xs: int[]) -> f64: f64(sum(xs)) / f64(max(xs.len(), 1))
+# the average (requires a nonempty array)
+mean = (xs: f64[]) -> f64:
+    if xs.len() == 0: panic("mean of an empty array")
+    sum(xs) / f64(xs.len())
+mean = (xs: int[]) -> f64:
+    if xs.len() == 0: panic("mean of an empty array")
+    f64(sum(xs)) / f64(xs.len())
 mean = (m: f64[,]) -> f64: mean(m.data)
 mean = (m: int[,]) -> f64: mean(m.data)
 mean[T] = (m: T[,]): mean(m.data)
@@ -697,6 +701,7 @@ mean[T] = (m: T[,]): mean(m.data)
 # difference from it, so temperature points, which do not add, have a mean that is a point;
 # exact values give an exact mean. An empty array has none.)
 mean[T] = (xs: T[]):
+    if xs.len() == 0: panic("mean of an empty array")
     first = xs[0]
     total = first - first
     loop i in [1..xs.len()): total = total + (xs[i] - first)
@@ -717,7 +722,7 @@ median = (xs: int[]) -> f64: median(xs.map((x: int): f64(x)))
 # the population's, as numpy's std; Python's statistics.stdev divides by n - 1 instead)
 std_dev = (xs: f64[]) -> f64:
     if xs.len() == 0: return 0.0
-    m = mean(xs)
+    m = sum(xs) / f64(xs.len())
     t = 0.0
     loop x in xs: t += (x - m) * (x - m)
     sqrt(t / f64(xs.len()))
@@ -730,7 +735,9 @@ min[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 1)
 max[T] = (m: T[,], axis: int) -> T[,]: __nd_reduce(m, axis, 2)
 mean = (m: f64[,], axis: int) -> f64[,]:
     s = __nd_reduce(m, axis, 0)
-    s ./ f64(m.shape[axis])
+    n = m.shape[axis]
+    if n == 0: panic("mean along an empty axis")
+    s ./ f64(n)
 
 # op: 0 sum, 1 min, 2 max
 __nd_reduce[T] = (m: T[,], axis: int, op: int) -> T[,]:
@@ -802,7 +809,7 @@ norm = (a: f64[]) -> f64:
 # the variance: the mean of the squared distances from the mean (NumPy's var; std_dev squared)
 variance = (xs: f64[]) -> f64:
     if xs.len() == 0: return 0.0
-    m = mean(xs)
+    m = sum(xs) / f64(xs.len())
     t = 0.0
     loop x in xs: t += (x - m) * (x - m)
     t / f64(xs.len())
@@ -943,8 +950,8 @@ covariance = (a: f64[], b: f64[]) -> f64:
     if a.len() != b.len(): panic("covariance: lengths {a.len()} and {b.len()} differ")
     n = a.len()
     if n < 2: return 0.0
-    ma = mean(a)
-    mb = mean(b)
+    ma = sum(a) / f64(n)
+    mb = sum(b) / f64(n)
     t = 0.0
     loop i in [0..n): t += (a[i] - ma) * (b[i] - mb)
     t / f64(n - 1)

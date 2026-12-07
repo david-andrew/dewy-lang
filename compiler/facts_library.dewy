@@ -35,6 +35,7 @@ from p"refine_transfers.dewy" import (ref_assume)
 from p"checker_call_resolve.dewy" import (sum_refined_elements)
 
 LibraryWord:type=int64<overflow='wrap'>
+let fact_name_mean:LibraryWord=0
 # max(0, n) as a projection of n, so every use of one count (fills of the same
 # n, a callee's result length summarized by its count parameter) has one value.
 fact_clamped=(@s:FactState count:LibraryWord at:LibraryWord=0):>LibraryWord=>{
@@ -345,16 +346,22 @@ fact_nonempty_call=(n:LibraryWord):>bool=>$unsafe {
         fact_name_take=intern("pop")
         fact_name_least=intern("min")
         fact_name_most=intern("max")
+        fact_name_mean=intern("mean")
     }
+    if fact_name_mean =? 0 {fact_name_mean=intern("mean")}
     let d=LibraryWord(fns.ptr[LibraryWord(nodes.ptr[n].sym)].decl)
     let name=LibraryWord(nodes.ptr[d].name)
-    if name not=? fact_name_take and name not=? fact_name_peek and name not=? fact_name_peek_priority and name not=? fact_name_least and name not=? fact_name_most {return false}
+    if name not=? fact_name_take and name not=? fact_name_peek and name not=? fact_name_peek_priority and name not=? fact_name_least and name not=? fact_name_most and name not=? fact_name_mean {return false}
     let path=files.ptr[pos_file(nodes.ptr[d].pos)].path
+    if name =? fact_name_mean {
+        let rk=tkind(fact_type(ntype(kid(n 0))))
+        return path_eq_lib(path lib_dir "/std/nd.jo") and (is_nd(representation_type(ntype(kid(n 0)))) or rk =? 'array' or rk =? 'fixed')
+    }
     if name =? fact_name_least or name =? fact_name_most {
         let rk=tkind(fact_type(ntype(kid(n 0))))
         if path_eq_lib(path lib_dir "/game/gpuarray.jo") {return is_gpu_array(representation_type(ntype(kid(n 0))))}
         # (an N-D array's reduces its flat storage: `m.data.length >? 0`)
-        if path_eq_lib(path lib_dir "/std/nd.jo") {return is_nd(representation_type(ntype(kid(n 0))))}
+        if path_eq_lib(path lib_dir "/std/nd.jo") {return is_nd(representation_type(ntype(kid(n 0)))) or rk =? 'array' or rk =? 'fixed'}
         return path_eq_lib(path lib_dir "/core/array.jo") and (rk =? 'array' or rk =? 'fixed')
     }
     if path_eq_lib(path lib_dir "/std/heap.jo") {return true}
