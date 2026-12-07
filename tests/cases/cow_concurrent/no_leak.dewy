@@ -1,0 +1,83 @@
+# modes: native native-release
+# Concurrent copy-on-write on plain, managed, bit-packed arrays and boxed records must not leak
+# when a peer drops the last other reference while the clone is in flight.
+$runtime_checks
+
+BoxItem:type = [tag:string next:BoxItem?]
+
+run_race = (rounds:int64):>void => {
+    let ch = channel<array<int64>>(2)
+    let sch = channel<array<string>>(2)
+    let bch = channel<array<bool packed=uint64>>(2)
+    let nch = channel<BoxItem>(2)
+    concurrent {
+        spawn {
+            loop r in [0..rounds) {
+                let a = [r r + 1 r + 2 r + 3]
+                let a2 = a
+                if ch.send(a) is? Unsent<array<int64>> break
+                if a2[0] not=? r { printl"bad" }
+
+                let s = ["k-{r}" "v-{r}"]
+                let s2 = s
+                if sch.send(s) is? Unsent<array<string>> break
+                if s2[0] not=? "k-{r}" { printl"bad" }
+
+                let b:array<bool packed=uint64> = fill(false 130)
+                b[r % 130] = true
+                let b2 = b
+                if bch.send(b) is? Unsent<array<bool packed=uint64>> break
+                if not b2[r % 130] { printl"bad" }
+
+                let nd = BoxItem["b-{r}" none]
+                let nd2 = nd
+                if nch.send(nd) is? Unsent<BoxItem> break
+                if nd2.tag not=? "b-{r}" { printl"bad" }
+            }
+            ch.close()
+            sch.close()
+            bch.close()
+            nch.close()
+        }
+        spawn {
+            loop true {
+                let a = ch.receive
+                if a is? Closed break
+                if a is? Canceled break
+                a[0] = -1
+            }
+        }
+        spawn {
+            loop true {
+                let s = sch.receive
+                if s is? Closed break
+                if s is? Canceled break
+                s[0] = "changed"
+            }
+        }
+        spawn {
+            loop true {
+                let b = bch.receive
+                if b is? Closed break
+                if b is? Canceled break
+                b[0] = true
+            }
+        }
+        spawn {
+            loop true {
+                let nd = nch.receive
+                if nd is? Closed break
+                if nd is? Canceled break
+                nd.tag = "mut"
+            }
+        }
+    }
+}
+
+main = () => {
+    run_race(100)
+    let before = alloc_count
+    run_race(3000)
+    let after = alloc_count
+    printl"cow_leak ok={after - before =? 0}"
+}

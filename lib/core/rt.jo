@@ -401,7 +401,9 @@ __free = (p: *u8):
             # Arena frees are logical only; no thread state or free list is touched.
             if h[1] != -1: return
         # (a large block; an arena's gives nothing back)
-        if h[1] == -1: __free_big(h)
+        if h[1] == -1:
+            if __ts_main <= 1 and __ts() == __ts_foreign: __free_foreign(h)
+            else: __free_big(h)
         return
     tm = __ts_main
     if tm <= 1:
@@ -549,6 +551,14 @@ __rc_dec_test = (p: *u8) -> bool:
 __rc_dec = (p: *u8):
     if __rc_dec_test(p): __free(p)
 
+# Acquire-ordered uniqueness check when threads are active (LDAR on arm64).
+__rc_is_unique = (h: *int) -> bool:
+    if h[0] != 1: return false
+    when not BOOTSTRAP:
+        when ARCH == "arm64":
+            if __mt_active: return __atomic_add(h, 0) == 1
+    true
+
 __mem_move = (dst: *u8, src: *u8, n: int):
     if n <= 0: return
     if dst < src or dst >= src + n:
@@ -617,14 +627,10 @@ __box_free = (p: *u8, size: int):
     h[1] = 0
     __free(p + 16)
 
-# a copy of a shared box (the caller retains what its value holds); drops one reference to it
+# a copy of a shared box (the caller retains what its value holds, then releases the original)
 __box_clone = (p: *u8, size: int) -> *u8:
     q = __box_new(size)
     mem_copy(q + 8, p + 8, size)
-    h = p as *int
-    if h[0] > 0:
-        if __mt_active: __atomic_add(h, -1)
-        else: h[0] -= 1
     q
 
 # box p, its last reference gone, is to be dropped by f (its value released, then freed): later,
@@ -940,18 +946,18 @@ __arr_copy = (p: *u8, es: int) -> *u8:
     q
 
 __arr_clone = (p: *u8, es: int) -> *u8:
+    keep = es < 0
+    sz = if keep: -es else: es
     h = p as *int
     n = h[1]
-    if n * es >= 65536 and __copies_min != 0:
+    if n * sz >= 65536 and __copies_min != 0:
         when not BOOTSTRAP:
-            __copy_report(n, es)
+            __copy_report(n, sz)
     cap = if n < 16: n + 4 else if n < 1073741824: n + (n >> 2) else: n
-    q = __arr_new_raw(cap, es)
+    q = __arr_new_raw(cap, sz)
     (q as *int)[1] = n
-    mem_copy(q + 24, p + 24, n * es)
-    if h[0] > 0:
-        if __mt_active: __atomic_add(h, -1)
-        else: h[0] -= 1
+    mem_copy(q + 24, p + 24, n * sz)
+    if not keep: __rc_dec(p)
     q
 
 __copy_report = (n: int, es: int):
@@ -969,7 +975,7 @@ __copy_report = (n: int, es: int):
 
 __arr_make_unique = (slot: **u8, es: int):
     p = slot[0]
-    if p != null and (p as *int)[0] != 1: slot[0] = __arr_clone(p, es)
+    if p != null and not __rc_is_unique(p as *int): slot[0] = __arr_clone(p, es)
 
 @noinline
 __arr_grow_more = (slot: **u8, p: *u8, es: int, need: int):
@@ -1240,7 +1246,7 @@ __str_append = (slot: *str, t: str):
         return
     h = p as *int
     n = h[1]
-    if h[0] == 1 and h[2] > n + lt:
+    if __rc_is_unique(h) and h[2] > n + lt:
         mem_copy(p + 24 + n, data(t), lt)
         h[1] = n + lt
         p[24 + n + lt] = 0
@@ -1262,7 +1268,7 @@ __str_from_bytes = (b: u8[]) -> str:
     if p == null: return ""
     h = p as *int
     n = h[1]
-    if h[2] > n and h[0] == 1:
+    if h[2] > n and __rc_is_unique(h):
         p[24 + n] = 0
         __rc_inc(p)
         return p as str
@@ -1493,14 +1499,12 @@ __bit_clone = (p: *u8, pk: int) -> *u8:
     (q as *int)[2] = cap
     if nw > 0: mem_copy(q + 24, p + 24, nw * wbytes)
     if cap > nw: mem_set(q + 24 + nw * wbytes, 0, (cap - nw) * wbytes)
-    if h[0] > 0:
-        if __mt_active: __atomic_add(h, -1)
-        else: h[0] -= 1
+    __rc_dec(p)
     q
 
 __bit_make_unique = (slot: **u8, pk: int):
     p = slot[0]
-    if p != null and (p as *int)[0] != 1: slot[0] = __bit_clone(p, pk)
+    if p != null and not __rc_is_unique(p as *int): slot[0] = __bit_clone(p, pk)
 
 __bit_grow = (slot: **u8, pk: int, need_bits: int):
     if need_bits <= 0: return
@@ -1510,7 +1514,7 @@ __bit_grow = (slot: **u8, pk: int, need_bits: int):
     p = slot[0]
     if p != null:
         h = p as *int
-        if h[0] == 1:
+        if __rc_is_unique(h):
             if h[2] >= need_w: return
             old_w = if h[1] <= 0: 0 else: ((h[1] - 1) >> wshift) + 1
             cap = h[2] * 2
@@ -1533,9 +1537,7 @@ __bit_grow = (slot: **u8, pk: int, need_bits: int):
         (q as *int)[1] = old_n
         if old_w > 0: mem_copy(q + 24, p + 24, old_w * wbytes)
         if cap > old_w: mem_set(q + 24 + old_w * wbytes, 0, (cap - old_w) * wbytes)
-        if h[0] > 0:
-            if __mt_active: __atomic_add(h, -1)
-            else: h[0] -= 1
+        __rc_dec(p)
         slot[0] = q
         return
     cap = 4
@@ -1931,7 +1933,7 @@ __bit_to_words = (p: *u8, pk: int) -> *u8:
     wshift = 2 + (pk & 7)
     wbytes = 1 << ((pk & 7) - 1)
     nw = ((n - 1) >> wshift) + 1
-    if h[0] == 1:
+    if __rc_is_unique(h):
         h[1] = nw
         return p
     q = __arr_new_raw(nw, wbytes)
@@ -1950,7 +1952,7 @@ __bit_from_words = (p: *u8, pk: int) -> *u8:
     wshift = 2 + (pk & 7)
     wbytes = 1 << ((pk & 7) - 1)
     nbits = nw << wshift
-    if h[0] == 1:
+    if __rc_is_unique(h):
         h[1] = nbits
         return p
     q = __arr_new_raw(nw, wbytes)
