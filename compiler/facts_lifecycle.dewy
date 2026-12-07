@@ -46,7 +46,7 @@ from p"facts_projection_queries.dewy" import (fact_proj_neg_reset)
 from p"facts_elements.dewy" import (fact_fixed_check fact_fixed_node)
 from p"facts_forgets.dewy" import (fact_drop_exit fact_drop_footprint fact_drop_forget fact_holds_contract fact_written_root)
 from p"facts_forks.dewy" import (fact_fork_seed fact_seed_creator fact_seed_lambdas fact_seed_note fact_seed_reset)
-from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_val)
+from p"facts_guards.dewy" import (fact_init_begin fact_init_reset fact_call_budget fact_call_facts_on fact_call_retry_armed fact_call_retry_begin fact_call_retry_exact fact_call_retry_needed fact_call_retry_unproven fact_guard_reset fact_precond_armed fact_precond_collecting fact_precond_needed fact_try_active fact_try_dead_ref fact_try_note_exm fact_try_note_val)
 from p"facts_preconds.dewy" import (fact_precond_assume_entry fact_precond_can_try fact_precond_collect_begin fact_precond_enqueue_callers fact_precond_finish_collect fact_precond_prepare_callers fact_precond_recheck fact_precond_reset fact_precond_serial fact_preconds)
 from p"facts_library.dewy" import (fact_library_call)
 from p"facts_members.dewy" import (fact_member_candidate fact_member_decide)
@@ -230,7 +230,10 @@ fact_scope_exit=(@s:FactState n:LifeWord first:LifeWord):>void=>$unsafe {
     s.bindings.truncate(w)
 }
 fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
-    if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_probe_on or fact_query or wit_tentative or not refine_owners.has(fact_owner) {return}
+    if fact_speculating not=? 0 or fact_summary_owner not=? 0 or fact_probe_on or fact_query or wit_tentative {return}
+    let has_ref=refine_owners.has(fact_owner)
+    let has_exact=exact_stores.length >? 0
+    if not has_ref and not has_exact {return}
     let work:array<int64>=[root]
     loop work.length >? 0 {
         let n=work.pop()
@@ -238,9 +241,13 @@ fact_refinements_unreachable=(root:LifeWord):>void=>$unsafe {
         fact_dead_refinements[n]=true
         if fact_try_active {fact_try_dead_ref.push(n)}
         if nodes.ptr[n].kind =? 'lambda' {continue}
-        if nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
+        if has_ref and nodes.ptr[n].kind =? 'conv' and nodes.ptr[n].aux =? int32(int64(CV.refinement)) {
             if fact_try_active and not fact_validated.has(n) {fact_try_note_val(n (-1) false)}
             fact_validated[n]=true
+        }
+        if has_exact and exact_has_store(n) and not exact_decided(n) {
+            if fact_try_active {fact_try_note_exm(n exact_marks.ptr[n])}
+            exact_decide(n true)
         }
         fact_slice_push_children(@work n)
     }

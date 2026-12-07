@@ -289,7 +289,7 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         if opt_release {return fact_capture_math(n @s)}
     }
     if not s.live {
-        if refine_owners.length >? 0 {return fact_capture_value_body(n @s 0)}
+        if refine_owners.length >? 0 or (fact_speculating =? 0 and exact_marks.length >? 0) {return fact_capture_value_body(n @s 0)}
         return 0
     }
     let mark:CaptureWord=0
@@ -611,7 +611,7 @@ fact_capture_value_slow=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 fact_capture_value=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n =? 0 {return 0}
     if not s.live {
-        if refine_owners.length >? 0 {return fact_capture_value_body(n @s 0)}
+        if refine_owners.length >? 0 or (fact_speculating =? 0 and exact_marks.length >? 0) {return fact_capture_value_body(n @s 0)}
         return 0
     }
     let mark:CaptureWord=0
@@ -1211,7 +1211,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     }
     # Fast zero-clone trailed path for statement `if cond { ... return/break/continue }`:
     # mutate @s in place for the diverging then-arm and roll back for the else/fallthrough.
-    if (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(@s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
+    if s.live and (mark & FACT_VALUE) =? 0 and not ownership_fact_cleanup and ownership_decls.length =? 0 and fc_cond_implications_only(@s) and fact_summary_field =? 0 and fact_summary_owner =? 0 and fact_pending_defers =? 0 and not proof_active and not (result_active and result_contracts.has(CaptureWord(fns.ptr[fact_owner].decl))) and s.ids.length <? FACT_CAP - 128 and ft_depth() <? 8 {
         let cn=CaptureWord(nodes.ptr[n].a)
         let sense=true
         let membership=string_set_owners.length >? 0 and string_set_owners.has(fact_owner)
@@ -3617,7 +3617,7 @@ fc_shared_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
 }
 fc_unreachable_ret=(n:CaptureWord):>int64=>$unsafe {
     if n <? -999999 {return fc_unreachable_ret(0)}
-    if refine_owners.length >? 0 {fact_refinements_unreachable(n)}
+    if refine_owners.length >? 0 or exact_marks.length >? 0 {fact_refinements_unreachable(n)}
     0
 }
 fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
