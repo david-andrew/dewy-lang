@@ -42,11 +42,11 @@ from p"lower_storage.dewy" import (V)
 from p"refine_metadata.dewy" import (refine_storage ref_storage_contract representation_type)
 from p"refine_rare.dewy" import (str_set_coerce refine_coerce)
 from p"secret_checks.dewy" import (secret_hint)
-from p"types.jo" import (T_INT T_STR is_union prune struct_targ structs tsize type_eq types)
+from p"types.jo" import (T_INT T_MATH_INT T_STR is_union prune struct_targ structs tsize type_eq types)
 from p"type_ops.dewy" import (dt get_struct_inst mk_array type_str union_index)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (quantity_as_unit quantity_unit_syntax)
-from p"util.jo" import (files intern name_of pos_file pos_off)
+from p"util.jo" import (err_notes files intern name_of pos_file pos_off)
 from p"diagnostic_exit.dewy" import (fatal)
 
 CastHookWord:type=int64<overflow='wrap'>
@@ -214,7 +214,26 @@ cast_storage=(a:int64):>void=>{
 }
 cast_error=(n:int64 a:int64 ft:int64 tt:int64 code:int64):>void=>$unsafe {
     let pos=nodes.ptr[n].pos
-    if code =? 1 {fatal(pos "transmute requires an explicit fixed-width type; mathematical int has no fixed bit representation")}
+    if code =? 1 {
+        if dewy_at(pos) {
+            let f_math=prune(ft) =? T_MATH_INT
+            let t_math=prune(tt) =? T_MATH_INT
+            if f_math and not t_math {
+                let sz=tsize(tt)
+                let wty=if sz =? 1 {"uint8"} else if sz =? 2 {"uint16"} else if sz =? 8 {"uint64"} else {"uint32"}
+                err_notes.push([(-1) "help: narrow to a fixed width first (`let w:{wty} = ...`, then `w transmute {dt(tt)}`), or use `{wty}<overflow='wrap'>`"])
+            }
+            else if t_math and not f_math {
+                let sz=tsize(ft)
+                let wty=if sz =? 1 {"uint8"} else if sz =? 2 {"uint16"} else if sz =? 4 {"uint32"} else {"uint64"}
+                err_notes.push([(-1) "help: transmute to a fixed-width type of the same size (such as `{wty}`) instead of `int`"])
+            }
+            else {
+                err_notes.push([(-1) "help: narrow to a fixed width first (`let w:uint32 = ...`), or use a wrap type such as `uint32<overflow='wrap'>`, then transmute to a same-size fixed-width type"])
+            }
+        }
+        fatal(pos "transmute requires an explicit fixed-width type; mathematical int has no fixed bit representation")
+    }
     if code =? 2 {fatal(pos "transmute needs integer or float values of equal width (found {dt(ft)} to {dt(tt)})")}
     if code =? 3 {fatal(pos "a {dt(ft)} converts to no other type: its value is hidden{secret_hint(a)}")}
     if code =? 4 {fatal(pos "`bytes as string` needs a proof that the bytes are valid UTF-8: `bytes as string | none` decodes them, giving none when they are not valid, and `bytes as string ?? fallback` replaces that none")}
