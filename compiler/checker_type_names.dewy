@@ -279,6 +279,36 @@ resolve_type_name_sym=(tn:TypeNameWord nm:TypeNameWord s:TypeNameWord):>int64=>$
     rtn_other_sym(tn nm 0 s)
 }
 
+resolve_type_name_struct=(d:TypeNameWord):>int64=>$unsafe {
+    if d <? -999999 {return resolve_type_name_struct(0)}
+    let t=tc_struct_inst_mono(d)
+    if not nominal_ready {t} else {nominal_family(t)}
+}
+
+resolve_type_name_lookup=(tn:TypeNameWord nm:TypeNameWord nl:int32):>int64=>$unsafe {
+    if tn <? -999999 {return resolve_type_name_lookup(0 nm nl)}
+    let s=lookup(nm)
+    if s =? 0 {return rtn_missing(tn nm)}
+    let sp=syms.ptr + s
+    let sk=sp[0].kind
+    if sk =? 'type_' {
+        let t=TypeNameWord(sp[0].ref)
+        if nl =? 0 {
+            if t <=? TypeNameWord(tb_prim_hi) {return t}
+            let tk=types.ptr[t].kind
+            if tk not=? 'var' and tk not=? 'effect' and tk not=? 'struct_' {return t}
+        } else {
+            return (TypeNameWord(3) << 56) | t
+        }
+    } else if (sk =? 'struct_' or sk =? 'enum_') and nl =? 0 {
+        let d=TypeNameWord(sp[0].ref)
+        if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
+            return resolve_type_name_struct(d)
+        }
+    }
+    resolve_type_name_sym(tn nm s)
+}
+
 resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
     let tnd=nodes.ptr + tn
     if tnd[0].aux =? 0 and (tnd[0].op_ext >> uint32(8)) =? uint32(0) and ide_sentinel =? 0 and not ide_on and rtn_flags_n >? 0 {
@@ -327,7 +357,7 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
                     }
                 }
             }
-            if not hit {s=lookup(nm)}
+            if not hit {return resolve_type_name_lookup(tn nm nl)}
             if s =? 0 {return rtn_missing(tn nm)}
             let sp=syms.ptr + s
             let sk=sp[0].kind
@@ -343,8 +373,8 @@ resolve_type_name=(tn:TypeNameWord):>int64=>$unsafe {
             } else if (sk =? 'struct_' or sk =? 'enum_') and nl =? 0 {
                 let d=TypeNameWord(sp[0].ref)
                 if (nodes.ptr[d].op_ext >> uint32(8)) =? uint32(0) {
-                    let t=tc_struct_inst_mono(d)
-                    return if not nominal_ready {t} else {nominal_family(t)}
+                    if not nominal_ready {return tc_struct_inst_mono(d)}
+                    return resolve_type_name_struct(d)
                 }
             }
             return resolve_type_name_sym(tn nm s)

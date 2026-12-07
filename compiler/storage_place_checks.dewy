@@ -240,39 +240,51 @@ check_place_global=(n:int64 for_mut:bool):>void=>$unsafe {
     note_global_write(g)
 }
 
-check_place=(n:int64 for_mut:bool):>void=>$unsafe {
+check_place_ident_slow=(n:int64 l:StoragePlaceChecksWord f:StoragePlaceChecksWord for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_ident_slow(0 l f for_mut); return}
     let cp_inner_slot=@cp_inner
-    let k=nodes.ptr[n].kind
-    if k =? 'call' and is_map_get(n) {
-        map_elem_place(n)
-        k=nodes.ptr[n].kind
+    if place_stable_deps.length >? 0 {place_stable_write(l nodes.ptr[n].pos)}
+    if ref_nd_receivers.length =? 0 or not ref_nd_receivers.has(n) {
+        if nd_result_bindings.length >? 0 {
+            let binding=nd_result_bindings.get(l)
+            if binding not=? none and not binding[1] {nd_result_bindings.remove(l);}
+        }
+        if is_nd(representation_type(StoragePlaceChecksWord(locals.ptr[l].type))) {nd_replaced_locals[l]=true}
     }
+    let nf=f | LF_ASSIGNED
+    if cp_inner_slot =? 0 {nf |= LF_RESIZED}
+    if for_mut {nf |= LF_ADDR}
+    locals.ptr[l].flags = int32<overflow='wrap'>(nf)
+    if const_views.length >? 0 {const_view_write(l nodes.ptr[n].pos)}
+    if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
+    if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
+    note_write(l false nodes.ptr[n].pos)
+    if sibling_known.length >? 0 {sibling_forget(l)}
+}
+
+check_place=(n:int64 for_mut:bool):>void=>$unsafe {
+    let nd=nodes.ptr + n
+    let k=nd[0].kind
     if k =? 'ident' {
-        let aux=nodes.ptr[n].aux
+        let aux=nd[0].aux
         if aux =? 1 {
-            let l=StoragePlaceChecksWord(nodes.ptr[n].sym)
-            let f=StoragePlaceChecksWord(locals.ptr[l].flags)
+            let l=StoragePlaceChecksWord(nd[0].sym)
+            let lp=locals.ptr + l
+            let f=StoragePlaceChecksWord(lp[0].flags)
             if (f & (LF_ALIAS | LF_SOAELEM | LF_CAPTURE | LF_BYREF | LF_CONST | LF_PARAM)) not=? 0 or loop_copy_writes.length >? 0 {
                 check_place_ident_rare(n l f for_mut)
                 return
             }
-            if place_stable_deps.length >? 0 {place_stable_write(l nodes.ptr[n].pos)}
-            if ref_nd_receivers.length =? 0 or not ref_nd_receivers.has(n) {
-                if nd_result_bindings.length >? 0 {
-                    let binding=nd_result_bindings.get(l)
-                    if binding not=? none and not binding[1] {nd_result_bindings.remove(l);}
-                }
-                if is_nd(representation_type(StoragePlaceChecksWord(locals.ptr[l].type))) {nd_replaced_locals[l]=true}
+            let lt=StoragePlaceChecksWord(lp[0].type)
+            let ltk=types.ptr[lt].kind
+            if place_stable_deps.length >? 0 or nd_result_bindings.length >? 0 or ltk =? 'struct_' or ltk =? 'var' or ltk =? 'refined' or const_views.length >? 0 or for_mut or sibling_known.length >? 0 {
+                check_place_ident_slow(n l f for_mut)
+                return
             }
             let nf=f | LF_ASSIGNED
-            if cp_inner_slot =? 0 {nf |= LF_RESIZED}
-            if for_mut {nf |= LF_ADDR}
-            locals.ptr[l].flags = int32<overflow='wrap'>(nf)
-            if const_views.length >? 0 {const_view_write(l nodes.ptr[n].pos)}
-            if for_mut and string_domains.length >? 0 and ntype(n) =? T_STR {string_domain_write(n 0)}
-            if for_mut and ntype(n) =? T_MATH_INT {int_domain_write(n 0 (-1))}
-            note_write(l false nodes.ptr[n].pos)
-            if sibling_known.length >? 0 {sibling_forget(l)}
+            if cp_inner =? 0 {nf |= LF_RESIZED}
+            lp[0].flags = int32<overflow='wrap'>(nf)
+            note_write(l false nd[0].pos)
             return
         }
         if aux =? 2 {
@@ -281,6 +293,18 @@ check_place=(n:int64 for_mut:bool):>void=>$unsafe {
         }
         check_place_err(n for_mut)
         return
+    }
+    check_place_other(n for_mut)
+}
+
+check_place_other=(n:int64 for_mut:bool):>void=>$unsafe {
+    if n <? -999999 {check_place_other(0 for_mut); return}
+    let cp_inner_slot=@cp_inner
+    let k=nodes.ptr[n].kind
+    if k =? 'call' and is_map_get(n) {
+        map_elem_place(n)
+        k=nodes.ptr[n].kind
+        if k =? 'ident' {check_place(n for_mut); return}
     }
     if k =? 'field' {
         let bt=prune(ntype(StoragePlaceChecksWord(nodes.ptr[n].a)))

@@ -3,7 +3,7 @@ from p"integer_conversions.dewy" import (integer_constant)
 from p"expression_types.dewy" import (ntype)
 
 from p"lower_primitives.dewy" import (e_call_nr0 e_daddr lf_helper rt)
-from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns lib_dir locals)
+from p"check.jo" import (LF_ALIAS LF_MUTPARAM fns globals lib_dir locals)
 from p"ir.jo" import (M_SIGNED VI VS mulh_ok)
 from p"ast.jo" import (NF_U64 has_flag kid nkids nodes)
 from p"ir_types.dewy" import (Op)
@@ -75,12 +75,33 @@ byte_offset_plain=(n:LCWord):>bool=>$unsafe {
     if k =? 'conv' and nodes.ptr[n].aux =? int32<overflow='wrap'>(1) {return byte_offset_plain(LCWord(nodes.ptr[n].a))}
     return false
 }
-pat_int=(a0:LCWord):>[bool int64]=>$unsafe {
+pat_int_depth=(a0:LCWord depth:LCWord):>[bool int64]=>$unsafe {
+    if a0 <=? 0 or depth >? 4 {return [false 0]}
     let a=a0
-    if nodes.ptr[a].kind =? 'conv' {a=LCWord(nodes.ptr[a].a)}
-    if nodes.ptr[a].kind =? 'int_lit' {return [true nodes.ptr[a].ival]}
+    if nodes.ptr[a].kind =? 'conv' {
+        let aux=nodes.ptr[a].aux
+        if aux not=? int32<overflow='wrap'>(int64(CV.int_)) and aux not=? int32<overflow='wrap'>(int64(CV.none_)) and aux not=? int32<overflow='wrap'>(int64(CV.refinement)) {return [false 0]}
+        return pat_int_depth(LCWord(nodes.ptr[a].a) depth + 1)
+    }
+    let k=nodes.ptr[a].kind
+    if k =? 'int_lit' {
+        if has_flag(a NF_U64) and nodes.ptr[a].ival <? 0 {return [false 0]}
+        return [true nodes.ptr[a].ival]
+    }
+    if k =? 'unary' and nodes.ptr[a].aux =? 0 and node_op(nodes.ptr[a].op_ext) =? int32<overflow='wrap'>(59) {
+        let [ok v]=pat_int_depth(LCWord(nodes.ptr[a].a) depth + 1)
+        if not ok or v =? (-9223372036854775807 - 1) {return [false 0]}
+        return [true -v]
+    }
+    if k =? 'ident' and nodes.ptr[a].aux =? int32<overflow='wrap'>(2) {
+        let g=LCWord(nodes.ptr[a].sym)
+        if g >=? 0 and g <? globals.length and globals.ptr[g].is_const and globals.ptr[g].init >? 0 {
+            return pat_int_depth(LCWord(globals.ptr[g].init) depth + 1)
+        }
+    }
     return [false 0]
 }
+pat_int=(a0:LCWord):>[bool int64]=>$unsafe {pat_int_depth(a0 0)}
 match_arm_constant=(arm:LCWord):>[bool int64]=>$unsafe {
     let body:LCWord=LCWord(nodes.ptr[arm].b)
     if nodes.ptr[body].aux =? 0 or nkids(body) not=? 1 {return [false 0]}

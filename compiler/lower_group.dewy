@@ -25,7 +25,7 @@ from p"expr.jo" import (CV FMT_DEWY IN format_word_inst)
 from p"integer_conversions.dewy" import (int_widens integer_constant)
 from p"vector_swizzles.dewy" import (swizzle_run)
 from p"checks_thin_expr.dewy" import (fmt_field_order fmt_hidden fmt_minted is_map_type swizzle_index)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER fns globals lib_dir locals target_macos target_wasm target_windows)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_CONST LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP LF_VALUEITER LF_VALUEPARAM fns globals lib_dir locals target_macos target_wasm target_windows)
 from p"checker_compound_values.dewy" import (compound_op)
 from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
@@ -46,7 +46,7 @@ from p"util_ops.dewy" import (path_eq_lib)
 from p"source_queries.dewy" import (pos_str)
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"error_display.dewy" import (call_args_text)
-from p"effects.jo" import (effect_policy effects_active)
+from p"effects.jo" import (effect_contracts effect_policy effects_active)
 from p"callback_specialize.jo" import (callback_calls)
 from p"callback_ops.dewy" import (callback_arg_borrow callback_key callback_local)
 from p"lower_closure_borrow.dewy" import (closure_borrow_param)
@@ -100,7 +100,7 @@ from p"math_ops.dewy" import (gen_math_for math_accumulator_for math_binary math
 from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"member_ops.dewy" import (member_lower_block member_lower_text)
 from p"parallel_ops.dewy" import (parallel_scalar_decl parallel_scalar_length parallel_scalar_read)
-from p"effect_contracts.dewy" import (callable_base)
+from p"effect_contracts.dewy" import (callable_base callable_contract)
 from p"effect_costs.dewy" import (effect_lower_intrinsic)
 from p"directives.jo" import dir_runtime_settings
 from p"setting_scopes.dewy" import SETTING_SCOPE_CLEANUP
@@ -1281,6 +1281,41 @@ gen_self_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$uns
     release_arg_snapshots(snaps);
     return finish_call(ret rv rslot)
 }
+closure_write_free=(callee:LGWord ft:LGWord):>bool=>$unsafe {
+    if LGWord(types.ptr[ft].mutmask) not=? 0 {return false}
+    let contract=callable_contract(ntype(callee))
+    let e=callee
+    if nodes.ptr[e].kind =? 'fnref' and nodes.ptr[e].aux =? 2 {e=LGWord(nodes.ptr[e].a)}
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=LGWord(nodes.ptr[e].a)}
+    if contract <=? 0 and e >? 0 {contract=callable_contract(ntype(e))}
+    if contract <=? 0 and e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? LGI32(1) {
+        let l=LGWord(nodes.ptr[e].sym)
+        if l >? 0 and l <? locals.length {
+            contract=callable_contract(LGWord(locals.ptr[l].type))
+            let fl=LGWord(locals.ptr[l].flags)
+            if contract <=? 0 and cur_fn >? 0 and cur_fn <? fns.length and (fl & (LF_PARAM | LF_VALUEPARAM)) not=? 0 and (fl & LF_ASSIGNED) =? 0 {
+                let ps=fns.ptr[cur_fn].params
+                let pts=fns.ptr[cur_fn].ptypes
+                loop i in [0..min(ps.length pts.length)) {
+                    let p=ps.ptr[i]
+                    if p =? l or (fl & LF_VALUEPARAM) not=? 0 and locals.ptr[p].name =? locals.ptr[l].name {
+                        contract=callable_contract(LGWord(pts.ptr[i]))
+                        if contract <=? 0 {contract=callable_contract(LGWord(locals.ptr[p].type))}
+                        break
+                    }
+                }
+            }
+        }
+    }
+    if contract <=? 0 or contract >=? effect_contracts.length {return false}
+    let row=effect_contracts.ptr[contract]
+    if row.open or row.variables.length not=? 0 {return false}
+    loop atom in row.atoms {
+        let k=atom.kind
+        if k not=? 'read' and k not=? 'alloc' and k not=? 'detach' and k not=? 'costly_copy' and k not=? 'panic' {return false}
+    }
+    true
+}
 gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$unsafe {
     if nodes.ptr[callee].kind =? 'fnref' and nodes.ptr[callee].aux =? 16 {return gen_self_call(callee args order)}
     let ft=callable_base(ntype(callee))
@@ -1309,7 +1344,8 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
     # owner. Owned temporaries already stay alive through statement cleanup, and
     # an unaliased local callable needs no refcount traffic on every invocation.
     # The invocation-only proof also excludes replacing the owner through args.
-    let pin=target <? 0 and not cval.owned and (root =? 0 or borrow_may_change(callee args -1 0))
+    let wf_callee:LGWord=if closure_write_free(callee ft) {LGWord(-2)} else {LGWord(0)}
+    let pin=target <? 0 and not cval.owned and (root =? 0 or borrow_may_change(callee args -1 wf_callee))
     if target <? 0 and not cval.owned and not pin and root not=? 0 {
         let mm:LGWord=LGWord(types.ptr[ft].mutmask)
         loop i in [0..args.length) and arg in args {
@@ -1344,7 +1380,7 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
     loop i in [0..LGWord(types.ptr[ft].nargs)) {pts.push(targ(ft i));}
     let mark=copy_backs.length
     let snaps=arg_snapshots.length
-    call_args(args pts LGWord(types.ptr[ft].mutmask) @argv order = order);
+    call_args(args pts LGWord(types.ptr[ft].mutmask) @argv callee = wf_callee order = order);
     if refine_active {refine_gen_args(args argv if vc(ret) =? VC_AGG {2} else {1} LGWord(types.ptr[ft].mutmask));}
     if ib_len_var.length >? 0 {ib_len_clear()}
     let rv=if known >=? 0 {e_call(lf_of_inst(known) argv ret_vt(ret))} else {e_calli(fp argv ret_vt(ret) false)}
@@ -1693,8 +1729,31 @@ gen_match_test=(p:LGWord st0:LGWord hidden_addr:LGWord):>LGWord=>$unsafe {
         return e_bin('eq' VI load_val(st0 hidden_addr 0) v)
     }
     if k =? 'prange' {
-        let sg=types.ptr[representation_type(st)].kind =? 'int_' and types.ptr[representation_type(st)].sign
+        let rt=representation_type(st)
+        let sg=types.ptr[rt].kind =? 'int_' and types.ptr[rt].sign
         let x=load_val(st0 hidden_addr 0)
+        if types.ptr[rt].kind =? 'int_' and rt not=? T_MATH_INT {
+            let [ok1 v1]=pat_int(LGWord(nodes.ptr[p].a))
+            let [ok2 v2]=pat_int(LGWord(nodes.ptr[p].b))
+            if ok1 and ok2 {
+                let lo_v:LGWord=LGWord(v1)
+                let hi_v:LGWord=LGWord(v2)
+                let empty=false
+                if not has_flag(p NF_INCLUSIVE) {
+                    if hi_v =? (-9223372036854775807 - 1) {empty=true}
+                    else {hi_v -= 1}
+                }
+                if empty or lo_v >? hi_v {return e_iconst(0)}
+                if lo_v =? hi_v {return e_bin('eq' VI x e_iconst(lo_v))}
+                if sg or lo_v >=? 0 {
+                    let span_m1:LGWord=hi_v - lo_v
+                    if span_m1 >=? 0 {
+                        if lo_v =? 0 {return e_bin('leu' VI x e_iconst(span_m1))}
+                        return e_bin('leu' VI e_bin('sub' VI x e_iconst(lo_v)) e_iconst(span_m1))
+                    }
+                }
+            }
+        }
         let lo=gen_expr(LGWord(nodes.ptr[p].a)).v
         let hi=gen_expr(LGWord(nodes.ptr[p].b)).v
         let c1=e_bin('ges' VI x lo)
@@ -1725,10 +1784,11 @@ gen_arm_body=(arm:LGWord rs:LGWord rtp:LGWord val:bool):>void=>$unsafe {
     leave_cond();
 }
 gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$unsafe {
-    let st=prune(st0)
+    let st=representation_type(prune(st0))
     let is_enum=types.ptr[st].kind =? 'enum_'
     if st =? T_MATH_INT {return false}
     if not is_enum and types.ptr[st].kind not=? 'int_' {return false}
+    let is_u64=not is_enum and not types.ptr[st].sign and types.ptr[st].bits =? 64
     let na=nkids(m)
     # A grouped constant arm plus a wildcard can cover many alternatives.
     # The lookup threshold depends on those alternatives, not the arm count.
@@ -1753,9 +1813,30 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
             }
             else if pk =? 'plit' and not is_enum {
                 let [ok v]=pat_int(LGWord(nodes.ptr[p].a))
-                if not ok {return false}
+                if not ok or (is_u64 and v <? 0) {return false}
                 vals.push(v);
                 arms.push(i);
+            }
+            else if pk =? 'prange' and not is_enum {
+                let [ok1 v1]=pat_int(LGWord(nodes.ptr[p].a))
+                let [ok2 v2]=pat_int(LGWord(nodes.ptr[p].b))
+                if not ok1 or not ok2 {return false}
+                let lo_v:LGWord=LGWord(v1)
+                let hi_v:LGWord=LGWord(v2)
+                if not has_flag(p NF_INCLUSIVE) {
+                    if hi_v =? (-9223372036854775807 - 1) {return false}
+                    hi_v -= 1
+                }
+                if lo_v >? hi_v {continue}
+                if is_u64 and lo_v <? 0 {return false}
+                if (lo_v <? 0 and hi_v >=? 0 and (hi_v >? 256 or lo_v <? -256)) or hi_v - lo_v >? 256 {return false}
+                let v:LGWord=lo_v
+                loop true {
+                    vals.push(v);
+                    arms.push(i);
+                    if v =? hi_v {break}
+                    v += 1
+                }
             }
             else {return false}
         }
@@ -1767,6 +1848,7 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
         if v <? lo {lo=v}
         if v >? hi {hi=v}
     }
+    if lo <? 0 and hi >=? 0 and (hi >? 4096 or lo <? -4096) {return false}
     let span=hi - lo + 1
     if span <=? 0 or span >? 4096 {return false}
     let dense=span <=? 2 * vals.length + 16
@@ -1795,7 +1877,7 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
     let idx=e_bin('sub' VI x e_iconst(lo))
     let table=fill(-1 span)
     loop j in [0..vals.length) and v in vals {
-        if table.ptr[v - lo] <? 0 {table.ptr[v - lo] = arms.ptr[j];}
+        if table.ptr[v - lo] <? 0 and (wild <? 0 or arms.ptr[j] <? wild) {table.ptr[v - lo] = arms.ptr[j];}
     }
     let def_level=fail_level
     if wild >=? 0 {def_level=arm_level[wild]}

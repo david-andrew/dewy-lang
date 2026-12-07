@@ -22,7 +22,7 @@ from p"checker_state.dewy" import (FnInst FnCtx CheckerScope Sym SK StatementWat
 from p"checker_literals.dewy" import (xl_expected xl_finish xl_finish_plain xl_check_int xl_check_str xl_check_scalar xl_exact_measure xl_effects xl_refine xl_last xl_string_type)
 from p"checker_idents.dewy" import (xj_ident xj_ident_slow xj_ide xj_tk_special_p XJ_TK_SPECIAL xj_assign_root)
 from p"checker_conditionals.dewy" import (xf_if xf_iflet)
-from p"checker_receivers.dewy" import (xs_field xs_index)
+from p"checker_receivers.dewy" import (xs_field xs_index xs_reflecting)
 from p"checker_variants.dewy" import xv_check
 from p"checker_type_apply.dewy" import xa_check
 from p"checker_unary.dewy" import xu_check
@@ -1546,7 +1546,15 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
             }
         }
     }
-    if t <? 0 {t=check_call(n expected)}
+    if t <? 0 {
+        let nd2_c=xe_nodes[0].ptr + n
+        let cn2=xe_nodes[0].ptr + XEWord(nd2_c[0].a)
+        if not is_ident and cn2[0].kind =? 'field' and cn2[0].b =? 0 and cd_fast_mask_p not=? (uint64(0) as ptr<uint16>) and xs_reflecting not=? (uint64(0) as ptr<bool>) and not xs_reflecting[0] {
+            t=call_member(n expected)
+        } else {
+            t=check_call(n expected)
+        }
+    }
     # (a call the check replaced, `int64(x)` of an int64 now x itself: its sym is not a function)
     let nnd=xe_nodes[0].ptr + n
     if nnd[0].kind not=? 'call' {return xl_finish(n t expected)}
@@ -1811,6 +1819,9 @@ check_call=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                 return r
             }
         }
+    }
+    if cn[0].kind =? 'field' and cn[0].b =? 0 and fm not=? (uint64(0) as ptr<uint16>) and xs_reflecting not=? (uint64(0) as ptr<bool>) and not xs_reflecting[0] {
+        return call_member(n expected)
     }
     check_call_slow(n expected)
 }
@@ -2096,8 +2107,9 @@ check_expr=(n0:int64 expected0:int64):>int64=>$unsafe {
             return check_expr_collected(n expected)
         }
     }
-    match nd[0].kind {
-        <'ident'> => {return xe_ident(n expected)}
+    let k=nd[0].kind
+    if k =? 'ident' {return xe_ident(n expected)}
+    match k {
         <'int_lit'> => {
             if nhdr[0] =? 1 and not xl_exact_measure[0] {
                 if expected =? 0 {

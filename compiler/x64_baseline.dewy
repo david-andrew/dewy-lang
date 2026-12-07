@@ -14348,10 +14348,22 @@ bl_eval_null=(e:BlWord):>void=>$unsafe {
     b16(0xC031)
 }
 
+let bl_skip_exact_once:bool=false
+
+bl_eval_exact_or_dispatch=(e:BlWord):>void=>$unsafe {
+    if e <? -999999 {bl_eval_exact_or_dispatch(0); return}
+    if bl_eval_exact_gate(e) {return}
+    bl_skip_exact_once=true
+    bl_eval_dispatch(e)
+}
+
 bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
     if bl_fn_exact {
-        if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
-            if bl_eval_exact_gate(e) {return}
+        if bl_skip_exact_once {
+            bl_skip_exact_once=false
+        } else if (e <? bl_em_n and (bl_em_p[e] & uint8(131)) not=? uint8(0)) or bl_sp_has_joins {
+            bl_eval_exact_or_dispatch(e)
+            return
         }
     }
     let k=nodes.ptr[e].kind
