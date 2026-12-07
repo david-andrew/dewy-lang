@@ -888,14 +888,33 @@ def encode_scan_index(scan_files: list[tuple[int, str, bytes]]) -> bytes:
         for u in range(len(starts)):
             st = starts[u]
             en = ends[u]
-            _uvarint(body, st - prev_start)
-            _uvarint(body, en - st)
+            d_start = st - prev_start
+            slen = en - st
             prev_start = st
             fls = [s[2][u] for s in scans]
             nms = [s[3][u] for s in scans]
             same = all(f == fls[0] for f in fls[1:]) and all(nl == nms[0] for nl in nms[1:])
-            if same:
-                body.append(fls[0] & 0x7f)
+            if (
+                same
+                and len(nms[0]) == 1
+                and (fls[0] & 7) == 0
+                and d_start < 0x10000
+                and slen < 0x10000
+                and (nms[0][0][0] - st) < 256
+            ):
+                at, ln = nms[0][0]
+                if ln > 255:
+                    raise ValueError(f'{filename}: scanned name longer than 255 bytes')
+                body.append(0x40 | (fls[0] & 0x3f))
+                body += d_start.to_bytes(2, 'little')
+                body += slen.to_bytes(2, 'little')
+                body.append(at - st)
+                body.append(ln)
+                body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
+            elif same:
+                body.append(fls[0] & 0x3f)
+                _uvarint(body, d_start)
+                _uvarint(body, slen)
                 _uvarint(body, len(nms[0]))
                 for at, ln in nms[0]:
                     _uvarint(body, at - st)
@@ -905,8 +924,10 @@ def encode_scan_index(scan_files: list[tuple[int, str, bytes]]) -> bytes:
                     body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
             else:
                 body.append(0x80)
+                _uvarint(body, d_start)
+                _uvarint(body, slen)
                 for f in fls:
-                    body.append(f & 0x7f)
+                    body.append(f & 0x3f)
                 merged: list[tuple[int, int]] = []
                 masks: dict[tuple[int, int], int] = {}
                 for ti, nl in enumerate(nms):
