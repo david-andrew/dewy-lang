@@ -835,15 +835,18 @@ fact_bitwise=(@s:FactState n:NumericWord op:Tok a:NumericWord b:NumericWord):>Nu
         r.lo=NumericWord(x.lo) >> low_count
         r.hi=NumericWord(x.hi) >> high_count
     }
-    else if op =? 'shl' and x.lo >=? 0 and y.lo >=? 0 and y.hi <=? 62 {
-        if x.hi >? (NumericWord(FACT_MAX) >> NumericWord(y.hi)) {return fact_unmodeled(@s n 'unsupported')}
-        r.lo=NumericWord(x.lo) << NumericWord(y.lo)
-        r.hi=NumericWord(x.hi) << NumericWord(y.hi)
-        if not exact_has_node(n) and not sa_fits(r.hi ntype(n)) {return fact_unmodeled(@s n 'unsupported')}
+    else if op =? 'shl' and y.lo >=? 0 and y.hi <=? 62 and not x_open and (x.lo >=? 0 or fact_host_finite(s a)) {
+        let lo_ok=x.lo >=? 0 or x.lo >=? (NumericWord(FACT_MIN) >> NumericWord(y.hi))
+        let hi_ok=x.hi <=? 0 or x.hi <=? (NumericWord(FACT_MAX) >> NumericWord(y.hi))
+        if not lo_ok or not hi_ok {return fact_unmodeled(@s n 'unsupported')}
+        r.lo=if x.lo <? 0 {NumericWord(x.lo) << NumericWord(y.hi)} else {NumericWord(x.lo) << NumericWord(y.lo)}
+        r.hi=if x.hi >=? 0 {NumericWord(x.hi) << NumericWord(y.hi)} else {NumericWord(x.hi) << NumericWord(y.lo)}
+        if not exact_has_node(n) and (not sa_fits(r.lo ntype(n)) or not sa_fits(r.hi ntype(n))) {return fact_unmodeled(@s n 'unsupported')}
     }
     else {return fact_unmodeled(@s n 'unsupported')}
-    r.nz=r.lo >? 0
-    let v=fact_new(@s r FactTerm('eof' a b n (if open {T_MATH_INT} else {ntype(n)})))
+    r.nz=r.lo >? 0 or r.hi <? 0
+    let res_t=if open {T_MATH_INT} else if (r.lo =? FACT_MIN or r.hi =? FACT_MAX) and fact_type(ntype(n)) =? T_MATH_INT {T_INT} else {ntype(n)}
+    let v=fact_new(@s r FactTerm('eof' a b n res_t))
     # (a row only where an interval cannot say it: a symbolic mask, as
     # `i & (n-1)`; constant masks and shifts are exact enough as intervals)
     if op =? 'amp' and y.lo >=? 0 and y.lo not=? y.hi {fact_difference(@s v b 0 n)}

@@ -299,12 +299,40 @@ ecb_binary=(n:CountWord):>FactBound=>$unsafe {
             if not b.wide and b.lo >? 0 and a.lo >=? 0 {out=FactBound(0 a.hi)}
         }
     }
-    else if op =? 'shr' {
+    else if op =? 'shl' {
         let a=exact_count_bound(CountWord(nodes.ptr[n].a))
-        let [known count0]=integer_constant(CountWord(nodes.ptr[n].b))
-        if not a.wide and known and count0 >=? 0 {
-            let count:CountWord=min(count0 63)
-            out=FactBound(CountWord(a.lo) >> count CountWord(a.hi) >> count)
+        let b=exact_count_bound(CountWord(nodes.ptr[n].b))
+        if not a.wide and not b.wide and b.lo >=? 0 and b.hi <=? 62 {
+            let bhi=CountWord(b.hi)
+            let blo=CountWord(b.lo)
+            let lo_ok=a.lo >=? 0 or a.lo >=? (CountWord(FACT_MIN) >> bhi)
+            let hi_ok=a.hi <=? 0 or a.hi <=? (CountWord(FACT_MAX) >> bhi)
+            if lo_ok and hi_ok {
+                let lo:CountWord=if a.lo <? 0 {CountWord(a.lo) << bhi} else {CountWord(a.lo) << blo}
+                let hi:CountWord=if a.hi >=? 0 {CountWord(a.hi) << bhi} else {CountWord(a.hi) << blo}
+                out=FactBound(lo hi)
+            }
+        }
+    }
+    else if op =? 'shr' {
+        let na=CountWord(nodes.ptr[n].a)
+        let a=exact_count_bound(na)
+        let b=exact_count_bound(CountWord(nodes.ptr[n].b))
+        if not b.wide and b.lo >=? 0 {
+            let c_lo:CountWord=min(CountWord(b.lo) 63)
+            let c_hi:CountWord=min(CountWord(b.hi) 63)
+            if not a.wide {
+                let low_count:CountWord=if a.lo <? 0 {c_lo} else {c_hi}
+                let high_count:CountWord=if a.hi <? 0 {c_hi} else {c_lo}
+                out=FactBound(CountWord(a.lo) >> low_count CountWord(a.hi) >> high_count)
+            }
+            else if c_lo >=? 1 and not exact_has_node(na) {
+                let at=exact_representation(ntype(na))
+                if is_int(at) and at not=? T_MATH_INT and not types.ptr[at].sign and types.ptr[at].bits =? 64 {
+                    let hi=CountWord(uint64<overflow='wrap'>(18446744073709551615) >> uint64<overflow='wrap'>(c_lo))
+                    out=FactBound(0 hi)
+                }
+            }
         }
     }
     else if op =? 'amp' {
@@ -312,6 +340,34 @@ ecb_binary=(n:CountWord):>FactBound=>$unsafe {
         let b=exact_count_bound(CountWord(nodes.ptr[n].b))
         if not a.wide and a.lo >=? 0 {out=FactBound(0 a.hi)}
         if not b.wide and b.lo >=? 0 {out=FactBound(0 (if out.wide {b.hi} else {min(out.hi b.hi)}))}
+        if out.wide and not a.wide and not b.wide {
+            let top:CountWord=max(max(CountWord(a.hi) CountWord(-1) - CountWord(a.lo)) max(CountWord(b.hi) CountWord(-1) - CountWord(b.lo)))
+            let mask:CountWord=0
+            loop mask <? top {mask=(mask << 1) | 1}
+            let neg=a.lo <? 0 and b.lo <? 0
+            let pos=a.hi >=? 0 or b.hi >=? 0
+            out=FactBound(if neg {CountWord(-1) - mask} else {0} if pos {mask} else {-1})
+        }
+    }
+    else if op =? 'pipe' or op =? 'caret' or op =? 'kw_xor' {
+        let a=exact_count_bound(CountWord(nodes.ptr[n].a))
+        let b=exact_count_bound(CountWord(nodes.ptr[n].b))
+        if not a.wide and not b.wide {
+            if a.lo >=? 0 and b.lo >=? 0 {
+                let top:CountWord=max(CountWord(a.hi) CountWord(b.hi))
+                let mask:CountWord=0
+                loop mask <? top {mask=(mask << 1) | 1}
+                out=FactBound(if op =? 'pipe' {max(a.lo b.lo)} else {0} mask)
+            }
+            else {
+                let top:CountWord=max(max(CountWord(a.hi) CountWord(-1) - CountWord(a.lo)) max(CountWord(b.hi) CountWord(-1) - CountWord(b.lo)))
+                let mask:CountWord=0
+                loop mask <? top {mask=(mask << 1) | 1}
+                let neg=if op =? 'pipe' {a.lo <? 0 or b.lo <? 0} else {a.lo <? 0 and b.hi >=? 0 or b.lo <? 0 and a.hi >=? 0}
+                let pos=if op =? 'pipe' {a.hi >=? 0 and b.hi >=? 0} else {a.lo <? 0 and b.lo <? 0 or a.hi >=? 0 and b.hi >=? 0}
+                out=FactBound(if neg {CountWord(-1) - mask} else {0} if pos {mask} else {-1})
+            }
+        }
     }
     out
 }

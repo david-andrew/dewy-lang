@@ -1,0 +1,64 @@
+# modes: native native-release web web-release
+# Proven-range bit-operation intermediates (<<, >>, |, &, xor, ~) run in machine
+# words while keeping result type int, proven narrowing into uint32, exact
+# promotion past int64, and fixed-width <overflow='wrap'> behavior.
+
+pack_b64_int = (src:array<uint8>):>int => {
+    let acc = 0
+    let i:int64 = 0
+    loop i + 3 <=? src.length {
+        let v = (uint32(src[i]) << 16) | (uint32(src[i + 1]) << 8) | uint32(src[i + 2])
+        acc = acc + ((v >> 18) & 63) + ((v >> 12) & 63) + ((v >> 6) & 63) + (v & 63)
+        i += 3
+    }
+    acc
+}
+
+pack_narrow_u32 = (src:array<uint8>):>uint32 => {
+    if src.length <? 4 { return uint32(0) }
+    let v:uint32 = (uint32(src[0]) << 24) | (uint32(src[1]) << 16) | (uint32(src[2]) << 8) | uint32(src[3])
+    v
+}
+
+signed_and_xor_ops = (a:int32 b:int16 c:uint8):>void => {
+    let s1 = (a << 16) | int32(b)
+    let s2 = (s1 >> 4) xor 0xff
+    let s3 = (~s2) & 0xfff
+    let s4 = (int16(c) << 8) | int16(c)
+    let s5 = s4 nand 0x0f0f
+    let s6 = s4 nor 0x00ff
+    let s7 = s4 xnor 0x0f0f
+    printl("{s1} {s2} {s3} {s4} {s5} {s6} {s7}")
+}
+
+guarded_var_shifts = (a:uint8 b:uint32 k:uint8):>void => {
+    let r1 = b >> k
+    let r2 = if k <=? uint8(48) { uint32(a) << k } else { 0 }
+    printl("{r1} {r2}")
+}
+
+u64_masked_shift = (a:uint64 b:uint64):>int => {
+    (a >> 32) | (b & uint64(0xffffffff))
+}
+
+wrap_keeps_width = ():>void => {
+    let a:uint32<overflow='wrap'> = uint32<overflow='wrap'>(0x80000001)
+    let b:uint32<overflow='wrap'> = a << 1
+    let c:uint8<overflow='wrap'> = uint8<overflow='wrap'>(0xf0) << 2
+    printl("{b} {c}")
+}
+
+wide_shift_stays_exact = (a:uint32):>int => {
+    a << 40
+}
+
+main = ():>void => {
+    printl(pack_b64_int([uint8(1) uint8(2) uint8(3) uint8(255) uint8(128) uint8(64)]))
+    printl(pack_narrow_u32([uint8(0x12) uint8(0x34) uint8(0x56) uint8(0x78)]))
+    signed_and_xor_ops(int32(-10) int16(5) uint8(0x3a))
+    guarded_var_shifts(uint8(7) uint32(1000) uint8(3))
+    guarded_var_shifts(uint8(7) uint32(1000) uint8(48))
+    printl(u64_masked_shift(uint64(0x12345678) << 32 uint64(0x000000ff)))
+    wrap_keeps_width()
+    printl(wide_shift_stays_exact(uint32(0xffffffff)))
+}

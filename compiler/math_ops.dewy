@@ -72,6 +72,9 @@ math_word=(word:MathWord):>Val=>$unsafe {
 }
 math_pack_word=(e:MathWord word:MathWord):>Val=>$unsafe {
     if exact_small_math(e) >=? 0 {return V(e_bin('shl' VI word e_iconst(1)) false)}
+    if e >? 0 and e <? exact_ranges.length and exact_ranges.ptr[e] >? int8(0) and exact_ranges.ptr[e] <=? int8(63) {
+        return V(e_bin('shl' VI word e_iconst(1)) false)
+    }
     # An expanded fixed-width expression keeps its storage type in the AST;
     # only its exact bound, not that type, fits it in the tagged payload.
     let t=representation_type(ntype(e))
@@ -259,7 +262,10 @@ math_word_bound=(e:MathWord):>bool=>$unsafe {
         return not exact_count_bound(e).wide
     }
     let t=math_base_type(ntype(e))
-    if t not=? T_MATH_INT {return is_int(t) and (types.ptr[t].sign or MathWord(types.ptr[t].bits) <? 64)}
+    if t not=? T_MATH_INT {
+        if is_int(t) and (types.ptr[t].sign or MathWord(types.ptr[t].bits) <? 64) {return true}
+        return is_int(t) and not exact_count_bound(e).wide
+    }
     if nodes.ptr[e].kind =? 'int_lit' {return not has_flag(e NF_U64) or nodes.ptr[e].ival >=? 0}
     if not exact_count_bound(e).wide {return true}
     if nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {return math_word_bound(MathWord(nodes.ptr[e].a))}
@@ -630,9 +636,15 @@ math_proven_word=(e:MathWord):>bool=>$unsafe {
     }
     if k =? 'binary' and nodes.ptr[e].aux =? 0 {
         let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
-        if op =? 'amp' or op =? 'pipe' or op =? 'caret' {
+        if op =? 'amp' or op =? 'pipe' or op =? 'caret' or op =? 'kw_xor' {
             return math_proven_word(MathWord(nodes.ptr[e].a)) and math_proven_word(MathWord(nodes.ptr[e].b))
         # (a difference of two values in [0, 2^63): within (-2^63, 2^63))
+        }
+        if op =? 'shr' and math_proven_word(MathWord(nodes.ptr[e].a)) {
+            let nb=MathWord(nodes.ptr[e].b)
+            if positive_bound(nb true) >=? 0 {return true}
+            let bb=exact_count_bound(nb)
+            if not bb.wide and bb.lo >=? 0 {return true}
         }
         if op =? 'minus' {return positive_bound(MathWord(nodes.ptr[e].a) true) >=? 0 and positive_bound(MathWord(nodes.ptr[e].b) true) >=? 0}
     }
