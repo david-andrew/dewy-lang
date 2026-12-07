@@ -370,7 +370,7 @@ let bl_free_lf:XWord=-1
 
 # machine code stubs for non-local control transfer
 x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWord=-1 free_lf:XWord=-1):>void=>$unsafe {
-    x_encode_begin(1600)
+    x_encode_begin(2048)
     let frames=XWord(rsp_rows.length) >? 0
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
     if frames {rsp_row(0)}
@@ -567,6 +567,36 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
                 b32(tail - (base + 36))
             }
         }
+    }
+    # Direct __free register-preserving stubs: 21 (XMM+GPR), 22 (GPR-only).
+    if free_lf >=? 0 {
+        loop stub_addr.length <? 23 {stub_addr.push(-1)}
+        loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
+        stub_addr[21] = XWord(x_code[0].length)
+        loop x in xm_bytes4 {b(x)}
+        if frames {rsp_row(-1)}
+        loop x in xm_bytes3 {b(x)}
+        loop i in [0..16) {xmm_spill(true  i)}
+        b24(0xC78948) # mov rdi, rax
+        b(0xE8)
+        b32(0)
+        call_fix.push([XWord(x_code[0].length) - 4  free_lf])
+        loop i in [0..16) {xmm_spill(false  i)}
+        loop x in xm_bytes1 {b(x)}
+        if frames {rsp_row(0)}
+        b(0xC3)
+        loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
+        stub_addr[22] = XWord(x_code[0].length)
+        loop x in xm_bytes4 {b(x)}
+        if frames {rsp_row(-1)}
+        loop x in xm_gpr_save {b(x)}
+        b24(0xC78948) # mov rdi, rax
+        b(0xE8)
+        b32(0)
+        call_fix.push([XWord(x_code[0].length) - 4  free_lf])
+        loop x in xm_bytes1 {b(x)}
+        if frames {rsp_row(0)}
+        b(0xC3)
     }
     x_encode_end()
 }

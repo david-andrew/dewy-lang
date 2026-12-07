@@ -2437,6 +2437,7 @@ let x_loop_line:XWord=32
 let x_rc_stub:XWord=12
 let xe_rc_dec_lf:XWord=-1
 let xe_free_lf:XWord=-1 # where a loop head goes: a default build, 64
+let xe_free_stub:bool=false
 let x_branch_pos:XWord=-1
 
 # Demand-only bounded lookahead at a crossing fused pair: O(24) IR entries.
@@ -5543,19 +5544,23 @@ x_emit_mul=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             let short_c=c >=? -128 and c <=? 127
             let opc:XWord=if short_c {0x6B} else {0x69}
             let a_fwd=xe_opt_release and not xe_debug and not x_in_cold and vloc[a] =? LOC_SPILL and a =? x_last_spill_v and XWord(x_code[0].length) =? x_last_spill_ip
+            let st_mul:XWord=0
             if vloc[a] =? LOC_SPILL and not a_fwd {
+                if x_pad_track {st_mul=XWord(x_code[0].length)}
                 rex(true  r  0  FRAME  false)
                 b(opc)
                 mem(r  FRAME  xe_spill[a])
             }
             else {
                 let src=if a_fwd {x_last_spill_r} else {reg_of(a  RAX)}
+                if x_pad_track {st_mul=XWord(x_code[0].length)}
                 rex(true  r  0  src  false)
                 b(opc)
                 modrr(r  src)
             }
             if short_c {b(c)}
             else {b32(c)}
+            if x_pad_track {x_pad_record(st_mul  XWord(x_code[0].length))}
         }
     }
     else {
@@ -5773,6 +5778,7 @@ x_emit_shl=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
             if la =? LOC_SPILL or (la >=? 0 and la <? XMM and r not=? la) {
                 let short_k=k <=? 6
                 let opc:XWord=if short_k {0x6B} else {0x69}
+                let st_sh:XWord=if x_pad_track {XWord(x_code[0].length)} else {0}
                 if la =? LOC_SPILL and not a_fwd {
                     rex(true  r  0  FRAME  false)
                     b(opc)
@@ -5786,16 +5792,19 @@ x_emit_shl=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 }
                 if short_k {b(XWord(1) << k)}
                 else {b32(XWord(1) << k)}
+                if x_pad_track {x_pad_record(st_sh  XWord(x_code[0].length))}
                 if ret_dir {ret_in_rax=pos + 1}
                 else {st(d  r)}
                 return
             }
         }
         ld(r  a)
+        let st_sh2:XWord=if x_pad_track {XWord(x_code[0].length)} else {0}
         rex(op not=? 'rot32'  0  0  r  false)
         b(0xC1)
         modrr(ext  r)
         b(k)
+        if x_pad_track {x_pad_record(st_sh2  XWord(x_code[0].length))}
         if ret_dir {ret_in_rax=pos + 1}
         else {
             st(d  r)
@@ -7222,6 +7231,14 @@ x_rc_mt_check=():>XWord=>$unsafe {
 x_rc_stub_call=(r:XWord target_lf:XWord):>void=>$unsafe {
     if r not=? RAX {mov_rr(RAX  r)}
     let sbase=XWord(x_code[0].length)
+    if xe_free_stub and target_lf =? xe_free_lf {
+        let sp=x_bytes(5)
+        sp[0]=uint8(0xE8)
+        let sq4=(sp + 1) as ptr<uint32>
+        sq4[0]=uint32(0)
+        stub_fix.push([sbase + 1  if x_ensure_rc_stub() =? 13 {22} else {21}])
+        return
+    }
     let sp=x_bytes(12)
     let sq=sp as ptr<uint64>
     sq[0]=0xE8000000000D8D48
@@ -7515,23 +7532,37 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                     rex(true  0  0  r  false); b(0xFF); mem(1  r  0)
                     b16(0x0075)
                     let j4=XWord(x_code[0].length) - 1
-                    if r not=? RAX {mov_rr(RAX  r)}
-                    let fbase=XWord(x_code[0].length)
-                    let fp=x_bytes(9)
-                    let fq=fp as ptr<uint64>
-                    fq[0]=0xEB000000000D8D48
-                    fp[8]=uint8(0)
-                    let j5=fbase + 8
-                    call_fix.push([fbase + 3  xe_free_lf])
-                    let slow_ip=XWord(x_code[0].length)
-                    x_rc_stub_call(r  XWord(ins[0].imm))
-                    let end_ip=XWord(x_code[0].length)
-                    let call_ip=end_ip - 5
-                    if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
-                    x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
-                    x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
-                    x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
-                    x_code[0].ptr[j5]=uint8(call_ip - (j5 + 1))
+                    if xe_free_stub {
+                        x_rc_stub_call(r  xe_free_lf)
+                        b16(0x00EB)
+                        let j5=XWord(x_code[0].length) - 1
+                        let slow_ip=XWord(x_code[0].length)
+                        x_rc_stub_call(r  XWord(ins[0].imm))
+                        let end_ip=XWord(x_code[0].length)
+                        if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                        x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                        x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                        x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
+                        x_code[0].ptr[j5]=uint8(end_ip - (j5 + 1))
+                    } else {
+                        if r not=? RAX {mov_rr(RAX  r)}
+                        let fbase=XWord(x_code[0].length)
+                        let fp=x_bytes(9)
+                        let fq=fp as ptr<uint64>
+                        fq[0]=0xEB000000000D8D48
+                        fp[8]=uint8(0)
+                        let j5=fbase + 8
+                        call_fix.push([fbase + 3  xe_free_lf])
+                        let slow_ip=XWord(x_code[0].length)
+                        x_rc_stub_call(r  XWord(ins[0].imm))
+                        let end_ip=XWord(x_code[0].length)
+                        let call_ip=end_ip - 5
+                        if j1 >=? 0 {x_code[0].ptr[j1]=uint8(end_ip - (j1 + 1))}
+                        x_code[0].ptr[j2]=uint8(end_ip - (j2 + 1))
+                        x_code[0].ptr[j3]=uint8(slow_ip - (j3 + 1))
+                        x_code[0].ptr[j4]=uint8(end_ip - (j4 + 1))
+                        x_code[0].ptr[j5]=uint8(call_ip - (j5 + 1))
+                    }
                 } else {
                     rex(true  0  0  r  false); b(0x83); mem(7  r  0); b(1)
                     b16(0x007C)
@@ -7560,15 +7591,26 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         let base=XWord(x_code[0].length)
         if st_only {
             if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
-                let p=x_bytes(28)
-                let q=p as ptr<uint64>
-                q[0]=0x3883481774C08548
-                q[1]=0x0C7508FF48117E00
-                q[2]=0xE8000000000D8D48
-                let q4=(p + 24) as ptr<uint32>
-                q4[0]=uint32(0)
-                call_fix.push([base + 19  xe_free_lf])
-                stub_fix.push([base + 24  x_ensure_rc_stub()])
+                if xe_free_stub {
+                    let p=x_bytes(21)
+                    let q=p as ptr<uint64>
+                    q[0]=0x3883481074C08548
+                    q[1]=0x057508FF480A7E00
+                    p[16]=uint8(0xE8)
+                    let q4=(p + 17) as ptr<uint32>
+                    q4[0]=uint32(0)
+                    stub_fix.push([base + 17  if x_ensure_rc_stub() =? 13 {22} else {21}])
+                } else {
+                    let p=x_bytes(28)
+                    let q=p as ptr<uint64>
+                    q[0]=0x3883481774C08548
+                    q[1]=0x0C7508FF48117E00
+                    q[2]=0xE8000000000D8D48
+                    let q4=(p + 24) as ptr<uint32>
+                    q4[0]=uint32(0)
+                    call_fix.push([base + 19  xe_free_lf])
+                    stub_fix.push([base + 24  x_ensure_rc_stub()])
+                }
             } else {
                 let p=x_bytes(30)
                 let q=p as ptr<uint64>
@@ -7583,19 +7625,38 @@ x_emit_call=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 stub_fix.push([base + 26  x_ensure_rc_stub()])
             }
         } else if xe_free_lf >=? 0 and XWord(ins[0].imm) =? xe_rc_dec_lf {
-            let p=x_bytes(49)
-            let q=p as ptr<uint64>
-            q[0]=0x3883482C74C08548
-            q[1]=0x00000D8D48267E00
-            q[2]=0x480E750039800000
-            q[3]=0x000D8D48157508FF
-            q[4]=0x0D8D4807EB000000
-            q[5]=0x000000E800000000
-            p[48]=uint8(0)
-            x_data_fix[0].push([base + 14  1  xe_mt_active])
-            call_fix.push([base + 31  xe_free_lf])
-            call_fix.push([base + 40  XWord(ins[0].imm)])
-            stub_fix.push([base + 45  x_ensure_rc_stub()])
+            if xe_free_stub {
+                let p=x_bytes(47)
+                let q=p as ptr<uint64>
+                q[0]=0x3883482A74C08548
+                q[1]=0x00000D8D48247E00
+                q[2]=0x480C750039800000
+                q[3]=0x000000E8137508FF
+                q[4]=0x00000D8D480CEB00
+                let q4=(p + 40) as ptr<uint32>
+                q4[0]=uint32(0x00E80000)
+                let q2=(p + 44) as ptr<uint16>
+                q2[0]=uint16(0)
+                p[46]=uint8(0)
+                x_data_fix[0].push([base + 14  1  xe_mt_active])
+                stub_fix.push([base + 29  if x_ensure_rc_stub() =? 13 {22} else {21}])
+                call_fix.push([base + 38  XWord(ins[0].imm)])
+                stub_fix.push([base + 43  x_ensure_rc_stub()])
+            } else {
+                let p=x_bytes(49)
+                let q=p as ptr<uint64>
+                q[0]=0x3883482C74C08548
+                q[1]=0x00000D8D48267E00
+                q[2]=0x480E750039800000
+                q[3]=0x000D8D48157508FF
+                q[4]=0x0D8D4807EB000000
+                q[5]=0x000000E800000000
+                p[48]=uint8(0)
+                x_data_fix[0].push([base + 14  1  xe_mt_active])
+                call_fix.push([base + 31  xe_free_lf])
+                call_fix.push([base + 40  XWord(ins[0].imm)])
+                stub_fix.push([base + 45  x_ensure_rc_stub()])
+            }
         } else {
             let p=x_bytes(42)
             let q=p as ptr<uint64>

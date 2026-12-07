@@ -214,6 +214,7 @@ fact_capture_marked=(n:CaptureWord @s:FactState marks:CaptureWord):>int64=>$unsa
     value
 }
 fact_capture_rep=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fact_capture_rep(0 @s)}
     let value=fact_capture_value(n @s)
     if exact_rep_value(n fact_owner) {exact_value_fact(n value @s)}
     value
@@ -225,10 +226,41 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let marks=CaptureWord(exact_marks.ptr[n])
         if marks & 67 not=? 0 {return fact_capture_marked(n @s marks)}
     }
-    if fact_speculating =? 0 and fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner] {
+    if exact_rep_owners.length >? 0 and fact_speculating =? 0 and fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner] {
         return fact_capture_rep(n @s)
     }
-    fact_capture_value(n @s)
+    if not s.live {
+        if refine_owners.length >? 0 {return fact_capture_value_body(n @s 0)}
+        return 0
+    }
+    let mark:CaptureWord=0
+    let base:CaptureWord=fact_slice.base
+    if base =? -2 {
+        let plan:CaptureWord=fact_slice.plan
+        if plan not=? 0 {
+            if fsp_cur_plan not=? plan {fsp_sync_active()}
+            if n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {mark=CaptureWord(mark_flags_p[n])}
+        }
+    } else if base >=? 0 {
+        let fi:CaptureWord=n - base
+        if fi >=? 0 and fi <? CaptureWord(fact_slice.flags.length) {mark=CaptureWord(fact_slice.flags.ptr[fi])}
+    } else if fact_slice.flags.length >? 0 {
+        return fact_capture_value_slow(n @s)
+    }
+    if fact_speculating =? 0 {
+        if mark & FACT_MEMBER not=? 0 {
+            if mark & FACT_ACTIVE =? 0 {return 0}
+        }
+        if (mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0 {
+            let nd=nodes.ptr + n
+            let k=nd[0].kind
+            if k =? 'ident' {return fact_read(@s n)}
+            if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+            if k =? 'exprstmt' {return fact_capture(CaptureWord(nd[0].a) @s)}
+            if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
+        }
+    }
+    fact_capture_value_body(n @s mark)
 }
 # The positions of an unstepped range literal a parallel collection visits (`__dewy_range(a
 # second b step inclusive)`): `[0..n)`'s are max(0, n), related to n (through conversions); two literal ends' a

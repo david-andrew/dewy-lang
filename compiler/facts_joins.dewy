@@ -110,7 +110,7 @@ fj_ren_lookup_raw=(v:JoinWord gen_p:ptr<int32> val_p:ptr<int32> rg:int32 cap:Joi
 fact_hull=(a:FactBound b:FactBound at:JoinWord):>FactBound=>{
     let lo:JoinWord=if a.lo <? b.lo {JoinWord(a.lo)} else {JoinWord(b.lo)}
     let hi:JoinWord=if a.hi >? b.hi {JoinWord(a.hi)} else {JoinWord(b.hi)}
-    FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) fact_hull_reason(at) at a.wide or b.wide)
+    FactBound(lo hi (a.nz or a.lo >? 0 or a.hi <? 0) and (b.nz or b.lo >? 0 or b.hi <? 0) a.wide or b.wide fact_hull_reason(at) at)
 }
 fact_hull_reason=(at:JoinWord):>FactReason=>$unsafe {
     if at not=? 0 and (nodes.ptr[at].kind =? 'while_' or nodes.ptr[at].kind =? 'for_') {FactReason.loop_} else {FactReason.join}
@@ -130,12 +130,12 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
     xp0[0].reason=reason
     xp0[0].witness=at
     xp0[0].wide=xp0[0].wide or yp0[0].wide
-    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
+    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFFFF)
     let xq=(sp + (start + 1)) as ptr<JoinWord>
     let yq=(bp + (start + 1)) as ptr<JoinWord>
     let xend=(sp + count) as ptr<JoinWord>
     loop xq <? xend {
-        if ((xq[0] xor yq[0]) | (xq[1] xor yq[1]) | (xq[3] xor yq[3]) | ((xq[2] xor yq[2]) & qmask) | ((xq[4] xor yq[4]) & JoinWord(0xFF))) not=? 0 {
+        if ((xq[0] xor yq[0]) | (xq[1] xor yq[1]) | (xq[3] xor yq[3]) | ((xq[2] xor yq[2]) & qmask)) not=? 0 {
             let xp=xq as ptr<FactBound>
             let yp=yq as ptr<FactBound>
             let xlo=xq[0]; let ylo=yq[0]
@@ -147,13 +147,13 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
             xp[0].witness=at
             xp[0].wide=xp[0].wide or yp[0].wide
         }
-        xq += 5
-        yq += 5
+        xq += 4
+        yq += 4
     }
 }
 fact_hull_all_loop=(@s:FactState bp:ptr<FactBound> count:JoinWord at:JoinWord):>void=>$unsafe {
     if count <? 0 {fact_hull_all_loop(@s bp 0 at); return}
-    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
+    let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFFFF)
     let xq=s.bounds.ptr as ptr<JoinWord>
     let yq=bp as ptr<JoinWord>
     let i:JoinWord=0
@@ -162,13 +162,12 @@ fact_hull_all_loop=(@s:FactState bp:ptr<FactBound> count:JoinWord at:JoinWord):>
         d |= xq[1] xor yq[1]
         d |= xq[3] xor yq[3]
         d |= (xq[2] xor yq[2]) & qmask
-        d |= (xq[4] xor yq[4]) & JoinWord(0xFF)
         if d not=? 0 {
             fact_hull_all_slow(@s bp i count at)
             return
         }
-        xq += 5
-        yq += 5
+        xq += 4
+        yq += 4
         i += 1
     }
 }

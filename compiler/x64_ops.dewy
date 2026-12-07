@@ -11,7 +11,7 @@ from p"fused.jo" import (fz_layout)
 from p"ir_builders.dewy" import (fn_slot_temp ir_slot_temp vtype)
 from p"lower_storage.dewy" import (lower_free_target lower_rc_dec_target st_rc_only vc)
 from p"main.jo" import (repl_image)
-from p"x64_emit.dewy" import (nchk_fn nchk_rows dbg_epis dbg_pos pad_moves ra_save_cost ra_save_x ra_stat rsp_row uw_at uw_fo x64_emit x_filter_tail_calls x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release)
+from p"x64_emit.dewy" import (nchk_fn nchk_rows dbg_epis dbg_pos pad_moves ra_save_cost ra_save_x ra_stat rsp_row stub_fix uw_at uw_fo x64_emit x_filter_tail_calls x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_free_stub xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release)
 from p"x64_encode.dewy" import (XMM b frame_size rsp_frame x_bytes x_encode_begin x_padding_cmov x_padding_floor)
 from p"native_debug.dewy" import (dbg_cfi native_debug_function sym_name)
 from p"elf_format.dewy" import (elf_syms)
@@ -56,7 +56,13 @@ x64_stubs=():>void=>{
     row_line=0
     let rc_mask:X64OpsWord=if bl_rc_stub_epoch =? X64OpsWord(lower_epoch) {X64OpsWord(bl_rc_stub_mask)} else {0}
     let mt_off:X64OpsWord=if st_rc_only {-1} else {X64OpsWord(mt_active_off)}
-    x64_emit_stubs(rc_mask mt_off bl_rc_inc_lf bl_rc_dec_lf bl_free_lf)
+    let flf:X64OpsWord=if bl_rc_stub_epoch =? X64OpsWord(lower_epoch) and bl_free_lf >=? 0 {bl_free_lf} else {lower_free_target()}
+    if flf <? 0 and opt_release and not watch_build and not repl_image {
+        loop f in stub_fix {
+            if f[1] >=? 21 {flf=rt("__free"); break}
+        }
+    }
+    x64_emit_stubs(rc_mask mt_off bl_rc_inc_lf bl_rc_dec_lf flf)
     if nchk_rows.length >? 0 and not target_windows {x64_nchk()}
 }
 # A runtime global's data offset, or -1.
@@ -185,9 +191,11 @@ x64_function=():>void=>$unsafe {
     if opt_release {
         xe_rc_dec_lf=lower_rc_dec_target()
         xe_free_lf=lower_free_target()
+        xe_free_stub=not watch_build and not repl_image and xe_free_lf >=? 0
     } else {
         xe_rc_dec_lf=-1
         xe_free_lf=-1
+        xe_free_stub=false
     }
     let can_rsp=not dbg_on and not target_windows and not watch_build and not repl_image and not ir.cabi and not x_has_foreign_call
     xe_can_rsp=can_rsp

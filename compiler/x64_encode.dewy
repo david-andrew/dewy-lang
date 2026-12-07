@@ -1010,17 +1010,49 @@ x_absorb_recent=(padding:XWord):>bool=>$unsafe {
     if padding >? 3 {return x_absorb_with_cap(padding 6)}
     false
 }
+let x_here_at:XWord=-1
+let x_here_n:XWord=0
+let x_here_p0:XWord=0
+let x_here_p1:XWord=0
+let x_here_p2:XWord=0
+let x_here_p3:XWord=0
+let x_rel_at:XWord=-1
+let x_rel_pos:XWord=0
+let x_rel_base:XWord=0
+x_repatch_one=(pos:XWord target:XWord bytes:ptr<uint8> clen:XWord):>void=>$unsafe {
+    if pos >=? X_FIX_REL8 {
+        let p=pos & 0x3FFFFFFF
+        let d=target - (p + 1)
+        if p >=? 1 and p <? clen and d >=? -128 and d <=? 127 {bytes[p]=uint8<overflow='wrap'>(d)}
+        return
+    }
+    if pos >=? 2 and pos <=? clen - 4 {
+        let op16=((bytes + pos - 2) as ptr<uint16>)[0]
+        if (op16 & uint16(0xF0FF)) =? uint16(0x800F) or (op16 >> uint16(8)) =? uint16(0xE9) {
+            let q=(bytes + pos) as ptr<uint32>
+            q[0]=uint32<overflow='wrap'>(target - pos - 4)
+        }
+    }
+}
 patch_here=(pos:XWord):>void=>$unsafe {
     let header=x_hdr
     let cur:XWord=if header not=? (uint64(0) as ptr<XWord>) {header[1]} else {XWord(x_code[0].length)}
     x_padding_floor = cur
     patch_branch(pos  cur)
+    if cur not=? x_here_at {x_here_at=cur; x_here_n=0}
+    if x_here_n =? 0 {x_here_p0=pos; x_here_n=1}
+    else if x_here_n =? 1 {x_here_p1=pos; x_here_n=2}
+    else if x_here_n =? 2 {x_here_p2=pos; x_here_n=3}
+    else if x_here_n =? 3 {x_here_p3=pos; x_here_n=4}
 }
 patch_rel_here=(pos:XWord base:XWord):>void=>$unsafe {
     let header=x_hdr
     let cur:XWord=if header not=? (uint64(0) as ptr<XWord>) {header[1]} else {XWord(x_code[0].length)}
     x_padding_floor = cur
     patch32(pos  cur - base)
+    x_rel_at=cur
+    x_rel_pos=pos
+    x_rel_base=base
 }
 jmp_back=(target:XWord):>void=>$unsafe {
     let header=x_hdr
@@ -1046,6 +1078,9 @@ const CC_A = 7
 const CC_P = 0xA
 const CC_NP = 0xB
 nop_pad=(n0:XWord):>void=>$unsafe {
+    if n0 <=? 0 {return}
+    let h0=x_hdr
+    let pad_start:XWord=if h0 not=? (uint64(0) as ptr<XWord>) {h0[1]} else {XWord(x_code[0].length)}
     let n:XWord=n0
     loop n >? 0 {
         let k:XWord=if n <? 15 {n} else {15}
@@ -1100,6 +1135,23 @@ nop_pad=(n0:XWord):>void=>$unsafe {
             p[0]=0x90
         }
         n -= k
+    }
+    let pad_end=pad_start + n0
+    if pad_start =? x_here_at and x_here_n >? 0 {
+        let h1=x_hdr
+        let bytes=if h1 not=? (uint64(0) as ptr<XWord>) {(h1 as ptr<uint8>) + 24} else {x_code[0].ptr}
+        let clen=if h1 not=? (uint64(0) as ptr<XWord>) {h1[1]} else {XWord(x_code[0].length)}
+        x_repatch_one(x_here_p0 pad_end bytes clen)
+        if x_here_n >? 1 {x_repatch_one(x_here_p1 pad_end bytes clen)}
+        if x_here_n >? 2 {x_repatch_one(x_here_p2 pad_end bytes clen)}
+        if x_here_n >? 3 {x_repatch_one(x_here_p3 pad_end bytes clen)}
+        x_here_at=pad_end
+        if pad_end >? x_padding_floor {x_padding_floor=pad_end}
+    }
+    if pad_start =? x_rel_at {
+        patch32(x_rel_pos pad_end - x_rel_base)
+        x_rel_at=pad_end
+        if pad_end >? x_padding_floor {x_padding_floor=pad_end}
     }
 }
 setcc=(cc:XWord):>void=>$unsafe {
@@ -1174,6 +1226,9 @@ x_encode_begin=(est:XWord=64):>void=>$unsafe {
     x_pad0=-1
     x_pad1=-1
     x_pad2=-1
+    x_here_at=-1
+    x_here_n=0
+    x_rel_at=-1
 }
 x_encode_end=():>void=>$unsafe {
     x_hdr=uint64(0) as ptr<XWord>
