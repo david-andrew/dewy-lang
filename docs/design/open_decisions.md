@@ -2471,6 +2471,8 @@ Allow `...name` (or bare `...`) as one element of a `length=[ ]` shape, binding 
 
 Strongest counterargument: all three cold readers assumed a plain `array<float64>` parameter already accepts a 2-D image, as does your early note ("Array is non-specific in the number of dimensions it has"). Honoring that means `xs.length` can't be an int in any parameter, which breaks ordinary 1-D code; the fix-it covers the first encounter.
 
+More evidence for that expectation (2026-12-06): in a sweep of 12 MATLAB-style numeric programs, `a:array<float64> = [1.0 2.0; 3.0 4.0]` was the first thing written and was rejected as rank 1. Under Q1 it is `a:array<float64 length=[...]>`, and the error points there.
+
 Dogfooded: 12 programs, nine at all 5s. The 4 is `.length` being `[64]` for a rank-1 field (inherent, as in NumPy and Julia); a 3 and another 4 come from follow-ups outside this design (spread inside an index, a lambda inference bug). Tested cold (three readers): every `[...dims]` snippet read correctly, confidence 3–5. Rejected: `rank=n` (gives the rank but not the shape), `length=dims` (readers split between 1-D and the whole shape), `[..]` (read as a typo), a second member such as `.extents`, and a public `NDArray` or `tensor` type. Design and grades: [proposals/rank-generic/round1.md](proposals/rank-generic/round1.md).
 
 ---
