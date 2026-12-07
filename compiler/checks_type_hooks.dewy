@@ -440,7 +440,8 @@ instance_create=(decl:int64 use_pos:int64):>int64=>$unsafe {
     let f=new_inst(FK_NORMAL TypeHookWord(node_mod(nodes.ptr[decl].op_ext)) sanitize(name_of(TypeHookWord(nodes.ptr[decl].name))))
     fns.ptr[f].decl=int32(decl)
     let dm=TypeHookWord(node_mod(nodes.ptr[decl].op_ext))
-    fns.ptr[f].atomic_api=dm =? concurrency_thread_module
+    let atomic_api=dm =? concurrency_thread_module
+    fns.ptr[f].atomic_api=atomic_api
     let task_api=false
     if dm =? concurrency_task_module {
         let nm=name_of(TypeHookWord(nodes.ptr[decl].name))
@@ -453,6 +454,7 @@ instance_create=(decl:int64 use_pos:int64):>int64=>$unsafe {
         task_api=nm =? "first_ok" or nm =? "race"
     }
     fns.ptr[f].task_api=task_api
+    if atomic_api or task_api {fns.ptr[f].call_api_flags=uint8(1)}
     fns.ptr[f].use_pos=use_pos
     if cx >=? 0 {fns.ptr[f].made_in=ctxs[cx].inst}
     f
@@ -489,7 +491,7 @@ instance_attributes=(decl:int64 f:int64 zt:array<int64> use_pos:int64):>void=>$u
         loop i in [0..nkids(ab)) {
             let at=kid(ab i)
             let an=name_of(TypeHookWord(nodes.ptr[at].name))
-            if an =? "cabi" {fns.ptr[f].cabi=true} else if an =? "parallel" {fns.ptr[f].parallel_api=true} else if an =? "deterministic" {fns.ptr[f].deterministic=true} else if an =? "noinline" {fns.ptr[f].noinline=true}
+            if an =? "cabi" {fns.ptr[f].cabi=true} else if an =? "parallel" {fns.ptr[f].parallel_api=true; fns.ptr[f].call_api_flags=uint8(1)} else if an =? "deterministic" {fns.ptr[f].deterministic=true} else if an =? "noinline" {fns.ptr[f].noinline=true}
             else if an =? "warn_if" or an =? "check_constant" or an =? "error_if" or an =? "keeps_length" {} else if an =? "plain" {
                 # (its type arguments are copied as bytes, e.g. to the GPU)
                 loop z in zt {

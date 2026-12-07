@@ -586,8 +586,13 @@ fact_terms_push_slow=(term:FactTerm n:IndexWord):>void=>$unsafe {
     t2.slot=n
     fact_terms.push(t2)
 }
+fact_new_push_slow=(@s:FactState v:IndexWord b:FactBound):>int64=>$unsafe {
+    if v <? -999999 {return fact_new_push_slow(@s 0 b)}
+    s.ids.push(v)
+    s.bounds.push(b)
+    v
+}
 fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
-    if fact_cmp_state =? -999999 {return fact_new(@s b term)}
     let n:IndexWord=s.ids.length
     if n >=? FACT_CAP {
         if not s.full and ft_active =? 0 {
@@ -601,8 +606,16 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
     if v =? 1 {fact_named_mask=0; fact_cmp_state=0}
     let ta=IndexWord(term.a)
     let tb=IndexWord(term.b)
-    if term.op =? 'eof' {
-        if (ta | tb) not=? 0 {
+    if (ta | tb) not=? 0 {
+        if term.op not=? 'eof' and fact_comparison(term.op) {
+            if ta not=? 0 and tb not=? 0 {
+                let lo=if ta <=? tb {ta} else {tb}
+                let hi=if ta <=? tb {tb} else {ta}
+                let h0:IndexWord=(lo * 2654435761) xor hi
+                s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (h0 & 63))
+                if v >? 0 {fact_cmp_record(v h0)}
+            }
+        } else {
             let fp=fact_terms.ptr
             if ta >? 0 and ta <? v {
                 let fv=fp + ta
@@ -612,24 +625,6 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
                 let fv=fp + tb
                 if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
             }
-        }
-    } else if fact_comparison(term.op) {
-        if ta not=? 0 and tb not=? 0 {
-            let lo=if ta <=? tb {ta} else {tb}
-            let hi=if ta <=? tb {tb} else {ta}
-            let h0:IndexWord=(lo * 2654435761) xor hi
-            s.cmp_mask=IndexWord(s.cmp_mask) | (IndexWord(1) << (h0 & 63))
-            if v >? 0 {fact_cmp_record(v h0)}
-        }
-    } else if (ta | tb) not=? 0 {
-        let fp=fact_terms.ptr
-        if ta >? 0 and ta <? v {
-            let fv=fp + ta
-            if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (ta & 63)}
-        }
-        if tb >? 0 and tb <? v {
-            let fv=fp + tb
-            if fv[0].type =? 0 and fv[0].op =? 'eof' {fact_named_mask |= IndexWord(1) << (tb & 63)}
         }
     }
     if v >? 0 {
@@ -659,9 +654,8 @@ fact_new=(@s:FactState b:FactBound term:FactTerm=FactTerm[]):>int64=>$unsafe {
             return v
         }
     }
-    s.ids.push(v)
-    s.bounds.push(b)
-    v
+    if fact_cmp_state =? -999999 {return fact_new(@s b term)}
+    fact_new_push_slow(@s v b)
 }
 fact_reindex=(@s:FactState):>void=>$unsafe {
     let hashed=s.index.ptr[0].slots.length not=? 0
@@ -734,6 +728,10 @@ fact_reindex=(@s:FactState):>void=>$unsafe {
         loop i in [IndexWord(0)..nd) {fact_index_diff_at(@s i dp[i])}
     }
 }
+fact_constant_slow=(@s:FactState x:IndexWord at:IndexWord):>int64=>$unsafe {
+    if at <? -999999 {return fact_constant_slow(@s x 0)}
+    fact_new(@s FactBound(x x x not=? 0) FactTerm(origin=at))
+}
 fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>$unsafe {
     let n:IndexWord=s.ids.length
     let v:IndexWord=fact_terms.length
@@ -753,7 +751,6 @@ fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>$unsafe {
             ft[0].origin=at
             ft[0].type=0
             ft[0].slot=n
-            if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
             idsh[1]=int64(n + 1)
             idsp[n]=int64(v)
             bndh[1]=int64(n + 1)
@@ -764,10 +761,11 @@ fact_constant=(@s:FactState x:IndexWord at:IndexWord=0):>int64=>$unsafe {
             fb[0].reason='missing'
             fb[0].witness=0
             fb[0].wide=false
+            if s.index.ptr[0].slots.length not=? 0 {fact_index_put(@s.index[0].slots v n)}
             return v
         }
     }
-    fact_new(@s FactBound(x x x not=? 0) FactTerm(origin=at))
+    fact_constant_slow(@s x at)
 }
 fact_bind=(@s:FactState p:PlaceIdentity v:IndexWord):>void=>$unsafe {
     fact_mark_named(v)

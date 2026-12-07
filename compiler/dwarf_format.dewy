@@ -239,34 +239,26 @@ dw_line_row_slow=(@st:DwLineState rp:ptr<int64> wp0:ptr<uint8> pos_id:DWord):>pt
 }
 dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
     let rp=st.rp
-    let rend=st.rend
     let wp=st.wp
-    let wlim=st.wlim
-    let ir_lines_n:DWord=st.ir_lines_n
-    if wp >? wlim or ir_lines_n <=? 1 {return}
-    let ir_lim:DUWord=DUWord(ir_lines_n - 1)
-    let positions=st.positions
+    if wp >? st.wlim or st.ir_lines_n <=? 1 {return}
     let ir_lines_p=st.ir_lines_p
-    let last_raw_f:DWord=st.last_raw_f
     let addr=st.addr
     let line=st.line
     let last_pos_id=st.last_pos_id
-    loop rp <? rend {
+    loop rp <? st.rend {
         let pos_id:DWord=DWord(rp[1])
         if pos_id =? last_pos_id {
             rp += 2
             continue
         }
-        if DUWord(pos_id - 1) >=? ir_lim or (DWord(positions[pos_id]) >> 40) not=? last_raw_f {break}
-        let l:DWord=DWord(ir_lines_p[pos_id])
-        let d:DWord=l - line
+        if DUWord(pos_id) >=? DUWord(st.ir_lines_n) or pos_id =? 0 or (DWord(st.positions[pos_id]) >> 40) not=? st.last_raw_f {break}
+        let d:DWord=DWord(ir_lines_p[pos_id]) - line
         if d =? 0 {
             last_pos_id=pos_id
             rp += 2
             continue
         }
-        let rk:DWord=DWord(rp[0])
-        let v:DWord=rk - addr
+        let v:DWord=DWord(rp[0]) - addr
         if DUWord(d + 64) <? DUWord(128) {
             if DUWord(v - 1) <? DUWord(127) {
                 let w32=wp as ptr<uint32>
@@ -274,10 +266,10 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                 wp[4]=1
                 wp += 5
                 last_pos_id=pos_id
-                line=l
-                addr=rk
+                line += d
+                addr += v
                 rp += 2
-                if wp >? wlim {break}
+                if wp >? st.wlim {break}
                 continue
             }
             if DUWord(v) <? DUWord(16384) {
@@ -292,12 +284,12 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                     wp[4]=uint8<overflow='wrap'>(v >> 7)
                     wp[5]=1
                     wp += 6
-                    addr=rk
+                    addr += v
                 }
                 last_pos_id=pos_id
-                line=l
+                line += d
                 rp += 2
-                if wp >? wlim {break}
+                if wp >? st.wlim {break}
                 continue
             }
         } else if DUWord(d + 8192) <? DUWord(16384) and DUWord(v) <? DUWord(16384) {
@@ -312,19 +304,19 @@ dw_line_chunk=(@st:DwLineState):>void=>$unsafe {
                 wp[4]=uint8<overflow='wrap'>(v)
                 wp[5]=1
                 wp += 6
-                addr=rk
+                addr += v
             } else {
                 wp[3]=2
                 wp[4]=uint8<overflow='wrap'>((v & 127) | 128)
                 wp[5]=uint8<overflow='wrap'>(v >> 7)
                 wp[6]=1
                 wp += 7
-                addr=rk
+                addr += v
             }
             last_pos_id=pos_id
-            line=l
+            line += d
             rp += 2
-            if wp >? wlim {break}
+            if wp >? st.wlim {break}
             continue
         }
         break

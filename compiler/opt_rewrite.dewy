@@ -983,11 +983,160 @@ ow_dop_width_mask=(dop:int64 mode:int64 has_k:bool k:int64):>int64=>$unsafe {
     0
 }
 
+let o_wmask:array<uint8>=[]
+let o_wmask_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
+let o_wmask_nv:int64=0
+let o_wmask_ready:bool=false
+let o_wmov:array<OptIndex>=[]
+
+ow_const_wmask=(k:int64):>uint8=>$unsafe {
+    let m:int64=0
+    if k >=? -128 and k <=? 127 {m |= 1}
+    if k >=? -32768 and k <=? 32767 {m |= 2}
+    if k >=? -2147483648 and k <=? 2147483647 {m |= 4}
+    if k >=? 0 {
+        if k <=? 255 {m |= 8}
+        if k <=? 65535 {m |= 16}
+        if k <=? 4294967295 {m |= 32}
+    }
+    uint8(m)
+}
+
+ow_ins_wmask=(ins:ptr<Ins> constants:ptr<int64> nkv:int64):>uint8=>$unsafe {
+    let op=ins[0].op
+    let tag=oc_tag(ins)
+    if (tag =? 95) or (tag =? 103) or ow_boolean_tag(tag) {return uint8(63)}
+    if op =? 'iconst' {return ow_const_wmask(ins[0].imm)}
+    if op =? 'zext8' {return uint8(62)}
+    if op =? 'zext16' {return uint8(52)}
+    if op =? 'zext32' or op =? 'rot32' {return uint8(32)}
+    if op =? 'sext8' {return uint8(7)}
+    if op =? 'sext16' {return uint8(6)}
+    if op =? 'sext32' {return uint8(4)}
+    if op =? 'load' and ins[0].ty =? 0 {
+        let mode=int64(ins[0].c)
+        if (mode & 32) =? 0 {return uint8(ow_dop_width_mask(59 mode false 0))}
+        return uint8(0)
+    }
+    if op =? 'and_' {
+        let a=int64(ins[0].a)
+        let b=int64(ins[0].b)
+        if b >=? 0 and b <? nkv and opt_vtypes[b] =? 3 {
+            let k=constants[b]
+            if k >=? 0 {return uint8(ow_dop_width_mask(11 0 true k))}
+        }
+        if a >=? 0 and a <? nkv and opt_vtypes[a] =? 3 {
+            let k=constants[a]
+            if k >=? 0 {return uint8(ow_dop_width_mask(11 0 true k))}
+        }
+        return uint8(0)
+    }
+    if op =? 'shru' or op =? 'shrs' {
+        let b=int64(ins[0].b)
+        if b >=? 0 and b <? nkv and opt_vtypes[b] =? 3 {
+            return uint8(ow_dop_width_mask(if op =? 'shru' {16} else {15} 0 true constants[b]))
+        }
+        return uint8(0)
+    }
+    uint8(0)
+}
+
+ow_build_wmask=():>void=>$unsafe {
+    if o_reg_count <? -999999 {ow_build_wmask(); return}
+    o_wmask_ready=true
+    let nv=opt_ir[0].vtypes.length
+    if nv <=? 0 {o_wmask_nv=0; return}
+    if o_wmask.length <? nv {
+        if cap(o_wmask) <? nv {o_wmask.reserve(nv)}
+        __set_len(o_wmask nv)
+    }
+    let wmp=o_wmask.ptr
+    mem_set(wmp 63 nv)
+    loop p in [0..opt_nparams) {wmp[p]=uint8(0)}
+    o_wmov.clear()
+    let nkv=opt_ir[0].kval.length
+    let constants=opt_ir[0].kval.ptr
+    loop v in [0..nkv) {
+        if ow_is_kv(v) {wmp[v]=ow_const_wmask(constants[v])}
+    }
+    let regs=o_regs
+    loop v in [opt_nparams..nv) {
+        if (regs[v].ndef =? 0 and not ow_is_kv(v)) or (opt_vtypes[v] not=? 0 and opt_vtypes[v] not=? 3) {
+            wmp[v]=uint8(0)
+        }
+    }
+    let input=opt_input
+    let args=opt_args
+    loop pos in [0..opt_input_count) {
+        let ins=input + pos
+        let op=ins[0].op
+        if op =? 'zeroslots' {
+            let a=int64(ins[0].a)
+            let b=int64(ins[0].b)
+            loop k in [a..(OptWord(a) + OptWord(b))) {
+                let item=int64(args[k])
+                if (item & 1) =? 1 {
+                    let v=item >> 1
+                    if v >=? 0 and v <? nv {wmp[v]=uint8(0)}
+                }
+            }
+            continue
+        }
+        if not oc_defines(ins) {continue}
+        let d=int64(ins[0].dst)
+        if d <? 0 or d >=? nv or wmp[d] =? uint8(0) {continue}
+        if op =? 'mov' {
+            let a=int64(ins[0].a)
+            if a >=? 0 and a <? nv and a not=? d {o_wmov.push(OptIndex(d)); o_wmov.push(OptIndex(a))}
+            else if a <? 0 or a >=? nv {wmp[d]=uint8(0)}
+        } else if op =? 'select' {
+            let b=int64(ins[0].b)
+            let uc=int64(ins[0].c)
+            if b >=? 0 and b <? nv and b not=? d {o_wmov.push(OptIndex(d)); o_wmov.push(OptIndex(b))}
+            else if b <? 0 or b >=? nv {wmp[d]=uint8(0)}
+            if uc >=? 0 and uc <? nv and uc not=? d {o_wmov.push(OptIndex(d)); o_wmov.push(OptIndex(uc))}
+            else if uc <? 0 or uc >=? nv {wmp[d]=uint8(0)}
+        } else {
+            wmp[d]=wmp[d] & ow_ins_wmask(ins constants nkv)
+        }
+    }
+    let nmov=o_wmov.length
+    if nmov >? 0 {
+        let mp=o_wmov.ptr
+        loop pass in [0..8) {
+            let ch=false
+            let k:OptWord=0
+            loop k <? nmov {
+                let md=int64(mp[k])
+                let ms=int64(mp[k + 1])
+                let nw=wmp[md] & wmp[ms]
+                if nw not=? wmp[md] {
+                    wmp[md]=if pass =? 7 {uint8(0)} else {nw}
+                    ch=true
+                }
+                k += 2
+            }
+            if not ch {break}
+        }
+    }
+    o_wmask_p=wmp
+    o_wmask_nv=nv
+}
+
 ow_width_mask=(v:int64):>int64=>$unsafe {
-    if not ow_stable(v) {return 0}
+    if not ow_stable(v) {
+        if not opt_release_mode or v <? 0 or v >=? o_reg_count {return 0}
+        if not o_wmask_ready {ow_build_wmask()}
+        return if v <? o_wmask_nv {int64(o_wmask_p[v])} else {0}
+    }
     let dop=int64(o_regs[v].dop)
     if (dop =? 95) or (dop =? 103) or ow_boolean_tag(dop) {return 63}
     if dop =? 102 {return 32}
+    if dop =? 85 {
+        if not opt_release_mode or v <? 0 or v >=? o_reg_count {return 0}
+        if not o_wmask_ready {ow_build_wmask()}
+        return if v <? o_wmask_nv {int64(o_wmask_p[v])} else {0}
+    }
     let mode:int64=0
     if dop =? 59 {
         let dp=int64(o_regs[v].defpos)
@@ -4957,6 +5106,8 @@ opt_rewrite=():>void=>$unsafe {
         regs0[p].stable=true
         regs0[p].defpos=-1
     }
+    o_wmask_ready=false
+    o_wmask_nv=0
     # constant vregs: one canonical vreg per value
     ow_kmap_reset(64)
     let constants=opt_ir[0].kval.ptr
@@ -5487,10 +5638,12 @@ opt_rewrite=():>void=>$unsafe {
     # backward: drop pure instructions whose results are unused (o_push counted the uses)
     let bregs=o_regs
     let bout=o_out
+    let nmask:uint64=if opt_release_mode {uint64(0x001F800000018800)} else {uint64(0)}
     let i=(OptWord(o_count) - OptWord(int64(1)))
     loop (i >=? 0) {
         let ins=(bout + i)
-        let dw=dec[oc_tag(ins)]
+        let tag=oc_tag(ins)
+        let dw=dec[tag]
         # (a length load that is a null test stays: M_NULLF)
         if ((dw & 2) not=? 0) and not (ins[0].op =? 'load' and int64(ins[0].c) & 65536 not=? 0) {
             let d=int64(ins[0].dst)
@@ -5512,11 +5665,155 @@ opt_rewrite=():>void=>$unsafe {
                 }
                 bout[i].op='nop'
             }
+            else if nmask not=? uint64(0) and ins[0].ty =? 0 and tag <=? 52 and ((nmask >> uint64(tag)) & uint64(1)) not=? uint64(0) {
+                ow_narrow_load_at(bout bregs i)
+            }
         }
         i=(OptWord(i) - OptWord(int64(1)))
     }
     o_ctl=ctl
     opt_cleanup_ir(o_out o_count)
+}
+
+# Post-CSE load narrowing: fold single-use wider loads followed by mask/shift/narrow-ext
+# into a narrow load at the load's original position (so memory ordering is preserved and
+# CSE can no longer add uses to the loaded vreg).
+ow_narrow_finish=(p:ptr<Ins> ins:ptr<Ins> bregs:ptr<OptReg> src:int64 d:int64 mode:int64 clean:bool):>void=>$unsafe {
+    if clean and d >=? opt_nparams and bregs[d].ndef =? 1 and d not=? int64(p[0].a) and ((mode & 128) =? 0 or d not=? int64(p[0].b)) {
+        p[0].dst=OptIndex(d)
+        ins[0].op='nop'
+        bregs[src].nuse=0
+    } else {
+        ins[0].op='mov'
+        ins[0].a=OptIndex(src)
+        ins[0].b=0
+    }
+}
+ow_narrow_load_at=(bout:ptr<Ins> bregs:ptr<OptReg> i:int64):>void=>$unsafe {
+    if i <? -999999 {ow_narrow_load_at(bout bregs 0); return}
+    let ins=bout + i
+    let op=ins[0].op
+    let d=int64(ins[0].dst)
+    let lim=if i >? 8 {i - 8} else {0}
+    if op =? 'and_' {
+        let a=int64(ins[0].a)
+        let b=int64(ins[0].b)
+        let src:int64=-1
+        let mask_v:int64=-1
+        let kv:int64=0
+        if bregs[b].constant {src=a; mask_v=b; kv=bregs[b].cval}
+        else if bregs[a].constant {src=b; mask_v=a; kv=bregs[a].cval}
+        else {return}
+        let new_size:int64=if kv =? 255 {1} else if kv =? 65535 {2} else if kv =? 4294967295 {4} else {0}
+        if new_size =? 0 or src =? mask_v or src <? opt_nparams or bregs[src].ndef not=? 1 or bregs[src].nuse not=? 1 {return}
+        let j=i - 1
+        let clean=true
+        loop j >=? lim {
+            let p=bout + j
+            let pop=p[0].op
+            if pop =? 'load' and int64(p[0].dst) =? src and p[0].ty =? 0 {
+                let mode=int64(p[0].c)
+                let orig_size=mode & 15
+                if (mode & (32 | 64 | 65536)) =? 0 and (orig_size >? new_size or (orig_size <=? new_size and (mode & 16) =? 0)) {
+                    if orig_size >? new_size {p[0].c=OptIndex((mode & ~(15 | 16)) | new_size)}
+                    bregs[mask_v].nuse=OptIndex(int64(bregs[mask_v].nuse) - 1)
+                    ow_narrow_finish(p ins bregs src d mode clean)
+                }
+                return
+            }
+            if (pop =? 'shru' or pop =? 'shrs') and int64(p[0].dst) =? src and p[0].ty =? 0 {
+                let sh_v=int64(p[0].b)
+                let lsrc=int64(p[0].a)
+                if bregs[sh_v].constant and lsrc >=? opt_nparams and bregs[lsrc].ndef =? 1 and bregs[lsrc].nuse =? 1 {
+                    let sh=bregs[sh_v].cval
+                    if sh >=? 8 and sh <=? 56 and (sh & 7) =? 0 {
+                        let boff=sh >> 3
+                        let lim2=if j >? 8 {j - 8} else {0}
+                        let k=j - 1
+                        let clean2=clean
+                        loop k >=? lim2 {
+                            let q=bout + k
+                            let qop=q[0].op
+                            if qop =? 'load' and int64(q[0].dst) =? lsrc and q[0].ty =? 0 {
+                                let mode=int64(q[0].c)
+                                let orig_size=mode & 15
+                                let imm2=q[0].imm + boff
+                                if (mode & (32 | 64 | 65536)) =? 0 and boff + new_size <=? orig_size and imm2 >=? -2147483648 and imm2 <=? 2147483647 {
+                                    q[0].imm=imm2
+                                    q[0].c=OptIndex((mode & ~(15 | 16)) | new_size)
+                                    p[0].op='nop'
+                                    bregs[sh_v].nuse=OptIndex(int64(bregs[sh_v].nuse) - 1)
+                                    bregs[mask_v].nuse=OptIndex(int64(bregs[mask_v].nuse) - 1)
+                                    bregs[src].nuse=0
+                                    ow_narrow_finish(q ins bregs lsrc d mode clean2)
+                                }
+                                return
+                            }
+                            if not (qop =? 'nop' or (qop =? 'iconst' and int64(q[0].dst) not=? d)) {clean2=false}
+                            k-=1
+                        }
+                    }
+                }
+                return
+            }
+            if not (pop =? 'nop' or (pop =? 'iconst' and int64(p[0].dst) not=? d)) {clean=false}
+            j-=1
+        }
+        return
+    }
+    if op =? 'shru' or op =? 'shrs' {
+        let src=int64(ins[0].a)
+        let sh_v=int64(ins[0].b)
+        if not bregs[sh_v].constant or src <? opt_nparams or bregs[src].ndef not=? 1 or bregs[src].nuse not=? 1 {return}
+        let sh=bregs[sh_v].cval
+        if sh <? 8 or sh >? 56 or (sh & 7) not=? 0 {return}
+        let boff=sh >> 3
+        let is_signed=op =? 'shrs'
+        let j=i - 1
+        let clean=true
+        loop j >=? lim {
+            let p=bout + j
+            let pop=p[0].op
+            if pop =? 'load' and int64(p[0].dst) =? src and p[0].ty =? 0 {
+                let mode=int64(p[0].c)
+                let orig_size=mode & 15
+                let rem=orig_size - boff
+                let imm2=p[0].imm + boff
+                let sign_ok=orig_size =? 8 or (if is_signed {(mode & 16) not=? 0} else {(mode & 16) =? 0})
+                if (mode & (32 | 64 | 65536)) =? 0 and (rem =? 1 or rem =? 2 or rem =? 4) and sign_ok and imm2 >=? -2147483648 and imm2 <=? 2147483647 {
+                    p[0].imm=imm2
+                    p[0].c=OptIndex((mode & ~(15 | 16)) | rem | (if is_signed {16} else {0}))
+                    bregs[sh_v].nuse=OptIndex(int64(bregs[sh_v].nuse) - 1)
+                    ow_narrow_finish(p ins bregs src d mode clean)
+                }
+                return
+            }
+            if not (pop =? 'nop' or (pop =? 'iconst' and int64(p[0].dst) not=? d)) {clean=false}
+            j-=1
+        }
+        return
+    }
+    let src=int64(ins[0].a)
+    if src <? opt_nparams or bregs[src].ndef not=? 1 or bregs[src].nuse not=? 1 {return}
+    let new_size:int64=if op =? 'zext8' or op =? 'sext8' {1} else if op =? 'zext16' or op =? 'sext16' {2} else {4}
+    let new_sign:int64=if op =? 'sext8' or op =? 'sext16' or op =? 'sext32' {16} else {0}
+    let j=i - 1
+    let clean=true
+    loop j >=? lim {
+        let p=bout + j
+        let pop=p[0].op
+        if pop =? 'load' and int64(p[0].dst) =? src and p[0].ty =? 0 {
+            let mode=int64(p[0].c)
+            let orig_size=mode & 15
+            if (mode & (32 | 64 | 65536)) =? 0 and (orig_size >=? new_size or ((mode & 16) =? 0 and new_sign =? 0)) {
+                if orig_size >=? new_size {p[0].c=OptIndex((mode & ~(15 | 16)) | new_size | new_sign)}
+                ow_narrow_finish(p ins bregs src d mode clean)
+            }
+            return
+        }
+        if not (pop =? 'nop' or (pop =? 'iconst' and int64(p[0].dst) not=? d)) {clean=false}
+        j-=1
+    }
 }
 
 # Word operations preserve the frozen optimizer's overflow and truncation rules.

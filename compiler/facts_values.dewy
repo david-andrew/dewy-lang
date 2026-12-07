@@ -14,7 +14,8 @@ from p"refine_transfers.dewy" import (ref_assume)
 from p"refine_metadata.dewy" import (ref_encoded ref_has_fields)
 from p"refinement_types.dewy" import (FACT_MAX FactBound FactReason FactTerm)
 from p"string_domains.jo" import (string_set_tests)
-from p"types.jo" import (T_MATH_INT T_U64 fields is_int secrets_seen structs types T_INT T_STR tkind telem)
+from p"types.jo" import (T_BOOL T_MATH_INT T_U64 fields is_int secrets_seen structs types T_INT T_STR tkind telem)
+from p"checker_types.dewy" import (tb_prim_hi)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"place_routes.dewy" import (place_scalar_root)
 from p"facts_compare.dewy" import (fact_compare fact_compare_ref)
@@ -55,6 +56,7 @@ fact_bcast_common=(n:ValueBuildWord @s:FactState):>int64=>$unsafe {
 # Scalar domains keep the type's unsigned endpoint encoding. Arena IDs belong
 # to the checked program; these reads do not grow or retain an arena view.
 fact_scalar=(t0:ValueBuildWord):>bool=>$unsafe {
+    if t0 =? T_INT or t0 =? T_BOOL or t0 =? T_U64 {return true}
     let t=fact_type(t0)
     types.ptr[t].kind =? 'bool_' or types.ptr[t].kind =? 'int_'
 }
@@ -65,15 +67,14 @@ fact_type_slow=(t0:ValueBuildWord):>int64=>$unsafe {
     t
 }
 fact_type=(t0:ValueBuildWord):>int64=>$unsafe {
+    if t0 <=? ValueBuildWord(tb_prim_hi) {return t0}
     let k=types.ptr[t0].kind
-    if k =? 'int_' {
-        if types.ptr[t0].bits =? 64 and not types.ptr[t0].sign {return T_U64}
-        return t0
-    }
-    if k not=? 'refined' and k not=? 'var' and (not secrets_seen or k not=? 'secret') {return t0}
+    if k not=? 'int_' and k not=? 'refined' and k not=? 'var' and (not secrets_seen or k not=? 'secret') {return t0}
     fact_type_slow(t0)
 }
 fact_domain=(t0:int64 reason:FactReason='missing' at:int64=0):>FactBound=>$unsafe {
+    if t0 =? T_INT or t0 =? T_U64 or t0 =? T_MATH_INT {return FactBound(reason=reason witness=at)}
+    if t0 =? T_BOOL {return FactBound(lo=0 hi=1 reason=reason witness=at)}
     let t=fact_type(t0)
     let r=FactBound(reason=reason witness=at)
     if types.ptr[t].kind =? 'bool_' {r.lo=0; r.hi=1}

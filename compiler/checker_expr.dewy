@@ -1463,6 +1463,15 @@ cce_resolve_one=(n:XEWord nid:XEWord d0:XEWord count:XEWord expected:XEWord):>XE
     xe_args_put(@args)
     r
 }
+cce_resolve_many=(n:XEWord nid:XEWord count:XEWord expected:XEWord):>XEWord=>$unsafe {
+    if n <? -999999 {return cce_resolve_many(0 nid count expected)}
+    let decls=ml_slots_p[nid].nf_decls
+    if count =? 0 {return resolve_fn_call(n nid decls [] expected 0 false)}
+    let args=xe_args_pop(n)
+    let r=resolve_fn_call(n nid decls args expected 0 false)
+    xe_args_put(@args)
+    r
+}
 check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
     let np0=xe_nodes[0].ptr
     let nd0=np0 + n
@@ -1528,13 +1537,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
                                     t=rfc_direct_fast(n nid d0 count expected)
                                     if t <? 0 {t=cce_resolve_one(n nid d0 count expected)}
                                 } else if dlen >? 1 {
-                                    if count =? 0 {
-                                        t=resolve_fn_call(n nid e[0].nf_decls [] expected 0 false)
-                                    } else {
-                                        let args=xe_args_pop(n)
-                                        t=resolve_fn_call(n nid e[0].nf_decls args expected 0 false)
-                                        xe_args_put(@args)
-                                    }
+                                    t=cce_resolve_many(n nid count expected)
                                 }
                             }
                         }
@@ -1553,7 +1556,7 @@ check_call_expr=(n:XEWord expected:XEWord):>XEWord=>$unsafe {
         let called=XEWord(nnd[0].sym)
         if called >? 0 {
             let fp=xe_functions[0].ptr + called
-            if fp[0].atomic_api or fp[0].task_api or fp[0].parallel_api or (fn_pack_any and fp[0].pack not=? 0) or (nnlist >=? 1 and fp[0].float_key_checked not=? uint8(1) and xe_dewy_at(nnd[0].pos)) {
+            if fp[0].call_api_flags not=? uint8(0) or (fn_pack_any and fp[0].pack not=? 0) or (nnlist >=? 1 and fp[0].float_key_checked not=? uint8(1) and xe_dewy_at(nnd[0].pos)) {
                 cce_post_rare(n called nnlist)
             }
         }

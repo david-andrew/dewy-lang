@@ -471,6 +471,7 @@ let dx_g_cap_guard:DxWord=0
 let dx_g_count:DxWord=0
 let dx_g_flags:DxWord=0
 let dx_g_nesting:DxWord=0
+let dx_g_stopw:DxWord=0
 let dx_g_skip:bool=false
 let dx_g_tmp_sym:DewyToken='none'
 const DX_LEN_MASK:array<uint64 length=16>=[
@@ -507,6 +508,8 @@ __dx_space_len16=(p:ptr<uint8> s:DxWord):>DxWord=>$unsafe {
     n
 }
 
+let dx_tbl_arr:array<uint8>=[]
+let dx_tbl_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let dx_id1_arr:array<int32>=[]
 let dx_id1_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let dx_id1_texts:ptr<array<string>>=$unsafe (uint64(0) as ptr<array<string>>)
@@ -888,22 +891,24 @@ dx_handle_other=(bytes:ptr<uint8> i:DxWord stopw:DxWord dk:uint8 count:DxWord fl
     i + 1
 }
 
-# Tight register-resident Dewy scan loop: 6 live locals (bytes, i, stopw, chunk, sl, flags)
+# Tight register-resident Dewy scan loop: 6 live locals (bytes, i, tbl, chunk, sl, flags)
 # fit in the 6 callee-saved registers; dx_fast_tbl lives in .rodata; outer loop bounds each
 # chunk by remaining token slots so the inner loop skips dx_g_slots_guard checks;
 # flags packs space (1) and newline (256) into DewyLexeme[3].
-dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
+dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
     let i:DxWord=i0
+    let tbl=dx_tbl_p
     let sl=dx_g_slots as ptr<uint64>
     let flags:DxWord=0
-    loop i <? stopw {
+    loop i <? dx_g_stopw {
         let avail:DxWord=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
         if avail <=? 0 {
             dx_grow_guard(((sl as DxWord) - (dx_g_slots as DxWord)) >> 5)
             sl=(dx_g_slots + dx_g_count) as ptr<uint64>
             avail=((dx_g_slots_guard as DxWord) - (sl as DxWord)) >> 5
         }
-        let chunk:DxWord=if i + avail <? stopw {i + avail} else {stopw}
+        let sw=dx_g_stopw
+        let chunk:DxWord=if i + avail <? sw {i + avail} else {sw}
         loop i <? chunk {
         let c0=bytes[i]
         if c0 <=? 32 {
@@ -957,19 +962,19 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 }
             }
         }
-        let dk=dx_fast_tbl[c0]
+        let dk=tbl[c0]
         if dk =? 129 {
-            let start:DxWord=i
-            let c1_next=bytes[start + 1]
+            let c1_next=bytes[i + 1]
             if c0 =? b'_' and c1_next =? b'_' {dx_saw_dunder=true}
-            if dx_fast_tbl[c1_next] <? 128 {
+            if tbl[c1_next] <? 128 {
+                let start:DxWord=i
                 if c0 =? b'r' and (c1_next =? b'"' or c1_next =? b'\'') {
-                    i=dx_handle_raw_or_unicode(bytes start stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
+                    i=dx_handle_raw_or_unicode(bytes start dx_g_stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags b'r')
                     sl=(dx_g_slots + dx_g_count) as ptr<uint64>
                     flags=dx_g_flags
                     break
                 }
-                i=start + 1
+                i += 1
                 sl[1]=DxUWord(start)
                 sl[2]=DxUWord(i)
                 let id1=DxWord(dx_id1_p[c0])
@@ -980,11 +985,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                     flags=0
                     continue
                 }
-                i=dx_intern_finish(bytes i stopw flags sl)
+                i=dx_intern_finish(bytes i dx_g_stopw flags sl)
                 sl=sl + 4
                 flags=0
                 continue
             }
+            let start:DxWord=i
             let n:DxWord=__dx_ident_len16(bytes start)
             i=start + n
             sl[1]=DxUWord(start)
@@ -1002,7 +1008,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                         sl[0]=v & DxUWord(0x7FFFFFFF000000FF)
                         sl[3]=DxUWord(flags) | ((v & DxUWord(0xFF00)) << DxUWord(8 + ((size_of<DewyToken> & 4) << 2)))
                         if (v & 0x10000) not=? 0 and (bytes[i] =? b'=' or bytes[i] =? b'?') {
-                            i=dx_handle_kw_suffix(bytes i stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
+                            i=dx_handle_kw_suffix(bytes i dx_g_stopw DxWord((v << 1) >> 33) (sl as ptr<DewyLexeme>))
                         }
                     }
                     sl=sl + 4
@@ -1025,7 +1031,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                     }
                 }
             }
-            i=dx_intern_finish(bytes i stopw flags sl)
+            i=dx_intern_finish(bytes i dx_g_stopw flags sl)
             sl=sl + 4
             flags=0
             continue
@@ -1052,12 +1058,12 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                 sl[3]=DxUWord(flags) | (DxUWord(stag) << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
                 sl=sl + 4; flags=0
                 if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
-                    i=dx_handle_lazy_body(bytes i stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
+                    i=dx_handle_lazy_body(bytes i dx_g_stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
                     sl=(dx_g_slots + dx_g_count) as ptr<uint64>
                     break
                 }
             } else {
-                i=dx_handle_op_slow(bytes start stopw flags sl)
+                i=dx_handle_op_slow(bytes start dx_g_stopw flags sl)
                 sl=sl + 4; flags=0
             }
             continue
@@ -1065,10 +1071,10 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
         if dk =? 128 {
             let start:DxWord=i
             let c1=bytes[i + 1]
-            if not (bytes[start] =? b'0' and (c1 >=? 128 or dx_fast_tbl[c1] =? 129)) {
+            if not (c0 =? b'0' and (c1 >=? 128 or tbl[c1] =? 129)) {
                 i+=1
-                loop b'0' <=? bytes[i] and bytes[i] <=? b'9' {i+=1}
-                let ec=bytes[i]
+                let ec=c1
+                loop b'0' <=? ec and ec <=? b'9' {i+=1; ec=bytes[i]}
                 if ec not=? b'_' and ec not=? b'.' and ec not=? b'e' and ec not=? b'E' and ec not=? b'"' and ec not=? b'\'' {
                     sl[0]=26
                     sl[1]=DxUWord(start); sl[2]=DxUWord(i)
@@ -1076,16 +1082,16 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord stopw:DxWord):>DxWord=>$unsafe {
                     sl=sl + 4; flags=0; continue
                 }
             }
-            i=dx_handle_num_slow(bytes start stopw (sl as ptr<DewyLexeme>))
+            i=dx_handle_num_slow(bytes start dx_g_stopw (sl as ptr<DewyLexeme>))
             sl[3]=DxUWord(flags)
             sl=sl + 4; flags=0; continue
         }
         if dk =? 46 and bytes[i + 1] not=? b'\{' {
-            i=__find_newline(bytes i stopw)
+            i=__find_newline(bytes i dx_g_stopw)
             flags |= 1
             continue
         }
-        i=dx_handle_other(bytes i stopw dk (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
+        i=dx_handle_other(bytes i dx_g_stopw dk (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5) flags)
         sl=(dx_g_slots + dx_g_count) as ptr<uint64>
         flags=dx_g_flags
         break
@@ -1123,6 +1129,11 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
     dx_g_words=words
     dx_g_word_tags=words as ptr<uint32>
     dx_g_word_count=DxWord(state.word_count)
+    if dx_tbl_arr.length <? 256 {
+        dx_tbl_arr=fill(uint8(0) 256)
+        loop k in [0..256) {dx_tbl_arr.ptr[k]=dx_fast_tbl[k]}
+        dx_tbl_p=dx_tbl_arr.ptr
+    }
     if dx_id1_arr.length <? 128 {
         dx_id1_arr=fill(int32(0) 128)
         dx_id1_p=dx_id1_arr.ptr
@@ -1174,7 +1185,8 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
         mem_set(tmp_bytes.ptr + stopw uint8(0) 16)
         bytes=tmp_bytes.ptr
     }
-    let count=dx_lex_loop(bytes DxWord(begin) stopw)
+    dx_g_stopw=stopw
+    let count=dx_lex_loop(bytes DxWord(begin))
     dx_ic_min_len=DxWord(state.texts[0].length)
     out=dx_g_out
     dx_g_out=[]
