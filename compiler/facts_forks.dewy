@@ -20,14 +20,14 @@ from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref)
 from p"facts_projection_queries.dewy" import (fact_projection_find)
 from p"facts_lifecycle.dewy" import (fact_owner_value)
-from p"facts_forgets.dewy" import (fact_borrowed_receiver fact_ends_path fact_path_call_effects)
+from p"facts_forgets.dewy" import (fact_borrowed_receiver fact_call_field_type fact_ends_path fact_path_call_effects)
 from p"facts_ranges.dewy" import (fact_refinement_covers)
 from p"facts_routes.dewy" import (fact_route fact_route_bounds fact_route_values)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_joins.dewy" import (fact_hull)
 from p"facts_library.dewy" import (fact_element_hull fact_field_args fact_library_call)
 from p"facts_probes.dewy" import (fact_probe_route)
-from p"facts_text.dewy" import (fact_string_call)
+from p"facts_text.dewy" import (fact_regex_replace_call fact_string_call)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_primitives.dewy" import (call_eval_order)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_call_entry nd_mutable_check)
@@ -72,9 +72,13 @@ let fact_key_records:dict<int64 [int64 int64]>=[]
 # A key callback over rows (`pairs.sorted(key=(p) => p[0])`), by the callback: the hull of
 # the row lengths every receiver's elements have; a receiver that knows none makes it wide.
 let fact_key_lengths:dict<int64 FactBound>=[]
+# A regex `replace(s, r, (m) => ...)` callback's Match.groups length bound, by the callback:
+# the hull of every pattern's capture count reaching it; a dynamic pattern makes it wide.
+let fact_regex_replace_groups:dict<int64 FactBound>=[]
 fact_seed_reset=():>void=>{
     fact_key_records=[]
     if fact_key_lengths.length >? 0 {fact_key_lengths=[]}
+    if fact_regex_replace_groups.length >? 0 {fact_regex_replace_groups=[]}
     fact_key_elements=[]
     fact_seed_lambdas=[]
     fact_general_forks=[]
@@ -293,6 +297,30 @@ fact_key_callback=(n:ForkWord):>ForkWord=>$unsafe {
     if t not=? fact_type(element) {return 0}
     callback
 }
+fact_regex_replace_callback=(n:ForkWord):>ForkWord=>$unsafe {
+    if nkids(n) not=? 3 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return 0}
+    let callback=kid(n 2)
+    if nodes.ptr[callback].kind not=? 'lambda' or has_flag(callback NF_GENERIC) or nodes.ptr[callback].sym <=? 0 {return 0}
+    if not fact_regex_replace_call(n) {return 0}
+    let f=ForkWord(nodes.ptr[callback].sym)
+    if fns.ptr[f].params.length not=? 1 {return 0}
+    let mt=fact_type(ForkWord(locals.ptr[fns.ptr[f].params[0]].type))
+    let gt=fact_call_field_type(mt intern("groups"))
+    if tkind(gt) not=? 'array' or telem(gt) not=? T_STR {return 0}
+    callback
+}
+fact_regex_replace_record=(n:ForkWord @s:FactState pattern:ForkWord):>void=>$unsafe {
+    if fact_speculating not=? 0 or fact_summary_owner not=? 0 or pattern =? 0 {return}
+    if fact_try_active {fact_try_aborted=true; return}
+    let lam=fact_regex_replace_callback(n)
+    if lam <=? 0 {return}
+    let f=ForkWord(nodes.ptr[lam].sym)
+    let count=fact_project(@s pattern intern("groups") false T_INT)
+    let b=fact_bound(s count)
+    let next=if not b.wide and b.lo >=? 0 {b} else {FactBound(wide=true)}
+    let held=fact_regex_replace_groups.get(f)
+    fact_regex_replace_groups[f]=if held not=? none {fact_hull(held next n)} else {next}
+}
 # Each record describes this call's receiver; another evaluation of the call
 # hulls its bound and keeps only rows both give. O(captures).
 fact_key_record=(n:ForkWord @s:FactState base:ForkWord):>void=>$unsafe {
@@ -478,6 +506,20 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
                 let row=fact_new(@s FactBound() FactTerm(type=ForkWord(locals.ptr[l].type)))
                 if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(row (-1) false fact_new(@s length FactTerm(type=T_INT))))}
                 fact_bind(@s PlaceIdentity('local' f l) row)
+            }
+        }
+    }
+    if fact_regex_replace_groups.length >? 0 {
+        let gb=fact_regex_replace_groups.get(f)
+        if gb not=? none and not gb.wide and gb.lo >=? 0 and fns.ptr[f].params.length =? 1 {
+            let l=fns.ptr[f].params[0]
+            let mt=fact_type(ForkWord(locals.ptr[l].type))
+            let gt=fact_call_field_type(mt intern("groups"))
+            if tkind(gt) =? 'array' and telem(gt) =? T_STR {
+                let m_val=fact_new(@s FactBound() FactTerm(type=mt))
+                fact_bind(@s PlaceIdentity('local' f l) m_val)
+                let groups=fact_project(@s m_val intern("groups") false gt)
+                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(groups (-1) false fact_new(@s gb FactTerm(type=T_INT))))}
             }
         }
     }

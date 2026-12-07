@@ -27,7 +27,7 @@ from p"facts_pushes.dewy" import (fact_literal_collection_length fact_text_shape
 from p"facts_pools.dewy" import (fact_pool_type)
 from p"facts_membership.dewy" import (mem_passing mem_reads_field)
 from p"facts_probes.dewy" import (fact_probe_route)
-from p"facts_text.dewy" import (fact_lines_call fact_split_call fact_words_call)
+from p"facts_text.dewy" import (fact_global_regex_groups fact_lines_call fact_split_call fact_words_call)
 from p"ownership.jo" import (ownership_decls)
 from p"ownership_types.dewy" import (ownership_fact_type)
 from p"places.jo" import (place_locked)
@@ -41,7 +41,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactTerm)
 from p"string_domains.jo" import (domain_leaf)
 from p"types.jo" import (T_INT T_MATH_INT T_STR T_U64 is_int struct_targ telem tkind types)
 from p"type_ops.dewy" import (fixed_len)
-from p"util.jo" import (name_of)
+from p"util.jo" import (intern name_of)
 from p"witness_ops.dewy" import (wit_index)
 from p"node_store.dewy" import (node_sval)
 
@@ -211,6 +211,14 @@ fact_read=(@s:FactState e:RouteWord):>RouteWord=>$unsafe {
         }
         let size=fact_global_length(p.declaration)
         if size >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v (-1) false fact_constant(@s size)))}
+        if tkind(fact_type(t)) =? 'struct_' and not globals.ptr[p.declaration].exposed and not globals.ptr[p.declaration].fn_written and not globals.ptr[p.declaration].init_written {
+            let gd=RouteWord(globals.ptr[p.declaration].decl)
+            let gi=if gd >? 0 {RouteWord(nodes.ptr[gd].b)} else {0}
+            if gi >? 0 and nodes.ptr[gi].kind =? 'narrow' and (readonly_global(p.declaration) or fact_init_available(p.declaration)) {
+                let gc=fact_global_regex_groups(gi)
+                if gc >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(v intern("groups") false fact_constant(@s gc)))}
+            }
+        }
         if fact_init_assertions.length >? 0 {fact_init_read(p.declaration @s)}
     }
     if refine_active {ref_assume(t v [] @s)}
