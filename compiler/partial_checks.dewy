@@ -12,7 +12,7 @@ from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checker_contexts.dewy" import (cur_mod)
 from p"checker_state.dewy" import (psite_note)
 
-from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD add_flag decl_has_rest has_flag kid kids mk nkids nodes rest_bundles set_list)
+from p"ast.jo" import (NF_CHECKED NF_MUT NF_SPREAD add_flag decl_has_rest has_flag kid kids mk nkids nkids2 nodes rest_bundles set_list)
 from p"check.jo" import (FK_PARTIAL fns lib_dir syms)
 from p"checker_call_cost.dewy" import (arg_cost)
 from p"checker_call_resolve.dewy" import (resolve_fn_call)
@@ -106,11 +106,12 @@ finish_partial=(n:PartialWord ptypes:array<int64> mutmask:PartialWord ret:Partia
 wait_partial=(a0:PartialWord):>int64=>$unsafe {
     let a=a0
     loop nodes.ptr[a].kind =? 'conv' {a=PartialWord(nodes.ptr[a].a)}
-    if nodes.ptr[a].kind =? 'partial' and nodes.ptr[a].sym >? 0 and nkids(a) =? 1 and fns.ptr[PartialWord(nodes.ptr[a].sym)].decl not=? 0 {
+    if nodes.ptr[a].kind =? 'partial' and nodes.ptr[a].sym >? 0 and (nkids(a) =? 1 or nkids(a) =? 2) and fns.ptr[PartialWord(nodes.ptr[a].sym)].decl not=? 0 {
         let d=PartialWord(fns.ptr[PartialWord(nodes.ptr[a].sym)].decl)
         let name=name_of(PartialWord(nodes.ptr[d].name))
         let path=files[pos_file(nodes.ptr[d].pos)].path
-        if (name =? "__merged_receive" and path =? "{lib_dir}/prelude/inbox.dewy") or (name =? "receive" or name =? "next") and (path =? "{lib_dir}/prelude/channels.dewy" or path =? "{lib_dir}/prelude/inbox.dewy" or path =? "{lib_dir}/prelude/mpmc.dewy" or path.startswith("{lib_dir}/std/") and files.ptr[pos_file(nodes.ptr[d].pos)].is_dewy and dewy_is_method(d)) or name =? "reserve" and (path =? "{lib_dir}/prelude/mpmc.dewy" or path =? "{lib_dir}/prelude/channels.dewy" or path =? "{lib_dir}/prelude/spsc.dewy") {
+        let ok=(nkids(a) =? 1 and ((name =? "__merged_receive" and path =? "{lib_dir}/prelude/inbox.dewy") or (name =? "receive" or name =? "next") and (path =? "{lib_dir}/prelude/channels.dewy" or path =? "{lib_dir}/prelude/inbox.dewy" or path =? "{lib_dir}/prelude/mpmc.dewy" or path.startswith("{lib_dir}/std/") and files.ptr[pos_file(nodes.ptr[d].pos)].is_dewy and dewy_is_method(d)) or name =? "reserve" and (path =? "{lib_dir}/prelude/mpmc.dewy" or path =? "{lib_dir}/prelude/channels.dewy" or path =? "{lib_dir}/prelude/spsc.dewy"))) or (name =? "tcp_receive" and path =? "{lib_dir}/net.dewy" and nkids2(d) =? 0)
+        if ok {
             if not select_place(kid(a 0)) {fatal(nodes.ptr[a].pos "a wait's receiver is a local or a field chain: an index is not stable. Bind `let ch = channels[i]` and prepare `@ch.receive`")}
             return a
         }
@@ -164,6 +165,11 @@ dewy_partial=(n:PartialWord expected:PartialWord):>int64=>$unsafe {
                     }
                 }
                 if s =? 0 {s=lookup(fname)}
+                if s =? 0 and types.ptr[st].kind =? 'struct_' and structs.ptr[PartialWord(types.ptr[st].st)].decl not=? 0 {
+                    let owner=PartialWord(node_mod(nodes.ptr[PartialWord(structs.ptr[PartialWord(types.ptr[st].st)].decl)].op_ext))
+                    s=module_lookup(owner fname)
+                    if s not=? 0 {mod=owner}
+                }
                 let ii=intrinsic_of(fname)
                 if s =? 0 or syms.ptr[s].kind not=? 'fns' or (ii >=? 0 and intrinsics[ii].arr and not declared) {fatal(pos "partial evaluation of the built-in `.{name_of(PartialWord(nodes.ptr[callee].name))}` is not supported yet; use a function literal")}
                 let f=mk('ident' nodes.ptr[callee].pos)

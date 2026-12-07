@@ -4433,8 +4433,8 @@ indefinitely. Use a finite timeout or guard the listener with `$target not=? 'wa
 
 `select(...)` waits for the first of several waits (decisions.md, batch 7). Each argument
 is a wait written in the call, on a local or a field chain: a channel's or `mpmc` queue's
-`@lines.receive`, or a ticker's `@heart.next` (`@x.method` is the method itself, with `x`
-evaluated now). It gives the
+`@lines.receive`, a TCP stream's `@conn.tcp_receive`, or a ticker's `@heart.next`
+(`@x.method` is the method itself, with `x` evaluated now). It gives the
 union of their outcomes plus `Canceled`, so arms match by type: two `string` channels are
 one `string` arm, and every close is one `<Closed>` arm. `timeout=` adds `Timeout`; a ready
 wait wins a deadline already past, and `timeout=0s` is a poll. A wait that loses takes
@@ -5347,7 +5347,8 @@ main = ():>void | net.NetError | Canceled => {
 `timeout=` duration (`net.tcp_receive(peer timeout=50ms)`), adding `Timeout` to
 the result when the deadline passes before the call completes. As on channels,
 `timeout=0s` is a poll: a ready connection, buffered bytes, or room to write
-wins it.
+wins it. A stream's `@conn.tcp_receive` can also be waited on in `select(...)`
+alongside channels and tickers.
 
 Cancellation reaches the group's own thread as well: a server can accept on the
 thread that opened the group while a spawned client cancels the group when it

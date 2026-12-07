@@ -79,7 +79,7 @@ __tcp_accept_until=(server:TcpListener deadline:int64):>TcpStream | NetError | C
         }
         let code=__last_error
         if not __again(code) return __failure("cannot accept a connection" code)
-        if time_ns() >=? deadline return Timeout
+        if time_ns >=? deadline return Timeout
     }
 }
 
@@ -176,7 +176,7 @@ __tcp_send_until=(stream:TcpStream data:array<uint8> deadline:int64):>void | Net
         } else {
             let code=__last_error
             if not __again(code) return __failure("cannot send" code)
-            if time_ns() >=? deadline return Timeout
+            if time_ns >=? deadline return Timeout
         }
     }
 }
@@ -189,16 +189,25 @@ tcp_receive=<D>(stream:TcpStream ... timeout:D):>array<uint8> | none | NetError 
 tcp_receive=<D>(stream:TcpStream largest:int64 ... timeout:D):>array<uint8> | none | NetError | Canceled | Timeout=>__tcp_receive_until(stream largest __chan_deadline(__task_nanoseconds(timeout)))
 $unsafe
 __tcp_receive=(stream:TcpStream largest:int64):>array<uint8> | none | NetError | Canceled=>{
+    if __wait_probe_ordinary() return Canceled
     if $target =? 'wasm32' return __tcp_unavailable()
+    let probing=__select_trying
+    if probing {
+        if __task_canceled() return Canceled
+        if __poll_one(stream.handle __READ 0) <=? 0 and __select_missed() return Canceled
+    } else {
+        let ready0=__wait(stream.handle __READ) or_throw
+    }
     let buffer:array<uint8>=fill(uint8(0) max(largest 1))
     loop true {
-        let ready=__wait(stream.handle __READ) or_throw
         let got=__receive(stream.handle buffer.ptr buffer.length)
         if got >? buffer.length return __failure("cannot receive" 0)
         if got >? 0 return buffer[0..got)
         if got =? 0 return none
         let code=__last_error
         if not __again(code) return __failure("cannot receive" code)
+        if probing {if __select_missed() return Canceled; return Canceled}
+        let ready=__wait(stream.handle __READ) or_throw
     }
 }
 $unsafe
@@ -213,7 +222,7 @@ __tcp_receive_until=(stream:TcpStream largest:int64 deadline:int64):>array<uint8
         if got =? 0 return none
         let code=__last_error
         if not __again(code) return __failure("cannot receive" code)
-        if time_ns() >=? deadline return Timeout
+        if time_ns >=? deadline return Timeout
     }
 }
 
@@ -264,7 +273,7 @@ $unsafe
 __wait_until=(handle:int64 events:int32 deadline:int64):>int32 | Canceled | Timeout=>{
     loop true {
         if __task_canceled() return Canceled
-        let now=time_ns()
+        let now=time_ns
         let wait_ms:int32=0
         if deadline >? now {
             let rem_ns=deadline - now
@@ -277,7 +286,7 @@ __wait_until=(handle:int64 events:int32 deadline:int64):>int32 | Canceled | Time
         let got=__poll_one(handle events wait_ms)
         if got >? 0 return got
         if __task_canceled() return Canceled
-        if time_ns() >=? deadline return Timeout
+        if time_ns >=? deadline return Timeout
     }
 }
 

@@ -212,3 +212,31 @@ __wait_frontier_end = ():
     __task_lock(&__task_frontier_lock)
     c.activity = 0
     __task_unlock(&__task_frontier_lock)
+
+# `select` (lib/std/tasks.jo) tries each wait it is given without blocking (a channel's or mpmc
+# queue's receive, a socket's tcp_receive, a ticker's next): while this thread's word says so, a
+# wait with nothing ready marks that and gives up (code 2, so its result is a Canceled that select
+# discards). Only a ready wait commits, so a losing receive takes nothing.
+__select_missed = () -> bool:
+    s = __ts()
+    if s[__TS_SELECT] == 0: return false
+    s[__TS_SELECT] = 2
+    true
+
+# Turns select's try on for the wait about to be called; after it, whether that wait was ready
+# (its result is a real one). For `merged` (lib/prelude/channels.dewy).
+__select_try_on = () -> void: __ts()[__TS_SELECT] = 1
+__select_try_won = () -> bool:
+    s = __ts()
+    won = s[__TS_SELECT] == 1
+    s[__TS_SELECT] = 0
+    won
+# (race and first_ok: the call whose result they gave, k, for a match with source arms; -1 for
+# their own outcome)
+__select_took = (k: int) -> void: __ts()[__TS_SELECT_WON] = k + 1
+# (a merged inbox's `next` or socket `tcp_receive` inside select: whether select is trying it, and
+# what to leave for select to read: 1 a real result, 2 nothing was ready)
+__select_trying = () -> bool: __ts()[__TS_SELECT] == 1
+__select_leave = (probing: bool, won: bool) -> void:
+    if won and not __wait_probe_active(): __wait_frontier_end()
+    if probing: __ts()[__TS_SELECT] = if won: 1 else: 2

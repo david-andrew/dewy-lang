@@ -13,6 +13,7 @@ from p"partial_checks.dewy" import (dewy_partial)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"concurrency.jo" import (concurrency_first_ok_module)
 from p"checker_type_entries.dewy" import (check_struct_fields)
+from p"checker_module_lookup.dewy" import (module_lookup)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_builders.dewy" import (bc_call bc_ident bc_let bc_stmt)
 from p"types.jo" import (T_BOOL T_STR fields prune structs tkind types)
@@ -260,10 +261,17 @@ dewy_method_handle=(n:int64 expected:int64):>int64=>$unsafe {
     let st=if types.ptr[rt].kind =? 'ptr' {prune(MemberHandlesWord(types.ptr[rt].elem))} else {rt}
     if types.ptr[st].kind not=? 'struct_' {return -1}
     let si=MemberHandlesWord(types.ptr[st].st)
-    if structs.ptr[si].decl =? 0 or dewy_type_method(MemberHandlesWord(structs.ptr[si].decl) MemberHandlesWord(nodes.ptr[n].name)) <? 0 {return -1}
+    let decl=MemberHandlesWord(structs.ptr[si].decl)
+    if decl =? 0 {return -1}
     check_struct_fields(si)
     loop i in [0..MemberHandlesWord(structs.ptr[si].nfields)) {
         if fields.ptr[MemberHandlesWord(structs.ptr[si].fields) + i].name =? nodes.ptr[n].name {return -1}
+    }
+    let has_method=dewy_type_method(decl MemberHandlesWord(nodes.ptr[n].name)) >=? 0
+    if not has_method {
+        let owner=MemberHandlesWord(node_mod(nodes.ptr[decl].op_ext))
+        let ms=if owner >=? 0 {module_lookup(owner MemberHandlesWord(nodes.ptr[n].name))} else {0}
+        if ms =? 0 or syms.ptr[ms].kind not=? 'fns' {return -1}
     }
     let callee=nodes.length
     nodes.push(nodes.ptr[n])

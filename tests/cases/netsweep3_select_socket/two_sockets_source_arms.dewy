@@ -1,0 +1,39 @@
+# modes: native native-release
+import net
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+    let ca = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(ca)
+    let a = net.tcp_accept(server) or_throw
+    defer net.tcp_close(a)
+    let cb = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(cb)
+    let b = net.tcp_accept(server) or_throw
+    defer net.tcp_close(b)
+
+    # Source-qualified arms tell two TcpStreams apart.
+    net.tcp_send(cb "from_b") or_throw
+    match select(@a.tcp_receive @b.tcp_receive timeout=1s) {
+        data:a.<array<uint8>> => printl("a={data as string | none ?? ""}")
+        data:b.<array<uint8>> => printl("b={data as string | none ?? ""}")
+        _ => printl("other")
+    }
+
+    # Named wait and conditional wait.
+    let wa = @a.tcp_receive
+    net.tcp_send(ca "from_a") or_throw
+    match select(@wa @b.tcp_receive timeout=1s) {
+        data:(@wa).<array<uint8>> => printl("wa={data as string | none ?? ""}")
+        data:b.<array<uint8>> => printl("b2={data as string | none ?? ""}")
+        _ => printl("other2")
+    }
+
+    let listen_a = false
+    net.tcp_send(cb "only_b") or_throw
+    match select(if listen_a @a.tcp_receive else none  @b.tcp_receive timeout=1s) {
+        data:b.<array<uint8>> => printl("cond_b={data as string | none ?? ""}")
+        _ => printl("cond_other")
+    }
+}

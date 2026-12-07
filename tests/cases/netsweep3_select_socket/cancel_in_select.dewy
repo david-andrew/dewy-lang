@@ -1,0 +1,26 @@
+# modes: native native-release
+import net
+
+wait_select = (conn:net.TcpStream lines:Channel<string> ready:Atomic<int64>):>bool => {
+    ready.store(1)
+    let r = select(@conn.tcp_receive @lines.receive)
+    r is? Canceled
+}
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+    let client = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(client)
+    let conn = net.tcp_accept(server) or_throw
+    defer net.tcp_close(conn)
+
+    let lines = channel<string>(4)
+    let ready = atomic(0)
+    concurrent g {
+        let got = spawn(g) wait_select(conn lines ready)
+        loop ready.load =? 0 { sleep(1ms); }
+        cancel(g)
+    }
+    printl("canceled={got}")
+}

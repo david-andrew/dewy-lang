@@ -129,11 +129,17 @@ handle_outcomes=(t0:TypeMemberWord):>int64=>$unsafe {
     if decl =? 0 or nodes.ptr[decl].name =? 0 or not files[pos_file(nodes.ptr[decl].pos)].is_dewy {return 0}
     let m=TypeMemberWord(node_mod(nodes.ptr[decl].op_ext))
     let found:TypeMemberWord=0
-    loop op in ["receive" "next"] {
+    loop op in ["receive" "next" "tcp_receive"] {
         if found not=? 0 {break}
         let id=intern(op)
+        let is_tcp=op =? "tcp_receive"
         loop d in modules[m].decls {
-            if nodes.ptr[d].kind not=? 'fn_' or TypeMemberWord(nodes.ptr[d].name) not=? id or nkids(d) not=? 1 or nodes.ptr[d].a =? 0 or not dewy_is_method(d) {continue}
+            if nodes.ptr[d].kind not=? 'fn_' or TypeMemberWord(nodes.ptr[d].name) not=? id or nodes.ptr[d].a =? 0 {continue}
+            if is_tcp {
+                if nkids(d) not=? 2 or nkids2(d) not=? 0 or dewy_is_method(d) {continue}
+            } else {
+                if nkids(d) not=? 1 or not dewy_is_method(d) {continue}
+            }
             let rt=TypeMemberWord(nodes.ptr[kid(d 0)].a)
             if rt =? 0 or nodes.ptr[rt].kind not=? 'tname' or nodes.ptr[rt].name not=? nodes.ptr[decl].name {continue}
             found=d

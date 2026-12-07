@@ -1,0 +1,45 @@
+# modes: native native-release
+import net
+
+main = ():>void | net.NetError | Canceled => {
+    let server = net.tcp_listen(0) or_throw
+    defer net.tcp_close(server)
+    let client = net.tcp_connect("127.0.0.1" server.port) or_throw
+    defer net.tcp_close(client)
+    let conn = net.tcp_accept(server) or_throw
+    defer net.tcp_close(conn)
+
+    let lines = channel<string>(4)
+    let _ = lines.send("cmd")
+
+    # 1. Channel ready while socket is quiet.
+    match select(@conn.tcp_receive @lines.receive timeout=1s) {
+        line:string => printl("chan={line}")
+        data:array<uint8> => printl("sock={data.length}")
+        <none> => printl("eof")
+        <net.NetError> => printl("neterr")
+        <Closed> => printl("closed")
+        <Timeout> => printl("timeout")
+        <Canceled> => printl("canceled")
+    }
+
+    # 2. Both idle: timeout wins cleanly.
+    match select(@conn.tcp_receive @lines.receive timeout=20ms) {
+        <Timeout> => printl("idle=timeout")
+        _ => printl("idle=other")
+    }
+
+    # 3. Socket receives bytes while channel is quiet.
+    net.tcp_send(client "hello") or_throw
+    match select(@conn.tcp_receive @lines.receive timeout=1s) {
+        data:array<uint8> => printl("sock={data as string | none ?? ""}")
+        _ => printl("sock=other")
+    }
+
+    # 4. Client closes: socket yields EOF (none) through select.
+    net.tcp_close(client)
+    match select(@conn.tcp_receive @lines.receive timeout=1s) {
+        <none> => printl("sock_eof=true")
+        _ => printl("sock_eof=false")
+    }
+}
