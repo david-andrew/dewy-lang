@@ -460,6 +460,7 @@ exact_rep_value=(n:TransferWord owner:TransferWord):>bool=>$unsafe {
 }
 exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe {
     if not s.live {return}
+    if n <? TransferWord(exact_ranges.length) and exact_ranges.ptr[n] =? int8(-1) and exact_range_meta.ptr[n] =? uint8(4) {return}
     if n >=? TransferWord(exact_ranges.length) {
         let n1:TransferWord=n + 1
         let nl:TransferWord=TransferWord(nodes.length)
@@ -471,11 +472,13 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
     }
     let prev_er=exact_ranges.ptr[n]
     let prev_em=exact_range_meta.ptr[n]
-    let t=if value =? 0 {T_U64} else {exact_representation(ntype(n))}
+    let nt=TransferWord(nodes.ptr[n].type)
+    let t=if value =? 0 {T_U64} else if nt =? T_MATH_INT {T_MATH_INT} else {exact_representation(ntype(n))}
     if t =? T_U64 {
+        if prev_er =? int8(-1) and prev_em =? uint8(4) {return}
         if fact_try_active {
-            if prev_er not=? int8(-1) or prev_em not=? uint8(4) {fact_try_note_exr(n prev_er prev_em)}
-            fact_try_exr_imprecise=true
+            fact_try_note_exr(n prev_er prev_em)
+            if exact_has_node(n) or exact_shader_owners.has(fact_owner) {fact_try_exr_imprecise=true}
         }
         exact_ranges.ptr[n]=int8(-1)
         exact_range_meta.ptr[n]=uint8(4)
@@ -486,10 +489,13 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
     let old=TransferWord(prev_em)
     if old & 4 not=? 0 {flags &= old}
     let new_em=uint8(flags | 4)
-    if b.wide or b.reason =? 'unsupported' or (t =? T_MATH_INT or fact_type(fact_terms[value].type) =? T_MATH_INT) and not fact_host_finite(s value) {
+    let vt=TransferWord(fact_terms.ptr[value].type)
+    let needs_finite=not b.wide and b.reason not=? 'unsupported' and (b.lo =? FACT_MIN or b.hi =? FACT_MAX or vt =? T_U64) and (t =? T_MATH_INT or fact_type(vt) =? T_MATH_INT)
+    if b.wide or b.reason =? 'unsupported' or (needs_finite and not fact_host_finite(s value)) {
+        if prev_er =? int8(-1) and prev_em =? new_em {return}
         if fact_try_active {
-            if prev_er not=? int8(-1) or prev_em not=? new_em {fact_try_note_exr(n prev_er prev_em)}
-            fact_try_exr_imprecise=true
+            fact_try_note_exr(n prev_er prev_em)
+            if exact_has_node(n) or exact_shader_owners.has(fact_owner) {fact_try_exr_imprecise=true}
         }
         exact_range_meta.ptr[n]=new_em
         exact_ranges.ptr[n]=int8(-1)
@@ -504,9 +510,10 @@ exact_value_fact=(n:TransferWord value:TransferWord @s:FactState):>void=>$unsafe
         let width=exact_width_bits(TransferUnsigned(mag))
         if width >? cur {new_er=int8<overflow='wrap'>(width)}
     }
+    if new_er =? prev_er and new_em =? prev_em {return}
     if fact_try_active {
-        if new_er not=? prev_er or new_em not=? prev_em {fact_try_note_exr(n prev_er prev_em)}
-        if new_er <=? int8(0) or new_er >? int8(62) or (new_em & uint8(3)) not=? uint8(3) {fact_try_exr_imprecise=true}
+        fact_try_note_exr(n prev_er prev_em)
+        if (new_er <=? int8(0) or new_er >? int8(62) or (new_em & uint8(3)) not=? uint8(3)) and (exact_has_node(n) or exact_shader_owners.has(fact_owner)) {fact_try_exr_imprecise=true}
     }
     exact_range_meta.ptr[n]=new_em
     exact_ranges.ptr[n]=new_er

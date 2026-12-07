@@ -115,11 +115,19 @@ math_signed=(a:MathWord):>int64=>$unsafe {
     endc();
     return result
 }
+math_base_type=(t0:MathWord):>MathWord=>$unsafe {
+    let t=prune(t0)
+    loop types.ptr[t].kind =? 'quantity' or types.ptr[t].kind =? 'secret' or types.ptr[t].kind =? 'refined' {
+        t=prune(MathWord(types.ptr[t].elem))
+    }
+    t
+}
 math_count=(e:MathWord):>int64=>$unsafe {
-    if prune(ntype(e)) =? T_MATH_INT and math_proven_word(e) {return math_word_expr(e)}
+    let mt=math_base_type(ntype(e))
+    if mt =? T_MATH_INT and math_proven_word(e) {return math_word_expr(e)}
     let value=gen_expr(e)
     borrow(value ntype(e));
-    if prune(ntype(e)) =? T_MATH_INT {return math_signed(value.v)}
+    if mt =? T_MATH_INT {return math_signed(value.v)}
     return value.v
 }
 math_compare=(op:Tok a:MathWord b:MathWord secret:bool=false):>int64=>$unsafe {
@@ -250,7 +258,7 @@ math_word_bound=(e:MathWord):>bool=>$unsafe {
         if exact_bits(e) <=? 64 {return true}
         return not exact_count_bound(e).wide
     }
-    let t=prune(ntype(e))
+    let t=math_base_type(ntype(e))
     if t not=? T_MATH_INT {return is_int(t) and (types.ptr[t].sign or MathWord(types.ptr[t].bits) <? 64)}
     if nodes.ptr[e].kind =? 'int_lit' {return not has_flag(e NF_U64) or nodes.ptr[e].ival >=? 0}
     if not exact_count_bound(e).wide {return true}
@@ -669,7 +677,7 @@ math_sum_shape=(x:MathWord):>bool=>$unsafe {
     return nodes.ptr[x].kind =? 'binary' and nodes.ptr[x].aux =? 0 and node_op(nodes.ptr[x].op_ext) =? int32<overflow='wrap'>(58) and prune(ntype(x)) =? T_MATH_INT and math_proven_word(MathWord(nodes.ptr[x].a)) and math_proven_word(MathWord(nodes.ptr[x].b))
 }
 math_word_expr=(e:MathWord):>int64=>$unsafe {
-    if prune(ntype(e)) not=? T_MATH_INT {return gen_expr(e).v}
+    if math_base_type(ntype(e)) not=? T_MATH_INT {return gen_expr(e).v}
     let k=nodes.ptr[e].kind
     if k =? 'int_lit' {return e_iconst(nodes.ptr[e].ival)}
     if k =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
@@ -683,8 +691,8 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
     if k =? 'conv' and (nodes.ptr[e].aux =? int32<overflow='wrap'>(0) or nodes.ptr[e].aux =? int32<overflow='wrap'>(1)) {return math_word_expr(MathWord(nodes.ptr[e].a))}
     if k =? 'unary' {
         let uop=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
-        if uop =? 'minus' {return e_un('neg' VI math_word_expr(MathWord(nodes.ptr[e].a)))}
-        if uop =? 'tilde' {return e_un('not_' VI math_word_expr(MathWord(nodes.ptr[e].a)))}
+        if uop =? 'minus' {return e_un('neg' VI math_low_word(MathWord(nodes.ptr[e].a)))}
+        if uop =? 'tilde' {return e_un('not_' VI math_low_word(MathWord(nodes.ptr[e].a)))}
     }
     if k =? 'block' and nodes.ptr[e].aux not=? 0 {
         let n=nkids(e)
@@ -771,19 +779,42 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
         return result
     }
     if k =? 'binary' and nodes.ptr[e].aux =? 0 {
-        if node_op(nodes.ptr[e].op_ext) =? int32<overflow='wrap'>(63) {
-            let a=freeze_scalar(math_low_word(MathWord(nodes.ptr[e].a)) T_INT)
-            return e_bin('and_' VI a math_low_word(MathWord(nodes.ptr[e].b)))
-        }
-        let a=freeze_scalar(math_word_expr(MathWord(nodes.ptr[e].a)) T_INT)
         let op=cx_token_values.ptr[MathWord(node_op(nodes.ptr[e].op_ext))]
-        let b=MathWord(nodes.ptr[e].b)
-        if op =? 'shl' or op =? 'shr' {
-            let count=math_shift_count(b)
-            if types.ptr[prune(ntype(b))].sign {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
-            return wide_shift(op true a count b)
+        let na=MathWord(nodes.ptr[e].a)
+        let nb=MathWord(nodes.ptr[e].b)
+        if op =? 'plus' or op =? 'minus' or op =? 'star' or op =? 'amp' or op =? 'pipe' or op =? 'caret' {
+            let a=freeze_scalar(math_low_word(na) T_INT)
+            return e_bin(int_op(op true) VI a math_low_word(nb))
         }
-        return e_bin(int_op(op true) VI a math_word_expr(b))
+        if op =? 'shl' {
+            let a=freeze_scalar(math_low_word(na) T_INT)
+            let count=math_shift_count(nb)
+            if types.ptr[prune(ntype(nb))].sign {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
+            return wide_shift(op true a count nb)
+        }
+        if op =? 'shr' {
+            if math_proven_word(na) {
+                let a=freeze_scalar(math_word_expr(na) T_INT)
+                let count=math_shift_count(nb)
+                if types.ptr[prune(ntype(nb))].sign {math_int_guard(e_bin('lts' VI count e_iconst(0)));}
+                return wide_shift(op true a count nb)
+            }
+            let val=math_shift(op gen_borrowed(na).v math_shift_count(nb) types.ptr[prune(ntype(nb))].sign)
+            borrow(val T_MATH_INT);
+            if exact_small_math(e) >=? 0 {return math_untag(val.v)}
+            return math_signed(val.v)
+        }
+        if op =? 'slash' or op =? 'percent' {
+            if math_proven_word(na) and math_proven_word(nb) {
+                let a=freeze_scalar(math_word_expr(na) T_INT)
+                return e_bin(int_op(op true) VI a math_word_expr(nb))
+            }
+            let va=freeze_scalar(gen_borrowed(na).v T_MATH_INT)
+            let val=math_binary(op va gen_borrowed(nb).v)
+            borrow(val T_MATH_INT);
+            if exact_small_math(e) >=? 0 {return math_untag(val.v)}
+            return math_signed(val.v)
+        }
     }
     let value=gen_borrowed(e).v
     if exact_small_math(e) >=? 0 {return math_untag(value)}
@@ -835,7 +866,7 @@ math_word_helper=(e:MathWord):>int64=>$unsafe {
 }
 math_low_word=(e:MathWord):>int64=>$unsafe {
     if math_proven_word(e) {return math_word_expr(e)}
-    if prune(ntype(e)) not=? T_MATH_INT {
+    if math_base_type(ntype(e)) not=? T_MATH_INT {
         if exact_has_node(e) {return exact_low_word(e)}
         return gen_expr(e).v
     }
@@ -871,7 +902,7 @@ math_low_word=(e:MathWord):>int64=>$unsafe {
     return result
 }
 math_shift_count=(e:MathWord):>int64=>$unsafe {
-    if prune(ntype(e)) not=? T_MATH_INT or math_proven_word(e) {return math_count(e)}
+    if math_base_type(ntype(e)) not=? T_MATH_INT or math_proven_word(e) {return math_count(e)}
     return e_call(rt("__mi_count") [gen_borrowed(e).v] VI)
 }
 math_local_is=(n:MathWord l:MathWord):>bool=>$unsafe {

@@ -58,7 +58,7 @@ from p"facts_value_queries.dewy" import (fact_binding fact_bound fact_bound_ref 
 from p"facts_values.dewy" import (fact_bcast_common fact_domain fact_literal fact_place fact_project fact_scalar fact_signed_twin fact_string_set fact_twin_link fact_type fact_unmodeled)
 from p"float_ops.dewy" import (ff_conversion_operand ff_diverges ff_integer_demand ff_integer_record)
 from p"isolation_ops.dewy" import (isolation_children)
-from p"lower.jo" import (VC_VOID)
+from p"lower.jo" import (VC_VOID opt_release)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"lower_storage.dewy" import (vc)
 from p"nd_contract_ops.dewy" import (fact_nd_capture fact_nd_need fact_nd_parts_need fact_nd_shape nd_written_call)
@@ -210,14 +210,70 @@ fact_capture_marked=(n:CaptureWord @s:FactState marks:CaptureWord):>int64=>$unsa
     }
     if n >? 0 and exact_has_store(n) {return exact_fact_store(n fact_capture(CaptureWord(nodes.ptr[n].a) @s) @s)}
     let value=fact_capture_value(n @s)
-    if n >? 0 and fact_speculating =? 0 and (exact_has_node(n) or (fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner]) and exact_rep_value(n fact_owner)) {exact_value_fact(n value @s)}
+    if n >? 0 and fact_speculating =? 0 and (exact_has_node(n) or (fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner]) and exact_rep_value(n fact_owner) or (opt_release and fc_math_int_node(n))) {exact_value_fact(n value @s)}
     value
+}
+fc_math_int_node=(n:CaptureWord):>bool=>$unsafe {
+    let nt=CaptureWord(nodes.ptr[n].type)
+    if nt =? T_MATH_INT {return true}
+    if nt <=? 0 {return false}
+    let k=types.ptr[nt].kind
+    if k =? 'var' or k =? 'refined' {return prune(nt) =? T_MATH_INT}
+    false
 }
 fact_capture_rep=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if n <? -999999 {return fact_capture_rep(0 @s)}
     let value=fact_capture_value(n @s)
     if exact_rep_value(n fact_owner) {exact_value_fact(n value @s)}
     value
+}
+fact_capture_math=(n:CaptureWord @s:FactState):>int64=>$unsafe {
+    if n <? -999999 {return fact_capture_math(0 @s)}
+    if not s.live {
+        if refine_owners.length >? 0 {return fact_capture_value_body(n @s 0)}
+        return 0
+    }
+    let mark:CaptureWord=0
+    let base:CaptureWord=fact_slice.base
+    if base =? -2 {
+        let plan:CaptureWord=fact_slice.plan
+        if plan not=? 0 {
+            if fsp_cur_plan not=? plan {fsp_sync_active()}
+            if n <? fsp_mark_len and mark_stamp_p[n] =? mark_gen {mark=CaptureWord(mark_flags_p[n])}
+        }
+    } else if base >=? 0 {
+        let fi:CaptureWord=n - base
+        if fi >=? 0 and fi <? CaptureWord(fact_slice.flags.length) {mark=CaptureWord(fact_slice.flags.ptr[fi])}
+    } else if fact_slice.flags.length >? 0 {
+        mark=fact_slice_flags(n)
+    }
+    if mark & FACT_MEMBER not=? 0 {
+        if mark & FACT_ACTIVE =? 0 {return 0}
+    }
+    let want=(mark & FACT_MEMBER) =? 0 or (mark & FACT_VALUE) not=? 0
+    if want {
+        let nd=nodes.ptr + n
+        let k=nd[0].kind
+        if k =? 'ident' {
+            let nt=CaptureWord(nd[0].type)
+            let rv=fact_read(@s n)
+            if nt =? T_MATH_INT or ((refine_active or refine_owners.length >? 0) and nt >? 0 and types.ptr[nt].kind =? 'refined' and prune(nt) =? T_MATH_INT) {
+                exact_value_fact(n rv @s)
+            }
+            return rv
+        }
+        if (k =? 'int_lit' or k =? 'bool_lit') and fact_shared_literals.length =? 0 {return fact_literal(@s n)}
+        if k =? 'exprstmt' {return fact_capture(CaptureWord(nd[0].a) @s)}
+        if k =? 'float_lit' or k =? 'null_lit' or k =? 'hole' {return 0}
+    }
+    let rv=fact_capture_value_body(n @s mark)
+    if want and s.live {
+        let nt=CaptureWord(nodes.ptr[n].type)
+        if nt =? T_MATH_INT or ((refine_active or refine_owners.length >? 0) and nt >? 0 and types.ptr[nt].kind =? 'refined' and prune(nt) =? T_MATH_INT) {
+            exact_value_fact(n rv @s)
+        }
+    }
+    rv
 }
 # Preserve source order and the shared state at each direct recursive call.
 fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
@@ -226,8 +282,11 @@ fact_capture=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let marks=CaptureWord(exact_marks.ptr[n])
         if marks & 67 not=? 0 {return fact_capture_marked(n @s marks)}
     }
-    if exact_rep_owners.length >? 0 and fact_speculating =? 0 and fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner] {
-        return fact_capture_rep(n @s)
+    if fact_speculating =? 0 {
+        if exact_rep_owners.length >? 0 and fact_owner <? exact_rep_owners.length and exact_rep_owners.ptr[fact_owner] {
+            return fact_capture_rep(n @s)
+        }
+        if opt_release {return fact_capture_math(n @s)}
     }
     if not s.live {
         if refine_owners.length >? 0 {return fact_capture_value_body(n @s 0)}
