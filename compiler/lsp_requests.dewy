@@ -583,6 +583,17 @@ builtin_sig_info=(name:string):>[string string]=>{
     if name =? "len" {return ["len=(x:any):>int64" "Number of elements."]}
     if name =? "copy" {return ["copy=():>T" "Return an independent copy of the value."]}
     if name =? "exit" {return ["exit=(code:int64=0):>never" "Terminate the process with the given exit code."]}
+    if name =? "sqrt" {return ["sqrt=(x:float64):>float64" "Square root of x."]}
+    if name =? "sin" {return ["sin=(angle:float64):>float64" "Sine of angle (in radians, or a quantity with angle units)."]}
+    if name =? "cos" {return ["cos=(angle:float64):>float64" "Cosine of angle (in radians, or a quantity with angle units)."]}
+    if name =? "tan" {return ["tan=(angle:float64):>float64" "Tangent of angle (in radians, or a quantity with angle units)."]}
+    if name =? "floor" {return ["floor=(x:float64):>float64" "Largest integer value not greater than x."]}
+    if name =? "ceil" {return ["ceil=(x:float64):>float64" "Smallest integer value not less than x."]}
+    if name =? "round" {return ["round=(x:float64):>float64" "Round x to the nearest integer value."]}
+    if name =? "abs" {return ["abs=(x:number):>number" "Absolute value of x."]}
+    if name =? "exp" {return ["exp=(x:float64):>float64" "Natural exponential e^x."]}
+    if name =? "log" {return ["log=(x:float64):>float64" "Natural logarithm of x."]}
+    if name =? "atan2" {return ["atan2=(y:float64 x:float64):>float64" "Arc tangent of y / x in radians."]}
     if name =? "int" or name =? "int8" or name =? "int16" or name =? "int32" or name =? "int64" or name =? "uint8" or name =? "uint16" or name =? "uint32" or name =? "uint64" {
         return ["{name}=(value:any):>{name}" "Convert a number, boolean, or decimal text to {name}."]
     }
@@ -650,7 +661,18 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if docs[d].dirty and not lsp_input_ready() {refresh(d)}
     let h=ref_at(d s)
     if not h.found {h=ref_closed(d s i off m)}
-    if not h.found {return lsp_reply(id "null")}
+    if not h.found {
+        if not dewy {return lsp_reply(id "null")}
+        let bi=builtin_sig_info(__str_slice(text s e))
+        if (bi[0] as array<uint8>).length =? 0 {return lsp_reply(id "null")}
+        let sp=sig_params(bi[0] true)
+        let ps=sp[0]
+        let ai=dewy_arg_at(text m i + 1 off)
+        let act=ai[0]
+        let pj:array<string>=[]
+        loop k in [0..ps.length) {pj.push("\{\"label\":{ps[k]}\}")}
+        return lsp_reply(id "\{\"signatures\":[\{\"label\":{json_quote(bi[0])},\"parameters\":[{join(pj ",")}],\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(bi[1])}\}\}],\"activeSignature\":0,\"activeParameter\":{act}\}")
+    }
     let dc=h.res.decls.get(h.ref.decl) ?? Decl()
     let fl=h.res.forms.get(h.ref.decl) ?? []
     let label=dc.snippet
