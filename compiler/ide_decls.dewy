@@ -662,6 +662,126 @@ ide_dim_doc=(name:string axes:string doc:string):>string=>{
     if (doc as array<uint8>).length >? 0 {text="{doc}\n\n{text}"}
     text
 }
+# Emit hover-only type references for checked literals in the edited document.
+# Runs only inside ide_finish() (zero cost in non-LSP builds).
+ide_lit_span=(src:string off:IdeDeclWord kind_code:IdeDeclWord dewy:bool):>int64=>{
+    let b=src as array<uint8>
+    let n=b.length
+    if off <? 0 or off >=? n {return 0}
+    let c=b[off]
+    let empty:array<uint8>=[]
+    if kind_code =? 0 {
+        if off + 4 <=? n and __str_slice(src off off + 4) =? "true" and (off + 4 =? n or not is_ident_char(b[off + 4])) {return 4}
+        if off + 5 <=? n and __str_slice(src off off + 5) =? "false" and (off + 5 =? n or not is_ident_char(b[off + 5])) {return 5}
+        return 0
+    }
+    if kind_code =? 1 or kind_code =? 4 {
+        if kind_code =? 1 {
+            if c =? b'b' and off + 1 <? n and b[off + 1] =? b'\'' {
+                let e=ide_str_end(src off + 1 @empty 0 dewy)
+                return if e >? off {e - off} else {0}
+            }
+            if c =? b'\'' {
+                let e=ide_str_end(src off @empty 0 dewy)
+                return if e >? off {e - off} else {0}
+            }
+        }
+        if not is_digit(c) {return 0}
+        let i=off + 1
+        if c =? b'0' and i <? n and (b[i] =? b'x' or b[i] =? b'X' or b[i] =? b'b' or b[i] =? b'B' or b[i] =? b'o' or b[i] =? b'O') {
+            if kind_code =? 4 {return 0}
+            i += 1
+            loop i <? n and is_ident_char(b[i]) {i += 1}
+            return i - off
+        }
+        let has_frac=false
+        loop i <? n and (is_digit(b[i]) or b[i] =? b'_') {i += 1}
+        if i + 1 <? n and b[i] =? b'.' and is_digit(b[i + 1]) {
+            has_frac=true
+            i += 1
+            loop i <? n and (is_digit(b[i]) or b[i] =? b'_') {i += 1}
+        }
+        if i <? n and (b[i] =? b'e' or b[i] =? b'E') {
+            let j=i + 1
+            if j <? n and (b[j] =? b'+' or b[j] =? b'-') {j += 1}
+            if j <? n and is_digit(b[j]) {
+                has_frac=true
+                i=j
+                loop i <? n and (is_digit(b[i]) or b[i] =? b'_') {i += 1}
+            }
+        }
+        if kind_code =? 1 and has_frac {return 0}
+        if kind_code =? 4 and not has_frac {return 0}
+        return i - off
+    }
+    if kind_code =? 2 {
+        if c =? b'"' or c =? b'\'' {
+            let e=ide_str_end(src off @empty 0 dewy)
+            return if e >? off {e - off} else {0}
+        }
+        if (c =? b'r' or c =? b'b' or c =? b'p') and off + 1 <? n and (b[off + 1] =? b'"' or b[off + 1] =? b'\'') {
+            let e=ide_str_end(src off + 1 @empty 0 dewy)
+            return if e >? off {e - off} else {0}
+        }
+        return 0
+    }
+    if kind_code =? 3 {
+        if (c =? b'b' or c =? b'p') and off + 1 <? n and (b[off + 1] =? b'"' or b[off + 1] =? b'\'') {
+            let e=ide_str_end(src off + 1 @empty 0 dewy)
+            return if e >? off {e - off} else {0}
+        }
+        if c =? b'"' and off >? 0 and b[off - 1] =? b'b' {
+            let e=ide_str_end(src off @empty 0 dewy)
+            return if e >? off {e - off} else {0}
+        }
+        if is_digit(c) {return ide_lit_span(src off 4 dewy)}
+    }
+    0
+}
+ide_emit_literal_hovers=():>void=>$unsafe {
+    let doc_f:IdeDeclWord=-1
+    loop i in 0.. and f in files {
+        if path_norm(f.path) =? ide_doc {doc_f=i; break}
+    }
+    if doc_f <? 0 {return}
+    let src=files[doc_f].src
+    let dewy=ends_with(ide_doc ".dewy")
+    let lit_seen=dict<int64 bool>()
+    loop ni in [1..nodes.length) {
+        let nd=nodes.ptr + ni
+        let k=nd[0].kind
+        let kc:IdeDeclWord=if k =? 'bool_lit' {0} else if k =? 'int_lit' {1} else if k =? 'float_lit' {4} else if k =? 'str_lit' {2} else if k =? 'call' or k =? 'array' or k =? 'conv' {3} else {-1}
+        if kc <? 0 {continue}
+        let nt=IdeDeclWord(nd[0].type)
+        if nt <=? 0 or has_var(nt) {continue}
+        let p=nd[0].pos
+        if p <=? 0 or pos_file(p) not=? doc_f {continue}
+        let off=pos_off(p)
+        if lit_seen.get(off) not=? none or decl_done.get(p) not=? none {continue}
+        let span=ide_lit_span(src off kc dewy)
+        if span <=? 0 {continue}
+        # If a raw/byte prefix precedes a quote-anchored str_lit, include the prefix byte
+        # (path literals p"..." are handled by their enclosing call node with type Path).
+        let emit_off=off
+        let emit_len=span
+        if (k =? 'str_lit' or k =? 'int_lit' or k =? 'array') and emit_off >? 0 {
+            let prev=(src as array<uint8>)[emit_off - 1]
+            let qc=(src as array<uint8>)[emit_off]
+            if k =? 'str_lit' and (qc =? b'"' or qc =? b'\'') and prev =? b'p' and (emit_off =? 1 or not is_ident_char((src as array<uint8>)[emit_off - 2])) {continue}
+            if (qc =? b'"' or qc =? b'\'') and (prev =? b'r' or prev =? b'b') and (emit_off =? 1 or not is_ident_char((src as array<uint8>)[emit_off - 2])) {
+                emit_off -= 1
+                emit_len += 1
+            }
+        }
+        if lit_seen.get(emit_off) not=? none {continue}
+        let ts=ide_type_info(nt)
+        if (ts as array<uint8>).length =? 0 {continue}
+        if kc =? 3 and is_digit((src as array<uint8>)[off]) and ts not=? "rational" and not starts_with(ts "float") {continue}
+        lit_seen[off]=true
+        lit_seen[emit_off]=true
+        ide_emit("R\t{doc_f}:{emit_off}\t{emit_len}\t\t{ide_esc(ts)}")
+    }
+}
 # everything learned: files, declarations, references, hints
 ide_finish=():>void=>$unsafe {
     loop i in 0.. and f in files {
@@ -738,6 +858,7 @@ ide_finish=():>void=>$unsafe {
         }
         ide_emit("R\t{ide_pos_str(r.pos)}\t{(nm as array<uint8>).length}\t{d}\t{ide_esc(info)}\t{al}\t{r.kind}\t{form}")
     }
+    ide_emit_literal_hovers()
     # hints: inferred types of variables and of functions' results (where all of a generic
     # function's instances agree)
     let hints=dict<int64 string>()
