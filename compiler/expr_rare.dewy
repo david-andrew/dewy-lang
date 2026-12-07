@@ -10,6 +10,10 @@ from p"ast.jo" import (NF_CHECKED NF_SPREAD add_flag clear_flag clone has_flag k
 from p"check.jo" import (syms)
 from p"checker_call_queries.dewy" import (save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg lookup)
+from p"checker_source_positions.dewy" import (dewy_at)
+from p"coerce_expression.dewy" import (coerce)
+from p"decimal_ops.dewy" import (decimal_quantity_start decimal_record_field decimal_record_propagate)
+from p"units.jo" import (is_quantity)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
 from p"checks_thin_expr.dewy" import (array_has_spread is_map_type nd_elem ud_path)
@@ -153,6 +157,16 @@ dewy_record_type=(n:int64):>int64=>$unsafe {
         let widened=nodes.ptr[value].kind =? 'cast'   # (`c as int64` keeps the field plain)
         check_expr(value 0);
         let t=finalize_literal(value)
+        if is_quantity(t) and dewy_at(nodes.ptr[field].pos) {
+            let wanted=decimal_quantity_start(nodes.ptr[field].pos value t)
+            if wanted not=? t {
+                value=coerce(value wanted)
+                nodes.ptr[field].a=int32(value)
+                t=wanted
+            }
+            else {decimal_record_field(n name nodes.ptr[field].pos)}
+        }
+        else if tkind(t) =? 'struct_' {decimal_record_propagate(n name value)}
         # (`[Png = Png]`: a field whose value is a type, comptime only, decisions.md batch 7)
         if tkind(t) =? 'typeval' and not has_var(telem(t)) {t=type_member_type(telem(t))} else if has_var(t) or tkind(t) =? 'void_' or tkind(t) =? 'typeval' {
             fatal(nodes.ptr[value].pos "cannot infer record field '{name_of(name)}'; give the record a type annotation")

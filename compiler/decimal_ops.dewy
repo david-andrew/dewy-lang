@@ -1,20 +1,21 @@
 $runtime_checks
 from p"checker_global_initialization.dewy" import (ensure_global)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"checker_type_entries.dewy" import (get_fn_inst)
+from p"checker_type_entries.dewy" import (check_struct_fields get_fn_inst)
+from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import nkids2
 from p"ast.jo" import nkids
 from p"@lib/core/os.jo" import (exit)
-from p"ast.jo" import (NF_CHECKED NF_EXTERN NF_RDONLY clear_flag clone has_flag kid kid2 kid_c kid_d lists nodes)
-from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL ctxs cx fns globals locals modules statement_watch syms)
+from p"ast.jo" import (NF_CHECKED NF_EXCL_FIRST NF_EXTERN NF_JUXT NF_RDONLY NF_RECORD clear_flag clone has_flag kid kid2 kid_c kid_d lists nodes)
+from p"check.jo" import (FK_INIT FK_LAMBDA FK_NORMAL FK_PARTIAL ctxs cx fns globals lib_dir locals modules statement_watch syms)
 from p"checks_thin.dewy" import (check_body_now check_fn_body)
 from p"checker_expr.dewy" import (lookup)
 from p"checker_state.dewy" import (psite_invalidate)
 from p"checker_hooks.dewy" import (check_init_now)
 from p"checker_signature.dewy" import (fn_sig)
 from p"one_off_errors.dewy" import open_error_results
-from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_copies decimal_copy_marks decimal_floats decimal_frame decimal_frame_mark decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_saved_fns decimal_stale decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
+from p"decimals.jo" import (DECIMAL_ADAPTED_FIX DecimalCopy DecimalFieldSite DecimalMarks decimal_adapted decimal_adapted_locals decimal_again decimal_copies decimal_copy_marks decimal_durations decimal_field_names decimal_floats decimal_frame decimal_frame_mark decimal_global_fields decimal_global_inits decimal_globals decimal_kept decimal_lets decimal_local_fields decimal_local_fns decimal_locals decimal_modules decimal_nested decimal_phase decimal_rec_nodes decimal_saved_fns decimal_stale decimal_struct_fields decimal_target decimal_target_at decimal_target_ref decimal_users decimal_writers dsn_global_recs dsn_globals dsn_hi dsn_ids dsn_lo dsn_nodes dsn_slots dsn_vals)
 from p"integer_list_inference.dewy" import (list_candidate list_choose list_compatible list_expected list_fits list_sites)
 from p"literal_number_forms.dewy" import (decimal_literal_tree)
 from p"facts.jo" import (fact_requests)
@@ -26,10 +27,13 @@ from p"pcheck.jo" import (pc_child)
 from p"proofs.jo" import (proof_calls)
 from p"refine.jo" import (refine_requests)
 from p"refinement_types.dewy" import (FactRequest)
-from p"types.jo" import (T_FLOAT prune tkind type_eq)
+from p"time_grid_types.dewy" import (grid_family)
+from p"type_ops.dewy" import (get_struct_inst)
+from p"types.jo" import (TF_LAID_OUT T_FLOAT fields is_float is_union prune struct_targ structs tkind type_eq types union_members)
 from p"units.jo" import (is_quantity quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
 from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension)
+from p"unit_rare.dewy" import (time_constant_duration time_core_type)
 from p"util.jo" import (files name_of pos_file)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
@@ -39,21 +43,58 @@ decimal_quantity_at:DecimalWord=0 # (the last binding decimal_quantity_start fou
 decimal_let=(n:DecimalWord):>void=>$unsafe {
     if nodes.ptr[n].kind =? 'vardecl' and nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and not has_flag(n NF_RDONLY) and (decimal_start(DecimalWord(nodes.ptr[n].b)) or list_candidate(n)) {decimal_lets += 1}
 }
-# (what may start a decimal binding: a decimal, or a decimal with a unit, `0.0kWh` or `0.0BTU/hour`)
-decimal_start=(n:DecimalWord):>bool=>decimal_literal_tree(n) or decimal_unit_tree(n)
-decimal_unit_tree=(n:DecimalWord):>bool=>$unsafe {
-    if nodes.ptr[n].kind not=? 'binary' or (node_op(nodes.ptr[n].op_ext) not=? int32(60) and node_op(nodes.ptr[n].op_ext) not=? int32(61)) {return false}
-    let a=DecimalWord(nodes.ptr[n].a)
-    (nodes.ptr[a].kind =? 'float_lit' and node_sval(nodes.ptr[a].op_ext) not=? 0) or decimal_unit_tree(a)
+# (what may start a decimal or constant-time binding: a decimal, a constant with a unit
+# like `0.0kWh` or `0s`, or an anonymous record literal containing one)
+decimal_start=(n:DecimalWord):>bool=>decimal_literal_tree(n) or decimal_unit_tree(n) or decimal_record_tree(n)
+decimal_time_unit=(n:DecimalWord):>bool=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind not=? 'ident' {return false}
+    let nm=name_of(DecimalWord(nodes.ptr[n].name))
+    nm =? "s" or nm =? "second" or nm =? "seconds" or nm =? "ms" or nm =? "millisecond" or nm =? "milliseconds" or nm =? "us" or nm =? "microsecond" or nm =? "microseconds" or nm =? "ns" or nm =? "nanosecond" or nm =? "nanoseconds" or nm =? "minute" or nm =? "hour"
 }
-# an unannotated, assignable binding that a decimal literal initializes, among the
-# statements of n or of a lambda inside them (its float write starts the enclosing body over)
+decimal_unit_tree=(n:DecimalWord):>bool=>$unsafe {
+    if n =? 0 {return false}
+    let k=nodes.ptr[n].kind
+    if k =? 'unary' {return decimal_unit_tree(DecimalWord(nodes.ptr[n].a))}
+    if k not=? 'binary' {return false}
+    let op=node_op(nodes.ptr[n].op_ext)
+    if op not=? int32(60) and op not=? int32(61) {return false}
+    let a=DecimalWord(nodes.ptr[n].a)
+    let b=DecimalWord(nodes.ptr[n].b)
+    if (nodes.ptr[a].kind =? 'float_lit' and node_sval(nodes.ptr[a].op_ext) not=? 0) or decimal_unit_tree(a) {return true}
+    if nodes.ptr[a].kind =? 'int_lit' and nodes.ptr[b].kind =? 'ident' and (has_flag(n NF_JUXT) or decimal_time_unit(b)) {return true}
+    if op =? int32(60) and nodes.ptr[a].kind =? 'int_lit' and decimal_unit_tree(b) {return true}
+    false
+}
+decimal_record_tree=(n:DecimalWord):>bool=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind not=? 'record_lit' {return false}
+    loop i in [0..nkids(n)) {
+        let f=kid(n i)
+        if nodes.ptr[f].kind =? 'namedarg' and decimal_start(DecimalWord(nodes.ptr[f].a)) {return true}
+    }
+    false
+}
+decimal_record_collect_names=(n:DecimalWord):>void=>$unsafe {
+    if n =? 0 or nodes.ptr[n].kind not=? 'record_lit' {return}
+    loop i in [0..nkids(n)) {
+        let f=kid(n i)
+        if nodes.ptr[f].kind not=? 'namedarg' {continue}
+        let v=DecimalWord(nodes.ptr[f].a)
+        if nodes.ptr[v].kind =? 'record_lit' {decimal_record_collect_names(v)}
+        else if decimal_start(v) {decimal_field_names[DecimalWord(nodes.ptr[f].name)]=true}
+    }
+}
+# an unannotated, assignable binding that a decimal or constant-time literal initializes, among
+# the statements of n or of a lambda inside them (or a write to an adaptable struct field)
 decimal_binding_in=(n:DecimalWord):>bool=>$unsafe {
     if n =? 0 {return false}
     let k=nodes.ptr[n].kind
     if k =? 'vardecl' {
         if nodes.ptr[n].a =? 0 and nodes.ptr[n].b not=? 0 and nodes.ptr[n].nlist =? 0 and not has_flag(n NF_RDONLY) and (decimal_start(DecimalWord(nodes.ptr[n].b)) or list_candidate(n)) {return true}
         return decimal_lambda_in(DecimalWord(nodes.ptr[n].b))
+    }
+    if k =? 'assign' and decimal_field_names.length >? 0 {
+        let lhs=DecimalWord(nodes.ptr[n].a)
+        if lhs not=? 0 and nodes.ptr[lhs].kind =? 'field' and decimal_field_names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
     }
     if k not=? 'block' and k not=? 'if_' and k not=? 'iflet' and k not=? 'while_' and k not=? 'for_' and k not=? 'exprstmt' and k not=? 'match_' and k not=? 'arm' and k not=? 'defer_' and k not=? 'when_' {return decimal_lambda_in(n)}
     if decimal_binding_in(DecimalWord(nodes.ptr[n].a)) or decimal_binding_in(DecimalWord(nodes.ptr[n].b)) or decimal_binding_in(kid_c(n)) or decimal_binding_in(kid_d(n)) {return true}
@@ -268,7 +309,7 @@ decimal_check_body=(f:DecimalWord):>void=>$unsafe {
 # initializer: its module's top-level code)
 # (the statement layer's view of the decimal bindings' tables)
 decimal_watch=():>void=>{
-    statement_watch.decimals=decimal_locals.length + decimal_global_inits.length
+    statement_watch.decimals=decimal_locals.length + decimal_global_inits.length + decimal_rec_nodes.length + decimal_struct_fields.length + decimal_field_names.length
 }
 decimal_root=():>DecimalWord=>{
     let c=cx
@@ -285,48 +326,142 @@ decimal_binding_type=(pos:DecimalWord t:DecimalWord):>DecimalWord=>{
     t
 }
 # The type of an unannotated binding of value `b` (type t): for a constant decimal with a unit, its float
-# quantity once a float one was written to it. A temperature keeps its point-or-difference reading, so
-# its write stays an error.
+# quantity once a float one was written to it; for a constant time quantity (`0s`, `0ms`, `0.0s`, `1ms`),
+# its `Duration` type once a `Duration` was written to it. A temperature keeps its point-or-difference
+# reading, and non-Time whole-number quantities (`0m`) stay whole, so their writes stay errors.
 decimal_quantity_start=(pos:DecimalWord b:DecimalWord t:DecimalWord):>DecimalWord=>{
-    if not decimal_exact_quantity(t) or quantity_constant_scale(b) <? 0 {return t}
+    let exact=decimal_exact_quantity(t)
+    let time=decimal_time_quantity(t)
+    if (not exact and not time) or quantity_constant_scale(b) <? 0 {return t}
     decimal_quantity_at=pos
-    if decimal_floats.length =? 0 or not decimal_floats.has(pos) {return t}
-    mk_quantity(T_FLOAT quantity_dimension(t))
+    if time and decimal_durations.length >? 0 and decimal_durations.has(pos) {
+        let dur=decimal_durations[pos]
+        if time_constant_duration(b t dur) {return dur}
+    }
+    if exact and decimal_floats.length >? 0 and decimal_floats.has(pos) {
+        return mk_quantity(T_FLOAT quantity_dimension(t))
+    }
+    t
 }
 decimal_exact_quantity=(t:DecimalWord):>bool=>{
     is_quantity(t) and bundled_rational_type(quantity_base(t)) and quantity_dimension(t) not=? base_dimension(4)
 }
+decimal_time_quantity=(t:DecimalWord):>bool=>{
+    is_quantity(t) and quantity_dimension(t) =? base_dimension(0) and not is_float(quantity_base(t))
+}
+decimal_offgrid_type=(t0:DecimalWord):>bool=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'struct_' {return false}
+    let si=DecimalWord(types.ptr[t].st)
+    let d=DecimalWord(structs.ptr[si].decl)
+    d not=? 0 and structs.ptr[si].name =? "OffGrid" and files[pos_file(nodes.ptr[d].pos)].path =? "{lib_dir}/std/errors.jo"
+}
+decimal_duration_target=(source:DecimalWord to:DecimalWord):>DecimalWord=>$unsafe {
+    if not decimal_time_quantity(to) {return 0}
+    if time_core_type(source "Duration") or grid_family(source) =? 2 {return source}
+    # (`0.0s + d` or `1ms + d` is `Duration | OffGrid` while the binding is `rational * Time`;
+    # restarting checks the constant initializer directly against `Duration`, catching off-grid constants)
+    if is_union(source) {
+        let dur:DecimalWord=0
+        loop m in union_members(source) {
+            if time_core_type(m "Duration") or grid_family(m) =? 2 {
+                if dur not=? 0 {return 0}
+                dur=m
+            }
+            else if not decimal_offgrid_type(m) {return 0}
+        }
+        return dur
+    }
+    0
+}
+decimal_record_field=(rec:DecimalWord fname:DecimalWord fpos:DecimalWord):>void=>{
+    if decimal_quantity_at not=? fpos {return}
+    let list=decimal_rec_nodes.get(rec) ?? []
+    list.push(DecimalFieldSite(name_of(fname) fpos))
+    decimal_rec_nodes[rec]=list
+    decimal_field_names[fname]=true
+    decimal_watch()
+}
+decimal_record_propagate=(rec:DecimalWord fname:DecimalWord child:DecimalWord):>void=>{
+    if decimal_rec_nodes.length =? 0 or not decimal_rec_nodes.has(child) {return}
+    let prefix=name_of(fname)
+    let list=decimal_rec_nodes.get(rec) ?? []
+    loop item in decimal_rec_nodes[child] {
+        list.push(DecimalFieldSite("{prefix}.{item.path}" item.pos))
+    }
+    decimal_rec_nodes[rec]=list
+    decimal_watch()
+}
+decimal_struct_field_start=(f:DecimalWord si:DecimalWord cl:DecimalWord t:DecimalWord):>DecimalWord=>$unsafe {
+    let fpos=nodes.ptr[f].pos
+    let wanted=decimal_quantity_start(fpos cl t)
+    if wanted not=? t {return wanted}
+    if decimal_quantity_at =? fpos {
+        let fname=DecimalWord(nodes.ptr[f].name)
+        decimal_struct_fields["{si}:{fname}"]=fpos
+        decimal_field_names[fname]=true
+        decimal_watch()
+    }
+    t
+}
 decimal_local=(l:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
-    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) {
+    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or (decimal_exact_quantity(t) or decimal_time_quantity(t)) and decimal_quantity_at =? pos) and dewy_at(pos) {
         decimal_locals[l]=pos
         decimal_watch()
         decimal_local_fns[l]=decimal_root()
     }
     else if decimal_adapted.length >? 0 and decimal_adapted.has(pos) {decimal_adapted_locals[l]=pos}
 }
+decimal_local_record=(l:DecimalWord pos:DecimalWord init:DecimalWord):>void=>{
+    if init not=? 0 and decimal_rec_nodes.length >? 0 and decimal_rec_nodes.has(init) and dewy_at(pos) {
+        loop item in decimal_rec_nodes[init] {
+            decimal_local_fields["{l}:{item.path}"]=item.pos
+        }
+        decimal_local_fns[l]=decimal_root()
+        decimal_watch()
+    }
+}
 decimal_global=(g:DecimalWord pos:DecimalWord t:DecimalWord):>void=>{
-    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or decimal_exact_quantity(t) and decimal_quantity_at =? pos) and dewy_at(pos) and decimal_global_inits.has(g) {
+    if (tkind(t) =? 'array' and list_sites.has(pos) or bundled_rational_type(t) or (decimal_exact_quantity(t) or decimal_time_quantity(t)) and decimal_quantity_at =? pos) and dewy_at(pos) and decimal_global_inits.has(g) {
         decimal_globals[g]=pos
         statement_watch.decimal_globals=decimal_globals.length
     }
 }
-# a use of a decimal global while it is exact: who would check again if it became float
+decimal_global_record=(g:DecimalWord pos:DecimalWord init:DecimalWord):>void=>{
+    if init not=? 0 and decimal_rec_nodes.length >? 0 and decimal_rec_nodes.has(init) and dewy_at(pos) and decimal_global_inits.has(g) {
+        loop item in decimal_rec_nodes[init] {
+            decimal_global_fields["{g}:{item.path}"]=item.pos
+        }
+        decimal_globals[g]=pos
+        statement_watch.decimal_globals=decimal_globals.length
+    }
+}
+# a use of a decimal global while it is exact: who would check again if it became float or Duration
 decimal_use=(g:DecimalWord):>void=>{
-    if not decimal_globals.has(g) or decimal_floats.has(decimal_globals[g]) {return}
+    if not decimal_globals.has(g) or decimal_floats.has(decimal_globals[g]) or decimal_durations.has(decimal_globals[g]) {return}
     let r=decimal_root()
     let users=decimal_users.get(g) ?? []
     if users.contains(r) {return}
     users.push(r)
     decimal_users[g]=users
 }
-# check_assign: the binding an assignment writes, when a decimal literal may have made it
-# (a global's first use may be this assignment: its declaration is looked up at the write)
+# check_assign: the binding an assignment writes, when a decimal or time literal may have made it
+# (a global's first use may be this assignment: its declaration is looked up at the write;
+# a field assignment targeting an adaptable field name encodes `-2 - s` so checked lhs is read later)
 decimal_assign_begin=(s:DecimalWord):>DecimalWord=>$unsafe {
     let saved=decimal_target
     decimal_target=0
-    if decimal_locals.length =? 0 and decimal_global_inits.length =? 0 {return saved}
+    if decimal_locals.length =? 0 and decimal_global_inits.length =? 0 and decimal_rec_nodes.length =? 0 and decimal_struct_fields.length =? 0 and decimal_field_names.length =? 0 {return saved}
     let lhs=DecimalWord(nodes.ptr[s].a)
-    if nodes.ptr[lhs].kind not=? 'ident' {return saved}
+    let lk=nodes.ptr[lhs].kind
+    if lk =? 'field' {
+        if decimal_field_names.length >? 0 and decimal_field_names.has(DecimalWord(nodes.ptr[lhs].name)) {
+            decimal_target=-2 - s
+            decimal_target_at=nodes.ptr[lhs].pos
+        }
+        return saved
+    }
+    if lk not=? 'ident' {return saved}
     let sy=lookup(DecimalWord(nodes.ptr[lhs].name))
     if sy =? 0 {return saved}
     decimal_target_at=nodes.ptr[lhs].pos
@@ -341,13 +476,163 @@ decimal_assign_begin=(s:DecimalWord):>DecimalWord=>$unsafe {
     }
     saved
 }
-# A float written to the binding: it is a float64 from its declaration on. The body check
-# goes on (the caller leaves this write unconverted, and later code sees a float64), then
+# A float or Duration written to the binding: it takes that type from its declaration on. The body
+# check goes on (the caller leaves this write unconverted, and later code sees the new type), then
 # starts over. False when the code that saw it exact cannot be checked again: the write is
 # then the usual type error.
 decimal_float_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
     if decimal_target =? 0 {return false}
+    if decimal_target <=? -2 {return decimal_field_write(from_ to)}
     numeric_binding_write(from_ to decimal_target_ref decimal_target decimal_target_at true)
+}
+decimal_split_chain=(chain:string):>[string string]=>{
+    let bs=chain as array<uint8>
+    loop i in [0..bs.length) {
+        if bs[i] =? uint8(46) {
+            return [chain[..i) chain[i + 1..)]
+        }
+    }
+    [chain ""]
+}
+decimal_replace_anon_field=(t0:DecimalWord chain:string next_t:DecimalWord):>DecimalWord=>$unsafe {
+    let t=prune(t0)
+    if types.ptr[t].kind not=? 'struct_' {return 0}
+    let si=DecimalWord(types.ptr[t].st)
+    let decl=DecimalWord(structs.ptr[si].decl)
+    if decl =? 0 or not has_flag(decl NF_RECORD) {return 0}
+    let [head rest]=decimal_split_chain(chain)
+    let nf=DecimalWord(structs.ptr[si].nfields)
+    if nf not=? DecimalWord(structs.ptr[si].ntargs) {return 0}
+    let base=DecimalWord(structs.ptr[si].fields)
+    let targs:array<int64>=[]
+    let found=false
+    loop i in [0..nf) {
+        let cur=struct_targ(si i)
+        if name_of(DecimalWord(fields.ptr[base + i].name)) =? head {
+            found=true
+            if rest =? "" {targs.push(next_t)}
+            else {
+                let sub=decimal_replace_anon_field(cur rest next_t)
+                if sub =? 0 {return 0}
+                targs.push(sub)
+            }
+        }
+        else {targs.push(cur)}
+    }
+    if not found {return 0}
+    let nt=get_struct_inst(decl targs)
+    check_struct_fields(DecimalWord(types.ptr[nt].st))
+    nt
+}
+decimal_clear_struct_layouts=(si:DecimalWord):>void=>$unsafe {
+    let st=DecimalWord(structs.ptr[si].type)
+    if st >? 0 {types.ptr[st].flags=int32(DecimalWord(types.ptr[st].flags) & ~TF_LAID_OUT)}
+    loop k in [1..structs.length) {
+        let kt=DecimalWord(structs.ptr[k].type)
+        if kt <=? 0 or (DecimalWord(types.ptr[kt].flags) & TF_LAID_OUT) =? 0 {continue}
+        let base=DecimalWord(structs.ptr[k].fields)
+        loop i in [0..DecimalWord(structs.ptr[k].nfields)) {
+            if prune(DecimalWord(fields.ptr[base + i].type)) =? st {
+                types.ptr[kt].flags=int32(DecimalWord(types.ptr[kt].flags) & ~TF_LAID_OUT)
+                break
+            }
+        }
+    }
+}
+decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
+    let source=prune(from_)
+    let target_t=prune(to)
+    let dur_t=decimal_duration_target(source target_t)
+    let quantity=decimal_exact_quantity(target_t) and is_quantity(source) and tkind(quantity_base(source)) =? 'float_' and quantity_dimension(source) =? quantity_dimension(target_t)
+    if dur_t =? 0 and not quantity {return false}
+    if decimal_frame =? 0 or decimal_root() not=? decimal_frame {return false}
+    let s=-2 - decimal_target
+    let lhs=DecimalWord(nodes.ptr[s].a)
+    if lhs =? 0 or nodes.ptr[lhs].kind not=? 'field' {return false}
+    let fname=DecimalWord(nodes.ptr[lhs].name)
+    let obj=DecimalWord(nodes.ptr[lhs].a)
+    let obj_t=prune(ntype(obj))
+    if types.ptr[obj_t].kind =? 'ptr' {obj_t=prune(DecimalWord(types.ptr[obj_t].elem))}
+    if types.ptr[obj_t].kind not=? 'struct_' {return false}
+    let si=DecimalWord(types.ptr[obj_t].st)
+    # 1. Anonymous record local or global (`let a = [total = 0s]; a.total += d` or nested `a.inner.total += d`)
+    let chain=name_of(fname)
+    let cur=obj
+    loop cur not=? 0 and nodes.ptr[cur].kind =? 'field' {
+        chain="{name_of(DecimalWord(nodes.ptr[cur].name))}.{chain}"
+        cur=DecimalWord(nodes.ptr[cur].a)
+    }
+    if cur not=? 0 and nodes.ptr[cur].kind =? 'ident' {
+        if nodes.ptr[cur].aux =? int32(1) {
+            let l=DecimalWord(nodes.ptr[cur].sym)
+            let fpos=decimal_local_fields.get("{l}:{chain}") ?? 0
+            if fpos not=? 0 {
+                if (decimal_local_fns.get(l) ?? 0) not=? decimal_frame {return false}
+                let next_t=if dur_t not=? 0 {dur_t} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+                if dur_t not=? 0 {decimal_durations[fpos]=dur_t}
+                else {
+                    decimal_floats[fpos]=true
+                    decimal_adapted_warn(fpos name_of(fname))
+                }
+                let updated=decimal_replace_anon_field(prune(DecimalWord(locals.ptr[l].type)) chain next_t)
+                if updated not=? 0 {locals.ptr[l].type=int32(updated)}
+                decimal_again=true
+                return true
+            }
+        }
+        else if nodes.ptr[cur].aux =? int32(2) {
+            let g=DecimalWord(nodes.ptr[cur].sym)
+            let fpos=decimal_global_fields.get("{g}:{chain}") ?? 0
+            if fpos not=? 0 and decimal_global_inits.has(g) {
+                let users=decimal_users.get(g) ?? []
+                loop u in users {
+                    if u not=? decimal_frame and not (decimal_phase and decimal_kept.has(u)) and not decimal_nested_in_frame(u) {return false}
+                }
+                if pc_child >=? 0 {exit(1)}
+                if dur_t not=? 0 {decimal_durations[fpos]=dur_t}
+                else {
+                    decimal_floats[fpos]=true
+                    decimal_adapted_warn(fpos name_of(fname))
+                }
+                loop u in users {
+                    if u not=? decimal_frame and not decimal_nested_in_frame(u) and not decimal_stale.contains(u) {decimal_stale.push(u)}
+                }
+                let d=DecimalWord(globals.ptr[g].decl)
+                nodes.ptr[d].b=int32(clone(decimal_global_inits[g]))
+                clear_flag(d NF_CHECKED)
+                globals.ptr[g].state=0
+                ensure_global(g nodes.ptr[d].pos)
+                decimal_again=true
+                return true
+            }
+        }
+    }
+    # 2. Named record field (`Acc:type = [total = 0s]; let a = Acc[]; a.total += d`)
+    let sfpos=decimal_struct_fields.get("{si}:{fname}") ?? 0
+    if sfpos not=? 0 {
+        let next_t=if dur_t not=? 0 {dur_t} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+        if dur_t not=? 0 {decimal_durations[sfpos]=dur_t}
+        else {
+            decimal_floats[sfpos]=true
+            decimal_adapted_warn(sfpos name_of(fname))
+        }
+        let base=DecimalWord(structs.ptr[si].fields)
+        loop i in [0..DecimalWord(structs.ptr[si].nfields)) {
+            if DecimalWord(fields.ptr[base + i].name) =? fname {
+                fields.ptr[base + i].type=int32(next_t)
+                break
+            }
+        }
+        decimal_clear_struct_layouts(si)
+        if decimal_phase {
+            loop [kf _] in decimal_kept {
+                if kf not=? decimal_frame and fns.ptr[kf].state =? 2 and not decimal_nested_in_frame(kf) and not decimal_stale.contains(kf) {decimal_stale.push(kf)}
+            }
+        }
+        decimal_again=true
+        return true
+    }
+    false
 }
 # Scoring an overload can ask whether an integer-list binding will fit. Only
 # the selected parameter commits a choice and schedules a fresh body check.
@@ -362,10 +647,12 @@ list_argument=(n:DecimalWord target:DecimalWord commit:bool):>bool=>$unsafe {
 }
 numeric_binding_write=(from_:DecimalWord to:DecimalWord ref:DecimalWord site:DecimalWord at:DecimalWord commit:bool):>bool=>$unsafe {
     let source=prune(from_)
-    let quantity=decimal_exact_quantity(prune(to)) and is_quantity(source) and tkind(quantity_base(source)) =? 'float_' and quantity_dimension(source) =? quantity_dimension(prune(to))
+    let target_t=prune(to)
+    let dur_t=decimal_duration_target(source target_t)
+    let quantity=decimal_exact_quantity(target_t) and is_quantity(source) and tkind(quantity_base(source)) =? 'float_' and quantity_dimension(source) =? quantity_dimension(target_t)
     let array=tkind(source) =? 'array' and not type_eq(source to) and list_compatible(source to)
-    if not array and not quantity and (tkind(source) not=? 'float_' or not bundled_rational_type(prune(to))) {return false}
-    if not array and source =? to {return false}
+    if dur_t =? 0 and not array and not quantity and (tkind(source) not=? 'float_' or not bundled_rational_type(target_t)) {return false}
+    if dur_t =? 0 and not array and source =? to {return false}
     if decimal_frame =? 0 or decimal_root() not=? decimal_frame {return false}
     if ref >=? 0 {
         let l=ref
@@ -375,6 +662,10 @@ numeric_binding_write=(from_:DecimalWord to:DecimalWord ref:DecimalWord site:Dec
             if not commit {return list_fits(site source)}
             if not list_choose(decimal_frame site DecimalWord(locals.ptr[l].name) source at) {return false}
             locals.ptr[l].type=int32(source)
+        }
+        else if dur_t not=? 0 {
+            decimal_durations[site]=dur_t
+            locals.ptr[l].type=int32(dur_t)
         } else {
             decimal_floats[site]=true
             decimal_adapted_warn(site name_of(DecimalWord(locals.ptr[l].name)))
@@ -397,6 +688,9 @@ numeric_binding_write=(from_:DecimalWord to:DecimalWord ref:DecimalWord site:Dec
     if array {
         if not list_sites.has(pos) or source =? to {return false}
         if not list_choose(0 pos name source at) {return false}
+    }
+    else if dur_t not=? 0 {
+        decimal_durations[pos]=dur_t
     } else {
         decimal_floats[pos]=true
         decimal_adapted_warn(pos name_of(name))
@@ -426,10 +720,13 @@ decimal_nested_in_frame=(f:DecimalWord):>bool=>{
 let list_global_names:dict<int64 bool>=[]
 decimal_writers_first=():>void=>$unsafe {
     let names=dict<int64 bool>()
-    loop m in modules {
+    let has_struct_fields=false
+    loop mi in [0..modules.length) {
+        let m=modules[mi]
         if m.is_prelude {continue}
         loop d in m.decls {
-            if nodes.ptr[d].kind =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and (decimal_start(DecimalWord(nodes.ptr[d].b)) or list_candidate(d)) {
+            let dk=nodes.ptr[d].kind
+            if dk =? 'vardecl' and nodes.ptr[d].nlist =? 0 and nodes.ptr[d].a =? 0 and nodes.ptr[d].b not=? 0 and not has_flag(d NF_RDONLY) and dewy_at(nodes.ptr[d].pos) and (decimal_start(DecimalWord(nodes.ptr[d].b)) or list_candidate(d)) {
                 let g=DecimalWord(nodes.ptr[d].sym)
                 if g >? 0 and globals.ptr[g].state =? 0 and DecimalWord(globals.ptr[g].decl) =? d {
                     let name=DecimalWord(nodes.ptr[d].name)
@@ -437,13 +734,26 @@ decimal_writers_first=():>void=>$unsafe {
                     if list_sites.has(nodes.ptr[d].pos) {list_global_names[name]=true}
                     dc_force_module(DecimalWord(globals.ptr[g].mod))
                     decimal_global_inits[g]=clone(DecimalWord(nodes.ptr[d].b))
+                    decimal_record_collect_names(DecimalWord(nodes.ptr[d].b))
                     decimal_watch()
                     decimal_modules[DecimalWord(globals.ptr[g].mod)]=true
                 }
             }
+            else if dk =? 'struct_' and dewy_at(nodes.ptr[d].pos) {
+                loop i in [0..nkids(d)) {
+                    let f=kid(d i)
+                    if nodes.ptr[f].a =? 0 and nodes.ptr[f].b not=? 0 and decimal_unit_tree(DecimalWord(nodes.ptr[f].b)) {
+                        decimal_field_names[DecimalWord(nodes.ptr[f].name)]=true
+                        decimal_lets += 1
+                        has_struct_fields=true
+                        decimal_modules[mi]=true
+                        decimal_watch()
+                    }
+                }
+            }
         }
     }
-    if names.length =? 0 {return}
+    if names.length =? 0 and not has_struct_fields {return}
     dc_force_all()
     let writers:array<int64>=[]
     loop m in modules {
@@ -506,7 +816,15 @@ decimal_writes=(n:DecimalWord names:dict<int64 bool>):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'assign' {
         let lhs=DecimalWord(nodes.ptr[n].a)
-        if lhs not=? 0 and nodes.ptr[lhs].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
+        if lhs not=? 0 {
+            if nodes.ptr[lhs].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
+            if nodes.ptr[lhs].kind =? 'field' {
+                if decimal_field_names.length >? 0 and decimal_field_names.has(DecimalWord(nodes.ptr[lhs].name)) {return true}
+                let cur=DecimalWord(nodes.ptr[lhs].a)
+                loop cur not=? 0 and nodes.ptr[cur].kind =? 'field' {cur=DecimalWord(nodes.ptr[cur].a)}
+                if cur not=? 0 and nodes.ptr[cur].kind =? 'ident' and names.has(DecimalWord(nodes.ptr[cur].name)) {return true}
+            }
+        }
     }
     if k =? 'ident' {return list_global_names.length >? 0 and list_global_names.has(DecimalWord(nodes.ptr[n].name)) and names.has(DecimalWord(nodes.ptr[n].name))}
     if k =? 'int_lit' or k =? 'float_lit' or k =? 'str_lit' {return false}
