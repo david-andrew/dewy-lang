@@ -1,0 +1,72 @@
+# `loop x in @xs` (live growable array) and `loop x in @it` (bound iterator) survive generic instantiation.
+
+grow_worklist = <T>(seed:T extra:T):>array<T> => {
+    let order:array<T> = [seed]
+    loop cur in @order {
+        if order.length <? 3 {
+            order.push(extra)
+        }
+    }
+    return order
+}
+
+Graph:type = <V>[
+    adj:dict<V array<V>> = []
+
+    bfs = (start:V):>array<V> => {
+        let order:array<V> = [start]
+        let seen:set<V> = set[start]
+        loop cur in @order {
+            let ns = adj.get(cur)
+            if ns is? none continue
+            loop nxt in ns {
+                if nxt not in? seen {
+                    seen.push(nxt)
+                    order.push(nxt)
+                }
+            }
+        }
+        return order
+    }
+]
+
+SkipIter:type = <T>[
+    items:array<T>
+    pos:int64<pos >=? 0> = 0
+
+    next = ():>T? => {
+        if pos >=? items.length return none
+        let v = items[pos]
+        pos += 1
+        return v
+    }
+
+    skip_one = ():>void => {
+        if pos <? items.length {
+            pos += 1
+        }
+    }
+]
+
+collect_even_positions = <T>(xs:array<T>):>array<T> => {
+    let it = SkipIter<T>[items=xs]
+    let out:array<T> = []
+    loop x in @it {
+        out.push(x)
+        it.skip_one()
+    }
+    return out
+}
+
+main = ():>void => {
+    printl("worklist int: {grow_worklist(1 2)}")
+    printl("worklist str: {grow_worklist("a" "b")}")
+
+    let g1 = Graph<string>[adj=["a"->["b" "c"] "b"->["d"] "c"->["d"]]]
+    printl("bfs str: {g1.bfs("a")}")
+    let g2 = Graph<int64>[adj=[1->[2 3] 2->[4] 3->[4]]]
+    printl("bfs int: {g2.bfs(1)}")
+
+    printl("iter int: {collect_even_positions([10 20 30 40 50])}")
+    printl("iter str: {collect_even_positions(["a" "b" "c" "d"])}")
+}
