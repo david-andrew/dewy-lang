@@ -502,11 +502,11 @@ nested patterns can combine them. `((a b)) =>` is one patterned parameter, the
 same as `([a b]) =>`; `(a b) =>` is two parameters.
 
 ```dewy
-sum = ([left right]:array<int length=2>) => left+right
+pair_sum = ([left right]:array<int length=2>) => left+right
 score = ([damage armor]:[damage:int armor:int]) => damage-armor
 make_adder = (bias:int) => (([a b]:array<int length=2>) => a+b+bias)
 
-main = () => printl(sum([20 22]))  # 42
+main = () => printl(pair_sum([20 22]))  # 42
 ```
 
 The whole parameter can have a type or default, such as `([a b]=[20 22])`.
@@ -1685,7 +1685,7 @@ bound, including when its value comes from a constant array’s known length.
 These operators support `int`, signed `int64` and unsigned `uint64`, preserving the full
 unsigned range; narrower operands retain the existing integer widening rules.
 Integer `/` produces an exact fraction; `/` with a floating operand uses floating math.
-`//` and `%` reject floating operands; `(a / b).floor()` floors a float quotient.
+`//` and `%` reject floating operands; `(a / b).floor` floors a float quotient.
 `mod(a b kind='trunc')` gives the remainder with the dividend's sign (C's `%`)
 and `kind='euclid'` a remainder that is never negative; `kind='floor'`, the
 default, is `%`. It takes `int` and `int64` operands, and a divisor proven
@@ -3203,7 +3203,7 @@ arrays, records and dictionaries. The annotation supplies context for literals:
 
 ```dewy
 let [red green blue]:array<uint8> = [255 128 0]
-const [[left] [right]]:array<array<int64 >>= [[20] [22]]
+const [[left] [right]]:array<array<int64>> = [[20] [22]]
 ```
 
 `const` patterns evaluate their source once and make every extracted binding
@@ -3213,7 +3213,7 @@ loop patterns:
 
 ```dewy
 let [x:int64 y:float64] = [20 22]
-loop [key:string score:float64] in ["red"->20 "blue"->22] { printl(score) }
+loop [key:string score:float64] in ["red"->20 "blue"->22] { printl"{key}: {score}" }
 ```
 
 Each annotation uses ordinary assignment conversions on the extracted value;
@@ -3978,7 +3978,7 @@ binding receives the next result. Upload reusable inputs once and download at
 the point where CPU code needs the result.
 
 Native Linux programs try Vulkan, then offscreen GLES; browser builds use
-WebGL 2 where available. `gpu_available()` reports whether the driver path is
+WebGL 2 where available. `gpu_available` reports whether the driver path is
 active. Otherwise—including Node and `DEWY_SOFTWARE = 1`—the same expression runs
 on the CPU. GPU functions must use shader-compatible numeric values and cannot
 capture closures or allocate managed collections. Shaders hold 32-bit words: a
@@ -4302,7 +4302,7 @@ value, a payload that is or may be `Closed`, `Canceled` or any exception is an e
 carry such a value in a record (decisions.md, batch 7). Both are blocking operations (`blocks`, so a
 `parallel` body cannot use them) and cancellation points: canceled while waiting, or
 in a canceled scope, a receive gives `Canceled` and an ordinary send gives
-`Unsent<T>` with reason `Canceled`. `c.close` closes the channel; closing again does
+`Unsent<T>` with reason `Canceled`. `c.close()` closes the channel; closing again does
 nothing. After a close, a send gives `Unsent<T>` with reason `Closed` (never a trap),
 and a receive takes what is still buffered, then gives `Closed`; tasks waiting on
 the channel wake.
@@ -4613,6 +4613,7 @@ match select(@out.reserve @stop.receive) {
     permit:Reserved<Job> => permit.send(job)
     _:bool => return
     <Closed<Reserved<Job>>> => save(job)
+    _ => return
 }
 ```
 
@@ -5512,7 +5513,7 @@ A function prefixed with `$intrinsic` declares one the compiler provides
 ## Loops, text and optional values
 
 `printl(x)` writes a value and a line break; `print(x)` writes it without one.
-`read_line()` reads the next line of standard input, without its line break. It
+`read_line` reads the next line of standard input, without its line break. It
 gives `string | Canceled | FileError | none`: `none` at the end of the input, and
 the others as a file operation's (see "Files, paths and processes"), so a loop over
 the input stops at any of them with `if line is? exception break`, after which
@@ -5526,7 +5527,7 @@ decides what the end of the input means: `input("name? ") or_throw` passes it on
 and an unhandled one reaches `main` as `error: EndOfInput`, exit 1 (its own
 `exit_code`, unless the program's errors pin that code);
 `input_int("n? ") ?? 0` gives 0 for input failures other than `Canceled`, which
-leaves the enclosing function. `read_stdin()` gives `string | FileError | Canceled`.
+leaves the enclosing function. `read_stdin` gives `string | FileError | Canceled`.
 A failed write to standard output does not stop `printl`, which stays `void`: the
 program ends with `error: could not write standard output` and exit 1. Output to a
 closed pipe (`| head`) ends the program quietly.
@@ -5537,7 +5538,7 @@ They are the prelude's shadowable names for `console.printl` and `console.print`
 `debug` (standard error; left out of release builds, its arguments unevaluated):
 
 ```dewy
-console.info("loaded {3} files")
+console.info("loaded {1 + 2} files")
 console.warn("cache is stale")
 printl("plain text on standard error" file=stderr)
 console.debug("only in debug builds")
@@ -5656,7 +5657,7 @@ let home = files.add("home")
 files.add("old.txt" files.add("drafts" home))
 let w = files.walk
 loop name in @w {
-    if name =? "drafts" { w.skip_children }
+    if name =? "drafts" { w.skip_children() }
     printl(name)   # home, drafts
 }
 ```
@@ -5946,9 +5947,10 @@ budget). Notes point at the invalidating event and at the earlier guard whose
 fact described the replaced value, and may show a *possible* witness: values
 consistent with the known bounds, never a claim about a real execution. A false
 condition reports `assertion refuted`; failed closed evaluation reports the source operation and
-compile-time call chain. Ordinary division and bounds checks remain runtime
-checks; these facts do not change their optimization.
-It never becomes a runtime check. The directive owns the comma
+compile-time call chain. Division and bounds checks use the same fact prover
+(proven ones emit no runtime check, and unproven ones are compile errors by
+default unless `$runtime_checks` or `$prototype` is active).
+An `$assert` never becomes a runtime check. The directive owns the comma
 after its condition, and `$assert(condition, "message")` is the same form.
 
 `$warn_if condition "message"`, on the line before a function declaration, is a
@@ -6256,7 +6258,7 @@ including leading/trailing newlines. Raw triple-quoted strings combine both:
 ```dewy
 let path = r"assets\textures\{name}.png"
 let caption = """He said "go".
-Next frame: {42}"""
+Next frame: {20 + 22}"""
 let pattern = r'''\w+\{item\}'''
 printl(caption)
 ```
@@ -6919,7 +6921,7 @@ audio, physics and other platform libraries come with the toolchain.
 Landscape games show a turn-sideways hint on portrait browser displays whose
 primary pointer is touch. The game continues underneath; rotating to landscape
 removes the hint. Call `sideways_hint(false)` for a layout that supports either
-orientation, using `visible_rect()` to position content in the available space.
+orientation, using `visible_rect` to position content in the available space.
 Native windows and browser displays with a fine primary pointer show no hint.
 
 `camera3d(position target up=direction)` rolls a 3D camera by changing its up
@@ -6935,7 +6937,7 @@ steps, and mouse/touch dragging. Once pressed, a slider keeps its drag until
 release even outside its bounds; crossing another control does not transfer it.
 `hud_slider(rect value low high step=0.0 label="")` places the same kind of
 control directly in a HUD. A zero step gives continuous dragging, and descending
-ranges work too. `ui_style = ui_light_style()` supplies a light-background theme.
+ranges work too. `ui_style = ui_light_style` supplies a light-background theme.
 The [pendulum example](../examples/controls.dewy) combines these
 controls with Greek letters, superscripts and mathematical symbols from the
 bundled font, including `θ`, `π`, `√`, `≈`, `≤`, `∞`, `x₀` and `m/s²`.
@@ -7018,9 +7020,8 @@ simulated link with adjustable latency, jitter and loss. Its
 [model](../examples/rollback_model.dewy) shows session construction,
 `play`, outgoing packets and delivery using Dewy records and COW arrays.
 
-This remains a developing subset of Dewy. Exact fixed-width arithmetic and the
-no-traps default are decided but not built yet (see "Directives"), and general
-structural conversions have not been recreated.
+This remains a developing subset of Dewy; general structural conversions have
+not been recreated yet.
 
 An executable’s `main` returns `void` or the errors that reach it (see
 [Errors as values](#errors-as-values)); other result types are diagnosed.
