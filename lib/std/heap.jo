@@ -18,31 +18,48 @@ push[T] = (h: mut Heap[T], x: T, priority: f64):
     h.items.push(x)
     h.keys.push(priority)
     i = h.keys.len() - 1
-    loop i > 0:
-        p = (i - 1) / 2
-        if h.keys[p] <= h.keys[i]: break
-        __heap_swap(h, i, p)
+    if i == 0: return
+    kp = __permutable_data(h.keys)
+    p = (i - 1) >> 1
+    if not (priority < kp[p]): return
+    ip = __permutable_data(h.items)
+    loop true:
+        kp[i] = kp[p]
+        ip[i] = ip[p]
         i = p
+        if i == 0: break
+        p = (i - 1) >> 1
+        if not (priority < kp[p]): break
+    kp[i] = priority
+    ip[i] = x
 
 # take out the value with the least priority (the heap must not be empty)
 pop[T] = (h: mut Heap[T]) -> T:
-    if h.items.len() == 0: panic("pop from an empty Heap (check that it contains an element first)")
-    top = h.items[0]
-    last = h.items.len() - 1
-    __heap_swap(h, 0, last)
-    h.items.pop()
-    h.keys.pop()
-    n = last
+    n = h.items.len()
+    if n == 0: panic("pop from an empty Heap (check that it contains an element first)")
+    k = h.keys.pop()
+    v = h.items.pop()
+    n -= 1
+    if n == 0: return v
+    kp = __permutable_data(h.keys)
+    ip = __permutable_data(h.items)
+    top = ip[0]
     i = 0
     loop true:
         l = 2 * i + 1
+        if l >= n: break
         r = l + 1
-        m = i
-        if l < n and h.keys[l] < h.keys[m]: m = l
-        if r < n and h.keys[r] < h.keys[m]: m = r
-        if m == i: break
-        __heap_swap(h, i, m)
+        m = l
+        mk = kp[l]
+        if r < n and kp[r] < mk:
+            m = r
+            mk = kp[r]
+        if not (mk < k): break
+        kp[i] = mk
+        ip[i] = ip[m]
         i = m
+    kp[i] = k
+    ip[i] = v
     top
 
 # the value pop would take out, and its priority (the heap must not be empty)
@@ -57,12 +74,3 @@ len[T] = (h: Heap[T]) -> int: h.items.len()
 clear[T] = (h: mut Heap[T]):
     h.items.clear()
     h.keys.clear()
-
-__heap_swap[T] = (h: mut Heap[T], a: int, b: int):
-    if a == b: return
-    t = h.items[a]
-    h.items[a] = h.items[b]
-    h.items[b] = t
-    k = h.keys[a]
-    h.keys[a] = h.keys[b]
-    h.keys[b] = k

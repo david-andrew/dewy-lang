@@ -46,9 +46,10 @@ let sra_slots:ptr<SraSlot>=$unsafe (uint64(0) as ptr<SraSlot>)
 let sra_lanes:ptr<SraLane>=$unsafe (uint64(0) as ptr<SraLane>)
 let sra_nv:int64=0
 let sra_ok_count:SraWord=0
+let sra_lshift:SraWord=2
 
 sra_workspace=(nv:int64 ns:int64):>void=>$unsafe {
-    let lanes=int64(SraWord(ns) * 4)
+    let lanes=int64(SraWord(ns) << (sra_lshift & 63))
     if sra_value_storage.length <? nv {sra_value_storage.resize(nv); sra_values=sra_value_storage.ptr}
     if sra_slot_storage.length <? ns {sra_slot_storage.resize(ns); sra_slots=sra_slot_storage.ptr}
     if sra_lane_storage.length <? lanes {sra_lane_storage.resize(lanes); sra_lanes=sra_lane_storage.ptr}
@@ -72,10 +73,11 @@ sra_lane_use=(s:SraWord off:SraWord bytes:SraWord k:SraWord):>bool=>$unsafe {
     let width=sra_slots[s].width
     let shift=sra_shift(width) & 63
     let size=SraWord(ir.slot_size.ptr[s])
-    if size >> shift >? 4 {return false}
+    let max_lanes:SraWord=if width =? 8 {SraWord(1) << (sra_lshift & 63)} else {4}
+    if size >> shift >? max_lanes {return false}
     if k =? 1 and width <? 4 {return false}
     if off <? 0 or off & (width - 1) not=? 0 or bytes & (width - 1) not=? 0 or off + bytes >? size {return false}
-    let first=s * 4 + (off >> shift)
+    let first=(s << (sra_lshift & 63)) + (off >> shift)
     loop i in [0..(bytes >> shift)) {
         if k not=? 0 {
             let j=first + i
@@ -103,7 +105,7 @@ sra_find=(@parent:array<SraWord> j0:SraWord):>SraWord=>$unsafe {
 
 sra_lane_first=(v:SraWord):>SraWord=>$unsafe {
     let slot=SraWord(sra_values[v].slot)
-    slot * 4 + (SraWord(sra_values[v].offset) >> (sra_shift(sra_slots[slot].width) & 63))
+    (slot << (sra_lshift & 63)) + (SraWord(sra_values[v].offset) >> (sra_shift(sra_slots[slot].width) & 63))
 }
 sra_lane_count=(s:SraWord):>SraWord=>$unsafe {SraWord(ir.slot_size.ptr[s]) >> (sra_shift(sra_slots[s].width) & 63)}
 
@@ -113,7 +115,8 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
         if code[pos].op =? 'copy' {copies.push(pos)}
     }
     if copies.length =? 0 {return}
-    let n=ns * 4
+    let lsh=sra_lshift & 63
+    let n=ns << lsh
     let parent=fill(SraWord(0) int64(n))
     loop j in [0..n) {parent[j]=j}
     let flags=fill(SraWord(0) int64(n)) # at a class root: 1 float, 2 integer, 4 reaches memory
@@ -144,7 +147,7 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
     loop s in [0..ns) {
         if not sra_slots[s].ok {continue}
         loop i in [0..sra_lane_count(s)) {
-            let j=s * 4 + i
+            let j=(s << lsh) + i
             let r=sra_find(@parent j)
             flags[r]=flags[r] | sra_lanes[j].kind
             next[j]=head[r]
@@ -156,26 +159,28 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
     let work:array<SraWord>=[]
     loop s in [0..ns) {
         if not sra_slots[s].ok {continue}
-        loop i in [0..sra_lane_count(s)) {
-            let f=flags[sra_find(@parent s * 4 + i)]
-            if f & 4 not=? 0 and (f & 3 =? 0 or f & 3 =? 3) {
-                work.push(s)
-                break
-            }
+        let nlanes=sra_lane_count(s)
+        let int_lanes:SraWord=0
+        let reject=false
+        loop i in [0..nlanes) {
+            let f=flags[sra_find(@parent (s << lsh) + i)]
+            if f & 4 not=? 0 and (f & 3 =? 0 or f & 3 =? 3) {reject=true; break}
+            if f & 3 not=? 1 {int_lanes += 1}
         }
+        if reject or (nlanes >? 4 and int_lanes >? 4) {work.push(s)}
     }
     loop work.length >? 0 {
         let s=work.pop()
         if not sra_slots[s].ok {continue}
         sra_slots[s].ok=false
         loop i in [0..sra_lane_count(s)) {
-            let r=sra_find(@parent s * 4 + i)
+            let r=sra_find(@parent (s << lsh) + i)
             if flags[r] & 4 not=? 0 {continue}
             flags[r]=flags[r] | 4
             if flags[r] & 3 =? 1 or flags[r] & 3 =? 2 {continue}
             let j=head[r]
             loop j >=? 0 {
-                work.push(j >> 2)
+                work.push(j >> lsh)
                 j=next[j]
             }
         }
@@ -183,7 +188,7 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
     loop s in [0..ns) {
         if not sra_slots[s].ok {continue}
         loop i in [0..sra_lane_count(s)) {
-            let lane=s * 4 + i
+            let lane=(s << lsh) + i
             let f=flags[sra_find(@parent lane)] & 3
             if sra_lanes[lane].kind =? 0 and (f =? 1 or f =? 2) {sra_lanes[lane].kind=f}
         }
@@ -193,7 +198,7 @@ sra_copy_kinds=(code:ptr<Ins> pending:array<int64> ns:SraWord):>void=>$unsafe {
 sra_is_p=(v:SraWord):>bool=>$unsafe {v >=? 0 and v <? sra_nv and sra_values[v].slot >=? 0 and sra_slots[SraWord(sra_values[v].slot)].ok}
 sra_lane_of=(v:SraWord i:SraWord):>SraWord=>$unsafe {
     let slot=SraWord(sra_values[v].slot)
-    sra_lanes[slot * 4 + (SraWord(sra_values[v].offset) >> (sra_shift(sra_slots[slot].width) & 63)) + i].reg
+    sra_lanes[(slot << (sra_lshift & 63)) + (SraWord(sra_values[v].offset) >> (sra_shift(sra_slots[slot].width) & 63)) + i].reg
 }
 
 # Definition updates are O(removed + emitted operations), with no rebuild.
@@ -364,11 +369,13 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
         if sra_loop_only and not sra_slots[s].in_loop and sra_slots[s].has_load {sra_slots[s].ok=false}
         let size=SraWord(sizes[s])
         let width=sra_slots[s].width
-        if size & (width - 1) not=? 0 or size >> (sra_shift(width) & 63) >? 4 {sra_slots[s].ok=false}
+        let max_lanes:SraWord=if width =? 8 and sra_slots[s].in_loop {8} else {4}
+        if size & (width - 1) not=? 0 or size >> (sra_shift(width) & 63) >? max_lanes {sra_slots[s].ok=false}
         if sra_slots[s].ok {any=true}
     }
     if not any {return}
-    loop lane in [0..SraWord(ns) * 4) {sra_lanes[lane].kind=0}
+    let lsh=sra_lshift & 63
+    loop lane in [0..(SraWord(ns) << lsh)) {sra_lanes[lane].kind=0}
     let pp=sra_pending_p
     loop pi in [0..pending_n) {
         let pos=pp[pi]
@@ -430,8 +437,16 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
     loop s in [0..ns) {
         if not sra_slots[s].ok {continue}
         let width=sra_slots[s].width
-        loop i in [0..(SraWord(sizes[s]) >> (sra_shift(width) & 63))) {
-            let lane=SraWord(s) * 4 + i
+        let nlanes=SraWord(sizes[s]) >> (sra_shift(width) & 63)
+        if nlanes >? 4 {
+            let int_lanes:SraWord=0
+            loop i in [0..nlanes) {
+                if sra_lanes[(SraWord(s) << lsh) + i].kind not=? 1 {int_lanes += 1}
+            }
+            if int_lanes >? 4 {sra_slots[s].ok=false; continue}
+        }
+        loop i in [0..nlanes) {
+            let lane=(SraWord(s) << lsh) + i
             let ty=if sra_lanes[lane].kind =? 1 {if width =? 8 {VF} else {VS}} else {VI}
             sra_lanes[lane].reg=SraWord(vreg(ty))
             any=true
@@ -557,7 +572,7 @@ sra_rewrite=(code:ptr<Ins> count:int64 nv:int64 ns:int64 pending_n:int64):>void=
                     let item=SraWord(args[a + k])
                     if item & 1 =? 0 and sra_slots[item >> 1].ok {
                         let s=item >> 1
-                        loop i in [0..(SraWord(sizes[s]) >> (sra_shift(sra_slots[s].width) & 63))) {sra_zero_lane(@out sra_lanes[s * 4 + i].reg)}
+                        loop i in [0..(SraWord(sizes[s]) >> (sra_shift(sra_slots[s].width) & 63))) {sra_zero_lane(@out sra_lanes[(s << lsh) + i].reg)}
                     }
                 }
             }
@@ -581,10 +596,14 @@ o_sra=():>void=>$unsafe {
     if ns =? 0 {return}
     let sizes=ir.slot_size.ptr
     let has_small=false
+    let has_large=false
     loop slot in [0..ns) {
-        if sizes[slot] <=? 32 {has_small=true; break}
+        let sz=sizes[slot]
+        if sz <=? 32 {has_small=true}
+        else if sz <=? 64 and (sz & 7) =? 0 {has_small=true; has_large=true}
     }
     if not has_small {return}
+    sra_lshift=if has_large {3} else {2}
     opt_sra_counted=true
     let code=ir.code.ptr
     let count=ir.code.length
@@ -621,7 +640,8 @@ o_sra=():>void=>$unsafe {
             rd[0].defpos=SraI32(pos)
             if op =? 'slot' {
                 let s=SraWord(ins[0].a)
-                if sizes[s] <=? 32 {
+                let sz=sizes[s]
+                if sz <=? 32 or (sz <=? 64 and (sz & 7) =? 0) {
                     roots_n=sra_push_root(roots_n pos)
                     if rd[0].ndef =? 1 {sv[d].slot=SraI32(s); sv[d].offset=0}
                     else {sv[d].slot=-1}
@@ -661,12 +681,12 @@ o_sra=():>void=>$unsafe {
         } else {sv[d].slot=-1}
     }
     if sra_ok_count =? 0 {return}
-    if sra_loop_only and sra_ctl_cap <? 64 {sra_grow_ctl()}
+    let track_loop=sra_loop_only or has_large
+    if track_loop and sra_ctl_cap <? 64 {sra_grow_ctl()}
     let ctl_p=sra_ctl_p
     let ctl_cap=sra_ctl_cap
     let ctl_n:int64=0
     let loop_depth:int64=0
-    let track_loop=sra_loop_only
     let pending_n:int64=0
     ins=code
     pos=0

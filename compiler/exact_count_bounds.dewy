@@ -5,7 +5,7 @@ from p"checker_types.dewy" import (tb_prim_hi)
 from p"expression_types.dewy" import (ntype)
 
 from p"ast.jo" import (NF_U64 has_flag kid nkids nodes)
-from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_EXPOSED LF_MUTPARAM LF_PARAM LF_SHARED LF_VALUECAP fns globals lib_dir locals)
+from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAPTURED LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARAM LF_PARTBORROW LF_RESIZED LF_SHARED LF_VALUECAP fns globals lib_dir locals)
 from p"checker_constant_queries.dewy" import (sa_fits)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"checks_assign_hooks.dewy" import (block_value)
@@ -186,7 +186,7 @@ ecb_call=(n:CountWord):>FactBound=>$unsafe {
     let d=CountWord(fns.ptr[f].decl)
     if d >? 0 {
         let rt=CountWord(fns.ptr[f].ret)
-        if rt =? T_MATH_INT or (rt >? CountWord(tb_prim_hi) and prune(rt) =? T_MATH_INT) {
+        if rt =? T_MATH_INT or (rt <=? CountWord(tb_prim_hi) and is_int(rt)) or (rt >? CountWord(tb_prim_hi) and is_int(prune(rt))) {
         let mp=files.ptr[pos_file(nodes.ptr[d].pos)].path
         if (mp as array<uint8>).length =? (lib_dir as array<uint8>).length + 12 and starts_with(mp lib_dir) and ends_with(mp "/math_int.jo") {
         let name=name_of(CountWord(nodes.ptr[d].name))
@@ -208,8 +208,14 @@ ecb_call=(n:CountWord):>FactBound=>$unsafe {
                 }
             } else {
                 let arg1=kid(n 1)
+                let k1:CountWord=-1
                 if nodes.ptr[arg1].kind =? 'int_lit' and not has_flag(arg1 NF_U64) and nodes.ptr[arg1].ival >=? 0 {
-                    let k1=CountWord(nodes.ptr[arg1].ival)
+                    k1=CountWord(nodes.ptr[arg1].ival)
+                } else if nodes.ptr[arg1].kind =? 'ident' {
+                    let kb=exact_count_bound(arg1)
+                    if not kb.wide and kb.lo >=? 0 and kb.lo =? kb.hi {k1=CountWord(kb.lo)}
+                }
+                if k1 >=? 0 {
                     if name =? "__floor_mod_pow2" {out=FactBound(0 k1)}
                     else if name =? "__floor_mod" and k1 >? 0 {out=FactBound(0 k1 - 1)}
                     else if name =? "__floor_div_pow2" {
@@ -220,10 +226,13 @@ ecb_call=(n:CountWord):>FactBound=>$unsafe {
                         }
                     } else if name =? "__floor_div" and k1 >? 0 {
                         let a=exact_count_bound(kid(n 0))
-                        if not a.wide and a.lo >? FACT_MIN {
-                            let qlo=if a.lo >=? 0 {a.lo // k1} else {-((-a.lo - 1) // k1 + 1)}
-                            let qhi=if a.hi >=? 0 {a.hi // k1} else {-((-a.hi - 1) // k1 + 1)}
-                            out=FactBound(qlo qhi)
+                        if not a.wide {
+                            if k1 =? 1 {out=a}
+                            else {
+                                let qlo:CountWord=if a.lo >=? 0 {CountWord(a.lo) // k1} else if a.lo =? FACT_MIN {-(FACT_MAX // k1 + 1)} else {-((-CountWord(a.lo) - 1) // k1 + 1)}
+                                let qhi:CountWord=if a.hi >=? 0 {CountWord(a.hi) // k1} else if a.hi =? FACT_MIN {-(FACT_MAX // k1 + 1)} else {-((-CountWord(a.hi) - 1) // k1 + 1)}
+                                out=FactBound(qlo qhi)
+                            }
                         }
                     }
                 }
@@ -272,9 +281,19 @@ ecb_binary=(n:CountWord):>FactBound=>$unsafe {
     else if op =? 'slash' {
         let a=exact_count_bound(CountWord(nodes.ptr[n].a))
         let b=exact_count_bound(CountWord(nodes.ptr[n].b))
+        # Exact floor-division bounds for positive constant divisor k >= 1 (including a.lo == FACT_MIN).
+        if not a.wide and not b.wide and b.lo >? 0 and b.lo =? b.hi {
+            let k=CountWord(b.lo)
+            if k =? 1 {out=a}
+            else {
+                let qlo:CountWord=if a.lo >=? 0 {CountWord(a.lo) // k} else if a.lo =? FACT_MIN {-(FACT_MAX // k + 1)} else {-((-CountWord(a.lo) - 1) // k + 1)}
+                let qhi:CountWord=if a.hi >=? 0 {CountWord(a.hi) // k} else if a.hi =? FACT_MIN {-(FACT_MAX // k + 1)} else {-((-CountWord(a.hi) - 1) // k + 1)}
+                out=FactBound(qlo qhi)
+            }
+        }
         # Division by zero has its own obligation. For every nonzero
         # integer divisor, floor division is bounded by |a| + 1.
-        if not a.wide and a.lo >? FACT_MIN and a.hi <? FACT_MAX {
+        else if not a.wide and a.lo >? FACT_MIN and a.hi <? FACT_MAX {
             let magnitude:CountWord=max(abs(a.lo) abs(a.hi))
             if magnitude <? FACT_MAX {out=FactBound(-magnitude - 1 magnitude + 1)}
             if not b.wide and b.lo >? 0 and a.lo >=? 0 {out=FactBound(0 a.hi)}
@@ -339,6 +358,52 @@ ecb_other=(n:CountWord t:CountWord):>FactBound=>$unsafe {
         if rk =? 'str_' {return FactBound(0 281474976710655)}
         return out
     }
+    if k =? 'intrinsic' and nodes.ptr[n].aux =? int32(int64(IN.fixed_abs)) and nkids(n) =? 1 {
+        let a=exact_count_bound(kid(n 0))
+        if not a.wide and a.lo >? FACT_MIN {
+            let lo_abs=abs(a.lo)
+            let hi_abs=abs(a.hi)
+            let lo_out=if a.lo <=? 0 and a.hi >=? 0 {0} else {min(lo_abs hi_abs)}
+            return FactBound(lo_out max(lo_abs hi_abs))
+        }
+        return out
+    }
+    if k =? 'index' {
+        let base=CountWord(nodes.ptr[n].a)
+        if base >? 0 and nodes.ptr[base].kind =? 'ident' {
+            let ax=nodes.ptr[base].aux
+            let init:CountWord=0
+            if ax =? int32(1) {
+                let l=CountWord(nodes.ptr[base].sym)
+                let flags=CountWord(locals.ptr[l].flags)
+                if flags & (LF_ASSIGNED | LF_RESIZED | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED | LF_PARTBORROW | LF_OWNERBORROW) =? 0 and l <? exact_initializers.length and exact_initializers[l] >? 0 {
+                    init=exact_initializers[l]
+                }
+            } else if ax =? int32(2) {
+                let g=CountWord(nodes.ptr[base].sym)
+                if readonly_global(g) and not globals.ptr[g].exposed {
+                    init=CountWord(nodes.ptr[CountWord(globals.ptr[g].decl)].b)
+                }
+            }
+            if init >? 0 and nodes.ptr[init].kind =? 'array' {
+                let ne=nkids(init)
+                if ne >? 0 and ne <=? 32 {
+                    let lo:CountWord=FACT_MAX
+                    let hi:CountWord=FACT_MIN
+                    let ok=true
+                    loop i in [0..ne) {
+                        let elem=kid(init i)
+                        let eb=exact_count_bound(elem)
+                        if eb.wide {ok=false; break}
+                        if eb.lo <? lo {lo=eb.lo}
+                        if eb.hi >? hi {hi=eb.hi}
+                    }
+                    if ok and lo <=? hi {return FactBound(lo hi)}
+                }
+            }
+        }
+        return out
+    }
     out
 }
 
@@ -382,9 +447,10 @@ exact_count_bound=(n:CountWord):>FactBound=>$unsafe {
         }
     } else if k =? 'call' {
         if nodes.ptr[n].aux not=? 0 or nodes.ptr[n].sym <=? 0 {return ecb_wide_type(n)}
-        let rt=CountWord(fns.ptr[CountWord(nodes.ptr[n].sym)].ret)
-        if rt not=? T_MATH_INT and rt <=? CountWord(tb_prim_hi) {return ecb_wide_type(n)}
-    } else if k not=? 'binary' and k not=? 'conv' and k not=? 'unary' and k not=? 'block' and k not=? 'if_' and k not=? 'intrinsic' {
+        let f=CountWord(nodes.ptr[n].sym)
+        let rt=CountWord(fns.ptr[f].ret)
+        if rt not=? T_MATH_INT and rt <=? CountWord(tb_prim_hi) and (not is_int(rt) or fns.ptr[f].params.length >? 2) {return ecb_wide_type(n)}
+    } else if k not=? 'binary' and k not=? 'conv' and k not=? 'unary' and k not=? 'block' and k not=? 'if_' and k not=? 'intrinsic' and k not=? 'index' {
         return ecb_wide_type(n)
     }
     if exact_count_bounds.length =? 0 and ecb_used >? 0 {ecb_clear()}

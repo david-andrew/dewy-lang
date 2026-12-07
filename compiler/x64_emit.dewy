@@ -6183,6 +6183,19 @@ x_emit_eq=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
                 fused_cc=if cm =? 1 {cc} else {icc_for(swap_icmp(op))}
                 return
             }
+            if cmp_load <? 0 and (op =? 'eq' or op =? 'ne') and ((vloc[bb] =? LOC_CONST and vcval[bb] =? (-9223372036854775807 - 1) and vloc[a] not=? LOC_CONST) or (vloc[a] =? LOC_CONST and vcval[a] =? (-9223372036854775807 - 1) and vloc[bb] not=? LOC_CONST)) {
+                let rv=if vloc[bb] =? LOC_CONST {a} else {bb}
+                let ra=reg_of(rv  RAX)
+                x_branch_pos=p1
+                if ra_on {cmp_branch_pad(10)}
+                rex(true  0  0  ra  false)
+                b(0x83)
+                modrr(7  ra)
+                b(1)
+                x_branch_pos=-1
+                fused_cc=if op =? 'eq' {0} else {1}
+                return
+            }
             let had_cl=cmp_load >=? 0
             x_branch_pos=p1
             cmp_ops(a  bb  true)
@@ -6458,6 +6471,10 @@ x_emit_f2i=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
     b(0x0F)
     b(0x2C)
     modrr(r  xa)
+    if ins[0].c not=? 0 {
+        st(d  r)
+        return
+    }
     # cvttsd2si gives INT64_MIN when out of range; `cmp r, 1` overflows only for that value
     rex(true  0  0  r  false)
     b(0x83)

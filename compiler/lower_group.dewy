@@ -31,7 +31,7 @@ from p"checks_thin.dewy" import (jd mutable_loop_syntax readonly_global)
 from p"ir.jo" import (A_RC1 M_FLOAT M_SIGNED VF VI VOP_SPLAT_B VOP_SPLAT_C VS dbg_on ir ir_cold mulh_ok)
 from p"ast.jo" import (NF_COMPREHENSION NF_EXTERN NF_GENERIC NF_GLOBAL NF_INBOUNDS NF_INDEX_CAPTURED NF_INCLUSIVE NF_MUT NF_RELOOKUP NF_STEP NF_STMT NF_U64 NF_UNSCOPED has_flag kid kid2 kids lists mk nkids nkids2 nodes)
 from p"ir_types.dewy" import (Op)
-from p"types.jo" import (T_F32 T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
+from p"types.jo" import (T_F32 T_FLOAT T_I32 T_INT T_MAT4 T_MATH_INT T_NEVER T_RANGE T_STR T_U64 T_U8 T_VEC4 T_VOID fields is_int is_union is_vec prune ptr_size structs targ telem tkind ts_dewy tsize type_eq types union_members variants)
 from p"type_ops.dewy" import (fixed_len int_policy is_managed layout math_optional mk_array mk_box ptr_optional secret_repr type_has_fn type_str union_holder union_index)
 from p"checker_tokens.dewy" import (Tok)
 from p"checked_eval.dewy" import (cx_token_values)
@@ -68,7 +68,7 @@ from p"exact_loop_ops.dewy" import (exm_declaration exm_fresh_array exm_store)
 from p"exact_reset_loop.jo" import (exr_call_target)
 from p"exact_reset_walks.dewy" import (exr_loop)
 from p"floats.jo" import (ff_checks_any float_keys_any)
-from p"float_ops.dewy" import (float_check float_int_guard float_key_check float_to_u64)
+from p"float_ops.dewy" import (float_check float_int_guard float_key_check float_to_i64_checked float_to_u64)
 from p"fused.jo" import (fused_on)
 from p"fused_ops.dewy" import (fz_note)
 from p"math_lower.jo" import (math_static_regs math_word_captures math_word_regs)
@@ -97,6 +97,7 @@ from p"ir_builders.dewy" import (e_addi e_bin e_brtable e_call e_call0 e_call1 e
 from p"arena_ops.dewy" import (arena_gen_promote)
 from p"arena.jo" import (arena_runtime_ready)
 from p"math_ops.dewy" import (gen_math_for math_accumulator_for math_binary math_call math_compare math_count math_default_formatter math_float_binary math_local_is math_low_word math_pack_word math_proven_word math_reset_local_decl math_shift math_shift_count math_signed math_static_bits math_static_local_decl math_static_narrow math_static_value math_sum_compare math_word math_word_expr math_word_helper math_word_local_decl math_word_range)
+from p"exact_count_bounds.dewy" import (exact_count_bound)
 from p"member_ops.dewy" import (member_lower_block member_lower_text)
 from p"parallel_ops.dewy" import (parallel_scalar_decl parallel_scalar_length parallel_scalar_read)
 from p"effect_contracts.dewy" import (callable_base)
@@ -1054,8 +1055,14 @@ gen_constant_floor=(n:LGWord):>LGWord=>$unsafe {
     if name not=? "__floor_mod" and name not=? "__floor_div" and name not=? "__floor_mod_pow2" and name not=? "__floor_div_pow2" {return -1}
     if files.ptr[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/std/date.jo" and files.ptr[pos_file(nodes.ptr[d].pos)].path not=? "{lib_dir}/math_int.jo" {return -1}
     let b=kid(n 1)
-    if nodes.ptr[b].kind not=? 'int_lit' or has_flag(b NF_U64) {return -1}
-    let divisor=nodes.ptr[b].ival
+    let divisor:LGWord=-1
+    if nodes.ptr[b].kind =? 'int_lit' {
+        if has_flag(b NF_U64) {return -1}
+        divisor=nodes.ptr[b].ival
+    } else if nodes.ptr[b].kind =? 'ident' {
+        let kb=exact_count_bound(b)
+        if not kb.wide and kb.lo =? kb.hi {divisor=kb.lo} else {return -1}
+    } else {return -1}
     if name =? "__floor_div_pow2" {
         if divisor <? 0 or divisor >=? 64 {return -1}
     }
@@ -1063,16 +1070,24 @@ gen_constant_floor=(n:LGWord):>LGWord=>$unsafe {
         if divisor <? 0 {return -1}
     }
     else if divisor <=? 0 {return -1}
-    # The other operand is a pure literal, so source order still evaluates the
+    # The other operand is a pure literal or constant ident, so source order still evaluates the
     # dividend exactly once, even when the result simplifies to zero or itself.
     let a=gen_expr(kid(n 0)).v
-    let constant=e_iconst(divisor)
     if name =? "__floor_div_pow2" {
         let shift_op=if t =? T_U64 {Op.shru} else {Op.shrs}
-        return e_bin(shift_op VI a constant)
+        return e_bin(shift_op VI a e_iconst(divisor))
     }
-    if name =? "__floor_mod_pow2" {return e_bin('and_' VI a constant)}
+    if name =? "__floor_mod_pow2" {return e_bin('and_' VI a e_iconst(divisor))}
     let modulo=name =? "__floor_mod"
+    if (divisor & (divisor - 1)) =? 0 {
+        if modulo {return e_bin('and_' VI a e_iconst(divisor - 1))}
+        let sh:LGWord=0
+        let d:LGWord=divisor
+        loop d >? 1 {d=d >> 1; sh += 1}
+        let shift_op=if t =? T_U64 {Op.shru} else {Op.shrs}
+        return e_bin(shift_op VI a e_iconst(sh))
+    }
+    let constant=e_iconst(divisor)
     let op=if modulo {if t =? T_U64 {Op.remu} else {Op.rems}} else {if t =? T_U64 {Op.divu} else {Op.divs}}
     let value=e_bin(op VI a constant)
     if t =? T_U64 {return value}
@@ -3609,10 +3624,15 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
             sg=types.ptr[to].sign
         # (Dewy keeps the value: NaN and out-of-range values are checked, not saturated)
         }
-        if dewy_at(nodes.ptr[e].pos) and float_int_guard(e v ft to) {
-            if bits =? 64 and not sg {return V(float_to_u64(v ft) false)}
-            emit('f2i' ft d v 0 0 0);
-            return V(norm(d to) false)
+        if dewy_at(nodes.ptr[e].pos) {
+            if sg and bits =? 64 and float_to_i64_checked(e v ft to d) {
+                return V(d false)
+            }
+            if float_int_guard(e v ft to) {
+                if bits =? 64 and not sg {return V(float_to_u64(v ft) false)}
+                emit('f2i' ft d v 0 1 0);
+                return V(norm(d to) false)
+            }
         }
         if bits =? 64 and not sg {
             # at 2^63 and above (no i64 holds them): convert v - 2^63 and set the top bit
@@ -4149,6 +4169,10 @@ lg_classify_call=(f:LGWord):>int8=>$unsafe {
                 }
             } else if c0 =? 101 and nlen =? 9 and name =? "ends_with" and fns.ptr[f].params.length =? 2 {
                 if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/str.jo") {res=int8(6)}
+            } else if fns.ptr[f].params.length =? 1 and fns.ptr[f].ptypes[0] =? T_FLOAT and fns.ptr[f].ret =? T_FLOAT and ((c0 =? 102 and nlen =? 5 and name =? "floor") or (c0 =? 99 and nlen =? 4 and name =? "ceil") or (c0 =? 116 and nlen =? 5 and name =? "trunc")) {
+                if path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/math.jo") {
+                    res=if c0 =? 102 {int8(14)} else if c0 =? 99 {int8(15)} else {int8(16)}
+                }
             } else if tb_packed_seen {
                 if name =? "count" and fns.ptr[f].params.length =? 2 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/std/dewy.jo") {res=int8(7)}
                 else if name =? "index_of" and fns.ptr[f].params.length =? 2 and path_eq_lib(files.ptr[pos_file(nodes.ptr[d].pos)].path lib_dir "/core/array.jo") {res=int8(10)}
@@ -4300,6 +4324,9 @@ gen_value_call=(e:LGWord):>Val=>$unsafe {
             } else if ck >=? int8(7) and ck <=? int8(13) {
                 let pr=gen_packed_call(e ck)
                 if pr.v >=? 0 {return if ck =? int8(11) or ck =? int8(12) {V(-1 false)} else {pr}}
+            } else if ck >=? int8(14) and ck <=? int8(16) and nkids(e) =? 1 {
+                let fop:Op=if ck =? int8(14) {'ffloor'} else if ck =? int8(15) {'fceil'} else {'ftrunc'}
+                return V(e_un(fop VF gen_expr(kid(e 0)).v) false)
             }
         }
         let fn_p=fns.ptr + sym

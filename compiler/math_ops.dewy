@@ -739,10 +739,18 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
             endc();
             return result
         }
-        let a=if helper =? 1 {math_low_word(kid(e 0))} else {math_word_expr(kid(e 0))}
-        let b=e_iconst(nodes.ptr[kid(e 1)].ival)
-        if helper =? 1 {return e_bin('and_' VI a b)}
-        if helper =? 2 {return e_bin('shrs' VI a b)}
+        let a=if helper =? 1 or helper =? 8 {math_low_word(kid(e 0))} else {math_word_expr(kid(e 0))}
+        let kv=math_const_nonneg(kid(e 1))
+        if helper =? 1 {return e_bin('and_' VI a e_iconst(kv))}
+        if helper =? 8 {return e_bin('and_' VI a e_iconst(kv - 1))}
+        if helper =? 2 {return e_bin('shrs' VI a e_iconst(kv))}
+        if helper =? 9 {
+            let sh:MathWord=0
+            let d:MathWord=kv
+            loop d >? 1 {d=d >> 1; sh += 1}
+            return e_bin('shrs' VI a e_iconst(sh))
+        }
+        let b=e_iconst(kv)
         if positive_bound(kid(e 0) true) >=? 0 {
             return e_bin((if helper =? 3 {Op.remu} else {Op.divu}) VI a b)
         }
@@ -781,6 +789,18 @@ math_word_expr=(e:MathWord):>int64=>$unsafe {
     if exact_small_math(e) >=? 0 {return math_untag(value)}
     return math_signed(value)
 }
+math_const_nonneg=(b:MathWord):>int64=>$unsafe {
+    let k=nodes.ptr[b].kind
+    if k =? 'int_lit' {
+        if has_flag(b NF_U64) or nodes.ptr[b].ival <? 0 {return -1}
+        return nodes.ptr[b].ival
+    }
+    if k =? 'ident' {
+        let kb=exact_count_bound(b)
+        if not kb.wide and kb.lo >=? 0 and kb.lo =? kb.hi {return kb.lo}
+    }
+    return -1
+}
 math_word_helper=(e:MathWord):>int64=>$unsafe {
     if nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 {return 0}
     let na=nkids(e)
@@ -801,12 +821,14 @@ math_word_helper=(e:MathWord):>int64=>$unsafe {
         if math_proven_word(kid(e 0)) and math_proven_word(kid(e 1)) {return if name =? "min" {5} else {6}}
         return 0
     }
-    let b=kid(e 1)
-    if nodes.ptr[b].kind not=? 'int_lit' or nodes.ptr[b].ival <? 0 or has_flag(b NF_U64) {return 0}
+    let kv=math_const_nonneg(kid(e 1))
+    if kv <? 0 {return 0}
     if name =? "__floor_mod_pow2" {return 1}
+    if name =? "__floor_mod" and kv >? 0 and (kv & (kv - 1)) =? 0 {return 8}
     if not math_proven_word(kid(e 0)) {return 0}
     if name =? "__floor_div_pow2" {return 2}
-    if nodes.ptr[b].ival =? 0 {return 0}
+    if kv =? 0 {return 0}
+    if name =? "__floor_div" and (kv & (kv - 1)) =? 0 {return 9}
     if name =? "__floor_mod" {return 3}
     if name =? "__floor_div" {return 4}
     return 0

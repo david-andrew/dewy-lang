@@ -7,7 +7,7 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"ast.jo" import (NF_GLOBAL has_flag kid kids nkids nodes)
-from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx fns lib_dir locals)
+from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx fns lib_dir locals target_arm64 target_wasm)
 from p"checker_value_protocols.dewy" import (record_value_member)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.jo" import (dir_floats_any dir_name_no_inf dir_name_no_nan dir_scopes dir_value)
@@ -65,6 +65,23 @@ float_int_guard=(e:FloatWord v:FloatWord ft:FloatWord to:FloatWord):>bool=>$unsa
     endc();
     true
 }
+float_to_i64_checked=(e:FloatWord v:FloatWord ft:FloatWord to:FloatWord d:FloatWord):>bool=>$unsafe {
+    if ff_int_proven.has(e) {
+        emit('f2i' ft d v 0 1 0);
+        return true
+    }
+    if target_wasm or target_arm64 {return false}
+    # x64 cvttsd2si / cvttss2si returns INT64_MIN for NaN, +-Inf, < -2^63, >= 2^63,
+    # and exact -2^63; check only that rare sentinel out of line.
+    emit('f2i' ft d v 0 1 0);
+    iff(e_bin('eq' VI d e_iconst(-9223372036854775807 - 1)));
+    let w=if ft =? VS {e_un('f2f' VF v)} else {v}
+    iff(e_bin('fne' VF w e_fconst((-9223372036854775808.0) VF)));
+    e_call_nr(rt("__float_int_fail") [w e_daddr(str_data(dt(to))) e_daddr(loc_data(nodes.ptr[e].pos))] (-1));
+    endc();
+    endc();
+    true
+}
 # A float known to be in [0, 2^64) truncated to uint64: values from 2^63 have no
 # int64, so v - 2^63 is converted and the top bit set.
 float_to_u64=(v:FloatWord ft:FloatWord):>FloatWord=>{
@@ -72,10 +89,10 @@ float_to_u64=(v:FloatWord ft:FloatWord):>FloatWord=>{
     let two63=e_fconst(9223372036854775808.0 ft)
     iff(e_bin('fge' ft v two63));
     let t=vreg(VI)
-    emit('f2i' ft t e_bin('fsub' ft v two63) 0 0 0);
+    emit('f2i' ft t e_bin('fsub' ft v two63) 0 1 0);
     e_mov(d e_bin('xor' VI t e_iconst(-9223372036854775807 - 1)));
     els();
-    emit('f2i' ft d v 0 0 0);
+    emit('f2i' ft d v 0 1 0);
     endc();
     d
 }
