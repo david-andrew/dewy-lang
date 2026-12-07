@@ -1,6 +1,6 @@
 $runtime_checks
 from p"checker_expr.dewy" import lookup
-from p"check.jo" import (fns locals syms universe)
+from p"check.jo" import (fns globals locals syms universe)
 from p"ast.jo" import (NF_RDONLY NF_U64 NF_UNSCOPED TUPLE_VALUES has_flag kid nkids nodes)
 from p"checks_thin_expr.dewy" import (is_map_type)
 from p"diagnostic_exit.dewy" import fatal
@@ -159,9 +159,179 @@ list_choose=(owner:ListWord pos:ListWord name:ListWord t:ListWord at:ListWord):>
     true
 }
 # `d = []` then `d[w] = 0` with a string `w`: an array cannot take that key, so the
-# binding is a dictionary from the first index use's key type, its values settled by
-# their writes. Only an untyped empty literal asks; the rest of its block is walked
-# once, O(statements after it), and an integer or unknown key leaves it an array.
+# binding is a dictionary from its non-integer index/method uses, its values settled by
+# writes (including nested `d[k1][k2] = v` and `d[k].push(v)`). Only an untyped empty
+# literal asks; the rest of its block is walked once, O(statements after it), with
+# bounded depth in expression type lookup, and an integer key or `push` leaves it an array.
+dict_index_key=(ix:ListWord):>ListWord=>$unsafe {
+    if nkids(ix) =? 1 {kid(ix 0)} else {ListWord(nodes.ptr[ix].b)}
+}
+dict_unwrap_iter=(source0:ListWord):>ListWord=>$unsafe {
+    let source=source0
+    if nodes.ptr[source].kind =? 'call' and nkids(source) =? 1 {
+        let callee=ListWord(nodes.ptr[source].a)
+        if callee >? 0 and nodes.ptr[callee].kind =? 'ident' and name_of(ListWord(nodes.ptr[callee].name)) =? "__dewy_iter" {
+            source=kid(source 0)
+        }
+    }
+    source
+}
+dict_is_regex_type=(t:ListWord):>bool=>$unsafe {
+    t >? 0 and types.ptr[t].kind =? 'struct_' and structs.ptr[ListWord(types.ptr[t].st)].name =? "Regex"
+}
+dict_iter_elem=(source0:ListWord loops:dict<int64 int64> binds:dict<int64 int64> depth:ListWord):>int64=>$unsafe {
+    if depth >=? 16 or source0 <=? 0 {return 0}
+    let source=dict_unwrap_iter(source0)
+    let sk=nodes.ptr[source].kind
+    if sk =? 'array' and nkids(source) >? 0 {return dict_expr_type(kid(source 0) loops binds depth + 1)}
+    let st=dict_expr_type(source loops binds depth + 1)
+    if st =? -2 {return -1}
+    if st <=? 0 {return 0}
+    let tk=tkind(st)
+    if tk =? 'array' or tk =? 'fixed' {return representation_type(telem(st))}
+    if tk =? 'str_' {return T_STR}
+    0
+}
+# An expression's approximate type before its statement is checked: literals, already-typed
+# bindings, loop variables, earlier locals in the same block, fields, indices, common text/
+# collection methods, coalesce fallbacks and arithmetic. Negative sentinels -1/-2 denote
+# regex Match and array<Match> before the lazy regex module is loaded. Bounded depth, O(1).
+dict_expr_type=(expr:ListWord loops:dict<int64 int64> binds:dict<int64 int64> depth:ListWord):>int64=>$unsafe {
+    if depth >=? 16 or expr <=? 0 {return 0}
+    let k=nodes.ptr[expr].kind
+    if k =? 'str_lit' {return T_STR}
+    if k =? 'int_lit' {return T_MATH_INT}
+    if k =? 'bool_lit' {return T_BOOL}
+    if k =? 'float_lit' {return T_FLOAT}
+    if k =? 'array' and nkids(expr) >? 0 {
+        let et=dict_expr_type(kid(expr 0) loops binds depth + 1)
+        if et >? 0 {return mk_array(et)}
+        return 0
+    }
+    if k =? 'unary' {
+        let op=node_op(nodes.ptr[expr].op_ext)
+        if op =? int32(58) or op =? int32(59) {return dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)}
+        return 0
+    }
+    if k =? 'coalesce' {
+        let bt=dict_expr_type(ListWord(nodes.ptr[expr].b) loops binds depth + 1)
+        if bt >? 0 {return bt}
+        return dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)
+    }
+    if k =? 'binary' {
+        let op=node_op(nodes.ptr[expr].op_ext)
+        if (op >=? int32(58) and op <=? int32(65)) or op =? int32(79) {
+            let lt=dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)
+            if lt >? 0 {return lt}
+            return dict_expr_type(ListWord(nodes.ptr[expr].b) loops binds depth + 1)
+        }
+        return 0
+    }
+    if k =? 'index' {
+        let rt=dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)
+        if rt =? -2 {return -1}
+        if rt <=? 0 {return 0}
+        let rk=tkind(rt)
+        if rk =? 'array' or rk =? 'fixed' {return representation_type(telem(rt))}
+        if is_map_type(rt) {return representation_type(targ(rt 1))}
+        if rk =? 'str_' {return T_STR}
+        return 0
+    }
+    if k =? 'field' {
+        let rt=dict_expr_type(ListWord(nodes.ptr[expr].a) loops binds depth + 1)
+        if rt =? 0 {return 0}
+        let fnm=name_of(ListWord(nodes.ptr[expr].name))
+        if rt =? -1 {
+            if fnm =? "text" {return T_STR}
+            if fnm =? "groups" {return mk_array(T_STR)}
+            return 0
+        }
+        if rt <? 0 {return 0}
+        let rk=tkind(rt)
+        if rk =? 'str_' {
+            if fnm =? "trim" or fnm =? "trim_start" or fnm =? "trim_end" or fnm =? "lower" or fnm =? "upper" {return T_STR}
+            if fnm =? "lines" or fnm =? "chars" or fnm =? "split" {return mk_array(T_STR)}
+            return 0
+        }
+        if is_map_type(rt) {
+            if fnm =? "keys" {return mk_array(representation_type(targ(rt 0)))}
+            if fnm =? "values" {return mk_array(representation_type(targ(rt 1)))}
+            return 0
+        }
+        if rk =? 'array' or rk =? 'fixed' {
+            if fnm =? "sorted" or fnm =? "reversed" {return rt}
+            return 0
+        }
+        if rk not=? 'struct_' {return 0}
+        let si=ListWord(types.ptr[rt].st)
+        let first=ListWord(structs.ptr[si].fields)
+        loop i in [0..ListWord(structs.ptr[si].nfields)) {
+            if fields.ptr[first + i].name =? nodes.ptr[expr].name {return representation_type(ListWord(fields.ptr[first + i].type))}
+        }
+        return 0
+    }
+    if k =? 'call' {
+        let callee=ListWord(nodes.ptr[expr].a)
+        if callee <=? 0 {return 0}
+        let ck=nodes.ptr[callee].kind
+        if ck =? 'field' {
+            let rt=dict_expr_type(ListWord(nodes.ptr[callee].a) loops binds depth + 1)
+            if rt <=? 0 {return 0}
+            let fnm=name_of(ListWord(nodes.ptr[callee].name))
+            let rk=tkind(rt)
+            if rk =? 'str_' {
+                if fnm =? "lower" or fnm =? "upper" or fnm =? "trim" or fnm =? "trim_start" or fnm =? "trim_end" or fnm =? "remove_prefix" or fnm =? "remove_suffix" or fnm =? "replace" {return T_STR}
+                if fnm =? "split" or fnm =? "lines" or fnm =? "chars" {return mk_array(T_STR)}
+                if fnm =? "find_all" {return -2}
+                if fnm =? "find" and nkids(expr) >=? 1 {
+                    let at=dict_expr_type(kid(expr 0) loops binds depth + 1)
+                    if at =? -3 or dict_is_regex_type(at) {return -1}
+                }
+                return 0
+            }
+            if rk =? 'array' or rk =? 'fixed' {
+                if fnm =? "sorted" or fnm =? "reversed" or fnm =? "filter" {return rt}
+                if fnm =? "join" {return T_STR}
+                if fnm =? "get" {return representation_type(telem(rt))}
+                return 0
+            }
+            if is_map_type(rt) {
+                if fnm =? "get" {return representation_type(targ(rt 1))}
+                if fnm =? "keys" {return mk_array(representation_type(targ(rt 0)))}
+                if fnm =? "values" {return mk_array(representation_type(targ(rt 1)))}
+            }
+            return 0
+        }
+        if ck =? 'ident' {
+            let cname=ListWord(nodes.ptr[callee].name)
+            if name_of(cname) =? "regex" {return -3}
+            let sym=lookup(cname)
+            if sym not=? 0 and syms.ptr[sym].kind =? 'type_' {return representation_type(ListWord(syms.ptr[sym].ref))}
+        }
+        return 0
+    }
+    if k not=? 'ident' {return 0}
+    let name=ListWord(nodes.ptr[expr].name)
+    let source=loops.get(name) ?? 0
+    if source not=? 0 {return dict_iter_elem(source loops binds depth + 1)}
+    let bound=binds.get(name) ?? 0
+    if bound not=? 0 {return dict_expr_type(bound loops binds depth + 1)}
+    let sym=lookup(name)
+    if sym =? 0 {return 0}
+    let sk=syms.ptr[sym].kind
+    let t:ListWord=0
+    if sk =? 'local' {t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))}
+    else if sk =? 'global' {t=representation_type(ListWord(globals.ptr[ListWord(syms.ptr[sym].ref)].type))}
+    else {return 0}
+    if t =? 0 or tkind(t) =? 'var' {return 0}
+    t
+}
+dict_make_map=(key:ListWord value:ListWord):>int64=>$unsafe {
+    let map=prelude_sym(intern("Map"))
+    if map =? 0 {return 0}
+    let vt=if value >? 0 {value} else {mk_var()}
+    get_struct_inst(ListWord(syms.ptr[map].ref) [key vt])
+}
 empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
     if block =? 0 {return 0}
     let name=ListWord(nodes.ptr[d].name)
@@ -169,7 +339,10 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
     loop i in [0..nkids(block)) {if kid(block i) =? d {start=i; break}}
     if start <? 0 {return 0}
     let loops=dict<int64 int64>()
+    let binds=dict<int64 int64>()
     let stored=dict<int64 int64>()
+    let found_key:ListWord=0
+    let found_val:ListWord=0
     let stack:array<int64>=[]
     let i=nkids(block) - 1
     loop i >? start {
@@ -187,75 +360,95 @@ empty_dict_hint=(d:ListWord block:ListWord):>int64=>$unsafe {
                 if nodes.ptr[binder].kind =? 'ident' {loops[ListWord(nodes.ptr[binder].name)]=ListWord(nodes.ptr[n].a)}
             }
         }
-        if k =? 'assign' and node_op(nodes.ptr[n].op_ext) =? int32(47) {
-            let target=ListWord(nodes.ptr[n].a)
-            if nodes.ptr[target].kind =? 'index' {stored[target]=ListWord(nodes.ptr[n].b)}
+        if k =? 'vardecl' {
+            let vname=ListWord(nodes.ptr[n].name)
+            if vname =? name {break}
+            if nkids(n) =? 0 and nodes.ptr[n].b not=? 0 {binds[vname]=ListWord(nodes.ptr[n].b)}
+        }
+        if k =? 'assign' {
+            let op=node_op(nodes.ptr[n].op_ext)
+            if op >=? int32(47) and op <=? int32(52) {
+                let target=ListWord(nodes.ptr[n].a)
+                if nodes.ptr[target].kind =? 'index' {stored[target]=ListWord(nodes.ptr[n].b)}
+            }
+        }
+        if k =? 'call' {
+            let callee=ListWord(nodes.ptr[n].a)
+            if callee >? 0 and nodes.ptr[callee].kind =? 'field' {
+                let recv=ListWord(nodes.ptr[callee].a)
+                let fnm=name_of(ListWord(nodes.ptr[callee].name))
+                if recv >? 0 and nodes.ptr[recv].kind =? 'ident' and ListWord(nodes.ptr[recv].name) =? name {
+                    if fnm =? "push" or fnm =? "extend" {return 0}
+                    if fnm =? "insert_if_absent" and nkids(n) >=? 2 {
+                        let key=dict_expr_type(kid(n 0) loops binds 0)
+                        if key >? 0 and not is_int(representation_type(key)) {
+                            if found_key =? 0 {found_key=key}
+                            if found_val =? 0 {
+                                let vt=dict_expr_type(kid(n 1) loops binds 0)
+                                if vt >? 0 {found_val=vt}
+                            }
+                        }
+                    } else if fnm =? "get" and nkids(n) >=? 1 and found_key =? 0 {
+                        let key=dict_expr_type(kid(n 0) loops binds 0)
+                        if key >? 0 and not is_int(representation_type(key)) {found_key=key}
+                    }
+                } else if fnm =? "push" and nkids(n) >=? 1 and recv >? 0 and nodes.ptr[recv].kind =? 'index' and nkids(recv) <=? 1 and (nkids(recv) =? 1 or nodes.ptr[recv].b not=? 0) {
+                    let base=ListWord(nodes.ptr[recv].a)
+                    if base >? 0 and nodes.ptr[base].kind =? 'ident' and ListWord(nodes.ptr[base].name) =? name {
+                        let key=dict_expr_type(dict_index_key(recv) loops binds 0)
+                        if key >? 0 and not is_int(representation_type(key)) {
+                            if found_key =? 0 {found_key=key}
+                            if found_val =? 0 {
+                                let et=dict_expr_type(kid(n 0) loops binds 0)
+                                if et >? 0 {found_val=mk_array(et)}
+                            }
+                        }
+                    }
+                }
+            }
         }
         if k =? 'index' and nkids(n) <=? 1 and (nkids(n) =? 1 or nodes.ptr[n].b not=? 0) {
             let receiver=ListWord(nodes.ptr[n].a)
-            if nodes.ptr[receiver].kind =? 'ident' and ListWord(nodes.ptr[receiver].name) =? name {
-                let key=dict_key_type(if nkids(n) =? 1 {kid(n 0)} else {ListWord(nodes.ptr[n].b)} loops)
-                if key =? 0 or is_int(representation_type(key)) {return 0}
-                return dict_hint_type(key (stored.get(n) ?? 0))
+            if receiver >? 0 and nodes.ptr[receiver].kind =? 'ident' and ListWord(nodes.ptr[receiver].name) =? name {
+                let key=dict_expr_type(dict_index_key(n) loops binds 0)
+                if key >? 0 {
+                    if is_int(representation_type(key)) {
+                        if found_key =? 0 {return 0}
+                    } else {
+                        if found_key =? 0 {found_key=key}
+                        if found_val =? 0 and stored.has(n) {
+                            let vt=dict_expr_type(stored[n] loops binds 0)
+                            if vt >? 0 {found_val=vt}
+                        }
+                    }
+                }
+            } else if receiver >? 0 and nodes.ptr[receiver].kind =? 'index' and nkids(receiver) <=? 1 and (nkids(receiver) =? 1 or nodes.ptr[receiver].b not=? 0) {
+                let outer=ListWord(nodes.ptr[receiver].a)
+                if outer >? 0 and nodes.ptr[outer].kind =? 'ident' and ListWord(nodes.ptr[outer].name) =? name {
+                    let k1=dict_expr_type(dict_index_key(receiver) loops binds 0)
+                    let k2=dict_expr_type(dict_index_key(n) loops binds 0)
+                    if k1 >? 0 and not is_int(representation_type(k1)) {
+                        if found_key =? 0 {found_key=k1}
+                        if found_val =? 0 and k2 >? 0 and not is_int(representation_type(k2)) {
+                            let v2=if stored.has(n) {dict_expr_type(stored[n] loops binds 0)} else {0}
+                            found_val=dict_make_map(k2 (if v2 >? 0 {v2} else {0}))
+                        }
+                    }
+                }
             }
         }
-        if k =? 'vardecl' and ListWord(nodes.ptr[n].name) =? name {return 0}
+        if found_key not=? 0 and found_val not=? 0 {return dict_make_map(found_key found_val)}
         let c=nkids(n) - 1
         loop c >=? 0 {
             stack.push(kid(n c))
             c -= 1
         }
-        if nodes.ptr[n].c not=? 0 {stack.push(ListWord(nodes.ptr[n].c))}
+        if k not=? 'for_' and nodes.ptr[n].c not=? 0 {stack.push(ListWord(nodes.ptr[n].c))}
         if nodes.ptr[n].b not=? 0 {stack.push(ListWord(nodes.ptr[n].b))}
         if nodes.ptr[n].a not=? 0 {stack.push(ListWord(nodes.ptr[n].a))}
     }
+    if found_key not=? 0 {return dict_make_map(found_key found_val)}
     0
-}
-# A key's type before its statement is checked: a string literal, a binding already
-# typed, or a loop variable over a literal of strings or a typed array. O(1).
-dict_key_type=(key:ListWord loops:dict<int64 int64>):>int64=>$unsafe {
-    let k=nodes.ptr[key].kind
-    if k =? 'str_lit' {return T_STR}
-    if k =? 'field' {
-        # (`d[p.city]`: the field's type, from the record type its receiver has)
-        let rt=dict_key_type(ListWord(nodes.ptr[key].a) loops)
-        if rt =? 0 or types.ptr[rt].kind not=? 'struct_' {return 0}
-        let si=ListWord(types.ptr[rt].st)
-        let first=ListWord(structs.ptr[si].fields)
-        loop i in [0..ListWord(structs.ptr[si].nfields)) {
-            if fields.ptr[first + i].name =? nodes.ptr[key].name {return representation_type(ListWord(fields.ptr[first + i].type))}
-        }
-        return 0
-    }
-    if k not=? 'ident' {return 0}
-    let name=ListWord(nodes.ptr[key].name)
-    let source=loops.get(name) ?? 0
-    if source not=? 0 {
-        # (a loop reads its iterable through the iteration call it was given)
-        if nodes.ptr[source].kind =? 'call' and nkids(source) >=? 1 {source=kid(source 0)}
-        let sk=nodes.ptr[source].kind
-        if sk =? 'array' and nkids(source) >? 0 and nodes.ptr[kid(source 0)].kind =? 'str_lit' {return T_STR}
-        if sk =? 'ident' {
-            let sym=lookup(ListWord(nodes.ptr[source].name))
-            if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return 0}
-            let t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))
-            if tkind(t) =? 'array' {return representation_type(telem(t))}
-        }
-        return 0
-    }
-    let sym=lookup(name)
-    if sym =? 0 or syms.ptr[sym].kind not=? 'local' {return 0}
-    let t=representation_type(ListWord(locals.ptr[ListWord(syms.ptr[sym].ref)].type))
-    if tkind(t) =? 'var' {return 0}
-    t
-}
-# The values' type: a store's literal value says it (`d[w] = 0`), else a later write.
-dict_hint_type=(key:ListWord value:ListWord):>int64=>$unsafe {
-    let map=prelude_sym(intern("Map"))
-    if map =? 0 {return 0}
-    let vk=if value =? 0 {'nil'} else {nodes.ptr[value].kind}
-    let vt=if vk =? 'int_lit' {T_MATH_INT} else if vk =? 'str_lit' {T_STR} else if vk =? 'bool_lit' {T_BOOL} else if vk =? 'float_lit' {T_FLOAT} else {mk_var()}
-    get_struct_inst(ListWord(syms.ptr[map].ref) [key vt])
 }
 
 # An annotated function return flows back to an unannotated collection local that is
