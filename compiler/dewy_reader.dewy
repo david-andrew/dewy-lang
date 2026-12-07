@@ -15397,8 +15397,31 @@ rd_dn_statement_read=(@reader_ctx:ParserContext @reader_nodes:array<Node> top:bo
     value
 }
 
+rd_dn_looks_like_spec=(value:string spec:string):>bool=>$unsafe {
+    let sb=spec as array<uint8>
+    let sn=sb.length
+    if sn =? 0 {return false}
+    let vb=value as array<uint8>
+    let vn=vb.length
+    if vn >=? 2 and vb.ptr[0] =? uint8(34) and vb.ptr[vn - 1] =? uint8(34) {
+        let s0=sb.ptr[0]
+        if s0 not=? uint8(60) and s0 not=? uint8(62) and s0 not=? uint8(94) and s0 not=? uint8(46) and s0 not=? uint8(35) {return false}
+    }
+    loop j in [0..sn) {
+        let c=sb.ptr[j]
+        if c =? uint8(123) or c =? uint8(125) or c =? uint8(91) or c =? uint8(93) or c =? uint8(34) or c =? uint8(39) or c =? uint8(10) or c =? uint8(13) {return false}
+        if j >? 0 and c =? uint8(58) {return false}
+        if c =? uint8(32) or c =? uint8(9) {
+            if j not=? 0 or sn <? 2 {return false}
+            let c1=sb.ptr[1]
+            if c1 not=? uint8(60) and c1 not=? uint8(62) and c1 not=? uint8(94) {return false}
+        }
+    }
+    true
+}
 # (`{n:05}`: Python's format spec after an interpolation's top-level colon, which Dewy
-# writes with fmt) O(interpolation tokens).
+# writes with fmt; non-spec colons such as inline JSON hint raw strings or escaped braces)
+# O(interpolation tokens).
 rd_dn_spec_habit=(@reader_ctx:ParserContext source:string first:int64 close:int64):>void=>$unsafe {
     let depth=0
     loop k in [0..reader_ctx.tokens.length) {
@@ -15408,7 +15431,10 @@ rd_dn_spec_habit=(@reader_ctx:ParserContext source:string first:int64 close:int6
         else if t.symbol =? 'colon' and depth =? 0 and k >? 0 and t.stop <? close {
             let value=reader_ctx.stores.host[0].bytes_slice(source first t.start).trim()
             let spec=reader_ctx.stores.host[0].bytes_slice(source t.stop close)
-            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file t.start) "`\{{value}:{spec}}` is Python's format spec: Dewy formats with fmt, `\{fmt'{spec}'({value})}`");
+            if rd_dn_looks_like_spec(value spec) {
+                reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file t.start) "`\{{value}:{spec}}` is Python's format spec: Dewy formats with fmt, `\{fmt'{spec}'({value})}`");
+            }
+            reader_ctx.stores.host[0].fatal(rd_mkpos(reader_ctx.file t.start) "`\{` inside a string starts an interpolation: write `\\\{` and `\\}` for literal braces, or use a raw string `r'...'`");
         }
     }
 }
