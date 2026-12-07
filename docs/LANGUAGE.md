@@ -1375,7 +1375,7 @@ A string literal in a type position is likewise its singleton, and a union of
 them is an enumeration: `BasePrefix:type = '0b' | '0t' | '0x'`. Its value is one
 word at run time, so `p =? '0x'`, `p is? '0x'` and `match` compare words, and
 its text appears only where it meets a string (printing, interpolation, a
-`string` parameter, string methods such as `p.upper()`). The members are
+`string` parameter, string methods such as `p.upper`). The members are
 unordered, as text is: a value keeps its member in any union that contains it
 (`'b'|'c'` passed where `'a'|'b'|'c'` is expected, compared, matched or used as a
 key). Ordering them is an error: `<?`, `>?`, `min`, `max` and sorting need an order
@@ -1966,7 +1966,7 @@ its plain canonical number (an angle counts turns), and `sin` is the GPU's.
 
 ## Time and dates
 
-Time needs no import. `now` is two clock samples: subtracting readings measures
+Time needs no import. `now` returns a `ClockReading` holding two clock samples: subtracting readings measures
 elapsed time on a monotonic clock that a wall-clock step cannot move, and adding a
 time gives a deadline on that clock. `.nominal` is the wall clock, an `Instant`:
 keep that one, since a reading has no meaning in another run.
@@ -1981,7 +1981,7 @@ loop now <? deadline { poll }
 let stamp = now.nominal                 # 2026-10-24T12:00:00.25Z
 ```
 
-`monotonic` is the monotonic sample alone. After `import time`,
+`monotonic` is the monotonic sample alone, a `MonoPoint`. After `import time`,
 `time.elapsed(@work)` calls a zero-argument procedure once and returns the
 `Duration` between the monotonic samples taken before and after the call.
 `sleep`, `within` and deadlines count
@@ -4211,7 +4211,8 @@ propagate it, or handle it explicitly. For optional streaming results, check
 their child; cancellation of `child.wait` leaves that child owned by its caller.
 
 `within(2s @get(url))` establishes a deadline scope and returns `Timeout` when
-its own deadline expires; parent cancellation remains `Canceled`.
+its own deadline expires, `Canceled` on parent cancellation, or `OutOfMemory` if
+its task cannot be admitted.
 `race(@first_lookup(key) @second_lookup(key))` returns the first completed result
 and cancels and joins the other task. Two to four calls may give different types;
 any number of calls giving one type, written or spread (`race(lookups...)`), take
@@ -6122,7 +6123,7 @@ In `loop i in 0.. and c in line`, `i` is the grapheme index of `c`. The compiler
 can prove `line[i]` and `line[i..]` are in bounds while `line` holds the loop's
 input snapshot.
 
-`upper(text)` and `lower(text)` (also `text.upper()` and `text.lower()`)
+`upper(text)` and `lower(text)` (also `text.upper` and `text.lower`)
 return independent strings using Unicode's default full case mapping (as
 Python's `str.upper` and `str.lower`, locale-free), so a result may be longer or
 shorter than the text: `upper("café")` is `"CAFÉ"`, `upper("straße")` is
