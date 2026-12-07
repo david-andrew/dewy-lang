@@ -8,7 +8,7 @@ from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (IN union_field_sources)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"checks_thin_expr.dewy" import (is_map_type)
-from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
+from p"facts.jo" import (fact_reflexive_keys fact_name_map_clear FACT_CAP FACT_ELEMENT_BELOW FACT_ELEMENT_LENGTH FACT_ELEMENT_OWNER FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_POSITIONS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_MAP_DENSE FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_KEY_SUPERSET FACT_MAP_TOTAL FACT_MAP_POSITIONS FactProjection FactState fact_comprehension_sources fact_comprehensions fact_ensured_keys_cache fact_grown_roots fact_hull_owner fact_key_paths fact_map_of_name fact_map_snapshot_name fact_name_contains fact_name_entry fact_name_get fact_name_has fact_name_insert_if_absent fact_name_pop fact_name_present fact_name_read fact_name_store fact_name_vals fact_owner fact_policy fact_probe_on fact_query fact_selector_sources fact_slice fact_speculating fact_summary_owner fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_place fact_project)
 from p"facts_compare.dewy" import (fact_add_fits fact_assume fact_compare fact_shortest)
 from p"facts_index_writes.dewy" import (fact_bind fact_constant fact_new fact_set_bound)
@@ -61,10 +61,18 @@ FactMapValFrame:type=[
     vk_paired:array<dict<int64 bool>>=[]
     vk_failed:array<bool>=[]
     vk_recorded:array<dict<int64 bool>>=[]
+    kk_srcs:array<int64>=[]
+    kk_dsts:array<int64>=[]
+    kk_stores:array<array<int64>>=[]
+    kk_paired:array<dict<int64 bool>>=[]
+    kk_failed:array<bool>=[]
+    kk_recorded:array<dict<int64 bool>>=[]
 ]
 let fact_map_val_frames:array<FactMapValFrame>=[]
 let fact_map_val_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
+let fact_map_written_cache:dict<int64 array<int64>>=dict<int64 array<int64>>()
 let fact_map_vk_cache:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
+let fact_map_kk_cache:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
 FactArenaFrame:type=[
     at:int64=0
     arenas:array<int64>=[]
@@ -181,21 +189,30 @@ fact_map_total=(s:FactState map:MapWord):>bool=>{
     let full=fact_projection_find(s map FACT_MAP_TOTAL false)
     full >=? 0 and fact_truth(s s.projections[full].value) =? 1
 }
+fact_map_same_or_grown=(s:FactState held:MapWord map:MapWord):>bool=>{
+    if held =? map {return true}
+    let before=fact_projection_find(s held FACT_MAP_POSITIONS false)
+    let after=if before >=? 0 {fact_projection_find(s map FACT_MAP_POSITIONS false)} else {-1}
+    if after >=? 0 and s.projections[before].value =? s.projections[after].value {return true}
+    # (map grew by adding keys from that comprehension's dictionary, or
+    # from a value sharing its key positions)
+    let root=fact_grown_root(s map)
+    if root not=? 0 and root =? held {return true}
+    let at=if root not=? 0 and before >=? 0 {fact_projection_find(s root FACT_MAP_POSITIONS false)} else {-1}
+    at >=? 0 and s.projections[before].value =? s.projections[at].value
+}
 fact_map_member_key=(@s:FactState map:MapWord key_expr:MapWord key:MapWord):>MapWord=>{
     if coverage_active and fact_map_total(s map) {return fact_constant(@s 1)}
     let source=fact_projection_find(s key FACT_KEY_SOURCE false)
     if source >=? 0 {
         let held=s.projections[source].value
-        if held =? map {return fact_constant(@s 1)}
-        let before=fact_projection_find(s held FACT_MAP_POSITIONS false)
-        let after=if before >=? 0 {fact_projection_find(s map FACT_MAP_POSITIONS false)} else {-1}
-        if after >=? 0 and s.projections[before].value =? s.projections[after].value {return fact_constant(@s 1)}
-        # (map grew by adding keys from that comprehension's dictionary, or
-        # from a value sharing its key positions)
-        let root=fact_grown_root(s map)
-        if root not=? 0 and root =? held {return fact_constant(@s 1)}
-        let at=if root not=? 0 and before >=? 0 {fact_projection_find(s root FACT_MAP_POSITIONS false)} else {-1}
-        if at >=? 0 and s.projections[before].value =? s.projections[at].value {return fact_constant(@s 1)}
+        if fact_map_same_or_grown(s held map) {return fact_constant(@s 1)}
+        let pi=fact_projection_first(s held)
+        loop pi >=? 0 {
+            let p=s.projections[pi]
+            pi=fact_projection_after(s pi)
+            if not p.element and p.selector =? FACT_MAP_KEY_SUPERSET and fact_map_same_or_grown(s p.value map) {return fact_constant(@s 1)}
+        }
     }
     let kt=if key_expr >? 0 {fact_type(ntype(key_expr))} else if key >? 0 {fact_type(fact_terms[key].type)} else {0}
     if key >? 0 and (kt =? 0 or is_int(kt) and kt not=? T_U64) {
@@ -649,7 +666,9 @@ fact_map_range_reset=():>void=>{
     fact_key_push_cache=dict<int64 array<[int64 int64]>>()
     fact_map_val_frames=[]
     fact_map_val_cache=dict<int64 array<int64>>()
+    fact_map_written_cache=dict<int64 array<int64>>()
     fact_map_vk_cache=dict<int64 array<[int64 int64]>>()
+    fact_map_kk_cache=dict<int64 array<[int64 int64]>>()
     fact_arena_frames=[]
     fact_arena_active=false
     fact_arena_cache=dict<int64 array<[int64 int64 int64 int64]>>()
@@ -1097,6 +1116,27 @@ fact_map_clear=(n:MapWord @s:FactState):>bool=>$unsafe {
 
 # Pure AST check that loop `n` never removes keys from private local dict `d`
 # or replaces/aliases `d`. Zero FactState copies and zero effect demands.
+fact_map_entry_subplace=(e:MapWord d:MapWord @extras:array<int64>):>MapWord=>$unsafe {
+    let cur=e
+    let depth:MapWord=0
+    loop cur >? 0 and depth <? 8 {
+        depth += 1
+        let idx=fact_map_val_entry_place(cur d)
+        if idx >? 0 {return idx}
+        let k=nodes.ptr[cur].kind
+        if k =? 'field' and nodes.ptr[cur].aux >=? 0 {
+            cur=MapWord(nodes.ptr[cur].a)
+            continue
+        }
+        if k =? 'index' and nkids(cur) <=? 1 and MapWord(nodes.ptr[cur].b) not=? 0 {
+            extras.push(MapWord(nodes.ptr[cur].b))
+            cur=MapWord(nodes.ptr[cur].a)
+            continue
+        }
+        break
+    }
+    0
+}
 fact_dict_keys_monotone_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     if n <=? 0 {return true}
     let k=nodes.ptr[n].kind
@@ -1136,11 +1176,29 @@ fact_dict_keys_monotone_ast=(n:MapWord d:MapWord):>bool=>$unsafe {
     }
     if k =? 'assign' {
         let target=MapWord(nodes.ptr[n].a)
-        let idx=fact_map_val_entry_place(target d)
-        if idx >? 0 {return fact_dict_keys_monotone_ast(idx d) and fact_dict_keys_monotone_ast(MapWord(nodes.ptr[n].b) d)}
+        let extras:array<int64>=[]
+        let idx=fact_map_entry_subplace(target d @extras)
+        if idx >? 0 {
+            if not fact_dict_keys_monotone_ast(idx d) {return false}
+            loop ex in extras {
+                if not fact_dict_keys_monotone_ast(ex d) {return false}
+            }
+            return fact_dict_keys_monotone_ast(MapWord(nodes.ptr[n].b) d)
+        }
         if fact_mentions(target d) {return false}
     }
-    if k =? 'addr' and fact_mentions(n d) {return false}
+    if k =? 'addr' {
+        let extras:array<int64>=[]
+        let idx=fact_map_entry_subplace(MapWord(nodes.ptr[n].a) d @extras)
+        if idx >? 0 {
+            if not fact_dict_keys_monotone_ast(idx d) {return false}
+            loop ex in extras {
+                if not fact_dict_keys_monotone_ast(ex d) {return false}
+            }
+            return true
+        }
+        if fact_mentions(n d) {return false}
+    }
     let mask=isolation_children(k)
     if mask <? 0 {return not fact_mentions(n d)}
     if mask & 1 not=? 0 and not fact_dict_keys_monotone_ast(MapWord(nodes.ptr[n].a) d) {return false}
@@ -1550,11 +1608,10 @@ fact_map_body_has_return=(root:MapWord):>bool=>$unsafe {
 # of the same block (`src[k] = v; dst[v] = ...`), satisfies `FACT_KEYS_SOURCE(src -> dst)`
 # at loop exit. Demand: only loops with >= 2 outer local dicts of matching V1 == K2;
 # O(body) cached per loop, O(frames) per store.
-fact_map_vk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
-    let known=fact_map_vk_cache.get(n)
+fact_map_written_dicts=(n:MapWord):>array<int64>=>$unsafe {
+    let known=fact_map_written_cache.get(n)
     if known not=? none {return known}
-    let srcs:array<int64>=[]
-    let dsts:array<int64>=[]
+    let out:array<int64>=[]
     let work=[MapWord(nodes.ptr[n].b)]
     let steps:MapWord=0
     loop work.length >? 0 and steps <? 512 {
@@ -1569,8 +1626,7 @@ fact_map_vk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
                 if MapWord(locals.ptr[l].flags) & (LF_CAPTURED | LF_SHARED | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) =? 0 {
                     let dt=fact_type(MapWord(locals.ptr[l].type))
                     if is_map_type(dt) and (ownership_decls.length =? 0 or not ownership_fact_type(dt)) {
-                        if srcs.length <? 4 and not srcs.contains(l) {srcs.push(l)}
-                        if dsts.length <? 4 and not dsts.contains(l) {dsts.push(l)}
+                        if out.length <? 4 and not out.contains(l) {out.push(l)}
                     }
                 }
             }
@@ -1584,13 +1640,20 @@ fact_map_vk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
             loop i in [0..nkids(e)) {work.push(kid(e i))}
         }
     }
+    fact_map_written_cache[n]=out
+    out
+}
+fact_map_vk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
+    let known=fact_map_vk_cache.get(n)
+    if known not=? none {return known}
+    let dicts=fact_map_written_dicts(n)
     let out:array<[int64 int64]>=[]
-    if srcs.length >? 0 and dsts.length >? 0 {
-        loop s_l in srcs {
+    if dicts.length >=? 2 {
+        loop s_l in dicts {
             let st=fact_type(MapWord(locals.ptr[s_l].type))
             let vt=fact_type(struct_targ(MapWord(types.ptr[st].st) 1))
             if not fact_map_builtin_key(vt) {continue}
-            loop d_l in dsts {
+            loop d_l in dicts {
                 if s_l =? d_l or out.length >=? 4 {continue}
                 let dt=fact_type(MapWord(locals.ptr[d_l].type))
                 let kt=fact_type(struct_targ(MapWord(types.ptr[dt].st) 0))
@@ -1600,6 +1663,224 @@ fact_map_vk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
     }
     fact_map_vk_cache[n]=out
     out
+}
+# Parallel-dictionary key subset (`keys(src) ⊆ keys(dst)`):
+# a private local dictionary `src` starting empty (or with `FACT_MAP_KEY_SUPERSET -> dst`)
+# whose loop body only adds keys via `src[k] = ...` / `insert_if_absent` where `k` is
+# either already a key of key-monotone `dst` or ensured in `dst` in a following statement
+# of the same block (`dst[k] = ...` or `if k not in? dst { dst[k] = ... }`), satisfies
+# `FACT_MAP_KEY_SUPERSET(src -> dst)` at loop exit. Demand: only loops with >= 2 outer
+# local dicts written in the body with matching K1 == K2; O(body) cached per loop, O(pairs) per store.
+fact_map_kk_pairs=(n:MapWord):>array<[int64 int64]>=>$unsafe {
+    let known=fact_map_kk_cache.get(n)
+    if known not=? none {return known}
+    let dicts=fact_map_written_dicts(n)
+    let out:array<[int64 int64]>=[]
+    if dicts.length >=? 2 {
+        loop s_l in dicts {
+            let st=fact_type(MapWord(locals.ptr[s_l].type))
+            let k1=fact_type(struct_targ(MapWord(types.ptr[st].st) 0))
+            if not fact_map_builtin_key(k1) {continue}
+            loop d_l in dicts {
+                if s_l =? d_l or out.length >=? 6 {continue}
+                let dt=fact_type(MapWord(locals.ptr[d_l].type))
+                let k2=fact_type(struct_targ(MapWord(types.ptr[dt].st) 0))
+                if k1 =? k2 {out.push([s_l d_l])}
+            }
+        }
+    }
+    fact_map_kk_cache[n]=out
+    out
+}
+fact_map_kk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsafe {
+    if n <=? 0 {return true}
+    let k=nodes.ptr[n].kind
+    if k =? 'lambda' {return true}
+    if k =? 'intrinsic' {
+        let aux=nodes.ptr[n].aux
+        if aux =? int32(int64(IN.len)) or aux =? int32(int64(IN.live_len)) {return fact_map_kk_stores_only(kid(n 0) d @stores)}
+        if aux =? int32(int64(IN.push)) or aux =? int32(int64(IN.pop)) or aux =? int32(int64(IN.clear)) or aux =? int32(int64(IN.insert)) or aux =? int32(int64(IN.remove)) or aux =? int32(int64(IN.reserve)) {
+            if nkids(n) >=? 1 {
+                let idx=fact_map_val_entry_place(kid(n 0) d)
+                if idx >? 0 {
+                    if not fact_map_kk_stores_only(idx d @stores) {return false}
+                    loop i in [1..nkids(n)) {
+                        if not fact_map_kk_stores_only(kid(n i) d @stores) {return false}
+                    }
+                    return true
+                }
+            }
+        }
+        if fact_mentions(n d) {return false}
+    }
+    if k =? 'call' and nodes.ptr[n].aux =? 0 {
+        if nkids(n) =? 3 and (fact_map_store_call(n) or fact_map_insert_call(n)) and fact_map_val_receiver(kid(n 0)) =? d {
+            stores.push(n)
+            return fact_map_kk_stores_only(kid(n 1) d @stores) and fact_map_kk_stores_only(kid(n 2) d @stores)
+        }
+        if nkids(n) >=? 1 and fact_map_val_receiver(kid(n 0)) =? d {
+            let mc=fact_map_call(n)
+            if mc =? 1 or mc =? 2 or mc =? 3 or mc =? 4 or mc =? 6 or fact_map_clear_call(n) or fact_map_reserve_call(n) {
+                loop i in [1..nkids(n)) {
+                    if not fact_map_kk_stores_only(kid(n i) d @stores) {return false}
+                }
+                return true
+            }
+        }
+        if fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
+    }
+    if k =? 'assign' {
+        let target=MapWord(nodes.ptr[n].a)
+        let extras:array<int64>=[]
+        let idx=fact_map_entry_subplace(target d @extras)
+        if idx >? 0 {
+            if not fact_map_kk_stores_only(idx d @stores) {return false}
+            loop ex in extras {
+                if not fact_map_kk_stores_only(ex d @stores) {return false}
+            }
+            return fact_map_kk_stores_only(MapWord(nodes.ptr[n].b) d @stores)
+        }
+        if fact_mentions(target d) {return false}
+    }
+    if k =? 'addr' {
+        let extras:array<int64>=[]
+        let idx=fact_map_entry_subplace(MapWord(nodes.ptr[n].a) d @extras)
+        if idx >? 0 {
+            if not fact_map_kk_stores_only(idx d @stores) {return false}
+            loop ex in extras {
+                if not fact_map_kk_stores_only(ex d @stores) {return false}
+            }
+            return true
+        }
+        if fact_mentions(n d) {return false}
+    }
+    if k =? 'for_' and nodes.ptr[n].aux =? 2 and fact_mentions(MapWord(nodes.ptr[n].a) d) {return false}
+    let mask=isolation_children(k)
+    if mask <? 0 {return not fact_mentions(n d)}
+    if mask & 1 not=? 0 and not fact_map_kk_stores_only(MapWord(nodes.ptr[n].a) d @stores) {return false}
+    if mask & 2 not=? 0 and not fact_map_kk_stores_only(MapWord(nodes.ptr[n].b) d @stores) {return false}
+    if mask & 4 not=? 0 and not fact_map_kk_stores_only(MapWord(nodes.ptr[n].c) d @stores) {return false}
+    if mask & 16 not=? 0 {
+        loop i in [0..nkids(n)) {
+            if not fact_map_kk_stores_only(kid(n i) d @stores) {return false}
+        }
+    }
+    true
+}
+fact_map_kk_entry_ok=(@s:FactState sv:MapWord dv:MapWord):>bool=>$unsafe {
+    if sv =? 0 or dv =? 0 {return false}
+    let orig=if sv >? 0 and sv <? fact_terms.length {MapWord(fact_terms[sv].origin)} else {0}
+    if orig >? 0 and nodes.ptr[orig].kind =? 'map_lit' and nkids(orig) =? 0 {return true}
+    let length=fact_project(@s sv (-1) false T_INT)
+    if fact_bound(s length).hi =? 0 {return true}
+    let pi=fact_projection_first(s sv)
+    loop pi >=? 0 {
+        let p=s.projections[pi]
+        pi=fact_projection_after(s pi)
+        if not p.element and p.selector =? FACT_MAP_KEY_SUPERSET and fact_map_same_or_grown(s p.value dv) {return true}
+    }
+    false
+}
+fact_map_store_local_key=(stmt:MapWord target:MapWord):>[int64 int64]=>$unsafe {
+    let s=stmt
+    if s >? 0 and nodes.ptr[s].kind =? 'block' and nkids(s) =? 1 {s=kid(s 0)}
+    if s >? 0 and nodes.ptr[s].kind =? 'exprstmt' {s=MapWord(nodes.ptr[s].a)}
+    if s <=? 0 or nodes.ptr[s].kind not=? 'call' or nodes.ptr[s].aux not=? 0 or nkids(s) not=? 3 {return [0 0]}
+    if not (fact_map_store_call(s) or fact_map_insert_call(s)) or fact_map_val_receiver(kid(s 0)) not=? target {return [0 0]}
+    let k=kid(s 1)
+    loop k >? 0 and (nodes.ptr[k].kind =? 'conv' or nodes.ptr[k].kind =? 'narrow') {k=MapWord(nodes.ptr[k].a)}
+    if k <=? 0 or nodes.ptr[k].kind not=? 'ident' or nodes.ptr[k].aux not=? int32(1) or has_flag(k NF_GLOBAL) {return [0 0]}
+    let kl=MapWord(nodes.ptr[k].sym)
+    if MapWord(locals.ptr[kl].flags) & (LF_CAPTURED | LF_SHARED | LF_ADDR | LF_BYREF | LF_ALIAS | LF_MUTPARAM | LF_EXPOSED) not=? 0 {return [0 0]}
+    if not fact_expr_no_exit_or_write(kid(s 2) kl) {return [0 0]}
+    [s kl]
+}
+fact_map_stmt_stores_key=(stmt:MapWord dst:MapWord kl:MapWord):>bool=>$unsafe {
+    let [s key]=fact_map_store_local_key(stmt dst)
+    s >? 0 and key =? kl
+}
+fact_map_block_stores_key=(stmt:MapWord dst:MapWord kl:MapWord):>bool=>$unsafe {
+    if stmt <=? 0 {return false}
+    if nodes.ptr[stmt].kind =? 'block' {
+        if nkids(stmt) =? 0 or nkids(stmt) >? 4 {return false}
+        loop i in [0..nkids(stmt)) {
+            let st=kid(stmt i)
+            if fact_map_stmt_stores_key(st dst kl) {return true}
+            if not fact_expr_no_exit_or_write(st kl) {return false}
+        }
+        return false
+    }
+    fact_map_stmt_stores_key(stmt dst kl)
+}
+fact_map_contains_test=(cond:MapWord dst:MapWord kl:MapWord):>int64=>$unsafe {
+    let e=cond
+    let neg=false
+    loop e >? 0 and (nodes.ptr[e].kind =? 'not_' or nodes.ptr[e].kind =? 'conv') {
+        if nodes.ptr[e].kind =? 'not_' {neg=not neg}
+        e=MapWord(nodes.ptr[e].a)
+    }
+    if e <=? 0 or nodes.ptr[e].kind not=? 'call' or nodes.ptr[e].aux not=? 0 or nkids(e) not=? 2 {return 0}
+    if fact_map_call(e) not=? 1 or fact_map_val_receiver(kid(e 0)) not=? dst {return 0}
+    let k=kid(e 1)
+    loop k >? 0 and (nodes.ptr[k].kind =? 'conv' or nodes.ptr[k].kind =? 'narrow') {k=MapWord(nodes.ptr[k].a)}
+    if k >? 0 and nodes.ptr[k].kind =? 'ident' and nodes.ptr[k].aux =? int32(1) and MapWord(nodes.ptr[k].sym) =? kl and not has_flag(k NF_GLOBAL) {
+        return if neg {-1} else {1}
+    }
+    0
+}
+fact_map_stmt_ensures_key=(stmt:MapWord dst:MapWord kl:MapWord):>bool=>$unsafe {
+    if stmt <=? 0 {return false}
+    if fact_map_stmt_stores_key(stmt dst kl) {return true}
+    if nodes.ptr[stmt].kind =? 'if_' {
+        let c=fact_map_contains_test(MapWord(nodes.ptr[stmt].a) dst kl)
+        if c =? -1 and fact_map_block_stores_key(MapWord(nodes.ptr[stmt].b) dst kl) {return true}
+        if c =? 1 and nodes.ptr[stmt].c not=? 0 and fact_map_block_stores_key(MapWord(nodes.ptr[stmt].c) dst kl) {return true}
+        if nodes.ptr[stmt].c not=? 0 and fact_expr_no_exit_or_write(MapWord(nodes.ptr[stmt].a) kl) and fact_map_block_stores_key(MapWord(nodes.ptr[stmt].b) dst kl) and fact_map_block_stores_key(MapWord(nodes.ptr[stmt].c) dst kl) {return true}
+    }
+    false
+}
+fact_map_kk_pair_following=(block:MapWord start:MapWord dst:MapWord kl:MapWord):>bool=>$unsafe {
+    let lim=min(nkids(block) start + 4)
+    loop j in [start..lim) {
+        let s2=kid(block j)
+        if fact_map_stmt_ensures_key(s2 dst kl) {return true}
+        if not fact_expr_no_exit_or_write(s2 kl) {return false}
+    }
+    false
+}
+fact_map_kk_paired_stores=(root:MapWord src:MapWord dst:MapWord @paired:dict<int64 bool>):>void=>$unsafe {
+    let work=[root]
+    let steps:MapWord=0
+    loop work.length >? 0 and steps <? 512 {
+        steps += 1
+        let e=work.pop()
+        if e <=? 0 {continue}
+        let k=nodes.ptr[e].kind
+        if k =? 'lambda' {continue}
+        if k =? 'block' and nkids(e) >=? 2 {
+            loop i in [0..nkids(e) - 1) {
+                let st=kid(e i)
+                let [s1 kl]=fact_map_store_local_key(st src)
+                if s1 >? 0 {
+                    if fact_map_kk_pair_following(e i + 1 dst kl) {paired[s1]=true}
+                }
+                else if st >? 0 and nodes.ptr[st].kind =? 'if_' {
+                    let [tb tkl]=fact_map_store_local_key(MapWord(nodes.ptr[st].b) src)
+                    if tb >? 0 and fact_map_kk_pair_following(e i + 1 dst tkl) {paired[tb]=true}
+                    let [eb ekl]=fact_map_store_local_key(MapWord(nodes.ptr[st].c) src)
+                    if eb >? 0 and fact_map_kk_pair_following(e i + 1 dst ekl) {paired[eb]=true}
+                }
+            }
+        }
+        let mask=isolation_children(k)
+        if mask <? 0 {continue}
+        if mask & 1 not=? 0 {work.push(MapWord(nodes.ptr[e].a))}
+        if mask & 2 not=? 0 {work.push(MapWord(nodes.ptr[e].b))}
+        if mask & 4 not=? 0 {work.push(MapWord(nodes.ptr[e].c))}
+        if mask & 16 not=? 0 {
+            loop i in [0..nkids(e)) {work.push(kid(e i))}
+        }
+    }
 }
 fact_map_vk_stores_only=(n:MapWord d:MapWord @stores:array<int64>):>bool=>$unsafe {
     if n <=? 0 {return true}
@@ -1650,14 +1931,7 @@ fact_map_vk_entry_ok=(@s:FactState sv:MapWord dv:MapWord):>bool=>$unsafe {
     let src=fact_projection_find(s sv FACT_KEYS_SOURCE false)
     if src <? 0 {return false}
     let held=s.projections[src].value
-    if held =? dv {return true}
-    let before=fact_projection_find(s held FACT_MAP_POSITIONS false)
-    let after=if before >=? 0 {fact_projection_find(s dv FACT_MAP_POSITIONS false)} else {-1}
-    if after >=? 0 and s.projections[before].value =? s.projections[after].value {return true}
-    let root=fact_grown_root(s dv)
-    if root not=? 0 and root =? held {return true}
-    let at=if root not=? 0 and before >=? 0 {fact_projection_find(s root FACT_MAP_POSITIONS false)} else {-1}
-    at >=? 0 and s.projections[before].value =? s.projections[at].value
+    fact_map_same_or_grown(s held dv)
 }
 fact_expr_no_exit_or_write=(root:MapWord local:MapWord):>bool=>$unsafe {
     let work=[root]
@@ -1792,8 +2066,33 @@ fact_map_val_open=(n:MapWord @s:FactState):>bool=>$unsafe {
             frame.vk_failed.push(false)
             frame.vk_recorded.push(dict<int64 bool>())
         }
+        let kpairs=fact_map_kk_pairs(n)
+        loop pair in kpairs {
+            let src=pair[0]
+            let dst=pair[1]
+            let splace=PlaceIdentity('local' MapWord(locals.ptr[src].owner) src)
+            let dplace=PlaceIdentity('local' MapWord(locals.ptr[dst].owner) dst)
+            if fact_exposed(splace) or fact_exposed(dplace) {continue}
+            let si=fact_binding(s splace)
+            let di=fact_binding(s dplace)
+            if si <? 0 or di <? 0 {continue}
+            if not fact_map_kk_entry_ok(@s s.bindings[si].value s.bindings[di].value) {continue}
+            let cond_stores:array<int64>=[]
+            if not fact_map_kk_stores_only(MapWord(nodes.ptr[n].a) src @cond_stores) or cond_stores.length not=? 0 {continue}
+            let stores:array<int64>=[]
+            if not fact_map_kk_stores_only(MapWord(nodes.ptr[n].b) src @stores) or stores.length =? 0 {continue}
+            if not fact_dict_keys_monotone_ast(MapWord(nodes.ptr[n].a) dst) or not fact_dict_keys_monotone_ast(MapWord(nodes.ptr[n].b) dst) {continue}
+            let paired=dict<int64 bool>()
+            fact_map_kk_paired_stores(MapWord(nodes.ptr[n].b) src dst @paired)
+            frame.kk_srcs.push(src)
+            frame.kk_dsts.push(dst)
+            frame.kk_stores.push(stores)
+            frame.kk_paired.push(paired)
+            frame.kk_failed.push(false)
+            frame.kk_recorded.push(dict<int64 bool>())
+        }
     }
-    if frame.dicts.length =? 0 and frame.vk_srcs.length =? 0 {return false}
+    if frame.dicts.length =? 0 and frame.vk_srcs.length =? 0 and frame.kk_srcs.length =? 0 {return false}
     fact_map_val_frames.push(frame)
     true
 }
@@ -1810,6 +2109,10 @@ fact_map_val_round_reset=():>void=>{
     loop j in [0..fact_map_val_frames[f].vk_srcs.length) {
         fact_map_val_frames[f].vk_failed[j]=false
         fact_map_val_frames[f].vk_recorded[j]=dict<int64 bool>()
+    }
+    loop j in [0..fact_map_val_frames[f].kk_srcs.length) {
+        fact_map_val_frames[f].kk_failed[j]=false
+        fact_map_val_frames[f].kk_recorded[j]=dict<int64 bool>()
     }
 }
 fact_map_val_record_store=(n:MapWord @s:FactState d:MapWord key_expr:MapWord key_val:MapWord val_val:MapWord):>void=>$unsafe {
@@ -1848,6 +2151,22 @@ fact_map_val_record_store=(n:MapWord @s:FactState d:MapWord key_expr:MapWord key
             if fact_truth_ref(@s mk) =? 1 {fact_map_val_frames[f].vk_recorded[j][n]=true}
             else {fact_map_val_frames[f].vk_failed[j]=true}
         }
+        loop j in [0..fact_map_val_frames[f].kk_srcs.length) {
+            if fact_map_val_frames[f].kk_srcs[j] not=? d or fact_map_val_frames[f].kk_failed[j] {continue}
+            if fact_map_val_frames[f].kk_paired[j].has(n) {
+                fact_map_val_frames[f].kk_recorded[j][n]=true
+                continue
+            }
+            let dst=fact_map_val_frames[f].kk_dsts[j]
+            let di=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[dst].owner) dst))
+            if di <? 0 {
+                fact_map_val_frames[f].kk_failed[j]=true
+                continue
+            }
+            let mk=fact_map_member_key(@s s.bindings[di].value key_expr key_val)
+            if fact_truth_ref(@s mk) =? 1 {fact_map_val_frames[f].kk_recorded[j][n]=true}
+            else {fact_map_val_frames[f].kk_failed[j]=true}
+        }
     }
 }
 fact_map_val_entry_nonempty=(@back:FactState map:MapWord key_expr:MapWord key_val:MapWord):>bool=>$unsafe {
@@ -1878,8 +2197,9 @@ fact_map_val_entry_nonempty=(@back:FactState map:MapWord key_expr:MapWord key_va
     let lp=fact_projection_find(back entry (-1) false)
     lp >=? 0 and fact_bound(back back.projections[lp].value).lo >=? 1
 }
-fact_map_val_close=(n:MapWord @back:FactState exits_live:bool @s:FactState):>void=>$unsafe {
+fact_map_val_close=(n:MapWord @back:FactState exits_live:bool @s:FactState publish:bool=true):>void=>$unsafe {
     let frame=fact_map_val_frames.pop()
+    if not publish {return}
     let checked_ret=false
     let has_ret=false
     loop j in [0..frame.dicts.length) {
@@ -1938,6 +2258,34 @@ fact_map_val_close=(n:MapWord @back:FactState exits_live:bool @s:FactState):>voi
             fact_add_projection(@s FactProjection(sv FACT_KEYS_SOURCE false dv))
         }
     }
+    loop j in [0..frame.kk_srcs.length) {
+        if frame.kk_failed[j] or s.projections.length + 3 >=? FACT_CAP {continue}
+        let all=true
+        loop site in frame.kk_stores[j] {
+            if not frame.kk_recorded[j].has(site) {all=false; break}
+        }
+        if not all {continue}
+        let src=frame.kk_srcs[j]
+        let dst=frame.kk_dsts[j]
+        let si=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[src].owner) src))
+        let di=fact_binding(s PlaceIdentity('local' MapWord(locals.ptr[dst].owner) dst))
+        if si <? 0 or di <? 0 {continue}
+        let sv=s.bindings[si].value
+        let dv=s.bindings[di].value
+        if fact_name_vals =? 0 {fact_name_vals=intern("vals")}
+        fact_project(@s dv FACT_MAP_POSITIONS false T_INT);
+        fact_grown_roots[dv]=true
+        let have=false
+        let pi=fact_projection_first(s sv)
+        loop pi >=? 0 {
+            let p=s.projections[pi]
+            pi=fact_projection_after(s pi)
+            if not p.element and p.selector =? FACT_MAP_KEY_SUPERSET and p.value =? dv {have=true; break}
+        }
+        if not have {
+            fact_add_projection(@s FactProjection(sv FACT_MAP_KEY_SUPERSET false dv))
+        }
+    }
 }
 # W11: the key is in another dictionary still holding its literal (`ch in? pairs`), whose keys
 # are all among this one's literal keys (`points[ch]`, both `[')'->… ']'->…]`): it is in this
@@ -1945,6 +2293,21 @@ fact_map_val_close=(n:MapWord @back:FactState exits_live:bool @s:FactState):>voi
 # one (fact_map_position). Only an unproven lookup asks: O(bindings × literal keys).
 fact_map_member_elsewhere=(n:MapWord @s:FactState receiver:MapWord key:MapWord):>bool=>$unsafe {
     if receiver <=? 0 or key <=? 0 or s.projections.length + 4 >=? FACT_CAP {return false}
+    loop i in [0..s.bindings.length) {
+        let v=s.bindings[i].value
+        if v =? receiver or v <=? 0 {continue}
+        let sup=false
+        let pi=fact_projection_first(s v)
+        loop pi >=? 0 {
+            let p=s.projections[pi]
+            pi=fact_projection_after(s pi)
+            if not p.element and p.selector =? FACT_MAP_KEY_SUPERSET and fact_map_same_or_grown(s p.value receiver) {sup=true; break}
+        }
+        if sup {
+            let mk=fact_map_member_key(@s v kid(n 1) key)
+            if fact_truth_ref(@s mk) =? 1 {return true}
+        }
+    }
     let own=fact_map_literal_keys(MapWord(fact_terms[receiver].origin))
     if own.length =? 0 {return false}
     loop i in [0..s.bindings.length) {

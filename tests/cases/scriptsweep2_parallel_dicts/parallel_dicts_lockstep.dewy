@@ -1,0 +1,47 @@
+# Two parallel dicts updated in lockstep in a loop prove `keys(src) ⊆ keys(dst)`.
+main = () => {
+    let by_hour = []
+    let by_hour_level = []
+    loop pair in [["08" "INFO"] ["" "SKIP"] ["08" "WARN"] ["09" "ERROR"]] {
+        let h = pair[0]
+        if h =? "" { continue }
+        let lvl = pair[1]
+        by_hour[h] = (by_hour.get(h) ?? 0) + 1
+        if h not in? by_hour_level { by_hour_level[h] = [] }
+        by_hour_level[h][lvl] = (by_hour_level[h].get(lvl) ?? 0) + 1
+    }
+    loop h in by_hour.keys.sorted() {
+        let sub = by_hour_level[h]
+        printl"{h}: {by_hour[h]} ({sub.length})"
+    }
+    # Reverse direction also holds (`by_hour[h]` already ran before `by_hour_level[h] = []`).
+    let total = 0
+    loop h in by_hour_level.keys.sorted() {
+        total += by_hour[h]
+    }
+    printl"rev={total}"
+    # Membership in `by_hour` also implies membership in `by_hour_level`, even after `by_hour_level` grows.
+    by_hour_level["10"] = ["INFO" -> 1]
+    let probe = "08"
+    if probe in? by_hour {
+        by_hour[probe] += 10
+        printl"probe={by_hour[probe]}/{by_hour_level[probe].length}"
+    }
+    # Guarded paired initialization + while loop.
+    let a:dict<string int> = []
+    let b:dict<string array<int>> = []
+    let items = [["x" 1] ["y" 2] ["x" 3]]
+    let i = 0
+    loop i <? items.length {
+        let k = items[i][0]
+        let v = items[i][1]
+        if k not in? a { a[k] = 0 }
+        a[k] += v
+        if k not in? b { b[k] = [] }
+        b[k].push(v)
+        i += 1
+    }
+    loop k in a.keys.sorted() {
+        printl"{k}={a[k]}:{b[k].length}"
+    }
+}
