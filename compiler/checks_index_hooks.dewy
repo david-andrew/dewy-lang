@@ -13,7 +13,7 @@ from p"checker_update_selectors.dewy" import (pool_update_read)
 from p"checks_thin.dewy" import (jd)
 from p"checker_expr.dewy" import (check_expr)
 from p"expr.jo" import (bc_count last_checked)
-from p"index_operand_checks.dewy" import (check_speculative_clone dewy_index_ranges is_part_index neg_index_check)
+from p"index_operand_checks.dewy" import (check_speculative_clone dewy_index_ranges nd_index_kind neg_index_check)
 from p"type_expression_forms.dewy" import (expr_as_type)
 from p"index_end_walks.dewy" import (dewy_end_arithmetic dewy_end_substitute)
 from p"concat_hints.dewy" import (concat_piece)
@@ -163,10 +163,21 @@ index_spreads=(n:int64):>bool=>$unsafe {
 index_type_value=(n:int64):>int64=>{
     mk_typeval(expr_as_type(n))
 }
-# m[i, ..], m[1..2, 0..]: a part of an n-dimensional array
+# m[i, ..], m[1..2, 0..], m[mask]: a part or masked selection of an n-dimensional array
 index_part=(n:int64 bt:int64 expected:int64):>int64=>$unsafe {
-    if not is_part_index(n bt) {return -1}
-    let call=bc_call("__nd_slice" [IndexHookWord(nodes.ptr[n].a) part_spec(n)] nodes.ptr[n].pos)
+    let kind=nd_index_kind(n bt)
+    if kind =? 0 {return -1}
+    if kind =? 3 {
+        fatal(nodes.ptr[n].pos "a boolean mask cannot be combined with other indices in one subscript (index with `a[mask]` by itself)")
+        return -1
+    }
+    let call:IndexHookWord=0
+    if kind =? 2 {
+        let mask=if nodes.ptr[n].b not=? 0 {IndexHookWord(nodes.ptr[n].b)} else {kid(n 0)}
+        call=bc_call("__nd_mask_pick" [IndexHookWord(nodes.ptr[n].a) mask] nodes.ptr[n].pos)
+    } else {
+        call=bc_call("__nd_slice" [IndexHookWord(nodes.ptr[n].a) part_spec(n)] nodes.ptr[n].pos)
+    }
     add_flag(IndexHookWord(nodes.ptr[n].a) NF_CHECKED)
     nodes.ptr[n]=nodes.ptr[call]
     let t=check_expr(n expected)

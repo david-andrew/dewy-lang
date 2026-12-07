@@ -9,11 +9,11 @@ from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
 from p"checks_thin_expr.dewy" import (nd_elem)
-from p"facts.jo" import (fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
+from p"facts.jo" import (fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_compare.dewy" import (fact_assume fact_compare fact_add_fits)
-from p"facts_lengths.dewy" import (fact_difference)
+from p"facts_lengths.dewy" import (fact_difference fact_length_max)
 from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound fact_bound_ref)
@@ -627,6 +627,10 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
         fact_nd_integer_picks(n @s values[0])
         return
     }
+    if kind >=? 156 and kind <=? 158 {
+        fact_nd_mask(n @s values kind);
+        return
+    }
     if kind >=? 150 and kind <=? 154 {
         fact_nd_slice(n @s values kind);
         return
@@ -851,6 +855,7 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         fact_add_projection(@s FactProjection(result intern("shape") false fact_nd_shape(@s values[0])))
         return result
     }
+    if kind >=? 156 and kind <=? 158 {return fact_nd_mask(n @s values kind)}
     if kind >=? 150 and kind <=? 154 {return fact_nd_slice(n @s values kind)}
     if kind =? 114 {return fact_nd_download(n @s values[0])}
     if kind >=? 11 and kind <=? 15 {return fact_nd_remember(n @s values ntype(n))}
@@ -1463,4 +1468,141 @@ fact_nd_spread_source=(b:NdWord):>NdWord=>$unsafe {
     let m=kid(src 0)
     if nodes.ptr[m].kind not=? 'ident' {return 0}
     m
+}
+
+# Format an array's known shape in user terms (`[2 3]`, `[2 _]`, `unknown shape`). O(rank <= 32).
+nd_mask_shape_desc=(@s:FactState value:NdWord nd:bool t:NdWord):>string=>{
+    if not nd {
+        let rt=representation_type(t)
+        let len_val=if tkind(rt) =? 'fixed' {fact_constant(@s fixed_len(rt))} else {fact_project(@s value (-1) false T_INT)}
+        let b=fact_bound(s len_val)
+        return if not b.wide and b.lo =? b.hi {"[{b.lo}]"} else {"[_]"}
+    }
+    let shape=fact_nd_shape(@s value)
+    let rval=fact_project(@s shape (-1) false T_INT)
+    let rb=fact_bound(s rval)
+    if rb.wide or rb.lo not=? rb.hi or rb.lo <? 0 or rb.hi >? 32 {return "unknown shape"}
+    let out="["
+    loop axis in [0..rb.lo) {
+        if axis >? 0 {out="{out} "}
+        let dval=fact_nd_dim(@s value t fact_constant(@s axis))
+        let db=fact_bound(s dval)
+        if not db.wide and db.lo =? db.hi {out="{out}{db.lo}"} else {out="{out}_"}
+    }
+    "{out}]"
+}
+
+nd_mask_label=(node:NdWord fallback:string):>[string string]=>{
+    let raw=wit_text(node)
+    if raw =? "" or starts_with(raw "$") {return [fallback fallback]}
+    ["`{raw}`" raw]
+}
+
+nd_mask_mismatch_fail=(n:NdWord a_label:string a_desc:string m_desc:string):>void=>$unsafe {
+    if fact_speculating not=? 0 {return}
+    if fact_probe_on {fact_probe_record(n false); return}
+    if not (fact_policy =? 'RequireStatic' or fact_query) {return}
+    let msg="mask shape {m_desc} does not match {a_label}'s shape {a_desc}"
+    if not dir_defer(n msg true) {
+        err_notes.push([(-1) "help: pass a boolean mask with shape {a_desc}"])
+        wit_fail(nodes.ptr[n].pos msg)
+    }
+}
+
+# Boolean-mask selection and assignment on N-D arrays (kinds 156 read, 157 scalar write,
+# 158 1-D array write). Proves mask shape equals array shape in O(1) for shared shape IDs
+# or O(rank <= 32) axis comparisons; counts true entries for known masks or projects
+# FACT_MASK_COUNT on immutable mask values.
+fact_nd_mask=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>NdWord=>$unsafe {
+    let read=kind =? 156
+    let base=values[0]
+    let mask=values[1]
+    let base_type=ntype(kid(n 0))
+    let mask_type=ntype(kid(n 1))
+    let mask_rt=representation_type(mask_type)
+    let mask_nd=is_nd(mask_rt)
+    let [a_label a_text]=nd_mask_label(kid(n 0) "the array")
+    let [_ m_text]=nd_mask_label(kid(n 1) "mask")
+    let a_shape=fact_nd_shape(@s base)
+    let m_shape=if mask_nd {fact_nd_shape(@s mask)} else {0}
+    let shape_ok=mask_nd and m_shape =? a_shape
+    if shape_ok {
+        if fact_probe_on {fact_probe_record(n true)}
+    } else {
+        let a_rank_val=fact_project(@s a_shape (-1) false T_INT)
+        let m_rank_val=if mask_nd {fact_project(@s m_shape (-1) false T_INT)} else {fact_constant(@s 1)}
+        let a_rank=fact_bound(s a_rank_val)
+        let rank_cmp=fact_compare(s 'eq' m_rank_val a_rank_val)
+        if rank_cmp =? 0 {
+            nd_mask_mismatch_fail(n a_label nd_mask_shape_desc(@s base true base_type) nd_mask_shape_desc(@s mask mask_nd mask_type))
+        } else if rank_cmp =? 1 and not a_rank.wide and a_rank.lo =? a_rank.hi and a_rank.lo >=? 0 and a_rank.hi <=? 32 {
+            let a_dims:array<int64>=[]
+            let m_dims:array<int64>=[]
+            let refuted=false
+            loop axis in [0..a_rank.lo) {
+                let ix=fact_constant(@s axis)
+                let ad=fact_nd_dim(@s base base_type ix)
+                let md=if mask_nd {fact_nd_dim(@s mask mask_type ix)} else if tkind(mask_rt) =? 'fixed' {fact_constant(@s fixed_len(mask_rt))} else {fact_project(@s mask (-1) false T_INT)}
+                a_dims.push(ad)
+                m_dims.push(md)
+                if fact_compare(s 'eq' md ad) =? 0 {refuted=true}
+            }
+            if refuted {
+                nd_mask_mismatch_fail(n a_label nd_mask_shape_desc(@s base true base_type) nd_mask_shape_desc(@s mask mask_nd mask_type))
+            } else {
+                loop axis in [0..a_rank.lo) {
+                    let rel=if mask_nd {"{m_text}.length[{axis}] =? {a_text}.length[{axis}]"} else {"{m_text}.length =? {a_text}.length[0]"}
+                    fact_nd_need(n @s 'eq' m_dims[axis] a_dims[axis] rel);
+                }
+            }
+        } else if rank_cmp not=? 1 {
+            let rel=if mask_nd {"{m_text}.length.length =? {a_text}.length.length"} else {"{a_text}.length.length =? 1"}
+            fact_nd_need(n @s 'eq' m_rank_val a_rank_val rel);
+        } else {
+            fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "mask shape equals {a_label}'s shape");
+        }
+    }
+    let mdata=if mask_nd {fact_project(@s mask intern("data") false mk_array(T_BOOL))} else {mask}
+    let mlen=if mask_nd {fact_project(@s mdata (-1) false T_INT)} else if tkind(mask_rt) =? 'fixed' {fact_constant(@s fixed_len(mask_rt))} else {fact_project(@s mask (-1) false T_INT)}
+    let entries=fact_inventory(s mdata)
+    let mlen_bound=fact_bound(s mlen)
+    let exact=not mlen_bound.wide and mlen_bound.lo =? mlen_bound.hi and mlen_bound.lo =? entries.length
+    let selected=0
+    if exact {
+        loop entry in entries {
+            let b=fact_bound(s entry)
+            if b.wide or b.lo not=? b.hi {exact=false; break}
+            if b.lo not=? 0 {selected += 1}
+        }
+    }
+    let count:NdWord=0
+    if exact {
+        count=fact_constant(@s selected)
+    } else {
+        count=fact_project(@s mask FACT_MASK_COUNT false T_INT)
+        let cb=fact_bound(s count)
+        let hi=fact_length_max()
+        if not mlen_bound.wide and mlen_bound.hi >=? 0 and mlen_bound.hi <? hi {hi=mlen_bound.hi}
+        if cb.wide or cb.lo <? 0 or cb.hi >? hi {
+            fact_set_bound(@s count FactBound(max(0 cb.lo) min(cb.hi hi)))
+        }
+    }
+    if kind =? 158 {
+        let rt=representation_type(ntype(kid(n 2)))
+        let expected=if tkind(rt) =? 'fixed' {fact_constant(@s fixed_len(rt))} else {fact_project(@s values[2] (-1) false T_INT)}
+        let cmp=fact_compare(s 'eq' expected count)
+        let repair=""
+        if cmp =? 0 {
+            let cb=fact_bound(s count)
+            if not cb.wide and cb.lo =? cb.hi {repair="pass {cb.lo} replacement elements to match the mask"}
+        }
+        fact_nd_need(n @s 'eq' expected count "replacement length equals selected element count" repair);
+    }
+    if not read {
+        fact_nd_store(n @s n 'write')
+        return fact_fresh(@s ntype(n))
+    }
+    let result=fact_fresh(@s ntype(n))
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-1) false count))}
+    result
 }

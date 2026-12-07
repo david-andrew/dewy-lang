@@ -16,10 +16,11 @@ from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"ast.jo" import (clone kid kids mk nkids nodes set_kid set_list)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_thin.dewy" import (jd)
+from p"checks_thin_expr.dewy" import (nd_elem)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"range_checks.dewy" import (dewy_range_value)
 from p"type_ops.dewy" import (dt mk_array)
-from p"types.jo" import (T_INT T_MATH_INT is_int prune telem tkind types)
+from p"types.jo" import (T_BOOL T_INT T_MATH_INT is_int prune telem tkind types)
 from p"util.jo" import (files intern name_of pos_file)
 from p"node_store.dewy" import (node_mod node_sval)
 from p"checker_state.dewy" import (psite_pause psite_resume)
@@ -139,23 +140,46 @@ check_speculative_clone=(n:int64):>int64=>$unsafe {
     check_speculative_node(copy clone_lo clone_hi fn_from)
 }
 
-# A matrix part can use literal ranges, stored IntRange values or index arrays.
-is_part_index=(n:int64 receiver:int64=0):>bool=>$unsafe {
+# Whether a checked index type is a boolean mask for an N-D array.
+is_nd_bool_mask=(t:IndexOperandWord):>bool=>$unsafe {
+    if is_nd(t) {return representation_type(nd_elem(t)) =? T_BOOL}
+    (tkind(t) =? 'array' or tkind(t) =? 'fixed') and representation_type(telem(t)) =? T_BOOL
+}
+
+# Classify an indexing expression on a record receiver (especially an N-D array):
+# 0 scalar/operator, 1 part/slice, 2 single boolean mask, 3 mask mixed with other indices.
+# O(indices): at most one speculative check per non-literal index on an N-D receiver.
+nd_index_kind=(n:int64 receiver:int64=0):>int64=>$unsafe {
     let ixs=kids(n)
     if nodes.ptr[n].b not=? 0 {ixs=[IndexOperandWord(nodes.ptr[n].b)]}
+    let has_part=false
+    let has_mask=false
     loop x in ixs {
-        if nodes.ptr[x].kind =? 'range' {return true}
+        if nodes.ptr[x].kind =? 'range' {has_part=true}
     }
     if is_nd(receiver) {
+        if has_part and ixs.length =? 1 {return 1}
         loop x in ixs {
             let xk=nodes.ptr[x].kind
-            if xk =? 'int_lit' or xk =? 'bool_lit' or xk =? 'str_lit' or xk =? 'float_lit' {continue}
+            if xk =? 'range' or xk =? 'int_lit' or xk =? 'bool_lit' or xk =? 'str_lit' or xk =? 'float_lit' {continue}
             let t=representation_type(check_speculative_clone(x))
-            if is_dewy_range_type(t "IntRange") {return true}
-            if (tkind(t) =? 'array' or tkind(t) =? 'fixed') and is_int(telem(t)) {return true}
+            if is_nd_bool_mask(t) {
+                has_mask=true
+                if ixs.length >? 1 {return 3}
+            }
+            else if not has_part {
+                if is_dewy_range_type(t "IntRange") {has_part=true}
+                else if (tkind(t) =? 'array' or tkind(t) =? 'fixed') and is_int(telem(t)) {has_part=true}
+            }
         }
+        if has_mask {return if ixs.length =? 1 {2} else {3}}
     }
-    false
+    if has_part {1} else {0}
+}
+
+# A matrix part can use literal ranges, stored IntRange values or index arrays.
+is_part_index=(n:int64 receiver:int64=0):>bool=>{
+    nd_index_kind(n receiver) =? 1
 }
 
 # ---------------- unions: `is` and narrowing ----------------

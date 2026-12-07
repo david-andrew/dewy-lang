@@ -1761,3 +1761,47 @@ __fmt_pnd[A] = (buf: mut u8[], data: A, shape: int[], rb: int):
 
 any = (m: bool[,]) -> bool: any(m.data)
 all = (m: bool[,]) -> bool: all(m.data)
+
+# ---------------- boolean mask indexing ----------------
+__nd_mask_shape_text = (shape: int[]) -> str:
+    s = "["
+    loop i in 0.. and d in shape:
+        if i > 0: s += " "
+        s += "{d}"
+    s + "]"
+
+__nd_mask_pick[T] = (m: T[,], mask: bool[,]) -> T[]:
+    if m.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(m.shape)}")
+    out: T[]
+    loop i in [0..m.data.len()):
+        if mask.data[i]: out.push(m.data[i])
+    out
+
+__nd_mask_pick[T] = (m: T[,], mask: bool[]) -> T[]:
+    if m.shape.len() != 1 or m.shape[0] != mask.len(): panic("mask shape [{mask.len()}] does not match array shape {__nd_mask_shape_text(m.shape)}")
+    out: T[]
+    loop i in [0..m.data.len()):
+        if mask[i]: out.push(m.data[i])
+    out
+
+__nd_mask_pick[A, T] = (m: __PackedNDArray[A, T], mask: bool[,]) -> T[]:
+    if m.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(m.shape)}")
+    out: T[]
+    n = __nd_extent(m.shape)
+    if n == 0 or m.shape.len() == 0: return out
+    w = m.shape[m.shape.len() - 1]
+    outer = __pnd_outer(m.shape)
+    k = 0
+    loop r in [0..outer):
+        base = r * m.row_bits
+        loop j in [0..w):
+            if mask.data[k]: out.push(m.data[base + j])
+            k += 1
+    out
+
+__nd_mask_pick[A, T] = (m: __PackedNDArray[A, T], mask: bool[]) -> T[]:
+    if m.shape.len() != 1 or m.shape[0] != mask.len(): panic("mask shape [{mask.len()}] does not match array shape {__nd_mask_shape_text(m.shape)}")
+    out: T[]
+    loop i in [0..m.shape[0]):
+        if mask[i]: out.push(m.data[i])
+    out
