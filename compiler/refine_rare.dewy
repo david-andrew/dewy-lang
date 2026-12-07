@@ -1620,13 +1620,20 @@ refine_coerce=(n:int64 target:int64):>int64=>$unsafe {
 # tree), which the call's facts decide where the tag picks the arm (facts_forks
 # fact_call_arguments) and, unproven under `$runtime_checks`, lowering tests where it runs
 # (refine_ops refine_gen_args). O(members^2).
-ref_union_arm_checks=(n:int64 source:int64 to:int64):>bool=>$unsafe {
+ref_union_arm_checks=(n:int64 source:int64 to:int64 is_arg:bool=true):>bool=>$unsafe {
     if not union_arms_within(source to) {return false}
-    wrap_conv(n CV.union_ to)
-    let operand=RefineRareWord(nodes.ptr[n].a)
     let owner=if cx >=? 0 {RefineRareWord(ctxs.ptr[cx].inst)} else {0}
-    let arms:array<int64>=[]
     let targets=union_members(to)
+    if not is_arg {
+        loop m in union_members(source) {
+            let t=prune(targets[union_arm_holder(to m)])
+            if not type_eq(t m) and ref_has_formals(t) and not ref_signature_has(owner t) and not ref_generator_yield(owner t) {return false}
+        }
+    }
+    wrap_conv(n CV.union_ to)
+    if not is_arg {nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext int32(1))}
+    let operand=RefineRareWord(nodes.ptr[n].a)
+    let arms:array<int64>=[]
     loop i in 0.. and m in union_members(source) {
         let t=prune(targets[union_arm_holder(to m)])
         if type_eq(t m) {continue}

@@ -1024,7 +1024,7 @@ fsp_l1_call=(n:SlicePrepWord f:SlicePrepWord flags:SlicePrepWord @writers:FactSl
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
                     fact_slice_contract_actuals(n arg)
                 } else {fsp_push_val(n)}
-            } else if has_rua and ref_union_arms.has(arg) {
+            } else if has_rua and node_aux2(nodes.ptr[arg].op_ext) =? 0 and ref_union_arms.has(arg) {
                 if direct {
                     mark_flags_p[n]=uint8<overflow='wrap'>(SlicePrepWord(mark_flags_p[n]) | FACT_CONTRACT)
                     fsp_push_val(arg)
@@ -1745,6 +1745,10 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
                 fsp_push_val(SlicePrepWord(nd[0].b))
             } else {fsp_push_children_val(n)}
             if refine_active and aux =? int32(int64(CV.refinement)) {fact_slice_local_writers(SlicePrepWord(node_aux2(ext)) writers)}
+            else if refine_active and aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and node_aux2(ext) not=? 0 and ref_union_arms.has(n) {
+                let arms=ref_union_arms[n]
+                loop k in [0..arms.length >> 1) {fact_slice_local_writers(SlicePrepWord(node_aux2(nodes.ptr[arms[2 * k + 1]].op_ext)) writers)}
+            }
         } else if vk =? uint8(7) {
             fsp_l2_intrinsic(n writers)
         } else {
@@ -1993,7 +1997,7 @@ fsp_prepare_miss=(f:SlicePrepWord summary:bool key:SlicePrepWord share:bool):>vo
         } else if lk =? uint8(10) {
             if ff_integer_demand(n) {fsp_push_val(n)}
             let aux=nodes.ptr[n].aux
-            if aux =? int32(int64(CV.refinement)) or aux =? int32(int64(CV.arr2fixed)) {fsp_push_val(n)}
+            if aux =? int32(int64(CV.refinement)) or aux =? int32(int64(CV.arr2fixed)) or aux =? int32(int64(CV.union_)) and ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) not=? 0 and ref_union_arms.has(n) {fsp_push_val(n)}
             else if demand_static and aux =? int32(int64(CV.int_)) and prune(ntype(SlicePrepWord(nodes.ptr[n].a))) =? T_MATH_INT and prune(ntype(n)) not=? T_MATH_INT {fsp_push_val(n)}
             else if has_own and aux =? int32(int64(CV.explicit_copy)) and ownership_fact_type(ntype(n)) {opaque_writes.push(n)}
             else if aux not=? int32(int64(CV.int_)) and aux not=? int32(int64(CV.none_)) and aux not=? int32(int64(CV.fixed2arr)) and not fact_pure_conversion(n) {exposed_writes.push(n)}

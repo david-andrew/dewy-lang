@@ -408,7 +408,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     let na:RefineOpWord=RefineOpWord(args.length)
     loop k in [RefineOpWord(0)..na) {
         let index:RefineOpWord=RefineOpWord(ap[k])
-        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and ref_union_arms.has(index) {has_ref=true; break}
+        if nodes.ptr[index].kind =? 'conv' and nodes.ptr[index].aux =? int32(int64(CV.refinement)) or ref_arm_check(index) not=? 0 or ref_union_arms.length >? 0 and node_aux2(nodes.ptr[index].op_ext) =? 0 and ref_union_arms.has(index) {has_ref=true; break}
     }
     if not has_ref {return}
     let captured:array<int64>=[]
@@ -422,7 +422,7 @@ refine_gen_args=(args:array<int64> values:array<int64> offset:int64 mutmask:int6
     loop i in [RefineOpWord(0)..na) {
         let n:RefineOpWord=RefineOpWord(ap[i])
         let arm=ref_arm_check(n)
-        let arms=ref_union_arms.length >? 0 and ref_union_arms.has(n)
+        let arms=ref_union_arms.length >? 0 and node_aux2(nodes.ptr[n].op_ext) =? 0 and ref_union_arms.has(n)
         if arm =? 0 and not arms and (nodes.ptr[n].kind not=? 'conv' or nodes.ptr[n].aux not=? int32(int64(CV.refinement))) {continue}
         if not loaded {
             loaded=true
@@ -457,6 +457,9 @@ ref_gen_union_arms=(n:RefineOpWord value:RefineOpWord args:array<int64> arg_type
         ref_gen_check(c load_val(representation_type(m) value offset) args arg_types)
         endc();
     }
+}
+refine_gen_union_standalone=(n:RefineOpWord value:RefineOpWord):>void=>$unsafe {
+    ref_gen_union_arms(n value refine_ir_entry fns.ptr[cur_fn].ptypes)
 }
 refine_gen_entry=(f:int64):>void=>$unsafe {
     ops_ir_entry[0]=[]
