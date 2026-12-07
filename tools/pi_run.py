@@ -78,7 +78,7 @@ def prepare(bundle, matches, repeat):
     failures = 0
     for index, (case, mode, stress, entry) in enumerate(programs(matches)):
         binary = bundle / str(index)
-        built = builder.build(case.path, binary, mode)
+        built = builder.build(case.path, binary, mode, case.internals)
         if built.returncode:
             # The ladder includes open design programs which may not compile yet.
             if entry and entry.get('open') and case.path.stem == 'design':
@@ -108,6 +108,9 @@ def prepare(bundle, matches, repeat):
     libs.mkdir()
     for module in ('pi_run', 'cases', 'scratch', 'headless'):
         shutil.copyfile(Path(__file__).with_name(module + '.py'), libs / (module + '.py'))
+    tests_dir = bundle / 'tests'
+    tests_dir.mkdir()
+    shutil.copyfile(Path(__file__).resolve().parents[1] / 'tests' / 'waiting.py', tests_dir / 'waiting.py')
     return failures
 
 
