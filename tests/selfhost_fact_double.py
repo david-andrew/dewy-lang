@@ -9,6 +9,7 @@ use 'refinement_types.dewy'
 const FACT_CAP = 256
 const FACT_ELEMENT_VALUE = -17
 const FACT_ELEMENT_COPY = -19
+const FACT_MASK_COUNT = -44
 const T_INT = 2
 const T_MATH_INT = 3
 const T_U64 = 4
@@ -70,6 +71,9 @@ fact_constant = (s: mut FactState, x: int, at: int = 0) -> int:
     v
 fact_fresh = (s: mut FactState, t: int) -> int: fact_new(s, FactBound(wide=true), FactTerm(type = t))
 fact_bound = (s: FactState, v: int) -> FactBound: known.get(v) ?? FactBound(wide=true)
+fact_set_bound = (s: mut FactState, v: int, b: FactBound):
+    known[v] = b
+    log("bound {v} {b.lo} {b.hi} {b.wide}")
 fact_length_max = () -> int: 1000000
 fact_projection_find = (s: FactState, base: int, selector: int, element: bool) -> int:
     loop i in [0..s.projections.len()):

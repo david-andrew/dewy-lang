@@ -6,10 +6,10 @@ from p"ast.jo" import (kid nkids nodes)
 from p"check.jo" import (lib_dir)
 from p"effect_values.dewy" import (effect_share)
 from p"checks_builders.dewy" import (bc_int)
-from p"facts.jo" import (FACT_CAP FactProjection FactState)
+from p"facts.jo" import (FACT_CAP FACT_MASK_COUNT FactProjection FactState)
 from p"facts_compare.dewy" import (fact_compare)
 from p"facts_lengths.dewy" import (fact_length_max)
-from p"facts_index_writes.dewy" import (fact_constant fact_new)
+from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_arith.dewy" import (fact_arithmetic fact_fresh)
@@ -128,7 +128,15 @@ fact_sequence_select=(n:SequenceWord @s:FactState values:array<int64> kind:Seque
                 else if b.lo not=? 0 {selected += 1}
             }
             if exact {count=fact_constant(@s selected)}
-            else {count=fact_new(@s FactBound(0 fact_length_max()) FactTerm(type=T_INT))}
+            else {
+                count=fact_project(@s picks FACT_MASK_COUNT false T_INT)
+                let cb=fact_bound(s count)
+                let hi=fact_length_max()
+                if not size_bound.wide and size_bound.hi >=? 0 and size_bound.hi <? hi {hi=size_bound.hi}
+                if cb.wide or cb.lo <? 0 or cb.hi >? hi {
+                    fact_set_bound(@s count FactBound(max(0 cb.lo) min(cb.hi hi)))
+                }
+            }
         }
         else {
             let [picked complete_picks]=fact_selector_entries(s picks size)
