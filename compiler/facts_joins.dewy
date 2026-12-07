@@ -1543,13 +1543,23 @@ fj_join_offsets=(@s:FactState @a:FactState @b:FactState left:array<int64> right:
         let lv:JoinWord=JoinWord(lp[i])
         let rv:JoinWord=JoinWord(rp[i])
         if lv =? rv {continue}
+        let m:JoinWord=JoinWord(mp[i])
+        if m not=? lv and m not=? rv and tkind(fact_type(JoinWord(fact_terms.ptr[m].type))) =? 'int_' and not fact_bound_ref(@s m).wide {
+            if fact_slot_ref(@s rv) >=? 0 {
+                if fact_compare(a 'le' lv rv) =? 1 {fact_difference(@s m rv 0)}
+                if fact_compare(a 'ge' lv rv) =? 1 {fact_difference(@s rv m 0)}
+            }
+            if fact_slot_ref(@s lv) >=? 0 {
+                if fact_compare(b 'le' rv lv) =? 1 {fact_difference(@s m lv 0)}
+                if fact_compare(b 'ge' rv lv) =? 1 {fact_difference(@s lv m 0)}
+            }
+        }
         let [base ka]=fj_offset(@a lv)
         let [other kb]=fj_offset(@b rv)
         if base =? 0 or base not=? other or ka =? kb or fact_slot_ref(@s base) <? 0 {continue}
         let lo:JoinWord=if ka <? kb {ka} else {kb}
         let hi:JoinWord=if ka >? kb {ka} else {kb}
         if hi - lo >? 8 {continue}
-        let m:JoinWord=JoinWord(mp[i])
         found.clear()
         # (stepping up risks only the upper bounds, stepping down the lower ones)
         let direction:JoinWord=if lo >=? 0 {1} else if hi <=? 0 {0} else {-1}

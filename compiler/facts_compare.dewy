@@ -832,7 +832,7 @@ fact_shortest=(s:FactState a:CompareWord b:CompareWord):>int64=>$unsafe {
 # w = a + c, b - c <= d gives v - w <= d; with t = c - a, b - t <= d gives
 # v - c <= d (each mirrored). Found before v exists, so a bounded sum is no
 # possible wrap. O(terms) candidates, two bounded relaxations each.
-fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>{
+fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>$unsafe {
     let rows:array<FactDifference>=[]
     loop i in 0.. and t in s.ids {
         let term=fact_terms[t]
@@ -852,6 +852,18 @@ fact_sum_rows=(s:FactState a:CompareWord b:CompareWord):>array<FactDifference>=>
                 if up not=? FACT_MAX {rows.push(FactDifference(0 term.a up))}
                 let down:CompareWord=fact_shortest(s t other)
                 if down not=? FACT_MAX {rows.push(FactDifference(term.a 0 down))}
+            }
+            else if term.op =? 'minus' and term.origin >? 0 and term.origin <? nodes.length and nodes.ptr[term.origin].kind =? 'binary' {
+                let up:CompareWord=fact_shortest(s other t)
+                if up not=? FACT_MAX {
+                    let d:CompareWord=fact_shortest(s mine term.b)
+                    if d not=? FACT_MAX and fact_add_fits(d up) {rows.push(FactDifference(0 term.a d + up))}
+                }
+                let down:CompareWord=fact_shortest(s t other)
+                if down not=? FACT_MAX {
+                    let d:CompareWord=fact_shortest(s term.b mine)
+                    if d not=? FACT_MAX and fact_add_fits(d down) {rows.push(FactDifference(term.a 0 d + down))}
+                }
             }
             if rows.length >=? 8 {return rows}
         }
