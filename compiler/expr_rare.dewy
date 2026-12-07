@@ -12,14 +12,14 @@ from p"checker_call_queries.dewy" import (save_call_order)
 from p"checker_expr.dewy" import (check_expr finish_arg lookup)
 from p"checker_signature.dewy" import (fn_sig)
 from p"checks_builders.dewy" import (bc_block bc_call bc_field bc_ident bc_int bc_let bc_stmt)
-from p"checks_thin_expr.dewy" import (array_has_spread is_map_type ud_path)
+from p"checks_thin_expr.dewy" import (array_has_spread is_map_type nd_elem ud_path)
 from p"expr.jo" import (bc_count last_checked type_sequences)
 from p"call_argument_checks.dewy" import (unnamed)
 from p"literal_context.dewy" import (finalize_literal)
 from p"set_type_queries.dewy" import (is_dewy_set_type)
 from p"record_construction.dewy" import (dewy_record_target dewy_record_schema)
 from p"type_expression_forms.dewy" import (type_value_expr)
-from p"aggregate_sources.dewy" import (dewy_spread_source_type)
+from p"aggregate_sources.dewy" import (dewy_spread_source_type literal_union_member)
 from p"refine_metadata.dewy" import (representation_type)
 from p"record_field_contracts.dewy" import (field_contract)
 from p"type_member_checks.dewy" import (type_member_type)
@@ -316,11 +316,24 @@ check_matrix=(n:RareExprWord expected:RareExprWord):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     let els=kids(n)
     let ncols=RareExprWord(nodes.ptr[n].ival)
+    let ex0=if expected not=? 0 {prune(expected)} else {0}
+    if ex0 not=? 0 and types.ptr[ex0].kind =? 'opt' {ex0=prune(RareExprWord(types.ptr[ex0].elem))}
+    if ex0 not=? 0 and is_union(ex0) {
+        let member=literal_union_member(n ex0)
+        if member not=? 0 {ex0=member}
+    }
+    let ex=if ex0 not=? 0 {representation_type(ex0)} else {0}
     let arr=mk('array' pos)
     let args:array<int64>=[]
     let fname="__array2"
     if ncols =? 1 and els.length >? 0 {
-        let t0=prune(check_expr(els[0] 0))
+        let row_hint:RareExprWord=0
+        if ex not=? 0 and is_nd(ex) {
+            let e0k=nodes.ptr[els[0]].kind
+            if e0k =? 'array' {row_hint=mk_array(nd_elem(ex))}
+            else if e0k =? 'matrix' {row_hint=ex}
+        }
+        let t0=prune(check_expr(els[0] row_hint))
         els[0]=last_checked
         if types.ptr[t0].kind =? 'array' {fname="__array2_rows"} else if is_nd(t0) {fname="__array_stack"}
     }
@@ -334,14 +347,17 @@ check_matrix=(n:RareExprWord expected:RareExprWord):>int64=>$unsafe {
     args.push(arr)
     if fname =? "__array2" {
         # with a known element type, literals take it (m: f32[,] = [1 2; 3 4])
-        let ex=representation_type(expected)
         if ex not=? 0 and is_nd(ex) {
-            check_expr(arr mk_array(struct_targ(RareExprWord(types.ptr[ex].st) 0)));
+            check_expr(arr mk_array(nd_elem(ex)));
         }
         let rows:RareExprWord=0
         if ncols >? 0 {rows=els.length // ncols}
         args.push(bc_int(rows pos))
         args.push(bc_int(ncols pos))
+    }
+    else if ex not=? 0 and is_nd(ex) {
+        if fname =? "__array2_rows" {check_expr(arr mk_array(mk_array(nd_elem(ex))));}
+        else if fname =? "__array_stack" {check_expr(arr mk_array(ex));}
     }
     let c=bc_call(fname args pos)
     nodes.ptr[n]=nodes.ptr[c]

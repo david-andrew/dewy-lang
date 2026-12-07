@@ -187,7 +187,7 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
     let k=nodes.ptr[a].kind
     if k =? 'if_' or k =? 'match_' {return branch_arg_cost(a pat @binds)}
     # (a union parameter: the one member this literal builds, as an expected type chooses it)
-    if k =? 'array' or k =? 'record_lit' or k =? 'map_lit' {
+    if k =? 'array' or k =? 'matrix' or k =? 'record_lit' or k =? 'map_lit' {
         let held=if types.ptr[target].kind =? 'opt' {prune(CVWord(types.ptr[target].elem))} else {target}
         if is_union(held) {
             let member=literal_union_member(a held)
@@ -250,6 +250,7 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
     }
     if k =? 'call' {
         let waits=call_waits_hook(a)
+        if waits =? 4 {return arg_cost(kid(a 0) pat @binds)}
         if waits =? 3 {
             let penalty:CVWord=0
             if types.ptr[target].kind =? 'opt' {
@@ -286,6 +287,87 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
     if k =? 'none_lit' {
         if pk =? 'opt' {return 0}
         if pk =? 'param' {return 3}
+        return -1
+    }
+    if k =? 'matrix' and nkids(a) >? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
+        target=p
+        if pk =? 'param' and binds.ptr[CVWord(types.ptr[p].id)] not=? 0 {target=prune(binds.ptr[CVWord(types.ptr[p].id)])}
+        if refine_active {target=representation_type(target)}
+        let cost:CVWord=0
+        if types.ptr[target].kind =? 'opt' {
+            target=prune(CVWord(types.ptr[target].elem))
+            cost=2
+            if refine_active {target=representation_type(target)}
+        }
+        let ncols=CVWord(nodes.ptr[a].ival)
+        let e0=kid(a 0)
+        let e0k=nodes.ptr[e0].kind
+        let row_array=ncols =? 1 and (e0k =? 'array' or (nodes.ptr[e0].type not=? 0 and tkind(representation_type(ntype(e0))) =? 'array'))
+        let row_nd=ncols =? 1 and not row_array and (e0k =? 'matrix' or (nodes.ptr[e0].type not=? 0 and is_nd(representation_type(ntype(e0)))))
+        if nodes.ptr[a].aux =? 1 and ncols =? 1 and not row_array and not row_nd {
+            let tk=types.ptr[target].kind
+            if tk =? 'array' or (tk =? 'fixed' and fixed_literal_ok(a target)) {
+                let et:CVWord=CVWord(types.ptr[target].elem)
+                let element_cost:CVWord=0
+                loop element in kids(a) {
+                    let ep=et
+                    if types.ptr[prune(ep)].kind =? 'param' {
+                        let bound=binds.ptr[CVWord(types.ptr[prune(ep)].id)]
+                        if bound not=? 0 and not has_var(prune(bound)) {ep=bound}
+                    }
+                    let r:CVWord=0
+                    if types.ptr[prune(ep)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(ep)].id)] =? 0 and not ctx_dependent(element) {
+                        if is_lit(element) {r=if lit_default(element) =? T_MATH_INT {2} else {1}}
+                        else {
+                            r=match_type(ep ntype(element) @binds 1)
+                            if r >=? 0 {r += 1}
+                        }
+                    }
+                    else {r=arg_cost(element ep @binds)}
+                    if r <? 0 {return -1}
+                    element_cost=max(element_cost r)
+                }
+                return cost + element_cost
+            }
+            if pk =? 'param' and has_var(target) {return 3}
+            return -1
+        }
+        if is_nd(target) {
+            let et:CVWord=nd_elem(target)
+            if types.ptr[prune(et)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(et)].id)] =? 0 {
+                loop element in kids(a) {
+                    if ctx_dependent(element) or is_lit(element) {continue}
+                    let inferred:CVWord=prune(ntype(element))
+                    if row_array and tkind(representation_type(inferred)) =? 'array' {inferred=CVWord(types.ptr[representation_type(inferred)].elem)}
+                    else if row_nd and is_nd(representation_type(inferred)) {inferred=nd_elem(representation_type(inferred))}
+                    if match_type(et inferred @binds 1) <? 0 {return -1}
+                    break
+                }
+            }
+            let element_cost:CVWord=0
+            loop element in kids(a) {
+                let ep=et
+                if types.ptr[prune(ep)].kind =? 'param' {
+                    let bound=binds.ptr[CVWord(types.ptr[prune(ep)].id)]
+                    if bound not=? 0 and not has_var(prune(bound)) {ep=bound}
+                }
+                let r:CVWord=0
+                if row_array {r=arg_cost(element mk_array(ep) @binds)}
+                else if row_nd {r=arg_cost(element target @binds)}
+                else if types.ptr[prune(ep)].kind =? 'param' and binds.ptr[CVWord(types.ptr[prune(ep)].id)] =? 0 and not ctx_dependent(element) {
+                    if is_lit(element) {r=if lit_default(element) =? T_MATH_INT {2} else {1}}
+                    else {
+                        r=match_type(ep ntype(element) @binds 1)
+                        if r >=? 0 {r += 1}
+                    }
+                }
+                else {r=arg_cost(element ep @binds)}
+                if r <? 0 {return -1}
+                element_cost=max(element_cost r)
+            }
+            return cost + element_cost
+        }
+        if pk =? 'param' and has_var(target) {return 3}
         return -1
     }
     if k =? 'array' and nkids(a) >? 0 and files.ptr[pos_file(nodes.ptr[a].pos)].is_dewy {
@@ -542,8 +624,18 @@ arg_cost_rest=(a:CVWord pat:CVWord @binds:array<int64>):>CVWord=>$unsafe {
             }
         }
     }
-    if tk0 =? 'struct_' or ak0 =? 'struct_' {
+    if tk0 =? 'struct_' or ak0 =? 'struct_' or tk0 =? 'opt' {
         if rational_module_found >=? 0 {
+            if tk0 =? 'opt' {
+                let oe=representation_type(CVWord(types.ptr[target].elem))
+                let oek=types.ptr[oe].kind
+                if ak0 =? 'struct_' and oek =? 'float_' and (bundled_rational_type(at0) or bundled_word_rational_type(at0)) {return 12}
+                if oek =? 'struct_' and bundled_rational_type(oe) {
+                    if (ak_nd =? 'float_lit' or ak_nd =? 'unary' or ak_nd =? 'binary') and decimal_literal_tree(a) {return 2}
+                    if ak_nd =? 'int_lit' or ak0 =? 'int_' or (ak0 =? 'struct_' and bundled_word_rational_type(at0)) {return 12}
+                }
+                if oek =? 'struct_' and at0 not=? 0 and bundled_word_rational_type(oe) and word_rational_source(a at0) {return 7}
+            }
             if tk0 =? 'struct_' and (ak_nd =? 'float_lit' or ak_nd =? 'unary' or ak_nd =? 'binary') and bundled_rational_type(target) and decimal_literal_tree(a) {return 0}
             if ak0 =? 'struct_' and tk0 =? 'float_' and bundled_rational_type(at0) {return 10}
             if tk0 =? 'struct_' and (ak_nd =? 'int_lit' or ak0 =? 'int_') and bundled_rational_type(target) {return 10}

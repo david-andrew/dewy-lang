@@ -4,7 +4,8 @@ $runtime_checks
 from p"value_binders.dewy" import (value_binders)
 from p"ast.jo" import (NF_GENERIC NF_SPREAD clone has_flag kid kids kids2 mk nkids nodes set_list)
 from p"checks_builders.dewy" import (bc_call)
-from p"checks_thin_expr.dewy" import (int_intervals)
+from p"checks_thin_expr.dewy" import (int_intervals nd_elem)
+from p"numeric_library_types.dewy" import (is_nd)
 from p"checks_read_code.dewy" import (written_type_text)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"expression_types.dewy" import (ntype)
@@ -221,7 +222,20 @@ vb_array_leaves=(p0:VBWord a:VBWord @leaves:array<int64>):>VBWord=>$unsafe {
         leaves.push(a)
         return VBWord(types.ptr[p].id)
     }
-    if types.ptr[p].kind not=? 'array' or nodes.ptr[a].kind not=? 'array' or nodes.ptr[a].b not=? 0 or nkids(a) =? 0 {return -1}
+    let ak=nodes.ptr[a].kind
+    if is_nd(p) and ak =? 'matrix' and nkids(a) >? 0 {
+        let elem=prune(nd_elem(p))
+        let id:VBWord=-1
+        loop i in [0..nkids(a)) {
+            let el=kid(a i)
+            let sub=vb_array_leaves(elem el @leaves)
+            if sub <? 0 {return -1}
+            if id >=? 0 and id not=? sub {return -1}
+            id=sub
+        }
+        return id
+    }
+    if types.ptr[p].kind not=? 'array' or ak not=? 'array' or nodes.ptr[a].b not=? 0 or nkids(a) =? 0 {return -1}
     let elem=prune(VBWord(types.ptr[p].elem))
     let id:VBWord=-1
     loop i in [0..nkids(a)) {
@@ -237,7 +251,8 @@ vb_array_leaves=(p0:VBWord a:VBWord @leaves:array<int64>):>VBWord=>$unsafe {
 # An untyped array literal against `<T of parent>` (e.g. `[1 2 3]` for `xs:array<T>`):
 # pick the first member of `parent` that every element fits, directing how the literal builds.
 bound_array_literal=(decl:VBWord p:VBWord a:VBWord @binds:array<int64>):>bool=>$unsafe {
-    if not has_flag(decl NF_GENERIC) or nodes.ptr[a].kind not=? 'array' or nodes.ptr[a].b not=? 0 or nkids(a) =? 0 {return false}
+    let ak=nodes.ptr[a].kind
+    if not has_flag(decl NF_GENERIC) or (ak not=? 'array' and ak not=? 'matrix') or (ak =? 'array' and nodes.ptr[a].b not=? 0) or nkids(a) =? 0 {return false}
     let ps=kids2(decl)
     let has_bound=false
     loop tp in ps {if nodes.ptr[tp].aux =? 3 {has_bound=true; break}}
