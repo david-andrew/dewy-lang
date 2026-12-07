@@ -60,8 +60,9 @@ value_call=(n:int64 callee:int64 args:array<int64> expected:int64=0):>int64=>$un
         let message=map_args(labels hasdef args @final)
         if message not=? "" {fatal(nodes.ptr[n].pos message)}
     }
+    let mm=HVWord(types.ptr[ft].mutmask)
     loop i in [0..final.length) and a in final {
-        finish_arg(a targ(ft i) HVWord(types.ptr[ft].mutmask) & (HVWord(1) << i) not=? 0)
+        finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)
     }
     check_mutable_arguments(final HVWord(types.ptr[ft].mutmask) nodes.ptr[n].pos)
     set_list(n final)
@@ -100,12 +101,13 @@ value_call_defaults=(n:int64 callee:int64 ft:int64 f:int64 args:array<int64>):>i
     let message=map_args(pnames hasdef args @mapped dewy_param_kinds.get(decl) ?? [])
     if message not=? "" {fatal(nodes.ptr[n].pos message)}
     let final:array<int64>=[]
+    let mm=HVWord(types.ptr[ft].mutmask)
     loop i in [0..np) {
         let a=mapped.ptr[i]
         if a =? 0 {
             a=default_arg(decl i targ(ft i) final false fns.ptr[f].targs)
         }
-        else {finish_arg(a targ(ft i) HVWord(types.ptr[ft].mutmask) & (HVWord(1) << i) not=? 0)}
+        else {finish_arg(a targ(ft i) mm not=? 0 and i <? 64 and (mm & (HVWord(1) << (i & 63))) not=? 0)}
         final.push(a)
     }
     check_mutable_arguments(final HVWord(types.ptr[ft].mutmask) nodes.ptr[n].pos)

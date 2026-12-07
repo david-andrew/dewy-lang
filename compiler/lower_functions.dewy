@@ -32,7 +32,7 @@ from p"facts.jo" import (fact_storage_cache lower_length_guards positive_epoch)
 from p"facts_index_proofs.dewy" import (lower_length_guard)
 from p"util.jo" import (files intern pos_file pos_in_lib)
 from p"lower_views.dewy" import (find_views param_view_decl)
-from p"lower_group.dewy" import (cur_fn_has_array_local gen_block_stmts gen_return gen_stmt scope_pop uq_fn_finish uq_fn_prepare)
+from p"lower_group.dewy" import (cur_fn_has_array_local gen_block_stmts gen_return gen_stmt gen_stmt_popping scope_pop try_gen_stmt_pair uq_fn_finish uq_fn_prepare)
 from p"lower_helpers.dewy" import (lower_helper)
 from p"lower_generators.dewy" import (gen_fuse_prepare gen_reset_lower)
 from p"type_constructors.dewy" import (tb_generators_seen)
@@ -467,20 +467,41 @@ lower_inst_body=(f:LFnWord body:LFnWord):>void=>$unsafe {
     }
     else {
         let n=nkids(body)
-        loop i in [0..n) {
+        let tail_ret=nodes.ptr[body].aux not=? 0 and vc(cur_ret) not=? VC_VOID
+        let i:LFnWord=0
+        loop i <? n {
             cur_block=body
             cur_block_i=i
             let s=kid(body i)
-            if i =? n - 1 and nodes.ptr[body].aux not=? 0 and vc(cur_ret) not=? VC_VOID {
+            if i =? n - 1 and tail_ret {
                 let r=mk(NK.return_ nodes.ptr[s].pos)
                 nodes.ptr[r].a = nodes.ptr[s].a;
                 # (its line, as a statement's: for backtraces and debuggers)
                 ir_set_pos(nodes.ptr[s].pos);
                 gen_return(r);
+                i += 1
                 continue
             }
-            gen_stmt(s);
+            if i + 1 <? n {
+                if i + 1 =? n - 1 and tail_ret {
+                    if nodes.ptr[s].kind =? 'assign' and nodes.ptr[s].aux =? 0 {
+                        let s1=kid(body i + 1)
+                        let r=mk(NK.return_ nodes.ptr[s1].pos)
+                        nodes.ptr[r].a = nodes.ptr[s1].a;
+                        if try_gen_stmt_pair(s r) {
+                            i += 2
+                            continue
+                        }
+                    }
+                } else if try_gen_stmt_pair(s kid(body i + 1)) {
+                    i += 2
+                    continue
+                }
+            }
+            if i =? n - 1 {gen_stmt_popping(s);}
+            else {gen_stmt(s);}
             lower_length_guard(s);
+            i += 1
         }
     }
     lower_length_guards.truncate(guarded);

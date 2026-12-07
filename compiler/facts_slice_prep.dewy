@@ -1630,6 +1630,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
         let n:SlicePrepWord=((fsp_val_h + 3) as ptr<int64>)[cursor]; cursor += 1
         if n =? 0 {continue}
         let mark:SlicePrepWord=0
+        let fresh=false
         if mstamp[n] =? mgen {
             mark=SlicePrepWord(mflags[n])
             if (mark & FACT_VALUE) not=? 0 {continue}
@@ -1637,6 +1638,7 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
             mstamp[n]=mgen
             mhead[n]=int32(-1)
             fsp_push_mt(n)
+            fresh=true
         }
         let nodes_p=nodes.ptr
         let nd=nodes_p + n
@@ -1652,36 +1654,38 @@ fsp_loop2=(@writers:FactSliceEdges @roots:array<int64> @exposed_writes:array<int
                     fsp_l2_act_special(n nak)
                 }
             }
-            let p:SlicePrepWord=SlicePrepWord(mhead[n])
-            loop p >? 0 {
-                let pm:SlicePrepWord=0
-                if mstamp[p] =? mgen {
-                    pm=SlicePrepWord(mflags[p])
-                    if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
-                } else {
-                    mstamp[p]=mgen
-                    mhead[p]=int32(-1)
-                    fsp_push_mt(p)
-                }
-                mflags[p]=uint8<overflow='wrap'>(pm | FACT_ACTIVE)
-                let pnd=nodes_p + p
-                let pak=FSP_ACT_KTAB[(pnd as ptr<uint8>)[0]]
-                if pak not=? uint8(0) {
-                    if pak =? uint8(2) {
-                        let pa=SlicePrepWord(pnd[0].a)
-                        if pa not=? 0 and (mstamp[pa] not=? mgen or (SlicePrepWord(mflags[pa]) & FACT_VALUE) =? 0) {fsp_push_val(pa)}
+            if not fresh {
+                let p:SlicePrepWord=SlicePrepWord(mhead[n])
+                loop p >? 0 {
+                    let pm:SlicePrepWord=0
+                    if mstamp[p] =? mgen {
+                        pm=SlicePrepWord(mflags[p])
+                        if (pm & FACT_ACTIVE) not=? 0 {p=0; break}
                     } else {
-                        fsp_l2_act_special(p pak)
+                        mstamp[p]=mgen
+                        mhead[p]=int32(-1)
+                        fsp_push_mt(p)
                     }
+                    mflags[p]=uint8<overflow='wrap'>(pm | FACT_ACTIVE)
+                    let pnd=nodes_p + p
+                    let pak=FSP_ACT_KTAB[(pnd as ptr<uint8>)[0]]
+                    if pak not=? uint8(0) {
+                        if pak =? uint8(2) {
+                            let pa=SlicePrepWord(pnd[0].a)
+                            if pa not=? 0 and (mstamp[pa] not=? mgen or (SlicePrepWord(mflags[pa]) & FACT_VALUE) =? 0) {fsp_push_val(pa)}
+                        } else {
+                            fsp_l2_act_special(p pak)
+                        }
+                    }
+                    p=SlicePrepWord(mhead[p])
                 }
-                p=SlicePrepWord(mhead[p])
-            }
-            if p <=? -2 {
-                let edge:SlicePrepWord=-2 - p
-                loop edge >=? 0 {
-                    let pn=pnodes_p[edge]
-                    if pn >? 0 and (mstamp[pn] not=? mgen or (SlicePrepWord(mflags[pn]) & FACT_ACTIVE) =? 0) {fsp_push_act(pn)}
-                    edge=pnext_p[edge]
+                if p <=? -2 {
+                    let edge:SlicePrepWord=-2 - p
+                    loop edge >=? 0 {
+                        let pn=pnodes_p[edge]
+                        if pn >? 0 and (mstamp[pn] not=? mgen or (SlicePrepWord(mflags[pn]) & FACT_ACTIVE) =? 0) {fsp_push_act(pn)}
+                        edge=pnext_p[edge]
+                    }
                 }
             }
         } else {

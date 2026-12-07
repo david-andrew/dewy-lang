@@ -27,10 +27,11 @@ from p"node_store.dewy" import (node_d node_list2 node_nlist2 node_op)
 # Mutation and alias queries; shared state has one owner in lower.jo.
 LAWord:type=int64<overflow='wrap'>
 shares_mut_root=(a:LAWord args:array<int64> mutmask:LAWord callee:LAWord=-2):>bool=>$unsafe {
+    if mutmask =? 0 {return false}
     let ra=place_var(a)
     if ra =? 0 {return false}
     loop j in [0..args.length) and b in args {
-        if mutmask & (LAWord(1) << LAWord(j)) =? 0 {continue}
+        if j >=? 64 or mutmask & (LAWord(1) << (LAWord(j) & 63)) =? 0 {continue}
         let rb=place_var(b)
         if rb =? 0 or not same_var(ra rb) {continue}
         if callee >? -2 and (disjoint_fields(a b) or mut_arg_spares(a b j callee)) {continue}
@@ -234,7 +235,7 @@ borrow_may_change=(a:LAWord args:array<int64> i:LAWord callee:LAWord):>bool=>$un
         return false
     }
     if nodes.ptr[n].aux not=? int32(1) {return false}
-    if held_views.contains(LAWord(nodes.ptr[n].sym)) {return false}
+    if held_views.length >? 0 and held_views.contains(LAWord(nodes.ptr[n].sym)) {return false}
     let flags:LAWord=LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].flags)
     # view_decl proved that the array root cannot change through the last use,
     # including this call and its remaining arguments. The view needs no retain.
@@ -277,8 +278,9 @@ mut_may_reach=(a:LAWord args:array<int64> mutmask:LAWord):>bool=>$unsafe {
         if mut_plain_root(ra) {return false}
     }
     else if nodes.ptr[ra].aux not=? int32(2) {return true}
+    if mutmask =? 0 {return false}
     loop j in [0..args.length) and b in args {
-        if mutmask & (LAWord(1) << LAWord(j)) =? 0 {continue}
+        if j >=? 64 or mutmask & (LAWord(1) << (LAWord(j) & 63)) =? 0 {continue}
         let rb=place_var(b)
         if rb =? 0 {return true}
         if nodes.ptr[rb].aux =? int32(2) and nodes.ptr[ra].aux =? int32(2) {continue}
@@ -289,7 +291,7 @@ mut_may_reach=(a:LAWord args:array<int64> mutmask:LAWord):>bool=>$unsafe {
 mut_plain_root=(r:LAWord):>bool=>$unsafe {
     let l:LAWord=LAWord(nodes.ptr[r].sym)
     let fl:LAWord=LAWord(locals.ptr[l].flags)
-    return fl & (LF_MUTPARAM | LF_SHARED | LF_BYREF | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ELEMALIAS | LF_SOAELEM | LF_ELEMENTVIEW | LF_OWNERBORROW) =? 0 and not is_shared(l) and not held_views.contains(l)
+    return fl & (LF_MUTPARAM | LF_SHARED | LF_BYREF | LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_ADDR | LF_ELEMALIAS | LF_SOAELEM | LF_ELEMENTVIEW | LF_OWNERBORROW) =? 0 and not is_shared(l) and (held_views.length =? 0 or not held_views.contains(l))
 }
 mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutmask:LAWord callee:LAWord):>void=>$unsafe {
     let r=elem_root(a)
@@ -302,7 +304,7 @@ mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutm
         loop j in [LAWord(0)..na) {
             if j =? i {continue}
             let b:LAWord=if ap not=? (uint64(0) as ptr<int64>) {LAWord(ap[j])} else {LAWord(lists.ptr[lbase + j])}
-            let bmut=mutmask & (LAWord(1) << j) not=? 0
+            let bmut=j <? 64 and mutmask & (LAWord(1) << (j & 63)) not=? 0
             let w=place_var(b)
             # (another place that holds this one or is inside it: xs and xs[0], xs[0] and
             # xs[0][0]; other elements and fields are fine, as in swap(xs[i], xs[j]), and so is
@@ -349,17 +351,21 @@ mut_alias_check_one=(a:LAWord i:LAWord ap:ptr<int64> lbase:LAWord na:LAWord mutm
     }
 }
 mut_alias_check=(args:array<int64> mutmask:LAWord callee:LAWord):>void=>$unsafe {
+    if mutmask =? 0 {return}
     let ap=args.ptr
     let na:LAWord=LAWord(args.length)
-    loop i in [LAWord(0)..na) {
-        if mutmask & (LAWord(1) << i) =? 0 {continue}
+    let lim:LAWord=if na <? 64 {na} else {64}
+    loop i in [LAWord(0)..lim) {
+        if mutmask & (LAWord(1) << (i & 63)) =? 0 {continue}
         mut_alias_check_one(LAWord(ap[i]) i ap 0 na mutmask callee)
     }
 }
 mut_alias_check_span=(lbase:LAWord na:LAWord mutmask:LAWord callee:LAWord):>void=>$unsafe {
+    if mutmask =? 0 {return}
     let ap=uint64(0) as ptr<int64>
-    loop i in [LAWord(0)..na) {
-        if mutmask & (LAWord(1) << i) =? 0 {continue}
+    let lim:LAWord=if na <? 64 {na} else {64}
+    loop i in [LAWord(0)..lim) {
+        if mutmask & (LAWord(1) << (i & 63)) =? 0 {continue}
         mut_alias_check_one(LAWord(lists.ptr[lbase + i]) i ap lbase na mutmask callee)
     }
 }
@@ -487,46 +493,128 @@ checked_call_mutmask=(n:LAWord):>LAWord=>$unsafe {
     }
     return 0
 }
-has_call=(n:LAWord):>bool=>$unsafe {
-    if n <=? 0 {return false}
-    let k=nodes.ptr[n].kind
-    if k =? 'call' or (k =? 'pair' and nodes.ptr[n].sym >? 0) {return true}
-    if k =? 'lambda' or k =? 'lazy_' {return false}
-    let child_a:LAWord=LAWord(nodes.ptr[n].a)
-    let child_b:LAWord=LAWord(nodes.ptr[n].b)
-    # (kid_c and kid_d, with the kind in hand)
-    let child_c=if nodes.ptr[n].kind =? 'for_' {0} else {LAWord(nodes.ptr[n].c)}
-    let child_d=if nodes.ptr[n].kind =? 'for_' or nodes.ptr[n].kind =? 'partial' {0} else {LAWord(node_d(nodes.ptr[n].op_ext))}
-    if has_call(child_a) {return true}
-    if has_call(child_b) {return true}
-    if has_call(child_c) {return true}
-    if has_call(child_d) {return true}
-    loop i in [0..nkids(n)) {
-        if has_call(kid(n i)) {return true}
+has_call=(n0:LAWord):>bool=>$unsafe {
+    let n=n0
+    loop true {
+        if n <=? 0 {return false}
+        let nd=nodes.ptr + n
+        let k=nd[0].kind
+        if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or k =? 'lazy_' {return false}
+        if k =? 'str_lit' and nd[0].nlist =? int32(0) {return false}
+        if k =? 'call' or (k =? 'pair' and nd[0].sym >? int32(0)) {return true}
+        if k =? 'field' or k =? 'unary' or k =? 'not_' or k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'addr' or k =? 'exprstmt' or k =? 'return_' {
+            n=LAWord(nd[0].a)
+            continue
+        }
+        if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+            let ca=LAWord(nd[0].a)
+            let cb=LAWord(nd[0].b)
+            if ca >? 0 and has_call(ca) {return true}
+            n=cb
+            continue
+        }
+        let child_a:LAWord=LAWord(nd[0].a)
+        let child_b:LAWord=LAWord(nd[0].b)
+        if child_a >? 0 and has_call(child_a) {return true}
+        if child_b >? 0 and has_call(child_b) {return true}
+        if k not=? 'for_' {
+            let child_c=LAWord(nd[0].c)
+            if child_c >? 0 and has_call(child_c) {return true}
+            if k not=? 'partial' {
+                let oe=nd[0].op_ext
+                if (oe >> uint32(8)) not=? uint32(0) {
+                    let child_d=LAWord(node_d(oe))
+                    if child_d >? 0 and has_call(child_d) {return true}
+                }
+            }
+        }
+        let nk=LAWord(nd[0].nlist)
+        if nk >? 0 {
+            let l0=LAWord(nd[0].list)
+            loop i in [0..nk) {
+                if has_call(LAWord(lists.ptr[l0 + i])) {return true}
+            }
+        }
+        if (nd[0].op_ext >> uint32(8)) not=? uint32(0) {
+            let nk2=LAWord(node_nlist2(nd[0].op_ext))
+            if nk2 >? 0 {
+                let l2=LAWord(node_list2(nd[0].op_ext))
+                loop i in [0..nk2) {
+                    if has_call(LAWord(lists.ptr[l2 + i])) {return true}
+                }
+            }
+        }
+        return false
     }
-    loop i in [0..nkids2(n)) {
-        if has_call(kid2(n i)) {return true}
-    }
-    return false
 }
-assign_rhs_effects=(n:LAWord):>bool=>$unsafe {
-    if n <=? 0 {return false}
-    let k=nodes.ptr[n].kind
-    if k =? 'call' or (k =? 'pair' and nodes.ptr[n].sym >? 0) or k =? 'assign' or k =? 'block' or k =? 'for_' or k =? 'while_' {return true}
-    if k =? 'lambda' or k =? 'lazy_' {return false}
-    if k =? 'intrinsic' {
-        let id=nodes.ptr[n].aux as IN
-        if id =? IN.fmt_struct or id =? IN.json_fields or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {return true}
+assign_rhs_effects=(n0:LAWord):>bool=>$unsafe {
+    let n=n0
+    loop true {
+        if n <=? 0 {return false}
+        let nd=nodes.ptr + n
+        let k=nd[0].kind
+        if k =? 'ident' or k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or k =? 'hole' or k =? 'break_' or k =? 'continue_' or k =? 'lambda' or k =? 'lazy_' {return false}
+        if k =? 'str_lit' and nd[0].nlist =? int32(0) {return false}
+        if k =? 'call' or (k =? 'pair' and nd[0].sym >? int32(0)) or k =? 'assign' or k =? 'block' or k =? 'for_' or k =? 'while_' {return true}
+        if k =? 'field' or k =? 'unary' or k =? 'not_' or k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'addr' or k =? 'exprstmt' or k =? 'return_' {
+            n=LAWord(nd[0].a)
+            continue
+        }
+        if k =? 'binary' or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+            let ca=LAWord(nd[0].a)
+            let cb=LAWord(nd[0].b)
+            if ca >? 0 and assign_rhs_effects(ca) {return true}
+            n=cb
+            continue
+        }
+        if k =? 'index' {
+            let ca=LAWord(nd[0].a)
+            let cb=LAWord(nd[0].b)
+            let nk=LAWord(nd[0].nlist)
+            if ca >? 0 and assign_rhs_effects(ca) {return true}
+            if nk =? 0 {
+                n=cb
+                continue
+            }
+            if cb >? 0 and assign_rhs_effects(cb) {return true}
+            let l0=LAWord(nd[0].list)
+            loop i in [0..nk) {
+                if assign_rhs_effects(LAWord(lists.ptr[l0 + i])) {return true}
+            }
+            return false
+        }
+        if k =? 'intrinsic' {
+            let id=nd[0].aux as IN
+            if id =? IN.fmt_struct or id =? IN.json_fields or id =? IN.push or id =? IN.pop or id =? IN.insert or id =? IN.remove or id =? IN.clear or id =? IN.reserve or id =? IN.resize or id =? IN.truncate or id =? IN.extend {return true}
+        }
+        let ca=LAWord(nd[0].a)
+        let cb=LAWord(nd[0].b)
+        if ca >? 0 and assign_rhs_effects(ca) {return true}
+        if cb >? 0 and assign_rhs_effects(cb) {return true}
+        let cc=LAWord(nd[0].c)
+        if cc >? 0 and assign_rhs_effects(cc) {return true}
+        if (nd[0].op_ext >> uint32(8)) not=? uint32(0) {
+            if k not=? 'partial' {
+                let cd=LAWord(node_d(nd[0].op_ext))
+                if cd >? 0 and assign_rhs_effects(cd) {return true}
+            }
+            let nk2=LAWord(node_nlist2(nd[0].op_ext))
+            if nk2 >? 0 {
+                let l2=LAWord(node_list2(nd[0].op_ext))
+                loop i in [0..nk2) {
+                    if assign_rhs_effects(LAWord(lists.ptr[l2 + i])) {return true}
+                }
+            }
+        }
+        let nk=LAWord(nd[0].nlist)
+        if nk >? 0 {
+            let l0=LAWord(nd[0].list)
+            loop i in [0..nk) {
+                if assign_rhs_effects(LAWord(lists.ptr[l0 + i])) {return true}
+            }
+        }
+        return false
     }
-    if assign_rhs_effects(LAWord(nodes.ptr[n].a)) or assign_rhs_effects(LAWord(nodes.ptr[n].b)) {return true}
-    if assign_rhs_effects(kid_c(n)) or assign_rhs_effects(kid_d(n)) {return true}
-    loop i in [0..nkids(n)) {
-        if assign_rhs_effects(kid(n i)) {return true}
-    }
-    loop i in [0..nkids2(n)) {
-        if assign_rhs_effects(kid2(n i)) {return true}
-    }
-    return false
 }
 index_stable=(n:LAWord rhs:LAWord):>bool=>$unsafe {
     let k=nodes.ptr[n].kind
@@ -646,8 +734,9 @@ mwr_walk=(n:LAWord rn:LAWord place:LAWord glob:bool mutparam:bool rsym:LAWord):>
         if mm not=? 0 {
             let nk0=LAWord(nodes.ptr[n].nlist)
             let l0=LAWord(nodes.ptr[n].list)
-            loop i in [0..nk0) {
-                if mm & (LAWord(1) << LAWord(i)) not=? 0 {
+            let lim0=if nk0 <? 64 {nk0} else {64}
+            loop i in [0..lim0) {
+                if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {
                     if write_overlaps(LAWord(lists.ptr[l0 + i]) rn place) {return true}
                 }
             }
@@ -924,6 +1013,51 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
             sp -= 1; n=LAWord(stk[sp]); continue
         }
         let k=nd[0].kind
+        if k =? 'field' or k =? 'unary' or k =? 'not_' or k =? 'conv' or k =? 'narrow' or k =? 'unwrap' or k =? 'addr' or k =? 'exprstmt' or k =? 'return_' {
+            let ca=LAWord(nd[0].a)
+            if ca >? 0 {
+                let ck=LAWord(((np + ca) as ptr<uint8>)[0])
+                let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+                if ckf =? uint8(2) {
+                    if np[ca].aux =? int32(2) {fw_add_ment(LAWord(np[ca].sym) @w)}
+                } else if ckf not=? uint8(1) {
+                    n=ca
+                    continue
+                }
+            }
+            if sp =? 0 {break}
+            sp -= 1; n=LAWord(stk[sp]); continue
+        }
+        if (k =? 'binary' and nd[0].aux =? int32(0)) or k =? 'and_' or k =? 'or_' or k =? 'coalesce' {
+            let ca=LAWord(nd[0].a)
+            let cb=LAWord(nd[0].b)
+            if cb >? 0 {
+                let ck=LAWord(((np + cb) as ptr<uint8>)[0])
+                let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+                if ckf =? uint8(2) {
+                    if np[cb].aux =? int32(2) {fw_add_ment(LAWord(np[cb].sym) @w)}
+                } else if ckf not=? uint8(1) {
+                    if sp + 1 >? stk_cap {
+                        let nc=if stk_cap <? 256 {256} else {stk_cap * 2}
+                        fw_stk.reserve(int64(nc))
+                        stk=fw_stk.ptr; stk_cap=LAWord(cap(fw_stk))
+                    }
+                    stk[sp]=int64(cb); sp += 1
+                }
+            }
+            if ca >? 0 {
+                let ck=LAWord(((np + ca) as ptr<uint8>)[0])
+                let ckf=if ck <? 128 {FW_KIND_FLAGS[ck]} else {uint8(0)}
+                if ckf =? uint8(2) {
+                    if np[ca].aux =? int32(2) {fw_add_ment(LAWord(np[ca].sym) @w)}
+                } else if ckf not=? uint8(1) {
+                    n=ca
+                    continue
+                }
+            }
+            if sp =? 0 {break}
+            sp -= 1; n=LAWord(stk[sp]); continue
+        }
         let a=LAWord(nd[0].a)
         let b=LAWord(nd[0].b)
         let c=if k =? 'for_' {0} else {LAWord(nd[0].c)}
@@ -944,8 +1078,9 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
             } else if k =? 'call' {
                 let mm=checked_call_mutmask(n)
                 if mm not=? 0 {
-                    loop i in [0..n1) {
-                        if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
+                    let lim1=if n1 <? 64 {n1} else {64}
+                    loop i in [0..lim1) {
+                        if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
                     }
                 }
                 if aux0 =? int32(1) or aux0 =? int32(4) {w.all = true}
@@ -970,8 +1105,9 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
                 if sym0 >? 0 {
                     let mm=checked_call_mutmask(n)
                     if mm not=? 0 {
-                        loop i in [0..n1) {
-                            if mm & (LAWord(1) << LAWord(i)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
+                        let lim1=if n1 <? 64 {n1} else {64}
+                        loop i in [0..lim1) {
+                            if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {fw_global(LAWord(lp[l1 + i]) @w)}
                         }
                     }
                     fw_add_call(sym0 @w)
@@ -1119,8 +1255,9 @@ fr_scan=(n:LAWord @out:array<int64>):>void=>$unsafe {
     else if k =? 'call' {
         let mm=checked_call_mutmask(n)
         if mm not=? 0 {
-            loop i in [0..n1) {
-                if mm & (LAWord(1) << LAWord(i)) not=? 0 {fr_root(LAWord(lists.ptr[l1 + i]) @out);}
+            let lim1=if n1 <? 64 {n1} else {64}
+            loop i in [0..lim1) {
+                if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {fr_root(LAWord(lists.ptr[l1 + i]) @out);}
             }
         }
     }
@@ -1245,10 +1382,13 @@ lm_change_at=(n:LAWord key:LAWord):>LAWord=>$unsafe {
     }
     if k =? 'call' {
         let mm=checked_call_mutmask(n)
-        loop i in [0..nkids(n)) {
-            if mm & (LAWord(1) << LAWord(i)) not=? 0 {
-                let tk=lpath_key(kid(n i))
-                if tk not=? 0 and path_within(key tk) {return nodes.ptr[kid(n i)].pos}
+        if mm not=? 0 {
+            let limc=min(nkids(n) 64)
+            loop i in [0..limc) {
+                if mm & (LAWord(1) << (LAWord(i) & 63)) not=? 0 {
+                    let tk=lpath_key(kid(n i))
+                    if tk not=? 0 and path_within(key tk) {return nodes.ptr[kid(n i)].pos}
+                }
             }
         }
     }

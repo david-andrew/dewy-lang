@@ -143,8 +143,13 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
         <'bool_'> => {"bool"}
         <'int_'> => {
             if t =? tf_inputs[0].math_int[0] {return "int"}
+            let b=ti.bits
             if dewy {
-                let base=if ti.sign {"int{ti.bits}"} else {"uint{ti.bits}"}
+                let base=if ti.sign {
+                    match b {<64> => "int64" <32> => "int32" <16> => "int16" <8> => "int8" _ => "int{b}"}
+                } else {
+                    match b {<64> => "uint64" <32> => "uint32" <16> => "uint16" <8> => "uint8" _ => "uint{b}"}
+                }
                 if ti.st not=? 0 {
                     let policy=if ti.st =? 1 {"wrap"} else {"saturate"}
                     return "{base}<overflow='{policy}'>"
@@ -152,11 +157,13 @@ tf_string_in=(t0:FWord dewy:bool):>string=>$unsafe {
                 return base
             }
             if t =? tf_inputs[0].int_type[0] {return "int"}
-            if ti.sign {return "i{ti.bits}"}
-            "u{ti.bits}"
+            if ti.sign {
+                return match b {<64> => "i64" <32> => "i32" <16> => "i16" <8> => "i8" _ => "i{b}"}
+            }
+            match b {<64> => "u64" <32> => "u32" <16> => "u16" <8> => "u8" _ => "u{b}"}
         }
         <'float_'> => {
-            if dewy {return "float{ti.bits}"}
+            if dewy {return if ti.bits =? 64 {"float64"} else if ti.bits =? 32 {"float32"} else {"float{ti.bits}"}}
             if ti.bits =? 64 {return "f64"}
             "f32"
         }

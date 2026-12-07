@@ -906,7 +906,8 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
             }
             if i >=? chunk {break}
         }
-        if cls[c0] =? 15 {
+        let cl=cls[c0]
+        if cl =? 15 {
             let s:LexScanWord=i
             let c1_next=p[s + 1]
             if cls[c1_next] <? 14 {
@@ -965,7 +966,7 @@ lex_scan_loop=(p:ptr<uint8> i0:LexScanWord lim:LexScanWord cls:ptr<uint8> at:Lex
             sl=sl + 4
             continue
         }
-        match cls[c0] {
+        match cl {
             <0> => {
                 let cnt_tail:LexScanWord=((sl as LexScanWord) - (lx_slots as LexScanWord)) >> 5
                 lx_count=cnt_tail
@@ -1413,39 +1414,62 @@ lex=(file:LexScanWord src:string begin:LexScanWord=0 stop:LexScanWord=-1):>array
     }
     lx_at=(lx_file << 40) | lx_base
     let q0:LexScanWord=lx_i
-    let c0_start:uint8=if q0 <? lx_n {lx_p[q0]} else {0}
-    if q0 <? lx_n and (c0_start >? 35 or (c0_start not=? 32 and c0_start not=? 10 and c0_start not=? 35 and c0_start not=? 9 and c0_start not=? 13)) {
-        lx_line_indent=0
-        lx_top_indent=0
-    } else {
-        let sp0=__lx_space_len16(lx_p q0)
-        let q1:LexScanWord=q0 + sp0
-        if sp0 <? 16 and q1 <? lx_n and lx_p[q1] not=? 10 and lx_p[q1] not=? 35 and lx_p[q1] not=? 9 and lx_p[q1] not=? 13 {
-            lx_i=q1
-            lx_line_indent=sp0
-            lx_top_indent=sp0
-            if sp0 >? 0 {
-                lx_space_indent=true
-                let ip=lx_indents.ptr
-                let ih=(ip as ptr<int64>) - 3
-                ih[1]=2
-                ip[1]=sp0
-                let sl0=lx_slots as ptr<uint64>
-                sl0[0]=2
-                sl0[1]=LexScanUWord(lx_at + q1)
-                sl0[2]=LexScanUWord(q1)
-                sl0[3]=0
-                lx_count=1
-                lx_line_tok0=1
+    let lxp=lx_p
+    let lxn:LexScanWord=lx_n
+    if q0 <? lxn and lxp[q0] =? 10 {
+        loop q0 <? lxn and lxp[q0] =? 10 {q0 += 1}
+        lx_i=q0
+    }
+    if q0 <? lxn {
+        let c0_start:uint8=lxp[q0]
+        if c0_start >? 35 or (c0_start not=? 32 and c0_start not=? 35 and c0_start not=? 9 and c0_start not=? 13) {
+            lx_line_indent=0
+            lx_top_indent=0
+        } else if c0_start =? 32 {
+            let sp0:LexScanWord=0
+            if q0 + 4 <=? lxn and ((lxp + q0) as ptr<uint32>)[0] =? uint32(0x20202020) {
+                sp0=4
+                if q0 + 8 <=? lxn and ((lxp + q0 + 4) as ptr<uint32>)[0] =? uint32(0x20202020) {sp0=8}
+            }
+            loop q0 + sp0 <? lxn and lxp[q0 + sp0] =? 32 {sp0 += 1}
+            let q1:LexScanWord=q0 + sp0
+            if q1 <? lxn {
+                let c1:uint8=lxp[q1]
+                if c1 >? 35 or (c1 not=? 10 and c1 not=? 35 and c1 not=? 9 and c1 not=? 13) {
+                    lx_i=q1
+                    lx_line_indent=sp0
+                    lx_top_indent=sp0
+                    lx_space_indent=true
+                    let ip=lx_indents.ptr
+                    let ih=(ip as ptr<int64>) - 3
+                    ih[1]=2
+                    ip[1]=sp0
+                    let sl0=lx_slots as ptr<uint64>
+                    sl0[0]=2
+                    sl0[1]=LexScanUWord(lx_at + q1)
+                    sl0[2]=LexScanUWord(q1)
+                    sl0[3]=0
+                    lx_count=1
+                    lx_line_tok0=1
+                } else {
+                    lx_line_start()
+                    lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
+                }
+            } else {
+                lx_line_start()
+                lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
             }
         } else {
             lx_line_start()
             lx_top_indent=lx_indents.ptr[LexScanWord(lx_indents.length) - 1]
         }
+    } else {
+        lx_line_indent=0
+        lx_top_indent=0
     }
     lx_cap_guard=LexScanWord(lx_cap) - 2
     lx_slots_guard=lx_slots + lx_cap_guard
-    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or lx_ic_dirty or (names.ptr as ptr<ptr<uint8>>) not=? lx_ntp or name_tab.ptr not=? lx_nsp or LexScanWord(names.length) <? lx_ic_min_len or LexScanWord(kw_tok.length) not=? lx_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)) {
+    if lx_ic_p =? (uint64(0) as ptr<LexScanUWord>) or (names.ptr as ptr<ptr<uint8>>) not=? lx_ntp or name_tab.ptr not=? lx_nsp or LexScanWord(names.length) <? lx_ic_min_len or LexScanWord(kw_tok.length) not=? lx_kw_n or (lx_id1_sample_id >? 0 and (names.length <=? lx_id1_sample_id or lx_ntp[lx_id1_sample_id] not=? lx_id1_sample_ptr)) {
         lx_refresh_caches_slow()
     }
     let ch=(lx_ctx.ptr as ptr<int64>) - 3

@@ -974,6 +974,48 @@ ra_rax_temp_ok=(v:XWord p0:XWord nc_rel:XWord):>bool=>$unsafe {
     }
     false
 }
+ra_rax_call_branch_ok=(v:XWord p0:XWord nc_rel:XWord):>bool=>$unsafe {
+    if p0 <? 0 or p0 + 2 >=? nc_rel {return false}
+    let ins0=xr_code + p0
+    if XWord(ins0[0].dst) not=? v {return false}
+    let op0=ins0[0].op
+    let call_prod=(op0 =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or op0 =? 'calli' or (op0 =? 'callc' and ins0[0].imm >=? 0)
+    if not call_prod {return false}
+    let p1=ra_next_real(p0 + 1  nc_rel)
+    if p1 >=? nc_rel {return false}
+    let nx1=xr_code + p1
+    let nop1=nx1[0].op
+    let p_after:XWord=-1
+    if (nop1 =? 'if_' or nop1 =? 'brif') and XWord(nx1[0].a) =? v {
+        p_after=ra_next_real(p1 + 1  nc_rel)
+    } else {
+        let ntag1=int64((nx1 as ptr<uint8>)[0]) & 127
+        if ntag1 >=? 19 and ntag1 <=? 28 and p1 + 1 <? nc_rel {
+            let na1=XWord(nx1[0].a)
+            let nb1=XWord(nx1[0].b)
+            let cmp_ok=false
+            if na1 =? v and nb1 not=? v {cmp_ok=true}
+            else if nb1 =? v and na1 not=? v and na1 >=? 0 and vloc[na1] =? LOC_CONST {
+                let ov1=vcval[na1]
+                if ov1 >=? -2147483648 and ov1 <=? 2147483647 {cmp_ok=true}
+            }
+            if cmp_ok {
+                let t=XWord(nx1[0].dst)
+                if t >=? 0 and v_live[t].ndef =? 1 and v_live[t].nuse =? 1 {
+                    let nx2=xr_code + p1 + 1
+                    let nop2=nx2[0].op
+                    if (nop2 =? 'if_' or nop2 =? 'brif') and XWord(nx2[0].a) =? t {
+                        p_after=ra_next_real(p1 + 2  nc_rel)
+                    }
+                }
+            }
+        }
+    }
+    if p_after <? 0 or p_after >=? nc_rel or XWord(v_live[v].last) not=? p_after {return false}
+    let nx3=xr_code + p_after
+    let nop3=nx3[0].op
+    (nop3 =? 'ret' and XWord(nx3[0].a) =? v) or (nop3 =? 'mov' and XWord(nx3[0].a) =? v and xr_vtype(XWord(nx3[0].dst)) =? VI)
+}
 ra_mulhu_xor_tail=(p0:XWord nc_rel:XWord):>bool=>$unsafe {
     if p0 <? 2 or p0 >=? nc_rel {return false}
     let m0=xr_code + p0 - 2
@@ -1859,6 +1901,13 @@ allocate_release=():>void=>$unsafe {
                         }
                     }
                 }
+            }
+        }
+        else if not xr_debug and v >=? np_rel and v_live[v].ndef =? 1 and v_live[v].nuse =? 2 and xr_vtype(v) =? VI {
+            if ra_rax_call_branch_ok(v  XWord(v_live[v].first)  nc_rel) {
+                vloc[v] = 0
+                cross[v] = 0
+                continue
             }
         }
         cross[v] = ra_cross_w_v(v  live_start(v)  XWord(v_live[v].last)  np_rel)

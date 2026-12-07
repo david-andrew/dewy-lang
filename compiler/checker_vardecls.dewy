@@ -11,7 +11,7 @@ from p"checker_hooks.dewy" import (decl_annotated decl_sibling decl_literal decl
 from p"node_store.dewy" import (Node node_aux2 node_op node_when_known)
 from p"checker_types.dewy" import (TypeInfo StructInfo TK tb_prim_hi tb_prim_types tf_nd_seen)
 from p"source_types.dewy" import SrcFile
-from p"checker_state.dewy" import (Local FnCtx StatementWatch cd_names_p lambda_self_node lambda_self_name lambda_self_pos pending_set_node)
+from p"checker_state.dewy" import (Local FnCtx StatementWatch cd_bang_flag_p cd_names_p lambda_self_node lambda_self_name lambda_self_pos pending_set_node)
 from p"type_inference.dewy" import (tu_prune tu_targ)
 from p"checker_coerce.dewy" import cq_settled
 from p"checker_store_checks.dewy" import (decl_values)
@@ -302,18 +302,21 @@ vd_decl=(s:VWord):>void=>$unsafe {
     let dewy=pos >? 0 and pf <? vd_files[0].length and vd_files[0].ptr[pf].is_dewy
     # (`x!=y`, the C habit, now gives a name `x!`: bang_names.dewy)
     if dewy and sn0[0].name >? 0 {
-        let nm=VWord(sn0[0].name)
-        let np_n=cd_names_p
-        if np_n =? (uint64(0) as ptr<array<string>>) {
-            decl_bang_warning(s)
-            sn0=vd_nodes[0].ptr + s
-        } else {
-            let nh=(np_n[0].ptr as ptr<ptr<uint8>>)[nm]
-            if nh not=? (uint64(0) as ptr<uint8>) {
-                let nl=(nh as ptr<int64>)[1]
-                if nl >=? 2 and nh[24 + nl - 1] =? b'!' {
-                    decl_bang_warning(s)
-                    sn0=vd_nodes[0].ptr + s
+        let bp=cd_bang_flag_p
+        if bp =? (uint64(0) as ptr<uint8>) or bp[0] not=? uint8(0) {
+            let nm=VWord(sn0[0].name)
+            let np_n=cd_names_p
+            if np_n =? (uint64(0) as ptr<array<string>>) {
+                decl_bang_warning(s)
+                sn0=vd_nodes[0].ptr + s
+            } else {
+                let nh=(np_n[0].ptr as ptr<ptr<uint8>>)[nm]
+                if nh not=? (uint64(0) as ptr<uint8>) {
+                    let nl=(nh as ptr<int64>)[1]
+                    if nl >=? 2 and nh[24 + nl - 1] =? b'!' {
+                        decl_bang_warning(s)
+                        sn0=vd_nodes[0].ptr + s
+                    }
                 }
             }
         }

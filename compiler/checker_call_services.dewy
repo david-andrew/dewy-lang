@@ -96,12 +96,15 @@ cd_univ_lookup=(name:CDWord):>CDWord=>$unsafe {
     if name >=? 0 and name <? cd_univ_syms.length {cd_univ_syms.ptr[name]} else {0}
 }
 
+let cd_max_marked:CDWord=-1
 cd_mark_name=(id:CDWord bit:uint16):>void=>$unsafe {
     if id >=? cd_name_mask.length {cd_name_mask.resize(id + 256)}
     cd_name_mask.ptr[id]=cd_name_mask.ptr[id] | bit
+    if id >? cd_max_marked {cd_max_marked=id}
 }
 cd_init_masks=():>void=>$unsafe {
     if cd_name_mask.length >? 0 {mem_set(cd_name_mask.ptr as ptr<uint8> 0 cd_name_mask.length * 2)}
+    cd_max_marked=-1
     if id_breakpoint =? 0 {id_breakpoint=intern("$breakpoint")}
     if id_len =? 0 {id_len=intern("len")}
     # bit 1: call_head / call_ident_special / path_literal_module special names
@@ -143,13 +146,16 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(ci(61 "sum") uint16(4))
     cd_mark_name(ci(44 "min") uint16(4))
     cd_mark_name(ci(45 "max") uint16(4))
+    let id_clear=intern("clear")
+    let id_pop=intern("pop")
+    let id_remove=intern("remove")
     # bit 8: habit_call_check names
     cd_mark_name(intern("line") uint16(8))
     cd_mark_name(intern("text") uint16(8))
-    cd_mark_name(intern("clear") uint16(8))
+    cd_mark_name(id_clear uint16(8))
     cd_mark_name(intern("fill") uint16(8))
     cd_mark_name(intern("push") uint16(8))
-    cd_mark_name(intern("pop") uint16(8))
+    cd_mark_name(id_pop uint16(8))
     cd_mark_name(intern("map") uint16(8))
     cd_mark_name(intern("atan") uint16(8))
     cd_mark_name(intern("random") uint16(8))
@@ -161,15 +167,14 @@ cd_init_masks=():>void=>$unsafe {
     loop [k _] in universe {cd_mark_name(CDWord(k) uint16(32))}
     # bit 64: call_member_prepare / call_member_tail special names
     let id_copy=intern("copy")
-    let id_pop=intern("pop")
     cd_mark_name(id_copy uint16(64))
     cd_mark_name(id_pop uint16(64))
-    cd_mark_name(intern("clear") uint16(64))
+    cd_mark_name(id_clear uint16(64))
     cd_mark_name(intern("wrap") uint16(64))
     cd_mark_name(intern("bitcast") uint16(64))
     cd_mark_name(intern("insert") uint16(64))
     cd_mark_name(id_index_of uint16(64))
-    cd_mark_name(intern("remove") uint16(64))
+    cd_mark_name(id_remove uint16(64))
     cd_mark_name(intern("any") uint16(64))
     cd_mark_name(intern("all") uint16(64))
     cd_mark_name(id_chars uint16(64))
@@ -203,11 +208,11 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(id_pop uint16(4096))
     cd_mark_name(intern("contains") uint16(4096))
     cd_mark_name(intern("has") uint16(4096))
-    cd_mark_name(intern("remove") uint16(4096))
+    cd_mark_name(id_remove uint16(4096))
     cd_mark_name(intern("count") uint16(4096))
     cd_mark_name(id_index_of uint16(4096))
     cd_mask_ptr=cd_name_mask.ptr
-    cd_mask_len=cd_name_mask.length
+    cd_mask_len=if cd_max_marked >=? 0 {cd_max_marked + 1} else {0}
     cd_mask_bp=id_breakpoint
     cd_mask_ulen=universe.length
     cd_member_ready=id_copy >? 0 and id_copy not=? id_pop

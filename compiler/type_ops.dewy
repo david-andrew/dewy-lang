@@ -20,7 +20,46 @@ from p"util_ops.dewy" import (path_eq_lib)
 from p"diagnostic_exit.dewy" import (fatal ice)
 
 TypeOpWord:type=int64<overflow='wrap'>
-union_type_name=(t:int64):>string=>{
+let to_union_name_cache:array<string>=[]
+to_name_invariant=(t:int64):>bool=>$unsafe {
+    if t <=? 0 or t >=? types.length {return false}
+    let tp=types.ptr + t
+    if (TypeOpWord(tp[0].flags) & 1) not=? 0 {return false}
+    let k=tp[0].kind
+    if k =? 'int_' or k =? 'str_' or k =? 'bool_' or k =? 'float_' or k =? 'void_' or k =? 'null_' or k =? 'range' or k =? 'none_lit' or k =? 'vec' or k =? 'effect' {return true}
+    if k =? 'struct_' or k =? 'enum_' {
+        let sp=structs.ptr + TypeOpWord(tp[0].st)
+        return sp[0].ntargs =? int32(0) and not sp[0].record_ and sp[0].lit_set =? int32(0) and (sp[0].name as array<uint8>).length >? 0
+    }
+    if k =? 'array' or k =? 'opt' or k =? 'ptr' or k =? 'fixed' {
+        let e=TypeOpWord(tp[0].elem)
+        if e <=? 0 or e >=? types.length {return false}
+        let ek=types.ptr[e].kind
+        if (TypeOpWord(types.ptr[e].flags) & 1) not=? 0 {return false}
+        if ek =? 'int_' or ek =? 'str_' or ek =? 'bool_' or ek =? 'float_' or ek =? 'void_' {return true}
+        if ek =? 'struct_' or ek =? 'enum_' {
+            let sp=structs.ptr + TypeOpWord(types.ptr[e].st)
+            return sp[0].ntargs =? int32(0) and not sp[0].record_ and sp[0].lit_set =? int32(0) and (sp[0].name as array<uint8>).length >? 0
+        }
+    }
+    false
+}
+union_type_name=(t:int64):>string=>$unsafe {
+    if t >? 0 and t <? to_union_name_cache.length {
+        let s=to_union_name_cache.ptr[t]
+        if (s as array<uint8>).length >? 0 {return s}
+    }
+    if to_name_invariant(t) {
+        let s=type_str(t)
+        if (s as array<uint8>).length >? 0 {
+            if t >=? to_union_name_cache.length {
+                let want=if t + 1 >? to_union_name_cache.length * 2 {t + 1} else {to_union_name_cache.length * 2}
+                to_union_name_cache.resize(if want <? 256 {256} else {want})
+            }
+            to_union_name_cache.ptr[t]=s
+        }
+        return s
+    }
     type_str(t)
 }
 union_postfix_name=(t:int64):>string=>{
@@ -101,6 +140,7 @@ mk_modval=(m:TypeOpWord):>int64=>{
     tb_mk_modval(m)
 }
 init_types=():>void=>{
+    to_union_name_cache=[]
     tb_init_types()
 }
 # Integer overflow policy is interned in st (0 exact, 1 wrap, 2 saturate).

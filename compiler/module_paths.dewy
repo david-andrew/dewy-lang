@@ -15,7 +15,6 @@ $runtime_checks
 # interface and give the same answers (tests/test_selfhost_module_paths.py).
 
 from p"@lib/core/rt.jo" import (__str_slice)
-from p"@lib/core/str.jo" import (__memchr)
 from p"json_doc.dewy" import json_hex
 
 # a path that does not start from the current directory ("/x", or "c:/x" on Windows)
@@ -61,13 +60,33 @@ path_normal=(path:string):>bool=>$unsafe {
     if p[n - 1] =? b'/' or p[0] =? b'.' {return false}
     let lim=n - 1
     let i:int64<overflow='wrap'>=0
+    loop i + 8 <=? lim {
+        let w=uint64<overflow='wrap'>(((p + i) as ptr<uint64>)[0]) xor uint64<overflow='wrap'>(0x2f2f2f2f2f2f2f2f)
+        if ((w - uint64<overflow='wrap'>(0x0101010101010101)) & ~w & uint64<overflow='wrap'>(0x8080808080808080)) =? uint64<overflow='wrap'>(0) {
+            i += 8
+            continue
+        }
+        let e=i + 8
+        loop i <? e {
+            if p[i] =? b'/' {
+                let c=p[i + 1]
+                if c =? b'/' {return false}
+                if c =? b'.' and (i + 2 =? n or p[i + 2] =? b'/' or p[i + 2] =? b'.' and (i + 3 =? n or p[i + 3] =? b'/')) {return false}
+                i += 2
+            } else {
+                i += 1
+            }
+        }
+    }
     loop i <? lim {
-        let k=int64<overflow='wrap'>(__memchr(p i lim b'/'))
-        if k <? 0 {return true}
-        let c=p[k + 1]
-        if c =? b'/' {return false}
-        if c =? b'.' and (k + 2 =? n or p[k + 2] =? b'/' or p[k + 2] =? b'.' and (k + 3 =? n or p[k + 3] =? b'/')) {return false}
-        i=k + 2
+        if p[i] =? b'/' {
+            let c=p[i + 1]
+            if c =? b'/' {return false}
+            if c =? b'.' and (i + 2 =? n or p[i + 2] =? b'/' or p[i + 2] =? b'.' and (i + 3 =? n or p[i + 3] =? b'/')) {return false}
+            i += 2
+        } else {
+            i += 1
+        }
     }
     true
 }

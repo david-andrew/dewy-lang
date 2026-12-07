@@ -15,9 +15,11 @@ let ui_ic_min_len:UtilWord=UtilWord(1) << 62
 
 ui_ic_reset=(s1:ptr<uint8>):>void=>$unsafe {
     if ui_ic.length <? -999999 {ui_ic_reset(s1); return}
-    if ui_ic.length <? 6144 {
-        ui_ic.resize(6144)
-        ui_ic_p=ui_ic.ptr
+    if ui_ic.length <? 6152 {
+        ui_ic.resize(6152)
+        let base_u:UtilUWord=ui_ic.ptr as UtilUWord
+        let pad_w:UtilWord=UtilWord(((UtilUWord(64) - (base_u & 63)) & 63) >> 3)
+        ui_ic_p=ui_ic.ptr + pad_w
     } else {
         mem_set(ui_ic_p as ptr<uint8> 0 49152)
     }
@@ -27,8 +29,10 @@ ui_ic_reset=(s1:ptr<uint8>):>void=>$unsafe {
 
 util_intern=(s:string):>int64=>util_intern_sub(s 0 (s as array<uint8>).length)
 
-util_intern_miss48=(s:string start:UtilWord nw:UtilWord w0:UtilUWord w1:UtilUWord key:UtilUWord off:UtilWord):>int64=>$unsafe {
-    if nw <? -999999 {return util_intern_miss48(s start nw w0 w1 key off)}
+util_intern_miss48=(s:string start:UtilWord nw:UtilWord key:UtilUWord off:UtilWord):>int64=>$unsafe {
+    if nw <? -999999 {return util_intern_miss48(s start nw key off)}
+    let w0:UtilUWord=UtilUWord(uint32<overflow='wrap'>(key))
+    let w1:UtilUWord=key >> 32
     let hu:UtilUWord=((UtilUWord(nw) * 0x9E3779B97F4A7C15) xor key) * 0xBF58476D1CE4E5B9
     let h:int64=(hu xor (hu >> 32)) transmute int64
     let id:UtilWord=-1
@@ -175,7 +179,7 @@ util_intern_cold=(s:string start:UtilWord nw:UtilWord):>int64=>$unsafe {
             let w1=UtilUWord(((p + (nw - 4)) as ptr<uint32>)[0])
             let key:UtilUWord=w0 | (w1 << 32)
             let off:UtilWord=UtilWord(((key * 0x9E3779B97F4A7C15) >> 53) << 1)
-            return util_intern_miss48(s start nw w0 w1 key off)
+            return util_intern_miss48(s start nw key off)
         }
         let key:UtilUWord=UtilUWord(p[0]) | (UtilUWord(p[nw >> 1]) << 8) | (UtilUWord(p[nw - 1]) << 16)
         let off:UtilWord=UtilWord((((key xor (UtilUWord(nw) << 24)) * 0x9E3779B97F4A7C15) >> 53) << 1)
@@ -210,7 +214,7 @@ util_intern_sub=(s:string start:UtilWord n:int64):>int64=>$unsafe {
                 let v=slot[1]
                 if (v >> 32) =? UtilUWord(nw) {return int64(uint32<overflow='wrap'>(v))}
             }
-            return util_intern_miss48(s start nw w0 w1 key off)
+            return util_intern_miss48(s start nw key off)
         }
         if nw <=? 0 {
             let h0=(names.ptr as ptr<ptr<uint8>>)[0]

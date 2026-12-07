@@ -174,20 +174,22 @@ fact_binding_ref=(@s:FactState p:PlaceIdentity):>int64=>$unsafe {
     }
     -1
 }
+fact_binding_linear=(s:FactState p:PlaceIdentity bn:ValueWord):>int64=>$unsafe {
+    if bn <? 0 {return fact_binding_linear(s p 0)}
+    let bi=s.bindings.ptr
+    let decl=p.declaration
+    loop i in [ValueWord(0)..bn) {
+        if bi[0].place.declaration =? decl and bi[0].place.root =? p.root and bi[0].place.owner =? p.owner and bi[0].place.parent =? p.parent and bi[0].place.projection =? p.projection and bi[0].place.selector =? p.selector {return i}
+        bi = bi + 1
+    }
+    -1
+}
 fact_binding=(s:FactState p:PlaceIdentity):>int64=>$unsafe {
+    let bn:ValueWord=s.bindings.length
+    if bn =? 0 {return -1}
     let idx=s.index.ptr
     let rn:ValueWord=idx[0].roots.length
-    if rn =? 0 {
-        let bn:ValueWord=s.bindings.length
-        if bn =? 0 {return -1}
-        let bi=s.bindings.ptr
-        let decl=p.declaration
-        loop i in [ValueWord(0)..bn) {
-            if bi[0].place.declaration =? decl and bi[0].place.root =? p.root and bi[0].place.owner =? p.owner and bi[0].place.parent =? p.parent and bi[0].place.projection =? p.projection and bi[0].place.selector =? p.selector {return i}
-            bi = bi + 1
-        }
-        return -1
-    }
+    if rn =? 0 {return fact_binding_linear(s p bn)}
     let rp=idx[0].roots.ptr
     let key:ValueWord=fact_root_key(p)
     let mask:ValueWord=((rn - 1) >> 1) - 1
@@ -200,7 +202,7 @@ fact_binding=(s:FactState p:PlaceIdentity):>int64=>$unsafe {
         if rp[j] =? key {i=v - 1; break}
         slot=(slot + 1) & mask
     }
-    if i >=? 0 and i <? s.bindings.length {
+    if i >=? 0 and i <? bn {
         let bp=s.bindings.ptr + i
         if bp[0].place.declaration =? p.declaration and bp[0].place.root =? p.root and bp[0].place.owner =? p.owner and bp[0].place.parent =? p.parent and bp[0].place.projection =? p.projection and bp[0].place.selector =? p.selector {return i}
     }

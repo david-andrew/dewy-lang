@@ -15,7 +15,8 @@ from p"type_refinement.dewy" import (tr_compact_seen)
 from p"lower_storage.dewy" import (V arr_len arr_unique arr_unique_val bit_decode_val bit_encode_val bit_read_inline bit_write_inline blk borrow box_put box_val boxed_field_of br_to brif_to build_slot cell_place copy_at drop_at drop_held els endc enter_cond field_place field_store_type field_val_addr finish_call freeze_scalar hdr_load hdr_store iff is_shared leave_cond load_val lop new_cell new_temp norm opt_has opt_value own owner_array_from_fixed place_addr place_storage_type read_place reg_temp_slot reg_temp_vreg release release_arg_snapshots result_from_slot ret_vt retain retain_elems scope_add_local scope_push st_rc_only stmt_begin stmt_end store_field store_type store_val vc vt_of write_place zero_declare zero_note zero_val)
 from p"packed_bits.dewy" import (pack_word_bits pack_word_bytes pack_word_shift packed_two_values)
 from p"numeric_library_types.dewy" import (is_packed_nd)
-from p"type_constructors.dewy" import (tb_packed_seen)
+from p"checker_generators.dewy" import (gen_type_contains)
+from p"type_constructors.dewy" import (tb_generators_seen tb_packed_seen)
 from p"lower_analysis.dewy" import (assign_rhs_effects borrow_may_change copy_through index_stable lm_change_at lm_resizing_call lpath_key lpath_root may_write_heap may_write_root mentions_local mut_alias_check mut_may_reach path_within place_steps place_text place_var same_var shares_mut_root unchanged_by write_root)
 from p"lower_helpers.dewy" import (field_list fixed_elem_addr fixed_loop_begin fixed_loop_end)
 from p"lower_generators.dewy" import (gen_for_generator gen_fuse_active gen_fuse_brk_scope gen_fuse_init_decl gen_fuse_try_while gen_fuse_yield gen_intrinsic_iter_done gen_intrinsic_iter_value gen_lazy)
@@ -74,7 +75,7 @@ from p"math_lower.jo" import (math_static_regs math_word_captures math_word_regs
 from p"scanloops.dewy" import (gen_scan_loop)
 from p"member_lowering.jo" import (member_lower_active)
 from p"member_replay.jo" import (member_scopes)
-from p"ownership.jo" import (owner_values ownership_decls ownership_hooks ownership_prints)
+from p"ownership.jo" import (owner_values ownership_decls ownership_functions ownership_hooks ownership_prints)
 from p"ownership_lower.dewy" import (owner_address_slot owner_adopt_result owner_drop owner_element_drop owner_element_live owner_leave_captures owner_forget owner_forget_field owner_forget_slot owner_register owner_stride owner_value)
 from p"ownership_types.dewy" import (ownership_callable_cap ownership_copyable ownership_type)
 from p"parallel_lower.jo" import (parallel_owned parallel_scalars)
@@ -86,7 +87,7 @@ from p"lower_ptr_reads.dewy" import (ptr_read_only)
 from p"units.jo" import (quantity_base)
 from p"refine.jo" import (ref_predicates ref_union_arms refine_active)
 from p"union_conversion_nodes.dewy" import (union_arm_holder)
-from p"refine_metadata.dewy" import (ref_pair_erased representation_type)
+from p"refine_metadata.dewy" import (ref_pair_erased ref_storage_contract representation_type)
 from p"refine_ops.dewy" import (ref_gen_check refine_gen refine_gen_args refine_gen_union_standalone)
 from p"lower_uniqueness.dewy" import (fn_uniq_cands uq_calls uq_escaped uq_has_defer uq_lambda uq_returned uq_scan uq_written)
 from p"concurrency.jo" import (concurrency_runtime_needed)
@@ -116,7 +117,7 @@ gen_borrowed=(e:LGWord):>Val=>$unsafe {
     borrow(v ntype(e));
     return Val[v.v false -1]
 }
-emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
+emit_scope_exit=(i:LGWord skip_local:LGWord=-1 skip_local2:LGWord=-1):>void=>$unsafe {
     let ds=scope_defers.ptr[i]
     let k:LGWord=LGWord(ds.length) - 1
     loop k >=? 0 {
@@ -141,7 +142,7 @@ emit_scope_exit=(i:LGWord skip_local:LGWord=-1):>void=>$unsafe {
     k=LGWord(ls.length) - 1
     loop k >=? 0 {
         let l=ls.ptr[k]
-        if LGWord(l) =? skip_local {k -= 1; continue}
+        if LGWord(l) =? skip_local or LGWord(l) =? skip_local2 {k -= 1; continue}
         let t=store_type(l)
         if parallel_owned.length >? 0 and parallel_owned.has(l) {
             loop value in parallel_scalars[l] {
@@ -891,7 +892,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
             let slot=op[i]
             ordered_args.push(args.ptr[slot]);
             ordered_types.push(ptypes.ptr[slot]);
-            if mutmask & (LGWord(1) << LGWord(slot)) not=? 0 {ordered_mut |= LGWord(1) << i;}
+            if mutmask not=? 0 and slot >=? 0 and slot <? 64 and (mutmask & (LGWord(1) << (LGWord(slot) & 63))) not=? 0 {if i <? 64 {ordered_mut |= LGWord(1) << (i & 63);}}
         }
         let values:array<int64>=[]
         call_args(ordered_args ordered_types ordered_mut @values callee slots = order);
@@ -917,7 +918,7 @@ call_args=(args:array<int64> ptypes:array<int64> mutmask:LGWord @out:array<int64
     let ap=args.ptr
     loop i in [LGWord(0)..nargs) {
         let a=ap[i]
-        if mutmask & (LGWord(1) << i) not=? 0 {
+        if any_mut and i <? 64 and (mutmask & (LGWord(1) << (i & 63))) not=? 0 {
             if partition_slice(a) {fatal(nodes.ptr[a].pos "mutable slices require a direct nonescaping call");}
             if copy_through(a callee) {
                 out.push(copy_in(a));
@@ -1297,7 +1298,7 @@ gen_closure_call=(callee:LGWord args:array<int64> order:array<int64>=[]):>Val=>$
     if target <? 0 and not cval.owned and not pin and root not=? 0 {
         let mm:LGWord=LGWord(types.ptr[ft].mutmask)
         loop i in [0..args.length) and arg in args {
-            if mm & (LGWord(1) << LGWord(i)) not=? 0 or may_write_root(arg root) {pin=true}
+            if (mm not=? 0 and i <? 64 and (mm & (LGWord(1) << (LGWord(i) & 63))) not=? 0) or may_write_root(arg root) {pin=true}
         }
     }
     let cv=cval.v
@@ -1518,8 +1519,10 @@ gen_partial=(e:LGWord):>Val=>$unsafe {
         let arg=kid(e i)
         if nodes.ptr[arg].kind =? 'hole' {continue}
         let is_mut=false
-        if target not=? 0 {is_mut=inst_mutmask(target) & (LGWord(1) << LGWord(i)) not=? 0}
-        else {is_mut=LGWord(types.ptr[prune(ntype(LGWord(nodes.ptr[e].a)))].mutmask) & (LGWord(1) << LGWord(i)) not=? 0}
+        if i <? 64 {
+            let mm=if target not=? 0 {inst_mutmask(target)} else {LGWord(types.ptr[prune(ntype(LGWord(nodes.ptr[e].a)))].mutmask)}
+            is_mut=mm not=? 0 and (mm & (LGWord(1) << (LGWord(i) & 63))) not=? 0
+        }
         if is_mut {fatal(nodes.ptr[arg].pos "cannot partially apply a `mut` argument; use `_` for it");}
         let val=gen_owned(arg)
         store_val(ntype(arg) env offs.ptr[i] val.v);
@@ -2562,7 +2565,7 @@ gen_intrinsic_push=(e:LGWord arg_start:LGWord):>Val=>$unsafe {
     let val=V(-1 false)
     let moved_local:LGWord=-1
     if not in_place {
-        if e =? push_move_node and not dbg_on and not copies_on and not ownership_type(et) and vc(et) =? VC_INT and is_managed(et) and nodes.ptr[arg1].kind =? 'ident' and nodes.ptr[arg1].aux =? LGI32(1) and scope_locals.length >? 0 {
+        if e =? push_move_node and not dbg_on and not (copies_on and copy_strict(e)) and not ownership_type(et) and not (tb_generators_seen and gen_type_contains(et)) and vc(et) =? VC_INT and is_managed(et) and nodes.ptr[arg1].kind =? 'ident' and nodes.ptr[arg1].aux =? LGI32(1) and scope_locals.length >? 0 {
             let ml=LGWord(nodes.ptr[arg1].sym)
             let mfl=LGWord(locals.ptr[ml].flags)
             if ml >? 0 and locals.ptr[ml].offset <? 0 and mfl & (LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_MUTPARAM | LF_PARAM | LF_EXPOSED) =? 0 and not is_shared(ml) and not parallel_owned.has(ml) and type_eq(prune(store_type(ml)) prune(et)) and not mentions_local(arg0 ml) {
@@ -3501,7 +3504,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
             return V(norm(v to) false)
         }
         let bits:LGWord=LGWord(types.ptr[to].bits)
-        let hi:LGWord=if bits =? 64 {-1} else {(LGWord(1) << bits) - 1}
+        let hi:LGWord=if bits =? 64 {-1} else {(LGWord(1) << (bits & 63)) - 1}
         let lo:LGWord=0
         if types.ptr[to].sign {
             hi=LGWord(LGUWord(hi) >> 1)
@@ -3539,7 +3542,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
             let bits:LGWord=LGWord(types.ptr[to].bits)
             if not types.ptr[to].sign {math_int_guard(e_bin('lts' VI v e_iconst(0)));}
             if bits <? 64 {
-                let hi:LGWord=(LGWord(1) << (bits - LGWord(int64(types.ptr[to].sign)))) - 1
+                let hi:LGWord=(LGWord(1) << ((bits - LGWord(int64(types.ptr[to].sign))) & 63)) - 1
                 let lo:LGWord=if types.ptr[to].sign {-hi - 1} else {0}
                 math_int_guard(e_bin('lts' VI v e_iconst(lo)));
                 math_int_guard(e_bin('gts' VI v e_iconst(hi)));
@@ -3558,7 +3561,7 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
             let lo:LGWord=0
             let hi:LGWord=-1
             let bits:LGWord=LGWord(types.ptr[to].bits)
-            if bits <? 64 {hi=(LGWord(1) << bits) - 1}
+            if bits <? 64 {hi=(LGWord(1) << (bits & 63)) - 1}
             if types.ptr[to].sign {
                 hi=LGWord(LGUWord(hi) >> 1)
                 lo=-hi - 1
@@ -3629,10 +3632,10 @@ gen_conv=(e:LGWord):>Val=>$unsafe {
         emit('f2i' ft d v 0 0 0);
         if bits <? 64 {
             let lo:LGWord=0
-            let hi:LGWord=(LGWord(1) << bits) - 1
+            let hi:LGWord=(LGWord(1) << (bits & 63)) - 1
             if sg {
-                lo=-(LGWord(1) << (bits - 1))
-                hi=(LGWord(1) << (bits - 1)) - 1
+                lo=-(LGWord(1) << ((bits - 1) & 63))
+                hi=(LGWord(1) << ((bits - 1) & 63)) - 1
             }
             iff(e_bin('lts' VI d e_iconst(lo)));
             e_mov(d e_iconst(lo));
@@ -3906,7 +3909,7 @@ let lg_call_kind_epoch:LGWord=-1
 lg_str_word=(bp:ptr<uint8> off:LGWord width:LGWord):>LGWord=>$unsafe {
     let acc:LGUWord=0
     loop i in [0..width) {
-        acc |= LGUWord(bp[off + i]) << LGUWord(i * 8)
+        acc |= LGUWord(bp[off + i]) << (LGUWord(i * 8) & LGUWord(63))
     }
     LGWord(acc)
 }
@@ -5318,7 +5321,7 @@ gen_map_body_tail=(body:LGWord start:LGWord):>void=>$unsafe {
         cur_block_i=bi
         let st=kid(body bi)
         let saved_pm=push_move_node
-        if bi =? nbody - 1 and not dbg_on and not copies_on and scope_defers.ptr[scope_defers.length - 1].length =? 0 and nodes.ptr[st].kind =? 'exprstmt' {
+        if bi =? nbody - 1 and not dbg_on and not (copies_on and copy_strict(st)) and scope_defers.ptr[scope_defers.length - 1].length =? 0 and nodes.ptr[st].kind =? 'exprstmt' {
             let pa=LGWord(nodes.ptr[st].a)
             if pa >? 0 and nodes.ptr[pa].kind =? 'intrinsic' and (nodes.ptr[pa].aux as IN) =? IN.push {push_move_node=pa}
         }
@@ -5600,7 +5603,7 @@ gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
     if val {gen_value_block(LGWord(nodes.ptr[e].b) rs t rv);}
     else {
         scope_push();
-        gen_block_stmts(LGWord(nodes.ptr[e].b));
+        gen_block_stmts_popping(LGWord(nodes.ptr[e].b));
         scope_pop();
     }
     nz_locals.truncate(nz_mark)
@@ -5614,7 +5617,7 @@ gen_if=(e:LGWord t:LGWord):>Val=>$unsafe {
         if val {gen_value_block(LGWord(nodes.ptr[e].c) rs t rv);}
         else {
             scope_push();
-            gen_block_stmts(LGWord(nodes.ptr[e].c));
+            gen_block_stmts_popping(LGWord(nodes.ptr[e].c));
             scope_pop();
         }
         nz_locals.truncate(nz_mark)
@@ -5669,7 +5672,7 @@ gen_iflet=(e:LGWord t:LGWord):>Val=>$unsafe {
     if val {gen_value_block(LGWord(nodes.ptr[e].b) rs t);}
     else {
         scope_push();
-        gen_block_stmts(LGWord(nodes.ptr[e].b));
+        gen_block_stmts_popping(LGWord(nodes.ptr[e].b));
         scope_pop();
     }
     if nodes.ptr[e].c not=? 0 {
@@ -5677,7 +5680,7 @@ gen_iflet=(e:LGWord t:LGWord):>Val=>$unsafe {
         if val {gen_value_block(LGWord(nodes.ptr[e].c) rs t);}
         else {
             scope_push();
-            gen_block_stmts(LGWord(nodes.ptr[e].c));
+            gen_block_stmts_popping(LGWord(nodes.ptr[e].c));
             scope_pop();
         }
     }
@@ -5687,7 +5690,7 @@ gen_iflet=(e:LGWord t:LGWord):>Val=>$unsafe {
     if val {return result_from_slot(rs t)}
     return V(-1 false)
 }
-gen_return=(s:LGWord):>void=>$unsafe {
+gen_return=(s:LGWord skip_local:LGWord=-1):>void=>$unsafe {
     let rtp=prune(cur_ret)
     let a:LGWord=LGWord(nodes.ptr[s].a)
     let rv:LGWord=-1
@@ -5699,7 +5702,8 @@ gen_return=(s:LGWord):>void=>$unsafe {
         if has_hook {
             owner_adopt_result(a);
         }
-        if not dbg_on and not copies_on and not has_hook and not ownership_type(rtp) and is_managed(rtp) and not ff_checks_any and not float_keys_any and not exact_map_active and not (exact_lower_active and exact_has_node(a)) and held_views.length =? 0 and ownership_decls.length =? 0 and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
+        let move_ret_ok=not dbg_on and not has_hook and not ownership_type(rtp) and not (tb_generators_seen and gen_type_contains(rtp)) and is_managed(rtp) and not exact_map_active and not (exact_lower_active and exact_has_node(a)) and held_views.length =? 0 and (not copies_on and ownership_decls.length =? 0 and not ff_checks_any and not float_keys_any or opt_release and not (copies_on and copy_strict(s)) and not (ownership_decls.length >? 0 and ownership_functions.has(cur_fn)))
+        if move_ret_ok and nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) {
             let ml=LGWord(nodes.ptr[a].sym)
             let mfl=LGWord(locals.ptr[ml].flags)
             let rk=tkind(rtp)
@@ -5772,7 +5776,7 @@ gen_return=(s:LGWord):>void=>$unsafe {
     drop_held(0 0);
     let i:LGWord=LGWord(scope_locals.length) - 1
     loop i >=? 0 {
-        emit_scope_exit(i moved_local);
+        emit_scope_exit(i moved_local skip_local);
         i -= 1;
     }
     if owner_result >=? 0 {owner_forget_slot(owner_result);}
@@ -6483,7 +6487,7 @@ gen_for=(s:LGWord):>void=>$unsafe {
                 let bits:LGWord=LGWord(types.ptr[prune(lt)].bits)
                 if types.ptr[prune(lt)].sign {bits -= 1;}
                 let maxv:LGWord=-1
-                if bits <? 64 {maxv=(LGWord(1) << bits) - 1}
+                if bits <? 64 {maxv=(LGWord(1) << (bits & 63)) - 1}
                 e_mov(endv e_iconst(maxv));
             }
             else {e_mov(endv math_count(LGWord(nodes.ptr[it].b)));}
@@ -7064,8 +7068,260 @@ gen_assign_ib=(s:LGWord):>void=>$unsafe {
     gen_assign(s);
     if ib_saved_arr >? 0 {ib_push(ib_saved_arr ib_dst ib_saved_off)}
 }
+lg_move_opt_on=(n:LGWord):>bool=>$unsafe {
+    opt_release and not dbg_on and held_views.length =? 0 and not exact_map_active and not partition_mode and ib_arrs.length =? 0 and not (copies_on and copy_strict(n)) and not (ownership_decls.length >? 0 and ownership_functions.has(cur_fn))
+}
+lg_move_eligible_type=(t:LGWord):>bool=>$unsafe {
+    if t <=? 0 or not is_managed(t) or ownership_type(t) or (tb_generators_seen and gen_type_contains(t)) or t =? T_MATH_INT or math_optional(t) or (tr_compact_seen and t =? T_INT) or tsize(t) <=? 0 {return false}
+    let tk=tkind(t)
+    tk not=? 'fn_' and tk not=? 'polyfn'
+}
+lg_move_plain_local=(e:LGWord t:LGWord):>LGWord=>$unsafe {
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' or nodes.ptr[e].aux not=? LGI32(1) {return -1}
+    let ml=LGWord(nodes.ptr[e].sym)
+    if ml <=? 0 {return -1}
+    let fl=LGWord(locals.ptr[ml].flags)
+    if fl & (LF_CAPTURED | LF_CAPTURE | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_MUTPARAM | LF_PARAM | LF_EXPOSED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 {return -1}
+    if is_shared(ml) or parallel_owned.has(ml) {return -1}
+    if not type_eq(prune(store_type(ml)) t) or not type_eq(prune(ntype(e)) t) {return -1}
+    if exact_lower_active and exact_has_node(e) {return -1}
+    ml
+}
+lg_move_place_ok=(e:LGWord t:LGWord allow_global:bool):>bool=>$unsafe {
+    if e <=? 0 or nodes.ptr[e].kind not=? 'ident' {return false}
+    let ax=LGWord(nodes.ptr[e].aux)
+    if ax =? 1 {
+        let l=LGWord(nodes.ptr[e].sym)
+        if l <=? 0 {return false}
+        let fl=LGWord(locals.ptr[l].flags)
+        if fl & (LF_ALIAS | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW) not=? 0 or is_shared(l) or parallel_owned.has(l) {return false}
+        if not type_eq(prune(store_type(l)) t) or not type_eq(prune(quantity_base(ntype(e))) t) {return false}
+    } else if allow_global and ax =? 2 {
+        let g=LGWord(nodes.ptr[e].sym)
+        if g <? 0 or not type_eq(prune(LGWord(globals.ptr[g].type)) t) or not type_eq(prune(quantity_base(ntype(e))) t) {return false}
+    } else {return false}
+    if (exact_lower_active and exact_has_node(e)) or boxed_field_of(e) >=? 0 {return false}
+    true
+}
+lg_rhs_pure_disjoint=(e:LGWord a_aux:LGWord a_sym:LGWord b_aux:LGWord b_sym:LGWord t:LGWord byref_any:bool):>bool=>$unsafe {
+    if e <=? 0 {return true}
+    if exact_lower_active and exact_has_node(e) {return false}
+    let k=nodes.ptr[e].kind
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' {return true}
+    if k =? 'str_lit' {return nodes.ptr[e].nlist =? 0}
+    if k =? 'array' {return nodes.ptr[e].nlist =? 0 and nodes.ptr[e].b =? 0}
+    if k =? 'ident' {
+        let ax=LGWord(nodes.ptr[e].aux)
+        let sym=LGWord(nodes.ptr[e].sym)
+        if ax =? 6 {return true}
+        if ax =? 1 {
+            if (a_aux =? 1 and sym =? a_sym) or (b_aux =? 1 and sym =? b_sym) {return false}
+            if byref_any and (LGWord(locals.ptr[sym].flags) & (LF_BYREF | LF_MUTPARAM | LF_ADDR | LF_ALIAS | LF_CAPTURED | LF_EXPOSED)) not=? 0 {return false}
+            return true
+        }
+        if ax =? 2 {
+            if (a_aux =? 2 and sym =? a_sym) or (b_aux =? 2 and sym =? b_sym) {return false}
+            if byref_any and type_eq(prune(LGWord(globals.ptr[sym].type)) t) {return false}
+            return true
+        }
+        return false
+    }
+    if k =? 'conv' {
+        let aux=nodes.ptr[e].aux
+        if aux =? LGI32(int64(CV.refinement)) or aux =? LGI32(int64(CV.arr2fixed)) or aux =? LGI32(int64(CV.fixed_store)) {return false}
+        return lg_rhs_pure_disjoint(LGWord(nodes.ptr[e].a) a_aux a_sym b_aux b_sym t byref_any)
+    }
+    if k =? 'unary' or k =? 'not_' {return lg_rhs_pure_disjoint(LGWord(nodes.ptr[e].a) a_aux a_sym b_aux b_sym t byref_any)}
+    if k =? 'call' and (nodes.ptr[e].aux =? LGI32(2) or nodes.ptr[e].aux =? LGI32(3)) {
+        if refine_active and ref_storage_contract(ntype(e)) {return false}
+        let nk=nkids(e)
+        loop j in [LGWord(0)..nk) {
+            let kj=kid(e j)
+            if kj not=? 0 and not lg_rhs_pure_disjoint(kj a_aux a_sym b_aux b_sym t byref_any) {return false}
+        }
+        return true
+    }
+    false
+}
+try_gen_assign_popping=(st:LGWord):>bool=>$unsafe {
+    if not lg_move_opt_on(st) or scope_locals.length =? 0 or scope_defers.ptr[scope_defers.length - 1].length not=? 0 {return false}
+    if nodes.ptr[st].kind not=? 'assign' or nodes.ptr[st].aux not=? 0 or node_op(nodes.ptr[st].op_ext) not=? LGI32(47) {return false}
+    let a=LGWord(nodes.ptr[st].a)
+    let b=LGWord(nodes.ptr[st].b)
+    let t=prune(quantity_base(ntype(a)))
+    if not lg_move_eligible_type(t) {return false}
+    let ml=lg_move_plain_local(b t)
+    if ml <=? 0 or not lg_move_place_ok(a t true) {return false}
+    if nodes.ptr[a].aux =? LGI32(1) and LGWord(nodes.ptr[a].sym) =? ml {return false}
+    let top_i=scope_locals.length - 1
+    let ls=scope_locals.ptr[top_i]
+    let found:LGWord=-1
+    loop li in [LGWord(0)..ls.length) {
+        if ls.ptr[li] =? ml {found=li; break}
+    }
+    if found <? 0 {return false}
+    ir_set_pos(nodes.ptr[st].pos);
+    stmt_begin();
+    let bp=local_place(ml false)
+    let v=if vc(t) =? VC_AGG {bp.v} else {read_place(bp t)}
+    assign_to(a t v);
+    if eg_stack.length >? 0 {eg_write(a);}
+    stmt_end();
+    scope_locals.ptr[top_i].pop(found);
+    true
+}
+try_gen_stmt_pair=(st0:LGWord st1:LGWord):>bool=>$unsafe {
+    if not lg_move_opt_on(st0) or scope_locals.length =? 0 {return false}
+    let k0=nodes.ptr[st0].kind
+    let k1=nodes.ptr[st1].kind
+    # Pattern 1B: `a = b; return ... / break / continue` moving dead local `b`
+    if k0 =? 'assign' and nodes.ptr[st0].aux =? 0 and node_op(nodes.ptr[st0].op_ext) =? LGI32(47) and (k1 =? 'return_' or k1 =? 'break_' or k1 =? 'continue_') {
+        let a=LGWord(nodes.ptr[st0].a)
+        let b=LGWord(nodes.ptr[st0].b)
+        let t=prune(quantity_base(ntype(a)))
+        if lg_move_eligible_type(t) {
+            let ml=lg_move_plain_local(b t)
+            if ml >? 0 and lg_move_place_ok(a t true) and not (nodes.ptr[a].aux =? LGI32(1) and LGWord(nodes.ptr[a].sym) =? ml) {
+                let min_scope:LGWord=0
+                let exit_ok=true
+                if k1 =? 'return_' {
+                    let ra=LGWord(nodes.ptr[st1].a)
+                    if ra not=? 0 and mentions_local(ra ml) {exit_ok=false}
+                } else {
+                    let lp=loops.ptr[loops.length - 1 - LGWord(nodes.ptr[st1].ival)]
+                    min_scope=if k1 =? 'break_' and gen_fuse_active() {gen_fuse_brk_scope(lp.brk lp.scope)} else {lp.scope}
+                }
+                if exit_ok {
+                    let has_defers=false
+                    let in_exited=false
+                    loop si in [min_scope..scope_locals.length) {
+                        if scope_defers.ptr[si].length >? 0 {has_defers=true; break}
+                        let ls=scope_locals.ptr[si]
+                        loop li in [LGWord(0)..ls.length) {
+                            if ls.ptr[li] =? ml {in_exited=true; break}
+                        }
+                    }
+                    if not has_defers and in_exited {
+                        ir_set_pos(nodes.ptr[st0].pos);
+                        stmt_begin();
+                        let bp=local_place(ml false)
+                        let v=if vc(t) =? VC_AGG {bp.v} else {read_place(bp t)}
+                        assign_to(a t v);
+                        if eg_stack.length >? 0 {eg_write(a);}
+                        stmt_end();
+                        lower_length_guard(st0);
+                        ir_set_pos(nodes.ptr[st1].pos);
+                        if k1 =? 'return_' {gen_return(st1 ml);}
+                        else {
+                            let lp=loops.ptr[loops.length - 1 - LGWord(nodes.ptr[st1].ival)]
+                            drop_held(lp.items lp.built);
+                            let i=scope_locals.length - 1
+                            loop i >=? min_scope {
+                                emit_scope_exit(i ml);
+                                i -= 1;
+                            }
+                            if k1 =? 'break_' {br_to(lp.brk);}
+                            else {br_to(lp.cont);}
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    # Pattern 2A: `a = b; b = rhs` (transfer b -> a without retain, overwrite b without drop)
+    if k0 =? 'assign' and nodes.ptr[st0].aux =? 0 and node_op(nodes.ptr[st0].op_ext) =? LGI32(47) and k1 =? 'assign' and nodes.ptr[st1].aux =? 0 and node_op(nodes.ptr[st1].op_ext) =? LGI32(47) {
+        let a=LGWord(nodes.ptr[st0].a)
+        let b=LGWord(nodes.ptr[st0].b)
+        let b2=LGWord(nodes.ptr[st1].a)
+        let rhs=LGWord(nodes.ptr[st1].b)
+        let t=prune(quantity_base(ntype(a)))
+        if lg_move_eligible_type(t) and lg_move_place_ok(a t true) and lg_move_place_ok(b t true) and nodes.ptr[b2].kind =? 'ident' and nodes.ptr[b2].aux =? nodes.ptr[b].aux and nodes.ptr[b2].sym =? nodes.ptr[b].sym and not (nodes.ptr[a].aux =? nodes.ptr[b].aux and nodes.ptr[a].sym =? nodes.ptr[b].sym) and type_eq(prune(ntype(rhs)) t) {
+            let a_aux=LGWord(nodes.ptr[a].aux); let a_sym=LGWord(nodes.ptr[a].sym)
+            let b_aux=LGWord(nodes.ptr[b].aux); let b_sym=LGWord(nodes.ptr[b].sym)
+            let a_priv=a_aux =? 1 and (LGWord(locals.ptr[a_sym].flags) & (LF_BYREF | LF_MUTPARAM | LF_ADDR | LF_CAPTURED | LF_EXPOSED)) =? 0
+            let b_priv=b_aux =? 1 and (LGWord(locals.ptr[b_sym].flags) & (LF_BYREF | LF_MUTPARAM | LF_ADDR | LF_CAPTURED | LF_EXPOSED)) =? 0
+            let byref_any=not a_priv or not b_priv
+            if lg_rhs_pure_disjoint(rhs a_aux a_sym b_aux b_sym t byref_any) {
+                if a_priv or b_priv {
+                    ir_set_pos(nodes.ptr[st0].pos);
+                    stmt_begin();
+                    let bp=gen_place(b false)
+                    let v=if vc(t) =? VC_AGG {bp.v} else {read_place(bp t)}
+                    assign_to(a t v);
+                    if eg_stack.length >? 0 {eg_write(a);}
+                    stmt_end();
+                    lower_length_guard(st0);
+                    ir_set_pos(nodes.ptr[st1].pos);
+                    stmt_begin();
+                    let rv=gen_owned(rhs)
+                    write_place(gen_place(b true) t rv.v);
+                    if eg_stack.length >? 0 {eg_write(b);}
+                    stmt_end();
+                    lower_length_guard(st1);
+                    return true
+                }
+                let pa=gen_place(a true)
+                let pb=gen_place(b true)
+                if pa.mem and pb.mem and not pa.math_opt and not pb.math_opt and pa.bit_pack =? 0 and pb.bit_pack =? 0 {
+                    ir_set_pos(nodes.ptr[st0].pos);
+                    stmt_begin();
+                    let rv=gen_owned(rhs)
+                    iff(e_bin('ne' VI pa.v pb.v));
+                    drop_at(pa.v t);
+                    store_val(t pa.v 0 (if vc(t) =? VC_AGG {pb.v} else {load_val(t pb.v 0)}));
+                    els();
+                    drop_at(pb.v t);
+                    endc();
+                    store_val(t pb.v 0 rv.v);
+                    if eg_stack.length >? 0 {eg_write(a); eg_write(b);}
+                    stmt_end();
+                    lower_length_guard(st0);
+                    lower_length_guard(st1);
+                    return true
+                }
+            }
+        }
+    }
+    # Pattern 2B: `let l = b; b = rhs` (take ownership from b into fresh local l, overwrite b without drop)
+    if k0 =? 'vardecl' and nodes.ptr[st0].nlist =? 0 and not has_flag(st0 NF_GLOBAL) and node_aux2(nodes.ptr[st0].op_ext) not=? 1791 and node_aux2(nodes.ptr[st0].op_ext) not=? 1 and not gen_fuse_active() and k1 =? 'assign' and nodes.ptr[st1].aux =? 0 and node_op(nodes.ptr[st1].op_ext) =? LGI32(47) {
+        let l=LGWord(nodes.ptr[st0].sym)
+        let b=LGWord(nodes.ptr[st0].b)
+        let b2=LGWord(nodes.ptr[st1].a)
+        let rhs=LGWord(nodes.ptr[st1].b)
+        if l >? 0 and b >? 0 and not is_shared(l) and not parallel_owned.has(l) and (LGWord(locals.ptr[l].flags) & (LF_PARAM | LF_ALIAS | LF_BYREF | LF_CAPTURED | LF_SHARED | LF_OWNERBORROW | LF_PARTBORROW | LF_ELEMENTVIEW | LF_HELDVIEW)) =? 0 {
+            let t=prune(store_type(l))
+            if lg_move_eligible_type(t) and lg_move_place_ok(b t true) and nodes.ptr[b2].kind =? 'ident' and nodes.ptr[b2].aux =? nodes.ptr[b].aux and nodes.ptr[b2].sym =? nodes.ptr[b].sym and type_eq(prune(ntype(rhs)) t) {
+                let b_aux=LGWord(nodes.ptr[b].aux); let b_sym=LGWord(nodes.ptr[b].sym)
+                let b_priv=b_aux =? 1 and (LGWord(locals.ptr[b_sym].flags) & (LF_BYREF | LF_MUTPARAM | LF_ADDR | LF_CAPTURED | LF_EXPOSED)) =? 0
+                if lg_rhs_pure_disjoint(rhs 1 l b_aux b_sym t (not b_priv)) {
+                    ir_set_pos(nodes.ptr[st0].pos);
+                    stmt_begin();
+                    zero_declare(l);
+                    let pl=local_place(l true)
+                    let bp=gen_place(b false)
+                    let v=if vc(t) =? VC_AGG {bp.v} else {read_place(bp t)}
+                    write_place(pl t v);
+                    scope_add_local(l true);
+                    stmt_end();
+                    lower_length_guard(st0);
+                    ir_set_pos(nodes.ptr[st1].pos);
+                    stmt_begin();
+                    let rv=gen_owned(rhs)
+                    write_place(gen_place(b true) t rv.v);
+                    if eg_stack.length >? 0 {eg_write(b);}
+                    stmt_end();
+                    lower_length_guard(st1);
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
 gen_stmt_popping=(st:LGWord):>void=>$unsafe {
-    if not dbg_on and not copies_on and scope_defers.ptr[scope_defers.length - 1].length =? 0 and nodes.ptr[st].kind =? 'exprstmt' {
+    if try_gen_assign_popping(st) {return}
+    if not dbg_on and not (copies_on and copy_strict(st)) and scope_defers.ptr[scope_defers.length - 1].length =? 0 and nodes.ptr[st].kind =? 'exprstmt' {
         let pa=LGWord(nodes.ptr[st].a)
         if pa >? 0 and nodes.ptr[pa].kind =? 'intrinsic' and (nodes.ptr[pa].aux as IN) =? IN.push {
             let saved_pm=push_move_node
@@ -7159,7 +7415,7 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
             return
         }
         scope_push();
-        gen_block_stmts(s);
+        gen_block_stmts_popping(s);
         scope_pop();
     }
     else if k =? 'const_' {}
@@ -7172,16 +7428,22 @@ gen_block_stmts_popping=(b:LGWord):>void=>$unsafe {
     let ib_mark=ib_arrs.length
     let nb=nkids(b)
     let has_fp=fixed_paths.length >? 0
-    loop i in [0..nb) {
+    let i:LGWord=0
+    loop i <? nb {
         cur_block=b
         cur_block_i=i
         let st=kid(b i)
+        if i + 1 <? nb and try_gen_stmt_pair(st kid(b i + 1)) {
+            i += 2
+            continue
+        }
         if i =? nb - 1 {gen_stmt_popping(st);}
         else {
             gen_stmt(st);
             if has_fp and nodes.ptr[st].kind =? 'if_' {ib_early_exit_if(st);}
         }
         lower_length_guard(st);
+        i += 1
     }
     if ib_arrs.length >? ib_mark {ib_truncate(ib_mark)}
     lower_length_guards.truncate(guarded);
@@ -7191,11 +7453,19 @@ gen_block_stmts=(b:LGWord):>void=>$unsafe {
     if member_scopes.length >? 0 and nkids(b) >? 1 and member_lower_block(b) {return}
     let settings=if dir_runtime_settings and (has_flag(b NF_UNSCOPED) or nodes.ptr[b].aux =? 5) {scope_defers.ptr[scope_defers.length - 1].length} else {-1}
     let guarded=lower_length_guards.length
-    loop i in [0..nkids(b)) {
+    let nb=nkids(b)
+    let i:LGWord=0
+    loop i <? nb {
         cur_block=b
         cur_block_i=i
-        gen_stmt(kid(b i));
-        lower_length_guard(kid(b i));
+        let st=kid(b i)
+        if i + 1 <? nb and try_gen_stmt_pair(st kid(b i + 1)) {
+            i += 2
+            continue
+        }
+        gen_stmt(st);
+        lower_length_guard(st);
+        i += 1
     }
     lower_length_guards.truncate(guarded);
     gen_unscoped_settings(settings);

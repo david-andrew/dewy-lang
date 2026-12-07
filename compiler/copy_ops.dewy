@@ -54,6 +54,13 @@ let copy_esc_bit:array<int32>=[]
 let copy_esc_cur:int32=0
 let copy_esc_hit:CopyU64=0
 let copy_esc_target:CopyU64=0
+let copy_esc_own_mask:CopyU64=0
+let copy_sd_fn:CopyWord=-1
+let copy_sd_body:CopyWord=0
+let copy_sd_gen:array<int32>=[]
+let copy_sd_esc:array<uint8>=[]
+let copy_sd_cur:int32=0
+let copy_sd_cands:array<int64>=[]
 let copy_in_bits:array<uint8>=[]
 let copy_in_bits_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let copy_in_lim:CopyWord=0
@@ -69,6 +76,8 @@ copies_reset=():>void=>$unsafe {
     copy_blocked=dict<int64 bool>()
     copy_explicit=dict<int64 bool>()
     copy_inputs=dict<int64 bool>()
+    copy_sd_fn=-1
+    copy_sd_body=0
     copy_in_len=-1
     copy_in_lim=0
     copy_bindings=dict<int64 bool>()
@@ -235,14 +244,19 @@ copy_escapes_walk=(n:CopyWord l:CopyWord l_owned:bool owning0:bool=false):>bool=
     }
     false
 }
-copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
+copy_escapes_batch=(n:CopyWord owning0:bool own0:bool):>void=>$unsafe {
     if n =? 0 or copy_esc_hit =? copy_esc_target {return}
     let k=nodes.ptr[n].kind
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' or k =? 'none_lit' or k =? 'null_lit' or k =? 'dotname' or (k =? 'str_lit' and nodes.ptr[n].nlist =? 0) {return}
+    let own=own0 and (copy_esc_own_mask not=? CopyU64(0) and ownership_type(ntype(n)))
     if k =? 'ident' {
-        if owning and nodes.ptr[n].aux =? int32(1) {
+        if (owning0 or own) and nodes.ptr[n].aux =? int32(1) {
             let l=CopyWord(nodes.ptr[n].sym)
             if l >=? 0 and l <? copy_esc_gen.length and copy_esc_gen.ptr[l] =? copy_esc_cur {
-                copy_esc_hit |= CopyU64(1) << CopyU64(copy_esc_bit.ptr[l])
+                let bit=CopyU64(1) << CopyU64(copy_esc_bit.ptr[l])
+                if if (bit & copy_esc_own_mask) =? CopyU64(0) {owning0} else {own} {
+                    copy_esc_hit |= bit
+                }
             }
         }
         return
@@ -251,21 +265,22 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
     if k =? 'field' or k =? 'index' or k =? 'narrow' or k =? 'unwrap' {
         let a=CopyWord(nodes.ptr[n].a)
         let b=CopyWord(nodes.ptr[n].b)
-        copy_escapes_batch(a owning and costly_copy(ntype(n)))
-        if k =? 'index' {copy_escapes_batch(b false)}
+        let cc_ok=(owning0 or own) and costly_copy(ntype(n))
+        copy_escapes_batch(a owning0 and cc_ok own and cc_ok)
+        if k =? 'index' {copy_escapes_batch(b false false)}
         return
     }
-    if k =? 'return_' {copy_escapes_batch(CopyWord(nodes.ptr[n].a) true); return}
+    if k =? 'return_' {copy_escapes_batch(CopyWord(nodes.ptr[n].a) true true); return}
     if k =? 'vardecl' {
         if node_aux2(nodes.ptr[n].op_ext) =? 1 {return}
-        copy_escapes_batch(CopyWord(nodes.ptr[n].b) true)
+        copy_escapes_batch(CopyWord(nodes.ptr[n].b) true true)
         return
     }
     if k =? 'assign' {
         let a=CopyWord(nodes.ptr[n].a)
         let b=CopyWord(nodes.ptr[n].b)
-        copy_escapes_batch(a false)
-        copy_escapes_batch(b true)
+        copy_escapes_batch(a false false)
+        copy_escapes_batch(b true true)
         return
     }
     if k =? 'call' {
@@ -274,7 +289,7 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
         let a=CopyWord(nodes.ptr[n].a)
         let nk=CopyWord(nodes.ptr[n].nlist)
         let lbase=CopyWord(nodes.ptr[n].list)
-        copy_escapes_batch(a false)
+        copy_escapes_batch(a false false)
         let nt_costly=if aux =? 0 {costly_copy(ntype(n))} else {true}
         loop i in [CopyWord(0)..nk) {
             let take=aux not=? 0 or copy_consumes(f i) or nt_costly
@@ -283,7 +298,7 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
                 if CopyWord(locals.ptr[fp].flags) & LF_MUTPARAM not=? 0 {take=false}
                 if aux =? 0 and copy_borrowed.has(fp) and not copy_consumes(f i) {take=false}
             }
-            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) take)
+            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) take take)
             if copy_esc_hit =? copy_esc_target {return}
         }
         return
@@ -296,7 +311,7 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
             let take=i >? 0 and (id =? IN.push or id =? IN.insert)
             if id =? IN.extend and i =? 1 {take=costly_copy(telem(ntype(CopyWord(lists.ptr[lbase]))))}
             if id =? IN.fill and i =? 0 {take=true}
-            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) take)
+            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) take take)
             if copy_esc_hit =? copy_esc_target {return}
         }
         return
@@ -306,7 +321,8 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
         let lbase=CopyWord(nodes.ptr[n].list)
         let has_val=nodes.ptr[n].aux not=? 0
         loop i in [CopyWord(0)..nk) {
-            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) has_val and i =? nk - 1)
+            let last_own=has_val and i =? nk - 1
+            copy_escapes_batch(CopyWord(lists.ptr[lbase + i]) last_own last_own)
             if copy_esc_hit =? copy_esc_target {return}
         }
         return
@@ -315,25 +331,54 @@ copy_escapes_batch=(n:CopyWord owning:bool):>void=>$unsafe {
         let a=CopyWord(nodes.ptr[n].a)
         let b=CopyWord(nodes.ptr[n].b)
         let c=CopyWord(nodes.ptr[n].c)
-        copy_escapes_batch(a false)
-        copy_escapes_batch(b owning)
-        copy_escapes_batch(c owning)
+        copy_escapes_batch(a false false)
+        copy_escapes_batch(b owning0 own)
+        copy_escapes_batch(c owning0 own)
         return
     }
-    let take=owning or k =? 'array' or k =? 'tuple' or k =? 'map_lit'
+    let agg=k =? 'array' or k =? 'tuple' or k =? 'map_lit'
+    let t0=owning0 or agg
+    let t1=own or agg
     let mask=CopyWord(iso_child_p[int64(((nodes.ptr + n) as ptr<uint8>)[0])])
     if mask <=? 0 {return}
-    if mask & 1 not=? 0 and nodes.ptr[n].a not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].a) take)}
-    if mask & 2 not=? 0 and nodes.ptr[n].b not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].b) take)}
-    if mask & 4 not=? 0 and nodes.ptr[n].c not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].c) take)}
+    if mask & 1 not=? 0 and nodes.ptr[n].a not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].a) t0 t1)}
+    if mask & 2 not=? 0 and nodes.ptr[n].b not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].b) t0 t1)}
+    if mask & 4 not=? 0 and nodes.ptr[n].c not=? 0 {copy_escapes_batch(CopyWord(nodes.ptr[n].c) t0 t1)}
     if mask & 16 not=? 0 {
         let list_start=CopyWord(nodes.ptr[n].list)
         let nk=CopyWord(nodes.ptr[n].nlist)
         loop i in [CopyWord(0)..nk) {
-            copy_escapes_batch(CopyWord(lists.ptr[list_start + i]) take)
+            copy_escapes_batch(CopyWord(lists.ptr[list_start + i]) t0 t1)
             if copy_esc_hit =? copy_esc_target {return}
         }
     }
+}
+copy_escapes_run_batch=(body:CopyWord cands:array<int64> start:CopyWord bn:CopyWord):>CopyU64=>$unsafe {
+    if copy_esc_gen.length <? locals.length {
+        let sz=locals.length + 64
+        copy_esc_gen.resize(sz)
+        copy_esc_bit.resize(sz)
+    }
+    if copy_esc_cur >=? int32(2147483640) or copy_esc_cur <? int32(0) {
+        mem_set(copy_esc_gen.ptr as ptr<uint8> 0 copy_esc_gen.length * 4)
+        copy_esc_cur=int32(0)
+    }
+    copy_esc_cur=int32<overflow='wrap'>(int64(copy_esc_cur) + 1)
+    let g=copy_esc_cur
+    let egp=copy_esc_gen.ptr
+    let ebp=copy_esc_bit.ptr
+    let own_m:CopyU64=CopyU64(0)
+    loop bi in [CopyWord(0)..bn) {
+        let bl=CopyWord(cands.ptr[start + bi])
+        egp[bl]=g
+        ebp[bl]=int32(bi)
+        if ownership_type(CopyWord(locals.ptr[bl].type)) {own_m |= CopyU64(1) << CopyU64(bi)}
+    }
+    copy_esc_own_mask=own_m
+    copy_esc_hit=CopyU64(0)
+    copy_esc_target=if bn =? 64 {~CopyU64(0)} else {(CopyU64(1) << CopyU64(bn)) - CopyU64(1)}
+    copy_escapes_batch(body false false)
+    copy_esc_hit
 }
 # A closed direct callee can receive ownership instead of taking an entry
 # snapshot. Handles, callbacks, exports and C entry points keep the borrowed
@@ -437,7 +482,7 @@ copies_parameters=():>void=>$unsafe {
                     copy_inputs[p]=true
                     copy_bindings[l]=true
                     changed=true
-                } else if ownership_type(CopyWord(locals.ptr[l].type)) or batch_l.length >=? 64 {
+                } else if batch_l.length >=? 64 {
                     if copy_escapes(body l) {
                         copy_inputs[p]=true
                         copy_bindings[l]=true
@@ -456,32 +501,12 @@ copies_parameters=():>void=>$unsafe {
                     changed=true
                 }
             } else if bn >? 1 {
-                if copy_esc_gen.length <? locals.length {
-                    let sz=locals.length + 64
-                    copy_esc_gen.resize(sz)
-                    copy_esc_bit.resize(sz)
-                }
-                if copy_esc_cur >=? int32(2147483640) or copy_esc_cur <? int32(0) {
-                    mem_set(copy_esc_gen.ptr as ptr<uint8> 0 copy_esc_gen.length * 4)
-                    copy_esc_cur=int32(0)
-                }
-                copy_esc_cur=int32<overflow='wrap'>(int64(copy_esc_cur) + 1)
-                let g=copy_esc_cur
-                let egp=copy_esc_gen.ptr
-                let ebp=copy_esc_bit.ptr
-                let blp=batch_l.ptr
-                loop bi in [0..bn) {
-                    let bl=blp[bi]
-                    egp[bl]=g
-                    ebp[bl]=int32(bi)
-                }
-                copy_esc_hit=CopyU64(0)
-                copy_esc_target=if bn =? 64 {~CopyU64(0)} else {(CopyU64(1) << CopyU64(bn)) - CopyU64(1)}
-                copy_escapes_batch(body false)
-                if copy_esc_hit not=? CopyU64(0) {
+                let hit=copy_escapes_run_batch(body batch_l 0 bn)
+                if hit not=? CopyU64(0) {
+                    let blp=batch_l.ptr
                     let bpp=batch_p.ptr
                     loop bi in [0..bn) {
-                        if (copy_esc_hit & (CopyU64(1) << CopyU64(bi))) not=? CopyU64(0) {
+                        if (hit & (CopyU64(1) << CopyU64(bi))) not=? CopyU64(0) {
                             copy_inputs[bpp[bi]]=true
                             copy_bindings[blp[bi]]=true
                             changed=true
@@ -1467,7 +1492,46 @@ copy_shared_decl=(s:CopyWord l:CopyWord):>bool=>$unsafe {
     }
     else {return false}
     if copy_movable(e) {return false}
-    if copy_escapes(CopyWord(fns.ptr[cur_fn].body) l) {return false}
+    let body=CopyWord(fns.ptr[cur_fn].body)
+    if copy_sd_fn not=? cur_fn or copy_sd_body not=? body {
+        copy_sd_fn=cur_fn
+        copy_sd_body=body
+        copy_sd_cands.clear()
+        let fn_locs=fns.ptr[cur_fn].locals
+        let nfl=CopyWord(fn_locs.length)
+        loop fi in [CopyWord(0)..nfl) {
+            let cand=CopyWord(fn_locs.ptr[fi])
+            if copy_readonly(cand) and costly_copy(CopyWord(locals.ptr[cand].type)) {copy_sd_cands.push(cand)}
+        }
+        if copy_sd_gen.length <? locals.length {
+            let sz=locals.length + 64
+            copy_sd_gen.resize(sz)
+            copy_sd_esc.resize(sz)
+        }
+        if copy_sd_cur >=? int32(2147483640) or copy_sd_cur <? int32(0) {
+            mem_set(copy_sd_gen.ptr as ptr<uint8> 0 copy_sd_gen.length * 4)
+            copy_sd_cur=int32(0)
+        }
+        copy_sd_cur=int32<overflow='wrap'>(int64(copy_sd_cur) + 1)
+        let sg=copy_sd_cur
+        let total=CopyWord(copy_sd_cands.length)
+        let off:CopyWord=0
+        loop off <? total {
+            let chunk:CopyWord=if total - off >? 64 {64} else {total - off}
+            let hit=copy_escapes_run_batch(body copy_sd_cands off chunk)
+            let sgp=copy_sd_gen.ptr
+            let sep=copy_sd_esc.ptr
+            loop ci in [CopyWord(0)..chunk) {
+                let cand=CopyWord(copy_sd_cands.ptr[off + ci])
+                sgp[cand]=sg
+                sep[cand]=if (hit & (CopyU64(1) << CopyU64(ci))) not=? CopyU64(0) {uint8(1)} else {uint8(0)}
+            }
+            off += chunk
+        }
+    }
+    if l >=? 0 and l <? copy_sd_gen.length and copy_sd_gen.ptr[l] =? copy_sd_cur {
+        if copy_sd_esc.ptr[l] not=? uint8(0) {return false}
+    } else if copy_escapes(body l) {return false}
     let value=own(gen_expr(e) ntype(e))
     # This immutable reader keeps the source live. A subsequent transfer into
     # a mutable owner cannot use the source's lexical last read as uniqueness.

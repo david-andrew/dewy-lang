@@ -49,6 +49,9 @@ const DN_EDIT_LIVE:int64=(-1125899906842624)
 const DN_EDIT_METHODS:int64=(-36028797018963968)
 const DN_EDIT_HABIT:int64=(-72057594037927936)
 const NF_AT:int64=2147483648
+let rd_ret_at_seen:int64=0
+let rd_place_written_seen:int64=0
+let rd_method_split_flags:array<bool>=[]
 const NF_BROADCAST:int64=16384
 const NF_COMPREHENSION:int64=67108864
 const NF_DISCARD:int64=NF_SQUOTE
@@ -5180,33 +5183,16 @@ rd_dc_expr_index=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:in
 }
 
 rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>int64=>$unsafe {
-    if (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) <? 256 {
-        let opening_p=reader_ctx.tokens.ptr + int64<overflow='wrap'>(reader_ctx.at)
-        let next_ord:uint8=((opening_p + 1) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
-        if (opening_p[1].space and int64(RD_CONT[next_ord]) <=? minimum) or RD_EXPR_MODE[next_ord] =? uint8(1) or opening_p[1].kind =? 'eof' {
-            let open_kind:DewyKind=opening_p[0].kind
-            if open_kind not=? 'identifier' {
-                if open_kind =? 'source_integer' or open_kind =? 'boolean' {
-                    return rd_dc_expr_int(@reader_ctx @reader_nodes minimum)
-                }
-                if open_kind =? 'quoted' or open_kind =? 'rawquoted' {
-                    return rd_dc_expr_str(@reader_ctx @reader_nodes minimum)
-                }
-                return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
-            }
-            let open_sym:DewyToken=opening_p[0].symbol
-            if open_sym =? 'none' or open_sym =? 'kw_test' {
-                let open_name:int32=opening_p[0].name
-                if rd_sp_end =? reader_ctx.reader.dn_end_id and rd_sp_tp[int64(open_name) & 255] =? uint8(0) {
-                    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | opening_p[0].start
-                    reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1
-                    return rd_mk_ident(@reader_nodes pos open_name)
-                }
-                return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes minimum)
-            }
-        } else if opening_p[0].symbol =? 'at' and opening_p[1].kind =? 'identifier' {
+    if (int64<overflow='wrap'>(reader_ctx.depth) + int64<overflow='wrap'>(reader_ctx.reader.dn_depth)) >=? 256 {
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
+    let opening_p=reader_ctx.tokens.ptr + int64<overflow='wrap'>(reader_ctx.at)
+    let next_ord:uint8=((opening_p + 1) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
+    if not ((opening_p[1].space and int64(RD_CONT[next_ord]) <=? minimum) or RD_EXPR_MODE[next_ord] =? uint8(1) or opening_p[1].kind =? 'eof') {
+        if opening_p[0].symbol =? 'at' and opening_p[1].kind =? 'identifier' {
             return rd_dc_expr_at(@reader_ctx @reader_nodes minimum)
-        } else if opening_p[2].kind not=? 'eof' {
+        }
+        if opening_p[2].kind not=? 'eof' {
             let m1=RD_EXPR_MODE[next_ord]
             if m1 =? uint8(2) {return rd_dc_expr_field(@reader_ctx @reader_nodes minimum)}
             let ord3:uint8=((opening_p + 3) as ptr<uint8>)[26 + (size_of<DewyToken> >> 1)]
@@ -5216,8 +5202,29 @@ rd_dc_expr=(@reader_ctx:ParserContext @reader_nodes:array<Node> minimum:int64):>
                 if m1 >=? uint8(5) and m1 <=? uint8(8) {return rd_dc_expr_bin(@reader_ctx @reader_nodes minimum)}
             }
         }
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
     }
-    rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    let open_kind:DewyKind=opening_p[0].kind
+    if open_kind not=? 'identifier' {
+        if open_kind =? 'source_integer' or open_kind =? 'boolean' {
+            return rd_dc_expr_int(@reader_ctx @reader_nodes minimum)
+        }
+        if open_kind =? 'quoted' or open_kind =? 'rawquoted' {
+            return rd_dc_expr_str(@reader_ctx @reader_nodes minimum)
+        }
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
+    let open_sym:DewyToken=opening_p[0].symbol
+    if open_sym not=? 'none' and open_sym not=? 'kw_test' {
+        return rd_dc_expr_slow(@reader_ctx @reader_nodes minimum)
+    }
+    let open_name:int32=opening_p[0].name
+    if rd_sp_end not=? reader_ctx.reader.dn_end_id or rd_sp_tp[int64(open_name) & 255] not=? uint8(0) {
+        return rd_dc_expr_ident_rare(@reader_ctx @reader_nodes minimum)
+    }
+    let pos:int64=(int64<overflow='wrap'>(reader_ctx.file) << 40) | opening_p[0].start
+    reader_ctx.at = int64<overflow='wrap'>(reader_ctx.at) + 1
+    rd_mk_ident(@reader_nodes pos open_name)
 }
 
 rd_dc_expr_juxt_slow=(@reader_ctx:ParserContext @reader_nodes:array<Node> left0:int64 group:int64 @last_call:int64 open_start:int64 pos:int64 minimum:int64):>int64=>$unsafe {
@@ -7138,6 +7145,7 @@ rd_dc_fn_place_ret=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64)
     }
     if (rd_dn_peek(@reader_ctx) not=? 'function') {return false}
     reader_ctx.stores.host[0].g_place_written_item_set(n written)
+    rd_place_written_seen += 1
     reader_ctx.reader.dn_edit_at.push((int64<overflow='wrap'>(DN_EDIT_BIGINT) - int64<overflow='wrap'>(n)));
     reader_ctx.reader.dn_edit_was.push(reader_ctx.tokens.ptr[(int64<overflow='wrap'>(reader_ctx.at) - 1)]);
     true
@@ -9286,6 +9294,7 @@ rd_dc_local_members=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>bool=
     let methods:array<int64>=reader_ctx.reader.dc_methods
     reader_ctx.reader.dc_methods = []
     reader_ctx.reader.dc_method_hooks = []
+    rd_method_split_flags.clear();
     if (methods.length =? 0) {
         return true
     }
@@ -11381,6 +11390,7 @@ rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
     let fields:array<int64>=[]
     reader_ctx.reader.dc_methods.clear();
     reader_ctx.reader.dc_method_hooks.clear();
+    rd_method_split_flags.clear();
     reader_ctx.reader.dc_transfer_bits = 0
     reader_ctx.reader.dc_transfer_at = 0
     let hook:int64=0
@@ -11453,6 +11463,8 @@ rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
             reader_ctx.depth = (int64<overflow='wrap'>(reader_ctx.depth) + 3)
             let saved:bool=reader_ctx.reader.dc_method_body
             reader_ctx.reader.dc_method_body = true
+            let ret_at0:int64=rd_ret_at_seen
+            let pw0:int64=rd_place_written_seen
             let method:int64=rd_dc_function_literal(@reader_ctx @reader_nodes int32<overflow='wrap'>(label) opening type_params)
             reader_ctx.reader.dc_method_body = saved
             if ((method =? 0) or (rd_dn_peek(@reader_ctx) =? 'semi')) {
@@ -11460,6 +11472,7 @@ rd_dc_record_fields=(@reader_ctx:ParserContext @reader_nodes:array<Node> n:int64
             }
             reader_ctx.reader.dc_methods.push(method);
             reader_ctx.reader.dc_method_hooks.push(hook);
+            rd_method_split_flags.push((rd_ret_at_seen not=? ret_at0) or (rd_place_written_seen not=? pw0));
             hook = 0
             names.push(label);
             continue
@@ -11566,8 +11579,10 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
     }
     let methods:array<int64>=reader_ctx.reader.dc_methods
     let hooks:array<int64>=reader_ctx.reader.dc_method_hooks
+    let split_flags:array<bool>=rd_method_split_flags
     reader_ctx.reader.dc_methods = []
     reader_ctx.reader.dc_method_hooks = []
+    rd_method_split_flags = []
     let members:dict<int64 int64>=[]
     if (methods.length >? 0) {
         loop [name member] in inherited {
@@ -11630,8 +11645,20 @@ rd_dc_record_members=(@reader_ctx:ParserContext @reader_nodes:array<Node> struct
     loop name in names {
         if ((k <? methods.length) and (reader_nodes[methods[k]].name =? int32<overflow='wrap'>(name))) {
             let method:int64=methods[k]
-            let label:string=rd_name_of(@reader_ctx name)
-            let lent:array<int64>=reader_ctx.stores.host[0].place_method_split(method receiver label)
+            let need_split:bool=(k <? split_flags.length) and split_flags.ptr[k]
+            if not need_split {
+                let mbody:int64=int64<overflow='wrap'>(reader_nodes.ptr[method].b)
+                if mbody not=? 0 and reader_nodes.ptr[mbody].kind =? 'block' {
+                    let bn:int64=int64<overflow='wrap'>(reader_nodes.ptr[mbody].nlist)
+                    if bn >? 0 {
+                        let last_st:int64=int64<overflow='wrap'>(reader_ctx.stores.lists[0].ptr[int64<overflow='wrap'>(reader_nodes.ptr[mbody].list) + bn - 1])
+                        if reader_nodes.ptr[last_st].kind =? 'exprstmt' and rd_has_flag(@reader_nodes int64<overflow='wrap'>(reader_nodes.ptr[last_st].a) NF_AT) {
+                            need_split = true
+                        }
+                    }
+                }
+            }
+            let lent:array<int64>=if need_split {reader_ctx.stores.host[0].place_method_split(method receiver rd_name_of(@reader_ctx name))} else {[]}
             reader_ctx.stores.host[0].dw_method_finish(method struct_ node_kids2(@reader_nodes @reader_ctx.stores.lists[0] struct_) receiver);
             if (hooks[k] not=? 0) {
                 reader_ctx.stores.host[0].ownership_declare(struct_ method hooks[k]);
@@ -12497,6 +12524,7 @@ rd_dc_statement=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
                     return 0
                 }
                 reader_nodes.ptr[n].a = int32<overflow='wrap'>(value)
+                if rd_has_flag(@reader_nodes value NF_AT) {rd_ret_at_seen += 1}
             } else if rp[0].newline and rp[0].symbol not=? 'rbrace' and rp[0].symbol not=? 'rparen' and rp[0].symbol not=? 'rbrack' and rp[0].symbol not=? 'kw_else' and rp[0].kind not=? 'eof' and dn_can_start(@reader_ctx.tokens reader_ctx.at) {
                 rd_dc_return_newline_habit(@reader_ctx reader_ctx.tokens.ptr[start] rp[0] pos);
             }
@@ -13617,6 +13645,7 @@ rd_dc_type_declaration=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>in
     }
     reader_ctx.reader.dc_methods.clear();
     reader_ctx.reader.dc_method_hooks.clear();
+    rd_method_split_flags.clear();
     reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + int64<overflow='wrap'>((if annotated int64(4) else int64(2))))
     let pos:int64=rd_mkpos(reader_ctx.file token.start)
     let grouped:bool=((reader_ctx.tokens[reader_ctx.at].symbol =? 'lparen') and rd_dc_mint_at(@reader_ctx (int64<overflow='wrap'>(reader_ctx.at) + 1)))

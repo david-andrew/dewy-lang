@@ -352,14 +352,14 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                 } else {
                     effects_demand(cf true);
                     fact_summary(cf true);
-                    smask=fact_shape_summaries.get(cf) ?? 0
+                    smask=if fact_shape_summaries.length >? 0 {fact_shape_summaries.get(cf) ?? 0} else {0}
                 }
             }
             if not (direct and ForgetWord(nodes.ptr[n].sym) =? fact_summary_owner) {
                 let cf:ForgetWord=if direct {ForgetWord(nodes.ptr[n].sym)} else {0}
                 loop i in shaped_idxs {
                     let same_contract=direct and i <? fns.ptr[cf].ptypes.length and ForgetWord(fns.ptr[cf].ptypes[i]) =? nd_shaped_mut_args[kid(n i)]
-                    let ok=same_contract or direct and i <? 62 and smask & (ForgetWord(1) << ForgetWord(i)) not=? 0
+                    let ok=same_contract or direct and i <? 62 and smask not=? 0 and smask & (ForgetWord(1) << (ForgetWord(i) & 63)) not=? 0
                     nd_shaped_mut_check(n kid(n i) ok)
                 }
             }
@@ -405,7 +405,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     }
     else {
         summary=fact_summary(ForgetWord(nodes.ptr[n].sym) true)
-        if shapes.length >? 0 {shape_mask=fact_shape_summaries.get(ForgetWord(nodes.ptr[n].sym)) ?? 0}
+        if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(ForgetWord(nodes.ptr[n].sym)) ?? 0}
     }
     # Only an already demanded shape requests the bounded body summary. On
     # every returning path it must preserve both immutable identities; an
@@ -413,7 +413,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     # O(actual routes + tracked shapes), within the existing summary budget.
     loop entry in shapes {
         let i=entry[0]
-        if i >=? 62 or shape_mask & (ForgetWord(1) << ForgetWord(i)) =? 0 {continue}
+        if i >=? 62 or shape_mask =? 0 or shape_mask & (ForgetWord(1) << (ForgetWord(i) & 63)) =? 0 {continue}
         let v=fact_summary_actual(n i @s)
         if v =? 0 or v =? entry[3] or s.projections.length + 3 >=? FACT_CAP {continue}
         fact_add_projection(@s FactProjection(v intern("shape") false entry[1]))
@@ -779,8 +779,9 @@ fact_callback_fn=(e0:ForgetWord):>ForgetWord=>$unsafe {
 # its whole record, including sibling fields. O(actuals + their route depths).
 fact_lent_field=(n:ForgetWord @s:FactState):>bool=>{
     let mask=ForgetWord(checked_call_mutmask(n))
+    if mask =? 0 {return false}
     loop i in [0..min(nkids(n) 62)) {
-        if mask & (ForgetWord(1) << i) =? 0 {continue}
+        if mask & (ForgetWord(1) << (ForgetWord(i) & 63)) =? 0 {continue}
         let route=place_route(kid(n i))
         if route.parent not=? 0 and fact_binding_ref(@s place_base(route)) >=? 0 {return true}
     }
@@ -810,8 +811,9 @@ fact_callback_events=(n:ForgetWord f:ForgetWord @out:array<EffectEvent>):>bool=>
     let mask=ForgetWord(effect_summaries.ptr[f].callbacks)
     if effect_summaries.ptr[f].opaque_other or effect_summaries.ptr[f].cut or mask =? 0 {return false}
     loop i in [0..min(nkids(n) 62)) {
-        if mask & (ForgetWord(1) << i) =? 0 {continue}
-        mask=mask & ~(ForgetWord(1) << i)
+        let bit=ForgetWord(1) << (ForgetWord(i) & 63)
+        if mask & bit =? 0 {continue}
+        mask=mask & ~bit
         let g=fact_callback_fn(kid(n i))
         if g =? 0 {return false}
         loop event in effect_summaries.ptr[g].events {
@@ -838,10 +840,17 @@ fact_callback_writes_nothing=(e0:ForgetWord):>bool=>$unsafe {
 }
 # Scalars can select a program formatter. Only the resolved builtin word
 # leaf or reviewed library formatter has no external writes.
+let ff_fmt_word_n:ForgetWord=-1
+let ff_fmt_word_f:ForgetWord=0
 fact_builtin_formatter=(part:ForgetWord):>bool=>$unsafe {
     let f=ForgetWord(nodes.ptr[part].sym)
     if f <=? 0 {return false}
-    if f =? (runtime_insts.get("__fmt_word") ?? 0) {return true}
+    let rn=ForgetWord(runtime_insts.length)
+    if rn not=? ff_fmt_word_n {
+        ff_fmt_word_n=rn
+        ff_fmt_word_f=if rn >? 0 {ForgetWord(runtime_insts.get("__fmt_word") ?? 0)} else {0}
+    }
+    if f =? ff_fmt_word_f {return true}
     effect_library_class(f) not=? EffectClass.unclassified
 }
 # Whether a program's call of library function f can change none of the
@@ -1311,7 +1320,7 @@ fact_forget_mutable_maps=(n:ForgetWord @s:FactState lent:bool=false at0:ForgetWo
     if mask =? 0 {return}
     let at=if at0 =? 0 {n} else {at0}
     loop i in [0..min(nkids(n) 62)) {
-        if mask & (ForgetWord(1) << ForgetWord(i)) =? 0 {continue}
+        if mask & (ForgetWord(1) << (ForgetWord(i) & 63)) =? 0 {continue}
         let e:ForgetWord=kid(n i)
         loop nodes.ptr[e].kind =? 'addr' or nodes.ptr[e].kind =? 'conv' {e=ForgetWord(nodes.ptr[e].a)}
         let p=fact_written_root(e)

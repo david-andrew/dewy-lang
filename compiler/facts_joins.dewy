@@ -124,7 +124,12 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
     let yp0=bp + start
     let xlo0=JoinWord(xp0[0].lo); let ylo0=JoinWord(yp0[0].lo)
     let xhi0=JoinWord(xp0[0].hi); let yhi0=JoinWord(yp0[0].hi)
-    sp[start]=FactBound((if xlo0 <? ylo0 {xlo0} else {ylo0}) (if xhi0 >? yhi0 {xhi0} else {yhi0}) (xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0) reason at xp0[0].wide or yp0[0].wide)
+    xp0[0].lo=if xlo0 <? ylo0 {xlo0} else {ylo0}
+    xp0[0].hi=if xhi0 >? yhi0 {xhi0} else {yhi0}
+    xp0[0].nz=(xp0[0].nz or xlo0 >? 0 or xhi0 <? 0) and (yp0[0].nz or ylo0 >? 0 or yhi0 <? 0)
+    xp0[0].reason=reason
+    xp0[0].witness=at
+    xp0[0].wide=xp0[0].wide or yp0[0].wide
     let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
     let xq=(sp + (start + 1)) as ptr<JoinWord>
     let yq=(bp + (start + 1)) as ptr<JoinWord>
@@ -135,22 +140,30 @@ fact_hull_all_slow=(@s:FactState bp:ptr<FactBound> start:JoinWord count:JoinWord
             let yp=yq as ptr<FactBound>
             let xlo=xq[0]; let ylo=yq[0]
             let xhi=xq[1]; let yhi=yq[1]
-            xp[0]=FactBound((if xlo <? ylo {xlo} else {ylo}) (if xhi >? yhi {xhi} else {yhi}) (xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0) reason at xp[0].wide or yp[0].wide)
+            xp[0].lo=if xlo <? ylo {xlo} else {ylo}
+            xp[0].hi=if xhi >? yhi {xhi} else {yhi}
+            xp[0].nz=(xp[0].nz or xlo >? 0 or xhi <? 0) and (yp[0].nz or ylo >? 0 or yhi <? 0)
+            xp[0].reason=reason
+            xp[0].witness=at
+            xp[0].wide=xp[0].wide or yp[0].wide
         }
         xq += 5
         yq += 5
     }
 }
-fact_hull_all=(@s:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
-    let ap=s.bounds.ptr
-    let bp=b.bounds.ptr
-    if ap =? bp {return}
+fact_hull_all_loop=(@s:FactState bp:ptr<FactBound> count:JoinWord at:JoinWord):>void=>$unsafe {
+    if count <? 0 {fact_hull_all_loop(@s bp 0 at); return}
     let qmask:JoinWord=(JoinWord(-1) << 32) | JoinWord(0xFF)
-    let xq=ap as ptr<JoinWord>
+    let xq=s.bounds.ptr as ptr<JoinWord>
     let yq=bp as ptr<JoinWord>
     let i:JoinWord=0
     loop i <? count {
-        if ((xq[0] xor yq[0]) | (xq[1] xor yq[1]) | (xq[3] xor yq[3]) | ((xq[2] xor yq[2]) & qmask) | ((xq[4] xor yq[4]) & JoinWord(0xFF))) not=? 0 {
+        let d:JoinWord=xq[0] xor yq[0]
+        d |= xq[1] xor yq[1]
+        d |= xq[3] xor yq[3]
+        d |= (xq[2] xor yq[2]) & qmask
+        d |= (xq[4] xor yq[4]) & JoinWord(0xFF)
+        if d not=? 0 {
             fact_hull_all_slow(@s bp i count at)
             return
         }
@@ -158,6 +171,11 @@ fact_hull_all=(@s:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$uns
         yq += 5
         i += 1
     }
+}
+fact_hull_all=(@s:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$unsafe {
+    let bp=b.bounds.ptr
+    if s.bounds.ptr =? bp {return}
+    fact_hull_all_loop(@s bp count at)
 }
 # A phi keeps a shared representation, including a fixed word's finite
 # endpoints and uint64's biased encoding. Bounds still join independently.
@@ -722,6 +740,30 @@ fj_join_shadowed=(@s:FactState @a:FactState @b:FactState left:array<int64> right
     }
 }
 
+fact_join_ref=(@a:FactState @b:FactState at:JoinWord):>FactState=>$unsafe {
+    if not a.live {return b}
+    if not b.live {return a}
+    let same_ids=a.ids.length =? b.ids.length and (a.ids.ptr =? b.ids.ptr or a.ids =? b.ids)
+    let same_cond=a.conditional.length =? b.conditional.length and (a.conditional.ptr =? b.conditional.ptr or a.conditional =? b.conditional)
+    let flags:JoinWord=(if same_ids {1} else {0}) | (if same_cond {2} else {0})
+    if same_ids and same_cond {
+        let same_bind=a.bindings.length =? b.bindings.length and (a.bindings.ptr =? b.bindings.ptr or a.bindings =? b.bindings)
+        flags |= 8 | (if same_bind {4} else {0})
+        if same_bind {
+            let same_proj=a.projections.length =? b.projections.length and (a.projections.ptr =? b.projections.ptr or a.projections =? b.projections)
+            flags |= 32 | (if same_proj {16} else {0})
+            if same_proj and a.differences.length =? b.differences.length and (a.differences.ptr =? b.differences.ptr or a.differences =? b.differences) {
+                let out=a
+                out.cmp_mask=JoinWord(out.cmp_mask) | JoinWord(b.cmp_mask)
+                out.full=false
+                fact_hull_all(@out @b out.bounds.length at)
+                return out
+            }
+        }
+    }
+    fact_join_full(@a @b at flags false)
+}
+
 fact_join=(a:FactState b:FactState at:JoinWord):>FactState=>$unsafe {
     if not a.live {return b}
     if not b.live {return a}
@@ -1183,14 +1225,14 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                 }
             }
         }
-        if mem_wanted() {fj_join_members(@s a b left right merged at)}
+        if mem_wanted() {fj_join_members(@s @a @b left right merged at)}
     }
     if a.differences.length >? 0 or b.differences.length >? 0 {
         fj_join_diffs_tail(@s @a @b at renamed ids_match_a ids_match_b a_sorted_hi b_sorted_hi left right merged binding_pairs)
     }
     if renamed and s.live and fact_slice.loop_indexes.length >? 0 and s.conditional.length <? 32 {
-        let has_ls=(a.conditional.length >? 0 and fj_has_lockstep(a)) or (b.conditional.length >? 0 and fj_has_lockstep(b))
-        if has_ls or fj_diff_indexed(s a b) {
+        let has_ls=(a.conditional.length >? 0 and fj_has_lockstep(@a)) or (b.conditional.length >? 0 and fj_has_lockstep(@b))
+        if has_ls or fj_diff_indexed(@s @a @b) {
             fj_ls_a.clear(); fj_ls_b.clear(); fj_ls_m.clear()
             let ftp=fact_terms.ptr
             loop i in [0..binding_pairs) {
@@ -1209,7 +1251,7 @@ fact_join_full=(@a:FactState @b:FactState at:JoinWord flags:JoinWord take:bool):
                 }
             }
             if (fact_slice.loop_indexes.length >? 0 and fj_ls_m.length >=? 2) or (has_ls and fj_ls_m.length >=? 1) {
-                fact_join_lockstep(@s a b fj_ls_a fj_ls_b fj_ls_m left right merged false a [])
+                fj_join_lockstep_noold(@s @a @b fj_ls_a fj_ls_b fj_ls_m left right merged)
             }
         }
     }
@@ -1334,7 +1376,30 @@ fj_renamed_selector=(left:array<int64> right:array<int64> count:JoinWord v:JoinW
 # member on the other, `let best:Entity | none = none` then `best = e`, merges into
 # one whose payload, read where its tag says some, is that member. Demanded
 # (memberships held); O(renamed pairs + projections).
-fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:array<int64> merged:array<int64> at:JoinWord):>void=>$unsafe {
+fj_join_member_opt=(@s:FactState @none_s:FactState @some_s:FactState nv:JoinWord sv:JoinWord m:JoinWord changed:dict<int64 bool> in_some:dict<int64 array<[int64 int64]>> @found:array<FactProjection>):>void=>$unsafe {
+    let tag=fact_projection_find_ref(@none_s nv (-3) false)
+    if tag <? 0 {return}
+    let tb=fact_bound_ref(@none_s none_s.projections.ptr[tag].value)
+    if tb.wide or tb.lo not=? 0 or tb.hi not=? 0 {return}
+    let payload=fact_projection_find_ref(@some_s sv (-4) false)
+    if payload <? 0 or fact_projection_find_ref(@s m (-4) false) >=? 0 {return}
+    let p=some_s.projections.ptr[payload].value
+    # (a payload both paths know, a parameter's or an earlier value: it is the merged
+    # one's, with what holds of it, its memberships through its fields too)
+    if fact_slot_ref(@s p) >=? 0 {
+        found.push(FactProjection(m (-4) false p))
+        return
+    }
+    let held=in_some.get(p) ?? []
+    if held.length =? 0 {return}
+    let pv=fact_new(@s FactBound() FactTerm())
+    found.push(FactProjection(m (-4) false pv))
+    loop h in held {
+        if changed.has(h[0]) or fact_slot_ref(@s h[0]) <? 0 {continue}
+        found.push(FactProjection(h[0] pv true fact_new(@s fact_bound_ref(@some_s h[1]) FactTerm(type=T_INT))))
+    }
+}
+fj_join_members=(@s:FactState @a:FactState @b:FactState left:array<int64> right:array<int64> merged:array<int64> at:JoinWord):>void=>$unsafe {
     let nm:JoinWord=JoinWord(merged.length)
     let lp=left.ptr
     let rp=right.ptr
@@ -1348,7 +1413,7 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
     let na:JoinWord=JoinWord(a.projections.length)
     loop i in [JoinWord(0)..na) {
         if ap[i].element {
-            let x=fact_bound(a ap[i].value)
+            let x=fact_bound_ref(@a ap[i].value)
             if x.lo >=? 1 and not x.wide {has_elem=true; break}
         }
     }
@@ -1357,7 +1422,7 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
         let nb:JoinWord=JoinWord(b.projections.length)
         loop i in [JoinWord(0)..nb) {
             if bp[i].element {
-                let x=fact_bound(b bp[i].value)
+                let x=fact_bound_ref(@b bp[i].value)
                 if x.lo >=? 1 and not x.wide {has_elem=true; break}
             }
         }
@@ -1372,8 +1437,8 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
             if not pair_of.has(lp[i]) {pair_of[lp[i]]=i}
         }
     }
-    let in_a=fj_members_by_handle(a)
-    let in_b=fj_members_by_handle(b)
+    let in_a=fj_members_by_handle(@a)
+    let in_b=fj_members_by_handle(@b)
     if in_a.length =? 0 and in_b.length =? 0 {return}
     let found:array<FactProjection>=[]
     loop i in [JoinWord(0)..nm) {
@@ -1388,47 +1453,24 @@ fj_join_members=(@s:FactState a:FactState b:FactState left:array<int64> right:ar
             let other=if not changed.has(x[0]) {x[0]} else if pair_of.has(x[0]) {right[pair_of[x[0]]]} else {0}
             if into =? 0 or fact_slot_ref(@s into) <? 0 {continue}
             loop y in ys {
-                if y[0] =? other {found.push(FactProjection(into m true fact_new(@s fact_hull(fact_bound(a x[1]) fact_bound(b y[1]) at) FactTerm(type=T_INT))))}
+                if y[0] =? other {found.push(FactProjection(into m true fact_new(@s fact_hull(fact_bound_ref(@a x[1]) fact_bound_ref(@b y[1]) at) FactTerm(type=T_INT))))}
             }
         }
-        loop side in [JoinWord(0)..JoinWord(2)) {
-            let none_on=if side =? 0 {a} else {b}
-            let some_on=if side =? 0 {b} else {a}
-            let nv=if side =? 0 {lv} else {rv}
-            let sv=if side =? 0 {rv} else {lv}
-            let tag=fact_projection_find(none_on nv (-3) false)
-            if tag <? 0 {continue}
-            let tb=fact_bound(none_on none_on.projections[tag].value)
-            if tb.wide or tb.lo not=? 0 or tb.hi not=? 0 {continue}
-            let payload=fact_projection_find(some_on sv (-4) false)
-            if payload <? 0 or fact_projection_find(s m (-4) false) >=? 0 {continue}
-            let p=some_on.projections[payload].value
-            # (a payload both paths know, a parameter's or an earlier value: it is the merged
-            # one's, with what holds of it, its memberships through its fields too)
-            if fact_slot_ref(@s p) >=? 0 {
-                found.push(FactProjection(m (-4) false p))
-                continue
-            }
-            let held=(if side =? 0 {in_b} else {in_a}).get(p) ?? []
-            if held.length =? 0 {continue}
-            let pv=fact_new(@s FactBound() FactTerm())
-            found.push(FactProjection(m (-4) false pv))
-            loop h in held {
-                if changed.has(h[0]) or fact_slot_ref(@s h[0]) <? 0 {continue}
-                found.push(FactProjection(h[0] pv true fact_new(@s fact_bound(some_on h[1]) FactTerm(type=T_INT))))
-            }
-        }
+        fj_join_member_opt(@s @a @b lv rv m changed in_b @found)
+        fj_join_member_opt(@s @b @a rv lv m changed in_a @found)
     }
     loop p in found {
-        if s.projections.length <? FACT_CAP and fact_projection_find(s p.base p.selector p.element) <? 0 {fact_add_projection(@s p)}
+        if s.projections.length <? FACT_CAP and fact_projection_find_ref(@s p.base p.selector p.element) <? 0 {fact_add_projection(@s p)}
     }
 }
 # A state's members by handle value: each handle's [container rank] pairs. O(projections).
-fj_members_by_handle=(s:FactState):>dict<int64 array<[int64 int64]>>=>{
+fj_members_by_handle=(@s:FactState):>dict<int64 array<[int64 int64]>>=>$unsafe {
     let out:dict<int64 array<[int64 int64]>>=dict<int64 array<[int64 int64]>>()
-    loop p in s.projections {
+    let pp=s.projections.ptr
+    loop i in [JoinWord(0)..JoinWord(s.projections.length)) {
+        let p=pp[i]
         if not p.element {continue}
-        let x=fact_bound(s p.value)
+        let x=fact_bound_ref(@s p.value)
         if x.lo <? 1 or x.wide {continue}
         if not out.has(p.selector) {out[p.selector]=[]}
         out[p.selector].push([p.base p.value])
@@ -1848,7 +1890,7 @@ fact_join_shared_rows=(@s:FactState @a:FactState @b:FactState):>void=>$unsafe {
     }
 }
 # Whether any local indexed in `fact_slice.loop_indexes` differs between a and b. O(|loop_indexes|).
-fj_diff_indexed=(s:FactState a:FactState b:FactState):>bool=>$unsafe {
+fj_diff_indexed=(@s:FactState @a:FactState @b:FactState):>bool=>$unsafe {
     let sb=s.bindings.ptr
     let n:JoinWord=s.bindings.length
     loop m in fact_slice.loop_indexes {
@@ -1858,8 +1900,8 @@ fj_diff_indexed=(s:FactState a:FactState b:FactState):>bool=>$unsafe {
         let l=JoinWord(nodes.ptr[idx].sym)
         loop i in [JoinWord(0)..n) {
             if sb[i].place.root =? 'local' and sb[i].place.declaration =? l {
-                let ai=fact_binding(a sb[i].place)
-                let bi=fact_binding(b sb[i].place)
+                let ai=fact_binding_ref(@a sb[i].place)
+                let bi=fact_binding_ref(@b sb[i].place)
                 if ai >=? 0 and bi >=? 0 and a.bindings.ptr[ai].value not=? b.bindings.ptr[bi].value {return true}
                 break
             }
@@ -1868,7 +1910,7 @@ fj_diff_indexed=(s:FactState a:FactState b:FactState):>bool=>$unsafe {
     false
 }
 # Whether state st carries any lockstep `g != c => ...` implication (tag -2). O(conditional).
-fj_has_lockstep=(st:FactState):>bool=>$unsafe {
+fj_has_lockstep=(@st:FactState):>bool=>$unsafe {
     let nc=st.conditional.length
     if nc =? 0 {return false}
     let cp=st.conditional.ptr
@@ -1889,8 +1931,8 @@ fact_lockstep_bound_holds=(b:FactBound op:Tok c:JoinWord):>bool=>{
     false
 }
 # Whether state st entails `v op rhs` (constant or symbolic rhs).
-fact_lockstep_entails=(st:FactState v:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>{
-    if rhs_const {return fact_lockstep_bound_holds(fact_bound(st v) op rhs)}
+fact_lockstep_entails=(@st:FactState v:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>$unsafe {
+    if rhs_const {return fact_lockstep_bound_holds(fact_bound_ref(@st v) op rhs)}
     if op =? 'lt' {return fact_entails(st v rhs (-1))}
     if op =? 'le' {return fact_entails(st v rhs 0)}
     if op =? 'gt' {return fact_entails(st rhs v (-1))}
@@ -1898,30 +1940,34 @@ fact_lockstep_entails=(st:FactState v:JoinWord op:Tok rhs:JoinWord rhs_const:boo
     false
 }
 # Whether state st already holds a tag -2 implication `(g != c) => (t op rhs)`. O(implications).
-fact_lockstep_has=(st:FactState g:JoinWord c:JoinWord t:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>{
+fact_lockstep_has=(@st:FactState g:JoinWord c:JoinWord t:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>$unsafe {
     let want_k:JoinWord=if rhs_const {10} else {2}
-    loop evidence in st.conditional {
-        if evidence.tag not=? -2 {continue}
-        let r=fact_implications[evidence.base - 1]
+    let cp=st.conditional.ptr
+    let ip=fact_implications.ptr
+    loop i in [JoinWord(0)..JoinWord(st.conditional.length)) {
+        if cp[i].tag not=? -2 {continue}
+        let r=ip[cp[i].base - 1]
         if r.k =? want_k and r.op0 =? 'ne' and r.a0 =? g and r.b0 =? c and r.op1 =? op and r.a1 =? t and r.b1 =? rhs {return true}
     }
     false
 }
 # Whether state st satisfies `(g != c) => (t op rhs)`: vacuously (g == c),
 # unconditionally (st entails `t op rhs`), or via an existing implication.
-fact_lockstep_side_holds=(st:FactState g:JoinWord c:JoinWord t:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>{
-    let gb=fact_bound(st g)
+fact_lockstep_side_holds=(@st:FactState g:JoinWord c:JoinWord t:JoinWord op:Tok rhs:JoinWord rhs_const:bool):>bool=>$unsafe {
+    let gb=fact_bound_ref(@st g)
     if not gb.wide and gb.lo =? c and gb.hi =? c {return true}
-    if fact_lockstep_entails(st t op rhs rhs_const) {return true}
-    fact_lockstep_has(st g c t op rhs rhs_const)
+    if fact_lockstep_entails(@st t op rhs rhs_const) {return true}
+    fact_lockstep_has(@st g c t op rhs rhs_const)
 }
 # Look up `old`'s existing constant ge (upper=false) or le (upper=true) bound in
 # `(old_g != c) => (old_t >=/<= bound)`. O(implications).
-fact_lockstep_old_bound=(old:FactState old_g:JoinWord c:JoinWord old_t:JoinWord upper:bool):>[bool int64]=>{
+fact_lockstep_old_bound=(@old:FactState old_g:JoinWord c:JoinWord old_t:JoinWord upper:bool):>[bool int64]=>$unsafe {
     let op=if upper {Tok.le} else {Tok.ge}
-    loop evidence in old.conditional {
-        if evidence.tag not=? -2 {continue}
-        let r=fact_implications[evidence.base - 1]
+    let cp=old.conditional.ptr
+    let ip=fact_implications.ptr
+    loop i in [JoinWord(0)..JoinWord(old.conditional.length)) {
+        if cp[i].tag not=? -2 {continue}
+        let r=ip[cp[i].base - 1]
         if r.k =? 10 and r.op0 =? 'ne' and r.a0 =? old_g and r.b0 =? c and r.op1 =? op and r.a1 =? old_t {return [true r.b1]}
     }
     [false 0]
@@ -1933,7 +1979,128 @@ fact_lockstep_old_bound=(old:FactState old_g:JoinWord c:JoinWord old_t:JoinWord 
 # Demand: only when >=2 scalars differ (or an existing implication is present)
 # and at least one side holds a separated sentinel constant or an implication.
 # Complexity: O(K^2 + I) with K <= 8 differing scalars and I <= 12 implications.
-fact_join_lockstep=(@s:FactState a:FactState b:FactState sa:array<int64> sb:array<int64> sm:array<int64> left:array<int64> right:array<int64> merged:array<int64> widen:bool old:FactState old_vals:array<int64>):>void=>$unsafe {
+fj_lockstep_side=(@s:FactState @src:FactState @peer:FactState sa:array<int64> sb:array<int64> sm:array<int64> left:array<int64> right:array<int64> merged:array<int64> side:JoinWord @held:JoinWord):>void=>$unsafe {
+    let m:JoinWord=sm.length
+    let scp=src.conditional.ptr
+    let scn=JoinWord(src.conditional.length)
+    loop ei in [JoinWord(0)..scn) {
+        if held >=? 12 or s.conditional.length >=? 32 {return}
+        let evidence=scp[ei]
+        if evidence.tag not=? -2 {continue}
+        let r=fact_implications.ptr[evidence.base - 1]
+        if r.op0 not=? 'ne' or (r.k & 7) not=? 2 {continue}
+        let rhs_const=(r.k & 8) not=? 0
+        let g_src=r.a0
+        let c=r.b0
+        let t_src=r.a1
+        let g_peer:JoinWord=0
+        let g_m:JoinWord=0
+        let t_peer:JoinWord=0
+        let t_m:JoinWord=0
+        loop k in [0..m) {
+            let sv=if side =? 0 {sa[k]} else {sb[k]}
+            let pv=if side =? 0 {sb[k]} else {sa[k]}
+            if sv =? g_src {
+                if g_m =? 0 {g_peer=pv; g_m=sm[k]}
+                else if g_m not=? sm[k] {g_m=-1}
+            }
+            if sv =? t_src {
+                if t_m =? 0 {t_peer=pv; t_m=sm[k]}
+                else if t_m not=? sm[k] {t_m=-1}
+            }
+        }
+        if g_m <? 0 or t_m <? 0 {continue}
+        if g_m =? 0 and fact_slot_ref(@s g_src) >=? 0 and fact_slot_ref(@peer g_src) >=? 0 {g_peer=g_src; g_m=g_src}
+        if t_m =? 0 and fact_slot_ref(@s t_src) >=? 0 and fact_slot_ref(@peer t_src) >=? 0 {t_peer=t_src; t_m=t_src}
+        if g_m =? 0 or t_m =? 0 or g_m =? t_m {continue}
+        let rhs_m:JoinWord=r.b1
+        let rhs_peer:JoinWord=r.b1
+        if not rhs_const {
+            if left.length >? 0 {
+                rhs_m=if side =? 0 {fact_rename(r.b1 left merged [] s)} else {fact_rename(r.b1 right merged [] s)}
+                rhs_peer=if side =? 0 {fact_rename(r.b1 left right [] peer)} else {fact_rename(r.b1 right left [] peer)}
+            } else {
+                if fact_slot_ref(@s r.b1) <? 0 or fact_slot_ref(@peer r.b1) <? 0 {rhs_m=0}
+            }
+            if rhs_m =? 0 or rhs_peer =? 0 or rhs_m =? t_m or rhs_m =? g_m {continue}
+        }
+        if not fact_lockstep_side_holds(@peer g_peer c t_peer r.op1 rhs_peer rhs_const) {continue}
+        if fact_lockstep_entails(@s t_m r.op1 rhs_m rhs_const) or fact_lockstep_has(@s g_m c t_m r.op1 rhs_m rhs_const) {continue}
+        fact_implication(@s [Tok.ne 0 g_m 1 c] [r.op1 0 t_m (if rhs_const {1} else {0}) rhs_m])
+        held += 1
+    }
+}
+fj_lockstep_sentinel=(@s:FactState @act:FactState sa:array<int64> sb:array<int64> sm:array<int64> left:array<int64> right:array<int64> merged:array<int64> gi:JoinWord lim:JoinWord c:JoinWord g_m:JoinWord g_sent:JoinWord a_sent:bool widen:bool @old:FactState old_vals:array<int64> @held:JoinWord):>void=>$unsafe {
+    loop ti in [0..lim) {
+        if ti =? gi or held >=? 12 or s.conditional.length >=? 32 {continue}
+        let t_m=sm[ti]
+        if t_m =? g_m or tkind(fact_type(JoinWord(fact_terms.ptr[t_m].type))) =? 'bool_' {continue}
+        let t_act=if a_sent {sb[ti]} else {sa[ti]}
+        let tb=fact_bound_ref(@act t_act)
+        let mb=fact_bound_ref(@s t_m)
+        let is_widen=widen and old_vals.length >? gi and old_vals.length >? ti and old_vals[gi] >? 0 and old_vals[ti] >? 0 and old_vals[gi] not=? g_sent
+        if not tb.wide {
+            if tb.lo >? mb.lo {
+                let use_lo=tb.lo
+                let ok_lo=true
+                if is_widen {
+                    let prev=fact_lockstep_old_bound(@old old_vals[gi] c old_vals[ti] false)
+                    if prev[0] and tb.lo >=? prev[1] {use_lo=prev[1]} else {ok_lo=false}
+                }
+                if ok_lo and use_lo >? mb.lo and not fact_lockstep_has(@s g_m c t_m Tok.ge use_lo true) {
+                    fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.ge 0 t_m 1 use_lo])
+                    held += 1
+                    if held >=? 12 or s.conditional.length >=? 32 {return}
+                }
+            }
+            if tb.hi <? mb.hi {
+                let use_hi=tb.hi
+                let ok_hi=true
+                if is_widen {
+                    let prev=fact_lockstep_old_bound(@old old_vals[gi] c old_vals[ti] true)
+                    if prev[0] and tb.hi <=? prev[1] {use_hi=prev[1]} else {ok_hi=false}
+                }
+                if ok_hi and use_hi <? mb.hi and not fact_lockstep_has(@s g_m c t_m Tok.le use_hi true) {
+                    fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.le 0 t_m 1 use_hi])
+                    held += 1
+                    if held >=? 12 or s.conditional.length >=? 32 {return}
+                }
+            }
+            if tb.nz and not mb.nz and mb.lo <=? 0 and mb.hi >=? 0 and tb.lo <=? 0 and tb.hi >=? 0 and not fact_lockstep_has(@s g_m c t_m Tok.ne 0 true) {
+                fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.ne 0 t_m 1 0])
+                held += 1
+                if held >=? 12 or s.conditional.length >=? 32 {return}
+            }
+        }
+        loop direction in [0..2) {
+            let ri=fact_difference_head(act t_act direction)
+            let seen:JoinWord=0
+            loop ri >=? 0 and seen <? 8 {
+                if held >=? 12 or s.conditional.length >=? 32 {return}
+                let row=act.differences.ptr[ri]
+                ri=fact_difference_next(act ri direction)
+                seen += 1
+                if row.limit not=? 0 and row.limit not=? -1 {continue}
+                let other=if direction =? 1 {row.b} else {row.a}
+                let target=if left.length >? 0 {
+                    if a_sent {fact_rename(other right merged [] s)} else {fact_rename(other left merged [] s)}
+                } else {
+                    if fact_slot_ref(@s other) >=? 0 {other} else {0}
+                }
+                if target =? 0 or target =? t_m or target =? g_m {continue}
+                let op=if direction =? 1 {if row.limit =? -1 {Tok.lt} else {Tok.le}} else {if row.limit =? -1 {Tok.gt} else {Tok.ge}}
+                if fact_lockstep_entails(@s t_m op target false) or fact_lockstep_has(@s g_m c t_m op target false) {continue}
+                fact_implication(@s [Tok.ne 0 g_m 1 c] [op 0 t_m 0 target])
+                held += 1
+            }
+        }
+    }
+}
+fj_join_lockstep_noold=(@s:FactState @a:FactState @b:FactState sa:array<int64> sb:array<int64> sm:array<int64> left:array<int64> right:array<int64> merged:array<int64>):>void=>{
+    let no_old=FactState()
+    fact_join_lockstep(@s @a @b sa sb sm left right merged false @no_old [])
+}
+fact_join_lockstep=(@s:FactState @a:FactState @b:FactState sa:array<int64> sb:array<int64> sm:array<int64> left:array<int64> right:array<int64> merged:array<int64> widen:bool @old:FactState old_vals:array<int64>):>void=>$unsafe {
     if not s.live or not a.live or not b.live or s.conditional.length >=? 32 {return}
     let m:JoinWord=sm.length
     if m =? 0 {return}
@@ -1942,62 +2109,14 @@ fact_join_lockstep=(@s:FactState a:FactState b:FactState sa:array<int64> sb:arra
         if evidence.tag =? -2 {held += 1}
     }
     if held >=? 12 {return}
-    loop side in [0..2) {
-        let src=if side =? 0 {a} else {b}
-        if src.conditional.length =? 0 {continue}
-        let peer=if side =? 0 {b} else {a}
-        loop evidence in src.conditional {
-            if held >=? 12 or s.conditional.length >=? 32 {return}
-            if evidence.tag not=? -2 {continue}
-            let r=fact_implications[evidence.base - 1]
-            if r.op0 not=? 'ne' or (r.k & 7) not=? 2 {continue}
-            let rhs_const=(r.k & 8) not=? 0
-            let g_src=r.a0
-            let c=r.b0
-            let t_src=r.a1
-            let g_peer:JoinWord=0
-            let g_m:JoinWord=0
-            let t_peer:JoinWord=0
-            let t_m:JoinWord=0
-            loop k in [0..m) {
-                let sv=if side =? 0 {sa[k]} else {sb[k]}
-                let pv=if side =? 0 {sb[k]} else {sa[k]}
-                if sv =? g_src {
-                    if g_m =? 0 {g_peer=pv; g_m=sm[k]}
-                    else if g_m not=? sm[k] {g_m=-1}
-                }
-                if sv =? t_src {
-                    if t_m =? 0 {t_peer=pv; t_m=sm[k]}
-                    else if t_m not=? sm[k] {t_m=-1}
-                }
-            }
-            if g_m <? 0 or t_m <? 0 {continue}
-            if g_m =? 0 and fact_slot(s g_src) >=? 0 and fact_slot(peer g_src) >=? 0 {g_peer=g_src; g_m=g_src}
-            if t_m =? 0 and fact_slot(s t_src) >=? 0 and fact_slot(peer t_src) >=? 0 {t_peer=t_src; t_m=t_src}
-            if g_m =? 0 or t_m =? 0 or g_m =? t_m {continue}
-            let rhs_m:JoinWord=r.b1
-            let rhs_peer:JoinWord=r.b1
-            if not rhs_const {
-                if left.length >? 0 {
-                    rhs_m=if side =? 0 {fact_rename(r.b1 left merged [] s)} else {fact_rename(r.b1 right merged [] s)}
-                    rhs_peer=if side =? 0 {fact_rename(r.b1 left right [] peer)} else {fact_rename(r.b1 right left [] peer)}
-                } else {
-                    if fact_slot(s r.b1) <? 0 or fact_slot(peer r.b1) <? 0 {rhs_m=0}
-                }
-                if rhs_m =? 0 or rhs_peer =? 0 or rhs_m =? t_m or rhs_m =? g_m {continue}
-            }
-            if not fact_lockstep_side_holds(peer g_peer c t_peer r.op1 rhs_peer rhs_const) {continue}
-            if fact_lockstep_entails(s t_m r.op1 rhs_m rhs_const) or fact_lockstep_has(s g_m c t_m r.op1 rhs_m rhs_const) {continue}
-            fact_implication(@s [Tok.ne 0 g_m 1 c] [r.op1 0 t_m (if rhs_const {1} else {0}) rhs_m])
-            held += 1
-        }
-    }
+    if a.conditional.length >? 0 {fj_lockstep_side(@s @a @b sa sb sm left right merged 0 @held)}
+    if held <? 12 and s.conditional.length <? 32 and b.conditional.length >? 0 {fj_lockstep_side(@s @b @a sa sb sm left right merged 1 @held)}
     if m <? 2 or held >=? 12 or s.conditional.length >=? 32 or fact_slice.loop_indexes.length =? 0 {return}
     let lim=if m <? 8 {m} else {8}
     loop gi in [0..lim) {
         if held >=? 12 or s.conditional.length >=? 32 {return}
-        let ga=fact_bound(a sa[gi])
-        let gb=fact_bound(b sb[gi])
+        let ga=fact_bound_ref(@a sa[gi])
+        let gb=fact_bound_ref(@b sb[gi])
         if ga.wide or gb.wide {continue}
         let a_sent=ga.lo =? ga.hi and (gb.lo >? ga.lo or gb.hi <? ga.lo)
         let b_sent=gb.lo =? gb.hi and (ga.lo >? gb.lo or ga.hi <? gb.lo)
@@ -2005,71 +2124,11 @@ fact_join_lockstep=(@s:FactState a:FactState b:FactState sa:array<int64> sb:arra
         let c=if a_sent {ga.lo} else {gb.lo}
         let g_m=sm[gi]
         if c >=? 0 and tkind(fact_type(JoinWord(fact_terms.ptr[g_m].type))) not=? 'bool_' {continue}
-        let act=if a_sent {b} else {a}
         let g_sent=if a_sent {sa[gi]} else {sb[gi]}
-        loop ti in [0..lim) {
-            if ti =? gi or held >=? 12 or s.conditional.length >=? 32 {continue}
-            let t_m=sm[ti]
-            if t_m =? g_m or tkind(fact_type(JoinWord(fact_terms.ptr[t_m].type))) =? 'bool_' {continue}
-            let t_act=if a_sent {sb[ti]} else {sa[ti]}
-            let tb=fact_bound(act t_act)
-            let mb=fact_bound(s t_m)
-            let is_widen=widen and old_vals.length >? gi and old_vals.length >? ti and old_vals[gi] >? 0 and old_vals[ti] >? 0 and old_vals[gi] not=? g_sent
-            if not tb.wide {
-                if tb.lo >? mb.lo {
-                    let use_lo=tb.lo
-                    let ok_lo=true
-                    if is_widen {
-                        let prev=fact_lockstep_old_bound(old old_vals[gi] c old_vals[ti] false)
-                        if prev[0] and tb.lo >=? prev[1] {use_lo=prev[1]} else {ok_lo=false}
-                    }
-                    if ok_lo and use_lo >? mb.lo and not fact_lockstep_has(s g_m c t_m Tok.ge use_lo true) {
-                        fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.ge 0 t_m 1 use_lo])
-                        held += 1
-                        if held >=? 12 or s.conditional.length >=? 32 {return}
-                    }
-                }
-                if tb.hi <? mb.hi {
-                    let use_hi=tb.hi
-                    let ok_hi=true
-                    if is_widen {
-                        let prev=fact_lockstep_old_bound(old old_vals[gi] c old_vals[ti] true)
-                        if prev[0] and tb.hi <=? prev[1] {use_hi=prev[1]} else {ok_hi=false}
-                    }
-                    if ok_hi and use_hi <? mb.hi and not fact_lockstep_has(s g_m c t_m Tok.le use_hi true) {
-                        fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.le 0 t_m 1 use_hi])
-                        held += 1
-                        if held >=? 12 or s.conditional.length >=? 32 {return}
-                    }
-                }
-                if tb.nz and not mb.nz and mb.lo <=? 0 and mb.hi >=? 0 and tb.lo <=? 0 and tb.hi >=? 0 and not fact_lockstep_has(s g_m c t_m Tok.ne 0 true) {
-                    fact_implication(@s [Tok.ne 0 g_m 1 c] [Tok.ne 0 t_m 1 0])
-                    held += 1
-                    if held >=? 12 or s.conditional.length >=? 32 {return}
-                }
-            }
-            loop direction in [0..2) {
-                let ri=fact_difference_head(act t_act direction)
-                let seen:JoinWord=0
-                loop ri >=? 0 and seen <? 8 {
-                    if held >=? 12 or s.conditional.length >=? 32 {return}
-                    let row=act.differences[ri]
-                    ri=fact_difference_next(act ri direction)
-                    seen += 1
-                    if row.limit not=? 0 and row.limit not=? -1 {continue}
-                    let other=if direction =? 1 {row.b} else {row.a}
-                    let target=if left.length >? 0 {
-                        if a_sent {fact_rename(other right merged [] s)} else {fact_rename(other left merged [] s)}
-                    } else {
-                        if fact_slot(s other) >=? 0 {other} else {0}
-                    }
-                    if target =? 0 or target =? t_m or target =? g_m {continue}
-                    let op=if direction =? 1 {if row.limit =? -1 {Tok.lt} else {Tok.le}} else {if row.limit =? -1 {Tok.gt} else {Tok.ge}}
-                    if fact_lockstep_entails(s t_m op target false) or fact_lockstep_has(s g_m c t_m op target false) {continue}
-                    fact_implication(@s [Tok.ne 0 g_m 1 c] [op 0 t_m 0 target])
-                    held += 1
-                }
-            }
+        if a_sent {
+            fj_lockstep_sentinel(@s @b sa sb sm left right merged gi lim c g_m g_sent true widen @old old_vals @held)
+        } else {
+            fj_lockstep_sentinel(@s @a sa sb sm left right merged gi lim c g_m g_sent false widen @old old_vals @held)
         }
     }
 }

@@ -258,7 +258,8 @@ dewy_prelude_lookup=(name:PreludeWord):>int64=>$unsafe {
     modules.ptr[m].names.get(name) ?? 0
 }
 
-sc_fast_hash=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
+sc_fast_hash_long=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
+    if n <? -999999 {return sc_fast_hash_long(p 0)}
     let h:uint64<overflow='wrap'>=uint64<overflow='wrap'>(n) * 0x9E3779B97F4A7C15
     let i:PreludeWord=0
     let lim=n - 63
@@ -269,6 +270,21 @@ sc_fast_hash=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
         h=((h xor a) * 0x94D049BB133111EB) xor (b * 0xBF58476D1CE4E5B9)
         i += 64
     }
+    loop i + 8 <=? n {
+        h=(h xor ((p + i) as ptr<uint64<overflow='wrap'>>)[0]) * 0x94D049BB133111EB
+        i += 8
+    }
+    loop i <? n {
+        h=(h xor uint64<overflow='wrap'>(p[i])) * 0x94D049BB133111EB
+        i += 1
+    }
+    (h xor (h >> 32)) transmute int64
+}
+
+sc_fast_hash=(p:ptr<uint8> n:PreludeWord):>int64=>$unsafe {
+    if n >=? 64 {return sc_fast_hash_long(p n)}
+    let h:uint64<overflow='wrap'>=uint64<overflow='wrap'>(n) * 0x9E3779B97F4A7C15
+    let i:PreludeWord=0
     loop i + 8 <=? n {
         h=(h xor ((p + i) as ptr<uint64<overflow='wrap'>>)[0]) * 0x94D049BB133111EB
         i += 8

@@ -31,7 +31,7 @@ from p"facts_elements.dewy" import (fact_fixed_check fact_inventory fact_permute
 from p"facts_forgets.dewy" import (fact_builtin_formatter fact_call_effects fact_callback_writes_nothing fact_drop_block fact_drop_exit fact_drop_footprint fact_drop_forget fact_drop_statement fact_ends_path fact_exposed fact_fn_in_lib fact_forget fact_path_call_effects fact_pointer_cast)
 from p"facts_forks.dewy" import (fact_call_arguments fact_fork_record fact_key_callback fact_key_record fact_parallel_array fact_parallel_record fact_regex_replace_callback fact_regex_replace_record fact_slice_capture fact_union_arms_check)
 from p"facts_index_writes.dewy" import (fact_add_projection fact_add_value fact_bind fact_constant fact_mark_named fact_new fact_prune_nd_temps fact_set_bound ft_back_only ft_begin ft_depth ft_is_active ft_rollback ft_set_back_only)
-from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape)
+from p"facts_joins.dewy" import (fact_hull fact_hull_type fact_join fact_join_into fact_join_length fact_join_nd_shape fact_join_ref)
 from p"facts_lengths.dewy" import (fact_difference fact_heap_length fact_length_max fact_shrunk_elements)
 from p"facts_library.dewy" import (fact_args_call fact_array_extremum fact_chosen fact_chosen_call fact_clamped fact_copy_length_call fact_count_call fact_count_length fact_element_hull fact_empty_array_call fact_endpoint fact_endpoint_call fact_entry_count_call fact_exact_sum_bound fact_exact_sum_call fact_field_args fact_gpu_index_call fact_gpu_index_check fact_heap_call fact_heap_type fact_integer_gcd_call fact_length_through fact_library_call fact_nonempty_call fact_nonempty_check fact_prelude_call fact_same_length_call fact_set_made_call fact_set_push_call fact_some_elements)
 from p"integer_conversions.dewy" import (integer_constant)
@@ -1328,7 +1328,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
     if selected not=? 0 {
         fact_selected(@s selected y n)
         fact_selected(@no_s selected z n)
-        let joined_s=fact_join(s no_s n)
+        let joined_s=fact_join_ref(@s @no_s n)
         fact_selected_rows(@joined_s s no_s selected)
         fact_selected_rows(@joined_s no_s s selected)
         s=joined_s
@@ -1338,10 +1338,10 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         fact_join_into(@s @no_s n)
         return 0
     }
-    let result=fact_hull(fact_bound(s y) fact_bound(no_s z) n)
+    let result=fact_hull(fact_bound_ref(@s y) fact_bound_ref(@no_s z) n)
     let hull=fact_hull_type(ntype(n) s y no_s z)
-    if not s.live {result=fact_bound(no_s z); hull=fact_terms[z].type}
-    if not no_s.live {result=fact_bound(s y); hull=fact_terms[y].type}
+    if not s.live {result=fact_bound_ref(@no_s z); hull=fact_terms[z].type}
+    if not no_s.live {result=fact_bound_ref(@s y); hull=fact_terms[y].type}
     if fact_summary_field >? 0 and type_eq(fact_type(ntype(n)) fact_type(CaptureWord(fns.ptr[fact_summary_owner].ret))) {
         let paths=FactPaths(s no_s FactBound())
         s=FactState(live=false)
@@ -1351,7 +1351,7 @@ fc_if=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
         fact_join_into(@s @no_s n)
         return 0
     }
-    let joined_s=fact_join(s no_s n)
+    let joined_s=fact_join_ref(@s @no_s n)
     let joined=fact_new(@joined_s result FactTerm(type=hull))
     fact_join_length(@joined_s joined s y no_s z n)
     # (`x.f(…)` with x possibly a failure, error_ops forward_call: the failure passes on unchanged,
@@ -3251,10 +3251,10 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         fact_precond_branch_depth -= 1
         if was_live and not s.live {fact_precond_exited=true}
     } else {z=fact_capture((if k =? 'coalesce' {CaptureWord(nodes.ptr[n].b)} else {CaptureWord(nodes.ptr[n].c)}) @s)}
-    let result=fact_hull(fact_bound(yes y) fact_bound(s z) n)
+    let result=fact_hull(fact_bound_ref(@yes y) fact_bound_ref(@s z) n)
     let hull=fact_hull_type(ntype(n) yes y s z)
-    if not yes.live {result=fact_bound(s z); hull=fact_terms[z].type}
-    if not s.live {result=fact_bound(yes y); hull=fact_terms[y].type}
+    if not yes.live {result=fact_bound_ref(@s z); hull=fact_terms[z].type}
+    if not s.live {result=fact_bound_ref(@yes y); hull=fact_terms[y].type}
     # (a fallback that leaves, `?? return none`, of an optional handle: the result is the
     # payload itself, with what holds of it, a membership of an `Entity<(in? f)> | none` arm)
     let payload_only=k =? 'coalesce' and not s.live and yes.live and y not=? 0 and tkind(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))) =? 'opt' and mem_handle_type(telem(fact_type(ntype(CaptureWord(nodes.ptr[n].a)))))
@@ -3264,7 +3264,7 @@ fc_coalesce_iflet=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe 
         s=yes
         yes=FactState(live=false)
     } else {
-        s=fact_join(yes no n)
+        s=fact_join_ref(@yes @no n)
     }
     # (an owned binding ends here; its hook may write exposed storage)
     if k =? 'iflet' and ownership_fact_cleanup and s.live and ownership_fact_type(ntype(CaptureWord(nodes.ptr[n].a))) {fact_drop_forget(@s n fact_drop_footprint(ntype(CaptureWord(nodes.ptr[n].a))))}
@@ -3376,7 +3376,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
                 fact_join_into(@exits @path n)
                 nd_val=r
             } else {
-                let merged_exits=fact_join(exits path n)
+                let merged_exits=fact_join_ref(@exits @path n)
                 let next_nd=fact_new(@merged_exits FactBound() FactTerm(type=ntype(n)))
                 fact_join_nd_shape(@merged_exits next_nd exits nd_val path r n)
                 exits=merged_exits
@@ -3411,21 +3411,13 @@ fc_break_continue=(n:CaptureWord @s:FactState is_break:bool):>int64=>$unsafe {
             s.live=false
             return 0
         }
+        let lp=capture_loops[0].ptr + level
         if ft_is_active() {
-            if is_break {capture_loops[0][level].exits=fact_join(fact_loops[level].exits s n)}
-            else {capture_loops[0][level].back=fact_join(fact_loops[level].back s n)}
+            if is_break {lp[0].exits=fact_join_ref(@lp[0].exits @s n)}
+            else {lp[0].back=fact_join_ref(@lp[0].back @s n)}
         } else {
-            if is_break {
-                let dst=capture_loops[0][level].exits
-                capture_loops[0][level].exits=FactState[]
-                fact_join_into(@dst @s n)
-                capture_loops[0][level].exits=dst
-            } else {
-                let dst=capture_loops[0][level].back
-                capture_loops[0][level].back=FactState[]
-                fact_join_into(@dst @s n)
-                capture_loops[0][level].back=dst
-            }
+            if is_break {fact_join_into(@lp[0].exits @s n)}
+            else {fact_join_into(@lp[0].back @s n)}
         }
     }
     s.live=false
@@ -3532,11 +3524,13 @@ fc_shared_lit=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     }
     fact_literal(@s n)
 }
+fc_unreachable_ret=(n:CaptureWord):>int64=>$unsafe {
+    if n <? -999999 {return fc_unreachable_ret(0)}
+    if refine_owners.length >? 0 {fact_refinements_unreachable(n)}
+    0
+}
 fact_capture_value_body=(n:CaptureWord @s:FactState mark:CaptureWord):>int64=>$unsafe {
-    if not s.live {
-        if refine_owners.length >? 0 {fact_refinements_unreachable(n)}
-        return 0
-    }
+    if not s.live {return fc_unreachable_ret(n)}
     if fact_speculating >? 0 {
         if fact_constructor_budget >=? 0 {
             if fact_constructor_budget =? 0 {

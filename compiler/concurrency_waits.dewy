@@ -57,9 +57,39 @@ let cw_seen_gen:array<int32>=[]
 let cw_seen_list:array<int32>=[]
 let cw_seen_cur:int32=0
 let cw_seen_active:bool=false
+let cw_share_gen:array<int32>=[]
+let cw_share_list:array<int32>=[]
+let cw_share_cur:int32=0
+let cw_share_active:bool=false
+let cw_memo0:array<int8>=[]
+let cw_memo1:array<int8>=[]
+
+cw_reset_memos=():>void=>{
+    if cw_memo0.length >? 0 {cw_memo0.clear()}
+    if cw_memo1.length >? 0 {cw_memo1.clear()}
+}
+
+cw_set_memo0=(f:WaitingWord v:bool):>void=>$unsafe {
+    concurrency_block_memo[f]=v
+    if f >=? 0 {
+        if f >=? cw_memo0.length {cw_memo0.resize(max(f + 64 fns.length + 64))}
+        cw_memo0.ptr[f]=if v {int8(2)} else {int8(1)}
+    }
+}
+
+cw_set_memo1=(f:WaitingWord v:bool):>void=>$unsafe {
+    if f >=? 0 {
+        if f >=? cw_memo1.length {cw_memo1.resize(max(f + 64 fns.length + 64))}
+        cw_memo1.ptr[f]=if v {int8(2)} else {int8(1)}
+    }
+}
 
 concurrency_fn_blocks=(f:WaitingWord):>bool=>$unsafe {
-    if concurrency_block_memo.has(f) {return concurrency_block_memo[f]}
+    if concurrency_block_memo.length =? 0 and cw_memo0.length >? 0 {cw_memo0.clear()}
+    if f >=? 0 and f <? cw_memo0.length {
+        let m=cw_memo0.ptr[f]
+        if m not=? int8(0) {return m =? int8(2)}
+    } else if concurrency_block_memo.has(f) {return concurrency_block_memo[f]}
     if not cw_seen_active {
         if cw_seen_gen.length <=? fns.length {cw_seen_gen.resize(fns.length + 64)}
         cw_seen_cur=int32<overflow='wrap'>(int64(cw_seen_cur) + 1)
@@ -72,33 +102,90 @@ concurrency_fn_blocks=(f:WaitingWord):>bool=>$unsafe {
         let dummy:dict<int64 bool>=[]
         let r=concurrency_blocks(f @dummy)
         cw_seen_active=false
-        if r {concurrency_block_memo[f] = true;}
+        if r {cw_set_memo0(f true)}
         else {
             let lp=cw_seen_list.ptr
             let ln:WaitingWord=cw_seen_list.length
-            loop i in [WaitingWord(0)..ln) {concurrency_block_memo[WaitingWord(lp[i])] = false;}
+            loop i in [WaitingWord(0)..ln) {cw_set_memo0(WaitingWord(lp[i]) false)}
         }
         return r
     }
     let seen:dict<int64 bool>=dict<int64 bool>()
     let r=concurrency_blocks(f @seen)
-    if r {concurrency_block_memo[f] = true;}
+    if r {cw_set_memo0(f true)}
     else {
-        loop g in seen.keys() {concurrency_block_memo[g] = false;}
+        loop g in seen.keys() {cw_set_memo0(g false)}
+    }
+    return r
+}
+concurrency_fn_blocks_sharing=(f:WaitingWord):>bool=>$unsafe {
+    if f <=? 0 or f >=? fns.length {return true}
+    if concurrency_block_memo.length =? 0 and cw_memo0.length >? 0 {cw_memo0.clear()}
+    if f <? cw_memo1.length {
+        let m=cw_memo1.ptr[f]
+        if m not=? int8(0) {return m =? int8(2)}
+    }
+    if f <? cw_memo0.length and cw_memo0.ptr[f] =? int8(2) {return true}
+    if not cw_share_active {
+        if cw_share_gen.length <=? fns.length {cw_share_gen.resize(fns.length + 64)}
+        cw_share_cur=int32<overflow='wrap'>(int64(cw_share_cur) + 1)
+        if cw_share_cur =? int32(0) {
+            mem_set(cw_share_gen.ptr as ptr<uint8> 0 cw_share_gen.length * 4)
+            cw_share_cur=int32(1)
+        }
+        cw_share_list.clear()
+        cw_share_active=true
+        let dummy:dict<int64 bool>=[]
+        let r=concurrency_blocks(f @dummy true)
+        cw_share_active=false
+        if r {cw_set_memo1(f true)}
+        else {
+            let lp=cw_share_list.ptr
+            let ln:WaitingWord=cw_share_list.length
+            loop i in [WaitingWord(0)..ln) {cw_set_memo1(WaitingWord(lp[i]) false)}
+        }
+        return r
+    }
+    let seen:dict<int64 bool>=dict<int64 bool>()
+    let r=concurrency_blocks(f @seen true)
+    if r {cw_set_memo1(f true)}
+    else {
+        loop g in seen.keys() {cw_set_memo1(g false)}
     }
     return r
 }
 concurrency_blocks=(f:WaitingWord @seen:dict<int64 bool> sharing:bool=false):>bool=>$unsafe {
     if f <=? 0 or f >=? fns.length {return true}
-    if not sharing and concurrency_block_memo.has(f) {return concurrency_block_memo[f]}
-    if not sharing and cw_seen_active {
-        if f >=? cw_seen_gen.length {cw_seen_gen.resize(f + 64)}
-        if cw_seen_gen.ptr[f] =? cw_seen_cur {return false}
-        cw_seen_gen.ptr[f]=cw_seen_cur
-        cw_seen_list.push(int32<overflow='wrap'>(f))
+    if not sharing {
+        if concurrency_block_memo.length =? 0 and cw_memo0.length >? 0 {cw_memo0.clear()}
+        if f <? cw_memo0.length {
+            let m=cw_memo0.ptr[f]
+            if m not=? int8(0) {return m =? int8(2)}
+        } else if concurrency_block_memo.has(f) {return concurrency_block_memo[f]}
+        if cw_seen_active {
+            if f >=? cw_seen_gen.length {cw_seen_gen.resize(f + 64)}
+            if cw_seen_gen.ptr[f] =? cw_seen_cur {return false}
+            cw_seen_gen.ptr[f]=cw_seen_cur
+            cw_seen_list.push(int32<overflow='wrap'>(f))
+        } else {
+            if seen.has(f) {return false}
+            seen[f] = true;
+        }
     } else {
-        if seen.has(f) {return false}
-        seen[f] = true;
+        if f <? cw_memo1.length {
+            let m=cw_memo1.ptr[f]
+            if m not=? int8(0) {return m =? int8(2)}
+        }
+        if concurrency_block_memo.length >? 0 and f <? cw_memo0.length and cw_memo0.ptr[f] =? int8(2) {return true}
+        if cw_share_active {
+            if f >=? cw_share_gen.length {cw_share_gen.resize(f + 64)}
+            if cw_share_gen.ptr[f] =? cw_share_cur {return false}
+            cw_share_gen.ptr[f]=cw_share_cur
+            cw_share_list.push(int32<overflow='wrap'>(f))
+        } else {
+            if seen.has(f) {return false}
+            seen[f] = true;
+        }
     }
     let d:WaitingWord=WaitingWord(fns.ptr[f].decl)
     if d =? 0 {return true}
