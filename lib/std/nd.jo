@@ -1058,7 +1058,26 @@ __swap_rows = (m: mut f64[], n: int, a: int, b: int):
 
 # ---------------- matrix products ----------------
 # matrix product
+(*) = (a: f64[,], b: f64[,]) -> f64[,]: __nd_matmul_fast(a, b)
+(*) = (a: f32[,], b: f32[,]) -> f32[,]: __nd_matmul_fast(a, b)
+(*) = (a: int[,], b: int[,]) -> int[,]: __nd_matmul_fast(a, b)
 (*)[T] = (a: T[,], b: T[,]) -> T[,]:
+    ar = rows(a)
+    ac = cols(a)
+    br = rows(b)
+    bc = cols(b)
+    if ac != br: panic("matrix product of {ar}x{ac} and {br}x{bc}: inner sizes differ")
+    zero = T(0)
+    shape = [ar, bc]
+    if a.data.len() != __nd_size(a.shape) or b.data.len() != __nd_size(b.shape): panic("matrix product of arrays not {ar}x{ac} and {br}x{bc}")
+    out = fill(zero, __nd_size(shape))
+    loop i in [0..ar):
+        loop k in [0..ac):
+            x = a.data[i * ac + k]
+            loop j in [0..bc): out[i * bc + j] += x * b.data[k * bc + j]
+    NDArray(out, shape)
+
+__nd_matmul_fast[T] = (a: T[,], b: T[,]) -> T[,]:
     ar = rows(a)
     ac = cols(a)
     br = rows(b)

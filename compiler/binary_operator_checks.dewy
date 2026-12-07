@@ -601,22 +601,22 @@ binary_rest_slow=(n:int64 expected:int64 a0:int64 b0:int64 ta0:int64 tb0:int64 h
         return check_vec_binary(n op ta tb)
     }
     if types.ptr[ta].kind =? 'fixed' or types.ptr[tb].kind =? 'fixed' {return br_fixed_binary(n a b ta tb op)}
-    if is_struct_like(ta) or is_struct_like(tb) {return br_struct_binary(n a b ta tb op)}
-    if is_shift {
-        if dewy_at(nodes.ptr[n].pos) and nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival <? 0 and not has_flag(b NF_U64) {
-            fatal(nodes.ptr[b].pos "a shift count is unsigned, and {nodes.ptr[b].ival} is negative")
-        }
-        if not (is_lit(a) and is_lit(b)) {return br_shift_binary(n a b op)}
-    }
     let tka=types.ptr[ta].kind
     let tkb=types.ptr[tb].kind
-    if op =? 'star' and has_flag(n NF_BROADCAST) and ((tka =? 'bool_' and is_numeric(tb)) or (tkb =? 'bool_' and is_numeric(ta))) {
+    if op =? 'star' and has_flag(n NF_BROADCAST) and ((tka =? 'bool_' and (is_numeric(tb) or bundled_rational_type(tb))) or (tkb =? 'bool_' and (is_numeric(ta) or bundled_rational_type(ta)))) {
         let value=if tka =? 'bool_' {b} else {a}
         let keep=if tka =? 'bool_' {a} else {b}
         let cn=bc_call("__mask_mul" [value keep] nodes.ptr[n].pos)
         nodes.ptr[n] = nodes.ptr[cn]
         psite_move(cn n)
         return check_expr(n expected)
+    }
+    if is_struct_like(ta) or is_struct_like(tb) {return br_struct_binary(n a b ta tb op)}
+    if is_shift {
+        if dewy_at(nodes.ptr[n].pos) and nodes.ptr[b].kind =? 'int_lit' and nodes.ptr[b].ival <? 0 and not has_flag(b NF_U64) {
+            fatal(nodes.ptr[b].pos "a shift count is unsigned, and {nodes.ptr[b].ival} is negative")
+        }
+        if not (is_lit(a) and is_lit(b)) {return br_shift_binary(n a b op)}
     }
     if op =? 'plus' and dewy_at(nodes.ptr[n].pos) and (tka =? 'str_' or tkb =? 'str_' or tka =? 'array' or tka =? 'fixed' or tkb =? 'array' or tkb =? 'fixed') {
         no_concat_error(n a b tka =? 'str_' or tkb =? 'str_')
