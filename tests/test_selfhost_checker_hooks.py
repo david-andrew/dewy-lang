@@ -44,6 +44,8 @@ EXTRA = {'check.jo': {'FK_INIT': 'const FK_INIT = 4',
                                        'return',
                  'decimal_local': 'decimal_local = (l: int, pos: int, t: int): events.push("decimal_local"); '
                                   'return',
+                 'decimal_local_record': 'decimal_local_record = (l: int, pos: int, init: int): '
+                                         'events.push("decimal_local_record")',
                  'decimal_wants': 'decimal_wants = (f: int) -> bool: events.push("decimal_wants"); false'},
  'growth.jo': {'growth_assign': 'growth_assign = (s: int): events.push("growth_assign"); return',
                'growth_decl_after': 'growth_decl_after = (s: int, l: int, t: int): '

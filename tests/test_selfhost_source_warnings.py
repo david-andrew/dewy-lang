@@ -1,4 +1,4 @@
-"""Warning replay/collection, deferred/fused/IDE routes and deduplication match frozen Jo."""
+"""Warning replay/collection, deferred/fused/IDE routes and deduplication (IDE warnings included) match frozen Jo."""
 import pytest
 from tests.selfhost_narrow import compare_narrow
 from tests.support import compiler  # noqa: F401
@@ -32,11 +32,11 @@ DRIVER = r'''main = ():
     warn(3, "lazy"); dc_lazy_used = false; pc_reordered = true; warn(4, "reordered")
     assert(dc_warning_pos == [3, 4] and dc_warning_text == ["lazy", "reordered"])
     pc_reordered = false; fused_on = true; warn(5, "fused")
-    fused_on = false; ide_on = true; warn(6, "ide"); ide_on = false
+    fused_on = false; ide_on = true; warn(6, "ide"); warn(6, "ide"); ide_on = false
     warn(7, "shown"); warn(7, "shown"); warn(-1, "é")
-    assert(warned.len() == 2 and shown_warnings == ["w7.5", "w-1.2"])
+    assert(warned.len() == 3 and shown_warnings == ["w7.5", "w-1.2"])
     errors_only = true; shown_warnings.push("w8.5"); warn(8, "prior")
-    assert(warned.len() == 3 and shown_warnings.len() == 3)
+    assert(warned.len() == 4 and shown_warnings.len() == 3)
     print("ok")
 '''
 
