@@ -8,7 +8,7 @@ from p"expression_types.dewy" import (ntype)
 from p"facts_summaries.dewy" import (fact_record_arrays fact_record_direct_arrays fact_record_maps fact_nested_field fact_record_field fact_record_field_known fact_summary_has_kept_map)
 from p"effect_library.jo" import EffectClass
 from p"ast.jo" import (NF_ALIASDECL NF_GENERIC NF_GLOBAL has_flag kid nkids nodes)
-from p"check.jo" import (LF_ASSIGNED LF_CONST LF_PARAM LF_VALUECAP LF_VALUEITER map_loop_values FK_INIT LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals lib_dir locals modules runtime_insts)
+from p"check.jo" import (LF_ASSIGNED LF_CONST LF_PARAM LF_VALUECAP LF_VALUEITER LF_VALUEPARAM map_loop_values FK_INIT LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_EXPOSED LF_MUTPARAM LF_OWNERBORROW LF_PARTBORROW LF_SHARED LF_SOAELEM fns globals lib_dir locals modules runtime_insts)
 from p"checks_thin.dewy" import (library_exit_call readonly_global)
 from p"effect_classifiers.dewy" import (effect_library_class)
 from p"effect_control.dewy" import (effects_demand)
@@ -17,7 +17,8 @@ from p"facts_guards.dewy" import (fact_call_facts_on)
 from p"effect_costs.dewy" import (effect_method_borrows effect_signature_opaque)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (EffectEvent PlaceIdentity)
-from p"effects.jo" import (EffectSummary effect_callbacks_full effect_footprints_only effect_inference_busy effect_solving effect_stack effect_summaries)
+from p"effect_contracts.dewy" import (callable_contract)
+from p"effects.jo" import (EffectSummary effect_callbacks_full effect_contracts effect_footprints_only effect_inference_busy effect_solving effect_stack effect_summaries)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"checks_shaped.dewy" import (shape_field_type)
 from p"facts.jo" import (FACT_LENT FACT_MAP_KEY_HI FACT_MAP_KEY_LO FACT_MAP_TOTAL fact_probe_disjoint FACT_CAP FactBinding FactCallWrites FactProjection FactState FactSummary fact_call_field_types fact_drop_sites fact_drop_types fact_owner fact_policy fact_probe_on fact_query fact_reach_cache fact_shape_summaries fact_summary_assumed fact_summary_owner fact_summary_used fact_terms fact_text_sinks)
@@ -582,6 +583,42 @@ fact_tracked_record_lengths=(n:ForgetWord i:ForgetWord pt:ForgetWord @s:FactStat
 }
 # A settled summary can preserve exposed roots across read-only calls.
 # Opaque/callback/hidden-helper effects still invalidate every exposed root.
+fact_callable_write_free=(n:ForgetWord):>bool=>$unsafe {
+    if checked_call_mutmask(n) not=? 0 {return false}
+    let ca=ForgetWord(nodes.ptr[n].a)
+    if ca <=? 0 {return false}
+    let contract=callable_contract(ntype(ca))
+    let e=ca
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' {e=ForgetWord(nodes.ptr[e].a)}
+    if contract <=? 0 and e >? 0 {contract=callable_contract(ntype(e))}
+    if contract <=? 0 and e >? 0 and nodes.ptr[e].kind =? 'ident' and nodes.ptr[e].aux =? int32<overflow='wrap'>(1) {
+        let l=ForgetWord(nodes.ptr[e].sym)
+        if l >? 0 and l <? locals.length {
+            contract=callable_contract(ForgetWord(locals.ptr[l].type))
+            let fl=ForgetWord(locals.ptr[l].flags)
+            if contract <=? 0 and fact_owner >? 0 and fact_owner <? fns.length and (fl & (LF_PARAM | LF_VALUEPARAM)) not=? 0 and (fl & LF_ASSIGNED) =? 0 {
+                let ps=fns.ptr[fact_owner].params
+                let pts=fns.ptr[fact_owner].ptypes
+                loop i in [0..min(ps.length pts.length)) {
+                    let p=ps.ptr[i]
+                    if p =? l or (fl & LF_VALUEPARAM) not=? 0 and locals.ptr[p].name =? locals.ptr[l].name {
+                        contract=callable_contract(ForgetWord(pts.ptr[i]))
+                        if contract <=? 0 {contract=callable_contract(ForgetWord(locals.ptr[p].type))}
+                        break
+                    }
+                }
+            }
+        }
+    }
+    if contract <=? 0 or contract >=? effect_contracts.length {return false}
+    let row=effect_contracts.ptr[contract]
+    if row.open or row.variables.length not=? 0 {return false}
+    loop atom in row.atoms {
+        let k=atom.kind
+        if k not=? 'read' and k not=? 'alloc' and k not=? 'detach' and k not=? 'costly_copy' and k not=? 'panic' {return false}
+    }
+    true
+}
 fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     let aux=ForgetWord(nodes.ptr[n].aux)
     let f=ForgetWord(nodes.ptr[n].sym)
@@ -626,6 +663,7 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
     # neither bound here, its effect row has nothing to tell this state)
     if direct and checked_call_mutmask(n) =? 0 and not fact_exposed_bound(@s) {return}
     if fact_probe_on and direct {fact_probe_note(f)}
+    if not direct and fact_callable_write_free(n) {return}
     if not direct or not effects_demand(f true) {
         fact_forget_call(@s n 'call')
         return

@@ -1,0 +1,84 @@
+# Indirect calls to `no_effects` callbacks preserve array-length and loop-bound facts.
+
+BinaryHeap:type = <T>[
+    items:array<T> = []
+    less:((T T):>bool & no_effects)
+
+    push = (value:T):>void => {
+        items.push(value)
+        let i:int64 = items.length - 1
+        loop i >? 0 {
+            let p:int64 = (i - 1) // 2
+            if less(items[i] items[p]) {
+                let tmp = items[i]
+                items[i] = items[p]
+                items[p] = tmp
+                i = p
+            } else {
+                break
+            }
+        }
+    }
+
+    pop = ():>T? => {
+        if items.length =? 0 return none
+        let top = items[0]
+        let last = items.pop
+        if items.length >? 0 {
+            items[0] = last
+            let i:int64 = 0
+            loop true {
+                let left = 2 * i + 1
+                if left >=? items.length break
+                let right = left + 1
+                let best = left
+                if right <? items.length and less(items[right] items[left]) {
+                    best = right
+                }
+                if less(items[best] items[i]) {
+                    let tmp = items[i]
+                    items[i] = items[best]
+                    items[best] = tmp
+                    i = best
+                } else {
+                    break
+                }
+            }
+        }
+        return top
+    }
+]
+
+sift_push = <T>(@items:array<T> less:((T T):>bool & no_effects) value:T):>void => {
+    items.push(value)
+    let i:int64 = items.length - 1
+    loop i >? 0 {
+        let p:int64 = (i - 1) // 2
+        if less(items[i] items[p]) {
+            let tmp = items[i]
+            items[i] = items[p]
+            items[p] = tmp
+            i = p
+        } else {
+            break
+        }
+    }
+}
+
+main = ():>void => {
+    let h = BinaryHeap<int64>[less=(a:int64 b:int64):>bool & no_effects => a <? b]
+    loop x in [9 3 7 1 5] { h.push(x) }
+    let out:array<int64> = []
+    loop true {
+        let v = h.pop
+        if v is? none break
+        out.push(v)
+    }
+    printl("heap: {out}")
+
+    let words:array<string> = []
+    loop w in ["pear" "apple" "fig"] {
+        sift_push(@words (a:string b:string):>bool & no_effects => a <? b w)
+    }
+    printl("sift: {words}")
+}
