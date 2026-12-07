@@ -1,0 +1,25 @@
+# Dogfood 06: Stream a large CSV log row by row in constant memory, with early break.
+import p"../proto/csv.dewy" as csv
+
+LogRow:type = [ts:Instant path:string status:int64 ms:int64]
+
+main = () => {
+    let log_file = p"data/06_access.csv"
+    let lines = ["ts,path,status,ms"]
+    loop i in [0..500) {
+        let code = if i % 100 =? 0 503 else 200
+        lines.push("2026-01-01T00:00:00Z,/api/v1/{i},{code},{10 + i % 40}")
+    }
+    log_file.write_text("{lines.join("\n")}\n") or_throw;
+
+    let errors:int64 = 0
+    let seen:int64 = 0
+    loop row in csv.stream<LogRow>(log_file) or_throw {
+        seen += 1
+        if row.status >=? 500 {
+            errors += 1
+            if errors =? 3 break    # file closes automatically on break
+        }
+    }
+    printl("stopped after {seen} rows, {errors} errors")
+}

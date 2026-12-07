@@ -52,7 +52,9 @@
   - D64 TG1–TG3: a loop written as an argument streams (`all(loop …)`); a string is its characters in a dotted operator (`"#..#" .=? "#"`); a handler on `stack`/`reshape` returns the shape failure (`stack(rows) or_throw`).
   - D67 Q1: `s.split_once(sep)` gives the text before and after the first `sep`, or `Missing`: `(key value) = line.split_once"=" or_throw`.
   - D68 Q1, Q3: dotted logic operators (`m1 .and m2`, `.or`, `.xor`, `.not m`, `.&`, `.|`, `.~`, and their `=` forms); `mask.true_indices` for the positions of the trues.
+  - D69 Q1, Q2: a `csv` module: `csv.read<Sale>(p)`, `csv.dicts`, `csv.rows`, streaming twins, `csv.to_text`, `csv.write`.
 - **(c) Names only:**
+  - D69 Q3: `import csv`, `csv.CsvError`, `delimiter=` (or `separator=`, as D48), `header=`, `columns=`;
   - D44 Q4, Q7: `task.cancel_request` / `task.CancelRequest`; `$no_discarded_failures`;
   - D42 Q4, Q5: `ErrorStack` or `ErrorList`; `$origin`, `$trace`, `$parts`, `$origin_at_caller`;
   - D38 Q2: prefer familiar words;
@@ -2609,6 +2611,42 @@ The positions of the true elements: `array<int64>` for 1-D, `[r c]` pairs in row
 - **Tested cold** (three readers): `true_indices` read correctly at 1-D and 2-D (confidence 4–5). Dropped: `argwhere` (1-D read as `[[1] [3]]`), `nonzero` and `where` (2-D read as two parallel arrays), `indices` (read as `[0..n)`), `find_all` (low confidence; `find` gives elements).
 
 Dogfooded: 13 programs (thresholding, Life, sieve, AoC grids, NaN cleaning, k-means, histograms, bit flags), 64 of 65 marks at 5 under Q1 dotted-only. Design, probes and cold reads: [proposals/mask-logic/round1.md](proposals/mask-logic/round1.md).
+
+---
+
+### D69. A `csv` module
+
+```dewy
+import csv
+Sale:type = [region:string price:float64 units:int64 discount:float64?]
+sales = csv.read<Sale>(p"sales.csv") or_throw        # records by header name, every cell checked
+loop row in csv.stream<Sale>(p"huge.csv") { … }       # one row at a time
+csv.write(p"report.csv" summary) or_throw             # header from the record's fields
+```
+
+An everyday-scripts sweep had to hand-write a 54-line RFC 4180 parser where Python uses `csv.DictReader` in three lines. The library's old CSV functions (`csv_rows`, `from_csv`, `to_csv`) predate Dewy and were never approved; they'd be removed with a hint pointing to `import csv`.
+
+#### Q1 (b). Reading
+
+`csv.read<T>(source)` gives records matched by header name, each cell converted as `T(text)` does (numbers, `bool`, dates, `T?` with `""` as `none`); `csv.dicts(source)` gives `dict<string string>` rows; `csv.rows(source)` the raw texts. Each takes a `Path` or text and gives an array or `CsvError` (line, column, column name). `csv.stream<T>`, `csv.stream_dicts` and `csv.stream_rows` read a row at a time; a bad row there is a `CsvError` the loop can skip or pass on. Strict RFC 4180: an unclosed quote or a ragged row is an error, not a silent merge, and a missing column names its near match (`'unit_price' (header has 'Unit Price')`).
+
+- **Rec:** yes. **Reversible:** yes, a library module.
+- **Against:** streaming by default (Python, Rust) avoids loading a whole file by accident; eager stays the default here because a stream of `Sale | CsvError` can't be collected into `array<Sale> | CsvError` with one `or_throw`.
+
+#### Q2 (b). Writing
+
+`csv.to_text(rows)` gives the text and `csv.write(path rows)` writes the file atomically, from records (header from the field names), dictionaries or raw rows, quoting only where needed. A `secret` field is a compile error, as in `to_json`.
+
+- **Rec:** yes. **Reversible:** yes.
+
+#### Q3 (c). Module and names
+
+`import csv`, not the prelude; `csv.CsvError`; options `delimiter=`, `header=`, `columns=`.
+
+- **Rec:** yes. **Tested cold** (three readers, three rounds): every name above read correctly (confidence 3–5). Dropped: a one-argument `csv.write(rows)`, `CsvError.field`, `headers=false`, and `names=`/`field_names=` for `columns=`.
+- **Against:** JSON is in the prelude (`from_json<T>`, `to_json`), and `from_csv<Sale>` read well cold; but CSV needs eight functions and an error type, and Python, Go and Rust users reach for `import csv`. `delimiter=` is Python's and Rust's word and read best (4, 5, 5); `separator=` (D48's word for argparse lists) also read correctly (4, 4, 4), so it's a one-word swap if you'd rather the library use one word.
+
+Dogfooded: 12 programs (CSV to JSON, column sums, filters, joins, TSV export, a streamed log, bad-row reports), all 5s, run against a working prototype. Design, prototype and cold reads: [proposals/csv/round1.md](proposals/csv/round1.md).
 
 ---
 

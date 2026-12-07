@@ -1,0 +1,19 @@
+Qty:type = int64<n => n >? 0>
+Status:type = 'open' | 'closed'
+Sale:type = [name:string qty:Qty price:float64 status:Status note:string?=none tag:string="std"]
+
+Cell:type = <T>[ok:bool=true]
+
+read_cell = <T>(_:Cell<T> raw:string):>T | ValidationError => T(raw)
+read_cell = (_:Cell<string> raw:string):>string => raw
+read_cell = <T>(_:Cell<T?> raw:string):>T? | ValidationError => if raw.is_empty none else read_cell(Cell<T>[] raw)
+
+make_row = <T>(vals:dict<string string>):>T | ValidationError => {
+    let rec:T = [loop f in fields(T) $field(f.name) = read_cell(Cell<f.type>[] vals.get(f.name) ?? "") or_throw]
+    rec
+}
+
+main = () => {
+    let d:dict<string string> = ["name"->"apple" "qty"->"5" "price"->"1.25" "status"->"open" "tag"->"vip"]
+    printl(make_row<Sale>(d))
+}

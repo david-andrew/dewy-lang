@@ -1,0 +1,635 @@
+# Prototype CSV module for D69 design round dogfooding (finalized cold-read spellings).
+# Public surface:
+#   csv.read<T>(source delimiter="," header=true)
+#   csv.dicts(source delimiter="," header=true columns=[])
+#   csv.rows(source delimiter=",")
+#   csv.stream<T>(source delimiter="," header=true)
+#   csv.stream_dicts(source delimiter="," header=true columns=[])
+#   csv.stream_rows(source delimiter=",")
+#   csv.to_text(rows delimiter="," header=true)      # (+ columns=[] for dicts)
+#   csv.write(path rows delimiter="," header=true)   # accepts array or generator
+#   csv.CsvError [message line column column_name]
+
+CsvError:type = type of error & [
+    message:string
+    line:int64
+    column:int64
+    column_name:string = ""
+]
+
+_Cell:type = <T>[_tag:bool = true]
+
+_is_secret = <T>(_:_Cell<T>):>bool => false
+_is_secret = <T>(_:_Cell<secret<T>>):>bool => true
+
+_is_optional = <T>(_:_Cell<T>):>bool => false
+_is_optional = <T>(_:_Cell<T?>):>bool => true
+
+# ---------- Cell readers (D11 T(text) + time/rational/string/optional/secret) ----------
+
+_read_cell = <T>(_:_Cell<T> raw:string line:int64 col:int64 name:string prefix:string):>T | CsvError => {
+    let v = T(raw)
+    if v is? ValidationError return CsvError["{prefix}line {line}, column '{name}': {v.message}" line col name]
+    v
+}
+_read_cell = (_:_Cell<string> raw:string _line:int64 _col:int64 _name:string _prefix:string):>string | CsvError => raw
+_read_cell = (_:_Cell<Date> raw:string line:int64 col:int64 name:string prefix:string):>Date | CsvError => {
+    let d = date(raw)
+    if d is? error return CsvError["{prefix}line {line}, column '{name}': '{raw}' is not a date" line col name]
+    d
+}
+_read_cell = (_:_Cell<Instant> raw:string line:int64 col:int64 name:string prefix:string):>Instant | CsvError => {
+    let t = instant(raw)
+    if t is? error return CsvError["{prefix}line {line}, column '{name}': '{raw}' is not an instant" line col name]
+    t
+}
+_read_cell = (_:_Cell<rational> raw:string line:int64 col:int64 name:string prefix:string):>rational | CsvError => {
+    let q = rational(raw)
+    if q is? none return CsvError["{prefix}line {line}, column '{name}': '{raw}' is not a rational number" line col name]
+    q
+}
+_read_cell = <T>(_:_Cell<T?> raw:string line:int64 col:int64 name:string prefix:string):>T? | CsvError => {
+    if raw.is_empty return none
+    _read_cell(_Cell<T>[] raw line col name prefix)
+}
+_read_cell = <T>(_:_Cell<secret<T>> raw:string line:int64 col:int64 name:string prefix:string):>secret<T> | CsvError => {
+    let v = _read_cell(_Cell<T>[] raw line col name prefix)
+    if v is? CsvError return CsvError["{prefix}line {line}, column '{name}': invalid value" line col name]
+    secret(v)
+}
+
+_missing_cell = <T>(_:_Cell<T?>):>T? => none
+_missing_cell = <T>(_:_Cell<T>):>T | CsvError => CsvError["missing required column" 1 1 ""]
+
+# ---------- Cell formatters ----------
+
+_fmt_cell = (v:string):>string => v
+_fmt_cell = (v:int):>string => "{v}"
+_fmt_cell = (v:int64):>string => "{v}"
+_fmt_cell = (v:int32):>string => "{v}"
+_fmt_cell = (v:int16):>string => "{v}"
+_fmt_cell = (v:int8):>string => "{v}"
+_fmt_cell = (v:uint64):>string => "{v}"
+_fmt_cell = (v:uint32):>string => "{v}"
+_fmt_cell = (v:uint16):>string => "{v}"
+_fmt_cell = (v:uint8):>string => "{v}"
+_fmt_cell = (v:float64):>string => "{v}"
+_fmt_cell = (v:float32):>string => "{v}"
+_fmt_cell = (v:bool):>string => if v "true" else "false"
+_fmt_cell = (v:Date):>string => "{v}"
+_fmt_cell = (v:Instant):>string => "{v}"
+_fmt_cell = (v:Duration):>string => "{v}"
+_fmt_cell = (v:rational):>string => "{v}"
+_fmt_cell = <T>(v:T?):>string => if v is? none "" else _fmt_cell(v)
+
+# ---------- Core RFC 4180 scanner over UTF-8 bytes ----------
+
+_ParsedRow:type = [fields:array<string> line:int64 next_pos:int64 next_line:int64]
+
+_validate_delim = (delimiter:char):>uint8 | CsvError => {
+    let bs = delimiter as array<uint8>
+    if bs.length not=? 1 return CsvError["delimiter must be a single ASCII character" 1 1 ""]
+    let b = bs[0]
+    if b =? uint8(34) or b =? uint8(10) or b =? uint8(13) {
+        return CsvError["delimiter cannot be a quote or line break" 1 1 ""]
+    }
+    b
+}
+
+_strip_bom_offset = (bs:array<uint8>):>int64 => {
+    if bs.length >=? 3 and bs[0] =? uint8(0xEF) and bs[1] =? uint8(0xBB) and bs[2] =? uint8(0xBF) 3 else 0
+}
+
+_next_row = (bs:array<uint8> sep:uint8 start:int64 start_line:int64 prefix:string):>_ParsedRow | CsvError | none => {
+    let n = bs.length
+    let i:int64 = start
+    let line:int64 = start_line
+    loop i >=? 0 and i <? n {
+        if bs[i] =? uint8(10) {
+            i += 1
+            line += 1
+            continue
+        }
+        if bs[i] =? uint8(13) and i + 1 <? n and bs[i + 1] =? uint8(10) {
+            i += 2
+            line += 1
+            continue
+        }
+        break
+    }
+    if i <? 0 or i >=? n return none
+    let row_line = line
+    let out:array<string> = []
+    let col:int64 = 1
+    loop true {
+        if i >=? 0 and i <? n and bs[i] =? uint8(34) {
+            let q_line = line
+            i += 1
+            let pieces:array<string> = []
+            let seg = i
+            let closed = false
+            loop i >=? 0 and i <? n {
+                let c = bs[i]
+                if c =? uint8(34) {
+                    if seg >=? 0 and i >? seg and i <=? n pieces.push((bs[seg..i) as string | none) ?? "")
+                    if i + 1 <? n and bs[i + 1] =? uint8(34) {
+                        pieces.push("\"")
+                        i += 2
+                        seg = i
+                        continue
+                    }
+                    i += 1
+                    closed = true
+                    break
+                }
+                if c =? uint8(10) line += 1
+                i += 1
+            }
+            if not closed {
+                return CsvError["{prefix}line {q_line}, column {col}: unclosed quoted field" q_line col ""]
+            }
+            if i >=? 0 and i <? n and bs[i] not=? sep and bs[i] not=? uint8(10) and not (bs[i] =? uint8(13) and i + 1 <? n and bs[i + 1] =? uint8(10)) {
+                return CsvError["{prefix}line {line}, column {col}: unexpected character after closing quote" line col ""]
+            }
+            out.push(pieces.join)
+        } else {
+            let a = i
+            loop i >=? 0 and i <? n and bs[i] not=? sep and bs[i] not=? uint8(10) and not (bs[i] =? uint8(13) and i + 1 <? n and bs[i + 1] =? uint8(10)) {
+                if bs[i] =? uint8(34) {
+                    return CsvError["{prefix}line {line}, column {col}: bare quote in unquoted field" line col ""]
+                }
+                i += 1
+            }
+            out.push(if a >=? 0 and i >=? a and i <=? n ((bs[a..i) as string | none) ?? "") else "")
+        }
+        if i <? 0 or i >=? n return _ParsedRow[out row_line n line]
+        if i >=? 0 and i <? n and bs[i] =? sep {
+            i += 1
+            col += 1
+            continue
+        }
+        if i >=? 0 and i <? n and bs[i] =? uint8(13) and i + 1 <? n and bs[i + 1] =? uint8(10) {
+            i += 2
+            line += 1
+            return _ParsedRow[out row_line i line]
+        }
+        if i >=? 0 and i <? n and bs[i] =? uint8(10) {
+            i += 1
+            line += 1
+            return _ParsedRow[out row_line i line]
+        }
+        i += 1
+    }
+    _ParsedRow[out row_line n line]
+}
+
+_norm_hint = (s:string):>string => s.trim.lower.replace(" " "_").replace("-" "_")
+
+_check_unique_headers = (header:array<string> line:int64 prefix:string):>dict<string int64> | CsvError => {
+    let idx:dict<string int64> = []
+    loop i in 0.. and h in header {
+        if h in? idx {
+            return CsvError["{prefix}line {line}, column {i + 1}: duplicate header '{h}'" line (i + 1) h]
+        }
+        idx[h] = i
+    }
+    idx
+}
+
+_near_header_hint = (want:string header:array<string>):>string => {
+    let wn = _norm_hint(want)
+    loop h in header {
+        if _norm_hint(h) =? wn return " (header has '{h}')"
+    }
+    ""
+}
+
+_validate_record_headers = <T>(header:array<string> line:int64 prefix:string):>dict<string int64> | CsvError => {
+    let col_map = _check_unique_headers(header line prefix) or_throw
+    loop f in fields(T) {
+        if f.name not in? col_map and not _is_optional(_Cell<f.type>[]) {
+            let hint = _near_header_hint(f.name header)
+            return CsvError["{prefix}line {line}: missing column '{f.name}'{hint}" line 1 f.name]
+        }
+    }
+    col_map
+}
+
+_field_count = <T>():>int64 => {
+    let n:int64 = 0
+    loop _f in fields(T) { n += 1 }
+    n
+}
+
+_build_record = <T>(
+    row:array<string>
+    line:int64
+    col_map:dict<string int64>
+    positional:bool
+    expected_cols:int64
+    prefix:string
+):>T | CsvError => {
+    if row.length not=? expected_cols {
+        return CsvError["{prefix}line {line}: expected {expected_cols} columns, found {row.length}" line 1 ""]
+    }
+    let pos_i:int64 = 0
+    let rec:T = [loop f in fields(T) $field(f.name) = {
+        let col_idx = if positional {
+            let k = pos_i
+            pos_i += 1
+            k
+        } else {
+            col_map.get(f.name) ?? -1
+        }
+        if col_idx >=? 0 and col_idx <? row.length {
+            let raw = row[col_idx]
+            _read_cell(_Cell<f.type>[] raw line (col_idx + 1) f.name prefix) or_throw<CsvError>
+        } else {
+            _missing_cell(_Cell<f.type>[]) or_throw<CsvError>
+        }
+    }]
+    rec
+}
+
+# Build column plan for dicts: returns (selected_names, selected_indices, expected_width)
+_DictPlan:type = [names:array<string> indices:array<int64> width:int64]
+
+_plan_dicts = (file_header:array<string> has_header:bool columns:array<string> line:int64 prefix:string):>_DictPlan | CsvError => {
+    if not has_header {
+        if columns.is_empty {
+            return CsvError["{prefix}line 1: header=false on csv.dicts requires columns=[...]; or use csv.rows" 1 1 ""]
+        }
+        _check_unique_headers(columns 1 prefix) or_throw;
+        let idxs = [loop i in [0..columns.length) i]
+        return _DictPlan[columns idxs columns.length]
+    }
+    let idx = _check_unique_headers(file_header line prefix) or_throw
+    if columns.is_empty {
+        let idxs = [loop i in [0..file_header.length) i]
+        return _DictPlan[file_header idxs file_header.length]
+    }
+    _check_unique_headers(columns line prefix) or_throw;
+    let idxs:array<int64> = []
+    loop c in columns {
+        let pos = idx.get(c)
+        if pos is? none {
+            let hint = _near_header_hint(c file_header)
+            return CsvError["{prefix}line {line}: missing column '{c}'{hint}" line 1 c]
+        }
+        idxs.push(pos)
+    }
+    _DictPlan[columns idxs file_header.length]
+}
+
+_build_dict = (row:array<string> line:int64 plan:_DictPlan prefix:string):>dict<string string> | CsvError => {
+    if row.length not=? plan.width {
+        return CsvError["{prefix}line {line}: expected {plan.width} columns, found {row.length}" line 1 ""]
+    }
+    let d:dict<string string> = []
+    loop k in 0.. and name in plan.names {
+        let src_i = plan.indices.get(k) ?? -1
+        d[name] = row.get(src_i) ?? ""
+    }
+    d
+}
+
+# ---------- Eager Readers (string and Path) ----------
+
+_rows_text = (text:string delimiter:char prefix:string):>array<array<string>> | CsvError => {
+    let sep = _validate_delim(delimiter) or_throw
+    let bs = text as array<uint8>
+    let i = _strip_bom_offset(bs)
+    let line:int64 = 1
+    let out:array<array<string>> = []
+    loop true {
+        let got = _next_row(bs sep i line prefix) or_throw<CsvError>
+        if got is? none break
+        out.push(got.fields)
+        i = got.next_pos
+        line = got.next_line
+    }
+    out
+}
+
+rows = (text:string delimiter:char = ","):>array<array<string>> | CsvError => _rows_text(text delimiter "")
+
+rows = (path:Path delimiter:char = ",") => {
+    let text = path.read_text or_throw
+    _rows_text(text delimiter "{path.name}: ")
+}
+
+_dicts_text = (text:string delimiter:char header:bool columns:array<string> prefix:string):>array<dict<string string>> | CsvError => {
+    let sep = _validate_delim(delimiter) or_throw
+    let bs = text as array<uint8>
+    let i = _strip_bom_offset(bs)
+    let line:int64 = 1
+    let file_hdr:array<string> = []
+    if header {
+        let first = _next_row(bs sep i line prefix) or_throw<CsvError>
+        if first is? none return []
+        file_hdr = first.fields
+        i = first.next_pos
+        line = first.next_line
+    }
+    let plan = _plan_dicts(file_hdr header columns 1 prefix) or_throw
+    let out:array<dict<string string>> = []
+    loop true {
+        let got = _next_row(bs sep i line prefix) or_throw<CsvError>
+        if got is? none break
+        out.push(_build_dict(got.fields got.line plan prefix) or_throw)
+        i = got.next_pos
+        line = got.next_line
+    }
+    out
+}
+
+dicts = (text:string delimiter:char = "," header:bool = true columns:array<string> = []):>array<dict<string string>> | CsvError =>
+    _dicts_text(text delimiter header columns "")
+
+dicts = (path:Path delimiter:char = "," header:bool = true columns:array<string> = []) => {
+    let text = path.read_text or_throw
+    _dicts_text(text delimiter header columns "{path.name}: ")
+}
+
+_read_text = <T>(text:string delimiter:char header:bool prefix:string):>array<T> | CsvError => {
+    let sep = _validate_delim(delimiter) or_throw
+    let bs = text as array<uint8>
+    let i = _strip_bom_offset(bs)
+    let line:int64 = 1
+    let col_map:dict<string int64> = []
+    let expected_cols:int64 = 0
+    if header {
+        let first = _next_row(bs sep i line prefix) or_throw<CsvError>
+        if first is? none return []
+        col_map = _validate_record_headers<T>(first.fields first.line prefix) or_throw
+        expected_cols = first.fields.length
+        i = first.next_pos
+        line = first.next_line
+    } else {
+        expected_cols = _field_count<T>()
+    }
+    let out:array<T> = []
+    loop true {
+        let got = _next_row(bs sep i line prefix) or_throw<CsvError>
+        if got is? none break
+        let rec = _build_record<T>(got.fields got.line col_map (not header) expected_cols prefix) or_throw
+        out.push(rec)
+        i = got.next_pos
+        line = got.next_line
+    }
+    out
+}
+
+read = <T>(text:string delimiter:char = "," header:bool = true):>array<T> | CsvError =>
+    _read_text<T>(text delimiter header "")
+
+read = <T>(path:Path delimiter:char = "," header:bool = true) => {
+    let text = path.read_text or_throw
+    _read_text<T>(text delimiter header "{path.name}: ")
+}
+
+# ---------- Streaming Readers (lazy generators, constant memory) ----------
+
+_next_row_chunked = (
+    @f:File
+    @buf:string
+    @pos:int64
+    @line:int64
+    @eof:bool
+    @first_chunk:bool
+    sep:uint8
+    prefix:string
+):>_ParsedRow | CsvError | InvalidUtf8 | Canceled | none => {
+    loop true {
+        let bs = buf as array<uint8>
+        let need_more = false
+        if not eof {
+            let scan_i = pos
+            let in_q = false
+            let saw_eol = false
+            loop scan_i >=? 0 and scan_i <? bs.length {
+                let c = bs[scan_i]
+                if in_q {
+                    if c =? uint8(34) {
+                        if scan_i + 1 <? bs.length and bs[scan_i + 1] =? uint8(34) { scan_i += 2; continue }
+                        in_q = false
+                    }
+                } else {
+                    if c =? uint8(34) { in_q = true }
+                    else if c =? uint8(10) { saw_eol = true; break }
+                }
+                scan_i += 1
+            }
+            if not saw_eol need_more = true
+        }
+        if need_more {
+            let chunk = f.read_bytes(65536)
+            if chunk is? Canceled return Canceled
+            if chunk.is_empty { eof = true }
+            else {
+                let tail = if pos >=? 0 and pos <? bs.length ((bs[pos..bs.length) as string | none) ?? "") else ""
+                let dec = chunk as string | none
+                if dec is? none return InvalidUtf8[]
+                buf = "{tail}{dec}"
+                pos = 0
+                if first_chunk {
+                    first_chunk = false
+                    pos = _strip_bom_offset(buf as array<uint8>)
+                }
+            }
+            continue
+        }
+        let got = _next_row(bs sep pos line prefix)
+        if got is? CsvError return got
+        if got is? none return none
+        pos = got.next_pos
+        line = got.next_line
+        return got
+    }
+    none
+}
+
+_stream_parsed_path = (path:Path sep:uint8):>generator<_ParsedRow | CsvError | FileNotFound | InvalidUtf8 | Canceled> => $done lazy {
+    let prefix = "{path.name}: "
+    let f = open_file(path.path)
+    if f is? none { FileNotFound[path.path]; break $done }
+    if f is? Canceled { Canceled; break $done }
+    defer f.close()
+    let buf = ""
+    let pos:int64 = 0
+    let line:int64 = 1
+    let first_chunk = true
+    let eof = false
+    loop true {
+        if not eof and pos >=? (buf as array<uint8>).length {
+            let chunk = f.read_bytes(65536)
+            if chunk is? Canceled { Canceled; break $done }
+            if chunk.is_empty { eof = true }
+            else {
+                let dec = chunk as string | none
+                if dec is? none { InvalidUtf8[]; break $done }
+                buf = dec
+                pos = if first_chunk { first_chunk = false; _strip_bom_offset(chunk) } else 0
+            }
+        }
+        let bs = buf as array<uint8>
+        if pos >=? bs.length and eof break
+        let row_res = _next_row_chunked(@f @buf @pos @line @eof @first_chunk sep prefix)
+        if row_res is? none break
+        if row_res is? CsvError or row_res is? InvalidUtf8 or row_res is? Canceled { row_res; break $done }
+        row_res
+    }
+}
+
+stream_rows = (path:Path delimiter:char = ","):>generator<array<string> | CsvError | FileNotFound | InvalidUtf8 | Canceled> => $done lazy {
+    let sep = _validate_delim(delimiter) or_throw
+    loop item in _stream_parsed_path(path sep) {
+        if item is? CsvError or item is? FileNotFound or item is? InvalidUtf8 or item is? Canceled { item; break $done }
+        item.fields
+    }
+}
+
+stream_rows = (text:string delimiter:char = ","):>generator<array<string> | CsvError> => $done lazy {
+    let sep = _validate_delim(delimiter) or_throw
+    let bs = text as array<uint8>
+    let i = _strip_bom_offset(bs)
+    let line:int64 = 1
+    loop true {
+        let got = _next_row(bs sep i line "")
+        if got is? CsvError { got; break $done }
+        if got is? none break
+        i = got.next_pos
+        line = got.next_line
+        got.fields
+    }
+}
+
+stream_dicts = (path:Path delimiter:char = "," header:bool = true columns:array<string> = []):>generator<dict<string string> | CsvError | FileNotFound | InvalidUtf8 | Canceled> => $done lazy {
+    let sep = _validate_delim(delimiter) or_throw
+    let prefix = "{path.name}: "
+    let raw = _stream_parsed_path(path sep)
+    let file_hdr:array<string> = []
+    if header {
+        let got_hdr = false
+        loop item in raw {
+            if item is? CsvError or item is? FileNotFound or item is? InvalidUtf8 or item is? Canceled { item; break $done }
+            file_hdr = item.fields
+            got_hdr = true
+            break
+        }
+        if not got_hdr break $done
+    }
+    let plan = _plan_dicts(file_hdr header columns 1 prefix) or_throw
+    loop item in raw {
+        if item is? CsvError or item is? FileNotFound or item is? InvalidUtf8 or item is? Canceled { item; break $done }
+        _build_dict(item.fields item.line plan prefix)
+    }
+}
+
+stream = <T>(path:Path delimiter:char = "," header:bool = true):>generator<T | CsvError | FileNotFound | InvalidUtf8 | Canceled> => $done lazy {
+    let sep = _validate_delim(delimiter) or_throw
+    let prefix = "{path.name}: "
+    let raw = _stream_parsed_path(path sep)
+    let col_map:dict<string int64> = []
+    let expected_cols:int64 = 0
+    if header {
+        let got_hdr = false
+        loop item in raw {
+            if item is? CsvError or item is? FileNotFound or item is? InvalidUtf8 or item is? Canceled { item; break $done }
+            let cm = _validate_record_headers<T>(item.fields item.line prefix)
+            if cm is? CsvError { cm; break $done }
+            col_map = cm
+            expected_cols = item.fields.length
+            got_hdr = true
+            break
+        }
+        if not got_hdr break $done
+    } else {
+        expected_cols = _field_count<T>()
+    }
+    loop item in raw {
+        if item is? CsvError or item is? FileNotFound or item is? InvalidUtf8 or item is? Canceled { item; break $done }
+        _build_record<T>(item.fields item.line col_map (not header) expected_cols prefix)
+    }
+}
+
+# ---------- Writing (to CSV text and to Path) ----------
+
+_quote_field = (s:string sep:uint8):>string => {
+    let bs = s as array<uint8>
+    let needs = false
+    loop b in bs {
+        if b =? sep or b =? uint8(34) or b =? uint8(10) or b =? uint8(13) {
+            needs = true
+            break
+        }
+    }
+    if not needs return s
+    let esc = s.replace("\"" "\"\"")
+    "\"{esc}\""
+}
+
+_format_row_cells = (cells:array<string> sep_s:string sep_b:uint8):>string => {
+    let quoted = [loop c in cells _quote_field(c sep_b)]
+    quoted.join(sep_s)
+}
+
+to_text = (rows:array<array<string>> delimiter:char = ","):>string => {
+    let bs = delimiter as array<uint8>
+    let sep_b = if bs.length >? 0 bs[0] else uint8(44)
+    let lines = [loop row in rows _format_row_cells(row delimiter sep_b)]
+    if lines.is_empty "" else "{lines.join("\n")}\n"
+}
+
+to_text = (rows:array<dict<string string>> delimiter:char = "," columns:array<string> = [] header:bool = true):>string => {
+    let bs = delimiter as array<uint8>
+    let sep_b = if bs.length >? 0 bs[0] else uint8(44)
+    let cols = if not columns.is_empty columns else if not rows.is_empty [rows[0].keys...] else []
+    if cols.is_empty return ""
+    let lines:array<string> = []
+    if header lines.push(_format_row_cells(cols delimiter sep_b))
+    loop d in rows {
+        let cells = [loop c in cols d.get(c) ?? ""]
+        lines.push(_format_row_cells(cells delimiter sep_b))
+    }
+    "{lines.join("\n")}\n"
+}
+
+to_text = <T>(rows:array<T> delimiter:char = "," header:bool = true):>string => {
+    loop f in fields(T) {
+        $assert not _is_secret(_Cell<f.type>[]), "CSV cannot write a secret field; reveal it explicitly if intended"
+    }
+    let bs = delimiter as array<uint8>
+    let sep_b = if bs.length >? 0 bs[0] else uint8(44)
+    let lines:array<string> = []
+    if header {
+        let hdr = [loop f in fields(T) f.name]
+        lines.push(_format_row_cells(hdr delimiter sep_b))
+    }
+    loop rec in rows {
+        let cells = [loop f in fields(T) _fmt_cell(rec.$field(f.name))]
+        lines.push(_format_row_cells(cells delimiter sep_b))
+    }
+    if lines.is_empty "" else "{lines.join("\n")}\n"
+}
+
+write = (path:Path rows:array<array<string>> delimiter:char = ",") => {
+    path.write_text(to_text(rows delimiter=delimiter))
+}
+
+write = (path:Path rows:array<dict<string string>> delimiter:char = "," columns:array<string> = [] header:bool = true) => {
+    path.write_text(to_text(rows delimiter=delimiter columns=columns header=header))
+}
+
+write = <T>(path:Path rows:array<T> delimiter:char = "," header:bool = true) => {
+    path.write_text(to_text(rows delimiter=delimiter header=header))
+}
+
+# Streaming write from a generator (infallible or fallible: unwraps via or_throw;
+# in stdlib implementation, streams chunks to a temp file beside path + atomic rename,
+# deleting the temp file if the stream yields an error mid-way).
+write = <T>(path:Path rows:generator<T> delimiter:char = "," header:bool = true) => {
+    let collected = []
+    loop item in rows or_throw { collected.push(item) }
+    write(path collected delimiter=delimiter header=header)
+}

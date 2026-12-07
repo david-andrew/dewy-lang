@@ -1,0 +1,14 @@
+csv.read<Sale>(x separator="\t") | Reads CSV input x into Sale values, splitting each row on a tab. | separator could mean the line break or a numeric separator rather than the field break. | 4
+csv.read<Sale>(x has_header=false) | Reads CSV input x into Sale values and treats the first row as data because the file has no header. | false could mean the file has no header row, or that a header row is present but should be ignored. | 4
+CsvError.column | The column where reading the CSV failed. | Unclear whether this is an index, a name, or which numbering it uses, and how it differs from a field. | 3
+CsvError.field | The field that failed while reading CSV, likely its text or its name. | Overlaps with column: it could be the raw cell, the header name, or the destination struct member. | 2
+csv.dicts(x columns=["name" "price"]) | Reads CSV input x into string dicts limited to the name and price columns. | The list might select existing headers, rename columns by position, or supply names when the file has none. | 3
+csv.read<Sale>(x header=false) | Reads CSV input x into Sale values without a header row. | A boolean named header is easy to read as a header row or a header string, so false could mean absent, ignored, or omitted. | 3
+csv.read<Sale>(x headers=false) | Reads CSV input x into Sale values without using header rows. | A plural name with a boolean is odd, since headers usually names a list, so false could mean none, ignored, or no multi-line header. | 2
+CsvError.header | The header involved in a failed CSV read. | Could be the whole header row, one column title, a line number, or a flag; the name does not say which. | 2
+csv.CsvError | The error type for a failed CSV read, named inside the csv module. | Easy to confuse with a bare CsvError, and unclear whether this is the type, a value, or a constructor. | 4
+csv.format(sales header=false) | Writes the sales array out as CSV text with no header line. | format could be read as parsing or as a format string, and header=false has the same absent-versus-ignored ambiguity as on read. | 4
+csv.read<Sale>(x delimiter="\t") | Reads CSV input x into Sale values, using a tab as the field delimiter. | delimiter could be mistaken for the row separator rather than the field separator. | 5
+CsvError.column_name | The header name of the column where CSV reading failed. | Empty or meaningless when the file has no header, and it could be the expected name or the actual name. | 4
+csv.dicts(x headers=["name" "price"]) | Reads CSV input x into dicts whose keys are name and price, using that list as the header. | Unclear whether the list overrides a header already in the file, names columns by position, or filters to those keys. | 3
+csv.format(dicts columns=["name" "price"]) | Writes the dicts as CSV, emitting the name and price columns in that order. | Unclear whether missing keys become blanks, extra keys are dropped, and whether a header row is included. | 3

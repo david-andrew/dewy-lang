@@ -1,0 +1,22 @@
+# Dogfood 02: Column sums by region with typed records, Date, refined Qty, optional discount.
+import p"../proto/csv.dewy" as csv
+
+Qty:type = int64<n => n >? 0>
+Sale:type = [date:Date region:string units:Qty price:float64 discount:float64? = none]
+
+main = () => {
+    let data = """date,region,units,price,discount
+2026-01-03,North,12,2.50,
+2026-01-04,South,3,10.00,5.00
+2026-01-05,North,4,5.00,1.00
+"""
+    let sales = csv.read<Sale>(data) or_throw
+    let by_region:dict<string float64> = []
+    loop s in sales {
+        let net = float64(s.units) * s.price - (s.discount ?? 0.0)
+        by_region[s.region] = (by_region.get(s.region) ?? 0.0) + net
+    }
+    loop r in [by_region.keys...].sorted {
+        printl"{r}: {fmt'.2f'(by_region[r])}"
+    }
+}

@@ -1,0 +1,15 @@
+# Dogfood 03: Filter typed rows (literal union status + exact rational money) and write CSV.
+import p"../proto/csv.dewy" as csv
+
+Status:type = 'paid' | 'pending' | 'refunded'
+Invoice:type = [id:int64 customer:string amount:rational status:Status]
+
+main = () => {
+    let src = p"data/03_invoices.csv"
+    let dst = p"data/03_paid.csv"
+    src.write_text("id,customer,amount,status\n101,\"Acme, Inc.\",199.95,paid\n102,Globex,45.00,pending\n103,Initech,320.50,paid\n") or_throw;
+    let invoices = csv.read<Invoice>(src) or_throw
+    let paid = [loop inv in invoices if inv.status =? 'paid' and inv.amount >=? 100 inv]
+    csv.write(dst paid) or_throw;
+    printl(dst.read_text or_throw)
+}

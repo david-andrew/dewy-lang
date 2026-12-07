@@ -1,0 +1,30 @@
+# Dogfood 07: Bad data reported with line, column, column_name — both fail-fast and skip-and-log.
+import p"../proto/csv.dewy" as csv
+
+Qty:type = int64<n => n >? 0>
+Sale:type = [name:string qty:Qty price:float64]
+
+main = () => {
+    let src = p"data/07_bad.csv"
+    src.write_text("name,qty,price\napple,5,1.25\nbanana,-2,0.50\ncherry,3,oops\ndate,4,2.00\n") or_throw;
+
+    # 1. Fail-fast read reports exact line, column, and column_name
+    match csv.read<Sale>(src) {
+        _:array<Sale> => printl("unexpected ok")
+        e:csv.CsvError => printl("fail-fast: line={e.line} col={e.column} name={e.column_name} msg={e.message}")
+        e:exception => return e
+    }
+
+    # 2. Streaming without or_throw logs bad rows and sums the valid ones
+    let good:int64 = 0
+    let bad:int64 = 0
+    let total = 0.0
+    loop item in csv.stream<Sale>(src) {
+        match item {
+            s:Sale => { good += 1; total += float64(s.qty) * s.price }
+            e:csv.CsvError => { bad += 1; printl("skipped: {e.message}") }
+            e:exception => return e
+        }
+    }
+    printl("good={good} bad={bad} total={fmt'.2f'(total)}")
+}

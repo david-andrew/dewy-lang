@@ -1,0 +1,19 @@
+# Dogfood 04: Inner join of two CSV files by customer_id into a typed report.
+import p"../proto/csv.dewy" as csv
+
+Customer:type = [id:int64 name:string tier:'free' | 'pro']
+Order:type = [order_id:int64 customer_id:int64 total:float64]
+Joined:type = [order_id:int64 customer:string tier:'free' | 'pro' total:float64]
+
+main = () => {
+    let customers = csv.read<Customer>("id,name,tier\n1,Ada,pro\n2,Bob,free\n") or_throw
+    let orders = csv.read<Order>("order_id,customer_id,total\n500,1,42.5\n501,2,9.0\n502,1,17.5\n") or_throw
+    let by_id:dict<int64 Customer> = []
+    loop c in customers { by_id[c.id] = c }
+    let report:array<Joined> = []
+    loop o in orders {
+        let c = by_id.get(o.customer_id) ?? continue
+        report.push(Joined[o.order_id c.name c.tier o.total])
+    }
+    printl(csv.to_text(report))
+}

@@ -1,0 +1,29 @@
+# Dogfood 10: RFC 4180 torture test (BOM, CRLF, multiline quotes, blank lines, strict error cases).
+import p"../proto/csv.dewy" as csv
+
+Note:type = [id:int64 body:string tag:string? = none]
+
+main = () => {
+    let tricky = "\u{FEFF}id,body,tag\r\n\r\n1,\"hello\r\n\"\"world\"\"\",urgent\r\n2,\"a,b,c\",\r\n\r\n"
+    let notes = csv.read<Note>(tricky) or_throw
+    $runtime_assert notes.length =? 2
+    $runtime_assert notes[0].body =? "hello\r\n\"world\""
+    $runtime_assert notes[1].tag is? none
+    printl("valid ok: {notes.length} notes")
+
+    # Strict error cases: unclosed quote, bare quote, ragged row, duplicate header, missing column
+    let cases = [
+        ["unclosed" "id,body\n1,\"oops\n"]
+        ["bare_quote" "id,body\n1,a\"b\n"]
+        ["after_quote" "id,body\n1,\"ok\"extra\n"]
+        ["ragged" "id,body\n1,ok,extra\n"]
+        ["dup_header" "id,body,id\n1,ok,2\n"]
+        ["missing_col" "id,Body\n1,ok\n"]
+    ]
+    loop [label sample] in cases {
+        match csv.read<Note>(sample) {
+            _:array<Note> => printl("{label}: UNEXPECTED OK")
+            e:csv.CsvError => printl("{label}: {e.message}")
+        }
+    }
+}
