@@ -1,7 +1,7 @@
 $runtime_checks
 
 from p"scan.jo" import SU_NOMINAL
-from p"scan.jo" import (SC_NAME SC_STR SU_EAGER SU_EXPORT SU_WHEN sc_attr_open sc_cls sc_n sc_p sc_src sc_target sc_unit sc_when_taken su_end su_flags su_name0 su_name_at su_name_len su_start)
+from p"scan.jo" import (SC_NAME SC_STR SU_EAGER SU_EXPORT SU_VAR SU_WHEN sc_attr_open sc_cls sc_n sc_p sc_src sc_target sc_unit sc_when_taken su_end su_flags su_name0 su_name_at su_name_len su_start)
 
 ScanWord:type=int64<overflow='wrap'>
 const SC_CLS_RO:array<uint8 length=256>=[
@@ -334,10 +334,26 @@ sc_classify=(_src:string j0:ScanWord):>bool=>$unsafe {
             }
             su_name_at.push(j)
             su_name_len.push(wlen)
+            let is_fn=false
+            if ck =? b'=' {
+                let r=k + 1
+                loop p[r] =? b' ' or p[r] =? b'\t' {r += 1}
+                if p[r] =? b'(' {
+                    let g=sc_group_end(r)
+                    if g >? 0 {
+                        loop p[g] =? b' ' or p[g] =? b'\t' {g += 1}
+                        if p[g] =? b':' or (p[g] =? b'-' and p[g + 1] =? b'>') {is_fn=true}
+                    }
+                }
+            }
+            if not is_fn {su_flags.ptr[sc_unit] |= SU_VAR}
             if not used_grp {sc_after=k}
             return false
         }
-        if ck =? b',' and sc_classify_multi(j wlen k c0) {return false}
+        if ck =? b',' and sc_classify_multi(j wlen k c0) {
+            su_flags.ptr[sc_unit] |= SU_VAR
+            return false
+        }
         su_flags.ptr[sc_unit] |= SU_EAGER
         return false
     }

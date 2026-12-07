@@ -222,6 +222,7 @@ class Library:
     optional: dict[str, dict[str, set[str]]]
     game_targets: dict[str, dict[str, int]]
     dp_files: list[str]
+    scan_files: list[tuple[int, str, bytes]]
 
 
 def read_library(root: Path, prelude: str) -> Library:
@@ -234,14 +235,16 @@ def read_library(root: Path, prelude: str) -> Library:
     optional: dict[str, dict[str, set[str]]] = {'std': {}, 'game': {}, 'dp': {}}
     game_targets = {}
     dp_files: list[str] = []
+    scan_files: list[tuple[int, str, bytes]] = []
     for folder in ('core', 'runtime', 'std', 'prelude', 'game'):
         directory = root / 'lib' / folder
         for path in sorted(directory.rglob('*')):
             if path.suffix not in ('.jo', '.dewy') or not path.is_file():
                 continue
             relative = path.relative_to(root)
+            raw_bytes = path.read_bytes()
             try:
-                code, words = lexical_source(path.read_text(encoding='utf-8'), dewy=path.suffix == '.dewy')
+                code, words = lexical_source(raw_bytes.decode('utf-8'), dewy=path.suffix == '.dewy')
             except ValueError as error:
                 raise ValueError(f'{relative}: {error}') from error
             declared = declarations(code, path.suffix)
@@ -258,6 +261,8 @@ def read_library(root: Path, prelude: str) -> Library:
             # checker_startup implicitly loads top-level .jo files; signals.dewy is imported.
             if path.suffix != '.jo':
                 continue
+            if folder in ('core', 'std'):
+                scan_files.append((0 if folder == 'core' else 1, path.name, raw_bytes))
             if (folder == 'std' and path.name in std_files) or folder == 'game':
                 optional[folder][path.name] = names
             if folder == 'game':
@@ -265,7 +270,7 @@ def read_library(root: Path, prelude: str) -> Library:
     dp_files.sort()
     if missing := std_files - optional['std'].keys():
         raise ValueError(f'optional std files missing: {", ".join(sorted(missing))}')
-    return Library(files, references, optional, game_targets, dp_files)
+    return Library(files, references, optional, game_targets, dp_files, scan_files)
 
 
 def bucket(name: bytes, count: int) -> int:
@@ -351,6 +356,594 @@ def encode_dp(files: dict[str, set[str]], filenames: list[str], count: int) -> t
     return bytes(rows), bytes(offsets)
 
 
+def _uvarint(out: bytearray, v: int) -> None:
+    if v < 0:
+        raise ValueError(f'negative uvarint: {v}')
+    while v >= 0x80:
+        out.append((v & 0x7f) | 0x80)
+        v >>= 7
+    out.append(v)
+
+
+def _hash_bytes_64(data: bytes) -> int:
+    # Exact match to compiler/intern.dewy:hash_bytes
+    n = len(data)
+    mask = 0xFFFFFFFFFFFFFFFF
+    c1 = 0x9E3779B97F4A7C15
+    c2 = 0xBF58476D1CE4E5B9
+    h = (n * c1) & mask
+    if n > 8:
+        last = n - 8
+        i = 0
+        while i + 8 < last:
+            h = ((h ^ int.from_bytes(data[i:i + 8], 'little')) * c2) & mask
+            h ^= (h >> 31)
+            h = ((h ^ int.from_bytes(data[i + 8:i + 16], 'little')) * c2) & mask
+            h ^= (h >> 31)
+            i += 16
+        if i < last:
+            h = ((h ^ int.from_bytes(data[i:i + 8], 'little')) * c2) & mask
+            h ^= (h >> 31)
+        h ^= int.from_bytes(data[last:last + 8], 'little')
+    elif n >= 4:
+        w0 = int.from_bytes(data[0:4], 'little')
+        w1 = int.from_bytes(data[n - 4:n], 'little')
+        h ^= w0 ^ (w1 << 32)
+    elif n > 0:
+        h ^= data[0] ^ (data[n >> 1] << 8) ^ (data[n - 1] << 16)
+    h = (h * c2) & mask
+    h ^= (h >> 32)
+    return h
+
+
+def _sc_fast_hash_64(data: bytes) -> int:
+    # Exact match to compiler/prelude_ops.dewy:sc_fast_hash
+    n = len(data)
+    mask = 0xFFFFFFFFFFFFFFFF
+    c1 = 0x9E3779B97F4A7C15
+    c2 = 0xBF58476D1CE4E5B9
+    c3 = 0x94D049BB133111EB
+    h = (n * c1) & mask
+    i = 0
+    lim = n - 63
+    while i < lim:
+        q0 = int.from_bytes(data[i:i + 8], 'little')
+        q1 = int.from_bytes(data[i + 8:i + 16], 'little')
+        q2 = int.from_bytes(data[i + 16:i + 24], 'little')
+        q3 = int.from_bytes(data[i + 24:i + 32], 'little')
+        q4 = int.from_bytes(data[i + 32:i + 40], 'little')
+        q5 = int.from_bytes(data[i + 40:i + 48], 'little')
+        q6 = int.from_bytes(data[i + 48:i + 56], 'little')
+        q7 = int.from_bytes(data[i + 56:i + 64], 'little')
+        a = ((q0 + q1) & mask) ^ ((q2 + q3) & mask)
+        b = ((q4 + q5) & mask) ^ ((q6 + q7) & mask)
+        h = (((h ^ a) * c3) & mask) ^ ((b * c2) & mask)
+        i += 64
+    while i + 8 <= n:
+        q0 = int.from_bytes(data[i:i + 8], 'little')
+        h = ((h ^ q0) * c3) & mask
+        i += 8
+    while i < n:
+        h = ((h ^ data[i]) * c3) & mask
+        i += 1
+    h ^= (h >> 32)
+    return h
+
+
+def _scan_jo_units(src_bytes: bytes, target: str) -> tuple[list[int], list[int], list[int], list[list[tuple[int, int]]]]:
+    # Exact mirror of compiler/scan_index.dewy:scan_source
+    su_eager, su_nominal, su_export, su_when, su_var = 1, 2, 4, 8, 16
+    p = src_bytes + b'\x00'
+    n = len(src_bytes)
+    su_start: list[int] = []
+    su_end: list[int] = []
+    su_flags: list[int] = []
+    su_names: list[list[tuple[int, int]]] = []
+    sc_unit = -1
+    sc_attr_open = False
+    sc_when_taken = False
+    sc_after = 0
+
+    def is_id(b: int) -> bool:
+        return (48 <= b <= 57) or (65 <= b <= 90) or (97 <= b <= 122) or b == 95
+
+    def skip_str(i0: int, raw: bool) -> int:
+        q = p[i0]
+        triple = q == 34 and i0 + 2 < n and p[i0 + 1] == 34 and p[i0 + 2] == 34
+        i = i0 + (3 if triple else 1)
+        depth = 0
+        while i < n:
+            c = p[i]
+            if depth == 0:
+                if c == 92 and not raw:
+                    i += 2
+                    continue
+                if triple:
+                    if c == 34 and i + 2 < n and p[i + 1] == 34 and p[i + 2] == 34:
+                        return i + 3
+                elif c == q:
+                    return i + 1
+                if not raw and c == 123:
+                    if i + 1 < n and p[i + 1] == 123:
+                        i += 2
+                        continue
+                    depth = 1
+            else:
+                if c == 123:
+                    depth += 1
+                elif c == 125:
+                    depth -= 1
+                elif c == 34 or c == 39:
+                    e = skip_str(i, False)
+                    if e < 0:
+                        return -1
+                    i = e
+                    continue
+            i += 1
+        return -1
+
+    def line_end(i0: int) -> int:
+        i = i0
+        while i < n:
+            c = p[i]
+            if c == 10:
+                return i
+            if c == 35:
+                nl = src_bytes.find(b'\n', i)
+                return n if nl < 0 else nl
+            if c == 34 or c == 39:
+                raw = i > 0 and p[i - 1] == 114 and (i < 2 or not is_id(p[i - 2]))
+                i = skip_str(i, raw)
+                if i < 0:
+                    return n
+                continue
+            i += 1
+        return n
+
+    def next_line0(i0: int) -> int:
+        i = i0
+        while i < n:
+            c = p[i]
+            if c == 10:
+                nxt = i + 1
+                if nxt >= n:
+                    return n
+                nc = p[nxt]
+                if nc not in (32, 9, 10, 13, 35):
+                    return nxt
+                i = nxt
+                continue
+            if c == 35:
+                nl = src_bytes.find(b'\n', i)
+                if nl < 0:
+                    return n
+                i = nl
+                continue
+            if c == 34 or c == 39:
+                raw = i > 0 and p[i - 1] == 114 and (i < 2 or not is_id(p[i - 2]))
+                i = skip_str(i, raw)
+                if i < 0:
+                    return n
+                continue
+            i += 1
+        return n
+
+    def next_line(i0: int, w: int) -> int:
+        i = line_end(i0) + 1
+        if w < 0:
+            return i
+        while i < n:
+            j = i
+            ind = 0
+            while j < n and p[j] in (32, 9, 13):
+                if p[j] == 32:
+                    ind += 1
+                elif p[j] == 9:
+                    ind = (ind + 4) & ~3
+                j += 1
+            if j >= n:
+                return n
+            c = p[j]
+            if c == 10 or c == 35:
+                nl = src_bytes.find(b'\n', j)
+                i = n if nl < 0 else nl + 1
+                continue
+            if ind <= w:
+                return i
+            i = line_end(j) + 1
+        return n
+
+    def word_is(j: int, w: bytes) -> bool:
+        k = len(w)
+        return j + k <= n and src_bytes[j:j + k] == w and (j + k >= n or not is_id(p[j + k]))
+
+    def spaces(j: int) -> int:
+        while j < n and (p[j] == 32 or p[j] == 9):
+            j += 1
+        return j
+
+    def group_end(j0: int) -> int:
+        depth = 0
+        j = j0
+        while j < n and p[j] != 10:
+            c = p[j]
+            if c == 91 or c == 40:
+                depth += 1
+            elif c == 93 or c == 41:
+                depth -= 1
+                if depth == 0:
+                    return j + 1
+            j += 1
+        return -1
+
+    def open_unit(at: int) -> None:
+        nonlocal sc_unit
+        if sc_unit >= 0:
+            su_end[sc_unit] = at
+        su_start.append(at)
+        su_end.append(n)
+        su_flags.append(0)
+        su_names.append([])
+        sc_unit = len(su_start) - 1
+
+    def classify_attrs(j: int) -> int:
+        while p[j] == 64:
+            e = j + 1
+            while is_id(p[e]):
+                e += 1
+            aname = src_bytes[j + 1:e]
+            if aname == b'nominal':
+                su_flags[sc_unit] |= su_nominal
+            elif aname == b'export':
+                su_flags[sc_unit] |= su_export
+            j = e
+            if p[j] == 40:
+                g = group_end(j)
+                if g < 0:
+                    su_flags[sc_unit] |= su_eager
+                    return -1
+                j = g
+            while p[j] == 32 or p[j] == 9:
+                j += 1
+        return j
+
+    def classify_multi(j: int, wlen: int, k0: int) -> bool:
+        k = k0 + 1
+        found = [(j, wlen)]
+        while p[k] == 32 or p[k] == 9:
+            k += 1
+        if is_id(p[k]):
+            while True:
+                e = k
+                while is_id(p[e]):
+                    e += 1
+                if e > k:
+                    found.append((k, e - k))
+                k = spaces(e)
+                if p[k] == 91:
+                    g = group_end(k)
+                    if g < 0:
+                        break
+                    k = spaces(g)
+                if p[k] == 44:
+                    k = spaces(k + 1)
+                    if is_id(p[k]):
+                        continue
+                    break
+                if (p[k] == 61 and p[k + 1] != 61) or p[k] == 58:
+                    if src_bytes[j:j + wlen] in (b'use', b'from', b'import'):
+                        break
+                    su_names[sc_unit].extend(found)
+                    return True
+                break
+        return False
+
+    def classify(j0: int) -> bool:
+        nonlocal sc_after
+        j = j0
+        sc_after = j0
+        attrs = False
+        if p[j] == 64:
+            j = classify_attrs(j)
+            if j < 0:
+                return False
+            attrs = True
+        c0 = p[j]
+        if c0 in (0, 10, 35, 13):
+            return attrs
+        if is_id(c0) and not (48 <= c0 <= 57):
+            e0 = j + 1
+            while is_id(p[e0]):
+                e0 += 1
+            wlen = e0 - j
+            w = src_bytes[j:e0]
+            if w == b'when':
+                su_flags[sc_unit] |= su_when
+                return False
+            if w in (b'enum', b'const', b'struct', b'extern'):
+                k = spaces(e0)
+                e = k
+                while is_id(p[e]):
+                    e += 1
+                if e > k:
+                    su_names[sc_unit].append((k, e - k))
+                sc_after = e
+                return False
+            if w == b'type':
+                k = spaces(e0)
+                e = k
+                while is_id(p[e]):
+                    e += 1
+                a = spaces(e)
+                if e > k and (p[a] == 61 or p[a] == 91):
+                    su_names[sc_unit].append((k, e - k))
+                    sc_after = a
+                    return False
+            k = spaces(e0)
+            used_grp = False
+            if p[k] == 91:
+                g = group_end(k)
+                if g < 0:
+                    su_flags[sc_unit] |= su_eager
+                    return False
+                used_grp = True
+                k = spaces(g)
+            ck = p[k]
+            if (ck == 61 and p[k + 1] != 61) or ck == 58:
+                if w in (b'use', b'from', b'import'):
+                    su_flags[sc_unit] |= su_eager
+                    if not used_grp:
+                        sc_after = k
+                    return False
+                su_names[sc_unit].append((j, wlen))
+                is_fn = False
+                if ck == 61:
+                    r = spaces(k + 1)
+                    if p[r] == 40:
+                        g = group_end(r)
+                        if g > 0:
+                            g = spaces(g)
+                            if p[g] == 58 or (p[g] == 45 and p[g + 1] == 62):
+                                is_fn = True
+                if not is_fn:
+                    su_flags[sc_unit] |= su_var
+                if not used_grp:
+                    sc_after = k
+                return False
+            if ck == 44 and classify_multi(j, wlen, k):
+                su_flags[sc_unit] |= su_var
+                return False
+            su_flags[sc_unit] |= su_eager
+            return False
+        if c0 == 40:
+            k = j + 1
+            while p[k] not in (0, 41, 10):
+                k += 1
+            if p[k] == 41:
+                if k > j + 1:
+                    su_names[sc_unit].append((j + 1, k - (j + 1)))
+                return False
+            su_flags[sc_unit] |= su_eager
+            return False
+        su_flags[sc_unit] |= su_eager
+        return False
+
+    def target_cond(j0: int) -> int:
+        t = target.encode()
+        j = j0
+        result = -1
+        joiner = 0
+        while True:
+            if not word_is(j, b'TARGET'):
+                return -1
+            j = spaces(j + 6)
+            if j + 1 >= n or p[j + 1] != 61 or p[j] not in (61, 33):
+                return -1
+            eq = p[j] == 61
+            j = spaces(j + 2)
+            if j >= n or p[j] != 34:
+                return -1
+            s = j + 1
+            e = s
+            while e < n and p[e] not in (34, 92, 10, 123):
+                e += 1
+            if e >= n or p[e] != 34:
+                return -1
+            v = 1 if ((src_bytes[s:e] == t) == eq) else 0
+            if joiner == 0:
+                result = v
+            elif joiner == 1:
+                result &= v
+            else:
+                result |= v
+            j = spaces(e + 1)
+            if j < n and p[j] == 58:
+                c = spaces(j + 1)
+                return result if (c >= n or p[c] in (10, 13, 35)) else -1
+            if word_is(j, b'and'):
+                nxt = 1
+            elif word_is(j, b'or'):
+                nxt = 2
+            else:
+                return -1
+            if joiner != 0 and joiner != nxt:
+                return -1
+            joiner = nxt
+            j = spaces(j + 4 - nxt)
+
+    def branch_dead(i0: int) -> bool:
+        nonlocal sc_when_taken
+        if not target:
+            return False
+        j = i0
+        if not word_is(j, b'else'):
+            sc_when_taken = False
+            if not word_is(j, b'when'):
+                return False
+        else:
+            if sc_when_taken:
+                return True
+            j = spaces(j + 4)
+            if not word_is(j, b'when'):
+                return False
+        v = target_cond(spaces(j + 4))
+        if v == 1:
+            sc_when_taken = True
+        return v == 0
+
+    def when_lines(i0: int) -> int:
+        if branch_dead(i0):
+            return next_line0(i0)
+        branch = [-1]
+        nb = 1
+        bt = -1
+        i = line_end(i0) + 1
+        while i < n:
+            j = i
+            ind = 0
+            while j < n and p[j] in (32, 9, 13):
+                if p[j] == 32:
+                    ind += 1
+                elif p[j] == 9:
+                    ind = (ind + 4) & ~3
+                j += 1
+            if j >= n:
+                return n
+            c = p[j]
+            if c == 10 or c == 35:
+                nl = src_bytes.find(b'\n', j)
+                i = n if nl < 0 else nl + 1
+                continue
+            if ind == 0:
+                return i
+            while nb > 0 and bt >= 0 and ind < bt:
+                nb -= 1
+                if nb > 0:
+                    bt = branch[nb - 1]
+            w = -1
+            if nb > 0:
+                if bt < 0:
+                    bt = ind
+                    branch[nb - 1] = ind
+                if ind == bt:
+                    if (c == 119 and word_is(j, b'when')) or (c == 101 and p[j + 1] == 108 and word_is(j, b'else')):
+                        if nb < len(branch):
+                            branch[nb] = -1
+                        else:
+                            branch.append(-1)
+                        nb += 1
+                        bt = -1
+                    else:
+                        f = su_flags[sc_unit]
+                        classify(j)
+                        su_flags[sc_unit] |= f & su_when
+                w = bt
+            i = next_line(j, w)
+        return n
+
+    i = 0
+    while i < n:
+        c = p[i]
+        if c == 10:
+            i += 1
+            continue
+        if c in (35, 32, 9, 13):
+            i = next_line0(i)
+            continue
+        if c == 101 and sc_unit >= 0 and (su_flags[sc_unit] & su_when) and word_is(i, b'else'):
+            i = when_lines(i)
+            continue
+        if c in (41, 93, 125):
+            if sc_unit >= 0:
+                su_flags[sc_unit] |= su_eager
+            i = next_line0(i)
+            continue
+        if sc_attr_open:
+            sc_attr_open = False
+        else:
+            open_unit(i)
+        sc_attr_open = classify(i)
+        if su_flags[sc_unit] & su_when:
+            i = when_lines(i)
+        else:
+            i = next_line0(sc_after)
+    if sc_unit >= 0:
+        su_end[sc_unit] = n
+    return su_start, su_end, su_flags, su_names
+
+
+def encode_scan_index(scan_files: list[tuple[int, str, bytes]]) -> bytes:
+    targets = ('linux', 'windows', 'macos', 'wasm')
+    payloads: list[tuple[int, bytes, int, int, bytes]] = []
+    for sub_id, filename, raw in sorted(scan_files):
+        scans = [_scan_jo_units(raw, t) for t in targets]
+        starts, ends = scans[0][0], scans[0][1]
+        if any(s[0] != starts or s[1] != ends for s in scans[1:]):
+            continue
+        body = bytearray()
+        max_names = max(sum(len(nl) for nl in s[3]) for s in scans)
+        body += len(starts).to_bytes(2, 'little')
+        body += max_names.to_bytes(2, 'little')
+        prev_start = 0
+        for u in range(len(starts)):
+            st = starts[u]
+            en = ends[u]
+            _uvarint(body, st - prev_start)
+            _uvarint(body, en - st)
+            prev_start = st
+            fls = [s[2][u] for s in scans]
+            nms = [s[3][u] for s in scans]
+            same = all(f == fls[0] for f in fls[1:]) and all(nl == nms[0] for nl in nms[1:])
+            if same:
+                body.append(fls[0] & 0x7f)
+                _uvarint(body, len(nms[0]))
+                for at, ln in nms[0]:
+                    _uvarint(body, at - st)
+                    if ln > 255:
+                        raise ValueError(f'{filename}: scanned name longer than 255 bytes')
+                    body.append(ln)
+                    body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
+            else:
+                body.append(0x80)
+                for f in fls:
+                    body.append(f & 0x7f)
+                merged: list[tuple[int, int]] = []
+                masks: dict[tuple[int, int], int] = {}
+                for ti, nl in enumerate(nms):
+                    bit = 1 << ti
+                    for pair in nl:
+                        if pair not in masks:
+                            merged.append(pair)
+                            masks[pair] = bit
+                        else:
+                            masks[pair] |= bit
+                _uvarint(body, len(merged))
+                for pair in merged:
+                    at, ln = pair
+                    body.append(masks[pair])
+                    _uvarint(body, at - st)
+                    if ln > 255:
+                        raise ValueError(f'{filename}: scanned name longer than 255 bytes')
+                    body.append(ln)
+                    body += _hash_bytes_64(raw[at:at + ln]).to_bytes(8, 'little')
+        payloads.append((sub_id, filename.encode(), len(raw), _sc_fast_hash_64(raw), bytes(body)))
+    dir_size = 2 + sum(2 + len(name) + 4 + 4 + 8 for _, name, _, _, _ in payloads)
+    out = bytearray()
+    out += len(payloads).to_bytes(2, 'little')
+    off = dir_size
+    for sub_id, name, flen, fhash, body in payloads:
+        out.append(sub_id)
+        out.append(len(name))
+        out += name
+        out += off.to_bytes(4, 'little')
+        out += flen.to_bytes(4, 'little')
+        out += fhash.to_bytes(8, 'little')
+        off += len(body)
+    for _, _, _, _, body in payloads:
+        out += body
+    return bytes(out)
+
+
 def jo_string(data: bytes) -> str:
     return '"' + ''.join(chr(byte) if 32 <= byte <= 126 and chr(byte) not in '"\\{}'
                          else f'\\x{byte:02x}' for byte in data) + '"'
@@ -385,6 +978,7 @@ def generated_block(library: Library) -> str:
     lines.append(f'const DP_FILES_SPEC = {jo_string(encode_dp_files(library.dp_files))}')
     lines.append(f'const DP_FILE_SPEC = {jo_string(dp_rows)}')
     lines.append(f'const DP_PREFIX_SPEC = {jo_string(dp_offsets)}')
+    lines.append(f'const PRELUDE_SCAN_SPEC = {jo_string(encode_scan_index(library.scan_files))}')
     return '\n'.join([*lines, END])
 
 

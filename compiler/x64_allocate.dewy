@@ -10,7 +10,7 @@ let ra_op_layout:array<int64>=[]
 let xr_types:ptr<int8>=$unsafe (uint64(0) as ptr<int8>)
 let xr_code:ptr<Ins>=$unsafe (uint64(0) as ptr<Ins>)
 let xr_kval:ptr<XWord>=$unsafe (uint64(0) as ptr<XWord>)
-from p"x64_encode.dewy" import (XWord XMM RBX RBP RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
+from p"x64_encode.dewy" import (XWord XMM RBX RBP RDX RSI RDI R8 R9 R10 R11 frame_size is_vreg_vec)
 from p"backend_analysis.dewy" import (LOC_SPILL LOC_CONST LOC_CONST64 LOC_SLOT LOC_NONE LOC_GLOBAL LOC_FCONST vloc vcval vsave vslot vgkind dbg_keep v_live v_start v_order v_order_n v_order_ready call_pos call_w loop_s loop_e)
 const INF_POS = 1 << 60
 let vspill:array<int64>=[]
@@ -52,6 +52,12 @@ let ra_cand_k_storage:array<int64>=[]
 let ra_on = true
 let ra_prio = true
 let ra_allow_rbp:bool=false
+let ra_allow_rdx:bool=false
+let ra_rdx_assigned:bool=false
+let ra_any_spill:bool=false
+let ra_vloc_save:array<int64>=[]
+let ra_rdx_op_tab:array<uint8>=[]
+let ra_rdx_tab_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
 let ra_no_loops:bool=false
 let ra_priority:bool=false
 let ra_st_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>)
@@ -59,7 +65,9 @@ let ra_st_n:XWord=0
 const callee_pool:array<int64>= [RBX  14  15  13  12  RBP]
 const is_callee:array<bool> = [false  false  false  true  false  true  false  false  false  false  false  false  true  true  true  true]
 const caller_pool:array<int64>= [R10  R11  R8  R9  RSI  RDI]
+const caller_pool_rdx:array<int64>= [R10  R11  R8  R9  RSI  RDI  RDX]
 const param_pref_pool:array<int64>= [RDI  RSI  R10  R11  R8  R9]
+const param_pref_pool_rdx:array<int64>= [RDI  RSI  RDX  R10  R8  R9]
 let save_list:array<int64>=[]
 let ra_expire_visits:XWord=0
 let ra_spill_visits:XWord=0
@@ -128,6 +136,8 @@ hint_op_init=():>void=>$unsafe {
     ] {
         hint_op_tab.push(hint_op(op))
         comm_op_tab.push(op =? 'add' or op =? 'mul' or op =? 'and_' or op =? 'or_' or op =? 'xor' or op =? 'fadd' or op =? 'fmul' or op =? 'fmin' or op =? 'fmax')
+        let rk:uint8=if op =? 'divs' or op =? 'divu' or op =? 'rems' or op =? 'remu' or op =? 'mulhs' or op =? 'mulhu' or op =? 'checked_mul' or op =? 'memeq' or op =? 'streq' or op =? 'findbyte' or op =? 'scanbytes' or op =? 'findb' or op =? 'copy' or op =? 'vop' or op =? 'vld' or op =? 'vst' or op =? 'vbin' or op =? 'vsplat' or op =? 'vzu' or op =? 'intr' or op =? 'syscall' or op =? 'callc' {uint8(1)} else if op =? 'load' {uint8(2)} else if op =? 'store' {uint8(3)} else if op =? 'select' {uint8(4)} else {uint8(0)}
+        ra_rdx_op_tab.push(rk)
     }
     if ra_op_layout.length =? 0 {ra_op_layout=ir_operand_layouts()}
     if callee_off.length <? 16 {callee_off.resize(16)}
@@ -144,6 +154,7 @@ hint_op_init=():>void=>$unsafe {
     ra_byreg_p=ra_byreg_storage.ptr
     ra_byreg8_p=ra_byreg8_storage.ptr
     ra_callee_off_p=callee_off.ptr
+    ra_rdx_tab_p=ra_rdx_op_tab.ptr
 }
 ra_materialize_starts=():>void=>$unsafe {
     let nc:XWord=XWord(xr_ir[0].code.length)
@@ -161,6 +172,96 @@ ra_materialize_starts=():>void=>$unsafe {
         i -= 1
     }
 }
+ra_reserve_rdx=(nc:XWord):>void=>$unsafe {
+    let code=xr_code
+    let rtab=ra_rdx_tab_p
+    let occupied=ra_occ.ptr as ptr<XWord>
+    let rdx_base:XWord=RDX * ra_words
+    let loc=vloc
+    loop p in [XWord(0)..nc) {
+        let ins=code + p
+        let rk=rtab[int64((ins as ptr<uint8>)[0])]
+        if rk =? uint8(0) {continue}
+        let pos1=p + 1
+        if rk =? uint8(1) {
+            occupied[rdx_base + (pos1 >> 6)] |= (XWord(1) << (pos1 & 63))
+        } else if rk =? uint8(2) {
+            if (XWord(ins[0].c) & 128) not=? 0 {
+                let ia=XWord(ins[0].a)
+                let ib=XWord(ins[0].b)
+                if (ia <? 0 or (loc[ia] <? 0 and loc[ia] not=? LOC_SPILL and loc[ia] not=? LOC_SLOT)) and (ib <? 0 or (loc[ib] <? 0 and loc[ib] not=? LOC_SPILL)) {
+                    let d=XWord(ins[0].dst)
+                    let p1=ra_next_real(pos1  nc)
+                    let e_r:XWord=if d >=? 0 and v_live[d].nuse =? 1 and XWord(v_live[d].last) =? p1 {p1 + 1} else {pos1}
+                    ra_take(RDX  pos1  e_r)
+                }
+            }
+        } else if rk =? uint8(3) {
+            if (XWord(ins[0].c) & 128) not=? 0 {
+                let ia=XWord(ins[0].a)
+                let id=XWord(ins[0].dst)
+                if (ia <? 0 or (loc[ia] <? 0 and loc[ia] not=? LOC_SPILL and loc[ia] not=? LOC_SLOT)) and (id <? 0 or (loc[id] <? 0 and loc[id] not=? LOC_SPILL)) {
+                    occupied[rdx_base + (pos1 >> 6)] |= (XWord(1) << (pos1 & 63))
+                }
+            }
+        } else {
+            let ia=XWord(ins[0].a)
+            let ib=XWord(ins[0].b)
+            if (ia <? 0 or (loc[ia] <? 0 and loc[ia] not=? LOC_SPILL)) and (ib <? 0 or (loc[ib] <? 0 and loc[ib] not=? LOC_SPILL)) {
+                occupied[rdx_base + (pos1 >> 6)] |= (XWord(1) << (pos1 & 63))
+            }
+        }
+    }
+}
+ra_rdx_conflict=():>bool=>$unsafe {
+    if not ra_rdx_assigned or not ra_any_spill {return false}
+    let nv:XWord=XWord(xr_ir[0].vtypes.length)
+    let occupied=ra_occ.ptr as ptr<XWord>
+    let rdx_base:XWord=RDX * ra_words
+    mem_set((ra_occ.ptr + rdx_base) as ptr<uint8> 0 ra_words * 8)
+    let loc=vloc
+    loop v in [XWord(0)..nv) {
+        if loc[v] =? RDX {
+            ra_take(RDX  live_start(v) + 1  XWord(v_live[v].last) + 1)
+        }
+    }
+    let nc:XWord=XWord(xr_ir[0].code.length)
+    let code=xr_code
+    let rtab=ra_rdx_tab_p
+    loop p in [XWord(0)..nc) {
+        let ins=code + p
+        let rk=rtab[int64((ins as ptr<uint8>)[0])]
+        if rk <? uint8(2) {continue}
+        let pos1=p + 1
+        if rk =? uint8(2) {
+            if (XWord(ins[0].c) & 128) not=? 0 {
+                let ia=XWord(ins[0].a)
+                let ib=XWord(ins[0].b)
+                if (ia <? 0 or (loc[ia] <? 0 and loc[ia] not=? LOC_SLOT)) and (ib <? 0 or loc[ib] <? 0) {
+                    let d=XWord(ins[0].dst)
+                    let p1=ra_next_real(pos1  nc)
+                    let e_r:XWord=if d >=? 0 and v_live[d].nuse =? 1 and XWord(v_live[d].last) =? p1 {p1 + 1} else {pos1}
+                    if not ra_free(RDX  pos1  e_r) {return true}
+                }
+            }
+        } else if rk =? uint8(3) {
+            if (XWord(ins[0].c) & 128) not=? 0 {
+                let ia=XWord(ins[0].a)
+                let id=XWord(ins[0].dst)
+                if (ia <? 0 or (loc[ia] <? 0 and loc[ia] not=? LOC_SLOT)) and (id <? 0 or loc[id] <? 0) {
+                    if (occupied[rdx_base + (pos1 >> 6)] & (XWord(1) << (pos1 & 63))) not=? 0 {return true}
+                }
+            }
+        } else {
+            let ia=XWord(ins[0].a)
+            let ib=XWord(ins[0].b)
+            if (ia <? 0 or loc[ia] <? 0) and (ib <? 0 or loc[ib] <? 0) {
+                if (occupied[rdx_base + (pos1 >> 6)] & (XWord(1) << (pos1 & 63))) not=? 0 {return true}
+            }
+        }
+    }
+    false
+}
 x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool=false no_loops:bool=false can_rsp:bool=false slot_temp_p:ptr<uint8>=$unsafe (uint64(0) as ptr<uint8>) slot_temp_n:XWord=0):>void=>$unsafe {
     if hint_op_tab.length =? 0 {hint_op_init()}
     xr_ir = input
@@ -173,6 +274,9 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     ra_st_p = slot_temp_p
     ra_st_n = slot_temp_n
     ra_allow_rbp = allow_rbp
+    ra_allow_rdx = false
+    ra_rdx_assigned = false
+    ra_any_spill = false
     ra_no_loops = no_loops
     ra_can_rsp = can_rsp
     ra_saved_mask = 0
@@ -180,7 +284,29 @@ x64_allocate=(input:ptr<IrFn> priority:bool debug:bool stats:bool allow_rbp:bool
     ra_any_tail = false
     if priority {
         if v_order_ready and not stats {ra_materialize_starts()}
+        ra_allow_rdx = ra_allow_rbp and not xr_debug
+        if ra_allow_rdx {
+            let nv:XWord=XWord(xr_ir[0].vtypes.length)
+            if nv >? 0 {
+                if ra_vloc_save.length <? nv {ra_vloc_save.resize(nv)}
+                mem_copy(ra_vloc_save.ptr as ptr<uint8> vloc as ptr<uint8> nv * 8)
+            }
+        }
         allocate_release()
+        if ra_allow_rdx and ra_rdx_conflict() {
+            let nv:XWord=XWord(xr_ir[0].vtypes.length)
+            if nv >? 0 {
+                mem_copy(vloc as ptr<uint8> ra_vloc_save.ptr as ptr<uint8> nv * 8)
+                mem_set(vsave as ptr<uint8> 0 nv)
+            }
+            ra_allow_rdx = false
+            ra_rdx_assigned = false
+            ra_any_spill = false
+            ra_saved_mask = 0
+            ra_use_spills = false
+            ra_any_tail = false
+            allocate_release()
+        }
     }
     else if ra_on and not debug and not stats and v_order_ready {
         allocate_fast()
@@ -1472,7 +1598,9 @@ ra_cmp_not_swallowed=(p0:XWord ins0:ptr<Ins>):>bool=>$unsafe {
 }
 allocate_release=():>void=>$unsafe {
     let xr_callee_pool=callee_pool.ptr as ptr<XWord>
-    let xr_caller_pool=caller_pool.ptr as ptr<XWord>
+    let xr_caller_pool=if ra_allow_rdx {caller_pool_rdx.ptr as ptr<XWord>} else {caller_pool.ptr as ptr<XWord>}
+    let xr_param_pref=if ra_allow_rdx {param_pref_pool_rdx.ptr as ptr<XWord>} else {param_pref_pool.ptr as ptr<XWord>}
+    let ncaller:XWord=if ra_allow_rdx {7} else {6}
     let saved_flags=is_callee.ptr
     let nv:XWord=XWord(xr_ir[0].vtypes.length)
     if callee_off.length <? 16 {callee_off.resize(16)}
@@ -1744,6 +1872,7 @@ allocate_release=():>void=>$unsafe {
             ra_take(0  live_start(rv) + 2  XWord(v_live[rv].last) + 1)
         }
     }
+    if ra_allow_rdx {ra_reserve_rdx(nc_rel)}
     if ra_placed_storage.length <? nv {ra_placed_storage.resize(nv)}
     let placed=ra_placed_storage.ptr
     if nv >? 0 {mem_set(placed as ptr<uint8> 0 nv)}
@@ -1860,13 +1989,13 @@ allocate_release=():>void=>$unsafe {
                     if xr_vtype(k) =? VI {ip += 1}
                 }
                 if ip <? 6 {
-                    let pr=param_pref_pool.ptr[ip]
+                    let pr=xr_param_pref[ip]
                     if pr not=? R10 and pr not=? R11 and ra_free(pr s e) {reg = pr}
                 }
             }
             if reg <? 0 {
                 # Reserve R10/R11 for Pass-2 short temporaries so they don't spill.
-                loop ri in [XWord(2)..XWord(6)) {
+                loop ri in [XWord(2)..ncaller) {
                     let r:XWord=xr_caller_pool[ri]
                     if ra_free(r s e) {
                         reg = r
@@ -1886,6 +2015,7 @@ allocate_release=():>void=>$unsafe {
         }
         if reg >=? 0 {
             vloc[v] = reg
+            if reg =? RDX {ra_rdx_assigned = true}
             placed[v] = true
             ra_take(reg s e)
             if saved_flags[reg] {
@@ -1896,7 +2026,7 @@ allocate_release=():>void=>$unsafe {
     }
     let active=ra_active_storage.ptr
     let byreg=ra_byreg_storage.ptr
-    let free:XWord=if ra_allow_rbp {0x7FFCFFE8} else {0x7FFCFFC8}
+    let free:XWord=(if ra_allow_rbp {0x7FFCFFE8} else {0x7FFCFFC8}) | (if ra_allow_rdx {4} else {0})
     loop r in [0..32) {
         byreg[r] = -1
     }
@@ -1940,24 +2070,63 @@ allocate_release=():>void=>$unsafe {
             let c:XWord=abs(cross[v])
             let caller_ok=c =? 0 or c <? v_live[v].weight
             let reg:XWord=-1
-            let h:XWord=hint_operand(v  pos)
-            if h >=? 0 {
-                let r:XWord=vloc[h]
-                if byreg[r] >=? 0 and active[byreg[r]] =? h {
-                    let ok=ra_free(r  s + 1  e)
-                    if r <? XMM and not saved_flags[r] and not caller_ok {
-                        ok = false
-                    }
-                    if r >=? XMM and not caller_ok {
-                        ok = false
-                    }
-                    if ok {
-                        reg = r
-                        nactive = ra_remove(active  byreg  nactive  reg)
+            let call_pref:XWord=-1
+            if ra_allow_rdx and c =? 0 and e >? s and v >=? np_rel and xr_vtype(v) =? VI {
+                let clp=e - 1
+                if clp <? nc_rel {
+                    let clins=xr_code + clp
+                    let clop=clins[0].op
+                    if clop =? 'call' or clop =? 'calli' or clop =? 'callc' {
+                        let ca=XWord(clins[0].a)
+                        let cb=XWord(clins[0].b)
+                        let args_p=xr_ir[0].args.ptr
+                        let ik:XWord=0
+                        loop k in [XWord(0)..cb) {
+                            let av=XWord(args_p[ca + k])
+                            if xr_vtype(av) =? VI {
+                                if av =? v {
+                                    if ik <? 6 and ik not=? 3 {
+                                        let pr:XWord=if ik =? 0 {RDI} else if ik =? 1 {RSI} else if ik =? 2 {RDX} else if ik =? 4 {R8} else {R9}
+                                        if (free & (1 << pr)) not=? 0 and ra_free(pr  s  e) {call_pref = pr}
+                                    }
+                                    break
+                                }
+                                ik += 1
+                                if ik >=? 6 {break}
+                            }
+                        }
+                        if call_pref <? 0 and clop =? 'calli' and XWord(clins[0].c) =? v {
+                            if (free & (1 << R11)) not=? 0 and ra_free(R11  s  e) {call_pref = R11}
+                        }
+                        if call_pref >=? 0 and pos <? nc_rel {
+                            let dop=(xr_code + pos)[0].op
+                            if dop =? 'load' or dop =? 'add' or dop =? 'sext8' or dop =? 'sext16' or dop =? 'sext32' or dop =? 'zext8' or dop =? 'zext16' or dop =? 'zext32' {
+                                reg = call_pref
+                            }
+                        }
                     }
                 }
-                else if placed[h] and (free & (1 << r)) not=? 0 and ra_free(r  s + 1  e) {
-                    reg = r
+            }
+            if reg <? 0 {
+                let h:XWord=hint_operand(v  pos)
+                if h >=? 0 {
+                    let r:XWord=vloc[h]
+                    if byreg[r] >=? 0 and active[byreg[r]] =? h {
+                        let ok=ra_free(r  s + 1  e)
+                        if r <? XMM and not saved_flags[r] and not caller_ok {
+                            ok = false
+                        }
+                        if r >=? XMM and not caller_ok {
+                            ok = false
+                        }
+                        if ok {
+                            reg = r
+                            nactive = ra_remove(active  byreg  nactive  reg)
+                        }
+                    }
+                    else if placed[h] and (free & (1 << r)) not=? 0 and ra_free(r  s + 1  e) {
+                        reg = r
+                    }
                 }
             }
             if reg <? 0 and e >? s {
@@ -2007,12 +2176,13 @@ allocate_release=():>void=>$unsafe {
                                 if xr_vtype(k) =? VI {ip += 1}
                             }
                             if ip <? 6 {
-                                let pr=param_pref_pool.ptr[ip]
+                                let pr=xr_param_pref[ip]
                                 if free & (1 << pr) not=? 0 and ra_free(pr s e) {reg = pr}
                             }
                         }
+                        if reg <? 0 and call_pref >=? 0 {reg = call_pref}
                         if reg <? 0 {
-                            loop ri in [XWord(0)..XWord(6)) {
+                            loop ri in [XWord(0)..ncaller) {
                                 let r:XWord=xr_caller_pool[ri]
                                 if free & (1 << r) not=? 0 and ra_free(r  s  e) {
                                     reg = r
@@ -2067,12 +2237,14 @@ allocate_release=():>void=>$unsafe {
                 if best >=? 0 {
                     reg = vloc[best]
                     vloc[best] = LOC_SPILL
+                    ra_any_spill = true
                     vsave[best] = false
                     nactive = ra_remove(active  byreg  nactive  reg)
                 }
             }
             if reg >=? 0 {
                 vloc[v] = reg
+                if reg =? RDX {ra_rdx_assigned = true}
                 vsave[v] = c >? 0 and (reg >=? XMM or not saved_flags[reg])
                 free &= ((1 << reg) xor -1)
                 byreg[reg] = nactive
@@ -2091,6 +2263,7 @@ allocate_release=():>void=>$unsafe {
             }
             else {
                 vloc[v] = LOC_SPILL
+                ra_any_spill = true
             }
             v = XWord(v_live[v].next_start)
         }
@@ -2151,7 +2324,7 @@ allocate_release=():>void=>$unsafe {
             let e=e0 + 1
             let reg:XWord=-1
             if not crosses {
-                loop ri in [XWord(0)..XWord(6)) {
+                loop ri in [XWord(0)..ncaller) {
                     let r:XWord=xr_caller_pool[ri]
                     if ra_free(r  s  e) {reg = r; break}
                 }
@@ -2170,6 +2343,7 @@ allocate_release=():>void=>$unsafe {
             }
             if reg >=? 0 {
                 vloc[bv] = reg
+                if reg =? RDX {ra_rdx_assigned = true}
                 v_live[bv].last = int32<overflow='wrap'>(e0)
                 ra_take(reg  s  e)
                 if saved_flags[reg] {callee_off.ptr[reg] = 1}

@@ -5,16 +5,18 @@ from p"types.jo" import (T_MATH_INT prune type_eq types)
 from p"@lib/core/str.jo" import (starts_with)
 from p"checker_module_lookup.dewy" import (module_lookup)
 from p"ast.jo" import (kids nodes shadowable_decls)
-from p"check.jo" import (cx game_lookup_ok globals locals own_consts syms universe)
+from p"check.jo" import (check_scopes ctxs cx demanded game_lookup_ok globals locals modules own_consts prelude_syms syms universe)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checker_binding_inputs.dewy" import (flatten_binding_leaves)
 from p"checker_expr.dewy" import (lookup)
-from p"checks_thin.dewy" import (decl_shadowable is_private prelude_module readonly_global resolve_binding_type)
+from p"checks_thin.dewy" import (decl_shadowable is_private lib_private prelude_module readonly_global resolve_binding_type)
 from p"type_ops.dewy" import (dt)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"source_queries.dewy" import (line_col pos_str)
 from p"util.jo" import (files intern name_of names pos_file pos_in_lib)
 from p"node_store.dewy" import (node_op)
+from p"checker_home_index.dewy" import (bound_in mod_name_sym use_home)
+from p"prelude_ops.dewy" import (pn_has_var)
 
 AssignmentDeclWord:type=int64<overflow='wrap'>
 let ad_ui_style:AssignmentDeclWord=0
@@ -49,17 +51,78 @@ assign_declares=(s:AssignmentDeclWord m:AssignmentDeclWord):>bool=>$unsafe {
     any_name
 }
 
+# Fast module-level lookup for assignment targets that avoids demanding non-global prelude units.
+ad_module_global_sym=(m:AssignmentDeclWord nm:AssignmentDeclWord):>AssignmentDeclWord=>$unsafe {
+    let not_demanded=nm >=? demanded.length or not demanded.ptr[nm]
+    if not_demanded {
+        let need_demand=pn_has_var(nm)
+        if not need_demand and (prelude_game_pending or prelude_std_pending) {
+            if ad_style_name(nm) {need_demand=true}
+            else {
+                let sp=((names.ptr as ptr<ptr<int64>>) + nm)[0]
+                if sp not=? (uint64(0) as ptr<int64>) and sp[1] >=? 2 and ((sp + 3) as ptr<uint8>)[0] =? b'_' and ((sp + 3) as ptr<uint8>)[1] =? b'_' {need_demand=true}
+            }
+        }
+        if not need_demand {
+            let is_pre=m >=? 0 and modules.ptr[m].is_prelude
+            let user=m >=? 0 and not is_pre
+            if m >=? 0 {
+                if is_pre {
+                    if nm <? prelude_syms.length {
+                        let s=AssignmentDeclWord(prelude_syms.ptr[nm])
+                        if s not=? 0 {return s}
+                    }
+                    return 0
+                }
+                let s0=AssignmentDeclWord(mod_name_sym(m nm))
+                if s0 not=? 0 {return s0}
+                if modules.ptr[m].uses.length >? 0 {
+                    let h=AssignmentDeclWord(use_home(m nm))
+                    if h >=? 0 and not is_private(nm) {
+                        let sh=AssignmentDeclWord(mod_name_sym(h nm))
+                        if sh not=? 0 {return sh}
+                    }
+                    if h =? -2 {
+                        let un=modules.ptr[m].uses.length
+                        let up=modules.ptr[m].uses.ptr
+                        let mptr=modules.ptr
+                        loop ui in [0..un) {
+                            let u=AssignmentDeclWord(up[ui])
+                            if mptr[u].is_prelude {
+                                if nm <? prelude_syms.length {
+                                    let s=AssignmentDeclWord(prelude_syms.ptr[nm])
+                                    if s not=? 0 and not lib_private(nm) {return s}
+                                }
+                            } else if bound_in(u nm) {
+                                let su=AssignmentDeclWord(mod_name_sym(u nm))
+                                if su not=? 0 and not is_private(nm) {return su}
+                            }
+                        }
+                    }
+                }
+            }
+            if not is_pre and nm <? prelude_syms.length {
+                let s=AssignmentDeclWord(prelude_syms.ptr[nm])
+                if s not=? 0 and (not user or not lib_private(nm)) {return s}
+            }
+            return 0
+        }
+    }
+    let gok=@game_lookup_ok
+    let prev=gok
+    if prelude_game_pending or prelude_std_pending {gok=ad_style_name(nm)}
+    let s=AssignmentDeclWord(module_lookup(m nm))
+    gok=prev
+    s
+}
+
 # (at the top level: the module's own variables, and those of the modules it `use`s and of the
 # library, as in a function: `ui_style = ...` there changes the library's, not a new one)
 # Another module's __ name (its own state) is not changed so: the line makes one of this module's
 # (and in the library, whose modules share their names, it is an error to have two)
 name_assignable=(nm:AssignmentDeclWord m:AssignmentDeclWord):>bool=>$unsafe {
     if m <? 0 {return var_visible(nm)}
-    let gok=@game_lookup_ok
-    let prev=gok
-    if prelude_game_pending or prelude_std_pending {gok=ad_style_name(nm)}
-    let s=module_lookup(m nm)
-    gok=prev
+    let s=ad_module_global_sym(m nm)
     if s =? 0 or syms.ptr[s].kind not=? 'global' {return false}
     let g=AssignmentDeclWord(syms.ptr[s].ref)
     if globals.ptr[g].mod not=? m and shadowable_const(s) {return false}
@@ -76,11 +139,19 @@ shadowable_const=(s:AssignmentDeclWord):>bool=>$unsafe {
 
 # is there a variable of this name in scope (assigning to it changes it)?
 var_visible=(nm:AssignmentDeclWord):>bool=>$unsafe {
-    let gok=@game_lookup_ok
-    let prev=gok
-    if prelude_game_pending or prelude_std_pending {gok=ad_style_name(nm)}
-    let s=lookup(nm)
-    gok=prev
+    let c=cx
+    let floor:AssignmentDeclWord=if c >=? 0 {AssignmentDeclWord(ctxs.ptr[c].floor)} else {0}
+    if nm <? check_scopes.top.length {
+        let packed=AssignmentDeclWord(check_scopes.top.ptr[nm])
+        if (packed >> 32) >=? floor {
+            let s=packed & 0xFFFFFFFF
+            if s =? 0 {return false}
+            let kind=syms.ptr[s].kind
+            return kind =? 'local' or (kind =? 'global' and not shadowable_const(s))
+        }
+    }
+    let m:AssignmentDeclWord=if c >=? 0 {AssignmentDeclWord(ctxs.ptr[c].mod)} else {-1}
+    let s=ad_module_global_sym(m nm)
     if s =? 0 {return false}
     let kind=syms.ptr[s].kind
     kind =? 'local' or (kind =? 'global' and not shadowable_const(s))
