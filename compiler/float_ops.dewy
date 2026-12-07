@@ -361,7 +361,7 @@ ff_get=(n:FloatWord):>FR=>$unsafe {
     }
     # (a global, a variable of the function around this one, a loop's element, a variable
     # written through a reference or by a closure: what it holds may come from outside)
-    if n >? 0 and nodes.ptr[n].kind =? 'ident' and ff_float(n) and (nodes.ptr[n].aux =? int32(2) or nodes.ptr[n].aux =? int32(1)) {return ff_enter()}
+    if n >? 0 and nodes.ptr[n].kind =? 'ident' and ff_float_or_opt(ntype(n)) and (nodes.ptr[n].aux =? int32(2) or nodes.ptr[n].aux =? int32(1)) {return ff_enter()}
     ff_top()
 }
 # (a float, or an optional one: its value, once present, is followed the same way)
@@ -793,7 +793,91 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         ff_forget_assigned(n)
         return ff_hull(a b)
     }
-    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' or k =? 'match_' or k =? 'iflet' or k =? 'arm' {
+    if k =? 'unwrap' or k =? 'narrow' {
+        let a=FloatWord(nodes.ptr[n].a)
+        let r=ff_eval(a)
+        if ff_float_or_opt(t) {return if ff_float_or_opt(ntype(a)) {r} else {ff_enter()}}
+        return ff_top()
+    }
+    if k =? 'iflet' {
+        let src=ff_eval(FloatWord(nodes.ptr[n].a))
+        let before=ff_env
+        let l=FloatWord(nodes.ptr[n].sym)
+        if l >? 0 and ff_tracked(l) and ff_float_or_opt(FloatWord(locals.ptr[l].type)) {
+            ff_env[l]=if ff_float_or_opt(ntype(FloatWord(nodes.ptr[n].a))) {src} else {ff_enter()}
+        }
+        let y=ff_eval(FloatWord(nodes.ptr[n].b))
+        let after_yes=ff_env
+        ff_env=before
+        if nodes.ptr[n].c =? 0 {
+            if not ff_diverges(FloatWord(nodes.ptr[n].b)) {ff_join(after_yes)}
+            return ff_top()
+        }
+        let z=ff_eval(FloatWord(nodes.ptr[n].c))
+        if ff_diverges(FloatWord(nodes.ptr[n].b)) {return z}
+        if ff_diverges(FloatWord(nodes.ptr[n].c)) {
+            ff_env=after_yes
+            return y
+        }
+        ff_join(after_yes)
+        return ff_hull(y z)
+    }
+    if k =? 'match_' {
+        let sv=ff_eval(FloatWord(nodes.ptr[n].a))
+        let hidden=FloatWord(nodes.ptr[n].sym)
+        let before=ff_env
+        if hidden >? 0 and ff_tracked(hidden) and ff_float_or_opt(FloatWord(locals.ptr[hidden].type)) {before[hidden]=sv}
+        let has_val=false
+        let val=ff_top()
+        let has_env=false
+        let joined_env=dict<int64 FR>()
+        let has_wild=false
+        loop arm in kids(n) {
+            ff_env=before
+            if nodes.ptr[arm].a not=? 0 {ff_eval(FloatWord(nodes.ptr[arm].a));}
+            if nodes.ptr[arm].c not=? 0 {ff_eval(FloatWord(nodes.ptr[arm].c));}
+            loop p in kids(arm) {
+                if nodes.ptr[p].kind =? 'pwild' {has_wild=true}
+                else {ff_eval(p);}
+            }
+            let body=FloatWord(nodes.ptr[arm].b)
+            let ar=ff_eval(body)
+            if not ff_diverges(body) {
+                if not has_val {
+                    val=ar
+                    has_val=true
+                }
+                else {val=ff_hull(val ar)}
+                if not has_env {
+                    joined_env=ff_env
+                    has_env=true
+                }
+                else {
+                    ff_join(joined_env)
+                    joined_env=ff_env
+                }
+            }
+        }
+        if not ff_float_or_opt(t) and not has_wild {
+            if has_env {
+                ff_env=before
+                ff_join(joined_env)
+                joined_env=ff_env
+            }
+            else {
+                joined_env=before
+                has_env=true
+            }
+        }
+        if has_env {
+            if hidden >? 0 {joined_env.remove(hidden);}
+            ff_env=joined_env
+        }
+        else {ff_env=before}
+        if has_val {return val}
+        return ff_top()
+    }
+    if k =? 'and_' or k =? 'or_' or k =? 'coalesce' or k =? 'arm' {
         # (evaluated on some paths only: what they assign is unknown after them)
         ff_forget_assigned(n)
         ff_children(n)
@@ -879,12 +963,17 @@ ff_forget_assigned=(n:FloatWord):>void=>$unsafe {
         loop c in kids(n) {ff_forget_assigned(c)}
     }
 }
-# After an if: each local keeps the hull of its bounds on both paths.
+# After an if or match: each local keeps the hull of its bounds on all paths.
 ff_join=(other:dict<int64 FR>):>void=>{
     let joined=dict<int64 FR>()
+    let top=ff_top()
     loop [l r] in ff_env {
         let o=other.get(l)
         if o not=? none {joined[l]=ff_hull(r o)}
+        else if l <? (FloatWord(1) << 32) and (r.nan or ff_may_inf(r)) {joined[l]=ff_hull(r top)}
+    }
+    loop [l o] in other {
+        if not ff_env.has(l) and l <? (FloatWord(1) << 32) and (o.nan or ff_may_inf(o)) {joined[l]=ff_hull(top o)}
     }
     ff_env=joined
 }
@@ -1283,7 +1372,11 @@ ff_walk=(f:FloatWord):>void=>$unsafe {
     let decl=FloatWord(fns.ptr[f].decl)
     let entering=fns.ptr[f].kind =? int32(FK_LAMBDA) or ff_scope_decl(decl f) =? 0 or ff_indirect.has(decl)
     loop l in fns.ptr[f].params {
-        if ff_tracked(l) and FloatWord(locals.ptr[l].type) >? 0 and is_float(FloatWord(locals.ptr[l].type)) {ff_env[l]=if entering {ff_enter()} else {ff_top()}}
+        if ff_tracked(l) and FloatWord(locals.ptr[l].type) >? 0 {
+            let lt=FloatWord(locals.ptr[l].type)
+            if is_float(lt) {ff_env[l]=if entering {ff_enter()} else {ff_top()}}
+            else if ff_float_or_opt(lt) {ff_env[l]=ff_enter()}
+        }
     }
     let r=ff_eval(body)
     # (the value an expression body gives: returned)
@@ -1291,7 +1384,11 @@ ff_walk=(f:FloatWord):>void=>$unsafe {
     if nodes.ptr[body].kind =? 'block' {
         tail=0
         let m=nkids(body)
-        if nodes.ptr[body].aux not=? 0 and m >? 0 and nodes.ptr[kid(body m - 1)].kind =? 'exprstmt' {tail=FloatWord(nodes.ptr[kid(body m - 1)].a)}
+        if nodes.ptr[body].aux not=? 0 and m >? 0 {
+            let last=kid(body m - 1)
+            if nodes.ptr[last].kind =? 'exprstmt' {tail=FloatWord(nodes.ptr[last].a)}
+            else {tail=last}
+        }
     }
     if tail not=? 0 and ff_float(tail) and FloatWord(fns.ptr[f].ret) >? 0 and is_float(prune(FloatWord(fns.ptr[f].ret))) {ff_use(tail r);}
 }
