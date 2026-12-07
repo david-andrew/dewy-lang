@@ -313,9 +313,16 @@ trail_sig=(k:IdeDeclWord):>string=>$unsafe {
 ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
     let dewy=ends_with(ide_doc ".dewy")
     let d=IdeDeclWord(fns.ptr[f].decl)
+    let method=dewy and fns.ptr[f].ptypes.length >? 0 and nkids(d) >? 0 and starts_with(name_of(IdeDeclWord(nodes.ptr[kid(d 0)].name)) "$self")
+    let start:IdeDeclWord=if method {1} else {0}
     let s="("
-    loop i in [0..fns.ptr[f].ptypes.length) {
-        if i >? 0 {s=if dewy {"{s} "} else {"{s}, "}}
+    if method {
+        let shown=name_of(IdeDeclWord(nodes.ptr[d].name))
+        if starts_with(shown "__") and ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)) not=? 0 {shown=name_of(ide_dewy_alt(IdeDeclWord(nodes.ptr[d].name)))}
+        s="{ide_type_str(zonk(fns.ptr[f].ptypes[0]))}.{shown}=("
+    }
+    loop i in [start..fns.ptr[f].ptypes.length) {
+        if i >? start {s=if dewy {"{s} "} else {"{s}, "}}
         # (a rest parameter as written, `...dims:int64`: its element type, not the array it gathers)
         let kinds=if dewy {dewy_param_kinds.get(d) ?? []} else {[]}
         let rest=i <? kinds.length and kinds[i] =? 3
@@ -324,7 +331,9 @@ ide_fn_sig=(f:IdeDeclWord):>string=>$unsafe {
         if i <? nkids(d) {
             if has_flag(kid(d i) NF_MUT) {s=if dewy {"{s}@"} else {"{s}mut "}}
             if rest {s="{s}..."}
-            s="{s}{name_of(IdeDeclWord(nodes.ptr[kid(d i)].name))}:"
+            let pn=name_of(IdeDeclWord(nodes.ptr[kid(d i)].name))
+            if dewy and starts_with(pn "$parameter") {pn="_"}
+            s="{s}{pn}:"
             if not dewy {s="{s} "}
         }
         s="{s}{ide_type_str(pt)}"

@@ -14,7 +14,7 @@ from p"lexer_helpers.dewy" import (is_ident_char)
 from p"lsp.jo" import (Decl Diag Hit Item Ref Result SemTok Use docs empty_main lsp_stop no_items root_lib sy_container sy_dewy sy_ok ws_files)
 from p"lsp_drive.dewy" import (run_child)
 from p"lsp_fixes.dewy" import (split_pos take_lines)
-from p"lsp_forms.dewy" import (CallSays apply_type_args form_fit want_of)
+from p"lsp_forms.dewy" import (CallSays apply_type_args form_fit is_method_sig want_of)
 from p"lsp_symbols.dewy" import (symbol_escape_start symbol_items)
 from p"lsp_handlers.dewy" import (blank_out block_end comp_kind comp_words dewy_ends_op has_word line_starts_of refresh sem_type sym_json unmap_off wide_of ws_ensure_scanned)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in in_comment_or_str jpath jpos jstr lpos_of lsp_input_ready lsp_reply open_doc_at req_off text_of text_params_doc)
@@ -449,7 +449,26 @@ sig_params=(label:string dewy:bool):>[array<string> array<string> array<string>]
     let ps:array<string>=[]
     let names:array<string>=[]
     let texts:array<string>=[]
-    let a=find_byte(label b'(')
+    let search_from:LspRequestWord=0
+    if dewy {
+        let lb=label as array<uint8>
+        let d0:LspRequestWord=0
+        loop k in [0..lb.length) {
+            let c=lb[k]
+            let next=if k + 1 <? lb.length {lb[k + 1]} else {b' '}
+            let prev=if k >? 0 {lb[k - 1]} else {b' '}
+            let cmp=(c =? b'<' or c =? b'>') and (next =? b'?' or next =? b'=')
+            if cmp {}
+            else if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' {d0 += 1}
+            else if (c =? b')' or c =? b']' or c =? b'}' or (c =? b'>' and prev not=? b':' and prev not=? b'=')) and d0 >? 0 {d0 -= 1}
+            else if d0 =? 0 and c =? b'=' and next not=? b'?' and next not=? b'>' {
+                search_from=k + 1
+                break
+            }
+        }
+    }
+    let a=find_byte(label b'(' search_from)
+    if a <? 0 {a=find_byte(label b'(')}
     if a <? 0 {return [ps names texts]}
     let lm=str_mask(label (label as array<uint8>).length)
     let k=a + 1
@@ -601,10 +620,15 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if (dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0) and fl.length <? 4 {return lsp_reply(id "null")}
     let label=dc.snippet
     # (the instance used here, as hover shows it: its parameters' types)
-    if dewy and starts_with(h.ref.info "(") {
-        let shown=dc.name
-        if (shown as array<uint8>).length =? 0 {shown=__str_slice(text s e)}
-        label="{shown_name(shown true)}={h.ref.info}"
+    if dewy and (h.ref.info as array<uint8>).length >? 0 {
+        if starts_with(h.ref.info "(") {
+            let shown=dc.name
+            if (shown as array<uint8>).length =? 0 {shown=__str_slice(text s e)}
+            label="{shown_name(shown true)}={h.ref.info}"
+        }
+        else if byte_find(h.ref.info "=(") >=? 0 {
+            label=h.ref.info
+        }
     }
     # (every form of a family, in order: the one the call resolves to as it is used there)
     let labels:array<string>=[label]
@@ -632,31 +656,35 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
             }
         }
     }
-    # x.f(a): the receiver is the first argument (m.f(a) of a module m is not)
-    let active=commas
+    # x.f(a): the receiver is the first argument for free functions (m.f(a) of a module m, or a
+    # record method `Type.f=(...)` whose receiver is before the dot, is not)
+    let base_active=commas
     let named=""
     if dewy {
         let ai=dewy_arg_at(text m i + 1 off)
-        active=ai[0]
+        base_active=ai[0]
         named=ai[1]
     }
+    let has_recv=false
     if s >? 0 and (text as array<uint8>)[s - 1] =? b'.' {
-        active += 1
+        has_recv=true
         let rs=name_start(text s - 1)
         if rs <? s - 1 {
             let rh=ref_at(d rs)
-            if rh.found and starts_with(rh.ref.info "module ") {active -= 1}
+            if rh.found and starts_with(rh.ref.info "module ") {has_recv=false}
         }
     }
     # (the forms that can take explicit type arguments, when the call gives them; first the one that
     # fits best: its parameters reach the argument typed, and its result matches the annotation the
     # call is assigned to; of those, the one the call resolves to)
-    let says=CallSays(typed=typed args=active + 1 whole=false want=if dewy {want_of(text s)} else {""})
+    let want_t=if dewy {want_of(text s)} else {""}
     let fit:array<int64>=[]
     let shown:array<int64>=[]
     loop k in [0..labels.length) {
+        let k_active=base_active + (if has_recv and not (dewy and is_method_sig(labels[k])) {1} else {0})
         let n=sig_params(labels[k] dewy)[0].length
-        let f=if dewy {form_fit(labels[k] declared[k] says)} else if active <? n or active =? 0 and n =? 0 {1} else {-1}
+        let says=CallSays(typed=typed args=k_active + 1 whole=false want=want_t)
+        let f=if dewy {form_fit(labels[k] declared[k] says)} else if k_active <? n or k_active =? 0 and n =? 0 {1} else {-1}
         if dewy and typed and labels.length >? 1 and f <? 0 and form_fit(labels[k] declared[k] CallSays(typed=true args=(-1) whole=false want="")) <? 0 {continue}
         fit.push(f)
         shown.push(k)
@@ -672,13 +700,13 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
         if fit[q] >? fit[pick] or fit[q] =? fit[pick] and shown[q] =? resolved {pick=q}
     }
     let sigs:array<string>=[]
-    let shown_active:LspRequestWord=active
+    let shown_active:LspRequestWord=base_active
     loop q in [0..shown.length) {
         let k=shown[q]
         let lb=labels[k]
         let sp=sig_params(lb dewy)
         let ps=sp[0]
-        let act=active
+        let act=base_active + (if has_recv and not (dewy and is_method_sig(lb)) {1} else {0})
         if (named as array<uint8>).length >? 0 {
             let i=sp[1].index_of(named) ?? (-1)
             if i >=? 0 {act=i}

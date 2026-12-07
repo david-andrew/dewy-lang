@@ -176,10 +176,27 @@ ide_default_text=(param:IdeIndexWord):>string=>$unsafe {
 }
 ide_op_char=(c:uint8):>bool=>c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'&' or c =? b'|' or c =? b'^' or c =? b'~' or c =? b'?'
 ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
+    let method=nkids(d) >? 0 and starts_with(name_of(IdeIndexWord(nodes.ptr[kid(d 0)].name)) "$self")
+    let recv=""
+    let recv_tparams:array<string>=[]
+    if method {
+        let rt=IdeIndexWord(nodes.ptr[kid(d 0)].a)
+        if rt not=? 0 {
+            recv=ide_dewy_type_node(rt)
+            if nodes.ptr[rt].kind =? 'tname' {
+                loop c in kids(rt) {
+                    if nodes.ptr[c].kind =? 'tname' {recv_tparams.push(name_of(IdeIndexWord(nodes.ptr[c].name)))}
+                }
+            }
+        }
+    }
+    let start:IdeIndexWord=if method {1} else {0}
     let params:array<string>=[]
     let pkinds=dewy_param_kinds.get(d) ?? []
-    loop i in 0.. and param in kids(d) {
+    loop i in [start..nkids(d)) {
+        let param=kid(d i)
         let text=name_of(IdeIndexWord(nodes.ptr[param].name))
+        if starts_with(text "$parameter") {text="_"}
         if has_flag(param NF_MUT) {text="@{text}"}
         # (a rest parameter as written, `...dims:int64`: its element type, not the array it gathers)
         let rest=i <? pkinds.length and pkinds[i] =? 3
@@ -193,12 +210,16 @@ ide_dewy_fn_header=(d:IdeIndexWord):>string=>$unsafe {
         params.push(text)
     }
     let generics:array<string>=[]
-    loop param in kids2(d) {generics.push(name_of(IdeIndexWord(nodes.ptr[param].name)))}
+    loop param in kids2(d) {
+        let gn=name_of(IdeIndexWord(nodes.ptr[param].name))
+        if not (method and recv_tparams.contains(gn)) {generics.push(gn)}
+    }
     let prefix=""
     if generics.length >? 0 {prefix="<{generics.join(" ")}>"}
     let shown=name_of(IdeIndexWord(nodes.ptr[d].name))
     if starts_with(shown "__") and ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)) not=? 0 {shown=name_of(ide_dewy_alt(IdeIndexWord(nodes.ptr[d].name)))}
-    let text="{shown}={prefix}({params.join(" ")})"
+    let head=if method and (recv as array<uint8>).length >? 0 {"{recv}.{shown}"} else {shown}
+    let text="{head}={prefix}({params.join(" ")})"
     if nodes.ptr[d].a not=? 0 {text="{text}:>{ide_dewy_type_node(IdeIndexWord(nodes.ptr[d].a))}"} else if has_flag(d NF_VOID) {text="{text}:>void"}
     text
 }

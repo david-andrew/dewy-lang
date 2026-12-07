@@ -8,7 +8,7 @@ from p"ide_text.dewy" import (ide_params_end)
 from p"json_doc.dewy" import (json_quote)
 from p"lexer_helpers.dewy" import (is_ident_char)
 from p"lsp.jo" import (Diag Hit Ref Result docs empty_main sy_dewy sy_ls sy_text)
-from p"lsp_forms.dewy" import (call_says form_fit)
+from p"lsp_forms.dewy" import (call_says form_fit is_method_sig)
 from p"lsp_handlers.dewy" import (dewy_ends_op kind_name line_of line_starts_of map_off)
 from p"lsp_ops.dewy" import (dewy_op_byte dewy_op_word ensure_checked file_in jget jint jitems jpath jpos jstr lpos_of lsp_notify lsp_reply req_off text_of text_params_doc uri_of users_dirty)
 
@@ -162,7 +162,7 @@ on_hover=(id:LspTextWord params:LspTextWord):>int64=>{
         doc=dc.doc
         let k=dc.kind
         if k =? IK_FN and (x.info as array<uint8>).length >? 0 and ends_with(docs[d].path ".dewy") {
-            code="{shown_name(dc.name true)}={x.info}"
+            code=if starts_with(x.info "(") {"{shown_name(dc.name true)}={x.info}"} else {x.info}
         }
         else if k =? IK_FN and (x.info as array<uint8>).length >? 0 {
             # the types it was used with (the result's when inferred; generic parameters')
@@ -219,10 +219,14 @@ forms_fitting=(d:LspTextWord off:LspTextWord forms:array<string> shown:LspTextWo
         let rh=ref_at(d name_start(text s - 1))
         receiver=not (rh.found and starts_with(rh.ref.info "module "))
     }
-    let says=call_says(text s e receiver)
-    if says.args <? 0 and not says.typed {return []}
+    let says_recv=call_says(text s e receiver)
+    let says_plain=if receiver {call_says(text s e false)} else {says_recv}
+    if says_recv.args <? 0 and not says_recv.typed {return []}
     let keep:array<bool>=[]
-    loop k in [0..forms.length // 2) {keep.push(k =? shown or form_fit(forms[2 * k] forms[2 * k] says) >=? 0)}
+    loop k in [0..forms.length // 2) {
+        let form_says=if receiver and is_method_sig(forms[2 * k]) {says_plain} else {says_recv}
+        keep.push(k =? shown or form_fit(forms[2 * k] forms[2 * k] form_says) >=? 0)
+    }
     keep
 }
 # A family's forms other than the one shown (form; -1: all of them), each after its own

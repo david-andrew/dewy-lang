@@ -112,11 +112,32 @@ want_of=(text:string s0:LspFormWord):>string=>{
     }
     ""
 }
+# Whether a Dewy signature label is a record method (`Type.name=(...)`), whose receiver
+# is already shown before the dot rather than as parameter 0 inside `(...)`.
+is_method_sig=(label:string):>bool=>{
+    let b=label as array<uint8>
+    let depth:LspFormWord=0
+    let saw_dot=false
+    loop k in [0..b.length) {
+        let c=b[k]
+        let next=if k + 1 <? b.length {b[k + 1]} else {b' '}
+        let prev=if k >? 0 {b[k - 1]} else {b' '}
+        let cmp=(c =? b'<' or c =? b'>') and (next =? b'?' or next =? b'=')
+        if cmp {}
+        else if c =? b'(' or c =? b'[' or c =? b'\{' or c =? b'<' {depth += 1}
+        else if (c =? b')' or c =? b']' or c =? b'}' or (c =? b'>' and prev not=? b':' and prev not=? b'=')) and depth >? 0 {depth -= 1}
+        else if depth =? 0 {
+            if c =? b'.' {saw_dot=true}
+            else if c =? b'=' and next not=? b'?' and next not=? b'>' {return saw_dot}
+        }
+    }
+    false
+}
 # How well form label fits a call (declared: the form as declared, before a call's types are put
 # in): -1 when it cannot take it; otherwise higher the better its result matches the annotation.
 form_fit=(label:string declared:string says:CallSays):>int64=>{
     let lt=byte_find(declared "=<")
-    let open=byte_find(declared "(")
+    let open=byte_find(declared "(" max(0 lt))
     let generic=lt >=? 0 and open >? lt
     if says.typed and not generic {return -1}
     let texts=sig_params(label true)[2]
@@ -229,7 +250,7 @@ split_type_args=(text:string):>array<string>=>{
 # with `0|1` -> `zeros=(n:int64):>array<0 | 1>`). Leaves non-matching forms unchanged. O(label).
 apply_type_args=(label:string targs_text:string):>string=>{
     let lt=byte_find(label "=<")
-    let open=byte_find(label "(")
+    let open=byte_find(label "(" max(0 lt))
     if lt <? 0 or open <=? lt + 2 or (label as array<uint8>)[open - 1] not=? b'>' {return label}
     let tparams:array<string>=[]
     loop p in split(trim(__str_slice(label lt + 2 open - 1)) " ") {
