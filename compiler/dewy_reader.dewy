@@ -3204,6 +3204,24 @@ rd_dc_comma_names=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
     (((k >? at) and (reader_ctx.tokens[k].kind =? 'identifier')) and (reader_ctx.tokens[(int64<overflow='wrap'>(k) + 1)].symbol =? 'kw_in'))
 }
 
+# `loop frame:int64 in [0..400)` or `loop @x:int64 in xs`: typed loop binder before `in`. O(header).
+rd_dc_typed_loop_name=(@reader_ctx:ParserContext at:int64):>bool=>$unsafe {
+    if reader_ctx.tokens[at].kind not=? 'identifier' or reader_ctx.tokens[at].symbol not=? 'none' {return false}
+    if reader_ctx.tokens[int64<overflow='wrap'>(at) + 1].symbol not=? 'colon' {return false}
+    let k:int64=int64<overflow='wrap'>(at) + 2
+    let depth:int64=0
+    loop k <? reader_ctx.tokens.length {
+        let tok:DewyLexeme=reader_ctx.tokens[k]
+        if tok.kind =? 'eof' or (depth =? 0 and (tok.newline or tok.symbol =? 'lbrace')) {return false}
+        let s:DewyToken=tok.symbol
+        if depth =? 0 and s =? 'kw_in' {return k >? int64<overflow='wrap'>(at) + 2}
+        if s =? 'lparen' or s =? 'lbrack' or s =? 'langle' {depth = int64<overflow='wrap'>(depth) + 1}
+        else if (s =? 'rparen' or s =? 'rbrack' or s =? 'rangle') and depth >? 0 {depth = int64<overflow='wrap'>(depth) - 1}
+        k = int64<overflow='wrap'>(k) + 1
+    }
+    false
+}
+
 rd_dc_comma_text=():>string=>$unsafe {
     "Dewy separates arguments, parameters and elements with spaces, not commas: `add(1 2)`, `(a:int64 b:int64) => ...`, `[1 2 3]` (a comma steps a range, as in `[0,2..10]`)"
 }
@@ -8079,6 +8097,12 @@ rd_dc_head_term=(@reader_ctx:ParserContext @reader_nodes:array<Node>):>int64=>$u
         # (`loop k, v in pairs`: dw_loop_head's mistake, at once)
         if (reader_ctx.flags.report_now and rd_dc_comma_names(@reader_ctx at)) {
             return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[at].start) "several loop names go in brackets: `loop [key value] in pairs \{ ... }`")
+        }
+        # (`loop frame:int64 in [0..400)`: loop binders take their type from the source)
+        if (reader_ctx.flags.report_now and rd_dc_typed_loop_name(@reader_ctx at)) {
+            let nm:string=rd_name_of(@reader_ctx int64<overflow='wrap'>(reader_ctx.tokens[at].name))
+            let bind_form:string=if place {"@{nm}"} else {nm}
+            return rd_dc_fail_now(@reader_ctx rd_mkpos(reader_ctx.file reader_ctx.tokens[int64<overflow='wrap'>(at) + 1].start) "loop bindings do not take a `:type` annotation; they take their type from the source: write `loop {bind_form} in source \{ ... }` (or type the range endpoints, e.g. `[int64(0)..n)`)")
         }
         let saved_head:int64=reader_ctx.reader.dc_head_depth
         reader_ctx.reader.dc_head_depth = (int64<overflow='wrap'>(reader_ctx.depth) + 1)
