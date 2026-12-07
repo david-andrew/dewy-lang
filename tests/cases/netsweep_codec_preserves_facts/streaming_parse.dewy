@@ -1,0 +1,68 @@
+# modes: native native-release
+import net
+
+FrameMsg:type = [kind:string body:string]
+
+take_line = (@buf:array<uint8>):>string | none => {
+    let nl = buf.index_of(uint8(10))
+    if nl is? Missing return none
+    let line = buf[..nl) as string ?? ""
+    buf = buf[nl + 1..]
+    line
+}
+
+encode_frame = (payload:string):>array<uint8> => {
+    let body = bytes(payload)
+    let n = body.length
+    let out:array<uint8> = [
+        uint8((n >> 24) & 255)
+        uint8((n >> 16) & 255)
+        uint8((n >> 8) & 255)
+        uint8(n & 255)
+    ]
+    out.extend(body)
+    out
+}
+
+try_pop_frame = (@buf:array<uint8>):>string | none => {
+    if buf.length <? 4 return none
+    let n:int64 = (int64(buf[0]) << 24) | (int64(buf[1]) << 16) | (int64(buf[2]) << 8) | int64(buf[3])
+    if n >? 65536 return none
+    if buf.length <? 4 + n return none
+    let payload = buf[4..4 + n) as string ?? ""
+    let _ = to_json(FrameMsg["frame" payload])
+    let _ = parse_json(r'{"ok":true}')
+    buf = buf[4 + n..]
+    payload
+}
+
+main = ():>void | net.NetError | Canceled => {
+    let l = net.tcp_listen(0) or_throw
+    defer net.tcp_close(l)
+    let port = l.port
+    let out_lines:array<string> = []
+    let out_frame = ""
+
+    concurrent {
+        spawn {
+            let p = net.tcp_accept(l) or_throw
+            defer net.tcp_close(p)
+            net.tcp_send(p "first\nsecond\n") or_throw
+            net.tcp_send(p encode_frame("binary-ok")) or_throw
+        }
+        let c = net.tcp_connect("127.0.0.1" port) or_throw
+        defer net.tcp_close(c)
+        let buf:array<uint8> = []
+        loop true {
+            let got = net.tcp_receive(c) or_throw<net.NetError | Canceled>
+            if got is? none break
+            buf.extend(got)
+        }
+        loop i in [0..2) {
+            let line = take_line(@buf)
+            if line isnt? none { out_lines.push(line) }
+        }
+        out_frame = try_pop_frame(@buf) ?? ""
+    }
+    printl"codec lines={out_lines.length}:{out_lines.join(",")} frame={out_frame}"
+}

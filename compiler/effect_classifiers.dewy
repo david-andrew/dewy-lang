@@ -3,7 +3,7 @@ from p"numeric_library_types.dewy" import (is_nd)
 
 from p"effect_library.jo" import (EffectClass effect_class_cache effect_class_text)
 from p"check.jo" import (LF_MUTPARAM fns locals)
-from p"types.jo" import (T_MATH_INT T_STR T_U8 T_VOID prune struct_targ types)
+from p"types.jo" import (T_INT T_MATH_INT T_STR T_U8 T_VOID prune struct_targ types)
 from p"util.jo" import (files lib_root name_of pos_file)
 from p"checks_thin_expr.dewy" import (is_fn_type is_map_type nd_elem)
 from p"ast.jo" import (nodes)
@@ -117,7 +117,7 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         # (a string loop's cursor: it reads the text snapshot and moves only its own `@` cursor, so a
         # loop over text keeps its function's `@` parameters; valid text never fails the cursor's step)
         if name =? "__dewy_grapheme_done" {return EffectClass.reads}
-        if name =? "__dewy_grapheme_iter" or name =? "__dewy_grapheme_value" {return EffectClass.allocates}
+        if name =? "__dewy_grapheme_iter" or name =? "__dewy_grapheme_value" or name =? "__dewy_decode_utf8" {return EffectClass.allocates}
         # (a search from a grapheme position fails for a negative one)
         if name =? "__dewy_find" or name =? "__dewy_rfind" {return if fns.ptr[g].params.length =? 2 {EffectClass.allocates} else {EffectClass.allocates_panics}}
         if name =? "__dewy_string_index" or name =? "__dewy_string_slice" {return EffectClass.allocates_panics}
@@ -172,6 +172,20 @@ effect_library_classify=(g:ClassWord):>EffectClass=>$unsafe {
         return EffectClass.allocates_panics
     # (`set"..."`: a fresh set of the text's graphemes, as a character class
     # collects them; it writes only its own result)
+    }
+    if file =? "/std/json.jo" {
+        if name =? "parse_json" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {
+            effect_class_text[g] = true;
+            return EffectClass.allocates_panics
+        }
+        if name =? "to_json" and (fns.ptr[g].params.length =? 1 or fns.ptr[g].params.length =? 2 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[1]].type)) =? T_INT) {
+            let p0=representation_type(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type))
+            if not is_fn_type(p0) and effect_value(p0) {
+                effect_class_text[g] = true;
+                return EffectClass.allocates_panics
+            }
+        }
+        return EffectClass.unclassified
     }
     if file =? "/std/dewy_sets.jo" and name =? "set" and fns.ptr[g].params.length =? 1 and prune(ClassWord(locals.ptr[fns.ptr[g].params.ptr[0]].type)) =? T_STR {
         effect_class_text[g] = true;
