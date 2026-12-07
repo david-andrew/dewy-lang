@@ -158,14 +158,19 @@ dewy_selection_update=(s:PlaceUpdateWord matrix:bool=false):>int64=>$unsafe {
     index_update_sources[s_nm]=PlaceUpdateWord(nodes.ptr[lhs].a)
     iu_note_source(s_nm index_update_sources.length)
     let reads=[bc_let(source clone(PlaceUpdateWord(nodes.ptr[lhs].a)) pos)]
-    let spec=PlaceUpdateWord(nodes.ptr[lhs].b)
+    let spec=if nodes.ptr[lhs].b not=? 0 {PlaceUpdateWord(nodes.ptr[lhs].b)} else if nkids(lhs) >? 0 {kid(lhs 0)} else {0}
     if matrix {
         let shape=bc_field(bc_ident(source pos) "shape" pos)
         spec=bc_call("__nd_bound_part" [shape part_spec(lhs)] pos)
     }
-    else if nodes.ptr[spec].kind =? 'range' {
+    else if spec not=? 0 and nodes.ptr[spec].kind =? 'range' {
         let size=bc_field(bc_ident(source pos) "length" pos)
         spec=bc_call("__dewy_slice_range" [size dewy_slice_args(spec pos)...] pos)
+    }
+    else if spec not=? 0 {
+        let sel_nm=intern(selector)
+        index_update_sources[sel_nm]=spec
+        iu_note_source(sel_nm index_update_sources.length)
     }
     reads.push(bc_let(selector spec pos))
     let picked=mk('index' pos)
