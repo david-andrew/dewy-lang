@@ -8,12 +8,12 @@ from p"checker_contexts.dewy" import (cur_mod)
 from p"node_store.dewy" import (Node node_aux2)
 from p"checker_state.dewy" import (Global psite_pause psite_resume)
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"checker_constant_queries.dewy" import (ceval)
+from p"checker_constant_queries.dewy" import (ceval constant_binding)
 from p"expression_types.dewy" import (ntype)
 from p"checks_thin_expr.dewy" import (array_has_spread dewy_set_literal is_map_type struct_ctor_zero)
 from p"util.jo" import (files name_of pos_file pos_in_lib)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_SPREAD add_flag clear_flag clone has_flag kid kids mk nkids nodes set_list)
-from p"check.jo" import (globals sink_pack_hit sink_pack_site syms)
+from p"check.jo" import (fns globals sink_pack_hit sink_pack_site syms)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_builders.dewy" import (bc_int bc_let)
 from p"checks_thin.dewy" import (jd readonly_global)
@@ -33,8 +33,47 @@ from p"units.jo" import (quantity_base)
 from p"coerce_expression.dewy" import (coerce)
 
 AggregateSourceWord:type=int64<overflow='wrap'>
+const AGGREGATE_LOCAL:int32=1 # SK.local
 const AGGREGATE_GLOBAL:int32=2 # SK.global
 const AGGREGATE_CONST:int32=6 # SK.const_
+
+# Whether a checked `fill(v, count)` count expression consists solely of integer
+# literals, compile-time constant bindings, conversions, and plain arithmetic.
+# Demand-driven (only called when coercing a non-literal count to a fixed-size
+# array); O(expression syntax), depth <= 16.
+fixed_count_constant=(e:AggregateSourceWord depth:AggregateSourceWord=0):>bool=>{
+    if e <=? 0 or depth >? 16 {return false}
+    let k=nodes[e].kind
+    if k =? 'int_lit' {return true}
+    if k =? 'conv' or k =? 'unary' {return fixed_count_constant(AggregateSourceWord(nodes[e].a) depth + 1)}
+    if k =? 'binary' {return nodes[e].aux =? 0 and fixed_count_constant(AggregateSourceWord(nodes[e].a) depth + 1) and fixed_count_constant(AggregateSourceWord(nodes[e].b) depth + 1)}
+    if k =? 'ident' {
+        let aux=nodes[e].aux
+        if aux =? AGGREGATE_CONST {return true}
+        if aux =? AGGREGATE_GLOBAL {return readonly_global(AggregateSourceWord(nodes[e].sym))}
+        if aux =? AGGREGATE_LOCAL {return constant_binding(int64(e)) not=? 0}
+    }
+    false
+}
+
+fixed_count_unwrap=(e:AggregateSourceWord):>AggregateSourceWord=>{
+    let root=e
+    loop true {
+        if nodes[root].kind =? 'conv' {
+            root=AggregateSourceWord(nodes[root].a)
+            continue
+        }
+        if nodes[root].kind =? 'call' and nodes[root].sym >? 0 and nkids(root) =? 1 {
+            let decl=AggregateSourceWord(fns[AggregateSourceWord(nodes[root].sym)].decl)
+            if decl >? 0 and pos_in_lib(nodes[decl].pos) and name_of(AggregateSourceWord(nodes[decl].name)) =? "__dewy_allocation_count" {
+                root=kid(root 0)
+                continue
+            }
+        }
+        break
+    }
+    root
+}
 
 # make array literal n (already checked as T[]) the fixed-size array type `to`
 fixed_literal=(n:AggregateSourceWord to:AggregateSourceWord):>void=>{
@@ -50,10 +89,9 @@ fixed_literal=(n:AggregateSourceWord to:AggregateSourceWord):>void=>{
     }
     if nodes[n].b not=? 0 {
         let c=AggregateSourceWord(nodes[n].b)
-        let root=c
-        loop nodes[root].kind =? 'conv' {root=AggregateSourceWord(nodes[root].a)}
-        if nodes[root].kind =? 'ident' and dewy_at(nodes[n].pos) and (nodes[root].aux =? AGGREGATE_GLOBAL and readonly_global(AggregateSourceWord(nodes[root].sym)) or nodes[root].aux =? AGGREGATE_CONST) {
-            if ceval(root).i =? fixed_len(to) {
+        if nodes[c].kind not=? 'int_lit' and dewy_at(nodes[n].pos) {
+            let root=fixed_count_unwrap(c)
+            if fixed_count_constant(root) and ceval(root).i =? fixed_len(to) {
                 nodes[n].b=int32(bc_int(fixed_len(to) nodes[n].pos))
                 c=AggregateSourceWord(nodes[n].b)
                 nodes[c].type=int32(T_INT)
