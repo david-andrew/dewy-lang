@@ -54,13 +54,13 @@ CTRL_C_THROW_PROGRAM = r'''main = () => {
 CONSOLE_TTY_PROGRAM = r'''main = () => {
     let n = console.input_int("n? ") or_throw
     printl("INT:{n}" file=stderr)
-    let line = console.read_line()
-    if line is? none {
-        printl("RL:NONE" file=stderr)
+    let line = console.input("p? ")
+    if line is? EndOfInput {
+        printl("IN:EOF" file=stderr)
     } else if line is? string {
-        printl("RL:{line}" file=stderr)
+        printl("IN:{line}" file=stderr)
     } else {
-        printl("RL:OTHER" file=stderr)
+        printl("IN:OTHER" file=stderr)
     }
 }
 '''
@@ -270,8 +270,8 @@ def test_readl_tty_console_input_int_and_read_line(compiler, tmp_path):
         _wait_for_prompt(master_fd, pending, marker=b'n? ')
         pending[0] = b''
         os.write(master_fd, b'\x1b[A\x7f2\r')
-        # Next console.read_line() has empty prompt; wait briefly and send Ctrl+D -> none
-        time.sleep(0.05)
+        # Next console.input("p? ") uses the line editor; send Ctrl+D -> EndOfInput
+        _wait_for_prompt(master_fd, pending, marker=b'p? ')
         os.write(master_fd, b'\x04')
         rc = proc.wait(timeout=10)
         _drain(master_fd, 0.05)
@@ -283,8 +283,8 @@ def test_readl_tty_console_input_int_and_read_line(compiler, tmp_path):
         os.close(slave_fd)
 
     assert rc == 0, stderr_text
-    assert after == before, 'termios mode was not restored after console.input_int / console.read_line'
-    assert stderr_text.splitlines() == ['INT:42', 'RL:NONE']
+    assert after == before, 'termios mode was not restored after console.input_int / console.input'
+    assert stderr_text.splitlines() == ['INT:42', 'IN:EOF']
 
 
 def test_readl_piped_no_escape_codes(compiler, tmp_path):

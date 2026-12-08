@@ -5,6 +5,22 @@
 const __LINE_LIMIT = 16 << 20
 __task_stdin_lock = 0
 
+__task_input_line = () -> (str | Canceled | FileError)?:
+    loop __atomic_cas(&__task_stdin_lock, 0, 1) != 0:
+        if __task_canceled(): return Canceled
+        __task_pause()
+    defer __task_unlock(&__task_stdin_lock)
+    if __task_canceled(): return Canceled
+    line: u8[]
+    r = __stdin_line(line, __LINE_LIMIT)
+    if __task_canceled(): return Canceled
+    if r == 1: return none
+    if r < 0:
+        __task_file_begin()
+        __ferr(r)
+        return FileError()
+    str_from_bytes(line)
+
 __task_input_line_prompted = (prompt: str) -> (str | Canceled | FileError)?:
     loop __atomic_cas(&__task_stdin_lock, 0, 1) != 0:
         if __task_canceled(): return Canceled
@@ -23,8 +39,6 @@ __task_input_line_prompted = (prompt: str) -> (str | Canceled | FileError)?:
         __ferr(r)
         return FileError()
     str_from_bytes(line)
-
-__task_input_line = () -> (str | Canceled | FileError)?: __task_input_line_prompted("")
 
 __task_read_stdin = () -> (str | Canceled | FileError):
     loop __atomic_cas(&__task_stdin_lock, 0, 1) != 0:
