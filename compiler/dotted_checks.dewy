@@ -7,7 +7,7 @@ from p"checked_expression_nodes.dewy" import (bc_bin type_node_of)
 
 from p"ast.jo" import NF_SQUOTE
 from p"checked_eval.dewy" import (cx_token_values)
-from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_MUT NF_PRIVATE_SETLEN add_flag clone has_flag kid kid_c kid_d kids mk nkids nodes set_list)
+from p"ast.jo" import (NF_BROADCAST NF_CHECKED NF_COMPREHENSION NF_INBOUNDS NF_MUT NF_PRIVATE_SETLEN NF_U64 add_flag clone has_flag kid kid_c kid_d kids mk nkids nodes set_list)
 from p"check.jo" import (ctxs cx index_update_sources)
 from p"checker_expr.dewy" import (check_expr)
 from p"index_operand_checks.dewy" import (check_speculative_clone)
@@ -520,6 +520,33 @@ bc_flat_new_axis=(n:DottedWord):>int64=>$unsafe {
     let cols=if row {length} else {bc_int(1 pos)}
     bc_block([bc_let(name receiver pos) bc_stmt(bc_call("__array2" [bc_ident(name pos) rows cols] pos) pos)] pos)
 }
+# Constant 32-bit signed integer leaf for GPU dotted kernels so literal nonzero
+# divisors (e.g. `gpu(xs) .// int32(3)`) keep their value inside the synthetic lambda.
+dotted_const_i32=(e0:DottedWord):>[bool int64]=>$unsafe {
+    let e=e0
+    let neg=false
+    loop e >? 0 {
+        let k=nodes.ptr[e].kind
+        if k =? 'conv' and nodes.ptr[e].a >? 0 and is_int(prune(ntype(e))) and is_int(prune(ntype(DottedWord(nodes.ptr[e].a)))) {
+            e=DottedWord(nodes.ptr[e].a)
+            continue
+        }
+        if k =? 'unary' and nodes.ptr[e].a >? 0 and cx_token_values.ptr[DottedWord(node_op(nodes.ptr[e].op_ext))] =? 'minus' {
+            neg=not neg
+            e=DottedWord(nodes.ptr[e].a)
+            continue
+        }
+        break
+    }
+    if e <=? 0 or nodes.ptr[e].kind not=? 'int_lit' or has_flag(e NF_U64) {return [false 0]}
+    let v=nodes.ptr[e].ival
+    if neg {
+        if v =? -9223372036854775808 {return [false 0]}
+        v=-v
+    }
+    if v <? -2147483648 or v >? 2147483647 {return [false 0]}
+    [true v]
+}
 check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     bc_count += 1
@@ -592,16 +619,13 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
         # by whether they are integers)
         let desc=""
         let params:array<int64>=[]
+        let lam_stmts:array<int64>=[]
         let gins:array<int64>=[]
         let fscal:array<int64>=[]
         let iscal:array<int64>=[]
         let harrs:array<string>=[]
         let hstmts:array<int64>=[]
         loop k in [0..leaves.length) {
-            let pm=mk('param' pos)
-            nodes.ptr[pm].name=int32(intern("{pre}e{k}"))
-            let ty=mk('tname' pos)
-            nodes.ptr[ty].aux=-7
             let et=T_F32
             harrs.push("")
             if ranks[k] =? 3 {
@@ -616,9 +640,22 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
                 hstmts.push(bc_let(harrs[k] bc_call("cpu" [bc_ident("{pre}d{k}" pos)] pos) pos))
             }
             else if ranks[k] =? 0 {
-                let lt=prune(ntype(d0_leaf(stmts k)))
+                let lf_k=d0_leaf(stmts k)
+                let lt=prune(ntype(lf_k))
                 if is_int(lt) {
                     et=policy_int(T_I32 1 pos)
+                    let [is_c cval]=dotted_const_i32(lf_k)
+                    if is_c {
+                        let cty=mk('tname' pos)
+                        nodes.ptr[cty].aux=-7
+                        nodes.ptr[cty].ival=et
+                        let vd=mk('vardecl' pos)
+                        nodes.ptr[vd].name=int32(intern("{pre}e{k}"))
+                        nodes.ptr[vd].a=int32(cty)
+                        nodes.ptr[vd].b=int32(bc_int(cval pos))
+                        lam_stmts.push(vd)
+                        continue
+                    }
                     desc="{desc}n"
                     iscal.push(bc_call("i32" [bc_ident("{pre}d{k}" pos)] pos))
                 }
@@ -628,13 +665,18 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
                 }
             }
             else {fatal(nodes.ptr[leaves[k]].pos "this array is in CPU memory: upload it with gpu(xs) to use it with GPU arrays")}
+            let pm=mk('param' pos)
+            nodes.ptr[pm].name=int32(intern("{pre}e{k}"))
+            let ty=mk('tname' pos)
+            nodes.ptr[ty].aux=-7
             nodes.ptr[ty].ival=et
             nodes.ptr[pm].a=int32(ty)
             params.push(pm)
         }
+        lam_stmts.push(bc_stmt(clone(tmpl) pos))
         let lam=mk('lambda' pos)
         set_list(lam params)
-        nodes.ptr[lam].b=int32(bc_block([bc_stmt(clone(tmpl) pos)] pos))
+        nodes.ptr[lam].b=int32(bc_block(lam_stmts pos))
         # (the expression's type decides the result's: integers stay integers)
         let lt=prune(check_expr(lam 0))
         lam=last_checked
