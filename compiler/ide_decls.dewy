@@ -5,7 +5,8 @@ from p"@lib/core/os.jo" import (__ferr_none read_file)
 from p"@lib/core/rt.jo" import (__str_from_bytes __str_slice)
 from p"@lib/core/str.jo" import (ends_with is_digit replace starts_with trim)
 from p"ast.jo" import (NF_MUT dewy_param_kinds has_flag kid kid2 nkids nkids2 nodes)
-from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns globals lib_dir locals modules syms values_hint_label values_hint_pos)
+from p"node_store.dewy" import (node_sval)
+from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns from_imports globals lib_dir locals modules syms values_hint_label values_hint_pos)
 from p"checker_call_queries.dewy" import (collect_named)
 from p"checker_state.dewy" import (FnCtx prelude_sym)
 from p"checks_thin_expr.dewy" import (surface_sees)
@@ -576,6 +577,83 @@ ide_walk_field_refinements=(tn:IdeDeclWord d:IdeDeclWord self_name:IdeDeclWord):
         return
     }
 }
+ide_mod_display=(fi:IdeDeclWord):>string=>{
+    let mp=path_norm(files[fi].path)
+    let lp="{path_norm(lib_dir)}/"
+    if starts_with(mp lp) {
+        mp=__str_slice(mp (lp as array<uint8>).length (mp as array<uint8>).length)
+        if ends_with(mp ".dewy") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 5)}
+        else if ends_with(mp ".jo") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 3)}
+    }
+    mp
+}
+ide_walk_tparam_uses=(tn:IdeDeclWord tparams:dict<int64 int64>):>void=>$unsafe {
+    if tn <=? 0 {return}
+    let k=nodes.ptr[tn].kind
+    if k =? 'tname' {
+        let nm=IdeDeclWord(nodes.ptr[tn].name)
+        let tp=tparams.get(nm)
+        if tp not=? none and nodes.ptr[tn].pos >? 0 and ide_indexed(pos_file(nodes.ptr[tn].pos)) {
+            let p=ide_name_at(nodes.ptr[tn].pos nm)
+            if p >=? 0 {ide_emit("R\t{ide_pos_str(p)}\t{(name_of(nm) as array<uint8>).length}\t{ide_pos_str(tp)}\t\t\t{IK_TYPE}")}
+        }
+        loop ci in [0..nkids(tn)) {ide_walk_tparam_uses(kid(tn ci) tparams)}
+        return
+    }
+    if k =? 'tarray' or k =? 'tmap' {
+        if nodes.ptr[tn].pos >? 0 and ide_indexed(pos_file(nodes.ptr[tn].pos)) {
+            let bnm=if k =? 'tarray' {"array"} else {"dict"}
+            let p=ide_name_at(nodes.ptr[tn].pos intern(bnm))
+            if p >=? 0 {ide_emit("R\t{ide_pos_str(p)}\t{(bnm as array<uint8>).length}\t\t{ide_esc("(builtin-type) {bnm}")}\t\t{IK_TYPE}")}
+        }
+        ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[tn].a) tparams)
+        if k =? 'tmap' {ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[tn].b) tparams)}
+        return
+    }
+    if k =? 'topt' or k =? 'tptr' or k =? 'trefined' or k =? 'tquantity' {
+        ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[tn].a) tparams)
+        return
+    }
+    if k =? 'tunion' or k =? 'ttuple' or k =? 'trecord' or k =? 'tfn' or k =? 'typeapply' {
+        if k =? 'tfn' or k =? 'typeapply' {ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[tn].a) tparams)}
+        loop ci in [0..nkids(tn)) {ide_walk_tparam_uses(kid(tn ci) tparams)}
+        return
+    }
+}
+ide_emit_tparams=(d:IdeDeclWord is_enum:bool is_alias:bool):>void=>$unsafe {
+    let n2=nkids2(d)
+    if n2 <=? 0 or not ends_with(ide_doc ".dewy") {return}
+    let tparams=dict<int64 int64>()
+    loop ti in [0..n2) {
+        let tpn=kid2(d ti)
+        let tnm=IdeDeclWord(nodes.ptr[tpn].name)
+        let tp=ide_name_at(nodes.ptr[tpn].pos tnm)
+        if tp >=? 0 {
+            if decl_done.get(tp) =? none {
+                ide_decl(tp tnm IK_TYPE "type parameter {name_of(tnm)}" "")
+                ide_self_ref(tp tnm "")
+            }
+            tparams[tnm]=tp
+        }
+    }
+    if tparams.length =? 0 {return}
+    if is_alias {
+        if nodes.ptr[d].a not=? 0 {ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[d].a) tparams)}
+        return
+    }
+    if is_enum {
+        loop i in [0..nkids(d)) {
+            let vd=kid(d i)
+            loop ci in [0..nkids(vd)) {ide_walk_tparam_uses(kid(vd ci) tparams)}
+        }
+        return
+    }
+    if nodes.ptr[d].a not=? 0 {ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[d].a) tparams)}
+    loop i in [0..nkids(d)) {
+        let fd=kid(d i)
+        if nodes.ptr[fd].a not=? 0 {ide_walk_tparam_uses(IdeDeclWord(nodes.ptr[fd].a) tparams)}
+    }
+}
 ide_sym_decls=(s0:IdeDeclWord):>void=>$unsafe {
     let s=s0
     loop s not=? 0 {
@@ -599,6 +677,7 @@ ide_sym_decls=(s0:IdeDeclWord):>void=>$unsafe {
                         ide_self_ref(pp IdeDeclWord(nodes.ptr[kid(d i)].name) "")
                     }
                 }
+                ide_emit_tparams(d false false)
             }
             else if sk =? 'struct_' or sk =? 'enum_' {
                 let k=IK_STRUCT
@@ -618,10 +697,30 @@ ide_sym_decls=(s0:IdeDeclWord):>void=>$unsafe {
                         ide_walk_field_refinements(IdeDeclWord(nodes.ptr[fd].a) d IdeDeclWord(nodes.ptr[fd].name))
                     }
                 }
+                ide_emit_tparams(d sk =? 'enum_' false)
             }
             else if sk =? 'alias_' {
                 ide_decl_node(d p IK_TYPE)
                 ide_self_ref(p nm "")
+                ide_emit_tparams(d false true)
+            }
+            else if sk =? 'module' and ends_with(ide_doc ".dewy") {
+                let im=IdeDeclWord(syms.ptr[s].ref)
+                if im >=? 0 and im <? modules.length {
+                    let imf=IdeDeclWord(modules[im].file)
+                    let mp=ide_mod_display(imf)
+                    let dp=mkpos(imf 0)
+                    let msrc=files[imf].src as array<uint8>
+                    if msrc.length =? 0 or msrc[0] =? b'#' or msrc[0] =? b'\n' or msrc[0] =? b' ' {
+                        ide_decl(dp nm IK_MODULE "module {mp}" ide_doc_of(dp))
+                    }
+                    if p >=? 0 {ide_emit("R\t{ide_pos_str(p)}\t{(name_of(nm) as array<uint8>).length}\t{ide_pos_str(dp)}\t{ide_esc("module {mp}")}\t\t{IK_MODULE}")}
+                    let sval=IdeDeclWord(node_sval(nodes.ptr[d].op_ext))
+                    if sval not=? 0 and sval not=? nm {
+                        let sp=ide_name_at(nodes.ptr[d].pos sval)
+                        if sp >=? 0 {ide_emit("R\t{ide_pos_str(sp)}\t{(name_of(sval) as array<uint8>).length}\t{ide_pos_str(dp)}\t{ide_esc("module {mp}")}\t\t{IK_MODULE}")}
+                    }
+                }
             }
             else if sk =? 'global' or sk =? 'const_' {
                 let g=IdeDeclWord(syms.ptr[s].ref)
@@ -813,6 +912,27 @@ ide_finish=():>void=>$unsafe {
         ide_self_ref(p int64(lc.name) t)
     }
     ide_alias_binds()
+    let is_dewy_doc=ends_with(ide_doc ".dewy")
+    if is_dewy_doc {
+        loop fd in from_imports {
+            if not ide_indexed(pos_file(nodes.ptr[fd].pos)) {continue}
+            let im=IdeDeclWord(nodes.ptr[fd].sym)
+            let sval=IdeDeclWord(node_sval(nodes.ptr[fd].op_ext))
+            if im >=? 0 and im <? modules.length and sval not=? 0 {
+                let p=ide_name_at(nodes.ptr[fd].pos sval)
+                if p >=? 0 {
+                    let imf=IdeDeclWord(modules[im].file)
+                    let mp=ide_mod_display(imf)
+                    let dp=mkpos(imf 0)
+                    let msrc=files[imf].src as array<uint8>
+                    if msrc.length =? 0 or msrc[0] =? b'#' or msrc[0] =? b'\n' or msrc[0] =? b' ' {
+                        ide_decl(dp sval IK_MODULE "module {mp}" ide_doc_of(dp))
+                    }
+                    ide_emit("R\t{ide_pos_str(p)}\t{(name_of(sval) as array<uint8>).length}\t{ide_pos_str(dp)}\t{ide_esc("module {mp}")}\t\t{IK_MODULE}")
+                }
+            }
+        }
+    }
     loop r0 in ide_refs {
         let r=r0
         # (a function in a family: which of its forms this is, and the family's name)
@@ -831,16 +951,10 @@ ide_finish=():>void=>$unsafe {
         ide_decl_of_ref(r)
         let info=""
         if int64(r.kind) =? IK_FN and r.inst >? 0 {info=ide_fn_sig(int64(r.inst))} else if int64(r.kind) =? IK_BUILTIN {info="(builtin) {ide_ref_name(r.pos)}"}
-        else if int64(r.kind) =? IK_MODULE {
-            let mp=path_norm(files[int64(r.inst)].path)
-            let lp="{path_norm(lib_dir)}/"
-            if starts_with(mp lp) {
-                mp=__str_slice(mp (lp as array<uint8>).length (mp as array<uint8>).length)
-                if ends_with(mp ".dewy") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 5)}
-                else if ends_with(mp ".jo") {mp=__str_slice(mp 0 (mp as array<uint8>).length - 3)}
-            }
-            info="module {mp}"
-        } else {
+        else if int64(r.kind) =? IK_MODULE {info="module {ide_mod_display(int64(r.inst))}"}
+        else if is_dewy_doc and int64(r.kind) =? IK_TYPE and r.type =? 0 and r.decl <? 0 {info="(builtin-type) {ide_ref_name(r.pos)}"}
+        else if is_dewy_doc and int64(r.kind) =? IK_CONST and r.type =? 0 and r.decl <? 0 {info="(builtin-unit) {ide_ref_name(r.pos)}"}
+        else {
             info=ide_type_info(int64(r.type))
             if lreq_by_pos.length >? 0 and r.decl >=? 0 {
                 let lr=lreq_by_pos.get(r.decl)

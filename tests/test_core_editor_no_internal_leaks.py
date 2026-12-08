@@ -86,7 +86,7 @@ def test_hover_and_sig_hide_internal_library_names(session):
 
     # Bundled module hover shows `module net`, not an internal cache/filesystem path.
     h_net = hover_value(client, path, SOURCE, 'net.tcp_connect', 1)
-    assert h_net == '```dewy\nmodule net\n```', h_net
+    assert h_net.startswith('```dewy\nmodule net\n```') and '.dewy' not in h_net, h_net
 
     # Completion on string expands `__FileFailure` rather than leaking it.
     edited = SOURCE.replace('let s = "hello"', 'let s = "hello"\n    let _c = s.')
