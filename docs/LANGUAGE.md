@@ -3978,8 +3978,7 @@ $runtime_assert(flatten(cpu(xs)) =? [1.0 2.0 3.0])
 
 Adjacent dotted operations fuse into one GPU program, including calls to named
 functions written in Dewy. Shapes broadcast as on the CPU. `sum`, `min`, `max`
-and `mean` also accept GPU arrays. Comparisons produce `float32` masks containing
-zero or one. The uploaded value and saved copies remain unchanged when another
+and `mean` also accept GPU arrays. Comparisons produce `GpuArray<bool>` masks matching CPU array masks, so inline and bound masks have the same `bool` element type and support `any`, `all`, `sum`, arithmetic (`m .* g`), and boolean mask indexing (`g[m]`, `g[m] = v`). The uploaded value and saved copies remain unchanged when another
 binding receives the next result. Upload reusable inputs once and download at
 the point where CPU code needs the result.
 

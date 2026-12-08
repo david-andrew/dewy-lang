@@ -146,8 +146,21 @@ fact_nd_classify=(n:NdQueryWord):>int64=>$unsafe {
     }
     if cls =? uint8(5) {
         let s=names.ptr[nm]
-        if argc =? 5 and (s =? "__gpu_run_f" or s =? "__gpu_run_i") {
+        if argc =? 5 and (s =? "__gpu_run_f" or s =? "__gpu_run_i" or s =? "__gpu_run_b") {
             return if is_gpu_array(representation_type(ntype(n))) {25} else {0}
+        }
+        if argc =? 2 and s =? "__nd_mask_pick" {
+            let base=representation_type(ntype(kid(n 0)))
+            let mtype=representation_type(ntype(kid(n 1)))
+            return if is_gpu_array(base) and is_gpu_array(mtype) and representation_type(nd_elem(mtype)) =? T_BOOL {156} else {0}
+        }
+        if argc =? 3 and s =? "__nd_mask_set" {
+            let base=representation_type(ntype(kid(n 0)))
+            let mtype=representation_type(ntype(kid(n 1)))
+            if not is_gpu_array(base) or not is_gpu_array(mtype) or representation_type(nd_elem(mtype)) not=? T_BOOL {return 0}
+            let other=representation_type(ntype(kid(n 2)))
+            if is_gpu_array(other) or tkind(other) =? 'array' or tkind(other) =? 'fixed' {return 158}
+            return 157
         }
         if argc not=? 1 {return 0}
         if s =? "__gpu_from" {

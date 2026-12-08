@@ -2221,7 +2221,7 @@ $runtime_assert(magnitudes[4] =? float64.inf and magnitudes[5] =? float64.inf an
 let signed_zeros=flatten(cpu(.-gpu([0.0 -0.0])))
 $runtime_assert(1.0/signed_zeros[0] <? 0.0 and 1.0/signed_zeros[1] >? 0.0)
 $runtime_assert(sum(h) =? 16.0 and min(h) =? 2.5 and max(h) =? 5.5)
-$runtime_assert(flatten(cpu(g .>? 2.0)) =? [0.0 0.0 1.0 1.0])
+$runtime_assert(flatten(cpu(g .>? 2.0)) =? [false false true true])
 let m=gpu(reshape<float64>([1.0 2.0 3.0 4.0 5.0 6.0] 2 3))
 let row=gpu([10.0 20.0 30.0]) let col=gpu(reshape<float64>([100.0 200.0] 2 1))
 let result=cpu(m .+ row .+ col)

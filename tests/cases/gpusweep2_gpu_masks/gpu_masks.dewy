@@ -1,0 +1,42 @@
+choose_f = (cond:bool a:float32 b:float32):>float32 => if cond { a } else { b }
+
+main = ():>void => {
+    let g = gpu(reshape([float32(-3.0) float32(1.0) float32(2.5) float32(-0.5)] 2 2))
+    # Inline and bound masks have identical bool element type
+    let inline_res = choose_f.(abs.(g) .>=? float32(2.0) g float32(0.0))
+    let m = abs.(g) .>=? float32(2.0)
+    let bound_res = choose_f.(m g float32(0.0))
+    printl"inline={flatten(cpu(inline_res))}"
+    printl"bound={flatten(cpu(bound_res))}"
+    printl"mask={flatten(cpu(m))} any={any(m)} all={all(m)} sum={sum(m)}"
+
+    # Arithmetic with bound bool mask (matches CPU)
+    let pos = g .>? float32(0.0)
+    printl"mul_f={flatten(cpu(pos .* g)) =? [float32(0.0) float32(1.0) float32(2.5) float32(0.0)]}"
+
+    let gi = gpu([int32(-2) int32(0) int32(5) int32(7)])
+    let mi = gi .>? int32(0)
+    printl"mul_i={flatten(cpu(mi .* gi))}"
+
+    # Upload bool array and NDArray directly
+    let mb = gpu([true false true false])
+    printl"up_b={flatten(cpu(mb))} any={any(mb)} all={all(mb)} sum={sum(mb)}"
+
+    # Mask indexing: pick, scalar set (preserving saved copy), and compound .+= (no $runtime_checks!)
+    let picked = g[pos]
+    printl"picked={flatten(cpu(picked))} len={picked.length}"
+
+    let saved = g
+    g[pos] = float32(9.0)
+    printl"set_s={flatten(cpu(g))} saved={flatten(cpu(saved))}"
+
+    g[pos] .+= float32(1.0)
+    printl"add_eq={flatten(cpu(g))}"
+
+    # Large mask (>256) exercises Vulkan reduction path for any/all
+    let big = gpu([loop i in [0..300) float32(i)])
+    let all_ge0 = big .>=? float32(0.0)
+    let some_gt200 = big .>? float32(200.0)
+    let none_lt0 = big .<? float32(0.0)
+    printl"big all0={all(all_ge0)} any200={any(some_gt200)} all200={all(some_gt200)} anylt0={any(none_lt0)} sum200={sum(some_gt200)}"
+}

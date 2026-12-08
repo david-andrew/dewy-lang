@@ -645,18 +645,24 @@ glsl_kernel=(f:GlslStmtWord desc:string):>string=>$unsafe {
     let nf:GlslStmtWord=0
     let ni:GlslStmtWord=0
     loop c in (desc as array<uint8>) {
-        if c =? b't' or c =? b'i' {
+        if c =? b't' or c =? b'i' or c =? b'b' {
             let sampler="sampler2D"
-            if c =? b'i' {sampler="isampler2D"}
+            if c =? b'i' or c =? b'b' {sampler="isampler2D"}
             src="{src}uniform highp {sampler} t{nt};\nuniform ivec4 st{nt};\nuniform int w{nt};\n"
             fetch="{fetch}        int o{nt} = i0 * st{nt}.x + i1 * st{nt}.y + i2 * st{nt}.z + i3 * st{nt}.w;\n"
-            args.push("texelFetch(t{nt}, ivec2((o{nt} >> 2) % w{nt}, (o{nt} >> 2) / w{nt}), 0)[o{nt} & 3]")
+            let tf="texelFetch(t{nt}, ivec2((o{nt} >> 2) % w{nt}, (o{nt} >> 2) / w{nt}), 0)[o{nt} & 3]"
+            if c =? b'b' {args.push("({tf} != 0)")} else {args.push(tf)}
             nt += 1
         }
         else if c =? b's' {
             fdecl="{fdecl}uniform float sf{nf};\n"
             args.push("sf{nf}")
             nf += 1
+        }
+        else if c =? b'k' {
+            idecl="{idecl}uniform int si{ni};\n"
+            args.push("(si{ni} != 0)")
+            ni += 1
         }
         else {
             idecl="{idecl}uniform int si{ni};\n"
@@ -665,12 +671,13 @@ glsl_kernel=(f:GlslStmtWord desc:string):>string=>$unsafe {
         }
     }
     let rt=gl_type(GlslStmtWord(fns.ptr[f].ret) pos)
-    let int_out=rt =? "int"
+    let int_out=rt =? "int" or rt =? "bool"
     src="{src}{fdecl}{idecl}"
     if int_out {src="{src}out highp ivec4 o_;\n"} else {src="{src}out vec4 o_;\n"}
     src="{src}{join(gl_decls "")}"
     let val="{gl_fn_name(f)}({join(args ", ")})"
-    if not int_out and rt not=? "float" {val="float({val})"}
+    if rt =? "bool" {val="int({val})"}
+    else if not int_out and rt not=? "float" {val="float({val})"}
     let zero="vec4(0.0)"
     if int_out {zero="ivec4(0)"}
     src="{src}void main() \{\n    int base = (int(gl_FragCoord.y) * ow + int(gl_FragCoord.x)) * 4;\n"

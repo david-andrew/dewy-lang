@@ -407,11 +407,16 @@ panic_gpu_total=(n:PanicWord):>bool=>$unsafe {
     if panic_path_fmt =? "" {panic_init_paths()}
     let d=PanicWord(fns.ptr[PanicWord(nodes.ptr[n].sym)].decl)
     if d =? 0 {return false}
-    let nm=PanicWord(nodes.ptr[d].name)
-    if nm not=? panic_name_sum and nm not=? panic_name_mean {return false}
     if files.ptr[pos_file(nodes.ptr[d].pos)].path not=? panic_path_gpu {return false}
+    let nm=PanicWord(nodes.ptr[d].name)
     let t=representation_type(ntype(kid(n 0)))
-    return is_gpu_array(t) and tkind(nd_elem(t)) =? 'float_'
+    if not is_gpu_array(t) {return false}
+    let ek=tkind(nd_elem(t))
+    if nm =? panic_name_sum or nm =? panic_name_mean {
+        return ek =? 'float_' or nm =? panic_name_sum and ek =? 'bool_'
+    }
+    let s=name_of(nm)
+    return (s =? "any" or s =? "all") and ek =? 'bool_'
 }
 panic_literal_safe=(n:PanicWord):>bool=>$unsafe {
     if cc_passed.length >? 0 and cc_passed.has(n) {return true}

@@ -1548,14 +1548,20 @@ fact_nd_store=(n:NdWord @s:FactState at:NdWord reason:FactReason):>void=>$unsafe
     let old=fact_route_last(@s route)
     if old =? 0 {fact_path_call_effects(n @s); return}
     let shape=fact_nd_shape(@s old)
-    let length=fact_nd_data_length(@s old)
+    let t0=representation_type(ntype(kid(n 0)))
+    let is_g=is_gpu_array(t0)
+    let length=if is_g {fact_project(@s old intern("n") false T_INT)} else {fact_nd_data_length(@s old)}
     let target=kid(n 0)
     loop nodes.ptr[target].kind =? 'addr' or nodes.ptr[target].kind =? 'conv' {target=NdWord(nodes.ptr[target].a)}
     fact_change_route(@s target true at reason)
     let fresh=fact_new(@s FactBound() FactTerm(type=ntype(kid(n 0))))
     fact_add_projection(@s FactProjection(fresh intern("shape") false shape))
-    let data=fact_project(@s fresh intern("data") false mk_array(nd_elem(representation_type(ntype(kid(n 0))))))
-    fact_add_projection(@s FactProjection(data (-1) false length))
+    if is_g {
+        fact_add_projection(@s FactProjection(fresh intern("n") false length))
+    } else {
+        let data=fact_project(@s fresh intern("data") false mk_array(nd_elem(t0)))
+        fact_add_projection(@s FactProjection(data (-1) false length))
+    }
     fact_store_route(@s route fresh at)
 }
 fact_nd_data_length=(@s:FactState value:NdWord):>int64=>{
@@ -1785,7 +1791,8 @@ fact_nd_mask=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>NdWord=>$u
     let base_type=ntype(kid(n 0))
     let mask_type=ntype(kid(n 1))
     let mask_rt=representation_type(mask_type)
-    let mask_nd=is_nd(mask_rt)
+    let mask_gpu=is_gpu_array(mask_rt)
+    let mask_nd=is_nd(mask_rt) or mask_gpu
     let [a_label a_text]=nd_mask_label(kid(n 0) "the array")
     let [_ m_text]=nd_mask_label(kid(n 1) "mask")
     let a_shape=fact_nd_shape(@s base)
@@ -1827,11 +1834,11 @@ fact_nd_mask=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>NdWord=>$u
             fact_nd_need(n @s 'eq' fact_fresh(@s T_INT) fact_constant(@s 1) "mask shape equals {a_label}'s shape");
         }
     }
-    let mdata=if mask_nd {fact_project(@s mask intern("data") false mk_array(T_BOOL))} else {mask}
-    let mlen=if mask_nd {fact_project(@s mdata (-1) false T_INT)} else if tkind(mask_rt) =? 'fixed' {fact_constant(@s fixed_len(mask_rt))} else {fact_project(@s mask (-1) false T_INT)}
-    let entries=fact_inventory(s mdata)
+    let mdata=if mask_gpu {0} else if mask_nd {fact_project(@s mask intern("data") false mk_array(T_BOOL))} else {mask}
+    let mlen=if mask_gpu {fact_project(@s mask intern("n") false T_INT)} else if mask_nd {fact_project(@s mdata (-1) false T_INT)} else if tkind(mask_rt) =? 'fixed' {fact_constant(@s fixed_len(mask_rt))} else {fact_project(@s mask (-1) false T_INT)}
+    let entries=if mdata not=? 0 {fact_inventory(s mdata)} else {[]}
     let mlen_bound=fact_bound(s mlen)
-    let exact=not mlen_bound.wide and mlen_bound.lo =? mlen_bound.hi and mlen_bound.lo =? entries.length
+    let exact=mdata not=? 0 and not mlen_bound.wide and mlen_bound.lo =? mlen_bound.hi and mlen_bound.lo =? entries.length
     let selected=0
     if exact {
         loop entry in entries {
@@ -1854,7 +1861,7 @@ fact_nd_mask=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>NdWord=>$u
     }
     if kind =? 158 {
         let rt=representation_type(ntype(kid(n 2)))
-        let expected=if tkind(rt) =? 'fixed' {fact_constant(@s fixed_len(rt))} else {fact_project(@s values[2] (-1) false T_INT)}
+        let expected=if is_gpu_array(rt) {fact_project(@s values[2] intern("n") false T_INT)} else if tkind(rt) =? 'fixed' {fact_constant(@s fixed_len(rt))} else {fact_project(@s values[2] (-1) false T_INT)}
         let cmp=fact_compare(s 'eq' expected count)
         let repair=""
         if cmp =? 0 {
@@ -1868,6 +1875,16 @@ fact_nd_mask=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>NdWord=>$u
         return fact_fresh(@s ntype(n))
     }
     let result=fact_fresh(@s ntype(n))
-    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result (-1) false count))}
+    if is_gpu_array(representation_type(ntype(n))) {
+        if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("n") false count))}
+        let rshape=fact_new(@s FactBound() FactTerm(type=mk_array(T_INT)))
+        if s.projections.length + 2 <? FACT_CAP {
+            fact_add_projection(@s FactProjection(rshape (-1) false fact_constant(@s 1)))
+            fact_add_projection(@s FactProjection(rshape fact_constant(@s 0) true count))
+            fact_add_projection(@s FactProjection(result intern("shape") false rshape))
+        }
+    } else if s.projections.length <? FACT_CAP {
+        fact_add_projection(@s FactProjection(result (-1) false count))
+    }
     result
 }

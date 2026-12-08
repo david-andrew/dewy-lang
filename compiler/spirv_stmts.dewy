@@ -602,6 +602,10 @@ sv_compare=(op:Tok t0:SpirvStmtWord a:SpirvStmtWord b:SpirvStmtWord pos:SpirvStm
 # value e converted to the scalar type of t (int <-> float), for operands the checker left mixed
 sv_as=(e:SpirvStmtWord v:SpirvStmtWord t:SpirvStmtWord pos:SpirvStmtWord):>int64=>$unsafe {
     let from_=prune(ntype(e))
+    if types.ptr[from_].kind =? 'bool_' {
+        if sv_is_floaty(t) {return sv_val(169 sv_f32() [v sv_cf(1.0) sv_cf(0.0)])}
+        if types.ptr[prune(t)].kind =? 'int_' {return sv_val(169 sv_i32() [v sv_ci(1) sv_ci(0)])}
+    }
     if sv_is_floaty(t) and not sv_is_floaty(from_) and types.ptr[from_].kind not=? 'bool_' {
         let n=sv_ncomp(from_)
         let ty=sv_f32()
@@ -724,7 +728,10 @@ sv_expr=(e:SpirvStmtWord):>int64=>$unsafe {
         let a=SpirvStmtWord(nodes.ptr[e].a)
         let v=sv_expr(a)
         let from_=sl_type(ntype(a))
-        if cv =? int32(int64(CV.int2float)) {return sv_val(sv_pick(sv_unsigned(from_) 112 111) sv_type(t pos) [v])}
+        if cv =? int32(int64(CV.int2float)) {
+            if types.ptr[from_].kind =? 'bool_' {return sv_val(169 sv_f32() [v sv_cf(1.0) sv_cf(0.0)])}
+            return sv_val(sv_pick(sv_unsigned(from_) 112 111) sv_type(t pos) [v])
+        }
         if cv =? int32(int64(CV.float2int)) {
             if types.ptr[t].kind =? 'int_' {return sv_float_to_int(v t)}
             return sv_val(110 sv_type(t pos) [v])
@@ -1351,7 +1358,7 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
     let i0=sv_val(135 i [q od[1]])
     let nt:SpirvStmtWord=0
     loop c in (desc as array<uint8>) {
-        if c =? b't' or c =? b'i' {nt += 1}
+        if c =? b't' or c =? b'i' or c =? b'b' {nt += 1}
     }
     let sbase=32 + 24 * nt
     let nf:SpirvStmtWord=0
@@ -1363,7 +1370,7 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
     let kf:SpirvStmtWord=0
     let ki:SpirvStmtWord=0
     loop c in (desc as array<uint8>) {
-        if c =? b't' or c =? b'i' {
+        if c =? b't' or c =? b'i' or c =? b'b' {
             let w0=8 + 6 * kt
             let p=sv_addr_at(params w0 sv_rawptr())
             let o=sv_val(132 i [i0 sv_val(124 i [sv_word(params (w0 + 2) * 4 0)])])
@@ -1371,12 +1378,18 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
             o=sv_val(128 i [o sv_val(132 i [i2 sv_val(124 i [sv_word(params (w0 + 4) * 4 0)])])])
             o=sv_val(128 i [o sv_val(132 i [i3 sv_val(124 i [sv_word(params (w0 + 5) * 4 0)])])])
             let v=sv_word(p 0 sv_val(132 i [o sv_ci(4)]))
-            if c =? b'i' {args.push(sv_val(124 i [v]))} else {args.push(sv_val(124 sv_f32() [v]))}
+            if c =? b'b' {args.push(sv_val(171 bo [sv_val(124 i [v]) sv_ci(0)]))}
+            else if c =? b'i' {args.push(sv_val(124 i [v]))}
+            else {args.push(sv_val(124 sv_f32() [v]))}
             kt += 1
         }
         else if c =? b's' {
             args.push(sv_val(124 sv_f32() [sv_word(params sbase + 4 * kf 0)]))
             kf += 1
+        }
+        else if c =? b'k' {
+            args.push(sv_val(171 bo [sv_val(124 i [sv_word(params sbase + 4 * (nf + ki) 0)]) sv_ci(0)]))
+            ki += 1
         }
         else {
             args.push(sv_val(124 i [sv_word(params sbase + 4 * (nf + ki) 0)]))
@@ -1388,7 +1401,7 @@ spirv_kernel=(f:SpirvStmtWord desc:string):>string=>$unsafe {
     loop a in args {call.push(a)}
     let r=sv_val(57 sv_type(rt pos) call)
     let bits:SpirvStmtWord=0
-    if types.ptr[rt].kind =? 'int_' {bits=sv_val(124 sv_u32() [r])} else if types.ptr[rt].kind =? 'bool_' {bits=sv_val(124 sv_u32() [sv_val(169 sv_f32() [r sv_cf(1.0) sv_cf(0.0)])])}
+    if types.ptr[rt].kind =? 'int_' {bits=sv_val(124 sv_u32() [r])} else if types.ptr[rt].kind =? 'bool_' {bits=sv_val(169 sv_u32() [r sv_cu(1) sv_cu(0)])}
     else {bits=sv_val(124 sv_u32() [r])}
     let out=sv_addr_at(params 0 sv_rawptr_w())
     let dst=sv_val(65 sv_ptr(SC_PSB sv_u32()) [out sv_ci(0) idx])

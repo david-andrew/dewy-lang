@@ -16,7 +16,7 @@ from p"member_receivers.dewy" import (is_dewy_range_type)
 from p"ast.jo" import (clone kid kids mk nkids nodes set_kid set_list)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checks_thin.dewy" import (jd)
-from p"checks_thin_expr.dewy" import (nd_elem)
+from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"range_checks.dewy" import (dewy_range_value)
 from p"type_ops.dewy" import (dt mk_array)
@@ -140,15 +140,15 @@ check_speculative_clone=(n:int64):>int64=>$unsafe {
     check_speculative_node(copy clone_lo clone_hi fn_from)
 }
 
-# Whether a checked index type is a boolean mask for an N-D array.
+# Whether a checked index type is a boolean mask for an N-D or GPU array.
 is_nd_bool_mask=(t:IndexOperandWord):>bool=>$unsafe {
-    if is_nd(t) {return representation_type(nd_elem(t)) =? T_BOOL}
+    if is_nd(t) or is_gpu_array(t) {return representation_type(nd_elem(t)) =? T_BOOL}
     (tkind(t) =? 'array' or tkind(t) =? 'fixed') and representation_type(telem(t)) =? T_BOOL
 }
 
-# Classify an indexing expression on a record receiver (especially an N-D array):
+# Classify an indexing expression on a record receiver (especially an N-D or GPU array):
 # 0 scalar/operator, 1 part/slice, 2 single boolean mask, 3 mask mixed with other indices.
-# O(indices): at most one speculative check per non-literal index on an N-D receiver.
+# O(indices): at most one speculative check per non-literal index on an N-D/GPU receiver.
 nd_index_kind=(n:int64 receiver:int64=0):>int64=>$unsafe {
     let ixs=kids(n)
     if nodes.ptr[n].b not=? 0 {ixs=[IndexOperandWord(nodes.ptr[n].b)]}
@@ -157,8 +157,9 @@ nd_index_kind=(n:int64 receiver:int64=0):>int64=>$unsafe {
     loop x in ixs {
         if nodes.ptr[x].kind =? 'range' {has_part=true}
     }
-    if is_nd(receiver) {
-        if has_part and ixs.length =? 1 {return 1}
+    let is_g=is_gpu_array(receiver)
+    if is_nd(receiver) or is_g {
+        if not is_g and has_part and ixs.length =? 1 {return 1}
         loop x in ixs {
             let xk=nodes.ptr[x].kind
             if xk =? 'range' or xk =? 'int_lit' or xk =? 'bool_lit' or xk =? 'str_lit' or xk =? 'float_lit' {continue}
@@ -167,14 +168,14 @@ nd_index_kind=(n:int64 receiver:int64=0):>int64=>$unsafe {
                 has_mask=true
                 if ixs.length >? 1 {return 3}
             }
-            else if not has_part {
+            else if not is_g and not has_part {
                 if is_dewy_range_type(t "IntRange") {has_part=true}
                 else if (tkind(t) =? 'array' or tkind(t) =? 'fixed') and is_int(telem(t)) {has_part=true}
             }
         }
         if has_mask {return if ixs.length =? 1 {2} else {3}}
     }
-    if has_part {1} else {0}
+    if not is_g and has_part {1} else {0}
 }
 
 # A matrix part can use literal ranges, stored IntRange values or index arrays.

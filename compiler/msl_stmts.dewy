@@ -857,7 +857,7 @@ msl_kernel=(f:MslStmtWord desc:string):>string=>$unsafe {
     let nt:MslStmtWord=0
     let nf:MslStmtWord=0
     loop c in (desc as array<uint8>) {
-        if c =? b't' or c =? b'i' {nt += 1}
+        if c =? b't' or c =? b'i' or c =? b'b' {nt += 1}
         if c =? b's' {nf += 1}
     }
     let sbase=8 + 6 * nt
@@ -866,16 +866,22 @@ msl_kernel=(f:MslStmtWord desc:string):>string=>$unsafe {
     let kf:MslStmtWord=0
     let ki:MslStmtWord=0
     loop c in (desc as array<uint8>) {
-        if c =? b't' or c =? b'i' {
+        if c =? b't' or c =? b'i' or c =? b'b' {
             let w0=8 + 6 * kt
             m="{m}    int o{kt} = i0 * as_type<int>(q[{w0 + 2}]) + i1 * as_type<int>(q[{w0 + 3}]) + i2 * as_type<int>(q[{w0 + 4}]) + i3 * as_type<int>(q[{w0 + 5}]);\n"
             let v="sl_ptr(q, {w0 * 4})[o{kt}]"
-            if c =? b'i' {args.push("as_type<int>({v})")} else {args.push("as_type<float>({v})")}
+            if c =? b'b' {args.push("(as_type<int>({v}) != 0)")}
+            else if c =? b'i' {args.push("as_type<int>({v})")}
+            else {args.push("as_type<float>({v})")}
             kt += 1
         }
         else if c =? b's' {
             args.push("as_type<float>(q[{sbase + kf}])")
             kf += 1
+        }
+        else if c =? b'k' {
+            args.push("(as_type<int>(q[{sbase + nf + ki}]) != 0)")
+            ki += 1
         }
         else {
             args.push("as_type<int>(q[{sbase + nf + ki}])")
@@ -885,7 +891,7 @@ msl_kernel=(f:MslStmtWord desc:string):>string=>$unsafe {
     let rt=prune(MslStmtWord(fns.ptr[f].ret))
     let val="{name}(tx, {args.join(", ")})"
     let bits="as_type<uint>({val})"
-    if types.ptr[rt].kind =? 'bool_' {bits="as_type<uint>(({val}) ? 1.0f : 0.0f)"} else if types.ptr[rt].kind =? 'int_' {bits="as_type<uint>(int({val}))"}
+    if types.ptr[rt].kind =? 'bool_' {bits="uint(({val}) ? 1 : 0)"} else if types.ptr[rt].kind =? 'int_' {bits="as_type<uint>(int({val}))"}
     m="{m}    sl_ptr(q, 0)[idx] = {bits};\n}\n"
     let src=ml_source(m)
     let dir=env("DEWY_MSL_DUMP")

@@ -633,7 +633,12 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             harrs.push("")
             if ranks[k] =? 3 {
                 let gt=prune(ntype(d0_leaf(stmts k)))
-                if is_int(struct_targ(DottedWord(types.ptr[gt].st) 0)) {
+                let ge=prune(struct_targ(DottedWord(types.ptr[gt].st) 0))
+                if types.ptr[ge].kind =? 'bool_' {
+                    et=T_BOOL
+                    desc="{desc}b"
+                }
+                else if is_int(ge) {
                     et=policy_int(T_I32 1 pos)
                     desc="{desc}i"
                 }
@@ -645,7 +650,12 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             else if ranks[k] =? 0 {
                 let lf_k=d0_leaf(stmts k)
                 let lt=prune(ntype(lf_k))
-                if is_int(lt) {
+                if types.ptr[lt].kind =? 'bool_' {
+                    et=T_BOOL
+                    desc="{desc}k"
+                    iscal.push(bc_call("__gpu_b2i" [bc_ident("{pre}d{k}" pos)] pos))
+                }
+                else if is_int(lt) {
                     et=policy_int(T_I32 1 pos)
                     let [is_c cval]=dotted_const_i32(lf_k)
                     if is_c {
@@ -688,7 +698,8 @@ check_dotted=(n:int64 expected:int64):>int64=>$unsafe {
             fatal(pos "GPU array expressions must return a fixed-width integer, float or bool, found {dt(rt)}; use CPU arrays for exact rationals and managed values")
         }
         let runf="__gpu_run_f"
-        if is_int(rt) {runf="__gpu_run_i"}
+        if types.ptr[rt].kind =? 'bool_' {runf="__gpu_run_b"}
+        else if is_int(rt) {runf="__gpu_run_i"}
         let ds=mk('str_lit' pos)
         nodes.ptr[ds].op_ext=node_with_sval(nodes.ptr[ds].op_ext (int32(intern(desc))))
         let ga=mk('array' pos)

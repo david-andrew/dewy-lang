@@ -146,9 +146,10 @@ gpu = (xs: __GpuWrapU8[]) -> GpuArray[__GpuInt]: gpu(__GpuInt.(xs))
 gpu = (xs: __GpuWrapU16[]) -> GpuArray[__GpuInt]: gpu(__GpuInt.(xs))
 gpu = (xs: __GpuWrapU32[]) -> GpuArray[__GpuInt]: gpu(__GpuInt.(xs))
 gpu = (xs: __GpuWrapU64[]) -> GpuArray[__GpuInt]: gpu(__GpuInt.(xs))
-gpu = (xs: bool[]) -> GpuArray[f32]: gpu(__to_f32.(xs))
+gpu = (xs: bool[]) -> GpuArray[bool]: __gpu_upload_b(xs, [xs.len()])
 gpu = (m: f32[,]) -> GpuArray[f32]: __gpu_upload_nd(m.data, m.shape)
 gpu = (m: f64[,]) -> GpuArray[f32]: __gpu_upload_nd(f32.(m.data), m.shape)
+gpu = (m: bool[,]) -> GpuArray[bool]: __gpu_upload_nd_b(m.data, m.shape)
 gpu = (m: __GpuInt[,]) -> GpuArray[__GpuInt]: __gpu_upload_nd(m.data, m.shape)
 gpu = (m: i32[,]) -> GpuArray[__GpuInt]: __gpu_upload_nd(__GpuInt.(m.data), m.shape)
 gpu = (m: int[,]) -> GpuArray[__GpuInt]: __gpu_upload_nd(__gpu_words_signed(m.data), m.shape)
@@ -203,11 +204,49 @@ __gpu_upload[T] = (xs: T[], shape: int[]) -> GpuArray[T]:
     else: _gl_tex_sub_image(0, 0, g.w, g.h, _GL_RGBA, _GL_FLOAT, data(buf) as *u8, buf.len() * 4)
     g
 
+__gpu_upload_nd_b = (xs: bool[], shape: int[]) -> GpuArray[bool]:
+    if shape.len() > 4: panic("GPU arrays have at most 4 dimensions (this one has shape {__shape_str(shape)})")
+    if __nd_storage_valid(shape, xs.len()) == 0: panic("array data does not match its shape")
+    __gpu_upload_b(xs, shape)
+
+__gpu_upload_b = (xs: bool[], shape: int[]) -> GpuArray[bool]:
+    if not gpu_available(): return GpuArray(n = xs.len(), host = xs, token = fill(u8(0), 1), shape = shape)
+    g = __gpu_alloc_n([] as bool[], shape, xs.len())
+    words = __gpu_b2w.(xs)
+    when TARGET != "wasm":
+        if __gpu_vk:
+            if words.len() > 0: __vg_copy_to_buffer(__gvk[g.tex].buffer, 0, data(words) as *u8, words.len() * 4)
+            return g
+    words.resize(g.w * g.h * 4)
+    _glBindTexture(_GL_TEXTURE_2D, u32(g.tex))
+    _gl_tex_sub_image(0, 0, g.w, g.h, __GL_RGBA_INTEGER, __GL_INT, data(words) as *u8, words.len() * 4)
+    g
+
 __gpu_is_int = (xs: f32[]) -> bool: false
 __gpu_is_int = (xs: __GpuInt[]) -> bool: true
+__gpu_is_int = (xs: bool[]) -> bool: true
+__gpu_b2i = (x: bool) -> i32: if x: 1 else: 0
+__gpu_b2w = (x: bool) -> __GpuInt: if x: __GpuInt(1) else: __GpuInt(0)
 
 # the values (an array of the GPU array's shape)
 cpu[T] = (g: GpuArray[T]) -> T[,]: NDArray(__gpu_values(g), g.shape)
+cpu = (g: GpuArray[bool]) -> bool[,]: NDArray(__gpu_values_b(g), g.shape)
+
+__gpu_values_b = (g: GpuArray[bool]) -> bool[]:
+    if g.tex == 0: return g.host
+    tmp: __GpuInt[]
+    when TARGET != "wasm":
+        if __gpu_vk:
+            tmp.resize(g.n)
+            if g.n > 0: __vk_read_buffer(__gvk[g.tex].buffer, g.n * 4, data(tmp) as *u8)
+            return [loop x in tmp: x != __GpuInt(0)]
+    tmp.resize(g.w * g.h * 4)
+    _glBindFramebuffer(_GL_FRAMEBUFFER, u32(__gpu_fbo))
+    _glFramebufferTexture2D(_GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, u32(g.tex), 0)
+    _gl_read_pixels_i32(0, 0, g.w, g.h, data(tmp) as *u8)
+    __gpu_restore()
+    tmp.truncate(g.n)
+    [loop x in tmp: x != __GpuInt(0)]
 
 __gpu_values[T] = (g: GpuArray[T]) -> T[]:
     if g.tex == 0: return g.host
@@ -242,6 +281,39 @@ sum = (g: GpuArray[__GpuInt]) -> int:
     s = 0
     loop x in __gpu_values(g): s += int(x)
     s
+sum = (g: GpuArray[bool]) -> int:
+    s = 0
+    loop b in __gpu_values_b(g):
+        if b: s += 1
+    s
+any = (g: GpuArray[bool]) -> bool:
+    if g.n == 0: return false
+    when TARGET != "wasm":
+        if g.tex != 0 and g.n > 256 and __gpu_vk:
+            k = compute(__gvk_reduce_i)
+            src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+            loop src.n > 256:
+                dst: GpuBuffer[__GpuInt] = gpu_buffer((src.n + 63) / 64)
+                dispatch(k, dst.n, __GvkRedI(src, dst, 2))
+                src = dst
+            loop x in cpu(src):
+                if x != __GpuInt(0): return true
+            return false
+    any(__gpu_values_b(g))
+all = (g: GpuArray[bool]) -> bool:
+    if g.n == 0: return true
+    when TARGET != "wasm":
+        if g.tex != 0 and g.n > 256 and __gpu_vk:
+            k = compute(__gvk_reduce_i)
+            src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+            loop src.n > 256:
+                dst: GpuBuffer[__GpuInt] = gpu_buffer((src.n + 63) / 64)
+                dispatch(k, dst.n, __GvkRedI(src, dst, 1))
+                src = dst
+            loop x in cpu(src):
+                if x == __GpuInt(0): return false
+            return true
+    all(__gpu_values_b(g))
 mean = (g: GpuArray[f32]) -> f64: sum(g) / f64(max(g.n, 1))
 mean = (g: GpuArray[__GpuInt]) -> f64: f64(sum(g)) / f64(max(g.n, 1))
 min = (g: GpuArray[f32]) -> f32: min(__gpu_reduced(g, 1))
@@ -365,7 +437,7 @@ __gvk_reduce = (id: int, u: __GvkRed):
 # ---------------- the CPU's result as a GPU array (no GPU: see check_dotted) ----------------
 __gpu_from = (m: f32[,]) -> GpuArray[f32]: gpu(m)
 __gpu_from = (m: f64[,]) -> GpuArray[f32]: gpu(m)
-__gpu_from = (m: bool[,]) -> GpuArray[f32]: gpu(ndarray(__to_f32.(m.data), m.shape))
+__gpu_from = (m: bool[,]) -> GpuArray[bool]: gpu(m)
 __gpu_from = (m: __GpuInt[,]) -> GpuArray[__GpuInt]: gpu(m)
 __gpu_from = (m: i32[,]) -> GpuArray[__GpuInt]: gpu(m)
 __gpu_from = (m: int[,]) -> GpuArray[__GpuInt]: gpu(m)
@@ -509,6 +581,10 @@ __gpu_run_i = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -
     out = __gpu_alloc_n([] as __GpuInt[], shape, __nd_count(shape))
     __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
     out
+__gpu_run_b = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], shape: int[]) -> GpuArray[bool]:
+    out = __gpu_alloc_n([] as bool[], shape, __nd_count(shape))
+    __gpu_run(src, ins, fs, ints, out.tex, out.w, out.h, out.shape)
+    out
 
 __gpu_run = (src: str, ins: __GpuIn[], fs: f32[], ints: i32[], tex: int, w: int, h: int, shp: int[]):
     when TARGET != "wasm":
@@ -577,4 +653,163 @@ when TARGET != "wasm":
         w.push(u32((a >> 32) & 0xFFFFFFFF))
 
 __gpu_compact_int[T] = (xs: T[]) -> GpuArray[__GpuInt]: gpu(__gpu_words_signed(xs))
+
+# ---------------- boolean mask indexing ----------------
+struct __GvkMaskSetF:
+    src: GpuBuffer[f32]
+    mask: GpuBuffer[__GpuInt]
+    dst: GpuBuffer[f32]
+    val: f32
+__gvk_mask_set_f = (id: int, u: __GvkMaskSetF):
+    if id >= 0 and id < len(u.dst) and id < len(u.src) and id < len(u.mask):
+        if u.mask[id] != __GpuInt(0): u.dst[id] = u.val
+        else: u.dst[id] = u.src[id]
+
+struct __GvkMaskSetI:
+    src: GpuBuffer[__GpuInt]
+    mask: GpuBuffer[__GpuInt]
+    dst: GpuBuffer[__GpuInt]
+    val: __GpuInt
+__gvk_mask_set_i = (id: int, u: __GvkMaskSetI):
+    if id >= 0 and id < len(u.dst) and id < len(u.src) and id < len(u.mask):
+        if u.mask[id] != __GpuInt(0): u.dst[id] = u.val
+        else: u.dst[id] = u.src[id]
+
+__nd_mask_pick = (g: GpuArray[f32], mask: GpuArray[bool]) -> GpuArray[f32]:
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    out: f32[]
+    loop i in [0..vals.len()):
+        if ms[i]: out.push(vals[i])
+    gpu(out)
+
+__nd_mask_pick = (g: GpuArray[__GpuInt], mask: GpuArray[bool]) -> GpuArray[__GpuInt]:
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    out: __GpuInt[]
+    loop i in [0..vals.len()):
+        if ms[i]: out.push(vals[i])
+    gpu(out)
+
+__nd_mask_pick = (g: GpuArray[bool], mask: GpuArray[bool]) -> GpuArray[bool]:
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values_b(g)
+    ms = __gpu_values_b(mask)
+    out: bool[]
+    loop i in [0..vals.len()):
+        if ms[i]: out.push(vals[i])
+    gpu(out)
+
+__nd_mask_set = (g: mut GpuArray[f32], mask: GpuArray[bool], value: f32):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    when TARGET != "wasm":
+        if g.tex != 0 and mask.tex != 0 and __gpu_vk:
+            out = __gpu_alloc_n([] as f32[], g.shape, g.n)
+            if g.n > 0:
+                k = compute(__gvk_mask_set_f)
+                src = GpuBuffer[f32](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                mb = GpuBuffer[__GpuInt](__gvk[mask.tex].addr, mask.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[f32](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, g.n, __GvkMaskSetF(src, mb, dst, value))
+            g = out
+            return
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    loop i in [0..vals.len()):
+        if ms[i]: vals[i] = value
+    g = __gpu_upload(vals, g.shape)
+
+__nd_mask_set = (g: mut GpuArray[f32], mask: GpuArray[bool], value: f64):
+    __nd_mask_set(g, mask, f32(value))
+
+__nd_mask_set = (g: mut GpuArray[f32], mask: GpuArray[bool], values: GpuArray[f32]):
+    __nd_mask_set(g, mask, __gpu_values(values))
+
+__nd_mask_set = (g: mut GpuArray[f32], mask: GpuArray[bool], values: f32[]):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    k = 0
+    loop i in [0..vals.len()):
+        if ms[i]:
+            if k >= values.len(): panic("{values.len()} values for more elements than that in the mask")
+            vals[i] = values[k]
+            k += 1
+    if k != values.len(): panic("{values.len()} values for the {k} elements in the mask")
+    g = __gpu_upload(vals, g.shape)
+
+__nd_mask_set = (g: mut GpuArray[__GpuInt], mask: GpuArray[bool], value: __GpuInt):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    when TARGET != "wasm":
+        if g.tex != 0 and mask.tex != 0 and __gpu_vk:
+            out = __gpu_alloc_n([] as __GpuInt[], g.shape, g.n)
+            if g.n > 0:
+                k = compute(__gvk_mask_set_i)
+                src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                mb = GpuBuffer[__GpuInt](__gvk[mask.tex].addr, mask.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[__GpuInt](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, g.n, __GvkMaskSetI(src, mb, dst, value))
+            g = out
+            return
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    loop i in [0..vals.len()):
+        if ms[i]: vals[i] = value
+    g = __gpu_upload(vals, g.shape)
+
+__nd_mask_set = (g: mut GpuArray[__GpuInt], mask: GpuArray[bool], value: i32):
+    __nd_mask_set(g, mask, __GpuInt(value))
+
+__nd_mask_set = (g: mut GpuArray[__GpuInt], mask: GpuArray[bool], values: GpuArray[__GpuInt]):
+    __nd_mask_set(g, mask, __gpu_values(values))
+
+__nd_mask_set = (g: mut GpuArray[__GpuInt], mask: GpuArray[bool], values: __GpuInt[]):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values(g)
+    ms = __gpu_values_b(mask)
+    k = 0
+    loop i in [0..vals.len()):
+        if ms[i]:
+            if k >= values.len(): panic("{values.len()} values for more elements than that in the mask")
+            vals[i] = values[k]
+            k += 1
+    if k != values.len(): panic("{values.len()} values for the {k} elements in the mask")
+    g = __gpu_upload(vals, g.shape)
+
+__nd_mask_set = (g: mut GpuArray[bool], mask: GpuArray[bool], value: bool):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    when TARGET != "wasm":
+        if g.tex != 0 and mask.tex != 0 and __gpu_vk:
+            out = __gpu_alloc_n([] as bool[], g.shape, g.n)
+            if g.n > 0:
+                k = compute(__gvk_mask_set_i)
+                src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                mb = GpuBuffer[__GpuInt](__gvk[mask.tex].addr, mask.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[__GpuInt](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, g.n, __GvkMaskSetI(src, mb, dst, __gpu_b2w(value)))
+            g = out
+            return
+    vals = __gpu_values_b(g)
+    ms = __gpu_values_b(mask)
+    loop i in [0..vals.len()):
+        if ms[i]: vals[i] = value
+    g = __gpu_upload_b(vals, g.shape)
+
+__nd_mask_set = (g: mut GpuArray[bool], mask: GpuArray[bool], values: GpuArray[bool]):
+    __nd_mask_set(g, mask, __gpu_values_b(values))
+
+__nd_mask_set = (g: mut GpuArray[bool], mask: GpuArray[bool], values: bool[]):
+    if g.shape != mask.shape: panic("mask shape {__nd_mask_shape_text(mask.shape)} does not match array shape {__nd_mask_shape_text(g.shape)}")
+    vals = __gpu_values_b(g)
+    ms = __gpu_values_b(mask)
+    k = 0
+    loop i in [0..vals.len()):
+        if ms[i]:
+            if k >= values.len(): panic("{values.len()} values for more elements than that in the mask")
+            vals[i] = values[k]
+            k += 1
+    if k != values.len(): panic("{values.len()} values for the {k} elements in the mask")
+    g = __gpu_upload_b(vals, g.shape)
 __gpu_compact_int_nd[T] = (m: T[,]) -> GpuArray[__GpuInt]: __gpu_upload_nd(__gpu_words_signed(m.data), m.shape)
