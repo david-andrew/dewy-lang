@@ -2741,7 +2741,7 @@ Your rule from discussion_points.md ("Only in very rare instances will there be 
 
 #### Q2. `reshape`, and the other single-array operations, as members
 
-`xs.reshape(2 3)` (keeping D60's one argument per dimension) chains as `linspace(0.0 1.0 6).reshape(2 3).transpose`, like the existing `m.transpose`, `m.row(i)` and `m.col(j)`. The same applies to `rows`, `cols`, `argmax`, `argmin`, `argsort`, `cumsum` and `diff`: `m.rows`, `xs.argmax`, `xs.cumsum`.
+`xs.reshape(2 3)` (keeping D60's one argument per dimension) chains as `linspace(0.0 1.0 6).reshape(2 3).transpose`, like the existing `m.transpose`, `m.row(i)` and `m.col(j)`. The same applies to every single-value operation the guide documents as a bare call: `rows`, `cols`, `row(m i)`, `col(m j)`, `flatten`, `transpose`, `norm` of an array, `graphemes(text)`, `is_nan(v)`, `is_finite(v)`, `cancel(g)` and `quantize(t …)`, plus the undocumented `argmax`, `argmin`, `argsort`, `cumsum` and `diff`: `m.rows`, `text.graphemes`, `v.is_nan`, `g.cancel()`, `xs.cumsum`. (`upper`, `lower` and `hash` already have documented member forms, so their bare duplicates go as a fix.)
 
 - **Rec:** yes. **Reversible:** yes.
 
@@ -2769,7 +2769,7 @@ roll = random.int(1 7)
 out  = process.capture("/usr/bin/git" ["status"]) or_throw
 ```
 
-Like `import csv` (D69). `rng(seed)` (taking an `int` since 12-06) becomes `random.rng(seed)`, and its methods (`r.next_float`) are unchanged. This frees `run`, `spawn`, `capture` and `random` as names. Function names inside each module follow csv's pattern and come back with the implementation.
+Like `import csv` (D69). `rng(seed)` (taking an `int` since 12-06) becomes `random.rng(seed)`, and its methods (`r.next_float`) are unchanged. `parse_json(text)` and `json_value(v)` move into `json` too. This frees `run`, `spawn`, `capture` and `random` as names. Function names inside each module follow csv's pattern and come back with the implementation.
 
 - **Rec:** yes. **Tested cold:** `json` and `random` 5, 5, 5; `process` 4, 4, 4. **Reversible:** yes. Lock-free queues and atomics (`mpmc`, `spsc`, `atomic`: `import sync`, 4, 4, 4) follow if you agree; `tasks` (4, 3, 4) for `ticker`, `serve` and `pipeline` is weaker and will get its own round.
 
