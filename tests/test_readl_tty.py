@@ -111,7 +111,7 @@ def _drain(fd, duration=0.05):
     return b''.join(chunks)
 
 
-def _wait_for_prompt(master_fd, buf, marker=b'> ', timeout=5.0):
+def _wait_for_prompt(master_fd, buf, marker=b'\r> \x1b[K\r\x1b[2C', timeout=5.0):
     deadline = time.monotonic() + timeout
     while marker not in buf[0]:
         remaining = deadline - time.monotonic()
@@ -126,9 +126,13 @@ def _wait_for_prompt(master_fd, buf, marker=b'> ', timeout=5.0):
             if not chunk:
                 break
             buf[0] += chunk
+    idx = buf[0].index(marker) + len(marker)
+    consumed = buf[0][:idx]
+    buf[0] = buf[0][idx:]
+    return consumed
 
 
-def _run_pty_session(binary, steps, prompt_marker=b'> '):
+def _run_pty_session(binary, steps, prompt_marker=b'\r> \x1b[K\r\x1b[2C'):
     """Run binary attached to a real PTY, execute keystroke steps, and check termios restoration."""
     master_fd, slave_fd = pty.openpty()
     before_termios = termios.tcgetattr(slave_fd)
@@ -144,9 +148,7 @@ def _run_pty_session(binary, steps, prompt_marker=b'> '):
         pending = [b'']
         for step in steps:
             if prompt_marker is not None:
-                _wait_for_prompt(master_fd, pending, marker=prompt_marker)
-                pty_chunks.append(pending[0])
-                pending[0] = b''
+                pty_chunks.append(_wait_for_prompt(master_fd, pending, marker=prompt_marker))
             if isinstance(step, bytes):
                 os.write(master_fd, step)
             else:
@@ -155,7 +157,7 @@ def _run_pty_session(binary, steps, prompt_marker=b'> '):
                     os.write(master_fd, payload)
                     if delay > 0:
                         pending[0] += _drain(master_fd, delay)
-            pending[0] += _drain(master_fd, 0.03)
+            pending[0] += _drain(master_fd, 0.02)
         rc = proc.wait(timeout=10)
         pending[0] += _drain(master_fd, 0.05)
         pty_chunks.append(pending[0])
@@ -263,15 +265,14 @@ def test_readl_tty_console_input_int_and_read_line(compiler, tmp_path):
     try:
         proc = subprocess.Popen([binary], stdin=slave_fd, stdout=slave_fd, stderr=subprocess.PIPE, close_fds=True)
         pending = [b'']
-        _wait_for_prompt(master_fd, pending, marker=b'n? ')
-        pending[0] = b''
+        _wait_for_prompt(master_fd, pending, marker=b'\rn? \x1b[K\r\x1b[3C')
         # Type invalid "4x", Enter -> retries -> Up arrow (gets "4x"), Backspace, "2", Enter -> 42
         os.write(master_fd, b'4x\r')
-        _wait_for_prompt(master_fd, pending, marker=b'n? ')
-        pending[0] = b''
+        _wait_for_prompt(master_fd, pending, marker=b'try again')
+        _wait_for_prompt(master_fd, pending, marker=b'\rn? \x1b[K\r\x1b[3C')
         os.write(master_fd, b'\x1b[A\x7f2\r')
         # Next console.input("p? ") uses the line editor; send Ctrl+D -> EndOfInput
-        _wait_for_prompt(master_fd, pending, marker=b'p? ')
+        _wait_for_prompt(master_fd, pending, marker=b'\rp? \x1b[K\r\x1b[3C')
         os.write(master_fd, b'\x04')
         rc = proc.wait(timeout=10)
         _drain(master_fd, 0.05)
