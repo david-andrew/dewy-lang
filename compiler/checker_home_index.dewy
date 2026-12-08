@@ -88,11 +88,32 @@ use_home=(m:int64 name:int64):>int64=>$unsafe {
     -1
 }
 
+bare_sym_visible=(s:HomeIndexWord dewy:bool):>bool=>$unsafe {
+    let sp=syms.ptr
+    if sp[s].kind not=? 'fns' {
+        if dewy and sp[s].kind =? 'builtin' and (sp[s].surface =? 3 or sp[s].surface =? 4) {return false}
+        return true
+    }
+    if sp[s].surface =? 0 {return true}
+    let o=s
+    loop o not=? 0 {
+        let sf=sp[o].surface
+        if dewy {
+            if sf not=? 3 and sf not=? 4 {return true}
+        } else {
+            if sf not=? 1 and sf not=? 4 {return true}
+        }
+        o=HomeIndexWord(sp[o].next)
+    }
+    false
+}
+
 # Defer imported and prelude lookups until a module misses its own table.
 module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
     if name >=? demanded.length or not demanded.ptr[name] {demand_name(name)}
     let is_pre=m >=? 0 and modules.ptr[m].is_prelude
     let user=m >=? 0 and not is_pre
+    let is_dewy=user and files.ptr[HomeIndexWord(modules.ptr[m].file)].is_dewy
     if m >=? 0 {
         if is_pre {
             if name <? prelude_syms.length {
@@ -126,23 +147,24 @@ module_lookup_now=(m:HomeIndexWord name:HomeIndexWord):>HomeIndexWord=>$unsafe {
                     }
                 }
             }
-            if files.ptr[HomeIndexWord(modules.ptr[m].file)].is_dewy and not is_private(name) {
+            if is_dewy and not is_private(name) {
                 let s=dewy_prelude_lookup(name)
-                if s not=? 0 {return s}
+                if s not=? 0 and bare_sym_visible(s true) {return s}
             }
         }
     }
     if not is_pre and name <? prelude_syms.length {
         let s=prelude_syms.ptr[name]
         if s not=? 0 and (not user or not lib_private(name)) {
-            if prelude_std_pending and user and syms.ptr[s].kind =? 'fns' and syms.ptr[s].surface =? 2 and files.ptr[HomeIndexWord(modules.ptr[m].file)].is_dewy {
+            if prelude_std_pending and is_dewy and syms.ptr[s].kind =? 'fns' and (syms.ptr[s].surface =? 2 or not bare_sym_visible(s true)) {
                 if load_std_for_name(names.ptr[name]) {return module_lookup_now(m name)}
             }
-            return s
+            if not user or bare_sym_visible(s is_dewy) {return s}
         }
     }
     let us=universe_sym_lookup(name)
     if us not=? 0 {
+        if user and not bare_sym_visible(us is_dewy) {return 0}
         if prelude_game_pending and game_lookup_ok and not is_pre and syms.ptr[us].kind =? 'type_' {
             let tr=HomeIndexWord(syms.ptr[us].ref)
             if types.ptr[tr].kind =? 'vec' or tr =? T_MAT4 {load_game_file("vmath.jo");}

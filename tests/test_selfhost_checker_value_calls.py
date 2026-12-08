@@ -34,11 +34,11 @@ JO['checker_generators.dewy'] = 'gen_spread_fresh=(c:int64 call:int64):>int64=>0
 JO['checker_generators.jo'] = 'gen_spread_fresh = (c: int, call: int) -> int: 0\ngen_spread_parts = (c: int, k: int, pre: mut int[], out: mut int[]): return\ngen_express = (s: int, t: int, pack: bool): return\ngen_after_decl = (s: int, l: int, t: int): return\n'
 DOUBLES['checker_call_queries']['jo'] += '''use 'check.jo'
 collect_module = (mod: int, name: int, ds: mut int[]): vc_collect_module(mod, name, ds)
-collect_fns = (name: int, ds: mut int[]): vc_collect_fns(name, ds)
+collect_fns = (name: int, ds: mut int[], member_ok: bool = true): vc_collect_fns(name, ds)
 '''
 DOUBLES['checker_call_queries']['dewy'] += '''from p"check.jo" import (vc_collect_module vc_collect_fns)
 collect_module=(mod:int64 name:int64 @ds:array<int64>):>void=>vc_collect_module(mod name @ds)
-collect_fns=(name:int64 @ds:array<int64>):>void=>vc_collect_fns(name @ds)
+collect_fns=(name:int64 @ds:array<int64> _member_ok:bool=true):>void=>vc_collect_fns(name @ds)
 '''
 
 DRIVER = ''.join(f"use '{m}'\n" for m in EXTRA) + BASE

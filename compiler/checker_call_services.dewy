@@ -708,6 +708,7 @@ call_name_intrinsic=(n:CDWord ii:CDWord):>CDWord=>$unsafe {
 }
 call_name_array=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> expected:CDWord ufcs:bool ii:CDWord):>CDWord=>$unsafe {
     if not intrinsics.ptr[ii].arr {return -1}
+    if not ufcs and dewy_at(nodes.ptr[n].pos) {return -1}
     let a0=args.ptr[0]
     if not has_flag(a0 NF_CHECKED) {
         check_expr(a0 0);
@@ -749,7 +750,7 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
                     let at:CDWord=prune(check_expr(args.ptr[0] 0))
                     add_flag(args.ptr[0] NF_CHECKED)
                     let fd:array<int64>=[]
-                    collect_fns(name @fd)
+                    collect_fns(name @fd false)
                     let takes=false
                     loop d in fd {
                         let sig=fn_sig(d)
@@ -811,7 +812,8 @@ call_name_sym_slow=(n:CDWord name:CDWord mod_scope:CDWord s:CDWord args:array<in
     }
     else if sk =? 'const_' or sk =? 'module' {call_dispatch_error(9 n name 0 0 0 0 0 0)}
     else if sk =? 'builtin' and not hidden_assert {
-        collect_fns(name @decls)
+        if dewy_at(nodes.ptr[n].pos) and (syms.ptr[s].surface =? 3 or syms.ptr[s].surface =? 4) {return -1}
+        collect_fns(name @decls false)
         if decls.length =? 0 {
             if ide_on {ide_builtin_ref(n name)}
             return check_intrinsic(n CDWord(syms.ptr[s].ref) args expected)

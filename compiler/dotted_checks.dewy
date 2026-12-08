@@ -299,7 +299,7 @@ dotted_id=(pre:string nm:string pos:DottedWord):>int64=>bc_ident("{pre}{nm}" pos
 dotted_shape=(kinds:array<int64> arrs:array<string> k:DottedWord pos:DottedWord):>int64=>$unsafe {
     if kinds[k] =? 2 {return bc_field(bc_ident(arrs[k] pos) "shape" pos)}
     let a=mk('array' pos)
-    set_list(a [bc_call("len" [bc_ident(arrs[k] pos)] pos)])
+    set_list(a [bc_method(bc_ident(arrs[k] pos) "len" [] pos)])
     a
 }
 # the loops computing a dotted expression over n-dimensional arrays: kinds[k] is 1 for a 1-D
@@ -345,7 +345,7 @@ bc_loop_nd=(tmpl:DottedWord arrs:array<string> kinds:array<int64> pre:string epr
         stmts.push(bc_let("{pre}x{k}" src pos))
         flat.push("{pre}x{k}")
         stmts.push(bc_let("{pre}st{k}" bc_call("__bcast_strides" [dotted_shape(kinds arrs k pos) dotted_id(pre "shp" pos)] pos) pos))
-        stmts.push(bc_let("{pre}ls{k}" bc_call("__bcast_last" [dotted_id(pre "st{k}" pos) bc_call("len" [dotted_id(pre "x{k}" pos)] pos) dotted_id(pre "n" pos)] pos) pos))
+        stmts.push(bc_let("{pre}ls{k}" bc_call("__bcast_last" [dotted_id(pre "st{k}" pos) bc_method(dotted_id(pre "x{k}" pos) "len" [] pos) dotted_id(pre "n" pos)] pos) pos))
         # (q{k} walks operand k's row: by its last stride, 0 where it stretches)
         rowpre.push(bc_let("{pre}q{k}" bc_call("__bcast_offset" [dotted_id(pre "r" pos) dotted_id(pre "shp" pos) dotted_id(pre "st{k}" pos)] pos) pos))
         let ix=mk('index' pos)
@@ -393,7 +393,7 @@ bc_loop_nd=(tmpl:DottedWord arrs:array<string> kinds:array<int64> pre:string epr
     let all_full:DottedWord=0
     loop k in [0..kinds.length) {
         if kinds[k] =? 0 {continue}
-        let c=bc_bin('eq' bc_call("len" [dotted_id(pre "x{k}" pos)] pos) dotted_id(pre "n" pos) pos)
+        let c=bc_bin('eq' bc_method(dotted_id(pre "x{k}" pos) "len" [] pos) dotted_id(pre "n" pos) pos)
         if all_full =? 0 {all_full=c} else {
             let x=mk('and_' pos)
             nodes.ptr[x].a=int32(all_full)
@@ -414,14 +414,14 @@ bc_loop1=(tmpl:DottedWord arrs:array<string> pre:string epre:string pos:DottedWo
     let out="{pre}o"
     let lens:array<int64>=[]
     loop a in arrs {
-        if (a as array<uint8>).length >? 0 {lens.push(bc_call("len" [bc_ident(a pos)] pos))}
+        if (a as array<uint8>).length >? 0 {lens.push(bc_method(bc_ident(a pos) "len" [] pos))}
     }
     let larr=mk('array' pos)
     set_list(larr lens)
     stmts.push(bc_let("{pre}n" bc_call("__bcast" [larr] pos) pos))
     loop k in 0.. and a in arrs {
         if (a as array<uint8>).length =? 0 {continue}
-        stmts.push(bc_let("{pre}s{k}" bc_step(bc_call("len" [bc_ident(a pos)] pos) pos) pos))
+        stmts.push(bc_let("{pre}s{k}" bc_step(bc_method(bc_ident(a pos) "len" [] pos) pos) pos))
     }
     let output=bc_let(out mk('array' pos) pos)
     # Private zeroed output, filled exactly once by these generated loops.

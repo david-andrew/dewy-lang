@@ -265,12 +265,12 @@ for _file in list(JO):
 DOUBLES['checker_call_queries']['jo'] += '''use 'expr.jo'
 collect_named = (name: int, mod: int, ds: mut int[]): cs_collect_named(name, mod, ds)
 collect_module = (mod: int, name: int, ds: mut int[]): cs_collect_module(mod, name, ds)
-collect_fns = (name: int, ds: mut int[]): cs_collect_fns(name, ds)
+collect_fns = (name: int, ds: mut int[], member_ok: bool = true): cs_collect_fns(name, ds)
 '''
 DOUBLES['checker_call_queries']['dewy'] += '''from p"expr.jo" import (cs_collect_named cs_collect_module cs_collect_fns)
 collect_named=(name:int64 mod:int64 @ds:array<int64>):>void=>cs_collect_named(name mod @ds)
 collect_module=(mod:int64 name:int64 @ds:array<int64>):>void=>cs_collect_module(mod name @ds)
-collect_fns=(name:int64 @ds:array<int64>):>void=>cs_collect_fns(name @ds)
+collect_fns=(name:int64 @ds:array<int64> _member_ok:bool=true):>void=>cs_collect_fns(name @ds)
 '''
 
 DRIVER = "use 'checker_call_convert.dewy'\n" + ''.join(f"use '{name}'\n" for name in EXTRA) + CONVERT_DRIVER + r'''
@@ -332,7 +332,8 @@ MAIN = r'''main = ():
     assert(call_name_intrinsic(n, 0) == 0)
     arr = cv_type(.array, T_INT); nodes[recv].type = i32(arr); nodes[recv].flags = 128
     intrinsics[0].arr = true; intrinsics[0].id = .len
-    assert(call_name_array(n, 2, -1, [recv], 0, false, 0) == T_FLOAT)
+    assert(call_name_array(n, 2, -1, [recv], 0, false, 0) == -1)
+    assert(call_name_array(n, 2, -1, [recv], 0, true, 0) == T_FLOAT)
     assert(call_name_early(n, 2, -1, [], 0, false) == -1)
     # A variable holding a function, then ordinary family collection.
     locals = [Local(), Local(type=i32(ft))]; syms[1] = Sym(kind=.local, ref=1)

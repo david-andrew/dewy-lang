@@ -76,8 +76,8 @@ pc_pipe_fill=(control:bool @p:array<int32>):>PcWord=>$unsafe {
         return -1
     } else {
         # A reply can race a dead worker: use send(MSG_NOSIGNAL), not a pipe write.
-        if control {return syscall(53 1 1 | 0x80000 0 data(p))}
-        return syscall(293 data(p) 0x80000)
+        if control {return syscall(53 1 1 | 0x80000 0 p.data())}
+        return syscall(293 p.data() 0x80000)
     }
 }
 pc_send=(fd:PcWord b:array<uint8>):>void=>$unsafe {
@@ -85,7 +85,7 @@ pc_send=(fd:PcWord b:array<uint8>):>void=>$unsafe {
         let bytes=b
         let sent:PcWord=0
         loop sent <? bytes.length {
-            let n=syscall(44 fd data(bytes) + sent bytes.length - sent 0x4000 0 0)
+            let n=syscall(44 fd bytes.data() + sent bytes.length - sent 0x4000 0 0)
             if n =? -4 {continue}
             if n <=? 0 {return}  # its missing emission will be lowered by the parent
             sent += n
@@ -195,9 +195,9 @@ pc_try=(start:PcWord):>void=>$unsafe {
                 pc_child=w
                 pc_emit=output >> 32
                 # Speculative output is replayed by the parent; trace reports use the payload.
-                let nullfd=syscall(2 data(__zstr("/dev/null")) 1 0)
+                let nullfd=syscall(2 __zstr("/dev/null").data() 1 0)
                 if dewy_env("DEWY_FUSED_TRACE") not=? none {
-                    fz_trace_fd=syscall(319 data(__zstr("dewy-trace")) 0)
+                    fz_trace_fd=syscall(319 __zstr("dewy-trace").data() 0)
                     if fz_trace_fd >=? 0 {ps_close(nullfd) nullfd=fz_trace_fd}
                 }
                 if nullfd >=? 0 {
@@ -329,7 +329,7 @@ pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$un
         loop f in mine {source_force_body(PcWord(fns.ptr[f].decl))}
         let ready:array<uint8>=[]
         pw(@ready 1)
-        __write_fd(parsefd data(ready) ready.length)
+        __write_fd(parsefd ready.data() ready.length)
         ps_close(parsefd)
         let ack:array<uint8>=fill(uint8(0) 8)
         let received:PcWord=0
@@ -387,7 +387,7 @@ pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$un
     pw(@out 0x5043484B)
     let barrier_fail=(dewy_env("DEWY_PCHECK_FAIL") ?? "") =? "barrier"
     if barrier_fail {ps_close(infd)}
-    __write_fd(outfd data(out) out.length)
+    __write_fd(outfd out.data() out.length)
     ps_close(outfd)
     if barrier_fail {exit(1)}
     let merged=par_read(infd)

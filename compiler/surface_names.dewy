@@ -38,19 +38,72 @@ let ds_p_task_input:string=""
 let ds_p_files:string=""
 let ds_p_process:string=""
 let ds_p_os:string=""
+let ds_p_draw2d:string=""
+let ds_p_thread:string=""
+let ds_p_array:string=""
+let ds_p_prelude:string=""
+let ds_id_clear:SurfaceNamesWord=0
+let ds_id_size:SurfaceNamesWord=0
+let ds_id_set:SurfaceNamesWord=0
+let ds_id_flatten:SurfaceNamesWord=0
+let ds_id_read_text:SurfaceNamesWord=0
+let ds_id_write_text:SurfaceNamesWord=0
+let ds_id_is_file:SurfaceNamesWord=0
 
 ds_init=():>void=>$unsafe {
     if task_surface_names.length =? 0 {
         loop word in ["read_line" "read_stdin" "input" "input_int" "input_float" "open_file" "read_bytes" "exit" "cwd"] {task_surface_names[intern(word)] = true}
     }
     dewy_surface_table();
+    let member_words=[ \
+        "add" "append_be" "append_bytes" "append_le" "argmax" "argmin" "argsort" \
+        "as_bool" "as_int" "as_list" "as_num" "as_str" "at" "byte_swap" "cap" \
+        "capitalize" "chars" "chmod" "choose" "clear" "close" "compare_swap" \
+        "confine" "contains" "copy_to" "count" "cumsum" "data" "diag" "diff" \
+        "each" "ends_with" "exists" "extend" "filter" "find" "find_all" \
+        "find_index" "first" "flatten" "get" "get_be" "get_be_signed" "get_le" \
+        "get_le_signed" "glob" "grapheme_boundaries" "group_by" "has" "in_zone" \
+        "index_of" "insert" "insert_if_absent" "is_absolute" "is_alnum" \
+        "is_alpha" "is_digit" "is_dir" "is_empty" "is_file" "is_inf" "is_lower" \
+        "is_null" "is_space" "is_upper" "join" "jump" "keys" "last" \
+        "leading_zeros" "len" "lines" "list" "load" "make_dirs" "map" "matches" \
+        "max_by" "min_by" "mkdir" "modified" "month_name" "name" "next" \
+        "next_float" "next_int" "next_item" "next_normal" "next_u64" \
+        "pad_center" "pad_end" "pad_start" "parent" "parts" "peek" \
+        "peek_priority" "pop" "popcount" "push" "put_be" "put_le" "read_at" \
+        "read_bytes" "read_text" "reduce" "relative_to" "remove" \
+        "remove_prefix" "remove_suffix" "rename" "repeat" "replace" "reserve" \
+        "reset" "resize" "retain" "reverse" "reversed" "rfind" "rmdir" \
+        "rotate_left" "rotate_right" "save" "set" "set_length" "set_max" \
+        "shuffle" "size" "sort" "sort_with" "sorted" "sorted_with" "split" \
+        "starts_with" "stderr_text" "stdout_text" "stem" "store" "suffix" \
+        "swap" "sync" "to" "to_float32" "to_float64" "to_int64" "to_uint64" \
+        "trailing_zeros" "trim" "trim_end" "trim_start" "truncate" "unique" \
+        "unlink" "values" "wait" "walk" "weekday_name" "with_name" "with_stem" \
+        "with_suffix" "words" "write_bytes" "write_text" \
+    ]
+    let member_ids:array<int64>=[]
+    member_ids.reserve(member_words.length)
     let max_id:SurfaceNamesWord=0
+    loop word in member_words {
+        let id=SurfaceNamesWord(intern(word))
+        member_ids.push(id)
+        if id >? max_id {max_id=id}
+    }
     loop [k _] in task_surface_names {if SurfaceNamesWord(k) >? max_id {max_id=SurfaceNamesWord(k)}}
     loop [k _] in dewy_surface_hints {if SurfaceNamesWord(k) >? max_id {max_id=SurfaceNamesWord(k)}}
     ds_flags=fill(uint8(0) int64(max_id + 1))
     let fp=ds_flags.ptr
     loop [k _] in task_surface_names {fp[SurfaceNamesWord(k)] |= uint8(1)}
     loop [k _] in dewy_surface_hints {fp[SurfaceNamesWord(k)] |= uint8(2)}
+    loop id in member_ids {fp[SurfaceNamesWord(id)] |= uint8(4)}
+    ds_id_clear=intern("clear")
+    ds_id_size=intern("size")
+    ds_id_set=intern("set")
+    ds_id_flatten=intern("flatten")
+    ds_id_read_text=intern("read_text")
+    ds_id_write_text=intern("write_text")
+    ds_id_is_file=intern("is_file")
 }
 
 ds_ensure_paths=():>void=>$unsafe {
@@ -60,7 +113,17 @@ ds_ensure_paths=():>void=>$unsafe {
         ds_p_files="{lib_dir}/std/files.jo"
         ds_p_process="{lib_dir}/prelude/process.dewy"
         ds_p_os="{lib_dir}/core/os.jo"
+        ds_p_draw2d="{lib_dir}/game/draw2d.jo"
+        ds_p_thread="{lib_dir}/std/thread.jo"
+        ds_p_array="{lib_dir}/core/array.jo"
+        ds_p_prelude="{lib_dir}/prelude/"
     }
+}
+
+ds_first_param_str=(decl:int64):>bool=>$unsafe {
+    if nkids(decl) =? 0 {return false}
+    let t=SurfaceNamesWord(nodes.ptr[kid(decl 0)].a)
+    t not=? 0 and nodes.ptr[t].kind =? 'tname' and name_of(SurfaceNamesWord(nodes.ptr[t].name)) =? "str"
 }
 
 dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
@@ -70,17 +133,32 @@ dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
     let f=ds_flags.ptr[n]
     if f =? uint8(0) {return 0}
     ds_ensure_paths()
+    let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
+    let is_member=(f & uint8(4)) not=? uint8(0)
     if (f & uint8(1)) not=? uint8(0) {
-        let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
-        if path =? ds_p_task_input or path =? ds_p_files or path =? ds_p_process {return 1}
+        if path =? ds_p_task_input or path =? ds_p_files or path =? ds_p_process {
+            if is_member and path =? ds_p_files and not ds_first_param_str(decl) {return 4}
+            return 1
+        }
         if path =? ds_p_os {return 2}
     }
-    if (f & uint8(2)) =? uint8(0) {return 0}
-    if dewy_renamed(name) {return 2}
-    if files.ptr[pos_file(nodes.ptr[decl].pos)].path =? ds_p_files {return 1}
-    if nkids(decl) =? 0 {return 0}
-    let t=SurfaceNamesWord(nodes.ptr[kid(decl 0)].a)
-    if t not=? 0 and nodes.ptr[t].kind =? 'tname' and name_of(SurfaceNamesWord(nodes.ptr[t].name)) =? "str" {return 2}
+    if (f & uint8(2)) not=? uint8(0) {
+        if dewy_renamed(name) {return 2}
+        if path =? ds_p_files {
+            if is_member and not ds_first_param_str(decl) {return 4}
+            return 1
+        }
+        if ds_first_param_str(decl) {return 2}
+    }
+    if is_member {
+        if n =? ds_id_clear {return if path =? ds_p_draw2d {0} else {3}}
+        if n =? ds_id_size {return if path =? ds_p_files {3} else {0}}
+        if n =? ds_id_set {return if path =? ds_p_thread {3} else {0}}
+        if n =? ds_id_flatten {return if path =? ds_p_array {3} else {0}}
+        if path =? ds_p_files and (n =? ds_id_read_text or n =? ds_id_write_text or n =? ds_id_is_file) and ds_first_param_str(decl) {return 0}
+        if files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy {return 4}
+        return 3
+    }
     0
 }
 

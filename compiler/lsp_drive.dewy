@@ -34,7 +34,7 @@ lsp_fill=():>bool=>$unsafe {
     }
     let n=inbuf.length
     inbuf.resize(n + 65536)
-    let r=__read_fd(0 data(inbuf) + n 65536)
+    let r=__read_fd(0 inbuf.data() + n 65536)
     if r <=? 0 {
         inbuf.resize(n)
         in_eof=true
@@ -52,7 +52,7 @@ lsp_wait_input=(ms:LspWord):>bool=>$unsafe {
         let avail:array<uint32>=[uint32(0)]
         let until=time() + float64(ms) / 1000.0
         loop true {
-            if PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) data(avail) (uint64(0) as ptr<uint32>)) =? 0 {
+            if PeekNamedPipe(h (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {
                 # (input that cannot be looked into, as under Wine: there is nothing until a read
                 # finds something; otherwise the editor is gone, and reading says so)
                 return GetLastError() not=? uint32(50)
@@ -65,14 +65,14 @@ lsp_wait_input=(ms:LspWord):>bool=>$unsafe {
     } else {
         # struct pollfd: fd 0, events POLLIN
         let fds:array<int64>=[0 | (1 << 32)]
-        return syscall(7 data(fds) 1 ms) >? 0
+        return syscall(7 fds.data() 1 ms) >? 0
     }
 }
 # (every message goes out through here: source text that is not UTF-8 reaches a reply as U+FFFD)
 lsp_send=(body0:string):>void=>$unsafe {
     let body=utf8_clean(body0)
     let msg="Content-Length: {(body as array<uint8>).length}\r\n\r\n{body}"
-    __write_fd(1 data(msg) (msg as array<uint8>).length)
+    __write_fd(1 msg.data() (msg as array<uint8>).length)
 }
 # check the program in a child process; its findings, as lines
 run_child=(main_path:string doc_path:string sentinel:bool skips:array<string> lower:bool wide:bool):>RunOut=>$unsafe {
@@ -82,7 +82,7 @@ run_child=(main_path:string doc_path:string sentinel:bool skips:array<string> lo
     } else {
         # pipe2(O_CLOEXEC)
         let fds:array<int64>=[0]
-        if syscall(293 data(fds) 0x80000) not=? 0 {return RunOut([] false)}
+        if syscall(293 fds.data() 0x80000) not=? 0 {return RunOut([] false)}
         let rfd=fds[0] & 0xFFFFFFFF
         let wfd=fds[0] >> 32
         # fork
@@ -105,12 +105,12 @@ run_child=(main_path:string doc_path:string sentinel:bool skips:array<string> lo
                 killed=true
                 break
             }
-            let pr=syscall(7 data(pfd) 1 min(left 50))
+            let pr=syscall(7 pfd.data() 1 min(left 50))
             if pr <? 0 {continue}
             if pr =? 0 {continue}
             let n=out.length
             out.resize(n + 65536)
-            let r=syscall(0 rfd data(out) + n 65536)
+            let r=syscall(0 rfd out.data() + n 65536)
             if r <=? 0 {
                 out.resize(n)
                 break
@@ -120,7 +120,7 @@ run_child=(main_path:string doc_path:string sentinel:bool skips:array<string> lo
         syscall(3 rfd);
         # wait4
         let status:array<int64>=[0]
-        syscall(61 pid data(status) 0 0);
+        syscall(61 pid status.data() 0 0);
         if lsp_stop not=? 0 {return RunOut([] false)}
         if killed {
             lsp_log("checking {doc_path} took too long")
@@ -197,8 +197,8 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         let in_w:array<int64>=[0]
         let out_r:array<int64>=[0]
         let out_w:array<int64>=[0]
-        if CreatePipe(data(in_r) as ptr<ptr<uint8>> data(in_w) as ptr<ptr<uint8>> data(sa) as ptr<uint8> uint32(1 << 16)) =? 0 {return RunOut([] false)}
-        if CreatePipe(data(out_r) as ptr<ptr<uint8>> data(out_w) as ptr<ptr<uint8>> data(sa) as ptr<uint8> uint32(1 << 16)) =? 0 {
+        if CreatePipe(in_r.data() as ptr<ptr<uint8>> in_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {return RunOut([] false)}
+        if CreatePipe(out_r.data() as ptr<ptr<uint8>> out_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(1 << 16)) =? 0 {
             CloseHandle(in_r[0] as ptr<uint8>);
             CloseHandle(in_w[0] as ptr<uint8>);
             return RunOut([] false)
@@ -209,18 +209,18 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         let si:array<int64>=fill(int64(0) 13)
         si[0]=104
         # STARTF_USESTDHANDLES
-        let flags=data(si) as ptr<uint32>
+        let flags=si.data() as ptr<uint32>
         flags[15]=uint32(0x100)
         si[10]=in_r[0]
         si[11]=out_w[0]
-        let handles=data(si) as ptr<ptr<uint8>>
+        let handles=si.data() as ptr<ptr<uint8>>
         handles[12]=GetStdHandle(uint32(0xFFFFFFF4))
         let pi:array<int64>=fill(int64(0) 3)
         let exe=exe_path()
         let wcmd=__wide("\"{exe}\" lsp --child")
         let wexe=__wide(exe)
         # CREATE_NO_WINDOW
-        let started=CreateProcessW(data(wexe) data(wcmd) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0x08000000) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) data(si) as ptr<uint8> data(pi) as ptr<uint8>) not=? 0
+        let started=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0x08000000) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
         CloseHandle(in_r[0] as ptr<uint8>);
         CloseHandle(out_w[0] as ptr<uint8>);
         if not started {
@@ -235,7 +235,7 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         let n:LspWord=(msg as array<uint8>).length
         let off:LspWord=0
         loop off <? n {
-            if WriteFile(in_w[0] as ptr<uint8> data(msg) + off uint32(min(n - off 1 << 20)) data(w) (uint64(0) as ptr<uint8>)) =? 0 {break}
+            if WriteFile(in_w[0] as ptr<uint8> msg.data() + off uint32(min(n - off 1 << 20)) w.data() (uint64(0) as ptr<uint8>)) =? 0 {break}
             off += int64(w[0])
         }
         CloseHandle(in_w[0] as ptr<uint8>);
@@ -250,14 +250,14 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
                 break
             }
             # (fails once the child has ended and everything it wrote is read)
-            if PeekNamedPipe(out_r[0] as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) data(avail) (uint64(0) as ptr<uint32>)) =? 0 {break}
+            if PeekNamedPipe(out_r[0] as ptr<uint8> (uint64(0) as ptr<uint8>) uint32(0) (uint64(0) as ptr<uint32>) avail.data() (uint64(0) as ptr<uint32>)) =? 0 {break}
             if avail[0] =? 0 {
                 WaitForSingleObject(proc uint32(5));
                 continue
             }
             let k=out.length
             out.resize(k + int64(avail[0]))
-            if ReadFile(out_r[0] as ptr<uint8> data(out) + k avail[0] data(w) (uint64(0) as ptr<uint8>)) =? 0 {
+            if ReadFile(out_r[0] as ptr<uint8> out.data() + k avail[0] w.data() (uint64(0) as ptr<uint8>)) =? 0 {
                 out.resize(k)
                 break
             }
@@ -266,7 +266,7 @@ run_child_w32=(main_path:string doc_path:string sentinel:bool skips:array<string
         CloseHandle(out_r[0] as ptr<uint8>);
         WaitForSingleObject(proc uint32(0xFFFFFFFF));
         let code:array<uint32>=[uint32(0)]
-        GetExitCodeProcess(proc data(code));
+        GetExitCodeProcess(proc code.data());
         CloseHandle(proc);
         if lsp_stop not=? 0 {return RunOut([] false)}
         if killed {
@@ -286,7 +286,7 @@ child_main=():>void=>$unsafe {
     loop true {
         let n=buf.length
         buf.resize(n + 65536)
-        let r=__read_fd(0 data(buf) + n 65536)
+        let r=__read_fd(0 buf.data() + n 65536)
         if r <=? 0 {
             buf.resize(n)
             break

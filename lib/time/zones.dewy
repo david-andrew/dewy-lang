@@ -202,7 +202,7 @@ _put64=(v:int64):>void=>{
 # A zone's TZif file as a record of the pack's form, kept past its end (tools/time/gen_rules.py makes
 # the same from the same files), or -1 when this machine has no such file. O(file).
 _host_read=(zone_name:string pack_bytes:array<uint8>):>int64=>$unsafe {
-    let d=read_bytes(p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/{zone_name}")
+    let d=p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/{zone_name}".read_bytes
     if d isnt? array<uint8> or d.length <? 44 or d[0] not=? 84 or d[1] not=? 90 or d[2] not=? 105 or d[3] not=? 102 or d[4] <? 50 {return -1}
     let at=44+_be32(d 32)*5+_be32(d 36)*6+_be32(d 40)+_be32(d 28)*8+_be32(d 24)+_be32(d 20)
     if d.length <? at+44 {return -1}
@@ -282,7 +282,7 @@ _host_record=(z:Zone):>int64=>{
 # The host's edition is evidence of ordering only when tzdata.zi names it. A differing host file
 # with no known publication order must not be called stale.
 _host_revision=():>string|none=>$unsafe {
-    let d=read_bytes(p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/tzdata.zi")
+    let d=p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/tzdata.zi".read_bytes
     if d isnt? array<uint8> or d.length <? 16 {return none}
     let prefix="# version " as array<uint8>
     loop i in [0..10) {if d[i] not=? prefix[i] {return none}}
@@ -309,7 +309,7 @@ _status_from=(pinned:string host:string differs:bool newer:bool):>ZonePackStale|
     _UnknownZonePackFreshness[pinned host]
 }
 _host_identity=(z:Zone revision:string|none):>string=>{
-    let bytes=read_bytes(p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/{name(z)}")
+    let bytes=p"{cwd}/{env("TZDIR") ?? "/usr/share/zoneinfo"}/{z.name}".read_bytes
     if bytes isnt? array<uint8> {return "unidentified host rules"}
     let digest=sha256(bytes)
     match revision {

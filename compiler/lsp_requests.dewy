@@ -113,7 +113,7 @@ check_doc=(path:string completing:LspRequestWord lower:bool wide:bool):>Result=>
         # (errors that follow from leaving something out are not the program's)
         let follows=e.cascade
         loop nm in blanked {
-            if contains(e.msg "'{nm}'") {follows=true}
+            if e.msg.contains("'{nm}'") {follows=true}
         }
         if follows {
             r.diags.pop(ei);
@@ -181,7 +181,7 @@ use_target=(d:LspRequestWord off:LspRequestWord):>string=>{
     let nm=trim(__str_slice(line find_byte(line b' ') + 1 (line as array<uint8>).length))
     let k=byte_find(nm " as ")
     if k >=? 0 {nm=__str_slice(nm 0 k)}
-    let rel=replace(nm "." "/")
+    let rel=nm.replace("." "/")
     loop stem in module_search_stems(dir root_lib rel) {
         if file_exists("{stem}.jo") {return path_norm("{stem}.jo")}
     }
@@ -289,7 +289,7 @@ import_paths=(d:LspRequestWord off:LspRequestWord):>string=>{
         }
     }
     if items.length =? 0 {return no_items}
-    "\{\"isIncomplete\":false,\"items\":[{join(items ",")}]\}"
+    "\{\"isIncomplete\":false,\"items\":[{items.join(",")}]\}"
 }
 on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let d=text_params_doc(params)
@@ -304,7 +304,7 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
         if es >=? 0 and not in_comment_or_str(text es true) {
             let ls=line_starts_of(text)
             let range="\{\"start\":{jpos(lpos_of(text ls es))},\"end\":{jpos(lpos_of(text ls off))}\}"
-            return lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{join(symbol_items(__str_slice(text es + 1 off) range) ",")}]\}")
+            return lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{symbol_items(__str_slice(text es + 1 off) range).join(",")}]\}")
         }
     }
     # (typed / or ": only paths are wanted; $: directives)
@@ -319,7 +319,7 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
         # (the directives this compiler implements)
         let dv:array<string>=[]
         loop w in ["assert" "runtime_assert" "expect" "fail" "test" "capture" "include_bytes"] {dv.push("\{\"label\":{json_quote(w)},\"kind\":14,\"detail\":\"directive\"\}")}
-        return lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{join(dv ",")}]\}")
+        return lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{dv.join(",")}]\}")
     }
     if member and a >? 1 and (text as array<uint8>)[a - 2] =? b'.' {return lsp_reply(id no_items)}
     if not member and (prefix as array<uint8>).length >? 0 and is_digit(prefix[0]) {return lsp_reply(id no_items)}
@@ -389,7 +389,7 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
             loop a in distinct {
                 if a not=? c[2] {more.push("```dewy\n{a}\n```")}
             }
-            if more.length >? 0 {md="{md}\n\nOther forms:\n{join(more "\n")}"}
+            if more.length >? 0 {md="{md}\n\nOther forms:\n{more.join("\n")}"}
         }
         if (md as array<uint8>).length >? 0 {item="{item},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(md)}\}"}
         items.push("{item}\}")
@@ -399,7 +399,7 @@ on_completion=(id:LspRequestWord params:LspRequestWord):>int64=>{
             if seen.get(kw) =? none {items.push("\{\"label\":{json_quote(kw)},\"kind\":14,\"sortText\":{json_quote("2{kw}")}\}")}
         }
     }
-    lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{join(items ",")}]\}")
+    lsp_reply(id "\{\"isIncomplete\":false,\"items\":[{items.join(",")}]\}")
 }
 dewy_arg_at=(text:string m:array<uint8> a:LspRequestWord b:LspRequestWord):>[int64 string]=>{
     let words:array<string>=[]
@@ -688,7 +688,7 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
         let act=ai[0]
         let pj:array<string>=[]
         loop k in [0..ps.length) {pj.push("\{\"label\":{ps[k]}\}")}
-        return lsp_reply(id "\{\"signatures\":[\{\"label\":{json_quote(bi[0])},\"parameters\":[{join(pj ",")}],\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(bi[1])}\}\}],\"activeSignature\":0,\"activeParameter\":{act}\}")
+        return lsp_reply(id "\{\"signatures\":[\{\"label\":{json_quote(bi[0])},\"parameters\":[{pj.join(",")}],\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(bi[1])}\}\}],\"activeSignature\":0,\"activeParameter\":{act}\}")
     }
     let dc=h.res.decls.get(h.ref.decl) ?? Decl()
     let fl=h.res.forms.get(h.ref.decl) ?? []
@@ -802,12 +802,12 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
             let pd=if i <? sp[1].length {param_doc(fdocs[k] lb sp[1][i])} else {""}
             if (pd as array<uint8>).length >? 0 {pj.push("\{\"label\":{ps[i]},\"documentation\":{json_quote(pd)}\}")} else {pj.push("\{\"label\":{ps[i]}\}")}
         }
-        let sig="\{\"label\":{json_quote(lb)},\"parameters\":[{join(pj ",")}]"
+        let sig="\{\"label\":{json_quote(lb)},\"parameters\":[{pj.join(",")}]"
         if (fdocs[k] as array<uint8>).length >? 0 {sig="{sig},\"documentation\":\{\"kind\":\"markdown\",\"value\":{json_quote(doc_markdown(fdocs[k] lb))}\}"}
         if shown.length >? 1 {sig="{sig},\"activeParameter\":{act}"}
         sigs.push("{sig}\}")
     }
-    lsp_reply(id "\{\"signatures\":[{join(sigs ",")}],\"activeSignature\":{pick},\"activeParameter\":{shown_active}\}")
+    lsp_reply(id "\{\"signatures\":[{sigs.join(",")}],\"activeSignature\":{pick},\"activeParameter\":{shown_active}\}")
 }
 on_semantic=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let d=text_params_doc(params)
@@ -872,7 +872,7 @@ on_semantic=(id:LspRequestWord params:LspRequestWord):>int64=>{
         line=p.line
         ch=p.ch
     }
-    lsp_reply(id "\{\"data\":[{join(out ",")}]\}")
+    lsp_reply(id "\{\"data\":[{out.join(",")}]\}")
 }
 # Which lines start a statement, outside brackets or strings. Sloppy recovers
 # an unclosed bracket at its original indentation; Dewy braces ignore indentation.
@@ -990,7 +990,7 @@ symbols_in=(lines_:array<string> from_:LspRequestWord to:LspRequestWord ind:LspR
             # (enum E: a, b on one line)
             let colon=find_byte(t b':')
             if not isst and colon >=? 0 and (trim(__str_slice(t colon + 1 (t as array<uint8>).length)) as array<uint8>).length >? 0 {
-                loop part in split(__str_slice(t colon + 1 (t as array<uint8>).length) ",") {
+                loop part in __str_slice(t colon + 1 (t as array<uint8>).length).split(",") {
                     let pn=ident_prefix(trim(part))
                     if (pn as array<uint8>).length >? 0 {kids.push(sym_json(pn 22 i col + max(0 byte_find(t pn colon)) i []))}
                 }
@@ -1004,7 +1004,7 @@ symbols_in=(lines_:array<string> from_:LspRequestWord to:LspRequestWord ind:LspR
                     if (fnm as array<uint8>).length >? 0 {kids.push(sym_json(fnm 8 j fc j []))}
                 }
                 else {
-                    loop part in split(ft ",") {
+                    loop part in ft.split(",") {
                         let pn=ident_prefix(trim(part))
                         if (pn as array<uint8>).length >? 0 {kids.push(sym_json(pn 22 j fc + max(0 byte_find(ft pn)) j []))}
                     }

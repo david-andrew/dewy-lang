@@ -75,7 +75,7 @@ printl"{l} {l.date} {l.time} {date"2026-11-01".at(t)} {l + 1day}"
 const ny = zone"America/New_York"
 printl(l.in_zone(ny fold='later'))
 printl(local"2026-10-26T09:00".in_zone(ny))
-printl(in_zone(instant"2026-10-26T13:00:00Z" ny))
+printl(instant"2026-10-26T13:00:00Z".in_zone(ny))
 let text = "2026-13-01T00:00"
 printl(local(text) is? ParseError)
 """)

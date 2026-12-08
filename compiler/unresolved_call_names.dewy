@@ -53,7 +53,7 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
         if ide_on {ide_builtin_ref(n name)}
         return check_intrinsic(n int64(intrinsics[ii].id) args expected)
     }
-    if ii >=? 0 and intrinsics[ii].arr and args.length >? 0 {fatal(nodes.ptr[n].pos "'{name_of(name)}' expects an array or string, found {dt(ntype(args[0]))}")}
+    if ii >=? 0 and intrinsics[ii].arr and args.length >? 0 and (ufcs or not dewy_at(nodes.ptr[n].pos)) {fatal(nodes.ptr[n].pos "'{name_of(name)}' expects an array or string, found {dt(ntype(args[0]))}")}
     if ufcs {
         let t0=prune(ntype(args[0]))
         # (`lookup(id).scaled(2)`, where only the value's own module has `scaled`)
@@ -67,7 +67,7 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
         }
         # (step.1() for a tuple whose element 1 is a function: that element, called)
         let nm0=name_of(name)
-        if types.ptr[t0].kind =? 'tuple' and (nm0 as array<uint8>).length >? 0 and is_digit((nm0 as array<uint8>).ptr[0]) {
+        if types.ptr[t0].kind =? 'tuple' and (nm0 as array<uint8>).length >? 0 and (nm0 as array<uint8>).ptr[0].is_digit {
             let k=word_of_text(nm0)
             if k isnt? none {
                 if k <? UnresolvedCallNamesWord(types.ptr[t0].nargs) and tkind(targ(t0 k)) =? 'fn_' {
@@ -158,7 +158,7 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
             let ms:array<string>=[]
             loop m in union_members(at) {ms.push(dt(m))}
             let un=name_of(name)
-            fatal(nodes.ptr[n].pos "'{un}' is a union ({join(ms " | ")}): a {ms[0]} is a {un} as it is, with nothing around it: {jd(nodes.ptr[n].pos "`m: {un} = {ms[0]}(...)`" "`let m:{un} = {ms[0]}[...]`")}")
+            fatal(nodes.ptr[n].pos "'{un}' is a union ({ms.join(" | ")}): a {ms[0]} is a {un} as it is, with nothing around it: {jd(nodes.ptr[n].pos "`m: {un} = {ms[0]}(...)`" "`let m:{un} = {ms[0]}[...]`")}")
         }
     }
     if hidden_assert {fatal(nodes.ptr[n].pos "unknown function 'assert' (assertions are directives: `$assert condition` must be proven while compiling, `$runtime_assert condition` checks while running, and `$expect condition` states what a `$test` checks)")}
@@ -177,8 +177,9 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
         }
     }
     let all=visible_names()
+    let in_dewy=dewy_at(nodes.ptr[n].pos)
     loop it in intrinsics {
-        if it.id not=? IN.assert or not dewy_at(nodes.ptr[n].pos) {all.push(intern(it.name))}
+        if not in_dewy or (it.id not=? IN.assert and not it.arr) {all.push(intern(it.name))}
     }
     # (physics3d.world(): the names of that module, World among them)
     if mod_scope >=? 0 and not ufcs and not modules.ptr[mod_scope].is_prelude {
@@ -197,8 +198,12 @@ call_name_unknown=(n:int64 name:int64 mod_scope:int64 args:array<int64> expected
         let uh=unused_file_hint(name)
         if (uh as array<uint8>).length >? 0 {fatal(nodes.ptr[n].pos "unknown function '{name_of(name)}'{uh}")}
     }
+    # (Python's `map(f, xs)` / `filter(f, xs)`: the array comes first, as a method)
+    if (name_of(name) =? "map" or name_of(name) =? "filter") and not ufcs and args.length >=? 1 and nodes.ptr[args[0]].kind =? 'lambda' and in_dewy {
+        fatal(nodes.ptr[n].pos "unknown function '{name_of(name)}' (the array comes first: `xs.{name_of(name)}(f)`)")
+    }
     # (Python's f-strings: f"hello {name}")
-    if name_of(name) =? "f" and not ufcs and args.length =? 1 and nodes.ptr[args[0]].kind =? 'str_lit' and dewy_at(nodes.ptr[n].pos) {
+    if name_of(name) =? "f" and not ufcs and args.length =? 1 and nodes.ptr[args[0]].kind =? 'str_lit' and in_dewy {
         fatal(nodes.ptr[n].pos "unknown function 'f' (drop the f: every string interpolates, as in `\"hello \{name}\"`)")
     }
     fatal(nodes.ptr[n].pos "unknown function '{name_of(name)}'{private_hint(name)}{suggestion(name_of(name) surface_names(all nodes.ptr[n].pos))}")

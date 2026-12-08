@@ -55,8 +55,8 @@ def test_a_mismatch_names_the_written_contract(session):
 
 FAMILY = '''let names=["b" "a"]
 let seen=set["x" "y"]
-let a=sorted(names)
-let b=sorted(seen)
+let a=names.sorted()
+let b=seen.sorted()
 '''
 
 
@@ -68,22 +68,28 @@ def test_a_family_declared_across_modules(tmp_path):
     client = Client(compiler_path(), tmp_path)
     try:
         assert not [d for d in client.set_text(path.as_uri(), FAMILY, 1) if d['severity'] == 1]
-        text = client.request('textDocument/hover', at(path, FAMILY, 'sorted(names)', 1))['contents']['value']
+        text = client.request('textDocument/hover', at(path, FAMILY, 'names.sorted()', len('names.') + 1))['contents']['value']
         assert text.startswith('```dewy\nsorted=(xs:array<string> reverse:bool=false):>array<string>\n```'), text
         assert 'Form 1 of 4' in text and 'sorted=<T>(s:set<T> reverse:bool=false):>array<T>' in text, text
-        text = client.request('textDocument/hover', at(path, FAMILY, 'sorted(seen)', 1))['contents']['value']
+        text = client.request('textDocument/hover', at(path, FAMILY, 'seen.sorted()', len('seen.') + 1))['contents']['value']
         assert text.startswith('```dewy\nsorted=(s:set<string> reverse:bool=false):>array<string>\n```'), text
         assert 'Form 3 of 4' in text and 'sorted=<T>(xs:array<T> reverse:bool=false):>array<T>' in text, text
-        result = client.request('textDocument/signatureHelp', at(path, FAMILY, 'sorted(seen)', len('sorted(')))
+        result = client.request('textDocument/signatureHelp', at(path, FAMILY, 'seen.sorted()', len('seen.sorted(')))
         labels = [s['label'] for s in result['signatures']]
         assert len(labels) == 4 and result['activeSignature'] == 2, result
         assert labels[0] == 'sorted=<T>(xs:array<T> reverse:bool=false):>array<T>', labels
         assert labels[2] == 'sorted=(s:set<string> reverse:bool=false):>array<string>', labels
-        text = FAMILY + 'let c=sorte\n'
+        text = FAMILY + 'let c=names.sorte\n'
         client.set_text(path.as_uri(), text, 2)
-        result = client.request('textDocument/completion', at(path, text, '=sorte', len('=sorte')))
+        result = client.request('textDocument/completion', at(path, text, 'names.sorte', len('names.sorte')))
         items = [i for i in result['items'] if i['label'] == 'sorted']
-        assert len(items) == 1 and '(4 forms)' in items[0]['detail'], items
+        assert len(items) == 1 and '(2 forms)' in items[0]['detail'], items
+        assert 'sorted=<T>(xs:array<T> reverse:bool=false)' in items[0]['documentation']['value'], items
+        text = FAMILY + 'let c=seen.sorte\n'
+        client.set_text(path.as_uri(), text, 3)
+        result = client.request('textDocument/completion', at(path, text, 'seen.sorte', len('seen.sorte')))
+        items = [i for i in result['items'] if i['label'] == 'sorted']
+        assert len(items) == 1 and '(2 forms)' in items[0]['detail'], items
         assert 'sorted=<T>(s:set<T> reverse:bool=false)' in items[0]['documentation']['value'], items
     finally:
         client.close()

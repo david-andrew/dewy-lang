@@ -16,7 +16,7 @@ ps_pipe=(cloexec:bool):>array<PsWord>=>$unsafe {
         let ep:array<int32>=[int32(-1) int32(-1)]
         let flags:PsWord=0
         if cloexec {flags=0x80000}
-        syscall(293 data(ep) flags);
+        syscall(293 ep.data() flags);
         return [PsWord(ep[0]) PsWord(ep[1])]
     }
 }
@@ -63,7 +63,7 @@ ps_wait=(pid:PsWord):>PsWord=>$unsafe {
         return -1
     } else {
         let st:array<PsWord>=[PsWord(0)]
-        syscall(61 pid data(st) 0 0);
+        syscall(61 pid st.data() 0 0);
         return st[0]
     }
 }
@@ -73,7 +73,7 @@ ps_wait_into=(pid:PsWord @st:array<int64>):>PsWord=>$unsafe {
     if $target.os =? 'windows' {
         return -1
     } else {
-        return syscall(61 pid data(st) 0 0)
+        return syscall(61 pid st.data() 0 0)
     }
 }
 
@@ -99,14 +99,14 @@ ps_read=(fd:PsWord @buf:array<uint8> at:PsWord n:PsWord):>PsWord=>$unsafe {
     if $target.os =? 'windows' {
         return -1
     } else {
-        return syscall(0 fd data(buf) + at n)
+        return syscall(0 fd buf.data() + at n)
     }
 }
 
 ps_write_fd=(fd:PsWord buf:array<uint8> n:PsWord):>void=>$unsafe {
     # The recursive output helper has no proved read-only pointer summary.
     let bytes=buf
-    __write_fd(fd data(bytes) n)
+    __write_fd(fd bytes.data() n)
 }
 
 # poll(fds, n, wait): pf holds a pollfd in each word
@@ -114,6 +114,6 @@ ps_poll=(@pf:array<int64> n:PsWord wait:PsWord):>PsWord=>$unsafe {
     if $target.os =? 'windows' {
         return -1
     } else {
-        return syscall(7 data(pf) n wait)
+        return syscall(7 pf.data() n wait)
     }
 }

@@ -3,7 +3,7 @@ from p"surface_names.dewy" import (dewy_surface)
 from p"checker_module_lookup.dewy" import (ml_bump_name)
 from p"checker_scope_symbols.dewy" import (new_sym)
 from p"ast.jo" import (nodes)
-from p"check.jo" import (homes_built modules name_first name_mod name_next name_sym own_consts prelude prelude_syms syms)
+from p"check.jo" import (homes_built mod_bits modules name_first name_mod name_next name_sym own_consts prelude prelude_syms syms)
 from p"checker_home_index.dewy" import (home_add)
 from p"checker_state.dewy" import (SK cs_prelude_syms_n cs_prelude_syms_p cs_prelude_ver)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -35,7 +35,7 @@ prelude_bind=(name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe {
     let old=prelude_syms.ptr[name]
     prelude_syms.ptr[name]=s
     if old =? 0 {
-        if prelude_bind_order.length =? 0 and cap(prelude_bind_order) <? 512 {prelude_bind_order.reserve(512)}
+        if prelude_bind_order.length =? 0 and prelude_bind_order.cap() <? 512 {prelude_bind_order.reserve(512)}
         prelude_bind_order.push(ModuleNameI32(name))
     }
     cs_prelude_ver += 1
@@ -71,7 +71,7 @@ name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe
             e=ModuleNameWord(np[e - 1])
         }
     }
-    if name_mod.length =? 0 and cap(name_mod) <? 256 {
+    if name_mod.length =? 0 and name_mod.cap() <? 256 {
         name_mod.reserve(256)
         name_sym.reserve(256)
         name_next.reserve(256)
@@ -85,6 +85,7 @@ name_bind=(m:ModuleNameWord name:ModuleNameWord s:ModuleNameWord):>void=>$unsafe
 scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord decl:ModuleNameWord):>ModuleNameWord=>$unsafe {
     ml_bump_name(name)
     let is_pre=modules.ptr[m].is_prelude
+    let is_dp=not is_pre and m <? mod_bits.length and (mod_bits.ptr[m] & 4) not=? 0
     let ex:ModuleNameWord=0
     if is_pre {
         if name <? prelude_syms.length {ex=ModuleNameWord(prelude_syms.ptr[name])}
@@ -105,7 +106,7 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
     if ex not=? 0 {
         if syms.ptr[ex].kind =? 'fns' and kind =? 'fns' {
             let s=new_sym(name kind r decl)
-            if decl not=? 0 and is_pre {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
+            if decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
             if is_pre {
                 let prev:ModuleNameWord=0
                 let e=ex
@@ -130,7 +131,7 @@ scope_add_module=(m:ModuleNameWord name:ModuleNameWord kind:SK r:ModuleNameWord 
         }
     }
     let s=new_sym(name kind r decl)
-    if kind =? 'fns' and decl not=? 0 and is_pre {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
+    if kind =? 'fns' and decl not=? 0 and (is_pre or is_dp) {syms.ptr[s].surface=ModuleNameI32(dewy_surface(name decl))}
     if is_pre {prelude_bind(name s)}
     else {
         bind_module_name(m name s)

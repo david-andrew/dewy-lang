@@ -14,7 +14,7 @@ ir_save_slot_temp=(fn_idx:IRWord):>void=>$unsafe {
     if fn_idx <? 0 {return}
     if fn_idx >=? fn_slot_temp.length {
         let need=fn_idx + 64
-        if cap(fn_slot_temp) <? need {fn_slot_temp.reserve(need)}
+        if fn_slot_temp.cap() <? need {fn_slot_temp.reserve(need)}
         loop fn_slot_temp.length <? need {fn_slot_temp.push([])}
     }
     fn_slot_temp[fn_idx]=ir_slot_temp
@@ -63,8 +63,8 @@ ir_begin=(name:string fn_index:IRWord):>void=>$unsafe {
     if ir.kval.length >? 0 {ir.kval.clear()}
     ir.decl_pos=0
     if ir.dbg_locals.length >? 0 {ir.dbg_locals.clear()}
-    if cap(ir.code) <? 128 {ir.code.reserve(128)}
-    if cap(ir.vtypes) <? 128 {ir.vtypes.reserve(128)}
+    if ir.code.cap() <? 128 {ir.code.reserve(128)}
+    if ir.vtypes.cap() <? 128 {ir.vtypes.reserve(128)}
     kc_fn = IRWord(kc_fn) + 1
 }
 ir_vreg_slow=(ty:IRWord):>int64=>$unsafe {
@@ -110,7 +110,7 @@ k_vreg=(v:IRWord):>int64=>$unsafe {
 }
 k_vreg_kval_grow=(need:IRWord):>void=>$unsafe {
     if need <? -999999 {k_vreg_kval_grow(0); return}
-    let want:IRWord=IRWord(cap(ir.kval)) * 2
+    let want:IRWord=IRWord(ir.kval.cap()) * 2
     if need >? want {want=need}
     ir.kval.reserve(want)
 }
@@ -216,8 +216,8 @@ ir_line_fill=():>void=>$unsafe {
         old_n=0
     }
     if old_n >=? npos {return}
-    if cap(ir_lines) <? npos {
-        let nc:IRWord=cap(ir_lines) * 2
+    if ir_lines.cap() <? npos {
+        let nc:IRWord=ir_lines.cap() * 2
         if nc <? 512 {nc=512}
         if nc <? npos {nc=npos}
         ir_lines.reserve(nc)
@@ -306,7 +306,7 @@ ir_line=(i:int64):>int64=>$unsafe {
 ir_set_pos=(p:IRWord):>void=>$unsafe {
     if p =? 0 {return}
     if ir_positions.ptr[ir_pos] =? p {return}
-    if cap(ir_positions) <=? ir_positions.length {ir_positions.reserve(max(cap(ir_positions) * 2 4096))}
+    if ir_positions.cap() <=? ir_positions.length {ir_positions.reserve(max(ir_positions.cap() * 2 4096))}
     ir_positions.push(p);
     ir_pos=IRWord(ir_positions.length) - 1
 }
@@ -702,7 +702,7 @@ dump_ir=():>void=>$unsafe {
     let ind:IRWord=1
     loop ins in ir.code {
         if ins.op =? 'end' or ins.op =? 'else_' {ind -= 1;}
-        let pad=repeat("  " ind)
+        let pad="  ".repeat(ind)
         let line="{pad}{ins.op}"
         if ins.dst >=? 0 and ins.op not=? 'store' and ins.op not=? 'br' and ins.op not=? 'brif' and ins.op not=? 'brtable' and ins.op not=? 'block' and ins.op not=? 'loop' and ins.op not=? 'end' and ins.op not=? 'if_' and ins.op not=? 'else_' and ins.op not=? 'ret' {line="{pad}v{ins.dst} = {ins.op}"}
         line = "{line} a={ins.a} b={ins.b} c={ins.c} imm={ins.imm} ty={ins.ty}"

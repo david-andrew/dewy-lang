@@ -37,7 +37,7 @@ def test_numsweep_diagnostics_in_lsp(client, tmp_path):
     diag_bad = (
         'main = () => {\n'
         '    m = zeros(2 3 4)\n'
-        '    printl(diag(m))\n'
+        '    printl(m.diag())\n'
         '}\n'
     )
     found = messages(client, tmp_path, diag_bad, name='diag_bad.dewy', later=True)

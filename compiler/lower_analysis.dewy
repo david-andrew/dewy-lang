@@ -385,7 +385,7 @@ param_may_alias=(written:array<int64> pos:LAWord):>bool=>$unsafe {
     if not files.ptr[pos_file(pos)].is_dewy {return written.length >? 0}
     loop g in written {
         let d:LAWord=LAWord(globals.ptr[g].decl)
-        if d =? 0 or files.ptr[pos_file(nodes.ptr[d].pos)].is_dewy or not starts_with(name_of(LAWord(globals.ptr[g].name)) "__") {return true}
+        if d =? 0 or files.ptr[pos_file(nodes.ptr[d].pos)].is_dewy or not name_of(LAWord(globals.ptr[g].name)).startswith("__") {return true}
     }
     return false
 }
@@ -394,7 +394,7 @@ place_text=(n:LAWord):>string=>$unsafe {
     if k =? 'ident' {
         let nm=name_of(LAWord(nodes.ptr[n].name))
         # (a narrowed field or global: the place it stands for)
-        if starts_with(nm "#") and nodes.ptr[n].aux =? int32(1) and locals.ptr[LAWord(nodes.ptr[n].sym)].alias not=? 0 {return place_text(LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].alias))}
+        if nm.startswith("#") and nodes.ptr[n].aux =? int32(1) and locals.ptr[LAWord(nodes.ptr[n].sym)].alias not=? 0 {return place_text(LAWord(locals.ptr[LAWord(nodes.ptr[n].sym)].alias))}
         return nm
     }
     if k =? 'narrow' or k =? 'conv' {return place_text(LAWord(nodes.ptr[n].a))}
@@ -925,7 +925,7 @@ fn_writes_direct=(f:LAWord):>FnWrites=>$unsafe {
     if f >? 0 and f <? fns.length and fns.ptr[f].body not=? 0 {fw_scan(LAWord(fns.ptr[f].body) @w);}
     # A foreign function may call back into the program; its body is opaque. The core runtime's
     # own host imports and system functions (lib/core: write, clock, files) never do.
-    if f >? 0 and f <? fns.length and fns.ptr[f].decl not=? 0 and has_flag(LAWord(fns.ptr[f].decl) NF_EXTERN) and not starts_with(files.ptr[pos_file(nodes.ptr[LAWord(fns.ptr[f].decl)].pos)].path "{lib_dir}/core/") {w.all = true;}
+    if f >? 0 and f <? fns.length and fns.ptr[f].decl not=? 0 and has_flag(LAWord(fns.ptr[f].decl) NF_EXTERN) and not files.ptr[pos_file(nodes.ptr[LAWord(fns.ptr[f].decl)].pos)].path.startswith("{lib_dir}/core/") {w.all = true;}
     fw_direct[f] = w;
     return w
 }
@@ -1004,11 +1004,11 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
         if fw_seen_call.length >? 0 {mem_set(fw_seen_call.ptr as ptr<uint8> 0 fw_seen_call.length * 4)}
         fw_gen=int32(1)
     }
-    if cap(fw_stk) <? 256 {fw_stk.reserve(256)}
+    if fw_stk.cap() <? 256 {fw_stk.reserve(256)}
     let np=nodes.ptr
     let lp=lists.ptr
     let stk=fw_stk.ptr
-    let stk_cap=LAWord(cap(fw_stk))
+    let stk_cap=LAWord(fw_stk.cap())
     let sp:LAWord=0
     let n=root0
     loop true {
@@ -1052,7 +1052,7 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
                     if sp + 1 >? stk_cap {
                         let nc=if stk_cap <? 256 {256} else {stk_cap * 2}
                         fw_stk.reserve(int64(nc))
-                        stk=fw_stk.ptr; stk_cap=LAWord(cap(fw_stk))
+                        stk=fw_stk.ptr; stk_cap=LAWord(fw_stk.cap())
                     }
                     stk[sp]=int64(cb); sp += 1
                 }
@@ -1132,7 +1132,7 @@ fw_scan=(root0:LAWord @w:FnWrites):>void=>$unsafe {
             loop nc <? need {nc=nc * 2}
             fw_stk.reserve(int64(nc))
             stk=fw_stk.ptr
-            stk_cap=LAWord(cap(fw_stk))
+            stk_cap=LAWord(fw_stk.cap())
         }
         if n2 >? 0 {
             let i=n2
@@ -1330,7 +1330,7 @@ lpath_intern=(parent:LAWord part:LAWord):>LAWord=>$unsafe {
             return LAWord(lpath_root_val.ptr[part])
         }
         let id=lpath_parents.length
-        if id =? 1 and cap(lpath_parents) <? 64 {lpath_parents.reserve(64)}
+        if id =? 1 and lpath_parents.cap() <? 64 {lpath_parents.reserve(64)}
         lpath_parents.push(0);
         if part >=? lpath_root_gen.length {
             let need=max(max(part + 1 512) lpath_root_gen.length * 2)

@@ -170,8 +170,14 @@ dewy_partial=(n:PartialWord expected:PartialWord):>int64=>$unsafe {
                     s=module_lookup(owner fname)
                     if s not=? 0 {mod=owner}
                 }
+                let member_found=false
+                if s =? 0 {
+                    let mds:array<int64>=[]
+                    collect_fns(fname @mds)
+                    if mds.length >? 0 {member_found=true}
+                }
                 let ii=intrinsic_of(fname)
-                if s =? 0 or syms.ptr[s].kind not=? 'fns' or (ii >=? 0 and intrinsics[ii].arr and not declared) {fatal(pos "partial evaluation of the built-in `.{name_of(PartialWord(nodes.ptr[callee].name))}` is not supported yet; use a function literal")}
+                if (not member_found and (s =? 0 or syms.ptr[s].kind not=? 'fns')) or (ii >=? 0 and intrinsics[ii].arr and not declared) {fatal(pos "partial evaluation of the built-in `.{name_of(PartialWord(nodes.ptr[callee].name))}` is not supported yet; use a function literal")}
                 let f=mk('ident' nodes.ptr[callee].pos)
                 nodes.ptr[f].name=int32(fname)
                 callee=f
@@ -183,7 +189,7 @@ dewy_partial=(n:PartialWord expected:PartialWord):>int64=>$unsafe {
     }
     let holes:array<int64>=[]
     let fitting:array<int64>=[]
-    if s not=? 0 and syms.ptr[s].kind =? 'fns' {
+    if receiver or (s not=? 0 and syms.ptr[s].kind =? 'fns') {
         let decls:array<int64>=[]
         if receiver {
             if mod >=? 0 {collect_module(mod PartialWord(nodes.ptr[callee].name) @decls)} else {collect_fns(PartialWord(nodes.ptr[callee].name) @decls)}
@@ -294,7 +300,7 @@ dewy_partial=(n:PartialWord expected:PartialWord):>int64=>$unsafe {
     set_list(n [args... holes...])
     nodes.ptr[n].op_ext=node_with_aux2(nodes.ptr[n].op_ext (int32(AUX2_PARTIAL)))
     let t:PartialWord=0
-    if s not=? 0 and syms.ptr[s].kind =? 'fns' and nodes.ptr[callee].kind =? 'ident' {
+    if (receiver or (s not=? 0 and syms.ptr[s].kind =? 'fns')) and nodes.ptr[callee].kind =? 'ident' {
         # (among the versions that fit, as a call would choose)
         t=resolve_fn_call(n PartialWord(nodes.ptr[callee].name) fitting kids(n) expected)
     }

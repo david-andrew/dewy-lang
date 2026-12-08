@@ -66,7 +66,7 @@ def test_numsweep2_diagnostics_in_lsp(client, tmp_path):
         '    X:array<float64 length=[3 2]> = [1.0 1.0; 1.0 2.0; 1.0 3.0]\n'
         '    y:array<float64 length=[3]> = [3.0 5.0 7.0]\n'
         '    c = ols(X y) or_throw\n'
-        '    idx = argsort(y)\n'
+        '    idx = y.argsort\n'
         '    m = [1.0 2.0; 3.0 4.0]\n'
         '    p = m * m\n'
         '    rows = csv_rows("a,b\\n1,2\\n")\n'

@@ -38,7 +38,7 @@ repl_write=(p:ptr<uint8> n:int64):>void=>$unsafe {
         let k:array<uint32>=[uint32(0)]
         let off:SessionWord=0
         loop off <? n {
-            if WriteFile(repl_to as ptr<uint8> p + off uint32(min(n - off 1 << 30)) data(k) (uint64(0) as ptr<uint8>)) =? 0 {return}
+            if WriteFile(repl_to as ptr<uint8> p + off uint32(min(n - off 1 << 30)) k.data() (uint64(0) as ptr<uint8>)) =? 0 {return}
             off += SessionWord(k[0])
         }
     } else {
@@ -48,8 +48,8 @@ repl_write=(p:ptr<uint8> n:int64):>void=>$unsafe {
 
 repl_send=(op:int64 addr:int64 bytes:array<uint8>):>void=>$unsafe {
     let h:array<int64>=[op addr bytes.length]
-    repl_write(data(h) as ptr<uint8> 24)
-    if bytes.length >? 0 {repl_write(data(bytes) bytes.length)}
+    repl_write(h.data() as ptr<uint8> 24)
+    if bytes.length >? 0 {repl_write(bytes.data() bytes.length)}
 }
 
 # the session's reply to a run (-1: it is gone)
@@ -60,16 +60,16 @@ repl_wait_reply=():>int64=>$unsafe {
         let r:SessionWord=0
         if $target.os =? 'windows' {
             let k:array<uint32>=[uint32(0)]
-            if ReadFile(repl_from as ptr<uint8> (data(w) as ptr<uint8>) + got uint32(8 - got) data(k) (uint64(0) as ptr<uint8>)) not=? 0 {r=SessionWord(k[0])}
+            if ReadFile(repl_from as ptr<uint8> (w.data() as ptr<uint8>) + got uint32(8 - got) k.data() (uint64(0) as ptr<uint8>)) not=? 0 {r=SessionWord(k[0])}
         } else {
-            r=syscall(0 repl_from (data(w) as ptr<uint8>) + got 8 - got)
+            r=syscall(0 repl_from (w.data() as ptr<uint8>) + got 8 - got)
         }
         if r <=? 0 {
             if $target.os =? 'windows' {
                 # (gone: exit() in an input ends the prompt with its status)
                 WaitForSingleObject(repl_pid as ptr<uint8> uint32(0xFFFFFFFF));
                 let code:array<uint32>=[uint32(0)]
-                GetExitCodeProcess(repl_pid as ptr<uint8> data(code));
+                GetExitCodeProcess(repl_pid as ptr<uint8> code.data());
                 let c=SessionWord(code[0])
                 if c not=? 101 and c <? 256 {return 512 + c}
             }
@@ -80,7 +80,7 @@ repl_wait_reply=():>int64=>$unsafe {
     if $target.os not=? 'windows' {
         # (reap the processes the session left behind)
         let st:array<int64>=[0]
-        loop syscall(61 -1 data(st) 1 0) >? 0 {}
+        loop syscall(61 -1 st.data() 1 0) >? 0 {}
     }
     w[0]
 }
@@ -156,7 +156,7 @@ repl_raw=(on:bool):>void=>$unsafe {
         let hin=GetStdHandle(uint32(0xFFFFFFF6))
         if on {
             let m:array<uint32>=[uint32(0)]
-            GetConsoleMode(hin data(m));
+            GetConsoleMode(hin m.data());
             repl_mode_saved=SessionWord(m[0])
             # PROCESSED, LINE, ECHO off; VIRTUAL_TERMINAL_INPUT
             SetConsoleMode(hin uint32((repl_mode_saved & ~(0x1 | 0x2 | 0x4)) | 0x200));
@@ -165,7 +165,7 @@ repl_raw=(on:bool):>void=>$unsafe {
         if on {
             let t:array<uint8>=fill(uint8(0) 64)
             # TCGETS
-            syscall(16 0 0x5401 data(t));
+            syscall(16 0 0x5401 t.data());
             repl_termios_saved=t.copy
             let r=t
             let lflag:SessionWord=SessionWord(r[12]) | (SessionWord(r[13]) << 8)
@@ -182,12 +182,12 @@ repl_raw=(on:bool):>void=>$unsafe {
             r[17 + 6]=1
             r[17 + 5]=0
             # TCSETS
-            syscall(16 0 0x5402 data(r));
-        } else if repl_termios_saved.length >? 0 {syscall(16 0 0x5402 data(repl_termios_saved));}
+            syscall(16 0 0x5402 r.data());
+        } else if repl_termios_saved.length >? 0 {syscall(16 0 0x5402 repl_termios_saved.data());}
     }
 }
 
-repl_out=(s:string):>void=>$unsafe {__write_fd(1 data(s) (s as array<uint8>).length);}
+repl_out=(s:string):>void=>$unsafe {__write_fd(1 s.data() (s as array<uint8>).length);}
 
 repl_getc=():>int64=>$unsafe {
     if $target.os =? 'windows' {
@@ -197,10 +197,10 @@ repl_getc=():>int64=>$unsafe {
                 let w:array<uint16>=[uint16(0) uint16(0)]
                 let k:array<uint32>=[uint32(0)]
                 let hin=GetStdHandle(uint32(0xFFFFFFF6))
-                if ReadConsoleW(hin data(w) uint32(1) data(k) (uint64(0) as ptr<uint8>)) =? 0 or k[0] =? 0 {return -1}
+                if ReadConsoleW(hin w.data() uint32(1) k.data() (uint64(0) as ptr<uint8>)) =? 0 or k[0] =? 0 {return -1}
                 let c:SessionWord=SessionWord(w[0])
                 if c >=? 0xD800 and c <? 0xDC00 {
-                    if ReadConsoleW(hin data(w) + 1 uint32(1) data(k) (uint64(0) as ptr<uint8>)) not=? 0 and k[0] =? 1 {c=0x10000 + ((c - 0xD800) << 10) + (SessionWord(w[1]) - 0xDC00)}
+                    if ReadConsoleW(hin w.data() + 1 uint32(1) k.data() (uint64(0) as ptr<uint8>)) not=? 0 and k[0] =? 1 {c=0x10000 + ((c - 0xD800) << 10) + (SessionWord(w[1]) - 0xDC00)}
                 }
                 let ch=chr(c)
                 loop u in (ch as array<uint8>) {repl_pending.push(u)}
@@ -211,7 +211,7 @@ repl_getc=():>int64=>$unsafe {
         }
     }
     let b:array<uint8>=[uint8(0)]
-    if __read_fd(0 data(b) 1) not=? 1 {return -1}
+    if __read_fd(0 b.data() 1) not=? 1 {return -1}
     SessionWord(b[0])
 }
 
@@ -229,21 +229,21 @@ rs_start_windows=(path:string):>string=>$unsafe {
         let to_w:array<int64>=[0]
         let from_r:array<int64>=[0]
         let from_w:array<int64>=[0]
-        CreatePipe(data(to_r) as ptr<ptr<uint8>> data(to_w) as ptr<ptr<uint8>> data(sa) as ptr<uint8> uint32(0));
-        CreatePipe(data(from_r) as ptr<ptr<uint8>> data(from_w) as ptr<ptr<uint8>> data(sa) as ptr<uint8> uint32(0));
+        CreatePipe(to_r.data() as ptr<ptr<uint8>> to_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
+        CreatePipe(from_r.data() as ptr<ptr<uint8>> from_w.data() as ptr<ptr<uint8>> sa.data() as ptr<uint8> uint32(0));
         # (this side's ends stay here)
         SetHandleInformation(to_w[0] as ptr<uint8> uint32(1) uint32(0));
         SetHandleInformation(from_r[0] as ptr<uint8> uint32(1) uint32(0));
         let name=__wide("DEWY_REPL_PIPES")
         let val=__wide("{to_r[0]},{from_w[0]}")
-        SetEnvironmentVariableW(data(name) data(val));
+        SetEnvironmentVariableW(name.data() val.data());
         let wcmd=__wide(__w32_cmdline([path]))
         let wexe=__wide(path)
         let si:array<int64>=fill(int64(0) 13)
         si[0]=104
         let pi:array<int64>=fill(int64(0) 3)
-        let ok=CreateProcessW(data(wexe) data(wcmd) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) data(si) as ptr<uint8> data(pi) as ptr<uint8>) not=? 0
-        SetEnvironmentVariableW(data(name) (uint64(0) as ptr<uint16>));
+        let ok=CreateProcessW(wexe.data() wcmd.data() (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint8>) int32(1) uint32(0) (uint64(0) as ptr<uint8>) (uint64(0) as ptr<uint16>) si.data() as ptr<uint8> pi.data() as ptr<uint8>) not=? 0
+        SetEnvironmentVariableW(name.data() (uint64(0) as ptr<uint16>));
         CloseHandle(to_r[0] as ptr<uint8>);
         CloseHandle(from_w[0] as ptr<uint8>);
         if not ok {return "could not start the session program"}
@@ -283,18 +283,18 @@ rs_complete=(probe:string):>string=>$unsafe {
 rs_terminal=():>bool=>$unsafe {
     if $target.os =? 'windows' {
         let m:array<uint32>=[uint32(0)]
-        let tty=GetConsoleMode(GetStdHandle(uint32(0xFFFFFFF6)) data(m)) not=? 0
+        let tty=GetConsoleMode(GetStdHandle(uint32(0xFFFFFFF6)) m.data()) not=? 0
         let hout=GetStdHandle(uint32(0xFFFFFFF5))
         # VIRTUAL_TERMINAL_PROCESSING
-        if tty and GetConsoleMode(hout data(m)) not=? 0 {SetConsoleMode(hout m[0] | uint32(0x4 | 0x1));}
+        if tty and GetConsoleMode(hout m.data()) not=? 0 {SetConsoleMode(hout m[0] | uint32(0x4 | 0x1));}
         return tty
     } else {
         let t:array<uint8>=fill(uint8(0) 64)
-        let tty=syscall(16 0 0x5401 data(t)) =? 0
+        let tty=syscall(16 0 0x5401 t.data()) =? 0
         # struct sigaction: SIG_IGN
         let act:array<int64>=[1 0 0 0]
         # rt_sigaction(SIGINT)
-        syscall(13 2 data(act) 0 8);
+        syscall(13 2 act.data() 0 8);
         return tty
     }
 }

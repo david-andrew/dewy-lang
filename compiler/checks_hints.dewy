@@ -339,9 +339,16 @@ gone_local_hint=(nm:HintWord at:HintWord):>string=>$unsafe {
 # there is nothing under it to call)
 unseen_here=(s:int64 dewy:bool):>bool=>$unsafe {
     let o=HintWord(s)
+    if syms.ptr[o].kind not=? 'fns' {
+        return dewy and syms.ptr[o].kind =? 'builtin' and (syms.ptr[o].surface =? 3 or syms.ptr[o].surface =? 4)
+    }
     loop o not=? 0 {
         let surface=HintWord(syms.ptr[o].surface)
-        if surface =? 0 or (surface =? 1) =? dewy {return false}
+        if dewy {
+            if surface =? 0 or surface =? 1 {return false}
+        } else {
+            if surface =? 0 or surface =? 2 or surface =? 3 {return false}
+        }
         o=HintWord(syms.ptr[o].next)
     }
     true
@@ -357,7 +364,9 @@ visible_names=():>array<int64>=>{
     loop [k v] in prelude {
         if not unseen_here(v dewy) {out.push(k)}
     }
-    loop [k v] in universe {out.push(k)}
+    loop [k v] in universe {
+        if not unseen_here(v dewy) {out.push(k)}
+    }
     out
 }
 type_names=():>array<int64>=>$unsafe {

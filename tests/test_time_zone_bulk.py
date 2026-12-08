@@ -185,7 +185,7 @@ check_earlier = (text:string name:string) => show(zoned(text zone=at(name) fold=
 check_later = (text:string name:string) => show(zoned(text zone=at(name) fold='later'))
 check_moment = (text:string name:string) => {
     let t = instant(text)
-    if t is? Instant {show(in_zone(t at(name)))} else {printl"failed"}
+    if t is? Instant {show(t.in_zone(at(name)))} else {printl"failed"}
 }
 check_tt_moment = (count:int name:string) => {
     let z:ZonedDateTime = core.instant_at(count).in_zone(at(name))

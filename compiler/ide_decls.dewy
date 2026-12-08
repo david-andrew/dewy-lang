@@ -9,7 +9,7 @@ from p"node_store.dewy" import (node_sval)
 from p"check.jo" import (FK_NORMAL LF_CAPTURE ctxs cx decl_infos demanded fns from_imports globals lib_dir locals modules syms values_hint_label values_hint_pos)
 from p"checker_call_queries.dewy" import (collect_named)
 from p"checker_state.dewy" import (FnCtx cx_sync prelude_sym)
-from p"checks_thin_expr.dewy" import (surface_sees)
+from p"checks_thin_expr.dewy" import (surface_sees_member)
 from p"checker_decl_slots.dewy" import (decl_info)
 from p"checks_thin.dewy" import (readonly_global)
 from p"effect_panics.dewy" import (effect_panics)
@@ -430,7 +430,7 @@ ide_reached_forms=(m:IdeDeclWord nm:IdeDeclWord):>array<int64>=>{
     ctxs.push(FnCtx(0 (-1) 0 false 0 int32(m) 0))
     context=IdeDeclWord(ctxs.length) - 1
     cx_sync()
-    collect_named(nm -1 @found)
+    collect_named(nm -2 @found)
     ctxs.pop();
     context=saved
     cx_sync()
@@ -477,7 +477,7 @@ ide_family=(fd:IdeDeclWord):>array<int64>=>$unsafe {
         let s=s0
         loop s not=? 0 {
             let d=IdeDeclWord(syms.ptr[s].decl)
-            if syms.ptr[s].kind =? 'fns' and d not=? 0 and pos_file(nodes.ptr[d].pos) =? f and (d =? fd or (surface_sees(s dewy) and not ide_internal_pnd_form(d))) and not out.contains(d) {
+            if syms.ptr[s].kind =? 'fns' and d not=? 0 and pos_file(nodes.ptr[d].pos) =? f and (d =? fd or (surface_sees_member(s dewy) and not ide_internal_pnd_form(d))) and not out.contains(d) {
                 out.push(d)
                 if d =? fd {has=true}
             }
@@ -514,7 +514,7 @@ ide_forms=(p:IdeDeclWord fam:array<int64>):>void=>$unsafe {
         parts.push(ide_esc(ide_fn_header(d)))
         parts.push(ide_esc(doc))
     }
-    ide_emit(join(parts "\t"))
+    ide_emit(parts.join("\t"))
 }
 # Record field references inside a field's refinement predicates (`rows:int64<rows >=? 0>`,
 # `idx:int64<0 <=? idx <? rows>`) so hover, references, and rename include them.
@@ -559,7 +559,7 @@ ide_walk_field_refinements=(tn:IdeDeclWord d:IdeDeclWord self_name:IdeDeclWord):
             let o1=pos_off(nodes.ptr[tn].pos)
             let o2=pos_off(nodes.ptr[b].pos)
             if f >=? 0 and f <? files.length and o1 >=? 0 and o2 >? o1 and o2 <=? (files[f].src as array<uint8>).length {
-                if not contains(__str_slice(files[f].src o1 o2) "=>") {binder=0}
+                if not __str_slice(files[f].src o1 o2).contains("=>") {binder=0}
             } else {binder=0}
         }
         ide_walk_refinement_expr(b d binder)
@@ -750,17 +750,17 @@ ide_hint_agree=(@hints:dict<int64 string> @order:array<int64> p:IdeDeclWord lbl:
 # What a dimension name a parameter's type binds stands for, `(g:array<T length=[n n]>)`: its
 # axis of that parameter, and that each later mention is the same value (axes: shape_dim_note)
 ide_dim_doc=(name:string axes:string doc:string):>string=>{
-    let notes=split(axes "\n")
-    let first=split(notes[0] " ")
+    let notes=axes.split("\n")
+    let first=notes[0].split(" ")
     let text="Bound by `{first[0]}`'s type: its length along axis {first[1]}."
     if notes.length >? 1 {
         let others:array<string>=[]
         loop k in [1..notes.length) {
-            let o=split(notes[k] " ")
+            let o=notes[k].split(" ")
             others.push("`{o[0]}`'s axis {o[1]}")
         }
         let which=if notes.length =? 2 {"The other `{name}`"} else {"Each other `{name}`"}
-        text="{text} {which} ({join(others ", ")}) is this same value: a call must give the same length on each."
+        text="{text} {which} ({others.join(", ")}) is this same value: a call must give the same length on each."
     }
     if (doc as array<uint8>).length >? 0 {text="{doc}\n\n{text}"}
     text

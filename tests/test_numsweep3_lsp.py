@@ -45,7 +45,7 @@ def test_numsweep3_diagnostics_in_lsp(client, tmp_path):
     round_noinf_nan = (
         'f = (x:float64):>int64 => {\n'
         '    $no_inf\n'
-        '    if not is_inf(x) {\n'
+        '    if not x.is_inf() {\n'
         '        let y = clamp(x -10.0 10.0)\n'
         '        return int64(round(y))\n'
         '    }\n'

@@ -381,10 +381,11 @@ cl_mark=(d:CGWord):>void=>$unsafe {
     if d >=? cl_in[0].cin_mark[0].length {cl_in[0].host[0].cin_grow(d)}
     cl_in[0].cin_mark[0].ptr[d]=int32<overflow='wrap'>(cl_pass)
 }
-# Module m's family of name (m < 0: the prelude's; hide as name_family's), the
-# declarations not in `out` yet.
+# Module m's family of name (m < 0: the prelude's; hide as name_family's, bit 4: bare call,
+# hiding Dewy member-only methods), the declarations not in `out` yet.
 collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
-    let s=name_family(m name hide)
+    let member_ok=(hide & 4) =? 0
+    let s=name_family(m name hide & 3)
     if s =? 0 {return}
     let cm=cl_cur_mod()
     let dewy=cm >=? 0 and (cl_in[0].mod_bits[0].ptr[cm] & 2) not=? 0
@@ -393,10 +394,18 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
     if count =? 0 and sp[s].next =? 0 {
         let d=CGWord(sp[s].decl)
         let surface=CGWord(sp[s].surface)
-        if surface =? 0 or (surface =? 1 and dewy) or (surface not=? 1 and not dewy) {
-            out.push(d)
+        if dewy {
+            if surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4)) {
+                out.push(d)
+            } else if surface =? 2 {
+                cl_in[0].surface_hidden[0].push(d)
+            }
         } else {
-            cl_in[0].surface_hidden[0].push(d)
+            if surface =? 0 or surface =? 2 or surface =? 3 {
+                out.push(d)
+            } else {
+                cl_in[0].surface_hidden[0].push(d)
+            }
         }
         return
     }
@@ -406,11 +415,10 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
             let sym=sp + o
             let d=CGWord(sym[0].decl)
             let surface=CGWord(sym[0].surface)
-            let hidden=false
-            if surface =? 1 {hidden=not dewy}
-            if surface not=? 0 and surface not=? 1 {hidden=dewy}
-            if hidden {cl_in[0].surface_hidden[0].push(d)}
-            else {
+            let visible=if dewy {surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4))} else {surface =? 0 or surface =? 2 or surface =? 3}
+            if not visible {
+                if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {cl_in[0].surface_hidden[0].push(d)}
+            } else {
                 let ncur=out.length
                 let op=out.ptr
                 let dup=false
@@ -428,11 +436,10 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
                             let sym2=sp + o
                             let d2=CGWord(sym2[0].decl)
                             let s2=CGWord(sym2[0].surface)
-                            let h2=false
-                            if s2 =? 1 {h2=not dewy}
-                            if s2 not=? 0 and s2 not=? 1 {h2=dewy}
-                            if h2 {cl_in[0].surface_hidden[0].push(d2)}
-                            else if not cl_marked(d2) {out.push(d2); cl_mark(d2)}
+                            let v2=if dewy {s2 =? 0 or s2 =? 1 or (member_ok and (s2 =? 3 or s2 =? 4))} else {s2 =? 0 or s2 =? 2 or s2 =? 3}
+                            if not v2 {
+                                if (dewy and s2 =? 2) or (not dewy and (s2 =? 1 or s2 =? 4)) {cl_in[0].surface_hidden[0].push(d2)}
+                            } else if not cl_marked(d2) {out.push(d2); cl_mark(d2)}
                             o=CGWord(sym2[0].next)
                         }
                         return
@@ -454,11 +461,10 @@ collect_in=(m:CGWord name:CGWord hide:CGWord @out:array<int64>):>void=>$unsafe {
         let sym=sp + o
         let d=CGWord(sym[0].decl)
         let surface=CGWord(sym[0].surface)
-        let hidden=false
-        if surface =? 1 {hidden=not dewy}
-        if surface not=? 0 and surface not=? 1 {hidden=dewy}
-        if hidden {cl_in[0].surface_hidden[0].push(d)}
-        else if not cl_marked(d) {
+        let visible=if dewy {surface =? 0 or surface =? 1 or (member_ok and (surface =? 3 or surface =? 4))} else {surface =? 0 or surface =? 2 or surface =? 3}
+        if not visible {
+            if (dewy and surface =? 2) or (not dewy and (surface =? 1 or surface =? 4)) {cl_in[0].surface_hidden[0].push(d)}
+        } else if not cl_marked(d) {
             out.push(d)
             cl_mark(d)
         }
@@ -539,7 +545,7 @@ cl_prelude_reach=(m:CGWord dm:CGWord):>void=>$unsafe {
     if m <? cl_in[0].rational_reach[0].length and cl_in[0].rational_reach[0].ptr[m] =? 1 {return}
     cl_in[0].host[0].prelude_reach(m dm)
 }
-collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
+collect_fns=(name:CGWord @out:array<int64> member_ok:bool=true):>void=>$unsafe {
     cl_demand(name)
     let m=cl_cur_mod()
     if m >=? 0 and (cl_in[0].mod_bits[0].ptr[m] & 1) not=? 0 {
@@ -554,6 +560,7 @@ collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
         user=(bits & 1) =? 0
         dewy=user and (bits & 2) not=? 0
     }
+    let mb:CGWord=if member_ok {0} else {4}
     # (of the prelude's `_` names, only the one a debug build's dropped failure calls:
     # sink_failure_warning)
     # (and the shape a spread passes as dimensions, checker_call_convert nd_dims_spread)
@@ -567,15 +574,14 @@ collect_fns=(name:CGWord @out:array<int64>):>void=>$unsafe {
             let dm=cl_prelude_module(name)
             if dm >=? 0 and name_family(dm name 0) not=? 0 {
                 if dm not=? m {
-                    collect_in(dm name 0 @out)
+                    collect_in(dm name mb @out)
                     cl_prelude_reach(m dm)
                 }
                 return
             }
         }
     }
-    let hide:CGWord=0
-    if user {hide=2}
+    let hide:CGWord=if user {2 | mb} else {mb}
     collect_in(-1 name hide @out)
     if dewy {
         let ex=cl_in[0].exact_named
@@ -609,12 +615,12 @@ cl_named_now=(name:CGWord mod:CGWord @out:array<int64>):>void=>$unsafe {
         if mod <=? -1000000 {
             collect_module(-(mod + 1000000) name @out)
         } else {
-            collect_fns(name @out)
+            collect_fns(name @out true)
             if mod <=? -3 {collect_module(-(mod + 3) name @out)}
         }
         return
     }
-    if mod >=? 0 {collect_module(mod name @out)} else {collect_fns(name @out)}
+    if mod >=? 0 {collect_module(mod name @out)} else {collect_fns(name @out false)}
     let m=if mod >=? 0 {mod} else {cl_cur_mod()}
     if m <? 0 {return}
     let bits=cl_in[0].mod_bits[0].ptr[m]
@@ -672,8 +678,8 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
     let nd=out.length
     if nd >? 0 {
         let tot=start + nd
-        if cap(decls[0]) <? tot {
-            let nc=cap(decls[0]) * 2
+        if decls[0].cap() <? tot {
+            let nc=decls[0].cap() * 2
             if nc <? 1024 {nc=1024}
             if nc <? tot {nc=tot}
             decls[0].reserve(nc)
@@ -706,7 +712,7 @@ collect_named_miss=(name:CGWord mod:CGWord cur:CGWord gen:CGWord found:CGWord @o
         f[0].decls_arr=out
     } else {
         if name >=? cl_in[0].named_first[0].length {cl_in[0].host[0].named_grow(name)}
-        if fams[0].length =? 0 and cap(fams[0]) <? 256 {fams[0].reserve(256)}
+        if fams[0].length =? 0 and fams[0].cap() <? 256 {fams[0].reserve(256)}
         fams[0].push(NamedFamily[cl_in[0].named_first[0].ptr[name] mod cur gen start nd hstart nh out])
         cl_in[0].named_first[0].ptr[name]=fams[0].length
     }

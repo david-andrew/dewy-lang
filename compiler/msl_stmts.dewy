@@ -30,13 +30,13 @@ from p"node_store.dewy" import (node_aux2 node_d node_fval node_mod node_op)
 
 MslStmtWord:type=int64<overflow='wrap'>
 ml_head=():>string=>{
-    join([
+    [
         "#include <metal_stdlib>\nusing namespace metal;\n"
         "struct SlPC \{ device const uint* params; device const uint* verts; device const uint* insts; int vstride; int istride; float flip; int depth; };\n"
         "struct SlTex \{ texture2d<float> t; sampler s; };\n"
         "struct SlGB \{ device uint* p; int n; };\n"
         "struct SlPtr \{ device uint* p; };\n"
-    ] "")
+    ].join("")
 }
 ml_mem_decls=():>void=>{
     if not ml_first("mem") {return}
@@ -75,7 +75,7 @@ ml_read=(t0:MslStmtWord base:string c:MslStmtWord d:string pos:MslStmtWord):>str
             if types.ptr[t].sign {ct="int"}
             loop i in [0..MslStmtWord(types.ptr[t].bits)) {parts.push("as_type<{ct}>({ml_word(base c + 4 * i d)})")}
         }
-        return "{ty}({join(parts ", ")})"
+        return "{ty}({parts.join(", ")})"
     }
     if k =? 'struct_' {
         let si=MslStmtWord(types.ptr[t].st)
@@ -88,13 +88,13 @@ ml_read=(t0:MslStmtWord base:string c:MslStmtWord d:string pos:MslStmtWord):>str
             let f=MslStmtWord(structs.ptr[si].fields) + i
             parts.push(ml_read(MslStmtWord(fields.ptr[f].type) base c + MslStmtWord(fields.ptr[f].offset) d pos))
         }
-        return "{ty}\{{join(parts ", ")}}"
+        return "{ty}\{{parts.join(", ")}}"
     }
     if k =? 'fixed' {
         let el=MslStmtWord(types.ptr[t].elem)
         layout(el)
         loop i in [0..fixed_len(t)) {parts.push(ml_read(el base c + i * tsize(el) d pos))}
-        return "{ty}\{{join(parts ", ")}}"
+        return "{ty}\{{parts.join(", ")}}"
     }
     ml_err(pos "type {dt(t)} cannot be read by a shader")
     ""
@@ -390,7 +390,7 @@ ml_expr=(e:MslStmtWord):>string=>$unsafe {
         else if nkids(e) =? 0 {return ml_zero(t pos)} else {
             loop i in [0..nkids(e)) {parts.push(ml_expr(kid(e i)))}
         }
-        return "{ml_type(t pos)}\{{join(parts ", ")}}"
+        return "{ml_type(t pos)}\{{parts.join(", ")}}"
     }
     if k =? 'array' {ml_err(pos "growable arrays ({tsd("T[]" "array<T>")}) cannot be used in shaders; use a fixed-size array {tsd("T[N]" "array<T length=N>")}")}
     if k =? 'str_lit' {ml_err(pos "text cannot be used in shaders: a GPU function computes numbers, so print or format its results on the CPU, after `cpu(...)`")}
@@ -486,7 +486,7 @@ ml_vec_ctor=(e:MslStmtWord):>string=>$unsafe {
             if all_cols or not is_vec(at) {parts.push(ml_as(a x T_FLOAT))} else if types.ptr[at].sign {parts.push("float{types.ptr[at].bits}({x})")}
             else {parts.push(x)}
         }
-        if all_cols {return "float4x4({join(parts ", ")})"}
+        if all_cols {return "float4x4({parts.join(", ")})"}
         # (sixteen numbers, or vectors adding up to them: column by column)
         return ml_mat_from(parts e)
     }
@@ -504,13 +504,13 @@ ml_vec_ctor=(e:MslStmtWord):>string=>$unsafe {
                 let sw=["x" "y" "z" "w"]
                 let cs:array<string>=[]
                 loop j in [0..m) {cs.push(ml_float_to_int("({x}).{sw[j]}" T_I32))}
-                parts.push("int{m}({join(cs ", ")})")
+                parts.push("int{m}({cs.join(", ")})")
             }
             else {parts.push("float{m}({x})")}
         }
         else if is_vec(at) {parts.push(x)} else {parts.push(ml_as(a x t))}
     }
-    "{ty}({join(parts ", ")})"
+    "{ty}({parts.join(", ")})"
 }
 ml_call=(e:MslStmtWord):>string=>$unsafe {
     let t=sl_type(ntype(e))
@@ -524,7 +524,7 @@ ml_call=(e:MslStmtWord):>string=>$unsafe {
             let a=kid(e i)
             if a =? 0 {parts.push(ml_zero(MslStmtWord(fields.ptr[MslStmtWord(structs.ptr[si].fields) + i].type) pos))} else {parts.push(ml_expr(a))}
         }
-        return "{ml_type(t pos)}\{{join(parts ", ")}}"
+        return "{ml_type(t pos)}\{{parts.join(", ")}}"
     }
     if aux not=? 0 {ml_err(pos "function values cannot be called in shaders")}
     let f=MslStmtWord(nodes.ptr[e].sym)
@@ -623,13 +623,13 @@ ml_math=(nm:string e:MslStmtWord):>string=>$unsafe {
     if gl_unsigned(t) and (nm =? "min" or nm =? "max" or nm =? "clamp") {
         let us:array<string>=[]
         loop x in args {us.push("as_type<uint>(int({x}))")}
-        return "as_type<int>({nm}({join(us ", ")}))"
+        return "as_type<int>({nm}({us.join(", ")}))"
     }
     let g=ml_math_names[nm]
-    gl_narrow("{g}({join(args ", ")})" t)
+    gl_narrow("{g}({args.join(", ")})" t)
 }
 ML_INVERSE=():>string=>{
-    join([
+    [
         "float4x4 sl_inverse(float4x4 m) \{\n"
         "    float a00 = m[0][0], a01 = m[0][1], a02 = m[0][2], a03 = m[0][3];\n"
         "    float a10 = m[1][0], a11 = m[1][1], a12 = m[1][2], a13 = m[1][3];\n"
@@ -645,7 +645,7 @@ ML_INVERSE=():>string=>{
         "        float4(a12 * b08 - a10 * b11 - a13 * b07, a00 * b11 - a02 * b08 + a03 * b07, a32 * b02 - a30 * b05 - a33 * b01, a20 * b05 - a22 * b02 + a23 * b01) * d,\n"
         "        float4(a10 * b10 - a11 * b08 + a13 * b06, a01 * b08 - a00 * b10 - a03 * b06, a30 * b04 - a31 * b02 + a33 * b00, a21 * b02 - a20 * b04 - a23 * b00) * d,\n"
         "        float4(a11 * b07 - a10 * b09 - a12 * b06, a00 * b09 - a01 * b07 + a02 * b06, a31 * b01 - a30 * b03 - a32 * b00, a20 * b03 - a21 * b01 + a22 * b00) * d);\n}\n"
-    ] "")
+    ].join("")
 }
 ml_write=(t0:MslStmtWord base:string c:MslStmtWord d:string v:string pre:string pos:MslStmtWord):>void=>$unsafe {
     ml_store_decls()
@@ -731,7 +731,7 @@ ml_atomic=(e:MslStmtWord nm:string):>string=>$unsafe {
     }
     let args:array<string>=[]
     loop j in [0..nkids(e)) {args.push(ml_expr(kid(e j)))}
-    "{fname}({join(args ", ")})"
+    "{fname}({args.join(", ")})"
 }
 # subgroup_add(x) and the others: Metal's SIMD-group functions
 ml_subgroup=(e:MslStmtWord nm:string):>string=>$unsafe {
@@ -785,7 +785,7 @@ msl_build=(vsf:MslStmtWord fsf:MslStmtWord):>[string string]=>$unsafe {
     if itype not=? 0 {args.push(ml_read(itype "pc.insts" 0 "int(sl_iid) * pc.istride" pos))}
     args.push("pc.params")
     let ofs=gl_struct_fields(otype)
-    m="{m}{"    {ml_type(otype pos)} o = {vname}(tx, sl_vid, sl_iid, {join(args ", ")});\n"}"
+    m="{m}{"    {ml_type(otype pos)} o = {vname}(tx, sl_vid, sl_iid, {args.join(", ")});\n"}"
     # (y turned over when drawing to a texture: see the top; z from -1..1 to 0..1)
     m="{m}    float4 p = o.{ofs[0][0]}_;\n    SlV r;\n    r.pos = float4(p.x, pc.flip > 0.0f ? p.y : -p.y, (p.z + p.w) * 0.5f, p.w);\n"
     loop i in 0.. and lf in leaves {m="{m}    r.v{i} = o{lf[0]};\n"}
@@ -879,7 +879,7 @@ msl_kernel=(f:MslStmtWord desc:string):>string=>$unsafe {
         }
     }
     let rt=prune(MslStmtWord(fns.ptr[f].ret))
-    let val="{name}(tx, {join(args ", ")})"
+    let val="{name}(tx, {args.join(", ")})"
     let bits="as_type<uint>({val})"
     if types.ptr[rt].kind =? 'bool_' {bits="as_type<uint>(({val}) ? 1.0f : 0.0f)"} else if types.ptr[rt].kind =? 'int_' {bits="as_type<uint>(int({val}))"}
     m="{m}    sl_ptr(q, 0)[idx] = {bits};\n}\n"

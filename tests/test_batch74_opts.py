@@ -156,12 +156,12 @@ $runtime_checks
 let xs:array<int64> = [3 1 4]
 xs.push(1)
 let s = "hello-dewy"
-let ok = starts_with(s "hello") and ends_with(s "dewy")
+let ok = s.startswith("hello") and s.endswith("dewy")
 let enc = base64_encode("abc" as array<uint8>)
 let dec = base64_decode(enc)
 let dlen = if dec not=? none { dec.length } else { -1 }
 let j = parse_json(r'{"k":42}')
-let kv = if j is? Json { as_int(j.get("k")) ?? -1 } else { -1 }
+let kv = if j is? Json { j.get("k").as_int() ?? -1 } else { -1 }
 let h = sha256("dewy")
 print("{xs.length}:{ok}:{enc}:{dlen}:{kv}:{h.length}")
 '''
