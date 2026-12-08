@@ -2788,6 +2788,47 @@ Like `import csv` (D69). `rng(seed)` (taking an `int` since 12-06) becomes `rand
 
 Dogfooded: 12 programs (regression, convolution, sensor statistics, a matrix chain, file tools, a config migrator, three AoC-style puzzles, an arcade loop, a worker pipeline), 60 of 60 marks at 5 after one iteration that added `m.is_empty` on N-D arrays (as on every other container). Rarer libraries (`story`, `base64`, `crypto`, save data, OS and memory helpers) are placed in a later round. Audit, cold read and programs: [proposals/prelude-globals/round1.md](proposals/prelude-globals/round1.md).
 
+
+### D73. Text units: regex offsets, code points, terminal columns
+
+```dewy
+m = line.find(regex(r"\d+")) or_throw
+before = line[..m.start)                  # m.start counts characters, like find and slicing
+cps = "é".code_points               # [0x65 0x301]
+"日本 é!".display_width                    # 7: each CJK character takes 2 columns
+printl(name.pad_end(12 unit='columns'))   # aligns a table of names with CJK and emoji
+```
+
+A sweep of 10 text programs (accents, decomposed marks, CJK, emoji, CRLF) found Dewy measuring text in three units without saying so. Indexing, `.length` and `find` count characters (grapheme clusters), but regex match offsets count UTF-8 bytes (documented in LANGUAGE.md, never decided), so `s[m.start..]` is silently wrong on non-English text. Code points have no member, so programs hand-decode UTF-8. Padding counts characters, so tables with CJK or emoji misalign; one program needed 35 lines to measure terminal width. CRLF being one character goes with D67 Q2 (its evidence covers `split`, `startswith` and the rest).
+
+#### Q1. Regex offsets count characters
+
+`m.start`, `m.end` and the start argument of `s.find(re start)` count characters, like `s.find("x")` and slicing; `m.byte_start` and `m.byte_end` give the UTF-8 byte offsets for `s.byte_slice`. Matches begin and end on character boundaries, as D67 Q2 proposes for `find`: `.` matches a whole character (an emoji family is one), and `"a\r\nb".find(regex(r"\n"))` is `Missing` while `r"\r?\n"` finds the pair.
+
+- **Rec:** yes. Every mainstream language counts regex offsets in the unit its strings slice by. The character offsets are computed only when read, in one pass for `find_all`; ASCII text pays nothing. **Tested cold:** `byte_start` and `start_byte` read correctly by all three (4, 5, 5), `utf8_start` and `byte_offset` also correct (3–5), `raw_start` weak (2, 3, 2). **Reversible:** yes.
+
+#### Q2. `s.code_points`
+
+An `array<uint32>` of the text's Unicode scalar values (`"日本".code_points` is `[0x65E5 0x672C]`); a loop over it streams without building the array. With D72 Q6, `char(cp)` turns one back into text, proven valid for elements of `code_points`.
+
+- **Rec:** yes, `code_points`. **Tested cold:** all six candidates read correctly; `code_points` 4, 4, 5; `codepoints` 4, 4, 5; `unicode_scalars` 4, 5, 5; `scalars` 4, 4 and one reader warning it could read as numeric scalars (it also means a 0-D value in Dewy's arrays); `runes` (Go's) and `utf32` 3–4. **Reversible:** yes.
+
+#### Q3. `s.display_width`
+
+The number of terminal columns the text occupies: CJK and emoji 2, combining marks and controls 0, everything else 1 (Unicode width tables; no ANSI escape parsing). The line editor already computes this privately; it would share the table.
+
+- **Rec:** yes, `display_width`. **Tested cold:** every candidate read correctly; `display_width` 4, 4, 5; `cell_width` 3, 4, 4; `terminal_width` and `console_width` 2–5, with one reader suspecting the terminal window's width. **Reversible:** yes.
+
+#### Q4. `unit='columns'` on padding
+
+`pad_start`, `pad_end` and `pad_center` keep counting characters by default (so a padded line's `.length` is what you asked for, which grid code relies on), and `unit='columns'` pads to terminal columns instead. `fmt` widths keep counting characters.
+
+- **Rec:** yes, `unit='columns'` (the `unit=` keyword is D55's). **Tested cold:** `unit='columns'` 3, 4, 4; `by='columns'` 3, 4, 4; `columns=true` 3, 4, 3; `display=true` weakest (3, 4, 2; one reader thought it also printed). **Reversible:** yes. **Against:** columns as the default, which would break `s.pad_end(w).length` and tie all padding to terminal width tables.
+
+Taken without asking: regex matches prove their offsets in bounds (both units, byte offsets on UTF-8 boundaries), `replace(re callback)` keeps a literal pattern's group count, `s.byte_slice(start)` with one argument runs to the end, `s.graphemes` returns `array<char>` like `s.chars`, `"a\rb\r".lines` no longer drops a lone `\r`, `s.split("")` splits into characters rather than code points, and LANGUAGE.md says prominently that CR LF is one character.
+
+Dogfooded: 12 programs (a log parser, a CJK and emoji table, a tokenizer, a CRLF CSV reader, an editor buffer, a word counter, LSP column math, diacritic stripping, a diff viewer, caret diagnostics, …), 60 of 60 marks at 5 after one iteration (proving `char(cp)` on code points, one-argument `byte_slice`, trailing CRLF in caret lines). Design, cold read and programs: [proposals/text-units/round1.md](proposals/text-units/round1.md).
+
 ---
 
 ## P4: open-ended

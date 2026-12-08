@@ -1,0 +1,63 @@
+# 01: Structured log parser & redactor with regex (non-ASCII, CJK, emoji, CRLF)
+# Exercises: Match.start/end (graphemes), Match.byte_start/byte_end (O(1) byte_slice),
+#            replace callback with proven literal group count, s.lines on CRLF.
+
+Entry:type = [level:string user:string ip:string msg:string]
+
+parse_and_redact = (log:string):>array<Entry> => {
+    let re_line  = regex(r"^(INFO|WARN|ERROR)\s+user=(\S+)\s+ip=(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\s+msg=(.*)$")
+    let re_email = regex(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+    let re_ip    = regex(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
+    let out:array<Entry> = []
+    loop line in log.lines {
+        let m = line.find(re_line)
+        if m is? Missing continue
+        # Literal regex group count (4) proves m.groups[0..3] in bounds.
+        let level = m.groups[0]
+        let user  = m.groups[1]
+        let ip    = m.groups[2]
+        let msg   = m.groups[3]
+            .replace(re_email "[EMAIL]")
+            .replace(re_ip (ipm:Match):>string => {
+                # Group count (4) propagates into replace callbacks too.
+                let a = int(ipm.groups[0]) ?? 999
+                let b = int(ipm.groups[1]) ?? 999
+                let c = int(ipm.groups[2]) ?? 999
+                let d = int(ipm.groups[3]) ?? 999
+                if a <=? 255 and b <=? 255 and c <=? 255 and d <=? 255 {
+                    return "{ipm.groups[0]}.xxx.xxx.{ipm.groups[3]}"
+                }
+                ipm.text
+            })
+        out.push(Entry[level user ip msg])
+    }
+    out
+}
+
+# Highlight the first secret token in a line using grapheme Match.start/end.
+mask_first_token = (line:string):>string => {
+    let m = line.find(regex(r"tok_[A-Za-z0-9]+"))
+    if m is? Missing return line
+    # m.start and m.end are grapheme indices, proven 0 <=? m.start <=? m.end <=? line.length.
+    "{line[..m.start)}[REDACTED]{line[m.end..]}"
+}
+
+# O(1) byte-level prefix extraction when scanning large buffers.
+before_first_number = (text:string):>string => {
+    let m = text.find(regex(r"\d+"))
+    if m is? Missing return text
+    # m.byte_start is proven in bounds and on a UTF-8 char boundary.
+    text.byte_slice(0 m.byte_start)
+}
+
+main = ():>void => {
+    let sample = "INFO user=café ip=192.168.1.42 msg=日本語 🎉 mail=alice@example.org peer=10.0.0.7\r\nWARN user=e\u0301clair ip=10.0.0.1 msg=bad=999.1.2.3 ok=172.16.0.9\r\n"
+    let entries = parse_and_redact(sample)
+    $runtime_assert entries.length =? 2
+    $runtime_assert entries[0].user =? "café"
+    $runtime_assert entries[0].msg =? "日本語 🎉 mail=[EMAIL] peer=10.xxx.xxx.7"
+    $runtime_assert entries[1].msg =? "bad=999.1.2.3 ok=172.xxx.xxx.9"
+    $runtime_assert mask_first_token("café 🎉 tok_abc123 日本語") =? "café 🎉 [REDACTED] 日本語"
+    $runtime_assert before_first_number("café 123 🎉") =? "café "
+    printl("01 ok: {entries.length} entries")
+}

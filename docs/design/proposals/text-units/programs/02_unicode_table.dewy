@@ -1,0 +1,63 @@
+# 02: Aligned terminal table with CJK, emoji (ZWJ, flags, VS16), and decomposed accents
+# Exercises: s.display_width, pad_start/pad_end/pad_center with unit='columns'.
+
+Align:type = 'left' | 'right' | 'center'
+
+pad_col = (s:string width:int64 align:Align):>string => match align {
+    'left'   => s.pad_end(width unit='columns')
+    'right'  => s.pad_start(width unit='columns')
+    'center' => s.pad_center(width unit='columns')
+}
+
+format_table = (headers:array<string> rows:array<array<string>> aligns:array<Align>):>string => {
+    let ncols = headers.length
+    let widths:array<int64> = [loop i in [0..ncols) headers[i].display_width]
+    loop row in rows {
+        loop i in [0..ncols) {
+            if i <? row.length {
+                let w = row[i].display_width
+                if w >? widths[i] { widths[i] = w }
+            }
+        }
+    }
+    let border = "+{[loop w in widths "-" * (w + 2)].join("+")}+"
+    let hdr = "|{[loop i in [0..ncols) " {headers[i].pad_center(widths[i] unit='columns')} "].join("|")}|"
+    let out:array<string> = [border hdr border]
+    loop row in rows {
+        let cells:array<string> = []
+        loop i in [0..ncols) {
+            let v  = row.get(i) ?? ""
+            let al = aligns.get(i) ?? 'left'
+            cells.push(" {pad_col(v widths[i] al)} ")
+        }
+        out.push("|{cells.join("|")}|")
+    }
+    out.push(border)
+    out.join("\n")
+}
+
+main = ():>void => {
+    $runtime_assert "café".display_width =? 4
+    $runtime_assert "e\u0301".display_width =? 1
+    $runtime_assert "日本語".display_width =? 6
+    $runtime_assert "🎉🚀".display_width =? 4
+    $runtime_assert "👨‍👩‍👧‍👦".display_width =? 2
+    $runtime_assert "🇺🇸".display_width =? 2
+    $runtime_assert "❤\u{FE0F}".display_width =? 2
+
+    let headers = ["Item" "Note" "Qty"]
+    let rows = [
+        ["Café" "e\u0301clair" "12"]
+        ["東京" "🎉 ok" "3"]
+        ["Tea" "日本語 👨‍👩‍👧‍👦" "105"]
+        ["Flag" "🇺🇸 ❤\u{FE0F}" "7"]
+    ]
+    let tbl = format_table(headers rows ['left' 'left' 'right'])
+    let lines = tbl.lines
+    $runtime_assert lines.length =? 8
+    let want_w = lines[0].display_width
+    loop ln in lines {
+        $runtime_assert ln.display_width =? want_w
+    }
+    printl(tbl)
+}

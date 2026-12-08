@@ -1,0 +1,53 @@
+# 03: Regex-driven tokenizer with Unicode identifiers, CRLF comments, and caret diagnostics
+# Exercises: find_all O(N) grapheme m.start/m.end, grapheme-aware \w+ and #[^\n]* on CRLF,
+#            display_width for terminal caret alignment under CJK/emoji source lines.
+
+TokKind:type = 'num' | 'id' | 'op' | 'bad'
+Tok:type = [kind:TokKind text:string line:int64 col:int64]
+
+tokenize = (src:string):>array<Tok> => {
+    let re = regex(r"(\r?\n)|([ \t]+)|(#[^\n]*)|(\d+)|(\w+)|([+\-*/^()])|(.)")
+    let out:array<Tok> = []
+    let line:int64 = 1
+    let line_start:int64 = 0
+    loop m in src.find_all(re) {
+        if not m.groups[0].is_empty {
+            line += 1
+            line_start = m.end
+        } else if not m.groups[1].is_empty or not m.groups[2].is_empty {
+            continue
+        } else {
+            let col = m.start - line_start + 1
+            let kind:TokKind = if not m.groups[3].is_empty { 'num' }
+                else if not m.groups[4].is_empty { 'id' }
+                else if not m.groups[5].is_empty { 'op' }
+                else { 'bad' }
+            out.push(Tok[kind m.text line col])
+        }
+    }
+    out
+}
+
+# Render a diagnostic caret aligned by terminal columns (even after CJK/emoji on the line).
+format_caret = (src:string tok:Tok msg:string):>string => {
+    let lines = src.lines
+    if tok.line <? 1 or tok.line >? lines.length return msg
+    let raw = lines[tok.line - 1]
+    let prefix_end = min(tok.col - 1 raw.length)
+    let indent = raw[..prefix_end).display_width
+    let width  = max(1 tok.text.display_width)
+    "{tok.line}:{tok.col}: {msg}\n  {raw}\n  {" " * indent}{"^" * width}"
+}
+
+main = ():>void => {
+    let src = "価格 + cafe\u0301 * 42 # 日本語 🎉\r\n@ + 1\r\n"
+    let toks = tokenize(src)
+    $runtime_assert toks.length =? 8
+    $runtime_assert toks[0] =? Tok['id' "価格" 1 1]
+    $runtime_assert toks[2] =? Tok['id' "cafe\u0301" 1 6]
+    $runtime_assert toks[5] =? Tok['bad' "@" 2 1]
+    let diag = format_caret(src toks[2] "unknown identifier")
+    # "価格 + " has display_width 2+2+1+1+1 = 7, "cafe\u0301" has display_width 4.
+    $runtime_assert diag =? "1:6: unknown identifier\n  価格 + cafe\u0301 * 42 # 日本語 🎉\n         ^^^^"
+    printl(diag)
+}

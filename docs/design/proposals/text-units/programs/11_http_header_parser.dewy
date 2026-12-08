@@ -1,0 +1,41 @@
+# 11: HTTP/1.1 request head parser on CRLF input
+# Exercises: D67 Q1 split_once + D67 Q2 grapheme-boundary CRLF ("\r\n\r\n" is 2 graphemes,
+#            never idx + 4!), s.lines on CRLF, Content-Length in UTF-8 bytes via as array<uint8>.
+
+HttpErr:type = type of error & [message:string]
+Request:type = [method:string target:string headers:dict<string string> body:string]
+
+parse_http_request = (raw:string):>Request | HttpErr => {
+    # split_once("\r\n\r\n") avoids manual index arithmetic completely (no idx + 4 bug!).
+    (head body) = raw.split_once("\r\n\r\n") ?? return HttpErr["missing header terminator"]
+    let lines = head.lines
+    if lines.length =? 0 return HttpErr["empty request"]
+    let req_parts = lines[0].split(" ")
+    if req_parts.length <? 2 return HttpErr["malformed request line"]
+    let headers:dict<string string> = []
+    loop i in [1..lines.length) {
+        (k v) = lines[i].split_once(":") ?? return HttpErr["bad header: {lines[i]}"]
+        headers[k.trim.lower] = v.trim
+    }
+    if "content-length" in? headers {
+        let want = int64(headers["content-length"]) ?? return HttpErr["bad content-length"]
+        let got = (body as array<uint8>).length
+        if got not=? want return HttpErr["body byte length {got} != Content-Length {want}"]
+    }
+    Request[req_parts[0] req_parts[1] headers body]
+}
+
+main = ():>void => {
+    let body = "café 🎉"   # 10 UTF-8 bytes (6 graphemes)
+    let raw = "POST /submit HTTP/1.1\r\nHost: example.org\r\nContent-Length: 10\r\n\r\n{body}"
+    let req = parse_http_request(raw) or_throw
+    $runtime_assert req.method =? "POST"
+    $runtime_assert req.target =? "/submit"
+    $runtime_assert req.headers["host"] =? "example.org"
+    $runtime_assert req.body =? "café 🎉"
+    # Verify D67 Q2 boundary rule: "\n" does not match inside CRLF.
+    $runtime_assert "a\r\nb".find("\n") is? Missing
+    $runtime_assert "a\r\nb".split("\n") =? ["a\r\nb"]
+    $runtime_assert "a\r\nb".lines =? ["a" "b"]
+    printl("11 ok: {req.method} {req.target}")
+}

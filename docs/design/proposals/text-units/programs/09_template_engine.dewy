@@ -1,0 +1,58 @@
+# 09: Template engine with diagnostic underline carets
+# Exercises: regex find_all with grapheme m.start/m.end AND O(1) m.byte_start/m.byte_end,
+#            s[..m.start) and s.byte_slice(prev_b m.byte_start) / s.byte_slice(prev_b),
+#            display_width for diagnostic underline alignment across LF and CRLF lines.
+
+TemplateErr:type = type of error & [key:string col:int64 caret:string]
+
+current_line_prefix = (prefix:string):>string => {
+    if prefix.is_empty or prefix.endswith("\r\n") or prefix.endswith("\n") return ""
+    let ls = prefix.lines
+    if ls.length =? 0 return ""
+    ls[ls.length - 1]
+}
+
+render_template = (tmpl:string vars:dict<string string>):>string | TemplateErr => {
+    let re = regex(r"\{\{(\w+)\}\}")
+    let parts:array<string> = []
+    let prev_b:int64 = 0
+    loop m in tmpl.find_all(re) {
+        # O(1) byte slice of literal gap between matches: proven in bounds & char boundaries.
+        parts.push(tmpl.byte_slice(prev_b m.byte_start))
+        let key = m.groups[0]
+        let val = vars.get(key)
+        if val is? none {
+            # Use grapheme m.start to compute display-aligned caret on the same line.
+            let line_tail = current_line_prefix(tmpl[..m.start))
+            let indent = line_tail.display_width
+            let underline = "^" * max(1 m.text.display_width)
+            return TemplateErr[key line_tail.length + 1 "{" " * indent}{underline}"]
+        }
+        parts.push(val)
+        prev_b = m.byte_end
+    }
+    parts.push(tmpl.byte_slice(prev_b))
+    parts.join
+}
+
+main = ():>void => {
+    let vars:dict<string string> = ["name"->"東京" "item"->"café"]
+    let ok = render_template("Hello {{name}}! Enjoy {{item}} 🎉." vars) or_throw
+    $runtime_assert ok =? "Hello 東京! Enjoy café 🎉."
+    let bad = render_template("東京 🎉 {{missing}}!" vars)
+    $runtime_assert bad is? TemplateErr
+    # "東京 🎉 " = 4 + 1 + 2 + 1 = 8 columns; "{{missing}}" = 11 columns
+    if bad is? TemplateErr {
+        $runtime_assert bad.key =? "missing"
+        $runtime_assert bad.col =? 6
+        $runtime_assert bad.caret =? "        ^^^^^^^^^^^"
+    }
+    # Multiline CRLF: placeholder at start of line 2 gets indent 0.
+    let bad2 = render_template("line1\r\n{{missing}}" vars)
+    $runtime_assert bad2 is? TemplateErr
+    if bad2 is? TemplateErr {
+        $runtime_assert bad2.col =? 1
+        $runtime_assert bad2.caret =? "^^^^^^^^^^^"
+    }
+    printl("09 ok: {ok}")
+}

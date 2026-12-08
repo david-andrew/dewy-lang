@@ -1,0 +1,48 @@
+# 12: Side-by-side terminal diff viewer with column-width truncation and padding
+# Exercises: g.display_width per grapheme for safe column-budget truncation (never splitting
+#            a grapheme or overflowing a wide CJK/emoji char), pad_end(..., unit='columns'), s.lines.
+
+truncate_cols = (s:string max_cols:int64):>string => {
+    if s.display_width <=? max_cols return s
+    if max_cols <=? 1 return "…"
+    let budget = max_cols - 1
+    let used:int64 = 0
+    let out:array<string> = []
+    loop g in s {
+        let w = g.display_width
+        if used + w >? budget break
+        out.push(g)
+        used += w
+    }
+    out.push("…")
+    out.join
+}
+
+side_by_side = (left_text:string right_text:string col_w:int64):>string => {
+    let ls = left_text.lines
+    let rs = right_text.lines
+    let n = max(ls.length rs.length)
+    let out:array<string> = []
+    loop i in [0..n) {
+        let l = ls.get(i) ?? ""
+        let r = rs.get(i) ?? ""
+        let mark = if l =? r { " " } else { "|" }
+        let lc = truncate_cols(l col_w).pad_end(col_w unit='columns')
+        let rc = truncate_cols(r col_w).pad_end(col_w unit='columns')
+        out.push("{fmt'>3'(i + 1)} {lc} {mark} {rc}")
+    }
+    out.join("\n")
+}
+
+main = ():>void => {
+    let a = "title: Café\r\ncity: 東京タワー展望台\r\nicon: 🎉 ok\r\n"
+    let b = "title: Café\r\ncity: 大阪城公園\r\nicon: 🚀 ok\r\n"
+    let view = side_by_side(a b 14)
+    let lines = view.lines
+    $runtime_assert lines.length =? 3
+    # Every line has exact display width: 3 (num) + 1 + 14 + 3 (" | ") + 14 = 35 columns!
+    loop ln in lines {
+        $runtime_assert ln.display_width =? 35, "expected 35 cols, got {ln.display_width}: '{ln}'"
+    }
+    printl(view)
+}

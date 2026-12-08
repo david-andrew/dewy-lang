@@ -1,0 +1,44 @@
+# 07: Diacritic stripper, Unicode script classifier, and emoji-sequence inspector
+# Exercises: s.code_points (iteration, g.code_points[0] proven in bounds on char,
+#            filtering scalars and rebuilding text with char(cp) proven valid), ZWJ/VS16 inspection.
+
+is_combining_mark = (cp:uint32):>bool =>
+    (cp >=? 0x0300 and cp <=? 0x036F) or
+    (cp >=? 0x1AB0 and cp <=? 0x1AFF) or
+    (cp >=? 0x1DC0 and cp <=? 0x1DFF) or
+    (cp >=? 0x20D0 and cp <=? 0x20FF) or
+    (cp >=? 0xFE20 and cp <=? 0xFE2F)
+
+# Strip combining marks from decomposed text (e.g. "e\u0301clair" -> "eclair").
+# Every cp from s.code_points is a valid Unicode scalar, so char(cp) proves without OutOfRange.
+strip_combining = (s:string):>string =>
+    [loop cp in s.code_points if not is_combining_mark(cp) char(cp)].join
+
+Script:type = 'ascii' | 'latin' | 'cjk' | 'hangul' | 'emoji' | 'other'
+
+# Classify a single grapheme cluster by its leading code point (proven non-empty!).
+classify_char = (c:char):>Script => {
+    let cp = c.code_points[0]
+    if cp <? 0x80 { return 'ascii' }
+    if cp >=? 0x0080 and cp <=? 0x024F { return 'latin' }
+    if (cp >=? 0x3040 and cp <=? 0x30FF) or (cp >=? 0x4E00 and cp <=? 0x9FFF) { return 'cjk' }
+    if cp >=? 0xAC00 and cp <=? 0xD7AF { return 'hangul' }
+    if cp >=? 0x1F300 and cp <=? 0x1FAFF { return 'emoji' }
+    'other'
+}
+
+has_zwj_or_vs16 = (c:char):>bool =>
+    c.code_points.any((cp:uint32):>bool => cp =? 0x200D or cp =? 0xFE0F)
+
+main = ():>void => {
+    $runtime_assert strip_combining("e\u0301clair re\u0301sume\u0301") =? "eclair resume"
+    $runtime_assert classify_char("A") =? 'ascii'
+    $runtime_assert classify_char("é") =? 'latin'
+    $runtime_assert classify_char("日") =? 'cjk'
+    $runtime_assert classify_char("한") =? 'hangul'
+    $runtime_assert classify_char("🎉") =? 'emoji'
+    $runtime_assert has_zwj_or_vs16("👨‍👩‍👧‍👦")
+    $runtime_assert has_zwj_or_vs16("❤\u{FE0F}")
+    $runtime_assert not has_zwj_or_vs16("café"[0])
+    printl("07 ok")
+}

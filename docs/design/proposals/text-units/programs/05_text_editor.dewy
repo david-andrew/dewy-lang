@@ -1,0 +1,63 @@
+# 05: Text editor line buffer with grapheme cursor, regex jump, terminal col, and LSP UTF-16 col
+# Exercises: ALL FOUR units in one realistic program:
+#   - graphemes for cursor/insert/delete/regex jump (m.start)
+#   - terminal columns for screen cursor position (display_width)
+#   - code points for LSP UTF-16 column offsets (code_points)
+#   - UTF-8 bytes for file/wire size (as array<uint8>)
+
+Buffer:type = [text:string cursor:int64]
+
+buf_insert = (@b:Buffer s:string):>void => {
+    let cur = min(max(0 b.cursor) b.text.length)
+    b.text = "{b.text[..cur)}{s}{b.text[cur..]}"
+    b.cursor = cur + s.length
+}
+
+buf_backspace = (@b:Buffer):>void => {
+    let cur = min(max(0 b.cursor) b.text.length)
+    if cur =? 0 return
+    b.text = "{b.text[..cur - 1)}{b.text[cur..]}"
+    b.cursor = cur - 1
+}
+
+# Jump cursor to next regex match at or after cursor.
+buf_find_next = (@b:Buffer pat:Regex):>bool => {
+    let cur = min(max(0 b.cursor) b.text.length)
+    let m = b.text.find(pat cur)
+    if m is? Missing return false
+    b.cursor = m.start
+    true
+}
+
+# Terminal column (0-based) of cursor for rendering.
+buf_screen_col = (b:Buffer):>int64 => {
+    let cur = min(max(0 b.cursor) b.text.length)
+    b.text[..cur).display_width
+}
+
+# LSP UTF-16 code-unit offset of cursor (surrogate pairs count 2).
+buf_utf16_col = (b:Buffer):>int64 => {
+    let cur = min(max(0 b.cursor) b.text.length)
+    let u16:int64 = 0
+    loop cp in b.text[..cur).code_points {
+        u16 += if cp >=? 0x10000 { 2 } else { 1 }
+    }
+    u16
+}
+
+main = ():>void => {
+    let b = Buffer["日本語 🎉 café 42" 0]
+    let found = buf_find_next(@b regex(r"\d+"))
+    $runtime_assert found
+    # "日本語 🎉 café " = 3 + 1 + 1 + 1 + 4 + 1 = 11 graphemes
+    $runtime_assert b.cursor =? 11
+    # Screen cols: 6 (日本語) + 1 + 2 (🎉) + 1 + 4 (café) + 1 = 15
+    $runtime_assert buf_screen_col(b) =? 15
+    # UTF-16 units: 3 (日本語) + 1 + 2 (🎉 surrogate pair) + 1 + 4 (café) + 1 = 12
+    $runtime_assert buf_utf16_col(b) =? 12
+    buf_insert(@b "v")
+    $runtime_assert b.text =? "日本語 🎉 café v42"
+    buf_backspace(@b)
+    $runtime_assert b.text =? "日本語 🎉 café 42"
+    printl("05 ok: cursor={b.cursor} screen={buf_screen_col(b)} utf16={buf_utf16_col(b)}")
+}

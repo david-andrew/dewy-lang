@@ -1,0 +1,51 @@
+# 06: Unicode-aware wc-style text statistics tool
+# Exercises: lines, regex \w+ on decomposed Unicode, graphemes (.length),
+#            code_points (.length), UTF-8 bytes, display_width, column-aligned output.
+
+Stats:type = [
+    lines:int64
+    words:int64
+    chars:int64
+    code_points:int64
+    bytes:int64
+    max_cols:int64
+]
+
+measure = (text:string):>Stats => {
+    let ls = text.lines
+    let word_re = regex(r"\w+")
+    let words = text.find_all(word_re).length
+    let max_cols:int64 = 0
+    loop ln in ls {
+        let w = ln.display_width
+        if w >? max_cols { max_cols = w }
+    }
+    Stats[
+        lines       = ls.length
+        words       = words
+        chars       = text.length
+        code_points = text.code_points.length
+        bytes       = (text as array<uint8>).length
+        max_cols    = max_cols
+    ]
+}
+
+main = ():>void => {
+    let doc = "Café e\u0301clair\r\n日本語 🎉 👨‍👩‍👧‍👦\r\n"
+    let st = measure(doc)
+    $runtime_assert st.lines =? 2
+    # Words: "Café", "e\u0301clair", "日本語" (3 words; decomposed e\u0301clair stays one word)
+    $runtime_assert st.words =? 3
+    # Graphemes: 4 + 1 + 6 + 1(\r\n) + 3 + 1 + 1 + 1 + 1 + 1(\r\n) = 20
+    $runtime_assert st.chars =? 20
+    $runtime_assert st.code_points =? 29
+    $runtime_assert st.bytes =? 58
+    # Max display width: line 1 = 11 ("Café éclair"), line 2 = 6 + 1 + 2 + 1 + 2 = 12
+    $runtime_assert st.max_cols =? 12
+    printl("{fmt'<14'("lines")} {fmt'>6'(st.lines)}")
+    printl("{fmt'<14'("words")} {fmt'>6'(st.words)}")
+    printl("{fmt'<14'("chars")} {fmt'>6'(st.chars)}")
+    printl("{fmt'<14'("code_points")} {fmt'>6'(st.code_points)}")
+    printl("{fmt'<14'("bytes")} {fmt'>6'(st.bytes)}")
+    printl("{fmt'<14'("max_cols")} {fmt'>6'(st.max_cols)}")
+}

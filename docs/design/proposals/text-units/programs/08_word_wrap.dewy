@@ -1,0 +1,78 @@
+# 08: Terminal-column word wrapper and full-justifier
+# Exercises: display_width for accurate column wrapping of CJK & emoji,
+#            pad_end(..., unit='columns'), CRLF paragraph normalization.
+
+justify_line = (words:array<string> width:int64):>string => {
+    if words.length =? 0 return ""
+    if words.length =? 1 return words[0].pad_end(width unit='columns')
+    let cols:int64 = 0
+    loop w in words { cols += w.display_width }
+    let gaps = words.length - 1
+    let spaces = width - cols
+    if spaces <=? gaps return words.join(" ")
+    let base  = spaces // gaps
+    let extra = spaces % gaps
+    let out:array<string> = []
+    loop i in [0..words.length) {
+        out.push(words[i])
+        if i <? gaps {
+            let n = base + (if i <? extra { 1 } else { 0 })
+            out.push(" " * n)
+        }
+    }
+    out.join
+}
+
+wrap_paragraph = (para:string width:int64 justify:bool):>array<string> => {
+    let words = para.split
+    if words.length =? 0 return []
+    let out:array<string> = []
+    let line:array<string> = []
+    let line_cols:int64 = 0
+    loop w in words {
+        let wcols = w.display_width
+        if line.length =? 0 {
+            line.push(w)
+            line_cols = wcols
+        } else if line_cols + 1 + wcols <=? width {
+            line.push(w)
+            line_cols += 1 + wcols
+        } else {
+            out.push(if justify { justify_line(line width) } else { line.join(" ") })
+            line = [w]
+            line_cols = wcols
+        }
+    }
+    if line.length >? 0 { out.push(line.join(" ")) }
+    out
+}
+
+format_text = (text:string width:int64 justify:bool):>string => {
+    let paras:array<string> = []
+    let cur:array<string> = []
+    # s.lines handles both CRLF and LF cleanly without manual replace.
+    loop ln in text.lines {
+        if ln.trim.is_empty {
+            if cur.length >? 0 {
+                paras.push(cur.join(" "))
+                cur = []
+            }
+        } else {
+            cur.push(ln.trim)
+        }
+    }
+    if cur.length >? 0 { paras.push(cur.join(" ")) }
+    [loop p in paras wrap_paragraph(p width justify).join("\n")].join("\n\n")
+}
+
+main = ():>void => {
+    let sample = "Café naïve résumé e\u0301moji 🎉 tests wrapping.\r\n\r\n日本語 words align cleanly in 20 cols."
+    let wrapped = format_text(sample 20 false)
+    loop ln in wrapped.lines {
+        $runtime_assert ln.display_width <=? 20, "overflowed 20 cols: '{ln}' ({ln.display_width})"
+    }
+    let justified = format_text(sample 20 true)
+    printl(wrapped)
+    printl("---")
+    printl(justified)
+}

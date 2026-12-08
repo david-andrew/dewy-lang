@@ -1,0 +1,64 @@
+# 04: RFC 4180 CSV-ish reader on CRLF and LF input
+# Exercises: "\r\n" as a single grapheme (no lookahead needed!), char-by-char scanning,
+#            embedded CRLF inside quoted fields, decomposed accents, CJK, emoji.
+
+parse_csv = (text:string):>array<array<string>> => {
+    let cs = text.chars
+    let n = cs.length
+    let rows:array<array<string>> = []
+    let row:array<string> = []
+    let field:array<string> = []
+    let in_quotes = false
+    let i:int64 = 0
+    loop i <? n {
+        let c = cs[i]
+        if in_quotes {
+            if c =? "\"" {
+                if i + 1 <? n and cs[i + 1] =? "\"" {
+                    field.push("\"")
+                    i += 2
+                } else {
+                    in_quotes = false
+                    i += 1
+                }
+            } else {
+                field.push(c)
+                i += 1
+            }
+        } else {
+            if c =? "\"" and field.length =? 0 {
+                in_quotes = true
+                i += 1
+            } else if c =? "," {
+                row.push(field.join)
+                field = []
+                i += 1
+            } else if c =? "\r\n" or c =? "\n" {
+                # "\r\n" is one grapheme cluster: both line endings are a single step.
+                row.push(field.join)
+                rows.push(row)
+                row = []
+                field = []
+                i += 1
+            } else {
+                field.push(c)
+                i += 1
+            }
+        }
+    }
+    if field.length >? 0 or row.length >? 0 {
+        row.push(field.join)
+        rows.push(row)
+    }
+    rows
+}
+
+main = ():>void => {
+    let sample = "name,note,score\r\n\"Café, \"\"Paris\"\"\",\"line1\r\nline2 e\u0301\",42\r\n日本語,🎉,\n"
+    let rows = parse_csv(sample)
+    $runtime_assert rows.length =? 3
+    $runtime_assert rows[0] =? ["name" "note" "score"]
+    $runtime_assert rows[1] =? ["Café, \"Paris\"" "line1\r\nline2 e\u0301" "42"]
+    $runtime_assert rows[2] =? ["日本語" "🎉" ""]
+    printl("04 ok: {rows.length} rows")
+}

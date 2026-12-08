@@ -1,0 +1,67 @@
+# 10: HTML numeric entity & JSON \uXXXX surrogate-pair unescaper
+# Exercises: regex find_all + m.byte_start/byte_end + 1-arg byte_slice(prev_b) +
+#            m.groups + char(cp) (D72 Q6 OutOfRange) catching lone surrogates safely.
+
+EscapeErr:type = type of error & [pos:int64 message:string]
+
+unescape_html_entities = (s:string):>string | EscapeErr => {
+    let re = regex(r"&#(?:x([0-9A-Fa-f]+)|([0-9]+));")
+    let out:array<string> = []
+    let prev_b:int64 = 0
+    loop m in s.find_all(re) {
+        out.push(s.byte_slice(prev_b m.byte_start))
+        let cp = if not m.groups[0].is_empty {
+            int64(m.groups[0] base=16) ?? return EscapeErr[m.start "hex overflow in {m.text}"]
+        } else {
+            int64(m.groups[1]) ?? return EscapeErr[m.start "decimal overflow in {m.text}"]
+        }
+        let ch = char(cp) ?? return EscapeErr[m.start "invalid Unicode scalar {m.text}"]
+        out.push(ch)
+        prev_b = m.byte_end
+    }
+    out.push(s.byte_slice(prev_b))
+    out.join
+}
+
+# Decode JSON \uXXXX escapes, combining UTF-16 surrogate pairs into one Unicode scalar.
+unescape_json_u = (s:string):>string | EscapeErr => {
+    let re = regex(r"\\u([0-9A-Fa-f]{4})")
+    let ms = s.find_all(re)
+    let out:array<string> = []
+    let prev_b:int64 = 0
+    let i:int64 = 0
+    loop i <? ms.length {
+        let m = ms[i]
+        out.push(s.byte_slice(prev_b m.byte_start))
+        let hi = int64(m.groups[0] base=16) ?? return EscapeErr[m.start "bad hex"]
+        if hi >=? 0xD800 and hi <=? 0xDBFF {
+            if i + 1 >=? ms.length or ms[i + 1].byte_start not=? m.byte_end {
+                return EscapeErr[m.start "lone high surrogate"]
+            }
+            let lo = int64(ms[i + 1].groups[0] base=16) ?? return EscapeErr[ms[i + 1].start "bad hex"]
+            if lo <? 0xDC00 or lo >? 0xDFFF {
+                return EscapeErr[ms[i + 1].start "expected low surrogate"]
+            }
+            let cp = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+            out.push(char(cp) ?? return EscapeErr[m.start "bad scalar"])
+            prev_b = ms[i + 1].byte_end
+            i += 2
+        } else {
+            # Lone low surrogate (0xDC00..0xDFFF) is rejected by char(hi) -> OutOfRange!
+            let ch = char(hi) ?? return EscapeErr[m.start "lone low surrogate"]
+            out.push(ch)
+            prev_b = m.byte_end
+            i += 1
+        }
+    }
+    out.push(s.byte_slice(prev_b))
+    out.join
+}
+
+main = ():>void => {
+    $runtime_assert (unescape_html_entities("caf&#xe9; &#127881;!") or_throw) =? "café 🎉!"
+    $runtime_assert unescape_html_entities("bad &#xD800;") is? EscapeErr
+    $runtime_assert (unescape_json_u(r"caf\u00e9 \uD83D\uDE00") or_throw) =? "café 😀"
+    $runtime_assert unescape_json_u(r"bad \uD83D") is? EscapeErr
+    printl("10 ok")
+}
