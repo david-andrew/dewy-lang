@@ -1040,7 +1040,8 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         }
         return fact_fresh(@s ntype(n))
     }
-    if kind =? 108 {return fact_nd_upload(n @s values[0])}
+    if kind =? 108 or kind =? 24 {return fact_nd_upload(n @s values[0])}
+    if kind =? 25 {return fact_nd_gpu_run(n @s values[4])}
     if kind =? 9 {return fact_nd_transpose(n @s values[0])}
     if kind =? 130 or kind =? 131 {
         let rows=fact_nd_dim(@s values[0] ntype(kid(n 0)) fact_constant(@s 0))
@@ -1389,6 +1390,31 @@ fact_nd_upload=(n:NdWord @s:FactState input:NdWord):>int64=>{
     # Upload owns a shape snapshot and retains the exact flat element count.
     let result=if nd {fact_fresh(@s ntype(n))} else {fact_nd_make(n @s [length])}
     if nd and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("shape") false fact_nd_shape(@s input)))}
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("n") false length))}
+    result
+}
+fact_nd_gpu_run=(n:NdWord @s:FactState shape:NdWord):>int64=>{
+    let result=fact_fresh(@s ntype(n))
+    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("shape") false shape))}
+    let rank_val=fact_project(@s shape (-1) false T_INT)
+    let rank=fact_bound(s rank_val)
+    let length:NdWord=0
+    if not rank.wide and rank.lo =? 1 and rank.hi =? 1 {
+        length=fact_project(@s shape fact_constant(@s 0) true T_INT)
+    } else {
+        length=fact_nd_count(@s shape)
+        let lb=fact_bound(s length)
+        if lb.lo <? 1 and not rank.wide and rank.lo =? rank.hi and rank.lo >=? 2 and rank.hi <=? 4 {
+            let all_pos=true
+            let lo_prod:NdWord=1
+            loop axis in [0..rank.lo) {
+                let d=fact_bound(s fact_project(@s shape fact_constant(@s axis) true T_INT))
+                if d.lo <? 1 {all_pos=false; break}
+                if not math_word_overflow(2 lo_prod d.lo) {lo_prod *= d.lo}
+            }
+            if all_pos {fact_set_bound(@s length FactBound(lo_prod FACT_MAX true) true)}
+        }
+    }
     if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result intern("n") false length))}
     result
 }

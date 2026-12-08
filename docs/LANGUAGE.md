@@ -3957,13 +3957,14 @@ elements of a wider integer type (`int`, `int64`, `uint32`, `uint64`) must be pr
 to fit an `int32`, from their known values or a refined element type, or the upload is
 a compile error (under `$runtime_checks`, a check), while a wrapping element type
 (`array<int64<overflow='wrap'>>`) keeps each element's low 32 bits on purpose. Arrays may have up to four dimensions: an `NDArray`'s upload needs
-`m.length.length <=? 4` and storage matching its shape, proven from its
-constructor or a shaped parameter as other array contracts are. A download
-has storage matching its shape, and an uploaded `NDArray`'s download keeps the
-upload's shape, so `cpu(gpu(m))[i j]` is proven as `m[i j]` is; a GPU program's
-result has a shape known only when it runs, which a guard or a check states:
-`if d.length =? [2 3]` gives its rank and extents. A broadcast of uploads
-of known shapes is proven as a CPU array's is.
+`m.length.length <=? 4` and storage matching its shape, proven from its constructor or a shaped parameter as
+other array contracts are. A download has storage matching its shape, and an
+uploaded `NDArray` or a GPU expression over known shapes keeps its broadcast
+shape, so `cpu(gpu(m))[i j]`, `min(gpu(xs) .* 2.0)`, and chained masked GPU
+expressions prove statically as CPU arrays do. A GPU expression over a
+runtime-shaped operand still has a shape known only when it runs, which a guard
+or a check states: `if d.length =? [2 3]` gives its rank and extents. A
+broadcast of uploads of known shapes is proven as a CPU array's is.
 
 ```dewy
 $runtime_checks                  # shapes are checked

@@ -26,7 +26,7 @@ from p"refinement_types.dewy" import (FACT_MAX FACT_MIN FactBound FactReason Fac
 from p"type_ops.dewy" import (mk_array)
 from p"types.jo" import (T_INT T_MATH_INT T_U64 tkind)
 from p"util.jo" import (intern)
-from p"checks_thin_expr.dewy" import (nd_elem)
+from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 
 JoinWord:type=int64<overflow='wrap'>
 let fj_same_gen:array<int32>=[]
@@ -188,7 +188,8 @@ let fj_name_groups:JoinWord=0
 # live arms' capture counts (`groups`). Only when every arm's fact is known; O(1).
 fact_join_length=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y:JoinWord at:JoinWord):>void=>{
     let vt=fact_terms[v].type
-    if vt not=? 0 and is_nd(representation_type(vt)) {
+    let rt=if vt not=? 0 {representation_type(vt)} else {0}
+    if rt not=? 0 and (is_nd(rt) or is_gpu_array(rt)) {
         fact_join_nd_shape(@s v a x b y at)
         return
     }
@@ -236,11 +237,14 @@ fj_nd_dims=(st:FactState sh:JoinWord rank:JoinWord):>array<int64>=>{
 # Demanded on ND-typed joins only; O(rank^2) for rank <= 8.
 fact_join_nd_shape=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y:JoinWord at:JoinWord):>void=>{
     let vt=fact_terms[v].type
-    if vt =? 0 or not is_nd(representation_type(vt)) or s.projections.length + 12 >=? FACT_CAP or (not a.live and not b.live) {return}
+    let rt=if vt not=? 0 {representation_type(vt)} else {0}
+    let gpu=rt not=? 0 and is_gpu_array(rt)
+    if rt =? 0 or (not is_nd(rt) and not gpu) or s.projections.length + 12 >=? FACT_CAP or (not a.live and not b.live) {return}
     if fj_name_shape =? 0 {
         fj_name_shape=intern("shape")
         fj_name_data=intern("data")
     }
+    let n_name=if gpu {intern("n")} else {0}
     if not a.live or not b.live {
         let st=if a.live {a} else {b}
         let w=if a.live {x} else {y}
@@ -249,9 +253,16 @@ fact_join_nd_shape=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y
         if si >=? 0 and fact_slot(s st.projections[si].value) >=? 0 and fact_projection_find(s v fj_name_shape false) <? 0 {
             fact_add_projection(@s FactProjection(v fj_name_shape false st.projections[si].value))
         }
-        let di=fact_projection_find(st w fj_name_data false)
-        if di >=? 0 and fact_slot(s st.projections[di].value) >=? 0 and fact_projection_find(s v fj_name_data false) <? 0 {
-            fact_add_projection(@s FactProjection(v fj_name_data false st.projections[di].value))
+        if gpu {
+            let ni=fact_projection_find(st w n_name false)
+            if ni >=? 0 and fact_slot(s st.projections[ni].value) >=? 0 and fact_projection_find(s v n_name false) <? 0 {
+                fact_add_projection(@s FactProjection(v n_name false st.projections[ni].value))
+            }
+        } else {
+            let di=fact_projection_find(st w fj_name_data false)
+            if di >=? 0 and fact_slot(s st.projections[di].value) >=? 0 and fact_projection_find(s v fj_name_data false) <? 0 {
+                fact_add_projection(@s FactProjection(v fj_name_data false st.projections[di].value))
+            }
         }
         return
     }
@@ -301,18 +312,36 @@ fact_join_nd_shape=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y
                 } else {dm.push(0)}
             }
         }
-        let dia=fact_projection_find(a x fj_name_data false)
-        let dib=fact_projection_find(b y fj_name_data false)
-        if dia >=? 0 and dib >=? 0 and s.projections.length + 2 <? FACT_CAP {
-            let dla=fact_projection_find(a a.projections[dia].value (-1) false)
-            let dlb=fact_projection_find(b b.projections[dib].value (-1) false)
-            if dla >=? 0 and dlb >=? 0 {
-                let bda=fact_bound(a a.projections[dla].value)
-                let bdb=fact_bound(b b.projections[dlb].value)
-                if not bda.wide and not bdb.wide {
-                    let data_v=fact_new(@s FactBound() FactTerm(type=mk_array(nd_elem(representation_type(vt)))))
-                    fact_add_projection(@s FactProjection(v fj_name_data false data_v))
-                    fact_add_projection(@s FactProjection(data_v (-1) false fact_new(@s fact_hull(bda bdb at) FactTerm(type=T_INT))))
+        if gpu {
+            let nia=fact_projection_find(a x n_name false)
+            let nib=fact_projection_find(b y n_name false)
+            if nia >=? 0 and nib >=? 0 and s.projections.length + 1 <? FACT_CAP {
+                let na=a.projections[nia].value
+                let nb=b.projections[nib].value
+                if na =? nb and fact_slot(s na) >=? 0 {
+                    fact_add_projection(@s FactProjection(v n_name false na))
+                } else {
+                    let bna=fact_bound(a na)
+                    let bnb=fact_bound(b nb)
+                    if not bna.wide and not bnb.wide {
+                        fact_add_projection(@s FactProjection(v n_name false fact_new(@s fact_hull(bna bnb at) FactTerm(type=T_INT))))
+                    }
+                }
+            }
+        } else {
+            let dia=fact_projection_find(a x fj_name_data false)
+            let dib=fact_projection_find(b y fj_name_data false)
+            if dia >=? 0 and dib >=? 0 and s.projections.length + 2 <? FACT_CAP {
+                let dla=fact_projection_find(a a.projections[dia].value (-1) false)
+                let dlb=fact_projection_find(b b.projections[dib].value (-1) false)
+                if dla >=? 0 and dlb >=? 0 {
+                    let bda=fact_bound(a a.projections[dla].value)
+                    let bdb=fact_bound(b b.projections[dlb].value)
+                    if not bda.wide and not bdb.wide {
+                        let data_v=fact_new(@s FactBound() FactTerm(type=mk_array(nd_elem(rt))))
+                        fact_add_projection(@s FactProjection(v fj_name_data false data_v))
+                        fact_add_projection(@s FactProjection(data_v (-1) false fact_new(@s fact_hull(bda bdb at) FactTerm(type=T_INT))))
+                    }
                 }
             }
         }
