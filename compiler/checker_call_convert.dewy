@@ -251,6 +251,23 @@ arg_cost_ctx=(a:CVWord pat:CVWord p0:CVWord target0:CVWord @binds:array<int64>):
     if k =? 'call' {
         let waits=call_waits_hook(a)
         if waits =? 4 {return arg_cost(kid(a 0) pat @binds)}
+        if waits =? 5 {
+            let penalty:CVWord=0
+            if types.ptr[target].kind =? 'opt' {
+                target=prune(CVWord(types.ptr[target].elem))
+                penalty=2
+            }
+            let tk=types.ptr[target].kind
+            if tk =? 'param' {return 3}
+            let rep=representation_type(target)
+            if not is_nd(rep) {return -1}
+            let probe_binds=binds
+            let elem=prune(subst_partial(nd_elem(rep) @probe_binds))
+            if has_var(elem) {return penalty + 1}
+            let r=arg_cost(kid(a 0) mk_array(elem) @binds)
+            if r <? 0 {r=arg_cost(kid(a 0) target @binds)}
+            return if r <? 0 {-1} else {penalty + r}
+        }
         if waits =? 3 {
             let penalty:CVWord=0
             if types.ptr[target].kind =? 'opt' {
