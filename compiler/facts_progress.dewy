@@ -18,7 +18,7 @@ from p"isolation_ops.dewy" import (isolation_children)
 from p"types.jo" import (T_MATH_INT is_int types)
 from p"type_ops.dewy" import (int_policy)
 from p"util.jo" import (name_of)
-from p"node_store.dewy" import (node_mod node_op)
+from p"node_store.dewy" import (node_mod node_op node_sval)
 
 ProgressWord:type=int64<overflow='wrap'>
 # Stores of 64-bit signed additive counter updates whose increment lacked a
@@ -46,6 +46,7 @@ fact_progress_same=(a0:ProgressWord b0:ProgressWord depth:ProgressWord=0):>bool=
     if k not=? nodes.ptr[b].kind {return false}
     if k =? 'ident' {return nodes.ptr[a].aux =? nodes.ptr[b].aux and nodes.ptr[a].sym =? nodes.ptr[b].sym and (nodes.ptr[a].aux =? int32(1) or nodes.ptr[a].aux =? int32(2))}
     if k =? 'int_lit' {return nodes.ptr[a].ival =? nodes.ptr[b].ival}
+    if k =? 'str_lit' {return nodes.ptr[a].aux =? nodes.ptr[b].aux and node_sval(nodes.ptr[a].op_ext) =? node_sval(nodes.ptr[b].op_ext)}
     if k =? 'field' {
         return nodes.ptr[a].aux =? nodes.ptr[b].aux and nodes.ptr[a].name =? nodes.ptr[b].name and nodes.ptr[a].ival =? nodes.ptr[b].ival and fact_progress_same(ProgressWord(nodes.ptr[a].a) ProgressWord(nodes.ptr[b].a) depth + 1)
     }
@@ -371,13 +372,76 @@ fact_progress_prelude_call=(n0:ProgressWord name:string count:ProgressWord):>boo
     let d=ProgressWord(fns.ptr[ProgressWord(nodes.ptr[n].sym)].decl)
     d not=? 0 and modules.ptr[ProgressWord(node_mod(nodes.ptr[d].op_ext))].is_prelude and name_of(ProgressWord(nodes.ptr[d].name)) =? name
 }
-# `m.get(k) ?? c` reading back the entry `m[k] = ...` stores, with a bounded default c.
+# Whether a key expression cannot change between `let prev = m.get(k)` and `m[k] = prev + d`.
+fact_progress_entry_key_stable=(n0:ProgressWord depth:ProgressWord=0):>bool=>$unsafe {
+    if depth >? 16 {return false}
+    let n=fact_progress_strip(n0)
+    let k=nodes.ptr[n].kind
+    if k =? 'int_lit' or k =? 'str_lit' {return true}
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) {return false}
+        let l=ProgressWord(nodes.ptr[n].sym)
+        if l <=? 0 or l >=? locals.length {return false}
+        let fl=ProgressWord(locals.ptr[l].flags)
+        if l <? exact_iteration_sources.length and exact_iteration_sources[l] not=? 0 and fl & (LF_ASSIGNED | LF_BYREF | LF_ADDR | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED) =? 0 {return true}
+        if fl & (LF_ALIAS | LF_BYREF | LF_ADDR | LF_CAPTURE | LF_CAPTURED | LF_SHARED | LF_EXPOSED | LF_MUTPARAM) not=? 0 {return false}
+        return fl & LF_ASSIGNED =? 0 or stable_loop_index(l)
+    }
+    if k =? 'field' {return fact_progress_entry_key_stable(ProgressWord(nodes.ptr[n].a) depth + 1)}
+    false
+}
+# Whether a map receiver cannot be rebound between `let prev = m.get(k)` and `m[k] = prev + d`.
+fact_progress_entry_map_stable=(n0:ProgressWord depth:ProgressWord=0):>bool=>$unsafe {
+    if depth >? 16 {return false}
+    let n=fact_progress_strip(n0)
+    let k=nodes.ptr[n].kind
+    if k =? 'ident' {
+        if nodes.ptr[n].aux not=? int32(1) {return false}
+        let l=ProgressWord(nodes.ptr[n].sym)
+        if l <=? 0 or l >=? locals.length {return false}
+        if ProgressWord(locals.ptr[l].flags) & (LF_ALIAS | LF_CAPTURE | LF_CAPTURED | LF_SHARED) not=? 0 {return false}
+        return l >=? exact_write_heads.length or exact_write_heads[l] =? 0
+    }
+    if k =? 'field' {return fact_progress_entry_map_stable(ProgressWord(nodes.ptr[n].a) depth + 1)}
+    false
+}
+# `m.get(k) ?? c` or a narrowed immutable local `let prev = m.get(k)` reading back
+# the entry `m[k] = ...` stores (with bounded default c when coalesced).
 fact_progress_entry_read=(n0:ProgressWord store_call:ProgressWord):>bool=>$unsafe {
     let n=fact_progress_strip(n0)
-    if nodes.ptr[n].kind not=? 'coalesce' {return false}
-    let get=fact_progress_strip(ProgressWord(nodes.ptr[n].a))
-    if not fact_progress_prelude_call(get "get" 2) or fact_progress_bound(ProgressWord(nodes.ptr[n].b)) <? 0 {return false}
-    fact_progress_same(kid(get 0) kid(store_call 0)) and fact_progress_same(kid(get 1) kid(store_call 1))
+    if nodes.ptr[n].kind =? 'coalesce' {
+        let get=fact_progress_strip(ProgressWord(nodes.ptr[n].a))
+        if not fact_progress_prelude_call(get "get" 2) or fact_progress_bound(ProgressWord(nodes.ptr[n].b)) <? 0 {return false}
+        return fact_progress_same(kid(get 0) kid(store_call 0)) and fact_progress_same(kid(get 1) kid(store_call 1))
+    }
+    let narrowed=false
+    let followed=false
+    loop hop in [0..6) {
+        n=fact_progress_strip(n)
+        if nodes.ptr[n].kind =? 'narrow' or nodes.ptr[n].kind =? 'unwrap' {
+            narrowed=true
+            n=ProgressWord(nodes.ptr[n].a)
+            continue
+        }
+        if nodes.ptr[n].kind =? 'ident' and nodes.ptr[n].aux =? int32(1) {
+            let l=ProgressWord(nodes.ptr[n].sym)
+            if l <=? 0 or l >=? locals.length {return false}
+            let fl=ProgressWord(locals.ptr[l].flags)
+            if fl & LF_ALIAS not=? 0 and locals.ptr[l].alias not=? 0 {
+                n=ProgressWord(locals.ptr[l].alias)
+                continue
+            }
+            if l >=? exact_initializers.length or exact_initializers[l] <=? 0 {return false}
+            if fl & (LF_ASSIGNED | LF_PARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {return false}
+            followed=true
+            n=exact_initializers[l]
+            continue
+        }
+        break
+    }
+    if not narrowed or not fact_progress_prelude_call(n "get" 2) {return false}
+    if followed and (not fact_progress_entry_map_stable(kid(store_call 0)) or not fact_progress_entry_key_stable(kid(store_call 1))) {return false}
+    fact_progress_same(kid(n 0) kid(store_call 0)) and fact_progress_same(kid(n 1) kid(store_call 1))
 }
 # `m[k] = (m.get(k) ?? c) + d`, the Python-idiom counter: the stored entry is a 64-bit
 # counter read back from the same key, so the axiom covers it as it covers `m[k] += d`.
