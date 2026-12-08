@@ -880,6 +880,91 @@ ide_emit_literal_hovers=():>void=>$unsafe {
         lit_seen[emit_off]=true
         ide_emit("R\t{doc_f}:{emit_off}\t{emit_len}\t\t{ide_esc(ts)}")
     }
+    if not dewy {return}
+    # Fallback hover for Dewy literals that are not expression-checked:
+    # type-level string literals ('wrap', 'ident'), refinement bounds (0 <=? x <? 100),
+    # and uninstantiated generic field defaults (x:float64 = 0.0, ok:bool = false).
+    let def_types=dict<int64 string>()
+    loop ni in [1..nodes.length) {
+        let nd=nodes.ptr + ni
+        if nd[0].kind not=? 'struct_' or nd[0].pos <=? 0 or pos_file(nd[0].pos) not=? doc_f {continue}
+        loop fi in [0..nkids(ni)) {
+            let fd=kid(ni fi)
+            let db=IdeDeclWord(nodes.ptr[fd].b)
+            let da=IdeDeclWord(nodes.ptr[fd].a)
+            if db <=? 0 or da <=? 0 or nodes.ptr[db].pos <=? 0 or pos_file(nodes.ptr[db].pos) not=? doc_f {continue}
+            let base_ty=if nodes.ptr[da].kind =? 'trefined' and nodes.ptr[da].a >? 0 {IdeDeclWord(nodes.ptr[da].a)} else {da}
+            let dt=ide_dewy_type_node(base_ty)
+            if (dt as array<uint8>).length >? 0 and dt not=? "?" {def_types[pos_off(nodes.ptr[db].pos)]=dt}
+        }
+    }
+    let bsrc=src as array<uint8>
+    let slen=bsrc.length
+    loop ni in [1..nodes.length) {
+        let nd=nodes.ptr + ni
+        let k=nd[0].kind
+        let p=nd[0].pos
+        if p <=? 0 or pos_file(p) not=? doc_f {continue}
+        let off=pos_off(p)
+        if off <? 0 or off >=? slen {continue}
+        if k =? 'tname' and bsrc[off] not=? b'\'' {
+            # Integer overflow policy literals (`uint64<overflow='wrap'>`, `int32<overflow='saturate'>`)
+            # are folded into the tname node by the reader without a separate str_lit node.
+            let i=off
+            loop i <? slen and is_ident_char(bsrc[i]) {i += 1}
+            if i <? slen and bsrc[i] =? b'<' {
+                let j=i + 1
+                loop j <? slen and bsrc[j] not=? b'>' and bsrc[j] not=? b'\n' {
+                    if bsrc[j] =? b'\'' and lit_seen.get(j) =? none {
+                        let span=ide_lit_span(src j 2 true)
+                        if span >? 2 {
+                            let lit=__str_slice(src j j + span)
+                            if lit =? "'wrap'" or lit =? "'saturate'" {
+                                lit_seen[j]=true
+                                ide_emit("R\t{doc_f}:{j}\t{span}\t\t{ide_esc(lit)}")
+                            }
+                        }
+                        j += max(span 1)
+                        continue
+                    }
+                    j += 1
+                }
+            }
+            continue
+        }
+        if lit_seen.get(off) not=? none or decl_done.get(p) not=? none {continue}
+        let kc:IdeDeclWord=if k =? 'bool_lit' {0} else if k =? 'int_lit' {1} else if k =? 'float_lit' {4} else if k =? 'str_lit' {2} else if k =? 'call' {3} else if k =? 'tname' and bsrc[off] =? b'\'' {2} else {-1}
+        if kc <? 0 {continue}
+        let span=ide_lit_span(src off kc true)
+        if span <=? 0 {continue}
+        let emit_off=off
+        let emit_len=span
+        if (k =? 'str_lit' or k =? 'int_lit') and emit_off >? 0 {
+            let prev=bsrc[emit_off - 1]
+            let qc=bsrc[emit_off]
+            if (qc =? b'"' or qc =? b'\'') and (prev =? b'r' or prev =? b'b') and (emit_off =? 1 or not is_ident_char(bsrc[emit_off - 2])) {
+                emit_off -= 1
+                emit_len += 1
+            }
+        }
+        if lit_seen.get(emit_off) not=? none {continue}
+        let ts=def_types.get(off) ?? ""
+        if (ts as array<uint8>).length =? 0 {
+            if kc =? 0 {ts="bool"}
+            else if kc =? 1 {
+                ts=if bsrc[emit_off] =? b'b' and emit_off + 1 <? slen and bsrc[emit_off + 1] =? b'\'' {"uint8"} else {"int"}
+            }
+            else if kc =? 4 or (kc =? 3 and is_digit(bsrc[off])) {ts="rational"}
+            else if kc =? 2 {
+                if bsrc[emit_off] =? b'\'' {ts=__str_slice(src emit_off emit_off + emit_len)}
+                else {ts="string"}
+            }
+        }
+        if (ts as array<uint8>).length =? 0 {continue}
+        lit_seen[off]=true
+        lit_seen[emit_off]=true
+        ide_emit("R\t{doc_f}:{emit_off}\t{emit_len}\t\t{ide_esc(ts)}")
+    }
 }
 ide_is_op_byte=(c:uint8):>bool=>{
     c =? b'+' or c =? b'-' or c =? b'*' or c =? b'/' or c =? b'%' or c =? b'^' or c =? b'&' or c =? b'|' or c =? b'~' or c =? b'<' or c =? b'>' or c =? b'=' or c =? b'!' or c =? b'?'
