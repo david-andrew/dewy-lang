@@ -16,6 +16,7 @@ from p"ide.jo" import (IK_FN ide_alias_of ide_on ide_sentinel)
 from p"ide_index.dewy" import (ide_complete_module ide_ref ide_sym_ref)
 from p"prelude_ops.dewy" import (prelude_source)
 from p"util.jo" import (files name_of pos_in_lib)
+from p"util_ops.dewy" import (distinguish_paths)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -119,6 +120,14 @@ sym_file_name=(s:ImportWord):>string=>{
     let path=files[ImportWord(modules[h].file)].path
     __str_slice(path byte_rfind(path "/") + 1 (path as array<uint8>).length)
 }
+sym_file_pair=(a:ImportWord b:ImportWord):>[string string]=>{
+    let ha=sym_home(a)
+    let hb=sym_home(b)
+    if ha >=? 0 and hb >=? 0 and ha not=? hb {
+        return distinguish_paths(files[ImportWord(modules[ha].file)].path files[ImportWord(modules[hb].file)].path)
+    }
+    [sym_file_name(a) sym_file_name(b)]
+}
 # The overloads of a function family (the declarations of one binding otherwise)
 # that module im declares itself, as (ref, decl).
 import_owned=(s:ImportWord im:ImportWord):>array<[int64 int64]>=>$unsafe {
@@ -168,15 +177,16 @@ dewy_import_clash=(m:ImportWord name:ImportWord s:ImportWord owned:array<[int64 
     let spell=if node_aux2(nodes.ptr[d].op_ext) =? 1 {"p\"{rel}\""} else {rel}
     let fix="import the module under a name (`import {spell} as name`) or select the names you need (`from {spell} import (...)`)"
     if nodes.ptr[d].aux =? 2 {fix="import it with another name: {name_of(name)} as ..."}
+    let [ex_name s_name]=sym_file_pair(ex s)
     let mine=shadowable_decls.has(ImportWord(syms.ptr[s].decl))
     if sym_home(ex) =? m {
         if mine {return 1}
-        fatal(pos "cannot import '{name_of(name)}' from {sym_file_name(s)}: this module declares its own '{name_of(name)}' (at {pos_str(nodes.ptr[ImportWord(syms.ptr[ex].decl)].pos)}), and the imported one is not `$shadowable`; {fix}")
+        fatal(pos "cannot import '{name_of(name)}' from {s_name}: this module declares its own '{name_of(name)}' (at {pos_str(nodes.ptr[ImportWord(syms.ptr[ex].decl)].pos)}), and the imported one is not `$shadowable`; {fix}")
     }
     let theirs=syms.ptr[ex].decl not=? 0 and shadowable_decls.has(ImportWord(syms.ptr[ex].decl))
     if theirs and not mine {return 0}
     if mine and not theirs {return 1}
-    fatal(pos "'{name_of(name)}' is imported from both {sym_file_name(ex)} and {sym_file_name(s)}; {fix}")
+    fatal(pos "'{name_of(name)}' is imported from both {ex_name} and {s_name}; {fix}")
     1
 }
 # Bind an import's declarations of `name` (owned, as (ref, decl)) in module m,
