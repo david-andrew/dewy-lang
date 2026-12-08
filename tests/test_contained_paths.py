@@ -51,7 +51,7 @@ main=():>void=>{
     let home=env("HOME") ?? "nobody"
     printl(p"{base}/{home}".is_dir)
     let listed=p"{base}/list.txt".read_text
-    if listed is? string { printl(read_text("{base}/{listed}") is? error) }
+    if listed is? string { printl(p"{base}/{listed}".read_text is? error) }
     let job=Job[argv[0] 1]
     printl(path_for(job.name).size is? error)
     let paths=argv.map(x => p"{base}/{x}")
@@ -81,7 +81,7 @@ main=():>void=>{
     let tried=path_for(argv[0])
     printl(tried.parent.name)
     printl(p(argv[0]).exists)
-    printl(read_text(argv[0]) is? error)
+    printl(p(argv[0]).read_text is? error)
     printl(p"{argv[0]}.bak".exists)
     printl(p(env("HOME") ?? "/").is_dir)
 }

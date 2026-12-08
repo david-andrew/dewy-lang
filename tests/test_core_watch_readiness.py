@@ -13,7 +13,7 @@ from tests.test_core_watch import Watch, save
 
 PROGRAM = '''main=()=>{
     printl("before window")
-    loop not file_exists("release") {sleep(1ms);}
+    loop not Path("release").exists {sleep(1ms);}
     window("readiness race" 128 128) or_throw
 }
 make=()=>{let count=0 let word="kept"

@@ -23,7 +23,7 @@ main=(args:array<string>)=>{
         if a is? error or b is? error return
         printl"{a*b}"
     } else if mode =? "int" {
-        let text=read_text(args[2]) or_throw
+        let text=Path(args[2]).read_text() or_throw
         let v=int(text max_digits=0)
         if v is? error {printl"none" return}
         let back="{v}"

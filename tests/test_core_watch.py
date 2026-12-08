@@ -164,14 +164,14 @@ excluded = () => panic("must not run excluded test")
 def test_core_watch_tests_cancel_child(compiler, tmp_path, stop):
     helper = tmp_path / 'process.jo'
     save(helper, '''pid = () -> int:
-    when TARGET == "windows": return int(GetCurrentProcessId())
+    when TARGET == "windows": return int(__GetCurrentProcessId())
     else: return syscall(39)
 ''')
     source = tmp_path / 'tests.dewy'
     save(source, '''from p"process.jo" import pid
 $test
 waiting = () => {
-    write_text("child.pid" "{pid()}")
+    Path("child.pid").write_text("{pid()}");
     loop true { sleep(50ms); }
 }
 ''')
@@ -300,7 +300,7 @@ def test_core_watch_function_asset(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     asset = tmp_path / 'label.txt'
     save(asset, 'first asset')
-    save(source, 'main=()=>{let bytes=$include_bytes(p"label.txt") printl(str_from_bytes(bytes))}')
+    save(source, 'main=()=>{let bytes=$include_bytes(p"label.txt") printl((bytes as string | none) ?? "")}')
     watcher = Watch(compiler, source)
     try:
         watcher.expect('first asset')
@@ -322,8 +322,8 @@ def test_core_watch_startup_asset_write(compiler, tmp_path):
     source = tmp_path / 'main.dewy'
     save(source, '\n'.join(declarations) + '''
 main=():>void=>{
-    let label=str_from_bytes(input31)
-    if label =? "first" {write_text("input31/value.txt" "second");}
+    let label=(input31 as string | none) ?? ""
+    if label =? "first" {Path("input31/value.txt").write_text("second");}
     printl(label)
 }
 ''')
@@ -345,7 +345,7 @@ def test_core_watch_missing_input(compiler, tmp_path, kind, directory_exists, te
         directory.mkdir(parents=True)
     source = tmp_path / 'main.dewy'
     if kind == 'asset':
-        save(source, 'main=()=>printl(str_from_bytes($include_bytes(p"inputs/nested/value.txt")))')
+        save(source, 'main=()=>printl(($include_bytes(p"inputs/nested/value.txt") as string | none) ?? "")')
         dependency = directory / 'value.txt'
         contents = 'recovered input'
     else:
@@ -394,7 +394,7 @@ draw=():>void=>clear(BLACK)
     watcher = Watch(compiler, source, game=True)
     try:
         before = int(watcher.expect(r'tick (\d+) original').group(1))
-        save(source, program.replace('"original"', 'str_from_bytes($include_bytes(p"new/assets/label.txt"))'))
+        save(source, program.replace('"original"', '(($include_bytes(p"new/assets/label.txt") as string | none) ?? "")'))
         watcher.expect('keeps running the last version')
         after = int(watcher.expect(r'tick (\d+) original').group(1))
         assert after > before, watcher.output
@@ -427,13 +427,13 @@ def test_core_watch_derived_asset(compiler, tmp_path, imported, indirect):
         if indirect == 'embedded-helper':
             declaration = ''
             value = '$include_bytes(p"label.txt")'
-        declaration += (f'read=(depth:int64):>string=>if depth >? 0 again(depth-1) else str_from_bytes({value})\n'
+        declaration += (f'read=(depth:int64):>string=>if depth >? 0 again(depth-1) else (({value}) as string | none) ?? ""\n'
                         'again=(depth:int64):>string=>read(depth)\n')
     if imported:
         save(asset_dir / 'content.dewy', declaration)
         declaration = 'from p"assets/content.dewy" import ' + ('read' if indirect != 'direct' else 'content') + '\n'
-    decoded = 'read(1)' if indirect != 'direct' else 'str_from_bytes(content)'
-    save(source, declaration + f'let decoded={decoded}\n' + '''
+    decoded = 'read(1)' if indirect != 'direct' else '(content as string | none) ?? ""'
+    save(source, 'from p"@lib/core/rt.jo" import alloc_count\n' + declaration + f'let decoded={decoded}\n' + '''
 let label="asset={decoded}"
 let count:int64=0
 update=(dt:float64):>void=>{count+=1 if frame_number()%10 =? 0 printl"tick {count} {label} allocations={alloc_count()}" sleep(5ms);}
@@ -471,7 +471,7 @@ def test_core_watch_closure_asset_keeps_capture(compiler, tmp_path, generic):
     asset = tmp_path / 'label.txt'
     save(asset, 'one')
     program = '''make=()=>{let count:int64=0
-return ($capture count)=>{count+=1 return "{count}:{str_from_bytes($include_bytes(p\"label.txt\"))}"}}
+return ($capture count)=>{count+=1 return "{count}:{($include_bytes(p\"label.txt\") as string | none) ?? \"\"}"}}
 let next=make()
 update=(dt:float64):>void=>{if frame_number()%10 =? 0 printl(next()) sleep(5ms);}
 draw=():>void=>clear(BLACK)

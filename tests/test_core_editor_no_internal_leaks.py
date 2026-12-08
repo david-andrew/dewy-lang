@@ -20,7 +20,7 @@ check_net = ():>void | net.NetError | Canceled => {
 main = ():>void => {
     let a = args()
     let m = min(1 2 3)
-    let _ = read_text(p"missing.txt")
+    let _ = p"missing.txt".read_text()
     let p = Pool<int64>[]
     let c = atomic(0)
     let store = mutex(int64(0))

@@ -134,7 +134,7 @@ def test_f8_scope_ended_diagnostic_in_lsp(client, tmp_path):
     path = tmp_path / 'f8.dewy'
     path.write_text(source)
     diags = client.set_text(path.as_uri(), source, 1)
-    want = "`size` here is not the loop variable from line 2: that loop's unbraced body ended at line 3. The global `size(path)` needs arguments."
+    want = "`size` here is not the loop variable from line 2: that loop's unbraced body ended at line 3. The global `size(m)` needs arguments."
     hit = [d for d in diags if want in d['message']]
     assert hit, diags
     assert '__' not in hit[0]['message'], hit

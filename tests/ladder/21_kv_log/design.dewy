@@ -2,7 +2,7 @@ Entry:type = [key:string value:string deleted:bool=false]
 append = (path:string entry:Entry):>int64|error|Canceled => append_file(path "{to_json(entry)}\n")
 recover = (path:string):>dict<string string>|error|Canceled => {
     let state:dict<string string> = []
-    let text = read_text(path) or_throw
+    let text = Path(path).read_text() or_throw
     loop line in text.split("\n") {
         if line.length =? 0 { continue }
         let record = from_json<Entry>(line)
@@ -14,7 +14,7 @@ recover = (path:string):>dict<string string>|error|Canceled => {
 }
 main = ():>void => {
     let path = "kv.log"
-    let initialized = write_text(path "")
+    let initialized = Path(path).write_text("")
     if initialized is? (error|Canceled) { exit(1) }
     $runtime_assert (append(path Entry["a" "one"]) isnt? (error|Canceled))
     $runtime_assert (append(path Entry["b" "two"]) isnt? (error|Canceled))
@@ -29,7 +29,7 @@ main = ():>void => {
     if second is? (error|Canceled) { exit(3) }
     $runtime_assert (second.get("a") =? "three")
     $runtime_assert (second.length =? first.length)
-    let persisted = read_text(path)
+    let persisted = Path(path).read_text()
     if persisted is? (error|Canceled) { exit(4) }
     printl("{second.length} {second.get("a") ?? ""} {persisted.split("\n").length}")
 }

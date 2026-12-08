@@ -30,11 +30,15 @@ def complete(tmp_path, name, text):
 def test_dewy_completion_hides_jo_spellings(tmp_path):
     items = complete(tmp_path, 'main.dewy', 'main=()=>{§ return 0}')
     assert not [name for name in JO_ONLY if name in items], sorted(items)
-    # Dewy's own spellings stay, and a name both languages share shows Dewy's declaration.
-    for name in ['read_text', 'write_text', 'list_directory', 'run', 'append_file']:
+    # Dewy's own bare spellings stay, and a name both languages share shows Dewy's declaration.
+    for name in ['run', 'append_file']:
         assert name in items, (name, sorted(items))
     assert 'int64' in items['append_file']['detail'], items['append_file']
-    assert 'Path' in items['is_dir']['detail'], items['is_dir']
+    # Path methods appear after `.` on a Path, not as bare globals.
+    path_items = complete(tmp_path, 'path.dewy', 'main=()=>{let path=p"notes.txt" path.§ return 0}')
+    for name in ['read_text', 'write_text', 'is_dir']:
+        assert name in path_items, (name, sorted(path_items))
+    assert 'Path' in path_items['is_dir']['detail'], path_items['is_dir']
 
 
 def test_dewy_member_completion_hides_jo_spellings(tmp_path):

@@ -11,7 +11,7 @@ from tools.compiler import unicode_case
 PROGRAM = '''$runtime_checks
 
 main = (argv:array<string>):>void => {
-    match read_text(argv[1]) {
+    match Path(argv[1]).read_text() {
         text:string => print(if argv[2] =? "up" text.upper else text.lower)
         _ => print"unreadable"
     }

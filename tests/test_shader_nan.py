@@ -21,7 +21,7 @@ fs=(i:Out _u:Params):>vec4=>{
     vec4(s 0 0 1)
 }
 main=():>void=>exit(entry()) entry=()=>{let source=shader(@vs @fs)
-write_text("q.vert" source.vs); write_text("q.frag" source.fs); return 0}
+Path("q.vert").write_text(source.vs); Path("q.frag").write_text(source.fs); return 0}
 '''
 
 

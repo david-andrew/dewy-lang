@@ -13,15 +13,15 @@ RUNTIME_CHECKS = '$runtime_checks\n\n'
 
 PROGRAM = '''main=()=>{
     let dir=args()[1]
-    printl(write_text("{dir}/a.txt" "one"))
-    printl(write_text("{dir}/a.txt" "two"))
-    printl(write_text("{dir}/link.txt" "via link"))
-    printl(write_text("{dir}/dangling.txt" "via link"))
-    printl(write_text("{dir}/sub" "x"))
-    printl(write_text("{dir}/missing/x" "x"))
-    printl(write_text("{dir}/tool.sh" "#!/bin/sh"))
+    printl(Path("{dir}/a.txt").write_text("one"))
+    printl(Path("{dir}/a.txt").write_text("two"))
+    printl(Path("{dir}/link.txt").write_text("via link"))
+    printl(Path("{dir}/dangling.txt").write_text("via link"))
+    printl(Path("{dir}/sub").write_text("x"))
+    printl(Path("{dir}/missing/x").write_text("x"))
+    printl(Path("{dir}/tool.sh").write_text("#!/bin/sh"))
     printl(p"{dir}/b.bin".write_bytes([1 2 3]))
-    printl(write_text("/dev/null" "gone"))
+    printl(p"/dev/null".write_text("gone"))
 }
 '''
 

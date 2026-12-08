@@ -91,9 +91,9 @@ main = (args:array<string>) => {
     let pass:secret<string> = "hunter2"
     let raw:array<uint8> = [1 2 3]
     printl(p"{dir}/new.txt".write_text(pass) ?? -1)
-    printl(write_text("{dir}/text.txt" pass) ?? -1)
+    printl(Path("{dir}/text.txt").write_text(pass) ?? -1)
     printl(p"{dir}/key.bin".write_bytes(secret(raw)) ?? -1)
-    printl(write_bytes("{dir}/raw.bin" secret(raw)) ?? -1)
+    printl(Path("{dir}/raw.bin").write_bytes(secret(raw)) ?? -1)
     printl(p"{dir}/plain.txt".write_text("open") ?? -1)
     printl(p"{dir}/wide.txt".write_text(pass) ?? -1)
     printl(p"{dir}/owner.txt".write_text(pass) ?? -1)

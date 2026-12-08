@@ -108,8 +108,9 @@ def test_deadline_interrupts_blocked_file_open(compiler, tmp_path):
     fifo = tmp_path / 'waiting-fifo'
     os.mkfifo(fifo)
     run(compiler, tmp_path, f"""
+read_fifo=()=>Path({json.dumps(str(fifo))}).read_text()
 main=()=>{{
- let result=within(10ms @read_text({json.dumps(str(fifo))}))
+ let result=within(10ms @read_fifo)
  $runtime_assert(result is? Timeout)
 }}
 """)
@@ -192,7 +193,7 @@ def test_deadline_interrupts_stream_io(compiler, tmp_path, operation):
     fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
     try:
         if operation == 'write_text':
-            work = f'work=()=>write_text({json.dumps(str(fifo))} "x"*1000000)'
+            work = f'work=()=>Path({json.dumps(str(fifo))}).write_text("x"*1000000)'
         else:
             read = 'file.read_line()' if operation == 'read_line' else 'file.read_bytes(1)'
             work = f'''work=():>int64|Canceled=>{{

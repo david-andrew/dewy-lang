@@ -1,12 +1,12 @@
 $runtime_checks
 from p"type_ops.dewy" import (get_struct_inst)
-from p"expr.jo" import (console_type_id dewy_surface_hints quantity_call_names surface_hidden task_surface_names)
+from p"expr.jo" import (console_type_id dewy_surface_hints quantity_call_names surface_hidden)
 from p"checker_expr.dewy" import (lookup)
 from p"check.jo" import (lib_dir prelude prelude_syms syms)
 from p"ast.jo" import (kid nkids nodes)
 from p"util.jo" import (files intern name_of pos_file)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"checks_thin_expr.dewy" import (dewy_renamed surface_sees)
+from p"checks_thin_expr.dewy" import (surface_sees)
 from p"call_lookup_context.dewy" import (caller_dewy)
 
 SurfaceNamesWord:type=int64<overflow='wrap'>
@@ -32,7 +32,6 @@ dewy_surface_table=():>dict<int64 string>=>$unsafe {
     dewy_surface_hints
 }
 
-let ds_flags:array<uint8>=[]
 let ds_lib_dir:string=""
 let ds_p_task_input:string=""
 let ds_p_files:string=""
@@ -42,85 +41,206 @@ let ds_p_draw2d:string=""
 let ds_p_thread:string=""
 let ds_p_array:string=""
 let ds_p_math:string=""
-let ds_p_prelude:string=""
-let ds_id_clear:SurfaceNamesWord=0
-let ds_id_size:SurfaceNamesWord=0
-let ds_id_set:SurfaceNamesWord=0
-let ds_id_flatten:SurfaceNamesWord=0
-let ds_id_mix:SurfaceNamesWord=0
-let ds_id_read_text:SurfaceNamesWord=0
-let ds_id_write_text:SurfaceNamesWord=0
-let ds_id_is_file:SurfaceNamesWord=0
 
-ds_init=():>void=>$unsafe {
-    if task_surface_names.length =? 0 {
-        loop word in ["read_line" "read_stdin" "input" "input_int" "input_float" "open_file" "read_bytes" "exit" "cwd"] {task_surface_names[intern(word)] = true}
+ds_word_flags=(s:string):>uint8=>$unsafe {
+    let b=s as array<uint8>
+    let n=b.length
+    if n <? 2 or n >? 19 {return uint8(0)}
+    let c0=int64(b[0])
+    if c0 <? int64(b'a') or c0 >? int64(b'z') {return uint8(0)}
+    match c0 {
+        <97> => match n {
+            <2> => if s =? "at" {uint8(4)} else {uint8(0)}
+            <3> => if s =? "add" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "argmax" or s =? "argmin" or s =? "as_int" or s =? "as_num" or s =? "as_str" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "argsort" or s =? "as_bool" or s =? "as_list" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "abs_path" {uint8(8)} else {uint8(0)}
+            <9> => if s =? "append_be" or s =? "append_le" {uint8(4)} else {uint8(0)}
+            <11> => if s =? "append_file" {uint8(2)} else if s =? "alloc_count" {uint8(8)} else {uint8(0)}
+            <12> => if s =? "append_bytes" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <98> => match n {
+            <8> => if s =? "byte_str" {uint8(8)} else {uint8(0)}
+            <9> => if s =? "byte_swap" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <99> => match n {
+            <3> => if s =? "cwd" {uint8(1)} else if s =? "cap" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "chars" or s =? "chmod" or s =? "clear" or s =? "close" or s =? "count" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "choose" or s =? "cumsum" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "confine" or s =? "copy_to" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "contains" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "copy_file" {uint8(8)} else {uint8(0)}
+            <10> => if s =? "capitalize" {uint8(4)} else if s =? "char_count" {uint8(8)} else {uint8(0)}
+            <12> => if s =? "compare_swap" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <100> => match n {
+            <4> => if s =? "data" or s =? "diag" or s =? "diff" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "dir_name" {uint8(2)} else {uint8(0)}
+            <9> => if s =? "date_text" {uint8(18)} else {uint8(0)}
+            <10> => if s =? "delete_dir" {uint8(2)} else {uint8(0)}
+            <11> => if s =? "delete_file" {uint8(2)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <101> => match n {
+            <4> => if s =? "exit" {uint8(1)} else if s =? "each" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "exists" or s =? "extend" {uint8(4)} else if s =? "eprint" {uint8(18)} else {uint8(0)}
+            <9> => if s =? "extension" {uint8(2)} else if s =? "ends_with" {uint8(4)} else if s =? "enumerate" {uint8(18)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <102> => match n {
+            <4> => if s =? "find" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "first" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "filter" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "flatten" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "find_all" {uint8(4)} else if s =? "f32_bits" or s =? "f64_bits" {uint8(8)} else {uint8(0)}
+            <9> => if s =? "file_name" {uint8(2)} else if s =? "file_size" or s =? "file_time" or s =? "find_byte" {uint8(8)} else {uint8(0)}
+            <10> => if s =? "find_index" {uint8(4)} else if s =? "file_error" {uint8(8)} else {uint8(0)}
+            <11> => if s =? "file_exists" {uint8(8)} else {uint8(0)}
+            <13> => if s =? "f32_from_bits" or s =? "f64_from_bits" {uint8(8)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <103> => match n {
+            <3> => if s =? "get" {uint8(4)} else {uint8(0)}
+            <4> => if s =? "glob" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "get_be" or s =? "get_le" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "group_by" {uint8(4)} else {uint8(0)}
+            <13> => if s =? "get_be_signed" or s =? "get_le_signed" {uint8(4)} else {uint8(0)}
+            <19> => if s =? "grapheme_boundaries" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <104> => match n {
+            <3> => if s =? "has" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <105> => match n {
+            <5> => if s =? "input" {uint8(1)} else {uint8(0)}
+            <6> => if s =? "insert" or s =? "is_inf" {uint8(4)} else if s =? "is_dir" {uint8(6)} else {uint8(0)}
+            <7> => if s =? "in_zone" or s =? "is_file" or s =? "is_null" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "index_of" or s =? "is_alnum" or s =? "is_alpha" or s =? "is_digit" or s =? "is_empty" or s =? "is_lower" or s =? "is_space" or s =? "is_upper" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "input_int" {uint8(1)} else {uint8(0)}
+            <10> => if s =? "is_symlink" {uint8(8)} else {uint8(0)}
+            <11> => if s =? "input_float" {uint8(1)} else if s =? "is_absolute" {uint8(4)} else {uint8(0)}
+            <16> => if s =? "insert_if_absent" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <106> => match n {
+            <4> => if s =? "join" or s =? "jump" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "join_path" {uint8(2)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <107> => match n {
+            <4> => if s =? "keys" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <108> => match n {
+            <3> => if s =? "len" {uint8(4)} else {uint8(0)}
+            <4> => if s =? "last" or s =? "list" or s =? "load" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "lines" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "list_dir" {uint8(2)} else {uint8(0)}
+            <13> => if s =? "leading_zeros" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <109> => match n {
+            <3> => if s =? "map" {uint8(4)} else if s =? "mix" {uint8(8)} else {uint8(0)}
+            <5> => if s =? "mkdir" {uint8(6)} else {uint8(0)}
+            <6> => if s =? "max_by" or s =? "min_by" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "matches" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "modified" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "make_dirs" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "month_name" {uint8(4)} else {uint8(0)}
+            <15> => if s =? "make_executable" {uint8(8)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <110> => match n {
+            <4> => if s =? "name" or s =? "next" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "ndarray" {uint8(8)} else {uint8(0)}
+            <8> => if s =? "next_int" or s =? "next_u64" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "next_item" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "next_float" {uint8(4)} else {uint8(0)}
+            <11> => if s =? "next_normal" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <111> => match n {
+            <9> => if s =? "open_file" {uint8(1)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <112> => match n {
+            <3> => if s =? "pop" {uint8(4)} else {uint8(0)}
+            <4> => if s =? "peek" or s =? "push" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "parts" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "parent" or s =? "put_be" or s =? "put_le" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "pad_end" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "popcount" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "pad_start" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "pad_center" {uint8(4)} else if s =? "parse_date" {uint8(18)} else {uint8(0)}
+            <13> => if s =? "peek_priority" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <114> => match n {
+            <5> => if s =? "reset" or s =? "rfind" or s =? "rmdir" {uint8(4)} else if s =? "range" {uint8(8)} else {uint8(0)}
+            <6> => if s =? "reduce" or s =? "remove" or s =? "rename" or s =? "repeat" or s =? "resize" or s =? "retain" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "read_at" or s =? "replace" or s =? "reserve" or s =? "reverse" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "reversed" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "read_line" {uint8(1)} else if s =? "read_file" or s =? "run_shell" {uint8(2)} else if s =? "read_text" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "read_stdin" {uint8(1)} else if s =? "read_bytes" {uint8(7)} else {uint8(0)}
+            <11> => if s =? "run_program" {uint8(2)} else if s =? "relative_to" or s =? "rotate_left" {uint8(4)} else if s =? "regex_error" or s =? "rename_file" {uint8(8)} else {uint8(0)}
+            <12> => if s =? "rotate_right" {uint8(4)} else {uint8(0)}
+            <13> => if s =? "remove_prefix" or s =? "remove_suffix" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <115> => match n {
+            <3> => if s =? "set" {uint8(4)} else {uint8(0)}
+            <4> => if s =? "save" or s =? "size" or s =? "sort" or s =? "stem" or s =? "swap" or s =? "sync" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "split" or s =? "store" {uint8(4)} else {uint8(0)}
+            <6> => if s =? "sorted" or s =? "suffix" {uint8(4)} else {uint8(0)}
+            <7> => if s =? "set_max" or s =? "shuffle" {uint8(4)} else if s =? "sort_by" {uint8(18)} else {uint8(0)}
+            <9> => if s =? "sort_with" {uint8(4)} else if s =? "sorted_by" {uint8(18)} else {uint8(0)}
+            <10> => if s =? "set_length" {uint8(4)} else {uint8(0)}
+            <11> => if s =? "sorted_with" or s =? "starts_with" or s =? "stderr_text" or s =? "stdout_text" {uint8(4)} else {uint8(0)}
+            <12> => if s =? "short_number" {uint8(8)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <116> => match n {
+            <2> => if s =? "to" {uint8(4)} else {uint8(0)}
+            <4> => if s =? "trim" {uint8(4)} else if s =? "time" {uint8(8)} else {uint8(0)}
+            <6> => if s =? "to_int" {uint8(2)} else {uint8(0)}
+            <7> => if s =? "time_ns" {uint8(8)} else {uint8(0)}
+            <8> => if s =? "to_float" {uint8(2)} else if s =? "to_int64" or s =? "trim_end" or s =? "truncate" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "to_uint64" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "to_float32" or s =? "to_float64" or s =? "trim_start" {uint8(4)} else {uint8(0)}
+            <14> => if s =? "trailing_zeros" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <117> => match n {
+            <6> => if s =? "unique" or s =? "unlink" {uint8(4)} else {uint8(0)}
+            <9> => if s =? "unix_time" {uint8(18)} else {uint8(0)}
+            <10> => if s =? "utc_offset" {uint8(18)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <118> => match n {
+            <6> => if s =? "values" {uint8(4)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <119> => match n {
+            <4> => if s =? "wait" or s =? "walk" {uint8(4)} else {uint8(0)}
+            <5> => if s =? "words" {uint8(4)} else {uint8(0)}
+            <8> => if s =? "walk_dir" {uint8(8)} else {uint8(0)}
+            <9> => if s =? "with_name" or s =? "with_stem" {uint8(4)} else {uint8(0)}
+            <10> => if s =? "write_file" {uint8(2)} else if s =? "write_text" {uint8(4)} else {uint8(0)}
+            <11> => if s =? "with_suffix" {uint8(4)} else if s =? "write_bytes" {uint8(6)} else {uint8(0)}
+            <12> => if s =? "weekday_name" {uint8(4)} else {uint8(0)}
+            <17> => if s =? "without_extension" {uint8(2)} else if s =? "without_last_char" {uint8(8)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        <122> => match n {
+            <3> => if s =? "zip" {uint8(18)} else {uint8(0)}
+            _ => uint8(0)
+        }
+        _ => uint8(0)
     }
-    dewy_surface_table();
-    let member_words=[ \
-        "add" "append_be" "append_bytes" "append_le" "argmax" "argmin" "argsort" \
-        "as_bool" "as_int" "as_list" "as_num" "as_str" "at" "byte_swap" "cap" \
-        "capitalize" "chars" "chmod" "choose" "clear" "close" "compare_swap" \
-        "confine" "contains" "copy_to" "count" "cumsum" "data" "diag" "diff" \
-        "each" "ends_with" "exists" "extend" "filter" "find" "find_all" \
-        "find_index" "first" "flatten" "get" "get_be" "get_be_signed" "get_le" \
-        "get_le_signed" "glob" "grapheme_boundaries" "group_by" "has" "in_zone" \
-        "index_of" "insert" "insert_if_absent" "is_absolute" "is_alnum" \
-        "is_alpha" "is_digit" "is_dir" "is_empty" "is_file" "is_inf" "is_lower" \
-        "is_null" "is_space" "is_upper" "join" "jump" "keys" "last" \
-        "leading_zeros" "len" "lines" "list" "load" "make_dirs" "map" "matches" \
-        "max_by" "min_by" "mkdir" "modified" "month_name" "name" "next" \
-        "next_float" "next_int" "next_item" "next_normal" "next_u64" \
-        "pad_center" "pad_end" "pad_start" "parent" "parts" "peek" \
-        "peek_priority" "pop" "popcount" "push" "put_be" "put_le" "read_at" \
-        "read_bytes" "read_text" "reduce" "relative_to" "remove" \
-        "remove_prefix" "remove_suffix" "rename" "repeat" "replace" "reserve" \
-        "reset" "resize" "retain" "reverse" "reversed" "rfind" "rmdir" \
-        "rotate_left" "rotate_right" "save" "set" "set_length" "set_max" \
-        "shuffle" "size" "sort" "sort_with" "sorted" "sorted_with" "split" \
-        "starts_with" "stderr_text" "stdout_text" "stem" "store" "suffix" \
-        "swap" "sync" "to" "to_float32" "to_float64" "to_int64" "to_uint64" \
-        "trailing_zeros" "trim" "trim_end" "trim_start" "truncate" "unique" \
-        "unlink" "values" "wait" "walk" "weekday_name" "with_name" "with_stem" \
-        "with_suffix" "words" "write_bytes" "write_text" \
-    ]
-    let hidden_words=[ \
-        "abs_path" "alloc_count" "byte_str" "char_count" "f32_bits" \
-        "f32_from_bits" "f64_bits" "f64_from_bits" "file_error" "find_byte" \
-        "mix" "ndarray" "range" "regex_error" "short_number" "time" "time_ns" \
-        "without_last_char" \
-    ]
-    let member_ids:array<int64>=[]
-    member_ids.reserve(member_words.length)
-    let hidden_ids:array<int64>=[]
-    hidden_ids.reserve(hidden_words.length)
-    let max_id:SurfaceNamesWord=0
-    loop word in member_words {
-        let id=SurfaceNamesWord(intern(word))
-        member_ids.push(id)
-        if id >? max_id {max_id=id}
-    }
-    loop word in hidden_words {
-        let id=SurfaceNamesWord(intern(word))
-        hidden_ids.push(id)
-        if id >? max_id {max_id=id}
-    }
-    loop [k _] in task_surface_names {if SurfaceNamesWord(k) >? max_id {max_id=SurfaceNamesWord(k)}}
-    loop [k _] in dewy_surface_hints {if SurfaceNamesWord(k) >? max_id {max_id=SurfaceNamesWord(k)}}
-    ds_flags=fill(uint8(0) int64(max_id + 1))
-    let fp=ds_flags.ptr
-    loop [k _] in task_surface_names {fp[SurfaceNamesWord(k)] |= uint8(1)}
-    loop [k _] in dewy_surface_hints {fp[SurfaceNamesWord(k)] |= uint8(2)}
-    loop id in member_ids {fp[SurfaceNamesWord(id)] |= uint8(4)}
-    loop id in hidden_ids {fp[SurfaceNamesWord(id)] |= uint8(8)}
-    ds_id_clear=intern("clear")
-    ds_id_size=intern("size")
-    ds_id_set=intern("set")
-    ds_id_flatten=intern("flatten")
-    ds_id_mix=intern("mix")
-    ds_id_read_text=intern("read_text")
-    ds_id_write_text=intern("write_text")
-    ds_id_is_file=intern("is_file")
 }
 
 ds_ensure_paths=():>void=>$unsafe {
@@ -134,7 +254,6 @@ ds_ensure_paths=():>void=>$unsafe {
         ds_p_thread="{lib_dir}/std/thread.jo"
         ds_p_array="{lib_dir}/core/array.jo"
         ds_p_math="{lib_dir}/core/math.jo"
-        ds_p_prelude="{lib_dir}/prelude/"
     }
 }
 
@@ -145,15 +264,13 @@ ds_first_param_str=(decl:int64):>bool=>$unsafe {
 }
 
 dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
-    if ds_flags.length =? 0 or task_surface_names.length =? 0 or dewy_surface_hints.length =? 0 {ds_init()}
-    let n=SurfaceNamesWord(name)
-    if n <? 0 or n >=? SurfaceNamesWord(ds_flags.length) {return 0}
-    let f=ds_flags.ptr[n]
+    let s=name_of(SurfaceNamesWord(name))
+    let f=ds_word_flags(s)
     if f =? uint8(0) {return 0}
     ds_ensure_paths()
     let path=files.ptr[pos_file(nodes.ptr[decl].pos)].path
     if (f & uint8(8)) not=? uint8(0) {
-        if n =? ds_id_mix {
+        if s =? "mix" {
             if path =? ds_p_math {return 2}
         } else {return 2}
     }
@@ -166,7 +283,7 @@ dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
         if path =? ds_p_os {return 2}
     }
     if (f & uint8(2)) not=? uint8(0) {
-        if dewy_renamed(name) {return 2}
+        if (f & uint8(16)) not=? uint8(0) {return 2}
         if path =? ds_p_files {
             if is_member and not ds_first_param_str(decl) {return 4}
             return 1
@@ -174,11 +291,11 @@ dewy_surface=(name:int64 decl:int64):>int64=>$unsafe {
         if ds_first_param_str(decl) {return 2}
     }
     if is_member {
-        if n =? ds_id_clear {return if path =? ds_p_draw2d {0} else {3}}
-        if n =? ds_id_size {return if path =? ds_p_files {3} else {0}}
-        if n =? ds_id_set {return if path =? ds_p_thread {3} else {0}}
-        if n =? ds_id_flatten {return if path =? ds_p_array {3} else {0}}
-        if path =? ds_p_files and (n =? ds_id_read_text or n =? ds_id_write_text or n =? ds_id_is_file) and ds_first_param_str(decl) {return 0}
+        if path =? ds_p_os and ds_first_param_str(decl) {return 2}
+        if s =? "clear" {return if path =? ds_p_draw2d {0} else {3}}
+        if s =? "size" {return if path =? ds_p_files {3} else {0}}
+        if s =? "set" {return if path =? ds_p_thread {3} else {0}}
+        if s =? "flatten" {return if path =? ds_p_array {3} else {0}}
         if files.ptr[pos_file(nodes.ptr[decl].pos)].is_dewy {return 4}
         return 3
     }

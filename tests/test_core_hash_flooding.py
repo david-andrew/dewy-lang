@@ -45,7 +45,7 @@ INTS = '''
 $runtime_checks
 
 main=(args:array<string>)=>{
-    let text=read_text(args[1]) or_throw
+    let text=Path(args[1]).read_text() or_throw
     let d:dict<int64 int64>=[]
     let e:dict<int int64>=[]
     loop line in text.split("\\n") {
@@ -64,7 +64,7 @@ $runtime_checks
 
 P:type=[a:int64 b:int64]
 main=(args:array<string>)=>{
-    let text=read_text(args[1]) or_throw
+    let text=Path(args[1]).read_text() or_throw
     let d:dict<P int64>=[]
     loop line in text.split("\\n") {
         if line.length >? 0 {
