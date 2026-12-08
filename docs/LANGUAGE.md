@@ -3951,7 +3951,8 @@ so placement currently returns the value unchanged.
 ## GPU arrays
 
 `gpu(values)` uploads a numeric array or `NDArray`; `cpu(value)` downloads an
-independent `NDArray` with the same shape. Floating inputs become `float32`,
+independent `NDArray` with the same shape. Like `NDArray`, `g.length` is the
+array's shape (`array<int64>`). Floating inputs become `float32`,
 integer inputs become `int32<overflow='wrap'>` (the GPU's modular word format):
 elements of a wider integer type (`int`, `int64`, `uint32`, `uint64`) must be proven
 to fit an `int32`, from their known values or a refined element type, or the upload is

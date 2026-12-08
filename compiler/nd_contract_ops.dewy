@@ -8,7 +8,7 @@ from p"check.jo" import (LF_CONST LF_MUTPARAM LF_PARAM ctxs cx fns game_lookup_o
 from p"checker_expr.dewy" import (lookup)
 from p"checker_tokens.dewy" import (Tok)
 from p"checks_builders.dewy" import (bc_int)
-from p"checks_thin_expr.dewy" import (nd_elem)
+from p"checks_thin_expr.dewy" import (is_gpu_array nd_elem)
 from p"facts.jo" import (fact_hull_owner fact_owner fact_rest_elements FACT_CAP FACT_CLAMPED FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_LENGTH FACT_ELEMENT_VALUE FACT_MASK_COUNT FactProjection FactState fact_policy fact_probe_on fact_query fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_domain fact_type fact_project)
 from p"facts_elements.dewy" import (fact_inventory)
@@ -474,11 +474,13 @@ fact_nd_projection=(@s:FactState value:NdWord selector:NdWord):>int64=>{
     fact_nd_dim(@s value fact_terms[value].type fact_constant(@s (-3 - selector)))
 }
 fact_nd_rank=(@s:FactState value:NdWord t:NdWord):>int64=>{
-    if is_nd(representation_type(t)) {return fact_nd_projection(@s value (-2))}
+    let rt=representation_type(t)
+    if is_nd(rt) or is_gpu_array(rt) {return fact_nd_projection(@s value (-2))}
     fact_constant(@s 1)
 }
 fact_nd_dim=(@s:FactState value:NdWord t:NdWord axis:NdWord):>int64=>{
-    if is_nd(representation_type(t)) {
+    let rt=representation_type(t)
+    if is_nd(rt) or is_gpu_array(rt) {
         let shape=fact_nd_shape(@s value)
         let extent=fact_project(@s shape axis true T_INT)
         let b=fact_bound(s extent)
@@ -986,14 +988,17 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
     }
     if kind >=? 100 or kind =? 6 {fact_nd_check(n @s values (if kind =? 6 {107} else {kind}))}
     if kind =? 17 {
+        let shape=values[1]
+        let spread_of=fact_nd_spread_source(kid(n 1))
+        if spread_of not=? 0 {shape=fact_nd_shape(@s fact_read(@s spread_of))}
         let result=fact_new(@s FactBound() FactTerm(type=ntype(n)))
-        fact_add_projection(@s FactProjection(result intern("shape") false values[1]))
+        fact_add_projection(@s FactProjection(result intern("shape") false shape))
         if is_packed_nd(representation_type(ntype(n))) {
             return result
         }
         let elem=nd_elem(representation_type(ntype(n)))
         let data=fact_project(@s result intern("data") false mk_array(elem))
-        let length=fact_nd_count(@s values[1])
+        let length=fact_nd_count(@s shape)
         fact_add_projection(@s FactProjection(data (-1) false length))
         if values.length >? 0 and values[0] not=? 0 and is_int(representation_type(elem)) and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(data FACT_ELEMENT_COPY false values[0]))
@@ -1150,7 +1155,10 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         if nd_written_call(n "__array2(") {fact_nd_parts_need(n @s made wit_text(kid(n 0)) "[{wit_text(kid(n 1))} {wit_text(kid(n 2))}]");}
         return made
     }
-    if kind =? 4 {return fact_nd_shape(@s values[0])}
+    if kind =? 4 {
+        let rt0=representation_type(ntype(kid(n 0)))
+        return if is_nd(rt0) or is_gpu_array(rt0) {fact_nd_shape(@s values[0])} else {values[0]}
+    }
     # (provisional, D61: a flat array has one dimension)
     if kind =? 5 and nkids(n) =? 1 and tkind(representation_type(ntype(kid(n 0)))) =? 'array' {return fact_constant(@s 1)}
     if kind =? 5 {return fact_nd_projection(@s values[0] (-2))}
@@ -1715,6 +1723,10 @@ fact_nd_spread_source=(b:NdWord):>NdWord=>$unsafe {
     let ext=NdWord(nodes.ptr[st].a)
     if nodes.ptr[ext].kind not=? 'intrinsic' or nkids(ext) not=? 2 {return 0}
     let src=kid(ext 1)
+    if nodes.ptr[src].kind =? 'call' and nodes.ptr[src].aux =? 0 and nodes.ptr[src].sym >? 0 and nkids(src) =? 1 {
+        let d0=NdWord(fns.ptr[NdWord(nodes.ptr[src].sym)].decl)
+        if d0 not=? 0 and name_of(NdWord(nodes.ptr[d0].name)) =? "__nd_dims" and pos_in_lib(nodes.ptr[d0].pos) and nodes.ptr[kid(src 0)].kind =? 'call' {src=kid(src 0)}
+    }
     if nodes.ptr[src].kind not=? 'call' or nodes.ptr[src].aux not=? 0 or nodes.ptr[src].sym <=? 0 or nkids(src) not=? 1 {return 0}
     let d=NdWord(fns.ptr[NdWord(nodes.ptr[src].sym)].decl)
     if d =? 0 or name_of(NdWord(nodes.ptr[d].name)) not=? "__nd_dims" and name_of(NdWord(nodes.ptr[d].name)) not=? "__nd_length" or not pos_in_lib(nodes.ptr[d].pos) {return 0}

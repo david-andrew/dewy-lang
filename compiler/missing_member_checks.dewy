@@ -7,7 +7,7 @@ from p"checks_hints.dewy" import (pushed_type suggestion)
 from p"ide_index.dewy" import (never_cascade)
 from p"call_lookup_context.dewy" import (library_len_fits)
 from p"numeric_library_types.dewy" import (is_nd)
-from p"checks_thin_expr.dewy" import (is_map_type)
+from p"checks_thin_expr.dewy" import (is_gpu_array is_map_type)
 from p"check.jo" import (fns globals open_globals sink_pack_site)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
@@ -84,12 +84,17 @@ member_missing=(n:int64 bt:int64 expected:int64 @bypass:bool):>int64=>$unsafe {
         if types.ptr[bt].kind =? 'struct_' and dt(bt) =? "Body" and not fn_name_for(bt fname) and pos_in_lib(nodes.ptr[MissingMemberChecksWord(structs.ptr[MissingMemberChecksWord(types.ptr[bt].st)].decl)].pos) {
             fatal(nodes.ptr[n].pos "a Body is a handle into its world: ask the world, `w.pos(b)`, `w.velocity(b)`, `w.rotation(b)`, and change it there, `w.set_pos(b, p)`, `w.set_velocity(b, v)`, `w.push(b, impulse)`")
         }
-        # (Dewy's length of an n-dimensional array: its shape, tensors.md)
-        if name_of(fname) =? "length" and is_nd(bt) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not (cur_assign not=? 0 and MissingMemberChecksWord(nodes.ptr[cur_assign].a) =? n) {
+        # (Dewy's length of an n-dimensional or GPU array: its shape, tensors.md)
+        if name_of(fname) =? "length" and (is_nd(bt) or is_gpu_array(bt)) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and not (cur_assign not=? 0 and MissingMemberChecksWord(nodes.ptr[cur_assign].a) =? n) {
             # (spread into a call, `zeros(m.length...)`: the shape as dimensions, each `>=? 0`,
-            # lib/prelude/nd.dewy __nd_dims)
+            # lib/prelude/nd.dewy __nd_dims / __nd_dims_of)
             let spread=n =? sink_pack_site
-            nodes[n] = nodes.ptr[bc_call(if spread {"__nd_dims"} else {"__nd_length"} [MissingMemberChecksWord(nodes.ptr[n].a)] nodes.ptr[n].pos)]
+            if is_gpu_array(bt) {
+                let len_call=bc_call("__nd_length" [MissingMemberChecksWord(nodes.ptr[n].a)] nodes.ptr[n].pos)
+                nodes[n] = nodes.ptr[if spread {bc_call("__nd_dims" [len_call] nodes.ptr[n].pos)} else {len_call}]
+            } else {
+                nodes[n] = nodes.ptr[bc_call(if spread {"__nd_dims"} else {"__nd_length"} [MissingMemberChecksWord(nodes.ptr[n].a)] nodes.ptr[n].pos)]
+            }
             bypass=true
             return check_expr(n expected)
         }

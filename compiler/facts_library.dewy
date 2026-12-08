@@ -574,7 +574,17 @@ fact_nonempty_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$uns
     let t=fact_type(ntype(kid(n 0)))
     let nd=is_nd(representation_type(t))
     let gpu=is_gpu_array(representation_type(t))
-    let length=if gpu {fact_project(@s fact_map_receiver(@s n values[0]) intern("n") false T_INT)} else if tkind(t) =? 'fixed' {fact_constant(@s fixed_len(t))} else if nd {fact_nd_data_length(@s fact_map_receiver(@s n values[0]))} else {fact_project(@s fact_map_receiver(@s n values[0]) (-1) false T_INT)}
+    let length=if gpu {
+        let rv=fact_map_receiver(@s n values[0])
+        let lv=fact_project(@s rv intern("n") false T_INT)
+        let count=fact_nd_count(@s fact_nd_shape(@s rv))
+        let cb=fact_bound(s count)
+        let lb=fact_bound(s lv)
+        if not cb.wide and (cb.lo >? lb.lo or cb.hi <? lb.hi) {
+            fact_set_bound(@s lv FactBound(max(lb.lo cb.lo) min(lb.hi cb.hi) lb.nz or cb.lo >? 0))
+        }
+        lv
+    } else if tkind(t) =? 'fixed' {fact_constant(@s fixed_len(t))} else if nd {fact_nd_data_length(@s fact_map_receiver(@s n values[0]))} else {fact_project(@s fact_map_receiver(@s n values[0]) (-1) false T_INT)}
     # (the constant first: the state is taken before later arguments run)
     let one=fact_constant(@s 1)
     let c=fact_compare(s 'ge' length one)
