@@ -85,11 +85,21 @@ main = ():
     assert(nodes[n].a == i32(xo_narrowed))
     n = exercise(.coalesce, operand(T_INT), operand(T_INT), 0, 0, T_INT)
     assert(nodes[n].a == i32(xo_narrowed))
-    xo_exact = true
     n = exercise(.coalesce, a, operand(T_MATH_INT), 0, 0, T_MATH_INT)
     assert(nodes[n].aux == 0)
-    xo_exact = false
-    exercise(.coalesce, a, operand(T_MATH_INT), 0, 0, T_INT)
+    lit = operand(T_MATH_INT)
+    nodes[lit].flags = i32(256)
+    exercise(.coalesce, a, lit, 0, 0, T_INT)
+    bin = node(.binary)
+    nodes[bin].type = i32(T_MATH_INT)
+    start = events.len()
+    exercise(.coalesce, a, bin, 0, 0, T_MATH_INT)
+    assert(events[start + 2] == "check:{bin}:0")
+    un = node(.unary)
+    nodes[un].type = i32(T_MATH_INT)
+    start = events.len()
+    exercise(.coalesce, a, un, 0, 0, T_MATH_INT)
+    assert(events[start + 2] == "check:{un}:0")
     files[0].is_dewy = false
     xo_exception = true
     exercise(.coalesce, a, b, 0, 0, T_INT)
