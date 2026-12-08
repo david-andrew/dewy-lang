@@ -46,7 +46,7 @@ from p"type_ops.dewy" import (fixed_len get_struct_inst int_policy is_soa mk_arr
 from p"rational_types.dewy" import (bundled_word_rational_type)
 from p"unit_ops.dewy" import (dewy_quantity_call)
 from p"checker_expr.dewy" import (call_by_name check_expr check_intrinsic finish_arg lookup)
-from p"check.jo" import (ctxs cx globals locals modules prelude syms universe)
+from p"check.jo" import (ctxs cx fns globals locals modules prelude syms universe)
 from p"habit_warnings.dewy" import (hw_mark_find_index_fn)
 from p"checker_startup.dewy" import (load_std_file)
 from p"checker_type_names.dewy" import (jo_type_spelling)
@@ -127,6 +127,7 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(id_rfind uint16(2))
     cd_mark_name(id_index_of uint16(2))
     cd_mark_name(id_chars uint16(2))
+    cd_mark_name(ci(48 "graphemes") uint16(2))
     cd_mark_name(ci(47 "get") uint16(2))
     cd_mark_name(ci(3 "__floor_div") uint16(2))
     cd_mark_name(ci(4 "__floor_mod") uint16(2))
@@ -185,6 +186,7 @@ cd_init_masks=():>void=>$unsafe {
     cd_mark_name(intern("any") uint16(64))
     cd_mark_name(intern("all") uint16(64))
     cd_mark_name(id_chars uint16(64))
+    cd_mark_name(ci(48 "graphemes") uint16(64))
     cd_mark_name(id_find uint16(64))
     cd_mark_name(id_rfind uint16(64))
     cd_mark_name(intern("byte_slice") uint16(64))
@@ -503,12 +505,23 @@ call_member_tail=(n:CDWord callee:CDWord recv:CDWord rt:CDWord @member_name:int6
             if keyed not=? 0 {return keyed}
         }
         member_name=dewy_member_name(callee rt fname args)
-        # (`s.chars`: an `array<char>`, text_chars)
-        if member_name not=? fname and args.length =? 0 and tkind(prune(rt)) =? 'str_' and member_name =? ci(48 "graphemes") {
-            if ide_on {ide_builtin_ref(n id_chars)}
+        # (`s.chars`, `s.graphemes`: an `array<char>`, text_chars)
+        if args.length =? 0 and tkind(prune(rt)) =? 'str_' and member_name =? ci(48 "graphemes") {
+            let is_chars=member_name not=? fname
+            if ide_on {
+                if is_chars {ide_builtin_ref(n id_chars)}
+                else {
+                    let gs=lookup(member_name)
+                    if gs =? 0 or (syms.ptr[gs].kind =? 'fns' and decl_in_prelude(CDWord(syms.ptr[gs].decl))) {ide_builtin_ref(n member_name)}
+                }
+            }
             add_flag(recv 128)
             set_list(n [recv])
-            return text_chars(n call_by_name(n member_name -1 [recv] expected true))
+            let r=call_by_name(n member_name -1 [recv] expected true)
+            if is_chars or (nodes.ptr[n].sym >? 0 and decl_in_prelude(CDWord(fns.ptr[CDWord(nodes.ptr[n].sym)].decl))) {
+                return text_chars(n r)
+            }
+            return r
         }
     }
     -1
@@ -599,7 +612,8 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
         }
         ide_complete_names()
     }
-    if not ufcs and mod_scope <? 0 and args.length >=? 1 and (name =? id_find or name =? id_rfind or name =? id_index_of or name =? id_chars) and (args.length >=? 2 or name =? id_chars) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and not bound_here(name) {
+    let id_graphemes=ci(48 "graphemes")
+    if not ufcs and mod_scope <? 0 and args.length >=? 1 and (name =? id_find or name =? id_rfind or name =? id_index_of or name =? id_chars or name =? id_graphemes) and (args.length >=? 2 or name =? id_chars or name =? id_graphemes) and files.ptr[pos_file(nodes.ptr[n].pos)].is_dewy and nodes.ptr[args.ptr[0]].kind not=? 'namedarg' and not bound_here(name) {
         let s=lookup(name)
         if s not=? 0 and syms.ptr[s].kind =? 'fns' and decl_in_prelude(CDWord(syms.ptr[s].decl)) {
             let a0=args.ptr[0]
@@ -612,7 +626,11 @@ call_name_early_slow=(n:CDWord name:CDWord mod_scope:CDWord args:array<int64> ex
                 if ide_on {ide_builtin_ref(n id_chars)}
                 return text_chars(n call_by_name(n ci(1 "graphemes") mod_scope args expected false))
             }
-            if k0 =? 'str_' and name not=? id_index_of and name not=? id_chars {
+            if k0 =? 'str_' and name =? id_graphemes and args.length =? 1 {
+                if ide_on {ide_builtin_ref(n id_graphemes)}
+                return text_chars(n resolve_fn_call(n name [CDWord(syms.ptr[s].decl)] args expected 0 false))
+            }
+            if k0 =? 'str_' and name not=? id_index_of and name not=? id_chars and name not=? id_graphemes {
                 if cx >=? 0 and ctxs[cx].inst >? 0 and not pos_in_lib(nodes.ptr[n].pos) {hw_mark_find_index_fn(CDWord(ctxs[cx].inst))}
                 return call_by_name(n call_search_name(name) mod_scope args expected false)
             }

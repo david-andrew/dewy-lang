@@ -6141,8 +6141,8 @@ information to prove its index and slice bounds. String loops stream from an
 independent input snapshot;
 changing the source variable does not change the remaining input. They create
 one independent string per visited grapheme, so `break` and `return` avoid
-collecting or scanning the remaining text. `graphemes(text)` explicitly collects
-all graphemes into an array. Foreign malformed UTF-8 panics when examined,
+collecting or scanning the remaining text. `graphemes(text)` (and `text.graphemes`) explicitly collects
+all graphemes into an `array<char>`. Foreign malformed UTF-8 panics when examined,
 including the lookahead needed to find a boundary; an unvisited tail is not
 validated. Indexing scans from the beginning; use string iteration to visit
 every grapheme in one pass.
@@ -6171,7 +6171,7 @@ blank text). Whitespace for `trim`, `trim_start`, `trim_end` and `split` is what
 `is_space` counts, a grapheme at a time: Unicode's spaces such as U+00A0 and
 U+3000 as well as ASCII's, a space with combining marks over it included;
 `text.lines` gives the lines without their `\n` or `\r\n` breaks (a lone `\r` stays in
-the text; a final break adds no empty line), `text.chars` its graphemes (as `graphemes(text)`), `text.count(part)` the
+the text; a final break adds no empty line), `text.chars` and `text.graphemes` its graphemes as `array<char>` (as `graphemes(text)`), `text.count(part)` the
 nonoverlapping occurrences and `text.is_empty` whether it has none (when it is
 false, `text.length` is positive).
 `text.is_alpha`, `.is_digit`, `.is_space` and `.is_alnum` are true when the text is nonempty and every Unicode grapheme belongs to that class; combining marks follow their leading character.
