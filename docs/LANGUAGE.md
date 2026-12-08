@@ -3980,7 +3980,7 @@ Adjacent dotted operations fuse into one GPU program, including calls to named
 functions written in Dewy. Shapes broadcast as on the CPU. `ga * gb` on 2-D GPU
 arrays is matrix multiplication, matching `NDArray` `*`. `sum`, `min`, `max`
 and `mean` also accept GPU arrays (both full-array and along an `axis`, matching
-`NDArray`), and `.cumsum` computes running totals on 1-D GPU arrays. Comparisons produce `GpuArray<bool>` masks matching CPU array masks, so inline and bound masks have the same `bool` element type and support `any`, `all`, `sum`, arithmetic (`m .* g`), and boolean mask indexing (`g[m]`, `g[m] = v`). The uploaded value and saved copies remain unchanged when another
+`NDArray`). Comparisons produce `GpuArray<bool>` masks matching CPU array masks, so inline and bound masks have the same `bool` element type and support `any`, `all`, `sum`, arithmetic (`m .* g`), and boolean mask indexing (`g[m]`, `g[m] = v`). The uploaded value and saved copies remain unchanged when another
 binding receives the next result. Upload reusable inputs once and download at
 the point where CPU code needs the result.
 
