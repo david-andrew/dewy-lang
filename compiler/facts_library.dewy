@@ -585,16 +585,19 @@ fact_nonempty_check=(n:LibraryWord @s:FactState values:array<int64>):>void=>$uns
     if c =? 1 {return}
     if dir_defer_silent(n true) {return}
     let receiver=wit_text(kid(n 0))
-    if gpu and receiver not=? "" {receiver="cpu({receiver}).data"}
-    else if nd and receiver not=? "" {receiver="{receiver}.data"}
+    if not gpu and nd and receiver not=? "" {receiver="{receiver}.data"}
     let rk=tkind(t)
     let what=if rk =? 'array' or rk =? 'fixed' or nd or gpu {"array"} else if is_dewy_set_type(representation_type(ntype(kid(n 0)))) {"set"} else {"heap"}
     let shown=if receiver not=? "" {"`{receiver}`"} else {"the {what}"}
-    let relation=if receiver not=? "" {"{receiver}.length >? 0"} else {""}
+    let relation=if not gpu and receiver not=? "" {"{receiver}.length >? 0"} else {""}
     if c =? 0 {
-        wit_help(relation)
+        if not gpu {wit_help(relation)}
         if dir_defer(n "{shown} is empty" true) {return}
         wit_fail(nodes.ptr[n].pos "{shown} is empty")
+        return
+    }
+    if gpu {
+        wit_unknown(n fact_bound(s length) "{shown} is nonempty" repair="check that the array is nonempty before uploading (for example `if xs.length >? 0`), guard its shape, or opt in to the run-time check with `$runtime_checks`")
         return
     }
     wit_unknown(n fact_bound(s length) "{shown} is nonempty" 0 relation)
