@@ -22,6 +22,12 @@ from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (line_col)
 from p"node_store.dewy" import (node_fval node_mod node_op)
 TempWord:type=int64<overflow='wrap'>
+tk_is_dewy_div=(n:TempWord):>bool=>$unsafe {
+    if nodes.ptr[n].kind not=? 'call' or nkids(n) not=? 2 {return false}
+    let callee=TempWord(nodes.ptr[n].a)
+    if callee =? 0 or nodes.ptr[callee].kind not=? 'ident' {return false}
+    name_of(TempWord(nodes.ptr[callee].name)) =? "__dewy_divide"
+}
 # (the unit name of a temperature literal as written, before checking: 20°C, -5°F; else 0)
 tk_literal_unit=(e:TempWord):>TempWord=>$unsafe {
     if e =? 0 or has_flag(e NF_CHECKED) {return 0}
@@ -203,6 +209,13 @@ tk_class=(x:TempWord depth:TempWord):>TempWord=>$unsafe {
         }
         return TKC_OTHER
     }
+    if tk_is_dewy_div(x) {
+        let a=kid(x 0)
+        let b=kid(x 1)
+        let kb=nodes.ptr[b].kind
+        if (kb =? 'int_lit' or kb =? 'float_lit') and tk_class(a depth + 1) =? TKC_DIFF {return TKC_DIFF}
+        return TKC_OTHER
+    }
     if k =? 'call' or k =? 'field' or k =? 'index' or k =? 'if_' or k =? 'match_' or k =? 'block' {return TKC_POINT}
     TKC_OTHER
 }
@@ -282,6 +295,16 @@ tk_use=(n:TempWord):>void=>$unsafe {
         else if cmp and c =? TKC_DIFF {tk_note(true n me mediated)}
         return
     }
+    if tk_is_dewy_div(n) {
+        let a=kid(n 0)
+        let b=kid(n 1)
+        let sa=tk_self(a)
+        let sb=tk_self(b)
+        if not sa and not sb or sa and sb {return}
+        let me=if sa {a} else {b}
+        if not (sa and tk_unit_name(b)) {tk_note(true n me false)}
+        return
+    }
     if k =? 'unary' and node_op(nodes.ptr[n].op_ext) =? int32(59) and tk_self(TempWord(nodes.ptr[n].a)) {
         tk_note(true n TempWord(nodes.ptr[n].a) false)
         return
@@ -346,7 +369,7 @@ tk_walk=(n:TempWord):>void=>$unsafe {
         }
         return
     }
-    if k =? 'binary' or k =? 'unary' or k =? 'assign' {tk_use(n)}
+    if k =? 'binary' or k =? 'unary' or k =? 'assign' or tk_is_dewy_div(n) {tk_use(n)}
     if k =? 'assign' and node_op(nodes.ptr[n].op_ext) =? int32(47) and nodes.ptr[TempWord(nodes.ptr[n].a)].kind =? 'ident' and not tk_self(TempWord(nodes.ptr[n].a)) {
         # (a name not seen yet: `x = value` declares it)
         let nm=TempWord(nodes.ptr[TempWord(nodes.ptr[n].a)].name)
@@ -414,6 +437,7 @@ tk_op_text=(op:Tok):>string=>{
 tk_use_text=(n:TempWord):>string=>$unsafe {
     let k=nodes.ptr[n].kind
     if k =? 'unary' {return "-{tk_text(TempWord(nodes.ptr[n].a))}"}
+    if tk_is_dewy_div(n) {return "{tk_text(kid(n 0))} / {tk_text(kid(n 1))}"}
     let op=cx_token(node_op(nodes.ptr[n].op_ext))
     if k =? 'binary' and op =? 'dotop' {
         let c=TempWord(nodes.ptr[n].aux)
