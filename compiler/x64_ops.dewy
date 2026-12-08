@@ -11,7 +11,7 @@ from p"fused.jo" import (fz_layout)
 from p"ir_builders.dewy" import (fn_slot_temp ir_slot_temp vtype)
 from p"lower_storage.dewy" import (lower_free_target lower_rc_dec_target st_rc_only vc)
 from p"main.jo" import (repl_image)
-from p"x64_emit.dewy" import (nchk_fn nchk_rows dbg_epis dbg_pos pad_moves ra_save_cost ra_save_x ra_stat rsp_row stub_fix uw_at uw_fo x64_emit x_filter_tail_calls x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_free_stub xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release)
+from p"x64_emit.dewy" import (cabi_fix call_fix call_sites dbg_epis dbg_pos line_rows nchk_fn nchk_rows pad_moves ra_save_cost ra_save_x ra_stat rsp_row rsp_rows stub_fix uw_at uw_fo x64_clear_cold x64_emit x_cold_cabi_fix x_cold_call_fix x_cold_call_sites x_cold_code x_cold_data_fix x_cold_elf_syms x_cold_in_fix x_cold_line_rows x_cold_out_fix x_cold_rsp_rows x_cold_stub_fix x_filter_tail_calls x_fn_cold_len x_fn_cold_off x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_free_stub xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release xe_split_cold)
 from p"x64_encode.dewy" import (XMM b frame_size rsp_frame x_bytes x_encode_begin x_padding_cmov x_padding_floor)
 from p"native_debug.dewy" import (dbg_cfi native_debug_function sym_name)
 from p"elf_format.dewy" import (elf_syms)
@@ -20,7 +20,7 @@ from p"lower.jo" import (LK_INST VC_AGG lfuncs lower_epoch mt_active_off opt_rel
 from p"native_debug.dewy" import (LF_ALIAS LF_CAPTURE)
 from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off unwind_fns)
 from p"diagnostic_exit.dewy" import (fatal ice)
-from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
+from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code data_fix entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
 from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_slot_copy_elide opt_strip_dead_blocks)
@@ -51,8 +51,106 @@ x64_entry=(inits:array<int64> main_lf:X64OpsWord):>int64=>{
     elf_syms.push(["_start" start code.length - start])
     start
 }
+x64_merge_cold=():>void=>$unsafe {
+    let clen=X64OpsWord(x_cold_code.length)
+    if clen <=? 0 {return}
+    loop code.length % 16 not=? 0 {code.push(0xCC)}
+    let cold_base=X64OpsWord(code.length)
+    let want=cold_base + clen
+    if X64OpsWord(cap(code)) <? want {code.reserve(want + 4096)}
+    __set_len(code want)
+    mem_copy(code.ptr + cold_base  x_cold_code.ptr  clen)
+    let cb=code.ptr
+    let inp=x_cold_in_fix.ptr
+    let inn=X64OpsWord(x_cold_in_fix.length)
+    let k:X64OpsWord=0
+    loop k <? inn {
+        let hpos=X64OpsWord(inp[k])
+        let ctarget=cold_base + X64OpsWord(inp[k + 1])
+        let q=(cb + hpos) as ptr<uint32>
+        q[0]=uint32<overflow='wrap'>(ctarget - hpos - 4)
+        k += 2
+    }
+    let outp=x_cold_out_fix.ptr
+    let outn=X64OpsWord(x_cold_out_fix.length)
+    k=0
+    loop k <? outn {
+        let cpos=cold_base + X64OpsWord(outp[k])
+        let htarget=X64OpsWord(outp[k + 1])
+        let q=(cb + cpos) as ptr<uint32>
+        q[0]=uint32<overflow='wrap'>(htarget - cpos - 4)
+        k += 2
+    }
+    let cfp=x_cold_call_fix.ptr
+    let cfn=X64OpsWord(x_cold_call_fix.length)
+    k=0
+    loop k <? cfn {
+        call_fix.push([X64OpsWord(cfp[k]) + cold_base  cfp[k + 1]])
+        k += 2
+    }
+    let dfp=x_cold_data_fix.ptr
+    let dfn=X64OpsWord(x_cold_data_fix.length)
+    k=0
+    loop k <? dfn {
+        data_fix.push([X64OpsWord(dfp[k]) + cold_base  dfp[k + 1]  dfp[k + 2]])
+        k += 3
+    }
+    let sfp=x_cold_stub_fix.ptr
+    let sfn=X64OpsWord(x_cold_stub_fix.length)
+    k=0
+    loop k <? sfn {
+        stub_fix.push([X64OpsWord(sfp[k]) + cold_base  sfp[k + 1]])
+        k += 2
+    }
+    let afp=x_cold_cabi_fix.ptr
+    let afn=X64OpsWord(x_cold_cabi_fix.length)
+    k=0
+    loop k <? afn {
+        cabi_fix.push([X64OpsWord(afp[k]) + cold_base  afp[k + 1]])
+        k += 2
+    }
+    let lrp=x_cold_line_rows.ptr
+    let lrn=X64OpsWord(x_cold_line_rows.length)
+    k=0
+    loop k <? lrn {
+        line_rows.push(X64OpsWord(lrp[k]) + cold_base)
+        line_rows.push(lrp[k + 1])
+        k += 2
+    }
+    let csp=x_cold_call_sites.ptr
+    let csn=X64OpsWord(x_cold_call_sites.length)
+    k=0
+    loop k <? csn {
+        call_sites.push(X64OpsWord(csp[k]) + cold_base)
+        call_sites.push(csp[k + 1])
+        k += 2
+    }
+    if rsp_rows.length >? 0 and x_cold_rsp_rows.length >? 0 {
+        let rrp=x_cold_rsp_rows.ptr
+        let rrn=X64OpsWord(x_cold_rsp_rows.length)
+        let last_d=X64OpsWord(rsp_rows.ptr[rsp_rows.length - 1])
+        k=0
+        loop k <? rrn {
+            let d=X64OpsWord(rrp[k + 1])
+            if d not=? last_d {
+                rsp_rows.push(X64OpsWord(rrp[k]) + cold_base)
+                rsp_rows.push(d)
+                last_d=d
+            }
+            k += 2
+        }
+        if last_d not=? -1 {
+            rsp_rows.push(X64OpsWord(code.length))
+            rsp_rows.push(-1)
+        }
+    }
+    loop s in x_cold_elf_syms {elf_syms.push([s[0]  X64OpsWord(s[1]) + cold_base  s[2]])}
+    x64_clear_cold()
+}
+
 # (a row where the position changes; dwarf.jo leaves out those on the same line)
 x64_stubs=():>void=>{
+    x64_merge_cold()
     row_line=0
     let rc_mask:X64OpsWord=if bl_rc_stub_epoch =? X64OpsWord(lower_epoch) {X64OpsWord(bl_rc_stub_mask)} else {0}
     let mt_off:X64OpsWord=if st_rc_only {-1} else {X64OpsWord(mt_active_off)}
@@ -183,6 +281,7 @@ x64_function=():>void=>$unsafe {
     xe_has_loop=loop_s.length >? 0
     xe_release=opt_release or xe_has_loop
     xe_opt_release=opt_release
+    xe_split_cold=opt_release and not dbg_on and not target_windows and not watch_build and not repl_image
     let no_tco=ir.noinline
     if not no_tco and lfuncs.ptr[ir.fn_index].kind =? LK_INST {
         let inst=X64OpsWord(lfuncs.ptr[ir.fn_index].inst)
@@ -252,6 +351,7 @@ x64_function=():>void=>$unsafe {
     rsp_frame=false
     let esym=if (ir.name as array<uint8>).length =? 0 and lfuncs.ptr[ir.fn_index].kind =? LK_INST {fns.ptr[lfuncs.ptr[ir.fn_index].inst].sym} else {sym_name(ir.name)}
     elf_syms.push([esym fn_start X64OpsWord(code.length) - fn_start])
+    if x_fn_cold_len >? 0 {x_cold_elf_syms.push([esym x_fn_cold_off x_fn_cold_len])}
     fn_len[ir.fn_index]=X64OpsWord(code.length) - fn_start
     if target_windows {
         if uw_fo >? 0 {unwind_fns.push([fn_start code.length UW_SAVES uw_at])} else {unwind_fns.push([fn_start code.length UW_FRAME frame_size])}

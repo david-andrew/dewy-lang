@@ -21,7 +21,7 @@ from p"proc_sys.dewy" import (ps_close ps_fork ps_pipe ps_wait ps_write_fd)
 from p"x64.jo" import (code data_fix fn_addr fn_len)
 from p"x64_ops.dewy" import (x64_code_align)
 from p"x64_allocate.dewy" import (ra_dump)
-from p"x64_emit.dewy" import (cabi_fix call_fix call_sites line_rows nchk_rows pad_moves ra_stat ro_const ro_new rsp_rows stub_fix)
+from p"x64_emit.dewy" import (cabi_fix call_fix call_sites line_rows nchk_rows pad_moves ra_stat ro_const ro_new rsp_rows stub_fix x64_clear_cold x_cold_cabi_fix x_cold_call_fix x_cold_call_sites x_cold_code x_cold_data_fix x_cold_elf_syms x_cold_in_fix x_cold_line_rows x_cold_out_fix x_cold_rsp_rows x_cold_stub_fix)
 from p"x64_encode.dewy" import (x_patch_moves x_track_patch_moves)
 from p"x64_module.dewy" import (cabi_adapter)
 
@@ -139,13 +139,14 @@ par_worker=(q:array<IrFn> fin:array<bool> a:ParWord b:ParWord r0:ParWord fd:ParW
     ro_new=[]
     rsp_rows=[]
     nchk_rows=[]
+    x64_clear_cold()
     let tw0=time()
     let out:array<uint8>=[]
     pw(@out b - a)
     loop k in [a..b) {
         ir=q[k]
         # (where it starts in each table: par_join's marks)
-        let at:array<int64>=[code.length call_fix.length data_fix.length stub_fix.length cabi_fix.length elf_syms.length line_rows.length call_sites.length unwind_fns.length uw_data.length dbg_raw.length dbg_cfi.length ro_new.length rsp_rows.length nchk_rows.length]
+        let at:array<int64>=[code.length call_fix.length data_fix.length stub_fix.length cabi_fix.length elf_syms.length line_rows.length call_sites.length unwind_fns.length uw_data.length dbg_raw.length dbg_cfi.length ro_new.length rsp_rows.length nchk_rows.length x_cold_code.length x_cold_in_fix.length x_cold_out_fix.length x_cold_call_fix.length x_cold_data_fix.length x_cold_stub_fix.length x_cold_cabi_fix.length x_cold_elf_syms.length x_cold_line_rows.length x_cold_call_sites.length x_cold_rsp_rows.length]
         if dump {ir_dump_lines=[]}
         emit_now(fin[k])
         if dump {
@@ -221,6 +222,24 @@ par_worker=(q:array<IrFn> fin:array<bool> a:ParWord b:ParWord r0:ParWord fd:ParW
     pw_ints(@out news)
     pw_ints(@out rsp_rows)
     pw_ints(@out nchk_rows)
+    pw(@out x_cold_code.length)
+    out.extend(x_cold_code)
+    pw_ints(@out x_cold_in_fix)
+    pw_ints(@out x_cold_out_fix)
+    pw_ints(@out x_cold_call_fix)
+    pw_ints(@out x_cold_data_fix)
+    pw_ints(@out x_cold_stub_fix)
+    pw_ints(@out x_cold_cabi_fix)
+    pw(@out x_cold_elf_syms.length)
+    loop s in x_cold_elf_syms {
+        pw(@out (s[0] as array<uint8>).length)
+        loop c in bytes(s[0]) {out.push(c)}
+        pw(@out s[1])
+        pw(@out s[2])
+    }
+    pw_ints(@out x_cold_line_rows)
+    pw_ints(@out x_cold_call_sites)
+    pw_ints(@out x_cold_rsp_rows)
     let tw2=time()
     if dewy_env("DEWY_PAR_TIME") not=? none {
         let report="  worker {a}..{b}: emit {(tw1 - tw0) * 1000.0} ms, pack {(tw2 - tw1) * 1000.0} ms, {out.length} bytes"
@@ -264,7 +283,7 @@ par_join=(bytes_:array<uint8> r0:ParWord q:array<IrFn> fin:array<bool> a:ParWord
         ats.push(pr(@r))
         lns.push(pr(@r))
         moves.push(pr(@r))
-        loop _ in [0..15) {marks.push(pr(@r))}
+        loop _ in [0..26) {marks.push(pr(@r))}
     }
     let nc:ParWord=pr(@r)
     let c0:ParWord=r.i
@@ -293,12 +312,34 @@ par_join=(bytes_:array<uint8> r0:ParWord q:array<IrFn> fin:array<bool> a:ParWord
     let news=pr_ints(@r)
     let frames=pr_ints(@r)
     let nchks=pr_ints(@r)
+    let ncc:ParWord=pr(@r)
+    let cc0:ParWord=r.i
+    r.i += ncc
+    let cin=pr_ints(@r)
+    let cout=pr_ints(@r)
+    let ccalls=pr_ints(@r)
+    let cdatas=pr_ints(@r)
+    let cstubs=pr_ints(@r)
+    let ccabis=pr_ints(@r)
+    let cnames:array<string>=[]
+    let cspos:array<int64>=[]
+    let cslen:array<int64>=[]
+    loop _ in [0..pr(@r)) {
+        let n:ParWord=pr(@r)
+        cnames.push(__str_from_bytes(r.b[r.i..r.i + n)))
+        r.i += n
+        cspos.push(pr(@r))
+        cslen.push(pr(@r))
+    }
+    let crows=pr_ints(@r)
+    let csites=pr_ints(@r)
+    let cframes=pr_ints(@r)
     if dewy_env("DEWY_PAR_TIME") not=? none {
         let n:ParWord=pr(@r)
         eprint(__str_from_bytes(r.b[r.i..r.i + n)))
         r.i += n
     }
-    let ends:array<ParWord>=[nc calls.length // 2 datas.length // 3 stubs.length // 2 cabis.length // 2 names.length rows.length sites.length uws.length // 4 uwd.length raw.length cfi.length news.length // 2 frames.length nchks.length]
+    let ends:array<ParWord>=[nc calls.length // 2 datas.length // 3 stubs.length // 2 cabis.length // 2 names.length rows.length sites.length uws.length // 4 uwd.length raw.length cfi.length news.length // 2 frames.length nchks.length ncc cin.length cout.length ccalls.length cdatas.length cstubs.length ccabis.length cnames.length crows.length csites.length cframes.length]
     loop x in ends {marks.push(x)}
     let starts:array<ParWord>=[]
     let to:array<ParWord>=[]
@@ -312,15 +353,15 @@ par_join=(bytes_:array<uint8> r0:ParWord q:array<IrFn> fin:array<bool> a:ParWord
             ir=q[a + j]
             emit_now(fin[a + j])
             par_here += 1
-            loop k in [marks[15 * j + 12]..marks[15 * j + 27]) {
+            loop k in [marks[26 * j + 12]..marks[26 * j + 38]) {
                 starts.push(news[2 * k])
                 to.push(ro_const(news[2 * k + 1]))
             }
             j += 1
             continue
         }
-        let m0:ParWord=15 * j
-        let m1:ParWord=15 * e
+        let m0:ParWord=26 * j
+        let m1:ParWord=26 * e
         # (constants the worker added: their places here, in the order it first used them)
         loop k in [marks[m0 + 12]..marks[m1 + 12]) {
             starts.push(news[2 * k])
@@ -437,6 +478,77 @@ par_join=(bytes_:array<uint8> r0:ParWord q:array<IrFn> fin:array<bool> a:ParWord
             nchk_rows.push(nchks[k + 3])
             nchk_rows.push(off)
             k += 5
+        }
+        let ccs:ParWord=marks[m0 + 15]
+        let cce:ParWord=marks[m1 + 15]
+        if cce >? ccs {
+            let cshift:ParWord=x_cold_code.length - ccs
+            x_cold_code.extend(r.b[cc0 + ccs..cc0 + cce))
+            k=marks[m0 + 16]
+            loop k <? marks[m1 + 16] {
+                x_cold_in_fix.push(cin[k] + shift)
+                x_cold_in_fix.push(cin[k + 1] + cshift)
+                k += 2
+            }
+            k=marks[m0 + 17]
+            loop k <? marks[m1 + 17] {
+                x_cold_out_fix.push(cout[k] + cshift)
+                x_cold_out_fix.push(cout[k + 1] + shift)
+                k += 2
+            }
+            k=marks[m0 + 18]
+            loop k <? marks[m1 + 18] {
+                x_cold_call_fix.push(ccalls[k] + cshift)
+                x_cold_call_fix.push(ccalls[k + 1])
+                k += 2
+            }
+            k=marks[m0 + 19]
+            loop k <? marks[m1 + 19] {
+                let kind:ParWord=cdatas[k + 1]
+                let off:ParWord=cdatas[k + 2]
+                if (kind & 3) =? 0 and off >=? r0 {
+                    let i:ParWord=starts.length - 1
+                    loop i >? 0 and starts[i] >? off {i -= 1}
+                    if i >=? 0 and starts[i] <=? off {off=to[i] + (off - starts[i])}
+                }
+                x_cold_data_fix.push(cdatas[k] + cshift)
+                x_cold_data_fix.push(kind)
+                x_cold_data_fix.push(off)
+                k += 3
+            }
+            k=marks[m0 + 20]
+            loop k <? marks[m1 + 20] {
+                x_cold_stub_fix.push(cstubs[k] + cshift)
+                x_cold_stub_fix.push(cstubs[k + 1])
+                k += 2
+            }
+            k=marks[m0 + 21]
+            loop k <? marks[m1 + 21] {
+                x_cold_cabi_fix.push(ccabis[k] + cshift)
+                x_cold_cabi_fix.push(ccabis[k + 1])
+                k += 2
+            }
+            loop k2 in [marks[m0 + 22]..marks[m1 + 22]) {
+                x_cold_elf_syms.push([cnames[k2]  cspos[k2] + cshift  cslen[k2]])
+            }
+            k=marks[m0 + 23]
+            loop k <? marks[m1 + 23] {
+                x_cold_line_rows.push(crows[k] + cshift)
+                x_cold_line_rows.push(crows[k + 1])
+                k += 2
+            }
+            k=marks[m0 + 24]
+            loop k <? marks[m1 + 24] {
+                x_cold_call_sites.push(csites[k] + cshift)
+                x_cold_call_sites.push(csites[k + 1])
+                k += 2
+            }
+            k=marks[m0 + 25]
+            loop k <? marks[m1 + 25] {
+                x_cold_rsp_rows.push(cframes[k] + cshift)
+                x_cold_rsp_rows.push(cframes[k + 1])
+                k += 2
+            }
         }
         j=e
     }

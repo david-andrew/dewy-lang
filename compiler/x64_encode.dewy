@@ -771,6 +771,7 @@ jcc32=(cc:XWord):>XWord=>$unsafe {
 }
 let x_track_patch_moves:bool=false
 let x_patch_moves:bool=false
+let x_no_short_jcc:bool=false
 patch_branch_short_jmp=(bytes:ptr<uint8> pos:XWord pad:XWord short:XWord):>void=>$unsafe {
     if x_track_patch_moves {x_patch_moves=true}
     if pad =? 1 {
@@ -864,6 +865,10 @@ patch_branch_slow=(pos:XWord target:XWord):>void=>$unsafe {
     if pos <? 0 or pos >? clen - 4 {panic("fixup outside x_code[0] buffer")}
     let delta=target - pos
     let q=(bytes + pos) as ptr<uint32>
+    if x_no_short_jcc {
+        q[0]=uint32<overflow='wrap'>(delta - 4)
+        return
+    }
     if pos >=? 2 {
         let op16=((bytes + pos - 2) as ptr<uint16>)[0]
         if (op16 & uint16(0xF0FF)) =? uint16(0x800F) {
@@ -913,6 +918,15 @@ patch_branch=(pos:XWord target:XWord):>void=>$unsafe {
         }
         let bytes=(header as ptr<uint8>) + 24
         bytes[p]=uint8<overflow='wrap'>(d)
+        return
+    }
+    if x_no_short_jcc {
+        if header =? (uint64(0) as ptr<XWord>) or pos <? 0 or pos >? header[1] - 4 {
+            patch_branch_slow(pos target)
+            return
+        }
+        let q=((header as ptr<uint8>) + 24 + pos) as ptr<uint32>
+        q[0]=uint32<overflow='wrap'>(target - pos - 4)
         return
     }
     if header =? (uint64(0) as ptr<XWord>) or pos <? 2 or pos >? header[1] - 4 or x_track_patch_moves {
@@ -1222,6 +1236,7 @@ x_encode_begin=(est:XWord=64):>void=>$unsafe {
     x_hdr=h
     cur_index=-1
     x_patch_moves=false
+    x_no_short_jcc=false
     x_pad_track=false
     x_pad0=-1
     x_pad1=-1
