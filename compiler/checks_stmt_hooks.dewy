@@ -88,7 +88,8 @@ from p"type_ops.dewy" import (dt is_soa is_values)
 from p"type_inference.dewy" import (tu_unify)
 from p"checker_values.dewy" import (values_init)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"util.jo" import (files intern name_of names pos_file)
+from p"util.jo" import (files intern mkpos name_of names pos_file pos_off)
+from p"source_queries.dewy" import (line_col)
 from p"diagnostic_exit.dewy" import (fatal)
 from p"checker_binding_inputs.dewy" import (binding_leaves check_binding_input)
 
@@ -708,8 +709,176 @@ body_result_entry=(decl:int64 body:int64):>void=>{
     dir_function_entry(decl body)
     return
 }
+block_closing_line=(body:StmtHookWord):>int64=>$unsafe {
+    let pos=nodes.ptr[body].pos
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return line_col(pos)[0]}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let off=pos_off(pos)
+    if off >=? 0 and off <? n and bytes[off] =? b'\{' {
+        let i=off
+        let depth:StmtHookWord=0
+        let q:uint8=0
+        let cdepth:StmtHookWord=0
+        loop i <? n {
+            let ch=bytes[i]
+            if cdepth >? 0 {
+                if ch =? b'#' and i + 1 <? n and bytes[i + 1] =? b'\{' {cdepth += 1; i += 2; continue}
+                if ch =? b'}' and i + 1 <? n and bytes[i + 1] =? b'#' {cdepth -= 1; i += 2; continue}
+                i += 1
+                continue
+            }
+            if q not=? 0 {
+                if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+                if ch =? q {q=0}
+                i += 1
+                continue
+            }
+            if ch =? b'#' {
+                if i + 1 <? n and bytes[i + 1] =? b'\{' {cdepth=1; i += 2; continue}
+                loop i <? n and bytes[i] not=? b'\n' {i += 1}
+                continue
+            }
+            if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+            if ch =? b'\{' {depth += 1}
+            else if ch =? b'}' {
+                depth -= 1
+                if depth =? 0 {return line_col(mkpos(f i))[0]}
+            }
+            i += 1
+        }
+    }
+    let nb=nkids(body)
+    if nb >? 0 {return line_col(nodes.ptr[kid(body nb - 1)].pos)[0]}
+    line_col(pos)[0]
+}
+src_starts_loop=(pos:StmtHookWord):>bool=>$unsafe {
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return false}
+    let bytes=(files[f].src as array<uint8>).ptr
+    let n=(files[f].src as array<uint8>).length
+    let off=pos_off(pos)
+    if off <? 0 or off + 4 >? n {return false}
+    if bytes[off] not=? b'l' or bytes[off + 1] not=? b'o' or bytes[off + 2] not=? b'o' or bytes[off + 3] not=? b'p' {return false}
+    off + 4 =? n or bytes[off + 4] =? b' ' or bytes[off + 4] =? b'\t' or bytes[off + 4] =? b'\n' or bytes[off + 4] =? b'\{'
+}
+src_line_has_dots=(pos:StmtHookWord):>bool=>$unsafe {
+    let f=pos_file(pos)
+    if f <? 0 or f >=? files.length {return false}
+    let bytes=(files[f].src as array<uint8>).ptr
+    let n=(files[f].src as array<uint8>).length
+    let i=pos_off(pos)
+    if i <? 0 {return false}
+    loop i + 1 <? n and bytes[i] not=? b'\n' and bytes[i] not=? b'#' {
+        if bytes[i] =? b'.' and bytes[i + 1] =? b'.' {return true}
+        i += 1
+    }
+    false
+}
+first_break_line=(n:StmtHookWord):>int64=>$unsafe {
+    if n <=? 0 {return 0}
+    let k=nodes.ptr[n].kind
+    if k =? 'break_' {return line_col(nodes.ptr[n].pos)[0]}
+    if k =? 'for_' or k =? 'while_' or k =? 'lambda' or k =? 'fn_' {return 0}
+    if k =? 'block' {
+        loop i in [0..nkids(n)) {
+            let bl=first_break_line(kid(n i))
+            if bl >? 0 {return bl}
+        }
+        return 0
+    }
+    if k =? 'if_' or k =? 'iflet' {
+        let bl=first_break_line(StmtHookWord(nodes.ptr[n].b))
+        if bl >? 0 {return bl}
+        return first_break_line(StmtHookWord(nodes.ptr[n].c))
+    }
+    if k =? 'exprstmt' {
+        let e=StmtHookWord(nodes.ptr[n].a)
+        if nodes.ptr[e].kind =? 'if_' {return first_break_line(e)}
+        if nodes.ptr[e].kind =? 'match_' {
+            loop i in [0..nkids(e)) {
+                let bl=first_break_line(StmtHookWord(nodes.ptr[kid(e i)].b))
+                if bl >? 0 {return bl}
+            }
+        }
+    }
+    0
+}
+falloff_reason=(body:StmtHookWord end_line:StmtHookWord):>string=>$unsafe {
+    let nb=nkids(body)
+    if nb <=? 0 {return "the function reaches line {end_line} without returning"}
+    let s=kid(body nb - 1)
+    let k=nodes.ptr[s].kind
+    let ln=line_col(nodes.ptr[s].pos)[0]
+    let dewy=dewy_at(nodes.ptr[s].pos)
+    if k =? 'for_' {
+        let kw=if dewy {"loop"} else {"for"}
+        if nodes.ptr[s].aux =? 0 or nodes.ptr[s].aux =? 4 {
+            return "the `{kw}` at line {ln} can finish when its range ends and reach the end of the function at line {end_line} without returning"
+        }
+        return "the `{kw}` at line {ln} can finish when its items end and reach the end of the function at line {end_line} without returning"
+    }
+    if k =? 'while_' {
+        let kw=if dewy {"loop"} else {"while"}
+        let cond=StmtHookWord(nodes.ptr[s].a)
+        if nodes.ptr[cond].kind =? 'bool_lit' and nodes.ptr[cond].ival not=? 0 {
+            let bl=first_break_line(StmtHookWord(nodes.ptr[s].b))
+            if bl >? 0 {return "the `{kw}` at line {ln} can exit via `break` at line {bl} and reach the end of the function at line {end_line} without returning"}
+            return "the `{kw}` at line {ln} can finish and reach the end of the function at line {end_line} without returning"
+        }
+        return "the `{kw}` at line {ln} can finish when its condition is false and reach the end of the function at line {end_line} without returning"
+    }
+    if k =? 'block' {
+        if src_starts_loop(nodes.ptr[s].pos) {
+            if src_line_has_dots(nodes.ptr[s].pos) {
+                return "the `loop` at line {ln} can finish when its range ends and reach the end of the function at line {end_line} without returning"
+            }
+            return "the `loop` at line {ln} can finish and reach the end of the function at line {end_line} without returning"
+        }
+        if nkids(s) >? 0 {return falloff_reason(s end_line)}
+    }
+    if k =? 'if_' or (k =? 'exprstmt' and nodes.ptr[StmtHookWord(nodes.ptr[s].a)].kind =? 'if_') {
+        let ifn=if k =? 'if_' {s} else {StmtHookWord(nodes.ptr[s].a)}
+        let iln=line_col(nodes.ptr[ifn].pos)[0]
+        if nodes.ptr[ifn].c =? 0 {
+            return "the `if` at line {iln} has no `else` branch and can reach the end of the function at line {end_line} without returning"
+        }
+        if not stmt_terminates(StmtHookWord(nodes.ptr[ifn].b)) {
+            return "the `if` branch at line {iln} can finish and reach the end of the function at line {end_line} without returning"
+        }
+        if not stmt_terminates(StmtHookWord(nodes.ptr[ifn].c)) {
+            let eln=line_col(nodes.ptr[StmtHookWord(nodes.ptr[ifn].c)].pos)[0]
+            return "the `else` branch at line {eln} can finish and reach the end of the function at line {end_line} without returning"
+        }
+    }
+    if k =? 'exprstmt' and nodes.ptr[StmtHookWord(nodes.ptr[s].a)].kind =? 'match_' {
+        let mn=StmtHookWord(nodes.ptr[s].a)
+        loop i in [0..nkids(mn)) {
+            let arm=kid(mn i)
+            if not stmt_terminates(StmtHookWord(nodes.ptr[arm].b)) {
+                let aln=line_col(nodes.ptr[arm].pos)[0]
+                return "the `match` arm at line {aln} can finish and reach the end of the function at line {end_line} without returning"
+            }
+        }
+        let mln=line_col(nodes.ptr[mn].pos)[0]
+        return "the `match` at line {mln} can finish and reach the end of the function at line {end_line} without returning"
+    }
+    "execution can continue past line {ln} and reach the end of the function at line {end_line} without returning"
+}
 body_result_error=(n:int64 code:int64 r:int64 decl:int64):>void=>$unsafe {
-    if code =? 1 {fatal(nodes.ptr[decl].pos "function must return a value of type {dt(r)} on all paths")}
+    if code =? 1 {
+        let body:StmtHookWord=0
+        if cx >=? 0 and cx <? ctxs.length and ctxs[cx].inst >? 0 and ctxs[cx].inst <? fns.length {
+            body=StmtHookWord(fns.ptr[StmtHookWord(ctxs[cx].inst)].body)
+        }
+        if body >? 0 and nkids(body) >? 0 {
+            let end_line=block_closing_line(body)
+            fatal(nodes.ptr[decl].pos "function must return a value of type {dt(r)} on all paths: {falloff_reason(body end_line)}")
+        }
+        fatal(nodes.ptr[decl].pos "function must return a value of type {dt(r)} on all paths")
+    }
     if code =? 2 {fatal(nodes.ptr[decl].pos "recursive function '{name_of(StmtHookWord(nodes.ptr[decl].name))}' returns a value; add an explicit return type ({jd(nodes.ptr[decl].pos "`-> Type`" "`:>Type`")})")}
     if code =? 3 {fatal(nodes.ptr[decl].pos "a function giving `never` must not finish: end each path with `exit(...)`, a panic or an endless loop")}
     let body=n
@@ -727,6 +896,10 @@ body_result_error=(n:int64 code:int64 r:int64 decl:int64):>void=>$unsafe {
         # (if n > 0: x, with no else: nothing when it does not hold)
         if (nodes.ptr[ls].kind =? 'if_' or nodes.ptr[ls].kind =? 'iflet') and nodes.ptr[ls].c =? 0 {
             fatal(nodes.ptr[ls].pos "the function gives back {a_type(r)}, but an `if` without `else` gives nothing when it does not hold: add {jd(nodes.ptr[ls].pos "`else:` and the value then" "`else` and the value then")}")
+        }
+        if nodes.ptr[ls].kind =? 'for_' or nodes.ptr[ls].kind =? 'while_' or (nodes.ptr[ls].kind =? 'block' and src_starts_loop(nodes.ptr[ls].pos)) {
+            let end_line=block_closing_line(body)
+            fatal(nodes.ptr[ls].pos "function must return a value of type {dt(r)} on all paths: {falloff_reason(body end_line)}")
         }
         fatal(nodes.ptr[ls].pos "the function gives back {a_type(r)}, but its last line gives nothing: end it with the value to give back (or `return value`)")
     }
