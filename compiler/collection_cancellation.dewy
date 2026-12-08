@@ -5,6 +5,7 @@ from p"checked_expression_nodes.dewy" import (type_node_of)
 from p"ast.jo" import (NF_CABI NF_CHECKED NF_STMT add_flag clear_flag mk nodes set_list)
 from p"cancel_hints.dewy" import (cancel_reject)
 from p"check.jo" import (or_throw_returns syms universe)
+from p"concurrency.jo" import (concurrency_calls concurrency_tasks)
 from p"checker_expr.dewy" import (check_expr)
 from p"checks_builders.dewy" import (bc_block bc_call bc_ident bc_let bc_method bc_stmt)
 from p"directive_ops.dewy" import (dir_explicit_cancellation)
@@ -16,6 +17,20 @@ from p"types.jo" import (T_NEVER is_union prune struct_targ tkind types)
 from p"util.jo" import (intern)
 
 CollectWord:type=int64<overflow='wrap'>
+
+# Moving a checked node `from_n` to `to_n` must update deferred concurrency checks that recorded it.
+collection_repoint=(from_n:CollectWord to_n:CollectWord):>void=>$unsafe {
+    if concurrency_calls.length >? 0 {
+        loop i in [0..concurrency_calls.length) {
+            if concurrency_calls.ptr[i] =? from_n {concurrency_calls.ptr[i]=to_n}
+        }
+    }
+    if concurrency_tasks.length >? 0 {
+        loop i in [0..concurrency_tasks.length) {
+            if concurrency_tasks.ptr[i] =? from_n {concurrency_tasks.ptr[i]=to_n}
+        }
+    }
+}
 
 collection_check=(n:CollectWord expected:CollectWord):>CollectWord=>$unsafe {
     if not collection_contributions.has(n) {return -1}
@@ -43,6 +58,7 @@ collection_value=(n:CollectWord t:CollectWord what:string="this collector"):>Col
     let inner=nodes.length
     nodes.push(nodes[n])
     add_flag(inner NF_CHECKED)
+    collection_repoint(n inner)
     let name="$collect{n}"
     let ret=mk('return_' pos)
     or_throw_returns[pos]=true
@@ -84,6 +100,7 @@ collection_array=(n:CollectWord t0:CollectWord):>CollectWord=>$unsafe {
         let source_node=nodes.length
         nodes.push(nodes[n])
         add_flag(source_node NF_CHECKED)
+        collection_repoint(n source_node)
         nodes[n]=nodes[bc_call("__dewy_set_values" [source_node] nodes.ptr[n].pos)]
         check_expr(n mk_array(elem));
     }
@@ -94,6 +111,7 @@ collection_array=(n:CollectWord t0:CollectWord):>CollectWord=>$unsafe {
     let inner=nodes.length
     nodes.push(nodes[n])
     add_flag(inner NF_CHECKED)
+    collection_repoint(n inner)
     let source="$collect_array{n}"
     let item="$collect_item{n}"
     let result="$collect_result{n}"
