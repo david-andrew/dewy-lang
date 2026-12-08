@@ -1,0 +1,56 @@
+# Copy-on-write sharing and early stops with mutable elements in combined loops.
+
+main = ():>void => {
+    # Shared array mutated with a shorter zipped array: original copy stays intact
+    let a:array<int64> = [1 2 3 4]
+    let b = a
+    loop @x in a and y in [10 20] { x += y }
+    printl("{a} | {b}")
+
+    # Shared array iterated by value in the same combined loop
+    let c:array<int64> = [1 2 3]
+    let d = c
+    loop @x in c and y in d { x += y }
+    printl("{c} | {d}")
+
+    # Same array mutated via @x while read via value iterator y
+    let e:array<int64> = [2 4 6]
+    loop @x in e and y in e { x += y }
+    printl(e)
+
+    # Two aliases of one array, both mutated via @ in the same loop
+    let f:array<int64> = [1 2 3]
+    let g = f
+    loop @x in f and @y in g {
+        x += 10
+        y += 100
+    }
+    printl("{f} | {g}")
+
+    # No write on first iteration, then write on second, early stop before third
+    let h:array<int64> = [1 2 3]
+    let h_copy = h
+    loop @x in h and y in [0 50] {
+        if y >? 0 { x += y }
+    }
+    printl("{h} | {h_copy}")
+
+    # Empty partner: loop stops immediately, zero writes, COW copy stays intact
+    let empty:array<int64> = []
+    let p:array<int64> = [7 8 9]
+    let p_copy = p
+    let ran = false
+    loop @x in p and y in empty {
+        x += y
+        ran = true
+    } else {
+        printl("else-ran")
+    }
+    printl("{p} | {p_copy} | {ran}")
+
+    # Nested array elements mutated in place while shared
+    let grid:array<array<int64>> = [[1] [2] [3]]
+    let grid_copy = grid
+    loop @row in grid and k in [10 20] { row.push(k) }
+    printl("{grid} | {grid_copy}")
+}

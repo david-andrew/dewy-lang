@@ -235,11 +235,7 @@ desugar_loopx=(lx:LoopWord):>int64=>$unsafe {
             nodes.ptr[f].b=int32<overflow='wrap'>(lx_block(pre pos))
             return f
         }
-        # (Dewy: an element in place only through the indexed form above)
         if files[pos_file(pos)].is_dewy {
-            loop t in terms {
-                if node_op(nodes.ptr[t].op_ext) =? 1 and has_flag(t NF_MUT) {fatal(nodes.ptr[t].pos "a mutable element (`@x in xs`) combines with counters from 0 and conditions over one array (`loop i in 0.. and @x in xs`); write other combinations as separate loops")}
-            }
             if range_led(terms) {return lx_range_led(lx terms tag pos)}
         }
     }
@@ -406,8 +402,16 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
         if optional {fatal(nodes.ptr[t].pos "a mutable element goes with `and` in a combined loop, not `or`")}
         if nodes.ptr[it].kind =? 'range' {fatal(nodes.ptr[t].pos "a mutable element needs an array: a range's numbers are not stored anywhere")}
         let k="__k{id}"
-        setup.push(lx_let(intern(k) lx_int((-1) pos) pos))
-        head.push(lx_assign(lx_ident(k pos) 'pluseq' lx_int(1 pos) pos))
+        let led=lx_led_counter not=? ""
+        if led {
+            let at=if lx_led_start =? 0 {lx_ident(lx_led_counter pos)} else {lx_bin('minus' lx_ident(lx_led_counter pos) lx_int(lx_led_start pos) pos)}
+            head.push(lx_let(intern(k) at pos))
+        }
+        else {
+            if files[pos_file(pos)].is_dewy {setup.push(lx_typed_let(intern(k) lx_type_name("int64" pos) lx_int((-1) pos) pos))}
+            else {setup.push(lx_let(intern(k) lx_int((-1) pos) pos))}
+            head.push(lx_assign(lx_ident(k pos) 'pluseq' lx_int(1 pos) pos))
+        }
         head.push(lx_if(lx_bin('ge' lx_ident(k pos) lx_len(clone(it) pos) pos) mk('break_' pos) pos))
         let d=lx_let(v lx_index(clone(it) lx_ident(k pos) pos) pos)
         add_flag(d NF_ALIASDECL)

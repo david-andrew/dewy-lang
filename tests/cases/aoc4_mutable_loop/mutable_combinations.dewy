@@ -1,0 +1,124 @@
+# Mutable elements combine freely with any iterator combination without $runtime_checks.
+
+color:type = 'r'|'o'|'y'|'g'|'b'|'v'
+Box:type = [items:array<int64>]
+
+inc = (@n:int64):>void => { n += 1 }
+count_gen = (n:int):>generator<int> => lazy loop k in [0..n) { (k + 1) * 10 }
+
+test_zip = ():>void => {
+    let a:array<int64> = [1 2 3 4]
+    let b:array<int64> = [10 20]
+    loop @x in a and y in b { x += y }
+    printl(a)
+
+    let c:array<int64> = [1 2]
+    let d:array<int64> = [10 20 30 40]
+    loop @x in c and y in d { x += y }
+    printl(c)
+
+    let s1:array<int64> = [1 2 3]
+    let s2:array<int64> = [9 8]
+    loop @x in s1 and @y in s2 {
+        let t = x
+        x = y
+        y = t
+    }
+    printl("{s1} {s2}")
+
+    let line = "royr"
+    let pat:array<color?> = [none none none]
+    let matched = true
+    $check
+    loop start in [0 3] {
+        loop @p in pat and ch in line[start..] {
+            if p is? none and ch is? color { p = ch }
+            if p not=? ch { matched = false; continue $check }
+        }
+    }
+    printl("{pat[0] ?? 'v'}{pat[1] ?? 'v'}{pat[2] ?? 'v'} {matched}")
+}
+
+test_ranges = ():>void => {
+    let r1:array<int64> = [0 0 0 0]
+    loop i in [0..2) and @x in r1 { x = i + 10 }
+    printl(r1)
+
+    let r2:array<int64> = [0 0 0 0]
+    loop i in [5..8) and @x in r2 { x = i }
+    printl(r2)
+
+    let r3:array<int64> = [0 0 0]
+    loop @x in r3 and i in [2..4) { x = i * 10 }
+    printl(r3)
+
+    let r4:array<int64> = [0 0 0]
+    loop i in 1.. and @x in r4 { x = i * 3 }
+    printl(r4)
+
+    let r5:array<int64> = [0 0 0 0]
+    loop i in 0,2..6 and @x in r5 { x = i }
+    printl(r5)
+}
+
+test_conditions = ():>void => {
+    let cond1:array<int> = [1 2 3 4 5]
+    let lim:int64 = 3
+    loop lim >? 0 and @x in cond1 {
+        x *= 10
+        lim -= 1
+    }
+    printl(cond1)
+
+    let cond2:array<int> = [1 2 10 4]
+    loop @x in cond2 and x <? 10 { x += 100 }
+    printl(cond2)
+
+    let cb:array<int> = [1 2 3 4 5]
+    loop @x in cb and y in [0 10 0 20 99] {
+        if y =? 0 continue
+        if y =? 99 break
+        x += y
+    }
+    printl(cb)
+}
+
+test_containers = ():>void => {
+    let byp:array<int64> = [1 2 3]
+    loop @x in byp and flag in [true false true] {
+        if flag inc(@x)
+    }
+    printl(byp)
+
+    let bx = Box[[10 20 30]]
+    loop @x in bx.items and k in [1 2] { x += k }
+    printl(bx.items)
+
+    let fx:array<int64 length=3> = [5 6 7]
+    loop @x in fx and k in [10 20] { x += k }
+    printl("{fx[0]} {fx[1]} {fx[2]}")
+
+    let m:dict<string int64> = ["a"->1 "b"->2]
+    let dm:array<int64> = [0 0 0]
+    loop @x in dm and [_ v] in m { x = v }
+    printl(dm)
+
+    let bits:array<bool> = [false true false true]
+    loop @b in bits and k in [0 1 2] { b = not b }
+    printl(bits)
+}
+
+test_generator = ():>void => {
+    $runtime_checks
+    let gn:array<int> = [1 2 3 4]
+    loop @x in gn and v in count_gen(2) { x += v }
+    printl(gn)
+}
+
+main = ():>void => {
+    test_zip()
+    test_ranges()
+    test_conditions()
+    test_containers()
+    test_generator()
+}
