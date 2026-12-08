@@ -6178,7 +6178,7 @@ false, `text.length` is positive).
 `text.get(i)` gives grapheme `i`, as `text[i]` counts it, or `none` past either
 end (negative included), as `xs.get(i)` does for an array.
 `text.byte_slice(start stop)` gives the bytes `[start..stop)` as a string without
-reading graphemes; the offsets are UTF-8 byte offsets, as `text as array<uint8>`
+reading graphemes (`text.byte_slice(start)` runs to the end of the byte data); the offsets are UTF-8 byte offsets, as `text as array<uint8>`
 indexes them. Both ends are an obligation: `0 <=? start <=? stop <=?` the byte
 length, and each a char boundary (0, the byte length, or a byte that starts a
 UTF-8 sequence). Guards on the byte view prove it

@@ -1,0 +1,42 @@
+# One-argument byte_slice(start) runs to the end of the byte data, proved statically.
+$runtime_checks=false
+$assert "hello".byte_slice(2) =? "llo"
+$assert "héllo".byte_slice(3) =? "llo"
+$assert "héllo".byte_slice(6) =? ""
+$assert "héllo".byte_slice(0) =? "héllo"
+
+whole = (s:string):>string => s.byte_slice(0)
+at_end = (s:string):>string => s.byte_slice((s as array<uint8>).length)
+from_ascii = (s:string i:int64):>string => {
+    let b = s as array<uint8>
+    if i >=? 0 and i <? b.length and b[i] <? 0x80 { return s.byte_slice(i) }
+    ""
+}
+from_lead = (s:string i:int64):>string => {
+    let b = s as array<uint8>
+    if i >=? 0 and i <? b.length and b[i] >=? 0xC0 { return s.byte_slice(i) }
+    ""
+}
+chained_len = (s:string i:int64):>int64 => {
+    let b = s as array<uint8>
+    let w = s.byte_slice(0)
+    let wb = w as array<uint8>
+    $assert(wb.length =? b.length)
+    if i >=? 0 and i <? b.length and b[i] <? 0x80 {
+        let tail = s.byte_slice(i)
+        let tb = tail as array<uint8>
+        $assert(tb.length >? 0)
+        let first = tb[0]
+        if first >=? 0 { return tb.length }
+    }
+    0
+}
+
+main = ():>void => {
+    printl(whole("héllo"))
+    printl("[{at_end("héllo")}]")
+    printl(from_ascii("héllo" 3))
+    printl(from_lead("héllo" 1))
+    printl("abcdef".byte_slice(2))
+    printl(chained_len("héllo" 3))
+}

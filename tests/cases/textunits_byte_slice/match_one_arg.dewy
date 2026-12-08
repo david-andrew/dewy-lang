@@ -1,0 +1,29 @@
+# One-argument byte_slice(start) carries regex Match bounds and char-boundary facts.
+$runtime_checks=false
+
+after_first = (s:string):>string => {
+    let re = regex(r"\d+")
+    let m = s.find(re)
+    if m is? Missing { return "" }
+    let from_start = s.byte_slice(m.start)
+    let from_end = s.byte_slice(m.end)
+    let m2 = s.find(re m.end)
+    let second_tail = if m2 isnt? Missing { s.byte_slice(m2.end) } else { "" }
+    "{from_start}|{from_end}|{second_tail}"
+}
+
+from_find_all = (s:string):>string => {
+    let re = regex(r"\d+")
+    let tails:array<string> = []
+    loop m in s.find_all(re) {
+        tails.push(s.byte_slice(m.end))
+    }
+    let ms = s.find_all(re)
+    let first_from = if ms.length >? 0 { s.byte_slice(ms[0].start) } else { "" }
+    "{tails.join(",")}|{first_from}"
+}
+
+main = ():>void => {
+    printl(after_first("café 123 🎉 456 日本語"))
+    printl(from_find_all("café 12 🎉 345 日本語"))
+}
