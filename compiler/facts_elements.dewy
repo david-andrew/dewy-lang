@@ -9,7 +9,8 @@ from p"checker_tokens.dewy" import (Tok)
 from p"directive_queries.dewy" import (dir_index)
 from p"effect_types.dewy" import (PlaceIdentity)
 from p"expr.jo" import (CV IN)
-from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
+from p"facts.jo" import (FACT_CAP FACT_PARITY FACT_ELEMENT_AT_MOST FACT_ELEMENT_BELOW FACT_ELEMENT_COPY FACT_ELEMENT_GROUPS FACT_ELEMENT_LENGTH FACT_ELEMENT_LENGTH_AT_MOST FACT_ELEMENT_MATCH_VIEW FACT_ELEMENT_OWNER FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_VALUE FACT_FIELD_KEYS FACT_KEYS_SOURCE FACT_KEY_SOURCE FACT_LENGTHS_SOURCE FactDifference FactProjection FactState fact_hull_owner fact_owner fact_policy fact_probe_on fact_push_frames fact_query fact_speculating fact_summary_owner fact_terms fact_validated FACT_ASCII_TEXT FACT_ELEMENT_ASCII)
+from p"facts_text.dewy" import (fact_match_bounds)
 from p"facts_guards.dewy" import (fact_try_aborted fact_try_active fact_try_note_val)
 from p"facts_capture.dewy" import (fact_capture)
 from p"facts_values.dewy" import (fact_domain fact_scalar fact_type fact_project)
@@ -391,7 +392,8 @@ let fact_loop_groups_name:ElementWord=0
 # pattern's capture count. Demand-driven: O(1) projection lookup, zero work otherwise.
 fact_loop_groups=(n:ElementWord base:ElementWord place:PlaceIdentity @s:FactState):>void=>$unsafe {
     let gi=fact_projection_find(s base FACT_ELEMENT_GROUPS false)
-    if gi <? 0 or s.projections.length + 2 >=? FACT_CAP {return}
+    let vi=fact_projection_find(s base FACT_ELEMENT_MATCH_VIEW false)
+    if (gi <? 0 and vi <? 0) or s.projections.length + 2 >=? FACT_CAP {return}
     if fact_loop_groups_name =? 0 {fact_loop_groups_name=intern("groups")}
     let l=ElementWord(nodes.ptr[n].sym)
     let mt=fact_type(ElementWord(locals.ptr[l].type))
@@ -403,9 +405,14 @@ fact_loop_groups=(n:ElementWord base:ElementWord place:PlaceIdentity @s:FactStat
         value=fact_new(@s FactBound() FactTerm(type=mt))
         fact_bind(@s place value)
     }
-    let groups=fact_project(@s value fact_loop_groups_name false gt)
-    if fact_projection_find(s groups (-1) false) <? 0 {
-        fact_add_projection(@s FactProjection(groups (-1) false s.projections[gi].value))
+    if gi >=? 0 {
+        let groups=fact_project(@s value fact_loop_groups_name false gt)
+        if fact_projection_find(s groups (-1) false) <? 0 {
+            fact_add_projection(@s FactProjection(groups (-1) false s.projections[gi].value))
+        }
+    }
+    if vi >=? 0 {
+        fact_match_bounds(@s value s.projections[vi].value n true)
     }
 }
 # A loop over ASCII texts binds ASCII text (`loop line in ["k:v" "x"]`). O(1) indexed.
@@ -656,7 +663,7 @@ fact_permuted_elements=(@s:FactState before:ElementWord after:ElementWord):>void
     if ownership_decls.length not=? 0 and ownership_fact_type(telem(t)) {return}
     # (what holds of every element, as a comprehension's value hull, holds of
     # every element of the permutation: `[loop i in [0..n) i].sorted(key=f)`)
-    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW FACT_ELEMENT_AT_MOST FACT_ELEMENT_LENGTH_AT_MOST FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_GROUPS] {
+    loop selector in [FACT_ELEMENT_VALUE FACT_ELEMENT_LENGTH FACT_ELEMENT_SAME_LENGTH FACT_ELEMENT_BELOW FACT_ELEMENT_AT_MOST FACT_ELEMENT_LENGTH_AT_MOST FACT_LENGTHS_SOURCE FACT_ELEMENT_SUPERSET FACT_ELEMENT_GROUPS FACT_ELEMENT_MATCH_VIEW] {
         let held=fact_projection_find(s before selector false)
         if held >=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(after selector false s.projections[held].value))}
     }

@@ -11,10 +11,10 @@ from p"constant_checks.dewy" import (cc_constant)
 from p"directive_rules.dewy" import (dir_defer)
 from p"effect_values.dewy" import (effect_float effect_scalar)
 from p"expr.jo" import (IN)
-from p"facts.jo" import (FACT_SEARCH_LIMIT FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FACT_ELEMENT_GROUPS FACT_STARTS_LIT FACT_TEXT_ID FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_slice fact_speculating fact_terms)
+from p"facts.jo" import (FACT_SEARCH_LIMIT FACT_ASCII_TEXT FACT_BYTE_VIEW FACT_CAP FACT_CHAR_BOUNDARY FACT_ELEMENT_GROUPS FACT_ELEMENT_MATCH_VIEW FACT_STARTS_LIT FACT_TEXT_ID FactProjection FactState fact_name_byte_slice fact_name_ends_with fact_name_find fact_name_regex fact_name_regex_find fact_name_rfind fact_name_starts_with fact_name_string_index fact_name_string_length fact_name_string_slice fact_policy fact_probe_on fact_query fact_regex_counts fact_search_predicate fact_slice fact_speculating fact_terms)
 from p"facts_values.dewy" import (fact_type fact_project)
 from p"facts_compare.dewy" import (fact_compare)
-from p"facts_index_writes.dewy" import (fact_constant fact_new)
+from p"facts_index_writes.dewy" import (fact_constant fact_new fact_set_bound)
 from p"facts_index_writes.dewy" import (fact_add_projection)
 from p"facts_value_queries.dewy" import (fact_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_first fact_projection_origin)
@@ -417,6 +417,39 @@ fact_global_regex_groups=(init:TextWord):>TextWord=>$unsafe {
     if n <=? 0 or not fact_regex_call(n) or nkids(n) not=? 1 {return -1}
     fact_regex_literal_count(n)
 }
+# A regex Match from `view` (a string's byte view) satisfies `0 <= start <= end <= view.length`.
+# When `boundary` is true (search began on a UTF-8 char boundary), both endpoints are
+# valid UTF-8 char boundaries of `view`. Demand-driven, O(1) indexed writes.
+fact_match_bounds=(@s:FactState match_val:TextWord view:TextWord n:TextWord boundary:bool=true):>void=>$unsafe {
+    if match_val =? 0 or view =? 0 or s.projections.length + 5 >=? FACT_CAP {return}
+    let blen=fact_project(@s view (-1) false T_INT)
+    let start=fact_project(@s match_val intern("start") false T_INT)
+    let stop=fact_project(@s match_val intern("end") false T_INT)
+    let zero=fact_constant(@s 0)
+    let bb=fact_bound(s blen)
+    let hi=if not bb.wide and bb.hi >=? 0 {bb.hi} else {FACT_MAX}
+    let wide=bb.wide or bb.hi <? 0
+    let sb=fact_bound(s start)
+    if sb.wide or sb.lo <? 0 or (not wide and sb.hi >? hi) {
+        let lo_s=if sb.wide or sb.lo <? 0 {TextWord(0)} else {TextWord(sb.lo)}
+        let hi_s=if sb.wide {hi} else if not wide and sb.hi >? hi {hi} else {TextWord(sb.hi)}
+        fact_set_bound(@s start FactBound(lo_s hi_s wide=(sb.wide and wide)))
+    }
+    let eb=fact_bound(s stop)
+    if eb.wide or eb.lo <? 0 or (not wide and eb.hi >? hi) {
+        let lo_e=if eb.wide or eb.lo <? 0 {TextWord(0)} else {TextWord(eb.lo)}
+        let hi_e=if eb.wide {hi} else if not wide and eb.hi >? hi {hi} else {TextWord(eb.hi)}
+        fact_set_bound(@s stop FactBound(lo_e hi_e wide=(eb.wide and wide)))
+    }
+    fact_difference(@s zero start 0 n)
+    fact_difference(@s start stop 0 n)
+    fact_difference(@s stop blen 0 n)
+    fact_difference(@s start blen 0 n)
+    if boundary {
+        if fact_projection_find(s start FACT_CHAR_BOUNDARY false) <? 0 {fact_add_projection(@s FactProjection(start FACT_CHAR_BOUNDARY false view))}
+        if fact_projection_find(s stop FACT_CHAR_BOUNDARY false) <? 0 {fact_add_projection(@s FactProjection(stop FACT_CHAR_BOUNDARY false view))}
+    }
+}
 fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:FactState):>void=>$unsafe {
     if not fact_regex_call(n) {return}
     if ownership_decls.length not=? 0 {
@@ -441,6 +474,10 @@ fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:Fact
         let count=fact_project(@s values[1] intern("groups") false T_INT)
         let length=fact_clamped(@s count n)
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_ELEMENT_GROUPS false length))}
+        if values[0] not=? 0 and s.projections.length <? FACT_CAP {
+            let view=fact_byte_view(@s values[0])
+            if view not=? 0 and s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(result FACT_ELEMENT_MATCH_VIEW false view))}
+        }
         return
     }
     if nkids(n) not=? 3 or named not=? "__dewy_find" {return}
@@ -453,6 +490,16 @@ fact_regex_search_result=(n:TextWord result:TextWord values:array<int64> @s:Fact
         let payload=fact_project(@s result (-4) false t)
         let groups=fact_project(@s payload name false gt)
         if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(groups (-1) false length))}
+        if values.length >=? 1 and values[0] not=? 0 {
+            let view=fact_byte_view(@s values[0])
+            let blen=fact_project(@s view (-1) false T_INT)
+            let bounded_from=values.length <? 3 or values[2] =? 0 or fact_char_boundary(@s view blen values[2])
+            fact_match_bounds(@s payload view n bounded_from)
+            if values.length >=? 3 and values[2] not=? 0 {
+                let start=fact_project(@s payload intern("start") false T_INT)
+                fact_difference(@s values[2] start 0 n)
+            }
+        }
         return
     }
 }
@@ -611,6 +658,8 @@ fact_char_boundary=(@s:FactState view:TextWord length:TextWord at:TextWord):>boo
         let p=s.projections[pi]
         if p.selector =? FACT_BYTE_VIEW and fact_projection_find(s p.base FACT_ASCII_TEXT false) >=? 0 {return true}
     }
+    let cb=fact_projection_find(s at FACT_CHAR_BOUNDARY false)
+    if cb >=? 0 and s.projections[cb].value =? view {return true}
     let byte=fact_project(@s view at true T_U8)
     let b=fact_bound(s byte)
     if b.hi <? 0x80 or b.lo >=? 0xc0 {return true}

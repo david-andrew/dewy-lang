@@ -27,7 +27,7 @@ from p"facts_elements.dewy" import (fact_inventory)
 from p"facts_joins.dewy" import (fact_hull)
 from p"facts_library.dewy" import (fact_element_hull fact_field_args fact_library_call)
 from p"facts_probes.dewy" import (fact_probe_route)
-from p"facts_text.dewy" import (fact_regex_replace_call fact_string_call)
+from p"facts_text.dewy" import (fact_byte_view fact_match_bounds fact_regex_replace_call fact_string_call)
 from p"isolation_ops.dewy" import (isolation_children)
 from p"lower_primitives.dewy" import (call_eval_order)
 from p"nd_contracts.jo" import (fact_nd_call fact_nd_plain_store fact_nd_reads_only nd_call_entry nd_mutable_check)
@@ -75,10 +75,13 @@ let fact_key_lengths:dict<int64 FactBound>=[]
 # A regex `replace(s, r, (m) => ...)` callback's Match.groups length bound, by the callback:
 # the hull of every pattern's capture count reaching it; a dynamic pattern makes it wide.
 let fact_regex_replace_groups:dict<int64 FactBound>=[]
+# Capture index of the searched string `s` inside `replace(s, r, (m) => ...)`, or -1.
+let fact_regex_replace_views:dict<int64 int64>=[]
 fact_seed_reset=():>void=>{
     fact_key_records=[]
     if fact_key_lengths.length >? 0 {fact_key_lengths=[]}
     if fact_regex_replace_groups.length >? 0 {fact_regex_replace_groups=[]}
+    if fact_regex_replace_views.length >? 0 {fact_regex_replace_views=[]}
     fact_key_elements=[]
     fact_seed_lambdas=[]
     fact_general_forks=[]
@@ -309,7 +312,7 @@ fact_regex_replace_callback=(n:ForkWord):>ForkWord=>$unsafe {
     if tkind(gt) not=? 'array' or telem(gt) not=? T_STR {return 0}
     callback
 }
-fact_regex_replace_record=(n:ForkWord @s:FactState pattern:ForkWord):>void=>$unsafe {
+fact_regex_replace_record=(n:ForkWord @s:FactState pattern:ForkWord text:ForkWord=0):>void=>$unsafe {
     if fact_speculating not=? 0 or fact_summary_owner not=? 0 or pattern =? 0 {return}
     if fact_try_active {fact_try_aborted=true; return}
     let lam=fact_regex_replace_callback(n)
@@ -320,6 +323,21 @@ fact_regex_replace_record=(n:ForkWord @s:FactState pattern:ForkWord):>void=>$uns
     let next=if not b.wide and b.lo >=? 0 {b} else {FactBound(wide=true)}
     let held=fact_regex_replace_groups.get(f)
     fact_regex_replace_groups[f]=if held not=? none {fact_hull(held next n)} else {next}
+    if text not=? 0 {
+        let inner_s:ForkWord=-1
+        loop cap in fns.ptr[f].caps {
+            let o=int64(cap.outer)
+            let inner=int64(cap.inner)
+            if o <=? 0 or inner <=? 0 {continue}
+            if fact_type(ForkWord(locals.ptr[o].type)) not=? T_STR {continue}
+            let flags=ForkWord(locals.ptr[inner].flags)
+            if flags & LF_VALUECAP =? 0 or flags & (LF_ASSIGNED | LF_ADDR | LF_SHARED | LF_EXPOSED) not=? 0 {continue}
+            let pi=fact_binding(s PlaceIdentity('local' ForkWord(locals.ptr[o].owner) o))
+            if pi >=? 0 and s.bindings[pi].value =? text {inner_s=inner; break}
+        }
+        let held_v=fact_regex_replace_views.get(f)
+        fact_regex_replace_views[f]=if held_v =? none {inner_s} else if held_v =? inner_s {inner_s} else {-1}
+    }
 }
 # Each record describes this call's receiver; another evaluation of the call
 # hulls its bound and keeps only rows both give. O(captures).
@@ -509,17 +527,33 @@ fact_fork_seed=(f:ForkWord @s:FactState):>void=>$unsafe {
             }
         }
     }
-    if fact_regex_replace_groups.length >? 0 {
+    if fact_regex_replace_groups.length >? 0 or fact_regex_replace_views.length >? 0 {
         let gb=fact_regex_replace_groups.get(f)
-        if gb not=? none and not gb.wide and gb.lo >=? 0 and fns.ptr[f].params.length =? 1 {
+        let inner_s=fact_regex_replace_views.get(f) ?? (-1)
+        let has_g=gb not=? none and not gb.wide and gb.lo >=? 0
+        let has_v=inner_s >? 0
+        if (has_g or has_v) and fns.ptr[f].params.length =? 1 {
             let l=fns.ptr[f].params[0]
             let mt=fact_type(ForkWord(locals.ptr[l].type))
             let gt=fact_call_field_type(mt intern("groups"))
             if tkind(gt) =? 'array' and telem(gt) =? T_STR {
                 let m_val=fact_new(@s FactBound() FactTerm(type=mt))
                 fact_bind(@s PlaceIdentity('local' f l) m_val)
-                let groups=fact_project(@s m_val intern("groups") false gt)
-                if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(groups (-1) false fact_new(@s gb FactTerm(type=T_INT))))}
+                if has_g {
+                    let groups=fact_project(@s m_val intern("groups") false gt)
+                    if s.projections.length <? FACT_CAP {fact_add_projection(@s FactProjection(groups (-1) false fact_new(@s gb ?? FactBound() FactTerm(type=T_INT))))}
+                }
+                if has_v {
+                    let sp=PlaceIdentity('local' f inner_s)
+                    let si=fact_binding(s sp)
+                    let sv=if si >=? 0 {s.bindings[si].value} else {0}
+                    if sv =? 0 {
+                        sv=fact_new(@s FactBound() FactTerm(type=T_STR))
+                        fact_bind(@s sp sv)
+                    }
+                    let view=fact_byte_view(@s sv)
+                    fact_match_bounds(@s m_val view 0 true)
+                }
             }
         }
     }

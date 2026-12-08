@@ -1,0 +1,35 @@
+$runtime_checks=false
+
+extract_parts=(s:string):>string=>{
+    let re=regex(r"\d+")
+    let m=s.find(re)
+    if m is? Missing {return ""}
+    let before=s.byte_slice(0 m.start)
+    let hit=s.byte_slice(m.start m.end)
+    let after=s.byte_slice(m.end (s as array<uint8>).length)
+    let m2=s.find(re m.end)
+    let second=if m2 isnt? Missing {
+        "{s.byte_slice(m.end m2.start)}|{s.byte_slice(m2.start m2.end)}"
+    } else {""}
+    "{before}[{hit}]{after}::{second}"
+}
+
+extract_all=(s:string):>string=>{
+    let re=regex(r"\d+")
+    let parts:array<string>=[]
+    loop m in s.find_all(re) {
+        parts.push(s.byte_slice(m.start m.end))
+    }
+    let ms=s.find_all(re)
+    let first=if ms.length >? 0 {s.byte_slice(ms[0].start ms[0].end)} else {""}
+    let echoed=s.replace(re (m:Match):>string=>"<{s.byte_slice(m.start m.end)}>")
+    "{parts.join(",")}|{first}|{echoed}"
+}
+
+main=():>void=>{
+    let lit="café 123 🎉"
+    let ml=lit.find(regex(r"\d+"))
+    if ml isnt? Missing {printl(lit.byte_slice(ml.start ml.end))}
+    printl(extract_parts("café 123 🎉 456 日本語"))
+    printl(extract_all("café 12 🎉 345 日本語"))
+}
