@@ -418,27 +418,49 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
         head.push(d)
         return 0
     }
-    if nodes.ptr[it].kind =? 'range' and has_flag(it NF_STEP) and files[pos_file(pos)].is_dewy {
+    if nodes.ptr[it].kind =? 'range' and has_flag(it NF_STEP) and nodes.ptr[it].b not=? 0 and files[pos_file(pos)].is_dewy {
         let rpos=nodes.ptr[it].pos
-        if nodes.ptr[it].b =? 0 {
-            let args:array<int64>=[LoopWord(nodes.ptr[it].a) LoopWord(nodes.ptr[it].c)]
-            it=lx_call("__dewy_open_range_iter" args rpos)
-        }
-        else {
-            let rargs:array<int64>=[LoopWord(nodes.ptr[it].a) LoopWord(nodes.ptr[it].c) LoopWord(nodes.ptr[it].b) lx_bool(true rpos) lx_bool(has_flag(it NF_INCLUSIVE) rpos)]
-            let rv=lx_call("__dewy_range" rargs rpos)
-            it=lx_call("__dewy_iter" [rv] rpos)
-        }
+        let rargs:array<int64>=[LoopWord(nodes.ptr[it].a) LoopWord(nodes.ptr[it].c) LoopWord(nodes.ptr[it].b) lx_bool(true rpos) lx_bool(has_flag(it NF_INCLUSIVE) rpos)]
+        let rv=lx_call("__dewy_range" rargs rpos)
+        it=lx_call("__dewy_iter" [rv] rpos)
     }
     if nodes.ptr[it].kind =? 'range' {
-        if has_flag(it NF_STEP) {fatal(nodes.ptr[it].pos "stepped ranges are only supported in single loops for now")}
+        let stepped=has_flag(it NF_STEP)
+        if stepped and not files[pos_file(pos)].is_dewy {fatal(nodes.ptr[it].pos "stepped ranges are only supported in single loops for now")}
         let cur="$range{id}"
         let end_name="$range_end{id}"
+        let sec_name="$range_sec{id}"
+        let step_name="$range_step{id}"
         # (`i in [0..xs.length) and x in xs`: i counts in the range's element
         # type, as in a single loop. A literal start has no effect to order,
         # so the end is evaluated first and the counter takes its type.)
-        let end_typed=nodes.ptr[it].b not=? 0 and files[pos_file(pos)].is_dewy and nodes.ptr[LoopWord(nodes.ptr[it].a)].kind =? 'int_lit'
-        if end_typed {
+        let end_typed=not stepped and nodes.ptr[it].b not=? 0 and files[pos_file(pos)].is_dewy and nodes.ptr[LoopWord(nodes.ptr[it].a)].kind =? 'int_lit'
+        if stepped {
+            let fa=LoopWord(nodes.ptr[it].a)
+            let fc=LoopWord(nodes.ptr[it].c)
+            let la=nodes.ptr[fa].kind =? 'int_lit'
+            let lc=nodes.ptr[fc].kind =? 'int_lit'
+            if la and not lc {
+                setup.push(lx_let(intern(sec_name) fc pos))
+                setup.push(lx_typed_let(intern(cur) lx_type_of_local(sec_name pos) fa pos))
+            }
+            else if lc and not la {
+                setup.push(lx_let(intern(cur) fa pos))
+                setup.push(lx_typed_let(intern(sec_name) lx_type_of_local(cur pos) fc pos))
+            }
+            else {
+                setup.push(lx_let(intern(cur) fa pos))
+                setup.push(lx_let(intern(sec_name) fc pos))
+            }
+            let smsg=mk('str_lit' pos)
+            nodes.ptr[smsg].op_ext=node_with_sval(nodes.ptr[smsg].op_ext (int32<overflow='wrap'>(intern("range step must be nonzero"))))
+            let sargs:array<int64>=[lx_bin('ne' lx_ident(sec_name pos) lx_ident(cur pos) pos) smsg]
+            let schk=lx_call("$dewy_range_exhausted" sargs pos)
+            nodes.ptr[schk].op_ext=node_with_aux2(nodes.ptr[schk].op_ext (int32<overflow='wrap'>(RANGE_EXHAUSTION)))
+            setup.push(lx_expr_stmt(schk pos))
+            setup.push(lx_let(intern(step_name) lx_bin('minus' lx_ident(sec_name pos) lx_ident(cur pos) pos) pos))
+        }
+        else if end_typed {
             setup.push(lx_let(intern(end_name) LoopWord(nodes.ptr[it].b) pos))
             setup.push(lx_typed_let(intern(cur) lx_type_of_local(end_name pos) LoopWord(nodes.ptr[it].a) pos))
         }
@@ -477,13 +499,14 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
             setup.push(lx_let(intern(wrapped) lx_bool(false pos) pos))
             let message=mk('str_lit' pos)
             nodes.ptr[message].op_ext=node_with_sval(nodes.ptr[message].op_ext (int32<overflow='wrap'>(intern("range exhausted its integer type"))))
-            head.push(lx_expr_stmt(lx_range_exhausted(lx_not(lx_ident(wrapped pos) pos) message LoopWord(nodes.ptr[it].a) pos) pos))
+            let meta=if stepped {lx_ident(cur pos)} else {LoopWord(nodes.ptr[it].a)}
+            head.push(lx_expr_stmt(lx_range_exhausted(lx_not(lx_ident(wrapped pos) pos) message meta pos) pos))
             head.push(lx_let(v lx_ident(cur pos) pos))
-            let left=lx_ident(cur pos)
-            let max_args:array<int64>=[lx_ident(cur pos)]
-            let last=lx_bin('eq' left lx_call("$dewy_range_max" max_args pos) pos)
+            let max_args:array<int64>=if stepped {[lx_ident(cur pos) lx_ident(step_name pos)]} else {[lx_ident(cur pos)]}
+            let last=lx_call("$dewy_range_max" max_args pos)
+            let delta=if stepped {lx_ident(step_name pos)} else {lx_int(1 pos)}
             tail.push(lx_assign(lx_ident(wrapped pos) 'assign' last pos))
-            tail.push(lx_if(lx_not(lx_ident(wrapped pos) pos) lx_assign(lx_ident(cur pos) 'pluseq' lx_int(1 pos) pos) pos))
+            tail.push(lx_if(lx_not(lx_ident(wrapped pos) pos) lx_assign(lx_ident(cur pos) 'pluseq' delta pos) pos))
             return 0
         }
         let first_name="$range_first{id}"
@@ -515,11 +538,12 @@ lx_binder=(t:LoopWord tag:string @setup:array<int64> @head:array<int64> @tail:ar
         else {
             let message=mk('str_lit' pos)
             nodes.ptr[message].op_ext=node_with_sval(nodes.ptr[message].op_ext (int32<overflow='wrap'>(intern("range exhausted its integer type"))))
-            let left=lx_ident(cur pos)
-            let max_args:array<int64>=[lx_ident(cur pos)]
-            let last=lx_bin('eq' left lx_call("$dewy_range_max" max_args pos) pos)
-            steps.push(lx_expr_stmt(lx_range_exhausted(lx_not(last pos) message LoopWord(nodes.ptr[it].a) pos) pos))
-            steps.push(lx_assign(lx_ident(cur pos) 'pluseq' lx_int(1 pos) pos))
+            let max_args:array<int64>=if stepped {[lx_ident(cur pos) lx_ident(step_name pos)]} else {[lx_ident(cur pos)]}
+            let last=lx_call("$dewy_range_max" max_args pos)
+            let meta=if stepped {lx_ident(cur pos)} else {LoopWord(nodes.ptr[it].a)}
+            let delta=if stepped {lx_ident(step_name pos)} else {lx_int(1 pos)}
+            steps.push(lx_expr_stmt(lx_range_exhausted(lx_not(last pos) message meta pos) pos))
+            steps.push(lx_assign(lx_ident(cur pos) 'pluseq' delta pos))
             head.push(lx_if(lx_not(lx_ident(first_name pos) pos) lx_block(steps pos) pos))
         }
         head.push(lx_assign(lx_ident(first_name pos) 'assign' lx_bool(false pos) pos))

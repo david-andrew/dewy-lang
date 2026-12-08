@@ -39,6 +39,133 @@ stable_loop_index=(l:IndexWord):>bool=>$unsafe {
     let fl=IndexWord(locals.ptr[l].flags)
     fl & (LF_ASSIGNED | LF_ALIAS | LF_CAPTURE | LF_BYREF | LF_ADDR) =? 0 and not is_shared(l)
 }
+# Side-effect-free check for leading break guards of an open range loop. O(budget).
+open_range_pure=(e:IndexWord @budget:IndexWord):>bool=>$unsafe {
+    if e <=? 0 {return true}
+    if budget <=? 0 {return false}
+    budget -= 1
+    let k=nodes.ptr[e].kind
+    if k =? 'int_lit' or k =? 'bool_lit' or k =? 'ident' {return true}
+    if k =? 'field' or k =? 'not_' or k =? 'unary' {return open_range_pure(IndexWord(nodes.ptr[e].a) @budget)}
+    if k =? 'conv' {
+        let a=IndexWord(nodes.ptr[e].a)
+        let st=prune(ntype(a))
+        let tt=prune(ntype(e))
+        return types.ptr[st].kind =? 'int_' and types.ptr[tt].kind =? 'int_' and (tt =? T_MATH_INT or st not=? T_MATH_INT and IndexWord(types.ptr[st].bits) <=? IndexWord(types.ptr[tt].bits) and (types.ptr[st].sign =? types.ptr[tt].sign or not types.ptr[st].sign and IndexWord(types.ptr[st].bits) <? IndexWord(types.ptr[tt].bits))) and open_range_pure(a @budget)
+    }
+    if k =? 'and_' or k =? 'or_' {return open_range_pure(IndexWord(nodes.ptr[e].a) @budget) and open_range_pure(IndexWord(nodes.ptr[e].b) @budget)}
+    if k =? 'binary' {
+        let op=cx_token(node_op(nodes.ptr[e].op_ext))
+        if op not=? 'lt' and op not=? 'le' and op not=? 'gt' and op not=? 'ge' and op not=? 'eq' and op not=? 'ne' {return false}
+        return open_range_pure(IndexWord(nodes.ptr[e].a) @budget) and open_range_pure(IndexWord(nodes.ptr[e].b) @budget)
+    }
+    if k =? 'intrinsic' and (nodes.ptr[e].aux as IN) =? IN.len and nkids(e) =? 1 {
+        return open_range_pure(kid(e 0) @budget)
+    }
+    if k =? 'call' and nodes.ptr[e].aux =? 0 and nodes.ptr[e].sym >? 0 and nkids(e) =? 1 {
+        let d=IndexWord(fns.ptr[IndexWord(nodes.ptr[e].sym)].decl)
+        if d >? 0 and pos_in_lib(nodes.ptr[d].pos) and name_of(IndexWord(nodes.ptr[d].name)) =? "__dewy_string_length" {
+            return open_range_pure(kid(e 0) @budget)
+        }
+    }
+    false
+}
+# Unwrap value-preserving integer widenings on an operand of a comparison.
+open_range_unwrap=(e0:IndexWord):>IndexWord=>$unsafe {
+    let e=e0
+    loop e >? 0 and nodes.ptr[e].kind =? 'conv' and nodes.ptr[e].aux =? int32(int64(CV.int_)) {
+        let a=IndexWord(nodes.ptr[e].a)
+        let st=prune(ntype(a))
+        let tt=prune(ntype(e))
+        if types.ptr[st].kind not=? 'int_' or types.ptr[tt].kind not=? 'int_' {break}
+        if tt not=? T_MATH_INT and (st =? T_MATH_INT or IndexWord(types.ptr[st].bits) >? IndexWord(types.ptr[tt].bits) or (types.ptr[st].sign not=? types.ptr[tt].sign and (types.ptr[st].sign or IndexWord(types.ptr[st].bits) >=? IndexWord(types.ptr[tt].bits)))) {break}
+        e=a
+    }
+    e
+}
+open_range_fits_hi=(st:IndexWord t:IndexWord):>bool=>$unsafe {
+    if types.ptr[st].kind not=? 'int_' or st =? T_MATH_INT {return false}
+    let sh=if types.ptr[st].sign {IndexWord(types.ptr[st].bits) - 1} else {IndexWord(types.ptr[st].bits)}
+    let th=if types.ptr[t].sign {IndexWord(types.ptr[t].bits) - 1} else {IndexWord(types.ptr[t].bits)}
+    sh <=? th
+}
+open_range_fits_lo=(st:IndexWord t:IndexWord):>bool=>$unsafe {
+    if types.ptr[st].kind not=? 'int_' or st =? T_MATH_INT {return false}
+    if not types.ptr[st].sign {return true}
+    if not types.ptr[t].sign {return false}
+    IndexWord(types.ptr[st].bits) <=? IndexWord(types.ptr[t].bits)
+}
+# Leading break-guard bounds on loop counter l (type t): bit 1 = upper bound <= t.max,
+# bit 2 = lower bound >= t.min. `keep` is true when cond must hold to stay in the loop.
+open_range_cond_bits=(c0:IndexWord keep0:bool l:IndexWord t:IndexWord):>IndexWord=>$unsafe {
+    let c=c0
+    let keep=keep0
+    loop c >? 0 and nodes.ptr[c].kind =? 'not_' {
+        c=IndexWord(nodes.ptr[c].a)
+        keep=not keep
+    }
+    if c <=? 0 {return 0}
+    let k=nodes.ptr[c].kind
+    if keep and k =? 'and_' {
+        return open_range_cond_bits(IndexWord(nodes.ptr[c].a) true l t) | open_range_cond_bits(IndexWord(nodes.ptr[c].b) true l t)
+    }
+    if not keep and k =? 'or_' {
+        return open_range_cond_bits(IndexWord(nodes.ptr[c].a) false l t) | open_range_cond_bits(IndexWord(nodes.ptr[c].b) false l t)
+    }
+    if k not=? 'binary' or nodes.ptr[c].aux not=? 0 {return 0}
+    let op=cx_token(node_op(nodes.ptr[c].op_ext))
+    if not keep {
+        if op =? 'ge' {op='lt'}
+        else if op =? 'gt' {op='le'}
+        else if op =? 'le' {op='gt'}
+        else if op =? 'lt' {op='ge'}
+        else {return 0}
+    }
+    let la=open_range_unwrap(IndexWord(nodes.ptr[c].a))
+    let rb=open_range_unwrap(IndexWord(nodes.ptr[c].b))
+    let is_l_a=nodes.ptr[la].kind =? 'ident' and nodes.ptr[la].aux =? int32(1) and IndexWord(nodes.ptr[la].sym) =? l
+    let is_l_b=nodes.ptr[rb].kind =? 'ident' and nodes.ptr[rb].aux =? int32(1) and IndexWord(nodes.ptr[rb].sym) =? l
+    if is_l_a =? is_l_b {return 0}
+    let other=if is_l_a {rb} else {la}
+    let st=prune(ntype(other))
+    if is_l_a {
+        if (op =? 'lt' or op =? 'le') and open_range_fits_hi(st t) {return 1}
+        if (op =? 'gt' or op =? 'ge') and open_range_fits_lo(st t) {return 2}
+    }
+    else {
+        if (op =? 'gt' or op =? 'ge') and open_range_fits_hi(st t) {return 1}
+        if (op =? 'lt' or op =? 'le') and open_range_fits_lo(st t) {return 2}
+    }
+    0
+}
+# Whether an open fixed-width range loop s starts with pure break guards that
+# bound its counter within its integer type (bit 1: upper bound, bit 2: lower bound).
+# O(leading guards).
+open_range_head_bound=(s:IndexWord):>IndexWord=>$unsafe {
+    if s <=? 0 or nodes.ptr[s].kind not=? 'for_' or nodes.ptr[s].aux not=? 0 {return 0}
+    let it=IndexWord(nodes.ptr[s].a)
+    if it <=? 0 or nodes.ptr[it].kind not=? 'range' or nodes.ptr[it].b not=? 0 {return 0}
+    let l=IndexWord(nodes.ptr[s].sym)
+    if l <=? 0 or not stable_loop_index(l) {return 0}
+    let t=prune(IndexWord(locals.ptr[l].type))
+    if types.ptr[t].kind not=? 'int_' or t =? T_MATH_INT {return 0}
+    let body=IndexWord(nodes.ptr[s].b)
+    if body <=? 0 or nodes.ptr[body].kind not=? 'block' {return 0}
+    let bits:IndexWord=0
+    let nb=nkids(body)
+    loop i in [0..nb) {
+        let st=kid(body i)
+        if nodes.ptr[st].kind not=? 'if_' or nodes.ptr[st].c not=? 0 {break}
+        let exit=IndexWord(nodes.ptr[st].b)
+        if exit >? 0 and nodes.ptr[exit].kind =? 'block' and nkids(exit) =? 1 {exit=kid(exit 0)}
+        if exit <=? 0 or nodes.ptr[exit].kind not=? 'break_' or nodes.ptr[exit].ival not=? 0 or nodes.ptr[exit].name not=? 0 {break}
+        let cond=IndexWord(nodes.ptr[st].a)
+        let budget:IndexWord=32
+        if not open_range_pure(cond @budget) {break}
+        bits = bits | open_range_cond_bits(cond false l t)
+    }
+    bits
+}
 # e is an integer expression that is never negative
 # The step-1 int/int64 boundary changes semantic type but preserves every bit
 # and value. Existing index/length proofs can look through just that boundary.

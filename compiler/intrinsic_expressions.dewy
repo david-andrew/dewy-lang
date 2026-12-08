@@ -225,13 +225,45 @@ ir_finish=(n:int64 r:int64):>int64=>$unsafe {
 
 ir_range_max=(n:int64 args0:array<int64>):>int64=>$unsafe {
     if n <? -999999 {return ir_range_max(0 args0)}
-        let t=representation_type(check_expr(args0[0] 0))
-        let bits=IntrinsicExpressionsWord(types.ptr[t].bits)
-        let value:IntrinsicExpressionsWord=if bits =? 64 {-1} else {(IntrinsicExpressionsWord(1) << bits) - 1}
-        if types.ptr[t].sign {value=IntrinsicExpressionsWord(uint64<overflow='wrap'>(value) >> 1)}
-        nodes[n] = Node(kind = 'int_lit' pos = nodes.ptr[n].pos type = int32<overflow='wrap'>(t) ival = value flags = int32<overflow='wrap'>(NF_CHECKED))
-        if not types.ptr[t].sign and value <? 0 {add_flag(n NF_U64)}
-        return t
+    let pos=nodes.ptr[n].pos
+    let t=representation_type(check_expr(args0[0] 0))
+    let cur=last_checked
+    if t =? T_MATH_INT {
+        nodes[n] = Node(kind = 'bool_lit' pos = pos type = int32<overflow='wrap'>(T_BOOL) ival = 0 flags = int32<overflow='wrap'>(NF_CHECKED))
+        return T_BOOL
+    }
+    let bits=IntrinsicExpressionsWord(types.ptr[t].bits)
+    let maxv:IntrinsicExpressionsWord=if bits =? 64 {-1} else {(IntrinsicExpressionsWord(1) << bits) - 1}
+    if types.ptr[t].sign {maxv=IntrinsicExpressionsWord(uint64<overflow='wrap'>(maxv) >> 1)}
+    let hi=mk('int_lit' pos)
+    nodes[hi] = Node(kind = 'int_lit' pos = pos type = int32<overflow='wrap'>(t) ival = maxv flags = int32<overflow='wrap'>(NF_CHECKED))
+    if not types.ptr[t].sign and maxv <? 0 {add_flag(hi NF_U64)}
+    add_flag(cur NF_CHECKED)
+    if args0.length =? 1 {
+        nodes[n] = nodes.ptr[bc_bin('eq' cur hi pos)]
+        return check_expr(n T_BOOL)
+    }
+    check_expr(args0[1] t);
+    let step=last_checked
+    add_flag(step NF_CHECKED)
+    if not types.ptr[t].sign {
+        nodes[n] = nodes.ptr[bc_bin('gt' cur bc_bin('minus' hi step pos) pos)]
+        return check_expr(n T_BOOL)
+    }
+    let minv:IntrinsicExpressionsWord=if bits =? 64 {int64.min} else {-(IntrinsicExpressionsWord(1) << (bits - 1))}
+    let lo=mk('int_lit' pos)
+    nodes[lo] = Node(kind = 'int_lit' pos = pos type = int32<overflow='wrap'>(t) ival = minv flags = int32<overflow='wrap'>(NF_CHECKED))
+    let zero=mk('int_lit' pos)
+    nodes[zero] = Node(kind = 'int_lit' pos = pos type = int32<overflow='wrap'>(t) ival = 0 flags = int32<overflow='wrap'>(NF_CHECKED))
+    let cond=bc_bin('gt' clone(step) zero pos)
+    let up_test=bc_bin('gt' clone(cur) bc_bin('minus' hi clone(step) pos) pos)
+    let dn_test=bc_bin('lt' cur bc_bin('minus' lo step pos) pos)
+    let br=mk('if_' pos)
+    nodes[br].a = int32<overflow='wrap'>(cond)
+    nodes[br].b = int32<overflow='wrap'>(bc_block([bc_stmt(up_test pos)] pos))
+    nodes[br].c = int32<overflow='wrap'>(bc_block([bc_stmt(dn_test pos)] pos))
+    nodes[n] = nodes.ptr[br]
+    return check_expr(n T_BOOL)
 }
 
 ir_arrdata=(n:int64 args:array<int64> nargs:int64 permute:bool):>int64=>$unsafe {
@@ -295,12 +327,19 @@ ir_assert_like=(n:int64 id:int64 args0:array<int64> nargs0:int64):>int64=>$unsaf
     let nargs=nargs0
     if id =? int64(IN.assert) or id =? int64(IN.runtime_assert) {
         if node_aux2(nodes.ptr[n].op_ext) =? int32<overflow='wrap'>(RANGE_EXHAUSTION) {
-            let t=representation_type(arg_type(args 2 0))
-            let initial=integer_constant(args[2])
-            nodes[n].ival = (if is_int(t) and types.ptr[t].bits =? 64 and initial[0] and (types.ptr[t].sign or initial[1] >=? 0) and initial[1] >=? -72057594037927936 and initial[1] <=? 72057594037927936 {1} else {0})
-            args=[args[0] args[1]]
-            set_list(n args)
-            nargs=2
+            if nargs >=? 3 {
+                let t=representation_type(arg_type(args 2 0))
+                if t =? T_MATH_INT {
+                    nodes[n] = Node(kind = 'block' pos = nodes.ptr[n].pos type = int32<overflow='wrap'>(T_VOID) flags = int32<overflow='wrap'>(NF_CHECKED))
+                    return T_VOID
+                }
+                let initial=integer_constant(args[2])
+                nodes[n].ival = (if is_int(t) and types.ptr[t].bits =? 64 and initial[0] and (types.ptr[t].sign or initial[1] >=? 0) and initial[1] >=? -72057594037927936 and initial[1] <=? 72057594037927936 {1} else {0})
+                args=[args[0] args[1]]
+                set_list(n args)
+                nargs=2
+            }
+            else {nodes[n].ival = 0}
             if not fact_range_assumed(n) {fact_requests.push(FactRequest(n IntrinsicExpressionsWord(ctxs.ptr[cx].inst)))}
         }
         nargs_check(n nargs 1 2 "assert")
