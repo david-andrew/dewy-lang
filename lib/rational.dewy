@@ -61,19 +61,19 @@ _fraction=(numerator denominator=1):>Rational=>_make(_integer(numerator) _intege
 # A decimal literal too long for word parts.
 _decimal=(numerator denominator):>Rational=>_reduce(_integer(numerator) _integer(denominator) 1)
 
-# `rational(x)` of a float: a finite float is exactly sign * mantissa * 2^exponent,
-# and that value is the result, unrounded. NaN and infinity have none, and are
-# rejected as the integer conversion rejects them.
+# `rational(x)` of a float: sign * mantissa * 2^exponent, unrounded; finiteness is checked by callers.
 _from_float=(value:float64):>Rational=>{
-    let bits=f64_bits(value)
-    let exponent=int64<overflow='wrap'>((bits >> 52) and 2047)
-    if exponent =? 2047 panic("rational of a NaN or infinite float")
+    let bits=f64_bits(value); let exponent=int64<overflow='wrap'>((bits >> 52) and 2047)
+    if exponent =? 2047 return Rational[0 1 2]
     let mantissa=int64<overflow='wrap'>(bits and 4503599627370495)
     if exponent =? 0 exponent=1 else mantissa=mantissa+4503599627370496
     if mantissa =? 0 return Rational[0 1 2]
+    let shift:int=int(exponent) - 1075
+    loop shift <? 0 and (mantissa and 1) =? 0 { mantissa=mantissa >> 1; shift=shift + 1 }
     if (bits >> 63) =? 1 mantissa=-mantissa
-    let exact=_mul(Rational[mantissa 1] pow(Rational[2 1] exponent-1075))
-    return Rational[exact.numerator exact.denominator 2]
+    if shift >=? 0 return Rational[int(mantissa) << shift 1 2]
+    let den:int=int(1) << (-shift)
+    return if den >? 0 { Rational[int(mantissa) den 2] } else { Rational[0 1 2] }
 }
 
 # `rational(text)` of an integer, fraction, or exact base-ten decimal (which

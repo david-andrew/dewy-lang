@@ -7,7 +7,7 @@ from p"expression_types.dewy" import (ntype)
 from p"@lib/core/rt.jo" import (__str_slice)
 from p"checked_eval.dewy" import (cx_token_values)
 from p"ast.jo" import (NF_GLOBAL has_flag kid kids nkids nodes)
-from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx fns lib_dir locals target_arm64 target_wasm)
+from p"check.jo" import (FK_LAMBDA LF_ADDR LF_ALIAS LF_BYREF LF_CAPTURE LF_CAPTURED LF_ELEMALIAS LF_SOAELEM LF_VALUEITER ctxs cx float_int_demanded fns lib_dir locals target_arm64 target_wasm)
 from p"checker_value_protocols.dewy" import (record_value_member)
 from p"checker_tokens.dewy" import (Tok)
 from p"directives.jo" import (dir_floats_any dir_name_no_inf dir_name_no_nan dir_scopes dir_value)
@@ -19,7 +19,7 @@ from p"facts.jo" import (fact_retry_owner FactState fact_owner fact_speculating)
 from p"facts_values.dewy" import (fact_domain fact_type)
 from p"facts_compare.dewy" import (fact_open_endpoint)
 from p"facts_value_queries.dewy" import (fact_bound)
-from p"floats.jo" import (FF_ENTER FF_ENTER_INF FF_INF FF_MAX FF_NAN FK_EACH FK_ELEMENT FK_KEY FR ff_assume ff_callers ff_checks ff_checks_any ff_conversions ff_direct ff_env ff_files ff_fn ff_indirect ff_int_proven ff_integer_bounds ff_keys ff_operands ff_owners ff_probe ff_probing ff_ranged ff_ranging float_keys float_keys_any key_float_types)
+from p"floats.jo" import (FF_ENTER FF_ENTER_INF FF_INF FF_MAX FF_NAN FF_RATIONAL FK_EACH FK_ELEMENT FK_KEY FR ff_assume ff_callers ff_checks ff_checks_any ff_conversions ff_direct ff_env ff_files ff_fn ff_indirect ff_int_proven ff_integer_bounds ff_keys ff_operands ff_owners ff_probe ff_probing ff_ranged ff_ranging float_keys float_keys_any key_float_types)
 from p"ir.jo" import (VF VI VS)
 from p"ir_builders.dewy" import (e_addi e_bin e_fconst e_iconst e_mov e_un emit vreg)
 from p"isolation_ops.dewy" import (isolation_children)
@@ -277,6 +277,28 @@ floats_notes_reset=():>void=>{
 # expr.jo: a float converted to an integer in the function being checked
 ff_note_conversion=():>void=>{
     if cx >=? 0 {ff_conversions[FloatWord(ctxs[cx].inst)]=true}
+}
+# `rational(f)` of a float32/float64 (lib/prelude/fractions.dewy): finite floats convert
+# to their exact binary ratio; NaN and infinity are an obligation, matching `int(float)`.
+ff_rational_float_call=(n:FloatWord):>bool=>$unsafe {
+    if n <=? 0 or nodes.ptr[n].kind not=? 'call' or nodes.ptr[n].sym <=? 0 or nkids(n) not=? 1 {return false}
+    let f=FloatWord(nodes.ptr[n].sym)
+    let decl=FloatWord(fns.ptr[f].decl)
+    if decl <=? 0 or not pos_in_lib(nodes.ptr[decl].pos) {return false}
+    if name_of(FloatWord(nodes.ptr[decl].name)) not=? "rational" {return false}
+    if not bundled_rational_type(prune(FloatWord(fns.ptr[f].ret))) {return false}
+    is_float(quantity_base(prune(ntype(kid(n 0)))))
+}
+ff_note_rational_float=(n:FloatWord f:FloatWord decl:FloatWord):>void=>$unsafe {
+    if decl <=? 0 or not pos_in_lib(nodes.ptr[decl].pos) {return}
+    if name_of(FloatWord(nodes.ptr[decl].name)) not=? "rational" {return}
+    if not bundled_rational_type(prune(FloatWord(fns.ptr[f].ret))) {return}
+    if nkids(n) not=? 1 or not is_float(quantity_base(prune(ntype(kid(n 0))))) {return}
+    if dewy_at(nodes.ptr[n].pos) and not pos_in_lib(nodes.ptr[n].pos) {
+        ff_note_conversion()
+        let demanded=@float_int_demanded
+        demanded=true
+    }
 }
 # expr.jo, a direct call of f from the function being checked: its caller is walked when f's body
 # has a float policy and takes a float
@@ -809,6 +831,16 @@ ff_eval_node=(n:FloatWord):>FR=>$unsafe {
         ff_eval(FloatWord(nodes.ptr[n].a));
         let f=FloatWord(nodes.ptr[n].sym)
         let decl=FloatWord(fns.ptr[f].decl)
+        if ff_rational_float_call(n) {
+            let c=kid(n 0)
+            let x=args[0]
+            let proven=not x.nan and not ff_may_inf(x)
+            if ff_probing {ff_probe[n]=(ff_probe.get(n) ?? true) and proven}
+            else if not proven and ff_conversions.has(ff_fn) and dewy_at(nodes.ptr[n].pos) and dir_panics_demanded() {
+                ff_rational_obligation(n c x)
+            }
+            return ff_top()
+        }
         # A direct call proves the properties its callee's float policy requires.
         let scope=ff_scope_decl(decl f)
         if decl >? 0 and fns.ptr[f].kind not=? int32(FK_LAMBDA) and scope not=? 0 {
@@ -1502,6 +1534,29 @@ ff_int_obligation=(n:FloatWord to:FloatWord x:FR):>void=>$unsafe {
     if text not=? "" and not is_call and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
     fatal(nodes.ptr[n].pos claim);
 }
+# An unproven `rational(float)` conversion: NaN and infinity have no exact fraction.
+ff_rational_obligation=(n:FloatWord operand:FloatWord x:FR):>void=>$unsafe {
+    let text=wit_text(operand)
+    let shown=if text not=? "" {"`{text}`"} else {ff_shown(operand)}
+    let may_nan=x.nan
+    let may_inf=ff_may_inf(x)
+    let could=if may_nan and may_inf {"NaN or infinite"} else if may_nan {"NaN"} else {"infinite"}
+    let claim="cannot prove {shown} fits in rational: it could be {could}"
+    if dir_defer(n claim true) {
+        effect_panic_note(ff_fn n claim);
+        ff_checks[operand]=(ff_checks.get(operand) ?? 0) | FF_RATIONAL
+        ff_checks_any=true
+        return
+    }
+    let is_call=text not=? "" and wit_evaluates_call(operand)
+    let name=if is_call {"v"} else if text not=? "" {text} else {"x"}
+    let guard=if may_nan and not may_inf {"not is_nan({name})"} else {"is_finite({name})"}
+    if is_call {err_notes.push([(-1) "help: bind it first (`let v = {text}`), then check `if {guard} …` and convert `v`"])}
+    else if text not=? "" {err_notes.push([(-1) "help: check it first (`if {guard} …`)"])}
+    else {err_notes.push([(-1) "help: bind it to `x` first and check `if {guard} …`"])}
+    if text not=? "" and not is_call and not wit_forbids_panics(ff_fn) {err_notes.push([(-1) "help: or stop the program when it fails: `$runtime_assert {guard}`"])}
+    fatal(nodes.ptr[n].pos claim);
+}
 # After checking: walk the functions in `$no_nan`/`$no_inf` scopes, and those
 # converting a float to an integer where obligations are demanded.
 floats_after_facts=():>void=>$unsafe {
@@ -1663,6 +1718,13 @@ float_check=(e:FloatWord v:FloatWord t:FloatWord):>void=>$unsafe {
         iff(e_bin('and_' VI e_bin('feq' ty v v) e_bin('fne' ty d d)));
         let message=if kinds & FF_ENTER_INF not=? 0 {"an infinity entered `$no_inf`"} else {"produced an infinity under `$no_inf`"}
         e_call_nr(rt("__assert_fail") [e_daddr(str_data(message)) e_daddr(loc_data(nodes.ptr[e].pos))] (-1));
+        endc();
+    }
+    if kinds & FF_RATIONAL not=? 0 {
+        let w=if ty =? VS {e_un('f2f' VF v)} else {v}
+        let d=e_bin('fsub' VF w w)
+        iff(e_bin('fne' VF d d));
+        e_call_nr(rt("__float_int_fail") [w e_daddr(str_data("rational")) e_daddr(loc_data(nodes.ptr[e].pos))] (-1));
         endc();
     }
 }
