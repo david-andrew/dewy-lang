@@ -27,7 +27,7 @@ from p"facts_arrays.dewy" import (fact_array_call)
 from p"facts_maps.dewy" import (fact_map_call)
 from p"facts_pools.dewy" import (fact_pool_call)
 from p"facts_progress.dewy" import (fact_progress_strip)
-from p"util.jo" import (files intern lib_root name_of pos_file pos_in_lib)
+from p"util.jo" import (files intern name_of pos_file pos_in_lib)
 from p"util_ops.dewy" import (util_name_find)
 from p"source_queries.dewy" import (pos_str)
 from p"refine.jo" import (str_sets)
@@ -904,37 +904,85 @@ panic_host_opted=(n:int64):>bool=>$unsafe {
     }
     return false
 }
+# A user-facing method name when the compiler lowered a user call to a `__*` helper.
+effect_user_method_name=(name:string):>string=>{
+    if name =? "__dewy_insert" {return "insert"}
+    if name =? "__dewy_find" {return "find"}
+    if name =? "__dewy_rfind" {return "rfind"}
+    if name =? "__dewy_index_of" {return "index_of"}
+    if name =? "__dewy_keys" {return "keys"}
+    if name =? "__dewy_set_take_last" or name =? "__bit_pop" {return "pop"}
+    if starts_with(name "__eaf_") {return remove_prefix(name "__eaf_")}
+    ""
+}
+# A user-facing construct description for compiler-internal `__*` runtime helpers.
+effect_construct_name=(name:string):>string=>{
+    if name =? "__array2_rows" {return "stacking array rows"}
+    if name =? "__array_stack" {return "stacking arrays"}
+    if name =? "__dewy_open_range_value" or name =? "__dewy_open_range_iter" {return "open range"}
+    if name =? "__dewy_range" or name =? "__dewy_range_tail" or name =? "__dewy_range_iter" or name =? "__dewy_range_value" or name =? "__dewy_range_indices" {return "range iteration"}
+    if name =? "__dewy_pick_slice" or name =? "__dewy_put_slice" or name =? "__dewy_slice_range" or name =? "__dewy_string_slice" or name =? "__dewy_byte_slice" or name =? "__nd_slice_set" {return "slicing"}
+    if name =? "__dewy_string_index" {return "string indexing"}
+    if name =? "__dewy_power" or name =? "__dewy_policy_power" or name =? "__negative_integer_power" {return "exponentiation"}
+    if name =? "__dewy_policy_abs" {return "absolute value"}
+    if name =? "__dewy_read_u64" or name =? "__dewy_read_u32" or name =? "__dewy_read_u16" or name =? "__dewy_read_out" {return "reading bytes"}
+    if name =? "__unpack2" or name =? "__unpack3" or name =? "__unpack4" {return "unpacking"}
+    if name =? "__pick_mask" or name =? "__put_mask" or name =? "__nd_mask_pick" or name =? "__nd_mask_set" {return "mask indexing"}
+    if name =? "__put_indices" {return "index assignment"}
+    if name =? "__map_entry_present" or name =? "__map_add" {return "dictionary update"}
+    if name =? "__pool_index" {return "pool indexing"}
+    if name =? "__shape_rank" or name =? "__shape_check" or name =? "__shape_value" or name =? "__nd_1d" {return "array shape check"}
+    if name =? "__lshift__" or name =? "__rshift__" {return "bit shift"}
+    if name =? "__arr_bytes_check" {return "array allocation"}
+    if starts_with(name "__") {return "this operation"}
+    ""
+}
+effect_is_internal=(f:PanicWord):>bool=>$unsafe {
+    let name=effect_name(f)
+    starts_with(name "__") and (effect_user_method_name(name) as array<uint8>).length =? 0
+}
 # A function's name as a program writes it (`xs.insert` reaches `__dewy_insert`).
 effect_shown_name=(f:PanicWord):>string=>$unsafe {
     let name=effect_name(f)
-    if name =? "__array2_rows" {return "stacking array rows"}
-    if name =? "__array_stack" {return "stacking arrays"}
-    if starts_with(name "__dewy_") {return remove_prefix(name "__dewy_")}
-    return name
+    if not starts_with(name "__") {return name}
+    let um=effect_user_method_name(name)
+    if (um as array<uint8>).length >? 0 {return um}
+    effect_construct_name(name)
 }
-# Why f may panic, following its witnesses: `first -> the library: first of an
-# empty array (lib/core/array.jo:5:20)`.
+# Why f may panic, following its witnesses without exposing internal names or lib paths.
 effect_panic_reason=(f:PanicWord):>string=>$unsafe {
-    let chain=effect_shown_name(f)
-    if chain =? "stacking array rows" {return "all rows must have the same length"}
-    if chain =? "stacking arrays" {return "all arrays must have the same shape"}
+    let raw=effect_name(f)
+    if raw =? "__array2_rows" {return "all rows must have the same length"}
+    if raw =? "__array_stack" {return "all arrays must have the same shape"}
+    if raw =? "__dewy_open_range_value" {return "the open range could run past int64"}
+    let shown0=effect_shown_name(f)
+    let chain=if effect_is_internal(f) {""} else {shown0}
+    let last_shown=chain
     let g=f
     let seen=[f]
     loop depth in [0..8) {
         let h=panic_via.ptr[g]
         if h =? 0 {break}
         if seen.contains(h) {
-            chain="{chain} (recursive)"
+            if (chain as array<uint8>).length >? 0 {chain="{chain} (recursive)"}
             break
         }
         seen.push(h);
-        let hd:PanicWord=PanicWord(fns.ptr[h].decl)
-        # (the library's own helpers are its business)
-        if hd =? 0 or not pos_in_lib(nodes.ptr[hd].pos) or not starts_with(effect_name(h) "__") {chain="{chain} -> {effect_name(h)}"}
+        let hn=effect_name(h)
+        if not starts_with(hn "__") {
+            if (chain as array<uint8>).length >? 0 {chain="{chain} -> {hn}"} else {chain=hn}
+            last_shown=hn
+        } else if starts_with(hn "__eaf_") {
+            let un=remove_prefix(hn "__eaf_")
+            if un not=? last_shown {
+                if (chain as array<uint8>).length >? 0 {chain="{chain} -> {un}"} else {chain=un}
+                last_shown=un
+            }
+        }
         g=h
     }
     let n=panic_witness.ptr[g]
-    if n =? 0 {return chain}
+    if n =? 0 {return if (chain as array<uint8>).length >? 0 {chain} else {shown0}}
     let what=""
     let cached_text=effect_panic_texts.get(g)
     if cached_text not=? none {
@@ -946,10 +994,14 @@ effect_panic_reason=(f:PanicWord):>string=>$unsafe {
         what=if id =? IN.runtime_assert {"`$runtime_assert`"} else if id =? IN.unreachable {"unreachable"} else if id =? IN.assert {"assert"} else {"panic"}
         if nkids(n) >? 0 and nodes.ptr[kid(n 0)].kind =? 'str_lit' and node_sval(nodes.ptr[kid(n 0)].op_ext) >? 0 and nkids(kid(n 0)) =? 0 {what="{what} \"{name_of(PanicWord(node_sval(nodes.ptr[kid(n 0)].op_ext)))}\""}
     }
-    if what =? "" {return chain}
+    if what =? "" {return if (chain as array<uint8>).length >? 0 {chain} else {shown0}}
+    if pos_in_lib(nodes.ptr[n].pos) {
+        if (chain as array<uint8>).length >? 0 {return "{chain}: {what}"}
+        return what
+    }
     let at=pos_str(nodes.ptr[n].pos)
-    if starts_with(at lib_root) {at="lib{remove_prefix(at lib_root)}"}
-    return "{chain}: {what} at {at}"
+    if (chain as array<uint8>).length >? 0 {return "{chain}: {what} at {at}"}
+    return "{what} at {at}"
 }
 dir_text=(what:string):>string=>$unsafe {
     if starts_with(what "cannot prove ") {return remove_prefix(what "cannot prove ")}

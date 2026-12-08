@@ -23,9 +23,9 @@ from p"ide.jo" import (ide_on)
 from p"ide_index.dewy" import (ide_esc)
 from p"ide_ops.dewy" import (ide_emit ide_pos_str)
 from p"main.jo" import (DEWY_CORE_VERSION)
-from p"panic_inventory.dewy" import (effect_panic_reason effect_shown_name)
+from p"panic_inventory.dewy" import (effect_is_internal effect_panic_reason effect_shown_name)
 from p"settings.jo" import (settings_path)
-from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib word_of_text)
+from p"util.jo" import (files intern mkpos name_of pos_file pos_in_lib pos_off word_of_text)
 from p"source_warnings.dewy" import (warn)
 from p"source_queries.dewy" import (pos_str)
 from p"diagnostic_exit.dewy" import (fatal)
@@ -457,7 +457,10 @@ dir_panics_finalize=():>void=>$unsafe {
             if policy not=? DIR_STATIC {
                 # (listed where the program calls the library: its own panics are its sites)
                 if (dir_obligations or ide_on and policy =? DIR_RUNTIME) and fn_in_lib(g) and not pos_in_lib(p) {
-                    let what="may panic: {dir_panic_call(n g)}"
+                    let what=if effect_name(g) =? "__dewy_open_range_value" {
+                        let rng=open_range_text_at(p)
+                        if (rng as array<uint8>).length >? 0 {"may panic: the open range `{rng}` could run past int64"} else {"may panic: this open range could run past int64"}
+                    } else {"may panic: {dir_panic_call(n g)}"}
                     dir_panic_sites.push(DirSite(p what policy))
                     if ide_on and policy =? DIR_RUNTIME {ide_emit("I\t{ide_pos_str(p)}\t{ide_esc(what)}")}
                 }
@@ -479,6 +482,11 @@ dir_panics_finalize=():>void=>$unsafe {
             p=nodes.ptr[n].pos
             # (the measuring harness builds anyway: it reports the analysis's cost)
             if wit_measure {continue}
+            if effect_name(g) =? "__dewy_open_range_value" {
+                let rng=open_range_text_at(p)
+                let what=if (rng as array<uint8>).length >? 0 {"the open range `{rng}` could run past int64"} else {"this open range could run past int64"}
+                fatal(p "{what} (may panic), and this scope has no runtime checks (no traps): {dir_panic_fix(p true true)}")
+            }
             let reason=effect_panic_reason(g)
             # (an atomic counter's add: a payload that wraps never fails)
             let wrap=if contains(reason "exact atomic result does not fit") {"; or keep a counter whose payload wraps, `atomic<int64<overflow='wrap'>>(0)`"} else {""}
@@ -498,7 +506,7 @@ dir_panics_finalize=():>void=>$unsafe {
         if not effect_panics(f) or wit_measure {continue}
         let n=panic_witness[f]
         let at=if n not=? 0 and not pos_in_lib(nodes.ptr[n].pos) {nodes.ptr[n].pos} else {nodes.ptr[d].pos}
-        fatal(at "effect contract violation in '{effect_name(f)}': it may panic, and its row excludes panics; {effect_panic_reason(f)}{dir_row_origin(d)}")
+        fatal(at "effect contract violation in '{effect_shown_name(f)}': it may panic, and its row excludes panics; {effect_panic_reason(f)}{dir_row_origin(d)}")
     }
     # (a callable bound that excludes panics: each reaching source)
     loop obligation in effect_obligations {
@@ -519,16 +527,64 @@ dir_panic_source=(n:DirWord depth:DirWord):>void=>$unsafe {
     if (k =? 'fnref' or k =? 'lambda' or k =? 'partial' and nodes.ptr[n].aux =? 0) and nodes.ptr[n].sym >? 0 {
         let g=DirWord(nodes.ptr[n].sym)
         if not effect_panics(g) {return}
-        fatal(nodes.ptr[n].pos "cannot prove callable effect contract: '{effect_name(g)}' may panic, and the row excludes panics; {effect_panic_reason(g)}")
+        fatal(nodes.ptr[n].pos "cannot prove callable effect contract: '{effect_shown_name(g)}' may panic, and the row excludes panics; {effect_panic_reason(g)}")
     }
     fatal(nodes.ptr[n].pos "cannot prove callable effect contract: this function value may panic, and the row excludes panics (declare `& no panics` where it comes from)")
 }
+open_range_text_at=(p:DirWord):>string=>$unsafe {
+    let f=pos_file(p)
+    if f <? 0 or f >=? files.length {return ""}
+    let src=files[f].src
+    let bytes=(src as array<uint8>).ptr
+    let n=(src as array<uint8>).length
+    let off=pos_off(p)
+    if off <? 0 or off >=? n {return ""}
+    let i=off
+    let q:uint8=0
+    loop i + 1 <? n {
+        let ch=bytes[i]
+        if q not=? 0 {
+            if ch =? b'\\' and i + 1 <? n {i += 2; continue}
+            if ch =? q {q=0}
+            i += 1
+            continue
+        }
+        if ch =? b'\'' or ch =? b'"' {q=ch; i += 1; continue}
+        if ch =? b'#' or ch =? b'\n' {break}
+        if ch =? b'.' and bytes[i + 1] =? b'.' {
+            let after=i + 2
+            loop after <? n and (bytes[after] =? b' ' or bytes[after] =? b'\t') {after += 1}
+            let open_after=after >=? n or bytes[after] =? b'\n' or bytes[after] =? b'\r' or bytes[after] =? b'#' or bytes[after] =? b'\{' or bytes[after] =? b'}' or bytes[after] =? b')' or bytes[after] =? b']' or bytes[after] =? b';' or (after + 3 <=? n and bytes[after] =? b'a' and bytes[after + 1] =? b'n' and bytes[after + 2] =? b'd' and (after + 3 =? n or bytes[after + 3] =? b' ' or bytes[after + 3] =? b'\t' or bytes[after + 3] =? b'\n')) or (after + 2 <=? n and bytes[after] =? b'o' and bytes[after + 1] =? b'r' and (after + 2 =? n or bytes[after + 2] =? b' ' or bytes[after + 2] =? b'\t' or bytes[after + 2] =? b'\n'))
+            if open_after {
+                let start=i
+                let depth:DirWord=0
+                loop start >? off {
+                    let prev=bytes[start - 1]
+                    if prev =? b')' or prev =? b']' {depth += 1; start -= 1; continue}
+                    if depth >? 0 and (prev =? b'(' or prev =? b'[') {depth -= 1; start -= 1; continue}
+                    if depth =? 0 and (prev =? b' ' or prev =? b'\t' or prev =? b'(' or prev =? b'[' or prev =? b'\{' or prev =? b'=' or prev =? b';' or prev =? b'\n') {break}
+                    start -= 1
+                }
+                if start <? i and i + 2 - start <=? 60 {return __str_slice(src start i + 2)}
+            }
+            i += 2
+            continue
+        }
+        i += 1
+    }
+    ""
+}
 dir_panic_call=(n:DirWord g:DirWord):>string=>$unsafe {
     let k=nodes.ptr[n].kind
-    if k =? 'fnref' or k =? 'partial' {return "a handle to `{effect_shown_name(g)}`, which may be called,"}
     let name=effect_shown_name(g)
+    if k =? 'fnref' or k =? 'partial' {return "a handle to `{name}`, which may be called,"}
+    if effect_name(g) =? "__dewy_open_range_value" {
+        let rng=open_range_text_at(nodes.ptr[n].pos)
+        if (rng as array<uint8>).length >? 0 {return "the open range `{rng}`"}
+        return "an open range"
+    }
+    if effect_is_internal(g) {return name}
     if name =? "[]" {return "indexing with `[]`"}
-    if name =? "stacking array rows" or name =? "stacking arrays" {return name}
     "calling `{name}`"
 }
 # The repairs: prove what the callee checks (a guard, a refined parameter, or
