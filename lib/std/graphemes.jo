@@ -37,8 +37,9 @@ __grapheme_property_bits = (scalar: int) -> int:
 # A read-only parameter keeps data(table) on the immutable view. A mutable
 # local holding an embedded array would detach the whole table on every read.
 __grapheme_page_lookup = (table: u8[], scalar: int) -> int:
-    page = int(((data(table) + (scalar >> 8) * 2) as *u16)[0])
-    int(table[8704 + page * 256 + (scalar & 255)])
+    p = data(table)
+    page = int(((p + (scalar >> 8) * 2) as *u16)[0])
+    int(p[8704 + page * 256 + (scalar & 255)])
 
 # The next boundary, or -1 for malformed UTF-8. Context is retained across
 # boundaries (notably for regional-indicator pairs). The scalar at the next
@@ -98,6 +99,11 @@ __grapheme_next_unicode = (s: str, c: mut __GraphemeCursor) -> int:
             else if scalar < 32 or scalar == 127: current = 3
         else:
             properties = __grapheme_property_bits(scalar)
+            if offset == start and properties == 0 and (offset + count == len(s) or s[offset + count] < 128):
+                c.previous = 0; c.regional_run = 0; c.indic_context = 0
+                c.pictographic_chain = false; c.zwj_after_pictographic = false
+                c.offset = offset + count
+                return offset + count
             current = properties & 15
             indic = (properties >> 4) & 3
             pictographic = properties & 64 != 0
@@ -134,15 +140,29 @@ grapheme_boundaries = (s: str) -> int[]?:
         out.push(next_byte)
     out
 
+# Fill a run of single-byte ASCII clusters directly into pre-reserved `out`.
+__graphemes_ascii_fill = (out: mut str[], s: str, start: int, table: u8[]) -> int:
+    n = len(s); p = data(s); tbl = data(table); dst = data(out) as **u8; k = out.len(); i = start
+    loop i < n:
+        b = int(p[i])
+        if b >= 128 or b == 13 or (i + 1 < n and p[i + 1] >= 128): break
+        dst[k] = tbl + b * 32; k += 1; i += 1
+    ((out as *u8) as *int)[1] = k
+    i
+
 # An explicit, eagerly collected array of grapheme strings.
 graphemes = (s: str) -> str[]:
-    c = __GraphemeCursor()
-    out: str[]
-    loop c.offset < len(s):
-        start = c.offset
+    n = len(s)
+    if n == 0: return []
+    p = data(s); out: str[]; out.reserve(n); c = __GraphemeCursor(); dirty = false
+    loop c.offset < n:
+        i = c.offset; b = int(p[i])
+        if b < 128 and b != 13 and (i + 1 == n or p[i + 1] < 128):
+            c.offset = __graphemes_ascii_fill(out, s, i, embed("unicode/ascii_chars.bin")); dirty = true; continue
+        if dirty: c = __GraphemeCursor(); c.offset = i; dirty = false
         next_byte = __grapheme_next(s, c)
         assert(next_byte >= 0, "invalid UTF-8 in grapheme operation")
-        out.push(s[start..next_byte))
+        out.push(s[i..next_byte))
     out
 
 # Checked decoding retains an independent byte-string value. There is no host
@@ -189,34 +209,18 @@ __dewy_decode_utf8 = (source: u8[]) -> str?:
     str_from_bytes(source)
 
 __dewy_string_length = (s: str) -> int:
-    n = len(s)
-    p = data(s)
-    offset = 0
-    count = 0
-    last = 0
-    # Eight ASCII bytes without CR are eight clusters. Read only full words;
-    # CR/LF and the short tail use the scalar prefix loop below.
+    n = len(s); p = data(s); offset = 0; count = 0; last = 0
     loop offset + 8 <= n:
-        word = ((p + offset) as *u64)[0]
-        cr = word xor 0x0d0d0d0d0d0d0d0d
-        if word & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0: break
-        last = offset + 7
-        offset += 8
-        count += 8
+        w = ((p + offset) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
+        if w & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0: break
+        last = offset + 7; offset += 8; count += 8
     loop offset < n and p[offset] < 128:
-        last = offset
-        first = p[offset]
-        offset += 1
+        last = offset; first = p[offset]; offset += 1
         if first == 13 and offset < n and p[offset] == 10: offset += 1
         count += 1
     if offset == n: return count
-    # A non-ASCII combining scalar may extend the final ASCII cluster.
-    # Revisit that cluster, restoring Unicode context from its first byte;
-    # every earlier ASCII cluster is already complete.
     c = __GraphemeCursor()
-    if offset > 0:
-        c.offset = last
-        count -= 1
+    if offset > 0: c.offset = last; count -= 1
     loop c.offset < n:
         assert(__grapheme_next(s, c) >= 0, "invalid UTF-8 in grapheme operation")
         count += 1
@@ -238,36 +242,53 @@ __dewy_rfind = (s: str, sub: str) -> int | Missing:
     if at < 0: return Missing()
     __dewy_string_length(s[0..at))
 
-__dewy_string_index = (s: str, index: int) -> str:
-    if index < 0: panic("string index out of bounds")
-    c = __GraphemeCursor()
-    at = 0
-    loop c.offset < len(s):
-        start = c.offset
-        next_byte = __grapheme_next(s, c)
-        assert(next_byte >= 0, "invalid UTF-8 in grapheme operation")
-        if at == index: return s[start..next_byte)
+# Prebuilt immortal 1-byte ASCII strings (128 x 32B: rc=-1, len=1, cap=2, byte, 0).
+__ascii_char_from = (table: u8[], b: int) -> str: (data(table) + b * 32) as str
+__ascii_char = (b: int) -> str: __ascii_char_from(embed("unicode/ascii_chars.bin"), b)
+
+__grapheme_seek = (s: str, target: int, offset0: int, at0: int) -> int:
+    n = len(s); p = data(s); offset = offset0; at = at0
+    stop = offset0 + (target - at0)
+    if stop > n: stop = n
+    loop offset + 8 <= stop:
+        w = ((p + offset) as *u64)[0]; cr = w xor 0x0d0d0d0d0d0d0d0d
+        if w & 0x8080808080808080 != 0 or (cr - 0x0101010101010101) & (cr xor 0xffffffffffffffff) & 0x8080808080808080 != 0 or offset + 8 < n and p[offset + 8] >= 128: break
+        offset += 8; at += 8
+    loop at < target and offset < n:
+        b = int(p[offset])
+        if b >= 128 or b == 13 or (offset + 1 < n and p[offset + 1] >= 128): break
+        offset += 1; at += 1
+    if at == target: return offset
+    if offset >= n: return -1
+    __grapheme_seek_unicode(s, target, offset, at)
+
+@noinline
+__grapheme_seek_unicode = (s: str, target: int, offset0: int, at0: int) -> int:
+    n = len(s); p = data(s); c = __GraphemeCursor(); c.offset = offset0; at = at0; dirty = false
+    loop at < target:
+        i = c.offset
+        if i >= n: return -1
+        b = int(p[i])
+        if b < 128 and b != 13 and (i + 1 == n or p[i + 1] < 128): c.offset = i + 1; at += 1; dirty = true; continue
+        if dirty: c = __GraphemeCursor(); c.offset = i; dirty = false
+        assert(__grapheme_next(s, c) >= 0, "invalid UTF-8 in grapheme operation")
         at += 1
+    c.offset
+
+__dewy_string_index = (s: str, index: int) -> str:
+    if let g = get(s, index): return g
     panic("string index out of bounds")
 
 __dewy_string_slice = (s: str, lo: int, hi: int, inclusive: bool, has_stop: bool) -> str:
     if lo < 0 or has_stop and (hi < 0 and not (inclusive and hi == -1) or inclusive and hi == 9223372036854775807): panic("string slice out of bounds")
-    stop = hi
-    if has_stop and inclusive: stop += 1
+    stop = if has_stop and inclusive: hi + 1 else: hi
     if has_stop and lo > stop: panic("string slice out of bounds")
-    c = __GraphemeCursor()
-    at = 0
-    start_byte = -1
-    loop true:
-        if at == lo: start_byte = c.offset
-        if has_stop and at == stop:
-            if start_byte < 0: panic("string slice out of bounds")
-            return s[start_byte..c.offset)
-        if c.offset == len(s): break
-        assert(__grapheme_next(s, c) >= 0, "invalid UTF-8 in grapheme operation")
-        at += 1
-    if has_stop or start_byte < 0: panic("string slice out of bounds")
-    s[start_byte..]
+    start_byte = __grapheme_seek(s, lo, 0, 0)
+    if start_byte < 0: panic("string slice out of bounds")
+    end_byte = if not has_stop: len(s) else if stop == lo: start_byte else: __grapheme_seek(s, stop, start_byte, lo)
+    if end_byte < 0: panic("string slice out of bounds")
+    if end_byte - start_byte == 1 and data(s)[start_byte] < 128: return __ascii_char(int(data(s)[start_byte]))
+    s[start_byte..end_byte)
 
 # Dewy loops retain only the input snapshot and a boundary cursor. The current
 # cluster is an independent string value; breaking does not scan the tail.
@@ -286,23 +307,19 @@ __dewy_grapheme_done = (it: __DewyGraphemeIter) -> bool:
 __dewy_grapheme_bytes = (it: __DewyGraphemeIter) -> int: len(it.text)
 
 __dewy_grapheme_value = (it: mut __DewyGraphemeIter) -> str:
-    start = it.cursor.offset
-    next_byte = __grapheme_next(it.text, it.cursor)
+    start = it.cursor.offset; next_byte = __grapheme_next(it.text, it.cursor)
     assert(next_byte >= 0, "invalid UTF-8 in grapheme operation")
+    if next_byte - start == 1 and data(it.text)[start] < 128: return __ascii_char(int(data(it.text)[start]))
     it.text[start..next_byte)
 
 # Dewy's text.get(i): grapheme i as text[i] counts it, or none past either end
 get = (s: str, index: int) -> str?:
     if index < 0: return none
-    c = __GraphemeCursor()
-    at = 0
-    loop c.offset < len(s):
-        start = c.offset
-        next_byte = __grapheme_next(s, c)
-        assert(next_byte >= 0, "invalid UTF-8 in grapheme operation")
-        if at == index: return s[start..next_byte)
-        at += 1
-    none
+    a = __grapheme_seek(s, index, 0, 0)
+    if a < 0 or a >= len(s): return none
+    b = __grapheme_seek(s, index + 1, a, index)
+    if b - a == 1 and data(s)[a] < 128: return __ascii_char(int(data(s)[a]))
+    s[a..b)
 
 # Whitespace by graphemes, as `is_space` counts it, for trim and words beyond ASCII: a grapheme
 # is whitespace when its first scalar is (Unicode's White_Space) and any after it are combining

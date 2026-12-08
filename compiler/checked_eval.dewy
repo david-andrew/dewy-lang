@@ -562,6 +562,9 @@ cx_raw_step=(f:CWord):>CWord=>$unsafe {
         else if name =? "__dewy_string_index" {step=5}
         else if name =? "__dewy_string_slice" {step=6}
         else if name =? "__dewy_string_length" {step=7}
+        else if name =? "__ascii_char" {step=8}
+        else if name =? "join" and cx_files[0][cx_pos_file(cx_nodes[0].ptr[d].pos)].path.endswith("/core/str.jo") {step=9}
+        else if name =? "__graphemes_ascii_fill" {step=10}
     }
     cx_raw_steps[f] = step
     step
@@ -607,6 +610,39 @@ cx_string_step=(e:CWord f:CWord step:CWord):>CWord=>$unsafe {
     cx_call(call)
 }
 cx_raw_call=(e:CWord step:CWord):>CWord=>$unsafe {
+    if step =? 8 {
+        let b=cx_value(cx_expr(cx_kid(e  0))).i
+        let bytes:array<uint8>=[uint8(b & 0x7f)]
+        return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].str_from_bytes(bytes)])
+    }
+    if step =? 9 {
+        let a0=cx_value(cx_expr(cx_kid(e  0)))
+        let parts_first=cx_types[0][cx_prune(a0.type)].kind =? 'array'
+        let parts=if parts_first {a0} else {cx_value(cx_expr(cx_kid(e  1)))}
+        let sep:array<uint8>=if parts_first {if cx_nkids(e) >? 1 {cx_bytes(cx_value(cx_expr(cx_kid(e  1))).s)} else {[]}} else {cx_bytes(a0.s)}
+        let out:array<uint8>=[]
+        loop i in [0..parts.items.length) {
+            if i >? 0 {loop c in sep {out.push(c)}}
+            loop c in cx_bytes(cx_value(parts.items[i]).s) {out.push(c)}
+        }
+        return cx_add(CTValue[type = cx_ntype(e)  s = cx_host[0].str_from_bytes(out)])
+    }
+    if step =? 10 {
+        let p=cx_place(cx_kid(e  0))
+        let s=cx_bytes(cx_value(cx_expr(cx_kid(e  1))).s)
+        let i=cx_value(cx_expr(cx_kid(e  2))).i
+        let n=s.length
+        let at=cx_own(p  p.path.length)
+        loop i <? n {
+            let b=CWord(s[i])
+            if b >=? 128 or b =? 13 {break}
+            if i + 1 <? n and CWord(s[i + 1]) >=? 128 {break}
+            let bytes:array<uint8>=[uint8(b)]
+            cx_ct_values[0][at].items.push(cx_add(CTValue[type = cx_T_STR[0]  s = cx_host[0].str_from_bytes(bytes)]))
+            i += 1
+        }
+        return cx_int(cx_ntype(e)  i)
+    }
     if step =? 1 {
         let source=cx_value(cx_expr(cx_kid(e  0)))
         let n=cx_value(cx_expr(cx_kid(e  1))).i
@@ -635,7 +671,7 @@ cx_call=(e:CWord):>CWord=>$unsafe {
     if cx_nodes[0].ptr[e].aux not=? 0 or f <=? 0 {cx_fail(e  "indirect calls are not supported")}
     let raw_step=if cx_raw_skip =? e {0} else {cx_raw_step(f)}
     if raw_step =? 4 {f=cx_host[0].runtime_fn("__case_text_plain")}
-    else if raw_step >=? 5 {return cx_string_step(e  f  raw_step)}
+    else if raw_step >=? 5 and raw_step <=? 7 {return cx_string_step(e  f  raw_step)}
     else if raw_step not=? 0 {return cx_raw_call(e  raw_step)}
     cx_stack.push(e)
     if cx_fns[0][f].decl not=? 0 and cx_has_flag(CWord(cx_fns[0][f].decl)  NF_EXTERN) {cx_fail(e  "external calls and host effects are not allowed")}

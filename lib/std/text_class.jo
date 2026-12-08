@@ -1,0 +1,53 @@
+# Unicode 16 character classes, tested over extended grapheme clusters.
+# Combining marks and multi-scalar clusters of the same class (such as CRLF,
+# decomposed Hangul Jamo, or Indic conjuncts) follow their leading scalar.
+__ascii_class_bit = (b: int) -> int:
+    if (b | 32) >= 97 and (b | 32) <= 122: return 1
+    if b >= 48 and b <= 57: return 2
+    if b == 32 or (b >= 9 and b <= 13) or (b >= 28 and b <= 31): return 4
+    0
+
+__dewy_class = (scalar: int) -> int:
+    __grapheme_property(embed("unicode/classification.bin"), scalar)
+
+@noinline
+__dewy_text_class = (s: str, mask: int) -> bool:
+    n = len(s)
+    if n == 0: return false
+    p = data(s)
+    i = 0
+    last = 0
+    loop i < n:
+        b = int(p[i])
+        if b >= 128: break
+        if __ascii_class_bit(b) & mask == 0: return false
+        last = i
+        i += 1
+    if i == n: return true
+    # A non-ASCII combining scalar may extend the final ASCII cluster (including CRLF).
+    c = __GraphemeCursor()
+    if i > 0:
+        if last > 0 and p[last] == 10 and p[last - 1] == 13: last -= 1
+        c.offset = last
+    loop c.offset < n:
+        start = c.offset
+        end = __grapheme_next(s, c)
+        assert(end >= 0, "invalid UTF-8 in grapheme operation")
+        first = true
+        at = start
+        loop at < end:
+            b0 = int(p[at])
+            scalar = b0
+            count = 1
+            if b0 >= 0xc0:
+                if b0 < 0xe0: scalar = b0 & 0x1f; count = 2
+                else if b0 < 0xf0: scalar = b0 & 0x0f; count = 3
+                else: scalar = b0 & 0x07; count = 4
+                loop k in [1..count): scalar = (scalar << 6) | (int(p[at + k]) & 0x3f)
+            bits = if scalar < 128: __ascii_class_bit(scalar) else: __dewy_class(scalar)
+            if first:
+                if bits & mask == 0: return false
+                first = false
+            else if bits & (mask | 8) == 0: return false
+            at += count
+    true

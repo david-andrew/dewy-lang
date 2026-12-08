@@ -2064,10 +2064,11 @@ gen_binary=(e:LGWord):>Val=>$unsafe {
         # The borrow ends at this comparison; stores, returns and captures keep
         # their ordinary owning path, as does an effectful right operand.
         let plain_string=aux =? 2 and is_cmp and plain_read(b)
+        let plain_math=lt =? T_MATH_INT and plain_read(b)
         let plain_resource=aux =? 1 and ownership_type(lt) and plain_read(b)
         let pv=place_var(a)
         let plain_bytes=aux =? 1 and byte_eq_type(lt) and pv not=? 0 and not may_write_root(b pv) and (nodes.ptr[pv].aux =? LGI32(2) or (LGWord(locals.ptr[LGWord(nodes.ptr[pv].sym)].flags) & (LF_CAPTURE | LF_ALIAS | LF_BYREF) =? 0 and not is_shared(LGWord(nodes.ptr[pv].sym))))
-        if not plain_string and not plain_resource and not plain_bytes and pv not=? 0 {keep_left=not unchanged_by(a b)}
+        if not plain_string and not plain_math and not plain_resource and not plain_bytes and pv not=? 0 {keep_left=not unchanged_by(a b)}
     }
     if aux =? 1 and byte_eq_type(lt) and byte_eq_type(prune(ntype(b))) {
         let r=gen_byte_eq(a b lt keep_left secret_compares.length >? 0 and secret_compares.get(e) not=? none)
@@ -4688,9 +4689,47 @@ gen_value_coalesce=(e:LGWord):>Val=>$unsafe {
     let t=prune(ntype(e))
     let a:LGWord=LGWord(nodes.ptr[e].a)
     let ot=prune(ntype(a))
+    let inner:LGWord=LGWord(types.ptr[ot].elem)
+    # Move directly out of an owned temporary aggregate optional (e.g. arr.get(i) ?? default)
+    # without a second retain/copy and without dropping the temporary optional.
+    if nodes.ptr[e].aux =? 0 and vc(ot) =? VC_AGG and type_eq(t inner) and not ownership_type(ot) and not ownership_type(t) {
+        let va=gen_expr(a)
+        let has=opt_has(va.v inner)
+        if va.owned {
+            if vc(t) =? VC_AGG and va.slot >=? 0 {
+                iff(e_bin('eq' VI has e_iconst(0)));
+                enter_cond();
+                let vb=gen_owned(LGWord(nodes.ptr[e].b))
+                store_val(t va.v 0 vb.v);
+                leave_cond();
+                endc();
+                return result_from_slot(va.slot t)
+            }
+            let rs=new_temp(t)
+            iff(has);
+            store_val(inner e_slot(rs) 0 opt_value(va.v inner));
+            els();
+            enter_cond();
+            let vb=gen_owned(LGWord(nodes.ptr[e].b))
+            store_val(t e_slot(rs) 0 vb.v);
+            leave_cond();
+            endc();
+            return result_from_slot(rs t)
+        }
+        let rs=new_temp(t)
+        iff(has);
+        let vv=own_at(a V(opt_value(va.v inner) false) inner)
+        store_val(inner e_slot(rs) 0 vv.v);
+        els();
+        enter_cond();
+        let vb=gen_owned(LGWord(nodes.ptr[e].b))
+        store_val(t e_slot(rs) 0 vb.v);
+        leave_cond();
+        endc();
+        return result_from_slot(rs t)
+    }
     let rs=new_temp(t)
     let pa=place_addr(gen_place(a false) ot)
-    let inner:LGWord=LGWord(types.ptr[ot].elem)
     let has=opt_has(pa inner)
     iff(has);
     if nodes.ptr[e].aux =? 1 {

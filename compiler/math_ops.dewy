@@ -133,9 +133,17 @@ math_count=(e:MathWord):>int64=>$unsafe {
     if mt =? T_MATH_INT {return math_signed(value.v)}
     return value.v
 }
+math_tag_pair=(a:MathWord b:MathWord):>int64=>$unsafe {
+    let a_even=is_kv(a) and (kv_of(a) & 1) =? 0
+    let b_even=is_kv(b) and (kv_of(b) & 1) =? 0
+    if a_even and b_even {return e_iconst(0)}
+    if b_even {return math_tag(a)}
+    if a_even {return math_tag(b)}
+    return math_tag(e_bin('or_' VI a b))
+}
 math_compare=(op:Tok a:MathWord b:MathWord secret:bool=false):>int64=>$unsafe {
     let result=vreg(VI)
-    let tag=math_tag(e_bin('or_' VI a b))
+    let tag=math_tag_pair(a b)
     iff(e_bin('eq' VI tag e_iconst(0)));
     e_mov(result e_bin(int_op(op true) VI a b));
     els();
@@ -149,8 +157,7 @@ math_compare=(op:Tok a:MathWord b:MathWord secret:bool=false):>int64=>$unsafe {
 }
 math_binary=(op:Tok a:MathWord b:MathWord):>Val=>$unsafe {
     let out=vreg(VI)
-    e_mov(out e_iconst(0));
-    let tag=math_tag(e_bin('or_' VI a b))
+    let tag=math_tag_pair(a b)
     let operation=if op =? 'plus' {0} else if op =? 'minus' {1} else if op =? 'star' {2} else if op =? 'slash' {3} else if op =? 'percent' {4} else if op =? 'amp' {5} else if op =? 'pipe' {6} else {7}
     blk();
     let done=ctl
