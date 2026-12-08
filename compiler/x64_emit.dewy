@@ -3164,12 +3164,17 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
         if vloc[d] =? LOC_NONE {return}
         let base_r=reg_of(p  RDX)
         let idx_r=reg_of(n  RAX)
-        let tbl_r=reg_of(byte  RCX)
         let dr=dreg(d  RAX)
+        let tbl_glob=vloc[byte] =? LOC_GLOBAL
+        let tbl_r=if tbl_glob {RIPREL} else {reg_of(byte  RCX)}
+        let tbl_off=if tbl_glob {vgoff[byte]} else {XWord(0)}
+        let saved_rk=rip_kind
+        if tbl_glob {rip_kind=vgkind[byte]}
         use_index(idx_r  0)
         sse_rm(0xF3  0x6F  0  base_r  0)
         cur_index = -1
-        sse_rm(0x66  0x74  0  tbl_r  32)
+        sse_rm(0x66  0x74  0  tbl_r  tbl_off + 32)
+        if tbl_glob {rip_kind=saved_rk}
         sse_rr(0x66  0xD7  RAX  0)
         b(0x35)
         b32(0x1FFFF)
@@ -3188,25 +3193,30 @@ emit_findbyte=(ins:ptr<Ins>):>void=>$unsafe {
         let allow_hi=ins[0].imm =? 5
         let base_r=reg_of(p  RDX)
         let idx_r=reg_of(n  RAX)
-        let tbl_r=reg_of(byte  RCX)
+        let tbl_glob=vloc[byte] =? LOC_GLOBAL
+        let tbl_r=if tbl_glob {RIPREL} else {reg_of(byte  RCX)}
+        let tbl_off=if tbl_glob {vgoff[byte]} else {XWord(0)}
+        let saved_rk=rip_kind
+        if tbl_glob {rip_kind=vgkind[byte]}
         let dr=dreg(d  RAX)
         use_index(idx_r  0)
         sse_rm(0xF3  0x6F  0  base_r  0)
         cur_index = -1
         sse_rr(0x66  0x6F  1  0)
         sse_rr(0x66  0x6F  15  0)
-        sse_rm(0x66  0xFC  1  tbl_r  0)
-        sse_rm(0x66  0xEB  15  tbl_r  32)
-        if not allow_hi {sse_rm(0x66  0x74  0  tbl_r  80)}
-        sse_rm(0x66  0x64  1  tbl_r  16)
-        sse_rm(0x66  0xFC  15  tbl_r  48)
-        sse_rm(0x66  0x64  15  tbl_r  64)
+        sse_rm(0x66  0xFC  1  tbl_r  tbl_off)
+        sse_rm(0x66  0xEB  15  tbl_r  tbl_off + 32)
+        if not allow_hi {sse_rm(0x66  0x74  0  tbl_r  tbl_off + 80)}
+        sse_rm(0x66  0x64  1  tbl_r  tbl_off + 16)
+        sse_rm(0x66  0xFC  15  tbl_r  tbl_off + 48)
+        sse_rm(0x66  0x64  15  tbl_r  tbl_off + 64)
         sse_rr(0x66  0xDB  1  15)
         if allow_hi {
             sse_rr(0x66  0x6F  15  0)
-            sse_rm(0x66  0x74  15  tbl_r  80)
+            sse_rm(0x66  0x74  15  tbl_r  tbl_off + 80)
             sse_rr(0x66  0xEB  0  15)
         }
+        if tbl_glob {rip_kind=saved_rk}
         sse_rr(0x66  0xDF  0  1)
         sse_rr(0x66  0xD7  RAX  0)
         b(0x0D)
@@ -9272,18 +9282,20 @@ x_emit_brtable=(pos:XWord ins:ptr<Ins>):>void=>$unsafe {
         mov_rr(RAX  ra)
         ra=RAX
     }
-    rex(true  0  0  ra  false)
-    if bb <=? 127 {
-        b(0x83)
-        modrr(7  ra)
-        b(bb)
+    if ins[0].dst =? 0 {
+        rex(true  0  0  ra  false)
+        if bb <=? 127 {
+            b(0x83)
+            modrr(7  ra)
+            b(bb)
+        }
+        else {
+            b(0x81)
+            modrr(7  ra)
+            b32(bb) # cmp ra, n
+        }
+        branch_target_jcc(-1  XWord(ins[0].imm)  CC_AE)
     }
-    else {
-        b(0x81)
-        modrr(7  ra)
-        b32(bb) # cmp ra, n
-    }
-    branch_target_jcc(-1  XWord(ins[0].imm)  CC_AE)
     b24(0x0D8D48)
     b32(9) # lea rcx, [rip + 9]
     b(0x48 | ((ra & 8) >> 2))

@@ -1042,14 +1042,14 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
             sl[1]=DxUWord(i); sl[2]=DxUWord(i + 1)
             sl[3]=DxUWord(flags) | (sym_u64 << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
             sl=sl + 4; flags=0; i+=1
-            if dx_g_skip and sym_u64 <=? 6 {
+            if sym_u64 <=? 6 and dx_g_skip {
                 dx_g_nesting += DxWord((sym_u64 & 1) << 1) - 1
             }
             continue
         }
         if dk <=? 45 {
             let start:DxWord=i
-            let stag:DxWord=DxWord(dx_sym2_tbl[uint8<overflow='wrap'>(((DxWord(dk) - 32) << 4) | DxWord(dx_sym2_col[bytes[start + 1]]))])
+            let stag:DxWord=DxWord(tbl[(((DxWord(dk) - 32) << 4) | DxWord(tbl[DxWord(bytes[start + 1]) + 256])) + 512])
             if stag not=? 0 {
                 i+=if stag <=? 25 {1} else {2}
                 if flags >=? 256 and stag =? 10 {flags=dx_member_line(bytes i flags)}
@@ -1057,7 +1057,7 @@ dx_lex_loop=(bytes:ptr<uint8> i0:DxWord):>DxWord=>$unsafe {
                 sl[1]=DxUWord(start); sl[2]=DxUWord(i)
                 sl[3]=DxUWord(flags) | (DxUWord(stag) << DxUWord(16 + ((size_of<DewyToken> & 4) << 2)))
                 sl=sl + 4; flags=0
-                if dx_g_skip and stag =? 37 and dx_g_nesting =? 0 {
+                if stag =? 37 and dx_g_skip and dx_g_nesting =? 0 {
                     i=dx_handle_lazy_body(bytes i dx_g_stopw (((sl as DxWord) - (dx_g_slots as DxWord)) >> 5))
                     sl=(dx_g_slots + dx_g_count) as ptr<uint64>
                     break
@@ -1129,10 +1129,15 @@ dx_lex=(@state:DewyLexState host:ptr<DewyLexHost> @lx:DewyLexer @comments:array<
     dx_g_words=words
     dx_g_word_tags=words as ptr<uint32>
     dx_g_word_count=DxWord(state.word_count)
-    if dx_tbl_arr.length <? 256 {
-        dx_tbl_arr=fill(uint8(0) 256)
-        loop k in [0..256) {dx_tbl_arr.ptr[k]=dx_fast_tbl[k]}
-        dx_tbl_p=dx_tbl_arr.ptr
+    if dx_tbl_arr.length <? 768 {
+        dx_tbl_arr=fill(uint8(0) 768)
+        let tp=dx_tbl_arr.ptr
+        loop k in [0..256) {
+            tp[k]=dx_fast_tbl[k]
+            tp[k + 256]=dx_sym2_col[k]
+            tp[k + 512]=dx_sym2_tbl[k]
+        }
+        dx_tbl_p=tp
     }
     if dx_id1_arr.length <? 128 {
         dx_id1_arr=fill(int32(0) 128)

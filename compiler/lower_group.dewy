@@ -1857,7 +1857,22 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
     let small_table=val and vals.length >=? 8 and span <=? 256
     if val and not dbg_on and (dense or small_table) and gen_match_lookup(m st rs rtp vals arms wild lo span) {return true}
     if na <? 3 or not dense {return false}
-    if is_enum {layout(st);}
+    let unchecked:LGWord=0
+    if is_enum {
+        layout(st);
+        let si:LGWord=LGWord(types.ptr[st].st)
+        let nv:LGWord=LGWord(structs.ptr[si].nvariants)
+        if not structs.ptr[si].simple_enum and nv >? 0 and nv <=? 256 and lo >=? 0 and hi <? nv {
+            if nv <=? span + 32 or (lo =? 0 and hi =? nv - 1) {
+                lo=0
+                hi=nv - 1
+                span=nv
+                unchecked=1
+            }
+        }
+    } else if not types.ptr[st].sign and types.ptr[st].bits =? 8 and lo =? 0 and span =? 256 {
+        unchecked=1
+    }
     # blocks: end, fail, then one per arm (arm 0 innermost)
     blk();
     let end_level=ctl
@@ -1874,7 +1889,7 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
     let x:LGWord=0
     if is_enum {x=e_load(VI ha 0 if structs.ptr[LGWord(types.ptr[st].st)].simple_enum {tsize(st)} else {4})}
     else {x=load_val(st ha 0)}
-    let idx=e_bin('sub' VI x e_iconst(lo))
+    let idx=if lo =? 0 {x} else {e_bin('sub' VI x e_iconst(lo))}
     let table=fill(-1 span)
     loop j in [0..vals.length) and v in vals {
         if table.ptr[v - lo] <? 0 and (wild <? 0 or arms.ptr[j] <? wild) {table.ptr[v - lo] = arms.ptr[j];}
@@ -1886,7 +1901,7 @@ gen_match_switch=(m:LGWord st0:LGWord rs:LGWord rtp:LGWord val:bool):>bool=>$uns
         if t <? 0 {depths.push(ctl - def_level);}
         else {depths.push(ctl - arm_level[t]);}
     }
-    e_brtable(idx depths ctl - def_level);
+    e_brtable(idx depths ctl - def_level unchecked);
     loop a in [0..na) {
         endc();
         gen_arm_body(kid(m a) rs rtp val);
@@ -7530,6 +7545,104 @@ gen_stmt=(s:LGWord):>void=>$unsafe {
     else if k =? 'const_' {}
     else {fatal(nodes.ptr[s].pos "unsupported statement in codegen");}
 }
+push_batch_pure=(e:LGWord gsym:LGWord):>bool=>$unsafe {
+    if e <=? 0 {return true}
+    let nd=nodes.ptr + e
+    let k=nd[0].kind
+    if k =? 'int_lit' or k =? 'float_lit' or k =? 'bool_lit' {return true}
+    if k =? 'ident' {return nd[0].aux not=? LGI32(2) or LGWord(nd[0].sym) not=? gsym}
+    if k =? 'conv' {
+        let cv=nd[0].aux as CV
+        if cv not=? CV.int_ and cv not=? CV.wrap_int {return false}
+        return push_batch_pure(LGWord(nd[0].a) gsym)
+    }
+    false
+}
+try_gen_push_batch=(b:LGWord i0:LGWord nb:LGWord):>LGWord=>$unsafe {
+    if not opt_release or dbg_on or copies_on or target_wasm or ownership_decls.length not=? 0 or eg_stack.length not=? 0 {return 0}
+    if scope_defers.length =? 0 or scope_defers.ptr[scope_defers.length - 1].length not=? 0 {return 0}
+    let st0=kid(b i0)
+    if nodes.ptr[st0].kind not=? 'exprstmt' {return 0}
+    let ex0=LGWord(nodes.ptr[st0].a)
+    if ex0 <=? 0 or nodes.ptr[ex0].kind not=? 'intrinsic' or (nodes.ptr[ex0].aux as IN) not=? IN.push or nkids(ex0) not=? 2 {return 0}
+    if fixed_fill_push =? ex0 or has_flag(ex0 NF_INBOUNDS) or has_flag(ex0 NF_COMPREHENSION) {return 0}
+    let arg0=kid(ex0 0)
+    if nodes.ptr[arg0].kind not=? 'ident' {return 0}
+    let aux=LGWord(nodes.ptr[arg0].aux)
+    let sym=LGWord(nodes.ptr[arg0].sym)
+    if sym <=? 0 or (aux not=? 1 and aux not=? 2) {return 0}
+    if aux =? 1 {
+        let fl=LGWord(locals.ptr[sym].flags)
+        if fl & (LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_MUTPARAM) not=? 0 or is_shared(sym) {return 0}
+    }
+    let at=prune(ntype(arg0))
+    if types.ptr[at].kind not=? 'array' or types.ptr[at].st not=? 0 {return 0}
+    let et:LGWord=LGWord(types.ptr[at].elem)
+    if is_managed(et) or ownership_type(et) or vc(et) =? VC_AGG or vc(et) =? VC_VOID {return 0}
+    let esz=owner_stride(et)
+    if esz <=? 0 or esz >? 8 {return 0}
+    let lim=min(nb i0 + 16)
+    let count:LGWord=1
+    loop i0 + count <? lim {
+        let stj=kid(b i0 + count)
+        if nodes.ptr[stj].kind not=? 'exprstmt' {break}
+        let exj=LGWord(nodes.ptr[stj].a)
+        if exj <=? 0 or nodes.ptr[exj].kind not=? 'intrinsic' or (nodes.ptr[exj].aux as IN) not=? IN.push or nkids(exj) not=? 2 {break}
+        if fixed_fill_push =? exj or has_flag(exj NF_INBOUNDS) or has_flag(exj NF_COMPREHENSION) {break}
+        let aj=kid(exj 0)
+        if nodes.ptr[aj].kind not=? 'ident' or LGWord(nodes.ptr[aj].aux) not=? aux or LGWord(nodes.ptr[aj].sym) not=? sym {break}
+        let vj=kid(exj 1)
+        if aux =? 1 {
+            if mentions_local(vj sym) or may_write_root(vj arg0) {break}
+        } else {
+            if not push_batch_pure(vj sym) {break}
+        }
+        count += 1
+    }
+    if count <? 2 {return 0}
+    ir_set_pos(nodes.ptr[st0].pos);
+    stmt_begin();
+    let vals:array<int64>=[]
+    loop k in [LGWord(0)..count) {
+        let exk=LGWord(nodes.ptr[kid(b i0 + k)].a)
+        vals.push(gen_owned(kid(exk 1)).v);
+    }
+    let pl=gen_place(arg0 true)
+    let p=read_place(pl at)
+    let uniq=is_uniq_array(arg0)
+    blk();
+    let done=ctl
+    blk();
+    let slow=ctl
+    brif_to(e_bin('eq' VI p e_iconst(0)) slow);
+    if not uniq {brif_to(e_bin('ne' VI hdr_load(p 0) e_iconst(1)) slow);}
+    let n=hdr_load(p 8)
+    let n2=e_addi(n count)
+    brif_to(e_bin('gts' VI n2 hdr_load(p 16)) slow);
+    hdr_store(p 8 n2);
+    let base=if esz =? 1 {e_bin('add' VI p n)} else {e_bin('add' VI p e_bin('mul' VI n e_iconst(esz)))}
+    loop k in [LGWord(0)..count) {
+        store_val(et base 24 + k * esz LGWord(vals.ptr[k]));
+    }
+    br_to(done);
+    endc();
+    let was=ir_cold
+    ir_cold=true
+    if not uniq {write_place(pl at e_call1(lf_helper(HK.arruniq at 0) read_place(pl at) VI));}
+    let sa=place_addr(pl at)
+    loop k in [LGWord(0)..count) {
+        let slotp=e_call2(rt("__arr_push_slot") sa e_iconst(esz) VI)
+        store_val(et slotp 0 LGWord(vals.ptr[k]));
+    }
+    ir_cold=was
+    if not pl.mem {e_mov(pl.v e_load(VI sa 0 ptr_size));}
+    endc();
+    if opt_release and not uniq {emit('assume' 0 0 read_place(pl at) 0 0 A_RC1);}
+    note_uniq_expr(arg0);
+    stmt_end();
+    loop k in [LGWord(0)..count) {lower_length_guard(kid(b i0 + k));}
+    count
+}
 gen_block_stmts_popping=(b:LGWord):>void=>$unsafe {
     if member_scopes.length >? 0 and nkids(b) >? 1 and member_lower_block(b) {return}
     let settings=if dir_runtime_settings and (has_flag(b NF_UNSCOPED) or nodes.ptr[b].aux =? 5) {scope_defers.ptr[scope_defers.length - 1].length} else {-1}
@@ -7542,9 +7655,13 @@ gen_block_stmts_popping=(b:LGWord):>void=>$unsafe {
         cur_block=b
         cur_block_i=i
         let st=kid(b i)
-        if i + 1 <? nb and try_gen_stmt_pair(st kid(b i + 1)) {
-            i += 2
-            continue
+        if i + 1 <? nb {
+            let bp=try_gen_push_batch(b i nb)
+            if bp >? 0 {i += bp; continue}
+            if try_gen_stmt_pair(st kid(b i + 1)) {
+                i += 2
+                continue
+            }
         }
         if i =? nb - 1 {gen_stmt_popping(st);}
         else {
@@ -7568,9 +7685,13 @@ gen_block_stmts=(b:LGWord):>void=>$unsafe {
         cur_block=b
         cur_block_i=i
         let st=kid(b i)
-        if i + 1 <? nb and try_gen_stmt_pair(st kid(b i + 1)) {
-            i += 2
-            continue
+        if i + 1 <? nb {
+            let bp=try_gen_push_batch(b i nb)
+            if bp >? 0 {i += bp; continue}
+            if try_gen_stmt_pair(st kid(b i + 1)) {
+                i += 2
+                continue
+            }
         }
         gen_stmt(st);
         lower_length_guard(st);

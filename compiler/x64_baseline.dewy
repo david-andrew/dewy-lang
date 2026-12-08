@@ -14366,8 +14366,36 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
             return
         }
     }
-    let k=nodes.ptr[e].kind
+    let nd0=nodes.ptr + e
+    let k=nd0[0].kind
     if bl_count_nodes {bl_scan_nodes += 1}
+    if k =? 'ident' {
+        if nd0[0].aux =? 1 {
+            let d=BlWord(nd0[0].sym) - bl_loc_base
+            if uint64<overflow='wrap'>(d) <? uint64<overflow='wrap'>(bl_loc_span) {
+                let mi=BlWord(bl_loc_map_p[d])
+                if mi >? 0 {
+                    let ls=bl_locs_p + (mi - 1)
+                    let fp=ls[0].pad
+                    if fp not=? uint8(0) {
+                        let off=XWord(ls[0].off)
+                        let header=x_hdr
+                        if fp =? uint8(2) and header not=? (uint64(0) as ptr<XWord>) and header[1] <? header[2] - 3 {
+                            let old=header[1]
+                            header[1]=old + 4
+                            let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
+                            dw[0]=uint32(0x00458B48) | (uint32<overflow='wrap'>(-off) << uint32(24))
+                            return
+                        }
+                        mov_rm_rbp(RAX  -off)
+                        return
+                    }
+                }
+            }
+        }
+        bl_eval_ident_slow(e)
+        return
+    }
     match k {
         <'int_lit'> => {
             let nd=nodes.ptr + e
@@ -14419,33 +14447,6 @@ bl_eval_dispatch=(e:BlWord):>void=>$unsafe {
         <'coalesce'> => bl_eval_coalesce(e)
         <'iflet'> => bl_eval_iflet(e)
         <'dotname'> => bl_eval_dotname(e)
-        <'ident'> => {
-            let nd=nodes.ptr + e
-            if nd[0].aux =? 1 {
-                let d=BlWord(nd[0].sym) - bl_loc_base
-                if uint64<overflow='wrap'>(d) <? uint64<overflow='wrap'>(bl_loc_span) {
-                    let mi=BlWord(bl_loc_map_p[d])
-                    if mi >? 0 {
-                        let ls=bl_locs_p + (mi - 1)
-                        let fp=ls[0].pad
-                        if fp not=? uint8(0) {
-                            let off=XWord(ls[0].off)
-                            let header=x_hdr
-                            if fp =? uint8(2) and header not=? (uint64(0) as ptr<XWord>) and header[1] <? header[2] - 3 {
-                                let old=header[1]
-                                header[1]=old + 4
-                                let dw=((header as ptr<uint8>) + 24 + old) as ptr<uint32>
-                                dw[0]=uint32(0x00458B48) | (uint32<overflow='wrap'>(-off) << uint32(24))
-                                return
-                            }
-                            mov_rm_rbp(RAX  -off)
-                            return
-                        }
-                    }
-                }
-            }
-            bl_eval_ident_slow(e)
-        }
         <'index'> => bl_eval_index_expr(e)
         <'field' | 'unwrap' | 'narrow'> => bl_eval_place(e)
         <'addr'> => bl_place_addr(BlWord(nodes.ptr[e].a)  true)

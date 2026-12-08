@@ -3,7 +3,7 @@ $runtime_checks
 
 # Complete x64 module emission and relocation walks. Fixed input tables are
 # borrowed through each walk; code patches retain copy-on-write behavior.
-from p"x64_encode.dewy" import (RAX RBP RBX RCX RDI RDX RSI RSP VX XWord b b16 b24 b32 lea mem modrr mov_imm mov_mr mov_rm mov_rr patch32 rel_fixup_lea rex sse_rm vmov_mr vmov_rm vmov_rr x_code x_data_fix x_encode_begin x_encode_end)
+from p"x64_encode.dewy" import (CC_LE CC_NE R10 R11 RAX RBP RBX RCX RDI RDX RSI RSP VX XWord b b16 b24 b32 jcc8 lea mem modrr mov_imm mov_mr mov_rm mov_rr patch32 patch_here rel_fixup_lea rex sse_rm use_index vmov_mr vmov_rm vmov_rr x_code x_data_fix x_encode_begin x_encode_end)
 from p"x64_emit.dewy" import (CALL_IF_SHARED VI cabi_fix call_fix int_arg_regs ld line_rows row_pos rsp_row rsp_rows stub_fix)
 win_virtual_alloc=(at:XWord size:XWord kind:XWord iat:XWord):>void=>$unsafe {
     mov_imm(RCX  at)
@@ -368,8 +368,49 @@ let bl_rc_inc_lf:XWord=-1
 let bl_rc_dec_lf:XWord=-1
 let bl_free_lf:XWord=-1
 
+# Single-threaded small-class fast path for register-preserving __free stubs:
+# avoids full caller-save/XMM spills and the __free call when h[1]==0 and __ts_main>1.
+x64_emit_free_fast=(ts_main_off:XWord frames:bool):>void=>$unsafe {
+    if ts_main_off <? 0 {return}
+    # cmpq $0, -8(%rax); jne slow
+    b32(0xF8788348)
+    b(0)
+    let j1=jcc8(CC_NE)
+    # mov __ts_main(%rip), %rcx
+    b24(0x0D8B48)
+    b32(0)
+    x_data_fix[0].push([XWord(x_code[0].length) - 4  1  ts_main_off])
+    # cmpq $1, %rcx; jle slow
+    b32(0x01F98348)
+    let j2=jcc8(CC_LE)
+    b16(0x5241) # push %r10
+    if frames {rsp_row(8)}
+    b16(0x5341) # push %r11
+    if frames {rsp_row(16)}
+    # subq $1, 16(%rcx)
+    b32(0x10698348)
+    b(1)
+    mov_rm(R10  RAX  -16) # c = h[0]
+    use_index(R10  3)
+    mov_rm(R11  RCX  24) # old = lists[c]
+    use_index(-1  0)
+    mov_mr(RAX  -16  R11) # h[0] = old
+    # sub $16, %rax
+    b32(0x10E88348)
+    use_index(R10  3)
+    mov_mr(RCX  24  RAX) # lists[c] = h
+    use_index(-1  0)
+    b16(0x5B41) # pop %r11
+    if frames {rsp_row(8)}
+    b16(0x5A41) # pop %r10
+    if frames {rsp_row(0)}
+    b(0xC3)
+    patch_here(j1)
+    patch_here(j2)
+}
+
 # machine code stubs for non-local control transfer
-x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWord=-1 free_lf:XWord=-1):>void=>$unsafe {
+x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWord=-1 free_lf:XWord=-1 ts_main_off:XWord=-1):>void=>$unsafe {
     x_encode_begin(2048)
     let frames=XWord(rsp_rows.length) >? 0
     loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
@@ -573,6 +614,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
         loop stub_addr.length <? 23 {stub_addr.push(-1)}
         loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
         stub_addr[21] = XWord(x_code[0].length)
+        x64_emit_free_fast(ts_main_off frames)
         loop x in xm_bytes4 {b(x)}
         if frames {rsp_row(-1)}
         loop x in xm_bytes3 {b(x)}
@@ -587,6 +629,7 @@ x64_emit_stubs=(rc_mask:XWord=0 mt_off:XWord=-1 rc_inc_lf:XWord=-1 rc_dec_lf:XWo
         b(0xC3)
         loop XWord(x_code[0].length) % 16 not=? 0 {b(0xCC)}
         stub_addr[22] = XWord(x_code[0].length)
+        x64_emit_free_fast(ts_main_off frames)
         loop x in xm_bytes4 {b(x)}
         if frames {rsp_row(-1)}
         loop x in xm_gpr_save {b(x)}
