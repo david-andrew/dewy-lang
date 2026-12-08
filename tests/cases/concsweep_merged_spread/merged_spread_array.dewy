@@ -1,0 +1,24 @@
+# modes: native native-release
+# merged(waits...) over a spread array of channel receives counts as a consumer of each channel.
+$runtime_checks
+
+main = () => {
+    let a = channel<int64>(2)
+    let b = channel<int64>(2)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            loop i in [0..10) { a.send(i) or_throw }
+            a.close()
+        }
+        spawn {
+            loop i in [0..10) { b.send(i * 10) or_throw }
+            b.close()
+        }
+        let waits = [@a.receive @b.receive]
+        loop x in merged(waits...) or_throw {
+            total += x
+        }
+    }
+    printl(total)
+}

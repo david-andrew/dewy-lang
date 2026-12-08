@@ -3,15 +3,16 @@ from p"expression_types.dewy" import (ntype)
 from p"checker_state.dewy" import (local_outer)
 
 from p"deadlock.jo" import (DlLoc dc_mod dc_qmod dc_smod pc_mod dc_ffns dc_fcalls dc_closes dc_trips dc_cancels dc_cancelable_groups dc_actors dc_warned dl_inits)
-from p"deadlock_locations.dewy" import (dl_resolve dl_unknown dl_makes_handle dl_key dl_line)
+from p"deadlock_locations.dewy" import (dl_extend dl_resolve dl_unknown dl_makes_handle dl_key dl_line)
 from p"prelude.jo" import (dp_paths dp_mods)
-from p"ast.jo" import (nodes nkids kid has_flag NF_U64 NF_STEP NF_EXCL_FIRST NF_INCLUSIVE)
+from p"ast.jo" import (nodes nkids kid has_flag NF_COMPREHENSION NF_U64 NF_STEP NF_EXCL_FIRST NF_INCLUSIVE)
 from p"check.jo" import (fns globals locals LF_CAPTURE)
 from p"util.jo" import (name_of files pos_file intern)
 from p"concurrency.jo" import (concurrency_task_module)
 from p"types.jo" import (T_NONE tkind structs types struct_targ)
 from p"error_ops.dewy" import (value_members exception_member)
 from p"checks_thin_expr.dewy" import (int_intervals)
+from p"expr.jo" import (IN)
 
 ChannelWord:type=int64<overflow='wrap'>
 dc_module=(path:string="/prelude/channels.dewy"):>int64=>$unsafe {
@@ -143,6 +144,68 @@ dc_wait_source=(a0:ChannelWord depth:ChannelWord=0):>int64=>$unsafe {
     if not dc_is(ChannelWord(fns.ptr[g].mod)) or fns.ptr[g].decl =? 0 {return 0}
     if name_of(ChannelWord(nodes.ptr[ChannelWord(fns.ptr[g].decl)].name)) not=? "receive" {return 0}
     kid(a 0)
+}
+# All channel locations consumed by a wait argument (including spread arrays and comprehensions
+# of `@c.receive` passed to `merged(waits...)`). Demand-driven, bounded depth.
+dc_wait_locs=(a0:ChannelWord @out:array<DlLoc> depth:ChannelWord=0):>void=>$unsafe {
+    let a=a0
+    loop nodes.ptr[a].kind =? 'conv' or nodes.ptr[a].kind =? 'exprstmt' {a=ChannelWord(nodes.ptr[a].a)}
+    if nodes.ptr[a].kind =? 'intrinsic' and (nodes.ptr[a].aux =? int32(int64(IN.push)) or nodes.ptr[a].aux =? int32(int64(IN.extend))) and nkids(a) =? 2 and depth <? 8 {
+        dc_wait_locs(kid(a 1) @out depth + 1)
+        return
+    }
+    if nodes.ptr[a].kind =? 'call' and nodes.ptr[a].aux =? 0 and nodes.ptr[a].sym >? 0 and nkids(a) =? 2 {
+        let g=ChannelWord(nodes.ptr[a].sym)
+        let d=ChannelWord(fns.ptr[g].decl)
+        if fns.ptr[g].mod =? concurrency_task_module and d not=? 0 and nodes.ptr[d].name =? int32(intern("__select_when")) {
+            dc_wait_locs(kid(a 1) @out depth)
+            return
+        }
+        if d not=? 0 and depth <? 8 {
+            let nm=name_of(ChannelWord(nodes.ptr[d].name))
+            if nm =? "extend" or nm =? "push" {
+                dc_wait_locs(kid(a 1) @out depth + 1)
+                return
+            }
+        }
+    }
+    if nodes.ptr[a].kind =? 'ident' and nodes.ptr[a].aux =? int32(1) and nodes.ptr[a].sym >? 0 and depth <? 8 {
+        let l=ChannelWord(nodes.ptr[a].sym)
+        if ChannelWord(locals.ptr[l].flags) & LF_CAPTURE not=? 0 and local_outer(int64(l)) >? 0 {l=ChannelWord(local_outer(int64(l)))}
+        let d=dl_inits.get(l)
+        if d not=? none {
+            dc_wait_locs(ChannelWord(nodes.ptr[d].b) @out depth + 1)
+            return
+        }
+    }
+    if nodes.ptr[a].kind =? 'array' and depth <? 8 {
+        loop i in [0..nkids(a)) {dc_wait_locs(kid(a i) @out depth + 1)}
+        return
+    }
+    if nodes.ptr[a].kind =? 'block' and has_flag(a NF_COMPREHENSION) and nkids(a) =? 3 and depth <? 8 {
+        let loop_=kid(a 1)
+        if nodes.ptr[loop_].kind =? 'for_' and nodes.ptr[loop_].aux =? 1 {
+            let body=ChannelWord(nodes.ptr[loop_].b)
+            let nb=nkids(body)
+            if nb >? 0 and nodes.ptr[kid(body nb - 1)].kind =? 'exprstmt' {
+                let push=ChannelWord(nodes.ptr[kid(body nb - 1)].a)
+                if nodes.ptr[push].kind =? 'intrinsic' and nodes.ptr[push].aux =? int32(int64(IN.push)) and nkids(push) =? 2 {
+                    let src=dc_wait_source(kid(push 1) depth + 1)
+                    if src not=? 0 {
+                        if nodes.ptr[src].kind =? 'ident' and nodes.ptr[src].aux =? int32(1) and nodes.ptr[src].sym =? nodes.ptr[loop_].sym {
+                            let base=dc_loc(ChannelWord(nodes.ptr[loop_].a))
+                            if base.root not=? 0 {out.push(dl_extend(base "[]" false))}
+                        } else {
+                            out.push(dc_loc(src))
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    let src=dc_wait_source(a depth)
+    if src not=? 0 {out.push(dc_loc(src))}
 }
 dc_loc=(e:ChannelWord):>DlLoc=>$unsafe {
     let l=dc_concrete(dl_resolve(e dc_ffns.ptr[ChannelWord(dc_ffns.length) - 1]) ChannelWord(dc_ffns.length) - 1)

@@ -1,0 +1,23 @@
+# modes: native native-release
+# merged([loop c in chs @c.receive]...) counts as a consumer of chs[] (no bogus self-wait warning).
+$runtime_checks
+
+main = () => {
+    let chs:array<Channel<int64>> = [channel<int64>(4) channel<int64>(4) channel<int64>(4)]
+    let total:int64 = 0
+    concurrent {
+        loop i in [0..3) {
+            let c = chs[i]
+            spawn {
+                c.send(i * 10 + 1) or_throw
+                c.send(i * 10 + 2) or_throw
+                c.close()
+            }
+        }
+        let waits = [loop c in chs @c.receive]
+        loop x in merged(waits...) or_throw {
+            total += x
+        }
+    }
+    printl(total)
+}

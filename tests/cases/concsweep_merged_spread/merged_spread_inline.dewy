@@ -1,0 +1,29 @@
+# modes: native native-release
+# Inline array spread and mixed direct + spread waits in merged(...) count as channel consumers.
+$runtime_checks
+
+main = () => {
+    let a = channel<int64>(2)
+    let b = channel<int64>(2)
+    let c = channel<int64>(2)
+    let total:int64 = 0
+    concurrent {
+        spawn {
+            loop i in [0..6) { a.send(i) or_throw }
+            a.close()
+        }
+        spawn {
+            loop i in [0..6) { b.send(i * 10) or_throw }
+            b.close()
+        }
+        spawn {
+            loop i in [0..6) { c.send(i * 100) or_throw }
+            c.close()
+        }
+        let rest = [@b.receive @c.receive]
+        loop x in merged(@a.receive rest...) or_throw {
+            total += x
+        }
+    }
+    printl(total)
+}
