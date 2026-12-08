@@ -16,7 +16,7 @@ from p"type_properties.dewy" import (tp_is_aggregate tp_is_managed tp_math_optio
 from p"type_unions.dewy" import (uu_alias_name uu_alias_note uu_holder uu_index uu_mk_union)
 from p"types.jo" import (T_MATH_INT fields is_int mk_type prune refined_alias_names struct_targ structs targ ts_dewy types variants)
 from p"util.jo" import (files intern name_of pos_file)
-from p"util_ops.dewy" import (path_eq_lib)
+from p"util_ops.dewy" import (distinguish_paths path_eq_lib)
 from p"diagnostic_exit.dewy" import (fatal ice)
 
 TypeOpWord:type=int64<overflow='wrap'>
@@ -289,6 +289,56 @@ dt_named=(t:TypeOpWord):>string=>$unsafe {
         }
     }
     dt(t)
+}
+# First pair of distinct nominal defining files found by walking two same-printed types in lockstep.
+nominal_origin_pair=(a0:TypeOpWord b0:TypeOpWord):>[int64 int64]=>$unsafe {
+    let a=prune(a0)
+    let b=prune(b0)
+    let ka=types.ptr[a].kind
+    let kb=types.ptr[b].kind
+    if ka not=? kb {return [-1 -1]}
+    if ka =? 'struct_' or ka =? 'enum_' {
+        let sa=TypeOpWord(types.ptr[a].st)
+        let sb=TypeOpWord(types.ptr[b].st)
+        let da=TypeOpWord(structs.ptr[sa].decl)
+        let db=TypeOpWord(structs.ptr[sb].decl)
+        if da >? 0 and db >? 0 and da not=? db {
+            let fa=pos_file(nodes.ptr[da].pos)
+            let fb=pos_file(nodes.ptr[db].pos)
+            if fa >=? 0 and fb >=? 0 and fa not=? fb {return [fa fb]}
+        }
+        let na=TypeOpWord(structs.ptr[sa].ntargs)
+        if na =? TypeOpWord(structs.ptr[sb].ntargs) {
+            loop i in [0..na) {
+                let p=nominal_origin_pair(struct_targ(sa i) struct_targ(sb i))
+                if p[0] >=? 0 {return p}
+            }
+        }
+        return [-1 -1]
+    }
+    if ka =? 'array' or ka =? 'fixed' or ka =? 'opt' or ka =? 'ptr' or ka =? 'refined' {
+        return nominal_origin_pair(TypeOpWord(types.ptr[a].elem) TypeOpWord(types.ptr[b].elem))
+    }
+    if ka =? 'tuple' or ka =? 'fn_' {
+        let na=TypeOpWord(types.ptr[a].nargs)
+        if na =? TypeOpWord(types.ptr[b].nargs) {
+            loop i in [0..na) {
+                let p=nominal_origin_pair(targ(a i) targ(b i))
+                if p[0] >=? 0 {return p}
+            }
+        }
+        if ka =? 'fn_' {return nominal_origin_pair(TypeOpWord(types.ptr[a].elem) TypeOpWord(types.ptr[b].elem))}
+    }
+    [-1 -1]
+}
+# When two incompatible types print identically (e.g. `Item` from two modules), attach
+# their defining file paths so the diagnostic does not say `expected Item, found Item`.
+dt_disambiguate=(t1:TypeOpWord t2:TypeOpWord s1:string s2:string):>[string string]=>$unsafe {
+    if s1 not=? s2 {return [s1 s2]}
+    let pair=nominal_origin_pair(t1 t2)
+    if pair[0] <? 0 {return [s1 s2]}
+    let [p1 p2]=distinguish_paths(files.ptr[pair[0]].path files.ptr[pair[1]].path)
+    ["{s1} (from {p1})" "{s2} (from {p2})"]
 }
 # (a compound type's parts include a named union, refinement or array-shaped alias)
 dt_named_inner=(p:TypeOpWord):>bool=>$unsafe {

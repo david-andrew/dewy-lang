@@ -43,7 +43,7 @@ from p"checker_import_discovery.dewy" import (ensure_bundled_import)
 from p"@lib/core/str.jo" import (ends_with replace)
 from p"effects.jo" import (effects_active)
 from p"effect_sources.dewy" import (effect_infer_callable)
-from p"type_ops.dewy" import (dt dt_named fixed_len int_policy is_soa soa_elem unify union_index)
+from p"type_ops.dewy" import (dt dt_disambiguate dt_named fixed_len int_policy is_soa soa_elem unify union_index)
 from p"bigint_literal.dewy" import (dewy_coerce_bigint_literal)
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"ir.jo" import (dbg_on)
@@ -289,7 +289,8 @@ coerce_arr_fixed=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWo
     if not fixed_literal_ok(n to) {
         let els="{fixed_len(to)} elements"
         if fixed_len(to) =? 1 {els="1 element"}
-        fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)} (a fixed-size array is made from a literal with {els})")
+        let [exp_s got_s]=dt_disambiguate(to source_type dt_named(to) dt_named(source_type))
+        fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s} (a fixed-size array is made from a literal with {els})")
     }
     fixed_literal(n to)
     n
@@ -315,7 +316,8 @@ coerce_opt_to_opt=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionW
         check_expr(n to);
         return n
     }
-    fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}")
+    let [exp_s got_s]=dt_disambiguate(to source_type dt_named(to) dt_named(source_type))
+    fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s}")
     n
 }
 
@@ -326,7 +328,10 @@ coerce_unchecked_ice=(n:int64):>void=>$unsafe {
 coerce_union_wrap_slow=(n:int64 source_type:CoerceExpressionWord to:CoerceExpressionWord):>int64=>$unsafe {
     if n <? -999999 {return coerce_union_wrap_slow(0 source_type to)}
     let vi=union_target(n source_type to)
-    if vi <? 0 {fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{duration_hint(n source_type to)}")}
+    if vi <? 0 {
+        let [exp_s got_s]=dt_disambiguate(to source_type dt_named(to) dt_named(source_type))
+        fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s}{duration_hint(n source_type to)}")
+    }
     let member=union_members(to)[vi]
     # (a call's argument for a refined arm of its parameter, `pin(w body at)` for
     # `a:Body<(in? w)>|Ground`: its contract names the call's other arguments, so
@@ -744,7 +749,8 @@ coerce_mismatch_error=(n:int64 source_type:CoerceExpressionWord to:CoerceExpress
         fatal(err_trail[err_trail.length - 1] "`convert` has no form that makes {wanted} from this value: a time quantity makes a `Duration`, a `Duration` its `Duration<width=64>` and an `Instant` its `Instant<width=64>`. For a compact duration from a quantity, make the `Duration` first: `let d:Duration = 90s`, then `convert<Duration<width=64>>(d)`")
     }
     regroup_note(n)
-    fatal(nodes.ptr[n].pos "type mismatch: expected {dt_named(to)}, found {dt_named(source_type)}{why}{coerce_hint}")
+    let [exp_s got_s]=dt_disambiguate(to source_type dt_named(to) dt_named(source_type))
+    fatal(nodes.ptr[n].pos "type mismatch: expected {exp_s}, found {got_s}{why}{coerce_hint}")
     n
 }
 # The help for an n-dimensional array of other elements: a constructor told its
