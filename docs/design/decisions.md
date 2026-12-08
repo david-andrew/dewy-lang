@@ -1027,7 +1027,10 @@ section linked. ROADMAP.md lists them in one line each.
   `printl`. It reads one line of standard input without its line break and
   gives `string | InputFailure` (`EndOfInput | FileError | Canceled`), so
   `name = readl or_throw` works; `readl"name? "` shows the prompt first
-  (provisional). `input`, `input_int`, `input_float`, `read_line` and
+  (provisional). When standard input is a terminal, `readl` is a proper
+  line editor with what people expect of one: cursor movement, the usual
+  editing shortcuts, and history of earlier lines; piped input is read plainly.
+  The REPL's planned line editing builds on the same editor. `input`, `input_int`, `input_float`, `read_line` and
   `read_stdin` stop being globals and move onto `console`, freeing `input` as
   a local name. Considered: no global reader at all, everything on `console`
   (the round's recommendation); keeping `input` global as in Python.
