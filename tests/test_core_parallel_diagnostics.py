@@ -53,7 +53,7 @@ def test_rollback_warning_order(compiler, tmp_path, automatic, shared):
 @pytest.mark.parametrize('forced', [False, True])
 def test_library_root_error_order(compiler, tmp_path, forced):
     source = tmp_path / 'errors.dewy'
-    source.write_text('f0=():>float64=>path_length([1 2])\nf1=():>int64=>1\n'
+    source.write_text('import game\nf0=():>float64=>path_length([1 2])\nf1=():>int64=>1\n'
                       'f2=():>int64=>missing_name\n' +
                       '\n'.join(f'f{i}=(x:int64):>int64=>x+{i}' for i in range(3, 130)) +
                       '\nprintl"{f0()}"\n')

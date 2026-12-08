@@ -12,8 +12,8 @@ CASES = [
     'float_constants/reject_old_nan',
     'conversion/string_to_int_hint',
     'library_contracts/physics_polygon_points',
-    'c=hsv(200.5 0.8 0.9)\nprintl(c)\n',
-    'c=rgb(255 128 0)\nd=rgb(0.5 0.5 0.5 2.5)\nprintl(c)\nprintl(d)\n',
+    'import game\nc=hsv(200.5 0.8 0.9)\nprintl(c)\n',
+    'import game\nc=rgb(255 128 0)\nd=rgb(0.5 0.5 0.5 2.5)\nprintl(c)\nprintl(d)\n',
     'print(hello)\n',
 ]
 
