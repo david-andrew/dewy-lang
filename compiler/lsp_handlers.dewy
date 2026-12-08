@@ -256,6 +256,7 @@ on_definition=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
     if not h.found or (h.ref.decl as array<uint8>).length =? 0 {return lsp_reply(id "null")}
     let p=split_pos(h.ref.decl)
     if p[0] <? 0 or p[0] >=? h.res.paths.length {return lsp_reply(id "null")}
+    if ends_with(docs[d].path ".dewy") and starts_with(h.res.paths[p[0]] "{root_lib}/") and ends_with(h.res.paths[p[0]] ".jo") {return lsp_reply(id "null")}
     let n:LspHandlerWord=0
     let dc=h.res.decls.get(h.ref.decl)
     if dc not=? none {n=dc.len}
@@ -282,7 +283,21 @@ wide_of=(i:LspHandlerWord r:Result):>Result=>{
 refs_of=(d:LspHandlerWord off:LspHandlerWord with_decl:bool):>array<string>=>{
     let out:array<string>=[]
     let h=ref_at(d off)
-    if not h.found or (h.ref.decl as array<uint8>).length =? 0 {return out}
+    if not h.found {return out}
+    if (h.ref.decl as array<uint8>).length =? 0 {
+        if not starts_with(h.ref.info "(builtin) ") {return out}
+        let seen=dict<string bool>()
+        let w=wide_of(d h.res)
+        loop x in w.refs {
+            if x.file <? 0 or x.file >=? w.paths.length or (x.decl as array<uint8>).length not=? 0 or x.info not=? h.ref.info {continue}
+            if starts_with(w.paths[x.file] "{root_lib}/") and w.paths[x.file] not=? docs[d].path {continue}
+            let k="{w.paths[x.file]}:{x.off}"
+            if seen.get(k) not=? none {continue}
+            seen[k]=true
+            out.push(loc_json(w x.file x.off x.len))
+        }
+        return out
+    }
     let seen=dict<string bool>()
     loop u in uses_of(d h) {
         loop x in u.res.refs {
@@ -308,19 +323,21 @@ on_highlight=(id:LspHandlerWord params:LspHandlerWord):>int64=>{
     if d <? 0 {return lsp_reply(id "null")}
     ensure_checked(d)
     let h=ref_at(d req_off(d params))
-    if not h.found or (h.ref.decl as array<uint8>).length =? 0 {return lsp_reply(id "[]")}
+    let is_builtin=h.found and (h.ref.decl as array<uint8>).length =? 0 and starts_with(h.ref.info "(builtin) ")
+    if not h.found or ((h.ref.decl as array<uint8>).length =? 0 and not is_builtin) {return lsp_reply(id "[]")}
     let f=file_in(h.res docs[d].path)
     let out:array<string>=[]
     let seen=dict<int64 bool>()
     let text=docs[d].text
     let ls=line_starts_of(text)
     loop x in h.res.refs {
-        if x.decl not=? h.ref.decl or x.file not=? f or seen.get(x.off) not=? none {continue}
+        let same=if is_builtin {(x.decl as array<uint8>).length =? 0 and x.info =? h.ref.info} else {x.decl =? h.ref.decl}
+        if not same or x.file not=? f or seen.get(x.off) not=? none {continue}
         seen[x.off]=true
         let o=unmap_off(h.res docs[d].path x.off)
         if o <? 0 {continue}
         # (the declaration as a write, every use as a read: where a name is bound stands out)
-        let kind=if x.decl =? "{x.file}:{x.off}" {3} else {2}
+        let kind=if not is_builtin and x.decl =? "{x.file}:{x.off}" {3} else {2}
         out.push("\{\"range\":\{\"start\":{jpos(lpos_of(text ls o))},\"end\":{jpos(lpos_of(text ls o + x.len))}\},\"kind\":{kind}\}")
     }
     lsp_reply(id "[{join(out ",")}]")
