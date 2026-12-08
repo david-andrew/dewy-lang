@@ -526,7 +526,7 @@ math_reset_local_decl=(s:MathWord):>bool=>$unsafe {
                 }
                 let av=freeze_scalar(math_word_expr(a) T_INT)
                 let bv=freeze_scalar(math_word_expr(b) T_INT)
-                let word=vreg(VI)
+                let word=if math_word_regs.has(l) {math_word_regs[l]} else {vreg(VI)}
                 e_mov(word e_bin((if op =? 'plus' {Op.add} else if op =? 'minus' {Op.sub} else {Op.mul}) VI av bv));
                 if not exr_fast or not exr_locals.contains(l) {
                     iff(e_bin((if op =? 'plus' {Op.overflow_add} else if op =? 'minus' {Op.overflow_sub} else {Op.overflow_mul}) VI av bv));
@@ -574,10 +574,11 @@ math_static_local_decl=(s:MathWord):>bool=>$unsafe {
     }
     else {math_static_widths[l] = width;}
     let words=exact_extend(math_static_value(init) (width + 63) // 64)
+    let prev=math_static_regs.get(l)
     let regs:array<int64>=[]
-    loop word in words {
-        let r=vreg(VI)
-        e_mov(r word);
+    loop wi in [0..words.length) {
+        let r=if prev not=? none and wi <? prev.length {prev[wi]} else {vreg(VI)}
+        e_mov(r words[wi]);
         regs.push(r);
     }
     math_static_regs[l] = regs;
@@ -1443,7 +1444,7 @@ math_word_local_decl=(s:MathWord):>bool=>$unsafe {
             if not ok and not math_progress_counter(s writes) {return false}
         }
     }
-    let word=vreg(VI)
+    let word=if math_word_regs.has(l) {math_word_regs[l]} else {vreg(VI)}
     e_mov(word math_word_expr(init));
     math_word_regs[l] = word;
     if limit >=? 0 {math_word_limits[l] = limit;}

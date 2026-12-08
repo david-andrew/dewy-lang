@@ -1,0 +1,87 @@
+count_gen = (n:int):>generator<int> => lazy loop k in [0..n) { (k + 1) * 10 }
+double_gen = (g:generator<int>):>generator<int> => lazy loop v in g { v * 2 }
+idx_gen = (xs:array<int>):>generator<addr<(<? xs.length)>> => lazy loop k in [0..xs.length) { k }
+
+sum_byval = (gn:array<int>):>int => {
+    let total = 0
+    loop x in gn and v in count_gen(3) { total += x + v }
+    total
+}
+
+main = () => {
+    let a = [1 2 3 4]
+    let out1:array<int> = []
+    loop x in a and v in count_gen(2) { out1.push(x + v) }
+    printl("1a={out1}")
+
+    let out1b:array<int> = []
+    loop v in count_gen(2) and x in a { out1b.push(x + v) }
+    printl("1b={out1b}")
+
+    let short = [5 6]
+    let out1c:array<int> = []
+    loop x in short and v in count_gen(5) { out1c.push(x + v) }
+    printl("1c={out1c}")
+
+    let empty:array<int> = []
+    let out1d:array<int> = []
+    loop x in empty and v in count_gen(3) { out1d.push(x + v) }
+    loop x in a and v in count_gen(0) { out1d.push(x + v) }
+    printl("1d={out1d}")
+
+    let m1 = [1 2 3 4]
+    let snap = m1
+    loop @x in m1 and v in count_gen(2) { x += v }
+    printl("2a={m1} snap={snap}")
+
+    let m2 = [1 2 3 4]
+    loop v in count_gen(2) and @x in m2 { x += v }
+    printl("2b={m2}")
+
+    let m3 = [5 6]
+    loop @x in m3 and v in count_gen(5) { x += v }
+    printl("2c={m3}")
+
+    let m4:array<int> = []
+    loop @x in m4 and v in count_gen(3) { x += v }
+    printl("2d={m4}")
+
+    let nf = [1 2 3 4]
+    let g = count_gen(3)
+    let g2 = g
+    loop @x in nf and v in g2 { x += v }
+    printl("3={nf}")
+
+    let p = [10 20 30 40]
+    let q = [1 2 3]
+    loop i in [0..5) and @x in p and @y in q and v in count_gen(2) {
+        x += v + i
+        y += v
+    }
+    printl("4p={p} 4q={q}")
+
+    let r = [1 2 3 4]
+    loop @x in r and u in count_gen(3) and v in count_gen(2) { x += u + v }
+    printl("5={r}")
+
+    let bc = [1 2 3 4 5]
+    loop @x in bc and v in count_gen(5) {
+        if v =? 20 { continue }
+        if v =? 40 { break }
+        x += v
+    }
+    printl("6={bc}")
+
+    let pipe = [1 2 3 4]
+    loop @x in pipe and v in double_gen(count_gen(3)) { x += v }
+    printl("7={pipe}")
+
+    printl("8={sum_byval([1 2 3 4])}")
+
+    let table = [100 200 300 400]
+    let acc = [0 0 0 0]
+    loop @x in acc and idx in idx_gen(table) {
+        x = table[idx]
+    }
+    printl("9={acc}")
+}
