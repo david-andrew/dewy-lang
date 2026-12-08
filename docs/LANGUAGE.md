@@ -6136,7 +6136,7 @@ checks when these proofs do not apply. This directive does not forbid fresh
 allocation or panics, and is not a separate no-detach guarantee.
 
 String length, indexing, slicing and iteration use extended grapheme clusters.
-`"é🙂".length` is 2. A text literal can supply enough grapheme length
+`"é🙂".length` is 2. **CR LF (`"\r\n"`) is one grapheme cluster, so `"\r\n".length` is 1 and iterating a string yields `"\r\n"` as a single character. Use `text.lines` to split lines safely instead of matching `"\n"` one character at a time.** A text literal can supply enough grapheme length
 information to prove its index and slice bounds. String loops stream from an
 independent input snapshot;
 changing the source variable does not change the remaining input. They create
