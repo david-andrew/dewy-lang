@@ -233,8 +233,17 @@ __le_win_read_scalar = (@tty:LineTty wait_ms:int64):>int64 => $unsafe {
         let c = LineWord(w.ptr[0])
         if c >=? 0xD800 and c <=? 0xDBFF {
             if __le_read_console_w(hin w.ptr + 1 uint32(1) k.ptr nil) not=? 0 and k.ptr[0] =? uint32(1) {
-                c = 0x10000 + ((c - 0xD800) << 10) + (LineWord(w.ptr[1]) - 0xDC00)
+                let lo = LineWord(w.ptr[1])
+                if lo >=? 0xDC00 and lo <=? 0xDFFF {
+                    c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00)
+                } else {
+                    return __LE_NONE
+                }
+            } else {
+                return __LE_NONE
             }
+        } else if c >=? 0xDC00 and c <=? 0xDFFF {
+            return __LE_NONE
         }
         return int64(c)
     }
@@ -658,15 +667,22 @@ __le_delete_range = (@ed:LineEditor start0:int64 end0:int64):>void => {
     ed.cursor = start
 }
 
+# The editor's buffer only receives valid Unicode scalars and grapheme-aligned edits.
+__le_buf_str = (b:array<uint8>):>string => {
+    let s = b as string | none
+    if s is? string {return s}
+    __str_from_bytes(b)
+}
+
 __le_move_left = (@ed:LineEditor):>void => {
     if ed.cursor <=? 0 {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     ed.cursor = __le_grapheme_prev(s ed.cursor)
 }
 
 __le_move_right = (@ed:LineEditor):>void => {
     if ed.cursor >=? ed.buf.length {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     ed.cursor = __le_grapheme_next(s ed.cursor)
 }
 
@@ -680,7 +696,7 @@ __le_move_end = (@ed:LineEditor):>void => {
 
 __le_move_word_left = (@ed:LineEditor):>void => {
     if ed.cursor <=? 0 {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let pos = ed.cursor
     loop pos >? 0 {
         let prev = __le_grapheme_prev(s pos)
@@ -698,7 +714,7 @@ __le_move_word_left = (@ed:LineEditor):>void => {
 __le_move_word_right = (@ed:LineEditor):>void => {
     let n = ed.buf.length
     if ed.cursor >=? n {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let pos = ed.cursor
     loop pos <? n and not __le_is_word_at(s pos) {
         pos = __le_grapheme_next(s pos)
@@ -711,21 +727,21 @@ __le_move_word_right = (@ed:LineEditor):>void => {
 
 __le_backspace = (@ed:LineEditor):>void => {
     if ed.cursor <=? 0 {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let prev = __le_grapheme_prev(s ed.cursor)
     __le_delete_range(@ed prev ed.cursor)
 }
 
 __le_delete_char = (@ed:LineEditor):>void => {
     if ed.cursor >=? ed.buf.length {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let next = __le_grapheme_next(s ed.cursor)
     __le_delete_range(@ed ed.cursor next)
 }
 
 __le_delete_word_back = (@ed:LineEditor):>void => {
     if ed.cursor <=? 0 {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let pos = ed.cursor
     loop pos >? 0 {
         let prev = __le_grapheme_prev(s pos)
@@ -743,7 +759,7 @@ __le_delete_word_back = (@ed:LineEditor):>void => {
 __le_delete_word_fwd = (@ed:LineEditor):>void => {
     let n = ed.buf.length
     if ed.cursor >=? n {return}
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     let pos = ed.cursor
     loop pos <? n and not __le_is_word_at(s pos) {
         pos = __le_grapheme_next(s pos)
@@ -785,7 +801,7 @@ __le_history_prev = (@ed:LineEditor):>void => {
     let n = ed.history.length
     if n =? 0 {return}
     if ed.hist_idx <? 0 {
-        ed.draft = str_from_bytes(ed.buf)
+        ed.draft = __le_buf_str(ed.buf)
         ed.hist_idx = n - 1
     } else if ed.hist_idx >? 0 {
         ed.hist_idx = int64(LineWord(ed.hist_idx) - 1)
@@ -814,7 +830,7 @@ __le_search_find = (@ed:LineEditor start_from:int64):>int64 => {
     let i = if start_from >=? n {n - 1} else {start_from}
     let qlen = (ed.search_query as array<uint8>).length
     loop i >=? 0 and i <? n {
-        if qlen =? 0 or contains(ed.history[i] ed.search_query) {
+        if qlen =? 0 or ed.history[i].contains(ed.search_query) {
             return i
         }
         i = int64(LineWord(i) - 1)
@@ -825,7 +841,7 @@ __le_search_find = (@ed:LineEditor start_from:int64):>int64 => {
 __le_search_enter = (@ed:LineEditor):>void => {
     if not ed.searching {
         ed.searching = true
-        ed.search_saved = str_from_bytes(ed.buf)
+        ed.search_saved = __le_buf_str(ed.buf)
         ed.search_saved_cursor = ed.cursor
         ed.search_query = ""
         ed.search_idx = ed.history.length - 1
@@ -872,7 +888,7 @@ __le_render = (@ed:LineEditor):>void => {
         __le_write_bytes(@out)
         return
     }
-    let s = str_from_bytes(ed.buf)
+    let s = __le_buf_str(ed.buf)
     __le_append_str(@out ed.prompt)
     __le_append_str(@out s)
     __le_append_str(@out "\u{1b}[K")
@@ -902,7 +918,9 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
             __ferr(r);
             return FileError[]
         }
-        return str_from_bytes(line)
+        let decoded = line as string | none
+        if decoded is? string {return decoded}
+        return __str_from_bytes(line)
     }
     defer __le_tty_leave(@tty)
 
@@ -935,7 +953,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
         if key =? __LE_EOF {
             if ed.buf.length >? 0 {
                 __le_write_str("\r\n")
-                let result = str_from_bytes(ed.buf)
+                let result = __le_buf_str(ed.buf)
                 __le_history_push(@ed result)
                 return result
             }
@@ -963,7 +981,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
                 ed.cursor = ed.buf.length
                 __le_render(@ed)
                 __le_write_str("\r\n")
-                let result = str_from_bytes(ed.buf)
+                let result = __le_buf_str(ed.buf)
                 __le_history_push(@ed result)
                 return result
             }
@@ -980,7 +998,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
             if key >=? 32 and key not=? 127 {
                 let enc:array<uint8> = []
                 __le_push_utf8(@enc key)
-                ed.search_query = "{ed.search_query}{str_from_bytes(enc)}"
+                ed.search_query = "{ed.search_query}{__le_buf_str(enc)}"
                 let start_from = if ed.search_idx >=? 0 {ed.search_idx} else {ed.history.length - 1}
                 ed.search_idx = __le_search_find(@ed start_from)
                 __le_render(@ed)
@@ -995,7 +1013,7 @@ read_line_interactive = (@ed:LineEditor prompt:string limit:int64):>string | Can
             ed.cursor = ed.buf.length
             __le_render(@ed)
             __le_write_str("\r\n")
-            let result = str_from_bytes(ed.buf)
+            let result = __le_buf_str(ed.buf)
             __le_history_push(@ed result)
             return result
         }
