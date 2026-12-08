@@ -2773,17 +2773,6 @@ Like `import csv` (D69). `rng(seed)` (taking an `int` since 12-06) becomes `rand
 
 - **Rec:** yes. **Tested cold:** `json` and `random` 5, 5, 5; `process` 4, 4, 4. **Reversible:** yes. Lock-free queues and atomics (`mpmc`, `spsc`, `atomic`: `import sync`, 4, 4, 4) follow if you agree; `tasks` (4, 3, 4) for `ticker`, `serve` and `pipeline` is weaker and will get its own round.
 
-#### Q5. Standard input on `console`, with no bare `input`
-
-```dewy
-input  = p"input".read_text or_throw         # a common local name, free again
-answer = console.input("Proceed? [y/N] ") or_throw
-```
-
-`print`/`printl` stay the only global console aliases; the readers `input`, `input_int`, `input_float`, `read_line` and `read_stdin` move to `console`.
-
-- **Rec:** yes. **Reversible:** yes.
-
 #### Q6. `born.age` and `char(code)`
 
 `date"2000-02-29".age(on=today)` becomes a `Date` member (freeing `age`), and `char(65)` replaces `chr(65)`, returning `char | OutOfRange` for a value that isn't a Unicode scalar.

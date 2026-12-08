@@ -1022,3 +1022,13 @@ section linked. ROADMAP.md lists them in one line each.
   warning stands, and suggests `x not=? y` to compare or `x! = y` to keep
   the assignment. Considered: `!` as an ordinary name character, under which
   `if a != b { … }` with a `bool` `a` would run its block every time.
+- **`readl` reads a line; the rest of console input lives on `console`**
+  (David, 2026-12-07; D72 Q5): `readl` is the global input counterpart of
+  `printl`. It reads one line of standard input without its line break and
+  gives `string | InputFailure` (`EndOfInput | FileError | Canceled`), so
+  `name = readl or_throw` works; `readl"name? "` shows the prompt first
+  (provisional). `input`, `input_int`, `input_float`, `read_line` and
+  `read_stdin` stop being globals and move onto `console`, freeing `input` as
+  a local name. Considered: no global reader at all, everything on `console`
+  (the round's recommendation); keeping `input` global as in Python.
+  Proposal: [proposals/prelude-globals/round1.md](proposals/prelude-globals/round1.md).
