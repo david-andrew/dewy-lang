@@ -35,6 +35,24 @@ sl_hypot_body=(to_bits:string from_bits:string):>string=>{
         "    return s * sqrt(sx * sx + sy * sy);\n\}\n"
     ] "")
 }
+# GLSL/MSL pow(x, y) is undefined for x < 0 (even integer y) and x == 0 with y <= 0.
+sl_pow_body=(from_bits:string):>string=>{
+    join([
+        "float sl_pow(float x, float y) \{\n"
+        "    if (y == 0.0) return 1.0;\n"
+        "    if (x == 0.0) \{\n"
+        "        if (y > 0.0) return 0.0;\n"
+        "        if (y < 0.0) return {from_bits}(0x7f800000u);\n"
+        "        return x + y;\n"
+        "    }\n"
+        "    if (x < 0.0) \{\n"
+        "        if (trunc(y) != y) return {from_bits}(0x7fc00000u);\n"
+        "        float m = pow(-x, y);\n"
+        "        return trunc(y * 0.5) * 2.0 != y ? -m : m;\n"
+        "    }\n"
+        "    return pow(x, y);\n\}\n"
+    ] "")
+}
 # translate a function and everything it calls
 gl_function=(f:GlslStmtWord):>void=>$unsafe {
     if gl_done_fns.get(f) not=? none {return}
@@ -322,6 +340,10 @@ gl_expr=(e:GlslStmtWord):>string=>$unsafe {
                 if nm =? "norm" and nkids(e) not=? 1 {gl_err(nodes.ptr[e].pos "the p-norm is not available in shaders: write the length, v.norm")}
                 if nm =? "hypot" and gl_first("hypot") {
                     gl_decls.push(sl_hypot_body("floatBitsToUint" "uintBitsToFloat"))
+                }
+                if nm =? "pow" and not is_vec(t) {
+                    if gl_first("pow") {gl_decls.push(sl_pow_body("uintBitsToFloat"))}
+                    return gl_narrow("sl_pow({join(args ", ")})" t)
                 }
                 if (nm =? "min" or nm =? "max") and (types.ptr[t].kind =? 'float_' or (is_vec(t) and not types.ptr[t].sign)) {
                     gl_minmax(nm)

@@ -981,6 +981,7 @@ sv_math=(nm:string e:SpirvStmtWord):>int64=>$unsafe {
         return result
     }
     if nm =? "hypot" {return sv_hypot(args[0] args[1])}
+    if nm =? "pow" and not sv_is_vector(t) {return sv_pow(args[0] args[1])}
     if nm =? "transpose" {return sv_val(84 ty args)}
     if nm =? "fwidth" {
         if sv_stage not=? "fragment" {sv_err(nodes.ptr[e].pos "fwidth() can only be used in the fragment shader")}
@@ -1031,6 +1032,31 @@ sv_hypot=(x:SpirvStmtWord y:SpirvStmtWord):>int64=>{
     result=sv_val(169 f [sv_val(172 b [hi inf]) sv_val(129 f [x y]) result])
     let infinite=sv_val(166 b [sv_val(170 b [ax inf]) sv_val(170 b [ay inf])])
     sv_val(169 f [infinite sv_val(124 f [inf]) result])
+}
+# SPIR-V GLSL.std.450 Pow(x, y) is undefined for x < 0 (even integer y) and x == 0 with y <= 0.
+sv_pow=(x:SpirvStmtWord y:SpirvStmtWord):>int64=>{
+    let f=sv_f32()
+    let b=sv_bool()
+    let zero=sv_cf(0.0)
+    let one=sv_cf(1.0)
+    let half=sv_cf(0.5)
+    let two=sv_cf(2.0)
+    let inf=sv_val(124 f [sv_cu(0x7F800000)])
+    let qnan=sv_val(124 f [sv_cu(0x7FC00000)])
+    let ax=sv_val(12 f [sv_std 4 x])
+    let x_zero=sv_val(180 b [ax zero])
+    let safe_x=sv_val(169 f [x_zero one ax])
+    let mag=sv_val(12 f [sv_std 26 safe_x y])
+    let x_neg=sv_val(184 b [x zero])
+    let y_int=sv_val(180 b [sv_val(12 f [sv_std 3 y]) y])
+    let y_half=sv_val(133 f [y half])
+    let y_odd=sv_val(183 b [sv_val(133 f [sv_val(12 f [sv_std 3 y_half]) two]) y])
+    let neg_mag=sv_val(127 f [mag])
+    let neg_val=sv_val(169 f [y_int sv_val(169 f [y_odd neg_mag mag]) qnan])
+    let res=sv_val(169 f [x_neg neg_val mag])
+    let z_val=sv_val(169 f [sv_val(186 b [y zero]) zero sv_val(169 f [sv_val(184 b [y zero]) inf sv_val(129 f [x y])])])
+    let res2=sv_val(169 f [x_zero z_val res])
+    sv_val(169 f [sv_val(180 b [y zero]) one res2])
 }
 # an f32 as an f64's two words (low, high); numbers too small for an f32's normal range become 0
 sv_to_f64=(v:SpirvStmtWord):>[int64 int64]=>{
