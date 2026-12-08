@@ -34,7 +34,7 @@ from p"type_ops.dewy" import (get_struct_inst)
 from p"types.jo" import (TF_LAID_OUT T_FLOAT fields is_float is_union prune struct_targ structs tkind type_eq types union_members)
 from p"units.jo" import (is_quantity quantity_base)
 from p"rational_types.dewy" import (bundled_rational_type)
-from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension)
+from p"unit_ops.dewy" import (base_dimension mk_quantity quantity_constant_scale quantity_dimension quantity_tag)
 from p"unit_rare.dewy" import (time_constant_duration time_core_type)
 from p"util.jo" import (files intern name_of pos_file)
 from p"source_warnings.dewy" import (warn)
@@ -347,12 +347,12 @@ decimal_quantity_start=(pos:DecimalWord b:DecimalWord t:DecimalWord):>DecimalWor
         if time_constant_duration(b t dur) {return dur}
     }
     if exact and decimal_floats.length >? 0 and decimal_floats.has(pos) {
-        return mk_quantity(T_FLOAT quantity_dimension(t))
+        return mk_quantity(T_FLOAT quantity_dimension(t) 0 quantity_tag(t))
     }
     t
 }
 decimal_exact_quantity=(t:DecimalWord):>bool=>{
-    is_quantity(t) and bundled_rational_type(quantity_base(t)) and quantity_dimension(t) not=? base_dimension(4)
+    is_quantity(t) and bundled_rational_type(quantity_base(t))
 }
 decimal_time_quantity=(t:DecimalWord):>bool=>{
     is_quantity(t) and quantity_dimension(t) =? base_dimension(0) and not is_float(quantity_base(t))
@@ -599,7 +599,7 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
             let fpos=decimal_local_fields.get("{l}:{chain}") ?? 0
             if fpos not=? 0 {
                 if (decimal_local_fns.get(l) ?? 0) not=? decimal_frame {return false}
-                let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+                let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(target_t) 0 quantity_tag(target_t))}
                 if dur_t not=? 0 {decimal_durations[fpos]=dur_t}
                 else {
                     decimal_floats[fpos]=true
@@ -641,7 +641,7 @@ decimal_field_write=(from_:DecimalWord to:DecimalWord):>bool=>$unsafe {
     # 2. Named record field (`Acc:type = [total = 0s]; let a = Acc[]; a.total += d`)
     let sfpos=decimal_struct_fields.get("{si}:{fname}") ?? 0
     if sfpos not=? 0 {
-        let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(source))}
+        let next_t=if dur_t not=? 0 {dur_t} else if plain {T_FLOAT} else {mk_quantity(T_FLOAT quantity_dimension(target_t) 0 quantity_tag(target_t))}
         if dur_t not=? 0 {decimal_durations[sfpos]=dur_t}
         else {
             decimal_floats[sfpos]=true
@@ -700,7 +700,7 @@ numeric_binding_write=(from_:DecimalWord to:DecimalWord ref:DecimalWord site:Dec
         } else {
             decimal_floats[site]=true
             decimal_adapted_warn(site name_of(DecimalWord(locals.ptr[l].name)))
-            locals.ptr[l].type=int32(if quantity {mk_quantity(T_FLOAT quantity_dimension(source))} else {T_FLOAT})
+            locals.ptr[l].type=int32(if quantity {mk_quantity(T_FLOAT quantity_dimension(target_t) 0 quantity_tag(target_t))} else {T_FLOAT})
         }
         decimal_again=true
         return true
