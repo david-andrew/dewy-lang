@@ -95,6 +95,8 @@ main = ():
         run(f)
     run(IrFn())
     run(IrFn(nparams=1, vtypes=[i8(0), i8(0)], code=[Ins(.mov, dst=1, a=0), Ins(.ret, a=1)]))
+    assert(cur_frame == 0 and loc_of == [0, 0], "elided single-use temp needs no local after reused workspace")
+    run(IrFn(nparams=1, vtypes=[i8(0), i8(0)], code=[Ins(.mov, dst=1, a=0), Ins(.add, dst=1, a=1, b=1), Ins(.ret, a=1)]))
     assert(cur_frame == 0 and loc_of == [0, 1], "fresh frame and locals after reused workspace")
     before_table = table_funcs
     run(IrFn(vtypes=[i8(0)], code=[Ins(.mulhs), Ins(.faddr, imm=2)]))

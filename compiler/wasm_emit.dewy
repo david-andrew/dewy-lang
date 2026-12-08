@@ -232,6 +232,8 @@ let wasm_constants:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let wasm_arguments:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let wasm_slot_sizes:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let wasm_locals:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
+let wasm_elide:array<bool>=[]
+let wasm_elided:ptr<bool>=$unsafe (uint64(0) as ptr<bool>)
 let wasm_slot_offsets:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let last_set_v=-1
 let last_set_pos=0
@@ -242,6 +244,9 @@ op=(x:int64):>void=>$unsafe {
 lget=(v:int64):>void=>$unsafe {
     if WasmWord(wasm_types[v]) =? VK {
         i64c(wasm_constants[v])
+        return
+    }
+    if wasm_elided[v] {
         return
     }
     # Keep an immediately consumed result on the operand stack. local.tee
@@ -255,6 +260,10 @@ lget=(v:int64):>void=>$unsafe {
     uleb(@wb  wasm_locals[v])
 }
 lset=(v:int64):>void=>$unsafe {
+    if wasm_elided[v] {
+        last_set_v=-1
+        return
+    }
     last_set_pos=wb.length
     op(0x21)
     uleb(@wb  wasm_locals[v])
@@ -1256,6 +1265,119 @@ wasm_live=(f:IrFn):>[array<int64> array<int64>]=>$unsafe {
     }
     [first last]
 }
+wasm_elide_producer=(ins:Ins):>bool=>$unsafe {
+    match ins.op {
+        <'iconst' | 'fconst' | 'mov' | 'add' | 'sub' | 'mul' | 'divs' | 'divu' | 'rems' | 'remu' | 'and_' | 'or_' | 'xor' | 'shl' | 'shrs' | 'shru' | 'neg' | 'not_' | 'eq' | 'ne' | 'lts' | 'ltu' | 'gts' | 'gtu' | 'les' | 'leu' | 'ges' | 'geu' | 'fadd' | 'fsub' | 'fmul' | 'fdiv' | 'fmin' | 'fmax' | 'fneg' | 'fabs' | 'fsqrt' | 'ffloor' | 'fceil' | 'ftrunc' | 'feq' | 'fne' | 'flt' | 'fle' | 'fgt' | 'fge' | 'sext8' | 'sext16' | 'sext32' | 'zext8' | 'zext16' | 'zext32' | 'i2f' | 'u2f' | 'f2i' | 'f2f' | 'bits2f' | 'f2bits' | 'load' | 'slot' | 'gaddr' | 'daddr' | 'faddr' | 'select' | 'calli' | 'callc' | 'intr'> => {
+            true
+        }
+        <'call'> => {
+            if ins.c not=? 0 {
+                return false
+            }
+            let lf=WasmWord(ins.imm)
+            lf <? 0 or lf >=? wasm_import_results.length or wasm_import_results.ptr[lf] not=? -1
+        }
+        _ => {
+            false
+        }
+    }
+}
+wasm_elide_consumer=(ins:Ins v:int64):>bool=>$unsafe {
+    match ins.op {
+        <'mov' | 'not_' | 'fneg' | 'fabs' | 'fsqrt' | 'ffloor' | 'fceil' | 'ftrunc' | 'sext8' | 'sext16' | 'sext32' | 'zext8' | 'zext16' | 'zext32' | 'i2f' | 'u2f' | 'f2i' | 'f2f' | 'bits2f' | 'f2bits' | 'add' | 'sub' | 'mul' | 'divs' | 'divu' | 'rems' | 'remu' | 'and_' | 'or_' | 'xor' | 'shl' | 'shrs' | 'shru' | 'eq' | 'ne' | 'lts' | 'ltu' | 'gts' | 'gtu' | 'les' | 'leu' | 'ges' | 'geu' | 'fadd' | 'fsub' | 'fmul' | 'fdiv' | 'fmin' | 'fmax' | 'feq' | 'fne' | 'flt' | 'fle' | 'fgt' | 'fge' | 'load' | 'store' | 'copy' | 'zero' | 'memcpy' | 'memset' | 'if_' | 'brif' | 'ret'> => {
+            WasmWord(ins.a) =? v
+        }
+        <'select'> => {
+            WasmWord(ins.b) =? v
+        }
+        <'call'> => {
+            ins.c <? 3 and WasmWord(ins.b) >=? 1 and WasmWord(wasm_arguments[WasmWord(ins.a)]) =? v
+        }
+        <'calli' | 'callc'> => {
+            WasmWord(ins.b) >=? 1 and WasmWord(wasm_arguments[WasmWord(ins.a)]) =? v
+        }
+        _ => {
+            false
+        }
+    }
+}
+wasm_find_elided=(f:IrFn):>array<bool>=>$unsafe {
+    let nv=f.vtypes.length
+    let nc=f.code.length
+    let elide:array<bool>=[loop unused in [0..nv) false]
+    if nv <=? f.nparams or nc <? 2 {
+        return elide
+    }
+    let defs:array<int64>=[loop unused in [0..nv) 0]
+    let uses:array<int64>=[loop unused in [0..nv) 0]
+    let def_at:array<int64>=[loop unused in [0..nv) -1]
+    let use_at:array<int64>=[loop unused in [0..nv) -1]
+    let defs_p=defs.ptr
+    let uses_p=uses.ptr
+    let def_p=def_at.ptr
+    let use_p=use_at.ptr
+    let code=f.code.ptr
+    let args=f.args.ptr
+    if wasm_operand_layout.length =? 0 {wasm_operand_layout=ir_operand_layouts()}
+    let layouts=wasm_operand_layout.ptr
+    loop pos in [0..nc) {
+        let ins=code + pos
+        let mode=layouts[int64((ins as ptr<uint8>)[0])]
+        let uptr=(ins as ptr<int32>) + 3
+        let nuses=mode & 3
+        let extra:int64=-1
+        if mode & IR_ARGS not=? 0 {
+            uptr=args + int64(ins[0].a)
+            nuses=int64(ins[0].b)
+            if mode & IR_INDIRECT not=? 0 {extra=int64(ins[0].c)}
+        } else if mode & IR_STORE not=? 0 {
+            if mode & IR_INDEX =? 0 or int64(ins[0].c) & 128 not=? 0 {extra=int64(ins[0].dst)}
+        } else if mode & IR_INDEX not=? 0 {
+            if int64(ins[0].c) & 128 not=? 0 {nuses=2}
+        } else if mode & IR_RETURN not=? 0 and ins[0].a <? 0 {nuses=0}
+        loop k in [0..nuses) {
+            let v=int64(uptr[k])
+            uses_p[v] += 1
+            use_p[v] = pos
+        }
+        if extra >=? 0 {
+            uses_p[extra] += 1
+            use_p[extra] = pos
+        }
+        if mode & IR_DEF not=? 0 and ins[0].dst >=? 0 {
+            let v=int64(ins[0].dst)
+            defs_p[v] += 1
+            def_p[v] = pos
+        }
+        if ins[0].op =? 'zeroslots' {
+            loop k in [0..int64(ins[0].b)) {
+                let item=int64(args[WasmWord(ins[0].a) + WasmWord(k)])
+                if item & 1 =? 1 {
+                    let v=item >> 1
+                    defs_p[v] += 1
+                    def_p[v] = pos
+                }
+            }
+        }
+    }
+    let elide_p=elide.ptr
+    loop v in [f.nparams..nv) {
+        if WasmWord(wasm_types[v]) =? VK {continue}
+        if defs_p[v] not=? 1 or uses_p[v] not=? 1 {continue}
+        let dp=def_p[v]
+        let up=use_p[v]
+        if up <=? dp {continue}
+        let next=dp + 1
+        loop next <? up and (code[next].op =? 'nop' or code[next].op =? 'assume') {
+            next += 1
+        }
+        if next not=? up {continue}
+        if wasm_elide_producer(code[dp]) and wasm_elide_consumer(code[up]  v) {
+            elide_p[v] = true
+        }
+    }
+    elide
+}
 wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
     cur_wf=f
     wasm_types=cur_wf.vtypes.ptr
@@ -1269,6 +1391,8 @@ wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
     let nv=f.vtypes.length
     loc_of=[loop unused in [0..nv) 0]
     wasm_locals=loc_of.ptr
+    wasm_elide=wasm_find_elided(f)
+    wasm_elided=wasm_elide.ptr
     # locals: params keep their indices; other values share locals of their type when they are
     # not live at the same time (as registers are shared on x86-64: engines give every local a
     # stack slot, and big frames make deep recursion run out of stack)
@@ -1280,6 +1404,7 @@ wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
     let last=intervals[1].ptr
     let order:array<int64>=[]
     loop v in [f.nparams..nv) {
+        if WasmWord(wasm_types[v]) =? VK or wasm_elided[v] {continue}
         if last[v] >=? 0 {
             order.push(v)
         }
@@ -1317,16 +1442,6 @@ wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
         wasm_locals[v] = idx
         active.push([last[v]  g  idx])
     }
-    # (values never used still need a local of their type)
-    loop v in [f.nparams..nv) {
-        if last[v] <? 0 {
-            let g=wasm_group(vtype_of(v))
-            if counts[g] =? 0 {
-                counts[g] = 1
-            }
-            wasm_locals[v] = 0
-        }
-    }
     let next=f.nparams
     let base_storage:array<int64>=[0  0  0]
     let base=base_storage.ptr
@@ -1339,11 +1454,9 @@ wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
         }
     }
     loop v in [f.nparams..nv) {
+        if WasmWord(wasm_types[v]) =? VK or wasm_elided[v] or last[v] <? 0 {continue}
         wasm_locals[v] += base[wasm_group(vtype_of(v))]
     }
-    fp_local=next
-    next += 1
-    groups.push([1  WT_I32])
     # frame
     slot_offs=[loop unused in [0..f.slot_size.length) 0]
     wasm_slot_offsets=slot_offs.ptr
@@ -1357,6 +1470,14 @@ wasm_body=(f:IrFn):>array<uint8>=>$unsafe {
     }
     cur_frame=wasm_align_up(off  16)
     max_frame=max(max_frame  cur_frame)
+    if cur_frame >? 0 or f.slot_size.length >? 0 {
+        fp_local=next
+        next += 1
+        groups.push([1  WT_I32])
+    }
+    else {
+        fp_local=0
+    }
     uleb(@wb  groups.length)
     loop g in groups {
         uleb(@wb  g[0])

@@ -298,3 +298,16 @@ def test_browser_watchdog_allows_progress_and_stops_hangs(compiler, tmp_path):
     )
     assert spam['exitCode'] == 101
     assert any('5 seconds without stopping' in d['text'] for d in spam['divs'])
+
+
+def test_browser_simple_recursive_function_reaches_11k_frames(compiler, tmp_path):
+    res = build_and_run_browser(
+        compiler, tmp_path / 'depth',
+        'rec = (n:int64<overflow=\'wrap\'>):>int64<overflow=\'wrap\'> => {\n'
+        '    if n <=? 0 { return 0 }\n'
+        '    rec(n - 1) + 1\n'
+        '}\n'
+        'main = ():>void => printl"depth={rec(11000)}"\n',
+    )
+    assert res['exitCode'] == 0
+    assert res['divs'] == [{'text': 'depth=11000', 'color': ''}]
