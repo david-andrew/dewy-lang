@@ -494,6 +494,8 @@ sink_pack_hit = 0
 module_lookup = (m: int, name: int) -> int:
     events.push("module-lookup:{m}:{name}")
     zn_module_sym
+module_member_lookup = (m: int, name: int) -> int:
+    module_lookup(m, name)
 """,
               'concurrency.jo': """use 'driver.jo'
 concurrency_tasks: int[]

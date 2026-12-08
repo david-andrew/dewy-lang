@@ -1,6 +1,6 @@
 $runtime_checks
 from p"checker_source_positions.dewy" import (dewy_at)
-from p"checker_module_lookup.dewy" import (module_lookup)
+from p"checker_module_lookup.dewy" import (module_member_lookup)
 from p"type_expression_forms.dewy" import (value_type_member)
 from p"check_metadata.dewy" import (dewy_type_word)
 from p"lexer_helpers.dewy" import (is_ident_char)
@@ -50,8 +50,18 @@ rtn_qualified=(tn:TypeNameWord nm:TypeNameWord tsval:TypeNameWord):>TypeNameWord
     if ms =? 0 or syms.ptr[ms].kind not=? 'module' {fatal(nodes.ptr[tn].pos "unknown module '{name_of(tsval)}'")}
     let m=TypeNameWord(syms.ptr[ms].ref)
     if ide_on {ide_ref(nodes.ptr[tn].pos tsval IK_MODULE mkpos(TypeNameWord(modules[m].file) 0) 0 TypeNameWord(modules[m].file))}
-    let s=module_lookup(m nm)
+    let s=module_member_lookup(m nm)
     if (name_of(tsval) as array<uint8>).ptr[0] not=? b'$' and files.ptr[pos_file(nodes.ptr[tn].pos)].is_dewy {rational_one_spelling(m nm nodes.ptr[tn].pos "")}
+    if s =? 0 {
+        let cands:array<int64>=[]
+        if not modules[m].is_prelude {
+            loop [k v] in modules[m].names {
+                let sk=syms.ptr[v].kind
+                if sk =? 'struct_' or sk =? 'enum_' or sk =? 'alias_' or sk =? 'type_' {cands.push(k)}
+            }
+        }
+        fatal(nodes.ptr[tn].pos "module '{name_of(tsval)}' has no type '{name_of(nm)}'{suggestion(name_of(nm) cands)}")
+    }
     s
 }
 

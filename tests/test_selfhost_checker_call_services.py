@@ -122,6 +122,7 @@ jo_type_spelling = (nm: int, s: int, pos: int): return
 load_std_file = (n: str) -> bool: false
 method_modules = (t0: int) -> int[]: []
 module_lookup = (m: int, name: int) -> int: 0
+module_member_lookup = (m: int, name: int) -> int: 0
 struct Module:
     is_prelude: bool
 modules: Module[] = [Module()]
