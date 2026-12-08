@@ -185,3 +185,41 @@ def test_browser_panic_does_not_duplicate_exit_line(compiler, tmp_path):
     assert res['exitCode'] == 101
     assert any(d['text'] == 'panic: kaboom' and d['color'] == '#f77' for d in res['divs'])
     assert not any('exited with code' in d['text'] for d in res['divs'])
+
+
+def test_browser_trace_collapses_recursive_frames(compiler, tmp_path):
+    res = build_and_run_browser(
+        compiler, tmp_path / 'rec',
+        'recurse = (n:int):>int => {\n'
+        '    if n <=? 0 { panic("bottom") }\n'
+        '    recurse(n - 1) + 1\n'
+        '}\n'
+        'outer = (n:int):>int => recurse(n) * 2\n'
+        'main = ():>void => { printl(outer(30)) }\n',
+    )
+    assert res['exitCode'] == 101
+    texts = [d['text'] for d in res['divs']]
+    assert texts[0] == 'panic: bottom'
+    assert texts[1] == '    in recurse (prog.dewy:2)'
+    assert texts[2] == '    called from recurse (prog.dewy:3) (30 times)'
+    assert texts[3] == '    called from outer (prog.dewy:5)'
+    assert texts[4] == '    called from main (prog.dewy:6)'
+    assert not any('... and more' in t for t in texts)
+
+
+def test_browser_trace_cap_after_collapsing(compiler, tmp_path):
+    # 26 distinct functions in a chain, with one recursive run in the middle:
+    # the recursive run collapses to 1 slot, and the 24-frame cap trims the rest.
+    lines = ['f0 = (n:int):>int => { if n <=? 0 { panic("chain") } f0(n - 1) + 1 }']
+    for i in range(1, 26):
+        lines.append(f'f{i} = (n:int):>int => f{i - 1}(n) + {i}')
+    lines.append('main = ():>void => { printl(f25(10)) }')
+    res = build_and_run_browser(compiler, tmp_path / 'cap', '\n'.join(lines) + '\n')
+    assert res['exitCode'] == 101
+    texts = [d['text'] for d in res['divs']]
+    assert texts[0] == 'panic: chain'
+    assert texts[1] == '    in f0 (prog.dewy:1)'
+    assert texts[2] == '    called from f0 (prog.dewy:1) (10 times)'
+    assert texts[-1] == '    ... and more'
+    # 1 panic line + 24 frame lines + 1 "... and more" line = 26 lines
+    assert len(texts) == 26
