@@ -815,7 +815,8 @@ fact_rebind=(@s:FactState p:PlaceIdentity v:IndexWord at:IndexWord prior:IndexWo
         else {s.bindings.push(FactBinding(p v))}
     }
 }
-fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$unsafe {
+fact_set_bool_bound=(@s:FactState v:IndexWord truth:bool):>void=>$unsafe {
+    if not s.live {return}
     let n_ids:IndexWord=s.ids.length
     if n_ids =? 0 {return}
     let ids=s.ids.ptr
@@ -826,21 +827,68 @@ fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$
     }
     if i <? 0 {i=fact_slot_slow_ref(@s v n_ids ids)}
     if i <? 0 {return}
-    let b=b0
-    if b.lo >? b.hi or b.nz and b.lo =? 0 and b.hi =? 0 {s.live=false}
+    let tv:int64=if truth {1} else {0}
+    let bp=s.bounds.ptr
+    let op=bp + i
+    if op[0].lo =? tv and op[0].hi =? tv and op[0].nz =? truth and not op[0].wide and op[0].witness =? 0 and op[0].reason =? 'missing' {return}
+    if ft_active >? 0 {ft_record_bound(i op[0])}
+    if ((bp as ptr<int64>) - 3)[0] =? 1 {
+        op[0].lo=tv
+        op[0].hi=tv
+        op[0].nz=truth
+        op[0].wide=false
+        op[0].reason='missing'
+        op[0].witness=0
+    } else {
+        s.bounds[i]=FactBound(tv tv truth)
+    }
+}
+fact_set_bound=(@s:FactState v:IndexWord b0:FactBound exact:bool=false):>void=>$unsafe {
+    if not s.live {return}
+    let n_ids:IndexWord=s.ids.length
+    if n_ids =? 0 {return}
+    let ids=s.ids.ptr
+    let i:IndexWord=-1
+    if v >? 0 and v <? IndexWord(fact_terms.length) {
+        let h:IndexWord=IndexWord(fact_terms.ptr[v].slot)
+        if h >=? 0 and h <? n_ids and IndexWord(ids[h]) =? v {i=h}
+    }
+    if i <? 0 {i=fact_slot_slow_ref(@s v n_ids ids)}
+    if i <? 0 {return}
+    let lo=b0.lo
+    let hi=b0.hi
+    let nz=b0.nz
+    let wide=b0.wide
+    let reason=b0.reason
+    let witness=b0.witness
+    if lo >? hi or (nz and lo =? 0 and hi =? 0) {
+        s.live=false
+        return
+    }
     # Nonzero at an interval endpoint excludes it: `n not=? 0` with `n >=? 0`
     # is `n >=? 1` (an early-returned empty length makes `xs[0]`, `xs[end]` safe).
-    else if b.nz and b.lo =? 0 {b.lo=1} else if b.nz and b.hi =? 0 {b.hi=-1}
+    if nz and lo =? 0 {lo=1}
+    else if nz and hi =? 0 {hi=-1}
     # (an `int` narrowed onto an open MIN/MAX endpoint, `n >=? MAX`, is at
     # least MAX, not MAX itself: it stays wide unless that endpoint was real)
-    if s.live and not exact and not b.wide and b.lo =? b.hi and (b.hi =? FACT_MAX or b.lo =? FACT_MIN) and fact_open_endpoint(s v b.hi =? FACT_MAX) {
-        b.wide=true
-        b.nz=true
+    if not exact and not wide and lo =? hi and (hi =? FACT_MAX or lo =? FACT_MIN) and fact_open_endpoint(s v hi =? FACT_MAX) {
+        wide=true
+        nz=true
     }
-    let old=s.bounds.ptr[i]
-    if old =? b {return}
-    if ft_active >? 0 {ft_record_bound(i old)}
-    s.bounds[i]=b
+    let bp=s.bounds.ptr
+    let op=bp + i
+    if op[0].lo =? lo and op[0].hi =? hi and op[0].nz =? nz and op[0].wide =? wide and op[0].witness =? witness and op[0].reason =? reason {return}
+    if ft_active >? 0 {ft_record_bound(i op[0])}
+    if ((bp as ptr<int64>) - 3)[0] =? 1 {
+        op[0].lo=lo
+        op[0].hi=hi
+        op[0].nz=nz
+        op[0].wide=wide
+        op[0].reason=reason
+        op[0].witness=witness
+    } else {
+        s.bounds[i]=FactBound(lo hi nz wide reason witness)
+    }
 }
 
 from p"facts_values.dewy" import (fact_pair_key fact_projection_key)

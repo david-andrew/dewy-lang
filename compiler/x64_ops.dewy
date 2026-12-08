@@ -2,17 +2,21 @@ $runtime_checks
 
 from p"ir_types.dewy" import (IrFn)
 from p"@lib/core/os.jo" import (eprint)
+from p"arena.jo" import (arena_runtime_ready)
+from p"ast.jo" import (nodes)
 from p"backend_analysis.dewy" import (LOC_SPILL backend_analyze backend_debug_vregs loop_s ra_loop_visits v_live vloc vslot vsoff x_has_foreign_call x_has_slot)
-from p"check.jo" import (FK_INIT fns locals main_entry_fn main_fn prelude syms target_wasm target_windows watch_build)
+from p"check.jo" import (FK_INIT fns lib_dir locals main_entry_fn main_fn prelude syms target_wasm target_windows watch_build)
 from p"checker_state.dewy" import (SK local_vreg prelude_sym)
-from p"util.jo" import (intern)
-from p"lower_primitives.dewy" import (global_addr_off lf_full_name rt)
+from p"types.jo" import (T_INT prune types)
+from p"util.jo" import (files intern name_of pos_file)
+from p"util_ops.dewy" import (path_eq_lib util_name_find)
+from p"lower_primitives.dewy" import (global_addr_off inst_mutmask lf_full_name rt)
 from p"fused.jo" import (fz_layout)
 from p"ir_builders.dewy" import (fn_slot_temp ir_slot_temp vtype)
 from p"lower_storage.dewy" import (lower_free_target lower_rc_dec_target st_rc_only vc)
 from p"main.jo" import (repl_image)
 from p"x64_emit.dewy" import (cabi_fix call_fix call_sites dbg_epis dbg_pos line_rows nchk_fn nchk_rows pad_moves ra_save_cost ra_save_x ra_stat rsp_row rsp_rows stub_fix uw_at uw_fo x64_clear_cold x64_emit x_cold_cabi_fix x_cold_call_fix x_cold_call_sites x_cold_code x_cold_data_fix x_cold_elf_syms x_cold_in_fix x_cold_line_rows x_cold_out_fix x_cold_rsp_rows x_cold_stub_fix x_filter_tail_calls x_fn_cold_len x_fn_cold_off x_int_fail x_loop_line x_tail_pos xe_can_rsp xe_emit_error xe_free_lf xe_free_stub xe_has_loop xe_no_tco xe_opt_release xe_rc_dec_lf xe_release xe_split_cold)
-from p"x64_encode.dewy" import (XMM b frame_size rsp_frame x_bytes x_encode_begin x_padding_cmov x_padding_floor)
+from p"x64_encode.dewy" import (XMM b frame_size rsp_frame x_bytes x_encode_begin x_encode_end x_padding_cmov x_padding_floor)
 from p"native_debug.dewy" import (dbg_cfi native_debug_function sym_name)
 from p"elf_format.dewy" import (elf_syms)
 from p"ir.jo" import (dbg_on ir ir_operand_layout main_code)
@@ -22,7 +26,7 @@ from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off 
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code data_fix entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
-from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
+from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_arr_grow_more_fast x64_emit_arr_new_raw_fast x64_emit_arr_push_slot_fast x64_emit_arr_resize_fast x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_slot_copy_elide opt_strip_dead_blocks)
 
 X64OpsWord:type=int64<overflow='wrap'>
@@ -221,6 +225,129 @@ x64_code_align=():>int64=>{
     if not opt_release and not dbg_on and not watch_build and not repl_image {return 64}
     16
 }
+# Read-only worker-safe --release fast bodies for lib/core/rt.jo's hottest array allocators.
+x64_try_emit_rt_fast=(fi:X64OpsWord fn_start:X64OpsWord):>bool=>$unsafe {
+    if lfuncs.ptr[fi].kind not=? LK_INST {return false}
+    let inst=X64OpsWord(lfuncs.ptr[fi].inst)
+    let fp=fns.ptr + inst
+    let decl=X64OpsWord(fp[0].decl)
+    if decl <=? 0 {return false}
+    let nm=name_of(X64OpsWord(nodes.ptr[decl].name))
+    let kind:X64OpsWord=if nm =? "__arr_new_raw" {1} else if nm =? "__arr_grow_more" {2} else if nm =? "__arr_push_slot" {3} else if nm =? "__arr_resize" {4} else {0}
+    if kind =? 0 {return false}
+    let pf=X64OpsWord(pos_file(X64OpsWord(nodes.ptr[decl].pos)))
+    if pf <? 0 or pf >=? X64OpsWord(files.length) or not path_eq_lib(files.ptr[pf].path lib_dir "/core/rt.jo") {return false}
+    if inst_mutmask(inst) not=? 0 {return false}
+    let np=X64OpsWord(fp[0].ptypes.length)
+    let ncode=X64OpsWord(ir.code.length)
+    let cp=ir.code.ptr
+    if kind =? 1 {
+        let ts_main_off=x64_runtime_slot("__ts_main")
+        if ts_main_off <? 0 or np not=? 2 {return false}
+        if prune(X64OpsWord(fp[0].ptypes.ptr[0])) not=? T_INT or prune(X64OpsWord(fp[0].ptypes.ptr[1])) not=? T_INT or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'ptr' {return false}
+        let chk_lf:X64OpsWord=-1
+        let mt_lf:X64OpsWord=-1
+        let slow_lf:X64OpsWord=-1
+        loop i in [X64OpsWord(0)..ncode) {
+            if cp[i].op =? 'call' {
+                let target=X64OpsWord(cp[i].imm)
+                if lfuncs.ptr[target].kind not=? LK_INST {return false}
+                let tdecl=X64OpsWord(fns.ptr[lfuncs.ptr[target].inst].decl)
+                if tdecl <=? 0 {return false}
+                let cn=name_of(X64OpsWord(nodes.ptr[tdecl].name))
+                if cn =? "__arr_bytes_check" {chk_lf=target}
+                else if cn =? "__alloc_z_mt" {mt_lf=target}
+                else if cn =? "__alloc_slow" {slow_lf=target}
+                else {return false}
+            }
+        }
+        if chk_lf <? 0 or mt_lf <? 0 or slow_lf <? 0 {return false}
+        x64_emit_arr_new_raw_fast(fn_start X64OpsWord(ir.decl_pos) ts_main_off chk_lf mt_lf slow_lf)
+    } else if kind =? 2 {
+        let ts_main_off=x64_runtime_slot("__ts_main")
+        let gca_id=util_name_find("__grow_compiler_array")
+        if ts_main_off <? 0 or np not=? 4 or (gca_id >=? 0 and prelude_sym(gca_id) not=? 0) {return false}
+        let body=X64OpsWord(fp[0].body)
+        if body <=? 0 or nodes.ptr[body].nlist not=? int32(8) {return false}
+        if types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[0]))].kind not=? 'ptr' or types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[1]))].kind not=? 'ptr' or prune(X64OpsWord(fp[0].ptypes.ptr[2])) not=? T_INT or prune(X64OpsWord(fp[0].ptypes.ptr[3])) not=? T_INT or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'void_' {return false}
+        let chk_lf:X64OpsWord=-1
+        let gbig_lf:X64OpsWord=-1
+        let mt_lf:X64OpsWord=-1
+        let slow_lf:X64OpsWord=-1
+        let free_lf:X64OpsWord=-1
+        loop i in [X64OpsWord(0)..ncode) {
+            if cp[i].op =? 'call' {
+                let target=X64OpsWord(cp[i].imm)
+                if lfuncs.ptr[target].kind not=? LK_INST {return false}
+                let tdecl=X64OpsWord(fns.ptr[lfuncs.ptr[target].inst].decl)
+                if tdecl <=? 0 {return false}
+                let cn=name_of(X64OpsWord(nodes.ptr[tdecl].name))
+                if cn =? "__arr_bytes_check" {chk_lf=target}
+                else if cn =? "__grow_big" {gbig_lf=target}
+                else if cn =? "__alloc_z_mt" {mt_lf=target}
+                else if cn =? "__alloc_slow" {slow_lf=target}
+                else if cn =? "__free" {free_lf=target}
+                else {return false}
+            }
+        }
+        if chk_lf <? 0 or gbig_lf <? 0 or mt_lf <? 0 or slow_lf <? 0 or free_lf <? 0 {return false}
+        x64_emit_arr_grow_more_fast(fn_start X64OpsWord(ir.decl_pos) ts_main_off chk_lf gbig_lf mt_lf slow_lf free_lf)
+    } else if kind =? 3 {
+        if np not=? 2 {return false}
+        if types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[0]))].kind not=? 'ptr' or prune(X64OpsWord(fp[0].ptypes.ptr[1])) not=? T_INT or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'ptr' {return false}
+        let grow_lf:X64OpsWord=-1
+        let new_lf:X64OpsWord=-1
+        loop i in [X64OpsWord(0)..ncode) {
+            if cp[i].op =? 'call' {
+                let target=X64OpsWord(cp[i].imm)
+                if lfuncs.ptr[target].kind not=? LK_INST {return false}
+                let tdecl=X64OpsWord(fns.ptr[lfuncs.ptr[target].inst].decl)
+                if tdecl <=? 0 {return false}
+                let cn=name_of(X64OpsWord(nodes.ptr[tdecl].name))
+                if cn =? "__arr_push_slot_grow" {grow_lf=target}
+                else if cn =? "__arr_new_raw" {new_lf=target}
+                else {return false}
+            }
+        }
+        if grow_lf <? 0 or new_lf <? 0 {return false}
+        x64_emit_arr_push_slot_fast(fn_start X64OpsWord(ir.decl_pos) grow_lf new_lf)
+    } else {
+        let ts_main_off=x64_runtime_slot("__ts_main")
+        if ts_main_off <? 0 or np not=? 3 {return false}
+        if types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[0]))].kind not=? 'ptr' or prune(X64OpsWord(fp[0].ptypes.ptr[1])) not=? T_INT or prune(X64OpsWord(fp[0].ptypes.ptr[2])) not=? T_INT or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'void_' {return false}
+        let panic_lf:X64OpsWord=-1
+        let grow_lf:X64OpsWord=-1
+        let new_lf:X64OpsWord=-1
+        let msg_off:X64OpsWord=-1
+        let daddr_n:X64OpsWord=0
+        loop i in [X64OpsWord(0)..ncode) {
+            let op=cp[i].op
+            if op =? 'call' {
+                let target=X64OpsWord(cp[i].imm)
+                if lfuncs.ptr[target].kind not=? LK_INST {return false}
+                let tdecl=X64OpsWord(fns.ptr[lfuncs.ptr[target].inst].decl)
+                if tdecl <=? 0 {return false}
+                let cn=name_of(X64OpsWord(nodes.ptr[tdecl].name))
+                if cn =? "__panic" {panic_lf=target}
+                else if cn =? "__arr_grow_more" {grow_lf=target}
+                else if cn =? "__arr_new_raw" {new_lf=target}
+                else {return false}
+            } else if op =? 'daddr' {
+                msg_off=X64OpsWord(cp[i].imm)
+                daddr_n += 1
+            }
+        }
+        if panic_lf <? 0 or grow_lf <? 0 or new_lf <? 0 or msg_off <? 0 or daddr_n not=? 1 {return false}
+        x64_emit_arr_resize_fast(fn_start X64OpsWord(ir.decl_pos) ts_main_off msg_off panic_lf grow_lf new_lf)
+    }
+    x_fn_cold_len=0
+    rsp_frame=false
+    x_encode_end()
+    let esym=if (ir.name as array<uint8>).length =? 0 {fns.ptr[inst].sym} else {sym_name(ir.name)}
+    elf_syms.push([esym fn_start X64OpsWord(code.length) - fn_start])
+    fn_len[fi]=X64OpsWord(code.length) - fn_start
+    true
+}
 x64_function=():>void=>$unsafe {
     x_int_fail.clear()
     pad_moves=false
@@ -254,6 +381,9 @@ x64_function=():>void=>$unsafe {
     let fn_start=X64OpsWord(code.length)
     x_padding_floor=fn_start
     x_padding_cmov=-1
+    if opt_release and not dbg_on and not target_windows and not watch_build and not repl_image and not arena_runtime_ready and not ir.cabi and not ra_stat and (ra_dump as array<uint8>).length =? 0 {
+        if x64_try_emit_rt_fast(fi fn_start) {return}
+    }
     if ra_stat {
         ra_loop_visits=0
         ra_expire_visits=0

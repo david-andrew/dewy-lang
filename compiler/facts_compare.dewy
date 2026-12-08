@@ -9,7 +9,7 @@ from p"facts_values.dewy" import (fact_domain fact_pair_key fact_project fact_si
 from p"facts_arith.dewy" import (fact_u64_literal)
 from p"facts_changes.dewy" import (fact_length_comparison)
 from p"facts_collect.dewy" import (fact_guarded_word fact_remainder_decided)
-from p"facts_index_writes.dewy" import (fact_add_projection fact_cmp_gen fact_cmp_hash fact_cmp_head fact_cmp_id fact_cmp_indexed fact_cmp_n fact_cmp_next fact_cmp_slot_gen fact_cmp_state fact_cmp_sync_hash fact_constant fact_diff_epoch fact_last_diffs_len fact_last_diffs_ptr fact_named_mask fact_new fact_set_bound)
+from p"facts_index_writes.dewy" import (fact_add_projection fact_cmp_gen fact_cmp_hash fact_cmp_head fact_cmp_id fact_cmp_indexed fact_cmp_n fact_cmp_next fact_cmp_slot_gen fact_cmp_state fact_cmp_sync_hash fact_constant fact_diff_epoch fact_last_diffs_len fact_last_diffs_ptr fact_named_mask fact_new fact_set_bool_bound fact_set_bound)
 from p"facts_projection_queries.dewy" import (fact_projection_after fact_projection_find fact_projection_find_ref fact_projection_first)
 from p"facts_lengths.dewy" import (fact_difference)
 from p"facts_ranges.dewy" import (fact_host_endpoint fact_host_value)
@@ -1706,15 +1706,15 @@ fact_assume_wide=(@s:FactState op:Tok a:CompareWord b:CompareWord @x:FactBound @
 }
 
 fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=>$unsafe {
-    if v =? 0 {return}
+    if v =? 0 or not s.live {return}
     let known:CompareWord=if known0 >=? -1 {known0} else {fact_truth_ref(@s v)}
-    if known >=? 0 and (known =? 1) not=? truth {s.live=false}
+    if known >=? 0 and (known =? 1) not=? truth {s.live=false; return}
     let tp=fact_terms.ptr + v
     let t_op=tp[0].op
     let t_a=CompareWord(tp[0].a)
     let t_b=CompareWord(tp[0].b)
     let t_origin=CompareWord(tp[0].origin)
-    fact_set_bound(@s v FactBound(int64(truth) int64(truth) truth))
+    fact_set_bool_bound(@s v truth)
     if t_op =? 'kw_and' and truth or t_op =? 'kw_or' and not truth {
         fact_assume(@s t_a truth)
         fact_assume(@s t_b truth)
@@ -1817,7 +1817,7 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
             let tb_t=CompareWord(fact_terms.ptr[b].type)
             if tb_t not=? 0 and tb_t not=? T_INT and tb_t not=? T_BOOL and fact_type(tb_t) =? T_U64 {fact_twin_below(@s a b d t_origin)}
         }
-        if d =? 1 and (y.hi =? FACT_MIN and not x_open or x.lo =? FACT_MAX and not y_open) {s.live=false}
+        if d =? 1 and (y.hi =? FACT_MIN and not x_open or x.lo =? FACT_MAX and not y_open) {s.live=false; return}
         else {
             let below:CompareWord=if CompareWord(y.hi) =? FACT_MIN {FACT_MIN} else {CompareWord(y.hi) - d}
             let above:CompareWord=if CompareWord(x.lo) =? FACT_MAX {FACT_MAX} else {CompareWord(x.lo) + d}
@@ -1825,8 +1825,14 @@ fact_assume=(@s:FactState v:CompareWord truth:bool known0:CompareWord=-2):>void=
             if not x_open {y.lo=if CompareWord(y.lo) >? above {y.lo} else {above}}
         }
     }
-    if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {fact_set_bound(@s a x exact)}
-    if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {fact_set_bound(@s b y exact)}
+    if exact or x.lo not=? x0.lo or x.hi not=? x0.hi or x.nz not=? x0.nz or x.lo >? x.hi or x.lo =? x.hi and (x.hi =? FACT_MAX or x.lo =? FACT_MIN) {
+        fact_set_bound(@s a x exact)
+        if not s.live {return}
+    }
+    if exact or y.lo not=? y0.lo or y.hi not=? y0.hi or y.nz not=? y0.nz or y.lo >? y.hi or y.lo =? y.hi and (y.hi =? FACT_MAX or y.lo =? FACT_MIN) {
+        fact_set_bound(@s b y exact)
+        if not s.live {return}
+    }
     if (op =? 'lt' or op =? 'le') and s.differences.length >? 0 {
         if x.hi <? x0.hi {fact_row_narrow(@s a true)}
         if y.lo >? y0.lo {fact_row_narrow(@s b false)}

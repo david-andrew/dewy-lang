@@ -18,6 +18,7 @@ let slot_off:array<int64>=[]
 let callee_off:array<int64>=[]
 let ra_saved_mask:XWord=0
 let ra_has_spill:bool=false
+let ra_has_normal_spill:bool=false
 let ra_spills_storage:array<int32>=[]
 let ra_spills_p:ptr<int32>=$unsafe (uint64(0) as ptr<int32>)
 let ra_spill_keys_storage:array<int64>=[]
@@ -1013,7 +1014,8 @@ ra_rax_temp_ok=(v:XWord p0:XWord nc_rel:XWord):>bool=>$unsafe {
     let ins0=xr_code + p0
     if XWord(ins0[0].dst) not=? v {return false}
     let op0=ins0[0].op
-    let prod_ok=(op0 =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or op0 =? 'calli' or (op0 =? 'callc' and ins0[0].imm >=? 0) or op0 =? 'iconst' or (op0 =? 'load' and (XWord(ins0[0].c) & 65568) =? 0) or op0 =? 'add' or op0 =? 'sub' or op0 =? 'and_' or op0 =? 'or_' or op0 =? 'xor' or op0 =? 'mul' or ((op0 =? 'shl' or op0 =? 'shrs' or op0 =? 'shru') and vloc[XWord(ins0[0].b)] =? LOC_CONST) or op0 =? 'neg' or op0 =? 'not_' or op0 =? 'sext8' or op0 =? 'sext16' or op0 =? 'sext32' or op0 =? 'zext8' or op0 =? 'zext16' or op0 =? 'zext32'
+    let tag0=int64((ins0 as ptr<uint8>)[0]) & 127
+    let prod_ok=(op0 =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or op0 =? 'calli' or (op0 =? 'callc' and ins0[0].imm >=? 0) or op0 =? 'iconst' or (op0 =? 'load' and (XWord(ins0[0].c) & 65568) =? 0) or op0 =? 'add' or op0 =? 'sub' or op0 =? 'and_' or op0 =? 'or_' or op0 =? 'xor' or op0 =? 'mul' or ((op0 =? 'shl' or op0 =? 'shrs' or op0 =? 'shru') and vloc[XWord(ins0[0].b)] =? LOC_CONST) or op0 =? 'neg' or op0 =? 'not_' or op0 =? 'sext8' or op0 =? 'sext16' or op0 =? 'sext32' or op0 =? 'zext8' or op0 =? 'zext16' or op0 =? 'zext32' or (tag0 >=? 19 and tag0 <=? 28)
     if not prod_ok {return false}
     let p1=ra_next_real(p0 + 1  nc_rel)
     ra_rax_cons_ok(v  p1  nc_rel)
@@ -1062,7 +1064,8 @@ ra_rax_branch_ok=(v:XWord p0:XWord nc_rel:XWord):>bool=>$unsafe {
     let ins0=xr_code + p0
     if XWord(ins0[0].dst) not=? v {return false}
     let op0=ins0[0].op
-    let prod_ok=(op0 =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or op0 =? 'calli' or (op0 =? 'callc' and ins0[0].imm >=? 0) or op0 =? 'iconst' or (op0 =? 'load' and (XWord(ins0[0].c) & 65568) =? 0) or op0 =? 'add' or op0 =? 'sub' or op0 =? 'and_' or op0 =? 'or_' or op0 =? 'xor' or op0 =? 'mul' or ((op0 =? 'shl' or op0 =? 'shrs' or op0 =? 'shru') and vloc[XWord(ins0[0].b)] =? LOC_CONST) or op0 =? 'neg' or op0 =? 'not_' or op0 =? 'sext8' or op0 =? 'sext16' or op0 =? 'sext32' or op0 =? 'zext8' or op0 =? 'zext16' or op0 =? 'zext32'
+    let tag0=int64((ins0 as ptr<uint8>)[0]) & 127
+    let prod_ok=(op0 =? 'call' and ins0[0].c not=? 5 and ins0[0].c not=? 6) or op0 =? 'calli' or (op0 =? 'callc' and ins0[0].imm >=? 0) or op0 =? 'iconst' or (op0 =? 'load' and (XWord(ins0[0].c) & 65568) =? 0) or op0 =? 'add' or op0 =? 'sub' or op0 =? 'and_' or op0 =? 'or_' or op0 =? 'xor' or op0 =? 'mul' or ((op0 =? 'shl' or op0 =? 'shrs' or op0 =? 'shru') and vloc[XWord(ins0[0].b)] =? LOC_CONST) or op0 =? 'neg' or op0 =? 'not_' or op0 =? 'sext8' or op0 =? 'sext16' or op0 =? 'sext32' or op0 =? 'zext8' or op0 =? 'zext16' or op0 =? 'zext32' or (tag0 >=? 19 and tag0 <=? 28)
     if not prod_ok {return false}
     let p1=ra_next_real(p0 + 1  nc_rel)
     if p1 >=? nc_rel {return false}
@@ -2572,6 +2575,7 @@ allocate_release=():>void=>$unsafe {
 }
 layout_frame=():>void=>$unsafe {
     ra_has_spill=false
+    ra_has_normal_spill=false
     let off:XWord=0
     let saved=callee_off.ptr as ptr<XWord>
     let sm=ra_saved_mask
@@ -2647,6 +2651,7 @@ layout_frame=():>void=>$unsafe {
                 }
                 if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v] and (all_clob =? -1 or (lv <? XMM and (all_clob & (XWord(1) << lv)) not=? 0))) {
                     ra_has_spill=true
+                    if lv =? LOC_SPILL {ra_has_normal_spill=true}
                     off += 8
                     let vt=XWord(types[v])
                     if vt =? 4 or vt =? 5 {off += 24}
@@ -2696,6 +2701,7 @@ layout_frame=():>void=>$unsafe {
             }
             if lv =? LOC_SPILL or (lv >=? 0 and save_arr[v] and (all_clob =? -1 or (lv <? XMM and (all_clob & (XWord(1) << lv)) not=? 0))) {
                 ra_has_spill=true
+                if lv =? LOC_SPILL {ra_has_normal_spill=true}
                 off += 8
                 let vt=XWord(types[v])
                 if vt =? 4 or vt =? 5 {off += 24}

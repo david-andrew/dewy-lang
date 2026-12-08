@@ -3,8 +3,8 @@ $runtime_checks
 
 # Complete x64 module emission and relocation walks. Fixed input tables are
 # borrowed through each walk; code patches retain copy-on-write behavior.
-from p"x64_encode.dewy" import (CC_LE CC_NE R10 R11 RAX RBP RBX RCX RDI RDX RSI RSP VX XWord b b16 b24 b32 jcc8 lea mem modrr mov_imm mov_mr mov_rm mov_rr patch32 patch_here rel_fixup_lea rex sse_rm use_index vmov_mr vmov_rm vmov_rr x_code x_data_fix x_encode_begin x_encode_end)
-from p"x64_emit.dewy" import (CALL_IF_SHARED VI cabi_fix call_fix int_arg_regs ld line_rows row_pos rsp_row rsp_rows stub_fix)
+from p"x64_encode.dewy" import (CC_A CC_BE CC_E CC_G CC_GE CC_L CC_LE CC_NE R10 R11 R8 R9 RAX RBP RBX RCX RDI RDX RSI RSP VX XWord b b16 b24 b32 jcc8 jcc32 jmp8 jmp32 jmp_back lea mem modrr mov_imm mov_mr mov_rm mov_rr op_rm op_rr patch32 patch_here rel_fixup_lea rex sse_rm use_index vmov_mr vmov_rm vmov_rr x_code x_data_fix x_encode_begin x_encode_end x_no_short_jcc)
+from p"x64_emit.dewy" import (CALL_IF_SHARED VI cabi_fix call_fix call_sites int_arg_regs ld line_rows row_pos rsp_row rsp_rows stub_fix)
 win_virtual_alloc=(at:XWord size:XWord kind:XWord iat:XWord):>void=>$unsafe {
     mov_imm(RCX  at)
     mov_imm(RDX  size)
@@ -407,6 +407,903 @@ x64_emit_free_fast=(ts_main_off:XWord frames:bool):>void=>$unsafe {
     b(0xC3)
     patch_here(j1)
     patch_here(j2)
+}
+
+const XM_R12 = 12
+const XM_R13 = 13
+const XM_R14 = 14
+const XM_R15 = 15
+
+xm_push=(r:XWord):>void=>$unsafe {
+    if r >=? 8 {b(0x41)}
+    b(0x50 + (r & 7))
+}
+xm_pop=(r:XWord):>void=>$unsafe {
+    if r >=? 8 {b(0x41)}
+    b(0x58 + (r & 7))
+}
+xm_cmp_imm=(r:XWord imm:XWord):>void=>$unsafe {
+    rex(true  0  0  r  false)
+    if imm >=? -128 and imm <=? 127 {
+        b(0x83)
+        modrr(7  r)
+        b(imm & 255)
+    } else {
+        b(0x81)
+        modrr(7  r)
+        b32(imm)
+    }
+}
+xm_add_imm=(r:XWord imm:XWord):>void=>$unsafe {
+    rex(true  0  0  r  false)
+    if imm >=? -128 and imm <=? 127 {
+        b(0x83)
+        modrr(0  r)
+        b(imm & 255)
+    } else {
+        b(0x81)
+        modrr(0  r)
+        b32(imm)
+    }
+}
+xm_imul_rr=(dst:XWord src:XWord):>void=>$unsafe {
+    rex(true  dst  0  src  false)
+    b16(0xAF0F)
+    modrr(dst  src)
+}
+xm_shr_imm=(r:XWord imm:XWord):>void=>$unsafe {
+    rex(true  0  0  r  false)
+    b(0xC1)
+    modrr(5  r)
+    b(imm)
+}
+xm_shl_cl=(r:XWord):>void=>$unsafe {
+    rex(true  0  0  r  false)
+    b(0xD3)
+    modrr(4  r)
+}
+xm_load_global=(r:XWord off:XWord):>void=>$unsafe {
+    rex(true  r  0  0  false)
+    b(0x8B)
+    b(((r & 7) << 3) | 5)
+    b32(0)
+    x_data_fix[0].push([XWord(x_code[0].length) - 4  1  off])
+}
+xm_call=(lf:XWord pos:XWord):>void=>$unsafe {
+    b(0xE8)
+    b32(0)
+    call_fix.push([XWord(x_code[0].length) - 4  lf])
+    if pos not=? 0 {
+        call_sites.push(XWord(x_code[0].length))
+        call_sites.push(pos)
+    }
+}
+xm_emit_slow_cap=(es_reg:XWord out_reg:XWord):>void=>$unsafe {
+    # RAX = p, es_reg > 0 (XM_R13 or XM_R14). Computes (__alloc_size(RAX) - 24) / es_reg -> out_reg; preserves RAX.
+    mov_rm(R8  RAX  -16)
+    mov_rm(RCX  RAX  -8)
+    op_rr(0x85  true  RCX  RCX)
+    let jnon0=jcc8(CC_NE)
+    mov_rr(RCX  R8)
+    mov_imm(R8  32)
+    xm_shl_cl(R8)
+    xm_add_imm(R8  -16)
+    let jdone=jmp8()
+    patch_here(jnon0)
+    xm_cmp_imm(RCX  -1)
+    let jdone2=jcc8(CC_NE)
+    xm_add_imm(R8  -16)
+    patch_here(jdone)
+    patch_here(jdone2)
+    xm_add_imm(R8  -24)
+    xm_cmp_imm(es_reg  8)
+    let jn8=jcc8(CC_NE)
+    xm_shr_imm(R8  3)
+    mov_rr(out_reg  R8)
+    let jd8=jmp8()
+    patch_here(jn8)
+    xm_cmp_imm(es_reg  4)
+    let jn4=jcc8(CC_NE)
+    xm_shr_imm(R8  2)
+    mov_rr(out_reg  R8)
+    let jd4=jmp8()
+    patch_here(jn4)
+    xm_cmp_imm(es_reg  1)
+    let jn1=jcc8(CC_NE)
+    mov_rr(out_reg  R8)
+    let jd1=jmp8()
+    patch_here(jn1)
+    mov_rr(R9  RAX)
+    mov_rr(RAX  R8)
+    b16(0xD231) # xor edx, edx
+    rex(true  0  0  es_reg  false)
+    b(0xF7)
+    modrr(6  es_reg) # div es_reg
+    mov_rr(out_reg  RAX)
+    mov_rr(RAX  R9)
+    patch_here(jd8)
+    patch_here(jd4)
+    patch_here(jd1)
+}
+
+# Hand-tuned --release fast body for lib/core/rt.jo's __arr_new_raw(cap, es) -> *u8:
+# zero pushes/calls on small freelist hit and 4 MB slab bump, branchless bsr size_class,
+# and no __alloc_size reload stall.
+x64_emit_arr_new_raw_fast=(fn_start:XWord decl_pos:XWord ts_main_off:XWord chk_lf:XWord mt_lf:XWord slow_lf:XWord):>void=>$unsafe {
+    x_no_short_jcc=true
+    rsp_row(0)
+    if decl_pos not=? 0 {
+        line_rows.push(fn_start)
+        line_rows.push(decl_pos)
+        row_pos=decl_pos
+    } else {
+        row_pos=-1
+    }
+    # Fast guard: ((cap | es) as u64) <= 2147483647
+    mov_rr(R11  RDI)
+    op_rr(0x09  true  RSI  R11)
+    xm_cmp_imm(R11  2147483647)
+    let jslow_chk=jcc32(CC_A)
+    # n = 40 + cap * es
+    mov_rr(R11  RDI)
+    xm_imul_rr(R11  RSI)
+    xm_add_imm(R11  40)
+    # Single-threaded check: __ts_main > 1
+    xm_load_global(R8  ts_main_off)
+    xm_cmp_imm(R8  1)
+    let jslow_mt=jcc32(CC_LE)
+    # Small-block check: n <= 262144
+    xm_cmp_imm(R11  262144)
+    let jslow_big=jcc32(CC_A)
+    # Branchless size_class for n in [40..262144]: c = bsr(n - 1) - 4 (in 1..13)
+    lea(RCX  R11  -1)
+    rex(true  RCX  0  RCX  false)
+    b16(0xBD0F)
+    modrr(RCX  RCX) # bsr rcx, rcx
+    b24(0x04E983) # sub ecx, 4
+    mov_imm(R10  32)
+    xm_shl_cl(R10) # r10 = 32 << c
+    # Freelist pop: head = lists[c] = [r8 + rcx*8 + 24]
+    use_index(RCX  3)
+    mov_rm(RAX  R8  24)
+    use_index(-1  0)
+    op_rr(0x85  true  RAX  RAX)
+    let jbump=jcc8(CC_E)
+    # t[2] += 1
+    rex(true  0  0  R8  false)
+    b(0xFF)
+    mem(0  R8  16) # incq 16(%r8)
+    mov_rm(R9  RAX  0)
+    use_index(RCX  3)
+    mov_mr(R8  24  R9)
+    use_index(-1  0)
+    mov_mr(RAX  0  RCX)
+    xm_add_imm(RAX  16)
+    let l_have_p=XWord(x_code[0].length)
+    # avail = (32 << c) - 40
+    xm_add_imm(R10  -40)
+    xm_cmp_imm(RSI  8)
+    let jnot8=jcc8(CC_NE)
+    xm_shr_imm(R10  3)
+    let l_store_hdr=XWord(x_code[0].length)
+    # h[0] = 1, h[1] = 0, h[2] = actual
+    rex(true  0  0  RAX  false)
+    b(0xC7)
+    mem(0  RAX  0)
+    b32(1)
+    rex(true  0  0  RAX  false)
+    b(0xC7)
+    mem(0  RAX  8)
+    b32(0)
+    mov_mr(RAX  16  R10)
+    b(0xC3)
+    # Inline 4 MB slab bump
+    patch_here(jbump)
+    mov_rm(RAX  R8  0)
+    op_rr(0x85  true  RAX  RAX)
+    let jslow_b0=jcc32(CC_E)
+    use_index(R10  0)
+    lea(R9  RAX  0)
+    use_index(-1  0)
+    op_rm(0x3B  true  R9  R8  8) # cmp 8(%r8), %r9
+    let jslow_b1=jcc32(CC_A)
+    rex(true  0  0  R8  false)
+    b(0xFF)
+    mem(0  R8  16) # incq 16(%r8)
+    mov_mr(R8  0  R9)
+    mov_mr(RAX  0  RCX)
+    xm_add_imm(RAX  16)
+    jmp_back(l_have_p)
+    # Non-8 element sizes on fast path
+    patch_here(jnot8)
+    xm_cmp_imm(RSI  4)
+    let jnot4=jcc8(CC_NE)
+    xm_shr_imm(R10  2)
+    jmp_back(l_store_hdr)
+    patch_here(jnot4)
+    xm_cmp_imm(RSI  1)
+    let jeq1=jcc8(CC_NE)
+    jmp_back(l_store_hdr)
+    patch_here(jeq1)
+    xm_cmp_imm(RSI  16)
+    let jnot16=jcc8(CC_NE)
+    xm_shr_imm(R10  4)
+    jmp_back(l_store_hdr)
+    patch_here(jnot16)
+    xm_cmp_imm(RSI  32)
+    let jnot32=jcc8(CC_NE)
+    xm_shr_imm(R10  5)
+    jmp_back(l_store_hdr)
+    patch_here(jnot32)
+    op_rr(0x85  true  RSI  RSI)
+    let jes0=jcc8(CC_LE)
+    mov_rr(R9  RAX)
+    mov_rr(RAX  R10)
+    b16(0xD231) # xor edx, edx
+    rex(true  0  0  RSI  false)
+    b(0xF7)
+    modrr(6  RSI) # div rsi
+    mov_rr(R10  RAX)
+    mov_rr(RAX  R9)
+    jmp_back(l_store_hdr)
+    patch_here(jes0)
+    mov_rr(R10  RDI)
+    jmp_back(l_store_hdr)
+    # Slow paths: ecx = 2 (check), 1 (mt), 0 (big / slab refill)
+    patch_here(jslow_chk)
+    mov_imm(RCX  2)
+    let jsc0=jmp8()
+    patch_here(jslow_mt)
+    mov_imm(RCX  1)
+    let jsc1=jmp8()
+    patch_here(jslow_big)
+    patch_here(jslow_b0)
+    patch_here(jslow_b1)
+    b16(0xC931) # xor ecx, ecx
+    patch_here(jsc0)
+    patch_here(jsc1)
+    xm_push(RBX)
+    xm_push(XM_R14)
+    xm_add_imm(RSP  -8)
+    rsp_row(24)
+    mov_rr(RBX  RDI)
+    mov_rr(XM_R14  RSI)
+    xm_cmp_imm(RCX  2)
+    let jnochk=jcc8(CC_NE)
+    xm_call(chk_lf  decl_pos)
+    mov_rr(RDI  RBX)
+    xm_imul_rr(RDI  XM_R14)
+    xm_add_imm(RDI  24)
+    xm_load_global(R8  ts_main_off)
+    xm_cmp_imm(R8  1)
+    let jchk_mt=jcc8(CC_LE)
+    let jchk_slow=jmp8()
+    patch_here(jnochk)
+    lea(RDI  R11  -16)
+    op_rr(0x85  true  RCX  RCX)
+    let jgo_slow=jcc8(CC_E)
+    patch_here(jchk_mt)
+    b16(0xF631) # xor esi, esi
+    xm_call(mt_lf  decl_pos)
+    let jgot=jmp8()
+    patch_here(jchk_slow)
+    patch_here(jgo_slow)
+    b16(0xF631) # xor esi, esi
+    xm_call(slow_lf  decl_pos)
+    patch_here(jgot)
+    mov_rr(R10  RBX)
+    op_rr(0x85  true  XM_R14  XM_R14)
+    let jsc_st=jcc32(CC_LE)
+    xm_emit_slow_cap(XM_R14  R10)
+    patch_here(jsc_st)
+    rex(true  0  0  RAX  false)
+    b(0xC7)
+    mem(0  RAX  0)
+    b32(1)
+    rex(true  0  0  RAX  false)
+    b(0xC7)
+    mem(0  RAX  8)
+    b32(0)
+    mov_mr(RAX  16  R10)
+    xm_add_imm(RSP  8)
+    xm_pop(XM_R14)
+    xm_pop(RBX)
+    rsp_row(0)
+    b(0xC3)
+    rsp_row(-1)
+}
+
+# Hand-tuned --release fast body for lib/core/rt.jo's __arr_grow_more(slot, p, es, need):
+# zero pushes/calls on small-to-small single-threaded growth, inline freelist + 4 MB bump,
+# rep movsq copy, inline __free(p) with net-zero t[2] delta, and no __alloc_size reload.
+x64_emit_arr_grow_more_fast=(fn_start:XWord decl_pos:XWord ts_main_off:XWord chk_lf:XWord gbig_lf:XWord mt_lf:XWord slow_lf:XWord free_lf:XWord):>void=>$unsafe {
+    x_no_short_jcc=true
+    rsp_row(0)
+    if decl_pos not=? 0 {
+        line_rows.push(fn_start)
+        line_rows.push(decl_pos)
+        row_pos=decl_pos
+    } else {
+        row_pos=-1
+    }
+    # if h[2] >= need: return
+    mov_rm(RAX  RSI  16)
+    op_rr(0x39  true  RCX  RAX)
+    let jret0=jcc32(CC_GE)
+    # cap = max(h[2] * 2, need)  (rcx is dead after this!)
+    op_rr(0x01  true  RAX  RAX)
+    op_rr(0x39  true  RCX  RAX)
+    rex(true  RAX  0  RCX  false)
+    b16(0x4C0F)
+    modrr(RAX  RCX) # cmovl rcx, rax
+    # Fast guards (rdi=slot, rsi=p, rdx=es, rax=cap all intact if any jump to slow):
+    mov_rr(R11  RAX)
+    op_rr(0x09  true  RDX  R11)
+    xm_cmp_imm(R11  2147483647)
+    let js0=jcc32(CC_A)
+    op_rr(0x85  true  RDX  RDX)
+    let js1=jcc32(CC_LE)
+    # new_n = cap * es + 40
+    mov_rr(R11  RAX)
+    xm_imul_rr(R11  RDX)
+    xm_add_imm(R11  40)
+    # Old block small? cmpq $0, -8(%rsi)
+    rex(true  0  0  RSI  false)
+    b(0x83)
+    mem(7  RSI  -8)
+    b(0)
+    let js2=jcc32(CC_NE)
+    # Single-threaded? __ts_main > 1
+    xm_load_global(R8  ts_main_off)
+    xm_cmp_imm(R8  1)
+    let js3=jcc32(CC_LE)
+    # New block small? new_n <= 262144
+    xm_cmp_imm(R11  262144)
+    let js4=jcc32(CC_A)
+    # new_cls = bsr(new_n - 1) - 4; if new_cls <= old_cls (in-place) -> slow
+    lea(RCX  R11  -1)
+    rex(true  RCX  0  RCX  false)
+    b16(0xBD0F)
+    modrr(RCX  RCX) # bsr rcx, rcx
+    b24(0x04E983) # sub ecx, 4
+    op_rm(0x3B  true  RCX  RSI  -16) # cmp -16(%rsi), %rcx
+    let js5=jcc32(CC_LE)
+    mov_imm(R10  32)
+    xm_shl_cl(R10) # r10 = new_bsize = 32 << new_cls
+    # Freelist pop for new_cls into r9 (net t[2] delta is 0 after freeing p!)
+    use_index(RCX  3)
+    mov_rm(R9  R8  24)
+    use_index(-1  0)
+    op_rr(0x85  true  R9  R9)
+    let jgbump=jcc8(CC_E)
+    mov_rm(R11  R9  0)
+    use_index(RCX  3)
+    mov_mr(R8  24  R11)
+    use_index(-1  0)
+    mov_mr(R9  0  RCX)
+    xm_add_imm(R9  16)
+    let l_have_q=XWord(x_code[0].length)
+    # Point of no return: slot[0] = new_q, copy 24 + len * es bytes, inline __free(p)
+    mov_mr(RDI  0  R9)
+    mov_rm(RAX  RSI  8) # len = h[1]
+    xm_imul_rr(RAX  RDX)
+    xm_add_imm(RAX  24) # used = 24 + len * es
+    mov_rr(R11  RSI) # save old p for inline __free
+    mov_rr(RDI  R9) # dst = new_q (rsi is already old p)
+    mov_rr(RCX  RAX)
+    xm_shr_imm(RCX  3)
+    b24(0xA548F3) # rep movsq
+    b24(0x07E083) # and eax, 7
+    let jcdone=jcc8(CC_E)
+    b16(0xC189) # mov ecx, eax
+    b16(0xA4F3) # rep movsb
+    patch_here(jcdone)
+    # Inline __free(r11) onto t = r8 (h[1] == 0, net t[2] delta == 0)
+    mov_rm(RCX  R11  -16) # old_cls
+    use_index(RCX  3)
+    mov_rm(RAX  R8  24) # old_head
+    use_index(-1  0)
+    mov_mr(R11  -16  RAX)
+    xm_add_imm(R11  -16)
+    use_index(RCX  3)
+    mov_mr(R8  24  R11)
+    use_index(-1  0)
+    # new_cap = (new_bsize - 40) / es
+    xm_add_imm(R10  -40)
+    xm_cmp_imm(RDX  8)
+    let jgn8=jcc8(CC_NE)
+    xm_shr_imm(R10  3)
+    let l_gstore=XWord(x_code[0].length)
+    mov_mr(R9  16  R10)
+    patch_here(jret0)
+    b(0xC3)
+    # Inline 4 MB slab bump for new_q
+    patch_here(jgbump)
+    mov_rm(R9  R8  0)
+    op_rr(0x85  true  R9  R9)
+    let js6=jcc32(CC_E)
+    use_index(R10  0)
+    lea(R11  R9  0)
+    use_index(-1  0)
+    op_rm(0x3B  true  R11  R8  8) # cmp 8(%r8), %r11
+    let js7=jcc32(CC_A)
+    mov_mr(R8  0  R11)
+    mov_mr(R9  0  RCX)
+    xm_add_imm(R9  16)
+    jmp_back(l_have_q)
+    # Non-8 element sizes on fast path (rdx = es > 0)
+    patch_here(jgn8)
+    xm_cmp_imm(RDX  4)
+    let jgn4=jcc8(CC_NE)
+    xm_shr_imm(R10  2)
+    jmp_back(l_gstore)
+    patch_here(jgn4)
+    xm_cmp_imm(RDX  1)
+    let jgeq1=jcc8(CC_NE)
+    jmp_back(l_gstore)
+    patch_here(jgeq1)
+    xm_cmp_imm(RDX  16)
+    let jgn16=jcc8(CC_NE)
+    xm_shr_imm(R10  4)
+    jmp_back(l_gstore)
+    patch_here(jgn16)
+    xm_cmp_imm(RDX  32)
+    let jgn32=jcc8(CC_NE)
+    xm_shr_imm(R10  5)
+    jmp_back(l_gstore)
+    patch_here(jgn32)
+    mov_rr(RCX  RDX) # divisor = es (> 0)
+    mov_rr(RAX  R10) # dividend = avail
+    b16(0xD231) # xor edx, edx
+    rex(true  0  0  RCX  false)
+    b(0xF7)
+    modrr(6  RCX) # div rcx
+    mov_mr(R9  16  RAX)
+    b(0xC3)
+    # Slow path: rdi=slot, rsi=p, rdx=es, rax=cap
+    patch_here(js0)
+    patch_here(js1)
+    patch_here(js2)
+    patch_here(js3)
+    patch_here(js4)
+    patch_here(js5)
+    patch_here(js6)
+    patch_here(js7)
+    xm_push(RBX)
+    xm_push(XM_R12)
+    xm_push(XM_R13)
+    xm_push(XM_R14)
+    xm_push(XM_R15)
+    rsp_row(40)
+    mov_rr(RBX  RDI) # slot
+    mov_rr(XM_R12  RSI) # p
+    mov_rr(XM_R13  RDX) # es
+    mov_rr(XM_R14  RAX) # cap
+    # __arr_bytes(cap, es) -> r15 = size
+    mov_rr(R8  XM_R14)
+    op_rr(0x09  true  XM_R13  R8)
+    xm_cmp_imm(R8  2147483647)
+    let jsbok=jcc8(CC_BE)
+    mov_rr(RDI  XM_R14)
+    mov_rr(RSI  XM_R13)
+    xm_call(chk_lf  decl_pos)
+    patch_here(jsbok)
+    mov_rr(XM_R15  XM_R14)
+    xm_imul_rr(XM_R15  XM_R13)
+    xm_add_imm(XM_R15  24)
+    # Old block big? cmpq $0, -8(%r12)
+    rex(true  0  0  XM_R12  false)
+    b(0x83)
+    mem(7  XM_R12  -8)
+    b(0)
+    let js_small=jcc8(CC_E)
+    mov_rm(RSI  XM_R12  8)
+    xm_imul_rr(RSI  XM_R13)
+    xm_add_imm(RSI  24)
+    mov_rr(RDI  XM_R12)
+    mov_rr(RDX  XM_R15)
+    xm_call(gbig_lf  decl_pos)
+    let js_haveq0=jmp32()
+    patch_here(js_small)
+    # In-place check: size + 16 <= 32 << old_cls
+    mov_rm(RCX  XM_R12  -16)
+    mov_imm(R8  32)
+    xm_shl_cl(R8)
+    lea(R9  XM_R15  16)
+    op_rr(0x39  true  R8  R9) # cmp r8, r9
+    let js_realloc=jcc8(CC_G)
+    mov_rr(RAX  XM_R12)
+    let js_haveq1=jmp32()
+    patch_here(js_realloc)
+    mov_rr(RDI  XM_R15)
+    b16(0xF631) # xor esi, esi
+    xm_load_global(R8  ts_main_off)
+    xm_cmp_imm(R8  1)
+    let js_mt=jcc8(CC_LE)
+    xm_call(slow_lf  decl_pos)
+    let js_cf=jmp8()
+    patch_here(js_mt)
+    xm_call(mt_lf  decl_pos)
+    patch_here(js_cf)
+    mov_rr(XM_R15  RAX) # r15 = q
+    mov_rm(RAX  XM_R12  8)
+    xm_imul_rr(RAX  XM_R13)
+    xm_add_imm(RAX  24)
+    op_rr(0x85  true  RAX  RAX)
+    let js_nc=jcc8(CC_LE)
+    mov_rr(RDI  XM_R15)
+    mov_rr(RSI  XM_R12)
+    mov_rr(RCX  RAX)
+    xm_shr_imm(RCX  3)
+    b24(0xA548F3) # rep movsq
+    b24(0x07E083) # and eax, 7
+    let js_nc2=jcc8(CC_E)
+    b16(0xC189) # mov ecx, eax
+    b16(0xA4F3) # rep movsb
+    patch_here(js_nc)
+    patch_here(js_nc2)
+    mov_rr(RDI  XM_R12)
+    xm_call(free_lf  decl_pos)
+    mov_rr(RAX  XM_R15)
+    patch_here(js_haveq0)
+    patch_here(js_haveq1)
+    op_rr(0x85  true  XM_R13  XM_R13)
+    let js_st=jcc32(CC_LE)
+    xm_emit_slow_cap(XM_R13  XM_R14)
+    patch_here(js_st)
+    mov_mr(RAX  16  XM_R14)
+    mov_mr(RBX  0  RAX)
+    xm_pop(XM_R15)
+    xm_pop(XM_R14)
+    xm_pop(XM_R13)
+    xm_pop(XM_R12)
+    xm_pop(RBX)
+    rsp_row(0)
+    b(0xC3)
+    rsp_row(-1)
+}
+
+# Hand-tuned --release fast body for lib/core/rt.jo's __arr_push_slot(slot, es) -> *u8:
+# zero stack frame and zero calls when slot[0] != null and len < cap, tail-call to
+# __arr_push_slot_grow when full, and compact single-push init when slot[0] == null.
+x64_emit_arr_push_slot_fast=(fn_start:XWord decl_pos:XWord grow_lf:XWord new_lf:XWord):>void=>$unsafe {
+    x_no_short_jcc=true
+    rsp_row(0)
+    if decl_pos not=? 0 {
+        line_rows.push(fn_start)
+        line_rows.push(decl_pos)
+        row_pos=decl_pos
+    } else {
+        row_pos=-1
+    }
+    mov_rm(RAX  RDI  0) # p = slot[0]
+    op_rr(0x85  true  RAX  RAX)
+    let jnull=jcc8(CC_E)
+    mov_rm(RCX  RAX  8) # n = h[1]
+    op_rm(0x3B  true  RCX  RAX  16) # cmp h[2], n
+    let jgrow=jcc8(CC_GE)
+    lea(R8  RCX  1)
+    mov_mr(RAX  8  R8) # h[1] = n + 1
+    xm_imul_rr(RCX  RSI) # n * es
+    use_index(RCX  0)
+    lea(RAX  RAX  24) # p + 24 + n * es
+    use_index(-1  0)
+    b(0xC3)
+    patch_here(jgrow)
+    mov_rr(RDX  RSI)
+    mov_rr(RSI  RAX)
+    b(0xE9)
+    b32(0)
+    call_fix.push([XWord(x_code[0].length) - 4  grow_lf])
+    patch_here(jnull)
+    xm_push(RBX)
+    rsp_row(8)
+    mov_rr(RBX  RDI)
+    mov_imm(RDI  4)
+    xm_call(new_lf  decl_pos)
+    rex(true  0  0  RAX  false)
+    b(0xC7)
+    mem(0  RAX  8)
+    b32(1)
+    mov_mr(RBX  0  RAX)
+    xm_add_imm(RAX  24)
+    xm_pop(RBX)
+    rsp_row(0)
+    b(0xC3)
+    rsp_row(-1)
+}
+
+# Zero rdx bytes at [rdi] using rep stosq + optional rep stosb (clobbers rax, rcx, rdi, rdx).
+xm_emit_zero_rdi_rdx=():>void=>$unsafe {
+    b16(0xC031) # xor eax, eax
+    mov_rr(RCX  RDX)
+    xm_shr_imm(RCX  3)
+    let jbytes=jcc8(CC_E)
+    b24(0xAB48F3) # rep stosq
+    patch_here(jbytes)
+    b24(0x07E283) # and edx, 7
+    let jdone=jcc8(CC_E)
+    b16(0xD189) # mov ecx, edx
+    b16(0xAAF3) # rep stosb
+    patch_here(jdone)
+}
+
+# Hand-tuned --release fast body for lib/core/rt.jo's __arr_resize(slot, es, n):
+# skips redundant zeroing completely on fresh 4 MB bump-slab allocations, uses
+# rep stosq + rep stosb for freelist / in-place growth, and avoids frames/calls on fast paths.
+x64_emit_arr_resize_fast=(fn_start:XWord decl_pos:XWord ts_main_off:XWord msg_off:XWord panic_lf:XWord grow_lf:XWord new_lf:XWord):>void=>$unsafe {
+    x_no_short_jcc=true
+    rsp_row(0)
+    if decl_pos not=? 0 {
+        line_rows.push(fn_start)
+        line_rows.push(decl_pos)
+        row_pos=decl_pos
+    } else {
+        row_pos=-1
+    }
+    # if n < 0: __panic("resize to a negative length")
+    op_rr(0x85  true  RDX  RDX)
+    let jpanic=jcc32(CC_L)
+    mov_rm(R9  RDI  0) # p = slot[0]
+    op_rr(0x85  true  R9  R9)
+    let jhas_p=jcc32(CC_NE)
+    # p == null: if n == 0, nothing to do
+    op_rr(0x85  true  RDX  RDX)
+    let jret_null=jcc32(CC_E)
+    # cap = max(n, 4) -> r10
+    mov_rr(R10  RDX)
+    xm_cmp_imm(R10  4)
+    let jcapok=jcc8(CC_GE)
+    mov_imm(R10  4)
+    patch_here(jcapok)
+    # Fast guard: (cap | es) <= 2147483647, es > 0, __ts_main > 1, 40 + cap * es <= 262144
+    mov_rr(R11  R10)
+    op_rr(0x09  true  RSI  R11)
+    xm_cmp_imm(R11  2147483647)
+    let jsn0=jcc32(CC_A)
+    op_rr(0x85  true  RSI  RSI)
+    let jsn1=jcc32(CC_LE)
+    mov_rr(R11  R10)
+    xm_imul_rr(R11  RSI)
+    xm_add_imm(R11  40)
+    xm_load_global(R8  ts_main_off)
+    xm_cmp_imm(R8  1)
+    let jsn2=jcc32(CC_LE)
+    xm_cmp_imm(R11  262144)
+    let jsn3=jcc32(CC_A)
+    # Branchless size_class: c = bsr(r11 - 1) - 4; bsize = 32 << c
+    lea(RCX  R11  -1)
+    rex(true  RCX  0  RCX  false)
+    b16(0xBD0F)
+    modrr(RCX  RCX)
+    b24(0x04E983)
+    mov_imm(R10  32)
+    xm_shl_cl(R10)
+    # Freelist check: head = lists[c]
+    use_index(RCX  3)
+    mov_rm(R9  R8  24)
+    use_index(-1  0)
+    op_rr(0x85  true  R9  R9)
+    let jnfl=jcc32(CC_NE)
+    # Fresh 4 MB slab bump: memory is already zero-filled by mmap, so skip mem_set!
+    mov_rm(R9  R8  0)
+    op_rr(0x85  true  R9  R9)
+    let jsn4=jcc32(CC_E)
+    use_index(R10  0)
+    lea(RAX  R9  0)
+    use_index(-1  0)
+    op_rm(0x3B  true  RAX  R8  8) # cmp 8(%r8), %rax
+    let jsn5=jcc32(CC_A)
+    rex(true  0  0  R8  false)
+    b(0xFF)
+    mem(0  R8  16) # incq 16(%r8)
+    mov_mr(R8  0  RAX)
+    mov_mr(R9  0  RCX)
+    xm_add_imm(R9  16)
+    xm_add_imm(R10  -40)
+    xm_cmp_imm(RSI  8)
+    let jnb_n8=jcc8(CC_NE)
+    xm_shr_imm(R10  3)
+    let l_nb_st=XWord(x_code[0].length)
+    rex(true  0  0  R9  false)
+    b(0xC7)
+    mem(0  R9  0)
+    b32(1)
+    mov_mr(R9  8  RDX)
+    mov_mr(R9  16  R10)
+    mov_mr(RDI  0  R9)
+    patch_here(jret_null)
+    b(0xC3)
+    # Non-8 element sizes on slab-bump path (rdx = n must be preserved across div!)
+    patch_here(jnb_n8)
+    xm_cmp_imm(RSI  4)
+    let jnb_n4=jcc8(CC_NE)
+    xm_shr_imm(R10  2)
+    jmp_back(l_nb_st)
+    patch_here(jnb_n4)
+    xm_cmp_imm(RSI  1)
+    let jnb_eq1=jcc8(CC_NE)
+    jmp_back(l_nb_st)
+    patch_here(jnb_eq1)
+    xm_cmp_imm(RSI  16)
+    let jnb_n16=jcc8(CC_NE)
+    xm_shr_imm(R10  4)
+    jmp_back(l_nb_st)
+    patch_here(jnb_n16)
+    xm_cmp_imm(RSI  32)
+    let jnb_n32=jcc8(CC_NE)
+    xm_shr_imm(R10  5)
+    jmp_back(l_nb_st)
+    patch_here(jnb_n32)
+    mov_rr(R8  RDX) # save n
+    mov_rr(RAX  R10)
+    b16(0xD231) # xor edx, edx
+    rex(true  0  0  RSI  false)
+    b(0xF7)
+    modrr(6  RSI) # div rsi
+    mov_rr(R10  RAX)
+    mov_rr(RDX  R8) # restore n
+    jmp_back(l_nb_st)
+    # Freelist hit on p == null: pop, write header, then zero n * es bytes with rep stosq
+    patch_here(jnfl)
+    rex(true  0  0  R8  false)
+    b(0xFF)
+    mem(0  R8  16) # incq 16(%r8)
+    mov_rm(RAX  R9  0)
+    use_index(RCX  3)
+    mov_mr(R8  24  RAX)
+    use_index(-1  0)
+    mov_mr(R9  0  RCX)
+    xm_add_imm(R9  16)
+    xm_add_imm(R10  -40)
+    xm_cmp_imm(RSI  8)
+    let jnf_n8=jcc8(CC_NE)
+    xm_shr_imm(R10  3)
+    let l_nf_st=XWord(x_code[0].length)
+    rex(true  0  0  R9  false)
+    b(0xC7)
+    mem(0  R9  0)
+    b32(1)
+    mov_mr(R9  8  RDX)
+    mov_mr(R9  16  R10)
+    mov_mr(RDI  0  R9)
+    xm_imul_rr(RDX  RSI) # rdx = n * es (> 0)
+    lea(RDI  R9  24)
+    let l_zero_tail=XWord(x_code[0].length)
+    xm_emit_zero_rdi_rdx()
+    b(0xC3)
+    patch_here(jnf_n8)
+    xm_cmp_imm(RSI  4)
+    let jnf_n4=jcc8(CC_NE)
+    xm_shr_imm(R10  2)
+    jmp_back(l_nf_st)
+    patch_here(jnf_n4)
+    xm_cmp_imm(RSI  1)
+    let jnf_eq1=jcc8(CC_NE)
+    jmp_back(l_nf_st)
+    patch_here(jnf_eq1)
+    xm_cmp_imm(RSI  16)
+    let jnf_n16=jcc8(CC_NE)
+    xm_shr_imm(R10  4)
+    jmp_back(l_nf_st)
+    patch_here(jnf_n16)
+    xm_cmp_imm(RSI  32)
+    let jnf_n32=jcc8(CC_NE)
+    xm_shr_imm(R10  5)
+    jmp_back(l_nf_st)
+    patch_here(jnf_n32)
+    mov_rr(R8  RDX)
+    mov_rr(RAX  R10)
+    b16(0xD231)
+    rex(true  0  0  RSI  false)
+    b(0xF7)
+    modrr(6  RSI)
+    mov_rr(R10  RAX)
+    mov_rr(RDX  R8)
+    jmp_back(l_nf_st)
+    # Existing array p = r9 != null
+    patch_here(jhas_p)
+    mov_rm(R10  R9  8) # old = p[1]
+    op_rr(0x39  true  R10  RDX) # cmp old, n
+    let jhp_grow=jcc8(CC_G)
+    mov_mr(R9  8  RDX)
+    b(0xC3)
+    patch_here(jhp_grow)
+    op_rm(0x3B  true  RDX  R9  16) # cmp p[2], n
+    let jsgrow=jcc32(CC_G)
+    mov_mr(R9  8  RDX)
+    op_rr(0x29  true  R10  RDX) # rdx = n - old
+    xm_imul_rr(RDX  RSI) # rdx = (n - old) * es
+    op_rr(0x85  true  RDX  RDX)
+    let jhp_ret=jcc8(CC_LE)
+    xm_imul_rr(R10  RSI) # r10 = old * es
+    use_index(R10  0)
+    lea(RDI  R9  24)
+    use_index(-1  0)
+    jmp_back(l_zero_tail)
+    patch_here(jhp_ret)
+    b(0xC3)
+    # Slow path 1: n < 0 -> panic
+    patch_here(jpanic)
+    xm_add_imm(RSP  -8)
+    rsp_row(8)
+    rel_fixup_lea(RDI  0  msg_off)
+    xm_call(panic_lf  decl_pos)
+    xm_add_imm(RSP  8)
+    rsp_row(0)
+    b(0xC3)
+    # Slow path 2: p == null, n > 0 (big block / slab refill / MT / es <= 0)
+    patch_here(jsn0)
+    patch_here(jsn1)
+    patch_here(jsn2)
+    patch_here(jsn3)
+    patch_here(jsn4)
+    patch_here(jsn5)
+    xm_push(RBX)
+    xm_push(XM_R14)
+    xm_push(XM_R15)
+    rsp_row(24)
+    mov_rr(RBX  RDI) # slot
+    mov_rr(XM_R15  RSI) # es
+    mov_rr(XM_R14  RDX) # n
+    mov_rr(RDI  RDX)
+    xm_cmp_imm(RDI  4)
+    let jsnc=jcc8(CC_GE)
+    mov_imm(RDI  4)
+    patch_here(jsnc)
+    xm_call(new_lf  decl_pos)
+    mov_mr(RBX  0  RAX)
+    mov_mr(RAX  8  XM_R14)
+    mov_rr(RDX  XM_R14)
+    xm_imul_rr(RDX  XM_R15)
+    op_rr(0x85  true  RDX  RDX)
+    let jsnd=jcc8(CC_LE)
+    lea(RDI  RAX  24)
+    xm_emit_zero_rdi_rdx()
+    patch_here(jsnd)
+    xm_pop(XM_R15)
+    xm_pop(XM_R14)
+    xm_pop(RBX)
+    rsp_row(0)
+    b(0xC3)
+    # Slow path 3: p != null, n > cap (r9 = p, r10 = old, rdi = slot, rsi = es, rdx = n)
+    patch_here(jsgrow)
+    xm_push(RBX)
+    xm_push(XM_R12)
+    xm_push(XM_R13)
+    xm_push(XM_R14)
+    xm_push(XM_R15)
+    rsp_row(40)
+    mov_rr(RBX  RDI) # slot
+    mov_rr(XM_R13  RSI) # es
+    mov_rr(XM_R14  RDX) # n
+    mov_rr(XM_R12  R10) # old
+    mov_rr(RSI  R9) # p
+    mov_rr(RDX  XM_R13) # es
+    mov_rr(RCX  XM_R14) # need = n
+    xm_call(grow_lf  decl_pos)
+    mov_rm(R9  RBX  0) # p = slot[0]
+    mov_mr(R9  8  XM_R14) # p[1] = n
+    mov_rr(RDX  XM_R14)
+    op_rr(0x29  true  XM_R12  RDX) # rdx = n - old
+    xm_imul_rr(RDX  XM_R13) # rdx = (n - old) * es
+    op_rr(0x85  true  RDX  RDX)
+    let jsgd=jcc8(CC_LE)
+    mov_rr(R10  XM_R12)
+    xm_imul_rr(R10  XM_R13) # r10 = old * es
+    use_index(R10  0)
+    lea(RDI  R9  24)
+    use_index(-1  0)
+    xm_emit_zero_rdi_rdx()
+    patch_here(jsgd)
+    xm_pop(XM_R15)
+    xm_pop(XM_R14)
+    xm_pop(XM_R13)
+    xm_pop(XM_R12)
+    xm_pop(RBX)
+    rsp_row(0)
+    b(0xC3)
+    rsp_row(-1)
 }
 
 # machine code stubs for non-local control transfer

@@ -55,6 +55,7 @@ let x_has_narrow32:bool=false
 let x_has_overflow_pair:bool=false
 let x_has_slot:bool=false
 let x_has_any_call:bool=false
+let ba_has_uncond_call:bool=false
 
 # (slot + constant) address folds made at a def, as [d a b] triples: a loop can
 # redefine a or b after d's def, so ba_fold_recheck undoes the fold once every
@@ -274,6 +275,7 @@ ba_straight_begin=(@ir:IrFn):>int64=>$unsafe {
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
+    ba_has_uncond_call=true
     if ba_folds.length >? 0 {__set_len(ba_folds 0)}
     if v_live_storage.length <? nv {ba_grow(nv)}
     let vl=v_live
@@ -999,6 +1001,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
     x_has_overflow_pair=false
     x_has_slot=false
     x_has_any_call=false
+    ba_has_uncond_call=not cold_tails
     if ba_folds.length >? 0 {__set_len(ba_folds 0)}
     if not dbg_on and not target_wasm and not ra_stat and plan_starts and not cold_tails {
         if no_loops {
@@ -1188,6 +1191,7 @@ backend_analyze=(@ir:IrFn @ir_operand_layout:array<int64> dbg_on:bool target_was
                     if real_call {x_has_any_call=true}
                     if not ends {
                         call_pos.push(pos)
+                        if depth >? 0 or (top_cond =? 0 and cold_depth =? 0 and not (op =? 'call' and ins[0].c =? 2)) {ba_has_uncond_call=true}
                         if want_call_w {
                             if op =? 'call' and ins[0].c =? 2 {call_w.push(if depth >? 0 and cold_tails {4} else {1})}
                             else {call_w.push(w)}

@@ -2585,15 +2585,23 @@ bl_cm_fill_slow=(sym:BlWord):>ptr<BlCallMeta>=>$unsafe {
     }
     let mm:BlWord=0
     if npt >? 0 {
-        let sd:BlWord=BlWord(fns.ptr[sym].decl)
-        if sd not=? 0 {
-            if nodes.ptr[sd].kind =? 'fn_' {
-                let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
-                mm=if sdi >? 0 and decl_infos.ptr[sdi].sig.done {BlWord(decl_infos.ptr[sdi].sig.mutmask)} else {inst_mutmask(sym)}
-            }
-            if (npt =? 1 or npt =? 2) and not fns.ptr[sym].deterministic {
-                if bl_map_ids_epoch not=? lower_epoch {bl_ensure_map_ids()}
-                if bl_map_file_id >=? 0 and pos_file(nodes.ptr[sd].pos) =? bl_map_file_id {
+        let fp2=fns.ptr + sym
+        let need_map=(npt =? 1 or npt =? 2) and not fp2[0].deterministic
+        let map_cand=false
+        if need_map {
+            if bl_map_ids_epoch not=? lower_epoch {bl_ensure_map_ids()}
+            if bl_map_mod_id >=? 0 {map_cand=BlWord(fp2[0].mod) =? bl_map_mod_id}
+            else if bl_map_file_id >=? 0 {map_cand=true}
+        }
+        let mmz=fp2[0].mutmask_zero
+        if mmz not=? uint8(1) or map_cand {
+            let sd:BlWord=BlWord(fp2[0].decl)
+            if sd not=? 0 {
+                if mmz not=? uint8(1) and nodes.ptr[sd].kind =? 'fn_' {
+                    let sdi:BlWord=BlWord(nodes.ptr[sd].sym)
+                    mm=if sdi >? 0 and decl_infos.ptr[sdi].sig.done {BlWord(decl_infos.ptr[sdi].sig.mutmask)} else {inst_mutmask(sym)}
+                }
+                if map_cand and bl_map_file_id >=? 0 and pos_file(nodes.ptr[sd].pos) =? bl_map_file_id {
                     let sname=BlWord(nodes.ptr[sd].name)
                     if npt =? 1 and sname =? bl_map_hash_id {fl |= 8}
                     else if npt =? 2 and sname =? bl_map_tag_id {fl |= 16}
@@ -2624,6 +2632,7 @@ let bl_tok_saw_cycle:bool=false
 let bl_hot_ids:array<uint8>=[]
 let bl_hot_epoch:BlWord=-1
 let bl_map_file_id:BlWord=-1
+let bl_map_mod_id:BlWord=-1
 let bl_rt_file_id:BlWord=-1
 let bl_str_file_id:BlWord=-1
 let bl_math_file_id:BlWord=-1
@@ -2700,6 +2709,7 @@ bl_ensure_map_ids=():>void=>$unsafe {
         else if gn =? bl_ts_main_id {bl_ts_main_g=g}
     }
     bl_map_file_id=-1
+    bl_map_mod_id=-1
     bl_rt_file_id=-1
     bl_str_file_id=-1
     bl_math_file_id=-1
@@ -2714,6 +2724,14 @@ bl_ensure_map_ids=():>void=>$unsafe {
         else if fp0 =? want_rt {bl_rt_file_id=fi}
         else if fp0 =? want_str {bl_str_file_id=fi}
         else if fp0 =? want_math {bl_math_file_id=fi}
+    }
+    if bl_map_file_id >=? 0 {
+        let mn0:BlWord=BlWord(modules.length)
+        loop mi in [0..mn0) {
+            if BlWord(modules.ptr[mi].file) =? bl_map_file_id {
+                bl_map_mod_id=if bl_map_mod_id =? -1 {mi} else {-2}
+            }
+        }
     }
     bl_map_file_epoch=lower_epoch
     bl_map_ids_epoch=lower_epoch
