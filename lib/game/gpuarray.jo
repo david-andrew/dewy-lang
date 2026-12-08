@@ -321,6 +321,212 @@ max = (g: GpuArray[f32]) -> f32: max(__gpu_reduced(g, 2))
 min = (g: GpuArray[__GpuInt]) -> i32: min(__gpu_reduced_i(g, 1))
 max = (g: GpuArray[__GpuInt]) -> i32: max(__gpu_reduced_i(g, 2))
 
+# Axis reductions on GPU arrays (matching NDArray spellings and contracts)
+sum = (g: GpuArray[f32], axis: int) -> GpuArray[f32]: __gpu_reduce_axis_f(g, axis, 0)
+min = (g: GpuArray[f32], axis: int) -> GpuArray[f32]: __gpu_reduce_axis_f(g, axis, 1)
+max = (g: GpuArray[f32], axis: int) -> GpuArray[f32]: __gpu_reduce_axis_f(g, axis, 2)
+mean = (g: GpuArray[f32], axis: int) -> GpuArray[f32]: __gpu_reduce_axis_f(g, axis, 3)
+sum = (g: GpuArray[__GpuInt], axis: int) -> GpuArray[__GpuInt]: __gpu_reduce_axis_i(g, axis, 0)
+min = (g: GpuArray[__GpuInt], axis: int) -> GpuArray[__GpuInt]: __gpu_reduce_axis_i(g, axis, 1)
+max = (g: GpuArray[__GpuInt], axis: int) -> GpuArray[__GpuInt]: __gpu_reduce_axis_i(g, axis, 2)
+sum = (g: GpuArray[bool], axis: int) -> GpuArray[__GpuInt]: __gpu_reduce_axis_b(g, axis)
+
+struct __GvkAxisF:
+    src: GpuBuffer[f32]
+    dst: GpuBuffer[f32]
+    n: i32
+    inner: i32
+    op: i32
+__gvk_reduce_axis_f = (id: int, u: __GvkAxisF):
+    if id < 0 or id >= len(u.dst): return
+    inner = int(u.inner)
+    n = int(u.n)
+    o = id / inner
+    i = id % inner
+    base = o * n * inner + i
+    if u.op == 0 or u.op == 3:
+        acc = f32(0)
+        loop k in [0..n): acc += u.src[base + k * inner]
+        if u.op == 3: acc = acc / f32(n)
+        u.dst[id] = acc
+        return
+    acc = u.src[base]
+    loop k in [1..n):
+        x = u.src[base + k * inner]
+        if u.op == 1: acc = min(acc, x)
+        else: acc = max(acc, x)
+    u.dst[id] = acc
+
+struct __GvkAxisI:
+    src: GpuBuffer[__GpuInt]
+    dst: GpuBuffer[__GpuInt]
+    n: i32
+    inner: i32
+    op: i32
+__gvk_reduce_axis_i = (id: int, u: __GvkAxisI):
+    if id < 0 or id >= len(u.dst): return
+    inner = int(u.inner)
+    n = int(u.n)
+    o = id / inner
+    i = id % inner
+    base = o * n * inner + i
+    if u.op == 0:
+        acc = __GpuInt(0)
+        loop k in [0..n): acc += u.src[base + k * inner]
+        u.dst[id] = acc
+        return
+    acc = u.src[base]
+    loop k in [1..n):
+        x = u.src[base + k * inner]
+        if u.op == 1: acc = __GpuInt(min(acc, x))
+        else: acc = __GpuInt(max(acc, x))
+    u.dst[id] = acc
+
+__gpu_reduce_axis_f = (g: GpuArray[f32], axis: int, op: int) -> GpuArray[f32]:
+    r = g.shape.len()
+    if axis < 0 or axis >= r: panic("axis {axis} of an array of shape {__shape_str(g.shape)}")
+    n = g.shape[axis]
+    if n == 0 and op != 0:
+        if op == 3: panic("mean along an empty axis")
+        panic("min/max along an empty axis")
+    outer = __nd_size(g.shape[..axis))
+    inner = __nd_size(g.shape[axis + 1..])
+    out_shape = g.shape[..axis) + g.shape[axis + 1..]
+    total = outer * inner
+    when TARGET != "wasm":
+        if g.tex != 0 and __gpu_vk and n <= 0x7FFFFFFF and inner <= 0x7FFFFFFF and total <= 0x7FFFFFFF:
+            out = __gpu_alloc_n([] as f32[], out_shape, total)
+            if total > 0:
+                k = compute(__gvk_reduce_axis_f)
+                src = GpuBuffer[f32](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[f32](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, total, __GvkAxisF(src, dst, i32(n), i32(inner), i32(op)))
+            return out
+    if op == 3: return gpu(mean(cpu(g), axis))
+    gpu(__nd_reduce(cpu(g), axis, op))
+
+__gpu_reduce_axis_i = (g: GpuArray[__GpuInt], axis: int, op: int) -> GpuArray[__GpuInt]:
+    r = g.shape.len()
+    if axis < 0 or axis >= r: panic("axis {axis} of an array of shape {__shape_str(g.shape)}")
+    n = g.shape[axis]
+    if n == 0 and op != 0: panic("min/max along an empty axis")
+    outer = __nd_size(g.shape[..axis))
+    inner = __nd_size(g.shape[axis + 1..])
+    out_shape = g.shape[..axis) + g.shape[axis + 1..]
+    total = outer * inner
+    when TARGET != "wasm":
+        if g.tex != 0 and __gpu_vk and n <= 0x7FFFFFFF and inner <= 0x7FFFFFFF and total <= 0x7FFFFFFF:
+            out = __gpu_alloc_n([] as __GpuInt[], out_shape, total)
+            if total > 0:
+                k = compute(__gvk_reduce_axis_i)
+                src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[__GpuInt](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, total, __GvkAxisI(src, dst, i32(n), i32(inner), i32(op)))
+            return out
+    gpu(__nd_reduce(cpu(g), axis, op))
+
+__gpu_reduce_axis_b = (g: GpuArray[bool], axis: int) -> GpuArray[__GpuInt]:
+    r = g.shape.len()
+    if axis < 0 or axis >= r: panic("axis {axis} of an array of shape {__shape_str(g.shape)}")
+    n = g.shape[axis]
+    outer = __nd_size(g.shape[..axis))
+    inner = __nd_size(g.shape[axis + 1..])
+    out_shape = g.shape[..axis) + g.shape[axis + 1..]
+    total = outer * inner
+    when TARGET != "wasm":
+        if g.tex != 0 and __gpu_vk and n <= 0x7FFFFFFF and inner <= 0x7FFFFFFF and total <= 0x7FFFFFFF:
+            out = __gpu_alloc_n([] as __GpuInt[], out_shape, total)
+            if total > 0:
+                k = compute(__gvk_reduce_axis_i)
+                src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, g.n, 0, null, fill(u8(0), 1))
+                dst = GpuBuffer[__GpuInt](__gvk[out.tex].addr, out.n, 0, null, fill(u8(0), 1))
+                dispatch(k, total, __GvkAxisI(src, dst, i32(n), i32(inner), i32(0)))
+            return out
+    m = cpu(g)
+    s = __nd_reduce(NDArray(__gpu_b2w.(m.data), m.shape), axis, 0)
+    gpu(s)
+
+# Running totals on 1-D GPU arrays (matching 1-D array cumsum)
+struct __GvkScanF:
+    src: GpuBuffer[f32]
+    dst: GpuBuffer[f32]
+    stride: i32
+__gvk_scan_f = (id: int, u: __GvkScanF):
+    if id < 0 or id >= len(u.dst): return
+    s = int(u.stride)
+    if id >= s: u.dst[id] = u.src[id] + u.src[id - s]
+    else: u.dst[id] = u.src[id]
+
+struct __GvkScanI:
+    src: GpuBuffer[__GpuInt]
+    dst: GpuBuffer[__GpuInt]
+    stride: i32
+__gvk_scan_i = (id: int, u: __GvkScanI):
+    if id < 0 or id >= len(u.dst): return
+    s = int(u.stride)
+    if id >= s: u.dst[id] = u.src[id] + u.src[id - s]
+    else: u.dst[id] = u.src[id]
+
+cumsum = (g: GpuArray[f32]) -> GpuArray[f32]:
+    if g.shape.len() != 1: panic("cumsum expects a 1-D array, got shape {__shape_str(g.shape)}")
+    n = g.n
+    if n == 0: return gpu([] as f32[])
+    when TARGET != "wasm":
+        if g.tex != 0 and __gpu_vk and n <= 0x7FFFFFFF:
+            if n == 1: return __gpu_upload(__gpu_values(g), g.shape)
+            a = __gpu_alloc_n([] as f32[], g.shape, n)
+            b = __gpu_alloc_n([] as f32[], g.shape, n)
+            k = compute(__gvk_scan_f)
+            src = GpuBuffer[f32](__gvk[g.tex].addr, n, 0, null, fill(u8(0), 1))
+            ba = GpuBuffer[f32](__gvk[a.tex].addr, n, 0, null, fill(u8(0), 1))
+            bb = GpuBuffer[f32](__gvk[b.tex].addr, n, 0, null, fill(u8(0), 1))
+            dispatch(k, n, __GvkScanF(src, ba, i32(1)))
+            stride = 2
+            flip = true
+            loop stride < n:
+                if flip: dispatch(k, n, __GvkScanF(ba, bb, i32(stride)))
+                else: dispatch(k, n, __GvkScanF(bb, ba, i32(stride)))
+                flip = not flip
+                stride = stride * 2
+            return if flip: a else: b
+    xs = __gpu_values(g)
+    out: f32[]
+    t = f32(0)
+    loop x in xs:
+        t += x
+        out.push(t)
+    gpu(out)
+
+cumsum = (g: GpuArray[__GpuInt]) -> GpuArray[__GpuInt]:
+    if g.shape.len() != 1: panic("cumsum expects a 1-D array, got shape {__shape_str(g.shape)}")
+    n = g.n
+    if n == 0: return gpu([] as __GpuInt[])
+    when TARGET != "wasm":
+        if g.tex != 0 and __gpu_vk and n <= 0x7FFFFFFF:
+            if n == 1: return __gpu_upload(__gpu_values(g), g.shape)
+            a = __gpu_alloc_n([] as __GpuInt[], g.shape, n)
+            b = __gpu_alloc_n([] as __GpuInt[], g.shape, n)
+            k = compute(__gvk_scan_i)
+            src = GpuBuffer[__GpuInt](__gvk[g.tex].addr, n, 0, null, fill(u8(0), 1))
+            ba = GpuBuffer[__GpuInt](__gvk[a.tex].addr, n, 0, null, fill(u8(0), 1))
+            bb = GpuBuffer[__GpuInt](__gvk[b.tex].addr, n, 0, null, fill(u8(0), 1))
+            dispatch(k, n, __GvkScanI(src, ba, i32(1)))
+            stride = 2
+            flip = true
+            loop stride < n:
+                if flip: dispatch(k, n, __GvkScanI(ba, bb, i32(stride)))
+                else: dispatch(k, n, __GvkScanI(bb, ba, i32(stride)))
+                flip = not flip
+                stride = stride * 2
+            return if flip: a else: b
+    xs = __gpu_values(g)
+    out: __GpuInt[]
+    t = __GpuInt(0)
+    loop x in xs:
+        t += x
+        out.push(t)
+    gpu(out)
+
 __GPU_REDUCE = "#version 300 es
 precision highp float;
 precision highp int;

@@ -1,0 +1,55 @@
+# Axis reductions and 1-D cumsum on GPU arrays matching CPU arrays without $runtime_checks.
+main = ():>void => {
+    a = reshape([float32(1.0) float32(2.0) float32(3.0) float32(4.0) float32(5.0) float32(6.0)] 2 3)
+    ga = gpu(a)
+
+    # 2-D float32 axis reductions (positional and named axis)
+    s0 = sum(ga 0)
+    s1 = sum(ga axis=1)
+    m0 = mean(ga 0)
+    m1 = mean(ga 1)
+    lo0 = min(ga 0)
+    hi1 = max(ga 1)
+    printl("{s0.length} {cpu(s0)} {sum(a 0)}")
+    printl("{s1.length} {cpu(s1)} {sum(a 1)}")
+    printl("{cpu(m0)} {mean(a 0)}")
+    printl("{cpu(m1)} {mean(a 1)}")
+    printl("{cpu(lo0)} {min(a 0)}")
+    printl("{cpu(hi1)} {max(a 1)}")
+    # Static nonempty proof carries through axis reductions
+    printl("{min(s0)} {max(s1)}")
+
+    # 2-D int32 and bool mask axis reductions
+    ai = reshape([int32<overflow='wrap'>(1) int32<overflow='wrap'>(5) int32<overflow='wrap'>(2) int32<overflow='wrap'>(4) int32<overflow='wrap'>(3) int32<overflow='wrap'>(6)] 2 3)
+    gi = gpu(ai)
+    printl("{cpu(sum(gi 0))} {cpu(min(gi 1))} {cpu(max(gi 1))}")
+    gm = gi .>? int32<overflow='wrap'>(2)
+    printl("{cpu(sum(gm 0))} {cpu(sum(gm 1))}")
+
+    # 3-D axis reduction along axes 0, 1, 2
+    t3 = reshape([float32(1.0) float32(2.0) float32(3.0) float32(4.0) float32(5.0) float32(6.0) float32(7.0) float32(8.0) float32(9.0) float32(10.0) float32(11.0) float32(12.0)] 2 3 2)
+    gt3 = gpu(t3)
+    printl("{sum(gt3 0).length} {flatten(cpu(sum(gt3 0)))}")
+    printl("{sum(gt3 1).length} {flatten(cpu(sum(gt3 1)))}")
+    printl("{sum(gt3 2).length} {flatten(cpu(sum(gt3 2)))}")
+
+    # 1-D cumsum on float32 and int32 (empty, single, small, multi-pass)
+    vf = [float32(1.0) float32(2.0) float32(3.0) float32(4.0) float32(5.0)]
+    gvf = gpu(vf)
+    cf = gvf.cumsum
+    printl("{cf.length} {flatten(cpu(cf))} {vf.cumsum}")
+    printl("{min(cf)} {max(cf)}")
+    printl("{flatten(cpu(gpu([] as array<float32>).cumsum))}")
+    printl("{flatten(cpu(gpu([float32(7.0)]).cumsum))}")
+
+    vi = [int32<overflow='wrap'>(2) int32<overflow='wrap'>(3) int32<overflow='wrap'>(5) int32<overflow='wrap'>(7)]
+    printl("{flatten(cpu(gpu(vi).cumsum))}")
+
+    # Multi-pass Hillis-Steele scan (n = 100 -> 7 passes)
+    big_f = [loop i in [1..100] float32(i)]
+    big_c = flatten(cpu(gpu(big_f).cumsum))
+    printl("{big_c.length} {big_c[0]} {big_c[9]} {big_c[99]}")
+    big_i = [loop i in [1..100] int32<overflow='wrap'>(i)]
+    big_ci = flatten(cpu(gpu(big_i).cumsum))
+    printl("{big_ci.length} {big_ci[0]} {big_ci[9]} {big_ci[99]}")
+}

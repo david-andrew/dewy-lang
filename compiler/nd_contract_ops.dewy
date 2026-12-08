@@ -689,6 +689,10 @@ fact_nd_check=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>void=>{
     let rank=fact_nd_rank(@s values[0] t)
     let text=wit_text(kid(n 0))
     if text =? "" {text="the array"}
+    if kind =? 128 {
+        fact_nd_need(n @s 'eq' rank fact_constant(@s 1) "{text}.length.length =? 1");
+        return
+    }
     if kind =? 118 or kind =? 123 {
         let op=if nodes[n].sym >? 0 and fns[NdWord(nodes[n].sym)].decl >? 0 {name_of(NdWord(nodes[NdWord(fns[NdWord(nodes[n].sym)].decl)].name))} else {"sum"}
         fact_nd_need(n @s 'le' fact_constant(@s 0) values[1] "the {op} axis is nonnegative");
@@ -1041,6 +1045,14 @@ fact_nd_capture=(n:NdWord @s:FactState values:array<int64> kind:NdWord):>int64=>
         let dims=fact_nd_stack_shape(n @s values[0])
         if dims.length >? 0 {return fact_nd_make(n @s dims)}
         return fact_fresh(@s ntype(n))
+    }
+    if kind =? 128 {
+        let result=fact_fresh(@s ntype(n))
+        if s.projections.length + 2 <? FACT_CAP {
+            fact_add_projection(@s FactProjection(result intern("shape") false fact_nd_shape(@s values[0])))
+            fact_add_projection(@s FactProjection(result intern("n") false fact_project(@s values[0] intern("n") false T_INT)))
+        }
+        return result
     }
     if kind =? 118 or kind =? 123 {
         let input=ntype(kid(n 0))
