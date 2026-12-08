@@ -595,6 +595,31 @@ load_game_for_name=(nm:string allow_bulk:bool):>bool=>{
     false
 }
 
+std_optional_fast=(n:string):>bool=>$unsafe {
+    let nb=n as array<uint8>
+    if nb.length <? 5 {return false}
+    let c0=nb.ptr[0]
+    match c0 {
+        <b'a'> => n =? "arena.jo"
+        <b'b'> => n =? "base64.jo" or n =? "bytes.jo"
+        <b'c'> => n =? "cli.jo" or n =? "csv.jo"
+        <b'd'> => n =? "date.jo" or n =? "dewy_ranges.jo"
+        <b'e'> => n =? "error_detail.jo"
+        <b'f'> => n =? "files.jo" or n =? "fork_join.jo"
+        <b'g'> => n =? "graphemes.jo"
+        <b'h'> => n =? "hash.jo" or n =? "heap.jo"
+        <b'j'> => n =? "json.jo"
+        <b'n'> => n =? "nd.jo"
+        <b'o'> => n =? "oom.jo"
+        <b'p'> => n =? "path.jo" or n =? "pool.jo" or n =? "process.jo"
+        <b'r'> => n =? "regex.jo" or n =? "repl.jo"
+        <b's'> => n =? "save.jo" or n =? "settings.jo" or n =? "signal_core.jo" or n =? "snapshot.jo" or n =? "story.jo"
+        <b't'> => n =? "task_core.jo" or n =? "task_input.jo" or n =? "tasks.jo" or n =? "text.jo" or n =? "thread.jo"
+        <b'w'> => n =? "watch.jo" or n =? "windows_cmdline.jo"
+        _ => false
+    }
+}
+
 load_prelude=():>void=>{
     # all .jo files in lib/core, lib/std and lib/game are loaded into the shared prelude scope
     # (lib/core must stay compilable by the C bootstrap compiler; lib/std need not)
@@ -625,7 +650,7 @@ load_prelude=():>void=>{
             if not ends_with(n ".jo") {continue}
             if sub =? "core" and n =? "macos.jo" and not target_macos {continue}
             if sub =? "core" and n =? "windows.jo" and not target_windows {continue}
-            if sub =? "std" and prelude_std_pending and std_optional_file(n) {continue}
+            if sub =? "std" and prelude_std_pending and std_optional_fast(n) {continue}
             let path="{lib_dir}/{sub}/{n}"
             let m:StartupWord=-1
             if defer_prelude(path sub) {m=StartupWord(modules.length) - 1} else {m=load_module(path true (-1))}
@@ -640,5 +665,7 @@ load_prelude=():>void=>{
     # Keep existing fixed-width overloads first for widening ties. Separate from
     # the seed-scanned prelude: old seeds do not know the mathematical type.
     let math = "{lib_dir}/math_int.jo"
-    if fs_file_exists(math true) {load_module(math true (-1));}
+    if fs_file_exists(math true) {
+        if not defer_prelude(math "math") {load_module(math true (-1));}
+    }
 }

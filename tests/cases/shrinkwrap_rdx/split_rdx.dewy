@@ -1,0 +1,85 @@
+$runtime_checks
+# Exercises shrink-wrap multi-exit splitting with RDX remapping, rax call-arg
+# allocation, lazy runtime/math_int loading, and O(1) string-set lookup/dedup.
+
+Token:type=
+    "alpha" | "beta" | "gamma" | "delta" | "epsilon" | "zeta" | "eta" | "theta" |
+    "alpha" | "delta" | "theta"
+
+Node:type=[
+    value:int64
+    next:Node | none = none
+]
+
+combine4=(a:int64 b:int64 c:int64 d:int64):>int64=>{
+    a * 7 + b * 11 + c * 13 + d * 17
+}
+
+sw_multi_exit=(xs:array<int64> a:int64 b:int64 c:int64):>int64=>{
+    let x=a + b
+    let y=b + c
+    if a <? 0 {
+        let z=x + y
+        if z <? 0 {return x - y}
+        return z
+    }
+    if b <? 0 {return x * 2 + c}
+    let acc:int64=combine4(x y c a + c)
+    let i:int64=0
+    loop i <? xs.length {
+        acc += xs[i] * (i + 1)
+        i += 1
+    }
+    acc
+}
+
+sw_rdx_mul=(xs:array<uint64> a:uint64 b:uint64 flag:bool):>uint64=>{
+    let t1=a xor b
+    let t2=a + b
+    if flag and t1 =? uint64(0) {return t2}
+    let idx:int64=if flag {0} else {1}
+    let v=if idx <? xs.length {xs[idx]} else {uint64(1)}
+    let prod=combine4(int64(t1 & uint64(0xFF)) int64(t2 & uint64(0xFF)) int64(v & uint64(0xFF)) 3)
+    uint64(prod) + v * uint64(5)
+}
+
+token_code=(t:Token):>int64=>{
+    match t {
+        <"alpha"> => 1
+        <"beta"> => 2
+        <"gamma"> => 3
+        <"delta"> => 4
+        <"epsilon"> => 5
+        <"zeta"> => 6
+        <"eta"> => 7
+        <"theta"> => 8
+    }
+}
+
+main=():>void=>{
+    let xs:array<int64>=[3 5 7 9]
+    let r1=sw_multi_exit(xs -4 -2 1)
+    let r2=sw_multi_exit(xs -1 3 2)
+    let r3=sw_multi_exit(xs 2 -3 4)
+    let r4=sw_multi_exit(xs 2 3 4)
+    let us:array<uint64>=[uint64(10) uint64(20)]
+    let u1=sw_rdx_mul(us uint64(7) uint64(7) true)
+    let u2=sw_rdx_mul(us uint64(7) uint64(9) false)
+
+    # Recursive boxed record + slice + math_int lazy runtime checks
+    let n=Node(42 Node(99))
+    let sum_box=n.value + ((n.next ?? Node(0)).value)
+    let sub=xs[1..3)
+    let big:int=pow(int(2) int(70))
+    let small:int=abs(int(-19))
+    let h1="hel"
+    let h2="lo"
+    let eq_ok="hello" =? "{h1}{h2}"
+
+    # Large string-set with duplicates
+    let ts:array<Token>=["alpha" "theta" "epsilon" "zeta" "eta" "delta" "beta" "gamma"]
+    let tsum:int64=0
+    loop tok in ts {tsum += token_code(tok)}
+
+    printl("{r1} {r2} {r3} {r4} {u1} {u2} {sum_box} {sub[0]} {sub[1]} {small} {big >? int(1000000)} {eq_ok} {tsum}")
+}

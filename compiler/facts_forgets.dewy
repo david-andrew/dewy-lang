@@ -13,7 +13,7 @@ from p"checks_thin.dewy" import (library_exit_call readonly_global)
 from p"effect_classifiers.dewy" import (effect_library_class)
 from p"effect_control.dewy" import (effects_demand)
 from p"effect_scan.dewy" import (effect_seen_bump)
-from p"facts_guards.dewy" import (fact_call_facts_on)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_summary_pool)
 from p"effect_costs.dewy" import (effect_method_borrows effect_signature_opaque)
 from p"effect_lattice.dewy" import (place_base)
 from p"effect_types.dewy" import (EffectEvent PlaceIdentity)
@@ -37,7 +37,7 @@ from p"facts_membership.dewy" import (mem_after_call mem_field_before mem_global
 from p"effect_values.dewy" import (effect_value)
 from p"refine_rare.dewy" import (ref_membership_fields)
 from p"facts_probes.dewy" import (fact_probe_note)
-from p"facts_summaries.dewy" import (fact_summary fact_summary_actual)
+from p"facts_summaries.dewy" import (fact_summary_actual fact_summary_idx)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_after_call)
 from p"lower_analysis.dewy" import (checked_call_mutmask)
 from p"nd_contract_ops.dewy" import (fact_nd_data_length nd_shaped_mut_check)
@@ -353,7 +353,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                     smask=0
                 } else {
                     effects_demand(cf true);
-                    fact_summary(cf true);
+                    fact_summary_idx(cf true);
                     smask=if fact_shape_summaries.length >? 0 {fact_shape_summaries.get(cf) ?? 0} else {0}
                 }
             }
@@ -395,18 +395,20 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         }
     }
     if not need_summary {return}
-    let summary=FactSummary()
+    let sidx:ForgetWord=0
+    let keep_one=false
+    let assumed_len=false
     let shape_mask:ForgetWord=0
     if shapes.length >? 0 {effects_demand(ForgetWord(nodes.ptr[n].sym) true);}
     # (a library function marked `@keeps_length`, such as std/thread.jo's `parallel_update(@xs f)`:
     # it stores f's results in place, so xs keeps its length; f cannot reach xs, which the call borrows)
-    if lengths.length >? 0 and lengths[0][0] =? 0 and fact_keeps_length_call(n) {summary.lengths=[1]}
+    if lengths.length >? 0 and lengths[0][0] =? 0 and fact_keeps_length_call(n) {keep_one=true}
     else if ForgetWord(nodes.ptr[n].sym) =? fact_summary_owner and fact_summary_assumed.length >? 0 {
         fact_summary_used=true
-        summary.lengths=fact_summary_assumed
+        assumed_len=true
     }
     else {
-        summary=fact_summary(ForgetWord(nodes.ptr[n].sym) true)
+        sidx=fact_summary_idx(ForgetWord(nodes.ptr[n].sym) true)
         if shapes.length >? 0 and fact_shape_summaries.length >? 0 {shape_mask=fact_shape_summaries.get(ForgetWord(nodes.ptr[n].sym)) ?? 0}
     }
     # Only an already demanded shape requests the bounded body summary. On
@@ -422,19 +424,23 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         let data=fact_project(@s v intern("data") false mk_array(nd_elem(representation_type(fact_terms[v].type))))
         fact_add_projection(@s FactProjection(data (-1) false entry[2]))
     }
+    let slen_p:ptr<int64>=if assumed_len {fact_summary_assumed.ptr} else if sidx >? 0 {fact_summary_pool.ptr[sidx].lengths.ptr} else {uint64(0) as ptr<int64>}
+    let slen_n:ForgetWord=if keep_one {1} else if assumed_len {ForgetWord(fact_summary_assumed.length)} else if sidx >? 0 {ForgetWord(fact_summary_pool.ptr[sidx].lengths.length)} else {0}
     loop pair in lengths {
         let i=pair[0]
-        if i >=? summary.lengths.length or summary.lengths[i] =? 0 {continue}
+        if i >=? slen_n {continue}
+        let mode_i:ForgetWord=if keep_one {1} else {ForgetWord(slen_p[i])}
+        if mode_i =? 0 {continue}
         let v=fact_summary_actual(n i @s)
         if v =? 0 or v =? pair[2] {continue}
         # An unchanged length is the SAME immutable evaluation. Reusing it
         # avoids chains of equalities through recursive calls and joins.
-        if summary.lengths[i] =? 1 and s.projections.length <? FACT_CAP {
+        if mode_i =? 1 and s.projections.length <? FACT_CAP {
             fact_add_projection(@s FactProjection(v (-1) false pair[1]))
             continue
         }
-        if summary.lengths[i] >=? 3 and not fact_changing() {
-            let d:ForgetWord=ForgetWord(summary.lengths[i]) - 2
+        if mode_i >=? 3 and not fact_changing() {
+            let d:ForgetWord=mode_i - 2
             let after=fact_project(@s v (-1) false T_INT)
             fact_difference(@s after pair[1] d n)
             fact_difference(@s pair[1] after (-d) n)
@@ -447,10 +453,10 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         }
         let after=fact_project(@s v (-1) false T_INT)
         fact_difference(@s pair[1] after 0 n)
-        if summary.lengths[i] =? 1 {fact_difference(@s after pair[1] 0 n)}
+        if mode_i =? 1 {fact_difference(@s after pair[1] 0 n)}
         let b=fact_bound(s after)
         let old=fact_bound(s pair[1])
-        let high=if summary.lengths[i] =? 1 {min(b.hi old.hi)} else {b.hi}
+        let high=if mode_i =? 1 {min(b.hi old.hi)} else {b.hi}
         fact_set_bound(@s after FactBound(max(b.lo old.lo) high))
     }
     # Record fields reuse exact lengths or carry the old length as a lower bound.
@@ -458,43 +464,45 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
     # same exact delta stay equal after the call (lockstep push/pop helpers).
     let pair_fields=record_lengths.length >=? 2
     let rec_after:array<[int64 int64 int64 int64]>=[]
-    loop entry in record_lengths {
-        let mode=fact_field_mode(summary.kept_fields entry[0] entry[1])
-        if mode =? 0 or s.projections.length >=? FACT_CAP {continue}
-        let v=fact_summary_actual(n entry[0] @s)
-        if v =? 0 {continue}
-        let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[ForgetWord(nodes.ptr[n].sym)].params[entry[0]]].type))
-        let field=fact_record_field(@s v pt entry[1])
-        if field =? 0 or field =? entry[3] {continue}
-        if mode =? 1 {
-            fact_add_projection(@s FactProjection(field (-1) false entry[2]))
-            if pair_fields {rec_after.push([entry[0] entry[2] entry[2] 0])}
-        }
-        else if mode >=? 3 {
-            let d:ForgetWord=mode - 2
-            let after=fact_project(@s field (-1) false T_INT)
-            if not fact_changing() {
-                fact_difference(@s after entry[2] d n)
-                fact_difference(@s entry[2] after (-d) n)
-                let b=fact_bound(s after)
-                let old=fact_bound(s entry[2])
-                let lo=if not old.wide and old.lo >=? 0 and fact_add_fits(old.lo d) {max(b.lo old.lo + d)} else {max(b.lo old.lo)}
-                let hi=if not old.wide and old.hi <=? fact_length_max() and fact_add_fits(old.hi d) {min(b.hi old.hi + d)} else {b.hi}
-                fact_set_bound(@s after FactBound(lo hi))
-            } else {
+    if sidx >? 0 and record_lengths.length >? 0 and fact_summary_pool.ptr[sidx].kept_fields.length >? 0 {
+        loop entry in record_lengths {
+            let mode=fact_field_mode(fact_summary_pool.ptr[sidx].kept_fields entry[0] entry[1])
+            if mode =? 0 or s.projections.length >=? FACT_CAP {continue}
+            let v=fact_summary_actual(n entry[0] @s)
+            if v =? 0 {continue}
+            let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[ForgetWord(nodes.ptr[n].sym)].params[entry[0]]].type))
+            let field=fact_record_field(@s v pt entry[1])
+            if field =? 0 or field =? entry[3] {continue}
+            if mode =? 1 {
+                fact_add_projection(@s FactProjection(field (-1) false entry[2]))
+                if pair_fields {rec_after.push([entry[0] entry[2] entry[2] 0])}
+            }
+            else if mode >=? 3 {
+                let d:ForgetWord=mode - 2
+                let after=fact_project(@s field (-1) false T_INT)
+                if not fact_changing() {
+                    fact_difference(@s after entry[2] d n)
+                    fact_difference(@s entry[2] after (-d) n)
+                    let b=fact_bound(s after)
+                    let old=fact_bound(s entry[2])
+                    let lo=if not old.wide and old.lo >=? 0 and fact_add_fits(old.lo d) {max(b.lo old.lo + d)} else {max(b.lo old.lo)}
+                    let hi=if not old.wide and old.hi <=? fact_length_max() and fact_add_fits(old.hi d) {min(b.hi old.hi + d)} else {b.hi}
+                    fact_set_bound(@s after FactBound(lo hi))
+                } else {
+                    fact_difference(@s entry[2] after 0 n)
+                    let b=fact_bound_ref(@s after)
+                    let elo=fact_bound_ref(@s entry[2]).lo
+                    fact_set_bound(@s after FactBound(max(b.lo elo) b.hi))
+                }
+                if pair_fields {rec_after.push([entry[0] entry[2] after d])}
+            }
+            else {
+                let after=fact_project(@s field (-1) false T_INT)
                 fact_difference(@s entry[2] after 0 n)
                 let b=fact_bound_ref(@s after)
                 let elo=fact_bound_ref(@s entry[2]).lo
                 fact_set_bound(@s after FactBound(max(b.lo elo) b.hi))
             }
-            if pair_fields {rec_after.push([entry[0] entry[2] after d])}
-        }
-        else {
-            let after=fact_project(@s field (-1) false T_INT)
-            fact_difference(@s entry[2] after 0 n)
-            let b=fact_bound_ref(@s after)
-            let elo=fact_bound_ref(@s entry[2]).lo
-            fact_set_bound(@s after FactBound(max(b.lo elo) b.hi))
         }
     }
     loop i in [0..rec_after.length) {
@@ -509,7 +517,8 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
         }
     }
     if fact_rec_inv_active {fact_rec_inv_after_call(n @s)}
-    if map_places.length >? 0 and summary.seen and (summary.kept_maps.length >? 0 or summary.inserted_keys.length >? 0) {
+    if map_places.length >? 0 and sidx >? 0 and (fact_summary_pool.ptr[sidx].kept_maps.length >? 0 or fact_summary_pool.ptr[sidx].inserted_keys.length >? 0) {
+        let sp=fact_summary_pool.ptr + sidx
         let f=ForgetWord(nodes.ptr[n].sym)
         loop mi in [0..map_places.length) {
             let pi=map_places[mi][0]
@@ -519,7 +528,7 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
             let pt=fact_type(ForgetWord(locals.ptr[fns.ptr[f].params[pi]].type))
             let after_map=if fld =? 0 {v} else {fact_project(@s v fld false fact_call_field_type(pt fld))}
             if after_map =? 0 {continue}
-            if fact_summary_has_kept_map(summary.kept_maps pi fld) {
+            if fact_summary_has_kept_map(sp[0].kept_maps pi fld) {
                 loop k in map_keys[mi] {
                     if s.projections.length <? FACT_CAP {fact_assume(@s fact_project(@s after_map k true T_BOOL) true)}
                 }
@@ -531,9 +540,11 @@ fact_path_call_effects=(n:ForgetWord @s:FactState entry:array<int64>=[]):>void=>
                 }
             }
             let qi:ForgetWord=0
-            loop qi + 3 <? summary.inserted_keys.length {
-                if summary.inserted_keys[qi] =? pi and summary.inserted_keys[qi + 1] =? fld and summary.inserted_keys[qi + 2] =? 0 {
-                    let kv=summary.inserted_keys[qi + 3]
+            let ikn=ForgetWord(sp[0].inserted_keys.length)
+            let ikp=sp[0].inserted_keys.ptr
+            loop qi + 3 <? ikn {
+                if ikp[qi] =? pi and ikp[qi + 1] =? fld and ikp[qi + 2] =? 0 {
+                    let kv=ikp[qi + 3]
                     if kv >=? 0 and kv <? entry.length and kv <? nkids(n) and s.projections.length <? FACT_CAP {
                         fact_assume(@s fact_map_member_key(@s after_map kid(n kv) entry[kv]) true)
                     }
@@ -764,10 +775,11 @@ fact_call_effects=(n:ForgetWord @s:FactState):>void=>$unsafe {
                 let q=fact_projection_find(s old (-1) false)
                 if q >=? 0 {
                     let before=s.projections[q].value
-                    let summary=fact_summary(f true (-p.declaration))
-                    if summary.seen and summary.lengths.length >? 0 and s.projections.length <? FACT_CAP {
-                        if summary.lengths[0] =? 1 {fact_add_projection(@s FactProjection(value (-1) false before))}
-                        else if summary.lengths[0] =? 2 {
+                    let sidx=fact_summary_idx(f true (-p.declaration))
+                    if sidx >? 0 and fact_summary_pool.ptr[sidx].lengths.length >? 0 and s.projections.length <? FACT_CAP {
+                        let m0=fact_summary_pool.ptr[sidx].lengths.ptr[0]
+                        if m0 =? 1 {fact_add_projection(@s FactProjection(value (-1) false before))}
+                        else if m0 =? 2 {
                             let after=fact_project(@s value (-1) false T_INT)
                             fact_difference(@s before after 0 n)
                             let b=fact_bound_ref(@s after)

@@ -1,19 +1,67 @@
 $runtime_checks
 from p"@lib/core/str.jo" import (starts_with)
 from p"diagnostic_exit.dewy" import (ice)
+from p"icount.jo" import (IC_CHECK IC_LIB)
+from p"icount_ops.dewy" import (ic_restore ic_switch)
 from p"checks_thin.dewy" import (check_pending_functions)
 from p"util.jo" import (intern)
+from p"util_ops.dewy" import (util_name_find)
 from p"ast.jo" import (nodes)
 from p"checker_state.dewy" import (prelude_sym)
-from p"check.jo" import (prelude runtime_insts syms)
+from p"check.jo" import (decl_infos fns optional_runtime_core prelude runtime_core_names runtime_insts runtime_memeq runtime_streq syms target_macos)
 from p"checker_module_lookup.dewy" import (demand_name)
 from p"checker_startup.dewy" import (load_game_for_name load_std_for_name)
 from p"prelude.jo" import (prelude_game_pending prelude_std_pending)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 
+let runtime_late_check:bool=false
+runtime_set_late_check=(on:bool):>void=>{
+    runtime_late_check=on
+}
+runtime_sync_eq=():>void=>$unsafe {
+    let rm=@runtime_memeq
+    if rm <? 0 {
+        let id=util_name_find("__mem_eq")
+        if id >=? 0 {
+            let s=prelude_sym(id)
+            if s not=? 0 and syms.ptr[s].kind =? 'fns' {
+                let di=int64(nodes.ptr[int64(syms.ptr[s].decl)].sym)
+                if di >? 0 and decl_infos.ptr[di].sig.mono_inst >? 0 {rm=int64(decl_infos.ptr[di].sig.mono_inst)}
+            }
+        }
+    }
+    let rs=@runtime_streq
+    if rs <? 0 {
+        let id=util_name_find("__str_eq")
+        if id >=? 0 {
+            let s=prelude_sym(id)
+            if s not=? 0 and syms.ptr[s].kind =? 'fns' {
+                let di=int64(nodes.ptr[int64(syms.ptr[s].decl)].sym)
+                if di >? 0 and decl_infos.ptr[di].sig.mono_inst >? 0 {rs=int64(decl_infos.ptr[di].sig.mono_inst)}
+            }
+        }
+    }
+}
+runtime_ensure_core=(check_now:bool):>void=>$unsafe {
+    let saved=runtime_late_check
+    runtime_late_check=check_now
+    loop nm in runtime_core_names {runtime_fn(nm);}
+    loop nm in optional_runtime_core {
+        if nm not=? "__mac_syscall" or target_macos {
+            if not runtime_insts.has(nm) {
+                let id=intern(nm)
+                demand_name(id)
+                if prelude_sym(id) not=? 0 {runtime_fn(nm);}
+            }
+        }
+    }
+    runtime_late_check=saved
+}
+
 runtime_fn=(name:string):>int64=>$unsafe {
     let cached=runtime_insts.get(name)
     if cached not=? none {return cached ?? 0}
+    let icb=ic_switch(IC_CHECK IC_LIB)
     let id=intern(name)
     demand_name(id)
     let s=prelude_sym(id)
@@ -29,10 +77,16 @@ runtime_fn=(name:string):>int64=>$unsafe {
             s=prelude_sym(id)
         }
     }
-    if s =? 0 or syms.ptr[s].kind not=? 'fns' {ice("missing runtime function {name}")}
+    if s =? 0 or syms.ptr[s].kind not=? 'fns' {ic_restore(icb); ice("missing runtime function {name}")}
     let d=int64(syms.ptr[s].decl)
+    let f0=fns.length
     let f=get_fn_inst(d [] nodes.ptr[d].pos)
     runtime_insts[name]=f
-    if starts_with(name "__mi_") or starts_with(name "__exact_") {check_pending_functions(f);}
+    if name =? "__mem_eq" {let rm=@runtime_memeq; rm=f}
+    else if name =? "__str_eq" {let rs=@runtime_streq; rs=f}
+    if runtime_late_check or starts_with(name "__mi_") or starts_with(name "__exact_") {
+        if fns.length >? f0 or fns.ptr[f].state =? 0 {check_pending_functions(if f <? f0 {f} else {f0});}
+    }
+    ic_restore(icb)
     f
 }

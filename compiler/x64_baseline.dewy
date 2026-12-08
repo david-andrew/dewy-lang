@@ -71,6 +71,7 @@ from p"parallel_lower.jo" import (parallel_serial)
 from p"partition.jo" import (partition_active)
 from p"pcheck_drive.dewy" import (pc_restore)
 from p"refine.jo" import (ref_arm_checks ref_narrowing ref_predicates ref_self_active ref_union_arms refine_active refine_owners str_sets)
+from p"refine_strings.dewy" import (ref_str_set_index)
 from p"refine_metadata.dewy" import (ref_pair_erased representation_type str_set_of)
 from p"refinement_types.dewy" import (FACT_MAX FACT_MIN RefTerm)
 from p"secrets.jo" import (secret_checks secret_compares)
@@ -1820,7 +1821,7 @@ bl_emit_helper_envdrop=(lf:BlWord fi:BlWord heap:bool):>bool=>$unsafe {
     if task {bl_call(rt("__task_shield_enter"))}
     loop i in [0..nc) {
         let idx=nc - 1 - i
-        let inn:BlWord=BlWord(fp[0].caps.ptr[idx].inner)
+        let inn:BlWord=BlWord(fns.ptr[fi].caps.ptr[idx].inner)
         let t=store_type(inn)
         if not is_managed(t) {continue}
         let off:XWord=XWord(local_env_off(int64(inn)))
@@ -1900,7 +1901,7 @@ bl_emit_helper_envcopy=(lf:BlWord fi:BlWord):>bool=>$unsafe {
     mov_imm(RAX  1)
     mov_mr(RBX  0  RAX)
     loop i in [0..nc) {
-        let inn:BlWord=BlWord(fp[0].caps.ptr[i].inner)
+        let inn:BlWord=BlWord(fns.ptr[fi].caps.ptr[i].inner)
         let t=store_type(inn)
         let off:XWord=XWord(local_env_off(int64(inn)))
         if is_shared(inn) {
@@ -2674,16 +2675,16 @@ bl_ensure_map_ids=():>void=>$unsafe {
     }
     bl_hk_mum_id=util_name_find("__hk_mum")
     bl_ts_main_id=util_name_find("__ts_main")
-    bl_rt_size_class_id=util_name_find("__size_class")
-    bl_rt_alloc_size_id=util_name_find("__alloc_size")
-    bl_rt_alloc_z_id=util_name_find("__alloc_z")
-    bl_rt_alloc_slow_id=util_name_find("__alloc_slow")
-    bl_rt_free_id=util_name_find("__free")
-    bl_rt_grow_alloc_id=util_name_find("__grow_alloc")
-    bl_rt_arr_bytes_id=util_name_find("__arr_bytes")
-    bl_rt_arr_grow_more_id=util_name_find("__arr_grow_more")
-    bl_rt_arr_push_slot_id=util_name_find("__arr_push_slot")
-    bl_rt_str_cmp_id=util_name_find("__str_cmp")
+    bl_rt_size_class_id=intern("__size_class")
+    bl_rt_alloc_size_id=intern("__alloc_size")
+    bl_rt_alloc_z_id=intern("__alloc_z")
+    bl_rt_alloc_slow_id=intern("__alloc_slow")
+    bl_rt_free_id=intern("__free")
+    bl_rt_grow_alloc_id=intern("__grow_alloc")
+    bl_rt_arr_bytes_id=intern("__arr_bytes")
+    bl_rt_arr_grow_more_id=intern("__arr_grow_more")
+    bl_rt_arr_push_slot_id=intern("__arr_push_slot")
+    bl_rt_str_cmp_id=intern("__str_cmp")
     bl_str_find_byte_id=util_name_find("find_byte")
     bl_math_max_id=util_name_find("max")
     bl_hash_key_g=-1
@@ -2728,7 +2729,7 @@ bl_init_hot_ids=():>void=>$unsafe {
     if bl_hot_ids.length >? 0 {mem_set(bl_hot_ids.ptr 0 bl_hot_ids.length)}
     let hnames=["__free" "__alloc_z" "__arr_push_slot" "__alloc_size" "__size_class" "__str_cmp" "__case_text" "__hk_bytes" "__hk_mum" "find_byte" "__bcast_offset" "__bcast_index" "__mi_parse" "__mi_sum" "to_int" "sum" "max"]
     loop nm in hnames {
-        let id=util_name_find(nm)
+        let id=intern(nm)
         if id >=? 0 {
             if id >=? bl_hot_ids.length {bl_hot_ids.resize(max(id + 64 bl_hot_ids.length * 2))}
             bl_hot_ids.ptr[id]=uint8(1)
@@ -2736,7 +2737,7 @@ bl_init_hot_ids=():>void=>$unsafe {
     }
     let anames=["__arena_alloc" "__arr_grow" "__arr_new_raw" "__alloc" "__alloc_raw" "__ts" "__rc_dec" "__rc_inc" "__is_align"]
     loop nm in anames {
-        let id=util_name_find(nm)
+        let id=intern(nm)
         if id >=? 0 {
             if id >=? bl_hot_ids.length {bl_hot_ids.resize(max(id + 64 bl_hot_ids.length * 2))}
             bl_hot_ids.ptr[id]=uint8(3)
@@ -11716,8 +11717,11 @@ bl_emit_set_word_moved=(fr:BlWord to:BlWord pos:BlWord):>void=>$unsafe {
     let ts=str_set_of(to)
     mov_rr(RDX  RAX)
     let lacks=false
-    loop k in [0..str_sets.ptr[fs].length) and value in str_sets.ptr[fs] {
-        let j:BlWord=BlWord(str_sets.ptr[ts].index_of(value) ?? -1)
+    let fsv=str_sets.ptr[fs]
+    let fsp=fsv.ptr
+    let fn=fsv.length
+    loop k in [0..fn) {
+        let j:BlWord=BlWord(ref_str_set_index(@str_sets ts fsp[k]))
         if j <? 0 {lacks=true}
         else if j not=? k {
             bl_cmp_imm(RDX  XWord(k))
@@ -11727,8 +11731,8 @@ bl_emit_set_word_moved=(fr:BlWord to:BlWord pos:BlWord):>void=>$unsafe {
         }
     }
     if lacks {
-        loop k in [0..str_sets.ptr[fs].length) and value in str_sets.ptr[fs] {
-            if not str_sets.ptr[ts].contains(value) {
+        loop k in [0..fn) {
+            if ref_str_set_index(@str_sets ts fsp[k]) <? 0 {
                 bl_cmp_imm(RDX  XWord(k))
                 let skip=jcc32(CC_NE)
                 rel_fixup_lea(RDI  0  XWord(loc_data(pos)))
@@ -18209,7 +18213,7 @@ bl_emit_map_wrapper_body=(lf:BlWord fi:BlWord nm:BlWord):>bool=>$unsafe {
         return true
     }
     # is_str_key
-    let hk_lf=bl_find_hk_bytes_lf(BlWord(fp[0].body))
+    let hk_lf=bl_find_hk_bytes_lf(BlWord(fns.ptr[fi].body))
     if hk_lf <? 0 {return false}
     let eq_lf=rt("__str_eq")
     let fn_start=bl_fn_begin(lf 384)

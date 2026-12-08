@@ -9476,6 +9476,8 @@ rd_dc_int_range_type=(@reader_ctx:ParserContext @reader_nodes:array<Node> lo:int
 # ranges as [lo, hi]).
 rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:int64 boundary:int64 pos:int64):>int64=>$unsafe {
     let texts:array<string>=[]
+    let text_ids:array<int64>=[]
+    let seen_epoch:int32=0
     let ints:array<int64>=[]
     let others:array<int64>=[]
     if (union not=? 0) {
@@ -9485,7 +9487,7 @@ rd_dc_literal_union=(@reader_ctx:ParserContext @reader_nodes:array<Node> union:i
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
     }
     loop true {
-        if (rd_dc_type_member(@reader_ctx @reader_nodes @texts @ints @others) <? 0) {
+        if (rd_dc_type_member(@reader_ctx @reader_nodes @texts @text_ids @seen_epoch @ints @others) <? 0) {
             return 0
         }
         if (not ((rd_dn_peek(@reader_ctx) =? 'pipe') and (dn_power('pipe') >? boundary))) {
@@ -14193,9 +14195,33 @@ rd_dc_type_group=(@reader_ctx:ParserContext @reader_nodes:array<Node> first:int6
     n
 }
 
+let rd_dc_seen_epoch:array<int32>=[]
+let rd_dc_seen_cur:int32=0
+
+rd_dc_seen_bump=(@text_ids:array<int64> need:int64):>int32=>$unsafe {
+    let cap_n=rd_dc_seen_epoch.length
+    if cap_n <=? need {
+        let want=max(need + 64 cap_n * 2)
+        rd_dc_seen_epoch.resize(want)
+    }
+    if rd_dc_seen_cur >=? int32(2000000000) {
+        mem_set(rd_dc_seen_epoch.ptr as ptr<uint8> 0 rd_dc_seen_epoch.length * 4)
+        rd_dc_seen_cur=int32(0)
+    }
+    rd_dc_seen_cur=int32<overflow='wrap'>(int64<overflow='wrap'>(rd_dc_seen_cur) + 1)
+    let ep=rd_dc_seen_epoch.ptr
+    let cur=rd_dc_seen_cur
+    let tp=text_ids.ptr
+    loop k in [0..text_ids.length) {
+        let tid=tp[k]
+        if tid >=? 0 and tid <? rd_dc_seen_epoch.length {ep[tid]=cur}
+    }
+    cur
+}
+
 # A union's member: a type (its node, kept in others too), a plain string literal (its text in
 # texts once) or an integer (its value in ints once): 0 for a literal. -1: none of these.
-rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:array<string> @ints:array<int64> @others:array<int64>):>int64=>$unsafe {
+rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:array<string> @text_ids:array<int64> @seen_epoch:int32 @ints:array<int64> @others:array<int64>):>int64=>$unsafe {
     let token:DewyLexeme=reader_ctx.tokens[reader_ctx.at]
     # (`('b' | 'a')`: a group's members are the union's, dw_pipe_leaves)
     if (token.symbol =? 'lparen') {
@@ -14204,7 +14230,7 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
         let read:bool=true
         loop read {
-            read = (rd_dc_type_member(@reader_ctx @reader_nodes @texts @ints @others) >=? 0)
+            read = (rd_dc_type_member(@reader_ctx @reader_nodes @texts @text_ids @seen_epoch @ints @others) >=? 0)
             if (read and (rd_dn_peek(@reader_ctx) not=? 'pipe')) {
                 break
             }
@@ -14214,7 +14240,12 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
             return 0
         }
         # (`'a' | (int64:>int64)`: a function type, one member)
+        let had_epoch=text_ids.length >? 8
         texts.resize(counts[0]);
+        text_ids.resize(counts[0]);
+        if had_epoch and text_ids.length >? 8 {
+            seen_epoch=rd_dc_seen_bump(@text_ids 0)
+        }
         ints.resize(counts[1]);
         others.resize(counts[2]);
         reader_ctx.at = opening
@@ -14228,9 +14259,45 @@ rd_dc_type_member=(@reader_ctx:ParserContext @reader_nodes:array<Node> @texts:ar
             return (-1)
         }
         reader_ctx.at = (int64<overflow='wrap'>(reader_ctx.at) + 1)
-        let text:string=rd_name_of(@reader_ctx int64<overflow='wrap'>(node_sval(reader_nodes[literal].op_ext)))
-        if (not (text in? texts)) {
-            texts.push(text);
+        let sid:int64=int64<overflow='wrap'>(node_sval(reader_nodes.ptr[literal].op_ext))
+        let n_seen:int64=text_ids.length
+        let dup=false
+        if n_seen <=? 8 {
+            let tp=text_ids.ptr
+            loop k in [0..n_seen) {
+                if tp[k] =? sid {dup=true; break}
+            }
+            if not dup {
+                text_ids.push(sid)
+                texts.push(rd_name_of(@reader_ctx sid))
+                if n_seen =? 8 {
+                    let mx=sid
+                    let tp2=text_ids.ptr
+                    loop k in [0..text_ids.length) {
+                        if tp2[k] >? mx {mx=tp2[k]}
+                    }
+                    seen_epoch=rd_dc_seen_bump(@text_ids mx)
+                }
+            }
+        } else {
+            if seen_epoch not=? rd_dc_seen_cur {
+                let mx=sid
+                let tp2=text_ids.ptr
+                loop k in [0..text_ids.length) {
+                    if tp2[k] >? mx {mx=tp2[k]}
+                }
+                seen_epoch=rd_dc_seen_bump(@text_ids mx)
+            } else if sid >=? rd_dc_seen_epoch.length {
+                rd_dc_seen_epoch.resize(max(sid + 64 rd_dc_seen_epoch.length * 2))
+            }
+            let ep=rd_dc_seen_epoch.ptr
+            if ep[sid] =? seen_epoch {
+                dup=true
+            } else {
+                ep[sid]=seen_epoch
+                text_ids.push(sid)
+                texts.push(rd_name_of(@reader_ctx sid))
+            }
         }
         return 0
     }

@@ -41,6 +41,7 @@ from p"lower_group.dewy" import (gen_expr)
 from p"lower_storage.dewy" import (arr_len release endc iff)
 from p"math_ops.dewy" import (math_call math_word)
 from p"node_store.dewy" import (Node node_aux2 node_op node_sval node_with_aux2 node_with_op)
+from p"refine_strings.dewy" import (ref_str_set_index ref_str_set_reset)
 from p"checker_state.dewy" import (cac_fast_ref_self cac_fast_total_dict cd_str_sets_any)
 from p"nd_contracts.jo" import (nd_shape_predicates)
 from p"refine.jo" import (RefArrayCall ref_arm_checks ref_union_arms ref_addr_type ref_declaring ref_gen_site ref_holder_name ref_predicates ref_selector_message ref_self_active ref_self_elements ref_self_established ref_spans refine_bindings refine_owners refine_requests str_sets total_literals total_dict_seen ref_pair_hints ref_length_operands ref_nd_receivers ref_pair_after ref_self_direct ref_self_shrinks ref_holder_elems refine_arg_target refine_active ref_narrowing ref_sib_sums str_set_types)
@@ -505,15 +506,15 @@ str_set_coerce=(n:RefineRareWord t:RefineRareWord proven:bool=false):>int64=>$un
     let e=kid_lit(n)
     if nodes.ptr[e].kind =? 'str_lit' and nodes.ptr[e].aux not=? 1 {
         let text=name_of(RefineRareWord(node_sval(nodes.ptr[e].op_ext)))
-        let k=str_sets[id].index_of(text) ?? (-1)
+        let k=ref_str_set_index(@str_sets id text)
         if k <? 0 {fatal(pos "'{text}' is not one of {str_set_text(id)}")}
         let moved=str_set_const(id k pos)
         nodes.ptr[n]=nodes.ptr[moved]
         return n
     }
     if source not=? 0 and nodes.ptr[n].kind =? 'dotname' {
-        let text=str_sets[source][RefineRareWord(nodes.ptr[n].aux)]
-        let k=str_sets[id].index_of(text) ?? (-1)
+        let text=str_sets.ptr[source].ptr[RefineRareWord(nodes.ptr[n].aux)]
+        let k=ref_str_set_index(@str_sets id text)
         if k <? 0 {fatal(pos "'{text}' is not one of {str_set_text(id)}")}
         let moved=str_set_const(id k pos)
         nodes.ptr[n]=nodes.ptr[moved]
@@ -526,7 +527,7 @@ str_set_coerce=(n:RefineRareWord t:RefineRareWord proven:bool=false):>int64=>$un
         let literals:array<int64>=[]
         if domain_literals(n true @literals) and literals.length >? 0 {
             known=true
-            loop literal in literals {if not str_sets[id].contains(name_of(literal)) {known=false}}
+            loop literal in literals {if ref_str_set_index(@str_sets id name_of(literal)) <? 0 {known=false; break}}
         }
     }
     let inner=nodes.length
@@ -1666,6 +1667,7 @@ refine_reset=():>void=>{
     nd_contracts_reset()
     int_shared_reset()
     str_sets=[[]]
+    ref_str_set_reset()
     cd_str_sets_any=false
     total_literals=dict<int64 bool>()
     total_dict_seen=false

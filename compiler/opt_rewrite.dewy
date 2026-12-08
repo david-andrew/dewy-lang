@@ -133,14 +133,27 @@ ow_use=(i:int64):>int64=>$unsafe {
 
 ow_rewrite=(ins:ptr<Ins>):>void=>$unsafe {
     let mask=(opt_decode[oc_tag(ins)] >> 8)
+    let regs=o_regs
     if ((mask & 16) not=? 0) {
-        loop k in [int64(ins[0].a)..(OptWord(int64(ins[0].a)) + OptWord(int64(ins[0].b)))) {
-            opt_args[k]=o_regs[int64(opt_args[k])].repl
+        let a0=int64(ins[0].a)
+        let args=opt_args
+        loop k in [a0..(OptWord(a0) + OptWord(int64(ins[0].b)))) {
+            args[k]=regs[int64(args[k])].repl
         }
     }
-    else {ow_rewrite_fields(@ins[0] mask)}
+    else {
+        if (((mask & 1) not=? 0) or ((((mask & 32) not=? 0) and (ins[0].a >=? 0)))) {
+            ins[0].a=regs[int64(ins[0].a)].repl
+        }
+        if (((mask & 2) not=? 0) or ((((mask & 64) not=? 0) and ((int64(ins[0].c) & 128) not=? 0)))) {
+            ins[0].b=regs[int64(ins[0].b)].repl
+        }
+        if (((mask & 8) not=? 0) or ((((mask & 128) not=? 0) and ((int64(ins[0].c) & 128) not=? 0)))) {
+            ins[0].dst=regs[int64(ins[0].dst)].repl
+        }
+    }
     if ((mask & 4) not=? 0) {
-        ins[0].c=o_regs[int64(ins[0].c)].repl
+        ins[0].c=regs[int64(ins[0].c)].repl
     }
 }
 
@@ -626,11 +639,12 @@ ow_can_alias=(d:int64 s:int64):>bool=>$unsafe {
 let o_holds_open:array<Op>=[]
 ow_holds=(d:int64 s:int64):>bool=>$unsafe {
     let q=int64(o_regs[d].defpos)
-    let e=int64(o_lastuse[d])
+    let e=int64(o_lastuse.ptr[d])
     if ((q <? 0) or (e <? q)) {
         return false
     }
-    let dq=o_depth[q]
+    let dp=o_depth.ptr
+    let dq=dp[q]
     # (constructs opened after the copy, and how deep the outermost loop among them is)
     o_holds_open.clear()
     let open=o_holds_open
@@ -644,10 +658,10 @@ ow_holds=(d:int64 s:int64):>bool=>$unsafe {
         }
         let ins=(opt_input + p)
         let op=ins[0].op
-        if (o_depth[p] <? dq) {
+        if (dp[p] <? dq) {
             ok=false; break
         }
-        if ((op =? 'else_') and (o_depth[p] =? dq)) {
+        if ((op =? 'else_') and (dp[p] =? dq)) {
             ok=false; break
         }
         if (((opt_decode[oc_tag(ins)] & 1) not=? 0) and (int64(ins[0].dst) =? s)) {
@@ -886,9 +900,13 @@ ow_pop=():>void=>$unsafe {
 
 ow_join_kill=(head0:int64):>void=>$unsafe {
     let head=head0
+    let regs=o_regs
+    let jrp=o_join_regs.ptr
+    let jnp=o_join_next.ptr
     loop (head >=? 0) {
-        o_regs[o_join_regs[head]].ver=(OptIndex(o_regs[o_join_regs[head]].ver) + OptIndex(OptIndex(int64(1))))
-        head=o_join_next[head]
+        let r=jrp[head]
+        regs[r].ver=(OptIndex(regs[r].ver) + OptIndex(1))
+        head=jnp[head]
     }
 }
 
@@ -1286,38 +1304,46 @@ ow_emit=(ins0:Ins):>void=>$unsafe {
 # as separate available-expression keys did.
 
 ow_fact_known=(c:int64 truth:int64):>bool=>$unsafe {
-    if (((not o_cse) or (not ow_stable(c))) or (o_regs[c].fact_epoch not=? o_epoch)) {
+    let regs=o_regs
+    if (((not o_cse) or (not regs[c].stable)) or (regs[c].fact_epoch not=? o_epoch)) {
         return false
     }
-    let index=(OptWord((OptWord(c) * OptWord(int64(2)))) + OptWord(truth))
-    let scope=int64(o_fact_scope[index])
+    let index=(OptWord(c) << 1) + OptWord(truth)
+    let scope=int64(o_fact_scope.ptr[index])
     if (scope <? 0) {
         return false
     }
-    loop (not o_scope_info[scope].open) {
-        if ((not o_scope_info[scope].export_prefix) or (o_fact_nbr[index] not=? o_scope_info[scope].branches)) {
+    let sip=o_scope_info
+    if sip[scope].open {return true}
+    let nbr=o_fact_nbr.ptr[index]
+    loop true {
+        if ((not sip[scope].export_prefix) or (nbr not=? sip[scope].branches)) {
             return false
         }
-        scope=int64(o_scope_info[scope].parent)
+        scope=int64(sip[scope].parent)
         if (scope <? 0) {
             return false
         }
+        if sip[scope].open {return true}
     }
     true
 }
 
 ow_add_fact_one=(c:int64 truth:int64):>void=>$unsafe {
-    if ((not o_cse) or (not ow_stable(c))) {
+    let regs=o_regs
+    if ((not o_cse) or (not regs[c].stable)) {
         return
     }
-    if (o_regs[c].fact_epoch not=? o_epoch) {
-        o_fact_scope[(OptWord(c) * OptWord(int64(2)))]=(- OptWord(int64(1)))
-        o_fact_scope[(OptWord((OptWord(c) * OptWord(int64(2)))) + OptWord(int64(1)))]=(- OptWord(int64(1)))
-        o_regs[c].fact_epoch=o_epoch
+    let fsp=o_fact_scope.ptr
+    let base=OptWord(c) << 1
+    if (regs[c].fact_epoch not=? o_epoch) {
+        fsp[base]=OptIndex(-1)
+        fsp[base + 1]=OptIndex(-1)
+        regs[c].fact_epoch=o_epoch
     }
-    let index=(OptWord((OptWord(c) * OptWord(int64(2)))) + OptWord(truth))
-    o_fact_scope[index]=OptIndex(o_scopes[(OptWord(o_scopes.length) - OptWord(int64(1)))])
-    o_fact_nbr[index]=o_nbr
+    let index=base + OptWord(truth)
+    fsp[index]=OptIndex(o_scopes.ptr[OptWord(o_scopes.length) - 1])
+    o_fact_nbr.ptr[index]=o_nbr
 }
 
 let o_nn_scope:array<int32>=[]
@@ -2136,11 +2162,17 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             break
         }
         if (kind =? 2) {
-            if ow_can_alias(d a) {
-                o_regs[d].repl=OptIndex(a)
-                if o_regs[a].constant {
-                    o_regs[d].constant=true
-                    o_regs[d].cval=o_regs[a].cval
+            let regs2=o_regs
+            let aliased=if regs2[d].ndef =? 1 and regs2[d].first >=? regs2[d].defpos and regs2[a].ndef =? 1 and (a <? opt_nparams or regs2[a].first >=? regs2[a].defpos) {
+                ow_vtype(d) =? ow_vtype(a)
+            } else {
+                ow_can_alias(d a)
+            }
+            if aliased {
+                regs2[d].repl=OptIndex(a)
+                if regs2[a].constant {
+                    regs2[d].constant=true
+                    regs2[d].cval=regs2[a].cval
                 }
                 return
             }
@@ -2554,6 +2586,8 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         break
     }
     let op=ins[0].op
+    let tag=oc_tag(ins)
+    let dw=opt_decode[tag]
     if (((op =? 'br') or (op =? 'brif')) or (op =? 'brtable')) {
         o_nbr=(OptWord(o_nbr) + OptWord(int64(1)))
     }
@@ -2639,7 +2673,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         }
     }
     if o_cse {
-        let arity=ow_arity(oc_tag(ins) int64(ins[0].c))
+        let arity:OptWord=if tag =? 59 and (int64(ins[0].c) & 128) not=? 0 {2} else {((dw >> 4) & 7) - 1}
         if (arity >=? 0) {
             let d=int64(ins[0].dst)
             let reg=(o_regs + d)
@@ -2653,7 +2687,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 if (arity >? 1) {
                     vb=int64(o_regs[int64(ins[0].b)].ver)
                 }
-                let k1=(((oc_tag(ins) or ((OptWord(int64(ins[0].ty)) << 8))) or ((OptWord(((int64(ins[0].c) & 4095))) << 12))) or ((OptWord(int64(ins[0].a)) << 24)))
+                let k1=(((tag or ((OptWord(int64(ins[0].ty)) << 8))) or ((OptWord(((int64(ins[0].c) & 4095))) << 12))) or ((OptWord(int64(ins[0].a)) << 24)))
                 let k2=int64(ins[0].b)
                 let k3=ins[0].imm
                 let gen:OptWord=(- OptWord(int64(1)))
@@ -2662,7 +2696,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 }
                 let slot=ow_ht_slot(k1 k2 k3)
                 let e=ow_ht_available(slot gen va vb)
-                let cheap_cmp=ow_boolean_tag(oc_tag(ins))
+                let cheap_cmp=(tag >=? 19) and (tag <=? 28)
                 let e_ok=e >=? 0 and (ow_vtype(e) =? ow_vtype(d)) and (not cheap_cmp or ow_fact_true(e) or ow_fact_false(e))
                 if e_ok and not ow_stable(e) {
                     if int64(o_regs[e].dop) not=? -2 or o_regs[e].dvb not=? o_regs[e].ver {e_ok=false}
@@ -2684,7 +2718,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                 }
                 if reg[0].stable {
                     ow_ht_insert(slot k1 k2 k3 d gen va vb)
-                    reg[0].dop=OptIndex(oc_tag(ins))
+                    reg[0].dop=OptIndex(tag)
                     reg[0].da=ins[0].a
                     reg[0].db=ins[0].b
                     reg[0].dva=o_regs[int64(ins[0].a)].ver
@@ -2692,7 +2726,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
                     if op =? 'gaddr' or op =? 'daddr' {reg[0].cval=ins[0].imm}
                 }
             } else if reg[0].stable {
-                reg[0].dop=OptIndex(oc_tag(ins))
+                reg[0].dop=OptIndex(tag)
                 reg[0].da=ins[0].a
                 reg[0].db=ins[0].b
                 reg[0].dva=o_regs[int64(ins[0].a)].ver
@@ -2742,7 +2776,7 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
             }
             return
         }
-        else if (((opt_decode[oc_tag(ins)] & 4) not=? 0) and (not (((op =? 'call') and (ins[0].c =? 1))))) {
+        else if (((dw & 4) not=? 0) and (not (((op =? 'call') and (ins[0].c =? 1))))) {
             if op =? 'call' and ins[0].c =? 4 {ow_kill_mem(64)}
             else {
                 ow_kill_all()
@@ -2754,12 +2788,12 @@ ow_transfer=(ins:ptr<Ins> simplify:bool):>void=>$unsafe {
         }
     }
     else {
-        let arity=ow_arity(oc_tag(ins) int64(ins[0].c))
+        let arity:OptWord=if tag =? 59 and (int64(ins[0].c) & 128) not=? 0 {2} else {((dw >> 4) & 7) - 1}
         if (arity >=? 0) {
             let d=int64(ins[0].dst)
             let reg=(o_regs + d)
             if reg[0].stable {
-                reg[0].dop=OptIndex(oc_tag(ins))
+                reg[0].dop=OptIndex(tag)
                 reg[0].da=ins[0].a
                 reg[0].db=ins[0].b
                 reg[0].dva=o_regs[int64(ins[0].a)].ver

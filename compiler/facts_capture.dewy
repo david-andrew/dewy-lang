@@ -50,8 +50,8 @@ from p"facts_ranges.dewy" import (fact_floor_call fact_narrow_check fact_nonnega
 from p"facts_routes.dewy" import (fact_after_call fact_component fact_default_value fact_read fact_receiver_route fact_replace fact_route fact_route_last fact_store_pattern fact_store_route)
 from p"facts_row_queries.dewy" import (fact_incident)
 from p"facts_slice_prep.dewy" import (fact_slice_flags fsp_cur_plan fsp_is_lib_sp fsp_mark_len fsp_sync_active mark_flags_p mark_gen mark_stamp_p)
-from p"facts_summaries.dewy" import (fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary fact_summary_actual fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
-from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_try_aborted fact_try_active fact_try_saw_rassert)
+from p"facts_summaries.dewy" import (fact_nd_member fact_summary_nd_apply fact_constructor_join fact_guard_apply fact_guard_result fact_summary_actual fact_summary_idx fact_summary_kept_upper fact_summary_length fact_summary_payload fact_summary_payload_publish fact_summary_record fact_summary_record_apply fact_summary_record_type fact_summary_tuple_apply fact_summary_tuple_type)
+from p"facts_guards.dewy" import (fact_call_facts_on fact_call_retry_armed fact_call_retry_needed fact_guard_callee fact_guard_member fact_guard_sized fact_precond_branch_depth fact_precond_collecting fact_precond_exited fact_summary_pool fact_try_aborted fact_try_active fact_try_saw_rassert)
 from p"facts_preconds.dewy" import (fact_precond_callee_of fact_precond_check_call fact_precond_lift_index fact_preconds)
 from p"facts_record_invs.dewy" import (fact_rec_inv_active fact_rec_inv_apply_map_read fact_rec_inv_check_ctor fact_rec_inv_check_exit fact_rec_inv_ctor_checking fact_rec_inv_ver_owner fact_rec_inv_verifying)
 from p"facts_text.dewy" import (fact_pad_end_call fact_text_extent fact_grapheme_steps fact_affix_call fact_byte_slice fact_byte_view fact_csv_rows_call fact_find_start fact_lines_call fact_regex_search_result fact_removal fact_search_call fact_search_reads_only fact_search_result fact_split_call fact_string_call fact_string_index fact_string_slice fact_trim_call fact_words_call)
@@ -3085,8 +3085,8 @@ fc_call_lib_post=(n:CaptureWord @s:FactState result:CaptureWord @entry:array<int
     }
     contracted
 }
-fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:array<int64> @summary:FactSummary @s:FactState):>void=>$unsafe {
-    if n <? -999999 {fc_call_apply_summary(n f result @entry @summary @s); return}
+fc_call_apply_summary=(n:CaptureWord f:CaptureWord result:CaptureWord @entry:array<int64> summary:FactSummary @s:FactState):>void=>$unsafe {
+    if n <? -999999 {fc_call_apply_summary(n f result @entry summary @s); return}
     fact_summary_kept_upper(n f entry summary @s)
     let rt=fact_type(CaptureWord(fns.ptr[f].ret))
     let payload=fact_summary_payload(rt)
@@ -3353,9 +3353,9 @@ fc_call=(n:CaptureWord @s:FactState):>int64=>$unsafe {
         let contracted=tkind(prune(CaptureWord(fns.ptr[f].ret))) =? 'refined'
         if lib_sp {contracted=fc_call_lib_post(n @s result @entry contracted)}
         let guarded=fact_call_facts_on and not contracted and not lib_sp and not fact_fn_in_lib(f) and fact_guard_callee(f)
-        let summary=if contracted {FactSummary()} else {fact_summary(f)}
+        let sidx=if contracted {0} else {fact_summary_idx(f)}
         if guarded {fact_guard_apply(n f entry values @s)}
-        if summary.seen {fc_call_apply_summary(n f result @entry @summary @s)}
+        if sidx >? 0 {fc_call_apply_summary(n f result @entry fact_summary_pool.ptr[sidx] @s)}
     }
     else if aux =? 1 {
         let ft=prune(ntype(CaptureWord(nodes.ptr[n].a)))

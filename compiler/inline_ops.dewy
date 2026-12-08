@@ -346,10 +346,11 @@ rel_collect=():>void=>$unsafe {
 # loop of its own (into callers that are not large: in a large one, what its loop keeps in
 # registers may not get them, and a call costs little next to a loop); 4: a bounded
 # loop-free body eligible only for constant-controlled entry specialization.
-inlinable=(f:IrFn):>int64=>{
+inlinable=(f:IrFn):>int64=>$unsafe {
     let borrowed_body=partition_active and partition_inline_body(f.fn_index)
     let limit=if borrowed_body {192} else {INLINE_SPECIALIZE_MAX}
-    if f.cabi or f.noinline or (f.export_name as array<uint8>).length >? 0 or f.code.length >? 400 {return 0}
+    let ncode=InlineWord(f.code.length)
+    if f.cabi or f.noinline or (f.export_name as array<uint8>).length >? 0 or ncode >? 400 {return 0}
     let leaf=true
     let cold_leaf=true
     let selfrec_callee=false
@@ -361,65 +362,79 @@ inlinable=(f:IrFn):>int64=>{
     let has_brtable=false
     let uses_slot=false
     let writes_mem=false
-    let size=f.code.length
+    let size=ncode
     let loops:InlineWord=0
     let tiny_read_loop=size <=? 32 and f.nparams <=? 2 and f.ret =? VI and f.slot_size.length =? 0 and not f.raw_mem
-    loop ins in f.code {
-        if ins.op =? 'if_' or ins.op =? 'brif' {has_branch=true}
-        if ins.op =? 'brtable' {has_brtable=true}
-        if ins.op =? 'load' {has_load=true}
-        if ins.op =? 'divs' or ins.op =? 'divu' or ins.op =? 'rems' or ins.op =? 'remu' {tiny_read_loop=false}
-        if ins.op =? 'slot' or ins.op =? 'zeroslots' {uses_slot=true}
-        if ins.op =? 'loop' {
+    let fn_idx=f.fn_index
+    let rbi_len=InlineWord(rel_by_index.length)
+    let rbi_p=rel_by_index.ptr
+    let rf_p=rel_fns.ptr
+    let p=f.code.ptr
+    let end_=p + ncode
+    loop p <? end_ {
+        let op=p[0].op
+        if op =? 'if_' or op =? 'brif' {has_branch=true}
+        if op =? 'brtable' {has_brtable=true}
+        if op =? 'load' {has_load=true}
+        if op =? 'divs' or op =? 'divu' or op =? 'rems' or op =? 'remu' {tiny_read_loop=false}
+        if op =? 'slot' or op =? 'zeroslots' {uses_slot=true}
+        if op =? 'loop' {
             has_loop=true
             loops += 1
         }
-        let is_checked=ins.op =? 'checked_add' or ins.op =? 'checked_sub' or ins.op =? 'checked_mul'
-        if (kills_memory(ins.op) and not (ins.op =? 'call' and ins.c =? 1)) or ins.op =? 'vst' {
-            if not is_checked and ins.op not=? 'trap' {writes_mem=true}
+        let is_checked=op =? 'checked_add' or op =? 'checked_sub' or op =? 'checked_mul'
+        if inline_kills_mem(op) and not (op =? 'call' and p[0].c =? 1) {
+            if not is_checked and op not=? 'trap' {writes_mem=true}
             tiny_read_loop=false
         }
-        if ins.op =? 'streq' {
+        if op =? 'streq' {
             # Match the existing string helper plus its bounded comparison.
             size += 81
             has_loop=true
         }
-        if ins.op =? 'findbyte' and (ins.imm =? 4 or ins.imm =? 5 or ins.imm =? 6) {
-            size += if ins.imm =? 6 {6} else {12}
-        } else if ins.op =? 'findbyte' or ins.op =? 'scanbytes' {
+        if op =? 'findbyte' and (p[0].imm =? 4 or p[0].imm =? 5 or p[0].imm =? 6) {
+            size += if p[0].imm =? 6 {6} else {12}
+        } else if op =? 'findbyte' or op =? 'scanbytes' {
             size += 30
             has_loop=true
         }
-        if ins.op =? 'memeq' {
+        if op =? 'memeq' {
             # A variable-length comparison expands to several size cases and
             # a vector loop. Charge it as a substantial body, not one scalar
             # instruction, while still allowing its small callers to inline.
             size += 47
             has_loop=true
         }
-        if ins.op =? 'call' and (ins.c =? 4 or ins.c =? 5) and ins.ty <=? -3 {
-            size += if ins.c =? 4 {6} else {9}
+        if op =? 'call' and (p[0].c =? 4 or p[0].c =? 5) and p[0].ty <=? -3 {
+            size += if p[0].c =? 4 {6} else {9}
         }
-        if ins.op =? 'call' and ins.imm =? f.fn_index {return 0}
-        if ins.op =? 'intr' and ins.imm >=? 2 {return 0}
+        if op =? 'call' and p[0].imm =? fn_idx {return 0}
+        if op =? 'intr' and p[0].imm >=? 2 {return 0}
         # (calls on rarely taken paths, like the out-of-line refcounting during a parallel job,
         # do not count)
-        if (ins.op =? 'call' and ins.c =? 0) or ins.op =? 'calli' or ins.op =? 'callc' or ins.op =? 'syscall' {
+        if (op =? 'call' and p[0].c =? 0) or op =? 'calli' or op =? 'callc' or op =? 'syscall' {
             leaf=false
             cold_calls += 1
-            if ins.op not=? 'call' or ins.imm <? 0 or ins.imm >=? rel_by_index.length or rel_by_index[int64(ins.imm)] <? 0 {
+            let imm=InlineWord(p[0].imm)
+            let cf_pos:InlineWord=if op =? 'call' and imm >=? 0 and imm <? rbi_len {InlineWord(rbi_p[imm])} else {-1}
+            if cf_pos <? 0 {
                 cold_leaf=false
             } else {
-                let cf=rel_fns[rel_by_index[int64(ins.imm)]]
-                if cf.noinline {
+                let cfp=rf_p + cf_pos
+                if cfp[0].noinline {
                     noinline_calls += 1
                     if noinline_calls >? 2 {cold_leaf=false}
-                } else if cf.code.length <=? INLINE_MAX {
+                } else if cfp[0].code.length <=? INLINE_MAX {
                     let cf_loop=false
                     let cf_rec=false
-                    loop cins in cf.code {
-                        if cins.op =? 'loop' {cf_loop=true; break}
-                        if cins.op =? 'call' and cins.imm =? cf.fn_index {cf_rec=true}
+                    let cf_idx=cfp[0].fn_index
+                    let cp2=cfp[0].code.ptr
+                    let ce2=cp2 + InlineWord(cfp[0].code.length)
+                    loop cp2 <? ce2 {
+                        let cop=cp2[0].op
+                        if cop =? 'loop' {cf_loop=true; break}
+                        if cop =? 'call' and cp2[0].imm =? cf_idx {cf_rec=true}
+                        cp2 += 1
                     }
                     if not cf_loop and not cf_rec {cold_leaf=false}
                     else if cf_rec {
@@ -430,6 +445,7 @@ inlinable=(f:IrFn):>int64=>{
                 }
             }
         }
+        p += 1
     }
     # Keep a web loop kernel independently callable. Repeated calls let the
     # runtime tier it up; embedding it in a one-shot outer loop can keep the
@@ -765,12 +781,11 @@ inline_rewrite_mask=(op:Op):>InlineWord=>match op {
     _ => 3
 }
 
-remap=(c0:Ins @callee:IrFn vm:ptr<int64> sm:ptr<int64>):>Ins=>$unsafe {
+remap=(c0:Ins args:ptr<int32> vm:ptr<int64> sm:ptr<int64>):>Ins=>$unsafe {
     let c=c0
     let op=c.op
     let a=InlineWord(c.a)
     let bb=InlineWord(c.b)
-    let args=callee.args.ptr
     if op =? 'slot' {c.a=int32<overflow='wrap'>(sm[a])}
     else if op =? 'zeroslots' {
         let s=ir.args.length
@@ -804,8 +819,13 @@ remap=(c0:Ins @callee:IrFn vm:ptr<int64> sm:ptr<int64>):>Ins=>$unsafe {
 
 inline_span=(@out:array<Ins> source:ptr<Ins> start:InlineWord count:InlineWord):>void=>$unsafe {
     if count =? 0 {return}
-    let n=out.length
-    out.resize(n+count)
+    let n=InlineWord(out.length)
+    let need=n + count
+    if out.cap() <? need {
+        let nc=InlineWord(out.cap()) * 2
+        out.reserve(if nc >? need {nc} else {need})
+    }
+    __set_len(out need)
     mem_copy(out.ptr+n source+start count*size_of<Ins>)
 }
 
@@ -855,9 +875,14 @@ inline_call=(call:Ins callee:IrFn @out:array<Ins>):>void=>$unsafe {
         __set_len(inl_vm_pool nvt)
     }
     let mapped=inl_vm_pool.ptr
-    loop v in inline_live_regs(callee) {
-        if InlineWord(callee.vtypes.ptr[v]) =? VK {mapped[v]=k_vreg(callee.kval.ptr[v])}
-        else {mapped[v]=vreg(InlineWord(callee.vtypes.ptr[v]))}
+    let live=inline_live_regs(callee)
+    let live_p=live.ptr
+    let vtp=callee.vtypes.ptr
+    let kvp=callee.kval.ptr
+    loop li in [InlineWord(0)..InlineWord(live.length)) {
+        let v=InlineWord(live_p[li])
+        if InlineWord(vtp[v]) =? VK {mapped[v]=k_vreg(kvp[v])}
+        else {mapped[v]=vreg(InlineWord(vtp[v]))}
     }
     let nsl=callee.slot_size.length
     if nsl >? 0 and inl_sm_pool.length <? nsl {
@@ -869,6 +894,12 @@ inline_call=(call:Ins callee:IrFn @out:array<Ins>):>void=>$unsafe {
     let c_st_len:InlineWord=if c_fi >=? 0 and c_fi <? fn_slot_temp.length {InlineWord(fn_slot_temp[c_fi].length)} else {0}
     let c_st_p=if c_st_len >? 0 {fn_slot_temp[c_fi].ptr} else {uint64(0) as ptr<uint8>}
     loop s in [0..nsl) {slots[s]=new_slot(InlineWord(callee.slot_size.ptr[s]) InlineWord(callee.slot_align.ptr[s]) s <? c_st_len and c_st_p[s] not=? uint8(0))}
+    let ccode_n=InlineWord(callee.code.length)
+    let need_out=InlineWord(out.length) + ccode_n + InlineWord(call.b) + 8
+    if out.cap() <? need_out {
+        let nc=InlineWord(out.cap()) * 2
+        out.reserve(if nc >? need_out {nc} else {need_out})
+    }
     loop k in [0..InlineWord(call.b)) {
         let p=mapped[k]
         out.push(Ins['mov' int32<overflow='wrap'>(vtype(p)) int32<overflow='wrap'>(p) ir.args.ptr[InlineWord(call.a)+k] 0 0 0 0])
@@ -876,7 +907,12 @@ inline_call=(call:Ins callee:IrFn @out:array<Ins>):>void=>$unsafe {
     if callee.raw_mem {ir.raw_mem=true}
     out.push(Ins['block' 0 0 0 0 0 0 0])
     let depth:InlineWord=0
-    loop ci in callee.code {
+    let cargs_p=callee.args.ptr
+    let ccode_p=callee.code.ptr
+    let ccode_end=ccode_p + ccode_n
+    loop ccode_p <? ccode_end {
+        let ci=ccode_p[0]
+        ccode_p += 1
         let op=ci.op
         if op =? 'ret' {
             if ci.a >=? 0 and call.dst >=? 0 {
@@ -885,7 +921,7 @@ inline_call=(call:Ins callee:IrFn @out:array<Ins>):>void=>$unsafe {
             out.push(Ins['br' 0 0 0 0 0 depth 0])
             continue
         }
-        let ni=remap(ci @callee mapped slots)
+        let ni=remap(ci cargs_p mapped slots)
         if call.c =? 2 and op =? 'call' and ni.c =? 0 {ni.c=2}
         ni.pos=call.pos
         out.push(ni)

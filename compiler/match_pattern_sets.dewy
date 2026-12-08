@@ -1,5 +1,6 @@
 $runtime_checks
 from p"refine.jo" import (str_sets)
+from p"refine_strings.dewy" import (ref_str_set_index)
 from p"refine_metadata.dewy" import (str_set_of)
 from p"checks_thin.dewy" import (resolve_type)
 from p"types.jo" import (is_union prune type_eq types union_members)
@@ -79,10 +80,30 @@ str_set_patterns=(arm:int64 st:int64 covered:array<string> union_lits:array<stri
         }
         let values:array<string>=[]
         let any=false
-        loop value in str_sets[set] {
-            if held not=? 0 and not str_sets[held].contains(value) {continue}
+        let use_cov_map=covered.length >=? 8
+        let cov_map:dict<string bool>=dict<string bool>()
+        if use_cov_map {
+            let cp=covered.ptr
+            loop ci in [0..covered.length) {cov_map[cp[ci]]=true}
+        }
+        let use_ul_map=held not=? 0 and union_lits.length >=? 8
+        let ul_map:dict<string bool>=dict<string bool>()
+        if use_ul_map {
+            let up=union_lits.ptr
+            loop ui in [0..union_lits.length) {ul_map[up[ui]]=true}
+        }
+        let sv=str_sets.ptr[set]
+        let svp=sv.ptr
+        loop vi in [0..sv.length) {
+            let value=svp[vi]
+            if held not=? 0 and ref_str_set_index(@str_sets held value) <? 0 {continue}
             any=true
-            if covered.contains(value) or held not=? 0 and union_lits.contains("{prefix}'{value}") {continue}
+            let is_cov=if use_cov_map {cov_map.get(value false)} else {covered.contains(value)}
+            if is_cov {continue}
+            if held not=? 0 and union_lits.length >? 0 {
+                let ukey="{prefix}'{value}"
+                if (if use_ul_map {ul_map.get(ukey false)} else {union_lits.contains(ukey)}) {continue}
+            }
             values.push(value)
         }
         if not any {

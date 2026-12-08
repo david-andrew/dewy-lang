@@ -78,61 +78,38 @@ read_source=(path:string):>string | none=>$unsafe {
     if $target.os =? 'linux' and $target.arch =? 'x86_64' {
         let n=IdeDeclWord((path as array<uint8>).length)
         if n >? 0 and n <? 512 {
-            if rs_cpath.length <? 512 {rs_cpath=fill(uint8(0) 512)}
+            if rs_cpath.length <? 512 {rs_cpath.reserve(512); __set_len(rs_cpath 512)}
             let cp=rs_cpath.ptr
             mem_copy(cp (path as array<uint8>).ptr n)
             cp[n]=uint8(0)
             let fd=syscall(2 cp 0 0)
             if fd <? 0 {return __ferr_none(fd)}
-            if rs_buf.length <? 65536 {rs_buf=fill(uint8(0) 65536)}
-            let rbp=rs_buf.ptr
-            let r0:IdeDeclWord=0
-            loop true {
-                r0=syscall(0 fd rbp 65536)
-                if r0 not=? -4 {break}
-            }
-            if r0 <? 0 {
-                syscall(3 fd);
-                return __ferr_none(r0)
-            }
-            if r0 =? 0 {
-                syscall(3 fd);
-                return ""
-            }
-            if r0 <? 65536 {
-                syscall(3 fd);
-                let buf:array<uint8>=[]
-                buf.reserve(int64(r0 + 16))
-                let bp=buf.ptr
-                mem_copy(bp rbp r0)
-                __set_len(buf int64(r0))
-                mem_set(bp + r0 uint8(0) 16)
-                return __str_from_bytes(buf)
-            }
-            if rs_stat.length <? 18 {rs_stat=fill(uint64(0) 18)}
+            if rs_stat.length <? 18 {rs_stat.reserve(18); __set_len(rs_stat 18)}
             let sp=rs_stat.ptr
             let sr=syscall(5 fd sp)
-            if sr =? 0 {
-                let ftype=uint32<overflow='wrap'>(sp[3]) & uint32(0xF000)
-                if ftype =? uint32(0x8000) {
-                    let size=IdeDeclWord(sp[6])
-                    if size >=? r0 {
-                        let buf:array<uint8>=[]
-                        buf.reserve(int64(size + 16))
-                        let bp=buf.ptr
-                        mem_copy(bp rbp r0)
-                        let got:IdeDeclWord=r0
-                        loop got <? size {
-                            let r=syscall(0 fd bp + got size - got)
-                            if r =? -4 {continue}
-                            if r <=? 0 {break}
-                            got += r
-                        }
-                        syscall(3 fd);
-                        __set_len(buf int64(got))
-                        mem_set(bp + got uint8(0) 16)
-                        return __str_from_bytes(buf)
+            if sr =? 0 and (uint32<overflow='wrap'>(sp[3]) & uint32(0xF000)) =? uint32(0x8000) {
+                let size=IdeDeclWord(sp[6])
+                if size =? 0 {
+                    syscall(3 fd);
+                    return ""
+                }
+                if size >? 0 {
+                    let buf:array<uint8>=[]
+                    buf.reserve(int64(size + 16))
+                    let bp=buf.ptr
+                    let got:IdeDeclWord=0
+                    loop got <? size {
+                        let r=syscall(0 fd bp + got size - got)
+                        if r =? -4 {continue}
+                        if r <=? 0 {break}
+                        got += r
                     }
+                    syscall(3 fd);
+                    __set_len(buf int64(got))
+                    let zq=(bp + got) as ptr<uint64>
+                    zq[0]=uint64(0)
+                    zq[1]=uint64(0)
+                    return __str_from_bytes(buf)
                 }
             }
             syscall(3 fd);
