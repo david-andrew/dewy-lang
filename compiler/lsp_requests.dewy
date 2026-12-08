@@ -39,11 +39,11 @@ top_item=(text:string off:LspRequestWord):>Item=>{
         loop a >? 0 and (text as array<uint8>)[a - 1] not=? b'\n' {a -= 1}
     }
     let first=a
-    # (with its @attributes)
+    # (with its @attributes and Dewy $tags)
     loop a >? 0 {
         let p=a - 1
         loop p >? 0 and (text as array<uint8>)[p - 1] not=? b'\n' {p -= 1}
-        if p <? a and (text as array<uint8>)[p] =? b'@' {a=p} else {break}
+        if p <? a and ((text as array<uint8>)[p] =? b'@' or (text as array<uint8>)[p] =? b'$') {a=p} else {break}
     }
     let e=first
     loop e <? (text as array<uint8>).length and (text as array<uint8>)[e] not=? b'\n' {e += 1}
@@ -69,7 +69,7 @@ top_item=(text:string off:LspRequestWord):>Item=>{
     if b <? (text as array<uint8>).length {b += 1}
     let name=""
     let t=line
-    loop kw in ["struct " "enum " "const " "type " "extern "] {
+    loop kw in ["struct " "enum " "const " "type " "extern " "let " "mut "] {
         if starts_with(t kw) {t=trim(t[(kw as array<uint8>).length..])}
     }
     name=ident_prefix(t)
@@ -88,6 +88,8 @@ check_doc=(path:string completing:LspRequestWord lower:bool wide:bool):>Result=>
     let blanked:array<string>=[]
     let saved=dict<string string>()
     let unsaved:array<string>=[]
+    let cur_doc=open_doc_at(path)
+    let live_edit=cur_doc >=? 0 and docs[cur_doc].has_good and docs[cur_doc].version >? 1
     let t0=time()
     loop rnd in [0..10) {
         let o=run_child(main_path path sentinel skips lower wide)
@@ -128,6 +130,7 @@ check_doc=(path:string completing:LspRequestWord lower:bool wide:bool):>Result=>
         }
         else {
             if (e.path as array<uint8>).length =? 0 or e.path =? empty_main or starts_with(e.path "{root_lib}/") and e.path not=? path {break}
+            if live_edit and not sentinel and not lower and env("DEWY_LSP_NO_IDLE_LOWERING") =? none and time() - t0 >? 0.11 {break}
             let text=text_of(e.path)
             let it=top_item(text e.off)
             if it.a <? 0 or e.path =? path and completing >=? it.a and completing <? it.b {break}
