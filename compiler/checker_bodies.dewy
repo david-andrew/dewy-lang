@@ -4,7 +4,7 @@ from p"checker_scope_symbols.dewy" import (new_local scope_reset sym_mark_now sy
 
 from p"node_store.dewy" import Node
 from p"checker_types.dewy" import (TypeInfo ident_cold_flags)
-from p"checker_state.dewy" import (FnInst FnCtx Local CheckerScope live_body_indexes live_body_user_globals live_body_global_mod psite_begin psite_end)
+from p"checker_state.dewy" import (FnInst FnCtx Local CheckerScope live_body_indexes live_body_user_globals live_body_global_mod psite_begin psite_end cx_fast_floor_hi cx_fast_inst cx_fast_mod)
 from p"type_inference.dewy" import (tu_prune tu_has_var tu_unify)
 from p"type_constructors.dewy" import tb_mk_var
 from p"checker_results.dewy" import (cr_recursive_base_type cr_has_value_return)
@@ -146,10 +146,18 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     let decl=CBWord(fp0[0].decl)
     if decl not=? 0 {body_force(decl f)}
     let saved=inp[0].context[0]
-    inp[0].contexts[0].push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 inp[0].functions[0].ptr[f].mod int32<overflow='wrap'>(inp[0].scopes[0].entries.length)])
+    let prev_fhi=cx_fast_floor_hi
+    let prev_inst=cx_fast_inst
+    let prev_mod=cx_fast_mod
+    let cur_floor=inp[0].scopes[0].entries.length
+    let cur_mod=CBWord(inp[0].functions[0].ptr[f].mod)
+    inp[0].contexts[0].push(FnCtx[int32<overflow='wrap'>(f) -1 0 false 0 int32<overflow='wrap'>(cur_mod) int32<overflow='wrap'>(cur_floor)])
     let cur_ctx=inp[0].contexts[0].length - 1
     inp[0].context[0]=cur_ctx
-    let mark=inp[0].scopes[0].entries.length
+    cx_fast_floor_hi=CBWord(cur_floor) << 32
+    cx_fast_inst=f
+    cx_fast_mod=cur_mod
+    let mark=cur_floor
     let sym_mark=sym_mark_now()
     let da_mark=inp[0].definite_decls[0].length
     if decl not=? 0 and inp[0].nodes[0].ptr[decl].kind =? 'fn_' {
@@ -192,6 +200,9 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
             sym_reclaim(sym_mark)
             inp[0].contexts[0].pop();
             inp[0].context[0]=saved
+            cx_fast_floor_hi=prev_fhi
+            cx_fast_inst=prev_inst
+            cx_fast_mod=prev_mod
             return
         }
     }
@@ -255,4 +266,7 @@ cb_check_body_now=(f:CBWord):>void=>$unsafe {
     sym_reclaim(sym_mark)
     inp[0].contexts[0].pop();
     inp[0].context[0]=saved
+    cx_fast_floor_hi=prev_fhi
+    cx_fast_inst=prev_inst
+    cx_fast_mod=prev_mod
 }

@@ -22,10 +22,10 @@ from p"directive_rules.dewy" import (dir_defer)
 from p"directive_ops.dewy" import (directives_after_facts)
 from p"draw_ops.dewy" import (draw_context_finalize draw_context_reset)
 from p"effects.jo" import (effect_panic_nodes effect_panic_pending effect_panic_texts effect_panics_demanded effect_unavailable loan_owners)
-from p"exact.jo" import (exact_count_nodes exact_marks exact_measure_on exact_owners exact_proof_demands exact_range_meta exact_ranges exact_rep_demands exact_shader_owners exact_stores)
+from p"exact.jo" import (exact_count_nodes exact_marks exact_measure_on exact_proof_demands exact_range_meta exact_ranges exact_rep_demands exact_shader_owners exact_stores)
 from p"exact_finalization.dewy" import (exact_finish)
 from p"exact_lifecycle.dewy" import (exact_reset)
-from p"exact_marks.dewy" import (exact_decide exact_decided exact_has_node exact_has_store)
+from p"exact_marks.dewy" import (exact_decide exact_decided exact_has_node exact_has_store exact_owner_has exact_owner_ids)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_static_widths.dewy" import (exact_width_bits)
 from p"effect_costs.dewy" import (ec_eval_bound effect_const_i64 effect_index_discharged effect_loop_bound_mark effect_loop_bound_pop effect_loop_bound_push effect_loop_bound_reset effect_narrow_proved effect_note_let_bound effect_refine_proved)
@@ -517,7 +517,7 @@ fact_local_interval_decide=(f:LifeWord):>bool=>$unsafe {
     if fl_iv_en.length >? 0 {fl_iv_en.truncate(0)}
     if fl_iv_elo.length >? 0 {fl_iv_elo.truncate(0)}
     if fl_iv_ehi.length >? 0 {fl_iv_ehi.truncate(0)}
-    let is_exact_owner=exact_owners.length >? 0 and exact_owners.has(f)
+    let is_exact_owner=exact_owner_has(f)
     effect_loop_bound_reset()
     let ok=fact_local_iv_walk(body 0 is_exact_owner)
     effect_loop_bound_reset()
@@ -612,7 +612,7 @@ fact_retry_rollback=(f:LifeWord saved_sites:LifeWord had_panic:bool):>void=>$uns
 facts_finalize=():>void=>$unsafe {
     draw_context_finalize()
     if proof_active {proof_prepare()}
-    if loan_owners.length =? 0 and fact_requests.length =? 0 and fact_fixed_requests.length =? 0 and refine_requests.length =? 0 and wi_fact_requests.length =? 0 and proof_calls.length =? 0 and not proof_active and not result_active and fact_policy =? 'RuntimeAllowed' and exact_stores.length =? 0 and exact_owners.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 {return}
+    if loan_owners.length =? 0 and fact_requests.length =? 0 and fact_fixed_requests.length =? 0 and refine_requests.length =? 0 and wi_fact_requests.length =? 0 and proof_calls.length =? 0 and not proof_active and not result_active and fact_policy =? 'RuntimeAllowed' and exact_stores.length =? 0 and exact_owner_ids.length =? 0 and not dir_floats_any and ff_conversions.length =? 0 {return}
     fact_init_begin()
     let nf:LifeWord=fns.length
     # bit 1: demanded, bit 2: mandatory, bit 4: seeded, bit 8: placed, bit 16: warn_if
@@ -1436,7 +1436,7 @@ fo_sync_em=():>void=>$unsafe {
     fo_em_scanned=n
 }
 fo_fn_has_em=(f:LifeWord):>bool=>$unsafe {
-    if exact_count_nodes.length =? 0 {return exact_owners.length =? 0 and exact_marks.length >? 0}
+    if exact_count_nodes.length =? 0 {return exact_owner_ids.length =? 0 and exact_marks.length >? 0}
     if LifeWord(exact_count_nodes.length) not=? fo_em_scanned {fo_sync_em()}
     f >=? 0 and f <? fo_em_fn.length and fo_em_fn.ptr[f] not=? uint8(0)
 }
@@ -1580,7 +1580,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
     fo_first_ob=0
     if n0 <=? 0 or n0 >=? nn {return false}
     if not fo_kind_ready {fo_init_bits()}
-    let em_n:LifeWord=if not has_em or (exact_owners.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}
+    let em_n:LifeWord=if not has_em or (exact_owner_ids.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}
     let has_nd=nd_mutable_signatures.length not=? 0
     if not has_alias and not has_nd and em_n =? 0 {
         return fact_obliged_plain(n0 nn)
@@ -1672,7 +1672,7 @@ fact_obliged_fn=(n0:LifeWord has_alias:bool has_em:bool=true):>bool=>$unsafe {
             fo_stk_top=top
             let ob=fact_obligation_node(n)
             np=nodes.ptr; lp=lists.ptr; locp=locals.ptr; nn=nodes.length; nn_lim=uint64<overflow='wrap'>(nn - 1); nd=np + n
-            em_n=if not has_em or (exact_owners.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}; em_p=exact_marks.ptr
+            em_n=if not has_em or (exact_owner_ids.length >? 0 and exact_count_nodes.length =? 0) {0} else {exact_marks.length}; em_p=exact_marks.ptr
             stp=fo_stk_p; scap=fo_stk_cap
             if ob {
                 if fact_deferred_proving {fo_first_ob=n; fo_stk_top=base; return true}

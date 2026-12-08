@@ -26,7 +26,7 @@ from p"safe_paths.jo" import (ut_safe_name ut_safe_used)
 from p"checker_expr.dewy" import (check_expr lookup)
 from p"checker_fields.dewy" import (CheckerFieldScope)
 from p"checker_results.dewy" import (CheckerResultCandidate)
-from p"checker_state.dewy" import (FnCtx FnSig psite_pause psite_resume prelude_sym)
+from p"checker_state.dewy" import (FnCtx FnSig cx_sync psite_pause psite_resume prelude_sym)
 from p"checks_main.dewy" import (exit_code_field_type)
 from p"concurrency.jo" import (concurrency_first_ok_module concurrency_protocol_module concurrency_task_module concurrency_thread_module)
 from p"concurrency_tasks.dewy" import (concurrency_queue_instance)
@@ -154,6 +154,7 @@ alias_enter=(d:int64 targs:array<int64>):>CheckerAliasScope=>$unsafe {
     }
     ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "typedef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.entries.length)))
     cx=ctxs.length - 1
+    cx_sync()
     let mark=scope_mark()
     push_type_params(d targs)
     CheckerAliasScope(saved mark)
@@ -162,6 +163,7 @@ alias_leave=(scope:CheckerAliasScope):>void=>{
     scope_reset(scope.mark)
     ctxs.pop();
     cx=scope.context
+    cx_sync()
 }
 alias_note=(d:int64 t:int64):>void=>$unsafe {
     # Private -2 refinement: same Path layout, persistent semantic contract.
@@ -183,6 +185,7 @@ field_enter=(d:int64 si:int64):>CheckerFieldScope=>$unsafe {
     }
     ctxs.push(FnCtx(int32(new_inst(FK_INIT TypeHookWord(node_mod(nodes.ptr[d].op_ext)) "fielddef")) (-1) int32(T_VOID) false 0 node_mod(nodes.ptr[d].op_ext) int32(check_scopes.entries.length)))
     cx=ctxs.length - 1
+    cx_sync()
     let mark=scope_mark()
     push_type_params(d targs)
     CheckerFieldScope(saved mark)
@@ -191,6 +194,7 @@ field_leave=(scope:CheckerFieldScope):>void=>{
     scope_reset(scope.mark)
     ctxs.pop();
     cx=scope.context
+    cx_sync()
 }
 field_default=(f:int64 si:int64 before:int64):>int64=>$unsafe {
     let d=TypeHookWord(structs.ptr[si].decl)
@@ -249,6 +253,7 @@ signature_enter=(decl:int64):>int64=>$unsafe {
     let nk=TypeHookWord(dnd0[0].nlist)
     ctxs.push(FnCtx(0 int32<overflow='wrap'>(parent) int32<overflow='wrap'>(T_VOID) false 0 node_mod(doe) floor))
     cx=ctxs.length - 1
+    cx_sync()
     let shaped=false
     if nk >? 0 and refine_active {
         let ndp=nodes.ptr
@@ -300,6 +305,7 @@ signature_leave=(scope:int64):>void=>{
     if check_scopes.entries.length >? mark {scope_reset(mark)}
     ctxs.pop();
     cx=saved
+    cx_sync()
 }
 signature_finish=(decl:int64 @sig:FnSig shaped:bool mask:int64):>void=>$unsafe {
     let need_prim=error_context.length >? 0 or refine_active or effects_active

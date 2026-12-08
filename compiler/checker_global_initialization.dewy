@@ -30,7 +30,7 @@ from p"checker_binding_inputs.dewy" import (check_binding_input)
 from p"types.jo" import (T_MATH_INT T_STR has_var prune targ tkind types)
 from p"ast.jo" import (NF_CHECKED NF_LITERAL NF_RDONLY add_flag clone has_flag kid kids nkids nodes set_list)
 from p"coerce_expression.dewy" import (coerce)
-from p"checker_state.dewy" import (lambda_self_name lambda_self_node lambda_self_pos live_psite_fn pending_set_node psite_pause psite_resume)
+from p"checker_state.dewy" import (cx_sync lambda_self_name lambda_self_node lambda_self_pos live_psite_fn pending_set_node psite_pause psite_resume)
 from p"pending_sets.dewy" import (pending_set_is)
 
 GlobalInitWord:type=int64<overflow='wrap'>
@@ -56,6 +56,7 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
     cx_slot=module_ctx[m]
     let saved_floor=ctxs.ptr[cx_slot].floor
     if not flow {ctxs[cx_slot].floor = int32<overflow='wrap'>(check_scopes.entries.length)}
+    cx_sync()
     let d=GlobalInitWord(globals.ptr[g].decl)
     if globals.ptr[g].is_const {
         let t:GlobalInitWord=0
@@ -192,5 +193,6 @@ ensure_global=(g:GlobalInitWord use_pos:int64 in_flow:bool=false):>void=>$unsafe
     ctxs[cx_slot].floor = saved_floor
     leave_module_context(m entered)
     cx_slot=saved
+    cx_sync()
     psite_resume(saved_pf)
 }

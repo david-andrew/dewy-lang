@@ -1,5 +1,6 @@
 $runtime_checks
 from p"checker_source_positions.dewy" import (dewy_at)
+from p"checker_state.dewy" import (cx_sync)
 from p"checker_type_entries.dewy" import (get_fn_inst)
 from p"checker_module_lookup.dewy" import (ml_bump_name)
 from p"expression_types.dewy" import (ntype)
@@ -113,11 +114,12 @@ repl_compile=(text:string n:ReplWord):>ReplOut=>$unsafe {
     fns.ptr[ci].ret=int32(T_VOID)
     # (as top-level code: a decimal binding the input declares and writes a float is a float64,
     # its statements checked again)
-    if module_ctx[m] >=? 0 {ctxs[module_ctx[m]].inst=int32(ci)} else {module_frames[m].inst=int32(ci)}
+    if module_ctx[m] >=? 0 {ctxs[module_ctx[m]].inst=int32(ci); cx_sync()} else {module_frames[m].inst=int32(ci)}
     decimal_input_globals(m stmts)
     if decimal_wants(ci) {decimal_check_body(ci)} else {check_init_now(ci)}
     let entered=enter_module_context(m)
     cx=module_ctx[m]
+    cx_sync()
     # an expression with a value at the end: shown
     if stmts.length >? 0 {
         let last=stmts[stmts.length - 1]
@@ -140,6 +142,7 @@ repl_compile=(text:string n:ReplWord):>ReplOut=>$unsafe {
     }
     leave_module_context(m entered)
     cx=-1
+    cx_sync()
     loop d in decls {
         if nodes.ptr[d].kind =? 'fn_' and not has_flag(d NF_EXTERN) and not fn_sig(d).generic {get_fn_inst(d [] nodes.ptr[d].pos);}
     }

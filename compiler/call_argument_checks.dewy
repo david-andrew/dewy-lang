@@ -34,7 +34,7 @@ from p"ast.jo" import (NF_CHECKED NF_COMPREHENSION add_flag has_flag kid nkids n
 from p"checker_expr.dewy" import (check_expr)
 from p"collection_checks.dewy" import (comprehension_self_typed)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"expr.jo" import (AUX2_PLACE CallFailure Rejection fn_used id_draw id_hsv id_rgb id_rgba id_update quat_nodes)
+from p"expr.jo" import (AUX2_PLACE CallFailure Rejection id_draw id_hsv id_rgb id_rgba id_update quat_nodes)
 from p"argument_order.dewy" import (map_args)
 from p"types.jo" import (T_STR prune types)
 from p"node_store.dewy" import (node_aux2 node_mod node_sval)
@@ -42,7 +42,7 @@ from p"node_store.dewy" import (node_aux2 node_mod node_sval)
 CallArgWord:type=int64<overflow='wrap'>
 CallArgU64:type=uint64<overflow='wrap'>
 let cac_used_bits:array<CallArgU64>=[]
-let cac_used_count:int64=0
+let cac_used_decls:array<int32>=[]
 let cac_place_bits:array<CallArgU64>=[]
 let cac_place_count:int64=0
 let cac_id_angle:int32=0
@@ -54,11 +54,36 @@ let cac_ids_ready:bool=false
 
 cac_reset=():>void=>$unsafe {
     cac_used_bits=[]
-    cac_used_count=0
+    cac_used_decls=[]
     cac_place_bits=[]
     cac_place_count=0
     cac_ids_ready=false
     cac_fast_ready=false
+}
+
+fn_used_mark=(decl0:int64):>void=>$unsafe {
+    let decl=CallArgWord(decl0)
+    if decl <? 0 {return}
+    let wi:CallArgWord=decl >> 6
+    let bit=CallArgU64(1) << CallArgU64(decl & 63)
+    if wi <? cac_used_bits.length {
+        if (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {return}
+    } else {
+        let old=cac_used_bits.length
+        let nl:CallArgWord=if old =? 0 {64} else {old * 2}
+        loop nl <=? wi {nl=nl * 2}
+        cac_used_bits.resize(nl)
+        if nl >? old {mem_set(cac_used_bits.ptr + old 0 (nl - old) * 8)}
+    }
+    cac_used_bits.ptr[wi] |= bit
+    cac_used_decls.push(int32<overflow='wrap'>(decl))
+}
+
+fn_used_has=(decl0:int64):>bool=>$unsafe {
+    let decl=CallArgWord(decl0)
+    if decl <? 0 {return false}
+    let wi:CallArgWord=decl >> 6
+    wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & (CallArgU64(1) << CallArgU64(decl & 63))) not=? CallArgU64(0)
 }
 
 cac_sync_place_bits=():>void=>$unsafe {
@@ -338,18 +363,9 @@ call_decl_bundled_slow=(n:CallArgWord name:CallArgWord decl:CallArgWord cd_args:
 
 call_decl_mark_used_slow=(decl:CallArgWord):>void=>$unsafe {
     if decl <? -999999 {call_decl_mark_used_slow(0); return}
-    if fn_used.length <? cac_used_count {
-        cac_used_bits=[]
-        cac_used_count=0
-    }
     if decl >=? 0 {
         let wi:CallArgWord=decl >> 6
         let bit=CallArgU64(1) << CallArgU64(decl & 63)
-        if wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {
-            let di0=CallArgWord(nodes.ptr[decl].sym)
-            if di0 >? 0 and di0 <? decl_infos.length and decl_infos.ptr[di0].sig.check_tag =? uint8(0) {decl_infos.ptr[di0].sig.check_tag=uint8(1)}
-            return
-        }
         if wi >=? cac_used_bits.length {
             let old=cac_used_bits.length
             let nl:CallArgWord=if old =? 0 {64} else {old * 2}
@@ -357,10 +373,11 @@ call_decl_mark_used_slow=(decl:CallArgWord):>void=>$unsafe {
             cac_used_bits.resize(nl)
             if nl >? old {mem_set(cac_used_bits.ptr + old 0 (nl - old) * 8)}
         }
-        cac_used_bits.ptr[wi] |= bit
+        if (cac_used_bits.ptr[wi] & bit) =? CallArgU64(0) {
+            cac_used_bits.ptr[wi] |= bit
+            cac_used_decls.push(int32<overflow='wrap'>(decl))
+        }
     }
-    fn_used[decl] = true
-    cac_used_count=fn_used.length
     if decl >? 0 {
         let di=CallArgWord(nodes.ptr[decl].sym)
         if di >? 0 and di <? decl_infos.length and decl_infos.ptr[di].sig.check_tag =? uint8(0) {decl_infos.ptr[di].sig.check_tag=uint8(1)}
@@ -398,9 +415,7 @@ call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:arr
         let di=CallArgWord(nodes.ptr[decl].sym)
         if di >? 0 and di <? decl_infos.length {
             let tag=decl_infos.ptr[di].sig.check_tag
-            if tag =? uint8(128) {
-                return
-            } else if tag =? uint8(1) and fn_used.length >=? cac_used_count {
+            if tag =? uint8(128) or tag =? uint8(1) {
                 return
             }
         }
@@ -417,7 +432,7 @@ call_decl_checks=(n0:int64 name0:int64 decl0:int64 args:array<int64> cd_args:arr
             decl_bundled_tag(decl);
         }
     } else if cx >=? 0 and not self_call {
-        if fn_used.length >=? cac_used_count and decl >=? 0 {
+        if decl >=? 0 {
             let wi:CallArgWord=decl >> 6
             let bit=CallArgU64(1) << CallArgU64(decl & 63)
             if wi <? cac_used_bits.length and (cac_used_bits.ptr[wi] & bit) not=? CallArgU64(0) {return}

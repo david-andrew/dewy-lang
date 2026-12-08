@@ -7,8 +7,8 @@ from p"expression_types.dewy" import (ntype)
 from p"checked_expression_nodes.dewy" import (capture_value)
 
 from p"node_store.dewy" import (call_waits_hook node_aux2 node_mod node_with_aux2)
-from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_cx cac_fast_ctxs cac_fast_ref_self cac_fast_total_dict)
-from p"checker_types.dewy" import (StructInfo tb_prim_hi tb_structs tb_intersection_parts tf_nd_seen)
+from p"checker_state.dewy" import (live_body_indexes decl_mono_enabled cd_fast_member_ok cd_str_sets_any psite_note psite_note_slow live_psite_fn cac_fast_ready cac_fast_ref_self cac_fast_total_dict cx_fast_inst)
+from p"checker_types.dewy" import (StructInfo ident_cold_flags tb_prim_hi tb_structs tb_intersection_parts tf_nd_seen)
 from p"type_constructors.dewy" import (tb_packed_seen)
 from p"ast.jo" import (decl_has_rest lists rest_bundles nodes dewy_param_kinds nkids nkids2 kid has_flag add_flag set_list NF_MUT NF_CHECKED)
 from p"value_binder_calls.dewy" import (bound_array_literal bound_literal bound_refined_binds call_value_args)
@@ -418,11 +418,26 @@ rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord)
         let bit:CRWord=1
         let ok=true
         let fail_at:CRWord=np
+        let nlist_base=CRWord(nodes.ptr[n].list)
         loop i in [CRWord(0)..np) {
-            let a=CRWord(lists.ptr[CRWord(nodes.ptr[n].list) + i])
+            let a=CRWord(lists.ptr[nlist_base + i])
             if a =? 0 {ok=false; fail_at=i; break}
             let an=nodes.ptr + a
             let afl=CRWord(an[0].flags)
+            let pt=CRWord(sig_p[i])
+            if (afl & 12417) =? 0 and an[0].kind =? 'int_lit' and (mutmask =? 0 or (mutmask & bit) =? 0) and (afl & 2097152) =? 0 and pt <=? CRWord(tb_prim_hi) and (CRWord(ident_cold_flags) & 8) =? 0 {
+                let pti=types.ptr + pt
+                if pti[0].kind =? 'int_' and (pti[0].st =? -1 or (pti[0].st =? 0 and ((pti[0].bits =? 64 and pti[0].sign) or (an[0].ival >=? 0 and an[0].ival <=? 127)))) {
+                    let nhdr=(nodes.ptr as ptr<int64>) - 3
+                    if nhdr[0] =? 1 {
+                        an[0].type=int32<overflow='wrap'>(pt)
+                        an[0].flags=int32<overflow='wrap'>((afl & ~256) | 128)
+                        exact_mask |= bit
+                        bit += bit
+                        continue
+                    }
+                }
+            }
             let ktag=CRU64((an as ptr<uint8>)[0])
             if (afl & 128) =? 0 or ktag >=? CRU64(64) or ((safe_mask >> (ktag & CRU64(63))) & CRU64(1)) =? CRU64(0) {
                 xe_untyped(a)
@@ -430,6 +445,7 @@ rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord)
                 afl=CRWord(an[0].flags)
                 ktag=CRU64((an as ptr<uint8>)[0])
                 sig_p=decl_infos.ptr[di].sig.params.ptr
+                pt=CRWord(sig_p[i])
             }
             let ak=an[0].kind
             let nt=CRWord(an[0].type)
@@ -439,7 +455,6 @@ rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord)
                     if ctx_dependent(a) {ok=false; fail_at=i; break}
                 }
             }
-            let pt=CRWord(sig_p[i])
             if mutmask not=? 0 and (mutmask & bit) not=? 0 {
                 if call_mutable_cost(a pt @rfc_empty_arr @recv_fits0 i =? 0) <? 0 {ok=false; fail_at=i; break}
                 sig_p=decl_infos.ptr[di].sig.params.ptr
@@ -483,8 +498,7 @@ rfc_direct_fast=(n:CRWord name:CRWord decl:CRWord n_args:CRWord expected:CRWord)
     if cac_fast_ready {
         let tag=decl_infos.ptr[di].sig.check_tag
         if tag =? uint8(1) or tag =? uint8(128) {
-            let cxv=CRWord(cac_fast_cx[0])
-            let ci:CRWord=if cxv >=? 0 {CRWord(cac_fast_ctxs[0].ptr[cxv].inst)} else {0}
+            let ci:CRWord=CRWord(cx_fast_inst)
             if ci <=? 0 or CRWord(fns.ptr[ci].decl) not=? decl {skip_dc=true}
         }
     }
@@ -694,8 +708,7 @@ resolve_fn_call=(n:CRWord name:CRWord decls:array<int64> args:array<int64> expec
                 if cac_fast_ready and (n_oe >> uint32(8)) =? uint32(0) {
                     let tag=decl_infos.ptr[di].sig.check_tag
                     if tag =? uint8(1) or tag =? uint8(128) {
-                        let cxv=CRWord(cac_fast_cx[0])
-                        let ci:CRWord=if cxv >=? 0 {CRWord(cac_fast_ctxs[0].ptr[cxv].inst)} else {0}
+                        let ci:CRWord=CRWord(cx_fast_inst)
                         if ci <=? 0 or CRWord(fns.ptr[ci].decl) not=? decl {skip_dc=true}
                     }
                 }
@@ -1587,8 +1600,7 @@ resolve_fn_call_slow=(n:CRWord name:CRWord decls:array<int64> args:array<int64> 
     if cac_fast_ready and (n_oe >> uint32(8)) =? uint32(0) {
         let tag=decl_infos.ptr[first.di].sig.check_tag
         if tag =? uint8(1) or tag =? uint8(128) {
-            let cxv=CRWord(cac_fast_cx[0])
-            let ci:CRWord=if cxv >=? 0 {CRWord(cac_fast_ctxs[0].ptr[cxv].inst)} else {0}
+            let ci:CRWord=CRWord(cx_fast_inst)
             if ci <=? 0 or CRWord(fns.ptr[ci].decl) not=? decl {skip_dc=true}
         }
     }

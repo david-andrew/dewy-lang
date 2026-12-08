@@ -10169,6 +10169,24 @@ x_try_defer_call_saves=(pos:XWord ci:XWord d:XWord clob:XWord):>void=>$unsafe {
     }
 }
 
+x_has_call_save=(ci:XWord clob:XWord):>bool=>$unsafe {
+    if save_active.length =? 0 {return false}
+    let filt=ci >=? 0 and xe_opt_release and not xe_debug and ra_any_tail
+    loop v in save_active {
+        if v not=? x_call_skip_save {
+            if filt and not ra_live_across_call(v  ci  XWord(v_live[v].last)  xe_nparams) {continue}
+            let r=vloc[v]
+            if r <? 0 {continue}
+            if r <? XMM {
+                if (clob & (XWord(1) << r)) not=? 0 {return true}
+            } else if clob =? -1 {
+                return true
+            }
+        }
+    }
+    false
+}
+
 x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWord):>void=>$unsafe {
     let op=ins[0].op
     # values in caller-saved registers live across this call (a sweep: calls come in order)
@@ -10217,7 +10235,7 @@ x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWo
     x_call_skip_save=skip_save
     x_call_ci=ci
     x_call_clob=clob
-    let opened_lazy=x_lazy_vsave_frame and save_active.length >? 0
+    let opened_lazy=x_lazy_vsave_frame and x_has_call_save(ci  clob)
     if opened_lazy {
         rex(true  0  0  RSP  false)
         b(0x83)
@@ -10226,7 +10244,7 @@ x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWo
         x_lazy_frame_open=true
         rsp_row(x_lazy_sub)
     }
-    save_around_call(pos  ci  true  -1  clob)
+    if not x_lazy_vsave_frame or opened_lazy {save_around_call(pos  ci  true  -1  clob)}
     let def_defer_v:XWord=-1
     let def_defer_r:XWord=-1
     let def_defer_p2:XWord=-1
@@ -10312,7 +10330,7 @@ x64_emit_call_saves=(pos:XWord ins:ptr<Ins> ci:XWord saves:ptr<XWord> nsaves:XWo
             }
         }
     }
-    if not skip_all_rest {
+    if not skip_all_rest and (not x_lazy_vsave_frame or opened_lazy) {
         if xe_opt_release and not xe_debug and not xe_windows and not x_in_cold and not x_lazy_vsave_frame and cmp_reload_at <? 0 and nchk_open <? 0 and store_in_rax <? 0 and store_addr_in_rax <? 0 and load_addr_in_rax <? 0 and fused_cc <? 0 and ret_in_rax <? 0 and save_active.length >? 0 {
             x_try_defer_call_saves(pos  ci  d  clob)
         }

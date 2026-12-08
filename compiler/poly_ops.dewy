@@ -18,7 +18,7 @@ from p"checker_lambda_body.dewy" import (check_lambda_body)
 from p"checks_thin.dewy" import (new_inst push_type_params syntactic_void zonk_tree)
 from p"checker_expr.dewy" import (check_expr)
 from p"checker_signature.dewy" import (fn_sig)
-from p"checker_state.dewy" import (FnCtx FnInstanceKey local_env_off local_set_env_off psite_note psite_pause psite_resume)
+from p"checker_state.dewy" import (FnCtx FnInstanceKey cx_sync local_env_off local_set_env_off psite_note psite_pause psite_resume)
 from p"checker_types.dewy" import (TypeInfo)
 from p"dewy_method_ops.dewy" import (dewy_is_method)
 from p"effect_contracts.dewy" import (mk_callable_contract)
@@ -73,6 +73,7 @@ poly_enter=(family:PolyWord):>PolyActivation=>{
         parent=ctxs.length - 1
     }
     cx=parent
+    cx_sync()
     loop i in [0..scope.names.length) {push_scope_sym(scope.names[i] scope.symbols[i])}
     loop_serials=scope.loops
     saved
@@ -81,6 +82,7 @@ poly_leave=(saved:PolyActivation):>void=>{
     scope_reset(saved.mark)
     ctxs.truncate(saved.frames)
     cx=saved.current
+    cx_sync()
     loop_serials=saved.loops
 }
 check_poly_lambda=(lam:int64 expected:int64):>int64=>$unsafe {
@@ -346,6 +348,7 @@ poly_default_type=(decl:PolyWord i:PolyWord targs:array<int64>):>PolyWord=>$unsa
     let parent=cx
     ctxs.push(FnCtx(int32(owner) int32(parent) int32(T_VOID) false 0 node_mod(nodes.ptr[decl].op_ext) ctxs[parent].floor))
     cx=ctxs.length - 1
+    cx_sync()
     push_type_params(decl targs)
     let sig=fn_sig(decl)
     loop j in [0..i) {

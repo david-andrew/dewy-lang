@@ -4,7 +4,8 @@ from p"check.jo" import (LF_ADDR LF_ALIAS LF_ASSIGNED LF_BYREF LF_CAPTURE LF_CAP
 from p"checker_source_positions.dewy" import (dewy_at)
 from p"checks_assign_hooks.dewy" import (block_value)
 from p"diagnostic_exit.dewy" import (fatal)
-from p"exact.jo" import (exact_measure_on exact_nodes exact_owners exact_ranges exact_shifts exact_stores exact_widths)
+from p"exact.jo" import (exact_measure_on exact_nodes exact_ranges exact_shifts exact_stores exact_widths)
+from p"exact_marks.dewy" import (exact_owner_has exact_owner_ids)
 from p"exact_cold_walk.dewy" import (exact_reset_gen)
 from p"exact_check_hooks.dewy" import (exact_representation)
 from p"exact_count_bounds.dewy" import (exact_count_bound)
@@ -173,9 +174,10 @@ exact_bits=(n:FinalWidth):>FinalWidth=>$unsafe {
 }
 exact_finish=():>void=>$unsafe {
     let retry=@fact_retry_owner
-    if exact_owners.length >? 0 {
+    if exact_owner_ids.length >? 0 {
         if fns.length >? eg_demanded.length {eg_demanded.resize(fns.length)}
-        loop [owner _] in exact_owners {
+        loop owner32 in exact_owner_ids {
+            let owner=FinalWidth(owner32)
             if owner >? 0 and owner <? eg_demanded.length {eg_demanded[owner]=true}
         }
     }
@@ -186,7 +188,7 @@ exact_finish=():>void=>$unsafe {
             let s=FactState()
             exact_fact_store(n 0 @s);
         }
-        if exact_measure_on or not exact_owners.has(owner) {
+        if exact_measure_on or not exact_owner_has(owner) {
             let src=FinalWidth(nodes.ptr[n].a)
             exact_bits(src);
             let need_eg=not exact_proved(n)
@@ -217,7 +219,7 @@ exact_finish=():>void=>$unsafe {
 # nonnegative constant initializer requests it; all writes must fit the proof.
 exact_counter_bound=(s:FinalWidth):>void=>$unsafe {
     let l=FinalWidth(nodes.ptr[s].sym)
-    if l <=? 0 or prune(FinalWidth(locals.ptr[l].type)) not=? T_INT or not exact_owners.has(cur_fn) {return}
+    if l <=? 0 or prune(FinalWidth(locals.ptr[l].type)) not=? T_INT or not exact_owner_has(cur_fn) {return}
     let flags=FinalWidth(locals.ptr[l].flags)
     if (flags & LF_ASSIGNED) =? 0 or (flags & (LF_PARAM | LF_MUTPARAM | LF_CAPTURE | LF_CAPTURED | LF_ALIAS | LF_BYREF | LF_ADDR | LF_SHARED | LF_QUIET | LF_EXPOSED | LF_SOAELEM | LF_ELEMALIAS)) not=? 0 {return}
     let init=FinalWidth(nodes.ptr[s].b)

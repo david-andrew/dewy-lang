@@ -10,8 +10,9 @@ from p"directive_ops.dewy" import (directives_after_facts)
 from p"directives.jo" import (dir_copies_any dir_forced dir_rows_any)
 from p"driver_pipeline.dewy" import (queue_emit)
 from p"effects.jo" import (effect_limit effect_policy effect_unavailable effects_active loan_owners)
-from p"exact.jo" import (exact_owners)
-from p"expr.jo" import (CV IN embedded_files fn_used)
+from p"exact_marks.dewy" import (exact_owner_add exact_owner_has)
+from p"call_argument_checks.dewy" import (cac_used_decls fn_used_mark)
+from p"expr.jo" import (CV IN embedded_files)
 from p"facts.jo" import (fact_decided fact_policy fact_policy_default fact_requests fact_slice_cache fact_summaries)
 from p"facts_guards.dewy" import (fact_guard_reset fact_init_candidates)
 from p"facts_lifecycle.dewy" import (facts_finalize)
@@ -353,7 +354,7 @@ pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$un
         pw(@out fz_weight(f))
         pw(@out if fz_small(f) {1} else {0})
         pw(@out if fns.ptr[f].no_indexes {1} else {0})
-        pw(@out if exact_owners.has(f) {1} else {0})
+        pw(@out if exact_owner_has(f) {1} else {0})
         pw(@out if wr.all {1} else {0})
         pw_ints(@out wr.globals)
         pw_ints(@out wr.calls)
@@ -381,8 +382,8 @@ pc_check=(roots:array<int64> outfd:PcWord infd:PcWord parsefd:PcWord):>void=>$un
         if fns.ptr[f].ret not=? signatures[f][1] or fns.ptr[f].fntype not=? signatures[f][2] {exit(1)}
         if (pc_owner.get(f) ?? -1) not=? pc_child and fns.ptr[f].state not=? signatures[f][0] {exit(1)}
     }
-    pw(@out fn_used.length)
-    loop [d _] in fn_used {pw(@out d)}
+    pw(@out cac_used_decls.length)
+    loop d in cac_used_decls {pw(@out int64(d))}
     pw(@out 0x5043484B)
     let barrier_fail=(dewy_env("DEWY_PCHECK_FAIL") ?? "") =? "barrier"
     if barrier_fail {ps_close(infd)}
@@ -407,7 +408,7 @@ pc_merge=(b:array<uint8>):>void=>$unsafe {
             pc_weights[f]=pr(@r)
             pc_smalls[f]=pr(@r) not=? 0
             let no_indexes=pr(@r) not=? 0
-            if pr(@r) not=? 0 {exact_owners[f]=true}
+            if pr(@r) not=? 0 {exact_owner_add(f)}
             let all=pr(@r) not=? 0
             let gs=pr_ints(@r)
             let calls=pr_ints(@r)
@@ -429,7 +430,7 @@ pc_merge=(b:array<uint8>):>void=>$unsafe {
             }
         }
         let used=pr(@r)
-        loop _ in [0..used) {fn_used[pr(@r)]=true}
+        loop _ in [0..used) {fn_used_mark(pr(@r))}
         r.i=end_
     }
 }

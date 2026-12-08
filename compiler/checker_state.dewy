@@ -385,6 +385,33 @@ let cac_fast_cx:ptr<int64>=$unsafe (uint64(0) as ptr<int64>)
 let cac_fast_ctxs:ptr<array<FnCtx>>=$unsafe (uint64(0) as ptr<array<FnCtx>>)
 let cac_fast_ref_self:bool=false
 let cac_fast_total_dict:bool=false
+let cx_fast_enabled:bool=false
+let cx_fast_floor_hi:int64=0x7FFFFFFFFFFFFFFF
+let cx_fast_inst:int64=-1
+let cx_fast_mod:int64=-1
+
+cx_sync=():>void=>$unsafe {
+    if not cx_fast_enabled {return}
+    let cxp=cac_fast_cx
+    let ctxsp=cac_fast_ctxs
+    if cxp =? (uint64(0) as ptr<int64>) or ctxsp =? (uint64(0) as ptr<array<FnCtx>>) {
+        cx_fast_floor_hi=0
+        cx_fast_inst=-1
+        cx_fast_mod=-1
+        return
+    }
+    let c=cxp[0]
+    if c >=? 0 and c <? ctxsp[0].length {
+        let cp=ctxsp[0].ptr + c
+        cx_fast_floor_hi=int64<overflow='wrap'>(cp[0].floor) << 32
+        cx_fast_inst=int64<overflow='wrap'>(cp[0].inst)
+        cx_fast_mod=int64<overflow='wrap'>(cp[0].mod)
+    } else {
+        cx_fast_floor_hi=0
+        cx_fast_inst=-1
+        cx_fast_mod=-1
+    }
+}
 
 # Demand-driven cold Local fields so Local stays 40 bytes (down from 64B, zero overhead on hot fields).
 # Lazy flat arrays hold outer/env_off/vreg (int32, untouched until first write, inlined O(1) reads without call bloat);

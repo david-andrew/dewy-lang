@@ -26,7 +26,7 @@ from p"pe_format.dewy" import (UW_ADAPTER UW_ENTRY UW_FRAME UW_SAVES pe_iat_off 
 from p"diagnostic_exit.dewy" import (fatal ice)
 from p"x64.jo" import (WATCH_CODE_AT WATCH_CODE_SIZE code data_fix entry_end_lf fn_addr fn_len ra_fn_base ra_spill_cost ra_total ra_verbose row_line)
 from p"x64_allocate.dewy" import (VI callee_off ra_dump ra_expire_visits ra_on ra_only ra_peak_gpr ra_peak_xmm ra_prio ra_saved_mask ra_spill_visits x64_allocate)
-from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_arr_grow_more_fast x64_emit_arr_new_raw_fast x64_emit_arr_push_slot_fast x64_emit_arr_resize_fast x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
+from p"x64_module.dewy" import (bl_free_lf bl_rc_dec_lf bl_rc_inc_lf bl_rc_stub_epoch bl_rc_stub_mask nchk_entry_slot x64_emit_adapter x64_emit_arr_grow_more_fast x64_emit_arr_new_raw_fast x64_emit_arr_push_slot_fast x64_emit_arr_resize_fast x64_emit_buf_append_str_fast x64_emit_entry x64_emit_entry_win x64_emit_nchk x64_emit_stubs x64_patch_module)
 from p"opt_cleanup.dewy" import (opt_bool_branch_fold opt_slot_copy_elide opt_strip_dead_blocks)
 
 X64OpsWord:type=int64<overflow='wrap'>
@@ -233,11 +233,12 @@ x64_try_emit_rt_fast=(fi:X64OpsWord fn_start:X64OpsWord):>bool=>$unsafe {
     let decl=X64OpsWord(fp[0].decl)
     if decl <=? 0 {return false}
     let nm=name_of(X64OpsWord(nodes.ptr[decl].name))
-    let kind:X64OpsWord=if nm =? "__arr_new_raw" {1} else if nm =? "__arr_grow_more" {2} else if nm =? "__arr_push_slot" {3} else if nm =? "__arr_resize" {4} else {0}
+    let kind:X64OpsWord=if nm =? "__arr_new_raw" {1} else if nm =? "__arr_grow_more" {2} else if nm =? "__arr_push_slot" {3} else if nm =? "__arr_resize" {4} else if nm =? "__buf_append_str" {5} else {0}
     if kind =? 0 {return false}
     let pf=X64OpsWord(pos_file(X64OpsWord(nodes.ptr[decl].pos)))
     if pf <? 0 or pf >=? X64OpsWord(files.length) or not path_eq_lib(files.ptr[pf].path lib_dir "/core/rt.jo") {return false}
-    if inst_mutmask(inst) not=? 0 {return false}
+    let want_mm:X64OpsWord=if kind =? 5 {1} else {0}
+    if inst_mutmask(inst) not=? want_mm {return false}
     let np=X64OpsWord(fp[0].ptypes.length)
     let ncode=X64OpsWord(ir.code.length)
     let cp=ir.code.ptr
@@ -311,7 +312,7 @@ x64_try_emit_rt_fast=(fi:X64OpsWord fn_start:X64OpsWord):>bool=>$unsafe {
         }
         if grow_lf <? 0 or new_lf <? 0 {return false}
         x64_emit_arr_push_slot_fast(fn_start X64OpsWord(ir.decl_pos) grow_lf new_lf)
-    } else {
+    } else if kind =? 4 {
         let ts_main_off=x64_runtime_slot("__ts_main")
         if ts_main_off <? 0 or np not=? 3 {return false}
         if types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[0]))].kind not=? 'ptr' or prune(X64OpsWord(fp[0].ptypes.ptr[1])) not=? T_INT or prune(X64OpsWord(fp[0].ptypes.ptr[2])) not=? T_INT or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'void_' {return false}
@@ -339,6 +340,23 @@ x64_try_emit_rt_fast=(fi:X64OpsWord fn_start:X64OpsWord):>bool=>$unsafe {
         }
         if panic_lf <? 0 or grow_lf <? 0 or new_lf <? 0 or msg_off <? 0 or daddr_n not=? 1 {return false}
         x64_emit_arr_resize_fast(fn_start X64OpsWord(ir.decl_pos) ts_main_off msg_off panic_lf grow_lf new_lf)
+    } else {
+        if np not=? 2 {return false}
+        if types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[0]))].kind not=? 'array' or types.ptr[prune(X64OpsWord(fp[0].ptypes.ptr[1]))].kind not=? 'str_' or types.ptr[prune(X64OpsWord(fp[0].ret))].kind not=? 'void_' {return false}
+        let reserve_lf:X64OpsWord=-1
+        loop i in [X64OpsWord(0)..ncode) {
+            if cp[i].op =? 'call' {
+                let target=X64OpsWord(cp[i].imm)
+                if lfuncs.ptr[target].kind not=? LK_INST {return false}
+                let tdecl=X64OpsWord(fns.ptr[lfuncs.ptr[target].inst].decl)
+                if tdecl <=? 0 {return false}
+                let cn=name_of(X64OpsWord(nodes.ptr[tdecl].name))
+                if cn =? "__buf_reserve" {reserve_lf=target}
+                else {return false}
+            }
+        }
+        if reserve_lf <? 0 {return false}
+        x64_emit_buf_append_str_fast(fn_start X64OpsWord(ir.decl_pos) reserve_lf)
     }
     x_fn_cold_len=0
     rsp_frame=false

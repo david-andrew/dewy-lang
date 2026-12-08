@@ -1,7 +1,7 @@
 $runtime_checks
 from p"ast.jo" import (nodes)
 from p"util.jo" import (intern name_of)
-from p"checker_state.dewy" import (CheckerScope ScopeEntry SK Sym Local)
+from p"checker_state.dewy" import (CheckerScope ScopeEntry SK Sym Local cx_fast_inst)
 from p"check.jo" import (PositionGuard check_scopes ctxs cx fns locals loop_serials position_guards syms)
 from p"node_store.dewy" import (node_op)
 
@@ -265,7 +265,7 @@ new_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
     let lh=(locals.ptr as ptr<int64>) - 3
     let l=CheckerScopeSymbolsWord(lh[1])
     if lh[0] not=? 1 or l >=? CheckerScopeSymbolsWord(lh[2]) {return new_local_slow(name t pos)}
-    let inst=CheckerScopeSymbolsWord(ctxs.ptr[cx].inst)
+    let inst=CheckerScopeSymbolsWord(cx_fast_inst)
     let flh=(fns.ptr[inst].locals.ptr as ptr<int64>) - 3
     let fln=CheckerScopeSymbolsWord(flh[1])
     if flh[0] not=? 1 or fln >=? CheckerScopeSymbolsWord(flh[2]) {return new_local_slow(name t pos)}
@@ -275,30 +275,33 @@ new_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
     let q=((lh + 3) as ptr<Local>) + l
     q[0].name=int32<overflow='wrap'>(name)
     q[0].type=int32<overflow='wrap'>(t)
-    q[0].flags=0
-    q[0].const_init=0
+    let qq=q as ptr<uint64>
+    qq[1]=uint64(0)
     q[0].alias=0
     q[0].owner=int32<overflow='wrap'>(inst)
     q[0].offset=0
     q[0].dloops=int32<overflow='wrap'>(loop_serials.length)
     q[0].pos=pos
     lh[1]=int64(l + 1)
-    if name =? 0 {return int64(l)}
+    if name <=? 0 {
+        if name =? 0 {return int64(l)}
+        return new_local_bind_slow(name int64(l))
+    }
     let uid=css_underscore_id
     if uid =? 0 {return new_local_bind_slow(name int64(l))}
     if name =? uid {return int64(l)}
     let nw=CheckerScopeSymbolsWord(name)
     let syh=(syms.ptr as ptr<CheckerScopeSymbolsWord>) - 3
-    if syh[0] not=? 1 or syh[1] >=? syh[2] {return new_local_bind_slow(name int64(l))}
+    let sym_id=syh[1]
+    if syh[0] not=? 1 or sym_id >=? syh[2] {return new_local_bind_slow(name int64(l))}
     let sc=css_scopes_p
-    if sc =? (uint64(0) as ptr<CheckerScope>) or nw <? 0 {return new_local_bind_slow(name int64(l))}
+    if sc =? (uint64(0) as ptr<CheckerScope>) {return new_local_bind_slow(name int64(l))}
     let hdrs=sc as ptr<ptr<CheckerScopeSymbolsWord>>
     let eh=hdrs[0]
     let th=hdrs[1]
     if th =? (uint64(0) as ptr<CheckerScopeSymbolsWord>) or eh =? (uint64(0) as ptr<CheckerScopeSymbolsWord>) {return new_local_bind_slow(name int64(l))}
     let nlen=eh[1]
     if nw >=? th[1] or ((th[0] - 1) | (eh[0] - 1)) not=? 0 or nlen >=? eh[2] {return new_local_bind_slow(name int64(l))}
-    let sym_id=syh[1]
     let top_p=th + 3
     let prev=top_p[nw]
     top_p[nw]=(nlen << 32) | sym_id
@@ -312,8 +315,8 @@ new_local=(name:int64 t:int64 pos:int64):>int64=>$unsafe {
     sq[0].kind='local'
     sq[0].ref=int32<overflow='wrap'>(l)
     sq[0].decl=0
-    sq[0].next=0
-    sq[0].surface=0
+    let sqq=sq as ptr<uint64>
+    sqq[2]=uint64(0)
     syh[1]=sym_id + 1
     int64(l)
 }
