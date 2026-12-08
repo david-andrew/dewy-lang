@@ -182,16 +182,23 @@ fact_hull_all=(@s:FactState @b:FactState count:JoinWord at:JoinWord):>void=>$uns
 # Different representations whose values both have finite host endpoints (a
 # fixed signed or narrow word, a singleton) share int64's: the hull is finite.
 # uint64's biased encoding joins only itself. O(1) per differing binding.
+let fj_name_groups:JoinWord=0
 # A conditional array or text keeps the hull of its live arms' lengths (`let [a b]
-# = if c [x y] else [z w]` unpacks two). Only when every arm's length is
-# known; demanded values only. O(1) indexed projection lookups.
+# = if c [x y] else [z w]` unpacks two). A conditional Regex keeps the hull of its
+# live arms' capture counts (`groups`). Only when every arm's fact is known; O(1).
 fact_join_length=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y:JoinWord at:JoinWord):>void=>{
     let vt=fact_terms[v].type
     if vt not=? 0 and is_nd(representation_type(vt)) {
         fact_join_nd_shape(@s v a x b y at)
         return
     }
-    if not fact_guard_sized(vt) or s.projections.length >=? FACT_CAP or not a.live and not b.live {return}
+    if s.projections.length >=? FACT_CAP or not a.live and not b.live {return}
+    let selector:JoinWord=-1
+    if not fact_guard_sized(vt) {
+        if vt =? 0 or tkind(fact_type(vt)) not=? 'struct_' {return}
+        if fj_name_groups =? 0 {fj_name_groups=intern("groups")}
+        selector=fj_name_groups
+    }
     let bound=FactBound()
     let seen=false
     loop arm in [0..2) {
@@ -199,14 +206,14 @@ fact_join_length=(@s:FactState v:JoinWord a:FactState x:JoinWord b:FactState y:J
         if not st.live {continue}
         let w=if arm =? 0 {x} else {y}
         if w =? 0 {return}
-        let pi=fact_projection_find(st w (-1) false)
+        let pi=fact_projection_find(st w selector false)
         if pi <? 0 {return}
         let c=fact_bound(st st.projections[pi].value)
         if c.wide {return}
         bound=if seen {fact_hull(bound c at)} else {c}
         seen=true
     }
-    fact_add_projection(@s FactProjection(v (-1) false fact_new(@s bound FactTerm(type=T_INT))))
+    if seen {fact_add_projection(@s FactProjection(v selector false fact_new(@s bound FactTerm(type=T_INT))))}
 }
 # Collect constant-axis extent projections of ND shape array `sh` in state `st`,
 # for axes 0..rank-1. O(projections on sh).

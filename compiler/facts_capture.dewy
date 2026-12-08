@@ -3429,7 +3429,12 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     let exits=FactState(live=false)
     let result=FactBound()
     let first=true
+    let len_sel:CaptureWord=-1
     let len_ok=fact_call_facts_on and fact_guard_sized(ntype(n))
+    if not len_ok and tkind(fact_type(ntype(n))) =? 'struct_' {
+        len_sel=intern("groups")
+        len_ok=true
+    }
     let len_bound=FactBound()
     let len_seen=false
     let nd_join=is_nd(representation_type(ntype(n)))
@@ -3494,7 +3499,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
             result=if first {fact_bound(path r)} else {fact_hull(result fact_bound(path r) n)}
             first=false
             if len_ok {
-                let pi=if r not=? 0 {fact_projection_find(path r (-1) false)} else {-1}
+                let pi=if r not=? 0 {fact_projection_find(path r len_sel false)} else {-1}
                 if pi <? 0 {len_ok=false}
                 else {
                     let lb=fact_bound(path path.projections[pi].value)
@@ -3531,7 +3536,7 @@ fc_match=(n:CaptureWord @s:FactState):>int64=>$unsafe {
     if nd_join and nd_val not=? 0 and fact_slot(s nd_val) >=? 0 {return nd_val}
     let out=fact_new(@s if first {fact_domain(ntype(n))} else {result} FactTerm(type=ntype(n)))
     if len_ok and len_seen and s.projections.length <? FACT_CAP {
-        fact_add_projection(@s FactProjection(out (-1) false fact_new(@s len_bound FactTerm(type=T_INT))))
+        fact_add_projection(@s FactProjection(out len_sel false fact_new(@s len_bound FactTerm(type=T_INT))))
     }
     return out
 }

@@ -1,0 +1,44 @@
+$runtime_checks=false
+
+redact_ip=(log:string):>string=>{
+    let re_ip=regex(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b")
+    log.replace(re_ip (m:Match):>string=>{
+        let a=int(m.groups[0]) ?? 999
+        let b=int(m.groups[1]) ?? 999
+        let c=int(m.groups[2]) ?? 999
+        let d=int(m.groups[3]) ?? 999
+        if a <=? 255 and b <=? 255 and c <=? 255 and d <=? 255 {
+            return "{m.groups[0]}.xxx.xxx.{m.groups[3]}"
+        }
+        m.text
+    })
+}
+
+swap_branch=(s:string digits:bool):>string=>{
+    let re=if digits {regex(r"(\d+)-(\d+)")} else {regex(r"([a-z]+)-([a-z]+)")}
+    s.replace(re (m:Match):>string=>"{m.groups[1]}:{m.groups[0]}")
+}
+
+swap_match=(s:string mode:int64):>string=>{
+    let re=match mode {
+        1 => regex(r"(\d+)-(\d+)-(\d+)")
+        _ => regex(r"([a-z]+)-([a-z]+)")
+    }
+    s.replace(re (m:Match):>string=>"{m.groups[1]}:{m.groups[0]}")
+}
+
+swap_dynamic=(s:string re:Regex):>string=>{
+    if re.groups >=? 2 {
+        return s.replace(re (m:Match):>string=>"{m.groups[1]}:{m.groups[0]}")
+    }
+    s
+}
+
+main=():>void=>{
+    printl(redact_ip("café ip=192.168.1.42 bad=999.1.2.3"))
+    printl(swap_branch("12-34" true))
+    printl(swap_branch("ab-cd" false))
+    printl(swap_match("1-2-3" 1))
+    printl(swap_match("xy-zw" 0))
+    printl(swap_dynamic("7-9" regex(r"(\d+)-(\d+)")))
+}
