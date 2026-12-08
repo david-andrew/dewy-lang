@@ -574,6 +574,16 @@ ref_closed=(d:LspRequestWord s:LspRequestWord i:LspRequestWord off:LspRequestWor
 builtin_sig_info=(name:string):>[string string]=>{
     if name =? "printl" {return ["printl=(...values:any sep:string=\" \" end:string=\"\\n\" file:File=stdout):>void" "Print values separated by sep, followed by end (newline by default)."]}
     if name =? "print" {return ["print=(...values:any sep:string=\" \" end:string=\"\" file:File=stdout):>void" "Print values separated by sep without a trailing newline."]}
+    if name =? "readl" {return ["readl=(prompt:string=\"\"):>string | InputFailure" "Read one line of standard input without its line break (prints prompt first when given; edits interactively on a terminal)."]}
+    if name =? "console.input" {return ["console.input=(prompt:string=\"\"):>string | InputFailure" "Show prompt and read one line of standard input without its line break (edits interactively on a terminal)."]}
+    if name =? "console.input_int" {return ["console.input_int=(prompt:string=\"\"):>int64 | InputFailure" "Show prompt and ask repeatedly until a whole number is entered."]}
+    if name =? "console.input_float" {return ["console.input_float=(prompt:string=\"\"):>float64 | InputFailure" "Show prompt and ask repeatedly until a floating-point number is entered."]}
+    if name =? "console.read_line" {return ["console.read_line=():>string | Canceled | FileError | none" "Read the next line of standard input without its line break (none at end of input)."]}
+    if name =? "console.read_stdin" {return ["console.read_stdin=():>string | Canceled | FileError" "Read all remaining standard input as a single string."]}
+    if name =? "console.info" {return ["console.info=(...values:any):>void" "Print values to standard output followed by a line break."]}
+    if name =? "console.warn" {return ["console.warn=(...values:any):>void" "Print a warning to standard error (yellow on a terminal)."]}
+    if name =? "console.error" {return ["console.error=(...values:any):>void" "Print an error message to standard error (red on a terminal)."]}
+    if name =? "console.debug" {return ["console.debug=(...values:any):>void" "Print debug output to standard error (omitted in release builds; arguments are not evaluated)."]}
     if name =? "push" {return ["array<T>.push=(value:T):>void" "Append a value to the end of the array."]}
     if name =? "pop" {return ["array<T>.pop=(index:int64=-1):>T" "Remove and return an element (the last element by default)."]}
     if name =? "insert" {return ["array<T>.insert=(value:T index:int64):>void" "Insert a value at the given index."]}
@@ -664,9 +674,13 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     if docs[d].dirty and not lsp_input_ready() {refresh(d)}
     let h=ref_at(d s)
     if not h.found {h=ref_closed(d s i off m)}
+    let sig_name=__str_slice(text s e)
+    let on_console=s >=? 8 and __str_slice(text s - 8 s) =? "console."
+    let sig_key=if on_console {"console.{sig_name}"} else {sig_name}
     if not h.found {
         if not dewy {return lsp_reply(id "null")}
-        let bi=builtin_sig_info(__str_slice(text s e))
+        let bi=builtin_sig_info(sig_key)
+        if (bi[0] as array<uint8>).length =? 0 {bi=builtin_sig_info(sig_name)}
         if (bi[0] as array<uint8>).length =? 0 {return lsp_reply(id "null")}
         let sp=sig_params(bi[0] true)
         let ps=sp[0]
@@ -682,7 +696,8 @@ on_signature=(id:LspRequestWord params:LspRequestWord):>int64=>{
     let bdoc=dc.doc
     if (dc.kind not=? IK_FN or (dc.snippet as array<uint8>).length =? 0) and fl.length <? 4 {
         if not dewy {return lsp_reply(id "null")}
-        let bi=builtin_sig_info(__str_slice(text s e))
+        let bi=builtin_sig_info(sig_key)
+        if (bi[0] as array<uint8>).length =? 0 {bi=builtin_sig_info(sig_name)}
         if (bi[0] as array<uint8>).length =? 0 {return lsp_reply(id "null")}
         label=bi[0]
         bdoc=bi[1]

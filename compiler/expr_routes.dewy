@@ -13,6 +13,8 @@ from p"checks_text.dewy" import (byte_find byte_rfind)
 from p"checks_thin.dewy" import (resolve_type)
 from p"dewy_methods.jo" import (dewy_methods)
 from p"expr.jo" import (callee_at dewy_literal_method_name last_checked)
+from p"ide.jo" import (ide_on)
+from p"ide_ops.dewy" import (ide_builtin_ref)
 from p"type_ops.dewy" import (dt)
 from p"types.jo" import (T_RANGE T_U16 T_U32 T_U64 T_U8 prune structs tkind types)
 from p"util.jo" import (files intern name_of pos_file)
@@ -28,6 +30,7 @@ RouteWord:type=int64<overflow='wrap'>
 dewy_console_call=(n:RouteWord member:string args:array<int64> expected:RouteWord):>int64=>$unsafe {
     let pos=nodes.ptr[n].pos
     if member =? "print" or member =? "printl" or member =? "info" {
+        if ide_on and member =? "info" {ide_builtin_ref(n intern(member))}
         let printer="print"
         if member =? "print" {printer="__dewy_print"}
         nodes.ptr[n].a=int32(bc_ident(printer pos))
@@ -35,6 +38,7 @@ dewy_console_call=(n:RouteWord member:string args:array<int64> expected:RouteWor
         return check_expr(n expected)
     }
     if member =? "input" or member =? "input_int" or member =? "input_float" or member =? "read_line" or member =? "read_stdin" {
+        if ide_on {ide_builtin_ref(n intern(member))}
         nodes.ptr[n].a=int32(bc_ident("__console_{member}" pos))
         set_list(n args)
         return check_expr(n expected)
@@ -42,6 +46,7 @@ dewy_console_call=(n:RouteWord member:string args:array<int64> expected:RouteWor
     let color=""
     if member =? "warn" {color="33"} else if member =? "error" {color="31"}
     else if member not=? "debug" {fatal(pos "console has print, printl, info, warn, error, debug, input, input_int, input_float, read_line and read_stdin (and the field color), not '{member}'")}
+    if ide_on {ide_builtin_ref(n intern(member))}
     if member =? "debug" and release_build {
         let replacement=bc_block([] pos)
         nodes.ptr[n]=nodes.ptr[replacement]
