@@ -92,8 +92,8 @@ def test_confined_paths(compiler, tmp_path):
     source = ('$bulletproof\n\n' + MAIN + '    let a = args()\n    if a.length >? 0 {\n        let f = p(a[0])\n'
               '        printl(f.exists)\n    }\n}\n')
     result = run(compiler, tmp_path, source)
-    assert result.returncode == 0, result.stderr
-    assert 'main.dewy:7:16: warning: `f` is not proven to stay inside a base, which `$confine_external_paths` asks' in result.stderr
+    assert result.returncode != 0, result.stderr
+    assert 'main.dewy:7:16: error: `f` is not proven to stay inside a base, which `$confine_external_paths` asks' in result.stderr
 
 
 def test_opt_out_and_conflict(compiler, tmp_path):

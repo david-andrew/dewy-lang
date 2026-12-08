@@ -111,8 +111,8 @@ The warning names where the traversal was built: "built from unproven text on li
 The default treats a whole path as safe: it has no base to escape. That is a
 convenience assumption ([assumptions](assumptions.md)), so it has an opt-out:
 `$confine_external_paths` (provisional spelling) in a module, function or block makes
-the file-system operations there ask every path to be proven a `SafePath`, the whole
-ones included. The warning then reads "is not proven to stay inside a base, which
+the file-system operations there require every path to be proven a `SafePath`, the whole
+ones included, as a compile error. For a whole path it reads "is not proven to stay inside a base, which
 `$confine_external_paths` asks of every path a file-system operation gets", with the
 same fixes. The acknowledgment for a path the program means to take as given is
 `$confine_external_paths=false` around its use. `$bulletproof` includes it.

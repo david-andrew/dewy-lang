@@ -157,9 +157,17 @@ def test_trusted_and_validated_paths_are_quiet(compiler, tmp_path):  # noqa: F81
 def test_confine_external_paths(compiler, tmp_path):  # noqa: F811
     source = tmp_path / 'main.dewy'
     source.write_text(STRICT)
-    found = diagnostics_of(compiler, source, 'confine_external_paths')
+    checked = subprocess.run([compiler, 'check', source], capture_output=True, text=True,
+                             timeout=60, check=False)
+    assert checked.returncode != 0, checked.stdout + checked.stderr
+    found = [line for line in checked.stderr.splitlines() if 'confine_external_paths' in line]
     assert lines_of(found) == [7], found
-    assert '`f` is not proven to stay inside a base' in found[0], found
+    assert 'error: `f` is not proven to stay inside a base' in found[0], found
+    allowed = tmp_path / 'allowed.dewy'
+    allowed.write_text(STRICT.replace('    printl(f.exists)\n', ''))
+    ok = subprocess.run([compiler, 'check', allowed], capture_output=True, text=True,
+                        timeout=60, check=False)
+    assert ok.returncode == 0 and 'confine_external_paths' not in ok.stderr, ok.stdout + ok.stderr
 
 
 def test_editor_validates_the_path(tmp_path):

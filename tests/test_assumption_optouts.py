@@ -45,14 +45,14 @@ def test_local_assert_optout_demand_proof_with_repair(compiler, tmp_path):
     assert 'opt in by writing `$runtime_checks` at the top inside this function or block' in strict.stderr
 
 
-def test_external_paths_optout_current_warning_and_repair(compiler, tmp_path):
+def test_external_paths_optout_error_and_repair(compiler, tmp_path):
     body = '$runtime_checks\n\nmain=()=>{let f=p(args()[0]);printl(f.exists)}\n'
     default = check(compiler, tmp_path, body)
     assert default.returncode == 0, default.stderr
     assert 'confine_external_paths' not in default.stderr
 
     strict = check(compiler, tmp_path, '$confine_external_paths\n\n' + body)
-    assert strict.returncode == 0, strict.stderr
-    assert 'warning: `f` is not proven to stay inside a base' in strict.stderr
+    assert strict.returncode != 0, strict.stderr
+    assert 'error: `f` is not proven to stay inside a base' in strict.stderr
     assert 'root.confine(f) or_throw' in strict.stderr
     assert 'if root.contains(f)' in strict.stderr

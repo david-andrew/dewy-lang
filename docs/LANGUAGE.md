@@ -5302,9 +5302,9 @@ listing, `exists`, `size`, and the others above. A hardcoded path never warns,
 and neither does a path taken whole (`p"{cwd}/{argv[1]}"`, `p(env("HOME") ?? "/")`):
 it has no base to escape. A helper that joins its own parameter to a base warns
 only where a call gives it unproven text. `$confine_external_paths` (provisional
-spelling) in a module, function or block asks every path a file operation gets
-there to be proven a `SafePath`, the whole ones included;
-`$confine_external_paths=false` opts a nested scope out.
+spelling) in a module, function or block makes every path a file operation gets
+there require a `SafePath` proof, the whole ones included, as a compile error
+with the same fixes; `$confine_external_paths=false` opts a nested scope out.
 
 The test reads the text alone. Both paths are split into parts, `p` must start
 with `root`'s parts, and no part after them may be `..` or a root, even
